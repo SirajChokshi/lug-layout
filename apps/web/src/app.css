@@ -92,6 +92,7 @@ footer {
   --hud-hotbar-share: 50%;
   --scale-bar-block: 36px;
   --tool-hud-block: 0px;
+  --toast-reach: 0px;
   --target-floor: 24px;
 }
 
@@ -390,6 +391,10 @@ footer {
   max-width: none;
   border-bottom: 0;
   border-left: 0;
+}
+
+.editor[data-layout="narrow"][data-drawer] :is(.library, .side-panel) {
+  top: max(var(--chrome-top), calc(var(--toast-reach) + var(--panel-gap)));
 }
 
 .editor[data-layout="narrow"][data-drawer] .tool-hud,

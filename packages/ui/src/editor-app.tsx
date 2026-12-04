@@ -80,6 +80,7 @@ import { usePlaySnapshot } from "./use-play.ts";
 import { ShortcutSheet } from "./shortcut-sheet.tsx";
 import { ToolHud } from "./tool-hud.tsx";
 import { useSafeArea } from "./safe-area.ts";
+import { useToastReach } from "./toast-reach.ts";
 import { useStatusbarReach } from "./use-statusbar-reach.ts";
 import { useEditorLayout } from "./use-compact-layout.ts";
 import { useEditorSnapshot } from "./use-editor.ts";
@@ -347,6 +348,7 @@ export function EditorApp({
   });
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   useSafeArea(camera, root);
+  useToastReach(root);
   useStatusbarReach(root);
   useEffect(() => {
     let held = editor.snapshot().activeItem;
