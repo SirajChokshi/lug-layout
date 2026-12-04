@@ -225,6 +225,7 @@ function gridTiles(grid: TileGrid): ReadonlyArray<readonly [number, number]> {
 interface PageDraft {
   readonly job: SheetJob;
   readonly name: string;
+  readonly summary?: string;
   readonly size: PageSize;
   readonly items: DrawItem[];
   readonly footer: FooterKind;
@@ -487,6 +488,7 @@ export class SheetComposer implements ISheetComposer {
     const page: PageDraft = {
       job,
       name: "sheet",
+      summary: titleContent.summary,
       size: this.wholeSize(drawing.extent, side, title),
       items: [],
       footer: { kind: "disclaimer" },
@@ -786,9 +788,11 @@ export class SheetComposer implements ISheetComposer {
   ): BodyPage {
     const area = this.bodyArea(job, page, legend, title, arrangement);
     const { content } = page;
+    const titleContent = title(drawing.denominator);
     const draft: PageDraft = {
       job,
       name,
+      summary: titleContent.summary,
       size: page.size,
       items: [],
       footer: { kind: "page", label: name },
@@ -798,10 +802,7 @@ export class SheetComposer implements ISheetComposer {
       ? [content.x + content.width - legend.width, area.y]
       : [content.x, area.y + area.height + GAP_MM];
     draft.items.push(
-      placed("title-block", job.blocks.title(title(drawing.denominator), content.width), [
-        content.x,
-        content.y,
-      ]),
+      placed("title-block", job.blocks.title(titleContent, content.width), [content.x, content.y]),
       placedDrawing(drawing, [area.x, area.y], view.origin, view.overlay),
       placed("legend", legend, legendAt),
     );
@@ -1161,8 +1162,13 @@ export class SheetComposer implements ISheetComposer {
             { text: tableLine(sheet, table), bold: false, small: true },
             { text: scale, bold: false, small: true },
           ];
+    const summary = [
+      ...(table === null ? [] : [job.title]),
+      ...about.map((line) => line.text),
+    ].join(" · ");
     return {
       name: job.title,
+      summary,
       denominator,
       lines: [
         ...(event === null ? [] : [{ text: event, bold: true }]),
@@ -1176,21 +1182,30 @@ export class SheetComposer implements ISheetComposer {
   }
 
   private finished(title: string, drafts: ReadonlyArray<PageDraft>): SheetDocument {
-    const pages: SheetPage[] = drafts.map((draft, i) => ({
-      name: draft.name,
-      size: draft.size,
-      items: [
-        {
-          kind: "rect",
-          role: "page",
-          paint: PAINTS.page,
-          box: { x: 0, y: 0, width: draft.size.widthMm, height: draft.size.heightMm },
-        },
-        ...draft.items,
-        ...this.footer(draft, i + 1, drafts.length),
-      ],
-    }));
-    return { title, pages };
+    const jobSummaries = new Map<SheetJob, string>();
+    for (const { job, summary } of drafts) {
+      if (summary !== undefined && !jobSummaries.has(job)) jobSummaries.set(job, summary);
+    }
+    const pages: SheetPage[] = drafts.map((draft, i) => {
+      const description = jobSummaries.get(draft.job);
+      return {
+        name: draft.name,
+        ...(description === undefined ? {} : { description }),
+        size: draft.size,
+        items: [
+          {
+            kind: "rect",
+            role: "page",
+            paint: PAINTS.page,
+            box: { x: 0, y: 0, width: draft.size.widthMm, height: draft.size.heightMm },
+          },
+          ...draft.items,
+          ...this.footer(draft, i + 1, drafts.length),
+        ],
+      };
+    });
+    const summary = drafts.find((draft) => draft.summary !== undefined)?.summary;
+    return { title, ...(summary === undefined ? {} : { description: summary }), pages };
   }
 
   private footer(draft: PageDraft, number: number, total: number): DrawItem[] {
