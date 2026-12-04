@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import { EditorPage } from "./editor-page.ts";
 
 const LAYOUT_ASSET = /^\/assets\/brick-layout-[\w-]+\.wasm$/u;
+const APP_WASM_ASSET = /^\/assets\/[\w-]+-[\w-]+\.wasm$/u;
 
 async function shippedProtocol(): Promise<number> {
   const { instance } = await WebAssembly.instantiate(await engineModuleBytes("layout"));
@@ -28,4 +29,9 @@ test("the editor instantiates the layout module the app ships at start, fetched 
   const layout = fetched.filter((url) => url.pathname.includes("brick-layout"));
   expect(layout.map((url) => url.pathname)).toEqual([expect.stringMatching(LAYOUT_ASSET)]);
   expect(layout[0]?.origin).toBe(new URL(page.url()).origin);
+  expect(
+    fetched.filter(
+      (url) => url.origin !== new URL(page.url()).origin || !APP_WASM_ASSET.test(url.pathname),
+    ),
+  ).toEqual([]);
 });

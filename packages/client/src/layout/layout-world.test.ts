@@ -22,6 +22,9 @@ const TECHNIC_BRICK_SHORT = "ldraw:3700";
 const GENDER_OUT_OF_RANGE = 2;
 const WORDS_GENDER_REFUSAL = 4;
 const FIRST_FACE_GENDER = 5;
+const HEADER_FACES = 1;
+const WORDS_TRUNCATED = 2;
+const GROUPS_PAST_THE_WORDS = 0x1000_0000;
 const MATRIX = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 const STUD_LDU = 20;
 
@@ -122,5 +125,12 @@ describe("connector words through the brick-layout module's world", () => {
     const broken = Uint32Array.from(short);
     broken[FIRST_FACE_GENDER] = GENDER_OUT_OF_RANGE;
     expect(layout.partLoad(2, broken)).toEqual({ kind: "words", code: WORDS_GENDER_REFUSAL });
+    const groupsPastTheWords = Uint32Array.of(CONNECTOR_WORDS_FORMAT, 0, 0, GROUPS_PAST_THE_WORDS);
+    expect(layout.partLoad(2, groupsPastTheWords)).toEqual({
+      kind: "words",
+      code: WORDS_TRUNCATED,
+    });
+    expect(layout.partLoad(2, short)).toEqual({ kind: "loaded", faces: short[HEADER_FACES] });
+    expect(layout.countHeld({ ...held, part: 2 }, near)).toBe(0);
   });
 });

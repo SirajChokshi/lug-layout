@@ -10,6 +10,7 @@ use brick_compile::flatten::Library;
 pub mod connector_words;
 pub mod errata;
 pub mod layout_inputs;
+pub mod ldconfig;
 pub mod rails;
 pub mod shipped;
 

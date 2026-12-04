@@ -43,6 +43,39 @@ const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const DEGREES_PER_QUARTER_TURN = 90;
 const FULL_TURN_DEGREES = 360;
 
+const KB = 1024;
+const MB = KB * KB;
+
+function storedSize(bytes: number): string {
+  return bytes < MB
+    ? `${integer.format(Math.ceil(bytes / KB))} KB`
+    : `${integer.format(bytes / MB)} MB`;
+}
+
+function importCompactionText(compaction: EditorSnapshot["importCompaction"]): string {
+  switch (compaction.status) {
+    case "waiting":
+      return "waits for the world to open";
+    case "running":
+      return "checking";
+    case "failed":
+      return `stopped: ${compaction.reason}`;
+    case "done": {
+      const took = `${integer.format(compaction.workMs)} ms of work over ${integer.format(compaction.ms)} ms`;
+      const mismatched =
+        compaction.mismatched === 0
+          ? ""
+          : `; ${integer.format(compaction.mismatched)} left as stored, their bytes don't match their hash`;
+      if (compaction.compacted === 0) return `none needed, checked with ${took}${mismatched}`;
+      return `${integer.format(compaction.compacted)}, ${storedSize(compaction.freedBytes)} of archive copies freed with ${took}${mismatched}`;
+    }
+    default: {
+      const unhandled: never = compaction;
+      return unhandled;
+    }
+  }
+}
+
 function connectorGapsText(snapshot: EditorSnapshot): string {
   if (snapshot.mode !== "place") return "–";
   const gaps = snapshot.connectorGaps;
@@ -892,6 +925,7 @@ export function EditorHud({
   if (snapshot.coldStartMs !== null) {
     rows.push(["First world frame", `${integer.format(snapshot.coldStartMs)} ms after navigation`]);
   }
+  rows.push(["Stored model files compacted", importCompactionText(snapshot.importCompaction)]);
   rows.push(
     [
       "Mode",

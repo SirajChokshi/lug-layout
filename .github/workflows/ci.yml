@@ -4,10 +4,12 @@ on:
   pull_request:
   push:
     branches: [main, "siraj/queue-tail-*"]
+  schedule:
+    - cron: "17 5 * * *"
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.ref) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -112,8 +114,8 @@ jobs:
       - run: pnpm --filter @brr/asset-pipeline section-vocabulary --check
       - run: pnpm --filter @brr/asset-pipeline inventory-errata --check
       - run: pnpm --filter @brr/asset-pipeline shadow-library --check
-      - run: pnpm --filter @brr/asset-pipeline connector-words-parity
       - run: pnpm turbo run typecheck build
+      - run: pnpm --filter @brr/asset-pipeline connector-words-parity
       - run: cargo build --release -p brick-compile-cli --bin library-connectors
       - run: pnpm turbo run test --concurrency=1
 

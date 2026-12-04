@@ -552,12 +552,12 @@ impl Bridge for Pins {
         }
     }
 
-    fn count(&self, world: &WorldView<'_>, near: Region, probes: &mut Probes) -> u32 {
+    fn count(&self, world: &WorldView<'_>, near: Region, probes: &mut Probes) -> Option<u32> {
         let joined = self
             .open_pairs(world, near, probes)
             .iter()
             .filter(|(first, second)| self.joins(world, first, second, probes))
             .count();
-        u32::try_from(joined).unwrap_or(u32::MAX)
+        Some(u32::try_from(joined).unwrap_or(u32::MAX))
     }
 }
