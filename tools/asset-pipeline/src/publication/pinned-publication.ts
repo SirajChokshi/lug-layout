@@ -67,19 +67,46 @@ async function runAll<T>(items: ReadonlyArray<T>, work: (item: T) => Promise<voi
   await Promise.all(Array.from({ length: CONCURRENCY }, worker));
 }
 
+export type PinnedIndexCheck =
+  | { readonly kind: "matches"; readonly index: Uint8Array }
+  | { readonly kind: "missing"; readonly indexPath: string }
+  | {
+      readonly kind: "differs";
+      readonly indexPath: string;
+      readonly sha256: string;
+      readonly pinned: string;
+    };
+
+export async function checkPinnedIndex<TPin>(
+  publication: Publication<TPin>,
+  root: string,
+  pin: TPin,
+): Promise<PinnedIndexCheck> {
+  const indexPath = join(root, publication.indexFile);
+  const index = await readFile(indexPath).catch(() => null);
+  if (index === null) return { kind: "missing", indexPath };
+  const sha256 = sha256Hex(index);
+  const pinned = publication.pinnedIndex(pin).sha256;
+  return sha256 === pinned
+    ? { kind: "matches", index }
+    : { kind: "differs", indexPath, sha256, pinned };
+}
+
 async function publicationFiles<TPin>(
   publication: Publication<TPin>,
   root: string,
   pin: TPin,
 ): Promise<{ readonly index: Uint8Array; readonly files: ReadonlyArray<string> }> {
-  const indexPath = join(root, publication.indexFile);
-  const index = await readFile(indexPath);
-  const pinned = publication.pinnedIndex(pin).sha256;
-  if (sha256Hex(index) !== pinned) {
+  const checked = await checkPinnedIndex(publication, root, pin);
+  if (checked.kind === "missing") {
+    throw new Error(`${checked.indexPath} is missing; run ${publication.rebuildCommand}`);
+  }
+  if (checked.kind === "differs") {
     throw new Error(
-      `${indexPath} is not the pinned index ${pinned}; run ${publication.rebuildCommand}`,
+      `${checked.indexPath} is not the pinned index ${checked.pinned}; run ${publication.rebuildCommand}`,
     );
   }
+  const { index } = checked;
   const files: string[] = [];
   const seen = new Set<string>([publication.indexFile]);
   const descend = async (listing: IndexListing): Promise<void> => {
