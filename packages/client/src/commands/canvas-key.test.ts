@@ -4,7 +4,7 @@ import { canvasKey, type CanvasKeySource } from "./canvas-key.ts";
 const BARE: CanvasKeySource = {
   mode: "select",
   showJoins: true,
-  roads: { joinedCells: 0, openCells: 0, mismatchedCells: 0 },
+  roads: { joinedCells: 0, flushCells: 0, openCells: 0, mismatchedCells: 0 },
   track: { openEnds: 0, gaps: [], held: null },
 };
 
@@ -46,7 +46,10 @@ describe("canvas key", () => {
   });
 
   it("names each kind of edge mark the table shows, and none when join marks are off or in Play", () => {
-    const marked = { ...BARE, roads: { joinedCells: 4, openCells: 2, mismatchedCells: 0 } };
+    const marked = {
+      ...BARE,
+      roads: { joinedCells: 4, flushCells: 3, openCells: 2, mismatchedCells: 0 },
+    };
 
     expect({
       shown: cues(marked),
@@ -54,8 +57,8 @@ describe("canvas key", () => {
       marksOff: cues({ ...marked, showJoins: false }),
       inPlay: cues(marked, "play"),
     }).toEqual({
-      shown: ["Edges: edge-joined", "Edges: edge-open"],
-      inPlan: ["Edges: edge-joined", "Edges: edge-open"],
+      shown: ["Edges: edge-joined", "Edges: edge-flush", "Edges: edge-open"],
+      inPlan: ["Edges: edge-joined", "Edges: edge-flush", "Edges: edge-open"],
       marksOff: [],
       inPlay: [],
     });
