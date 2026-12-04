@@ -393,13 +393,15 @@ export class ViewCamera {
     const ahead = -cosPitch * cosYaw * dx - sinPitch * dy - cosPitch * sinYaw * dz;
     const across = sinYaw * dx - cosYaw * dz;
     const along = -sinPitch * cosYaw * dx + cosPitch * dy - sinPitch * sinYaw * dz;
+    const aspect = this.widthPx / this.heightPx;
     if (this.orthographic) {
-      out[0] = across / (this.halfHeight * this.aspect);
-      out[1] = along / this.halfHeight;
+      const halfHeight = pose.distance * this.tanHalfFov;
+      out[0] = across / (halfHeight * aspect);
+      out[1] = along / halfHeight;
       return true;
     }
     if (ahead <= 0) return false;
-    out[0] = across / ahead / (this.tanHalfFov * this.aspect);
+    out[0] = across / ahead / (this.tanHalfFov * aspect);
     out[1] = along / ahead / this.tanHalfFov;
     return true;
   }
