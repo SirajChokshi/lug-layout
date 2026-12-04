@@ -186,7 +186,7 @@ test("several files a builder picks at once are each reported by name in one out
   await expect(outcome).toHaveText(/^Imported my-red-wall\.ldr, skipped 2 files: /u, {
     timeout: 120_000,
   });
-  await expect(outcome).toContainText("empty.ldr: model import failed");
+  await expect(outcome).toContainText("empty.ldr: brick-compile: model has no content");
   await expect(outcome).toContainText(
     "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
   );

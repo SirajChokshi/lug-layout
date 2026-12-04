@@ -7421,7 +7421,9 @@ it("reports a builder's import the parts mirror fails, as on HTTP 500, as refuse
   }).toEqual({
     imported: false,
     status: "refused",
-    reason: expect.stringMatching(UNSERVED_TRY_AGAIN),
+    reason: expect.stringMatching(
+      /^Couldn't import my-tree\.ldr: the part library didn't serve [^ ]+\.dat\. Try again\.$/u,
+    ),
     fileError: null,
     notices: [
       [
@@ -7569,7 +7571,7 @@ it("clears one file's import failure as soon as the next import starts, shows th
       detail: "the part library didn't answer for 3001.dat. Try again",
     },
     failedShown: [
-      "Import my-signal-box.ldr: the part library didn't answer for 3001.dat. Try again.",
+      "Import my-signal-box.ldr: the part library didn't answer for 3001.dat. Try again",
     ],
     whileTheWallImports: ["Importing my-wall.ldr…"],
     wallImported: true,

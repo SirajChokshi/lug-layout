@@ -447,7 +447,7 @@ import type {
   WorldContents,
   WorldSessionView,
 } from "./world-session.ts";
-import { modelImportFailure } from "./world-session.ts";
+import { modelImportFailureSentence } from "./world-session.ts";
 import { chosenFileKind, type ChosenFile, type ImportedFiles } from "./chosen-files.ts";
 import {
   rollingDiagnosticsPanel,
@@ -2733,7 +2733,11 @@ export class Editor implements IEditor, IEditedWorld {
     } catch (error) {
       if (this.state.modelImport === importing) {
         this.update({
-          modelImport: { ...importing, status: "refused", reason: modelImportFailure(error) },
+          modelImport: {
+            ...importing,
+            status: "refused",
+            reason: modelImportFailureSentence(file.name, error),
+          },
         });
       }
       throw error;

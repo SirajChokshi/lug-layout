@@ -299,10 +299,17 @@ export type ModelFileOutcome =
     }
   | { readonly kind: "refused"; readonly reason: string; readonly skips?: ImportSkips };
 
+function partLibraryFailed(error: unknown): error is PartLibraryUnanswered | PartLibraryUnserved {
+  return error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved;
+}
+
 export function modelImportFailure(error: unknown): string {
-  return error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved
-    ? `${error.message}. Try again`
-    : `model import failed: ${errorText(error)}`;
+  return partLibraryFailed(error) ? `${error.message}. Try again` : errorText(error);
+}
+
+export function modelImportFailureSentence(file: string, error: unknown): string {
+  const retry = partLibraryFailed(error) ? " Try again." : "";
+  return `Couldn't import ${file}: ${errorText(error)}.${retry}`;
 }
 
 const FILE_ACTIONS = {

@@ -105,6 +105,21 @@ function WorldRow({
   );
 }
 
+function settledOutcome(view: ModelImportView): ReportedOutcome | null {
+  const running = view.status === "importing" || view.status === "checking";
+  return running || view.replaced !== undefined ? null : (view.outcome ?? null);
+}
+
+function ImportLine({ view }: { readonly view: ModelImportView }) {
+  const outcome = settledOutcome(view);
+  if (outcome !== null) return <DocumentOutcome reported={outcome} />;
+  return (
+    <p className={modelImportWarns(view) ? "world-warning" : "world-note"}>
+      {modelImportText(view)}
+    </p>
+  );
+}
+
 function ModelImportStatus({
   editor,
   view,
@@ -124,9 +139,7 @@ function ModelImportStatus({
       data-replaced={replaced?.replaced}
       data-kept={replaced?.kept.length}
     >
-      <p className={modelImportWarns(view) ? "world-warning" : "world-note"}>
-        {modelImportText(view)}
-      </p>
+      <ImportLine view={view} />
       {replaces && item !== null && (
         <button
           type="button"
