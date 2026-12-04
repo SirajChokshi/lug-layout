@@ -77,6 +77,22 @@ describe("IndexedDB asset cache", () => {
     });
   });
 
+  it("empties on clear, and counts what it stores afterwards against the budget from zero", async () => {
+    const factory = new IDBFactory();
+    const cache = session(factory, 3 * ASSET_BYTES);
+    await cache.put("a", asset(1));
+    await cache.put("b", asset(2));
+    await cache.clear();
+    const afterClear = await stored(session(factory, 3 * ASSET_BYTES), ["a", "b"]);
+    await cache.put("c", asset(3));
+    await cache.put("d", asset(4));
+    await cache.put("e", asset(5));
+    expect({
+      afterClear,
+      refilled: await stored(cache, ["c", "d", "e"]),
+    }).toEqual({ afterClear: [], refilled: ["c", "d", "e"] });
+  });
+
   it("counts a replaced asset at its new size only", async () => {
     const cache = session(new IDBFactory(), 3 * ASSET_BYTES);
     await cache.put("a", asset(1));

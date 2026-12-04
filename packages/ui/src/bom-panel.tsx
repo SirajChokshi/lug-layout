@@ -11,6 +11,7 @@ import {
   type PlacementRegion,
   type PlanRegion,
   type PlanRenames,
+  type UnloadedLine,
 } from "@brr/client";
 import { useEffect, useState } from "react";
 import { useActivePlan } from "./use-plan-version.ts";
@@ -137,6 +138,30 @@ function followedList(built: BuiltList | null, renames: PlanRenames): BuiltList 
   };
 }
 
+function UnloadedLines({ lines }: { readonly lines: ReadonlyArray<UnloadedLine> }) {
+  if (lines.length === 0) return null;
+  const placements = lines.reduce((sum, line) => sum + line.quantity, 0);
+  return (
+    <details className="bom-unloaded" data-unloaded={placements} open>
+      <summary className="plan-errors">
+        {integer.format(placements)} {placements === 1 ? "placement" : "placements"} not loaded
+      </summary>
+      <p>
+        The world file holds {placements === 1 ? "a placement" : "placements"} this catalog has no
+        part or colour for, so {placements === 1 ? "its" : "their"} parts aren't in this list or the
+        Rebrickable and BrickLink files. The plain CSV lists {placements === 1 ? "it" : "them"}.
+      </p>
+      <ul>
+        {lines.map((line) => (
+          <li key={`${line.ref}-${line.ldrawColor}`} data-part={line.ref}>
+            {line.quantity}× {line.label}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function UnmappedLines({ catalog, name }: { readonly catalog: CatalogBom; readonly name: string }) {
   if (catalog.unmapped.length === 0) return null;
   return (
@@ -202,7 +227,7 @@ export function BomPanel({
   return (
     <section className="bom" aria-label="Parts list">
       <h2>Parts list</h2>
-      <div className="bom-controls">
+      <div className="bom-controls" role="radiogroup" aria-label="Count parts in">
         <label>
           <input
             type="radio"
@@ -271,9 +296,10 @@ export function BomPanel({
         </button>
       </div>
       {error && <p className="error">{error}</p>}
-      {bom && (
-        <>
-          {bom.shopping && <ShoppingLines list={bom.shopping} thumbnails={thumbnails} />}
+      {bom && <UnloadedLines lines={bom.unloaded} />}
+      {bom?.shopping && <ShoppingLines list={bom.shopping} thumbnails={thumbnails} />}
+      <div role="status">
+        {bom && (
           <dl>
             <div>
               <dt>Placements</dt>
@@ -294,6 +320,10 @@ export function BomPanel({
               <dd>{catalogText(bom.bricklink)}</dd>
             </div>
           </dl>
+        )}
+      </div>
+      {bom && (
+        <>
           {bom.tables && <BomTables needs={bom.tables} />}
           <PartsListDownloads title="Whole list" files={bom.files} stem={bom.name} />
           {bom.rebrickable.custom.length > 0 && (

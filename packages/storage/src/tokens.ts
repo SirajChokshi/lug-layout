@@ -6,6 +6,7 @@ import type { PersistentStorage } from "./persistent-storage.ts";
 import type { StorageEstimator } from "./storage-estimate.ts";
 import type { IWorldLocks } from "./world-locks.ts";
 import type { IWorldRepository } from "./world-repository.ts";
+import type { IWorldSaves } from "./world-saves.ts";
 
 export const INDEXED_DB: ServiceIdentifier<IDBFactory> = Symbol.for("brr.storage.IndexedDb");
 export const PERSISTENT_STORAGE: ServiceIdentifier<PersistentStorage | null> = Symbol.for(
@@ -15,6 +16,7 @@ export const WORLD_REPOSITORY: ServiceIdentifier<IWorldRepository> = Symbol.for(
   "brr.storage.WorldRepository",
 );
 export const WORLD_LOCKS: ServiceIdentifier<IWorldLocks> = Symbol.for("brr.storage.WorldLocks");
+export const WORLD_SAVES: ServiceIdentifier<IWorldSaves> = Symbol.for("brr.storage.WorldSaves");
 export const OWNED_PARTS_REPOSITORY: ServiceIdentifier<IOwnedPartsRepository> = Symbol.for(
   "brr.storage.OwnedPartsRepository",
 );

@@ -54,6 +54,9 @@ pub mod trig;
 pub mod vehicle;
 pub mod voxel;
 pub mod wheelset;
+pub mod wire {
+    include!(concat!(env!("OUT_DIR"), "/wire.rs"));
+}
 pub mod zeta16;
 pub mod zip;
 

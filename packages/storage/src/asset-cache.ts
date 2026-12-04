@@ -21,6 +21,7 @@ const STORES: ReadonlyArray<StoreSpec> = [
 export interface IAssetCache {
   get(key: string): Promise<Uint8Array<ArrayBuffer> | undefined>;
   put(key: string, bytes: Uint8Array): Promise<void>;
+  clear(): Promise<void>;
 }
 
 interface AssetEntry {
@@ -130,6 +131,17 @@ export class IndexedDbAssetCache implements IAssetCache {
     return quota === undefined
       ? this.budget
       : Math.min(this.budget, Math.floor(quota * QUOTA_SHARE));
+  }
+
+  async clear(): Promise<void> {
+    const db = await this.database();
+    if (db === null) return;
+    this.touched.clear();
+    const transaction = db.transaction([BYTES_STORE, ENTRY_STORE, LEDGER_STORE], "readwrite");
+    transaction.objectStore(BYTES_STORE).clear();
+    transaction.objectStore(ENTRY_STORE).clear();
+    transaction.objectStore(LEDGER_STORE).delete(LEDGER_KEY);
+    await transactionDone(transaction);
   }
 
   private async read(db: IDBDatabase, key: string): Promise<unknown> {
