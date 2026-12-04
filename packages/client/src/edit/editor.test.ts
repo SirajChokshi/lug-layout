@@ -7847,6 +7847,7 @@ class FailingStudCheckImporter implements IModelImporter {
     onPlaced?.({
       ...shape,
       sections: report.sections,
+      fileInstanceCount: report.instanceCount,
       refusedConnectorRecords: report.refusedConnectorRecords,
       bake: placement,
     });
@@ -19038,10 +19039,7 @@ it("places a level crossing's suggested ramps as real ramp parts in one undoable
     before: { placements: 2, suggested: before.suggested, placed: 0, outlined: 4 * placed },
     placed: before.suggested,
     after: { placements: 2 + placed, suggested: 0, placed, outlined: 0 },
-    ramps: Array.from(
-      { length: placed },
-      () => "4515 Slope Brick 10 6 x 8 in Dark Bluish Grey.ldr",
-    ),
+    ramps: Array.from({ length: placed }, () => "4515 Slope Brick 10 6 x 8, Dark Bluish Grey"),
     undone: before,
   });
 }, 180_000);
