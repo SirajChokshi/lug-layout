@@ -10,17 +10,17 @@ import {
   issueTally,
   issueTallyText,
   lduFromMm,
-  lowestFreeTableNumber,
+  freeTableName,
   placedTableCounts,
   roomOriginCentredOn,
   studsText,
-  tableName,
   type HeldItemView,
   type IEditor,
   type IEditorCamera,
   type IPlanService,
   type IPlanSheetService,
   type ISheetSets,
+  type IssueSeverity,
   type IssueTally,
   type MmRect,
   type PlanIssue,
@@ -35,16 +35,18 @@ import {
   type VenueItems,
   type VenueList,
 } from "@brr/client";
-import { memo, useId, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { memo, useEffect, useId, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { downloadBlob } from "./download.ts";
 import { PrintSheets } from "./print-sheets.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
+import { useSettledText } from "./use-settled-text.ts";
 
 const DEFAULT_ROOM_MM = { width: 4000, depth: 3000 } as const;
 const DEFAULT_TABLE: MmRect = { x: 800, z: 800, width: 2400, depth: 1200 };
 const DEFAULT_OBSTACLE: MmRect = { x: 0, z: 0, width: 400, depth: 400 };
 const DEFAULT_AISLE: MmRect = { x: 0, z: 0, width: 1200, depth: 1200 };
 const FOLDED_PAST = 8;
+const VERDICT_HOLD_MS = 1000;
 
 function CommitInput<T>({
   value,
@@ -373,9 +375,11 @@ function planGlance(active: PlanRegion | null, plans: IPlanService): string {
 function NewPlanForm({
   camera,
   plans,
+  onMade,
 }: {
   readonly camera: IEditorCamera;
   readonly plans: IPlanService;
+  readonly onMade: (planId: string) => void;
 }) {
   const [width, setWidth] = useState<number>(DEFAULT_ROOM_MM.width);
   const [depth, setDepth] = useState<number>(DEFAULT_ROOM_MM.depth);
@@ -395,6 +399,7 @@ function NewPlanForm({
             ...roomOriginCentredOn(target.x, target.z, width, depth),
           });
           camera.viewPlan(id);
+          onMade(id);
         }}
       >
         New plan here
@@ -537,7 +542,7 @@ function TablesEditor({
         data-action="add-table"
         onClick={() =>
           plans.addTable(plan.id, {
-            name: tableName(lowestFreeTableNumber(plan.footprint.tables)),
+            name: freeTableName(plan.footprint.tables),
             rect: DEFAULT_TABLE,
             heightMm: plan.footprint.tables[0]?.heightMm ?? DEFAULT_TABLE_HEIGHT_MM,
           })
@@ -976,6 +981,47 @@ function placementsText(count: number): string {
   return `${count} ${count === 1 ? "placement" : "placements"}`;
 }
 
+const SEVERITY_WORDS: Readonly<Record<IssueSeverity, string>> = {
+  error: "Error",
+  warning: "Warning",
+};
+
+function SeverityMark({ severity }: { readonly severity: IssueSeverity }) {
+  switch (severity) {
+    case "error":
+      return (
+        <svg className="plan-severity-mark" viewBox="0 0 16 16" aria-hidden="true">
+          <circle cx="8" cy="8" r="7" />
+          <path d="M5.5 5.5l5 5m0-5l-5 5" />
+        </svg>
+      );
+    case "warning":
+      return (
+        <svg className="plan-severity-mark" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M8 1 15.5 14.5H.5z" />
+          <path d="M8 6v4.5m0 1.75v.5" />
+        </svg>
+      );
+    default: {
+      const unhandled: never = severity;
+      throw new Error(`unhandled issue severity ${String(unhandled)}`);
+    }
+  }
+}
+
+function SeverityTag({ severity }: { readonly severity: IssueSeverity }) {
+  return (
+    <span className="plan-severity" data-severity={severity}>
+      <SeverityMark severity={severity} />
+      {SEVERITY_WORDS[severity]}
+    </span>
+  );
+}
+
+function worstSeverity(issues: ReadonlyArray<PlanIssue>): IssueSeverity {
+  return issues.some((issue) => issue.severity === "error") ? "error" : "warning";
+}
+
 function IssueRow({
   issue,
   onShow,
@@ -983,10 +1029,15 @@ function IssueRow({
   readonly issue: PlanIssue;
   readonly onShow: ShowPlacements;
 }) {
+  const text = (
+    <>
+      <SeverityTag severity={issue.severity} /> {issue.message}
+    </>
+  );
   return (
     <li data-rule={issue.rule} data-severity={issue.severity}>
       {issue.placements.length === 0 ? (
-        <span className="plan-issue">{issue.message}</span>
+        <span className="plan-issue">{text}</span>
       ) : (
         <button
           type="button"
@@ -994,7 +1045,7 @@ function IssueRow({
           title="Select and frame"
           onClick={() => onShow(issue.placements)}
         >
-          {issue.message}
+          {text}
         </button>
       )}
     </li>
@@ -1012,16 +1063,17 @@ function IssueGroupRow({
 }) {
   const [open, setOpen] = useState(false);
   const [first] = issues;
+  const severity = worstSeverity(issues);
   return (
     <li
       data-rule={first?.rule}
-      data-severity={first?.severity}
+      data-severity={severity}
       data-issue-group={group.label}
       data-issue-group-count={issues.length}
     >
       <details onToggle={(event) => setOpen(event.currentTarget.open)}>
         <summary>
-          {group.label} · {placementsText(issues.length)}
+          <SeverityTag severity={severity} /> {group.label} · {placementsText(issues.length)}
         </summary>
         {open && (
           <>
@@ -1094,6 +1146,8 @@ function PlanChecks({
   const unmeasured = plans.unmeasuredCount(planId);
   const customParts = plans.customParts(planId);
   const byRule: IssuesByRule = Map.groupBy(issues, (issue) => issue.rule);
+  const verdict = verdictText(plans, planId, tally);
+  const announced = useSettledText(`Plan rules: ${verdict}`, VERDICT_HOLD_MS, planId);
   const show: ShowPlacements = (placements) => {
     editor.selectPlacements(placements);
     const selection = editor.snapshot().selection;
@@ -1108,9 +1162,12 @@ function PlanChecks({
           data-plan-errors={tally.errors}
           data-plan-warnings={tally.warnings}
         >
-          {verdictText(plans, planId, tally)}
+          {verdict}
         </span>
       </h3>
+      <p className="visually-hidden" role="status" aria-atomic="true">
+        {announced}
+      </p>
       <IssueRows issues={byRule.get("unchecked") ?? NO_ISSUES} onShow={show} />
       <ul className="plan-checks">
         {failingFirst(byRule).map((rule) => {
@@ -1356,6 +1413,13 @@ export function PlanPanel({
   const [open, setOpen] = useState(true);
   const [openedFor, setOpenedFor] = useState<string | null>(null);
   const activeId = active?.id ?? null;
+  const heading = useRef<HTMLElement>(null);
+  const headingToFocus = useRef<string | null>(null);
+  useEffect(() => {
+    if (headingToFocus.current === null || headingToFocus.current !== activeId) return;
+    headingToFocus.current = null;
+    heading.current?.focus();
+  });
   if (activeId !== openedFor) {
     setOpenedFor(activeId);
     if (activeId !== null) setOpen(true);
@@ -1368,7 +1432,7 @@ export function PlanPanel({
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary>
+      <summary ref={heading}>
         <h2>Plan</h2>
         <span className="plan-glance">{planGlance(active, plans)}</span>
       </summary>
@@ -1417,7 +1481,13 @@ export function PlanPanel({
       )}
       <PlanFiles editor={editor} plan={active} ready={ready} readOnly={readOnly} />
       <PlanEdits readOnly={readOnly}>
-        <NewPlanForm camera={camera} plans={plans} />
+        <NewPlanForm
+          camera={camera}
+          plans={plans}
+          onMade={(planId) => {
+            headingToFocus.current = planId;
+          }}
+        />
       </PlanEdits>
     </details>
   );
