@@ -848,7 +848,7 @@ it(
         ]),
       );
 
-      expect(along.view).toMatchObject({ replaces: 0, noFit: false });
+      expect(along.view).toMatchObject({ replaces: 0, noFit: null });
       expect(along.outcome.change).toEqual({ lift: [], lay: [] });
       expect(traced.records()).toEqual(before);
       expect(laidTurnouts(looped).length).toBeGreaterThan(0);
