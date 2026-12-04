@@ -13,6 +13,7 @@ export { isRot90, rot90Cos, rot90Sin, type Rot90 } from "./rot90.ts";
 export {
   LATTICE_LIMITS,
   isLatticePose,
+  isPlacementLdu,
   isPlacementPose,
   isStudLatticeLdu,
   offStudLatticeLdu,
