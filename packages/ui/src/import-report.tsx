@@ -294,7 +294,8 @@ export function ImportReportDetails({
   });
   const notDrawnInstances = notDrawn.reduce((sum, { part }) => sum + part.instances, 0);
   const hasLooseGeometry = report.looseGeometry.length > 0;
-  const title = report.sections[0]?.title ?? report.fileName;
+  const [first] = report.sections;
+  const title = first?.title || first?.name || report.fileName;
   return (
     <section className="module-report" data-file={report.fileName}>
       <h2>{report.fileName}</h2>
