@@ -13,8 +13,10 @@ import {
   type CatalogPart,
   type BundleSource,
   type CompilerVehicles,
+  type ElementExistenceFile,
   type LibraryBakeIndexRef,
   type LibraryConnectorsIndexRef,
+  type LibraryFilesRef,
   type LibraryPartsFile,
   type OmrSetsFile,
   type ShadowLibraryIndexRef,
@@ -74,6 +76,7 @@ export interface PartShapeAsset {
   readonly outline: PlanOutline | null;
   readonly glyph?: Uint8Array;
   readonly cells?: ModelCells;
+  readonly movedFrom?: ReadonlyArray<string>;
 }
 
 export interface PartAsset extends PartShapeAsset {
@@ -219,7 +222,6 @@ export interface ImportTrackContext {
 export interface ImportContext {
   readonly bundleVersion: string;
   readonly source: BundleSource;
-  readonly compilerPath: string;
   readonly connectorIndexes: ConnectorIndexPaths;
   readonly unofficialAllowlist: ReadonlyArray<string>;
   readonly studPrimitiveNames: ReadonlyArray<string>;
@@ -235,6 +237,7 @@ export interface ImportContext {
   readonly libraryBake: LibraryBakeIndexRef | null;
   readonly libraryConnectors: LibraryConnectorsIndexRef | null;
   readonly shadowLibrary: ShadowLibraryIndexRef | null;
+  readonly libraryFiles: LibraryFilesRef | null;
 }
 
 export interface CompiledPartGlb {
@@ -296,6 +299,7 @@ export interface IPartBundleLoader {
   loadRollingDiagnostics(lod: BundleLod): Promise<RollingDiagnosticsFile | null>;
   loadLibraryParts(lod: BundleLod): Promise<LibraryPartsFile | null>;
   loadOmrSets(lod: BundleLod): Promise<OmrSetsFile | null>;
+  loadElementExistence(lod: BundleLod): Promise<ElementExistenceFile | null>;
 }
 
 export interface IAssetFetcher {
