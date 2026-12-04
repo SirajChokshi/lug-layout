@@ -18,19 +18,17 @@ import {
   type StudioSource,
 } from "@brr/import";
 import type { BundleLod } from "@brr/schema/bundle";
-import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { promisify } from "node:util";
+import { readdir, readFile } from "node:fs/promises";
 import { afterEach, expect, TestRunner } from "vitest";
+import {
+  archiveLibrary,
+  missingTestLibrary,
+  pinnedArchive,
+  type ReadLibraryArchive,
+} from "./ldraw-library-archive.test-support.ts";
 import type { IModelImporter } from "./worker-model-importer.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
-const ldrawLock = new URL("../../../../tools/asset-pipeline/ldraw.lock.json", import.meta.url);
-const catalogRoot = new URL("../../../../.cache/catalog/", import.meta.url);
-const LDRAW_ARCHIVE = "ldraw-library";
-const runFile = promisify(execFile);
 const pinnedLibraries = [
   new URL("../../../../.cache/ldraw/", import.meta.url),
   new URL("../../../../.cache/ldraw-audit/", import.meta.url),
@@ -38,21 +36,46 @@ const pinnedLibraries = [
 const pinnedOmr = new URL("../../../../.cache/omr/", import.meta.url);
 const HTTP_NOT_FOUND = 404;
 const LDRAW_PATH = /\/ldraw\/(?<path>.+)$/u;
-const RUNNING_IMPORTS_TIMEOUT_MS = 120_000;
-const runningImports = new Set<Promise<unknown>>();
+const LEAKED_IMPORT_HELP = "await every import a test starts";
 
-afterEach(async () => {
-  await Promise.allSettled(runningImports);
+interface RunningImport {
+  readonly test: unknown;
+  readonly file: string;
+  readonly record: OutsidePartFailure;
+}
+
+const runningImports = new Map<Promise<unknown>, RunningImport>();
+
+function leakedImports(test: unknown): Map<OutsidePartFailure, string[]> {
+  const leaked = new Map<OutsidePartFailure, string[]>();
+  for (const [running, { test: startedIn, file, record }] of runningImports) {
+    if (startedIn !== test) continue;
+    runningImports.delete(running);
+    leaked.set(record, [
+      ...(leaked.get(record) ?? []),
+      `${file} was still importing when its test ended`,
+    ]);
+  }
+  return leaked;
+}
+
+afterEach(() => {
+  const leaked = leakedImports(TestRunner.getCurrentTest());
+  for (const [record, issues] of leaked) record(issues, LEAKED_IMPORT_HELP);
   const declarations = runningTestDeclarations;
   runningTestDeclarations = null;
-  if (declarations === null) return;
+  if (declarations === null || leaked.size > 0) return;
   for (const [record, issues] of unusedDeclarations(declarations)) {
     record(issues, UNUSED_DECLARATION_HELP);
   }
-}, RUNNING_IMPORTS_TIMEOUT_MS);
+});
 
-function keptInItsTest<T>(running: Promise<T>): Promise<T> {
-  runningImports.add(running);
+function keptInItsTest<T>(
+  running: Promise<T>,
+  file: string,
+  record: OutsidePartFailure,
+): Promise<T> {
+  runningImports.set(running, { test: TestRunner.getCurrentTest(), file, record });
   const settled = (): void => {
     runningImports.delete(running);
   };
@@ -92,116 +115,6 @@ function pinnedPaths(): Promise<ReadonlySet<string>> {
     return paths;
   })();
   return pinnedPathsRead;
-}
-
-interface ArchivePin {
-  readonly source: { readonly repo: string; readonly commit: string; readonly root: string };
-  readonly files: Readonly<Record<string, string>>;
-}
-
-export interface LibraryArchive {
-  readonly file: string;
-  readonly root: string;
-  readonly sha256: string;
-}
-
-export type ReadLibraryArchive = () => Promise<LibraryArchive>;
-
-const testLibraryRoot = fileURLToPath(
-  new URL("../../../../.cache/test-ldraw-library/", import.meta.url),
-);
-const STAGING_PREFIX = "staging-";
-const RESTORE_ARCHIVE_HELP = "run pnpm --filter @brr/asset-pipeline restore-ldraw";
-
-class MissingTestLibrary extends Error {}
-
-function missingTestLibrary(error: unknown): MissingTestLibrary | null {
-  for (let cause = error; cause instanceof Error; cause = cause.cause) {
-    if (cause instanceof MissingTestLibrary) return cause;
-  }
-  return null;
-}
-
-async function present(path: string): Promise<boolean> {
-  return stat(path).then(
-    () => true,
-    () => false,
-  );
-}
-
-async function removeOtherPins(library: string): Promise<void> {
-  const root = dirname(library);
-  for (const entry of await readdir(root)) {
-    if (entry === basename(library) || entry.startsWith(STAGING_PREFIX)) continue;
-    await rm(join(root, entry), { recursive: true, force: true });
-  }
-}
-
-export async function extractLibraryArchive(
-  archive: string,
-  root: string,
-  library: string,
-): Promise<void> {
-  if (await present(join(library, "parts"))) return;
-  if (!(await present(archive))) {
-    throw new MissingTestLibrary(
-      `the pinned LDraw library archive ${archive} is missing: ${RESTORE_ARCHIVE_HELP}`,
-    );
-  }
-  await mkdir(dirname(library), { recursive: true });
-  const staging = await mkdtemp(join(dirname(library), STAGING_PREFIX));
-  const removeStaging = () => rm(staging, { recursive: true, force: true });
-  await runFile("tar", [
-    "-xzf",
-    archive,
-    "-C",
-    staging,
-    `--strip-components=${root.split("/").length}`,
-    `${root}/parts`,
-    `${root}/p`,
-  ]).catch(async (error: unknown) => {
-    await removeStaging();
-    throw error;
-  });
-  const renamed = await rename(staging, library).then(
-    () => true,
-    async () => {
-      await removeStaging();
-      return false;
-    },
-  );
-  if (renamed) await removeOtherPins(library);
-}
-
-const pinnedArchive: ReadLibraryArchive = async () => {
-  const lock = JSON.parse(await readFile(ldrawLock, "utf8")) as {
-    readonly catalog?: Readonly<Record<string, ArchivePin>>;
-  };
-  const pin = lock.catalog?.[LDRAW_ARCHIVE];
-  const [file, sha256] = Object.entries(pin?.files ?? {})[0] ?? [];
-  if (pin === undefined || file === undefined || sha256 === undefined) {
-    throw new Error("ldraw.lock.json pins no LDraw library archive");
-  }
-  return {
-    file: fileURLToPath(new URL(`${LDRAW_ARCHIVE}/${file}`, catalogRoot)),
-    root: `${pin.source.repo.split("/").at(-1)}-${pin.source.commit}/${pin.source.root}`,
-    sha256,
-  };
-};
-
-const extractedLibraries = new Map<string, Promise<URL>>();
-
-function archiveLibrary({ file, root, sha256 }: LibraryArchive): Promise<URL> {
-  const key = `${file}\u0000${sha256}`;
-  let library = extractedLibraries.get(key);
-  if (library === undefined) {
-    const directory = join(testLibraryRoot, sha256);
-    library = extractLibraryArchive(file, root, directory).then(() =>
-      pathToFileURL(`${directory}/`),
-    );
-    extractedLibraries.set(key, library);
-  }
-  return library;
 }
 
 const SUBFILE_LINE = /^\s*1(?:\s+\S+){13}\s+(?<file>\S.*?)\s*$/u;
@@ -577,16 +490,20 @@ export class InThreadModelImporter implements IModelImporter {
   }
 
   importText(fileName: string, text: string, lod: BundleLod = "standard"): Promise<ImportResult> {
-    return keptInItsTest(this.imported(fileName, text, lod));
+    return keptInItsTest(this.imported(fileName, text, lod), fileName, this.recordFailure);
   }
 
   private async imported(fileName: string, text: string, lod: BundleLod): Promise<ImportResult> {
     const declarations = testDeclarations();
+    const startedIn = TestRunner.getCurrentTest();
+    const record: OutsidePartFailure = (issues, help) => {
+      if (TestRunner.getCurrentTest() === startedIn) this.recordFailure(issues, help);
+    };
     const { context, result, dropped } = await this.compiled(fileName, text, lod).catch(
       (error: unknown) => {
         declarations?.failed.add(fileName);
         const missing = missingTestLibrary(error);
-        if (missing !== null) this.recordFailure([`${fileName}: ${missing.message}`], null);
+        if (missing !== null) record([`${fileName}: ${missing.message}`], null);
         throw error;
       },
     );
@@ -602,7 +519,7 @@ export class InThreadModelImporter implements IModelImporter {
     });
     if (issues.length > 0) {
       declarations?.failed.add(fileName);
-      this.recordFailure(issues);
+      record(issues);
       throw new Error(outsidePartMessage(issues));
     }
     return result;
