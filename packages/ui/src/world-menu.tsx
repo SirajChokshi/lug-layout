@@ -7,6 +7,7 @@ import {
   type IEditor,
   type IStarterWorlds,
   type ModelImportView,
+  type UnloadedView,
   type WorldFileView,
 } from "@brr/client";
 import type { WorldIndexEntry } from "@brr/schema/world";
@@ -95,6 +96,41 @@ function WorldRow({
         Delete
       </button>
     </li>
+  );
+}
+
+function UnloadedList({
+  editor,
+  unloaded,
+  readOnly,
+}: {
+  readonly editor: IEditor;
+  readonly unloaded: ReadonlyArray<UnloadedView>;
+  readonly readOnly: boolean;
+}) {
+  if (unloaded.length === 0) return null;
+  const onDelete = (item: UnloadedView): void => {
+    if (window.confirm(`Delete ${item.label} from this world? This can't be undone.`)) {
+      editor.removeUnloaded(item.id);
+    }
+  };
+  return (
+    <details className="world-unloaded">
+      <summary>{integer.format(unloaded.length)} not loaded</summary>
+      <p className="world-note">
+        Kept in the world file but not drawn or counted. They're marked where they stand.
+      </p>
+      <ul>
+        {unloaded.map((item) => (
+          <li key={item.id} data-unloaded={item.id}>
+            <span>{item.label}</span>
+            <button type="button" disabled={readOnly} onClick={() => onDelete(item)}>
+              Delete
+            </button>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
@@ -240,6 +276,7 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
           )}
         </p>
       )}
+      <UnloadedList editor={editor} unloaded={snapshot.unloaded} readOnly={readOnly} />
       {storageError !== null && (
         <p className="world-warning" data-storage="unavailable" title={storageError}>
           Storage unavailable

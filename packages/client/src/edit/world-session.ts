@@ -251,6 +251,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   importedCredits(): ReadonlyArray<WorldImportCredit>;
   validate(stored: StoredContents): ReadonlyArray<Issue>;
   load(stored: StoredContents): Promise<ReadonlyArray<Issue>>;
+  openedWithOlderNumbers(): boolean;
   reload(stored: StoredContents): Promise<ReadonlyArray<Issue>>;
   addImportedModel(
     file: LibraryImport,
@@ -292,6 +293,10 @@ export interface IWorldSession extends IWorldFiles {
   trackEdited(lifted: ReadonlyArray<TrackPieceAt>): void;
   notesEdited(): void;
   documentEdited(): void;
+  unloadedRemoved(
+    placements: ReadonlyArray<Pick<PlacementRecordV2, "x" | "z">>,
+    track: ReadonlyArray<TrackRecordV2>,
+  ): void;
   plansEdited(plans: PlanState): void;
   groupsEdited(change: AppliedGroupChange): void;
   pollCamera(): void;
@@ -656,6 +661,18 @@ export class WorldSession implements IWorldSession {
 
   documentEdited(): void {
     if (this.state.readOnly) return;
+    this.documentDirty = true;
+    this.scheduleSave();
+  }
+
+  unloadedRemoved(
+    placements: ReadonlyArray<Pick<PlacementRecordV2, "x" | "z">>,
+    track: ReadonlyArray<TrackRecordV2>,
+  ): void {
+    if (this.state.readOnly) return;
+    for (const { x, z } of placements) this.dirty.touch(x, z);
+    this.dirty.touchTrack(track);
+    this.dirty.touchTrack(this.editedWorld().contents().track);
     this.documentDirty = true;
     this.scheduleSave();
   }
@@ -1048,6 +1065,11 @@ export class WorldSession implements IWorldSession {
       shards: manifest.shards.length,
       save: id === null ? "off" : "saved",
     });
+    if (this.canSave() && this.editedWorld().openedWithOlderNumbers()) {
+      this.dirty.touchShards(manifest.shards.map((entry) => entry.superChunk));
+      this.consistsDirty = true;
+      this.scheduleSave();
+    }
   }
 
   private async loadWorld(id: string, opening: WorldOpening = "opened"): Promise<void> {
