@@ -8,6 +8,7 @@ export {
   directColorSrgb,
   isDirectColor,
 } from "./colors.ts";
+export { lowestLdrawCodeOfRebrickableColor } from "./crosswalk.ts";
 export { DEFAULT_FETCH_POOL_POLICY, type FetchPoolPolicy } from "./fetch-pool.ts";
 export { importTrackContext } from "./import-track-context.ts";
 export type { ILibraryPartCatalog, LibraryPartList } from "./library-part-catalog.ts";
