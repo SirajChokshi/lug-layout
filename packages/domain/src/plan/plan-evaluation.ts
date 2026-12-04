@@ -41,6 +41,7 @@ import {
   NO_ROW,
   PlanRows,
   RowList,
+  SUPPORT_UNMEASURED,
   TRACK_SEGMENT,
 } from "./plan-rows.ts";
 import {
@@ -52,7 +53,12 @@ import {
   type SeamTally,
 } from "./seam-meetings.ts";
 import { trackIssue, TrackIssueRows } from "./track-issue-rows.ts";
-import { unloadedInRoom, unloadedIssue, type UnloadedPoint } from "./unloaded-placements.ts";
+import {
+  pointInRoom,
+  unloadedInRoom,
+  unloadedIssue,
+  type UnloadedPoint,
+} from "./unloaded-placements.ts";
 import type { TrackOutline } from "./track-outline.ts";
 
 type RunOf = (row: number) => ReadonlyArray<TrackOutline> | null;
@@ -65,6 +71,12 @@ const NO_SOURCES: ReadonlySet<number> = new Set();
 interface UnsupportedSources {
   readonly itself: ReadonlySet<number>;
   readonly carriedTrack: ReadonlySet<number>;
+  readonly unmeasured: ReadonlySet<number>;
+}
+
+function unmeasuredRow(rows: PlanRows, row: number): number {
+  const flagged = ((rows.facts[row * FACT_STRIDE + FACT_FLAGS] ?? 0) & FLAG_UNMEASURED) !== 0;
+  return flagged || rows.unsupported[row] === SUPPORT_UNMEASURED ? 1 : 0;
 }
 
 function sameOutlines(a: ReadonlyArray<TrackOutline>, b: ReadonlyArray<TrackOutline>): boolean {
@@ -167,7 +179,7 @@ class RegionState {
     tallySeamMeetings(this.ctx.seams.edges, rows.meetings[row] ?? NO_MEETINGS, sign, this.seams);
     this.roadJoined += sign * (facts[at + FACT_ROAD_JOINED] ?? 0);
     this.roadMismatched += sign * (facts[at + FACT_ROAD_MISMATCHED] ?? 0);
-    this.unmeasured += sign * ((facts[at + FACT_FLAGS] ?? 0) & FLAG_UNMEASURED);
+    this.unmeasured += sign * unmeasuredRow(rows, row);
     this.unmappedRebrickable += sign * (facts[at + FACT_UNMAPPED_REBRICKABLE] ?? 0);
     this.unmappedBrickLink += sign * (facts[at + FACT_UNMAPPED_BRICKLINK] ?? 0);
     this.customParts += sign * (facts[at + FACT_CUSTOM_PARTS] ?? 0);
@@ -267,7 +279,7 @@ function factsOf(rows: PlanRows, row: number): PlacementFacts {
   const segment = facts[at + FACT_OVERLAP_SEGMENT] ?? -1;
   const partner = segment < 0 ? NO_ROW : rows.find(segment, facts[at + FACT_OVERLAP_SOURCE] ?? -1);
   return {
-    unmeasured: ((facts[at + FACT_FLAGS] ?? 0) & FLAG_UNMEASURED) !== 0,
+    unmeasured: unmeasuredRow(rows, row) === 1,
     overlapWith:
       segment < 0 ? null : partner === NO_ROW ? "another placement" : rows.labelOf(partner),
     roadJoinedCells: facts[at + FACT_ROAD_JOINED] ?? 0,
@@ -449,7 +461,14 @@ export class PlanEvaluation {
   }
 
   unloadedCount(region: number): number {
-    return unloadedInRoom(this.state(region).ctx.room, this.unloaded).length;
+    const { room } = this.state(region).ctx;
+    const unloaded = this.unloaded;
+    let count = 0;
+    for (let i = 0; i < unloaded.length; i++) {
+      const point = unloaded[i];
+      if (point !== undefined && pointInRoom(room, point.x, point.z)) count++;
+    }
+    return count;
   }
 
   setUnloaded(points: ReadonlyArray<UnloadedPoint>): void {
@@ -627,20 +646,27 @@ export class PlanEvaluation {
     segment: number,
     itself: ReadonlySet<number>,
     carriedTrack: ReadonlySet<number>,
+    unmeasured: ReadonlySet<number>,
   ): boolean {
     const known = this.unsupportedSources.get(segment);
     if (
       sameMembers(known?.itself ?? NO_SOURCES, itself) &&
-      sameMembers(known?.carriedTrack ?? NO_SOURCES, carriedTrack)
+      sameMembers(known?.carriedTrack ?? NO_SOURCES, carriedTrack) &&
+      sameMembers(known?.unmeasured ?? NO_SOURCES, unmeasured)
     ) {
       return false;
     }
     this.unsupportedSources.set(segment, {
       itself: new Set(itself),
       carriedTrack: new Set(carriedTrack),
+      unmeasured: new Set(unmeasured),
     });
     const rows = this.rows;
     const wanted = new Map<number, number>();
+    for (const source of unmeasured) {
+      const row = rows.find(segment, source);
+      if (row !== NO_ROW) wanted.set(row, SUPPORT_UNMEASURED);
+    }
     for (const source of carriedTrack) {
       const row = rows.find(segment, source);
       if (row !== NO_ROW) wanted.set(row, CARRIED_TRACK_NOT_HELD);
@@ -709,7 +735,8 @@ export class PlanEvaluation {
     const sources = this.unsupportedSources.get(segment);
     if (!sources) return HELD;
     if (sources.itself.has(source)) return NOT_HELD;
-    return sources.carriedTrack.has(source) ? CARRIED_TRACK_NOT_HELD : HELD;
+    if (sources.carriedTrack.has(source)) return CARRIED_TRACK_NOT_HELD;
+    return sources.unmeasured.has(source) ? SUPPORT_UNMEASURED : HELD;
   }
 
   private reflag(row: number, unsupported: number): void {
@@ -900,7 +927,7 @@ export class PlanEvaluation {
   private addRow(delta: PlanDelta, entry: number): void {
     const segment = delta.writeSegment[entry] ?? 0;
     const source = delta.writeSource[entry] ?? 0;
-    const row = this.rows.add(segment, source);
+    const row = this.rows.add(segment, source, delta.writeRank[entry] ?? source);
     this.fit();
     this.copyRow(delta, entry, row);
     const held = this.unsupportedOf(segment, source);
@@ -993,7 +1020,7 @@ export class PlanEvaluation {
       const was = this.before[r] ?? 0;
       const now = state.issues[row] ?? 0;
       if (was > 0 && now === 0) state.flagged.unlink(this.rows, row);
-      else if (was === 0 && now > 0) state.flagged.linkInOrder(this.rows, row);
+      else if (was === 0 && now > 0) state.flagged.link(this.rows, row);
       if (was > 0 || now > 0) state.issueVersion++;
     }
     const flaggedNow = this.flagged[row] ?? 0;
@@ -1001,7 +1028,7 @@ export class PlanEvaluation {
       this.flaggedRows.unlink(this.rows, row);
       this.flaggedMembershipChanged = true;
     } else if (flaggedBefore === 0 && flaggedNow > 0) {
-      this.flaggedRows.linkInOrder(this.rows, row);
+      this.flaggedRows.link(this.rows, row);
       this.flaggedMembershipChanged = true;
     } else if (flaggedBefore > 0) {
       this.flaggedBoxChanged = true;

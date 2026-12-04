@@ -1,0 +1,4 @@
+{
+  "units": { "sixteenthsPerLdu": 16 },
+  "identify": { "limitLdu": 0.0005 }
+}

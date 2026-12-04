@@ -4,10 +4,10 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
-use brick_compile::affine::Affine;
 use brick_compile::bake::{FarVoxels, ModelBaker};
 use brick_compile::model::ModelInstance;
 use brick_compile::voxel::VoxelError;
+use brick_math::affine::Affine;
 use common::fixture_library;
 
 const BRICK_2X4: &str = "3001.dat";

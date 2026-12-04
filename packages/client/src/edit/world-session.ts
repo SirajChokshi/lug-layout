@@ -61,12 +61,14 @@ import {
   type WorldShardV2,
 } from "@brr/schema/world";
 import {
+  ASSET_CACHE,
   IMPORT_COMPACTOR,
   WORLD_LOCKS,
   WORLD_REPOSITORY,
   WORLD_SAVES,
   WorldNotStored,
   contentSha256,
+  type IAssetCache,
   type IImportCompactor,
   type ImportCompaction,
   type IWorldLocks,
@@ -103,7 +105,7 @@ import {
   PLAN_SHEET_SERVICE,
   TRADEMARK_DISCLAIMER,
 } from "../tokens.ts";
-import { errorText } from "./error-text.ts";
+import { errorText, storageIsFull } from "./error-text.ts";
 import { idleSlices, idleTime } from "./idle-time.ts";
 import { exportFileName } from "./export-file-name.ts";
 import { frameVariantFile, type FrameSource } from "./frame-variant.ts";
@@ -112,7 +114,6 @@ import { creditsForExport } from "./world-credits.ts";
 
 const WORLD_ARCHIVE_EXTENSION = "brr.zip";
 const PLAN_ARCHIVE_EXTENSION = "brrplan.zip";
-
 function restoredWorldText(name: string): string {
   return `This browser cleared the saved copy of ${name}. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.`;
 }
@@ -124,10 +125,15 @@ function keptFirstWorldText(opened: string, reason: string): string {
 }
 
 function modelImportFailure(file: string, error: unknown): string {
-  if (error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved) {
-    return `Couldn't import ${file}: ${error.message}. Try again.`;
-  }
-  return `model import failed: ${errorText(error)}`;
+  const retry =
+    error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved
+      ? " Try again."
+      : "";
+  return `Couldn't import ${file}: ${errorText(error)}.${retry}`;
+}
+
+function importedFileStoreFailure(file: string, error: unknown): string {
+  return `${file} was added, but it couldn't be stored on this device (${errorText(error)}), so this world can't reopen with it after a reload. Export the world while this tab holds it.`;
 }
 
 function modelImportFailureKey(fileName: string): string {
@@ -294,6 +300,7 @@ const CAMERA_SAVE_DELAY_MS = 500;
 const NOT_FOLLOWING = (): void => undefined;
 const UNSEEN = Number.NaN;
 const FIRST_WORLD_NAME = "World 1";
+const REPLACES_UNTOUCHED_FIRST_WORLD = true;
 const NOTHING_STORED: StoredContents = {
   shards: [],
   consists: [],
@@ -478,6 +485,7 @@ export class WorldSession implements IWorldSession {
     @inject(BOM_SERVICE) private readonly boms: IBomService,
     @inject(EVENT_DETAILS) private readonly events: Pick<IEventDetails, "event" | "restore">,
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "table" | "reset">,
+    @inject(ASSET_CACHE) private readonly assets: Pick<IAssetCache, "clear">,
     @inject(IMPORT_COMPACTOR) private readonly compactor: IImportCompactor,
     @inject(PLAN_SERVICE) private readonly planService: Pick<IPlanService, "onRenamed" | "plans">,
   ) {}
@@ -663,6 +671,16 @@ export class WorldSession implements IWorldSession {
     void this.inFileQueue(() => this.saveNow());
   };
 
+  private async withRoomToStore<T>(store: () => Promise<T>): Promise<T> {
+    try {
+      return await store();
+    } catch (error) {
+      if (!storageIsFull(error)) throw error;
+      await this.assets.clear().catch(() => undefined);
+      return store();
+    }
+  }
+
   private canSave(): boolean {
     return (
       this.current !== null &&
@@ -700,19 +718,20 @@ export class WorldSession implements IWorldSession {
     try {
       let restored = false;
       const { id } = current;
-      const summary = await this.repository
-        .save(id, {
-          header: this.header(current),
-          put: change.put,
-          drop: change.drop,
-          putNotes: noteChange.put,
-          dropNotes: noteChange.drop,
-        })
-        .catch(async (error: unknown) => {
+      const worldChange = {
+        header: this.header(current),
+        put: change.put,
+        drop: change.drop,
+        putNotes: noteChange.put,
+        dropNotes: noteChange.drop,
+      };
+      const summary = await this.withRoomToStore(() => this.repository.save(id, worldChange)).catch(
+        async (error: unknown) => {
           if (!(error instanceof WorldNotStored)) throw error;
           restored = true;
           return this.restoreClearedWorld(current, id);
-        });
+        },
+      );
       this.savedNotes.accept(noteChange);
       const rewritten =
         change.put.length + change.drop.length + noteChange.put.length + noteChange.drop.length;
@@ -1221,11 +1240,17 @@ export class WorldSession implements IWorldSession {
   }
 
   importWorld(bytes: Uint8Array): Promise<boolean> {
-    return this.importArchive(() => this.repository.readArchive(bytes));
+    return this.importArchive(
+      () => this.repository.readArchive(bytes),
+      REPLACES_UNTOUCHED_FIRST_WORLD,
+    );
   }
 
   importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<boolean> {
-    return this.importArchive(() => this.repository.readWorldFiles(files));
+    return this.importArchive(
+      () => this.repository.readWorldFiles(files),
+      REPLACES_UNTOUCHED_FIRST_WORLD,
+    );
   }
 
   async exportPlan(planId: string): Promise<ExportedWorld | null> {
@@ -1492,7 +1517,10 @@ export class WorldSession implements IWorldSession {
     return this.creditsView;
   }
 
-  private importArchive(read: () => Promise<Decoded<WorldFiles>>): Promise<boolean> {
+  private importArchive(
+    read: () => Promise<Decoded<WorldFiles>>,
+    replacesUntouchedFirstWorld: boolean,
+  ): Promise<boolean> {
     return this.fileAction("import", async () => {
       const started = performance.now();
       const archive = await read();
@@ -1514,7 +1542,7 @@ export class WorldSession implements IWorldSession {
         await this.loadShards(null, archive.value, stored, started, "opened");
         return;
       }
-      const replaced = await this.untouchedFirstWorld();
+      const replaced = replacesUntouchedFirstWorld ? await this.untouchedFirstWorld() : null;
       const listed = await this.repository.list();
       const header = worldHeader(manifest);
       const summary = await this.repository.create(
@@ -1606,7 +1634,7 @@ export class WorldSession implements IWorldSession {
               () => this.repository.putImportedFile(file),
               true,
               false,
-              undefined,
+              (error) => importedFileStoreFailure(input.name, error),
               failureKey,
             );
           }
