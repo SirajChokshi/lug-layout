@@ -281,6 +281,25 @@ function TrackParts({ parts }: { readonly parts: ImportReport["track"] }) {
   );
 }
 
+interface OffLatticeGroup {
+  readonly part: string;
+  readonly at: ReadonlyArray<OffLatticePart["at"]>;
+}
+
+const PART_FILE_EXTENSION = /\.dat$/iu;
+
+function byPart(parts: ReadonlyArray<OffLatticePart>): ReadonlyArray<OffLatticeGroup> {
+  const groups = new Map<string, Array<OffLatticePart["at"]>>();
+  for (const { part, at } of parts) {
+    const positions = groups.get(part);
+    if (positions) positions.push(at);
+    else groups.set(part, [at]);
+  }
+  return [...groups]
+    .map(([part, at]) => ({ part, at }))
+    .toSorted((a, b) => b.at.length - a.at.length || a.part.localeCompare(b.part));
+}
+
 function OffLatticeParts({ parts }: { readonly parts: ReadonlyArray<OffLatticePart> }) {
   return (
     <div data-kind="offLattice">
@@ -288,10 +307,15 @@ function OffLatticeParts({ parts }: { readonly parts: ReadonlyArray<OffLatticePa
       <dd>
         {integer.format(parts.length)} {parts.length === 1 ? "part" : "parts"}, left where the file
         puts {parts.length === 1 ? "it" : "them"}:
-        {parts.map(({ part, at }, index) => (
-          <div key={`${index}:${part}`}>
-            <code>{part}</code> at {at.map((ldu) => fileLdu.format(ldu)).join(", ")}
-          </div>
+        {byPart(parts).map(({ part, at }) => (
+          <details key={part} data-part={part}>
+            <summary>
+              <code>{part.replace(PART_FILE_EXTENSION, "")}</code> × {integer.format(at.length)}
+            </summary>
+            {at.map((position, index) => (
+              <div key={index}>{position.map((ldu) => fileLdu.format(ldu)).join(", ")}</div>
+            ))}
+          </details>
         ))}
       </dd>
     </div>
