@@ -111,6 +111,7 @@ import {
   zeta16ToStuds,
   type Pose16,
   planeHypot,
+  planeHypotInto,
 } from "@brr/math";
 import {
   GHOST_PART_PLAIN,
@@ -212,12 +213,7 @@ import {
   type SkippedCatalogModel,
 } from "../catalog/placeable-catalog.ts";
 import type { HeldTrackPose } from "../connect/held-track-turn.ts";
-import {
-  heldOpenEnds,
-  heldPieces,
-  latticeFrame,
-  latticeFrameJoining,
-} from "../connect/model-track-ends.ts";
+import { heldOpenEnds, heldPieces, latticeFrame } from "../connect/model-track-ends.ts";
 import { partBoxes } from "../connect/part-boxes.ts";
 import { FRAME_OFFSET_INTS, FrameSnap } from "../connect/frame-snap.ts";
 import { FrameVariants, type FrameRefusal } from "./frame-variants.ts";
@@ -226,8 +222,6 @@ import type { FrameSource } from "./frame-variant.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
 import {
-  NO_CARRIED_TRACK_JOINS,
-  type CarriedTrackJoins,
   type HoverRefusalHit,
   type LeftJoinView,
   type PlacedModelView,
@@ -307,7 +301,10 @@ import {
   type MovedGroup,
   type PlacementHost,
   type QueryFrameOutcome,
+  type TrackJoinCount,
+  type TrackJoinSpot,
 } from "../placement/placement-query.ts";
+import { HeldEndJoins, NO_HELD_END_PAIR } from "./held-end-joins.ts";
 import { BetweenFrames } from "./between-frames.ts";
 import { LiftCover } from "./lift-cover.ts";
 import {
@@ -2245,6 +2242,12 @@ export class Editor implements IEditor, IEditedWorld {
   private pendingTurnsAtX = 0;
   private pendingTurnsAtZ = 0;
   private readonly snapMates = new MateReport();
+  private readonly heldEndJoins = new HeldEndJoins();
+  private readonly trackJoinCandidate = { x: 0, z: 0, yPlates: 0, rot: 0 };
+  private readonly heldEndAt = new Float64Array(2);
+  private readonly trackJoinSpot = new Float64Array(2);
+  private readonly trackJoinDelta = new Float64Array(2);
+  private readonly trackJoinDistance = new Float64Array(1);
   private readonly snapQuery = new RoadSnapQuery();
   private readonly groupHeight = new FixedHeight();
   private readonly restingHeights: RestingHeights = {
@@ -4213,9 +4216,9 @@ export class Editor implements IEditor, IEditedWorld {
         this.search
           .restingOn(connected.volumes, pose, null)
           .flatMap((owner) => this.placedViewOf(owner) ?? []),
-      trackJoins: (placeable, pose) => this.carriedTrackJoins(placeable, pose),
-      trackJoinPose: (placeable, connected, cursor, yPlates, kept) =>
-        this.trackJoinPose(placeable, connected, cursor, yPlates, kept),
+      trackJoins: (placeable, pose, out) => this.carriedTrackJoins(placeable, pose, out),
+      trackJoinPose: (placeable, connected, cursor, yPlates, kept, out) =>
+        this.trackJoinPose(placeable, connected, cursor, yPlates, kept, out),
       lift: (placeable, connected, window, pose) =>
         this.liftOffer(placeable, connected, window, pose),
       groupAt: (pose) => this.queriedGroupAt(pose),
@@ -5139,33 +5142,46 @@ export class Editor implements IEditor, IEditedWorld {
     cursor: LatticePose,
     yPlates: number,
     kept: KeptJoints,
-  ): LatticePose | null {
+    out: TrackJoinSpot,
+  ): boolean {
     const drawing = this.trackWorld.drawing();
     const carried = this.trackWorld.modelTrack(placeable);
-    const frame = latticeFrame(cursor.x, cursor.z, cursor.rot);
-    if (!drawing || !carried || !frame || drawing.endCount === 0) return null;
-    const open = drawing.endPoses();
-    const held = heldOpenEnds(carried, frame, yPlates);
-    let joining: LatticePose | null = null;
-    let nearest = Number.POSITIVE_INFINITY;
-    for (let e = 0; e < held.length; e++) {
-      const end = held[e];
-      const own = carried.openEnds[e];
-      if (!end || !own) continue;
-      const at = zeta16ToStuds(end.pose.position);
-      const laid = drawing.endNear(at.x * STUD_LDU, at.z * STUD_LDU, null);
-      const laidPose = laid === null ? undefined : open[laid];
-      if (laid === null || !laidPose || drawing.endHeight(laid) !== end.yPlates) continue;
-      const spot = latticeFrameJoining(own, laidPose, cursor.rot);
-      if (!spot) continue;
-      const distance = planeHypot(spot.xLdu - cursor.x, spot.zLdu - cursor.z);
-      if (distance >= nearest) continue;
-      const pose = { x: spot.xLdu, z: spot.zLdu, yPlates, rot: cursor.rot };
-      if (!this.trackJoinAccepted(placeable, connected, pose, kept)) continue;
-      joining = pose;
-      nearest = distance;
+    if (!drawing || !carried || drawing.endCount === 0) return false;
+    if (!Number.isInteger(cursor.x / STUD_LDU) || !Number.isInteger(cursor.z / STUD_LDU)) {
+      return false;
     }
-    return joining;
+    const joins = this.heldEndJoins;
+    joins.prepare(carried, cursor.rot, drawing);
+    const at = this.heldEndAt;
+    const spot = this.trackJoinSpot;
+    const delta = this.trackJoinDelta;
+    const distance = this.trackJoinDistance;
+    const candidate = this.trackJoinCandidate;
+    let joined = false;
+    let nearest = Number.POSITIVE_INFINITY;
+    for (let end = 0; end < joins.ends; end++) {
+      joins.writeEndLdu(end, cursor.x, cursor.z, at);
+      const laid = drawing.endNearAt(at, null);
+      if (laid === null || drawing.endHeight(laid) !== yPlates + joins.heldPlatesOf(end)) continue;
+      const pair = joins.pairWithOpenEnd(end, laid);
+      if (pair === NO_HELD_END_PAIR) continue;
+      joins.writePairSpotLdu(pair, spot);
+      delta[0] = (spot[0] ?? 0) - cursor.x;
+      delta[1] = (spot[1] ?? 0) - cursor.z;
+      planeHypotInto(delta, 0, distance, 0);
+      const candidateDistance = distance[0] ?? Number.POSITIVE_INFINITY;
+      if (candidateDistance >= nearest) continue;
+      candidate.x = spot[0] ?? 0;
+      candidate.z = spot[1] ?? 0;
+      candidate.yPlates = yPlates;
+      candidate.rot = cursor.rot;
+      if (!this.trackJoinAccepted(placeable, connected, candidate, kept)) continue;
+      out.x = candidate.x;
+      out.z = candidate.z;
+      joined = true;
+      nearest = candidateDistance;
+    }
+    return joined;
   }
 
   private trackJoinAccepted(
@@ -5174,7 +5190,7 @@ export class Editor implements IEditor, IEditedWorld {
     pose: LatticePose,
     kept: KeptJoints,
   ): boolean {
-    const { trackJoins } = this.carriedTrackJoins(placeable, pose);
+    const trackJoins = this.heldTrackJoins(placeable, pose);
     if (trackJoins <= kept.trackJoins) return false;
     const { model, volumes, boxes, technic, studs } = connected;
     const choice = this.tileChoice;
@@ -5601,18 +5617,23 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
-  private carriedTrackJoins(placeable: Placeable, pose: LatticePose): CarriedTrackJoins {
+  private carriedTrackJoins(placeable: Placeable, pose: LatticePose, out: TrackJoinCount): void {
+    const ends = this.trackWorld.modelTrack(placeable)?.openEnds.length ?? 0;
+    const lattice = Number.isInteger(pose.x / STUD_LDU) && Number.isInteger(pose.z / STUD_LDU);
+    const known = ends > 0 && lattice && this.trackWorld.drawing() !== null;
+    out.trackEnds = known ? ends : 0;
+    out.trackJoins = known ? this.heldTrackJoins(placeable, pose) : 0;
+  }
+
+  private heldTrackJoins(placeable: Placeable, pose: LatticePose): number {
     const drawing = this.trackWorld.drawing();
-    const ends = this.trackWorld.modelTrack(placeable)?.openEnds ?? [];
-    const frame = ends.length > 0 ? latticeFrame(pose.x, pose.z, pose.rot) : null;
-    if (!drawing || !frame) return NO_CARRIED_TRACK_JOINS;
-    let trackJoins = 0;
-    for (const end of ends) {
-      if (drawing.meetsOpenEnd(composePose16(frame, end.pose), pose.yPlates + end.yPlates)) {
-        trackJoins++;
-      }
-    }
-    return { trackEnds: ends.length, trackJoins };
+    const carried = this.trackWorld.modelTrack(placeable);
+    const xStuds = pose.x / STUD_LDU;
+    const zStuds = pose.z / STUD_LDU;
+    if (!drawing || !carried || carried.openEnds.length === 0) return 0;
+    if (!Number.isInteger(xStuds) || !Number.isInteger(zStuds)) return 0;
+    this.heldEndJoins.prepare(carried, pose.rot, drawing);
+    return this.heldEndJoins.joinCount(xStuds, zStuds, pose.yPlates, drawing);
   }
 
   private trackPlacementRefusal(

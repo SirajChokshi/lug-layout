@@ -143,6 +143,7 @@ import {
   type Pose16,
   type Zeta16,
   planeHypot,
+  planeHypotInto,
   rotateZeta16,
   subtractZeta16,
 } from "@brr/math";
@@ -353,10 +354,19 @@ function sameEnds(a: InsertionEnds | null, b: InsertionEnds | null): boolean {
   return a === b || (a !== null && b !== null && a[0] === b[0] && a[1] === b[1]);
 }
 
-function reachToward(heading: number, dx: number, dz: number, aheadReachLdu: number): number {
+const REACH_DELTA = new Float64Array(2);
+
+function reachTowardAt(heading: number, delta: Float64Array, aheadReachLdu: number): number {
   const steps = normalizeHeading16(heading);
-  const ahead = dx * (HEADING_COS[steps] ?? 0) + dz * (HEADING_SIN[steps] ?? 0);
+  const ahead =
+    (delta[0] ?? 0) * (HEADING_COS[steps] ?? 0) + (delta[1] ?? 0) * (HEADING_SIN[steps] ?? 0);
   return ahead >= 0 ? aheadReachLdu : END_PICK_FLOOR_LDU;
+}
+
+function reachToward(heading: number, dx: number, dz: number, aheadReachLdu: number): number {
+  REACH_DELTA[0] = dx;
+  REACH_DELTA[1] = dz;
+  return reachTowardAt(heading, REACH_DELTA, aheadReachLdu);
 }
 
 function crossingOutlineKey(catalogIndex: number, pose: Pose16): string {
@@ -1217,6 +1227,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private leverViews: ReadonlyArray<SwitchLeverView> | null = null;
   private bomList: ReadonlyArray<TrackBomLine> | null = null;
   private endStudFloats: Float64Array | null = null;
+  private readonly nearAt = new Float64Array(2);
+  private readonly nearDelta = new Float64Array(2);
+  private readonly nearDistance = new Float64Array(1);
   private openEndKeys: Map<string, number[]> | null = null;
   private lastSnap: PieceSnap | null = null;
   private snapArrangementOf: TrackArrangement | null = null;
@@ -1905,16 +1918,29 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     except: number | null,
     aheadReachLdu = this.endReachLdu,
   ): number | null {
+    this.nearAt[0] = xLdu;
+    this.nearAt[1] = zLdu;
+    return this.endNearAt(this.nearAt, except, aheadReachLdu);
+  }
+
+  endNearAt(
+    at: Float64Array,
+    except: number | null,
+    aheadReachLdu = this.endReachLdu,
+  ): number | null {
     const studs = this.endStuds();
+    const delta = this.nearDelta;
+    const measured = this.nearDistance;
     let best = NO_END;
     let bestDistance = Number.POSITIVE_INFINITY;
     for (let slot = 0; slot + 1 < studs.length; slot += 2) {
       const index = slot >> 1;
       if (index === except) continue;
-      const dx = xLdu - (studs[slot] ?? 0) * STUD_LDU;
-      const dz = zLdu - (studs[slot + 1] ?? 0) * STUD_LDU;
-      const distance = planeHypot(dx, dz);
-      const reach = reachToward(this.ends[index]?.heading ?? 0, dx, dz, aheadReachLdu);
+      delta[0] = (at[0] ?? 0) - (studs[slot] ?? 0) * STUD_LDU;
+      delta[1] = (at[1] ?? 0) - (studs[slot + 1] ?? 0) * STUD_LDU;
+      planeHypotInto(delta, 0, measured, 0);
+      const distance = measured[0] ?? Number.POSITIVE_INFINITY;
+      const reach = reachTowardAt(this.ends[index]?.heading ?? 0, delta, aheadReachLdu);
       if (distance > bestDistance || distance > reach) continue;
       bestDistance = distance;
       best = index;
