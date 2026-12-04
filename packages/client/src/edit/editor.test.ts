@@ -9106,18 +9106,14 @@ it.each([
   120_000,
 );
 
-const MY_FIXED_TRACK_MODULE = "my-track-module-fixed.ldr";
-const MY_MILS_STRAIGHT = "my-mils-straight.ldr";
-const MY_MILS_CORNER = "my-mils-corner.ldr";
-const milsRoot = new URL("../../../test-fixtures/mils/", import.meta.url);
 const MILS_DECK_PLATE = "ldraw:91405";
+const MY_FIXED_TRACK_MODULE = "my-track-module-fixed.ldr";
+const MY_MILS_STRAIGHT = declareOutsideParts("my-mils-straight.ldr", [MILS_DECK_PLATE]);
+const MY_MILS_CORNER = declareOutsideParts("my-mils-corner.ldr", [MILS_DECK_PLATE]);
+const milsRoot = new URL("../../../test-fixtures/mils/", import.meta.url);
 
 async function milsModule(editor: IEditor, file: string): Promise<string> {
-  return importUserFile(
-    editor,
-    declareOutsideParts(file, [MILS_DECK_PLATE]),
-    await readFile(new URL(file, milsRoot)),
-  );
+  return importUserFile(editor, file, await readFile(new URL(file, milsRoot)));
 }
 
 function startMilsEditor(outsideParts: ReadonlyArray<OutsidePart> = []) {
