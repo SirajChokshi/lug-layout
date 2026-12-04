@@ -1,4 +1,6 @@
+import { FACT_FLAGS } from "@brr/domain";
 import { expect, it } from "vitest";
+import type { SupportVerdicts } from "./plan-service.ts";
 import {
   lcg,
   Pair,
@@ -10,6 +12,7 @@ import {
 const FIRST_SEED = 1;
 const SEEDS = 6;
 const SWEEP_TIMEOUT_MS = 120_000;
+const ALL_HELD: SupportVerdicts = { notHeld: new Set(), unmeasured: new Set() };
 
 it(
   "matches today's full recompute after every edit for seeds 1–6, with every mandatory case hit",
@@ -47,7 +50,7 @@ it("flags both rows of a user's pinned pair held only by each other's pin when t
     "my-technic-brick.ldr",
   );
   pair.both((s) =>
-    s.setUnsupported(new Set(), new Set(), new Set(), new Set([pinned.id, hanging.id])),
+    s.setUnsupported(ALL_HELD, new Set(), ALL_HELD, new Set([pinned.id, hanging.id])),
   );
   pair.place(pinned);
   pair.place(hanging);
@@ -65,6 +68,49 @@ it("flags both rows of a user's pinned pair held only by each other's pin when t
     "my-pinned-brick.ldr at stud 32, 16 isn't held: what holds it doesn't reach the table.",
     "my-technic-brick.ldr at stud 33, 16 isn't held: what holds it doesn't reach the table.",
   ]);
+});
+
+it("lists a user's pair of track containers held only by each other as not held while their own track's support is still loading, and as not measured yet once that chain reaches the table, and matches today's full recompute", () => {
+  const pair = new Pair(10, lcg(10));
+  const first = pair.newModel(
+    { minX: 640, minY: 32, minZ: 320, maxX: 800, maxY: 56, maxZ: 480 },
+    "my-track-container.ldr",
+  );
+  const second = pair.newModel(
+    { minX: 800, minY: 32, minZ: 320, maxX: 960, maxY: 56, maxZ: 480 },
+    "my-track-container-2.ldr",
+  );
+  first.facts[FACT_FLAGS] = 0;
+  second.facts[FACT_FLAGS] = 0;
+  const loading: SupportVerdicts = {
+    notHeld: new Set(),
+    unmeasured: new Set([first.id, second.id]),
+  };
+  pair.both((s) => s.setUnsupported(ALL_HELD, new Set(), loading, new Set([first.id, second.id])));
+  pair.place(first);
+  pair.place(second);
+  pair.both((s) => s.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 }));
+  pair.compare();
+  const planId = pair.planIds()[0] ?? "";
+  const unsupported = (): ReadonlyArray<string> =>
+    pair.sut
+      .issues(planId)
+      .filter((issue) => issue.rule === "unsupported")
+      .map((issue) => issue.message);
+  const floating = { unsupported: unsupported(), unmeasured: pair.sut.unmeasuredCount(planId) };
+  pair.both((s) => s.setUnsupported(ALL_HELD, new Set(), loading, new Set()));
+  pair.compare();
+  const reached = { unsupported: unsupported(), unmeasured: pair.sut.unmeasuredCount(planId) };
+
+  expect(pair.mismatchList).toEqual([]);
+  expect(floating).toEqual({
+    unsupported: [
+      "my-track-container.ldr at stud 32, 16 isn't held: what holds it doesn't reach the table.",
+      "my-track-container-2.ldr at stud 40, 16 isn't held: what holds it doesn't reach the table.",
+    ],
+    unmeasured: 0,
+  });
+  expect(reached).toEqual({ unsupported: [], unmeasured: 2 });
 });
 
 it("rewrites only the run labels of two runs crossing a seam out of step, joining their seam rows' moves into one body and splitting them again, and matches today's full recompute after each", () => {
