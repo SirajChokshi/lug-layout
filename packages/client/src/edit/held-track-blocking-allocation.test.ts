@@ -3,6 +3,7 @@ import { attachPose16, STUD_LDU } from "@brr/math";
 import { SCENE_BACKEND, type LookSettings } from "@brr/render";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
+import { setFlagsFromString } from "node:v8";
 import { expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import type { HeldTrackPose } from "../connect/held-track-turn.ts";
@@ -12,6 +13,9 @@ import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG, TRACK_WORLD } from "../tokens.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { youngAllocatedBy } from "./young-allocation.test-support.ts";
+
+setFlagsFromString("--no-turbo-inlining");
+setFlagsFromString("--no-maglev-inlining");
 
 const CRANE_YARD = new URL(
   "../../../import/test-data/my-wagon-in-a-crane-yard.ldr",
@@ -49,7 +53,7 @@ function leastPerCall(sweep: () => void, calls: number): number {
   return Math.max(Math.min(...windows), 0) / calls;
 }
 
-it("checks a user's crane yard held over a laid run it can join for blocking track, step after step, building nothing per check", async () => {
+it("checks a user's crane yard held over a laid run it can join for blocking track, step after step, building nothing per check with inlining off", async () => {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
