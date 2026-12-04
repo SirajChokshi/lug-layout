@@ -219,7 +219,7 @@ test("a custom model's Import report keeps what a builder reads, its authors, li
   await expect(stats).toContainText("custom-module.ldr");
 });
 
-test("a user's file with bricks 0.0004, 0.003 and 0.004 LDU off the lattice lists the two beyond the identification residual in its Import report, by the file's part name and its own coordinates", async ({
+test("a user's file with bricks 0.0004, 0.003 and 0.004 LDU off the lattice lists the two beyond the identification residual in its Import report once under their part, with the count, and their own coordinates behind it", async ({
   page,
 }) => {
   const file = test.info().outputPath("off-lattice.ldr");
@@ -232,15 +232,17 @@ test("a user's file with bricks 0.0004, 0.003 and 0.004 LDU off the lattice list
   const menu = page.locator(".world-menu");
   if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
   const report = page.locator('.model-import[data-file="off-lattice.ldr"] .model-import-report');
-  await report.locator("summary").click();
+  await report.locator("> summary").click();
   const offLattice = report.locator('[data-kind="offLattice"]');
+  const brick = offLattice.locator("details");
 
   await expect(offLattice.locator("dt")).toHaveText("Off the lattice");
   await expect(offLattice.locator("dd")).toContainText("2 parts, left where the file puts them");
-  await expect(offLattice.locator("dd > div")).toHaveText([
-    "3001.dat at 80.003, 0, 0",
-    "3001.dat at 0, -24.004, 0",
-  ]);
+  await expect(brick.locator("> summary")).toHaveText(["3001 × 2"]);
+  await expect(brick.locator("> div")).toHaveCount(2);
+  await expect(brick.locator("> div").first()).toBeHidden();
+  await brick.locator("> summary").click();
+  await expect(brick.locator("> div")).toHaveText(["80.003, 0, 0", "0, -24.004, 0"]);
   await expect(report.locator("dt", { hasText: "Instances drawn" }).locator("+ dd")).toHaveText(
     "4 of 4",
   );
