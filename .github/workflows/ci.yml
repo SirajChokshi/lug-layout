@@ -102,6 +102,8 @@ jobs:
       - run: pnpm lint:rust
       - run: pnpm format:check
       - run: pnpm check:infra
+      - name: The compiler wire corpus is what the compiler says
+        run: pnpm wire-corpus:check
       - run: pnpm check:rust
       - run: pnpm test:wasm
       - run: pnpm --filter @brr/asset-pipeline verify-ldraw
