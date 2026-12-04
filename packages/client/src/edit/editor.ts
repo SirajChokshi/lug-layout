@@ -142,6 +142,7 @@ import {
   type GroupRecordV2,
   type ImportedFile,
   type KitLibrary,
+  type LeftOutPieceV2,
   type PlacementRecordV2,
   type TrackRecordV1,
   type TrackRecordV2,
@@ -151,6 +152,7 @@ import type { LibraryImport } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import {
   notDrawnItems,
+  type LeftOutLine,
   type UnloadedLine,
   type BomInput,
   type BomScope,
@@ -280,7 +282,14 @@ import {
   type ViewUpdate,
 } from "./placed-chunks.ts";
 import { modelKey, pieceKey, trainKey, withActivePlan } from "./kept-selection.ts";
-import { unseatedReason } from "./layout-reasons.ts";
+import {
+  authoredAt,
+  heightApartReason,
+  leftOutRecord,
+  seatApartReason,
+  unseatedReason,
+  type LeftOutAt,
+} from "./layout-reasons.ts";
 import type { Placeable } from "./placeable.ts";
 import {
   AssistSession,
@@ -331,6 +340,7 @@ import {
   nearestStud,
   pieceTranslated,
   pieceTurnedAbout,
+  pointTurnedAbout,
   relativePose,
   translated,
   turnedAbout,
@@ -652,6 +662,7 @@ export interface ModelImportView {
   readonly reason: string | null;
   readonly report: ImportReport | null;
   readonly studio: StudioReport | null;
+  readonly leftOut?: ReadonlyArray<LeftOutLine>;
   readonly numbered?: NumberedName;
   readonly replaces?: ReplaceOfferView;
   readonly replaced?: ReplacedCopiesView;
@@ -1321,6 +1332,7 @@ interface HeldGroup extends GroupEdit {
   readonly grabZ: number;
   readonly placement: GroupPlacement | null;
   readonly kitName: string | null;
+  readonly leftOut?: HeldLeftOut;
 }
 
 interface HeldTrain {
@@ -1540,16 +1552,37 @@ interface UnplacedPiece {
   readonly noLattice: boolean;
 }
 
-function unplacedText({ part, reason, noLattice }: UnplacedPiece, anchor?: LayoutPiece): string {
+interface LeftOutMember extends LeftOutAt {
+  readonly name: string;
+  readonly reason: string;
+}
+
+interface HeldLeftOut {
+  readonly layout: string;
+  readonly pieces: ReadonlyArray<LeftOutMember>;
+}
+
+const NO_LEFT_OUT: ReadonlyArray<LeftOutPieceV2> = [];
+const FILE_FRAME: readonly [number, number, number] = [0, 0, 0];
+
+function unplacedMember(
+  { part, reason, noLattice }: UnplacedPiece,
+  anchor: LayoutPiece | undefined,
+): LeftOutMember {
   const placement = anchor && { label: anchor.placeable.label, placedAt: anchor.placedAt };
   const unseated = noLattice ? unseatedReason(part.placedAt, placement ?? null) : null;
-  return `${part.name}: ${unseated ?? reason}`;
+  const anchorShift = anchor ? fileShift(anchor.placeable) : FILE_FRAME;
+  return { name: part.name, reason: unseated ?? reason, ...authoredAt(part.placedAt, anchorShift) };
+}
+
+function leftOutText({ name, reason }: { readonly name: string; readonly reason: string }): string {
+  return `${name}: ${reason}`;
 }
 
 interface LayoutMembers {
   readonly members: ReadonlyArray<ModelMember>;
   readonly offLattice: ReadonlyArray<string>;
-  readonly leftOut: ReadonlyArray<string>;
+  readonly leftOut: ReadonlyArray<LeftOutMember>;
 }
 
 function fileShift({ frameShift, seatOffset }: Placeable): readonly [number, number, number] {
@@ -1584,44 +1617,32 @@ function isWholeLdu(ldu: number): boolean {
   return offWholeLdu(ldu) <= IDENTIFICATION_REPRESENTATION_GUARD_LDU;
 }
 
-function betweenWholeLduText(
-  label: string,
-  anchorLabel: string,
-  apartX: number,
-  apartZ: number,
-): string {
-  const along = [
-    ...(isWholeLdu(apartX) ? [] : [`${Number(offWholeLdu(apartX).toFixed(4))} LDU in x`]),
-    ...(isWholeLdu(apartZ) ? [] : [`${Number(offWholeLdu(apartZ).toFixed(4))} LDU in z`]),
-  ];
-  return `${label}: it sits ${along.join(" and ")} between whole LDU from ${anchorLabel}, so no whole-LDU pose keeps it where the file puts it`;
-}
-
 function layoutMembers(pieces: ReadonlyArray<LayoutPiece>, layer: number): LayoutMembers {
   const anchor = layoutAnchor(pieces);
   if (!anchor) return { members: [], offLattice: [], leftOut: [] };
   const [anchorX, anchorY, anchorZ] = anchor.placeable.frameShift;
   const [anchorSeatX, , anchorSeatZ] = anchor.placeable.seatOffset;
+  const anchorShift = fileShift(anchor.placeable);
+  const anchorLabel = anchor.placeable.label;
   const members: ModelMember[] = [];
   const offLattice: string[] = [];
-  const leftOut: string[] = [];
-  for (const { refId, placeable } of pieces) {
+  const leftOut: LeftOutMember[] = [];
+  for (const { refId, placeable, placedAt } of pieces) {
     const [shiftX, shiftY, shiftZ] = placeable.frameShift;
     const [seatX, , seatZ] = placeable.seatOffset;
+    const at = authoredAt(placedAt, anchorShift);
     const plates = (anchorY - shiftY) / PLATE_LDU;
     const yPlates = Math.round(plates);
     if (Math.abs(plates - yPlates) * PLATE_LDU > IDENTIFICATION_ACCEPTED_DEVIATION_LDU) {
-      leftOut.push(
-        `${placeable.label}: its height isn't a whole number of plates from ${anchor.placeable.label}'s`,
-      );
+      const reason = heightApartReason(anchorY - shiftY, placedAt, anchorLabel);
+      leftOut.push({ name: placeable.label, reason, ...at });
       continue;
     }
     const seatsApartX = anchorSeatX - seatX;
     const seatsApartZ = anchorSeatZ - seatZ;
     if (!isWholeLdu(seatsApartX) || !isWholeLdu(seatsApartZ)) {
-      leftOut.push(
-        betweenWholeLduText(placeable.label, anchor.placeable.label, seatsApartX, seatsApartZ),
-      );
+      const reason = seatApartReason(seatsApartX, seatsApartZ, placedAt, anchorLabel);
+      leftOut.push({ name: placeable.label, reason, ...at });
       continue;
     }
     const x = anchorX - shiftX + Math.round(seatsApartX) + 0;
@@ -1650,6 +1671,18 @@ function layoutMembers(pieces: ReadonlyArray<LayoutPiece>, layer: number): Layou
     offLattice,
     leftOut,
   };
+}
+
+function droppedLeftOut(held: HeldGroup, placement: GroupPlacement): ReadonlyArray<LeftOutPieceV2> {
+  const from = held.models[0]?.pose;
+  const to = placement.modelPoses[0];
+  const { leftOut } = held;
+  if (!leftOut || !from || !to) return NO_LEFT_OUT;
+  return leftOut.pieces.map((piece) => {
+    const turned = pointTurnedAbout(piece, from, to.rot - from.rot);
+    const at = { x: turned.x + to.x - from.x + 0, z: turned.z + to.z - from.z + 0 };
+    return leftOutRecord(leftOut.layout, piece.name, piece.reason, at);
+  });
 }
 
 function layoutHeldReason(offLattice: ReadonlyArray<string>, omitted: string): string | null {
@@ -2022,6 +2055,7 @@ export class Editor implements IEditor, IEditedWorld {
   private history: EditHistory;
   private groupTable = GroupTable.empty;
   private unresolved: ReadonlyArray<PlacementRecordV2> = [];
+  private leftOut: ReadonlyArray<LeftOutPieceV2> = NO_LEFT_OUT;
   private readonly layerLocks: LayerLocks = { isLocked: (layer) => this.layers.isLocked(layer) };
   private lockedInBox = 0;
   private readonly consistRefs = new Map<ConsistHandle, ConsistRef>();
@@ -2618,7 +2652,11 @@ export class Editor implements IEditor, IEditedWorld {
         if (announced) {
           this.update({ modelImport: { ...reported, status: "refused", reason: outcome.refusal } });
         }
-        return { kind: "refused", reason: outcome.refusal, noLattice: true };
+        return {
+          kind: "refused",
+          reason: outcome.refusal,
+          ...(outcome.lattice ? { noLattice: true } : {}),
+        };
       }
       case "placeable": {
         const refId = this.catalog.itemRefId(outcome.item.id);
@@ -3099,17 +3137,23 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const { members, offLattice, leftOut } = layoutMembers(pieces, this.layers.activeLayer());
     const anchor = layoutAnchor(pieces);
-    const omitted = [...unplaced.map((piece) => unplacedText(piece, anchor)), ...leftOut].join(
-      "; ",
-    );
+    const omitted = [...unplaced.map((piece) => unplacedMember(piece, anchor)), ...leftOut];
+    const omittedText = omitted.map(leftOutText).join("; ");
+    const reported =
+      omitted.length === 0
+        ? layout
+        : {
+            ...layout,
+            leftOut: omitted.map(({ name, reason }) => ({ layout: file.name, name, reason })),
+          };
     const [frame] = members;
     if (!frame) {
-      const reason = omitted === "" ? NOTHING_DRAWN : omitted;
-      this.update({ modelImport: { ...layout, status: "refused", reason } });
+      const reason = omittedText === "" ? NOTHING_DRAWN : omittedText;
+      this.update({ modelImport: { ...reported, status: "refused", reason } });
       return false;
     }
-    const reason = layoutHeldReason(offLattice, omitted);
-    this.update({ modelImport: { ...layout, status: "held", reason } });
+    const reason = layoutHeldReason(offLattice, omittedText);
+    this.update({ modelImport: { ...reported, status: "held", reason } });
     this.chooseItem(null);
     for (const { placeable } of members) this.requestMeshes(placeable);
     const boxes = members.map(({ placeable, pose }) =>
@@ -3125,6 +3169,7 @@ export class Editor implements IEditor, IEditedWorld {
       grabZ: pivot.z,
       placement: null,
       kitName: null,
+      ...(omitted.length === 0 ? {} : { leftOut: { layout: file.name, pieces: omitted } }),
     });
     return true;
   }
@@ -5066,7 +5111,16 @@ export class Editor implements IEditor, IEditedWorld {
         return;
       }
       this.endGesture();
-      this.commitGroup("place", gesture, placement, eventTimeMs, refused, null, gesture.kitName);
+      this.commitGroup(
+        "place",
+        gesture,
+        placement,
+        eventTimeMs,
+        refused,
+        null,
+        gesture.kitName,
+        droppedLeftOut(gesture, placement),
+      );
       return;
     }
     const picked = this.pickAt(ndcX, ndcY);
@@ -5511,6 +5565,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (edit.event) this.events.restore(edit.event.after);
     if (edit.layers) this.layers.restore(edit.layers.after);
     if (edit.groups) this.regroupShown(edit.groups);
+    if (edit.leftOut) this.setLeftOut(edit.leftOut.after);
     const trackChanged = edit.track.lift.length + edit.track.lay.length > 0;
     const documentOnly =
       (edit.plan !== null ||
@@ -5537,7 +5592,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (worldChanged) this.session.placementsEdited(edit);
     if (trackChanged) this.session.trackEdited(edit.track.lift);
     if (edit.notes) this.session.notesEdited();
-    if (edit.event) this.session.documentEdited();
+    if (edit.event || edit.leftOut) this.session.documentEdited();
     if (sample) {
       this.timeEdit({
         ...sample,
@@ -6368,6 +6423,7 @@ export class Editor implements IEditor, IEditedWorld {
         return notDrawnItems(placeable.id, this.catalog.notDrawn(placeable), count);
       }),
       unloaded: this.unloadedLines(scope),
+      leftOut: this.leftOutLines(scope),
       shopping: this.shoppingList(colors, placedCounts, stockCounts, pieceCounts),
     };
   }
@@ -6409,6 +6465,23 @@ export class Editor implements IEditor, IEditedWorld {
 
   private unloadedWhat({ ref, color }: PlacementRecordV2): string {
     return `${partNumber(ref)} in ${this.colorName(color)}`;
+  }
+
+  private setLeftOut(leftOut: ReadonlyArray<LeftOutPieceV2>): void {
+    this.leftOut = leftOut;
+    this.plans.setLeftOut(
+      leftOut.map(({ layout, name, reason, x, z }) => ({
+        x,
+        z,
+        label: `${name} from ${layout}: ${reason}`,
+      })),
+    );
+  }
+
+  private leftOutLines(scope: BomScope): ReadonlyArray<LeftOutLine> {
+    return this.leftOut
+      .filter(({ x, z }) => this.scopeHolds(scope, x, z))
+      .map(({ layout, name, reason }) => ({ layout, name, reason }));
   }
 
   private unloadedPoints(): ReadonlyArray<UnloadedPoint> {
@@ -7034,8 +7107,15 @@ export class Editor implements IEditor, IEditedWorld {
       pose: turnedAbout(member.pose, pivot, direction),
     }));
     const frameModel = held.frameModel === null ? undefined : models[held.frameModel];
+    const { leftOut } = held;
     this.holdGroup({
       ...held,
+      ...(leftOut && {
+        leftOut: {
+          ...leftOut,
+          pieces: leftOut.pieces.map((piece) => pointTurnedAbout(piece, pivot, direction)),
+        },
+      }),
       models,
       pieces: held.pieces.map((piece) => ({
         ...piece,
@@ -7721,12 +7801,15 @@ export class Editor implements IEditor, IEditedWorld {
     refused: string,
     pivot: LatticePoint | null,
     kitName: string | null = null,
+    leftOut: ReadonlyArray<LeftOutPieceV2> = NO_LEFT_OUT,
   ): void {
     if (placement.refusal) {
       this.showSelection();
       this.refuse(placement.refusal, `${refused} ${placement.refusal.reason}`);
       return;
     }
+    const leftOutChange =
+      leftOut.length === 0 ? null : { before: this.leftOut, after: [...this.leftOut, ...leftOut] };
     const grouping = kitName === null ? null : this.newGroup(kitName);
     const group = grouping?.groups[0] ?? null;
     const requests: PlacementRequest[] = edit.models.map((member, index) => {
@@ -7738,7 +7821,7 @@ export class Editor implements IEditor, IEditedWorld {
     });
     const change = this.trackChange(edit.pieces, placement.piecePoses, group);
     const view = this.show(
-      this.history.commit(kind, requests, change, null, grouping),
+      this.history.commit(kind, requests, change, null, grouping, leftOutChange),
       eventTimeMs,
     );
     this.select(restoredMembers(view.added, change), pivot);
@@ -8062,6 +8145,7 @@ export class Editor implements IEditor, IEditedWorld {
       notes: this.annotations.records(),
       groups: this.groupTable,
       unresolved: this.unresolved,
+      leftOut: this.leftOut,
     };
   }
 
@@ -8331,19 +8415,24 @@ export class Editor implements IEditor, IEditedWorld {
 
   async load(stored: StoredContents, worldName: string): Promise<ReadonlyArray<Issue>> {
     const issues = await this.loadContents(stored);
-    if (issues.length === 0) this.reportOffLattice(worldName);
+    if (issues.length === 0) this.reportOpened(worldName);
     return issues;
   }
 
-  private reportOffLattice(worldName: string): void {
+  private reportOpened(worldName: string): void {
     const offLattice = this.placed.models().flatMap(({ placeable, handle }) => {
       const off = offLatticeText(placeable.label, handle.x, handle.z);
       return off === null ? [] : [off];
     });
-    if (offLattice.length > 0) {
-      const reason = `Kept as authored, off the stud grid: ${offLattice.join("; ")}.`;
+    const leftOut = this.leftOut.map(({ layout, name, reason }) => ({ layout, name, reason }));
+    const omitted = leftOut
+      .map((piece) => leftOutText({ ...piece, name: `${piece.name} from ${piece.layout}` }))
+      .join("; ");
+    const reason = layoutHeldReason(offLattice, omitted);
+    if (reason !== null) {
       const opened = { file: worldName, item: null, report: null, studio: null } as const;
-      this.update({ modelImport: { ...opened, status: "opened", reason } });
+      const reported = leftOut.length === 0 ? opened : { ...opened, leftOut };
+      this.update({ modelImport: { ...reported, status: "opened", reason } });
     } else if (this.state.modelImport?.status === "opened") {
       this.update({ modelImport: null });
     }
@@ -8356,6 +8445,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.replaceWorld(restored.value);
     this.unresolved = restored.value.unresolved;
     this.plans.setUnloaded(this.unloadedPoints());
+    this.setLeftOut(stored.document.leftOut ?? NO_LEFT_OUT);
     this.groupTable = stored.groups;
     const noteIssues = this.annotations.load({
       notes: stored.notes,

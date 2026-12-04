@@ -43,6 +43,7 @@ import {
   type ConsistRecordV1,
   type EventRecordV2,
   type ImportedFile,
+  type LeftOutPieceV2,
   type NoteRecordV2,
   type KitIndexEntry,
   type KitLibrary,
@@ -170,6 +171,7 @@ export interface WorldContents {
   readonly notes: ReadonlyArray<NoteRecordV2>;
   readonly groups: GroupTable;
   readonly unresolved: ReadonlyArray<PlacementRecordV2>;
+  readonly leftOut: ReadonlyArray<LeftOutPieceV2>;
 }
 
 export interface StoredContents {
@@ -543,11 +545,12 @@ export class WorldSession implements IWorldSession {
   }
 
   private header(current: OpenWorld): WorldHeader {
-    const { consists, groups, allowThirdParty } = this.editedWorld().contents();
+    const { consists, groups, allowThirdParty, leftOut } = this.editedWorld().contents();
     const event = this.events.event();
     const {
       groups: _opened,
       allowThirdParty: _stored,
+      leftOut: _openedLeftOut,
       ...document
     } = worldDocument(current.document);
     return {
@@ -560,6 +563,7 @@ export class WorldSession implements IWorldSession {
       ...(event === null ? {} : { event }),
       ...(groups.groups.length > 0 ? { groups: [...groups.groups] } : {}),
       ...(allowThirdParty ? { allowThirdParty: true } : {}),
+      ...(leftOut.length > 0 ? { leftOut: [...leftOut] } : {}),
     };
   }
 
