@@ -8319,6 +8319,17 @@ function importedRecord(
   };
 }
 
+function placedPart(result: ImportResult, bake: NonNullable<ImportResult["bake"]>) {
+  const { report, studio: _studio, bake: _bake, ...shape } = result;
+  const { studCover: _studCover, ...placement } = bake;
+  return {
+    ...shape,
+    sections: report.sections,
+    refusedConnectorRecords: report.refusedConnectorRecords,
+    bake: placement,
+  };
+}
+
 class GatedModelImporter implements IModelImporter {
   async warmCompiler(): Promise<void> {}
 
@@ -8344,14 +8355,7 @@ class GatedModelImporter implements IModelImporter {
   ): Promise<ImportResult> {
     const { result } = this;
     if (!result?.bake) throw new Error("the gated importer was given no baked result");
-    const { bake, report, studio: _studio, ...shape } = result;
-    const { studCover: _studCover, ...placement } = bake;
-    onPlaced?.({
-      ...shape,
-      sections: report.sections,
-      refusedConnectorRecords: report.refusedConnectorRecords,
-      bake: placement,
-    });
+    onPlaced?.(placedPart(result, result.bake));
     await this.opened;
     return result;
   }
@@ -10343,6 +10347,92 @@ it("grades my MILS modules held beside a placed straight by what meets at the se
     },
   });
 }, 120_000);
+
+class StudCheckHeldImporter implements IModelImporter {
+  private open: () => void = () => undefined;
+  private readonly opened = new Promise<void>((resolve) => {
+    this.open = resolve;
+  });
+
+  constructor(private readonly inner: IModelImporter) {}
+
+  release(): void {
+    this.open();
+  }
+
+  warmCompiler(): Promise<void> {
+    return this.inner.warmCompiler();
+  }
+
+  async importText(
+    fileName: string,
+    text: string,
+    lod?: BundleLod,
+    onPlaced?: PlacementListener,
+  ): Promise<ImportResult> {
+    const result = await this.inner.importText(fileName, text, lod);
+    if (!result.bake) return result;
+    onPlaced?.(placedPart(result, result.bake));
+    await this.opened;
+    return result;
+  }
+
+  importStudio(
+    fileName: string,
+    bytes: Uint8Array,
+    lod?: BundleLod,
+    onPlaced?: PlacementListener,
+  ): Promise<ImportResult> {
+    return this.inner.importStudio(fileName, bytes, lod, onPlaced);
+  }
+
+  rollingDiagnostics(
+    partIds: ReadonlyArray<string>,
+    lod?: BundleLod,
+  ): Promise<RollingDiagnosticsRows> {
+    return this.inner.rollingDiagnostics(partIds, lod);
+  }
+
+  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
+    return this.inner.layoutParts(fileName, text);
+  }
+
+  studioSource(fileName: string, bytes: Uint8Array, lod?: BundleLod): Promise<StudioSource> {
+    return this.inner.studioSource(fileName, bytes, lod);
+  }
+}
+
+it("keeps a selected copy's joins when its model's stud check lands: my own MILS straight placed twice flush, with the second copy selected while the stud check runs, still reads its pin and track joins to the first once the check lands", async () => {
+  const held: { importer: StudCheckHeldImporter | null } = { importer: null };
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    held.importer = new StudCheckHeldImporter(
+      new InThreadModelImporter(loader, servedConnectors(loader)),
+    );
+    bound.rebind(MODEL_IMPORTER).toConstantValue(held.importer);
+  });
+  await editor.importModelFile({
+    name: MY_MILS_STRAIGHT,
+    bytes: await readFile(new URL(MY_MILS_STRAIGHT, milsRoot)),
+  });
+  const item = editor.snapshot().modelImport?.item ?? "";
+  const place = placer(editor, backend);
+  await place(item, 320, 320);
+  await place(item, 960, 320);
+  selectAt(editor, backend, 960, 320);
+  const checking = { studChecks: editor.snapshot().studChecks, joins: selectedJoins(editor) };
+  held.importer?.release();
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  const joined = [
+    `2 pin holes line up flush with ${MY_MILS_STRAIGHT}, 2 pins go in`,
+    `track joins at 1 of 2 ends · ${MY_MILS_STRAIGHT}`,
+  ];
+
+  expect({ checking, landed: selectedJoins(editor) }).toEqual({
+    checking: { studChecks: 1, joins: joined },
+    landed: joined,
+  });
+}, 180_000);
 
 function selectedJoins(editor: IEditor): ReadonlyArray<string> {
   return selectedJoinsBlock(editor).lines;
