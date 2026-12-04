@@ -217,8 +217,9 @@ function withLookOutputs(
   look: MaterialLook,
   lookups: StudLookups,
   colorIndex: Node<"uint">,
+  edgeOutput: boolean,
 ): MeshStandardNodeMaterial {
-  material.mrtNode = edgeOutputOf(lookups, colorIndex);
+  if (edgeOutput) material.mrtNode = edgeOutputOf(lookups, colorIndex);
   if (look.glow) {
     material.emissiveNode = materialEmissive.add(
       varying(lookups.linearGlowTexture.load(lookupTexel(colorIndex)).rgb),
@@ -251,6 +252,7 @@ export class PlasticMaterials {
     private readonly plastic: boolean,
     private readonly opacityScale: number,
     private readonly lookups: StudLookups,
+    private readonly edgeOutput: boolean,
   ) {}
 
   get tint(): MaterialTint {
@@ -306,6 +308,7 @@ export class PlasticMaterials {
           look,
           this.lookups,
           instanceColorIndex(),
+          this.edgeOutput,
         ),
         look,
       ),
@@ -331,6 +334,7 @@ export class PlasticMaterials {
           look,
           this.lookups,
           studColorIndex(),
+          this.edgeOutput,
         ),
         look,
       ),

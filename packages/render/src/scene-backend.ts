@@ -290,6 +290,7 @@ export interface ThumbnailRequest {
 }
 
 export interface IThumbnailRenderer {
+  prepareThumbnails(): Promise<void>;
   renderThumbnail(request: ThumbnailRequest): Promise<string>;
 }
 

@@ -25,6 +25,7 @@ import {
   PerspectiveCamera,
   Quaternion,
   RGBAFormat,
+  RenderTarget,
   Scene,
   SRGBColorSpace,
   Vector3,
@@ -113,7 +114,7 @@ import {
   writeMatrix4,
   type InstancePage,
 } from "./instance-page.ts";
-import { LookPipeline } from "./look-pipeline.ts";
+import { LookPipeline, drawsGBuffer } from "./look-pipeline.ts";
 import { PlanSceneBackend } from "./plan-scene-backend.ts";
 import {
   GHOST_HIT_RENDER_ORDER,
@@ -684,11 +685,47 @@ class FarModelNode {
 }
 
 interface ThumbnailStage {
-  readonly canvas: HTMLCanvasElement;
   readonly renderer: WebGPURenderer;
   readonly scene: Scene;
   readonly camera: PerspectiveCamera;
   readonly materials: PlasticMaterials;
+  readonly targets: Map<number, RenderTarget>;
+}
+
+const RGBA_BYTES = 4;
+const ALPHA_OFFSET = 3;
+const BYTE_MAX = 255;
+
+function thumbnailTarget(stage: ThumbnailStage, sizePx: number): RenderTarget {
+  const known = stage.targets.get(sizePx);
+  if (known) return known;
+  const target = new RenderTarget(sizePx, sizePx);
+  stage.targets.set(sizePx, target);
+  return target;
+}
+
+function thumbnailPng(pixels: ArrayLike<number>, sizePx: number): string {
+  const image = new ImageData(sizePx, sizePx);
+  const rowBytes = sizePx * RGBA_BYTES;
+  for (let y = 0; y < sizePx; y += 1) {
+    const from = (sizePx - 1 - y) * rowBytes;
+    const to = y * rowBytes;
+    for (let x = 0; x < rowBytes; x += RGBA_BYTES) {
+      const alpha = pixels[from + x + ALPHA_OFFSET] ?? 0;
+      const unpremultiply = alpha === 0 ? 0 : BYTE_MAX / alpha;
+      for (let channel = 0; channel < ALPHA_OFFSET; channel += 1) {
+        image.data[to + x + channel] = (pixels[from + x + channel] ?? 0) * unpremultiply;
+      }
+      image.data[to + x + ALPHA_OFFSET] = alpha;
+    }
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = sizePx;
+  canvas.height = sizePx;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("no 2D canvas context to encode a thumbnail with");
+  context.putImageData(image, 0, 0);
+  return canvas.toDataURL("image/png");
 }
 
 const THUMBNAIL_FOV_DEGREES = 30;
@@ -765,10 +802,10 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private studBases = new StudBasisTable();
   private readonly mirroredGeometries = new MirroredGeometries();
   private uploadedStudBases = 0;
-  private materials = new PlasticMaterials(false, 1, this.studLookups);
-  private shellMaterials = new PlasticMaterials(false, 1, this.studLookups);
+  private materials = new PlasticMaterials(false, 1, this.studLookups, false);
+  private shellMaterials = new PlasticMaterials(false, 1, this.studLookups, false);
   private thumbnailStage: Promise<ThumbnailStage> | undefined;
-  private ghostMaterials = new PlasticMaterials(false, GHOST_OPACITY, this.studLookups);
+  private ghostMaterials = new PlasticMaterials(false, GHOST_OPACITY, this.studLookups, false);
   private look: LookSettings = {
     plastic: false,
     gtao: false,
@@ -909,13 +946,15 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     renderer.setOpaqueSort(opaqueSort);
     renderer.setTransparentSort(transparentSort);
     this.look = config.look;
-    this.materials = new PlasticMaterials(config.look.plastic, 1, this.studLookups);
-    this.shellMaterials = new PlasticMaterials(config.look.plastic, 1, this.studLookups);
+    const gBuffer = drawsGBuffer(config.look);
+    this.materials = new PlasticMaterials(config.look.plastic, 1, this.studLookups, gBuffer);
+    this.shellMaterials = new PlasticMaterials(config.look.plastic, 1, this.studLookups, gBuffer);
     const ghostTint = this.ghostMaterials.tint;
     this.ghostMaterials = new PlasticMaterials(
       config.look.plastic,
       GHOST_OPACITY,
       this.studLookups,
+      gBuffer,
     );
     this.ghostMaterials.tint = ghostTint;
     this.scene.background = new Color(SKY_COLOR);
@@ -2439,9 +2478,14 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     return this.rebases;
   }
 
+  async prepareThumbnails(): Promise<void> {
+    await (this.thumbnailStage ??= this.createThumbnailStage());
+  }
+
   async renderThumbnail({ model, box, sizePx }: ThumbnailRequest): Promise<string> {
     const stage = await (this.thumbnailStage ??= this.createThumbnailStage());
-    stage.renderer.setSize(sizePx, sizePx, false);
+    const { renderer, scene, camera } = stage;
+    renderer.setSize(sizePx, sizePx, false);
     const group = new Group();
     const page = this.pageFor(model);
     this.addNearInstances(group, page, stage.materials);
@@ -2450,21 +2494,29 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       -(box.minY + box.maxY) / 2,
       -(box.minZ + box.maxZ) / 2,
     );
-    stage.scene.add(group);
+    scene.add(group);
     const radius = Math.hypot(box.maxX - box.minX, box.maxY - box.minY, box.maxZ - box.minZ) / 2;
     const distance =
       (radius * THUMBNAIL_MARGIN) / Math.sin((THUMBNAIL_FOV_DEGREES * Math.PI) / 360);
-    const { camera } = stage;
     camera.position.copy(THUMBNAIL_VIEW).multiplyScalar(distance);
     camera.near = Math.max(1, distance - radius * THUMBNAIL_DEPTH_SLACK);
     camera.far = distance + radius * THUMBNAIL_DEPTH_SLACK;
     camera.lookAt(0, 0, 0);
     camera.updateProjectionMatrix();
-    stage.renderer.render(stage.scene, camera);
-    const url = stage.canvas.toDataURL("image/png");
-    stage.scene.remove(group);
-    disposeInstancedChildren(group);
-    return url;
+    const target = thumbnailTarget(stage, sizePx);
+    renderer.setOutputRenderTarget(target);
+    try {
+      await renderer.compileAsync(scene, camera);
+      renderer.render(scene, camera);
+      return thumbnailPng(
+        await renderer.readRenderTargetPixelsAsync(target, 0, 0, sizePx, sizePx),
+        sizePx,
+      );
+    } finally {
+      renderer.setOutputRenderTarget(null);
+      scene.remove(group);
+      disposeInstancedChildren(group);
+    }
   }
 
   private async createThumbnailStage(): Promise<ThumbnailStage> {
@@ -2474,7 +2526,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     renderer.setPixelRatio(1);
     renderer.setClearColor(0x000000, 0);
     const scene = new Scene();
-    const materials = new PlasticMaterials(this.look.plastic, 1, this.studLookups);
+    const materials = new PlasticMaterials(this.look.plastic, 1, this.studLookups, false);
     const sun = new DirectionalLight(
       0xffffff,
       this.look.plastic ? PLASTIC_SUN_INTENSITY : SUN_INTENSITY,
@@ -2491,7 +2543,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       scene.add(new HemisphereLight(SKY_COLOR, GROUND_BOUNCE_COLOR, HEMISPHERE_INTENSITY));
     }
     const camera = new PerspectiveCamera(THUMBNAIL_FOV_DEGREES, 1, 1, CAMERA_FAR_LDU);
-    return { canvas, renderer, scene, camera, materials };
+    return { renderer, scene, camera, materials, targets: new Map() };
   }
 
   resize(width: number, height: number): void {

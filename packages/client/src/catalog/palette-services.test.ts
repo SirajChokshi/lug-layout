@@ -211,6 +211,8 @@ class RecordingThumbnailRenderer implements IThumbnailRenderer {
 
   constructor(private readonly editor: IEditor) {}
 
+  async prepareThumbnails(): Promise<void> {}
+
   async renderThumbnail(request: ThumbnailRequest): Promise<string> {
     this.drawn.push({
       instances: request.model.count,
