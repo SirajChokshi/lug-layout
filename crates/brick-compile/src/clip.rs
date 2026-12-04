@@ -1,4 +1,4 @@
-use crate::affine::Vec3;
+use brick_math::affine::Vec3;
 
 pub const MAX_CLIPPED_VERTICES: usize = 12;
 
