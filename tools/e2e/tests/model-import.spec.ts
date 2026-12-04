@@ -219,8 +219,8 @@ test("several files a builder picks at once are each reported by name in one out
   await page.screenshot({ path: test.info().outputPath("several-files-outcome.png") });
 
   await page.locator("input.model-file-import").setInputFiles([notes]);
-  await expect(page.locator('.toast[data-tone="warn"]')).toContainText(
-    "Import shopping-list.txt: it isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
+  await expect(page.locator('.toast[data-tone="warn"]')).toHaveText(
+    /^Import shopping-list\.txt: it isn't a model file: import LDraw \(\.ldr, \.mpd\) or Studio \(\.io\) files×?$/u,
   );
   await expect(card).toHaveCount(1);
   await expect(card.locator("strong")).toHaveText("Import shopping-list.txt");

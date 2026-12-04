@@ -2122,6 +2122,11 @@ function labelsNeedUpdate(previous: EditorSnapshot, next: EditorSnapshot): boole
   );
 }
 
+function isImportLineOf(result: ImportedFileResult, line: ModelImportView): boolean {
+  if (line.item === null) return result.file === line.file;
+  return (result.kind === "added" || result.kind === "already") && result.item === line.item;
+}
+
 @injectable()
 export class Editor implements IEditor, IEditedWorld {
   private readonly listeners = new Set<() => void>();
@@ -3487,7 +3492,7 @@ export class Editor implements IEditor, IEditedWorld {
       "document",
     );
     const current = this.state.modelImport;
-    if (current === null || !results.some((result) => result.file === current.file)) return;
+    if (current === null || !results.some((result) => isImportLineOf(result, current))) return;
     if (current.status === "importing" || current.status === "checking") return;
     this.update({ modelImport: { ...current, outcome: told } });
   }

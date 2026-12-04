@@ -117,6 +117,7 @@ import {
   WORLD_LOCKS,
   INDEXED_DB,
   WORLD_REPOSITORY,
+  contentSha256,
   type IWorldLocks,
   type IWorldRepository,
   type LibraryImport,
@@ -5038,6 +5039,19 @@ class FileRefusingRepository extends MemoryRepository {
   }
 }
 
+class StoredUnderAnotherNameRepository extends FileRefusingRepository {
+  constructor(
+    archives: IWorldRepository,
+    private readonly storedEarlier: StoredImport,
+  ) {
+    super(archives);
+  }
+
+  override async importedFile(sha256: string): Promise<StoredImport | undefined> {
+    return sha256 === this.storedEarlier.sha256 ? this.storedEarlier : super.importedFile(sha256);
+  }
+}
+
 function placerNow(editor: IEditor, backend: AimedBackend) {
   return (item: string, x: number, z: number) => {
     editor.chooseItem(item);
@@ -8133,6 +8147,46 @@ it("names a builder's file when it imports but can't be stored on this device, k
     errors: [`Save: ${unstored}`],
     warnings: [unstored],
     placed: 1,
+  });
+}, 120_000);
+
+it("matches an import whose bytes are already stored under another name by its catalog item: the World card's line carries its outcome, and a failed save before it stays over that outcome but not over a later export", async () => {
+  const bytes = usersBricks("my-wall.ldr", ["1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat"]);
+  const stored = { sha256: await contentSha256(bytes), name: "wall.ldr", bytes };
+  let importer: StudsLandLaterImporter | null = null;
+  const { editor, container } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    importer = new StudsLandLaterImporter(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+    const archives = bound.get(WORLD_REPOSITORY);
+    bound
+      .rebind(WORLD_REPOSITORY)
+      .toConstantValue(new StoredUnderAnotherNameRepository(archives, stored));
+  });
+  const outcomes = container.get(OUTCOMES);
+  const notices = container.get(NOTICES);
+  const shown = () => notices.notices().map(({ tone, text }) => `${tone}: ${text}`);
+  const unstored =
+    "my-wall.ldr was added, but it couldn't be stored on this device (this browser's storage for the site is full), so this world can't reopen with it after a reload. Export the world while this tab holds it.";
+
+  expect(await editor.importModelFile({ name: "my-wall.ldr", bytes })).toBe(true);
+  await vi.waitFor(() => expect(shown()).toContain(`error: Save: ${unstored}`));
+  (importer as StudsLandLaterImporter | null)?.release();
+  await vi.waitFor(() => expect(saidLast(outcomes)?.headline).toBe("my-wall.ldr added"));
+  const told = outcomes.latest();
+  const line = editor.snapshot().modelImport;
+  const afterImport = shown();
+  const exported = await editor.exportWorld();
+
+  expect({
+    line: line?.file,
+    carriesItsOutcome: told !== null && line?.outcome === told,
+    afterImport,
+    afterExport: shown(),
+  }).toEqual({
+    line: "wall.ldr",
+    carriesItsOutcome: true,
+    afterImport: [`error: Save: ${unstored}`],
+    afterExport: [`note: Exported "World 1" to ${exported.fileName}`],
   });
 }, 120_000);
 
