@@ -34,27 +34,34 @@ function compilerParity(args: ReadonlyArray<string>): Promise<Run> {
   });
 }
 
-async function bundleWithNoParts(root: string): Promise<ReadonlyArray<string>> {
-  const tier = join(root, "bundle", "standard");
-  await mkdir(tier, { recursive: true });
-  await mkdir(join(root, "ldraw"));
+type PartTable = ReadonlyArray<{ readonly id: string; readonly file: string }>;
+
+async function bundleWithTiers(
+  root: string,
+  tiers: Readonly<Record<string, PartTable>>,
+): Promise<ReadonlyArray<string>> {
+  await mkdir(join(root, "ldraw"), { recursive: true });
   await mkdir(join(root, "third-party"));
-  await copyFile(SECTION_VOCABULARY, join(tier, "section-vocabulary.json"));
-  await writeFile(join(tier, "parts.json"), JSON.stringify({ parts: [] }));
-  await writeFile(
-    join(tier, "manifest.json"),
-    JSON.stringify({
-      bundleVersion: "no-parts",
-      partTable: { file: "parts.json" },
-      studPrimitives: [],
-      compiler: {
-        file: "brick-compile.wasm",
-        unofficialAllowlist: [],
-        sectionVocabulary: { file: "section-vocabulary.json" },
-        cavityProbe: "",
-      },
-    }),
-  );
+  for (const [lod, parts] of Object.entries(tiers)) {
+    const tier = join(root, "bundle", lod);
+    await mkdir(tier, { recursive: true });
+    await copyFile(SECTION_VOCABULARY, join(tier, "section-vocabulary.json"));
+    await writeFile(join(tier, "parts.json"), JSON.stringify({ parts }));
+    await writeFile(
+      join(tier, "manifest.json"),
+      JSON.stringify({
+        bundleVersion: `${lod}-tier`,
+        partTable: { file: "parts.json" },
+        studPrimitives: [],
+        compiler: {
+          file: "brick-compile.wasm",
+          unofficialAllowlist: [],
+          sectionVocabulary: { file: "section-vocabulary.json" },
+          cavityProbe: "",
+        },
+      }),
+    );
+  }
   await writeFile(join(root, "third-party.json"), JSON.stringify({ sources: [] }));
   return [
     "--bundle",
@@ -67,6 +74,8 @@ async function bundleWithNoParts(root: string): Promise<ReadonlyArray<string>> {
     join(root, "third-party"),
   ];
 }
+
+const A_BRICK: PartTable = [{ id: "ldraw:3001", file: "3001.glb" }];
 
 describe("a compiler-parity run that would compare nothing", () => {
   it.each([
@@ -83,21 +92,24 @@ describe("a compiler-parity run that would compare nothing", () => {
     RUN_TIMEOUT_MS,
   );
 
-  it(
-    "fails when its tiers hold no part GLBs, rather than pass 0 of 0",
-    async () => {
+  it.each<[string, Readonly<Record<string, PartTable>>, string]>([
+    ["standard", { standard: [] }, "standard"],
+    ["standard,low", { standard: A_BRICK, low: [] }, "low"],
+  ])(
+    "fails --lods %s when a tier it compares lists no part GLBs, rather than pass on the others",
+    async (lods, tiers, empty) => {
       const root = await mkdtemp(join(tmpdir(), "compiler-parity-"));
       try {
         const run = await compilerParity([
-          ...(await bundleWithNoParts(root)),
+          ...(await bundleWithTiers(root, tiers)),
           "--lods",
-          "standard",
+          lods,
           "--workers",
           "1",
         ]);
         expect(run.code).toBe(1);
         expect(run.stderr).toContain(
-          "compiler-parity compared no part GLBs in standard, so it checked nothing",
+          `compiler-parity has no part GLBs to compare in ${empty}, so it would check nothing there`,
         );
       } finally {
         await rm(root, { recursive: true, force: true });

@@ -103,25 +103,42 @@ function lodsToCompare(argument: string): ReadonlyArray<CompileLod> {
   return ALL_LODS.filter((lod) => named.includes(lod));
 }
 
+interface Tier {
+  readonly lod: CompileLod;
+  readonly directory: string;
+  readonly manifest: Manifest;
+  readonly parts: ReadonlyArray<ManifestFile & { readonly id: string }>;
+}
+
+async function tierToCompare(lod: CompileLod): Promise<Tier> {
+  const directory = join(values.bundle, lod);
+  const manifest = JSON.parse(await readFile(join(directory, "manifest.json"), "utf8")) as Manifest;
+  const { parts } = JSON.parse(
+    await readFile(join(directory, manifest.partTable.file), "utf8"),
+  ) as { readonly parts: ReadonlyArray<ManifestFile & { readonly id: string }> };
+  return { lod, directory, manifest, parts };
+}
+
 const workers = workerCount(values.workers);
-const lods = lodsToCompare(values.lods);
+const tiers = await Promise.all(lodsToCompare(values.lods).map(tierToCompare));
+const empty = tiers.filter((tier) => tier.parts.length === 0).map((tier) => tier.lod);
+if (empty.length > 0) {
+  throw new Error(
+    `compiler-parity has no part GLBs to compare in ${empty.join(", ")}, so it would check nothing there`,
+  );
+}
 const files = await libraryFiles(values.ldraw);
 await withThirdPartyFiles(files, values["third-party"], values["third-party-root"]);
 const partsStarted = performance.now();
 let total = 0;
 let identical = 0;
-for (const lod of lods) {
-  const directory = join(values.bundle, lod);
-  const manifest = JSON.parse(await readFile(join(directory, "manifest.json"), "utf8")) as Manifest;
+for (const { lod, directory, manifest, parts } of tiers) {
   const vocabularyPath = join(directory, manifest.compiler.sectionVocabulary.file);
   const { sizes, lengths } = decodedOrThrow(
     decode(SectionVocabularyFile, JSON.parse(await readFile(vocabularyPath, "utf8"))),
     vocabularyPath,
   );
   const bundled = new Map<string, Uint8Array>();
-  const { parts } = JSON.parse(
-    await readFile(join(directory, manifest.partTable.file), "utf8"),
-  ) as { readonly parts: ReadonlyArray<ManifestFile & { readonly id: string }> };
   for (const part of parts) {
     bundled.set(part.id, new Uint8Array(await readFile(join(directory, part.file))));
   }
@@ -178,11 +195,6 @@ for (const lod of lods) {
 process.stdout.write(
   `total: ${identical} of ${total} byte-identical, parts compiled in ${((performance.now() - partsStarted) / 1000).toFixed(0)} s\n`,
 );
-if (total === 0) {
-  throw new Error(
-    `compiler-parity compared no part GLBs in ${lods.join(", ")}, so it checked nothing`,
-  );
-}
 if (identical !== total) process.exitCode = 1;
 
 interface ModelFile {
