@@ -3,6 +3,7 @@ import {
   BoxGeometry,
   Color,
   ConeGeometry,
+  Euler,
   Float32BufferAttribute,
   Group,
   InstancedBufferGeometry,
@@ -10,6 +11,7 @@ import {
   Matrix3,
   Matrix4,
   Mesh,
+  Quaternion,
   Sphere,
   TorusGeometry,
   Uint32BufferAttribute,
@@ -32,9 +34,8 @@ import {
   OVERLAY_SLOT_FLOATS,
   OverlaySlotMaterial,
   SlotBuffer,
-  MATRIX3_FLOATS,
   writeSlotColor,
-  writeSlotMatrixArrays,
+  writeSlotMatrices,
   XYZ_FLOATS,
 } from "./overlay-slots.ts";
 import { ProjectedTransparentOrder } from "./projected-transparent-order.ts";
@@ -42,11 +43,7 @@ import { TRACK_END_GROUP_ORDER, TRACK_END_RENDER_ORDER } from "./render-orders.t
 
 export const TRACK_END_ARROW_LENGTH_LDU = 30;
 
-export type TrackEndScale = (
-  markers: ReadonlyArray<TrackEndMarker>,
-  count: number,
-  out: Float64Array,
-) => void;
+export type TrackEndScale = (marker: TrackEndMarker, out: Float64Array) => void;
 
 const TRACK_END_COLORS: Readonly<Record<TrackEndKind, number>> = {
   open: CUE_END_OPEN_SRGB,
@@ -57,9 +54,8 @@ const TRACK_END_COLORS: Readonly<Record<TrackEndKind, number>> = {
 const ARROW_RADIUS_LDU = 16;
 const ARROW_LIFT_LDU = 44;
 const ARROW_SEGMENTS = 12;
-const CHEVRON_SCALE = 0.7;
 const CHEVRON_GAP_LDU = 4;
-const CHEVRON_STEP_LDU = TRACK_END_ARROW_LENGTH_LDU * CHEVRON_SCALE + CHEVRON_GAP_LDU;
+const CHEVRON_STEP_LDU = TRACK_END_ARROW_LENGTH_LDU + CHEVRON_GAP_LDU;
 const RING_RADIUS_LDU = 13;
 const RING_TUBE_LDU = 4;
 const RING_RADIAL_SEGMENTS = 6;
@@ -87,64 +83,12 @@ const PARTS_PER_ARROW: ArrowTemplate["partSpheres"]["length"] = 2;
 const SLOT_PART_OFFSET = OVERLAY_SLOT_FLOATS;
 const ARROW_SLOT_FLOATS = SLOT_PART_OFFSET + 1;
 
-const ENDS_GROUP_WORLD = Float64Array.from(new Matrix4().elements);
-const PART_LOCAL = Float64Array.from(new Matrix4().elements);
+const ENDS_GROUP_WORLD = new Matrix4();
+const PART_LOCAL = new Matrix4();
 const TURN_FLOATS = 9;
-const NO_TURN_COS = 1;
-const NO_TURN_SIN = 0;
 
-function multiplyMatrices(ae: Float64Array, be: Float64Array, te: Float64Array): void {
-  const a11 = ae[0] ?? 0;
-  const a12 = ae[4] ?? 0;
-  const a13 = ae[8] ?? 0;
-  const a14 = ae[12] ?? 0;
-  const a21 = ae[1] ?? 0;
-  const a22 = ae[5] ?? 0;
-  const a23 = ae[9] ?? 0;
-  const a24 = ae[13] ?? 0;
-  const a31 = ae[2] ?? 0;
-  const a32 = ae[6] ?? 0;
-  const a33 = ae[10] ?? 0;
-  const a34 = ae[14] ?? 0;
-  const a41 = ae[3] ?? 0;
-  const a42 = ae[7] ?? 0;
-  const a43 = ae[11] ?? 0;
-  const a44 = ae[15] ?? 0;
-  const b11 = be[0] ?? 0;
-  const b12 = be[4] ?? 0;
-  const b13 = be[8] ?? 0;
-  const b14 = be[12] ?? 0;
-  const b21 = be[1] ?? 0;
-  const b22 = be[5] ?? 0;
-  const b23 = be[9] ?? 0;
-  const b24 = be[13] ?? 0;
-  const b31 = be[2] ?? 0;
-  const b32 = be[6] ?? 0;
-  const b33 = be[10] ?? 0;
-  const b34 = be[14] ?? 0;
-  const b41 = be[3] ?? 0;
-  const b42 = be[7] ?? 0;
-  const b43 = be[11] ?? 0;
-  const b44 = be[15] ?? 0;
-  te[0] = a11 * b11 + a12 * b21 + a13 * b31 + a14 * b41;
-  te[4] = a11 * b12 + a12 * b22 + a13 * b32 + a14 * b42;
-  te[8] = a11 * b13 + a12 * b23 + a13 * b33 + a14 * b43;
-  te[12] = a11 * b14 + a12 * b24 + a13 * b34 + a14 * b44;
-  te[1] = a21 * b11 + a22 * b21 + a23 * b31 + a24 * b41;
-  te[5] = a21 * b12 + a22 * b22 + a23 * b32 + a24 * b42;
-  te[9] = a21 * b13 + a22 * b23 + a23 * b33 + a24 * b43;
-  te[13] = a21 * b14 + a22 * b24 + a23 * b34 + a24 * b44;
-  te[2] = a31 * b11 + a32 * b21 + a33 * b31 + a34 * b41;
-  te[6] = a31 * b12 + a32 * b22 + a33 * b32 + a34 * b42;
-  te[10] = a31 * b13 + a32 * b23 + a33 * b33 + a34 * b43;
-  te[14] = a31 * b14 + a32 * b24 + a33 * b34 + a34 * b44;
-  te[3] = a41 * b11 + a42 * b21 + a43 * b31 + a44 * b41;
-  te[7] = a41 * b12 + a42 * b22 + a43 * b32 + a44 * b42;
-  te[11] = a41 * b13 + a42 * b23 + a43 * b33 + a44 * b43;
-  te[15] = a41 * b14 + a42 * b24 + a43 * b34 + a44 * b44;
-}
-
-function writeNormalMatrix(me: Float64Array, normal: Float64Array): void {
+function writeNormalMatrix(world: Matrix4, normal: Matrix3): void {
+  const me = world.elements;
   const n11 = me[0] ?? 0;
   const n21 = me[1] ?? 0;
   const n31 = me[2] ?? 0;
@@ -158,20 +102,21 @@ function writeNormalMatrix(me: Float64Array, normal: Float64Array): void {
   const t12 = n32 * n13 - n33 * n12;
   const t13 = n23 * n12 - n22 * n13;
   const det = n11 * t11 + n21 * t12 + n31 * t13;
+  const te = normal.elements;
   if (det === 0) {
-    normal.fill(0);
+    te.fill(0);
     return;
   }
   const detInv = 1 / det;
-  normal[0] = t11 * detInv;
-  normal[3] = (n31 * n23 - n33 * n21) * detInv;
-  normal[6] = (n32 * n21 - n31 * n22) * detInv;
-  normal[1] = t12 * detInv;
-  normal[4] = (n33 * n11 - n31 * n13) * detInv;
-  normal[7] = (n31 * n12 - n32 * n11) * detInv;
-  normal[2] = t13 * detInv;
-  normal[5] = (n21 * n13 - n23 * n11) * detInv;
-  normal[8] = (n22 * n11 - n21 * n12) * detInv;
+  te[0] = t11 * detInv;
+  te[1] = t12 * detInv;
+  te[2] = t13 * detInv;
+  te[3] = (n31 * n23 - n33 * n21) * detInv;
+  te[4] = (n33 * n11 - n31 * n13) * detInv;
+  te[5] = (n21 * n13 - n23 * n11) * detInv;
+  te[6] = (n32 * n21 - n31 * n22) * detInv;
+  te[7] = (n31 * n12 - n32 * n11) * detInv;
+  te[8] = (n22 * n11 - n21 * n12) * detInv;
 }
 
 const VERTEX_PART = "vertexPart";
@@ -230,13 +175,12 @@ function placed(turnY: number, turnZ: number, x: number, y: number): Matrix4 {
   return new Matrix4().makeTranslation(x, y, 0).multiply(rotation);
 }
 
-function cone(scale: number, tailX: number, part: number): ShapedPiece {
-  const length = TRACK_END_ARROW_LENGTH_LDU * scale;
-  const geometry = new ConeGeometry(ARROW_RADIUS_LDU * scale, length, ARROW_SEGMENTS);
+function cone(tailX: number, part: number): ShapedPiece {
+  const geometry = new ConeGeometry(ARROW_RADIUS_LDU, TRACK_END_ARROW_LENGTH_LDU, ARROW_SEGMENTS);
   return shaped(
     geometry,
     "faces",
-    placed(0, -Math.PI / 2, tailX + length / 2, ARROW_LIFT_LDU),
+    placed(0, -Math.PI / 2, tailX + TRACK_END_ARROW_LENGTH_LDU / 2, ARROW_LIFT_LDU),
     part,
   );
 }
@@ -267,9 +211,9 @@ function crossArm(turn: number, part: number): ShapedPiece {
 function headPieces(shape: TrackEndHeadShape, part: number): ReadonlyArray<ShapedPiece> {
   switch (shape) {
     case "arrow":
-      return [cone(1, 0, part)];
+      return [cone(0, part)];
     case "double-arrow":
-      return [cone(CHEVRON_SCALE, 0, part), cone(CHEVRON_SCALE, CHEVRON_STEP_LDU, part)];
+      return [cone(0, part), cone(CHEVRON_STEP_LDU, part)];
     case "ring":
       return [ring(part)];
     case "cross":
@@ -397,14 +341,16 @@ export class TrackEndArrows {
   private arrowCount = 0;
   private records = new Float32Array(0);
   private worlds = new Float64Array(0);
-  private scales = new Float64Array(0);
   private turns = new Float64Array(0);
+  private readonly scale = new Float64Array(1);
   private slots = new SlotBuffer(new Float32Array(0), ARROW_SLOT_FLOATS);
   private rimOrderedFor: Camera | null = null;
-  private readonly arrowLocal = new Float64Array(MATRIX4_FLOATS);
-  private readonly arrowWorld = new Float64Array(MATRIX4_FLOATS);
-  private readonly partWorld = new Float64Array(MATRIX4_FLOATS);
-  private readonly partNormal = new Float64Array(MATRIX3_FLOATS);
+  private readonly arrowTurn = new Euler();
+  private readonly arrowQuaternion = new Quaternion();
+  private readonly arrowLocal = new Matrix4();
+  private readonly arrowWorld = new Matrix4();
+  private readonly partWorld = new Matrix4();
+  private readonly partNormal = new Matrix3();
 
   constructor(private readonly scaleOf: TrackEndScale) {
     this.group.renderOrder = TRACK_END_GROUP_ORDER;
@@ -438,7 +384,7 @@ export class TrackEndArrows {
     if (items > this.slots.count) this.reserve(items);
     for (let arrow = 0; arrow < this.arrowCount; arrow++) {
       const { kind, headingRadians } = markerAt(markers, arrow);
-      this.writeTurn(arrow * TURN_FLOATS, -headingRadians);
+      this.writeTurn(arrow, headingRadians);
       const color = this.kindColors[kind];
       for (let slot = HEAD_SLOT; slot <= POST_SLOT; slot++) {
         const recordOffset = (arrow * PARTS_PER_ARROW + slot) * ARROW_SLOT_FLOATS;
@@ -454,54 +400,27 @@ export class TrackEndArrows {
 
   place(renderOriginX: number, renderOriginZ: number): void {
     this.rimOrderedFor = null;
-    this.scaleOf(this.markers, this.arrowCount, this.scales);
-    const turns = this.turns;
-    const local = this.arrowLocal;
-    const world = this.partWorld;
     for (let arrow = 0; arrow < this.arrowCount; arrow++) {
       const marker = markerAt(this.markers, arrow);
-      const at = arrow * TURN_FLOATS;
-      const scale = this.scales[arrow] ?? 1;
-      local[0] = (turns[at] ?? 0) * scale;
-      local[1] = (turns[at + 1] ?? 0) * scale;
-      local[2] = (turns[at + 2] ?? 0) * scale;
-      local[3] = 0;
-      local[4] = (turns[at + 3] ?? 0) * scale;
-      local[5] = (turns[at + 4] ?? 0) * scale;
-      local[6] = (turns[at + 5] ?? 0) * scale;
-      local[7] = 0;
-      local[8] = (turns[at + 6] ?? 0) * scale;
-      local[9] = (turns[at + 7] ?? 0) * scale;
-      local[10] = (turns[at + 8] ?? 0) * scale;
-      local[11] = 0;
-      local[12] = marker.xLdu - renderOriginX;
-      local[13] = marker.yLdu;
-      local[14] = marker.zLdu - renderOriginZ;
-      local[15] = 1;
-      multiplyMatrices(ENDS_GROUP_WORLD, local, this.arrowWorld);
-      multiplyMatrices(this.arrowWorld, PART_LOCAL, world);
-      writeNormalMatrix(world, this.partNormal);
+      this.scaleOf(marker, this.scale);
+      this.composeArrow(arrow, marker, renderOriginX, renderOriginZ);
+      this.arrowWorld.multiplyMatrices(ENDS_GROUP_WORLD, this.arrowLocal);
+      this.partWorld.multiplyMatrices(this.arrowWorld, PART_LOCAL);
+      writeNormalMatrix(this.partWorld, this.partNormal);
+      const world = this.partWorld.elements;
       for (let f = 0; f < MATRIX4_FLOATS; f++) {
         this.worlds[arrow * MATRIX4_FLOATS + f] = world[f] ?? 0;
       }
       for (let slot = HEAD_SLOT; slot <= POST_SLOT; slot++) {
         const recordOffset = (arrow * PARTS_PER_ARROW + slot) * ARROW_SLOT_FLOATS;
-        writeSlotMatrixArrays(this.records, recordOffset, world, this.partNormal);
+        writeSlotMatrices(this.records, recordOffset, this.partWorld, this.partNormal);
       }
     }
   }
 
-  private writeTurn(at: number, turnY: number): void {
-    const c1 = NO_TURN_COS;
-    const c2 = Math.cos(turnY / 2);
-    const c3 = NO_TURN_COS;
-    const s1 = NO_TURN_SIN;
-    const s2 = Math.sin(turnY / 2);
-    const s3 = NO_TURN_SIN;
-    const x = s1 * c2 * c3 + c1 * s2 * s3;
-    const y = c1 * s2 * c3 - s1 * c2 * s3;
-    const z = c1 * c2 * s3 + s1 * s2 * c3;
-    const w = c1 * c2 * c3 - s1 * s2 * s3;
+  private writeTurn(arrow: number, headingRadians: number): void {
+    this.arrowTurn.set(0, -headingRadians, 0);
+    const { x, y, z, w } = this.arrowQuaternion.setFromEuler(this.arrowTurn);
     const x2 = x + x;
     const y2 = y + y;
     const z2 = z + z;
@@ -515,6 +434,7 @@ export class TrackEndArrows {
     const wy = w * y2;
     const wz = w * z2;
     const turns = this.turns;
+    const at = arrow * TURN_FLOATS;
     turns[at] = 1 - (yy + zz);
     turns[at + 1] = xy + wz;
     turns[at + 2] = xz - wy;
@@ -524,6 +444,34 @@ export class TrackEndArrows {
     turns[at + 6] = xz + wy;
     turns[at + 7] = yz - wx;
     turns[at + 8] = 1 - (xx + yy);
+  }
+
+  private composeArrow(
+    arrow: number,
+    marker: TrackEndMarker,
+    renderOriginX: number,
+    renderOriginZ: number,
+  ): void {
+    const turns = this.turns;
+    const at = arrow * TURN_FLOATS;
+    const scale = this.scale[0] ?? 1;
+    const te = this.arrowLocal.elements;
+    te[0] = (turns[at] ?? 0) * scale;
+    te[1] = (turns[at + 1] ?? 0) * scale;
+    te[2] = (turns[at + 2] ?? 0) * scale;
+    te[3] = 0;
+    te[4] = (turns[at + 3] ?? 0) * scale;
+    te[5] = (turns[at + 4] ?? 0) * scale;
+    te[6] = (turns[at + 5] ?? 0) * scale;
+    te[7] = 0;
+    te[8] = (turns[at + 6] ?? 0) * scale;
+    te[9] = (turns[at + 7] ?? 0) * scale;
+    te[10] = (turns[at + 8] ?? 0) * scale;
+    te[11] = 0;
+    te[12] = marker.xLdu - renderOriginX;
+    te[13] = marker.yLdu;
+    te[14] = marker.zLdu - renderOriginZ;
+    te[15] = 1;
   }
 
   private orderSlots(camera: Camera): void {
@@ -545,7 +493,6 @@ export class TrackEndArrows {
     while (capacity < items) capacity *= 2;
     this.records = new Float32Array(capacity * ARROW_SLOT_FLOATS);
     this.worlds = new Float64Array((capacity / PARTS_PER_ARROW) * MATRIX4_FLOATS);
-    this.scales = new Float64Array(capacity / PARTS_PER_ARROW);
     this.turns = new Float64Array((capacity / PARTS_PER_ARROW) * TURN_FLOATS);
     this.slots = new SlotBuffer(new Float32Array(capacity * ARROW_SLOT_FLOATS), ARROW_SLOT_FLOATS);
     this.projection.reserve(capacity);

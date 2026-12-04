@@ -1,6 +1,15 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import {
+  PERSPECTIVE_VIEW,
   SCENE_BACKEND,
+  VIEW_AT_X,
+  VIEW_AT_Y,
+  VIEW_AT_Z,
+  VIEW_EYE_X,
+  VIEW_EYE_Y,
+  VIEW_EYE_Z,
+  VIEW_FLOATS,
+  VIEW_PLAN_HALF_HEIGHT,
   type BackendInfo,
   type ISceneBackend,
   type LookSettings,
@@ -92,11 +101,19 @@ function realScene(): ISceneBackend {
 }
 
 function alternatingViews(scene: ISceneBackend): () => void {
+  const view = new Float64Array(VIEW_FLOATS);
+  view[VIEW_AT_X] = LOOKED_AT[0];
+  view[VIEW_AT_Y] = LOOKED_AT[1];
+  view[VIEW_AT_Z] = LOOKED_AT[2];
+  view[VIEW_PLAN_HALF_HEIGHT] = PERSPECTIVE_VIEW;
   let near = false;
   return () => {
     near = !near;
     const eye = near ? NEAR_EYE : FAR_EYE;
-    scene.setView(eye[0], eye[1], eye[2], LOOKED_AT[0], LOOKED_AT[1], LOOKED_AT[2]);
+    view[VIEW_EYE_X] = eye[0];
+    view[VIEW_EYE_Y] = eye[1];
+    view[VIEW_EYE_Z] = eye[2];
+    scene.setView(view);
   };
 }
 

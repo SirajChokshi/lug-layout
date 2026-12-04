@@ -8,6 +8,7 @@ import {
   normalLocal,
   positionLocal,
   select,
+  max,
   step,
   varying,
   vec4,
@@ -30,7 +31,7 @@ import { MATRIX4_FLOATS } from "./instance-page.ts";
 
 export const XYZ_FLOATS = 3;
 const MATRIX4_COLUMN_FLOATS = 4;
-export const MATRIX3_FLOATS = 9;
+const MATRIX3_FLOATS = 9;
 const SLOT_NORMAL_OFFSET = MATRIX4_FLOATS;
 const SLOT_COLOR_OFFSET = SLOT_NORMAL_OFFSET + MATRIX3_FLOATS;
 export const OVERLAY_SLOT_FLOATS = SLOT_COLOR_OFFSET + XYZ_FLOATS;
@@ -57,9 +58,12 @@ export function slotLengthwiseLdu(): Node<"float"> {
   return select(spanX.greaterThanEqual(spanZ), placed.x, placed.z);
 }
 
-export function strokeShown(lengthwiseLdu: Node<"float">, rhythm: Node<"vec2">): Node<"float"> {
+export function strokeShown(lengthwiseLdu: Node<"float">, rhythm: Node<"vec4">): Node<"float"> {
   const period = rhythm.x;
-  return step(fract(lengthwiseLdu.div(period)).mul(period), rhythm.y);
+  const phase = fract(lengthwiseLdu.div(period)).mul(period);
+  const first = step(phase, rhythm.y);
+  const second = step(rhythm.z, phase).mul(step(phase, rhythm.w));
+  return max(first, second);
 }
 
 function slotNormalMatrix(): Node<"mat3"> {
@@ -137,18 +141,6 @@ export function writeSlotMatrices(
   for (let f = 0; f < MATRIX4_FLOATS; f++) records[recordOffset + f] = worldElements[f] ?? 0;
   for (let f = 0; f < MATRIX3_FLOATS; f++) {
     records[recordOffset + SLOT_NORMAL_OFFSET + f] = normalElements[f] ?? 0;
-  }
-}
-
-export function writeSlotMatrixArrays(
-  records: Float32Array,
-  recordOffset: number,
-  world: Float64Array,
-  normal: Float64Array,
-): void {
-  for (let f = 0; f < MATRIX4_FLOATS; f++) records[recordOffset + f] = world[f] ?? 0;
-  for (let f = 0; f < MATRIX3_FLOATS; f++) {
-    records[recordOffset + SLOT_NORMAL_OFFSET + f] = normal[f] ?? 0;
   }
 }
 
