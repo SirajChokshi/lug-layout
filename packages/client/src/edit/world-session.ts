@@ -60,12 +60,14 @@ import {
   type WorldShardV2,
 } from "@brr/schema/world";
 import {
+  ASSET_CACHE,
   IMPORT_COMPACTOR,
   WORLD_LOCKS,
   WORLD_REPOSITORY,
   WORLD_SAVES,
   WorldNotStored,
   contentSha256,
+  type IAssetCache,
   type IImportCompactor,
   type ImportCompaction,
   type IWorldLocks,
@@ -108,7 +110,7 @@ import { reportRefused, type IOutcomes } from "../outcomes/outcome-channel.ts";
 import { CHANGE, REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
 import type { OutcomeAction } from "../outcomes/outcome-text.ts";
 import { importAction } from "../outcomes/import-outcome.ts";
-import { errorText } from "./error-text.ts";
+import { errorText, storageIsFull } from "./error-text.ts";
 import { idleSlices, idleTime } from "./idle-time.ts";
 import { exportFileName } from "./export-file-name.ts";
 import { frameVariantFile, type FrameSource } from "./frame-variant.ts";
@@ -117,7 +119,6 @@ import { creditsForExport } from "./world-credits.ts";
 
 const WORLD_ARCHIVE_EXTENSION = "brr.zip";
 const PLAN_ARCHIVE_EXTENSION = "brrplan.zip";
-
 function restoredWorldText(name: string): string {
   return `This browser cleared the saved copy of ${name}. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.`;
 }
@@ -535,6 +536,7 @@ export class WorldSession implements IWorldSession {
     @inject(BOM_SERVICE) private readonly boms: IBomService,
     @inject(EVENT_DETAILS) private readonly events: Pick<IEventDetails, "event" | "restore">,
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "table" | "reset">,
+    @inject(ASSET_CACHE) private readonly assets: Pick<IAssetCache, "clear">,
     @inject(IMPORT_COMPACTOR) private readonly compactor: IImportCompactor,
     @inject(PLAN_SERVICE) private readonly planService: Pick<IPlanService, "onRenamed" | "plans">,
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
@@ -772,6 +774,16 @@ export class WorldSession implements IWorldSession {
     void this.inFileQueue(() => this.saveNow());
   };
 
+  private async withRoomToStore<T>(store: () => Promise<T>): Promise<T> {
+    try {
+      return await store();
+    } catch (error) {
+      if (!storageIsFull(error)) throw error;
+      await this.assets.clear().catch(() => undefined);
+      return store();
+    }
+  }
+
   private canSave(): boolean {
     return (
       this.current !== null &&
@@ -809,19 +821,20 @@ export class WorldSession implements IWorldSession {
     try {
       let restored = false;
       const { id } = current;
-      const summary = await this.repository
-        .save(id, {
-          header: this.header(current),
-          put: change.put,
-          drop: change.drop,
-          putNotes: noteChange.put,
-          dropNotes: noteChange.drop,
-        })
-        .catch(async (error: unknown) => {
+      const worldChange = {
+        header: this.header(current),
+        put: change.put,
+        drop: change.drop,
+        putNotes: noteChange.put,
+        dropNotes: noteChange.drop,
+      };
+      const summary = await this.withRoomToStore(() => this.repository.save(id, worldChange)).catch(
+        async (error: unknown) => {
           if (!(error instanceof WorldNotStored)) throw error;
           restored = true;
           return this.restoreClearedWorld(current, id);
-        });
+        },
+      );
       this.savedNotes.accept(noteChange);
       const rewritten =
         change.put.length + change.drop.length + noteChange.put.length + noteChange.drop.length;
