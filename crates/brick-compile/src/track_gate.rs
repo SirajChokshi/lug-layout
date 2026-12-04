@@ -1,9 +1,9 @@
 use std::cmp::Ordering;
 
-use crate::exact::ExactRational;
 use crate::rolling::RollingSurface;
 use crate::vehicle::wheelset_rides;
 use crate::wheelset::{wheelsets, Wheel, WheelsetProfile};
+use brick_math::exact::ExactRational;
 
 const HALVES: i64 = 2;
 

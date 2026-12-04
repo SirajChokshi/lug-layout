@@ -362,6 +362,10 @@ class InProcessImportPool implements IImportWorkerPool {
     );
   }
 
+  async thumbnail(): Promise<string> {
+    throw new Error("the held-out harness draws no thumbnails");
+  }
+
   warmCompiler(): void {}
 }
 
