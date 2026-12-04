@@ -153,7 +153,32 @@ function applyStudBasis(lookups: StudLookups): void {
   instanceColor.assign(lookups.linearColorTexture.load(lookupTexel(colorIndex)).rgb);
 }
 
-class BasisInstancedStandardMaterial extends MeshStandardNodeMaterial {
+function outputsJoiningPass(builder: NodeBuilder, outputs: MRTNode | null): MRTNode | null {
+  const passOutputs: MRTNode | null = builder.renderer.getMRT();
+  return passOutputs === null ? null : outputs;
+}
+
+class LookStandardMaterial extends MeshStandardNodeMaterial {
+  lookOutputs: MRTNode | null = null;
+
+  override setup(builder: NodeBuilder): void {
+    this.mrtNode = outputsJoiningPass(builder, this.lookOutputs);
+    super.setup(builder);
+  }
+}
+
+class LookPhysicalMaterial extends MeshPhysicalNodeMaterial {
+  lookOutputs: MRTNode | null = null;
+
+  override setup(builder: NodeBuilder): void {
+    this.mrtNode = outputsJoiningPass(builder, this.lookOutputs);
+    super.setup(builder);
+  }
+}
+
+type LookMaterial = LookStandardMaterial | LookPhysicalMaterial;
+
+class BasisInstancedStandardMaterial extends LookStandardMaterial {
   constructor(
     parameters: MeshStandardNodeMaterialParameters,
     private readonly lookups: StudLookups,
@@ -169,7 +194,7 @@ class BasisInstancedStandardMaterial extends MeshStandardNodeMaterial {
   }
 }
 
-class BasisInstancedPhysicalMaterial extends MeshPhysicalNodeMaterial {
+class BasisInstancedPhysicalMaterial extends LookPhysicalMaterial {
   constructor(
     parameters: MeshPhysicalNodeMaterialParameters,
     private readonly lookups: StudLookups,
@@ -210,11 +235,11 @@ function plasticMaterial(
   vertexColors: boolean,
   opacity: number,
   finish: FinishLook,
-) {
+): LookMaterial {
   const shared = sharedParameters(vertexColors, opacity, finish);
   return plastic
-    ? new MeshPhysicalNodeMaterial({ ...shared, ...physicalParameters(finish) })
-    : new MeshStandardNodeMaterial({ ...shared, roughness: finish.roughness ?? M0_ROUGHNESS });
+    ? new LookPhysicalMaterial({ ...shared, ...physicalParameters(finish) })
+    : new LookStandardMaterial({ ...shared, roughness: finish.roughness ?? M0_ROUGHNESS });
 }
 
 function basisInstancedMaterial(
@@ -222,7 +247,7 @@ function basisInstancedMaterial(
   opacity: number,
   finish: FinishLook,
   lookups: StudLookups,
-) {
+): LookMaterial {
   const shared = sharedParameters(false, opacity, finish);
   return plastic
     ? new BasisInstancedPhysicalMaterial({ ...shared, ...physicalParameters(finish) }, lookups)
@@ -235,13 +260,13 @@ function basisInstancedMaterial(
 type EmissiveOver = (own: Node<"vec3">) => Node<"vec3">;
 
 function withLookOutputs(
-  material: MeshStandardNodeMaterial,
+  material: LookMaterial,
   look: MaterialLook,
   lookups: StudLookups,
   colorIndex: Node<"uint">,
   emissiveOver: EmissiveOver | null,
 ): MeshStandardNodeMaterial {
-  material.mrtNode = edgeOutputOf(lookups, colorIndex);
+  material.lookOutputs = edgeOutputOf(lookups, colorIndex);
   const own = look.glow
     ? materialEmissive.add(varying(lookups.linearGlowTexture.load(lookupTexel(colorIndex)).rgb))
     : materialEmissive;
