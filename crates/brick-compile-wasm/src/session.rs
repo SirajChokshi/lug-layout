@@ -129,9 +129,7 @@ fn placed_glyph(
 impl Session {
     pub fn handle(&mut self, input: &[u8]) -> Vec<u8> {
         let mut body = Body::default();
-        let reply = self
-            .dispatch(input, &mut body)
-            .unwrap_or_else(|message| Reply::Error { message });
+        let reply = self.dispatch(input, &mut body).unwrap_or_else(Reply::error);
         respond(&reply, &body.into_bytes())
     }
 
@@ -164,7 +162,7 @@ impl Session {
                     Ok(mut reply) => Reply::WheelsetRides {
                         wheelsets: reply["wheelsets"].take(),
                     },
-                    Err(message) => Reply::Error { message },
+                    Err(message) => Reply::error(message),
                 },
             ),
             Operation::TrackGeometry { query } => {
@@ -404,7 +402,15 @@ fn wire_index(index: i64) -> Result<i32, String> {
 }
 
 fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Reply, String> {
-    let model = bake_model_with(source, options).map_err(|e| e.to_string())?;
+    let model = match bake_model_with(source, options) {
+        Ok(model) => model,
+        Err(error) => {
+            return Ok(Reply::Error {
+                message: error.to_string(),
+                reason: Some(error.reason()),
+            })
+        }
+    };
     let mut part_ids: Vec<String> = Vec::new();
     let mut part_index: HashMap<&str, u32> = HashMap::new();
     let count = model.instances.len();
@@ -791,6 +797,7 @@ fn bake_drawn(
             resumed_parts,
             lattice: None,
             lattice_issue: None,
+            lattice_reason: None,
             seat_refusals: Vec::new(),
             cover: Cover::from(&cover),
             vehicles: None,
@@ -803,14 +810,21 @@ fn bake_drawn(
         return Ok((reply, baker.keep()));
     };
     let latticing = Instant::now();
-    let (lattice, lattice_issue, seat_refusals) = match baker.seating(drawn, &drawn_shapes) {
-        Ok(seating) => (
-            seating.lattice.as_ref().ok().cloned(),
-            seating.issue(),
-            seating.refused.iter().map(SeatRefusal::from).collect(),
-        ),
-        Err(error) => (None, Some(error.to_string()), Vec::new()),
-    };
+    let (lattice, lattice_issue, lattice_reason, seat_refusals) =
+        match baker.seating(drawn, &drawn_shapes) {
+            Ok(seating) => (
+                seating.lattice.as_ref().ok().cloned(),
+                seating.issue(),
+                seating.reason(),
+                seating.refused.iter().map(SeatRefusal::from).collect(),
+            ),
+            Err(error) => (
+                None,
+                Some(error.to_string()),
+                Some(error.reason()),
+                Vec::new(),
+            ),
+        };
     phases.lattice_ms = ms(latticing.elapsed());
     let covering = Instant::now();
     let cover = baker
@@ -833,6 +847,7 @@ fn bake_drawn(
         resumed_parts,
         lattice: lattice.as_ref().map(Lattice::from),
         lattice_issue,
+        lattice_reason,
         seat_refusals,
         cover: Cover::from(&cover),
         vehicles,

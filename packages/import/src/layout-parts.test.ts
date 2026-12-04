@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { reasonOfError, type Reason } from "@brr/schema/outcome";
 import { beforeAll, expect, it } from "vitest";
 import { BrickCompiler, type ModelRead } from "./brick-compiler.ts";
 import { mpdSections } from "./custom-parts.ts";
@@ -53,6 +54,19 @@ beforeAll(async () => {
   );
 });
 
+function refusalOf(text: string): Reason | null {
+  try {
+    compiler.readModel(text);
+  } catch (error: unknown) {
+    return reasonOfError(error);
+  }
+  return null;
+}
+
+function drawnOrNothing(text: string): ReadonlyArray<string> {
+  return refusalOf(text)?.code === "core:no-parts" ? [] : drawnInstances(compiler.readModel(text));
+}
+
 function drawnInstances(read: ModelRead): ReadonlyArray<string> {
   return Array.from(read.instancePart, (part, i) => {
     const matrix = read.instanceTransform.subarray(i * MATRIX_FLOATS, (i + 1) * MATRIX_FLOATS);
@@ -72,9 +86,10 @@ it("splits a layout into one file per top-level submodel line and one for the ma
     { name: "Shed.ldr", sections: ["my layout.ldr", "shed.ldr"] },
     { name: "Shed.ldr", sections: ["my layout.ldr", "shed.ldr"] },
   ]);
-  expect(parts.flatMap(({ text }) => drawnInstances(compiler.readModel(text))).toSorted()).toEqual(
+  expect(parts.flatMap(({ text }) => drawnOrNothing(text)).toSorted()).toEqual(
     drawnInstances(compiler.readModel(BLUEBRICK_STYLE_LAYOUT)).toSorted(),
   );
+  expect(refusalOf(parts[1]?.text ?? "")).toEqual({ code: "core:no-parts", subjects: [] });
 });
 
 it("keeps a file without submodels whole, as one part named after the file", () => {

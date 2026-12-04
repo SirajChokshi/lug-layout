@@ -132,6 +132,7 @@ import {
   CORE_REASON,
   PLACEMENT_SUBJECT,
   reasonFor,
+  reasonOfError,
   settleOutcome,
   type Change,
   type Outcome,
@@ -241,10 +242,13 @@ import { effectivePlacementMode } from "./placement-mode.ts";
 import { hitReason, liftStrandsReason, mateCounts } from "./placement-hover-view.ts";
 import { RAIL_REASON, RAIL_REMEDY } from "../trains/rail-reasons.ts";
 import { ROAD_REASON } from "./road-reasons.ts";
-import { reasonLine, subjectLine } from "../outcomes/reason-text.ts";
+import { reasonLine, reasonText } from "../outcomes/reason-text.ts";
 import { builderName } from "../outcomes/builder-name.ts";
 import {
   colourSubject,
+  layoutPieceSubject,
+  ledBy,
+  memberSubject,
   modelSubject,
   oldPartSubject,
   partSubject,
@@ -1627,7 +1631,7 @@ interface LayoutPiece {
 
 interface LayoutMembers {
   readonly members: ReadonlyArray<ModelMember>;
-  readonly leftOut: ReadonlyArray<string>;
+  readonly leftOut: ReadonlyArray<Reason>;
 }
 
 function layoutMembers(pieces: ReadonlyArray<LayoutPiece>, layer: number): LayoutMembers {
@@ -1635,14 +1639,17 @@ function layoutMembers(pieces: ReadonlyArray<LayoutPiece>, layer: number): Layou
   if (!anchor) return { members: [], leftOut: [] };
   const [anchorX, anchorY, anchorZ] = anchor.placeable.frameShift;
   const members: ModelMember[] = [];
-  const leftOut: string[] = [];
+  const leftOut: Reason[] = [];
   for (const { refId, placeable } of pieces) {
     const [shiftX, shiftY, shiftZ] = placeable.frameShift;
     const plates = (anchorY - shiftY) / PLATE_LDU;
     const yPlates = Math.round(plates);
     if (Math.abs(plates - yPlates) * PLATE_LDU > IDENTIFICATION_ACCEPTED_DEVIATION_LDU) {
       leftOut.push(
-        `${placeable.label}: its height isn't a whole number of plates from ${anchor.placeable.label}'s`,
+        reasonFor(REASON.layoutOffPlates, [
+          layoutPieceSubject(placeable.label),
+          { kind: SUBJECT.catalogItem, id: String(anchor.refId), name: anchor.placeable.label },
+        ]),
       );
       continue;
     }
@@ -1841,7 +1848,7 @@ function layoutAction(file: string): OutcomeAction {
 
 function heldLayoutOutcome(
   placeables: ReadonlyArray<Placeable>,
-  omitted: ReadonlyArray<string>,
+  omitted: ReadonlyArray<Reason>,
 ): Outcome {
   const subjects = placeables.map((placeable, index) => ({
     kind: SUBJECT.catalogItem,
@@ -1849,12 +1856,13 @@ function heldLayoutOutcome(
     name: placeable.label,
   }));
   const held: Change = { kind: "extension", code: CHANGE.held, subjects };
-  const skipped: Change[] = omitted.map((_, index) => ({
+  const skipped: Change[] = omitted.map(({ subjects: [piece] }, index) => ({
     kind: "skipped",
+    ...(piece ? { subject: piece } : {}),
     count: 1,
     reason: index,
   }));
-  return settleOutcome([held, ...skipped], omitted.map(explained), "refused");
+  return settleOutcome([held, ...skipped], omitted, "refused");
 }
 
 function explained(detail: string): Reason {
@@ -2821,16 +2829,17 @@ export class Editor implements IEditor, IEditedWorld {
     switch (outcome.kind) {
       case "refused": {
         const reported = { ...importing, report: outcome.report, studio: outcome.studio };
+        const reason = reasonText(outcome.refusal);
         if (announced) {
           const told = this.reportImport(
             reported,
             refusedImportOutcome(outcome.refusal, importSkips(outcome.report)),
           );
           this.update({
-            modelImport: { ...reported, status: "refused", reason: outcome.refusal, outcome: told },
+            modelImport: { ...reported, status: "refused", reason, outcome: told },
           });
         }
-        return { kind: "refused", reason: outcome.refusal };
+        return { kind: "refused", reason, cause: outcome.refusal };
       }
       case "placeable": {
         const refId = this.catalog.itemRefId(outcome.item.id);
@@ -3075,7 +3084,7 @@ export class Editor implements IEditor, IEditedWorld {
       case "failed": {
         if (ours) {
           const { report, studio } = checked;
-          const reason = `stud check failed: ${checked.failure}`;
+          const reason = `stud check failed: ${reasonText(checked.failure)}`;
           this.update({
             modelImport: { ...current, status: "check-failed", reason, report, studio, ...outcome },
           });
@@ -3123,7 +3132,7 @@ export class Editor implements IEditor, IEditedWorld {
       checked.kind === "failed"
         ? {
             ...skips,
-            reasons: [...skips.reasons, explained(`stud check failed: ${checked.failure}`)],
+            reasons: [...skips.reasons, checked.failure],
           }
         : skips;
     const numbered = current?.item === item ? current.numbered : undefined;
@@ -3369,21 +3378,29 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const layout = { file: file.name, item: null, report: null, studio: null } as const;
     this.update({ modelImport: { ...layout, status: "importing", reason: null } });
-    const parts = await this.catalog.layoutParts(file.name, file.bytes).catch(errorText);
-    if (typeof parts === "string") {
-      const told = reportRefused(this.outcomes, action, explained(parts), "document");
-      this.update({ modelImport: { ...layout, status: "refused", reason: parts, outcome: told } });
+    const read = await this.catalog.layoutParts(file.name, file.bytes).then(
+      (parts) => ({ parts, refused: null }),
+      (error: unknown) => ({
+        parts: [],
+        refused: reasonOfError(error) ?? explained(errorText(error)),
+      }),
+    );
+    if (read.refused !== null) {
+      const told = reportRefused(this.outcomes, action, read.refused, "document");
+      const reason = reasonText(read.refused);
+      this.update({ modelImport: { ...layout, status: "refused", reason, outcome: told } });
       return false;
     }
     const pieces: LayoutPiece[] = [];
-    const unplaced: string[] = [];
-    for (const part of parts) {
+    const unplaced: Reason[] = [];
+    for (const part of read.parts) {
       const piece = await this.layoutPiece(part);
-      if (typeof piece === "string") unplaced.push(`${part.name}: ${piece}`);
+      if ("code" in piece) unplaced.push(ledBy(piece, layoutPieceSubject(part.name)));
       else pieces.push(piece);
     }
     const { members, leftOut } = layoutMembers(pieces, this.layers.activeLayer());
-    const omittedList = [...unplaced, ...leftOut];
+    const omittedReasons = [...unplaced, ...leftOut];
+    const omittedList = omittedReasons.map((reason) => reasonText(reason));
     const omitted = omittedList.join("; ");
     const [frame] = members;
     if (!frame) {
@@ -3397,7 +3414,7 @@ export class Editor implements IEditor, IEditedWorld {
       action,
       heldLayoutOutcome(
         members.map(({ placeable }) => placeable),
-        omittedList,
+        omittedReasons,
       ),
       "document",
     );
@@ -3421,10 +3438,10 @@ export class Editor implements IEditor, IEditedWorld {
     return true;
   }
 
-  private async layoutPiece(part: LayoutPart): Promise<LayoutPiece | string> {
+  private async layoutPiece(part: LayoutPart): Promise<LayoutPiece | Reason> {
     const bytes = new TextEncoder().encode(part.text);
     const added = await this.session.addModelFile({ name: part.name, bytes }, "quiet");
-    if (added.kind === "refused") return added.reason;
+    if (added.kind === "refused") return added.cause ?? explained(added.reason);
     const refId = this.catalog.itemRefId(added.item);
     if (refId === null) throw new Error(`${added.item} isn't in the catalog`);
     return { refId, placeable: this.placeableAt(refId) };
@@ -5606,9 +5623,8 @@ export class Editor implements IEditor, IEditedWorld {
     fit: RoadCellCounts = NO_ROAD_CELLS,
     subject: string | null = null,
   ): RefusedClick {
-    const text =
-      subject === null ? reasonLine(cause, this.heldContext()) : subjectLine(subject, cause);
-    return refusedAt(item, at, text, fit, cause);
+    const told = subject === null ? cause : ledBy(cause, memberSubject(subject));
+    return refusedAt(item, at, reasonLine(told, this.heldContext()), fit, told);
   }
 
   private shownCause(): Reason | null {
@@ -6571,8 +6587,8 @@ export class Editor implements IEditor, IEditedWorld {
       if (refused && !there && reason === null) {
         const refusal = placementRefusal(check, "refused");
         if (refusal !== null && typeof refusal !== "string") {
-          cause = refusal;
-          reason = subjectLine(placeable.label, refusal);
+          cause = ledBy(refusal, memberSubject(placeable.label));
+          reason = reasonText(cause);
         } else {
           reason = refusal;
         }

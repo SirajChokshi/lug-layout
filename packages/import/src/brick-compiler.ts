@@ -31,6 +31,7 @@ import {
   type TrackGeometryQuery,
 } from "@brr/schema/bundle";
 import { BlueBrickRead } from "@brr/schema/bluebrick";
+import { ReasonError, type Reason } from "@brr/schema/outcome";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { WasiReactor } from "./wasi-reactor.ts";
 
@@ -149,6 +150,7 @@ export interface BakedModel {
   readonly phases: BakePhases;
   readonly lattice: PartModelLattice | null;
   readonly latticeIssue: string | null;
+  readonly latticeReason: Reason | null;
   readonly seatRefusals: ReadonlyArray<SeatRefusal>;
   readonly studCover: ModelStudCover;
   readonly cells: ModelCells | null;
@@ -285,6 +287,7 @@ function bakedModel(header: CompilerBaked, body: Uint8Array): BakedModel {
             framed: lattice.framed === true,
           },
     latticeIssue: header.latticeIssue ?? null,
+    latticeReason: header.latticeReason ?? null,
     seatRefusals: header.seatRefusals ?? [],
     studCover: {
       studs: cover.studs,
@@ -404,7 +407,11 @@ export class BrickCompiler {
       new TextDecoder().decode(response.subarray(HEADER_LENGTH_BYTES, headerEnd)),
     );
     const error = decode(CompilerError, parsed);
-    if (error.ok) throw new Error(`brick-compile: ${error.value.message}`);
+    if (error.ok) {
+      const { message, reason } = error.value;
+      const text = `brick-compile: ${message}`;
+      throw reason === undefined ? new Error(text) : new ReasonError(reason, text);
+    }
     return { header: parsed, body: response.subarray(headerEnd) };
   }
 

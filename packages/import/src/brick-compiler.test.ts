@@ -6,6 +6,7 @@ import {
   type PlanGlyph,
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
+import { reasonOfError } from "@brr/schema/outcome";
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -402,6 +403,69 @@ it(
 
 const blueBrickFixtures = new URL("../../test-fixtures/bluebrick/", import.meta.url);
 
+const CRC32_POLYNOMIAL = 0xedb88320;
+const ZIP_ENCRYPTED_FLAG = 1;
+const ZIP_STORED = 0;
+const ZIP_VERSION = 20;
+
+function crc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? CRC32_POLYNOMIAL ^ (crc >>> 1) : crc >>> 1;
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function studioArchive(name: string, contents: string, encrypted: boolean): Uint8Array {
+  const nameBytes = encode(name);
+  const data = encode(contents);
+  const flags = encrypted ? ZIP_ENCRYPTED_FLAG : 0;
+  const crc = crc32(data);
+  const local = new DataView(new ArrayBuffer(30));
+  local.setUint32(0, 0x04034b50, true);
+  local.setUint16(4, ZIP_VERSION, true);
+  local.setUint16(6, flags, true);
+  local.setUint16(8, ZIP_STORED, true);
+  local.setUint32(14, crc, true);
+  local.setUint32(18, data.length, true);
+  local.setUint32(22, data.length, true);
+  local.setUint16(26, nameBytes.length, true);
+  const central = new DataView(new ArrayBuffer(46));
+  central.setUint32(0, 0x02014b50, true);
+  central.setUint16(4, ZIP_VERSION, true);
+  central.setUint16(6, ZIP_VERSION, true);
+  central.setUint16(8, flags, true);
+  central.setUint16(10, ZIP_STORED, true);
+  central.setUint32(16, crc, true);
+  central.setUint32(20, data.length, true);
+  central.setUint32(24, data.length, true);
+  central.setUint16(28, nameBytes.length, true);
+  const localLength = 30 + nameBytes.length + data.length;
+  const centralLength = 46 + nameBytes.length;
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, 1, true);
+  end.setUint16(10, 1, true);
+  end.setUint32(12, centralLength, true);
+  end.setUint32(16, localLength, true);
+  const parts = [
+    new Uint8Array(local.buffer),
+    nameBytes,
+    data,
+    new Uint8Array(central.buffer),
+    nameBytes,
+    new Uint8Array(end.buffer),
+  ];
+  const out = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
 function encode(text: string): Uint8Array {
   return new TextEncoder().encode(text);
 }
@@ -429,6 +493,79 @@ it("every BlueBrick map in the fixtures comes back through the compiler in the s
   expect(track?.kind === "brick" && track.bricks[1]?.connections).toEqual([
     { id: "102", link: { layer: 2, brick: 0, connection: 1 } },
     { id: "103", link: { layer: 2, brick: 2, connection: 0 } },
+  ]);
+});
+
+it("a model the compiler can't read throws its reason, naming the submodels of a loop", async () => {
+  const { compiler } = await bundleCompiler();
+  const refusal = (source: string) => {
+    try {
+      compiler.readModel(source);
+    } catch (error: unknown) {
+      return reasonOfError(error);
+    }
+    return null;
+  };
+  const looped = [
+    "0 FILE main.ldr",
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 a.ldr",
+    "0 FILE a.ldr",
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 b.ldr",
+    "0 FILE b.ldr",
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 a.ldr",
+  ].join("\n");
+  expect([
+    refusal(""),
+    refusal("Milk 2L\nEggs\n"),
+    refusal("0 Shopping\nMilk 2L\nEggs\n"),
+    refusal("0 my part\n1 16 0 0 0 1 0 0 0 1 0 0 0 1\n"),
+    refusal("3 16 0 0 0 1 0 0 0 1\n"),
+    refusal("0 a shopping list\n0 // nothing else\n"),
+    refusal(looped),
+  ]).toEqual([
+    { code: "core:empty-file", subjects: [] },
+    { code: "core:not-ldraw", subjects: [], count: 2 },
+    { code: "core:not-ldraw", subjects: [], count: 2 },
+    { code: "core:damaged-lines", subjects: [], count: 1 },
+    { code: "core:damaged-lines", subjects: [], count: 1 },
+    { code: "core:no-parts", subjects: [] },
+    {
+      code: "core:submodel-loop",
+      subjects: [
+        { kind: "core:section", id: "a.ldr", name: "a.ldr" },
+        { kind: "core:section", id: "b.ldr", name: "b.ldr" },
+      ],
+    },
+  ]);
+});
+
+it("a Studio file the reader refuses says whether it is empty, cut short, LDraw text or encrypted, and what to do", async () => {
+  const { compiler } = await bundleCompiler();
+  const encrypted = studioArchive("model.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n", true);
+  const whole = studioArchive("model.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n", false);
+  const reasons = [
+    new Uint8Array(),
+    whole.subarray(0, whole.length / 2),
+    encode("0 FILE main.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
+    encrypted,
+  ].map((bytes) => {
+    const read = compiler.readStudio(bytes);
+    return read.status === "rejected" ? read.reason : null;
+  });
+  const copyAgain = [{ code: "core:copy-again", subjects: [] }];
+  expect(reasons).toEqual([
+    { code: "brick-studio:empty", subjects: [], remedies: copyAgain },
+    { code: "brick-studio:incomplete", subjects: [], remedies: copyAgain },
+    {
+      code: "brick-studio:ldraw-text",
+      subjects: [],
+      remedies: [{ code: "brick-studio:import-as-ldraw", subjects: [] }],
+    },
+    {
+      code: "brick-studio:encrypted",
+      subjects: [],
+      remedies: [{ code: "brick-studio:resave", subjects: [] }],
+    },
   ]);
 });
 

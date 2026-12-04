@@ -71,6 +71,14 @@ import { modelLabel, withoutYear } from "./model-label.ts";
 import { OMR_SETS_LOD, omrModelLabel, pinnedOmrModel } from "./omr-set-index.ts";
 import { RequestOrder } from "./request-order.ts";
 import { thumbnailUrls } from "./thumbnail-urls.ts";
+import {
+  CORE_REASON,
+  ReasonError,
+  reasonFor,
+  reasonOfError,
+  type Reason,
+} from "@brr/schema/outcome";
+import { REASON, REMEDY } from "../outcomes/outcome-codes.ts";
 
 export interface CatalogColorView {
   readonly code: number;
@@ -129,7 +137,7 @@ export type CheckedStuds =
   | (ImportReports & { readonly kind: "checked"; readonly placeable: Placeable })
   | {
       readonly kind: "failed";
-      readonly failure: string;
+      readonly failure: Reason;
       readonly report: ImportReport | null;
       readonly studio: StudioReport | null;
     };
@@ -147,7 +155,12 @@ export type ImportOutcome =
       readonly pending: Placeable;
       readonly checked: Promise<CheckedStuds>;
     }
-  | (ImportReports & { readonly kind: "refused"; readonly refusal: string });
+  | {
+      readonly kind: "refused";
+      readonly refusal: Reason;
+      readonly report: ImportReport | null;
+      readonly studio: StudioReport | null;
+    };
 
 export type PartConnectorRecord =
   | { readonly kind: "record"; readonly connectors: PartConnectors }
@@ -210,10 +223,15 @@ interface SkippedModel extends SkippedCatalogModel {
 }
 
 const FAR_LOD: BundleLod = "far";
-export const NO_LATTICE_REASON = "off the stud grid";
+export const OFF_GRID: Reason = reasonFor(CORE_REASON.offGrid);
+const OFF_GRID_LABEL = "off the stud grid";
 const STUDIO_FILE = /\.io$/iu;
-const STUDIO_LAYOUT_REFUSAL =
-  "a Studio .io imports as one model; export it from Studio as LDraw (.mpd) to import its submodels as a layout";
+const STUDIO_LAYOUT: Reason = {
+  code: REASON.studioLayout,
+  subjects: [],
+  remedies: [{ code: REMEDY.exportAsLdraw, subjects: [] }],
+};
+const STUDIO_LAYOUT_MESSAGE = "a Studio .io imports as one model, not as a layout";
 const IMPORTED_SOURCE = "imported file";
 const NOT_IN_BUNDLE_RECORDS = "the bundle's connector packages don't list it";
 const NOT_IN_IMPORT_RECORDS = "the import found no connector record for it";
@@ -263,10 +281,20 @@ function withGlyph<M extends PlacementModel>(model: M, bake: Pick<ModelBake, "gl
   return bake.glyph === null ? model : { ...model, glyph: bake.glyph };
 }
 
-function noLatticeReason({ refusedConnectorRecords: { length } }: ImportReport): string {
-  if (length === 0) return NO_LATTICE_REASON;
-  const records = length === 1 ? "1 part's connector record" : `${length} parts' connector records`;
-  return `${NO_LATTICE_REASON}, and ${records} couldn't be read (listed in the import report)`;
+type RefusedImport = Extract<ImportOutcome, { readonly kind: "refused" }>;
+
+function refusedFile(error: unknown): RefusedImport {
+  const refusal = reasonOfError(error);
+  if (refusal === null) throw error;
+  return { kind: "refused", refusal, report: null, studio: null };
+}
+
+function isRefusedImport(value: object): value is RefusedImport {
+  return "refusal" in value;
+}
+
+function noLatticeReason({ refusedConnectorRecords: { length } }: ImportReport): Reason {
+  return length === 0 ? OFF_GRID : { ...OFF_GRID, count: length };
 }
 
 export function colorOf(colors: ReadonlyArray<BundleColor>, code: number): BundleColor {
@@ -515,7 +543,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       if (entry.lattice === null) {
         skipped.push({
           item: { ...lazySlot(entry, thumbnails, shelfOf(entry)).view, draggable: false },
-          reason: NO_LATTICE_REASON,
+          reason: OFF_GRID_LABEL,
           credit: { name: entry.name, source: entry.source, sections: entry.sections },
         });
         continue;
@@ -698,7 +726,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   }
 
   async layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>> {
-    if (STUDIO_FILE.test(name)) throw new Error(STUDIO_LAYOUT_REFUSAL);
+    if (STUDIO_FILE.test(name)) {
+      await this.importer.studioSource(name, bytes.slice(), this.lod);
+      throw new ReasonError(STUDIO_LAYOUT, STUDIO_LAYOUT_MESSAGE);
+    }
     return this.importer.layoutParts(name, new TextDecoder().decode(bytes));
   }
 
@@ -808,9 +839,14 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       this.importing.delete(file.sha256);
     };
     imported.then(settled, settled);
-    const first = await Promise.race([placement, imported.then(() => null)]);
+    const first = await Promise.race([placement, imported.then(() => null)]).catch(
+      (error: unknown) => refusedFile(error),
+    );
+    if (first !== null && isRefusedImport(first)) return first;
     if (first === null || first.bake.lattice === null || first.bake.cells === null) {
-      return this.completeImport(file, await imported, await naming);
+      const result = await imported.catch((error: unknown) => refusedFile(error));
+      if (isRefusedImport(result)) return result;
+      return this.completeImport(file, result, await naming);
     }
     this.keepImportedRecords(file, first, first.refusedConnectorRecords);
     const added = await this.addPlaceable(file, placedModel(first), first, await naming);
@@ -824,7 +860,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
         (result) => this.checkStuds(added.placeable, added.model, result),
         (error: unknown) => ({
           kind: "failed",
-          failure: error instanceof Error ? error.message : String(error),
+          failure: reasonOfError(error) ?? {
+            code: REASON.failed,
+            subjects: [],
+            detail: error instanceof Error ? error.message : String(error),
+          },
           report: null,
           studio: null,
         }),
@@ -853,7 +893,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const { bake } = result;
     if (!bake || bake.lattice === null || bake.cells === null) {
       const refusal =
-        result.report.bakeIssue ?? bake?.latticeIssue ?? noLatticeReason(result.report);
+        result.report.bakeIssue ?? bake?.latticeReason ?? noLatticeReason(result.report);
       return { ...reports, kind: "refused", refusal };
     }
     const placed = { ...result, sections: result.report.sections, bake };
@@ -944,7 +984,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.importPartsById.set(pending.id, importPartCredits(result.report));
     const { bake } = result;
     if (!bake) {
-      return { ...reports, kind: "failed", failure: result.report.bakeIssue ?? NO_LATTICE_REASON };
+      return { ...reports, kind: "failed", failure: result.report.bakeIssue ?? OFF_GRID };
     }
     const refId = this.placeablesByRefId.indexOf(pending);
     const { credit } = pending;

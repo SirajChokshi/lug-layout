@@ -1,5 +1,5 @@
 import type { PlacementHandle } from "@brr/domain";
-import { PART_SUBJECT, type Subject } from "@brr/schema/outcome";
+import { PART_SUBJECT, type Reason, type Subject } from "@brr/schema/outcome";
 import { placementSubject } from "./edit-outcome.ts";
 import { SUBJECT } from "./outcome-codes.ts";
 
@@ -46,4 +46,16 @@ export function colourSubject(code: number, name: string): Subject {
 export function sameSubject(a: Subject | undefined, b: Subject | undefined): boolean {
   if (!a || !b) return a === b;
   return a.kind === b.kind && a.id === b.id && a.name === b.name;
+}
+
+export function memberSubject(label: string): Subject {
+  return { kind: SUBJECT.member, id: label, name: label };
+}
+
+export function layoutPieceSubject(name: string): Subject {
+  return { kind: SUBJECT.layoutPiece, id: name, name };
+}
+
+export function ledBy(reason: Reason, lead: Subject): Reason {
+  return { ...reason, subjects: [lead, ...reason.subjects] };
 }

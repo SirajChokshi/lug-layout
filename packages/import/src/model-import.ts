@@ -51,6 +51,7 @@ import {
   type ShadowPatchManifest,
 } from "@brr/schema/bundle";
 import { MODEL_ROOT, type SubmodelInstances } from "@brr/domain";
+import { CORE_REASON, reasonFor, type Reason } from "@brr/schema/outcome";
 import type { IPartRecords } from "./library-bake-store.ts";
 import type { LdrawMirror, MirrorSource, MirrorStats, Probe } from "./ldraw-mirror.ts";
 import type { CachedGlyph, PlanGlyphCache } from "./plan-glyph-cache.ts";
@@ -198,7 +199,7 @@ export interface ImportReport {
   readonly withoutConnectorRecords: ReadonlyArray<string>;
   readonly refusedConnectorRecords: ReadonlyArray<RefusedConnectorRecord>;
   readonly bakeRounds: number;
-  readonly bakeIssue: string | null;
+  readonly bakeIssue: Reason | null;
   readonly vehicleIssue: string | null;
   readonly bakeHelpersFailed: number;
   readonly glyphFromCache: boolean;
@@ -364,6 +365,7 @@ function placementBake(baked: BakedModel): PlacementBake {
   return {
     lattice: baked.lattice,
     latticeIssue: baked.latticeIssue,
+    latticeReason: baked.latticeReason,
     seatRefusals: baked.seatRefusals,
     cells: baked.cells,
     vehicles: baked.vehicles,
@@ -416,7 +418,7 @@ interface DrawnInstances {
 
 interface BakeRounds {
   readonly bake: ModelBake | null;
-  readonly issue: string | null;
+  readonly issue: Reason | null;
   readonly rounds: number;
   readonly helpersFailed: number;
   readonly glyphFromCache: boolean;
@@ -1004,7 +1006,7 @@ export class ModelImportEngine {
     if (!drawn.mask.includes(1)) {
       return {
         bake: null,
-        issue: "nothing in the file is drawn",
+        issue: reasonFor(CORE_REASON.nothingDrawn),
         rounds: 0,
         helpersFailed: 0,
         glyphFromCache: false,
@@ -1093,7 +1095,11 @@ export class ModelImportEngine {
           case "failed":
             return {
               bake: null,
-              issue: withoutReservedPaths(outcome.message),
+              issue: {
+                code: CORE_REASON.bakeFailed,
+                subjects: [],
+                detail: withoutReservedPaths(outcome.message),
+              },
               rounds,
               helpersFailed,
               glyphFromCache: false,
