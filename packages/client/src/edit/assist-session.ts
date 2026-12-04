@@ -46,6 +46,11 @@ export interface LiftOffer {
   readonly withheld: string | null;
 }
 
+export interface KeptJoints {
+  readonly connectorJoints: number;
+  readonly trackJoins: number;
+}
+
 export interface AssistHost {
   mateCounts(report: MateReport): ReadonlyArray<HoverMateCount>;
   bridgeCounts(connected: Connected, pose: LatticePose): ReadonlyArray<HoverBridgeCount>;
@@ -54,6 +59,13 @@ export interface AssistHost {
   heldPoseWaits(): boolean;
   restsOn(connected: Connected, pose: LatticePose): ReadonlyArray<PlacedModelView>;
   trackJoins(placeable: Placeable, pose: LatticePose): CarriedTrackJoins;
+  trackJoinPose(
+    placeable: Placeable,
+    connected: Connected,
+    cursor: LatticePose,
+    yPlates: number,
+    kept: KeptJoints,
+  ): LatticePose | null;
   lift(
     placeable: Placeable,
     connected: Connected,
@@ -418,19 +430,35 @@ export class AssistSession {
         : null;
     const lifts = offer?.lifts ?? NO_LIFTS;
     const lifting = lifts.length > 0;
-    const pose = offer && lifting ? offer.pose : chosen;
+    const offered = offer && lifting ? offer.pose : chosen;
+    this.search.evaluate(connected.model, offered, this.mates);
+    const offeredBlocked = choice.accepted ? this.host.heldPoseRefusal(placeable, offered) : null;
+    const offeredWaits = offeredBlocked !== null && this.host.heldPoseWaits();
+    const offeredTrack = this.host.trackJoins(placeable, offered);
+    const kept = {
+      connectorJoints: this.mates.jointCount - offeredTrack.trackJoins,
+      trackJoins: choice.accepted && offeredBlocked === null ? offeredTrack.trackJoins : 0,
+    };
+    const joining =
+      lifting ||
+      stage === "provisional" ||
+      mode !== "assist" ||
+      kept.trackJoins >= offeredTrack.trackEnds
+        ? null
+        : this.host.trackJoinPose(placeable, connected, this.pick, offered.yPlates, kept);
+    const pose = joining ?? offered;
+    if (joining) this.search.evaluate(connected.model, pose, this.mates);
     const magnet = magnetOffset(this.pick, pose);
-    this.search.evaluate(connected.model, pose, this.mates);
     const mates = this.host.mateCounts(this.mates);
     const joints = this.mates.jointCount;
-    const blocked = choice.accepted ? this.host.heldPoseRefusal(placeable, pose) : null;
-    const shapesWait = blocked !== null && this.host.heldPoseWaits();
+    const blocked = joining ? null : offeredBlocked;
+    const shapesWait = joining === null && offeredWaits;
     this.shownShapesWait = shapesWait;
     this.shownYPlates = pose.yPlates;
     const shown: PlacementHover = {
       pose,
-      accepted: lifting || (choice.accepted && blocked === null),
-      hit: lifting ? null : hit,
+      accepted: joining !== null || lifting || (choice.accepted && blocked === null),
+      hit: joining || lifting ? null : hit,
       mates,
       joints,
       bridges: this.host.bridgeCounts(connected, pose),
@@ -445,12 +473,13 @@ export class AssistSession {
       assistNeighbourhood: this.host.neighbourhood(),
       settled: stage !== "provisional" && !shapesWait,
       turnSettled: stage === "final" && !shapesWait,
-      ...this.host.trackJoins(placeable, pose),
+      ...(joining ? this.host.trackJoins(placeable, pose) : offeredTrack),
     };
     this.shown = shown;
-    this.shownRefusal = lifting
-      ? null
-      : this.refusalOf(placeable, choice, blocked, hit, offer?.withheld ?? null);
+    this.shownRefusal =
+      joining || lifting
+        ? null
+        : this.refusalOf(placeable, choice, blocked, hit, offer?.withheld ?? null);
     return shown.magnetised ? shown : null;
   }
 

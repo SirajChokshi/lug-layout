@@ -23,7 +23,9 @@ import {
   Vector3,
   type BufferGeometry,
   type Camera,
+  type LineSegments,
   type MeshStandardNodeMaterial,
+  type Node,
   type WebGPURenderer,
 } from "three/webgpu";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -553,14 +555,24 @@ function tableAt(x: number, z: number) {
   return { minX: x, minZ: z, maxX: x + 240, maxZ: z + 160 };
 }
 
-function drawnTable(backend: ThreeSceneBackend): string {
-  const table: Mesh = backend["ground"]["table"];
-  if (!table.visible) return "none";
-  const world = table.matrixWorld.elements;
-  return `at x ${world[12]}, z ${world[14]}, ${world[0]} by ${world[10]}, down to y ${world[13] - world[5] / 2}`;
+function drawnRect(object: Mesh | LineSegments): string {
+  if (!object.visible) return "none";
+  const world = object.matrixWorld.elements;
+  return `at x ${world[12]}, z ${world[14]}, ${world[0]} by ${world[10]}`;
 }
 
-it("draws the display table from the render origin, moving it when the eye rebases it, placing a new one from it, and none without one", () => {
+function drawnStage(backend: ThreeSceneBackend) {
+  const table: Mesh = backend["ground"]["table"];
+  const extent: LineSegments = backend["ground"]["extent"];
+  const world = table.matrixWorld.elements;
+  return {
+    table: drawnRect(table),
+    skirtDownTo: table.visible ? world[13] - world[5] / 2 : null,
+    extent: drawnRect(extent),
+  };
+}
+
+it("draws the display stage, and its extent while something is held, from the render origin, moving them when the eye rebases it, placing new ones from it, and none without a stage", () => {
   const { backend } = tieredBackend();
   const originX = 20 * CHUNK_LDU;
   const originZ = -13 * CHUNK_LDU;
@@ -569,15 +581,29 @@ it("draws the display table from the render origin, moving it when the eye rebas
   backend.setGround({ ...ground, table: tableAt(originX - 100, originZ - 60) });
 
   backend.setView(originX + 10, VIEW_EYE_HEIGHT_LDU, originZ + 30, originX + 10, 0, originZ + 31);
-  const rebased = drawnTable(backend);
+  const rebased = drawnStage(backend);
+  backend.setGhost(chunkOf(0));
+  const held = drawnStage(backend);
   backend.setGround({ ...ground, table: tableAt(originX + 200, originZ + 40) });
-  const placedAfter = drawnTable(backend);
+  const placedAfter = drawnStage(backend);
+  backend.setGhost(null);
+  const released = drawnStage(backend);
   backend.setGround({ ...ground, table: null });
 
-  expect({ rebased, placedAfter, without: drawnTable(backend) }).toEqual({
-    rebased: "at x 20, z 20, 240 by 160, down to y -1831",
-    placedAfter: "at x 320, z 120, 240 by 160, down to y -1831",
-    without: "none",
+  expect({ rebased, held, placedAfter, released, without: drawnStage(backend) }).toEqual({
+    rebased: { table: "at x 20, z 20, 240 by 160", skirtDownTo: -388, extent: "none" },
+    held: {
+      table: "at x 20, z 20, 240 by 160",
+      skirtDownTo: -388,
+      extent: "at x 20, z 20, 240 by 160",
+    },
+    placedAfter: {
+      table: "at x 320, z 120, 240 by 160",
+      skirtDownTo: -388,
+      extent: "at x 320, z 120, 240 by 160",
+    },
+    released: { table: "at x 320, z 120, 240 by 160", skirtDownTo: -388, extent: "none" },
+    without: { table: "none", skirtDownTo: null, extent: "none" },
   });
 });
 
@@ -844,7 +870,7 @@ const COPPER_GRAIN_SRGB = [0xab, 0x60, 0x38] as const;
 const COPPER_GRAIN_FRACTION = 0.4;
 const GLOW_LUMINANCE = 15;
 
-function finishedBackend(): ThreeSceneBackend {
+function finishedPaletteBackend(): ThreeSceneBackend {
   const colors = plasticColors(FINISHED_SRGB, Uint8Array.of(OPAQUE, OPAQUE, OPAQUE, OPAQUE));
   colors.finish[CHROME_SILVER] = finishIndexOf("chrome");
   colors.luminance[GLOW] = GLOW_LUMINANCE;
@@ -857,8 +883,11 @@ function finishedBackend(): ThreeSceneBackend {
     ldrawColors: new Map([[RED, { srgb: 0xb40000, alpha: OPAQUE }]]),
   });
   backend.forceTier("near");
-  const colorIndex = Uint16Array.of(PLASTIC_RED, CHROME_SILVER, GLOW, SPECKLE_COPPER);
-  backend.setChunk(1, {
+  return backend;
+}
+
+function coloured(colorIndex: Uint16Array): ChunkInstances {
+  return {
     originX: 0,
     originZ: 0,
     count: colorIndex.length,
@@ -866,7 +895,12 @@ function finishedBackend(): ThreeSceneBackend {
     colorIndex,
     matrices: Float32Array.from(Array.from(colorIndex, () => IDENTITY).flat()),
     studs: NO_STUDS,
-  });
+  };
+}
+
+function finishedBackend(): ThreeSceneBackend {
+  const backend = finishedPaletteBackend();
+  backend.setChunk(1, coloured(Uint16Array.of(PLASTIC_RED, CHROME_SILVER, GLOW, SPECKLE_COPPER)));
   return backend;
 }
 
@@ -913,6 +947,37 @@ it("draws each finish apart from plastic of the same alpha, in its look, glows a
     chromeShares: 1,
     speckle: true,
   });
+});
+
+function ghostEmissiveTerms(backend: ThreeSceneBackend): string[] {
+  const ghost: Object3D | undefined = backend["ghost"];
+  const glowTexture = backend["studLookups"].linearGlowTexture.value;
+  const stageShown = backend["ground"]["tableShown"];
+  const terms = new Set<string>();
+  ghost?.traverse((object) => {
+    if (!(object instanceof Mesh)) return;
+    const materials: ReadonlyArray<MeshStandardNodeMaterial> = [object.material].flat();
+    for (const material of materials) {
+      const nodes: Node[] = [];
+      material.emissiveNode?.traverse((node) => nodes.push(node));
+      const glows = nodes.some((node) => "value" in node && node.value === glowTexture);
+      const tints = nodes.includes(stageShown);
+      terms.add(
+        `${glows ? "glows" : "no glow"}, ${tints ? "amber past the stage" : "no stage tint"}`,
+      );
+    }
+  });
+  return [...terms].toSorted();
+}
+
+it("keeps a held glow-in-the-dark part's glow in the ghost's emissive term and mixes the past-the-stage amber over it, as it does over a plain part", () => {
+  const backend = finishedPaletteBackend();
+  backend.setGhost(coloured(Uint16Array.of(PLASTIC_RED, GLOW)));
+
+  expect(ghostEmissiveTerms(backend)).toEqual([
+    "glows, amber past the stage",
+    "no glow, amber past the stage",
+  ]);
 });
 
 it("keeps chunk groups in chunk-key order whatever order they were built and rebuilt in", () => {
@@ -971,9 +1036,11 @@ function containerContents(backend: ThreeSceneBackend): Array<Array<number | str
   const ghost: Object3D | undefined = backend["ghost"];
   const floor: Object3D = backend["ground"]["floor"];
   const table: Object3D = backend["ground"]["table"];
+  const extent: Object3D = backend["ground"]["extent"];
   const labels = new Map<Object3D, number | string>([
     [floor, "floor"],
     [table, "table"],
+    [extent, "extent"],
   ]);
   for (const [key, record] of chunks) labels.set(record.group, key);
   for (const [id, node] of farModels) labels.set(node.group, `far model ${id}`);
@@ -1037,7 +1104,7 @@ it("keeps every holder under its own container, and the scene's direct children 
       ["ghost"],
       ["at x 1280", "at x 0"],
       ["at x 210", "at x 10"],
-      ["floor", "table"],
+      ["floor", "table", "extent"],
       ["at x 410", "at x 510"],
     ],
     [
@@ -1047,7 +1114,7 @@ it("keeps every holder under its own container, and the scene's direct children 
       [],
       ["at x 1280", "at x 0"],
       ["at x 210", "at x 10"],
-      ["floor", "table"],
+      ["floor", "table", "extent"],
       ["at x 410", "at x 510"],
     ],
   ]);
