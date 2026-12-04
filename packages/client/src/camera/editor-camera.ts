@@ -211,10 +211,11 @@ export class EditorCamera implements IEditorCamera {
   private scrollGesture(input: WheelInput): ScrollGesture {
     if (input.deltaMode !== DOM_DELTA_PIXEL) return "zoom";
     if (this.state.scroll !== "auto") return this.state.scroll;
+    const eventTimeMs = input.eventTimeMs > 0 ? input.eventTimeMs : performance.now();
     const paused =
-      input.eventTimeMs - this.wheelGestureLastMs > WHEEL_GESTURE_GAP_MS &&
+      eventTimeMs - this.wheelGestureLastMs > WHEEL_GESTURE_GAP_MS &&
       this.framesSinceWheel > WHEEL_GESTURE_GAP_FRAMES;
-    this.wheelGestureLastMs = input.eventTimeMs;
+    this.wheelGestureLastMs = eventTimeMs;
     this.framesSinceWheel = 0;
     if (isDiagonal(input)) this.wheelGesture = "pan";
     else if (paused) this.wheelGesture = isNotchSized(input) ? "zoom" : "pan";
