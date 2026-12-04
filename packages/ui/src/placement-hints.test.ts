@@ -134,7 +134,15 @@ function hintScene(
     return createElement(
       Fragment,
       null,
-      createElement(ToolHud, { editor, snapshot, play, hotbar, outcomes, shellMode: "build" }),
+      createElement(ToolHud, {
+        editor,
+        snapshot,
+        play,
+        hotbar,
+        outcomes,
+        shellMode: "build",
+        onTryAgain: () => editor.retryStart(),
+      }),
       createElement(PlacementChip, { snapshot }),
     );
   };

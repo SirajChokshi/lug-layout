@@ -31,6 +31,7 @@ interface ToolHudProps {
   readonly hotbar: IHotbar;
   readonly outcomes: IOutcomes;
   readonly shellMode: ShellMode;
+  readonly onTryAgain: () => void;
 }
 
 interface HotbarSlotsProps {
@@ -149,18 +150,18 @@ function SlotButton({ slot, keyLabel, pressed, disabled, onPick }: SlotButtonPro
       className="hotbar-slot"
       data-item={slot.item}
       aria-pressed={pressed}
-      aria-label={`Slot ${keyLabel}: ${slot.label}`}
       title={slot.label}
       disabled={disabled}
       onClick={onPick}
     >
       <span className="hotbar-shape" style={shapeStyle(slot)} />
-      <span className="hotbar-size">
+      <span className="hotbar-size" aria-hidden="true">
         {footprint ? `${footprint.studsWide}×${footprint.studsDeep}` : ""}
       </span>
       <span className="hotbar-caption">
         <NumberedCaption text={slot.caption} number={slot.captionNumber} />
       </span>
+      <span className="visually-hidden">slot</span>
       <span className="hotbar-key">{keyLabel}</span>
     </button>
   );
@@ -238,7 +239,37 @@ function HeldReplaceOffer({
   );
 }
 
-export function ToolHud({ editor, snapshot, play, hotbar, outcomes, shellMode }: ToolHudProps) {
+function UnreachableBundle({
+  error,
+  onTryAgain,
+}: {
+  readonly error: string | null;
+  readonly onTryAgain: () => void;
+}) {
+  return (
+    <div className="tool-start-failure">
+      <button type="button" data-action="try-again" onClick={onTryAgain}>
+        Try again
+      </button>
+      {error !== null && (
+        <details className="tool-start-detail">
+          <summary>Details</summary>
+          <p>{error}</p>
+        </details>
+      )}
+    </div>
+  );
+}
+
+export function ToolHud({
+  editor,
+  snapshot,
+  play,
+  hotbar,
+  outcomes,
+  shellMode,
+  onTryAgain,
+}: ToolHudProps) {
   const view = toolHints(snapshot, play, shellMode);
   const hotbarSnapshot = useHotbarSnapshot(hotbar);
   const slots = useMemo(
@@ -265,6 +296,9 @@ export function ToolHud({ editor, snapshot, play, hotbar, outcomes, shellMode }:
             {view.title}
             {detail !== null && <span className="tool-detail">{detail}</span>}
           </span>
+          {snapshot.status === "error" && snapshot.startNotice === "unreachable" && (
+            <UnreachableBundle error={snapshot.error} onTryAgain={onTryAgain} />
+          )}
           {view.hints.length > 0 && (
             <ul className="tool-hints">
               {view.hints.map((hint) => (

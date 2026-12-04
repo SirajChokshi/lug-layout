@@ -70,3 +70,29 @@ test("Ctrl K lists each placed copy of a user's own model at its stud, and choos
   });
   expect(frameKey).toBe(framed);
 });
+
+test("Frame frames a user's own model to the same view whether or not the Tool HUD is showing an outcome", async ({
+  page,
+}) => {
+  const file = test.info().outputPath(CABIN_FILE);
+  await writeFile(file, USER_CABIN);
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const cabin = await editor.importModel(file);
+  expect(cabin.status, cabin.text).toBe("placeable");
+  await editor.escape();
+  await editor.zoom(600);
+  await editor.placeAt(cabin.item, EAST);
+  await editor.escape();
+  await editor.select(EAST);
+  const outcome = page.locator(".tool-outcome");
+  await expect(outcome).toHaveText(`Placed ${CABIN_FILE}`);
+  await editor.press("f");
+  const withOutcome = await editor.restingView();
+  await expect(outcome).toBeEmpty({ timeout: 15_000 });
+  await editor.press("Home");
+  await editor.restingView();
+  await editor.press("f");
+
+  expect(await editor.restingView()).toBe(withOutcome);
+});

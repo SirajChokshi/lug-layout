@@ -86,6 +86,7 @@ export type ImportCommandId = "import-model" | "import-layout";
 export type ShellCommandId =
   | "show-shortcuts"
   | "open-palette"
+  | "show-layers"
   | ImportCommandId
   | ShellModeCommandId;
 
@@ -591,6 +592,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keywords: "help keys hotkeys cheat sheet",
   },
   {
+    id: "show-layers",
+    title: "Layers",
+    group: "View",
+    keys: [],
+    keywords: "layer hide show lock unlock visibility notes parts add rename",
+  },
+  {
     id: "play",
     title: "Run or leave play",
     group: "Play",
@@ -670,6 +678,7 @@ export function shellModeCommand(id: ShellCommandId): ShellMode | null {
       return "play";
     case "show-shortcuts":
     case "open-palette":
+    case "show-layers":
     case "import-model":
     case "import-layout":
       return null;
@@ -683,6 +692,7 @@ export function shellModeCommand(id: ShellCommandId): ShellMode | null {
 const SHELL_COMMANDS: ReadonlySet<CommandId> = new Set<ShellCommandId>([
   "show-shortcuts",
   "open-palette",
+  "show-layers",
   "import-model",
   "import-layout",
   "build-mode",
@@ -809,6 +819,17 @@ function playCommandBlocker(
 
 export function playCommandEnabled(id: PlayCommandId, play: PlaySnapshot | undefined): boolean {
   return playCommandBlocker(id, play) === null;
+}
+
+function armsAnEnd(snapshot: EditorSnapshot): boolean {
+  const track = snapshot.track;
+  return (
+    snapshot.mode === "track" &&
+    track != null &&
+    track.held == null &&
+    track.drag == null &&
+    track.openEnds > 0
+  );
 }
 
 function previewsLibraryPiece(snapshot: EditorSnapshot): boolean {
@@ -970,15 +991,19 @@ export function commandBlocker(
     case "flip-switch":
       return snapshot.track?.held?.mirror != null ? null : refused(REASON.noHeldSwitch);
     case "next-connector":
-      return snapshot.track?.held != null || previewsLibraryPiece(snapshot)
+      return snapshot.track?.held != null || previewsLibraryPiece(snapshot) || armsAnEnd(snapshot)
         ? null
         : refused(REASON.noHeldTrack);
-    case "extend-straight":
     case "extend-left":
+      if (snapshot.readOnly) return refused(REASON.readOnly);
+      return snapshot.track?.extend != null ? null : refused(REASON.noOpenEnd);
+    case "extend-straight":
     case "extend-right":
     case "extend-preview":
       if (snapshot.readOnly) return refused(REASON.readOnly);
-      return snapshot.track?.extend != null ? null : refused(REASON.noOpenEnd);
+      return snapshot.track?.extend != null || armsAnEnd(snapshot)
+        ? null
+        : refused(REASON.noOpenEnd);
     case "next-track-choice":
     case "previous-track-choice":
       return trackChoiceBlocker(snapshot);

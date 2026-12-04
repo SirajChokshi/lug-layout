@@ -44,7 +44,7 @@ export interface IModelImporter {
   ): Promise<RollingDiagnosticsRows>;
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>>;
   studioSource(fileName: string, bytes: Uint8Array, lod?: BundleLod): Promise<StudioSource>;
-  warmCompiler(lod?: BundleLod): Promise<void>;
+  warmCompiler(): Promise<void>;
   cancelImports(): void;
 }
 
@@ -96,9 +96,8 @@ export class WorkerModelImporter implements IModelImporter {
     );
   }
 
-  async layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    const compilerUrl = this.compilerUrl(await this.loader.importContext("standard"));
-    return this.workers.layoutParts({ compilerUrl, fileName, text });
+  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
+    return this.workers.layoutParts({ fileName, text });
   }
 
   async studioSource(
@@ -112,7 +111,6 @@ export class WorkerModelImporter implements IModelImporter {
       this.loader.loadBricklinkParts(lod),
     ]);
     return this.workers.studioSource({
-      compilerUrl: this.compilerUrl(context),
       ...(this.ldrawLibraryBaseUrl === null ? {} : { ldrawLibraryUrl: this.ldrawLibraryBaseUrl }),
       ...this.libraryFiles(context),
       input: { kind: "studio", job, bytes, bricklinkParts },
@@ -123,18 +121,14 @@ export class WorkerModelImporter implements IModelImporter {
     this.workers.cancelImports();
   }
 
-  async warmCompiler(lod: BundleLod = "standard"): Promise<void> {
-    this.workers.warmCompiler(this.compilerUrl(await this.loader.importContext(lod)));
+  async warmCompiler(): Promise<void> {
+    this.workers.warmCompiler();
   }
 
   private libraryFiles(context: ImportContext): { readonly libraryFiles?: LibraryFilesSource } {
     return context.libraryFiles === null
       ? {}
       : { libraryFiles: { url: this.bundleBase().href, pin: context.libraryFiles } };
-  }
-
-  private compilerUrl(context: ImportContext): string {
-    return new URL(context.compilerPath, this.bundleBase()).href;
   }
 
   private bundleBase(): URL {
@@ -170,7 +164,6 @@ export class WorkerModelImporter implements IModelImporter {
     const context = await this.loader.importContext(lod);
     return this.workers.run(
       {
-        compilerUrl: this.compilerUrl(context),
         bundleBaseUrl: this.bundleBase().href,
         connectorIndexes: context.connectorIndexes,
         connectorVocabulary: context.sectionVocabulary.sha256,
