@@ -16602,7 +16602,7 @@ async function clearanceSettled(editor: IEditor, frame: () => Promise<void>): Pr
       await frame();
       expect(editor.snapshot().trainClearance).toMatchObject({ state: "ready", checking: false });
     },
-    { timeout: 120_000, interval: 0 },
+    { timeout: 60_000, interval: 0 },
   );
 }
 
@@ -16653,7 +16653,7 @@ it("lists a custom gantry whose arm reaches over the track as in the way of the 
   ]);
   expect(whileChecking).toEqual([["warning", "Checking the trains against the models…"]]);
   expect(listedNow()).toEqual([]);
-}, 240_000);
+}, 180_000);
 
 const OTHER_TRACK_Z = 32 * STUD;
 
@@ -16693,7 +16693,7 @@ it("names the train whose track reaches a custom gantry, not a train of the same
       `my-gantry.ldr at stud 28, 23 is in the way of the ${CABOOSE_NAME} of ${CABOOSE_NAME} + 1: the train sweeps into it as it runs past on a straight.`,
     ],
   ]);
-}, 240_000);
+}, 180_000);
 
 it("takes the trains' swept envelope off the plan the moment the track under it changes, and draws it again once the trains are checked", async () => {
   const { editor, backend, catalog, container, frame } = await clearanceEditor(
@@ -16714,7 +16714,7 @@ it("takes the trains' swept envelope off the plan the moment the track under it 
         await frame();
         expect(backend.envelope).not.toBeNull();
       },
-      { timeout: 120_000, interval: 0 },
+      { timeout: 60_000, interval: 0 },
     );
     return backend.envelope;
   };
@@ -16735,7 +16735,7 @@ it("takes the trains' swept envelope off the plan the moment the track under it 
     listed: ["Checking the trains against the models…"],
   });
   expect(after).not.toBe(before);
-}, 240_000);
+}, 180_000);
 
 it("frees the guideway and says the trains weren't checked when the layout module refuses to build their envelope", async () => {
   const instance = await WebAssembly.instantiate(
@@ -16772,7 +16772,7 @@ it("frees the guideway and says the trains weren't checked when the layout modul
       await frame();
       expect(editor.snapshot().trainClearance.state).toBe("failed");
     },
-    { timeout: 120_000, interval: 0 },
+    { timeout: 60_000, interval: 0 },
   );
   await frame();
 
@@ -16793,7 +16793,7 @@ it("frees the guideway and says the trains weren't checked when the layout modul
       ],
     ],
   });
-}, 240_000);
+}, 180_000);
 
 it("says under Plan rules that trains weren't checked against the models when the layout engine isn't loaded", async () => {
   const { editor, backend, catalog, container } = await clearanceEditor(null);
