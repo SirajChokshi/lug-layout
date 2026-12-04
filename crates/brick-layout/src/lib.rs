@@ -1,6 +1,7 @@
 pub mod axis;
 pub mod bridge;
 pub mod connector_words;
+pub mod exact_pose;
 pub mod face;
 pub mod ids;
 mod model_cache;
@@ -23,6 +24,7 @@ pub use bridge::{
     Bridge, Collide, Completion, HeldView, PartFrame, Proposals, Support, UnmetJoin, Verdict,
     WorldView,
 };
+pub use exact_pose::Pose;
 pub use face::{Face, Gender};
 pub use ids::{ConnectorId, PartKey, PlacementId};
 pub use orientation::Orientation;
