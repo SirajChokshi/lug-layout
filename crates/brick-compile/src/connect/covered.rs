@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::mem;
 
-use crate::identify::identifies;
+use brick_math::identify::identifies;
 
 use super::records::{
     exact_slot, free_faces_of_partly_held, same_receptor, standing, tier, ExactSlot,

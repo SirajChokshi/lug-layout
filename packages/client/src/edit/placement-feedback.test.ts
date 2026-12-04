@@ -162,6 +162,8 @@ const HIT: HoverRefusalHit = {
   placed: model("Market Street", 0),
   part: "ldraw:3700",
   partLabel: "Technic Brick 1 x 2 with Hole",
+  wholeModel: false,
+  hasCopies: false,
   cellX: 16,
   cellZ: -7,
   placedBottomLdu: 0,
@@ -500,7 +502,7 @@ function holdingGroup(refusal: string | null): PlacementView {
   return {
     ...hover({ magnetised: true, mates: [mate(TECHNIC_HOLE, [FRICTION_PIN], 2, [PINNED])] }),
     mode: "select",
-    gesture: { kind: "move", refusal },
+    gesture: { kind: "move", refusal, placement: null, leaves: [] },
   };
 }
 

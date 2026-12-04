@@ -71,7 +71,10 @@ test("a user's module with empty Technic holes held beside a placed copy snaps w
 
   await editor.chooseMode("plan");
   await page.locator('input[name="bom-scope"][value="world"]').check();
-  await page.getByRole("button", { name: "Build parts list" }).click();
+  await expect(page.getByRole("region", { name: "Parts list" })).toHaveAttribute(
+    "data-parts-list",
+    "current",
+  );
   const looseParts = page.locator('.shopping-group[data-section="parts"] .shopping-line');
   await expect(looseParts).toHaveCount(1);
   const listed = (await looseParts.innerText()).replaceAll("\n", " ");
