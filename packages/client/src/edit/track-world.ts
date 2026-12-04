@@ -64,7 +64,13 @@ import { ModelBands } from "./model-bands.ts";
 import { planPartGlyph, planPartLines } from "./plan-part-lines.ts";
 import type { SupportBand } from "./track-bands.ts";
 import { OBSTACLE_RECT_FLOATS, solidRectsIn, withStanding } from "./track-obstacles.ts";
-import { TrackSupport, antiStudsOf, surfaceStudsOf, type TrackStuds } from "./track-support.ts";
+import {
+  TrackSupport,
+  surfaceStudsOf,
+  undersideOf,
+  type TrackStuds,
+  type TrackUnderside,
+} from "./track-support.ts";
 
 export interface TrackUnsupportedView {
   readonly pieces: number;
@@ -263,20 +269,20 @@ export class TrackWorld implements ITrackWorld {
     return this.connectorTables.load(tables).then(
       (loaded) => {
         const parts = this.catalog.parts();
-        const antiStuds = new Map<number, Int32Array>();
+        const undersides = new Map<number, TrackUnderside>();
         const studs = new Map<number, TrackStuds>();
         for (const { catalogIndex, partIndex } of kit) {
           const table = loaded.tables[partIndex];
           const part = parts[partIndex];
           if (!table || !part) continue;
-          antiStuds.set(catalogIndex, antiStudsOf(table, part.boundsMin[1]));
+          undersides.set(catalogIndex, undersideOf(table, part.boundsMin[1]));
           const surface = this.studSurfaceY(catalogIndex);
           if (surface !== null) {
             studs.set(catalogIndex, surfaceStudsOf(table, surface, this.shapes));
           }
         }
         this.supportLoading = false;
-        this.trackSupport = new TrackSupport(antiStuds, studs);
+        this.trackSupport = new TrackSupport(undersides, studs);
         this.track?.setSupport(this.trackSupport);
       },
       (error: unknown) => {
