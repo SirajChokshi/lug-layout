@@ -37,6 +37,7 @@ pub enum RestError {
     PlacedTwice(PlacementId),
     PartPlaced(PartKey),
     BadBlock(usize),
+    PoseOutOfReach(LatticePose),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -72,19 +73,24 @@ pub struct RestFaces {
     hull: Vec<[i64; 2]>,
 }
 
-fn world_cell(pose: LatticePose, cell_x: i32, cell_z: i32) -> (i32, i32) {
+fn world_cell(pose: LatticePose, cell_x: i32, cell_z: i32) -> Option<(i32, i32)> {
     let (x, _, z) = pose.place((
         cell_x * STUD_SIXTEENTHS + HALF_CELL,
         0,
         cell_z * STUD_SIXTEENTHS + HALF_CELL,
-    ));
-    (x.div_euclid(STUD_SIXTEENTHS), z.div_euclid(STUD_SIXTEENTHS))
+    ))?;
+    Some((x.div_euclid(STUD_SIXTEENTHS), z.div_euclid(STUD_SIXTEENTHS)))
 }
 
-fn posed_area(pose: LatticePose, area: [i32; 4]) -> [i32; 4] {
-    let (ax, _, az) = pose.place((area[0], 0, area[1]));
-    let (bx, _, bz) = pose.place((area[2], 0, area[3]));
-    [ax.min(bx), az.min(bz), ax.max(bx), az.max(bz)]
+fn reach(pose: LatticePose) -> Result<(i32, i32, i32), RestError> {
+    pose.origin_sixteenths()
+        .ok_or(RestError::PoseOutOfReach(pose))
+}
+
+fn posed_area(pose: LatticePose, area: [i32; 4]) -> Option<[i32; 4]> {
+    let (ax, _, az) = pose.place((area[0], 0, area[1]))?;
+    let (bx, _, bz) = pose.place((area[2], 0, area[3]))?;
+    Some([ax.min(bx), az.min(bz), ax.max(bx), az.max(bz)])
 }
 
 fn turned(turn: QuarterTurn, x: i128, z: i128) -> (i128, i128) {
@@ -226,6 +232,7 @@ impl RestFaces {
         part: PartKey,
         pose: LatticePose,
     ) -> Result<(), RestError> {
+        let (_, base, _) = reach(pose)?;
         if self.placed.contains_key(&placement) {
             return Err(RestError::PlacedTwice(placement));
         }
@@ -233,12 +240,21 @@ impl RestFaces {
             .shapes
             .get_mut(&part)
             .ok_or(RestError::UnknownPart(part))?;
+        let posed = shape
+            .tops
+            .iter()
+            .map(|face| {
+                Some((
+                    world_cell(pose, face.cell_x, face.cell_z)?,
+                    base.checked_add(face.top)?,
+                ))
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or(RestError::PoseOutOfReach(pose))?;
         shape.placed += 1;
-        let base = pose.y_plates * PLATE_SIXTEENTHS;
-        for face in shape.tops.iter() {
-            let cell = world_cell(pose, face.cell_x, face.cell_z);
+        for (cell, top) in posed {
             self.cells.entry(cell).or_default().push(Top {
-                top: base + face.top,
+                top,
                 owner: placement,
             });
         }
@@ -256,7 +272,9 @@ impl RestFaces {
         };
         shape.placed -= 1;
         for face in shape.tops.iter() {
-            let cell = world_cell(pose, face.cell_x, face.cell_z);
+            let Some(cell) = world_cell(pose, face.cell_x, face.cell_z) else {
+                continue;
+            };
             if let Some(tops) = self.cells.get_mut(&cell) {
                 tops.retain(|top| top.owner != placement);
                 if tops.is_empty() {
@@ -284,16 +302,15 @@ impl RestFaces {
     ) -> Result<Rest, RestError> {
         owners.clear();
         self.corners.clear();
+        let (ox, base, oz) = reach(pose)?;
         let shape = self.shapes.get(&part).ok_or(RestError::UnknownPart(part))?;
-        let base = pose.y_plates * PLATE_SIXTEENTHS;
+        let past_reach = RestError::PoseOutOfReach(pose);
         for footing in shape.footings.iter() {
-            let Some(tops) = self
-                .cells
-                .get(&world_cell(pose, footing.cell_x, footing.cell_z))
-            else {
+            let cell = world_cell(pose, footing.cell_x, footing.cell_z).ok_or(past_reach)?;
+            let Some(tops) = self.cells.get(&cell) else {
                 continue;
             };
-            let bottom = base + footing.bottom;
+            let bottom = base.checked_add(footing.bottom).ok_or(past_reach)?;
             let before = owners.len();
             owners.extend(
                 tops.iter()
@@ -303,7 +320,9 @@ impl RestFaces {
             if owners.len() == before {
                 continue;
             }
-            let [x0, z0, x1, z1] = posed_area(pose, footing.area).map(i64::from);
+            let [x0, z0, x1, z1] = posed_area(pose, footing.area)
+                .ok_or(past_reach)?
+                .map(i64::from);
             self.corners
                 .extend_from_slice(&[[x0, z0], [x1, z0], [x1, z1], [x0, z1]]);
         }
@@ -317,7 +336,6 @@ impl RestFaces {
         }
         let scale = 2 * shape.weight;
         let (mx, mz) = turned(pose.turn, shape.moment[0], shape.moment[1]);
-        let (ox, _, oz) = pose.origin_sixteenths();
         let centre = [mx + scale * i128::from(ox), mz + scale * i128::from(oz)];
         convex_hull(&mut self.corners, &mut self.hull);
         Ok(if holds(&self.hull, scale, centre) {
@@ -337,23 +355,28 @@ impl RestFaces {
         out: &mut Vec<i32>,
     ) -> Result<(), RestError> {
         out.clear();
+        reach(window)?;
+        let past_reach = RestError::PoseOutOfReach(window);
         let shape = self.shapes.get(&part).ok_or(RestError::UnknownPart(part))?;
         let Some(first) = shape.footings.first() else {
             return Ok(());
         };
-        let start = world_cell(window, first.cell_x, first.cell_z);
+        let start = world_cell(window, first.cell_x, first.cell_z).ok_or(past_reach)?;
         let (mut x0, mut z0, mut x1, mut z1) = (start.0, start.1, start.0, start.1);
         for footing in shape.footings.iter() {
-            let (x, z) = world_cell(window, footing.cell_x, footing.cell_z);
+            let (x, z) = world_cell(window, footing.cell_x, footing.cell_z).ok_or(past_reach)?;
             x0 = x0.min(x);
             z0 = z0.min(z);
             x1 = x1.max(x);
             z1 = z1.max(z);
         }
-        let low = window.y_plates - plates;
-        let high = window.y_plates + plates;
-        for z in z0 - cells..=z1 + cells {
-            for x in x0 - cells..=x1 + cells {
+        let low = window.y_plates.checked_sub(plates).ok_or(past_reach)?;
+        let high = window.y_plates.checked_add(plates).ok_or(past_reach)?;
+        let span = |low: i32, high: i32| Some((low.checked_sub(cells)?, high.checked_add(cells)?));
+        let (x_low, x_high) = span(x0, x1).ok_or(past_reach)?;
+        let (z_low, z_high) = span(z0, z1).ok_or(past_reach)?;
+        for z in z_low..=z_high {
+            for x in x_low..=x_high {
                 let Some(tops) = self.cells.get(&(x, z)) else {
                     continue;
                 };
@@ -535,6 +558,53 @@ mod tests {
         assert_eq!(
             (bridged, owners.clone()),
             (Rest::Rests, vec![PlacementId(3), PlacementId(4)])
+        );
+    }
+
+    #[test]
+    fn refuses_a_pose_past_its_reach_when_placing_resting_or_listing_levels_and_rests_at_the_last_stud_in_reach(
+    ) {
+        let reach_ldu = crate::units::REACH_SIXTEENTHS / crate::units::SIXTEENTHS_PER_LDU;
+        let edge = reach_ldu - reach_ldu % crate::units::STUD_LDU;
+        let far = pose(1 << 30, 0, 3, QuarterTurn::R0);
+        let mut owners = Vec::new();
+        let mut levels = Vec::new();
+        let mut at_origin = platform();
+        at_origin
+            .insert(PlacementId(7), TILE, pose(0, 0, 0, QuarterTurn::R0))
+            .unwrap();
+        let on_origin = at_origin
+            .rests(FIGURE, pose(0, 0, 3, QuarterTurn::R0), None, &mut owners)
+            .unwrap();
+        let mut faces = platform();
+        faces
+            .insert(PlacementId(7), TILE, pose(edge, 0, 0, QuarterTurn::R0))
+            .unwrap();
+        assert_eq!(
+            faces.insert(PlacementId(8), TILE, far),
+            Err(RestError::PoseOutOfReach(far))
+        );
+        assert_eq!(
+            faces.remove(PlacementId(8)),
+            Err(RestError::UnknownPlacement(PlacementId(8)))
+        );
+        assert_eq!(
+            faces.rests(FIGURE, far, None, &mut owners),
+            Err(RestError::PoseOutOfReach(far))
+        );
+        assert_eq!(
+            faces.levels(FIGURE, far, 1, 4, None, &mut levels),
+            Err(RestError::PoseOutOfReach(far))
+        );
+        let tall = pose(edge, 0, 3, QuarterTurn::R0);
+        assert_eq!(
+            faces.levels(FIGURE, tall, 1, i32::MAX, None, &mut levels),
+            Err(RestError::PoseOutOfReach(tall))
+        );
+        let on_edge = faces.rests(FIGURE, tall, None, &mut owners).unwrap();
+        assert_eq!(
+            (on_origin, on_edge, owners),
+            (Rest::Rests, Rest::Rests, vec![PlacementId(7)])
         );
     }
 

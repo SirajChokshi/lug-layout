@@ -17,6 +17,7 @@ pub enum WorldError {
     UnknownPart(PartKey),
     PlacedTwice(PlacementId),
     UnknownPlacement(PlacementId),
+    PoseOutOfReach(LatticePose),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,11 +107,14 @@ impl World {
         part: PartKey,
         pose: LatticePose,
     ) -> Result<(), WorldError> {
+        within_reach(pose)?;
         if self.placements.contains_key(&placement) {
             return Err(WorldError::PlacedTwice(placement));
         }
         let faces = self.parts.get(&part).ok_or(WorldError::UnknownPart(part))?;
-        self.placed.insert(placement, pose, faces);
+        if !self.placed.insert(placement, pose, faces) {
+            return Err(WorldError::PoseOutOfReach(pose));
+        }
         self.placements.insert(placement, part);
         Ok(())
     }
@@ -154,6 +158,7 @@ impl World {
         probes: &mut Probes,
     ) -> Result<(), WorldError> {
         let faces = self.held_faces(held.part)?;
+        within_reach(held.pose)?;
         self.run_bridges(plugins, Some(held.view(faces)), near, out, probes);
         Ok(())
     }
@@ -167,6 +172,7 @@ impl World {
         probes: &mut Probes,
     ) -> Result<u32, WorldError> {
         let faces = self.held_faces(held.part)?;
+        within_reach(held.pose)?;
         Ok(self.count_bridges(plugins, held.view(faces), near, scratch, probes))
     }
 
@@ -182,6 +188,7 @@ impl World {
         probes: &mut Probes,
     ) -> Result<(), WorldError> {
         let faces = self.held_faces(held.part)?;
+        poses.iter().try_for_each(|&pose| within_reach(pose))?;
         counts.clear();
         counts.extend(poses.iter().map(|&pose| {
             self.count_bridges(plugins, held.at(pose).view(faces), near, scratch, probes)
@@ -250,6 +257,12 @@ impl World {
     fn is_placed(&self, part: PartKey) -> bool {
         self.placements.values().any(|&placed| placed == part)
     }
+}
+
+fn within_reach(pose: LatticePose) -> Result<(), WorldError> {
+    pose.origin_sixteenths()
+        .map(|_| ())
+        .ok_or(WorldError::PoseOutOfReach(pose))
 }
 
 #[cfg(test)]
@@ -409,7 +422,9 @@ mod tests {
                     {
                         continue;
                     }
-                    let (x, y, z) = held.pose.origin_sixteenths();
+                    let Some((x, y, z)) = held.pose.origin_sixteenths() else {
+                        continue;
+                    };
                     out.completions.push(Completion::at(
                         held.part,
                         [x, y, z],
@@ -740,6 +755,125 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_pose_past_its_reach_when_placing_any_part_holding_or_counting_and_joins_at_the_last_stud_in_reach(
+    ) {
+        let reach_ldu = crate::units::REACH_SIXTEENTHS / crate::units::SIXTEENTHS_PER_LDU;
+        let edge = reach_ldu - reach_ldu % crate::units::STUD_LDU;
+        let past = 134_217_740;
+        let plugins = held_pins();
+        let world_at = |x: i32| {
+            let mut world = World::default();
+            world
+                .load_part(PartKey(1), &encode(&[hole(0, Axis::PosX, [320, 160, 0])]))
+                .unwrap();
+            world
+                .load_part(PartKey(2), &encode(&[pin(4, Axis::NegX, [0, 160, 0])]))
+                .unwrap();
+            world
+                .place(
+                    PlacementId(10),
+                    PartKey(1),
+                    LatticePose::new(x - 20, 0, 0, QuarterTurn::R0),
+                )
+                .unwrap();
+            world
+        };
+        let held_at = |x: i32| Held {
+            placement: PlacementId(99),
+            part: PartKey(2),
+            pose: LatticePose::new(x, 0, 0, QuarterTurn::R0),
+        };
+        let near_x = |x: i32| Region {
+            min: [x * 16 - 2000, -2000, -2000],
+            max: [x * 16 + 2000, 2000, 2000],
+        };
+        let joins = |world: &World, x: i32| {
+            let mut proposals = Proposals::default();
+            world
+                .propose_held(
+                    &plugins,
+                    held_at(x),
+                    near_x(x),
+                    &mut proposals,
+                    &mut Probes::default(),
+                )
+                .unwrap();
+            let count = world
+                .count_held(
+                    &plugins,
+                    held_at(x),
+                    near_x(x),
+                    &mut Proposals::default(),
+                    &mut Probes::default(),
+                )
+                .unwrap();
+            (
+                proposals
+                    .completions
+                    .iter()
+                    .map(|c| c.joins)
+                    .collect::<Vec<_>>(),
+                count,
+            )
+        };
+        let at_origin = joins(&world_at(20), 20);
+        assert_eq!(at_origin.1, 1);
+        let mut world = world_at(edge);
+        assert_eq!(joins(&world, edge), at_origin);
+        let far = LatticePose::new(past, 0, 0, QuarterTurn::R0);
+        assert_eq!(
+            world.place(PlacementId(11), PartKey(1), far),
+            Err(WorldError::PoseOutOfReach(far))
+        );
+        assert_eq!(world.load_part(PartKey(3), &encode(&[])), Ok(0));
+        assert_eq!(
+            world.place(PlacementId(12), PartKey(3), far),
+            Err(WorldError::PoseOutOfReach(far))
+        );
+        assert_eq!(
+            world.unplace(PlacementId(12)),
+            Err(WorldError::UnknownPlacement(PlacementId(12)))
+        );
+        assert_eq!(world.connectors().len(), 1);
+        assert_eq!(
+            world.propose_held(
+                &plugins,
+                held_at(past),
+                near_x(edge),
+                &mut Proposals::default(),
+                &mut Probes::default()
+            ),
+            Err(WorldError::PoseOutOfReach(far))
+        );
+        assert_eq!(
+            world.count_held(
+                &plugins,
+                held_at(past),
+                near_x(edge),
+                &mut Proposals::default(),
+                &mut Probes::default()
+            ),
+            Err(WorldError::PoseOutOfReach(far))
+        );
+        let mut counts = Vec::new();
+        assert_eq!(
+            world.count_held_poses(
+                &plugins,
+                HeldPart {
+                    placement: PlacementId(99),
+                    part: PartKey(2)
+                },
+                &[held_at(edge).pose, far],
+                near_x(edge),
+                &mut counts,
+                &mut Proposals::default(),
+                &mut Probes::default()
+            ),
+            Err(WorldError::PoseOutOfReach(far))
+        );
+    }
+
+    #[test]
     fn runs_every_bridge_over_the_placed_faces_and_returns_one_sorted_list() {
         let mut world = World::default();
         let brick = encode(&[
@@ -793,7 +927,7 @@ mod tests {
             (PlacementId(11), ConnectorId(1)),
         ];
         assert_eq!(proposals.completions[0].joins, facing);
-        assert_eq!(proposals.completions[0].origin(), [320, 160, 0]);
+        assert_eq!(proposals.completions[0].origin(), Some([320, 160, 0]));
         assert_eq!(proposals.unmet, [UnmetJoin { joins: facing }]);
         assert_eq!(probes.pairs_tested, 18);
         world.unplace(PlacementId(11)).unwrap();

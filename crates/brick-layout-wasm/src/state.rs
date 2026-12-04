@@ -17,6 +17,7 @@ pub const UNKNOWN_PART: i32 = -9;
 pub const PLACED_TWICE: i32 = -10;
 pub const UNKNOWN_PLACEMENT: i32 = -11;
 pub const BAD_POSE: i32 = -12;
+pub const POSE_OUT_OF_REACH: i32 = -13;
 const PROPOSAL_HEADER_WORDS: usize = 2;
 const COMPLETION_WORDS: usize = 18;
 const UNMET_WORDS: usize = 4;
@@ -80,6 +81,7 @@ impl State {
             WorldError::UnknownPart(_) => UNKNOWN_PART,
             WorldError::PlacedTwice(_) => PLACED_TWICE,
             WorldError::UnknownPlacement(_) => UNKNOWN_PLACEMENT,
+            WorldError::PoseOutOfReach(_) => POSE_OUT_OF_REACH,
         }
     }
 
@@ -629,7 +631,9 @@ mod tests {
             let Some(held) = world.held else {
                 return;
             };
-            let (x, y, z) = held.pose.origin_sixteenths();
+            let Some((x, y, z)) = held.pose.origin_sixteenths() else {
+                return;
+            };
             let last = held.faces.len() as u32 - 1;
             out.completions.push(Completion::at(
                 held.part,
@@ -856,6 +860,53 @@ mod tests {
             );
         }
         assert_eq!(state.sparse_load(finder, load(0, 0)), 0);
+    }
+
+    #[test]
+    fn refuses_a_rest_pose_past_the_reach_with_the_shared_pose_out_of_reach_code() {
+        let mut state = State::new(None);
+        let index = state.rest_new() as u32;
+        let part = part_key(5, 0);
+        let plate = [0, 0, 128, 0, 0, 0, 0, 320, 320, 0, 128];
+        state.words(plate.len());
+        state.words[..plate.len()].copy_from_slice(&plate);
+        assert_eq!(state.rest_load(index, part, 1, 1), 0);
+        let far = 1 << 30;
+        let at = |x, y_plates| crate::lattice::At::of(part, x, 0, y_plates, 0);
+        assert_eq!(state.rest_insert(index, 1, at(far, 0)), POSE_OUT_OF_REACH);
+        assert_eq!(state.rest_insert(index, 1, at(0, 0)), 0);
+        assert_eq!(state.rest_query(index, at(far, 1), -1), POSE_OUT_OF_REACH);
+        assert_eq!(
+            state.rest_levels(index, at(far, 1), 1, 4, -1),
+            POSE_OUT_OF_REACH
+        );
+        assert_eq!(state.rest_query(index, at(0, 1), -1), 1);
+    }
+
+    #[test]
+    fn refuses_a_stud_lattice_part_whose_class_ids_run_past_the_class_table_before_sizing_buckets()
+    {
+        let mut state = State::new(None);
+        let finder = state.lattice_new(1) as u32;
+        state.words(3);
+        state.words[..3].copy_from_slice(&[0, 0, 0]);
+        assert_eq!(state.lattice_classes(finder, 1, 0, 0), 0);
+        let past_the_table = 0x0fff_ffff;
+        let stud = [0, 128, 0, u32::from(Axis::PosY.code()), 0, past_the_table];
+        state.words(stud.len());
+        state.words[..stud.len()].copy_from_slice(&stud);
+        let part = part_key(9, 0);
+        assert_eq!(
+            (state.lattice_load(finder, part, 1, false), &state.out[..2]),
+            (crate::lattice::CLASS_OUT_OF_RANGE, &[past_the_table, 1][..])
+        );
+        let at = crate::lattice::At::of(part, 0, 0, 0, 0);
+        let (inserted, bytes) = bytes_allocated_by(|| state.lattice_insert(finder, 1, at));
+        assert_eq!(inserted, crate::lattice::UNKNOWN_PART);
+        assert!(bytes < 1024, "{bytes} bytes allocated");
+        state.words[5] = 0;
+        assert_eq!(state.lattice_load(finder, part, 1, false), 0);
+        assert_eq!(state.lattice_insert(finder, 1, at), 0);
     }
 
     const REPEATED_JOINS: u32 = 40;

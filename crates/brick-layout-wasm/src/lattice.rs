@@ -4,7 +4,7 @@ use brick_layout::stud_lattice::{
 use brick_layout::stud_plane::PlaneError;
 use brick_layout::{Axis, LatticePose, PartKey, PlacementId, Probes, QuarterTurn};
 
-use crate::state::{part_key, State};
+use crate::state::{part_key, State, POSE_OUT_OF_REACH};
 
 pub const UNKNOWN_FINDER: i32 = -20;
 pub const UNKNOWN_PART: i32 = -21;
@@ -20,6 +20,7 @@ pub const NOT_IN_CELL: i32 = -30;
 pub const BAD_TABLE: i32 = -31;
 pub const BAD_POSE: i32 = -32;
 pub const BAD_STAGING: i32 = -33;
+pub const CLASS_OUT_OF_RANGE: i32 = -35;
 
 const CONNECTOR_WORDS: usize = 6;
 const NO_AXIS: u32 = u32::MAX;
@@ -81,6 +82,10 @@ fn report(out: &mut Vec<u32>, error: StudLatticeError) -> i32 {
             connectors,
             classes,
         } => (CLASSES_DISAGREE, connectors as u32, classes as u32),
+        StudLatticeError::ClassOutOfRange { class, classes } => {
+            (CLASS_OUT_OF_RANGE, class, classes)
+        }
+        StudLatticeError::PoseOutOfReach(pose) => (POSE_OUT_OF_REACH, pose.x as u32, pose.z as u32),
         StudLatticeError::NoLevel { cell_x, cell_z } => (NO_LEVEL, cell_x as u32, cell_z as u32),
         StudLatticeError::Plane(PlaneError::TooManyStacked { cell_x, cell_z }) => {
             (TOO_MANY_STACKED, cell_x as u32, cell_z as u32)
@@ -192,7 +197,13 @@ impl State {
         }
     }
 
-    pub fn lattice_load(&mut self, handle: u32, part: PartKey, count: usize) -> i32 {
+    pub fn lattice_load(
+        &mut self,
+        handle: u32,
+        part: PartKey,
+        count: usize,
+        transient: bool,
+    ) -> i32 {
         let Some(words) = count
             .checked_mul(CONNECTOR_WORDS)
             .and_then(|end| self.words.get(..end))
@@ -205,6 +216,7 @@ impl State {
         let facts = StudFacts {
             connectors: &connectors,
             classes: &classes,
+            transient,
         };
         match self.lattices.finder_mut(handle) {
             None => UNKNOWN_FINDER,

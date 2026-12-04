@@ -16,12 +16,15 @@ use crate::pose::LatticePose;
 use crate::probes::Probes;
 use crate::stud_plane::{CellOwner, PlaneError, StudPlane};
 use crate::turn::QuarterTurn;
-use crate::units::{sixteenths, stud_phase, PLATE_SIXTEENTHS, STUD_SIXTEENTHS};
+use crate::units::{
+    sixteenths_within_reach, stud_cell, stud_phase, PLATE_SIXTEENTHS, SIXTEENTHS_PER_LDU,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StudFacts<'a> {
     pub connectors: &'a StudConnectors,
     pub classes: &'a [u32],
+    pub transient: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +45,8 @@ pub enum StudLatticeError {
     PlacedTwice(PlacementId),
     ProvenanceOutOfRange(u8),
     ClassesDisagree { connectors: usize, classes: usize },
+    ClassOutOfRange { class: u32, classes: u32 },
+    PoseOutOfReach(LatticePose),
     NoLevel { cell_x: i32, cell_z: i32 },
     Plane(PlaneError),
 }
@@ -80,6 +85,13 @@ struct Located {
     base_y: i32,
 }
 
+#[derive(Clone, Copy)]
+struct Reached {
+    x: i32,
+    z: i32,
+    y: i32,
+}
+
 #[derive(Default)]
 struct EngagementLists {
     held: Option<u64>,
@@ -114,6 +126,7 @@ impl Counted for StudPhases {
 struct Loaded {
     connectors: StudConnectors,
     classes: Vec<u32>,
+    transient: bool,
 }
 
 pub struct StudLatticeFinder {
@@ -127,6 +140,8 @@ pub struct StudLatticeFinder {
     present: Vec<u8>,
     epoch: u64,
     phases: RefCell<ModelCache<StudPhases>>,
+    transient: Option<PartKey>,
+    transient_phases: RefCell<Option<(PartKey, StudPhases)>>,
     lists: RefCell<EngagementLists>,
     owners: RefCell<Vec<i32>>,
     stamps: Vec<Stamp>,
@@ -145,6 +160,8 @@ impl StudLatticeFinder {
             present: Vec::new(),
             epoch: 0,
             phases: RefCell::default(),
+            transient: None,
+            transient_phases: RefCell::default(),
             lists: RefCell::default(),
             owners: RefCell::default(),
             stamps: Vec::new(),
@@ -169,15 +186,35 @@ impl StudLatticeFinder {
                 return Err(StudLatticeError::ProvenanceOutOfRange(provenance));
             }
         }
-        self.phases.get_mut().forget(part);
+        let classes = self.classes.classes();
+        if let Some(&class) = facts.classes.iter().find(|&&class| class >= classes) {
+            return Err(StudLatticeError::ClassOutOfRange { class, classes });
+        }
+        self.forget_phases(part);
+        if facts.transient {
+            if let Some(previous) = self.transient.replace(part) {
+                if previous != part {
+                    self.unload(previous);
+                }
+            }
+        }
         self.parts.insert(
             part,
             Loaded {
                 connectors: facts.connectors.clone(),
                 classes: facts.classes.to_vec(),
+                transient: facts.transient,
             },
         );
         Ok(())
+    }
+
+    fn forget_phases(&mut self, part: PartKey) {
+        self.phases.get_mut().forget(part);
+        let scratch = self.transient_phases.get_mut();
+        if scratch.as_ref().is_some_and(|(held, _)| *held == part) {
+            *scratch = None;
+        }
     }
 
     pub fn pin(&mut self, parts: &[PartKey]) {
@@ -189,7 +226,10 @@ impl StudLatticeFinder {
             return;
         }
         self.parts.remove(&part);
-        self.phases.get_mut().forget(part);
+        self.forget_phases(part);
+        if self.transient == Some(part) {
+            self.transient = None;
+        }
     }
 
     pub fn insert(
@@ -229,8 +269,9 @@ impl StudLatticeFinder {
         pose: LatticePose,
         probes: &mut Probes,
     ) -> Result<u32, StudLatticeError> {
+        let reached = reach(pose)?;
         self.with_phases(held, |finder, phases| {
-            let Some(at) = locate(phases, pose) else {
+            let Some(at) = locate(phases, pose.turn, reached) else {
                 return 0;
             };
             let mut lists = finder.lists.borrow_mut();
@@ -258,8 +299,9 @@ impl StudLatticeFinder {
         out: &mut Vec<StudMate>,
         probes: &mut Probes,
     ) -> Result<(), StudLatticeError> {
+        let reached = reach(pose)?;
         self.with_phases(held, |finder, phases| {
-            let Some(at) = locate(phases, pose) else {
+            let Some(at) = locate(phases, pose.turn, reached) else {
                 return;
             };
             let mut lists = finder.lists.borrow_mut();
@@ -321,9 +363,12 @@ impl StudLatticeFinder {
         out: &mut Vec<(QuarterTurn, i32)>,
         probes: &mut Probes,
     ) -> Result<(), StudLatticeError> {
+        let reached = reach(window)?;
+        let (low, high) =
+            level_span(window.y_plates, plates).ok_or(StudLatticeError::PoseOutOfReach(window))?;
         self.with_phases(held, |finder, phases| {
-            let phase_x = stud_phase(sixteenths(window.x));
-            let phase_z = stud_phase(sixteenths(window.z));
+            let phase_x = stud_phase(reached.x);
+            let phase_z = stud_phase(reached.z);
             let mut lists = finder.lists.borrow_mut();
             for step in 0..turns.min(4) {
                 let Some(turn) = QuarterTurn::from_index(step) else {
@@ -333,7 +378,7 @@ impl StudLatticeFinder {
                 let Some(phase) = phases.phase_at(turn, phase_x, phase_z) else {
                     continue;
                 };
-                for y in window.y_plates - plates..=window.y_plates + plates {
+                for y in low..=high {
                     let entry =
                         finder.engagements(&mut lists, phases, phase, y * PLATE_SIXTEENTHS, probes);
                     if !lists.list(entry).is_empty() {
@@ -349,12 +394,22 @@ impl StudLatticeFinder {
         part: PartKey,
         query: impl FnOnce(&Self, &StudPhases) -> T,
     ) -> Result<T, StudLatticeError> {
+        let loaded = self
+            .parts
+            .get(&part)
+            .ok_or(StudLatticeError::UnknownPart(part))?;
+        if loaded.transient {
+            let mut scratch = self.transient_phases.borrow_mut();
+            if scratch.as_ref().is_none_or(|(held, _)| *held != part) {
+                *scratch = Some((part, StudPhases::build(&loaded.connectors, &loaded.classes)));
+            }
+            let (_, phases) = scratch
+                .as_ref()
+                .ok_or(StudLatticeError::UnknownPart(part))?;
+            return Ok(query(self, phases));
+        }
         let mut cache = self.phases.borrow_mut();
         if !cache.touch(part) {
-            let loaded = self
-                .parts
-                .get(&part)
-                .ok_or(StudLatticeError::UnknownPart(part))?;
             cache.keep(part, StudPhases::build(&loaded.connectors, &loaded.classes));
         }
         let phases = cache.get(part).ok_or(StudLatticeError::UnknownPart(part))?;
@@ -420,35 +475,29 @@ impl StudLatticeFinder {
         placement: PlacementId,
         adding: bool,
     ) -> Result<(), StudLatticeError> {
-        let loaded = self
-            .parts
-            .get(&part)
-            .ok_or(StudLatticeError::UnknownPart(part))?;
-        let cache = self.phases.get_mut();
-        if !cache.touch(part) {
-            cache.keep(part, StudPhases::build(&loaded.connectors, &loaded.classes));
-        }
-        let phases = cache.get(part).ok_or(StudLatticeError::UnknownPart(part))?;
-        let Some(at) = locate(phases, pose) else {
-            return Ok(());
-        };
+        let reached = reach(pose)?;
         let p = u32::from(self.provenances);
         let mut stamps = std::mem::take(&mut self.stamps);
         stamps.clear();
-        for g in phases.groups_of(at.phase) {
-            let group = phases.group(g);
-            for member in phases.members_of(group) {
-                stamps.push(Stamp {
-                    bucket: (group.class * 2 + u32::from(group.axis_sign > 0)) * p
-                        + u32::from(member.provenance),
-                    y: group.y + at.base_y,
-                    cell_x: at.cell_x + member.cell_x,
-                    cell_z: at.cell_z + member.cell_z,
-                    provenance: member.provenance,
-                });
+        let listed = self.with_phases(part, |_, phases| {
+            let Some(at) = locate(phases, pose.turn, reached) else {
+                return;
+            };
+            for g in phases.groups_of(at.phase) {
+                let group = phases.group(g);
+                for member in phases.members_of(group) {
+                    stamps.push(Stamp {
+                        bucket: (group.class * 2 + u32::from(group.axis_sign > 0)) * p
+                            + u32::from(member.provenance),
+                        y: group.y + at.base_y,
+                        cell_x: at.cell_x + member.cell_x,
+                        cell_z: at.cell_z + member.cell_z,
+                        provenance: member.provenance,
+                    });
+                }
             }
-        }
-        let applied = self.apply(&stamps, placement.0 as i32, adding);
+        });
+        let applied = listed.and_then(|()| self.apply(&stamps, placement.0 as i32, adding));
         self.stamps = stamps;
         applied
     }
@@ -525,17 +574,32 @@ impl StudLatticeFinder {
     }
 }
 
-fn locate(phases: &StudPhases, pose: LatticePose) -> Option<Located> {
-    let x16 = sixteenths(pose.x);
-    let z16 = sixteenths(pose.z);
-    let phase_x = stud_phase(x16);
-    let phase_z = stud_phase(z16);
-    let phase = phases.phase_at(pose.turn, phase_x, phase_z)?;
+fn reach(pose: LatticePose) -> Result<Reached, StudLatticeError> {
+    match (
+        sixteenths_within_reach(pose.x, SIXTEENTHS_PER_LDU),
+        sixteenths_within_reach(pose.z, SIXTEENTHS_PER_LDU),
+        sixteenths_within_reach(pose.y_plates, PLATE_SIXTEENTHS),
+    ) {
+        (Some(x), Some(z), Some(y)) => Ok(Reached { x, z, y }),
+        _ => Err(StudLatticeError::PoseOutOfReach(pose)),
+    }
+}
+
+fn level_span(y_plates: i32, plates: i32) -> Option<(i32, i32)> {
+    let low = y_plates.checked_sub(plates)?;
+    let high = y_plates.checked_add(plates)?;
+    sixteenths_within_reach(low, PLATE_SIXTEENTHS)?;
+    sixteenths_within_reach(high, PLATE_SIXTEENTHS)?;
+    Some((low, high))
+}
+
+fn locate(phases: &StudPhases, turn: QuarterTurn, reached: Reached) -> Option<Located> {
+    let phase = phases.phase_at(turn, stud_phase(reached.x), stud_phase(reached.z))?;
     Some(Located {
         phase,
-        cell_x: (x16 - phase_x) / STUD_SIXTEENTHS,
-        cell_z: (z16 - phase_z) / STUD_SIXTEENTHS,
-        base_y: pose.y_plates * PLATE_SIXTEENTHS,
+        cell_x: stud_cell(reached.x),
+        cell_z: stud_cell(reached.z),
+        base_y: reached.y,
     })
 }
 
@@ -543,6 +607,7 @@ fn locate(phases: &StudPhases, pose: LatticePose) -> Option<Located> {
 mod tests {
     use super::*;
     use crate::axis::Axis;
+    use crate::units::STUD_SIXTEENTHS;
 
     const STUD: u32 = 0;
     const SOCKET: u32 = 1;
@@ -599,6 +664,7 @@ mod tests {
                     &StudFacts {
                         connectors: &connectors,
                         classes: &classes,
+                        transient: false,
                     },
                 )
                 .unwrap();
@@ -667,6 +733,105 @@ mod tests {
         }
         let held = (0..12).map(|_| map(random_pose(&mut random))).collect();
         (finder, held)
+    }
+
+    #[test]
+    fn counts_transient_parts_from_one_reused_slot_and_keeps_the_placed_parts_phases() {
+        let mut finder = finder();
+        finder
+            .insert(
+                PlacementId(1),
+                PLATE_PART,
+                LatticePose::new(0, 0, 0, QuarterTurn::R0),
+            )
+            .unwrap();
+        let on_top = LatticePose::new(0, 0, 1, QuarterTurn::R0);
+        let expected = finder.count(HELD, on_top, &mut Probes::default()).unwrap();
+        assert!(expected > 0);
+        let (connectors, classes) = plate(2, 3, 1);
+        let subsets = 20_000;
+        for k in 0..subsets {
+            let subset = PartKey(1_000 + k);
+            let facts = StudFacts {
+                connectors: &connectors,
+                classes: &classes,
+                transient: true,
+            };
+            finder.load(subset, &facts).unwrap();
+            assert_eq!(
+                finder.count(subset, on_top, &mut Probes::default()),
+                Ok(expected)
+            );
+        }
+        let cache = finder.phases.borrow();
+        assert!(cache.get(PLATE_PART).is_some() && cache.get(HELD).is_some());
+        assert!((0..subsets).all(|k| cache.get(PartKey(1_000 + k)).is_none()));
+        drop(cache);
+        assert_eq!(finder.parts.len(), 3);
+        let last = PartKey(1_000 + subsets - 1);
+        assert!(finder
+            .transient_phases
+            .borrow()
+            .as_ref()
+            .is_some_and(|(part, _)| *part == last));
+    }
+
+    #[test]
+    fn weighs_a_parts_phases_once_per_connector_as_the_typescript_model_cache_counts_a_model() {
+        let (connectors, classes) = plate(4, 4, 0);
+        let phases = StudPhases::build(&connectors, &classes);
+        assert_eq!((connectors.len(), phases.connectors()), (32, 32));
+    }
+
+    #[test]
+    fn refuses_poses_past_the_reach_of_its_sixteenths_instead_of_wrapping_them() {
+        let mut lattice = finder();
+        let past = 134_217_740;
+        let far = LatticePose::new(past, 0, 0, QuarterTurn::R0);
+        assert_eq!(
+            lattice.insert(PlacementId(1), PLATE_PART, far),
+            Err(StudLatticeError::PoseOutOfReach(far))
+        );
+        let far_above = LatticePose::new(past, 0, 1, QuarterTurn::R0);
+        assert_eq!(
+            lattice.count(HELD, far_above, &mut Probes::default()),
+            Err(StudLatticeError::PoseOutOfReach(far_above))
+        );
+        assert_eq!(
+            lattice.mates(HELD, far_above, &mut Vec::new(), &mut Probes::default()),
+            Err(StudLatticeError::PoseOutOfReach(far_above))
+        );
+        let window = LatticePose::new(0, 0, 0, QuarterTurn::R0);
+        assert_eq!(
+            lattice.propose_levels(
+                HELD,
+                window,
+                4,
+                i32::MAX,
+                &mut Vec::new(),
+                &mut Probes::default()
+            ),
+            Err(StudLatticeError::PoseOutOfReach(window))
+        );
+        let reach_ldu = crate::units::REACH_SIXTEENTHS / SIXTEENTHS_PER_LDU;
+        let edge = reach_ldu - reach_ldu % crate::units::STUD_LDU;
+        let mut at_origin = finder();
+        at_origin
+            .insert(PlacementId(1), PLATE_PART, window)
+            .unwrap();
+        lattice
+            .insert(
+                PlacementId(1),
+                PLATE_PART,
+                LatticePose::new(edge, 0, 0, QuarterTurn::R0),
+            )
+            .unwrap();
+        let near = signature(&at_origin, LatticePose::new(0, 0, 1, QuarterTurn::R0));
+        assert!(near.0 > 0);
+        assert_eq!(
+            signature(&lattice, LatticePose::new(edge, 0, 1, QuarterTurn::R0)),
+            near
+        );
     }
 
     #[test]

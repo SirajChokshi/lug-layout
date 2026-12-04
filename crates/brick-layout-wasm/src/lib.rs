@@ -259,8 +259,11 @@ pub extern "C" fn brr_layout_lattice_load(
     part_low: u32,
     part_high: u32,
     count: usize,
+    transient: u32,
 ) -> i32 {
-    STATE.with_borrow_mut(|state| state.lattice_load(handle, part_key(part_low, part_high), count))
+    STATE.with_borrow_mut(|state| {
+        state.lattice_load(handle, part_key(part_low, part_high), count, transient != 0)
+    })
 }
 
 #[allow(unsafe_code)]
@@ -503,10 +506,7 @@ pub extern "C" fn brr_layout_sparse_joins(
     partner_instance: i32,
 ) -> i32 {
     let pose = sparse_at(x, z, y_plates, rot);
-    let partner = brick_layout::sparse::PartnerFilter {
-        owner: Some(owner),
-        instance: Some(partner_instance),
-    };
+    let partner = brick_layout::sparse::PartnerFilter::of(owner, partner_instance);
     STATE.with_borrow_mut(|state| {
         state.sparse_joins(
             handle,

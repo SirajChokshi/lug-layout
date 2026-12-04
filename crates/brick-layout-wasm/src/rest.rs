@@ -1,7 +1,7 @@
 use brick_layout::{Block, FlatTop, PartKey, PlacementId, Rest, RestError, RestFaces};
 
 use crate::lattice::{At, BAD_POSE, BAD_STAGING};
-use crate::state::State;
+use crate::state::{State, POSE_OUT_OF_REACH};
 
 pub const UNKNOWN_RESTS: i32 = -70;
 pub const REST_UNKNOWN_PART: i32 = -71;
@@ -35,6 +35,7 @@ fn code(error: RestError) -> i32 {
         RestError::PlacedTwice(_) => REST_PLACED_TWICE,
         RestError::PartPlaced(_) => REST_PART_PLACED,
         RestError::BadBlock(_) => REST_BAD_BLOCK,
+        RestError::PoseOutOfReach(_) => POSE_OUT_OF_REACH,
     }
 }
 
