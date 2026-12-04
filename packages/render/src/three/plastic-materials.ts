@@ -212,18 +212,21 @@ function basisInstancedMaterial(
       );
 }
 
+type EmissiveOver = (own: Node<"vec3">) => Node<"vec3">;
+
 function withLookOutputs(
   material: MeshStandardNodeMaterial,
   look: MaterialLook,
   lookups: StudLookups,
   colorIndex: Node<"uint">,
+  emissiveOver: EmissiveOver | null,
 ): MeshStandardNodeMaterial {
   material.mrtNode = edgeOutputOf(lookups, colorIndex);
-  if (look.glow) {
-    material.emissiveNode = materialEmissive.add(
-      varying(lookups.linearGlowTexture.load(lookupTexel(colorIndex)).rgb),
-    );
-  }
+  const own = look.glow
+    ? materialEmissive.add(varying(lookups.linearGlowTexture.load(lookupTexel(colorIndex)).rgb))
+    : materialEmissive;
+  if (emissiveOver) material.emissiveNode = emissiveOver(own);
+  else if (look.glow) material.emissiveNode = own;
   return material;
 }
 
@@ -252,6 +255,7 @@ export class PlasticMaterials {
     private readonly plastic: boolean,
     private readonly opacityScale: number,
     private readonly lookups: StudLookups,
+    private readonly emissiveOver: EmissiveOver | null = null,
   ) {}
 
   get tint(): MaterialTint {
@@ -322,6 +326,7 @@ export class PlasticMaterials {
           look,
           this.lookups,
           instanceColorIndex(),
+          this.emissiveOver,
         ),
         look,
       ),
@@ -329,9 +334,16 @@ export class PlasticMaterials {
   }
 
   vertexColored(alpha: number): MeshStandardNodeMaterial {
-    return this.cached(this.fixed, alpha, () =>
-      plasticMaterial(this.plastic, true, this.opacityOf(alpha), FINISH_LOOKS.plastic),
-    );
+    return this.cached(this.fixed, alpha, () => {
+      const material = plasticMaterial(
+        this.plastic,
+        true,
+        this.opacityOf(alpha),
+        FINISH_LOOKS.plastic,
+      );
+      if (this.emissiveOver) material.emissiveNode = this.emissiveOver(materialEmissive);
+      return material;
+    });
   }
 
   basisInstanced(look: MaterialLook): MeshStandardNodeMaterial {
@@ -347,6 +359,7 @@ export class PlasticMaterials {
           look,
           this.lookups,
           studColorIndex(),
+          this.emissiveOver,
         ),
         look,
       ),

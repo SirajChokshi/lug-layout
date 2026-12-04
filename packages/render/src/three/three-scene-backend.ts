@@ -22,6 +22,7 @@ import {
   NoColorSpace,
   Object3D,
   OrthographicCamera,
+  PlaneGeometry,
   PerspectiveCamera,
   Quaternion,
   RGBAFormat,
@@ -33,11 +34,12 @@ import {
   type BufferGeometry,
   type Material,
   MeshStandardNodeMaterial,
+  type Node,
   Sphere,
   type TextureNode,
 } from "three/webgpu";
 import type { Matrix4Tuple } from "three";
-import { texture } from "three/tsl";
+import { mix, texture, vec3 } from "three/tsl";
 import { CSMShadowNode } from "three/addons/csm/CSMShadowNode.js";
 import {
   CAMERA_FOV_DEGREES,
@@ -119,8 +121,11 @@ import {
   GHOST_OUTLINE_RENDER_ORDER,
   ISSUE_RENDER_ORDER,
   PART_RENDER_ORDER,
+  PLAN_TABLE_TOP_RENDER_ORDER,
   PLAN_VEHICLE_RENDER_ORDER,
+  ROOM_FLOOR_RENDER_ORDER,
   SELECTION_RENDER_ORDER,
+  STAGE_EXTENT_RENDER_ORDER,
 } from "./render-orders.ts";
 import { KeyOrderedChildren, opaqueSort, transparentSort } from "./tie-order.ts";
 import { TRACK_END_ARROW_LENGTH_LDU, TrackEndArrows } from "./track-end-arrows.ts";
@@ -219,6 +224,7 @@ const GHOST_TINTS: Readonly<Record<GhostTone, MaterialTint>> = {
   warns: { color: 0xffe08a, emissive: 0xb87a00 },
   refused: { color: 0xff7070, emissive: 0xb8141e },
 };
+const PAST_STAGE_EMISSIVE = new Color(0xd97a00);
 const GHOST_HIT_COLOR = 0xffc400;
 const GHOST_HIT_OPACITY = 0.9;
 const GHOST_PRECISE_COLOR = 0x00b8ff;
@@ -235,6 +241,8 @@ const FLOOR_COLOR = 0xd8d2c8;
 const INACTIVE_FLOOR_COLOR = 0xe6e2dc;
 const ROOM_OUTLINE_COLOR = 0x3a3a3a;
 const TABLE_COLOR = 0xb58b5a;
+const PLAN_TABLE_EDGE_LIGHT = new Color(0xffffff);
+const PLAN_TABLE_EDGE_LIGHTEN = 0.35;
 const OBSTACLE_COLOR = 0xc0392b;
 const OBSTACLE_OPACITY = 0.45;
 const MARKER_COLOR = 0xf1c40f;
@@ -281,12 +289,78 @@ function boxMesh(
   return mesh;
 }
 
+function planTableTop(
+  table: WorldBox,
+  anchorX: number,
+  anchorZ: number,
+  material: MeshBasicNodeMaterial,
+): Mesh {
+  const geometry = new PlaneGeometry(table.maxX - table.minX, table.maxZ - table.minZ);
+  geometry.rotateX(-Math.PI / 2);
+  const mesh = new Mesh(geometry, material);
+  mesh.position.set(
+    (table.minX + table.maxX) / 2 - anchorX,
+    table.maxY,
+    (table.minZ + table.maxZ) / 2 - anchorZ,
+  );
+  mesh.renderOrder = PLAN_TABLE_TOP_RENDER_ORDER;
+  return mesh;
+}
+
+function planTableEdge(
+  table: WorldBox,
+  anchorX: number,
+  anchorZ: number,
+  srgb: number,
+): LineSegments {
+  const minX = table.minX - anchorX;
+  const minZ = table.minZ - anchorZ;
+  const maxX = table.maxX - anchorX;
+  const maxZ = table.maxZ - anchorZ;
+  const y = table.maxY + GRID_LIFT_LDU;
+  const edge = lineSegments(
+    [
+      minX,
+      y,
+      minZ,
+      maxX,
+      y,
+      minZ,
+      maxX,
+      y,
+      minZ,
+      maxX,
+      y,
+      maxZ,
+      maxX,
+      y,
+      maxZ,
+      minX,
+      y,
+      maxZ,
+      minX,
+      y,
+      maxZ,
+      minX,
+      y,
+      minZ,
+    ],
+    new Color(srgb).lerp(PLAN_TABLE_EDGE_LIGHT, PLAN_TABLE_EDGE_LIGHTEN).getHex(),
+  );
+  edge.renderOrder = STAGE_EXTENT_RENDER_ORDER;
+  return edge;
+}
+
 function disposeTree(root: Anchored["object"]): void {
   root.traverse((child) => {
     if (child instanceof Mesh || child instanceof LineSegments) {
       child.geometry.dispose();
       const material: unknown = child.material;
-      if (material instanceof MeshStandardNodeMaterial || material instanceof LineBasicNodeMaterial)
+      if (
+        material instanceof MeshStandardNodeMaterial ||
+        material instanceof MeshBasicNodeMaterial ||
+        material instanceof LineBasicNodeMaterial
+      )
         material.dispose();
     }
   });
@@ -782,7 +856,18 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private vehicleShellMaterials = new PlasticMaterials(false, 1, this.studLookups);
   private vehiclesInPlan = false;
   private thumbnailStage: Promise<ThumbnailStage> | undefined;
-  private ghostMaterials = new PlasticMaterials(false, GHOST_OPACITY, this.studLookups);
+  private readonly ghostEmissive = (own: Node<"vec3">): Node<"vec3"> =>
+    mix(
+      own,
+      vec3(PAST_STAGE_EMISSIVE.r, PAST_STAGE_EMISSIVE.g, PAST_STAGE_EMISSIVE.b),
+      this.ground.beyondStage(),
+    );
+  private ghostMaterials = new PlasticMaterials(
+    false,
+    GHOST_OPACITY,
+    this.studLookups,
+    this.ghostEmissive,
+  );
   private look: LookSettings = {
     plastic: false,
     gtao: false,
@@ -932,6 +1017,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       config.look.plastic,
       GHOST_OPACITY,
       this.studLookups,
+      this.ghostEmissive,
     );
     this.ghostMaterials.tint = ghostTint;
     this.scene.background = new Color(SKY_COLOR);
@@ -1465,6 +1551,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     if (model === this.ghostModel) return;
     this.ghostModel = model;
     this.changed = true;
+    this.ground.showExtent(model !== null);
     if (model && glyphs) this.plan.holdGlyphs(model, glyphs);
     else if (model) this.plan.hold(planSprite ?? null, sides ?? null);
     else this.plan.hold(null);
@@ -1680,9 +1767,9 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     }
   }
 
-  private tableMaterial(srgb: number): MeshStandardNodeMaterial {
-    const material = new MeshStandardNodeMaterial({ roughness: 0.8 });
-    material.colorNode = this.ground.griddedTop(srgb);
+  private planTableMaterial(srgb: number): MeshBasicNodeMaterial {
+    const material = new MeshBasicNodeMaterial({ depthTest: false, depthWrite: false });
+    material.colorNode = this.ground.planTableTop(srgb);
     return material;
   }
 
@@ -1695,9 +1782,18 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     const floorMaterial = new MeshStandardNodeMaterial({
       color: overlay.active ? FLOOR_COLOR : INACTIVE_FLOOR_COLOR,
       roughness: 1,
+      depthTest: false,
+      depthWrite: false,
     });
     for (const floor of overlay.floors) {
-      group.add(boxMesh({ ...floor, minY: floor.minY - FLOOR_THICKNESS_LDU }, x, z, floorMaterial));
+      const slab = boxMesh(
+        { ...floor, minY: floor.minY - FLOOR_THICKNESS_LDU },
+        x,
+        z,
+        floorMaterial,
+      );
+      slab.renderOrder = ROOM_FLOOR_RENDER_ORDER;
+      group.add(slab);
     }
     const outlineY = room.maxY + GRID_LIFT_LDU;
     const w = room.maxX - x;
@@ -1733,12 +1829,12 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
         ROOM_OUTLINE_COLOR,
       ),
     );
-    const tableMaterials = new Map<number, MeshStandardNodeMaterial>();
+    const tableMaterials = new Map<number, MeshBasicNodeMaterial>();
     for (const table of overlay.tables) {
       const srgb = table.srgb ?? TABLE_COLOR;
-      const material = tableMaterials.get(srgb) ?? this.tableMaterial(srgb);
+      const material = tableMaterials.get(srgb) ?? this.planTableMaterial(srgb);
       tableMaterials.set(srgb, material);
-      group.add(boxMesh(table, x, z, material));
+      group.add(planTableTop(table, x, z, material), planTableEdge(table, x, z, srgb));
     }
     const obstacleMaterial = translucent(OBSTACLE_COLOR, OBSTACLE_OPACITY);
     for (const obstacle of overlay.obstacles) group.add(boxMesh(obstacle, x, z, obstacleMaterial));
