@@ -6,6 +6,7 @@ const BASEPLATE = "ldraw:3811@2";
 const USER_FILE = "my-signal-box.ldr";
 const MODEL_AT: LatticePoint = { x: -480, z: 0 };
 const NEXT_PLATE_AT: LatticePoint = { x: -480, z: 640 };
+const NEXT_MODEL_AT: LatticePoint = { x: 800, z: 0 };
 const TABLE: readonly [LatticePoint, LatticePoint] = [
   { x: -1120, z: -640 },
   { x: 160, z: 640 },
@@ -34,12 +35,20 @@ async function worldAndVerdict(editor: EditorPage) {
   };
 }
 
-async function worldPartsList(page: Page): Promise<string> {
-  const list = page.getByRole("region", { name: "Parts list" });
-  await list.locator('input[name="bom-scope"][value="world"]').check();
+function partsList(page: Page) {
+  return page.getByRole("region", { name: "Parts list" });
+}
+
+async function currentPartsList(page: Page): Promise<string> {
+  const list = partsList(page);
   await expect(list).toHaveAttribute("data-parts-list", "current");
   await expect(list.locator("dl")).toHaveCount(1);
   return list.locator("dl").innerText();
+}
+
+async function worldPartsList(page: Page): Promise<string> {
+  await partsList(page).locator('input[name="bom-scope"][value="world"]').check();
+  return currentPartsList(page);
 }
 
 test("a read-only second tab on a world holding a user's own model shows each edit the first tab saves, with its plan verdict and parts list, and keeps its own camera and selection", async ({
@@ -83,6 +92,20 @@ test("a read-only second tab on a world holding a user's own model shows each ed
 
   await owner.chooseMode("plan");
   await reader.chooseMode("plan");
-  expect(await worldPartsList(readerTab)).toBe(await worldPartsList(page));
+  const readBefore = await worldPartsList(readerTab);
+  expect(readBefore).toBe(await worldPartsList(page));
+
+  await owner.chooseMode("build");
+  await owner.placeAt(signalBox.item, NEXT_MODEL_AT);
+  await owner.escape();
+  await owner.saved();
+  await owner.chooseMode("plan");
+  const ownerAfter = await currentPartsList(page);
+  expect(ownerAfter).not.toBe(readBefore);
+
+  await expect.poll(() => currentPartsList(readerTab)).toBe(ownerAfter);
+  await expect(
+    partsList(readerTab).locator('input[name="bom-scope"][value="world"]'),
+  ).toBeChecked();
   await readerTab.close();
 });
