@@ -7739,7 +7739,7 @@ it("clears one file's import failure as soon as the next import starts, shows th
     {
       signalBoxFailed: false,
       failedShown: [
-        "Import my-signal-box.ldr: the part library didn't answer for 3001.dat. Try again.",
+        "Import my-signal-box.ldr: the part library didn't answer for 3001.dat · try again",
       ],
       whileTheWallImports: ["Importing my-wall.ldr…"],
       wallImported: true,
