@@ -143,6 +143,17 @@ test("a result sentinel is never an error code the module returning it can retur
   ).toEqual([]);
 });
 
+test("an input sentinel or internal marker never takes the value of any of the layout module's error codes", () => {
+  const clashes = kernel
+    .filter(({ kind }) => kind === "input sentinel" || kind === "internal marker")
+    .flatMap((constant) =>
+      errors
+        .filter(({ value }) => value === constant.value)
+        .map((error) => `${constant.file} ${constant.name} = ${error.file} ${error.name}`),
+    );
+  expect(clashes).toEqual([]);
+});
+
 test("input sentinels, result sentinels and internal markers are read from Rust, and each sentinel's TypeScript mirror carries its value", () => {
   const mismatched = mirroredSentinels.flatMap(({ name, value }) =>
     sentinels
