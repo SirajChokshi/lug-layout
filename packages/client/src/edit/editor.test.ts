@@ -3352,8 +3352,13 @@ it.each([
     file: "my-turned-yard.mpd",
     reason: "Left out: shed.ldr: not turned a quarter turn from base.ldr, at 45°.",
   },
+  {
+    file: "my-unbuilt-yard.mpd",
+    reason:
+      "Left out: sign.ldr: nothing in the file is drawn; lamp.ldr: nothing in the file is drawn.",
+  },
 ])(
-  "says why $file leaves out a piece its file puts between whole LDU or off a quarter turn, with that piece's pose",
+  "says why $file leaves out a piece its file puts between whole LDU or off a quarter turn, with that piece's pose, and keeps the reason of one that draws nothing",
   async ({ file, reason }) => {
     const { editor } = await startImportingEditor();
 

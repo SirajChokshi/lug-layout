@@ -2570,7 +2570,11 @@ export class Editor implements IEditor, IEditedWorld {
         if (announced) {
           this.update({ modelImport: { ...reported, status: "refused", reason: outcome.refusal } });
         }
-        return { kind: "refused", reason: outcome.refusal, noLattice: true };
+        return {
+          kind: "refused",
+          reason: outcome.refusal,
+          ...(outcome.lattice ? { noLattice: true } : {}),
+        };
       }
       case "placeable": {
         const refId = this.catalog.itemRefId(outcome.item.id);
