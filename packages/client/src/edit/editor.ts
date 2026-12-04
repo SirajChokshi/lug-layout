@@ -3032,10 +3032,10 @@ export class Editor implements IEditor, IEditedWorld {
     });
     const connected = this.connected.get(checked.id);
     if (connected) this.noteStudShapes(checked, connected.model);
-    if (swapped && !this.gesture) this.showSelection();
     this.facts.noteReplaced(view.removed, view.added);
     this.refreshRoads();
     const carriedTrackChanged = this.syncModelTrack();
+    if (swapped && !this.gesture) this.showSelection();
     this.refreshTrains();
     if (this.active === pending) this.holdChecked(checked);
     this.placeGhost();
