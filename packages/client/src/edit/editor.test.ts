@@ -7757,6 +7757,39 @@ it("judges a held suitcase by its rest copy on the move that switches to it, so 
   });
 }, 180_000);
 
+const MY_LUGGAGE_YARD = new URL("../../../import/test-data/my-luggage-yard.mpd", import.meta.url);
+
+it("keeps a layout's suitcase, which no stud or anti-stud seats, at the height its file gives it beside the platform, never swapping in its rest copy", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    },
+  );
+  const catalog = container.get(PLACEABLE_CATALOG);
+
+  const held = await editor.importLayoutFile({
+    name: "my-luggage-yard.mpd",
+    bytes: await readFile(MY_LUGGAGE_YARD),
+  });
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  backend.aim(OPEN_TABLE_X, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+
+  expect(held).toBe(true);
+  expect(editor.snapshot()).toMatchObject({ placements: 2, refusedClicks: 0, activeItem: null });
+  expect(placedPartFrames(editor, catalog)).toEqual([
+    "1 0 0 0 1 0 0 0 1 at 0 0 0",
+    "1 0 0 0 1 0 0 0 1 at 40 0 0",
+  ]);
+}, 180_000);
+
 it("picks each item up at the turn it was last held at, or at 0° if it never was, whatever was held before it, and holds the copy that seats a builder's own pin at the pin's turn", async () => {
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     const loader = bound.get(PART_BUNDLE_LOADER);
