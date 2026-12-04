@@ -157,18 +157,25 @@ export class ConnectionSolver {
   private readonly pose = new CandidatePose();
   private readonly wholeProposal = new ProposalProgress();
   private readonly withdrawal = new Withdrawal();
+  private placedRevision = 0;
 
   constructor(private readonly finders: ReadonlyArray<MateFinder>) {
     if (finders.length === 0) throw new RangeError("a connection solver needs at least one finder");
   }
 
+  get revision(): number {
+    return this.placedRevision;
+  }
+
   insert(model: ModelConnectors, pose: LatticePose, owner: number): void {
     this.reinsertWithdrawn();
+    this.placedRevision++;
     for (let f = 0; f < this.finders.length; f++) this.finders[f]?.insert(model, pose, owner);
   }
 
   remove(model: ModelConnectors, pose: LatticePose, owner: number): void {
     this.reinsertWithdrawn();
+    this.placedRevision++;
     for (let f = 0; f < this.finders.length; f++) this.finders[f]?.remove(model, pose, owner);
   }
 
@@ -179,6 +186,7 @@ export class ConnectionSolver {
   clear(): void {
     this.withdrawal.take();
     this.withdrawal.releaseModels();
+    this.placedRevision++;
     for (let f = 0; f < this.finders.length; f++) this.finders[f]?.clear();
   }
 
@@ -186,12 +194,14 @@ export class ConnectionSolver {
     const withdrawal = this.withdrawal;
     if (withdrawal.owed && withdrawal.holds(placements)) {
       withdrawal.owed = false;
+      this.placedRevision++;
       for (let f = 0; f < this.finders.length; f++) this.finders[f]?.placedChanged();
     } else {
       if (withdrawal.count > 0 && !withdrawal.owed) {
         throw new Error("connectors are already withdrawn");
       }
       this.reinsertWithdrawn();
+      this.placedRevision++;
       for (let k = 0; k < placements.length; k++) {
         const entry = placements[k];
         if (!entry) continue;
@@ -215,6 +225,7 @@ export class ConnectionSolver {
   private reinsertOwed(): void {
     const withdrawal = this.withdrawal;
     const count = withdrawal.take();
+    this.placedRevision++;
     for (let k = 0; k < count; k++) {
       const model = withdrawal.modelAt(k);
       if (!model) continue;

@@ -1,4 +1,4 @@
-export const LAYOUT_PROTOCOL = 7;
+export const LAYOUT_PROTOCOL = 2;
 const LOADED = 0;
 const UNKNOWN_PLUGIN = -1;
 const FORMAT_MISMATCH = -2;
@@ -47,6 +47,7 @@ const COMPLETION_WORDS = 18;
 const UNMET_WORDS = 4;
 const POSE_WORDS = 4;
 const HIGH_WORD = 2 ** 32;
+const WORD_SHIFT = 2;
 const PLUGIN_ID = /^[a-z][a-z0-9-]{0,31}$/u;
 
 type Call = (...args: number[]) => number;
@@ -264,15 +265,16 @@ const UNKNOWN_RESULT: PluginLoad = { kind: "unknown" };
 
 export class LayoutKernel {
   readonly plugins: ReadonlyArray<LayoutPluginInfo>;
-  private wordBuffer: ArrayBuffer | null = null;
-  private wordAt = -1;
-  private wordView = new Uint32Array(0);
+  private words: Uint32Array;
+  private ints: Int32Array;
   private readonly progressWords = new Uint32Array(SPARSE_PROGRESS_IN_WORDS);
   private rowBuffer: ArrayBuffer | null = null;
   private rowAt = -1;
   private rowView = new Int32Array(0);
 
   constructor(private readonly exports: LayoutExports) {
+    this.words = new Uint32Array(exports.memory.buffer);
+    this.ints = new Int32Array(exports.memory.buffer);
     const protocol = exports.brr_layout_protocol();
     if (protocol !== LAYOUT_PROTOCOL) {
       throw new Error(
@@ -287,8 +289,8 @@ export class LayoutKernel {
     this.stageWords(words);
     const status = this.exports.brr_layout_plugin_load(
       length,
-      partLow(part),
-      partHigh(part),
+      lowHalf(part),
+      highHalf(part),
       words.length,
       format,
     );
@@ -313,8 +315,8 @@ export class LayoutKernel {
   pluginUnload(id: string, part: number): boolean {
     const status = this.exports.brr_layout_plugin_unload(
       this.stageId(id),
-      partLow(part),
-      partHigh(part),
+      lowHalf(part),
+      highHalf(part),
     );
     if (status === LOADED) return true;
     if (status === UNKNOWN_PLUGIN) return false;
@@ -323,7 +325,7 @@ export class LayoutKernel {
 
   partLoad(part: number, words: Uint32Array): PartLoad {
     this.stageWords(words);
-    const status = this.exports.brr_layout_part_load(partLow(part), partHigh(part), words.length);
+    const status = this.exports.brr_layout_part_load(lowHalf(part), highHalf(part), words.length);
     if (status >= 0) return { kind: "loaded", faces: status };
     if (status === WORDS_REFUSED) {
       return { kind: "words", code: this.exports.brr_layout_detail() >>> 0 };
@@ -333,7 +335,7 @@ export class LayoutKernel {
   }
 
   partUnload(part: number): "unloaded" | "placed" | "unknown" {
-    const status = this.exports.brr_layout_part_unload(partLow(part), partHigh(part));
+    const status = this.exports.brr_layout_part_unload(lowHalf(part), highHalf(part));
     if (status === LOADED) return "unloaded";
     if (status === PART_PLACED) return "placed";
     if (status === UNKNOWN_PART) return "unknown";
@@ -343,8 +345,8 @@ export class LayoutKernel {
   place(placement: number, part: number, pose: KernelPose): Placing {
     const status = this.exports.brr_layout_place(
       placement,
-      partLow(part),
-      partHigh(part),
+      lowHalf(part),
+      highHalf(part),
       pose.x,
       pose.z,
       pose.yPlates,
@@ -390,13 +392,18 @@ export class LayoutKernel {
     const { pose } = held;
     const count = this.exports.brr_layout_count_held(
       held.placement,
-      ...partHalves(held.part),
+      lowHalf(held.part),
+      highHalf(held.part),
       pose.x,
       pose.z,
       pose.yPlates,
       pose.rot,
-      ...near.min,
-      ...near.max,
+      near.min[0],
+      near.min[1],
+      near.min[2],
+      near.max[0],
+      near.max[1],
+      near.max[2],
     );
     if (count === UNKNOWN_PART) return "unknown-part";
     if (count < 0) throw this.failure(count);
@@ -406,34 +413,59 @@ export class LayoutKernel {
   countHeldPoses(
     held: KernelHeldPart,
     poses: Int32Array,
+    count: number,
     near: KernelRegion,
+    out: Uint32Array,
   ): Uint32Array | "unknown-part" {
-    if (poses.length % POSE_WORDS !== 0) {
-      throw new RangeError(`${poses.length} words are not whole poses of ${POSE_WORDS} words`);
+    const words = count * POSE_WORDS;
+    if (!Number.isInteger(count) || count < 0 || words > poses.length || count > out.length) {
+      throw new RangeError(
+        `${count} poses don't fit ${poses.length} pose words and ${out.length} counts`,
+      );
     }
-    this.stageWords(new Uint32Array(poses.buffer, poses.byteOffset, poses.length));
-    const count = this.exports.brr_layout_count_held_poses(
+    const staged = this.exports.brr_layout_words(words) >>> WORD_SHIFT;
+    const stage = this.memoryWords();
+    for (let w = 0; w < words; w++) stage[staged + w] = poses[w] ?? 0;
+    const counted = this.exports.brr_layout_count_held_poses(
       held.placement,
-      ...partHalves(held.part),
-      poses.length / POSE_WORDS,
-      ...near.min,
-      ...near.max,
+      lowHalf(held.part),
+      highHalf(held.part),
+      count,
+      near.min[0],
+      near.min[1],
+      near.min[2],
+      near.max[0],
+      near.max[1],
+      near.max[2],
     );
-    if (count === UNKNOWN_PART) return "unknown-part";
-    if (count < 0) throw this.failure(count);
-    return new Uint32Array(this.exports.memory.buffer, this.exports.brr_layout_out() >>> 0, count);
+    if (counted === UNKNOWN_PART) return "unknown-part";
+    if (counted < 0) throw this.failure(counted);
+    if (counted !== count) {
+      throw new Error(`the layout module counted ${counted} of ${count} staged poses`);
+    }
+    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const memory = this.memoryWords();
+    for (let k = 0; k < count; k++) out[k] = memory[at + k] ?? 0;
+    return out;
+  }
+
+  private memoryWords(): Uint32Array {
+    const { buffer } = this.exports.memory;
+    if (this.words.buffer !== buffer) this.words = new Uint32Array(buffer);
+    return this.words;
+  }
+
+  private memoryInts(): Int32Array {
+    const { buffer } = this.exports.memory;
+    if (this.ints.buffer !== buffer) this.ints = new Int32Array(buffer);
+    return this.ints;
   }
 
   private proposals(completions: number): KernelProposals {
-    const at = this.exports.brr_layout_out() >>> 0;
-    const head = new Uint32Array(this.exports.memory.buffer, at, PROPOSAL_HEADER_WORDS);
-    const unmetCount = head[1] ?? 0;
-    const words = new Int32Array(
-      this.exports.memory.buffer,
-      at,
-      PROPOSAL_HEADER_WORDS + completions * COMPLETION_WORDS + unmetCount * UNMET_WORDS,
-    );
-    const word = (index: number): number => words[index] ?? 0;
+    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const words = this.memoryInts();
+    const unmetCount = (words[at + 1] ?? 0) >>> 0;
+    const word = (index: number): number => words[at + index] ?? 0;
     const join = (index: number): KernelJoin => [word(index) >>> 0, word(index + 1) >>> 0];
     const found: KernelCompletion[] = [];
     for (let c = 0; c < completions; c++) {
@@ -478,7 +510,7 @@ export class LayoutKernel {
   latticeLoad(finder: number, part: number, connectors: Uint32Array, count: number): void {
     this.stageWords(connectors);
     this.lattice(
-      this.exports.brr_layout_lattice_load(finder, partLow(part), partHigh(part), count),
+      this.exports.brr_layout_lattice_load(finder, lowHalf(part), highHalf(part), count),
     );
   }
 
@@ -490,7 +522,7 @@ export class LayoutKernel {
   }
 
   latticeUnload(finder: number, part: number): void {
-    this.lattice(this.exports.brr_layout_lattice_unload(finder, partLow(part), partHigh(part)));
+    this.lattice(this.exports.brr_layout_lattice_unload(finder, lowHalf(part), highHalf(part)));
   }
 
   latticeInsert(finder: number, placement: number, part: number, pose: KernelPose): void {
@@ -498,8 +530,8 @@ export class LayoutKernel {
       this.exports.brr_layout_lattice_insert(
         finder,
         placement,
-        partLow(part),
-        partHigh(part),
+        lowHalf(part),
+        highHalf(part),
         pose.x,
         pose.z,
         pose.yPlates,
@@ -520,8 +552,8 @@ export class LayoutKernel {
     return this.lattice(
       this.exports.brr_layout_lattice_count(
         finder,
-        partLow(part),
-        partHigh(part),
+        lowHalf(part),
+        highHalf(part),
         pose.x,
         pose.z,
         pose.yPlates,
@@ -534,8 +566,8 @@ export class LayoutKernel {
     return this.lattice(
       this.exports.brr_layout_lattice_mates(
         finder,
-        partLow(part),
-        partHigh(part),
+        lowHalf(part),
+        highHalf(part),
         pose.x,
         pose.z,
         pose.yPlates,
@@ -554,8 +586,8 @@ export class LayoutKernel {
     return this.lattice(
       this.exports.brr_layout_lattice_propose(
         finder,
-        partLow(part),
-        partHigh(part),
+        lowHalf(part),
+        highHalf(part),
         window.x,
         window.z,
         window.yPlates,
@@ -594,8 +626,8 @@ export class LayoutKernel {
     this.sparse(
       this.exports.brr_layout_sparse_load(
         finder,
-        partLow(part),
-        partHigh(part),
+        lowHalf(part),
+        highHalf(part),
         count,
         instances,
         transient ? 1 : 0,
@@ -604,7 +636,7 @@ export class LayoutKernel {
   }
 
   sparseUnload(finder: number, part: number): void {
-    this.sparse(this.exports.brr_layout_sparse_unload(finder, partLow(part), partHigh(part)));
+    this.sparse(this.exports.brr_layout_sparse_unload(finder, lowHalf(part), highHalf(part)));
   }
 
   sparsePin(finder: number, parts: ReadonlyArray<number>): void {
@@ -618,8 +650,8 @@ export class LayoutKernel {
     this.sparse(
       this.exports.brr_layout_sparse_insert(
         finder,
-        partLow(part),
-        partHigh(part),
+        lowHalf(part),
+        highHalf(part),
         pose.x,
         pose.z,
         pose.yPlates,
@@ -633,8 +665,8 @@ export class LayoutKernel {
     this.sparse(
       this.exports.brr_layout_sparse_remove(
         finder,
-        partLow(part),
-        partHigh(part),
+        lowHalf(part),
+        highHalf(part),
         pose.x,
         pose.z,
         pose.yPlates,
@@ -656,8 +688,8 @@ export class LayoutKernel {
     return this.sparse(
       this.exports.brr_layout_sparse_count(
         finder,
-        partLow(part),
-        partHigh(part),
+        lowHalf(part),
+        highHalf(part),
         pose.x,
         pose.z,
         pose.yPlates,
@@ -670,8 +702,8 @@ export class LayoutKernel {
     return this.sparse(
       this.exports.brr_layout_sparse_mates(
         finder,
-        partLow(part),
-        partHigh(part),
+        lowHalf(part),
+        highHalf(part),
         pose.x,
         pose.z,
         pose.yPlates,
@@ -692,8 +724,8 @@ export class LayoutKernel {
       this.sparse(
         this.exports.brr_layout_sparse_joins(
           finder,
-          partLow(part),
-          partHigh(part),
+          lowHalf(part),
+          highHalf(part),
           pose.x,
           pose.z,
           pose.yPlates,
@@ -727,8 +759,8 @@ export class LayoutKernel {
     return this.sparse(
       this.exports.brr_layout_sparse_propose(
         finder,
-        partLow(part),
-        partHigh(part),
+        lowHalf(part),
+        highHalf(part),
         window.x,
         window.z,
         window.yPlates,
@@ -755,8 +787,8 @@ export class LayoutKernel {
     this.volumes(
       this.exports.brr_layout_volumes_load(
         world,
-        partLow(key),
-        partHigh(key),
+        lowHalf(key),
+        highHalf(key),
         shape.cells,
         shape.groups,
         shape.entries,
@@ -767,7 +799,7 @@ export class LayoutKernel {
   }
 
   volumesUnload(world: number, key: number): void {
-    this.volumes(this.exports.brr_layout_volumes_unload(world, partLow(key), partHigh(key)));
+    this.volumes(this.exports.brr_layout_volumes_unload(world, lowHalf(key), highHalf(key)));
   }
 
   volumesAdd(world: number, owner: number, key: number, pose: KernelPose): number {
@@ -775,8 +807,8 @@ export class LayoutKernel {
       this.exports.brr_layout_volumes_add(
         world,
         owner,
-        partLow(key),
-        partHigh(key),
+        lowHalf(key),
+        highHalf(key),
         pose.x,
         pose.z,
         pose.yPlates,
@@ -809,8 +841,8 @@ export class LayoutKernel {
     if (hints) this.stageWords(hints);
     const at = this.exports.brr_layout_volumes_first_overlap(
       world,
-      partLow(key),
-      partHigh(key),
+      lowHalf(key),
+      highHalf(key),
       pose.x,
       pose.z,
       pose.yPlates,
@@ -826,8 +858,8 @@ export class LayoutKernel {
     return this.volumes(
       this.exports.brr_layout_volumes_resting_on(
         world,
-        partLow(key),
-        partHigh(key),
+        lowHalf(key),
+        highHalf(key),
         pose.x,
         pose.z,
         pose.yPlates,
@@ -848,8 +880,8 @@ export class LayoutKernel {
       this.volumes(
         this.exports.brr_layout_volumes_stands_on_table(
           world,
-          partLow(key),
-          partHigh(key),
+          lowHalf(key),
+          highHalf(key),
           pose.x,
           pose.z,
           pose.yPlates,
@@ -872,8 +904,8 @@ export class LayoutKernel {
     return this.volumes(
       this.exports.brr_layout_volumes_pairs(
         world,
-        partLow(key),
-        partHigh(key),
+        lowHalf(key),
+        highHalf(key),
         pose.x,
         pose.z,
         pose.yPlates,
@@ -983,14 +1015,8 @@ export class LayoutKernel {
   }
 
   private stageWords(words: Uint32Array): void {
-    const at = this.exports.brr_layout_words(words.length) >>> 0;
-    const buffer = this.exports.memory.buffer;
-    if (buffer !== this.wordBuffer || at !== this.wordAt || this.wordView.length < words.length) {
-      this.wordView = new Uint32Array(buffer, at, words.length);
-      this.wordBuffer = buffer;
-      this.wordAt = at;
-    }
-    this.wordView.set(words);
+    const at = this.exports.brr_layout_words(words.length) >>> WORD_SHIFT;
+    this.memoryWords().set(words, at);
   }
 
   private listPlugins(): ReadonlyArray<LayoutPluginInfo> {
@@ -1031,21 +1057,21 @@ export class LayoutKernel {
   }
 }
 
-function checkedPart(part: number): number {
+function partKey(part: number): number {
   if (!Number.isSafeInteger(part) || part < 0) {
     throw new RangeError(`part key ${part} is not a whole number from 0 to 2^53 - 1`);
   }
   return part;
 }
 
-function partLow(part: number): number {
-  return checkedPart(part) % HIGH_WORD;
+function lowHalf(part: number): number {
+  return partKey(part) % HIGH_WORD;
 }
 
-function partHigh(part: number): number {
-  return Math.floor(checkedPart(part) / HIGH_WORD);
+function highHalf(part: number): number {
+  return Math.floor(partKey(part) / HIGH_WORD);
 }
 
 function partHalves(part: number): [number, number] {
-  return [partLow(part), partHigh(part)];
+  return [lowHalf(part), highHalf(part)];
 }

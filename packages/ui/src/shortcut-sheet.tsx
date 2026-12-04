@@ -1,10 +1,17 @@
 import { COMMAND_GROUPS, COMMANDS, POINTER_GESTURES } from "@brr/client";
 import { useEffect, useRef } from "react";
+import { keepTabInside } from "./keep-tab-inside.ts";
 import { CommandKeys } from "./keys.tsx";
 
 export function ShortcutSheet({ onClose }: { readonly onClose: () => void }) {
   const closeRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => closeRef.current?.focus(), []);
+  useEffect(() => {
+    const opener = document.activeElement;
+    closeRef.current?.focus();
+    return () => {
+      if (opener instanceof HTMLElement) opener.focus();
+    };
+  }, []);
   return (
     <div
       className="overlay"
@@ -15,13 +22,14 @@ export function ShortcutSheet({ onClose }: { readonly onClose: () => void }) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="shortcut-sheet-title"
+        onKeyDown={keepTabInside}
       >
-        <header>
+        <div className="shortcut-sheet-header">
           <h2 id="shortcut-sheet-title">Keyboard shortcuts</h2>
           <button ref={closeRef} type="button" className="overlay-close" onClick={onClose}>
             Close <kbd>Esc</kbd>
           </button>
-        </header>
+        </div>
         <div className="shortcut-columns">
           {COMMAND_GROUPS.map((group) => (
             <section key={group} className="shortcut-group" data-group={group}>
