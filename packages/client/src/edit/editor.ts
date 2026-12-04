@@ -305,7 +305,7 @@ import {
   type ImportedReferences,
   type OffLatticePart,
 } from "./off-lattice-parts.ts";
-import type { Placeable } from "./placeable.ts";
+import { restPlaneLdu, type Placeable, type RestTie } from "./placeable.ts";
 import {
   PlacementQuery,
   type Connected,
@@ -701,6 +701,7 @@ export interface ModelImportView {
   readonly report: ImportReport | null;
   readonly studio: StudioReport | null;
   readonly offLattice: ReadonlyArray<OffLatticePart>;
+  readonly restTie: RestTie | null;
   readonly numbered?: NumberedName;
   readonly replaces?: ReplaceOfferView;
   readonly replaced?: ReplacedCopiesView;
@@ -1683,7 +1684,10 @@ function poseOf(model: PlacedModel): TaggedPose {
   };
 }
 
-function partTopsLdu(boxes: Float32Array): readonly [number, number] {
+function partTopsLdu({
+  partBoxes: boxes,
+  restDipLdu,
+}: Pick<Placeable, "partBoxes" | "restDipLdu">): readonly [number, number] {
   let lowest = Number.POSITIVE_INFINITY;
   let highest = Number.NEGATIVE_INFINITY;
   for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
@@ -1691,7 +1695,7 @@ function partTopsLdu(boxes: Float32Array): readonly [number, number] {
     lowest = Math.min(lowest, top);
     highest = Math.max(highest, top);
   }
-  return [lowest, highest];
+  return [restPlaneLdu(restDipLdu, lowest), restPlaneLdu(restDipLdu, highest)];
 }
 
 function restsOnTopOf(parts: Float64Array, b: number, under: Float64Array): boolean {
@@ -1710,14 +1714,17 @@ function restsOnTopOf(parts: Float64Array, b: number, under: Float64Array): bool
   return false;
 }
 
-function lowestPartBottomLdu(boxes: Float32Array): number {
+function lowestPartBottomLdu({
+  partBoxes: boxes,
+  restDipLdu,
+}: Pick<Placeable, "partBoxes" | "restDipLdu">): number {
   let lowest = Number.POSITIVE_INFINITY;
   for (let b = 0; b < boxes.length; b += BOX_FLOATS) lowest = Math.min(lowest, boxes[b + 1] ?? 0);
-  return lowest;
+  return restPlaneLdu(restDipLdu, lowest);
 }
 
 function topOfLdu(model: PlacedModel): number {
-  const [, highest] = partTopsLdu(model.placeable.partBoxes);
+  const [, highest] = partTopsLdu(model.placeable);
   return model.handle.yPlates * PLATE_LDU + highest;
 }
 
@@ -2837,6 +2844,7 @@ export class Editor implements IEditor, IEditedWorld {
       report: null,
       studio: null,
       offLattice: NO_OFF_LATTICE_PARTS,
+      restTie: null,
     } as const;
     if (announced) this.update({ modelImport: importing });
     try {
@@ -2873,6 +2881,7 @@ export class Editor implements IEditor, IEditedWorld {
           report: outcome.report,
           studio: outcome.studio,
           offLattice: this.offLatticeOf(imported, outcome),
+          restTie: imported?.restTie ?? null,
         };
         this.addImportedItem(
           outcome.item,
@@ -2896,6 +2905,7 @@ export class Editor implements IEditor, IEditedWorld {
                 ...this.replaceOffer(outcome.pending),
                 status: "checking",
                 item: outcome.item.id,
+                restTie: outcome.pending.restTie,
               }
             : null,
         );
@@ -3076,8 +3086,9 @@ export class Editor implements IEditor, IEditedWorld {
         if (ours) {
           const { report, studio } = checked;
           const offLattice = this.offLatticeOf(checked.placeable, checked);
+          const { restTie } = checked.placeable;
           this.update({
-            modelImport: { ...current, status: "placeable", report, studio, offLattice },
+            modelImport: { ...current, status: "placeable", report, studio, offLattice, restTie },
           });
         }
         break;
@@ -3090,8 +3101,17 @@ export class Editor implements IEditor, IEditedWorld {
             report && instanceReference
               ? this.offLatticeOf(pending, { report, instanceReference })
               : current.offLattice;
+          const { restTie } = pending;
           this.update({
-            modelImport: { ...current, status: "check-failed", reason, report, studio, offLattice },
+            modelImport: {
+              ...current,
+              status: "check-failed",
+              reason,
+              report,
+              studio,
+              offLattice,
+              restTie,
+            },
           });
         }
         break;
@@ -3418,6 +3438,7 @@ export class Editor implements IEditor, IEditedWorld {
       report: null,
       studio: null,
       offLattice: NO_OFF_LATTICE_PARTS,
+      restTie: null,
     } as const;
     this.update({ modelImport: { ...layout, status: "importing", reason: null } });
     const parts = await this.catalog.layoutParts(file.name, file.bytes).catch(errorText);
@@ -4415,7 +4436,7 @@ export class Editor implements IEditor, IEditedWorld {
     window: PlacementWindow,
     pose: LatticePose,
   ): LiftOffer {
-    const [baseTopLdu, topLdu] = partTopsLdu(placeable.partBoxes);
+    const [baseTopLdu, topLdu] = partTopsLdu(placeable);
     if (window.cells === 0 || topLdu <= baseTopLdu) {
       return this.offerOf(pose, this.liftUnder(placeable, connected, pose));
     }
@@ -4492,7 +4513,7 @@ export class Editor implements IEditor, IEditedWorld {
       },
       this.liftNearby,
     );
-    const bottomLdu = yLdu + lowestPartBottomLdu(placeable.partBoxes);
+    const bottomLdu = yLdu + lowestPartBottomLdu(placeable);
     const nearby = this.liftNearby;
     let kept = 0;
     for (let n = 0; n < nearby.length; n++) {
@@ -4549,7 +4570,7 @@ export class Editor implements IEditor, IEditedWorld {
     withheld: ReadonlySet<number> = NO_SEARCH_IDS,
     lifted: Map<number, PlacedModel> = new Map<number, PlacedModel>(),
   ): LiftUnder {
-    const [baseTopLdu, topLdu] = partTopsLdu(placeable.partBoxes);
+    const [baseTopLdu, topLdu] = partTopsLdu(placeable);
     const flat = topLdu <= baseTopLdu;
     lifted.clear();
     const choice = this.liftChoice;
