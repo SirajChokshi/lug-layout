@@ -14,7 +14,7 @@ on:
         default: ""
 
 concurrency:
-  group: held-out-${{ github.event.pull_request.number || github.sha }}
+  group: held-out-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.ref) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -39,7 +39,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
-          targets: wasm32-wasip1
+          targets: wasm32-wasip1, wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
@@ -54,7 +54,14 @@ jobs:
           key: ${{ steps.bundle-cache.outputs.cache-primary-key }}
       - name: Precompile the pinned library's bake records the import fetches instead of compiling
         run: pnpm --filter @brr/asset-pipeline library-bake --check
-      - name: Precompute the pinned library's connector records the import fetches beside the bundle's
+      - id: connector-records
+        name: Restore the pinned library's connector records, which CI's library-connectors job checks against the same pin
+        uses: actions/cache/restore@v4
+        with:
+          path: tools/asset-pipeline/dist/library-connectors
+          key: library-connector-records-${{ hashFiles('tools/asset-pipeline/library-connectors.json') }}
+      - if: ${{ steps.connector-records.outputs.cache-hit != 'true' }}
+        name: Precompute the pinned library's connector records the import fetches beside the bundle's
         run: pnpm --filter @brr/asset-pipeline library-connectors --check
       - id: held-out-cache
         uses: actions/cache/restore@v4
@@ -64,6 +71,7 @@ jobs:
             .cache/held-out/ldraw
           key: held-out-inputs-${{ hashFiles('tools/e2e/held-out/corpus.json', 'tools/asset-pipeline/ldraw.lock.json') }}
           restore-keys: held-out-inputs-
+      - run: pnpm --filter @brr/engine-wasm build
       - run: pnpm --filter @brr/e2e held-out
         env:
           HELD_OUT_SEED: ${{ inputs.seed }}
