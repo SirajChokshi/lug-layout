@@ -2218,6 +2218,7 @@ export class Editor implements IEditor, IEditedWorld {
     storageWarnings: [],
     readOnly: false,
     unsavedEdits: false,
+    storageKept: "unknown",
     importCompaction: { status: "waiting" },
     catalogError: null,
     frameRefusal: null,

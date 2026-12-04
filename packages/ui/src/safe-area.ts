@@ -21,8 +21,8 @@ export function useSafeArea(camera: IEditorCamera, root: HTMLElement | null): vo
     if (!root) return;
     const measure = (): void => {
       placeAboveToolHud(root);
-      const panels = [...root.querySelectorAll(framingPanels(root))].map((panel) =>
-        panel.getBoundingClientRect(),
+      const panels = [...root.querySelectorAll(framingPanels(root))].map((element) =>
+        element.getBoundingClientRect(),
       );
       const insets = safeInsets(window.innerWidth, window.innerHeight, panels);
       camera.setSafeArea(insets.left, insets.top, insets.right, insets.bottom);
