@@ -45,6 +45,7 @@ import {
   IMPORT_DATABASE,
   INDEXED_DB,
   PERSISTENT_STORAGE,
+  WORLD_INDEX_DATABASE,
   WORLD_REPOSITORY,
   WORLD_SAVES,
   worldDatabaseName,
@@ -733,7 +734,7 @@ describe("print sheet sets", () => {
     });
   });
 
-  it("are stored again with a world the browser cleared and this tab saves again, which tells other tabs once, so a reload with no sheet-set change still has them", async () => {
+  it("are stored again with a world whose database and listing the browser cleared, after this tab's save has stored and listed it again, which tells other tabs once, so a reload with no sheet-set change still has them", async () => {
     const factory = new IDBFactory();
     const { session, edited, container } = await sessionOnIndexedDb({ origin: factory });
     const sheetSets = container.get(SHEET_SETS);
@@ -743,6 +744,7 @@ describe("print sheet sets", () => {
     const names = sheetSets.sets("plan-0").map((set) => set.name);
     const id = session.view().world?.id ?? "";
     await deleteDatabase(factory, worldDatabaseName(id));
+    await deleteDatabase(factory, WORLD_INDEX_DATABASE);
     const told = vi.spyOn(container.get(WORLD_SAVES), "announce");
 
     session.placementsEdited(edited.place(1));
