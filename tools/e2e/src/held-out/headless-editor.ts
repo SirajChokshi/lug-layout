@@ -285,8 +285,8 @@ class MemoryWorldRepository implements IWorldRepository {
     return this.archives.readPlanArchive(bytes);
   }
 
-  async putImportedFile(file: LibraryImport): Promise<void> {
-    this.files.set(file.sha256, file);
+  async putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void> {
+    for (const file of files) this.files.set(file.sha256, file);
   }
 
   async importedFile(sha256: string): Promise<StoredImport | undefined> {
