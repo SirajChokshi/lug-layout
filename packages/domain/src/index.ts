@@ -18,6 +18,13 @@ export {
 } from "./road-joins.ts";
 export { RoadFit } from "./road-fit.ts";
 export {
+  NAMED_PARTNERS,
+  NOTHING_BESIDE,
+  RoadMeeting,
+  UNNAMED_PARTNER,
+  type RoadSurroundings,
+} from "./road-meeting.ts";
+export {
   SLOT_LIVE,
   World,
   groupAt,
@@ -249,6 +256,7 @@ export {
   type VenueList,
 } from "./plan/plan-region.ts";
 export {
+  freeTableName,
   lowestFreeTableNumber,
   placedTableCounts,
   retypedRegion,
@@ -272,6 +280,7 @@ export {
   BOX_MIN_Z,
   BOX_STRIDE,
   bomMappingIssues,
+  boundsMeetSeam,
   checkPlan,
   CoverageScratch,
   coverageContext,
@@ -282,6 +291,7 @@ export {
   placementKeyText,
   regionContext,
   regionOf,
+  trackCrossesSeam,
   trackOffTables,
   uncheckedPlan,
   uncoveredPieces,
@@ -314,6 +324,12 @@ export {
   placementLabel,
 } from "./plan/plan-rows.ts";
 export { PlanDelta, WRITE_ADD, WRITE_UPDATE } from "./plan/plan-delta.ts";
+export {
+  pointInRoom,
+  unloadedInRoom,
+  unloadedIssue,
+  type UnloadedPoint,
+} from "./plan/unloaded-placements.ts";
 export { PlanEvaluation, type PlateHeights } from "./plan/plan-evaluation.ts";
 export { RECT_FLOATS, type PlanShape } from "./plan/plan-shape.ts";
 export { ALONG_X, ALONG_Z } from "./plan/plan-table-edges.ts";

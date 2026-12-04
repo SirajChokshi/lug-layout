@@ -438,6 +438,7 @@ function carriedIn(
   const rects = [...outlines, ...runs.flatMap((run) => run.outlines), ...(body ? [body] : [])];
   const source: PlanModelSource = {
     id: 1,
+    order: 1,
     handle: { chunkKey: chunkKey(0, 0), slot: 0, x: 0, z: 0 },
     placeable: { id: `user:${model.label}`, label: model.label },
     box: {
