@@ -30,6 +30,7 @@ import {
   NO_REPLACEMENTS,
   type NoFit,
   type Replacements,
+  type SideMiss,
   type SmartRoute,
   type SmartRun,
 } from "./smart-run.ts";
@@ -77,7 +78,14 @@ const STRAIGHT_TRACK_ONLY = "switches and crossings fit only on straight track";
 const NOT_CROSSOVER_SPACING = "the lines aren't a crossover's spacing apart";
 const ALONG_TRACK = "the stroke follows the track laid there";
 
+function sideMissText({ hand, block }: SideMiss): string {
+  if (hand === null) return "no switch toward the stroke fits here";
+  const wanted = `a ${hand} switch toward the stroke`;
+  return block === null ? `${wanted} doesn't fit here` : `${wanted} would ${trackBlockText(block)}`;
+}
+
 export function noFitText(noFit: NoFit): string {
+  if (typeof noFit !== "string") return sideMissText(noFit);
   switch (noFit) {
     case "no-exact":
       return NO_PART_FITS;

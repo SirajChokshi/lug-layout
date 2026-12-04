@@ -6630,6 +6630,38 @@ it("never cuts into the track of a user's own layout imported from their .ldr, a
   );
 }, 240_000);
 
+const SWITCH_BLOCKING_LINES_APART = 16 * STUD;
+const RIGHT_SWITCH_IN_THE_WAY = "a right switch toward the stroke would cross the track laid there";
+
+it("with Smart track on, a stroke pressed on one 9V line toward a parallel line whose track is in the way of the switch toward it lays nothing, and the hint names that switch and what's in its way while drawing and after release", async () => {
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
+  });
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
+  dragTrack(
+    editor,
+    backend,
+    [0, SWITCH_BLOCKING_LINES_APART],
+    [128 * STUD, SWITCH_BLOCKING_LINES_APART],
+  );
+  const lines = layoutState(editor);
+  const hints: Array<{ readonly title: string; readonly detail: string | null }> = [];
+  const readHint = (): void => {
+    const { title, detail } = toolHints(editor.snapshot());
+    hints.push({ title, detail });
+  };
+  trackDrawer(editor, backend)([10 * STUD, 8], [50 * STUD, SWITCH_BLOCKING_LINES_APART], readHint);
+  readHint();
+
+  expect(lines.laidTrack).toHaveLength(16);
+  expect(hints).toEqual([
+    { title: "Nothing to lay", detail: RIGHT_SWITCH_IN_THE_WAY },
+    { title: "Nothing laid", detail: RIGHT_SWITCH_IN_THE_WAY },
+  ]);
+  expect(layoutState(editor)).toEqual(lines);
+}, 120_000);
+
 it("selects a laid track piece by clicking it and deletes it as one step that undo restores and re-selects", async () => {
   const { editor, backend } = await startEditor([]);
   editor.chooseItem(TRACK_ITEM_ID);
