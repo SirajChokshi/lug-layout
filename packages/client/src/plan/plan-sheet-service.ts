@@ -12,6 +12,8 @@ import {
 import type { EventRecordV2 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
 import type { IBomSource } from "../bom/bom-service.ts";
+import type { NextTask } from "../sheets/next-task.ts";
+import { pdfPageProblems } from "../sheets/pdf-sheet-writer.ts";
 import { ringsBounds } from "../sheets/plan-drawing.ts";
 import type { ISheetComposer } from "../sheets/sheet-composer.ts";
 import {
@@ -22,6 +24,7 @@ import {
   type SheetDocument,
   type SheetFile,
   type SheetFormat,
+  type SheetPage,
   type SheetRequest,
 } from "../sheets/sheet-document.ts";
 import { WHOLE_PLAN_SELECTION } from "../sheets/sheet-sets.ts";
@@ -29,6 +32,7 @@ import type { ISvgSheetWriter } from "../sheets/svg-sheet-writer.ts";
 import type { IEventDetails } from "../event/event-details.ts";
 import {
   EVENT_DETAILS,
+  NEXT_TASK,
   PDF_SHEET_WRITER,
   PLAN_SERVICE,
   PNG_SHEET_WRITER,
@@ -58,15 +62,19 @@ export interface IPlanSheetSource extends IBomSource {
   worldName(): string;
 }
 
+export type SheetDownload =
+  | { readonly ok: true; readonly file: SheetFile }
+  | { readonly ok: false; readonly refused: ReadonlyArray<string> };
+
 export interface IPlanSheetService {
   printable(source: IPlanSheetSource, planId: string): string;
-  download(source: IPlanSheetSource, planId: string, request: SheetRequest): Promise<SheetFile>;
+  download(source: IPlanSheetSource, planId: string, request: SheetRequest): Promise<SheetDownload>;
   downloadAll(
     source: IPlanSheetSource,
     planId: string,
     requests: ReadonlyArray<SheetRequest>,
     format: SheetFormat,
-  ): Promise<SheetFile>;
+  ): Promise<SheetDownload>;
 }
 
 function flaggedKeys(issues: ReadonlyArray<PlanIssue>): ReadonlySet<string> {
@@ -137,6 +145,7 @@ export class PlanSheetService implements IPlanSheetService {
     @inject(PDF_SHEET_WRITER) private readonly pdf: ISheetWriter,
     @inject(PNG_SHEET_WRITER) private readonly png: ISheetWriter,
     @inject(EVENT_DETAILS) private readonly events: IEventDetails,
+    @inject(NEXT_TASK) private readonly nextTask: NextTask,
   ) {}
 
   printable(source: IPlanSheetSource, planId: string): string {
@@ -150,12 +159,17 @@ export class PlanSheetService implements IPlanSheetService {
     source: IPlanSheetSource,
     planId: string,
     request: SheetRequest,
-  ): Promise<SheetFile> {
+  ): Promise<SheetDownload> {
     const sheet = this.sheetOf(source, planId);
+    await this.nextTask();
     const layout = this.composer.resolved(sheet, request.layout, request.selection);
+    await this.nextTask();
     const document = this.composer.compose(sheet, layout, request.selection);
+    const refused = request.format === "pdf" ? pdfPageProblems(document.pages, null) : [];
+    if (refused.length > 0) return { ok: false, refused };
+    await this.nextTask();
     const base = sheetFileBase(source.worldName(), sheet.name, request.selection.name, layout);
-    return this.writer(request.format).write(document, base);
+    return { ok: true, file: await this.writer(request.format).write(document, base) };
   }
 
   async downloadAll(
@@ -163,18 +177,38 @@ export class PlanSheetService implements IPlanSheetService {
     planId: string,
     requests: ReadonlyArray<SheetRequest>,
     format: SheetFormat,
-  ): Promise<SheetFile> {
+  ): Promise<SheetDownload> {
     const sheet = this.sheetOf(source, planId);
+    const composed: { readonly request: SheetRequest; readonly pages: readonly SheetPage[] }[] = [];
+    for (const request of requests) {
+      await this.nextTask();
+      composed.push({
+        request,
+        pages: this.composer.compose(sheet, request.layout, request.selection).pages,
+      });
+    }
+    const refused =
+      format === "pdf"
+        ? composed.flatMap(({ request, pages }) =>
+            pdfPageProblems(pages, requests.length > 1 ? request.selection.name : null),
+          )
+        : [];
+    if (refused.length > 0) return { ok: false, refused };
+    await this.nextTask();
     const document: SheetDocument = {
       title: sheet.name,
-      pages: requests.flatMap((request) =>
-        this.composer.compose(sheet, request.layout, request.selection).pages.map((page) => ({
+      pages: composed.flatMap(({ request, pages }) =>
+        pages.map((page) => ({
           ...page,
           name: `${pageFilePrefix(request.selection.name)}-${page.name}`,
         })),
       ),
     };
-    return this.writer(format).write(document, sheetSetFileBase(source.worldName(), sheet.name));
+    const file = await this.writer(format).write(
+      document,
+      sheetSetFileBase(source.worldName(), sheet.name),
+    );
+    return { ok: true, file };
   }
 
   private writer(format: SheetFormat): ISheetWriter {

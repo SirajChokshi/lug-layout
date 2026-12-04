@@ -20,6 +20,7 @@ import {
   type IPlanDrawing,
   type SheetDrawing,
   type SheetLayerId,
+  type TileLabeller,
 } from "./plan-drawing.ts";
 import {
   CHECK_BAR_MM,
@@ -285,12 +286,13 @@ export class SheetComposer implements ISheetComposer {
 
   private largestOneImage(job: SheetJob): number {
     const side = this.wholeSide(job);
+    const extentAt = this.drawings.extents(job.sheet, job.layers);
     for (
       let pixelsPerStud = MAX_PIXELS_PER_STUD;
       pixelsPerStud > MIN_PIXELS_PER_STUD;
       pixelsPerStud--
     ) {
-      const extent = this.drawings.extent(job.sheet, imageDenominator(pixelsPerStud), job.layers);
+      const extent = extentAt(imageDenominator(pixelsPerStud));
       const title = this.wholeTitle(extent, side, this.imageTitle(job, pixelsPerStud));
       if (fitsOneImage(this.wholeSize(extent, side, title))) return pixelsPerStud;
     }
@@ -351,12 +353,11 @@ export class SheetComposer implements ISheetComposer {
           `drawn at ${scaleText(denominator)} to fit one ${paper.name} page (${orientation})`,
           [],
         );
+    const extentAt = this.drawings.extents(job.sheet, job.layers);
     const candidates = orientationsFor(choice).map((orientation) => {
       const page = paperPage(paper, orientation);
       const area = this.bodyArea(page, legend, titleFor(orientation));
-      const denominator = largestFittingScale((n) =>
-        fits(this.drawings.extent(job.sheet, n, job.layers), area),
-      );
+      const denominator = largestFittingScale((n) => fits(extentAt(n), area));
       return { page, denominator };
     });
     const largest = bestBy(candidates, (candidate) => candidate.denominator).denominator;
@@ -426,9 +427,10 @@ export class SheetComposer implements ISheetComposer {
       size: { widthMm: covered.width * factor, heightMm: covered.height * factor },
     });
     const pages = this.withKey(job, page, cover);
+    const labels = this.drawings.labeller(job.sheet, drawing.denominator, job.layers);
     for (let row = 0; row < grid.rows; row++) {
       for (let column = 0; column < grid.columns; column++) {
-        pages.push(this.tilePage(page, drawing, grid, column, row));
+        pages.push(this.tilePage(page, drawing, labels, grid, column, row));
       }
     }
     return pages;
@@ -588,6 +590,7 @@ export class SheetComposer implements ISheetComposer {
   private tilePage(
     page: PaperPage,
     drawing: SheetDrawing,
+    labels: TileLabeller,
     grid: TileGrid,
     column: number,
     row: number,
@@ -613,7 +616,13 @@ export class SheetComposer implements ISheetComposer {
       })),
       ...grid.marks().flatMap((mark) => registrationMark(mark, reach)),
     ];
-    const content = [...drawing.layers.flatMap((layer) => layer.items), ...overlays];
+    const content = [
+      ...drawing.layers
+        .filter((layer) => layer.id !== "dimensions")
+        .flatMap((layer) => layer.items),
+      ...labels(window),
+      ...overlays,
+    ];
     return {
       name: grid.name(column, row),
       size: page.size,

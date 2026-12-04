@@ -1,5 +1,8 @@
 #![doc = include_str!("../README.md")]
 
+pub mod constants {
+    include!(concat!(env!("OUT_DIR"), "/constants.rs"));
+}
 mod faces;
 mod mating;
 mod model;

@@ -26,11 +26,6 @@ export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
     owner: NOT_YET_ASSIGNED,
   },
   {
-    id: "trackSupportLoading",
-    text: "Laid track's support while its support parts or stud seats are still loading: counted as held until they load",
-    owner: NOT_YET_ASSIGNED,
-  },
-  {
     id: "roadSurfaces",
     text: "Road joins for models that aren't palette road plates",
     owner: "#150",
@@ -71,10 +66,10 @@ export function issueTallyText({ errors, warnings }: IssueTally): string {
 }
 
 function blocksBuilding(issue: PlanIssue): boolean {
-  return issue.rule !== "bomMapping";
+  return issue.severity === "error";
 }
 
-export function blockingIssueCount(plans: IPlanService, planId: string): number {
+export function blockingIssueCount(plans: Pick<IPlanService, "issues">, planId: string): number {
   return plans.issues(planId).filter(blocksBuilding).length;
 }
 

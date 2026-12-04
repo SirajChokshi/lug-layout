@@ -1,3 +1,4 @@
+use crate::constants;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::identifies;
 
@@ -191,13 +192,20 @@ pub fn column(m: &Affine, c: usize) -> Vec3 {
     [m.m[c], m.m[4 + c], m.m[8 + c]]
 }
 
+const DIRECTION_CODES: [[u8; 2]; 3] = [
+    [constants::axis::POS_X, constants::axis::NEG_X],
+    [constants::axis::POS_Y, constants::axis::NEG_Y],
+    [constants::axis::POS_Z, constants::axis::NEG_Z],
+];
+
 pub fn direction_code(axis: Vec3) -> Option<u8> {
     (0..3).find_map(|k| {
         let aligned = (0..3).all(|j| j == k || identifies(axis[j]));
         let sign = axis[k];
+        let [positive, negative] = DIRECTION_CODES[k];
         match aligned && identifies(sign.abs() - 1.0) {
-            true if sign > 0.0 => Some(2 * k as u8),
-            true => Some(2 * k as u8 + 1),
+            true if sign > 0.0 => Some(positive),
+            true => Some(negative),
             false => None,
         }
     })

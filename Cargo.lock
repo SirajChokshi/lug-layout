@@ -20,6 +20,7 @@ version = "0.1.0"
 dependencies = [
  "brick-connect",
  "brick-math",
+ "brick-tablegen",
  "miniz_oxide",
  "num-bigint",
  "quick-xml",
@@ -54,6 +55,7 @@ name = "brick-connect"
 version = "0.1.0"
 dependencies = [
  "brick-math",
+ "brick-tablegen",
  "serde_json",
 ]
 
@@ -62,6 +64,7 @@ name = "brick-layout"
 version = "0.1.0"
 dependencies = [
  "brick-plugin",
+ "serde_json",
 ]
 
 [[package]]
@@ -77,6 +80,7 @@ dependencies = [
 name = "brick-math"
 version = "0.1.0"
 dependencies = [
+ "brick-tablegen",
  "libm",
  "num-bigint",
 ]
@@ -84,6 +88,13 @@ dependencies = [
 [[package]]
 name = "brick-plugin"
 version = "0.1.0"
+
+[[package]]
+name = "brick-tablegen"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "itoa"

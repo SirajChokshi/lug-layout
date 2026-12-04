@@ -8,6 +8,7 @@ import {
   SETTLED_AT_ONCE,
   placementChoice,
   type IPlacementSearch,
+  type PlacementChoice,
   type PlacementWindow,
 } from "../connect/placement-search.ts";
 import { CursorPick, RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
@@ -44,6 +45,11 @@ export interface LiftOffer {
   readonly withheld: string | null;
 }
 
+export interface KeptJoints {
+  readonly connectorJoints: number;
+  readonly trackJoins: number;
+}
+
 export interface AssistHost {
   mateCounts(report: MateReport): ReadonlyArray<HoverMateCount>;
   refusalHit(overlap: OverlapHit): HoverRefusalHit | null;
@@ -51,6 +57,13 @@ export interface AssistHost {
   heldPoseWaits(): boolean;
   restsOn(connected: Connected, pose: LatticePose): ReadonlyArray<PlacedModelView>;
   trackJoins(placeable: Placeable, pose: LatticePose): CarriedTrackJoins;
+  trackJoinPose(
+    placeable: Placeable,
+    connected: Connected,
+    cursor: LatticePose,
+    yPlates: number,
+    kept: KeptJoints,
+  ): LatticePose | null;
   lift(
     placeable: Placeable,
     connected: Connected,
@@ -163,6 +176,7 @@ export class AssistSession {
   private readonly pick = new CursorPick();
   private readonly choice = placementChoice();
   private readonly turnChoice = placementChoice();
+  private readonly atPick = placementChoice();
   private readonly mates = new MateReport();
   private readonly cell = new HoverCell();
   private sliceSinceFrame = false;
@@ -380,9 +394,32 @@ export class AssistSession {
     return { turnMates: this.host.mateCounts(this.mates), turnJoints: this.mates.jointCount };
   }
 
-  private publish({ placeable, connected, mode }: AssistTarget, stage: HeldStage): void {
+  private publish(target: AssistTarget, stage: HeldStage): void {
     const startedMs = performance.now();
-    const choice = this.choice;
+    const moved = this.show(target, stage, this.choice);
+    if (moved && !moved.accepted && !this.shownShapesWait) {
+      const { model, volumes, boxes, technic, studs } = target.connected;
+      this.search.check(
+        model,
+        volumes,
+        boxes,
+        technic,
+        studs,
+        this.pick,
+        RESTS_ON_TABLE_Y_PLATES,
+        this.atPick,
+      );
+      this.show(target, stage, this.atPick);
+    }
+    if (this.shown) this.host.showGhost(this.shown.pose);
+    this.lastPublishMs = performance.now() - startedMs;
+  }
+
+  private show(
+    { placeable, connected, mode }: AssistTarget,
+    stage: HeldStage,
+    choice: PlacementChoice,
+  ): PlacementHover | null {
     const chosen = { x: choice.x, z: choice.z, yPlates: choice.yPlates, rot: choice.rot };
     const hit = choice.accepted ? null : this.host.refusalHit(choice.overlap);
     const offer =
@@ -391,19 +428,35 @@ export class AssistSession {
         : null;
     const lifts = offer?.lifts ?? NO_LIFTS;
     const lifting = lifts.length > 0;
-    const pose = offer && lifting ? offer.pose : chosen;
+    const offered = offer && lifting ? offer.pose : chosen;
+    this.search.evaluate(connected.model, offered, this.mates);
+    const offeredBlocked = choice.accepted ? this.host.heldPoseRefusal(placeable, offered) : null;
+    const offeredWaits = offeredBlocked !== null && this.host.heldPoseWaits();
+    const offeredTrack = this.host.trackJoins(placeable, offered);
+    const kept = {
+      connectorJoints: this.mates.jointCount - offeredTrack.trackJoins,
+      trackJoins: choice.accepted && offeredBlocked === null ? offeredTrack.trackJoins : 0,
+    };
+    const joining =
+      lifting ||
+      stage === "provisional" ||
+      mode !== "assist" ||
+      kept.trackJoins >= offeredTrack.trackEnds
+        ? null
+        : this.host.trackJoinPose(placeable, connected, this.pick, offered.yPlates, kept);
+    const pose = joining ?? offered;
+    if (joining) this.search.evaluate(connected.model, pose, this.mates);
     const magnet = magnetOffset(this.pick, pose);
-    this.search.evaluate(connected.model, pose, this.mates);
     const mates = this.host.mateCounts(this.mates);
     const joints = this.mates.jointCount;
-    const blocked = choice.accepted ? this.host.heldPoseRefusal(placeable, pose) : null;
-    const shapesWait = blocked !== null && this.host.heldPoseWaits();
+    const blocked = joining ? null : offeredBlocked;
+    const shapesWait = joining === null && offeredWaits;
     this.shownShapesWait = shapesWait;
     this.shownYPlates = pose.yPlates;
-    this.shown = {
+    const shown: PlacementHover = {
       pose,
-      accepted: lifting || (choice.accepted && blocked === null),
-      hit: lifting ? null : hit,
+      accepted: joining !== null || lifting || (choice.accepted && blocked === null),
+      hit: joining || lifting ? null : hit,
       mates,
       joints,
       lifted: pose.yPlates > RESTS_ON_TABLE_Y_PLATES,
@@ -417,21 +470,23 @@ export class AssistSession {
       assistNeighbourhood: this.host.neighbourhood(),
       settled: stage !== "provisional" && !shapesWait,
       turnSettled: stage === "final" && !shapesWait,
-      ...this.host.trackJoins(placeable, pose),
+      ...(joining ? this.host.trackJoins(placeable, pose) : offeredTrack),
     };
-    this.shownRefusal = lifting
-      ? null
-      : this.refusalOf(placeable, blocked, hit, offer?.withheld ?? null);
-    this.host.showGhost(pose);
-    this.lastPublishMs = performance.now() - startedMs;
+    this.shown = shown;
+    this.shownRefusal =
+      joining || lifting
+        ? null
+        : this.refusalOf(placeable, choice, blocked, hit, offer?.withheld ?? null);
+    return shown.magnetised ? shown : null;
   }
 
   private refusalOf(
     placeable: Placeable,
+    choice: PlacementChoice,
     blocked: string | null,
     hit: HoverRefusalHit | null,
     liftWithheld: string | null,
   ): string | null {
-    return this.choice.accepted ? blocked : refusalText(placeable.label, hit, liftWithheld);
+    return choice.accepted ? blocked : refusalText(placeable.label, hit, liftWithheld);
   }
 }
