@@ -2262,13 +2262,21 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly frameVariants = new FrameVariants({
     build: (source, offset) => this.session.addFrameVariant(source, offset),
     built: (variant, held) => {
-      if (this.active?.id === held && this.hovering) this.holdFrameVariant(variant);
+      if (this.active?.id !== held) return;
+      const queued = this.queuedClick?.item === held ? this.queuedClick : null;
+      if (queued === null && !this.hovering) return;
+      this.holdFrameVariant(variant);
+      if (queued !== null) this.replayFrameClick({ ...queued, item: variant });
     },
     refused: (_refusal, held) => {
-      if (this.active?.id === held) this.rehover();
+      if (this.active?.id !== held) return;
+      const queued = this.queuedClick?.item === held ? this.queuedClick : null;
+      if (queued !== null) this.replayQueued(queued);
+      else this.rehover();
     },
   });
   private shownFrameRefusal: FrameRefusal | null = null;
+  private frameCopyBuilding = false;
   private readonly startRetry = new RetryWait();
   private readonly frameOffset = new Int32Array(FRAME_OFFSET_INTS);
   private readonly frameSeat = new Int32Array(FRAME_OFFSET_INTS);
@@ -3690,18 +3698,23 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private takeHeldTurn(item: string): void {
-    this.ghostRot = this.heldTurns.get(item) ?? 0;
+    this.ghostRot = this.heldTurns.get(this.frameVariants.sourceOf(item)) ?? 0;
     this.pendingTurns = HELD_TURN;
   }
 
   private setHeldTurn(rot: number): void {
     this.ghostRot = rot;
-    if (this.active) this.heldTurns.set(this.active.id, rot);
+    if (this.active) this.heldTurns.set(this.frameVariants.sourceOf(this.active.id), rot);
   }
 
   private holdFrameVariant(variant: string): void {
-    this.heldTurns.set(variant, this.ghostRot);
+    this.heldTurns.set(this.frameVariants.sourceOf(variant), this.ghostRot);
     this.chooseItem(variant);
+  }
+
+  private replayFrameClick(queued: QueuedClick): void {
+    if (this.active?.id === queued.item) this.replayQueued(queued);
+    else if (this.state.pendingItem === queued.item) this.queueClick(queued);
   }
 
   private showHeldPiece(): void {
@@ -3877,6 +3890,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private placeGhost(): void {
     const placeable = this.active;
+    this.frameCopyBuilding = false;
     if (!placeable || !this.hovering || this.fillTool?.previewing) {
       this.assist.cancel();
       this.releaseHeldJoins();
@@ -3938,6 +3952,7 @@ export class Editor implements IEditor, IEditedWorld {
         if (this.catalog.itemRefId(lookup.item) !== null) this.holdFrameVariant(lookup.item);
         return null;
       case "building":
+        this.frameCopyBuilding = true;
         return null;
       case "refused":
         return seated ? lookup.refusal : null;
@@ -5033,6 +5048,10 @@ export class Editor implements IEditor, IEditedWorld {
       this.keptRoadSnap = null;
       this.placeRot = this.ghostRot;
       this.placeGhost();
+      if (this.frameCopyBuilding && this.active === active) {
+        this.queueClick(this.clickedPick(active.id, eventTimeMs));
+        return;
+      }
     }
     this.assist.commit();
     if (!kept && this.roadFallback(this.pendingTurns)) this.assist.commit();
