@@ -3110,7 +3110,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       withheld === null &&
       (closure === "impossible" || closure === "blocked" || closure === "limit")
     ) {
-      return { ...NOTHING_LAID, refusal: closure, blocked: route.blocked };
+      return { ...NOTHING_LAID, refusal: closure, blocked: route.blocked, noFit: route.noFit };
     }
     const blocked = run?.blocked ?? route.blocked;
     const { noFit } = route;

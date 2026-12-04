@@ -282,7 +282,11 @@ function dragView(drag: TrackDragView, fit: TableFitCounts): Omit<HintView, "hin
       return { tone: "warn", title: refused, detail: NO_EXACT_JOIN };
     case "blocked":
       if (drag.withheld) return withheldDragView(drag, drag.withheld, title, refused, fit);
-      return { tone: "warn", title: refused, detail: blockedJoinText(drag.blocked) };
+      return {
+        tone: "warn",
+        title: refused,
+        detail: smartDetail(blockedJoinText(drag.blocked), 0, noFit),
+      };
     case "limit":
       return { tone: "warn", title: refused, detail: SEARCH_TIMED_OUT };
     case "too-steep":
@@ -327,7 +331,11 @@ function releaseView(track: TrackView): Omit<HintView, "hints"> | null {
     case "refused-impossible":
       return { tone: "warn", title: "Nothing laid", detail: NO_EXACT_JOIN };
     case "refused-blocked":
-      return { tone: "warn", title: "Nothing laid", detail: blockedJoinText(block) };
+      return {
+        tone: "warn",
+        title: "Nothing laid",
+        detail: smartDetail(blockedJoinText(block), 0, track.lastNoFit),
+      };
     case "refused-limit":
       return { tone: "warn", title: "Nothing laid", detail: SEARCH_TIMED_OUT };
     case "refused-too-steep":
