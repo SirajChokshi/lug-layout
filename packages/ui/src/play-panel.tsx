@@ -300,7 +300,7 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
       {running && openEndsText(snapshot) !== null && (
         <div className="play-open-ends">
           <p data-open-ends={snapshot.openEnds}>{openEndsText(snapshot)}</p>
-          <label className="play-follow">
+          <label className="play-option">
             <input
               type="checkbox"
               data-action="derail-at-open-ends"
