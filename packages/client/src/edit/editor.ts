@@ -88,6 +88,10 @@ import {
   type ModelConnectors,
   type TrackEnd,
   type UnloadedPoint,
+  BOX_MAX_X,
+  BOX_MAX_Z,
+  BOX_MIN_X,
+  BOX_MIN_Z,
 } from "@brr/domain";
 import {
   BRICK_LDU,
@@ -270,6 +274,7 @@ import {
   ON_TOP_FACE,
   PlacedChunks,
   posedBox,
+  posedBoxInto,
   posedSeatsStudAt,
   writePosedPartBoxes,
   type PlacedModel,
@@ -610,6 +615,7 @@ export interface HoverView {
   readonly onRails: boolean;
   readonly couples: CouplingView | null;
   readonly placement: PlacementHover | null;
+  readonly pastStage: boolean;
 }
 
 export interface PlaceableCoverView {
@@ -2033,6 +2039,7 @@ export class Editor implements IEditor, IEditedWorld {
   private copied: Copied | null = null;
   private readonly boxQuad = new Float64Array(QUAD_FLOATS);
   private readonly groundScratch = new Float64Array(2);
+  private readonly heldStageBox = new Float64Array(BOX_FLOATS);
   private readonly boxedPlacements: number[] = [];
   private ghostRot = 0;
   private placeRot = 0;
@@ -4582,6 +4589,7 @@ export class Editor implements IEditor, IEditedWorld {
     const { placement } = this.assist;
     const couples =
       aim?.kind === "couple" ? { end: aim.end, train: this.trainLabelOf(aim.holder.pose) } : null;
+    const pastStage = !onRails && this.heldPastStage(placement, yPlates);
     const shown = this.state.hover;
     if (
       shown !== null &&
@@ -4593,7 +4601,8 @@ export class Editor implements IEditor, IEditedWorld {
       shown.onRails === onRails &&
       shown.couples?.end === couples?.end &&
       shown.couples?.train === couples?.train &&
-      shown.placement === placement
+      shown.placement === placement &&
+      shown.pastStage === pastStage
     ) {
       return shown;
     }
@@ -4606,7 +4615,30 @@ export class Editor implements IEditor, IEditedWorld {
       onRails,
       couples,
       placement,
+      pastStage,
     };
+  }
+
+  private heldPastStage(placement: PlacementHover | null, yPlates: number): boolean {
+    const held = this.active;
+    const stage = this.ground.stage();
+    if (held === null || stage === null) return false;
+    const pose = placement?.pose;
+    const box = this.heldStageBox;
+    posedBoxInto(
+      held.box,
+      pose ? pose.x : this.hoverX,
+      pose ? pose.z : this.hoverZ,
+      (pose ? pose.yPlates : yPlates) * PLATE_LDU,
+      pose ? pose.rot : this.placeRot,
+      box,
+    );
+    return (
+      (box[BOX_MIN_X] ?? 0) < stage.minX ||
+      (box[BOX_MIN_Z] ?? 0) < stage.minZ ||
+      (box[BOX_MAX_X] ?? 0) > stage.maxX ||
+      (box[BOX_MAX_Z] ?? 0) > stage.maxZ
+    );
   }
 
   private roadReadout(): RoadSnapView | null {
@@ -8439,7 +8471,6 @@ export class Editor implements IEditor, IEditedWorld {
     const fullRebuild = new PlanDelta();
     writeFullRebuild(fullRebuild, this.placed.models(), this.trackWorld);
     this.plans.apply(fullRebuild);
-    this.ground.fit();
     this.trackWorld.invalidateObstacles();
     this.layoutChanged();
     this.update(this.tracks.view());

@@ -96,6 +96,7 @@ it("commits an unchecked plan, tables kept, when a placement box cannot be read"
     [
       {
         id: 1,
+        order: 1,
         handle: { chunkKey: 5, slot: 2, x: 0, z: 0 },
         placeable: { id: "ldraw:3811", label: "3811" },
         box: unreadable,
@@ -127,6 +128,7 @@ it("commits an unchecked plan, tables kept, when a placement box cannot be read"
 function carrier(id: number, x: number, minY: number) {
   return {
     id,
+    order: id,
     handle: { chunkKey: 5, slot: id, x, z: 320 },
     placeable: { id: "my-run.ldr", label: "my-run.ldr" },
     box: { minX: x - 160, minY, minZ: 160, maxX: x + 160, maxY: minY + 24, maxZ: 480 },
