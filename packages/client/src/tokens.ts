@@ -24,6 +24,7 @@ import type { ITrackBrushStore } from "./edit/track-brush-store.ts";
 import type { IPalettePrefetch } from "./catalog/palette-prefetch.ts";
 import type { IPaletteSearch } from "./catalog/palette-search.ts";
 import type { IPaletteThumbnails } from "./catalog/palette-thumbnails.ts";
+import type { IThumbnailRenderer } from "./catalog/worker-thumbnails.ts";
 import type { IPlaceableCatalog } from "./catalog/placeable-catalog.ts";
 import type { ICommandPaletteSearch } from "./commands/command-palette-search.ts";
 import type { IHotbar } from "./commands/hotbar.ts";
@@ -53,6 +54,7 @@ import type { ILayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
 import type { INoteEditSession } from "./notes/note-edit-session.ts";
 import type { IPlanService } from "./plan/plan-service.ts";
 import type { IPlanSheetService } from "./plan/plan-sheet-service.ts";
+import type { NextTask } from "./sheets/next-task.ts";
 import type { IPlanDrawing } from "./sheets/plan-drawing.ts";
 import type { ISheetComposer } from "./sheets/sheet-composer.ts";
 import type { ISheetWriter } from "./sheets/sheet-document.ts";
@@ -198,6 +200,7 @@ export const PDF_SHEET_WRITER: ServiceIdentifier<ISheetWriter> = Symbol.for(
 export const PNG_SHEET_WRITER: ServiceIdentifier<ISheetWriter> = Symbol.for(
   "brr.client.PngSheetWriter",
 );
+export const NEXT_TASK: ServiceIdentifier<NextTask> = Symbol.for("brr.client.NextTask");
 export const SHEET_SETS: ServiceIdentifier<ISheetSets> = Symbol.for("brr.client.SheetSets");
 export const EVENT_DETAILS: ServiceIdentifier<IEventDetails> =
   Symbol.for("brr.client.EventDetails");
@@ -233,6 +236,9 @@ export const HOTBAR: ServiceIdentifier<IHotbar> = Symbol.for("brr.client.Hotbar"
 export const NOTICES: ServiceIdentifier<INotices> = Symbol.for("brr.client.Notices");
 export const PALETTE_THUMBNAILS: ServiceIdentifier<IPaletteThumbnails> = Symbol.for(
   "brr.client.PaletteThumbnails",
+);
+export const THUMBNAIL_RENDERER: ServiceIdentifier<IThumbnailRenderer> = Symbol.for(
+  "brr.client.ThumbnailRenderer",
 );
 export const PALETTE: ServiceIdentifier<IPalette> = Symbol.for("brr.client.Palette");
 export const PANEL_LAYOUT_STORE: ServiceIdentifier<IPanelLayoutStore> = Symbol.for(

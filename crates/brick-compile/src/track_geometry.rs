@@ -4,7 +4,6 @@ use crate::end_faces::{end_faces_of, find_end_faces, FaceEnd};
 use crate::end_rails::{
     end_face_bands, measured_rails, midpoint_of, EndFaceLine, EndRail, MeasuredRail, RailReason,
 };
-use crate::exact::ExactRational;
 use crate::exact_tree::{
     flat_polygons_of, rational_to_f64, ExactMatrix, FlatPolygon, PlacementTree, PlanPoint,
     TreeLibrary,
@@ -28,7 +27,8 @@ use crate::track_gate::{outward_heads, HeadBand};
 use crate::track_paths::{FittedPath, Segment};
 use crate::track_piece::{build_track_piece, mirror_segment, BuiltPiece, Derivation, PieceKind};
 use crate::vehicle::{surfaces_from_json, wheelset_rides};
-use crate::zeta16::{conjugate, encode, normalize_heading};
+use brick_math::exact::ExactRational;
+use brick_math::zeta16::{conjugate, encode, normalize_heading};
 
 fn rational(value: &ExactRational) -> Value {
     json!({ "numerator": value.numerator().to_string(), "denominator": value.denominator().to_string() })
@@ -261,44 +261,54 @@ struct Geometry<'a, L: Library> {
     trees: TreeLibrary<'a, L>,
 }
 
+struct PartFaces {
+    tree: PlacementTree,
+    flat: Vec<FlatPolygon>,
+    ends: Vec<FaceEnd>,
+}
+
+fn profile_of(part: &str, faces: &PartFaces) -> Option<RailProfile> {
+    measure_rail_profile(part, &faces.tree, &faces.flat, &faces.ends)
+}
+
 impl<'a, L: Library> Geometry<'a, L> {
     fn ends(&mut self, part: &str) -> Result<Vec<FaceEnd>, String> {
         find_end_faces(&mut self.trees, part).map_err(|e| e.to_string())
     }
 
-    fn profile(&mut self, part: &str) -> Result<Option<RailProfile>, String> {
+    fn faces(&mut self, part: &str) -> Result<PartFaces, String> {
         let tree = self
             .trees
             .placement_tree(part, true)
             .map_err(|e| e.to_string())?;
         let flat = flat_polygons_of(&tree);
         let ends = end_faces_of(&tree);
-        Ok(measure_rail_profile(part, &tree, &flat, &ends))
+        Ok(PartFaces { tree, flat, ends })
+    }
+
+    fn profile(&mut self, part: &str) -> Result<Option<RailProfile>, String> {
+        Ok(profile_of(part, &self.faces(part)?))
     }
 
     fn piece(
-        &mut self,
+        &self,
         part: &str,
+        faces: &PartFaces,
         rails: &[MeasuredRail],
     ) -> Result<(BuiltPiece, Vec<EndShape>), String> {
-        let tree = self
-            .trees
-            .placement_tree(part, true)
-            .map_err(|e| e.to_string())?;
-        let flat = flat_polygons_of(&tree);
-        let ends = end_faces_of(&tree);
         let source = part_source(self.library, part).unwrap_or("");
         let piece = build_track_piece(
             part,
             source,
             &header_of(source).shown_title(part),
-            &ends,
-            &flat,
+            &faces.ends,
+            &faces.flat,
             rails,
         )?;
-        let shapes = ends
+        let shapes = faces
+            .ends
             .iter()
-            .map(|end| end_shape(&tree, &flat, end))
+            .map(|end| end_shape(&faces.tree, &faces.flat, end))
             .collect();
         Ok((piece, shapes))
     }
@@ -480,17 +490,20 @@ pub fn track_geometry<L: Library, V: Library>(
         }
         "catalog" => {
             let parts = strings(request, "parts");
-            let mut profiles = Vec::new();
-            for part in &parts {
-                if let Some(profile) = geometry.profile(part)? {
-                    profiles.push(profile);
-                }
-            }
+            let faces = parts
+                .iter()
+                .map(|part| geometry.faces(part))
+                .collect::<Result<Vec<_>, _>>()?;
+            let profiles: Vec<RailProfile> = parts
+                .iter()
+                .zip(&faces)
+                .filter_map(|(part, faces)| profile_of(part, faces))
+                .collect();
             let rails = rails_from(&profiles);
             let mut built_pieces = Vec::new();
             let mut shapes = Vec::new();
-            for part in &parts {
-                let (piece, ends) = geometry.piece(part, &rails)?;
+            for (part, faces) in parts.iter().zip(&faces) {
+                let (piece, ends) = geometry.piece(part, faces, &rails)?;
                 built_pieces.push(piece);
                 shapes.push(ends);
             }
