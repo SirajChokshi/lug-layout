@@ -581,6 +581,8 @@ export type {
   IBomService,
   IBomSource,
   OwnVsBuyReport,
+  LeftOutOfFile,
+  ToBuyFolds,
   UnloadedLine,
 } from "./bom/bom-service.ts";
 export { SHOPPING_SECTION_LABEL } from "./bom/shopping-list.ts";
@@ -593,6 +595,7 @@ export type {
 export type { IOwnedParts, OwnedPartsView, TextFile } from "./bom/owned-parts-service.ts";
 export type {
   CatalogBom,
+  StickerFold,
   CatalogLine,
   OwnedParts,
   PlacementRegion,
