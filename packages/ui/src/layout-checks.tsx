@@ -1,5 +1,6 @@
 import {
   issueTallyText,
+  placementKeyText,
   planVerdict,
   planVerdictText,
   type IEditor,
@@ -8,8 +9,8 @@ import {
   type PlanIssue,
   type PlanVerdict,
 } from "@brr/client";
-import { useState } from "react";
-import { IssueRows, type ShowPlacements } from "./plan-panel.tsx";
+import { useRef, useState, type RefObject } from "react";
+import { IssueRows, useFocusKeptOnCurrentRow, type ShowPlacements } from "./plan-panel.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
 
 const FOLDED_PAST = 8;
@@ -74,11 +75,15 @@ function OutsideChecks({
   issues,
   placed,
   anyPlan,
+  selected,
+  currentRow,
   onShow,
 }: {
   readonly issues: ReadonlyArray<PlanIssue>;
   readonly placed: number;
   readonly anyPlan: boolean;
+  readonly selected: ReadonlySet<string>;
+  readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
 }) {
   const title = anyPlan ? "Outside any plan" : "Layout rules";
@@ -99,7 +104,7 @@ function OutsideChecks({
       <summary className="plan-warnings">
         {title}: {counted(issues.length, "warning", "warnings")}
       </summary>
-      <IssueRows issues={issues} onShow={onShow} />
+      <IssueRows issues={issues} selected={selected} currentRow={currentRow} onShow={onShow} />
       <p className="plan-note">
         Outside a plan these are warnings to look at. Inside a plan they're errors to fix, except a
         dead-end siding, which stays a warning.
@@ -130,13 +135,19 @@ export function LayoutChecks({
   const regions = plans.plans();
   const outside = plans.sandboxIssues();
   const placed = plans.placementCount();
+  const selected = new Set(editor.selectedPlacements().map(placementKeyText));
+  const section = useRef<HTMLDetailsElement>(null);
+  const currentRow = useRef<HTMLButtonElement>(null);
+  const hold = useFocusKeptOnCurrentRow(section, currentRow);
   const show: ShowPlacements = (placements) => {
+    hold();
     editor.selectPlacements(placements);
     const selection = editor.snapshot().selection;
     if (selection) camera.focus(selection.box);
   };
   return (
     <details
+      ref={section}
       className="layout-checks"
       aria-label="Checks"
       open={open}
@@ -177,7 +188,14 @@ export function LayoutChecks({
           })}
         </ul>
       )}
-      <OutsideChecks issues={outside} placed={placed} anyPlan={regions.length > 0} onShow={show} />
+      <OutsideChecks
+        issues={outside}
+        placed={placed}
+        anyPlan={regions.length > 0}
+        selected={selected}
+        currentRow={currentRow}
+        onShow={show}
+      />
     </details>
   );
 }
