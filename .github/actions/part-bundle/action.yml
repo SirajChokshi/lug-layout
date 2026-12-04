@@ -1,0 +1,21 @@
+name: Part bundle
+description: Restores dist/bundle and the fixture bundle that this run's bundle job found or built, from the Actions cache, or from the run's part-bundle artifact when the cache restore misses.
+inputs:
+  key:
+    description: The bundle job's cache key.
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: restore
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          tools/asset-pipeline/dist/bundle
+          tools/asset-pipeline/fixture-bundle
+        key: ${{ inputs.key }}
+    - if: ${{ steps.restore.outputs.cache-hit != 'true' }}
+      uses: actions/download-artifact@v4
+      with:
+        name: part-bundle
+        path: tools/asset-pipeline

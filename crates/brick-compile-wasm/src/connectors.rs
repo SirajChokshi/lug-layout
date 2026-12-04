@@ -7,14 +7,14 @@ use brick_compile::connect::{
     PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps, TierRecord,
     CONNECTIVITY_LICENSE,
 };
-use brick_compile::Library;
+use brick_compile::{wire, Library};
 use serde_json::Value;
 
 use crate::reply::InferredRecords;
 use crate::request::ConnectorInputs;
 
-const SHADOW_NAMESPACE: &str = "shadow:";
-const SHADOW_PATCH_NAMESPACE: &str = "shadow-patch:";
+const SHADOW_NAMESPACE: &str = wire::namespace::SHADOW;
+const SHADOW_PATCH_NAMESPACE: &str = wire::namespace::SHADOW_PATCH;
 
 struct Namespaced<'l, L: Library> {
     library: &'l L,

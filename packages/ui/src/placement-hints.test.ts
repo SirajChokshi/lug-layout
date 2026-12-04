@@ -113,6 +113,7 @@ function placing(
       couples: null,
       refusal: hovered.accepted ? null : refusalOf(hovered.hit),
       waiting,
+      pastStage: false,
       placement: hovered,
     },
   };
@@ -132,7 +133,13 @@ function hintScene(
     return createElement(
       Fragment,
       null,
-      createElement(ToolHud, { snapshot, play, hotbar, shellMode: "build" }),
+      createElement(ToolHud, {
+        snapshot,
+        play,
+        hotbar,
+        shellMode: "build",
+        onTryAgain: () => editor.retryStart(),
+      }),
       createElement(PlacementChip, { snapshot }),
     );
   };

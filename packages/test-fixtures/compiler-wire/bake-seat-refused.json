@@ -1,0 +1,104 @@
+{
+  "reply": {
+    "blobs": {
+      "columnBottom": [393,110],
+      "columnTop": [503,110],
+      "flat": [361,32],
+      "footingCell": [645,32],
+      "footingInstance": [613,32],
+      "footprint": [329,32],
+      "partBoxes": [853,528],
+      "partCell": [677,88],
+      "partInstance": [765,88],
+      "visibleBits": [1381,4]
+    },
+    "cover": {
+      "cells": {"bottomY":-8.0,"origin":[-100.0,-10.0],"size":[11,5]},
+      "coveredStuds": 0,
+      "keptOpenBelow": 0,
+      "studs": 9
+    },
+    "glyph": [0,329],
+    "instances": 6,
+    "lattice": {
+      "aabb": {"max":[110.0,5.380000114440918,85.35000038146973],"min":[-90.0,-8.0,-10.0]},
+      "phase": [10,0],
+      "phaseLayerAgreeing": 5,
+      "phaseLayerStuds": 9,
+      "phaseLayerY": 0.0
+    },
+    "phases": {"compileMs":0.0,"coverMs":0.0,"decodeMs":0.0,"latticeMs":0.0,"vehiclesMs":0.0},
+    "recordedParts": 0,
+    "resumedParts": 0,
+    "seatRefusals": [
+      {
+        "floorY": -8.0,
+        "intrusions": [
+          {"at":[-90.0,0.0],"depth":5.834762015218076,"instance":0},
+          {"at":[-70.0,0.0],"depth":1.834762015218076,"instance":0},
+          {"at":[-50.0,0.0],"depth":5.834762015218076,"instance":0},
+          {"at":[-30.0,0.0],"depth":1.834762015218076,"instance":1},
+          {"at":[-30.0,60.0],"depth":5.834762015218076,"instance":5},
+          {"at":[-10.0,0.0],"depth":5.834762015218076,"instance":1},
+          {"at":[-10.0,60.0],"depth":5.834762015218076,"instance":5},
+          {"at":[-10.0,80.0],"depth":3.834762015218076,"instance":5},
+          {"at":[10.0,0.0],"depth":1.834762015218076,"instance":2},
+          {"at":[10.0,60.0],"depth":1.834762015218076,"instance":5},
+          {"at":[30.0,0.0],"depth":5.834762015218076,"instance":2},
+          {"at":[30.0,60.0],"depth":5.834762015218076,"instance":5},
+          {"at":[30.0,80.0],"depth":3.834762015218076,"instance":5},
+          {"at":[50.0,0.0],"depth":1.834762015218076,"instance":3},
+          {"at":[50.0,60.0],"depth":5.834762015218076,"instance":5},
+          {"at":[70.0,0.0],"depth":5.834762015218076,"instance":3},
+          {"at":[90.0,0.0],"depth":1.834762015218076,"instance":4},
+          {"at":[110.0,0.0],"depth":5.834762015218076,"instance":4}
+        ],
+        "phase": [10,0]
+      },
+      {
+        "floorY": -8.0,
+        "intrusions": [
+          {"at":[-20.0,80.0],"depth":0.17277715176977804,"instance":5},
+          {"at":[40.0,80.0],"depth":0.17277715176977804,"instance":5}
+        ],
+        "phase": [0,0]
+      }
+    ],
+    "status": "baked"
+  },
+  "request": {
+    "library": {
+      "absent": ["8/2-4cyli.dat","8/2-4edge.dat","parts/8/2-4cyli.dat","parts/8/2-4edge.dat"],
+      "files": [
+        {"bytes":[1013,763],"path":"p/8/2-4cyli.dat"},
+        {"bytes":[1776,406],"path":"p/8/2-4edge.dat"}
+      ],
+      "key": "compiler-wire-corpus"
+    },
+    "request": {
+      "glyph": true,
+      "op": "bake",
+      "studPrimitives": ["stud.dat","stud2.dat","stud2a.dat","stud9.dat","stud10.dat","stud15.dat"],
+      "tableDepthLdu": 4.0,
+      "translucentColors": [36,47],
+      "unofficialAllowlist": [],
+      "vehicles": null
+    },
+    "segments": {
+      "drawn": [326,6],
+      "faceCaps": [592,16],
+      "faceDirections": [560,16],
+      "faceGenders": [576,16],
+      "faceGroups": [624,49],
+      "faceParts": [332,24],
+      "faceSectionCodes": [741,16],
+      "faceSectionLengths": [885,128],
+      "faceSectionSizes": [757,128],
+      "faceSectionStarts": [673,68],
+      "faceSixteenths": [368,192],
+      "faceSlides": [608,16],
+      "faceStarts": [356,12],
+      "source": [0,326]
+    }
+  }
+}
