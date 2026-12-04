@@ -333,7 +333,7 @@ Such a piece is badged derived at import. It and its connectors are `unverified`
 | 61485 | 7936-1 | the builder refuses it: no path family keeps both rails on rail heads |
 | 6567c01 | 10020-1 and 10264-1 | the builder refuses it: no path family keeps both rails on rail heads |
 
-No palette model derives a piece. `import-bundle-models` fails if one would, since the model bake doesn't carry derived pieces.
+No palette model derives a piece. `@brr/import`'s `test:bundle-models`, which CI's `verify` runs, fails if one would, since the model bake doesn't carry derived pieces.
 
 **Next:** publish the derived library pieces and the pool's rolling surfaces with the bundle, so an import runs the builder only for custom parts.
 

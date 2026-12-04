@@ -85,6 +85,7 @@ export class ViewCamera {
   private mode: ViewMode = "orbit";
   private orthographic = false;
   private tweening = false;
+  private framing: WorldBox | null = null;
   private tweenStartMs = Number.NaN;
   private lastStepMs = Number.NaN;
   private glideLog = 0;
@@ -128,6 +129,7 @@ export class ViewCamera {
     this.safeTopPx = Math.max(topPx, 0);
     this.safeRightPx = Math.max(rightPx, 0);
     this.safeBottomPx = Math.max(bottomPx, 0);
+    if (this.tweening && this.framing) this.framePose(this.framing, this.mode, this.to);
   }
 
   private get safeWidthShare(): number {
@@ -296,10 +298,19 @@ export class ViewCamera {
     this.offsetToSafeCentre(this.pose);
   }
 
+  follow(x: number, z: number): void {
+    const pose = this.tweening ? this.to : this.pose;
+    pose.targetX = x;
+    pose.targetY = GROUND_Y_LDU;
+    pose.targetZ = z;
+    this.offsetToSafeCentre(pose);
+  }
+
   frame(box: WorldBox): void {
     if (!this.tweening) this.to.copy(this.pose);
     this.framePose(box, this.mode, this.to);
     this.startTween();
+    this.framing = box;
   }
 
   centreOn(x: number, z: number): void {
@@ -328,6 +339,7 @@ export class ViewCamera {
     this.mode = mode;
     if (box) this.framePose(box, mode, this.to);
     this.startTween();
+    this.framing = box;
   }
 
   private framePose(box: WorldBox, mode: ViewMode, out: Pose): void {
@@ -394,6 +406,7 @@ export class ViewCamera {
   }
 
   private startTween(): void {
+    this.framing = null;
     this.glideLog = 0;
     this.from.copy(this.pose);
     this.to.yaw = this.from.yaw + shortestTurn(this.from.yaw, this.to.yaw);

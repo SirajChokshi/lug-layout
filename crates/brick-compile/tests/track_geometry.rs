@@ -611,6 +611,40 @@ fn row_matrix(entries: [&str; 12]) -> Vec<String> {
     entries.iter().map(|entry| (*entry).to_string()).collect()
 }
 
+fn named_only_fixtures() -> MemoryLibrary {
+    let mut library = import_fixtures();
+    library.files.insert(
+        "parts/my-named-straight.dat".to_string(),
+        std::iter::once("0 Name: my-named-straight.dat".to_string())
+            .chain(clip_straight(NINE_VOLT_INNER, NINE_VOLT_OUTER, CLIP_NOTCH))
+            .collect::<Vec<_>>()
+            .join("\r\n"),
+    );
+    library
+}
+
+#[test]
+fn a_user_made_straight_whose_header_has_only_a_name_line_is_titled_by_that_name() {
+    let library = named_only_fixtures();
+    let catalog = track_geometry(
+        &json!({ "op": "catalog", "parts": ["rail-straight", "my-named-straight"] }),
+        &library,
+        &no_vendor_sources,
+    )
+    .expect("the catalog builds");
+    let imported = imported_rows(&library, &["my-named-straight"]);
+    assert_eq!(
+        [
+            catalog["pieces"][1]["title"].clone(),
+            imported[0]["piece"]["title"].clone()
+        ],
+        [
+            json!("my-named-straight.dat"),
+            json!("my-named-straight.dat")
+        ]
+    );
+}
+
 #[test]
 fn a_user_made_straight_whose_ends_interlock_with_the_catalogs_takes_its_system() {
     let rows = imported_rows(&import_fixtures(), &["my-straight"]);

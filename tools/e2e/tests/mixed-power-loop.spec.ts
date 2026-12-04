@@ -21,7 +21,7 @@ const TABLE_FROM = { x: -1440, z: -1120 } as const;
 const TABLE_TO = { x: 1440, z: 1120 } as const;
 const ZOOMED_OUT = 900;
 const RULE = "trackMixedPower";
-const ROW_LABEL = "No mixed-power loops";
+const ROW_LABEL = "Mixed-power loops";
 const CONTACT_COLOR = 494;
 const OWN_COLOR = 16;
 
