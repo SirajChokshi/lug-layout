@@ -1051,6 +1051,7 @@ fn run(args: &Args) -> Result<(), String> {
                 "parent": baked.submodel_parents(),
                 "matrices": baked.submodel_matrices(),
                 "ofPart": of_part,
+                "names": baked.submodel_names(),
             },
             "vehicles": vehicles,
         });

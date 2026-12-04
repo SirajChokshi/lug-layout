@@ -220,6 +220,7 @@ export interface RecordReport {
 export interface ImportedSubmodels extends SubmodelInstances {
   readonly parent: Int32Array;
   readonly ofPart: Int32Array;
+  readonly names: ReadonlyArray<string>;
 }
 
 export type CompiledSource = "library-bake" | "import";
@@ -1460,6 +1461,7 @@ function assemble(
     parent: read.submodelParent,
     matrices: read.submodelMatrix,
     ofPart: ofPart.slice(0, drawn),
+    names: read.submodelNames,
   };
   if (!submodelTreeFits(submodels, drawn)) {
     throw new Error(`${job.fileName}: the bake returned an inconsistent sub-model tree`);

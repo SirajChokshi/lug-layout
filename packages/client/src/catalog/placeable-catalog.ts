@@ -10,8 +10,9 @@ import {
   type PartModel,
   type PartShapeAsset,
   type PartShapeRecord,
+  type PartVehicle,
 } from "@brr/catalog";
-import type { PlacementTarget } from "@brr/domain";
+import { ModelAssembly, type AssemblyVehicle, type PlacementTarget } from "@brr/domain";
 import type {
   CompiledSource,
   ImportedTrack,
@@ -186,6 +187,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   notDrawn(placeable: Placeable): ReadonlyArray<NotDrawnSection>;
   importParts(placeable: Placeable): ImportPartCredits | null;
   baked(placeable: Placeable): Pick<PartModel, "lattice" | "cells" | "glyph"> | null;
+  assembly(placeable: Placeable): ModelAssembly;
   partConnectorRecord(placeableId: string, partIndex: number): Promise<PartConnectorRecord>;
   partSolids(): IPartSolids;
   loadPartSolids(partIndices: ReadonlySet<number>): Promise<void>;
@@ -207,6 +209,17 @@ interface ImportNaming {
 
 interface SkippedModel extends SkippedCatalogModel {
   readonly credit: ModelCredit;
+}
+
+type BakedStructure = Pick<
+  PartModel,
+  "lattice" | "cells" | "glyph" | "instanceCount" | "submodels" | "vehicles"
+>;
+
+function vehicleAssembly(vehicle: PartVehicle): AssemblyVehicle {
+  return {
+    instances: [...vehicle.body, ...vehicle.bogies.flatMap((bogie) => [...bogie.instances])],
+  };
 }
 
 const FAR_LOD: BundleLod = "far";
@@ -406,7 +419,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly importedTracks = new WeakMap<Placeable, ImportedTrack>();
   private readonly playModels = new Map<string, PlayModel>();
   private readonly vehicleIssues = new Map<string, string>();
-  private readonly bakes = new Map<string, Pick<PartModel, "lattice" | "cells" | "glyph">>();
+  private readonly bakes = new Map<string, BakedStructure>();
+  private readonly assemblies = new WeakMap<Placeable, ModelAssembly>();
   private readonly requests = new RequestOrder();
   private readonly compiledSources = new Map<string, CompiledSource>();
   private readonly farModelIndex = new Map<string, number>();
@@ -1035,6 +1049,23 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   baked(placeable: Placeable): Pick<PartModel, "lattice" | "cells" | "glyph"> | null {
     return this.bakes.get(placeable.id) ?? null;
+  }
+
+  assembly(placeable: Placeable): ModelAssembly {
+    const known = this.assemblies.get(placeable);
+    if (known) return known;
+    const baked = this.bakes.get(placeable.id);
+    const assembly =
+      baked && baked.instanceCount === placeable.parts.count
+        ? ModelAssembly.of({
+            name: placeable.label,
+            instanceCount: baked.instanceCount,
+            submodels: baked.submodels,
+            vehicles: baked.vehicles.map(vehicleAssembly),
+          })
+        : ModelAssembly.whole(placeable.label, placeable.parts.count);
+    this.assemblies.set(placeable, assembly);
+    return assembly;
   }
 
   requestMeshes(partIndices: Iterable<number>): void {

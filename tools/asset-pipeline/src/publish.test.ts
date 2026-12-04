@@ -206,7 +206,7 @@ function modelFile() {
     cover: { studs: 0, coveredStuds: 0, keptOpenBelow: 0, visibleBits: [], cells: null },
     instances: { part: [], color: [], matrix: [] },
     partTransforms: [],
-    submodels: { parent: [], matrices: [], ofPart: [] },
+    submodels: { parent: [], matrices: [], ofPart: [], names: [] },
   };
 }
 

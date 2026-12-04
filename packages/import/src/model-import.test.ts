@@ -928,6 +928,7 @@ describe.runIf(process.env[EVERY_BUNDLE_MODEL_OPT_IN] === "1")(
       );
       const imported = {
         parent: Array.from(result.submodels.parent),
+        names: result.submodels.names,
         matrices: Array.from(result.submodels.matrices),
         ofPart: Array.from(result.submodels.ofPart).filter((_, instance) => shipped[instance]),
         partTransforms: Array.from(result.partTransforms).filter(
@@ -976,7 +977,7 @@ describe.runIf(process.env[EVERY_BUNDLE_MODEL_OPT_IN] === "1")(
     }
 
     it.each(paletteModels.filter((model) => model.origin === "omr"))(
-      "$name imports with its bake's sub-model tree and rotations, positions within the OMR identification's reach of its identified record, and no track piece derived at import, which the bake doesn't carry",
+      "$name imports with its bake's named sub-model tree and rotations, positions within the OMR identification's reach of its identified record, and no track piece derived at import, which the bake doesn't carry",
       async (model) => {
         const imports = await importedAndRecorded(model);
         const { imported, record } = imports;
@@ -986,8 +987,13 @@ describe.runIf(process.env[EVERY_BUNDLE_MODEL_OPT_IN] === "1")(
         expectOnlyTheFilesCustomPartsAdded(imports);
         expect(imports.derived).toEqual([]);
         expect(record.authoredIdentification).toBeDefined();
-        expect({ parent: imported.parent, ofPart: imported.ofPart }).toEqual({
+        expect({
+          parent: imported.parent,
+          names: imported.names,
+          ofPart: imported.ofPart,
+        }).toEqual({
           parent: record.submodels.parent,
+          names: record.submodels.names,
           ofPart: record.submodels.ofPart,
         });
         expect(rotations(imported.matrices)).toEqual(rotations(record.submodels.matrices));

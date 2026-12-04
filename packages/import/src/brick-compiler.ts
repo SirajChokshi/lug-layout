@@ -60,6 +60,7 @@ export interface ModelRead {
   readonly instanceSubmodel: Int32Array;
   readonly submodelParent: Int32Array;
   readonly submodelMatrix: Float64Array;
+  readonly submodelNames: ReadonlyArray<string>;
   readonly authoredIdentification: AuthoredIdentification | null;
 }
 
@@ -448,6 +449,7 @@ export class BrickCompiler {
       instanceSubmodel: new Int32Array(bytesOf(body, read.blobs, BLOB.instanceSubmodel)),
       submodelParent: new Int32Array(bytesOf(body, read.blobs, BLOB.submodelParent)),
       submodelMatrix: new Float64Array(bytesOf(body, read.blobs, BLOB.submodelMatrix)),
+      submodelNames: read.submodelNames,
       authoredIdentification: read.authoredIdentification ?? null,
     };
   }

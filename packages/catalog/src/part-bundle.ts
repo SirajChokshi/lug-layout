@@ -154,6 +154,7 @@ export interface PartModelSubmodels {
   readonly parent: Int32Array;
   readonly matrices: Float64Array;
   readonly ofPart: Int32Array;
+  readonly names: ReadonlyArray<string>;
 }
 
 export interface PartModel {

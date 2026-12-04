@@ -114,10 +114,12 @@ import {
 } from "@brr/schema/world";
 import {
   WORLD_LOCKS,
+  WORLD_SAVES,
   INDEXED_DB,
   WORLD_REPOSITORY,
   type IWorldLocks,
   type IWorldRepository,
+  type IWorldSaves,
   type LibraryImport,
   type StoredImport,
   type WorldLease,
@@ -3022,6 +3024,209 @@ function clickGround(editor: IEditor, backend: AimedBackend, x: number, z: numbe
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
 }
+
+const MY_STATION_PLATFORM = "my-station-platform.mpd";
+
+function myStationPlatform(): Uint8Array {
+  return new TextEncoder().encode(
+    [
+      `0 FILE ${MY_STATION_PLATFORM}`,
+      `0 ${MY_STATION_PLATFORM}, a user's own model`,
+      `0 Name: ${MY_STATION_PLATFORM}`,
+      "0 Author: lug-layout test",
+      `0 !LICENSE ${CC_BY_4}`,
+      "1 7 0 0 0 1 0 0 0 1 0 0 0 1 my platform.ldr",
+      "1 4 -30 -24 10 1 0 0 0 1 0 0 0 1 my figure.ldr",
+      "1 1 30 -24 10 1 0 0 0 1 0 0 0 1 my figure.ldr",
+      "1 14 10 -24 -30 1 0 0 0 1 0 0 0 1 3062b.dat",
+      "0 NOFILE",
+      "0 FILE my platform.ldr",
+      "0 My platform",
+      "0 Name: my platform.ldr",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
+      "0 NOFILE",
+      "0 FILE my figure.ldr",
+      "0 My figure",
+      "0 Name: my figure.ldr",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat",
+      "1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3062b.dat",
+      "0 NOFILE",
+      "",
+    ].join("\n"),
+  );
+}
+
+function selectedPiece(editor: IEditor) {
+  const primary = editor.snapshot().selection?.primary;
+  if (!primary) return null;
+  if (primary.kind === "child") {
+    return {
+      label: primary.label,
+      of: primary.of,
+      path: primary.assembly.path.map((s) => s.label),
+    };
+  }
+  return { label: primary.label, of: null, path: [] };
+}
+
+function boxCentre(editor: IEditor): { readonly x: number; readonly z: number } {
+  const box = editor.snapshot().selection?.box;
+  if (!box) throw new Error("nothing is selected");
+  return { x: (box.minX + box.maxX) / 2, z: (box.minZ + box.maxZ) / 2 };
+}
+
+it("picks a piece of a user's own set with one click and all of the set with a second, lists the set's pieces from the file's own sub-models, moves the whole set from the piece, and says a piece can't be deleted on its own", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const item = await importUserFile(editor, MY_STATION_PLATFORM, myStationPlatform());
+  await placer(editor, backend)(item, 0, 0);
+  editor.chooseItem(null);
+  const { placements } = editor.dump();
+  const at = { x: placements.x[0] ?? 0, z: placements.z[0] ?? 0 };
+  const click = (x: number, z: number) => {
+    clickGround(editor, backend, x, z);
+    return selectedPiece(editor);
+  };
+
+  const platform = click(at.x, at.z);
+  const whole = click(at.x, at.z);
+  const model = editor.snapshot().selection?.primary;
+  const pieces =
+    model?.kind === "model"
+      ? (model.assembly?.children.map((child) => [child.label, child.parts]) ?? [])
+      : [];
+  const secondFigure = model?.kind === "model" ? model.assembly?.children[2]?.node : undefined;
+  editor.selectInAssembly(secondFigure ?? -1);
+  const figure = boxCentre(editor);
+  click(at.x + 4000, at.z);
+  const clickedFigure = click(figure.x, figure.z);
+  editor.deleteSelection(0);
+  const refusal = editor.snapshot().selectionRefusal;
+  const kept = editor.snapshot().placements;
+  editor.moveSelectionBy(STUD, 0, 0);
+  const nudged = {
+    x: (editor.dump().placements.x[0] ?? 0) - at.x,
+    still: selectedPiece(editor)?.label,
+  };
+  const wholeAgain = click(figure.x + STUD, figure.z);
+
+  expect({ platform, whole, pieces, clickedFigure, refusal, kept, nudged, wholeAgain }).toEqual({
+    platform: {
+      label: "My platform",
+      of: MY_STATION_PLATFORM,
+      path: [MY_STATION_PLATFORM, "My platform"],
+    },
+    whole: { label: MY_STATION_PLATFORM, of: null, path: [] },
+    pieces: [
+      ["My platform", 1],
+      ["My figure (1)", 2],
+      ["My figure (2)", 2],
+      ["Loose parts", 1],
+    ],
+    clickedFigure: {
+      label: "My figure (2)",
+      of: MY_STATION_PLATFORM,
+      path: [MY_STATION_PLATFORM, "My figure (2)"],
+    },
+    refusal: `My figure (2) is part of ${MY_STATION_PLATFORM}. Select all of ${MY_STATION_PLATFORM} to delete it.`,
+    kept: 1,
+    nudged: { x: STUD, still: "My figure (2)" },
+    wholeAgain: { label: MY_STATION_PLATFORM, of: null, path: [] },
+  });
+}, 240_000);
+
+function placedRefs(editor: IEditor) {
+  const { refs, placements } = editor.dump();
+  return placements.refId
+    .map((refId, i) => ({
+      ref: refs[refId] ?? "",
+      x: placements.x[i] ?? 0,
+      z: placements.z[i] ?? 0,
+      yPlates: placements.yPlates[i] ?? 0,
+      rot: placements.rot[i] ?? 0,
+    }))
+    .toSorted((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0));
+}
+
+class SharedWorldSaves implements IWorldSaves {
+  private readonly listening = new Map<string, Set<() => void>>();
+
+  announce(id: string): void {
+    for (const saved of this.listening.get(id) ?? []) saved();
+  }
+
+  listen(id: string, saved: () => void): () => void {
+    const listeners = this.listening.get(id) ?? new Set<() => void>();
+    listeners.add(saved);
+    this.listening.set(id, listeners);
+    return () => listeners.delete(saved);
+  }
+}
+
+function startTab(repository: IWorldRepository, saves: IWorldSaves, locks: IWorldLocks) {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+    bound.rebind(WORLD_SAVES).toConstantValue(saves);
+    bound.rebind(WORLD_LOCKS).toConstantValue(locks);
+  });
+}
+
+it("keeps a piece of a user's own set selected in a tab that holds the world read-only when the owning tab saves an edit elsewhere", async () => {
+  const repository = new MemoryRepository();
+  const saves = new SharedWorldSaves();
+  const owner = await startTab(repository, saves, new HeldElsewhereLocks());
+  const item = await importUserFile(owner.editor, MY_STATION_PLATFORM, myStationPlatform());
+  await placer(owner.editor, owner.backend)(item, 0, 0);
+  await placer(owner.editor, owner.backend)(BASEPLATE, 4000, 0);
+  owner.editor.chooseItem(null);
+  await vi.waitFor(() =>
+    expect(owner.editor.snapshot()).toMatchObject({
+      unsavedEdits: false,
+      world: { save: "saved" },
+    }),
+  );
+  const id = owner.editor.snapshot().world?.id ?? "";
+  const set = placedRefs(owner.editor).find(({ ref }) => ref === item);
+  const baseplate = placedRefs(owner.editor).find(({ ref }) => ref !== item);
+  if (!set || !baseplate) throw new Error("the owning tab didn't place the set and the baseplate");
+  const readerLocks = new HeldElsewhereLocks();
+  readerLocks.held.add(id);
+  const reader = await startTab(repository, saves, readerLocks);
+  await vi.waitFor(() => expect(placedRefs(reader.editor)).toHaveLength(2), { timeout: 120_000 });
+  clickGround(reader.editor, reader.backend, set.x, set.z);
+  clickGround(reader.editor, reader.backend, set.x, set.z);
+  const whole = reader.editor.snapshot().selection?.primary;
+  const figure =
+    whole?.kind === "model"
+      ? whole.assembly?.children.find((child) => child.label === "My figure (2)")?.node
+      : undefined;
+  reader.editor.selectInAssembly(figure ?? -1);
+  const picked = {
+    readOnly: reader.editor.snapshot().readOnly,
+    piece: selectedPiece(reader.editor),
+  };
+
+  clickGround(owner.editor, owner.backend, baseplate.x, baseplate.z);
+  owner.editor.deleteSelection(0);
+  await vi.waitFor(() => expect(placedRefs(reader.editor)).toHaveLength(1), { timeout: 120_000 });
+
+  const figurePiece = {
+    label: "My figure (2)",
+    of: MY_STATION_PLATFORM,
+    path: [MY_STATION_PLATFORM, "My figure (2)"],
+  };
+  expect({
+    picked,
+    kept: { readOnly: reader.editor.snapshot().readOnly, piece: selectedPiece(reader.editor) },
+    placed: placedRefs(reader.editor).map(({ ref }) => ref),
+  }).toEqual({
+    picked: { readOnly: true, piece: figurePiece },
+    kept: { readOnly: true, piece: figurePiece },
+    placed: [item],
+  });
+}, 240_000);
 
 describe("kits", () => {
   it("saves a user's own baseplate, models and laid track as a kit, places it as one new group in one undo step at its saved relative poses with its track joining the laid run end to end, refuses it where its own parts would overlap or when its models are held up only from outside, and reopens with the kit's group kept", async () => {
@@ -6032,6 +6237,7 @@ function selectAt(editor: IEditor, backend: AimedBackend, x: number, z: number) 
   editor.chooseItem(null);
   backend.aim(x, z);
   editor.click(0, 0, 0);
+  if (editor.snapshot().selection?.primary.kind === "child") editor.click(0, 0, 0);
   return editor.snapshot().selection?.primary ?? null;
 }
 
@@ -7350,6 +7556,7 @@ function refusedBake(fileName: string): ImportResult {
       parent: new Int32Array(),
       matrices: new Float64Array(),
       ofPart: new Int32Array(),
+      names: [],
     },
     compiled: [],
     connectors: [],

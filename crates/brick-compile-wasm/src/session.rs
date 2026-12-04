@@ -440,6 +440,7 @@ fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Rep
     body.blob(wire::blob::SUBMODEL_MATRIX, &model.submodel_matrices());
     Ok(Reply::ModelRead {
         sections: model.sections.iter().map(Section::from).collect(),
+        submodel_names: model.submodel_names(),
         parts: part_ids,
         inline_parts: model
             .inline_parts

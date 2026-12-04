@@ -1862,6 +1862,7 @@ export type CompilerBlobs = v.InferOutput<typeof CompilerBlobs>;
 export const CompilerModelRead = v.strictObject({
   status: v.literal("read"),
   sections: v.array(CompilerSection),
+  submodelNames: v.array(v.string()),
   parts: v.array(v.string()),
   inlineParts: v.array(v.strictObject({ inline: v.string(), official: v.string() })),
   looseGeometry: v.array(
@@ -2122,6 +2123,7 @@ export interface SubmodelTreeArrays {
   readonly parent: ArrayLike<number>;
   readonly matrices: ArrayLike<number>;
   readonly ofPart: ArrayLike<number>;
+  readonly names: ReadonlyArray<string>;
 }
 
 function isInstanceIndex(value: number | undefined, below: number): boolean {
@@ -2130,7 +2132,11 @@ function isInstanceIndex(value: number | undefined, below: number): boolean {
 
 export function submodelTreeFits(tree: SubmodelTreeArrays, instanceCount: number): boolean {
   const count = tree.parent.length;
-  if (tree.matrices.length !== count * MATRIX_FLOATS || tree.ofPart.length !== instanceCount) {
+  if (
+    tree.matrices.length !== count * MATRIX_FLOATS ||
+    tree.names.length !== count ||
+    tree.ofPart.length !== instanceCount
+  ) {
     return false;
   }
   for (let n = 0; n < count; n++) {
@@ -2146,6 +2152,7 @@ export const SubmodelTree = v.object({
   parent: v.array(Integer),
   matrices: v.array(Finite),
   ofPart: v.array(Integer),
+  names: v.array(v.string()),
 });
 
 export const ModelFile = v.pipe(

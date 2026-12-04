@@ -849,6 +849,7 @@ function partModel(file: ModelFile): PartModel {
       parent: Int32Array.from(file.submodels.parent),
       matrices: Float64Array.from(file.submodels.matrices),
       ofPart: Int32Array.from(file.submodels.ofPart),
+      names: file.submodels.names,
     },
     vehicles: file.vehicles.map((vehicle) => ({
       ...vehicle,
