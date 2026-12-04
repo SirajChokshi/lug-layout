@@ -356,7 +356,7 @@ jobs:
 
   check:
     if: ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
-    needs: [bundle, verify, e2e, library-connectors, library-bake, glyph-parity]
+    needs: [bundle, verify, e2e, held-out, library-connectors, library-bake, glyph-parity]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -364,9 +364,10 @@ jobs:
           BUNDLE: ${{ needs.bundle.result }}
           VERIFY: ${{ needs.verify.result }}
           E2E: ${{ needs.e2e.result }}
+          HELD_OUT: ${{ needs.held-out.result }}
           LIBRARY_CONNECTORS: ${{ needs.library-connectors.result }}
           LIBRARY_BAKE: ${{ needs.library-bake.result }}
           GLYPH_PARITY: ${{ needs.glyph-parity.result }}
         run: |
-          echo "bundle: $BUNDLE, verify: $VERIFY, e2e: $E2E, library connectors: $LIBRARY_CONNECTORS, library-bake: $LIBRARY_BAKE, glyph-parity: $GLYPH_PARITY"
+          echo "bundle: $BUNDLE, verify: $VERIFY, e2e: $E2E, held-out: $HELD_OUT, library connectors: $LIBRARY_CONNECTORS, library-bake: $LIBRARY_BAKE, glyph-parity: $GLYPH_PARITY"
           exit 1
