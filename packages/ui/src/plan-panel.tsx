@@ -12,6 +12,7 @@ import {
   notMadeReach,
   notMadeSummary,
   placedTableCounts,
+  placementKeyText,
   planCoverage,
   planVerdict,
   planVerdictReason,
@@ -31,6 +32,7 @@ import {
   type NotMadeRow,
   type PlanIssue,
   type PlanRegion,
+  type PlacementKey,
   type PlanRuleRow,
   type PlanTable,
   type PlanVerdict,
@@ -43,7 +45,17 @@ import {
   type VenueItems,
   type VenueList,
 } from "@brr/client";
-import { memo, useEffect, useId, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import {
+  memo,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { downloadBlob } from "./download.ts";
 import { PrintSheets } from "./print-sheets.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
@@ -1012,11 +1024,16 @@ function worstSeverity(issues: ReadonlyArray<PlanIssue>): IssueSeverity {
 
 function IssueRow({
   issue,
+  selected,
+  currentRow,
   onShow,
 }: {
   readonly issue: PlanIssue;
+  readonly selected: ReadonlySet<string>;
+  readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
 }) {
+  const current = coversExactly(selected, issue.placements);
   const text = (
     <>
       <SeverityTag severity={issue.severity} /> {issue.message}
@@ -1031,6 +1048,8 @@ function IssueRow({
           type="button"
           className="plan-issue"
           title="Select and frame"
+          aria-current={current ? "true" : undefined}
+          ref={current ? currentRow : undefined}
           onClick={() => onShow(issue.placements)}
         >
           {text}
@@ -1043,14 +1062,20 @@ function IssueRow({
 function IssueGroupRow({
   group,
   issues,
+  selected,
+  currentRow,
   onShow,
 }: {
   readonly group: IssueGroup;
   readonly issues: ReadonlyArray<PlanIssue>;
+  readonly selected: ReadonlySet<string>;
+  readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
 }) {
   const [open, setOpen] = useState(false);
   const [first] = issues;
+  const all = issues.flatMap((issue) => issue.placements);
+  const current = coversExactly(selected, all);
   const severity = worstSeverity(issues);
   return (
     <li
@@ -1068,13 +1093,21 @@ function IssueGroupRow({
             <button
               type="button"
               className="plan-issue"
-              onClick={() => onShow(issues.flatMap((issue) => issue.placements))}
+              aria-current={current ? "true" : undefined}
+              ref={current ? currentRow : undefined}
+              onClick={() => onShow(all)}
             >
               Select and frame all {issues.length}
             </button>
             <ul className="plan-issues">
               {issues.map((issue, i) => (
-                <IssueRow key={i} issue={issue} onShow={onShow} />
+                <IssueRow
+                  key={i}
+                  issue={issue}
+                  selected={selected}
+                  currentRow={currentRow}
+                  onShow={onShow}
+                />
               ))}
             </ul>
           </>
@@ -1084,11 +1117,23 @@ function IssueGroupRow({
   );
 }
 
+function coversExactly(selected: ReadonlySet<string>, placements: ReadonlyArray<PlacementKey>) {
+  return (
+    placements.length > 0 &&
+    placements.length === selected.size &&
+    placements.every((key) => selected.has(placementKeyText(key)))
+  );
+}
+
 function IssueRows({
   issues,
+  selected,
+  currentRow,
   onShow,
 }: {
   readonly issues: ReadonlyArray<PlanIssue>;
+  readonly selected: ReadonlySet<string>;
+  readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
 }) {
   if (issues.length === 0) return null;
@@ -1096,13 +1141,61 @@ function IssueRows({
     <ul className="plan-issues">
       {issueEntries(issues).map((entry, i) =>
         entry.kind === "single" ? (
-          <IssueRow key={i} issue={entry.issue} onShow={onShow} />
+          <IssueRow
+            key={i}
+            issue={entry.issue}
+            selected={selected}
+            currentRow={currentRow}
+            onShow={onShow}
+          />
         ) : (
-          <IssueGroupRow key={i} group={entry.group} issues={entry.issues} onShow={onShow} />
+          <IssueGroupRow
+            key={i}
+            group={entry.group}
+            issues={entry.issues}
+            selected={selected}
+            currentRow={currentRow}
+            onShow={onShow}
+          />
         ),
       )}
     </ul>
   );
+}
+
+function useFocusKeptOnCurrentRow(
+  section: RefObject<HTMLElement | null>,
+  currentRow: RefObject<HTMLButtonElement | null>,
+): () => void {
+  const holding = useRef(false);
+  useEffect(() => {
+    const letGo = (event: Event): void => {
+      if (!(event.target instanceof Node) || !section.current?.contains(event.target)) {
+        holding.current = false;
+      }
+    };
+    document.addEventListener("pointerdown", letGo, true);
+    document.addEventListener("focusin", letGo, true);
+    return () => {
+      document.removeEventListener("pointerdown", letGo, true);
+      document.removeEventListener("focusin", letGo, true);
+    };
+  }, [section]);
+  useLayoutEffect(() => {
+    const row = currentRow.current;
+    if (!holding.current || row === null) return;
+    const focused = document.activeElement;
+    const strayed =
+      focused === null ||
+      focused === document.body ||
+      (focused !== row &&
+        focused.classList.contains("plan-issue") &&
+        section.current?.contains(focused));
+    if (strayed) row.focus();
+  });
+  return () => {
+    holding.current = true;
+  };
 }
 
 function SeamsMet({ tally }: { readonly tally: SeamTally }) {
@@ -1183,10 +1276,14 @@ function coverageNote(coverage: RuleCoverage): string | null {
 function RuleRow({
   row,
   seams,
+  selected,
+  currentRow,
   onShow,
 }: {
   readonly row: PlanRuleRow;
   readonly seams: SeamTally;
+  readonly selected: ReadonlySet<string>;
+  readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
 }) {
   const { coverage } = row;
@@ -1203,7 +1300,7 @@ function RuleRow({
       {row.issues.length === 0 ? row.label : row.failingLabel}
       {note !== null && <p className="plan-note plan-coverage-note">{note}</p>}
       {row.rule === "seam" && <SeamsMet tally={seams} />}
-      <IssueRows issues={row.issues} onShow={onShow} />
+      <IssueRows issues={row.issues} selected={selected} currentRow={currentRow} onShow={onShow} />
     </li>
   );
 }
@@ -1291,13 +1388,18 @@ function PlanChecks({
     VERDICT_HOLD_MS,
     planId,
   );
+  const selected = new Set(editor.selectedPlacements().map(placementKeyText));
+  const section = useRef<HTMLElement>(null);
+  const currentRow = useRef<HTMLButtonElement>(null);
+  const hold = useFocusKeptOnCurrentRow(section, currentRow);
   const show: ShowPlacements = (placements) => {
+    hold();
     editor.selectPlacements(placements);
     const selection = editor.snapshot().selection;
     if (selection) camera.focus(selection.box);
   };
   return (
-    <section className="plan-section" aria-label="Plan issues">
+    <section className="plan-section" aria-label="Plan issues" ref={section}>
       <h3>
         Plan rules:{" "}
         <span
@@ -1314,10 +1416,22 @@ function PlanChecks({
       </p>
       {reason !== null && <p className="plan-note plan-verdict-reason">{reason}</p>}
       {verdict.kind === "waiting" && <NotMadeChecks rows={coverage.notMade} open={true} />}
-      <IssueRows issues={coverage.unchecked} onShow={show} />
+      <IssueRows
+        issues={coverage.unchecked}
+        selected={selected}
+        currentRow={currentRow}
+        onShow={show}
+      />
       <ul className="plan-checks">
         {coverage.rules.map((row) => (
-          <RuleRow key={row.rule} row={row} seams={seams} onShow={show} />
+          <RuleRow
+            key={row.rule}
+            row={row}
+            seams={seams}
+            selected={selected}
+            currentRow={currentRow}
+            onShow={show}
+          />
         ))}
         {customParts > 0 && (
           <li className="plan-note" data-custom-parts={customParts}>
