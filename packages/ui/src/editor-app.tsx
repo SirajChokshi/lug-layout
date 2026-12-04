@@ -437,6 +437,7 @@ export function EditorApp({
             ready={snapshot.status === "ready"}
             readOnly={snapshot.readOnly}
             armedType={snapshot.armedTable?.typeId ?? null}
+            drawingAisles={snapshot.drawingAisles}
           />
           {snapshot.status === "ready" && (
             <BomPanel
