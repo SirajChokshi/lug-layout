@@ -7,7 +7,6 @@ import {
   parseLdraw,
   snapIncludeReferences,
   splitMultiPart,
-  subfileReferences,
 } from "./ldraw/parse.ts";
 import { byCodePoints } from "./code-point-order.ts";
 import { fetchWithRetry, NETWORK, type RetryingFetch } from "./fetch-retry.ts";
