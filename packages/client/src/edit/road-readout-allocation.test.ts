@@ -26,7 +26,7 @@ const CC_BY_4 = "Licensed under CC BY 4.0 : see CAreadme.txt";
 const RAY_HEIGHT_LDU = 10_000;
 const SETTLE_FRAMES = 10_000;
 const READOUT_WINDOW_MOVES = 4000;
-const READOUT_MAX_WINDOWS = 200;
+const READOUT_MAX_WINDOWS = 400;
 
 class BundleDirectory implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {

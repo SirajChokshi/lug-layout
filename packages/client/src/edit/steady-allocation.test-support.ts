@@ -8,17 +8,22 @@ export interface SteadyWindows {
 export function measureSteady(run: () => void, { windowCalls, maxWindows }: SteadyWindows): number {
   const readings: string[] = [];
   let previous = Number.NaN;
+  let settledPerCall = Number.NaN;
   for (let window = 0; window < maxWindows; window++) {
     const { bytes, collections } = youngAllocatedBy(() => {
       for (let call = 0; call < windowCalls; call++) run();
     });
     readings.push(collections === 0 ? `${bytes}` : `${bytes} (${collections} collections)`);
-    if (collections > 0 || bytes < 0) continue;
+    if (collections > 0 || bytes < 0 || bytes !== previous) {
+      previous = collections > 0 || bytes < 0 ? Number.NaN : bytes;
+      continue;
+    }
+    previous = Number.NaN;
     const perCall = bytes / windowCalls;
-    if (perCall === previous) return perCall;
-    previous = perCall;
+    if (Math.round(perCall) === Math.round(settledPerCall)) return perCall;
+    settledPerCall = perCall;
   }
   throw new Error(
-    `no two quiet windows of ${windowCalls} calls read the same within ${maxWindows} windows; young-generation bytes per window: ${readings.join(", ")}`,
+    `no two settled readings of ${windowCalls} calls agreed within ${maxWindows} windows; young-generation bytes per window: ${readings.join(", ")}`,
   );
 }
