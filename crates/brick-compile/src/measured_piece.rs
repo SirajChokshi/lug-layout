@@ -3,9 +3,7 @@ use std::f64::consts::PI;
 use num_bigint::BigInt;
 
 use crate::end_rails::{identify_end_rail, rational_from_f64, EndFaceLine, EndRail, MeasuredRail};
-use crate::exact::ExactRational;
 use crate::exact_tree::{FlatPolygon, PlanPoint};
-use crate::identify::{sixteenths, SIXTEENTHS_PER_LDU};
 use crate::measured_curve::{CurveMeasurement, MeasuredEnd};
 use crate::rail_scan::{rail_heads_at_end, rail_section, Interval, RailSection};
 use crate::track_ends::{normalize_angle, EndPose, LDU_PER_STUD};
@@ -14,8 +12,10 @@ use crate::track_piece::{
     entry_frame, no_path_message, part_frame_in_bundle, pose_in_entry_frame, scan_line_for,
     signed_turn, to_part_frame, unit, EntryFrame, PartFrame,
 };
-use crate::trig::{atan2, cos, sin};
-use crate::zeta16::{
+use brick_math::exact::ExactRational;
+use brick_math::identify::{sixteenths, SIXTEENTHS_PER_LDU};
+use brick_math::trig::{atan2, cos, sin};
+use brick_math::zeta16::{
     js_round, scale, step_radians, subtract, to_studs, Zeta16, HALF_TURN,
     IDENTIFICATION_ACCEPTED_DEVIATION_LDU, ORDER, ZERO,
 };

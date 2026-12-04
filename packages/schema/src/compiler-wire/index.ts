@@ -1,6 +1,9 @@
-import table from "./wire-constants.json" with { type: "json" };
+import brickMath from "../../../../crates/brick-math/constants.json" with { type: "json" };
+import wire from "./wire-constants.json" with { type: "json" };
 
 type ReadonlyTable<T> = { readonly [K in keyof T]: ReadonlyTable<T[K]> };
+
+const table = { ...brickMath, ...wire };
 
 export const COMPILER_WIRE: ReadonlyTable<typeof table> = table;
 
