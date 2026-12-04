@@ -364,7 +364,7 @@ export const WorldDocumentEntries = {
   activePlan: v.exactOptional(Count),
   tableTypes: v.exactOptional(TableTypeTableV2),
   event: v.exactOptional(EventRecordV2),
-  allowThirdParty: v.exactOptional(v.literal(true)),
+  allowThirdParty: v.exactOptional(v.boolean()),
 };
 
 export const WorldDocument = v.strictObject(WorldDocumentEntries, strictMessage);
