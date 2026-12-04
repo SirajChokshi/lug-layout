@@ -90,6 +90,7 @@ footer {
   --hud-hint-row: 18px;
   --hud-hotbar-share: 50%;
   --scale-bar-block: 36px;
+  --tool-hud-block: 0px;
   --target-floor: 24px;
 }
 
