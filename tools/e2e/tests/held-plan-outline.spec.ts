@@ -40,6 +40,7 @@ const DRAG_STEPS = 6;
 const TABLE_ZOOM_OUT = 400;
 const OVERLAY_HIDDEN = ".scene-labels, .placement-chip, .tool-hud { display: none !important; }";
 const AWAY_PX = 300;
+const OFF_CANVAS: ScreenPoint = { sx: 1, sy: 1 };
 
 interface Inked {
   readonly ink: number;
@@ -93,32 +94,81 @@ async function screenScale(editor: EditorPage): Promise<number> {
   return Math.hypot(east.sx - at.sx, east.sy - at.sy) / FOOTPRINT_X_LDU;
 }
 
-async function inkedAround(
-  page: Page,
-  name: string,
-  centre: ScreenPoint,
-  reachPx: number,
-): Promise<Inked> {
-  const style = await page.addStyleTag({ content: OVERLAY_HIDDEN });
-  await frames(page);
-  const clip = {
+function clipAround(centre: ScreenPoint, reachPx: number) {
+  return {
     x: centre.sx - reachPx,
     y: centre.sy - reachPx,
     width: 2 * reachPx,
     height: 2 * reachPx,
   };
-  const png = await page.screenshot({ clip, path: test.info().outputPath(`${name}.png`) });
+}
+
+async function shotAround(
+  page: Page,
+  name: string,
+  centre: ScreenPoint,
+  reachPx: number,
+): Promise<Buffer> {
+  const style = await page.addStyleTag({ content: OVERLAY_HIDDEN });
+  await frames(page);
+  const png = await page.screenshot({
+    clip: clipAround(centre, reachPx),
+    path: test.info().outputPath(`${name}.png`),
+  });
   await style.evaluate((node) => node.parentNode?.removeChild(node));
+  return png;
+}
+
+async function inkedAround(
+  page: Page,
+  name: string,
+  centre: ScreenPoint,
+  reachPx: number,
+  before: Buffer | null = null,
+): Promise<Inked> {
+  const png = await shotAround(page, name, centre, reachPx);
   return page.evaluate(
-    async ({ bytes, cssWidth, limits }) => {
-      const bitmap = await createImageBitmap(
-        new Blob([new Uint8Array(bytes)], { type: "image/png" }),
+    async ({ bytes, beforeBytes, cssWidth, limits }) => {
+      const [shot, unheld] = await Promise.all(
+        [bytes, beforeBytes].map(async (encoded) => {
+          if (encoded === null) return null;
+          const bitmap = await createImageBitmap(
+            new Blob([new Uint8Array(encoded)], { type: "image/png" }),
+          );
+          const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+          const context = canvas.getContext("2d");
+          if (!context) throw new Error("no 2D canvas to read the screenshot back");
+          context.drawImage(bitmap, 0, 0);
+          return context.getImageData(0, 0, bitmap.width, bitmap.height);
+        }),
       );
-      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-      const context = canvas.getContext("2d");
-      if (!context) throw new Error("no 2D canvas to read the screenshot back");
-      context.drawImage(bitmap, 0, 0);
-      const { data, width, height } = context.getImageData(0, 0, bitmap.width, bitmap.height);
+      if (!shot) throw new Error("no screenshot to read");
+      const classes = (data: Uint8ClampedArray, o: number) => {
+        const r = data[o] ?? 0;
+        const g = data[o + 1] ?? 0;
+        const b = data[o + 2] ?? 0;
+        const isRefused =
+          r >= limits.refusedMinRed &&
+          r - Math.max(g, b) >= limits.refusedLead &&
+          Math.abs(g - b) <= limits.refusedGreenBlueSpread;
+        return {
+          isInk:
+            Math.max(r, g, b) <= limits.inkMax &&
+            Math.max(r, g, b) - Math.min(r, g, b) <= limits.neutralSpread,
+          isHalo:
+            Math.min(r, g, b) >= limits.haloMin &&
+            Math.max(r, g, b) - Math.min(r, g, b) <= limits.neutralSpread,
+          isRefused,
+          isWarned:
+            r >= limits.warnedMinRed &&
+            r - b >= limits.warnedLead &&
+            r - g >= limits.warnedRedOverGreen &&
+            !isRefused,
+        };
+      };
+      const { data, width, height } = shot;
+      const earlier = unheld?.data ?? null;
+      const none = { isInk: false, isHalo: false, isRefused: false, isWarned: false };
       let ink = 0;
       let halo = 0;
       let refused = 0;
@@ -130,30 +180,12 @@ async function inkedAround(
       for (let y = 0; y < height; y++) {
         for (let x = 0; x < width; x++) {
           const o = (y * width + x) * 4;
-          const r = data[o] ?? 0;
-          const g = data[o + 1] ?? 0;
-          const b = data[o + 2] ?? 0;
-          const isInk =
-            Math.max(r, g, b) <= limits.inkMax &&
-            Math.max(r, g, b) - Math.min(r, g, b) <= limits.neutralSpread;
-          const isRefused =
-            r >= limits.refusedMinRed &&
-            r - Math.max(g, b) >= limits.refusedLead &&
-            Math.abs(g - b) <= limits.refusedGreenBlueSpread;
-          if (
-            Math.min(r, g, b) >= limits.haloMin &&
-            Math.max(r, g, b) - Math.min(r, g, b) <= limits.neutralSpread
-          ) {
-            halo++;
-          }
-          if (
-            r >= limits.warnedMinRed &&
-            r - b >= limits.warnedLead &&
-            r - g >= limits.warnedRedOverGreen &&
-            !isRefused
-          ) {
-            warned++;
-          }
+          const now = classes(data, o);
+          const was = earlier === null ? none : classes(earlier, o);
+          const isInk = now.isInk && !was.isInk;
+          const isRefused = now.isRefused && !was.isRefused;
+          if (now.isHalo && !was.isHalo) halo++;
+          if (now.isWarned && !was.isWarned) warned++;
           if (isInk) ink++;
           if (isRefused) refused++;
           if (!isInk && !isRefused) continue;
@@ -175,7 +207,8 @@ async function inkedAround(
     },
     {
       bytes: [...png],
-      cssWidth: clip.width,
+      beforeBytes: before === null ? null : [...before],
+      cssWidth: clipAround(centre, reachPx).width,
       limits: {
         inkMax: INK_MAX,
         neutralSpread: NEUTRAL_SPREAD,
@@ -288,17 +321,24 @@ test("in the 2D plan a moved selection and the track tool's held pieces draw fro
   const onTable = await pieceAt(PIECE_ON_TABLE);
   const overBooth = await pieceAt(PIECE_OVER_BOOTH);
   const overEdge = await pieceAt(PIECE_OVER_EDGE);
+  await page.mouse.move(OFF_CANVAS.sx, OFF_CANVAS.sy);
+  const unheld = async (name: string, { centre }: { readonly centre: ScreenPoint }) =>
+    shotAround(page, `${name}-unheld`, centre, pieceReachPx);
+  const unheldOnTable = await unheld("piece-on-table", onTable);
+  const unheldOverBooth = await unheld("piece-over-booth", overBooth);
+  const unheldOverEdge = await unheld("piece-over-edge", overEdge);
   const holdPiece = async (
     name: string,
     { aim, centre }: { readonly aim: ScreenPoint; readonly centre: ScreenPoint },
+    unheldShot: Buffer,
   ): Promise<Inked> => {
     await page.mouse.move(aim.sx, aim.sy, { steps: DRAG_STEPS });
-    return inkedAround(page, name, centre, pieceReachPx);
+    return inkedAround(page, name, centre, pieceReachPx, unheldShot);
   };
   await editor.choose(STRAIGHT_PIECE);
-  const plainPiece = await holdPiece("piece-on-table", onTable);
-  const refusedPiece = await holdPiece("piece-over-booth", overBooth);
-  const warnedPiece = await holdPiece("piece-over-edge", overEdge);
+  const plainPiece = await holdPiece("piece-on-table", onTable, unheldOnTable);
+  const refusedPiece = await holdPiece("piece-over-booth", overBooth, unheldOverBooth);
+  const warnedPiece = await holdPiece("piece-over-edge", overEdge, unheldOverEdge);
   const hint = await editor.toolHint();
 
   expect({

@@ -22,7 +22,6 @@ const QUARTER_TURNS = 4;
 const SETTLED_STATUS = /^(?:ready|error)$/u;
 const STUDS_META = /(\d+)×(\d+)/u;
 const MODEL_IMPORT_TIMEOUT_MS = 180_000;
-const HOVER_SETTLE_TIMEOUT_MS = 5_000;
 const GITHUB_RAW = "https://raw.githubusercontent.com/**";
 const PINNED_LDRAW = new URL("../../../.cache/ldraw/", import.meta.url);
 const HTTP_NOT_FOUND = 404;
@@ -30,6 +29,16 @@ const PLACEABLE = "placeable";
 
 function pinnedLdrawPath(url: string): string | undefined {
   return LDRAW_PATH.exec(decodeURIComponent(new URL(url).pathname))?.groups?.["path"];
+}
+
+interface EditStateElement extends HTMLElement {
+  json?: () => string;
+}
+
+export function editStateText(page: Page): Promise<string> {
+  return page
+    .locator("#edit-state")
+    .evaluate((element: EditStateElement) => element.json?.() ?? "");
 }
 
 export function pinnedLdrawFetch(): FetchFunction {
@@ -875,10 +884,9 @@ export class EditorPage {
   }
 
   private async editState(): Promise<EditState> {
-    const dump = this.page.locator("#edit-state");
     const read = async (): Promise<EditState> => {
-      const text = await dump.textContent();
-      if (!text) throw new Error("the editor state dump is empty; open the editor with state=1");
+      const text = await editStateText(this.page);
+      if (!text) throw new Error("the editor state dump is missing; open the editor with state=1");
       const parsed: EditState = JSON.parse(text);
       return parsed;
     };
@@ -1030,8 +1038,7 @@ export class EditorPage {
           ].join(" and ");
         },
         {
-          message: `the ${mode} hover at cell (${aimed?.x}, ${aimed?.z}) settles within ${HOVER_SETTLE_TIMEOUT_MS} ms; received names the flags still false`,
-          timeout: HOVER_SETTLE_TIMEOUT_MS,
+          message: `the ${mode} hover at cell (${aimed?.x}, ${aimed?.z}) settles; received names the flags still false`,
         },
       )
       .toBe("");
@@ -1157,13 +1164,32 @@ export class EditorPage {
 
   async addVenueItem(list: VenueList, rect: Partial<PlanRect>, choice?: string): Promise<void> {
     await this.page.locator(`[data-action="add-${list}"]`).click();
-    const item = this.page.locator(`[data-venue="${list}"]`).last();
+    const added = (await this.page.locator(`[data-venue="${list}"]`).count()) - 1;
+    await this.editVenueItem(list, added, rect, choice);
+  }
+
+  async editVenueItem(
+    list: VenueList,
+    index: number,
+    rect: Partial<PlanRect>,
+    choice?: string,
+  ): Promise<void> {
+    const item = this.page.locator(`[data-venue="${list}"]`).nth(index);
     if (choice !== undefined) await item.locator("select").selectOption(choice);
     for (const [key, value] of Object.entries(rect)) {
       const field = item.locator(`input[name$="-${key}"]`);
       await field.fill(String(value));
       await field.press("Enter");
     }
+  }
+
+  async drawAisles(aisles: ReadonlyArray<readonly [LatticePoint, LatticePoint]>): Promise<void> {
+    const toggle = this.page.locator('[data-action="draw-aisles"]');
+    await toggle.click();
+    await expect(toggle).toHaveText("Done drawing aisles");
+    for (const [from, to] of aisles) await this.dragFrom(from, to);
+    await toggle.click();
+    await expect(toggle).toHaveText("Draw aisles");
   }
 
   async drawTable(from: LatticePoint, to: LatticePoint): Promise<void> {
@@ -1178,6 +1204,7 @@ export class EditorPage {
       | "refused"
       | "road-joined"
       | "road-open"
+      | "road-flush"
       | "road-mismatch"
       | "module-joined"
       | "module-open"

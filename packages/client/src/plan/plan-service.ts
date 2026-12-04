@@ -10,6 +10,7 @@ import {
   NO_ROW,
   PlanEvaluation,
   floorRects,
+  freeTableName,
   isMarker,
   lowestFreeTableNumber,
   mmRectFromWorld,
@@ -19,7 +20,6 @@ import {
   regionAround,
   regionAroundEach,
   retypedRegion,
-  tableName,
   TRACK_SEGMENT,
   turnedTable,
   uncheckedPlan,
@@ -33,6 +33,7 @@ import {
   type PlanDelta,
   type PlanIssue,
   type PlanRegion,
+  type PlanAisle,
   type PlanRegionContext,
   type PlanState,
   type PlanTable,
@@ -41,12 +42,18 @@ import {
   type SeamTally,
   type TableTop,
   type TableType,
+  type UnloadedPoint,
   type VenueItems,
   type VenueList,
 } from "@brr/domain";
 import { chunkOf, lduFromMm } from "@brr/math";
 import { decode, type Decoded, type Issue } from "@brr/schema/decode";
-import { TABLE_TYPE_ID_MAX, TableTypeRecordV2, type PlanRecordV2 } from "@brr/schema/world";
+import {
+  TABLE_TYPE_ID_MAX,
+  TableTypeRecordV2,
+  type PlanRecordV2,
+  type AisleSide,
+} from "@brr/schema/world";
 import { SCENE_BACKEND, type ISceneBackend, type PlanOverlay, type WorldBox } from "@brr/render";
 import { inject, injectable } from "inversify";
 import { planIdAt, tableIdOf, venueItemIdOf, venueOf, withPlanIds } from "./plan-document.ts";
@@ -117,6 +124,11 @@ export interface DrawnTable {
   readonly tableId: string;
 }
 
+export interface SupportVerdicts {
+  readonly notHeld: ReadonlySet<number>;
+  readonly unmeasured: ReadonlySet<number>;
+}
+
 export interface IPlanService {
   subscribe(listener: () => void): () => void;
   version(): number;
@@ -130,6 +142,8 @@ export interface IPlanService {
   joinedRoadCells(planId: string): number;
   unmeasuredCount(planId: string): number;
   customParts(planId: string): number;
+  unloadedCount(planId: string): number;
+  setUnloaded(points: ReadonlyArray<UnloadedPoint>): void;
   seamTally(planId: string): SeamTally;
   contains(planId: string, row: number): boolean;
   containsBox(planId: string, box: WorldBox): boolean;
@@ -141,9 +155,9 @@ export interface IPlanService {
   materialize(): PlanStateDump;
   apply(delta: PlanDelta): void;
   setUnsupported(
-    track: ReadonlySet<number>,
+    track: SupportVerdicts,
     models: ReadonlySet<number>,
-    carriers: ReadonlySet<number>,
+    carriers: SupportVerdicts,
   ): void;
   setLowClearance(
     track: ReadonlyMap<number, PlateHeights>,
@@ -163,6 +177,8 @@ export interface IPlanService {
   updateTable(planId: string, tableId: string, patch: Partial<TableInput>): void;
   removeTable(planId: string, tableId: string): void;
   drawTable(rect: LduRect, typeId?: number): DrawnTable;
+  drawAisle(rect: LduRect): string | null;
+  placeAisle(planId: string, aisleId: string, rect: LduRect): void;
   placeTable(planId: string, tableId: string, rect: LduRect): void;
   turnTable(planId: string, tableId: string): void;
   addVenueItem<L extends VenueList>(planId: string, list: L, item: VenueInput<L>): string;
@@ -192,6 +208,8 @@ interface UncheckedIssues {
 }
 
 const HEX_RADIX = 16;
+const AISLE_NOUN = "Aisle";
+const DRAWN_AISLE_SIDE: AisleSide = "crew";
 const HEX_COLOR_DIGITS_FROM = 1;
 const NO_SEAMS_MET: SeamTally = { joined: 0, butted: 0 };
 
@@ -276,7 +294,7 @@ function withDrawnTable(
   const table: PlanTable = {
     id: tableId,
     number,
-    name: tableName(number),
+    name: freeTableName(tables),
     rect: mmRectFromWorld(grown, rect),
     heightMm: type?.heightMm ?? tables[0]?.heightMm ?? DEFAULT_TABLE_HEIGHT_MM,
     ...(type ? { typeId: type.id } : {}),
@@ -286,6 +304,27 @@ function withDrawnTable(
     region: { ...grown, footprint: { ...grown.footprint, tables: [...tables, drawn] } },
     tableId,
   };
+}
+
+function withDrawnAisle(plan: PlanRegion, aisleId: string, rect: LduRect): PlanRegion {
+  const grown = regionAround(plan, rect);
+  const { aisles } = grown.footprint;
+  const aisle: PlanAisle = {
+    id: aisleId,
+    name: `${AISLE_NOUN} ${aisles.length + 1}`,
+    rect: mmRectFromWorld(grown, rect),
+    side: DRAWN_AISLE_SIDE,
+  };
+  return { ...grown, footprint: { ...grown.footprint, aisles: [...aisles, aisle] } };
+}
+
+function withPlacedAisle(plan: PlanRegion, aisleId: string, rect: LduRect): PlanRegion {
+  const grown = regionAround(plan, rect);
+  const placed = mmRectFromWorld(grown, rect);
+  const aisles = grown.footprint.aisles.map((aisle) =>
+    aisle.id === aisleId ? { ...aisle, rect: placed } : aisle,
+  );
+  return { ...grown, footprint: { ...grown.footprint, aisles } };
 }
 
 function withPlacedTable(
@@ -455,6 +494,18 @@ export class PlanService implements IPlanService {
     return this.evaluation.unchecked() ? 0 : this.evaluation.customParts(index);
   }
 
+  unloadedCount(planId: string): number {
+    return this.evaluation.unloadedCount(this.indexOf(planId));
+  }
+
+  setUnloaded(points: ReadonlyArray<UnloadedPoint>): void {
+    const evaluation = this.evaluation;
+    evaluation.resetChanges();
+    const before = evaluation.version;
+    evaluation.setUnloaded(points);
+    if (evaluation.version !== before) this.afterChange(false);
+  }
+
   seamTally(planId: string): SeamTally {
     const index = this.indexOf(planId);
     return this.evaluation.unchecked() ? NO_SEAMS_MET : this.evaluation.seamTally(index);
@@ -581,14 +632,24 @@ export class PlanService implements IPlanService {
   }
 
   setUnsupported(
-    track: ReadonlySet<number>,
+    track: SupportVerdicts,
     models: ReadonlySet<number>,
-    carriers: ReadonlySet<number>,
+    carriers: SupportVerdicts,
   ): void {
     const evaluation = this.evaluation;
     evaluation.resetChanges();
-    const trackChanged = evaluation.setUnsupported(TRACK_SEGMENT, track, NO_CARRIERS);
-    const modelsChanged = evaluation.setUnsupported(MODEL_SEGMENT, models, carriers);
+    const trackChanged = evaluation.setUnsupported(
+      TRACK_SEGMENT,
+      track.notHeld,
+      NO_CARRIERS,
+      track.unmeasured,
+    );
+    const modelsChanged = evaluation.setUnsupported(
+      MODEL_SEGMENT,
+      models,
+      carriers.notHeld,
+      carriers.unmeasured,
+    );
     if (trackChanged || modelsChanged) this.afterChange(false);
   }
 
@@ -991,6 +1052,18 @@ export class PlanService implements IPlanService {
 
   turnTable(planId: string, tableId: string): void {
     this.editRegion(planId, (plan) => withTurnedTable(plan, tableId), true);
+  }
+
+  drawAisle(rect: LduRect): string | null {
+    const planId = this.active;
+    if (planId === null) return null;
+    const id = venueItemIdOf(planId, "aisles", this.regionOf(planId)?.footprint.aisles.length ?? 0);
+    this.editRegion(planId, (plan) => withDrawnAisle(plan, id, rect), true);
+    return id;
+  }
+
+  placeAisle(planId: string, aisleId: string, rect: LduRect): void {
+    this.editRegion(planId, (plan) => withPlacedAisle(plan, aisleId, rect), true);
   }
 
   addVenueItem<L extends VenueList>(planId: string, list: L, item: VenueInput<L>): string {

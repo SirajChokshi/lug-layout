@@ -133,7 +133,9 @@ export interface IPlacementSearch {
     item: string,
   ): void;
   remove(placement: number): void;
+  trackModel(ends: ReadonlyArray<TrackEnd>): ModelConnectors;
   setLaidTrack(ends: ReadonlyArray<TrackEnd>): void;
+  rankTrackJoins(track: ModelConnectors, window: SnapWindow, out: CandidatePoses): void;
   clear(): void;
   search(
     model: ModelConnectors,
@@ -178,6 +180,7 @@ export interface IPlacementSearch {
   has(placement: number): boolean;
   holdingMates(placement: number): number;
   partnersReaching(placement: number, region: Float64Array, out: Set<number>): void;
+  partnersOfConnectors(model: ModelConnectors, pose: LatticePose, out: Set<number>): void;
   connectorCount(placement: number): number;
   connections(placement: number): number;
   keepsConnectionsMoved(placement: number, dxLdu: number, dzLdu: number): boolean;
@@ -609,14 +612,19 @@ export class PlacementSearch implements IPlacementSearch {
     this.records[placement] = placed;
   }
 
+  trackModel(ends: ReadonlyArray<TrackEnd>): ModelConnectors {
+    return ModelConnectors.fromParts(NO_CONNECTOR_TABLES, NO_PART_INSTANCES, this.mating, ends);
+  }
+
   setLaidTrack(ends: ReadonlyArray<TrackEnd>): void {
     if (this.laidTrack) this.solver.remove(this.laidTrack, LAID_TRACK_POSE, NO_PARTNER);
-    this.laidTrack =
-      ends.length === 0
-        ? null
-        : ModelConnectors.fromParts(NO_CONNECTOR_TABLES, NO_PART_INSTANCES, this.mating, ends);
+    this.laidTrack = ends.length === 0 ? null : this.trackModel(ends);
     if (this.laidTrack) this.solver.insert(this.laidTrack, LAID_TRACK_POSE, NO_PARTNER);
     this.edits++;
+  }
+
+  rankTrackJoins(track: ModelConnectors, window: SnapWindow, out: CandidatePoses): void {
+    this.solver.rank(track, window, out);
   }
 
   remove(placement: number): void {
@@ -1299,6 +1307,16 @@ export class PlacementSearch implements IPlacementSearch {
     for (let k = 0; k < report.count; k++) {
       const partner = report.partner[k] ?? NO_PARTNER;
       if (partner !== NO_PARTNER && partner !== placement) out.add(partner);
+    }
+  }
+
+  partnersOfConnectors(model: ModelConnectors, pose: LatticePose, out: Set<number>): void {
+    out.clear();
+    const report = this.report;
+    this.solver.evaluate(model, pose, report);
+    for (let k = 0; k < report.count; k++) {
+      const partner = report.partner[k] ?? NO_PARTNER;
+      if (partner !== NO_PARTNER) out.add(partner);
     }
   }
 
