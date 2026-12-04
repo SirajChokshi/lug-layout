@@ -3346,7 +3346,7 @@ it("keeps a user's layout pieces off the stud grid exactly where the file puts t
   expect(notice).toMatchObject({
     status: "held",
     reason:
-      "Kept as authored, off the stud grid: hut.ldr by 10 LDU in x and 10 LDU in z; lamp.ldr by 10 LDU in x and 5 LDU in z.",
+      "Kept as authored, off the stud grid: platform.ldr by 10 LDU in x and 10 LDU in z; lamp.ldr by 5 LDU in z.",
   });
   expect(
     shards.flatMap((shard, i) => {
@@ -3358,6 +3358,48 @@ it("keeps a user's layout pieces off the stud grid exactly where the file puts t
   expect(saving.editor.snapshot().world?.save).toBe("saved");
   expect(reopened.editor.snapshot().placements).toBe(3);
   expect(placedPartFrames(reopened.editor, reopened.catalog)).toEqual(SIGNAL_YARD_AS_AUTHORED);
+  expect(posesOf(reopened.editor)).toEqual(posesOf(saving.editor));
+}, 240_000);
+
+const MY_SEATED_YARD = new URL("../../../import/test-data/my-seated-yard.mpd", import.meta.url);
+const SEATED_YARD_AS_AUTHORED = [
+  "1 0 0 0 1 0 0 0 1 at 0 0 0",
+  "1 0 0 0 1 0 0 0 1 at 30 0 -50",
+  "1 0 0 0 1 0 0 0 1 at 50 -24 -50",
+  "1 0 0 0 1 0 0 0 1 at 90 0 -90",
+  "1 0 0 0 1 0 0 0 1 at 100 0 0",
+  "1 0 0 0 1 0 0 0 1 at 220 -24 -20",
+  "1 0 0 0 1 0 0 0 1 at 220 0 -40",
+  "1 0 0 0 1 0 0 0 1 at 220 0 0",
+  "1 0 0 0 1 0 0 0 1 at 220 8 -20",
+];
+
+it("keeps layout pieces that share a seat offset exactly where the file puts them, and leaves out and names one whose seat offset differs, never moving it", async () => {
+  const repository = new MemoryRepository();
+  const saving = await startImportingEditor(() => repository);
+
+  const held = await saving.editor.importLayoutFile({
+    name: "my-seated-yard.mpd",
+    bytes: await readFile(MY_SEATED_YARD),
+  });
+  const notice = saving.editor.snapshot().modelImport;
+  await vi.waitFor(() => expect(saving.editor.snapshot().studChecks).toBe(0), {
+    timeout: 60_000,
+  });
+  saving.backend.aim(OPEN_TABLE_X, 0);
+  saving.editor.pointerMove(0, 0);
+  saving.editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(repository.storedPlacements()).toBe(2), { timeout: 60_000 });
+  const reopened = await startImportingEditor(() => repository);
+
+  expect(held).toBe(true);
+  expect(notice).toMatchObject({
+    status: "held",
+    reason:
+      "Kept as authored, off the stud grid: hut.ldr by 10 LDU in x and 10 LDU in z. Left out: lamp.ldr: it sits 0.25 LDU in x between whole LDU from platform.ldr, so no whole-LDU pose keeps it where the file puts it.",
+  });
+  expect(saving.editor.snapshot()).toMatchObject({ placements: 2, refusedClicks: 0 });
+  expect(placedPartFrames(reopened.editor, reopened.catalog)).toEqual(SEATED_YARD_AS_AUTHORED);
   expect(posesOf(reopened.editor)).toEqual(posesOf(saving.editor));
 }, 240_000);
 

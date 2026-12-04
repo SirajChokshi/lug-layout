@@ -91,6 +91,7 @@ import {
   BRICK_LDU,
   CHUNK_LDU,
   IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
+  IDENTIFICATION_REPRESENTATION_GUARD_LDU,
   PLATE_LDU,
   SIXTEENTHS_PER_LDU,
   STUD_LDU,
@@ -1560,15 +1561,38 @@ function layoutAnchor(pieces: ReadonlyArray<LayoutPiece>): LayoutPiece | undefin
   return anchor;
 }
 
+function offWholeLdu(ldu: number): number {
+  return Math.abs(ldu - Math.round(ldu));
+}
+
+function isWholeLdu(ldu: number): boolean {
+  return offWholeLdu(ldu) <= IDENTIFICATION_REPRESENTATION_GUARD_LDU;
+}
+
+function betweenWholeLduText(
+  label: string,
+  anchorLabel: string,
+  apartX: number,
+  apartZ: number,
+): string {
+  const along = [
+    ...(isWholeLdu(apartX) ? [] : [`${Number(offWholeLdu(apartX).toFixed(4))} LDU in x`]),
+    ...(isWholeLdu(apartZ) ? [] : [`${Number(offWholeLdu(apartZ).toFixed(4))} LDU in z`]),
+  ];
+  return `${label}: it sits ${along.join(" and ")} between whole LDU from ${anchorLabel}, so no whole-LDU pose keeps it where the file puts it`;
+}
+
 function layoutMembers(pieces: ReadonlyArray<LayoutPiece>, layer: number): LayoutMembers {
   const anchor = layoutAnchor(pieces);
   if (!anchor) return { members: [], offLattice: [], leftOut: [] };
-  const [anchorX, anchorY, anchorZ] = fileShift(anchor.placeable);
+  const [anchorX, anchorY, anchorZ] = anchor.placeable.frameShift;
+  const [anchorSeatX, , anchorSeatZ] = anchor.placeable.seatOffset;
   const members: ModelMember[] = [];
   const offLattice: string[] = [];
   const leftOut: string[] = [];
   for (const { refId, placeable } of pieces) {
-    const [shiftX, shiftY, shiftZ] = fileShift(placeable);
+    const [shiftX, shiftY, shiftZ] = placeable.frameShift;
+    const [seatX, , seatZ] = placeable.seatOffset;
     const plates = (anchorY - shiftY) / PLATE_LDU;
     const yPlates = Math.round(plates);
     if (Math.abs(plates - yPlates) * PLATE_LDU > IDENTIFICATION_ACCEPTED_DEVIATION_LDU) {
@@ -1577,8 +1601,16 @@ function layoutMembers(pieces: ReadonlyArray<LayoutPiece>, layer: number): Layou
       );
       continue;
     }
-    const x = anchorX - shiftX + 0;
-    const z = anchorZ - shiftZ + 0;
+    const seatsApartX = anchorSeatX - seatX;
+    const seatsApartZ = anchorSeatZ - seatZ;
+    if (!isWholeLdu(seatsApartX) || !isWholeLdu(seatsApartZ)) {
+      leftOut.push(
+        betweenWholeLduText(placeable.label, anchor.placeable.label, seatsApartX, seatsApartZ),
+      );
+      continue;
+    }
+    const x = anchorX - shiftX + Math.round(seatsApartX) + 0;
+    const z = anchorZ - shiftZ + Math.round(seatsApartZ) + 0;
     const off = offLatticeText(placeable.label, x, z);
     if (off !== null) offLattice.push(off);
     const pose = {
