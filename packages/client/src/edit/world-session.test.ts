@@ -903,6 +903,44 @@ describe("print sheet sets", () => {
     );
   });
 
+  it("finish writing before their world is removed when it's deleted while a write is still in flight", async () => {
+    const { session, repository, sheetSets } = await sessionWithHeldSheetSets();
+    const remove = repository.remove.bind(repository);
+    const writesHeldAtRemoval: number[] = [];
+    vi.spyOn(repository, "remove").mockImplementation((id) => {
+      writesHeldAtRemoval.push(repository.heldWrites());
+      return remove(id);
+    });
+
+    sheetSets.add("plan-0");
+    const deleting = session.deleteWorld("world-1");
+    await new Promise((resolve) => setImmediate(resolve));
+    repository.settle();
+
+    expect({ deleted: await deleting, writesHeldAtRemoval }).toEqual({
+      deleted: true,
+      writesHeldAtRemoval: [0],
+    });
+  });
+
+  it("leave no database or listing behind when their world is deleted while a write is still in flight", async () => {
+    const origin = new IDBFactory();
+    const { session, repository, container } = await sessionOnIndexedDb({ origin });
+    const id = session.view().world?.id ?? "";
+
+    container.get(SHEET_SETS).add("plan-0");
+    const deleted = await session.deleteWorld(id);
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const databases = (await origin.databases()).map((database) => database.name);
+    const listed = (await repository.list()).map((world) => world.id);
+
+    expect({
+      deleted,
+      database: databases.includes(worldDatabaseName(id)),
+      listed: listed.includes(id),
+    }).toEqual({ deleted: true, database: false, listed: false });
+  });
+
   it("are stored in the order they change when the site's storage refuses an earlier write once, so a reload has the newest sets", async () => {
     const origin = new IDBFactory();
     const { session, container } = await sessionOnIndexedDb({ origin });
