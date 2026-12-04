@@ -4,7 +4,7 @@ import { BakeHelperProxy } from "./bake-helper-proxy.ts";
 
 export interface IBakeHelperRegistry {
   use(ports: ReadonlyArray<MessagePort>): void;
-  helpers(compilerUrl: string): ReadonlyArray<IBakeHelper>;
+  helpers(): ReadonlyArray<IBakeHelper>;
 }
 
 @injectable()
@@ -15,7 +15,7 @@ export class BakeHelperRegistry implements IBakeHelperRegistry {
     this.proxies = ports.map((port) => new BakeHelperProxy(port));
   }
 
-  helpers(compilerUrl: string): ReadonlyArray<IBakeHelper> {
-    return this.proxies.map((proxy) => proxy.helper(compilerUrl));
+  helpers(): ReadonlyArray<IBakeHelper> {
+    return this.proxies.map((proxy) => proxy.helper());
   }
 }
