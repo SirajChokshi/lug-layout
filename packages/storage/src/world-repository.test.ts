@@ -20,7 +20,7 @@ import v1ShardWest from "../../test-fixtures/world-schema/v1/shards/-1_0.json" w
 import v1Shard from "../../test-fixtures/world-schema/v1/shards/0_0.json" with { type: "json" };
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { PersistentStorage } from "./persistent-storage.ts";
 import { storageModule } from "./storage.module.ts";
 import { INDEXED_DB, PERSISTENT_STORAGE, WORLD_REPOSITORY } from "./tokens.ts";
@@ -136,7 +136,10 @@ it("stores each model file a world archive carries in bytes of its own, not in t
   );
   if (!read.ok) throw new Error(`the archive didn't read: ${JSON.stringify(read.issues)}`);
 
-  for (const file of read.value.imports) await worlds.putImportedFile({ ...file, number: 1 });
+  const carried = read.value.imports
+    .map((file) => [file.name, file.bytes.buffer.byteLength] as const)
+    .toSorted(([a], [b]) => a.localeCompare(b));
+  await worlds.putImportedFiles(read.value.imports.map((file) => ({ ...file, number: 1 })));
   const stored = await Promise.all(
     [road, modular].map(async (file) => {
       const kept = await worlds.importedFile(file.sha256);
@@ -144,10 +147,11 @@ it("stores each model file a world archive carries in bytes of its own, not in t
     }),
   );
 
-  expect(stored).toEqual([
+  const ownSizes = [
     [road.name, road.bytes.byteLength],
     [modular.name, modular.bytes.byteLength],
-  ]);
+  ];
+  expect({ carried, stored }).toEqual({ carried: ownSizes, stored: ownSizes });
 });
 
 function planPlacing(
@@ -277,6 +281,54 @@ it("refuses a change to a world whose stored copy is gone, writing nothing, and 
   expect(kept.ok ? kept.value.shards.length : kept.issues).toBe(2);
 });
 
+function deletion(factory: IDBFactory, name: string): Promise<"blocked" | "deleted"> {
+  return new Promise((resolve, reject) => {
+    const request = factory.deleteDatabase(name);
+    request.addEventListener("blocked", () => resolve("blocked"));
+    request.addEventListener("success", () => resolve("deleted"));
+    request.addEventListener("error", () => reject(request.error));
+  });
+}
+
+it("takes a removed world off the list at once while another tab still has its database open, and deletes the database once that tab lets go", async () => {
+  const factory = new IDBFactory();
+  const worlds = repositoryOn(factory);
+  const { id } = await worlds.create(HEADER, [], []);
+  const otherTab = await openDatabase(factory, worldDatabaseName(id), [
+    { name: "manifest" },
+    { name: "shards" },
+  ]);
+  const databases = async () => (await factory.databases()).map(({ name }) => name);
+
+  await worlds.remove(id);
+  const whileOpen = { listed: await worlds.list(), databases: await databases() };
+  otherTab.close();
+
+  await vi.waitFor(async () => expect(await databases()).not.toContain(worldDatabaseName(id)));
+  expect(whileOpen).toEqual({
+    listed: [],
+    databases: expect.arrayContaining([worldDatabaseName(id)]),
+  });
+});
+
+it("refuses to update the model file database while a tab of an older version has it open, rather than waiting, and updates it once that tab lets go, leaving no connection behind", async () => {
+  const factory = new IDBFactory();
+  const olderTab = await openDatabase(factory, IMPORT_DATABASE, [
+    { name: "files", keyPath: "sha256" },
+  ]);
+  const imports = repositoryOn(factory);
+  const file = await modelFile("my-station.ldr", "0 Station");
+
+  await expect(imports.importedFile(file.sha256)).rejects.toThrow(
+    `another tab of the editor still has ${IMPORT_DATABASE} open from an older version, so this one can't update it. Close the editor's other tabs and reload`,
+  );
+  olderTab.close();
+  await imports.putImportedFiles([{ ...file, number: 1 }]);
+
+  expect(await imports.importedFile(file.sha256)).toEqual({ ...file, number: 1 });
+  expect(await deletion(factory, IMPORT_DATABASE)).toBe("deleted");
+});
+
 async function seedV1World(factory: IDBFactory, id: string): Promise<void> {
   const index = await openDatabase(factory, WORLD_INDEX_DATABASE, [
     { name: "worlds", keyPath: "id" },
@@ -365,9 +417,11 @@ it("keeps the number each model file is listed under with its stored file, finds
     earlier: await imports.importedFile(earlier.sha256),
     numbers: await imports.importNumbers(name),
   };
-  await imports.putImportedFile({ ...edited, number: 2 });
-  await imports.putImportedFile({ ...other, name: "my-station.ldr", number: 1 });
-  await imports.putImportedFile({ ...earlier, number: 1 });
+  await imports.putImportedFiles([
+    { ...edited, number: 2 },
+    { ...other, name: "my-station.ldr", number: 1 },
+    { ...earlier, number: 1 },
+  ]);
 
   expect({
     before,
