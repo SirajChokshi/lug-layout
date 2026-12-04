@@ -8553,6 +8553,10 @@ class FailingStudCheckImporter implements IModelImporter {
     return Promise.reject(new Error(`${fileName}: this test imports no Studio files`));
   }
 
+  importPiece(fileName: string): Promise<ImportResult> {
+    return Promise.reject(new Error(`${fileName}: this test takes no piece out`));
+  }
+
   studioSource(fileName: string): Promise<StudioSource> {
     return Promise.reject(new Error(`${fileName}: this test reads no Studio source`));
   }
