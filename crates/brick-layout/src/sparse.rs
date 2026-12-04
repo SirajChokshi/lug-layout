@@ -88,10 +88,21 @@ pub struct PartnerFilter {
     pub instance: Option<i32>,
 }
 
+pub const EVERY: i32 = -1;
+
 const EVERY_PARTNER: PartnerFilter = PartnerFilter {
     owner: None,
     instance: None,
 };
+
+impl PartnerFilter {
+    pub fn of(owner: i32, instance: i32) -> Self {
+        Self {
+            owner: (owner != EVERY).then_some(owner),
+            instance: (instance != EVERY).then_some(instance),
+        }
+    }
+}
 
 struct Part {
     connectors: Vec<SparseConnector>,
@@ -1787,6 +1798,23 @@ mod tests {
             y_plates: 0,
             rot: 0,
         }
+    }
+
+    #[test]
+    fn joins_any_partner_owner_or_instance_where_the_filter_word_is_every() {
+        let mut finder = finder();
+        finder.insert(HOLES, pose(10, 0), 7).unwrap();
+        let joins = |finder: &mut SparseFinder, owner, instance| {
+            finder
+                .joins_part(PINS, pose(5, 0), 0, PartnerFilter::of(owner, instance))
+                .unwrap()
+        };
+        assert!(joins(&mut finder, 7, 0));
+        assert!(joins(&mut finder, EVERY, 0));
+        assert!(joins(&mut finder, 7, EVERY));
+        assert!(joins(&mut finder, EVERY, EVERY));
+        assert!(!joins(&mut finder, 8, EVERY));
+        assert!(!joins(&mut finder, EVERY, 1));
     }
 
     #[test]
