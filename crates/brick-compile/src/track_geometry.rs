@@ -99,6 +99,7 @@ fn end_rail(value: &EndRail) -> Value {
     };
     json!({
         "railPart": value.rail_part,
+        "color": value.color,
         "bands": value.bands.iter().map(interval).collect::<Vec<_>>(),
         "deviation": value.deviation.as_ref().map(rational),
         "reason": reason,
@@ -167,6 +168,7 @@ fn built_piece(value: &BuiltPiece, system: &str) -> Value {
             "certified": connector.certified,
             "residualLdu": connector.residual_ldu,
             "railPart": connector.rail_part,
+            "railColor": connector.rail_color,
         })).collect::<Vec<_>>(),
         "routes": value.routes.iter().map(|route| json!({ "from": route.from, "to": route.to, "path": fitted(&route.path) })).collect::<Vec<_>>(),
         "partFrame": {
@@ -822,6 +824,7 @@ fn wire_piece(piece: &BuiltPiece) -> Value {
             "status": "unverified",
             "residualLdu": connector.residual_ldu,
             "railPart": connector.rail_part,
+            "railColor": connector.rail_color,
         })).collect::<Vec<_>>(),
         "routes": piece.routes.iter().map(|route| json!({
             "from": route.from,

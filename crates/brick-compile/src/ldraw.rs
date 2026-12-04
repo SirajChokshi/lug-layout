@@ -166,7 +166,7 @@ pub fn normalize_reference(reference: &str) -> String {
     reference.trim().replace('\\', "/").to_lowercase()
 }
 
-fn parse_color(token: &str) -> Option<u32> {
+pub fn parse_color(token: &str) -> Option<u32> {
     match token
         .strip_prefix("0x")
         .or_else(|| token.strip_prefix("0X"))

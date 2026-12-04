@@ -942,7 +942,7 @@ function VenueEditors({
   );
 }
 
-type CheckedRule = Exclude<PlanRuleId, "unchecked">;
+export type CheckedRule = Exclude<PlanRuleId, "unchecked">;
 
 interface CheckWords {
   readonly passing: string;
@@ -969,6 +969,7 @@ const PLAN_CHECKS = {
     failing: "Model track off exact poses",
   },
   trackReversing: { passing: "No reversing loops", failing: "Reversing loops" },
+  trackMixedPower: { passing: "No mixed-power loops", failing: "Mixed-power loops" },
   trackOffTable: { passing: "Track on the tables", failing: "Track off the tables" },
   trackSeam: { passing: "Track clear of seams", failing: "Track across seams" },
 } satisfies Record<CheckedRule, CheckWords>;
@@ -1225,6 +1226,48 @@ function IssueRows({
           />
         ),
       )}
+    </ul>
+  );
+}
+
+export function PlanCheckRows({
+  plans,
+  planId,
+  rules,
+}: {
+  readonly plans: IPlanService;
+  readonly planId: string;
+  readonly rules: ReadonlyArray<CheckedRule>;
+}) {
+  const byRule: IssuesByRule = Map.groupBy(plans.issues(planId), (issue) => issue.rule);
+  const flagged = rules.filter((rule) => byRule.has(rule));
+  if (flagged.length === 0) return null;
+  return (
+    <ul className="plan-checks">
+      {flagged.map((rule) => {
+        const {
+          issues: ruleIssues,
+          tally: counts,
+          words,
+        } = checkRow(rule, byRule.get(rule) ?? NO_ISSUES);
+        return (
+          <li
+            key={rule}
+            data-check={rule}
+            data-check-errors={counts.errors}
+            data-check-warnings={counts.warnings}
+          >
+            <span className={tallyClass(counts)}>{issueTallyText(counts)}</span> {words}
+            <ul className="plan-issues">
+              {ruleIssues.map((issue, i) => (
+                <li key={i} data-rule={issue.rule} data-severity={issue.severity}>
+                  <span className="plan-issue">{issue.message}</span>
+                </li>
+              ))}
+            </ul>
+          </li>
+        );
+      })}
     </ul>
   );
 }

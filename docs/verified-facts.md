@@ -296,6 +296,23 @@ The bundle ships them as the manifest's `trackBrushes`. `cli.ts bundle` fails wh
 
 12V and 4.5V have no pieces yet: no catalog piece is in any of their sets. The library's complete 12V and 4.5V sections (for example 3240ac01, 3241ac01, 3228bc01, 3229bc01) aren't in the palette, so the track gate has never read them (*Track gate*, 12V and 4.5V track).
 
+## Track power
+
+Whether a track end's rails carry power is read from the end's own geometry (coordinator decision, Dec 1, pending owner review), never from a part number, system or piece kind. `brick_compile::end_rails` (`face_rail_color`) reads the rail heads on the end face, the top polygons the same scan line crosses where `railPart` identification reads its bands. Each polygon's colour is resolved through the part's placement tree: 16 takes the colour of the line that placed its file, up to the part, whose own colour 16 means the rails are moulded with it. The end records `railColor` when every one of those polygons has one colour, and `null` when they differ or there's no rail head. The native op is the same at import, so a custom part in a user's file is read the same way.
+
+A rail carries power when the pinned `LDConfig.ldr` names its colour an electric contact (`Electric_Contact_*`). `track-catalog.json` records those colours as `contactColors`, the bundle ships them in `trackCatalog.contactColors`, and `power` lists each piece's rail colours and what they make it:
+- **powered:** every end with a rail colour has a contact colour;
+- **unpowered:** none has;
+- **neither:** no end has a rail colour, or they disagree. It counts on neither side of a mixed-power loop (§7.2 rule 9).
+
+| Claim | Verdict | Value | Source | Script | §11 item | Date |
+|---|---|---|---|---|---|---|
+| LDraw's electric contact colours | VERIFIED | 494 `Electric_Contact_Alloy` (`#D0D0D0`, `METAL`) and 495 `Electric_Contact_Copper` (`#AE7A59`, `METAL`), the only `!COLOUR` names starting `Electric_Contact_`. Chrome 383 and the metallic paints (80–82) aren't contact colours | `LDConfig.ldr` lines 627–628 (sha256 `d3490047…`) at the pin `kulits/ldraw-parts@c70360d1` | `track-power.ts` (`contactColorsOf`) | — | 2026-12-01 |
+| 9V track's rail heads are drawn in contact colour 494 at every end | VERIFIED (as modelled) | 74746, 74747, 75541-f1, 75541-f2, 75542-f1, 75542-f2: `railColor` 494 at every end, so powered. 74746 places its rails as `1 494 … u9611.dat` (its `!HISTORY 2012-09-09 [technog] changed rail colour from chrome (383) to contact alloy (494)`), 74747 as `1 494 … u9610.dat` and `u9621.dat`, and the switches through 2859c00 and 2861c00 as `1 494 … u9309.dat`, `u9627.dat`, `u9628.dat`, `u9635.dat` and the like | `parts/74746.dat` (sha256 `535e55a9…`), `74747.dat`, `75541-f1.dat` … `75542-f2.dat`, `2859c00.dat`, `2861c00.dat` | `end_rails.rs` (`face_rail_color`), `track-catalog.json` `power` | — | 2026-12-01 |
+| The 9V crossing's rail heads are drawn in 494 | VERIFIED (as modelled) | 32087: 494 at all four ends (`1 494 … s\32087s01.dat` and `s\2865s06.dat`), so powered, though it's a system of its own (*Track systems*) | `parts/32087.dat` | same | — | 2026-12-01 |
+| 6-wide plastic track's rails are moulded with the part | VERIFIED (as modelled) | 53401 and 53400: `railColor` 16 at both ends, so unpowered. Every polygon and sub-file line of both files is colour 16 | `parts/53401.dat`, `parts/53400.dat` | same | — | 2026-12-01 |
+| Fx Bricks curves carry power | REFUTED (as modelled) | FxTrackR56 and FxTrackR72: `railColor` 72 at both ends, so unpowered. Their rails behind the faces are drawn in 383 Chrome_Silver (`s/R56InnerRail.dat`, `s/R56OuterRail.dat`), which isn't a contact colour either, and the half-heads on the end faces belong to the bed `s/R56.dat`, placed in 72 | S21 | same | 23 | 2026-12-01 |
+
 ## Track read from a part's own geometry
 
 A model is read as track part by part, from each part's own geometry, the same way for a palette model and for any imported file (coordinator decision 2026-11-28, pending owner review). It's the part-level recognition `model-track-ends` does for catalog pieces, one level down.

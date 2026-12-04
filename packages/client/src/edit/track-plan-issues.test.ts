@@ -720,3 +720,54 @@ it("warns, rather than errs, at the end of a dead-end siding a train can run int
     ].toSorted(),
   );
 });
+
+function ovalOf(straight: string, curve: string): ReadonlyArray<string> {
+  const side = Array<string>(2).fill(straight);
+  const end = Array<string>(HALF_TURN_CURVES).fill(curve);
+  return [...side, ...end, ...side, ...end];
+}
+
+function mixedPowerRows(at: Room) {
+  return rows(at.plans.issues(at.planId)).filter(({ rule }) => rule === "trackMixedPower");
+}
+
+it("warns once that a user's own loop of 9V curves and plastic straights mixes powered and unpowered rails, naming the model, at the lowest joint where the rails change", () => {
+  const at = room();
+  place(
+    at,
+    userModel(
+      "My mixed loop",
+      chainedPoses(bundle, studPose(0n, 0n, 0), ovalOf(PLASTIC_STRAIGHT, CURVE)),
+    ),
+  );
+
+  expect(rows(at.plans.issues(at.planId)).filter(({ severity }) => severity === "error")).toEqual(
+    [],
+  );
+  expect(mixedPowerRows(at)).toEqual([
+    {
+      rule: "trackMixedPower",
+      severity: "warning",
+      placements: [{ chunkKey: chunkKey(chunkOf(MODEL_AT.x), chunkOf(MODEL_AT.z)), slot: 0 }],
+      message: `Powered and unpowered rails in one loop through My mixed loop ${MODEL_LABEL_AT}, ${WEST_END}`,
+    },
+  ]);
+});
+
+it.each([
+  ["a loop of 9V track alone", ovalOf(STRAIGHT, CURVE)],
+  [
+    "an open run of 9V and plastic track",
+    [
+      STRAIGHT,
+      PLASTIC_STRAIGHT,
+      ...Array<string>(HALF_TURN_CURVES / 2).fill(CURVE),
+      PLASTIC_STRAIGHT,
+    ],
+  ],
+])("doesn't warn about mixed power in a user's own model holding %s", (_name, partIds) => {
+  const at = room();
+  place(at, userModel("My track", chainedPoses(bundle, studPose(0n, 0n, 0), partIds)));
+
+  expect(mixedPowerRows(at)).toEqual([]);
+});

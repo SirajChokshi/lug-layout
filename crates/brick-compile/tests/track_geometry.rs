@@ -468,8 +468,42 @@ fn placed_straight(x: &str, y: &str) -> String {
     format!("1 16 {x} {y} 0 1 0 0 0 1 0 0 0 1 rail-straight.dat")
 }
 
+const CONTACT_COLOR: &str = "494";
+
+fn heads_drawn_in(lines: Vec<String>, color: &str, side: impl Fn(&str) -> bool) -> Vec<String> {
+    lines
+        .into_iter()
+        .map(|line| match line.strip_prefix("1 16 ") {
+            Some(rest) if line.ends_with("head.dat") && side(rest) => format!("1 {color} {rest}"),
+            _ => line,
+        })
+        .collect()
+}
+
+fn on_positive_side(rest: &str) -> bool {
+    rest.split_whitespace()
+        .nth(2)
+        .and_then(|z| z.parse::<f64>().ok())
+        .is_some_and(|z| z > 0.0)
+}
+
 fn import_fixtures() -> MemoryLibrary {
+    let straight = || clip_straight(NINE_VOLT_INNER, NINE_VOLT_OUTER, CLIP_NOTCH);
     library(&[
+        (
+            "my-contact-straight",
+            heads_drawn_in(straight(), CONTACT_COLOR, |_| true),
+        ),
+        (
+            "my-one-contact-rail",
+            heads_drawn_in(straight(), CONTACT_COLOR, on_positive_side),
+        ),
+        (
+            "my-recoloured-straight",
+            vec![format!(
+                "1 {CONTACT_COLOR} 0 0 0 1 0 0 0 1 0 0 0 1 my-straight.dat"
+            )],
+        ),
         (
             "rail-straight",
             clip_straight(NINE_VOLT_INNER, NINE_VOLT_OUTER, CLIP_NOTCH),
@@ -756,4 +790,31 @@ fn the_catalog_parts_a_part_places_are_listed_at_their_exact_y_up_poses() {
             ),
         ]
     );
+}
+
+fn rail_colors(row: &Value) -> Vec<Value> {
+    row["piece"]["connectors"]
+        .as_array()
+        .expect("the built piece's connectors")
+        .iter()
+        .map(|connector| connector["railColor"].clone())
+        .collect()
+}
+
+#[test]
+fn each_end_records_the_colour_its_own_rail_heads_are_drawn_in_on_its_end_face() {
+    let rows = imported_rows(
+        &import_fixtures(),
+        &[
+            "my-straight",
+            "my-contact-straight",
+            "my-recoloured-straight",
+            "my-one-contact-rail",
+        ],
+    );
+    let contact = json!(494);
+    assert_eq!(rail_colors(&rows[0]), [json!(16), json!(16)]);
+    assert_eq!(rail_colors(&rows[1]), [contact.clone(), contact.clone()]);
+    assert_eq!(rail_colors(&rows[2]), [contact.clone(), contact]);
+    assert_eq!(rail_colors(&rows[3]), [Value::Null, Value::Null]);
 }

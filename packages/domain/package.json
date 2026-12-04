@@ -6,12 +6,13 @@
     ".": "./src/index.ts",
     "./degenerate-outline": "./src/plan/degenerate-outline.ts",
     "./heading-footprints": "./src/track/heading-footprints.ts",
-    "./piece-outline": "./src/track/piece-outline.ts"
+    "./piece-outline": "./src/track/piece-outline.ts",
+    "./track-power": "./src/track/track-power.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json && tsc -p bench/tsconfig.json",
     "test": "vitest run",
-    "bench": "node --experimental-transform-types --no-warnings --expose-gc bench/connection-solver.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/technic-fit.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/solid-contact.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/plan-fit.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/rail-aim.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/near-disk.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/road-network.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/level-crossings.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/closures-within-turns.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/solve-closure.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/reversing-sections.bench.ts"
+    "bench": "node --experimental-transform-types --no-warnings --expose-gc bench/connection-solver.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/technic-fit.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/solid-contact.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/plan-fit.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/rail-aim.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/near-disk.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/road-network.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/level-crossings.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/closures-within-turns.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/solve-closure.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/reversing-sections.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/mixed-power-loops.bench.ts"
   },
   "dependencies": {
     "@brr/math": "workspace:*",

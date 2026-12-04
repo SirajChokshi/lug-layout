@@ -19,6 +19,7 @@ import {
 import type { LdrawLibrary } from "../ldraw/library.ts";
 import { nativeTrack, rootsOf } from "./native-track.ts";
 import { railProfile, rememberRailProfiles, type RailProfile } from "./rail-profile.ts";
+import { trackPowerReport, type ContactColor, type TrackPowerReport } from "./track-power.ts";
 
 export type PathFamily =
   | "straight"
@@ -102,6 +103,8 @@ export interface TrackCatalogReport {
   readonly checks: ReadonlyArray<PieceChecks>;
   readonly systems: TrackSystemsReport;
   readonly interlock: v.InferInput<typeof TrackInterlock>;
+  readonly contactColors: ReadonlyArray<number>;
+  readonly power: TrackPowerReport;
   readonly thirdParty: ReadonlyArray<ThirdPartyTrackReport>;
 }
 
@@ -121,6 +124,7 @@ interface NativeRailReason {
 
 interface NativeRail {
   readonly railPart: string | null;
+  readonly color: number | null;
   readonly deviation: unknown;
   readonly reason: NativeRailReason;
 }
@@ -169,6 +173,7 @@ interface NativePiece {
     readonly certified: boolean;
     readonly residualLdu: number;
     readonly railPart: string | null;
+    readonly railColor: number | null;
   }>;
   readonly routes: ReadonlyArray<{
     readonly from: number;
@@ -485,6 +490,7 @@ function officialPiece(
       status: connector.certified ? "certified" : "unverified",
       residualLdu: connector.residualLdu,
       railPart: connector.railPart === null ? null : bundlePartId(connector.railPart),
+      railColor: connector.railColor,
     })),
     routes: native.routes.map(({ from, to, path }) => ({
       from,
@@ -587,6 +593,7 @@ function measuredPiece(
       status: "unverified" as const,
       residualLdu: end.residualLdu,
       railPart: railPartId(end.rail),
+      railColor: end.rail.color,
     })),
     routes: [
       {
@@ -617,6 +624,7 @@ export function buildTrackCatalog(
   library: LdrawLibrary,
   parts: ReadonlyArray<string>,
   thirdParty: ReadonlyArray<MeasuredCurveSource> = [],
+  contacts: ReadonlyArray<ContactColor> = [],
 ): TrackCatalogReport {
   const native = nativeTrack({
     op: "catalog",
@@ -644,13 +652,16 @@ export function buildTrackCatalog(
     };
   });
   const offered = measured.flatMap(({ offered: pieces }) => pieces);
+  const pieces = [...built, ...offered].map(({ piece }) => piece);
   return {
     frame: "bundle +Y up (z = −z_LDraw); x → Re, z → Im; connector 0 at the origin facing −x",
     n: ZETA16_ORDER,
-    pieces: [...built, ...offered].map(({ piece }) => piece),
+    pieces,
     checks: [...built, ...offered].map(({ checks }) => checks),
     systems: systemsReport(native.systems),
     interlock: interlockReport(native.interlock),
+    contactColors: contacts.map(({ code }) => code),
+    power: trackPowerReport(pieces, contacts),
     thirdParty: measured.map(({ source, reports }) => ({ source, curves: reports })),
   };
 }

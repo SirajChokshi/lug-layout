@@ -73,6 +73,7 @@ pub struct Connector {
     pub certified: bool,
     pub residual_ldu: f64,
     pub rail_part: Option<String>,
+    pub rail_color: Option<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -516,6 +517,7 @@ pub fn build_track_piece(
             certified: if index == 0 { certified } else { end.certified },
             residual_ldu: end.residual_ldu,
             rail_part: rail.rail_part.clone(),
+            rail_color: rail.color,
         })
         .collect();
     let checks = order

@@ -25,7 +25,8 @@
           "heading": 8,
           "status": "certified",
           "residualLdu": 0,
-          "railPart": "ldraw:74746"
+          "railPart": "ldraw:74746",
+          "railColor": 494
         },
         {
           "coefficients": [
@@ -41,7 +42,8 @@
           "heading": 0,
           "status": "certified",
           "residualLdu": 0,
-          "railPart": "ldraw:74746"
+          "railPart": "ldraw:74746",
+          "railColor": 494
         }
       ],
       "routes": [
@@ -86,7 +88,8 @@
           "heading": 8,
           "status": "certified",
           "residualLdu": 0,
-          "railPart": "ldraw:74746"
+          "railPart": "ldraw:74746",
+          "railColor": 494
         },
         {
           "coefficients": [
@@ -102,7 +105,8 @@
           "heading": 1,
           "status": "certified",
           "residualLdu": 7.593188655619088e-7,
-          "railPart": "ldraw:74746"
+          "railPart": "ldraw:74746",
+          "railColor": 494
         }
       ],
       "routes": [
@@ -148,7 +152,8 @@
           "heading": 8,
           "status": "certified",
           "residualLdu": 0,
-          "railPart": "ldraw:74746"
+          "railPart": "ldraw:74746",
+          "railColor": 494
         },
         {
           "coefficients": [
@@ -164,7 +169,8 @@
           "heading": 0,
           "status": "certified",
           "residualLdu": 0,
-          "railPart": "ldraw:74746"
+          "railPart": "ldraw:74746",
+          "railColor": 494
         },
         {
           "coefficients": [
@@ -180,7 +186,8 @@
           "heading": 1,
           "status": "certified",
           "residualLdu": 8.920717675664491e-7,
-          "railPart": "ldraw:74746"
+          "railPart": "ldraw:74746",
+          "railColor": 494
         }
       ],
       "routes": [
@@ -242,7 +249,8 @@
           "heading": 8,
           "status": "certified",
           "residualLdu": 0,
-          "railPart": "ldraw:74746"
+          "railPart": "ldraw:74746",
+          "railColor": 494
         },
         {
           "coefficients": [
@@ -258,7 +266,8 @@
           "heading": 0,
           "status": "certified",
           "residualLdu": 0,
-          "railPart": "ldraw:74746"
+          "railPart": "ldraw:74746",
+          "railColor": 494
         },
         {
           "coefficients": [
@@ -274,7 +283,8 @@
           "heading": 1,
           "status": "certified",
           "residualLdu": 8.920717675664491e-7,
-          "railPart": "ldraw:74746"
+          "railPart": "ldraw:74746",
+          "railColor": 494
         }
       ],
       "routes": [
@@ -336,7 +346,8 @@
           "heading": 8,
           "status": "certified",
           "residualLdu": 0,
-          "railPart": "ldraw:74746"
+          "railPart": "ldraw:74746",
+          "railColor": 494
         },
         {
           "coefficients": [
@@ -352,7 +363,8 @@
           "heading": 0,
           "status": "certified",
           "residualLdu": 0,
-          "railPart": "ldraw:74746"
+          "railPart": "ldraw:74746",
+          "railColor": 494
         },
         {
           "coefficients": [
@@ -368,7 +380,8 @@
           "heading": 15,
           "status": "certified",
           "residualLdu": 8.920717675664491e-7,
-          "railPart": "ldraw:74746"
+          "railPart": "ldraw:74746",
+          "railColor": 494
         }
       ],
       "routes": [
@@ -430,7 +443,8 @@
           "heading": 8,
           "status": "certified",
           "residualLdu": 0,
-          "railPart": "ldraw:74746"
+          "railPart": "ldraw:74746",
+          "railColor": 494
         },
         {
           "coefficients": [
@@ -446,7 +460,8 @@
           "heading": 0,
           "status": "certified",
           "residualLdu": 0,
-          "railPart": "ldraw:74746"
+          "railPart": "ldraw:74746",
+          "railColor": 494
         },
         {
           "coefficients": [
@@ -462,7 +477,8 @@
           "heading": 15,
           "status": "certified",
           "residualLdu": 8.920717675664491e-7,
-          "railPart": "ldraw:74746"
+          "railPart": "ldraw:74746",
+          "railColor": 494
         }
       ],
       "routes": [
@@ -524,7 +540,8 @@
           "heading": 8,
           "status": "certified",
           "residualLdu": 0,
-          "railPart": "ldraw:53401"
+          "railPart": "ldraw:53401",
+          "railColor": 16
         },
         {
           "coefficients": [
@@ -540,7 +557,8 @@
           "heading": 0,
           "status": "certified",
           "residualLdu": 0,
-          "railPart": "ldraw:53401"
+          "railPart": "ldraw:53401",
+          "railColor": 16
         }
       ],
       "routes": [
@@ -585,7 +603,8 @@
           "heading": 8,
           "status": "certified",
           "residualLdu": 0,
-          "railPart": "ldraw:53401"
+          "railPart": "ldraw:53401",
+          "railColor": 16
         },
         {
           "coefficients": [
@@ -601,7 +620,8 @@
           "heading": 1,
           "status": "certified",
           "residualLdu": 0.0014562446749266655,
-          "railPart": "ldraw:53401"
+          "railPart": "ldraw:53401",
+          "railColor": 16
         }
       ],
       "routes": [
@@ -654,7 +674,8 @@
           "heading": 8,
           "status": "certified",
           "residualLdu": 0,
-          "railPart": "ldraw:32087"
+          "railPart": "ldraw:32087",
+          "railColor": 494
         },
         {
           "coefficients": [
@@ -670,7 +691,8 @@
           "heading": 0,
           "status": "certified",
           "residualLdu": 0,
-          "railPart": "ldraw:32087"
+          "railPart": "ldraw:32087",
+          "railColor": 494
         },
         {
           "coefficients": [
@@ -686,7 +708,8 @@
           "heading": 4,
           "status": "certified",
           "residualLdu": 0,
-          "railPart": "ldraw:32087"
+          "railPart": "ldraw:32087",
+          "railColor": 494
         },
         {
           "coefficients": [
@@ -702,7 +725,8 @@
           "heading": 12,
           "status": "certified",
           "residualLdu": 0,
-          "railPart": "ldraw:32087"
+          "railPart": "ldraw:32087",
+          "railColor": 494
         }
       ],
       "routes": [
@@ -762,7 +786,8 @@
           "heading": 8,
           "status": "unverified",
           "residualLdu": 0.2494016874374649,
-          "railPart": null
+          "railPart": null,
+          "railColor": 72
         },
         {
           "coefficients": [
@@ -778,7 +803,8 @@
           "heading": 1,
           "status": "unverified",
           "residualLdu": 0.2327221236074024,
-          "railPart": null
+          "railPart": null,
+          "railColor": 72
         }
       ],
       "routes": [
@@ -828,7 +854,8 @@
           "heading": 8,
           "status": "unverified",
           "residualLdu": 0.2492445581337666,
-          "railPart": null
+          "railPart": null,
+          "railColor": 72
         },
         {
           "coefficients": [
@@ -844,7 +871,8 @@
           "heading": 1,
           "status": "unverified",
           "residualLdu": 0.22926840776290192,
-          "railPart": null
+          "railPart": null,
+          "railColor": 72
         }
       ],
       "routes": [
@@ -3831,6 +3859,119 @@
             }
           }
         ]
+      }
+    ]
+  },
+  "contactColors": [
+    494,
+    495
+  ],
+  "power": {
+    "rule": "an end's rails carry power when the colour its rail heads are drawn in on its end face is one the pinned LDConfig.ldr names an electric contact (Electric_Contact_*); a piece is powered when every end with a rail colour has a contact colour, unpowered when none has, and neither when no end has one or they disagree (coordinator decision, Dec 1, pending owner review)",
+    "contactColors": [
+      {
+        "code": 494,
+        "name": "Electric_Contact_Alloy"
+      },
+      {
+        "code": 495,
+        "name": "Electric_Contact_Copper"
+      }
+    ],
+    "pieces": [
+      {
+        "id": "ldraw:74746",
+        "railColors": [
+          494,
+          494
+        ],
+        "rails": "powered"
+      },
+      {
+        "id": "ldraw:74747",
+        "railColors": [
+          494,
+          494
+        ],
+        "rails": "powered"
+      },
+      {
+        "id": "ldraw:75541-f1",
+        "railColors": [
+          494,
+          494,
+          494
+        ],
+        "rails": "powered"
+      },
+      {
+        "id": "ldraw:75541-f2",
+        "railColors": [
+          494,
+          494,
+          494
+        ],
+        "rails": "powered"
+      },
+      {
+        "id": "ldraw:75542-f1",
+        "railColors": [
+          494,
+          494,
+          494
+        ],
+        "rails": "powered"
+      },
+      {
+        "id": "ldraw:75542-f2",
+        "railColors": [
+          494,
+          494,
+          494
+        ],
+        "rails": "powered"
+      },
+      {
+        "id": "ldraw:53401",
+        "railColors": [
+          16,
+          16
+        ],
+        "rails": "unpowered"
+      },
+      {
+        "id": "ldraw:53400",
+        "railColors": [
+          16,
+          16
+        ],
+        "rails": "unpowered"
+      },
+      {
+        "id": "ldraw:32087",
+        "railColors": [
+          494,
+          494,
+          494,
+          494
+        ],
+        "rails": "powered"
+      },
+      {
+        "id": "fxbricks:FxTrackR56",
+        "railColors": [
+          72,
+          72
+        ],
+        "rails": "unpowered"
+      },
+      {
+        "id": "fxbricks:FxTrackR72",
+        "railColors": [
+          72,
+          72
+        ],
+        "rails": "unpowered"
       }
     ]
   },

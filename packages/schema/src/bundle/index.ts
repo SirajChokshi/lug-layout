@@ -166,6 +166,14 @@ export const TrackConnector = v.pipe(
     status: PoseStatus,
     residualLdu: Finite,
     railPart: v.optional(v.nullable(v.string())),
+    railColor: v.optional(
+      v.pipe(
+        v.nullable(Integer),
+        v.description(
+          "the LDraw colour its rail heads are drawn in on its end face, 16 when they take the part's own colour; null when no rail head is read there or the heads differ",
+        ),
+      ),
+    ),
   }),
   v.transform((connector) => ({
     ...connector,
@@ -274,6 +282,14 @@ export const TrackCatalog = v.pipe(
     pieces: v.array(TrackPiece),
     interlock: v.optional(TrackInterlock),
     placedBy: v.optional(v.array(PlacedCatalogTrack)),
+    contactColors: v.optional(
+      v.pipe(
+        v.array(Integer),
+        v.description(
+          "the LDraw colours the pinned LDConfig.ldr names electric contacts; a rail drawn in one carries power",
+        ),
+      ),
+    ),
   }),
   v.check(
     (catalog) =>
@@ -2108,6 +2124,7 @@ export const ImportedTrackPiece = v.object({
       status: v.literal("unverified"),
       residualLdu: Finite,
       railPart: v.nullable(v.string()),
+      railColor: v.optional(v.nullable(Integer)),
     }),
   ),
   routes: v.array(
