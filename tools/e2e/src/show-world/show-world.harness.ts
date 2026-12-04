@@ -121,8 +121,8 @@ it(
     const fetchUrl = cachingFetch(join(CACHE_ROOT, "ldraw"));
     const pools = blockPools(
       await poolCandidates(bundle, fetchUrl),
-      bundle.parts.values(),
       bundle.colors,
+      bundle.producedColors,
     );
     const { editor, backend, frame, clock, plans } = await startHeadlessEditor(
       BUNDLE_ROOT,
