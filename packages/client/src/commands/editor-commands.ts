@@ -69,7 +69,7 @@ export type EditorActionId =
 
 export type ShellModeCommandId = `${ShellMode}-mode`;
 
-export type ShellCommandId = "show-shortcuts" | "open-palette" | ShellModeCommandId;
+export type ShellCommandId = "show-shortcuts" | "open-palette" | "show-layers" | ShellModeCommandId;
 
 export type PlayCommandId = "play" | "throttle-up" | "throttle-down" | "stop-train" | "rerail";
 
@@ -552,6 +552,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keywords: "help keys hotkeys cheat sheet",
   },
   {
+    id: "show-layers",
+    title: "Layers",
+    group: "View",
+    keys: [],
+    keywords: "layer hide show lock unlock visibility notes parts add rename",
+  },
+  {
     id: "play",
     title: "Run or leave play",
     group: "Play",
@@ -630,6 +637,7 @@ export function shellModeCommand(id: ShellCommandId): ShellMode | null {
       return "play";
     case "show-shortcuts":
     case "open-palette":
+    case "show-layers":
       return null;
     default: {
       const unhandled: never = id;
@@ -641,6 +649,7 @@ export function shellModeCommand(id: ShellCommandId): ShellMode | null {
 const SHELL_COMMANDS: ReadonlySet<CommandId> = new Set<ShellCommandId>([
   "show-shortcuts",
   "open-palette",
+  "show-layers",
   "build-mode",
   "plan-mode",
   "play-mode",
