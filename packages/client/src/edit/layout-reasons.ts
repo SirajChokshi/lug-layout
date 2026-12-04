@@ -1,5 +1,9 @@
 import type { AuthoredPlacement, AuthoredTurn } from "@brr/import";
-import { IDENTIFICATION_ACCEPTED_DEVIATION_LDU } from "@brr/math";
+import {
+  IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
+  IDENTIFICATION_REPRESENTATION_GUARD_LDU,
+  PLATE_LDU,
+} from "@brr/math";
 
 const AXES = 3;
 const X = 0;
@@ -55,9 +59,41 @@ function offWholeLdu(ldu: number): number {
   return Math.abs(ldu - Math.round(ldu));
 }
 
-function betweenWholeLdu(ldu: number, axis: string): ReadonlyArray<string> {
+function betweenWholeLdu(ldu: number, axis: string, within: number): ReadonlyArray<string> {
   const off = offWholeLdu(ldu);
-  return off > IDENTIFICATION_ACCEPTED_DEVIATION_LDU ? [`${shown(off)} LDU in ${axis}`] : [];
+  return off > within ? [`${shown(off)} LDU in ${axis}`] : [];
+}
+
+function atPlan(placedAt: AuthoredPlacement | null): string {
+  if (placedAt === null) return "";
+  const [x, , z] = placedAt.position;
+  return `, at x = ${shown(x)}, z = ${shown(z)}`;
+}
+
+function atHeight(placedAt: AuthoredPlacement | null): string {
+  return placedAt === null ? "" : `, at y = ${shown(placedAt.position[Y])}`;
+}
+
+export function seatApartReason(
+  apartX: number,
+  apartZ: number,
+  placedAt: AuthoredPlacement | null,
+  anchorLabel: string,
+): string {
+  const along = [
+    ...betweenWholeLdu(apartX, "x", IDENTIFICATION_REPRESENTATION_GUARD_LDU),
+    ...betweenWholeLdu(apartZ, "z", IDENTIFICATION_REPRESENTATION_GUARD_LDU),
+  ];
+  return `sits ${along.join(" and ")} between whole LDU from ${anchorLabel}${atPlan(placedAt)}`;
+}
+
+export function heightApartReason(
+  aboveLdu: number,
+  placedAt: AuthoredPlacement | null,
+  anchorLabel: string,
+): string {
+  const above = ((aboveLdu % PLATE_LDU) + PLATE_LDU) % PLATE_LDU;
+  return `sits ${shown(above)} LDU above a whole plate from ${anchorLabel}${atHeight(placedAt)}`;
 }
 
 export function unseatedReason(
@@ -75,7 +111,10 @@ export function unseatedReason(
     return `not turned a quarter turn from ${anchor?.label ?? THE_FILE_AXES}, at ${degrees(yaw)}°`;
   }
   const [x, , z] = placedAt.position;
-  const along = [...betweenWholeLdu(x, "x"), ...betweenWholeLdu(z, "z")];
+  const along = [
+    ...betweenWholeLdu(x, "x", IDENTIFICATION_ACCEPTED_DEVIATION_LDU),
+    ...betweenWholeLdu(z, "z", IDENTIFICATION_ACCEPTED_DEVIATION_LDU),
+  ];
   if (along.length === 0) return null;
-  return `sits ${along.join(" and ")} between whole LDU, at x = ${shown(x)}, z = ${shown(z)}`;
+  return `sits ${along.join(" and ")} between whole LDU${atPlan(placedAt)}`;
 }

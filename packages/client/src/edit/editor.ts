@@ -280,7 +280,7 @@ import {
   type ViewUpdate,
 } from "./placed-chunks.ts";
 import { modelKey, pieceKey, trainKey, withActivePlan } from "./kept-selection.ts";
-import { unseatedReason } from "./layout-reasons.ts";
+import { heightApartReason, seatApartReason, unseatedReason } from "./layout-reasons.ts";
 import type { Placeable } from "./placeable.ts";
 import {
   AssistSession,
@@ -1584,19 +1584,6 @@ function isWholeLdu(ldu: number): boolean {
   return offWholeLdu(ldu) <= IDENTIFICATION_REPRESENTATION_GUARD_LDU;
 }
 
-function betweenWholeLduText(
-  label: string,
-  anchorLabel: string,
-  apartX: number,
-  apartZ: number,
-): string {
-  const along = [
-    ...(isWholeLdu(apartX) ? [] : [`${Number(offWholeLdu(apartX).toFixed(4))} LDU in x`]),
-    ...(isWholeLdu(apartZ) ? [] : [`${Number(offWholeLdu(apartZ).toFixed(4))} LDU in z`]),
-  ];
-  return `${label}: it sits ${along.join(" and ")} between whole LDU from ${anchorLabel}, so no whole-LDU pose keeps it where the file puts it`;
-}
-
 function layoutMembers(pieces: ReadonlyArray<LayoutPiece>, layer: number): LayoutMembers {
   const anchor = layoutAnchor(pieces);
   if (!anchor) return { members: [], offLattice: [], leftOut: [] };
@@ -1605,23 +1592,22 @@ function layoutMembers(pieces: ReadonlyArray<LayoutPiece>, layer: number): Layou
   const members: ModelMember[] = [];
   const offLattice: string[] = [];
   const leftOut: string[] = [];
-  for (const { refId, placeable } of pieces) {
+  const anchorLabel = anchor.placeable.label;
+  for (const { refId, placeable, placedAt } of pieces) {
     const [shiftX, shiftY, shiftZ] = placeable.frameShift;
     const [seatX, , seatZ] = placeable.seatOffset;
     const plates = (anchorY - shiftY) / PLATE_LDU;
     const yPlates = Math.round(plates);
     if (Math.abs(plates - yPlates) * PLATE_LDU > IDENTIFICATION_ACCEPTED_DEVIATION_LDU) {
-      leftOut.push(
-        `${placeable.label}: its height isn't a whole number of plates from ${anchor.placeable.label}'s`,
-      );
+      const reason = heightApartReason(anchorY - shiftY, placedAt, anchorLabel);
+      leftOut.push(`${placeable.label}: ${reason}`);
       continue;
     }
     const seatsApartX = anchorSeatX - seatX;
     const seatsApartZ = anchorSeatZ - seatZ;
     if (!isWholeLdu(seatsApartX) || !isWholeLdu(seatsApartZ)) {
-      leftOut.push(
-        betweenWholeLduText(placeable.label, anchor.placeable.label, seatsApartX, seatsApartZ),
-      );
+      const reason = seatApartReason(seatsApartX, seatsApartZ, placedAt, anchorLabel);
+      leftOut.push(`${placeable.label}: ${reason}`);
       continue;
     }
     const x = anchorX - shiftX + Math.round(seatsApartX) + 0;
