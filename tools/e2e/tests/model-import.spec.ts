@@ -293,7 +293,8 @@ test("a file whose submodels place each other in a loop is refused, naming the l
   await writeFile(file, loopingModel());
   await page.locator("input.model-file-import").setInputFiles(file);
 
-  await expect(page.locator(".world-menu p.error")).toContainText(
+  await expect(page.locator(".toast p")).toContainText(
     "submodels refer to each other in a loop: left.ldr → right.ldr → left.ldr",
   );
+  expect(await editor.poses()).toEqual([]);
 });
