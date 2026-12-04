@@ -21,6 +21,7 @@ const MIN_AGREEING_VARIANTS = 2;
 const BRICKLINK_KEYWORD = "BrickLink";
 const REBRICKABLE_KEYWORD = "Rebrickable";
 const LDRAW_KEYWORD_VIA = "ldraw-keyword";
+const BRICKLINK_STICKER_SHEET = /stk\d+[a-z]?$/u;
 
 export interface ApiPart {
   readonly r: string;
@@ -381,7 +382,9 @@ class PartResolver {
       ...(bricklinkAlternatives.length > 0 ? { bricklinkAlternatives } : {}),
       ...rejections.summary(),
       ...this.components(id, rebrickable, bricklink),
-      ...(this.namesItsSheet(id, via) ? { stickerSheet: true as const } : {}),
+      ...(this.namesItsSheet(id, via, rebrickable, bricklink)
+        ? { stickerSheet: true as const }
+        : {}),
       ...(this.isUnsoldSticker(id, rebrickable, bricklink) ? { notSoldAlone: true as const } : {}),
     };
   }
@@ -394,12 +397,18 @@ class PartResolver {
     return this.inputs.stickers.has(id) && rebrickable === null && bricklink === null;
   }
 
-  private namesItsSheet(id: string, via: CrosswalkPart["via"]): boolean {
-    return (
-      this.inputs.stickers.has(id) &&
-      via.rebrickable === LDRAW_KEYWORD_VIA &&
-      via.bricklink === LDRAW_KEYWORD_VIA
-    );
+  private namesItsSheet(
+    id: string,
+    via: CrosswalkPart["via"],
+    rebrickable: string | null,
+    bricklink: string | null,
+  ): boolean {
+    if (!this.inputs.stickers.has(id)) return false;
+    const bothFromItsKeywords =
+      via.rebrickable === LDRAW_KEYWORD_VIA && via.bricklink === LDRAW_KEYWORD_VIA;
+    const onlyBrickLinksSheet =
+      rebrickable === null && bricklink !== null && BRICKLINK_STICKER_SHEET.test(bricklink);
+    return bothFromItsKeywords || onlyBrickLinksSheet;
   }
 
   private components(
