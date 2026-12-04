@@ -6,6 +6,7 @@ import {
   studlessTopOf,
   type ClearedBlock,
   type ClosureResult,
+  type ObstacleSkips,
   type ClosureSite,
   type FollowedRun,
   type MoveFrame,
@@ -141,9 +142,14 @@ export type SupportedPiece = (
   studlessTops: TrackClearance,
 ) => boolean;
 
+const TRACK_BLOCK: TrackBlockView = { kind: "track" };
+const RUN_BLOCK: TrackBlockView = { kind: "run" };
+
 export class DragField {
   readonly clearance = new TrackClearance();
   readonly support: SupportSite;
+  private readonly rectViews = new Map<number, TrackBlockView>();
+  private readonly outlineViews = new Map<number, TrackBlockView>();
   private readonly pieceIds: Int32Array;
   private readonly placementOfId: Int32Array;
   private readonly rectBase: number;
@@ -213,6 +219,14 @@ export class DragField {
     return Int32Array.from(ids);
   }
 
+  pushOwnerIds(owner: number, into: ObstacleSkips): void {
+    const owners = this.obstacles.owners;
+    for (let k = 0; k < this.solidRectOf.length; k++) {
+      if ((owners[this.solidRectOf[k] ?? -1] ?? NO_OBSTACLE) === owner)
+        into.push(this.rectBase + k);
+    }
+  }
+
   solidOwner(blocker: number): number {
     const rect = blocker - this.rectBase;
     if (blocker < 0 || rect < 0 || rect >= this.solidRectOf.length) return NO_OBSTACLE;
@@ -224,24 +238,34 @@ export class DragField {
   }
 
   describe(blocker: number): TrackBlockView | null {
-    if (blocker === RUN_CROSSING) return { kind: "run" };
+    if (blocker === RUN_CROSSING) return RUN_BLOCK;
     const top = studlessTopOf(blocker);
     if (top !== NO_OBSTACLE) return this.modelView(this.studlessRectOf[top] ?? -1);
     if (blocker < 0) return null;
-    if (blocker < this.rectBase) return { kind: "track" };
+    if (blocker < this.rectBase) return TRACK_BLOCK;
     const rect = blocker - this.rectBase;
     if (rect < this.solidRectOf.length) return this.modelView(this.solidRectOf[rect] ?? -1);
     const owner = this.obstacles.outlineOwners[rect - this.solidRectOf.length] ?? -1;
-    return { kind: "model", label: this.obstacles.labels[owner] ?? "", unseated: false };
+    let view = this.outlineViews.get(owner);
+    if (!view) {
+      view = { kind: "model", label: this.obstacles.labels[owner] ?? "", unseated: false };
+      this.outlineViews.set(owner, view);
+    }
+    return view;
   }
 
   private modelView(rect: number): TrackBlockView {
-    const owner = this.obstacles.owners[rect] ?? -1;
-    return {
-      kind: "model",
-      label: this.obstacles.labels[owner] ?? "",
-      unseated: this.obstacles.unseated[rect] === 1,
-    };
+    let view = this.rectViews.get(rect);
+    if (!view) {
+      const owner = this.obstacles.owners[rect] ?? -1;
+      view = {
+        kind: "model",
+        label: this.obstacles.labels[owner] ?? "",
+        unseated: this.obstacles.unseated[rect] === 1,
+      };
+      this.rectViews.set(rect, view);
+    }
+    return view;
   }
 }
 
@@ -315,13 +339,12 @@ export class TrackDrag {
 
   private siteOf(field: DragField): StrokeSite {
     const start = this.fromEnd === null ? undefined : this.ends.placement(this.fromEnd);
-    const site = {
-      clearance: field.clearance,
-      support: field.support,
-      startOwner: field.pieceOwner(start),
-    };
+    const { clearance, support } = field;
+    const startOwner = field.pieceOwner(start);
     const cleared = this.clearedIn(field);
-    return cleared ? { ...site, cleared } : site;
+    return cleared
+      ? { clearance, support, startOwner, cleared }
+      : { clearance, support, startOwner };
   }
 
   private owner(end: number): number {
