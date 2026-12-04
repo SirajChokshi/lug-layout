@@ -195,14 +195,12 @@ export class LibraryPartIndex {
 
   static async inSlices(
     list: LibraryPartList,
-    pause: () => Promise<void> | null,
+    pause: () => Promise<void>,
   ): Promise<LibraryPartIndex> {
     const rows = new LibraryPartRows(list);
     for (let i = 0; i < rows.count; i++) {
       rows.addNext();
-      if ((i + 1) % PARTS_PER_PAUSE !== 0) continue;
-      const paused = pause();
-      if (paused !== null) await paused;
+      if ((i + 1) % PARTS_PER_PAUSE === 0) await pause();
     }
     return new LibraryPartIndex(rows);
   }
