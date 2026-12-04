@@ -50,6 +50,7 @@ import {
   VIEW_PLAN_HALF_HEIGHT,
   writePerspectiveView,
 } from "../scene-backend.ts";
+import { DisposeWatch, drawState, renderablesUnder } from "./dispose-watch.test-support.ts";
 import { CUE_OPEN_SRGB, CUE_SELECTION_HALO_SRGB, CUE_SELECTION_SRGB } from "../design-tokens.ts";
 import { finishIndexOf } from "../scene-backend.ts";
 import { edgeIdOf } from "./edge-ids.ts";
@@ -77,6 +78,8 @@ function showView(
 }
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+const CYCLES = 5;
+const HALO_AND_CORE_STROKES = 2;
 const TILTED = [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0];
 const CLOSE_EYE_LDU = 20;
 const DISTANT_EYE_LDU = 10_000_000;
@@ -1074,6 +1077,51 @@ it("keeps every holder under its own container, and the scene's direct children 
       ["at x 410", "at x 510"],
     ],
   ]);
+});
+
+it("lets the renderer release both strokes of every selection box, and every issue box and far model mesh, it drops, over repeatedly selecting three models then one and moving, and leaves the ones still shown, and what they share, drawing", () => {
+  const backend = edgeBackend();
+  backend.setFarModelMesh(0, {
+    ...triangle(80),
+    groups: [{ ldrawColor: RED, indices: Uint32Array.of(0, 1, 2) }],
+  });
+  const threeModels = [worldBox(0, 0, 20), worldBox(40, 0, 20), worldBox(80, 0, 20)];
+  const oneModel = threeModels.slice(0, 1);
+  backend.setFarModel(9, FAR_MODEL);
+  backend.setSelectionBoxes(oneModel);
+  backend.setIssueBoxes([worldBox(100, 0, 20)]);
+  const scene: Object3D = backend["scene"];
+  const stillShown = renderablesUnder(scene);
+  const stillDrawn = drawState(stillShown);
+  const watch = new DisposeWatch();
+  watch.watch(stillShown);
+
+  for (let cycle = 0; cycle < CYCLES; cycle++) {
+    backend.setSelectionBoxes(threeModels);
+    backend.setIssueBoxes([worldBox(100, 0, 20), worldBox(140, 0, 20)]);
+    backend.setFarModel(7, { ...FAR_MODEL, originX: cycle * CHUNK_LDU });
+    watch.watch(renderablesUnder(scene));
+    backend.setSelectionBoxes(oneModel);
+    backend.setIssueBoxes([worldBox(100, 0, 20)]);
+  }
+  backend.setFarModel(7, null);
+  const dropped = watch.dropped(renderablesUnder(scene));
+
+  expect({
+    droppedUndisposed: dropped.kept,
+    droppedDisposed: dropped.disposedByType,
+    stillShown: drawState(stillShown),
+    stillShownDisposed: watch.disposedAmong(stillShown),
+  }).toEqual({
+    droppedUndisposed: 0,
+    droppedDisposed: {
+      LineSegments2: CYCLES * (threeModels.length - oneModel.length) * HALO_AND_CORE_STROKES,
+      LineSegments: CYCLES,
+      Mesh: CYCLES,
+    },
+    stillShown: stillDrawn,
+    stillShownDisposed: [],
+  });
 });
 
 function settlingBackend() {

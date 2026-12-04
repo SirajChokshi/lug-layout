@@ -117,6 +117,28 @@ function headSilhouette(arrows: TrackEndArrows): string {
   return [...corners].toSorted().join(" ");
 }
 
+function headFootprint(kind: TrackEndKind): { readonly along: number; readonly across: number } {
+  const geometry = drawn(
+    withMarkers(new TrackEndArrows(ownSize), [marker(0, 0, 0, kind)]),
+    cameraLookingDownZ(),
+  );
+  const slotPart = geometry.getAttribute("slotPart");
+  const vertexPart = geometry.getAttribute("vertexPart");
+  const position = geometry.getAttribute("position");
+  const head = Array.from({ length: geometry.instanceCount }, (_, slot) =>
+    slotPart.getX(slot),
+  ).find((part) => part !== POST);
+  const footprint = new Box3();
+  const at = new Vector3();
+  for (let v = 0; v < position.count; v++) {
+    if (vertexPart.getX(v) === head) footprint.expandByPoint(at.fromBufferAttribute(position, v));
+  }
+  return {
+    along: footprint.max.x - footprint.min.x,
+    across: footprint.max.z - footprint.min.z,
+  };
+}
+
 function slotBuffer(geometry: BufferGeometry): InterleavedBufferAttribute["data"] {
   const part = geometry.getAttribute("slotPart");
   if (!(part instanceof InterleavedBufferAttribute)) throw new Error("slots aren't interleaved");
@@ -229,6 +251,17 @@ it("draws an open end, the end being extended, an end it can join and a gap with
 
   expect(silhouettes.every((silhouette) => silhouette.length > 0)).toBe(true);
   expect(new Set(silhouettes).size).toBe(KINDS.length);
+});
+
+it("draws the end a held piece or model joins at least as long and as wide as an open end, seen from above, so the joint is never the smaller cue", () => {
+  const open = headFootprint("open");
+  const target = headFootprint("target");
+
+  expect(open.along * open.across).toBeGreaterThan(0);
+  expect({
+    asLong: target.along >= open.along,
+    asWide: target.across >= open.across,
+  }).toEqual({ asLong: true, asWide: true });
 });
 
 it("draws a dark rim around every track-end shape before its colour, from the same slots, so a pale arrow still reads on a pale floor", () => {
