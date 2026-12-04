@@ -6034,7 +6034,7 @@ it("with Smart track on, a stroke across laid track lays the catalog crossing in
   expect(editor.snapshot().track).toMatchObject({
     lastCommit: "laid",
     lastBlock: { kind: "track" },
-    lastNoFit: false,
+    lastNoFit: null,
   });
 }, 120_000);
 
@@ -6089,7 +6089,7 @@ it("with Smart track on, a stroke from one laid line to a parallel one composes 
   expect(ontoYard.laid.length).toBeGreaterThanOrEqual(before);
   expect(ontoYard.laid.slice(0, before)).toEqual(laidRefs(editor).slice(0, before));
   expect(ontoYard.laid.filter((ref) => SWITCHES.has(ref))).toEqual([]);
-  expect(ontoYard.track).toMatchObject({ lastBlock: { kind: "track" }, lastNoFit: false });
+  expect(ontoYard.track).toMatchObject({ lastBlock: { kind: "track" }, lastNoFit: null });
 }, 240_000);
 
 it("never cuts into the track of a user's own layout imported from their .ldr, and from that layout's open end lays a crossing through laid track that joins the layout exactly", async () => {
@@ -6133,7 +6133,7 @@ it("never cuts into the track of a user's own layout imported from their .ldr, a
   const laid = laidRefs(editor);
 
   expect(acrossYard.laid).not.toContain(NINE_VOLT_CROSSING);
-  expect(acrossYard.track).toMatchObject({ lastBlock: { kind: "track" }, lastNoFit: false });
+  expect(acrossYard.track).toMatchObject({ lastBlock: { kind: "track" }, lastNoFit: null });
   expect(laid.filter((ref) => ref === NINE_VOLT_CROSSING)).toHaveLength(1);
   expect(after?.coincidentEndIssues).toBe(0);
   expect((after?.joins ?? 0) - (before?.joins ?? 0)).toBe(
@@ -6295,6 +6295,38 @@ it("names the 9V crossing laid into a user's 6 Studs Wide run and both rail widt
   expect(otherWorld.hint).not.toContain("Laid");
   expect(otherWorld.hint).not.toContain(crossingInSixWide);
 }, 240_000);
+
+const SWITCH_BLOCKING_LINES_APART = 16 * STUD;
+const RIGHT_SWITCH_IN_THE_WAY = "a right switch toward the stroke would cross the track laid there";
+
+it("with Smart track on, a stroke pressed on one 9V line toward a parallel line whose track is in the way of the switch toward it lays nothing, and the hint names that switch and what's in its way while drawing and after release", async () => {
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
+  });
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
+  dragTrack(
+    editor,
+    backend,
+    [0, SWITCH_BLOCKING_LINES_APART],
+    [128 * STUD, SWITCH_BLOCKING_LINES_APART],
+  );
+  const lines = layoutState(editor);
+  const hints: Array<{ readonly title: string; readonly detail: string | null }> = [];
+  const readHint = (): void => {
+    const { title, detail } = toolHints(editor.snapshot());
+    hints.push({ title, detail });
+  };
+  trackDrawer(editor, backend)([10 * STUD, 8], [50 * STUD, SWITCH_BLOCKING_LINES_APART], readHint);
+  readHint();
+
+  expect(lines.laidTrack).toHaveLength(16);
+  expect(hints).toEqual([
+    { title: "Nothing to lay", detail: RIGHT_SWITCH_IN_THE_WAY },
+    { title: "Nothing laid", detail: RIGHT_SWITCH_IN_THE_WAY },
+  ]);
+  expect(layoutState(editor)).toEqual(lines);
+}, 120_000);
 
 it("selects a laid track piece by clicking it and deletes it as one step that undo restores and re-selects", async () => {
   const { editor, backend } = await startEditor([]);

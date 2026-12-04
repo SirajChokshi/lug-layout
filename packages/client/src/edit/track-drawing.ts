@@ -200,6 +200,7 @@ import {
   SmartRun,
   levelThrough,
   replacementsBefore,
+  type NoFit,
   type Replacements,
   type SmartFit,
 } from "./smart-run.ts";
@@ -488,7 +489,7 @@ export interface DragOutcome {
   readonly refusal: DragRefusal | null;
   readonly blocked: TrackBlockView | null;
   readonly withheld: JoinWithheld | null;
-  readonly noFit: boolean;
+  readonly noFit: NoFit | null;
 }
 
 const NOTHING_LAID: DragOutcome = {
@@ -499,7 +500,7 @@ const NOTHING_LAID: DragOutcome = {
   refusal: null,
   blocked: null,
   withheld: null,
-  noFit: false,
+  noFit: null,
 };
 
 export interface ExtensionPlan {
@@ -1902,9 +1903,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       );
       for (const { placement, yPlates, replaces, ends, otherRuns } of insertions) {
         if (otherRuns > 0) continue;
-        const carries = carried.find(({ matched }) => routeMatches(matched, ends))?.carries;
-        if (!carries) continue;
-        if (this.pieceBlock(catalogIndex, placement, yPlates, 0, replaces) !== null) continue;
+        const route = carried.find(({ matched }) => routeMatches(matched, ends));
+        if (!route) continue;
+        const { matched, carries } = route;
         const [entry, exit] = carries.map((connector) =>
           poseLdu(this.connectorPose(catalogIndex, placement, connector)),
         );
@@ -1915,10 +1916,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
           piece: part.def,
           placement,
           replaces,
+          matched,
           carries,
           outline: placedOutline(part.outline, placement),
           centreX: centre.x,
           centreZ: centre.z,
+          block: this.pieceBlock(catalogIndex, placement, yPlates, 0, replaces),
         });
       }
     }
@@ -3178,7 +3181,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       withheld === null &&
       (closure === "impossible" || closure === "blocked" || closure === "limit")
     ) {
-      return { ...NOTHING_LAID, refusal: closure, blocked: route.blocked };
+      return { ...NOTHING_LAID, refusal: closure, blocked: route.blocked, noFit: route.noFit };
     }
     const blocked = run?.blocked ?? route.blocked;
     const { noFit } = route;
