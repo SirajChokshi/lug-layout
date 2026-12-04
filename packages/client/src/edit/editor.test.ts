@@ -8533,6 +8533,100 @@ it("joins a user's track-container module to a user's module beside it at a tabl
   });
 }, 120_000);
 
+const BESIDE_THE_SEAM_ON_ITS_OWN_STRAIGHT = 600;
+const OUTSIDE_THE_RAILS_Z = 80;
+
+it("seats a user's platform one plate up on the sleeper studs of a user's track-container module's own straight, outside its rails beside a table seam that a laid 9V straight bridges by joining that track exactly, and keeps the seam joined while the platform is placed and undone", async () => {
+  const { editor, backend, container, frame } = await startConnectingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const carrying = await importUserFile(
+    editor,
+    "my-track-container-module.ldr",
+    MY_TRACK_CONTAINER_MODULE,
+  );
+  const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
+  const platform = await importUserFile(
+    editor,
+    "my-platform.ldr",
+    new TextEncoder().encode(MY_PLATFORM),
+  );
+  const planId = plans.createPlan({
+    name: "Two tables",
+    roomWidthMm: 1000,
+    roomDepthMm: 1000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [column, x] of [0, 256].entries()) {
+    plans.addTable(planId, {
+      name: `Table ${column + 1}`,
+      rect: { x, z: 0, width: 256 + column * 16, depth: 256 },
+      heightMm: 750,
+    });
+  }
+  const place = placer(editor, backend);
+  const [row] = SEAM_ROW_Z;
+  const settled = async () => {
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    return {
+      seams: plans.seamTally(planId),
+      issues: plans
+        .issues(planId)
+        .map((issue) => issue.rule)
+        .toSorted(),
+    };
+  };
+
+  await place(carrying, 320, row);
+  await place(pinless, 960, row);
+  drawnAt(editor, 0);
+  dragTrack(editor, backend, [640, row], [960, row]);
+  await vi.waitFor(() => expect(editor.dump().laidTrack.length).toBe(1));
+  editor.dropTrackEnd();
+  await supportChecked(editor);
+  const bridged = await settled();
+  await chosen(editor, platform);
+  backend.aim(BESIDE_THE_SEAM_ON_ITS_OWN_STRAIGHT, row + OUTSIDE_THE_RAILS_Z);
+  editor.pointerMove(0, 0);
+  const hover = await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+  const seated = await settled();
+  const poses = posesOf(editor);
+  editor.undo(0);
+  const platformUndone = await settled();
+
+  expect({
+    bridged: bridged.seams,
+    offered: hover?.placement && {
+      accepted: hover.placement.accepted,
+      pose: hover.placement.pose,
+      refusal: hover.refusal,
+    },
+    seated,
+    poses,
+    platformUndone,
+  }).toEqual({
+    bridged: { joined: 1, butted: 0 },
+    offered: {
+      accepted: true,
+      pose: {
+        x: BESIDE_THE_SEAM_ON_ITS_OWN_STRAIGHT,
+        z: row + OUTSIDE_THE_RAILS_Z,
+        yPlates: 1,
+        rot: 0,
+      },
+      refusal: null,
+    },
+    seated: bridged,
+    poses: [
+      `${carrying} 320,${row} y0`,
+      `${pinless} 960,${row} y0`,
+      `${platform} ${BESIDE_THE_SEAM_ON_ITS_OWN_STRAIGHT},${row + OUTSIDE_THE_RAILS_Z} y1`,
+    ].toSorted(),
+    platformUndone: bridged,
+  });
+}, 120_000);
+
 class HeldCrosswalkLoader extends ModelSubsetLoader {
   private readonly arrival = Promise.withResolvers<CatalogCrosswalk>();
 
