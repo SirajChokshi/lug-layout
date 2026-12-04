@@ -119,10 +119,15 @@ function restoredWorldText(name: string): string {
 }
 
 function modelImportFailure(file: string, error: unknown): string {
-  if (error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved) {
-    return `Couldn't import ${file}: ${error.message}. Try again.`;
-  }
-  return `model import failed: ${errorText(error)}`;
+  const retry =
+    error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved
+      ? " Try again."
+      : "";
+  return `Couldn't import ${file}: ${errorText(error)}.${retry}`;
+}
+
+function importedFileStoreFailure(file: string, error: unknown): string {
+  return `${file} was added, but it couldn't be stored on this device (${errorText(error)}), so this world can't reopen with it after a reload. Export the world while this tab holds it.`;
 }
 
 function modelImportFailureKey(fileName: string): string {
@@ -1572,7 +1577,7 @@ export class WorldSession implements IWorldSession {
               () => this.repository.putImportedFile(file),
               true,
               false,
-              undefined,
+              (error) => importedFileStoreFailure(input.name, error),
               failureKey,
             );
           }
