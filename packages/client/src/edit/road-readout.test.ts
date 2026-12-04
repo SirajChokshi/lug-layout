@@ -10,6 +10,7 @@ const SHOWN: ShownRoadReadout = {
   joinedRoadCells: 8,
   mismatchedCells: 4,
   overlappingCells: 0,
+  partners: [],
 };
 
 const ONE_CHANGED: ReadonlyArray<readonly [string, Partial<ShownRoadReadout>]> = [
@@ -20,6 +21,7 @@ const ONE_CHANGED: ReadonlyArray<readonly [string, Partial<ShownRoadReadout>]> =
   ["joined road cell count", { joinedRoadCells: 9 }],
   ["mismatched cell count", { mismatchedCells: 6 }],
   ["overlapping cell count", { overlappingCells: 1 }],
+  ["partner list", { partners: [] }],
 ];
 
 function readsLikeShown(reading: ShownRoadReadout): boolean {
@@ -29,7 +31,7 @@ function readsLikeShown(reading: ShownRoadReadout): boolean {
   fit.joinedCells = reading.joinedCells;
   fit.joinedRoadCells = reading.joinedRoadCells;
   fit.mismatchedCells = reading.mismatchedCells;
-  return readsAlike(SHOWN, reading.state, fit, reading.overlappingCells);
+  return readsAlike(SHOWN, reading.state, fit, reading.overlappingCells, reading.partners);
 }
 
 it("keeps the shown road readout when its state and every count read the same", () => {
