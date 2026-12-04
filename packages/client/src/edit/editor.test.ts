@@ -3342,6 +3342,79 @@ it("keeps a user's layout pieces off the stud grid exactly where the file puts t
   expect(posesOf(reopened.editor)).toEqual(posesOf(saving.editor));
 }, 240_000);
 
+it.each([
+  {
+    file: "my-mixed-yard.mpd",
+    reason:
+      "Kept as authored, off the stud grid: shed.ldr by 5 LDU in x and 5 LDU in z; post.ldr by 10 LDU in x and 3 LDU in z. Left out: post.ldr: sits 0.5 LDU in x between whole LDU, at x = 100.5, z = -200.",
+  },
+  {
+    file: "my-turned-yard.mpd",
+    reason: "Left out: shed.ldr: not turned a quarter turn from base.ldr, at 45°.",
+  },
+])(
+  "says why $file leaves out a piece its file puts between whole LDU or off a quarter turn, with that piece's pose",
+  async ({ file, reason }) => {
+    const { editor } = await startImportingEditor();
+
+    const held = await editor.importLayoutFile({
+      name: file,
+      bytes: await readFile(new URL(`../../../import/test-data/${file}`, import.meta.url)),
+    });
+
+    expect(held).toBe(true);
+    expect(editor.snapshot().modelImport).toMatchObject({ status: "held", reason });
+  },
+  240_000,
+);
+
+function shownNotice(editor: IEditor): string | null {
+  const notice = editor.snapshot().modelImport;
+  return notice && modelImportText(notice);
+}
+
+it("says which placements sit off the stud grid when a world opens from storage or a .brr.zip, and nothing for a world on the grid", async () => {
+  const repository = new MemoryRepository();
+  const stored = await startImportingEditor(() => repository);
+  await placer(stored.editor, stored.backend)(BASEPLATE, 0, 0);
+  stored.editor.chooseItem(null);
+  await vi.waitFor(() => expect(repository.storedPlacements()).toBe(1));
+  const onGrid = stored.editor.snapshot().world?.id ?? "";
+  const offGrid = await repository.copyWith(onGrid, "Off grid", ([baseplate]) =>
+    baseplate ? [{ ...baseplate, x: 650, z: 30 }] : [],
+  );
+  const fromFile = await startEditor();
+  await placer(fromFile.editor, fromFile.backend)(BASEPLATE, 0, 0);
+  fromFile.editor.chooseItem(null);
+  const archives = fromFile.container.get(WORLD_REPOSITORY);
+  const archive = await archives.readArchive((await fromFile.editor.exportWorld()).bytes);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const shards = archive.value.shards.map((shard) => ({
+    ...shard,
+    placements: shard.placements.map((placement) => ({ ...placement, x: 10, z: 30 })),
+  }));
+  await stored.editor.openWorld(offGrid);
+  const opened = { placed: posesOf(stored.editor), shown: shownNotice(stored.editor) };
+  await stored.editor.openWorld(onGrid);
+  const openedOnGrid = { placed: posesOf(stored.editor), shown: shownNotice(stored.editor) };
+  await fromFile.editor.importWorld(archives.packArchive({ ...archive.value, shards }));
+  const imported = { placed: posesOf(fromFile.editor), shown: shownNotice(fromFile.editor) };
+
+  expect({ opened, openedOnGrid, imported }).toEqual({
+    opened: {
+      placed: [`${BASEPLATE} 0,0 y0`, `${BASEPLATE} 650,30 y0`],
+      shown:
+        '"Off grid" opened: Kept as authored, off the stud grid: 3811 Baseplate 32 x 32, Green by 10 LDU in x and 10 LDU in z.',
+    },
+    openedOnGrid: { placed: [`${BASEPLATE} 0,0 y0`], shown: null },
+    imported: {
+      placed: [`${BASEPLATE} 10,30 y0`],
+      shown:
+        '"World 1" opened: Kept as authored, off the stud grid: 3811 Baseplate 32 x 32, Green by 10 LDU in x and 10 LDU in z.',
+    },
+  });
+}, 120_000);
+
 function drawTable(
   editor: IEditor,
   backend: AimedBackend,
