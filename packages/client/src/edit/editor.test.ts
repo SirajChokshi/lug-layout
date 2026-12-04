@@ -14863,8 +14863,8 @@ it("with Smart track on, a stroke across the run drawn off a user's own track fi
 
   expect(editor.snapshot().track?.smart).toBe(true);
   expect(drawing).toEqual({
-    title: "Laying 4 pieces",
-    detail: "replaces 1 piece; 1 piece would overhang the tables; 3 pieces would cross a seam",
+    title: "Laying crossing 32087 and 3 straights",
+    detail: "replaces 1 straight; 1 piece would overhang the tables; 3 pieces would cross a seam",
   });
   expect({
     crossings: laid.filter((ref) => ref === NINE_VOLT_CROSSING).length,
