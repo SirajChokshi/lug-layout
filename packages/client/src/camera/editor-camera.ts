@@ -5,11 +5,16 @@ import { inject, injectable } from "inversify";
 import type { IPlanService } from "../plan/plan-service.ts";
 import { placementsBox } from "../plan/placements-box.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
-import { ViewCamera, type GroundDirection, type ViewMode } from "./view-camera.ts";
+import {
+  ViewCamera,
+  type CapturedView,
+  type GroundDirection,
+  type ViewMode,
+} from "./view-camera.ts";
 
 export { FOOTPRINT_FLOATS } from "./view-camera.ts";
 
-export type { GroundDirection, ViewMode } from "./view-camera.ts";
+export type { CapturedView, GroundDirection, ViewMode } from "./view-camera.ts";
 export type ScrollGesture = "zoom" | "pan";
 
 export interface CameraSnapshot {
@@ -59,6 +64,8 @@ export interface IEditorCamera {
   matchesView(view: SavedViewV1): boolean;
   copyView(out: SavedViewV1): void;
   restoreView(view: SavedViewV1 | null): void;
+  captureView(): CapturedView;
+  resumeView(view: CapturedView): void;
 }
 
 const DOM_DELTA_LINE = 1;
@@ -293,5 +300,14 @@ export class EditorCamera implements IEditorCamera {
     this.view.restore(view);
     if (this.state.mode !== "orbit") this.update({ mode: "orbit" });
     this.view.apply(this.backend);
+  }
+
+  captureView(): CapturedView {
+    return this.view.capture();
+  }
+
+  resumeView(view: CapturedView): void {
+    this.view.resume(view);
+    if (this.state.mode !== view.mode) this.update({ mode: view.mode });
   }
 }

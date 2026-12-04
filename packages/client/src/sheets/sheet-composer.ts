@@ -286,12 +286,13 @@ export class SheetComposer implements ISheetComposer {
 
   private largestOneImage(job: SheetJob): number {
     const side = this.wholeSide(job);
+    const extentAt = this.drawings.extents(job.sheet, job.layers);
     for (
       let pixelsPerStud = MAX_PIXELS_PER_STUD;
       pixelsPerStud > MIN_PIXELS_PER_STUD;
       pixelsPerStud--
     ) {
-      const extent = this.drawings.extent(job.sheet, imageDenominator(pixelsPerStud), job.layers);
+      const extent = extentAt(imageDenominator(pixelsPerStud));
       const title = this.wholeTitle(extent, side, this.imageTitle(job, pixelsPerStud));
       if (fitsOneImage(this.wholeSize(extent, side, title))) return pixelsPerStud;
     }
@@ -352,12 +353,11 @@ export class SheetComposer implements ISheetComposer {
           `drawn at ${scaleText(denominator)} to fit one ${paper.name} page (${orientation})`,
           [],
         );
+    const extentAt = this.drawings.extents(job.sheet, job.layers);
     const candidates = orientationsFor(choice).map((orientation) => {
       const page = paperPage(paper, orientation);
       const area = this.bodyArea(page, legend, titleFor(orientation));
-      const denominator = largestFittingScale((n) =>
-        fits(this.drawings.extent(job.sheet, n, job.layers), area),
-      );
+      const denominator = largestFittingScale((n) => fits(extentAt(n), area));
       return { page, denominator };
     });
     const largest = bestBy(candidates, (candidate) => candidate.denominator).denominator;
