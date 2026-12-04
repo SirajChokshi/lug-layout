@@ -3,7 +3,7 @@ use std::f64::consts::PI;
 
 use crate::exact_tree::compose_floats;
 use crate::flatten::Library;
-use crate::trig::{atan2, cos, sin};
+use brick_math::trig::{atan2, cos, sin};
 
 const LONG_EDGE_LDU: f64 = 8.0;
 const PARALLEL_BISECTORS: f64 = 0.02;

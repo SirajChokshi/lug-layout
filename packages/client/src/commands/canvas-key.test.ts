@@ -5,8 +5,15 @@ const BARE: CanvasKeySource = {
   mode: "select",
   showJoins: true,
   roads: { joinedCells: 0, flushCells: 0, openCells: 0, mismatchedCells: 0 },
-  track: { openEnds: 0, gaps: [], held: null },
+  track: { openEnds: 0, gaps: [], held: null, crossings: [] },
 };
+
+function crossing(suggested: number): CanvasKeySource {
+  return {
+    ...BARE,
+    track: { openEnds: 0, gaps: [], held: null, crossings: [{ suggested: 0 }, { suggested }] },
+  };
+}
 
 function cues(source: CanvasKeySource, shellMode: "build" | "plan" | "play" = "build"): string[] {
   return canvasKey(source, shellMode).flatMap((group) =>
@@ -20,13 +27,19 @@ describe("canvas key", () => {
   });
 
   it("names only the open end while browsing, every track-end mark while laying track or holding a piece, and gaps whenever a gap is drawn", () => {
-    const withEnds = { ...BARE, track: { openEnds: 2, gaps: [], held: null } };
+    const withEnds = { ...BARE, track: { openEnds: 2, gaps: [], held: null, crossings: [] } };
 
     expect({
       browsing: cues(withEnds),
       laying: cues({ ...withEnds, mode: "track" }),
-      holdingAPiece: cues({ ...withEnds, track: { openEnds: 2, gaps: [], held: {} } }),
-      browsingAGap: cues({ ...withEnds, track: { openEnds: 2, gaps: [{}], held: null } }),
+      holdingAPiece: cues({
+        ...withEnds,
+        track: { openEnds: 2, gaps: [], held: {}, crossings: [] },
+      }),
+      browsingAGap: cues({
+        ...withEnds,
+        track: { openEnds: 2, gaps: [{}], held: null, crossings: [] },
+      }),
     }).toEqual({
       browsing: ["Track ends: end-open"],
       laying: [
@@ -60,6 +73,20 @@ describe("canvas key", () => {
       shown: ["Edges: edge-joined", "Edges: edge-flush", "Edges: edge-open"],
       inPlan: ["Edges: edge-joined", "Edges: edge-flush", "Edges: edge-open"],
       marksOff: [],
+      inPlay: [],
+    });
+  });
+
+  it("names the suggested ramp outline while a level crossing still has ramps to place, and not once they're all placed or in Play", () => {
+    expect({
+      suggested: cues(crossing(4)),
+      marksOff: cues({ ...crossing(4), showJoins: false }),
+      allPlaced: cues(crossing(0)),
+      inPlay: cues(crossing(4), "play"),
+    }).toEqual({
+      suggested: ["Level crossings: ramp-suggested"],
+      marksOff: ["Level crossings: ramp-suggested"],
+      allPlaced: [],
       inPlay: [],
     });
   });

@@ -45,6 +45,7 @@ import {
   imageDenominator,
   MAX_PIXELS_PER_STUD,
   MIN_PIXELS_PER_STUD,
+  SHEET_CREDIT,
   sheetLayoutProblems,
   type ResolvedSheetLayout,
   type SheetDocument,
@@ -137,8 +138,8 @@ class SheetJob {
 const WHOLE_MARGIN_MM = 15;
 const PAPER_MARGIN_MM = 10;
 const GAP_MM = 8;
-const PAGE_FOOTER_LINES = 2;
-const TILE_FOOTER_LINES = 4;
+const PAGE_FOOTER_LINES = 3;
+const TILE_FOOTER_LINES = 5;
 const FOOTER_PAD_MM = 2;
 const LINE_SPACING = 1.3;
 const REGISTRATION_REACH = 0.45;
@@ -464,7 +465,14 @@ export class SheetComposer implements ISheetComposer {
     const bodyHeight = Math.max(extent.height, side.height);
     return {
       widthMm: 2 * WHOLE_MARGIN_MM + extent.width + GAP_MM + side.width,
-      heightMm: WHOLE_MARGIN_MM + title.height + bodyHeight + GAP_MM + SMALL_MM + WHOLE_MARGIN_MM,
+      heightMm:
+        WHOLE_MARGIN_MM +
+        title.height +
+        bodyHeight +
+        GAP_MM +
+        SMALL_MM +
+        SMALL_MM * LINE_SPACING +
+        WHOLE_MARGIN_MM,
     };
   }
 
@@ -1039,8 +1047,14 @@ export class SheetComposer implements ISheetComposer {
       case "disclaimer":
         return [
           text(
-            [WHOLE_MARGIN_MM, heightMm - WHOLE_MARGIN_MM],
+            [WHOLE_MARGIN_MM, heightMm - WHOLE_MARGIN_MM - SMALL_MM * LINE_SPACING],
             sheet.disclaimer,
+            job.blocks.footerStyle,
+            "footer",
+          ),
+          text(
+            [WHOLE_MARGIN_MM, heightMm - WHOLE_MARGIN_MM],
+            SHEET_CREDIT,
             job.blocks.footerStyle,
             "footer",
           ),
@@ -1048,7 +1062,11 @@ export class SheetComposer implements ISheetComposer {
       case "page": {
         const width = widthMm - 2 * PAPER_MARGIN_MM;
         const block = job.blocks.footerLines(
-          [`${job.title} · ${footer.label} · page ${number} of ${total}`, sheet.disclaimer],
+          [
+            `${job.title} · ${footer.label} · page ${number} of ${total}`,
+            sheet.disclaimer,
+            SHEET_CREDIT,
+          ],
           width,
         );
         return [
@@ -1093,7 +1111,11 @@ export class SheetComposer implements ISheetComposer {
       barLeft - GAP_MM - left,
     );
     const below = job.blocks.footerLines(
-      [`${job.title} · ${scaleText(denominator)}, ${PRINT_AT_100}`, job.sheet.disclaimer],
+      [
+        `${job.title} · ${scaleText(denominator)}, ${PRINT_AT_100}`,
+        job.sheet.disclaimer,
+        SHEET_CREDIT,
+      ],
       size.widthMm - 2 * PAPER_MARGIN_MM,
     );
     const tick = job.mm(CHECK_TICK_MM);
