@@ -62,6 +62,8 @@ import {
 } from "@brr/schema/world";
 import {
   ASSET_CACHE,
+  PERSISTENCE_REQUESTS,
+  PERSISTENT_STORAGE,
   IMPORT_COMPACTOR,
   WORLD_LOCKS,
   WORLD_REPOSITORY,
@@ -69,9 +71,11 @@ import {
   WorldNotStored,
   contentSha256,
   type IAssetCache,
+  type IPersistenceRequests,
   type IImportCompactor,
   type ImportCompaction,
   type IWorldLocks,
+  type PersistentStorage,
   type IWorldRepository,
   type IWorldSaves,
   type LibraryImport,
@@ -178,6 +182,7 @@ export interface ExportedWorld {
   readonly bytes: Uint8Array;
 }
 
+export type StorageKept = "persisted" | "best-effort" | "unknown";
 export type ImportCompactionView =
   | { readonly status: "waiting" | "running" }
   | ({ readonly status: "done"; readonly ms: number; readonly workMs: number } & ImportCompaction)
@@ -191,6 +196,7 @@ export interface WorldSessionView {
   readonly storageError: string | null;
   readonly readOnly: boolean;
   readonly unsavedEdits: boolean;
+  readonly storageKept: StorageKept;
   readonly importCompaction: ImportCompactionView;
 }
 
@@ -468,6 +474,7 @@ export class WorldSession implements IWorldSession {
     storageError: null,
     readOnly: false,
     unsavedEdits: false,
+    storageKept: "unknown",
     importCompaction: { status: "waiting" },
   };
   private edited: IEditedWorld | null = null;
@@ -510,6 +517,9 @@ export class WorldSession implements IWorldSession {
     @inject(EVENT_DETAILS) private readonly events: Pick<IEventDetails, "event" | "restore">,
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "table" | "reset">,
     @inject(SHEET_SETS) private readonly sheetSets: Pick<ISheetSets, "showWorld" | "stored">,
+    @inject(PERSISTENT_STORAGE) private readonly storage: PersistentStorage | null,
+    @inject(PERSISTENCE_REQUESTS)
+    private readonly persistence: Pick<IPersistenceRequests, "onSettled">,
     @inject(ASSET_CACHE) private readonly assets: Pick<IAssetCache, "clear">,
     @inject(IMPORT_COMPACTOR) private readonly compactor: IImportCompactor,
     @inject(PLAN_SERVICE) private readonly planService: Pick<IPlanService, "onRenamed" | "plans">,
@@ -533,7 +543,17 @@ export class WorldSession implements IWorldSession {
     this.edited = edited;
     this.bundleVersion = bundleVersion;
     await this.openFirstWorld();
+    this.persistence.onSettled(() => void this.checkStorageKept());
+    void this.checkStorageKept();
     void this.compactStoredImports();
+  }
+
+  private async checkStorageKept(): Promise<void> {
+    if (this.storage === null || this.state.storageError !== null) return;
+    const persisted = await this.storage.persisted().catch(() => null);
+    const storageKept: StorageKept =
+      persisted === null ? "unknown" : persisted ? "persisted" : "best-effort";
+    if (storageKept !== this.state.storageKept) this.update({ storageKept });
   }
 
   private async compactStoredImports(): Promise<void> {
@@ -758,6 +778,7 @@ export class WorldSession implements IWorldSession {
         },
       );
       this.savedNotes.accept(noteChange);
+      void this.checkStorageKept();
       const rewritten =
         change.put.length + change.drop.length + noteChange.put.length + noteChange.drop.length;
       if (restored || rewritten > 0 || consistsWereDirty || documentWasDirty || plansWereDirty) {
@@ -1146,7 +1167,7 @@ export class WorldSession implements IWorldSession {
   ): Promise<void> {
     if (this.state.storageError !== null) return;
     try {
-      for (const file of numbered) await this.repository.putImportedFile(file);
+      await this.repository.putImportedFiles(numbered);
     } catch (error) {
       this.update({
         fileError: `"${opened}" opened, but the names of its model files couldn't be stored on this device (${errorText(error)})`,
@@ -1157,9 +1178,9 @@ export class WorldSession implements IWorldSession {
   private async restoreClearedWorld(current: OpenWorld, id: string) {
     const contents = this.editedWorld().contents();
     const shards = worldShards(worldPlacements(contents.world, contents.refs), contents.track);
-    for (const file of this.loadedImports(shards, contents.consists)) {
-      await this.repository.putImportedFile(this.libraryImport(file));
-    }
+    await this.repository.putImportedFiles(
+      this.loadedImports(shards, contents.consists).map((file) => this.libraryImport(file)),
+    );
     const summary = await this.repository.restore(
       id,
       this.header(current),
@@ -1283,6 +1304,7 @@ export class WorldSession implements IWorldSession {
   exportWorld(): Promise<ExportedWorld> {
     return this.inFileQueue(async () => {
       await this.saveNow();
+      void this.checkStorageKept();
       const current = this.current;
       if (!current) throw new Error("no world is open");
       const edited = this.editedWorld();
@@ -1492,7 +1514,7 @@ export class WorldSession implements IWorldSession {
   ): Promise<void> {
     if (this.state.storageError !== null) return;
     try {
-      for (const file of imports) await this.repository.putImportedFile(this.libraryImport(file));
+      await this.repository.putImportedFiles(imports.map((file) => this.libraryImport(file)));
     } catch (error) {
       this.update({
         fileError: `${opened}, but its model files couldn't be stored on this device (${errorText(error)}), so this world can't reopen with them after a reload. Export the world while this tab holds them.`,
@@ -1640,7 +1662,7 @@ export class WorldSession implements IWorldSession {
       const carried = new Map(imports.map((file) => [file.sha256, file]));
       await this.ensureImports(stored, async (sha256) => carried.get(sha256));
       if (this.state.storageError === null) {
-        for (const file of imports) await this.repository.putImportedFile(this.libraryImport(file));
+        await this.repository.putImportedFiles(imports.map((file) => this.libraryImport(file)));
       }
       const issues = this.editedWorld().validate(stored);
       if (issues.length > 0) throw new Error(issueText(issues));
@@ -1737,7 +1759,7 @@ export class WorldSession implements IWorldSession {
           if (this.state.storageError === null && stored?.number === undefined) {
             void this.fileAction(
               "model import",
-              () => this.repository.putImportedFile(file),
+              () => this.repository.putImportedFiles([file]),
               true,
               false,
               (error) => importedFileStoreFailure(input.name, error),

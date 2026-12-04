@@ -279,8 +279,8 @@ class MemoryWorldRepository implements IWorldRepository {
     return this.archives.readPlanArchive(bytes);
   }
 
-  async putImportedFile(file: LibraryImport): Promise<void> {
-    this.files.set(file.sha256, file);
+  async putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void> {
+    for (const file of files) this.files.set(file.sha256, file);
   }
 
   async importedFile(sha256: string): Promise<StoredImport | undefined> {
@@ -360,6 +360,10 @@ class InProcessImportPool implements IImportWorkerPool {
       new LdrawMirror(this.bundle.source, this.fetchUrl),
       input,
     );
+  }
+
+  async thumbnail(): Promise<string> {
+    throw new Error("the held-out harness draws no thumbnails");
   }
 
   warmCompiler(): void {}
