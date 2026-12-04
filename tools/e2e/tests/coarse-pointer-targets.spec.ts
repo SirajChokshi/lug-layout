@@ -19,6 +19,8 @@ const EAST = 0;
 const WEST = HEADINGS / 2;
 const MIN_TARGET_PX = 24;
 const TAP_PROBES = [0.25, 0.5, 0.75];
+const LAYER_NAME = "Scenery";
+const COMPACT_VIEWPORT = { width: 1280, height: 800 };
 const POINTERS = [
   { name: "coarse", touch: true },
   { name: "fine", touch: false },
@@ -160,3 +162,80 @@ for (const pointer of POINTERS) {
     });
   });
 }
+
+interface LayerNameColumn {
+  readonly columnPx: number;
+  readonly namePx: number;
+  readonly neededPx: number;
+  readonly smallTargets: ReadonlyArray<string>;
+}
+
+function layerNameColumn(minPx: number): LayerNameColumn {
+  const table = document.querySelector(".layer-table");
+  if (!table) throw new Error("the Layers panel isn't open");
+  const column = table.querySelector("thead th");
+  const field = table.querySelector<HTMLInputElement>("input.layer-name");
+  if (!column || !field) throw new Error("the Layers panel has no name column");
+  const small: string[] = [];
+  for (const target of table.querySelectorAll("input, button")) {
+    const box = target.getBoundingClientRect();
+    if (Math.min(box.width, box.height) >= minPx) continue;
+    const name = target.getAttribute("aria-label") ?? target.tagName.toLowerCase();
+    small.push(`${name} ${box.width.toFixed(0)}×${box.height.toFixed(0)}`);
+  }
+  return {
+    columnPx: Math.round(column.getBoundingClientRect().width),
+    namePx: field.clientWidth,
+    neededPx: field.scrollWidth,
+    smallTargets: small,
+  };
+}
+
+async function layerNameColumnWith(page: Page): Promise<LayerNameColumn> {
+  await EditorPage.open(page);
+  const panel = page.locator("details.layers-panel");
+  await panel.scrollIntoViewIfNeeded();
+  if (!(await panel.evaluate((element) => (element as HTMLDetailsElement).open))) {
+    await panel.locator(":scope > summary").click();
+  }
+  const add = page.locator("form.layer-add");
+  await add.getByRole("textbox", { name: "New layer name" }).fill(LAYER_NAME);
+  await add.getByRole("button", { name: "Add layer" }).click();
+  await expect(page.locator(`.layer-table input.layer-name[value="${LAYER_NAME}"]`)).toHaveCount(1);
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  return page.evaluate(layerNameColumn, MIN_TARGET_PX);
+}
+
+test.describe("the Layers panel on a coarse pointer", () => {
+  test.use({ hasTouch: true, viewport: COMPACT_VIEWPORT });
+
+  test("a coarse pointer leaves the Layers panel's name column as wide as a fine pointer does, so a layer's name still shows in full beside its 24 px targets", async ({
+    page,
+    browser,
+    baseURL,
+    deviceScaleFactor,
+  }) => {
+    const coarse = await layerNameColumnWith(page);
+
+    const finePointer = await browser.newContext({
+      ...(baseURL === undefined ? {} : { baseURL }),
+      viewport: COMPACT_VIEWPORT,
+      ...(deviceScaleFactor === undefined ? {} : { deviceScaleFactor }),
+      hasTouch: false,
+    });
+    const fine = await layerNameColumnWith(await finePointer.newPage());
+    await finePointer.close();
+
+    expect({
+      nameFitsOnACoarsePointer: coarse.neededPx <= coarse.namePx,
+      columnKeepsAFinePointersWidth: coarse.columnPx >= fine.columnPx,
+      smallTargets: coarse.smallTargets,
+    }).toEqual({
+      nameFitsOnACoarsePointer: true,
+      columnKeepsAFinePointersWidth: true,
+      smallTargets: [],
+    });
+  });
+});
