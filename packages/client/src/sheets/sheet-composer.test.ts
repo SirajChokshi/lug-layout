@@ -44,6 +44,8 @@ container.load(
   }),
 );
 const composer = container.get(SHEET_COMPOSER);
+const PARTS_CREDIT =
+  "Parts from the LDraw library (ldraw.org). Model credits are in the plan file.";
 
 const REGION: PlanRegion = {
   id: "plan-1",
@@ -515,6 +517,158 @@ describe("tiled sheets", () => {
   });
 });
 
+describe("every page", () => {
+  it("carries the trademark disclaimer and the parts credit, wholly on the page, on every layout and every kind of page", () => {
+    const longKey = sheetWith(
+      Array.from({ length: 150 }, (_, i): SheetPlacement => ({
+        number: i + 1,
+        name: `Train Track 9V Straight #${i + 1}`,
+        label: `Train Track 9V Straight #${i + 1}`,
+        parts: 1,
+        segment: "track",
+        top: 0,
+        colours: [],
+        rings: square(400 + (i % 30) * 160, 800 + Math.floor(i / 30) * 160, 160),
+        issue: null,
+      })),
+    );
+    const layouts: ReadonlyArray<readonly [string, PlanSheet, SheetLayout]> = [
+      ["whole", SHEET, { kind: "whole" }],
+      ["fit A3", SHEET, { kind: "fit", paper: "a3", orientation: "auto" }],
+      ["fit A4 with a long key", longKey, { kind: "fit", paper: "a4", orientation: "portrait" }],
+      ["tiled A4 at 1:1", SHEET, TILED],
+      ["image", SHEET, { kind: "image", pixelsPerStud: "auto" }],
+    ];
+    const type = container.get(SHEET_TYPEFACE);
+    const missing = layouts.flatMap(([name, sheet, layout]) =>
+      composer.compose(sheet, layout, WHOLE_PLAN_SELECTION).pages.flatMap((page) => {
+        const printed = new Set(
+          walk(page.items).flatMap(({ item, transform }) => {
+            if (item.kind !== "text") return [];
+            const [x, y] = onPage(item.at, transform);
+            const whole =
+              x >= 0 &&
+              y - SMALL_MM >= 0 &&
+              x + type.widthMm(item.text, item.style.sizeMm * transform.scale) <=
+                page.size.widthMm &&
+              y <= page.size.heightMm;
+            return whole ? [item.text] : [];
+          }),
+        );
+        return [sheet.disclaimer, PARTS_CREDIT]
+          .filter((line) => !printed.has(line))
+          .map((line) => `${name}, page ${page.name}: ${line}`);
+      }),
+    );
+    expect(missing).toEqual([]);
+  });
+
+  it("keeps every footer line of a tiled sheet, the parts credit last, inside the margin its frame keeps from the page's edges, on every paper either way up", () => {
+    const type = container.get(SHEET_TYPEFACE);
+    const layouts = (["a4", "letter", "a3"] as const).flatMap((paper) =>
+      (["portrait", "landscape"] as const).map((orientation) => ({
+        name: `${paper} ${orientation}`,
+        layout: { ...TILED, paper, orientation },
+      })),
+    );
+    const outside = layouts.flatMap(({ name, layout }) => {
+      const { pages } = composer.compose(SHEET, layout, WHOLE_PLAN_SELECTION);
+      const frame = pages
+        .flatMap((page) => page.items)
+        .find((item) => item.kind === "rect" && item.role === "frame");
+      if (frame?.kind !== "rect") throw new Error("a tiled sheet has a framed tile");
+      const margin = frame.box.x;
+      return pages.flatMap((page) =>
+        walk(page.items).flatMap(({ item, transform }) => {
+          if (item.kind !== "text" || item.role !== "footer") return [];
+          const [x, y] = onPage(item.at, transform);
+          const right = x + type.widthMm(item.text, item.style.sizeMm * transform.scale);
+          const inside =
+            x >= margin && right <= page.size.widthMm - margin && y <= page.size.heightMm - margin;
+          return inside ? [] : [`${name}, page ${page.name}: ${item.text}`];
+        }),
+      );
+    });
+    expect(outside).toEqual([]);
+  });
+
+  it("never cuts a footer line, on a page or a tile, on every paper either way up: each line is whole and fits the width it's drawn in, clear of the check bar beside it", () => {
+    const type = container.get(SHEET_TYPEFACE);
+    const tables = sheetWith([MY_MODULE, MY_STRAIGHT, MY_COTTAGE]);
+    const runs = (["a4", "letter", "a3"] as const).flatMap((paper) =>
+      (["portrait", "landscape"] as const).flatMap((orientation) => [
+        {
+          name: `the whole plan tiled on ${paper} ${orientation}`,
+          sheet: SHEET,
+          layout: { ...TILED, paper, orientation },
+          chosen: WHOLE_PLAN_SELECTION,
+        },
+        {
+          name: `each table tiled on ${paper} ${orientation}`,
+          sheet: tables,
+          layout: { ...TILED, paper, orientation },
+          chosen: selection(EACH_TABLE_AREA),
+        },
+        {
+          name: `each table fitted to ${paper} ${orientation}`,
+          sheet: tables,
+          layout: { kind: "fit" as const, paper, orientation },
+          chosen: selection(EACH_TABLE_AREA),
+        },
+      ]),
+    );
+    const cut = runs.flatMap(({ name, sheet, layout, chosen }) => {
+      const { pages } = composer.compose(sheet, layout, chosen);
+      return pages.flatMap((page, index) => {
+        const drawn = walk(page.items);
+        const footers = drawn.flatMap(({ item, transform }) =>
+          item.kind === "text" && item.role === "footer"
+            ? [
+                {
+                  text: item.text,
+                  origin: onPage(item.at, transform),
+                  sizeMm: item.style.sizeMm * transform.scale,
+                },
+              ]
+            : [],
+        );
+        const bar = drawn.flatMap(({ item, transform }) => {
+          if (item.kind === "line" && item.role === "check-bar") {
+            return [onPage(item.from, transform), onPage(item.to, transform)];
+          }
+          if (item.kind === "text" && item.role === "check-bar") {
+            const [x, y] = onPage(item.at, transform);
+            return [[x, y - item.style.sizeMm * transform.scale] as const];
+          }
+          return [];
+        });
+        const footerTop = Math.min(...footers.map(({ origin, sizeMm }) => origin[1] - sizeMm));
+        const besideBar = bar.filter(([, y]) => y >= footerTop);
+        const barLeft = Math.min(...besideBar.map(([x]) => x));
+        const barTop = Math.min(...besideBar.map(([, y]) => y));
+        const barBottom = Math.max(...besideBar.map(([, y]) => y));
+        const left = Math.min(...footers.map(({ origin }) => origin[0]));
+        const label = `page ${index + 1} of ${pages.length}`;
+        const problems = footers.flatMap(({ text, origin: [x, y], sizeMm }) => {
+          const right = x + type.widthMm(text, sizeMm);
+          const limit = y >= barTop && y - sizeMm <= barBottom ? barLeft : page.size.widthMm - left;
+          return [
+            ...(text.includes("…") ? [`cut: "${text}"`] : []),
+            ...(right > limit
+              ? [`past its width by ${(right - limit).toFixed(1)} mm: "${text}"`]
+              : []),
+          ];
+        });
+        const labelled = footers.some(({ text }) => text.includes(label));
+        return [...problems, ...(labelled ? [] : [`no "${label}"`])].map(
+          (problem) => `${name}, page ${page.name}: ${problem}`,
+        );
+      });
+    });
+    expect(cut).toEqual([]);
+  });
+});
+
 describe("a sheet fitted to one page", () => {
   it("draws at the largest ISO 5455 scale whose drawing fits the paper, says so, and stays inside the margins", () => {
     const [page] = composer.compose(
@@ -539,7 +693,7 @@ describe("a sheet fitted to one page", () => {
   });
 
   it("turns the page whichever way keeps the key on it at the largest scale, and on a page turned one way draws one scale smaller rather than split the plan from its key", () => {
-    const placements = Array.from({ length: 28 }, (_, i): SheetPlacement => ({
+    const placements = Array.from({ length: 24 }, (_, i): SheetPlacement => ({
       number: i + 1,
       name: `3811 Baseplate 32 x 32, Green at stud ${i * 32}, 0`,
       label: `3811 Baseplate 32 x 32, Green at stud ${i * 32}, 0`,
@@ -571,9 +725,9 @@ describe("a sheet fitted to one page", () => {
       pages: fitted.map((pages) => pages.length),
       auto: fitted[2]?.[0]?.size,
     }).toEqual({
-      scales: ["1:20", "1:10", "1:10"],
+      scales: ["1:10", "1:20", "1:10"],
       pages: [1, 1, 1],
-      auto: { widthMm: 420, heightMm: 297 },
+      auto: { widthMm: 297, heightMm: 420 },
     });
   });
 

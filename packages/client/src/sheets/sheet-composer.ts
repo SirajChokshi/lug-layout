@@ -45,6 +45,7 @@ import {
   imageDenominator,
   MAX_PIXELS_PER_STUD,
   MIN_PIXELS_PER_STUD,
+  SHEET_CREDIT,
   sheetLayoutProblems,
   type ResolvedSheetLayout,
   type SheetDocument,
@@ -125,8 +126,12 @@ class SheetJob {
     return this.footerLinesMm(PAGE_FOOTER_LINES);
   }
 
-  get tileFooterMm(): number {
-    return this.footerLinesMm(TILE_FOOTER_LINES);
+  get tileNameRowMm(): number {
+    return TILE_NAME_ROW_LINES * this.type.smallMm * LINE_SPACING;
+  }
+
+  tileFooterMm(below: Block): number {
+    return this.tileNameRowMm + below.height + this.mm(FOOTER_PAD_MM);
   }
 
   private footerLinesMm(lines: number): number {
@@ -137,8 +142,8 @@ class SheetJob {
 const WHOLE_MARGIN_MM = 15;
 const PAPER_MARGIN_MM = 10;
 const GAP_MM = 8;
-const PAGE_FOOTER_LINES = 2;
-const TILE_FOOTER_LINES = 4;
+const PAGE_FOOTER_LINES = 3;
+const TILE_NAME_ROW_LINES = 2;
 const FOOTER_PAD_MM = 2;
 const LINE_SPACING = 1.3;
 const REGISTRATION_REACH = 0.45;
@@ -161,7 +166,61 @@ type FooterKind =
       readonly column: number;
       readonly row: number;
       readonly denominator: number;
+      readonly plan: TileFooterPlan;
     };
+
+interface TileFooterPlan {
+  readonly tileBeside: boolean;
+  readonly joinsBeside: boolean;
+  readonly pageDigits: number;
+  readonly heightMm: number;
+}
+
+interface TileFooterLines {
+  readonly beside: ReadonlyArray<string>;
+  readonly below: ReadonlyArray<string>;
+}
+
+interface TileLayout {
+  readonly page: PaperPage;
+  readonly grid: TileGrid;
+  readonly plan: TileFooterPlan;
+}
+
+function digitCount(count: number): number {
+  return String(count).length;
+}
+
+function pageLabel(number: number | string, total: number | string): string {
+  return `page ${number} of ${total}`;
+}
+
+function widestPageLabel(digits: number): string {
+  const widest = "9".repeat(digits);
+  return pageLabel(widest, widest);
+}
+
+function tileLine(grid: TileGrid, column: number, row: number, page: string): string {
+  return `tile ${grid.name(column, row)} · column ${column + 1} of ${grid.columns}, row ${row + 1} of ${grid.rows} · ${page}`;
+}
+
+function joinsLine(grid: TileGrid, column: number, row: number): string {
+  const neighbours = grid.neighbours(column, row);
+  const sides = [
+    neighbours.left === null ? null : `left ${neighbours.left}`,
+    neighbours.right === null ? null : `right ${neighbours.right}`,
+    neighbours.above === null ? null : `above ${neighbours.above}`,
+    neighbours.below === null ? null : `below ${neighbours.below}`,
+  ].filter((side) => side !== null);
+  return sides.length === 0 ? "a single page" : `joins ${sides.join(", ")}`;
+}
+
+function gridTiles(grid: TileGrid): ReadonlyArray<readonly [number, number]> {
+  const columns = [...Array(grid.columns).keys()];
+  return [...Array(grid.rows).keys()].flatMap((row) =>
+    columns.map((column) => [column, row] as const),
+  );
+}
 
 interface PageDraft {
   readonly job: SheetJob;
@@ -350,10 +409,16 @@ export class SheetComposer implements ISheetComposer {
     if (problems.length > 0) throw new RangeError(problems.join(" "));
     const chosen = this.resolved(sheet, layout, selection);
     const jobs = this.jobs(sheet, selection, layoutType(chosen));
-    return this.finished(
-      sheetTitle(sheet, selection),
-      jobs.flatMap((job) => this.drafts(job, chosen)),
-    );
+    let pageDigits = 1;
+    for (;;) {
+      const drafts = jobs.flatMap((job) => this.drafts(job, chosen, pageDigits));
+      const needed = digitCount(drafts.length);
+      const labelled = drafts.every(
+        ({ footer }) => footer.kind !== "tile" || footer.plan.pageDigits >= needed,
+      );
+      if (labelled) return this.finished(sheetTitle(sheet, selection), drafts);
+      pageDigits = needed;
+    }
   }
 
   private jobs(sheet: PlanSheet, selection: SheetSelection, type: SheetType): SheetJob[] {
@@ -362,7 +427,7 @@ export class SheetComposer implements ISheetComposer {
     );
   }
 
-  private drafts(job: SheetJob, chosen: ResolvedSheetLayout): PageDraft[] {
+  private drafts(job: SheetJob, chosen: ResolvedSheetLayout, pageDigits: number): PageDraft[] {
     switch (chosen.kind) {
       case "whole":
         return this.whole(job, 1, this.titleContent(job, 1, "drawn at 1:1", []));
@@ -381,6 +446,7 @@ export class SheetComposer implements ISheetComposer {
           chosen.orientation,
           chosen.denominator,
           chosen.overlapMm,
+          pageDigits,
         );
       default: {
         const unhandled: never = chosen;
@@ -464,7 +530,14 @@ export class SheetComposer implements ISheetComposer {
     const bodyHeight = Math.max(extent.height, side.height);
     return {
       widthMm: 2 * WHOLE_MARGIN_MM + extent.width + GAP_MM + side.width,
-      heightMm: WHOLE_MARGIN_MM + title.height + bodyHeight + GAP_MM + SMALL_MM + WHOLE_MARGIN_MM,
+      heightMm:
+        WHOLE_MARGIN_MM +
+        title.height +
+        bodyHeight +
+        GAP_MM +
+        SMALL_MM +
+        SMALL_MM * LINE_SPACING +
+        WHOLE_MARGIN_MM,
     };
   }
 
@@ -531,20 +604,23 @@ export class SheetComposer implements ISheetComposer {
     choice: Orientation | "auto",
     denominator: number,
     overlapMm: number,
+    pageDigits: number,
   ): PageDraft[] {
     const drawing = this.drawings.draw(job.sheet, denominator, job.layers, job.drawing);
     const best = bestBy(
-      orientationsFor(choice).map((orientation) => {
-        const page = paperPage(paper, orientation);
-        const window = {
-          widthMm: page.content.width,
-          heightMm: page.content.height - job.tileFooterMm - GAP_MM / 2,
-        };
-        return { page, grid: this.tiler.tile(drawing.extent, window, overlapMm) };
-      }),
+      orientationsFor(choice).map((orientation) =>
+        this.tileLayout(
+          job,
+          paperPage(paper, orientation),
+          drawing.extent,
+          overlapMm,
+          denominator,
+          pageDigits,
+        ),
+      ),
       (candidate) => candidate.grid.count,
     );
-    const { grid, page } = best;
+    const { grid, page, plan } = best;
     const single = grid.count === 1;
     const legend = this.legend(job, single ? [] : ["tile", "registration", "seam"]);
     const titleFor: TitleFor = (indexDenominator) =>
@@ -581,10 +657,96 @@ export class SheetComposer implements ISheetComposer {
     const labels = this.drawings.labeller(job.sheet, drawing.denominator, job.layers, job.drawing);
     for (let row = 0; row < grid.rows; row++) {
       for (let column = 0; column < grid.columns; column++) {
-        pages.push(this.tilePage(job, page, drawing, labels, grid, column, row));
+        pages.push(this.tilePage(job, page, drawing, labels, grid, plan, column, row));
       }
     }
     return pages;
+  }
+
+  private tileLayout(
+    job: SheetJob,
+    page: PaperPage,
+    extent: Box,
+    overlapMm: number,
+    denominator: number,
+    pageDigits: number,
+  ): TileLayout {
+    let footerMm = 0;
+    for (;;) {
+      const window = {
+        widthMm: page.content.width,
+        heightMm: page.content.height - footerMm - GAP_MM / 2,
+      };
+      const grid = this.tiler.tile(extent, window, overlapMm);
+      const digits = Math.max(pageDigits, digitCount(grid.count + 1));
+      const plan = this.tileFooterPlan(job, page.size, grid, digits, denominator);
+      if (plan.heightMm <= footerMm) return { page, grid, plan: { ...plan, heightMm: footerMm } };
+      footerMm = plan.heightMm;
+    }
+  }
+
+  private tileFooterPlan(
+    job: SheetJob,
+    size: PageSize,
+    grid: TileGrid,
+    pageDigits: number,
+    denominator: number,
+  ): TileFooterPlan {
+    const page = widestPageLabel(pageDigits);
+    const tiles = gridTiles(grid);
+    const besideFits = (line: string, name: string): boolean =>
+      this.typeface.widthMm(line, job.type.smallMm) <= this.besideWidthMm(job, size, name);
+    const tileBeside = tiles.every(([column, row]) =>
+      besideFits(tileLine(grid, column, row, page), grid.name(column, row)),
+    );
+    const joinsBeside = tiles.every(([column, row]) =>
+      besideFits(joinsLine(grid, column, row), grid.name(column, row)),
+    );
+    const placement = { tileBeside, joinsBeside, pageDigits, heightMm: 0 };
+    const belowMm = Math.max(
+      ...tiles.map(
+        ([column, row]) =>
+          job.blocks.footerLines(
+            this.tileFooterLines(job, grid, column, row, page, placement, denominator).below,
+            size.widthMm - 2 * PAPER_MARGIN_MM,
+          ).height,
+      ),
+    );
+    return { ...placement, heightMm: job.tileNameRowMm + belowMm + job.mm(FOOTER_PAD_MM) };
+  }
+
+  private tileFooterLines(
+    job: SheetJob,
+    grid: TileGrid,
+    column: number,
+    row: number,
+    page: string,
+    plan: TileFooterPlan,
+    denominator: number,
+  ): TileFooterLines {
+    const tile = tileLine(grid, column, row, page);
+    const joins = joinsLine(grid, column, row);
+    return {
+      beside: [...(plan.tileBeside ? [tile] : []), ...(plan.joinsBeside ? [joins] : [])],
+      below: [
+        ...(plan.tileBeside ? [] : [tile]),
+        ...(plan.joinsBeside ? [] : [joins]),
+        `${job.title} · ${scaleText(denominator)}, ${PRINT_AT_100}`,
+        job.sheet.disclaimer,
+        SHEET_CREDIT,
+      ],
+    };
+  }
+
+  private besideLeftMm(job: SheetJob, name: string): number {
+    return (
+      PAPER_MARGIN_MM + this.typeface.widthMm(name, job.type.titleMm) + job.mm(TILE_NAME_GAP_MM)
+    );
+  }
+
+  private besideWidthMm(job: SheetJob, size: PageSize, name: string): number {
+    const barLeft = size.widthMm - PAPER_MARGIN_MM - CHECK_BAR_MM;
+    return barLeft - GAP_MM - this.besideLeftMm(job, name);
   }
 
   private bodyArea(
@@ -896,6 +1058,7 @@ export class SheetComposer implements ISheetComposer {
     drawing: SheetDrawing,
     labels: TileLabeller,
     grid: TileGrid,
+    plan: TileFooterPlan,
     column: number,
     row: number,
   ): PageDraft {
@@ -945,7 +1108,7 @@ export class SheetComposer implements ISheetComposer {
           box: { x: at[0], y: at[1], width: window.width, height: window.height },
         },
       ],
-      footer: { kind: "tile", grid, column, row, denominator: drawing.denominator },
+      footer: { kind: "tile", grid, column, row, denominator: drawing.denominator, plan },
     };
   }
 
@@ -1041,8 +1204,14 @@ export class SheetComposer implements ISheetComposer {
       case "disclaimer":
         return [
           text(
-            [WHOLE_MARGIN_MM, heightMm - WHOLE_MARGIN_MM],
+            [WHOLE_MARGIN_MM, heightMm - WHOLE_MARGIN_MM - SMALL_MM * LINE_SPACING],
             sheet.disclaimer,
+            job.blocks.footerStyle,
+            "footer",
+          ),
+          text(
+            [WHOLE_MARGIN_MM, heightMm - WHOLE_MARGIN_MM],
+            SHEET_CREDIT,
             job.blocks.footerStyle,
             "footer",
           ),
@@ -1050,7 +1219,11 @@ export class SheetComposer implements ISheetComposer {
       case "page": {
         const width = widthMm - 2 * PAPER_MARGIN_MM;
         const block = job.blocks.footerLines(
-          [`${job.title} · ${footer.label} · page ${number} of ${total}`, sheet.disclaimer],
+          [
+            `${job.title} · ${footer.label} · page ${number} of ${total}`,
+            sheet.disclaimer,
+            SHEET_CREDIT,
+          ],
           width,
         );
         return [
@@ -1073,31 +1246,23 @@ export class SheetComposer implements ISheetComposer {
     number: number,
     total: number,
   ): DrawItem[] {
-    const { grid, column, row, denominator } = footer;
+    const { grid, column, row, denominator, plan } = footer;
     const { type } = job;
     const name = grid.name(column, row);
-    const top = size.heightMm - PAPER_MARGIN_MM - job.tileFooterMm + job.mm(1);
-    const nameWidth = this.typeface.widthMm(name, type.titleMm);
-    const left = PAPER_MARGIN_MM + nameWidth + job.mm(TILE_NAME_GAP_MM);
+    const top = size.heightMm - PAPER_MARGIN_MM - plan.heightMm + job.mm(1);
+    const left = this.besideLeftMm(job, name);
     const barLeft = size.widthMm - PAPER_MARGIN_MM - CHECK_BAR_MM;
-    const neighbours = grid.neighbours(column, row);
-    const sides = [
-      neighbours.left === null ? null : `left ${neighbours.left}`,
-      neighbours.right === null ? null : `right ${neighbours.right}`,
-      neighbours.above === null ? null : `above ${neighbours.above}`,
-      neighbours.below === null ? null : `below ${neighbours.below}`,
-    ].filter((side) => side !== null);
-    const beside = job.blocks.footerLines(
-      [
-        `tile ${name} · column ${column + 1} of ${grid.columns}, row ${row + 1} of ${grid.rows} · page ${number} of ${total}`,
-        sides.length === 0 ? "a single page" : `joins ${sides.join(", ")}`,
-      ].map((line) => this.typeface.fitted(line, type.smallMm, barLeft - GAP_MM - left)),
-      barLeft - GAP_MM - left,
+    const lines = this.tileFooterLines(
+      job,
+      grid,
+      column,
+      row,
+      pageLabel(number, total),
+      plan,
+      denominator,
     );
-    const below = job.blocks.footerLines(
-      [`${job.title} · ${scaleText(denominator)}, ${PRINT_AT_100}`, job.sheet.disclaimer],
-      size.widthMm - 2 * PAPER_MARGIN_MM,
-    );
+    const beside = job.blocks.footerLines(lines.beside, barLeft - GAP_MM - left);
+    const below = job.blocks.footerLines(lines.below, size.widthMm - 2 * PAPER_MARGIN_MM);
     const tick = job.mm(CHECK_TICK_MM);
     const barY = top + type.smallMm * LINE_SPACING + tick;
     return [
@@ -1108,7 +1273,7 @@ export class SheetComposer implements ISheetComposer {
         "tile-name",
       ),
       placed("footer", beside, [left, top]),
-      placed("footer", below, [PAPER_MARGIN_MM, top + beside.height]),
+      placed("footer", below, [PAPER_MARGIN_MM, top + job.tileNameRowMm]),
       group("check-bar", [
         {
           kind: "line",
