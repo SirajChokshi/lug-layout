@@ -412,6 +412,7 @@ export {
   playCommandEnabled,
   runsDuringPlay,
   PLAY_THROTTLE_STEP_LDU_PER_S,
+  pickPlacement,
   runEditorAction,
   runPlayAction,
   shellModeCommand,

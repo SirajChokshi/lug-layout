@@ -2,12 +2,14 @@ import { inject, injectable } from "inversify";
 import type { IEditorCamera, WheelInput } from "../camera/editor-camera.ts";
 import type { ScreenRect } from "../camera/safe-insets.ts";
 import { TwoFingerTouch } from "../camera/two-finger-touch.ts";
+import type { PlacementKey } from "@brr/domain";
 import {
   commandEnabled,
   commandForKey,
   commandSpec,
   isPlayCommand,
   isShellCommand,
+  pickPlacement,
   runEditorAction,
   runPlayAction,
   type CommandId,
@@ -95,6 +97,7 @@ export interface IInputController {
   pinch(scaleRatio: number): void;
   doubleClick(pointer: PointerInput): void;
   run(id: RunnableCommandId, eventTimeMs: number): void;
+  pickPlacement(key: PlacementKey): void;
 }
 
 const SPACE = " ";
@@ -313,6 +316,10 @@ export class InputController implements IInputController {
 
   run(id: RunnableCommandId, eventTimeMs: number): void {
     this.runMatch({ id }, eventTimeMs);
+  }
+
+  pickPlacement(key: PlacementKey): void {
+    pickPlacement(this.editor, this.camera, key);
   }
 
   private runMatch(match: CommandMatch, eventTimeMs: number): void {

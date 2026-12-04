@@ -209,9 +209,8 @@ export function CommandPalette({
       return;
     }
     if (result.kind === "placed") {
-      editor.selectPlacements([result.key]);
       onClose();
-      input.run("focus", eventTimeMs);
+      input.pickPlacement(result.key);
       return;
     }
     if (!result.enabled) return;
