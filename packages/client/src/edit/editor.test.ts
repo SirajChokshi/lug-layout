@@ -43,18 +43,12 @@ import {
   type ChunkInstances,
   type ChunkTier,
   type FarModelPlacement,
-  type GhostGlyphs,
-  type GhostSideMarks,
-  type GhostVerdict,
-  type GroundSettings,
   type ISceneBackend,
-  type LookSettings,
   type NeededMeshListener,
   type PaletteLevel,
   type PartMeshUpdate,
   type PartPalette,
   type RebaseEvent,
-  type TrackEndMarker,
 } from "@brr/render";
 import {
   CandidatePoses,
@@ -128,6 +122,14 @@ import { MAIN_PLAN_LAYERS } from "../sheets/sheet-sets.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import {
+  BundleDirectoryFetcher,
+  HeadlessBackend,
+  NDC_SPAN_LDU,
+  NO_LOOK,
+  RAY_HEIGHT_LDU,
+  type AimedBackend,
+} from "./headless-editor.test-support.ts";
 import {
   commandEnabled,
   commandForKey,
@@ -227,7 +229,6 @@ import type { ISmartTrackStore } from "./smart-track-store.ts";
 const TRACK_SYSTEM = "ldraw:74746";
 const TRACK_ITEM_ID = trackToolId(TRACK_SYSTEM);
 
-const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const PLACEABLE_SET = "7936-1";
 const PLAIN_MODULE_MODEL = "terrain-module";
 const USER_FILE_MODELS: ReadonlyArray<string> = [PLAIN_MODULE_MODEL];
@@ -245,34 +246,13 @@ function isUserFileModel(name: string): boolean {
   return USER_FILE_MODELS.includes(name);
 }
 const OPEN_TABLE_X = 2_560;
-const RAY_HEIGHT_LDU = 10_000;
 const NO_LATTICE_REASON = "off the stud grid";
-const NDC_SPAN_LDU = 4_000;
 const STUD = 20;
 const STUDLESS_SET = "10016-1";
-const NO_LOOK: LookSettings = {
-  plastic: false,
-  gtao: false,
-  outlines: false,
-  bevel: false,
-  shadows: false,
-  oit: false,
-};
 const BASEPLATE = "ldraw:3811@2";
 const USER_BRICK = "brick-2x4";
 const HELD_BRICK = `omr:${USER_BRICK}`;
 const DUAL_CARRIAGEWAY = "ldraw:30225b@72";
-
-class BundleDirectoryFetcher implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, bundleRoot));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-
-  async text(path: string): Promise<string> {
-    return readFile(new URL(path, bundleRoot), "utf8");
-  }
-}
 
 class CatalogWithoutColor extends BundleDirectoryFetcher {
   constructor(
@@ -459,162 +439,6 @@ class ModelSubsetLoader implements IPartBundleLoader {
 
   loadElementExistence(lod: BundleLod): Promise<ElementExistenceFile | null> {
     return this.loader.loadElementExistence(lod);
-  }
-}
-
-interface AimedBackend {
-  aim(x: number, z: number, slope?: number): void;
-}
-
-class HeadlessBackend implements ISceneBackend {
-  async init(): Promise<BackendInfo> {
-    return {
-      requestedApi: "webgl2",
-      activeApi: "webgl2",
-      adapter: "none",
-      backgroundSrgb: 0,
-      look: NO_LOOK,
-    };
-  }
-  readonly partIds: string[] = [];
-  readonly chunks = new Map<number, ChunkInstances>();
-  readonly chunksSet: number[] = [];
-  readonly farModels = new Map<number, FarModelPlacement>();
-  private readonly detailedMeshes: PartMesh[] = [];
-  setPalette(palette: PartPalette): void {
-    this.partIds.splice(0, this.partIds.length, ...palette.detailed.parts.map((part) => part.id));
-    this.detailedMeshes.splice(
-      0,
-      this.detailedMeshes.length,
-      ...palette.detailed.parts.map((part) => part.mesh),
-    );
-  }
-  addParts(parts: ReadonlyArray<PartAsset>): void {
-    this.partIds.push(...parts.map((part) => part.id));
-    this.detailedMeshes.push(...parts.map((part) => part.mesh));
-  }
-  setPartMeshes(updates: ReadonlyArray<PartMeshUpdate>): void {
-    for (const { index, level, part } of updates) {
-      if (level === "detailed") this.detailedMeshes[index] = part.mesh;
-    }
-  }
-  trianglesOf(partId: string): number {
-    const mesh = this.detailedMeshes[this.partIds.indexOf(partId)];
-    return mesh?.groups.reduce((sum, group) => sum + group.indices.length / 3, 0) ?? 0;
-  }
-  setFarStuds(): void {}
-  setFarModelMesh(): void {}
-  setColors(): void {}
-  setChunk(key: number, chunk: ChunkInstances): void {
-    this.chunks.set(key, chunk);
-    this.chunksSet.push(key);
-  }
-  deleteChunk(key: number): void {
-    this.chunks.delete(key);
-  }
-  setNeededMeshListener(): void {}
-  ghostInstances = 0;
-  ghostPlanSprite: number | null = null;
-  ghostSides: GhostSideMarks | null = null;
-  ghostColors: ReadonlyArray<number> = [];
-  ghost: { readonly x: number; readonly z: number; readonly rot: number } | null = null;
-  readonly ghostPose: number[] = [];
-  setGhost(
-    model: ChunkInstances | null,
-    planSprite?: number | null,
-    _glyphs?: GhostGlyphs | null,
-    sides?: GhostSideMarks | null,
-  ): void {
-    this.ghostInstances = model?.count ?? 0;
-    this.ghostPlanSprite = planSprite ?? null;
-    this.ghostSides = sides ?? null;
-    this.ghostColors = model ? Array.from(model.colorIndex.subarray(0, model.count)) : [];
-    this.ghost = null;
-  }
-  placeGhost(x: number, yLdu: number, z: number, rot: number): void {
-    this.ghost = { x, z, rot };
-    this.ghostPose.splice(0, this.ghostPose.length, x, yLdu, z, rot);
-  }
-  selectionBoxes = 0;
-  setSelectionBoxes(boxes: ReadonlyArray<unknown>): void {
-    this.selectionBoxes = boxes.length;
-  }
-  verdict: GhostVerdict | null = null;
-  setGhostVerdict(verdict: GhostVerdict | null): void {
-    this.verdict = verdict;
-  }
-  setPlanOverlays(): void {}
-  setMarkers(): void {}
-  trackEnds: ReadonlyArray<TrackEndMarker> = [];
-  setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void {
-    this.trackEnds = markers;
-  }
-  ground: GroundSettings | null = null;
-  setGround(ground: GroundSettings | null): void {
-    this.ground = ground;
-  }
-  readonly vehicles = new Map<number, ReadonlyArray<number>>();
-  readonly vehicleModels = new Map<number, ChunkInstances>();
-  setVehicle(vehicle: number, model: ChunkInstances): void {
-    this.vehicles.set(vehicle, []);
-    this.vehicleModels.set(vehicle, model);
-  }
-  setVehiclePose(vehicle: number, x: number, y: number, z: number, yaw: number): void {
-    this.vehicles.set(vehicle, [x, y, z, yaw]);
-  }
-  deleteVehicle(vehicle: number): void {
-    this.vehicles.delete(vehicle);
-    this.vehicleModels.delete(vehicle);
-  }
-  setIssueBoxes(): void {}
-  setGuides(): void {}
-  setNoteShapes(): void {}
-  projectToNdc(): void {}
-  private aimX = 0;
-  private aimZ = 0;
-  private aimSlope = 0;
-  viewHalfWidthLdu = NDC_SPAN_LDU;
-  aim(x: number, z: number, slope = 0): void {
-    this.aimX = x;
-    this.aimZ = z;
-    this.aimSlope = slope;
-  }
-  camera: ViewCamera | null = null;
-  rayThrough(ndcX: number, ndcY: number, out: Float64Array): void {
-    if (this.camera) {
-      this.camera.rayThrough(ndcX, ndcY, out);
-      return;
-    }
-    const back = this.aimSlope * RAY_HEIGHT_LDU;
-    out.set([
-      this.aimX + ndcX * this.viewHalfWidthLdu,
-      RAY_HEIGHT_LDU,
-      this.aimZ - ndcY * NDC_SPAN_LDU + back,
-      0,
-      -1,
-      -this.aimSlope,
-    ]);
-  }
-  setView(): void {}
-  resize(): void {}
-  onRender: (() => void) | null = null;
-  renderFrame(): void {
-    this.onRender?.();
-  }
-  needsFrame(): boolean {
-    return true;
-  }
-  async waitForGpu(): Promise<void> {}
-  rebaseLog(): ReadonlyArray<RebaseEvent> {
-    return [];
-  }
-  bufferMemory(): BufferMemory {
-    return { vertexIndexBytes: 0, otherBytes: 0 };
-  }
-  forceTier(): void {}
-  setFarModel(id: number, placement: FarModelPlacement | null): void {
-    if (placement) this.farModels.set(id, placement);
-    else this.farModels.delete(id);
   }
 }
 

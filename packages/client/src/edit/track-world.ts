@@ -841,12 +841,12 @@ export class TrackWorld implements ITrackWorld {
     return drawing;
   }
 
-  private readonly meetsModel: ModelMeets = (owner, part, placement, yPlates) => {
+  private readonly meetsModel: ModelMeets = (owner, part, xStuds, zStuds, heading, yPlates) => {
     const model = this.placed.models()[owner];
     if (!model) return true;
     const solids = this.catalog.partSolids();
     const piece = this.posedPiece;
-    writePieceSolidMatrix(piece.matrices, part, placement, yPlates);
+    writePieceSolidMatrix(piece.matrices, part, xStuds, zStuds, heading, yPlates);
     piece.partIndex[0] = part.partIndex;
     posedBoxBounds(piece.matrices, 0, solids.box(part.partIndex), 0, piece.boxes, 0);
     piece.bounds.set(piece.boxes);

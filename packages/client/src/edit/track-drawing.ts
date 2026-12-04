@@ -115,6 +115,7 @@ import {
   type ResumableClearClosure,
   LAID_TRACK_OWNER,
   NO_TRACK_INSTANCE,
+  ObstacleSkips,
   type NetworkMember,
   type ClearedBlock,
 } from "@brr/domain";
@@ -134,7 +135,10 @@ import {
   posesJoin16,
   pose16,
   pose16Equals,
+  ZETA16_COEFFICIENT_COUNT,
+  coefficientStudsInto,
   zeta16,
+  zeta16CoefficientsInto,
   zeta16Direction,
   zeta16ToStuds,
   type Pose16,
@@ -267,7 +271,6 @@ const BETWEEN_CANDIDATES = 3;
 const REACH_CANDIDATES = 32;
 const ENDS_PER_RUN = 2;
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
-const NO_SKIPPED: ReadonlyArray<number> = [];
 const NO_OWNERS: ReadonlySet<number> = new Set();
 const PIECE_BOX_FLOATS = 6;
 
@@ -450,7 +453,9 @@ export interface LiftedPiece {
 export type ModelMeets = (
   owner: number,
   part: KitPart,
-  placement: Pose16,
+  xStuds: number,
+  zStuds: number,
+  heading: number,
   yPlates: number,
 ) => boolean;
 
@@ -891,19 +896,27 @@ function writeMatrix(
 export function writePieceSolidMatrix(
   out: Float64Array,
   part: KitPart,
-  placement: Pose16,
+  xStuds: number,
+  zStuds: number,
+  heading: number,
   yPlates: number,
 ): void {
-  const { x, z, c, s } = partTransform(placement, part.piece.partFrame);
+  const frame = part.piece.partFrame;
+  const { x: cosTheta, z: sinTheta } = zeta16Direction(heading);
+  const offset = frame.headingHalfSteps * HALF_STEP_RADIANS;
+  const cosHalf = Math.cos(offset);
+  const sinHalf = Math.sin(offset);
+  const c = cosTheta * cosHalf - sinTheta * sinHalf;
+  const s = sinTheta * cosHalf + cosTheta * sinHalf;
   out.fill(0);
   out[0] = c;
   out[2] = -s;
-  out[3] = x;
+  out[3] = xStuds * STUD_LDU + cosTheta * frame.xLdu - sinTheta * frame.zLdu;
   out[5] = 1;
   out[7] = part.yLdu + yPlates * PLATE_LDU;
   out[8] = s;
   out[10] = c;
-  out[11] = z;
+  out[11] = zStuds * STUD_LDU + sinTheta * frame.xLdu + cosTheta * frame.zLdu;
 }
 
 function partCentre(placed: Placed): { readonly x: number; readonly z: number } {
@@ -1157,6 +1170,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private loopsViewAt = -1;
   private loopsView: TrackLoopsView | null = null;
   private modelMeets: ModelMeets | null = null;
+  private readonly clearedFor = new WeakMap<DragField, ClearedBlock>();
+  private readonly blockSkips = new ObstacleSkips();
+  private readonly pieceCoefficients = new Float64Array(ZETA16_COEFFICIENT_COUNT);
+  private readonly pieceStuds = new Float64Array(2);
   private smartOn = false;
   private smartPartList: ReadonlyArray<SmartPart> | null = null;
   private readonly smartFits = new Map<string, ReadonlyArray<SmartFit>>();
@@ -1751,16 +1768,49 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   private clearedBlock(field: DragField): ClearedBlock | null {
-    const meets = this.modelMeets;
-    if (!meets) return null;
-    return (blocker, move, end) => {
-      const owner = field.solidOwner(blocker);
-      const placed = owner === NO_OBSTACLE ? undefined : layMoves(end, [move]).placed[0];
-      if (!placed || meets(owner, this.movePart(move), placed.placement, this.dragPlates)) {
-        return null;
-      }
-      return field.ownedIds(NO_PLACEMENTS, new Set([owner]));
+    if (!this.modelMeets) return null;
+    const known = this.clearedFor.get(field);
+    if (known) return known;
+    const cleared: ClearedBlock = (blocker, move, placement, heading, skips) => {
+      coefficientStudsInto(placement, 0, this.pieceStuds, 0);
+      return this.clearsModel(
+        field,
+        blocker,
+        this.movePart(move),
+        this.pieceStuds[0] ?? 0,
+        this.pieceStuds[1] ?? 0,
+        heading,
+        this.dragPlates,
+        skips,
+      );
     };
+    this.clearedFor.set(field, cleared);
+    return cleared;
+  }
+
+  private clearsModel(
+    field: DragField,
+    blocker: number,
+    part: KitPart,
+    xStuds: number,
+    zStuds: number,
+    heading: number,
+    yPlates: number,
+    skips: ObstacleSkips,
+  ): boolean {
+    const owner = field.solidOwner(blocker);
+    const meets = this.modelMeets;
+    if (owner === NO_OBSTACLE || !meets || meets(owner, part, xStuds, zStuds, heading, yPlates)) {
+      return false;
+    }
+    field.pushOwnerIds(owner, skips);
+    return true;
+  }
+
+  private placementStuds(placement: Pose16): Float64Array {
+    zeta16CoefficientsInto(placement.position, this.pieceCoefficients, 0);
+    coefficientStudsInto(this.pieceCoefficients, 0, this.pieceStuds, 0);
+    return this.pieceStuds;
   }
 
   private smartRun({ canLift, thirdParty }: SmartDragOptions): SmartRun {
@@ -2238,21 +2288,32 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const part = this.pieceByIndex(catalogIndex);
     const joined = this.joinedAt(field, part.def.connectors, placement, yPlates, rise, moving);
     const { outline, box } = this.headingOutline(part, placement.heading);
-    const at = zeta16ToStuds(placement.position);
+    const studs = this.placementStuds(placement);
+    const xStuds = studs[0] ?? 0;
+    const zStuds = studs[1] ?? 0;
     const skipping = this.skippedIds(field, moving, movingOwners);
-    const blockerSkipping = (skipped: ReadonlyArray<number>): number =>
-      field.clearance.blockerExcept(
-        outline,
-        box,
-        at.x * STUD_LDU,
-        at.z * STUD_LDU,
-        joined,
-        skipped.length === 0 ? skipping : [...Array.from(skipping), ...skipped],
-      );
     const blocker =
       rise === 0
-        ? this.meetingBlocker(field, part, placement, yPlates, blockerSkipping)
-        : blockerSkipping(NO_SKIPPED);
+        ? this.meetingBlocker(
+            field,
+            part,
+            xStuds,
+            zStuds,
+            placement.heading,
+            yPlates,
+            outline,
+            box,
+            joined,
+            skipping,
+          )
+        : field.clearance.blockerExcept(
+            outline,
+            box,
+            xStuds * STUD_LDU,
+            zStuds * STUD_LDU,
+            joined,
+            skipping,
+          );
     return field.describe(blocker);
   }
 
@@ -2726,26 +2787,57 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const part = this.movePart(move);
     const exceptA = field.pieceOwner(this.endOwners[from]);
     const exceptB = joins === null ? NO_OBSTACLE : field.pieceOwner(this.endOwners[joins]);
-    const blocker = this.meetingBlocker(field, part, placed.placement, startPlates, (skipped) =>
-      field.clearance.pieceBlocker(part.outline, placed.placement, exceptA, exceptB, skipped),
-    );
-    return field.describe(blocker);
+    const studs = this.placementStuds(placed.placement);
+    const xStuds = studs[0] ?? 0;
+    const zStuds = studs[1] ?? 0;
+    const skips = this.blockSkips;
+    skips.clear();
+    for (;;) {
+      const blocker = field.clearance.pieceBlocker(
+        part.outline,
+        placed.placement,
+        exceptA,
+        exceptB,
+        skips.ids,
+        skips.length,
+      );
+      const heading = placed.placement.heading;
+      if (!this.clearsModel(field, blocker, part, xStuds, zStuds, heading, startPlates, skips)) {
+        return field.describe(blocker);
+      }
+    }
   }
 
   private meetingBlocker(
     field: DragField,
     part: KitPart,
-    placement: Pose16,
+    xStuds: number,
+    zStuds: number,
+    heading: number,
     yPlates: number,
-    blockerSkipping: (skipped: ReadonlyArray<number>) => number,
+    outline: Float64Array,
+    box: Float64Array,
+    joined: ArrayLike<number>,
+    skipping: ArrayLike<number>,
   ): number {
-    const skipped: number[] = [];
+    const skips = this.blockSkips;
+    skips.clear();
+    skips.pushAll(skipping);
+    const x = xStuds * STUD_LDU;
+    const z = zStuds * STUD_LDU;
     for (;;) {
-      const blocker = blockerSkipping(skipped);
-      const owner = field.solidOwner(blocker);
-      const meets = this.modelMeets;
-      if (owner === NO_OBSTACLE || !meets || meets(owner, part, placement, yPlates)) return blocker;
-      skipped.push(...field.ownedIds(NO_PLACEMENTS, new Set([owner])));
+      const blocker = field.clearance.blockerExcept(
+        outline,
+        box,
+        x,
+        z,
+        joined,
+        skips.ids,
+        skips.length,
+      );
+      if (!this.clearsModel(field, blocker, part, xStuds, zStuds, heading, yPlates, skips)) {
+        return blocker;
+      }
     }
   }
 

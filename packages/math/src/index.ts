@@ -17,6 +17,7 @@ export { assertChunkInRange, chunkKey, chunkOf } from "./chunk-key.ts";
 export { planeHypot, planeHypotInto } from "./plane-hypot.ts";
 export {
   addZeta16,
+  coefficientStudsInto,
   conjugateZeta16,
   multiplyZeta16,
   normalizeHeading16,
@@ -27,6 +28,7 @@ export {
   ZETA16_ORDER,
   ZETA16_ZERO,
   zeta16Equals,
+  zeta16CoefficientsInto,
   zeta16Direction,
   zeta16ToStuds,
   type PlaneStuds,

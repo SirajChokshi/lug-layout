@@ -438,6 +438,7 @@ export {
 export {
   NO_OBSTACLE,
   OUTLINE_BOX_FLOATS,
+  ObstacleSkips,
   RUN_CROSSING,
   TrackClearance,
   footprintOutline,
