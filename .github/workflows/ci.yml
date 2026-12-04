@@ -167,6 +167,8 @@ jobs:
         with:
           name: library-connector-records
           path: tools/asset-pipeline/dist/library-connectors
+      - name: Install Mesa's lavapipe Vulkan driver, so Chrome presents WebGPU without a GPU
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mesa-vulkan-drivers
       - run: pnpm turbo run e2e -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
         env:
           LIBRARY_BAKE_REQUEST_LOG: ${{ runner.temp }}/library-bake-requests.txt
