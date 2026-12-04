@@ -139,7 +139,9 @@ test("a model import that fails names its file in the World menu and in its noti
 
   await page.locator("input.model-file-import").setInputFiles(failing);
 
-  await expect(page.locator(".world-menu .world-outcome strong")).toHaveText(failed);
+  await expect(page.locator('.world-menu .model-import[data-status="refused"] p')).toContainText(
+    `${failed}: `,
+  );
   await expect(page.locator(".toast", { hasText: `${failed}: ` })).toHaveCount(1);
 });
 
@@ -376,7 +378,7 @@ test("a file whose submodels place each other in a loop is refused, naming the l
   await writeFile(file, loopingModel());
   await page.locator("input.model-file-import").setInputFiles(file);
 
-  await expect(page.locator(".world-menu .world-outcome span")).toContainText(
+  await expect(page.locator('.world-menu .model-import[data-status="refused"] p')).toContainText(
     "submodels refer to each other in a loop: left.ldr → right.ldr → left.ldr",
   );
   expect(await editor.poses()).toEqual([]);
