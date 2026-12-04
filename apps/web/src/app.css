@@ -86,6 +86,9 @@ footer {
   --library-reach: var(--left-column);
   --centre-left: calc(var(--library-reach) + var(--panel-gap));
   --centre-right: calc(var(--side-column) + var(--panel-gap));
+  --hud-dock-height: 66px;
+  --hud-hint-row: 18px;
+  --hud-hotbar-share: 50%;
   --scale-bar-block: 36px;
   --tool-hud-block: 0px;
   --target-floor: 24px;
