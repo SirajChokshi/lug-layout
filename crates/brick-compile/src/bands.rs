@@ -1,7 +1,7 @@
-use crate::affine::{Affine, Vec3};
 use crate::flatten::{ReferenceSpan, Triangle};
-use crate::identify::{identifies, IDENTIFY_LDU};
 use crate::technic::is_circular_primitive;
+use brick_math::affine::{Affine, Vec3};
+use brick_math::identify::{identifies, IDENTIFY_LDU};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RoundBand {

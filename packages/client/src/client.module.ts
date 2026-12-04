@@ -31,6 +31,7 @@ import { ScaleBar } from "./camera/scale-bar.ts";
 import { CachingAssetFetcher } from "./catalog/caching-asset-fetcher.ts";
 import { CatalogSearch } from "./catalog/catalog-search.ts";
 import { LibraryPartPlacer } from "./catalog/library-part-placer.ts";
+import { LibraryPartIndexSource } from "./catalog/library-part-index-source.ts";
 import { LibraryPartSearch } from "./catalog/library-part-search.ts";
 import { OmrSetPlacer } from "./catalog/omr-set-placer.ts";
 import { AssemblyPlacer } from "./catalog/assembly-placer.ts";
@@ -137,6 +138,7 @@ import {
   LIBRARY_CONNECTORS_BASE_URL,
   SHADOW_LIBRARY_BASE_URL,
   LIBRARY_PART_PLACER,
+  LIBRARY_PART_INDEX_SOURCE,
   LIBRARY_PART_SEARCH,
   OMR_SET_PLACER,
   ASSEMBLY_PLACER,
@@ -296,6 +298,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(HOTBAR).to(HotbarService).inSingletonScope();
   bind(NOTICES).to(NoticeService).inSingletonScope();
   bind(PALETTE_THUMBNAILS).to(PaletteThumbnails).inSingletonScope();
+  bind(LIBRARY_PART_INDEX_SOURCE).to(LibraryPartIndexSource).inSingletonScope();
   bind(LIBRARY_PART_SEARCH).to(LibraryPartSearch).inSingletonScope();
   bind(COMMAND_LIBRARY_PART_SEARCH).to(LibraryPartSearch).inSingletonScope();
   bind(LIBRARY_PART_PLACER).to(LibraryPartPlacer).inSingletonScope();

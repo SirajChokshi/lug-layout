@@ -1,11 +1,12 @@
-import { LIBRARY_PART_CATALOG, type ILibraryPartCatalog } from "@brr/catalog";
 import { inject, injectable } from "inversify";
 import { errorText } from "../edit/error-text.ts";
-import {
+import { LIBRARY_PART_INDEX_SOURCE } from "../tokens.ts";
+import type { ILibraryPartIndexSource } from "./library-part-index-source.ts";
+import type {
+  LibraryPartHit,
   LibraryPartIndex,
-  type LibraryPartHit,
-  type LibraryPartShelf,
-  type LibraryPartView,
+  LibraryPartShelf,
+  LibraryPartView,
 } from "./library-part-index.ts";
 import { LibraryQuery } from "./library-query.ts";
 
@@ -52,7 +53,9 @@ export class LibraryPartSearch implements ILibraryPartSearch {
     error: null,
   };
 
-  constructor(@inject(LIBRARY_PART_CATALOG) private readonly catalog: ILibraryPartCatalog) {}
+  constructor(
+    @inject(LIBRARY_PART_INDEX_SOURCE) private readonly source: ILibraryPartIndexSource,
+  ) {}
 
   view(): LibrarySearchView {
     return this.state;
@@ -64,11 +67,16 @@ export class LibraryPartSearch implements ILibraryPartSearch {
   }
 
   part(id: string): LibraryPartView | null {
-    return this.index?.part(id) ?? null;
+    return (this.index ?? this.source.built())?.part(id) ?? null;
   }
 
   open(): void {
     if (this.index !== null || this.absent || this.loading !== null) return;
+    const built = this.source.built();
+    if (built !== null) {
+      this.set(this.adopted(built));
+      return;
+    }
     this.set({ ...this.state, status: "loading", error: null });
     void this.load();
   }
@@ -90,21 +98,30 @@ export class LibraryPartSearch implements ILibraryPartSearch {
       this.set(this.searched(this.index, query));
       return;
     }
+    const built = this.source.built();
+    if (built !== null) {
+      this.set(this.adopted(built));
+      return;
+    }
     this.set({ ...this.state, query: trimmed, status: "loading", hits: [], total: 0, error: null });
     void this.load();
   }
 
+  private adopted(index: LibraryPartIndex): LibrarySearchView {
+    this.index = index;
+    return { ...this.searched(index, this.query), shelves: index.shelves() };
+  }
+
   private load(): Promise<void> {
-    this.loading ??= this.catalog.load().then(
-      (list) => {
+    this.loading ??= this.source.index().then(
+      (index) => {
         this.loading = null;
-        if (list === null) {
+        if (index === null) {
           this.absent = true;
           this.set({ ...this.state, status: "off", hits: [], total: 0 });
           return;
         }
-        this.index = new LibraryPartIndex(list);
-        this.set({ ...this.searched(this.index, this.query), shelves: this.index.shelves() });
+        this.set(this.adopted(index));
       },
       (error: unknown) => {
         this.loading = null;
