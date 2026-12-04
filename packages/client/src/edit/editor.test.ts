@@ -45,6 +45,7 @@ import {
   type BufferMemory,
   type ChunkInstances,
   type ChunkTier,
+  type EdgeMarker,
   type FarModelPlacement,
   type GhostGlyphs,
   type GhostSideMarks,
@@ -199,7 +200,6 @@ import type { ShoppingGroup } from "../bom/shopping-list.ts";
 import type { IConnectorTables, PlaceableConnectorTables } from "../connect/connector-tables.ts";
 import { loadCatalogItem } from "../catalog/catalog-item.test-support.ts";
 import { chainedPoses, instancesAt } from "../connect/track-instances.test-support.ts";
-import { rampChunkKey } from "./crossing-ramps.ts";
 import { BOX_FLOATS } from "./local-box.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { EditorSnapshot, IEditor } from "./editor.ts";
@@ -552,7 +552,10 @@ class HeadlessBackend implements ISceneBackend {
     this.verdict = verdict;
   }
   setPlanOverlays(): void {}
-  setMarkers(): void {}
+  markers: ReadonlyArray<EdgeMarker> = [];
+  setMarkers(markers: ReadonlyArray<EdgeMarker>): void {
+    this.markers = markers;
+  }
   trackEnds: ReadonlyArray<TrackEndMarker> = [];
   setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void {
     this.trackEnds = markers;
@@ -18986,9 +18989,59 @@ function pick<T>(choices: ReadonlyArray<T>, random: () => number): T {
   return choice;
 }
 
-const RAMP_CHUNK_KEYS_BELOW = rampChunkKey(0, 0) / 2;
+it("places a level crossing's suggested ramps as real ramp parts in one undoable edit, over a user's own road plate file crossed by a user's own file of 9V straights, and counts them placed instead of suggested", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const place = placer(editor, backend);
+  const road = await importUserFile(
+    editor,
+    "my-road.ldr",
+    userRoadFile("my-road.ldr", ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat"]),
+  );
+  const run = await importUserFile(
+    editor,
+    "my-crossing-run.ldr",
+    userRoadFile("my-crossing-run.ldr", [
+      "1 72 -320 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 72 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 72 320 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    ]),
+  );
+  await place(road, 0, 0);
+  await place(run, 0, 0);
+  editor.chooseItem(null);
+  const crossing = () => {
+    const [view] = editor.snapshot().track?.crossings ?? [];
+    return { suggested: view?.suggested, placed: view?.placed, outlined: rampOutlines(backend) };
+  };
+  const before = { placements: editor.snapshot().placements, ...crossing() };
+  const placed = await editor.placeCrossingRamps(0, 0);
+  const after = { placements: editor.snapshot().placements, ...crossing() };
+  const { refs, placements } = editor.dump();
+  const ramps = placements.refId
+    .map((ref) => refs[ref] ?? "")
+    .filter((item) => item !== road && item !== run)
+    .map((item) => editor.snapshot().catalog.find((entry) => entry.id === item)?.label);
+  editor.undo(0);
+  const undone = { placements: editor.snapshot().placements, ...crossing() };
 
-it("opens a world of track over a baseplate without ever drawing ramps for a crossing it doesn't have, though the world it replaces had a road where that track runs", async () => {
+  expect(before.suggested).toBeGreaterThan(0);
+  expect({ before, placed, after, ramps, undone }).toEqual({
+    before: { placements: 2, suggested: before.suggested, placed: 0, outlined: 4 * placed },
+    placed: before.suggested,
+    after: { placements: 2 + placed, suggested: 0, placed, outlined: 0 },
+    ramps: Array.from(
+      { length: placed },
+      () => "4515 Slope Brick 10 6 x 8 in Dark Bluish Grey.ldr",
+    ),
+    undone: before,
+  });
+}, 180_000);
+
+function rampOutlines(backend: HeadlessBackend): number {
+  return backend.markers.filter((marker) => marker.kind === "ramp").length;
+}
+
+it("opens a world of track over a baseplate without drawing ramps for a crossing it doesn't have, though the world it replaces had a road where that track runs and outlined that road's ramps", async () => {
   const repository = new MemoryRepository();
   const { editor, backend } = await startImportingEditor(() => repository);
   await placer(editor, backend)(BASEPLATE_32, 0, 0);
@@ -19000,15 +19053,14 @@ it("opens a world of track over a baseplate without ever drawing ramps for a cro
   expect(await editor.newWorld("Roads")).toBe(true);
   await placer(editor, backend)(ROAD_STRAIGHT, 0, 0);
   expect(editor.dump().roadPlacements).toHaveLength(1);
-  const uploadsBefore = backend.chunksSet.length;
+  trackDrawer(editor, backend)([-480, 0], [480, 0]);
+  const outlinedOverTheRoad = rampOutlines(backend);
   expect(await editor.openWorld(trackOnly)).toBe(true);
-  const rampUploads = backend.chunksSet
-    .slice(uploadsBefore)
-    .filter((key) => key < RAMP_CHUNK_KEYS_BELOW);
-  expect({ crossings: editor.dump().crossings, rampUploads }).toEqual({
-    crossings: [],
-    rampUploads: [],
-  });
+  expect({
+    outlinedOverTheRoad: outlinedOverTheRoad > 0,
+    crossings: editor.dump().crossings,
+    outlined: rampOutlines(backend),
+  }).toEqual({ outlinedOverTheRoad: true, crossings: [], outlined: 0 });
 }, 240_000);
 
 const SUPPORT_SESSION_STEPS = 40;
