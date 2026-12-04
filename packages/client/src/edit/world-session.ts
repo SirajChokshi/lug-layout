@@ -119,10 +119,15 @@ function restoredWorldText(name: string): string {
 }
 
 function modelImportFailure(file: string, error: unknown): string {
-  if (error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved) {
-    return `Couldn't import ${file}: ${error.message}. Try again.`;
-  }
-  return `model import failed: ${errorText(error)}`;
+  const retry =
+    error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved
+      ? " Try again."
+      : "";
+  return `Couldn't import ${file}: ${errorText(error)}.${retry}`;
+}
+
+function importedFileStoreFailure(file: string, error: unknown): string {
+  return `${file} was added, but it couldn't be stored on this device (${errorText(error)}), so this world can't reopen with it after a reload. Export the world while this tab holds it.`;
 }
 
 function modelImportFailureKey(fileName: string): string {
@@ -228,7 +233,11 @@ export interface IEditedWorld extends IPlanSheetSource {
   validate(stored: StoredContents): ReadonlyArray<Issue>;
   load(stored: StoredContents): Promise<ReadonlyArray<Issue>>;
   reload(stored: StoredContents): Promise<ReadonlyArray<Issue>>;
-  addImportedModel(file: LibraryImport, notice: ModelImportNotice): Promise<ModelFileOutcome>;
+  addImportedModel(
+    file: LibraryImport,
+    notice: ModelImportNotice,
+    forPlacement?: boolean,
+  ): Promise<ModelFileOutcome>;
   prepareImportedModel(file: ImportedFile): void;
   frameSource(file: ImportedFile): Promise<FrameSource>;
   planContents(planId: string): Decoded<PlanContents>;
@@ -1011,7 +1020,9 @@ export class WorldSession implements IWorldSession {
       const found = this.importedFiles.get(sha256) ?? (await fileOf(sha256));
       if (!found) continue;
       const file = await this.numberedImport(found);
-      if ((await this.editedWorld().addImportedModel(file, "quiet")).kind === "refused") continue;
+      if ((await this.editedWorld().addImportedModel(file, "quiet", false)).kind === "refused") {
+        continue;
+      }
       this.importedFiles.set(sha256, file);
       if (keep) this.keptModels.add(sha256);
       if (found.number === undefined) numbered.push(file);
@@ -1572,7 +1583,7 @@ export class WorldSession implements IWorldSession {
               () => this.repository.putImportedFile(file),
               true,
               false,
-              undefined,
+              (error) => importedFileStoreFailure(input.name, error),
               failureKey,
             );
           }

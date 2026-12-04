@@ -13,9 +13,11 @@ export interface PartCrosswalkEntry {
   readonly bricklink: string | null;
   readonly bricklinkFromKeywordOnly?: boolean;
   readonly components?: ReadonlyArray<PartComponent>;
+  readonly stickerSheet?: boolean;
 }
 
 export const INHERITED_COLOR = 16;
+export const ONE_SHEET = 1;
 const MAX_COMPONENT_DEPTH = 8;
 
 export interface ColorCrosswalkEntry {
@@ -27,6 +29,19 @@ export interface Crosswalk {
   readonly parts: ReadonlyMap<string, PartCrosswalkEntry>;
   readonly colors: ReadonlyMap<number, ColorCrosswalkEntry>;
   readonly thirdParty?: ReadonlyMap<string, string>;
+  readonly stickerSheetColor?: ColorCrosswalkEntry;
+}
+
+export function catalogColor(
+  crosswalk: Crosswalk,
+  part: PartCrosswalkEntry | undefined,
+  ldrawColor: number,
+  system: CatalogSystem,
+): number | null {
+  if (part?.stickerSheet === true && part[system] !== null) {
+    return crosswalk.stickerSheetColor?.[system] ?? null;
+  }
+  return crosswalk.colors.get(ldrawColor)?.[system] ?? null;
 }
 
 export interface CatalogLine {
@@ -34,6 +49,7 @@ export interface CatalogLine {
   readonly color: number;
   readonly quantity: number;
   readonly fromKeywordOnly: boolean;
+  readonly stickerSheet: boolean;
 }
 
 export type MissingMapping = "part" | "color" | "part-and-color";
@@ -134,7 +150,7 @@ export function catalogOf(
     }
     const entry = crosswalk.parts.get(line.part);
     const part = entry?.[system] ?? null;
-    const color = crosswalk.colors.get(line.ldrawColor)?.[system] ?? null;
+    const color = catalogColor(crosswalk, entry, line.ldrawColor, system);
     if (color === null) {
       unmapped.push({ ...line, missing: missingMapping(part) });
       continue;
@@ -146,11 +162,13 @@ export function catalogOf(
     const key = `${part}\u0000${color}`;
     const existing = merged.get(key);
     const fromKeywordOnly = system === "bricklink" && entry?.bricklinkFromKeywordOnly === true;
+    const stickerSheet = (existing?.stickerSheet ?? false) || entry?.stickerSheet === true;
     merged.set(key, {
       part,
       color,
-      quantity: (existing?.quantity ?? 0) + line.quantity,
+      quantity: stickerSheet ? ONE_SHEET : (existing?.quantity ?? 0) + line.quantity,
       fromKeywordOnly: (existing?.fromKeywordOnly ?? false) || fromKeywordOnly,
+      stickerSheet,
     });
   }
   const sorted = [...merged.values()].toSorted((a, b) =>

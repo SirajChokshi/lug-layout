@@ -24,6 +24,7 @@ import type { WorldBox } from "@brr/render";
 
 export interface PlanModelSource {
   readonly id: number;
+  readonly order: number;
   readonly handle: {
     readonly chunkKey: number;
     readonly slot: number;
@@ -85,6 +86,7 @@ export function writeModelRow(delta: PlanDelta, kind: number, model: PlanModelSo
     handle.name === null ? LABEL_AT : LABEL_NAMED,
     handle.name ?? placeable.label,
   );
+  delta.writeRank[entry] = model.order;
   delta.chunkKey[entry] = handle.chunkKey;
   delta.labelA[entry] = handle.x;
   delta.labelB[entry] = handle.z;
