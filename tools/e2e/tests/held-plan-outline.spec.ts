@@ -29,6 +29,7 @@ const TABLE_UNDER_HALF: readonly [LatticePoint, LatticePoint] = [
   { x: 0, z: 800 },
 ];
 const MOVED_TO: LatticePoint = { x: 0, z: 160 };
+const MOVED_ONTO_TABLE: LatticePoint = { x: -160, z: 160 };
 const PIECE_ON_TABLE: LatticePoint = { x: -640, z: -280 };
 const PIECE_OVER_BOOTH: LatticePoint = { x: -160, z: 0 };
 const PIECE_OVER_EDGE: LatticePoint = { x: -160, z: 320 };
@@ -254,7 +255,7 @@ test("in the 2D plan a user's own model held over a green baseplate is outlined 
   expect(Math.abs(turned.heightPx - long)).toBeLessThan(SIZE_SLACK_PX);
 });
 
-test("in the 2D plan a moved selection and the track tool's held pieces draw from their own glyphs in ink on a white halo, a refused piece in the refusal colour and a piece over a table's edge in the overhang colour", async ({
+test("in the 2D plan a moved selection and the track tool's held pieces draw from their own glyphs in ink on a white halo, a refused piece in the refusal colour, and a moved selection or a piece over a table's edge in the overhang colour", async ({
   page,
 }) => {
   const { editor, item } = await boothOverBaseplateInThePlan(page);
@@ -270,10 +271,13 @@ test("in the 2D plan a moved selection and the track tool's held pieces draw fro
   await editor.select(HELD_AT);
   const grab = await editor.screenOf(HELD_AT);
   const moved = await editor.screenOf(MOVED_TO);
+  const movedOn = await editor.screenOf(MOVED_ONTO_TABLE);
   await page.mouse.move(grab.sx, grab.sy);
   await page.mouse.down();
   await page.mouse.move(moved.sx, moved.sy, { steps: DRAG_STEPS });
-  const movedSelection = await inkedAround(page, "moved-selection", moved, reachPx);
+  const movedOverEdge = await inkedAround(page, "moved-over-edge", moved, reachPx);
+  await page.mouse.move(movedOn.sx, movedOn.sy, { steps: DRAG_STEPS });
+  const movedSelection = await inkedAround(page, "moved-selection", movedOn, reachPx);
   await page.keyboard.press("Escape");
   await page.mouse.up();
   await editor.escape();
@@ -303,6 +307,7 @@ test("in the 2D plan a moved selection and the track tool's held pieces draw fro
 
   expect({
     moved: movedSelection.ink > 0 && movedSelection.halo > 0,
+    movedOverEdge: movedOverEdge.warned > MARKED_PX && movedOverEdge.halo > 0,
     plain: {
       outlined: plainPiece.ink > 0 && plainPiece.halo > 0,
       marked: plainPiece.refused + plainPiece.warned,
@@ -312,6 +317,7 @@ test("in the 2D plan a moved selection and the track tool's held pieces draw fro
     hint,
   }).toEqual({
     moved: true,
+    movedOverEdge: true,
     plain: { outlined: true, marked: 0 },
     refused: true,
     warned: true,
