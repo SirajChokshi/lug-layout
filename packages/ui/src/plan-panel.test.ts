@@ -321,6 +321,43 @@ it("renames the plan in place on Enter or blur, and keeps its name on Escape or 
   ]);
 });
 
+function addTableHint(): string | null | undefined {
+  return document.querySelector("[data-add-table-hint]")?.textContent;
+}
+
+it("says the room's floor has no free spot when Add table can't place a table inside its walls, and goes back to its usual line once the plan's tables change", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  plans.addVenueItem(planId, "rooms", {
+    name: "Room 1",
+    rect: { x: 0, z: 0, width: 512, depth: 256 },
+  });
+  renderPanel(container);
+  const tables = () => plans.plans()[0]?.footprint.tables.length;
+  const before = { hint: addTableHint(), tables: tables() };
+  fireEvent.click(screen.getByRole("button", { name: "Add table" }));
+  const pressed = { hint: addTableHint(), tables: tables() };
+  act(() => {
+    plans.drawTable({ minX: 1280, minZ: 0, maxX: 2560, maxZ: 640 });
+  });
+
+  expect({ before, pressed, drawn: { hint: addTableHint(), tables: tables() } }).toEqual({
+    before: {
+      hint: "Adds one the size of the last, beside it in the room. Or draw tables on the plan (B).",
+      tables: 1,
+    },
+    pressed: {
+      hint: "No free spot on the room's floor for a table this size. Add a room, or draw tables on the plan (B).",
+      tables: 1,
+    },
+    drawn: {
+      hint: "Adds one the size of the last, beside it in the room. Or draw tables on the plan (B).",
+      tables: 2,
+    },
+  });
+});
+
 it("moves focus to the Plan section's summary, naming the new plan, after New plan here, and not again on switching back to it", () => {
   const container = clientContainer();
   const plans = container.get(PLAN_SERVICE);
