@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main, "siraj/queue-tail-*"]
+    branches: ["**"]
   schedule:
     - cron: "17 5 * * *"
   workflow_dispatch:
@@ -14,8 +14,8 @@ on:
         default: ""
 
 concurrency:
-  group: ci-${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && format('branch-{0}', github.head_ref || github.ref_name) || format('{0}-{1}', github.event_name, github.ref) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
+  group: ci-${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/siraj/queue-tail-'))) && format('branch-{0}', github.head_ref || github.ref_name) || format('{0}-{1}', github.event_name, github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/siraj/queue-tail-')) }}
 
 jobs:
   bundle:

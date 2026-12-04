@@ -1,5 +1,5 @@
 name: Pipeline inputs
-description: Says whether this run recomputes the whole-library pipeline checks. A pull request skips them when its merge commit changes nothing the native and WASM compilers, the asset pipeline, the packages they import or the parity scripts read, because main, its queue tails, dispatched runs and the nightly run always recompute them. Needs a checkout with fetch-depth 2, so the merge commit's first parent is there.
+description: Says whether this run recomputes the whole-library pipeline checks. A pull request skips them when its merge commit changes nothing the native and WASM compilers, the asset pipeline, the packages they import or the parity scripts read, because main, its queue tails, pushes to a pull request's branch, dispatched runs and the nightly run always recompute them. Needs a checkout with fetch-depth 2, so the merge commit's first parent is there.
 outputs:
   changed:
     description: true when the checks have to run
