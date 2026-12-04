@@ -4,7 +4,8 @@ import {
   ZETA16_ORDER,
   normalizeHeading16,
   subtractZeta16,
-  zeta16CoefficientsInto,
+  writeZeta16Numbers,
+  zeta16StudsInto,
   type Pose16,
 } from "@brr/math";
 import { shortClearClosure, type ClosureSite, type SupportSite } from "./clear-closure.ts";
@@ -42,7 +43,7 @@ import { runMoves } from "./track-solver.ts";
 export type ClearedBlock = (
   blocker: number,
   move: TrackMove,
-  placement: Float64Array,
+  placementStuds: Float64Array,
   heading: number,
   skips: ObstacleSkips,
 ) => boolean;
@@ -140,8 +141,10 @@ export class StrokeRouter {
   private lastScanSite: StrokeSite | null = null;
   private lastScanGoalOwner = NO_OBSTACLE;
   private lastScanClosesRun = false;
-  private readonly retryPlacement = new Float64Array(ZETA16_COEFFICIENT_COUNT);
+  private readonly retryShift = new Float64Array(ZETA16_COEFFICIENT_COUNT);
   private readonly retryConnector = new Float64Array(ZETA16_COEFFICIENT_COUNT);
+  private readonly retryScratch = new Float64Array(ZETA16_COEFFICIENT_COUNT);
+  private readonly retryStuds = new Float64Array(2);
   private readonly retrySkips = new ObstacleSkips();
   private readonly windowLdu: number;
   private readonly tangentSpanLdu: number;
@@ -158,13 +161,13 @@ export class StrokeRouter {
     const entry = move.piece.connectors[move.from];
     if (!entry) throw new RangeError(`${move.piece.id} has no connector ${move.from}`);
     const placedHeading = normalizeHeading16(heading + HALF_TURN_16 - entry.heading);
-    const { coefficients, retryPlacement, retryConnector } = this;
-    zeta16CoefficientsInto(start.position, retryPlacement, 0);
-    for (let k = 0; k < ZETA16_COEFFICIENT_COUNT; k++) {
-      retryPlacement[k] = (retryPlacement[k] ?? 0) + (coefficients[k] ?? 0);
+    const { coefficients, retryShift, retryConnector, retryScratch, retryStuds } = this;
+    if (!writeZeta16Numbers(entry.position, retryConnector, 0)) {
+      throw new RangeError(`${move.piece.id}'s connector ${move.from} is past exact numbers`);
     }
-    zeta16CoefficientsInto(entry.position, retryConnector, 0);
-    addRotated(retryConnector, placedHeading, retryPlacement, -1);
+    for (let k = 0; k < ZETA16_COEFFICIENT_COUNT; k++) retryShift[k] = coefficients[k] ?? 0;
+    addRotated(retryConnector, placedHeading, retryShift, -1);
+    zeta16StudsInto(start.position, retryShift, retryScratch, retryStuds);
     return placedHeading;
   }
 
@@ -211,13 +214,13 @@ export class StrokeRouter {
         let hit = outlines.blocker(clearance, frame, heading, x, z, exceptA, exceptB);
         const cleared = site.cleared;
         if (hit !== NO_OBSTACLE && hit < mark && cleared) {
-          const { retryPlacement, retrySkips } = this;
+          const { retryStuds, retrySkips } = this;
           const placedHeading = this.placeRetried(start, heading, frame.move);
           retrySkips.clear();
           while (
             hit !== NO_OBSTACLE &&
             hit < mark &&
-            cleared(hit, frame.move, retryPlacement, placedHeading, retrySkips)
+            cleared(hit, frame.move, retryStuds, placedHeading, retrySkips)
           ) {
             hit = outlines.blocker(
               clearance,
