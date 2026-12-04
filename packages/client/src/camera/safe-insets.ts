@@ -25,7 +25,13 @@ interface Candidate {
   readonly lostArea: number;
 }
 
-function sideFor(widthPx: number, heightPx: number, panel: ScreenRect): Candidate {
+function spansMiddleOf(side: Side, widthPx: number, heightPx: number, panel: ScreenRect): boolean {
+  return side === "left" || side === "right"
+    ? panel.top < heightPx / 2 && panel.bottom > heightPx / 2
+    : panel.left < widthPx / 2 && panel.right > widthPx / 2;
+}
+
+function sideFor(widthPx: number, heightPx: number, panel: ScreenRect): Candidate | null {
   const candidates: ReadonlyArray<Candidate> = [
     {
       side: "left",
@@ -52,34 +58,16 @@ function sideFor(widthPx: number, heightPx: number, panel: ScreenRect): Candidat
       lostArea: (heightPx - panel.top + PANEL_GAP_PX) * widthPx,
     },
   ];
-  const leavingRoom = candidates.filter(
+  const spanning = candidates.filter(({ side }) => spansMiddleOf(side, widthPx, heightPx, panel));
+  if (spanning.length === 0) return null;
+  const leavingRoom = spanning.filter(
     ({ side, inset }) => inset < (side === "left" || side === "right" ? widthPx : heightPx),
   );
-  const sides = leavingRoom.length > 0 ? leavingRoom : candidates;
+  const sides = leavingRoom.length > 0 ? leavingRoom : spanning;
   const nearest = Math.min(...sides.map((candidate) => candidate.edgeDistance));
   return sides
     .filter((candidate) => candidate.edgeDistance <= nearest + SAME_EDGE_DISTANCE_PX)
     .reduce((best, candidate) => (candidate.lostArea < best.lostArea ? candidate : best));
-}
-
-function coversEdgeMiddle(
-  side: Side,
-  widthPx: number,
-  heightPx: number,
-  panel: ScreenRect,
-): boolean {
-  switch (side) {
-    case "left":
-    case "right":
-      return panel.top < heightPx / 2 && panel.bottom > heightPx / 2;
-    case "top":
-    case "bottom":
-      return panel.left < widthPx / 2 && panel.right > widthPx / 2;
-    default: {
-      const unhandled: never = side;
-      throw new Error(`unhandled screen side ${String(unhandled)}`);
-    }
-  }
 }
 
 export function safeInsets(
@@ -90,9 +78,9 @@ export function safeInsets(
   const insets = { left: 0, top: 0, right: 0, bottom: 0 };
   for (const panel of panels) {
     if (panel.right <= panel.left || panel.bottom <= panel.top) continue;
-    const { side, inset } = sideFor(widthPx, heightPx, panel);
-    if (!coversEdgeMiddle(side, widthPx, heightPx, panel)) continue;
-    insets[side] = Math.max(insets[side], inset);
+    const reserved = sideFor(widthPx, heightPx, panel);
+    if (reserved === null) continue;
+    insets[reserved.side] = Math.max(insets[reserved.side], reserved.inset);
   }
   return insets;
 }
