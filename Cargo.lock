@@ -19,6 +19,7 @@ name = "brick-compile"
 version = "0.1.0"
 dependencies = [
  "brick-math",
+ "brick-tablegen",
  "miniz_oxide",
  "num-bigint",
  "quick-xml",
@@ -70,6 +71,7 @@ dependencies = [
 name = "brick-math"
 version = "0.1.0"
 dependencies = [
+ "brick-tablegen",
  "libm",
  "num-bigint",
  "serde_json",
@@ -78,6 +80,13 @@ dependencies = [
 [[package]]
 name = "brick-plugin"
 version = "0.1.0"
+
+[[package]]
+name = "brick-tablegen"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "brick-track"
