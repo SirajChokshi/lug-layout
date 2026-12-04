@@ -16,13 +16,20 @@ import {
   type Zeta16,
 } from "@brr/math";
 import { latticeFrame, type ModelTrackEnds } from "../connect/model-track-ends.ts";
-import type { TrackDrawing } from "./track-drawing.ts";
 
 const QUARTER_TURN_STEPS = ZETA16_ORDER / 4;
 const LATTICE_X_POWER = 0;
 const LATTICE_Z_POWER = ZETA16_COEFFICIENT_COUNT / 2;
 const NO_DRAWING_VERSION = -1;
 export const NO_HELD_END_PAIR = -1;
+
+export type HeldTrackEnds = Pick<ModelTrackEnds, "openEnds">;
+
+export interface LaidOpenEnds {
+  readonly version: number;
+  endPoses(): ReadonlyArray<Pose16>;
+  endHeight(end: number): number;
+}
 
 function latticeShift(shift: Zeta16): boolean {
   for (let power = 0; power < ZETA16_COEFFICIENT_COUNT; power++) {
@@ -37,9 +44,9 @@ function exactly(value: number, coefficient: bigint): boolean {
 }
 
 export class HeldEndJoins {
-  private track: ModelTrackEnds | null = null;
+  private track: HeldTrackEnds | null = null;
   private rot = 0;
-  private drawing: TrackDrawing | null = null;
+  private drawing: LaidOpenEnds | null = null;
   private drawingVersion = NO_DRAWING_VERSION;
   private turned: ReadonlyArray<Pose16> = [];
   private heldPlates = new Int32Array(0);
@@ -55,7 +62,7 @@ export class HeldEndJoins {
     return this.turned.length;
   }
 
-  prepare(track: ModelTrackEnds, rot: number, drawing: TrackDrawing): void {
+  prepare(track: HeldTrackEnds, rot: number, drawing: LaidOpenEnds): void {
     if (track !== this.track || rot !== this.rot) {
       this.turnEnds(track, rot);
       this.drawing = null;
@@ -63,7 +70,7 @@ export class HeldEndJoins {
     if (drawing !== this.drawing || drawing.version !== this.drawingVersion) this.pairWith(drawing);
   }
 
-  joinCount(xStuds: number, zStuds: number, yPlates: number, drawing: TrackDrawing): number {
+  joinCount(xStuds: number, zStuds: number, yPlates: number, drawing: LaidOpenEnds): number {
     let joins = 0;
     for (let end = 0; end < this.turned.length; end++) {
       const plates = yPlates + (this.heldPlates[end] ?? 0);
@@ -131,7 +138,7 @@ export class HeldEndJoins {
     out[1] = at.z;
   }
 
-  private turnEnds(track: ModelTrackEnds, rot: number): void {
+  private turnEnds(track: HeldTrackEnds, rot: number): void {
     const ends = track.openEnds;
     const turn = normalizeHeading16(-QUARTER_TURN_STEPS * rot);
     this.track = track;
@@ -146,7 +153,7 @@ export class HeldEndJoins {
     );
   }
 
-  private pairWith(drawing: TrackDrawing): void {
+  private pairWith(drawing: LaidOpenEnds): void {
     const open = drawing.endPoses();
     const starts = new Int32Array(this.turned.length + 1);
     const opens: number[] = [];
