@@ -42,7 +42,7 @@ import type { NoteToolView } from "../notes/note-edit-session.ts";
 import type { NoteToolKind } from "../notes/note-tool.ts";
 import { commandEnabled, type CommandId } from "./editor-commands.ts";
 
-export type ToolTone = "idle" | "select" | "place" | "track" | "play" | "warn";
+export type ToolTone = "idle" | "select" | "place" | "track" | "play" | "caution" | "warn";
 
 export type ToolHint =
   | { readonly kind: "key"; readonly command: CommandId; readonly text: string }
@@ -711,8 +711,10 @@ function placeView(snapshot: EditorSnapshot, name: string): HintView {
   const lines = feedback?.lines ?? [];
   const said = lines.filter((placementLine) => !showsLate(placementLine)).map(lineText);
   const turn = lines.find((placementLine) => !unturned(placementLine));
+  const tone =
+    feedback?.tone === "refused" ? "warn" : feedback?.tone === "warns" ? "caution" : "place";
   return {
-    tone: feedback?.tone === "refused" ? "warn" : "place",
+    tone,
     title,
     detail: [MODE_NAMES[mode], degrees, ...said].join(" · "),
     hints,
