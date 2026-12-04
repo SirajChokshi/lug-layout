@@ -39,6 +39,7 @@
         "library-moves.json",
         "shadow-library.json",
         "third-party-track.json",
+        "bluebrick-aliases.json",
         "$TURBO_ROOT$/crates/**",
         "$TURBO_ROOT$/Cargo.toml",
         "$TURBO_ROOT$/Cargo.lock",

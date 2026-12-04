@@ -708,6 +708,10 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     return (await this.crosswalkFile(lod)).bricklinkParts;
   }
 
+  async loadBlueBrickParts(lod: BundleLod): Promise<Readonly<Record<string, string>>> {
+    return (await this.crosswalkFile(lod)).bluebrickParts ?? {};
+  }
+
   async loadModel(lod: BundleLod, name: string): Promise<ModelBundle> {
     const manifest = await this.loadManifest(lod);
     const entry = manifest.models.find((model) => model.name === name);

@@ -455,6 +455,10 @@ class ModelSubsetLoader implements IPartBundleLoader {
     return this.loader.loadBricklinkParts(lod);
   }
 
+  loadBlueBrickParts(lod: BundleLod): Promise<Readonly<Record<string, string>>> {
+    return this.loader.loadBlueBrickParts(lod);
+  }
+
   loadRollingDiagnostics(lod: BundleLod): Promise<RollingDiagnosticsFile | null> {
     return this.loader.loadRollingDiagnostics(lod);
   }

@@ -298,6 +298,7 @@ export interface IPartBundleLoader {
   ): Promise<PartBundle>;
   loadCrosswalk(lod: BundleLod): Promise<CatalogCrosswalk>;
   loadBricklinkParts(lod: BundleLod): Promise<BricklinkPartCandidates>;
+  loadBlueBrickParts(lod: BundleLod): Promise<Readonly<Record<string, string>>>;
   loadRollingDiagnostics(lod: BundleLod): Promise<RollingDiagnosticsFile | null>;
   loadLibraryParts(lod: BundleLod): Promise<LibraryPartsFile | null>;
   loadOmrSets(lod: BundleLod): Promise<OmrSetsFile | null>;

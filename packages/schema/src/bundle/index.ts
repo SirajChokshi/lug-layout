@@ -1397,6 +1397,14 @@ export const CrosswalkFile = v.object({
   bricklinkParts: v.record(v.string(), v.array(v.string())),
   bricklinkPartVariants: v.record(v.string(), v.array(v.string())),
   bricklinkColors: v.record(IntegerString, v.array(Integer)),
+  bluebrickParts: v.optional(
+    v.pipe(
+      v.record(v.string(), v.string()),
+      v.description(
+        "BlueBrick part numbers that LDraw files as something else, mapped to the bundle part BlueBrick's own part file describes; read before a BlueBrick id's number is looked up",
+      ),
+    ),
+  ),
   stickerSheetColor: v.optional(CrosswalkSheetColor),
 });
 export type CrosswalkFile = v.InferOutput<typeof CrosswalkFile>;

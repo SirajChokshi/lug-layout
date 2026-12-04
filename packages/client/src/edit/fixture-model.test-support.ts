@@ -202,6 +202,10 @@ export class WithFixtureModels implements IPartBundleLoader {
     return this.shipped.loadBricklinkParts(lod);
   }
 
+  loadBlueBrickParts(lod: BundleLod): Promise<Readonly<Record<string, string>>> {
+    return this.shipped.loadBlueBrickParts(lod);
+  }
+
   loadRollingDiagnostics(lod: BundleLod): Promise<RollingDiagnosticsFile | null> {
     return this.shipped.loadRollingDiagnostics(lod);
   }

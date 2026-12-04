@@ -101,6 +101,7 @@ async function blueBrickBundle(manifest: Manifest): Promise<BlueBrickBundle> {
     colors: manifest.colors.map((color) => color.code),
     omrModels: manifest.models.filter((model) => model.origin === "omr").map((model) => model.name),
     bricklinkParts: crosswalk.bricklinkParts,
+    aliases: crosswalk.bluebrickParts ?? {},
     track: {
       trackCatalog: decodedOrThrow(decode(TrackCatalog, manifest.trackCatalog), "trackCatalog"),
       trackShapes: manifest.trackShapes.map((shape) =>

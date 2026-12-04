@@ -59,15 +59,17 @@ export interface IModelImporter {
 const BLUEBRICK_LOD: BundleLod = "standard";
 
 export async function blueBrickBundle(loader: IPartBundleLoader): Promise<BlueBrickBundle> {
-  const [index, bricklinkParts] = await Promise.all([
+  const [index, bricklinkParts, aliases] = await Promise.all([
     loader.loadIndex(BLUEBRICK_LOD),
     loader.loadBricklinkParts(BLUEBRICK_LOD),
+    loader.loadBlueBrickParts(BLUEBRICK_LOD),
   ]);
   return {
     source: index.source,
     colors: index.colors.map((color) => color.code),
     omrModels: index.models.filter((model) => model.origin === "omr").map((model) => model.name),
     bricklinkParts,
+    aliases,
     track: { trackCatalog: index.trackCatalog, trackShapes: index.trackShapes },
   };
 }

@@ -32,6 +32,7 @@ export interface BlueBrickBundle {
   readonly colors: ReadonlyArray<number>;
   readonly omrModels: ReadonlyArray<string>;
   readonly bricklinkParts: BricklinkPartCandidates;
+  readonly aliases: Readonly<Record<string, string>>;
   readonly track: Pick<BundleIndex, "trackCatalog" | "trackShapes">;
 }
 
@@ -165,6 +166,7 @@ export async function blueBrickLayout(
     new BricklinkPartsCrosswalk(bundle.bricklinkParts),
     new Set(bundle.colors),
     new Set(bundle.omrModels),
+    bundle.aliases,
   );
   const mapping = await mapper.map(map);
   const track = blueBrickTrackPieces(bundle.track);
