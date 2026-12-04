@@ -1362,6 +1362,14 @@ button.plan-issue:hover {
   stroke: var(--cue-open);
 }
 
+.cue-glyph[data-cue="edge-flush"] :is(.cue-ink, .cue-paint) {
+  stroke-dasharray: 6 2 1.5 2;
+}
+
+.cue-glyph[data-cue="edge-flush"] .cue-paint {
+  stroke: var(--cue-flush);
+}
+
 .cue-glyph[data-cue="edge-mismatch"] :is(.cue-ink, .cue-paint) {
   stroke-dasharray: 2 2;
 }
@@ -1678,6 +1686,45 @@ footer a {
 
 .track-extend button.blocked[aria-pressed="true"] {
   background: var(--status-danger-soft);
+}
+
+.roads-panel {
+  font-size: var(--text-small);
+}
+
+.road-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.road-key li,
+.road-issues li {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.road-joins-toggle {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  margin-bottom: var(--space-3);
+}
+
+.road-issues {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.road-issues li span:nth-child(2) {
+  flex: 1;
 }
 
 .track-loops-panel {

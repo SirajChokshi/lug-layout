@@ -33,6 +33,7 @@ function CueShape({ cue, layer }: { readonly cue: CanvasCue; readonly layer: Gly
     case "end-gap":
       return <path className={className} data-shape="line" d="M5.5 2 L14.5 10 M14.5 2 L5.5 10" />;
     case "edge-joined":
+    case "edge-flush":
     case "edge-open":
     case "edge-mismatch":
       return <path className={className} data-shape="line" d="M2 6 H18" />;
@@ -43,7 +44,7 @@ function CueShape({ cue, layer }: { readonly cue: CanvasCue; readonly layer: Gly
   }
 }
 
-function CueGlyph({ cue }: { readonly cue: CanvasCue }) {
+export function CueGlyph({ cue }: { readonly cue: CanvasCue }) {
   return (
     <svg
       className="cue-glyph"
