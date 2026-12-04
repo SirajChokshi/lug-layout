@@ -566,6 +566,29 @@ for (const pointer of POINTERS) {
         await expectOverlaysApart(page, viewport);
       });
 
+      test("the showcase view leaves only its own bar and the status bar over the layout, apart and on screen, in Build and while the train loop's train runs", async ({
+        page,
+      }) => {
+        await openEditor(page, "train-loop");
+        const editor = page.locator(".editor");
+        await page.locator('.view-controls [data-action="toggle-showcase"]').click();
+        await expect(editor).toHaveAttribute("data-showcase", "on");
+        await expectOverlaysApart(page, viewport);
+        await page.keyboard.press("Escape");
+        await expect(editor).toHaveAttribute("data-showcase", "off");
+        await chooseShellMode(page, "play");
+        const cab = page.locator("section.play-panel");
+        await expect(cab).toHaveAttribute("data-play-status", "running");
+        await page.keyboard.press("]");
+        await expect
+          .poll(async () => Number(await cab.getAttribute("data-speed")))
+          .toBeGreaterThan(0);
+        await page.keyboard.press("h");
+        await expect(editor).toHaveAttribute("data-showcase", "on");
+        await expectOverlaysApart(page, viewport);
+        await expect(cab).toHaveAttribute("data-play-status", "running");
+      });
+
       test("the tool HUD docks flush above the status bar at one height whether selecting, holding a part or laying track, from the library's edge to the right column's, so Fit all's room for it holds", async ({
         page,
       }) => {
