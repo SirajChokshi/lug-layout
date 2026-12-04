@@ -3,6 +3,7 @@ import type {
   CompilerVehicles,
   PoseStatus,
   ThirdPartyProvenance,
+  TrackInterlock,
   TrackPartFrame,
   TrackPiece,
   TrackShape,
@@ -135,6 +136,11 @@ import {
   planeHypot,
   rotateZeta16,
   subtractZeta16,
+  compareExactRational,
+  exactRationalToFloat64,
+  parseExactRational,
+  subtractExactRational,
+  type ExactRational,
 } from "@brr/math";
 import {
   GHOST_PART_PLAIN,
@@ -230,6 +236,35 @@ const HALF_STEP_RADIANS = HEADING_RADIANS / 2;
 function trackWidthLdu(system: SystemKit): number {
   const box = system.straight.footprints;
   return Math.min((box[2] ?? 0) - (box[0] ?? 0), (box[3] ?? 0) - (box[1] ?? 0));
+}
+
+type EndFace = TrackInterlock["faces"][number];
+
+function endFaceWidthLdu(face: EndFace): number | null {
+  let least: ExactRational | null = null;
+  let most: ExactRational | null = null;
+  for (const corners of face) {
+    for (const [acrossText] of corners) {
+      const across = parseExactRational(acrossText);
+      if (least === null || compareExactRational(across, least) < 0) least = across;
+      if (most === null || compareExactRational(across, most) > 0) most = across;
+    }
+  }
+  return least === null || most === null
+    ? null
+    : exactRationalToFloat64(subtractExactRational(most, least));
+}
+
+function endFaceWidths(interlock: TrackInterlock | undefined): ReadonlyMap<string, number> {
+  const widths = new Map<string, number>();
+  if (interlock === undefined) return widths;
+  const faceWidths = interlock.faces.map(endFaceWidthLdu);
+  for (const { system, face } of interlock.ends) {
+    const width = faceWidths[face] ?? null;
+    if (width === null) continue;
+    widths.set(system, Math.min(widths.get(system) ?? width, width));
+  }
+  return widths;
 }
 const END_PICK_FLOOR_LDU = 3 * STUD_LDU;
 const NAMED_UNALLOWED_PIECES = 3;
@@ -1073,6 +1108,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private changes = 0;
   private openEndViews: ReadonlyArray<TrackEndView> | null = null;
   private openEndWidthList: ReadonlyArray<number | null> = [];
+  private readonly endWidths: ReadonlyMap<string, number>;
   private laidEndList: ReadonlyArray<TrackEnd> | null = null;
   private laidEndsMoving: ReadonlySet<number> = NO_PLACEMENTS;
   private gapViews: ReadonlyArray<TrackGapView> | null = null;
@@ -1138,6 +1174,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     private readonly colors: ColorTable,
   ) {
     this.pieces = catalog.pieces;
+    this.endWidths = endFaceWidths(catalog.interlock);
     const shapes = new Map(trackShapes.map((shape) => [shape.piece, shape]));
     this.layout = new TrackLayout(catalog.pieces.map(pieceSpec));
     this.pieceSpecs = this.layout.pieces;
@@ -1444,8 +1481,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
 
   private trackWidthAt(placement: number): number | null {
     const system = this.pieces[this.combined.piece(placement)]?.system;
-    const kit = system === undefined ? undefined : this.systemKits.get(system);
-    return kit ? trackWidthLdu(kit) : null;
+    return system === undefined ? null : (this.endWidths.get(system) ?? null);
   }
 
   openEndsJoining(

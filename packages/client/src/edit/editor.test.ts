@@ -71,6 +71,7 @@ import {
 import { isCustomPartId, LevelCrossingFacts } from "@brr/schema/bundle";
 import { decode, decodedOrThrow, issueText } from "@brr/schema/decode";
 import crossingJson from "../../../../docs/verified-facts/level-crossing.json" with { type: "json" };
+import geometryFacts from "../../../../docs/verified-facts/geometry.json" with { type: "json" };
 import { PLATE_LDU, STUD_LDU, pose16, zeta16, zeta16ToStuds } from "@brr/math";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
@@ -14580,6 +14581,31 @@ it("marks every open end, a user's own track file's among them, while a straight
     afterLaying: { everyEnd: true, joinable: [[2 * ONE_STRAIGHT_LDU, 0]], widths: [width] },
     blocked: { everyEnd: true, joinable: [[-ONE_STRAIGHT_LDU, 0]], widths: [width] },
   });
+}, 120_000);
+
+const NINE_VOLT_CROSSING_PART = "32087";
+
+it("gives every open end of a user's own 9V crossing, a track system with no straight, the width its track measures", async () => {
+  const measuredWidth = Number(
+    geometryFacts.rails.find(({ part }) => part === NINE_VOLT_CROSSING_PART)?.trackWidthLdu,
+  );
+  const { editor, backend } = await startImportingEditor();
+  const crossing = await importUserFile(
+    editor,
+    "my-crossing.ldr",
+    userRoadFile("my-crossing.ldr", [
+      `1 16 0 0 0 1 0 0 0 1 0 0 0 1 ${NINE_VOLT_CROSSING_PART}.dat`,
+    ]),
+  );
+  await placer(editor, backend)(crossing, 0, 0);
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${NINE_VOLT_STRAIGHT}`);
+  backend.aim(...AWAY_FROM_THE_ENDS);
+  editor.pointerMove(0, 0);
+  const open = editor.dump().trackEnds;
+
+  expect(measuredWidth).toBeGreaterThan(0);
+  expect(open.length).toBeGreaterThan(0);
+  expect(backend.trackEnds.map(({ widthLdu }) => widthLdu)).toEqual(open.map(() => measuredWidth));
 }, 120_000);
 
 const TABLE_BASEPLATES_ACROSS = 9;
