@@ -58,7 +58,14 @@ import {
 } from "@brr/math";
 import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
 import { OBSTACLE_KINDS } from "@brr/schema/world";
-import type { BufferMemory, ISceneBackend, PlanOverlay, RebaseEvent, WorldBox } from "@brr/render";
+import type {
+  BackendInfo,
+  BufferMemory,
+  ISceneBackend,
+  PlanOverlay,
+  RebaseEvent,
+  WorldBox,
+} from "@brr/render";
 import { fitAllBox } from "../camera/editor-camera.ts";
 import { overviewOf } from "../camera/overview.ts";
 import { GUIDE_GRID_LDU } from "../edit/table-tool.ts";
@@ -211,8 +218,21 @@ interface Recorder {
 export class RecordingBackend implements ISceneBackend, Recorder {
   overlays: ReadonlyArray<PlanOverlay> = [];
   boxes: ReadonlyArray<WorldBox> = [];
-  async init(): Promise<never> {
-    throw new Error("not used");
+  async init(): Promise<BackendInfo> {
+    return {
+      requestedApi: "webgl2",
+      activeApi: "webgl2",
+      adapter: "none",
+      backgroundSrgb: 0,
+      look: {
+        plastic: false,
+        gtao: false,
+        outlines: false,
+        bevel: false,
+        shadows: false,
+        oit: false,
+      },
+    };
   }
   setPalette(): void {}
   addParts(): void {}

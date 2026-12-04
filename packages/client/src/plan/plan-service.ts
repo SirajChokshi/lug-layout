@@ -81,6 +81,7 @@ import {
   venueOf,
   withPlanIds,
 } from "./plan-document.ts";
+import { nextTableRect } from "./next-table.ts";
 
 export const DEFAULT_MAX_OVERHANG_MM = 0;
 export const DEFAULT_MAX_REACH_MM = 750;
@@ -206,6 +207,7 @@ export interface IPlanService {
   updateTableType(typeId: number, patch: Partial<TableTypeInput>): ReadonlyArray<Issue>;
   removeTableType(typeId: number): void;
   addTable(planId: string, table: TableInput): string;
+  addNextTable(planId: string): string | null;
   updateTable(planId: string, tableId: string, patch: Partial<TableInput>): void;
   removeTable(planId: string, tableId: string): void;
   drawTable(rect: LduRect, typeId?: number): DrawnTable;
@@ -1049,6 +1051,25 @@ export class PlanService implements IPlanService {
       true,
     );
     return id;
+  }
+
+  addNextTable(planId: string): string | null {
+    const plan = this.regionOf(planId);
+    const rect = plan && nextTableRect(plan);
+    if (!rect) return null;
+    let tableId = "";
+    this.editRegion(
+      planId,
+      (region) => {
+        const typeId = region.footprint.tables.at(-1)?.typeId;
+        const type = typeId === undefined ? undefined : this.types.find((t) => t.id === typeId);
+        const drawn = withDrawnTable(region, rect, type);
+        tableId = drawn.tableId;
+        return drawn.region;
+      },
+      true,
+    );
+    return tableId;
   }
 
   private regionOf(planId: string): PlanRegion | undefined {
