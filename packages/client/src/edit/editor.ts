@@ -278,7 +278,12 @@ import {
   type ViewUpdate,
 } from "./placed-chunks.ts";
 import { modelKey, pieceKey, trainKey, withActivePlan } from "./kept-selection.ts";
-import { NO_OFF_LATTICE_PARTS, offLatticeParts, type OffLatticePart } from "./off-lattice-parts.ts";
+import {
+  NO_OFF_LATTICE_PARTS,
+  offLatticeParts,
+  type ImportedReferences,
+  type OffLatticePart,
+} from "./off-lattice-parts.ts";
 import type { Placeable } from "./placeable.ts";
 import {
   AssistSession,
@@ -2586,7 +2591,7 @@ export class Editor implements IEditor, IEditedWorld {
           ...(imported ? this.replaceOffer(imported) : {}),
           report: outcome.report,
           studio: outcome.studio,
-          offLattice: this.offLatticeOf(imported, outcome.report),
+          offLattice: this.offLatticeOf(imported, outcome),
         };
         this.addImportedItem(
           outcome.item,
@@ -2789,7 +2794,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.studsLanded(pending, checked.placeable);
         if (ours) {
           const { report, studio } = checked;
-          const offLattice = this.offLatticeOf(checked.placeable, report);
+          const offLattice = this.offLatticeOf(checked.placeable, checked);
           this.update({
             modelImport: { ...current, status: "placeable", report, studio, offLattice },
           });
@@ -2798,9 +2803,12 @@ export class Editor implements IEditor, IEditedWorld {
       }
       case "failed": {
         if (ours) {
-          const { report, studio } = checked;
+          const { report, studio, instanceReference } = checked;
           const reason = `stud check failed: ${checked.failure}`;
-          const offLattice = report ? this.offLatticeOf(pending, report) : current.offLattice;
+          const offLattice =
+            report && instanceReference
+              ? this.offLatticeOf(pending, { report, instanceReference })
+              : current.offLattice;
           this.update({
             modelImport: { ...current, status: "check-failed", reason, report, studio, offLattice },
           });
@@ -2821,11 +2829,11 @@ export class Editor implements IEditor, IEditedWorld {
 
   private offLatticeOf(
     placeable: Placeable | null | undefined,
-    report: ImportReport,
+    imported: ImportedReferences,
   ): ReadonlyArray<OffLatticePart> {
     const tables = placeable && this.connectorTables.loaded(placeable);
     if (!placeable || !tables) return NO_OFF_LATTICE_PARTS;
-    return offLatticeParts(placeable, tables.tables, this.catalog.parts(), report);
+    return offLatticeParts(placeable, tables.tables, this.catalog.parts(), imported);
   }
 
   private studsLanded(pending: Placeable, checked: Placeable): void {
