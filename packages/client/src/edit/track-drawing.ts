@@ -1270,6 +1270,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private readonly smartNeighbours = new Map<number, ReadonlyArray<number>>();
   private smartFitsVersion = -1;
   private smartFitsBands = -1;
+  private smartFitsTables = -1;
 
   constructor(
     {
@@ -2025,12 +2026,19 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   private freshSmartFits(): void {
-    if (this.smartFitsVersion === this.changes && this.smartFitsBands === this.bandsVersion) return;
+    if (
+      this.smartFitsVersion === this.changes &&
+      this.smartFitsBands === this.bandsVersion &&
+      this.smartFitsTables === this.tableFit.version
+    ) {
+      return;
+    }
     this.smartFits.clear();
     this.smartOutlines.clear();
     this.smartNeighbours.clear();
     this.smartFitsVersion = this.changes;
     this.smartFitsBands = this.bandsVersion;
+    this.smartFitsTables = this.tableFit.version;
   }
 
   private fitsNear(
@@ -2129,6 +2137,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
           outline: placedOutline(part.outline, placement),
           centreX: centre.x,
           centreZ: centre.z,
+          onOneTable: this.tableFit.onOneTable(partBox({ part, placement, yPlates, rise: 0 })),
         });
       }
     }
