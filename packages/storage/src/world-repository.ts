@@ -46,8 +46,9 @@ export const WORLD_DATABASE_PREFIX = "brr-world-";
 export const IMPORT_DATABASE = "brr-imports";
 const IMPORT_DATABASE_VERSION = 2;
 const KIT_DATABASE = "brr-kits";
-const IMPORT_STORE = "files";
+export const IMPORT_STORE = "files";
 const IMPORT_NAME_INDEX = "name";
+const IMPORT_TRANSACTION_BYTES = 1_048_576;
 const KIT_STORE = "kits";
 const KIT_ARCHIVE_STORE = "archives";
 const WORLD_INDEX_STORE = "worlds";
@@ -114,7 +115,7 @@ export interface IWorldRepository {
   readWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<Decoded<WorldFiles>>;
   packPlanArchive(archive: PlanArchive): Uint8Array;
   readPlanArchive(bytes: Uint8Array): Promise<Decoded<PlanArchive>>;
-  putImportedFile(file: LibraryImport): Promise<void>;
+  putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void>;
   importedFile(sha256: string): Promise<StoredImport | undefined>;
   importNumbers(name: string): Promise<ReadonlyArray<number>>;
   kits(): Promise<ReadonlyArray<KitIndexEntry>>;
@@ -125,6 +126,23 @@ export interface IWorldRepository {
 
 const HEX_RADIX = 16;
 const HEX_BYTE_DIGITS = 2;
+
+export async function withImportDatabase<T>(
+  factory: IDBFactory,
+  use: (db: IDBDatabase) => Promise<T>,
+): Promise<T> {
+  const db = await openDatabase(
+    factory,
+    IMPORT_DATABASE,
+    [{ name: IMPORT_STORE, keyPath: "sha256", indexes: [IMPORT_NAME_INDEX] }],
+    IMPORT_DATABASE_VERSION,
+  );
+  try {
+    return await use(db);
+  } finally {
+    db.close();
+  }
+}
 
 export async function contentSha256(bytes: Uint8Array): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes.slice()));
@@ -152,7 +170,26 @@ function storedNumber(value: object): number | null {
   return typeof number === "number" && Number.isSafeInteger(number) && number > 0 ? number : null;
 }
 
-function storedImport(value: unknown): StoredImport | null {
+function transactionBatches(
+  files: ReadonlyArray<LibraryImport>,
+): ReadonlyArray<ReadonlyArray<LibraryImport>> {
+  const batches: LibraryImport[][] = [];
+  let batch: LibraryImport[] = [];
+  let bytes = 0;
+  for (const file of files) {
+    if (batch.length > 0 && bytes + file.bytes.byteLength > IMPORT_TRANSACTION_BYTES) {
+      batches.push(batch);
+      batch = [];
+      bytes = 0;
+    }
+    batch.push(file);
+    bytes += file.bytes.byteLength;
+  }
+  if (batch.length > 0) batches.push(batch);
+  return batches;
+}
+
+export function storedImport(value: unknown): StoredImport | null {
   if (!isImportedFile(value)) return null;
   const { sha256, name, bytes } = value;
   const number = storedNumber(value);
@@ -579,26 +616,21 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     return { ok: true, value: { ...archive.value, imports } };
   }
 
-  private async withImports<T>(use: (db: IDBDatabase) => Promise<T>): Promise<T> {
-    const db = await openDatabase(
-      this.factory,
-      IMPORT_DATABASE,
-      [{ name: IMPORT_STORE, keyPath: "sha256", indexes: [IMPORT_NAME_INDEX] }],
-      IMPORT_DATABASE_VERSION,
-    );
-    try {
-      return await use(db);
-    } finally {
-      db.close();
-    }
+  private withImports<T>(use: (db: IDBDatabase) => Promise<T>): Promise<T> {
+    return withImportDatabase(this.factory, use);
   }
 
-  putImportedFile(file: LibraryImport): Promise<void> {
-    const { sha256, name, bytes, number } = file;
-    return this.withImports(async (db) => {
-      const transaction = db.transaction(IMPORT_STORE, "readwrite");
-      transaction.objectStore(IMPORT_STORE).put({ sha256, name, bytes, number });
-      await transactionDone(transaction);
+  async putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void> {
+    if (files.length === 0) return;
+    await this.withImports(async (db) => {
+      for (const batch of transactionBatches(files)) {
+        const transaction = db.transaction(IMPORT_STORE, "readwrite");
+        const store = transaction.objectStore(IMPORT_STORE);
+        for (const { sha256, name, bytes, number } of batch) {
+          store.put({ sha256, name, bytes: bytes.slice(), number });
+        }
+        await transactionDone(transaction);
+      }
     });
   }
 

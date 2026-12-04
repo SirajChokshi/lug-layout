@@ -4,9 +4,16 @@ import { canvasKey, type CanvasKeySource } from "./canvas-key.ts";
 const BARE: CanvasKeySource = {
   mode: "select",
   showJoins: true,
-  roads: { joinedCells: 0, openCells: 0, mismatchedCells: 0 },
-  track: { openEnds: 0, gaps: [], held: null },
+  roads: { joinedCells: 0, flushCells: 0, openCells: 0, mismatchedCells: 0 },
+  track: { openEnds: 0, gaps: [], held: null, crossings: [] },
 };
+
+function crossing(suggested: number): CanvasKeySource {
+  return {
+    ...BARE,
+    track: { openEnds: 0, gaps: [], held: null, crossings: [{ suggested: 0 }, { suggested }] },
+  };
+}
 
 function cues(source: CanvasKeySource, shellMode: "build" | "plan" | "play" = "build"): string[] {
   return canvasKey(source, shellMode).flatMap((group) =>
@@ -20,13 +27,19 @@ describe("canvas key", () => {
   });
 
   it("names only the open end while browsing, every track-end mark while laying track or holding a piece, and gaps whenever a gap is drawn", () => {
-    const withEnds = { ...BARE, track: { openEnds: 2, gaps: [], held: null } };
+    const withEnds = { ...BARE, track: { openEnds: 2, gaps: [], held: null, crossings: [] } };
 
     expect({
       browsing: cues(withEnds),
       laying: cues({ ...withEnds, mode: "track" }),
-      holdingAPiece: cues({ ...withEnds, track: { openEnds: 2, gaps: [], held: {} } }),
-      browsingAGap: cues({ ...withEnds, track: { openEnds: 2, gaps: [{}], held: null } }),
+      holdingAPiece: cues({
+        ...withEnds,
+        track: { openEnds: 2, gaps: [], held: {}, crossings: [] },
+      }),
+      browsingAGap: cues({
+        ...withEnds,
+        track: { openEnds: 2, gaps: [{}], held: null, crossings: [] },
+      }),
     }).toEqual({
       browsing: ["Track ends: end-open"],
       laying: [
@@ -46,7 +59,10 @@ describe("canvas key", () => {
   });
 
   it("names each kind of edge mark the table shows, and none when join marks are off or in Play", () => {
-    const marked = { ...BARE, roads: { joinedCells: 4, openCells: 2, mismatchedCells: 0 } };
+    const marked = {
+      ...BARE,
+      roads: { joinedCells: 4, flushCells: 3, openCells: 2, mismatchedCells: 0 },
+    };
 
     expect({
       shown: cues(marked),
@@ -54,9 +70,23 @@ describe("canvas key", () => {
       marksOff: cues({ ...marked, showJoins: false }),
       inPlay: cues(marked, "play"),
     }).toEqual({
-      shown: ["Edges: edge-joined", "Edges: edge-open"],
-      inPlan: ["Edges: edge-joined", "Edges: edge-open"],
+      shown: ["Edges: edge-joined", "Edges: edge-flush", "Edges: edge-open"],
+      inPlan: ["Edges: edge-joined", "Edges: edge-flush", "Edges: edge-open"],
       marksOff: [],
+      inPlay: [],
+    });
+  });
+
+  it("names the suggested ramp outline while a level crossing still has ramps to place, and not once they're all placed or in Play", () => {
+    expect({
+      suggested: cues(crossing(4)),
+      marksOff: cues({ ...crossing(4), showJoins: false }),
+      allPlaced: cues(crossing(0)),
+      inPlay: cues(crossing(4), "play"),
+    }).toEqual({
+      suggested: ["Level crossings: ramp-suggested"],
+      marksOff: ["Level crossings: ramp-suggested"],
+      allPlaced: [],
       inPlay: [],
     });
   });

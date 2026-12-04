@@ -7,7 +7,8 @@ import {
   type LayoutPartsRequest,
   type RollingDiagnosticsRequest,
   type StudioSourceRequest,
-  type WarmCompilerRequest,
+  type ThumbnailRequest,
+  type UseCompilerRequest,
 } from "@brr/import";
 import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import { IMPORT_PROTOCOL, RpcEndpoint, type BakeHelperHandoff, type RpcPort } from "@brr/rpc";
@@ -16,6 +17,7 @@ import { serveBakes } from "./bake-helper-host.ts";
 import type { IBakeHelperRegistry } from "./bake-helper-registry.ts";
 import type { ICompilerLoader } from "./compiler-loader.ts";
 import type { IImportWorkerService } from "./import-worker-service.ts";
+import { thumbnailDataUrl } from "./thumbnail-png.ts";
 import {
   BAKE_HELPER_REGISTRY,
   COMPILER_LOADER,
@@ -51,7 +53,8 @@ export class ImportWorkerHost {
     | RollingDiagnosticsRequest
     | LayoutPartsRequest
     | StudioSourceRequest
-    | WarmCompilerRequest
+    | ThumbnailRequest
+    | UseCompilerRequest
     | BakeHelperHandoff
   >;
 
@@ -86,8 +89,8 @@ export class ImportWorkerHost {
           return;
         case "layoutParts":
           this.compilers
-            .load(message.compilerUrl)
-            .then((compiler) => layoutParts(compiler, message.fileName, message.text))
+            .load()
+            .then(({ compiler }) => layoutParts(compiler, message.fileName, message.text))
             .then(
               (parts) => this.endpoint.reply(id, { kind: "layoutParts", parts }),
               (error: unknown) => this.endpoint.reply(id, failureOf(error)),
@@ -99,14 +102,20 @@ export class ImportWorkerHost {
             (error: unknown) => this.endpoint.reply(id, failureOf(error)),
           );
           return;
-        case "warmCompiler":
-          this.compilers.load(message.compilerUrl).catch(() => undefined);
+        case "thumbnail":
+          thumbnailDataUrl(message).then(
+            (url) => this.endpoint.reply(id, { kind: "thumbnail", url }),
+            (error: unknown) => this.endpoint.reply(id, failureOf(error)),
+          );
+          return;
+        case "useCompiler":
+          this.compilers.use(message);
           return;
         case "useBakeHelpers":
           this.bakeHelpers.use(message.ports);
           return;
         case "serveBakes":
-          serveBakes(message.port, (url) => this.compilers.load(url));
+          serveBakes(message.port, () => this.compilers.load().then(({ compiler }) => compiler));
           return;
         default: {
           const unhandled: never = message;

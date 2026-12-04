@@ -1,9 +1,12 @@
 import type { ServiceIdentifier } from "inversify";
 import type { IAssetCache } from "./asset-cache.ts";
+import type { IImportCompactor } from "./import-compaction.ts";
 import type { IOwnedPartsRepository } from "./owned-parts-repository.ts";
 import type { PersistentStorage } from "./persistent-storage.ts";
+import type { StorageEstimator } from "./storage-estimate.ts";
 import type { IWorldLocks } from "./world-locks.ts";
 import type { IWorldRepository } from "./world-repository.ts";
+import type { IWorldSaves } from "./world-saves.ts";
 
 export const INDEXED_DB: ServiceIdentifier<IDBFactory> = Symbol.for("brr.storage.IndexedDb");
 export const PERSISTENT_STORAGE: ServiceIdentifier<PersistentStorage | null> = Symbol.for(
@@ -13,6 +16,7 @@ export const WORLD_REPOSITORY: ServiceIdentifier<IWorldRepository> = Symbol.for(
   "brr.storage.WorldRepository",
 );
 export const WORLD_LOCKS: ServiceIdentifier<IWorldLocks> = Symbol.for("brr.storage.WorldLocks");
+export const WORLD_SAVES: ServiceIdentifier<IWorldSaves> = Symbol.for("brr.storage.WorldSaves");
 export const OWNED_PARTS_REPOSITORY: ServiceIdentifier<IOwnedPartsRepository> = Symbol.for(
   "brr.storage.OwnedPartsRepository",
 );
@@ -20,3 +24,9 @@ export const ASSET_CACHE_BUDGET: ServiceIdentifier<number> = Symbol.for(
   "brr.storage.AssetCacheBudget",
 );
 export const ASSET_CACHE: ServiceIdentifier<IAssetCache> = Symbol.for("brr.storage.AssetCache");
+export const STORAGE_ESTIMATE: ServiceIdentifier<StorageEstimator | null> = Symbol.for(
+  "brr.storage.StorageEstimate",
+);
+export const IMPORT_COMPACTOR: ServiceIdentifier<IImportCompactor> = Symbol.for(
+  "brr.storage.ImportCompactor",
+);
