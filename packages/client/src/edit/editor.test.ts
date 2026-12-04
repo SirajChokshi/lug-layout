@@ -3294,7 +3294,7 @@ it("imports an LDraw file's top-level submodels as separate placements held as l
     file: "brick-layout.ldr",
     status: "held",
     reason:
-      "Left out: tower.ldr (2) · lug-layout test: its height isn't a whole number of plates from tower.ldr's.",
+      "Left out: tower.ldr (2) · lug-layout test: sits 4 LDU (0.5 plates) above tower.ldr, between whole plates, at y = -4.",
   });
   expect(editor.snapshot()).toMatchObject({ placements: 3, refusedClicks: 0 });
   expect([...editor.dump().placements.yPlates].toSorted()).toEqual([0, 0, 6]);
@@ -3396,11 +3396,150 @@ it("keeps layout pieces that share a seat offset exactly where the file puts the
   expect(notice).toMatchObject({
     status: "held",
     reason:
-      "Kept as authored, off the stud grid: hut.ldr by 10 LDU in x and 10 LDU in z. Left out: lamp.ldr: it sits 0.25 LDU in x between whole LDU from platform.ldr, so no whole-LDU pose keeps it where the file puts it.",
+      "Kept as authored, off the stud grid: hut.ldr by 10 LDU in x and 10 LDU in z. Left out: lamp.ldr: sits 0.25 LDU in x between whole LDU from platform.ldr, at x = -150, z = 95.",
   });
   expect(saving.editor.snapshot()).toMatchObject({ placements: 2, refusedClicks: 0 });
   expect(placedPartFrames(reopened.editor, reopened.catalog)).toEqual(SEATED_YARD_AS_AUTHORED);
   expect(posesOf(reopened.editor)).toEqual(posesOf(saving.editor));
+}, 240_000);
+
+const MY_FRACTION_YARD = new URL("../../../import/test-data/my-fraction-yard.mpd", import.meta.url);
+const FRACTION_YARD_SHED = "sits 0.5 LDU in x between whole LDU from base.ldr, at x = 140.5, z = 0";
+const FRACTION_YARD_SIGN =
+  "sits 0.0625 LDU in z between whole LDU from base.ldr, at x = -140, z = 100.0625";
+const FRACTION_YARD_NOT_COUNTED = "left out of its layout, so its parts aren't counted";
+
+function fractionYardPiece(name: string, reason: string) {
+  return { layout: "my-fraction-yard.mpd", name, reason };
+}
+
+function fractionYardPlanRow(name: string, reason: string): ReadonlyArray<string> {
+  return [
+    "error",
+    `${name} from my-fraction-yard.mpd: ${reason}. It was left out of its layout, so it isn't drawn, checked or counted.`,
+  ];
+}
+
+function fractionYardSpreadsheetRow(name: string, reason: string): string {
+  return `${name},,1,,,,,,"not counted (my-fraction-yard.mpd): ${FRACTION_YARD_NOT_COUNTED}: ${reason}"`;
+}
+
+async function leftOutGaps({
+  editor,
+  container,
+}: Pick<Awaited<ReturnType<typeof startImportingEditor>>, "editor" | "container">) {
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({
+    minX: OPEN_TABLE_X - 640,
+    minZ: -640,
+    maxX: OPEN_TABLE_X + 640,
+    maxZ: 640,
+  });
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+  return {
+    plan: plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "leftOut")
+      .map((issue) => [issue.severity, issue.message])
+      .toSorted(),
+    leftOut: plans.leftOutCount(planId),
+    partsList: bom.leftOut,
+    spreadsheet: bom.files.plainCsv
+      .split("\r\n")
+      .filter((row) => row.startsWith("shed.ldr,") || row.startsWith("sign.ldr,"))
+      .toSorted(),
+  };
+}
+
+function startServedEditor(storage: IDBFactory) {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    bound.rebind(INDEXED_DB).toConstantValue(storage);
+  });
+}
+
+it("reports the pieces a user's layout leaves out in its import report, as a gap in the parts list and as plan issues where they would stand, and names them again when the world reopens", async () => {
+  const storage = new IDBFactory();
+  const saving = await startServedEditor(storage);
+  const repository = saving.container.get(WORLD_REPOSITORY);
+  const storedLeftOut = async () => {
+    const [stored] = await repository.list();
+    const read = await repository.read(stored?.id ?? "");
+    if (!read.ok) throw new Error(issueText(read.issues));
+    return read.value.manifest.leftOut ?? [];
+  };
+
+  await saving.editor.importLayoutFile({
+    name: "my-fraction-yard.mpd",
+    bytes: await readFile(MY_FRACTION_YARD),
+  });
+  const held = saving.editor.snapshot().modelImport?.leftOut;
+  await vi.waitFor(() => expect(saving.editor.snapshot().studChecks).toBe(0), {
+    timeout: 60_000,
+  });
+  saving.backend.aim(OPEN_TABLE_X, 0);
+  saving.editor.pointerMove(0, 0);
+  saving.editor.click(0, 0, 0);
+  const placements = saving.editor.snapshot().placements;
+  await vi.waitFor(() => expect(saving.editor.snapshot().world?.save).toBe("saved"), {
+    timeout: 60_000,
+  });
+  const records = await storedLeftOut();
+  const reopened = await startServedEditor(storage);
+  const opened = shownNotice(reopened.editor);
+  const openedReport = reopened.editor.snapshot().modelImport?.leftOut;
+  const gaps = await leftOutGaps(saving);
+  const reopenedGaps = await leftOutGaps(reopened);
+  saving.editor.undo(0);
+  saving.editor.undo(0);
+  await vi.waitFor(() => expect(saving.editor.snapshot().world?.save).toBe("saved"));
+  const undone = {
+    placements: saving.editor.snapshot().placements,
+    partsList: (
+      await saving.container.get(BOM_SERVICE).billOfMaterials(saving.editor, { kind: "world" })
+    ).leftOut,
+    stored: await storedLeftOut(),
+  };
+
+  const shed = fractionYardPiece("shed.ldr", FRACTION_YARD_SHED);
+  const sign = fractionYardPiece("sign.ldr", FRACTION_YARD_SIGN);
+  const expectedGaps = {
+    plan: [
+      fractionYardPlanRow("shed.ldr", FRACTION_YARD_SHED),
+      fractionYardPlanRow("sign.ldr", FRACTION_YARD_SIGN),
+    ],
+    leftOut: 2,
+    partsList: [shed, sign],
+    spreadsheet: [
+      fractionYardSpreadsheetRow("shed.ldr", FRACTION_YARD_SHED),
+      fractionYardSpreadsheetRow("sign.ldr", FRACTION_YARD_SIGN),
+    ],
+  };
+  expect({
+    held,
+    placements,
+    opened,
+    openedReport,
+    apart: records.map(({ x, z }) => [x - (records[1]?.x ?? 0), z - (records[1]?.z ?? 0)]),
+    gaps,
+    reopenedGaps,
+    undone,
+  }).toEqual({
+    held: [shed, sign],
+    placements: 3,
+    opened: `"World 1" opened: Kept as authored, off the stud grid: bench.ldr by 10 LDU in x and 10 LDU in z. Left out: shed.ldr from my-fraction-yard.mpd: ${FRACTION_YARD_SHED}; sign.ldr from my-fraction-yard.mpd: ${FRACTION_YARD_SIGN}.`,
+    openedReport: [shed, sign],
+    apart: [
+      [280.5, 100.0625],
+      [0, 0],
+    ],
+    gaps: expectedGaps,
+    reopenedGaps: expectedGaps,
+    undone: { placements: 0, partsList: [], stored: [] },
+  });
 }, 240_000);
 
 function usersFigure(stationText: string, x: number, z: number): Uint8Array {
@@ -3510,14 +3649,24 @@ it.each([
   {
     file: "my-mixed-yard.mpd",
     reason:
-      "Kept as authored, off the stud grid: base.ldr by 5 LDU in x and 5 LDU in z; post.ldr by 5 LDU in x and 2 LDU in z. Left out: post.ldr (2) · Screening worker 2: it sits 0.5 LDU in x between whole LDU from shed.ldr, so no whole-LDU pose keeps it where the file puts it.",
+      "Kept as authored, off the stud grid: base.ldr by 5 LDU in x and 5 LDU in z; post.ldr by 5 LDU in x and 2 LDU in z. Left out: post.ldr (2) · Screening worker 2: sits 0.5 LDU in x between whole LDU from shed.ldr, at x = 100.5, z = -200.",
   },
   {
     file: "my-turned-yard.mpd",
     reason: "Left out: shed.ldr: not turned a quarter turn from base.ldr, at 45°.",
   },
+  {
+    file: "my-sunken-yard.mpd",
+    reason:
+      "Left out: hut.ldr: sits 5 LDU (0.625 plates) below base.ldr, between whole plates, at y = 5.",
+  },
+  {
+    file: "my-unbuilt-yard.mpd",
+    reason:
+      "Left out: sign.ldr: nothing in the file is drawn; lamp.ldr: nothing in the file is drawn.",
+  },
 ])(
-  "says why $file leaves out a piece its file puts between whole LDU from the anchor or off a quarter turn",
+  "says why $file leaves out a piece its file puts between whole LDU or plates from the anchor or off a quarter turn, with that piece's pose, and keeps the reason of one that draws nothing",
   async ({ file, reason }) => {
     const { editor } = await startImportingEditor();
 
@@ -3534,24 +3683,34 @@ it.each([
 
 const MY_LAMP_FIRST_YARD = [
   "0 FILE my-lamp-first-yard.mpd",
-  "0 A user's yard whose first line is a one-brick lamp turned a quarter, before the base",
+  "0 A user's yard whose first line is a one-brick lamp turned a quarter, before the base, with a sunken hut and an unbuilt sign",
   "0 Author: lug-layout test",
   "1 16 -110 0 10 0 0 1 0 1 0 -1 0 0 lamp.ldr",
   "1 16 0 0 0 1 0 0 0 1 0 0 0 1 base.ldr",
   "1 16 60 0 300 0.707107 0 0.707107 0 1 0 -0.707107 0 0.707107 shed.ldr",
+  "1 16 120 5 0 1 0 0 0 1 0 0 0 1 hut.ldr",
+  "1 16 -60 0 -300 0.707107 0 0.707107 0 1 0 -0.707107 0 0.707107 sign.ldr",
   "0 FILE lamp.ldr",
   "1 14 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat",
   "0 FILE base.ldr",
   "1 7 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
   "1 4 -20 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 15 40 -24 40 1 0 0 0 1 0 0 0 1 3003.dat",
+  "1 14 -40 -24 -40 1 0 0 0 1 0 0 0 1 3003.dat",
   "0 FILE shed.ldr",
   "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3031.dat",
   "1 15 0 -24 -20 1 0 0 0 1 0 0 0 1 3001.dat",
   "1 15 0 -24 20 1 0 0 0 1 0 0 0 1 3001.dat",
+  "0 FILE hut.ldr",
+  "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3031.dat",
+  "1 15 0 -24 -20 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 15 0 -24 20 1 0 0 0 1 0 0 0 1 3001.dat",
+  "0 FILE sign.ldr",
+  "0 Sign, not built yet",
   "",
 ].join("\n");
 
-it("words a left-out piece's turn from the layout's anchor, the piece with the most parts, not from the file's first piece", async () => {
+it("words a left-out piece's turn and height from the layout's anchor, the piece with the most parts, not from the file's first piece, and keeps the reason of one that draws nothing", async () => {
   const { editor } = await startImportingEditor();
 
   const held = await editor.importLayoutFile({
@@ -3562,7 +3721,8 @@ it("words a left-out piece's turn from the layout's anchor, the piece with the m
   expect(held).toBe(true);
   expect(editor.snapshot().modelImport).toMatchObject({
     status: "held",
-    reason: "Left out: shed.ldr: not turned a quarter turn from base.ldr, at 45°.",
+    reason:
+      "Left out: shed.ldr: not turned a quarter turn from base.ldr, at 45°; sign.ldr: nothing in the file is drawn; hut.ldr: sits 5 LDU (0.625 plates) below base.ldr, between whole plates, at y = 5.",
   });
 }, 240_000);
 
