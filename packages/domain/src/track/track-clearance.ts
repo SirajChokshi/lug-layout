@@ -5,7 +5,7 @@ import {
   assertChunkInRange,
   zeta16ToStuds,
   type Pose16,
-  planeHypot,
+  planeHypotInto,
 } from "@brr/math";
 
 const OUTLINE_POINT_FLOATS = 2;
@@ -49,11 +49,12 @@ function clipped(polygon: ReadonlyArray<number>, a: number, b: number, d: number
 function clippedInto(
   polygon: ArrayLike<number>,
   polygonFloats: number,
-  a: number,
-  b: number,
-  d: number,
+  plane: Float64Array,
   out: Float64Array,
 ): number {
+  const a = plane[0] ?? 0;
+  const b = plane[1] ?? 0;
+  const d = plane[2] ?? 0;
   let written = 0;
   const count = polygonFloats / OUTLINE_POINT_FLOATS;
   for (let i = 0; i < count; i++) {
@@ -193,22 +194,39 @@ export function outlineContains(outline: Float64Array, x: number, z: number): bo
   return count >= MIN_POLYGON_FLOATS / OUTLINE_POINT_FLOATS;
 }
 
+const EDGE_LENGTH_AT = OUTLINE_POINT_FLOATS;
+const EDGE_SCRATCH = new Float64Array(OUTLINE_POINT_FLOATS + 1);
+const PLANE_SCRATCH = new Float64Array(3);
+const SHIFT_SCRATCH = new Float64Array(2 * OUTLINE_POINT_FLOATS);
+const FIRST_SHIFT = 0;
+const SECOND_SHIFT = OUTLINE_POINT_FLOATS;
+
+function edgeInto(polygon: Float64Array, i: number, j: number, out: Float64Array): void {
+  out[0] = (polygon[2 * j] ?? 0) - (polygon[2 * i] ?? 0);
+  out[1] = (polygon[2 * j + 1] ?? 0) - (polygon[2 * i + 1] ?? 0);
+  planeHypotInto(out, 0, out, EDGE_LENGTH_AT);
+}
+
 function separatedByEdgesOf(
   a: Float64Array,
   aFloats: number,
-  ax: number,
-  az: number,
   b: Float64Array,
   bFloats: number,
-  bx: number,
-  bz: number,
+  shifts: Float64Array,
+  aShift: number,
+  bShift: number,
 ): boolean {
+  const ax = shifts[aShift] ?? 0;
+  const az = shifts[aShift + 1] ?? 0;
+  const bx = shifts[bShift] ?? 0;
+  const bz = shifts[bShift + 1] ?? 0;
   const count = aFloats / OUTLINE_POINT_FLOATS;
   for (let i = 0; i < count; i++) {
     const j = (i + 1) % count;
-    const ex = (a[2 * j] ?? 0) - (a[2 * i] ?? 0);
-    const ez = (a[2 * j + 1] ?? 0) - (a[2 * i + 1] ?? 0);
-    const length = planeHypot(ex, ez);
+    edgeInto(a, i, j, EDGE_SCRATCH);
+    const ex = EDGE_SCRATCH[0] ?? 0;
+    const ez = EDGE_SCRATCH[1] ?? 0;
+    const length = EDGE_SCRATCH[EDGE_LENGTH_AT] ?? 0;
     if (length === 0) continue;
     const nx = -ez / length;
     const nz = ex / length;
@@ -252,9 +270,13 @@ function polygonsOverlap(
   bx: number,
   bz: number,
 ): boolean {
+  SHIFT_SCRATCH[FIRST_SHIFT] = ax;
+  SHIFT_SCRATCH[FIRST_SHIFT + 1] = az;
+  SHIFT_SCRATCH[SECOND_SHIFT] = bx;
+  SHIFT_SCRATCH[SECOND_SHIFT + 1] = bz;
   return (
-    !separatedByEdgesOf(a, aFloats, ax, az, b, bFloats, bx, bz) &&
-    !separatedByEdgesOf(b, bFloats, bx, bz, a, aFloats, ax, az)
+    !separatedByEdgesOf(a, aFloats, b, bFloats, SHIFT_SCRATCH, FIRST_SHIFT, SECOND_SHIFT) &&
+    !separatedByEdgesOf(b, bFloats, a, aFloats, SHIFT_SCRATCH, SECOND_SHIFT, FIRST_SHIFT)
   );
 }
 
@@ -286,7 +308,7 @@ export function studlessTopOf(blocker: number): number {
   return blocker <= FIRST_STUDLESS_TOP ? FIRST_STUDLESS_TOP - blocker : NO_OBSTACLE;
 }
 
-function signedArea(polygon: ArrayLike<number>): number {
+function clockwise(polygon: ArrayLike<number>): boolean {
   const count = polygon.length / OUTLINE_POINT_FLOATS;
   let twice = 0;
   for (let i = 0; i < count; i++) {
@@ -295,7 +317,7 @@ function signedArea(polygon: ArrayLike<number>): number {
       (polygon[2 * i] ?? 0) * (polygon[2 * j + 1] ?? 0) -
       (polygon[2 * j] ?? 0) * (polygon[2 * i + 1] ?? 0);
   }
-  return twice / 2;
+  return twice / 2 < 0;
 }
 
 function overlapsOutside(
@@ -306,25 +328,23 @@ function overlapsOutside(
   beyond: Float64Array,
 ): boolean {
   const count = joined.length / OUTLINE_POINT_FLOATS;
-  const outward = signedArea(joined) < 0 ? -1 : 1;
+  const outward = clockwise(joined) ? -1 : 1;
+  const plane = PLANE_SCRATCH;
   for (let i = 0; i < count; i++) {
     const j = (i + 1) % count;
     const ax = joined[2 * i] ?? 0;
     const az = joined[2 * i + 1] ?? 0;
-    const ex = (joined[2 * j] ?? 0) - ax;
-    const ez = (joined[2 * j + 1] ?? 0) - az;
-    const length = planeHypot(ex, ez);
+    edgeInto(joined, i, j, EDGE_SCRATCH);
+    const ex = EDGE_SCRATCH[0] ?? 0;
+    const ez = EDGE_SCRATCH[1] ?? 0;
+    const length = EDGE_SCRATCH[EDGE_LENGTH_AT] ?? 0;
     if (length === 0) continue;
     const nx = (outward * ez) / length;
     const nz = (-outward * ex) / length;
-    const kept = clippedInto(
-      piece,
-      pieceFloats,
-      -nx,
-      -nz,
-      -(nx * ax + nz * az + REPRESENTATION_LDU),
-      beyond,
-    );
+    plane[0] = -nx;
+    plane[1] = -nz;
+    plane[2] = -(nx * ax + nz * az + REPRESENTATION_LDU);
+    const kept = clippedInto(piece, pieceFloats, plane, beyond);
     if (kept < MIN_POLYGON_FLOATS) continue;
     if (polygonsOverlap(beyond, kept, 0, 0, other, other.length, 0, 0)) return true;
   }
