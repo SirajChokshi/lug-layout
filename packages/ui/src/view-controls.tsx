@@ -58,13 +58,13 @@ export function ViewControls({ editor, camera, snapshot, compact }: ViewControls
         type="button"
         data-action="focus-selection"
         disabled={selection === null}
-        title={`Focus selection (${shortcutText("focus")})`}
+        title={`Frame the selection (${shortcutText("focus")})`}
         onClick={() => {
           if (selection) camera.focus(selection.box);
         }}
       >
         <Icon name="focus" />
-        Focus
+        Frame
       </button>
       <button
         type="button"

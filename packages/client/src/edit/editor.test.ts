@@ -8707,6 +8707,59 @@ it.each([
   120_000,
 );
 
+const PLATE_EDGE_TRACK_Z = 240;
+const INNER_TRACK_Z = 200;
+
+it.each([
+  {
+    what: "the plate's edge studs it would mate are clear of the track, so it settles on them",
+    trackZ: INNER_TRACK_Z,
+    shown: [
+      [0, 320, 0, true, null],
+      [0, 320, 0, true, null],
+      [40, 320, 0, true, null],
+    ],
+  },
+  {
+    what: "the track runs along the plate's edge, so it stays where it's held on the bare table",
+    trackZ: PLATE_EDGE_TRACK_Z,
+    shown: [
+      [0, 340, 0, true, null],
+      [0, 360, 0, true, null],
+      [40, 340, 0, true, null],
+    ],
+  },
+])(
+  "a brick held on the bare table beside a baseplate with track on it is never pulled onto a pose the track refuses: $what",
+  async ({ trackZ, shown }) => {
+    const { editor, backend, catalog, frame } = await startEditor(
+      [USER_BRICK],
+      new BundleDirectoryFetcher(),
+      [USER_BRICK],
+    );
+    await loadCatalogItem(catalog, HELD_BRICK);
+    await placer(editor, backend)(BASEPLATE, 0, 0);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-320, trackZ], [320, trackZ]);
+    const hovers = [];
+    for (const [x, z] of [
+      [0, 340],
+      [0, 360],
+      [40, 345],
+    ] as const) {
+      await chosen(editor, HELD_BRICK);
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      const hover = await settledHover(editor, frame);
+      const pose = hover?.placement?.pose;
+      hovers.push([pose?.x, pose?.z, pose?.yPlates, hover?.placement?.accepted, hover?.refusal]);
+    }
+
+    expect(hovers).toEqual(shown);
+  },
+  120_000,
+);
+
 const MY_MODULE_FILE = "my-module.ldr";
 
 function myModuleOnItsOwnBaseplate(): Uint8Array {
@@ -14626,6 +14679,101 @@ it("warns while track is drawn on from a user's own track file, extended or held
     stopDetail:
       "would cross the track laid there; no part fits there exactly; 1 piece overhangs the tables",
     listedByStop: 1,
+  });
+}, 120_000);
+
+const SEAM_LDU = 1120;
+const CLEAR_OF_SEAM_LDU = 1760;
+const BEFORE_SEAM_TABLE: LduRect = { minX: -640, minZ: -640, maxX: SEAM_LDU, maxZ: 640 };
+const AFTER_SEAM_TABLE: LduRect = { minX: SEAM_LDU, minZ: -640, maxX: 3520, maxZ: 640 };
+
+async function runDrawnAcrossASeam() {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const file = await importUserFile(
+    editor,
+    "my-9v-run.ldr",
+    userRoadFile("my-9v-run.ldr", twoStraightsAt(0)),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const { planId } = plans.drawTable(BEFORE_SEAM_TABLE);
+  plans.drawTable(AFTER_SEAM_TABLE);
+  const listed = (rule: string, verb: string) =>
+    plans
+      .issues(planId)
+      .filter((issue) => issue.rule === rule)
+      .map((issue) => issue.message.split(` ${verb}`)[0]);
+  const runEnd = ONE_STRAIGHT_LDU;
+  let drawing: string | null = null;
+  trackDrawer(editor, backend)(
+    [runEnd, 0],
+    [runEnd + STROKE_STRAIGHTS * ONE_STRAIGHT_LDU, 0],
+    () => {
+      drawing = toolHints(editor.snapshot()).detail;
+    },
+  );
+  return {
+    editor,
+    backend,
+    drawing,
+    acrossTheSeam: () => listed("trackSeam", "stands"),
+    overhanging: () => listed("trackOffTable", "overhangs"),
+  };
+}
+
+it("warns while track is drawn on from a user's own track file, or a switch is held into it, that a piece would cross a table seam off its joints, and the plan then lists exactly those pieces across it", async () => {
+  const { editor, backend, drawing, acrossTheSeam } = await runDrawnAcrossASeam();
+  const acrossAfterDrawing = acrossTheSeam();
+  editor.dropTrackEnd();
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
+  const clearOfSeam = heldDetail(editor, backend, [CLEAR_OF_SEAM_LDU, 0]);
+  const onSeam = heldDetail(editor, backend, [SEAM_LDU, 0]);
+  editor.click(0, 0, 0);
+
+  expect({ drawing, acrossAfterDrawing }).toEqual({
+    drawing: "1 piece would cross a seam",
+    acrossAfterDrawing: [expect.stringMatching(/^Train Track 9V Straight #/u)],
+  });
+  expect({ clearOfSeam, onSeam }).toEqual({
+    clearOfSeam: "replaces 2 pieces · 1 end open",
+    onSeam: "replaces 2 pieces · 1 end open; 1 piece would cross a seam",
+  });
+  expect(acrossTheSeam()).toEqual([expect.stringMatching(/^Train Track 9V Switch Right /u)]);
+}, 120_000);
+
+const BEHIND_THE_RUN_LDU = -240;
+const PAST_THE_TABLE_FRONT_LDU = 1120;
+
+it("with Smart track on, a stroke across the run drawn off a user's own track file at a table seam and on past the tables' front lays the catalog crossing in place of the straight there, and while drawing the hint says what it replaces, then how many pieces would overhang the tables and cross a seam, which the plan then lists exactly", async () => {
+  const { editor, backend, acrossTheSeam, overhanging } = await runDrawnAcrossASeam();
+  const before = laidRefs(editor);
+  let drawing: { title: string; detail: string | null } | null = null;
+  trackDrawer(editor, backend)(
+    [SEAM_LDU, BEHIND_THE_RUN_LDU],
+    [SEAM_LDU, PAST_THE_TABLE_FRONT_LDU],
+    () => {
+      const { title, detail } = toolHints(editor.snapshot());
+      drawing = { title, detail };
+    },
+  );
+  const laid = laidRefs(editor);
+
+  expect(editor.snapshot().track?.smart).toBe(true);
+  expect(drawing).toEqual({
+    title: "Laying 4 pieces",
+    detail: "replaces 1 piece; 1 piece would overhang the tables; 3 pieces would cross a seam",
+  });
+  expect({
+    crossings: laid.filter((ref) => ref === NINE_VOLT_CROSSING).length,
+    added: laid.length - before.length,
+  }).toEqual({ crossings: 1, added: 3 });
+  expect({ across: acrossTheSeam(), over: overhanging() }).toEqual({
+    across: [
+      "Train Track 9V Crossing #8",
+      "Train Track 9V Straight #9",
+      "Train Track 9V Straight #10",
+    ],
+    over: ["Train Track 9V Straight #10"],
   });
 }, 120_000);
 
