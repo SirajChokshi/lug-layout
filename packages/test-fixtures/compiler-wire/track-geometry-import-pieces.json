@@ -1,0 +1,133 @@
+{
+  "reply": {
+    "result": [
+      {
+        "faceEnds": 2,
+        "gate": [{"reason":null,"riders":[0]},{"reason":null,"riders":[0]}],
+        "part": "my-metal-straight",
+        "piece": {
+          "connectors": [
+            {
+              "coefficients": ["0","0","0","0","0","0","0","0"],
+              "heading": 8,
+              "railColor": 494,
+              "railPart": "74746",
+              "residualLdu": 0.0,
+              "status": "unverified"
+            },
+            {
+              "coefficients": ["16","0","0","0","0","0","0","0"],
+              "heading": 0,
+              "railColor": 494,
+              "railPart": "74746",
+              "residualLdu": 0.0,
+              "status": "unverified"
+            }
+          ],
+          "kind": "straight",
+          "partFrame": {"headingHalfSteps":0.0,"xLdu":160.0,"zLdu":-0.0},
+          "routes": [
+            {"from":0,"lengthLdu":320.0,"segments":[{"kind":"straight","lengthLdu":320.0}],"to":1}
+          ],
+          "status": "unverified",
+          "title": "A user's own 9V straight whose rails are both drawn in contact colour 494"
+        },
+        "placed": [],
+        "system": {"own":"my-metal-straight"}
+      },
+      {
+        "faceEnds": 2,
+        "gate": [{"reason":null,"riders":[0]},{"reason":null,"riders":[0]}],
+        "part": "my-one-contact-rail",
+        "piece": {
+          "connectors": [
+            {
+              "coefficients": ["0","0","0","0","0","0","0","0"],
+              "heading": 8,
+              "railColor": null,
+              "railPart": "74746",
+              "residualLdu": 0.0,
+              "status": "unverified"
+            },
+            {
+              "coefficients": ["16","0","0","0","0","0","0","0"],
+              "heading": 0,
+              "railColor": null,
+              "railPart": "74746",
+              "residualLdu": 0.0,
+              "status": "unverified"
+            }
+          ],
+          "kind": "straight",
+          "partFrame": {"headingHalfSteps":0.0,"xLdu":160.0,"zLdu":-0.0},
+          "routes": [
+            {"from":0,"lengthLdu":320.0,"segments":[{"kind":"straight","lengthLdu":320.0}],"to":1}
+          ],
+          "status": "unverified",
+          "title": "A user's own 9V straight with one rail in contact colour 494 and one in its own colour"
+        },
+        "placed": [],
+        "system": {"own":"my-metal-straight"}
+      }
+    ],
+    "status": "geometry"
+  },
+  "request": {
+    "library": {
+      "absent": [
+        "1-8cyli.dat",
+        "1-8edge.dat",
+        "3-8cyli.dat",
+        "3-8edge.dat",
+        "5-16cyli.dat",
+        "5-16edge.dat",
+        "parts/1-8cyli.dat",
+        "parts/1-8edge.dat",
+        "parts/3-8cyli.dat",
+        "parts/3-8edge.dat",
+        "parts/5-16cyli.dat",
+        "parts/5-16edge.dat"
+      ],
+      "files": [
+        {"bytes":[0,806],"path":"p/1-8cyli.dat"},
+        {"bytes":[806,480],"path":"p/1-8edge.dat"},
+        {"bytes":[1286,1303],"path":"p/3-8cyli.dat"},
+        {"bytes":[2589,615],"path":"p/3-8edge.dat"},
+        {"bytes":[3204,946],"path":"p/5-16cyli.dat"},
+        {"bytes":[4150,437],"path":"p/5-16edge.dat"}
+      ],
+      "key": "compiler-wire-corpus"
+    },
+    "request": {
+      "op": "trackGeometry",
+      "query": {
+        "catalogParts": ["74746"],
+        "interlock": {"ends":[],"faces":[]},
+        "op": "import-pieces",
+        "parts": ["my-metal-straight","my-one-contact-rail"],
+        "rails": [
+          {"heads":[["-53.625","-47.375"],["47.375","53.625"]],"part":"74746"},
+          {"heads":[["-53.625","-47.375"],["47.375","53.625"]],"part":"75541-f1"},
+          {"heads":[["-53.625","-47.375"],["47.375","53.625"]],"part":"75541-f2"},
+          {"heads":[["-53.625","-47.375"],["47.375","53.625"]],"part":"75542-f1"},
+          {"heads":[["-53.625","-47.375"],["47.375","53.625"]],"part":"75542-f2"},
+          {"heads":[["-53.1","-46.9"],["46.9","53.1"]],"part":"53401"},
+          {"heads":[["-53.75","-46.75"],["46.75","53.75"]],"part":"32087"}
+        ],
+        "wheelsets": [
+          {
+            "surfaces": [
+              {"at":[0,0],"axis":0,"from":-832,"radii":[336,336],"source":"measured","to":-736},
+              {"at":[0,0],"axis":0,"from":-736,"radii":[464,464],"source":"measured","to":-704},
+              {"at":[0,0],"axis":0,"from":-704,"radii":[40,40],"source":"measured","to":704},
+              {"at":[0,0],"axis":0,"from":704,"radii":[464,464],"source":"measured","to":736},
+              {"at":[0,0],"axis":0,"from":736,"radii":[336,336],"source":"measured","to":832}
+            ],
+            "wheelset": 0
+          }
+        ]
+      }
+    },
+    "segments": {}
+  }
+}

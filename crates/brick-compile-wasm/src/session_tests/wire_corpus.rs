@@ -950,7 +950,7 @@ fn bake_outcomes(corpus: &mut Corpus, inputs: &Inputs) {
     );
 }
 
-fn wheelset_rides(corpus: &mut Corpus, inputs: &Inputs) {
+fn wheelset_surfaces(inputs: &Inputs) -> Value {
     let mut compiler = inputs.compiler();
     let compiled = compiler.served(
         &json!({
@@ -967,7 +967,11 @@ fn wheelset_rides(corpus: &mut Corpus, inputs: &Inputs) {
     );
     let outcome = &compiled.header["parts"][0];
     assert_eq!(outcome["status"], "compiled", "{}", compiled.header);
-    let surfaces = glb_extras(compiled.range(&outcome["glb"]))["rolling"]["surfaces"].clone();
+    glb_extras(compiled.range(&outcome["glb"]))["rolling"]["surfaces"].clone()
+}
+
+fn wheelset_rides(corpus: &mut Corpus, inputs: &Inputs) {
+    let surfaces = wheelset_surfaces(inputs);
     let heads: Vec<Value> = inputs
         .rails
         .iter()
@@ -1003,6 +1007,102 @@ fn track_geometry(corpus: &mut Corpus, inputs: &Inputs) {
     corpus.record("track-geometry", &compiler, &geometry);
 }
 
+const MY_RAILED_STRAIGHTS: &str = "0 FILE my-railed-straights.ldr
+0 A user's own pair of 9V straights, each of official subparts
+0 Name: my-railed-straights.ldr
+0 Author: Brick Railroad
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-metal-straight.dat
+1 16 320 0 0 1 0 0 0 1 0 0 0 1 my-one-contact-rail.dat
+0 NOFILE
+0 FILE my-metal-straight.dat
+0 A user's own 9V straight whose rails are both drawn in contact colour 494
+0 Name: my-metal-straight.dat
+0 Author: Brick Railroad
+0 !LDRAW_ORG Unofficial_Part
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 2865a.dat
+1 494 0 0 -50.5 1 0 0 0 1 0 0 0 1 u9611.dat
+1 494 0 0 50.5 1 0 0 0 1 0 0 0 1 u9611.dat
+0 NOFILE
+0 FILE my-one-contact-rail.dat
+0 A user's own 9V straight with one rail in contact colour 494 and one in its own colour
+0 Name: my-one-contact-rail.dat
+0 Author: Brick Railroad
+0 !LDRAW_ORG Unofficial_Part
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 2865a.dat
+1 494 0 0 -50.5 1 0 0 0 1 0 0 0 1 u9611.dat
+1 16 0 0 50.5 1 0 0 0 1 0 0 0 1 u9611.dat
+0 NOFILE
+";
+const MY_RAILED_PARTS: [&str; 2] = ["my-metal-straight", "my-one-contact-rail"];
+
+fn embedded(file: &str, part: &str) -> String {
+    let opening = format!("0 FILE {part}.dat\n");
+    let from = file.find(&opening).expect("the file embeds the part") + opening.len();
+    let body = &file[from..];
+    body[..body.find("0 NOFILE").expect("each embedded file ends")].to_string()
+}
+
+fn measured_rails() -> Vec<Value> {
+    json_file("docs/verified-facts/geometry.json")["rails"]
+        .as_array()
+        .expect("the geometry facts list the rails")
+        .iter()
+        .map(|rail| {
+            let heads: Vec<Value> = rail["railHeads"]
+                .as_array()
+                .expect("a rail lists its heads")
+                .iter()
+                .map(|head| json!([head["from"], head["to"]]))
+                .collect();
+            json!({ "part": rail["part"], "heads": heads })
+        })
+        .collect()
+}
+
+fn rail_colors(result: &Value) -> Vec<Vec<Value>> {
+    result
+        .as_array()
+        .expect("one row a part")
+        .iter()
+        .map(|row| {
+            row["piece"]["connectors"]
+                .as_array()
+                .expect("a built piece")
+                .iter()
+                .map(|connector| connector["railColor"].clone())
+                .collect()
+        })
+        .collect()
+}
+
+fn import_pieces(corpus: &mut Corpus, inputs: &Inputs) {
+    let request = json!({
+        "op": "trackGeometry",
+        "query": {
+            "op": "import-pieces",
+            "parts": MY_RAILED_PARTS,
+            "catalogParts": ["74746"],
+            "rails": measured_rails(),
+            "wheelsets": [{ "surfaces": wheelset_surfaces(inputs), "wheelset": 0 }],
+            "interlock": { "faces": [], "ends": [] },
+        },
+    });
+    let mut compiler = MY_RAILED_PARTS
+        .iter()
+        .fold(inputs.compiler(), |compiler, part| {
+            compiler.with_file(&format!("{part}.dat"), &embedded(MY_RAILED_STRAIGHTS, part))
+        });
+    let imported = compiler.served(&request, &[], None);
+    assert_eq!(imported.status(), "geometry", "{}", imported.header);
+    assert_eq!(
+        rail_colors(&imported.header["result"]),
+        [vec![json!(494), json!(494)], vec![Value::Null, Value::Null]],
+        "{}",
+        imported.header
+    );
+    corpus.record("track-geometry-import-pieces", &compiler, &imported);
+}
+
 fn generated() -> Corpus {
     let inputs = Inputs::load();
     let mut corpus = Corpus::default();
@@ -1014,6 +1114,7 @@ fn generated() -> Corpus {
     bake_outcomes(&mut corpus, &inputs);
     wheelset_rides(&mut corpus, &inputs);
     track_geometry(&mut corpus, &inputs);
+    import_pieces(&mut corpus, &inputs);
     corpus
 }
 
