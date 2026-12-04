@@ -616,7 +616,7 @@ it.each([
   });
 });
 
-it("reads track ends that join with no other connector as a mate, and a near miss alone as a plain fit that says so", () => {
+it("reads track ends that join with no other connector as a mate, and a near miss alone as a caution that says so, its ghost tinted as a plain fit", () => {
   const joinedOnly = hover({
     seam: { faces: [], trackEnds: 2, trackJoins: [{ partner: null, ends: 1 }], trackMisses: [] },
   });
@@ -636,7 +636,7 @@ it("reads track ends that join with no other connector as a mate, and a near mis
       ghost: { tone: "mates", hit: null, precise: false },
     },
     missOnly: {
-      tone: "fits",
+      tone: "partial",
       lines: ["track joins at 0 of 1 end", "Track misses the laid track by 1.5 studs"],
       ghost: { tone: "fits", hit: null, precise: false },
     },

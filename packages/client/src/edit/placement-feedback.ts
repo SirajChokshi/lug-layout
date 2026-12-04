@@ -437,9 +437,9 @@ function placementTone(hover: PlacementHoverInput): PlacementTone {
   if (searching(placement)) return "pending";
   if (!placement) return hover.refusal === null ? "fits" : "refused";
   if (!placement.accepted) return "refused";
+  if (partlyJoined(placement.seam)) return "partial";
   const mated = joined(placement.mates).length > 0 || trackJoinCount(placement.seam) > 0;
-  if (!mated) return "fits";
-  return partlyJoined(placement.seam) ? "partial" : "mates";
+  return mated ? "mates" : "fits";
 }
 
 function partnerName(partner: PlacedModelView | null): string {
