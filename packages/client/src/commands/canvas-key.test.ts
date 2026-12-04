@@ -1,0 +1,63 @@
+import { describe, expect, it } from "vitest";
+import { canvasKey, type CanvasKeySource } from "./canvas-key.ts";
+
+const BARE: CanvasKeySource = {
+  mode: "select",
+  showJoins: true,
+  roads: { joinedCells: 0, openCells: 0, mismatchedCells: 0 },
+  track: { openEnds: 0, gaps: [], held: null },
+};
+
+function cues(source: CanvasKeySource, shellMode: "build" | "plan" | "play" = "build"): string[] {
+  return canvasKey(source, shellMode).flatMap((group) =>
+    group.entries.map((entry) => `${group.title}: ${entry.cue}`),
+  );
+}
+
+describe("canvas key", () => {
+  it("shows nothing on a table with no open track ends and no edge marks", () => {
+    expect(canvasKey(BARE, "build")).toEqual([]);
+  });
+
+  it("names only the open end while browsing, every track-end mark while laying track or holding a piece, and gaps whenever a gap is drawn", () => {
+    const withEnds = { ...BARE, track: { openEnds: 2, gaps: [], held: null } };
+
+    expect({
+      browsing: cues(withEnds),
+      laying: cues({ ...withEnds, mode: "track" }),
+      holdingAPiece: cues({ ...withEnds, track: { openEnds: 2, gaps: [], held: {} } }),
+      browsingAGap: cues({ ...withEnds, track: { openEnds: 2, gaps: [{}], held: null } }),
+    }).toEqual({
+      browsing: ["Track ends: end-open"],
+      laying: [
+        "Track ends: end-open",
+        "Track ends: end-target",
+        "Track ends: end-joinable",
+        "Track ends: end-gap",
+      ],
+      holdingAPiece: [
+        "Track ends: end-open",
+        "Track ends: end-target",
+        "Track ends: end-joinable",
+        "Track ends: end-gap",
+      ],
+      browsingAGap: ["Track ends: end-open", "Track ends: end-gap"],
+    });
+  });
+
+  it("names each kind of edge mark the table shows, and none when join marks are off or in Play", () => {
+    const marked = { ...BARE, roads: { joinedCells: 4, openCells: 2, mismatchedCells: 0 } };
+
+    expect({
+      shown: cues(marked),
+      inPlan: cues(marked, "plan"),
+      marksOff: cues({ ...marked, showJoins: false }),
+      inPlay: cues(marked, "play"),
+    }).toEqual({
+      shown: ["Edges: edge-joined", "Edges: edge-open"],
+      inPlan: ["Edges: edge-joined", "Edges: edge-open"],
+      marksOff: [],
+      inPlay: [],
+    });
+  });
+});
