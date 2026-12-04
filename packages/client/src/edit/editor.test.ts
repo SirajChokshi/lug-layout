@@ -4281,7 +4281,7 @@ it("says what each edit, undo and redo did, names the step the Undo button takes
   });
 }, 120_000);
 
-it("says why a key does nothing: PageUp on a placed model, O outside Draw track, Ctrl+D on a mixed selection and Shift+P with no train, and stays quiet for keys that fall back or pan", async () => {
+it("says why a key does nothing: PageUp on a placed model, O outside Draw track, Ctrl+D on a mixed selection, Delete in the showcase view and Shift+P with no train, and stays quiet for keys that fall back or pan", async () => {
   const { editor, backend, container } = await startEditor([]);
   const outcomes = container.get(OUTCOMES);
   const play = container.get(TRAIN_PLAY);
@@ -4291,8 +4291,14 @@ it("says why a key does nothing: PageUp on a placed model, O outside Draw track,
     play,
     hotbar: container.get(HOTBAR),
     outcomes,
+    showcase: { on: false, run: () => {} },
   };
-  const press = (key: string, held: { readonly shift?: boolean; readonly mod?: boolean } = {}) => {
+  const showcasing = { ...services, showcase: { on: true, run: () => {} } };
+  const press = (
+    key: string,
+    held: { readonly shift?: boolean; readonly mod?: boolean } = {},
+    using = services,
+  ) => {
     const before = outcomes.latest()?.serial ?? 0;
     const input = {
       key,
@@ -4304,7 +4310,7 @@ it("says why a key does nothing: PageUp on a placed model, O outside Draw track,
     const match = commandForKey(input, false, (id) =>
       commandEnabled(id, editor.snapshot(), play.snapshot()),
     );
-    if (match) runCommand(services, match, 0);
+    if (match) runCommand(using, match, 0);
     const latest = outcomes.latest();
     return latest && latest.serial !== before ? saidLast(outcomes) : null;
   };
@@ -4319,12 +4325,13 @@ it("says why a key does nothing: PageUp on a placed model, O outside Draw track,
   const gap = press("o");
   toggleAt(editor, backend, [1280, 0]);
   const placeMore = press("d", { mod: true });
+  const deleteInShowcase = press("Delete", {}, showcasing);
   editor.chooseItem(null);
   const run = press("P", { shift: true });
   await vi.waitFor(() => expect(play.snapshot().status).toBe("empty"));
 
   expect(posesOf(editor)).toEqual(posesBefore);
-  expect({ quietWithNothingSelected, pageUp, gap, placeMore, run }).toEqual({
+  expect({ quietWithNothingSelected, pageUp, gap, placeMore, deleteInShowcase, run }).toEqual({
     quietWithNothingSelected: { arrow: null, space: null },
     pageUp: {
       status: "refused",
@@ -4341,6 +4348,11 @@ it("says why a key does nothing: PageUp on a placed model, O outside Draw track,
       status: "refused",
       headline: "Place more like the selection",
       detail: "the selection mixes different items: copy and paste instead",
+    },
+    deleteInShowcase: {
+      status: "refused",
+      headline: "Delete the selection",
+      detail: "leave the showcase view first (Esc)",
     },
     run: { status: "refused", headline: "Run Play", detail: "no track is laid" },
   });

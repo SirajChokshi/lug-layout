@@ -301,6 +301,16 @@ export interface PlanOverlay {
   readonly active: boolean;
 }
 
+export interface CapturedPicture {
+  readonly canvas: OffscreenCanvas;
+  readonly pixelsPerCssPx: number;
+}
+
+export interface IShowcaseRenderer {
+  setOverlaysShown(shown: boolean): void;
+  capturePicture(scale: number): CapturedPicture;
+}
+
 export interface ISceneBackend {
   init(config: SceneBackendConfig): Promise<BackendInfo>;
   setPalette(palette: PartPalette): void;
