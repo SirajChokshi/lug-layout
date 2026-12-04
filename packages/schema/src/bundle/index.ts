@@ -1760,7 +1760,7 @@ export const CompilerRecordDelta = v.strictObject({
 });
 export type CompilerRecordDelta = v.InferOutput<typeof CompilerRecordDelta>;
 
-export const COMPILER_PROTOCOL = 1;
+export const COMPILER_PROTOCOL = 2;
 
 export const CompilerEnvelope = v.strictObject({
   request: CompilerRequest,
