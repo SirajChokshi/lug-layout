@@ -288,6 +288,12 @@ import {
   type ViewUpdate,
 } from "./placed-chunks.ts";
 import { modelKey, pieceKey, trainKey, withActivePlan } from "./kept-selection.ts";
+import {
+  NO_OFF_LATTICE_PARTS,
+  offLatticeParts,
+  type ImportedReferences,
+  type OffLatticePart,
+} from "./off-lattice-parts.ts";
 import type { Placeable } from "./placeable.ts";
 import {
   AssistSession,
@@ -675,6 +681,7 @@ export interface ModelImportView {
   readonly reason: string | null;
   readonly report: ImportReport | null;
   readonly studio: StudioReport | null;
+  readonly offLattice: ReadonlyArray<OffLatticePart>;
   readonly numbered?: NumberedName;
   readonly replaces?: ReplaceOfferView;
   readonly replaced?: ReplacedCopiesView;
@@ -2617,6 +2624,7 @@ export class Editor implements IEditor, IEditedWorld {
       reason: null,
       report: null,
       studio: null,
+      offLattice: NO_OFF_LATTICE_PARTS,
     } as const;
     if (announced) this.update({ modelImport: importing });
     try {
@@ -2652,6 +2660,7 @@ export class Editor implements IEditor, IEditedWorld {
           ...(imported ? this.replaceOffer(imported) : {}),
           report: outcome.report,
           studio: outcome.studio,
+          offLattice: this.offLatticeOf(imported, outcome),
         };
         this.addImportedItem(
           outcome.item,
@@ -2854,16 +2863,23 @@ export class Editor implements IEditor, IEditedWorld {
         this.studsLanded(pending, checked.placeable);
         if (ours) {
           const { report, studio } = checked;
-          this.update({ modelImport: { ...current, status: "placeable", report, studio } });
+          const offLattice = this.offLatticeOf(checked.placeable, checked);
+          this.update({
+            modelImport: { ...current, status: "placeable", report, studio, offLattice },
+          });
         }
         break;
       }
       case "failed": {
         if (ours) {
-          const { report, studio } = checked;
+          const { report, studio, instanceReference } = checked;
           const reason = `stud check failed: ${checked.failure}`;
+          const offLattice =
+            report && instanceReference
+              ? this.offLatticeOf(pending, { report, instanceReference })
+              : current.offLattice;
           this.update({
-            modelImport: { ...current, status: "check-failed", reason, report, studio },
+            modelImport: { ...current, status: "check-failed", reason, report, studio, offLattice },
           });
         }
         break;
@@ -2878,6 +2894,15 @@ export class Editor implements IEditor, IEditedWorld {
       studs: this.placed.studTotals(),
       hover: this.hoverView(),
     });
+  }
+
+  private offLatticeOf(
+    placeable: Placeable | null | undefined,
+    imported: ImportedReferences,
+  ): ReadonlyArray<OffLatticePart> {
+    const tables = placeable && this.connectorTables.loaded(placeable);
+    if (!placeable || !tables) return NO_OFF_LATTICE_PARTS;
+    return offLatticeParts(placeable, tables.tables, this.catalog.parts(), imported);
   }
 
   private studsLanded(pending: Placeable, checked: Placeable): void {
@@ -3127,7 +3152,13 @@ export class Editor implements IEditor, IEditedWorld {
 
   async importLayoutFile(file: ModelFileInput): Promise<boolean> {
     if (this.state.readOnly) return false;
-    const layout = { file: file.name, item: null, report: null, studio: null } as const;
+    const layout = {
+      file: file.name,
+      item: null,
+      report: null,
+      studio: null,
+      offLattice: NO_OFF_LATTICE_PARTS,
+    } as const;
     this.update({ modelImport: { ...layout, status: "importing", reason: null } });
     const parts = await this.catalog.layoutParts(file.name, file.bytes).catch(errorText);
     if (typeof parts === "string") {
