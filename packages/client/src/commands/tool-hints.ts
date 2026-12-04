@@ -729,7 +729,17 @@ function placeView(snapshot: EditorSnapshot, name: string): HintView {
 
 function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
   if (snapshot.status === "loading") {
-    return { tone: "idle", title: "Loading…", detail: null, hints: [] };
+    const waiting =
+      snapshot.startNotice === "waiting" ? "Still waiting for the part library…" : null;
+    return { tone: "idle", title: "Loading…", detail: waiting, hints: [] };
+  }
+  if (snapshot.status === "error" && snapshot.startNotice === "unreachable") {
+    return {
+      tone: "warn",
+      title: "Can't reach the part library. Check your connection.",
+      detail: null,
+      hints: [],
+    };
   }
   if (snapshot.status === "error") {
     return { tone: "warn", title: "The editor couldn't start", detail: snapshot.error, hints: [] };

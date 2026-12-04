@@ -1,14 +1,18 @@
-import type { BundleColor, BundleLod, TrackPiece } from "@brr/schema/bundle";
+import type { BundleColor, BundleIndex, BundleLod, TrackPiece } from "@brr/schema/bundle";
 import type {
   ILayoutKernelInstaller,
   LayoutModuleStatus,
 } from "../layout/layout-kernel-installer.ts";
 import {
+  LINK_PROGRESS,
   PART_BUNDLE_LOADER,
+  PartBundleUnreachable,
+  type ILinkProgress,
   type IPartBundleLoader,
   type ModelCells,
   type PartModelLattice,
 } from "@brr/catalog";
+import { RetryWait, retryDelayMs, watchSilence, type StartNotice } from "./bundle-reach.ts";
 import { NO_MESHES, type MeshProgress } from "./mesh-progress.ts";
 import {
   pointInRoom,
@@ -87,10 +91,12 @@ import {
   BRICK_LDU,
   CHUNK_LDU,
   IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
+  IDENTIFICATION_REPRESENTATION_GUARD_LDU,
   PLATE_LDU,
   SIXTEENTHS_PER_LDU,
   STUD_LDU,
   isLatticePose,
+  isPlacementLdu,
   isPlacementPose,
   isRot90,
   isStudLatticeLdu,
@@ -667,6 +673,7 @@ export interface EditorSnapshot
   readonly status: EditorStatus;
   readonly engine: EngineView;
   readonly error: string | null;
+  readonly startNotice: StartNotice | null;
   readonly loadMs: number | null;
   readonly backend: BackendInfo | null;
   readonly catalog: ReadonlyArray<CatalogItemView>;
@@ -806,6 +813,7 @@ export interface EditorOptions {
 
 export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   start(canvas: HTMLCanvasElement, options: EditorOptions): Promise<void>;
+  retryStart(): void;
   subscribe(listener: () => void): () => void;
   snapshot(): EditorSnapshot;
   frameStats(): EditorStats | null;
@@ -1533,7 +1541,7 @@ interface LayoutPiece {
 
 interface LayoutMembers {
   readonly members: ReadonlyArray<ModelMember>;
-  readonly moved: ReadonlyArray<string>;
+  readonly offLattice: ReadonlyArray<string>;
   readonly leftOut: ReadonlyArray<string>;
 }
 
@@ -1545,20 +1553,12 @@ function fileShift({ frameShift, seatOffset }: Placeable): readonly [number, num
   ];
 }
 
-function nearestStudLatticeLdu(ldu: number): number {
-  return Math.round(ldu / STUD_LDU) * STUD_LDU + 0;
-}
-
-function lduText(ldu: number): string {
-  return `${Number(Math.abs(ldu).toFixed(4))} LDU`;
-}
-
-function movedText(label: string, dx: number, dz: number): string {
+function offLatticeText(label: string, x: number, z: number): string | null {
   const along = [
-    ...(dx === 0 ? [] : [`${lduText(dx)} in x`]),
-    ...(dz === 0 ? [] : [`${lduText(dz)} in z`]),
+    ...(isStudLatticeLdu(x) ? [] : [`${offStudLatticeLdu(x)} LDU in x`]),
+    ...(isStudLatticeLdu(z) ? [] : [`${offStudLatticeLdu(z)} LDU in z`]),
   ];
-  return `${label} by ${along.join(" and ")}`;
+  return along.length === 0 ? null : `${label} by ${along.join(" and ")}`;
 }
 
 function layoutAnchor(pieces: ReadonlyArray<LayoutPiece>): LayoutPiece | undefined {
@@ -1569,15 +1569,38 @@ function layoutAnchor(pieces: ReadonlyArray<LayoutPiece>): LayoutPiece | undefin
   return anchor;
 }
 
+function offWholeLdu(ldu: number): number {
+  return Math.abs(ldu - Math.round(ldu));
+}
+
+function isWholeLdu(ldu: number): boolean {
+  return offWholeLdu(ldu) <= IDENTIFICATION_REPRESENTATION_GUARD_LDU;
+}
+
+function betweenWholeLduText(
+  label: string,
+  anchorLabel: string,
+  apartX: number,
+  apartZ: number,
+): string {
+  const along = [
+    ...(isWholeLdu(apartX) ? [] : [`${Number(offWholeLdu(apartX).toFixed(4))} LDU in x`]),
+    ...(isWholeLdu(apartZ) ? [] : [`${Number(offWholeLdu(apartZ).toFixed(4))} LDU in z`]),
+  ];
+  return `${label}: it sits ${along.join(" and ")} between whole LDU from ${anchorLabel}, so no whole-LDU pose keeps it where the file puts it`;
+}
+
 function layoutMembers(pieces: ReadonlyArray<LayoutPiece>, layer: number): LayoutMembers {
   const anchor = layoutAnchor(pieces);
-  if (!anchor) return { members: [], moved: [], leftOut: [] };
-  const [anchorX, anchorY, anchorZ] = fileShift(anchor.placeable);
+  if (!anchor) return { members: [], offLattice: [], leftOut: [] };
+  const [anchorX, anchorY, anchorZ] = anchor.placeable.frameShift;
+  const [anchorSeatX, , anchorSeatZ] = anchor.placeable.seatOffset;
   const members: ModelMember[] = [];
-  const moved: string[] = [];
+  const offLattice: string[] = [];
   const leftOut: string[] = [];
   for (const { refId, placeable } of pieces) {
-    const [shiftX, shiftY, shiftZ] = fileShift(placeable);
+    const [shiftX, shiftY, shiftZ] = placeable.frameShift;
+    const [seatX, , seatZ] = placeable.seatOffset;
     const plates = (anchorY - shiftY) / PLATE_LDU;
     const yPlates = Math.round(plates);
     if (Math.abs(plates - yPlates) * PLATE_LDU > IDENTIFICATION_ACCEPTED_DEVIATION_LDU) {
@@ -1586,13 +1609,18 @@ function layoutMembers(pieces: ReadonlyArray<LayoutPiece>, layer: number): Layou
       );
       continue;
     }
-    const authoredX = anchorX - shiftX;
-    const authoredZ = anchorZ - shiftZ;
-    const x = nearestStudLatticeLdu(authoredX);
-    const z = nearestStudLatticeLdu(authoredZ);
-    if (x !== authoredX || z !== authoredZ) {
-      moved.push(movedText(placeable.label, x - authoredX, z - authoredZ));
+    const seatsApartX = anchorSeatX - seatX;
+    const seatsApartZ = anchorSeatZ - seatZ;
+    if (!isWholeLdu(seatsApartX) || !isWholeLdu(seatsApartZ)) {
+      leftOut.push(
+        betweenWholeLduText(placeable.label, anchor.placeable.label, seatsApartX, seatsApartZ),
+      );
+      continue;
     }
+    const x = anchorX - shiftX + Math.round(seatsApartX) + 0;
+    const z = anchorZ - shiftZ + Math.round(seatsApartZ) + 0;
+    const off = offLatticeText(placeable.label, x, z);
+    if (off !== null) offLattice.push(off);
     const pose = {
       refId,
       colorId: placeable.worldColor,
@@ -1612,27 +1640,29 @@ function layoutMembers(pieces: ReadonlyArray<LayoutPiece>, layer: number): Layou
       ...member,
       pose: { ...member.pose, yPlates: member.pose.yPlates + resting },
     })),
-    moved,
+    offLattice,
     leftOut,
   };
 }
 
-function layoutHeldReason(moved: ReadonlyArray<string>, omitted: string): string | null {
+function layoutHeldReason(offLattice: ReadonlyArray<string>, omitted: string): string | null {
   const notes = [
-    ...(moved.length === 0 ? [] : [`Moved onto the stud grid: ${moved.join("; ")}.`]),
+    ...(offLattice.length === 0
+      ? []
+      : [`Kept as authored, off the stud grid: ${offLattice.join("; ")}.`]),
     ...(omitted === "" ? [] : [`Left out: ${omitted}.`]),
   ];
   return notes.length === 0 ? null : notes.join(" ");
 }
 
-function offLatticeRefusal(label: string, pose: PlacementPose): string {
-  const off = [
-    ...(isStudLatticeLdu(pose.x) ? [] : [`${lduText(offStudLatticeLdu(pose.x))} in x`]),
-    ...(isStudLatticeLdu(pose.z) ? [] : [`${lduText(offStudLatticeLdu(pose.z))} in z`]),
+function unstorablePoseRefusal(label: string, pose: PlacementPose): string {
+  const unstorable = [
+    ...(isPlacementLdu(pose.x) ? [] : [`x = ${pose.x} LDU`]),
+    ...(isPlacementLdu(pose.z) ? [] : [`z = ${pose.z} LDU`]),
+    ...(isLatticePose(0, 0, pose.yPlates) ? [] : [`${pose.yPlates} plates up`]),
+    ...(isRot90(pose.rot) ? [] : [`turn ${pose.rot}`]),
   ];
-  return off.length === 0
-    ? `${label} can't be placed at that height or turn.`
-    : `${label} would sit ${off.join(" and ")} off the stud grid, so it can't be placed there.`;
+  return `${label} would sit at ${unstorable.join(", ")}, which a world can't store (whole LDU within int32, whole plates within int16, a quarter turn), so it can't be placed there.`;
 }
 
 function firstByPlacement(
@@ -1893,6 +1923,7 @@ export class Editor implements IEditor, IEditedWorld {
   private state: EditorSnapshot = {
     status: "loading",
     error: null,
+    startNotice: null,
     loadMs: null,
     backend: null,
     catalog: [],
@@ -2198,6 +2229,7 @@ export class Editor implements IEditor, IEditedWorld {
     },
   });
   private shownFrameRefusal: FrameRefusal | null = null;
+  private readonly startRetry = new RetryWait();
   private readonly frameOffset = new Int32Array(FRAME_OFFSET_INTS);
   private readonly frameSeat = new Int32Array(FRAME_OFFSET_INTS);
   private readonly fileShiftSixteenths = new Int32Array(FRAME_OFFSET_INTS);
@@ -2241,6 +2273,7 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(PLAN_SCENE_BACKEND) plan: IPlanSceneBackend,
     @inject(LAYER_SERVICE) private readonly layers: ILayerService,
     @inject(SNAP_MATING) mating: SnapMating,
+    @inject(LINK_PROGRESS) private readonly link: ILinkProgress,
     @inject(LAYOUT_KERNEL_INSTALLER) private readonly layoutKernel: ILayoutKernelInstaller,
   ) {
     this.frameSnap = new FrameSnap(mating);
@@ -2445,7 +2478,7 @@ export class Editor implements IEditor, IEditedWorld {
         look: options.look,
       });
       this.frames.forceTier(options.tier);
-      const index = await this.loader.loadIndex(EDITOR_LOD);
+      const index = await this.reachIndex();
       void this.installLayoutModule();
       this.ground.lay(index.tablePlane);
       this.canvas = canvas;
@@ -2487,7 +2520,30 @@ export class Editor implements IEditor, IEditedWorld {
       void this.startFarTier();
       void this.countCreditedFiles();
     } catch (error) {
-      this.update({ status: "error", error: String(error) });
+      this.update({ status: "error", error: String(error), startNotice: null });
+    }
+  }
+
+  retryStart(): void {
+    this.startRetry.now();
+  }
+
+  private async reachIndex(): Promise<BundleIndex> {
+    for (let attempt = 0; ; attempt++) {
+      const stopWatching = watchSilence(this.link, () => {
+        if (this.state.status === "loading") this.update({ startNotice: "waiting" });
+      });
+      try {
+        const index = await this.loader.loadIndex(EDITOR_LOD);
+        this.update({ status: "loading", error: null, startNotice: null });
+        return index;
+      } catch (error) {
+        if (!(error instanceof PartBundleUnreachable)) throw error;
+        this.update({ status: "error", error: String(error), startNotice: "unreachable" });
+      } finally {
+        stopWatching();
+      }
+      await this.startRetry.wait(retryDelayMs(attempt));
     }
   }
 
@@ -3043,7 +3099,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (typeof piece === "string") unplaced.push(`${part.name}: ${piece}`);
       else pieces.push(piece);
     }
-    const { members, moved, leftOut } = layoutMembers(pieces, this.layers.activeLayer());
+    const { members, offLattice, leftOut } = layoutMembers(pieces, this.layers.activeLayer());
     const omitted = [...unplaced, ...leftOut].join("; ");
     const [frame] = members;
     if (!frame) {
@@ -3051,7 +3107,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.update({ modelImport: { ...layout, status: "refused", reason } });
       return false;
     }
-    const reason = layoutHeldReason(moved, omitted);
+    const reason = layoutHeldReason(offLattice, omitted);
     this.update({ modelImport: { ...layout, status: "held", reason } });
     this.chooseItem(null);
     for (const { placeable } of members) this.requestMeshes(placeable);
@@ -7553,7 +7609,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (!pose || !member) continue;
       const { placeable, component } = member;
       if (!isPlacementPose(pose.x, pose.z, pose.yPlates, pose.rot)) {
-        return refusedAt(placeable.id, pose, offLatticeRefusal(placeable.label, pose));
+        return refusedAt(placeable.id, pose, unstorablePoseRefusal(placeable.label, pose));
       }
       const { yPlates } = pose;
       const connected = this.connectedOf(placeable);

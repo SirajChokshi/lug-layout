@@ -2124,6 +2124,17 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/my-log-train.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-odd-parts.ldr` | `` | Siraj Chokshi's exports pass (lug-layout) | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-old-minifig.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-seated-yard.mpd` | `my-seated-yard.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-03 [Brick Railroad tests] Synthetic: written for this repository from official LDraw parts 3958, 3001, 3003, 3005, 3031 and 3022 |
+| `packages/import/test-data/my-seated-yard.mpd` | `platform.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-seated-yard.mpd` | `hut.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-seated-yard.mpd` | `roof.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-seated-yard.mpd` | `lamp.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-signal-yard.mpd` | `my-signal-yard.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-03 [Brick Railroad tests] Synthetic: written for this repository from official LDraw parts 3958, 3001, 3003, 3031, 3022 and 3005, after screener six's yard |
+| `packages/import/test-data/my-signal-yard.mpd` | `platform.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-signal-yard.mpd` | `hut.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-signal-yard.mpd` | `roof.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-signal-yard.mpd` | `lamp.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-twin-line-yard.ldr` | `` | Brick Railroad tests, a user's own 9V double line with a curved end, placed by hand | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-wagon-in-a-crane-yard.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/plates-and-a-brick-on-the-table.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/terrain-module.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
