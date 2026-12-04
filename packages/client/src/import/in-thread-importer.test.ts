@@ -1,10 +1,12 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IPartBundleLoader } from "@brr/catalog";
 import { LibraryConnectorStore, NO_BYTE_CACHE, type PartConnectorSource } from "@brr/import";
 import { Container } from "inversify";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeAll, expect, it } from "vitest";
+import { promisify } from "node:util";
+import { beforeAll, expect, it, onTestFinished } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import {
@@ -15,6 +17,7 @@ import {
 } from "./in-thread-importer.test-support.ts";
 
 const STALE_RECORD = "computed from another LDraw library";
+const runFile = promisify(execFile);
 const pinnedRecordsRoot = new URL(
   "../../../../tools/asset-pipeline/dist/library-connectors/",
   import.meta.url,
@@ -110,6 +113,23 @@ it("imports a user's file of parts the bundle lists with their connectors, parts
   expect(missingCustom.report.parts.map((part) => part.kind)).toEqual(["notInLibrary"]);
 }, 120_000);
 
+it("keeps a declaration in the test that made it: the declarations of 3673 the test before made don't reach this one", async () => {
+  const failures: string[] = [];
+  const importer = new InThreadModelImporter(loader).recordingFailures((issues) =>
+    failures.push(...issues),
+  );
+  const files = ["my-frictionless-pin.ldr", "my-shared-frictionless-pin.ldr"];
+
+  const imports = await Promise.allSettled(
+    files.map((file) => importer.importText(file, usersFile(file, "3673"))),
+  );
+
+  expect({ imports: imports.map(({ status }) => status), failures: failures.toSorted() }).toEqual({
+    imports: ["rejected", "rejected"],
+    failures: files.map((file) => `${file} uses ldraw:3673, which the part bundle doesn't list`),
+  });
+}, 120_000);
+
 it.each([
   {
     using: "a part the bundle doesn't list",
@@ -150,16 +170,79 @@ it.each([
   120_000,
 );
 
+it("fails the running test when it declares an outside part its file never uses, naming the file and the part", async () => {
+  const failures: string[] = [];
+  const importer = new InThreadModelImporter(loader).recordingFailures((issues) =>
+    failures.push(...issues),
+  );
+  const file = declareOutsideParts("my-pin.ldr", ["ldraw:3673"]);
+  onTestFinished(() => {
+    expect(failures).toEqual([
+      "my-pin.ldr declares ldraw:3673, but no import of my-pin.ldr in this test uses it",
+    ]);
+  });
+
+  await importer.importText(file, usersFile(file, "2780"));
+});
+
+it("fails the running test on a declared part when the pinned LDraw library archive is missing, naming the archive and the command that restores it", async () => {
+  const failures: string[] = [];
+  const archive = join(tmpdir(), "brr-missing-ldraw-archive", "ldraw-parts.tar.gz");
+  const importer = new InThreadModelImporter(loader)
+    .readingLibraryArchive(async () => ({
+      file: archive,
+      root: "ldraw-parts/ldraw",
+      sha256: "missing-archive",
+    }))
+    .recordingFailures((issues) => failures.push(...issues));
+  const file = declareOutsideParts("my-panel.ldr", ["ldraw:30007"]);
+
+  await expect(importer.importText(file, usersFile(file, "30007"))).rejects.toThrow(
+    "the part library didn't answer for 30007.dat",
+  );
+  expect(failures).toEqual([
+    `my-panel.ldr: the pinned LDraw library archive ${archive} is missing: run pnpm --filter @brr/asset-pipeline restore-ldraw`,
+  ]);
+});
+
+async function libraryArchive(directory: string, root: string): Promise<string> {
+  const source = join(directory, "source");
+  await mkdir(join(source, root, "parts"), { recursive: true });
+  await mkdir(join(source, root, "p"), { recursive: true });
+  await writeFile(join(source, root, "parts", "3001.dat"), "0 Brick  2 x  4\n");
+  await writeFile(join(source, root, "p", "stud.dat"), "0 Stud\n");
+  const archive = join(directory, "ldraw-parts.tar.gz");
+  await runFile("tar", ["-czf", archive, "-C", source, root.split("/")[0] ?? root]);
+  return archive;
+}
+
+it("extracts the pinned library archive into its pin's directory and removes the directories of other pins", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "brr-library-archive-test-"));
+  const root = "ldraw-parts-test/ldraw";
+  const archive = await libraryArchive(directory, root);
+  const pins = join(directory, "test-ldraw-library");
+  await mkdir(join(pins, "older-pin", "parts"), { recursive: true });
+
+  await extractLibraryArchive(archive, root, join(pins, "pin"));
+  const extracted = {
+    pins: await readdir(pins),
+    parts: await readdir(join(pins, "pin", "parts")),
+    primitives: await readdir(join(pins, "pin", "p")),
+  };
+  await rm(directory, { recursive: true, force: true });
+
+  expect(extracted).toEqual({ pins: ["pin"], parts: ["3001.dat"], primitives: ["stud.dat"] });
+});
+
 it("leaves no staging directory behind when the pinned library archive can't be extracted", async () => {
   const directory = await mkdtemp(join(tmpdir(), "brr-library-archive-test-"));
+  const archive = join(directory, "broken.tar.gz");
+  await writeFile(archive, "not a gzip archive");
+  const pins = join(directory, "test-ldraw-library");
 
-  const extraction = extractLibraryArchive(
-    join(directory, "missing.tar.gz"),
-    "ldraw-parts/ldraw",
-    join(directory, "library"),
-  );
+  const extraction = extractLibraryArchive(archive, "ldraw-parts/ldraw", join(pins, "pin"));
   await expect(extraction).rejects.toThrow(/Command failed: tar/u);
-  const left = await readdir(directory);
+  const left = await readdir(pins);
   await rm(directory, { recursive: true, force: true });
 
   expect(left).toEqual([]);
