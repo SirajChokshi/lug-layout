@@ -89,8 +89,10 @@ import {
   type TrackEnd,
   type UnloadedPoint,
   BOX_MAX_X,
+  BOX_MAX_Y,
   BOX_MAX_Z,
   BOX_MIN_X,
+  BOX_MIN_Y,
   BOX_MIN_Z,
 } from "@brr/domain";
 import {
@@ -426,6 +428,7 @@ import {
   DEFAULT_FILL_GRID_STUDS,
   MAX_FILL_TILES,
   nextFillGrid,
+  type FillAnchor,
   type FillView,
 } from "./fill-tool.ts";
 import type {
@@ -2330,6 +2333,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly noteNeighbours: PlacedModel[] = [];
   private readonly restingModels: PlacedModel[] = [];
   private readonly tileModels: PlacedModel[] = [];
+  private readonly copyBoxFloats = new Float64Array(BOX_FLOATS);
+  private readonly copyBox = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
   private readonly restingTop = new Float64Array(1);
   private readonly solidProbe: SolidProbe = { placeable: null, x: 0, z: 0, rot: 0, yPlates: 0 };
   private readonly heldTrackPose: HeldTrackPose = { turn: null, xStuds: 0, zStuds: 0, yPlates: 0 };
@@ -6554,29 +6559,40 @@ export class Editor implements IEditor, IEditedWorld {
     return true;
   }
 
-  private fillAnchor(placeable: Placeable): { readonly x: number; readonly z: number } {
-    const tile = this.laidTileUnderPress(placeable);
-    if (tile) return { x: tile.handle.x, z: tile.handle.z };
+  private fillAnchor(placeable: Placeable): FillAnchor {
+    const copy = this.laidCopyUnderPress(placeable);
+    if (copy) return { x: copy.handle.x, z: copy.handle.z, copyYPlates: copy.handle.yPlates };
     this.query.commit();
     const shown = this.query.placement?.pose;
-    return shown && shown.rot === this.ghostRot ? shown : { x: this.hoverX, z: this.hoverZ };
+    return shown && shown.rot === this.ghostRot
+      ? { x: shown.x, z: shown.z, copyYPlates: null }
+      : { x: this.hoverX, z: this.hoverZ, copyYPlates: null };
   }
 
-  private laidTileUnderPress(placeable: Placeable): PlacedModel | null {
+  private laidCopyUnderPress(placeable: Placeable): PlacedModel | null {
     const press = this.aimedAt(NO_MODELS);
+    const box = this.copyBox;
+    box.minX = press.x;
+    box.maxX = press.x;
+    box.minZ = press.z;
+    box.maxZ = press.z;
+    box.minY = Number.NEGATIVE_INFINITY;
+    box.maxY = Number.POSITIVE_INFINITY;
     const models = this.tileModels;
-    const count = this.placed.over(
-      { minX: press.x, minY: 0, minZ: press.z, maxX: press.x, maxY: 0, maxZ: press.z },
-      models,
-    );
+    const count = this.placed.over(box, models);
+    const layers = this.layers.table();
+    let front: PlacedModel | null = null;
+    let frontT = Number.POSITIVE_INFINITY;
     for (let m = 0; m < count; m++) {
       const model = models[m];
-      const handle = model?.handle;
-      if (handle?.yPlates === press.yPlates && this.sameTile(handle, placeable, this.ghostRot)) {
-        return model ?? null;
+      if (!model || layers.isHidden(model.handle.layer)) continue;
+      const t = model.rayHit(this.ray);
+      if (t < frontT) {
+        frontT = t;
+        front = model;
       }
     }
-    return null;
+    return front && this.sameTile(front.handle, placeable, this.ghostRot) ? front : null;
   }
 
   private sameTile(handle: PlacementHandle, placeable: Placeable, rot: number): boolean {
@@ -6686,9 +6702,14 @@ export class Editor implements IEditor, IEditedWorld {
     const rot = this.ghostRot;
     let reason: string | null = null;
     const { placedRoads } = this;
+    const copyYPlates = fill.copyYPlates;
     for (let tile = 0; tile < fill.laid; tile++) {
       const x = fill.xAt(tile);
       const z = fill.zAt(tile);
+      if (copyYPlates !== null && this.laidCopyAt(placeable, x, z, rot, copyYPlates)) {
+        fill.settle(tile, copyYPlates, "already-there");
+        continue;
+      }
       const check = this.checkPlacement(placeable, x, z, rot, this.downRayAt(x, z), placedRoads);
       const refused = placementRefused(check, "refused");
       const there = refused && this.alreadyPlacedAt(placeable, x, z, rot);
@@ -6698,6 +6719,39 @@ export class Editor implements IEditor, IEditedWorld {
       fill.settle(tile, check.yPlates, there ? "already-there" : refused ? "refused" : "free");
     }
     return reason;
+  }
+
+  private laidCopyAt(
+    placeable: Placeable,
+    x: number,
+    z: number,
+    rot: number,
+    yPlates: number,
+  ): boolean {
+    const floats = this.copyBoxFloats;
+    posedBoxInto(placeable.box, x, z, yPlates * PLATE_LDU, rot, floats);
+    const box = this.copyBox;
+    box.minX = floats[BOX_MIN_X] ?? 0;
+    box.minY = floats[BOX_MIN_Y] ?? 0;
+    box.minZ = floats[BOX_MIN_Z] ?? 0;
+    box.maxX = floats[BOX_MAX_X] ?? 0;
+    box.maxY = floats[BOX_MAX_Y] ?? 0;
+    box.maxZ = floats[BOX_MAX_Z] ?? 0;
+    const models = this.tileModels;
+    const count = this.placed.over(box, models);
+    for (let m = 0; m < count; m++) {
+      const handle = models[m]?.handle;
+      if (
+        handle &&
+        handle.x === x &&
+        handle.z === z &&
+        handle.yPlates === yPlates &&
+        this.sameTile(handle, placeable, rot)
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private alreadyPlacedAt(placeable: Placeable, x: number, z: number, rot: number): boolean {

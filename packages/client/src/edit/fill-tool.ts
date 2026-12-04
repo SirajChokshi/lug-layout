@@ -134,6 +134,12 @@ function segment(
   return { kind, ax, ay: y, az, bx, by: y, bz };
 }
 
+export interface FillAnchor {
+  readonly x: number;
+  readonly z: number;
+  readonly copyYPlates: number | null;
+}
+
 export class FillTool {
   private readonly tileX = new Int32Array(MAX_FILL_TILES);
   private readonly tileZ = new Int32Array(MAX_FILL_TILES);
@@ -151,6 +157,7 @@ export class FillTool {
   private endZ = 0;
   private anchorX = 0;
   private anchorZ = 0;
+  private anchorCopyYPlates: number | null = null;
   private dragging = false;
   private moved = false;
   private dropped = false;
@@ -185,6 +192,10 @@ export class FillTool {
     return this.alreadyThereTiles;
   }
 
+  get copyYPlates(): number | null {
+    return this.anchorCopyYPlates;
+  }
+
   get overLimit(): boolean {
     return this.wantedTiles > MAX_FILL_TILES;
   }
@@ -201,7 +212,7 @@ export class FillTool {
     footprint: FillFootprint,
     rot: number,
     gridLdu: number,
-    anchor: { readonly x: number; readonly z: number },
+    anchor: FillAnchor,
     x: number,
     z: number,
   ): void {
@@ -211,6 +222,7 @@ export class FillTool {
     this.endZ = z;
     this.anchorX = anchor.x;
     this.anchorZ = anchor.z;
+    this.anchorCopyYPlates = anchor.copyYPlates;
     this.dragging = true;
     this.moved = false;
     this.dropped = false;
@@ -255,6 +267,7 @@ export class FillTool {
   ): void {
     const frame = tileFrame(footprint, rot, gridLdu);
     this.frame = frame;
+    this.anchorCopyYPlates = null;
     this.dragging = false;
     this.moved = false;
     this.dropped = false;

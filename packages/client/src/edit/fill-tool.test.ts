@@ -68,7 +68,13 @@ function dragged(
   to: readonly [number, number],
 ): FillTool {
   const fill = new FillTool(GUIDE_Y);
-  fill.begin(footprint, rot, gridStuds * STUD_LDU, { x: anchor[0], z: anchor[1] }, ...from);
+  fill.begin(
+    footprint,
+    rot,
+    gridStuds * STUD_LDU,
+    { x: anchor[0], z: anchor[1], copyYPlates: null },
+    ...from,
+  );
   fill.drag(to[0], to[1]);
   return fill;
 }
@@ -170,7 +176,7 @@ describe("dragging a fill", () => {
 
   it("lays nothing until the pointer leaves the stud it was pressed on", () => {
     const fill = new FillTool(GUIDE_Y);
-    fill.begin(PLATE_32, 0, CHUNK_LDU, { x: 320, z: 320 }, 130, -70);
+    fill.begin(PLATE_32, 0, CHUNK_LDU, { x: 320, z: 320, copyYPlates: null }, 130, -70);
     fill.drag(135, -65);
     const before = { previewing: fill.previewing, count: fill.laid, label: fill.label() };
     fill.drag(150, -65);

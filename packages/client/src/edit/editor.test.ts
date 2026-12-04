@@ -14947,6 +14947,91 @@ it("a fill begun where the ghost sits flush beside a field of a user's own basep
   });
 }, 120_000);
 
+it.each([
+  {
+    file: "my-patio.ldr",
+    parts: ["1 72 -40 0 0 1 0 0 0 1 0 0 0 1 3031.dat", "1 72 40 0 0 1 0 0 0 1 0 0 0 1 3031.dat"],
+    pitch: [160, 80],
+    centre: [160, 80],
+    offCentre: [30, 20],
+    pastTheField: [1080, 250],
+  },
+  {
+    file: "my-brick-pair.ldr",
+    parts: ["1 4 -40 0 0 1 0 0 0 1 0 0 0 1 3001.dat", "1 4 40 0 0 1 0 0 0 1 0 0 0 1 3001.dat"],
+    pitch: [160, 40],
+    centre: [160, 40],
+    offCentre: [30, 10],
+    pastTheField: [1080, 130],
+  },
+] as const)(
+  "a fill pressed on a laid tile of a user's own $file, at its centre or off it, and dragged past the field continues that tile's lattice at its own height, counting the field's tiles already there and stacking none on them",
+  async ({ file, parts, pitch, centre, offCentre, pastTheField }) => {
+    const { editor, backend, catalog } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        const loader = bound.get(PART_BUNDLE_LOADER);
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+        bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+      },
+    );
+    const tile = await importUserFile(editor, file, usersBricks(file, parts));
+    const refId = catalog.itemRefId(tile) ?? -1;
+    await chosen(editor, tile);
+    dragFill(editor, backend, [0, 0], [2 * pitch[0], 2 * pitch[1]]);
+    const field = placedPoses(editor, refId);
+    const fillAgain = (press: readonly [number, number]) => {
+      dragFill(editor, backend, press, pastTheField);
+      const poses = placedPoses(editor, refId);
+      const lastFill = editor.snapshot().lastFill;
+      editor.undo(0);
+      return {
+        placed: lastFill?.placed,
+        alreadyThere: lastFill?.alreadyThere,
+        refused: lastFill?.refused,
+        tiles: poses.length,
+        stackedOnTheField: poses.filter(([, , yPlates]) => yPlates !== 0).length,
+        offTheFieldLattice: poses.filter(([x, z]) => x % pitch[0] !== 0 || z % pitch[1] !== 0)
+          .length,
+        fieldAfterUndo: placedPoses(editor, refId).length,
+      };
+    };
+
+    expect({
+      field,
+      centre: fillAgain(centre),
+      offCentre: fillAgain(offCentre),
+    }).toEqual({
+      field: [0, 1, 2].flatMap((row) =>
+        [0, 1, 2].map((column) => [column * pitch[0], row * pitch[1], 0]),
+      ),
+      centre: {
+        placed: 17,
+        alreadyThere: 4,
+        refused: 0,
+        tiles: 26,
+        stackedOnTheField: 0,
+        offTheFieldLattice: 0,
+        fieldAfterUndo: 9,
+      },
+      offCentre: {
+        placed: 23,
+        alreadyThere: 9,
+        refused: 0,
+        tiles: 32,
+        stackedOnTheField: 0,
+        offTheFieldLattice: 0,
+        fieldAfterUndo: 9,
+      },
+    });
+  },
+  120_000,
+);
+
 it("a fill of a user's own 3811 held at 0° and pressed on the same plate laid at 90° starts where a click at the press would, not on the turned plate's lattice, as the turned plate isn't counted as already there", async () => {
   const userModel = "baseplate-3811";
   const { editor, backend, catalog, frame } = await startEditor([], new BundleDirectoryFetcher(), [
