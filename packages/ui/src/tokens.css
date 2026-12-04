@@ -100,6 +100,7 @@
   --cue-open: var(--ref-cue-amber-400);
   --cue-mismatch: var(--ref-cue-red-500);
   --cue-flush: var(--ref-cue-blue-400);
+  --cue-ramp: var(--ref-violet-600);
   --cue-end-open: var(--cue-open);
   --cue-end-target: var(--cue-joined);
   --cue-end-gap: var(--cue-mismatch);
@@ -148,6 +149,8 @@
   --menubar-height: 28px;
   --toolstrip-height: 32px;
   --statusbar-height: 28px;
+  --layout-narrow-max-width: 700px;
+  --layout-narrow-max-height: 500px;
   --layer-hud: 5;
   --layer-chip: 6;
   --layer-menu: 10;

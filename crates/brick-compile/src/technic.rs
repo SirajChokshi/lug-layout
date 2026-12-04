@@ -3,10 +3,11 @@ use std::ops::Range;
 
 use serde_json::{json, Value};
 
-use crate::affine::{Affine, Vec3};
 use crate::flatten::{ReferenceSpan, Triangle, VisitedFile};
-use crate::identify::{identifies, sixteenths, IDENTIFY_LDU, SIXTEENTHS_PER_LDU};
-use crate::trig::{cos, planar_length};
+use brick_math::affine::{Affine, Vec3};
+use brick_math::identify::{identifies, sixteenths, IDENTIFY_LDU};
+use brick_math::trig::{cos, planar_length};
+use brick_math::units::SIXTEENTHS_PER_LDU;
 
 pub const STEPS_PER_LDU: i32 = SIXTEENTHS_PER_LDU;
 const UNBOUNDED_STEPS: i32 = 1 << 20;

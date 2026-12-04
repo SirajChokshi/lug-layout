@@ -25,11 +25,17 @@ interface ShownPlan {
   readonly sheets: ReadonlyArray<string>;
   readonly sheet: string;
   readonly issues: ReadonlyArray<string>;
-  readonly partsLists: number;
+  readonly partsList: string | null;
 }
 
 function planPanel(page: Page): Locator {
   return page.locator(".plan-panel").first();
+}
+
+async function currentPartsList(page: Page): Promise<string | null> {
+  const bom = page.getByRole("region", { name: "Parts list" });
+  await expect(bom).toHaveAttribute("data-parts-list", "current");
+  return bom.getAttribute("data-scope");
 }
 
 async function shownPlan(page: Page): Promise<ShownPlan> {
@@ -46,7 +52,7 @@ async function shownPlan(page: Page): Promise<ShownPlan> {
       .getByRole("region", { name: "Plan issues" })
       .locator(".plan-issue")
       .allTextContents(),
-    partsLists: await page.getByRole("region", { name: "Parts list" }).locator("dl").count(),
+    partsList: await currentPartsList(page),
   };
 }
 
@@ -107,7 +113,7 @@ test("a plan with two tables and a user's own model on them keeps its plan and t
   expect(after).toEqual(before);
 });
 
-test("with three plans and a user's own model selected across the third plan's seam, deleting the first plan, undoing, redoing and reloading keep the active plan, the selection and each plan's sheet sets, issue rows and parts list on the right plan", async ({
+test("with three plans and a user's own model selected across the third plan's seam, deleting the first plan, undoing, redoing and reloading keep the active plan, the selection and each plan's sheet sets, issue rows and live parts list on the right plan", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -143,7 +149,6 @@ test("with three plans and a user's own model selected across the third plan's s
   await addSheet(page, YARD_SHEET);
   const bom = page.getByRole("region", { name: "Parts list" });
   await bom.locator('input[value="plan"]').check();
-  await bom.getByRole("button", { name: "Build parts list" }).click();
   await expect(bom.locator("dl")).toHaveCount(1);
   const selection = () => editor.root.getAttribute("data-selection");
   const made = { selection: await selection(), hall: await viewPlan(page, "Plan 1") };
@@ -184,7 +189,7 @@ test("with three plans and a user's own model selected across the third plan's s
     sheets: ["Main plan", "Table plan"],
     sheet: "Main plan",
     issues: [],
-    partsLists: 0,
+    partsList: "plan:plan-0",
   };
   expect(made.selection).toBe(model.item);
   expect(made.hall).toEqual({
@@ -192,16 +197,16 @@ test("with three plans and a user's own model selected across the third plan's s
     sheets: ["Main plan", "Table plan", HALL_SHEET],
     sheet: "Main plan",
     issues: [],
-    partsLists: 0,
+    partsList: "plan:plan-0",
   });
   expect(yard).toEqual({
     active: "Plan 3 · plan-2",
     sheets: ["Main plan", "Table plan", YARD_SHEET],
     sheet: YARD_SHEET,
     issues: [expect.stringContaining("my-signal-box.ldr")],
-    partsLists: 1,
+    partsList: "plan:plan-2",
   });
-  const yardShifted = { ...yard, active: "Plan 3 · plan-1" };
+  const yardShifted = { ...yard, active: "Plan 3 · plan-1", partsList: "plan:plan-1" };
   expect({ deleted, undone, redone, reloaded }).toEqual({
     deleted: { active: "Plan 2 · plan-0", selection: model.item, yard: yardShifted, second },
     undone: { active: "Plan 1 · plan-0", selection: model.item, hall: made.hall, yard },
