@@ -1826,6 +1826,16 @@ const OFF_GRID_FIGURE = [
   "",
 ].join("\n");
 
+function coverSeen({ bake }: ImportResult) {
+  return {
+    seatOffset: bake?.lattice?.seatOffset,
+    visibleBits: [...(bake?.studCover.visibleBits ?? [])],
+    covered: bake?.studCover.covered,
+    columnTop: [...(bake?.cells?.columnTop ?? [])],
+    footprint: [...(bake?.cells?.footprint ?? [])],
+  };
+}
+
 it(
   "bakes a seated model's visibility shards in its seat frame, so helper reactors give the same stud cover and cells as one compiler",
   async () => {
@@ -1838,19 +1848,12 @@ it(
     }));
     const alone = await importWith(pinnedMirror, "my-figure.ldr", OFF_GRID_FIGURE);
     const helped = await importWith(pinnedMirror, "my-figure.ldr", OFF_GRID_FIGURE, { helpers });
-    const seen = ({ bake }: ImportResult) => ({
-      seatOffset: bake?.lattice?.seatOffset,
-      visibleBits: [...(bake?.studCover.visibleBits ?? [])],
-      covered: bake?.studCover.covered,
-      columnTop: [...(bake?.cells?.columnTop ?? [])],
-      footprint: [...(bake?.cells?.footprint ?? [])],
-    });
-    const seatOffset = seen(alone).seatOffset;
+    const seatOffset = coverSeen(alone).seatOffset;
 
     expect(seatOffset?.[0]).not.toBe(0);
     expect(asked.length).toBeGreaterThan(0);
     expect(asked.every((offset) => isDeepStrictEqual(offset, seatOffset))).toBe(true);
-    expect(seen(helped)).toEqual(seen(alone));
+    expect(coverSeen(helped)).toEqual(coverSeen(alone));
   },
   BAKE_TIMEOUT_MS,
 );
