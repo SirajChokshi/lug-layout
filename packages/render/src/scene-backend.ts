@@ -191,6 +191,7 @@ export interface GhostSideMarks {
 export interface GhostVerdict {
   readonly tone: GhostTone | null;
   readonly hit: WorldBox | null;
+  readonly blockers: ReadonlyArray<WorldBox>;
   readonly precise: boolean;
 }
 

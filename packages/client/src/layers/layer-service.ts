@@ -5,16 +5,19 @@ import {
   type LayerLocks,
   type LayerPatch,
 } from "@brr/domain";
+import type { Reason } from "@brr/schema/outcome";
 import type { Decoded, Issue } from "@brr/schema/decode";
 import { BASE_LAYER_ID, type LayerKind } from "@brr/schema/world";
 import { injectable } from "inversify";
+import { REASON } from "../outcomes/outcome-codes.ts";
+import { layerSubject } from "../outcomes/reason-subjects.ts";
 
 export interface ILayerService extends LayerLocks {
   subscribe(listener: () => void): () => void;
   table(): LayerTable;
   activeLayer(): number;
   setActiveLayer(id: number): ReadonlyArray<Issue>;
-  activeLayerRefusal(): string | null;
+  activeLayerReason(): Reason | null;
   create(name: string, kind: LayerKind): Decoded<number>;
   rename(id: number, name: string): ReadonlyArray<Issue>;
   move(id: number, position: number): ReadonlyArray<Issue>;
@@ -44,6 +47,8 @@ export class LayerService implements ILayerService {
   private readonly editListeners = new Set<(change: LayerChange) => void>();
   private current = LayerTable.base;
   private active = BASE_LAYER_ID;
+  private layerReason: Reason | null = null;
+  private reasonLayer = -1;
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -76,12 +81,22 @@ export class LayerService implements ILayerService {
     return [];
   }
 
-  activeLayerRefusal(): string | null {
+  activeLayerReason(): Reason | null {
     const layer = this.current.layer(this.active);
     if (!layer) throw new Error(`the active layer ${this.active} isn't in the layer table`);
-    if (layer.locked) return `Layer "${layer.name}" is locked, so nothing can be added to it.`;
-    if (!layer.visible) return `Layer "${layer.name}" is hidden, so nothing can be added to it.`;
-    return null;
+    const code = layer.locked ? REASON.layerLocked : layer.visible ? null : REASON.layerHidden;
+    if (code === null) return null;
+    const known = this.layerReason;
+    if (
+      known?.code === code &&
+      known.subjects[0]?.name === layer.name &&
+      this.reasonLayer === this.active
+    ) {
+      return known;
+    }
+    this.reasonLayer = this.active;
+    this.layerReason = { code, subjects: [layerSubject(this.active, layer.name)] };
+    return this.layerReason;
   }
 
   create(name: string, kind: LayerKind): Decoded<number> {

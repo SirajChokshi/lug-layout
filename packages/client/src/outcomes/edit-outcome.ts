@@ -17,12 +17,12 @@ export interface EditSubjectNames {
   trainId(handle: ConsistHandle): string;
 }
 
+export function placementSubjectId(handle: PlacementHandle): string {
+  return `${handle.chunkKey}:${handle.slot}:${handle.generation}`;
+}
+
 export function placementSubject(handle: PlacementHandle, name: string): Subject {
-  return {
-    kind: SUBJECT.placement,
-    id: `${handle.chunkKey}:${handle.slot}:${handle.generation}`,
-    name,
-  };
+  return { kind: SUBJECT.placement, id: placementSubjectId(handle), name };
 }
 
 function pieceSubject({ index }: TrackPieceAt): Subject {

@@ -50,7 +50,7 @@ test("with Smart track on, a stroke across laid track lays the 9V crossing in pl
   expect(smartOff).toBe("false");
   expect(await refs(editor)).not.toContain(CROSSING);
   expect(stopped.pieces).toBeLessThan(crossed.pieces);
-  expect(await editor.toolHint()).toContain("would cross the track laid there");
+  expect(await editor.toolHint()).toContain("crosses the Train Track 9V Straight laid there");
 });
 
 test("never cuts into the track of a user's own layout imported from their .ldr, and from its open end lays a crossing through laid track that joins the layout exactly", async ({
@@ -89,7 +89,7 @@ test("never cuts into the track of a user's own layout imported from their .ldr,
   );
 
   expect(acrossYard.lastCommit).toBe("laid");
-  expect(acrossYardHint).toContain("would cross the track laid there");
+  expect(acrossYardHint).toContain("crosses the Train Track 9V Straight laid there");
   expect(acrossYardHint).not.toContain("no part fits");
   expect(acrossYardRefs).not.toContain(CROSSING);
   expect((await refs(editor)).filter((ref) => ref === CROSSING)).toHaveLength(1);
@@ -130,6 +130,6 @@ test("with Smart track on, a stroke from one laid line to a parallel one lays a 
   expect(crossover).toMatchObject({ lastCommit: "joined", openEnds: lines.openEnds });
   expect(undone).toEqual({ ...lines, lastCommit: undone.lastCommit });
   expect(ontoYard.lastCommit).toBe("laid");
-  expect(await editor.toolHint()).toContain("would cross the track laid there");
+  expect(await editor.toolHint()).toContain("crosses the Train Track 9V Straight laid there");
   expect((await refs(editor)).filter((ref) => SWITCHES.has(ref))).toEqual([]);
 });

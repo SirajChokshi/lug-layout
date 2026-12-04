@@ -238,8 +238,8 @@ export type PlanOpening =
   | { readonly kind: "refused"; readonly issues: ReadonlyArray<Issue> };
 
 export interface WorldLoadReport {
-  readonly moved: string | null;
-  readonly unloaded: { readonly count: number; readonly text: string } | null;
+  readonly moved: Reason | null;
+  readonly unloaded: Reason | null;
 }
 
 export interface IEditedWorld extends IPlanSheetSource {
@@ -535,9 +535,9 @@ export class WorldSession implements IWorldSession {
     @inject(BOM_SERVICE) private readonly boms: IBomService,
     @inject(EVENT_DETAILS) private readonly events: Pick<IEventDetails, "event" | "restore">,
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "table" | "reset">,
+    @inject(OUTCOMES) private readonly outcomes: IOutcomes,
     @inject(IMPORT_COMPACTOR) private readonly compactor: IImportCompactor,
     @inject(PLAN_SERVICE) private readonly planService: Pick<IPlanService, "onRenamed" | "plans">,
-    @inject(OUTCOMES) private readonly outcomes: IOutcomes,
   ) {}
 
   private reportDone(
@@ -567,13 +567,13 @@ export class WorldSession implements IWorldSession {
     const { moved, unloaded } = this.editedWorld().loadReport();
     const reasons: Reason[] = [...base];
     const changes: Change[] = [this.worldSubject()];
-    if (moved !== null) reasons.push({ code: REASON.partsMoved, subjects: [], detail: moved });
+    if (moved !== null) reasons.push(moved);
     if (unloaded !== null) {
-      reasons.push({ code: REASON.partsUnloaded, subjects: [], detail: unloaded.text });
+      reasons.push(unloaded);
       changes.push({
         kind: "skipped",
         subject: { kind: SUBJECT.placement, id: "unloaded" },
-        count: unloaded.count,
+        count: unloaded.count ?? 0,
         reason: reasons.length - 1,
       });
     }
