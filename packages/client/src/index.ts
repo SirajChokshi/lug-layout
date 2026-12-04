@@ -334,6 +334,7 @@ export {
   LAYOUT_SIZE,
   LAYER_SERVICE,
   HOTBAR,
+  INPUT_CONTROLLER,
   NOTICES,
   SCALE_BAR,
   SHOWCASE,
@@ -453,6 +454,25 @@ export {
   type ShellMode,
 } from "./commands/shell-mode.ts";
 export { PINNED_SLOTS, type Hotbar, type IHotbar } from "./commands/hotbar.ts";
+export {
+  type CanvasDrag,
+  type DragKind,
+  type IInputController,
+  type InputMode,
+  type InputShell,
+  type InputSnapshot,
+  type KeyPress,
+  type KeyRoute,
+  type Marquee,
+  type PointerInput,
+  type RunnableCommandId,
+} from "./input/input-controller.ts";
+export {
+  LAYOUT_FOCUS,
+  type ControlRole,
+  type FocusOrigin,
+  type KeyFocus,
+} from "./input/key-focus.ts";
 export {
   modelImportText,
   modelImportWarns,

@@ -7,6 +7,7 @@ import {
   EDITOR_CAMERA,
   EVENT_DETAILS,
   HOTBAR,
+  INPUT_CONTROLLER,
   NOTICES,
   IMPORT_SCENE,
   LAYER_SERVICE,
@@ -175,6 +176,7 @@ function root(): ReactNode {
         palette={container.get(PALETTE)}
         panels={container.get(PANEL_LAYOUT)}
         hotbar={container.get(HOTBAR)}
+        input={container.get(INPUT_CONTROLLER)}
         notices={container.get(NOTICES)}
         runningGear={container.get(RUNNING_GEAR)}
         starters={container.get(STARTER_WORLDS)}

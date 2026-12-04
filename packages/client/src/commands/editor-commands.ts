@@ -39,6 +39,7 @@ export type EditorActionId =
   | "raise-track-brick"
   | "lower-track-brick"
   | "delete"
+  | "select-all"
   | "throw-switch"
   | "duplicate"
   | "copy"
@@ -97,6 +98,7 @@ export interface CommandSpec {
   readonly keywords?: string;
   readonly whileTyping?: boolean;
   readonly repeats?: boolean;
+  readonly claimsKey?: boolean;
 }
 
 export type CommandMatch =
@@ -320,6 +322,14 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keywords: "remove erase",
   },
   {
+    id: "select-all",
+    title: "Select everything",
+    group: "Edit",
+    keys: [{ key: "a", mod: true }],
+    keywords: "select all every whole layout everything",
+    claimsKey: true,
+  },
+  {
     id: "throw-switch",
     title: "Throw switch",
     group: "Edit",
@@ -332,6 +342,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     group: "Edit",
     keys: [{ key: "d", mod: true }],
     keywords: "duplicate copy clone again pick",
+    claimsKey: true,
   },
   {
     id: "copy",
@@ -959,6 +970,8 @@ export function commandEnabled(
         return snapshot.noteTool.selected !== null || snapshot.noteTool.draft === "polygon";
       }
       return snapshot.selection !== null && snapshot.gesture === null && !snapshot.readOnly;
+    case "select-all":
+      return snapshot.mode === "select" && snapshot.gesture === null;
     case "throw-switch":
       return (
         snapshot.mode === "select" &&
@@ -1147,6 +1160,9 @@ export function runEditorAction(
       return;
     case "delete":
       editor.deleteSelection(eventTimeMs);
+      return;
+    case "select-all":
+      editor.selectAll();
       return;
     case "throw-switch":
       editor.throwSelectedSwitches(eventTimeMs);
