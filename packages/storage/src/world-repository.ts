@@ -38,7 +38,7 @@ import {
 import { inject, injectable } from "inversify";
 import { deleteDatabase, openDatabase, requestResult, transactionDone } from "./indexed-db.ts";
 import type { PersistentStorage } from "./persistent-storage.ts";
-import { INDEXED_DB, PERSISTENT_STORAGE } from "./tokens.ts";
+import { INDEXED_DB, PERSISTENCE_REQUESTS } from "./tokens.ts";
 import { readZip, writeStoredZip } from "./zip.ts";
 
 export const WORLD_INDEX_DATABASE = "brr-worlds";
@@ -291,7 +291,10 @@ export class IndexedDbWorldRepository implements IWorldRepository {
 
   constructor(
     @inject(INDEXED_DB) private readonly factory: IDBFactory,
-    @inject(PERSISTENT_STORAGE) private readonly storage: PersistentStorage | null,
+    @inject(PERSISTENCE_REQUESTS) private readonly storage: Pick<
+      PersistentStorage,
+      "persist"
+    > | null,
   ) {}
 
   private requestPersistenceOnce(): void {
