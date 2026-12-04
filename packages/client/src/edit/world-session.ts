@@ -255,9 +255,15 @@ export type PlanOpening =
   | { readonly kind: "present" }
   | { readonly kind: "refused"; readonly issues: ReadonlyArray<Issue> };
 
+export interface UnloadedCounts {
+  readonly placements: number;
+  readonly trackPieces: number;
+  readonly trains: number;
+}
+
 export interface WorldLoadReport {
   readonly moved: string | null;
-  readonly unloaded: { readonly count: number; readonly text: string } | null;
+  readonly unloaded: { readonly counts: UnloadedCounts; readonly text: string } | null;
 }
 
 export interface IEditedWorld extends IPlanSheetSource {
@@ -604,12 +610,18 @@ export class WorldSession implements IWorldSession {
     if (moved !== null) reasons.push({ code: REASON.partsMoved, subjects: [], detail: moved });
     if (unloaded !== null) {
       reasons.push({ code: REASON.partsUnloaded, subjects: [], detail: unloaded.text });
-      changes.push({
-        kind: "skipped",
-        subject: { kind: SUBJECT.placement, id: "unloaded" },
-        count: unloaded.count,
-        reason: reasons.length - 1,
-      });
+      const reason = reasons.length - 1;
+      const { placements, trackPieces, trains } = unloaded.counts;
+      const skipped = [
+        [SUBJECT.placement, placements],
+        [SUBJECT.trackPiece, trackPieces],
+        [SUBJECT.train, trains],
+      ] as const;
+      for (const [kind, count] of skipped) {
+        if (count > 0) {
+          changes.push({ kind: "skipped", subject: { kind, id: "unloaded" }, count, reason });
+        }
+      }
     }
     return { changes, reasons, noted: reasons.length > base.length };
   }

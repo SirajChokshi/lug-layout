@@ -9471,7 +9471,16 @@ export class Editor implements IEditor, IEditedWorld {
     return {
       moved: loadNote,
       unloaded:
-        unloadedNote === null ? null : { count: this.unresolved.length, text: unloadedNote },
+        unloadedNote === null
+          ? null
+          : {
+              counts: {
+                placements: this.unresolved.length,
+                trackPieces: this.unresolvedTrack.length,
+                trains: this.unresolvedConsists.length,
+              },
+              text: unloadedNote,
+            },
     };
   }
 
