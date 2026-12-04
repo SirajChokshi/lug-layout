@@ -620,7 +620,7 @@ export {
   type KernelPose,
   type KernelHeld,
   type KernelClosureBegin,
-  type KernelClosureStep,
+  type KernelClosureStatus,
   type KernelHeldPart,
   type KernelKit,
   type KernelKitFrame,

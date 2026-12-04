@@ -2949,6 +2949,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
 
   cancelDrag(): void {
     this.drag = null;
+    this.active.closures.cancel();
   }
 
   dragSearching(): boolean {
