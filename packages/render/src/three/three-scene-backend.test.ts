@@ -47,6 +47,7 @@ import {
   CUE_REFUSED_SRGB,
   CUE_SELECTION_HALO_SRGB,
   CUE_SELECTION_SRGB,
+  CUE_WARNS_SRGB,
 } from "../design-tokens.ts";
 import { finishIndexOf } from "../scene-backend.ts";
 import { edgeIdOf } from "./edge-ids.ts";
@@ -1198,7 +1199,7 @@ function ghostLooksAfter(steps: (backend: ThreeSceneBackend) => void): GhostLook
   return ghostLooks(backend);
 }
 
-it("shows the ghost in its own colours with its footprint outlined in the verdict's ink, washes and hatches it when refused, whichever came first, and clears it all when the verdict clears", () => {
+it("shows the ghost in its own colours with its footprint outlined in the verdict's ink, glows amber without a hatch when placeable with a warning, washes red and hatches it when refused, whichever came first, and clears it all when the verdict clears", () => {
   const plain = ghostLooksAfter((backend) => backend.setGhost(chunkOf(0)));
   const fits = ghostLooksAfter((backend) => {
     backend.setGhost(chunkOf(0));
@@ -1207,6 +1208,10 @@ it("shows the ghost in its own colours with its footprint outlined in the verdic
   const mates = ghostLooksAfter((backend) => {
     backend.setGhost(chunkOf(0));
     backend.setGhostVerdict({ tone: "mates", hit: null, precise: false });
+  });
+  const warns = ghostLooksAfter((backend) => {
+    backend.setGhost(chunkOf(0));
+    backend.setGhostVerdict({ tone: "warns", hit: null, precise: false });
   });
   const refusedAfter = ghostLooksAfter((backend) => {
     backend.setGhost(chunkOf(0));
@@ -1222,11 +1227,17 @@ it("shows the ghost in its own colours with its footprint outlined in the verdic
     backend.setGhostVerdict(null);
   });
   const ownColours = ["ffffff 000000"];
+  const amberGlow = "b87a00";
 
-  expect({ plain, fits, mates, refusedAfter, refusedBefore, cleared }).toEqual({
+  expect({ plain, fits, mates, warns, refusedAfter, refusedBefore, cleared }).toEqual({
     plain: { body: ownColours, hatched: false, footprint: null },
     fits: { body: ownColours, hatched: false, footprint: CUE_FITS_SRGB.toString(16) },
     mates: { body: ownColours, hatched: false, footprint: CUE_FITS_SRGB.toString(16) },
+    warns: {
+      body: [`ffffff ${amberGlow}`],
+      hatched: false,
+      footprint: CUE_WARNS_SRGB.toString(16),
+    },
     refusedAfter: {
       body: [`ffffff ${CUE_REFUSED_SRGB.toString(16)}`],
       hatched: true,
