@@ -10,22 +10,23 @@ import {
   issueTally,
   issueTallyText,
   lduFromMm,
-  lowestFreeTableNumber,
   placedTableCounts,
+  placementKeyText,
   roomOriginCentredOn,
   studsText,
-  tableName,
   type HeldItemView,
   type IEditor,
   type IEditorCamera,
   type IPlanService,
   type IPlanSheetService,
   type ISheetSets,
+  type IssueSeverity,
   type IssueTally,
   type MmRect,
   type PlanIssue,
   type PlanRegion,
   type PlanRuleId,
+  type PlacementKey,
   type PlanTable,
   type SeamTally,
   type TableTop,
@@ -35,16 +36,26 @@ import {
   type VenueItems,
   type VenueList,
 } from "@brr/client";
-import { memo, useId, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import {
+  memo,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { downloadBlob } from "./download.ts";
 import { PrintSheets } from "./print-sheets.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
+import { useSettledText } from "./use-settled-text.ts";
 
 const DEFAULT_ROOM_MM = { width: 4000, depth: 3000 } as const;
-const DEFAULT_TABLE: MmRect = { x: 800, z: 800, width: 2400, depth: 1200 };
 const DEFAULT_OBSTACLE: MmRect = { x: 0, z: 0, width: 400, depth: 400 };
-const DEFAULT_AISLE: MmRect = { x: 0, z: 0, width: 1200, depth: 1200 };
 const FOLDED_PAST = 8;
+const VERDICT_HOLD_MS = 1000;
 
 function CommitInput<T>({
   value,
@@ -373,9 +384,11 @@ function planGlance(active: PlanRegion | null, plans: IPlanService): string {
 function NewPlanForm({
   camera,
   plans,
+  onMade,
 }: {
   readonly camera: IEditorCamera;
   readonly plans: IPlanService;
+  readonly onMade: (planId: string) => void;
 }) {
   const [width, setWidth] = useState<number>(DEFAULT_ROOM_MM.width);
   const [depth, setDepth] = useState<number>(DEFAULT_ROOM_MM.depth);
@@ -395,6 +408,7 @@ function NewPlanForm({
             ...roomOriginCentredOn(target.x, target.z, width, depth),
           });
           camera.viewPlan(id);
+          onMade(id);
         }}
       >
         New plan here
@@ -487,6 +501,16 @@ const TableRow = memo(function TableRow({
   );
 });
 
+const ADD_TABLE_HINT =
+  "Adds one the size of the last, beside it in the room. Or draw tables on the plan (B).";
+const ADD_TABLE_FLOOR_FULL =
+  "No free spot on the room's floor for a table this size. Add a room, or draw tables on the plan (B).";
+
+interface FloorFull {
+  readonly planId: string;
+  readonly tables: number;
+}
+
 function TablesEditor({
   editor,
   drawing,
@@ -504,6 +528,13 @@ function TablesEditor({
   readonly tops: ReadonlyArray<TableTop>;
   readonly plans: IPlanService;
 }) {
+  const [floorFull, setFloorFull] = useState<FloorFull | null>(null);
+  const tables = plan.footprint.tables.length;
+  const refused = floorFull?.planId === plan.id && floorFull.tables === tables;
+  const addTable = () => {
+    const added = plans.addNextTable(plan.id);
+    setFloorFull(added === null ? { planId: plan.id, tables } : null);
+  };
   return (
     <section className="plan-section">
       <h3>Tables</h3>
@@ -532,19 +563,12 @@ function TablesEditor({
           />
         ))}
       </PlanItems>
-      <button
-        type="button"
-        data-action="add-table"
-        onClick={() =>
-          plans.addTable(plan.id, {
-            name: tableName(lowestFreeTableNumber(plan.footprint.tables)),
-            rect: DEFAULT_TABLE,
-            heightMm: plan.footprint.tables[0]?.heightMm ?? DEFAULT_TABLE_HEIGHT_MM,
-          })
-        }
-      >
+      <button type="button" data-action="add-table" onClick={addTable}>
         Add table
       </button>
+      <p className="plan-meta" data-add-table-hint aria-live="polite" data-refused={refused}>
+        {refused ? ADD_TABLE_FLOOR_FULL : ADD_TABLE_HINT}
+      </p>
     </section>
   );
 }
@@ -771,6 +795,7 @@ function VenueSection<L extends VenueList, T extends string>({
   nouns,
   newItem,
   choice,
+  action,
 }: {
   readonly plan: PlanRegion;
   readonly plans: IPlanService;
@@ -779,8 +804,9 @@ function VenueSection<L extends VenueList, T extends string>({
   readonly title: string;
   readonly noun: string;
   readonly nouns: string;
-  readonly newItem: (name: string) => VenueInput<L>;
+  readonly newItem?: (name: string) => VenueInput<L>;
   readonly choice?: VenueChoice<L, T>;
+  readonly action?: ReactNode;
 }) {
   const ids = useId();
   return (
@@ -831,13 +857,18 @@ function VenueSection<L extends VenueList, T extends string>({
           </div>
         ))}
       </PlanItems>
-      <button
-        type="button"
-        data-action={`add-${list}`}
-        onClick={() => plans.addVenueItem(plan.id, list, newItem(`${noun} ${items.length + 1}`))}
-      >
-        Add {noun.toLowerCase()}
-      </button>
+      {action ??
+        (newItem && (
+          <button
+            type="button"
+            data-action={`add-${list}`}
+            onClick={() =>
+              plans.addVenueItem(plan.id, list, newItem(`${noun} ${items.length + 1}`))
+            }
+          >
+            Add {noun.toLowerCase()}
+          </button>
+        ))}
     </section>
   );
 }
@@ -845,9 +876,13 @@ function VenueSection<L extends VenueList, T extends string>({
 function VenueEditors({
   plan,
   plans,
+  editor,
+  drawingAisles,
 }: {
   readonly plan: PlanRegion;
   readonly plans: IPlanService;
+  readonly editor: IEditor;
+  readonly drawingAisles: boolean;
 }) {
   const { rooms, obstacles, aisles, roomWidthMm, roomDepthMm } = plan.footprint;
   return (
@@ -886,7 +921,16 @@ function VenueEditors({
         title="Aisles"
         noun="Aisle"
         nouns="aisles"
-        newItem={(name) => ({ name, rect: DEFAULT_AISLE, side: "crew" as const })}
+        action={
+          <button
+            type="button"
+            data-action="draw-aisles"
+            aria-pressed={drawingAisles}
+            onClick={() => editor.armAisles(!drawingAisles)}
+          >
+            {drawingAisles ? "Done drawing aisles" : "Draw aisles"}
+          </button>
+        }
         choice={{
           label: "Side",
           options: AISLE_SIDES,
@@ -900,26 +944,34 @@ function VenueEditors({
 
 type CheckedRule = Exclude<PlanRuleId, "unchecked">;
 
+interface CheckWords {
+  readonly passing: string;
+  readonly failing: string;
+}
+
 const PLAN_CHECKS = {
-  footprint: "Room and tables",
-  crossesRegion: "Inside the plan",
-  fit: "On the tables",
-  unsupported: "Supported",
-  clearance: "Bridge clearance",
-  seam: "Clear of seams",
-  reach: "Within reach",
-  overlap: "No overlaps",
-  roadJoin: "Roads join",
-  bomMapping: "Parts have catalog ids",
-  unloaded: "Every placement loaded",
-  trackOpenEnd: "No open track ends",
-  trackJoin: "Track joins exactly",
-  trackUnverified: "Track poses verified",
-  trackUnidentified: "Model track on exact poses",
-  trackReversing: "No reversing loops",
-  trackOffTable: "Track on the tables",
-  trackSeam: "Track clear of seams",
-} satisfies Record<CheckedRule, string>;
+  footprint: { passing: "Room and tables", failing: "Room and table problems" },
+  crossesRegion: { passing: "Inside the plan", failing: "Across the plan's edge" },
+  fit: { passing: "On the tables", failing: "Not on the tables" },
+  unsupported: { passing: "Supported", failing: "Unsupported" },
+  clearance: { passing: "Bridge clearance", failing: "Too little bridge clearance" },
+  seam: { passing: "Clear of seams", failing: "Across table seams" },
+  reach: { passing: "Within reach", failing: "Out of reach" },
+  overlap: { passing: "No overlaps", failing: "Overlaps" },
+  roadJoin: { passing: "Roads join", failing: "Roads that don't join" },
+  bomMapping: { passing: "Parts have catalog ids", failing: "Parts without catalog ids" },
+  unloaded: { passing: "Every placement loaded", failing: "Placements that couldn't be loaded" },
+  trackOpenEnd: { passing: "No open track ends", failing: "Open track ends" },
+  trackJoin: { passing: "Track joins exactly", failing: "Track that doesn't join exactly" },
+  trackUnverified: { passing: "Track poses verified", failing: "Unverified track poses" },
+  trackUnidentified: {
+    passing: "Model track on exact poses",
+    failing: "Model track off exact poses",
+  },
+  trackReversing: { passing: "No reversing loops", failing: "Reversing loops" },
+  trackOffTable: { passing: "Track on the tables", failing: "Track off the tables" },
+  trackSeam: { passing: "Track clear of seams", failing: "Track across seams" },
+} satisfies Record<CheckedRule, CheckWords>;
 
 function isCheckedRule(rule: string): rule is CheckedRule {
   return rule in PLAN_CHECKS;
@@ -931,13 +983,32 @@ const NO_ISSUES: ReadonlyArray<PlanIssue> = [];
 
 type IssuesByRule = ReadonlyMap<PlanRuleId, ReadonlyArray<PlanIssue>>;
 
-function failingFirst(byRule: IssuesByRule): ReadonlyArray<CheckedRule> {
-  const rank = (rule: CheckedRule): number => {
-    const { errors, warnings } = issueTally(byRule.get(rule) ?? NO_ISSUES);
-    if (errors > 0) return 0;
-    return warnings > 0 ? 1 : 2;
+interface CheckRow {
+  readonly rule: CheckedRule;
+  readonly issues: ReadonlyArray<PlanIssue>;
+  readonly tally: IssueTally;
+  readonly words: string;
+}
+
+function checkRow(rule: CheckedRule, issues: ReadonlyArray<PlanIssue>): CheckRow {
+  const { passing, failing } = PLAN_CHECKS[rule];
+  return {
+    rule,
+    issues,
+    tally: issueTally(issues),
+    words: issues.length === 0 ? passing : failing,
   };
-  return CHECKED_RULES.toSorted((a, b) => rank(a) - rank(b));
+}
+
+function failingRank({ tally }: CheckRow): number {
+  if (tally.errors > 0) return 0;
+  return tally.warnings > 0 ? 1 : 2;
+}
+
+function checkRows(byRule: IssuesByRule): ReadonlyArray<CheckRow> {
+  return CHECKED_RULES.map((rule) => checkRow(rule, byRule.get(rule) ?? NO_ISSUES)).toSorted(
+    (a, b) => failingRank(a) - failingRank(b),
+  );
 }
 
 function verdictText(plans: IPlanService, planId: string, tally: IssueTally): string {
@@ -976,25 +1047,78 @@ function placementsText(count: number): string {
   return `${count} ${count === 1 ? "placement" : "placements"}`;
 }
 
+const SEVERITY_WORDS: Readonly<Record<IssueSeverity, string>> = {
+  error: "Error",
+  warning: "Warning",
+};
+
+function SeverityMark({ severity }: { readonly severity: IssueSeverity }) {
+  switch (severity) {
+    case "error":
+      return (
+        <svg className="plan-severity-mark" viewBox="0 0 16 16" aria-hidden="true">
+          <circle cx="8" cy="8" r="7" />
+          <path d="M5.5 5.5l5 5m0-5l-5 5" />
+        </svg>
+      );
+    case "warning":
+      return (
+        <svg className="plan-severity-mark" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M8 1 15.5 14.5H.5z" />
+          <path d="M8 6v4.5m0 1.75v.5" />
+        </svg>
+      );
+    default: {
+      const unhandled: never = severity;
+      throw new Error(`unhandled issue severity ${String(unhandled)}`);
+    }
+  }
+}
+
+function SeverityTag({ severity }: { readonly severity: IssueSeverity }) {
+  return (
+    <span className="plan-severity" data-severity={severity}>
+      <SeverityMark severity={severity} />
+      {SEVERITY_WORDS[severity]}
+    </span>
+  );
+}
+
+function worstSeverity(issues: ReadonlyArray<PlanIssue>): IssueSeverity {
+  return issues.some((issue) => issue.severity === "error") ? "error" : "warning";
+}
+
 function IssueRow({
   issue,
+  selected,
+  currentRow,
   onShow,
 }: {
   readonly issue: PlanIssue;
+  readonly selected: ReadonlySet<string>;
+  readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
 }) {
+  const current = coversExactly(selected, issue.placements);
+  const text = (
+    <>
+      <SeverityTag severity={issue.severity} /> {issue.message}
+    </>
+  );
   return (
     <li data-rule={issue.rule} data-severity={issue.severity}>
       {issue.placements.length === 0 ? (
-        <span className="plan-issue">{issue.message}</span>
+        <span className="plan-issue">{text}</span>
       ) : (
         <button
           type="button"
           className="plan-issue"
           title="Select and frame"
+          aria-current={current ? "true" : undefined}
+          ref={current ? currentRow : undefined}
           onClick={() => onShow(issue.placements)}
         >
-          {issue.message}
+          {text}
         </button>
       )}
     </li>
@@ -1004,37 +1128,52 @@ function IssueRow({
 function IssueGroupRow({
   group,
   issues,
+  selected,
+  currentRow,
   onShow,
 }: {
   readonly group: IssueGroup;
   readonly issues: ReadonlyArray<PlanIssue>;
+  readonly selected: ReadonlySet<string>;
+  readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
 }) {
   const [open, setOpen] = useState(false);
   const [first] = issues;
+  const all = issues.flatMap((issue) => issue.placements);
+  const current = coversExactly(selected, all);
+  const severity = worstSeverity(issues);
   return (
     <li
       data-rule={first?.rule}
-      data-severity={first?.severity}
+      data-severity={severity}
       data-issue-group={group.label}
       data-issue-group-count={issues.length}
     >
       <details onToggle={(event) => setOpen(event.currentTarget.open)}>
         <summary>
-          {group.label} · {placementsText(issues.length)}
+          <SeverityTag severity={severity} /> {group.label} · {placementsText(issues.length)}
         </summary>
         {open && (
           <>
             <button
               type="button"
               className="plan-issue"
-              onClick={() => onShow(issues.flatMap((issue) => issue.placements))}
+              aria-current={current ? "true" : undefined}
+              ref={current ? currentRow : undefined}
+              onClick={() => onShow(all)}
             >
               Select and frame all {issues.length}
             </button>
             <ul className="plan-issues">
               {issues.map((issue, i) => (
-                <IssueRow key={i} issue={issue} onShow={onShow} />
+                <IssueRow
+                  key={i}
+                  issue={issue}
+                  selected={selected}
+                  currentRow={currentRow}
+                  onShow={onShow}
+                />
               ))}
             </ul>
           </>
@@ -1044,11 +1183,23 @@ function IssueGroupRow({
   );
 }
 
+function coversExactly(selected: ReadonlySet<string>, placements: ReadonlyArray<PlacementKey>) {
+  return (
+    placements.length > 0 &&
+    placements.length === selected.size &&
+    placements.every((key) => selected.has(placementKeyText(key)))
+  );
+}
+
 function IssueRows({
   issues,
+  selected,
+  currentRow,
   onShow,
 }: {
   readonly issues: ReadonlyArray<PlanIssue>;
+  readonly selected: ReadonlySet<string>;
+  readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
 }) {
   if (issues.length === 0) return null;
@@ -1056,13 +1207,61 @@ function IssueRows({
     <ul className="plan-issues">
       {issueEntries(issues).map((entry, i) =>
         entry.kind === "single" ? (
-          <IssueRow key={i} issue={entry.issue} onShow={onShow} />
+          <IssueRow
+            key={i}
+            issue={entry.issue}
+            selected={selected}
+            currentRow={currentRow}
+            onShow={onShow}
+          />
         ) : (
-          <IssueGroupRow key={i} group={entry.group} issues={entry.issues} onShow={onShow} />
+          <IssueGroupRow
+            key={i}
+            group={entry.group}
+            issues={entry.issues}
+            selected={selected}
+            currentRow={currentRow}
+            onShow={onShow}
+          />
         ),
       )}
     </ul>
   );
+}
+
+function useFocusKeptOnCurrentRow(
+  section: RefObject<HTMLElement | null>,
+  currentRow: RefObject<HTMLButtonElement | null>,
+): () => void {
+  const holding = useRef(false);
+  useEffect(() => {
+    const letGo = (event: Event): void => {
+      if (!(event.target instanceof Node) || !section.current?.contains(event.target)) {
+        holding.current = false;
+      }
+    };
+    document.addEventListener("pointerdown", letGo, true);
+    document.addEventListener("focusin", letGo, true);
+    return () => {
+      document.removeEventListener("pointerdown", letGo, true);
+      document.removeEventListener("focusin", letGo, true);
+    };
+  }, [section]);
+  useLayoutEffect(() => {
+    const row = currentRow.current;
+    if (!holding.current || row === null) return;
+    const focused = document.activeElement;
+    const strayed =
+      focused === null ||
+      focused === document.body ||
+      (focused !== row &&
+        focused.classList.contains("plan-issue") &&
+        section.current?.contains(focused));
+    if (strayed) row.focus();
+  });
+  return () => {
+    holding.current = true;
+  };
 }
 
 function SeamsMet({ tally }: { readonly tally: SeamTally }) {
@@ -1094,13 +1293,20 @@ function PlanChecks({
   const unmeasured = plans.unmeasuredCount(planId);
   const customParts = plans.customParts(planId);
   const byRule: IssuesByRule = Map.groupBy(issues, (issue) => issue.rule);
+  const selected = new Set(editor.selectedPlacements().map(placementKeyText));
+  const section = useRef<HTMLElement>(null);
+  const currentRow = useRef<HTMLButtonElement>(null);
+  const hold = useFocusKeptOnCurrentRow(section, currentRow);
+  const verdict = verdictText(plans, planId, tally);
+  const announced = useSettledText(`Plan rules: ${verdict}`, VERDICT_HOLD_MS, planId);
   const show: ShowPlacements = (placements) => {
+    hold();
     editor.selectPlacements(placements);
     const selection = editor.snapshot().selection;
     if (selection) camera.focus(selection.box);
   };
   return (
-    <section className="plan-section" aria-label="Plan issues">
+    <section className="plan-section" aria-label="Plan issues" ref={section}>
       <h3>
         Plan rules:{" "}
         <span
@@ -1108,28 +1314,36 @@ function PlanChecks({
           data-plan-errors={tally.errors}
           data-plan-warnings={tally.warnings}
         >
-          {verdictText(plans, planId, tally)}
+          {verdict}
         </span>
       </h3>
-      <IssueRows issues={byRule.get("unchecked") ?? NO_ISSUES} onShow={show} />
+      <p className="visually-hidden" role="status" aria-atomic="true">
+        {announced}
+      </p>
+      <IssueRows
+        issues={byRule.get("unchecked") ?? NO_ISSUES}
+        selected={selected}
+        currentRow={currentRow}
+        onShow={show}
+      />
       <ul className="plan-checks">
-        {failingFirst(byRule).map((rule) => {
-          const ruleIssues = byRule.get(rule) ?? NO_ISSUES;
-          const counts = issueTally(ruleIssues);
-          return (
-            <li
-              key={rule}
-              data-check={rule}
-              data-check-errors={counts.errors}
-              data-check-warnings={counts.warnings}
-            >
-              <span className={tallyClass(counts)}>{issueTallyText(counts)}</span>{" "}
-              {PLAN_CHECKS[rule]}
-              {rule === "seam" && <SeamsMet tally={plans.seamTally(planId)} />}
-              <IssueRows issues={ruleIssues} onShow={show} />
-            </li>
-          );
-        })}
+        {checkRows(byRule).map(({ rule, issues: ruleIssues, tally: counts, words }) => (
+          <li
+            key={rule}
+            data-check={rule}
+            data-check-errors={counts.errors}
+            data-check-warnings={counts.warnings}
+          >
+            <span className={tallyClass(counts)}>{issueTallyText(counts)}</span> {words}
+            {rule === "seam" && <SeamsMet tally={plans.seamTally(planId)} />}
+            <IssueRows
+              issues={ruleIssues}
+              selected={selected}
+              currentRow={currentRow}
+              onShow={show}
+            />
+          </li>
+        ))}
         {customParts > 0 && (
           <li className="plan-note" data-custom-parts={customParts}>
             {customParts} custom {customParts === 1 ? "part" : "parts"}, not buyable
@@ -1171,10 +1385,12 @@ function ActivePlan({
   plan,
   readOnly,
   armedType,
+  drawingAisles,
 }: {
   readonly camera: IEditorCamera;
   readonly editor: IEditor;
   readonly drawing: boolean;
+  readonly drawingAisles: boolean;
   readonly held: HeldItemView | null;
   readonly fillGridStuds: number;
   readonly plans: IPlanService;
@@ -1255,7 +1471,7 @@ function ActivePlan({
           tops={plans.regionView(plan.id).tables}
           plans={plans}
         />
-        <VenueEditors plan={plan} plans={plans} />
+        <VenueEditors plan={plan} plans={plans} editor={editor} drawingAisles={drawingAisles} />
       </PlanEdits>
       <PrintSheets editor={editor} sheets={sheets} sheetSets={sheetSets} plan={plan} />
     </>
@@ -1336,10 +1552,12 @@ export function PlanPanel({
   ready,
   readOnly,
   armedType,
+  drawingAisles,
 }: {
   readonly camera: IEditorCamera;
   readonly editor: IEditor;
   readonly drawing: boolean;
+  readonly drawingAisles: boolean;
   readonly held: HeldItemView | null;
   readonly fillGridStuds: number;
   readonly plans: IPlanService;
@@ -1356,6 +1574,13 @@ export function PlanPanel({
   const [open, setOpen] = useState(true);
   const [openedFor, setOpenedFor] = useState<string | null>(null);
   const activeId = active?.id ?? null;
+  const heading = useRef<HTMLElement>(null);
+  const headingToFocus = useRef<string | null>(null);
+  useEffect(() => {
+    if (headingToFocus.current === null || headingToFocus.current !== activeId) return;
+    headingToFocus.current = null;
+    heading.current?.focus();
+  });
   if (activeId !== openedFor) {
     setOpenedFor(activeId);
     if (activeId !== null) setOpen(true);
@@ -1368,7 +1593,7 @@ export function PlanPanel({
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary>
+      <summary ref={heading}>
         <h2>Plan</h2>
         <span className="plan-glance">{planGlance(active, plans)}</span>
       </summary>
@@ -1398,9 +1623,14 @@ export function PlanPanel({
           plan={active}
           readOnly={readOnly}
           armedType={armedType}
+          drawingAisles={drawingAisles}
         />
       ) : (
         <>
+          <p className="plan-stage-note">
+            The slate under the layout is a display stage, not a planned table. Table under layout
+            or Draw a table plans real ones, and they stand on the stage.
+          </p>
           <PlanEdits readOnly={readOnly}>
             <button
               type="button"
@@ -1417,7 +1647,13 @@ export function PlanPanel({
       )}
       <PlanFiles editor={editor} plan={active} ready={ready} readOnly={readOnly} />
       <PlanEdits readOnly={readOnly}>
-        <NewPlanForm camera={camera} plans={plans} />
+        <NewPlanForm
+          camera={camera}
+          plans={plans}
+          onMade={(planId) => {
+            headingToFocus.current = planId;
+          }}
+        />
       </PlanEdits>
     </details>
   );

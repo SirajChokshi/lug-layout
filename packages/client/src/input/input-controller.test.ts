@@ -12,6 +12,7 @@ import {
   HOTBAR,
   INPUT_CONTROLLER,
   PLAN_SERVICE,
+  SHOWCASE,
   TABLE_GROUND,
   TRAIN_PLAY,
 } from "../tokens.ts";
@@ -233,6 +234,7 @@ function zoomRig(rooms: number): ZoomRig {
     camera,
     container.get(TRAIN_PLAY),
     container.get(HOTBAR),
+    container.get(SHOWCASE),
   );
   const finger: Finger = {
     pointerId: FIRST_FINGER,

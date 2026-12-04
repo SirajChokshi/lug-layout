@@ -4,7 +4,7 @@ import { Container } from "inversify";
 import { afterAll, expect, it } from "vitest";
 import { EditorCamera } from "../camera/editor-camera.ts";
 import { mainThreadModules } from "../client.module.ts";
-import { EDITOR, HOTBAR, PLAN_SERVICE, TRAIN_PLAY } from "../tokens.ts";
+import { EDITOR, HOTBAR, PLAN_SERVICE, SHOWCASE, TRAIN_PLAY } from "../tokens.ts";
 import { InputController } from "./input-controller.ts";
 
 const WIDTH_PX = 1280;
@@ -86,6 +86,7 @@ it("runs two-finger pinches and pans through the input controller without alloca
     camera,
     container.get(TRAIN_PLAY),
     container.get(HOTBAR),
+    container.get(SHOWCASE),
   );
   const finger: Finger = {
     pointerId: FIRST,

@@ -1,5 +1,6 @@
-use crate::identify::{decimal_sixteenths, sixteenths, SIXTEENTHS_PER_LDU};
 use crate::ldraw::PrintedDecimal;
+use brick_math::identify::{decimal_sixteenths, sixteenths};
+use brick_math::units::SIXTEENTHS_PER_LDU;
 
 pub const AUTHORED_RULE_VERSION: u32 = 1;
 

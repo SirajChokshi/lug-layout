@@ -99,35 +99,33 @@ async function hallOfTwoPlans(page: Page): Promise<Hall> {
   return { editor, panel };
 }
 
-test("in a hall of two plans, the parts list shows only the list built for the plan it names: switching plans hides it, with its downloads, until it's built for that plan", async ({
+test("in a hall of two plans, the parts list always shows the plan it names: switching plans shows that plan's list and downloads at once, with no list to build", async ({
   page,
 }) => {
   const { panel } = await hallOfTwoPlans(page);
   const select = panel.locator("> select");
   const bom = page.getByRole("region", { name: "Parts list" });
-  const shown = async () => ({
-    scope: (await bom.locator('label:has(input[value="plan"])').textContent())?.trim(),
-    placements: await bom.locator("dl").count(),
-    downloads: await bom.locator(".bom-downloads").count(),
-  });
+  const shown = async () => {
+    await expect(bom).toHaveAttribute("data-parts-list", "current");
+    return {
+      scope: (await bom.locator('label:has(input[value="plan"])').textContent())?.trim(),
+      listed: (await bom.getAttribute("data-scope")) === `plan:${await select.inputValue()}`,
+      placements: await bom.locator("dl").count(),
+      downloads: await bom.locator(".bom-downloads").count(),
+    };
+  };
   await select.selectOption({ index: 0 });
   await bom.locator('input[value="plan"]').check();
-  await bom.getByRole("button", { name: "Build parts list" }).click();
-  await expect(bom.locator("dl")).toHaveCount(1);
-  const builtForPlan1 = await shown();
+  const plan1 = await shown();
   await select.selectOption({ index: 1 });
   const switchedToPlan2 = await shown();
-  await bom.getByRole("button", { name: "Build parts list" }).click();
-  await expect(bom.locator("dl")).toHaveCount(1);
-  const builtForPlan2 = await shown();
   await select.selectOption({ index: 0 });
   const backToPlan1 = await shown();
 
-  expect([builtForPlan1, switchedToPlan2, builtForPlan2, backToPlan1]).toEqual([
-    { scope: "Plan (Plan 1)", placements: 1, downloads: 1 },
-    { scope: "Plan (Plan 2)", placements: 0, downloads: 0 },
-    { scope: "Plan (Plan 2)", placements: 1, downloads: 1 },
-    { scope: "Plan (Plan 1)", placements: 0, downloads: 0 },
+  expect([plan1, switchedToPlan2, backToPlan1]).toEqual([
+    { scope: "Plan (Plan 1)", listed: true, placements: 1, downloads: 1 },
+    { scope: "Plan (Plan 2)", listed: true, placements: 1, downloads: 1 },
+    { scope: "Plan (Plan 1)", listed: true, placements: 1, downloads: 1 },
   ]);
 });
 
@@ -145,40 +143,89 @@ test("the hall's Main plan sheet states, in one title line, the errors and warni
   expect(texts).toContain(`${shown} · ${counted(notMadeYet, "check", "checks")} not made yet`);
 });
 
-for (const viewport of [
-  { width: 1024, height: 768 },
-  { width: 1280, height: 800 },
-]) {
-  test(`every Print sheets select is as wide as its longest option at ${viewport.width} × ${viewport.height}`, async ({
-    page,
-  }) => {
-    await page.setViewportSize(viewport);
-    const editor = await EditorPage.open(page);
-    await editor.zoom(500);
-    await editor.drawTable({ x: 0, z: 0 }, { x: 960, z: 640 });
-    await editor.escape();
-    const sheets = page.getByRole("region", { name: "Print sheets" });
-    await sheets.scrollIntoViewIfNeeded();
+for (const pointer of [
+  { name: "fine", hasTouch: false },
+  { name: "coarse", hasTouch: true },
+] as const) {
+  test.describe(`${pointer.name} pointer`, () => {
+    test.use({ hasTouch: pointer.hasTouch });
+    for (const viewport of [
+      { width: 1024, height: 768 },
+      { width: 1280, height: 800 },
+    ]) {
+      test(`every Print sheets select is as wide as its longest option at ${viewport.width} × ${viewport.height}`, async ({
+        page,
+      }) => {
+        await page.setViewportSize(viewport);
+        const editor = await EditorPage.open(page);
+        await editor.zoom(500);
+        await editor.drawTable({ x: 0, z: 0 }, { x: 960, z: 640 });
+        await editor.escape();
+        const sheets = page.getByRole("region", { name: "Print sheets" });
+        await sheets.scrollIntoViewIfNeeded();
 
-    const cut = await sheets.locator("select").evaluateAll((selects) =>
-      selects.flatMap((select) => {
-        const element = select as HTMLSelectElement;
-        const shown = element.getBoundingClientRect().width;
-        const width = element.style.width;
-        element.style.width = "max-content";
-        const needed = element.getBoundingClientRect().width;
-        element.style.width = width;
-        return shown < needed
-          ? [`${element.name}: ${shown.toFixed(1)} of ${needed.toFixed(1)} px`]
-          : [];
-      }),
-    );
-    const spill = await sheets.evaluate((section) => section.scrollWidth - section.clientWidth);
+        const cut = await sheets.locator("select").evaluateAll((selects) =>
+          selects.flatMap((select) => {
+            const element = select as HTMLSelectElement;
+            const shown = element.getBoundingClientRect().width;
+            const width = element.style.width;
+            element.style.width = "max-content";
+            const needed = element.getBoundingClientRect().width;
+            element.style.width = width;
+            return shown < needed
+              ? [`${element.name}: ${shown.toFixed(1)} of ${needed.toFixed(1)} px`]
+              : [];
+          }),
+        );
+        const spill = await sheets.evaluate((section) => section.scrollWidth - section.clientWidth);
 
-    expect(cut).toEqual([]);
-    expect(spill).toBe(0);
+        expect(cut).toEqual([]);
+        expect(spill).toBe(0);
+      });
+    }
   });
 }
+
+const PARTS_LIST_STATUS = '[aria-label="Parts list"] [role="status"]';
+const FIRST_STATUS_KEY = "partsListStatusFirstSeen";
+
+test("the parts list's totals are polite status, in a region that is there before the list is built", async ({
+  page,
+}) => {
+  await page.addInitScript(
+    ({ selector, key }) => {
+      const observer = new MutationObserver(() => {
+        const region = document.querySelector(selector);
+        if (region === null) return;
+        observer.disconnect();
+        Reflect.set(window, key, { region, text: region.textContent?.trim() ?? "" });
+      });
+      observer.observe(document, { childList: true, subtree: true });
+    },
+    { selector: PARTS_LIST_STATUS, key: FIRST_STATUS_KEY },
+  );
+  const editor = await EditorPage.open(page);
+  await editor.chooseMode("plan");
+  const bom = page.getByRole("region", { name: "Parts list" });
+  const status = bom.getByRole("status");
+  await expect(bom.locator("dl")).toHaveCount(1);
+  const first = await page.evaluate(
+    ({ selector, key }) => {
+      const seen: unknown = Reflect.get(window, key);
+      if (typeof seen !== "object" || seen === null) return null;
+      return {
+        before: Reflect.get(seen, "text"),
+        sameRegion: Reflect.get(seen, "region") === document.querySelector(selector),
+      };
+    },
+    { selector: PARTS_LIST_STATUS, key: FIRST_STATUS_KEY },
+  );
+
+  expect({ first, totals: await status.locator("dt").allInnerTexts() }).toEqual({
+    first: { before: "", sameRegion: true },
+    totals: ["Placements", "Parts placed", "Parts to get", "Rebrickable file", "BrickLink file"],
+  });
+});
 
 const MIN_TARGET_PX = 24;
 

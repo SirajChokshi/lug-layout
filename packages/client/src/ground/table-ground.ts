@@ -1,3 +1,4 @@
+import { NO_ROW } from "@brr/domain";
 import { CHUNK_LDU, lduFromMm, STUD_LDU } from "@brr/math";
 import {
   SCENE_BACKEND,
@@ -7,7 +8,6 @@ import {
 } from "@brr/render";
 import type { TablePlane } from "@brr/schema/bundle";
 import { inject, injectable } from "inversify";
-import { placementsBox } from "../plan/placements-box.ts";
 import { DEFAULT_TABLE_HEIGHT_MM, type IPlanService } from "../plan/plan-service.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
 
@@ -19,35 +19,43 @@ export interface ITableGround {
   view(): GroundView;
   subscribe(listener: () => void): () => void;
   lay(tablePlane: TablePlane): void;
-  fit(): void;
   setShowGrid(show: boolean): void;
   topHit(ray: Float64Array): number;
+  stage(): GroundRect | null;
 }
 
-const TABLE_BORDER_STUDS = 8;
-const TABLE_BORDER_LDU = TABLE_BORDER_STUDS * STUD_LDU;
-const EMPTY_WORLD_TABLE: GroundRect = {
+const STAGE_BORDER_STUDS = 8;
+const STAGE_BORDER_LDU = STAGE_BORDER_STUDS * STUD_LDU;
+const EMPTY_WORLD_STAGE: GroundRect = {
   minX: -CHUNK_LDU,
   minZ: -CHUNK_LDU,
   maxX: CHUNK_LDU,
   maxZ: CHUNK_LDU,
 };
 
-function studsDown(ldu: number): number {
-  return Math.floor(ldu / STUD_LDU) * STUD_LDU;
-}
+class Bounds {
+  minX = Number.POSITIVE_INFINITY;
+  minZ = Number.POSITIVE_INFINITY;
+  maxX = Number.NEGATIVE_INFINITY;
+  maxZ = Number.NEGATIVE_INFINITY;
 
-function studsUp(ldu: number): number {
-  return Math.ceil(ldu / STUD_LDU) * STUD_LDU;
-}
+  take(minX: number, minZ: number, maxX: number, maxZ: number): void {
+    if (!Number.isFinite(minX + minZ + maxX + maxZ)) return;
+    this.minX = Math.min(this.minX, minX);
+    this.minZ = Math.min(this.minZ, minZ);
+    this.maxX = Math.max(this.maxX, maxX);
+    this.maxZ = Math.max(this.maxZ, maxZ);
+  }
 
-function union(a: GroundRect, b: GroundRect): GroundRect {
-  return {
-    minX: Math.min(a.minX, b.minX),
-    minZ: Math.min(a.minZ, b.minZ),
-    maxX: Math.max(a.maxX, b.maxX),
-    maxZ: Math.max(a.maxZ, b.maxZ),
-  };
+  bordered(): GroundRect | null {
+    if (this.minX > this.maxX) return null;
+    return {
+      minX: Math.floor(this.minX / STUD_LDU) * STUD_LDU - STAGE_BORDER_LDU,
+      minZ: Math.floor(this.minZ / STUD_LDU) * STUD_LDU - STAGE_BORDER_LDU,
+      maxX: Math.ceil(this.maxX / STUD_LDU) * STUD_LDU + STAGE_BORDER_LDU,
+      maxZ: Math.ceil(this.maxZ / STUD_LDU) * STUD_LDU + STAGE_BORDER_LDU,
+    };
+  }
 }
 
 function covers(rect: GroundRect, x: number, z: number): boolean {
@@ -74,7 +82,6 @@ export class TableGround implements ITableGround {
   private readonly listeners = new Set<() => void>();
   private state: GroundView = { showGrid: true };
   private topYLdu: number | null = null;
-  private fitted: GroundRect = EMPTY_WORLD_TABLE;
   private shown: GroundSettings | null = null;
 
   constructor(
@@ -98,11 +105,6 @@ export class TableGround implements ITableGround {
     this.draw();
   }
 
-  fit(): void {
-    this.fitted = this.laidFootprint() ?? EMPTY_WORLD_TABLE;
-    this.draw();
-  }
-
   setShowGrid(show: boolean): void {
     if (show === this.state.showGrid) return;
     this.state = { showGrid: show };
@@ -123,24 +125,25 @@ export class TableGround implements ITableGround {
 
   private topCovers(x: number, z: number): boolean {
     const table = this.shown?.table;
-    if (table) return covers(table, x, z);
-    for (const region of this.plans.tableRegions()) {
-      for (const top of region.tables) if (covers(top.surface, x, z)) return true;
-    }
-    return false;
+    return table ? covers(table, x, z) : false;
   }
 
-  private laidFootprint(): GroundRect | null {
-    const box = placementsBox(this.plans.placements());
-    if (!box) return null;
-    const { minX, minZ, maxX, maxZ } = box;
-    if (![minX, minZ, maxX, maxZ].every(Number.isFinite)) return null;
-    return {
-      minX: studsDown(minX) - TABLE_BORDER_LDU,
-      minZ: studsDown(minZ) - TABLE_BORDER_LDU,
-      maxX: studsUp(maxX) + TABLE_BORDER_LDU,
-      maxZ: studsUp(maxZ) + TABLE_BORDER_LDU,
-    };
+  stage(): GroundRect | null {
+    return this.shown?.table ?? null;
+  }
+
+  private stageRect(): GroundRect {
+    const bounds = new Bounds();
+    const view = this.plans.placements();
+    for (let row = view.first(); row !== NO_ROW; row = view.next(row)) {
+      bounds.take(view.minX(row), view.minZ(row), view.maxX(row), view.maxZ(row));
+    }
+    for (const region of this.plans.tableRegions()) {
+      for (const { surface } of region.tables) {
+        bounds.take(surface.minX, surface.minZ, surface.maxX, surface.maxZ);
+      }
+    }
+    return bounds.bordered() ?? EMPTY_WORLD_STAGE;
   }
 
   private planTableHeightMm(): number | null {
@@ -155,13 +158,11 @@ export class TableGround implements ITableGround {
   private draw(): void {
     const topYLdu = this.topYLdu;
     if (topYLdu === null) return;
-    const planTableHeightMm = this.planTableHeightMm();
-    const laid = this.laidFootprint();
     const settings: GroundSettings = {
       topYLdu,
-      floorYLdu: topYLdu - lduFromMm(planTableHeightMm ?? DEFAULT_TABLE_HEIGHT_MM),
+      floorYLdu: topYLdu - lduFromMm(this.planTableHeightMm() ?? DEFAULT_TABLE_HEIGHT_MM),
       grid: this.state.showGrid,
-      table: planTableHeightMm !== null ? null : laid ? union(this.fitted, laid) : this.fitted,
+      table: this.stageRect(),
     };
     if (sameSettings(settings, this.shown)) return;
     this.shown = settings;

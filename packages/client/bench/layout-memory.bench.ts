@@ -16,6 +16,7 @@ import {
   type LookSettings,
   type NeededMeshListener,
   type PartMeshUpdate,
+  type PaletteColors,
   type PartPalette,
   type PlanOverlay,
   type RebaseEvent,
@@ -293,8 +294,8 @@ class WindowlessBackend implements ISceneBackend {
   setFarModelMesh(modelIndex: number, mesh: PartMesh): void {
     this.scene.setFarModelMesh(modelIndex, mesh);
   }
-  setColors(colorsSrgb: Uint8Array, colorsAlpha: Uint8Array, colorsEdgeSrgb: Uint8Array): void {
-    this.scene.setColors(colorsSrgb, colorsAlpha, colorsEdgeSrgb);
+  setColors(colors: PaletteColors): void {
+    this.scene.setColors(colors);
   }
   setChunk(key: number, chunk: ChunkInstances): void {
     this.chunkDigests.set(key, chunkDigest(chunk));
@@ -368,16 +369,8 @@ class WindowlessBackend implements ISceneBackend {
   deleteVehicle(vehicle: number): void {
     this.scene.deleteVehicle(vehicle);
   }
-  setView(
-    eyeX: number,
-    eyeY: number,
-    eyeZ: number,
-    atX: number,
-    atY: number,
-    atZ: number,
-    orthoHalfHeightLdu?: number,
-  ): void {
-    this.scene.setView(eyeX, eyeY, eyeZ, atX, atY, atZ, orthoHalfHeightLdu);
+  setView(view: Float64Array): void {
+    this.scene.setView(view);
   }
   resize(width: number, height: number): void {
     this.scene.resize(width, height);
