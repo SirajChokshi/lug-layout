@@ -69,12 +69,14 @@ export class BoxStrokes {
       linewidth: style.haloPx,
       depthTest: false,
       depthWrite: false,
+      transparent: true,
     });
     this.core = new Line2NodeMaterial({
       color: style.coreSrgb,
       linewidth: style.corePx,
       depthTest: false,
       depthWrite: false,
+      transparent: true,
     });
   }
 
