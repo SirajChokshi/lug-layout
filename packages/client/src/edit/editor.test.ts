@@ -3500,7 +3500,7 @@ describe("display stage", () => {
     });
   }, 240_000);
 
-  it("says a user's own model held past the stage's edge is past it while one held on the stage doesn't, and placing it there grows the stage to take it", async () => {
+  it("says a user's own model held past the stage's edge is past it in the placement chip and the tool HUD's spoken verdict, never in the HUD's detail line, while one held on the stage says nothing, and placing it there grows the stage to take it", async () => {
     const { editor, backend, frame, baseplate } = await editorWithUsersBaseplate();
     await placer(editor, backend)(baseplate, 0, 0);
     const brick = await importUserFile(
@@ -3514,10 +3514,13 @@ describe("display stage", () => {
       editor.pointerMove(0, 0);
       await settledHover(editor, frame);
       const feedback = placementFeedback(editor.snapshot());
+      const hud = toolHints(editor.snapshot());
       return {
         tone: feedback?.tone,
         pastStage: editor.snapshot().hover?.pastStage,
         said: (feedback?.lines ?? []).filter((line) => line.kind === "stage").map(lineText),
+        hudDetail: hud.detail,
+        spoken: hud.speech?.verdict,
       };
     };
     const onStage = await heldAt(400, 0);
@@ -3525,12 +3528,21 @@ describe("display stage", () => {
     editor.click(0, 0, 0);
     await chosen(editor, null);
 
+    const pastStageLine = "Past the table's edge: the table grows to take it";
     expect({ onStage, pastEdge, stage: backend.ground?.table }).toEqual({
-      onStage: { tone: "fits", pastStage: false, said: [] },
+      onStage: {
+        tone: "fits",
+        pastStage: false,
+        said: [],
+        hudDetail: "Magnetic · 0°",
+        spoken: "Magnetic, 0°. Fits here",
+      },
       pastEdge: {
         tone: "fits",
         pastStage: true,
-        said: ["Past the table's edge: the table grows to take it"],
+        said: [pastStageLine],
+        hudDetail: "Magnetic · 0°",
+        spoken: `Magnetic, 0°. ${pastStageLine}`,
       },
       stage: { minX: -480, minZ: -480, maxX: 1600, maxZ: 480 },
     });
