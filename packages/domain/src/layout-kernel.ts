@@ -11,6 +11,7 @@ const UNKNOWN_PART = -9;
 const PLACED_TWICE = -10;
 const UNKNOWN_PLACEMENT = -11;
 const BAD_POSE = -12;
+const POSE_OUT_OF_REACH = -13;
 const PROPOSAL_HEADER_WORDS = 2;
 const COMPLETION_WORDS = 18;
 const UNMET_WORDS = 4;
@@ -22,6 +23,8 @@ const CLOSURE_LIMIT = 2;
 const CLOSURE_NEEDS_SUPPORT = 3;
 const CLOSURE_PENDING = 4;
 const CELL_OUT_OF_RANGE = -44;
+const FRAME_NOT_IN_KIT = -46;
+const ODD_OUTLINE = -47;
 const MEMBER_TWICE = -90;
 const UNKNOWN_MEMBER = -91;
 const BAD_NETWORK_STAGING = -92;
@@ -30,8 +33,13 @@ const NETWORK_END_WORDS = 3;
 const NO_RUN = 0xffffffff;
 const KIT_HEADINGS = 16;
 const ZETA_COEFFICIENTS = 8;
-const SUPPORT_QUERY_WORDS = 2 + ZETA_COEFFICIENTS;
 const WORD_SHIFT = 2;
+export const MAX_CLOSURE_WORK = 0x3fffffff;
+export const SUPPORT_QUERY_FRAME = 0;
+export const SUPPORT_QUERY_HEADING = 1;
+export const SUPPORT_QUERY_COEFFICIENTS = 2;
+export const SUPPORT_QUERY_WORK_LEFT = SUPPORT_QUERY_COEFFICIENTS + ZETA_COEFFICIENTS;
+export const SUPPORT_QUERY_WORDS = SUPPORT_QUERY_WORK_LEFT + 1;
 const PLUGIN_ID = /^[a-z][a-z0-9-]{0,31}$/u;
 
 type Call = (...args: number[]) => number;
@@ -201,17 +209,7 @@ export interface KernelClosureBegin {
   readonly withinTurns: ReadonlyArray<ReadonlyArray<number>>;
 }
 
-export type KernelClosureStep =
-  | { readonly kind: "exact"; readonly frames: ReadonlyArray<number> }
-  | { readonly kind: "blocked"; readonly blocker: number }
-  | { readonly kind: "limit" }
-  | { readonly kind: "pending" }
-  | {
-      readonly kind: "support";
-      readonly frame: number;
-      readonly heading: number;
-      readonly coefficients: ReadonlyArray<number>;
-    };
+export type KernelClosureStatus = "exact" | "blocked" | "limit" | "support" | "pending";
 
 export interface KernelRegion {
   readonly min: readonly [number, number, number];
@@ -562,33 +560,47 @@ export class LayoutKernel {
     return handle;
   }
 
-  closureAdvance(handle: number, budget: number): KernelClosureStep {
+  closureAdvance(handle: number, budget: number, query: Int32Array): KernelClosureStatus {
+    if (!Number.isInteger(budget) || budget < 0 || budget > MAX_CLOSURE_WORK) {
+      throw new RangeError(`closure work ${budget} is not a whole number from 0 to 2^30 - 1`);
+    }
+    if (query.length < SUPPORT_QUERY_WORDS) {
+      throw new RangeError(
+        `a support query needs ${SUPPORT_QUERY_WORDS} words, not ${query.length}`,
+      );
+    }
     const status = this.exports.brr_layout_closure_advance(handle, budget);
-    const out = (count: number): Int32Array =>
-      new Int32Array(this.exports.memory.buffer, this.exports.brr_layout_out() >>> 0, count);
     switch (status) {
-      case CLOSURE_EXACT: {
-        const length = out(1)[0] ?? 0;
-        return { kind: "exact", frames: Array.from(out(1 + length).subarray(1)) };
-      }
+      case CLOSURE_EXACT:
+        return "exact";
       case CLOSURE_BLOCKED:
-        return { kind: "blocked", blocker: out(1)[0] ?? 0 };
+        return "blocked";
       case CLOSURE_LIMIT:
-        return { kind: "limit" };
+        return "limit";
       case CLOSURE_PENDING:
-        return { kind: "pending" };
+        return "pending";
       case CLOSURE_NEEDS_SUPPORT: {
-        const query = out(SUPPORT_QUERY_WORDS);
-        return {
-          kind: "support",
-          frame: query[0] ?? 0,
-          heading: query[1] ?? 0,
-          coefficients: Array.from(query.subarray(2)),
-        };
+        const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+        const words = this.memoryInts();
+        for (let w = 0; w < SUPPORT_QUERY_WORDS; w++) query[w] = words[at + w] ?? 0;
+        return "support";
       }
       default:
         throw this.failure(status);
     }
+  }
+
+  closureRun(): number[] {
+    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const words = this.memoryInts();
+    const length = words[at] ?? 0;
+    const frames: number[] = [];
+    for (let k = 1; k <= length; k++) frames.push(words[at + k] ?? 0);
+    return frames;
+  }
+
+  closureBlocker(): number {
+    return this.memoryInts()[this.exports.brr_layout_out() >>> WORD_SHIFT] ?? 0;
   }
 
   closureAnswer(handle: number, supported: boolean): void {
@@ -795,8 +807,16 @@ export class LayoutKernel {
         return new Error("the layout module's plugin profile did not seal");
       case BAD_POSE:
         return new RangeError("the layout module refused a pose that isn't a quarter turn");
+      case POSE_OUT_OF_REACH:
+        return new RangeError("the layout module refused a pose past its reach");
       case CELL_OUT_OF_RANGE:
         return new RangeError("the layout module refused an outline outside the int32 LDU world");
+      case FRAME_NOT_IN_KIT:
+        return new RangeError(
+          "the layout module refused a staged run naming a frame its kit lacks",
+        );
+      case ODD_OUTLINE:
+        return new RangeError("the layout module refused an outline with an odd number of floats");
       case MEMBER_TWICE:
         return new RangeError("the track network already holds that member");
       case UNKNOWN_MEMBER:

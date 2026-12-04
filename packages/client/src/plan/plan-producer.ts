@@ -23,6 +23,7 @@ import type { WorldBox } from "@brr/render";
 
 export interface PlanModelSource {
   readonly id: number;
+  readonly order: number;
   readonly handle: {
     readonly chunkKey: number;
     readonly slot: number;
@@ -83,6 +84,7 @@ export function writeModelRow(delta: PlanDelta, kind: number, model: PlanModelSo
     LABEL_AT,
     placeable.label,
   );
+  delta.writeRank[entry] = model.order;
   delta.chunkKey[entry] = handle.chunkKey;
   delta.labelA[entry] = handle.x;
   delta.labelB[entry] = handle.z;

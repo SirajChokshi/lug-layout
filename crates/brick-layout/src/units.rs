@@ -1,4 +1,4 @@
-pub const SIXTEENTHS_PER_LDU: i32 = 16;
+pub const SIXTEENTHS_PER_LDU: i32 = brick_math::constants::units::SIXTEENTHS_PER_LDU;
 pub const STUD_LDU: i32 = 20;
 pub const PLATE_LDU: i32 = 8;
 pub const BRICK_LDU: i32 = 24;
@@ -6,8 +6,16 @@ pub const CHUNK_LDU: i32 = 640;
 pub const STUD_SIXTEENTHS: i32 = STUD_LDU * SIXTEENTHS_PER_LDU;
 pub const PLATE_SIXTEENTHS: i32 = PLATE_LDU * SIXTEENTHS_PER_LDU;
 
+pub const REACH_SIXTEENTHS: i32 = 1 << 30;
+
 pub const fn sixteenths(ldu: i32) -> i32 {
     ldu * SIXTEENTHS_PER_LDU
+}
+
+pub fn sixteenths_within_reach(units: i32, sixteenths_per_unit: i32) -> Option<i32> {
+    units
+        .checked_mul(sixteenths_per_unit)
+        .filter(|along| along.unsigned_abs() <= REACH_SIXTEENTHS.unsigned_abs())
 }
 
 pub const fn stud_phase(sixteenths_along: i32) -> i32 {
@@ -29,6 +37,37 @@ mod tests {
             assert!((0..STUD_SIXTEENTHS).contains(&phase));
             assert_eq!(stud_cell(along) * STUD_SIXTEENTHS + phase, along);
         }
+    }
+
+    #[test]
+    fn converts_to_sixteenths_only_within_reach_and_never_wraps() {
+        let reach_ldu = REACH_SIXTEENTHS / SIXTEENTHS_PER_LDU;
+        let reach_plates = REACH_SIXTEENTHS / PLATE_SIXTEENTHS;
+        assert_eq!(
+            sixteenths_within_reach(reach_ldu, SIXTEENTHS_PER_LDU),
+            Some(REACH_SIXTEENTHS)
+        );
+        assert_eq!(
+            sixteenths_within_reach(-reach_ldu, SIXTEENTHS_PER_LDU),
+            Some(-REACH_SIXTEENTHS)
+        );
+        assert_eq!(
+            sixteenths_within_reach(reach_ldu + 1, SIXTEENTHS_PER_LDU),
+            None
+        );
+        assert_eq!(
+            sixteenths_within_reach(134_217_740, SIXTEENTHS_PER_LDU),
+            None
+        );
+        assert_eq!(sixteenths_within_reach(i32::MIN, SIXTEENTHS_PER_LDU), None);
+        assert_eq!(
+            sixteenths_within_reach(reach_plates, PLATE_SIXTEENTHS),
+            Some(REACH_SIXTEENTHS)
+        );
+        assert_eq!(
+            sixteenths_within_reach(reach_plates + 1, PLATE_SIXTEENTHS),
+            None
+        );
     }
 
     #[test]

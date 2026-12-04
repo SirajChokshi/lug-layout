@@ -74,6 +74,7 @@ function Lever({ play, view }: { readonly play: ITrainPlay; readonly view: PlayS
       <g
         transform={`translate(0 ${-LEVER_RISE_PX}) rotate(${view.diverging ? LEVER_TILT_DEGREES : -LEVER_TILT_DEGREES})`}
       >
+        <circle className="switch-lever-hit" />
         <circle className="switch-lever-base" r={LEVER_BASE_RADIUS_PX} />
         <line className="switch-lever-arm" y2={-LEVER_ARM_PX} />
         <circle className="switch-lever-knob" cy={-LEVER_ARM_PX} r={LEVER_KNOB_RADIUS_PX} />
