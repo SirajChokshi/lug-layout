@@ -61,9 +61,11 @@ import {
   MateReport,
   modelEnd,
   ProposalProgress,
+  NOTHING_BESIDE,
   RoadNetwork,
   levelCrossings,
   type CrossingTrack,
+  type RoadSurroundings,
   type LduRect,
   type RampPart,
   type RoadPlacement,
@@ -71,7 +73,17 @@ import {
 import { isCustomPartId, LevelCrossingFacts } from "@brr/schema/bundle";
 import { decode, decodedOrThrow, issueText } from "@brr/schema/decode";
 import crossingJson from "../../../../docs/verified-facts/level-crossing.json" with { type: "json" };
-import { PLATE_LDU, STUD_LDU, pose16, zeta16, zeta16ToStuds } from "@brr/math";
+import {
+  PLATE_LDU,
+  SIXTEENTHS_PER_LDU,
+  STUD_LDU,
+  isRot90,
+  pose16,
+  rot90Cos,
+  rot90Sin,
+  zeta16,
+  zeta16ToStuds,
+} from "@brr/math";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -172,6 +184,7 @@ import {
   pinnedMirror,
   pinnedOmrModel,
   servedConnectors,
+  wholeLibraryImporter,
 } from "../import/in-thread-importer.test-support.ts";
 import { InThreadSim } from "../sim/in-thread-sim.test-support.ts";
 import { LAYOUT_PROTOCOL, TRACK_SEGMENT, WRITE_ADD, type PlanDelta } from "@brr/domain";
@@ -182,6 +195,7 @@ import type { IConnectorTables, PlaceableConnectorTables } from "../connect/conn
 import { loadCatalogItem } from "../catalog/catalog-item.test-support.ts";
 import { chainedPoses, instancesAt } from "../connect/track-instances.test-support.ts";
 import { rampChunkKey } from "./crossing-ramps.ts";
+import { BOX_FLOATS } from "./local-box.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { EditorSnapshot, IEditor } from "./editor.ts";
 import { TRACK_PIECE_PREFIX, blueprintId, trackToolId } from "./track-edit-session.ts";
@@ -4391,6 +4405,72 @@ it("lists each part and colour an assembly splits into once in the plain CSV, wi
   ]);
 }, 120_000);
 
+const MY_TV_VAN_STICKERS = [
+  "0 My TV van's stickers",
+  "0 Name: my-tv-van-stickers.ldr",
+  "0 Author: lug-layout test",
+  "1 15 0 -8 0 1 0 0 0 1 0 0 0 1 003672a.dat",
+  "1 15 40 -8 0 1 0 0 0 1 0 0 0 1 003672a.dat",
+  "1 1 80 -8 0 1 0 0 0 1 0 0 0 1 003672a.dat",
+  "",
+].join("\n");
+
+function wantedListItems(xml: string): ReadonlyArray<string> {
+  return [...xml.matchAll(/^ {2}<ITEM>$[\s\S]*?^ {2}<\/ITEM>$/gmu)].map(([item]) => item);
+}
+
+it("asks BrickLink for one sticker sheet at its no-colour for a user's file of stickers Rebrickable has no id for, whatever their colours, and leaves them unmapped for Rebrickable at their own colours", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(wholeLibraryImporter(bound.get(PART_BUNDLE_LOADER)));
+    },
+  );
+  const stickers = await importUserFile(
+    editor,
+    "my-tv-van-stickers.ldr",
+    new TextEncoder().encode(MY_TV_VAN_STICKERS),
+  );
+  await placer(editor, backend)(stickers, 0, 0);
+
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+
+  expect(wantedListItems(bom.files.brickLinkXml)).toEqual([
+    [
+      "  <ITEM>",
+      "    <ITEMTYPE>P</ITEMTYPE>",
+      "    <ITEMID>664stk01</ITEMID>",
+      "    <COLOR>0</COLOR>",
+      "    <MINQTY>1</MINQTY>",
+      "    <REMARKS>BrickLink id from an LDraw keyword only</REMARKS>",
+      "  </ITEM>",
+    ].join("\n"),
+  ]);
+  expect(bom.files.plainCsv.trimEnd().split("\r\n").slice(1, -1)).toEqual([
+    "ldraw:003672a,1,1,,1,664stk01,0,,BrickLink id from an LDraw keyword only",
+    "ldraw:003672a,15,2,,15,664stk01,0,,BrickLink id from an LDraw keyword only",
+  ]);
+  expect({
+    rebrickable: bom.rebrickable.lines,
+    unmapped: bom.rebrickable.unmapped.map(({ part, ldrawColor, quantity, missing }) => ({
+      part,
+      ldrawColor,
+      quantity,
+      missing,
+    })),
+  }).toEqual({
+    rebrickable: [],
+    unmapped: [
+      { part: "ldraw:003672a", ldrawColor: 1, quantity: 1, missing: "part" },
+      { part: "ldraw:003672a", ldrawColor: 15, quantity: 2, missing: "part" },
+    ],
+  });
+}, 120_000);
+
 function shoppingLines(groups: ReadonlyArray<ShoppingGroup> | undefined) {
   return groups?.map(({ section, lines }) => [
     section,
@@ -5471,6 +5551,43 @@ it("warns on the chip and the ghost while a held road piece's road dead-ends aga
       road: ["Road or sidewalk continues into 44336p04 32×32 on 20 studs"],
     },
   });
+}, 120_000);
+
+it("marks a placed road end flush once a user's cottage stands beside it and open again when it's undone, and lists a mismatch first among the road edges to look at", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const place = placer(editor, backend);
+  const cottage = await importUserFile(
+    editor,
+    "my-cottage.ldr",
+    userRoadFile("my-cottage.ldr", USERS_COTTAGE),
+  );
+  await place("ldraw:44336p04@72", 0, 0);
+  const edges = () => {
+    const { joinedCells, openCells, flushCells, mismatchedCells, toLookAt } =
+      editor.snapshot().roads;
+    return { joinedCells, openCells, flushCells, mismatchedCells, first: toLookAt[0]?.status };
+  };
+  const alone = edges();
+  await place(cottage, 0, -480);
+  const besideTheCottage = edges();
+  editor.undo(0);
+  const undone = edges();
+  await place("ldraw:30225b@72", 0, 640);
+  const besideADualCarriageway = edges();
+
+  expect({ alone, besideTheCottage, undone, besideADualCarriageway }).toEqual({
+    alone: { joinedCells: 0, openCells: 40, flushCells: 0, mismatchedCells: 0, first: "open" },
+    besideTheCottage: {
+      joinedCells: 0,
+      openCells: 24,
+      flushCells: 16,
+      mismatchedCells: 0,
+      first: "open",
+    },
+    undone: { joinedCells: 0, openCells: 40, flushCells: 0, mismatchedCells: 0, first: "open" },
+    besideADualCarriageway: expect.objectContaining({ first: "mismatch" }),
+  });
+  expect(besideADualCarriageway.mismatchedCells).toBeGreaterThan(0);
 }, 120_000);
 
 const PLATE_ON_BASEPLATE = [
@@ -17956,10 +18073,91 @@ function crossingRampParts(catalog: IPlaceableCatalog): ReadonlyArray<RampPart> 
   });
 }
 
+interface DumpedModel {
+  readonly x: number;
+  readonly z: number;
+  readonly yLdu: number;
+  readonly rot: number;
+  readonly boxes: Float32Array;
+}
+
+function topOver({ x, z, yLdu, rot, boxes }: DumpedModel, atX: number, atZ: number): number {
+  if (!isRot90(rot)) throw new Error(`rotation ${rot} is not a quarter turn`);
+  const cos = rot90Cos(rot);
+  const sin = rot90Sin(rot);
+  let top = Number.NEGATIVE_INFINITY;
+  for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
+    const loX = boxes[b] ?? 0;
+    const loZ = boxes[b + 2] ?? 0;
+    const hiX = boxes[b + 3] ?? 0;
+    const hiZ = boxes[b + 5] ?? 0;
+    const ax = x + cos * loX + sin * loZ;
+    const az = z - sin * loX + cos * loZ;
+    const bx = x + cos * hiX + sin * hiZ;
+    const bz = z - sin * hiX + cos * hiZ;
+    const over =
+      atX >= Math.min(ax, bx) &&
+      atX <= Math.max(ax, bx) &&
+      atZ >= Math.min(az, bz) &&
+      atZ <= Math.max(az, bz);
+    if (over) top = Math.max(top, yLdu + (boxes[b + 4] ?? 0));
+  }
+  return top;
+}
+
+function cellCentre(cell: number): number {
+  return cell * STUD + STUD / 2;
+}
+
+class DumpedSurroundings implements RoadSurroundings {
+  private readonly models: ReadonlyArray<DumpedModel>;
+
+  constructor(editor: IEditor, catalog: IPlaceableCatalog) {
+    const { refs, placements } = editor.dump();
+    this.models = placements.refId.flatMap((ref, i) => {
+      const refId = catalog.itemRefId(refs[ref] ?? "");
+      const placeable = refId === null ? undefined : catalog.placeables()[refId];
+      if (!placeable || placeable.road !== null) return [];
+      return [
+        {
+          x: placements.x[i] ?? 0,
+          z: placements.z[i] ?? 0,
+          yLdu: (placements.yPlates[i] ?? 0) * PLATE_LDU,
+          rot: placements.rot[i] ?? 0,
+          boxes: placeable.partBoxes,
+        },
+      ];
+    });
+  }
+
+  besideAt(
+    cellX: number,
+    cellZ: number,
+    fromX: number,
+    fromZ: number,
+    topSixteenths: Float64Array,
+  ): number {
+    let beside = NOTHING_BESIDE;
+    let top = Number.NEGATIVE_INFINITY;
+    this.models.forEach((model, index) => {
+      const at = topOver(model, cellCentre(cellX), cellCentre(cellZ));
+      const under =
+        topOver(model, cellCentre(fromX), cellCentre(fromZ)) !== Number.NEGATIVE_INFINITY;
+      if (at <= top || under) return;
+      top = at;
+      beside = index;
+    });
+    if (beside !== NOTHING_BESIDE) topSixteenths[0] = Math.round(top * SIXTEENTHS_PER_LDU);
+    return beside;
+  }
+}
+
 function expectFullRebuild(editor: IEditor, container: Container, catalog: IPlaceableCatalog) {
   const dump = editor.dump();
   const roads = rankedRoads(editor, catalog);
-  expect(dump.roads).toEqual(new RoadNetwork(roads).report());
+  expect(dump.roads).toEqual(
+    new RoadNetwork(roads, new DumpedSurroundings(editor, catalog)).report(),
+  );
   const pieces = container.get(TRACK_WORLD).drawing()?.crossingPieces() ?? [];
   const tracks = pieces.map((piece): CrossingTrack => {
     const system = crossingFacts.systems.find((entry) => entry.system === piece.system);
@@ -19354,6 +19552,96 @@ it("names the same model in a stud refusal however the world was reached: a user
     },
   };
   expect([asBuilt, await shown()]).toEqual([expected, expected]);
+}, 180_000);
+
+const MY_PLAZA_MODULE = [
+  "0 My plaza module",
+  "0 Name: my-plaza-module.ldr",
+  "0 Author: Siraj Chokshi's undo pass (lug-layout)",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 4 -40 -24 -20 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 1 60 -24 60 1 0 0 0 1 0 0 0 1 3003.dat",
+  "1 14 -160 -24 140 1 0 0 0 1 0 0 0 1 3005.dat",
+  "",
+].join("\n");
+
+function sheetKey(svg: string): string[] {
+  const texts = sheetTexts(svg);
+  const key = texts.slice(texts.indexOf("Key: numbers on the plan") + 4);
+  const rows: string[] = [];
+  for (let i = 0; key[i + 1] !== undefined && !key[i + 1]?.startsWith("Total:"); i += 3) {
+    rows.push(`${key[i]} ${key[i + 2]?.replace(/ at stud -?\d+, -?\d+$/u, "")}`);
+  }
+  return rows;
+}
+
+it("a placement keeps its number on the plan's sheet when a user's model is moved, a road plate is turned or moved, or a delete or a lift by my own plaza module is undone", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -1280, minZ: -1280, maxX: 1280, maxZ: 1280 });
+  const cottage = await importUserFile(
+    editor,
+    "my-cottage.ldr",
+    new TextEncoder().encode(MY_COTTAGE),
+  );
+  const plaza = await importUserFile(
+    editor,
+    "my-plaza-module.ldr",
+    new TextEncoder().encode(MY_PLAZA_MODULE),
+  );
+  const place = placer(editor, backend);
+  await place(cottage, -960, -960);
+  await place(ROAD_STRAIGHT, -960, 320);
+  await place(ROAD_PLATE, -320, 960);
+  await place(BASEPLATE, 320, 320);
+  editor.chooseItem(null);
+  const reading = async () => {
+    await supportChecked(editor);
+    return sheetKey(container.get(PLAN_SHEET_SERVICE).printable(editor, planId));
+  };
+  const placed = await reading();
+
+  selectAt(editor, backend, -960, -960);
+  editor.moveSelectionBy(40, 0, 0);
+  const moved = await reading();
+  selectAt(editor, backend, -960, 320);
+  editor.rotate(0);
+  const turned = await reading();
+  selectAt(editor, backend, -320, 960);
+  editor.deleteSelection(0);
+  editor.undo(0);
+  const deleteUndone = await reading();
+  selectAt(editor, backend, -960, 320);
+  editor.moveSelectionBy(0, -40, 0);
+  const roadMoved = await reading();
+  const lift = await place(plaza, 320, 320);
+  editor.chooseItem(null);
+  editor.undo(0);
+  const liftUndone = await reading();
+
+  expect(placed).toEqual([
+    "1 my-cottage.ldr",
+    expect.stringMatching(/^2 44336p04 /u),
+    expect.stringMatching(/^3 44336p01 /u),
+    "4 3811 Baseplate 32 x 32, Green",
+  ]);
+  expect(lift).toEqual({ placements: 4, refusedClicks: 0, reason: null });
+  expect({ moved, turned, deleteUndone, roadMoved, liftUndone }).toEqual({
+    moved: placed,
+    turned: placed,
+    deleteUndone: placed,
+    roadMoved: placed,
+    liftUndone: placed,
+  });
 }, 180_000);
 
 const OVAL_SEAM_LDU = 96 * STUD;

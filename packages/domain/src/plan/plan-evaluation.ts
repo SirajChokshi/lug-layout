@@ -940,7 +940,7 @@ export class PlanEvaluation {
   private addRow(delta: PlanDelta, entry: number): void {
     const segment = delta.writeSegment[entry] ?? 0;
     const source = delta.writeSource[entry] ?? 0;
-    const row = this.rows.add(segment, source);
+    const row = this.rows.add(segment, source, delta.writeRank[entry] ?? source);
     this.fit();
     this.copyRow(delta, entry, row);
     const held = this.unsupportedOf(segment, source);
@@ -1033,7 +1033,7 @@ export class PlanEvaluation {
       const was = this.before[r] ?? 0;
       const now = state.issues[row] ?? 0;
       if (was > 0 && now === 0) state.flagged.unlink(this.rows, row);
-      else if (was === 0 && now > 0) state.flagged.linkInOrder(this.rows, row);
+      else if (was === 0 && now > 0) state.flagged.link(this.rows, row);
       if (was > 0 || now > 0) state.issueVersion++;
     }
     const flaggedNow = this.flagged[row] ?? 0;
@@ -1041,7 +1041,7 @@ export class PlanEvaluation {
       this.flaggedRows.unlink(this.rows, row);
       this.flaggedMembershipChanged = true;
     } else if (flaggedBefore === 0 && flaggedNow > 0) {
-      this.flaggedRows.linkInOrder(this.rows, row);
+      this.flaggedRows.link(this.rows, row);
       this.flaggedMembershipChanged = true;
     } else if (flaggedBefore > 0) {
       this.flaggedBoxChanged = true;

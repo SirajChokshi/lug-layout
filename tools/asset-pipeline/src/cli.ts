@@ -26,6 +26,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as v from "valibot";
 import { renderBlueBrickAttribution } from "./bluebrick-attribution.ts";
+import { renderCompilerWireAttribution } from "./compiler-wire-attribution.ts";
 import { BUNDLE_DATA_DIRECTORIES, BUNDLE_DATA_FILES, FIXTURES_DIRECTORY } from "./bundle-data.ts";
 import { bundleInputKey, remoteManifestFile } from "./bundle-key.ts";
 import {
@@ -48,7 +49,6 @@ import {
   catalogSources,
   compositionPins,
   crosswalkSources,
-  inventoryPartsPath,
   ldrawArchivePath,
   readCrosswalkInputs,
   extractTopLevelParts,
@@ -72,11 +72,7 @@ import {
 } from "./catalog/native-omr-errata.ts";
 import { attachRealSets, realSets, type RealSets } from "./catalog/real-sets.ts";
 import { SetInventories } from "./catalog/set-inventory.ts";
-import {
-  deriveLibraryParts,
-  readInventoryColorCounts,
-  type DerivedLibraryParts,
-} from "./catalog/library-parts.ts";
+import { deriveLibraryParts, type DerivedLibraryParts } from "./catalog/library-parts.ts";
 import { bomCheck } from "./catalog/bom-check.ts";
 import { attachMovedFrom, readLibraryMoves } from "./catalog/moved-parts.ts";
 import {
@@ -328,6 +324,7 @@ async function writeAttribution(lock: InputLock, palette: Palette): Promise<void
       await readOmrErrata(omrErrataPath),
     ),
     await renderTestDataAttribution(repoRoot, TEST_DATA_DIRECTORIES),
+    await renderCompilerWireAttribution(repoRoot, connectivityLock(lock)),
     await renderBlueBrickAttribution(repoRoot),
   ].join("\n");
   await writeFile(join(fixturesRoot, "ATTRIBUTION.md"), attribution);
@@ -463,7 +460,7 @@ async function inventoryErrataCommand(check: boolean): Promise<void> {
   const palette = await readPalette(palettePath);
   const crosswalkInputs = await readCrosswalkInputs(catalog, catalogRoot, lock.source, ldrawRoot);
   const crosswalk = deriveCrosswalk(crosswalkInputs, crosswalkSources(catalog));
-  const inventoryColors = await readInventoryColorCounts(inventoryPartsPath(catalog, catalogRoot));
+  const inventoryColors = crosswalkInputs.inventoryColors;
   const elementsAndRelationships = await readElementsAndRelationships(catalog, catalogRoot);
   const existence = new ElementExistence(
     deriveElementExistence({ crosswalk, inventoryColors, ...elementsAndRelationships }, {}).file,
@@ -1263,7 +1260,7 @@ async function bundleCommand(): Promise<void> {
     lockSha256: await fileSha256(lockPath),
   };
   const ldrawParts = crosswalkInputs.ldrawParts;
-  const inventoryColors = await readInventoryColorCounts(inventoryPartsPath(catalog, catalogRoot));
+  const inventoryColors = crosswalkInputs.inventoryColors;
   const libraryParts = deriveLibraryParts(
     {
       ldrawParts,
