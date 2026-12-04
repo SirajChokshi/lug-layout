@@ -6,6 +6,10 @@ import {
 } from "@brr/catalog";
 import type { BundleLod } from "@brr/schema/bundle";
 import type {
+  BlueBrickBundle,
+  BlueBrickLayout,
+  BlueBrickPartPlacements,
+  BlueBrickPartTarget,
   ImportInput,
   ImportJob,
   ImportResult,
@@ -44,7 +48,28 @@ export interface IModelImporter {
   ): Promise<RollingDiagnosticsRows>;
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>>;
   studioSource(fileName: string, bytes: Uint8Array, lod?: BundleLod): Promise<StudioSource>;
+  blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout>;
+  blueBrickParts(
+    bytes: Uint8Array,
+    targets: ReadonlyArray<BlueBrickPartTarget>,
+  ): Promise<BlueBrickPartPlacements>;
   warmCompiler(): Promise<void>;
+}
+
+const BLUEBRICK_LOD: BundleLod = "standard";
+
+export async function blueBrickBundle(loader: IPartBundleLoader): Promise<BlueBrickBundle> {
+  const [index, bricklinkParts] = await Promise.all([
+    loader.loadIndex(BLUEBRICK_LOD),
+    loader.loadBricklinkParts(BLUEBRICK_LOD),
+  ]);
+  return {
+    source: index.source,
+    colors: index.colors.map((color) => color.code),
+    omrModels: index.models.filter((model) => model.origin === "omr").map((model) => model.name),
+    bricklinkParts,
+    track: { trackCatalog: index.trackCatalog, trackShapes: index.trackShapes },
+  };
 }
 
 @injectable()
@@ -114,6 +139,26 @@ export class WorkerModelImporter implements IModelImporter {
       ...this.libraryFiles(context),
       input: { kind: "studio", job, bytes, bricklinkParts },
     });
+  }
+
+  async blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
+    const [context, bundle] = await Promise.all([
+      this.loader.importContext(BLUEBRICK_LOD),
+      blueBrickBundle(this.loader),
+    ]);
+    return this.workers.blueBrickLayout({
+      ...(this.ldrawLibraryBaseUrl === null ? {} : { ldrawLibraryUrl: this.ldrawLibraryBaseUrl }),
+      ...this.libraryFiles(context),
+      bytes,
+      bundle,
+    });
+  }
+
+  blueBrickParts(
+    bytes: Uint8Array,
+    targets: ReadonlyArray<BlueBrickPartTarget>,
+  ): Promise<BlueBrickPartPlacements> {
+    return this.workers.blueBrickParts({ bytes, targets });
   }
 
   async warmCompiler(): Promise<void> {

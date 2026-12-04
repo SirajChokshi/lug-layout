@@ -52,6 +52,8 @@
         "$TURBO_ROOT$/docs/verified-facts/part-roles.json",
         "$TURBO_ROOT$/packages/schema/src/bundle/**",
         "!$TURBO_ROOT$/packages/schema/src/bundle/**/*.test.ts",
+        "$TURBO_ROOT$/packages/schema/src/bluebrick/**",
+        "!$TURBO_ROOT$/packages/schema/src/bluebrick/**/*.test.ts",
         "$TURBO_ROOT$/packages/schema/src/decode/**",
         "!$TURBO_ROOT$/packages/schema/src/decode/**/*.test.ts",
         "$TURBO_ROOT$/packages/schema/src/compiler-wire/**",

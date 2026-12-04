@@ -1,6 +1,9 @@
 import {
+  blueBrickParts,
   layoutParts,
   transferablesOf,
+  type BlueBrickLayoutRequest,
+  type BlueBrickPartsRequest,
   type ImportWorkerPlaced,
   type ImportWorkerRequest,
   type ImportWorkerResponse,
@@ -51,6 +54,8 @@ export class ImportWorkerHost {
     | RollingDiagnosticsRequest
     | LayoutPartsRequest
     | StudioSourceRequest
+    | BlueBrickLayoutRequest
+    | BlueBrickPartsRequest
     | UseCompilerRequest
     | BakeHelperHandoff
   >;
@@ -90,6 +95,21 @@ export class ImportWorkerHost {
             .then(({ compiler }) => layoutParts(compiler, message.fileName, message.text))
             .then(
               (parts) => this.endpoint.reply(id, { kind: "layoutParts", parts }),
+              (error: unknown) => this.endpoint.reply(id, failureOf(error)),
+            );
+          return;
+        case "blueBrickLayout":
+          this.service.blueBrickLayout(message).then(
+            (layout) => this.endpoint.reply(id, { kind: "blueBrickLayout", layout }),
+            (error: unknown) => this.endpoint.reply(id, failureOf(error)),
+          );
+          return;
+        case "blueBrickParts":
+          this.compilers
+            .load()
+            .then(({ compiler }) => blueBrickParts(compiler, message.bytes, message.targets))
+            .then(
+              (placements) => this.endpoint.reply(id, { kind: "blueBrickParts", placements }),
               (error: unknown) => this.endpoint.reply(id, failureOf(error)),
             );
           return;

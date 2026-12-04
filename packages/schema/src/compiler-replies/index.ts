@@ -1,5 +1,5 @@
 import type * as v from "valibot";
-import { BlueBrickRead } from "../bluebrick/index.ts";
+import { BlueBrickRead, BlueBrickRelayed } from "../bluebrick/index.ts";
 import {
   CompilerBake,
   CompilerBakeNeeds,
@@ -15,6 +15,7 @@ export const CompilerReplies = {
   readModel: CompilerModelRead,
   readStudio: StudioRead,
   readBlueBrick: BlueBrickRead,
+  relayBlueBrick: BlueBrickRelayed,
   compile: CompilerCompile,
   bakeNeeds: CompilerBakeNeeds,
   bake: CompilerBake,

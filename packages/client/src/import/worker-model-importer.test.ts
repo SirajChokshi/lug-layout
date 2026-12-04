@@ -1,0 +1,55 @@
+import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
+import type { BlueBrickLayoutRequest } from "@brr/import";
+import { SCENE_BACKEND } from "@brr/render";
+import { Container } from "inversify";
+import { readFile } from "node:fs/promises";
+import { expect, it } from "vitest";
+import { mainThreadModules } from "../client.module.ts";
+import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
+import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
+import { IMPORT_WORKER_POOL, MODEL_IMPORTER } from "../tokens.ts";
+import type { IImportWorkerPool } from "./import-worker-pool.ts";
+
+const blueBrickFixtures = new URL("../../../test-fixtures/bluebrick/", import.meta.url);
+const BUNDLE_BASE_URL = "https://bundle.test/";
+
+class LayoutRequests extends Error {}
+
+function unused(): never {
+  throw new Error("this test asks the worker only for a BlueBrick layout");
+}
+
+function recordingPool(asked: Array<Omit<BlueBrickLayoutRequest, "kind">>): IImportWorkerPool {
+  return {
+    run: unused,
+    rollingDiagnostics: unused,
+    layoutParts: unused,
+    studioSource: unused,
+    blueBrickLayout: (request) => {
+      asked.push(request);
+      return Promise.reject(new LayoutRequests("recorded"));
+    },
+    blueBrickParts: unused,
+    warmCompiler: unused,
+  };
+}
+
+it("asks the import worker to lay out a BlueBrick map against the bundle's pinned library listing", async () => {
+  const asked: Array<Omit<BlueBrickLayoutRequest, "kind">> = [];
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: BUNDLE_BASE_URL, disclaimer: "unused" }));
+  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
+  container.rebind(SCENE_BACKEND).toConstantValue(new RecordingBackend());
+  container.rebind(IMPORT_WORKER_POOL).toConstantValue(recordingPool(asked));
+  const context = await container.get(PART_BUNDLE_LOADER).importContext("standard");
+  const bytes = new Uint8Array(await readFile(new URL("club-town.bbm", blueBrickFixtures)));
+
+  await expect(container.get(MODEL_IMPORTER).blueBrickLayout(bytes)).rejects.toThrow(
+    LayoutRequests,
+  );
+
+  expect(context.libraryFiles).not.toBeNull();
+  expect(asked.map(({ libraryFiles }) => libraryFiles)).toEqual([
+    { url: BUNDLE_BASE_URL, pin: context.libraryFiles },
+  ]);
+});

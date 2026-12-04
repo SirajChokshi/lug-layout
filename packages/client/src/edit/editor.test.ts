@@ -143,6 +143,9 @@ import { toolHints } from "../commands/tool-hints.ts";
 import { modelImportText, replaceOfferText } from "./notices.ts";
 import { DEFAULT_NOTE_STYLE } from "../notes/note-edit-session.ts";
 import type {
+  BlueBrickLayout,
+  BlueBrickPartPlacements,
+  BlueBrickPartTarget,
   FetchFunction,
   ImportResult,
   LayoutPart,
@@ -7386,6 +7389,14 @@ class RefusingModelImporter implements IModelImporter {
   layoutParts(fileName: string): Promise<ReadonlyArray<LayoutPart>> {
     return Promise.reject(new Error(`${fileName}: this test imports no layouts`));
   }
+
+  blueBrickLayout(): Promise<BlueBrickLayout> {
+    return Promise.reject(new Error("this test imports no BlueBrick maps"));
+  }
+
+  blueBrickParts(): Promise<BlueBrickPartPlacements> {
+    return Promise.reject(new Error("this test imports no BlueBrick maps"));
+  }
 }
 
 function withUnreadRecord(record: ModelRecord): (fileName: string) => ImportResult {
@@ -7867,6 +7878,14 @@ class FailingStudCheckImporter implements IModelImporter {
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     return this.inner.layoutParts(fileName, text);
   }
+
+  blueBrickLayout(): Promise<never> {
+    return Promise.reject(new Error("this test opens no BlueBrick maps"));
+  }
+
+  blueBrickParts(): Promise<never> {
+    return Promise.reject(new Error("this test opens no BlueBrick maps"));
+  }
 }
 
 it("still lists a user's off-lattice parts in the Import report when the model's stud check fails, beside the failure", async () => {
@@ -8012,6 +8031,17 @@ class CrashingImporter implements IModelImporter {
 
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     return this.inner.layoutParts(fileName, text);
+  }
+
+  blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
+    return this.inner.blueBrickLayout(bytes);
+  }
+
+  blueBrickParts(
+    bytes: Uint8Array,
+    targets: ReadonlyArray<BlueBrickPartTarget>,
+  ): Promise<BlueBrickPartPlacements> {
+    return this.inner.blueBrickParts(bytes, targets);
   }
 }
 
@@ -8215,6 +8245,14 @@ class GatedModelImporter implements IModelImporter {
 
   layoutParts(fileName: string): Promise<ReadonlyArray<LayoutPart>> {
     return Promise.reject(new Error(`${fileName}: this test imports no layouts`));
+  }
+
+  blueBrickLayout(): Promise<BlueBrickLayout> {
+    return Promise.reject(new Error("this test imports no BlueBrick maps"));
+  }
+
+  blueBrickParts(): Promise<BlueBrickPartPlacements> {
+    return Promise.reject(new Error("this test imports no BlueBrick maps"));
   }
 }
 
@@ -9187,6 +9225,14 @@ class BakedRecordImporter implements IModelImporter {
 
   layoutParts(fileName: string): Promise<ReadonlyArray<LayoutPart>> {
     return Promise.reject(new Error(`${fileName}: this test imports no layouts`));
+  }
+
+  blueBrickLayout(): Promise<BlueBrickLayout> {
+    return Promise.reject(new Error("this test imports no BlueBrick maps"));
+  }
+
+  blueBrickParts(): Promise<BlueBrickPartPlacements> {
+    return Promise.reject(new Error("this test imports no BlueBrick maps"));
   }
 }
 
@@ -14165,6 +14211,14 @@ class ImporterBringing implements IModelImporter {
   layoutParts(fileName: string): Promise<ReadonlyArray<LayoutPart>> {
     return Promise.reject(new Error(`${fileName}: this test imports no layouts`));
   }
+
+  blueBrickLayout(): Promise<BlueBrickLayout> {
+    return Promise.reject(new Error("this test imports no BlueBrick maps"));
+  }
+
+  blueBrickParts(): Promise<BlueBrickPartPlacements> {
+    return Promise.reject(new Error("this test imports no BlueBrick maps"));
+  }
 }
 
 it("gives a part the bundle's packages don't list the record an import brought for it", async () => {
@@ -17653,6 +17707,17 @@ class StudsLandLaterImporter implements IModelImporter {
 
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     return this.inner.layoutParts(fileName, text);
+  }
+
+  blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
+    return this.inner.blueBrickLayout(bytes);
+  }
+
+  blueBrickParts(
+    bytes: Uint8Array,
+    targets: ReadonlyArray<BlueBrickPartTarget>,
+  ): Promise<BlueBrickPartPlacements> {
+    return this.inner.blueBrickParts(bytes, targets);
   }
 }
 

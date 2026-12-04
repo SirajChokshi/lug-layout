@@ -1,6 +1,14 @@
 {
   "maps": [
     {
+      "file": "club-town.bbm",
+      "sha256": "419cdb4ba33e05e28ef84248464b0d55d23869f6e62e3e6ef806064c5f0ce523",
+      "author": "Brick Railroad",
+      "license": "this repository's terms",
+      "licenseText": null,
+      "source": "written for this repository from LDraw part numbers 3811 and 3001 and OMR set 7936-1"
+    },
+    {
       "file": "fordyce-2026.bbm",
       "sha256": "18c8bb76e4f5ed96e1d9ada7b7d36731953c661b2731e769783b7f2a44811d9d",
       "author": "Aaron Kimbrell (ArkLUG)",

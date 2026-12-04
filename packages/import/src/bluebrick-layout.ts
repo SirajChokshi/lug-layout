@@ -1,0 +1,211 @@
+import type { BricklinkPartCandidates } from "@brr/catalog";
+import { pose16, type Pose16, type Rot90 } from "@brr/math";
+import type {
+  BlueBrickBrickRef,
+  BlueBrickMap,
+  BlueBrickRelay,
+  BlueBrickRelayIssue,
+  BlueBrickRelayPiece,
+  BlueBrickRelayQuery,
+  BlueBrickRelayTarget,
+} from "@brr/schema/bluebrick";
+import { decodeZeta16, type BundleIndex } from "@brr/schema/bundle";
+import {
+  BlueBrickPartMapper,
+  MirrorPartResolver,
+  type BlueBrickIdMapping,
+} from "./bluebrick-mapping.ts";
+import { blueBrickNotes, type BlueBrickNotes } from "./bluebrick-notes.ts";
+import type { BrickCompiler } from "./brick-compiler.ts";
+import type { LdrawMirror, MirrorSource } from "./ldraw-mirror.ts";
+import { bundlePartId } from "./model-import.ts";
+import { BricklinkPartsCrosswalk } from "./studio-mapping.ts";
+
+interface BlueBrickTrackPieces {
+  readonly parts: ReadonlyArray<string>;
+  readonly catalogIndex: ReadonlyArray<number>;
+  readonly pieces: ReadonlyArray<BlueBrickRelayPiece>;
+}
+
+export interface BlueBrickBundle {
+  readonly source: MirrorSource;
+  readonly colors: ReadonlyArray<number>;
+  readonly omrModels: ReadonlyArray<string>;
+  readonly bricklinkParts: BricklinkPartCandidates;
+  readonly track: Pick<BundleIndex, "trackCatalog" | "trackShapes">;
+}
+
+export interface BlueBrickLaidPiece {
+  readonly brick: BlueBrickBrickRef;
+  readonly catalogIndex: number;
+  readonly placement: Pose16;
+  readonly shiftStuds: number;
+}
+
+export interface BlueBrickTrackComponent {
+  readonly pieces: ReadonlyArray<BlueBrickLaidPiece>;
+  readonly turnDegrees: number;
+  readonly shiftStuds: number;
+}
+
+export interface BlueBrickPartBrick {
+  readonly brick: BlueBrickBrickRef;
+  readonly entry: number;
+}
+
+export interface BlueBrickLayout {
+  readonly mapping: ReadonlyArray<BlueBrickIdMapping>;
+  readonly track: ReadonlyArray<BlueBrickTrackComponent>;
+  readonly trackIssues: ReadonlyArray<BlueBrickRelayIssue>;
+  readonly parts: ReadonlyArray<BlueBrickPartBrick>;
+  readonly notes: BlueBrickNotes;
+}
+
+export type BlueBrickPlan = readonly [number, number, number, number];
+
+export interface BlueBrickPartTarget {
+  readonly brick: BlueBrickBrickRef;
+  readonly plan: BlueBrickPlan;
+}
+
+export interface BlueBrickPartPlacement {
+  readonly brick: BlueBrickBrickRef;
+  readonly x: number;
+  readonly z: number;
+  readonly rot: Rot90;
+  readonly shiftStuds: number;
+}
+
+export interface BlueBrickPartPlacements {
+  readonly placements: ReadonlyArray<BlueBrickPartPlacement>;
+  readonly issues: ReadonlyArray<BlueBrickRelayIssue>;
+}
+
+function blueBrickTrackPieces({
+  trackCatalog,
+  trackShapes,
+}: BlueBrickBundle["track"]): BlueBrickTrackPieces {
+  const hulls = new Map(trackShapes.map((shape) => [shape.piece, shape.hull]));
+  const parts: string[] = [];
+  const catalogIndex: number[] = [];
+  const pieces: BlueBrickRelayPiece[] = [];
+  trackCatalog.pieces.forEach((piece, index) => {
+    if (parts.includes(piece.part)) return;
+    const hull = hulls.get(piece.id);
+    if (!hull) throw new Error(`the bundle has no track shape for ${piece.id}`);
+    parts.push(piece.part);
+    catalogIndex.push(index);
+    pieces.push({
+      connectors: piece.connectors.map(({ coefficients, heading }) => ({ coefficients, heading })),
+      hull,
+      frame: [piece.partFrame.xLdu, piece.partFrame.zLdu],
+    });
+  });
+  return { parts, catalogIndex, pieces };
+}
+
+function catalogIndexOf(track: BlueBrickTrackPieces, piece: number): number {
+  const index = track.catalogIndex[piece];
+  if (index === undefined)
+    throw new RangeError(`the re-lay laid track piece ${piece}, which wasn't sent`);
+  return index;
+}
+
+function relayed(
+  compiler: BrickCompiler,
+  bytes: Uint8Array,
+  query: BlueBrickRelayQuery,
+): BlueBrickRelay {
+  const reply = compiler.relayBlueBrick(bytes, query);
+  if (reply.status === "rejected") throw new Error(reply.message);
+  return reply.relay;
+}
+
+function readMap(compiler: BrickCompiler, bytes: Uint8Array): BlueBrickMap {
+  const read = compiler.readBlueBrick(bytes);
+  if (read.status === "rejected") throw new Error(read.message);
+  return read.map;
+}
+
+function sortedBricks(
+  map: BlueBrickMap,
+  mapping: ReadonlyArray<BlueBrickIdMapping>,
+  track: BlueBrickTrackPieces,
+): { readonly targets: BlueBrickRelayTarget[]; readonly parts: BlueBrickPartBrick[] } {
+  const entries = new Map(mapping.map((entry, index) => [entry.id, index]));
+  const trackPiece = new Map(track.parts.map((part, index) => [part, index]));
+  const targets: BlueBrickRelayTarget[] = [];
+  const parts: BlueBrickPartBrick[] = [];
+  map.layers.forEach((layer, layerIndex) => {
+    if (layer.kind !== "brick") return;
+    layer.bricks.forEach((brick, brickIndex) => {
+      const entry = entries.get(brick.part);
+      const outcome = entry === undefined ? undefined : mapping[entry]?.outcome;
+      if (entry === undefined || outcome === undefined) return;
+      const at = { layer: layerIndex, brick: brickIndex };
+      if (outcome.kind === "model") parts.push({ brick: at, entry });
+      if (outcome.kind !== "part") return;
+      const piece = trackPiece.get(bundlePartId(outcome.part));
+      if (piece === undefined) parts.push({ brick: at, entry });
+      else targets.push({ kind: "track", ...at, piece });
+    });
+  });
+  return { targets, parts };
+}
+
+export async function blueBrickLayout(
+  compiler: BrickCompiler,
+  mirror: LdrawMirror,
+  bytes: Uint8Array,
+  bundle: BlueBrickBundle,
+): Promise<BlueBrickLayout> {
+  const map = readMap(compiler, bytes);
+  const mapper = new BlueBrickPartMapper(
+    new MirrorPartResolver(compiler, mirror),
+    new BricklinkPartsCrosswalk(bundle.bricklinkParts),
+    new Set(bundle.colors),
+    new Set(bundle.omrModels),
+  );
+  const mapping = await mapper.map(map);
+  const track = blueBrickTrackPieces(bundle.track);
+  const { targets, parts } = sortedBricks(map, mapping, track);
+  const relay = relayed(compiler, bytes, { targets, pieces: track.pieces, parts: [] });
+  return {
+    mapping,
+    track: relay.components.map((component) => ({
+      pieces: component.pieces.map(({ brick, piece, placement, shiftStuds }) => ({
+        brick,
+        catalogIndex: catalogIndexOf(track, piece),
+        placement: pose16(decodeZeta16(placement.coefficients), placement.heading),
+        shiftStuds,
+      })),
+      turnDegrees: component.turnDegrees,
+      shiftStuds: component.shiftStuds,
+    })),
+    trackIssues: relay.issues,
+    parts,
+    notes: blueBrickNotes(map),
+  };
+}
+
+export function blueBrickParts(
+  compiler: BrickCompiler,
+  bytes: Uint8Array,
+  targets: ReadonlyArray<BlueBrickPartTarget>,
+): BlueBrickPartPlacements {
+  const relay = relayed(compiler, bytes, {
+    targets: targets.map(({ brick }, part) => ({ kind: "part", ...brick, part })),
+    pieces: [],
+    parts: targets.map(({ plan }) => ({ plan })),
+  });
+  return {
+    placements: relay.parts.map(({ brick, x, z, rot, shiftStuds }) => ({
+      brick,
+      x,
+      z,
+      rot,
+      shiftStuds,
+    })),
+    issues: relay.issues,
+  };
+}

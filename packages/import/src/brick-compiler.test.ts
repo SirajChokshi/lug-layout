@@ -410,6 +410,7 @@ it("every BlueBrick map in the fixtures comes back through the compiler in the s
   const { compiler } = await bundleCompiler();
   const files = (await readdir(blueBrickFixtures)).filter((file) => file.endsWith(".bbm"));
   expect(files.toSorted()).toEqual([
+    "club-town.bbm",
     "fordyce-2026.bbm",
     "queue.bbm",
     "sample_track01.bbm",
