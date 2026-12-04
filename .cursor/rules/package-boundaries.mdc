@@ -20,7 +20,7 @@ L0 math
 | Package | May depend on |
 |---|---|
 | math | nothing |
-| schema | math, valibot |
+| schema | math, valibot, and the shared constants tables at crate roots (`crates/*/constants.json`), which it alone may import |
 | domain | math, schema |
 | catalog | math, schema, valibot, inversify |
 | render | math, schema, catalog, inversify. **Never domain**: client adapts domain data into render buffers. |

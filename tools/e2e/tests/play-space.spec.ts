@@ -32,6 +32,8 @@ test("in Play, Space stops a user's own train after a mouse click on Follow, sti
   const speed = async () => Number(await panel.getAttribute("data-speed"));
   const follow = page.locator(".play-follow input");
   const throttle = page.locator(".play-throttle input");
+  await expect(panel).toHaveAttribute("data-speed", "0.0");
+  await page.keyboard.press("]");
   await expect.poll(speed).toBeGreaterThan(0);
 
   await follow.click();
