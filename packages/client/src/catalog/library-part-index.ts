@@ -10,7 +10,7 @@ import {
   textScore,
   weaker,
   withSpellings,
-  withStems,
+  withSpellingsAndStems,
   type MatchQuality,
   type MatchScores,
 } from "./search-text.ts";
@@ -70,6 +70,7 @@ const SPACE = " ";
 const PHRASE_BREAK = "|";
 const CATALOG_NUMBER_KEYWORD = /^(?:bricklink|rebrickable)\s+(\S+)$/iu;
 const SHELF_LOCALE = "en";
+const PARTS_PER_PAUSE = 64;
 
 function keywordNumber(keyword: string): string | null {
   return CATALOG_NUMBER_KEYWORD.exec(keyword.trim())?.[1] ?? null;
@@ -90,10 +91,93 @@ function byShelfName(a: LibraryPartShelf, b: LibraryPartShelf): number {
 }
 
 function withSwappedSizes(words: ReadonlyArray<string>): ReadonlyArray<string> {
-  return words.flatMap((word) => {
+  const swapped: string[] = [];
+  for (const word of words) {
+    swapped.push(word);
     const size = LATTICE_SIZE.exec(word);
-    return size && size[1] !== size[2] ? [word, `${size[2]}x${size[1]}`] : [word];
-  });
+    if (size && size[1] !== size[2]) swapped.push(`${size[2]}x${size[1]}`);
+  }
+  return swapped;
+}
+
+class LibraryPartRows {
+  readonly parts: LibraryPartView[] = [];
+  readonly titleText: string[] = [];
+  readonly tagText: string[] = [];
+  readonly titlePhrase: string[] = [];
+  readonly tagPhrase: string[] = [];
+  readonly numberText: string[] = [];
+  readonly leadWord: string[] = [];
+  readonly titleWords: Uint16Array;
+  readonly colorText = new Map<number, ColorText>();
+  readonly byId = new Map<string, number>();
+  private readonly colorViews = new Map<number, CatalogColorView>();
+  private colorAt = 0;
+
+  static filled(list: LibraryPartList): LibraryPartRows {
+    const rows = new LibraryPartRows(list);
+    for (let i = 0; i < rows.count; i++) rows.addNext();
+    return rows;
+  }
+
+  constructor(private readonly list: LibraryPartList) {
+    for (const color of list.colors) {
+      this.colorViews.set(color.code, { code: color.code, name: color.name, rgb: color.rgb });
+      const words = searchWords(color.name);
+      this.colorText.set(color.code, {
+        words: spaced(withSpellings(words)),
+        phrase: spaced(words),
+      });
+    }
+    this.titleWords = new Uint16Array(this.count);
+  }
+
+  get count(): number {
+    return this.list.file.parts.id.length;
+  }
+
+  addNext(): void {
+    const { file } = this.list;
+    const { id, title, category, keywords, rebrickable, group, uses, colorCount } = file.parts;
+    const i = this.parts.length;
+    const count = colorCount[i] ?? 0;
+    const produced: CatalogColorView[] = [];
+    for (let at = this.colorAt; at < this.colorAt + count; at++) {
+      const view = this.colorViews.get(file.parts.colors[at] ?? -1);
+      if (view !== undefined) produced.push(view);
+    }
+    this.colorAt += count;
+    const groupIndex = group[i];
+    const part: LibraryPartView = {
+      id: id[i] ?? "",
+      title: (title[i] ?? "").replace(/\s+/gu, SPACE).trim(),
+      category: file.categories[category[i] ?? 0] ?? "",
+      group:
+        groupIndex === null || groupIndex === undefined ? null : (file.groups[groupIndex] ?? null),
+      uses: uses[i] ?? 0,
+      rebrickable: rebrickable[i] ?? "",
+      colors: produced,
+    };
+    const ownTitle = searchWords(part.title);
+    const ownKeywords = keywords[i] ?? [];
+    const keywordNumbers = ownKeywords.flatMap((keyword) => keywordNumber(keyword) ?? []);
+    const tags = [
+      searchWords(part.category),
+      searchWords(part.group ?? ""),
+      ...ownKeywords.filter((keyword) => keywordNumber(keyword) === null).map(searchWords),
+    ];
+    this.parts.push(part);
+    this.titleText.push(spaced(withSpellingsAndStems(withSwappedSizes(ownTitle))));
+    this.tagText.push(spaced(withSpellingsAndStems(withSwappedSizes(tags.flat()))));
+    this.titlePhrase.push(spaced(ownTitle));
+    this.tagPhrase.push(tags.map(spaced).join(PHRASE_BREAK));
+    this.numberText.push(
+      spaced([part.id, part.rebrickable, ...keywordNumbers].map(normalizedSearchText)),
+    );
+    this.leadWord.push(ownTitle[0] ?? "");
+    this.titleWords[i] = ownTitle.length;
+    this.byId.set(part.id, i);
+  }
 }
 
 export class LibraryPartIndex {
@@ -105,75 +189,34 @@ export class LibraryPartIndex {
   private readonly numberText: ReadonlyArray<string>;
   private readonly leadWord: ReadonlyArray<string>;
   private readonly titleWords: Uint16Array;
-  private readonly colorText = new Map<number, ColorText>();
-  private readonly byId = new Map<string, number>();
+  private readonly colorText: ReadonlyMap<number, ColorText>;
+  private readonly byId: ReadonlyMap<string, number>;
+  private shelved: ReadonlyArray<LibraryPartShelf> | null = null;
 
-  constructor({ file, colors }: LibraryPartList) {
-    const colorViews = new Map<number, CatalogColorView>();
-    for (const color of colors) {
-      colorViews.set(color.code, { code: color.code, name: color.name, rgb: color.rgb });
-      const words = searchWords(color.name);
-      this.colorText.set(color.code, {
-        words: spaced(withSpellings(words)),
-        phrase: spaced(words),
-      });
+  static async inSlices(
+    list: LibraryPartList,
+    pause: () => Promise<void>,
+  ): Promise<LibraryPartIndex> {
+    const rows = new LibraryPartRows(list);
+    for (let i = 0; i < rows.count; i++) {
+      rows.addNext();
+      if ((i + 1) % PARTS_PER_PAUSE === 0) await pause();
     }
-    const { id, title, category, keywords, rebrickable, group, uses, colorCount } = file.parts;
-    const parts: LibraryPartView[] = [];
-    const titleText: string[] = [];
-    const tagText: string[] = [];
-    const titlePhrase: string[] = [];
-    const tagPhrase: string[] = [];
-    const numberText: string[] = [];
-    const leadWord: string[] = [];
-    this.titleWords = new Uint16Array(id.length);
-    let colorAt = 0;
-    for (let i = 0; i < id.length; i++) {
-      const count = colorCount[i] ?? 0;
-      const produced = file.parts.colors
-        .slice(colorAt, colorAt + count)
-        .flatMap((code) => colorViews.get(code) ?? []);
-      colorAt += count;
-      const groupIndex = group[i];
-      const part: LibraryPartView = {
-        id: id[i] ?? "",
-        title: (title[i] ?? "").replace(/\s+/gu, SPACE).trim(),
-        category: file.categories[category[i] ?? 0] ?? "",
-        group:
-          groupIndex === null || groupIndex === undefined
-            ? null
-            : (file.groups[groupIndex] ?? null),
-        uses: uses[i] ?? 0,
-        rebrickable: rebrickable[i] ?? "",
-        colors: produced,
-      };
-      const ownTitle = searchWords(part.title);
-      const ownKeywords = keywords[i] ?? [];
-      const keywordNumbers = ownKeywords.flatMap((keyword) => keywordNumber(keyword) ?? []);
-      const tags = [
-        searchWords(part.category),
-        searchWords(part.group ?? ""),
-        ...ownKeywords.filter((keyword) => keywordNumber(keyword) === null).map(searchWords),
-      ];
-      parts.push(part);
-      titleText.push(spaced(withStems(withSpellings(withSwappedSizes(ownTitle)))));
-      tagText.push(spaced(withStems(withSpellings(withSwappedSizes(tags.flat())))));
-      titlePhrase.push(spaced(ownTitle));
-      tagPhrase.push(tags.map(spaced).join(PHRASE_BREAK));
-      numberText.push(
-        spaced([part.id, part.rebrickable, ...keywordNumbers].map(normalizedSearchText)),
-      );
-      leadWord.push(ownTitle[0] ?? "");
-      this.titleWords[i] = ownTitle.length;
-      this.byId.set(part.id, i);
-    }
-    this.parts = parts;
-    this.titleText = titleText;
-    this.tagText = tagText;
-    this.titlePhrase = titlePhrase;
-    this.tagPhrase = tagPhrase;
-    this.numberText = numberText;
-    this.leadWord = leadWord;
+    return new LibraryPartIndex(rows);
+  }
+
+  constructor(source: LibraryPartList | LibraryPartRows) {
+    const rows = source instanceof LibraryPartRows ? source : LibraryPartRows.filled(source);
+    this.parts = rows.parts;
+    this.titleText = rows.titleText;
+    this.tagText = rows.tagText;
+    this.titlePhrase = rows.titlePhrase;
+    this.tagPhrase = rows.tagPhrase;
+    this.numberText = rows.numberText;
+    this.leadWord = rows.leadWord;
+    this.titleWords = rows.titleWords;
+    this.colorText = rows.colorText;
+    this.byId = rows.byId;
   }
 
   get size(): number {
@@ -186,6 +229,11 @@ export class LibraryPartIndex {
   }
 
   shelves(): ReadonlyArray<LibraryPartShelf> {
+    this.shelved ??= this.grouped();
+    return this.shelved;
+  }
+
+  private grouped(): ReadonlyArray<LibraryPartShelf> {
     const grouped = new Map<string | null, LibraryPartView[]>();
     for (const part of this.parts) {
       const shelf = grouped.get(part.group);

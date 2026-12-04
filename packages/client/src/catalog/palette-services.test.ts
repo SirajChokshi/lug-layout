@@ -45,6 +45,7 @@ import {
   EDITOR,
   HOTBAR,
   LIBRARY_FILTER_STORE,
+  LIBRARY_PART_INDEX_SOURCE,
   LIBRARY_PART_PLACER,
   MODEL_IMPORTER,
   OMR_SET_PLACER,
@@ -78,6 +79,7 @@ const NO_LOOK: LookSettings = {
   oit: false,
 };
 const RAY_HEIGHT_LDU = 10_000;
+const PARTS_INDEX_WAIT = { timeout: 30_000 };
 const STRAIGHT_9V = "74746";
 const BASEPLATE_32 = "3811";
 const GREEN_BASEPLATE = "ldraw:3811@2";
@@ -264,6 +266,24 @@ function foundItems(search: ICommandPaletteSearch, query: string): ReadonlyArray
     .snapshot()
     .find(query, () => true)
     .flatMap((result) => (result.kind === "item" ? [result.item.id] : []));
+}
+
+function foundParts(search: ICommandPaletteSearch, query: string): ReadonlyArray<string> {
+  return search
+    .snapshot()
+    .find(query, () => true)
+    .flatMap((result) => (result.kind === "part" ? [result.hit.part.id] : []));
+}
+
+function idleOnCue(): { readonly waiting: () => number; readonly give: () => void } {
+  const waiting: Array<() => void> = [];
+  vi.stubGlobal("requestIdleCallback", (callback: () => void) => waiting.push(callback));
+  return {
+    waiting: () => waiting.length,
+    give: () => {
+      for (const callback of waiting.splice(0)) callback();
+    },
+  };
 }
 
 function titleOf(row: CatalogRow | undefined): string {
@@ -1045,6 +1065,40 @@ describe("parts library", () => {
       firstPart: BRICK_2_X_4,
       searchedCount: true,
     });
+  }, 120_000);
+
+  it("builds the parts index while the editor is idle once its catalog is listed, so the first search in the library and in Find lists parts at once", async () => {
+    const { container } = await startEditor();
+    const idle = idleOnCue();
+    const library = container.get(PALETTE_SEARCH);
+    const find = container.get(COMMAND_PALETTE_SEARCH);
+    const index = container.get(LIBRARY_PART_INDEX_SOURCE);
+    while (index.built() === null) {
+      await vi.waitUntil(() => idle.waiting() > 0 || index.built() !== null, PARTS_INDEX_WAIT);
+      idle.give();
+    }
+
+    library.setQuery("3470");
+    find.search("3470");
+
+    expect(libraryIds(library)).toContain("3470");
+    expect(foundParts(find, "3470")).toContain("3470");
+  }, 120_000);
+
+  it("gives a search that needs the parts index while it is still being built at idle the index without waiting for more idle time", async () => {
+    const { container } = await startEditor();
+    const idle = idleOnCue();
+    const library = container.get(PALETTE_SEARCH);
+    const index = container.get(LIBRARY_PART_INDEX_SOURCE);
+    expect(idle.waiting()).toBe(1);
+    idle.give();
+    await vi.waitUntil(() => idle.waiting() > 0, PARTS_INDEX_WAIT);
+    expect(index.built()).toBeNull();
+
+    library.setQuery("3470");
+    await index.index();
+
+    expect(libraryIds(library)).toContain("3470");
   }, 120_000);
 
   it("imports a part while the pointer rests on it, so picking it holds that import without importing it again", async () => {
