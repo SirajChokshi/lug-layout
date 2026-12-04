@@ -75,6 +75,7 @@ export interface SmartParts {
   crossingsNear(placement: number): ReadonlyArray<SmartFit>;
   turnoutsNear(placement: number): ReadonlyArray<SmartFit>;
   pieceUnder(near: number, x: number, z: number): number | null;
+  onLaidTrack(x: number, z: number): boolean;
 }
 
 type StepKind = "leave" | "cross" | "merge";
@@ -340,6 +341,8 @@ export class SmartRun {
   private readonly headingWeightLdu: number;
   private solvedIn: DragField | null = null;
   private lastRoute: SmartRoute | null = null;
+  private strayCheckedLdu = 0;
+  private strayed = false;
 
   constructor(
     private readonly router: StrokeRouter,
@@ -373,7 +376,7 @@ export class SmartRun {
     goal: StrokeGoal | null,
   ): SmartRoute | null {
     const first = this.liftedAt(field, followed.blocker, NO_REPLACED);
-    if (first === null) return null;
+    if (first === null || !this.strays(stroke)) return null;
     if (field !== this.solvedIn) {
       this.leads.clear();
       this.wholes.clear();
@@ -466,6 +469,21 @@ export class SmartRun {
     }
   }
 
+  private strays(stroke: StrokePath): boolean {
+    if (!this.strayed) this.strayed = this.leftTrack(stroke);
+    return this.strayed;
+  }
+
+  private leftTrack(stroke: StrokePath): boolean {
+    for (let arc = this.strayCheckedLdu; arc < stroke.length; arc += STUD_LDU) {
+      stroke.pointAt(arc, this.at);
+      if (!this.parts.onLaidTrack(this.at[0] ?? 0, this.at[1] ?? 0)) return true;
+      this.strayCheckedLdu = arc + STUD_LDU;
+    }
+    stroke.pointAt(stroke.length, this.at);
+    return !this.parts.onLaidTrack(this.at[0] ?? 0, this.at[1] ?? 0);
+  }
+
   private pressedOn(first: number, stroke: StrokePath): number | null {
     stroke.pointAt(0, this.at);
     const under = this.parts.pieceUnder(first, this.at[0] ?? 0, this.at[1] ?? 0);
@@ -524,6 +542,9 @@ export class SmartRun {
     const join = this.router.join(anchor, stroke, segment, goal, site, (closureSite) =>
       this.closeWhole(anchor, goal.pose, closureSite, signature),
     );
+    if (goal.closesRun && join.kind !== "exact") {
+      return route([...moves, ...segment.moves], segment.blocked, segment.blocker, null, null);
+    }
     switch (join.kind) {
       case "exact":
         return route([...moves, ...join.moves], null, NO_OBSTACLE, "exact", null);
