@@ -7,6 +7,7 @@ import {
   CompilerBakeNeeds,
   CompilerCompile,
   type BakeShard,
+  COMPILER_PROTOCOL,
   CompilerError,
   CompilerModelRead,
   CompilerTrackGeometry,
@@ -345,6 +346,11 @@ export class BrickCompiler {
 
   constructor(module: WebAssembly.Module) {
     this.reactor = new WasiReactor(module);
+    if (this.reactor.protocol !== COMPILER_PROTOCOL) {
+      throw new Error(
+        `brick-compile speaks protocol ${this.reactor.protocol}, but this app speaks protocol ${COMPILER_PROTOCOL}`,
+      );
+    }
   }
 
   private call(
