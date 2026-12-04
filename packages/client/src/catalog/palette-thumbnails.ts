@@ -77,6 +77,7 @@ export class PaletteThumbnails implements IPaletteThumbnails {
 
   request(itemId: string): void {
     if (this.asked.has(itemId)) return;
+    if (this.asked.size === 0) void this.renderer.prepareThumbnails();
     this.asked.add(itemId);
     void this.catalog.itemModel(itemId).then((source) => {
       if (!source) return;
