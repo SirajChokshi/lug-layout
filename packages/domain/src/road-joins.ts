@@ -9,6 +9,7 @@ import {
 import type { LduRect } from "./plan/plan-region.ts";
 import { RoadCellGrid, int32, type RoadCellRect } from "./road-cell-grid.ts";
 import { CLASHED_FIT, COMPLETE_FIT, RoadFitMemo, type FitKey, type RoadFit } from "./road-fit.ts";
+import { NOTHING_BESIDE, type RoadMeeting, type RoadSurroundings } from "./road-meeting.ts";
 
 export const NO_STUD = -0x4000_0000;
 export const NO_TOP = -0x4000_0000;
@@ -197,9 +198,11 @@ class RoadStamp implements RoadCellRect {
   readonly row: Int32Array;
   readonly top: Float64Array;
   readonly present: Uint8Array;
+  readonly covered: Uint8Array;
   readonly stud: Float64Array;
   readonly road: Uint8Array;
   readonly levels: Float64Array;
+  readonly lowestRoadTop: number;
   readonly seamCell: Int32Array;
   readonly seamSide: Uint8Array;
   readonly seamClosed: Uint8Array;
@@ -247,9 +250,14 @@ class RoadStamp implements RoadCellRect {
     this.row = Int32Array.from(cells, (cell) => cell.row);
     this.top = Float64Array.from(cells, (cell) => cell.top);
     this.present = Uint8Array.from(cells, (cell) => (cell.present ? 1 : 0));
+    this.covered = Uint8Array.from(cells, (cell) => (cell.present || cell.occupied ? 1 : 0));
     this.stud = Float64Array.from(cells, (cell) => cell.stud);
     this.road = Uint8Array.from(cells, (cell) => cell.road);
     this.levels = Float64Array.from(new Set(cells.filter((c) => c.present).map((c) => c.top)));
+    this.lowestRoadTop = cells.reduce(
+      (lowest, cell) => (cell.present && cell.road !== 0 ? Math.min(lowest, cell.top) : lowest),
+      Number.POSITIVE_INFINITY,
+    );
     const edges = this.seamEdges(cells);
     this.seamCell = Int32Array.from(edges, (edge) => edge.cell);
     this.seamSide = Uint8Array.from(edges, (edge) => edge.side);
@@ -466,6 +474,10 @@ class SeamLine {
     return this.ownRoad[i] ?? 0;
   }
 
+  partnerRoadOf(i: number): number {
+    return this.partnerRoad[i] ?? 0;
+  }
+
   statusOf(i: number): number {
     return this.status[i] ?? NO_STATUS;
   }
@@ -630,6 +642,11 @@ export interface RoadFitSource {
   fit(candidate: RoadPlacement, into: RoadFit): RoadFit;
   cleanFit(candidate: RoadPlacement, into: RoadFit): RoadFit | null;
   cleanContact(candidate: RoadPlacement, into: RoadFit): RoadFit | null;
+  describe(
+    candidate: RoadPlacement,
+    surroundings: RoadSurroundings | null,
+    into: RoadMeeting,
+  ): RoadMeeting;
 }
 
 const FIRST_SLOTS = 64;
@@ -704,6 +721,7 @@ export class RoadNetwork implements RoadFitSource {
   private readonly idCounts = new Map<number, number>();
   private sharedIds = 0;
   private readonly overlapPairs = new Map<string, OverlapCount>();
+  private readonly besideTop = new Float64Array(2);
   private reported = false;
   private memo: RoadFitMemo | null = null;
 
@@ -889,6 +907,110 @@ export class RoadNetwork implements RoadFitSource {
     }
     memo.remember(pose, COMPLETE_FIT, into);
     return into;
+  }
+
+  describe(
+    candidate: RoadPlacement,
+    surroundings: RoadSurroundings | null,
+    into: RoadMeeting,
+  ): RoadMeeting {
+    into.reset();
+    const pose = this.probe.at(candidate);
+    pose.overlapping = this.occupiedCells(pose, true) > 0;
+    const seams = this.seams;
+    const ownLowest = pose.stamp.lowestRoadTop + pose.ySixteenths;
+    for (let line = 0; line < pose.stamp.seamLineEnd.length; line++) {
+      this.collectLine(pose, line, false);
+      seams.classify();
+      for (let i = 0; i < seams.pairCount; i++) {
+        const partner = seams.partnerOf(i);
+        const row = into.rowOf(this.idOf(partner));
+        const status = seams.statusOf(i);
+        const top = this.seamTop(pose, seams.edgeOf(i));
+        if (status === JOINED) {
+          if (seams.ownRoadOf(i) === 0) into.level[row] = (into.level[row] ?? 0) + 1;
+          else into.continues[row] = (into.continues[row] ?? 0) + 1;
+        } else if (status === MISMATCHED) {
+          into.mismatched[row] = (into.mismatched[row] ?? 0) + 1;
+        } else if (
+          (status === OPEN && top === ownLowest) ||
+          (seams.partnerRoadOf(i) !== 0 && top === this.lowestRoadTopOf(partner))
+        ) {
+          into.ends[row] = (into.ends[row] ?? 0) + 1;
+        } else {
+          into.level[row] = (into.level[row] ?? 0) + 1;
+        }
+      }
+    }
+    this.describeBeside(pose, surroundings, into);
+    return into;
+  }
+
+  private describeBeside(
+    pose: PlacedStamp,
+    surroundings: RoadSurroundings | null,
+    into: RoadMeeting,
+  ): void {
+    const { stamp, offsetX, offsetZ, ySixteenths } = pose;
+    const phase = pose.phase;
+    const cursor = this.cursor;
+    const ownLowest = stamp.lowestRoadTop + ySixteenths;
+    for (let e = 0; e < stamp.seamCell.length; e++) {
+      const cell = stamp.seamCell[e] ?? 0;
+      const side = stamp.seamSide[e] ?? 0;
+      const besideColumn = (stamp.column[cell] ?? 0) + (SIDE_DX[side] ?? 0);
+      const besideRow = (stamp.row[cell] ?? 0) + (SIDE_DZ[side] ?? 0);
+      if (this.ownsCell(stamp, besideColumn, besideRow)) continue;
+      const x = besideColumn + offsetX;
+      const z = besideRow + offsetZ;
+      const top = (stamp.top[cell] ?? 0) + ySixteenths;
+      if (cursor.seek(x, z, top, phase)) continue;
+      const lowestRoad = (stamp.road[cell] ?? 0) !== 0 && top === ownLowest;
+      const ownX = (stamp.column[cell] ?? 0) + offsetX;
+      const ownZ = (stamp.row[cell] ?? 0) + offsetZ;
+      const owner = this.grid.highestBeside(x, z, ownX, ownZ, phase, this.besideTop);
+      if (owner !== NO_PARTNER) {
+        const rise = (this.besideTop[0] ?? 0) - top;
+        const studded = (this.besideTop[1] ?? NO_STUD) !== NO_STUD;
+        const row = into.rowOf(this.idOf(owner));
+        this.meetStep(into, row, rise, lowestRoad && (rise > 0 || !studded));
+        continue;
+      }
+      const outside = surroundings?.besideAt(x, z, ownX, ownZ, this.besideTop) ?? NOTHING_BESIDE;
+      if (outside === NOTHING_BESIDE) continue;
+      const row = into.rowOf(outside);
+      const rise = (this.besideTop[0] ?? 0) - top;
+      if (rise !== 0) this.meetStep(into, row, rise, lowestRoad && rise > 0);
+      else if (lowestRoad) into.ends[row] = (into.ends[row] ?? 0) + 1;
+      else into.level[row] = (into.level[row] ?? 0) + 1;
+    }
+  }
+
+  private meetStep(into: RoadMeeting, row: number, rise: number, endsRoad: boolean): void {
+    if (endsRoad) into.ends[row] = (into.ends[row] ?? 0) + 1;
+    else into.step(row, rise);
+  }
+
+  private seamTop(pose: PlacedStamp, edge: number): number {
+    const cell = pose.stamp.seamCell[edge] ?? 0;
+    return (pose.stamp.top[cell] ?? 0) + pose.ySixteenths;
+  }
+
+  private lowestRoadTopOf(owner: number): number {
+    const pose = this.poses[owner];
+    if (!pose) throw new Error(`road owner ${owner} has no placement`);
+    return pose.stamp.lowestRoadTop + pose.ySixteenths;
+  }
+
+  private ownsCell(stamp: RoadStamp, column: number, row: number): boolean {
+    const inside = column >= 0 && column < stamp.width && row >= 0 && row < stamp.depth;
+    return inside && stamp.covered[row * stamp.width + column] === 1;
+  }
+
+  private idOf(owner: number): number {
+    const pose = this.poses[owner];
+    if (!pose) throw new Error(`road owner ${owner} has no placement`);
+    return pose.id;
   }
 
   cleanFit(candidate: RoadPlacement, into: RoadFit): RoadFit | null {
