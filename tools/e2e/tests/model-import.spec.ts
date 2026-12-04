@@ -64,6 +64,28 @@ function layoutExportedByLayer(): string {
   ].join("\n");
 }
 
+function shedInItsOwnColours(): string {
+  return [
+    "0 FILE my-orange-shed.ldr",
+    "0 A shed in colours its file defines",
+    "0 Name: my-orange-shed.ldr",
+    "0 Author: lug-layout e2e (generated at test time)",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    "0 !COLOUR Shed_Orange CODE 500 VALUE #E8761B EDGE #333333",
+    "0 !COLOUR Window_Tint CODE 501 VALUE #9BC7E8 EDGE #333333 ALPHA 128",
+    "1 72 0 0 0 1 0 0 0 1 0 0 0 1 3036.dat",
+    "1 500 -40 -8 -60 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 500 40 -8 60 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 501 0 -32 -60 1 0 0 0 1 0 0 0 1 3065.dat",
+    "1 16 0 -8 0 1 0 0 0 1 0 0 0 1 3003.dat",
+    "1 500 0 -32 0 1 0 0 0 1 0 0 0 1 roof.ldr",
+    "0 FILE roof.ldr",
+    "0 !LDRAW_ORG Model",
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3036.dat",
+    "",
+  ].join("\n");
+}
+
 const FAR_BASEPLATE_X = 20_480;
 const AUTHORING_DUST_LDU = 0.0009;
 const STRAIGHT_LENGTH_LDU = 320;
@@ -230,6 +252,33 @@ test("a custom model with a brick in a colour it was never produced in is still 
       `[data-kind="neverProduced"][data-part="ldraw:3001"][data-color="${GLOW_IN_DARK_OPAQUE}"]`,
     ),
   ).toBeVisible();
+});
+
+test("a custom file that defines its own colours draws the bricks in them, a translucent one and a submodel that inherits one included, and its Import report names each colour and the brick the file never colours", async ({
+  page,
+}) => {
+  const file = test.info().outputPath("my-orange-shed.mpd");
+  await writeFile(file, shedInItsOwnColours());
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+
+  const imported = await editor.importModel(file);
+  expect(imported.status, imported.text).toBe("placeable");
+  const menu = page.locator(".world-menu");
+  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
+  const report = page.locator('.model-import[data-file="my-orange-shed.mpd"] .model-import-report');
+  await report.locator("summary").click();
+
+  await expect(report.locator("dt", { hasText: "Instances drawn" }).locator("+ dd")).toHaveText(
+    "6 of 6",
+  );
+  const colours = report.locator('[data-kind="fileColors"] dd > div');
+  await expect(colours).toHaveText([
+    "Shed_Orange (500) ×3: drawn in #E8761B, as the file defines it",
+    "Window_Tint (501) ×1: drawn in #9BC7E8 at alpha 128, translucent, as the file defines it",
+  ]);
+  await expect(report.locator('[data-kind="mainColor"] dd')).toContainText("3003.dat ×1");
+  await expect(report.locator('[data-kind="unknownColor"]')).toHaveCount(0);
 });
 
 test("a layout exported layer by layer, imported as a layout, is held as one placement per layer, lands where the file puts each layer, and leaves out a layer that draws nothing", async ({

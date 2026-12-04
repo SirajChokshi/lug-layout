@@ -290,7 +290,7 @@ export interface ISceneBackend {
   setPartMeshes(updates: ReadonlyArray<PartMeshUpdate>): void;
   setFarStuds(studPrimitives: ReadonlyArray<StudPrimitiveAsset>): void;
   setFarModelMesh(modelIndex: number, mesh: PartMesh): void;
-  setColors(colors: PaletteColors): void;
+  setColors(colors: PaletteColors, ldrawColors: ReadonlyMap<number, LdrawColor>): void;
   setChunk(key: number, chunk: ChunkInstances): void;
   deleteChunk(key: number): void;
   setNeededMeshListener(listener: NeededMeshListener | null): void;

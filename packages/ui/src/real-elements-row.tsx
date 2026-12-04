@@ -1,4 +1,4 @@
-import type { RealElementsView } from "@brr/client";
+import { ldrawColorText, type RealElementsView } from "@brr/client";
 
 type CheckedView = Extract<RealElementsView, { kind: "checked" }>;
 type RealElements = CheckedView["result"];
@@ -23,7 +23,9 @@ function pairs(count: number): string {
 
 function colorText(code: number, names: CheckedView["colorNames"]): string {
   const name = names[code];
-  return name === undefined ? `colour ${code}` : `${name.replaceAll("_", " ")} (${code})`;
+  return name === undefined
+    ? `colour ${ldrawColorText(code)}`
+    : `${name.replaceAll("_", " ")} (${code})`;
 }
 
 function assemblyText({ expandedFrom }: Mapped | Unverifiable): string {

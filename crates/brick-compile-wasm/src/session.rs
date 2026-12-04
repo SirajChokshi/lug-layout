@@ -39,8 +39,8 @@ use crate::connectors::ConnectorInference;
 use crate::faces::DrawnFaces;
 use crate::frame::{respond, split, Body, Request};
 use crate::reply::{
-    AuthoredIdentification, BakePhases, BogieHeader, Cover, Failure, InlineOutcome, InlinePair,
-    Lattice, LooseGeometry, PartOutcome, Reply, SeatRefusal, Section, VehicleHeader,
+    AuthoredIdentification, BakePhases, BogieHeader, Cover, Failure, FileColor, InlineOutcome,
+    InlinePair, Lattice, LooseGeometry, PartOutcome, Reply, SeatRefusal, Section, VehicleHeader,
 };
 use crate::request::{GlyphInputs, InlineCheck, Operation, Range, VehicleInputs};
 use crate::tracking::TrackingLibrary;
@@ -458,6 +458,11 @@ fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Rep
                 quads: loose.quads,
                 occurrences: loose.occurrences,
             })
+            .collect(),
+        file_colors: model
+            .file_colours
+            .into_iter()
+            .map(FileColor::from)
             .collect(),
         instances: count,
         authored_identification: model

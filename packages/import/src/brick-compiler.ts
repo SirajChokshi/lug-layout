@@ -9,6 +9,7 @@ import {
   CompilerError,
   type CompilerTrackGeometry,
   type CompilerWheelsetRides,
+  type FileColor,
   type StudioRead,
   type CompilerBaked,
   type CompilerBakePhases,
@@ -54,6 +55,7 @@ export interface ModelRead {
   readonly parts: ReadonlyArray<string>;
   readonly inlineParts: ReadonlyArray<InlinePart>;
   readonly looseGeometry: ReadonlyArray<LooseGeometry>;
+  readonly fileColors: ReadonlyArray<FileColor>;
   readonly instancePart: Uint32Array;
   readonly instanceColor: Uint32Array;
   readonly instanceTransform: Float64Array;
@@ -442,6 +444,7 @@ export class BrickCompiler {
       parts: read.parts,
       inlineParts: read.inlineParts,
       looseGeometry: read.looseGeometry,
+      fileColors: read.fileColors,
       instancePart: new Uint32Array(bytesOf(body, read.blobs, BLOB.instancePart)),
       instanceColor: new Uint32Array(bytesOf(body, read.blobs, BLOB.instanceColor)),
       instanceTransform: new Float64Array(bytesOf(body, read.blobs, BLOB.instanceTransform)),

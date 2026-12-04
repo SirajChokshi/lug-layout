@@ -670,6 +670,16 @@
     "readModel read reply.blobs.submodelParent: array",
     "readModel read reply.blobs.submodelParent[]: number",
     "readModel read reply.blobs: object",
+    "readModel read reply.fileColors: array",
+    "readModel read reply.fileColors[].alpha: number",
+    "readModel read reply.fileColors[].code: number",
+    "readModel read reply.fileColors[].drawnAs: number",
+    "readModel read reply.fileColors[].edge: string",
+    "readModel read reply.fileColors[].instances: number",
+    "readModel read reply.fileColors[].name: string",
+    "readModel read reply.fileColors[].section: string",
+    "readModel read reply.fileColors[].value: string",
+    "readModel read reply.fileColors[]: object",
     "readModel read reply.inlineParts: array",
     "readModel read reply.inlineParts[].inline: string",
     "readModel read reply.inlineParts[].official: string",
@@ -848,5 +858,5 @@
     "wheelsetRides rides reply.wheelsets[]: object",
     "wheelsetRides rides reply: object"
   ],
-  "protocol": 1
+  "protocol": 2
 }

@@ -581,7 +581,9 @@ fn read_model(corpus: &mut Corpus, inputs: &Inputs) {
 0 Compiler wire corpus model
 0 Name: corpus.mpd
 0 Author: Brick Railroad
+0 !COLOUR Corpus_Teal CODE 500 VALUE #20A0A0 EDGE #333333
 1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 500 0 -48 0 1 0 0 0 1 0 0 0 1 3001.dat
 1 1 40.0003 -48 -20.25 0 0 1 0 1 0 -1 0 0 corpus-sub.ldr
 1 14 0 0 0 0.7071 0 0.7071 0 1 0 -0.7071 0 0.7071 3024.dat
 3 16 0 0 0 20 0 0 0 0 20

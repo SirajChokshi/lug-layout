@@ -38,6 +38,7 @@ import {
   SCENE_BACKEND,
   INSTANCE_MATRIX_FLOATS,
   SIDE_MARK_PIN,
+  finishIndexOf,
   type BackendInfo,
   type BufferMemory,
   type ChunkInstances,
@@ -50,6 +51,7 @@ import {
   type ISceneBackend,
   type LookSettings,
   type NeededMeshListener,
+  type PaletteColors,
   type PaletteLevel,
   type PartMeshUpdate,
   type PartPalette,
@@ -480,6 +482,7 @@ class HeadlessBackend implements ISceneBackend {
   readonly chunksSet: number[] = [];
   readonly farModels = new Map<number, FarModelPlacement>();
   private readonly detailedMeshes: PartMesh[] = [];
+  private colors: PaletteColors | null = null;
   setPalette(palette: PartPalette): void {
     this.partIds.splice(0, this.partIds.length, ...palette.detailed.parts.map((part) => part.id));
     this.detailedMeshes.splice(
@@ -487,6 +490,31 @@ class HeadlessBackend implements ISceneBackend {
       this.detailedMeshes.length,
       ...palette.detailed.parts.map((part) => part.mesh),
     );
+    this.setColors(palette.colors);
+  }
+  private drawnColors(): PaletteColors {
+    if (this.colors === null) throw new Error("the backend has no colours yet");
+    return this.colors;
+  }
+  drawnColor(index: number): {
+    readonly srgb: number;
+    readonly alpha: number;
+    readonly edgeSrgb: number;
+  } {
+    const colors = this.drawnColors();
+    const rgb = (channels: Uint8Array) =>
+      ((channels[index * 3] ?? 0) << 16) |
+      ((channels[index * 3 + 1] ?? 0) << 8) |
+      (channels[index * 3 + 2] ?? 0);
+    return {
+      srgb: rgb(colors.srgb),
+      alpha: colors.alpha[index] ?? 0,
+      edgeSrgb: rgb(colors.edgeSrgb),
+    };
+  }
+  drawnLook(index: number): { readonly finish: number; readonly luminance: number } {
+    const colors = this.drawnColors();
+    return { finish: colors.finish[index] ?? 0, luminance: colors.luminance[index] ?? 0 };
   }
   addParts(parts: ReadonlyArray<PartAsset>): void {
     this.partIds.push(...parts.map((part) => part.id));
@@ -503,7 +531,9 @@ class HeadlessBackend implements ISceneBackend {
   }
   setFarStuds(): void {}
   setFarModelMesh(): void {}
-  setColors(): void {}
+  setColors(colors: PaletteColors): void {
+    this.colors = colors;
+  }
   setChunk(key: number, chunk: ChunkInstances): void {
     this.chunks.set(key, chunk);
     this.chunksSet.push(key);
@@ -1723,6 +1753,83 @@ function usersBricks(name: string, bricks: ReadonlyArray<string>): Uint8Array {
     ].join("\n"),
   );
 }
+
+const LDCONFIG_TRANS_RED = 36;
+const LDCONFIG_LACKS = 501;
+
+it("draws translucent colours a user's own file defines in their own value, alpha and edge, on a code LDConfig gives another colour as on one it lacks", async () => {
+  const { editor, backend, manifest } = await startImportingEditor();
+  const window = await importUserFile(
+    editor,
+    "my-tinted-window.ldr",
+    usersBricks("my-tinted-window.ldr", [
+      `0 !COLOUR My_Trans CODE ${LDCONFIG_TRANS_RED} VALUE #22AA22 EDGE #000000 ALPHA 128`,
+      `0 !COLOUR My_Smoke CODE ${LDCONFIG_LACKS} VALUE #635F52 EDGE #171316 ALPHA 160`,
+      `1 ${LDCONFIG_TRANS_RED} 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      `1 ${LDCONFIG_LACKS} 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    ]),
+  );
+  await placer(editor, backend)(window, 0, 0);
+  const drawn = [...backend.chunks.values()].flatMap((chunk) =>
+    Array.from(chunk.colorIndex.subarray(0, chunk.count), (index) => backend.drawnColor(index)),
+  );
+
+  expect(manifest.colors.find((color) => color.code === LDCONFIG_TRANS_RED)?.rgb).not.toBe(
+    "#22AA22",
+  );
+  expect(drawn).toEqual([
+    { srgb: 0x22aa22, alpha: 128, edgeSrgb: 0x000000 },
+    { srgb: 0x635f52, alpha: 160, edgeSrgb: 0x171316 },
+  ]);
+}, 120_000);
+
+const LDCONFIG_CHROME_SILVER = 383;
+
+it("draws colours a user's own file defines on codes LDConfig gives chrome or a glow in the plain look, never LDConfig's finish or glow", async () => {
+  const { editor, backend, manifest } = await startImportingEditor();
+  const model = await importUserFile(
+    editor,
+    "my-plain-colours.ldr",
+    usersBricks("my-plain-colours.ldr", [
+      `0 !COLOUR My_Smoke_Silver CODE ${LDCONFIG_CHROME_SILVER} VALUE #8C8C8C EDGE #333333 ALPHA 128`,
+      `0 !COLOUR My_Pale_Green CODE ${GLOW_IN_DARK_OPAQUE} VALUE #C8E6A0 EDGE #5A6E46`,
+      `1 ${LDCONFIG_CHROME_SILVER} 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      `1 ${GLOW_IN_DARK_OPAQUE} 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    ]),
+  );
+  await placer(editor, backend)(model, 0, 0);
+  const looks = [...backend.chunks.values()].flatMap((chunk) =>
+    Array.from(chunk.colorIndex.subarray(0, chunk.count), (index) => backend.drawnLook(index)),
+  );
+
+  expect(manifest.colors.find((color) => color.code === LDCONFIG_CHROME_SILVER)?.finish).toBe(
+    "chrome",
+  );
+  expect(
+    manifest.colors.find((color) => color.code === GLOW_IN_DARK_OPAQUE)?.luminance,
+  ).toBeGreaterThan(0);
+  const plain = { finish: finishIndexOf(undefined), luminance: 0 };
+  expect(looks).toEqual([plain, plain]);
+}, 120_000);
+
+it("shops for a user's loose brick in a translucent colour its file defines on a code LDConfig gives another colour under its code in LDraw's hex form, never in decimal or as LDConfig's colour", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const brick = await importUserFile(
+    editor,
+    "my-tinted-brick.ldr",
+    usersBricks("my-tinted-brick.ldr", [
+      `0 !COLOUR My_Trans CODE ${LDCONFIG_TRANS_RED} VALUE #22AA22 EDGE #000000 ALPHA 128`,
+      `1 ${LDCONFIG_TRANS_RED} 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    ]),
+  );
+  await placer(editor, backend)(brick, 0, 0);
+  editor.chooseItem(null);
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+
+  expect(shoppingLines(bom.shopping?.asParts)).toEqual([
+    ["parts", [[expect.stringMatching(/^3001 Brick 2 x 4, LDraw colour 0x[0-9A-F]+$/u), 1, 1]]],
+  ]);
+}, 120_000);
 
 async function realElementsOfImport(editor: IEditor, name: string, bytes: Uint8Array) {
   const item = await importUserFile(editor, name, bytes);
@@ -7021,8 +7128,10 @@ function importReport(
     parts: [],
     inlineParts: [],
     looseGeometry: [],
+    fileColors: [],
     unknownColors: [],
     directColors: [],
+    mainColorParts: [],
     compileRounds: 0,
     withoutConnectorRecords: [],
     refusedConnectorRecords: [],
@@ -7059,6 +7168,7 @@ function refusedBake(fileName: string): ImportResult {
     instanceCount: 0,
     partIndex: new Uint32Array(),
     ldrawColor: new Uint32Array(),
+    fileColors: [],
     matrices: new Float32Array(),
     partTransforms: new Float64Array(),
     submodels: {
@@ -8438,6 +8548,7 @@ class BakedRecordImporter implements IModelImporter {
       instanceCount: model.instanceCount,
       partIndex: Uint32Array.from(model.partIndex),
       ldrawColor: model.ldrawColor,
+      fileColors: [],
       matrices: model.matrices,
       partTransforms: model.partTransforms,
       submodels: model.submodels,

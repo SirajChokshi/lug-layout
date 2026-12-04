@@ -1,0 +1,45 @@
+import { isTranslucentFileColor, UNCOLOURED_EDGE_SRGB } from "@brr/catalog";
+import type { FileColor, PlanGlyph } from "@brr/schema/bundle";
+import type { ColorTable } from "./viewer-scene.ts";
+
+export type FileColorCodes = ReadonlyMap<number, number>;
+
+const HEX_RADIX = 16;
+
+function srgbOf(hex: string): number {
+  return Number.parseInt(hex.slice(1), HEX_RADIX);
+}
+
+export function fileColorCodes(
+  fileColors: ReadonlyArray<FileColor>,
+  colors: ColorTable,
+): FileColorCodes {
+  const codes = new Map<number, number>();
+  for (const color of fileColors) {
+    if (!isTranslucentFileColor(color.drawnAs)) continue;
+    codes.set(
+      color.drawnAs,
+      colors.defineColor({
+        name: color.name,
+        srgb: srgbOf(color.value),
+        alpha: color.alpha,
+        edgeSrgb: color.edge === null ? UNCOLOURED_EDGE_SRGB : srgbOf(color.edge),
+      }),
+    );
+  }
+  return codes;
+}
+
+export function recolored(ldrawColor: Uint32Array, codes: FileColorCodes): Uint32Array {
+  if (codes.size === 0) return ldrawColor;
+  const drawn = new Uint32Array(ldrawColor.length);
+  for (let i = 0; i < ldrawColor.length; i++) {
+    const code = ldrawColor[i] ?? 0;
+    drawn[i] = codes.get(code) ?? code;
+  }
+  return drawn;
+}
+
+export function recoloredGlyph(glyph: PlanGlyph, codes: FileColorCodes | undefined): PlanGlyph {
+  return codes === undefined ? glyph : { ...glyph, colors: recolored(glyph.colors, codes) };
+}

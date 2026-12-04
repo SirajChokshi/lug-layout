@@ -1,4 +1,4 @@
-import type { PartShapeAsset } from "@brr/catalog";
+import { ldrawColorText, type PartShapeAsset } from "@brr/catalog";
 import { isCustomPartId, type BundleColor, type PartRole } from "@brr/schema/bundle";
 import { importedSha256 } from "@brr/schema/world";
 import {
@@ -208,7 +208,8 @@ export class ShoppingListBuilder {
     const ldrawColor = this.colors.codeAt(colorIndex);
     const { element, title } = piece ?? { element: part.id, title: part.title };
     const id = partItemId(part.id, ldrawColor);
-    const colorName = this.colorNames.get(ldrawColor) ?? `LDraw colour ${ldrawColor}`;
+    const colorName =
+      this.colorNames.get(ldrawColor) ?? `LDraw colour ${ldrawColorText(ldrawColor)}`;
     return [
       ROLE_SECTION[part.role],
       {

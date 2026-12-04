@@ -2,10 +2,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::affine::Affine;
 use crate::authored::{identify_authored, is_signed_permutation, Authored, Rational};
+use crate::colors::{Colour, TRANSLUCENT_FILE_COLOURS};
 use crate::flatten::INHERIT_COLOR;
-use crate::ldraw::{self, Header, Line, PrintedDecimal};
+use crate::ldraw::{self, ColourDefinition, Header, Line, PrintedDecimal};
 
 const MAX_SUBMODEL_DEPTH: usize = 32;
+const EDGE_COLOR: u32 = 24;
+const RESERVED_COLOR_CODES: [u32; 2] = [INHERIT_COLOR, EDGE_COLOR];
 pub const MODEL_ROOT: i64 = -1;
 const MODEL_ORG: &str = "model";
 const UNOFFICIAL_PREFIX: &str = "unofficial_";
@@ -169,7 +172,16 @@ pub struct BakedModel {
     pub submodels: Vec<SubmodelInstance>,
     pub inline_parts: Vec<InlinePart>,
     pub loose_geometry: Vec<LooseGeometry>,
+    pub file_colours: Vec<FileColour>,
     pub authored_identification: Option<AuthoredIdentification>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileColour {
+    pub section: String,
+    pub colour: Colour,
+    pub drawn_as: u32,
+    pub instances: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -191,6 +203,7 @@ pub enum ModelError {
     Empty,
     SubmodelLoop { files: Vec<String> },
     SubmodelTooDeep { file: String },
+    TranslucentFileColoursExhausted,
 }
 
 pub fn submodel_index(instance: Option<usize>) -> i64 {
@@ -223,6 +236,10 @@ impl std::fmt::Display for ModelError {
                 f,
                 "submodels nest more than {MAX_SUBMODEL_DEPTH} deep at {file}"
             ),
+            ModelError::TranslucentFileColoursExhausted => write!(
+                f,
+                "the file's translucent colours and the colour codes its lines use fill every code a translucent file colour can be drawn under"
+            ),
         }
     }
 }
@@ -233,6 +250,7 @@ struct Section {
     lines: Vec<Line>,
     source_lines: Vec<usize>,
     first_line: usize,
+    colours: Vec<ColourDefinition>,
 }
 
 impl Section {
@@ -240,6 +258,18 @@ impl Section {
         self.lines
             .iter()
             .any(|line| matches!(line, Line::Triangle { .. } | Line::Quad { .. }))
+    }
+
+    fn draws_anything(&self) -> bool {
+        self.lines.iter().any(|line| {
+            matches!(
+                line,
+                Line::Subfile { .. }
+                    | Line::Edge { .. }
+                    | Line::Triangle { .. }
+                    | Line::Quad { .. }
+            )
+        })
     }
 
     fn is_part(&self) -> bool {
@@ -263,6 +293,13 @@ impl Section {
                 Line::Quad { .. } => (triangles, quads + 1),
                 _ => (triangles, quads),
             })
+    }
+}
+
+fn main_section(sections: &[Section]) -> usize {
+    match sections {
+        [preamble, _, ..] if preamble.name.is_empty() && !preamble.draws_anything() => 1,
+        _ => 0,
     }
 }
 
@@ -349,6 +386,7 @@ fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
                 lines: file.lines,
                 source_lines: file.source_lines,
                 first_line,
+                colours: ldraw::colour_definitions(body),
             }
         })
         .collect();
@@ -385,9 +423,9 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
             index: &index,
             names: &names,
         },
-        0,
+        main_section(&sections),
         &Affine::IDENTITY,
-        INHERIT_COLOR,
+        Paint::INHERITED,
         None,
         &mut Vec::new(),
         &mut out,
@@ -399,7 +437,20 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
         reached,
         loose,
         authored,
+        colour_uses,
+        translucent_paints,
+        scope: _,
     } = out;
+    let file_colours = drawn_file_colours(
+        &Walk {
+            sections: &sections,
+            index: &index,
+            names: &names,
+        },
+        &colour_uses,
+        &translucent_paints,
+        &mut instances,
+    )?;
     for instance in &mut instances {
         instance.matrix = y_up(&instance.matrix);
     }
@@ -431,14 +482,77 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
                 }
             })
             .collect(),
+        file_colours,
         authored_identification: authored,
     })
+}
+
+fn drawn_file_colours(
+    model: &Walk,
+    colour_uses: &BTreeMap<DefinitionAt, usize>,
+    translucent_paints: &[(usize, DefinitionAt)],
+    instances: &mut [ModelInstance],
+) -> Result<Vec<FileColour>, ModelError> {
+    let painted: BTreeSet<usize> = translucent_paints.iter().map(|&(i, _)| i).collect();
+    let taken: BTreeSet<u32> = instances
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !painted.contains(i))
+        .map(|(_, instance)| instance.color)
+        .collect();
+    let mut free = TRANSLUCENT_FILE_COLOURS.filter(|code| !taken.contains(code));
+    let mut translucent_codes = BTreeMap::new();
+    let mut file_colours = Vec::with_capacity(colour_uses.len());
+    for (&at, &uses) in colour_uses {
+        let colour = model.colour(at).clone();
+        let drawn_as = if colour.is_opaque() {
+            colour.direct_code()
+        } else {
+            let code = free
+                .next()
+                .ok_or(ModelError::TranslucentFileColoursExhausted)?;
+            translucent_codes.insert(at, code);
+            code
+        };
+        file_colours.push(FileColour {
+            section: model.names[at.0].clone(),
+            colour,
+            drawn_as,
+            instances: uses,
+        });
+    }
+    for &(index, at) in translucent_paints {
+        if let Some(&code) = translucent_codes.get(&at) {
+            instances[index].color = code;
+        }
+    }
+    Ok(file_colours)
 }
 
 fn y_up(matrix: &Affine) -> Affine {
     Affine {
         m: matrix.ldraw_to_y_up().m.map(|v| v + 0.0),
     }
+}
+
+type DefinitionAt = (usize, usize);
+
+#[derive(Clone, Copy)]
+struct Paint {
+    code: u32,
+    defined_at: Option<DefinitionAt>,
+}
+
+impl Paint {
+    const INHERITED: Paint = Paint {
+        code: INHERIT_COLOR,
+        defined_at: None,
+    };
+}
+
+struct ScopedColour {
+    code: u32,
+    at: DefinitionAt,
 }
 
 #[derive(Default)]
@@ -449,6 +563,51 @@ struct WalkOutput {
     reached: BTreeSet<usize>,
     loose: BTreeMap<usize, usize>,
     authored: Option<AuthoredIdentification>,
+    colour_uses: BTreeMap<DefinitionAt, usize>,
+    translucent_paints: Vec<(usize, DefinitionAt)>,
+    scope: Vec<ScopedColour>,
+}
+
+impl WalkOutput {
+    fn define_colour(&mut self, at: DefinitionAt, definition: &ColourDefinition) {
+        if !RESERVED_COLOR_CODES.contains(&definition.colour.code) {
+            self.scope.push(ScopedColour {
+                code: definition.colour.code,
+                at,
+            });
+        }
+    }
+
+    fn paint(&self, model: &Walk, line_color: u32, inherited: Paint) -> Paint {
+        if line_color == INHERIT_COLOR {
+            return inherited;
+        }
+        let Some(scoped) = self.scope.iter().rev().find(|s| s.code == line_color) else {
+            return Paint {
+                code: line_color,
+                defined_at: None,
+            };
+        };
+        let colour = model.colour(scoped.at);
+        Paint {
+            code: if colour.is_opaque() {
+                colour.direct_code()
+            } else {
+                line_color
+            },
+            defined_at: Some(scoped.at),
+        }
+    }
+
+    fn place(&mut self, model: &Walk, paint: Paint, instance: ModelInstance) {
+        if let Some(at) = paint.defined_at {
+            *self.colour_uses.entry(at).or_default() += 1;
+            if !model.colour(at).is_opaque() {
+                self.translucent_paints.push((self.instances.len(), at));
+            }
+        }
+        self.instances.push(instance);
+    }
 }
 
 impl WalkOutput {
@@ -497,6 +656,10 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
+    fn colour(&self, (section, index): DefinitionAt) -> &Colour {
+        &self.sections[section].colours[index].colour
+    }
+
     fn open(&self, open: &mut Vec<usize>, section: usize) -> Result<(), ModelError> {
         if open.len() > MAX_SUBMODEL_DEPTH {
             return Err(ModelError::SubmodelTooDeep {
@@ -525,7 +688,7 @@ fn walk(
     model: &Walk,
     section: usize,
     matrix: &Affine,
-    color: u32,
+    inherited: Paint,
     holder: Option<usize>,
     open: &mut Vec<usize>,
     out: &mut WalkOutput,
@@ -538,6 +701,9 @@ fn walk(
         *out.loose.entry(section).or_default() += 1;
     }
     model.open(open, section)?;
+    let scope_outside = out.scope.len();
+    let mut definitions = current.colours.iter().enumerate().peekable();
+    let mut subfiles = 0;
     for line in &current.lines {
         let Line::Subfile {
             color: line_color,
@@ -548,11 +714,13 @@ fn walk(
         else {
             continue;
         };
-        let child_color = if *line_color == INHERIT_COLOR {
-            color
-        } else {
-            *line_color
-        };
+        while let Some((index, definition)) =
+            definitions.next_if(|(_, definition)| definition.subfiles_before <= subfiles)
+        {
+            out.define_colour((section, index), definition);
+        }
+        subfiles += 1;
+        let paint = out.paint(model, *line_color, inherited);
         let placement = model
             .index
             .get(reference.as_str())
@@ -569,13 +737,17 @@ fn walk(
                 let official = official_reference(&model.names[child]);
                 out.inline_parts
                     .insert(model.names[child].clone(), official.clone());
-                out.instances.push(ModelInstance {
-                    part: official,
-                    inline: Some(model.names[child].clone()),
-                    color: child_color,
-                    matrix: child_matrix,
-                    submodel: holder,
-                });
+                out.place(
+                    model,
+                    paint,
+                    ModelInstance {
+                        part: official,
+                        inline: Some(model.names[child].clone()),
+                        color: paint.code,
+                        matrix: child_matrix,
+                        submodel: holder,
+                    },
+                );
             }
             Some(&child) => {
                 model.refuse_loop(open, child)?;
@@ -584,25 +756,22 @@ fn walk(
                     matrix: child_matrix,
                 });
                 let instance = Some(out.submodels.len() - 1);
-                walk(
-                    model,
-                    child,
-                    &child_matrix,
-                    child_color,
-                    instance,
-                    open,
-                    out,
-                )?;
+                walk(model, child, &child_matrix, paint, instance, open, out)?;
             }
-            None => out.instances.push(ModelInstance {
-                part: reference.clone(),
-                inline: None,
-                color: child_color,
-                matrix: child_matrix,
-                submodel: holder,
-            }),
+            None => out.place(
+                model,
+                paint,
+                ModelInstance {
+                    part: reference.clone(),
+                    inline: None,
+                    color: paint.code,
+                    matrix: child_matrix,
+                    submodel: holder,
+                },
+            ),
         }
     }
+    out.scope.truncate(scope_outside);
     open.pop();
     Ok(())
 }
@@ -661,7 +830,7 @@ pub fn model_part_uses(source: &str) -> Result<Vec<PartUse>, ModelError> {
             index: &index,
             names: &names,
         },
-        0,
+        main_section(&sections),
         INHERIT_COLOR,
         &mut Vec::new(),
         &mut out,
@@ -947,6 +1116,120 @@ mod tests {
         let baked = bake_model(&source).unwrap_or_else(|e| panic!("bakes: {e}"));
         assert_eq!(baked.instances[0].matrix.m[3], 10.02);
         assert!(baked.authored_identification.is_none());
+    }
+
+    type ColourUse = (String, u32, u32, usize);
+
+    fn colours_of(source: &str) -> (Vec<u32>, Vec<ColourUse>) {
+        let baked = bake_model(source).unwrap_or_else(|e| panic!("bakes: {e}"));
+        let colours = baked.instances.iter().map(|i| i.color).collect();
+        let used = baked
+            .file_colours
+            .into_iter()
+            .map(|used| {
+                (
+                    format!("{}:{}", used.section, used.colour.name),
+                    used.colour.code,
+                    used.drawn_as,
+                    used.instances,
+                )
+            })
+            .collect();
+        (colours, used)
+    }
+
+    #[test]
+    fn a_files_own_colours_draw_from_their_definition_onwards_and_pass_into_its_submodels() {
+        let source = "0 FILE shed.ldr
+1 500 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+0 !COLOUR Shed_Orange CODE 500 VALUE #E8761B EDGE #333333
+1 500 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 500 0 -24 0 1 0 0 0 1 0 0 0 1 roof.ldr
+1 600 0 0 0 1 0 0 0 1 0 0 0 1 porch.ldr
+1 600 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+0 FILE roof.ldr
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 3036.dat
+1 500 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+0 FILE porch.ldr
+0 !COLOUR Porch_Green CODE 600 VALUE #237841 EDGE #333333
+0 !COLOUR Porch_Orange CODE 500 VALUE #F08F1C EDGE #333333
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 600 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 500 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+";
+        let (colours, used) = colours_of(source);
+        assert_eq!(
+            colours,
+            vec![500, 0x2E8_761B, 0x2E8_761B, 0x2E8_761B, 600, 0x223_7841, 0x2F0_8F1C, 600]
+        );
+        assert_eq!(
+            used,
+            vec![
+                ("shed.ldr:Shed_Orange".into(), 500, 0x2E8_761B, 3),
+                ("porch.ldr:Porch_Green".into(), 600, 0x223_7841, 1),
+                ("porch.ldr:Porch_Orange".into(), 500, 0x2F0_8F1C, 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_translucent_file_colour_draws_under_a_code_of_its_own_not_the_ldconfig_colour_it_redefines_and_16_is_never_redefined(
+    ) {
+        let taken = TRANSLUCENT_FILE_COLOURS.start;
+        let source = format!(
+            "0 FILE window.ldr
+1 36 0 0 0 1 0 0 0 1 0 0 0 1 3065.dat
+0 !COLOUR My_Trans CODE 36 VALUE #22AA22 EDGE #000000 ALPHA 128
+0 !COLOUR Not_Main CODE 16 VALUE #FF0000 EDGE #333333
+1 36 0 0 0 1 0 0 0 1 0 0 0 1 3065.dat
+1 36 0 0 0 1 0 0 0 1 0 0 0 1 sash.ldr
+1 {taken} 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+0 FILE sash.ldr
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+"
+        );
+        let baked = bake_model(&source).unwrap_or_else(|e| panic!("bakes: {e}"));
+        let drawn = taken + 1;
+        assert_eq!(
+            baked.instances.iter().map(|i| i.color).collect::<Vec<_>>(),
+            vec![36, drawn, drawn, taken, INHERIT_COLOR]
+        );
+        let [used] = baked.file_colours.as_slice() else {
+            panic!("one file colour colours parts: {:?}", baked.file_colours);
+        };
+        assert_eq!(
+            (used.section.as_str(), used.drawn_as, used.instances),
+            ("window.ldr", drawn, 2)
+        );
+        assert_eq!(
+            (
+                used.colour.code,
+                used.colour.rgb,
+                used.colour.alpha,
+                used.colour.edge
+            ),
+            (36, [0x22, 0xAA, 0x22], 128, Some([0, 0, 0]))
+        );
+    }
+
+    #[test]
+    fn an_mpd_with_lines_before_its_first_file_walks_that_file_as_the_main_model() {
+        let titled = "0 My signal cabin, with a title line first\n0 // exported by hand\n0 FILE cabin.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n1 4 0 -24 0 1 0 0 0 1 0 0 0 1 roof.ldr\n0 FILE roof.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 3003.dat\n";
+        let drawn_first = "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat\n0 FILE cabin.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n";
+        let parts = |source: &str| -> Vec<(String, u32)> {
+            bake_model(source)
+                .unwrap_or_else(|e| panic!("bakes: {e}"))
+                .instances
+                .into_iter()
+                .map(|instance| (instance.part, instance.color))
+                .collect()
+        };
+        assert_eq!(
+            parts(titled),
+            vec![("3001.dat".into(), 4), ("3003.dat".into(), 4)]
+        );
+        assert_eq!(parts(drawn_first), vec![("3005.dat".into(), 1)]);
     }
 
     const PLACED: &str = "1 0 0 0 1 0 0 0 1";

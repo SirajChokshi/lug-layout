@@ -19,6 +19,7 @@ import {
 import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
 import type { Vec3 } from "@brr/schema/bundle";
 import { INSTANCE_MATRIX_FLOATS, type StudInstances } from "@brr/render";
+import type { FileColorCodes } from "../scene/file-colors.ts";
 import type { ChunkPartInstances } from "../scene/placements.ts";
 import { bakedVisible, withStuds } from "../scene/stud-stream.ts";
 import type { ColorTable, ModelCredit } from "../scene/viewer-scene.ts";
@@ -79,11 +80,13 @@ export interface Placeable {
   readonly flatTopSixteenths: number | null;
   readonly slabBoxes: Float32Array;
   readonly glyph: Uint8Array | null;
+  readonly fileColorCodes?: FileColorCodes;
 }
 
 const HALF_STUD_LDU = STUD_LDU / 2;
 export type PlacementModel = Omit<PartModel, "studCover"> & {
   readonly studCover: ModelStudCover | null;
+  readonly fileColorCodes?: FileColorCodes;
 };
 
 export const FOOTPRINT_NONE = 0;
@@ -482,6 +485,7 @@ export function modelPlaceable(
     flatTopSixteenths,
     slabBoxes: belowRestPlane(local, partBoxes),
     glyph: model.glyph ?? null,
+    ...(model.fileColorCodes === undefined ? {} : { fileColorCodes: model.fileColorCodes }),
   };
 }
 

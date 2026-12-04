@@ -15,6 +15,7 @@ import { sceneRegion, type BomInput, type BomScope, type IBomSource } from "../b
 import type { UncountedItem } from "@brr/domain";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import { MODEL_IMPORTER } from "../tokens.ts";
+import { fileColorCodes, recolored } from "./file-colors.ts";
 import { withStuds } from "./stud-stream.ts";
 import {
   ColorTable,
@@ -165,6 +166,7 @@ export class ImportScene implements IImportScene {
   private nextX = 0;
   private view = emptyBounds();
   private ldconfigCodes: ReadonlyArray<number> = [];
+  private colors: ColorTable | null = null;
 
   constructor(
     @inject(PART_BUNDLE_LOADER) private readonly loader: IPartBundleLoader,
@@ -177,7 +179,14 @@ export class ImportScene implements IImportScene {
     const bundle = await this.loader.loadPartSet(lod, [], []);
     this.base = bundle;
     this.ldconfigCodes = bundle.colors.map((color) => color.code);
-    return showChunks(this.backend, bundle, undefined, new ColorTable(bundle), [], null);
+    this.colors = new ColorTable(bundle);
+    return showChunks(this.backend, bundle, undefined, this.colors, [], null);
+  }
+
+  private colorTable(): ColorTable {
+    if (this.colors === null)
+      throw new Error("the import scene has no colour table before it loads");
+    return this.colors;
   }
 
   importText(fileName: string, text: string): Promise<ImportedModule> {
@@ -190,7 +199,9 @@ export class ImportScene implements IImportScene {
 
   private async place(load: () => Promise<ImportResult>): Promise<ImportedModule> {
     const started = performance.now();
-    const result = await load();
+    const loaded = await load();
+    const codes = fileColorCodes(loaded.fileColors, this.colorTable());
+    const result = { ...loaded, ldrawColor: recolored(loaded.ldrawColor, codes) };
     const imported = performance.now();
     const newIds = result.partIds.filter((id) => !this.partSlots.has(id));
     const added = await this.loader.loadPartSet(this.lod, newIds, result.compiled);
@@ -272,7 +283,7 @@ export class ImportScene implements IImportScene {
   }
 
   private show(bundle: PartBundle, latest: ImportResult): SceneSummary {
-    const colors = new ColorTable(bundle);
+    const colors = this.colorTable();
     const builders = new Map<number, ChunkBuilder>();
     for (const placement of this.placements()) {
       const module = this.modules[placement.module];

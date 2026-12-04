@@ -8,6 +8,9 @@ export {
   UNCOLOURED_EDGE_SRGB,
   directColorSrgb,
   isDirectColor,
+  isTranslucentFileColor,
+  ldrawColorText,
+  MAIN_COLOR,
 } from "./colors.ts";
 export { lowestLdrawCodeOfRebrickableColor } from "./crosswalk.ts";
 export { DEFAULT_FETCH_POOL_POLICY, type FetchPoolPolicy } from "./fetch-pool.ts";

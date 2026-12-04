@@ -35,7 +35,7 @@ import {
   type CustomCycle,
   type CustomSource,
 } from "./custom-parts.ts";
-import { isDirectColor } from "@brr/catalog/colors";
+import { isDirectColor, isTranslucentFileColor, MAIN_COLOR } from "@brr/catalog/colors";
 import { parseGlb } from "@brr/catalog/glb";
 import {
   CONNECTIVITY_LICENSE,
@@ -43,6 +43,7 @@ import {
   CONNECTOR_STATUS,
   submodelTreeFits,
   type CompilerVehicles,
+  type FileColor,
   type InferredConnectorRecords,
   type LibraryBakePart,
   type MalformedFinding,
@@ -167,6 +168,11 @@ export interface ColorIssue {
   readonly instances: number;
 }
 
+export interface MainColorPart {
+  readonly part: string;
+  readonly instances: number;
+}
+
 export interface ImportTimings {
   readonly readMs: number;
   readonly resolveMs: number;
@@ -192,8 +198,10 @@ export interface ImportReport {
   readonly parts: ReadonlyArray<PartResolution>;
   readonly inlineParts: ReadonlyArray<InlinePart>;
   readonly looseGeometry: ReadonlyArray<LooseGeometry>;
+  readonly fileColors: ReadonlyArray<FileColor>;
   readonly unknownColors: ReadonlyArray<ColorIssue>;
   readonly directColors: ReadonlyArray<number>;
+  readonly mainColorParts: ReadonlyArray<MainColorPart>;
   readonly compileRounds: number;
   readonly withoutConnectorRecords: ReadonlyArray<string>;
   readonly refusedConnectorRecords: ReadonlyArray<RefusedConnectorRecord>;
@@ -258,6 +266,7 @@ export interface ImportResult {
   readonly instanceCount: number;
   readonly partIndex: Uint32Array;
   readonly ldrawColor: Uint32Array;
+  readonly fileColors: ReadonlyArray<FileColor>;
   readonly matrices: Float32Array;
   readonly partTransforms: Float64Array;
   readonly submodels: ImportedSubmodels;
@@ -1413,8 +1422,12 @@ function assemble(
   custom: CustomPass,
 ): Assembled {
   const ldconfig = new Set(job.ldconfigCodes);
+  const translucentFileColors = new Set(
+    read.fileColors.map((fileColor) => fileColor.drawnAs).filter(isTranslucentFileColor),
+  );
   const unknownColors = new Map<number, number>();
   const directColors = new Set<number>();
+  const mainColorParts = new Map<string, number>();
   const localIndex = new Map<string, number>();
   const partIds: string[] = [];
   const part = read.instancePart;
@@ -1436,7 +1449,7 @@ function assemble(
     if (!resolved || !isDrawable(resolved)) continue;
     if (isDirectColor(code)) {
       directColors.add(code);
-    } else if (!ldconfig.has(code)) {
+    } else if (!translucentFileColors.has(code) && !ldconfig.has(code)) {
       unknownColors.set(code, (unknownColors.get(code) ?? 0) + 1);
       continue;
     }
@@ -1445,6 +1458,10 @@ function assemble(
       local = partIds.length;
       localIndex.set(resolved.partId, local);
       partIds.push(resolved.partId);
+    }
+    if (code === MAIN_COLOR) {
+      const reference = read.parts[source] ?? resolved.partId;
+      mainColorParts.set(reference, (mainColorParts.get(reference) ?? 0) + 1);
     }
     partIndex[drawn] = local;
     ldrawColor[drawn] = code;
@@ -1497,14 +1514,20 @@ function assemble(
         parts,
         inlineParts: read.inlineParts,
         looseGeometry: read.looseGeometry,
+        fileColors: read.fileColors,
         unknownColors: [...unknownColors].map(([code, instances]) => ({ code, instances })),
         directColors: [...directColors],
+        mainColorParts: [...mainColorParts].map(([reference, instances]) => ({
+          part: reference,
+          instances,
+        })),
         compileRounds: outcomes.rounds + custom.rounds,
       },
       partIds,
       instanceCount: drawn,
       partIndex: partIndex.slice(0, drawn),
       ldrawColor: ldrawColor.slice(0, drawn),
+      fileColors: read.fileColors,
       matrices: matrices.slice(0, drawn * MATRIX_FLOATS),
       partTransforms: partTransforms.slice(0, drawn * MATRIX_FLOATS),
       submodels,

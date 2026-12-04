@@ -1,5 +1,7 @@
 import {
   followedPlanId,
+  ldrawColorText,
+  MAIN_COLOR,
   type BillOfMaterials,
   type BomScope,
   type CatalogBom,
@@ -126,6 +128,13 @@ interface BuiltList {
   readonly bom: BillOfMaterials;
 }
 
+function unmappedColorText(code: number, missing: string): string {
+  const id = `(no ${missing} id)`;
+  return code === MAIN_COLOR
+    ? `in the main colour (${MAIN_COLOR}), which its file never sets ${id}`
+    : `colour ${ldrawColorText(code)} ${id}`;
+}
+
 function followedList(built: BuiltList | null, renames: PlanRenames): BuiltList | null {
   const scope = built?.bom.scope;
   if (!built || scope?.kind !== "plan") return built;
@@ -172,7 +181,7 @@ function UnmappedLines({ catalog, name }: { readonly catalog: CatalogBom; readon
       <ul>
         {catalog.unmapped.map((line) => (
           <li key={`${line.part}-${line.ldrawColor}`}>
-            {line.quantity}× {line.part} colour {line.ldrawColor} (no {line.missing} id)
+            {line.quantity}× {line.part} {unmappedColorText(line.ldrawColor, line.missing)}
           </li>
         ))}
       </ul>
@@ -335,7 +344,7 @@ export function BomPanel({
                     <span className="part-badge" data-badge="custom">
                       custom
                     </span>{" "}
-                    {line.quantity}× {line.part} colour {line.ldrawColor}
+                    {line.quantity}× {line.part} colour {ldrawColorText(line.ldrawColor)}
                   </li>
                 ))}
               </ul>
@@ -368,8 +377,8 @@ export function BomPanel({
                   <li key={`${item.source}-${item.item}-${item.ldrawColor ?? ""}`}>
                     {item.quantity === null ? "" : `${item.quantity}× `}
                     {item.item}
-                    {item.ldrawColor === null ? "" : ` colour ${item.ldrawColor}`} ({item.source}:{" "}
-                    {item.reason})
+                    {item.ldrawColor === null ? "" : ` colour ${ldrawColorText(item.ldrawColor)}`} (
+                    {item.source}: {item.reason})
                   </li>
                 ))}
               </ul>

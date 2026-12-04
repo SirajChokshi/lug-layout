@@ -1,7 +1,7 @@
 {
   "reply": {
     "authoredIdentification": {
-      "excludedRotated": {"line":[2],"lineKind":["instance"]},
+      "excludedRotated": {"line":[3],"lineKind":["instance"]},
       "rows": {
         "axis": [],
         "grid": [],
@@ -14,15 +14,27 @@
       "ruleVersion": 1
     },
     "blobs": {
-      "instanceColor": [12,12],
-      "instancePart": [0,12],
-      "instanceSubmodel": [312,12],
-      "instanceTransform": [24,288],
-      "submodelMatrix": [328,96],
-      "submodelParent": [324,4]
+      "instanceColor": [16,16],
+      "instancePart": [0,16],
+      "instanceSubmodel": [416,16],
+      "instanceTransform": [32,384],
+      "submodelMatrix": [436,96],
+      "submodelParent": [432,4]
     },
+    "fileColors": [
+      {
+        "alpha": 255,
+        "code": 500,
+        "drawnAs": 35692704,
+        "edge": "#333333",
+        "instances": 1,
+        "name": "Corpus_Teal",
+        "section": "corpus.mpd",
+        "value": "#20A0A0"
+      }
+    ],
     "inlineParts": [{"inline":"3024.dat","official":"3024.dat"}],
-    "instances": 3,
+    "instances": 4,
     "looseGeometry": [{"occurrences":1,"quads":0,"section":"corpus.mpd","triangles":1}],
     "parts": ["3001.dat","3024.dat"],
     "sections": [
@@ -40,6 +52,6 @@
   "request": {
     "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
     "request": {"omrAuthoringIdentification":true,"op":"readModel"},
-    "segments": {"source":[0,441]}
+    "segments": {"source":[0,540]}
   }
 }

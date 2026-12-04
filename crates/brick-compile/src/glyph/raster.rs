@@ -6,6 +6,7 @@ use super::{
     SAMPLES_PER_PIXEL_SIDE,
 };
 use crate::affine::Affine;
+use crate::colors::is_translucent_file_colour;
 use crate::identify::SIXTEENTHS_PER_LDU;
 use crate::lattice::STUD_LDU;
 use crate::mesh::Mesh;
@@ -90,7 +91,7 @@ impl<'a> PlanTriangles<'a> {
             .collect::<Result<Vec<Point>, GlyphError>>()?;
         for group in &mesh.groups {
             let color = resolve_color(group.color, inherited);
-            let layer = if self.translucent.contains(&color) {
+            let layer = if self.translucent.contains(&color) || is_translucent_file_colour(color) {
                 Layer::Clear
             } else {
                 Layer::Opaque
