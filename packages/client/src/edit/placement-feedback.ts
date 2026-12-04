@@ -20,7 +20,7 @@ import {
 } from "./placement-hover.ts";
 import { studsText } from "./size-labels.ts";
 
-export type PlacementTone = "fits" | "mates" | "refused" | "pending" | "waiting";
+export type PlacementTone = "fits" | "mates" | "warns" | "refused" | "pending" | "waiting";
 
 export type ConnectorBadge = "inferred";
 
@@ -42,7 +42,9 @@ export type PlacementLineKind =
   | "lifts"
   | "track"
   | "turn"
-  | "rails";
+  | "rails"
+  | "road"
+  | "road-issue";
 
 export interface PlacementLine {
   readonly kind: PlacementLineKind;
@@ -79,6 +81,21 @@ export interface QueuedPlacementView {
 export interface LabelledItem {
   readonly id: string;
   readonly label: string;
+  readonly shortLabel?: string;
+}
+
+export interface RoadPartnerInput {
+  readonly item: string | null;
+  readonly continues: number;
+  readonly level: number;
+  readonly mismatched: number;
+  readonly ends: number;
+  readonly stepped: number;
+  readonly stepPlates: number | null;
+}
+
+export interface RoadMeetingInput {
+  readonly partners: ReadonlyArray<RoadPartnerInput>;
 }
 
 export interface PlacementView extends PlacementModeView {
@@ -91,6 +108,7 @@ export interface PlacementView extends PlacementModeView {
   readonly pendingItem: string | null;
   readonly queuedPlacement: QueuedPlacementView | null;
   readonly catalog: ReadonlyArray<LabelledItem>;
+  readonly snap?: RoadMeetingInput | null;
 }
 
 export interface SettleView extends PlacementModeView {
@@ -440,6 +458,8 @@ export function placementVerdict(tone: PlacementTone): PlacementVerdict | null {
       return { word: "Fits", accepted: true };
     case "mates":
       return { word: "Joins", accepted: true };
+    case "warns":
+      return { word: "Fits, with a warning", accepted: true };
     case "refused":
       return { word: "Refused", accepted: false };
     case "pending":
@@ -457,7 +477,108 @@ export function queuedText({ x, z }: QueuedPlacementView): string {
 }
 
 function heldTone(view: PlacementView, hover: PlacementHoverInput): PlacementTone {
-  return view.pendingItem === null ? placementTone(hover) : "waiting";
+  if (view.pendingItem !== null) return "waiting";
+  const tone = placementTone(hover);
+  const placeable = tone === "fits" || tone === "mates";
+  return placeable && roadNeedsAttention(view.snap?.partners ?? NO_PARTNERS) ? "warns" : tone;
+}
+
+const NO_PARTNERS: ReadonlyArray<RoadPartnerInput> = [];
+const ANOTHER_PIECE = "another piece";
+
+function roadNeedsAttention(partners: ReadonlyArray<RoadPartnerInput>): boolean {
+  return partners.some((partner) => partner.mismatched > 0 || partner.ends > 0);
+}
+
+function shortName(catalog: ReadonlyArray<LabelledItem>, item: string | null): string {
+  if (item === null) return ANOTHER_PIECE;
+  const known = catalog.find((entry) => entry.id === item);
+  return (known?.shortLabel ?? known?.label ?? item).replaceAll("_", " ");
+}
+
+function partnerNames(
+  catalog: ReadonlyArray<LabelledItem>,
+  partners: ReadonlyArray<RoadPartnerInput>,
+): string {
+  const names = [...new Set(partners.map((partner) => shortName(catalog, partner.item)))];
+  const [first, second] = names;
+  if (first === undefined) return ANOTHER_PIECE;
+  if (second === undefined) return first;
+  return names.length === 2 ? `${first} and ${second}` : `${first} and ${names.length - 1} more`;
+}
+
+function studCount(count: number): string {
+  return `${count} ${count === 1 ? "stud" : "studs"}`;
+}
+
+function cellsOf(
+  partners: ReadonlyArray<RoadPartnerInput>,
+  count: (partner: RoadPartnerInput) => number,
+): number {
+  return partners.reduce((sum, partner) => sum + count(partner), 0);
+}
+
+function stepText(partners: ReadonlyArray<RoadPartnerInput>): string {
+  const stepped = partners.filter((partner) => partner.stepped > 0);
+  if (stepped.length === 0) return ", level with it";
+  const rises = new Set(stepped.map((partner) => partner.stepPlates));
+  const [only] = rises;
+  if (rises.size !== 1 || only === null || only === undefined) return ", at a step";
+  const amount = Math.abs(only) === 1 ? "a plate" : plates(Math.abs(only));
+  return `, its edge ${amount} ${only > 0 ? "higher" : "lower"}`;
+}
+
+function roadLines(view: PlacementView): PlacementLine[] {
+  const partners = view.snap?.partners ?? NO_PARTNERS;
+  const { catalog } = view;
+  const lines: PlacementLine[] = [];
+  const mismatched = partners.filter((partner) => partner.mismatched > 0);
+  if (mismatched.length > 0) {
+    const cells = cellsOf(mismatched, (partner) => partner.mismatched);
+    lines.push(
+      line(
+        "road-issue",
+        `Road edge doesn't line up with ${partnerNames(catalog, mismatched)} on ${studCount(cells)}: another width or curb`,
+      ),
+    );
+  }
+  const ended = partners.filter((partner) => partner.ends > 0);
+  if (ended.length > 0) {
+    const cells = cellsOf(ended, (partner) => partner.ends);
+    lines.push(
+      line(
+        "road-issue",
+        `Road or sidewalk dead-ends against ${partnerNames(catalog, ended)} on ${studCount(cells)}`,
+      ),
+    );
+  }
+  const continued = partners.filter((partner) => partner.continues > 0);
+  if (continued.length > 0) {
+    const cells = cellsOf(continued, (partner) => partner.continues);
+    lines.push(
+      line(
+        "road",
+        `Road or sidewalk continues into ${partnerNames(catalog, continued)} on ${studCount(cells)}`,
+      ),
+    );
+  }
+  const flush = partners.filter(
+    (partner) =>
+      partner.continues === 0 &&
+      partner.mismatched === 0 &&
+      partner.ends === 0 &&
+      partner.level + partner.stepped > 0,
+  );
+  if (flush.length > 0) {
+    const cells = cellsOf(flush, (partner) => partner.level + partner.stepped);
+    lines.push(
+      line(
+        "road",
+        `Flush with ${partnerNames(catalog, flush)} along ${studCount(cells)}${stepText(flush)}`,
+      ),
+    );
+  }
+  return lines;
 }
 
 function heldLines(hover: PlacementHoverInput, tone: PlacementTone): PlacementLine[] {
@@ -486,8 +607,9 @@ function feedbackOf(view: PlacementView): PlacementFeedback | null {
   }
   const hover = heldHover(view);
   if (!hover) return null;
-  const tone = placementTone(hover);
+  const tone = heldTone(view, hover);
   const lines = heldLines(hover, tone);
+  if (tone === "fits" || tone === "mates" || tone === "warns") lines.push(...roadLines(view));
   const vehicleIssue = view.heldVehicleIssue ?? null;
   if (vehicleIssue !== null) lines.push(line("rails", `Won't run on the rails: ${vehicleIssue}`));
   const queued = view.queuedPlacement;

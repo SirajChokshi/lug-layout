@@ -133,6 +133,7 @@ import {
   CUE_REFUSED_SRGB,
   CUE_SELECTION_HALO_SRGB,
   CUE_SELECTION_SRGB,
+  CUE_WARNS_SRGB,
 } from "../design-tokens.ts";
 import { GHOST_EDGE_SLOT, chunkEdgeSlot, vehicleEdgeSlot, writeEdgeId } from "./edge-ids.ts";
 import {
@@ -219,14 +220,17 @@ const TIER_BY_NAME: Readonly<Record<ChunkTier, number>> = {
   far: TIER_FAR,
 };
 const GHOST_OPACITY = 0.55;
+const GHOST_WARNS_GLOW_SRGB = 0xb87a00;
 const GHOST_TINTS: Readonly<Record<GhostTone, MaterialTint>> = {
   fits: UNTINTED,
   mates: UNTINTED,
+  warns: { color: UNTINTED.color, emissive: GHOST_WARNS_GLOW_SRGB },
   refused: { color: UNTINTED.color, emissive: CUE_REFUSED_SRGB },
 };
 const GHOST_VERDICT_INKS: Readonly<Record<GhostTone, number>> = {
   fits: CUE_FITS_SRGB,
   mates: CUE_FITS_SRGB,
+  warns: CUE_WARNS_SRGB,
   refused: CUE_REFUSED_SRGB,
 };
 const GHOST_FOOTPRINT_STROKE: StrokeStyle = {

@@ -35,7 +35,12 @@ import {
   type GhostSideMarks,
   type GhostTone,
 } from "../scene-backend.ts";
-import { CUE_INK_SRGB, CUE_REFUSED_SRGB, CUE_SELECTION_HALO_SRGB } from "../design-tokens.ts";
+import {
+  CUE_INK_SRGB,
+  CUE_REFUSED_SRGB,
+  CUE_SELECTION_HALO_SRGB,
+  CUE_WARNS_SRGB,
+} from "../design-tokens.ts";
 import type { AtlasPage, AtlasSlot } from "./glyph-atlas.ts";
 import { HATCHED, SOLID, hatchKept } from "./hatch.ts";
 import {
@@ -57,7 +62,7 @@ const HALO_SRGB = CUE_SELECTION_HALO_SRGB;
 const INK_SRGB = CUE_INK_SRGB;
 const REFUSED_SRGB = CUE_REFUSED_SRGB;
 const WARNED_WASH_SRGB = 0xf0b400;
-const WARNED_INK_SRGB = 0x9a5b00;
+const WARNED_INK_SRGB = CUE_WARNS_SRGB;
 const INK_HALF_WIDTH_PX = 1;
 const HALO_HALF_WIDTH_PX = 2.5;
 const SIDE_SRGB = 0x1d63c9;
@@ -109,6 +114,7 @@ const SIDE_TO = 1;
 const TONE_INK: Readonly<Record<GhostTone, number>> = {
   fits: INK_SRGB,
   mates: INK_SRGB,
+  warns: WARNED_INK_SRGB,
   refused: REFUSED_SRGB,
 };
 
