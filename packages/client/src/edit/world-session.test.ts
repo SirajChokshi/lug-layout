@@ -40,12 +40,14 @@ import {
   type WorldShardV2,
 } from "@brr/schema/world";
 import {
+  ASSET_CACHE,
   contentSha256,
   IMPORT_DATABASE,
   INDEXED_DB,
   PERSISTENT_STORAGE,
   WORLD_REPOSITORY,
   WORLD_SAVES,
+  type IAssetCache,
   type IWorldRepository,
   type IWorldSaves,
   type LibraryImport,
@@ -275,6 +277,7 @@ interface MemoryWorld {
 
 class FailingSaveRepository extends MemoryKits implements IWorldRepository {
   failSaves = false;
+  storageFullSaves = 0;
   private readonly worlds = new Map<string, MemoryWorld>();
   private readonly imports = new Map<string, LibraryImport>();
   private nextId = 1;
@@ -344,7 +347,11 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
   }
 
   async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
-    if (this.failSaves) throw new DOMException("", "QuotaExceededError");
+    if (this.failSaves) throw new Error("the disk failed");
+    if (this.storageFullSaves > 0) {
+      this.storageFullSaves--;
+      throw new DOMException("", "QuotaExceededError");
+    }
     const world = this.worlds.get(id) ?? {
       header: change.header,
       shards: new Map(),
@@ -409,7 +416,7 @@ class ViewRecordingRepository extends FailingSaveRepository {
   }
 }
 
-async function sessionWithFailingSaves() {
+async function sessionWithFailingSaves(failure: "plain" | "storage full" = "plain") {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
   container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
@@ -423,14 +430,105 @@ async function sessionWithFailingSaves() {
 
   session.placementsEdited(edited.place(0));
   await vi.waitFor(() => expect(repository.storedPlacements()).toBe(1));
-  repository.failSaves = true;
+  if (failure === "plain") repository.failSaves = true;
+  else repository.storageFullSaves = Number.POSITIVE_INFINITY;
   session.placementsEdited(edited.place(1));
   await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
   return { session, edited, repository };
 }
 
+class CountingAssetCache implements IAssetCache {
+  cleared = 0;
+
+  async get(): Promise<undefined> {
+    return undefined;
+  }
+
+  async put(): Promise<void> {}
+
+  async clear(): Promise<void> {
+    this.cleared++;
+  }
+}
+
+class UnclearableAssetCache extends CountingAssetCache {
+  override async clear(): Promise<void> {
+    await super.clear();
+    throw new Error("the asset cache couldn't be cleared");
+  }
+}
+
+async function sessionWithFullStorage(
+  refusals: number,
+  assets: CountingAssetCache = new CountingAssetCache(),
+) {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+  container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
+  container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
+  const repository = new FailingSaveRepository();
+  container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+  container.rebind(ASSET_CACHE).toConstantValue(assets);
+  const session = container.get(WORLD_SESSION);
+  const edited = new BaseplateWorld();
+  await session.start(edited, "test");
+  repository.storageFullSaves = refusals;
+  session.placementsEdited(edited.place(0));
+  await vi.waitFor(() => expect(repository.storageFullSaves).toBe(0));
+  await vi.waitFor(() => expect(session.view().world?.save).not.toBe("saving"));
+  return { session, repository, assets };
+}
+
+describe("a save the browser refuses because the site's storage is full", () => {
+  it("frees the cached part files, which download again, and saves the world on a second try", async () => {
+    const { session, repository, assets } = await sessionWithFullStorage(1);
+
+    expect({
+      save: session.view().world?.save,
+      stored: repository.storedPlacements(),
+      cleared: assets.cleared,
+      fileError: session.view().fileError,
+    }).toEqual({ save: "saved", stored: 1, cleared: 1, fileError: null });
+  });
+
+  it("tries only once more, and keeps the edits unsaved when the storage is still full", async () => {
+    const { session, repository, assets } = await sessionWithFullStorage(2);
+
+    expect({
+      save: session.view().world?.save,
+      stored: repository.storedPlacements(),
+      cleared: assets.cleared,
+      unsaved: session.view().unsavedEdits,
+    }).toEqual({ save: "failed", stored: 0, cleared: 1, unsaved: true });
+  });
+
+  it("still tries once more when clearing the cached part files fails, and reports the full storage rather than the failed clear", async () => {
+    const { session, repository, assets } = await sessionWithFullStorage(
+      2,
+      new UnclearableAssetCache(),
+    );
+
+    expect({
+      refusalsLeft: repository.storageFullSaves,
+      save: session.view().world?.save,
+      stored: repository.storedPlacements(),
+      cleared: assets.cleared,
+      unsaved: session.view().unsavedEdits,
+      fileError: session.view().fileError,
+    }).toEqual({
+      refusalsLeft: 0,
+      save: "failed",
+      stored: 0,
+      cleared: 1,
+      unsaved: true,
+      fileError:
+        "saving failed: this browser's storage for the site is full. The edits stay in this tab and are saved with the next change.",
+    });
+  });
+});
+
 it("says in plain words when a save fails because the browser's storage for the site is full, which arrives with no message of its own", async () => {
-  const { session } = await sessionWithFailingSaves();
+  const { session } = await sessionWithFailingSaves("storage full");
 
   expect(session.view().fileError).toBe(
     "saving failed: this browser's storage for the site is full. The edits stay in this tab and are saved with the next change.",
@@ -450,9 +548,7 @@ describe("unsaved edits after a failed save", () => {
     expect(view.world?.name).toBe("World 1");
     expect(edited.placements).toBe(2);
     expect(view.unsavedEdits).toBe(true);
-    expect(view.fileError).toContain(
-      "has unsaved edits (saving failed: this browser's storage for the site is full)",
-    );
+    expect(view.fileError).toContain("has unsaved edits (saving failed: the disk failed)");
   });
 
   it("refuses Open of another world, then saves everything on Retry and lets the switch through", async () => {
@@ -523,10 +619,12 @@ async function sessionWithHeldSheetSets() {
   container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
   const saves = new RecordingWorldSaves();
   container.rebind(WORLD_SAVES).toConstantValue(saves);
+  const assets = new CountingAssetCache();
+  container.rebind(ASSET_CACHE).toConstantValue(assets);
   const session = container.get(WORLD_SESSION);
   await session.start(new BaseplateWorld(), "test");
   expect(session.view().unsavedEdits).toBe(false);
-  return { session, repository, saves, sheetSets: container.get(SHEET_SETS) };
+  return { session, repository, saves, assets, sheetSets: container.get(SHEET_SETS) };
 }
 
 describe("print sheet sets", () => {
@@ -543,14 +641,39 @@ describe("print sheet sets", () => {
     expect(saves.announced).toEqual(["world-1"]);
   });
 
-  it("report a failed write in the plain words of a failed save, stay unsaved, tell no other tab, and are stored by Retry, which tells them once", async () => {
-    const { session, repository, saves, sheetSets } = await sessionWithHeldSheetSets();
+  it("free the cached part files and are stored on a second try when the site's storage is full, telling other tabs once", async () => {
+    const { session, repository, saves, assets, sheetSets } = await sessionWithHeldSheetSets();
     repository.failSheetSets = true;
 
     sheetSets.add("plan-0");
     repository.settle();
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    repository.failSheetSets = false;
+    repository.settle();
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+
+    expect({
+      save: session.view().world?.save,
+      fileError: session.view().fileError,
+      cleared: assets.cleared,
+      told: saves.announced,
+    }).toEqual({ save: "saved", fileError: null, cleared: 1, told: ["world-1"] });
+    expect(await repository.sheetSets("world-1")).toMatchObject({
+      plans: { "plan-0": sheetSets.sets("plan-0").map(() => expect.any(Object)) },
+    });
+  });
+
+  it("report a write the full storage refuses again after one retry in the plain words of a failed save, stay unsaved, tell no other tab, and are stored by Retry, which tells them once", async () => {
+    const { session, repository, saves, assets, sheetSets } = await sessionWithHeldSheetSets();
+    repository.failSheetSets = true;
+
+    sheetSets.add("plan-0");
+    repository.settle();
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    repository.settle();
     await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
     const failed = session.view();
+    const clearedOnFailure = assets.cleared;
     const toldOfTheFailure = [...saves.announced];
     repository.failSheetSets = false;
     const retrying = session.retrySave();
@@ -561,10 +684,12 @@ describe("print sheet sets", () => {
     expect({
       fileError: failed.fileError,
       unsavedEdits: failed.unsavedEdits,
+      clearedOnFailure,
     }).toEqual({
       fileError:
         "saving the print sheets failed: this browser's storage for the site is full. They stay in this tab and are saved with the next change.",
       unsavedEdits: true,
+      clearedOnFailure: 1,
     });
     expect(session.view()).toMatchObject({ fileError: null, unsavedEdits: false });
     expect(session.view().world?.save).toBe("saved");
