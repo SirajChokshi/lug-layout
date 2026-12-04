@@ -11,9 +11,11 @@ import type {
 import type { TrackView } from "../edit/track-edit-session.ts";
 import type { TrackLowClearanceView, TrackUnsupportedView } from "../edit/track-world.ts";
 import { heldItem, type HeldItemView } from "../edit/held-item.ts";
+import type { LeftJoinView } from "../edit/placement-hover.ts";
 import type { TablePress } from "../edit/table-tool.ts";
 import {
   itemLabel,
+  leftJoins,
   lineText,
   placementFeedback,
   queuedText,
@@ -142,6 +144,11 @@ function joinsText(joins: number): string {
   return joins > 0 ? ` · joins ${trackEnds(joins)}` : "";
 }
 
+function leavesText(leaves: ReadonlyArray<LeftJoinView>): string {
+  const left = leftJoins(leaves);
+  return left === null ? "" : ` · unjoins from ${left.names}`;
+}
+
 function gestureView(drag: GestureView): HintView {
   switch (drag.kind) {
     case "box":
@@ -157,7 +164,7 @@ function gestureView(drag: GestureView): HintView {
         title: `Moving ${tallyText(drag)}`,
         detail:
           drag.refusal ??
-          `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs${joinsText(drag.trackJoins)}${opensText(drag.opensJoins)}`,
+          `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs${joinsText(drag.trackJoins)}${opensText(drag.opensJoins)}${leavesText(drag.leaves)}`,
         hints: [
           gesture("Release", drag.refusal === null ? "drop" : "leave it"),
           key("rotate", "rotate"),
