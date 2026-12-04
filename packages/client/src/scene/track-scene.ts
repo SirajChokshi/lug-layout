@@ -7,7 +7,13 @@ import {
 import type { BundleLod, TrackPiece } from "@brr/schema/bundle";
 import { TrackGraph, type TrackLayout } from "@brr/domain";
 import { CHUNK_LDU, chunkKey, chunkOf, PLATE_LDU, STUD_LDU, zeta16ToStuds } from "@brr/math";
-import { INSTANCE_MATRIX_FLOATS, SCENE_BACKEND, type ISceneBackend } from "@brr/render";
+import {
+  INSTANCE_MATRIX_FLOATS,
+  SCENE_BACKEND,
+  VIEW_FLOATS,
+  writePerspectiveView,
+  type ISceneBackend,
+} from "@brr/render";
 import { inject, injectable } from "inversify";
 import type { ChunkPartInstances } from "./placements.ts";
 import { withStuds } from "./stud-stream.ts";
@@ -158,6 +164,7 @@ function summarizeTrack(
 
 @injectable()
 export class TrackScene implements ITrackScene {
+  private readonly cameraView = new Float64Array(VIEW_FLOATS);
   private plan = "";
   private centreX = 0;
   private centreZ = 0;
@@ -206,12 +213,15 @@ export class TrackScene implements ITrackScene {
     const angle = t * 2 * Math.PI;
     const distance = this.radius * ORBIT_DISTANCE_FACTOR;
     this.backend.setView(
-      this.centreX + distance * Math.cos(angle),
-      this.radius * ORBIT_ELEVATION_FACTOR,
-      this.centreZ + distance * Math.sin(angle),
-      this.centreX,
-      0,
-      this.centreZ,
+      writePerspectiveView(
+        this.cameraView,
+        this.centreX + distance * Math.cos(angle),
+        this.radius * ORBIT_ELEVATION_FACTOR,
+        this.centreZ + distance * Math.sin(angle),
+        this.centreX,
+        0,
+        this.centreZ,
+      ),
     );
   }
 }

@@ -57,7 +57,12 @@ import {
   type SeamTally,
 } from "./seam-meetings.ts";
 import { trackIssue, TrackIssueRows } from "./track-issue-rows.ts";
-import { unloadedInRoom, unloadedIssue, type UnloadedPoint } from "./unloaded-placements.ts";
+import {
+  pointInRoom,
+  unloadedInRoom,
+  unloadedIssue,
+  type UnloadedPoint,
+} from "./unloaded-placements.ts";
 import type { TrackOutline } from "./track-outline.ts";
 
 type RunOf = (row: number) => ReadonlyArray<TrackOutline> | null;
@@ -109,16 +114,6 @@ function roomUint8(array: Uint8Array<ArrayBuffer>, length: number): Uint8Array<A
 interface RowIssues {
   readonly issues: ReadonlyArray<PlanIssue>;
   readonly written: number;
-}
-
-interface IssueInputs {
-  readonly rows: PlanRows;
-  readonly track: TrackIssueRows;
-  readonly runOf: RunOf;
-  readonly rowWrites: Uint32Array;
-  readonly connections: ConnectionCheck | null;
-  readonly describe: ElementsDescriber | null;
-  readonly unloaded: ReadonlyArray<UnloadedPoint>;
 }
 
 class RegionState {
@@ -190,8 +185,15 @@ class RegionState {
     return bomMappingIssueCount(this.unmappedRebrickable, this.unmappedBrickLink);
   }
 
-  issueList(inputs: IssueInputs): ReadonlyArray<PlanIssue> {
-    const { rows, track, runOf, connections, describe } = inputs;
+  issueList(
+    rows: PlanRows,
+    track: TrackIssueRows,
+    runOf: RunOf,
+    rowWrites: Uint32Array,
+    connections: ConnectionCheck | null,
+    describe: ElementsDescriber | null,
+    unloaded: ReadonlyArray<UnloadedPoint>,
+  ): ReadonlyArray<PlanIssue> {
     if (this.cachedAt === this.issueVersion && this.seamsAt === this.seamVersion) {
       return this.cached;
     }
@@ -204,7 +206,7 @@ class RegionState {
       this.rowIssuesDescribe = describe;
     }
     const issues = [...this.ctx.footprintIssues];
-    for (const point of unloadedInRoom(this.ctx.room, inputs.unloaded)) {
+    for (const point of unloadedInRoom(this.ctx.room, unloaded)) {
       issues.push(unloadedIssue(point));
     }
     bomMappingIssues(this.unmappedRebrickable, this.unmappedBrickLink, issues);
@@ -214,7 +216,7 @@ class RegionState {
     const kept = new Map<number, RowIssues>();
     for (let row = this.flagged.first(); row !== NO_ROW; row = this.flagged.after(rows, row)) {
       if (!dependsOnOtherRows(rows, row)) {
-        const entry = this.issuesOfRow(inputs, row);
+        const entry = this.issuesOfRow(rows, rowWrites, connections, describe, row);
         kept.set(row, entry);
         for (const rowIssue of entry.issues) issues.push(rowIssue);
         continue;
@@ -257,16 +259,18 @@ class RegionState {
     return true;
   }
 
-  private issuesOfRow(inputs: IssueInputs, row: number): RowIssues {
-    const written = inputs.rowWrites[row] ?? 0;
+  private issuesOfRow(
+    rows: PlanRows,
+    rowWrites: Uint32Array,
+    connections: ConnectionCheck | null,
+    describe: ElementsDescriber | null,
+    row: number,
+  ): RowIssues {
+    const written = rowWrites[row] ?? 0;
     const known = this.rowIssues.get(row);
     if (known?.written === written) return known;
     const issues: PlanIssue[] = [];
-    placementIssues(
-      this.ctx,
-      placementOf(inputs.rows, row, null, inputs.connections, inputs.describe),
-      issues,
-    );
+    placementIssues(this.ctx, placementOf(rows, row, null, connections, describe), issues);
     return { issues, written };
   }
 }
@@ -469,19 +473,26 @@ export class PlanEvaluation {
   }
 
   issues(region: number): ReadonlyArray<PlanIssue> {
-    return this.state(region).issueList({
-      rows: this.rows,
-      track: this.trackIssues,
-      runOf: this.runOf,
-      rowWrites: this.rowWrites,
-      connections: this.connections,
-      describe: this.describe,
-      unloaded: this.unloaded,
-    });
+    return this.state(region).issueList(
+      this.rows,
+      this.trackIssues,
+      this.runOf,
+      this.rowWrites,
+      this.connections,
+      this.describe,
+      this.unloaded,
+    );
   }
 
   unloadedCount(region: number): number {
-    return unloadedInRoom(this.state(region).ctx.room, this.unloaded).length;
+    const { room } = this.state(region).ctx;
+    const unloaded = this.unloaded;
+    let count = 0;
+    for (let i = 0; i < unloaded.length; i++) {
+      const point = unloaded[i];
+      if (point !== undefined && pointInRoom(room, point.x, point.z)) count++;
+    }
+    return count;
   }
 
   setUnloaded(points: ReadonlyArray<UnloadedPoint>): void {
@@ -610,7 +621,8 @@ export class PlanEvaluation {
       }
     }
     if (this.trackRuns.length < nextCount) this.trackRuns = new Int32Array(nextCount * 2);
-    this.trackRuns.set(next.subarray(0, nextCount));
+    const runs = this.trackRuns;
+    for (let piece = 0; piece < nextCount; piece++) runs[piece] = next[piece] ?? NO_RUN;
     this.trackRunCount = nextCount;
     const known = this.runOutlines;
     if (known) for (let run = 0; run < size; run++) if (changed[run] === 1) known.delete(run);

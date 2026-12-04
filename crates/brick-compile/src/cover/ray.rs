@@ -1,4 +1,4 @@
-use crate::affine::Vec3;
+use brick_math::affine::Vec3;
 
 pub(super) const HIT_EPSILON: f64 = 1e-9;
 const EDGE_TOLERANCE: f64 = 1e-9;
