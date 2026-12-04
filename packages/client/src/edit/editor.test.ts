@@ -14760,8 +14760,7 @@ it("lays a 9V curve held over a user's own MILS module's studded plates on the c
   });
 }, 120_000);
 
-const BASEPLATE_OVERLAP =
-  "my-single-baseplate.ldr overlaps Baseplate 32 x 32 in my-single-baseplate.ldr";
+const BASEPLATE_OVERLAP = "my-single-baseplate.ldr overlaps my-single-baseplate.ldr";
 const MY_SIXTEEN_PLATE = [
   "0 My sixteen plate",
   "0 Name: my-sixteen-plate.ldr",
