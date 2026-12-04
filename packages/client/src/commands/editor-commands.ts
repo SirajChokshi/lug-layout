@@ -4,7 +4,7 @@ import type { GroundDirection, IEditorCamera } from "../camera/editor-camera.ts"
 import type { EditorSnapshot, IEditor } from "../edit/editor.ts";
 import { defaultTrackTool } from "../edit/track-edit-session.ts";
 import { placementModeSwitchEnabled, togglePlacementMode } from "../edit/placement-mode.ts";
-import type { ITrainPlay, PlaySnapshot } from "../play/train-play.ts";
+import { playing, type ITrainPlay, type PlaySnapshot } from "../play/train-play.ts";
 import { KEY_FOR_SLOT } from "./hotbar.ts";
 import { chordMatches, type KeyChord, type KeyInput } from "./key-chord.ts";
 import { shellModeOffered, type ShellMode } from "./shell-mode.ts";
@@ -711,8 +711,19 @@ const CAMERA_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
   "toggle-grid",
 ]);
 
+const TOOL_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
+  "draw-track",
+  "measure",
+  "draw-tables",
+  "zone-tool",
+  "label-tool",
+  "ruler-tool",
+]);
+
 export function runsDuringPlay(id: CommandId): boolean {
-  return isShellCommand(id) || isPlayCommand(id) || CAMERA_COMMANDS.has(id);
+  return (
+    isShellCommand(id) || isPlayCommand(id) || CAMERA_COMMANDS.has(id) || TOOL_COMMANDS.has(id)
+  );
 }
 
 export function playCommandEnabled(id: PlayCommandId, play: PlaySnapshot | undefined): boolean {
@@ -778,13 +789,14 @@ export function commandEnabled(
   }
   if (snapshot.status !== "ready") return false;
   if (isPlayCommand(id)) return playCommandEnabled(id, play);
-  if (play?.status === "running" && !runsDuringPlay(id)) return false;
+  if (play !== undefined && playing(play.status) && !runsDuringPlay(id)) return false;
   switch (id) {
     case "cancel":
       return (
         snapshot.gesture !== null ||
         snapshot.fillDraft !== null ||
         snapshot.armedTable !== null ||
+        snapshot.drawingAisles ||
         snapshot.noteTool?.draft != null ||
         snapshot.noteTool?.selected != null
       );
@@ -1140,18 +1152,12 @@ export function runEditorAction(
   }
 }
 
-export function startPlay(editor: IEditor, play: ITrainPlay): void {
-  if (editor.snapshot().studChecks > 0) return;
-  editor.chooseItem(null);
-  void play.start();
-}
-
-export function runPlayAction(editor: IEditor, play: ITrainPlay, id: PlayCommandId): void {
+export function runPlayAction(play: ITrainPlay, id: PlayCommandId): void {
   const { status, targetLduPerS } = play.snapshot();
   switch (id) {
     case "play":
-      if (status === "running") play.stop();
-      else startPlay(editor, play);
+      if (status === "idle") void play.start();
+      else play.stop();
       return;
     case "throttle-up":
       play.drive(targetLduPerS + PLAY_THROTTLE_STEP_LDU_PER_S);

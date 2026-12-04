@@ -11,9 +11,11 @@ import type {
 import type { TrackView } from "../edit/track-edit-session.ts";
 import type { TrackLowClearanceView, TrackUnsupportedView } from "../edit/track-world.ts";
 import { heldItem, type HeldItemView } from "../edit/held-item.ts";
+import type { LeftJoinView } from "../edit/placement-hover.ts";
 import type { TablePress } from "../edit/table-tool.ts";
 import {
   itemLabel,
+  leftJoins,
   lineText,
   placementFeedback,
   queuedText,
@@ -112,12 +114,6 @@ export function tallyText(tally: SelectionTally): string {
   return parts.length === 0 ? counted(0, "model", "models") : parts.join(" and ");
 }
 
-function withOpens(detail: string | null, joins: number): string | null {
-  if (joins === 0) return detail;
-  const opens = `opens ${counted(joins, "join", "joins")}`;
-  return detail === null ? opens : `${detail} · ${opens}`;
-}
-
 function oneItem({ primary, members }: SelectionView): boolean {
   return members.every((member) => member.item === primary.item);
 }
@@ -136,12 +132,26 @@ function tableStopText(table: number | null): string | null {
   return table === null ? null : `stops at table ${table}`;
 }
 
+function opensNote(joins: number): string | null {
+  return joins > 0 ? `opens ${counted(joins, "join", "joins")}` : null;
+}
+
+function opensText(joins: number): string {
+  const note = opensNote(joins);
+  return note === null ? "" : ` · ${note}`;
+}
+
 function trackEnds(joins: number): string {
   return counted(joins, "track end", "track ends");
 }
 
 function joinsText(joins: number): string {
   return joins > 0 ? ` · joins ${trackEnds(joins)}` : "";
+}
+
+function leavesText(leaves: ReadonlyArray<LeftJoinView>): string {
+  const left = leftJoins(leaves);
+  return left === null ? "" : ` · unjoins from ${left.names}`;
 }
 
 function gestureView(drag: GestureView): HintView {
@@ -159,10 +169,7 @@ function gestureView(drag: GestureView): HintView {
         title: `Moving ${tallyText(drag)}`,
         detail:
           drag.refusal ??
-          withOpens(
-            `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs${joinsText(drag.trackJoins)}`,
-            drag.opensJoins,
-          ),
+          `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs${joinsText(drag.trackJoins)}${opensText(drag.opensJoins)}${leavesText(drag.leaves)}`,
         hints: [
           gesture("Release", drag.refusal === null ? "drop" : "leave it"),
           key("rotate", "rotate"),
@@ -491,11 +498,12 @@ function heldPieceView(track: TrackView): HintView | null {
         ? "attaches exactly"
         : null;
   const outOfStep = held.offJointStuds === null ? null : outOfStepText(held.offJointStuds);
+  const notes = [fit, outOfStep, held.otherBrush].filter((note) => note !== null);
   const shown = withTableFit(
     {
       tone: blocked ? "warn" : outOfStep !== null ? "caution" : "place",
       title: `Holding ${held.label}`,
-      detail: fit !== null && outOfStep !== null ? `${fit}; ${outOfStep}` : (outOfStep ?? fit),
+      detail: notes.length > 0 ? notes.join("; ") : null,
     },
     track,
   );
@@ -870,6 +878,18 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
           ],
         };
       }
+      if (snapshot.drawingAisles) {
+        return {
+          tone: "place",
+          title: "Drawing aisles",
+          detail: null,
+          hints: [
+            gesture("Drag", tablePressText(snapshot.tablePress)),
+            key("undo", "undo"),
+            key("cancel", "done"),
+          ],
+        };
+      }
       return {
         tone: "place",
         title: "Drawing tables",
@@ -912,7 +932,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
           detail:
             snapshot.selectionRefusal ??
             snapshot.selectionNote ??
-            withOpens(null, snapshot.selectionOpensJoins),
+            opensNote(snapshot.selectionOpensJoins),
           hints: [
             gesture("Drag one", "move them all"),
             gesture("Shift-click", "add or take out"),
@@ -933,12 +953,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
           detail:
             snapshot.selectionRefusal ??
             snapshot.selectionNote ??
-            withOpens(
-              primary.kind === "track"
-                ? "laid track"
-                : `${primary.rot * DEGREES_PER_QUARTER_TURN}°`,
-              snapshot.selectionOpensJoins,
-            ),
+            `${primary.kind === "track" ? "laid track" : `${primary.rot * DEGREES_PER_QUARTER_TURN}°`}${opensText(snapshot.selectionOpensJoins)}`,
           hints: [
             gesture("Drag", "move"),
             gesture("Shift-click", "add more"),
