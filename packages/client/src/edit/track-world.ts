@@ -120,7 +120,7 @@ export interface UnsupportedTrack {
 
 export type TrackBundle = Pick<
   BundleIndex,
-  "trackCatalog" | "trackShapes" | "levelCrossing" | "compiler"
+  "trackCatalog" | "trackShapes" | "trackBrushes" | "levelCrossing" | "compiler"
 >;
 
 interface CrossingInputs {
@@ -763,6 +763,7 @@ export class TrackWorld implements ITrackWorld {
   private newDrawing(bundle: TrackBundle): TrackDrawing {
     const drawing = new TrackDrawing(bundle, this.catalog.parts(), this.catalog.colors());
     drawing.adoptPieces(this.derived);
+    if (this.track) drawing.useSystem(this.track.activeSystem);
     return drawing;
   }
 
