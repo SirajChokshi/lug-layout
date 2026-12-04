@@ -95,6 +95,8 @@ test("a read-only second tab on a world holding a user's own model shows each ed
   const readBefore = await worldPartsList(readerTab);
   expect(readBefore).toBe(await worldPartsList(page));
 
+  await reader.escape();
+  await expect(reader.root).toHaveAttribute("data-selection", "");
   await owner.chooseMode("build");
   await owner.placeAt(signalBox.item, NEXT_MODEL_AT);
   await owner.escape();
