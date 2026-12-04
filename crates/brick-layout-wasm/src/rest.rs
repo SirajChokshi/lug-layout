@@ -3,12 +3,12 @@ use brick_layout::{Block, FlatTop, PartKey, PlacementId, Rest, RestError, RestFa
 use crate::lattice::{At, BAD_POSE, BAD_STAGING};
 use crate::state::State;
 
-pub const UNKNOWN_RESTS: i32 = -60;
-pub const REST_UNKNOWN_PART: i32 = -61;
-pub const REST_UNKNOWN_PLACEMENT: i32 = -62;
-pub const REST_PLACED_TWICE: i32 = -63;
-pub const REST_PART_PLACED: i32 = -64;
-pub const REST_BAD_BLOCK: i32 = -65;
+pub const UNKNOWN_RESTS: i32 = -70;
+pub const REST_UNKNOWN_PART: i32 = -71;
+pub const REST_UNKNOWN_PLACEMENT: i32 = -72;
+pub const REST_PLACED_TWICE: i32 = -73;
+pub const REST_PART_PLACED: i32 = -74;
+pub const REST_BAD_BLOCK: i32 = -75;
 
 const TOP_WORDS: usize = 3;
 const BLOCK_WORDS: usize = 8;
