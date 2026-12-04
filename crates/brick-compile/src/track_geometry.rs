@@ -14,6 +14,7 @@ use crate::interlock::{
     bands_identify, end_shape, interlock_classes, interlocking_system, published_ends, EndShape,
     FaceRefusal, FaceTriangle, InterlockClasses, PublishedEnd,
 };
+use crate::ldraw::header_of;
 use crate::measured_curve::{measure_curve, CurveMeasurement};
 use crate::measured_piece::{
     build_measured_curve, measured_curve_faces, MeasuredOutcome, MeasuredReason,
@@ -248,16 +249,6 @@ fn strings(request: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn title_of(source: &str) -> String {
-    let first = source.split('\n').next().unwrap_or("");
-    let tokens: Vec<&str> = first.split_whitespace().collect();
-    if tokens.first() == Some(&"0") {
-        tokens[1..].join(" ")
-    } else {
-        String::new()
-    }
-}
-
 fn part_source<'a, L: Library>(library: &'a L, part: &str) -> Option<&'a str> {
     let name = format!("{part}.dat").to_lowercase();
     ["parts", "p"]
@@ -299,7 +290,14 @@ impl<'a, L: Library> Geometry<'a, L> {
         let flat = flat_polygons_of(&tree);
         let ends = end_faces_of(&tree);
         let source = part_source(self.library, part).unwrap_or("");
-        let piece = build_track_piece(part, source, &title_of(source), &ends, &flat, rails)?;
+        let piece = build_track_piece(
+            part,
+            source,
+            &header_of(source).shown_title(part),
+            &ends,
+            &flat,
+            rails,
+        )?;
         let shapes = ends
             .iter()
             .map(|end| end_shape(&tree, &flat, end))
@@ -866,7 +864,14 @@ fn import_part<L: Library>(
     let flat = flat_polygons_of(&tree);
     let gate = gate_json(&flat, &ends, inputs);
     let source = part_source(geometry.library, part).unwrap_or("");
-    let built = build_track_piece(part, source, &title_of(source), &ends, &flat, &inputs.rails);
+    let built = build_track_piece(
+        part,
+        source,
+        &header_of(source).shown_title(part),
+        &ends,
+        &flat,
+        &inputs.rails,
+    );
     let mut row = json!({ "part": part, "faceEnds": ends.len(), "gate": gate, "placed": placed });
     let offered = match built {
         Err(refusal) => {
