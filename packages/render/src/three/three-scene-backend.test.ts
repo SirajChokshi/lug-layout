@@ -1,3 +1,4 @@
+import { plasticColors } from "../palette-colors.test-support.ts";
 import {
   INHERIT_COLOR,
   type PartAsset,
@@ -9,6 +10,7 @@ import { Session } from "node:inspector/promises";
 import { GCProfiler, getHeapSpaceStatistics, type HeapSpaceStatistics } from "node:v8";
 import {
   Box3,
+  Color,
   InstancedBufferGeometry,
   InstancedMesh,
   InterleavedBufferAttribute,
@@ -17,6 +19,7 @@ import {
   Matrix4,
   Mesh,
   Object3D,
+  SRGBColorSpace,
   Vector3,
   type BufferGeometry,
   type Camera,
@@ -41,7 +44,9 @@ import type {
 } from "../scene-backend.ts";
 import { CAMERA_FOV_DEGREES } from "../scene-backend.ts";
 import { CUE_OPEN_SRGB, CUE_SELECTION_HALO_SRGB, CUE_SELECTION_SRGB } from "../design-tokens.ts";
+import { finishIndexOf } from "../scene-backend.ts";
 import { edgeIdOf } from "./edge-ids.ts";
+import { FINISH_LOOKS } from "./finish-looks.ts";
 import { studBasisIndexOf } from "./instance-page.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
 import { STUD_FLAT_PITCH_PX } from "./stud-detail.ts";
@@ -105,9 +110,7 @@ function chunkOf(partIndex: number): ChunkInstances {
 function palette(parts: ReadonlyArray<PartAsset>): PartPalette {
   return {
     detailed: { parts, studPrimitives: [] },
-    colorsSrgb: Uint8Array.of(200, 0, 0),
-    colorsAlpha: Uint8Array.of(255),
-    colorsEdgeSrgb: new Uint8Array(3),
+    colors: plasticColors(Uint8Array.of(200, 0, 0), Uint8Array.of(255)),
     ldrawColors: new Map([[RED, { srgb: 0xc80000, alpha: 255 }]]),
   };
 }
@@ -612,9 +615,7 @@ function edgeBackend(): ThreeSceneBackend {
   const backend = new ThreeSceneBackend();
   backend.setPalette({
     detailed: { parts: [part("a", 20)], studPrimitives: [stud()] },
-    colorsSrgb: TWO_COLOURS_SRGB,
-    colorsAlpha: Uint8Array.of(OPAQUE, OPAQUE),
-    colorsEdgeSrgb: new Uint8Array(TWO_COLOURS_SRGB.length),
+    colors: plasticColors(TWO_COLOURS_SRGB, Uint8Array.of(OPAQUE, OPAQUE)),
     ldrawColors: new Map([[RED, { srgb: 0xc80000, alpha: OPAQUE }]]),
   });
   backend.setFarStuds([stud()]);
@@ -842,24 +843,21 @@ it("draws a chunk's studs while any of them could show detail, and skips them on
   expect({ fading, flat }).toEqual({ fading: 1, flat: 0 });
 });
 
-it("keeps edge ids when colours are appended, and refuses colours that change which colours share an alpha slot", () => {
+it("keeps edge ids when colours are appended, and refuses colours that change which colours share an look slot", () => {
   const backend = edgeBackend();
   backend.forceTier("near");
   backend.setChunk(1, partsAndStudAt(0, 0));
   backend.setColors(
-    Uint8Array.of(...TWO_COLOURS_SRGB, 0, 200, 0),
-    Uint8Array.of(OPAQUE, OPAQUE, TRANSLUCENT),
-    new Uint8Array(TWO_COLOURS_SRGB.length + 3),
+    plasticColors(
+      Uint8Array.of(...TWO_COLOURS_SRGB, 0, 200, 0),
+      Uint8Array.of(OPAQUE, OPAQUE, TRANSLUCENT),
+    ),
   );
   const meshes = drawnMeshes(backend).map((mesh) => mesh.id);
 
   expect(drawnEdgeIds(backend)).toEqual([2048, 4096]);
   expect(() =>
-    backend.setColors(
-      TWO_COLOURS_SRGB,
-      Uint8Array.of(OPAQUE, TRANSLUCENT),
-      new Uint8Array(TWO_COLOURS_SRGB.length),
-    ),
+    backend.setColors(plasticColors(TWO_COLOURS_SRGB, Uint8Array.of(OPAQUE, TRANSLUCENT))),
   ).toThrow("setColors may only append colours");
   expect(drawnMeshes(backend).map((mesh) => mesh.id)).toEqual(meshes);
 });
@@ -879,6 +877,86 @@ function chunkKeysInSceneOrder(backend: ThreeSceneBackend): number[] {
   });
   return keys;
 }
+
+const PLASTIC_RED = 0;
+const CHROME_SILVER = 1;
+const GLOW = 2;
+const SPECKLE_COPPER = 3;
+const FINISHED_SRGB = Uint8Array.of(0xb4, 0, 0, 0xce, 0xce, 0xce, 0xe0, 0xff, 0xb0, 0, 0, 0);
+const COPPER_GRAIN_SRGB = [0xab, 0x60, 0x38] as const;
+const COPPER_GRAIN_FRACTION = 0.4;
+const GLOW_LUMINANCE = 15;
+
+function finishedBackend(): ThreeSceneBackend {
+  const colors = plasticColors(FINISHED_SRGB, Uint8Array.of(OPAQUE, OPAQUE, OPAQUE, OPAQUE));
+  colors.finish[CHROME_SILVER] = finishIndexOf("chrome");
+  colors.luminance[GLOW] = GLOW_LUMINANCE;
+  colors.grainSrgb.set(COPPER_GRAIN_SRGB, SPECKLE_COPPER * COPPER_GRAIN_SRGB.length);
+  colors.grainFraction[SPECKLE_COPPER] = COPPER_GRAIN_FRACTION;
+  const backend = new ThreeSceneBackend();
+  backend.setPalette({
+    detailed: { parts: [part("a", 20)], studPrimitives: [stud()] },
+    colors,
+    ldrawColors: new Map([[RED, { srgb: 0xb40000, alpha: OPAQUE }]]),
+  });
+  backend.forceTier("near");
+  const colorIndex = Uint16Array.of(PLASTIC_RED, CHROME_SILVER, GLOW, SPECKLE_COPPER);
+  backend.setChunk(1, {
+    originX: 0,
+    originZ: 0,
+    count: colorIndex.length,
+    partIndex: new Uint16Array(colorIndex.length),
+    colorIndex,
+    matrices: Float32Array.from(Array.from(colorIndex, () => IDENTITY).flat()),
+    studs: NO_STUDS,
+  });
+  return backend;
+}
+
+function linearOf(srgb: ReadonlyArray<number>): ReadonlyArray<number> {
+  const color = new Color().setRGB(
+    (srgb[0] ?? 0) / 255,
+    (srgb[1] ?? 0) / 255,
+    (srgb[2] ?? 0) / 255,
+    SRGBColorSpace,
+  );
+  return [color.r, color.g, color.b];
+}
+
+it("draws each finish apart from plastic of the same alpha, in its look, glows a colour with luminance and mixes a speckle's grain into its colour", () => {
+  const bodies = drawnMeshes(finishedBackend()).filter(
+    (mesh): mesh is InstancedMesh => mesh instanceof InstancedMesh && mesh.instanceColor !== null,
+  );
+  const drawn = bodies.flatMap((mesh) => {
+    const material = mesh.material as MeshStandardNodeMaterial;
+    const colors = mesh.instanceColor?.array ?? [];
+    return Array.from({ length: mesh.count }, (_, i) => ({
+      color: Array.from(colors.slice(i * 3, i * 3 + 3), (c) => +c.toFixed(6)),
+      metalness: material.metalness,
+      roughness: material.roughness,
+      glows: material.emissiveNode !== null,
+      material: material.id,
+    }));
+  });
+  const chrome = drawn.find(({ metalness }) => metalness === FINISH_LOOKS.chrome.metalness);
+  const speckle = linearOf(COPPER_GRAIN_SRGB).map((c) => +(c * COPPER_GRAIN_FRACTION).toFixed(6));
+
+  expect({
+    instances: drawn.length,
+    chrome: chrome && { metalness: chrome.metalness, roughness: chrome.roughness },
+    plasticMetalness: drawn.filter(({ metalness }) => metalness === 0).length,
+    glowing: drawn.filter(({ glows }) => glows).length,
+    chromeShares: drawn.filter(({ material }) => material === chrome?.material).length,
+    speckle: drawn.some(({ color }) => color.join() === speckle.join()),
+  }).toEqual({
+    instances: 4,
+    chrome: { metalness: FINISH_LOOKS.chrome.metalness, roughness: FINISH_LOOKS.chrome.roughness },
+    plasticMetalness: 3,
+    glowing: 1,
+    chromeShares: 1,
+    speckle: true,
+  });
+});
 
 it("keeps chunk groups in chunk-key order whatever order they were built and rebuilt in", () => {
   const rebuiltOnArrival = edgeBackend();
@@ -1294,9 +1372,7 @@ function untieredBackend(): ThreeSceneBackend {
   const backend = new ThreeSceneBackend();
   backend.setPalette({
     detailed: { parts: [part("a", 20)], studPrimitives: [stud()] },
-    colorsSrgb: TWO_COLOURS_SRGB,
-    colorsAlpha: Uint8Array.of(OPAQUE, OPAQUE),
-    colorsEdgeSrgb: new Uint8Array(TWO_COLOURS_SRGB.length),
+    colors: plasticColors(TWO_COLOURS_SRGB, Uint8Array.of(OPAQUE, OPAQUE)),
     ldrawColors: new Map([[RED, { srgb: 0xc80000, alpha: OPAQUE }]]),
   });
   return backend;

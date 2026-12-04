@@ -64,6 +64,7 @@ import {
   type NeededMeshListener,
   type PaletteLevel,
   type PartMeshUpdate,
+  type PaletteColors,
   type PartPalette,
   type NoteShapes,
   type PlanOverlay,
@@ -86,6 +87,7 @@ import { CHUNK_LDU, chunkOf } from "@brr/math";
 import { type ChunkNeeds, ChunkNeedsBuilder } from "./chunk-needs.ts";
 import { GpuBufferTally } from "./gpu-buffer-tally.ts";
 import { webGlCommandsDone } from "./gpu-fence.ts";
+import { startRetryingRefusedContexts } from "./webgl-start.ts";
 import { startWebGpu } from "./webgpu-start.ts";
 import { DisplayGround } from "./display-ground.ts";
 import { GuideLines } from "./guide-lines.ts";
@@ -100,7 +102,7 @@ import {
   linearColorsOf,
   matricesOf,
   pageOf,
-  preservesAlphaSlotSharing,
+  preservesLookSlotSharing,
   regroupedPage,
   studBasisAndColorIndexOf,
   studTranslationsOf,
@@ -142,7 +144,10 @@ import {
   ColorIndexedMesh,
   LOOKUP_TEXELS_PER_ROW,
   OPAQUE_ALPHA,
+  OPAQUE_PLASTIC,
   PlasticMaterials,
+  materialLookOf,
+  type MaterialLook,
   UNTINTED,
   type MaterialTint,
   type StudLookups,
@@ -461,6 +466,7 @@ function disposeInstancedChildren(layer: Group): void {
 }
 
 const LOOKUP_TEXEL_FLOATS = 4;
+const LUMINANCE_FULL = 255;
 
 function lookupTexture(data: Float32Array): DataTexture {
   const texels = data.length / LOOKUP_TEXEL_FLOATS;
@@ -502,6 +508,27 @@ function linearFromSrgb(srgb: Uint8Array, scratch: Color): Float32Array<ArrayBuf
     linear[o + 2] = scratch.b;
   }
   return linear;
+}
+
+function grainMixed(
+  base: Float32Array<ArrayBuffer>,
+  grain: Float32Array,
+  fraction: Float32Array,
+): Float32Array<ArrayBuffer> {
+  for (let o = 0; o < base.length; o++) {
+    const f = fraction[Math.floor(o / COLOR_CHANNELS)] ?? 0;
+    base[o] = (base[o] ?? 0) * (1 - f) + (grain[o] ?? 0) * f;
+  }
+  return base;
+}
+
+function glowOf(linear: Float32Array, luminance: Uint8Array): Float32Array {
+  const glow = new Float32Array(linear.length);
+  for (let o = 0; o < linear.length; o++) {
+    glow[o] =
+      (linear[o] ?? 0) * ((luminance[Math.floor(o / COLOR_CHANNELS)] ?? 0) / LUMINANCE_FULL);
+  }
+  return glow;
 }
 
 function opaqueLookup(linear: Float32Array, colorCount: number): Float32Array {
@@ -714,6 +741,7 @@ interface ThumbnailStage {
   readonly renderer: WebGPURenderer;
   readonly scene: Scene;
   readonly camera: PerspectiveCamera;
+  readonly materials: PlasticMaterials;
 }
 
 const THUMBNAIL_FOV_DEGREES = 30;
@@ -721,22 +749,26 @@ const THUMBNAIL_VIEW = new Vector3(0.9, 0.85, 1.15).normalize();
 const THUMBNAIL_MARGIN = 1.04;
 const THUMBNAIL_DEPTH_SLACK = 2;
 
-interface AlphaSlots {
-  readonly alphaSlots: number[];
-  readonly colorAlphaSlot: Uint8Array<ArrayBuffer>;
+interface LookSlots {
+  readonly slotLooks: MaterialLook[];
+  readonly colorLookSlot: Uint8Array<ArrayBuffer>;
 }
 
-function alphaSlotsOf(colorsSrgb: Uint8Array, colorsAlpha: Uint8Array): AlphaSlots {
-  const colorCount = colorsSrgb.length / COLOR_CHANNELS;
-  const alphaSlots = [OPAQUE_ALPHA];
-  const colorAlphaSlot = new Uint8Array(colorCount);
+function lookSlotsOf(colors: PaletteColors): LookSlots {
+  const colorCount = colors.srgb.length / COLOR_CHANNELS;
+  const slotLooks = [OPAQUE_PLASTIC];
+  const colorLookSlot = new Uint8Array(colorCount);
   for (let c = 0; c < colorCount; c++) {
-    const alpha = colorsAlpha[c] ?? OPAQUE_ALPHA;
-    let slot = alphaSlots.indexOf(alpha);
-    if (slot < 0) slot = alphaSlots.push(alpha) - 1;
-    colorAlphaSlot[c] = slot;
+    const look = materialLookOf(
+      colors.alpha[c] ?? OPAQUE_ALPHA,
+      colors.finish[c] ?? OPAQUE_PLASTIC.finish,
+      (colors.luminance[c] ?? 0) > 0,
+    );
+    let slot = slotLooks.findIndex((shown) => shown.key === look.key);
+    if (slot < 0) slot = slotLooks.push(look) - 1;
+    colorLookSlot[c] = slot;
   }
-  return { alphaSlots, colorAlphaSlot };
+  return { slotLooks, colorLookSlot };
 }
 
 function addContainerGroup(parent: Object3D): Group {
@@ -781,6 +813,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     studBasisTexture: texture(lookupTexture(new Float32Array(LOOKUP_TEXEL_FLOATS))),
     linearColorTexture: texture(lookupTexture(new Float32Array(LOOKUP_TEXEL_FLOATS))),
     linearEdgeTexture: texture(lookupTexture(new Float32Array(LOOKUP_TEXEL_FLOATS))),
+    linearGlowTexture: texture(lookupTexture(new Float32Array(LOOKUP_TEXEL_FLOATS))),
     studPitchPxAtUnitDistance: uniform(STUD_PITCH_LDU),
   };
   private studBases = new StudBasisTable();
@@ -875,8 +908,8 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private farModelList: FarModelNode[] = [];
   private readonly farModelMatrix = new Float32Array(MATRIX4_FLOATS);
   private linearColors = new Float32Array(0);
-  private alphaSlots: number[] = [OPAQUE_ALPHA];
-  private colorAlphaSlot = new Uint8Array(0);
+  private slotLooks: MaterialLook[] = [OPAQUE_PLASTIC];
+  private colorLookSlot = new Uint8Array(0);
   private readonly chunks = new Map<number, ChunkRecord>();
   private readonly vehicles = new Map<number, VehicleRecord>();
   private chunkList: ChunkRecord[] = [];
@@ -913,13 +946,16 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   async init(config: SceneBackendConfig): Promise<BackendInfo> {
     const webGpu = config.api === "webgpu" ? await startWebGpu() : null;
     const webGpuFailure = webGpu?.kind === "failed" ? webGpu.reason : null;
-    const renderer = new WebGPURenderer({
-      canvas: config.canvas,
-      antialias: config.antialias,
-      forceWebGL: config.api === "webgl2" || webGpuFailure !== null,
-      ...(webGpu?.kind === "device" ? { device: webGpu.device } : {}),
-    });
-    await renderer.init();
+    const renderer = await startRetryingRefusedContexts(
+      config.canvas,
+      () =>
+        new WebGPURenderer({
+          canvas: config.canvas,
+          antialias: config.antialias,
+          forceWebGL: config.api === "webgl2" || webGpuFailure !== null,
+          ...(webGpu?.kind === "device" ? { device: webGpu.device } : {}),
+        }),
+    );
     this.watchForFailure(renderer, config.canvas);
     this.watchBuffers(renderer);
     renderer.info.autoReset = false;
@@ -978,8 +1014,12 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     sun.position.copy(SUN_DIRECTION);
     this.scene.add(sun, sun.target);
     if (look.plastic) {
-      this.scene.environment = skyEnvironment(renderer);
+      const environment = skyEnvironment(renderer);
+      this.scene.environment = environment;
       this.scene.environmentIntensity = ENVIRONMENT_INTENSITY;
+      for (const materials of [this.materials, this.shellMaterials, this.ghostMaterials]) {
+        materials.setEnvironment(environment, ENVIRONMENT_INTENSITY);
+      }
       this.scene.add(new HemisphereLight(FILL_SKY_COLOR, FILL_GROUND_COLOR, FILL_INTENSITY));
     } else {
       this.scene.add(new HemisphereLight(SKY_COLOR, GROUND_BOUNCE_COLOR, HEMISPHERE_INTENSITY));
@@ -1212,38 +1252,42 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.tiered = palette.far !== undefined;
     this.partBounds = new Float32Array(palette.detailed.parts.length * BOUNDS_FLOATS);
     palette.detailed.parts.forEach((part, p) => this.setPartBounds(p, part));
-    this.installColors(palette.colorsSrgb, palette.colorsAlpha, palette.colorsEdgeSrgb);
+    this.installColors(palette.colors);
   }
 
-  private installColors(
-    colorsSrgb: Uint8Array,
-    colorsAlpha: Uint8Array,
-    colorsEdgeSrgb: Uint8Array,
-  ): void {
-    const colorCount = colorsSrgb.length / COLOR_CHANNELS;
-    this.linearColors = linearFromSrgb(colorsSrgb, this.scratchColor);
-    const slots = alphaSlotsOf(colorsSrgb, colorsAlpha);
-    this.alphaSlots = slots.alphaSlots;
-    this.colorAlphaSlot = slots.colorAlphaSlot;
+  private installColors(colors: PaletteColors): void {
+    const colorCount = colors.srgb.length / COLOR_CHANNELS;
+    this.linearColors = grainMixed(
+      linearFromSrgb(colors.srgb, this.scratchColor),
+      linearFromSrgb(colors.grainSrgb, this.scratchColor),
+      colors.grainFraction,
+    );
+    const slots = lookSlotsOf(colors);
+    this.slotLooks = slots.slotLooks;
+    this.colorLookSlot = slots.colorLookSlot;
     refreshLookup(this.studLookups.linearColorTexture, opaqueLookup(this.linearColors, colorCount));
     refreshLookup(
       this.studLookups.linearEdgeTexture,
-      opaqueLookup(linearFromSrgb(colorsEdgeSrgb, this.scratchColor), colorCount),
+      opaqueLookup(linearFromSrgb(colors.edgeSrgb, this.scratchColor), colorCount),
+    );
+    refreshLookup(
+      this.studLookups.linearGlowTexture,
+      opaqueLookup(glowOf(this.linearColors, colors.luminance), colorCount),
     );
   }
 
-  setColors(colorsSrgb: Uint8Array, colorsAlpha: Uint8Array, colorsEdgeSrgb: Uint8Array): void {
-    const { colorAlphaSlot } = alphaSlotsOf(colorsSrgb, colorsAlpha);
-    if (!this.everyPage((page) => preservesAlphaSlotSharing(page, colorAlphaSlot))) {
+  setColors(colors: PaletteColors): void {
+    const { colorLookSlot } = lookSlotsOf(colors);
+    if (!this.everyPage((page) => preservesLookSlotSharing(page, colorLookSlot))) {
       throw new Error(
-        "setColors may only append colours: an existing colour would change which colours share its alpha slot",
+        "setColors may only append colours: an existing colour would change which colours share its look slot",
       );
     }
     this.changed = true;
-    this.installColors(colorsSrgb, colorsAlpha, colorsEdgeSrgb);
+    this.installColors(colors);
     this.rebuildPages(
       () => true,
-      (page) => regroupedPage(page, this.linearColors, this.colorAlphaSlot),
+      (page) => regroupedPage(page, this.linearColors, this.colorLookSlot),
     );
   }
 
@@ -1352,7 +1396,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   }
 
   private pageFor(instances: ChunkInstances): InstancePage {
-    const page = pageOf(instances, this.linearColors, this.colorAlphaSlot, this.studBases);
+    const page = pageOf(instances, this.linearColors, this.colorLookSlot, this.studBases);
     if (this.studBases.count !== this.uploadedStudBases) {
       refreshLookup(this.studLookups.studBasisTexture, this.studBases.columns);
       this.uploadedStudBases = this.studBases.count;
@@ -2087,7 +2131,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     materials: PlasticMaterials,
   ): MeshStandardNodeMaterial {
     if (meshes.kind[row] === MESH_KIND_BODY) {
-      return materials.instanceColored(this.alphaSlots[meshes.alphaSlot[row] ?? 0] ?? OPAQUE_ALPHA);
+      return materials.instanceColored(this.slotLookOf(meshes.lookSlot[row] ?? 0));
     }
     const fixed = level.parts[meshes.shape[row] ?? 0]?.fixed[meshes.geometryIndex[row] ?? 0];
     return materials.vertexColored(fixed?.alpha ?? OPAQUE_ALPHA);
@@ -2198,8 +2242,8 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     const detailedPrimitive = this.detailedLevel.studs[primitive];
     if (!detailedPrimitive)
       throw new Error(`mesh row ${row} names a stud primitive that is missing`);
-    const alpha = this.alphaSlots[meshes.alphaSlot[row] ?? 0] ?? OPAQUE_ALPHA;
-    const material = materials.basisInstanced(alpha);
+    const look = this.slotLookOf(meshes.lookSlot[row] ?? 0);
+    const material = materials.basisInstanced(look);
     const translations = new InstancedBufferAttribute(
       studTranslationsOf(page, start, end),
       TRANSLATION_FLOATS,
@@ -2223,8 +2267,12 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     const shell = studGeometry(shellSource, translations, basisAndColorIndex);
     mesh.geometry = shell;
     this.fillSphere(mesh, shellSource, MESH_KIND_STUD, start, count, reuse);
-    swaps.capture(row, "shell", shell, shellMaterials.basisInstanced(alpha), mesh.boundingSphere);
+    swaps.capture(row, "shell", shell, shellMaterials.basisInstanced(look), mesh.boundingSphere);
     return mesh;
+  }
+
+  private slotLookOf(slot: number): MaterialLook {
+    return this.slotLooks[slot] ?? OPAQUE_PLASTIC;
   }
 
   private instancedMesh(
@@ -2418,7 +2466,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     stage.renderer.setSize(sizePx, sizePx, false);
     const group = new Group();
     const page = this.pageFor(model);
-    this.addNearInstances(group, page, this.materials);
+    this.addNearInstances(group, page, stage.materials);
     group.position.set(
       -(box.minX + box.maxX) / 2,
       -(box.minY + box.maxY) / 2,
@@ -2448,6 +2496,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     renderer.setPixelRatio(1);
     renderer.setClearColor(0x000000, 0);
     const scene = new Scene();
+    const materials = new PlasticMaterials(this.look.plastic, 1, this.studLookups);
     const sun = new DirectionalLight(
       0xffffff,
       this.look.plastic ? PLASTIC_SUN_INTENSITY : SUN_INTENSITY,
@@ -2455,14 +2504,16 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     sun.position.copy(SUN_DIRECTION);
     scene.add(sun);
     if (this.look.plastic) {
-      scene.environment = skyEnvironment(renderer);
+      const environment = skyEnvironment(renderer);
+      scene.environment = environment;
       scene.environmentIntensity = ENVIRONMENT_INTENSITY;
+      materials.setEnvironment(environment, ENVIRONMENT_INTENSITY);
       scene.add(new HemisphereLight(FILL_SKY_COLOR, FILL_GROUND_COLOR, FILL_INTENSITY));
     } else {
       scene.add(new HemisphereLight(SKY_COLOR, GROUND_BOUNCE_COLOR, HEMISPHERE_INTENSITY));
     }
     const camera = new PerspectiveCamera(THUMBNAIL_FOV_DEGREES, 1, 1, CAMERA_FAR_LDU);
-    return { canvas, renderer, scene, camera };
+    return { canvas, renderer, scene, camera, materials };
   }
 
   resize(width: number, height: number): void {
