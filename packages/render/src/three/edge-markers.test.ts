@@ -209,6 +209,11 @@ function drawOrder(scene: Scene, camera: Camera): string[] {
   );
 }
 
+function arrowWidthLdu(arrows: TrackEndArrows): number {
+  const world = arrows["worlds"];
+  return Math.hypot(world[0] ?? 0, world[1] ?? 0, world[2] ?? 0);
+}
+
 function named<T extends Object3D>(object: T, name: string, renderOrder?: number): T {
   object.name = name;
   if (renderOrder !== undefined) object.renderOrder = renderOrder;
@@ -243,7 +248,9 @@ it("draws every marker in one item after every part, nearer or farther, before t
     marker("open", box(8000, 8000, 8160, 8006)),
   ]);
   markerMesh(edgeMarkers).name = "edge markers";
-  const arrows = new TrackEndArrows(() => 1);
+  const arrows = new TrackEndArrows((_marker, out) => {
+    out[0] = 1;
+  });
   arrows.set([{ xLdu: 0, yLdu: 0, zLdu: 0, headingRadians: 0, kind: "open" }], 0, 0);
   arrows.group.children.forEach(
     (child, index) => (child.name = index === 0 ? "arrows" : "arrow rims"),
@@ -269,6 +276,7 @@ it("draws every marker in one item after every part, nearer or farther, before t
     "arrows",
   ]);
   expect(drawOrder(scene, awayFromOrigin)).toContain("edge markers");
+  expect(arrowWidthLdu(arrows)).toBeGreaterThan(0);
   expect(drawnBoxes(edgeMarkers)).toEqual([
     "40 wide at x 0",
     "40 wide at x 0",
