@@ -208,21 +208,11 @@ export class RowList {
   }
 
   link(rows: PlanRows, row: number): void {
-    this.linkAfter(rows, row, rows.segment[row] === TRACK_SEGMENT);
-  }
-
-  linkInOrder(rows: PlanRows, row: number): void {
-    this.linkAfter(rows, row, true);
-  }
-
-  private linkAfter(rows: PlanRows, row: number, bySource: boolean): void {
     const segment = rows.segment[row] ?? MODEL_SEGMENT;
+    const rank = rows.rank[row] ?? 0;
     let before = this.tails[segment] ?? NO_ROW;
-    if (bySource) {
-      const source = rows.source[row] ?? 0;
-      while (before !== NO_ROW && (rows.source[before] ?? 0) > source) {
-        before = this.prev[before] ?? NO_ROW;
-      }
+    while (before !== NO_ROW && (rows.rank[before] ?? 0) > rank) {
+      before = this.prev[before] ?? NO_ROW;
     }
     const after =
       before === NO_ROW ? (this.heads[segment] ?? NO_ROW) : (this.next[before] ?? NO_ROW);
@@ -260,6 +250,7 @@ export class PlanRows {
   box = new Float64Array(INITIAL_ROWS * BOX_STRIDE);
   segment = new Uint8Array(INITIAL_ROWS);
   source = new Int32Array(INITIAL_ROWS);
+  rank = new Int32Array(INITIAL_ROWS);
   boxState = new Uint8Array(INITIAL_ROWS);
   unsupported = new Uint8Array(INITIAL_ROWS);
   clearanceNeed = new Int16Array(INITIAL_ROWS);
@@ -279,10 +270,11 @@ export class PlanRows {
   private trackRows = new Int32Array(INITIAL_ROWS).fill(NO_ROW);
   private readonly strings = new StringTable();
 
-  add(segment: number, source: number): number {
+  add(segment: number, source: number, rank: number): number {
     const row = this.allocate();
     this.segment[row] = segment;
     this.source[row] = source;
+    this.rank[row] = rank;
     this.unsupported[row] = 0;
     this.clearanceNeed[row] = 0;
     this.clearanceHas[row] = 0;
@@ -380,6 +372,7 @@ export class PlanRows {
     this.box = grownFloat64(this.box, capacity * BOX_STRIDE);
     this.segment = grownUint8(this.segment, capacity);
     this.source = grownInt32(this.source, capacity);
+    this.rank = grownInt32(this.rank, capacity);
     this.boxState = grownUint8(this.boxState, capacity);
     this.unsupported = grownUint8(this.unsupported, capacity);
     this.clearanceNeed = grownInt16(this.clearanceNeed, capacity);
