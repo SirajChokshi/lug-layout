@@ -480,6 +480,7 @@ export class WorldSession implements IWorldSession {
   private lastSaveError: string | null = null;
   private actionFailure: { readonly key: string; readonly fileError: string } | null = null;
   private sheetSetWritesInFlight = 0;
+  private lastSheetSetWrite: Promise<void> = Promise.resolve();
   private unstoredSheetSets: {
     readonly worldId: string;
     readonly record: StoredSheetSets;
@@ -965,10 +966,14 @@ export class WorldSession implements IWorldSession {
   }
 
   private async storeSheetSets(worldId: string, record: StoredSheetSets): Promise<void> {
+    const put = (): Promise<void> =>
+      this.withRoomToStore(() => this.repository.putSheetSets(worldId, record));
+    const write = this.sheetSetWritesInFlight === 0 ? put() : this.lastSheetSetWrite.then(put);
+    this.lastSheetSetWrite = write.catch(() => undefined);
     this.sheetSetWritesInFlight += 1;
     this.syncUnsaved();
     try {
-      await this.withRoomToStore(() => this.repository.putSheetSets(worldId, record));
+      await write;
       this.saves.announce(worldId);
       if (this.unstoredSheetSets?.worldId === worldId) this.sheetSetsStored(this.unstoredSheetSets);
     } catch (error) {

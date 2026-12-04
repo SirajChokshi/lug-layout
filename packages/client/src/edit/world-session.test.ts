@@ -55,7 +55,7 @@ import {
   type StoredWorld,
   type WorldChange,
 } from "@brr/storage";
-import { IDBFactory } from "fake-indexeddb";
+import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
 import { Container } from "inversify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
@@ -630,6 +630,21 @@ async function sessionWithHeldSheetSets() {
   return { session, repository, saves, assets, sheetSets: container.get(SHEET_SETS) };
 }
 
+function refuseSheetSetWritesOnce(): void {
+  const put = IDBObjectStore.prototype.put;
+  let refusals = 1;
+  vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function fullOnce(
+    this: IDBObjectStore,
+    ...args: Parameters<typeof put>
+  ) {
+    if (this.name === "sheet-sets" && refusals > 0) {
+      refusals -= 1;
+      throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+    }
+    return put.apply(this, args);
+  });
+}
+
 describe("print sheet sets", () => {
   it("count as unsaved work while a write is in flight and not once it settles, and tell other tabs of the stored write once", async () => {
     const { session, repository, saves, sheetSets } = await sessionWithHeldSheetSets();
@@ -703,6 +718,63 @@ describe("print sheet sets", () => {
       toldOfTheFailure: [],
       toldAfterRetry: ["world-1"],
     });
+  });
+  it("are stored in the order they change when the site's storage refuses an earlier write once, so a reload has the newest sets", async () => {
+    const origin = new IDBFactory();
+    const { session, container } = await sessionOnIndexedDb({ origin });
+    const sheetSets = container.get(SHEET_SETS);
+    refuseSheetSetWritesOnce();
+
+    const yard = sheetSets.add("plan-0");
+    sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const names = sheetSets.sets("plan-0").map((set) => set.name);
+    const reloaded = await sessionOnIndexedDb({ origin });
+    const reloadedSets = reloaded.container.get(SHEET_SETS);
+
+    expect({ names, fileError: session.view().fileError }).toEqual({
+      names: ["Main plan", "Table plan", "Yard sheet"],
+      fileError: null,
+    });
+    await vi.waitFor(() =>
+      expect(reloadedSets.sets("plan-0").map((set) => set.name)).toEqual(names),
+    );
+  });
+
+  it("are stored with a world a fresh profile opens from an archive in place of the untouched World 1, after freeing the cached part files when the site's storage refuses them once", async () => {
+    const origin = new IDBFactory();
+    const fresh = await sessionOnIndexedDb({ origin });
+    const archive = showArchive(fresh.repository, [PLATE], { ...SHOW, name: "World 1" });
+    expect(await fresh.session.importWorld(archive)).toBe(true);
+    const opened = fresh.session.view().world;
+    const sheetSets = fresh.container.get(SHEET_SETS);
+    const cleared = vi.spyOn(fresh.container.get(ASSET_CACHE), "clear");
+    refuseSheetSetWritesOnce();
+
+    sheetSets.add("plan-0");
+    await vi.waitFor(() => expect(fresh.session.view().unsavedEdits).toBe(false));
+    const names = sheetSets.sets("plan-0").map((set) => set.name);
+    const reloaded = await sessionOnIndexedDb({ origin });
+    const reloadedSets = reloaded.container.get(SHEET_SETS);
+
+    expect({
+      worlds: worldNames(fresh.session),
+      open: opened?.name,
+      save: fresh.session.view().world?.save,
+      fileError: fresh.session.view().fileError,
+      cleared: cleared.mock.calls.length,
+      reopened: reloaded.session.view().world?.id,
+    }).toEqual({
+      worlds: ["World 1"],
+      open: "World 1",
+      save: "saved",
+      fileError: null,
+      cleared: 1,
+      reopened: opened?.id,
+    });
+    await vi.waitFor(() =>
+      expect(reloadedSets.sets("plan-0").map((set) => set.name)).toEqual(names),
+    );
   });
 });
 
