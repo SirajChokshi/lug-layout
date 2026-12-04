@@ -64,7 +64,7 @@ jobs:
         run: |
           set -euo pipefail
           gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/caches?per_page=100" --jq '.actions_caches[]' | jq -s . > caches.json
-          gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 1000 --json number --jq 'map(.number)' > open.json
+          gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 1000 --json number,headRefName,baseRefName > open.json
           python3 - > doomed.tsv <<'PY'
           import json, os, re
           from datetime import datetime, timedelta, timezone
@@ -73,7 +73,9 @@ jobs:
           PULL = re.compile(r"^refs/pull/(\d+)/merge$")
           MAIN = "refs/heads/main"
           caches = json.load(open("caches.json"))
-          open_prs = set(json.load(open("open.json")))
+          open_pulls = json.load(open("open.json"))
+          open_prs = {p["number"] for p in open_pulls}
+          live_branches = {f"refs/heads/{p[side]}" for p in open_pulls for side in ("headRefName", "baseRefName")}
           quiet = datetime.now(timezone.utc) - timedelta(hours=int(os.environ["KEEP_MAIN_HOURS"]))
 
 
@@ -97,15 +99,18 @@ jobs:
           for c in caches:
               ref, key = c["ref"], c["key"]
               pull = PULL.match(ref)
+              branch = not pull and ref != MAIN
               superseded = newest[(ref, family(key))] is not c
               if pull and int(pull.group(1)) not in open_prs:
                   why = "its pull request is closed"
-              elif pull and key in on_main:
-                  why = "main holds the same key"
-              elif pull and superseded:
-                  why = "a newer key replaced it on the same pull request"
-              elif not pull and ref != MAIN:
+              elif branch and family(key) != "part-bundle":
                   why = "only main saves shared caches"
+              elif branch and ref not in live_branches:
+                  why = "no open pull request has its branch as head or base"
+              elif ref != MAIN and key in on_main:
+                  why = "main holds the same key"
+              elif ref != MAIN and superseded:
+                  why = "a newer key replaced it on the same pull request or branch"
               elif ref == MAIN and superseded and at(c["last_accessed_at"]) < quiet:
                   why = "a newer key replaced it on main and nothing has read it since"
               else:
