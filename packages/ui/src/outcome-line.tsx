@@ -2,6 +2,7 @@ import type { IOutcomes, OutcomeSurface, ReportedOutcome } from "@brr/client";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 export const OUTCOME_SHOWN_MS = 8000;
+const RESERVED_ROW = "\u00a0";
 
 export function useLatestOutcome(
   outcomes: IOutcomes,
@@ -24,22 +25,27 @@ export function OutcomeLine({ outcomes }: { readonly outcomes: IOutcomes }) {
   }, [latest]);
   const shown = latest !== null && latest.serial !== expired ? latest : null;
   return (
-    <p
-      className="tool-outcome"
-      role="status"
-      aria-live="polite"
-      aria-atomic="true"
-      data-tone={shown?.text.tone}
-      data-status={shown?.outcome.status}
-    >
-      {shown !== null && (
-        <span key={shown.serial}>
-          <strong>{shown.text.headline}</strong>
-          {shown.text.detail !== null && (
-            <span className="tool-outcome-detail">{shown.text.detail}</span>
-          )}
-        </span>
-      )}
-    </p>
+    <>
+      <span className="tool-outcome-reserve" aria-hidden="true">
+        {RESERVED_ROW}
+      </span>
+      <p
+        className="tool-outcome"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        data-tone={shown?.text.tone}
+        data-status={shown?.outcome.status}
+      >
+        {shown !== null && (
+          <span key={shown.serial}>
+            <strong>{shown.text.headline}</strong>
+            {shown.text.detail !== null && (
+              <span className="tool-outcome-detail">{shown.text.detail}</span>
+            )}
+          </span>
+        )}
+      </p>
+    </>
   );
 }

@@ -28,6 +28,8 @@ import {
   PlanDelta,
   placementKeyText,
   RoadFit,
+  RoadMeeting,
+  UNNAMED_PARTNER,
   World,
   addShards,
   withoutUnresolved,
@@ -181,6 +183,7 @@ import {
   WORLD_SESSION,
 } from "../tokens.ts";
 import { NOTHING_REBUILT, type ITrackWorld } from "./track-world.ts";
+import { PlacedSurroundings } from "./road-surroundings.ts";
 import type { ITrackPathSelection, TrackPathScope } from "./track-path-selection.ts";
 import {
   trackToolId,
@@ -416,7 +419,7 @@ import { exportFileStem } from "./export-file-name.ts";
 import { boxLabel, type LabelView } from "./size-labels.ts";
 import { MeasureTool } from "./measure-tool.ts";
 import { numberedText, type NumberedName } from "./numbered-name.ts";
-import { guideGridAround, TableTool, type ArmedTable } from "./table-tool.ts";
+import { guideGridAround, TableTool, type ArmedTable, type TablePress } from "./table-tool.ts";
 import {
   FillTool,
   DEFAULT_FILL_GRID_STUDS,
@@ -551,6 +554,16 @@ export interface RoadJoinView {
 
 export type RoadSnapState = "snapped" | "free" | "mismatched" | "refused";
 
+export interface RoadPartnerView {
+  readonly item: string | null;
+  readonly continues: number;
+  readonly level: number;
+  readonly mismatched: number;
+  readonly ends: number;
+  readonly stepped: number;
+  readonly stepPlates: number | null;
+}
+
 export interface RoadSnapView {
   readonly state: RoadSnapState;
   readonly metCells: number;
@@ -558,6 +571,7 @@ export interface RoadSnapView {
   readonly joinedRoadCells: number;
   readonly mismatchedCells: number;
   readonly overlappingCells: number;
+  readonly partners: ReadonlyArray<RoadPartnerView>;
 }
 
 export interface RefusedClick {
@@ -745,6 +759,9 @@ export interface EditorSnapshot
   readonly rulers: number;
   readonly rulerDraft: boolean;
   readonly hoveredTable: string | null;
+  readonly tablePress: TablePress | null;
+  readonly pressedTable: number | null;
+  readonly tableStoppedAt: number | null;
   readonly armedTable: ArmedTableView | null;
   readonly fillGridStuds: number;
   readonly fillDraft: FillView | null;
@@ -1403,6 +1420,35 @@ interface KeptRoadSnap {
   readonly view: RoadSnapView;
 }
 
+interface MetRoads {
+  readonly surface: RoadSurface;
+  readonly x: number;
+  readonly z: number;
+  readonly rot: number;
+  readonly yPlates: number;
+  readonly placedRoads: PlacedRoads;
+  readonly placedVersion: number;
+  readonly partners: ReadonlyArray<RoadPartnerView>;
+}
+
+function stepPlatesOf(meeting: RoadMeeting, row: number): number | null {
+  if ((meeting.stepped[row] ?? 0) === 0 || meeting.unevenSteps[row] === 1) return null;
+  const plates = (meeting.stepSixteenths[row] ?? 0) / (PLATE_LDU * SIXTEENTHS_PER_LDU);
+  return Number.isInteger(plates) ? plates : null;
+}
+
+function roadPartnerView(meeting: RoadMeeting, row: number, item: string | null): RoadPartnerView {
+  return {
+    item,
+    continues: meeting.continues[row] ?? 0,
+    level: meeting.level[row] ?? 0,
+    mismatched: meeting.mismatched[row] ?? 0,
+    ends: meeting.ends[row] ?? 0,
+    stepped: meeting.stepped[row] ?? 0,
+    stepPlates: stepPlatesOf(meeting, row),
+  };
+}
+
 interface RoadOverlap {
   readonly reason: string;
   readonly counts: RoadCellCounts;
@@ -2058,6 +2104,9 @@ export class Editor implements IEditor, IEditedWorld {
     rulers: 0,
     rulerDraft: false,
     hoveredTable: null,
+    tablePress: null,
+    pressedTable: null,
+    tableStoppedAt: null,
     armedTable: null,
     noteTool: null,
     fillGridStuds: DEFAULT_FILL_GRID_STUDS,
@@ -2232,6 +2281,9 @@ export class Editor implements IEditor, IEditedWorld {
     restingYLdu: (x, z) => this.restingYPlatesAt(x, z) * PLATE_LDU,
   };
   private readonly roadFit = new RoadFit();
+  private readonly roadMeeting = new RoadMeeting();
+  private readonly roadSurroundings = new PlacedSurroundings(() => this.placed);
+  private metRoads: MetRoads | null = null;
   private readonly noteNeighbours: PlacedModel[] = [];
   private readonly restingModels: PlacedModel[] = [];
   private readonly tileModels: PlacedModel[] = [];
@@ -4852,7 +4904,49 @@ export class Editor implements IEditor, IEditedWorld {
     const fit = this.placedRoads.network.fit(probe, this.roadFit);
     const overlapping = roadOverlapCells(this.placedRoads, probe);
     const state = overlapping > 0 ? "refused" : fit.mismatchedCells > 0 ? "mismatched" : "free";
-    return { state, ...fit, overlappingCells: overlapping };
+    const partners = this.roadPartnersAt(surface, pose);
+    return { state, ...fit, overlappingCells: overlapping, partners };
+  }
+
+  private roadPartnersAt(surface: RoadSurface, pose: LatticePose): ReadonlyArray<RoadPartnerView> {
+    const known = this.metRoads;
+    if (
+      known &&
+      known.surface === surface &&
+      known.x === pose.x &&
+      known.z === pose.z &&
+      known.rot === pose.rot &&
+      known.yPlates === pose.yPlates &&
+      known.placedRoads === this.placedRoads &&
+      known.placedVersion === this.placed.version
+    ) {
+      return known.partners;
+    }
+    const surroundings = this.roadSurroundings;
+    surroundings.met.clear();
+    const meeting = this.placedRoads.network.describe(
+      this.reusedRoadProbe(surface, pose),
+      surroundings,
+      this.roadMeeting,
+    );
+    const partners: RoadPartnerView[] = [];
+    for (let row = 0; row < meeting.rows; row++) {
+      const id = meeting.partner[row] ?? UNNAMED_PARTNER;
+      const model =
+        id === UNNAMED_PARTNER ? null : (this.liveRoads.modelOf(id) ?? surroundings.met.get(id));
+      partners.push(roadPartnerView(meeting, row, model?.placeable.id ?? null));
+    }
+    this.metRoads = {
+      surface,
+      x: pose.x,
+      z: pose.z,
+      rot: pose.rot,
+      yPlates: pose.yPlates,
+      placedRoads: this.placedRoads,
+      placedVersion: this.placed.version,
+      partners,
+    };
+    return partners;
   }
 
   private cursorPose(): LatticePose {
@@ -4916,6 +5010,7 @@ export class Editor implements IEditor, IEditedWorld {
       joinedRoadCells: snap.joinedRoadCells,
       mismatchedCells: 0,
       overlappingCells: 0,
+      partners: this.roadPartnersAt(surface, snapped),
     };
     this.keptRoadSnap = {
       item: placeable.id,
@@ -6425,6 +6520,9 @@ export class Editor implements IEditor, IEditedWorld {
       rulers: this.measure?.count ?? 0,
       rulerDraft: this.measure?.drafting ?? false,
       hoveredTable: tables?.hoveredTable ?? null,
+      tablePress: tables?.press ?? null,
+      pressedTable: tables?.pressedTable ?? null,
+      tableStoppedAt: tables?.stoppedAt ?? null,
       armedTable: this.armedTableView(),
       labels: this.labelsOf(this.state),
     });
