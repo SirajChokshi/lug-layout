@@ -383,7 +383,16 @@ footer {
   color: var(--text-primary);
 }
 
-.side-panel:is([data-open="false"], [data-sections="folded"]) {
+.side-panel:is(
+  [data-open="false"],
+  :not(
+    :has(
+      > .side-panel-body
+        > .shell-section:not([hidden])
+        > :not([hidden]):is(details[open], :not(details))
+    )
+  )
+) {
   bottom: auto;
   width: auto;
   max-width: var(--side-column);
