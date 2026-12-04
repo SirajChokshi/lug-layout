@@ -14,8 +14,9 @@ pub struct Request<'a> {
 
 impl<'a> Request<'a> {
     pub fn range(&self, (offset, length): Range) -> Result<&'a [u8], String> {
-        self.payload
-            .get(offset..offset + length)
+        offset
+            .checked_add(length)
+            .and_then(|end| self.payload.get(offset..end))
             .ok_or_else(|| "a payload range runs past the request".into())
     }
 
@@ -43,11 +44,12 @@ pub fn split(input: &[u8]) -> Result<Request<'_>, String> {
         .get(..HEADER_LENGTH_BYTES)
         .and_then(|bytes| bytes.try_into().ok())
         .ok_or("request is shorter than its length prefix")?;
-    let header_end = HEADER_LENGTH_BYTES
-        + usize::try_from(u32::from_le_bytes(length_bytes)).map_err(|e| e.to_string())?;
-    let header = input
-        .get(HEADER_LENGTH_BYTES..header_end)
+    let header = usize::try_from(u32::from_le_bytes(length_bytes))
+        .ok()
+        .and_then(|length| HEADER_LENGTH_BYTES.checked_add(length))
+        .and_then(|header_end| input.get(HEADER_LENGTH_BYTES..header_end))
         .ok_or("request is shorter than its header")?;
+    let header_end = HEADER_LENGTH_BYTES + header.len();
     Ok(Request {
         envelope: serde_json::from_slice(header).map_err(|e| format!("request header: {e}"))?,
         payload: &input[header_end..],

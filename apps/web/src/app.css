@@ -477,6 +477,103 @@ footer {
   white-space: nowrap;
 }
 
+.layers-panel {
+  font-size: var(--text-small);
+}
+
+.layers-panel > summary {
+  cursor: pointer;
+}
+
+.layers-glance {
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+}
+
+.layer-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.layer-table th {
+  width: calc(var(--control-height) * 2);
+  padding: 0 0 var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  text-align: center;
+}
+
+.layer-table th:first-child {
+  width: auto;
+  text-align: left;
+}
+
+.layer-table th:last-child {
+  width: calc(var(--control-height-sm) * 2 + var(--space-2));
+}
+
+.layer-table td {
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--border-subtle);
+  text-align: center;
+  vertical-align: middle;
+}
+
+.layer-table td.layer-label {
+  padding-right: var(--space-3);
+  text-align: left;
+}
+
+.layer-name {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+
+.layer-kind {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--text-caption);
+}
+
+.layer-table tr[data-hidden] .layer-name {
+  color: var(--text-muted);
+}
+
+.layer-order {
+  white-space: nowrap;
+}
+
+.layer-order button {
+  min-width: var(--control-height-sm);
+  height: var(--control-height-sm);
+  padding: 0;
+}
+
+.layer-add {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.layer-add input {
+  flex: 1;
+  min-width: 0;
+}
+
+.layers-issue {
+  color: var(--status-danger);
+}
+
+.layers-note {
+  color: var(--text-secondary);
+}
+
 .event-panel h3 {
   margin: var(--space-5) 0 var(--space-2);
   color: var(--text-secondary);
@@ -716,6 +813,11 @@ footer {
   border-top: 1px solid var(--border-subtle);
 }
 
+.plan-items > summary {
+  margin-bottom: var(--space-3);
+  color: var(--text-secondary);
+}
+
 .plan-item {
   margin-bottom: var(--space-3);
   padding: var(--space-3);
@@ -809,6 +911,28 @@ footer {
 
 button.plan-issue:hover {
   background: var(--surface-hover);
+}
+
+.plan-severity {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  font-weight: var(--weight-strong);
+  white-space: nowrap;
+}
+
+.plan-severity-mark {
+  flex: none;
+  inline-size: 1em;
+  block-size: 1em;
+  fill: currentColor;
+  stroke: var(--surface-panel-solid);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.plan-severity-mark :first-child {
+  stroke: none;
 }
 
 .plan-checks {
@@ -1923,6 +2047,21 @@ footer a {
 }
 
 .bom details {
+  max-height: 160px;
+  overflow: auto;
+}
+
+.bom details.bom-unloaded {
+  max-height: none;
+  margin-bottom: var(--space-4);
+}
+
+.bom-unloaded p {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-small);
+}
+
+.bom-unloaded ul {
   max-height: 160px;
   overflow: auto;
 }
