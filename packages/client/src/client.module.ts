@@ -76,6 +76,7 @@ import { LayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
 import { NoteEditSession } from "./notes/note-edit-session.ts";
 import { PlanService } from "./plan/plan-service.ts";
 import { PlanSheetService } from "./plan/plan-sheet-service.ts";
+import { nextTask } from "./sheets/next-task.ts";
 import { PdfSheetWriter } from "./sheets/pdf-sheet-writer.ts";
 import { PlanDrawing } from "./sheets/plan-drawing.ts";
 import { PngSheetWriter } from "./sheets/png-sheet-writer.ts";
@@ -175,6 +176,7 @@ import {
   SVG_SHEET_WRITER,
   PDF_SHEET_WRITER,
   PNG_SHEET_WRITER,
+  NEXT_TASK,
   SHEET_SETS,
   EVENT_DETAILS,
   LAYOUT_SIZE,
@@ -231,6 +233,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(SVG_SHEET_WRITER).to(SvgSheetWriter).inSingletonScope();
   bind(PDF_SHEET_WRITER).to(PdfSheetWriter).inSingletonScope();
   bind(PNG_SHEET_WRITER).to(PngSheetWriter).inSingletonScope();
+  bind(NEXT_TASK).toConstantValue(nextTask);
   bind(SHEET_SETS).to(SheetSets).inSingletonScope();
   bind(EVENT_DETAILS).to(EventDetailsService).inSingletonScope();
   bind(LAYOUT_SIZE).to(LayoutSizeMeter).inSingletonScope();
