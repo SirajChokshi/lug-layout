@@ -4,15 +4,11 @@ import { STUD_LDU } from "@brr/math";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { setFlagsFromString } from "node:v8";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { PLAIN_NUMBER } from "../edit/numbered-name.ts";
 import { youngAllocatedBy } from "../edit/young-allocation.test-support.ts";
-import {
-  InThreadModelImporter,
-  servedConnectors,
-} from "../import/in-thread-importer.test-support.ts";
+import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import {
   CONNECTOR_TABLES,
   MODEL_IMPORTER,
@@ -21,12 +17,12 @@ import {
   SNAP_MATING,
 } from "../tokens.ts";
 
-setFlagsFromString("--no-turbo-inlining");
-setFlagsFromString("--no-maglev-inlining");
-
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const BASEPLATE = "ldraw:3811@2";
-const MY_SIXTEEN_BY_SIXTEEN_PLATE = ["1 71 0 0 0 1 0 0 0 1 0 0 0 1 91405.dat"];
+const MY_SIXTEEN_BY_SIXTEEN_PLATE = [
+  "1 71 0 0 -80 1 0 0 0 1 0 0 0 1 92438.dat",
+  "1 71 0 0 80 1 0 0 0 1 0 0 0 1 92438.dat",
+];
 const STUDS_UNDER_A_SIXTEEN_BY_SIXTEEN_PLATE = 256;
 const ON_THE_ORIGIN: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
 const HELD_POSES: ReadonlyArray<LatticePose> = [ON_THE_ORIGIN, { ...ON_THE_ORIGIN, x: STUD_LDU }];
@@ -35,6 +31,7 @@ const WARM_MOVES = 4000;
 const WINDOW_MOVES = 2000;
 const WINDOWS = 5;
 const BASEPLATE_OWNER = 0;
+const NO_INLINING: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
 
 const fetcher: IAssetFetcher = {
   async bytes(path) {
@@ -59,14 +56,22 @@ function median(values: ReadonlyArray<number>): number {
   return values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
 }
 
-it("finds the 256 studs a user's own 16 x 16 plate takes on a 3811 without allocating on held moves, with inlining off: a held move's stud count and mate reports allocate 0 bytes", async () => {
+it("finds the 256 studs a user's own 16 x 16 plate, two 8 x 16 plates side by side, takes on a 3811 without allocating on held moves, with inlining off: a held move's stud count and mate reports allocate 0 bytes", async () => {
+  const collect = globalThis.gc;
+  const missing = NO_INLINING.filter((flag) => !process.execArgv.includes(flag));
+  if (!collect || missing.length > 0) {
+    throw new Error(
+      `run the allocation tests with ${[...missing, ...(collect ? [] : ["--expose-gc"])].join(" and ")}`,
+    );
+  }
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
   container.rebind(ASSET_FETCHER).toConstantValue(fetcher);
   const loader = container.get(PART_BUNDLE_LOADER);
+  const bundleRecords = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
   container
     .rebind(MODEL_IMPORTER)
-    .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    .toConstantValue(new InThreadModelImporter(loader, bundleRecords));
   const catalog = container.get(PLACEABLE_CATALOG);
   await catalog.start(await loader.loadIndex("standard"));
   const outcome = await catalog.addImported(
@@ -102,7 +107,9 @@ it("finds the 256 studs a user's own 16 x 16 plate takes on a 3811 without alloc
   const moved: number[] = [];
   const idle: number[] = [];
   for (let w = 0; w < WINDOWS; w++) {
+    collect();
     moved.push(youngAllocatedBy(() => heldMoves(WINDOW_MOVES)).bytes);
+    collect();
     idle.push(youngAllocatedBy(() => heldMoves(0)).bytes);
   }
   const bytesPerHeldMove = Math.round((median(moved) - median(idle)) / WINDOW_MOVES);
