@@ -145,8 +145,15 @@ export class TrackBands {
   }
 
   span(lowPlates: number, highPlates: number): HeightSpan {
-    const [bottom, top] = this.range;
-    return { bottomLdu: bottom + lowPlates * PLATE_LDU, topLdu: top + highPlates * PLATE_LDU };
+    return { bottomLdu: this.bandBottomLdu(lowPlates), topLdu: this.bandTopLdu(highPlates) };
+  }
+
+  bandBottomLdu(lowPlates: number): number {
+    return this.range[0] + lowPlates * PLATE_LDU;
+  }
+
+  bandTopLdu(highPlates: number): number {
+    return this.range[1] + highPlates * PLATE_LDU;
   }
 
   laying(lowPlates: number, highPlates: number): LayingBand {
@@ -269,13 +276,16 @@ export class TrackBands {
     return layers;
   }
 
+  sharesSpan(placement: number, bottomLdu: number, topLdu: number): boolean {
+    return this.pieces.bottomLdu(placement) < topLdu && bottomLdu < this.pieces.topLdu(placement);
+  }
+
   private sharingHeight(lowPlates: number, highPlates: number): Array<Float64Array | null> {
-    const band = this.span(lowPlates, highPlates);
+    const bottomLdu = this.bandBottomLdu(lowPlates);
+    const topLdu = this.bandTopLdu(highPlates);
     const outlines: Array<Float64Array | null> = [];
     for (let p = 0, count = this.pieces.count(); p < count; p++) {
-      const shares =
-        this.pieces.bottomLdu(p) < band.topLdu && band.bottomLdu < this.pieces.topLdu(p);
-      outlines.push(shares ? this.pieces.outline(p) : null);
+      outlines.push(this.sharesSpan(p, bottomLdu, topLdu) ? this.pieces.outline(p) : null);
     }
     return outlines;
   }
