@@ -76,73 +76,75 @@ export function rectMeetsRings(
   at: number,
   rings: ReadonlyArray<Float64Array>,
 ): boolean {
-  const minX = (rect[at] ?? 0) + UNROUNDED_TOLERANCE_LDU;
-  const minZ = (rect[at + 1] ?? 0) + UNROUNDED_TOLERANCE_LDU;
-  const maxX = (rect[at + 2] ?? 0) - UNROUNDED_TOLERANCE_LDU;
-  const maxZ = (rect[at + 3] ?? 0) - UNROUNDED_TOLERANCE_LDU;
-  if (!(minX < maxX && minZ < maxZ)) return false;
-  for (const ring of rings) {
+  const box = shrunkRect;
+  box[RECT_MIN_X] = (rect[at] ?? 0) + UNROUNDED_TOLERANCE_LDU;
+  box[RECT_MIN_Z] = (rect[at + 1] ?? 0) + UNROUNDED_TOLERANCE_LDU;
+  box[RECT_MAX_X] = (rect[at + 2] ?? 0) - UNROUNDED_TOLERANCE_LDU;
+  box[RECT_MAX_Z] = (rect[at + 3] ?? 0) - UNROUNDED_TOLERANCE_LDU;
+  if (!((box[RECT_MIN_X] ?? 0) < (box[RECT_MAX_X] ?? 0))) return false;
+  if (!((box[RECT_MIN_Z] ?? 0) < (box[RECT_MAX_Z] ?? 0))) return false;
+  for (let r = 0; r < rings.length; r++) {
+    const ring = rings[r];
+    if (!ring) continue;
     const points = ring.length / 2;
     for (let i = 0; i < points; i++) {
-      const j = (i + 1) % points;
-      if (
-        segmentMeetsRect(
-          ring[2 * i] ?? 0,
-          ring[2 * i + 1] ?? 0,
-          ring[2 * j] ?? 0,
-          ring[2 * j + 1] ?? 0,
-          minX,
-          minZ,
-          maxX,
-          maxZ,
-        )
-      ) {
-        return true;
-      }
+      if (segmentMeetsRect(ring, i, (i + 1) % points, box)) return true;
     }
   }
-  return insideRings((minX + maxX) / 2, (minZ + maxZ) / 2, rings);
+  return insideRings(box, rings);
 }
 
-const SEGMENT_START = 0;
-const SEGMENT_END = 1;
+const RECT_MIN_X = 0;
+const RECT_MIN_Z = 1;
+const RECT_MAX_X = 2;
+const RECT_MAX_Z = 3;
+const RECT_FLOATS = 4;
+const CLIP_FLOATS = 8;
 
-function clipped(p: number, q: number, range: Float64Array): boolean {
-  if (p === 0) return q >= 0;
-  const t = q / p;
-  if (p < 0) range[SEGMENT_START] = Math.max(range[SEGMENT_START] ?? 0, t);
-  else range[SEGMENT_END] = Math.min(range[SEGMENT_END] ?? 1, t);
-  return (range[SEGMENT_START] ?? 0) <= (range[SEGMENT_END] ?? 1);
+const shrunkRect = new Float64Array(RECT_FLOATS);
+const clipBounds = new Float64Array(CLIP_FLOATS);
+
+function segmentMeetsRect(ring: Float64Array, i: number, j: number, box: Float64Array): boolean {
+  const ax = ring[2 * i] ?? 0;
+  const az = ring[2 * i + 1] ?? 0;
+  const dx = (ring[2 * j] ?? 0) - ax;
+  const dz = (ring[2 * j + 1] ?? 0) - az;
+  const bounds = clipBounds;
+  bounds[0] = -dx;
+  bounds[1] = ax - (box[RECT_MIN_X] ?? 0);
+  bounds[2] = dx;
+  bounds[3] = (box[RECT_MAX_X] ?? 0) - ax;
+  bounds[4] = -dz;
+  bounds[5] = az - (box[RECT_MIN_Z] ?? 0);
+  bounds[6] = dz;
+  bounds[7] = (box[RECT_MAX_Z] ?? 0) - az;
+  let start = 0;
+  let end = 1;
+  for (let k = 0; k < CLIP_FLOATS; k += 2) {
+    const p = bounds[k] ?? 0;
+    const q = bounds[k + 1] ?? 0;
+    if (p === 0) {
+      if (q < 0) return false;
+      continue;
+    }
+    const t = q / p;
+    if (p < 0) {
+      if (t > start) start = t;
+    } else if (t < end) {
+      end = t;
+    }
+    if (start > end) return false;
+  }
+  return true;
 }
 
-const segmentRange = new Float64Array(2);
-
-function segmentMeetsRect(
-  ax: number,
-  az: number,
-  bx: number,
-  bz: number,
-  minX: number,
-  minZ: number,
-  maxX: number,
-  maxZ: number,
-): boolean {
-  const range = segmentRange;
-  range[SEGMENT_START] = 0;
-  range[SEGMENT_END] = 1;
-  const dx = bx - ax;
-  const dz = bz - az;
-  return (
-    clipped(-dx, ax - minX, range) &&
-    clipped(dx, maxX - ax, range) &&
-    clipped(-dz, az - minZ, range) &&
-    clipped(dz, maxZ - az, range)
-  );
-}
-
-function insideRings(x: number, z: number, rings: ReadonlyArray<Float64Array>): boolean {
+function insideRings(box: Float64Array, rings: ReadonlyArray<Float64Array>): boolean {
+  const x = ((box[RECT_MIN_X] ?? 0) + (box[RECT_MAX_X] ?? 0)) / 2;
+  const z = ((box[RECT_MIN_Z] ?? 0) + (box[RECT_MAX_Z] ?? 0)) / 2;
   let inside = false;
-  for (const ring of rings) {
+  for (let r = 0; r < rings.length; r++) {
+    const ring = rings[r];
+    if (!ring) continue;
     const points = ring.length / 2;
     for (let i = 0, j = points - 1; i < points; j = i++) {
       const xi = ring[2 * i] ?? 0;
