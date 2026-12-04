@@ -1266,6 +1266,7 @@ interface ModelCheck {
 interface GroupEdit extends ModelCheck {
   readonly action: GroupAction;
   readonly pieces: ReadonlyArray<PieceMember>;
+  readonly exemptIds: ReadonlySet<number>;
   readonly block: RefusedClick | null;
 }
 
@@ -1421,6 +1422,7 @@ class RoadSnapQuery {
   }
 }
 const WHOLE_GROUP_COMPONENT = 0;
+const NO_LOWEST_MEMBER = -1;
 const NO_PIECES: ReadonlyArray<PieceMember> = [];
 const NO_LIFTED: ReadonlyArray<PlacedModel> = [];
 const NO_PLACED_VIEWS: ReadonlyArray<PlacedModelView> = [];
@@ -1969,6 +1971,9 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly tileChoice = placementChoice();
   private readonly groupChoice = placementChoice();
   private readonly memberRanking = new MemberRanking();
+  private componentSupported = new Uint8Array(0);
+  private componentLowest = new Int32Array(0);
+  private componentsSeen = new Int32Array(0);
   private readonly liftChoice = placementChoice();
   private readonly liftNeighbours: PlacedModel[] = [];
   private readonly liftSupports: PlacedModel[] = [];
@@ -2042,8 +2047,6 @@ export class Editor implements IEditor, IEditedWorld {
   private joinConnectors: ModelConnectors | null = null;
   private readonly joinMoving = new Set<number>();
   private joinMovingFor: ReadonlyArray<PieceMember> | null = null;
-  private readonly joinExempt = new Set<number>();
-  private joinExemptFor: ReadonlySet<PlacedModel> | null = null;
   private readonly fillJoinShifts = (): void => {
     this.trackJoinShifts();
   };
@@ -2717,6 +2720,7 @@ export class Editor implements IEditor, IEditedWorld {
       models: [{ model: copy, placeable: fresh, pose, component: WHOLE_GROUP_COMPONENT }],
       pieces: NO_PIECES,
       exempt,
+      exemptIds: this.searchIdsOf(exempt),
       placedRoads: this.roadsWithout(exempt),
       block: this.trainBlock([copy], NO_PIECES, "replace"),
       trackSkip: this.trackSkip(NO_PIECES, exempt),
@@ -7013,7 +7017,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.joinWindow.x = cursor.dx;
     this.joinWindow.z = cursor.dz;
     this.rememberJoinMoving(held.pieces);
-    this.search.withdrawn(this.joinExemptIds(held.exempt), this.fillJoinShiftsWithoutLaid);
+    this.search.withdrawn(held.exemptIds, this.fillJoinShiftsWithoutLaid);
     for (let k = 0; k < this.joinShiftCount; k++) {
       const dx = this.joinShiftDx[k] ?? 0;
       const dz = this.joinShiftDz[k] ?? 0;
@@ -7032,17 +7036,6 @@ export class Editor implements IEditor, IEditedWorld {
     this.joinMoving.clear();
     for (const piece of pieces) if (piece.index !== null) this.joinMoving.add(piece.index);
     this.joinMovingFor = pieces;
-  }
-
-  private joinExemptIds(models: ReadonlySet<PlacedModel>): ReadonlySet<number> {
-    if (this.joinExemptFor === models) return this.joinExempt;
-    this.joinExempt.clear();
-    for (const model of models) {
-      const id = this.searchIds.get(model.id);
-      if (id !== undefined) this.joinExempt.add(id);
-    }
-    this.joinExemptFor = models;
-    return this.joinExempt;
   }
 
   private groupTrackConnectors(held: HeldGroup): ModelConnectors | null {
@@ -7129,7 +7122,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.joinAt.x = shift.dx;
     this.joinAt.z = shift.dz;
     this.rememberJoinMoving(held.pieces);
-    this.search.withdrawn(this.joinExemptIds(held.exempt), this.countJoinsWithoutLaid);
+    this.search.withdrawn(held.exemptIds, this.countJoinsWithoutLaid);
     return this.joinedCount;
   }
 
@@ -7289,6 +7282,7 @@ export class Editor implements IEditor, IEditedWorld {
       models: this.modelMembers(models),
       pieces,
       exempt,
+      exemptIds: this.searchIdsOf(exempt),
       placedRoads: this.roadsWithout(exempt),
       block: this.groupBlock(models, pieces, action),
       trackSkip: this.trackSkip(pieces, exempt),
@@ -7381,6 +7375,7 @@ export class Editor implements IEditor, IEditedWorld {
       models,
       pieces,
       exempt: NO_MODELS,
+      exemptIds: this.searchIdsOf(NO_MODELS),
       placedRoads: this.roadsWithout(NO_MODELS),
       block: this.seatsBlock(pieces, NO_MODELS),
       trackSkip: this.trackSkip(pieces, NO_MODELS),
@@ -7404,7 +7399,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private keepsJoints(edit: GroupEdit, targets: GroupTargets, snapped: GroupTargets): boolean {
-    return this.search.withdrawn(this.searchIdsOf(edit.exempt), () => {
+    return this.search.withdrawn(edit.exemptIds, () => {
       for (let index = 0; index < edit.models.length; index++) {
         const member = edit.models[index];
         const target = targets.modelPoses[index];
@@ -7439,7 +7434,7 @@ export class Editor implements IEditor, IEditedWorld {
   private groupRefusal(edit: GroupEdit, placed: GroupTargets): RefusedClick | null {
     return this.trackWorld.withoutLaid(edit.trackSkip.moving, () =>
       this.search.withdrawn(
-        this.searchIdsOf(edit.exempt),
+        edit.exemptIds,
         () =>
           this.newMembersRefusal(edit) ??
           edit.block ??
@@ -7525,8 +7520,11 @@ export class Editor implements IEditor, IEditedWorld {
     poses: ReadonlyArray<PlacementPose>,
   ): RefusedClick | null {
     const { models: members, exempt, placedRoads, trackSkip: skip } = check;
-    const supported = new Set<number>();
-    const lowest = new Map<number, number>();
+    this.clearComponents(members.length);
+    const supported = this.componentSupported;
+    const lowest = this.componentLowest;
+    const seen = this.componentsSeen;
+    let seenCount = 0;
     const order = this.memberRanking.rank(poses, members);
     for (let ranked = 0; ranked < poses.length; ranked++) {
       const index = order[ranked] ?? 0;
@@ -7550,10 +7548,11 @@ export class Editor implements IEditor, IEditedWorld {
       );
       const hit = choice.accepted ? null : this.refusalHit(choice.overlap);
       if (hit) return refusedAt(placeable.id, pose, refusalText(placeable.label, hit));
-      if (choice.accepted) supported.add(component);
-      const low = lowest.get(component);
-      if (low === undefined || yPlates < (poses[low]?.yPlates ?? yPlates)) {
-        lowest.set(component, index);
+      if (choice.accepted) supported[component] = 1;
+      const low = lowest[component] ?? NO_LOWEST_MEMBER;
+      if (low === NO_LOWEST_MEMBER) seen[seenCount++] = component;
+      if (low === NO_LOWEST_MEMBER || yPlates < (poses[low]?.yPlates ?? yPlates)) {
+        lowest[component] = index;
       }
       const track = this.trackPlacementRefusal(placeable, pose, exempt, skip);
       if (track !== null) return refusedAt(placeable.id, pose, track);
@@ -7562,13 +7561,25 @@ export class Editor implements IEditor, IEditedWorld {
       const cut = this.standingTrainCut(placeable, pose);
       if (cut !== null) return refusedAt(placeable.id, pose, cut);
     }
-    for (const [component, index] of lowest) {
+    for (let k = 0; k < seenCount; k++) {
+      const component = seen[k] ?? 0;
+      const index = lowest[component] ?? NO_LOWEST_MEMBER;
       const base = members[index]?.placeable;
       const basePose = poses[index];
-      if (supported.has(component) || !base || !basePose) continue;
+      if (supported[component] === 1 || !base || !basePose) continue;
       return refusedAt(base.id, basePose, refusalText(base.label, null));
     }
     return null;
+  }
+
+  private clearComponents(count: number): void {
+    if (this.componentLowest.length < count) {
+      this.componentSupported = new Uint8Array(count);
+      this.componentLowest = new Int32Array(count);
+      this.componentsSeen = new Int32Array(count);
+    }
+    this.componentSupported.fill(0, 0, count);
+    this.componentLowest.fill(NO_LOWEST_MEMBER, 0, count);
   }
 
   private pieceRefusal(edit: GroupEdit, poses: ReadonlyArray<Pose16>): RefusedClick | null {
