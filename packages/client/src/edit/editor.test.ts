@@ -171,6 +171,7 @@ import {
   InThreadModelImporter,
   pinnedMirror,
   pinnedOmrModel,
+  declareOutsideParts,
   servedConnectors,
   type OutsidePart,
 } from "../import/in-thread-importer.test-support.ts";
@@ -937,10 +938,8 @@ it("draws an oval of 6-wide plastic track with its own tool, every end joined ex
   expect(new Set(nineVolt.map((piece) => piece.ref))).toEqual(new Set(["ldraw:74746"]));
 }, 120_000);
 
-const MY_WAGONS = new URL(
-  "../../../import/test-data/my-container-and-tank-wagons.ldr",
-  import.meta.url,
-);
+const MY_WAGONS_FILE = declareOutsideParts("my-container-and-tank-wagons.ldr", ["ldraw:3048a"]);
+const MY_WAGONS = new URL(`../../../import/test-data/${MY_WAGONS_FILE}`, import.meta.url);
 
 function isCurve(route: TrackRouteView): boolean {
   return (route.to.heading - route.from.heading + ZETA16_ORDER) % ZETA16_ORDER !== ZETA16_ORDER / 2;
@@ -1390,10 +1389,12 @@ const FREIGHT_STATION_UNPINNED_OUTSIDE_PARTS = [
   "6157",
   "6538b",
 ];
-const FREIGHT_STATION_OUTSIDE_PARTS: ReadonlyArray<OutsidePart> = [
-  ...FREIGHT_STATION_COMPILED_OUTSIDE_PARTS,
-  ...FREIGHT_STATION_UNPINNED_OUTSIDE_PARTS,
-].map((part) => ({ file: "4557-1.mpd", part: `ldraw:${part}` }));
+const CREDITED_OUTSIDE_PARTS: ReadonlyArray<OutsidePart> = [
+  ...[...FREIGHT_STATION_COMPILED_OUTSIDE_PARTS, ...FREIGHT_STATION_UNPINNED_OUTSIDE_PARTS].map(
+    (part) => ({ file: "4557-1.mpd", part: `ldraw:${part}` }),
+  ),
+  { file: "my-odd-parts.ldr", part: "ldraw:79759" },
+];
 
 const CREDITS_HEADINGS = new Set([
   "LDraw Official Model Repository models",
@@ -1430,7 +1431,7 @@ it("credits every imported file a world archive or plan file carries, with the l
           new InThreadModelImporter(
             bound.get(PART_BUNDLE_LOADER),
             servedConnectors(bound.get(PART_BUNDLE_LOADER)),
-          ).declaringOutsideParts(FREIGHT_STATION_OUTSIDE_PARTS),
+          ).declaringOutsideParts(CREDITED_OUTSIDE_PARTS),
         ),
   );
   const plans = container.get(PLAN_SERVICE);
@@ -1466,9 +1467,6 @@ it("credits every imported file a world archive or plan file carries, with the l
   const expected = {
     models: [LOCOMOTIVE_LABEL, "10017-1 Hopper Wagon (2001)"],
     imported: [
-      "  my-odd-parts.ldr (sha256 581e60451bf2dd95cd8773c3da9b803d499cd07764d0ab2dd8863a0a414ee5de)",
-      "    Authors: Siraj Chokshi's exports pass (lug-layout)",
-      "    License: Licensed under CC BY 4.0 : see CAreadme.txt",
       "  4557-1.mpd (sha256 f454f0b69b518da6186a2fc3c4a71cc34eb45991e749c55b356493989e08fcf8)",
       "    Authors: TotalyWicked [TotalyWicked]",
       "    License: Redistributable under CCAL version 2.0 : see CAreadme.txt",
@@ -1492,6 +1490,11 @@ it("credits every imported file a world archive or plan file carries, with the l
       "      parts/6016.dat: Bar 1 x 4 x 3 Window, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
       "      parts/6157.dat: Plate 2 x 2 with 2 Wheel Pins Extended without Wishbones, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
       "      parts/6538b.dat: Technic Axle Joiner Offset, by Steve Bliss [sbliss], Licensed under CC BY 4.0 : see CAreadme.txt",
+      "  my-odd-parts.ldr (sha256 fb276ce1115c5511c309cb34368b280a759cdcef20402bdcba17a53f9c8e4fb8)",
+      "    Authors: Siraj Chokshi's exports pass (lug-layout)",
+      "    License: Licensed under CC BY 4.0 : see CAreadme.txt",
+      "    LDraw library parts compiled for this file, outside the bundle. Modified from LDraw: sub-files flattened, BFC winding resolved, studs extracted, converted to +Y up:",
+      "      parts/79759.dat: Baseplate 8 x 8 with Sharp Corners, by Magnus Forsberg [MagFors], Licensed under CC BY 4.0 : see CAreadme.txt",
     ],
   };
   expect(world.ok && credited(world.value.credits)).toEqual(expected);
@@ -9107,27 +9110,14 @@ const MY_FIXED_TRACK_MODULE = "my-track-module-fixed.ldr";
 const MY_MILS_STRAIGHT = "my-mils-straight.ldr";
 const MY_MILS_CORNER = "my-mils-corner.ldr";
 const milsRoot = new URL("../../../test-fixtures/mils/", import.meta.url);
-const SIXTEEN_PLATE_LINE =
-  /^1 (?<colour>\S+) (?<x>\S+) (?<y>\S+) (?<z>\S+) 1 0 0 0 1 0 0 0 1 91405\.dat$/u;
-const EIGHT_BY_SIXTEEN_PLATE_OFFSETS_LDU = [-80, 80] as const;
-
-async function bundledMilsModuleText(file: string): Promise<string> {
-  const text = await readFile(new URL(file, milsRoot), "utf8");
-  return text
-    .split("\n")
-    .flatMap((line) => {
-      const plate = SIXTEEN_PLATE_LINE.exec(line)?.groups;
-      if (!plate) return [line];
-      return EIGHT_BY_SIXTEEN_PLATE_OFFSETS_LDU.map(
-        (dz) =>
-          `1 ${plate["colour"]} ${plate["x"]} ${plate["y"]} ${Number(plate["z"]) + dz} 1 0 0 0 1 0 0 0 1 92438.dat`,
-      );
-    })
-    .join("\n");
-}
+const MILS_DECK_PLATE = "ldraw:91405";
 
 async function milsModule(editor: IEditor, file: string): Promise<string> {
-  return importUserFile(editor, file, new TextEncoder().encode(await bundledMilsModuleText(file)));
+  return importUserFile(
+    editor,
+    declareOutsideParts(file, [MILS_DECK_PLATE]),
+    await readFile(new URL(file, milsRoot)),
+  );
 }
 
 function startMilsEditor(outsideParts: ReadonlyArray<OutsidePart> = []) {
@@ -9352,12 +9342,12 @@ it.each([
   120_000,
 );
 
-const MY_MILS_PLAIN = "my-mils-plain.ldr";
+const MY_MILS_PLAIN = declareOutsideParts("my-mils-plain.ldr", [MILS_DECK_PLATE]);
 const MODULE_LDU = 32 * STUD;
 const TRACK_PIECE_LINE = /74746\.dat\s*$/u;
 
 async function milsModuleWithoutTrack(editor: IEditor): Promise<string> {
-  const straight = await bundledMilsModuleText(MY_MILS_STRAIGHT);
+  const straight = await readFile(new URL(MY_MILS_STRAIGHT, milsRoot), "utf8");
   const plain = straight
     .split("\n")
     .filter((line) => !TRACK_PIECE_LINE.test(line))
@@ -9471,14 +9461,10 @@ it("a 3857 16 x 32 baseplate held over a filled table's 3811, its underside cove
 }, 120_000);
 
 it("names a library part from outside the bundle by its own LDraw title: in the refusal of a baseplate held over my MILS straight module, and as a loose part in the parts list", async () => {
-  const { editor, backend, container, frame } = await startMilsEditor(
-    [MY_MILS_STRAIGHT, "my-plate.ldr"].map((file) => ({ file, part: "ldraw:91405" })),
-  );
-  const module = await importUserFile(
-    editor,
-    MY_MILS_STRAIGHT,
-    await readFile(new URL(MY_MILS_STRAIGHT, milsRoot)),
-  );
+  const { editor, backend, container, frame } = await startMilsEditor([
+    { file: "my-plate.ldr", part: MILS_DECK_PLATE },
+  ]);
+  const module = await milsModule(editor, MY_MILS_STRAIGHT);
   const plate = await importUserFile(
     editor,
     "my-plate.ldr",

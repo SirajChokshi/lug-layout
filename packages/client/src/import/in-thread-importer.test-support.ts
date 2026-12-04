@@ -3,6 +3,7 @@ import type { ImportContext, IPartBundleLoader } from "@brr/catalog";
 import {
   BrickCompiler,
   LdrawMirror,
+  LibraryConnectorStore,
   LibraryListing,
   ModelImportEngine,
   NO_BYTE_CACHE,
@@ -23,6 +24,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { expect } from "vitest";
 import type { IModelImporter } from "./worker-model-importer.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -86,6 +88,29 @@ async function extracted(directory: string): Promise<boolean> {
   );
 }
 
+export async function extractLibraryArchive(
+  archive: string,
+  root: string,
+  library: string,
+): Promise<void> {
+  if (await extracted(library)) return;
+  const staging = await mkdtemp(`${library}-`);
+  const removeStaging = () => rm(staging, { recursive: true, force: true });
+  await runFile("tar", [
+    "-xzf",
+    archive,
+    "-C",
+    staging,
+    `--strip-components=${root.split("/").length}`,
+    `${root}/parts`,
+    `${root}/p`,
+  ]).catch(async (error: unknown) => {
+    await removeStaging();
+    throw error;
+  });
+  await rename(staging, library).catch(removeStaging);
+}
+
 function archiveLibrary(): Promise<URL> {
   archiveLibraryRead ??= (async () => {
     const lock = JSON.parse(await readFile(ldrawLock, "utf8")) as {
@@ -97,20 +122,11 @@ function archiveLibrary(): Promise<URL> {
       throw new Error("ldraw.lock.json pins no LDraw library archive");
     }
     const library = join(tmpdir(), `brr-ldraw-library-${sha256}`);
-    if (!(await extracted(library))) {
-      const root = `${pin.source.repo.split("/").at(-1)}-${pin.source.commit}/${pin.source.root}`;
-      const staging = await mkdtemp(join(tmpdir(), "brr-ldraw-library-"));
-      await runFile("tar", [
-        "-xzf",
-        fileURLToPath(new URL(`${LDRAW_ARCHIVE}/${file}`, catalogRoot)),
-        "-C",
-        staging,
-        `--strip-components=${root.split("/").length}`,
-        `${root}/parts`,
-        `${root}/p`,
-      ]);
-      await rename(staging, library).catch(() => rm(staging, { recursive: true, force: true }));
-    }
+    await extractLibraryArchive(
+      fileURLToPath(new URL(`${LDRAW_ARCHIVE}/${file}`, catalogRoot)),
+      `${pin.source.repo.split("/").at(-1)}-${pin.source.commit}/${pin.source.root}`,
+      library,
+    );
     return pathToFileURL(`${library}/`);
   })();
   return archiveLibraryRead;
@@ -204,6 +220,45 @@ const bundleFiles: FetchFunction = async (url) =>
     () => new Response(null, { status: HTTP_NOT_FOUND }),
   );
 
+const libraryConnectorsRoot = new URL(
+  "../../../../tools/asset-pipeline/dist/library-connectors/",
+  import.meta.url,
+);
+const LIBRARY_CONNECTORS_URL = "https://library-connectors.test/";
+const PINNED_RECORDS_HELP =
+  "a declared part reads its pinned record from tools/asset-pipeline/dist/library-connectors: run pnpm --filter @brr/asset-pipeline library-connectors";
+
+const libraryConnectorFiles: FetchFunction = async (url) =>
+  readFile(new URL(url.slice(LIBRARY_CONNECTORS_URL.length), libraryConnectorsRoot)).then(
+    (bytes) => new Response(bytes),
+    () => new Response(null, { status: HTTP_NOT_FOUND }),
+  );
+
+const NO_PINNED_RECORDS: PartConnectorSource = {
+  read: async () => ({
+    kind: "refused",
+    reason: "the part bundle pins no library connector records",
+  }),
+};
+
+function pinnedRecords(context: ImportContext): PartConnectorSource {
+  if (context.libraryConnectors === null) return NO_PINNED_RECORDS;
+  return new LibraryConnectorStore(
+    LIBRARY_CONNECTORS_URL,
+    context.libraryConnectors,
+    libraryConnectorFiles,
+    NO_BYTE_CACHE,
+  ).source({ source: context.source, sectionVocabulary: context.sectionVocabulary.sha256 });
+}
+
+function declaredFirst(
+  declared: ReadonlySet<string>,
+  pinned: PartConnectorSource,
+  served: PartConnectorSource,
+): PartConnectorSource {
+  return { read: (partId) => (declared.has(partId) ? pinned : served).read(partId) };
+}
+
 export function servedConnectors(
   loader: IPartBundleLoader,
   lod: BundleLod = "standard",
@@ -214,6 +269,13 @@ export function servedConnectors(
 export interface OutsidePart {
   readonly file: string;
   readonly part: string;
+}
+
+const sharedOutsideParts: OutsidePart[] = [];
+
+export function declareOutsideParts(file: string, parts: ReadonlyArray<string>): string {
+  sharedOutsideParts.push(...parts.map((part) => ({ file, part })));
+  return file;
 }
 
 const LDRAW_NAMESPACE = "ldraw:";
@@ -246,9 +308,10 @@ function outsidePartIssues({
   const outside = [...new Set(result.partIds)]
     .filter((id) => id.startsWith(LDRAW_NAMESPACE) && !bundleParts.has(id) && !declared(id))
     .map((id) => `${fileName} uses ${id}, which the part bundle doesn't list`);
-  const refused = result.report.refusedConnectorRecords.map(
-    ({ partId, reason }) =>
-      `${fileName} uses ${partId}, whose connector record was refused: ${reason}`,
+  const refused = result.report.refusedConnectorRecords.map(({ partId, reason }) =>
+    declared(partId)
+      ? `${fileName} uses ${partId}, declared, whose pinned connector record was refused: ${reason} (${PINNED_RECORDS_HELP})`
+      : `${fileName} uses ${partId}, whose connector record was refused: ${reason}`,
   );
   const leftOut = result.report.parts
     .flatMap((part) => (part.kind === "notInLibrary" && !part.definedInline ? [part.official] : []))
@@ -264,6 +327,21 @@ function outsidePartIssues({
   return [...outside, ...refused, ...leftOut];
 }
 
+export type OutsidePartFailure = (issues: ReadonlyArray<string>) => void;
+
+const OUTSIDE_PART_HELP =
+  "build a unit test's model from parts the bundle lists, or declare the outside parts a test is about";
+
+function outsidePartMessage(issues: ReadonlyArray<string>): string {
+  return `${issues.join("; ")}: ${OUTSIDE_PART_HELP}`;
+}
+
+function failTheRunningTest(issues: ReadonlyArray<string>): void {
+  expect
+    .soft(issues)
+    .toSatisfy((found: ReadonlyArray<string>) => found.length === 0, outsidePartMessage(issues));
+}
+
 export class InThreadModelImporter implements IModelImporter {
   async warmCompiler(): Promise<void> {}
 
@@ -275,6 +353,7 @@ export class InThreadModelImporter implements IModelImporter {
     private readonly mirror: FetchFunction = pinnedMirror,
     private readonly listedFiles: FetchFunction = bundleFiles,
     private readonly outsideParts: ReadonlyArray<OutsidePart> = [],
+    private readonly recordFailure: OutsidePartFailure = failTheRunningTest,
   ) {}
 
   declaringOutsideParts(parts: ReadonlyArray<OutsidePart>): InThreadModelImporter {
@@ -284,7 +363,41 @@ export class InThreadModelImporter implements IModelImporter {
       this.mirror,
       this.listedFiles,
       parts,
+      this.recordFailure,
     );
+  }
+
+  recordingFailures(record: OutsidePartFailure): InThreadModelImporter {
+    return new InThreadModelImporter(
+      this.loader,
+      this.connectors,
+      this.mirror,
+      this.listedFiles,
+      this.outsideParts,
+      record,
+    );
+  }
+
+  private readonly pinned = new Map<string, PartConnectorSource>();
+
+  private declared(): ReadonlyArray<OutsidePart> {
+    return [...sharedOutsideParts, ...this.outsideParts];
+  }
+
+  private connectorsFor(fileName: string, context: ImportContext): PartConnectorSource {
+    const declared = new Set(
+      this.declared()
+        .filter(({ file }) => file === fileName)
+        .map(({ part }) => part),
+    );
+    if (this.connectors === NO_CONNECTOR_RECORDS || declared.size === 0) return this.connectors;
+    const key = context.libraryConnectors?.sha256 ?? "";
+    let records = this.pinned.get(key);
+    if (records === undefined) {
+      records = pinnedRecords(context);
+      this.pinned.set(key, records);
+    }
+    return declaredFirst(declared, records, this.connectors);
   }
 
   private listing({ libraryFiles }: ImportContext): PinnedLibraryListing | null {
@@ -293,7 +406,7 @@ export class InThreadModelImporter implements IModelImporter {
     if (listing === undefined) {
       listing = new PinnedLibraryListing(
         new LibraryListing(libraryFiles, BUNDLE_URL, this.listedFiles, NO_BYTE_CACHE),
-        this.outsideParts.map(({ part }) => part),
+        this.declared().map(({ part }) => part),
       );
       this.listings.set(libraryFiles.sha256, listing);
     }
@@ -315,7 +428,7 @@ export class InThreadModelImporter implements IModelImporter {
         undefined,
         listing,
       ),
-      this.connectors,
+      this.connectorsFor(fileName, context),
       null,
       () => 0,
       [],
@@ -344,12 +457,11 @@ export class InThreadModelImporter implements IModelImporter {
       bundleParts: new Set(context.partIds),
       dropped: listing === null ? new Set() : await listing.dropped(),
       declared: (part) =>
-        this.outsideParts.some((declared) => declared.file === fileName && declared.part === part),
+        this.declared().some((declared) => declared.file === fileName && declared.part === part),
     });
     if (issues.length > 0) {
-      throw new Error(
-        `${issues.join("; ")}: build a unit test's model from parts the bundle lists, or declare the outside parts a test is about`,
-      );
+      this.recordFailure(issues);
+      throw new Error(outsidePartMessage(issues));
     }
     return result;
   }
