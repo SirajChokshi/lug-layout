@@ -153,6 +153,11 @@ interface ServedLibrary {
   readonly declared: ReadonlySet<string>;
 }
 
+type LibraryScope = "declared closure" | "whole library";
+
+const DECLARED_CLOSURE: LibraryScope = "declared closure";
+const WHOLE_LIBRARY: LibraryScope = "whole library";
+
 class PinnedLibraryListing implements ILibraryListing {
   private servedRead: Promise<ServedLibrary> | null = null;
 
@@ -160,17 +165,16 @@ class PinnedLibraryListing implements ILibraryListing {
     private readonly listing: ILibraryListing,
     private readonly declaredParts: ReadonlyArray<string>,
     private readonly readLibrary: () => Promise<URL>,
+    private readonly scope: LibraryScope,
   ) {}
 
   private served(): Promise<ServedLibrary> {
     this.servedRead ??= (async () => {
       const [listed, pinned] = await Promise.all([this.listing.read(), pinnedPaths()]);
-      const declared = await unpinnedClosure(
-        this.declaredParts,
-        listed.files,
-        pinned,
-        this.readLibrary,
-      );
+      const declared =
+        this.scope === WHOLE_LIBRARY
+          ? new Set([...listed.files].filter((path) => !pinned.has(path)))
+          : await unpinnedClosure(this.declaredParts, listed.files, pinned, this.readLibrary);
       return { listed, pinned, declared };
     })();
     return this.servedRead;
@@ -426,6 +430,7 @@ export class InThreadModelImporter implements IModelImporter {
     private readonly listedFiles: FetchFunction = bundleFiles,
     private readonly readArchive: ReadLibraryArchive = pinnedArchive,
     private readonly recordFailure: OutsidePartFailure = failTheRunningTest,
+    private readonly scope: LibraryScope = DECLARED_CLOSURE,
   ) {}
 
   declaringOutsideParts(parts: ReadonlyArray<OutsidePart>): InThreadModelImporter {
@@ -441,6 +446,7 @@ export class InThreadModelImporter implements IModelImporter {
       this.listedFiles,
       this.readArchive,
       record,
+      this.scope,
     );
   }
 
@@ -452,6 +458,7 @@ export class InThreadModelImporter implements IModelImporter {
       this.listedFiles,
       read,
       this.recordFailure,
+      this.scope,
     );
   }
 
@@ -483,6 +490,7 @@ export class InThreadModelImporter implements IModelImporter {
         new LibraryListing(libraryFiles, BUNDLE_URL, this.listedFiles, NO_BYTE_CACHE),
         declaredParts,
         async () => archiveLibrary(await this.readArchive()),
+        this.scope,
       );
       this.listings.set(key, listing);
     }
@@ -581,4 +589,16 @@ export class InThreadModelImporter implements IModelImporter {
   private async compiler(): Promise<BrickCompiler> {
     return new BrickCompiler(await WebAssembly.compile(await engineModuleBytes("compiler")));
   }
+}
+
+export function wholeLibraryImporter(loader: IPartBundleLoader): InThreadModelImporter {
+  return new InThreadModelImporter(
+    loader,
+    NO_CONNECTOR_RECORDS,
+    pinnedMirror,
+    bundleFiles,
+    pinnedArchive,
+    failTheRunningTest,
+    WHOLE_LIBRARY,
+  );
 }
