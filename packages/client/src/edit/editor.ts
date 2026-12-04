@@ -2058,6 +2058,7 @@ export class Editor implements IEditor, IEditedWorld {
     hovered: boolean;
     refusal: string | null;
     placement: PlacementHover | null;
+    plan: ReadonlyArray<HeldPlanHint>;
     grouped: boolean;
     groupRefusal: string | null;
     filling: boolean;
@@ -2069,6 +2070,7 @@ export class Editor implements IEditor, IEditedWorld {
     hovered: false,
     refusal: null,
     placement: null,
+    plan: NO_HELD_PLAN_HINTS,
     grouped: false,
     groupRefusal: null,
     filling: false,
@@ -2387,6 +2389,7 @@ export class Editor implements IEditor, IEditedWorld {
     const hovered = hover !== null;
     const refusal = hover?.refusal ?? null;
     const placement = hover?.placement ?? null;
+    const plan = hover?.plan ?? NO_HELD_PLAN_HINTS;
     const grouped = gesture !== null && gesture.kind !== "box";
     const groupRefusal = gesture !== null && gesture.kind !== "box" ? gesture.refusal : null;
     const filling = fillDraft !== null;
@@ -2396,6 +2399,7 @@ export class Editor implements IEditor, IEditedWorld {
       shown.hovered === hovered &&
       shown.refusal === refusal &&
       shown.placement === placement &&
+      shown.plan === plan &&
       shown.grouped === grouped &&
       shown.groupRefusal === groupRefusal &&
       shown.filling === filling &&
@@ -2409,6 +2413,7 @@ export class Editor implements IEditor, IEditedWorld {
     shown.hovered = hovered;
     shown.refusal = refusal;
     shown.placement = placement;
+    shown.plan = plan;
     shown.grouped = grouped;
     shown.groupRefusal = groupRefusal;
     shown.filling = filling;

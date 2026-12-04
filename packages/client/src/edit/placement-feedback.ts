@@ -458,7 +458,12 @@ function heldTone(view: PlacementView, hover: PlacementHoverInput): PlacementTon
   if (view.pendingItem !== null) return "waiting";
   const tone = placementTone(hover);
   const placeable = tone === "fits" || tone === "mates";
-  return placeable && roadNeedsAttention(view.snap?.partners ?? NO_PARTNERS) ? "warns" : tone;
+  return placeable && needsAttention(view, hover) ? "warns" : tone;
+}
+
+function needsAttention(view: PlacementView, hover: PlacementHoverInput): boolean {
+  const planWarns = (hover.plan ?? NO_HELD_PLAN_HINTS).length > 0;
+  return planWarns || roadNeedsAttention(view.snap?.partners ?? NO_PARTNERS);
 }
 
 const NO_PARTNERS: ReadonlyArray<RoadPartnerInput> = [];

@@ -15433,7 +15433,7 @@ const MY_COTTAGE = [
   "",
 ].join("\n");
 
-it("warns while a user's own cottage is held over a table edge just as the plan does once it lands, in the caution tone of a placement that lands: 8 mm over when a stud hangs off, off the tables past the edge, nothing over the middle, and the refusal tone for a cottage held onto the placed one", async () => {
+it("warns while a user's own cottage is held over a table edge just as the plan does once it lands, in amber on the hint, the chip and the ghost, as for any placement that lands with a warning: 8 mm over when a stud hangs off, off the tables past the edge, nothing and green over the middle, and red for a cottage held onto the placed one", async () => {
   const { editor, backend, frame, container } = await startEditor(
     [],
     new BundleDirectoryFetcher(),
@@ -15459,6 +15459,8 @@ it("warns while a user's own cottage is held over a table edge just as the plan 
       at: [hover?.placement?.pose.x, hover?.placement?.pose.z],
       plan: hover?.plan,
       tone: toolHints(editor.snapshot()).tone,
+      chip: placementFeedback(editor.snapshot())?.tone,
+      ghost: backend.verdict?.tone,
     };
   };
   const middle = await heldAt(0, 0);
@@ -15473,12 +15475,26 @@ it("warns while a user's own cottage is held over a table edge just as the plan 
   await heldAt(0, 0);
   const ontoThePlacedOne = await heldAt(500, 0);
 
-  expect({ middle, pastTheEdge, oneStudOver, placed, refused: ontoThePlacedOne.tone }).toEqual({
-    middle: { at: [0, 0], plan: [], tone: "place" },
-    pastTheEdge: { at: [800, 0], plan: [{ kind: "offTables" }], tone: "caution" },
-    oneStudOver: { at: [500, 0], plan: [{ kind: "overhang", mm: 8 }], tone: "caution" },
+  const { tone, chip, ghost } = ontoThePlacedOne;
+
+  expect({ middle, pastTheEdge, oneStudOver, placed, refused: { tone, chip, ghost } }).toEqual({
+    middle: { at: [0, 0], plan: [], tone: "place", chip: "fits", ghost: "fits" },
+    pastTheEdge: {
+      at: [800, 0],
+      plan: [{ kind: "offTables" }],
+      tone: "caution",
+      chip: "warns",
+      ghost: "warns",
+    },
+    oneStudOver: {
+      at: [500, 0],
+      plan: [{ kind: "overhang", mm: 8 }],
+      tone: "caution",
+      chip: "warns",
+      ghost: "warns",
+    },
     placed: [{ overhangMm: 8, offTables: false }],
-    refused: "warn",
+    refused: { tone: "warn", chip: "refused", ghost: "refused" },
   });
 }, 120_000);
 
