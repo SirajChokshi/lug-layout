@@ -498,31 +498,36 @@ describe("a save the browser refuses because the site's storage is full", () => 
     }).toEqual({ save: "saved", stored: 1, cleared: 1, fileError: null });
   });
 
-  it("reports a save that finds the storage still full after freeing the cached part files as full storage, with the code the outcome line words", async () => {
-    const { outcomes } = await sessionWithFullStorage(2);
-    const refused = outcomes.latest();
-
-    expect({
-      status: refused?.outcome.status,
-      codes: refused?.outcome.reasons.map((reason) => reason.code),
-      detail: refused?.text.detail,
-    }).toEqual({
-      status: "refused",
-      codes: ["lug:storage-full"],
-      detail:
-        "this browser's storage for the site is full, even after freeing its cached part files; the edits stay in this tab and are saved with the next change",
-    });
-  });
-
-  it("tries only once more, and keeps the edits unsaved when the storage is still full", async () => {
-    const { session, repository, assets } = await sessionWithFullStorage(2);
+  it("tries only once more, keeps the edits unsaved when the storage is still full, and reports the save refused with the full storage as its reason", async () => {
+    const { session, repository, assets, outcomes } = await sessionWithFullStorage(2);
+    const reported = outcomes.latest();
 
     expect({
       save: session.view().world?.save,
       stored: repository.storedPlacements(),
       cleared: assets.cleared,
       unsaved: session.view().unsavedEdits,
-    }).toEqual({ save: "failed", stored: 0, cleared: 1, unsaved: true });
+      reported: reported && {
+        surface: reported.surface,
+        status: reported.outcome.status,
+        reasons: reported.outcome.reasons.map((reason) => reason.code),
+        headline: reported.text.headline,
+        detail: reported.text.detail,
+      },
+    }).toEqual({
+      save: "failed",
+      stored: 0,
+      cleared: 1,
+      unsaved: true,
+      reported: {
+        surface: "document",
+        status: "refused",
+        reasons: ["lug:storage-full"],
+        headline: "Save",
+        detail:
+          "this browser's storage for the site is full, even after freeing its cached part files; the edits stay in this tab and are saved with the next change",
+      },
+    });
   });
 
   it("still tries once more when clearing the cached part files fails, and reports the full storage rather than the failed clear", async () => {
