@@ -13652,7 +13652,8 @@ const MY_STEPPED_PLATE = [
   "0 Name: my-stepped-plate.ldr",
   "0 Author: Brick Railroad tests",
   "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
-  "1 4 0 0 0 1 0 0 0 1 0 0 0 1 91405.dat",
+  "1 4 0 0 -80 1 0 0 0 1 0 0 0 1 92438.dat",
+  "1 4 0 0 80 1 0 0 0 1 0 0 0 1 92438.dat",
   "1 1 -100 -8 -100 1 0 0 0 1 0 0 0 1 3020.dat",
   "",
 ].join("\n");
