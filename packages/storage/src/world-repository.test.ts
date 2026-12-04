@@ -552,35 +552,51 @@ it("keeps a world's sheet sets beside it, deletes them with the world, and write
   expect(databases).not.toContain(worldDatabaseName(id));
 });
 
-it("writes no sheet sets, and creates or upgrades no database, for a listed world whose database is gone or has no sheet-set store", async () => {
+it("writes no sheet sets, and creates no database, for a listed world whose database is gone", async () => {
+  const factory = new IDBFactory();
+  const worlds = repositoryOn(factory);
+  const { id } = await worlds.create(HEADER, [], []);
+  await deleteDatabase(factory, worldDatabaseName(id));
+
+  await worlds.putSheetSets(id, { version: 1, plans: {} });
+  const read = await worlds.sheetSets(id);
+  const databases = (await factory.databases()).map((database) => database.name);
+
+  expect({ read, database: databases.includes(worldDatabaseName(id)) }).toEqual({
+    read: undefined,
+    database: false,
+  });
+});
+
+async function olderWorldDatabase(factory: IDBFactory, id: string): Promise<IDBDatabase> {
+  await deleteDatabase(factory, worldDatabaseName(id));
+  return openDatabase(factory, worldDatabaseName(id), [{ name: "manifest" }, { name: "shards" }]);
+}
+
+it("upgrades a world database an older version left without the sheet-set store, and stores the sheet sets in it", async () => {
   const factory = new IDBFactory();
   const worlds = repositoryOn(factory);
   const sets = { version: 1, plans: { "plan-0": [{ name: "Yard sheet" }] } };
-  const gone = await worlds.create(HEADER, [], []);
-  await deleteDatabase(factory, worldDatabaseName(gone.id));
-  const old = await worlds.create(HEADER, [], []);
-  await deleteDatabase(factory, worldDatabaseName(old.id));
-  const olderVersion = await openDatabase(factory, worldDatabaseName(old.id), [
-    { name: "manifest" },
-    { name: "shards" },
-  ]);
-  olderVersion.close();
+  const { id } = await worlds.create(HEADER, [], []);
+  (await olderWorldDatabase(factory, id)).close();
 
-  await worlds.putSheetSets(gone.id, sets);
-  await worlds.putSheetSets(old.id, sets);
+  await worlds.putSheetSets(id, sets);
   const databases = await factory.databases();
-  const version = (id: string) =>
-    databases.find((database) => database.name === worldDatabaseName(id))?.version;
 
   expect({
-    gone: version(gone.id),
-    old: version(old.id),
-    oldSets: await worlds.sheetSets(old.id),
-    listed: (await worlds.list()).map((world) => world.id).toSorted(),
-  }).toEqual({
-    gone: undefined,
-    old: 1,
-    oldSets: undefined,
-    listed: [gone.id, old.id].toSorted(),
-  });
+    read: await worlds.sheetSets(id),
+    version: databases.find((database) => database.name === worldDatabaseName(id))?.version,
+  }).toEqual({ read: sets, version: WORLD_DATABASE_VERSION });
+});
+
+it("refuses to store sheet sets in a world database a tab of an older version still holds open, with the message that tab's upgrade gives", async () => {
+  const factory = new IDBFactory();
+  const worlds = repositoryOn(factory);
+  const { id } = await worlds.create(HEADER, [], []);
+  const olderTab = await olderWorldDatabase(factory, id);
+
+  await expect(worlds.putSheetSets(id, { version: 1, plans: {} })).rejects.toThrow(
+    `another tab of the editor still has ${worldDatabaseName(id)} open from an older version, so this one can't update it. Close the editor's other tabs and reload`,
+  );
+  olderTab.close();
 });

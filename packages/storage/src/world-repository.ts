@@ -330,8 +330,12 @@ export class IndexedDbWorldRepository implements IWorldRepository {
   ): Promise<T | undefined> {
     const db = await openExistingDatabase(this.factory, worldDatabaseName(id));
     if (db === null) return undefined;
+    if (!db.objectStoreNames.contains(SHEET_SET_STORE)) {
+      db.close();
+      return this.withWorld(id, use);
+    }
     try {
-      return db.objectStoreNames.contains(SHEET_SET_STORE) ? await use(db) : undefined;
+      return await use(db);
     } finally {
       db.close();
     }
