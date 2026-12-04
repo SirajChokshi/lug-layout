@@ -1,5 +1,6 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import { ConnectorTable, ModelConnectors, SnapMating, type LatticePose } from "@brr/domain";
+import { STUD_LDU } from "@brr/math";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, expect, it } from "vitest";
@@ -28,7 +29,6 @@ const PIN_HOLE_MODULE_TEXT = [
   "",
 ].join("\n");
 const MODULE_LDU = 640;
-const STUD_LDU = 20;
 const POSE_WORDS = 4;
 const CLEAR_OF_ITS_COPY_STUDS = -8;
 const BESIDE_WITH_NO_HOLE_LINED_UP_STUDS = -3;

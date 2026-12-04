@@ -74,8 +74,6 @@ fn face_pose(axis: Axis, origin: [i32; 3]) -> FacePose {
     }
 }
 
-const NEAR_MARGIN: i32 = 16;
-
 #[derive(Default)]
 pub struct Scene {
     pub world: World,
@@ -125,8 +123,8 @@ impl Scene {
                 .place((face.origin[0], face.origin[1], face.origin[2]))
                 .expect("a held face is within reach");
             for (k, at) in [x, y, z].into_iter().enumerate() {
-                min[k] = min[k].min(at - NEAR_MARGIN);
-                max[k] = max[k].max(at + NEAR_MARGIN);
+                min[k] = min[k].min(at - layout_inputs::NEAR_MARGIN_SIXTEENTHS);
+                max[k] = max[k].max(at + layout_inputs::NEAR_MARGIN_SIXTEENTHS);
             }
         }
         Region { min, max }

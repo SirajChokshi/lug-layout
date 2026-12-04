@@ -12,6 +12,8 @@ use brick_math::units::SIXTEENTHS_PER_LDU;
 use crate::connector_words::face_words;
 use crate::{read_json, read_section_vocabulary, verified_patch_paths, LazyLibrary};
 
+pub const NEAR_MARGIN_SIXTEENTHS: i32 = SIXTEENTHS_PER_LDU;
+
 const ROTATION_ENTRIES: [usize; 9] = [0, 1, 2, 4, 5, 6, 8, 9, 10];
 const TRANSLATION_ENTRIES: [usize; 3] = [3, 7, 11];
 const PART_FOLDER: &str = "parts/";
