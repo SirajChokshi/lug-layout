@@ -238,6 +238,37 @@ it("asks for persistent storage once, on the first save that changes a world's c
   expect(storage.persistRequests).toBe(1);
 });
 
+it("counts every model of a train standing on the rails among the world's placements in its summary", async () => {
+  const worlds = repositoryOn(new IDBFactory());
+  const loco = { ref: "omr:10133-1", color: 0, reversed: false };
+  const header: WorldHeader = {
+    ...HEADER,
+    consists: [
+      {
+        ...loco,
+        track: {
+          on: "track",
+          ref: "ldraw:74746",
+          heading: 0,
+          position: ["0", "0", "0", "0", "0", "0", "0", "0"],
+          yPlates: 0,
+        },
+        route: 0,
+        offsetLdu: 0,
+        coupled: [
+          { ref: "omr:10014-1", color: 0, reversed: false },
+          { ref: "omr:10017-1", color: 0, reversed: true },
+        ],
+      },
+    ],
+  };
+  const shards = worldShards([{ ref: "ldraw:3811", color: 2, x: 0, z: 0, yPlates: 0, rot: 0 }], []);
+
+  const { id } = await worlds.create(header, shards, []);
+
+  expect((await worlds.list()).find((world) => world.id === id)?.placements).toBe(4);
+});
+
 function repositoryOn(factory: IDBFactory) {
   const container = new Container();
   container.load(storageModule);

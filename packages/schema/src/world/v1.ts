@@ -151,6 +151,12 @@ export const ConsistListV1 = v.exactOptional(
   v.pipe(v.array(ConsistRecordV1), v.minLength(1, "is empty: leave it out instead")),
 );
 
+export function rollingStockCount(consists: ReadonlyArray<ConsistRecordV1> | undefined): number {
+  let models = 0;
+  for (const consist of consists ?? []) models += 1 + (consist.coupled?.length ?? 0);
+  return models;
+}
+
 export function shardTotals(entries: ReadonlyArray<ShardEntryV1>): {
   readonly placements: number;
   readonly track: number;

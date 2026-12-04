@@ -41,6 +41,7 @@ export {
   type AppliedEdit,
   type AppliedGroupChange,
   type ConsistRef,
+  type ConsistRequest,
   type EditKind,
   type EditSummary,
   type EventChange,
