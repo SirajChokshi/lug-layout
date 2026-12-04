@@ -141,6 +141,7 @@ import {
   importRef,
   importedSha256,
   pieceOfRef,
+  setCopyRef,
   WHOLE_FILE_PIECE,
   worldTrack,
   type PieceSpec,
@@ -5488,11 +5489,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private async wholeFileOf(placeable: Placeable): Promise<WholeFile | string> {
-    const sha256 = importedSha256(placeable.id);
     const whole =
-      sha256 === null
-        ? await this.importedCopyOf(placeable)
-        : await this.placeableOfRef(importRef(sha256), placeable.worldColor);
+      importedSha256(placeable.id) === null
+        ? await this.setCopyOf(placeable)
+        : await this.catalog.wholeFile(placeable.id, placeable.worldColor);
     if (typeof whole === "string") return whole;
     const offset: FileOffset = [
       placeable.frameShift[0] - whole.frameShift[0],
@@ -5506,20 +5506,15 @@ export class Editor implements IEditor, IEditedWorld {
       : `its file seats ${offset.map((ldu) => ldu + 0).join(", ")} LDU off the copy placed here`;
   }
 
-  private async importedCopyOf(placeable: Placeable): Promise<Placeable | string> {
+  private async setCopyOf(placeable: Placeable): Promise<Placeable | string> {
     const source = this.catalog.modelSource(placeable);
     if (source === null) return `${placeable.label} has no file of its own to take pieces from`;
     const bytes = await pinnedSourceBytes(source);
     if (typeof bytes === "string") return bytes;
     const added = await this.session.addModelFile({ name: source.file, bytes }, "quiet");
     if (added.kind === "refused") return added.reason;
-    return this.placeableOfRef(added.item, placeable.worldColor);
-  }
-
-  private async placeableOfRef(ref: string, color: number): Promise<Placeable | string> {
-    const target = this.catalog.resolveRef(ref, color);
-    if (!target) return `${ref} isn't open in this world`;
-    return this.catalog.load(target.refId);
+    const copy = setCopyRef(source.sha256, source.model);
+    return this.catalog.wholeFile(copy, placeable.worldColor);
   }
 
   private refusedForChild(verb: string): boolean {

@@ -3460,6 +3460,61 @@ function instanceRows({ parts, partTransforms }: Placeable): ReadonlyArray<strin
   }).toSorted();
 }
 
+async function placedRows(
+  catalog: IPlaceableCatalog,
+  placed: ReadonlyArray<{ readonly ref: string }>,
+): Promise<ReadonlyArray<string>> {
+  const pieces = await Promise.all(
+    placed.map(({ ref }) => catalog.load(catalog.itemRefId(ref) ?? -1)),
+  );
+  return pieces.flatMap(instanceRows).toSorted();
+}
+
+function byRef(a: { readonly ref: string }, b: { readonly ref: string }): number {
+  return a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0;
+}
+
+function differencesFromSet(
+  catalog: IPlaceableCatalog,
+  own: Placeable,
+  set: Placeable,
+): ReadonlyMap<number, string> {
+  const parts = catalog.parts();
+  const colors = catalog.colors();
+  const instance = (placeable: Placeable, at: number) => {
+    const m = placeable.partTransforms.matrices.subarray(at * 12, at * 12 + 12);
+    const [shiftX, shiftY, shiftZ] = placeable.frameShift;
+    return {
+      part: `${parts[placeable.partTransforms.partIndex[at] ?? -1]?.id} in ${colors.codeAt(placeable.parts.colorIndex[at] ?? -1)}`,
+      at: [(m[3] ?? 0) - shiftX, (m[7] ?? 0) - shiftY, (m[11] ?? 0) - shiftZ],
+    };
+  };
+  const differences = new Map<number, string>();
+  for (let at = 0; at < Math.max(own.partTransforms.count, set.partTransforms.count); at++) {
+    const mine = instance(own, at);
+    const theirs = instance(set, at);
+    const moved = mine.at.map(
+      (ldu, axis) => Math.round((ldu - (theirs.at[axis] ?? 0)) * 1e6) / 1e6 + 0,
+    );
+    const described = [
+      ...(mine.part === theirs.part ? [] : [`where the set has ${theirs.part}`]),
+      ...(moved.every((ldu) => ldu === 0) ? [] : [`moved by ${moved.join(", ")}`]),
+    ];
+    if (described.length > 0) differences.set(at, `${mine.part} ${described.join(", ")}`);
+  }
+  return differences;
+}
+
+async function ownImportOfPinnedSet(set: string) {
+  const { editor, catalog } = await startSeatingEditor(new MemoryRepository(), [set]);
+  const bytes = new Uint8Array(await readFile(new URL(`${set}.mpd`, PINNED_OMR_FILES)));
+  const own = await importUserFile(editor, `${set}.mpd`, bytes);
+  await loadCatalogItem(catalog, `omr:${set}`);
+  const user = await catalog.load(catalog.itemRefId(own) ?? -1);
+  const copy = await catalog.load(catalog.itemRefId(`omr:${set}`) ?? -1);
+  return { own, differences: differencesFromSet(catalog, user, copy) };
+}
+
 function poseOfPlacement({
   x,
   z,
@@ -3512,13 +3567,12 @@ function withStaleIdentification(loader: IPartBundleLoader, set: string): IPartB
 
 describe("a piece taken out of a palette set carries the set's recorded errata and identification", () => {
   it.each(["2150-1", "10264-1"])(
-    "takes a piece out of a placed %s from its pinned file so that the rest and the piece stand where the set stood and hold exactly the bundle copy's parts, colours and poses",
+    "takes a piece out of a placed %s from its pinned file so that the rest and the piece stand where the set stood and hold exactly the bundle copy's parts, colours and poses, and reopens the world with the same pieces still corrected",
     async (set) => {
       const pinned = servingPinnedOmrFiles();
       try {
-        const { editor, backend, catalog } = await startSeatingEditor(new MemoryRepository(), [
-          set,
-        ]);
+        const repository = new MemoryRepository();
+        const { editor, backend, catalog } = await startSeatingEditor(repository, [set]);
         const item = `omr:${set}`;
         await loadCatalogItem(catalog, item);
         await settledPlacer(editor, backend)(item, 0, 0);
@@ -3546,19 +3600,37 @@ describe("a piece taken out of a palette set carries the set's recorded errata a
         const tookOut = await editor.takeOutSelected(0);
 
         const after = placedRefs(editor);
-        const pieces = await Promise.all(
-          after.map(({ ref }) => catalog.load(catalog.itemRefId(ref) ?? -1)),
+        const rows = await placedRows(catalog, after);
+        await vi.waitFor(() =>
+          expect(editor.snapshot().fileError ?? repository.storedPlacements()).toBe(2),
         );
+        const reopened = await startSeatingEditor(repository, [set]);
+        await vi.waitFor(() => expect(placedRefs(reopened.editor)).toHaveLength(2), {
+          timeout: 240_000,
+        });
+        await loadCatalogItem(reopened.catalog, item);
+        const reopenedCopy = await reopened.catalog.load(reopened.catalog.itemRefId(item) ?? -1);
+        const copyRef = new RegExp(`^piece:[a-z0-9-]+\\.of\\.${set}\\.[0-9a-f]{64}$`, "u");
         expect({
           tookOut,
           refusal: editor.snapshot().selectionRefusal,
+          refs: after.map(({ ref }) => ref),
           poses: after.map(poseOfPlacement),
-          rows: pieces.flatMap(instanceRows).toSorted(),
+          rows,
+          reopened: {
+            placed: placedRefs(reopened.editor).toSorted(byRef),
+            rows: await placedRows(reopened.catalog, placedRefs(reopened.editor)),
+          },
         }).toEqual({
           tookOut: true,
           refusal: null,
+          refs: [expect.stringMatching(copyRef), expect.stringMatching(copyRef)],
           poses: [poseOfPlacement(placed), poseOfPlacement(placed)],
           rows: instanceRows(bundleCopy),
+          reopened: {
+            placed: after.toSorted(byRef),
+            rows: instanceRows(reopenedCopy),
+          },
         });
       } finally {
         pinned.mockRestore();
@@ -3609,7 +3681,7 @@ describe("a piece taken out of a palette set carries the set's recorded errata a
       }).toEqual({
         tookOut: false,
         refusal: expect.stringMatching(
-          /^.+ stays in 10264-1 Corner Garage \(2019\): Couldn't import 10264-1\.mpd: brick-compile: 10264-1's recorded identification of instance 541's x was made from -26\.0151, but the file has -26\.015 there\.$/u,
+          /^.+ stays in 10264-1 Corner Garage \(2019\): brick-compile: 10264-1's recorded identification of instance 541's x was made from -26\.0151, but the file has -26\.015 there\.$/u,
         ),
         placed: before,
       });
@@ -3741,6 +3813,44 @@ it("stands a set's minifig and a user's figure, each picked as a piece seated by
     reopened: standing,
   });
 }, 480_000);
+
+describe("a user's own import of a palette set's pinned file", () => {
+  it("imports the identical bytes of 2150-1's pinned file as the user's own file without the set's recorded errata, so its 3020 at line 57 stays half a stud west of where the set's copy puts it", async () => {
+    const { own, differences } = await ownImportOfPinnedSet("2150-1");
+
+    expect({ own, differences: [...differences] }).toEqual({
+      own: expect.stringMatching(/^import:[0-9a-f]{64}$/u),
+      differences: [
+        [50, "ldraw:3020 in 7 moved by -10, 0, 0"],
+        [160, "ldraw:73435 in 15 where the set has ldraw:73194c01 in 15"],
+        [482, "ldraw:3855b in 0 where the set has ldraw:3855b in 47"],
+      ],
+    });
+  }, 480_000);
+
+  it("imports the identical bytes of 10264-1's pinned file as the user's own file with the 0.0005 identification and none of the set's recorded whole-LDU identification or errata, so instance 541 keeps its printed x -26.015 and z 16.01", async () => {
+    const { differences } = await ownImportOfPinnedSet("10264-1");
+    const moves = [...differences.values()].flatMap((difference) => {
+      const moved = / moved by (?<by>.+)$/u.exec(difference)?.groups?.["by"];
+      return moved === undefined ? [] : moved.split(", ").map(Number);
+    });
+
+    expect({
+      instance541: differences.get(541),
+      errata: [318, 319, 321, 322].map((at) => differences.get(at)),
+      everyMoveWithinTheWholeLduRule: moves.every((ldu) => Math.abs(ldu) <= 0.05),
+      moved: moves.some((ldu) => ldu !== 0),
+    }).toEqual({
+      instance541: "ldraw:98138 in 86 moved by 0.015, 0, 0.01",
+      errata: Array.from(
+        { length: 4 },
+        () => "ldraw:11253 in 80 where the set has ldraw:11253 in 179",
+      ),
+      everyMoveWithinTheWholeLduRule: true,
+      moved: true,
+    });
+  }, 480_000);
+});
 
 describe("kits", () => {
   it("saves a user's own baseplate, models and laid track as a kit, places it as one new group in one undo step at its saved relative poses with its track joining the laid run end to end, refuses it where its own parts would overlap or when its models are held up only from outside, and reopens with the kit's group kept", async () => {
