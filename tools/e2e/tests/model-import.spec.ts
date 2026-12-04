@@ -4,6 +4,11 @@ import { writeFile } from "node:fs/promises";
 import { EditorPage, byPosition } from "./editor-page.ts";
 
 const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
+const APP_COMPILER = /^\/assets\/brick-compile-[\w-]+\.wasm$/u;
+const APP_WASM_MODULE = /^\/assets\/[\w-]+-[\w-]+\.wasm$/u;
+const BUNDLE_PATH = /^\/bundle\//u;
+const MISSING_BUNDLE_COMPILER = "brick-compile.0000000000000000.wasm";
+const HTTP_NOT_FOUND = 404;
 
 function customModule(): string {
   return [
@@ -16,6 +21,20 @@ function customModule(): string {
     "1 1 0 -24 0 1 0 0 0 1 0 0 0 1 3003.dat",
     "1 14 260 -24 290 1 0 0 0 1 0 0 0 1 3700.dat",
     "1 15 0 -48 0 1 0 0 0 1 0 0 0 1 3003.dat",
+    "",
+  ].join("\n");
+}
+
+const GLOW_IN_DARK_OPAQUE = 21;
+
+function glowingWall(): string {
+  return [
+    "0 A wall with one brick in a colour LEGO never made it in",
+    "0 Name: my-glowing-wall.ldr",
+    "0 Author: lug-layout e2e (generated at test time)",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    `1 ${GLOW_IN_DARK_OPAQUE} 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat`,
     "",
   ].join("\n");
 }
@@ -94,6 +113,66 @@ test("a custom model file imported through the UI says so in a toast that goes b
     .toEqual(placed);
 });
 
+const SELF_PLACING = "my-self-placing.ldr";
+
+function selfPlacing(): string {
+  return [
+    `0 FILE ${SELF_PLACING}`,
+    "0 A model that places itself",
+    `0 Name: ${SELF_PLACING}`,
+    "0 Author: lug-layout e2e (generated at test time)",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    `1 16 0 -24 0 1 0 0 0 1 0 0 0 1 ${SELF_PLACING}`,
+    "",
+  ].join("\n");
+}
+
+test("a model import that fails names its file in the World menu and in its notice", async ({
+  page,
+}) => {
+  const failing = test.info().outputPath(SELF_PLACING);
+  await writeFile(failing, selfPlacing());
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const failed = `Couldn't import ${SELF_PLACING}: `;
+
+  await page.locator("input.model-file-import").setInputFiles(failing);
+
+  await expect(page.locator(".world-menu p.error")).toContainText(failed);
+  await expect(page.locator(".toast", { hasText: failed })).toHaveCount(1);
+});
+
+test("a custom model imports with the compiler built into the app, and no wasm comes from the part bundle, whatever compiler the bundle names", async ({
+  page,
+}) => {
+  const wasmRequests: string[] = [];
+  await page.context().route("**/*.wasm", async (route) => {
+    const { pathname } = new URL(route.request().url());
+    wasmRequests.push(pathname);
+    if (BUNDLE_PATH.test(pathname)) await route.fulfill({ status: HTTP_NOT_FOUND });
+    else await route.continue();
+  });
+  await page.context().route("**/bundle/*/manifest.json", async (route) => {
+    const response = await route.fetch();
+    const manifest: { readonly compiler: object } = await response.json();
+    await route.fulfill({
+      response,
+      json: { ...manifest, compiler: { ...manifest.compiler, file: MISSING_BUNDLE_COMPILER } },
+    });
+  });
+  const file = test.info().outputPath("custom-module.ldr");
+  await writeFile(file, customModule());
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+
+  const imported = await editor.importModel(file);
+
+  expect(imported.status, imported.text).toBe("placeable");
+  expect(wasmRequests.filter((path) => !APP_WASM_MODULE.test(path))).toEqual([]);
+  expect(wasmRequests).toContainEqual(expect.stringMatching(APP_COMPILER));
+});
+
 test("a custom model's Import report keeps what a builder reads, its authors, licence, instances and parts, and the import's pipeline figures are in the Stats drawer instead", async ({
   page,
 }) => {
@@ -124,6 +203,33 @@ test("a custom model's Import report keeps what a builder reads, its authors, li
     await expect(stats).toContainText(pipeline);
   }
   await expect(stats).toContainText("custom-module.ldr");
+});
+
+test("a custom model with a brick in a colour it was never produced in is still placed, and its Import report names that part and colour as never produced", async ({
+  page,
+}) => {
+  const file = test.info().outputPath("my-glowing-wall.ldr");
+  await writeFile(file, glowingWall());
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+
+  const imported = await editor.importModel(file);
+  expect(imported.status, imported.text).toBe("placeable");
+  const menu = page.locator(".world-menu");
+  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
+  const report = page.locator(
+    '.model-import[data-file="my-glowing-wall.ldr"] .model-import-report',
+  );
+  await report.locator("summary").click();
+  const row = report.locator('[data-kind="realElements"]');
+
+  await expect(row).toHaveAttribute("data-level", "never-produced");
+  await expect(row.locator('[data-kind="neverProduced"]')).toHaveCount(1);
+  await expect(
+    row.locator(
+      `[data-kind="neverProduced"][data-part="ldraw:3001"][data-color="${GLOW_IN_DARK_OPAQUE}"]`,
+    ),
+  ).toBeVisible();
 });
 
 test("a layout exported layer by layer, imported as a layout, is held as one placement per layer, lands where the file puts each layer, and leaves out a layer that draws nothing", async ({
@@ -177,4 +283,45 @@ test("track far from an imported layout's centre is identified from its double-p
   expect(west?.xLdu ?? 0).toBeGreaterThan(SINGLE_PRECISION_RESIDUAL_LIMIT_LDU);
   expect((east?.xLdu ?? 0) - (west?.xLdu ?? 0)).toBe(STRAIGHT_LENGTH_LDU);
   expect(east?.zLdu).toBe(west?.zLdu);
+});
+
+const LOOP_FILE = "my-loop.mpd";
+
+function loopingModel(): string {
+  const placed = "1 0 0 0 1 0 0 0 1";
+  return [
+    `0 FILE ${LOOP_FILE}`,
+    "0 Submodels in a loop",
+    `0 Name: ${LOOP_FILE}`,
+    "0 Author: lug-layout e2e (generated at test time)",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    `1 4 0 0 0 ${placed} 3001.dat`,
+    `1 16 0 -24 0 ${placed} left.ldr`,
+    "0 NOFILE",
+    "0 FILE left.ldr",
+    "0 Left",
+    `1 1 0 0 0 ${placed} 3001.dat`,
+    `1 16 0 -24 0 ${placed} right.ldr`,
+    "0 NOFILE",
+    "0 FILE right.ldr",
+    "0 Right",
+    `1 2 0 0 0 ${placed} 3001.dat`,
+    `1 16 0 -24 0 ${placed} left.ldr`,
+    "0 NOFILE",
+    "",
+  ].join("\n");
+}
+
+test("a file whose submodels place each other in a loop is refused, naming the loop by its files", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const file = test.info().outputPath(LOOP_FILE);
+  await writeFile(file, loopingModel());
+  await page.locator("input.model-file-import").setInputFiles(file);
+
+  await expect(page.locator(".world-menu p.error")).toContainText(
+    "submodels refer to each other in a loop: left.ldr → right.ldr → left.ldr",
+  );
 });

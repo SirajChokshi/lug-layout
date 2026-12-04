@@ -35,6 +35,7 @@
         "library-bake.json",
         "library-connectors.json",
         "library-end-faces.json",
+        "library-moves.json",
         "shadow-library.json",
         "third-party-track.json",
         "$TURBO_ROOT$/crates/**",
@@ -57,12 +58,16 @@
         "$TURBO_ROOT$/packages/catalog/src/connector-license.ts",
         "$TURBO_ROOT$/packages/catalog/src/glb.ts",
         "$TURBO_ROOT$/packages/catalog/src/part-bundle.ts",
+        "$TURBO_ROOT$/packages/catalog/src/crosswalk.ts",
         "$TURBO_ROOT$/packages/domain/src/plan/degenerate-outline.ts",
         "$TURBO_ROOT$/packages/domain/src/track/heading-footprints.ts",
         "$TURBO_ROOT$/packages/domain/src/track/piece-outline.ts"
       ],
       "outputs": ["dist/**", "fixture-bundle/**"],
       "passThroughEnv": ["RUSTUP_HOME", "CARGO_HOME", "RUSTUP_TOOLCHAIN"]
+    },
+    "@brr/asset-pipeline#test": {
+      "dependsOn": ["^build", "@brr/asset-pipeline#build"]
     },
     "@brr/domain#test": {
       "dependsOn": ["^build", "@brr/asset-pipeline#build"]
@@ -83,7 +88,7 @@
     "@brr/e2e#e2e": {
       "dependsOn": ["@brr/web#build"],
       "cache": false,
-      "passThroughEnv": ["CI", "CHROME", "HELD_OUT_SEED", "LIBRARY_BAKE_REQUEST_LOG"]
+      "passThroughEnv": ["CI", "CHROME", "HELD_OUT_SEED"]
     },
     "@brr/e2e#e2e:library-bake": {
       "dependsOn": ["@brr/web#build"],

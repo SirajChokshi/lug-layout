@@ -84,12 +84,13 @@ impl CompileError {
 impl std::fmt::Display for CompileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            CompileError::Flatten(FlattenError::Unresolved { reference, from })
+                if from.is_empty() =>
+            {
+                write!(f, "unresolved reference {reference}")
+            }
             CompileError::Flatten(FlattenError::Unresolved { reference, from }) => {
-                if from.is_empty() {
-                    write!(f, "unresolved reference {reference}")
-                } else {
-                    write!(f, "unresolved reference {reference} in {from}")
-                }
+                write!(f, "unresolved reference {reference} in {from}")
             }
             CompileError::Flatten(FlattenError::TooDeep { path }) => {
                 write!(f, "sub-file nesting too deep at {path}")
@@ -429,7 +430,7 @@ impl CompiledPart {
             "ldraw": {
                 "file": self.path,
                 "name": top.name,
-                "title": top.title,
+                "title": top.shown_title(&self.path),
                 "author": top.author,
                 "license": top.license,
                 "ldrawOrg": top.ldraw_org,

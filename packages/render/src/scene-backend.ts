@@ -1,4 +1,5 @@
 import type { PartAsset, PartMesh, StudPrimitiveAsset } from "@brr/catalog";
+import type { ColorFinish } from "@brr/schema/bundle";
 import { CHUNK_STUDS } from "@brr/math";
 
 export type GraphicsApi = "webgpu" | "webgl2";
@@ -28,6 +29,7 @@ export interface BackendInfo {
   readonly adapter: string;
   readonly backgroundSrgb: number;
   readonly look: LookSettings;
+  readonly webGpuFailure?: string;
 }
 
 export interface GeometrySet {
@@ -35,12 +37,36 @@ export interface GeometrySet {
   readonly studPrimitives: ReadonlyArray<StudPrimitiveAsset>;
 }
 
+export type PaletteFinish = ColorFinish | "plastic";
+
+export const PALETTE_FINISHES: ReadonlyArray<PaletteFinish> = [
+  "plastic",
+  "chrome",
+  "metal",
+  "matteMetallic",
+  "pearlescent",
+  "rubber",
+];
+
+export function finishIndexOf(finish: ColorFinish | undefined): number {
+  return PALETTE_FINISHES.indexOf(finish ?? "plastic");
+}
+
+export interface PaletteColors {
+  readonly srgb: Uint8Array;
+  readonly alpha: Uint8Array;
+  readonly edgeSrgb: Uint8Array;
+  readonly finish: Uint8Array;
+  readonly luminance: Uint8Array;
+  readonly grainSrgb: Uint8Array;
+  readonly grainFraction: Float32Array;
+}
+
 export interface PartPalette {
   readonly detailed: GeometrySet;
   readonly far?: GeometrySet;
   readonly farModels?: ReadonlyArray<PartMesh>;
-  readonly colorsSrgb: Uint8Array;
-  readonly colorsAlpha: Uint8Array;
+  readonly colors: PaletteColors;
   readonly ldrawColors: ReadonlyMap<number, LdrawColor>;
 }
 
@@ -124,20 +150,14 @@ export interface WorldBox {
   readonly maxZ: number;
 }
 
-export type MarkerKind = "joined" | "open" | "mismatch";
-
-export const MARKER_COLORS: Readonly<Record<MarkerKind, number>> = {
-  joined: 0x1fbf4a,
-  open: 0xffb000,
-  mismatch: 0xe0202a,
-};
+export type MarkerKind = "joined" | "open" | "flush" | "mismatch";
 
 export interface EdgeMarker {
   readonly box: WorldBox;
   readonly kind: MarkerKind;
 }
 
-export type GhostTone = "fits" | "mates" | "refused";
+export type GhostTone = "fits" | "mates" | "warns" | "refused";
 
 export const GHOST_PART_HIDDEN = 0;
 export const GHOST_PART_PLAIN = 1;
@@ -187,9 +207,18 @@ export interface TrackEndMarker {
 export const RAY_FLOATS = 6;
 export const CAMERA_FOV_DEGREES = 40;
 
+export interface GroundRect {
+  readonly minX: number;
+  readonly minZ: number;
+  readonly maxX: number;
+  readonly maxZ: number;
+}
+
 export interface GroundSettings {
   readonly topYLdu: number;
+  readonly floorYLdu: number;
   readonly grid: boolean;
+  readonly table: GroundRect | null;
 }
 
 export type GuideKind = "ruler" | "axis" | "draft" | "refused";
@@ -261,7 +290,7 @@ export interface ISceneBackend {
   setPartMeshes(updates: ReadonlyArray<PartMeshUpdate>): void;
   setFarStuds(studPrimitives: ReadonlyArray<StudPrimitiveAsset>): void;
   setFarModelMesh(modelIndex: number, mesh: PartMesh): void;
-  setColors(colorsSrgb: Uint8Array, colorsAlpha: Uint8Array): void;
+  setColors(colors: PaletteColors): void;
   setChunk(key: number, chunk: ChunkInstances): void;
   deleteChunk(key: number): void;
   setNeededMeshListener(listener: NeededMeshListener | null): void;

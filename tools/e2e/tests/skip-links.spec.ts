@@ -3,6 +3,7 @@ import { EditorPage } from "./editor-page.ts";
 
 const RELOAD_TIMEOUT_MS = 120_000;
 const BASEPLATE = "ldraw:3811@2";
+const COMPACT = { width: 1024, height: 768 } as const;
 
 async function savedWorld(page: Page): Promise<void> {
   const editor = await EditorPage.open(page);
@@ -65,4 +66,62 @@ test("the layout, the library and the side panel are landmarks a skip link focus
   await page.keyboard.press("t");
 
   await expect(page.locator(".editor")).toHaveAttribute("data-mode", "track");
+});
+
+async function skipToTheSidePanel(page: Page): Promise<void> {
+  await page.getByRole("link", { name: "Skip to the side panel" }).focus();
+  await page.keyboard.press("Enter");
+  const panel = page.getByRole("complementary", { name: "Side panel" });
+  await expect(panel).toBeFocused();
+  const box = await panel.boundingBox();
+  const viewport = page.viewportSize();
+  expect(box?.width ?? 0).toBeGreaterThan(0);
+  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(viewport?.width ?? 0);
+  expect(await page.evaluate(() => [window.scrollX, window.scrollY])).toEqual([0, 0]);
+}
+
+async function foldEverySection(page: Page): Promise<void> {
+  const open = page.locator(
+    ".side-panel-body > .shell-section:not([hidden]) > details[open] > summary",
+  );
+  while ((await open.count()) > 0) await open.first().click();
+  const column = await page.locator(".side-panel").boundingBox();
+  const midHeight = (page.viewportSize()?.height ?? 0) / 2;
+  expect((column?.y ?? midHeight) + (column?.height ?? 0)).toBeLessThan(midHeight);
+}
+
+test("with every section folded, the skip lands on the folded column and Tab reaches its World heading", async ({
+  page,
+}) => {
+  await EditorPage.open(page);
+  await foldEverySection(page);
+
+  await skipToTheSidePanel(page);
+  await page.keyboard.press("Tab");
+
+  await expect(page.locator("details.world-menu > summary")).toBeFocused();
+  await expect(page.locator("details.world-menu > summary")).toBeVisible();
+});
+
+test.describe("in the compact layout", () => {
+  test.use({ viewport: COMPACT });
+
+  test("with the column collapsed to its dock, the skip lands on the dock, Tab reaches the dock button and then the World heading, and Enter on the heading opens the column", async ({
+    page,
+  }) => {
+    await EditorPage.open(page);
+    const dock = page.locator('[data-action="toggle-side-panel"]');
+    if ((await dock.getAttribute("aria-expanded")) === "true") await dock.click();
+    await expect(page.locator(".side-panel")).toHaveAttribute("data-open", "false");
+
+    await skipToTheSidePanel(page);
+    await page.keyboard.press("Tab");
+    await expect(dock).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(page.locator("details.world-menu > summary")).toBeFocused();
+    await page.keyboard.press("Enter");
+
+    await expect(page.locator(".side-panel")).toHaveAttribute("data-open", "true");
+    await expect(page.locator("details.world-menu")).toHaveJSProperty("open", true);
+  });
 });
