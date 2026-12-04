@@ -26,6 +26,7 @@ const QUARTER_TURN_STEPS = ZETA16_ORDER / 4;
 const RUN_STRAIGHTS = 3;
 const SWEEP_STEPS = 24;
 const WINDOW_SWEEPS = 40;
+const JOINING_WINDOW_SWEEPS = 160;
 const MAX_WINDOWS = 400;
 const AWAY_STUDS = 200;
 const TWO_STUDS_LDU = 2 * STUD_LDU;
@@ -61,18 +62,43 @@ const WIDE_HALT = usersFile("my-wide-halt.ldr", [
   ]),
 ]);
 
-const USERS_MODELS = [
+type HeldItem = (editor: Editor) => Promise<string>;
+
+function usersImport(file: string, bytes: () => Promise<Uint8Array>): HeldItem {
+  return async (editor) => {
+    expect(await editor.importModelFile({ name: file, bytes: await bytes() })).toBe(true);
+    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+    const item = editor.snapshot().modelImport?.item;
+    if (!item) throw new Error(`${file} didn't import`);
+    return item;
+  };
+}
+
+function fromThePalette(item: string): HeldItem {
+  return async () => item;
+}
+
+const HELD_MODELS = [
   {
-    file: "my-wide-halt.ldr",
-    bytes: async () => WIDE_HALT,
+    model: "a user's my-wide-halt.ldr",
+    item: usersImport("my-wide-halt.ldr", async () => WIDE_HALT),
     straight: "ldraw:53401",
     rot: 0,
   },
   {
-    file: "my-twin-line-yard.ldr",
-    bytes: async () => new Uint8Array(await readFile(new URL("my-twin-line-yard.ldr", TEST_DATA))),
+    model: "a user's my-twin-line-yard.ldr",
+    item: usersImport(
+      "my-twin-line-yard.ldr",
+      async () => new Uint8Array(await readFile(new URL("my-twin-line-yard.ldr", TEST_DATA))),
+    ),
     straight: "ldraw:74746",
     rot: 1,
+  },
+  {
+    model: "palette 7936-1, a level crossing with road of its own,",
+    item: fromThePalette("omr:7936-1"),
+    straight: "ldraw:53401",
+    rot: 0,
   },
 ] as const;
 
@@ -89,15 +115,19 @@ interface HeldPose {
   rot: number;
 }
 
-function steadyBytesPerFrame(sweep: () => void, framesPerSweep: number): number {
+function steadyBytesPerFrame(
+  sweep: () => void,
+  framesPerSweep: number,
+  windowSweeps = WINDOW_SWEEPS,
+): number {
   return (
-    measureSteady(sweep, { windowCalls: WINDOW_SWEEPS, maxWindows: MAX_WINDOWS }) / framesPerSweep
+    measureSteady(sweep, { windowCalls: windowSweeps, maxWindows: MAX_WINDOWS }) / framesPerSweep
   );
 }
 
-it.each(USERS_MODELS)(
-  "draws a user's $file ($rot quarter turns) onto the exact join its track makes with a laid run, and asks it held away from the run and at the join without building anything per assist frame, with inlining off",
-  async ({ file, bytes, straight, rot }) => {
+it.each(HELD_MODELS)(
+  "draws $model held at $rot quarter turns, onto the exact join its track makes with a laid run, and asks it held away from the run, at the join and two studs off, where it's drawn onto the join, without building anything per assist frame, with inlining off",
+  async ({ model, item: heldItem, straight, rot }) => {
     expect(INLINING_OFF.filter((flag) => !process.execArgv.includes(flag))).toEqual([]);
     vi.stubGlobal("requestAnimationFrame", () => 0);
     const container = new Container();
@@ -115,9 +145,8 @@ it.each(USERS_MODELS)(
       dataset: {},
     } as unknown as HTMLCanvasElement;
     await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-    expect(await editor.importModelFile({ name: file, bytes: await bytes() })).toBe(true);
-    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
-    const item = editor.snapshot().modelImport?.item ?? null;
+    const item = await heldItem(editor);
+    await chosen(editor, item);
     const placeable = container
       .get(PLACEABLE_CATALOG)
       .placeables()
@@ -125,7 +154,7 @@ it.each(USERS_MODELS)(
     const trackWorld = container.get(TRACK_WORLD);
     const drawing = trackWorld.drawing();
     const end = placeable ? trackWorld.modelTrack(placeable)?.openEnds[0] : undefined;
-    if (!placeable || !drawing || !end) throw new Error(`${file} has no open end`);
+    if (!placeable || !drawing || !end) throw new Error(`${model} has no open end`);
     const turn = normalizeHeading16(-QUARTER_TURN_STEPS * rot);
     const turnedEnd = pose16(rotateZeta16(end.pose.position, turn), turn + end.pose.heading);
 
@@ -146,7 +175,6 @@ it.each(USERS_MODELS)(
       );
     }
     trackWorld.ensureObstacles();
-    await chosen(editor, item);
     editor.pointerMove(0, 0);
 
     const host = editor["assist"]["host"];
@@ -176,9 +204,9 @@ it.each(USERS_MODELS)(
         assistJoinFrame();
       }
     };
-    const atTheJoin = () => {
-      held.x = 0;
-      held.z = 0;
+    const heldStill = (x: number, z: number) => () => {
+      held.x = x;
+      held.z = z;
       for (let step = 0; step <= SWEEP_STEPS; step++) assistJoinFrame();
     };
     const frames = SWEEP_STEPS + 1;
@@ -194,8 +222,9 @@ it.each(USERS_MODELS)(
     });
     expect({
       away: steadyBytesPerFrame(sweepingAway, frames),
-      atTheJoin: steadyBytesPerFrame(atTheJoin, frames),
-    }).toEqual({ away: 0, atTheJoin: 0 });
+      atTheJoin: steadyBytesPerFrame(heldStill(0, 0), frames),
+      twoStudsOff: steadyBytesPerFrame(heldStill(0, -TWO_STUDS_LDU), frames, JOINING_WINDOW_SWEEPS),
+    }).toEqual({ away: 0, atTheJoin: 0, twoStudsOff: 0 });
   },
   240_000,
 );
