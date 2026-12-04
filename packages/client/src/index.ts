@@ -47,7 +47,6 @@ export {
 } from "./credits/credits-view.ts";
 export type {
   CatalogColorView,
-  CatalogItemModel,
   CatalogItemView,
   ICatalogAssets,
   IPlaceableCatalog,
@@ -55,6 +54,7 @@ export type {
   SkippedCatalogModel,
   StartedCatalog,
 } from "./catalog/placeable-catalog.ts";
+export { YOUR_MODELS, type LibraryShelf } from "./catalog/library-shelves.ts";
 export type {
   EditorStats,
   FrameLoopView,
@@ -91,6 +91,8 @@ export type {
   ReplaceOfferView,
   RoadSnapState,
   RoadSnapView,
+  UnloadedPlace,
+  UnloadedView,
   PlaceableCoverView,
   QueuedPlacement,
   SelectDragKind,
@@ -100,7 +102,10 @@ export type {
   TrackSelectionView,
   TrainSelectionView,
 } from "./edit/editor.ts";
+export type { FileCoordinates, OffLatticePart } from "./edit/off-lattice-parts.ts";
 export type { RealElementsView } from "./edit/real-elements-check.ts";
+export { realElementsOf } from "@brr/domain";
+export type { RealElements } from "@brr/domain";
 export type {
   CatalogPartView,
   TrackCommitResult,
@@ -156,8 +161,10 @@ export type { RpcPort } from "@brr/rpc";
 export { CHUNK_LDU, MM_PER_STUD, STUD_LDU, ZETA16_ORDER, lduFromMm } from "@brr/math";
 export {
   NO_ROW,
+  freeTableName,
   lowestFreeTableNumber,
   placedTableCounts,
+  placementKeyText,
   roomOriginCentredOn,
   tableName,
 } from "@brr/domain";
@@ -201,6 +208,17 @@ export { TEXT_LINE_HEIGHT_EM } from "./notes/text-frame.ts";
 export type { NoteBody, NoteEntry, NoteSpan, NoteState } from "@brr/domain";
 export { AISLE_SIDES, OBSTACLE_KINDS, UNSTATED_OBSTACLE_KIND } from "@brr/schema/world";
 export type { ILayerService } from "./layers/layer-service.ts";
+export {
+  LAYER_KIND_LABELS,
+  LAYER_NAME_MAX_LENGTH,
+  NEW_LAYER_KINDS,
+  layerIssueText,
+  layerRows,
+  layersGlance,
+  newLayerName,
+  type LayerRow,
+  type NewLayerKind,
+} from "./layers/layer-rows.ts";
 export type { LayerTable } from "@brr/domain";
 export {
   NOT_YET_ASSIGNED,
@@ -215,6 +233,7 @@ export type {
   IPlanSheetService,
   IPlanSheetSource,
   PlanSheetShapes,
+  SheetDownload,
 } from "./plan/plan-sheet-service.ts";
 export {
   DEFAULT_OVERLAP_MM,
@@ -318,8 +337,10 @@ export {
   SCALE_BAR,
   STARTER_WORLDS,
 } from "./tokens.ts";
+export { playing } from "./play/train-play.ts";
 export type {
   ITrainPlay,
+  PlayMissing,
   PlaySnapshot,
   PlayStatus,
   PlaySwitchView,
@@ -336,6 +357,7 @@ export {
   TRACK_BLUEPRINT_GROUP,
   TRACK_PIECE_GROUP,
 } from "./edit/track-edit-session.ts";
+export type { TrackBrushChoice } from "./edit/track-edit-session.ts";
 export type {
   RollingDiagnosticsPanel,
   RollingDiagnosticsPartView,
@@ -363,6 +385,7 @@ export {
   togglePlacementMode,
   type PlacementModeView,
 } from "./edit/placement-mode.ts";
+export { tableCursor, type TableCursor, type TablePress } from "./edit/table-tool.ts";
 export {
   badgeText,
   placementFeedback,
@@ -394,10 +417,10 @@ export {
   playCommandEnabled,
   runsDuringPlay,
   PLAY_THROTTLE_STEP_LDU_PER_S,
+  pickPlacement,
   runEditorAction,
   runPlayAction,
   shellModeCommand,
-  startPlay,
   type CommandGroup,
   type CommandId,
   type CommandSpec,
@@ -409,6 +432,7 @@ export {
 export {
   SHELL_MODES,
   enterShellMode,
+  leavePlayForTool,
   shellModeForTool,
   shellModeOffered,
   shownShellMode,
@@ -474,6 +498,11 @@ export {
 export { FOOTPRINT_FLOATS } from "./camera/editor-camera.ts";
 export type { IScaleBar, ScaleBarView } from "./camera/scale-bar.ts";
 export { overviewOf, type OverviewView } from "./camera/overview.ts";
+export {
+  TwoFingerTouch,
+  type PointerPosition,
+  type TwoFingerCamera,
+} from "./camera/two-finger-touch.ts";
 export {
   PANEL_GAP_PX,
   safeInsets,
@@ -549,6 +578,9 @@ export type {
   IBomService,
   IBomSource,
   OwnVsBuyReport,
+  LeftOutOfFile,
+  ToBuyFolds,
+  UnloadedLine,
 } from "./bom/bom-service.ts";
 export { SHOPPING_SECTION_LABEL } from "./bom/shopping-list.ts";
 export type {
@@ -560,6 +592,7 @@ export type {
 export type { IOwnedParts, OwnedPartsView, TextFile } from "./bom/owned-parts-service.ts";
 export type {
   CatalogBom,
+  StickerFold,
   CatalogLine,
   OwnedParts,
   PlacementRegion,

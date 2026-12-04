@@ -15,11 +15,13 @@ import {
   type TrackMove,
 } from "@brr/domain";
 import {
+  HALF_TURN_16,
   QUARTER_TURN_16,
   STUD_LDU,
   ZETA16_ORDER,
   normalizeHeading16,
   pose16,
+  pose16Equals,
   zeta16,
   type Pose16,
   planeHypot,
@@ -85,6 +87,7 @@ export interface DragTargetView {
 
 export interface DragEnds {
   near(xLdu: number, zLdu: number, except: number | null): number | null;
+  catches(end: Pose16, xLdu: number, zLdu: number): boolean;
   pose(end: number): Pose16;
   placement(end: number): number | undefined;
 }
@@ -128,6 +131,7 @@ const QUARTER_TURN_RADIANS = Math.PI / 2;
 const MIN_START_DRAG_LDU = STUD_LDU;
 const STROKE_SPACING_LDU = STUD_LDU / 2;
 const NO_MOVES: ReadonlyArray<TrackMove> = [];
+const LOOP_BACK_PIECES = 4;
 
 export type SupportedPiece = (
   frame: MoveFrame,
@@ -135,9 +139,14 @@ export type SupportedPiece = (
   studlessTops: TrackClearance,
 ) => boolean;
 
+const TRACK_BLOCK: TrackBlockView = { kind: "track" };
+const RUN_BLOCK: TrackBlockView = { kind: "run" };
+
 export class DragField {
   readonly clearance = new TrackClearance();
   readonly support: SupportSite;
+  private readonly rectViews = new Map<number, TrackBlockView>();
+  private readonly outlineViews = new Map<number, TrackBlockView>();
   private readonly pieceIds: Int32Array;
   private readonly placementOfId: Int32Array;
   private readonly rectBase: number;
@@ -212,24 +221,34 @@ export class DragField {
   }
 
   describe(blocker: number): TrackBlockView | null {
-    if (blocker === RUN_CROSSING) return { kind: "run" };
+    if (blocker === RUN_CROSSING) return RUN_BLOCK;
     const top = studlessTopOf(blocker);
     if (top !== NO_OBSTACLE) return this.modelView(this.studlessRectOf[top] ?? -1);
     if (blocker < 0) return null;
-    if (blocker < this.rectBase) return { kind: "track" };
+    if (blocker < this.rectBase) return TRACK_BLOCK;
     const rect = blocker - this.rectBase;
     if (rect < this.solidRectOf.length) return this.modelView(this.solidRectOf[rect] ?? -1);
     const owner = this.obstacles.outlineOwners[rect - this.solidRectOf.length] ?? -1;
-    return { kind: "model", label: this.obstacles.labels[owner] ?? "", unseated: false };
+    let view = this.outlineViews.get(owner);
+    if (!view) {
+      view = { kind: "model", label: this.obstacles.labels[owner] ?? "", unseated: false };
+      this.outlineViews.set(owner, view);
+    }
+    return view;
   }
 
   private modelView(rect: number): TrackBlockView {
-    const owner = this.obstacles.owners[rect] ?? -1;
-    return {
-      kind: "model",
-      label: this.obstacles.labels[owner] ?? "",
-      unseated: this.obstacles.unseated[rect] === 1,
-    };
+    let view = this.rectViews.get(rect);
+    if (!view) {
+      const owner = this.obstacles.owners[rect] ?? -1;
+      view = {
+        kind: "model",
+        label: this.obstacles.labels[owner] ?? "",
+        unseated: this.obstacles.unseated[rect] === 1,
+      };
+      this.rectViews.set(rect, view);
+    }
+    return view;
   }
 }
 
@@ -315,7 +334,7 @@ export class TrackDrag {
     const start = this.start;
     if (!start) return;
     const target = this.ends.near(hitX, hitZ, this.fromEnd);
-    const goal = target === null ? null : this.goalAt(target);
+    const goal = target === null ? this.ownStartGoal(start, hitX, hitZ) : this.goalAt(target);
     this.target = target;
     this.goal = goal?.pose ?? null;
     this.withheld = null;
@@ -324,7 +343,7 @@ export class TrackDrag {
     this.smartRoute = smart;
     this.runStart = smart?.start ?? start;
     if (smart) {
-      this.goal = smart.goal ?? this.goal;
+      this.goal = goal?.closesRun && smart.closure !== "exact" ? null : (smart.goal ?? this.goal);
       this.closure = smart.closure;
       this.moves = smart.moves;
       this.blockedMove = smart.blockedMove;
@@ -339,6 +358,7 @@ export class TrackDrag {
       this.withhold("pending", this.unjoined(followed), NO_OBSTACLE);
     } else {
       this.joinOrWithhold(start, followed, goal);
+      if (goal.closesRun && this.closure !== "exact") this.keepFollowed(followed);
     }
     const end = this.runEnd(this.runStart, this.moves);
     this.missStuds = planeHypot(end.endXStuds - hitX / STUD_LDU, end.endZStuds - hitZ / STUD_LDU);
@@ -365,6 +385,27 @@ export class TrackDrag {
     const last = this.lastGoal;
     if (last && last.pose === pose && last.owner === owner) return last;
     const goal: StrokeGoal = { pose, owner };
+    this.lastGoal = goal;
+    return goal;
+  }
+
+  private keepFollowed(followed: FollowedRun): void {
+    this.goal = null;
+    this.withheld = null;
+    this.closure = null;
+    this.moves = followed.moves;
+    this.blockedMove = followed.blocked;
+    this.blocker = followed.blocker;
+  }
+
+  private ownStartGoal(start: Pose16, hitX: number, hitZ: number): StrokeGoal | null {
+    if (this.fromEnd !== null) return null;
+    if (this.stroke.length < LOOP_BACK_PIECES * 2 * this.router.startReachLdu) return null;
+    const pose = pose16(start.position, start.heading + HALF_TURN_16);
+    if (!this.ends.catches(pose, hitX, hitZ)) return null;
+    const last = this.lastGoal;
+    if (last?.closesRun && pose16Equals(last.pose, pose)) return last;
+    const goal: StrokeGoal = { pose, owner: NO_OBSTACLE, closesRun: true };
     this.lastGoal = goal;
     return goal;
   }
@@ -411,7 +452,13 @@ export class TrackDrag {
   }
 
   private joinLanded(start: Pose16, followed: FollowedRun, goal: StrokeGoal): void {
-    const top = this.router.studlessScan(start, followed.moves, this.site, goal.owner).blocker;
+    const top = this.router.studlessScan(
+      start,
+      followed.moves,
+      this.site,
+      goal.owner,
+      goal.closesRun === true,
+    ).blocker;
     if (top === NO_OBSTACLE) {
       this.joined(followed.moves);
       return;

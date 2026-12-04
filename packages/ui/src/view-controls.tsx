@@ -59,13 +59,13 @@ export function ViewControls({ camera, snapshot, compact }: ViewControlsProps) {
         type="button"
         data-action="focus-selection"
         disabled={selection === null}
-        title={`Focus selection (${shortcutText("focus")})`}
+        title={`Frame the selection (${shortcutText("focus")})`}
         onClick={() => {
           if (selection) camera.focus(selection.box);
         }}
       >
         <Icon name="focus" />
-        Focus
+        Frame
       </button>
       <div className="view-segment" role="group" aria-label="Zoom">
         <button

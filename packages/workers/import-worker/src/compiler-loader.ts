@@ -1,28 +1,30 @@
-import { BrickCompiler, type FetchFunction } from "@brr/import";
-import { inject, injectable } from "inversify";
-import { IMPORT_FETCH } from "./tokens.ts";
+import { BrickCompiler, type PostedCompiler } from "@brr/import";
+import { injectable } from "inversify";
+
+export interface LoadedCompiler {
+  readonly compiler: BrickCompiler;
+  readonly key: string;
+}
 
 export interface ICompilerLoader {
-  load(url: string): Promise<BrickCompiler>;
+  use(posted: PostedCompiler): void;
+  load(): Promise<LoadedCompiler>;
 }
+
+const NOT_POSTED = "the import worker was never given a compiler";
 
 @injectable()
 export class CompilerLoader implements ICompilerLoader {
-  private readonly compilers = new Map<string, Promise<BrickCompiler>>();
+  private posted: { readonly key: string; readonly loaded: Promise<LoadedCompiler> } | null = null;
 
-  constructor(@inject(IMPORT_FETCH) private readonly fetchUrl: FetchFunction) {}
+  use({ module, key }: PostedCompiler): void {
+    if (this.posted?.key === key) return;
+    const loaded = Promise.resolve().then(() => ({ compiler: new BrickCompiler(module), key }));
+    loaded.catch(() => undefined);
+    this.posted = { key, loaded };
+  }
 
-  load(url: string): Promise<BrickCompiler> {
-    const cached = this.compilers.get(url);
-    if (cached) return cached;
-    const loading = this.fetchUrl(url).then(async (response) => {
-      if (!response.ok) throw new Error(`GET ${url} failed with ${response.status}`);
-      return new BrickCompiler(await WebAssembly.compile(await response.arrayBuffer()));
-    });
-    this.compilers.set(url, loading);
-    loading.catch(() => {
-      if (this.compilers.get(url) === loading) this.compilers.delete(url);
-    });
-    return loading;
+  load(): Promise<LoadedCompiler> {
+    return this.posted?.loaded ?? Promise.reject(new Error(NOT_POSTED));
   }
 }

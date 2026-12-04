@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use crate::affine::{Affine, Vec3};
 use crate::clip::{clip_to_box, polygon_area};
 use crate::flatten::INHERIT_COLOR;
 use crate::lattice::ModelLattice;
 use crate::mesh::{ColorGroup, Mesh, WELD_EPSILON_LDU};
+use brick_math::affine::{Affine, Vec3};
 
 pub const CELL_LDU: [i64; 3] = [20, 8, 20];
 pub const CELL_MARGIN_LDU: f64 = 2.0 * WELD_EPSILON_LDU;

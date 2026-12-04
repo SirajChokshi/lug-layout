@@ -1,4 +1,11 @@
-import type { BackendInfo, BufferMemory, ISceneBackend, RebaseEvent } from "@brr/render";
+import {
+  PERSPECTIVE_VIEW,
+  VIEW_PLAN_HALF_HEIGHT,
+  type BackendInfo,
+  type BufferMemory,
+  type ISceneBackend,
+  type RebaseEvent,
+} from "@brr/render";
 
 export class ViewRecordingBackend implements ISceneBackend {
   orthoHalfHeightLdu: number | undefined;
@@ -31,8 +38,9 @@ export class ViewRecordingBackend implements ISceneBackend {
   setVehicle(): void {}
   setVehiclePose(): void {}
   deleteVehicle(): void {}
-  setView(...view: Parameters<ISceneBackend["setView"]>): void {
-    this.orthoHalfHeightLdu = view[6];
+  setView(view: Float64Array): void {
+    const planHalfHeight = view[VIEW_PLAN_HALF_HEIGHT];
+    this.orthoHalfHeightLdu = planHalfHeight === PERSPECTIVE_VIEW ? undefined : planHalfHeight;
   }
   resize(): void {}
   renderFrame(): void {}
