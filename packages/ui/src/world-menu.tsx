@@ -274,7 +274,7 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
             a copy.
           </span>
           <button type="button" onClick={onExport}>
-            Export .brr.zip
+            Export this world before the browser clears it
           </button>
         </p>
       )}
