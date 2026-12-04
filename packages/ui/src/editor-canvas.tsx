@@ -1,4 +1,5 @@
 import {
+  tableCursor,
   TwoFingerTouch,
   showcaseDrag,
   type EditorOptions,
@@ -7,6 +8,7 @@ import {
   type IPaletteDrag,
   type IShowcase,
   type ITrainPlay,
+  type TablePress,
 } from "@brr/client";
 import { useEffect, useRef } from "react";
 import { controlTakesKey, isTyping } from "./use-editor-keys.ts";
@@ -80,6 +82,7 @@ interface EditorCanvasProps {
   readonly showcase: IShowcase;
   readonly paletteDrag: IPaletteDrag;
   readonly options: EditorOptions;
+  readonly tablePress?: TablePress | null;
 }
 
 export function EditorCanvas({
@@ -89,6 +92,7 @@ export function EditorCanvas({
   showcase,
   paletteDrag,
   options,
+  tablePress,
 }: EditorCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const marqueeRef = useRef<HTMLDivElement>(null);
@@ -400,7 +404,13 @@ export function EditorCanvas({
 
   return (
     <main aria-label="Layout">
-      <canvas ref={canvasRef} id={LAYOUT_ID} className="scene" tabIndex={-1} />
+      <canvas
+        ref={canvasRef}
+        id={LAYOUT_ID}
+        className="scene"
+        tabIndex={-1}
+        data-table-cursor={tablePress ? tableCursor(tablePress, camera) : undefined}
+      />
       <div ref={marqueeRef} className="marquee" hidden />
     </main>
   );
