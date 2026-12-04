@@ -16744,6 +16744,8 @@ class StudsLandLaterImporter implements IModelImporter {
   async warmCompiler(): Promise<void> {}
 
   private readonly gate = Promise.withResolvers<void>();
+  private readonly placed = Promise.withResolvers<void>();
+  readonly announced: Promise<void> = this.placed.promise;
 
   constructor(private readonly inner: IModelImporter) {}
 
@@ -16767,6 +16769,7 @@ class StudsLandLaterImporter implements IModelImporter {
       refusedConnectorRecords: report.refusedConnectorRecords,
       bake: placement,
     });
+    this.placed.resolve();
     await this.gate.promise;
     return result;
   }
@@ -16800,6 +16803,7 @@ it("waits for a generated pier's studs to be checked before laying the raised ru
   editor.chooseItem(TRACK_ITEM_ID);
   editor.raiseTrack(PIER_PLATES);
   dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  await (importer as StudsLandLaterImporter | null)?.announced;
   await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(1));
   const waiting = {
     placing: editor.snapshot().track?.placingPiers,
