@@ -4,7 +4,6 @@ import {
   bakeFaces,
   type BakeRequest,
   type CompileLod,
-  type CompileOutput,
   type PlacementBakeRequest,
 } from "@brr/import";
 import {
@@ -15,11 +14,18 @@ import {
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { isDeepStrictEqual } from "node:util";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { readFile, readdir } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
+import { readFile } from "node:fs/promises";
+import { availableParallelism } from "node:os";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import * as v from "valibot";
+import {
+  compileAcrossWorkers,
+  libraryFiles,
+  sha256,
+  withThirdPartyFiles,
+  workerCount,
+} from "./compiler-parity-shard.ts";
 
 interface ManifestFile {
   readonly file: string;
@@ -63,25 +69,9 @@ const { values } = parseArgs({
     errata: { type: "string", default: "../asset-pipeline/omr-errata.json" },
     "corrected-models": { type: "string", default: "../../.cache/compiler-parity-models" },
     lods: { type: "string", default: ALL_LODS.join(",") },
+    workers: { type: "string", default: String(availableParallelism()) },
   },
 });
-
-async function libraryFiles(root: string): Promise<Map<string, string>> {
-  const files = new Map<string, string>();
-  for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile()) continue;
-    const path = join(entry.parentPath, entry.name);
-    files.set(
-      relative(root, path).replaceAll("\\", "/").toLowerCase(),
-      await readFile(path, "utf8"),
-    );
-  }
-  return files;
-}
-
-function sha256(bytes: Uint8Array): string {
-  return createHash("sha256").update(bytes).digest("hex");
-}
 
 function glbSourceFile(glb: Uint8Array): string {
   const view = new DataView(glb.buffer, glb.byteOffset, glb.byteLength);
@@ -100,64 +90,77 @@ function referenceOf(file: string): string {
   return prefix ? file.slice(prefix.length) : file;
 }
 
-const lods = ALL_LODS.filter((lod) => values.lods.split(",").includes(lod));
-const ThirdPartyTrack = v.object({
-  sources: v.array(v.object({ id: v.string(), namespace: v.string() })),
-});
-
-async function withThirdPartyFiles(files: Map<string, string>): Promise<ReadonlyArray<string>> {
-  const path = values["third-party"];
-  const { sources } = decodedOrThrow(
-    decode(ThirdPartyTrack, JSON.parse(await readFile(path, "utf8"))),
-    path,
-  );
-  const vendorFiles: string[] = [];
-  for (const { id, namespace } of sources) {
-    for (const [file, text] of await libraryFiles(join(values["third-party-root"], namespace))) {
-      if (files.has(file))
-        throw new Error(`${id}: ${file} would shadow the LDraw file of the same name`);
-      files.set(file, text);
-      vendorFiles.push(file);
-    }
-  }
-  return vendorFiles.toSorted();
+function isLod(name: string): name is CompileLod {
+  return ALL_LODS.some((lod) => lod === name);
 }
 
-const files = await libraryFiles(values.ldraw);
-const thirdPartyFiles = await withThirdPartyFiles(files);
-let total = 0;
-let identical = 0;
-for (const lod of lods) {
+function lodsToCompare(argument: string): ReadonlyArray<CompileLod> {
+  const named = argument.split(",");
+  const unknown = named.filter((name) => !isLod(name));
+  if (unknown.length > 0) {
+    throw new Error(`--lods takes tiers from ${ALL_LODS.join(", ")}, not "${unknown.join(",")}"`);
+  }
+  return ALL_LODS.filter((lod) => named.includes(lod));
+}
+
+interface Tier {
+  readonly lod: CompileLod;
+  readonly directory: string;
+  readonly manifest: Manifest;
+  readonly parts: ReadonlyArray<ManifestFile & { readonly id: string }>;
+}
+
+async function tierToCompare(lod: CompileLod): Promise<Tier> {
   const directory = join(values.bundle, lod);
   const manifest = JSON.parse(await readFile(join(directory, "manifest.json"), "utf8")) as Manifest;
-  const compiler = new BrickCompiler(
-    new WebAssembly.Module(await readFile(join(directory, manifest.compiler.file))),
+  const { parts } = JSON.parse(
+    await readFile(join(directory, manifest.partTable.file), "utf8"),
+  ) as { readonly parts: ReadonlyArray<ManifestFile & { readonly id: string }> };
+  return { lod, directory, manifest, parts };
+}
+
+const workers = workerCount(values.workers);
+const tiers = await Promise.all(lodsToCompare(values.lods).map(tierToCompare));
+const empty = tiers.filter((tier) => tier.parts.length === 0).map((tier) => tier.lod);
+if (empty.length > 0) {
+  throw new Error(
+    `compiler-parity has no part GLBs to compare in ${empty.join(", ")}, so it would check nothing there`,
   );
+}
+const files = await libraryFiles(values.ldraw);
+await withThirdPartyFiles(files, values["third-party"], values["third-party-root"]);
+const partsStarted = performance.now();
+let total = 0;
+let identical = 0;
+for (const { lod, directory, manifest, parts } of tiers) {
   const vocabularyPath = join(directory, manifest.compiler.sectionVocabulary.file);
   const { sizes, lengths } = decodedOrThrow(
     decode(SectionVocabularyFile, JSON.parse(await readFile(vocabularyPath, "utf8"))),
     vocabularyPath,
   );
   const bundled = new Map<string, Uint8Array>();
-  const { parts } = JSON.parse(
-    await readFile(join(directory, manifest.partTable.file), "utf8"),
-  ) as { readonly parts: ReadonlyArray<ManifestFile & { readonly id: string }> };
   for (const part of parts) {
     bundled.set(part.id, new Uint8Array(await readFile(join(directory, part.file))));
   }
   const references = new Map<string, string>();
   for (const [id, glb] of bundled) references.set(referenceOf(glbSourceFile(glb)), id);
   const started = performance.now();
-  const absent = new Set<string>();
-  let rounds = 0;
-  let output: CompileOutput;
-  for (;;) {
-    rounds++;
-    output = compiler.compile(
-      {
-        lod,
+  const bySizeDescending = [...references.keys()].toSorted(
+    (a, b) =>
+      (bundled.get(references.get(b) ?? "")?.length ?? 0) -
+      (bundled.get(references.get(a) ?? "")?.length ?? 0),
+  );
+  const outcomes = await compileAcrossWorkers(
+    bySizeDescending,
+    {
+      lod,
+      wasm: join(directory, manifest.compiler.file),
+      ldraw: values.ldraw,
+      thirdParty: values["third-party"],
+      thirdPartyRoot: values["third-party-root"],
+      request: {
         studPrimitives: manifest.studPrimitives.map((primitive) => primitive.name),
-        unofficialAllowlist: [...manifest.compiler.unofficialAllowlist, ...thirdPartyFiles],
+        unofficialAllowlist: manifest.compiler.unofficialAllowlist,
         connectors: {
           primitives: manifest.compiler.primitives ?? null,
           sectionVocabulary: { sizes, lengths },
@@ -165,39 +168,33 @@ for (const lod of lods) {
           infer: [],
           shadowPatchManifest: null,
         },
-        parts: [...references.keys()],
         model: "",
         inlineChecks: [],
       },
-      { key: LIBRARY_KEY, files, absent },
-    );
-    const requested = output.parts.flatMap((outcome) =>
-      outcome.status === "need" ? outcome.paths : [],
-    );
-    if (requested.length === 0) break;
-    for (const path of requested) {
-      if (files.has(path)) throw new Error(`compiler asked for ${path}, which it was given`);
-      absent.add(path);
-    }
-  }
+    },
+    workers,
+  );
+  const rounds = Math.max(0, ...outcomes.map((outcome) => outcome.rounds));
   const elapsed = performance.now() - started;
   const mismatches: string[] = [];
-  for (const outcome of output.parts) {
+  for (const outcome of outcomes) {
     const id = references.get(outcome.reference) ?? outcome.reference;
     const expected = bundled.get(id);
     total++;
-    if (outcome.status === "compiled" && expected && sha256(outcome.glb) === sha256(expected)) {
+    if (outcome.status === "compiled" && expected && outcome.sha256 === sha256(expected)) {
       identical++;
     } else {
       mismatches.push(`${id}: ${outcome.status === "compiled" ? "bytes differ" : outcome.status}`);
     }
   }
   process.stdout.write(
-    `${lod} ${manifest.bundleVersion}: ${output.parts.length - mismatches.length} of ${output.parts.length} part GLBs byte-identical (WASM compile ${elapsed.toFixed(0)} ms over ${rounds} rounds)\n`,
+    `${lod} ${manifest.bundleVersion}: ${outcomes.length - mismatches.length} of ${outcomes.length} part GLBs byte-identical (WASM compile ${elapsed.toFixed(0)} ms on ${workers} workers, at most ${rounds} rounds a part)\n`,
   );
   for (const mismatch of mismatches) process.stdout.write(`  ${mismatch}\n`);
 }
-process.stdout.write(`total: ${identical} of ${total} byte-identical\n`);
+process.stdout.write(
+  `total: ${identical} of ${total} byte-identical, parts compiled in ${((performance.now() - partsStarted) / 1000).toFixed(0)} s\n`,
+);
 if (identical !== total) process.exitCode = 1;
 
 interface ModelFile {

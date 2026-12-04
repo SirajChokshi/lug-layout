@@ -18,6 +18,8 @@ export default defineConfig({
           ...nodePreset.test,
           name: "client-allocation",
           include: [ALLOCATION_TESTS],
+          fileParallelism: false,
+          sequence: { groupOrder: 1 },
           execArgv: ["--expose-gc", "--no-turbo-inlining", "--no-maglev-inlining"],
         },
       },
