@@ -81,7 +81,7 @@ export interface IPlanDrawing {
     layers: ReadonlySet<SheetLayerId>,
     heights?: TableHeights | null,
   ): SheetDrawing;
-  extent(sheet: PlanSheet, denominator: number, layers: ReadonlySet<SheetLayerId>): Box;
+  extents(sheet: PlanSheet, layers: ReadonlySet<SheetLayerId>): (denominator: number) => Box;
   labeller(sheet: PlanSheet, denominator: number, layers: ReadonlySet<SheetLayerId>): TileLabeller;
   layersOf(sheet: PlanSheet): ReadonlyArray<SheetLayerId>;
 }
@@ -388,8 +388,10 @@ export class PlanDrawing implements IPlanDrawing {
     this.bounds = new DrawBounds(typeface);
   }
 
-  extent(sheet: PlanSheet, denominator: number, layers: ReadonlySet<SheetLayerId>): Box {
-    return new DrawingFrame(sheet, sheetBounds(sheet), denominator, bandFor(layers)).extent;
+  extents(sheet: PlanSheet, layers: ReadonlySet<SheetLayerId>): (denominator: number) => Box {
+    const bounds = sheetBounds(sheet);
+    const band = bandFor(layers);
+    return (denominator) => new DrawingFrame(sheet, bounds, denominator, band).extent;
   }
 
   layersOf(sheet: PlanSheet): ReadonlyArray<SheetLayerId> {
