@@ -2,6 +2,7 @@
 0 Name: cottage-on-baseplate.ldr
 0 Author: C40 critic
 0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0 !HISTORY 2026-12-02 [C40 critic] Synthetic model built from official LDraw library parts 3811, 3001 and 3031
 
 1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat
 1 15 -40 -24 -60 1 0 0 0 1 0 0 0 1 3001.dat

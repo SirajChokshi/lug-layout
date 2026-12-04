@@ -111,20 +111,18 @@ export class PlanSelection {
   private capacity = INITIAL_BOXES;
   private rects = instanced(INITIAL_BOXES * VEC4);
   private edges = instanced(INITIAL_BOXES * EDGES_PER_BOX * VEC4);
-  private readonly fillGeometry = quads(FILL_BOX, this.rects);
-  private readonly strokeGeometry = quads(EDGE, this.edges);
   private readonly fill = overlayMesh(
-    this.fillGeometry,
+    quads(FILL_BOX, this.rects),
     fillMaterial(),
     PLAN_SELECTION_FILL_RENDER_ORDER,
   );
   private readonly halo = overlayMesh(
-    this.strokeGeometry,
+    quads(EDGE, this.edges),
     strokeMaterial(PLAN_SELECTION_HALO_HALF_PX, CUE_SELECTION_HALO_SRGB, this.lduPerPx),
     PLAN_SELECTION_HALO_RENDER_ORDER,
   );
   private readonly core = overlayMesh(
-    this.strokeGeometry,
+    this.halo.geometry,
     strokeMaterial(PLAN_SELECTION_CORE_HALF_PX, CUE_SELECTION_SRGB, this.lduPerPx),
     PLAN_SELECTION_CORE_RENDER_ORDER,
   );
@@ -143,7 +141,7 @@ export class PlanSelection {
   }
 
   get selectedCount(): number {
-    return this.fill.visible ? this.fillGeometry.instanceCount : 0;
+    return this.fill.visible ? this.fill.geometry.instanceCount : 0;
   }
 
   set(boxes: ReadonlyArray<WorldBox>): void {
@@ -176,10 +174,10 @@ export class PlanSelection {
     this.fill.visible = shown;
     this.halo.visible = shown;
     this.core.visible = shown;
-    this.fillGeometry.instanceCount = count;
-    this.strokeGeometry.instanceCount = count * EDGES_PER_BOX;
-    if (!first) return;
     if (count > this.capacity) this.grow(count);
+    this.fill.geometry.instanceCount = count;
+    this.halo.geometry.instanceCount = count * EDGES_PER_BOX;
+    if (!first) return;
     const anchorX = Math.floor(first.minX / CHUNK_LDU) * CHUNK_LDU;
     const anchorZ = Math.floor(first.minZ / CHUNK_LDU) * CHUNK_LDU;
     this.anchorX = anchorX;
@@ -230,8 +228,14 @@ export class PlanSelection {
     this.capacity = capacity;
     this.rects = instanced(capacity * VEC4);
     this.edges = instanced(capacity * EDGES_PER_BOX * VEC4);
-    this.fillGeometry.setAttribute(FILL_BOX, this.rects);
-    this.strokeGeometry.setAttribute(EDGE, this.edges);
+    const outgrownFill = this.fill.geometry;
+    const outgrownStrokes = this.halo.geometry;
+    this.fill.geometry = quads(FILL_BOX, this.rects);
+    const strokes = quads(EDGE, this.edges);
+    this.halo.geometry = strokes;
+    this.core.geometry = strokes;
+    outgrownFill.dispose();
+    outgrownStrokes.dispose();
   }
 
   private place(): void {
