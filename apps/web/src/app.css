@@ -1935,6 +1935,39 @@ footer a {
   margin-top: var(--space-4);
 }
 
+.world-outcome {
+  --outcome-tone: var(--status-ok);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: var(--space-4) 0 0;
+  padding: var(--space-3) var(--space-4);
+  border-left: 3px solid var(--outcome-tone);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  overflow-wrap: anywhere;
+}
+
+.world-outcome strong {
+  color: var(--outcome-tone);
+}
+
+.world-outcome span {
+  color: var(--text-secondary);
+}
+
+.world-outcome[data-tone="partial"] {
+  --outcome-tone: var(--status-warn);
+}
+
+.world-outcome[data-tone="refused"] {
+  --outcome-tone: var(--status-danger);
+}
+
+.world-outcome[data-tone="unchanged"] {
+  --outcome-tone: var(--text-primary);
+}
+
 .model-import-report .module-report {
   max-height: 240px;
   overflow-y: auto;

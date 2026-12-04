@@ -414,7 +414,7 @@ export function EditorApp({
       <PlanScaleBar scaleBar={scaleBar} />
       <SidePanel panels={panels} compact={compact}>
         <ShellSection mode={mode} modes={EDITING}>
-          <WorldMenu editor={editor} snapshot={snapshot} starters={starters} />
+          <WorldMenu editor={editor} snapshot={snapshot} starters={starters} outcomes={outcomes} />
           <LayersPanel
             layers={layers}
             readOnly={snapshot.readOnly}

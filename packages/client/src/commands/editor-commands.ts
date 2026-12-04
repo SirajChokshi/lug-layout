@@ -17,6 +17,7 @@ import {
 } from "../outcomes/outcome-channel.ts";
 import type { OutcomeAction } from "../outcomes/outcome-text.ts";
 import { RUN_PLAY } from "../outcomes/actions.ts";
+import { emptyUndoReason } from "../outcomes/history-reasons.ts";
 
 export type NudgeId = "nudge-left" | "nudge-right" | "nudge-forward" | "nudge-back";
 
@@ -56,6 +57,7 @@ export type EditorActionId =
   | "ungroup"
   | "undo"
   | "redo"
+  | "save"
   | NudgeId
   | "focus"
   | "fit-all"
@@ -366,6 +368,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keys: [{ key: "z", mod: true }],
     keywords: "back revert",
     repeats: true,
+  },
+  {
+    id: "save",
+    title: "Save in this browser",
+    group: "Edit",
+    keys: [{ key: "s", mod: true }],
+    keywords: "store keep autosave",
   },
   {
     id: "redo",
@@ -722,7 +731,7 @@ const CAMERA_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
 ]);
 
 export function runsDuringPlay(id: CommandId): boolean {
-  return isShellCommand(id) || isPlayCommand(id) || CAMERA_COMMANDS.has(id);
+  return isShellCommand(id) || isPlayCommand(id) || CAMERA_COMMANDS.has(id) || id === "save";
 }
 
 export interface CommandBlock {
@@ -989,11 +998,14 @@ export function commandBlocker(
       return snapshot.selection !== null ? null : nothingToDo(REASON.nothingSelected);
     case "undo":
       if (snapshot.readOnly) return refused(REASON.readOnly);
-      return snapshot.history.undo !== null ? null : nothingToDo(REASON.nothingToUndo);
+      return snapshot.history.undo !== null ? null : nothingToDo(emptyUndoReason(snapshot.history));
     case "redo":
       if (snapshot.readOnly) return refused(REASON.readOnly);
       return snapshot.history.redo !== null ? null : nothingToDo(REASON.nothingToRedo);
     case "draw-tables":
+      return editBlocker(snapshot);
+    case "save":
+      if (snapshot.storageError !== null) return refused(REASON.storageUnavailable);
       return editBlocker(snapshot);
     case "centre":
       return snapshot.hover !== null ? null : refused(REASON.noHover);
@@ -1195,6 +1207,9 @@ export function runEditorAction(
       return;
     case "redo":
       editor.redo(eventTimeMs);
+      return;
+    case "save":
+      void editor.saveWorld();
       return;
     case "focus": {
       const selection = editor.snapshot().selection;
