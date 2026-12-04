@@ -11,6 +11,7 @@ import { emptyFacts, NO_MEETINGS, PlanDelta } from "@brr/domain";
 import { mainThreadModules } from "../client.module.ts";
 import { writeFullRebuild } from "./plan-producer.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
+import { planCoverage } from "./plan-coverage.ts";
 
 class IssueBoxBackend implements ISceneBackend {
   issueBoxes: ReadonlyArray<WorldBox> = [];
@@ -120,4 +121,67 @@ it("commits an unchecked plan, tables kept, when a placement box cannot be read"
     ["unchecked", 'Plan "Room" could not be checked: Error: box is gone'],
   ]);
   expect(backend.issueBoxes).toEqual([]);
+});
+
+it("holds the headroom check at not checked until a train has been measured, whatever the plan already carries", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
+  const plans = container.get(PLAN_SERVICE);
+  const planId = plans.createPlan({
+    name: "Room",
+    roomWidthMm: 4000,
+    roomDepthMm: 3000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addTable(planId, {
+    name: "Table 1",
+    rect: { x: 0, z: 0, width: 2400, depth: 1200 },
+    heightMm: 750,
+  });
+  const delta = new PlanDelta();
+  writeFullRebuild(
+    delta,
+    [
+      {
+        id: 1,
+        handle: { chunkKey: 5, slot: 2, x: 320, z: 320 },
+        placeable: { id: "ldraw:3811", label: "3811" },
+        box: { minX: 160, minY: 0, minZ: 160, maxX: 480, maxY: 8, maxZ: 480 },
+        shape: null,
+        carried: { outlines: [], bodyBox: null },
+        facts: emptyFacts(),
+        meetings: NO_MEETINGS,
+      },
+    ],
+    null,
+  );
+  plans.apply(delta);
+  const headroom = () =>
+    planCoverage(plans, planId).rules.find((rule) => rule.rule === "clearance");
+
+  const beforeMeasuring = headroom();
+  plans.setLowClearance(new Map(), new Map(), "Burlington Northern Santa Fe Locomotive");
+  const measured = headroom();
+  plans.setLowClearance(new Map(), new Map(), "");
+  const measurementLost = headroom();
+
+  expect({
+    beforeMeasuring: beforeMeasuring?.coverage,
+    measured: measured?.coverage,
+    measurementLost: measurementLost?.coverage,
+  }).toEqual({
+    beforeMeasuring: {
+      kind: "notChecked",
+      notChecked: { count: 1, text: "1 model with track" },
+      why: "until a train is measured",
+    },
+    measured: { kind: "ok", checked: { count: 1, text: "1 model with track" } },
+    measurementLost: {
+      kind: "notChecked",
+      notChecked: { count: 1, text: "1 model with track" },
+      why: "until a train is measured",
+    },
+  });
 });

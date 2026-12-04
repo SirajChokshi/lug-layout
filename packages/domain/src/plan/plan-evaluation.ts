@@ -68,6 +68,7 @@ export interface PlanContents {
   readonly roadCells: number;
   readonly unmeasured: number;
   readonly reachMeasured: boolean;
+  readonly clearanceMeasured: boolean;
 }
 
 const BOM_SUMS = 2;
@@ -204,7 +205,7 @@ class RegionState {
     else if ((rows.carried[row] ?? null) !== null) this.trackCarriers += sign;
   }
 
-  contents(): PlanContents {
+  contents(): Omit<PlanContents, "clearanceMeasured"> {
     return {
       placements: this.insideCount,
       models: this.insideCount - this.trackPieces,
@@ -473,7 +474,7 @@ export class PlanEvaluation {
   }
 
   contents(region: number): PlanContents {
-    return this.state(region).contents();
+    return { ...this.state(region).contents(), clearanceMeasured: this.rows.clearanceTrain !== "" };
   }
 
   seamTally(region: number): SeamTally {

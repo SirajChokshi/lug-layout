@@ -231,6 +231,13 @@ it("reads a plan with only a table as nothing to fix but waiting on each check n
   });
 });
 
+function withPlacementsLeftToMeasure(plans: IPlanService, unmeasured: number): IPlanService {
+  return new Proxy(plans, {
+    get: (target, key) =>
+      key === "unmeasuredCount" ? () => unmeasured : Reflect.get(target, key, target),
+  });
+}
+
 function rulesNotRunYet(plans: IPlanService): IPlanService {
   return new Proxy(plans, {
     get: (target, key) => (key === "contents" ? () => null : Reflect.get(target, key, target)),
@@ -405,4 +412,18 @@ it("puts the plan's checks right after its name, room fields and actions, ahead 
     "Save plan file",
     "Open plan file",
   ]);
+});
+
+it("keeps a plan's verdict amber while placements are still to be measured, so waiting on a measurement never reads as a pass", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  container.rebind(PLAN_SERVICE).toConstantValue(withPlacementsLeftToMeasure(plans, 2));
+  renderPanel(container);
+
+  const verdict = document.querySelector("[data-plan-verdict]");
+  expect({ text: verdict?.textContent, tone: verdict?.className }).toEqual({
+    text: `2 placements not measured yet \u00b7 ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+    tone: "plan-warnings",
+  });
 });

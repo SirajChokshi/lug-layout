@@ -85,6 +85,12 @@ function notMeasuredYet(contents: PlanContents): Gap {
     : { count: contents.unmeasured, why: "not measured yet" };
 }
 
+function noTrainMeasured(contents: PlanContents): Gap {
+  return contents.clearanceMeasured
+    ? NO_GAP
+    : { count: trackScope(contents).count, why: "until a train is measured" };
+}
+
 function reachGap(contents: PlanContents): Gap {
   return contents.reachMeasured
     ? NO_GAP
@@ -96,7 +102,7 @@ const CHECKED_RULES = {
   crossesRegion: { label: "Inside the plan", scope: placementScope },
   fit: { label: "On the tables", scope: placementScope },
   unsupported: { label: "Supported", scope: placementScope, gap: notMeasuredYet },
-  clearance: { label: "Headroom under raised track", scope: trackScope },
+  clearance: { label: "Headroom under raised track", scope: trackScope, gap: noTrainMeasured },
   seam: { label: "Models clear of seams", scope: acrossSeams(modelScope) },
   reach: { label: "Within reach", scope: placementScope, gap: reachGap },
   overlap: { label: "No overlaps", scope: modelScope, gap: notMeasuredYet },
