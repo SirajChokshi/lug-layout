@@ -39,7 +39,9 @@ import {
   type AppliedEdit,
   type AppliedGroupChange,
   type ConsistHandle,
+  type ConsistAnchor,
   type ConsistPose,
+  type CoupledVehicle,
   type ConsistRef,
   type ConsistRequest,
   consistMembers,
@@ -481,6 +483,7 @@ export type GestureView =
       readonly kind: "train";
       readonly onRails: boolean;
       readonly refusal: string | null;
+      readonly couples: { readonly end: CoupledEnd; readonly train: string } | null;
     } & SelectionTally);
 
 export interface PlacedCopy {
@@ -874,6 +877,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   closeTrackLoop(key: string | null, eventTimeMs: number): void;
   deleteSelection(eventTimeMs: number): void;
   moveSelectedVehicle(toward: VehicleEnd, eventTimeMs: number): void;
+  uncoupleSelectedVehicle(side: VehicleEnd, eventTimeMs: number): void;
   throwSelectedSwitches(eventTimeMs: number): void;
   removeTrain(index: number, eventTimeMs: number): void;
   undo(eventTimeMs: number): void;
@@ -1403,6 +1407,12 @@ const ACTION_VERBS: Readonly<Record<GroupAction, string>> = {
 const TURN_ROUND_REFUSED = "Can't turn it round.";
 const REORDER_REFUSED = "Can't move it there in the train.";
 const TAKE_OUT_REFUSED = "Can't take it out.";
+const UNCOUPLE_REFUSED = "Can't uncouple it there.";
+
+interface MemberRange {
+  readonly from: number;
+  readonly to: number;
+}
 
 export type VehicleEnd = "front" | "rear";
 
@@ -6957,42 +6967,70 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private takeOutVehicle(handle: ConsistHandle, member: number, eventTimeMs: number): void {
+    const count = consistMembers(handle.pose).length;
+    const parts: MemberRange[] = [
+      { from: 0, to: member },
+      { from: member + 1, to: count },
+    ].filter(({ from, to }) => to > from);
+    const edit = this.splitTrain(handle, parts, "remove", TAKE_OUT_REFUSED, eventTimeMs);
+    const kept = edit?.consists.flatMap(({ added }) => (added ? [added] : []));
+    if (kept) this.select(kept.slice(0, 1).map((train) => ({ kind: "train", train })));
+  }
+
+  uncoupleSelectedVehicle(side: VehicleEnd, eventTimeMs: number): void {
+    const vehicle = this.selection.vehicle;
+    if (!vehicle || this.state.readOnly || this.gesture) return;
+    const { train: handle, member } = vehicle;
+    const count = consistMembers(handle.pose).length;
+    const joint = side === "front" ? member : member + 1;
+    if (joint <= 0 || joint >= count) return;
+    const parts = [
+      { from: 0, to: joint },
+      { from: joint, to: count },
+    ];
+    const edit = this.splitTrain(handle, parts, "move", UNCOUPLE_REFUSED, eventTimeMs);
+    const own = edit?.consists[side === "front" ? 1 : 0]?.added;
+    if (own) this.select([{ kind: "train", train: own }]);
+  }
+
+  private splitTrain(
+    handle: ConsistHandle,
+    parts: ReadonlyArray<MemberRange>,
+    kind: EditKind,
+    refused: string,
+    eventTimeMs: number,
+  ): AppliedEdit | null {
     const ref = this.consistRefs.get(handle);
-    const offsets = this.railYard.memberOffsets(handle);
+    if (!ref) return null;
     const members = consistMembers(handle.pose);
-    if (!ref || !offsets) return;
-    const label = this.placeableAt(members[member]?.refId ?? handle.pose.refId).label;
-    if (members.length === 1) {
-      this.show(
-        this.history.commit("remove", [], NO_TRACK_CHANGE, null, null, [
-          { consist: ref, to: null },
-        ]),
-        eventTimeMs,
-      );
-      this.select([]);
-      return;
+    const requests: ConsistRequest[] = [];
+    for (const { from, to } of parts) {
+      const anchor = from === 0 ? handle.pose.anchor : this.jointAnchor(handle, members, from);
+      if (typeof anchor === "string") {
+        this.update({ selectionRefusal: `${refused} ${anchor}` });
+        return null;
+      }
+      const consist = requests.length === 0 ? ref : null;
+      requests.push({ consist, to: consistOf(members.slice(from, to), anchor) });
     }
-    if (member !== 0 && member !== members.length - 1) {
-      this.update({
-        selectionRefusal: `${TAKE_OUT_REFUSED} ${label} is coupled at both ends: move it to the front or the rear of the train first.`,
-      });
-      return;
-    }
-    const kept = members.filter((_, at) => at !== member);
-    const anchor =
-      member === 0
-        ? this.railYard.anchorBehind(handle, offsets[1] ?? 0, false)
-        : handle.pose.anchor;
-    if (!anchor) return;
-    const edit = this.rearrange(
-      "remove",
-      [{ consist: ref, to: consistOf(kept, anchor) }],
-      handle,
-      TAKE_OUT_REFUSED,
-      eventTimeMs,
+    if (requests.length === 0) requests.push({ consist: ref, to: null });
+    return this.rearrange(kind, requests, handle, refused, eventTimeMs);
+  }
+
+  private jointAnchor(
+    handle: ConsistHandle,
+    members: ReadonlyArray<CoupledVehicle>,
+    joint: number,
+  ): ConsistAnchor | string {
+    const ahead = consistOf(members.slice(0, joint), handle.pose.anchor);
+    const label = this.trainLabelOf(ahead);
+    const models = this.trainMembers(ahead);
+    if (!models) return `${label}'s models aren't loaded yet.`;
+    const seat = this.railYard.trial(models, ahead.anchor, new Set([handle]));
+    if (typeof seat === "string") return seat;
+    return (
+      this.railYard.anchorBehind(handle, seat.lengthLdu, false) ?? `${label}'s rear isn't on track.`
     );
-    const rest = edit?.consists[0]?.added;
-    if (rest) this.select([{ kind: "train", train: rest }]);
   }
 
   private rearrange(
@@ -7295,6 +7333,10 @@ export class Editor implements IEditor, IEditedWorld {
         kind: "train",
         onRails: seat !== null,
         refusal: aim.kind === "refused" || aim.kind === "waiting" ? aim.reason : null,
+        couples:
+          aim.kind === "couple"
+            ? { end: aim.end, train: this.trainLabelOf(aim.holder.pose) }
+            : null,
         ...tallyOf([{ kind: "train", train: held.train }]),
       },
     });
@@ -7307,6 +7349,10 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.readOnly || aim.kind === "off") return;
     if (aim.kind === "refused" || aim.kind === "waiting") {
       this.update({ selectionRefusal: `${moveRefusedText(1)} ${aim.reason}` });
+      return;
+    }
+    if (aim.kind === "couple") {
+      this.coupleDragged(held.train, aim, eventTimeMs);
       return;
     }
     const standing = this.railYard.seatOf(held.train);
@@ -7322,6 +7368,28 @@ export class Editor implements IEditor, IEditedWorld {
     this.show(edit, eventTimeMs);
     const moved = edit.consists.at(-1)?.added;
     if (moved) this.select([{ kind: "train", train: moved }]);
+  }
+
+  private coupleDragged(
+    dragged: ConsistHandle,
+    aim: Extract<RailAim, { readonly kind: "couple" }>,
+    eventTimeMs: number,
+  ): void {
+    const draggedRef = this.consistRefs.get(dragged);
+    const holderRef = this.consistRefs.get(aim.holder);
+    if (!draggedRef || !holderRef)
+      throw new Error("a train being coupled is not in the edit history");
+    const own = consistMembers(dragged.pose);
+    const oriented = aim.reversed ? turnedRound(own) : own;
+    const standing = consistMembers(aim.holder.pose);
+    const members = aim.end === "rear" ? [...standing, ...oriented] : [...oriented, ...standing];
+    const edit = this.history.commit("move", [], NO_TRACK_CHANGE, null, null, [
+      { consist: draggedRef, to: null },
+      { consist: holderRef, to: consistOf(members, aim.seat.anchor) },
+    ]);
+    this.show(edit, eventTimeMs);
+    const coupled = edit.consists.find(({ added }) => added)?.added;
+    if (coupled) this.select([{ kind: "train", train: coupled }]);
   }
 
   selectDragMove(ndcX: number, ndcY: number): void {

@@ -3992,12 +3992,13 @@ function drawnPartCentres(
 async function startTrainEditor(
   trains: ReadonlyArray<string>,
   halfStraightLdu: number | null = 400,
+  sim: InThreadSim | null = null,
 ) {
   const started = await startEditor(
     trains.map((item) => item.slice(4)),
     new BundleDirectoryFetcher(),
     [],
-    (bound) =>
+    (bound) => {
       bound
         .rebind(MODEL_IMPORTER)
         .toConstantValue(
@@ -4005,7 +4006,9 @@ async function startTrainEditor(
             bound.get(PART_BUNDLE_LOADER),
             servedConnectors(bound.get(PART_BUNDLE_LOADER)),
           ),
-        ),
+        );
+      if (sim) bound.rebind(SIM_CLIENT).toConstantValue(sim);
+    },
   );
   const { editor, backend, catalog } = started;
   if (halfStraightLdu !== null) drawOval(editor, backend, TRACK_ITEM_ID, halfStraightLdu);
@@ -4101,7 +4104,7 @@ function shiftedAlike(
   );
 }
 
-it("moves a selected train, a builder's own wagons coupled behind included, by dragging it along the rails with its vehicles in order and facing the same way, refuses track another train stands on, puts it back on Escape, and undo and redo restore each pose", async () => {
+it("moves a selected train, a builder's own wagons coupled behind included, by dragging it along the rails with its vehicles in order and facing the same way, puts it back on Escape, and undo and redo restore each pose", async () => {
   const { editor, backend, wagons } = await startTrainEditor(
     [LOCOMOTIVE, CABOOSE],
     MOVE_OVAL_HALF_STRAIGHT_LDU,
@@ -4121,13 +4124,6 @@ it("moves a selected train, a builder's own wagons coupled behind included, by d
   const depth = editor.snapshot().history.undoDepth;
 
   const escaped = dragTrain(editor, backend, { x: -500, z: 0 }, { x: -180, z: 0 }, "escape");
-  const refused = dragTrain(
-    editor,
-    backend,
-    { x: -500, z: 0 },
-    { x: 0, z: MOVE_OVAL_FAR_STRAIGHT_Z },
-    "drop",
-  );
   const moved = dragTrain(editor, backend, { x: -500, z: 0 }, { x: -180, z: 0 }, "drop");
   const undoLabel = editor.snapshot().history.undoLabel;
   editor.undo(0);
@@ -4138,16 +4134,10 @@ it("moves a selected train, a builder's own wagons coupled behind included, by d
   expect(placed).toEqual([CABOOSE_NAME, LOCOMOTIVE_AND_MY_WAGONS]);
   expect(escaped).toMatchObject({
     drag: "move",
-    held: { kind: "train", onRails: true, refusal: null, trains: 1 },
+    held: { kind: "train", onRails: true, refusal: null, couples: null, trains: 1 },
     undoDepth: depth,
   });
   expect(sameStanding(escaped.poses, stood)).toBe(true);
-  expect(refused).toMatchObject({
-    drag: "move",
-    refusal: `Can't move it there. ${LOCOMOTIVE_AND_MY_WAGONS} would stand on track that ${CABOOSE_NAME} already stands on.`,
-    undoDepth: depth,
-  });
-  expect(sameStanding(refused.poses, stood)).toBe(true);
   expect(moved).toMatchObject({ drag: "move", selected: 3, refusal: null, undoDepth: depth + 1 });
   expect(shiftedAlike(onNearStraight(stood), onNearStraight(moved.poses))).toBe(true);
   expect(labels()).toEqual(placed);
@@ -4310,8 +4300,8 @@ it("refuses to nudge a track piece a builder's own train stands on, naming the t
 const LONG_STRAIGHT_HALF_LDU = 2400;
 const SECOND_STRAIGHT_Z = 800;
 
-async function coupledTrainEditor() {
-  const started = await startTrainEditor([LOCOMOTIVE], null);
+async function coupledTrainEditor(sim: InThreadSim | null = null) {
+  const started = await startTrainEditor([LOCOMOTIVE], null, sim);
   const { editor, backend, wagons } = started;
   editor.chooseItem(TRACK_ITEM_ID);
   for (const z of [0, SECOND_STRAIGHT_Z]) {
@@ -4509,12 +4499,8 @@ it("keeps a vehicle of a builder's own train picked in a read-only tab selected 
   expect(trainLabels(editor)).toEqual(coupled);
 }, 240_000);
 
-it("refuses to take a vehicle out of the middle of a train, and to turn a vehicle round so it would have no coupler facing its neighbour", async () => {
+it("refuses to turn a vehicle round so it would have no coupler facing its neighbour", async () => {
   const { editor, backend } = await coupledTrainEditor();
-  pickVehicle(editor, backend, () => 2);
-  editor.deleteSelection(0);
-  const middle = editor.snapshot().selectionRefusal;
-  const kept = trainLabels(editor);
   await editor.importModelFile({
     name: "my-bare-nosed-coach.mpd",
     bytes: await myBareNosedCoach(),
@@ -4538,10 +4524,6 @@ it("refuses to take a vehicle out of the middle of a train, and to turn a vehicl
   editor.rotate(0);
   const turnRefusal = editor.snapshot().selectionRefusal;
 
-  expect(middle).toContain(
-    "is coupled at both ends: move it to the front or the rear of the train first.",
-  );
-  expect(kept).toEqual([`${LOCOMOTIVE_NAME} + 2`]);
   expect(coachPicked).toMatchObject({
     kind: "vehicle",
     label: "my-bare-nosed-coach.mpd",
@@ -4550,6 +4532,89 @@ it("refuses to take a vehicle out of the middle of a train, and to turn a vehicl
   expect(turnRefusal).toBe(
     "Can't turn it round. my-bare-nosed-coach.mpd would have no coupler facing my-log-train.ldr.",
   );
+}, 240_000);
+
+const LOOSE_RUN_TICKS = 4 * 60;
+const SHUNT_SPEED_LDU_PER_S = 100;
+
+function sortedPoses(backend: HeadlessBackend): ReadonlyArray<ReadonlyArray<number>> {
+  return standingPoses(backend).toSorted(([a = 0], [b = 0]) => a - b);
+}
+
+function standsWithin(
+  before: ReadonlyArray<ReadonlyArray<number>>,
+  after: ReadonlyArray<ReadonlyArray<number>>,
+  slackLdu: number,
+): boolean {
+  return (
+    before.length === after.length &&
+    before.every((pose, i) =>
+      pose.every((value, k) => Math.abs((after[i]?.[k] ?? Number.NaN) - value) <= slackLdu),
+    )
+  );
+}
+
+it("uncouples a train with a builder's own models in it where it stands, so both parts share a track piece; takes a vehicle out of the middle; couples on contact when one part is dragged into the other; and Play runs both parts and stops one at the other's couplers", async () => {
+  const sim = new InThreadSim();
+  const { editor, backend, container } = await coupledTrainEditor(sim);
+  const coupled = sortedPoses(backend);
+
+  pickVehicle(editor, backend, () => 1);
+  editor.uncoupleSelectedVehicle("rear", 0);
+  const uncoupled = {
+    labels: trainLabels(editor).toSorted(),
+    undo: editor.snapshot().history.undoLabel,
+  };
+  const split = sortedPoses(backend);
+  editor.undo(0);
+  const rejoined = trainLabels(editor);
+  editor.redo(0);
+
+  const play = container.get(TRAIN_PLAY);
+  await play.start();
+  const playing = play.snapshot().trains.map((train) => train.label);
+  const locomotive = playing.indexOf(LOCOMOTIVE_NAME);
+  play.chooseDriven(playing.indexOf(`my-blue-caboose.mpd + 1`));
+  play.drive(0);
+  play.chooseDriven(locomotive);
+  const stood = play.snapshot().trains[locomotive]?.xLdu ?? Number.NaN;
+  play.drive(SHUNT_SPEED_LDU_PER_S);
+  sim.advance(LOOSE_RUN_TICKS);
+  play.chooseDriven(locomotive);
+  const away = play.snapshot().trains[locomotive]?.xLdu ?? 0;
+  play.drive(-SHUNT_SPEED_LDU_PER_S);
+  sim.advance(2 * LOOSE_RUN_TICKS);
+  play.chooseDriven(locomotive);
+  const backAgainst = play.snapshot();
+  play.stop();
+
+  const caboose = "my-blue-caboose.mpd";
+  const dragged = dragTrain(editor, backend, { x: 200, z: 0 }, { x: -700, z: 0 }, "drop");
+  const recoupled = { labels: trainLabels(editor), undo: editor.snapshot().history.undoLabel };
+  pickVehicle(editor, backend, () => 2);
+  editor.deleteSelection(0);
+  const middleOut = trainLabels(editor).toSorted();
+
+  expect(uncoupled).toEqual({
+    labels: [LOCOMOTIVE_NAME, `${caboose} + 1`],
+    undo: "move",
+  });
+  expect(standsWithin(coupled, split, 1)).toBe(true);
+  expect(rejoined).toEqual([`${LOCOMOTIVE_NAME} + 2`]);
+  expect(playing.toSorted()).toEqual([LOCOMOTIVE_NAME, `${caboose} + 1`]);
+  expect(away - stood).toBeGreaterThan(STUD);
+  expect({ speed: backAgainst.speedLduPerS, heldBy: backAgainst.heldBy }).toEqual({
+    speed: 0,
+    heldBy: `${caboose} + 1`,
+  });
+  expect(Math.abs((backAgainst.trains[locomotive]?.xLdu ?? Number.NaN) - stood)).toBeLessThan(1);
+  expect(dragged.held).toMatchObject({
+    kind: "train",
+    refusal: null,
+    couples: { end: "front", train: `${caboose} + 1` },
+  });
+  expect(recoupled).toEqual({ labels: [`${LOCOMOTIVE_NAME} + 2`], undo: "move" });
+  expect(middleOut).toEqual([LOCOMOTIVE_NAME, MY_WAGONS_LABEL]);
 }, 240_000);
 
 const SET_LABEL = `${PLACEABLE_SET} Level Crossing (2010)`;
