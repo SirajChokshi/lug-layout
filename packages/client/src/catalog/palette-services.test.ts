@@ -1036,7 +1036,8 @@ describe("parts library", () => {
     expect(placer.view().refused).toEqual({
       part: BRICK_2_X_4,
       color: RED,
-      reason: "the part library didn't answer for 3001.dat. Try again",
+      reason:
+        "Couldn't import 3001 Brick 2 x 4 in Red.ldr: the part library didn't answer for 3001.dat. Try again.",
       transient: true,
     });
   }, 120_000);
