@@ -205,6 +205,6 @@ export class KernelLatticeStudFinder implements PlacementNamingFinder {
       words[at + 4] = provenanceOf(model.source[i] ?? 0, model.status[i] ?? 0);
       words[at + 5] = own[i] ?? 0;
     }
-    this.kernel.latticeLoad(this.finder, key, words, model.count);
+    this.kernel.latticeLoad(this.finder, key, words, model.count, model.transient);
   }
 }

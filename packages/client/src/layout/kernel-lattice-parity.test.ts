@@ -2,8 +2,16 @@ import {
   CandidatePoses,
   KernelLatticeStudFinder,
   LatticeStudFinder,
+  LayoutKernel,
   MateReport,
   ProposalProgress,
+  REGION_FLOATS,
+  REGION_MAX_X,
+  REGION_MAX_Y,
+  REGION_MAX_Z,
+  REGION_MIN_X,
+  REGION_MIN_Y,
+  REGION_MIN_Z,
   SnapMating,
   SnapShapes,
   type LatticePose,
@@ -21,6 +29,7 @@ import {
   freshPose,
   mateRows,
   nearby,
+  officialTable,
   officialTables,
   pick,
   proposed,
@@ -28,7 +37,7 @@ import {
   singleModel,
 } from "./kernel-parity.test-support.ts";
 import { StudFinder } from "../connect/stud-finder.ts";
-import { layoutKernelOf } from "./layout-kernel-instance.ts";
+import { layoutExportsOf, layoutKernelOf } from "./layout-kernel-instance.ts";
 
 const SEEDS = [1, 2, 3, 4, 5, 6] as const;
 const STEPS = 600;
@@ -41,6 +50,16 @@ const MIN_STACKED_ROWS = 1_000;
 const SWITCH_SEEDS = [21, 22, 23, 24] as const;
 const SWITCH_STEPS = 300;
 const SWITCH_MIN_ENGAGED_ROWS = 1_000;
+const TRANSIENT_WARMUP = 1_000;
+const TRANSIENT_SUBSETS = 20_000;
+const WINDOW_STEPS = 5;
+const WINDOW_SIXTEENTHS = 640;
+const PLATE_EDGE_SIXTEENTHS = -960;
+const STEP_SIXTEENTHS = 320;
+const ANY_HEIGHT_SIXTEENTHS = 1 << 20;
+const PAST_REACH_LDU = 134_217_740;
+const BRICK_ON_PLATE_MATES = 8;
+const BRICK_ON_PLATE_PLATES = 3;
 
 interface Placed {
   readonly model: ModelConnectors;
@@ -269,4 +288,81 @@ describe("the brick-layout stud lattice against the TypeScript lattice finder", 
     },
     PARITY_TIMEOUT_MS,
   );
+  it(
+    "counts 20,000 transient reaching() subsets as the TypeScript lattice does, through one slot of the layout module, without growing its memory",
+    async () => {
+      const exports = layoutExportsOf(
+        await WebAssembly.instantiate(
+          new WebAssembly.Module(await engineModuleBytes("layout")),
+          {},
+        ),
+      );
+      const shapes = new SnapShapes();
+      const mating = new SnapMating(shapes);
+      const tables = await officialTables(shapes);
+      const plate = singleModel(officialTable(tables, "ldraw:3958"), mating);
+      const oracle = new LatticeStudFinder(mating);
+      const kernelled = new KernelLatticeStudFinder(new LayoutKernel(exports), mating);
+      const base: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
+      const onTop: LatticePose = { x: 0, z: 0, yPlates: 1, rot: 0 };
+      for (const finder of [oracle, kernelled]) {
+        finder.insert(plate, base, 1);
+        finder.placedChanged();
+      }
+      const region = new Float64Array(REGION_FLOATS);
+      region[REGION_MIN_Y] = -ANY_HEIGHT_SIXTEENTHS;
+      region[REGION_MAX_Y] = ANY_HEIGHT_SIXTEENTHS;
+      let transient = 0;
+      let mated = 0;
+      let differences = 0;
+      const countSubset = (k: number): void => {
+        const step = k % (WINDOW_STEPS * WINDOW_STEPS);
+        region[REGION_MIN_X] = PLATE_EDGE_SIXTEENTHS + (step % WINDOW_STEPS) * STEP_SIXTEENTHS;
+        region[REGION_MIN_Z] =
+          PLATE_EDGE_SIXTEENTHS + Math.floor(step / WINDOW_STEPS) * STEP_SIXTEENTHS;
+        region[REGION_MAX_X] = (region[REGION_MIN_X] ?? 0) + WINDOW_SIXTEENTHS;
+        region[REGION_MAX_Z] = (region[REGION_MIN_Z] ?? 0) + WINDOW_SIXTEENTHS;
+        const subset = plate.reaching(shapes, onTop, region);
+        const expected = oracle.count(subset, onTop);
+        transient += Number(subset.transient);
+        mated += Number(expected > 0);
+        differences += Number(kernelled.count(subset, onTop) !== expected);
+      };
+      for (let k = 0; k < TRANSIENT_WARMUP; k++) countSubset(k);
+      const warm = exports.memory.buffer.byteLength;
+      for (let k = 0; k < TRANSIENT_SUBSETS; k++) countSubset(k);
+
+      expect({
+        memory: exports.memory.buffer.byteLength,
+        differences,
+        transient,
+        mated,
+      }).toEqual({
+        memory: warm,
+        differences: 0,
+        transient: TRANSIENT_WARMUP + TRANSIENT_SUBSETS,
+        mated: TRANSIENT_WARMUP + TRANSIENT_SUBSETS,
+      });
+    },
+    PARITY_TIMEOUT_MS,
+  );
+  it("refuses a pose past the layout module's reach instead of answering it wrongly, where the TypeScript lattice still finds the mates", async () => {
+    const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
+    const shapes = new SnapShapes();
+    const mating = new SnapMating(shapes);
+    const tables = await officialTables(shapes);
+    const plate = singleModel(officialTable(tables, "ldraw:3958"), mating);
+    const brick = singleModel(officialTable(tables, "ldraw:3001"), mating);
+    const placed: LatticePose = { x: PAST_REACH_LDU, z: 0, yPlates: 0, rot: 0 };
+    const onTop: LatticePose = { x: PAST_REACH_LDU, z: 0, yPlates: BRICK_ON_PLATE_PLATES, rot: 0 };
+    const oracle = new LatticeStudFinder(mating);
+    oracle.insert(plate, placed, 1);
+    oracle.placedChanged();
+    const kernelled = new KernelLatticeStudFinder(kernel, mating);
+    const refusal = `pose ${PAST_REACH_LDU}, 0 or its height is past the stud lattice's reach`;
+
+    expect(oracle.count(brick, onTop)).toBe(BRICK_ON_PLATE_MATES);
+    expect(() => kernelled.insert(plate, placed, 1)).toThrow(refusal);
+    expect(() => kernelled.count(brick, onTop)).toThrow(refusal);
+  });
 });

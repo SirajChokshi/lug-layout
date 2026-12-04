@@ -17,6 +17,7 @@ pub const UNKNOWN_PART: i32 = -9;
 pub const PLACED_TWICE: i32 = -10;
 pub const UNKNOWN_PLACEMENT: i32 = -11;
 pub const BAD_POSE: i32 = -12;
+pub const POSE_OUT_OF_REACH: i32 = -13;
 const PROPOSAL_HEADER_WORDS: usize = 2;
 const COMPLETION_WORDS: usize = 18;
 const UNMET_WORDS: usize = 4;
@@ -78,6 +79,7 @@ impl State {
             WorldError::UnknownPart(_) => UNKNOWN_PART,
             WorldError::PlacedTwice(_) => PLACED_TWICE,
             WorldError::UnknownPlacement(_) => UNKNOWN_PLACEMENT,
+            WorldError::PoseOutOfReach(_) => POSE_OUT_OF_REACH,
         }
     }
 
@@ -627,7 +629,9 @@ mod tests {
             let Some(held) = world.held else {
                 return;
             };
-            let (x, y, z) = held.pose.origin_sixteenths();
+            let Some((x, y, z)) = held.pose.origin_sixteenths() else {
+                return;
+            };
             let last = held.faces.len() as u32 - 1;
             out.completions.push(Completion::at(
                 held.part,
@@ -854,6 +858,32 @@ mod tests {
             );
         }
         assert_eq!(state.sparse_load(finder, load(0, 0)), 0);
+    }
+
+    #[test]
+    fn refuses_a_stud_lattice_part_whose_class_ids_run_past_the_class_table_before_sizing_buckets()
+    {
+        let mut state = State::new(None);
+        let finder = state.lattice_new(1) as u32;
+        state.words(3);
+        state.words[..3].copy_from_slice(&[0, 0, 0]);
+        assert_eq!(state.lattice_classes(finder, 1, 0, 0), 0);
+        let past_the_table = 0x0fff_ffff;
+        let stud = [0, 128, 0, u32::from(Axis::PosY.code()), 0, past_the_table];
+        state.words(stud.len());
+        state.words[..stud.len()].copy_from_slice(&stud);
+        let part = part_key(9, 0);
+        assert_eq!(
+            (state.lattice_load(finder, part, 1, false), &state.out[..2]),
+            (crate::lattice::CLASS_OUT_OF_RANGE, &[past_the_table, 1][..])
+        );
+        let at = crate::lattice::At::of(part, 0, 0, 0, 0);
+        let (inserted, bytes) = bytes_allocated_by(|| state.lattice_insert(finder, 1, at));
+        assert_eq!(inserted, crate::lattice::UNKNOWN_PART);
+        assert!(bytes < 1024, "{bytes} bytes allocated");
+        state.words[5] = 0;
+        assert_eq!(state.lattice_load(finder, part, 1, false), 0);
+        assert_eq!(state.lattice_insert(finder, 1, at), 0);
     }
 
     const REPEATED_JOINS: u32 = 40;

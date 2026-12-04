@@ -29,6 +29,8 @@ export const SPARSE_PROGRESS_WORDS = 6;
 const SPARSE_PROGRESS_IN_WORDS = 5;
 const SPARSE_NO_BUDGET = -1;
 const SPARSE_MOST_BUDGET = 0x7fffffff;
+const LATTICE_CLASS_OUT_OF_RANGE = -35;
+const POSE_OUT_OF_REACH = -13;
 const MOST_STACKED = 255;
 const PROPOSAL_HEADER_WORDS = 2;
 const COMPLETION_WORDS = 18;
@@ -463,10 +465,22 @@ export class LayoutKernel {
     );
   }
 
-  latticeLoad(finder: number, part: number, connectors: Uint32Array, count: number): void {
+  latticeLoad(
+    finder: number,
+    part: number,
+    connectors: Uint32Array,
+    count: number,
+    transient: boolean,
+  ): void {
     this.stageWords(connectors);
     this.lattice(
-      this.exports.brr_layout_lattice_load(finder, lowHalf(part), highHalf(part), count),
+      this.exports.brr_layout_lattice_load(
+        finder,
+        lowHalf(part),
+        highHalf(part),
+        count,
+        transient ? 1 : 0,
+      ),
     );
   }
 
@@ -761,6 +775,10 @@ export class LayoutKernel {
         throw new RangeError(`placement ${a} has no connectors in the stud lattice`);
       case LATTICE_PLACED_TWICE:
         throw new RangeError(`placement ${a} is already in the stud lattice`);
+      case POSE_OUT_OF_REACH:
+        throw new RangeError(`pose ${a}, ${b} or its height is past the stud lattice's reach`);
+      case LATTICE_CLASS_OUT_OF_RANGE:
+        throw new RangeError(`connector class ${a} is past the ${b} classes in the stud lattice`);
       default:
         throw new Error(`the layout module's stud lattice answered ${status}`);
     }
@@ -843,6 +861,8 @@ export class LayoutKernel {
         return new Error("the layout module's plugin profile did not seal");
       case BAD_POSE:
         return new RangeError("the layout module refused a pose that isn't a quarter turn");
+      case POSE_OUT_OF_REACH:
+        return new RangeError("the layout module refused a pose past its reach");
       default:
         return new Error(`the layout module answered ${status}`);
     }

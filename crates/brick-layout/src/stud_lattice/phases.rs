@@ -42,6 +42,7 @@ pub struct Member {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StudPhases {
     key: u64,
+    connectors: usize,
     turn_phases: [u32; 5],
     phase_key: Vec<i32>,
     phase_groups: Vec<u32>,
@@ -95,6 +96,7 @@ impl StudPhases {
         entries.sort_unstable_by_key(|e| (e.turn, e.key, e.class, e.axis_sign, e.y, e.connector));
         let mut phases = StudPhases {
             key: NEXT_KEY.fetch_add(1, Ordering::Relaxed),
+            connectors: connectors.len(),
             turn_phases: [0; 5],
             phase_key: Vec::new(),
             phase_groups: Vec::new(),
@@ -182,7 +184,7 @@ impl StudPhases {
     }
 
     pub fn connectors(&self) -> usize {
-        self.members.len()
+        self.connectors
     }
 
     pub fn phase_at(&self, turn: QuarterTurn, phase_x: i32, phase_z: i32) -> Option<usize> {
