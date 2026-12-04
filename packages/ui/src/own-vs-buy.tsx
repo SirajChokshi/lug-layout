@@ -2,6 +2,7 @@ import type {
   BillOfMaterials,
   IBomService,
   IOwnedParts,
+  LeftOutOfFile,
   OwnedParts,
   OwnVsBuyReport,
   TableNeeds,
@@ -89,16 +90,33 @@ function OwnedSummary({
   );
 }
 
-function toBuyText({ buy, inFiles, unmatched }: OwnVsBuyReport): string {
-  const files =
-    inFiles.rebrickable === inFiles.bricklink
-      ? `${integer.format(inFiles.rebrickable)} are in both to-buy files`
-      : `${integer.format(inFiles.rebrickable)} are in the Rebrickable to-buy file and ${integer.format(inFiles.bricklink)} in the BrickLink one`;
-  const noId =
-    unmatched > 0
-      ? `; ${integer.format(unmatched)} ${unmatched === 1 ? "has" : "have"} no Rebrickable id, so only the plain CSV lists ${unmatched === 1 ? "it" : "them"}`
-      : "";
-  return `Of the ${integer.format(buy)} to buy, ${files}${noId}.`;
+function leftOutClause(name: string, left: LeftOutOfFile): string {
+  const clauses: string[] = [];
+  if (left.noId > 0) clauses.push(`${integer.format(left.noId)} with no ${name} id`);
+  if (left.thirdParty > 0) {
+    clauses.push(
+      `${integer.format(left.thirdParty)} third-party ${left.thirdParty === 1 ? "part" : "parts"}`,
+    );
+  }
+  return clauses.length === 0 ? "" : ` (it leaves out ${clauses.join(" and ")})`;
+}
+
+function leavesNothingOut(left: LeftOutOfFile): boolean {
+  return left.noId === 0 && left.thirdParty === 0;
+}
+
+function toBuyText({ buy, inFiles, leftOut }: OwnVsBuyReport): string {
+  const toBuy = integer.format(buy);
+  if (
+    inFiles.rebrickable === inFiles.bricklink &&
+    leavesNothingOut(leftOut.rebrickable) &&
+    leavesNothingOut(leftOut.bricklink)
+  ) {
+    return `Of the ${toBuy} to buy, ${integer.format(inFiles.rebrickable)} are in both to-buy files.`;
+  }
+  const rebrickable = `the Rebrickable to-buy file has ${integer.format(inFiles.rebrickable)}${leftOutClause("Rebrickable", leftOut.rebrickable)}`;
+  const bricklink = `the BrickLink one has ${integer.format(inFiles.bricklink)}${leftOutClause("BrickLink", leftOut.bricklink)}`;
+  return `Of the ${toBuy} to buy, ${rebrickable} and ${bricklink}; the plain CSV lists all ${toBuy}.`;
 }
 
 function Report({

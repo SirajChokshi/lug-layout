@@ -163,6 +163,7 @@ export class ImportScene implements IImportScene {
   private readonly compiledCredits: BundleCredit[] = [];
   private base: PartBundle | undefined;
   private nextX = 0;
+  private revision = 0;
   private view = emptyBounds();
   private ldconfigCodes: ReadonlyArray<number> = [];
 
@@ -209,6 +210,7 @@ export class ImportScene implements IImportScene {
     const module = this.modules.length;
     this.world.add(module, NO_COLOR, x, z, GROUND_PLATES, NO_TURN, BASE_LAYER_ID, null);
     this.modules.push({ result, x, z, bounds });
+    this.revision++;
     this.nextX = x + bounds.maxX + MODULE_GAP_LDU;
     this.frame();
     const base = this.base ?? added;
@@ -242,7 +244,7 @@ export class ImportScene implements IImportScene {
   }
 
   bomRevision(): number {
-    return 0;
+    return this.revision;
   }
 
   bomInput(scope: BomScope): BomInput {

@@ -94,16 +94,41 @@ function toGetText(bom: BillOfMaterials): string {
   return `${integer.format(toGet)}, ${integer.format(toGet - bom.parts)} more than placed${assemblies}`;
 }
 
+interface LeftOut {
+  readonly count: number;
+  readonly one: string;
+  readonly many: string;
+}
+
+function listed(clauses: ReadonlyArray<string>): string {
+  const last = clauses.at(-1) ?? "";
+  return clauses.length < 2 ? last : `${clauses.slice(0, -1).join(", ")} and ${last}`;
+}
+
+function leftOutText(reasons: ReadonlyArray<LeftOut>): string | null {
+  const given = reasons.filter((reason) => reason.count > 0);
+  if (given.length === 0) return null;
+  const clauses = given.map((reason, index) => {
+    const verb = reason.count === 1 ? reason.one : reason.many;
+    return index === 0
+      ? `${counted(reason.count, "part", "parts")} ${verb}`
+      : `${integer.format(reason.count)} ${verb}`;
+  });
+  const total = given.reduce((sum, reason) => sum + reason.count, 0);
+  const which = given.length > 1 ? integer.format(total) : total === 1 ? "it" : "them";
+  return `${listed(clauses)}, so the file leaves ${which} out`;
+}
+
 function catalogText(catalog: CatalogBom, name: string): string {
   const parts = quantityOf(catalog.lines);
-  const unmapped = quantityOf(catalog.unmapped);
   const keywordOnly = quantityOf(catalog.lines.filter((line) => line.fromKeywordOnly));
   const notes: string[] = [];
-  if (unmapped > 0) {
-    notes.push(
-      `${counted(unmapped, "part has", "parts have")} no ${name} id, so the file leaves ${unmapped === 1 ? "it" : "them"} out`,
-    );
-  }
+  const leftOut = leftOutText([
+    { count: quantityOf(catalog.unmapped), one: `has no ${name} id`, many: `have no ${name} id` },
+    { count: quantityOf(catalog.custom), one: "is custom", many: "are custom" },
+    { count: quantityOf(catalog.thirdParty), one: "is third-party", many: "are third-party" },
+  ]);
+  if (leftOut !== null) notes.push(leftOut);
   if (keywordOnly > 0) {
     notes.push(`${integer.format(keywordOnly)} with an id from an LDraw keyword only`);
   }
