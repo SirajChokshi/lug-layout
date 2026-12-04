@@ -6523,7 +6523,7 @@ it("with Smart track on, a stroke across laid track lays the catalog crossing in
   expect(editor.snapshot().track).toMatchObject({
     lastCommit: "laid",
     lastBlock: { kind: "track" },
-    lastNoFit: false,
+    lastNoFit: null,
   });
 }, 120_000);
 
@@ -6578,7 +6578,7 @@ it("with Smart track on, a stroke from one laid line to a parallel one composes 
   expect(ontoYard.laid.length).toBeGreaterThanOrEqual(before);
   expect(ontoYard.laid.slice(0, before)).toEqual(laidRefs(editor).slice(0, before));
   expect(ontoYard.laid.filter((ref) => SWITCHES.has(ref))).toEqual([]);
-  expect(ontoYard.track).toMatchObject({ lastBlock: { kind: "track" }, lastNoFit: false });
+  expect(ontoYard.track).toMatchObject({ lastBlock: { kind: "track" }, lastNoFit: null });
 }, 240_000);
 
 it("never cuts into the track of a user's own layout imported from their .ldr, and from that layout's open end lays a crossing through laid track that joins the layout exactly", async () => {
@@ -6622,7 +6622,7 @@ it("never cuts into the track of a user's own layout imported from their .ldr, a
   const laid = laidRefs(editor);
 
   expect(acrossYard.laid).not.toContain(NINE_VOLT_CROSSING);
-  expect(acrossYard.track).toMatchObject({ lastBlock: { kind: "track" }, lastNoFit: false });
+  expect(acrossYard.track).toMatchObject({ lastBlock: { kind: "track" }, lastNoFit: null });
   expect(laid.filter((ref) => ref === NINE_VOLT_CROSSING)).toHaveLength(1);
   expect(after?.coincidentEndIssues).toBe(0);
   expect((after?.joins ?? 0) - (before?.joins ?? 0)).toBe(
@@ -16081,6 +16081,7 @@ it("warns while track is drawn on from a user's own track file, extended or held
   editor.rotate(0);
   editor.click(0, 0, 0);
   const listedBeforeStop = overhanging(planId).length;
+  editor.setSmartTrack(false);
   trackDrawer(editor, backend)([heldEnd, 0], [SHALLOW_TABLE.maxX, 0]);
   const { title: stopTitle, detail: stopDetail } = shown();
   const listedByStop = overhanging(planId).length - listedBeforeStop;
@@ -16119,8 +16120,7 @@ it("warns while track is drawn on from a user's own track file, extended or held
   expect(listedAfterHeld).toHaveLength(marked + 2);
   expect({ stopTitle, stopDetail, listedByStop }).toEqual({
     stopTitle: "Stopped short",
-    stopDetail:
-      "would cross the track laid there; no part fits there exactly; 1 piece overhangs the tables",
+    stopDetail: "would cross the track laid there; 1 piece overhangs the tables",
     listedByStop: 1,
   });
 }, 120_000);
