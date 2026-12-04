@@ -154,6 +154,37 @@ it("leaving the 2D plan returns to the 3D angle it was entered from", () => {
   after.forEach((component, i) => expect(component).toBeCloseTo(before[i] ?? Number.NaN, 9));
 });
 
+describe.each<ViewMode>(["orbit", "plan"])("a view captured in the %s view", (mode) => {
+  it("comes back exactly after zooming, panning, orbiting and a mode change, and the plan still leaves for the 3D angle it was entered from", () => {
+    const camera = settledCamera("orbit");
+    camera.orbit(140, -60);
+    const entered = ray(camera, 0, 0).slice(3);
+    camera.setMode(mode);
+    camera.step(SETTLED_MS + 1);
+    camera.step(SETTLED_MS * 2);
+    const captured = camera.capture();
+    const before = [ray(camera, 0, 0), ray(camera, 0.6, -0.4)];
+
+    camera.setMode(mode === "plan" ? "orbit" : "plan");
+    camera.step(SETTLED_MS * 2 + 1);
+    camera.step(SETTLED_MS * 3);
+    camera.zoomAt(0.3, 0.2, -1.1);
+    camera.grabPan(0, 0, 0.4, -0.3);
+    camera.orbit(-300, 80);
+    camera.resume(captured);
+    camera.step(SETTLED_MS * 3 + 1);
+    camera.step(SETTLED_MS * 4);
+    const after = [ray(camera, 0, 0), ray(camera, 0.6, -0.4)];
+    camera.setMode("orbit");
+    camera.step(SETTLED_MS * 4 + 1);
+    camera.step(SETTLED_MS * 5);
+    const left = ray(camera, 0, 0).slice(3);
+
+    after.flat().forEach((value, i) => expect(value).toBeCloseTo(before.flat()[i] ?? NaN, 6));
+    left.forEach((component, i) => expect(component).toBeCloseTo(entered[i] ?? NaN, 9));
+  });
+});
+
 it("framing a layout in the 2D plan shows all of it, filling the tighter axis", () => {
   const camera = settledCamera("plan");
   const box = { minX: 1_280, minY: 0, minZ: -6_400, maxX: 9_600, maxY: 480, maxZ: -2_560 };

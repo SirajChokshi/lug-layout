@@ -2016,7 +2016,6 @@ footer a {
 .world-note,
 .world-row-name span,
 .minimap-legend,
-.play-start label,
 .play-throttle,
 .play-follow,
 .own-vs-buy label,
@@ -2308,14 +2307,22 @@ footer a {
   font-variant-numeric: tabular-nums;
 }
 
-.play-start,
-.play-controls {
+.play-panel,
+.play-controls,
+.play-empty {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
 }
 
-.play-start label,
+.play-empty p {
+  margin: 0;
+}
+
+.play-empty-title {
+  font-weight: var(--weight-strong);
+}
+
 .play-throttle {
   display: flex;
   flex-direction: column;

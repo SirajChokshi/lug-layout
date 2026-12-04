@@ -232,7 +232,7 @@ export function CommandPalette({
     }
     onClose();
     if (isShowcaseCommand(id)) onShowcaseCommand(id);
-    else if (isPlayCommand(id)) runPlayAction(editor, play, id);
+    else if (isPlayCommand(id)) runPlayAction(play, id);
     else runEditorAction(editor, camera, id, eventTimeMs);
   };
 

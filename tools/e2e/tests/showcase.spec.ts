@@ -252,7 +252,6 @@ test("while a train runs, Space in the showcase stops it, and after a click on t
   const editor = page.locator(".editor");
   await chooseShellMode(page, "play");
   const cab = page.locator("section.play-panel");
-  await cab.locator('[data-action="play"]').click();
   await expect(cab).toHaveAttribute("data-play-status", "running");
   for (let press = 0; press < THROTTLE_PRESSES; press++) await page.keyboard.press("]");
   await expect.poll(async () => Number(await cab.getAttribute("data-speed"))).toBeGreaterThan(0);
