@@ -687,4 +687,36 @@ describe("a model's own track in a run frame, judged over every translation its 
       ),
     ]).toEqual([rows, rows]);
   });
+
+  it("the model's exact track across a seam is offered its own moves though a run-frame run of the model crosses the same seam: the run is left to its own clause, as a piece over a table edge now is", () => {
+    const model = {
+      label: "my-run.ldr",
+      start: studPose(SEAM_STUDS - 24n, 50n, EAST),
+      track: [STRAIGHT, STRAIGHT],
+    };
+    const acrossTheSeam = { start: studPose(SEAM_STUDS - 6n, 20n, EAST), track: [STRAIGHT] };
+    expect([
+      outlineRows(carriedIn(ABUTTING, model)),
+      outlineRows(
+        carriedIn(ABUTTING, { ...model, runFrame: { ...acrossTheSeam, shift: STRADDLING } }),
+      ),
+    ]).toEqual([[carriedAcross(EIGHT_EITHER_WAY)], [carriedAcross(EIGHT_EITHER_WAY)]]);
+  });
+
+  it("a run-frame straight whose west end could sit on the table's west edge, joiner tabs past it, but which certainly overhangs the east edge, overhangs", () => {
+    const narrow: LduTable = { name: "Table", minX: 0, minZ: 0, maxX: 200, maxZ: 2000 };
+    const start = studPose(0n, 50n, EAST);
+    expect(
+      outlineRows(
+        carriedIn([narrow], {
+          label: "my-turned-run.ldr",
+          start,
+          track: [],
+          runFrame: { start, track: [STRAIGHT], shift: STRADDLING },
+        }),
+      ),
+    ).toEqual([
+      `trackOffTable: ${CARRIED_RUN} overhangs the tables: part of its outline is more than 0 mm past the edge of every table.`,
+    ]);
+  });
 });
