@@ -305,6 +305,60 @@ export const TrackCatalog = v.pipe(
 );
 export type TrackCatalog = v.InferOutput<typeof TrackCatalog>;
 
+const REBRICKABLE_THEME_BRUSH = /^rebrickable-theme:\d+$/u;
+
+export const TrackBrushId = v.union([
+  v.custom<`rebrickable-theme:${number}`>(
+    (input) => typeof input === "string" && REBRICKABLE_THEME_BRUSH.test(input),
+    'must be "rebrickable-theme:" and a Rebrickable theme id, or a third-party source id',
+  ),
+  ThirdPartySourceId,
+]);
+export type TrackBrushId = v.InferOutput<typeof TrackBrushId>;
+
+export function rebrickableThemeBrushId(theme: number): TrackBrushId {
+  return `rebrickable-theme:${theme}`;
+}
+
+export const TrackBrushColor = v.object({
+  ldraw: Integer,
+  pieces: v.array(v.string()),
+});
+export type TrackBrushColor = v.InferOutput<typeof TrackBrushColor>;
+
+export const TrackBrush = v.pipe(
+  v.object({
+    id: TrackBrushId,
+    name: v.pipe(v.string(), v.minLength(1)),
+    aliases: v.array(v.string()),
+    systems: v.array(TrackSystem),
+    colors: v.array(TrackBrushColor),
+    thirdParty: v.optional(ThirdPartyProvenance),
+    source: v.string(),
+  }),
+  v.check(
+    (brush) => new Set(brush.colors.map((color) => color.ldraw)).size === brush.colors.length,
+    "a brush lists each colour once",
+  ),
+  v.description(
+    "a track category the track tool draws with and the library filters by: a product line named in pipeline data, the catalog systems its sets hold, and each colour its pieces were made in with the pieces made in it, the straight's display colour first; it never changes how track joins",
+  ),
+);
+export type TrackBrush = v.InferOutput<typeof TrackBrush>;
+
+export const TrackBrushes = v.pipe(
+  v.array(TrackBrush),
+  v.check(
+    (brushes) => new Set(brushes.map((brush) => brush.id)).size === brushes.length,
+    "every brush has its own id",
+  ),
+  v.check((brushes) => {
+    const systems = brushes.flatMap((brush) => brush.systems);
+    return new Set(systems).size === systems.length;
+  }, "a track system belongs to one brush"),
+);
+export type TrackBrushes = v.InferOutput<typeof TrackBrushes>;
+
 export const TrackGate = v.pipe(
   v.object({
     railwayWheelsets: v.array(v.object({ part: v.string(), wheelset: Count })),
@@ -1305,6 +1359,7 @@ export const BundleIndex = v.object({
     paletteSha256: Sha256Hex,
   }),
   trackCatalog: TrackCatalog,
+  trackBrushes: v.optional(TrackBrushes),
   trackGate: v.optional(TrackGate),
   trackShapes: v.array(TrackShape),
   tablePlane: TablePlane,
@@ -1378,6 +1433,7 @@ export const CrosswalkPart = v.object({
   rejectedAssemblyIds: v.optional(RejectedAssemblyIds),
   components: v.optional(v.array(CrosswalkComponent)),
   stickerSheet: v.optional(v.literal(true)),
+  notSoldAlone: v.optional(v.literal(true)),
 });
 export type CrosswalkPart = v.InferOutput<typeof CrosswalkPart>;
 
@@ -2531,6 +2587,40 @@ export const CatalogSource = v.strictObject({
 });
 export type CatalogSource = v.InferOutput<typeof CatalogSource>;
 
+export const PaletteTrackBrushSystem = v.strictObject({
+  system: NamedTrackSystem,
+  evidence: v.array(
+    v.strictObject({
+      piece: v.string(),
+      rebrickable: v.string(),
+      sets: v.pipe(Count, v.minValue(1)),
+    }),
+  ),
+});
+export type PaletteTrackBrushSystem = v.InferOutput<typeof PaletteTrackBrushSystem>;
+
+export const PaletteTrackBrushColor = v.strictObject({
+  ldraw: Integer,
+  pieces: v.array(v.strictObject({ piece: v.string(), elements: v.array(v.string()) })),
+});
+export type PaletteTrackBrushColor = v.InferOutput<typeof PaletteTrackBrushColor>;
+
+export const PaletteTrackBrush = v.pipe(
+  v.strictObject({
+    name: v.pipe(v.string(), v.minLength(1)),
+    theme: Count,
+    aliases: v.optional(v.array(v.string())),
+    themePath: v.optional(v.array(v.string())),
+    sets: v.optional(Count),
+    systems: v.optional(v.array(PaletteTrackBrushSystem)),
+    colors: v.optional(v.array(PaletteTrackBrushColor)),
+  }),
+  v.description(
+    "a track brush: its name and the Rebrickable theme whose sets define it are written by hand; cli.ts track-brushes derives the rest from the S13 export and the track catalog: the theme's path and set count, the catalog systems whose pieces those sets hold (with the pieces and set counts as evidence), and the colours the brush's straight was produced in, each with the brush's pieces produced in it and their elements",
+  ),
+);
+export type PaletteTrackBrush = v.InferOutput<typeof PaletteTrackBrush>;
+
 export const Palette = v.strictObject({
   source: BundleSource,
   config: v.array(v.string()),
@@ -2553,6 +2643,8 @@ export const Palette = v.strictObject({
   connectivitySource: BundleSource,
   producedColorSource: v.optional(v.string()),
   catalogSources: v.array(CatalogSource),
+  trackBrushSource: v.optional(v.string()),
+  trackBrushes: v.optional(v.array(PaletteTrackBrush)),
 });
 export type Palette = v.InferOutput<typeof Palette>;
 

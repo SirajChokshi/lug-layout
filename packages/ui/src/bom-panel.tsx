@@ -1,8 +1,8 @@
 import {
-  followedPlanId,
   type BillOfMaterials,
   type BomScope,
   type CatalogBom,
+  type StickerFold,
   type IBomService,
   type IBomSource,
   type IPaletteThumbnails,
@@ -10,11 +10,10 @@ import {
   type IOwnedParts,
   type PlacementRegion,
   type PlanRegion,
-  type PlanRenames,
   type UnloadedLine,
 } from "@brr/client";
-import { useEffect, useState } from "react";
-import { useActivePlan } from "./use-plan-version.ts";
+import { useEffect, useMemo, useState } from "react";
+import { useActivePlan, usePlanVersion } from "./use-plan-version.ts";
 import { BomTables } from "./bom-tables.tsx";
 import { OwnVsBuy } from "./own-vs-buy.tsx";
 import { PartsListDownloads } from "./parts-list-downloads.tsx";
@@ -63,21 +62,116 @@ function regionOf(draft: RegionDraft): PlacementRegion | string {
   return { minX, minZ, maxX, maxZ };
 }
 
-function catalogText(catalog: CatalogBom): string {
-  const parts = catalog.lines.reduce((sum, line) => sum + line.quantity, 0);
-  const unmapped = catalog.unmapped.reduce((sum, line) => sum + line.quantity, 0);
-  const keywordOnly = catalog.lines
-    .filter((line) => line.fromKeywordOnly)
-    .reduce((sum, line) => sum + line.quantity, 0);
-  const keywordText =
-    keywordOnly > 0 ? `, ${integer.format(keywordOnly)} with an id from an LDraw keyword only` : "";
-  return `${integer.format(parts)} parts in ${integer.format(catalog.lines.length)} lots, ${integer.format(unmapped)} unmapped${keywordText}`;
+function counted(count: number, one: string, many: string): string {
+  return `${integer.format(count)} ${count === 1 ? one : many}`;
+}
+
+function quantityOf(lines: ReadonlyArray<{ readonly quantity: number }>): number {
+  let quantity = 0;
+  for (const line of lines) quantity += line.quantity;
+  return quantity;
+}
+
+function placementsText(bom: BillOfMaterials): string {
+  const placed = counted(
+    bom.placements - bom.vehicles,
+    "model or track piece",
+    "models and track pieces",
+  );
+  return bom.vehicles === 0
+    ? placed
+    : `${placed}, ${counted(bom.vehicles, "rail vehicle", "rail vehicles")}`;
+}
+
+function foldReduction({ stickers, sheets }: StickerFold): number {
+  return stickers - sheets;
+}
+
+function onSheetsText({ stickers, sheets }: StickerFold): string {
+  return `${counted(stickers, "sticker", "stickers")} on ${counted(sheets, "sheet", "sheets")}`;
+}
+
+function toGetText(bom: BillOfMaterials): string {
+  const toGet =
+    quantityOf(bom.rebrickable.lines) +
+    quantityOf(bom.rebrickable.unmapped) +
+    quantityOf(bom.rebrickable.custom) +
+    quantityOf(bom.rebrickable.thirdParty);
+  const fewer = foldReduction(bom.rebrickable.folded);
+  const changes: string[] = [];
+  if (bom.splitParts > 0) {
+    changes.push(
+      `${integer.format(bom.splitParts)} more for the ${counted(bom.splitAssemblies, "assembly counted as the parts it's sold as", "assemblies counted as the parts they're sold as")}`,
+    );
+  }
+  if (fewer > 0) {
+    changes.push(
+      `${integer.format(fewer)} fewer for the ${onSheetsText(bom.rebrickable.folded)}, each sheet counted once`,
+    );
+  }
+  const total = integer.format(toGet);
+  const placed = `the ${integer.format(bom.parts)} placed`;
+  if (changes.length === 0) return `${total}, as placed`;
+  if (changes.length === 1) return `${total}: ${placed} and ${changes[0] ?? ""}`;
+  return `${total}: ${placed}, ${changes.join(", and ")}`;
+}
+
+function foldDifferenceText(catalog: CatalogBom, basis: StickerFold): string | null {
+  const difference = foldReduction(catalog.folded) - foldReduction(basis);
+  if (difference === 0) return null;
+  const fewerOrMore = difference > 0 ? "fewer" : "more";
+  const { stickers, sheets } = catalog.folded;
+  return `it counts ${counted(stickers, "sticker", "stickers")} as ${counted(sheets, "sheet", "sheets")}, ${integer.format(Math.abs(difference))} ${fewerOrMore} than Parts to get`;
+}
+
+interface LeftOut {
+  readonly count: number;
+  readonly one: string;
+  readonly many: string;
+}
+
+function listed(clauses: ReadonlyArray<string>): string {
+  const last = clauses.at(-1) ?? "";
+  return clauses.length < 2 ? last : `${clauses.slice(0, -1).join(", ")} and ${last}`;
+}
+
+function leftOutText(reasons: ReadonlyArray<LeftOut>): string | null {
+  const given = reasons.filter((reason) => reason.count > 0);
+  if (given.length === 0) return null;
+  const clauses = given.map((reason, index) => {
+    const verb = reason.count === 1 ? reason.one : reason.many;
+    return index === 0
+      ? `${counted(reason.count, "part", "parts")} ${verb}`
+      : `${integer.format(reason.count)} ${verb}`;
+  });
+  const total = given.reduce((sum, reason) => sum + reason.count, 0);
+  const which = given.length > 1 ? integer.format(total) : total === 1 ? "it" : "them";
+  return `${listed(clauses)}, so the file leaves ${which} out`;
+}
+
+function catalogText(catalog: CatalogBom, name: string, basis: StickerFold): string {
+  const parts = quantityOf(catalog.lines);
+  const keywordOnly = quantityOf(catalog.lines.filter((line) => line.fromKeywordOnly));
+  const notes: string[] = [];
+  const leftOut = leftOutText([
+    { count: quantityOf(catalog.unmapped), one: `has no ${name} id`, many: `have no ${name} id` },
+    { count: quantityOf(catalog.custom), one: "is custom", many: "are custom" },
+    { count: quantityOf(catalog.thirdParty), one: "is third-party", many: "are third-party" },
+  ]);
+  if (leftOut !== null) notes.push(leftOut);
+  const folding = foldDifferenceText(catalog, basis);
+  if (folding !== null) notes.push(folding);
+  if (keywordOnly > 0) {
+    notes.push(`${integer.format(keywordOnly)} with an id from an LDraw keyword only`);
+  }
+  const inFile = `${counted(parts, "part", "parts")} in ${counted(catalog.lines.length, "lot", "lots")}`;
+  return notes.length === 0 ? inFile : `${inFile} · ${notes.join(" · ")}`;
 }
 
 function scopeOf(
   kind: BomScope["kind"],
   draft: RegionDraft,
-  plan: PlanRegion | null,
+  planId: string | null,
 ): BomScope | string {
   switch (kind) {
     case "world":
@@ -89,7 +183,7 @@ function scopeOf(
       return typeof parsed === "string" ? parsed : { kind: "region", region: parsed };
     }
     case "plan":
-      return plan ? { kind: "plan", planId: plan.id } : { kind: "world" };
+      return planId === null ? { kind: "world" } : { kind: "plan", planId };
     default: {
       const unhandled: never = kind;
       throw new Error(`unhandled scope ${String(unhandled)}`);
@@ -123,21 +217,41 @@ function planScopeKey(planId: string): string {
   return `plan:${planId}`;
 }
 
-interface BuiltList {
+interface LiveList {
   readonly scopeKey: string;
-  readonly bom: BillOfMaterials;
+  readonly key: string;
+  readonly bom: BillOfMaterials | null;
+  readonly error: string | null;
 }
 
-function followedList(built: BuiltList | null, renames: PlanRenames): BuiltList | null {
-  const scope = built?.bom.scope;
-  if (!built || scope?.kind !== "plan") return built;
-  const planId = followedPlanId(scope.planId, renames);
-  if (planId === null) return null;
-  if (planId === scope.planId) return built;
-  return {
-    scopeKey: planScopeKey(planId),
-    bom: { ...built.bom, scope: { kind: "plan", planId } },
-  };
+interface LiveView {
+  readonly bom: BillOfMaterials | null;
+  readonly error: string | null;
+  readonly updating: boolean;
+}
+
+function useLiveList(
+  service: IBomService,
+  source: IBomSource,
+  scope: BomScope | string,
+  scopeKey: string,
+  key: string,
+): LiveView {
+  const [list, setList] = useState<LiveList | null>(null);
+  useEffect(() => {
+    if (typeof scope === "string") return;
+    let current = true;
+    service.billOfMaterials(source, scope).then(
+      (bom) => current && setList({ scopeKey, key, bom, error: null }),
+      (error: unknown) => current && setList({ scopeKey, key, bom: null, error: String(error) }),
+    );
+    return () => {
+      current = false;
+    };
+  }, [service, source, scope, scopeKey, key]);
+  if (typeof scope === "string") return { bom: null, error: scope, updating: false };
+  const shown = list?.scopeKey === scopeKey ? list : null;
+  return { bom: shown?.bom ?? null, error: shown?.error ?? null, updating: shown?.key !== key };
 }
 
 function UnloadedLines({ lines }: { readonly lines: ReadonlyArray<UnloadedLine> }) {
@@ -174,7 +288,8 @@ function UnmappedLines({ catalog, name }: { readonly catalog: CatalogBom; readon
       <ul>
         {catalog.unmapped.map((line) => (
           <li key={`${line.part}-${line.ldrawColor}`}>
-            {line.quantity}× {line.part} colour {line.ldrawColor} (no {line.missing} id)
+            {line.quantity}× {line.part} colour {line.ldrawColor}{" "}
+            {line.notSoldAlone ? "(not sold alone)" : `(no ${line.missing} id)`}
           </li>
         ))}
       </ul>
@@ -196,38 +311,21 @@ export function BomPanel({
   const [chosenKind, setScopeKind] = useState<BomScope["kind"]>(region ? "region" : "world");
   const scopeKind = chosenKind === "plan" && !plan ? "world" : chosenKind;
   const [draft, setDraft] = useState<RegionDraft>(() => draftOf(region ?? null));
-  const [built, setBuilt] = useState<BuiltList | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(
-    () => plans?.onRenamed((renames) => setBuilt((shown) => followedList(shown, renames))),
-    [plans],
-  );
+  const planVersion = usePlanVersion(plans);
   const scopeKey = scopeKeyOf(scopeKind, draft, plan, selectionLabel);
-  const bom = built?.scopeKey === scopeKey ? built.bom : null;
-
-  const build = (): void => {
-    setError(null);
-    const scope = scopeOf(scopeKind, draft, plan);
-    if (typeof scope === "string") {
-      setError(scope);
-      return;
-    }
-    const renamedWhileBuilding: PlanRenames[] = [];
-    const unfollow = plans?.onRenamed((renames) => renamedWhileBuilding.push(renames));
-    service
-      .billOfMaterials(source, scope)
-      .then(
-        (list) =>
-          setBuilt(
-            renamedWhileBuilding.reduce<BuiltList | null>(followedList, { scopeKey, bom: list }),
-          ),
-        (e: unknown) => setError(String(e)),
-      )
-      .finally(() => unfollow?.());
-  };
+  const key = `${scopeKey} ${source.bomRevision()} ${scopeKind === "plan" ? planVersion : 0}`;
+  const planId = plan?.id ?? null;
+  const scope = useMemo(() => scopeOf(scopeKind, draft, planId), [scopeKind, draft, planId]);
+  const { bom, error, updating } = useLiveList(service, source, scope, scopeKey, key);
 
   return (
-    <section className="bom" aria-label="Parts list">
+    <section
+      className="bom"
+      aria-label="Parts list"
+      aria-busy={updating}
+      data-parts-list={updating ? "updating" : "current"}
+      data-scope={scopeKey}
+    >
       <h2>Parts list</h2>
       <div className="bom-controls" role="radiogroup" aria-label="Count parts in">
         <label>
@@ -292,11 +390,6 @@ export function BomPanel({
           ))}
         </div>
       )}
-      <div className="bom-controls">
-        <button type="button" onClick={build}>
-          Build parts list
-        </button>
-      </div>
       {error && <p className="error">{error}</p>}
       {bom && <UnloadedLines lines={bom.unloaded} />}
       {bom?.shopping && <ShoppingLines list={bom.shopping} thumbnails={thumbnails} />}
@@ -305,21 +398,28 @@ export function BomPanel({
           <dl>
             <div>
               <dt>Placements</dt>
-              <dd>{integer.format(bom.placements)}</dd>
-            </div>
-            <div>
-              <dt>Parts (lines)</dt>
-              <dd>
-                {integer.format(bom.parts)} ({integer.format(bom.ldraw.length)})
+              <dd data-placements={bom.placements - bom.vehicles} data-vehicles={bom.vehicles}>
+                {placementsText(bom)}
               </dd>
             </div>
             <div>
-              <dt>Rebrickable</dt>
-              <dd>{catalogText(bom.rebrickable)}</dd>
+              <dt>Parts placed</dt>
+              <dd data-parts={bom.parts}>
+                {integer.format(bom.parts)} in{" "}
+                {counted(bom.ldraw.length, "part and colour line", "part and colour lines")}
+              </dd>
             </div>
             <div>
-              <dt>BrickLink</dt>
-              <dd>{catalogText(bom.bricklink)}</dd>
+              <dt>Parts to get</dt>
+              <dd>{toGetText(bom)}</dd>
+            </div>
+            <div>
+              <dt>Rebrickable file</dt>
+              <dd>{catalogText(bom.rebrickable, "Rebrickable", bom.rebrickable.folded)}</dd>
+            </div>
+            <div>
+              <dt>BrickLink file</dt>
+              <dd>{catalogText(bom.bricklink, "BrickLink", bom.rebrickable.folded)}</dd>
             </div>
           </dl>
         )}

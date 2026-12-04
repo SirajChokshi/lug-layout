@@ -120,7 +120,6 @@ test("a user's own loop of 9V curves and 6-wide plastic straights, joined exactl
   await editor.chooseMode("plan");
   const bom = page.getByRole("region", { name: "Parts list" });
   await bom.locator('input[value="plan"]').check();
-  await bom.getByRole("button", { name: "Build parts list" }).click();
   const flag = bom.locator(`.plan-checks > li[data-check="${RULE}"]`);
   await expect(flag).toHaveCount(1);
   await flag.scrollIntoViewIfNeeded();
