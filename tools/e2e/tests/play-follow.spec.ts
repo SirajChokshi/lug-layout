@@ -52,15 +52,18 @@ test("Fit all in Play zooms out to the distance that frames the layout, with Fol
   await expect(panel).toHaveAttribute("data-play-status", "running");
   for (let press = 0; press < THROTTLE_PRESSES; press++) await page.keyboard.press("]");
   await expect.poll(async () => Number(await panel.getAttribute("data-speed"))).toBeGreaterThan(0);
-  const follow = panel.getByLabel("Follow");
-  await expect(follow).toBeChecked();
+  const follow = panel.locator('.play-camera [data-camera="follow"]');
+  const free = panel.locator('.play-camera [data-camera="free"]');
+  await expect(follow).toHaveAttribute("aria-pressed", "true");
 
-  await follow.uncheck();
+  await free.click();
+  await expect(free).toHaveAttribute("aria-pressed", "true");
   const closeUnfollowed = await zoomInThenFitAll(page);
   await expect.poll(async () => (await cameraView(page)).distance).toBeGreaterThan(closeUnfollowed);
   const framed = await distanceAtRest(page);
 
-  await follow.check();
+  await follow.click();
+  await expect(follow).toHaveAttribute("aria-pressed", "true");
   const closeFollowed = await zoomInThenFitAll(page);
   await expect.poll(async () => (await cameraView(page)).distance).toBe(framed);
   const before = await cameraView(page);
@@ -74,6 +77,6 @@ test("Fit all in Play zooms out to the distance that frames the layout, with Fol
   expect({
     zoomedOutUnfollowed: framed > closeUnfollowed,
     zoomedOutFollowed: framed > closeFollowed,
-    following: await follow.isChecked(),
+    following: (await follow.getAttribute("aria-pressed")) === "true",
   }).toEqual({ zoomedOutUnfollowed: true, zoomedOutFollowed: true, following: true });
 });
