@@ -1507,6 +1507,7 @@ class RoadSnapQuery {
 }
 const WHOLE_GROUP_COMPONENT = 0;
 const NO_LOWEST_MEMBER = -1;
+const NO_SEARCH_IDS: ReadonlySet<number> = new Set();
 const NO_PIECES: ReadonlyArray<PieceMember> = [];
 const NO_LIFTED: ReadonlyArray<PlacedModel> = [];
 const NO_PLACED_VIEWS: ReadonlyArray<PlacedModelView> = [];
@@ -7639,6 +7640,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private searchIdsOf(models: ReadonlySet<PlacedModel>): ReadonlySet<number> {
+    if (models.size === 0) return NO_SEARCH_IDS;
     const ids = new Set<number>();
     for (const model of models) {
       const id = this.searchIds.get(model.id);
