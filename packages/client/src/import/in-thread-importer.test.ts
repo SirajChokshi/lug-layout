@@ -113,13 +113,30 @@ it("imports a user's file of parts the bundle lists with their connectors, parts
   expect(missingCustom.report.parts.map((part) => part.kind)).toEqual(["notInLibrary"]);
 }, 120_000);
 
+it("keeps a declaration in the test that made it: the declarations of 3673 the test before made don't reach this one", async () => {
+  const failures: string[] = [];
+  const importer = new InThreadModelImporter(loader).recordingFailures((issues) =>
+    failures.push(...issues),
+  );
+  const files = ["my-frictionless-pin.ldr", "my-shared-frictionless-pin.ldr"];
+
+  const imports = await Promise.allSettled(
+    files.map((file) => importer.importText(file, usersFile(file, "3673"))),
+  );
+
+  expect({ imports: imports.map(({ status }) => status), failures: failures.toSorted() }).toEqual({
+    imports: ["rejected", "rejected"],
+    failures: files.map((file) => `${file} uses ldraw:3673, which the part bundle doesn't list`),
+  });
+}, 120_000);
+
 it.each([
   {
-    using: "a part the bundle doesn't list, declared for that file only by an earlier test",
-    file: "my-shared-frictionless-pin.ldr",
+    using: "a part the bundle doesn't list",
+    file: "my-frictionless-pin.ldr",
     part: "3673",
     connectors: (bundle: IPartBundleLoader) => servedConnectors(bundle),
-    named: "my-shared-frictionless-pin.ldr uses ldraw:3673, which the part bundle doesn't list",
+    named: "my-frictionless-pin.ldr uses ldraw:3673, which the part bundle doesn't list",
   },
   {
     using: "a part whose connector record is refused",

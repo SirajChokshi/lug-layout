@@ -358,7 +358,6 @@ interface TestDeclarations {
   readonly failed: Set<string>;
 }
 
-const standingOutsideParts: OutsidePart[] = [];
 let runningTestDeclarations: TestDeclarations | null = null;
 
 function testDeclarations(): TestDeclarations | null {
@@ -377,7 +376,14 @@ function testDeclarations(): TestDeclarations | null {
 }
 
 function declare(parts: ReadonlyArray<OutsidePart>): void {
-  (testDeclarations()?.declared ?? standingOutsideParts).push(...parts);
+  const declarations = testDeclarations();
+  if (declarations === null) {
+    const named = parts.map(({ file, part }) => `${part} in ${file}`).join(", ");
+    throw new Error(
+      `declare outside parts inside the test that imports them, never at module scope: ${named}`,
+    );
+  }
+  declarations.declared.push(...parts);
 }
 
 export function declareOutsideParts(file: string, parts: ReadonlyArray<string>): string {
@@ -386,7 +392,7 @@ export function declareOutsideParts(file: string, parts: ReadonlyArray<string>):
 }
 
 function declaredOutsideParts(): ReadonlyArray<OutsidePart> {
-  return [...standingOutsideParts, ...(testDeclarations()?.declared ?? [])];
+  return testDeclarations()?.declared ?? [];
 }
 
 function usage(file: string, part: string): string {
@@ -400,11 +406,11 @@ function unusedDeclarations({
   failed,
 }: TestDeclarations): Map<OutsidePartFailure, string[]> {
   const unused = new Map<OutsidePartFailure, string[]>();
+  if (failed.size > 0) return unused;
   const named = new Set<string>();
-  const inForce = [...standingOutsideParts.filter(({ file }) => imported.has(file)), ...declared];
-  for (const { file, part } of inForce) {
+  for (const { file, part } of declared) {
     const key = usage(file, part);
-    if (named.has(key) || used.has(key) || failed.has(file)) continue;
+    if (named.has(key) || used.has(key)) continue;
     named.add(key);
     const record = imported.get(file) ?? failTheRunningTest;
     unused.set(record, [
@@ -595,6 +601,7 @@ export class InThreadModelImporter implements IModelImporter {
       declared: (part) => declared.some(({ file, part: id }) => file === fileName && id === part),
     });
     if (issues.length > 0) {
+      declarations?.failed.add(fileName);
       this.recordFailure(issues);
       throw new Error(outsidePartMessage(issues));
     }
