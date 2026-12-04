@@ -9,19 +9,30 @@ const SOLVE_SAMPLE_CAP = 1024;
 const MEDIAN = 0.5;
 const P95 = 0.95;
 
+function firstAtLeast(sorted: Float64Array, value: number): number {
+  let low = 0;
+  let high = sorted.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if ((sorted[mid] ?? Number.POSITIVE_INFINITY) < value) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
 export class SolveSamples {
   private readonly ring = new Float64Array(SOLVE_SAMPLE_CAP).fill(Number.POSITIVE_INFINITY);
-  private readonly sorted = new Float64Array(SOLVE_SAMPLE_CAP);
+  private readonly sorted = new Float64Array(SOLVE_SAMPLE_CAP).fill(Number.POSITIVE_INFINITY);
   private next = 0;
   private count = 0;
   private current: TrackSolveStats | null = null;
 
   push(ms: number): void {
+    const evicted = this.ring[this.next] ?? Number.POSITIVE_INFINITY;
     this.ring[this.next] = ms;
     this.next = (this.next + 1) % SOLVE_SAMPLE_CAP;
     if (this.count < SOLVE_SAMPLE_CAP) this.count++;
-    this.sorted.set(this.ring);
-    this.sorted.sort();
+    this.replaceSorted(evicted, ms);
     this.current = {
       samples: this.count,
       medianMs: this.at(MEDIAN),
@@ -32,6 +43,19 @@ export class SolveSamples {
 
   stats(): TrackSolveStats | null {
     return this.current;
+  }
+
+  private replaceSorted(evicted: number, ms: number): void {
+    const sorted = this.sorted;
+    const out = firstAtLeast(sorted, evicted);
+    const into = firstAtLeast(sorted, ms);
+    if (into <= out) {
+      sorted.copyWithin(into + 1, into, out);
+      sorted[into] = ms;
+    } else {
+      sorted.copyWithin(out, out + 1, into);
+      sorted[into - 1] = ms;
+    }
   }
 
   private at(quantile: number): number {
