@@ -276,9 +276,8 @@ export class ViewCamera {
     const anchorZ = zoom[ZOOM_ANCHOR_Z] ?? 0;
     const { pose } = this;
     const before = pose.distance;
-    const after = clamp(
-      before * Math.exp(zoom[ZOOM_LOG_SCALE] ?? 0),
-      MIN_DISTANCE_LDU,
+    const after = Math.min(
+      Math.max(before * Math.exp(zoom[ZOOM_LOG_SCALE] ?? 0), MIN_DISTANCE_LDU),
       MAX_DISTANCE_LDU,
     );
     const scale = after / before;
@@ -523,7 +522,7 @@ export class ViewCamera {
       const eyeY = pose.targetY - forwardY * PLAN_EYE_HEIGHT_LDU;
       const eyeZ = pose.targetZ - forwardZ * PLAN_EYE_HEIGHT_LDU;
       const halfHeight = pose.distance * this.tanHalfFov;
-      const across = ndcX * halfHeight * this.aspect;
+      const across = ndcX * halfHeight * (this.widthPx / this.heightPx);
       const along = ndcY * halfHeight;
       out[0] = eyeX + rightX * across + upX * along;
       out[1] = eyeY + upY * along;
@@ -536,7 +535,7 @@ export class ViewCamera {
     const eyeX = pose.targetX - forwardX * pose.distance;
     const eyeY = pose.targetY - forwardY * pose.distance;
     const eyeZ = pose.targetZ - forwardZ * pose.distance;
-    const across = ndcX * this.tanHalfFov * this.aspect;
+    const across = ndcX * this.tanHalfFov * (this.widthPx / this.heightPx);
     const along = ndcY * this.tanHalfFov;
     const dirX = forwardX + rightX * across + upX * along;
     const dirY = forwardY + upY * along;
