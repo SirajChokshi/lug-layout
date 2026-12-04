@@ -7,6 +7,8 @@ const HEIGHT_PX = 720;
 const SETTLED_MS = 5_000;
 const LDU_TOLERANCE_DIGITS = 6;
 const SLOW_FRAME_MS = 1_000;
+const FRAME_MS = 16;
+const MAX_SETTLING_FRAMES = 1_000;
 
 function settledCamera(mode: ViewMode): ViewCamera {
   const camera = new ViewCamera(CAMERA_FOV_DEGREES);
@@ -30,6 +32,26 @@ function ground(camera: ViewCamera, ndcX: number, ndcY: number): readonly [numbe
 function unit(x: number, z: number): ReadonlyArray<number> {
   const length = Math.hypot(x, z);
   return [x / length, z / length];
+}
+
+function stepsUntilSettled(camera: ViewCamera, startMs: number) {
+  const view = (): string => JSON.stringify(camera.savedView());
+  const start = view();
+  let ms = startMs;
+  let frames = 0;
+  while (camera.animating() && frames < MAX_SETTLING_FRAMES) {
+    ms += FRAME_MS;
+    camera.step(ms);
+    frames++;
+  }
+  const settled = view();
+  camera.step(ms + SETTLED_MS);
+  return {
+    severalFrames: frames > 1,
+    moved: settled !== start,
+    settled: !camera.animating(),
+    stillAfterSettling: view() === settled,
+  };
 }
 
 function ray(camera: ViewCamera, ndcX: number, ndcY: number): ReadonlyArray<number> {
@@ -87,6 +109,41 @@ describe.each<ViewMode>(["orbit", "plan"])("in the %s view", (mode) => {
       }
     },
   );
+
+  it("reports itself animating from the start of a wheel glide or a framing tween until its last move, tells its listener the moment each starts, and the view holds once it reports settled", () => {
+    const camera = settledCamera(mode);
+    let starts = 0;
+    camera.onAnimationStart(() => {
+      starts++;
+    });
+    const idle = camera.animating();
+    camera.glideZoomAt(0.62, -0.35, 1.3);
+    const glide = {
+      started: camera.animating(),
+      told: starts,
+      ...stepsUntilSettled(camera, SETTLED_MS),
+    };
+    camera.frame({ minX: 1_280, minY: 0, minZ: -6_400, maxX: 9_600, maxY: 480, maxZ: -2_560 });
+    const tween = {
+      started: camera.animating(),
+      told: starts,
+      ...stepsUntilSettled(camera, SETTLED_MS * 4),
+    };
+
+    const movedUntilSettled = {
+      started: true,
+      severalFrames: true,
+      moved: true,
+      settled: true,
+      stillAfterSettling: true,
+    };
+    expect({ idle, glide, tween, told: starts }).toEqual({
+      idle: false,
+      glide: { ...movedUntilSettled, told: 1 },
+      tween: { ...movedUntilSettled, told: 2 },
+      told: 2,
+    });
+  });
 
   it("a wheel glide has landed by its second frame when each frame takes a second", () => {
     const cursor = [0.62, -0.35] as const;

@@ -3,7 +3,6 @@ import { expect, test, type Page } from "@playwright/test";
 const READY_TIMEOUT_MS = 150_000;
 const ZOOM_IN_PRESSES = 4;
 const THROTTLE_PRESSES = 3;
-const REST_CHECK_MS = 250;
 
 interface CameraView {
   readonly targetX: number;
@@ -15,26 +14,18 @@ async function cameraView(page: Page): Promise<CameraView> {
   return JSON.parse((await page.locator("#camera-state").textContent()) ?? "{}");
 }
 
-async function zoomInThenFitAll(page: Page): Promise<number> {
+async function settledView(page: Page): Promise<CameraView> {
+  await expect(page.locator("#camera-state")).toHaveAttribute("data-settled", "true");
+  return cameraView(page);
+}
+
+async function zoomInThenFitAll(page: Page): Promise<{ close: number; framed: number }> {
   for (let press = 0; press < ZOOM_IN_PRESSES; press++) {
     await page.getByRole("button", { name: "Zoom in" }).click();
   }
-  const close = await distanceAtRest(page);
+  const close = (await settledView(page)).distance;
   await page.locator('[data-action="fit-all"]').click();
-  return close;
-}
-
-async function distanceAtRest(page: Page): Promise<number> {
-  let rested = Number.NaN;
-  await expect
-    .poll(async () => {
-      const before = (await cameraView(page)).distance;
-      await page.waitForTimeout(REST_CHECK_MS);
-      rested = (await cameraView(page)).distance;
-      return rested === before;
-    })
-    .toBe(true);
-  return rested;
+  return { close, framed: (await settledView(page)).distance };
 }
 
 test("Fit all in Play zooms out to the distance that frames the layout, with Follow on as with it off, and the camera keeps following the train", async ({
@@ -56,13 +47,10 @@ test("Fit all in Play zooms out to the distance that frames the layout, with Fol
   await expect(follow).toBeChecked();
 
   await follow.uncheck();
-  const closeUnfollowed = await zoomInThenFitAll(page);
-  await expect.poll(async () => (await cameraView(page)).distance).toBeGreaterThan(closeUnfollowed);
-  const framed = await distanceAtRest(page);
+  const unfollowed = await zoomInThenFitAll(page);
 
   await follow.check();
-  const closeFollowed = await zoomInThenFitAll(page);
-  await expect.poll(async () => (await cameraView(page)).distance).toBe(framed);
+  const followed = await zoomInThenFitAll(page);
   const before = await cameraView(page);
   await expect
     .poll(async () => {
@@ -72,8 +60,14 @@ test("Fit all in Play zooms out to the distance that frames the layout, with Fol
     .toBe(true);
 
   expect({
-    zoomedOutUnfollowed: framed > closeUnfollowed,
-    zoomedOutFollowed: framed > closeFollowed,
+    zoomedOutUnfollowed: unfollowed.framed > unfollowed.close,
+    zoomedOutFollowed: followed.framed > followed.close,
+    framedAlike: followed.framed === unfollowed.framed,
     following: await follow.isChecked(),
-  }).toEqual({ zoomedOutUnfollowed: true, zoomedOutFollowed: true, following: true });
+  }).toEqual({
+    zoomedOutUnfollowed: true,
+    zoomedOutFollowed: true,
+    framedAlike: true,
+    following: true,
+  });
 });
