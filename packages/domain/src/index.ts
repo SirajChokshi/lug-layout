@@ -18,6 +18,13 @@ export {
 } from "./road-joins.ts";
 export { RoadFit } from "./road-fit.ts";
 export {
+  NAMED_PARTNERS,
+  NOTHING_BESIDE,
+  RoadMeeting,
+  UNNAMED_PARTNER,
+  type RoadSurroundings,
+} from "./road-meeting.ts";
+export {
   NO_LABELS,
   SLOT_LIVE,
   World,
@@ -256,6 +263,7 @@ export {
   type VenueList,
 } from "./plan/plan-region.ts";
 export {
+  freeTableName,
   lowestFreeTableNumber,
   placedTableCounts,
   retypedRegion,
@@ -279,6 +287,7 @@ export {
   BOX_MIN_Z,
   BOX_STRIDE,
   bomMappingIssues,
+  boundsMeetSeam,
   checkPlan,
   CoverageScratch,
   coverageContext,
@@ -289,6 +298,7 @@ export {
   placementKeyText,
   regionContext,
   regionOf,
+  trackCrossesSeam,
   trackOffTables,
   uncheckedPlan,
   uncoveredPieces,
