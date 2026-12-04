@@ -18,6 +18,13 @@ export {
 } from "./road-joins.ts";
 export { RoadFit } from "./road-fit.ts";
 export {
+  NAMED_PARTNERS,
+  NOTHING_BESIDE,
+  RoadMeeting,
+  UNNAMED_PARTNER,
+  type RoadSurroundings,
+} from "./road-meeting.ts";
+export {
   SLOT_LIVE,
   World,
   groupAt,
@@ -249,6 +256,7 @@ export {
   type VenueList,
 } from "./plan/plan-region.ts";
 export {
+  freeTableName,
   lowestFreeTableNumber,
   placedTableCounts,
   retypedRegion,
