@@ -42,6 +42,7 @@ import {
   openExistingDatabase,
   requestResult,
   transactionDone,
+  type StoreSpec,
 } from "./indexed-db.ts";
 import type { PersistentStorage } from "./persistent-storage.ts";
 import { INDEXED_DB, PERSISTENT_STORAGE } from "./tokens.ts";
@@ -63,6 +64,11 @@ const MANIFEST_KEY = "manifest";
 const SHEET_SET_STORE = "sheet-sets";
 const SHEET_SET_KEY = "plans";
 export const WORLD_DATABASE_VERSION = 2;
+const WORLD_STORES: ReadonlyArray<StoreSpec> = [
+  { name: MANIFEST_STORE },
+  { name: SHARD_STORE },
+  { name: SHEET_SET_STORE },
+];
 const NOTE_SHARD_KEY_PREFIX = "notes/";
 
 export interface ShardFile {
@@ -298,17 +304,12 @@ export class IndexedDbWorldRepository implements IWorldRepository {
   }
 
   private openWorld(id: string): Promise<IDBDatabase> {
-    return openDatabase(
-      this.factory,
-      worldDatabaseName(id),
-      [{ name: MANIFEST_STORE }, { name: SHARD_STORE }, { name: SHEET_SET_STORE }],
-      WORLD_DATABASE_VERSION,
-    );
+    return openDatabase(this.factory, worldDatabaseName(id), WORLD_STORES, WORLD_DATABASE_VERSION);
   }
 
   async sheetSets(id: string): Promise<unknown> {
     if (!(await this.listed(id))) return undefined;
-    return this.withSheetSetStore(id, (db) =>
+    return this.withExistingWorld(id, (db) =>
       requestResult(
         db.transaction(SHEET_SET_STORE).objectStore(SHEET_SET_STORE).get(SHEET_SET_KEY),
       ),
@@ -317,23 +318,24 @@ export class IndexedDbWorldRepository implements IWorldRepository {
 
   async putSheetSets(id: string, sets: unknown): Promise<void> {
     if (!(await this.listed(id))) return;
-    await this.withSheetSetStore(id, async (db) => {
+    await this.withExistingWorld(id, async (db) => {
       const transaction = db.transaction(SHEET_SET_STORE, "readwrite");
       transaction.objectStore(SHEET_SET_STORE).put(sets, SHEET_SET_KEY);
       await transactionDone(transaction);
     });
   }
 
-  private async withSheetSetStore<T>(
+  private async withExistingWorld<T>(
     id: string,
     use: (db: IDBDatabase) => Promise<T>,
   ): Promise<T | undefined> {
-    const db = await openExistingDatabase(this.factory, worldDatabaseName(id));
+    const db = await openExistingDatabase(
+      this.factory,
+      worldDatabaseName(id),
+      WORLD_STORES,
+      WORLD_DATABASE_VERSION,
+    );
     if (db === null) return undefined;
-    if (!db.objectStoreNames.contains(SHEET_SET_STORE)) {
-      db.close();
-      return this.withWorld(id, use);
-    }
     try {
       return await use(db);
     } finally {
