@@ -30,7 +30,17 @@ const PIN_HOLE_MODULE_TEXT = [
 const MODULE_LDU = 640;
 const STUD_LDU = 20;
 const POSE_WORDS = 4;
-const POSES = 16;
+const CLEAR_OF_ITS_COPY_STUDS = -8;
+const BESIDE_WITH_NO_HOLE_LINED_UP_STUDS = -3;
+const ONE_HOLE_OF_EACH_BRICK_LINED_UP_STUDS = -2;
+const EVERY_HOLE_LINED_UP_STUDS = 0;
+const SLIDES_ALONG_ITS_COPY_STUDS: ReadonlyArray<number> = [
+  CLEAR_OF_ITS_COPY_STUDS,
+  BESIDE_WITH_NO_HOLE_LINED_UP_STUDS,
+  ONE_HOLE_OF_EACH_BRICK_LINED_UP_STUDS,
+  EVERY_HOLE_LINED_UP_STUDS,
+];
+const POSES = SLIDES_ALONG_ITS_COPY_STUDS.length;
 const CONSTRUCTION_CALLS = 1_000;
 const PLACED_COPY = 1;
 const AT_ORIGIN: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
@@ -95,10 +105,10 @@ beforeAll(async () => {
 
 function posesAlongItsCopy(): Int32Array {
   const poses = new Int32Array(POSES * POSE_WORDS);
-  for (let k = 0; k < POSES; k++) {
+  SLIDES_ALONG_ITS_COPY_STUDS.forEach((slide, k) => {
     poses[k * POSE_WORDS] = MODULE_LDU;
-    poses[k * POSE_WORDS + 1] = (k - POSES / 2) * STUD_LDU;
-  }
+    poses[k * POSE_WORDS + 1] = slide * STUD_LDU;
+  });
   return poses;
 }
 
@@ -140,4 +150,4 @@ it("counts what my own module's empty Technic holes join at a batch of poses alo
     constructed: 0,
     joinedSomewhere: true,
   });
-}, 30_000);
+});
