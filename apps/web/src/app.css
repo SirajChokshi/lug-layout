@@ -1355,6 +1355,14 @@ button.plan-issue:hover {
   stroke: var(--cue-flush);
 }
 
+.cue-glyph[data-cue="ramp-suggested"] :is(.cue-ink, .cue-paint) {
+  stroke-dasharray: 3 1.5 3 4.5;
+}
+
+.cue-glyph[data-cue="ramp-suggested"] .cue-paint {
+  stroke: var(--cue-ramp);
+}
+
 .cue-glyph[data-cue="edge-mismatch"] :is(.cue-ink, .cue-paint) {
   stroke-dasharray: 2 2;
 }
@@ -1714,6 +1722,28 @@ footer a {
   flex: 1;
 }
 
+.road-crossings h3 {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: var(--text-small);
+}
+
+.road-crossings ol {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.road-crossings p {
+  margin: 0 0 var(--space-2);
+}
+
+.road-crossing-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
 .track-loops-panel {
   font-size: var(--text-small);
 }
@@ -1768,6 +1798,56 @@ footer a {
   min-width: 9em;
   font-variant-numeric: tabular-nums;
   text-align: center;
+}
+
+.track-brushes {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+}
+
+.track-brush {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--control-height-sm);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--surface-panel-solid);
+  text-align: left;
+}
+
+.track-brush[aria-checked="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.track-brush:disabled {
+  background: var(--surface-sunken);
+  color: var(--text-muted);
+}
+
+.track-brush-swatch {
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+}
+
+.track-brush:disabled .track-brush-swatch {
+  border-style: dashed;
+}
+
+.track-brush-name {
+  font-weight: var(--weight-medium);
+}
+
+.track-brush-meta {
+  color: var(--text-muted);
+  font-size: var(--text-caption);
 }
 
 .gear-panel select {
