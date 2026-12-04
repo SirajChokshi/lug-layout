@@ -18,8 +18,8 @@ import { PlacementToolbar, SelectionPanel } from "./editor-panels.tsx";
 
 afterEach(cleanup);
 
-const EDITING_BUTTONS = [/^Draw track/u, /^Rotate/u, /^Delete/u, /^Undo/u, /^Redo/u];
-const PLAY_SAFE_BUTTONS = [/^Select/u, /^Find/u, /^Shortcuts/u];
+const EDITING_BUTTONS = [/^Rotate/u, /^Delete/u, /^Undo/u, /^Redo/u];
+const PLAY_SAFE_BUTTONS = [/^Draw track/u, /^Select/u, /^Find/u, /^Shortcuts/u];
 
 const SELECTED: ModelSelectionView = {
   kind: "model",
