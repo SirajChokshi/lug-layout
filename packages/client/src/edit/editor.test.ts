@@ -36,6 +36,7 @@ import type {
 } from "@brr/schema/bundle";
 import {
   CAMERA_FOV_DEGREES,
+  GHOST_PART_LIFTED,
   GHOST_PART_PLAIN,
   GHOST_PART_REFUSED,
   GHOST_PART_WARNED,
@@ -223,7 +224,11 @@ import type { TrackEndView, TrackRouteView } from "./track-drawing.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
-import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
+import {
+  TYPED_ARRAYS,
+  constructedDuring,
+  typedArraysConstructedDuring,
+} from "../connect/typed-arrays.test-support.ts";
 import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
 import { lineText, placementFeedback } from "./placement-feedback.ts";
@@ -15936,6 +15941,35 @@ it("drops track blueprints as one undo step each: a passing siding in place of t
   expect(laidState(editor)).toMatchObject({ laid: run.laid, ends: run.ends });
 }, 120_000);
 
+const SHORT_LAID_RUN_STRAIGHTS = 3;
+
+it("says a passing siding held over a short run laid off a user's own track file is too long for that straight, naming both lengths and ',' while a shorter siding exists, and how short the straight is once none does", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const camera = container.get(EDITOR_CAMERA);
+  const file = await importUserFile(
+    editor,
+    "my-9v-run.ldr",
+    userRoadFile("my-9v-run.ldr", twoStraightsAt(0)),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const runStart = -ONE_STRAIGHT_LDU;
+  const runEnd = runStart - SHORT_LAID_RUN_STRAIGHTS * ONE_STRAIGHT_LDU;
+  trackDrawer(editor, backend)([runStart, 0], [runEnd, 0]);
+  const onRun: PlanPoint = [runStart - ONE_STRAIGHT_LDU * 1.5, 0];
+  const runStuds = (SHORT_LAID_RUN_STRAIGHTS * ONE_STRAIGHT_LDU) / STUD_LDU;
+  editor.chooseItem(blueprintId("passing-siding", TRACK_SYSTEM));
+  const held = heldDetail(editor, backend, onRun);
+  for (let step = 0; step < SIDING_SHORTER_STEPS; step++) {
+    runEditorAction(editor, camera, "previous-track-choice", 0);
+  }
+  const shortest = heldDetail(editor, backend, onRun);
+
+  expect({ held, shortest }).toEqual({
+    held: `too long for this straight: it's ${runStuds} studs and this passing siding spans 128; press , for a shorter one`,
+    shortest: `this straight is ${runStuds} studs, too short for a passing siding that spans 96`,
+  });
+}, 120_000);
+
 it("says how big the held oval is in its holding line, one straight longer on each '.', the size of the oval it then lays", async () => {
   const { editor, backend, container } = await startImportingEditor();
   const camera = container.get(EDITOR_CAMERA);
@@ -15953,7 +15987,7 @@ it("says how big the held oval is in its holding line, one straight longer on ea
   boxSelect(editor, backend, [x - reach, z - reach], [x + reach, z + reach]);
   const laid = editor.snapshot().labels.find((label) => label.kind === "selection")?.text;
   const sized = held.map((title) =>
-    /^Holding Oval · (\d+) a side · ([\d.]+) × ([\d.]+)$/u.exec(title),
+    /^Holding Oval · (\d+) straights? a side · ([\d.]+) × ([\d.]+) studs$/u.exec(title),
   );
   const [first] = sized;
   const straightStuds = ONE_STRAIGHT_LDU / STUD;
@@ -16147,7 +16181,7 @@ it("drops a crossover across the two runs laid off a user's own double-track fil
   editor.undo(0);
 
   expect({ title, detail }).toEqual({
-    title: "Holding Crossover, tracks 32 studs apart",
+    title: "Holding Crossover, tracks 32 studs apart · 96 studs long",
     detail: "replaces 4 pieces",
   });
   expect(crossed).toEqual({
@@ -16565,7 +16599,7 @@ it("tells a track warning that still lays from a refusal: a straight held over a
     tone: "caution",
     detail: expect.stringMatching(/^replaces .+ studs out of step, so it can't join both$/u),
     ghost: "warns",
-    marks: [GHOST_PART_PLAIN],
+    marks: [GHOST_PART_PLAIN, GHOST_PART_LIFTED],
   });
   expect(acrossTheYard).toMatchObject({
     tone: "warn",
@@ -16628,14 +16662,21 @@ it("marks every open end, a user's own track file's among them, while a straight
 const TABLE_BASEPLATES_ACROSS = 9;
 const TABLE_BASEPLATES_DEEP = 6;
 const TABLE_BASEPLATE_PITCH_LDU = 640;
-const DOUBLE_OVAL_LONGER_STEPS = 4;
+const DOUBLE_OVAL_SIZE_STEPS = 4;
+const SIDING_SHORTER_STEPS = 2;
+const FITTING_GHOST_CODE = 10;
+const LIFTED_GHOST_CODE = 26;
 
-function baseplateTable(name: string): Uint8Array {
+function baseplateTable(
+  name: string,
+  wide = TABLE_BASEPLATES_ACROSS,
+  rows = TABLE_BASEPLATES_DEEP,
+): Uint8Array {
   const lines: string[] = [];
-  for (let across = 0; across < TABLE_BASEPLATES_ACROSS; across++) {
-    for (let deep = 0; deep < TABLE_BASEPLATES_DEEP; deep++) {
-      const x = (across - (TABLE_BASEPLATES_ACROSS - 1) / 2) * TABLE_BASEPLATE_PITCH_LDU;
-      const z = (deep - (TABLE_BASEPLATES_DEEP - 1) / 2) * TABLE_BASEPLATE_PITCH_LDU;
+  for (let across = 0; across < wide; across++) {
+    for (let deep = 0; deep < rows; deep++) {
+      const x = (across - (wide - 1) / 2) * TABLE_BASEPLATE_PITCH_LDU;
+      const z = (deep - (rows - 1) / 2) * TABLE_BASEPLATE_PITCH_LDU;
       lines.push(`1 2 ${x} 0 ${z} 1 0 0 0 1 0 0 0 1 3811.dat`);
     }
   }
@@ -16661,8 +16702,8 @@ function straightSides(editor: IEditor): ReadonlyArray<readonly [number, PlanPoi
     .map(([z, xs]) => [z, [(xs.reduce((sum, x) => sum + x, 0) / xs.length) * STUD, z * STUD]]);
 }
 
-it("lays a double oval on a user's own table of baseplates as one undo step, every end joined and on the table, '.' making both loops longer, then drops a crossover between its two loops in place of a stretch of each; 6-wide plastic, which has no switch, offers none", async () => {
-  const { editor, backend, container } = await startImportingEditor();
+it("lays the default double oval on a user's own table of baseplates as one undo step, every end joined and on the table, then drops a crossover between its loops and a passing siding on its outer loop in place of whole straights, its ghost tinted and the straights it lifts marked; the siding is too long for the inner loop until ',' shortens it; ',' and '.' size the double oval; 6-wide plastic, which has no switch, offers none", async () => {
+  const { editor, backend, container, catalog } = await startImportingEditor();
   const camera = container.get(EDITOR_CAMERA);
   const table = await importUserFile(editor, "my-table.ldr", baseplateTable("my-table.ldr"));
   await placer(editor, backend)(table, 0, 0);
@@ -16670,15 +16711,28 @@ it("lays a double oval on a user's own table of baseplates as one undo step, eve
   const offers = (system: string): boolean =>
     editor.snapshot().catalog.some((item) => item.id === blueprintId("double-oval", system));
   const offered = { nineVolt: offers(TRACK_SYSTEM), plastic: offers(PLASTIC_SYSTEM) };
+  const title = () => toolHints(editor.snapshot()).title;
+  const ghostCodes = () => {
+    const codes = backend.ghostColors.map((index) => catalog.colors().codeAt(index));
+    return {
+      fitting: codes.filter((code) => code === FITTING_GHOST_CODE).length,
+      lifted: codes.filter((code) => code === LIFTED_GHOST_CODE).length,
+    };
+  };
 
   editor.chooseItem(blueprintId("double-oval", TRACK_SYSTEM));
   const detail = heldDetail(editor, backend, [0, 0]);
-  const shorter = toolHints(editor.snapshot()).title;
-  for (let step = 0; step < DOUBLE_OVAL_LONGER_STEPS; step++) {
+  const held = title();
+  for (let step = 0; step < DOUBLE_OVAL_SIZE_STEPS; step++) {
+    runEditorAction(editor, camera, "previous-track-choice", 0);
+  }
+  heldDetail(editor, backend, [0, 0]);
+  const shorter = title();
+  for (let step = 0; step < DOUBLE_OVAL_SIZE_STEPS; step++) {
     runEditorAction(editor, camera, "next-track-choice", 0);
   }
   heldDetail(editor, backend, [0, 0]);
-  const longer = toolHints(editor.snapshot()).title;
+  const longerAgain = title();
   editor.click(0, 0, 0);
   await supportChecked(editor);
   const laid = trackTally(editor);
@@ -16689,20 +16743,38 @@ it("lays a double oval on a user's own table of baseplates as one undo step, eve
   );
   const unsupported = editor.snapshot().track?.unsupported;
   const sides = straightSides(editor);
-  const innerSide = sides[1]?.[1];
-  if (!innerSide) throw new Error("the double oval has no inner straight side");
+  const [outerNear, innerNear, innerFar, outerFar] = sides.map(([, side]) => side);
+  if (!outerNear || !innerNear || !innerFar || !outerFar) {
+    throw new Error("the double oval has no four straight sides");
+  }
   editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
-  const crossing = heldDetail(editor, backend, innerSide);
+  const crossing = heldDetail(editor, backend, innerNear);
+  const crossingGhost = ghostCodes();
   editor.click(0, 0, 0);
   const crossed = trackTally(editor);
-  editor.undo(0);
-  editor.undo(0);
+  const onTheCrossover = heldDetail(editor, backend, innerNear);
+  editor.chooseItem(blueprintId("passing-siding", TRACK_SYSTEM));
+  const sidingOnInner = heldDetail(editor, backend, innerFar);
+  const refusedGhost = ghostCodes();
+  for (let step = 0; step < SIDING_SHORTER_STEPS; step++) {
+    runEditorAction(editor, camera, "previous-track-choice", 0);
+  }
+  const shortSidingOnInner = heldDetail(editor, backend, innerFar);
+  for (let step = 0; step < SIDING_SHORTER_STEPS; step++) {
+    runEditorAction(editor, camera, "next-track-choice", 0);
+  }
+  const sidingOnOuter = heldDetail(editor, backend, outerFar);
+  editor.click(0, 0, 0);
+  const sided = trackTally(editor);
+  for (let step = 0; step < 3; step++) editor.undo(0);
 
   expect(offered).toEqual({ nineVolt: true, plastic: false });
-  expect({ detail, shorter, longer }).toEqual({
+  expect({ detail, held, shorter, longerAgain }).toEqual({
     detail: null,
-    shorter: "Holding Double oval · inner 2 a side · 32 apart · 184 × 152",
-    longer: "Holding Double oval · inner 6 a side · 32 apart · 248 × 152",
+    held: "Holding Double oval · inner 6 straights a side · lines 32 studs apart · 248 × 152 studs",
+    shorter:
+      "Holding Double oval · inner 2 straights a side · lines 32 studs apart · 184 × 152 studs",
+    longerAgain: held,
   });
   expect(laid).toMatchObject({ openEnds: 0, undoLabel: `lay ${laid.pieces} pieces` });
   expect(laid.joins).toBe(laid.pieces);
@@ -16711,14 +16783,285 @@ it("lays a double oval on a user's own table of baseplates as one undo step, eve
     unsupported: 0,
     sides: 4,
   });
-  expect(crossing).toBe("replaces 4 pieces");
+  expect({ crossing, crossingGhost, onTheCrossover }).toEqual({
+    crossing: "replaces 4 pieces",
+    crossingGhost: { fitting: 4, lifted: 4 },
+    onTheCrossover: "move off it to lay another",
+  });
   expect(crossed).toMatchObject({
     pieces: laid.pieces,
     openEnds: 0,
     lastCommit: "joined",
     undoLabel: "lay 4 pieces in place of 4",
   });
+  expect({ sidingOnInner, refusedGhost, shortSidingOnInner, sidingOnOuter }).toEqual({
+    sidingOnInner:
+      "too long for this straight: it's 96 studs and this passing siding spans 128; press , for a shorter one",
+    refusedGhost: { fitting: 0, lifted: 0 },
+    shortSidingOnInner: "replaces 6 pieces",
+    sidingOnOuter: "replaces 8 pieces",
+  });
+  expect(sided).toMatchObject({
+    openEnds: 0,
+    lastCommit: "joined",
+    undoLabel: "lay 10 pieces in place of 8",
+  });
   expect(laidState(editor)).toEqual({ laid: 0, ends: 0, undo: expect.any(String) });
+}, 120_000);
+
+it("says a crossover held over a short double oval laid on a user's own table needs straight along both lines, and once a blueprint is laid shows no refusal while it is still held over what it laid, only off it", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const camera = container.get(EDITOR_CAMERA);
+  const table = await importUserFile(editor, "my-table.ldr", baseplateTable("my-table.ldr"));
+  await placer(editor, backend)(table, 0, 0);
+  await supportChecked(editor);
+  const shown = () => {
+    const { title, detail, hints } = toolHints(editor.snapshot());
+    return { title, detail, click: hints[0]?.text, ghost: backend.ghostInstances > 0 };
+  };
+
+  editor.chooseItem(blueprintId("double-oval", TRACK_SYSTEM));
+  for (let step = 0; step < DOUBLE_OVAL_SIZE_STEPS; step++) {
+    runEditorAction(editor, camera, "previous-track-choice", 0);
+  }
+  heldDetail(editor, backend, [0, 0]);
+  editor.click(0, 0, 0);
+  heldDetail(editor, backend, [ONE_STRAIGHT_LDU, 0]);
+  const onWhatItLaid = shown();
+  heldDetail(editor, backend, OPEN_GROUND);
+  const offIt = shown();
+  const innerSide = straightSides(editor)[1]?.[1];
+  if (!innerSide) throw new Error("the double oval has no inner straight side");
+  editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
+  const crossover = heldDetail(editor, backend, innerSide);
+  editor.undo(0);
+
+  expect({ onWhatItLaid, offIt }).toEqual({
+    onWhatItLaid: {
+      title: expect.stringMatching(/^Laid Double oval · inner 2 straights a side/u),
+      detail: "move off it to lay another",
+      click: "lay another off it",
+      ghost: false,
+    },
+    offIt: {
+      title: expect.stringMatching(/^Holding Double oval · inner 2 straights a side/u),
+      detail: null,
+      click: "lay it",
+      ghost: true,
+    },
+  });
+  expect(crossover).toBe(
+    "would cross the other line: a crossover needs 96 studs of straight along both lines",
+  );
+}, 120_000);
+
+it("names only what was laid as laid: '.' over a double oval just laid on a user's own table, or X over a crossover just laid into it, changes the held blueprint, which is then shown held at the cursor with its own ghost and fit", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const camera = container.get(EDITOR_CAMERA);
+  const table = await importUserFile(editor, "my-table.ldr", baseplateTable("my-table.ldr"));
+  await placer(editor, backend)(table, 0, 0);
+  await supportChecked(editor);
+  const shown = () => {
+    const { title, detail } = toolHints(editor.snapshot());
+    return { title, detail, ghost: backend.ghostInstances > 0 };
+  };
+
+  editor.chooseItem(blueprintId("double-oval", TRACK_SYSTEM));
+  heldDetail(editor, backend, [0, 0]);
+  editor.click(0, 0, 0);
+  const laidOval = shown();
+  runEditorAction(editor, camera, "next-track-choice", 0);
+  const longerOverIt = shown();
+  const innerNear = straightSides(editor)[1]?.[1];
+  if (!innerNear) throw new Error("the double oval has no inner straight side");
+  editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
+  heldDetail(editor, backend, innerNear);
+  editor.click(0, 0, 0);
+  const laidCrossover = shown();
+  runEditorAction(editor, camera, "flip-switch", 0);
+  const mirroredOverIt = shown();
+
+  expect({ laidOval, longerOverIt }).toEqual({
+    laidOval: {
+      title: expect.stringMatching(/^Laid Double oval · inner 6 straights a side/u),
+      detail: "move off it to lay another",
+      ghost: false,
+    },
+    longerOverIt: {
+      title: expect.stringMatching(/^Holding Double oval · inner 7 straights a side/u),
+      detail: "would cross the track laid there",
+      ghost: true,
+    },
+  });
+  expect({ laidCrossover, mirroredOverIt }).toEqual({
+    laidCrossover: {
+      title: expect.stringMatching(/^Laid Crossover/u),
+      detail: "move off it to lay another",
+      ghost: false,
+    },
+    mirroredOverIt: {
+      title: expect.stringMatching(/^Holding Crossover/u),
+      detail: expect.any(String),
+      ghost: true,
+    },
+  });
+}, 120_000);
+
+const SPAN_IN_LABEL = /· (\d+) studs long$/u;
+const SPAN_IN_REASON = /that spans (\d+)$/u;
+const RAMP_PLATES_A_STEP = 2;
+const RAMP_TOP_PLATES = 8;
+
+it("says why a held crossover or passing siding can't drop from the track's own geometry: over a short straight of an oval on a user's own table the crossover's reason gives the span its name does, and over a straight ramp a siding is told the track climbs, not that it's curved", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const camera = container.get(EDITOR_CAMERA);
+  const table = await importUserFile(editor, "my-table.ldr", baseplateTable("my-table.ldr"));
+  await placer(editor, backend)(table, 0, 0);
+  await supportChecked(editor);
+
+  editor.chooseItem(blueprintId("oval", TRACK_SYSTEM));
+  runEditorAction(editor, camera, "previous-track-choice", 0);
+  heldDetail(editor, backend, [0, 0]);
+  editor.click(0, 0, 0);
+  editor.dropTrackEnd();
+  const shortSideZ = straightSides(editor)[0]?.[1][1];
+  if (shortSideZ === undefined) throw new Error("the oval has no straight side");
+  editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
+  const overShort = heldDetail(editor, backend, [0, shortSideZ]);
+  const crossoverName = toolHints(editor.snapshot()).title;
+  editor.undo(0);
+
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-48 * STUD, 0], [-16 * STUD, 0]);
+  editor.setTrackRampPlates(RAMP_PLATES_A_STEP);
+  editor.raiseTrack(RAMP_TOP_PLATES);
+  await layRaised(editor, backend, [-16 * STUD, 0], [32 * STUD, 0]);
+  editor.raiseTrack(-RAMP_TOP_PLATES);
+  editor.dropTrackEnd();
+  editor.chooseItem(blueprintId("passing-siding", TRACK_SYSTEM));
+  const overRamp = heldDetail(editor, backend, [-8 * STUD, 0]);
+  const rampUnder = laidHeights(editor).some(
+    ([yPlates = 0, rise = 0]) => yPlates === 0 && rise > 0,
+  );
+
+  expect(overShort).toMatch(
+    /^this straight is 16 studs, too short for a crossover that spans \d+$/u,
+  );
+  expect(overShort?.match(SPAN_IN_REASON)?.[1]).toBe(crossoverName.match(SPAN_IN_LABEL)?.[1]);
+  expect(rampUnder).toBe(true);
+  expect(overRamp).toBe("this straight climbs: a passing siding drops only into level track");
+}, 120_000);
+
+const SWEEP_HALF_LDU = 10 * STUD;
+
+it("constructs no Set or typed array once warm while a double oval just laid on a user's own table stays held and the pointer sweeps inside it, the held ghost moving a stud at every step", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const table = await importUserFile(editor, "my-table.ldr", baseplateTable("my-table.ldr"));
+  await placer(editor, backend)(table, 0, 0);
+  await supportChecked(editor);
+  editor.chooseItem(blueprintId("double-oval", TRACK_SYSTEM));
+  heldDetail(editor, backend, [0, 0]);
+  editor.click(0, 0, 0);
+  const seen: EditorSnapshot[] = [];
+  const sweep = () => {
+    for (let x = -SWEEP_HALF_LDU; x <= SWEEP_HALF_LDU; x += STUD) {
+      backend.aim(x, STUD);
+      editor.pointerMove(0, 0);
+      seen.push(editor.snapshot());
+    }
+  };
+  sweep();
+  seen.length = 0;
+
+  const constructed = await constructedDuring(["Set", ...TYPED_ARRAYS], sweep);
+  const steps = new Set(seen.map((snapshot) => snapshot.hover?.x));
+  const details = new Set(seen.map((snapshot) => toolHints(snapshot).detail));
+
+  expect({ constructed, steps: steps.size, details: [...details] }).toEqual({
+    constructed: 0,
+    steps: (2 * SWEEP_HALF_LDU) / STUD + 1,
+    details: ["move off it to lay another"],
+  });
+}, 120_000);
+
+const YARD_BASEPLATES_ACROSS = 6;
+const YARD_BASEPLATES_DEEP = 3;
+const OVAL_LONGER_STEPS = 4;
+const OUTER_HALF_LDU = 2 * STUD_LDU;
+const HANGS_OFF = /pieces? would hang off the edge of what's under (it|them)$/u;
+
+it("offers a siding or crossover held over an oval near the edge of a user's own baseplates in the pose that stays on them first, wherever on the straight the cursor is, and warns without refusing when it is turned to hang off; over open ground nothing is said", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const camera = container.get(EDITOR_CAMERA);
+  const yardFile = baseplateTable(
+    "my-baseplate-yard.ldr",
+    YARD_BASEPLATES_ACROSS,
+    YARD_BASEPLATES_DEEP,
+  );
+  const yard = await importUserFile(editor, "my-baseplate-yard.ldr", yardFile);
+  await placer(editor, backend)(yard, 0, 0);
+  await supportChecked(editor);
+  const edgeStuds = (YARD_BASEPLATES_DEEP * TABLE_BASEPLATE_PITCH_LDU) / 2 / STUD_LDU;
+  const onYard = () => laidTrackStuds(editor).every(({ z }) => Math.abs(z) <= edgeStuds);
+  const layOval = (at: PlanPoint) => {
+    editor.chooseItem(blueprintId("oval", TRACK_SYSTEM));
+    for (let step = 0; step < OVAL_LONGER_STEPS; step++) {
+      runEditorAction(editor, camera, "next-track-choice", 0);
+    }
+    heldDetail(editor, backend, at);
+    editor.click(0, 0, 0);
+    editor.dropTrackEnd();
+  };
+  const holdShortSiding = () => {
+    editor.chooseItem(blueprintId("passing-siding", TRACK_SYSTEM));
+    for (let step = 0; step < SIDING_SHORTER_STEPS; step++) {
+      runEditorAction(editor, camera, "previous-track-choice", 0);
+    }
+  };
+
+  layOval([0, 0]);
+  const [, top] = straightSides(editor)[0] ?? [];
+  if (!top) throw new Error("the oval has no straight side");
+  const outerHalf: PlanPoint = [top[0], top[1] - OUTER_HALF_LDU];
+  holdShortSiding();
+  const siding = heldDetail(editor, backend, outerHalf);
+  editor.click(0, 0, 0);
+  const sidingOnYard = onYard();
+  editor.undo(0);
+  holdShortSiding();
+  heldDetail(editor, backend, outerHalf);
+  editor.rotate(0);
+  const turned = toolHints(editor.snapshot());
+  editor.click(0, 0, 0);
+  const turnedOnYard = onYard();
+  const turnedUndo = editor.snapshot().history.undoLabel;
+  editor.undo(0);
+  editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
+  const crossover = heldDetail(editor, backend, outerHalf);
+  editor.click(0, 0, 0);
+  const crossoverOnYard = onYard();
+  editor.undo(0);
+  editor.undo(0);
+  const away = 2 * YARD_BASEPLATES_ACROSS * TABLE_BASEPLATE_PITCH_LDU;
+  layOval([0, away]);
+  const [, groundTop] = straightSides(editor)[0] ?? [];
+  if (!groundTop) throw new Error("the oval on open ground has no straight side");
+  holdShortSiding();
+  const onGround = heldDetail(editor, backend, [groundTop[0], groundTop[1] - OUTER_HALF_LDU]);
+
+  expect({ siding, sidingOnYard }).toEqual({ siding: "replaces 6 pieces", sidingOnYard: true });
+  expect(turned.detail).toMatch(/^replaces 6 pieces; \d+ /u);
+  expect(turned.detail).toMatch(HANGS_OFF);
+  expect(turned.hints[0]?.text).toBe("lay it");
+  expect({ turnedOnYard, turnedUndo }).toEqual({
+    turnedOnYard: false,
+    turnedUndo: "lay 6 pieces in place of 6",
+  });
+  expect({ crossover, crossoverOnYard }).toEqual({
+    crossover: "replaces 2 pieces · 2 ends open",
+    crossoverOnYard: true,
+  });
+  expect(onGround).toBe("replaces 6 pieces");
 }, 120_000);
 
 it("says how far out of step the other run of a user's own staggered double-track file is, at every place a crossover could go, since none joins both runs", async () => {
@@ -21124,14 +21467,10 @@ const SEAM_MOVE = /Move (\d+) studs? toward "([^"]+)"/u;
 
 it("judges a seam move for a selection of both loops of a double oval as one body: following the outer loop's row with both selected clears every seam, where the outer loop's own move would put the inner loop across it", async () => {
   const { editor, backend, container } = await startImportingEditor();
-  const camera = container.get(EDITOR_CAMERA);
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable(BEFORE_OVAL_SEAM);
   plans.drawTable(AFTER_OVAL_SEAM);
   editor.chooseItem(blueprintId("double-oval", TRACK_SYSTEM));
-  for (let step = 0; step < DOUBLE_OVAL_LONGER_STEPS; step++) {
-    runEditorAction(editor, camera, "next-track-choice", 0);
-  }
   heldDetail(editor, backend, [0, 0]);
   editor.click(0, 0, 0);
   editor.chooseItem(null);
