@@ -19053,7 +19053,10 @@ it("says a torso turned a quarter on the user's own hips is held by 1 of 2 hip p
   });
 }, 180_000);
 
-const MY_SIXTEEN_BY_SIXTEEN_PLATE = ["1 71 0 0 0 1 0 0 0 1 0 0 0 1 91405.dat"];
+const MY_SIXTEEN_BY_SIXTEEN_PLATE = [
+  "1 71 0 0 -80 1 0 0 0 1 0 0 0 1 92438.dat",
+  "1 71 0 0 80 1 0 0 0 1 0 0 0 1 92438.dat",
+];
 const MY_ONE_BY_ONE_PLATE = ["1 71 0 0 0 1 0 0 0 1 0 0 0 1 3024.dat"];
 const STUDS_UNDER_A_SIXTEEN_BY_SIXTEEN_PLATE = 256;
 const STUDS_UNDER_A_ONE_BY_ONE_PLATE = 1;
