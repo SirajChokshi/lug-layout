@@ -1,5 +1,11 @@
 import { isCustomPartId } from "@brr/schema/bundle";
-import type { Crosswalk, MissingMapping, ResolvedLine } from "./catalog-ids.ts";
+import {
+  ONE_SHEET,
+  catalogColor,
+  type Crosswalk,
+  type MissingMapping,
+  type ResolvedLine,
+} from "./catalog-ids.ts";
 
 export interface OwnedPart {
   readonly part: string;
@@ -158,8 +164,8 @@ function unknownParts(crosswalk: Crosswalk, owned: OwnedParts): UnknownOwnedPart
   for (const entry of crosswalk.parts.values()) {
     if (entry.rebrickable !== null) knownParts.add(entry.rebrickable);
   }
-  for (const entry of crosswalk.colors.values()) {
-    if (entry.rebrickable !== null) knownColors.add(entry.rebrickable);
+  for (const entry of [...crosswalk.colors.values(), crosswalk.stickerSheetColor]) {
+    if (entry?.rebrickable != null) knownColors.add(entry.rebrickable);
   }
   return owned.parts.flatMap((owning): UnknownOwnedPart[] => {
     const partKnown = knownParts.has(owning.part);
@@ -168,6 +174,24 @@ function unknownParts(crosswalk: Crosswalk, owned: OwnedParts): UnknownOwnedPart
     const missing: MissingMapping = partKnown ? "color" : colorKnown ? "part" : "part-and-color";
     return [{ ...owning, missing }];
   });
+}
+
+function takeOwned(key: string, wanted: number, available: Map<string, number>): number {
+  const left = available.get(key) ?? 0;
+  const taken = Math.min(left, wanted);
+  available.set(key, left - taken);
+  return taken;
+}
+
+function takeSheet(
+  key: string,
+  stickers: number,
+  available: Map<string, number>,
+  sheets: Map<string, boolean>,
+): number {
+  const owned = sheets.get(key) ?? takeOwned(key, ONE_SHEET, available) === ONE_SHEET;
+  sheets.set(key, owned);
+  return owned ? stickers : 0;
 }
 
 export function ownVsBuy(
@@ -180,6 +204,7 @@ export function ownVsBuy(
     const key = ownedKey(owning.part, owning.color);
     available.set(key, (available.get(key) ?? 0) + owning.quantity);
   }
+  const sheets = new Map<string, boolean>();
   let own = 0;
   let unmatched = 0;
   let custom = 0;
@@ -189,17 +214,19 @@ export function ownVsBuy(
       custom += line.quantity;
       continue;
     }
-    const part = crosswalk.parts.get(line.part)?.rebrickable ?? null;
-    const color = crosswalk.colors.get(line.ldrawColor)?.rebrickable ?? null;
+    const entry = crosswalk.parts.get(line.part);
+    const part = entry?.rebrickable ?? null;
+    const color = catalogColor(crosswalk, entry, line.ldrawColor, "rebrickable");
     if (part === null || color === null) {
       unmatched += line.quantity;
       lines.push({ ...line, rebrickable: null, own: 0, buy: line.quantity });
       continue;
     }
     const key = ownedKey(part, color);
-    const left = available.get(key) ?? 0;
-    const taken = Math.min(left, line.quantity);
-    available.set(key, left - taken);
+    const taken =
+      entry?.stickerSheet === true
+        ? takeSheet(key, line.quantity, available, sheets)
+        : takeOwned(key, line.quantity, available);
     own += taken;
     lines.push({ ...line, rebrickable: { part, color }, own: taken, buy: line.quantity - taken });
   }

@@ -2,25 +2,33 @@ import { inject, injectable } from "inversify";
 import type { IEditorCamera, WheelInput } from "../camera/editor-camera.ts";
 import type { ScreenRect } from "../camera/safe-insets.ts";
 import { TwoFingerTouch } from "../camera/two-finger-touch.ts";
+import type { PlacementKey } from "@brr/domain";
 import {
+  closesOverlay,
   commandEnabled,
   commandForKey,
   commandSpec,
   isPlayCommand,
   isShellCommand,
+  isShowcaseCommand,
+  pickPlacement,
   runEditorAction,
   runPlayAction,
   type CommandId,
   type CommandMatch,
   type CommandSpec,
   type ShellCommandId,
+  type ShowcaseCommandId,
 } from "../commands/editor-commands.ts";
 import type { IHotbar } from "../commands/hotbar.ts";
 import type { KeyInput } from "../commands/key-chord.ts";
 import type { IEditor } from "../edit/editor.ts";
 import { holdPlacementModeOverride } from "../edit/placement-mode.ts";
+import { tableCursor, type TableCursor } from "../edit/table-tool.ts";
 import type { ITrainPlay } from "../play/train-play.ts";
-import { EDITOR, EDITOR_CAMERA, HOTBAR, TRAIN_PLAY } from "../tokens.ts";
+import { showcaseDrag } from "../showcase/showcase-drag.ts";
+import type { IShowcase, PictureScale } from "../showcase/showcase.ts";
+import { EDITOR, EDITOR_CAMERA, HOTBAR, SHOWCASE, TRAIN_PLAY } from "../tokens.ts";
 import { controlOwnsKey, type KeyFocus } from "./key-focus.ts";
 
 export interface KeyPress extends KeyInput {
@@ -68,10 +76,12 @@ export interface InputSnapshot {
   readonly drag: CanvasDrag | null;
   readonly spaceHeld: boolean;
   readonly marquee: Marquee | null;
+  readonly tableCursor: TableCursor | null;
 }
 
 export interface InputShell {
   runShellCommand(id: ShellCommandId): void;
+  savePicture(scale: PictureScale): void;
   overlayOpen(): boolean;
   closeOverlay(): void;
 }
@@ -96,6 +106,7 @@ export interface IInputController {
   pinch(scaleRatio: number): void;
   doubleClick(pointer: PointerInput): void;
   run(id: RunnableCommandId, eventTimeMs: number): void;
+  pickPlacement(key: PlacementKey): void;
 }
 
 const SPACE = " ";
@@ -141,7 +152,13 @@ function leavesField(focus: KeyFocus, key: string): boolean {
 @injectable()
 export class InputController implements IInputController {
   private readonly listeners = new Set<() => void>();
-  private state: InputSnapshot = { cursor: null, drag: null, spaceHeld: false, marquee: null };
+  private state: InputSnapshot = {
+    cursor: null,
+    drag: null,
+    spaceHeld: false,
+    marquee: null,
+    tableCursor: null,
+  };
   private shell: InputShell | null = null;
   private drag: Drag | null = null;
   private altDown = false;
@@ -156,6 +173,7 @@ export class InputController implements IInputController {
     @inject(EDITOR_CAMERA) private readonly camera: IEditorCamera,
     @inject(TRAIN_PLAY) private readonly play: ITrainPlay,
     @inject(HOTBAR) private readonly hotbar: IHotbar,
+    @inject(SHOWCASE) private readonly showcase: IShowcase,
   ) {
     const view: Pick<IEditorCamera, "pan" | "pinch" | "orbit"> = {
       pan: (fromNdcX, fromNdcY, toNdcX, toNdcY) => this.panView(fromNdcX, fromNdcY, toNdcX, toNdcY),
@@ -163,13 +181,29 @@ export class InputController implements IInputController {
       orbit: (dxPx, dyPx) => this.orbitView(dxPx, dyPx),
     };
     this.twoFingers = new TwoFingerTouch(view);
-    editor.subscribe(() => this.publish({ cursor: this.cursorFor() }));
+    editor.subscribe(() => this.showCursors());
+    showcase.subscribe(() => this.showCursors());
+  }
+
+  private showCursors(): void {
+    const cursor = this.cursorFor();
+    const table = this.tableCursorFor();
+    if (cursor === this.state.cursor && table === this.state.tableCursor) return;
+    this.publish({ cursor, tableCursor: table });
   }
 
   private cursorFor(): CanvasCursor {
+    if (this.viewing()) return null;
     const { mode, hoverPick } = this.editor.snapshot();
     if (mode === "select") return hoverPick === null ? null : "pick";
+    if (mode === "table") return null;
     return "aim";
+  }
+
+  private tableCursorFor(): TableCursor | null {
+    if (this.viewing()) return null;
+    const { mode, tablePress } = this.editor.snapshot();
+    return mode === "table" && tablePress !== null ? tableCursor(tablePress, this.camera) : null;
   }
 
   subscribe(listener: () => void): () => void {
@@ -192,7 +226,8 @@ export class InputController implements IInputController {
       next.cursor === state.cursor &&
       next.drag === state.drag &&
       next.spaceHeld === state.spaceHeld &&
-      next.marquee === state.marquee
+      next.marquee === state.marquee &&
+      next.tableCursor === state.tableCursor
     ) {
       return;
     }
@@ -209,8 +244,12 @@ export class InputController implements IInputController {
     return this.play.snapshot().status === "running";
   }
 
+  private viewing(): boolean {
+    return this.showcase.snapshot().on;
+  }
+
   private enabled(id: CommandId): boolean {
-    return commandEnabled(id, this.editor.snapshot(), this.play.snapshot());
+    return commandEnabled(id, this.editor.snapshot(), this.play.snapshot(), this.viewing());
   }
 
   keyDown(press: KeyPress): KeyRoute {
@@ -234,7 +273,7 @@ export class InputController implements IInputController {
       return "editor";
     }
     if (overlay) {
-      if (match.id === "select-tool" || match.id === "cancel") this.shell?.closeOverlay();
+      if (closesOverlay(match.id)) this.shell?.closeOverlay();
       return "editor";
     }
     if (!this.enabled(match.id)) {
@@ -308,6 +347,10 @@ export class InputController implements IInputController {
     this.runMatch({ id }, eventTimeMs);
   }
 
+  pickPlacement(key: PlacementKey): void {
+    pickPlacement(this.editor, this.camera, key);
+  }
+
   private runMatch(match: CommandMatch, eventTimeMs: number): void {
     if (match.id === "pick-slot") {
       this.hotbar.pick(match.slot);
@@ -317,11 +360,36 @@ export class InputController implements IInputController {
       this.shell?.runShellCommand(match.id);
       return;
     }
+    if (isShowcaseCommand(match.id)) {
+      this.runShowcase(match.id);
+      return;
+    }
     if (isPlayCommand(match.id)) {
-      runPlayAction(this.editor, this.play, match.id);
+      runPlayAction(this.play, match.id);
       return;
     }
     runEditorAction(this.editor, this.camera, match.id, eventTimeMs);
+  }
+
+  private runShowcase(id: ShowcaseCommandId): void {
+    switch (id) {
+      case "toggle-showcase":
+        this.showcase.setOn(!this.viewing());
+        return;
+      case "leave-showcase":
+        this.showcase.setOn(false);
+        return;
+      case "save-picture":
+        this.shell?.savePicture(1);
+        return;
+      case "save-picture-2x":
+        this.shell?.savePicture(2);
+        return;
+      default: {
+        const unhandled: never = id;
+        throw new Error(`unhandled showcase command ${String(unhandled)}`);
+      }
+    }
   }
 
   private dragKindFor(pointer: PointerInput): DragKind {
@@ -341,7 +409,11 @@ export class InputController implements IInputController {
     const { ndcX, ndcY } = pointer;
     const pending = pointer.touch;
     const toolDrag =
-      kind === "click" && !this.playing() && !pending && this.editor.dragStart(ndcX, ndcY);
+      kind === "click" &&
+      !this.playing() &&
+      !this.viewing() &&
+      !pending &&
+      this.editor.dragStart(ndcX, ndcY);
     this.drag = {
       kind: toolDrag ? "tool" : kind,
       pending,
@@ -394,7 +466,7 @@ export class InputController implements IInputController {
 
   private settleTouch(active: Drag): void {
     active.pending = false;
-    if (active.kind !== "click" || this.playing()) return;
+    if (active.kind !== "click" || this.playing() || this.viewing()) return;
     if (this.editor.dragStart(active.startNdcX, active.startNdcY)) active.kind = "tool";
   }
 
@@ -411,6 +483,10 @@ export class InputController implements IInputController {
   }
 
   private startDragging(active: Drag, pointer: PointerInput): void {
+    if (this.viewing()) {
+      active.kind = showcaseDrag(active.kind === "extend", this.camera.snapshot().mode === "plan");
+      return;
+    }
     if (active.kind === "extend") {
       active.kind = "pan";
       this.panView(active.startNdcX, active.startNdcY, pointer.ndcX, pointer.ndcY);
@@ -494,6 +570,7 @@ export class InputController implements IInputController {
       this.play.click(ndcX, ndcY);
       return;
     }
+    if (this.viewing()) return;
     if (finished.kind === "extend") this.editor.toggleSelected(ndcX, ndcY);
     else this.editor.click(ndcX, ndcY, timeStampMs);
   }
@@ -522,7 +599,7 @@ export class InputController implements IInputController {
   }
 
   doubleClick(pointer: PointerInput): void {
-    if (this.playing()) return;
+    if (this.playing() || this.viewing()) return;
     this.editor.selectTrackPath(pointer.ndcX, pointer.ndcY, pointer.shiftKey ? "network" : "run");
   }
 }

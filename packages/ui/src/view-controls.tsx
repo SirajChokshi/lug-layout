@@ -1,4 +1,4 @@
-import type { CameraSnapshot, EditorSnapshot, IEditorCamera } from "@brr/client";
+import type { CameraSnapshot, EditorSnapshot, IEditorCamera, ShowcaseCommandId } from "@brr/client";
 import { useRef, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
 import { Icon } from "./icons/icon.tsx";
 import { shortcutText } from "./keys.tsx";
@@ -75,9 +75,17 @@ interface ViewControlsProps {
   readonly camera: IEditorCamera;
   readonly snapshot: EditorSnapshot;
   readonly compact: boolean;
+  readonly showcaseOn: boolean;
+  readonly onShowcaseCommand: (id: ShowcaseCommandId) => void;
 }
 
-export function ViewControls({ camera, snapshot, compact }: ViewControlsProps) {
+export function ViewControls({
+  camera,
+  snapshot,
+  compact,
+  showcaseOn,
+  onShowcaseCommand,
+}: ViewControlsProps) {
   const view = useCameraSnapshot(camera);
   const selection = snapshot.selection;
   const plan = view.mode === "plan";
@@ -119,13 +127,24 @@ export function ViewControls({ camera, snapshot, compact }: ViewControlsProps) {
         type="button"
         data-action="focus-selection"
         disabled={selection === null}
-        title={`Focus selection (${shortcutText("focus")})`}
+        title={`Frame the selection (${shortcutText("focus")})`}
         onClick={() => {
           if (selection) camera.focus(selection.box);
         }}
       >
         <Icon name="focus" />
-        Focus
+        Frame
+      </button>
+      <button
+        type="button"
+        data-action="toggle-showcase"
+        aria-pressed={showcaseOn}
+        disabled={snapshot.status !== "ready"}
+        title={`Showcase view: hide the editor and its overlays (${shortcutText("toggle-showcase")})`}
+        onClick={() => onShowcaseCommand("toggle-showcase")}
+      >
+        <Icon name="showcase" />
+        <span className={compact ? "visually-hidden" : undefined}>Showcase</span>
       </button>
       <div className="view-segment" role="group" aria-label="Zoom">
         <button

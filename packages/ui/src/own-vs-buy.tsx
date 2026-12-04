@@ -2,8 +2,10 @@ import type {
   BillOfMaterials,
   IBomService,
   IOwnedParts,
+  LeftOutOfFile,
   OwnedParts,
   OwnVsBuyReport,
+  StickerFold,
   TableNeeds,
   UnknownOwnedPart,
 } from "@brr/client";
@@ -89,6 +91,66 @@ function OwnedSummary({
   );
 }
 
+function leftOutClause(name: string, left: LeftOutOfFile): string {
+  const clauses: string[] = [];
+  if (left.noId > 0) clauses.push(`${integer.format(left.noId)} with no ${name} id`);
+  if (left.thirdParty > 0) {
+    clauses.push(
+      `${integer.format(left.thirdParty)} third-party ${left.thirdParty === 1 ? "part" : "parts"}`,
+    );
+  }
+  return clauses.length === 0 ? "" : ` (it leaves out ${clauses.join(" and ")})`;
+}
+
+function leavesNothingOut(left: LeftOutOfFile): boolean {
+  return left.noId === 0 && left.thirdParty === 0;
+}
+
+function foldReduction({ stickers, sheets }: StickerFold): number {
+  return stickers - sheets;
+}
+
+function stickersText(stickers: number): string {
+  return `${integer.format(stickers)} ${stickers === 1 ? "sticker" : "stickers"}`;
+}
+
+function sheetsText(sheets: number): string {
+  return `${integer.format(sheets)} ${sheets === 1 ? "sheet" : "sheets"}`;
+}
+
+function onSheetsText({ stickers, sheets }: StickerFold): string {
+  return `${stickersText(stickers)} on ${sheetsText(sheets)}`;
+}
+
+function foldDifferenceClause(fold: StickerFold, basis: StickerFold): string {
+  const difference = foldReduction(fold) - foldReduction(basis);
+  if (difference === 0) return "";
+  const fewerOrMore = difference > 0 ? "fewer" : "more";
+  return ` and counts ${stickersText(fold.stickers)} as ${sheetsText(fold.sheets)}, ${integer.format(Math.abs(difference))} ${fewerOrMore}`;
+}
+
+function plainClause(toBuy: string, plainParts: number, fold: StickerFold): string {
+  if (foldReduction(fold) === 0) return `the plain CSV lists all ${toBuy}`;
+  return `the plain CSV lists them all, with the ${onSheetsText(fold)} one by one, so it counts ${integer.format(plainParts)}`;
+}
+
+function toBuyText({ buy, inFiles, leftOut, folded, plainParts }: OwnVsBuyReport): string {
+  const toBuy = integer.format(buy);
+  const plain = plainClause(toBuy, plainParts, folded.rebrickable);
+  if (
+    inFiles.rebrickable === inFiles.bricklink &&
+    leavesNothingOut(leftOut.rebrickable) &&
+    leavesNothingOut(leftOut.bricklink) &&
+    foldReduction(folded.bricklink) === foldReduction(folded.rebrickable)
+  ) {
+    const both = `Of the ${toBuy} to buy, ${integer.format(inFiles.rebrickable)} are in both to-buy files`;
+    return foldReduction(folded.rebrickable) === 0 ? `${both}.` : `${both}; ${plain}.`;
+  }
+  const rebrickable = `the Rebrickable to-buy file has ${integer.format(inFiles.rebrickable)}${leftOutClause("Rebrickable", leftOut.rebrickable)}`;
+  const bricklink = `the BrickLink one has ${integer.format(inFiles.bricklink)}${leftOutClause("BrickLink", leftOut.bricklink)}${foldDifferenceClause(folded.bricklink, folded.rebrickable)}`;
+  return `Of the ${toBuy} to buy, ${rebrickable} and ${bricklink}; ${plain}.`;
+}
+
 function Report({
   report,
   tables,
@@ -101,13 +163,19 @@ function Report({
   const needed = report.own + report.buy;
   return (
     <>
-      <p>
+      <p data-own-buy-summary>
         Own {integer.format(report.own)} of {integer.format(needed)} · buy{" "}
         {integer.format(report.buy)}
-        {report.unmatched > 0 && ` · ${integer.format(report.unmatched)} unmapped`}
-        {report.custom > 0 && ` · ${integer.format(report.custom)} custom`}
         {tables && tables.toGet > 0 && ` · ${tablesToGetText(tables)}`}
       </p>
+      {report.buy > 0 && <p className="bom-note">{toBuyText(report)}</p>}
+      {report.custom > 0 && (
+        <p className="bom-note">
+          {integer.format(report.custom)} custom {report.custom === 1 ? "part" : "parts"} from your
+          own files can't be bought, so {report.custom === 1 ? "it isn't" : "they aren't"} counted
+          here.
+        </p>
+      )}
       {report.unknown.length > 0 && (
         <details>
           <summary>Unmapped owned rows ({integer.format(report.unknown.length)})</summary>

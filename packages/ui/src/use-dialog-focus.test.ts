@@ -3,6 +3,7 @@ import {
   INPUT_CONTROLLER,
   mainThreadModules,
   PALETTE,
+  SHOWCASE,
   type EditorOptions,
   type InputShell,
 } from "@brr/client";
@@ -26,6 +27,7 @@ const CANVAS_OPTIONS: EditorOptions = {
 
 const SHELL: InputShell = {
   runShellCommand: () => {},
+  savePicture: () => {},
   overlayOpen: () => false,
   closeOverlay: () => {},
 };
@@ -42,13 +44,20 @@ function Editor() {
   const editor = container.get(EDITOR);
   const input = container.get(INPUT_CONTROLLER);
   const paletteDrag = container.get(PALETTE).drag;
+  const showcase = container.get(SHOWCASE);
   function WithSheet() {
     useEditorInput(input, SHELL);
     const [open, setOpen] = useState(false);
     return createElement(
       "div",
       null,
-      createElement(EditorCanvas, { editor, input, paletteDrag, options: CANVAS_OPTIONS }),
+      createElement(EditorCanvas, {
+        editor,
+        input,
+        showcase,
+        paletteDrag,
+        options: CANVAS_OPTIONS,
+      }),
       createElement("button", { type: "button", onClick: () => setOpen(true) }, "Shortcuts"),
       createElement("button", { type: "button" }, "Play"),
       open && createElement(ShortcutSheet, { onClose: () => setOpen(false) }),
