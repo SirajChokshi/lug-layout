@@ -1,20 +1,19 @@
 import { safeInsets, type IEditorCamera } from "@brr/client";
 import { useEffect } from "react";
 
-const OVERLAY_PANELS = [
-  ".chrome",
-  ".library",
-  ".side-panel",
-  ".tool-hud",
-  ".showcase-bar",
-  "footer",
-].join(", ");
+const FRAME_PANELS = [".chrome", ".tool-hud", ".showcase-bar", "footer"];
+const COLUMN_PANELS = [".library", ".side-panel"];
+const OVERLAY_PANELS = [...FRAME_PANELS, ...COLUMN_PANELS].join(", ");
+
+function framingPanels(root: HTMLElement): string {
+  return root.dataset["layout"] === "narrow" ? FRAME_PANELS.join(", ") : OVERLAY_PANELS;
+}
 
 export function useSafeArea(camera: IEditorCamera, root: HTMLElement | null): void {
   useEffect(() => {
     if (!root) return;
     const measure = (): void => {
-      const panels = [...root.querySelectorAll(OVERLAY_PANELS)].map((element) =>
+      const panels = [...root.querySelectorAll(framingPanels(root))].map((element) =>
         element.getBoundingClientRect(),
       );
       const insets = safeInsets(window.innerWidth, window.innerHeight, panels);
