@@ -3275,7 +3275,7 @@ it("imports an LDraw file's top-level submodels as separate placements held as l
     file: "brick-layout.ldr",
     status: "held",
     reason:
-      "Left out: tower.ldr (2) · lug-layout test: its height isn't a whole number of plates from brick-layout.ldr's.",
+      "Left out: tower.ldr (2) · lug-layout test: sits 44 LDU (5.5 plates) below brick-layout.ldr, between whole plates, at y = -4.",
   });
   expect(editor.snapshot()).toMatchObject({ placements: 3, refusedClicks: 0 });
   expect([...editor.dump().placements.yPlates].toSorted()).toEqual([0, 0, 6]);
@@ -3352,8 +3352,18 @@ it.each([
     file: "my-turned-yard.mpd",
     reason: "Left out: shed.ldr: not turned a quarter turn from base.ldr, at 45°.",
   },
+  {
+    file: "my-sunken-yard.mpd",
+    reason:
+      "Left out: hut.ldr: sits 5 LDU (0.625 plates) below base.ldr, between whole plates, at y = 5.",
+  },
+  {
+    file: "my-unbuilt-yard.mpd",
+    reason:
+      "Left out: sign.ldr: nothing in the file is drawn; lamp.ldr: nothing in the file is drawn.",
+  },
 ])(
-  "says why $file leaves out a piece its file puts between whole LDU or off a quarter turn, with that piece's pose",
+  "says why $file leaves out a piece its file puts between whole LDU or plates or off a quarter turn, with that piece's pose, and keeps the reason of one that draws nothing",
   async ({ file, reason }) => {
     const { editor } = await startImportingEditor();
 
