@@ -217,6 +217,7 @@ import {
   heldPieces,
   heldRuns,
   latticeFrame,
+  latticeFrameJoining,
   type FramedTrackPiece,
 } from "../connect/model-track-ends.ts";
 import { partBoxes } from "../connect/part-boxes.ts";
@@ -245,6 +246,7 @@ import {
   refusalText,
 } from "./placement-hover-view.ts";
 import { ghostSettles, ghostVerdict, sameVerdict } from "./placement-feedback.ts";
+import { heldTrackVerdict } from "./track-ghost-verdict.ts";
 import { FrozenVolumes } from "../connect/placeable-volumes.ts";
 import { placementBefore } from "../connect/placement-order.ts";
 import { MemberRanking } from "./member-ranking.ts";
@@ -294,6 +296,7 @@ import {
   PlacementQuery,
   type Connected,
   type GroupVerdict,
+  type KeptJoints,
   type LiftOffer,
   type MovedGroup,
   type PlacementHost,
@@ -2176,6 +2179,7 @@ export class Editor implements IEditor, IEditedWorld {
     settled: boolean;
     placementMode: PlacementMode | null;
     override: boolean;
+    track: EditorSnapshot["track"];
   } = {
     mode: null,
     hovered: false,
@@ -2187,6 +2191,7 @@ export class Editor implements IEditor, IEditedWorld {
     settled: false,
     placementMode: null,
     override: false,
+    track: null,
   };
   private hovering = false;
   private hitX = 0;
@@ -2508,7 +2513,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private showGhostVerdict(): void {
     const { mode, hover, ghostSettled, placementMode, placementModeOverride } = this.state;
-    const { gesture, fillDraft } = this.state;
+    const { gesture, fillDraft, track } = this.state;
     const hovered = hover !== null;
     const refusal = hover?.refusal ?? null;
     const placement = hover?.placement ?? null;
@@ -2526,7 +2531,8 @@ export class Editor implements IEditor, IEditedWorld {
       shown.filling === filling &&
       shown.settled === ghostSettled &&
       shown.placementMode === placementMode &&
-      shown.override === placementModeOverride
+      shown.override === placementModeOverride &&
+      shown.track === track
     ) {
       return;
     }
@@ -2540,7 +2546,8 @@ export class Editor implements IEditor, IEditedWorld {
     shown.settled = ghostSettled;
     shown.placementMode = placementMode;
     shown.override = placementModeOverride;
-    const verdict = ghostVerdict(this.state);
+    shown.track = track;
+    const verdict = ghostVerdict(this.state) ?? heldTrackVerdict(track);
     if (sameVerdict(verdict, this.shownVerdict)) return;
     this.shownVerdict = verdict;
     this.backend.setGhostVerdict(verdict);
@@ -4089,6 +4096,8 @@ export class Editor implements IEditor, IEditedWorld {
           .restingOn(connected.volumes, pose, null)
           .flatMap((owner) => this.placedViewOf(owner) ?? []),
       trackJoins: (placeable, pose) => this.carriedTrackJoins(placeable, pose),
+      trackJoinPose: (placeable, connected, cursor, yPlates, kept) =>
+        this.trackJoinPose(placeable, connected, cursor, yPlates, kept),
       lift: (placeable, connected, window, pose) =>
         this.liftOffer(placeable, connected, window, pose),
       groupAt: (pose) => this.queriedGroupAt(pose),
@@ -5019,6 +5028,61 @@ export class Editor implements IEditor, IEditedWorld {
       kept.revision === this.search.revision() &&
       kept.placedRoads === this.placedRoads;
     return holds ? kept : null;
+  }
+
+  private trackJoinPose(
+    placeable: Placeable,
+    connected: Connected,
+    cursor: LatticePose,
+    yPlates: number,
+    kept: KeptJoints,
+  ): LatticePose | null {
+    const drawing = this.trackWorld.drawing();
+    const carried = this.trackWorld.modelTrack(placeable);
+    const frame = latticeFrame(cursor.x, cursor.z, cursor.rot);
+    if (!drawing || !carried || !frame || drawing.endCount === 0) return null;
+    const open = drawing.endPoses();
+    const held = heldOpenEnds(carried, frame, yPlates);
+    let joining: LatticePose | null = null;
+    let nearest = Number.POSITIVE_INFINITY;
+    for (let e = 0; e < held.length; e++) {
+      const end = held[e];
+      const own = carried.openEnds[e];
+      if (!end || !own) continue;
+      const at = zeta16ToStuds(end.pose.position);
+      const laid = drawing.endNear(at.x * STUD_LDU, at.z * STUD_LDU, null);
+      const laidPose = laid === null ? undefined : open[laid];
+      if (laid === null || !laidPose || drawing.endHeight(laid) !== end.yPlates) continue;
+      const spot = latticeFrameJoining(own, laidPose, cursor.rot);
+      if (!spot) continue;
+      const distance = planeHypot(spot.xLdu - cursor.x, spot.zLdu - cursor.z);
+      if (distance >= nearest) continue;
+      const pose = { x: spot.xLdu, z: spot.zLdu, yPlates, rot: cursor.rot };
+      if (!this.trackJoinAccepted(placeable, connected, pose, kept)) continue;
+      joining = pose;
+      nearest = distance;
+    }
+    return joining;
+  }
+
+  private trackJoinAccepted(
+    placeable: Placeable,
+    connected: Connected,
+    pose: LatticePose,
+    kept: KeptJoints,
+  ): boolean {
+    const { trackJoins } = this.carriedTrackJoins(placeable, pose);
+    if (trackJoins <= kept.trackJoins) return false;
+    const { model, volumes, boxes, technic, studs } = connected;
+    const choice = this.tileChoice;
+    this.search.check(model, volumes, boxes, technic, studs, pose, RESTS_ON_TABLE_Y_PLATES, choice);
+    if (!choice.accepted) return false;
+    const shapesWait = this.heldShapesWait;
+    const refused = this.heldPoseRefusal(placeable, pose) !== null;
+    this.heldShapesWait = shapesWait;
+    if (refused) return false;
+    this.search.evaluate(model, pose, this.snapMates);
+    return this.snapMates.jointCount - trackJoins >= kept.connectorJoints;
   }
 
   private roadSnapAccepted(placeable: Placeable, snap: RoadSnap, joints: number): boolean {
