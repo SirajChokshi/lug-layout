@@ -15,9 +15,24 @@ import {
   type ViewMode,
 } from "./view-camera.ts";
 
-export { FOOTPRINT_FLOATS } from "./view-camera.ts";
+export {
+  FOOTPRINT_FLOATS,
+  ORBIT_REQUEST_DX_PX,
+  ORBIT_REQUEST_DY_PX,
+  ORBIT_REQUEST_FLOATS,
+  PAN_REQUEST_FLOATS,
+  PAN_REQUEST_FROM_NDC_X,
+  PAN_REQUEST_FROM_NDC_Y,
+  PAN_REQUEST_TO_NDC_X,
+  PAN_REQUEST_TO_NDC_Y,
+} from "./view-camera.ts";
 
 export type { GroundDirection, ViewMode } from "./view-camera.ts";
+
+export const PINCH_REQUEST_NDC_X = 0;
+export const PINCH_REQUEST_NDC_Y = 1;
+export const PINCH_REQUEST_SCALE_RATIO = 2;
+export const PINCH_REQUEST_FLOATS = 3;
 export type ScrollGesture = "zoom" | "pan";
 
 export interface CameraSnapshot {
@@ -44,11 +59,14 @@ export interface IEditorCamera {
   setSafeArea(leftPx: number, topPx: number, rightPx: number, bottomPx: number): void;
   frame(nowMs: number): void;
   orbit(dxPx: number, dyPx: number): void;
+  orbitRequest(request: Float64Array): void;
   pan(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void;
+  panRequest(request: Float64Array): void;
   panBy(dxPx: number, dyPx: number): void;
   groundDirection(rightPx: number, downPx: number): GroundDirection;
   wheel(input: WheelInput): void;
   pinch(scaleRatio: number, ndcX: number, ndcY: number): void;
+  pinchRequest(request: Float64Array): void;
   zoomStep(steps: number): void;
   zoomBy(scaleRatio: number): void;
   setMode(mode: ViewMode): void;
@@ -175,8 +193,18 @@ export class EditorCamera implements IEditorCamera {
     this.view.apply(this.backend);
   }
 
+  orbitRequest(request: Float64Array): void {
+    this.view.orbitRequest(request);
+    this.view.apply(this.backend);
+  }
+
   pan(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void {
     this.view.grabPan(fromNdcX, fromNdcY, toNdcX, toNdcY);
+    this.view.apply(this.backend);
+  }
+
+  panRequest(request: Float64Array): void {
+    this.view.grabPanRequest(request);
     this.view.apply(this.backend);
   }
 
@@ -223,6 +251,17 @@ export class EditorCamera implements IEditorCamera {
   pinch(scaleRatio: number, ndcX: number, ndcY: number): void {
     if (!(scaleRatio > 0)) return;
     this.view.zoomByRatioAt(ndcX, ndcY, scaleRatio);
+    this.view.apply(this.backend);
+  }
+
+  pinchRequest(request: Float64Array): void {
+    const scaleRatio = request[PINCH_REQUEST_SCALE_RATIO] ?? 0;
+    if (!(scaleRatio > 0)) return;
+    const zoom = this.zoomRequest;
+    zoom[ZOOM_REQUEST_NDC_X] = request[PINCH_REQUEST_NDC_X] ?? 0;
+    zoom[ZOOM_REQUEST_NDC_Y] = request[PINCH_REQUEST_NDC_Y] ?? 0;
+    zoom[ZOOM_REQUEST_LOG_SCALE] = -Math.log(scaleRatio);
+    this.view.zoomAtRequest(zoom);
     this.view.apply(this.backend);
   }
 

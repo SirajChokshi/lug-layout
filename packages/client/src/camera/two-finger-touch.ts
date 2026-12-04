@@ -1,4 +1,18 @@
-import type { IEditorCamera } from "./editor-camera.ts";
+import {
+  ORBIT_REQUEST_DX_PX,
+  ORBIT_REQUEST_DY_PX,
+  ORBIT_REQUEST_FLOATS,
+  PAN_REQUEST_FLOATS,
+  PAN_REQUEST_FROM_NDC_X,
+  PAN_REQUEST_FROM_NDC_Y,
+  PAN_REQUEST_TO_NDC_X,
+  PAN_REQUEST_TO_NDC_Y,
+  PINCH_REQUEST_FLOATS,
+  PINCH_REQUEST_NDC_X,
+  PINCH_REQUEST_NDC_Y,
+  PINCH_REQUEST_SCALE_RATIO,
+  type IEditorCamera,
+} from "./editor-camera.ts";
 import type { ScreenRect } from "./safe-insets.ts";
 
 const NO_FINGER = -1;
@@ -14,7 +28,7 @@ const SLOTS = 12;
 
 export type TwoFingerGesture = "pinch" | "twist" | "pan" | "tilt";
 
-export type TwoFingerCamera = Pick<IEditorCamera, "pan" | "pinch" | "orbit">;
+export type TwoFingerCamera = Pick<IEditorCamera, "panRequest" | "pinchRequest" | "orbitRequest">;
 
 export interface PointerPosition {
   readonly pointerId: number;
@@ -34,6 +48,9 @@ function length(dx: number, dy: number): number {
 
 export class TwoFingerTouch {
   private readonly at = new Float64Array(SLOTS);
+  private readonly panRequest = new Float64Array(PAN_REQUEST_FLOATS);
+  private readonly pinchRequest = new Float64Array(PINCH_REQUEST_FLOATS);
+  private readonly orbitRequest = new Float64Array(ORBIT_REQUEST_FLOATS);
   private firstId = NO_FINGER;
   private secondId = NO_FINGER;
   private left = 0;
@@ -173,18 +190,21 @@ export class TwoFingerTouch {
     switch (gesture) {
       case "pinch":
       case "pan": {
-        const toNdcX = ((toMidX - this.left) / this.width) * 2 - 1;
-        const toNdcY = 1 - ((toMidY - this.top) / this.height) * 2;
-        this.camera.pan(
-          ((fromMidX - this.left) / this.width) * 2 - 1,
-          1 - ((fromMidY - this.top) / this.height) * 2,
-          toNdcX,
-          toNdcY,
-        );
+        const pan = this.panRequest;
+        pan[PAN_REQUEST_FROM_NDC_X] = ((fromMidX - this.left) / this.width) * 2 - 1;
+        pan[PAN_REQUEST_FROM_NDC_Y] = 1 - ((fromMidY - this.top) / this.height) * 2;
+        pan[PAN_REQUEST_TO_NDC_X] = ((toMidX - this.left) / this.width) * 2 - 1;
+        pan[PAN_REQUEST_TO_NDC_Y] = 1 - ((toMidY - this.top) / this.height) * 2;
+        this.camera.panRequest(pan);
         if (gesture === "pan") return;
         const before = Math.sqrt(fromSpreadX * fromSpreadX + fromSpreadY * fromSpreadY);
         const after = Math.sqrt(toSpreadX * toSpreadX + toSpreadY * toSpreadY);
-        if (before > 0 && after > 0) this.camera.pinch(after / before, toNdcX, toNdcY);
+        if (!(before > 0 && after > 0)) return;
+        const pinch = this.pinchRequest;
+        pinch[PINCH_REQUEST_NDC_X] = pan[PAN_REQUEST_TO_NDC_X] ?? 0;
+        pinch[PINCH_REQUEST_NDC_Y] = pan[PAN_REQUEST_TO_NDC_Y] ?? 0;
+        pinch[PINCH_REQUEST_SCALE_RATIO] = after / before;
+        this.camera.pinchRequest(pinch);
         return;
       }
       case "twist": {
@@ -193,12 +213,19 @@ export class TwoFingerTouch {
           fromSpreadX * toSpreadX + fromSpreadY * toSpreadY,
         );
         const spread = Math.sqrt(fromSpreadX * fromSpreadX + fromSpreadY * fromSpreadY);
-        this.camera.orbit((-turn * spread) / 2, 0);
+        const orbit = this.orbitRequest;
+        orbit[ORBIT_REQUEST_DX_PX] = (-turn * spread) / 2;
+        orbit[ORBIT_REQUEST_DY_PX] = 0;
+        this.camera.orbitRequest(orbit);
         return;
       }
-      case "tilt":
-        this.camera.orbit(0, toMidY - fromMidY);
+      case "tilt": {
+        const orbit = this.orbitRequest;
+        orbit[ORBIT_REQUEST_DX_PX] = 0;
+        orbit[ORBIT_REQUEST_DY_PX] = toMidY - fromMidY;
+        this.camera.orbitRequest(orbit);
         return;
+      }
       default: {
         const unhandled: never = gesture;
         throw new Error(`unhandled two-finger gesture ${String(unhandled)}`);
