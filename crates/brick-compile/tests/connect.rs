@@ -15,7 +15,7 @@ use brick_compile::connect::{
 };
 use brick_compile::ends::{cylinder_ends, read_end, End, Reading};
 use brick_compile::flatten::{Flattener, Lod, Triangle};
-use brick_compile::lattice::{Malformation, STUD_LDU};
+use brick_compile::lattice::Malformation;
 use brick_compile::ldraw::{parse, Line};
 use brick_compile::pieces::PieceNumbering;
 use brick_compile::technic::is_circular_primitive;
@@ -23,8 +23,11 @@ use brick_compile::Library;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::IDENTIFY_LDU;
 use brick_math::trig::planar_length;
+use brick_math::units;
 use serde_json::{json, Value};
 use std::collections::HashSet;
+
+const STUD_LDU: f64 = units::STUD_LDU as f64;
 
 struct MemoryLibrary(HashMap<String, String>);
 
