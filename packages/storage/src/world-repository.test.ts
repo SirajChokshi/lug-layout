@@ -600,3 +600,42 @@ it("refuses to store sheet sets in a world database a tab of an older version st
   );
   olderTab.close();
 });
+
+function removingAtFirstOpen(factory: IDBFactory, name: string, remove: () => Promise<void>) {
+  let removal: Promise<void> | null = null;
+  const removing: IDBFactory = {
+    open: (opened: string, version?: number) => {
+      const request = version === undefined ? factory.open(opened) : factory.open(opened, version);
+      if (opened === name && removal === null) {
+        request.addEventListener("success", () => {
+          removal = remove();
+        });
+      }
+      return request;
+    },
+    deleteDatabase: (deleted: string) => factory.deleteDatabase(deleted),
+    cmp: (first: unknown, second: unknown) => factory.cmp(first, second),
+    databases: () => factory.databases(),
+  };
+  return { removing, removal: () => removal };
+}
+
+it("leaves no database behind when the world is removed while a sheet-set write is opening its older database", async () => {
+  const factory = new IDBFactory();
+  const worlds = repositoryOn(factory);
+  const { id } = await worlds.create(HEADER, [], []);
+  (await olderWorldDatabase(factory, id)).close();
+  const { removing, removal } = removingAtFirstOpen(factory, worldDatabaseName(id), () =>
+    worlds.remove(id),
+  );
+
+  await repositoryOn(removing).putSheetSets(id, { version: 1, plans: {} });
+  await removal();
+
+  await vi.waitFor(async () =>
+    expect({
+      database: (await factory.databases()).some(({ name }) => name === worldDatabaseName(id)),
+      listed: (await worlds.list()).some((world) => world.id === id),
+    }).toEqual({ database: false, listed: false }),
+  );
+});
