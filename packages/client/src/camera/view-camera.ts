@@ -386,7 +386,7 @@ export class ViewCamera {
     const sinPitch = Math.sin(pose.pitch);
     const cosYaw = Math.cos(pose.yaw);
     const sinYaw = Math.sin(pose.yaw);
-    const eyeDistance = this.eyeDistance();
+    const eyeDistance = this.orthographic ? PLAN_EYE_HEIGHT_LDU : pose.distance;
     const dx = x - (pose.targetX + cosPitch * cosYaw * eyeDistance);
     const dy = y - (pose.targetY + sinPitch * eyeDistance);
     const dz = z - (pose.targetZ + cosPitch * sinYaw * eyeDistance);
