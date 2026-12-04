@@ -161,12 +161,10 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.noTrack]: "no track is laid",
   [REASON.noTrain]:
     "no train is on the rails: hold a train over the track and click to set it down",
-  [REASON.studChecks]: "the stud checks are still running",
   [REASON.trainStopped]: "the train is already stopped",
   [REASON.topSpeed]: "the train is already at top speed that way",
   [REASON.nothingSelected]: "nothing is selected",
-  [REASON.selectOne]: ({ subjects }) =>
-    `it works on one selected item, and ${counted(subjects.length, "is", "are")} selected; copy and paste repeat a group`,
+  [REASON.mixedSelection]: "the selection mixes different items: copy and paste instead",
   [REASON.selectTwo]: "select two or more items to group them",
   [REASON.noGroupSelected]: "no group is selected",
   [REASON.noSwitchSelected]: "no switch is selected",

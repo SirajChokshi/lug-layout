@@ -6,6 +6,7 @@ import type {
   FillResult,
   GestureView,
   SelectionTally,
+  SelectionView,
 } from "../edit/editor.ts";
 import type { TrackView } from "../edit/track-edit-session.ts";
 import type { TrackLowClearanceView, TrackUnsupportedView } from "../edit/track-world.ts";
@@ -111,6 +112,10 @@ export function tallyText(tally: SelectionTally): string {
     tally.trains > 0 ? counted(tally.trains, "train", "trains") : null,
   ].filter((part) => part !== null);
   return parts.length === 0 ? counted(0, "model", "models") : parts.join(" and ");
+}
+
+function oneItem({ primary, members }: SelectionView): boolean {
+  return members.every((member) => member.item === primary.item);
 }
 
 function tablePressText(press: TablePress | null): string {
@@ -890,7 +895,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
         return {
           tone: snapshot.selectionRefusal === null ? "select" : "warn",
           title: primary.label,
-          detail: snapshot.selectionRefusal ?? "on the rails",
+          detail: snapshot.selectionRefusal ?? snapshot.selectionNote ?? "on the rails",
           hints: [
             gesture("Drag", "move"),
             key("delete", "delete"),
@@ -904,13 +909,14 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
         return {
           tone: snapshot.selectionRefusal === null ? "select" : "warn",
           title: `${tallyText(selection.tally)} selected`,
-          detail: snapshot.selectionRefusal,
+          detail: snapshot.selectionRefusal ?? snapshot.selectionNote,
           hints: [
             gesture("Drag one", "move them all"),
             gesture("Shift-click", "add or take out"),
             key("nudge-forward", "nudge"),
             key("rotate", "rotate"),
             key("copy", "copy"),
+            ...(oneItem(selection) ? [key("duplicate", "place more")] : []),
             key("delete", "delete"),
             key("focus", "frame"),
             key("select-tool", "deselect"),
@@ -923,6 +929,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
           title: primary.label,
           detail:
             snapshot.selectionRefusal ??
+            snapshot.selectionNote ??
             (primary.kind === "track"
               ? "laid track"
               : `${primary.rot * DEGREES_PER_QUARTER_TURN}°`),
