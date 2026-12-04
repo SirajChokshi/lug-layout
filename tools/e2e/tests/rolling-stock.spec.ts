@@ -77,12 +77,18 @@ test("trains set by hand on a hand-drawn oval, imported ones included, couple wh
     bogiesOff: 0,
     derailSpeed: 0,
   });
-  await page.locator('[data-camera="free"]').click();
+  const cab = page.locator("section.play-panel");
+  await cab.locator('[data-camera="free"]').click();
+  await page.keyboard.press("Shift+P");
+  await expect(cab).toHaveAttribute("data-play-status", "idle");
   await page.locator('[data-action="fit-all"]').click();
+  await editor.restingView();
+  await editor.startPlay();
+  await expect(cab.locator('[data-camera="free"]')).toHaveAttribute("aria-pressed", "true");
   const wagonsTag = page.locator('.train-tag[data-train="2"]');
   await expect(wagonsTag).toContainText(`3 · ${basename(MY_WAGONS)}`.slice(0, 20));
   await wagonsTag.locator("text").click();
-  await expect(page.locator("section.play-panel")).toHaveAttribute("data-driven", "2");
+  await expect(cab).toHaveAttribute("data-driven", "2");
   await expect(page.locator('.play-train-list button[aria-pressed="true"]')).toContainText(
     `3 · ${basename(MY_WAGONS)}`,
   );
