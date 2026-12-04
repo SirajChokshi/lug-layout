@@ -86,6 +86,9 @@ footer {
   --library-reach: var(--left-column);
   --centre-left: calc(var(--library-reach) + var(--panel-gap));
   --centre-right: calc(var(--side-column) + var(--panel-gap));
+  --hud-dock-height: 66px;
+  --hud-hint-row: 18px;
+  --hud-hotbar-share: 50%;
   --scale-bar-block: 36px;
   --target-floor: 24px;
 }
@@ -269,6 +272,12 @@ footer {
 
 .status-legal {
   margin: 0 0 0 auto;
+}
+
+.status-legal a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--control-min-size);
 }
 
 .shell-section > details > summary,
@@ -530,6 +539,12 @@ footer {
   width: calc(var(--control-height-sm) * 2 + var(--space-2));
 }
 
+@media (pointer: coarse) {
+  .layer-table th {
+    width: calc(var(--target-min) + var(--space-7));
+  }
+}
+
 .layer-table td {
   padding: var(--space-2) 0;
   border-top: 1px solid var(--border-subtle);
@@ -743,6 +758,12 @@ footer {
 
 .plan-panel h3 {
   margin: var(--space-4) 0 var(--space-2);
+  font-size: var(--text-small);
+}
+
+.plan-stage-note {
+  margin: 0 0 var(--space-3);
+  color: var(--text-secondary);
   font-size: var(--text-small);
 }
 
@@ -1326,6 +1347,14 @@ button.plan-issue:hover {
   stroke: var(--cue-open);
 }
 
+.cue-glyph[data-cue="edge-flush"] :is(.cue-ink, .cue-paint) {
+  stroke-dasharray: 6 2 1.5 2;
+}
+
+.cue-glyph[data-cue="edge-flush"] .cue-paint {
+  stroke: var(--cue-flush);
+}
+
 .cue-glyph[data-cue="edge-mismatch"] :is(.cue-ink, .cue-paint) {
   stroke-dasharray: 2 2;
 }
@@ -1642,6 +1671,45 @@ footer a {
 
 .track-extend button.blocked[aria-pressed="true"] {
   background: var(--status-danger-soft);
+}
+
+.roads-panel {
+  font-size: var(--text-small);
+}
+
+.road-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.road-key li,
+.road-issues li {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.road-joins-toggle {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  margin-bottom: var(--space-3);
+}
+
+.road-issues {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.road-issues li span:nth-child(2) {
+  flex: 1;
 }
 
 .track-loops-panel {
@@ -2288,6 +2356,11 @@ footer a {
   stroke-width: 4;
 }
 
+.switch-lever-hit {
+  r: calc(var(--control-hit-size) / 2);
+  fill: transparent;
+}
+
 .switch-lever-base {
   fill: currentColor;
   stroke: var(--surface-panel-solid);
@@ -2427,4 +2500,10 @@ footer a {
   align-items: center;
   gap: var(--space-1);
   min-height: var(--target-min);
+}
+
+@media (pointer: coarse) {
+  .sheet-layers {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

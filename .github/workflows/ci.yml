@@ -102,6 +102,8 @@ jobs:
       - run: pnpm lint:rust
       - run: pnpm format:check
       - run: pnpm check:infra
+      - name: The compiler wire corpus is what the compiler says
+        run: pnpm wire-corpus:check
       - run: pnpm check:rust
       - run: pnpm test:wasm
       - run: pnpm --filter @brr/asset-pipeline verify-ldraw
@@ -355,7 +357,7 @@ jobs:
         run: pnpm glyph-parity
 
   check:
-    if: ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    if: ${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     needs: [bundle, verify, e2e, held-out, library-connectors, library-bake, glyph-parity]
     runs-on: ubuntu-latest
     timeout-minutes: 5
