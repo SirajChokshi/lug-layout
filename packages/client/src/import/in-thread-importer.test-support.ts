@@ -17,10 +17,19 @@ import {
   type StudioSource,
 } from "@brr/import";
 import type { BundleLod } from "@brr/schema/bundle";
-import { readdir, readFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdtemp, readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import type { IModelImporter } from "./worker-model-importer.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
+const ldrawLock = new URL("../../../../tools/asset-pipeline/ldraw.lock.json", import.meta.url);
+const catalogRoot = new URL("../../../../.cache/catalog/", import.meta.url);
+const LDRAW_ARCHIVE = "ldraw-library";
+const runFile = promisify(execFile);
 const pinnedLibraries = [
   new URL("../../../../.cache/ldraw/", import.meta.url),
   new URL("../../../../.cache/ldraw-audit/", import.meta.url),
@@ -63,20 +72,121 @@ function pinnedPaths(): Promise<ReadonlySet<string>> {
   return pinnedPathsRead;
 }
 
+interface ArchivePin {
+  readonly source: { readonly repo: string; readonly commit: string; readonly root: string };
+  readonly files: Readonly<Record<string, string>>;
+}
+
+let archiveLibraryRead: Promise<URL> | null = null;
+
+async function extracted(directory: string): Promise<boolean> {
+  return stat(join(directory, "parts")).then(
+    () => true,
+    () => false,
+  );
+}
+
+function archiveLibrary(): Promise<URL> {
+  archiveLibraryRead ??= (async () => {
+    const lock = JSON.parse(await readFile(ldrawLock, "utf8")) as {
+      readonly catalog?: Readonly<Record<string, ArchivePin>>;
+    };
+    const pin = lock.catalog?.[LDRAW_ARCHIVE];
+    const [file, sha256] = Object.entries(pin?.files ?? {})[0] ?? [];
+    if (pin === undefined || file === undefined || sha256 === undefined) {
+      throw new Error("ldraw.lock.json pins no LDraw library archive");
+    }
+    const library = join(tmpdir(), `brr-ldraw-library-${sha256}`);
+    if (!(await extracted(library))) {
+      const root = `${pin.source.repo.split("/").at(-1)}-${pin.source.commit}/${pin.source.root}`;
+      const staging = await mkdtemp(join(tmpdir(), "brr-ldraw-library-"));
+      await runFile("tar", [
+        "-xzf",
+        fileURLToPath(new URL(`${LDRAW_ARCHIVE}/${file}`, catalogRoot)),
+        "-C",
+        staging,
+        `--strip-components=${root.split("/").length}`,
+        `${root}/parts`,
+        `${root}/p`,
+      ]);
+      await rename(staging, library).catch(() => rm(staging, { recursive: true, force: true }));
+    }
+    return pathToFileURL(`${library}/`);
+  })();
+  return archiveLibraryRead;
+}
+
+const SUBFILE_LINE = /^\s*1(?:\s+\S+){13}\s+(?<file>\S.*?)\s*$/u;
+
+async function unpinnedClosure(
+  parts: ReadonlyArray<string>,
+  listed: ReadonlySet<string>,
+  pinned: ReadonlySet<string>,
+): Promise<ReadonlySet<string>> {
+  const servable = (path: string) => listed.has(path) && !pinned.has(path);
+  const wanted = parts
+    .map((part) => `parts/${part.slice(LDRAW_NAMESPACE.length)}.dat`)
+    .filter(servable);
+  const closure = new Set<string>();
+  if (wanted.length === 0) return closure;
+  const library = await archiveLibrary();
+  for (let path = wanted.pop(); path !== undefined; path = wanted.pop()) {
+    if (closure.has(path)) continue;
+    closure.add(path);
+    for (const line of (await readFile(new URL(path, library), "utf8")).split("\n")) {
+      const reference = SUBFILE_LINE.exec(line)?.groups?.["file"];
+      if (reference === undefined) continue;
+      for (const directory of LIBRARY_DIRECTORIES) {
+        const candidate = `${directory}${libraryPath(reference)}`;
+        if (servable(candidate)) wanted.push(candidate);
+      }
+    }
+  }
+  return closure;
+}
+
+interface ServedLibrary {
+  readonly listed: ListedFiles;
+  readonly pinned: ReadonlySet<string>;
+  readonly declared: ReadonlySet<string>;
+}
+
 class PinnedLibraryListing implements ILibraryListing {
-  constructor(private readonly listing: ILibraryListing) {}
+  private servedRead: Promise<ServedLibrary> | null = null;
+
+  constructor(
+    private readonly listing: ILibraryListing,
+    private readonly declaredParts: ReadonlyArray<string>,
+  ) {}
+
+  private served(): Promise<ServedLibrary> {
+    this.servedRead ??= (async () => {
+      const [listed, pinned] = await Promise.all([this.listing.read(), pinnedPaths()]);
+      const declared = await unpinnedClosure(this.declaredParts, listed.files, pinned);
+      return { listed, pinned, declared };
+    })();
+    return this.servedRead;
+  }
 
   async read(): Promise<ListedFiles> {
-    const [listed, pinned] = await Promise.all([this.listing.read(), pinnedPaths()]);
+    const { listed, pinned, declared } = await this.served();
     return {
       source: listed.source,
-      files: new Set([...listed.files].filter((path) => pinned.has(path))),
+      files: new Set([...listed.files].filter((path) => pinned.has(path) || declared.has(path))),
     };
   }
 
   async dropped(): Promise<ReadonlySet<string>> {
-    const [listed, pinned] = await Promise.all([this.listing.read(), pinnedPaths()]);
-    return new Set([...listed.files].filter((path) => !pinned.has(path)));
+    const { listed, pinned, declared } = await this.served();
+    return new Set([...listed.files].filter((path) => !pinned.has(path) && !declared.has(path)));
+  }
+
+  mirror(pinnedFiles: FetchFunction): FetchFunction {
+    return async (url) => {
+      const path = LDRAW_PATH.exec(url)?.groups?.["path"];
+      if (path === undefined || !(await this.served()).declared.has(path)) return pinnedFiles(url);
+      return new Response(await readFile(new URL(path, await archiveLibrary()), "utf8"));
+    };
   }
 }
 
@@ -183,6 +293,7 @@ export class InThreadModelImporter implements IModelImporter {
     if (listing === undefined) {
       listing = new PinnedLibraryListing(
         new LibraryListing(libraryFiles, BUNDLE_URL, this.listedFiles, NO_BYTE_CACHE),
+        this.outsideParts.map(({ part }) => part),
       );
       this.listings.set(libraryFiles.sha256, listing);
     }
@@ -198,7 +309,12 @@ export class InThreadModelImporter implements IModelImporter {
     const listing = this.listing(context);
     const engine = new ModelImportEngine(
       await this.compiler(),
-      new LdrawMirror(context.source, this.mirror, undefined, listing),
+      new LdrawMirror(
+        context.source,
+        listing === null ? this.mirror : listing.mirror(this.mirror),
+        undefined,
+        listing,
+      ),
       this.connectors,
       null,
       () => 0,
