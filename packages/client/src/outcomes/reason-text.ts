@@ -148,6 +148,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.planFileLeavesOut]: ({ detail }) =>
     `a plan file holds the plan's models and track only, so ${detail ?? "it leaves the rest out"}; export the world (.brr.zip) to keep everything`,
   [REASON.storageUnavailable]: "this browser isn't letting the app store worlds",
+  [REASON.storageFull]:
+    "this browser's storage for the site is full, even after freeing its cached part files; the edits stay in this tab and are saved with the next change",
   [REASON.savesItself]:
     "every change is saved in this browser as you go; Export .brr.zip makes a file to keep or share",
   [REASON.editorLoading]: "the editor is still loading",

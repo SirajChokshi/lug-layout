@@ -58,7 +58,14 @@ import { Container } from "inversify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { eventDraft } from "../event/event-details.ts";
-import { EDITOR, EDITOR_CAMERA, EVENT_DETAILS, LAYER_SERVICE, WORLD_SESSION } from "../tokens.ts";
+import {
+  EDITOR,
+  EDITOR_CAMERA,
+  EVENT_DETAILS,
+  LAYER_SERVICE,
+  OUTCOMES,
+  WORLD_SESSION,
+} from "../tokens.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
 import type { BomInput } from "../bom/bom-service.ts";
 import type { FrameSource } from "./frame-variant.ts";
@@ -476,7 +483,7 @@ async function sessionWithFullStorage(
   session.placementsEdited(edited.place(0));
   await vi.waitFor(() => expect(repository.storageFullSaves).toBe(0));
   await vi.waitFor(() => expect(session.view().world?.save).not.toBe("saving"));
-  return { session, repository, assets };
+  return { session, repository, assets, outcomes: container.get(OUTCOMES) };
 }
 
 describe("a save the browser refuses because the site's storage is full", () => {
@@ -489,6 +496,22 @@ describe("a save the browser refuses because the site's storage is full", () => 
       cleared: assets.cleared,
       fileError: session.view().fileError,
     }).toEqual({ save: "saved", stored: 1, cleared: 1, fileError: null });
+  });
+
+  it("reports a save that finds the storage still full after freeing the cached part files as full storage, with the code the outcome line words", async () => {
+    const { outcomes } = await sessionWithFullStorage(2);
+    const refused = outcomes.latest();
+
+    expect({
+      status: refused?.outcome.status,
+      codes: refused?.outcome.reasons.map((reason) => reason.code),
+      detail: refused?.text.detail,
+    }).toEqual({
+      status: "refused",
+      codes: ["lug:storage-full"],
+      detail:
+        "this browser's storage for the site is full, even after freeing its cached part files; the edits stay in this tab and are saved with the next change",
+    });
   });
 
   it("tries only once more, and keeps the edits unsaved when the storage is still full", async () => {

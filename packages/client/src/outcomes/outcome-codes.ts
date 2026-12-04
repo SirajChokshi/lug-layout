@@ -54,6 +54,7 @@ export const REASON = {
   historyAfterLoad: "lug:history-after-load",
   planFileLeavesOut: "lug:plan-file-leaves-out",
   storageUnavailable: "lug:storage-unavailable",
+  storageFull: "lug:storage-full",
   savesItself: "lug:saves-itself",
   editorLoading: "lug:editor-loading",
   readOnly: "lug:read-only",

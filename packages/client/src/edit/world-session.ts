@@ -340,6 +340,10 @@ function failedBecause(detail: string): Reason {
   return { code: REASON.failed, subjects: [], detail };
 }
 
+function saveRefusal(error: unknown, detail: string): Reason {
+  return storageIsFull(error) ? reasonFor(REASON.storageFull) : failedBecause(detail);
+}
+
 function quotedName(name: string): string {
   return `"${name}"`;
 }
@@ -871,7 +875,7 @@ export class WorldSession implements IWorldSession {
       this.setWorldView(current, { save: "failed" });
       const fileError = `saving failed: ${errorText(error)}. The edits stay in this tab and are saved with the next change.`;
       this.update({ fileError });
-      reportRefused(this.outcomes, SAVE, failedBecause(fileError), "document");
+      reportRefused(this.outcomes, SAVE, saveRefusal(error, fileError), "document");
     }
   }
 
