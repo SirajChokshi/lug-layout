@@ -8,6 +8,7 @@
   --ref-gray-300: #c6c6c6;
   --ref-gray-400: #a6a6a6;
   --ref-gray-500: #7d7d7d;
+  --ref-gray-550: #646464;
   --ref-gray-600: #5e5e5e;
   --ref-gray-800: #333333;
   --ref-gray-900: #1e1e1e;
@@ -46,7 +47,7 @@
 
   --text-primary: var(--ref-gray-900);
   --text-secondary: var(--ref-gray-600);
-  --text-muted: var(--ref-gray-500);
+  --text-muted: var(--ref-gray-550);
   --text-disabled: var(--ref-gray-400);
   --text-on-accent: var(--ref-gray-0);
 

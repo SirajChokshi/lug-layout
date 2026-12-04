@@ -693,6 +693,10 @@ function unturned(placementLine: PlacementLine): boolean {
   return placementLine.kind !== "turn";
 }
 
+function shownInDetail(placementLine: PlacementLine): boolean {
+  return !showsLate(placementLine) && placementLine.kind !== "stage";
+}
+
 function clickText(tone: PlacementTone | undefined): string {
   if (tone === "refused") return "refused here";
   return tone === "waiting" ? "place when ready" : "place";
@@ -735,7 +739,7 @@ function placeView(snapshot: EditorSnapshot, name: string): HintView {
   const degrees = `${snapshot.ghostRot * DEGREES_PER_QUARTER_TURN}°`;
   const title = `Placing ${name}`;
   const lines = feedback?.lines ?? [];
-  const said = lines.filter((placementLine) => !showsLate(placementLine)).map(lineText);
+  const said = lines.filter(shownInDetail).map(lineText);
   const turn = lines.find((placementLine) => !unturned(placementLine));
   const tone =
     feedback?.tone === "refused" ? "warn" : feedback?.tone === "warns" ? "caution" : "place";
