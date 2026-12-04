@@ -6149,7 +6149,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.hoverZ = nearestStud(this.hitZ);
       }
       this.keptRoadSnap = null;
-      this.pendingTurns = ANY_TURN;
+      this.pendingTurns = this.snapTurnTakenHere() ? HELD_TURN : ANY_TURN;
       this.pendingTurnsAtX = nearestStud(this.hitX);
       this.pendingTurnsAtZ = nearestStud(this.hitZ);
       const snap = this.settleGhostHere();
