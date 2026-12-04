@@ -14,8 +14,8 @@ async function cameraView(page: Page): Promise<CameraView> {
   return JSON.parse((await page.locator("#camera-state").textContent()) ?? "{}");
 }
 
-async function settledView(page: Page): Promise<CameraView> {
-  await expect(page.locator("#camera-state")).toHaveAttribute("data-settled", "true");
+async function glideSettledView(page: Page): Promise<CameraView> {
+  await expect(page.locator("#camera-state")).toHaveAttribute("data-glide-settled", "true");
   return cameraView(page);
 }
 
@@ -23,9 +23,9 @@ async function zoomInThenFitAll(page: Page): Promise<{ close: number; framed: nu
   for (let press = 0; press < ZOOM_IN_PRESSES; press++) {
     await page.getByRole("button", { name: "Zoom in" }).click();
   }
-  const close = (await settledView(page)).distance;
+  const close = (await glideSettledView(page)).distance;
   await page.locator('[data-action="fit-all"]').click();
-  return { close, framed: (await settledView(page)).distance };
+  return { close, framed: (await glideSettledView(page)).distance };
 }
 
 test("Fit all in Play zooms out to the distance that frames the layout, with Follow on as with it off, and the camera keeps following the train", async ({
@@ -52,8 +52,12 @@ test("Fit all in Play zooms out to the distance that frames the layout, with Fol
   await follow.check();
   const followed = await zoomInThenFitAll(page);
   const before = await cameraView(page);
+  const glideSettledWhileFollowing = new Set<string | null>();
   await expect
     .poll(async () => {
+      glideSettledWhileFollowing.add(
+        await page.locator("#camera-state").getAttribute("data-glide-settled"),
+      );
       const now = await cameraView(page);
       return now.targetX !== before.targetX || now.targetZ !== before.targetZ;
     })
@@ -64,10 +68,12 @@ test("Fit all in Play zooms out to the distance that frames the layout, with Fol
     zoomedOutFollowed: followed.framed > followed.close,
     framedAlike: followed.framed === unfollowed.framed,
     following: await follow.isChecked(),
+    glideSettledWhileFollowing: [...glideSettledWhileFollowing],
   }).toEqual({
     zoomedOutUnfollowed: true,
     zoomedOutFollowed: true,
     framedAlike: true,
     following: true,
+    glideSettledWhileFollowing: ["true"],
   });
 });

@@ -191,12 +191,12 @@ function CameraState({ camera }: { readonly camera: IEditorCamera }) {
     if (!element) return;
     const view = camera.savedView();
     element.textContent = JSON.stringify(view);
-    let settled = !camera.animating();
-    element.dataset["settled"] = settled ? "true" : "false";
-    camera.onAnimationStart(() => {
-      if (!settled) return;
-      settled = false;
-      element.dataset["settled"] = "false";
+    let glideSettled = camera.glideSettled();
+    element.dataset["glideSettled"] = glideSettled ? "true" : "false";
+    camera.onGlideStart(() => {
+      if (!glideSettled) return;
+      glideSettled = false;
+      element.dataset["glideSettled"] = "false";
     });
     let frame = 0;
     const publish = (): void => {
@@ -204,16 +204,16 @@ function CameraState({ camera }: { readonly camera: IEditorCamera }) {
         camera.copyView(view);
         element.textContent = JSON.stringify(view);
       }
-      if (camera.animating() === settled) {
-        settled = !settled;
-        element.dataset["settled"] = settled ? "true" : "false";
+      if (camera.glideSettled() !== glideSettled) {
+        glideSettled = !glideSettled;
+        element.dataset["glideSettled"] = glideSettled ? "true" : "false";
       }
       frame = requestAnimationFrame(publish);
     };
     frame = requestAnimationFrame(publish);
     return () => {
       cancelAnimationFrame(frame);
-      camera.onAnimationStart(null);
+      camera.onGlideStart(null);
     };
   }, [camera]);
   return <pre id="camera-state" ref={dump} />;
