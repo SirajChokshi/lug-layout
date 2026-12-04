@@ -14247,7 +14247,7 @@ it("skips and reports the tiles a click would refuse, counts the tiles already h
     status: "partly-applied",
     headline: expect.stringMatching(/^Filled 3811 Baseplate 32 x 32.*, skipped 2 items$/u),
     detail: expect.stringMatching(
-      /overlaps Baseplate 32 x 32 in 3811 Baseplate 32 x 32.*; the same part is already there$/u,
+      /overlaps 3811 Baseplate 32 x 32, Green at stud -?\d+, -?\d+; the same part is already there$/u,
     ),
   });
   expect(undone).toEqual({
