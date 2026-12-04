@@ -1,14 +1,15 @@
+import type { PlacementKey } from "@brr/domain";
 import { BRICK_LDU, PLATE_LDU, STUD_LDU } from "@brr/math";
 import { reasonFor, type OutcomeStatus, type Reason, type Subject } from "@brr/schema/outcome";
 import type { GroundDirection, IEditorCamera } from "../camera/editor-camera.ts";
 import type { EditorSnapshot, IEditor } from "../edit/editor.ts";
 import { defaultTrackTool } from "../edit/track-edit-session.ts";
 import { placementModeSwitchEnabled, togglePlacementMode } from "../edit/placement-mode.ts";
-import type { ITrainPlay, PlaySnapshot } from "../play/train-play.ts";
+import { playing, type ITrainPlay, type PlaySnapshot } from "../play/train-play.ts";
 import { KEY_FOR_SLOT, type IHotbar } from "./hotbar.ts";
 import { chordMatches, type KeyChord, type KeyInput } from "./key-chord.ts";
 import { shellModeOffered, type ShellMode } from "./shell-mode.ts";
-import { REASON, SUBJECT, type ReasonCode } from "../outcomes/outcome-codes.ts";
+import { REASON, type ReasonCode } from "../outcomes/outcome-codes.ts";
 import {
   reportRefused,
   reportUnchanged,
@@ -16,7 +17,6 @@ import {
   type ReportedOutcome,
 } from "../outcomes/outcome-channel.ts";
 import type { OutcomeAction } from "../outcomes/outcome-text.ts";
-import { RUN_PLAY } from "../outcomes/actions.ts";
 import { emptyUndoReason } from "../outcomes/history-reasons.ts";
 
 export type NudgeId = "nudge-left" | "nudge-right" | "nudge-forward" | "nudge-back";
@@ -635,7 +635,6 @@ const NUDGE_SCREEN: Readonly<Record<NudgeId, readonly [number, number]>> = {
 
 const PAN_STEP_PX = 120;
 const ORBIT_STEP_PX = 52;
-const QUARTER_TURNS = 4;
 
 const SPECS = new Map(COMMANDS.map((spec) => [spec.id, spec]));
 
@@ -765,8 +764,23 @@ const CAMERA_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
   "toggle-grid",
 ]);
 
+const TOOL_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
+  "draw-track",
+  "measure",
+  "draw-tables",
+  "zone-tool",
+  "label-tool",
+  "ruler-tool",
+]);
+
 export function runsDuringPlay(id: CommandId): boolean {
-  return isShellCommand(id) || isPlayCommand(id) || CAMERA_COMMANDS.has(id) || id === "save";
+  return (
+    isShellCommand(id) ||
+    isPlayCommand(id) ||
+    CAMERA_COMMANDS.has(id) ||
+    TOOL_COMMANDS.has(id) ||
+    id === "save"
+  );
 }
 
 export interface CommandBlock {
@@ -841,13 +855,6 @@ function selectionUnits(selection: EditorSnapshot["selection"]): number {
   return selection ? selection.groups.length + selection.loose : 0;
 }
 
-function selectionSubjects(selection: EditorSnapshot["selection"]): Subject[] {
-  return (selection?.members ?? []).map((_, index) => ({
-    kind: SUBJECT.selection,
-    id: String(index),
-  }));
-}
-
 function selectionBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   if (snapshot.readOnly) return refused(REASON.readOnly);
   if (snapshot.selection === null) return nothingToDo(REASON.nothingSelected);
@@ -911,9 +918,7 @@ function throwSwitchBlocker(snapshot: EditorSnapshot): CommandBlock | null {
 
 function duplicateBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   if (snapshot.readOnly) return refused(REASON.readOnly);
-  const members = snapshot.selection?.members.length ?? 0;
-  if (members === 0) return nothingToDo(REASON.nothingSelected);
-  return members === 1 ? null : refused(REASON.selectOne, selectionSubjects(snapshot.selection));
+  return snapshot.selection === null ? nothingToDo(REASON.nothingSelected) : null;
 }
 
 function groupBlocker(snapshot: EditorSnapshot, grouping: boolean): CommandBlock | null {
@@ -978,7 +983,8 @@ export function commandBlocker(
   }
   if (snapshot.status !== "ready") return refused(REASON.editorLoading);
   if (isPlayCommand(id)) return playCommandBlocker(id, play);
-  if (play?.status === "running" && !runsDuringPlay(id)) return refused(REASON.playing);
+  if (play !== undefined && playing(play.status) && !runsDuringPlay(id))
+    return refused(REASON.playing);
   switch (id) {
     case "cancel":
       return cancelBlocker(snapshot);
@@ -1114,18 +1120,6 @@ export function reportBlockedCommand(
     : reportUnchanged(outcomes, action, block.reason);
 }
 
-function placeMoreLikeSelection(editor: IEditor, eventTimeMs: number): void {
-  const selected = editor.snapshot().selection?.primary;
-  if (!selected) return;
-  editor.chooseItem(selected.item);
-  if (selected.kind === "track") return;
-  const rot = selected.kind === "model" ? selected.rot : 0;
-  const turns = (rot - editor.snapshot().ghostRot + QUARTER_TURNS) % QUARTER_TURNS;
-  const direction = turns > QUARTER_TURNS / 2 ? -1 : 1;
-  const presses = direction === 1 ? turns : QUARTER_TURNS - turns;
-  for (let press = 0; press < presses; press++) editor.rotate(eventTimeMs, direction);
-}
-
 function studStep({ x, z }: GroundDirection): { readonly dx: number; readonly dz: number } {
   return Math.abs(x) >= Math.abs(z)
     ? { dx: Math.sign(x) * STUD_LDU + 0, dz: 0 }
@@ -1138,12 +1132,19 @@ function nudge(editor: IEditor, camera: IEditorCamera, id: NudgeId, eventTimeMs:
   editor.moveSelectionBy(dx, dz, eventTimeMs);
 }
 
+export function pickPlacement(editor: IEditor, camera: IEditorCamera, key: PlacementKey): void {
+  editor.selectPlacements([key]);
+  const box = editor.snapshot().selection?.box ?? editor.placementsBox([key]);
+  if (box) camera.focus(box);
+}
+
 export function runEditorAction(
   editor: IEditor,
   camera: IEditorCamera,
   id: EditorActionId,
   eventTimeMs: number,
 ): void {
+  editor.dismissSelectionNotes();
   switch (id) {
     case "cancel":
       editor.cancelGesture();
@@ -1218,7 +1219,7 @@ export function runEditorAction(
       editor.throwSelectedSwitches(eventTimeMs);
       return;
     case "duplicate":
-      placeMoreLikeSelection(editor, eventTimeMs);
+      editor.placeMoreLikeSelection(eventTimeMs);
       return;
     case "copy":
       editor.copySelection();
@@ -1358,31 +1359,17 @@ export function runCommand(
     return false;
   }
   if (match.id === "pick-slot") hotbar.pick(match.slot);
-  else if (isPlayCommand(match.id)) runPlayAction(editor, play, outcomes, match.id);
+  else if (isPlayCommand(match.id)) runPlayAction(play, match.id);
   else runEditorAction(editor, camera, match.id, eventTimeMs);
   return true;
 }
 
-export function startPlay(editor: IEditor, play: ITrainPlay, outcomes: IOutcomes): void {
-  if (editor.snapshot().studChecks > 0) {
-    reportRefused(outcomes, RUN_PLAY, reasonFor(REASON.studChecks));
-    return;
-  }
-  editor.chooseItem(null);
-  void play.start();
-}
-
-export function runPlayAction(
-  editor: IEditor,
-  play: ITrainPlay,
-  outcomes: IOutcomes,
-  id: PlayCommandId,
-): void {
+export function runPlayAction(play: ITrainPlay, id: PlayCommandId): void {
   const { status, targetLduPerS } = play.snapshot();
   switch (id) {
     case "play":
-      if (status === "running") play.stop();
-      else startPlay(editor, play, outcomes);
+      if (status === "idle") void play.start();
+      else play.stop();
       return;
     case "throttle-up":
       play.drive(targetLduPerS + PLAY_THROTTLE_STEP_LDU_PER_S);

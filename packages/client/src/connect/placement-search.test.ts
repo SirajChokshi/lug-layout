@@ -1545,9 +1545,11 @@ class LiveWorld {
 
   everyModelChecked(removed: ReadonlySet<number>): unknown {
     const report = new MateReport();
+    const canStrand = (placement: number): boolean =>
+      !removed.has(placement) && !this.restsOnTable(placement);
     const mated: Array<readonly [number, Listed]> = [];
     for (const [placement, entry] of this.listed) {
-      if (removed.has(placement)) continue;
+      if (!canStrand(placement)) continue;
       this.search.evaluate(entry.piece.connectors, entry.pose, report);
       if (report.count > 0) mated.push([placement, entry]);
     }
@@ -1558,7 +1560,7 @@ class LiveWorld {
     return this.search.withdrawn(removed, () => {
       for (const [placement, entry] of lowestFirst) {
         this.search.evaluate(entry.piece.connectors, entry.pose, report);
-        if (report.count === 0 && !this.restsOnTable(placement)) return stranded(placement);
+        if (report.count === 0) return stranded(placement);
       }
       return { kind: "none" };
     });
