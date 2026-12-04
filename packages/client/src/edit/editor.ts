@@ -84,6 +84,7 @@ import {
   outlinesOverlap,
   GENDER_MALE,
   NO_SHAPE,
+  NO_OBSTACLE,
   CandidatePoses,
   type ModelConnectors,
   type TrackEnd,
@@ -247,10 +248,12 @@ import {
   clashOut,
 } from "../trains/part-clash.ts";
 import {
+  BARE_TABLE,
   placementChoice,
   type IPlacementSearch,
   type PlacementChoice,
   type PlacementWindow,
+  type TableCellCovered,
 } from "../connect/placement-search.ts";
 import {
   thirdPartyRefusal,
@@ -296,7 +299,7 @@ import {
   PRECISE_RADIUS,
   RESTS_ON_TABLE_Y_PLATES,
 } from "./cursor-pick.ts";
-import { PlanFacts } from "./plan-facts.ts";
+import { PlanFacts, type PlanTrackFacts, type TrackOverlap } from "./plan-facts.ts";
 import { RealElementsCheck, type RealElementsView } from "./real-elements-check.ts";
 import {
   OBSTACLE_RECT_FLOATS,
@@ -508,6 +511,8 @@ export interface RoadIssueView {
   readonly from: number;
   readonly to: number;
   readonly topLdu: number;
+  readonly cells: number;
+  readonly frame: WorldBox;
 }
 
 export interface RoadJoinView {
@@ -515,9 +520,11 @@ export interface RoadJoinView {
   readonly placements: number;
   readonly joinedCells: number;
   readonly openCells: number;
+  readonly flushCells: number;
   readonly mismatchedCells: number;
   readonly overlaps: number;
   readonly issues: ReadonlyArray<RoadIssueView>;
+  readonly toLookAt: ReadonlyArray<RoadIssueView>;
 }
 
 export type RoadSnapState = "snapped" | "free" | "mismatched" | "refused";
@@ -1146,9 +1153,11 @@ const EMPTY_ROADS: RoadJoinView = {
   placements: 0,
   joinedCells: 0,
   openCells: 0,
+  flushCells: 0,
   mismatchedCells: 0,
   overlaps: 0,
   issues: [],
+  toLookAt: [],
 };
 
 function markerBox(segment: RoadEdgeSegment): EdgeMarker["box"] {
@@ -1412,6 +1421,25 @@ function roadPartnerView(meeting: RoadMeeting, row: number, item: string | null)
     ends: meeting.ends[row] ?? 0,
     stepped: meeting.stepped[row] ?? 0,
     stepPlates: stepPlatesOf(meeting, row),
+  };
+}
+
+function roadIssueOf(
+  segment: RoadEdgeSegment,
+  status: RoadIssueView["status"],
+  model: PlacedModel,
+): RoadIssueView {
+  const { minX, minY, minZ, maxX, maxY, maxZ } = model.box;
+  return {
+    status,
+    item: model.placeable.id,
+    side: segment.side,
+    line: segment.line,
+    from: segment.from,
+    to: segment.to,
+    topLdu: segment.topLdu,
+    cells: (segment.to - segment.from) / STUD_LDU,
+    frame: { minX, minY, minZ, maxX, maxY, maxZ },
   };
 }
 
@@ -2102,7 +2130,8 @@ export class Editor implements IEditor, IEditedWorld {
   private mappingRequested = false;
   private trackSupportError: string | null = null;
   private trackSupportLoad: Promise<void> | null = null;
-  private readonly liveRoads = new LiveRoads();
+  private readonly roadSurroundings = new PlacedSurroundings(() => this.placed);
+  private readonly liveRoads = new LiveRoads(this.roadSurroundings);
   private readonly joinMarkers = new WeakMap<RoadEdgeSegment, EdgeMarker>();
   private placedRoads: PlacedRoads = this.liveRoads.placedRoads;
   private keptRoadSnap: KeptRoadSnap | null = null;
@@ -2117,13 +2146,16 @@ export class Editor implements IEditor, IEditedWorld {
   };
   private readonly roadFit = new RoadFit();
   private readonly roadMeeting = new RoadMeeting();
-  private readonly roadSurroundings = new PlacedSurroundings(() => this.placed);
   private metRoads: MetRoads | null = null;
   private readonly noteNeighbours: PlacedModel[] = [];
   private readonly restingModels: PlacedModel[] = [];
   private readonly tileModels: PlacedModel[] = [];
   private readonly restingTop = new Float64Array(1);
   private readonly solidProbe: SolidProbe = { placeable: null, x: 0, z: 0, rot: 0, yPlates: 0 };
+  private readonly planTrack: PlanTrackFacts = {
+    overlapOf: (model, mated) => this.trackOverlapOf(model, mated),
+    tableCovered: (model) => this.tableCoveredUnder(model),
+  };
   private readonly probeSeatsStud = (cellX: number, cellZ: number, baseLdu: number): boolean => {
     const { placeable, x, z, rot, yPlates } = this.solidProbe;
     return (
@@ -2249,6 +2281,7 @@ export class Editor implements IEditor, IEditedWorld {
       },
       catalog,
       RESTS_ON_TABLE_Y_PLATES,
+      this.planTrack,
     );
     this.realElements = new RealElementsCheck(loader, catalog, EDITOR_LOD);
     plans.checkConnectionsWith((key, dxLdu, dzLdu) =>
@@ -2843,6 +2876,10 @@ export class Editor implements IEditor, IEditedWorld {
     this.facts.noteReplaced(view.removed, view.added);
     this.refreshRoads();
     const carriedTrackChanged = this.syncModelTrack();
+    if (carriedTrackChanged) {
+      this.facts.noteTrackChanged();
+      this.queueFactFlush();
+    }
     this.refreshTrains();
     if (this.active === pending) this.holdChecked(checked);
     this.placeGhost();
@@ -4616,11 +4653,13 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const surroundings = this.roadSurroundings;
     surroundings.met.clear();
+    surroundings.recording = true;
     const meeting = this.placedRoads.network.describe(
       this.reusedRoadProbe(surface, pose),
       surroundings,
       this.roadMeeting,
     );
+    surroundings.recording = false;
     const partners: RoadPartnerView[] = [];
     for (let row = 0; row < meeting.rows; row++) {
       const id = meeting.partner[row] ?? UNNAMED_PARTNER;
@@ -4628,6 +4667,7 @@ export class Editor implements IEditor, IEditedWorld {
         id === UNNAMED_PARTNER ? null : (this.liveRoads.modelOf(id) ?? surroundings.met.get(id));
       partners.push(roadPartnerView(meeting, row, model?.placeable.id ?? null));
     }
+    surroundings.met.clear();
     this.metRoads = {
       surface,
       x: pose.x,
@@ -5231,6 +5271,27 @@ export class Editor implements IEditor, IEditedWorld {
   ): TrackBlockView | null {
     const drawing = this.trackWorld.drawing();
     if (!drawing) return null;
+    const pieces = this.probedTrack(drawing, placeable, x, z, rot, yPlates);
+    if (pieces === null) return null;
+    this.trackWorld.ensureObstacles();
+    return drawing.modelBlocker(
+      this.solidRectsIn,
+      pieces,
+      skip.moving,
+      skip.owners,
+      this.probeSeatsStud,
+      this.probeTakesStud,
+    );
+  }
+
+  private probedTrack(
+    drawing: TrackDrawing,
+    placeable: Placeable,
+    x: number,
+    z: number,
+    rot: number,
+    yPlates: number,
+  ): ReadonlyArray<FramedTrackPiece> | null {
     const track = this.trackWorld.modelTrack(placeable);
     const carried = track && (track.pieces.length > 0 || track.runs.length > 0) ? track : null;
     const frame = carried ? latticeFrame(x, z, rot) : null;
@@ -5244,21 +5305,60 @@ export class Editor implements IEditor, IEditedWorld {
     if (pieces.length === 0 && drawing.pieceCount + this.trackWorld.carriedModels().length === 0) {
       return null;
     }
-    this.trackWorld.ensureObstacles();
     const probe = this.solidProbe;
     probe.placeable = placeable;
     probe.x = x;
     probe.z = z;
     probe.rot = rot;
     probe.yPlates = yPlates;
-    return drawing.modelBlocker(
+    return pieces;
+  }
+
+  private trackOverlapOf(model: PlacedModel, mated: ReadonlySet<PlacedModel>): TrackOverlap | null {
+    const drawing = this.trackWorld.drawing();
+    if (!drawing) return null;
+    const { x, z, rot, yPlates } = model.handle;
+    const pieces = this.probedTrack(drawing, model.placeable, x, z, rot, yPlates);
+    if (pieces === null) return null;
+    const placement = drawing.modelTrackPlacement(
       this.solidRectsIn,
       pieces,
-      skip.moving,
-      skip.owners,
+      this.carriedBy(drawing, [model, ...mated]),
       this.probeSeatsStud,
-      this.probeTakesStud,
     );
+    if (placement === NO_OBSTACLE) return null;
+    if (placement < drawing.pieceCount) return { kind: "laid", piece: placement };
+    const carrier = this.carrierOf(placement - drawing.pieceCount);
+    return carrier === null ? null : { kind: "carried", carrier };
+  }
+
+  private tableCoveredUnder(model: PlacedModel): TableCellCovered {
+    const drawing = this.trackWorld.drawing();
+    if (!drawing || drawing.pieceCount + this.trackWorld.carriedModels().length === 0) {
+      return BARE_TABLE;
+    }
+    const own = this.carriedBy(drawing, [model]);
+    return (cellX, cellZ) => drawing.coversTableCell(cellX, cellZ, RESTS_ON_TABLE_Y_PLATES, own);
+  }
+
+  private carriedBy(
+    drawing: TrackDrawing,
+    models: ReadonlyArray<PlacedModel>,
+  ): ReadonlySet<number> {
+    const pieces = new Set<number>();
+    for (const model of models) {
+      const [first, last] = this.trackWorld.carriedRange(model) ?? [0, 0];
+      for (let carried = first; carried < last; carried++) pieces.add(drawing.pieceCount + carried);
+    }
+    return pieces;
+  }
+
+  private carrierOf(carried: number): PlacedModel | null {
+    for (const model of this.trackWorld.carriedModels()) {
+      const [first, last] = this.trackWorld.carriedRange(model) ?? [0, 0];
+      if (carried >= first && carried < last) return model;
+    }
+    return null;
   }
 
   private trackSkip(
@@ -5562,12 +5662,15 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const hasTrack = this.trackWorld.drawing() !== null;
     const trackRows = trackChanged && hasTrack;
+    if (trackChanged || carriedTrackChanged) this.facts.noteTrackChanged();
     if (worldChanged || trackRows) {
       const delta = this.planDelta;
       delta.reset();
       if (worldChanged) this.appendModelView(delta, view);
       if (trackRows) appendTrackChange(delta, this.trackWorld, edit.track);
       else if (carriedTrackChanged) this.trackWorld.writeIssues(delta);
+      if (!worldChanged)
+        writeModelUpdates(delta, this.factUpdates, this.facts.flush(this.factUpdates));
       this.plans.apply(delta);
     }
     if (view.added.length + view.removed.length > 0) this.trackWorld.invalidateObstacles();
@@ -5690,39 +5793,85 @@ export class Editor implements IEditor, IEditedWorld {
 
   private refreshRoads(): void {
     const started = performance.now();
-    const roadModels = this.placed.models().filter((model) => model.placeable.road !== null);
-    if (sameModels(roadModels, this.liveRoads.models)) return;
-    this.liveRoads.refresh(roadModels);
-    this.trackWorld.setRoads(this.liveRoads.placements);
-    this.placedRoads = this.liveRoads.placedRoads;
-    this.facts.noteRoads(this.liveRoads.report, roadModels);
+    const models = this.placed.models();
+    const roadModels = models.filter((model) => model.placeable.road !== null);
+    const roadsChanged = !sameModels(roadModels, this.liveRoads.models);
+    const besideChanged = this.liveRoads.noteSurroundings(models);
+    if (!roadsChanged && !besideChanged) return;
+    if (roadsChanged) {
+      this.liveRoads.refresh(roadModels);
+      this.trackWorld.setRoads(this.liveRoads.placements);
+      this.placedRoads = this.liveRoads.placedRoads;
+      this.facts.noteRoads(this.liveRoads.report, roadModels);
+    } else {
+      this.liveRoads.retally();
+    }
     const checkMs = performance.now() - started;
     this.showMarkers();
     const report = this.liveRoads.report;
-    const issues: RoadIssueView[] = [];
-    for (const segment of report.segments) {
-      if (segment.status === "joined" || issues.length >= LISTED_ROAD_ISSUES) continue;
-      issues.push({
-        status: segment.status,
-        item: this.liveRoads.modelOf(segment.placement)?.placeable.id ?? "",
-        side: segment.side,
-        line: segment.line,
-        from: segment.from,
-        to: segment.to,
-        topLdu: segment.topLdu,
-      });
-    }
     this.update({
       roads: {
         checkMs,
         placements: report.placements,
         joinedCells: report.joinedCells,
         openCells: report.openCells,
+        flushCells: report.flushCells,
         mismatchedCells: report.mismatchedCells,
         overlaps: report.overlaps.length,
-        issues,
+        issues: this.roadIssues(report),
+        toLookAt: [
+          ...this.roadEdgesToLookAt(report, "mismatch"),
+          ...this.roadEdgesToLookAt(report, "open"),
+        ].slice(0, LISTED_ROAD_ISSUES),
       },
     });
+  }
+
+  private roadIssues(report: RoadJoinReport): ReadonlyArray<RoadIssueView> {
+    const issues: RoadIssueView[] = [];
+    for (const segment of report.segments) {
+      const { status } = segment;
+      if (status === "joined" || status === "flush" || issues.length >= LISTED_ROAD_ISSUES)
+        continue;
+      const model = this.liveRoads.modelOf(segment.placement);
+      if (!model) continue;
+      issues.push(roadIssueOf(segment, status, model));
+    }
+    return issues;
+  }
+
+  private roadEdgesToLookAt(
+    report: RoadJoinReport,
+    status: RoadIssueView["status"],
+  ): ReadonlyArray<RoadIssueView> {
+    const issues: RoadIssueView[] = [];
+    const placements: number[] = [];
+    for (const segment of report.segments) {
+      if (segment.status !== status) continue;
+      if (status === "open" && !this.liveRoads.endsItsRoad(segment)) continue;
+      const model = this.liveRoads.modelOf(segment.placement);
+      if (!model) continue;
+      const at = issues.findIndex(
+        (issue, i) =>
+          placements[i] === segment.placement &&
+          issue.side === segment.side &&
+          issue.line === segment.line &&
+          issue.topLdu === segment.topLdu,
+      );
+      const known = issues[at];
+      if (known) {
+        issues[at] = {
+          ...known,
+          from: Math.min(known.from, segment.from),
+          to: Math.max(known.to, segment.to),
+          cells: known.cells + (segment.to - segment.from) / STUD_LDU,
+        };
+      } else if (issues.length < LISTED_ROAD_ISSUES) {
+        issues.push(roadIssueOf(segment, status, model));
+        placements.push(segment.placement);
+      }
+    }
+    return issues;
   }
 
   private refreshTrains(): void {

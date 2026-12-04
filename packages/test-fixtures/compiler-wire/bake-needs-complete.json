@@ -1,0 +1,85 @@
+{
+  "reply": {"status":"complete"},
+  "request": {
+    "library": {
+      "absent": [
+        "1-8cyli.dat",
+        "1-8edge.dat",
+        "2-4cyli.dat",
+        "2-4edge.dat",
+        "8/1-4cyli.dat",
+        "8/1-4edge.dat",
+        "8/2-4cyli.dat",
+        "8/2-4edge.dat",
+        "box4t.dat",
+        "box5.dat",
+        "p/8/8/1-4cyli.dat",
+        "p/8/8/1-4edge.dat",
+        "p/8/8/2-4cyli.dat",
+        "p/8/8/2-4edge.dat",
+        "parts/1-8cyli.dat",
+        "parts/1-8edge.dat",
+        "parts/2-4cyli.dat",
+        "parts/2-4edge.dat",
+        "parts/8/1-4cyli.dat",
+        "parts/8/1-4edge.dat",
+        "parts/8/2-4cyli.dat",
+        "parts/8/2-4edge.dat",
+        "parts/box4t.dat",
+        "parts/box5.dat"
+      ],
+      "files": [
+        {"bytes":[1070,806],"path":"p/1-8cyli.dat"},
+        {"bytes":[1876,480],"path":"p/1-8edge.dat"},
+        {"bytes":[2356,1543],"path":"p/2-4cyli.dat"},
+        {"bytes":[3899,683],"path":"p/2-4edge.dat"},
+        {"bytes":[4582,550],"path":"p/8/1-4cyli.dat"},
+        {"bytes":[5132,348],"path":"p/8/1-4edge.dat"},
+        {"bytes":[5480,763],"path":"p/8/2-4cyli.dat"},
+        {"bytes":[6243,406],"path":"p/8/2-4edge.dat"},
+        {"bytes":[6649,963],"path":"p/box4t.dat"},
+        {"bytes":[7612,963],"path":"p/box5.dat"}
+      ],
+      "key": "compiler-wire-corpus"
+    },
+    "records": {
+      "files": [
+        {"bytes":[8575,7978],"reference":"3001.dat"},
+        {"bytes":[16553,149],"reference":"corpus-wide.dat"}
+      ],
+      "key": "compiler-wire-corpus-records",
+      "references": ["3001.dat","corpus-wide.dat"]
+    },
+    "request": {
+      "op": "bakeNeeds",
+      "studPrimitives": ["stud.dat","stud2.dat","stud2a.dat","stud9.dat","stud10.dat","stud15.dat"],
+      "vehicles": {
+        "railHeads": [
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:74746"},
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75541-f1"},
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75541-f2"},
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75542-f1"},
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75542-f2"},
+          {"inner":"46.9","outer":"53.1","railPart":"ldraw:53401"},
+          {"inner":"46.75","outer":"53.75","railPart":"ldraw:32087"}
+        ]
+      }
+    },
+    "segments": {
+      "drawn": [198,3],
+      "faceCaps": [519,21],
+      "faceDirections": [477,21],
+      "faceGenders": [498,21],
+      "faceGroups": [561,64],
+      "faceParts": [201,12],
+      "faceSectionCodes": [713,21],
+      "faceSectionLengths": [902,168],
+      "faceSectionSizes": [734,168],
+      "faceSectionStarts": [625,88],
+      "faceSixteenths": [225,252],
+      "faceSlides": [540,21],
+      "faceStarts": [213,12],
+      "source": [0,198]
+    }
+  }
+}
