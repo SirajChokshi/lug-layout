@@ -279,7 +279,7 @@ import {
   type ViewUpdate,
 } from "./placed-chunks.ts";
 import { modelKey, pieceKey, trainKey, withActivePlan } from "./kept-selection.ts";
-import { unseatedReason } from "./layout-reasons.ts";
+import { heightApartReason, unseatedReason } from "./layout-reasons.ts";
 import type { Placeable } from "./placeable.ts";
 import {
   AssistSession,
@@ -1566,14 +1566,13 @@ function layoutMembers(pieces: ReadonlyArray<LayoutPiece>, layer: number): Layou
   const members: ModelMember[] = [];
   const offLattice: string[] = [];
   const leftOut: string[] = [];
-  for (const { refId, placeable } of pieces) {
+  for (const { refId, placeable, placedAt } of pieces) {
     const [shiftX, shiftY, shiftZ] = placeable.frameShift;
     const plates = (anchorY - shiftY) / PLATE_LDU;
     const yPlates = Math.round(plates);
     if (Math.abs(plates - yPlates) * PLATE_LDU > IDENTIFICATION_ACCEPTED_DEVIATION_LDU) {
-      leftOut.push(
-        `${placeable.label}: its height isn't a whole number of plates from ${anchor.placeable.label}'s`,
-      );
+      const reason = heightApartReason(anchorY - shiftY, placedAt, anchor.placeable.label);
+      leftOut.push(`${placeable.label}: ${reason}`);
       continue;
     }
     const x = anchorX - shiftX + 0;

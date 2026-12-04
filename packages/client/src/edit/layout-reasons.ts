@@ -1,5 +1,5 @@
 import type { AuthoredPlacement, AuthoredTurn } from "@brr/import";
-import { IDENTIFICATION_ACCEPTED_DEVIATION_LDU } from "@brr/math";
+import { IDENTIFICATION_ACCEPTED_DEVIATION_LDU, PLATE_LDU } from "@brr/math";
 
 const AXES = 3;
 const X = 0;
@@ -58,6 +58,17 @@ function offWholeLdu(ldu: number): number {
 function betweenWholeLdu(ldu: number, axis: string): ReadonlyArray<string> {
   const off = offWholeLdu(ldu);
   return off > IDENTIFICATION_ACCEPTED_DEVIATION_LDU ? [`${shown(off)} LDU in ${axis}`] : [];
+}
+
+export function heightApartReason(
+  apartLdu: number,
+  placedAt: AuthoredPlacement | null,
+  anchorLabel: string,
+): string {
+  const side = apartLdu < 0 ? "below" : "above";
+  const ldu = Math.abs(apartLdu);
+  const at = placedAt === null ? "" : `, at y = ${shown(placedAt.position[Y])}`;
+  return `sits ${shown(ldu)} LDU (${shown(ldu / PLATE_LDU)} plates) ${side} ${anchorLabel}, between whole plates${at}`;
 }
 
 export function unseatedReason(
