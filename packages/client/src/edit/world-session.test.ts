@@ -539,6 +539,10 @@ function deleteDatabase(factory: IDBFactory, name: string): Promise<void> {
 }
 
 describe("print sheet sets", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("count as unsaved work while a write is in flight and not once it settles, and tell other tabs of the stored write once", async () => {
     const { session, repository, saves, sheetSets } = await sessionWithHeldSheetSets();
 
@@ -613,6 +617,28 @@ describe("print sheet sets", () => {
     await vi.waitFor(() =>
       expect(reloadedSets.sets("plan-0").map((set) => set.name)).toEqual(names),
     );
+  });
+
+  it("reach other tabs in one notice when a save that only moved the camera stores a world the browser cleared again", async () => {
+    const factory = new IDBFactory();
+    const { session, container } = await sessionOnIndexedDb(factory);
+    const sheetSets = container.get(SHEET_SETS);
+    const yard = sheetSets.add("plan-0");
+    sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const id = session.view().world?.id ?? "";
+    await deleteDatabase(factory, worldDatabaseName(id));
+    const told = vi.spyOn(container.get(WORLD_SAVES), "announce");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+
+    container.get(EDITOR_CAMERA).orbit(5, 0);
+    session.pollCamera();
+    await vi.waitFor(() =>
+      expect(session.view().fileError).toMatch(/^This browser cleared the saved copy/u),
+    );
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("saved"));
+
+    expect(told.mock.calls.map(([world]) => world)).toEqual([id]);
   });
 
   it("say in plain words, beside the cleared-copy notice, that a world saved again from the tab couldn't store its print sheets, keep the notice through a Retry that fails again, and store them on a Retry with room", async () => {
