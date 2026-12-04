@@ -44,7 +44,7 @@ import { TRACK_END_GROUP_ORDER, TRACK_END_RENDER_ORDER } from "./render-orders.t
 
 export const TRACK_END_ARROW_LENGTH_LDU = 30;
 
-export type TrackEndScale = (marker: TrackEndMarker) => number;
+export type TrackEndScale = (marker: TrackEndMarker, out: Float64Array) => void;
 
 const TRACK_END_COLORS: Readonly<Record<TrackEndKind, number>> = {
   open: CUE_END_OPEN_SRGB,
@@ -87,6 +87,39 @@ const ARROW_SLOT_FLOATS = SLOT_PART_OFFSET + 1;
 const ENDS_GROUP_WORLD = new Matrix4();
 const NATURAL_SIZE_SCALE = 1;
 const PART_LOCAL = new Matrix4();
+const TURN_FLOATS = 9;
+
+function writeNormalMatrix(world: Matrix4, normal: Matrix3): void {
+  const me = world.elements;
+  const n11 = me[0] ?? 0;
+  const n21 = me[1] ?? 0;
+  const n31 = me[2] ?? 0;
+  const n12 = me[4] ?? 0;
+  const n22 = me[5] ?? 0;
+  const n32 = me[6] ?? 0;
+  const n13 = me[8] ?? 0;
+  const n23 = me[9] ?? 0;
+  const n33 = me[10] ?? 0;
+  const t11 = n33 * n22 - n32 * n23;
+  const t12 = n32 * n13 - n33 * n12;
+  const t13 = n23 * n12 - n22 * n13;
+  const det = n11 * t11 + n21 * t12 + n31 * t13;
+  const te = normal.elements;
+  if (det === 0) {
+    te.fill(0);
+    return;
+  }
+  const detInv = 1 / det;
+  te[0] = t11 * detInv;
+  te[1] = t12 * detInv;
+  te[2] = t13 * detInv;
+  te[3] = (n31 * n23 - n33 * n21) * detInv;
+  te[4] = (n33 * n11 - n31 * n13) * detInv;
+  te[5] = (n21 * n13 - n23 * n11) * detInv;
+  te[6] = (n32 * n21 - n31 * n22) * detInv;
+  te[7] = (n31 * n12 - n32 * n11) * detInv;
+  te[8] = (n22 * n11 - n21 * n12) * detInv;
+}
 
 const VERTEX_PART = "vertexPart";
 const VERTEX_RIM = "vertexRim";
@@ -343,12 +376,12 @@ export class TrackEndArrows {
   private records = new Float32Array(0);
   private worlds = new Float64Array(0);
   private caps = new Float64Array(0);
+  private turns = new Float64Array(0);
+  private readonly scale = new Float64Array(1);
   private slots = new SlotBuffer(new Float32Array(0), ARROW_SLOT_FLOATS);
   private rimOrderedFor: Camera | null = null;
-  private readonly arrowPosition = new Vector3();
   private readonly arrowTurn = new Euler();
   private readonly arrowQuaternion = new Quaternion();
-  private readonly arrowScale = new Vector3();
   private readonly arrowLocal = new Matrix4();
   private readonly arrowWorld = new Matrix4();
   private readonly partWorld = new Matrix4();
@@ -385,7 +418,7 @@ export class TrackEndArrows {
     const items = this.arrowCount * PARTS_PER_ARROW;
     if (items > this.slots.count) this.reserve(items);
     for (let arrow = 0; arrow < this.arrowCount; arrow++) {
-      const { kind, widthLdu } = markerAt(markers, arrow);
+      const { kind, headingRadians, widthLdu } = markerAt(markers, arrow);
       this.caps[arrow] =
         widthLdu === null
           ? Number.POSITIVE_INFINITY
@@ -393,6 +426,7 @@ export class TrackEndArrows {
               NATURAL_SIZE_SCALE,
               widthLdu / (this.template.headPlanExtents[this.headParts[kind]] ?? 0),
             );
+      this.writeTurn(arrow, headingRadians);
       const color = this.kindColors[kind];
       for (let slot = HEAD_SLOT; slot <= POST_SLOT; slot++) {
         const recordOffset = (arrow * PARTS_PER_ARROW + slot) * ARROW_SLOT_FLOATS;
@@ -410,17 +444,13 @@ export class TrackEndArrows {
     this.rimOrderedFor = null;
     for (let arrow = 0; arrow < this.arrowCount; arrow++) {
       const marker = markerAt(this.markers, arrow);
-      this.arrowPosition.set(marker.xLdu - renderOriginX, marker.yLdu, marker.zLdu - renderOriginZ);
-      this.arrowTurn.set(0, -marker.headingRadians, 0);
-      this.arrowQuaternion.setFromEuler(this.arrowTurn);
-      const capped = Math.min(this.scaleOf(marker), this.caps[arrow] ?? Number.POSITIVE_INFINITY);
-      this.arrowScale.x = capped;
-      this.arrowScale.y = capped;
-      this.arrowScale.z = capped;
-      this.arrowLocal.compose(this.arrowPosition, this.arrowQuaternion, this.arrowScale);
+      this.scaleOf(marker, this.scale);
+      const cap = this.caps[arrow] ?? Number.POSITIVE_INFINITY;
+      if (cap < (this.scale[0] ?? 1)) this.scale[0] = cap;
+      this.composeArrow(arrow, marker, renderOriginX, renderOriginZ);
       this.arrowWorld.multiplyMatrices(ENDS_GROUP_WORLD, this.arrowLocal);
       this.partWorld.multiplyMatrices(this.arrowWorld, PART_LOCAL);
-      this.partNormal.getNormalMatrix(this.partWorld);
+      writeNormalMatrix(this.partWorld, this.partNormal);
       const world = this.partWorld.elements;
       for (let f = 0; f < MATRIX4_FLOATS; f++) {
         this.worlds[arrow * MATRIX4_FLOATS + f] = world[f] ?? 0;
@@ -430,6 +460,62 @@ export class TrackEndArrows {
         writeSlotMatrices(this.records, recordOffset, this.partWorld, this.partNormal);
       }
     }
+  }
+
+  private writeTurn(arrow: number, headingRadians: number): void {
+    this.arrowTurn.set(0, -headingRadians, 0);
+    const { x, y, z, w } = this.arrowQuaternion.setFromEuler(this.arrowTurn);
+    const x2 = x + x;
+    const y2 = y + y;
+    const z2 = z + z;
+    const xx = x * x2;
+    const xy = x * y2;
+    const xz = x * z2;
+    const yy = y * y2;
+    const yz = y * z2;
+    const zz = z * z2;
+    const wx = w * x2;
+    const wy = w * y2;
+    const wz = w * z2;
+    const turns = this.turns;
+    const at = arrow * TURN_FLOATS;
+    turns[at] = 1 - (yy + zz);
+    turns[at + 1] = xy + wz;
+    turns[at + 2] = xz - wy;
+    turns[at + 3] = xy - wz;
+    turns[at + 4] = 1 - (xx + zz);
+    turns[at + 5] = yz + wx;
+    turns[at + 6] = xz + wy;
+    turns[at + 7] = yz - wx;
+    turns[at + 8] = 1 - (xx + yy);
+  }
+
+  private composeArrow(
+    arrow: number,
+    marker: TrackEndMarker,
+    renderOriginX: number,
+    renderOriginZ: number,
+  ): void {
+    const turns = this.turns;
+    const at = arrow * TURN_FLOATS;
+    const scale = this.scale[0] ?? 1;
+    const te = this.arrowLocal.elements;
+    te[0] = (turns[at] ?? 0) * scale;
+    te[1] = (turns[at + 1] ?? 0) * scale;
+    te[2] = (turns[at + 2] ?? 0) * scale;
+    te[3] = 0;
+    te[4] = (turns[at + 3] ?? 0) * scale;
+    te[5] = (turns[at + 4] ?? 0) * scale;
+    te[6] = (turns[at + 5] ?? 0) * scale;
+    te[7] = 0;
+    te[8] = (turns[at + 6] ?? 0) * scale;
+    te[9] = (turns[at + 7] ?? 0) * scale;
+    te[10] = (turns[at + 8] ?? 0) * scale;
+    te[11] = 0;
+    te[12] = marker.xLdu - renderOriginX;
+    te[13] = marker.yLdu;
+    te[14] = marker.zLdu - renderOriginZ;
+    te[15] = 1;
   }
 
   private orderSlots(camera: Camera): void {
@@ -452,6 +538,7 @@ export class TrackEndArrows {
     this.records = new Float32Array(capacity * ARROW_SLOT_FLOATS);
     this.worlds = new Float64Array((capacity / PARTS_PER_ARROW) * MATRIX4_FLOATS);
     this.caps = new Float64Array(capacity / PARTS_PER_ARROW);
+    this.turns = new Float64Array((capacity / PARTS_PER_ARROW) * TURN_FLOATS);
     this.slots = new SlotBuffer(new Float32Array(capacity * ARROW_SLOT_FLOATS), ARROW_SLOT_FLOATS);
     this.projection.reserve(capacity);
     const previous = this.mesh.geometry;
