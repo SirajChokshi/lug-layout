@@ -359,7 +359,7 @@ fn turning_both_modules_together_turns_every_pin_with_them_and_keeps_its_holes()
             out.completions
                 .iter()
                 .map(|c| {
-                    let [x, y, z] = c.origin();
+                    let [x, y, z] = c.origin().expect("a completion is within reach");
                     let (bx, bz) = back.rotate(x, z);
                     (
                         scene.name(c.part).to_string(),

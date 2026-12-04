@@ -17,6 +17,7 @@ pub const UNKNOWN_PART: i32 = -9;
 pub const PLACED_TWICE: i32 = -10;
 pub const UNKNOWN_PLACEMENT: i32 = -11;
 pub const BAD_POSE: i32 = -12;
+pub const POSE_OUT_OF_REACH: i32 = -13;
 const PROPOSAL_HEADER_WORDS: usize = 2;
 const COMPLETION_WORDS: usize = 18;
 const UNMET_WORDS: usize = 4;
@@ -74,6 +75,7 @@ impl State {
             WorldError::UnknownPart(_) => UNKNOWN_PART,
             WorldError::PlacedTwice(_) => PLACED_TWICE,
             WorldError::UnknownPlacement(_) => UNKNOWN_PLACEMENT,
+            WorldError::PoseOutOfReach(_) => POSE_OUT_OF_REACH,
         }
     }
 
@@ -623,7 +625,9 @@ mod tests {
             let Some(held) = world.held else {
                 return;
             };
-            let (x, y, z) = held.pose.origin_sixteenths();
+            let Some((x, y, z)) = held.pose.origin_sixteenths() else {
+                return;
+            };
             let last = held.faces.len() as u32 - 1;
             out.completions.push(Completion::at(
                 held.part,

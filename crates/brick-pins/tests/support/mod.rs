@@ -121,7 +121,9 @@ impl Scene {
         let mut min = [i32::MAX; 3];
         let mut max = [i32::MIN; 3];
         for face in self.world.faces(part).expect("the held part is loaded") {
-            let (x, y, z) = pose.place((face.origin[0], face.origin[1], face.origin[2]));
+            let (x, y, z) = pose
+                .place((face.origin[0], face.origin[1], face.origin[2]))
+                .expect("a held face is within reach");
             for (k, at) in [x, y, z].into_iter().enumerate() {
                 min[k] = min[k].min(at - NEAR_MARGIN);
                 max[k] = max[k].max(at + NEAR_MARGIN);
@@ -238,7 +240,8 @@ impl Scene {
                 .expect("the held part is loaded")
                 .iter()
                 .map(|face| PlacedFace::posed(held.placement, held.pose, face))
-                .collect();
+                .collect::<Option<Vec<_>>>()
+                .expect("a held face is within reach");
         }
         *faces
             .iter()
@@ -248,7 +251,7 @@ impl Scene {
 
     pub fn engages_both_holes(&self, completion: &Completion, held: Held) -> bool {
         let shapes = self.world.shapes();
-        let origin = completion.origin();
+        let origin = completion.origin().expect("a completion is within reach");
         let pin: Vec<(Gender, FacePose, SnapShape)> = self
             .world
             .faces(completion.part)
