@@ -53,6 +53,8 @@ const REFUSED: PlacementHover = {
     },
     part: "ldraw:3867",
     partLabel: "Baseplate 16 x 16",
+    wholeModel: false,
+    hasCopies: false,
     cellX: -11,
     cellZ: -8,
     placedBottomLdu: -4,

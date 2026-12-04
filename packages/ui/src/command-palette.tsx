@@ -3,6 +3,7 @@ import {
   commandEnabled,
   isPlayCommand,
   isShellCommand,
+  pickPlacement,
   runEditorAction,
   runPlayAction,
   type CatalogItemView,
@@ -11,7 +12,6 @@ import {
   type ICommandPaletteSearch,
   type IEditor,
   type IEditorCamera,
-  type IOutcomes,
   type ITrainPlay,
   type PaletteResult,
   type PlacedResult,
@@ -29,7 +29,6 @@ interface CommandPaletteProps {
   readonly editor: IEditor;
   readonly camera: IEditorCamera;
   readonly play: ITrainPlay;
-  readonly outcomes: IOutcomes;
   readonly search: ICommandPaletteSearch;
   readonly snapshot: EditorSnapshot;
   readonly onClose: () => void;
@@ -180,7 +179,6 @@ export function CommandPalette({
   editor,
   camera,
   play,
-  outcomes,
   search,
   snapshot,
   onClose,
@@ -211,9 +209,8 @@ export function CommandPalette({
       return;
     }
     if (result.kind === "placed") {
-      editor.selectPlacements([result.key]);
       onClose();
-      runEditorAction(editor, camera, "focus", eventTimeMs);
+      pickPlacement(editor, camera, result.key);
       return;
     }
     if (!result.enabled) return;
@@ -223,7 +220,7 @@ export function CommandPalette({
       return;
     }
     onClose();
-    if (isPlayCommand(id)) runPlayAction(editor, play, outcomes, id);
+    if (isPlayCommand(id)) runPlayAction(play, id);
     else runEditorAction(editor, camera, id, eventTimeMs);
   };
 
