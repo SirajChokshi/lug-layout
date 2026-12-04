@@ -222,6 +222,8 @@ fn measured_outcome(value: &MeasuredOutcome) -> Value {
                 "residualLdu": end.residual_ldu,
                 "rail": end_rail(&end.rail),
                 "section": section(&end.section),
+                "faceSpanLdu": end.face_span_ldu,
+                "faceAcross": end.face_across.as_ref().map(interval),
             })).collect::<Vec<_>>(),
             "path": fitted(&piece.path),
             "partFrame": {

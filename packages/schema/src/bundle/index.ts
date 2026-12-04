@@ -144,6 +144,18 @@ export const ThirdPartyProvenance = v.object({
 });
 export type ThirdPartyProvenance = v.InferOutput<typeof ThirdPartyProvenance>;
 
+export const TrackEndFace = v.pipe(
+  v.object({
+    from: ExactRationalText,
+    to: ExactRationalText,
+    status: PoseStatus,
+  }),
+  v.description(
+    "the end face this connector shows, across the end in LDU from the track centreline at the end, inner side (toward the curve's centre) first: measured from the part's own end-face polygons and identified to sixteenths within 0.0005 LDU per coordinate; unverified until verify-ldraw-facts records it",
+  ),
+);
+export type TrackEndFace = v.InferOutput<typeof TrackEndFace>;
+
 export const TrackConnector = v.pipe(
   v.object({
     coefficients: Zeta16Coefficients,
@@ -151,6 +163,7 @@ export const TrackConnector = v.pipe(
     status: PoseStatus,
     residualLdu: Finite,
     railPart: v.optional(v.nullable(v.string())),
+    endFace: v.optional(TrackEndFace),
   }),
   v.transform((connector) => ({
     ...connector,
