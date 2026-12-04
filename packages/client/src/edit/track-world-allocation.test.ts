@@ -62,7 +62,7 @@ async function withdrawingWorld(laid: number, engine: "twin" | "module") {
   if (!drawing || straight < 0) throw new Error("the track world has no 9V straight to lay");
   const start = pose16(zeta16([0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n]), 0);
   const run = chainedPoses(
-    bundle,
+    { parts: [], trackCatalog: bundle.trackCatalog },
     start,
     Array.from({ length: laid }, () => STRAIGHT),
   );
