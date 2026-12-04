@@ -7,16 +7,28 @@ const TRAIN_RUNS_MS = 2_000;
 const MINIMAP_MOVES = 12;
 const MINIMAP_MOVE_PX = 3;
 const EDITOR_QUIET_MS = 1_000;
+const ONE_CAMERA_SAVE_COMMITS = 2;
 
 interface CommitCounter {
   commits: number;
+  droppedAsSaveOnly: number;
   saveStatus: string | null;
   rest: string;
 }
 
-function countCommitsExceptSaveStatusAlone(page: Page): Promise<void> {
+interface CommitCounts {
+  readonly counted: number;
+  readonly droppedAsSaveOnly: number;
+}
+
+function countCommits(page: Page): Promise<void> {
   return page.addInitScript(() => {
-    const counter: CommitCounter = { commits: 0, saveStatus: null, rest: "" };
+    const counter: CommitCounter = {
+      commits: 0,
+      droppedAsSaveOnly: 0,
+      saveStatus: null,
+      rest: "",
+    };
     const saveAttribute = "data-save";
     const reactPanels = ".chrome, .library, .side-panel, .tool-hud, footer";
     const restOfTheEditor = (editor: Element | null): string => {
@@ -49,7 +61,8 @@ function countCommitsExceptSaveStatusAlone(page: Page): Promise<void> {
           const saveStatus = editor?.getAttribute("data-save") ?? null;
           const rest = restOfTheEditor(editor);
           const saveStatusAlone = saveStatus !== counter.saveStatus && rest === counter.rest;
-          if (!saveStatusAlone) counter.commits++;
+          if (saveStatusAlone) counter.droppedAsSaveOnly++;
+          else counter.commits++;
           counter.saveStatus = saveStatus;
           counter.rest = rest;
         },
@@ -60,19 +73,26 @@ function countCommitsExceptSaveStatusAlone(page: Page): Promise<void> {
   });
 }
 
-function commitsExceptSaveStatusAlone(page: Page): Promise<number> {
-  return page.evaluate(
-    () => (window as unknown as { reactCommits: CommitCounter }).reactCommits.commits,
-  );
+function commitCounts(page: Page): Promise<CommitCounts> {
+  return page.evaluate(() => {
+    const { commits, droppedAsSaveOnly } = (window as unknown as { reactCommits: CommitCounter })
+      .reactCommits;
+    return { counted: commits, droppedAsSaveOnly };
+  });
+}
+
+async function allCommits(page: Page): Promise<number> {
+  const { counted, droppedAsSaveOnly } = await commitCounts(page);
+  return counted + droppedAsSaveOnly;
 }
 
 async function editorQuiet(page: Page): Promise<void> {
   await expect
     .poll(
       async () => {
-        const before = await commitsExceptSaveStatusAlone(page);
+        const before = await allCommits(page);
         await page.waitForTimeout(EDITOR_QUIET_MS);
-        return (await commitsExceptSaveStatusAlone(page)) === before;
+        return (await allCommits(page)) === before;
       },
       { timeout: READY_TIMEOUT_MS },
     )
@@ -154,7 +174,7 @@ test("Fit all before Run stops following too, so the train leaves the framed vie
 test("a minimap drag in Play stops following when it's pressed, then pans the view with every move without re-rendering the editor", async ({
   page,
 }) => {
-  await countCommitsExceptSaveStatusAlone(page);
+  await countCommits(page);
   const { cab, follow } = await trainLoopInPlay(page);
   const editor = page.locator(".editor");
   const camera = page.locator("#camera-state");
@@ -170,23 +190,25 @@ test("a minimap drag in Play stops following when it's pressed, then pans the vi
   await page.mouse.down();
   await restingView(page, camera);
   await editorQuiet(page);
-  const pressed = {
-    view: await camera.textContent(),
-    commits: await commitsExceptSaveStatusAlone(page),
-  };
+  const pressed = { view: await camera.textContent(), commits: await commitCounts(page) };
   await page.mouse.move(from.x + MINIMAP_MOVES * MINIMAP_MOVE_PX, from.y, {
     steps: MINIMAP_MOVES,
   });
   await settled(page);
-  const dragged = {
-    view: await camera.textContent(),
-    commits: await commitsExceptSaveStatusAlone(page),
-  };
+  const dragged = { view: await camera.textContent(), commits: await commitCounts(page) };
   await page.mouse.up();
   await run(cab, page);
 
-  expect(pressed.commits).toBeGreaterThan(0);
+  expect(pressed.commits.counted).toBeGreaterThan(0);
   expect(dragged.view).not.toBe(pressed.view);
-  expect(dragged.commits - pressed.commits).toBe(0);
+  expect
+    .soft(dragged.commits.counted - pressed.commits.counted, "commits across the moves")
+    .toBe(0);
+  expect
+    .soft(
+      dragged.commits.droppedAsSaveOnly - pressed.commits.droppedAsSaveOnly,
+      "commits left out as changing only the save status, at most one camera save's",
+    )
+    .toBeLessThanOrEqual(ONE_CAMERA_SAVE_COMMITS);
   await expect(follow).not.toBeChecked();
 });
