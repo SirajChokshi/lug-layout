@@ -121,7 +121,9 @@ async function foldEverySection(page: Page): Promise<void> {
     ".side-panel-body > .shell-section:not([hidden]) > details[open] > summary",
   );
   while ((await open.count()) > 0) await open.first().click();
-  await expect(page.locator(".side-panel")).toHaveAttribute("data-sections", "folded");
+  const column = await page.locator(".side-panel").boundingBox();
+  const midHeight = (page.viewportSize()?.height ?? 0) / 2;
+  expect((column?.y ?? midHeight) + (column?.height ?? 0)).toBeLessThan(midHeight);
 }
 
 test("with every section folded, the skip lands on the folded column and Tab reaches its World heading", async ({

@@ -1,10 +1,12 @@
 import {
+  tableCursor,
   TwoFingerTouch,
   type EditorOptions,
   type IEditor,
   type IEditorCamera,
   type IPaletteDrag,
   type ITrainPlay,
+  type TablePress,
 } from "@brr/client";
 import { useEffect, useRef, type ReactNode } from "react";
 import { controlTakesKey, isTyping } from "./use-editor-keys.ts";
@@ -77,6 +79,7 @@ interface EditorCanvasProps {
   readonly play: ITrainPlay;
   readonly paletteDrag: IPaletteDrag;
   readonly options: EditorOptions;
+  readonly tablePress?: TablePress | null;
   readonly children?: ReactNode;
 }
 
@@ -86,6 +89,7 @@ export function EditorCanvas({
   play,
   paletteDrag,
   options,
+  tablePress,
   children,
 }: EditorCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -384,7 +388,13 @@ export function EditorCanvas({
 
   return (
     <main aria-label="Layout">
-      <canvas ref={canvasRef} id={LAYOUT_ID} className="scene" tabIndex={-1} />
+      <canvas
+        ref={canvasRef}
+        id={LAYOUT_ID}
+        className="scene"
+        tabIndex={-1}
+        data-table-cursor={tablePress ? tableCursor(tablePress, camera) : undefined}
+      />
       <div ref={marqueeRef} className="marquee" hidden />
       {children}
     </main>

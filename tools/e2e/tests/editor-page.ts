@@ -22,7 +22,6 @@ const QUARTER_TURNS = 4;
 const SETTLED_STATUS = /^(?:ready|error)$/u;
 const STUDS_META = /(\d+)×(\d+)/u;
 const MODEL_IMPORT_TIMEOUT_MS = 180_000;
-const HOVER_SETTLE_TIMEOUT_MS = 5_000;
 const GITHUB_RAW = "https://raw.githubusercontent.com/**";
 const PINNED_LDRAW = new URL("../../../.cache/ldraw/", import.meta.url);
 const HTTP_NOT_FOUND = 404;
@@ -30,6 +29,16 @@ const PLACEABLE = "placeable";
 
 function pinnedLdrawPath(url: string): string | undefined {
   return LDRAW_PATH.exec(decodeURIComponent(new URL(url).pathname))?.groups?.["path"];
+}
+
+interface EditStateElement extends HTMLElement {
+  json?: () => string;
+}
+
+export function editStateText(page: Page): Promise<string> {
+  return page
+    .locator("#edit-state")
+    .evaluate((element: EditStateElement) => element.json?.() ?? "");
 }
 
 export function pinnedLdrawFetch(): FetchFunction {
@@ -893,10 +902,9 @@ export class EditorPage {
   }
 
   private async editState(): Promise<EditState> {
-    const dump = this.page.locator("#edit-state");
     const read = async (): Promise<EditState> => {
-      const text = await dump.textContent();
-      if (!text) throw new Error("the editor state dump is empty; open the editor with state=1");
+      const text = await editStateText(this.page);
+      if (!text) throw new Error("the editor state dump is missing; open the editor with state=1");
       const parsed: EditState = JSON.parse(text);
       return parsed;
     };
@@ -1048,8 +1056,7 @@ export class EditorPage {
           ].join(" and ");
         },
         {
-          message: `the ${mode} hover at cell (${aimed?.x}, ${aimed?.z}) settles within ${HOVER_SETTLE_TIMEOUT_MS} ms; received names the flags still false`,
-          timeout: HOVER_SETTLE_TIMEOUT_MS,
+          message: `the ${mode} hover at cell (${aimed?.x}, ${aimed?.z}) settles; received names the flags still false`,
         },
       )
       .toBe("");
