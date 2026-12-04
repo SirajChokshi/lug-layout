@@ -539,6 +539,9 @@ export class SmartRun {
     const join = this.router.join(anchor, stroke, segment, goal, site, (closureSite) =>
       this.closeWhole(anchor, goal.pose, closureSite, signature),
     );
+    if (goal.closesRun && join.kind !== "exact") {
+      return route([...moves, ...segment.moves], segment.blocked, segment.blocker, null, null);
+    }
     switch (join.kind) {
       case "exact":
         return route([...moves, ...join.moves], null, NO_OBSTACLE, "exact", null);
