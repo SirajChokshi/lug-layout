@@ -7630,44 +7630,48 @@ it("rests a user's file as the file puts it when what it stands on splits evenly
     restTie: editor.snapshot().modelImport?.restTie,
     offLattice: offLatticeShown(editor),
   }).toEqual({
-    restTie: { offsets: 2, studs: 8 },
+    restTie: { voters: "footing", offsets: 2, studs: 8 },
     offLattice: [{ part: "3001.dat", at: [0, 0.6667, 0] }],
   });
 }, 120_000);
 
-it("still offers to replace the plate under a user's plates when one of them sits 0.004 LDU low, as it does when all four are exact", async () => {
-  const { editor, backend, frame } = await startEditorImportingInThread();
-  await placer(editor, backend)(BASEPLATE_32, 320, 320);
-  editor.chooseItem(null);
-  const plate = await importUserFile(
-    editor,
-    "my-plate.ldr",
-    usersBricks("my-plate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat"]),
-  );
-  await placer(editor, backend)(plate, 320, 300);
-  editor.chooseItem(null);
-  const plates = await importUserFile(
-    editor,
-    "my-four-plates.ldr",
-    usersBricks("my-four-plates.ldr", [
-      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat",
-      "1 4 0 0 40 1 0 0 0 1 0 0 0 1 3020.dat",
-      "1 4 0 0 80 1 0 0 0 1 0 0 0 1 3020.dat",
-      "1 4 0 0.004 120 1 0 0 0 1 0 0 0 1 3020.dat",
-    ]),
-  );
-  editor.setPlacementMode("precise");
-  await chosen(editor, plates);
-  backend.aim(320, 340);
-  editor.pointerMove(0, 0);
-  const held = (await settledHover(editor, frame))?.placement;
+it.each(["0.004", "0.04"])(
+  "still offers to replace the plate under a user's plates when one of them sits %s LDU low, as it does when all four are exact",
+  async (low) => {
+    const { editor, backend, frame } = await startEditorImportingInThread();
+    await placer(editor, backend)(BASEPLATE_32, 320, 320);
+    editor.chooseItem(null);
+    const plate = await importUserFile(
+      editor,
+      "my-plate.ldr",
+      usersBricks("my-plate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat"]),
+    );
+    await placer(editor, backend)(plate, 320, 300);
+    editor.chooseItem(null);
+    const plates = await importUserFile(
+      editor,
+      "my-four-plates.ldr",
+      usersBricks("my-four-plates.ldr", [
+        "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat",
+        "1 4 0 0 40 1 0 0 0 1 0 0 0 1 3020.dat",
+        "1 4 0 0 80 1 0 0 0 1 0 0 0 1 3020.dat",
+        `1 4 0 ${low} 120 1 0 0 0 1 0 0 0 1 3020.dat`,
+      ]),
+    );
+    editor.setPlacementMode("precise");
+    await chosen(editor, plates);
+    backend.aim(320, 340);
+    editor.pointerMove(0, 0);
+    const held = (await settledHover(editor, frame))?.placement;
 
-  expect({
-    yPlates: held?.pose.yPlates,
-    accepted: held?.accepted,
-    lifts: held?.lifts.map(({ label }) => label),
-  }).toEqual({ yPlates: 0, accepted: true, lifts: ["my-plate.ldr"] });
-}, 180_000);
+    expect({
+      yPlates: held?.pose.yPlates,
+      accepted: held?.accepted,
+      lifts: held?.lifts.map(({ label }) => label),
+    }).toEqual({ yPlates: 0, accepted: true, lifts: ["my-plate.ldr"] });
+  },
+  180_000,
+);
 
 it("keeps a user's rest tie in the Import report when the model's stud check fails", async () => {
   const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
@@ -7694,7 +7698,7 @@ it("keeps a user's rest tie in the Import report when the model's stud check fai
   const shown = editor.snapshot().modelImport;
   expect({ status: shown?.status, restTie: shown?.restTie }).toEqual({
     status: "check-failed",
-    restTie: { offsets: 2, studs: 8 },
+    restTie: { voters: "footing", offsets: 2, studs: 8 },
   });
 }, 120_000);
 
@@ -7736,6 +7740,74 @@ it("rests a user's bricks exactly on the offset most of them share, so bricks wi
     seated: Array.from({ length: 4 }, () => ({ yPlates: 3, accepted: true })),
   });
 }, 180_000);
+
+it("rests a user's file on the underside most of what it stands on shares, though one brick stands 0.04 LDU lower, so its exact bricks join a baseplate and each takes a brick on top", async () => {
+  const { editor, backend, frame } = await startEditorImportingInThread();
+  await placer(editor, backend)(BASEPLATE_32, 320, 320);
+  editor.chooseItem(null);
+  const stepped = await importUserFile(
+    editor,
+    "my-step-0.04.ldr",
+    usersBricks("my-step-0.04.ldr", [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 0 0 40 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 0 0 80 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 0 0.04 120 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  const offLattice = offLatticeShown(editor);
+  await chosen(editor, stepped);
+  backend.aim(320, 320);
+  editor.pointerMove(0, 0);
+  const overBaseplate = (await settledHover(editor, frame))?.placement;
+  editor.chooseItem(null);
+  await placer(editor, backend)(stepped, 320, 320);
+  editor.chooseItem(null);
+  const top = await importUserFile(
+    editor,
+    "my-top-brick.ldr",
+    usersBricks("my-top-brick.ldr", ["1 1 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  editor.setPlacementMode("precise");
+  const seated = [];
+  for (const z of [300, 340, 380]) {
+    await chosen(editor, top);
+    backend.aim(320, z);
+    editor.pointerMove(0, 0);
+    const held = (await settledHover(editor, frame))?.placement;
+    seated.push({ yPlates: held?.pose.yPlates, accepted: held?.accepted, joints: held?.joints });
+    editor.chooseItem(null);
+  }
+
+  expect({
+    offLattice,
+    overBaseplate: { accepted: overBaseplate?.accepted, joints: overBaseplate?.joints },
+    seated,
+  }).toEqual({
+    offLattice: [{ part: "3001.dat", at: [0, 0.04, 120] }],
+    overBaseplate: { accepted: true, joints: 24 },
+    seated: Array.from({ length: 3 }, () => ({ yPlates: 3, accepted: true, joints: 8 })),
+  });
+}, 180_000);
+
+it("rests a user's file that seats on nothing by the grid offset most of its upright studs share, so only its turned plate is off the lattice", async () => {
+  const { editor } = await startEditorImportingInThread();
+  await importUserFile(
+    editor,
+    "my-tilted-foot.ldr",
+    usersBricks("my-tilted-foot.ldr", [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 0 0 40 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 0 0 80 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 7 0 12 160 1 0 0 0 0.866 -0.5 0 0.5 0.866 3020.dat",
+    ]),
+  );
+
+  expect({
+    restTie: editor.snapshot().modelImport?.restTie,
+    offLattice: offLatticeShown(editor),
+  }).toEqual({ restTie: null, offLattice: [{ part: "3020.dat", at: [0, 12, 160] }] });
+}, 120_000);
 
 const OUT_OF_ASSIST_REACH_LDU = 400;
 

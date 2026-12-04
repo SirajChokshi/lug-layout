@@ -279,7 +279,7 @@ import {
 } from "./placed-chunks.ts";
 import { modelKey, pieceKey, trainKey, withActivePlan } from "./kept-selection.ts";
 import { NO_OFF_LATTICE_PARTS, offLatticeParts, type OffLatticePart } from "./off-lattice-parts.ts";
-import type { Placeable, RestTie } from "./placeable.ts";
+import { restPlaneLdu, type Placeable, type RestTie } from "./placeable.ts";
 import {
   AssistSession,
   type AssistFrameOutcome,
@@ -1528,11 +1528,10 @@ function poseOf(model: PlacedModel): TaggedPose {
   };
 }
 
-function toSixteenths(ldu: number): number {
-  return Math.round(ldu * SIXTEENTHS_PER_LDU) / SIXTEENTHS_PER_LDU;
-}
-
-function partTopsLdu(boxes: Float32Array): readonly [number, number] {
+function partTopsLdu({
+  partBoxes: boxes,
+  restDipLdu,
+}: Pick<Placeable, "partBoxes" | "restDipLdu">): readonly [number, number] {
   let lowest = Number.POSITIVE_INFINITY;
   let highest = Number.NEGATIVE_INFINITY;
   for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
@@ -1540,7 +1539,7 @@ function partTopsLdu(boxes: Float32Array): readonly [number, number] {
     lowest = Math.min(lowest, top);
     highest = Math.max(highest, top);
   }
-  return [toSixteenths(lowest), toSixteenths(highest)];
+  return [restPlaneLdu(restDipLdu, lowest), restPlaneLdu(restDipLdu, highest)];
 }
 
 function restsOnTopOf(parts: Float64Array, b: number, under: Float64Array): boolean {
@@ -1559,14 +1558,17 @@ function restsOnTopOf(parts: Float64Array, b: number, under: Float64Array): bool
   return false;
 }
 
-function lowestPartBottomLdu(boxes: Float32Array): number {
+function lowestPartBottomLdu({
+  partBoxes: boxes,
+  restDipLdu,
+}: Pick<Placeable, "partBoxes" | "restDipLdu">): number {
   let lowest = Number.POSITIVE_INFINITY;
   for (let b = 0; b < boxes.length; b += BOX_FLOATS) lowest = Math.min(lowest, boxes[b + 1] ?? 0);
-  return toSixteenths(lowest);
+  return restPlaneLdu(restDipLdu, lowest);
 }
 
 function topOfLdu(model: PlacedModel): number {
-  const [, highest] = partTopsLdu(model.placeable.partBoxes);
+  const [, highest] = partTopsLdu(model.placeable);
   return model.handle.yPlates * PLATE_LDU + highest;
 }
 
@@ -4023,7 +4025,7 @@ export class Editor implements IEditor, IEditedWorld {
     window: PlacementWindow,
     pose: LatticePose,
   ): LiftOffer {
-    const [baseTopLdu, topLdu] = partTopsLdu(placeable.partBoxes);
+    const [baseTopLdu, topLdu] = partTopsLdu(placeable);
     if (window.cells === 0 || topLdu <= baseTopLdu) {
       return this.offerOf(pose, this.liftUnder(placeable, connected, pose));
     }
@@ -4100,7 +4102,7 @@ export class Editor implements IEditor, IEditedWorld {
       },
       this.liftNearby,
     );
-    const bottomLdu = yLdu + lowestPartBottomLdu(placeable.partBoxes);
+    const bottomLdu = yLdu + lowestPartBottomLdu(placeable);
     const nearby = this.liftNearby;
     let kept = 0;
     for (let n = 0; n < nearby.length; n++) {
@@ -4155,7 +4157,7 @@ export class Editor implements IEditor, IEditedWorld {
     { model, volumes, boxes, technic, studs }: Connected,
     pose: LatticePose,
   ): LiftUnder {
-    const [baseTopLdu, topLdu] = partTopsLdu(placeable.partBoxes);
+    const [baseTopLdu, topLdu] = partTopsLdu(placeable);
     const flat = topLdu <= baseTopLdu;
     const lifted = new Map<number, PlacedModel>();
     const choice = this.liftChoice;
@@ -4375,7 +4377,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.topFaceShift[0] = onTopFace ? (ray[0] ?? 0) + (ray[3] ?? 0) * nearest - groundX : 0;
     this.topFaceShift[1] = onTopFace ? (ray[2] ?? 0) + (ray[5] ?? 0) * nearest - groundZ : 0;
     if (!Number.isFinite(top)) return RESTS_ON_TABLE_Y_PLATES;
-    return Math.max(RESTS_ON_TABLE_Y_PLATES, Math.floor(toSixteenths(top) / PLATE_LDU));
+    return Math.max(RESTS_ON_TABLE_Y_PLATES, Math.floor(top / PLATE_LDU));
   }
 
   private searchPick(connected: Connected, moving: number | null, out: PlacementChoice): void {
@@ -4697,7 +4699,7 @@ export class Editor implements IEditor, IEditedWorld {
     for (let m = 0; m < count; m++) models[m]?.raiseToTopOver(x, z, highest);
     const top = highest[0] ?? Number.NEGATIVE_INFINITY;
     if (!Number.isFinite(top)) return RESTS_ON_TABLE_Y_PLATES;
-    return Math.max(RESTS_ON_TABLE_Y_PLATES, Math.floor(toSixteenths(top) / PLATE_LDU));
+    return Math.max(RESTS_ON_TABLE_Y_PLATES, Math.floor(top / PLATE_LDU));
   }
 
   private roadFallback(turns: number): RoadSnapView | null {

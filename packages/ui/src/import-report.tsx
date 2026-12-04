@@ -323,12 +323,17 @@ function OffLatticeParts({ parts }: { readonly parts: ReadonlyArray<OffLatticePa
   );
 }
 
+const TIED_VOTERS: Readonly<Record<RestTie["voters"], string>> = {
+  footing: "what it stands on splits",
+  uprightStuds: "nothing seats at its underside, and its upright studs split",
+};
+
 function RestTieRow({ tie }: { readonly tie: RestTie }) {
   return (
     <div data-kind="restTie">
       <dt>Rest height</dt>
       <dd>
-        Tie: what it stands on splits between {integer.format(tie.offsets)} offsets from the 1/16
+        Tie: {TIED_VOTERS[tie.voters]} between {integer.format(tie.offsets)} offsets from the 1/16
         LDU grid, {integer.format(tie.studs)} {tie.studs === 1 ? "stud" : "studs"} each; it rests
         where the file puts it
       </dd>

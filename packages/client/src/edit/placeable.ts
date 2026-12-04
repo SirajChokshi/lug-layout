@@ -18,6 +18,7 @@ import {
 } from "@brr/domain";
 import {
   IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
+  IDENTIFICATION_REPRESENTATION_GUARD_LDU,
   PLATE_LDU,
   SIXTEENTHS_PER_LDU,
   STUD_LDU,
@@ -85,9 +86,13 @@ export interface Placeable {
   readonly slabBoxes: Float32Array;
   readonly glyph: Uint8Array | null;
   readonly restTie: RestTie | null;
+  readonly restDipLdu: number;
 }
 
+export type RestVoters = "footing" | "uprightStuds";
+
 export interface RestTie {
+  readonly voters: RestVoters;
   readonly offsets: number;
   readonly studs: number;
 }
@@ -350,15 +355,22 @@ export function pivotOnStudCorner(centre: number): number {
 
 interface RestHeight {
   readonly restingOn: number;
+  readonly dipLdu: number;
   readonly tie: RestTie | null;
 }
 
-interface FootingVote {
+interface OffsetTie {
+  readonly offsets: number;
+  readonly votes: number;
+}
+
+interface OffsetVote {
   readonly offset: number | null;
-  readonly tie: RestTie | null;
+  readonly tie: OffsetTie | null;
 }
 
 const IDENTIFIED_SIXTEENTHS = IDENTIFICATION_ACCEPTED_DEVIATION_LDU * SIXTEENTHS_PER_LDU;
+const NO_DIP_LDU = 0;
 const ONE_SIXTEENTH = 1;
 
 function offsetFromGrid(ldu: number): number {
@@ -403,6 +415,52 @@ function footingOffsets(
       offset = offsetFromGrid(undersideLdu(transforms, part, seated));
     }
     offsets[count++] = offset;
+  }
+  return offsets.subarray(0, count).toSorted();
+}
+
+function footingUnderside(
+  transforms: PartInstances,
+  parts: ReadonlyArray<PartShapeAsset>,
+  footing: InstanceFooting,
+  offset: number,
+): number | null {
+  for (let f = 0; f < footing.instance.length; f++) {
+    const seated = footing.instance[f] ?? 0;
+    const part = parts[transforms.partIndex[seated] ?? -1];
+    if (!part) continue;
+    const underside = undersideLdu(transforms, part, seated);
+    if (offsetFromGrid(underside) === offset) return underside;
+  }
+  return null;
+}
+
+function uprightStudOffsets(
+  transforms: PartInstances,
+  parts: ReadonlyArray<PartShapeAsset>,
+): Float64Array {
+  let total = 0;
+  for (let i = 0; i < transforms.count; i++) {
+    total += parts[transforms.partIndex[i] ?? 0]?.studPrimitiveIndex.length ?? 0;
+  }
+  const offsets = new Float64Array(total);
+  const m = transforms.matrices;
+  let count = 0;
+  for (let i = 0; i < transforms.count; i++) {
+    const part = parts[transforms.partIndex[i] ?? 0];
+    if (!part) continue;
+    const o = i * INSTANCE_MATRIX_FLOATS;
+    const local = part.studMatrices;
+    for (let s = 0; s < part.studPrimitiveIndex.length; s++) {
+      const n = s * INSTANCE_MATRIX_FLOATS;
+      const upright =
+        composed(m, o, local, n, ROW_X, COLUMN_Y) === 0 &&
+        composed(m, o, local, n, ROW_Z, COLUMN_Y) === 0 &&
+        composed(m, o, local, n, ROW_Y, COLUMN_Y) > 0;
+      if (upright) {
+        offsets[count++] = offsetFromGrid(composed(m, o, local, n, ROW_Y, COLUMN_TRANSLATION));
+      }
+    }
   }
   return offsets.subarray(0, count).toSorted();
 }
@@ -463,7 +521,7 @@ function sharingOffset(offsets: DistinctOffsets, offset: number): number {
   );
 }
 
-function footingVote(sorted: Float64Array): FootingVote {
+function offsetVote(sorted: Float64Array): OffsetVote {
   const offsets = distinctOffsets(sorted);
   const { values, below } = offsets;
   const shared = Uint32Array.from(values, (offset) => sharingOffset(offsets, offset));
@@ -490,8 +548,49 @@ function footingVote(sorted: Float64Array): FootingVote {
     if (apart(first, previous) <= IDENTIFIED_SIXTEENTHS) groups--;
   }
   return groups > 1
-    ? { offset: null, tie: { offsets: groups, studs: most } }
+    ? { offset: null, tie: { offsets: groups, votes: most } }
     : { offset: winner, tie: null };
+}
+
+function asRepresented(cells: ModelCells, restingOn: number): number {
+  return Math.abs(restingOn - cells.restY) <= IDENTIFICATION_REPRESENTATION_GUARD_LDU
+    ? cells.restY
+    : restingOn;
+}
+
+function asAuthored(cells: ModelCells, voters: RestVoters, tie: OffsetTie | null): RestHeight {
+  return {
+    restingOn: cells.restY,
+    dipLdu: 0,
+    tie: tie === null ? null : { voters, offsets: tie.offsets, studs: tie.votes },
+  };
+}
+
+function sixteenthsAtOrAbove(ldu: number): number {
+  const sixteenths = (ldu - IDENTIFICATION_REPRESENTATION_GUARD_LDU) * SIXTEENTHS_PER_LDU;
+  return Math.ceil(sixteenths) / SIXTEENTHS_PER_LDU;
+}
+
+function restOnFooting(
+  transforms: PartInstances,
+  parts: ReadonlyArray<PartShapeAsset>,
+  cells: ModelCells,
+  sorted: Float64Array,
+): RestHeight {
+  const { offset, tie } = offsetVote(sorted);
+  const underside =
+    offset === null ? null : footingUnderside(transforms, parts, cells.footing, offset);
+  if (offset === null || underside === null) return asAuthored(cells, "footing", tie);
+  const restingOn = asRepresented(cells, underside + sixteenthsAtOrAbove(cells.restY - underside));
+  return { restingOn, dipLdu: Math.max(0, restingOn - cells.restY), tie: null };
+}
+
+function restOnUprightStuds(cells: ModelCells, sorted: Float64Array): RestHeight {
+  const { offset, tie } = offsetVote(sorted);
+  if (offset === null) return asAuthored(cells, "uprightStuds", tie);
+  const steps = Math.round(cells.restY * SIXTEENTHS_PER_LDU - offset);
+  const restingOn = asRepresented(cells, (steps + offset) / SIXTEENTHS_PER_LDU);
+  return { restingOn, dipLdu: Math.max(0, restingOn - cells.restY), tie: null };
 }
 
 function restHeight(
@@ -499,10 +598,10 @@ function restHeight(
   parts: ReadonlyArray<PartShapeAsset>,
   cells: ModelCells,
 ): RestHeight {
-  const { offset, tie } = footingVote(footingOffsets(transforms, parts, cells.footing));
-  if (offset === null) return { restingOn: cells.restY, tie };
-  const steps = Math.round(cells.restY * SIXTEENTHS_PER_LDU - offset);
-  return { restingOn: (steps + offset) / SIXTEENTHS_PER_LDU, tie: null };
+  const footing = footingOffsets(transforms, parts, cells.footing);
+  return footing.length > 0
+    ? restOnFooting(transforms, parts, cells, footing)
+    : restOnUprightStuds(cells, uprightStudOffsets(transforms, parts));
 }
 
 export function modelFrameShift(
@@ -548,8 +647,12 @@ function shiftedSubmodels(submodels: SubmodelInstances, shift: Vec3): SubmodelIn
   return { ...submodels, matrices: shiftedTransforms(submodels.matrices, submodels.count, shift) };
 }
 
-function wholeSixteenths(ldu: number): number {
-  return Math.round(ldu * SIXTEENTHS_PER_LDU);
+export function restPlaneSixteenths(dipLdu: number, ldu: number): number {
+  return Math.round((ldu + dipLdu / 2) * SIXTEENTHS_PER_LDU);
+}
+
+export function restPlaneLdu(dipLdu: number, ldu: number): number {
+  return restPlaneSixteenths(dipLdu, ldu) / SIXTEENTHS_PER_LDU;
 }
 
 function isAxisAligned(matrices: Float32Array, o: number): boolean {
@@ -562,12 +665,16 @@ function isAxisAligned(matrices: Float32Array, o: number): boolean {
   return true;
 }
 
-function belowRestPlane(instances: ChunkPartInstances, partBoxes: Float32Array): Float32Array {
+function belowRestPlane(
+  instances: ChunkPartInstances,
+  partBoxes: Float32Array,
+  dipLdu: number,
+): Float32Array {
   const slab: number[] = [];
   for (let i = 0; i < instances.count; i++) {
     const b = i * BOX_FLOATS;
     const bottom = partBoxes[b + 1] ?? 0;
-    if (wholeSixteenths(bottom) >= 0) continue;
+    if (restPlaneSixteenths(dipLdu, bottom) >= 0) continue;
     if (!isAxisAligned(instances.matrices, i * INSTANCE_MATRIX_FLOATS)) continue;
     slab.push(
       partBoxes[b] ?? 0,
@@ -658,9 +765,10 @@ export function modelPlaceable(
     credit,
     road,
     flatTopSixteenths,
-    slabBoxes: belowRestPlane(local, partBoxes),
+    slabBoxes: belowRestPlane(local, partBoxes, rest.dipLdu),
     glyph: model.glyph ?? null,
     restTie: rest.tie,
+    restDipLdu: rest.dipLdu,
   };
 }
 
@@ -752,8 +860,9 @@ export function partPlaceable(
     credit: null,
     road,
     flatTopSixteenths,
-    slabBoxes: belowRestPlane(local, partBoxes),
+    slabBoxes: belowRestPlane(local, partBoxes, NO_DIP_LDU),
     glyph: part.glyph ?? null,
     restTie: null,
+    restDipLdu: NO_DIP_LDU,
   };
 }

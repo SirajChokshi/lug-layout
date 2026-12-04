@@ -45,6 +45,7 @@ import {
   FOOTPRINT_ANTI_STUD,
   FOOTPRINT_FLAT,
   FOOTPRINT_NONE,
+  restPlaneLdu,
   type Placeable,
 } from "./placeable.ts";
 
@@ -829,6 +830,10 @@ class PlacedEntry implements PlacedModel {
     return nearest;
   }
 
+  private restTop(ldu: number): number {
+    return restPlaneLdu(this.placeable.restDipLdu, ldu);
+  }
+
   aimedTop(ray: Float64Array, groundX: number, groundZ: number, out: Float64Array): boolean {
     const box = this.box;
     if (
@@ -860,7 +865,7 @@ class PlacedEntry implements PlacedModel {
         : rayTopFaceDistance(ray, minX, minZ, maxX, maxZ, top);
       if (t === Number.POSITIVE_INFINITY || (found && t >= (out[0] ?? 0))) continue;
       out[0] = t;
-      out[1] = top;
+      out[1] = this.yLdu + this.restTop(boxes[b + 4] ?? 0);
       const entersTop = !overGround || t === (top - (ray[1] ?? 0)) / (ray[4] ?? 0);
       out[2] = entersTop ? ON_TOP_FACE : THROUGH_SIDE;
       found = true;
@@ -897,7 +902,7 @@ class PlacedEntry implements PlacedModel {
             x <= Math.max(ax, bx) &&
             z >= Math.min(az, bz) &&
             z <= Math.max(az, bz);
-          if (over) top = Math.max(top, this.yLdu + (boxes[b + 4] ?? 0));
+          if (over) top = Math.max(top, this.yLdu + this.restTop(boxes[b + 4] ?? 0));
         }
       }
     }
