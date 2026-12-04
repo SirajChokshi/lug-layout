@@ -103,6 +103,7 @@ export type {
   TrainSelectionView,
 } from "./edit/editor.ts";
 export type { FileCoordinates, OffLatticePart } from "./edit/off-lattice-parts.ts";
+export type { RestTie } from "./edit/placeable.ts";
 export type { RealElementsView } from "./edit/real-elements-check.ts";
 export { realElementsOf } from "@brr/domain";
 export type { RealElements } from "@brr/domain";
