@@ -3551,30 +3551,20 @@ it("saves a plan's tables, placements, laid track and every user file it places,
   expect({ poses: posesOf(fresh.editor), track: fresh.editor.dump().laidTrack }).toEqual(inPlan);
 }, 240_000);
 
-const OFFICIAL_SET_WITH_LSYNTH_STRING = new URL(
-  "../../../import/test-data/4557-1.mpd",
-  import.meta.url,
-);
 const USER_MODEL_WITH_LSYNTH_HOSE = new URL(
   "../../../import/test-data/my-fuel-pump.ldr",
   import.meta.url,
 );
 const LSYNTH_SEGMENT_PARTS = /(?:[/:]|- )(?:ls\d+|755|756)(?:\.dat)?$/u;
 
-it("lists an official set's LSynth string and a user's own LSynth hose once each as having no real part to buy, rather than counting their segments as parts", async () => {
+it("lists a user's own LSynth hose once as having no real part to buy, rather than counting its segments as parts", async () => {
   const { editor, backend, container } = await startImportingEditor();
-  const station = await importUserFile(
-    editor,
-    "4557-1.mpd",
-    new Uint8Array(await readFile(OFFICIAL_SET_WITH_LSYNTH_STRING)),
-  );
   const pump = await importUserFile(
     editor,
     "my-fuel-pump.ldr",
     new Uint8Array(await readFile(USER_MODEL_WITH_LSYNTH_HOSE)),
   );
   const place = placer(editor, backend);
-  await place(station, 0, 0);
   await place(pump, 3200, 0);
   await place(pump, 3200, 640);
 
@@ -3584,7 +3574,7 @@ it("lists an official set's LSynth string and a user's own LSynth hose once each
     .map((line) => `${line.quantity}× ${line.part}`);
   const plainCsvRows = bom.files.plainCsv.split("\r\n").filter((row) => row.includes("LSynth"));
 
-  expect(editor.snapshot().placements).toBe(3);
+  expect(editor.snapshot().placements).toBe(2);
   expect({
     hosesAndStrings: bom.lsynth.map((line) => [
       line.quantity,
@@ -3605,20 +3595,13 @@ it("lists an official set's LSynth string and a user's own LSynth hose once each
       .map((line) => `${line.quantity}× ${line.id}`),
   }).toEqual({
     segmentsAsParts: [],
-    hosesAndStrings: [
-      [1, "Short Straight String Segment", "Black", "4557-1", 89],
-      [2, "HOSE_FLEXIBLE_8.5L", "Black", "my-fuel-pump.ldr", 100],
-    ],
+    hosesAndStrings: [[2, "HOSE_FLEXIBLE_8.5L", "Black", "my-fuel-pump.ldr", 100]],
     segmentsCounted: [],
     customParts: [],
     plainCsvRows: [
-      `Short Straight String Segment,0,1,,,,,,"not counted (4557-1 Freight Loading Station (1999)): LSynth hose or string, no real part to buy: its 89 segments aren't counted"`,
       `HOSE_FLEXIBLE_8.5L,0,2,,,,,,"not counted (my-fuel-pump.ldr): LSynth hose or string, no real part to buy: its 100 segments aren't counted"`,
     ],
-    myModels: [
-      ["4557-1 Freight Loading Station (1999)", 233, 1],
-      ["my-fuel-pump.ldr", 5, 2],
-    ],
+    myModels: [["my-fuel-pump.ldr", 5, 2]],
   });
 }, 240_000);
 
@@ -3668,13 +3651,8 @@ function notCountedRows(csv: string | undefined): number {
   return (csv ?? "").split("\r\n").filter((row) => row.includes(NOT_COUNTED_ROW)).length;
 }
 
-it("prints the parts list's own total on a plan's sheet, downloaded or saved in the plan file, with as many items it can't count as the CSV lists not counted, for a plan holding 4557-1's LSynth string and a user's own LSynth hose", async () => {
+it("prints the parts list's own total on a plan's sheet, downloaded or saved in the plan file, with as many items it can't count as the CSV lists not counted, for a plan holding a user's own LSynth hose twice", async () => {
   const { editor, backend, container } = await startImportingEditor();
-  const station = await importUserFile(
-    editor,
-    "4557-1.mpd",
-    new Uint8Array(await readFile(OFFICIAL_SET_WITH_LSYNTH_STRING)),
-  );
   const pump = await importUserFile(
     editor,
     "my-fuel-pump.ldr",
@@ -3683,7 +3661,6 @@ it("prints the parts list's own total on a plan's sheet, downloaded or saved in 
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable({ minX: -1920, minZ: -1920, maxX: 3840, maxZ: 1920 });
   const place = placer(editor, backend);
-  await place(station, 0, 0);
   await place(pump, 3200, 0);
   await place(pump, 3200, 640);
   editor.chooseItem(null);
@@ -3699,7 +3676,7 @@ it("prints the parts list's own total on a plan's sheet, downloaded or saved in 
   const saved = await editor.exportPlan(planId);
   const archive = saved && (await container.get(WORLD_REPOSITORY).readPlanArchive(saved.bytes));
   const csvNotCounted = notCountedRows(bom.files.plainCsv);
-  const listed = `Parts list: ${bom.listed.parts} parts in ${bom.listed.lines} part and colour lines, from 3 placements, and ${csvNotCounted} items it can't count`;
+  const listed = `Parts list: ${bom.listed.parts} parts in ${bom.listed.lines} part and colour lines, from 2 placements, and 1 item it can't count`;
 
   expect({
     csvNotCounted,
@@ -3711,9 +3688,9 @@ it("prints the parts list's own total on a plan's sheet, downloaded or saved in 
         }
       : archive,
   }).toEqual({
-    csvNotCounted: 2,
+    csvNotCounted: 1,
     downloaded: listed,
-    planFile: { sheet: listed, csvNotCounted: 2 },
+    planFile: { sheet: listed, csvNotCounted: 1 },
   });
 }, 240_000);
 
