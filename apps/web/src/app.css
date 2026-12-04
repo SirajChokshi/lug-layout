@@ -1500,6 +1500,55 @@ button.plan-issue:hover {
   pointer-events: auto;
 }
 
+.editor[data-showcase="on"]
+  > :is(
+    .chrome,
+    .library,
+    .side-panel,
+    .tool-hud,
+    .canvas-key,
+    .placement-chip,
+    .toasts,
+    .scale-bar,
+    .scene-labels,
+    .switch-levers,
+    .note-texts
+  ) {
+  display: none;
+}
+
+.showcase-bar {
+  position: fixed;
+  top: var(--panel-gap);
+  right: var(--panel-gap);
+  z-index: var(--layer-menu);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--border-chrome);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel-solid);
+  box-shadow: var(--elevation-2);
+  font-size: var(--text-small);
+}
+
+.showcase-bar[hidden] {
+  display: none;
+}
+
+.showcase-bar button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.showcase-status {
+  margin: 0 var(--space-2);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
 .scene-labels,
 .switch-levers {
   position: fixed;
