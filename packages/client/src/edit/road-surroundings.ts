@@ -13,6 +13,7 @@ function topInSixteenths(topLdu: number): number {
 
 export class PlacedSurroundings implements RoadSurroundings {
   readonly met = new Map<number, PlacedModel>();
+  recording = false;
   private readonly point = {
     minX: 0,
     maxX: 0,
@@ -52,7 +53,7 @@ export class PlacedSurroundings implements RoadSurroundings {
       beside = model;
     }
     if (beside === null) return NOTHING_BESIDE;
-    this.met.set(beside.id, beside);
+    if (this.recording) this.met.set(beside.id, beside);
     topSixteenths[0] = topInSixteenths(top);
     return beside.id;
   }
