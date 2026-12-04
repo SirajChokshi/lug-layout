@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 
-use crate::exact::Exact;
-use crate::identify::{identifies, IDENTIFY_LDU, IDENTIFY_REPRESENTATION_GUARD_LDU};
+use brick_math::exact::Exact;
+use brick_math::identify::{identifies, IDENTIFY_LDU, IDENTIFY_REPRESENTATION_GUARD_LDU};
 
 pub type Direction = [Exact; 2];
 
@@ -33,14 +33,14 @@ fn turn_sincos(turn: i32) -> (f64, f64) {
     static TABLE: std::sync::OnceLock<Vec<(f64, f64)>> = std::sync::OnceLock::new();
     TABLE.get_or_init(|| {
         (0..TURNS)
-            .map(|turn| crate::trig::sincos(turn_angle(turn)))
+            .map(|turn| brick_math::trig::sincos(turn_angle(turn)))
             .collect()
     })[turn.rem_euclid(TURNS) as usize]
 }
 
 fn half_step_sine() -> f64 {
     static SINE: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
-    *SINE.get_or_init(|| crate::trig::sin(std::f64::consts::PI / f64::from(TURNS)))
+    *SINE.get_or_init(|| brick_math::trig::sin(std::f64::consts::PI / f64::from(TURNS)))
 }
 
 fn turns_identifiable(radius: f64) -> bool {
@@ -56,7 +56,7 @@ enum Identified {
 }
 
 fn identify_turn(x: f64, y: f64, uncertainty: f64) -> Identified {
-    let radius = crate::trig::planar_length(x, y);
+    let radius = brick_math::trig::planar_length(x, y);
     if !turns_identifiable(radius + uncertainty) {
         return Identified::Raw;
     }
@@ -64,7 +64,7 @@ fn identify_turn(x: f64, y: f64, uncertainty: f64) -> Identified {
         return Identified::Unsure;
     }
     let step = std::f64::consts::TAU / f64::from(TURNS);
-    let nearest = (crate::trig::atan2(y, x) / step).round() as i32;
+    let nearest = (brick_math::trig::atan2(y, x) / step).round() as i32;
     let mut found = Vec::new();
     for turn in nearest - 1..=nearest + 1 {
         let (sine, cosine) = turn_sincos(turn);
@@ -103,7 +103,7 @@ impl Bearing {
     pub fn angle(&self) -> f64 {
         match self {
             Bearing::Turn(turn) => turn_angle(*turn),
-            Bearing::Raw(d) => crate::trig::atan2(d[1].to_f64(), d[0].to_f64()),
+            Bearing::Raw(d) => brick_math::trig::atan2(d[1].to_f64(), d[0].to_f64()),
         }
     }
 
@@ -293,9 +293,9 @@ pub enum Approximate {
 impl Approximate {
     pub fn raw(x: f64, y: f64, uncertainty: f64) -> Approximate {
         let per_radian = f64::from(TURNS) / std::f64::consts::TAU;
-        let radius = crate::trig::planar_length(x, y);
+        let radius = brick_math::trig::planar_length(x, y);
         Approximate::Raw {
-            turns: crate::trig::atan2(y, x) * per_radian,
+            turns: brick_math::trig::atan2(y, x) * per_radian,
             error: (4.0 * uncertainty / radius + ATAN2_SLACK) * per_radian,
         }
     }
