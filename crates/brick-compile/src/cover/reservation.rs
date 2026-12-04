@@ -1,8 +1,8 @@
 use std::mem::size_of;
 
 use super::cell_range;
-use crate::affine::Vec3;
 use crate::lattice::STUD_LDU;
+use brick_math::affine::Vec3;
 
 type Wasm32Usize = u32;
 

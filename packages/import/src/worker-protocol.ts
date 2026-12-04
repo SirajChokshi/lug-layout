@@ -156,6 +156,7 @@ function connectorBuffers(connectors: PartConnectors): ArrayBufferLike[] {
 export function transferablesOf(model: ImportResult): Transferable[] {
   return [
     model.partIndex.buffer,
+    model.instanceReference.buffer,
     model.ldrawColor.buffer,
     model.matrices.buffer,
     model.partTransforms.buffer,

@@ -1,5 +1,5 @@
 use brick_compile::connect::Mate;
-use brick_compile::identify::SIXTEENTHS_PER_LDU;
+use brick_math::identify::SIXTEENTHS_PER_LDU;
 
 use crate::shapes::{Snap, Snaps};
 

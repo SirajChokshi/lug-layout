@@ -5,9 +5,9 @@ use brick_compile::connect::{
     published_faces, ConnectorExtractor, InferredFeatures, MatingFace, PrimitiveConnectors,
     PrimitiveTable, ShadowPatches, ShadowSnaps,
 };
-use brick_compile::identify::SIXTEENTHS_PER_LDU;
 use brick_compile::model::bake_model;
 use brick_layout::Axis;
+use brick_math::identify::SIXTEENTHS_PER_LDU;
 
 use crate::connector_words::face_words;
 use crate::{read_json, read_section_vocabulary, verified_patch_paths, LazyLibrary};

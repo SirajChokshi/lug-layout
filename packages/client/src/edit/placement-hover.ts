@@ -44,6 +44,8 @@ export interface HoverRefusalHit {
   readonly placed: PlacedModelView;
   readonly part: string;
   readonly partLabel: string;
+  readonly wholeModel: boolean;
+  readonly hasCopies: boolean;
   readonly cellX: number;
   readonly cellZ: number;
   readonly placedBottomLdu: number;

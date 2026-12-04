@@ -28,6 +28,7 @@ const MARKER_COLORS_SRGB: Readonly<Record<MarkerKind, number>> = {
   open: 0xffb000,
   flush: 0x2f7fe0,
   mismatch: 0xe0202a,
+  ramp: 0x6e4bc2,
 };
 
 const EDGE_SLOT_FLOATS = 32;
@@ -370,6 +371,7 @@ const EVERY_KIND: Readonly<Record<MarkerKind, true>> = {
   open: true,
   flush: true,
   mismatch: true,
+  ramp: true,
 };
 
 it("draws joined edges solid, open edges dashed, flush edges dash-dot and mismatched edges dotted, so the four read apart without colour", () => {
