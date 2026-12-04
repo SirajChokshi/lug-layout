@@ -3,8 +3,12 @@ import type { CatalogColorView, CatalogItemView } from "./placeable-catalog.ts";
 import {
   continuesNumber,
   normalizedSearchText,
+  scoredQuality,
   searchWords,
+  weaker,
   withSpellings,
+  withStems,
+  type MatchQuality,
 } from "./search-text.ts";
 
 export type PaletteCategory = "track" | "baseplates" | "road" | "sets";
@@ -39,6 +43,7 @@ export interface PaletteHit {
   readonly entry: PaletteEntry;
   readonly items: ReadonlyArray<CatalogItemView>;
   readonly score: number;
+  readonly quality: MatchQuality;
 }
 
 export interface PaletteTerms {
@@ -341,7 +346,7 @@ export class PaletteIndex {
         .map(searchWords)
         .map(withSpellings);
       const first = entry.items[0];
-      const words = [...phrases.flat(), ...(first ? sizeWords(first) : [])];
+      const words = [...withStems(phrases.flat()), ...(first ? sizeWords(first) : [])];
       return {
         entry,
         order,
@@ -448,7 +453,7 @@ export class PaletteIndex {
     const { terms } = query;
     const pool = this.indexed.filter(({ entry }) => filter === "all" || entry.category === filter);
     if (terms.length === 0) {
-      return pool.map(({ entry }) => ({ entry, items: entry.items, score: 0 }));
+      return pool.map(({ entry }) => ({ entry, items: entry.items, score: 0, quality: "exact" }));
     }
     const hits: Array<PaletteHit & { readonly order: number }> = [];
     for (const indexed of pool) {
@@ -457,12 +462,13 @@ export class PaletteIndex {
     }
     return hits
       .toSorted((a, b) => b.score - a.score || a.order - b.order)
-      .map(({ entry, items, score }) => ({ entry, items, score }));
+      .map(({ entry, items, score, quality }) => ({ entry, items, score, quality }));
   }
 
   private match(indexed: IndexedEntry, terms: ReadonlyArray<QueryTerm>): PaletteHit | null {
     const { entry } = indexed;
     let score = 0;
+    let quality: MatchQuality = "exact";
     let kept = entry.items.map((_, i) => i);
     const colorTokens: string[] = [];
     for (const term of terms) {
@@ -474,6 +480,10 @@ export class PaletteIndex {
       } else {
         if (!matched) return null;
         score += matched.score;
+        quality = weaker(
+          quality,
+          scoredQuality(matched.score / termWords(term).length, EXACT_WORD, PREFIX),
+        );
         const colors = matched.colors;
         if (colors) {
           kept = kept.filter((i) => colors.has(i));
@@ -489,7 +499,7 @@ export class PaletteIndex {
         ).length;
       kept = kept.toSorted((a, b) => unnamed(a) - unnamed(b));
     }
-    return { entry, items: kept.flatMap((i) => entry.items[i] ?? []), score };
+    return { entry, items: kept.flatMap((i) => entry.items[i] ?? []), score, quality };
   }
 
   private matchTerm(indexed: IndexedEntry, term: QueryTerm): TokenMatch | null {
