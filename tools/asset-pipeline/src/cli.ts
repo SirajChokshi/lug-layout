@@ -27,7 +27,10 @@ import { fileURLToPath } from "node:url";
 import * as v from "valibot";
 import { BUNDLE_DATA_DIRECTORIES, BUNDLE_DATA_FILES, FIXTURES_DIRECTORY } from "./bundle-data.ts";
 import { bundleInputKey, remoteManifestFile } from "./bundle-key.ts";
-import { renderCommittedFixtureAttribution } from "./committed-fixture-attribution.ts";
+import {
+  PINNED_USER_FILES,
+  renderCommittedFixtureAttribution,
+} from "./committed-fixture-attribution.ts";
 import {
   bundleBuildKey,
   forgetBundleBuild,
@@ -84,7 +87,9 @@ import {
   omrFiles,
   renderAttribution,
   renderModelAttribution,
+  readUserFiles,
   restoreFiles,
+  unpinnedUserFileReferences,
   verifyAuditInputs,
   verifyCatalogSources,
   verifyClosure,
@@ -286,6 +291,7 @@ async function fetchCommand(): Promise<void> {
     modelSources,
     studPrimitives(await readPrimitiveTable(primitiveTablePath)),
     [inferred.cavityProbe, inferred.axleProbe],
+    await readUserFiles(repoRoot, PINNED_USER_FILES),
   );
   const audit = await fetchAuditInputs(
     palette,
@@ -392,6 +398,7 @@ async function verifyCommand(): Promise<void> {
   const lock = await readLock();
   const problems = [
     ...(await verifyClosure(lock, ldrawRoot)),
+    ...unpinnedUserFileReferences(lock, await readUserFiles(repoRoot, PINNED_USER_FILES)),
     ...(await verifyConnectivity(
       connectivityLock(lock),
       palette.connectivitySource,

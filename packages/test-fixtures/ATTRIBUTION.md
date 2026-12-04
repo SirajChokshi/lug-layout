@@ -718,6 +718,10 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/wpin2.dat` | Wheel Holding Pin with 2 Fillets | Mark Kennedy [mkennedy] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/wpin2a.dat` | Wheel Holding Pin with 2 Fillets without Bottom Faces | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/wpinhole.dat` | Wheel Hole Notched Through | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/003672a.dat` | Sticker 1.7 x 1.7 with White "TV2" on Blue Background | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/003672b.dat` | Sticker 1 x 1 with White "TV2" on Blue Background | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/004283a.dat` | Sticker 2.3 x 3.9 with Red Pretzel on Yellow Background | Takeshi Takahashi [RainbowDolphin] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/004283b.dat` | Sticker 1.9 x 1.9 with Yellow Pretzel on Blue Background | Takeshi Takahashi [RainbowDolphin] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/10247.dat` | Plate 2 x 2 with Hole and Complete Underside Rib | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/10314.dat` | Brick 1 x 4 x 1.333 with Curved Top without Understuds | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/11090.dat` | Bar Tube with Clip | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1581,6 +1585,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/99774.dat` | Minifig Ski 4L without Hinge | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/99780.dat` | Bracket 1 x 2 - 1 x 2 Up | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/99781.dat` | Bracket 1 x 2 - 1 x 2 Down | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/003672bs01.dat` | ~Sticker 1 x 1 with White "TV2" on Blue Background - Pattern | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/10314s01.dat` | ~Brick 1 x 4 x 1.333 with Curved Top without Understuds without Front Surface | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/11303s01.dat` | ~Minifig Cap with Short Arched Peak with Seams and Top Pin Hole Half | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/11477s01.dat` | ~Slope Brick Curved 2 x 1 without Top Surface | Owen Burgoyne [C3POwen] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -2132,6 +2137,9 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/test-fixtures/mils/my-mils-corner.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-mils-straight.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-track-module-fixed.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-booth-with-extras.mpd` | `my-booth-with-extras.mpd` | lug-layout screening | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-booth-with-extras.mpd` | `my-chimney.dat` | lug-layout screening | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-sign.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 
 ## Hand-edited worlds
 
