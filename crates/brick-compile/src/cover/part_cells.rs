@@ -1,11 +1,11 @@
 use rustc_hash::FxHashMap;
 
 use super::{CoverInstance, PartSolid, PLATE_LDU};
-use crate::affine::Vec3;
 use crate::clip::{clip_to_box, polygon_area};
-use crate::identify::SIXTEENTHS_PER_LDU;
 use crate::lattice::STUD_LDU;
 use crate::mesh::WELD_EPSILON_LDU;
+use brick_math::affine::Vec3;
+use brick_math::identify::SIXTEENTHS_PER_LDU;
 
 pub const PART_BOX_INTS: usize = 6;
 pub const BOX_X0: usize = 0;
