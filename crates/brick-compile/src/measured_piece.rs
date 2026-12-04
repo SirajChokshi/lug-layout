@@ -13,11 +13,11 @@ use crate::track_piece::{
     signed_turn, to_part_frame, unit, EntryFrame, PartFrame,
 };
 use brick_math::exact::ExactRational;
-use brick_math::identify::{sixteenths, SIXTEENTHS_PER_LDU};
+use brick_math::identify::{sixteenths, IDENTIFY_ACCEPTED_LDU};
 use brick_math::trig::{atan2, cos, sin};
+use brick_math::units::SIXTEENTHS_PER_LDU;
 use brick_math::zeta16::{
-    js_round, scale, step_radians, subtract, to_studs, Zeta16, HALF_TURN,
-    IDENTIFICATION_ACCEPTED_DEVIATION_LDU, ORDER, ZERO,
+    js_round, scale, step_radians, subtract, to_studs, Zeta16, HALF_TURN, ORDER, ZERO,
 };
 
 #[derive(Clone, Debug)]
@@ -75,8 +75,8 @@ fn identified_face_across(end: &MeasuredEnd, radius_ldu: f64) -> Option<Interval
 fn identified_steps(turn: f64, step: f64) -> Option<f64> {
     let steps = js_round(turn / step);
     let exact = steps * step;
-    ((cos(turn) - cos(exact)).abs() <= IDENTIFICATION_ACCEPTED_DEVIATION_LDU
-        && (sin(turn) - sin(exact)).abs() <= IDENTIFICATION_ACCEPTED_DEVIATION_LDU
+    ((cos(turn) - cos(exact)).abs() <= IDENTIFY_ACCEPTED_LDU
+        && (sin(turn) - sin(exact)).abs() <= IDENTIFY_ACCEPTED_LDU
         && steps != 0.0)
         .then_some(steps)
 }
@@ -192,7 +192,7 @@ pub fn build_measured_curve(
     let steps16 = identified_steps(turn, step);
     let radius_studs = js_round(curve.centreline_radius_ldu / LDU_PER_STUD);
     let radius_residual = (curve.centreline_radius_ldu - radius_studs * LDU_PER_STUD).abs();
-    if radius_residual > IDENTIFICATION_ACCEPTED_DEVIATION_LDU {
+    if radius_residual > IDENTIFY_ACCEPTED_LDU {
         return Ok(skipped(None, Some(turn), MeasuredReason::RadiusNotWhole));
     }
     if steps16.is_none() {
