@@ -254,3 +254,44 @@ test("track far from an imported layout's centre is identified from its double-p
   expect((east?.xLdu ?? 0) - (west?.xLdu ?? 0)).toBe(STRAIGHT_LENGTH_LDU);
   expect(east?.zLdu).toBe(west?.zLdu);
 });
+
+const LOOP_FILE = "my-loop.mpd";
+
+function loopingModel(): string {
+  const placed = "1 0 0 0 1 0 0 0 1";
+  return [
+    `0 FILE ${LOOP_FILE}`,
+    "0 Submodels in a loop",
+    `0 Name: ${LOOP_FILE}`,
+    "0 Author: lug-layout e2e (generated at test time)",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    `1 4 0 0 0 ${placed} 3001.dat`,
+    `1 16 0 -24 0 ${placed} left.ldr`,
+    "0 NOFILE",
+    "0 FILE left.ldr",
+    "0 Left",
+    `1 1 0 0 0 ${placed} 3001.dat`,
+    `1 16 0 -24 0 ${placed} right.ldr`,
+    "0 NOFILE",
+    "0 FILE right.ldr",
+    "0 Right",
+    `1 2 0 0 0 ${placed} 3001.dat`,
+    `1 16 0 -24 0 ${placed} left.ldr`,
+    "0 NOFILE",
+    "",
+  ].join("\n");
+}
+
+test("a file whose submodels place each other in a loop is refused, naming the loop by its files", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const file = test.info().outputPath(LOOP_FILE);
+  await writeFile(file, loopingModel());
+  await page.locator("input.model-file-import").setInputFiles(file);
+
+  await expect(page.locator(".world-menu p.error")).toContainText(
+    "submodels refer to each other in a loop: left.ldr → right.ldr → left.ldr",
+  );
+});

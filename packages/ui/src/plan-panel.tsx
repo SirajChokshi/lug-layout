@@ -10,13 +10,12 @@ import {
   issueTally,
   issueTallyText,
   lduFromMm,
+  freeTableName,
   loopKey,
-  lowestFreeTableNumber,
   placedTableCounts,
   planPointText,
   roomOriginCentredOn,
   studsText,
-  tableName,
   type HeldItemView,
   type IEditor,
   type IEditorCamera,
@@ -24,6 +23,7 @@ import {
   type IPlanSheetService,
   type ISheetSets,
   type EndMark,
+  type IssueSeverity,
   type IssueTally,
   type MarkedEndView,
   type MmRect,
@@ -547,7 +547,7 @@ function TablesEditor({
         data-action="add-table"
         onClick={() =>
           plans.addTable(plan.id, {
-            name: tableName(lowestFreeTableNumber(plan.footprint.tables)),
+            name: freeTableName(plan.footprint.tables),
             rect: DEFAULT_TABLE,
             heightMm: plan.footprint.tables[0]?.heightMm ?? DEFAULT_TABLE_HEIGHT_MM,
           })
@@ -1052,6 +1052,47 @@ function placementsText(count: number): string {
   return `${count} ${count === 1 ? "placement" : "placements"}`;
 }
 
+const SEVERITY_WORDS: Readonly<Record<IssueSeverity, string>> = {
+  error: "Error",
+  warning: "Warning",
+};
+
+function SeverityMark({ severity }: { readonly severity: IssueSeverity }) {
+  switch (severity) {
+    case "error":
+      return (
+        <svg className="plan-severity-mark" viewBox="0 0 16 16" aria-hidden="true">
+          <circle cx="8" cy="8" r="7" />
+          <path d="M5.5 5.5l5 5m0-5l-5 5" />
+        </svg>
+      );
+    case "warning":
+      return (
+        <svg className="plan-severity-mark" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M8 1 15.5 14.5H.5z" />
+          <path d="M8 6v4.5m0 1.75v.5" />
+        </svg>
+      );
+    default: {
+      const unhandled: never = severity;
+      throw new Error(`unhandled issue severity ${String(unhandled)}`);
+    }
+  }
+}
+
+function SeverityTag({ severity }: { readonly severity: IssueSeverity }) {
+  return (
+    <span className="plan-severity" data-severity={severity}>
+      <SeverityMark severity={severity} />
+      {SEVERITY_WORDS[severity]}
+    </span>
+  );
+}
+
+function worstSeverity(issues: ReadonlyArray<PlanIssue>): IssueSeverity {
+  return issues.some((issue) => issue.severity === "error") ? "error" : "warning";
+}
+
 function LoopActions({
   issue,
   onMarkLoop,
@@ -1085,10 +1126,15 @@ function IssueRow({
   readonly onMarkEnd?: MarkEnd | undefined;
   readonly onMarkLoop?: MarkLoop | undefined;
 }) {
+  const text = (
+    <>
+      <SeverityTag severity={issue.severity} /> {issue.message}
+    </>
+  );
   return (
     <li data-rule={issue.rule} data-severity={issue.severity}>
       {issue.placements.length === 0 ? (
-        <span className="plan-issue">{issue.message}</span>
+        <span className="plan-issue">{text}</span>
       ) : (
         <button
           type="button"
@@ -1096,7 +1142,7 @@ function IssueRow({
           title="Select and frame"
           onClick={() => onShow(issue.placements)}
         >
-          {issue.message}
+          {text}
         </button>
       )}
       {issue.end && onMarkEnd && (
@@ -1129,16 +1175,17 @@ function IssueGroupRow({
 }) {
   const [open, setOpen] = useState(false);
   const [first] = issues;
+  const severity = worstSeverity(issues);
   return (
     <li
       data-rule={first?.rule}
-      data-severity={first?.severity}
+      data-severity={severity}
       data-issue-group={group.label}
       data-issue-group-count={issues.length}
     >
       <details onToggle={(event) => setOpen(event.currentTarget.open)}>
         <summary>
-          {group.label} · {placementsText(issues.length)}
+          <SeverityTag severity={severity} /> {group.label} · {placementsText(issues.length)}
         </summary>
         {open && (
           <>
