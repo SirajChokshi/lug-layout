@@ -10,8 +10,8 @@ use crate::track_piece::{
     entry_frame, no_path_message, part_frame_in_bundle, pose_in_entry_frame, scan_line_for,
     signed_turn, to_part_frame, unit, EntryFrame, PartFrame,
 };
-use crate::trig::{atan2, cos, sin};
-use crate::zeta16::{
+use brick_math::trig::{atan2, cos, sin};
+use brick_math::zeta16::{
     js_round, scale, step_radians, subtract, to_studs, Zeta16, HALF_TURN,
     IDENTIFICATION_ACCEPTED_DEVIATION_LDU, ORDER, ZERO,
 };
