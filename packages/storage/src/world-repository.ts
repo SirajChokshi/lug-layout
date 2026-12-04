@@ -48,6 +48,7 @@ const IMPORT_DATABASE_VERSION = 2;
 const KIT_DATABASE = "brr-kits";
 export const IMPORT_STORE = "files";
 const IMPORT_NAME_INDEX = "name";
+const IMPORT_TRANSACTION_BYTES = 1_048_576;
 const KIT_STORE = "kits";
 const KIT_ARCHIVE_STORE = "archives";
 const WORLD_INDEX_STORE = "worlds";
@@ -114,7 +115,7 @@ export interface IWorldRepository {
   readWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<Decoded<WorldFiles>>;
   packPlanArchive(archive: PlanArchive): Uint8Array;
   readPlanArchive(bytes: Uint8Array): Promise<Decoded<PlanArchive>>;
-  putImportedFile(file: LibraryImport): Promise<void>;
+  putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void>;
   importedFile(sha256: string): Promise<StoredImport | undefined>;
   importNumbers(name: string): Promise<ReadonlyArray<number>>;
   kits(): Promise<ReadonlyArray<KitIndexEntry>>;
@@ -167,6 +168,25 @@ function storedNumber(value: object): number | null {
   if (!("number" in value)) return null;
   const { number } = value;
   return typeof number === "number" && Number.isSafeInteger(number) && number > 0 ? number : null;
+}
+
+function transactionBatches(
+  files: ReadonlyArray<LibraryImport>,
+): ReadonlyArray<ReadonlyArray<LibraryImport>> {
+  const batches: LibraryImport[][] = [];
+  let batch: LibraryImport[] = [];
+  let bytes = 0;
+  for (const file of files) {
+    if (batch.length > 0 && bytes + file.bytes.byteLength > IMPORT_TRANSACTION_BYTES) {
+      batches.push(batch);
+      batch = [];
+      bytes = 0;
+    }
+    batch.push(file);
+    bytes += file.bytes.byteLength;
+  }
+  if (batch.length > 0) batches.push(batch);
+  return batches;
 }
 
 export function storedImport(value: unknown): StoredImport | null {
@@ -600,12 +620,17 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     return withImportDatabase(this.factory, use);
   }
 
-  putImportedFile(file: LibraryImport): Promise<void> {
-    const { sha256, name, bytes, number } = file;
-    return this.withImports(async (db) => {
-      const transaction = db.transaction(IMPORT_STORE, "readwrite");
-      transaction.objectStore(IMPORT_STORE).put({ sha256, name, bytes, number });
-      await transactionDone(transaction);
+  async putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void> {
+    if (files.length === 0) return;
+    await this.withImports(async (db) => {
+      for (const batch of transactionBatches(files)) {
+        const transaction = db.transaction(IMPORT_STORE, "readwrite");
+        const store = transaction.objectStore(IMPORT_STORE);
+        for (const { sha256, name, bytes, number } of batch) {
+          store.put({ sha256, name, bytes: bytes.slice(), number });
+        }
+        await transactionDone(transaction);
+      }
     });
   }
 
