@@ -136,7 +136,6 @@ import {
   commandForKey,
   pickPlacement,
   runEditorAction,
-  startPlay,
   type CommandId,
 } from "../commands/editor-commands.ts";
 import { toolHints } from "../commands/tool-hints.ts";
@@ -1567,11 +1566,9 @@ it("names the train that holds another at a switch: the held train's readout and
 
   await play.start();
   const labels = play.snapshot().trains.map((train) => train.label);
-  const onTheSwitch = labels.indexOf("my-container-and-tank-wagons.ldr");
   const approaching = labels.indexOf(LOCOMOTIVE_NAME);
-  play.chooseDriven(onTheSwitch);
-  play.drive(0);
   play.chooseDriven(approaching);
+  play.drive(TRAIN_SPEED_LDU_PER_S);
   sim.advance(HOLD_TICKS);
   play.chooseDriven(approaching);
   const held = play.snapshot();
@@ -1595,7 +1592,7 @@ it("names the train that holds another at a switch: the held train's readout and
   });
 }, 240_000);
 
-it("runs every train on the rails, imported ones included, from exactly where each stands on its saved running gear, two cars of one file as one coupled consist, each setting off forward at 10 studs/s with the throttle untouched, and stands them back there when Play stops", async () => {
+it("runs every train on the rails, imported ones included, from exactly where each stands on its saved running gear, two cars of one file as one coupled consist, each standing still until its throttle opens and then setting off forward at 10 studs/s, and stands them back there when Play stops", async () => {
   const sim = new InThreadSim();
   const overrides = new MemoryOverrideStore();
   const { editor, backend, container, catalog } = await startEditor(
@@ -1654,6 +1651,12 @@ it("runs every train on the rails, imported ones included, from exactly where ea
   };
   const before = trainAt();
   sim.advance(RUN_TICKS);
+  const untouched = trainAt();
+  for (let t = 0; t < started.trains.length; t++) {
+    play.chooseDriven(t);
+    play.drive(TRAIN_SPEED_LDU_PER_S);
+  }
+  sim.advance(RUN_TICKS);
   const after = trainAt();
   play.chooseDriven(0);
   const runningAt = play
@@ -1668,11 +1671,7 @@ it("runs every train on the rails, imported ones included, from exactly where ea
     expect.stringMatching(/^import:/u),
   ]);
   expect(wagonsPlaced).toMatchObject({ placements: 0, refusedClicks: 0 });
-  expect(started).toMatchObject({
-    status: "running",
-    error: null,
-    targetLduPerS: TRAIN_SPEED_LDU_PER_S,
-  });
+  expect(started).toMatchObject({ status: "running", error: null, targetLduPerS: 0 });
   expect(started.trains.map((train) => [train.label, train.vehicles])).toEqual([
     [LOCOMOTIVE_NAME, 1],
     ["my-blue-caboose.mpd", 1],
@@ -1680,9 +1679,10 @@ it("runs every train on the rails, imported ones included, from exactly where ea
   ]);
   expect(parked.length).toBeGreaterThan(0);
   expect(sameStanding(playing, parked)).toBe(true);
-  expect(after.every((position, t) => JSON.stringify(position) !== JSON.stringify(before[t]))).toBe(
-    true,
-  );
+  expect(untouched).toEqual(before);
+  expect(
+    after.every((position, t) => JSON.stringify(position) !== JSON.stringify(untouched[t])),
+  ).toBe(true);
   const forwardAtTenStuds = { speed: TRAIN_SPEED_LDU_PER_S, direction: 1 };
   expect(runningAt).toEqual([forwardAtTenStuds, forwardAtTenStuds, forwardAtTenStuds]);
   expect(sameStanding(standingPoses(backend), parked)).toBe(true);
@@ -8120,8 +8120,10 @@ it("places an import while its studs are checked, offers none of them to the sta
   const coverOf = () => editor.dump().covers.find((cover) => cover.id === item);
   const play = container.get(TRAIN_PLAY);
   const playAttempt = () => {
-    startPlay(editor, play);
-    return play.snapshot().status === "idle" ? "waits" : "starts";
+    void play.start();
+    const { status } = play.snapshot();
+    play.stop();
+    return status === "waiting" ? "waits" : "starts";
   };
   const readiness = () => {
     const { modelImport, studChecks, studs, placements } = editor.snapshot();
