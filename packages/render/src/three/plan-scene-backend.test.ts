@@ -1,3 +1,4 @@
+import { plasticColors } from "../palette-colors.test-support.ts";
 import { INHERIT_COLOR, type PartAsset, type StudPrimitiveAsset } from "@brr/catalog";
 import { CHUNK_LDU } from "@brr/math";
 import type { PlanGlyph } from "@brr/schema/bundle";
@@ -80,9 +81,7 @@ function trackPart(): PartAsset {
 function palette(): PartPalette {
   return {
     detailed: { parts: [trackPart()], studPrimitives: [studPrimitive()] },
-    colorsSrgb: Uint8Array.of(0xc9, 0x1a, 0x09),
-    colorsAlpha: Uint8Array.of(255),
-    colorsEdgeSrgb: new Uint8Array(3),
+    colors: plasticColors(Uint8Array.of(0xc9, 0x1a, 0x09), Uint8Array.of(255)),
     ldrawColors: new Map([
       [RED, { srgb: RED_SRGB, alpha: 255 }],
       [BLUE, { srgb: BLUE_SRGB, alpha: 255 }],
