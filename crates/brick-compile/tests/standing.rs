@@ -893,6 +893,46 @@ fn new_style_minifig_legs_and_a_whole_figure_on_them_seat_on_both_foot_sockets_a
     }
 }
 
+const MY_FIGURE_STATION: &str = "0 My figure station: a 6 x 6 plate and four bricks
+1 2 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat
+1 4 -40 -24 -40 1 0 0 0 1 0 0 0 1 3003.dat
+1 4 40 -24 -40 1 0 0 0 1 0 0 0 1 3003.dat
+1 4 -40 -24 40 1 0 0 0 1 0 0 0 1 3003.dat
+1 4 40 -24 40 1 0 0 0 1 0 0 0 1 3003.dat
+";
+
+fn figure_on_new_style_legs_at(z: &str) -> String {
+    format!(
+        "0 A figure on new-style legs where a user's layout puts it beside the station
+1 14 0 -96 {z} 1 0 0 0 1 0 0 0 1 3626c.dat
+1 1 0 -72 {z} 1 0 0 0 1 0 0 0 1 973.dat
+1 4 0 -40 {z} 1 0 0 0 1 0 0 0 1 73200bpn7.dat
+"
+    )
+}
+
+#[test]
+fn a_figure_on_new_style_legs_standing_on_a_stations_studs_in_a_users_layout_seats_as_the_station_does(
+) {
+    let bench = Bench::new().with_library_parts(&["73200bpn7.dat", "973.dat", "3626c.dat"]);
+    let seat_offset = |text: &str| {
+        bench
+            .seated(text, BakeOptions::default())
+            .lattice
+            .expect("it seats")
+            .seat_offset
+    };
+
+    assert_eq!(
+        (
+            seat_offset(MY_FIGURE_STATION),
+            seat_offset(&figure_on_new_style_legs_at("11.25")),
+        ),
+        ([0.0, 0.0], [0.0, 0.0]),
+        "the station, and the figure with its foot sockets on the station's studs"
+    );
+}
+
 const OMR_FIGURE_WHOLE: &str = r#"0 R2 OMR whole minifig (off-grid origin)
 0 Name: r2-omr-whole.ldr
 0 Author: critic R2-03 from 4557-1 minifig 1
