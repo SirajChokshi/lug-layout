@@ -173,17 +173,19 @@ fn cases(root: &Path) -> Result<Vec<Case>, String> {
     ])
 }
 
-fn near(faces: &[MatingFace], pose: LatticePose) -> Region {
+fn near(faces: &[MatingFace], pose: LatticePose) -> Result<Region, String> {
     let mut min = [i32::MAX; 3];
     let mut max = [i32::MIN; 3];
     for [x, y, z] in faces.iter().filter_map(|face| face.sixteenths) {
-        let (px, py, pz) = pose.place((x, y, z));
+        let (px, py, pz) = pose
+            .place((x, y, z))
+            .ok_or_else(|| format!("a face at {pose:?} is past the layout module's reach"))?;
         for (k, at) in [px, py, pz].into_iter().enumerate() {
             min[k] = min[k].min(at - NEAR_MARGIN);
             max[k] = max[k].max(at + NEAR_MARGIN);
         }
     }
-    Region { min, max }
+    Ok(Region { min, max })
 }
 
 fn union(a: Region, b: Region) -> Region {
@@ -298,7 +300,7 @@ fn run_case(root: &Path, case: &Case) -> Result<Value, String> {
         .as_ref()
         .or(case.placed.last())
         .ok_or("a case holds a model")?;
-    let region = near(&faces[held_model], held_pose);
+    let region = near(&faces[held_model], held_pose)?;
     let mut proposals = Proposals::default();
     let held = case.held.map(|_| {
         json!({
@@ -339,7 +341,7 @@ fn run_case(root: &Path, case: &Case) -> Result<Value, String> {
                         held_pose.y_plates,
                         held_pose.turn,
                     );
-                    counted = union(counted, near(&faces[held_model], pose));
+                    counted = union(counted, near(&faces[held_model], pose)?);
                     poses.push(pose);
                 }
             }

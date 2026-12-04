@@ -121,7 +121,9 @@ impl Scene {
         let mut min = [i32::MAX; 3];
         let mut max = [i32::MIN; 3];
         for face in self.world.faces(part).expect("the held part is loaded") {
-            let (x, y, z) = pose.place((face.origin[0], face.origin[1], face.origin[2]));
+            let (x, y, z) = pose
+                .place((face.origin[0], face.origin[1], face.origin[2]))
+                .expect("a held face is within reach");
             for (k, at) in [x, y, z].into_iter().enumerate() {
                 min[k] = min[k].min(at - NEAR_MARGIN);
                 max[k] = max[k].max(at + NEAR_MARGIN);
@@ -187,6 +189,37 @@ impl Scene {
             .expect("pins counts its own joins")
     }
 
+    pub fn hold_everywhere(&self, held: Held) -> (Proposals, u32) {
+        let everywhere = Region {
+            min: [i32::MIN; 3],
+            max: [i32::MAX; 3],
+        };
+        let view = WorldView {
+            connectors: self.world.connectors(),
+            shapes: self.world.shapes(),
+            held: Some(HeldView {
+                placement: held.placement,
+                part: held.part,
+                faces: self
+                    .world
+                    .faces(held.part)
+                    .expect("the held part is loaded"),
+                pose: held.pose,
+            }),
+            collide: &Unchecked,
+            support: &Unchecked,
+        };
+        let mut out = Proposals::default();
+        self.pins
+            .propose(&view, everywhere, &mut out, &mut Probes::default());
+        out.settle();
+        let count = self
+            .pins
+            .count(&view, everywhere, &mut Probes::default())
+            .expect("pins counts its own joins");
+        (out, count)
+    }
+
     pub fn propose_placed(&self, held: Held) -> Proposals {
         let mut out = Proposals::default();
         let view = WorldView {
@@ -238,7 +271,8 @@ impl Scene {
                 .expect("the held part is loaded")
                 .iter()
                 .map(|face| PlacedFace::posed(held.placement, held.pose, face))
-                .collect();
+                .collect::<Option<Vec<_>>>()
+                .expect("a held face is within reach");
         }
         *faces
             .iter()
@@ -248,7 +282,7 @@ impl Scene {
 
     pub fn engages_both_holes(&self, completion: &Completion, held: Held) -> bool {
         let shapes = self.world.shapes();
-        let origin = completion.origin();
+        let origin = completion.origin().expect("a completion is within reach");
         let pin: Vec<(Gender, FacePose, SnapShape)> = self
             .world
             .faces(completion.part)

@@ -11,6 +11,7 @@ const UNKNOWN_PART = -9;
 const PLACED_TWICE = -10;
 const UNKNOWN_PLACEMENT = -11;
 const BAD_POSE = -12;
+const POSE_OUT_OF_REACH = -13;
 const PROPOSAL_HEADER_WORDS = 2;
 const COMPLETION_WORDS = 18;
 const UNMET_WORDS = 4;
@@ -377,6 +378,8 @@ export class LayoutKernel {
         return new Error("the layout module's plugin profile did not seal");
       case BAD_POSE:
         return new RangeError("the layout module refused a pose that isn't a quarter turn");
+      case POSE_OUT_OF_REACH:
+        return new RangeError("the layout module refused a pose past its reach");
       default:
         return new Error(`the layout module answered ${status}`);
     }

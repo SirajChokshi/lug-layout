@@ -261,21 +261,21 @@ impl Pins {
         pairs
     }
 
-    fn held_faces(held: &HeldView<'_>, faces: &[PinFace]) -> Vec<PlacedFace> {
+    fn held_faces(held: &HeldView<'_>, faces: &[PinFace]) -> Option<Vec<PlacedFace>> {
         faces
             .iter()
             .map(|face| {
-                let (x, y, z) = held
-                    .pose
-                    .place((face.origin[0], face.origin[1], face.origin[2]));
-                PlacedFace {
+                let (x, y, z) =
+                    held.pose
+                        .place((face.origin[0], face.origin[1], face.origin[2]))?;
+                Some(PlacedFace {
                     placement: held.placement,
                     connector: face.connector,
                     gender: face.gender,
                     axis: face.axis.turned(held.pose.turn),
                     origin: [x, y, z],
                     shape: ShapeId(face.snap.0),
-                }
+                })
             })
             .collect()
     }
@@ -458,11 +458,11 @@ impl Pins {
                 let Some(part) = self.part_holes.get(&held.part) else {
                     return Vec::new();
                 };
+                let Some(own_holes) = Self::held_faces(held, &part.holes) else {
+                    return Vec::new();
+                };
                 let mut holes = Vec::new();
-                for (own, males) in Self::held_faces(held, &part.holes)
-                    .into_iter()
-                    .zip(&part.males)
-                {
+                for (own, males) in own_holes.into_iter().zip(&part.males) {
                     if !near.contains(own.origin) {
                         continue;
                     }
@@ -476,12 +476,15 @@ impl Pins {
                     if facing.is_empty() {
                         continue;
                     }
+                    let Some(own_males) = Self::held_faces(held, males) else {
+                        return Vec::new();
+                    };
                     holes.push((
                         Hole {
                             face: own,
                             snap: Snap(own.shape.0),
                         },
-                        Self::held_faces(held, males),
+                        own_males,
                     ));
                     holes.extend(facing.into_iter().map(|hole| (hole, Vec::new())));
                 }

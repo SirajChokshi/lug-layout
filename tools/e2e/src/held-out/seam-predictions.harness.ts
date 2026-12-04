@@ -34,8 +34,8 @@ it(
     const fetchUrl = cachingFetch(LDRAW_CACHE);
     const pools = blockPools(
       await poolCandidates(bundle, fetchUrl),
-      bundle.parts.values(),
       bundle.colors,
+      bundle.producedColors,
     );
     const pair = modulePair(pools, PAIR_WITH_A_ROW_OF_EMPTY_HOLES);
     const { editor, backend, frame, clock } = await startHeadlessEditor(

@@ -18,6 +18,7 @@ use crate::flatten::Library;
 use crate::identify::{identifies, sixteenths};
 use crate::lattice::{non_finite, unplaceable, Malformation, MalformedGeometry};
 use crate::pieces::NO_PIECE;
+use crate::wire;
 
 pub use covered::CoveredFloor;
 pub use faces::{
@@ -497,13 +498,20 @@ enum Slot {
 const FREE_ORIGIN_STEPS_PER_LDU: f64 = 1e3;
 const FREE_AXIS_STEPS: f64 = 1e6;
 
+const DIRECTION_CODES: [[u8; 2]; 3] = [
+    [wire::axis::POS_X, wire::axis::NEG_X],
+    [wire::axis::POS_Y, wire::axis::NEG_Y],
+    [wire::axis::POS_Z, wire::axis::NEG_Z],
+];
+
 fn direction_code(axis: Vec3) -> Option<u8> {
     (0..3).find_map(|k| {
         let aligned = (0..3).all(|j| j == k || identifies(axis[j]));
         let sign = axis[k];
+        let [positive, negative] = DIRECTION_CODES[k];
         match aligned && identifies(sign.abs() - 1.0) {
-            true if sign > 0.0 => Some(2 * k as u8),
-            true => Some(2 * k as u8 + 1),
+            true if sign > 0.0 => Some(positive),
+            true => Some(negative),
             false => None,
         }
     })
