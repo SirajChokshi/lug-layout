@@ -86,6 +86,9 @@ footer {
   --library-reach: var(--left-column);
   --centre-left: calc(var(--library-reach) + var(--panel-gap));
   --centre-right: calc(var(--side-column) + var(--panel-gap));
+  --hud-dock-height: 66px;
+  --hud-hint-row: 18px;
+  --hud-hotbar-share: 50%;
   --scale-bar-block: 36px;
   --target-floor: 24px;
 }
@@ -826,6 +829,12 @@ footer {
 
 .plan-panel h3 {
   margin: var(--space-4) 0 var(--space-2);
+  font-size: var(--text-small);
+}
+
+.plan-stage-note {
+  margin: 0 0 var(--space-3);
+  color: var(--text-secondary);
   font-size: var(--text-small);
 }
 
@@ -2029,7 +2038,6 @@ footer a {
 .world-note,
 .world-row-name span,
 .minimap-legend,
-.play-start label,
 .play-throttle,
 .play-follow,
 .own-vs-buy label,
@@ -2321,14 +2329,22 @@ footer a {
   font-variant-numeric: tabular-nums;
 }
 
-.play-start,
-.play-controls {
+.play-panel,
+.play-controls,
+.play-empty {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
 }
 
-.play-start label,
+.play-empty p {
+  margin: 0;
+}
+
+.play-empty-title {
+  font-weight: var(--weight-strong);
+}
+
 .play-throttle {
   display: flex;
   flex-direction: column;
