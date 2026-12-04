@@ -14,15 +14,19 @@ import {
   BundleIndex,
   contentAddressedFile,
   CrosswalkFile,
+  ElementExistence,
+  ElementExistenceFile,
   PartTableFile,
   SectionVocabularyFile,
   type BundleColor,
   type ManifestPart,
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type * as v from "valibot";
+import { producedLdrawColors, type ProducedColorsOf } from "./produced-elements.ts";
 
 const LOD = "standard";
 const OPAQUE_ALPHA = 255;
@@ -39,10 +43,38 @@ export interface Bundle {
   readonly libraryConnectors: LibraryConnectorStore | null;
   readonly parts: ReadonlyMap<string, ManifestPart>;
   readonly colors: ReadonlyArray<BundleColor>;
+  readonly elements: ElementTables;
+  readonly producedColors: ProducedColorsOf;
   readonly bricklinkParts: Readonly<Record<string, ReadonlyArray<string>>>;
   readonly job: Omit<ImportJob, "fileName" | "text">;
   readonly records: IPartRecords | null;
   readonly recordsIndex: string | null;
+}
+
+export interface ElementTables {
+  readonly crosswalk: CrosswalkFile;
+  readonly existence: ElementExistence;
+}
+
+async function elementTablesOf(
+  directory: string,
+  index: BundleIndex,
+  crosswalk: CrosswalkFile,
+): Promise<ElementTables> {
+  const ref = index.elementExistence;
+  if (ref === undefined) {
+    throw new Error(`bundle ${index.bundleVersion} ships no element-existence table`);
+  }
+  const path = join(directory, ref.file);
+  const bytes = await readFile(path);
+  if (createHash("sha256").update(bytes).digest("hex") !== ref.sha256) {
+    throw new Error(`${path} differs from the SHA-256 the manifest names`);
+  }
+  const file = decodedOrThrow(
+    decode(ElementExistenceFile, JSON.parse(bytes.toString("utf8"))),
+    path,
+  );
+  return { crosswalk, existence: new ElementExistence(file) };
 }
 
 function diskFetch(directory: string, base: string): FetchFunction {
@@ -107,6 +139,7 @@ export async function openBundle(
     readFile(join(directory, index.compiler.file)),
     decodedFile(SectionVocabularyFile, join(directory, index.compiler.sectionVocabulary.file)),
   ]);
+  const elements = await elementTablesOf(directory, index, crosswalk);
   const records = await localRecords(recordsRoot, index.compiler.libraryBake);
   const libraryConnectors = await localLibraryConnectors(
     libraryConnectorsRoot,
@@ -137,6 +170,8 @@ export async function openBundle(
           ),
     parts: new Map(table.parts.map((part) => [part.id, part])),
     colors: index.colors,
+    elements,
+    producedColors: producedLdrawColors(elements.crosswalk, elements.existence, index.colors),
     bricklinkParts: crosswalk.bricklinkParts,
     job: {
       lod: LOD,
@@ -158,17 +193,26 @@ export async function openBundle(
   };
 }
 
-export type BundleParts = Pick<Bundle, "directory" | "source" | "parts" | "colors">;
+export type BundleParts = Pick<
+  Bundle,
+  "directory" | "source" | "parts" | "colors" | "elements" | "producedColors"
+>;
 
 export async function openBundleParts(root: string): Promise<BundleParts> {
   const directory = join(root, LOD);
   const index = await decodedFile(BundleIndex, join(directory, "manifest.json"));
-  const table = await decodedFile(PartTableFile, join(directory, index.partTable.file));
+  const [table, crosswalk] = await Promise.all([
+    decodedFile(PartTableFile, join(directory, index.partTable.file)),
+    decodedFile(CrosswalkFile, join(directory, index.crosswalk.file)),
+  ]);
+  const elements = await elementTablesOf(directory, index, crosswalk);
   return {
     directory,
     source: index.source,
     parts: new Map(table.parts.map((part) => [part.id, part])),
     colors: index.colors,
+    elements,
+    producedColors: producedLdrawColors(elements.crosswalk, elements.existence, index.colors),
   };
 }
 

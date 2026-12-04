@@ -55,6 +55,7 @@ export type {
   SkippedCatalogModel,
   StartedCatalog,
 } from "./catalog/placeable-catalog.ts";
+export { YOUR_MODELS, type LibraryShelf } from "./catalog/library-shelves.ts";
 export type {
   EditorStats,
   FrameLoopView,
@@ -102,6 +103,8 @@ export type {
 } from "./edit/editor.ts";
 export type { FileCoordinates, OffLatticePart } from "./edit/off-lattice-parts.ts";
 export type { RealElementsView } from "./edit/real-elements-check.ts";
+export { realElementsOf } from "@brr/domain";
+export type { RealElements } from "@brr/domain";
 export type {
   CatalogPartView,
   TrackCommitResult,
@@ -157,6 +160,7 @@ export type { RpcPort } from "@brr/rpc";
 export { CHUNK_LDU, MM_PER_STUD, STUD_LDU, ZETA16_ORDER, lduFromMm } from "@brr/math";
 export {
   NO_ROW,
+  freeTableName,
   lowestFreeTableNumber,
   placedTableCounts,
   roomOriginCentredOn,
@@ -202,6 +206,17 @@ export { TEXT_LINE_HEIGHT_EM } from "./notes/text-frame.ts";
 export type { NoteBody, NoteEntry, NoteSpan, NoteState } from "@brr/domain";
 export { AISLE_SIDES, OBSTACLE_KINDS, UNSTATED_OBSTACLE_KIND } from "@brr/schema/world";
 export type { ILayerService } from "./layers/layer-service.ts";
+export {
+  LAYER_KIND_LABELS,
+  LAYER_NAME_MAX_LENGTH,
+  NEW_LAYER_KINDS,
+  layerIssueText,
+  layerRows,
+  layersGlance,
+  newLayerName,
+  type LayerRow,
+  type NewLayerKind,
+} from "./layers/layer-rows.ts";
 export type { LayerTable } from "@brr/domain";
 export {
   NOT_YET_ASSIGNED,
@@ -216,6 +231,7 @@ export type {
   IPlanSheetService,
   IPlanSheetSource,
   PlanSheetShapes,
+  SheetDownload,
 } from "./plan/plan-sheet-service.ts";
 export {
   DEFAULT_OVERLAP_MM,
@@ -364,6 +380,7 @@ export {
   togglePlacementMode,
   type PlacementModeView,
 } from "./edit/placement-mode.ts";
+export { tableCursor, type TableCursor, type TablePress } from "./edit/table-tool.ts";
 export {
   badgeText,
   placementFeedback,
@@ -555,6 +572,7 @@ export type {
   IBomService,
   IBomSource,
   OwnVsBuyReport,
+  UnloadedLine,
 } from "./bom/bom-service.ts";
 export { SHOPPING_SECTION_LABEL } from "./bom/shopping-list.ts";
 export type {
