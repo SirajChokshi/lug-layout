@@ -338,6 +338,9 @@ function dragView(drag: TrackDragView, fit: TableFitCounts): Omit<HintView, "hin
     case "pending":
       return withheldDragView(drag, "pending", title, refused, fit);
     case null:
+      if (drag.blocked && drag.pieces === 0) {
+        return { tone: "warn", title: refused, detail: `would ${trackBlockText(drag.blocked)}` };
+      }
       if (drag.blocked) {
         const stops = `stops short: would ${trackBlockText(drag.blocked)}`;
         return withTableFit(

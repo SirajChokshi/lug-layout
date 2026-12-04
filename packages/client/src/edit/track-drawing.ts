@@ -59,6 +59,8 @@ import {
   footprintOutline,
   regionHolds,
   outlineContains,
+  prepareInsertions,
+  prepareTurnSequences,
   trackInsertions,
   type InsertionEnds,
   type TrackInsertion,
@@ -119,10 +121,12 @@ import {
   PLATE_LDU,
   STUD_LDU,
   ZETA16_ORDER,
+  ZETA16_ZERO,
   chunkKey,
   chunkOf,
   attachPose16,
   composePose16,
+  conjugateZeta16,
   normalizeHeading16,
   POSE16_IDENTITY,
   isLatticePose,
@@ -131,8 +135,10 @@ import {
   pose16Equals,
   zeta16,
   zeta16Direction,
+  zeta16Equals,
   zeta16ToStuds,
   type Pose16,
+  type Zeta16,
   planeHypot,
   rotateZeta16,
   subtractZeta16,
@@ -305,6 +311,20 @@ function routeMatches(route: RouteEnds, ends: InsertionEnds): boolean {
   return (
     (route[0] === ends[0] && route[1] === ends[1]) || (route[0] === ends[1] && route[1] === ends[0])
   );
+}
+
+const NO_SMART_FITS: ReadonlyArray<SmartFit> = [];
+
+function onLine(line: Pose16, other: Pose16): boolean {
+  return (
+    normalizeHeading16(line.heading - other.heading) % HALF_TURN_16 === 0 &&
+    zeta16Equals(sidewaysOffset(line, other.position), ZETA16_ZERO)
+  );
+}
+
+function sidewaysOffset(from: Pose16, at: Zeta16): Zeta16 {
+  const along = rotateZeta16(subtractZeta16(at, from.position), -from.heading);
+  return subtractZeta16(along, conjugateZeta16(along));
 }
 
 function midpoint(
@@ -1203,6 +1223,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private readonly smartNeighbours = new Map<number, ReadonlyArray<number>>();
   private smartFitsVersion = -1;
   private smartFitsBands = -1;
+  private smartFitsTables = -1;
 
   constructor(
     { trackCatalog: catalog, trackShapes }: Pick<PartBundle, "trackCatalog" | "trackShapes">,
@@ -1814,6 +1835,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   setSmart(on: boolean): void {
+    if (on) {
+      prepareTurnSequences(this.active.kit);
+      if (!this.smartOn) prepareInsertions(this.graph, this.combined);
+    }
     this.smartOn = on;
   }
 
@@ -1857,6 +1882,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   private smartRun({ canLift, thirdParty }: SmartDragOptions): SmartRun {
+    prepareTurnSequences(this.active.kit);
     return new SmartRun(
       this.active.router,
       this.active.outlines,
@@ -1865,6 +1891,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         turnoutsNear: (placement) => this.fitsNear(placement, thirdParty, "turnout"),
         pieceUnder: (near, x, z) => this.pieceUnder(near, x, z),
         onLaidTrack: (x, z) => this.onLaidTrack(x, z),
+        curved: (placement) => this.curved(placement),
+        offCrossoverSpacing: (a, b) => this.offCrossoverSpacing(a, b),
       },
       this.layout.count,
       canLift,
@@ -1875,6 +1903,52 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     this.freshSmartFits();
     for (const placement of this.runNeighbours(near)) {
       if (outlineContains(this.smartOutline(placement), x, z)) return placement;
+    }
+    return null;
+  }
+
+  private curved(placement: number): boolean {
+    return this.straightLineOf(placement) === null;
+  }
+
+  private offCrossoverSpacing(a: number, b: number): boolean {
+    const spacing = this.crossoverOffset();
+    const [from, to] = [a, b].map((placement) => {
+      const placed = this.placedAt(placement);
+      return this.straightRouteStart(placed.part.catalogIndex, placed.placement);
+    });
+    if (!spacing || !from || !to) return false;
+    if (normalizeHeading16(from.heading - to.heading) % HALF_TURN_16 !== 0) return false;
+    const offset = sidewaysOffset(from, to.position);
+    return (
+      !zeta16Equals(offset, spacing) && !zeta16Equals(subtractZeta16(ZETA16_ZERO, offset), spacing)
+    );
+  }
+
+  private crossoverOffset(): Zeta16 | null {
+    const crossover = this.blueprint("crossover", 0, 0);
+    if (!crossover) return null;
+    const turnouts = new Set(
+      this.smartParts()
+        .filter(({ roles }) => roles.turnout.length > 0)
+        .map(({ catalogIndex }) => catalogIndex),
+    );
+    const [first, second] = crossover.pieces
+      .filter(({ piece }) => turnouts.has(piece))
+      .map(({ piece, placement }) => this.straightRouteStart(piece, placement));
+    return first && second ? sidewaysOffset(first, second.position) : null;
+  }
+
+  private straightRouteStart(catalogIndex: number, placement: Pose16): Pose16 | null {
+    const { def } = this.pieceByIndex(catalogIndex);
+    for (const { from, to } of this.pieces[catalogIndex]?.routes ?? []) {
+      const start = def.connectors[from];
+      const end = def.connectors[to];
+      if (!start || !end) continue;
+      const entry = composePose16(placement, start);
+      const exit = composePose16(placement, end);
+      if (normalizeHeading16(exit.heading - entry.heading) !== HALF_TURN_16) continue;
+      if (zeta16Equals(sidewaysOffset(entry, exit.position), ZETA16_ZERO)) return entry;
     }
     return null;
   }
@@ -1905,12 +1979,19 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   private freshSmartFits(): void {
-    if (this.smartFitsVersion === this.changes && this.smartFitsBands === this.bandsVersion) return;
+    if (
+      this.smartFitsVersion === this.changes &&
+      this.smartFitsBands === this.bandsVersion &&
+      this.smartFitsTables === this.tableFit.version
+    ) {
+      return;
+    }
     this.smartFits.clear();
     this.smartOutlines.clear();
     this.smartNeighbours.clear();
     this.smartFitsVersion = this.changes;
     this.smartFitsBands = this.bandsVersion;
+    this.smartFitsTables = this.tableFit.version;
   }
 
   private fitsNear(
@@ -1918,10 +1999,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     thirdParty: boolean,
     role: SmartRole,
   ): ReadonlyArray<SmartFit> {
-    const near = this.runNeighbours(placement);
+    const line = this.straightLineOf(placement);
+    if (!line) return NO_SMART_FITS;
     const seen = new Set<string>();
     const fits: SmartFit[] = [];
-    for (const through of near) {
+    for (const through of this.runNeighbours(placement)) {
+      const along = this.straightLineOf(through);
+      if (!along || !onLine(line, along)) continue;
       for (const fit of this.fitsThrough(through, thirdParty, role)) {
         const key = this.fitKey(fit);
         if (seen.has(key)) continue;
@@ -1930,6 +2014,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       }
     }
     return fits;
+  }
+
+  private straightLineOf(placement: number): Pose16 | null {
+    const placed = this.placedAt(placement);
+    return this.straightRouteStart(placed.part.catalogIndex, placed.placement);
   }
 
   private fitKey({ piece, placement, carries, replaces }: SmartFit): string {
@@ -2011,6 +2100,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
           centreX: centre.x,
           centreZ: centre.z,
           block: this.pieceBlock(catalogIndex, placement, yPlates, 0, replaces),
+          onOneTable: this.tableFit.onOneTable(partBox({ part, placement, yPlates, rise: 0 })),
         });
       }
     }
@@ -3330,11 +3420,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private appended(entries: ReadonlyArray<Placed>, replaces: Replacements): TrackChange {
     const lifted = [...new Set(replaces.pieces)].toSorted((a, b) => a - b);
     const lift = lifted.map((p) => this.laidPiece(p));
-    const first = this.layout.count - lift.length;
+    const count = this.layout.count;
     return {
       lift,
       lay: entries.map((entry, i) => ({
-        index: first + i,
+        index: lifted[i] ?? count + i - lifted.length,
         piece: entry.part.catalogIndex,
         pose: entry.placement,
         yPlates: entry.yPlates,
@@ -4192,6 +4282,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       this.placementEnds.of(this.placements.at(p), this.combined.pieces),
     );
     this.graph = TrackGraph.fromEnds(this.combined, ends);
+    if (this.smartOn) prepareInsertions(this.graph, this.combined);
     const world: TrackEnd[] = [];
     const inRunFrames: TrackEnd[] = [];
     const owners: number[] = [];
