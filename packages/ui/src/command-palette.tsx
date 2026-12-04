@@ -4,6 +4,7 @@ import {
   isPlayCommand,
   isShellCommand,
   isShowcaseCommand,
+  pickPlacement,
   runEditorAction,
   runPlayAction,
   type CatalogItemView,
@@ -219,9 +220,8 @@ export function CommandPalette({
       return;
     }
     if (result.kind === "placed") {
-      editor.selectPlacements([result.key]);
       onClose();
-      runEditorAction(editor, camera, "focus", eventTimeMs);
+      pickPlacement(editor, camera, result.key);
       return;
     }
     if (!result.enabled) return;
