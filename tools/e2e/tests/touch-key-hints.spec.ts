@@ -47,9 +47,7 @@ async function expectHints(page: Page, pointer: Pointer, shown: Shown): Promise<
   await page.keyboard.press("Escape");
   await pointer.press(page.locator('.mode-switch [data-action="play-mode"]'));
   await expect(page.locator(".editor")).toHaveAttribute("data-shell-mode", "play");
-  const cab = page.locator("section.play-panel");
-  await pointer.press(cab.locator('[data-action="play"]'));
-  await expect(cab).toHaveAttribute("data-play-status", "running");
+  await expect(page.locator("section.play-panel")).toHaveAttribute("data-play-status", "running");
   await expect(hudHints).toHaveCount(1);
   await shown(hudHints);
 }
