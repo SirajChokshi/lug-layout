@@ -6,25 +6,11 @@ import {
 } from "node:v8";
 
 const YOUNG_GENERATION_SPACES: ReadonlyArray<string> = ["new_space", "new_large_object_space"];
-const NO_INLINING: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
-const WARM_UP_CALLS = 200_000;
-const WINDOW_CALLS = 100_000;
-const WINDOWS = 5;
 
 export interface YoungAllocation {
   readonly bytes: number;
   readonly collections: number;
 }
-
-export interface WarmedAllocation {
-  readonly lastWarmUpBytesPerCall: number;
-  readonly measuredBytesPerCall: ReadonlyArray<number>;
-}
-
-export const ALLOCATES_NOTHING: WarmedAllocation = {
-  lastWarmUpBytesPerCall: 0,
-  measuredBytesPerCall: Array.from({ length: WINDOWS }, () => 0),
-};
 
 export function youngBytes(): number {
   let bytes = 0;
@@ -63,34 +49,4 @@ export function youngAllocatedBy(run: () => void): YoungAllocation {
   run();
   const after = youngBytes();
   return allocatedAcross(before, after, profiler.stop().statistics);
-}
-
-export function collectOrThrow(): () => void {
-  const collect = globalThis.gc;
-  const missing = NO_INLINING.filter((flag) => !process.execArgv.includes(flag));
-  if (!collect || missing.length > 0) {
-    throw new Error(
-      `run the allocation tests with ${[...missing, ...(collect ? [] : ["--expose-gc"])].join(" and ")}`,
-    );
-  }
-  return collect;
-}
-
-function bytesPerCall(call: () => void): number {
-  return Math.round(youngAllocatedBy(call).bytes / WINDOW_CALLS);
-}
-
-export function warmedThenMeasured(
-  calls: (count: number) => void,
-  collect: () => void,
-): WarmedAllocation {
-  calls(WARM_UP_CALLS);
-  collect();
-  const lastWarmUp = bytesPerCall(() => calls(WINDOW_CALLS));
-  const measured: number[] = [];
-  for (let window = 0; window < WINDOWS; window++) {
-    collect();
-    measured.push(bytesPerCall(() => calls(WINDOW_CALLS)));
-  }
-  return { lastWarmUpBytesPerCall: lastWarmUp, measuredBytesPerCall: measured };
 }
