@@ -10,11 +10,10 @@ import {
   issueTally,
   issueTallyText,
   lduFromMm,
-  lowestFreeTableNumber,
+  freeTableName,
   placedTableCounts,
   roomOriginCentredOn,
   studsText,
-  tableName,
   type HeldItemView,
   type IEditor,
   type IEditorCamera,
@@ -537,7 +536,7 @@ function TablesEditor({
         data-action="add-table"
         onClick={() =>
           plans.addTable(plan.id, {
-            name: tableName(lowestFreeTableNumber(plan.footprint.tables)),
+            name: freeTableName(plan.footprint.tables),
             rect: DEFAULT_TABLE,
             heightMm: plan.footprint.tables[0]?.heightMm ?? DEFAULT_TABLE_HEIGHT_MM,
           })
