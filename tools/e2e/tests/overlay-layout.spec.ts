@@ -1,29 +1,44 @@
 import { expect, test, type Page } from "@playwright/test";
-import { EditorPage, chooseShellMode, startEmpty } from "./editor-page.ts";
+import {
+  EditorPage,
+  chooseShellMode,
+  closeDrawers,
+  showDrawer,
+  startEmpty,
+} from "./editor-page.ts";
 
 const GREEN_BASEPLATE = "ldraw:3811@2";
 const FIVE_STUDS_OVER = { x: 100, z: 0 };
 
 const VIEWPORTS = [
-  { width: 1024, height: 768, compact: true },
-  { width: 1280, height: 800, compact: true },
-  { width: 1440, height: 900, compact: false },
-] as const;
-
-const POINTERS = [
-  { name: "fine", hasTouch: false },
-  { name: "coarse", hasTouch: true },
+  { width: 1024, height: 768, layout: "compact" },
+  { width: 1280, height: 800, layout: "compact" },
+  { width: 1440, height: 900, layout: "wide" },
 ] as const;
 
 const PHONE_VIEWPORTS = [
-  { width: 393, height: 852 },
-  { width: 852, height: 393 },
+  { width: 393, height: 852, layout: "narrow" },
+  { width: 852, height: 393, layout: "narrow" },
+  { width: 412, height: 915, layout: "narrow" },
+  { width: 915, height: 412, layout: "narrow" },
+] as const;
+
+const POINTERS = [
+  { name: "fine", hasTouch: false, viewports: VIEWPORTS },
+  { name: "coarse", hasTouch: true, viewports: [...VIEWPORTS, ...PHONE_VIEWPORTS] },
 ] as const;
 
 const SHELL_MODES = ["build", "plan", "play"] as const;
 
 const MODES = ["select", "place", "track", "road", "plan", "notes"] as const;
 type Mode = (typeof MODES)[number];
+
+const COLUMN_STATES = [
+  { name: "both closed", open: [] },
+  { name: "library open", open: ["toggle-library"] },
+  { name: "side panel open", open: ["toggle-side-drawer"] },
+  { name: "library, then side panel opened", open: ["toggle-library", "toggle-side-drawer"] },
+] as const;
 
 const READY_TIMEOUT_MS = 150_000;
 const ACTION_TIMEOUT_MS = 30_000;
@@ -34,7 +49,7 @@ const MIN_LIBRARY_LIST_SHARE = 0.5;
 interface Viewport {
   readonly width: number;
   readonly height: number;
-  readonly compact: boolean;
+  readonly layout: "wide" | "compact" | "narrow";
 }
 
 interface OverlayBox {
@@ -77,6 +92,7 @@ async function enterMode(page: Page, mode: Mode): Promise<void> {
       await expect(toolHud).toHaveAttribute("data-tone", "idle");
       return;
     case "place":
+      await showDrawer(page, "toggle-library");
       await page.locator('.palette [data-section="baseplates"] [data-item]').first().click();
       await expect(toolHud).toHaveAttribute("data-tone", "place");
       return;
@@ -85,14 +101,17 @@ async function enterMode(page: Page, mode: Mode): Promise<void> {
       await expect(toolHud).toHaveAttribute("data-tone", "track");
       return;
     case "road": {
+      await showDrawer(page, "toggle-library");
       await page.locator('.palette [data-section="road"] [data-item]').first().click();
       await expect(toolHud).toHaveAttribute("data-tone", "place");
       return;
     }
     case "plan":
       await chooseShellMode(page, "plan");
+      await showDrawer(page, "toggle-side-drawer");
       await page.locator('[data-action="new-plan"]').click();
       await expect(page.locator(".plan-panel")).toHaveAttribute("data-active-plan", /.+/u);
+      await closeDrawers(page);
       await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
       await expect(page.locator(".scale-bar")).toBeVisible();
       return;
@@ -176,6 +195,7 @@ async function settle(page: Page): Promise<void> {
 }
 
 async function expectLibraryListInView(page: Page, viewport: Viewport): Promise<void> {
+  await showDrawer(page, "toggle-library");
   await settle(page);
   const list = await page.locator(".library .palette-list").boundingBox();
   expect(list, "the library list is laid out").not.toBeNull();
@@ -267,12 +287,28 @@ async function expectLibraryHeadClickable(page: Page): Promise<void> {
   expect(await page.evaluate(coveredLibraryControls, CONTROL_SAMPLE_STEP_PX)).toEqual([]);
 }
 
+function barControlsOffScreen(): string[] {
+  return [...document.querySelectorAll(".menubar :is(a, button), .editor-footer :is(a, button)")]
+    .filter((control) => {
+      const rect = control.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return false;
+      return (
+        Math.round(rect.left) < 0 ||
+        Math.round(rect.top) < 0 ||
+        Math.round(rect.right) > window.innerWidth ||
+        Math.round(rect.bottom) > window.innerHeight
+      );
+    })
+    .map((control) => `${control.textContent?.trim() ?? ""} sits off the screen`);
+}
+
 async function expectOverlaysApart(page: Page, viewport: Viewport): Promise<void> {
   await settle(page);
   const boxes = await page.evaluate(measureOverlays, CLICK_SAMPLE_STEP_PX);
   expect(boxes.length).toBeGreaterThan(1);
   expect(intersections(boxes)).toEqual([]);
   expect(offScreen(boxes, viewport)).toEqual([]);
+  expect(await page.evaluate(barControlsOffScreen)).toEqual([]);
   expect(
     boxes.filter((box) => box.spillPx > 0).map((box) => `${box.name} spills out of its box`),
   ).toEqual([]);
@@ -281,6 +317,48 @@ async function expectOverlaysApart(page: Page, viewport: Viewport): Promise<void
       box.clicksCaughtBy.map((other) => `${other} catches clicks aimed at ${box.name}`),
     ),
   ).toEqual([]);
+}
+
+function centreSpills(): string[] {
+  const editor = document.querySelector(".editor");
+  if (!editor) throw new Error("the editor is not mounted");
+  const reach = (token: string): number => {
+    const probe = document.createElement("div");
+    probe.style.width = `var(${token})`;
+    editor.append(probe);
+    const width = probe.getBoundingClientRect().width;
+    probe.remove();
+    return width;
+  };
+  const [hud, status, hotbar, key] = [
+    ".tool-hud",
+    ".tool-hud .tool-status",
+    ".tool-hud .hotbar",
+    ".canvas-key",
+  ].map((selector) => {
+    const element = editor.querySelector<HTMLElement>(selector);
+    if (element === null || element.getClientRects().length === 0) return null;
+    return {
+      width: Math.round(element.getBoundingClientRect().width),
+      hidden: element.scrollWidth - element.clientWidth,
+    };
+  });
+  const spills: string[] = [];
+  const centre = Math.round(innerWidth - reach("--centre-left") - reach("--centre-right"));
+  if (centre <= 0) spills.push(`the centre is ${centre} px wide`);
+  const statusWidth = status?.width ?? 0;
+  if (hud && (hud.hidden > 0 || statusWidth === 0)) {
+    spills.push(
+      `the tool HUD is ${hud.width} px wide with ${hud.hidden} px hidden and a ${statusWidth} px status line`,
+    );
+  }
+  if (hotbar && hotbar.hidden > 0) {
+    spills.push(`the hotbar is ${hotbar.width} px wide with ${hotbar.hidden} px of slots hidden`);
+  }
+  if (key && key.hidden > 0) {
+    spills.push(`the canvas key is ${key.width} px wide with ${key.hidden} px overflowing`);
+  }
+  return spills;
 }
 
 interface ChipPlacement {
@@ -316,7 +394,11 @@ async function expectChipOnScreen(page: Page, viewport: Viewport): Promise<void>
 
 for (const viewport of PHONE_VIEWPORTS) {
   test.describe(`phone ${viewport.width}×${viewport.height}`, () => {
-    test.use({ viewport, hasTouch: true, actionTimeout: ACTION_TIMEOUT_MS });
+    test.use({
+      viewport: { width: viewport.width, height: viewport.height },
+      hasTouch: true,
+      actionTimeout: ACTION_TIMEOUT_MS,
+    });
     test("every toolstrip control scrolls into reach, so a tap at its centre lands on it, and comes fully into view when Tab reaches it, in Build, Plan and Play", async ({
       page,
     }) => {
@@ -332,11 +414,78 @@ for (const viewport of PHONE_VIEWPORTS) {
       }
       expect(unreachable).toEqual({ build: [], plan: [], play: [] });
     });
+
+    test("a drawer toggle opened from the keyboard keeps its tip down while its drawer is open", async ({
+      page,
+    }) => {
+      await openEditor(page);
+      const tipsShown: Record<string, boolean> = {};
+      for (const toggle of ["toggle-library", "toggle-side-drawer"] as const) {
+        const button = page.locator(`.toolstrip [data-action="${toggle}"]`);
+        await button.focus();
+        await page.keyboard.press("Shift+Tab");
+        await page.keyboard.press("Tab");
+        await expect(button).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(button).toHaveAttribute("aria-expanded", "true");
+        await expect(button).toBeFocused();
+        tipsShown[toggle] = await button.locator(".tool-tip").isVisible();
+        await page.keyboard.press("Enter");
+        await expect(button).toHaveAttribute("aria-expanded", "false");
+      }
+      expect(tipsShown).toEqual({ "toggle-library": false, "toggle-side-drawer": false });
+    });
+
+    test("an open drawer covers the canvas key with the rest of the canvas, so no overlay overlaps it", async ({
+      page,
+    }) => {
+      await openEditor(page, "station-stop");
+      await expect(page.locator(".canvas-key")).toBeVisible();
+      for (const toggle of ["toggle-library", "toggle-side-drawer"] as const) {
+        await showDrawer(page, toggle);
+        await expectOverlaysApart(page, viewport);
+        await closeDrawers(page);
+      }
+    });
+
+    test("with a part held, the centre keeps a positive width, the tool HUD isn't squeezed, the hotbar hides no slot and the canvas key doesn't overflow, with the library and the side panel each open and closed", async ({
+      page,
+    }) => {
+      await openEditor(page, "station-stop");
+      await enterMode(page, "place");
+      await expect(page.locator(".tool-hud .hotbar")).toBeVisible();
+      await expect(page.locator(".canvas-key")).toBeVisible();
+      const spills: Record<string, ReadonlyArray<string>> = {};
+      for (const { name, open } of COLUMN_STATES) {
+        await closeDrawers(page);
+        for (const toggle of open) await showDrawer(page, toggle);
+        await settle(page);
+        spills[name] = await page.evaluate(centreSpills);
+      }
+      expect(spills).toEqual(Object.fromEntries(COLUMN_STATES.map(({ name }) => [name, []])));
+    });
+
+    test("the Find palette's Layers command opens the side drawer on the Layers panel", async ({
+      page,
+    }) => {
+      await openEditor(page);
+      const drawerToggle = page.locator('.toolstrip [data-action="toggle-side-drawer"]');
+      await expect(drawerToggle).toHaveAttribute("aria-expanded", "false");
+      await page.locator('.toolstrip [data-action="open-palette"]').tap();
+      await page.locator(".cmdk-input").fill("layers");
+      await page.locator('.cmdk-result[data-result="command:show-layers"]').tap();
+      await expect(page.locator(".cmdk")).toHaveCount(0);
+      await expect(drawerToggle).toHaveAttribute("aria-expanded", "true");
+      const layers = page.locator(".side-panel .layers-panel");
+      await expect(layers).toHaveJSProperty("open", true);
+      await expect(layers.locator("> summary")).toBeFocused();
+      await expect(layers.locator(".layer-table")).toBeInViewport();
+    });
   });
 }
 
 for (const pointer of POINTERS) {
-  for (const viewport of VIEWPORTS) {
+  for (const viewport of pointer.viewports) {
     test.describe(`${viewport.width}×${viewport.height}, ${pointer.name} pointer`, () => {
       test.use({
         viewport: { width: viewport.width, height: viewport.height },
@@ -344,10 +493,11 @@ for (const pointer of POINTERS) {
         actionTimeout: ACTION_TIMEOUT_MS,
       });
       for (const mode of MODES) {
-        test(`overlays never overlap or catch each other's clicks in ${mode} mode, library shown or folded, right column folded in the compact layout, and nothing covers the library's own header controls`, async ({
+        test(`overlays never overlap or catch each other's clicks in ${mode} mode, library shown or folded, right column folded in the compact layout or opened as a drawer in the narrow one, and nothing covers the library's own header controls`, async ({
           page,
         }) => {
           await openEditor(page);
+          await expect(page.locator(".editor")).toHaveAttribute("data-layout", viewport.layout);
           await enterMode(page, mode);
           await expectLibraryListInView(page, viewport);
           await expectLibraryHeadClickable(page);
@@ -356,26 +506,48 @@ for (const pointer of POINTERS) {
           await toggle.click();
           await expect(toggle).toHaveAttribute("aria-expanded", "false");
           await expectOverlaysApart(page, viewport);
+          const { layout } = viewport;
           const sideToggle = page.locator('[data-action="toggle-side-panel"]');
-          await expect(sideToggle).toHaveCount(viewport.compact ? 1 : 0);
-          if (!viewport.compact) return;
-          await sideToggle.click();
-          await expect(sideToggle).toHaveAttribute("aria-expanded", "false");
-          await expectOverlaysApart(page, viewport);
+          await expect(sideToggle).toHaveCount(layout === "compact" ? 1 : 0);
+          switch (layout) {
+            case "wide":
+              return;
+            case "compact":
+              await sideToggle.click();
+              await expect(sideToggle).toHaveAttribute("aria-expanded", "false");
+              await expectOverlaysApart(page, viewport);
+              return;
+            case "narrow": {
+              const drawerToggle = page.locator('.toolstrip [data-action="toggle-side-drawer"]');
+              await drawerToggle.click();
+              await expect(drawerToggle).toHaveAttribute("aria-expanded", "true");
+              await expect(page.locator(".side-panel")).toBeVisible();
+              await expectOverlaysApart(page, viewport);
+              return;
+            }
+            default: {
+              const unhandled: never = layout;
+              throw new Error(`unhandled layout ${String(unhandled)}`);
+            }
+          }
         });
       }
 
-      test("overlays never overlap or catch each other's clicks in Play, before and while the cab runs the Station stop train, with the library folded away", async ({
+      test("overlays never overlap or catch each other's clicks in Play, with the Station stop train standing and while the cab drives it, with the library folded away", async ({
         page,
       }) => {
         await openEditor(page, "station-stop");
         await chooseShellMode(page, "play");
+        await showDrawer(page, "toggle-side-drawer");
         const cab = page.locator("section.play-panel");
         await expect(cab).toBeVisible();
         await expect(page.locator(".library")).toBeHidden();
-        await expectOverlaysApart(page, viewport);
-        await cab.locator('[data-action="play"]').click();
         await expect(cab).toHaveAttribute("data-play-status", "running");
+        await expectOverlaysApart(page, viewport);
+        await page.keyboard.press("]");
+        await expect
+          .poll(async () => Number(await cab.getAttribute("data-speed")))
+          .toBeGreaterThan(0);
         await expectOverlaysApart(page, viewport);
       });
 

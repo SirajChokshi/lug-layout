@@ -189,14 +189,18 @@ export { pieceEnds, type PieceEnds, type PiecePlacement } from "./track/piece-en
 export { TrackPaths } from "./track/track-paths.ts";
 export {
   prepareInsertions,
+  straightThrough,
   trackInsertions,
   type InsertionEnds,
+  type StraightThrough,
   type TrackInsertion,
 } from "./track/track-insertion.ts";
 export {
   arranged,
+  arrangementSpan,
   pieceArrangement,
   type ArrangedPiece,
+  type ArrangementSpan,
   type TrackArrangement,
 } from "./track/track-arrangement.ts";
 export {
@@ -443,6 +447,8 @@ export {
   placedOutlineInto,
   poseLdu,
   rotateOutline,
+  rotateOutlineInto,
+  rotateOutlineOffsetInto,
   studlessTopBlocker,
   studlessTopOf,
   type PlacementFrame,
@@ -474,8 +480,10 @@ export {
   type BomLine,
   type PartSink,
 } from "./bom/bom-counter.ts";
+export { ChunkQueryCache } from "./chunk-query-cache.ts";
 export {
   countPlacements,
+  PlacedCounts,
   regionHolds,
   type PlacementContents,
   type PlacementRegion,
@@ -486,6 +494,7 @@ export {
   resolveLines,
   toCatalog,
   type CatalogBom,
+  type StickerFold,
   type CatalogLine,
   type CatalogSystem,
   type ColorCrosswalkEntry,
@@ -563,6 +572,7 @@ export { SnapMating, type MateFreedom } from "./connect/mating.ts";
 export {
   ModelConnectors,
   NO_INSTANCE,
+  offLatticeInstances,
   REGION_FLOATS,
   REGION_MAX_X,
   REGION_MAX_Y,
