@@ -235,6 +235,7 @@ import {
   refusalText,
 } from "./placement-hover-view.ts";
 import { ghostSettles, ghostVerdict, sameVerdict } from "./placement-feedback.ts";
+import { heldTrackVerdict } from "./track-ghost-verdict.ts";
 import { FrozenVolumes } from "../connect/placeable-volumes.ts";
 import { placementBefore } from "../connect/placement-order.ts";
 import { MemberRanking } from "./member-ranking.ts";
@@ -2057,6 +2058,7 @@ export class Editor implements IEditor, IEditedWorld {
     settled: boolean;
     placementMode: PlacementMode | null;
     override: boolean;
+    track: EditorSnapshot["track"];
   } = {
     mode: null,
     hovered: false,
@@ -2068,6 +2070,7 @@ export class Editor implements IEditor, IEditedWorld {
     settled: false,
     placementMode: null,
     override: false,
+    track: null,
   };
   private hovering = false;
   private hitX = 0;
@@ -2378,7 +2381,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private showGhostVerdict(): void {
     const { mode, hover, ghostSettled, placementMode, placementModeOverride } = this.state;
-    const { gesture, fillDraft } = this.state;
+    const { gesture, fillDraft, track } = this.state;
     const hovered = hover !== null;
     const refusal = hover?.refusal ?? null;
     const placement = hover?.placement ?? null;
@@ -2396,7 +2399,8 @@ export class Editor implements IEditor, IEditedWorld {
       shown.filling === filling &&
       shown.settled === ghostSettled &&
       shown.placementMode === placementMode &&
-      shown.override === placementModeOverride
+      shown.override === placementModeOverride &&
+      shown.track === track
     ) {
       return;
     }
@@ -2410,7 +2414,8 @@ export class Editor implements IEditor, IEditedWorld {
     shown.settled = ghostSettled;
     shown.placementMode = placementMode;
     shown.override = placementModeOverride;
-    const verdict = ghostVerdict(this.state);
+    shown.track = track;
+    const verdict = ghostVerdict(this.state) ?? heldTrackVerdict(track);
     if (sameVerdict(verdict, this.shownVerdict)) return;
     this.shownVerdict = verdict;
     this.backend.setGhostVerdict(verdict);

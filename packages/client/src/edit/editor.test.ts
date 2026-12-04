@@ -14908,7 +14908,14 @@ it("with Smart track on, a stroke across the run drawn off a user's own track fi
   });
 }, 120_000);
 
-async function heldOverTheTableEdge() {
+function heldShown(editor: IEditor, backend: HeadlessBackend) {
+  const { tone, title, detail } = toolHints(editor.snapshot());
+  return { tone, title, detail, ghost: backend.verdict?.tone ?? null };
+}
+
+const CLEAR_ON_THE_TABLE: PlanPoint = [320, -640];
+
+async function heldOnTheTables() {
   const { editor, backend, container } = await startImportingEditor();
   const plans = container.get(PLAN_SERVICE);
   const file = await importUserFile(
@@ -14926,7 +14933,10 @@ async function heldOverTheTableEdge() {
   editor.chooseItem(`${TRACK_PIECE_PREFIX}${NINE_VOLT_STRAIGHT}`);
   backend.aim(runEnd + (STROKE_STRAIGHTS + 1) * ONE_STRAIGHT_LDU, 0);
   editor.pointerMove(0, 0);
-  return toolHints(editor.snapshot());
+  const overTheEdge = heldShown(editor, backend);
+  backend.aim(...CLEAR_ON_THE_TABLE);
+  editor.pointerMove(0, 0);
+  return { overTheEdge, clear: heldShown(editor, backend) };
 }
 
 async function laidOnTheRoadwayOfAUsersStreet() {
@@ -14962,22 +14972,24 @@ async function heldAcrossAUsersYard() {
   editor.pointerMove(0, 0);
   editor.rotate(0);
   editor.pointerMove(0, 0);
-  return toolHints(editor.snapshot());
+  return heldShown(editor, backend);
 }
 
-it("tells a track warning that still lays from a refusal: a straight held over a table edge off a user's own file, a piece laid onto the roadway of a user's own street and a crossover held on one of the out-of-step runs of a user's own double track read caution, and a straight held across a user's yard reads warn", async () => {
-  const overTheEdge = await heldOverTheTableEdge();
+it("tells a track warning that still lays from a refusal: a straight held over a table edge off a user's own file, a piece laid onto the roadway of a user's own street and a crossover held on one of the out-of-step runs of a user's own double track read caution, the held ones with an amber ghost; a straight held across a user's yard reads warn with a red ghost, and one held clear on the table stays plain", async () => {
+  const { overTheEdge, clear } = await heldOnTheTables();
   const onTheRoadway = await laidOnTheRoadwayOfAUsersStreet();
   const outOfStep = await runsOffDoubleTrack(STAGGER_LDU);
   outOfStep.editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
   heldDetail(outOfStep.editor, outOfStep.backend, outOfStep.onNearRun(BLUEPRINT_RUN_STRAIGHTS / 2));
-  const onTheNearRun = toolHints(outOfStep.editor.snapshot());
+  const onTheNearRun = heldShown(outOfStep.editor, outOfStep.backend);
   const acrossTheYard = await heldAcrossAUsersYard();
 
   expect(overTheEdge).toMatchObject({
     tone: "caution",
     detail: "attaches exactly; 1 piece would overhang the tables",
+    ghost: "warns",
   });
+  expect(clear).toMatchObject({ tone: "place", detail: null, ghost: null });
   expect(onTheRoadway).toMatchObject({
     tone: "caution",
     title: "Laid unsupported",
@@ -14986,10 +14998,12 @@ it("tells a track warning that still lays from a refusal: a straight held over a
   expect(onTheNearRun).toMatchObject({
     tone: "caution",
     detail: expect.stringMatching(/^replaces .+ studs out of step, so it can't join both$/u),
+    ghost: "warns",
   });
   expect(acrossTheYard).toMatchObject({
     tone: "warn",
     detail: expect.stringMatching(/^would cross the track laid there/u),
+    ghost: "refused",
   });
 }, 240_000);
 
