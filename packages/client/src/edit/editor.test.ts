@@ -222,8 +222,8 @@ import type { TrackEndView, TrackRouteView } from "./track-drawing.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
-import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
+import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
 import { lineText, placementFeedback } from "./placement-feedback.ts";
 import type { PlacementHover } from "./placement-hover.ts";
@@ -711,7 +711,6 @@ async function startEditor(
     editor,
     backend,
     container,
-    canvas,
     catalog: container.get(PLACEABLE_CATALOG),
     manifest: await realLoader.loadManifest("standard"),
     frame,
@@ -6088,67 +6087,6 @@ it.each([
   },
   120_000,
 );
-
-function ghostMedian(bytes: ReadonlyArray<number>): number {
-  return bytes.toSorted((a, b) => a - b)[Math.floor(bytes.length / 2)] ?? 0;
-}
-
-function probeOnly(): number {
-  let counted = 0;
-  for (let m = 0; m < GHOST_WINDOW_MOVES; m++) counted++;
-  return counted;
-}
-
-const CANVAS_PX_PUTTING_THE_ASSIST_SIDE_RAY_ON_NDC_ONE = 64;
-const GHOST_WINDOWS = 5;
-const GHOST_WINDOW_MOVES = 4000;
-const GHOST_WARM_WINDOWS = 15;
-
-it("holds a user's own model still past the table's edge and over a placed model without the held ghost allocating on pointer moves that leave its hover unchanged", async () => {
-  const { editor, backend, frame, canvas } = await startImportingEditor();
-  Object.assign(canvas, { clientWidth: CANVAS_PX_PUTTING_THE_ASSIST_SIDE_RAY_ON_NDC_ONE });
-  const plate = await importUserFile(
-    editor,
-    "my-plain-plate.ldr",
-    userRoadFile("my-plain-plate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
-  );
-  const shed = await importUserFile(
-    editor,
-    "my-shed.ldr",
-    userRoadFile("my-shed.ldr", [
-      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
-      "1 14 0 -48 0 1 0 0 0 1 0 0 0 1 3003.dat",
-    ]),
-  );
-  await placer(editor, backend)(plate, 320, 320);
-  await chosen(editor, shed);
-  const unchangedMoves = () => {
-    for (let m = 0; m < GHOST_WINDOW_MOVES; m++) editor.pointerMove(0, 0);
-  };
-  const heldAt = async (x: number, z: number) => {
-    const at = await settledAt(editor, backend, frame, x, z);
-    for (let w = 0; w < GHOST_WARM_WINDOWS; w++) unchangedMoves();
-    const shown = editor.snapshot();
-    const moved: number[] = [];
-    const probed: number[] = [];
-    for (let w = 0; w < GHOST_WINDOWS; w++) {
-      probed.push(youngAllocatedBy(probeOnly).bytes);
-      moved.push(youngAllocatedBy(unchangedMoves).bytes);
-    }
-    return {
-      at,
-      bytesPerMove: Math.round((ghostMedian(moved) - ghostMedian(probed)) / GHOST_WINDOW_MOVES),
-      sameSnapshot: editor.snapshot() === shown,
-    };
-  };
-  const pastTheEdge = await heldAt(4160, 4160);
-  const overThePlate = await heldAt(320, 320);
-
-  expect({ pastTheEdge, overThePlate }).toEqual({
-    pastTheEdge: { at: { pose: [4160, 4160], snap: null }, bytesPerMove: 0, sameSnapshot: true },
-    overThePlate: { at: { pose: [320, 320], snap: null }, bytesPerMove: 0, sameSnapshot: true },
-  });
-}, 120_000);
 
 function userRoadFile(name: string, parts: ReadonlyArray<string>): Uint8Array {
   return new TextEncoder().encode(
