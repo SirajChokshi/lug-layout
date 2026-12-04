@@ -156,7 +156,7 @@ export interface WorldBox {
   readonly maxZ: number;
 }
 
-export type MarkerKind = "joined" | "open" | "flush" | "mismatch";
+export type MarkerKind = "joined" | "open" | "flush" | "mismatch" | "ramp";
 
 export interface EdgeMarker {
   readonly box: WorldBox;
@@ -212,6 +212,34 @@ export interface TrackEndMarker {
 
 export const RAY_FLOATS = 6;
 export const CAMERA_FOV_DEGREES = 40;
+export const VIEW_EYE_X = 0;
+export const VIEW_EYE_Y = 1;
+export const VIEW_EYE_Z = 2;
+export const VIEW_AT_X = 3;
+export const VIEW_AT_Y = 4;
+export const VIEW_AT_Z = 5;
+export const VIEW_PLAN_HALF_HEIGHT = 6;
+export const VIEW_FLOATS = 7;
+export const PERSPECTIVE_VIEW = 0;
+
+export function writePerspectiveView(
+  out: Float64Array,
+  eyeX: number,
+  eyeY: number,
+  eyeZ: number,
+  atX: number,
+  atY: number,
+  atZ: number,
+): Float64Array {
+  out[VIEW_EYE_X] = eyeX;
+  out[VIEW_EYE_Y] = eyeY;
+  out[VIEW_EYE_Z] = eyeZ;
+  out[VIEW_AT_X] = atX;
+  out[VIEW_AT_Y] = atY;
+  out[VIEW_AT_Z] = atZ;
+  out[VIEW_PLAN_HALF_HEIGHT] = PERSPECTIVE_VIEW;
+  return out;
+}
 
 export interface GroundRect {
   readonly minX: number;
@@ -279,16 +307,6 @@ export interface PlanOverlay {
   readonly active: boolean;
 }
 
-export interface ThumbnailRequest {
-  readonly model: ChunkInstances;
-  readonly box: WorldBox;
-  readonly sizePx: number;
-}
-
-export interface IThumbnailRenderer {
-  renderThumbnail(request: ThumbnailRequest): Promise<string>;
-}
-
 export interface ISceneBackend {
   init(config: SceneBackendConfig): Promise<BackendInfo>;
   setPalette(palette: PartPalette): void;
@@ -330,15 +348,7 @@ export interface ISceneBackend {
     roll?: number,
   ): void;
   deleteVehicle(vehicle: number): void;
-  setView(
-    eyeX: number,
-    eyeY: number,
-    eyeZ: number,
-    atX: number,
-    atY: number,
-    atZ: number,
-    orthoHalfHeightLdu?: number,
-  ): void;
+  setView(view: Float64Array): void;
   resize(width: number, height: number): void;
   renderFrame(out: FrameStats): void;
   needsFrame(): boolean;

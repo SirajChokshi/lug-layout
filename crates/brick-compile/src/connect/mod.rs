@@ -13,12 +13,12 @@ mod solid;
 
 use std::collections::{HashMap, HashSet};
 
-use crate::affine::{Affine, Vec3};
 use crate::flatten::Library;
-use crate::identify::{identifies, sixteenths};
 use crate::lattice::{non_finite, unplaceable, Malformation, MalformedGeometry};
 use crate::pieces::NO_PIECE;
 use crate::wire;
+use brick_math::affine::{Affine, Vec3};
+use brick_math::identify::{identifies, sixteenths};
 
 pub use covered::CoveredFloor;
 pub use faces::{

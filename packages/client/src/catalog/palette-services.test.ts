@@ -8,21 +8,20 @@ import { BundleIndex, OMR_SETS_FORMAT, Palette, type OmrSetsFile } from "@brr/sc
 import { BUNDLE_POINTER_FILE } from "@brr/schema/bundle-pointer";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { importRef } from "@brr/schema/world";
+import { renderThumbnail, THUMBNAIL_PX } from "@brr/catalog/thumbnail";
 import {
   SCENE_BACKEND,
-  THUMBNAIL_RENDERER,
   type BackendInfo,
   type BufferMemory,
   type ISceneBackend,
-  type IThumbnailRenderer,
   type LookSettings,
   type RebaseEvent,
-  type ThumbnailRequest,
 } from "@brr/render";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { Session } from "node:inspector/promises";
+import { inflateSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import type { IEditor } from "../edit/editor.ts";
@@ -54,10 +53,13 @@ import {
   PALETTE_SEARCH,
   PALETTE_THUMBNAILS,
   PLACEABLE_CATALOG,
+  THUMBNAIL_RENDERER,
 } from "../tokens.ts";
 import { LibraryFilters, type ILibraryFilterStore } from "./library-filters.ts";
 import { EMPTY_PALETTE_MEMORY } from "./palette-memory.ts";
 import type { IPaletteSearch, PaletteSearchSnapshot, PaletteSection } from "./palette-search.ts";
+import type { ItemThumbnail } from "./thumbnail-scene.ts";
+import type { IThumbnailRenderer } from "./worker-thumbnails.ts";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import type { ICommandPaletteSearch } from "../commands/command-palette-search.ts";
@@ -209,17 +211,67 @@ class HeadlessBackend implements ISceneBackend {
 }
 
 class RecordingThumbnailRenderer implements IThumbnailRenderer {
-  readonly drawn: Array<{ readonly instances: number; readonly detailedMeshes: MeshCounts }> = [];
+  readonly drawn: Array<{
+    readonly thumbnail: ItemThumbnail;
+    readonly detailedMeshes: MeshCounts;
+  }> = [];
 
   constructor(private readonly editor: IEditor) {}
 
-  async renderThumbnail(request: ThumbnailRequest): Promise<string> {
+  async renderThumbnail(thumbnail: ItemThumbnail): Promise<string> {
     this.drawn.push({
-      instances: request.model.count,
+      thumbnail,
       detailedMeshes: this.editor.snapshot().meshes.detailedPartMeshes,
     });
     return `thumbnail-${this.drawn.length}`;
   }
+}
+
+const PNG_SIGNATURE_BYTES = 8;
+const PNG_CHUNK_OVERHEAD_BYTES = 12;
+const RGBA = 4;
+
+function paeth(left: number, up: number, upLeft: number): number {
+  const estimate = left + up - upLeft;
+  const [toLeft, toUp, toUpLeft] = [left, up, upLeft].map((value) => Math.abs(estimate - value));
+  if ((toLeft ?? 0) <= (toUp ?? 0) && (toLeft ?? 0) <= (toUpLeft ?? 0)) return left;
+  return (toUp ?? 0) <= (toUpLeft ?? 0) ? up : upLeft;
+}
+
+function decodedPng(png: Buffer): Uint8Array {
+  const idat: Buffer[] = [];
+  for (let at = PNG_SIGNATURE_BYTES; at < png.length;) {
+    const length = png.readUInt32BE(at);
+    if (png.toString("ascii", at + 4, at + 8) === "IDAT")
+      idat.push(png.subarray(at + 8, at + 8 + length));
+    at += length + PNG_CHUNK_OVERHEAD_BYTES;
+  }
+  const raw = inflateSync(Buffer.concat(idat));
+  const stride = THUMBNAIL_PX * RGBA;
+  const out = new Uint8Array(stride * THUMBNAIL_PX);
+  for (let y = 0; y < THUMBNAIL_PX; y++) {
+    const filter = raw[y * (stride + 1)] ?? 0;
+    for (let i = 0; i < stride; i++) {
+      const left = i >= RGBA ? (out[y * stride + i - RGBA] ?? 0) : 0;
+      const up = y > 0 ? (out[(y - 1) * stride + i] ?? 0) : 0;
+      const upLeft = y > 0 && i >= RGBA ? (out[(y - 1) * stride + i - RGBA] ?? 0) : 0;
+      const predictor = [0, left, up, Math.floor((left + up) / 2), paeth(left, up, upLeft)][filter];
+      out[y * stride + i] = ((raw[y * (stride + 1) + 1 + i] ?? 0) + (predictor ?? 0)) % 256;
+    }
+  }
+  return out;
+}
+
+function differingPixels(a: Uint8Array, b: Uint8Array): number {
+  let differing = 0;
+  for (let p = 0; p < a.length; p += RGBA) {
+    if (a.subarray(p, p + RGBA).some((value, k) => value !== b[p + k])) differing++;
+  }
+  return differing;
+}
+
+function meshesIn(meshes: MeshCounts | undefined): boolean {
+  return meshes !== undefined && meshes.wanted > 0 && meshes.loaded === meshes.wanted;
 }
 
 async function startEditor(configure: (container: Container) => void = () => {}) {
@@ -768,49 +820,52 @@ describe("palette prefetch", () => {
   }, 120_000);
 });
 
+async function drawnThumbnail(item: string): Promise<RecordingThumbnailRenderer> {
+  const { container, editor } = await startEditor();
+  const renderer = new RecordingThumbnailRenderer(editor);
+  container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
+  const thumbnails = container.get(PALETTE_THUMBNAILS);
+  thumbnails.request(item);
+  await vi.waitFor(() => expect(thumbnails.snapshot().get(item)).toBe("thumbnail-1"), {
+    timeout: 60_000,
+  });
+  return renderer;
+}
+
 describe("palette thumbnails", () => {
-  it.each([
-    {
-      drawn: "a set from the set's own model",
-      item: SET,
-      instances: (catalog: ReadonlyArray<CatalogItemView>) =>
-        catalog.find((item) => item.id === SET)?.parts,
-    },
-    {
-      drawn: "a part in a colour no catalog item offers from that one part",
-      item: `ldraw:${STRAIGHT_9V}@${WHITE}`,
-      instances: () => 1,
-    },
-  ])(
-    "draws $drawn once its detailed meshes are in",
-    async ({ item, instances }) => {
-      const { container, editor } = await startEditor();
-      const renderer = new RecordingThumbnailRenderer(editor);
-      container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
-      const thumbnails = container.get(PALETTE_THUMBNAILS);
+  it("draws a set from the set's own model once its detailed meshes are in, pixel for pixel as the thumbnail the bundle ships for it", async () => {
+    const renderer = await drawnThumbnail(SET);
+    const manifest = decodedOrThrow(
+      decode(
+        BundleIndex,
+        JSON.parse(await readFile(new URL("standard/manifest.json", bundleRoot), "utf8")),
+      ),
+      "manifest",
+    );
+    const file = manifest.thumbnails?.find((thumbnail) => thumbnail.item === SET)?.file ?? "";
+    const bundled = decodedPng(await readFile(new URL(`standard/${file}`, bundleRoot)));
+    const [drawn] = renderer.drawn;
+    const pixels = drawn ? renderThumbnail(drawn.thumbnail.scene, drawn.thumbnail.colors) : null;
+    expect({
+      drawings: renderer.drawn.length,
+      meshesIn: meshesIn(drawn?.detailedMeshes),
+      differingPixels: pixels ? differingPixels(pixels, bundled) : null,
+    }).toEqual({ drawings: 1, meshesIn: true, differingPixels: 0 });
+  }, 120_000);
 
-      thumbnails.request(item);
-
-      await vi.waitFor(() => expect(thumbnails.snapshot().get(item)).toBe("thumbnail-1"), {
-        timeout: 60_000,
-      });
-      const meshes = renderer.drawn[0]?.detailedMeshes;
-      expect({
-        drawings: renderer.drawn.length,
-        instances: renderer.drawn[0]?.instances,
-        meshesIn: meshes !== undefined && meshes.wanted > 0 && meshes.loaded === meshes.wanted,
-      }).toEqual({
-        drawings: 1,
-        instances: instances(editor.snapshot().catalog),
-        meshesIn: true,
-      });
-    },
-    120_000,
-  );
+  it("draws a part in a colour no catalog item offers from that one part, in that colour, once its detailed meshes are in", async () => {
+    const renderer = await drawnThumbnail(`ldraw:${STRAIGHT_9V}@${WHITE}`);
+    const [drawn] = renderer.drawn;
+    expect({
+      drawings: renderer.drawn.length,
+      meshesIn: meshesIn(drawn?.detailedMeshes),
+      partColour: drawn?.thumbnail.scene.color[0],
+    }).toEqual({ drawings: 1, meshesIn: true, partColour: WHITE });
+  }, 120_000);
 });
 
 describe("palette item capabilities", () => {
-  it("marks parts draggable and not toggleable, and each track tool and the pieces and blueprints listed under them toggleable and not draggable, with a piece whose system has no tool, the 32087 crossing, listed under none", async () => {
+  it("marks parts draggable and not toggleable, and each track tool and the pieces and blueprints listed under them toggleable and not draggable, the 32087 crossing, a system with no tool of its own, listed under its brush's 9V tool", async () => {
     const { editor } = await startEditor();
     const { catalog } = editor.snapshot();
     const item = (id: string): CatalogItemView => {
@@ -837,13 +892,12 @@ describe("palette item capabilities", () => {
     const blueprints = catalog.filter((candidate) =>
       candidate.id.startsWith(TRACK_BLUEPRINT_PREFIX),
     );
-    const crossing = item(`${TRACK_PIECE_PREFIX}ldraw:32087`);
-    expect(capabilities(crossing)).toEqual({
+    expect(capabilities(item(`${TRACK_PIECE_PREFIX}ldraw:32087`))).toEqual({
       draggable: false,
       toggleable: true,
-      listedUnder: null,
+      listedUnder: TRACK_ITEM_ID,
     });
-    const listed = [...pieces, ...blueprints].filter((candidate) => candidate !== crossing);
+    const listed = [...pieces, ...blueprints];
     expect(pieces.length).toBeGreaterThan(0);
     expect(blueprints.length).toBeGreaterThan(0);
     expect(
@@ -866,7 +920,7 @@ describe("palette item labels", () => {
     expect(shortLabel(GREEN_BASEPLATE)).toBe("3811 32×32");
     expect(shortLabel(SET)).toBe("7936-1 Level Crossing");
     expect(shortLabel(TRACK_ITEM_ID)).toBe("9V track");
-    expect(shortLabel(trackToolId("ldraw:53401"))).toBe("6 Studs Wide track");
+    expect(shortLabel(trackToolId("ldraw:53401"))).toBe("RC / Powered Up track");
     expect(shortLabel(`${TRACK_PIECE_PREFIX}ldraw:74746`)).toBe("Train Track 9V Straight");
     const pieces = catalog.filter((item) => item.id.startsWith(TRACK_PIECE_PREFIX));
     expect(new Set(pieces.map((item) => item.shortLabel)).size).toBe(pieces.length);
