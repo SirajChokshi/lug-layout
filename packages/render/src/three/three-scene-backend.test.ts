@@ -22,6 +22,8 @@ import {
   OrthographicCamera,
   SRGBColorSpace,
   Vector3,
+  WebGLCoordinateSystem,
+  WebGPUCoordinateSystem,
   type BufferGeometry,
   type PerspectiveCamera,
   type Camera,
@@ -48,6 +50,9 @@ import type {
 import {
   PERSPECTIVE_VIEW,
   RAY_FLOATS,
+  RAY_NDC_FLOATS,
+  RAY_NDC_X,
+  RAY_NDC_Y,
   VIEW_FLOATS,
   VIEW_PLAN_HALF_HEIGHT,
   writePerspectiveView,
@@ -1945,20 +1950,26 @@ function threeRay(backend: ThreeSceneBackend, ndcX: number, ndcY: number): Reado
 
 function raysUnlikeThree(backend: ThreeSceneBackend): ReadonlyArray<string> {
   const ray = new Float64Array(RAY_FLOATS);
+  const ndc = new Float64Array(RAY_NDC_FLOATS);
+  const sameAs = (expected: ReadonlyArray<number>) =>
+    [...ray].every((value, index) => Object.is(value, expected[index]));
   const mismatches: string[] = [];
   for (const ndcX of RAY_NDC_XS) {
     for (const ndcY of RAY_NDC_YS) {
-      backend.rayThrough(ndcX, ndcY, ray);
       const expected = threeRay(backend, ndcX, ndcY);
-      if (![...ray].every((value, index) => Object.is(value, expected[index]))) {
-        mismatches.push(`${ndcX},${ndcY}`);
-      }
+      backend.rayThrough(ndcX, ndcY, ray);
+      if (!sameAs(expected)) mismatches.push(`rayThrough ${ndcX},${ndcY}`);
+      ndc[RAY_NDC_X] = ndcX;
+      ndc[RAY_NDC_Y] = ndcY;
+      ray.fill(Number.NaN);
+      backend.rayThroughNdc(ndc, ray);
+      if (!sameAs(expected)) mismatches.push(`rayThroughNdc ${ndcX},${ndcY}`);
     }
   }
   return mismatches;
 }
 
-it("casts through a point on the screen the ray three's unproject and camera direction give, bit for bit, away from the render origin and in the 2D plan", () => {
+it("casts through a point on the screen, given as two numbers or as an NDC array, the ray three's unproject and camera direction give, bit for bit, away from the render origin and in the 2D plan", () => {
   const backend = new ThreeSceneBackend();
   backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX);
   showView(backend, 70_000.25, 1800.5, -33_000.75, 69_500.5, 0, -32_400.25);
@@ -1967,4 +1978,60 @@ it("casts through a point on the screen the ray three's unproject and camera dir
   const plan = raysUnlikeThree(backend);
 
   expect({ perspective, plan }).toEqual({ perspective: [], plan: [] });
+});
+
+const PLAN_HALF_HEIGHTS_LDU = [0.5, 20, 333.25, 2750.5, 100_000];
+const PLAN_CANVASES: ReadonlyArray<readonly [number, number]> = [
+  [640, 480],
+  [1600, 900],
+  [390, 844],
+  [1, 1],
+  [2560, 1080],
+];
+const PLAN_ZOOMS = [1, 0.25, 2.5];
+const DEPTH_CONVENTIONS = [
+  { coordinateSystem: WebGLCoordinateSystem, reversedDepth: false },
+  { coordinateSystem: WebGLCoordinateSystem, reversedDepth: true },
+  { coordinateSystem: WebGPUCoordinateSystem, reversedDepth: false },
+  { coordinateSystem: WebGPUCoordinateSystem, reversedDepth: true },
+] as const;
+
+function bitwiseSame(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
+  return a.length === b.length && Array.from(a).every((value, index) => Object.is(value, b[index]));
+}
+
+function projectedUnlikeThree(camera: OrthographicCamera): boolean {
+  const expected = camera.clone();
+  Reflect.set(expected, "_reversedDepth", camera.reversedDepth);
+  expected.updateProjectionMatrix();
+  return (
+    !bitwiseSame(camera.projectionMatrix.elements, expected.projectionMatrix.elements) ||
+    !bitwiseSame(camera.projectionMatrixInverse.elements, expected.projectionMatrixInverse.elements)
+  );
+}
+
+it("projects the 2D plan, matrix and inverse, exactly as three's OrthographicCamera.updateProjectionMatrix does over zooms, aspects, frustum sizes and depth conventions", () => {
+  const backend = new ThreeSceneBackend();
+  const plan: OrthographicCamera = backend["orthographic"];
+  const mismatches: string[] = [];
+  for (const { coordinateSystem, reversedDepth } of DEPTH_CONVENTIONS) {
+    plan.coordinateSystem = coordinateSystem;
+    Reflect.set(plan, "_reversedDepth", reversedDepth);
+    for (const zoom of PLAN_ZOOMS) {
+      plan.zoom = zoom;
+      for (const [width, height] of PLAN_CANVASES) {
+        backend.resize(width, height);
+        for (const halfHeight of PLAN_HALF_HEIGHTS_LDU) {
+          showView(backend, 0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1, halfHeight);
+          if (projectedUnlikeThree(plan)) {
+            mismatches.push(
+              `${coordinateSystem} ${reversedDepth} ${zoom} ${width}x${height} ${halfHeight}`,
+            );
+          }
+        }
+      }
+    }
+  }
+
+  expect(mismatches).toEqual([]);
 });

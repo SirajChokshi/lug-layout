@@ -42,6 +42,10 @@ const CORNER_FLOATS = CORNER_SIDES.length;
 export const FOOTPRINT_FLOATS = CORNER_FLOATS + 2;
 const FOOTPRINT_KEY_FLOATS = 13;
 const BOX_CORNERS = 8;
+export const ZOOM_REQUEST_NDC_X = 0;
+export const ZOOM_REQUEST_NDC_Y = 1;
+export const ZOOM_REQUEST_LOG_SCALE = 2;
+export const ZOOM_REQUEST_FLOATS = 3;
 const ZOOM_ANCHOR_X = 0;
 const ZOOM_ANCHOR_Y = 1;
 const ZOOM_ANCHOR_Z = 2;
@@ -227,21 +231,32 @@ export class ViewCamera {
   }
 
   zoomAt(ndcX: number, ndcY: number, logScale: number): void {
+    const ndc = this.ndc;
+    ndc[0] = ndcX;
+    ndc[1] = ndcY;
     this.zoom[ZOOM_LOG_SCALE] = logScale;
-    this.zoomAtLogScale(ndcX, ndcY);
+    this.zoomAtLogScale(ndc);
   }
 
   zoomByRatioAt(ndcX: number, ndcY: number, scaleRatio: number): void {
+    const ndc = this.ndc;
+    ndc[0] = ndcX;
+    ndc[1] = ndcY;
     this.zoom[ZOOM_LOG_SCALE] = -Math.log(scaleRatio);
-    this.zoomAtLogScale(ndcX, ndcY);
+    this.zoomAtLogScale(ndc);
   }
 
-  private zoomAtLogScale(ndcX: number, ndcY: number): void {
+  zoomAtRequest(request: Float64Array): void {
+    this.zoom[ZOOM_LOG_SCALE] = request[ZOOM_REQUEST_LOG_SCALE] ?? 0;
+    this.zoomAtLogScale(request);
+  }
+
+  private zoomAtLogScale(ndc: Float64Array): void {
     this.settle();
     this.glideLog = 0;
     const zoom = this.zoom;
     const { pose } = this;
-    if (this.anchorHit(ndcX, ndcY, this.hit)) {
+    if (this.anchorHit(ndc, this.hit)) {
       zoom[ZOOM_ANCHOR_X] = this.hit[0] ?? 0;
       zoom[ZOOM_ANCHOR_Y] = GROUND_Y_LDU;
       zoom[ZOOM_ANCHOR_Z] = this.hit[1] ?? 0;
@@ -269,27 +284,27 @@ export class ViewCamera {
     this.zoomAt(this.safeCentreNdcX, this.safeCentreNdcY, logScale);
   }
 
-  zoomAboutPoint(anchorX: number, anchorY: number, anchorZ: number, logScale: number): void {
+  zoomAboutRequest(anchor: Float64Array, request: Float64Array): void {
     this.settle();
     this.glideLog = 0;
     const zoom = this.zoom;
-    zoom[ZOOM_ANCHOR_X] = anchorX;
-    zoom[ZOOM_ANCHOR_Y] = anchorY;
-    zoom[ZOOM_ANCHOR_Z] = anchorZ;
-    zoom[ZOOM_LOG_SCALE] = logScale;
+    zoom[ZOOM_ANCHOR_X] = anchor[0] ?? 0;
+    zoom[ZOOM_ANCHOR_Y] = anchor[1] ?? 0;
+    zoom[ZOOM_ANCHOR_Z] = anchor[2] ?? 0;
+    zoom[ZOOM_LOG_SCALE] = request[ZOOM_REQUEST_LOG_SCALE] ?? 0;
     this.zoomAboutAnchor();
   }
 
-  glideZoomAbout(anchorX: number, anchorY: number, anchorZ: number, logScale: number): void {
+  glideZoomAboutRequest(anchor: Float64Array, request: Float64Array): void {
     this.settle();
-    this.glideX = anchorX;
-    this.glideY = anchorY;
-    this.glideZ = anchorZ;
-    this.glideLog += logScale;
+    this.glideX = anchor[0] ?? 0;
+    this.glideY = anchor[1] ?? 0;
+    this.glideZ = anchor[2] ?? 0;
+    this.glideLog += request[ZOOM_REQUEST_LOG_SCALE] ?? 0;
   }
 
-  private anchorHit(ndcX: number, ndcY: number, out: Float64Array): boolean {
-    if (!this.groundHit(ndcX, ndcY, out)) return false;
+  private anchorHit(ndc: Float64Array, out: Float64Array): boolean {
+    if (!this.castGround(ndc, ZOOM_REQUEST_NDC_X, out)) return false;
     if (this.orthographic) return true;
     const ray = this.ray;
     const t = (GROUND_Y_LDU - (ray[1] ?? 0)) / (ray[4] ?? -1);
@@ -297,8 +312,21 @@ export class ViewCamera {
   }
 
   glideZoomAt(ndcX: number, ndcY: number, logScale: number): void {
+    const ndc = this.ndc;
+    ndc[0] = ndcX;
+    ndc[1] = ndcY;
+    this.zoom[ZOOM_LOG_SCALE] = logScale;
+    this.glideZoomAtLogScale(ndc);
+  }
+
+  glideZoomAtRequest(request: Float64Array): void {
+    this.zoom[ZOOM_LOG_SCALE] = request[ZOOM_REQUEST_LOG_SCALE] ?? 0;
+    this.glideZoomAtLogScale(request);
+  }
+
+  private glideZoomAtLogScale(ndc: Float64Array): void {
     this.settle();
-    if (this.anchorHit(ndcX, ndcY, this.hit)) {
+    if (this.anchorHit(ndc, this.hit)) {
       this.glideX = this.hit[0] ?? 0;
       this.glideY = GROUND_Y_LDU;
       this.glideZ = this.hit[1] ?? 0;
@@ -307,7 +335,7 @@ export class ViewCamera {
       this.glideY = this.pose.targetY;
       this.glideZ = this.pose.targetZ;
     }
-    this.glideLog += logScale;
+    this.glideLog += this.zoom[ZOOM_LOG_SCALE] ?? 0;
   }
 
   private zoomAboutAnchor(): boolean {
