@@ -9,6 +9,7 @@ import {
   trackEndsJoin,
   type LayoutKernel,
   type LatticePose,
+  type NetworkMember,
   type PlacementHandle,
   type PlanDelta,
   type PlateHeights,
@@ -208,6 +209,13 @@ const NO_TRACK_PARTS: ReadonlySet<number> = new Set();
 const NO_IDS: ReadonlySet<number> = new Set();
 const TRACK_SUPPORT_TABLES = "track-drawing-kit";
 const NO_PLACED_MODELS: PlacedModels = { models: () => [], version: 0 };
+
+function laidMembersAmong(
+  members: ReadonlyArray<NetworkMember>,
+  pieces: ReadonlySet<number>,
+): ReadonlyArray<NetworkMember> {
+  return members.filter((member) => pieces.has(member.piece));
+}
 
 @injectable()
 export class TrackWorld implements ITrackWorld {
@@ -478,7 +486,7 @@ export class TrackWorld implements ITrackWorld {
   withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T {
     const drawing = this.track;
     if (!drawing || pieces.size === 0) return during();
-    const withdrawn = drawing.laidMembers().filter((member) => pieces.has(member.piece));
+    const withdrawn = laidMembersAmong(drawing.laidMembers(), pieces);
     for (const member of withdrawn) this.network.remove(member.owner, member.piece);
     try {
       return during();

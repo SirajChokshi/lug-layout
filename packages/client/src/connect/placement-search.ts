@@ -510,6 +510,7 @@ export class PlacementSearch implements IPlacementSearch {
   private readonly grids = new TurnedGrids<FrozenVolumes>();
   private moving = NO_PLACEMENT;
   private withheld = NO_PLACEMENTS;
+  private readonly withdrawing: Array<readonly [number, Placed]> = [];
   private lowestModel: ModelConnectors | null = null;
   private lowestY = Number.POSITIVE_INFINITY;
   private standing = NO_PLACEMENT;
@@ -1262,7 +1263,8 @@ export class PlacementSearch implements IPlacementSearch {
 
   withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T {
     if (this.withheld.size > 0) throw new Error("placements are already withdrawn");
-    const removed: Array<readonly [number, Placed]> = [];
+    const removed = this.withdrawing;
+    removed.length = 0;
     for (const placement of placements) {
       const placed = this.placed.get(placement);
       if (placed) removed.push([placement, placed]);

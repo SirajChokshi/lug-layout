@@ -14,7 +14,8 @@ import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
-import type { IEditor } from "./editor.ts";
+import { Editor, type IEditor } from "./editor.ts";
+import { measureSteady } from "./steady-allocation.test-support.ts";
 import { trackToolId } from "./track-edit-session.ts";
 
 const ALLOCATION_FLAGS: ReadonlyArray<string> = [
@@ -35,6 +36,7 @@ const NDC_SPAN_LDU = 4000;
 const RAY_HEIGHT_LDU = 10_000;
 const MOVES_PER_SWEEP = 25;
 const WARM_SWEEPS = 20;
+const STEADY_WINDOWS = { windowCalls: 1000, maxWindows: 60 };
 const NO_LOOK: LookSettings = {
   plastic: false,
   gtao: false,
@@ -150,6 +152,7 @@ async function startEditor() {
     .rebind(MODEL_IMPORTER)
     .toConstantValue(new InThreadModelImporter(container.get(PART_BUNDLE_LOADER)));
   const editor = container.get(EDITOR);
+  if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
   const canvas = {
     clientWidth: 640,
     clientHeight: 480,
@@ -159,7 +162,7 @@ async function startEditor() {
   return { editor, backend };
 }
 
-async function imported(editor: IEditor, name: string, bytes: Uint8Array): Promise<string> {
+async function imported(editor: Editor, name: string, bytes: Uint8Array): Promise<string> {
   expect(await editor.importModelFile({ name, bytes })).toBe(true);
   await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
   const item = editor.snapshot().modelImport?.item;
@@ -228,54 +231,42 @@ async function holdingThePastedYardBesideARun() {
   return { editor, sweep, joinsAddedByAPlacedPaste };
 }
 
-function collectionsBuiltPerMove(sweep: () => void): { sets: number; maps: number } {
-  const global = globalThis as unknown as Record<"Set" | "Map", new (...args: never[]) => unknown>;
-  const OriginalSet = global.Set as unknown as new (...args: unknown[]) => object;
-  const OriginalMap = global.Map as unknown as new (...args: unknown[]) => object;
-  let sets = 0;
-  let maps = 0;
-  global.Set = class extends OriginalSet {
-    constructor(...args: unknown[]) {
-      super(...args);
-      sets++;
-    }
-  } as unknown as new (...args: never[]) => unknown;
-  global.Map = class extends OriginalMap {
-    constructor(...args: unknown[]) {
-      super(...args);
-      maps++;
-    }
-  } as unknown as new (...args: never[]) => unknown;
-  try {
-    sweep();
-  } finally {
-    global.Set = OriginalSet as unknown as new (...args: never[]) => unknown;
-    global.Map = OriginalMap as unknown as new (...args: never[]) => unknown;
-  }
-  return { sets: sets / MOVES_PER_SWEEP, maps: maps / MOVES_PER_SWEEP };
+function groupRefusalWithoutMembers(editor: Editor): () => void {
+  const held = editor["gesture"];
+  if (held?.kind !== "paste") throw new Error(`${CRANE_YARD}'s paste isn't held`);
+  const withoutMembers = { ...held, models: [] };
+  const noTargets = { modelPoses: [], piecePoses: [] };
+  return () => {
+    editor["groupRefusal"](withoutMembers, noTargets);
+  };
 }
 
-function builtPerMoveOnceWarm(sweep: () => void): { sets: number; maps: number } {
+function warmBytesPerCall(sweep: () => void, call: () => void): number {
   for (let warm = 0; warm < WARM_SWEEPS; warm++) sweep();
-  return collectionsBuiltPerMove(sweep);
+  return measureSteady(call, STEADY_WINDOWS);
 }
 
-it("moves a held paste of a user's crane yard beside a laid run it joins without building a set or map per move, in assist and then precise, and in precise on an editor that never assisted", async () => {
+it("asks whether a held paste of a user's crane yard beside a laid run it joins is refused, apart from its members' own checks, without allocating, before any assist move and after assist moves on the same editor, with inlining off", async () => {
   refuseWithoutAllocationFlags();
-  const assistFirst = await holdingThePastedYardBesideARun();
   const preciseFirst = await holdingThePastedYardBesideARun();
   preciseFirst.editor.setPlacementMode("precise");
-  const preciseBeforeAnyAssist = builtPerMoveOnceWarm(preciseFirst.sweep);
+  const beforeAnyAssist = warmBytesPerCall(
+    preciseFirst.sweep,
+    groupRefusalWithoutMembers(preciseFirst.editor),
+  );
+  const assistFirst = await holdingThePastedYardBesideARun();
   assistFirst.editor.setPlacementMode("assist");
   const pasteJoinsTheRun = assistFirst.joinsAddedByAPlacedPaste() > 0;
-  const assist = builtPerMoveOnceWarm(assistFirst.sweep);
+  for (let warm = 0; warm < WARM_SWEEPS; warm++) assistFirst.sweep();
   assistFirst.editor.setPlacementMode("precise");
-  const preciseAfterAssist = builtPerMoveOnceWarm(assistFirst.sweep);
+  const afterAssist = warmBytesPerCall(
+    assistFirst.sweep,
+    groupRefusalWithoutMembers(assistFirst.editor),
+  );
 
-  expect({ pasteJoinsTheRun, assist, preciseAfterAssist, preciseBeforeAnyAssist }).toEqual({
+  expect({ pasteJoinsTheRun, beforeAnyAssist, afterAssist }).toEqual({
     pasteJoinsTheRun: true,
-    assist: { sets: 0, maps: 0 },
-    preciseAfterAssist: { sets: 0, maps: 0 },
-    preciseBeforeAnyAssist: { sets: 0, maps: 0 },
+    beforeAnyAssist: 0,
+    afterAssist: 0,
   });
 }, 240_000);

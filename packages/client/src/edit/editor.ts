@@ -1289,6 +1289,19 @@ function shiftedTargets(edit: GroupEdit, dx: number, dz: number): GroupTargets {
   };
 }
 
+function firstAddedMember(models: ReadonlyArray<ModelMember>): ModelMember | undefined {
+  for (let i = 0; i < models.length; i++) {
+    const member = models[i];
+    if (member && member.model === null) return member;
+  }
+  return undefined;
+}
+
+function addsAPiece(pieces: ReadonlyArray<PieceMember>): boolean {
+  for (let i = 0; i < pieces.length; i++) if (pieces[i]?.index === null) return true;
+  return false;
+}
+
 function groupShift(edit: GroupEdit, placement: GroupTargets): GroupShift | null {
   const model = edit.models[0];
   const to = placement.modelPoses[0];
@@ -2052,6 +2065,22 @@ export class Editor implements IEditor, IEditedWorld {
   };
   private readonly fillJoinShiftsWithoutLaid = (): void => {
     this.trackWorld.withoutLaid(this.joinMoving, this.fillJoinShifts);
+  };
+  private refusing: GroupEdit | null = null;
+  private refusingTargets: GroupTargets | null = null;
+  private readonly refuseWithdrawn = (): RefusedClick | null =>
+    this.refusing === null ? null : this.search.withdrawn(this.refusing.exemptIds, this.refuseHeld);
+  private readonly refuseHeld = (): RefusedClick | null => {
+    const edit = this.refusing;
+    const placed = this.refusingTargets;
+    if (edit === null || placed === null) return null;
+    return (
+      this.newMembersRefusal(edit) ??
+      edit.block ??
+      this.unreadConnectors(edit.models) ??
+      this.modelRefusal(edit, placed.modelPoses) ??
+      this.pieceRefusal(edit, placed.piecePoses)
+    );
   };
   private joinedCount = 0;
   private readonly countJoins = (): void => {
@@ -7420,8 +7449,8 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private newMembersRefusal(edit: GroupEdit): RefusedClick | null {
-    const added = edit.models.find((member) => member.model === null);
-    const addsPiece = edit.pieces.some((piece) => piece.index === null);
+    const added = firstAddedMember(edit.models);
+    const addsPiece = addsAPiece(edit.pieces);
     if (!added && !addsPiece) return null;
     const reason = this.layers.activeLayerRefusal();
     if (reason === null) return null;
@@ -7432,17 +7461,9 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private groupRefusal(edit: GroupEdit, placed: GroupTargets): RefusedClick | null {
-    return this.trackWorld.withoutLaid(edit.trackSkip.moving, () =>
-      this.search.withdrawn(
-        edit.exemptIds,
-        () =>
-          this.newMembersRefusal(edit) ??
-          edit.block ??
-          this.unreadConnectors(edit.models) ??
-          this.modelRefusal(edit, placed.modelPoses) ??
-          this.pieceRefusal(edit, placed.piecePoses),
-      ),
-    );
+    this.refusing = edit;
+    this.refusingTargets = placed;
+    return this.trackWorld.withoutLaid(edit.trackSkip.moving, this.refuseWithdrawn);
   }
 
   private searchIdsOf(models: ReadonlySet<PlacedModel>): ReadonlySet<number> {
