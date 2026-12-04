@@ -15,10 +15,12 @@ import { readFile } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
-import { EDITOR, MODEL_IMPORTER, TRACK_EDIT_SESSION } from "../tokens.ts";
+import { EDITOR, MODEL_IMPORTER, TRACK_EDIT_SESSION, TRACK_WORLD } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
+import type { TrackDrawing } from "./track-drawing.ts";
 import { trackToolId } from "./track-edit-session.ts";
+import type { ITrackWorld } from "./track-world.ts";
 import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 
 const NO_INLINING: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
@@ -38,6 +40,7 @@ const WEST_HEADING = 8;
 const NDC_SPAN_LDU = 4_000;
 const RAY_HEIGHT_LDU = 10_000;
 const WARM_UP_FLIPS = 20_000;
+const NEW_WORLD_SHOWS = 3;
 const WINDOW_FLIPS = 10_000;
 const WINDOWS = 5;
 const NO_LOOK: LookSettings = {
@@ -167,7 +170,12 @@ async function startEditor() {
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  return { editor, backend, tracks: container.get(TRACK_EDIT_SESSION) };
+  return {
+    editor,
+    backend,
+    tracks: container.get(TRACK_EDIT_SESSION),
+    trackWorld: container.get(TRACK_WORLD),
+  };
 }
 
 async function imported(editor: IEditor, name: string, bytes: Uint8Array): Promise<string> {
@@ -239,16 +247,17 @@ function bytesPerFlip(flips: (count: number) => void): number {
   return Math.round(youngAllocatedBy(() => flips(WINDOW_FLIPS)).bytes / WINDOW_FLIPS);
 }
 
-it("shows and hides a held paste's join target on a laid run's open end, flip after flip, without allocating once warm, however much track is laid, with inlining off", async () => {
+it("shows and hides a held paste's join target on a laid run's open end, flip after flip, from a new but equal list of targets each time as the editor hands them, without allocating once warm, however much track is laid, with inlining off", async () => {
   const collect = collectOrThrow();
   const { editor, backend, tracks, laid, openEnds, runEnd } = await pasteHeldOnLaidRunsEnd();
   const heldGesture = editor.snapshot().gesture?.kind ?? null;
   const shownWhileHeld = markedAs(backend.trackEnds, "target");
-  const targets = [runEnd];
+  const targetsThisMove = [runEnd];
+  const targetsNextMove = [runEnd];
   const flips = (count: number): void => {
     for (let flip = 0; flip < count; flip++) {
-      if (flip % 2 === 0) tracks.targetEnds(targets);
-      else tracks.clearEnds();
+      if (flip % 2 === 1) tracks.clearEnds();
+      else tracks.targetEnds(flip % 4 === 0 ? targetsThisMove : targetsNextMove);
     }
   };
   flips(WARM_UP_FLIPS);
@@ -259,7 +268,7 @@ it("shows and hides a held paste's join target on a laid run's open end, flip af
     collect();
     measured.push(bytesPerFlip(flips));
   }
-  tracks.targetEnds(targets);
+  tracks.targetEnds(targetsThisMove);
   const targeted = markedAs(backend.trackEnds, "target");
   const markedWhenTargeted = backend.trackEnds.length;
   tracks.clearEnds();
@@ -283,5 +292,41 @@ it("shows and hides a held paste's join target on a laid run's open end, flip af
     cleared: [],
     lastWarmUpBytesPerFlip: 0,
     measuredBytesPerFlip: Array.from({ length: WINDOWS }, () => 0),
+  });
+}, 240_000);
+
+function weakDrawingOf(trackWorld: ITrackWorld): WeakRef<TrackDrawing> {
+  const drawing = trackWorld.drawing();
+  if (!drawing) throw new Error("the editor has no track drawing");
+  return new WeakRef(drawing);
+}
+
+async function nextTask(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+it("lets the previous world's track drawing be collected once a new world shows its track ends, after a target was shown and cleared on the old world's laid track", async () => {
+  const collect = collectOrThrow();
+  const { editor, backend, tracks, trackWorld } = await startEditor();
+  await chosen(editor, TRACK_ITEM_ID);
+  const halfRow = (STRAIGHTS_A_ROW / 2) * ONE_STRAIGHT_LDU;
+  dragTrack(editor, backend, [-halfRow, FIRST_ROW_Z], [halfRow, FIRST_ROW_Z]);
+  editor.chooseItem(null);
+  const laid = editor.dump().laidTrack.length;
+  tracks.targetEnds([0]);
+  tracks.clearEnds();
+  const previous = weakDrawingOf(trackWorld);
+  const opened = await editor.newWorld("Second");
+  for (let shown = 0; shown < NEW_WORLD_SHOWS; shown++) tracks.clearEnds();
+  const newDrawing = trackWorld.drawing() !== previous.deref();
+  await nextTask();
+  collect();
+  await nextTask();
+
+  expect({ laid, opened, newDrawing, previousCollected: previous.deref() === undefined }).toEqual({
+    laid: STRAIGHTS_A_ROW,
+    opened: true,
+    newDrawing: true,
+    previousCollected: true,
   });
 }, 240_000);

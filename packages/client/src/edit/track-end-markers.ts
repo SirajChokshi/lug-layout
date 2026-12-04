@@ -55,6 +55,10 @@ export class TrackEndMarkers {
     misses: ReadonlyArray<number>,
     joinables: ReadonlyArray<number>,
   ): ReadonlyArray<TrackEndMarker> {
+    if (track !== this.drawing) {
+      this.shown = noEndsShown();
+      this.spare = noEndsShown();
+    }
     if (track !== this.drawing || track.version !== this.version) {
       this.drawing = track;
       this.version = track.version;
