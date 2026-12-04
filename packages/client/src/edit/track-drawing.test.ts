@@ -59,6 +59,7 @@ import { PLAN_SERVICE, SNAP_SHAPES } from "../tokens.ts";
 import { fixtureModel, fixtureModelChecks } from "./fixture-model.test-support.ts";
 import { partPlaceable, type Placeable } from "./placeable.ts";
 import { PlacedChunks, type PlacedModel } from "./placed-chunks.ts";
+import { NO_HELD_TRACK } from "../connect/held-track-turn.ts";
 import type { FramedTrackPiece } from "../connect/model-track-ends.ts";
 import {
   TrackDrawing,
@@ -97,7 +98,7 @@ import {
 import { DragField } from "./track-drag.ts";
 import { FRAME_CLOSURE_WORK, FieldClosures } from "./field-closures.ts";
 import { heightText } from "./size-labels.ts";
-import { TrackSupport, antiStudsOf } from "./track-support.ts";
+import { TrackSupport, undersideOf, type TrackUnderside } from "./track-support.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
 import { layoutKernel, searchingClosures } from "./closure-search.test-support.ts";
 
@@ -434,6 +435,36 @@ function offTableIssues(table: { x: number; z: number; width: number; depth: num
   plans.removePlan(planId);
   return issues.filter((issue) => issue.rule === "trackOffTable").length;
 }
+
+it("indexes every colour a brush offers, so a piece offered only in its second colour belongs to that brush, which still shows its first colour", async () => {
+  const bundle = await container
+    .get(PART_BUNDLE_LOADER)
+    .load("standard", (part) => part.role === "track");
+  const brushes = bundle.trackBrushes ?? [];
+  const nineVolt = brushes.find((brush) => brush.systems.includes("ldraw:74746"));
+  const [first, second] = nineVolt?.colors ?? [];
+  if (!nineVolt || !first || !second) throw new Error("the 9V brush has fewer than two colours");
+  const drawn = ["ldraw:74746", "ldraw:74747"];
+  const split = {
+    ...nineVolt,
+    colors: [{ ...first, pieces: first.pieces.filter((piece) => drawn.includes(piece)) }, second],
+  };
+  const layout = new TrackDrawing(
+    { ...bundle, trackBrushes: brushes.map((brush) => (brush === nineVolt ? split : brush)) },
+    bundle.parts,
+    new ColorTable(bundle),
+  );
+  const onlyInSecond = second.pieces.find((piece) => !drawn.includes(piece));
+  const index = bundle.trackCatalog.pieces.findIndex((piece) => piece.id === onlyInSecond);
+  const brush = layout.brushOf(index);
+
+  expect(index).toBeGreaterThanOrEqual(0);
+  expect({ brush: brush?.id, color: brush?.color, system: brush?.system }).toEqual({
+    brush: nineVolt.id,
+    color: first.ldraw,
+    system: "ldraw:74746",
+  });
+});
 
 it("closes an oval drawn by hand in two strokes, every piece within half a straight of the stroke", () => {
   const halfStraight = Number(drawing.kit.straightStuds) / 2;
@@ -2122,16 +2153,16 @@ async function kitSupport(layout: TrackDrawing): Promise<TrackSupport> {
   const loader = container.get(PART_BUNDLE_LOADER);
   const shapes = container.get(SNAP_SHAPES);
   const { parts } = await trackAndRoadBundle();
-  const antiStuds = new Map<number, Int32Array>();
+  const undersides = new Map<number, TrackUnderside>();
   for (const kit of layout.pieceParts()) {
     const part = parts[kit.partIndex];
     if (!part) throw new Error(`kit part index ${kit.partIndex} is not in the bundle`);
     const loaded = await loader.readPartConnectors("standard", part.id);
     if (loaded.kind !== "loaded") throw new Error(`${part.id} has no connector record`);
     const table = ConnectorTable.fromColumns(loaded.connectors, shapes, part.id);
-    antiStuds.set(kit.catalogIndex, antiStudsOf(table, part.boundsMin[1]));
+    undersides.set(kit.catalogIndex, undersideOf(table, part.boundsMin[1]));
   }
-  return new TrackSupport(antiStuds);
+  return new TrackSupport(undersides);
 }
 
 async function roadPlateGround() {
@@ -2732,8 +2763,10 @@ it("refuses a model that reaches into raised track's own band and passes one tha
   layAt(layout, studPose(-halfLength, 0, 0), raised);
   const underside = layout.bandBottomLdu(raised);
 
-  expect(layout.modelBlocker(column(underside), [], new Set(), new Set())).toBeNull();
-  expect(layout.modelBlocker(column(underside + PLATE_LDU), [], new Set(), new Set())).toEqual({
+  expect(layout.modelBlocker(column(underside), NO_HELD_TRACK, new Set(), new Set())).toBeNull();
+  expect(
+    layout.modelBlocker(column(underside + PLATE_LDU), NO_HELD_TRACK, new Set(), new Set()),
+  ).toEqual({
     kind: "track",
   });
 });
@@ -3737,7 +3770,7 @@ it(
             SAMPLE_POSES.map((pose) => layout.pieceBlock(straight, pose, yPlates)),
           ),
           modelBlocks: brickSamples.map((sample) =>
-            layout.modelBlocker(sample, [], new Set(), new Set()),
+            layout.modelBlocker(sample, NO_HELD_TRACK, new Set(), new Set()),
           ),
         });
         const now = observe(live);

@@ -1,11 +1,4 @@
-import type {
-  ConnectionSolver,
-  LatticeStudFinder,
-  SnapMating,
-  SnapShapes,
-  SparseConnectorFinder,
-  TrackEndFinder,
-} from "@brr/domain";
+import type { ConnectionSolver, SnapMating, SnapShapes, TrackEndFinder } from "@brr/domain";
 import type { RpcPort } from "@brr/rpc";
 import type { ServiceIdentifier } from "inversify";
 import type { IEditorCamera } from "./camera/editor-camera.ts";
@@ -20,15 +13,20 @@ import type { IPaletteCatalog } from "./catalog/palette-catalog.ts";
 import type { IPaletteDrag } from "./catalog/palette-drag.ts";
 import type { IPaletteMemory, IPaletteMemoryStore } from "./catalog/palette-memory.ts";
 import type { ILibraryFilterStore } from "./catalog/library-filters.ts";
+import type { ITrackBrushStore } from "./edit/track-brush-store.ts";
 import type { IPalettePrefetch } from "./catalog/palette-prefetch.ts";
 import type { IPaletteSearch } from "./catalog/palette-search.ts";
 import type { IPaletteThumbnails } from "./catalog/palette-thumbnails.ts";
+import type { IThumbnailRenderer } from "./catalog/worker-thumbnails.ts";
 import type { IPlaceableCatalog } from "./catalog/placeable-catalog.ts";
 import type { ICommandPaletteSearch } from "./commands/command-palette-search.ts";
 import type { IHotbar } from "./commands/hotbar.ts";
 import type { IConnectorTables } from "./connect/connector-tables.ts";
 import type { IPlacementSearch } from "./connect/placement-search.ts";
 import type { IStudClearance } from "./connect/stud-clearance.ts";
+import type { RestFaces } from "./connect/rest-faces.ts";
+import type { SparseFinder } from "./connect/sparse-finder.ts";
+import type { StudFinder } from "./connect/stud-finder.ts";
 import type { ICredits } from "./credits/credits-service.ts";
 import type { IEditor } from "./edit/editor.ts";
 import type { INotices } from "./edit/notices.ts";
@@ -52,6 +50,7 @@ import type { ILayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
 import type { INoteEditSession } from "./notes/note-edit-session.ts";
 import type { IPlanService } from "./plan/plan-service.ts";
 import type { IPlanSheetService } from "./plan/plan-sheet-service.ts";
+import type { NextTask } from "./sheets/next-task.ts";
 import type { IPlanDrawing } from "./sheets/plan-drawing.ts";
 import type { ISheetComposer } from "./sheets/sheet-composer.ts";
 import type { ISheetWriter } from "./sheets/sheet-document.ts";
@@ -197,6 +196,7 @@ export const PDF_SHEET_WRITER: ServiceIdentifier<ISheetWriter> = Symbol.for(
 export const PNG_SHEET_WRITER: ServiceIdentifier<ISheetWriter> = Symbol.for(
   "brr.client.PngSheetWriter",
 );
+export const NEXT_TASK: ServiceIdentifier<NextTask> = Symbol.for("brr.client.NextTask");
 export const SHEET_SETS: ServiceIdentifier<ISheetSets> = Symbol.for("brr.client.SheetSets");
 export const EVENT_DETAILS: ServiceIdentifier<IEventDetails> =
   Symbol.for("brr.client.EventDetails");
@@ -225,10 +225,16 @@ export const PALETTE_MEMORY: ServiceIdentifier<IPaletteMemory> = Symbol.for(
 export const LIBRARY_FILTER_STORE: ServiceIdentifier<ILibraryFilterStore> = Symbol.for(
   "brr.client.LibraryFilterStore",
 );
+export const TRACK_BRUSH_STORE: ServiceIdentifier<ITrackBrushStore> = Symbol.for(
+  "brr.client.TrackBrushStore",
+);
 export const HOTBAR: ServiceIdentifier<IHotbar> = Symbol.for("brr.client.Hotbar");
 export const NOTICES: ServiceIdentifier<INotices> = Symbol.for("brr.client.Notices");
 export const PALETTE_THUMBNAILS: ServiceIdentifier<IPaletteThumbnails> = Symbol.for(
   "brr.client.PaletteThumbnails",
+);
+export const THUMBNAIL_RENDERER: ServiceIdentifier<IThumbnailRenderer> = Symbol.for(
+  "brr.client.ThumbnailRenderer",
 );
 export const PALETTE: ServiceIdentifier<IPalette> = Symbol.for("brr.client.Palette");
 export const PANEL_LAYOUT_STORE: ServiceIdentifier<IPanelLayoutStore> = Symbol.for(
@@ -243,12 +249,13 @@ export const CONNECTOR_TABLES: ServiceIdentifier<IConnectorTables> = Symbol.for(
   "brr.client.ConnectorTables",
 );
 export const SNAP_MATING: ServiceIdentifier<SnapMating> = Symbol.for("brr.client.SnapMating");
-export const LATTICE_STUD_FINDER: ServiceIdentifier<LatticeStudFinder> = Symbol.for(
+export const LATTICE_STUD_FINDER: ServiceIdentifier<StudFinder> = Symbol.for(
   "brr.client.LatticeStudFinder",
 );
-export const SPARSE_CONNECTOR_FINDER: ServiceIdentifier<SparseConnectorFinder> = Symbol.for(
+export const SPARSE_CONNECTOR_FINDER: ServiceIdentifier<SparseFinder> = Symbol.for(
   "brr.client.SparseConnectorFinder",
 );
+export const REST_FACES: ServiceIdentifier<RestFaces> = Symbol.for("brr.client.RestFaces");
 export const TRACK_END_FINDER: ServiceIdentifier<TrackEndFinder> = Symbol.for(
   "brr.client.TrackEndFinder",
 );

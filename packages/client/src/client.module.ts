@@ -14,14 +14,7 @@ import {
 } from "@brr/catalog";
 import { retryingFetch } from "@brr/catalog/asset-retry";
 import { watchedFetch } from "@brr/catalog/link-progress";
-import {
-  ConnectionSolver,
-  LatticeStudFinder,
-  SnapMating,
-  SnapShapes,
-  SparseConnectorFinder,
-  TrackEndFinder,
-} from "@brr/domain";
+import { ConnectionSolver, SnapMating, SnapShapes, TrackEndFinder } from "@brr/domain";
 import { renderModule } from "@brr/render";
 import { openLinkProgressBroadcast, type RpcPort } from "@brr/rpc";
 import { storageModule } from "@brr/storage";
@@ -39,14 +32,19 @@ import { PaletteCatalog } from "./catalog/palette-catalog.ts";
 import { PaletteDrag } from "./catalog/palette-drag.ts";
 import { LocalStoragePaletteMemoryStore, PaletteMemoryService } from "./catalog/palette-memory.ts";
 import { LocalStorageLibraryFilterStore } from "./catalog/library-filters.ts";
+import { LocalStorageTrackBrushStore } from "./edit/track-brush-store.ts";
 import { PalettePrefetch } from "./catalog/palette-prefetch.ts";
 import { PaletteSearch } from "./catalog/palette-search.ts";
 import { PaletteThumbnails } from "./catalog/palette-thumbnails.ts";
+import { WorkerThumbnails } from "./catalog/worker-thumbnails.ts";
 import { PlaceableCatalog } from "./catalog/placeable-catalog.ts";
 import { CommandPaletteSearch } from "./commands/command-palette-search.ts";
 import { HotbarService } from "./commands/hotbar.ts";
 import { NoticeService } from "./edit/notices.ts";
 import { solverFinders } from "./connect/finders.ts";
+import { RestFaces } from "./connect/rest-faces.ts";
+import { SparseFinder } from "./connect/sparse-finder.ts";
+import { StudFinder } from "./connect/stud-finder.ts";
 import { PlacementSearch } from "./connect/placement-search.ts";
 import { StudClearance } from "./connect/stud-clearance.ts";
 import { ConnectorTables } from "./connect/connector-tables.ts";
@@ -76,6 +74,7 @@ import { LayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
 import { NoteEditSession } from "./notes/note-edit-session.ts";
 import { PlanService } from "./plan/plan-service.ts";
 import { PlanSheetService } from "./plan/plan-sheet-service.ts";
+import { nextTask } from "./sheets/next-task.ts";
 import { PdfSheetWriter } from "./sheets/pdf-sheet-writer.ts";
 import { PlanDrawing } from "./sheets/plan-drawing.ts";
 import { PngSheetWriter } from "./sheets/png-sheet-writer.ts";
@@ -115,6 +114,7 @@ import {
   SNAP_MATING,
   SNAP_SHAPES,
   SPARSE_CONNECTOR_FINDER,
+  REST_FACES,
   TRACK_END_FINDER,
   CREDITS,
   EDITOR,
@@ -148,9 +148,11 @@ import {
   PALETTE_MEMORY,
   PALETTE_MEMORY_STORE,
   LIBRARY_FILTER_STORE,
+  TRACK_BRUSH_STORE,
   PALETTE_PREFETCH,
   PALETTE_SEARCH,
   PALETTE_THUMBNAILS,
+  THUMBNAIL_RENDERER,
   PANEL_LAYOUT,
   PANEL_LAYOUT_STORE,
   SMART_TRACK_STORE,
@@ -174,6 +176,7 @@ import {
   SVG_SHEET_WRITER,
   PDF_SHEET_WRITER,
   PNG_SHEET_WRITER,
+  NEXT_TASK,
   SHEET_SETS,
   EVENT_DETAILS,
   LAYOUT_SIZE,
@@ -230,6 +233,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(SVG_SHEET_WRITER).to(SvgSheetWriter).inSingletonScope();
   bind(PDF_SHEET_WRITER).to(PdfSheetWriter).inSingletonScope();
   bind(PNG_SHEET_WRITER).to(PngSheetWriter).inSingletonScope();
+  bind(NEXT_TASK).toConstantValue(nextTask);
   bind(SHEET_SETS).to(SheetSets).inSingletonScope();
   bind(EVENT_DETAILS).to(EventDetailsService).inSingletonScope();
   bind(LAYOUT_SIZE).to(LayoutSizeMeter).inSingletonScope();
@@ -259,10 +263,13 @@ const clientModule = new ContainerModule(({ bind }) => {
     .toDynamicValue((context) => new SnapMating(context.get(SNAP_SHAPES)))
     .inSingletonScope();
   bind(LATTICE_STUD_FINDER)
-    .toDynamicValue((context) => new LatticeStudFinder(context.get(SNAP_MATING)))
+    .toDynamicValue((context) => new StudFinder(context.get(SNAP_MATING)))
     .inSingletonScope();
   bind(SPARSE_CONNECTOR_FINDER)
-    .toDynamicValue((context) => new SparseConnectorFinder(context.get(SNAP_MATING)))
+    .toDynamicValue((context) => new SparseFinder(context.get(SNAP_MATING)))
+    .inSingletonScope();
+  bind(REST_FACES)
+    .toDynamicValue(() => new RestFaces())
     .inSingletonScope();
   bind(TRACK_END_FINDER)
     .toDynamicValue(() => new TrackEndFinder())
@@ -287,9 +294,11 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(PALETTE_MEMORY_STORE).to(LocalStoragePaletteMemoryStore).inSingletonScope();
   bind(PALETTE_MEMORY).to(PaletteMemoryService).inSingletonScope();
   bind(LIBRARY_FILTER_STORE).to(LocalStorageLibraryFilterStore).inSingletonScope();
+  bind(TRACK_BRUSH_STORE).to(LocalStorageTrackBrushStore).inSingletonScope();
   bind(HOTBAR).to(HotbarService).inSingletonScope();
   bind(NOTICES).to(NoticeService).inSingletonScope();
   bind(PALETTE_THUMBNAILS).to(PaletteThumbnails).inSingletonScope();
+  bind(THUMBNAIL_RENDERER).to(WorkerThumbnails).inSingletonScope();
   bind(LIBRARY_PART_SEARCH).to(LibraryPartSearch).inSingletonScope();
   bind(LIBRARY_PART_PLACER).to(LibraryPartPlacer).inSingletonScope();
   bind(OMR_SET_SEARCH).to(OmrSetSearch).inSingletonScope();

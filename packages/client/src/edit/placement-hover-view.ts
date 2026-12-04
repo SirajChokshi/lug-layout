@@ -1,5 +1,6 @@
 import {
   GENDER_MALE,
+  LABEL_AT,
   NO_PARTNER,
   NO_SHAPE,
   SECTION_AXLE,
@@ -10,6 +11,7 @@ import {
   SECTION_ROUND,
   SECTION_SQUARE,
   SOURCE_INFERRED,
+  placementLabel,
   type MateReport,
   type SnapShapes,
 } from "@brr/domain";
@@ -323,16 +325,40 @@ function hoverCounts(tallies: ReadonlyMap<number, MateTally>): ReadonlyArray<Hov
   }));
 }
 
+export type Unsupported =
+  | { readonly kind: "tips"; readonly off: string }
+  | { readonly kind: "below-table" };
+
+function unsupportedText(heldLabel: string, unsupported: Unsupported | null): string {
+  if (unsupported === null) return `${heldLabel}: nothing to rest on`;
+  switch (unsupported.kind) {
+    case "tips":
+      return `${heldLabel}: would tip off ${unsupported.off}, its weight isn't over what it stands on`;
+    case "below-table":
+      return `${heldLabel}: would go into the table`;
+    default: {
+      const unhandled: never = unsupported;
+      throw new Error(`unhandled support ${String(unhandled)}`);
+    }
+  }
+}
+
 export function refusalText(
   heldLabel: string,
   hit: HoverRefusalHit | null,
   liftWithheld: string | null = null,
+  unsupported: Unsupported | null = null,
 ): string {
-  if (!hit) return `${heldLabel}: nothing to rest on`;
-  const part = hit.partLabel || hit.part;
-  const model = hit.placed.label || hit.placed.item;
-  const overlap = `${heldLabel} overlaps ${part} in ${model}`;
+  if (!hit) return unsupportedText(heldLabel, unsupported);
+  const model = overlappedModelName(hit);
+  const overlapped = hit.wholeModel ? model : `${hit.partLabel || hit.part} in ${model}`;
+  const overlap = `${heldLabel} overlaps ${overlapped}`;
   return liftWithheld === null ? overlap : `${overlap} · ${liftWithheld}`;
+}
+
+function overlappedModelName({ placed, hasCopies }: HoverRefusalHit): string {
+  const label = placed.label || placed.item;
+  return hasCopies ? placementLabel(LABEL_AT, label, placed.pose.x, placed.pose.z) : label;
 }
 
 export function liftWithheldText(piece: string): string {

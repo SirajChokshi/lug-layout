@@ -452,6 +452,8 @@ export {
   placedOutlineInto,
   poseLdu,
   rotateOutline,
+  rotateOutlineInto,
+  rotateOutlineOffsetInto,
   studlessTopBlocker,
   studlessTopOf,
   type PlacementFrame,
@@ -483,8 +485,10 @@ export {
   type BomLine,
   type PartSink,
 } from "./bom/bom-counter.ts";
+export { ChunkQueryCache } from "./chunk-query-cache.ts";
 export {
   countPlacements,
+  PlacedCounts,
   regionHolds,
   type PlacementContents,
   type PlacementRegion,
@@ -495,6 +499,7 @@ export {
   resolveLines,
   toCatalog,
   type CatalogBom,
+  type StickerFold,
   type CatalogLine,
   type CatalogSystem,
   type ColorCrosswalkEntry,
@@ -572,6 +577,7 @@ export { SnapMating, type MateFreedom } from "./connect/mating.ts";
 export {
   ModelConnectors,
   NO_INSTANCE,
+  offLatticeInstances,
   REGION_FLOATS,
   REGION_MAX_X,
   REGION_MAX_Y,
@@ -617,9 +623,21 @@ export {
   NO_PARTNER,
   NO_SHAPE,
 } from "./connect/mate-report.ts";
-export type { MateFinder } from "./connect/mate-finder.ts";
+export type { MateFinder, PartNamingFinder, PlacementNamingFinder } from "./connect/mate-finder.ts";
 export { NO_PROPOSAL_SLOT, ProposalProgress } from "./connect/proposal-progress.ts";
 export { LatticeStudFinder } from "./connect/lattice-stud-finder.ts";
+export { KernelLatticeStudFinder } from "./connect/kernel-lattice-stud-finder.ts";
+export {
+  KernelRestFaces,
+  REST_RESTS,
+  REST_TIPS,
+  REST_UNTOUCHED,
+  restWords,
+  type RestAnswer,
+  type RestModel,
+  type RestVerdict,
+} from "./connect/kernel-rest-faces.ts";
+export { KernelSparseConnectorFinder } from "./connect/kernel-sparse-connector-finder.ts";
 export {
   ENVELOPE_BOX_FLOATS,
   ENVELOPE_SEGMENT_FLOATS,
@@ -648,6 +666,7 @@ export {
   type KernelProposals,
   type KernelRegion,
   type LayoutPluginInfo,
+  type MateClassTables,
   type PartLoad,
   type Placing,
   type PluginLoad,
