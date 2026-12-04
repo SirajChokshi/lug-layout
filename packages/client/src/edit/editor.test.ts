@@ -8100,7 +8100,68 @@ it("imports several files a builder picks at once and reports every one in one o
     ],
   });
   expect(latest?.text.detail).toContain("my-shed.ldr: 99999zz.dat is not in the LDraw library");
-  expect(latest?.text.detail).toContain("my-shed.ldr is held; my-wall.ldr is in your hotbar");
+  expect(latest?.text.detail).toContain("my-shed.ldr is held; my-wall.ldr is in Your models");
+}, 120_000);
+
+it("puts a batch's one outcome on the World card's import line whichever file a builder picked last, a model or a file that isn't one", async () => {
+  const { editor, container } = await startImportingEditor(undefined, [], pinnedMirror);
+  const outcomes = container.get(OUTCOMES);
+  const importLine = async (files: ReadonlyArray<ReturnType<typeof pickedFile>>) => {
+    const imported = await editor.importModelFiles(files);
+    await imported.reported;
+    const line = editor.snapshot().modelImport;
+    return {
+      file: line?.file,
+      carriesTheBatch: line?.outcome !== undefined && line.outcome === outcomes.latest(),
+      said: saidLast(outcomes)?.headline,
+    };
+  };
+
+  expect({
+    textLast: await importLine([
+      pickedFile("my-wall.ldr", "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n"),
+      pickedFile("shopping-list.txt", "2 baseplates\n"),
+    ]),
+    modelLast: await importLine([
+      pickedFile("shopping-list.txt", "2 baseplates\n"),
+      pickedFile("my-gate.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
+    ]),
+  }).toEqual({
+    textLast: {
+      file: "my-wall.ldr",
+      carriesTheBatch: true,
+      said: "Imported my-wall.ldr, skipped 1 file",
+    },
+    modelLast: {
+      file: "my-gate.ldr",
+      carriesTheBatch: true,
+      said: "Imported my-gate.ldr, skipped 1 file",
+    },
+  });
+}, 120_000);
+
+it("says which of six models a builder picks at once is held and that the rest are in Your models, which lists all six, though the hotbar keeps only its last four", async () => {
+  const { editor, container } = await startImportingEditor(undefined, [], pinnedMirror);
+  const outcomes = container.get(OUTCOMES);
+  const walls = [1, 2, 3, 4, 5, 6].map((color) =>
+    pickedFile(`my-wall-${color}.ldr`, `1 ${color} 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n`),
+  );
+
+  const imported = await editor.importModelFiles(walls);
+  await imported.reported;
+
+  expect({
+    said: saidLast(outcomes),
+    inYourModels: editor.snapshot().catalog.filter((item) => item.id.startsWith("import:")).length,
+  }).toEqual({
+    said: {
+      status: "applied",
+      headline: "Imported 6 models",
+      detail:
+        "my-wall-6.ldr is held; my-wall-1.ldr, my-wall-2.ldr, my-wall-3.ldr and 2 more are in Your models",
+    },
+    inYourModels: 6,
+  });
 }, 120_000);
 
 it("reports every file of a batch when one of them can't be read: the file before it added, it refused with why, and the file after it imported", async () => {
@@ -8189,6 +8250,40 @@ it("names a builder's file when it imports but can't be stored on this device, k
     errors: [`Save: ${unstored}`],
     warnings: [unstored],
     placed: 1,
+  });
+}, 120_000);
+
+it("still shows an export that lands after a failed save while an import is checking its studs, so only that import's own outcome waits behind the failed save", async () => {
+  let importer: StudsLandLaterImporter | null = null;
+  const { editor, container } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    importer = new StudsLandLaterImporter(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+    const archives = bound.get(WORLD_REPOSITORY);
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(new FileRefusingRepository(archives));
+  });
+  const notices = container.get(NOTICES);
+  const shown = () => notices.notices().map(({ tone, text }) => `${tone}: ${text}`);
+  const unstored =
+    "my-wall.ldr was added, but it couldn't be stored on this device (this browser's storage for the site is full), so this world can't reopen with it after a reload. Export the world while this tab holds it.";
+
+  expect(
+    await editor.importModelFile({
+      name: "my-wall.ldr",
+      bytes: usersBricks("my-wall.ldr", ["1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat"]),
+    }),
+  ).toBe(true);
+  await vi.waitFor(() => expect(shown()).toContain(`error: Save: ${unstored}`));
+  const exported = await editor.exportWorld();
+  const afterExport = shown();
+  (importer as StudsLandLaterImporter | null)?.release();
+  await vi.waitFor(() => expect(editor.snapshot().modelImport?.outcome).toBeDefined());
+
+  expect({ afterExport, afterImport: shown() }).toEqual({
+    afterExport: [
+      "progress: my-wall.ldr added, checking studs",
+      `note: Exported "World 1" to ${exported.fileName}`,
+    ],
+    afterImport: ["note: my-wall.ldr added"],
   });
 }, 120_000);
 
@@ -18319,6 +18414,49 @@ it("waits for a generated pier's studs to be checked before laying the raised ru
   ]);
   expect(placedImports(editor)).toHaveLength(2);
   expect(editor.snapshot().track?.unsupported).toBe(0);
+}, 180_000);
+
+it("says why a raised run's generated pier couldn't be imported, in the file error and a refused outcome, instead of leaving the pier out without a word", async () => {
+  let importer: CrashingImporter | null = null;
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      importer = new CrashingImporter(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+    },
+  );
+  const outcomes = container.get(OUTCOMES);
+  const place = placer(editor, backend);
+  for (const x of [-32, 0, 32]) await place(BASEPLATE, x * STUD, 0);
+  const crashing = importer as CrashingImporter | null;
+  crashing?.hang();
+  crashing?.crash();
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(PIER_PLATES);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  await crashing?.threw.promise;
+  await snapshotWhen(editor, (snapshot) => snapshot.track?.placingPiers === false);
+  const told = outcomes.recent().findLast((reported) => reported.surface === "document");
+
+  expect({
+    fileError: editor.snapshot().fileError,
+    said: told && {
+      status: told.outcome.status,
+      headline: told.text.headline,
+      detail: told.text.detail,
+    },
+    piers: placedImports(editor).length,
+  }).toEqual({
+    fileError: `Couldn't import track-pier-2x4-${PIER_PLATES}-plates.ldr: ${WORKER_CRASH}.`,
+    said: {
+      status: "refused",
+      headline: `Import track-pier-2x4-${PIER_PLATES}-plates.ldr`,
+      detail: WORKER_CRASH,
+    },
+    piers: 0,
+  });
 }, 180_000);
 
 const ROOF_BRICK = "1 4 40 -311 10 1 0 0 0 1 0 0 0 1 3005.dat";

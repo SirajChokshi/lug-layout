@@ -182,7 +182,7 @@ async function dropFiles(
   );
 }
 
-test("several files a builder picks at once are each reported by name in one outcome: the model added, the empty file refused with its reason, and the shopping list not a model file", async ({
+test("several files a builder picks at once are each reported by name in one outcome, in the toast and on the World card: the model added, the empty file refused with its reason, and the shopping list not a model file", async ({
   page,
 }) => {
   const wall = test.info().outputPath("my-red-wall.ldr");
@@ -205,10 +205,31 @@ test("several files a builder picks at once are each reported by name in one out
     "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
   );
   await expect(page.locator(".toast")).toHaveCount(1);
+  const menu = page.locator(".world-menu");
+  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
+  const card = menu.locator(".world-outcome");
+  await expect(card).toHaveCount(1);
+  await expect(card.locator("strong")).toHaveText("Imported my-red-wall.ldr, skipped 2 files");
+  await expect(card.locator("span")).toContainText(
+    "empty.ldr: brick-compile: model has no content",
+  );
+  await expect(card.locator("span")).toContainText(
+    "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
+  );
   await page.screenshot({ path: test.info().outputPath("several-files-outcome.png") });
+
+  await page.locator("input.model-file-import").setInputFiles([notes]);
+  await expect(page.locator('.toast[data-tone="warn"]')).toContainText(
+    "Import shopping-list.txt: it isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
+  );
+  await expect(card).toHaveCount(1);
+  await expect(card.locator("strong")).toHaveText("Import shopping-list.txt");
+  await expect(card.locator("span")).toHaveText(
+    "it isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
+  );
 });
 
-test("two model files dropped on the table both come in, neither is dropped where the pointer is, and the outcome says which one is held and that the other is in the hotbar", async ({
+test("two model files dropped on the table both come in, neither is dropped where the pointer is, and the outcome says which one is held and that the other is in Your models", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -227,7 +248,7 @@ test("two model files dropped on the table both come in, neither is dropped wher
 
   await expect(outcome).toHaveText(/^Imported 2 models: /u, { timeout: 120_000 });
   await expect(outcome).toContainText(
-    "my-blue-wall.ldr is held; my-red-wall.ldr is in your hotbar and Your models",
+    "my-blue-wall.ldr is held; my-red-wall.ldr is in Your models",
   );
   await expect(page.locator(".file-drop-hint")).toHaveCount(0);
   expect(await editor.poses()).toEqual([]);

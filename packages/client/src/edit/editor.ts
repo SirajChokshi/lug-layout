@@ -3529,8 +3529,7 @@ export class Editor implements IEditor, IEditedWorld {
       "document",
     );
     const current = this.state.modelImport;
-    const last = results.at(-1);
-    if (current === null || last === undefined || current.file !== last.file) return;
+    if (current === null || !results.some((result) => result.file === current.file)) return;
     if (current.status === "importing" || current.status === "checking") return;
     this.update({ modelImport: { ...current, outcome: told } });
   }

@@ -169,10 +169,14 @@ function inFile({ skipped, reasons }: ImportSkips, file: string): ImportSkips {
   };
 }
 
+export function fileImportAction(file: string): OutcomeAction {
+  return { name: `Import ${file}`, done: `${file} added`, object: "" };
+}
+
 export function importAction(results: ReadonlyArray<ImportedFileResult>): OutcomeAction {
   const [only] = results;
   return results.length === 1 && only !== undefined
-    ? { name: `Import ${only.file}`, done: `${only.file} added`, object: "" }
+    ? fileImportAction(only.file)
     : { name: `Import ${plural(results.length, "file", "files")}`, done: "Imported" };
 }
 

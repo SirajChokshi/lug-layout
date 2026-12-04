@@ -1,3 +1,4 @@
+import type { Outcome, Subject } from "@brr/schema/outcome";
 import { inject, injectable } from "inversify";
 import { NO_LATTICE_REASON } from "../catalog/placeable-catalog.ts";
 import type { IOutcomes, ReportedOutcome } from "../outcomes/outcome-channel.ts";
@@ -110,6 +111,18 @@ export function modelImportWarns(view: ModelImportView): boolean {
   );
 }
 
+function subjectsOf({ changes, reasons }: Outcome): ReadonlyArray<Subject> {
+  const changed = changes.flatMap((change) => {
+    if ("subjects" in change) return change.subjects;
+    return change.subject === undefined ? [] : [change.subject];
+  });
+  return [...changed, ...reasons.flatMap((reason) => reason.subjects)];
+}
+
+function namesFile(outcome: Outcome, file: string): boolean {
+  return subjectsOf(outcome).some((subject) => subject.name === file);
+}
+
 export function outcomeTone({ outcome, text }: ReportedOutcome): NoticeTone {
   switch (text.tone) {
     case "done":
@@ -135,7 +148,7 @@ export class NoticeService implements INotices {
   private catalogError: string | null = null;
   private frameRefusal: string | null = null;
   private toldOutcome = 0;
-  private errorBeforeImportOutcome = false;
+  private errorBeforeImport: string | null = null;
 
   private readonly cancelImport: NoticeAction;
 
@@ -160,7 +173,7 @@ export class NoticeService implements INotices {
   dismiss(id: number): void {
     const dismissed = this.shown.find((notice) => notice.id === id);
     if (dismissed === undefined) return;
-    if (dismissed.source === "outcome") this.errorBeforeImportOutcome = false;
+    if (dismissed.source === "outcome") this.errorBeforeImport = null;
     this.shown = this.shown.filter((notice) => notice.id !== id);
     this.changed();
   }
@@ -172,17 +185,19 @@ export class NoticeService implements INotices {
     }
     this.toldOutcome = latest.serial;
     const tone = outcomeTone(latest);
-    if (this.errorBeforeImportOutcome && tone !== "error") {
-      this.errorBeforeImportOutcome = false;
+    const waiting = this.errorBeforeImport;
+    if (waiting !== null && tone !== "error" && namesFile(latest.outcome, waiting)) {
+      this.errorBeforeImport = null;
       return;
     }
-    this.errorBeforeImportOutcome = tone === "error" && this.importUnreported();
+    this.errorBeforeImport = tone === "error" ? this.unreportedImport() : null;
     this.show("outcome", { tone, text: spokenText(latest.text) });
     this.changed();
   }
 
-  private importUnreported(): boolean {
-    return this.modelImport !== null && this.modelImport.outcome === undefined;
+  private unreportedImport(): string | null {
+    const view = this.modelImport;
+    return view !== null && view.outcome === undefined ? view.file : null;
   }
 
   private notice({ modelImport, catalogError, frameRefusal }: EditorSnapshot): void {
@@ -195,7 +210,7 @@ export class NoticeService implements INotices {
       const progress = modelImport !== null && !settled(modelImport);
       const cancellable = modelImport?.status === "importing";
       if (started) {
-        this.errorBeforeImportOutcome = false;
+        this.errorBeforeImport = null;
         this.show("outcome", null);
       }
       this.show(

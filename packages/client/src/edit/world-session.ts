@@ -95,7 +95,7 @@ import { NO_PLANS, planRecord, planStateOf, withPlanState } from "../plan/plan-d
 import { followedPlanId, type IPlanService } from "../plan/plan-service.ts";
 import type { IPlanSheetService, IPlanSheetSource } from "../plan/plan-sheet-service.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
-import type { ImportSkips } from "../outcomes/import-outcome.ts";
+import { fileImportAction, type ImportSkips } from "../outcomes/import-outcome.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
 import {
   BOM_SERVICE,
@@ -1974,13 +1974,16 @@ export class WorldSession implements IWorldSession {
         try {
           outcome = await this.addModelBytes(input, notice, failureKey);
         } catch (error) {
+          if (notice === "quiet") throw error;
           outcome = { kind: "refused", reason: modelImportFailure(error), ...importRetry(error) };
         }
       },
       true,
       false,
-      undefined,
+      (error) => modelImportFailureSentence(input.name, error),
       failureKey,
+      fileImportAction(input.name),
+      modelImportFailure,
     );
     return outcome ?? { kind: "refused", reason: this.state.fileError ?? "the import failed" };
   }
