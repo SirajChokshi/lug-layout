@@ -729,7 +729,7 @@ export function ghostVerdict(view: PlacementView): GhostVerdict | null {
     return { tone: null, hit: null, precise };
   }
   const hit = hover.placement?.accepted === false ? hover.placement.hit : null;
-  return { tone: tone === "partial" ? "fits" : tone, hit: hit ? hitBox(hit) : null, precise };
+  return { tone: tone === "partial" ? "warns" : tone, hit: hit ? hitBox(hit) : null, precise };
 }
 
 function sameBox(a: WorldBox | null, b: WorldBox | null): boolean {
