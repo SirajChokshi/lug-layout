@@ -24,7 +24,6 @@ const QUARTER_TURNS = 4;
 const SETTLED_STATUS = /^(?:ready|error)$/u;
 const STUDS_META = /(\d+)×(\d+)/u;
 const MODEL_IMPORT_TIMEOUT_MS = 180_000;
-const HOVER_SETTLE_TIMEOUT_MS = 5_000;
 const GITHUB_RAW = "https://raw.githubusercontent.com/**";
 const PINNED_LDRAW = new URL("../../../.cache/ldraw/", import.meta.url);
 const HTTP_NOT_FOUND = 404;
@@ -1061,8 +1060,7 @@ export class EditorPage {
           ].join(" and ");
         },
         {
-          message: `the ${mode} hover at cell (${aimed?.x}, ${aimed?.z}) settles within ${HOVER_SETTLE_TIMEOUT_MS} ms; received names the flags still false`,
-          timeout: HOVER_SETTLE_TIMEOUT_MS,
+          message: `the ${mode} hover at cell (${aimed?.x}, ${aimed?.z}) settles; received names the flags still false`,
         },
       )
       .toBe("");
@@ -1209,6 +1207,7 @@ export class EditorPage {
       | "refused"
       | "road-joined"
       | "road-open"
+      | "road-flush"
       | "road-mismatch"
       | "module-joined"
       | "module-open"
