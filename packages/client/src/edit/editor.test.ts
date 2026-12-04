@@ -16584,7 +16584,7 @@ it("frees the guideway and says the trains weren't checked when the layout modul
   );
   const real = layoutExportsOf(instance);
   const live = new Set<number>();
-  const refused = -52;
+  const refused = -82;
   const kernel = new LayoutKernel({
     ...real,
     brr_layout_guideway_new: (...args: number[]) => {

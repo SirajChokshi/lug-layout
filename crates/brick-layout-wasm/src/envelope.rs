@@ -10,12 +10,12 @@ use crate::state::State;
 pub const ENVELOPE_CLEAR: i32 = 0;
 pub const ENVELOPE_CONFLICT: i32 = 1;
 pub const ENVELOPE_UNSURE: i32 = 2;
-pub const UNKNOWN_GUIDEWAY: i32 = -50;
-pub const UNKNOWN_ENVELOPE: i32 = -51;
-pub const BAD_ENVELOPE_STAGING: i32 = -52;
-pub const BAD_SECTION: i32 = -53;
-pub const WORK_PENDING: i32 = -54;
-pub const NO_CHECK: i32 = -55;
+pub const UNKNOWN_GUIDEWAY: i32 = -80;
+pub const UNKNOWN_ENVELOPE: i32 = -81;
+pub const BAD_ENVELOPE_STAGING: i32 = -82;
+pub const BAD_SECTION: i32 = -83;
+pub const WORK_PENDING: i32 = -84;
+pub const NO_CHECK: i32 = -85;
 const EDGE_BIN_STEPS: f64 = 2.0;
 
 pub(crate) const ROUTE_WORDS: usize = 2 * (ZETA_COEFFICIENTS + 1) + 2;
