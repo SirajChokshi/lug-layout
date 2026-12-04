@@ -164,7 +164,10 @@ for (const pointer of POINTERS) {
       small.push(...(await smallTargetsAtEveryViewport(page, "Plan")));
 
       await chooseShellMode(page, "play");
-      await editor.startPlay();
+      await expect(page.locator("section.play-panel")).toHaveAttribute(
+        "data-play-status",
+        "running",
+      );
       await expect(page.locator(".switch-lever")).toHaveCount(1);
       small.push(...(await smallTargetsAtEveryViewport(page, "Play")));
 

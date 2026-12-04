@@ -334,8 +334,10 @@ export {
   SCALE_BAR,
   STARTER_WORLDS,
 } from "./tokens.ts";
+export { playing } from "./play/train-play.ts";
 export type {
   ITrainPlay,
+  PlayMissing,
   PlaySnapshot,
   PlayStatus,
   PlaySwitchView,
@@ -414,7 +416,6 @@ export {
   runEditorAction,
   runPlayAction,
   shellModeCommand,
-  startPlay,
   type CommandGroup,
   type CommandId,
   type CommandSpec,
@@ -426,6 +427,7 @@ export {
 export {
   SHELL_MODES,
   enterShellMode,
+  leavePlayForTool,
   shellModeForTool,
   shellModeOffered,
   shownShellMode,
