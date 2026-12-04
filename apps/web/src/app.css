@@ -2027,6 +2027,19 @@ footer a {
   margin-bottom: var(--space-1);
 }
 
+.module-report dl > div[data-kind="offLattice"] {
+  display: block;
+}
+
+.module-report dl > div[data-kind="offLattice"] dd {
+  text-align: left;
+}
+
+.module-report dl > div[data-kind="offLattice"] details > div {
+  padding-left: var(--space-5);
+  font-variant-numeric: tabular-nums;
+}
+
 .module-report .custom-heading {
   color: var(--accent-ink);
 }
