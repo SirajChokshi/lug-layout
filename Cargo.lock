@@ -51,6 +51,7 @@ dependencies = [
 name = "brick-layout"
 version = "0.1.0"
 dependencies = [
+ "brick-math",
  "brick-plugin",
  "serde_json",
 ]
