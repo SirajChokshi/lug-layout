@@ -79,6 +79,11 @@ export class FieldClosures {
     while (this.pending !== null) this.advance(UNBOUNDED_CLOSURE_WORK);
   }
 
+  cancel(): void {
+    this.pending?.job.drop();
+    this.pending = null;
+  }
+
   private close(
     start: Pose16,
     goal: Pose16,

@@ -19,6 +19,7 @@ pub const UNKNOWN_PART: i32 = -9;
 pub const PLACED_TWICE: i32 = -10;
 pub const UNKNOWN_PLACEMENT: i32 = -11;
 pub const BAD_POSE: i32 = -12;
+pub const POSE_OUT_OF_REACH: i32 = -13;
 const PROPOSAL_HEADER_WORDS: usize = 2;
 const COMPLETION_WORDS: usize = 18;
 const UNMET_WORDS: usize = 4;
@@ -82,6 +83,7 @@ impl State {
             WorldError::UnknownPart(_) => UNKNOWN_PART,
             WorldError::PlacedTwice(_) => PLACED_TWICE,
             WorldError::UnknownPlacement(_) => UNKNOWN_PLACEMENT,
+            WorldError::PoseOutOfReach(_) => POSE_OUT_OF_REACH,
         }
     }
 
@@ -408,7 +410,10 @@ impl State {
 mod tests {
     use super::*;
     use crate::envelope::{BAD_ENVELOPE_STAGING, ROUTE_WORDS};
-    use crate::track::{Begin, BAD_TRACK_STAGING, ENDS_FLOATS, KIT_HEADER_FLOATS, NO_RUN};
+    use crate::track::{
+        Begin, BAD_TRACK_STAGING, ENDS_FLOATS, FRAME_FLOATS, FRAME_NOT_IN_KIT, KIT_HEADER_FLOATS,
+        NO_RUN, ODD_OUTLINE,
+    };
     use brick_layout::connector_words::{encode, WordsError, CONNECTOR_WORDS_FORMAT};
     use brick_layout::face::RecordFace;
     use brick_layout::{
@@ -641,7 +646,9 @@ mod tests {
             let Some(held) = world.held else {
                 return;
             };
-            let (x, y, z) = held.pose.origin_sixteenths();
+            let Some((x, y, z)) = held.pose.origin_sixteenths() else {
+                return;
+            };
             let last = held.faces.len() as u32 - 1;
             out.completions.push(Completion::at(
                 held.part,
@@ -994,5 +1001,85 @@ mod tests {
         );
         state.words[BODY_BOXES_WORD] = 0;
         assert!(state.envelope_new(guideway as u32, 0) >= 0);
+    }
+
+    const KIT_FRAMES: usize = 1;
+    const SQUARE: [f64; 8] = [0.0, 0.0, 20.0, 0.0, 20.0, 20.0, 0.0, 20.0];
+
+    fn stage_kit(state: &mut State, first_outline: usize) -> usize {
+        let lengths = KIT_FRAMES * HEADINGS;
+        state.words(lengths);
+        state.words[..lengths].fill(0);
+        state.words[0] = first_outline as u32;
+        let floats = KIT_HEADER_FLOATS + KIT_FRAMES * FRAME_FLOATS + first_outline;
+        state.floats(floats);
+        state.floats[..floats].fill(0.0);
+        floats
+    }
+
+    #[test]
+    fn refuses_a_staged_run_naming_a_frame_the_kit_lacks_and_keeps_beginning_runs_within_it() {
+        let mut state = State::new(None);
+        let floats = stage_kit(&mut state, 0);
+        let kit = state.track_kit_new(KIT_FRAMES, floats);
+        let clearance = state.clearance_new();
+        let studless_tops = state.clearance_new();
+        assert!(kit >= 0 && clearance >= 0 && studless_tops >= 0);
+        let lacked = KIT_FRAMES as u32;
+        let stagings: [(&str, Vec<u32>, bool); 3] = [
+            ("the algebraic run", vec![1, lacked, 0], false),
+            ("a run within the turns", vec![NO_RUN, 1, 1, lacked], false),
+            ("runs within the kit", vec![1, 0, 1, 1, 0], true),
+        ];
+        state.floats(ENDS_FLOATS);
+        for (named_by, staged, accepted) in stagings {
+            state.words(staged.len());
+            state.words[..staged.len()].copy_from_slice(&staged);
+            let status = state.closure_begin(begin_on(kit, clearance, studless_tops, staged.len()));
+            assert_eq!(
+                (named_by, status >= 0, status.min(0)),
+                (
+                    named_by,
+                    accepted,
+                    if accepted { 0 } else { FRAME_NOT_IN_KIT }
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_a_clearance_outline_or_float_count_of_odd_length_and_keeps_the_outlines_it_had() {
+        let mut state = State::new(None);
+        let clearance = state.clearance_new() as u32;
+        state.floats(SQUARE.len() + 1);
+        state.floats[..SQUARE.len()].copy_from_slice(&SQUARE);
+        state.words(1);
+        let whole = SQUARE.len();
+        for (length, floats) in [
+            (whole - 1, whole - 1),
+            (whole - 1, whole),
+            (whole, whole + 1),
+        ] {
+            state.words[0] = length as u32;
+            assert_eq!(
+                (
+                    state.clearance_add(clearance, 1, floats),
+                    state.clearance_count(clearance)
+                ),
+                (ODD_OUTLINE, 0),
+                "an outline of {length} floats in {floats}"
+            );
+        }
+        state.words[0] = whole as u32;
+        assert_eq!(state.clearance_add(clearance, 1, whole), 1);
+    }
+
+    #[test]
+    fn refuses_a_kit_staging_an_outline_of_odd_length_and_keeps_making_kits() {
+        let mut state = State::new(None);
+        let odd = stage_kit(&mut state, SQUARE.len() - 1);
+        assert_eq!(state.track_kit_new(KIT_FRAMES, odd), ODD_OUTLINE);
+        let even = stage_kit(&mut state, SQUARE.len());
+        assert!(state.track_kit_new(KIT_FRAMES, even) >= 0);
     }
 }

@@ -5,8 +5,10 @@ import {
   type PartAsset,
 } from "@brr/catalog";
 import {
+  CLOSURE_BUDGET,
   ConnectorTable,
   EditHistory,
+  KernelClearClosure,
   KitOutlines,
   LayerTable,
   PlanDelta,
@@ -18,6 +20,10 @@ import {
   layMoves,
   runMoves,
   solveClosure,
+  SYNCHRONOUS_CLEAR_CLOSURE,
+  TrackClearance,
+  beginClosure,
+  type ClosureSite,
   type ResumableClearClosure,
   type TrackSegment,
   type TurnSign,
@@ -44,7 +50,7 @@ import {
 } from "@brr/render";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
-import { beforeAll, expect, it } from "vitest";
+import { beforeAll, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { writeFullRebuild, writeTrackChange, writeTrackLay } from "../plan/plan-producer.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
@@ -89,11 +95,11 @@ import {
   type SupportBandAt,
 } from "./track-bands.ts";
 import { DragField } from "./track-drag.ts";
-import { FieldClosures } from "./field-closures.ts";
+import { FRAME_CLOSURE_WORK, FieldClosures } from "./field-closures.ts";
 import { heightText } from "./size-labels.ts";
 import { TrackSupport, antiStudsOf } from "./track-support.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
-import { searchingClosures } from "./closure-search.test-support.ts";
+import { layoutKernel, searchingClosures } from "./closure-search.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const NO_TRACK_PARTS = (): ReadonlySet<number> => new Set();
@@ -2137,7 +2143,7 @@ async function roadPlateGround() {
 }
 
 function unsupportedOf(layout: TrackDrawing) {
-  return (layout.unsupportedPieces() ?? []).map(({ piece, block }) => ({
+  return layout.supportVerdicts().unsupported.map(({ piece, block }) => ({
     piece,
     on: block?.kind === "model" ? block.label : null,
   }));
@@ -2244,7 +2250,7 @@ function brickFloor(brick: Placeable, ends: ReadonlyArray<Pose16>): GroundItem[]
   return items;
 }
 
-it("rests a ramp's end on the level piece it joins while that piece is held, and on studs at that end's height without one, and tilts it otherwise", async () => {
+it("rests a ramp's end on the level piece it joins while that piece is held, and on studs at that end's height without one, and tilts it otherwise; while the stud seats at a band are pending, the pieces judged there, and a ramp resting on one of them, are unmeasured and the others keep their verdicts", async () => {
   const [baseplate, brick] = await Promise.all([
     loosePart(GROUND_BASEPLATE),
     fixtureModel(CUSTOM_BRICK),
@@ -2262,25 +2268,43 @@ it("rests a ramp's end on the level piece it joins while that piece is held, and
   );
   const level = ramp + 1;
   const levelEnds = [0, 1].map((c) => layout.connectorPose(straight, highEnd, c));
-  const verdicts = (items: ReadonlyArray<GroundItem>) => {
-    layout.setBands(bandsOver(placeGround(items), layout));
-    return layout.unsupportedPieces();
+  const verdicts = (items: ReadonlyArray<GroundItem>, pendingPlates: number | null = null) => {
+    const pendingBottom = layout.verticalRange()[0] + (pendingPlates ?? 0) * PLATE_LDU;
+    const pending =
+      pendingPlates === null
+        ? undefined
+        : ([bottom]: readonly [number, number]) => bottom === pendingBottom;
+    layout.setBands(bandsOver(placeGround(items), layout, pending));
+    return layout.supportVerdicts();
   };
 
   const onBricks = verdicts([onBaseplate, ...brickFloor(brick, levelEnds)]);
+  const levelSeatsPending = verdicts(
+    [onBaseplate, ...brickFloor(brick, levelEnds)],
+    RAMP_UP_PLATES,
+  );
+  const groundSeatsPending = verdicts([onBaseplate, ...brickFloor(brick, levelEnds)], 0);
   const overAir = verdicts([onBaseplate]);
   layout.applyTrack(layout.removal(level));
   const rampAlone = verdicts([onBaseplate]);
   const onStudsAlone = verdicts([onBaseplate, ...brickFloor(brick, [highEnd])]);
 
   expect(layout.openEnds()).toHaveLength(2);
-  expect(onBricks).toEqual([]);
-  expect(overAir).toEqual([
-    { piece: level, block: null, tilted: false },
-    { piece: ramp, block: null, tilted: true },
-  ]);
-  expect(rampAlone).toEqual([{ piece: ramp, block: null, tilted: true }]);
-  expect(onStudsAlone).toEqual([]);
+  expect(onBricks).toEqual({ unsupported: [], unmeasured: [] });
+  expect(levelSeatsPending).toEqual({ unsupported: [], unmeasured: [level, ramp] });
+  expect(groundSeatsPending).toEqual({ unsupported: [], unmeasured: [ramp] });
+  expect(overAir).toEqual({
+    unsupported: [
+      { piece: level, block: null, tilted: false },
+      { piece: ramp, block: null, tilted: true },
+    ],
+    unmeasured: [],
+  });
+  expect(rampAlone).toEqual({
+    unsupported: [{ piece: ramp, block: null, tilted: true }],
+    unmeasured: [],
+  });
+  expect(onStudsAlone).toEqual({ unsupported: [], unmeasured: [] });
 });
 
 const REACH_SEED = 581;
@@ -2542,10 +2566,15 @@ it("reports unsupported track inside a plan as a plan issue, so the plan isn't V
   writeFullRebuild(delta, ground, layout);
   plans.apply(delta);
   layout.setBands(bandsOver(ground, layout));
-  const unsupported = (layout.unsupportedPieces() ?? []).map(({ piece }) => piece);
-  plans.setUnsupported(new Set(unsupported), new Set(), new Set());
+  const unsupported = layout.supportVerdicts().unsupported.map(({ piece }) => piece);
+  const noCarriers = { notHeld: new Set<number>(), unmeasured: new Set<number>() };
+  plans.setUnsupported(
+    { notHeld: new Set(unsupported), unmeasured: new Set() },
+    new Set(),
+    noCarriers,
+  );
   const flagged = plans.issues(planId).filter((issue) => issue.rule === "unsupported");
-  plans.setUnsupported(new Set(), new Set(), new Set());
+  plans.setUnsupported(noCarriers, new Set(), noCarriers);
   const cleared = plans.issues(planId).filter((issue) => issue.rule === "unsupported");
   plans.removePlan(planId);
 
@@ -3191,7 +3220,14 @@ it(
   CLOSURE_SEARCH_TIMEOUT_MS,
 );
 
-it("returns the same solve for the same field, poses and owners, and solves again for another field, another owner, or another track system's cache", async () => {
+interface GapClosure {
+  readonly layout: TrackDrawing;
+  readonly kitOutlines: KitOutlines;
+  readonly start: Pose16;
+  readonly goal: Pose16;
+}
+
+async function gapClosure(): Promise<GapClosure> {
   const layout = await shortGap();
   const parts = layout.kitParts();
   const outlineOf = (id: string): Float64Array => {
@@ -3199,15 +3235,22 @@ it("returns the same solve for the same field, poses and owners, and solves agai
     if (!part) throw new Error(`${id} is not in the drawing kit`);
     return part.outline;
   };
-  const kitOutlines = new KitOutlines(layout.kit, (piece) => outlineOf(piece.id));
   const poseAt = (end: TrackEndView): Pose16 => {
     const index = layout.endNear(end.xLdu, end.zLdu, null);
     const pose = index === null ? undefined : layout.endPoses()[index];
     if (!pose) throw new Error("no open end there");
     return pose;
   };
-  const start = poseAt(endAt(layout, 48, 0));
-  const goal = poseAt(endAt(layout, 128, 0));
+  return {
+    layout,
+    kitOutlines: new KitOutlines(layout.kit, (piece) => outlineOf(piece.id)),
+    start: poseAt(endAt(layout, 48, 0)),
+    goal: poseAt(endAt(layout, 128, 0)),
+  };
+}
+
+it("returns the same solve for the same field, poses and owners, and solves again for another field, another owner, or another track system's cache", async () => {
+  const { layout, kitOutlines, start, goal } = await gapClosure();
   const field = new DragField([], NO_TRACK_OBSTACLES, NOTHING_SUPPORTED);
   const twin = new DragField([], NO_TRACK_OBSTACLES, NOTHING_SUPPORTED);
   const closures = new FieldClosures(layout.kit, kitOutlines);
@@ -3228,6 +3271,57 @@ it("returns the same solve for the same field, poses and owners, and solves agai
     expect(resolved).not.toBe(solved);
     expect(resolved).toEqual(solved);
   }
+});
+
+const GAP_WALL_LDU = [1600, -60, 1700, 60] as const;
+const STUDLESS_REACH_LDU = 4000;
+
+function rectOutline([x0, z0, x1, z1]: readonly [number, number, number, number]): Float64Array {
+  return Float64Array.of(x0, z0, x1, z0, x1, z1, x0, z1);
+}
+
+it("asks at most a frame's work of support questions in each frame of a module search on studless ground, and settles across frames on the result one unbounded search finds", async () => {
+  const { layout, kitOutlines, start, goal } = await gapClosure();
+  const kernel = await layoutKernel();
+  const clearance = new TrackClearance();
+  clearance.add(rectOutline(GAP_WALL_LDU));
+  const studlessTops = new TrackClearance();
+  studlessTops.add(
+    rectOutline([-STUDLESS_REACH_LDU, -STUDLESS_REACH_LDU, STUDLESS_REACH_LDU, STUDLESS_REACH_LDU]),
+  );
+  let asked = 0;
+  const site: ClosureSite = {
+    clearance,
+    support: {
+      studlessTops,
+      supported: () => {
+        asked++;
+        return true;
+      },
+    },
+    outlines: kitOutlines,
+    startOwner: -1,
+    goalOwner: -1,
+  };
+  const close = (engine: ResumableClearClosure) =>
+    beginClosure(layout.kit, start, goal, CLOSURE_BUDGET, site, engine);
+
+  const framed = close(new KernelClearClosure(kernel));
+  const askedPerFrame: number[] = [];
+  let settled: ReturnType<typeof framed.advance> = null;
+  while (settled === null) {
+    const before = asked;
+    settled = framed.advance(FRAME_CLOSURE_WORK);
+    askedPerFrame.push(asked - before);
+  }
+  const askedFramed = asked;
+  const unbounded = close(new KernelClearClosure(kernel)).advance(Number.MAX_SAFE_INTEGER);
+  const oracle = close(SYNCHRONOUS_CLEAR_CLOSURE).advance(Number.MAX_SAFE_INTEGER);
+
+  expect(askedFramed).toBeGreaterThan(FRAME_CLOSURE_WORK);
+  expect(Math.max(...askedPerFrame)).toBeLessThanOrEqual(FRAME_CLOSURE_WORK);
+  expect(settled).toEqual(unbounded);
+  expect(settled).toEqual(oracle);
 });
 
 const GRAPH_SEEDS = [11, 12, 13, 14];
@@ -3632,7 +3726,7 @@ it(
         fresh.syncHeld(held, carriers);
         const heights = heightsInUse(live, held);
         const observe = (layout: TrackDrawing) => ({
-          unsupported: layout.unsupportedPieces(),
+          support: layout.supportVerdicts(),
           openEnds: layout.openEnds(),
           endPoses: layout.endPoses(),
           gaps: layout.gaps(),
@@ -3649,8 +3743,8 @@ it(
         const now = observe(live);
         expect(now, `seed ${seed}, step ${step}, ${kind}`).toEqual(observe(fresh));
 
-        const unsupported = now.unsupported;
-        if (unsupported === null) seen.pending++;
+        const { unsupported, unmeasured } = now.support;
+        if (unmeasured.length > 0) seen.pending++;
         else {
           if (previousUnsupported >= 0 && unsupported.length > previousUnsupported) seen.appeared++;
           if (previousUnsupported >= 0 && unsupported.length < previousUnsupported)
@@ -3806,4 +3900,38 @@ it("shows the stroke unjoined while the layout module searches for its closure, 
   expect(outcome.goal).not.toBeNull();
   expect(released.endDrag()).toEqual(outcome);
   expect(framed.endDrag()).toEqual(outcome);
+});
+
+it("drops the layout module's pending closure job with a cancelled drag, so later frames ask the module nothing and the module refuses the job's handle", async () => {
+  const kernel = await layoutKernel();
+  const begun = vi.spyOn(kernel, "closureBegin");
+  const advanced = vi.spyOn(kernel, "closureAdvance");
+  const searching = await searchingClosures(kernel);
+  const brick = await fixtureModel(CUSTOM_BRICK);
+  const wall: GroundItem[] = [];
+  const [from, to] = SEARCH_WALL_SPAN_STUDS;
+  for (let z = from; z <= to; z += BRICK_STEP_STUDS) {
+    wall.push({ placeable: brick, x: (SEARCH_AREA_STUDS[0] / 2) * STUD_LDU, z: z * STUD_LDU });
+  }
+  const layout = await searchLayout(placeGround(wall), () => searching);
+  searchDrag(layout, () => {});
+  while (begun.mock.results.length === 0 && layout.dragSearching()) {
+    layout.continueDragClosure(Number.NEGATIVE_INFINITY);
+  }
+  const searchingBeforeCancel = layout.dragSearching();
+  const job = begun.mock.results.at(-1);
+
+  layout.cancelDrag();
+  const callsAtCancel = advanced.mock.calls.length;
+  const settledAfterCancel = layout.continueDragClosure(Number.POSITIVE_INFINITY);
+  const callsAfterFrame = advanced.mock.calls.length;
+  const handle = job?.type === "return" ? job.value : -1;
+
+  expect(searchingBeforeCancel).toBe(true);
+  expect({ settledAfterCancel, searching: layout.dragSearching() }).toEqual({
+    settledAfterCancel: false,
+    searching: false,
+  });
+  expect(callsAfterFrame).toBe(callsAtCancel);
+  expect(() => kernel.closureAnswer(handle, true)).toThrow("the layout module answered -42");
 });

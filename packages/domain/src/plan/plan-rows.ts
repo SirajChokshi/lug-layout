@@ -13,6 +13,7 @@ export const NO_ROW = -1;
 export const HELD = 0;
 export const NOT_HELD = 1;
 export const CARRIED_TRACK_NOT_HELD = 2;
+export const SUPPORT_UNMEASURED = 3;
 export const BOX_READ = 0;
 export const BOX_Y_UNREADABLE = 1;
 export const BOX_PLAN_UNREADABLE = 2;
@@ -22,6 +23,10 @@ export const LABEL_NUMBERED = 1;
 const SEGMENTS = 2;
 const INITIAL_ROWS = 64;
 const INITIAL_SLOTS = 128;
+
+export function notHeld(held: number): boolean {
+  return held === NOT_HELD || held === CARRIED_TRACK_NOT_HELD;
+}
 
 export function placementLabel(kind: number, base: string, a: number, b: number): string {
   if (kind === LABEL_NUMBERED) return `${base} #${a}`;
