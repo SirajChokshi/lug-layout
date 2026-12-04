@@ -39,12 +39,14 @@ import { memo, useId, useRef, useState, type ChangeEvent, type ReactNode } from 
 import { downloadBlob } from "./download.ts";
 import { PrintSheets } from "./print-sheets.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
+import { useSettledText } from "./use-settled-text.ts";
 
 const DEFAULT_ROOM_MM = { width: 4000, depth: 3000 } as const;
 const DEFAULT_TABLE: MmRect = { x: 800, z: 800, width: 2400, depth: 1200 };
 const DEFAULT_OBSTACLE: MmRect = { x: 0, z: 0, width: 400, depth: 400 };
 const DEFAULT_AISLE: MmRect = { x: 0, z: 0, width: 1200, depth: 1200 };
 const FOLDED_PAST = 8;
+const VERDICT_HOLD_MS = 1000;
 
 function CommitInput<T>({
   value,
@@ -1141,6 +1143,8 @@ function PlanChecks({
   const unmeasured = plans.unmeasuredCount(planId);
   const customParts = plans.customParts(planId);
   const byRule: IssuesByRule = Map.groupBy(issues, (issue) => issue.rule);
+  const verdict = verdictText(plans, planId, tally);
+  const announced = useSettledText(`Plan rules: ${verdict}`, VERDICT_HOLD_MS, planId);
   const show: ShowPlacements = (placements) => {
     editor.selectPlacements(placements);
     const selection = editor.snapshot().selection;
@@ -1155,9 +1159,12 @@ function PlanChecks({
           data-plan-errors={tally.errors}
           data-plan-warnings={tally.warnings}
         >
-          {verdictText(plans, planId, tally)}
+          {verdict}
         </span>
       </h3>
+      <p className="visually-hidden" role="status" aria-atomic="true">
+        {announced}
+      </p>
       <IssueRows issues={byRule.get("unchecked") ?? NO_ISSUES} onShow={show} />
       <ul className="plan-checks">
         {failingFirst(byRule).map((rule) => {

@@ -14,7 +14,7 @@ import {
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { PlanPanel } from "./plan-panel.tsx";
 
 afterEach(cleanup);
@@ -56,6 +56,14 @@ function inGroup(group: string, role: string, name: string): boolean {
 
 function shownFields(role: string, name: string): number {
   return screen.queryAllByRole(role, { name }).length;
+}
+
+function shownAndHeardVerdict(): { shown: string | null; heard: string | null } {
+  const checks = screen.getByRole("region", { name: "Plan issues" });
+  return {
+    shown: within(checks).getByRole("heading").textContent,
+    heard: within(checks).getByRole("status").textContent,
+  };
 }
 
 function renderPanel(container: Container, held: HeldItemView | null = null): void {
@@ -324,6 +332,33 @@ it("folds a plan list of more than 8 behind its count, keeps a list of up to 8 o
   });
 });
 
+it("repeats a changed verdict line as polite status once it has held for a second, and not before", () => {
+  vi.useFakeTimers();
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  renderPanel(container);
+  const checks = screen.getByRole("region", { name: "Plan issues" });
+  const heard = () => within(checks).getByRole("status").textContent;
+  const opened = heard();
+  act(() => plans.updatePlan(planId, { roomWidthMm: 100 }));
+  const shown = within(checks).getByRole("heading").textContent;
+  const atOnce = heard();
+  act(() => vi.advanceTimersByTime(999));
+  const justBefore = heard();
+  act(() => vi.advanceTimersByTime(1));
+  const held = heard();
+  vi.useRealTimers();
+
+  expect({ opened, shown, atOnce, justBefore, held }).toEqual({
+    opened: "Plan rules: No errors yet",
+    shown: "Plan rules: 1 error",
+    atOnce: "Plan rules: No errors yet",
+    justBefore: "Plan rules: No errors yet",
+    held: "Plan rules: 1 error",
+  });
+});
+
 it("puts the plan's checks right after its name, room fields and actions, ahead of the table library, the tables, the venue and the sheets", () => {
   const container = clientContainer();
   container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
@@ -347,4 +382,31 @@ it("puts the plan's checks right after its name, room fields and actions, ahead 
     "Save plan file",
     "Open plan file",
   ]);
+});
+
+it("announces the active plan's verdict as soon as the plan changes, without the hold a change within one plan waits out", () => {
+  vi.useFakeTimers();
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId: crowded } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  plans.updatePlan(crowded, { roomWidthMm: 100 });
+  const annex = plans.createPlan({
+    name: "Annex",
+    roomWidthMm: 4000,
+    roomDepthMm: 3000,
+    originChunkX: 40,
+    originChunkZ: 40,
+  });
+  plans.activatePlan(annex);
+  renderPanel(container);
+  const onAnnex = shownAndHeardVerdict();
+  act(() => plans.activatePlan(crowded));
+  const switched = shownAndHeardVerdict();
+  vi.useRealTimers();
+
+  expect({ onAnnex, switched }).toEqual({
+    onAnnex: { shown: onAnnex.shown, heard: onAnnex.shown },
+    switched: { shown: "Plan rules: 1 error", heard: "Plan rules: 1 error" },
+  });
+  expect(onAnnex.shown).not.toBe(switched.shown);
 });
