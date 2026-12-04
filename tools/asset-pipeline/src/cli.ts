@@ -44,7 +44,6 @@ import {
 import {
   catalogSources,
   crosswalkSources,
-  inventoryPartsPath,
   ldrawArchivePath,
   readCrosswalkInputs,
   extractTopLevelParts,
@@ -60,11 +59,7 @@ import {
   rewrittenLines,
   type ErrataInputs,
 } from "./catalog/native-omr-errata.ts";
-import {
-  deriveLibraryParts,
-  readInventoryColorCounts,
-  type DerivedLibraryParts,
-} from "./catalog/library-parts.ts";
+import { deriveLibraryParts, type DerivedLibraryParts } from "./catalog/library-parts.ts";
 import { bomCheck } from "./catalog/bom-check.ts";
 import { attachMovedFrom, readLibraryMoves } from "./catalog/moved-parts.ts";
 import {
@@ -451,7 +446,7 @@ async function inventoryErrataCommand(check: boolean): Promise<void> {
   const palette = await readPalette(palettePath);
   const crosswalkInputs = await readCrosswalkInputs(catalog, catalogRoot, lock.source, ldrawRoot);
   const crosswalk = deriveCrosswalk(crosswalkInputs, crosswalkSources(catalog));
-  const inventoryColors = await readInventoryColorCounts(inventoryPartsPath(catalog, catalogRoot));
+  const inventoryColors = crosswalkInputs.inventoryColors;
   const elementsAndRelationships = await readElementsAndRelationships(catalog, catalogRoot);
   const existence = new ElementExistence(
     deriveElementExistence({ crosswalk, inventoryColors, ...elementsAndRelationships }, {}).file,
@@ -1194,7 +1189,7 @@ async function bundleCommand(): Promise<void> {
     lockSha256: await fileSha256(lockPath),
   };
   const ldrawParts = crosswalkInputs.ldrawParts;
-  const inventoryColors = await readInventoryColorCounts(inventoryPartsPath(catalog, catalogRoot));
+  const inventoryColors = crosswalkInputs.inventoryColors;
   const libraryParts = deriveLibraryParts(
     {
       ldrawParts,
