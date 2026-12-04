@@ -36,6 +36,7 @@ import type {
 import {
   CAMERA_FOV_DEGREES,
   SCENE_BACKEND,
+  GHOST_PART_LIFTED,
   INSTANCE_MATRIX_FLOATS,
   SIDE_MARK_PIN,
   type BackendInfo,
@@ -503,18 +504,25 @@ class HeadlessBackend implements ISceneBackend {
   ghostPlanSprite: number | null = null;
   ghostSides: GhostSideMarks | null = null;
   ghostColors: ReadonlyArray<number> = [];
+  ghostParts: ReadonlyArray<string> = [];
+  ghostMarks: ReadonlyArray<number> = [];
   ghost: { readonly x: number; readonly z: number; readonly rot: number } | null = null;
   readonly ghostPose: number[] = [];
   setGhost(
     model: ChunkInstances | null,
     planSprite?: number | null,
-    _glyphs?: GhostGlyphs | null,
+    glyphs?: GhostGlyphs | null,
     sides?: GhostSideMarks | null,
   ): void {
     this.ghostInstances = model?.count ?? 0;
     this.ghostPlanSprite = planSprite ?? null;
     this.ghostSides = sides ?? null;
     this.ghostColors = model ? Array.from(model.colorIndex.subarray(0, model.count)) : [];
+    this.ghostParts = model
+      ? Array.from(model.partIndex.subarray(0, model.count), (part) => this.partIds[part] ?? "")
+      : [];
+    this.ghostMarks =
+      model && glyphs?.parts ? Array.from(glyphs.parts.subarray(0, model.count)) : [];
     this.ghost = null;
   }
   placeGhost(x: number, yLdu: number, z: number, rot: number): void {
@@ -6026,7 +6034,7 @@ it("with Smart track on, a stroke across laid track lays the catalog crossing in
   expect(editor.snapshot().track).toMatchObject({
     lastCommit: "laid",
     lastBlock: { kind: "track" },
-    lastNoFit: false,
+    lastNoFit: null,
   });
 }, 120_000);
 
@@ -6081,7 +6089,7 @@ it("with Smart track on, a stroke from one laid line to a parallel one composes 
   expect(ontoYard.laid.length).toBeGreaterThanOrEqual(before);
   expect(ontoYard.laid.slice(0, before)).toEqual(laidRefs(editor).slice(0, before));
   expect(ontoYard.laid.filter((ref) => SWITCHES.has(ref))).toEqual([]);
-  expect(ontoYard.track).toMatchObject({ lastBlock: { kind: "track" }, lastNoFit: false });
+  expect(ontoYard.track).toMatchObject({ lastBlock: { kind: "track" }, lastNoFit: null });
 }, 240_000);
 
 it("never cuts into the track of a user's own layout imported from their .ldr, and from that layout's open end lays a crossing through laid track that joins the layout exactly", async () => {
@@ -6125,7 +6133,7 @@ it("never cuts into the track of a user's own layout imported from their .ldr, a
   const laid = laidRefs(editor);
 
   expect(acrossYard.laid).not.toContain(NINE_VOLT_CROSSING);
-  expect(acrossYard.track).toMatchObject({ lastBlock: { kind: "track" }, lastNoFit: false });
+  expect(acrossYard.track).toMatchObject({ lastBlock: { kind: "track" }, lastNoFit: null });
   expect(laid.filter((ref) => ref === NINE_VOLT_CROSSING)).toHaveLength(1);
   expect(after?.coincidentEndIssues).toBe(0);
   expect((after?.joins ?? 0) - (before?.joins ?? 0)).toBe(
@@ -6268,6 +6276,138 @@ it("with Smart track on, names the user's own .ldr whose track, placed as a mode
   });
   expect(off.released).toContain("would cross the track laid there");
 }, 240_000);
+
+const LIFTED_GHOST_CODE = 26;
+
+function refCounts(refs: ReadonlyArray<string>): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  for (const ref of refs) counts.set(ref, (counts.get(ref) ?? 0) + 1);
+  return counts;
+}
+
+function refsChange(
+  before: ReadonlyArray<string>,
+  after: ReadonlyArray<string>,
+): { readonly added: ReadonlyMap<string, number>; readonly removed: ReadonlyArray<string> } {
+  const was = refCounts(before);
+  const now = refCounts(after);
+  const added = new Map<string, number>();
+  const removed: string[] = [];
+  for (const ref of new Set([...was.keys(), ...now.keys()])) {
+    const delta = (now.get(ref) ?? 0) - (was.get(ref) ?? 0);
+    if (delta > 0) added.set(ref, delta);
+    for (let i = delta; i < 0; i++) removed.push(ref);
+  }
+  return { added, removed };
+}
+
+function heldTrackStroke(
+  editor: IEditor,
+  backend: HeadlessBackend,
+  catalog: IPlaceableCatalog,
+  points: ReadonlyArray<readonly [number, number]>,
+) {
+  const [first, ...rest] = points;
+  if (!first) throw new Error("a stroke has at least one point");
+  const before = laidRefs(editor);
+  backend.aim(...first);
+  editor.pointerMove(0, 0);
+  expect(editor.dragStart(0, 0)).toBe(true);
+  for (const point of rest) {
+    backend.aim(...point);
+    editor.dragMove(0, 0);
+  }
+  const { title, detail } = toolHints(editor.snapshot());
+  const lifted = backend.ghostMarks.flatMap((mark, i) =>
+    mark === GHOST_PART_LIFTED
+      ? [`${backend.ghostParts[i]} ${catalog.colors().codeAt(backend.ghostColors[i] ?? 0)}`]
+      : [],
+  );
+  editor.dragEnd(0, 0, 0);
+  return { title, detail, lifted, ...refsChange(before, laidRefs(editor)) };
+}
+
+it("with Smart track on, while a stroke is held over a user's 6 Studs Wide run its hint names the catalog crossing or switch it lays, counts the other pieces and the straights it replaces, and its ghost marks those laid straights as lifted, as release then lifts them", async () => {
+  const { editor, backend, catalog } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
+    },
+  );
+  editor.chooseItem(PLASTIC_TRACK);
+  dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  const crossing = heldTrackStroke(editor, backend, catalog, [
+    [72 * STUD, -40 * STUD],
+    [72 * STUD, 40 * STUD],
+  ]);
+  editor.undo(0);
+  const branch = heldTrackStroke(editor, backend, catalog, [
+    [40 * STUD, 10],
+    [70 * STUD, 10 * STUD],
+    [110 * STUD, 40 * STUD],
+  ]);
+  const liftedStraight = `${PLASTIC_STRAIGHT} ${LIFTED_GHOST_CODE}`;
+
+  expect({ crossing, branch }).toEqual({
+    crossing: {
+      title: "Laying crossing 32087 and 4 straights",
+      detail: "replaces 1 straight",
+      lifted: [liftedStraight],
+      added: new Map([
+        [NINE_VOLT_STRAIGHT, 4],
+        [NINE_VOLT_CROSSING, 1],
+      ]),
+      removed: [PLASTIC_STRAIGHT],
+    },
+    branch: {
+      title: "Laying switch 75541, 1 straight and 2 curves",
+      detail: "replaces 2 straights",
+      lifted: [liftedStraight, liftedStraight],
+      added: new Map([
+        [RIGHT_SWITCH, 1],
+        [NINE_VOLT_STRAIGHT, 1],
+        [NINE_VOLT_CURVE, 2],
+      ]),
+      removed: [PLASTIC_STRAIGHT, PLASTIC_STRAIGHT],
+    },
+  });
+}, 240_000);
+
+const SWITCH_BLOCKING_LINES_APART = 16 * STUD;
+const RIGHT_SWITCH_IN_THE_WAY =
+  "Smart track: a right switch toward the stroke would cross the track laid there";
+
+it("with Smart track on, a stroke pressed on one 9V line toward a parallel line whose track is in the way of the switch toward it lays nothing, and the hint names that switch and what's in its way while drawing and after release", async () => {
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
+  });
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
+  dragTrack(
+    editor,
+    backend,
+    [0, SWITCH_BLOCKING_LINES_APART],
+    [128 * STUD, SWITCH_BLOCKING_LINES_APART],
+  );
+  const lines = layoutState(editor);
+  const hints: Array<{ readonly title: string; readonly detail: string | null }> = [];
+  const readHint = (): void => {
+    const { title, detail } = toolHints(editor.snapshot());
+    hints.push({ title, detail });
+  };
+  trackDrawer(editor, backend)([10 * STUD, 8], [50 * STUD, SWITCH_BLOCKING_LINES_APART], readHint);
+  readHint();
+
+  expect(lines.laidTrack).toHaveLength(16);
+  expect(hints).toEqual([
+    { title: "Nothing to lay", detail: RIGHT_SWITCH_IN_THE_WAY },
+    { title: "Nothing laid", detail: RIGHT_SWITCH_IN_THE_WAY },
+  ]);
+  expect(layoutState(editor)).toEqual(lines);
+}, 120_000);
 
 it("selects a laid track piece by clicking it and deletes it as one step that undo restores and re-selects", async () => {
   const { editor, backend } = await startEditor([]);
@@ -15056,8 +15196,8 @@ it("with Smart track on, a stroke across the run drawn off a user's own track fi
 
   expect(editor.snapshot().track?.smart).toBe(true);
   expect(drawing).toEqual({
-    title: "Laying 4 pieces",
-    detail: "replaces 1 piece; 1 piece would overhang the tables; 3 pieces would cross a seam",
+    title: "Laying crossing 32087 and 3 straights",
+    detail: "replaces 1 straight; 1 piece would overhang the tables; 3 pieces would cross a seam",
   });
   expect({
     crossings: laid.filter((ref) => ref === NINE_VOLT_CROSSING).length,

@@ -1,4 +1,5 @@
 import { STUD_LDU } from "@brr/math";
+import type { PieceKind } from "@brr/schema/bundle";
 import { MAX_FILL_TILES, type FillView } from "../edit/fill-tool.ts";
 import type {
   CouplingView,
@@ -29,7 +30,8 @@ import type {
   TrackDragView,
   TrackRefusal,
 } from "../edit/track-drawing.ts";
-import { trackBlockText } from "../edit/track-drag.ts";
+import type { NoFit } from "../edit/smart-run.ts";
+import { noFitText, trackBlockText } from "../edit/track-drag.ts";
 import type {
   InLineGap,
   TrackChoicePiece,
@@ -38,6 +40,7 @@ import type {
   UnjoinedEndView,
 } from "../edit/track-extension.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
+import type { NamedPieceCount, PieceCount } from "../edit/track-drag.ts";
 import type { ShellMode } from "./shell-mode.ts";
 import type { NoteToolView } from "../notes/note-edit-session.ts";
 import type { NoteToolKind } from "../notes/note-tool.ts";
@@ -195,7 +198,6 @@ export const TOO_STEEP = "too steep";
 const NO_EXACT_JOIN = "no exact join";
 
 const SEARCH_TIMED_OUT = "search timed out";
-const NO_PART_FITS = "no part fits there exactly";
 
 function pieces(count: number): string {
   return counted(count, "piece", "pieces");
@@ -311,31 +313,77 @@ function withLaidOverhangs(
   return warned(shown, `${counted(overhangs, "piece overhangs", "pieces overhang")} the tables`);
 }
 
-function smartDetail(detail: string | null, replaces: number, noFit: boolean): string | null {
-  const parts = [
-    detail,
-    replaces > 0 ? replacedText(replaces, 0) : null,
-    noFit ? smartSaid(NO_PART_FITS) : null,
-  ];
+function smartDetail(
+  detail: string | null,
+  lifted: string | null,
+  noFit: NoFit | null,
+): string | null {
+  const parts = [detail, lifted, noFit === null ? null : smartSaid(noFitText(noFit))];
   const shown = parts.filter((part): part is string => part !== null);
   return shown.length === 0 ? null : shown.join("; ");
 }
 
+const PIECE_KIND_NOUNS: Readonly<Record<PieceKind, readonly [string, string]>> = {
+  straight: ["straight", "straights"],
+  curve: ["curve", "curves"],
+  switch: ["switch", "switches"],
+  crossing: ["crossing", "crossings"],
+};
+
+const PIECE_KIND_ORDER = Object.keys(PIECE_KIND_NOUNS);
+
+function byKind<T extends PieceCount>(counts: ReadonlyArray<T>): ReadonlyArray<T> {
+  return counts.toSorted(
+    (a, b) => PIECE_KIND_ORDER.indexOf(a.kind) - PIECE_KIND_ORDER.indexOf(b.kind),
+  );
+}
+
+function kindText({ kind, count }: PieceCount): string {
+  const [one, many] = PIECE_KIND_NOUNS[kind];
+  return counted(count, one, many);
+}
+
+function namedText({ kind, part, count }: NamedPieceCount): string {
+  const [one, many] = PIECE_KIND_NOUNS[kind];
+  return count === 1 ? `${one} ${part}` : `${count} ${many} ${part}`;
+}
+
+function listText(items: ReadonlyArray<string>): string {
+  const last = items.at(-1) ?? "";
+  return items.length < 2 ? last : `${items.slice(0, -1).join(", ")} and ${last}`;
+}
+
+function layingTitle({ smart, pieces: count }: TrackDragView): string {
+  if (smart === null) return `Laying ${pieces(count)}`;
+  const named = byKind(smart.inserted).map(namedText);
+  return `Laying ${listText([...named, ...byKind(smart.leads).map(kindText)])}`;
+}
+
+function liftedText({ smart, replaces }: TrackDragView): string | null {
+  if (smart !== null) return `replaces ${listText(byKind(smart.lifted).map(kindText))}`;
+  return replaces > 0 ? replacedText(replaces, 0) : null;
+}
+
 function dragView(drag: TrackDragView, fit: TableFitCounts): Omit<HintView, "hints"> {
-  const title = `Laying ${pieces(drag.pieces)}`;
+  const title = layingTitle(drag);
   const refused = "Nothing to lay";
-  const { replaces, noFit } = drag;
+  const lifted = liftedText(drag);
+  const { noFit } = drag;
   switch (drag.closure) {
     case "exact":
       return withTableFit(
-        { tone: "track", title, detail: smartDetail("joins exactly", replaces, noFit) },
+        { tone: "track", title, detail: smartDetail("joins exactly", lifted, noFit) },
         fit,
       );
     case "impossible":
       return { tone: "warn", title: refused, detail: NO_EXACT_JOIN };
     case "blocked":
       if (drag.withheld) return withheldDragView(drag, drag.withheld, title, refused, fit);
-      return { tone: "warn", title: refused, detail: blockedJoinText(drag.blocked) };
+      return {
+        tone: "warn",
+        title: refused,
+        detail: noFit === null ? blockedJoinText(drag.blocked) : smartSaid(noFitText(noFit)),
+      };
     case "limit":
       return { tone: "warn", title: refused, detail: SEARCH_TIMED_OUT };
     case "too-steep":
@@ -346,14 +394,11 @@ function dragView(drag: TrackDragView, fit: TableFitCounts): Omit<HintView, "hin
       if (drag.blocked) {
         const stops = `stops short: would ${trackBlockText(drag.blocked)}`;
         return withTableFit(
-          { tone: "warn", title, detail: smartDetail(stops, replaces, noFit) },
+          { tone: "warn", title, detail: smartDetail(stops, lifted, noFit) },
           fit,
         );
       }
-      return withTableFit(
-        { tone: "track", title, detail: smartDetail(null, replaces, noFit) },
-        fit,
-      );
+      return withTableFit({ tone: "track", title, detail: smartDetail(null, lifted, noFit) }, fit);
     default: {
       const unhandled: never = drag.closure;
       throw new Error(`unhandled closure ${String(unhandled)}`);
@@ -380,7 +425,12 @@ function releaseView(track: TrackView): Omit<HintView, "hints"> | null {
     case "refused-impossible":
       return { tone: "warn", title: "Nothing laid", detail: NO_EXACT_JOIN };
     case "refused-blocked":
-      return { tone: "warn", title: "Nothing laid", detail: blockedJoinText(block) };
+      return {
+        tone: "warn",
+        title: "Nothing laid",
+        detail:
+          track.lastNoFit === null ? blockedJoinText(block) : smartSaid(noFitText(track.lastNoFit)),
+      };
     case "refused-limit":
       return { tone: "warn", title: "Nothing laid", detail: SEARCH_TIMED_OUT };
     case "refused-too-steep":
@@ -620,7 +670,7 @@ function releaseMessage(
   return {
     tone: "warn",
     title: track.lastCommit === "laid" ? "Stopped short" : "Nothing laid",
-    detail: track.lastNoFit ? `${would}; ${smartSaid(NO_PART_FITS)}` : would,
+    detail: track.lastNoFit === null ? would : `${would}; ${smartSaid(noFitText(track.lastNoFit))}`,
   };
 }
 
