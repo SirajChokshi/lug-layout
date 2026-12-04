@@ -957,7 +957,15 @@ export class EditorPage {
     return {
       status: (await status.getAttribute("data-status")) ?? "",
       item: (await status.getAttribute("data-item")) ?? "",
-      text: (await status.locator("p").first().textContent()) ?? "",
+      text: await status
+        .locator("p")
+        .first()
+        .evaluate((line) => {
+          const headline = line.querySelector(":scope > strong")?.textContent ?? null;
+          const detail = line.querySelector(":scope > span")?.textContent ?? null;
+          if (headline === null) return line.textContent ?? "";
+          return detail === null ? headline : `${headline}: ${detail}`;
+        }),
     };
   }
 

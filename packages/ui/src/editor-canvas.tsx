@@ -1,10 +1,12 @@
 import {
+  tableCursor,
   TwoFingerTouch,
   type EditorOptions,
   type IEditor,
   type IEditorCamera,
   type IPaletteDrag,
   type ITrainPlay,
+  type TablePress,
 } from "@brr/client";
 import { useEffect, useRef, useState } from "react";
 import { controlTakesKey, isTyping } from "./use-editor-keys.ts";
@@ -77,9 +79,17 @@ interface EditorCanvasProps {
   readonly play: ITrainPlay;
   readonly paletteDrag: IPaletteDrag;
   readonly options: EditorOptions;
+  readonly tablePress?: TablePress | null;
 }
 
-export function EditorCanvas({ editor, camera, play, paletteDrag, options }: EditorCanvasProps) {
+export function EditorCanvas({
+  editor,
+  camera,
+  play,
+  paletteDrag,
+  options,
+  tablePress,
+}: EditorCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [fileDrag, setFileDrag] = useState(false);
   const marqueeRef = useRef<HTMLDivElement>(null);
@@ -384,7 +394,13 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
 
   return (
     <main aria-label="Layout">
-      <canvas ref={canvasRef} id={LAYOUT_ID} className="scene" tabIndex={-1} />
+      <canvas
+        ref={canvasRef}
+        id={LAYOUT_ID}
+        className="scene"
+        tabIndex={-1}
+        data-table-cursor={tablePress ? tableCursor(tablePress, camera) : undefined}
+      />
       <div ref={marqueeRef} className="marquee" hidden />
       {fileDrag && (
         <p className="file-drop-hint" role="status">
