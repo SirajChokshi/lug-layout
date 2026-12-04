@@ -1974,7 +1974,9 @@ export class Editor implements IEditor, IEditedWorld {
   private consists = new ConsistLayout();
   private readonly carriedTrack: CarriedTrackSource = (placeable, at) =>
     this.trackWorld.carriedTrackAt(placeable, at);
-  private readonly heldPlan = new HeldPlanCheck(this.carriedTrack);
+  private readonly heldPlan = new HeldPlanCheck(this.carriedTrack, (placeable) =>
+    this.trackWorld.carriedInstances(placeable),
+  );
   private history: EditHistory;
   private groupTable = GroupTable.empty;
   private unresolved: ReadonlyArray<PlacementRecordV2> = [];
@@ -4597,14 +4599,14 @@ export class Editor implements IEditor, IEditedWorld {
     const placeable = this.active;
     if (placeable === null || this.state.mode !== "place") return NO_HELD_PLAN_HINTS;
     const pose = this.assist.placement?.pose ?? this.cursorPose();
-    return this.heldPlan.hintsFor({
+    return this.heldPlan.hintsFor(
       placeable,
-      x: pose.x,
-      z: pose.z,
+      pose.x,
+      pose.z,
       yPlates,
-      rot: pose.rot,
-      regions: this.plans.tableRegions(),
-    });
+      pose.rot,
+      this.plans.tableRegions(),
+    );
   }
 
   private roadReadout(): RoadSnapView | null {

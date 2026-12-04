@@ -94,7 +94,7 @@ export interface PlanFootprint {
 export type LayerVisibility = Pick<LayerTable, "isHidden">;
 
 const NO_CARRIED_TRACK: CarriedTrackSource = () => null;
-const NO_INSTANCES: ReadonlySet<number> = new Set();
+export const NO_INSTANCES: ReadonlySet<number> = new Set();
 const AXES = 3;
 
 const HALF_STUD_LDU = STUD_LDU / 2;
@@ -392,29 +392,47 @@ export function posedBox(box: LocalBox, x: number, z: number, yLdu: number, rot:
   return new LatticePose(x, z, rot).boxOf(box, yLdu);
 }
 
+export function localBodyBox(
+  partBoxes: Float32Array,
+  without: ReadonlySet<number>,
+): Float64Array | null {
+  const body = new Float64Array(BOX_STRIDE);
+  let found = false;
+  for (let b = 0, instance = 0; b < partBoxes.length; b += BOX_FLOATS, instance++) {
+    if (without.has(instance)) continue;
+    for (let axis = 0; axis < AXES; axis++) {
+      const lo = partBoxes[b + BOX_MIN_X + axis] ?? 0;
+      const hi = partBoxes[b + BOX_MAX_X + axis] ?? 0;
+      body[BOX_MIN_X + axis] = found ? Math.min(body[BOX_MIN_X + axis] ?? 0, lo) : lo;
+      body[BOX_MAX_X + axis] = found ? Math.max(body[BOX_MAX_X + axis] ?? 0, hi) : hi;
+    }
+    found = true;
+  }
+  return found ? body : null;
+}
+
+export function writePosedBox(
+  local: ArrayLike<number>,
+  x: number,
+  z: number,
+  yLdu: number,
+  rot: number,
+  out: Float64Array,
+): void {
+  posingScratch.at(x, z, rot).worldBox(local, 0, yLdu, out, 0);
+}
+
 function bodyBoxWithout(
   partBoxes: Float32Array,
   pose: LatticePose,
   yLdu: number,
   without: ReadonlySet<number>,
 ): Float64Array | null {
-  const part = new Float64Array(BOX_STRIDE);
+  const local = localBodyBox(partBoxes, without);
+  if (local === null) return null;
   const body = new Float64Array(BOX_STRIDE);
-  let found = false;
-  for (let b = 0, instance = 0; b < partBoxes.length; b += BOX_FLOATS, instance++) {
-    if (without.has(instance)) continue;
-    pose.worldBox(partBoxes, b, yLdu, part, 0);
-    if (!found) {
-      body.set(part);
-      found = true;
-      continue;
-    }
-    for (let axis = 0; axis < AXES; axis++) {
-      body[BOX_MIN_X + axis] = Math.min(body[BOX_MIN_X + axis] ?? 0, part[BOX_MIN_X + axis] ?? 0);
-      body[BOX_MAX_X + axis] = Math.max(body[BOX_MAX_X + axis] ?? 0, part[BOX_MAX_X + axis] ?? 0);
-    }
-  }
-  return found ? body : null;
+  pose.worldBox(local, 0, yLdu, body, 0);
+  return body;
 }
 
 export function planFootprint(

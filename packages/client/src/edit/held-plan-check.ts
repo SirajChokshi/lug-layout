@@ -1,37 +1,35 @@
 import {
-  placementInRegion,
+  BOX_STRIDE,
+  CoverageScratch,
+  heldPlanFacts,
   placementIssues,
+  type HeldPlanFacts,
   type PlanIssue,
   type PlanRegionContext,
 } from "@brr/domain";
 import { PLATE_LDU } from "@brr/math";
 import type { Placeable } from "./placeable.ts";
-import { planFootprint, posedBox, type CarriedTrackSource } from "./placed-chunks.ts";
+import {
+  localBodyBox,
+  NO_INSTANCES,
+  planFootprint,
+  posedBox,
+  writePosedBox,
+  type CarriedTrackSource,
+} from "./placed-chunks.ts";
 import { NO_HELD_PLAN_HINTS, type HeldPlanHint } from "./held-plan-hint.ts";
 import { PlanShapes } from "./plan-shapes.ts";
 
 const HELD_KEY = { chunkKey: -1, slot: -1 } as const;
 const HELD_LABEL = "The held item";
 
-interface HeldAt {
-  readonly placeable: Placeable;
-  readonly x: number;
-  readonly z: number;
-  readonly yPlates: number;
-  readonly rot: number;
-  readonly regions: ReadonlyArray<PlanRegionContext>;
-}
+export type CarriedPartsSource = (placeable: Placeable) => ReadonlySet<number> | null;
 
-function sameHeld(a: HeldAt | null, b: HeldAt): boolean {
-  return (
-    a !== null &&
-    a.placeable === b.placeable &&
-    a.x === b.x &&
-    a.z === b.z &&
-    a.yPlates === b.yPlates &&
-    a.rot === b.rot &&
-    a.regions === b.regions
-  );
+interface HeldPose {
+  x: number;
+  z: number;
+  yPlates: number;
+  rot: number;
 }
 
 function isOffTable(issue: PlanIssue): boolean {
@@ -42,6 +40,15 @@ const HINT_ORDER = ["obstacle", "seam", "reach", "planEdge"] as const;
 
 type FlagHint = (typeof HINT_ORDER)[number];
 
+function clearFacts(facts: HeldPlanFacts): void {
+  facts.planEdge = false;
+  facts.obstacle = false;
+  facts.offTables = false;
+  facts.overhangShownMm = 0;
+  facts.seam = false;
+  facts.reach = false;
+}
+
 class HintTally {
   overhangMm = 0;
   offTables = false;
@@ -50,7 +57,7 @@ class HintTally {
   clear(): void {
     this.overhangMm = 0;
     this.offTables = false;
-    for (const kind of HINT_ORDER) this.flags.set(kind, false);
+    for (let i = 0; i < HINT_ORDER.length; i++) this.flags.set(HINT_ORDER[i] ?? "obstacle", false);
   }
 
   add(issue: PlanIssue): void {
@@ -74,9 +81,13 @@ class HintTally {
     }
   }
 
-  sizeHint(): HeldPlanHint | null {
-    if (this.offTables) return { kind: "offTables" };
-    return this.overhangMm > 0 ? { kind: "overhang", mm: this.overhangMm } : null;
+  addFacts(facts: HeldPlanFacts): void {
+    if (facts.obstacle) this.flags.set("obstacle", true);
+    if (facts.offTables) this.offTables = true;
+    this.overhangMm = Math.max(this.overhangMm, facts.overhangShownMm);
+    if (facts.seam) this.flags.set("seam", true);
+    if (facts.reach) this.flags.set("reach", true);
+    if (facts.planEdge) this.flags.set("planEdge", true);
   }
 
   matches(hints: ReadonlyArray<HeldPlanHint>): boolean {
@@ -88,8 +99,9 @@ class HintTally {
       if (size.kind === "overhang" && size.mm !== this.overhangMm) return false;
       index++;
     }
-    for (const kind of HINT_ORDER) {
-      if (this.flags.get(kind) !== true) continue;
+    for (let i = 0; i < HINT_ORDER.length; i++) {
+      const kind = HINT_ORDER[i];
+      if (kind === undefined || this.flags.get(kind) !== true) continue;
       if (hints[index]?.kind !== kind) return false;
       index++;
     }
@@ -98,8 +110,8 @@ class HintTally {
 
   hints(): ReadonlyArray<HeldPlanHint> {
     const hints: HeldPlanHint[] = [];
-    const size = this.sizeHint();
-    if (size !== null) hints.push(size);
+    if (this.offTables) hints.push({ kind: "offTables" });
+    else if (this.overhangMm > 0) hints.push({ kind: "overhang", mm: this.overhangMm });
     for (const kind of HINT_ORDER) if (this.flags.get(kind) === true) hints.push({ kind });
     return hints.length === 0 ? NO_HELD_PLAN_HINTS : hints;
   }
@@ -109,16 +121,58 @@ export class HeldPlanCheck {
   private readonly shapes = new PlanShapes();
   private readonly issues: PlanIssue[] = [];
   private readonly tally = new HintTally();
-  private checked: HeldAt | null = null;
+  private readonly scratch = new CoverageScratch();
+  private readonly facts: HeldPlanFacts = {
+    planEdge: false,
+    obstacle: false,
+    offTables: false,
+    overhangShownMm: 0,
+    seam: false,
+    reach: false,
+  };
+  private readonly box = new Float64Array(BOX_STRIDE);
+  private readonly bodyBox = new Float64Array(BOX_STRIDE);
+  private readonly localBox = new Float64Array(BOX_STRIDE);
+  private readonly pose: HeldPose = { x: 0, z: 0, yPlates: 0, rot: 0 };
+  private placeable: Placeable | null = null;
+  private regions: ReadonlyArray<PlanRegionContext> | null = null;
+  private bodyOf: Placeable | null = null;
+  private bodyParts: ReadonlySet<number> | null = null;
+  private localBody: Float64Array | null = null;
   private hints: ReadonlyArray<HeldPlanHint> = NO_HELD_PLAN_HINTS;
   private before: ReadonlyArray<HeldPlanHint> = NO_HELD_PLAN_HINTS;
 
-  constructor(private readonly carriedTrack: CarriedTrackSource) {}
+  constructor(
+    private readonly carriedTrack: CarriedTrackSource,
+    private readonly carriedParts: CarriedPartsSource,
+  ) {}
 
-  hintsFor(held: HeldAt): ReadonlyArray<HeldPlanHint> {
-    if (sameHeld(this.checked, held)) return this.hints;
-    this.checked = held;
-    this.evaluate(held);
+  hintsFor(
+    placeable: Placeable,
+    x: number,
+    z: number,
+    yPlates: number,
+    rot: number,
+    regions: ReadonlyArray<PlanRegionContext>,
+  ): ReadonlyArray<HeldPlanHint> {
+    const { pose } = this;
+    if (
+      this.placeable === placeable &&
+      this.regions === regions &&
+      pose.x === x &&
+      pose.z === z &&
+      pose.yPlates === yPlates &&
+      pose.rot === rot
+    ) {
+      return this.hints;
+    }
+    this.placeable = placeable;
+    this.regions = regions;
+    pose.x = x;
+    pose.z = z;
+    pose.yPlates = yPlates;
+    pose.rot = rot;
+    this.evaluate(placeable, regions);
     const { tally } = this;
     if (tally.matches(this.hints)) return this.hints;
     const recalled = tally.matches(this.before) ? this.before : tally.hints();
@@ -127,30 +181,75 @@ export class HeldPlanCheck {
     return recalled;
   }
 
-  private evaluate(held: HeldAt): void {
-    const { placeable, x, z, yPlates, rot, regions } = held;
-    const { issues, tally } = this;
+  private evaluate(placeable: Placeable, regions: ReadonlyArray<PlanRegionContext>): void {
+    const { issues, tally, facts, pose } = this;
     issues.length = 0;
     tally.clear();
+    clearFacts(facts);
     if (regions.length === 0) return;
-    const box = posedBox(placeable.box, x, z, yPlates * PLATE_LDU, rot);
-    const { shape, carried } = planFootprint(placeable, held, this.carriedTrack, this.shapes);
-    for (const region of regions) {
-      if (!placementInRegion(region.region, box)) continue;
-      placementIssues(
-        region,
-        {
-          key: HELD_KEY,
-          ref: placeable.id,
-          label: HELD_LABEL,
-          box,
-          shape,
-          carried,
-          anchor: { x, z },
-        },
-        issues,
-      );
+    const parts = this.carriedParts(placeable);
+    if (placeable !== this.bodyOf || parts !== this.bodyParts) this.takeBody(placeable, parts);
+    const { x, z, rot } = pose;
+    const yLdu = pose.yPlates * PLATE_LDU;
+    writePosedBox(this.localBox, x, z, yLdu, rot, this.box);
+    const body = parts !== null && this.localBody !== null ? this.bodyBox : null;
+    if (body !== null && this.localBody !== null) {
+      writePosedBox(this.localBody, x, z, yLdu, rot, body);
     }
-    for (const issue of issues) tally.add(issue);
+    const shape = this.shapes.of(placeable, rot, parts ?? NO_INSTANCES);
+    for (let i = 0; i < regions.length; i++) {
+      const region = regions[i];
+      if (region === undefined) continue;
+      const decided = heldPlanFacts(
+        region,
+        this.box,
+        shape,
+        body,
+        parts !== null,
+        x,
+        z,
+        this.scratch,
+        facts,
+      );
+      if (!decided) this.measureExactly(placeable, region);
+    }
+    tally.addFacts(facts);
+    for (let i = 0; i < issues.length; i++) {
+      const issue = issues[i];
+      if (issue !== undefined) tally.add(issue);
+    }
+  }
+
+  private takeBody(placeable: Placeable, parts: ReadonlySet<number> | null): void {
+    const { min, max } = placeable.box;
+    this.localBox[0] = min[0];
+    this.localBox[1] = min[1];
+    this.localBox[2] = min[2];
+    this.localBox[3] = max[0];
+    this.localBox[4] = max[1];
+    this.localBox[5] = max[2];
+    this.localBody = parts === null ? null : localBodyBox(placeable.partBoxes, parts);
+    this.bodyOf = placeable;
+    this.bodyParts = parts;
+  }
+
+  private measureExactly(placeable: Placeable, region: PlanRegionContext): void {
+    const { pose } = this;
+    const { x, z } = pose;
+    const box = posedBox(placeable.box, x, z, pose.yPlates * PLATE_LDU, pose.rot);
+    const { shape, carried } = planFootprint(placeable, pose, this.carriedTrack, this.shapes);
+    placementIssues(
+      region,
+      {
+        key: HELD_KEY,
+        ref: placeable.id,
+        label: HELD_LABEL,
+        box,
+        shape,
+        carried,
+        anchor: { x, z },
+      },
+      this.issues,
+    );
   }
 }
