@@ -568,8 +568,11 @@ export type {
   BomFiles,
   BomInput,
   BomScope,
+  BomTotals,
   IBomService,
   IBomSource,
+  LsynthInput,
+  LsynthLine,
   OwnVsBuyReport,
   UnloadedLine,
 } from "./bom/bom-service.ts";

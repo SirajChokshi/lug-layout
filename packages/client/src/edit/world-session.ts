@@ -1233,10 +1233,10 @@ export class WorldSession implements IWorldSession {
 
   private async planOutputs(planId: string): Promise<PlanOutputs> {
     const edited = this.editedWorld();
-    const sheet = this.sheets.printable(edited, planId);
-    const { files } = await this.boms.billOfMaterials(edited, { kind: "plan", planId });
+    const partsList = await this.boms.billOfMaterials(edited, { kind: "plan", planId });
+    const { files } = partsList;
     return {
-      [PLAN_SHEET_FILE]: sheet,
+      [PLAN_SHEET_FILE]: this.sheets.printable(edited, planId, partsList),
       [PARTS_CSV_FILE]: files.plainCsv,
       [BRICKLINK_XML_FILE]: files.brickLinkXml,
       [REBRICKABLE_CSV_FILE]: files.rebrickableCsv,

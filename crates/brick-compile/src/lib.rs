@@ -24,6 +24,7 @@ pub mod inline;
 pub mod interlock;
 pub mod lattice;
 pub mod ldraw;
+pub mod lsynth;
 pub mod measured_curve;
 pub mod measured_piece;
 pub mod mesh;

@@ -18,6 +18,7 @@ import type {
   ImportReport,
   ImportResult,
   LayoutPart,
+  LsynthElementLine,
   ModelBake,
   PlacedImport,
   PlacementBake,
@@ -184,6 +185,8 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   vehicleIssue(placeable: Placeable): string | null;
   rollingStock(): Promise<ReadonlyArray<PlayModel>>;
   notDrawn(placeable: Placeable): ReadonlyArray<NotDrawnSection>;
+  lsynth(placeable: Placeable): ReadonlyArray<LsynthElementLine>;
+  shortName(placeable: Placeable): string;
   importParts(placeable: Placeable): ImportPartCredits | null;
   baked(placeable: Placeable): Pick<PartModel, "lattice" | "cells" | "glyph"> | null;
   partConnectorRecord(placeableId: string, partIndex: number): Promise<PartConnectorRecord>;
@@ -202,6 +205,7 @@ interface CatalogSlot {
 
 interface ImportNaming {
   readonly label: string;
+  readonly shortName: string;
   readonly officialSet: boolean;
 }
 
@@ -403,6 +407,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly modelNames = new Map<Placeable, string>();
   private readonly notDrawnSections = new Map<Placeable, ReadonlyArray<NotDrawnSection>>();
   private readonly importPartsById = new Map<string, ImportPartCredits | null>();
+  private readonly lsynthById = new Map<string, ReadonlyArray<LsynthElementLine>>();
+  private readonly shortNamesById = new Map<string, string>();
   private readonly importedTracks = new WeakMap<Placeable, ImportedTrack>();
   private readonly playModels = new Map<string, PlayModel>();
   private readonly vehicleIssues = new Map<string, string>();
@@ -802,7 +808,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   async addImported(file: LibraryImport): Promise<ImportOutcome> {
     if (this.nextPrepared?.sha256 === file.sha256) this.nextPrepared = null;
     const { placement, imported } = this.takePrepared(file);
-    const naming = this.importNaming(file);
+    const naming = this.importNaming(file).then((named) => {
+      this.shortNamesById.set(importRef(file.sha256), named.shortName);
+      return named;
+    });
     this.importing.add(file.sha256);
     const settled = (): void => {
       this.importing.delete(file.sha256);
@@ -814,6 +823,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     }
     this.keepImportedRecords(file, first, first.refusedConnectorRecords);
     const added = await this.addPlaceable(file, placedModel(first), first, await naming);
+    this.lsynthById.set(added.placeable.id, first.lsynth);
     this.noteVehicleIssue(added.placeable, first.bake);
     return {
       kind: "checking",
@@ -833,11 +843,13 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   }
 
   private importNaming(file: ImportedFile): Promise<ImportNaming> {
-    const asFile = { label: file.name, officialSet: false };
+    const asFile = { label: file.name, shortName: file.name, officialSet: false };
     return this.loader.loadOmrSets(OMR_SETS_LOD).then(
       (sets) => {
         const pinned = sets === null ? null : pinnedOmrModel(sets, file.sha256);
-        return pinned === null ? asFile : { label: omrModelLabel(pinned), officialSet: true };
+        return pinned === null
+          ? asFile
+          : { label: omrModelLabel(pinned), shortName: pinned.set.number, officialSet: true };
       },
       () => asFile,
     );
@@ -862,6 +874,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.noteVehicleIssue(added.placeable, bake);
     this.importedTracks.set(added.placeable, result.track);
     this.importPartsById.set(added.placeable.id, importPartCredits(result.report));
+    this.lsynthById.set(added.placeable.id, result.lsynth);
     return { ...reports, kind: "placeable", item: added.slot.view, credit: added.credit };
   }
 
@@ -942,6 +955,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   ): CheckedStuds {
     const reports = { report: result.report, studio: result.studio ?? null };
     this.importPartsById.set(pending.id, importPartCredits(result.report));
+    this.lsynthById.set(pending.id, result.lsynth);
     const { bake } = result;
     if (!bake) {
       return { ...reports, kind: "failed", failure: result.report.bakeIssue ?? NO_LATTICE_REASON };
@@ -1027,6 +1041,16 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   notDrawn(placeable: Placeable): ReadonlyArray<NotDrawnSection> {
     return this.notDrawnSections.get(placeable) ?? [];
+  }
+
+  lsynth(placeable: Placeable): ReadonlyArray<LsynthElementLine> {
+    return this.lsynthById.get(placeable.id) ?? [];
+  }
+
+  shortName(placeable: Placeable): string {
+    return (
+      this.shortNamesById.get(placeable.id) ?? this.modelNames.get(placeable) ?? placeable.label
+    );
   }
 
   importParts(placeable: Placeable): ImportPartCredits | null {

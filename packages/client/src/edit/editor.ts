@@ -147,6 +147,7 @@ import {
 import type { LibraryImport } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import {
+  lsynthInputs,
   notDrawnItems,
   type UnloadedLine,
   type BomInput,
@@ -154,6 +155,7 @@ import {
   type IBomSource,
 } from "../bom/bom-service.ts";
 import { ShoppingListBuilder, type ShoppingList } from "../bom/shopping-list.ts";
+import { colorNamer } from "../catalog/palette-index.ts";
 import type { IPlanSheetSource, PlanSheetShapes } from "../plan/plan-sheet-service.ts";
 import { dumpPlacements, type PlacementDump } from "../scene/placements.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
@@ -6359,6 +6361,12 @@ export class Editor implements IEditor, IEditedWorld {
         const placeable = placeables[refId];
         if (!placeable) return [];
         return notDrawnItems(placeable.id, this.catalog.notDrawn(placeable), count);
+      }),
+      lsynth: [...summedCounts(placedCounts, stockCounts)].flatMap(([refId, count]) => {
+        const placeable = placeables[refId];
+        if (!placeable) return [];
+        const model = { ...placeable, shortName: this.catalog.shortName(placeable) };
+        return lsynthInputs(model, this.catalog.lsynth(placeable), count, colorNamer(colors));
       }),
       unloaded: this.unloadedLines(scope),
       shopping: this.shoppingList(colors, placedCounts, stockCounts, pieceCounts),

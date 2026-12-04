@@ -11,9 +11,16 @@ import type { ImportResult } from "@brr/import";
 import { CHUNK_LDU, STUD_LDU, chunkKey, chunkOf } from "@brr/math";
 import { INSTANCE_MATRIX_FLOATS, SCENE_BACKEND, type ISceneBackend } from "@brr/render";
 import { inject, injectable } from "inversify";
-import { sceneRegion, type BomInput, type BomScope, type IBomSource } from "../bom/bom-service.ts";
+import {
+  lsynthInputs,
+  sceneRegion,
+  type BomInput,
+  type BomScope,
+  type IBomSource,
+} from "../bom/bom-service.ts";
 import type { UncountedItem } from "@brr/domain";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
+import { colorNamer } from "../catalog/palette-index.ts";
 import { MODEL_IMPORTER } from "../tokens.ts";
 import { withStuds } from "./stud-stream.ts";
 import {
@@ -259,12 +266,20 @@ export class ImportScene implements IImportScene {
       const module = this.modules[refId];
       return module ? importUncounted(module.result, count) : [];
     });
+    const lsynth = [...placedCounts].flatMap(([refId, count]) => {
+      const module = this.modules[refId];
+      if (!module) return [];
+      const { fileName } = module.result.report;
+      const model = { id: fileName, label: fileName, shortName: fileName };
+      return lsynthInputs(model, module.result.lsynth, count, colorNamer(this.base?.colors ?? []));
+    });
     return {
       name: IMPORTED_WORLD_NAME,
       lod: this.lod,
       placements,
       counter,
       uncounted,
+      lsynth,
       unloaded: [],
       shopping: null,
       tables: null,

@@ -95,6 +95,13 @@ export function colorDisplayName(name: string): string {
   return name.replaceAll("_", " ");
 }
 
+export function colorNamer(
+  colors: ReadonlyArray<{ readonly code: number; readonly name: string }>,
+): (ldrawColor: number) => string {
+  const names = new Map(colors.map(({ code, name }) => [code, colorDisplayName(name)]));
+  return (ldrawColor) => names.get(ldrawColor) ?? `LDraw colour ${ldrawColor}`;
+}
+
 export interface PaletteColorChoice {
   readonly color: CatalogColorView;
   readonly parts: number;

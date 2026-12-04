@@ -115,6 +115,7 @@ pub enum Reply {
         inline_parts: Vec<InlinePair>,
         loose_geometry: Vec<LooseGeometry>,
         instances: usize,
+        lsynth: Vec<LsynthGroup>,
         #[serde(skip_serializing_if = "Option::is_none")]
         authored_identification: Option<AuthoredIdentification>,
         blobs: Blobs,
@@ -210,6 +211,12 @@ impl From<&Header> for Section {
 pub struct CustomFileReply {
     name: String,
     text: String,
+}
+
+#[derive(Serialize)]
+pub struct LsynthGroup {
+    pub label: String,
+    pub color: u32,
 }
 
 #[derive(Serialize)]

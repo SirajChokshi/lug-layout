@@ -308,7 +308,7 @@ export function BomPanel({
             <div>
               <dt>Parts (lines)</dt>
               <dd>
-                {integer.format(bom.parts)} ({integer.format(bom.ldraw.length)})
+                {integer.format(bom.listed.parts)} ({integer.format(bom.listed.lines)})
               </dd>
             </div>
             <div>
@@ -332,6 +332,24 @@ export function BomPanel({
                       custom
                     </span>{" "}
                     {line.quantity}× {line.part} colour {line.ldrawColor}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {bom.lsynth.length > 0 && (
+            <details data-kind="lsynth" open>
+              <summary title="No real part to buy">
+                Hoses and strings ({integer.format(bom.lsynth.length)})
+              </summary>
+              <ul>
+                {bom.lsynth.map((line) => (
+                  <li
+                    key={`${line.sourceId} ${line.label} ${line.ldrawColor}`}
+                    data-lsynth={line.label}
+                  >
+                    {line.quantity}× {line.label} · {line.colorName} · {line.shortSource} ·{" "}
+                    {integer.format(line.segmentsNotCounted)} segments not counted
                   </li>
                 ))}
               </ul>

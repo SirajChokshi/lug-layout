@@ -1770,6 +1770,7 @@ export const CompilerModelRead = v.object({
     v.object({ section: v.string(), triangles: Count, quads: Count, occurrences: Count }),
   ),
   instances: Count,
+  lsynth: v.array(v.object({ label: v.string(), color: Count })),
   authoredIdentification: v.optional(AuthoredIdentification),
   blobs: CompilerBlobs,
 });
