@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use brick_compile::affine::{Affine, Vec3};
 use brick_compile::bands::{end_faces, outward_round_bands};
 use brick_compile::bore::{bore_sections, BoreAxis, BoreSection, BoreShape};
 use brick_compile::compile::stud_primitives_from_table;
@@ -20,8 +19,9 @@ use brick_compile::lattice::{Malformation, STUD_LDU};
 use brick_compile::ldraw::{parse, Line};
 use brick_compile::pieces::PieceNumbering;
 use brick_compile::technic::is_circular_primitive;
-use brick_compile::trig::planar_length;
 use brick_compile::Library;
+use brick_math::affine::{Affine, Vec3};
+use brick_math::trig::planar_length;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
