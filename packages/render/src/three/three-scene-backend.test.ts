@@ -19,9 +19,11 @@ import {
   Matrix4,
   Mesh,
   Object3D,
+  OrthographicCamera,
   SRGBColorSpace,
   Vector3,
   type BufferGeometry,
+  type PerspectiveCamera,
   type Camera,
   type LineSegments,
   type MeshStandardNodeMaterial,
@@ -43,6 +45,13 @@ import type {
   TrackEndMarker,
   WorldBox,
 } from "../scene-backend.ts";
+import {
+  PERSPECTIVE_VIEW,
+  RAY_FLOATS,
+  VIEW_FLOATS,
+  VIEW_PLAN_HALF_HEIGHT,
+  writePerspectiveView,
+} from "../scene-backend.ts";
 import { DisposeWatch, drawState, renderablesUnder } from "./dispose-watch.test-support.ts";
 import { CUE_OPEN_SRGB, CUE_SELECTION_HALO_SRGB, CUE_SELECTION_SRGB } from "../design-tokens.ts";
 import { finishIndexOf } from "../scene-backend.ts";
@@ -52,6 +61,23 @@ import { studBasisIndexOf } from "./instance-page.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
 import { StudMesh } from "./stud-mesh.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
+
+const LOOKED = new Float64Array(VIEW_FLOATS);
+
+function showView(
+  backend: ThreeSceneBackend,
+  eyeX: number,
+  eyeY: number,
+  eyeZ: number,
+  atX: number,
+  atY: number,
+  atZ: number,
+  planHalfHeight: number = PERSPECTIVE_VIEW,
+): void {
+  writePerspectiveView(LOOKED, eyeX, eyeY, eyeZ, atX, atY, atZ);
+  LOOKED[VIEW_PLAN_HALF_HEIGHT] = planHalfHeight;
+  backend.setView(LOOKED);
+}
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 const CYCLES = 5;
@@ -211,13 +237,13 @@ it("has each chunk hold the part meshes its tier draws, claiming the new lists b
 it("takes a chunk's tier from the view when it is set and when the eye moves", () => {
   const { backend, listener } = tieredBackend();
   backend.resize(640, 480);
-  backend.setView(0, CLOSE_EYE_LDU, 0, 0, 0, 1);
+  showView(backend, 0, CLOSE_EYE_LDU, 0, 0, 0, 1);
 
   backend.setChunk(1, MIXED);
   expect(listener.take()).toEqual([hold(MIXED_NEAR)]);
-  backend.setView(0, DISTANT_EYE_LDU, 0, 0, 0, 1);
+  showView(backend, 0, DISTANT_EYE_LDU, 0, 0, 0, 1);
   expect(listener.take()).toEqual([hold(MIXED_FAR), release(MIXED_NEAR)]);
-  backend.setView(0, DISTANT_EYE_LDU, 0, 0, 0, 1);
+  showView(backend, 0, DISTANT_EYE_LDU, 0, 0, 0, 1);
   expect(listener.take()).toEqual([]);
   backend.setChunk(2, MIXED);
   expect(listener.take()).toEqual([hold(MIXED_FAR)]);
@@ -378,12 +404,12 @@ it("draws a track end's arrow at its own size up close, and no shorter than 16 p
   };
 
   const tablePlan = arrowPx(() =>
-    backend.setView(0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1, TABLE_PLAN_HALF_HEIGHT_LDU),
+    showView(backend, 0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1, TABLE_PLAN_HALF_HEIGHT_LDU),
   );
   const closePlan = arrowPx(() =>
-    backend.setView(0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1, CLOSE_PLAN_HALF_HEIGHT_LDU),
+    showView(backend, 0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1, CLOSE_PLAN_HALF_HEIGHT_LDU),
   );
-  const far3d = arrowPx(() => backend.setView(0, FAR_EYE_HEIGHT_LDU, 0, 0, 0, 1));
+  const far3d = arrowPx(() => showView(backend, 0, FAR_EYE_HEIGHT_LDU, 0, 0, 0, 1));
 
   expect({ tablePlan, closePlan }).toEqual({ tablePlan: 16, closePlan: 30 });
   expect(far3d).toBeGreaterThanOrEqual(16);
@@ -455,10 +481,10 @@ it("draws the edge markers from the render origin, moving them when the eye reba
   const chunkZ = -13;
   const originX = chunkX * CHUNK_LDU;
   const originZ = chunkZ * CHUNK_LDU;
-  backend.setView(0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1);
+  showView(backend, 0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1);
   backend.setMarkers([edgeMarker(originX + 10, originZ + 30)]);
 
-  backend.setView(originX + 10, VIEW_EYE_HEIGHT_LDU, originZ + 30, originX + 10, 0, originZ + 31);
+  showView(backend, originX + 10, VIEW_EYE_HEIGHT_LDU, originZ + 30, originX + 10, 0, originZ + 31);
   const rebased = drawnEdgeMarkers(backend);
   backend.setMarkers([edgeMarker(originX + 50, originZ + 70)]);
 
@@ -478,7 +504,7 @@ function drawnTrackEnds(backend: ThreeSceneBackend): string[] {
 }
 
 function viewDownOn(backend: ThreeSceneBackend, x: number): void {
-  backend.setView(x, VIEW_EYE_HEIGHT_LDU, 0, x, 0, 1);
+  showView(backend, x, VIEW_EYE_HEIGHT_LDU, 0, x, 0, 1);
 }
 
 it("draws the same track-end arrows, asking for no frame, when sent the same markers again, and the new ones for others", () => {
@@ -512,10 +538,10 @@ it("draws the track-end arrows from the render origin, moving them when the eye 
   const originX = chunkX * CHUNK_LDU;
   const originZ = chunkZ * CHUNK_LDU;
   backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX);
-  backend.setView(0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1);
+  showView(backend, 0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1);
   backend.setTrackEnds([trackEnd(originX + 10, originZ + 30)]);
 
-  backend.setView(originX + 10, VIEW_EYE_HEIGHT_LDU, originZ + 30, originX + 10, 0, originZ + 31);
+  showView(backend, originX + 10, VIEW_EYE_HEIGHT_LDU, originZ + 30, originX + 10, 0, originZ + 31);
   const rebased = drawnTrackEnds(backend);
   backend.setTrackEnds([trackEnd(originX + 50, originZ + 70)]);
 
@@ -538,10 +564,10 @@ it("draws the guides from the render origin, moving them when the eye rebases it
   const { backend } = tieredBackend();
   const originX = 20 * CHUNK_LDU;
   const originZ = -13 * CHUNK_LDU;
-  backend.setView(0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1);
+  showView(backend, 0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1);
   backend.setGuides([ruler(originX + 10, originZ + 30)]);
 
-  backend.setView(originX + 10, VIEW_EYE_HEIGHT_LDU, originZ + 30, originX + 10, 0, originZ + 31);
+  showView(backend, originX + 10, VIEW_EYE_HEIGHT_LDU, originZ + 30, originX + 10, 0, originZ + 31);
   const rebased = drawnGuideOffset(backend);
   backend.setGuides([ruler(originX + 50, originZ + 70)]);
 
@@ -577,10 +603,10 @@ it("draws the display stage, and its extent while something is held, from the re
   const originX = 20 * CHUNK_LDU;
   const originZ = -13 * CHUNK_LDU;
   const ground = { topYLdu: -4, floorYLdu: -1879, grid: true };
-  backend.setView(0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1);
+  showView(backend, 0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1);
   backend.setGround({ ...ground, table: tableAt(originX - 100, originZ - 60) });
 
-  backend.setView(originX + 10, VIEW_EYE_HEIGHT_LDU, originZ + 30, originX + 10, 0, originZ + 31);
+  showView(backend, originX + 10, VIEW_EYE_HEIGHT_LDU, originZ + 30, originX + 10, 0, originZ + 31);
   const rebased = drawnStage(backend);
   backend.setGhost(chunkOf(0));
   const held = drawnStage(backend);
@@ -1240,7 +1266,7 @@ function settlingBackend() {
   const backend = new ThreeSceneBackend();
   backend.resize(640, 480);
   const z = CHUNK_LDU / 2;
-  const viewFrom = (x: number): void => backend.setView(x, VIEW_EYE_HEIGHT_LDU, z, x, 0, z + 1);
+  const viewFrom = (x: number): void => showView(backend, x, VIEW_EYE_HEIGHT_LDU, z, x, 0, z + 1);
   const rebasedChunks = (): ReadonlyArray<readonly [number, number]> =>
     backend.rebaseLog().map(({ chunkX, chunkZ }) => [chunkX, chunkZ] as const);
   return { backend, viewFrom, rebasedChunks };
@@ -1718,7 +1744,7 @@ function setChunks(
 function viewedAlong(backend: ThreeSceneBackend, eyeHeights: ReadonlyArray<number>): void {
   const stats = frameStats();
   for (const eyeY of eyeHeights) {
-    backend.setView(0, eyeY, 0, 0, 0, 1);
+    showView(backend, 0, eyeY, 0, 0, 0, 1);
     backend.renderFrame(stats);
   }
 }
@@ -1843,7 +1869,8 @@ function bytesIn(node: AllocationNode): number {
 function orbit(backend: ThreeSceneBackend, views: number): void {
   for (let view = 0; view < views; view++) {
     const step = view % ORBIT_STEPS;
-    backend.setView(
+    showView(
+      backend,
       ORBIT_EYE.x + step,
       VIEW_EYE_HEIGHT_LDU + (step >> 1),
       ORBIT_EYE.z - 2 * step,
@@ -1874,4 +1901,49 @@ it("moves the camera over placed chunks allocating under 256 bytes a view once w
   session.disconnect();
 
   expect(bytesIn(profile.head) / MEASURED_VIEWS).toBeLessThan(MOST_BYTES_PER_VIEW);
+});
+
+const RAY_NDC_XS = [-1, -0.37, 0, 0.1, 0.83];
+const RAY_NDC_YS = [-0.6, 0, 0.05, 1];
+
+function threeRay(backend: ThreeSceneBackend, ndcX: number, ndcY: number): ReadonlyArray<number> {
+  const viewed: PerspectiveCamera | OrthographicCamera = backend["camera"];
+  const camera = viewed.clone();
+  const originX: number = backend["renderOriginX"];
+  const originZ: number = backend["renderOriginZ"];
+  const point = new Vector3();
+  if (camera instanceof OrthographicCamera) {
+    point.set(ndcX, ndcY, -1).unproject(camera);
+    const direction = camera.getWorldDirection(new Vector3());
+    return [point.x + originX, point.y, point.z + originZ, direction.x, direction.y, direction.z];
+  }
+  point.set(ndcX, ndcY, 0.5).unproject(camera).sub(camera.position).normalize();
+  const eye = camera.position;
+  return [eye.x + originX, eye.y, eye.z + originZ, point.x, point.y, point.z];
+}
+
+function raysUnlikeThree(backend: ThreeSceneBackend): ReadonlyArray<string> {
+  const ray = new Float64Array(RAY_FLOATS);
+  const mismatches: string[] = [];
+  for (const ndcX of RAY_NDC_XS) {
+    for (const ndcY of RAY_NDC_YS) {
+      backend.rayThrough(ndcX, ndcY, ray);
+      const expected = threeRay(backend, ndcX, ndcY);
+      if (![...ray].every((value, index) => Object.is(value, expected[index]))) {
+        mismatches.push(`${ndcX},${ndcY}`);
+      }
+    }
+  }
+  return mismatches;
+}
+
+it("casts through a point on the screen the ray three's unproject and camera direction give, bit for bit, away from the render origin and in the 2D plan", () => {
+  const backend = new ThreeSceneBackend();
+  backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX);
+  showView(backend, 70_000.25, 1800.5, -33_000.75, 69_500.5, 0, -32_400.25);
+  const perspective = raysUnlikeThree(backend);
+  showView(backend, 1234.5, 40_000, -987.25, 1234.5, 0, -986.25, 2750.5);
+  const plan = raysUnlikeThree(backend);
+
+  expect({ perspective, plan }).toEqual({ perspective: [], plan: [] });
 });
