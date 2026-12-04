@@ -28,6 +28,7 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 
 const STUD_LDU: f64 = units::STUD_LDU as f64;
+const SIXTEENTHS_PER_LDU: f64 = units::SIXTEENTHS_PER_LDU as f64;
 
 struct MemoryLibrary(HashMap<String, String>);
 
@@ -1086,7 +1087,7 @@ fn shadow_vocabulary(shadow: &MemoryLibrary) -> SectionVocabulary {
 type FaceKey = (Gender, [i64; 3], [i64; 3], Vec<(u8, i64, i64)>);
 
 fn face_keys(connectors: &[Connector]) -> Vec<FaceKey> {
-    let sixteenths = |v: f64| (v * 16.0).round() as i64;
+    let sixteenths = |v: f64| (v * SIXTEENTHS_PER_LDU).round() as i64;
     let mut keys: Vec<FaceKey> = faces_of(connectors)
         .into_iter()
         .map(|f| {
@@ -1108,9 +1109,13 @@ fn face_keys(connectors: &[Connector]) -> Vec<FaceKey> {
 fn round_face(gender: Gender, origin: [f64; 3], axis_y: i64, radius: f64, length: f64) -> FaceKey {
     (
         gender,
-        origin.map(|v| (v * 16.0).round() as i64),
+        origin.map(|v| (v * SIXTEENTHS_PER_LDU).round() as i64),
         [0, axis_y, 0],
-        vec![(ROUND, (radius * 16.0) as i64, (length * 16.0) as i64)],
+        vec![(
+            ROUND,
+            (radius * SIXTEENTHS_PER_LDU) as i64,
+            (length * SIXTEENTHS_PER_LDU) as i64,
+        )],
     )
 }
 
@@ -2641,7 +2646,7 @@ fn geometry_far_from_the_origin_extracts_exactly_like_the_same_geometry_near_it(
     let twin = inferred.infer("parts/twin.dat");
     assert!(!plate.connectors.is_empty());
     assert!(!plate.issues.is_empty());
-    let shift = 16 * i64::from(far);
+    let shift = i64::from(units::SIXTEENTHS_PER_LDU) * i64::from(far);
     let mut expected = face_keys(&plate.connectors);
     expected.extend(face_keys(&plate.connectors).into_iter().map(
         |(gender, origin, axis, sections)| {
@@ -3446,7 +3451,7 @@ fn inferred_segments(library: &MemoryLibrary, part: &str) -> Vec<(Gender, u8, [[
     let shadow = pinned("ldcad-shadow");
     let mut inferred = InferredFeatures::new(library, shadow_vocabulary(&shadow), "p/stud.dat")
         .expect("the pinned stud measures");
-    let sixteenths = |p: Vec3| p.map(|c| (c * 16.0).round() as i64);
+    let sixteenths = |p: Vec3| p.map(|c| (c * SIXTEENTHS_PER_LDU).round() as i64);
     let inference = inferred.infer(part);
     let mut out: Vec<(Gender, u8, [[i64; 3]; 2])> = inference
         .connectors

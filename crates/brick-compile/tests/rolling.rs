@@ -6,6 +6,7 @@ use brick_compile::compile::{rolling_mode_from_studs, stud_primitives_from_table
 use brick_compile::rolling::RollingSurface;
 use brick_compile::{compile_part, CompileOptions, Library, Lod, TechnicPrimitives};
 use brick_math::trig::{cos, sin};
+use brick_math::units::SIXTEENTHS_PER_LDU;
 use common::{fixture_library, MemoryLibrary};
 use serde_json::{json, Value};
 
@@ -368,7 +369,7 @@ fn options<L: Library>(library: &L, lod: Lod) -> CompileOptions {
 }
 
 fn sixteenths(ldu: f64) -> i32 {
-    (ldu * 16.0) as i32
+    (ldu * f64::from(SIXTEENTHS_PER_LDU)) as i32
 }
 
 fn surface(axis: usize, at: [f64; 2], from: f64, to: f64, radii: [f64; 2]) -> RollingSurface {
