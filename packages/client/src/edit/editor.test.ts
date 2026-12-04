@@ -13778,14 +13778,15 @@ it("holds a user's own MILS corner's raised R40 curves, which lie on its 16 × 1
     new BundleDirectoryFetcher(),
     [],
     (bound) =>
-      bound
-        .rebind(MODEL_IMPORTER)
-        .toConstantValue(
-          new InThreadModelImporter(
-            bound.get(PART_BUNDLE_LOADER),
-            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
-          ),
-        ),
+      bound.rebind(MODEL_IMPORTER).toConstantValue(
+        new InThreadModelImporter(
+          bound.get(PART_BUNDLE_LOADER),
+          servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+        ).declaringOutsideParts([
+          { file: "my-mils-corner.ldr", part: MILS_DECK_PLATE },
+          { file: "my-mils-plain.ldr", part: MILS_DECK_PLATE },
+        ]),
+      ),
   );
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 1920, maxZ: 640 });
@@ -13903,7 +13904,7 @@ it("never counts the studs of a model a lift sets aside as support: a user's bas
           new InThreadModelImporter(
             bound.get(PART_BUNDLE_LOADER),
             servedConnectors(bound.get(PART_BUNDLE_LOADER)),
-          ),
+          ).declaringOutsideParts([{ file: "my-stepped-plate.ldr", part: MILS_DECK_PLATE }]),
         ),
   );
   const plans = container.get(PLAN_SERVICE);
@@ -13960,7 +13961,7 @@ it("lays a 9V curve held over a user's own MILS module's studded plates on the c
         new InThreadModelImporter(
           bound.get(PART_BUNDLE_LOADER),
           servedConnectors(bound.get(PART_BUNDLE_LOADER)),
-        ),
+        ).declaringOutsideParts([{ file: "my-mils-plain.ldr", part: MILS_DECK_PLATE }]),
       ),
   );
   const plain = await importUserFile(
@@ -14012,7 +14013,7 @@ it("offers a user's own 16 × 16 plate held over another one plate up, where its
           new InThreadModelImporter(
             bound.get(PART_BUNDLE_LOADER),
             servedConnectors(bound.get(PART_BUNDLE_LOADER)),
-          ),
+          ).declaringOutsideParts([{ file: "my-sixteen-plate.ldr", part: MILS_DECK_PLATE }]),
         ),
   );
   const plate = await importUserFile(
