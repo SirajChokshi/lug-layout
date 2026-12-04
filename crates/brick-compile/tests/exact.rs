@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use brick_compile::circle::{covers_circle, span, Bearing, Direction};
-use brick_compile::exact::{Decimal, Exact};
+use brick_math::exact::{Decimal, Exact};
 use serde_json::Value;
 
 fn exact(text: &str) -> Exact {
