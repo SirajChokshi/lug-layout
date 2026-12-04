@@ -18,7 +18,7 @@ pub const WORK_PENDING: i32 = -54;
 pub const NO_CHECK: i32 = -55;
 const EDGE_BIN_STEPS: f64 = 2.0;
 
-const ROUTE_WORDS: usize = 2 * (ZETA_COEFFICIENTS + 1) + 2;
+pub(crate) const ROUTE_WORDS: usize = 2 * (ZETA_COEFFICIENTS + 1) + 2;
 const ROUTE_FLOATS: usize = 5;
 const SEGMENT_FLOATS: usize = 3;
 const SEGMENT_ARC: f64 = 1.0;
@@ -61,6 +61,12 @@ impl<'a, T: Copy> Reader<'a, T> {
         Reader { items, at: 0 }
     }
 
+    fn holds(&self, count: usize, each: usize) -> bool {
+        count
+            .checked_mul(each)
+            .is_some_and(|items| items <= self.items.len() - self.at)
+    }
+
     fn take(&mut self, count: usize) -> Option<&'a [T]> {
         let taken = self.items.get(self.at..self.at.checked_add(count)?)?;
         self.at += count;
@@ -96,6 +102,9 @@ fn routes_of(
     words: &mut Reader<'_, u32>,
     floats: &mut Reader<'_, f64>,
 ) -> Option<Vec<Route>> {
+    if !words.holds(count, ROUTE_WORDS) || !floats.holds(count, ROUTE_FLOATS) {
+        return None;
+    }
     let mut routes = Vec::with_capacity(count);
     for _ in 0..count {
         let record = words.take(ROUTE_WORDS)?;
@@ -107,6 +116,9 @@ fn routes_of(
         let band = rail(record_floats)?;
         let frame = [record_floats[3], record_floats[4]];
         if !(frame[0].is_finite() && frame[1].is_finite()) {
+            return None;
+        }
+        if !floats.holds(segments, SEGMENT_FLOATS) {
             return None;
         }
         let mut shapes = Vec::with_capacity(segments);
@@ -134,6 +146,9 @@ fn routes_of(
 }
 
 fn boxes_of(count: usize, floats: &mut Reader<'_, f64>) -> Option<Vec<LocalBox>> {
+    if !floats.holds(count, BOX_FLOATS) {
+        return None;
+    }
     let mut boxes = Vec::with_capacity(count);
     for _ in 0..count {
         let b = floats.take(BOX_FLOATS)?;
@@ -269,6 +284,9 @@ impl State {
         };
         let mut words = Reader::new(&self.words);
         let mut floats = Reader::new(&self.floats);
+        if !words.holds(trains, SECTION_WORDS) {
+            return BAD_ENVELOPE_STAGING;
+        }
         let mut parsed = Vec::with_capacity(trains);
         let edges = track.edges().len();
         for _ in 0..trains {
@@ -316,7 +334,10 @@ impl State {
     }
 
     pub fn envelope_check(&mut self, handle: u32, boxes: usize, budget: u32, units: u32) -> i32 {
-        let Some(staged) = self.floats.get(..boxes * BOX_FLOATS) else {
+        let Some(staged) = boxes
+            .checked_mul(BOX_FLOATS)
+            .and_then(|floats| self.floats.get(..floats))
+        else {
             return BAD_ENVELOPE_STAGING;
         };
         let obstacles: Vec<WorldBox> = staged

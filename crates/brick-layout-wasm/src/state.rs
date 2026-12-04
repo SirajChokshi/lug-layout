@@ -407,6 +407,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::envelope::{BAD_ENVELOPE_STAGING, ROUTE_WORDS};
     use crate::track::{Begin, BAD_TRACK_STAGING, ENDS_FLOATS, KIT_HEADER_FLOATS, NO_RUN};
     use brick_layout::connector_words::{encode, WordsError, CONNECTOR_WORDS_FORMAT};
     use brick_layout::face::RecordFace;
@@ -950,5 +951,48 @@ mod tests {
         let no_runs = [NO_RUN, 0];
         state.words[..no_runs.len()].copy_from_slice(&no_runs);
         assert!(state.closure_begin(begin_on(kit, clearance, studless_tops, no_runs.len())) >= 0);
+    }
+
+    const MORE_THAN_STAGED: u32 = 1_000_000;
+    const STAGED_ENVELOPE_ITEMS: usize = 64;
+    const BODY_BOXES_WORD: usize = 5;
+
+    fn refused_without_reserving_per_item(what: &str, (status, bytes): (i32, usize)) {
+        assert!(
+            status == BAD_ENVELOPE_STAGING && bytes < MORE_THAN_STAGED as usize,
+            "{what}: status {status} after allocating {bytes} bytes"
+        );
+    }
+
+    #[test]
+    fn refuses_envelope_staging_counting_more_routes_segments_trains_or_boxes_than_it_holds_without_reserving_for_them(
+    ) {
+        let mut state = State::new(None);
+        state.words(STAGED_ENVELOPE_ITEMS);
+        state.floats(STAGED_ENVELOPE_ITEMS);
+        let many = MORE_THAN_STAGED as usize;
+        refused_without_reserving_per_item(
+            "routes past the words",
+            bytes_allocated_by(|| state.guideway_new(many, 0)),
+        );
+        state.words[ROUTE_WORDS - 1] = MORE_THAN_STAGED;
+        refused_without_reserving_per_item(
+            "segments past the floats",
+            bytes_allocated_by(|| state.guideway_new(1, 0)),
+        );
+        state.words[..ROUTE_WORDS].fill(0);
+        let guideway = state.guideway_new(0, 0);
+        assert!(guideway >= 0);
+        refused_without_reserving_per_item(
+            "trains past the words",
+            bytes_allocated_by(|| state.envelope_new(guideway as u32, many)),
+        );
+        state.words[BODY_BOXES_WORD] = MORE_THAN_STAGED;
+        refused_without_reserving_per_item(
+            "boxes past the floats",
+            bytes_allocated_by(|| state.envelope_new(guideway as u32, 1)),
+        );
+        state.words[BODY_BOXES_WORD] = 0;
+        assert!(state.envelope_new(guideway as u32, 0) >= 0);
     }
 }
