@@ -207,9 +207,7 @@ const colors = new ColorTable(colorSource);
 colors.indexOfCode(index.colors[0]?.code ?? 0);
 backend.setPalette({
   detailed: { parts: palette.parts, studPrimitives: await loader.loadStudPrimitives(LOD) },
-  colorsSrgb: colors.toSrgb(),
-  colorsAlpha: colors.toAlpha(),
-  colorsEdgeSrgb: colors.toEdgeSrgb(),
+  colors: colors.toPaletteColors(),
   ldrawColors: ldrawColors(colorSource),
 });
 backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX);
