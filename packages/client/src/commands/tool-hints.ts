@@ -1,4 +1,5 @@
 import { STUD_LDU } from "@brr/math";
+import type { PieceKind } from "@brr/schema/bundle";
 import { MAX_FILL_TILES, type FillView } from "../edit/fill-tool.ts";
 import type {
   CouplingView,
@@ -39,6 +40,7 @@ import type {
   UnjoinedEndView,
 } from "../edit/track-extension.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
+import type { NamedPieceCount, PieceCount } from "../edit/track-drag.ts";
 import type { ShellMode } from "./shell-mode.ts";
 import type { NoteToolView } from "../notes/note-edit-session.ts";
 import type { NoteToolKind } from "../notes/note-tool.ts";
@@ -309,24 +311,66 @@ function withLaidOverhangs(
   return warned(shown, `${counted(overhangs, "piece overhangs", "pieces overhang")} the tables`);
 }
 
-function smartDetail(detail: string | null, replaces: number, noFit: NoFit | null): string | null {
-  const parts = [
-    detail,
-    replaces > 0 ? replacedText(replaces, 0) : null,
-    noFit === null ? null : smartSaid(noFitText(noFit)),
-  ];
+function smartDetail(
+  detail: string | null,
+  lifted: string | null,
+  noFit: NoFit | null,
+): string | null {
+  const parts = [detail, lifted, noFit === null ? null : smartSaid(noFitText(noFit))];
   const shown = parts.filter((part): part is string => part !== null);
   return shown.length === 0 ? null : shown.join("; ");
 }
 
+const PIECE_KIND_NOUNS: Readonly<Record<PieceKind, readonly [string, string]>> = {
+  straight: ["straight", "straights"],
+  curve: ["curve", "curves"],
+  switch: ["switch", "switches"],
+  crossing: ["crossing", "crossings"],
+};
+
+const PIECE_KIND_ORDER = Object.keys(PIECE_KIND_NOUNS);
+
+function byKind<T extends PieceCount>(counts: ReadonlyArray<T>): ReadonlyArray<T> {
+  return counts.toSorted(
+    (a, b) => PIECE_KIND_ORDER.indexOf(a.kind) - PIECE_KIND_ORDER.indexOf(b.kind),
+  );
+}
+
+function kindText({ kind, count }: PieceCount): string {
+  const [one, many] = PIECE_KIND_NOUNS[kind];
+  return counted(count, one, many);
+}
+
+function namedText({ kind, part, count }: NamedPieceCount): string {
+  const [one, many] = PIECE_KIND_NOUNS[kind];
+  return count === 1 ? `${one} ${part}` : `${count} ${many} ${part}`;
+}
+
+function listText(items: ReadonlyArray<string>): string {
+  const last = items.at(-1) ?? "";
+  return items.length < 2 ? last : `${items.slice(0, -1).join(", ")} and ${last}`;
+}
+
+function layingTitle({ smart, pieces: count }: TrackDragView): string {
+  if (smart === null) return `Laying ${pieces(count)}`;
+  const named = byKind(smart.inserted).map(namedText);
+  return `Laying ${listText([...named, ...byKind(smart.leads).map(kindText)])}`;
+}
+
+function liftedText({ smart, replaces }: TrackDragView): string | null {
+  if (smart !== null) return `replaces ${listText(byKind(smart.lifted).map(kindText))}`;
+  return replaces > 0 ? replacedText(replaces, 0) : null;
+}
+
 function dragView(drag: TrackDragView, fit: TableFitCounts): Omit<HintView, "hints"> {
-  const title = `Laying ${pieces(drag.pieces)}`;
+  const title = layingTitle(drag);
   const refused = "Nothing to lay";
-  const { replaces, noFit } = drag;
+  const lifted = liftedText(drag);
+  const { noFit } = drag;
   switch (drag.closure) {
     case "exact":
       return withTableFit(
-        { tone: "track", title, detail: smartDetail("joins exactly", replaces, noFit) },
+        { tone: "track", title, detail: smartDetail("joins exactly", lifted, noFit) },
         fit,
       );
     case "impossible":
@@ -348,14 +392,11 @@ function dragView(drag: TrackDragView, fit: TableFitCounts): Omit<HintView, "hin
       if (drag.blocked) {
         const stops = `stops short: would ${trackBlockText(drag.blocked)}`;
         return withTableFit(
-          { tone: "warn", title, detail: smartDetail(stops, replaces, noFit) },
+          { tone: "warn", title, detail: smartDetail(stops, lifted, noFit) },
           fit,
         );
       }
-      return withTableFit(
-        { tone: "track", title, detail: smartDetail(null, replaces, noFit) },
-        fit,
-      );
+      return withTableFit({ tone: "track", title, detail: smartDetail(null, lifted, noFit) }, fit);
     default: {
       const unhandled: never = drag.closure;
       throw new Error(`unhandled closure ${String(unhandled)}`);
