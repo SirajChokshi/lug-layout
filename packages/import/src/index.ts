@@ -66,7 +66,12 @@ export {
   type LibraryFilesSource,
   type ListedFiles,
 } from "./library-listing.ts";
-export { layoutParts, type LayoutPart } from "./layout-parts.ts";
+export {
+  layoutParts,
+  type AuthoredPlacement,
+  type AuthoredTurn,
+  type LayoutPart,
+} from "./layout-parts.ts";
 export {
   bundlePartId,
   ModelImportEngine,

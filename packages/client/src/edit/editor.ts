@@ -131,7 +131,7 @@ import {
   type WorldBox,
 } from "@brr/render";
 import { issueText, type Decoded, type Issue } from "@brr/schema/decode";
-import type { ImportReport, LayoutPart, StudioReport } from "@brr/import";
+import type { AuthoredPlacement, ImportReport, LayoutPart, StudioReport } from "@brr/import";
 import {
   BASE_LAYER_ID,
   importRef,
@@ -280,6 +280,7 @@ import {
   type ViewUpdate,
 } from "./placed-chunks.ts";
 import { modelKey, pieceKey, trainKey, withActivePlan } from "./kept-selection.ts";
+import { unseatedReason } from "./layout-reasons.ts";
 import type { Placeable } from "./placeable.ts";
 import {
   AssistSession,
@@ -615,7 +616,8 @@ export type ModelImportStatus =
   | "placeable"
   | "check-failed"
   | "refused"
-  | "held";
+  | "held"
+  | "opened";
 
 export interface NotRunningModelView {
   readonly item: string;
@@ -1529,6 +1531,19 @@ function liesUnder(model: PlacedModel, topLdu: number): boolean {
 interface LayoutPiece {
   readonly refId: number;
   readonly placeable: Placeable;
+  readonly placedAt: AuthoredPlacement | null;
+}
+
+interface UnplacedPiece {
+  readonly part: LayoutPart;
+  readonly reason: string;
+  readonly noLattice: boolean;
+}
+
+function unplacedText({ part, reason, noLattice }: UnplacedPiece, anchor?: LayoutPiece): string {
+  const placement = anchor && { label: anchor.placeable.label, placedAt: anchor.placedAt };
+  const unseated = noLattice ? unseatedReason(part.placedAt, placement ?? null) : null;
+  return `${part.name}: ${unseated ?? reason}`;
 }
 
 interface LayoutMembers {
@@ -2603,7 +2618,7 @@ export class Editor implements IEditor, IEditedWorld {
         if (announced) {
           this.update({ modelImport: { ...reported, status: "refused", reason: outcome.refusal } });
         }
-        return { kind: "refused", reason: outcome.refusal };
+        return { kind: "refused", reason: outcome.refusal, noLattice: true };
       }
       case "placeable": {
         const refId = this.catalog.itemRefId(outcome.item.id);
@@ -3076,14 +3091,17 @@ export class Editor implements IEditor, IEditedWorld {
       return false;
     }
     const pieces: LayoutPiece[] = [];
-    const unplaced: string[] = [];
+    const unplaced: UnplacedPiece[] = [];
     for (const part of parts) {
       const piece = await this.layoutPiece(part);
-      if (typeof piece === "string") unplaced.push(`${part.name}: ${piece}`);
+      if ("reason" in piece) unplaced.push(piece);
       else pieces.push(piece);
     }
     const { members, offLattice, leftOut } = layoutMembers(pieces, this.layers.activeLayer());
-    const omitted = [...unplaced, ...leftOut].join("; ");
+    const anchor = layoutAnchor(pieces);
+    const omitted = [...unplaced.map((piece) => unplacedText(piece, anchor)), ...leftOut].join(
+      "; ",
+    );
     const [frame] = members;
     if (!frame) {
       const reason = omitted === "" ? NOTHING_DRAWN : omitted;
@@ -3111,13 +3129,15 @@ export class Editor implements IEditor, IEditedWorld {
     return true;
   }
 
-  private async layoutPiece(part: LayoutPart): Promise<LayoutPiece | string> {
+  private async layoutPiece(part: LayoutPart): Promise<LayoutPiece | UnplacedPiece> {
     const bytes = new TextEncoder().encode(part.text);
     const added = await this.session.addModelFile({ name: part.name, bytes }, "quiet");
-    if (added.kind === "refused") return added.reason;
+    if (added.kind === "refused") {
+      return { part, reason: added.reason, noLattice: added.noLattice === true };
+    }
     const refId = this.catalog.itemRefId(added.item);
     if (refId === null) throw new Error(`${added.item} isn't in the catalog`);
-    return { refId, placeable: this.placeableAt(refId) };
+    return { refId, placeable: this.placeableAt(refId), placedAt: part.placedAt };
   }
 
   private requestMeshes(placeable: Placeable): void {
@@ -8263,7 +8283,7 @@ export class Editor implements IEditor, IEditedWorld {
   async reload(stored: StoredContents): Promise<ReadonlyArray<Issue>> {
     const kept = new Set(this.selection.members.map((member) => this.memberKey(member)));
     const pivot = this.selection.rememberedPivot;
-    const issues = await this.load({
+    const issues = await this.loadContents({
       ...stored,
       plans: withActivePlan(stored.plans, this.plans.activePlanId()),
     });
@@ -8309,7 +8329,27 @@ export class Editor implements IEditor, IEditedWorld {
     return members;
   }
 
-  async load(stored: StoredContents): Promise<ReadonlyArray<Issue>> {
+  async load(stored: StoredContents, worldName: string): Promise<ReadonlyArray<Issue>> {
+    const issues = await this.loadContents(stored);
+    if (issues.length === 0) this.reportOffLattice(worldName);
+    return issues;
+  }
+
+  private reportOffLattice(worldName: string): void {
+    const offLattice = this.placed.models().flatMap(({ placeable, handle }) => {
+      const off = offLatticeText(placeable.label, handle.x, handle.z);
+      return off === null ? [] : [off];
+    });
+    if (offLattice.length > 0) {
+      const reason = `Kept as authored, off the stud grid: ${offLattice.join("; ")}.`;
+      const opened = { file: worldName, item: null, report: null, studio: null } as const;
+      this.update({ modelImport: { ...opened, status: "opened", reason } });
+    } else if (this.state.modelImport?.status === "opened") {
+      this.update({ modelImport: null });
+    }
+  }
+
+  private async loadContents(stored: StoredContents): Promise<ReadonlyArray<Issue>> {
     await this.ensureStoredPlaceables(stored);
     const restored = this.restore(stored);
     if (!restored.ok) return restored.issues;
