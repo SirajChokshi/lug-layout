@@ -71,6 +71,7 @@ const JIT_WARMUP_CYCLES = 1000;
 const WARMUP_CYCLES = 200;
 const CYCLES = 200;
 const CONTROL_WINDOW_LIMIT = 16;
+const INLINING_OFF: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
 const COST_WINDOWS = 11;
 const REGION_EDITS = 21;
 const SETTLE_MS = 50;
@@ -1590,6 +1591,12 @@ function probeTable(rows: ReadonlyArray<ProbeRow>): string[] {
 }
 
 const mode = process.argv[2] ?? "all";
+const missingFlags = INLINING_OFF.filter((flag) => !process.execArgv.includes(flag));
+if ((mode === "all" || mode === "probe") && missingFlags.length > 0) {
+  throw new Error(
+    `the allocation probe measures with inlining off, so it needs node ${missingFlags.join(" ")}; run it through pnpm --filter @brr/client bench:plan-sync`,
+  );
+}
 const ids = new Ids();
 const track = await loadTrack();
 const { drawing } = track;
