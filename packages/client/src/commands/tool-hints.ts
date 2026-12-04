@@ -232,10 +232,10 @@ export function lowClearanceText({ train, needPlates, hasPlates }: TrackLowClear
   return `too low: ${train} needs ${needPlates} plates, has ${hasPlates}`;
 }
 
-function warned(shown: Omit<HintView, "hints">, warning: string): Omit<HintView, "hints"> {
+function cautioned(shown: Omit<HintView, "hints">, warning: string): Omit<HintView, "hints"> {
   return {
     ...shown,
-    tone: "warn",
+    tone: shown.tone === "warn" ? "warn" : "caution",
     detail: shown.detail === null ? warning : `${shown.detail}; ${warning}`,
   };
 }
@@ -247,13 +247,13 @@ function withTableFit(
   { overhangs, seams }: TableFitCounts,
 ): Omit<HintView, "hints"> {
   const overhanging =
-    overhangs === 0 ? shown : warned(shown, `${pieces(overhangs)} would overhang the tables`);
-  return seams === 0 ? overhanging : warned(overhanging, `${pieces(seams)} would cross a seam`);
+    overhangs === 0 ? shown : cautioned(shown, `${pieces(overhangs)} would overhang the tables`);
+  return seams === 0 ? overhanging : cautioned(overhanging, `${pieces(seams)} would cross a seam`);
 }
 
 function withHangs(shown: Omit<HintView, "hints">, hangs: number): Omit<HintView, "hints"> {
   if (hangs === 0) return shown;
-  return warned(
+  return cautioned(
     shown,
     `${pieces(hangs)} would hang off the edge of what's under ${hangs === 1 ? "it" : "them"}`,
   );
@@ -264,7 +264,7 @@ function withLaidOverhangs(
   overhangs: number,
 ): Omit<HintView, "hints"> {
   if (overhangs === 0) return shown;
-  return warned(shown, `${counted(overhangs, "piece overhangs", "pieces overhang")} the tables`);
+  return cautioned(shown, `${counted(overhangs, "piece overhangs", "pieces overhang")} the tables`);
 }
 
 function smartDetail(detail: string | null, replaces: number, noFit: NoFit | null): string | null {
@@ -522,7 +522,7 @@ function heldPieceView(track: TrackView): HintView | null {
   const shown = withHangs(
     withTableFit(
       {
-        tone: blocked || outOfStep !== null ? "warn" : "place",
+        tone: blocked ? "warn" : outOfStep !== null ? "caution" : "place",
         title: `${held.onLaid ? "Laid" : "Holding"} ${held.label}`,
         detail: fit !== null && outOfStep !== null ? `${fit}; ${outOfStep}` : (outOfStep ?? fit),
       },
@@ -601,10 +601,10 @@ function releaseMessage(
       detail: unsupported ? `${withheld}; ${unsupported}` : withheld,
     };
   }
-  if (unsupported) return { tone: "warn", title: "Laid unsupported", detail: unsupported };
+  if (unsupported) return { tone: "caution", title: "Laid unsupported", detail: unsupported };
   if (track.lastLowClearance) {
     return {
-      tone: "warn",
+      tone: "caution",
       title: "Laid too low",
       detail: lowClearanceText(track.lastLowClearance),
     };
