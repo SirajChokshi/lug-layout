@@ -1,13 +1,7 @@
-import { inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { encodePng, readPngHeader } from "./png.ts";
-import {
-  INHERIT_COLOR,
-  renderThumbnail,
-  THUMBNAIL_PX,
-  type Mesh,
-  type ThumbnailScene,
-} from "./rasterizer.ts";
+import { INHERIT_COLOR, type PartMesh } from "../part-bundle.ts";
+import { encodePng } from "./png.ts";
+import { renderThumbnail, THUMBNAIL_PX, type ThumbnailScene } from "./rasterizer.ts";
 
 const RED = 4;
 const TRANS_CLEAR = 47;
@@ -25,7 +19,7 @@ const FACES: ReadonlyArray<readonly [number, number, number]> = [
   [0, 0, -1],
 ];
 
-function cube(): Mesh {
+function cube(): PartMesh {
   const positions: number[] = [];
   const normals: number[] = [];
   const indices: number[] = [];
@@ -77,17 +71,51 @@ function paeth(a: number, b: number, c: number): number {
   return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
 }
 
-function decodePng(png: Buffer): Uint8Array {
-  const { width, height } = readPngHeader(png, "thumbnail");
-  const idat: Buffer[] = [];
+async function streamed(
+  bytes: Uint8Array<ArrayBuffer>,
+  transform: CompressionStream | DecompressionStream,
+) {
+  const stream = new Blob([bytes]).stream().pipeThrough(transform);
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+async function zlibDeflate(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
+  return streamed(bytes, new CompressionStream("deflate"));
+}
+
+interface PngChunk {
+  readonly type: string;
+  readonly bytes: Uint8Array;
+  readonly data: Uint8Array;
+}
+
+function pngChunks(png: Uint8Array): ReadonlyArray<PngChunk> {
+  const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+  const chunks: PngChunk[] = [];
   for (let at = 8; at < png.length;) {
-    const length = png.readUInt32BE(at);
-    if (png.toString("ascii", at + 4, at + 8) === "IDAT") {
-      idat.push(png.subarray(at + 8, at + 8 + length));
-    }
+    const length = view.getUint32(at);
+    const type = new TextDecoder().decode(png.subarray(at + 4, at + 8));
+    chunks.push({
+      type,
+      bytes: png.subarray(at, at + length + 12),
+      data: png.subarray(at + 8, at + 8 + length),
+    });
     at += length + 12;
   }
-  const raw = inflateSync(Buffer.concat(idat));
+  return chunks;
+}
+
+async function decodePng(png: Uint8Array): Promise<Uint8Array> {
+  const chunks = pngChunks(png);
+  const header = chunks.find((chunk) => chunk.type === "IHDR")?.data ?? new Uint8Array(13);
+  const headerView = new DataView(header.buffer, header.byteOffset, header.byteLength);
+  const width = headerView.getUint32(0);
+  const height = headerView.getUint32(4);
+  const idat = chunks.filter((chunk) => chunk.type === "IDAT").map((chunk) => chunk.data.slice());
+  const raw = await streamed(
+    new Uint8Array(await new Blob(idat).arrayBuffer()),
+    new DecompressionStream("deflate"),
+  );
   const stride = width * 4;
   const out = new Uint8Array(stride * height);
   for (let y = 0; y < height; y++) {
@@ -109,10 +137,8 @@ function decodePng(png: Buffer): Uint8Array {
 describe("renderThumbnail", () => {
   const centre = THUMBNAIL_PX / 2;
 
-  it("renders the same PNG bytes every time", () => {
-    const first = encodePng(THUMBNAIL_PX, THUMBNAIL_PX, renderThumbnail(scene(RED), COLORS));
-    const second = encodePng(THUMBNAIL_PX, THUMBNAIL_PX, renderThumbnail(scene(RED), COLORS));
-    expect(first.equals(second)).toBe(true);
+  it("renders the same pixels every time", () => {
+    expect(renderThumbnail(scene(RED), COLORS)).toEqual(renderThumbnail(scene(RED), COLORS));
   });
 
   it("draws the item opaque in its colour on a transparent background", () => {
@@ -134,10 +160,17 @@ describe("renderThumbnail", () => {
     expect(() => renderThumbnail(scene(RED + 1), COLORS)).toThrow("LDConfig has no colour 5");
   });
 
-  it("encodes a PNG that decodes to the rendered pixels", () => {
+  it("encodes a PNG that decodes to the rendered pixels", async () => {
     const rgba = renderThumbnail(scene(RED), COLORS);
-    const png = encodePng(THUMBNAIL_PX, THUMBNAIL_PX, rgba);
-    expect(readPngHeader(png, "thumbnail")).toEqual({ width: THUMBNAIL_PX, height: THUMBNAIL_PX });
-    expect(decodePng(png)).toEqual(rgba);
+    const png = await encodePng(THUMBNAIL_PX, THUMBNAIL_PX, rgba, zlibDeflate);
+    expect(pngChunks(png).map((chunk) => chunk.type)).toEqual(["IHDR", "IDAT", "IEND"]);
+    expect(await decodePng(png)).toEqual(rgba);
+  });
+
+  it("closes the PNG with the IEND chunk and checksum the PNG specification gives", async () => {
+    const png = await encodePng(1, 1, new Uint8Array(4), zlibDeflate);
+    expect([...(pngChunks(png).at(-1)?.bytes ?? [])]).toEqual([
+      0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ]);
   });
 });
