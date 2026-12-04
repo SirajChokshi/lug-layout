@@ -1,4 +1,6 @@
-use crate::lattice::{model_lattice_by, LatticeError, LatticeInstance, ModelLattice, StudPhases};
+use crate::lattice::{
+    framed_by_origin, model_lattice_by, LatticeError, LatticeInstance, ModelLattice, StudPhases,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StudIntrusion {
@@ -63,6 +65,14 @@ pub trait SeatProbe {
     fn seats(&self, phase: [u32; 2], floor_y: f64) -> bool;
 
     fn intrusions(&self, phase: [u32; 2], floor_y: f64) -> Vec<StudIntrusion>;
+
+    fn takes_studs(&self) -> bool {
+        true
+    }
+
+    fn seats_where_taken(&self, phase: [u32; 2], floor_y: f64) -> bool {
+        self.seats(phase, floor_y)
+    }
 }
 
 pub fn seat(instances: &[LatticeInstance], probe: &impl SeatProbe) -> Seating {
@@ -82,6 +92,17 @@ pub fn seat_by(
         }
         !seats
     });
+    let lattice = match lattice {
+        Err(LatticeError::NoIntegerPhase) if probe.takes_studs() => {
+            model_lattice_by(instances, phases, |phase, floor_y| {
+                !probe.seats_where_taken(phase, floor_y)
+            })
+        }
+        Err(LatticeError::NoIntegerPhase) => {
+            framed_by_origin(instances).ok_or(LatticeError::NoIntegerPhase)
+        }
+        other => other,
+    };
     let refused = refused_frames
         .into_iter()
         .map(|(phase, floor_y)| RefusedSeat {

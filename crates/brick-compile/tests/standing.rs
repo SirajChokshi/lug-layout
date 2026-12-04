@@ -296,6 +296,13 @@ const JUMPER_BENCH_BESIDE_A_CORNER_TILE: &str = "0 Custom bench beside a 2 x 2 c
 ";
 
 const HINGE_INDEX: usize = 5;
+const FRAMED_BY_ITS_ORIGIN: ([u32; 2], f64) = ([10, 10], 0.0);
+
+const BASE_WITH_A_LOW_ARM: &str =
+    "0 Custom base whose arm hangs two LDU above the ground beside it, like an open crossing gate's counterweight
+1 4 0 -8 0 1 0 0 0 1 0 0 0 1 3069b.dat
+1 15 0 -10 50 1 0 0 0 1 0 0 0 1 3069b.dat
+";
 
 const JUMPER_ROW_BESIDE_A_LOCKING_HINGE: &str =
     "0 Custom row of jumpers beside a locking hinge plate whose anti-studs share their frame
@@ -437,7 +444,10 @@ fn a_receptor_too_narrow_for_the_stud_still_votes_but_never_vouches_for_its_part
     };
 
     assert_eq!(bench.lattice(&one("91501.dat")), Some(([0, 0], -24.0)));
-    assert_eq!(bench.lattice_with(&one("91501.dat"), narrowed), None);
+    assert_eq!(
+        bench.lattice_with(&one("91501.dat"), narrowed),
+        Some(FRAMED_BY_ITS_ORIGIN)
+    );
     assert_eq!(
         bench.lattice_with(&one("3069b.dat"), narrowed),
         Some(([10, 0], -8.0))
@@ -606,6 +616,29 @@ fn the_open_freight_wagon_and_the_tanker_seat_by_their_own_studs_though_their_fi
 }
 
 #[test]
+fn a_part_that_takes_no_stud_is_framed_by_its_own_origin_and_a_base_that_takes_studs_seats_on_the_studs_it_takes(
+) {
+    let bench = Bench::new();
+    for part in ["3742.dat", "2335.dat"] {
+        let seating = bench.seating(&one(part));
+        let lattice = seating.lattice.as_ref().expect("framed, not refused");
+        assert!(lattice.framed, "{part}");
+        assert_eq!(seating.issue(), None, "{part}");
+    }
+
+    let base = bench.seating(BASE_WITH_A_LOW_ARM);
+    assert!(
+        base.refused.iter().any(|refused| refused.phase == [10, 0]),
+        "a full stud field under the arm refuses the base's frame"
+    );
+    let lattice = base.lattice.expect("seated on the studs its base takes");
+    assert_eq!(
+        (lattice.phase, lattice.phase_layer_y, lattice.framed),
+        ([10, 0], 0.0, false)
+    );
+}
+
+#[test]
 fn a_model_whose_anti_studs_sit_a_quarter_ldu_off_the_studs_above_them_is_framed_by_the_anti_studs_it_stands_on(
 ) {
     let model = "0 Two 2 x 2 tiles, and a 2 x 2 plate lying on one a quarter LDU off it
@@ -684,5 +717,20 @@ fn a_real_omr_figure_seats_whole_and_by_its_legs_and_head_alone_where_its_file_p
         seated(OMR_FIGURE_HEAD),
         ([15, 0], 1, 1),
         "its head alone, by its stud"
+    );
+}
+
+const LEG_OFF_THE_GRID: &str = "0 Custom leg its file puts off the grid, its foot taking a stud
+1 2 -5.2707 0 0 1 0 0 0 1 0 0 0 1 3816.dat
+";
+
+#[test]
+fn a_model_whose_receptors_take_studs_is_not_framed_by_its_origin_where_its_file_puts_them_off_the_grid(
+) {
+    let seating = Bench::new().seating(LEG_OFF_THE_GRID);
+    assert!(
+        seating.lattice.is_err(),
+        "framed where its file puts it: {:?}",
+        seating.lattice
     );
 }
