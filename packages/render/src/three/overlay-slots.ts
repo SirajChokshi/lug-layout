@@ -1,11 +1,16 @@
 import {
   attribute,
   cameraViewMatrix,
+  fract,
+  length,
   mat3,
   mat4,
   normalLocal,
   positionLocal,
+  select,
+  step,
   varying,
+  vec4,
 } from "three/tsl";
 import {
   InstancedInterleavedBuffer,
@@ -42,6 +47,19 @@ function slotWorld(): Node<"mat4"> {
     attribute(column2, "vec4"),
     attribute(column3, "vec4"),
   );
+}
+
+export function slotLengthwiseLdu(): Node<"float"> {
+  const [column0, , column2] = SLOT_WORLD;
+  const placed = slotWorld().mul(vec4(positionLocal, 1)).xyz;
+  const spanX = length(attribute(column0, "vec4").xyz);
+  const spanZ = length(attribute(column2, "vec4").xyz);
+  return select(spanX.greaterThanEqual(spanZ), placed.x, placed.z);
+}
+
+export function strokeShown(lengthwiseLdu: Node<"float">, rhythm: Node<"vec2">): Node<"float"> {
+  const period = rhythm.x;
+  return step(fract(lengthwiseLdu.div(period)).mul(period), rhythm.y);
 }
 
 function slotNormalMatrix(): Node<"mat3"> {
@@ -82,7 +100,11 @@ export class OverlaySlotMaterial extends MeshBasicNodeMaterial {
   }
 
   override setupPositionView(): Node<"vec3"> {
-    return cameraViewMatrix.mul(slotWorld()).mul(positionLocal).xyz;
+    return cameraViewMatrix.mul(slotWorld()).mul(this.slotLocalPosition()).xyz;
+  }
+
+  protected slotLocalPosition(): Node<"vec3"> {
+    return positionLocal;
   }
 }
 

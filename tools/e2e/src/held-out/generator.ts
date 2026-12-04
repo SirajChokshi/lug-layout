@@ -1,6 +1,7 @@
 import { PLATE_LDU, STUD_LDU } from "@brr/math";
 import type { BundleColor, ManifestPart } from "@brr/schema/bundle";
 import type { Assembly, AssemblyPart, Vec3 } from "./assembly.ts";
+import type { ProducedColorsOf } from "./produced-elements.ts";
 import {
   holeLines,
   pinFrame,
@@ -39,6 +40,11 @@ export interface PinBlock {
   readonly frame: PinFrame;
 }
 
+export interface ElementColors {
+  readonly opaque: ReadonlyArray<number>;
+  readonly translucent: ReadonlyArray<number>;
+}
+
 export interface BlockPools {
   readonly baseplates: ReadonlyArray<Block>;
   readonly plates: ReadonlyArray<Block>;
@@ -46,7 +52,7 @@ export interface BlockPools {
   readonly tiles: ReadonlyArray<Block>;
   readonly technicBricks: ReadonlyArray<Block>;
   readonly pins: ReadonlyArray<PinBlock>;
-  readonly colors: ReadonlyArray<number>;
+  readonly elementColors: ReadonlyMap<string, ElementColors>;
 }
 
 export interface PoolCandidate {
@@ -93,6 +99,7 @@ export interface ModulePair {
 
 const QUARTER_TURNS = 4;
 const OPAQUE = 255;
+const TRANSLUCENT_STREAM = 0x9e3779b9;
 const UINT32_RANGE = 2 ** 32;
 const PLAIN_BASEPLATE = /^Baseplate\s+\d+ x\s+\d+( with Square Corners)?$/u;
 const PLAIN_PLATE = /^Plate\s+\d+ x\s+\d+$/u;
@@ -150,6 +157,10 @@ export class SeededRandom {
 
   between(low: number, high: number): number {
     return low + this.int(high - low + 1);
+  }
+
+  fork(salt: number): SeededRandom {
+    return new SeededRandom(this.state ^ salt);
   }
 
   pick<T>(items: ReadonlyArray<T>): T {
@@ -248,11 +259,39 @@ export function producedColors(
   return [...produced].toSorted((a, b) => a - b);
 }
 
-export function blockPools(
-  candidates: ReadonlyArray<PoolCandidate>,
-  parts: Iterable<ManifestPart>,
+function referenceOf(part: ManifestPart): string {
+  return part.path.replace(LIBRARY_PART_PREFIX, "");
+}
+
+function elementColorsOf(
+  part: ManifestPart,
   colors: ReadonlyArray<BundleColor>,
+  producedOf: ProducedColorsOf,
+): ElementColors | null {
+  const alphas = new Map(colors.map((color) => [color.code, color.alpha]));
+  const produced = [...new Set(producedOf(part.id))]
+    .filter((code) => alphas.has(code))
+    .toSorted((a, b) => a - b);
+  if (produced.length === 0) return null;
+  return {
+    opaque: produced.filter((code) => alphas.get(code) === OPAQUE),
+    translucent: produced.filter((code) => alphas.get(code) !== OPAQUE),
+  };
+}
+
+export function blockPools(
+  allCandidates: ReadonlyArray<PoolCandidate>,
+  colors: ReadonlyArray<BundleColor>,
+  producedOf: ProducedColorsOf,
 ): BlockPools {
+  const elementColors = new Map<string, ElementColors>();
+  for (const candidate of allCandidates) {
+    const produced = elementColorsOf(candidate.part, colors, producedOf);
+    if (produced) elementColors.set(referenceOf(candidate.part), produced);
+  }
+  const candidates = allCandidates.filter((candidate) =>
+    elementColors.has(referenceOf(candidate.part)),
+  );
   const pool = (title: RegExp, stacked: boolean, requireStuds: boolean): Block[] =>
     candidates.flatMap((candidate) => {
       if (!title.test(candidate.part.title)) return [];
@@ -275,10 +314,12 @@ export function blockPools(
       block.holes.some((hole) => isHorizontal(hole.axis)),
     ),
     pins,
-    colors: producedColors(parts, colors),
+    elementColors,
   };
   for (const [name, items] of Object.entries(pools)) {
-    if (items.length === 0) throw new Error(`the bundle offers the generator no ${name}`);
+    if ((Array.isArray(items) ? items.length : items.size) === 0) {
+      throw new Error(`the bundle offers the generator no ${name}`);
+    }
   }
   return pools;
 }
@@ -387,14 +428,17 @@ class Build {
   private readonly heights: Int16Array;
   private readonly keptClear: LdrawBounds[] = [];
 
+  private readonly clearRandom: SeededRandom;
+
   constructor(
     base: Block,
     private readonly random: SeededRandom,
-    private readonly colors: ReadonlyArray<number>,
+    private readonly elementColors: ReadonlyMap<string, ElementColors>,
   ) {
+    this.clearRandom = random.fork(TRANSLUCENT_STREAM);
     this.base = {
       block: base,
-      color: random.pick(colors),
+      color: this.colorOf(base.reference),
       turn: 0,
       x: 0,
       y: 0,
@@ -404,6 +448,16 @@ class Build {
     this.cellsX = base.width;
     this.cellsZ = base.depth;
     this.heights = new Int16Array(this.cellsX * this.cellsZ);
+  }
+
+  private colorOf(reference: string): number {
+    const produced = this.elementColors.get(reference);
+    if (!produced) throw new Error(`${reference} has no produced colour in the generator's pool`);
+    const { opaque, translucent } = produced;
+    const picked = this.random.pick(opaque.length > 0 ? opaque : translucent);
+    if (opaque.length === 0 || translucent.length === 0) return picked;
+    const share = translucent.length / (opaque.length + translucent.length);
+    return this.clearRandom.next() < share ? this.clearRandom.pick(translucent) : picked;
   }
 
   private fits(cellX: number, cellZ: number, sizeX: number, sizeZ: number): boolean {
@@ -450,7 +504,7 @@ class Build {
     if (this.keptClear.some((volume) => boundsOverlap(bounds, volume))) return null;
     const placed: Placed = {
       block,
-      color: this.random.pick(this.colors),
+      color: this.colorOf(block.reference),
       turn,
       x,
       y,
@@ -546,7 +600,7 @@ class Build {
       if ((frame.outward < 0 ? line.from : line.to) !== plane) continue;
       this.pins.push({
         pin,
-        color: this.random.pick(this.colors),
+        color: this.colorOf(pin.reference),
         turn: pin.frame.axis === frame.normal ? 0 : 1,
         position: pointOn(line, plane),
       });
@@ -782,14 +836,14 @@ function landscape(build: Build, pools: BlockPools, random: SeededRandom): void 
 }
 
 function milsModule(pools: BlockPools, random: SeededRandom): Build {
-  const build = new Build(squareModuleBase(pools, random), random, pools.colors);
+  const build = new Build(squareModuleBase(pools, random), random, pools.elementColors);
   build.edgeBricks(pools.technicBricks, random.between(2, 10), pools.pins);
   landscape(build, pools, random);
   return build;
 }
 
 function modular(pools: BlockPools, random: SeededRandom): Build {
-  const build = new Build(random.pick(pools.baseplates), random, pools.colors);
+  const build = new Build(random.pick(pools.baseplates), random, pools.elementColors);
   build.edgeBricks(pools.technicBricks, random.between(2, 8), []);
   for (let walls = random.between(1, 4); walls > 0; walls--) {
     build.wall(pools.bricks, random.between(1, 8));
@@ -807,7 +861,7 @@ function smallMoc(pools: BlockPools, random: SeededRandom): Build {
   const build = new Build(
     random.pick(bases.length > 0 ? bases : pools.plates),
     random,
-    pools.colors,
+    pools.elementColors,
   );
   build.scatter(
     [...pools.bricks, ...pools.plates, ...pools.tiles],
@@ -875,7 +929,7 @@ function showPhase(build: Build, pools: BlockPools, random: SeededRandom): void 
 
 export function showModule(pools: BlockPools, seed: number, author: string): ShowModule {
   const random = new SeededRandom(seed);
-  const build = new Build(squareModuleBase(pools, random), random, pools.colors);
+  const build = new Build(squareModuleBase(pools, random), random, pools.elementColors);
   build.edgeBricks(
     pools.technicBricks,
     random.between(SHOW_MODULE_MIN_EDGE_BRICKS, SHOW_MODULE_MAX_EDGE_BRICKS),
@@ -927,7 +981,7 @@ function pinnedSubject(
   random: SeededRandom,
   edge: number,
 ): { readonly build: Build; readonly onEdge: ReadonlyArray<Placed> } {
-  const build = new Build(squareModuleBase(pools, random), random, pools.colors);
+  const build = new Build(squareModuleBase(pools, random), random, pools.elementColors);
   const pin = random.pick(pools.pins);
   const onEdge: Placed[] = [];
   const wanted = random.between(1, 4);
@@ -952,7 +1006,7 @@ export function modulePair(pools: BlockPools, seed: number): ModulePair {
   subject.edgeBricks(pools.technicBricks, random.between(1, 6), []);
   landscape(subject, pools, random);
 
-  const partner = new Build(subject.base.block, random, pools.colors);
+  const partner = new Build(subject.base.block, random, pools.elementColors);
   const facing = oppositeEdge(edge);
   for (const brick of onEdge) {
     const alongCell = subject.alongCellOf(brick, edge);
@@ -982,7 +1036,7 @@ export function modulePair(pools: BlockPools, seed: number): ModulePair {
   const renamedNames = randomNames(random);
   const partnerNames = namedModule(`mils-partner-${seed}`, `MILS partner ${seed}`);
   const holedNames = namedModule(`holed-module-${seed}`, `Module ${seed} without pins`);
-  const solid = new Build(subject.base.block, random, pools.colors);
+  const solid = new Build(subject.base.block, random, pools.elementColors);
   solid.fillEdgeRow(facing, pools.bricks);
   landscape(solid, pools, random);
   const solidNames = namedModule(`solid-edge-module-${seed}`, `Module ${seed} with a solid edge`);
@@ -1160,7 +1214,7 @@ export function templateEdges(
   });
   const baseBlock = base ? blockNamed(pools.baseplates, base.reference) : undefined;
   if (!baseBlock) return null;
-  const template = new Build(baseBlock, new SeededRandom(0), pools.colors);
+  const template = new Build(baseBlock, new SeededRandom(0), pools.elementColors);
   const edges = new Map<number, TemplateBrick[]>();
   for (const part of parts) {
     const block = blockNamed(pools.technicBricks, part.reference);
@@ -1186,7 +1240,7 @@ export function cornerJoinedModule(
   const candidates = [...template.edges.keys()].toSorted((a, b) => a - b);
   const edge = random.pick(candidates);
   const facing = oppositeEdge(edge);
-  const module = new Build(template.base, random, pools.colors);
+  const module = new Build(template.base, random, pools.elementColors);
   const frame = edgeFrame(edge);
   const size = (frame.normal === 0 ? module.cellsX : module.cellsZ) * STUD_LDU;
   const offset: [number, number, number] = [0, 0, 0];
