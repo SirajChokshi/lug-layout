@@ -412,6 +412,15 @@ function failTheRunningTest(
     );
 }
 
+let compiledCompilerRead: Promise<WebAssembly.Module> | null = null;
+
+function compiledCompiler(): Promise<WebAssembly.Module> {
+  compiledCompilerRead ??= engineModuleBytes("compiler").then((bytes) =>
+    WebAssembly.compile(bytes),
+  );
+  return compiledCompilerRead;
+}
+
 interface CompiledImport {
   readonly context: ImportContext;
   readonly result: ImportResult;
@@ -587,7 +596,7 @@ export class InThreadModelImporter implements IModelImporter {
   }
 
   private async compiler(): Promise<BrickCompiler> {
-    return new BrickCompiler(await WebAssembly.compile(await engineModuleBytes("compiler")));
+    return new BrickCompiler(await compiledCompiler());
   }
 }
 

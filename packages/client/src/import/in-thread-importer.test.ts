@@ -65,15 +65,28 @@ function usersFile(name: string, part: string): string {
   ].join("\n");
 }
 
-it("imports a user's file of parts the bundle lists with their connectors, parts declared outside the bundle by a test or a shared helper with their records from the pinned library connector index, served whether the pinned test library holds them or not, and a file naming a custom part it doesn't carry", async () => {
+it("imports a user's file of parts the bundle lists with their connectors, and leaves alone a file naming a custom part it doesn't carry", async () => {
+  const importer = new InThreadModelImporter(loader, servedConnectors(loader));
+
+  const listed = await importer.importText("my-pin.ldr", usersFile("my-pin.ldr", "2780"));
+  const missingCustom = await importer.importText(
+    "my-signal-box.ldr",
+    usersFile("my-signal-box.ldr", "my-own-window"),
+  );
+
+  expect(listed.partIds).toEqual(["ldraw:2780"]);
+  expect(listed.connectors[0]?.count).toBeGreaterThan(0);
+  expect(missingCustom.report.parts.map((part) => part.kind)).toEqual(["notInLibrary"]);
+});
+
+it("gives parts declared outside the bundle, by the importer or by declareOutsideParts, their records from the pinned library connector index, served whether the pinned test library holds them or not", async () => {
   const importer = new InThreadModelImporter(loader, servedConnectors(loader));
   const declaring = importer.declaringOutsideParts([
     { file: "my-frictionless-pin.ldr", part: "ldraw:3673" },
     { file: "my-panel.ldr", part: "ldraw:30007" },
   ]);
-
-  const listed = await importer.importText("my-pin.ldr", usersFile("my-pin.ldr", "2780"));
   const shared = declareOutsideParts("my-shared-frictionless-pin.ldr", ["ldraw:3673"]);
+
   const declared = (
     await Promise.allSettled([
       declaring.importText("my-frictionless-pin.ldr", usersFile("my-frictionless-pin.ldr", "3673")),
@@ -84,13 +97,7 @@ it("imports a user's file of parts the bundle lists with their connectors, parts
     if (outcome.status === "rejected") throw outcome.reason;
     return outcome.value;
   });
-  const missingCustom = await importer.importText(
-    "my-signal-box.ldr",
-    usersFile("my-signal-box.ldr", "my-own-window"),
-  );
 
-  expect(listed.partIds).toEqual(["ldraw:2780"]);
-  expect(listed.connectors[0]?.count).toBeGreaterThan(0);
   expect(
     declared.map(({ partIds, connectors, report }) => ({
       parts: partIds,
@@ -115,7 +122,6 @@ it("imports a user's file of parts the bundle lists with their connectors, parts
     },
   ]);
   expect(declared.every(({ connectors }) => (connectors[0]?.count ?? 0) > 0)).toBe(true);
-  expect(missingCustom.report.parts.map((part) => part.kind)).toEqual(["notInLibrary"]);
 });
 
 it("keeps a declaration in the test that made it: the declarations of 3673 the test before made don't reach this one", async () => {
