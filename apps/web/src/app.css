@@ -1473,15 +1473,15 @@ button.plan-issue:hover {
     .chrome,
     .library,
     .side-panel,
-    .tool-hud,
     .canvas-key,
     .placement-chip,
     .toasts,
-    .scale-bar,
     .scene-labels,
     .switch-levers,
     .note-texts
-  ) {
+  ),
+.editor[data-showcase="on"] > main > .scale-bar,
+.editor[data-showcase="on"] > section > .tool-hud {
   display: none;
 }
 
