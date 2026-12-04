@@ -209,7 +209,7 @@ async function entryBytes(
   }
   let data: Uint8Array;
   if (entry.method === METHOD_STORED) {
-    data = stored;
+    data = stored.slice();
   } else if (entry.method === METHOD_DEFLATED) {
     const inflated = await inflateRaw(stored, entry.size);
     if (!inflated) {
