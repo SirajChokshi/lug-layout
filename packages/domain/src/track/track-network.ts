@@ -433,7 +433,7 @@ export class TrackNetwork implements TrackNetworkIndex {
     const h = across === MISSING ? NONE : (this.slotHead[across] ?? NONE);
     if (h === NONE) return null;
     return {
-      owner: this.holderOwner[h] ?? 0,
+      owner: (this.holderOwner[h] ?? 0) >>> 0,
       piece: this.holderPiece[h] ?? 0,
       end: this.holderEnd[h] ?? 0,
     };
@@ -450,7 +450,7 @@ export class TrackNetwork implements TrackNetworkIndex {
       if (at === MISSING) continue;
       for (let h = this.slotHead[at] ?? NONE; h !== NONE; h = this.holderNext[h] ?? NONE) {
         holders.push({
-          owner: this.holderOwner[h] ?? 0,
+          owner: (this.holderOwner[h] ?? 0) >>> 0,
           piece: this.holderPiece[h] ?? 0,
           end: this.holderEnd[h] ?? 0,
         });
