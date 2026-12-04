@@ -4674,6 +4674,51 @@ describe("adding a member's file to this world", () => {
     });
   }, 240_000);
 
+  it("holds the rest of a member's world whose part this app's catalog lacks, my own cottage with its own part included, places it at the cursor, and names the part it left behind, as opening the world does", async () => {
+    const { editor, backend, container } = await startTrainImportingEditor();
+    const repository = container.get(WORLD_REPOSITORY);
+    const cottage = await importUserFile(
+      editor,
+      COTTAGE_FILE,
+      userFileWithOwnPart(COTTAGE_FILE, CC_BY_4),
+    );
+    const place = placer(editor, backend);
+    await place(BASEPLATE, 0, 0);
+    await place(BASEPLATE, 640, 0);
+    await place(cottage, 1280, 0);
+    const exported = await editor.exportWorld();
+    const archive = await repository.readArchive(exported.bytes);
+    if (!archive.ok) throw new Error(issueText(archive.issues));
+    const shards = archive.value.shards.map((shard) => ({
+      ...shard,
+      placements: shard.placements.map((placement) =>
+        placement.x === 640 ? { ...placement, ref: "ldraw:3811m" } : placement,
+      ),
+    }));
+    const start = posesOf(editor);
+
+    const added = await editor.addToWorld({
+      name: exported.fileName,
+      bytes: repository.packArchive({ ...archive.value, shards }),
+    });
+    const held = editor.snapshot().gesture?.kind;
+    clickGround(editor, backend, 640, 6400);
+
+    expect({
+      added,
+      held,
+      fileError: editor.snapshot().fileError,
+      note: editor.snapshot().fileNote,
+      placed: posesOf(editor).filter((pose) => !start.includes(pose)),
+    }).toEqual({
+      added: true,
+      held: "paste",
+      fileError: null,
+      note: `${archive.value.manifest.name} is held without 1 placement this app can't load (3811m in Green).`,
+      placed: [`${cottage} 1420,6400 y0`, `${BASEPLATE} 140,6400 y0`],
+    });
+  }, 120_000);
+
   it("moves a held group refused at the cursor only to the nearest pose within reach where it fits and one of its members mates: a pasted model one stud into a neighbour on the same baseplate snaps beside it on the studs, while a baseplate pasted one stud into another on the bare floor, with nothing to mate, stays refused at the cursor", async () => {
     const { editor, backend } = await startTrainImportingEditor();
     const cottage = await importUserFile(

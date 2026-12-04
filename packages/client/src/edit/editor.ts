@@ -508,6 +508,7 @@ import {
 } from "./fill-tool.ts";
 import type {
   ExportedWorld,
+  HeldMemberFile,
   IEditedWorld,
   IWorldFiles,
   IWorldSession,
@@ -2325,14 +2326,18 @@ interface RestoredWorld {
   readonly unresolvedConsists: ReadonlyArray<ConsistRecordV1>;
 }
 
-function unloadedSentence(items: ReadonlyArray<string>, one: string, many: string): string | null {
-  if (items.length === 0) return null;
+function countedList(items: ReadonlyArray<string>): string {
   const counts = new Map<string, number>();
   for (const item of items) counts.set(item, (counts.get(item) ?? 0) + 1);
-  const listed = [...counts]
+  return [...counts]
     .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([what, count]) => (count === 1 ? what : `${what} ×${count}`))
     .join(", ");
+}
+
+function unloadedSentence(items: ReadonlyArray<string>, one: string, many: string): string | null {
+  if (items.length === 0) return null;
+  const listed = countedList(items);
   return items.length === 1
     ? `1 ${one} couldn't be loaded: ${listed}. It's kept in the world file but not drawn or counted.`
     : `${items.length} ${many} couldn't be loaded: ${listed}. They're kept in the world file but not drawn or counted.`;
@@ -8663,11 +8668,39 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   async holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>> {
+    await this.carriedStudsChecked(shards);
+    const stored = await this.storedMembers(shards);
+    return stored.ok ? this.holdStored(name, stored.value) : stored.issues;
+  }
+
+  async holdMemberFile(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<HeldMemberFile> {
+    await this.carriedStudsChecked(shards);
+    await this.ensureStoredPlaceables({ shards, consists: [] });
+    const { shards: resolvable, unresolved } = withoutUnresolved(shards, (ref, color) =>
+      this.catalog.resolveRef(ref, color),
+    );
+    const stored = await this.storedMembers(resolvable);
+    return {
+      issues: stored.ok ? this.holdStored(name, stored.value) : stored.issues,
+      unloaded:
+        unresolved.length === 0
+          ? null
+          : {
+              count: unresolved.length,
+              parts: countedList(unresolved.map((record) => this.unloadedWhat(record))),
+            },
+    };
+  }
+
+  private async carriedStudsChecked(shards: ReadonlyArray<WorldShardV2>): Promise<void> {
     const refs = new Set(shards.flatMap((shard) => shard.placements.map(({ ref }) => ref)));
     await Promise.all([...refs].map((ref) => this.studsLanding.get(ref)));
-    const stored = await this.storedMembers(shards);
-    if (!stored.ok) return stored.issues;
-    const { models, pieces } = stored.value;
+  }
+
+  private holdStored(
+    name: string,
+    { models, pieces }: Omit<Copied, "pivot">,
+  ): ReadonlyArray<Issue> {
     if (models.length + pieces.length === 0) {
       return [{ path: name, message: "holds no parts or track" }];
     }

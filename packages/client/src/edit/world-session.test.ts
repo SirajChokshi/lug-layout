@@ -83,6 +83,7 @@ import type { FrameSource } from "./frame-variant.ts";
 import type { PlanSheetShapes } from "../plan/plan-sheet-service.ts";
 import type { SheetNote } from "../plan/plan-sheet.ts";
 import type {
+  HeldMemberFile,
   IEditedWorld,
   IWorldSession,
   KitContents,
@@ -268,6 +269,10 @@ class BaseplateWorld implements IEditedWorld {
   async holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>> {
     this.heldKits.push({ name, shards });
     return [];
+  }
+
+  async holdMemberFile(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<HeldMemberFile> {
+    return { issues: await this.holdKit(name, shards), unloaded: null };
   }
 
   itemLabel(): string | null {

@@ -314,6 +314,16 @@ export type PlanOpening =
   | { readonly kind: "present" }
   | { readonly kind: "refused"; readonly issues: ReadonlyArray<Issue> };
 
+export interface UnloadedPlacements {
+  readonly count: number;
+  readonly parts: string;
+}
+
+export interface HeldMemberFile {
+  readonly issues: ReadonlyArray<Issue>;
+  readonly unloaded: UnloadedPlacements | null;
+}
+
 export interface IEditedWorld extends IPlanSheetSource {
   contents(): WorldContents;
   placedCredits(): ReadonlyArray<ModelCredit>;
@@ -333,6 +343,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   addPlan(plan: StoredPlan): Promise<PlanOpening>;
   selectionContents(): Decoded<KitContents>;
   holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>>;
+  holdMemberFile(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<HeldMemberFile>;
   itemLabel(ref: string, color: number): string | null;
   partsIn(shards: ReadonlyArray<WorldShardV2>): Promise<number | null>;
 }
@@ -559,8 +570,17 @@ function planLeftBehind({ name, tables }: CarriedPlan): string {
     : `the room and ${countedText(tables, "table", "tables")} of ${name}`;
 }
 
-function leftBehindText(member: MemberFile, trains: ReadonlyArray<string>): string | null {
+function leftBehindText(
+  member: MemberFile,
+  trains: ReadonlyArray<string>,
+  unloaded: UnloadedPlacements | null,
+): string | null {
   const left = [
+    ...(unloaded === null
+      ? []
+      : [
+          `${countedText(unloaded.count, "placement", "placements")} this app can't load (${unloaded.parts})`,
+        ]),
     ...(trains.length === 0
       ? []
       : [`its ${trains.length === 1 ? "train" : `${trains.length} trains`} ${joinedList(trains)}`]),
@@ -2135,14 +2155,19 @@ export class WorldSession implements IWorldSession {
       async () => {
         this.update({ fileNote: null });
         const member = await this.memberFile(name, bytes);
+        let unloaded: UnloadedPlacements | null = null;
         await this.placeCarried(
           member.bundleVersion,
           member.shards,
           member.imports,
           `${member.name} is held`,
-          () => this.editedWorld().holdKit(member.name, member.shards),
+          async () => {
+            const held = await this.editedWorld().holdMemberFile(member.name, member.shards);
+            unloaded = held.unloaded;
+            return held.issues;
+          },
         );
-        this.update({ fileNote: leftBehindText(member, this.trainLabels(member)) });
+        this.update({ fileNote: leftBehindText(member, this.trainLabels(member), unloaded) });
       },
       true,
     );
