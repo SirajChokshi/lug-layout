@@ -42,6 +42,7 @@ import { LocalStorageLibraryFilterStore } from "./catalog/library-filters.ts";
 import { PalettePrefetch } from "./catalog/palette-prefetch.ts";
 import { PaletteSearch } from "./catalog/palette-search.ts";
 import { PaletteThumbnails } from "./catalog/palette-thumbnails.ts";
+import { WorkerThumbnails } from "./catalog/worker-thumbnails.ts";
 import { PlaceableCatalog } from "./catalog/placeable-catalog.ts";
 import { CommandPaletteSearch } from "./commands/command-palette-search.ts";
 import { HotbarService } from "./commands/hotbar.ts";
@@ -152,6 +153,7 @@ import {
   PALETTE_PREFETCH,
   PALETTE_SEARCH,
   PALETTE_THUMBNAILS,
+  THUMBNAIL_RENDERER,
   PANEL_LAYOUT,
   PANEL_LAYOUT_STORE,
   SMART_TRACK_STORE,
@@ -293,6 +295,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(HOTBAR).to(HotbarService).inSingletonScope();
   bind(NOTICES).to(NoticeService).inSingletonScope();
   bind(PALETTE_THUMBNAILS).to(PaletteThumbnails).inSingletonScope();
+  bind(THUMBNAIL_RENDERER).to(WorkerThumbnails).inSingletonScope();
   bind(LIBRARY_PART_SEARCH).to(LibraryPartSearch).inSingletonScope();
   bind(LIBRARY_PART_PLACER).to(LibraryPartPlacer).inSingletonScope();
   bind(OMR_SET_SEARCH).to(OmrSetSearch).inSingletonScope();
