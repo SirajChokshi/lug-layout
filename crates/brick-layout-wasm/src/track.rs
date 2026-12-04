@@ -15,13 +15,31 @@ pub const UNKNOWN_CLOSURE: i32 = -42;
 pub const BAD_TRACK_STAGING: i32 = -43;
 pub const CELL_OUT_OF_RANGE: i32 = -44;
 pub const NOTHING_ASKED: i32 = -45;
+pub const FRAME_NOT_IN_KIT: i32 = -46;
+pub const ODD_OUTLINE: i32 = -47;
 
 const COEFFICIENTS: usize = 8;
 pub(crate) const KIT_HEADER_FLOATS: usize = 2 + 2 * COEFFICIENTS;
-const FRAME_FLOATS: usize = COEFFICIENTS + 2 + HEADINGS * 4;
+pub(crate) const FRAME_FLOATS: usize = COEFFICIENTS + 2 + HEADINGS * 4;
 pub(crate) const ENDS_FLOATS: usize = 2 + COEFFICIENTS + 1;
 pub(crate) const NO_RUN: u32 = u32::MAX;
 const RUN_MIN_WORDS: usize = 1;
+const POINT_FLOATS: usize = 2;
+
+fn odd_outline(lengths: &[u32]) -> bool {
+    lengths
+        .iter()
+        .any(|&length| !(length as usize).is_multiple_of(POINT_FLOATS))
+}
+
+fn names_frames_within(algebraic: &Algebraic, frames: usize) -> bool {
+    algebraic
+        .run
+        .iter()
+        .chain(&algebraic.within_turns)
+        .flatten()
+        .all(|&frame| usize::from(frame) < frames)
+}
 
 struct Job {
     kit: u32,
@@ -182,6 +200,9 @@ impl State {
         else {
             return BAD_TRACK_STAGING;
         };
+        if !floats.is_multiple_of(POINT_FLOATS) || odd_outline(lengths) {
+            return ODD_OUTLINE;
+        }
         let Some(clearance) = self
             .tracks
             .clearances
@@ -209,6 +230,7 @@ impl State {
             .and_then(|count| self.words.get(..count));
         let points = self.floats.get(..floats);
         match (lengths, points) {
+            (Some(lengths), _) if odd_outline(lengths) => ODD_OUTLINE,
             (Some(lengths), Some(points)) => match kit_of(points, lengths, frames) {
                 Some(kit) => slot(&mut self.tracks.kits, kit),
                 None => BAD_TRACK_STAGING,
@@ -224,9 +246,10 @@ impl State {
     }
 
     pub fn closure_begin(&mut self, begin: Begin) -> i32 {
-        if get(&self.tracks.kits, begin.kit).is_none() {
+        let Some(kit) = get(&self.tracks.kits, begin.kit) else {
             return UNKNOWN_KIT;
-        }
+        };
+        let frames = kit.frames.len();
         if get(&self.tracks.clearances, begin.clearance).is_none()
             || get(&self.tracks.clearances, begin.studless_tops).is_none()
         {
@@ -246,6 +269,9 @@ impl State {
         };
         if begin.start_heading as usize >= HEADINGS || begin.final_heading as usize >= HEADINGS {
             return BAD_TRACK_STAGING;
+        }
+        if !names_frames_within(&algebraic, frames) {
+            return FRAME_NOT_IN_KIT;
         }
         let ends = ClosureEnds {
             start_heading: begin.start_heading as usize,
@@ -307,7 +333,10 @@ impl State {
         ) else {
             return UNKNOWN_CLEARANCE;
         };
-        let step = job.closure.advance(kit, clearance, studless_tops, budget);
+        let mut left = budget;
+        let step = job
+            .closure
+            .advance(kit, clearance, studless_tops, &mut left);
         self.out.clear();
         match step {
             Step::Pending => CLOSURE_PENDING,
@@ -316,6 +345,7 @@ impl State {
                     .extend_from_slice(&[u32::from(query.frame), u32::from(query.heading)]);
                 self.out
                     .extend(query.coefficients.iter().map(|&c| c as i32 as u32));
+                self.out.push(left);
                 CLOSURE_NEEDS_SUPPORT
             }
             Step::Done(Outcome::Exact(moves)) => {

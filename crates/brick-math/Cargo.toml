@@ -11,5 +11,8 @@ num-bigint.workspace = true
 [dev-dependencies]
 serde_json.workspace = true
 
+[build-dependencies]
+brick-tablegen.workspace = true
+
 [lints]
 workspace = true
