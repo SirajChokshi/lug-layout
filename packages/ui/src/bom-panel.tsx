@@ -2,6 +2,7 @@ import {
   type BillOfMaterials,
   type BomScope,
   type CatalogBom,
+  type StickerFold,
   type IBomService,
   type IBomSource,
   type IPaletteThumbnails,
@@ -80,18 +81,45 @@ function placementsText(bom: BillOfMaterials): string {
     : `${placed}, ${counted(bom.vehicles, "rail vehicle", "rail vehicles")}`;
 }
 
+function foldReduction({ stickers, sheets }: StickerFold): number {
+  return stickers - sheets;
+}
+
+function onSheetsText({ stickers, sheets }: StickerFold): string {
+  return `${counted(stickers, "sticker", "stickers")} on ${counted(sheets, "sheet", "sheets")}`;
+}
+
 function toGetText(bom: BillOfMaterials): string {
   const toGet =
     quantityOf(bom.rebrickable.lines) +
     quantityOf(bom.rebrickable.unmapped) +
     quantityOf(bom.rebrickable.custom) +
     quantityOf(bom.rebrickable.thirdParty);
-  if (toGet === bom.parts) return `${integer.format(toGet)}, as placed`;
-  const assemblies =
-    bom.splitAssemblies > 0
-      ? `: ${counted(bom.splitAssemblies, "assembly is counted as the parts it's", "assemblies are counted as the parts they're")} sold as`
-      : "";
-  return `${integer.format(toGet)}, ${integer.format(toGet - bom.parts)} more than placed${assemblies}`;
+  const fewer = foldReduction(bom.rebrickable.folded);
+  const changes: string[] = [];
+  if (bom.splitParts > 0) {
+    changes.push(
+      `${integer.format(bom.splitParts)} more for the ${counted(bom.splitAssemblies, "assembly counted as the parts it's sold as", "assemblies counted as the parts they're sold as")}`,
+    );
+  }
+  if (fewer > 0) {
+    changes.push(
+      `${integer.format(fewer)} fewer for the ${onSheetsText(bom.rebrickable.folded)}, each sheet counted once`,
+    );
+  }
+  const total = integer.format(toGet);
+  const placed = `the ${integer.format(bom.parts)} placed`;
+  if (changes.length === 0) return `${total}, as placed`;
+  if (changes.length === 1) return `${total}: ${placed} and ${changes[0] ?? ""}`;
+  return `${total}: ${placed}, ${changes.join(", and ")}`;
+}
+
+function foldDifferenceText(catalog: CatalogBom, basis: StickerFold): string | null {
+  const difference = foldReduction(catalog.folded) - foldReduction(basis);
+  if (difference === 0) return null;
+  const fewerOrMore = difference > 0 ? "fewer" : "more";
+  const { stickers, sheets } = catalog.folded;
+  return `it counts ${counted(stickers, "sticker", "stickers")} as ${counted(sheets, "sheet", "sheets")}, ${integer.format(Math.abs(difference))} ${fewerOrMore} than Parts to get`;
 }
 
 interface LeftOut {
@@ -119,7 +147,7 @@ function leftOutText(reasons: ReadonlyArray<LeftOut>): string | null {
   return `${listed(clauses)}, so the file leaves ${which} out`;
 }
 
-function catalogText(catalog: CatalogBom, name: string): string {
+function catalogText(catalog: CatalogBom, name: string, basis: StickerFold): string {
   const parts = quantityOf(catalog.lines);
   const keywordOnly = quantityOf(catalog.lines.filter((line) => line.fromKeywordOnly));
   const notes: string[] = [];
@@ -129,6 +157,8 @@ function catalogText(catalog: CatalogBom, name: string): string {
     { count: quantityOf(catalog.thirdParty), one: "is third-party", many: "are third-party" },
   ]);
   if (leftOut !== null) notes.push(leftOut);
+  const folding = foldDifferenceText(catalog, basis);
+  if (folding !== null) notes.push(folding);
   if (keywordOnly > 0) {
     notes.push(`${integer.format(keywordOnly)} with an id from an LDraw keyword only`);
   }
@@ -382,11 +412,11 @@ export function BomPanel({
             </div>
             <div>
               <dt>Rebrickable file</dt>
-              <dd>{catalogText(bom.rebrickable, "Rebrickable")}</dd>
+              <dd>{catalogText(bom.rebrickable, "Rebrickable", bom.rebrickable.folded)}</dd>
             </div>
             <div>
               <dt>BrickLink file</dt>
-              <dd>{catalogText(bom.bricklink, "BrickLink")}</dd>
+              <dd>{catalogText(bom.bricklink, "BrickLink", bom.rebrickable.folded)}</dd>
             </div>
           </dl>
         )}

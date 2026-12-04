@@ -482,6 +482,7 @@ export {
   resolveLines,
   toCatalog,
   type CatalogBom,
+  type StickerFold,
   type CatalogLine,
   type CatalogSystem,
   type ColorCrosswalkEntry,

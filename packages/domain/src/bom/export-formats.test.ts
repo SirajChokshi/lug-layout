@@ -10,6 +10,10 @@ const crosswalk: Crosswalk = {
   colors: new Map([[4, { rebrickable: 4, bricklink: 5 }]]),
 };
 
+function quantity(held: ReadonlyArray<{ readonly quantity: number }>): number {
+  return held.reduce((sum, line) => sum + line.quantity, 0);
+}
+
 function lines() {
   const counter = new BomCounter(["ldraw:3001"], [4]);
   counter.add(0, 4, 2);
@@ -115,6 +119,46 @@ it("asks BrickLink and Rebrickable for one sticker sheet, at each catalog's shee
     "  </ITEM>",
   ]);
   expect(csv).toBe("Part,Color,Quantity\r\n3001,4,5\r\n43822,9999,1\r\n973pb0278,4,2\r\n");
+});
+
+it("tells each catalog how many stickers its sheet lines take in and how many sheets they make, so its lines and what it leaves unmapped come to the parts less that fold, when BrickLink folds a sticker into its sheet that Rebrickable has no id for and lists one by one", () => {
+  const stickers: Crosswalk = {
+    parts: new Map<string, PartCrosswalkEntry>([
+      ["ldraw:004283a", { rebrickable: "004283", bricklink: "361stk01", stickerSheet: true }],
+      ["ldraw:004283b", { rebrickable: "004283", bricklink: "361stk01", stickerSheet: true }],
+      ["ldraw:004283c", { rebrickable: null, bricklink: "361stk01", stickerSheet: true }],
+      ["ldraw:3001", { rebrickable: "3001", bricklink: "3001" }],
+    ]),
+    colors: new Map([
+      [4, { rebrickable: 4, bricklink: 5 }],
+      [15, { rebrickable: 15, bricklink: 1 }],
+    ]),
+    stickerSheetColor: { rebrickable: 9999, bricklink: 0 },
+  };
+  const counter = new BomCounter(
+    ["ldraw:004283a", "ldraw:004283b", "ldraw:004283c", "ldraw:3001"],
+    [4, 15],
+  );
+  counter.add(0, 15, 2);
+  counter.add(1, 15, 1);
+  counter.add(2, 15, 3);
+  counter.add(3, 4, 5);
+  const parts = counter.total();
+  const foldOf = (system: "rebrickable" | "bricklink") => {
+    const catalog = toCatalog(counter.lines(), stickers, system);
+    const { folded } = catalog;
+    return {
+      folded,
+      linesAndUnmapped: quantity(catalog.lines) + quantity(catalog.unmapped),
+      partsLessFold: parts - (folded.stickers - folded.sheets),
+    };
+  };
+
+  expect({ parts, rebrickable: foldOf("rebrickable"), bricklink: foldOf("bricklink") }).toEqual({
+    parts: 11,
+    rebrickable: { folded: { stickers: 3, sheets: 1 }, linesAndUnmapped: 9, partsLessFold: 9 },
+    bricklink: { folded: { stickers: 6, sheets: 1 }, linesAndUnmapped: 6, partsLessFold: 6 },
+  });
 });
 
 it("reports a sticker sheet unmapped in the plain CSV, the Rebrickable CSV and the BrickLink XML alike when the crosswalk gives no sheet colour, never at a sticker's own colour", () => {
