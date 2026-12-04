@@ -29,6 +29,7 @@ pub enum SparseError {
     BadInstance(u32),
     NothingToRemove([i32; 3]),
     MovedWhilePaused,
+    BadInstanceStart(u32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +102,20 @@ impl PartnerFilter {
             owner: (owner != EVERY).then_some(owner),
             instance: (instance != EVERY).then_some(instance),
         }
+    }
+}
+
+fn bad_instance_start(instance_start: &[u32], count: usize) -> Option<u32> {
+    let mut previous = 0;
+    for (at, &start) in instance_start.iter().enumerate() {
+        if start < previous || start as usize > count {
+            return Some(at as u32);
+        }
+        previous = start;
+    }
+    match instance_start.last() {
+        Some(&last) if last as usize == count => None,
+        _ => Some(instance_start.len().saturating_sub(1) as u32),
     }
 }
 
@@ -684,6 +699,9 @@ impl SparseFinder {
         }
         if let Some(bad) = connectors.iter().find(|c| c.instance < 0) {
             return Err(SparseError::BadInstance(bad.instance as u32));
+        }
+        if let Some(at) = bad_instance_start(&instance_start, connectors.len()) {
+            return Err(SparseError::BadInstanceStart(at));
         }
         self.parts.insert(
             part,
@@ -1798,6 +1816,38 @@ mod tests {
             y_plates: 0,
             rot: 0,
         }
+    }
+
+    #[test]
+    fn refuses_instance_starts_that_run_backwards_past_the_connectors_or_short_of_them() {
+        let mut finder = finder();
+        let connector = SparseConnector {
+            origin: [0, 64, 0],
+            axis: POS_X,
+            class: PIN,
+            source: 0,
+            status: 0,
+            instance: 0,
+            shape: 0,
+        };
+        let three = vec![connector; 3];
+        for (starts, at) in [
+            (vec![0, 4], 1),
+            (vec![0, 2, 1, 3], 2),
+            (vec![0, 2], 1),
+            (vec![], 0),
+        ] {
+            assert_eq!(
+                finder.load(PartKey(9), three.clone(), starts.clone(), false),
+                Err(SparseError::BadInstanceStart(at)),
+                "{starts:?}"
+            );
+        }
+        assert_eq!(
+            finder.joins_part(PartKey(9), pose(0, 0), 0, EVERY_PARTNER),
+            Err(SparseError::UnknownPart(PartKey(9)))
+        );
+        assert_eq!(finder.load(PartKey(9), three, vec![0, 1, 3], false), Ok(()));
     }
 
     #[test]

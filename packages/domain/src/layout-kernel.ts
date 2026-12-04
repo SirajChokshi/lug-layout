@@ -24,6 +24,7 @@ const SPARSE_BAD_AXIS = -52;
 const SPARSE_BAD_INSTANCE = -53;
 const SPARSE_NOTHING_TO_REMOVE = -54;
 const SPARSE_MOVED_WHILE_PAUSED = -55;
+const SPARSE_BAD_INSTANCE_START = -56;
 export const SPARSE_CONNECTOR_WORDS = 8;
 export const SPARSE_ROW_WORDS = 15;
 export const SPARSE_PROGRESS_WORDS = 6;
@@ -803,6 +804,10 @@ export class LayoutKernel {
         );
       case SPARSE_MOVED_WHILE_PAUSED:
         throw new RangeError("the placed connectors changed while a proposal walk was paused");
+      case SPARSE_BAD_INSTANCE_START:
+        throw new RangeError(
+          `instance start ${detail[0] ?? 0} runs backwards, past the part's connectors or short of them`,
+        );
       default:
         return this.lattice(status);
     }

@@ -13,6 +13,7 @@ pub const SPARSE_BAD_AXIS: i32 = -52;
 pub const SPARSE_BAD_INSTANCE: i32 = -53;
 pub const SPARSE_NOTHING_TO_REMOVE: i32 = -54;
 pub const SPARSE_MOVED_WHILE_PAUSED: i32 = -55;
+pub const SPARSE_BAD_INSTANCE_START: i32 = -56;
 
 const CONNECTOR_WORDS: usize = 8;
 const ROW_WORDS: usize = 15;
@@ -64,6 +65,10 @@ fn report(out: &mut Vec<u32>, error: SparseError) -> i32 {
             SPARSE_NOTHING_TO_REMOVE
         }
         SparseError::MovedWhilePaused => SPARSE_MOVED_WHILE_PAUSED,
+        SparseError::BadInstanceStart(at) => {
+            out.push(at);
+            SPARSE_BAD_INSTANCE_START
+        }
     }
 }
 
