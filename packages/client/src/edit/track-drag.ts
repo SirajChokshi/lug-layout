@@ -220,14 +220,11 @@ export class DragField {
 
   private pieceBlock(index: number | null): TrackBlock {
     if (index === null) return CROSSES_UNNAMED_PIECE;
-    let block = this.pieceBlocks.get(index);
-    if (!block) {
-      block = {
-        code: TRACK_REASON.crossesPiece,
-        subjects: [trackPieceSubject(index, this.pieceName(index))],
-      };
-      this.pieceBlocks.set(index, block);
-    }
+    const name = this.pieceName(index);
+    const known = this.pieceBlocks.get(index);
+    if (known && (known.subjects[0]?.name ?? null) === name) return known;
+    const block = { code: TRACK_REASON.crossesPiece, subjects: [trackPieceSubject(index, name)] };
+    this.pieceBlocks.set(index, block);
     return block;
   }
 

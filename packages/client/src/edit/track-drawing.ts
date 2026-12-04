@@ -1346,7 +1346,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     this.overhangColor = colors.indexOfCode(OVERHANG_PIECE_LDRAW_COLOR);
     const pieces: BandPieces = {
       count: () => this.combined.count,
-      name: (p) => this.blockerPiece(p)?.label ?? null,
+      name: (p) => this.pieceTitle(p),
       outline: (p) => this.framed[p] ?? null,
       bottomLdu: (p) => this.spanBottom[p] ?? 0,
       topLdu: (p) => this.spanTop[p] ?? 0,
@@ -4785,6 +4785,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         z: crossing.z,
       };
     });
+  }
+
+  private pieceTitle(index: number): string | null {
+    const layout = this.combined;
+    if (index < 0 || index >= layout.count) return null;
+    return this.byCatalogIndex.get(layout.piece(index))?.piece.title ?? null;
   }
 
   blockerPiece(index: number): { readonly label: string; readonly box: WorldBox | null } | null {
