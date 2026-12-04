@@ -161,6 +161,8 @@ const HIT: HoverRefusalHit = {
   placed: model("Market Street", 0),
   part: "ldraw:3700",
   partLabel: "Technic Brick 1 x 2 with Hole",
+  wholeModel: false,
+  hasCopies: false,
   cellX: 16,
   cellZ: -7,
   placedBottomLdu: 0,
