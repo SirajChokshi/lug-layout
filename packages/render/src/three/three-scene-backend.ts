@@ -60,6 +60,7 @@ import {
   VIEW_PLAN_HALF_HEIGHT,
   type BackendInfo,
   type BufferMemory,
+  type CapturedPicture,
   type ChunkInstances,
   type EdgeMarker,
   type ChunkTier,
@@ -84,9 +85,8 @@ import {
   type PlanOverlay,
   type RebaseEvent,
   type SceneBackendConfig,
-  type IThumbnailRenderer,
+  type IShowcaseRenderer,
   type TrackEndMarker,
-  type ThumbnailRequest,
   type WorldBox,
 } from "../scene-backend.ts";
 import {
@@ -791,19 +791,6 @@ class FarModelNode {
   ) {}
 }
 
-interface ThumbnailStage {
-  readonly canvas: HTMLCanvasElement;
-  readonly renderer: WebGPURenderer;
-  readonly scene: Scene;
-  readonly camera: PerspectiveCamera;
-  readonly materials: PlasticMaterials;
-}
-
-const THUMBNAIL_FOV_DEGREES = 30;
-const THUMBNAIL_VIEW = new Vector3(0.9, 0.85, 1.15).normalize();
-const THUMBNAIL_MARGIN = 1.04;
-const THUMBNAIL_DEPTH_SLACK = 2;
-
 interface LookSlots {
   readonly slotLooks: MaterialLook[];
   readonly colorLookSlot: Uint8Array<ArrayBuffer>;
@@ -847,17 +834,20 @@ function writeNearEdgeIds(holder: Group, meshes: MeshPage, edgeSlot: number): vo
 }
 
 @injectable()
-export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
+export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private renderer: WebGPURenderer | undefined;
   private readonly scene = new Scene();
   private readonly chunkHolders = new KeyOrderedChildren(this.scene);
   private readonly farModelHolders = new KeyOrderedChildren(this.scene);
   private readonly vehicleHolders = new KeyOrderedChildren(this.scene);
-  private readonly ghostGroup = addContainerGroup(this.scene);
+  private readonly overlayRoot = addContainerGroup(this.scene);
+  private readonly ghostGroup = addContainerGroup(this.overlayRoot);
   private readonly planOverlayGroup = addContainerGroup(this.scene);
-  private readonly issueBoxGroup = addContainerGroup(this.scene);
+  private readonly issueBoxGroup = addContainerGroup(this.overlayRoot);
   private readonly ground = new DisplayGround(addContainerGroup(this.scene), CAMERA_FAR_LDU);
-  private readonly selectionGroup = addContainerGroup(this.scene);
+  private groundSettings: GroundSettings | null = null;
+  private overlaysShown = true;
+  private readonly selectionGroup = addContainerGroup(this.overlayRoot);
   private readonly perspective = new PerspectiveCamera(
     CAMERA_FOV_DEGREES,
     1,
@@ -875,7 +865,6 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private uploadedStudBases = 0;
   private materials = new PlasticMaterials(false, 1, this.studLookups);
   private shellMaterials = new PlasticMaterials(false, 1, this.studLookups);
-  private thumbnailStage: Promise<ThumbnailStage> | undefined;
   private readonly ghostEmissive = (own: Node<"vec3">): Node<"vec3"> =>
     mix(
       own,
@@ -1051,10 +1040,14 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.ghostHit.visible = false;
     this.ghostHit.matrixAutoUpdate = false;
     this.ghostHit.renderOrder = GHOST_HIT_RENDER_ORDER;
-    this.scene.add(this.ghostHit);
-    this.scene.add(this.edgeMarkers.group);
-    this.scene.add(this.trackEndArrows.group);
-    this.scene.add(this.guides.lines, this.noteShapes.fills, this.noteShapes.lines);
+    this.overlayRoot.add(
+      this.ghostHit,
+      this.edgeMarkers.group,
+      this.trackEndArrows.group,
+      this.guides.lines,
+      this.noteShapes.fills,
+      this.noteShapes.lines,
+    );
     this.scene.add(this.plan.root);
     this.resize(config.canvas.clientWidth, config.canvas.clientHeight);
     return {
@@ -1565,7 +1558,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     if (model === this.ghostModel) return;
     this.ghostModel = model;
     this.changed = true;
-    this.ground.showExtent(model !== null);
+    this.showStageExtent();
     if (model && glyphs) this.plan.holdGlyphs(model, glyphs);
     else if (model) this.plan.hold(planSprite ?? null, sides ?? null);
     else this.plan.hold(null);
@@ -1742,9 +1735,64 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
 
   setGround(ground: GroundSettings | null): void {
     this.changed = true;
-    this.ground.configure(ground);
+    this.groundSettings = ground;
+    this.configureGround();
     this.scene.backgroundNode = ground ? this.ground.backdrop : null;
     this.aimGround();
+  }
+
+  private configureGround(): void {
+    const settings = this.groundSettings;
+    this.ground.configure(
+      settings && !this.overlaysShown ? { ...settings, grid: false } : settings,
+    );
+  }
+
+  setOverlaysShown(shown: boolean): void {
+    if (shown === this.overlaysShown) return;
+    this.showOverlays(shown);
+  }
+
+  private showOverlays(shown: boolean): void {
+    this.changed = true;
+    this.overlaysShown = shown;
+    this.overlayRoot.visible = shown;
+    this.plan.showOverlays(shown);
+    this.configureGround();
+    this.showStageExtent();
+  }
+
+  private showStageExtent(): void {
+    this.ground.showExtent(this.overlaysShown && this.ghostModel !== null);
+  }
+
+  capturePicture(scale: number): CapturedPicture {
+    const renderer = this.renderer;
+    if (!renderer) throw new Error("ThreeSceneBackend.capturePicture called before init");
+    this.throwIfFailed();
+    const shown = this.overlaysShown;
+    const ratio = renderer.getPixelRatio();
+    try {
+      this.showOverlays(false);
+      if (scale !== 1) this.setBufferRatio(renderer, ratio * scale);
+      this.draw(renderer);
+      const source = renderer.domElement;
+      const canvas = new OffscreenCanvas(source.width, source.height);
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("this browser has no 2D canvas to copy the picture onto");
+      context.drawImage(source, 0, 0);
+      return { canvas, pixelsPerCssPx: ratio * scale };
+    } finally {
+      if (scale !== 1) this.setBufferRatio(renderer, ratio);
+      this.showOverlays(shown);
+      this.draw(renderer);
+    }
+  }
+
+  private setBufferRatio(renderer: WebGPURenderer, ratio: number): void {
+    renderer.setPixelRatio(ratio);
+    const { width, height } = renderer.domElement;
+    this.pipeline?.resize(width, height, height / (2 * HALF_FOV_TANGENT));
   }
 
   private aimGround(): void {
@@ -2621,61 +2669,6 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     return this.rebases;
   }
 
-  async renderThumbnail({ model, box, sizePx }: ThumbnailRequest): Promise<string> {
-    const stage = await (this.thumbnailStage ??= this.createThumbnailStage());
-    stage.renderer.setSize(sizePx, sizePx, false);
-    const group = new Group();
-    const page = this.pageFor(model);
-    this.addNearInstances(group, page, stage.materials);
-    group.position.set(
-      -(box.minX + box.maxX) / 2,
-      -(box.minY + box.maxY) / 2,
-      -(box.minZ + box.maxZ) / 2,
-    );
-    stage.scene.add(group);
-    const radius = Math.hypot(box.maxX - box.minX, box.maxY - box.minY, box.maxZ - box.minZ) / 2;
-    const distance =
-      (radius * THUMBNAIL_MARGIN) / Math.sin((THUMBNAIL_FOV_DEGREES * Math.PI) / 360);
-    const { camera } = stage;
-    camera.position.copy(THUMBNAIL_VIEW).multiplyScalar(distance);
-    camera.near = Math.max(1, distance - radius * THUMBNAIL_DEPTH_SLACK);
-    camera.far = distance + radius * THUMBNAIL_DEPTH_SLACK;
-    camera.lookAt(0, 0, 0);
-    camera.updateProjectionMatrix();
-    stage.renderer.render(stage.scene, camera);
-    const url = stage.canvas.toDataURL("image/png");
-    stage.scene.remove(group);
-    disposeInstancedChildren(group);
-    return url;
-  }
-
-  private async createThumbnailStage(): Promise<ThumbnailStage> {
-    const canvas = document.createElement("canvas");
-    const renderer = new WebGPURenderer({ canvas, alpha: true, antialias: true, forceWebGL: true });
-    await renderer.init();
-    renderer.setPixelRatio(1);
-    renderer.setClearColor(0x000000, 0);
-    const scene = new Scene();
-    const materials = new PlasticMaterials(this.look.plastic, 1, this.studLookups);
-    const sun = new DirectionalLight(
-      0xffffff,
-      this.look.plastic ? PLASTIC_SUN_INTENSITY : SUN_INTENSITY,
-    );
-    sun.position.copy(SUN_DIRECTION);
-    scene.add(sun);
-    if (this.look.plastic) {
-      const environment = skyEnvironment(renderer);
-      scene.environment = environment;
-      scene.environmentIntensity = ENVIRONMENT_INTENSITY;
-      materials.setEnvironment(environment, ENVIRONMENT_INTENSITY);
-      scene.add(new HemisphereLight(FILL_SKY_COLOR, FILL_GROUND_COLOR, FILL_INTENSITY));
-    } else {
-      scene.add(new HemisphereLight(SKY_COLOR, GROUND_BOUNCE_COLOR, HEMISPHERE_INTENSITY));
-    }
-    const camera = new PerspectiveCamera(THUMBNAIL_FOV_DEGREES, 1, 1, CAMERA_FAR_LDU);
-    return { canvas, renderer, scene, camera, materials };
-  }
-
   resize(width: number, height: number): void {
     this.changed = true;
     this.renderer?.setSize(width, height, false);
@@ -2855,6 +2848,17 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.settleIfDue();
     this.fitShadowRange();
     this.readTierStats(out);
+    this.draw(renderer);
+    out.drawCalls = renderer.info.render.drawCalls;
+    out.triangles = renderer.info.render.triangles;
+    out.renderOriginChunkX = this.renderOriginX / CHUNK_LDU;
+    out.renderOriginChunkZ = this.renderOriginZ / CHUNK_LDU;
+    out.rebaseCount = this.rebaseCount;
+    this.frame++;
+    this.changed = !this.shadowsAtRest();
+  }
+
+  private draw(renderer: WebGPURenderer): void {
     this.showFarModels();
     const flat = this.camera === this.orthographic;
     this.chunkHolders.show(!flat);
@@ -2871,13 +2875,6 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.noteShapes.showFills(lookPipeline === undefined);
     if (lookPipeline) lookPipeline.render();
     else renderer.render(this.scene, this.camera);
-    out.drawCalls = renderer.info.render.drawCalls;
-    out.triangles = renderer.info.render.triangles;
-    out.renderOriginChunkX = this.renderOriginX / CHUNK_LDU;
-    out.renderOriginChunkZ = this.renderOriginZ / CHUNK_LDU;
-    out.rebaseCount = this.rebaseCount;
-    this.frame++;
-    this.changed = !this.shadowsAtRest();
   }
 
   needsFrame(): boolean {

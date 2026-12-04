@@ -47,7 +47,6 @@ export {
 } from "./credits/credits-view.ts";
 export type {
   CatalogColorView,
-  CatalogItemModel,
   CatalogItemView,
   ICatalogAssets,
   IPlaceableCatalog,
@@ -92,6 +91,8 @@ export type {
   ReplaceOfferView,
   RoadSnapState,
   RoadSnapView,
+  UnloadedPlace,
+  UnloadedView,
   PlaceableCoverView,
   QueuedPlacement,
   SelectDragKind,
@@ -102,6 +103,7 @@ export type {
   TrainSelectionView,
 } from "./edit/editor.ts";
 export type { FileCoordinates, OffLatticePart } from "./edit/off-lattice-parts.ts";
+export type { RestTie } from "./edit/placeable.ts";
 export type { RealElementsView } from "./edit/real-elements-check.ts";
 export { realElementsOf } from "@brr/domain";
 export type { RealElements } from "@brr/domain";
@@ -163,6 +165,7 @@ export {
   freeTableName,
   lowestFreeTableNumber,
   placedTableCounts,
+  placementKeyText,
   roomOriginCentredOn,
   tableName,
 } from "@brr/domain";
@@ -333,9 +336,18 @@ export {
   HOTBAR,
   NOTICES,
   SCALE_BAR,
+  SHOWCASE,
   STARTER_WORLDS,
 } from "./tokens.ts";
 export { playing } from "./play/train-play.ts";
+export type {
+  IShowcase,
+  PictureScale,
+  PictureStatus,
+  SavedPicture,
+  ShowcaseSnapshot,
+} from "./showcase/showcase.ts";
+export { showcaseDrag, type ShowcaseDrag } from "./showcase/showcase-drag.ts";
 export type {
   ITrainPlay,
   PlayMissing,
@@ -355,6 +367,7 @@ export {
   TRACK_BLUEPRINT_GROUP,
   TRACK_PIECE_GROUP,
 } from "./edit/track-edit-session.ts";
+export type { TrackBrushChoice } from "./edit/track-edit-session.ts";
 export type {
   RollingDiagnosticsPanel,
   RollingDiagnosticsPartView,
@@ -411,8 +424,11 @@ export {
   isHotbarCommand,
   isPlayCommand,
   isShellCommand,
+  isShowcaseCommand,
   playCommandEnabled,
   runsDuringPlay,
+  runsDuringShowcase,
+  closesOverlay,
   PLAY_THROTTLE_STEP_LDU_PER_S,
   pickPlacement,
   runEditorAction,
@@ -425,6 +441,7 @@ export {
   type PlayCommandId,
   type PointerGesture,
   type ShellCommandId,
+  type ShowcaseCommandId,
 } from "./commands/editor-commands.ts";
 export {
   SHELL_MODES,
@@ -575,6 +592,8 @@ export type {
   IBomService,
   IBomSource,
   OwnVsBuyReport,
+  LeftOutOfFile,
+  ToBuyFolds,
   UnloadedLine,
 } from "./bom/bom-service.ts";
 export { SHOPPING_SECTION_LABEL } from "./bom/shopping-list.ts";
@@ -587,6 +606,7 @@ export type {
 export type { IOwnedParts, OwnedPartsView, TextFile } from "./bom/owned-parts-service.ts";
 export type {
   CatalogBom,
+  StickerFold,
   CatalogLine,
   OwnedParts,
   PlacementRegion,

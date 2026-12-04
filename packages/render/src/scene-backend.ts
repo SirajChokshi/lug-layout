@@ -304,14 +304,14 @@ export interface PlanOverlay {
   readonly active: boolean;
 }
 
-export interface ThumbnailRequest {
-  readonly model: ChunkInstances;
-  readonly box: WorldBox;
-  readonly sizePx: number;
+export interface CapturedPicture {
+  readonly canvas: OffscreenCanvas;
+  readonly pixelsPerCssPx: number;
 }
 
-export interface IThumbnailRenderer {
-  renderThumbnail(request: ThumbnailRequest): Promise<string>;
+export interface IShowcaseRenderer {
+  setOverlaysShown(shown: boolean): void;
+  capturePicture(scale: number): CapturedPicture;
 }
 
 export interface ISceneBackend {

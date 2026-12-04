@@ -180,7 +180,14 @@ export type PartVehicle = Omit<ModelVehicle, "body" | "bogies"> & {
 
 export type PartBundle = Pick<
   BundleManifest,
-  "bundleVersion" | "colors" | "credits" | "models" | "trackCatalog" | "trackShapes" | "tablePlane"
+  | "bundleVersion"
+  | "colors"
+  | "credits"
+  | "models"
+  | "trackCatalog"
+  | "trackBrushes"
+  | "trackShapes"
+  | "tablePlane"
 > & {
   readonly parts: ReadonlyArray<PartAsset>;
   readonly studPrimitives: ReadonlyArray<StudPrimitiveAsset>;
@@ -256,6 +263,7 @@ export interface CatalogPartIds {
   readonly bricklinkFromKeywordOnly?: boolean;
   readonly components?: ReadonlyArray<CatalogPartComponent>;
   readonly stickerSheet?: boolean;
+  readonly notSoldAlone?: boolean;
 }
 
 export interface CatalogColorIds {
