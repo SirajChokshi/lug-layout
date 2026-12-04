@@ -334,7 +334,7 @@ import {
   type RoadSnap,
 } from "./road-snap.ts";
 import { LiveRoads, roadPlacementOf } from "./live-roads.ts";
-import { quarterTurned, type TurnDirection } from "./turn.ts";
+import { quarterTurned, shortestTurns, type TurnDirection } from "./turn.ts";
 import {
   QUAD_FLOATS,
   footprintInside,
@@ -704,6 +704,7 @@ export interface EditorSnapshot
   readonly hover: HoverView | null;
   readonly selection: SelectionView | null;
   readonly selectionRefusal: string | null;
+  readonly selectionNote: string | null;
   readonly gesture: GestureView | null;
   readonly clipboard: number;
   readonly placements: number;
@@ -848,6 +849,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   toggleSelected(ndcX: number, ndcY: number): void;
   selectTrackPath(ndcX: number, ndcY: number, scope: TrackPathScope): boolean;
   selectPlacements(keys: ReadonlyArray<PlacementKey>): void;
+  placementsBox(keys: ReadonlyArray<PlacementKey>): WorldBox | null;
   placedCopies(items: ReadonlySet<string>): ReadonlyArray<PlacedCopy>;
   selectDragStart(ndcX: number, ndcY: number, additive: boolean): SelectDragKind | null;
   selectDragMove(ndcX: number, ndcY: number): void;
@@ -857,6 +859,8 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   moveSelectionTo(xStuds: number, zStuds: number, eventTimeMs: number): void;
   turnSelectedModelTo(rot: number, eventTimeMs: number): void;
   copySelection(): void;
+  dismissSelectionNotes(): void;
+  placeMoreLikeSelection(eventTimeMs: number): void;
   pasteClipboard(): void;
   groupSelection(eventTimeMs: number): void;
   ungroupSelection(eventTimeMs: number): void;
@@ -1561,6 +1565,8 @@ const GROUPING_REFUSED: Readonly<Record<GroupingAction, string>> = {
   ungroup: "Nothing selected is in a group.",
 };
 const DELETE_REFUSED = "Can't delete.";
+const MIXED_PLACE_MORE_REFUSED = "Mixed selection · copy and paste instead";
+const NO_SELECTION_NOTES = { selectionRefusal: null, selectionNote: null } as const;
 const GROUP_TURN_REFUSED = "Can't turn the group.";
 const PIECE_TURN_REFUSED = "Can't turn it.";
 const SEATS_PENDING =
@@ -1944,6 +1950,7 @@ export class Editor implements IEditor, IEditedWorld {
     hover: null,
     selection: null,
     selectionRefusal: null,
+    selectionNote: null,
     gesture: null,
     clipboard: 0,
     placements: 0,
@@ -4626,6 +4633,8 @@ export class Editor implements IEditor, IEditedWorld {
       placed,
       part: asset.id,
       partLabel: asset.title,
+      wholeModel: model.placeable.partTransforms.count === 1,
+      hasCopies: this.placed.copiesOf(model.placeable) > 1,
       cellX: overlap.cellX,
       cellZ: overlap.cellZ,
       placedBottomLdu: overlap.bottomLdu,
@@ -5280,9 +5289,20 @@ export class Editor implements IEditor, IEditedWorld {
 
   selectPlacements(keys: ReadonlyArray<PlacementKey>): void {
     this.chooseItem(null);
+    const members = this.placementMembers(keys);
+    this.select(members);
+    this.reportLeftOut(members.filter((member) => this.onShownLockedLayer(member)).length, members);
+  }
+
+  placementsBox(keys: ReadonlyArray<PlacementKey>): WorldBox | null {
+    const boxes = boxesOf(this.placementMembers(keys), this.views);
+    return boxes.length === 0 ? null : unionBox(boxes);
+  }
+
+  private placementMembers(keys: ReadonlyArray<PlacementKey>): ReadonlyArray<SelectionMember> {
     const wanted = new Set(keys.map(placementKeyText));
     const track = this.trackWorld.drawing();
-    const members: SelectionMember[] = [
+    return [
       ...this.placed
         .models()
         .filter(({ handle }) => wanted.has(placementKeyText(handle)))
@@ -5296,8 +5316,6 @@ export class Editor implements IEditor, IEditedWorld {
         )
         .map(({ slot }): SelectionMember => ({ kind: "track", placement: slot })),
     ];
-    this.select(members);
-    this.reportLeftOut(members.filter((member) => this.onShownLockedLayer(member)).length, members);
   }
 
   placedCopies(items: ReadonlySet<string>): ReadonlyArray<PlacedCopy> {
@@ -5743,7 +5761,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.layoutChanged();
     }
     this.update({
-      selectionRefusal: null,
+      ...NO_SELECTION_NOTES,
       placements: this.world.size,
       hover: this.hoverView(),
       studs: this.placed.studTotals(),
@@ -6778,7 +6796,7 @@ export class Editor implements IEditor, IEditedWorld {
     const selection = this.selection.view(this.views);
     this.backend.setSelectionBoxes(selection?.members.map((member) => member.box) ?? []);
     this.judgeSelectionAsOneBody();
-    this.update({ selection, selectionRefusal: null });
+    this.update({ selection, ...NO_SELECTION_NOTES });
   }
 
   private judgeSelectionAsOneBody(): void {
@@ -6991,7 +7009,28 @@ export class Editor implements IEditor, IEditedWorld {
       pieces: this.pieceMembers(this.selection.pieces).map((piece) => ({ ...piece, index: null })),
       pivot: latticeCentre(unionBox(this.selection.boxes(this.views))),
     };
-    this.update({ clipboard: this.selection.members.length });
+    const copied = this.selection.members.length;
+    this.update({ clipboard: copied, selectionRefusal: null, selectionNote: `Copied ${copied}` });
+  }
+
+  dismissSelectionNotes(): void {
+    if (this.state.selectionRefusal === null && this.state.selectionNote === null) return;
+    this.update(NO_SELECTION_NOTES);
+  }
+
+  placeMoreLikeSelection(eventTimeMs: number): void {
+    const { selection, readOnly } = this.state;
+    if (!selection || readOnly) return;
+    const { primary, members } = selection;
+    if (members.some((member) => member.item !== primary.item)) {
+      this.update({ selectionRefusal: MIXED_PLACE_MORE_REFUSED });
+      return;
+    }
+    this.chooseItem(primary.item);
+    if (primary.kind === "track") return;
+    const turns = shortestTurns(this.state.ghostRot, primary.kind === "model" ? primary.rot : 0);
+    const direction: TurnDirection = turns < 0 ? -1 : 1;
+    for (let press = 0; press < Math.abs(turns); press++) this.rotate(eventTimeMs, direction);
   }
 
   pasteClipboard(): void {
@@ -7085,7 +7124,7 @@ export class Editor implements IEditor, IEditedWorld {
       return "move";
     }
     this.gesture = { kind: "box", startNdcX: ndcX, startNdcY: ndcY, additive };
-    this.update({ gesture: { kind: "box", ...tallyOf([]) }, selectionRefusal: null });
+    this.update({ gesture: { kind: "box", ...tallyOf([]) }, ...NO_SELECTION_NOTES });
     return "box";
   }
 
@@ -7212,7 +7251,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.gesture = held;
     const ghost = this.heldGhost(held);
     this.backend.setGhost(ghost, null, this.heldGhostGlyphs(held, ghost));
-    this.update({ gesture: this.heldGroupView(held, null, NO_OFFSET, 0), selectionRefusal: null });
+    this.update({ gesture: this.heldGroupView(held, null, NO_OFFSET, 0), ...NO_SELECTION_NOTES });
     if (this.hovering) this.aimHeld(held);
   }
 
