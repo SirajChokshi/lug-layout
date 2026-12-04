@@ -25,15 +25,16 @@ pub use self::stud_field::{inscribed_radius, StudField};
 use self::triangle_tree::{TriangleHit, TriangleTree};
 use crate::clip::{clip_to_box, polygon_area};
 use crate::flatten::INHERIT_COLOR;
-use crate::lattice::STUD_LDU;
 use crate::mesh::{Mesh, WELD_EPSILON_LDU};
 use crate::record::{BakeRecord, RecordError};
 use crate::round::PlacedRound;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::sixteenth;
 use brick_math::trig::sincos;
+use brick_math::units;
 
-pub const PLATE_LDU: f64 = 8.0;
+const STUD_LDU: f64 = units::STUD_LDU as f64;
+const PLATE_LDU: f64 = units::PLATE_LDU as f64;
 pub const EMPTY_COLUMN: i32 = -1;
 const HALF_STUD_LDU: f64 = STUD_LDU / 2.0;
 const UPRIGHT_COSINE: f64 = 1.0 - 1e-9;
@@ -1854,7 +1855,7 @@ mod tests {
             solid([-10.0, 0.0, -10.0], [10.0, 24.0, 10.0], false, true, 12.0),
             tessellated([-40.0, 0.0, -40.0], [40.0, 8.0, 40.0], 4),
         ];
-        let sixteenth = 1.0 / f64::from(brick_math::identify::SIXTEENTHS_PER_LDU);
+        let sixteenth = 1.0 / f64::from(brick_math::units::SIXTEENTHS_PER_LDU);
         let float_slack = 1e-9;
         let axes = [
             (BOX_X0, BOX_X1, 0),
