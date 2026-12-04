@@ -1669,6 +1669,42 @@ export const AuthoredIdentification = v.object({
 });
 export type AuthoredIdentification = v.InferOutput<typeof AuthoredIdentification>;
 
+export const RecordedIdentification = v.pipe(
+  v.strictObject({
+    model: v.string(),
+    line: v.pipe(v.array(Count), v.readonly()),
+    lineKind: v.pipe(v.array(AuthoredLineKind), v.readonly()),
+    axis: v.pipe(v.array(v.picklist(AUTHORED_AXES)), v.readonly()),
+    printed: v.pipe(v.array(v.string()), v.readonly()),
+    identified: v.pipe(v.array(v.nullable(ExactRationalText)), v.readonly()),
+  }),
+  v.check(
+    (rows) =>
+      [rows.lineKind, rows.axis, rows.printed, rows.identified].every(
+        (column) => column.length === rows.line.length,
+      ),
+    "recorded identification columns must have equal lengths",
+  ),
+  v.description(
+    "a model's recorded identification rows, as the pipeline published them in its bundle model file, named by the model, for the compiler to move each authored line by its recorded value instead of identifying it: it refuses, naming the model, a row whose line, kind and axis it doesn't reach with exactly the printed value",
+  ),
+);
+export type RecordedIdentification = v.InferOutput<typeof RecordedIdentification>;
+
+export function recordedIdentification(
+  model: string,
+  { rows }: AuthoredIdentification,
+): RecordedIdentification {
+  return {
+    model,
+    line: rows.line,
+    lineKind: rows.lineKind,
+    axis: rows.axis,
+    printed: rows.printed,
+    identified: rows.identified,
+  };
+}
+
 export function authoredLinesFit(
   lines: AuthoredLines,
   instanceCount: number,
@@ -1697,6 +1733,7 @@ export const CompilerRequest = v.variant("op", [
   v.strictObject({
     op: v.literal("readModel"),
     omrAuthoringIdentification: v.exactOptional(v.boolean()),
+    recordedIdentification: v.exactOptional(RecordedIdentification),
   }),
   v.strictObject({ op: v.literal("readStudio") }),
   v.strictObject({ op: v.literal("readBlueBrick") }),
@@ -1735,6 +1772,7 @@ export const CompilerRequest = v.variant("op", [
     shard: v.exactOptional(BakeShard),
     keepParts: v.exactOptional(v.boolean()),
     omrAuthoringIdentification: v.exactOptional(v.boolean()),
+    recordedIdentification: v.exactOptional(RecordedIdentification),
     glyph: v.exactOptional(v.boolean()),
     seatOffset: v.pipe(
       v.exactOptional(v.pipe(v.tuple([Finite, Finite]), v.readonly())),

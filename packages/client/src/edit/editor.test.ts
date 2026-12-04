@@ -191,6 +191,7 @@ import { chainedPoses, instancesAt } from "../connect/track-instances.test-suppo
 import { rampChunkKey } from "./crossing-ramps.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import { assemblyLabel } from "./assembly-labels.ts";
+import type { Placeable } from "./placeable.ts";
 import type { EditorSnapshot, IEditor } from "./editor.ts";
 import { TRACK_PIECE_PREFIX, blueprintId, trackToolId } from "./track-edit-session.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
@@ -3433,6 +3434,188 @@ describe("a piece that something else depends on stays in its set", () => {
       refusal: `Can't delete. Gantry (${MY_GANTRY_YARD}): ${MY_FIGURE} rests on it, so deleting it would leave ${MY_FIGURE} floating. Delete ${MY_FIGURE} first, or select it too.`,
       world: before,
     });
+  }, 480_000);
+
+  it("refuses to delete the platform a figure taken out of a user's own set still stands on, naming the figure, and leaves the world as it was", async () => {
+    const { editor, pieceOfSet } = await placedSet(MY_STATION_PLATFORM, myStationPlatform());
+    pieceOfSet("My figure (2)");
+    expect(await editor.takeOutSelected(0)).toBe(true);
+    const before = worldOf(editor);
+    pieceOfSet("My platform");
+
+    const refusal = await pieceDeleteRefusal(editor);
+
+    const figure = `My figure (2) (${MY_STATION_PLATFORM})`;
+    expect({ refusal, world: worldOf(editor) }).toEqual({
+      refusal: `Can't delete. My platform (${MY_STATION_PLATFORM}): ${figure} rests on it, so deleting it would leave ${figure} floating. Delete ${figure} first, or select it too.`,
+      world: before,
+    });
+  }, 480_000);
+});
+
+function instanceRows({ parts, partTransforms }: Placeable): ReadonlyArray<string> {
+  return Array.from({ length: partTransforms.count }, (_, i) => {
+    const matrix = [...partTransforms.matrices.subarray(i * 12, i * 12 + 12)].map((v) => v + 0);
+    return `${partTransforms.partIndex[i]} ${parts.colorIndex[i]} ${matrix.join(" ")}`;
+  }).toSorted();
+}
+
+function poseOfPlacement({
+  x,
+  z,
+  yPlates,
+  rot,
+}: {
+  readonly x: number;
+  readonly z: number;
+  readonly yPlates: number;
+  readonly rot: number;
+}) {
+  return { x, z, yPlates, rot };
+}
+
+function servingPinnedOmrFiles() {
+  const network = globalThis.fetch;
+  return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const file = decodeURIComponent(url.pathname.split("/").at(-1) ?? "");
+    if (url.hostname !== "raw.githubusercontent.com" || !file.endsWith(".mpd")) {
+      return network(input, init);
+    }
+    return new Response(new Uint8Array(await readFile(new URL(file, PINNED_OMR_FILES))));
+  });
+}
+
+function withStaleIdentification(loader: IPartBundleLoader, set: string): IPartBundleLoader {
+  return new Proxy(loader, {
+    get(target, key) {
+      if (key !== "loadModelRecord") {
+        const value: unknown = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) : value;
+      }
+      return async (lod: BundleLod, name: string): Promise<ModelRecord> => {
+        const record = await target.loadModelRecord(lod, name);
+        const identification = record.identification;
+        if (name !== set || identification === null) return record;
+        const row = identification.rows.grid.indexOf("whole");
+        const printed = identification.rows.printed.map((text, at) =>
+          at === row ? `${text}1` : text,
+        );
+        return {
+          ...record,
+          identification: { ...identification, rows: { ...identification.rows, printed } },
+        };
+      };
+    },
+  });
+}
+
+describe("a piece taken out of a palette set carries the set's recorded errata and identification", () => {
+  it.each(["2150-1", "10264-1"])(
+    "takes a piece out of a placed %s from its pinned file so that the rest and the piece stand where the set stood and hold exactly the bundle copy's parts, colours and poses",
+    async (set) => {
+      const pinned = servingPinnedOmrFiles();
+      try {
+        const { editor, backend, catalog } = await startSeatingEditor(new MemoryRepository(), [
+          set,
+        ]);
+        const item = `omr:${set}`;
+        await loadCatalogItem(catalog, item);
+        await settledPlacer(editor, backend)(item, 0, 0);
+        editor.chooseItem(null);
+        const [placed] = placedRefs(editor);
+        if (!placed) throw new Error(`${set} wasn't placed`);
+        const bundleCopy = await catalog.load(catalog.itemRefId(item) ?? -1);
+        const onSet = [0, 100, -100, 200, -200]
+          .flatMap((dx) =>
+            [0, 100, -100, 200, -200].map((dz) => ({ x: placed.x + dx, z: placed.z + dz })),
+          )
+          .find((point) => {
+            editor.chooseItem(null);
+            clickGround(editor, backend, point.x, point.z);
+            return editor.snapshot().selection !== null;
+          });
+        if (!onSet) throw new Error(`no point selects ${set}`);
+        if (editor.snapshot().selection?.primary.kind !== "model") {
+          clickGround(editor, backend, onSet.x, onSet.z);
+        }
+        const whole = editor.snapshot().selection?.primary;
+        const first = whole?.kind === "model" ? whole.assembly?.children[0]?.node : undefined;
+        editor.selectInAssembly(first ?? -1);
+
+        const tookOut = await editor.takeOutSelected(0);
+
+        const after = placedRefs(editor);
+        const pieces = await Promise.all(
+          after.map(({ ref }) => catalog.load(catalog.itemRefId(ref) ?? -1)),
+        );
+        expect({
+          tookOut,
+          refusal: editor.snapshot().selectionRefusal,
+          poses: after.map(poseOfPlacement),
+          rows: pieces.flatMap(instanceRows).toSorted(),
+        }).toEqual({
+          tookOut: true,
+          refusal: null,
+          poses: [poseOfPlacement(placed), poseOfPlacement(placed)],
+          rows: instanceRows(bundleCopy),
+        });
+      } finally {
+        pinned.mockRestore();
+      }
+    },
+    480_000,
+  );
+
+  it("refuses to take a piece out of a placed 10264-1 when a recorded identification row no longer fits its pinned file, naming the set, the line and the axis, and leaves the set whole", async () => {
+    const pinned = servingPinnedOmrFiles();
+    try {
+      const set = "10264-1";
+      const { editor, backend, catalog } = await startEditor(
+        [set],
+        new BundleDirectoryFetcher(),
+        [],
+        (bound) => {
+          const loader = withStaleIdentification(bound.get(PART_BUNDLE_LOADER), set);
+          bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
+          const records = {
+            read: (partId: string) => loader.readPartConnectors("standard", partId),
+          };
+          bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+          bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
+        },
+      );
+      const item = `omr:${set}`;
+      await loadCatalogItem(catalog, item);
+      await settledPlacer(editor, backend)(item, 0, 0);
+      editor.chooseItem(null);
+      const before = placedRefs(editor);
+      const [placed] = before;
+      if (!placed) throw new Error(`${set} wasn't placed`);
+      clickGround(editor, backend, placed.x, placed.z);
+      if (editor.snapshot().selection?.primary.kind !== "model") {
+        clickGround(editor, backend, placed.x, placed.z);
+      }
+      const whole = editor.snapshot().selection?.primary;
+      const first = whole?.kind === "model" ? whole.assembly?.children[0]?.node : undefined;
+      editor.selectInAssembly(first ?? -1);
+
+      const tookOut = await editor.takeOutSelected(0);
+
+      expect({
+        tookOut,
+        refusal: editor.snapshot().selectionRefusal,
+        placed: placedRefs(editor),
+      }).toEqual({
+        tookOut: false,
+        refusal: expect.stringMatching(
+          /^.+ stays in 10264-1 Corner Garage \(2019\): Couldn't import 10264-1\.mpd: brick-compile: 10264-1's recorded identification of instance 541's x was made from -26\.0151, but the file has -26\.015 there\.$/u,
+        ),
+        placed: before,
+      });
+    } finally {
+      pinned.mockRestore();
+    }
   }, 480_000);
 });
 

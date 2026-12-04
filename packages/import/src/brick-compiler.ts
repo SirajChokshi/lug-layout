@@ -3,6 +3,7 @@ import { modelPartCells } from "@brr/catalog/model-part-cells";
 import type { BakeFaces } from "./bake-faces.ts";
 import {
   type AuthoredIdentification,
+  type RecordedIdentification,
   CompilerBake,
   CompilerBakeNeeds,
   CompilerCompile,
@@ -67,6 +68,7 @@ export interface ModelRead {
 
 export interface ModelBakeOptions {
   readonly omrAuthoringIdentification?: boolean;
+  readonly recordedIdentification?: RecordedIdentification;
 }
 
 export interface LibraryFiles {
@@ -127,6 +129,7 @@ export interface BakeInputs {
   readonly vehicles: CompilerVehicles | null;
   readonly keepParts?: boolean;
   readonly omrAuthoringIdentification?: boolean;
+  readonly recordedIdentification?: RecordedIdentification;
   readonly glyph?: boolean;
   readonly seatOffset?: readonly [number, number];
 }
@@ -433,7 +436,13 @@ export class BrickCompiler {
 
   readModel(source: string, options: ModelBakeOptions = {}): ModelRead {
     const { header, body } = this.call(
-      { op: "readModel", omrAuthoringIdentification: options.omrAuthoringIdentification ?? false },
+      {
+        op: "readModel",
+        omrAuthoringIdentification: options.omrAuthoringIdentification ?? false,
+        ...(options.recordedIdentification === undefined
+          ? {}
+          : { recordedIdentification: options.recordedIdentification }),
+      },
       { source: utf8.encode(source) },
     );
     const read = decodedOrThrow(decode(CompilerModelRead, header), "brick-compile readModel");

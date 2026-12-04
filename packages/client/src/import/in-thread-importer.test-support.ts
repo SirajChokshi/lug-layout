@@ -17,10 +17,11 @@ import {
   type LayoutPart,
   type ModelPiece,
   type PartConnectorSource,
+  type PlacementListener,
   type RollingDiagnosticsRows,
   type StudioSource,
 } from "@brr/import";
-import type { BundleLod } from "@brr/schema/bundle";
+import type { BundleLod, RecordedIdentification } from "@brr/schema/bundle";
 import { readdir, readFile } from "node:fs/promises";
 import type { IModelImporter } from "./worker-model-importer.ts";
 
@@ -160,19 +161,34 @@ export class InThreadModelImporter implements IModelImporter {
     bytes: Uint8Array,
     piece: ModelPiece,
     lod: BundleLod = "standard",
+    recorded?: RecordedIdentification,
   ): Promise<ImportResult> {
-    return this.imported(fileName, new TextDecoder().decode(bytes), lod, { piece });
+    return this.imported(fileName, new TextDecoder().decode(bytes), lod, {
+      piece,
+      ...(recorded === undefined ? {} : { recordedIdentification: recorded }),
+    });
   }
 
-  importText(fileName: string, text: string, lod: BundleLod = "standard"): Promise<ImportResult> {
-    return this.imported(fileName, text, lod, {});
+  importText(
+    fileName: string,
+    text: string,
+    lod: BundleLod = "standard",
+    _onPlaced?: PlacementListener,
+    recorded?: RecordedIdentification,
+  ): Promise<ImportResult> {
+    return this.imported(
+      fileName,
+      text,
+      lod,
+      recorded === undefined ? {} : { recordedIdentification: recorded },
+    );
   }
 
   private async imported(
     fileName: string,
     text: string,
     lod: BundleLod,
-    piece: Pick<ImportJob, "piece">,
+    piece: Pick<ImportJob, "piece" | "recordedIdentification">,
   ): Promise<ImportResult> {
     const context = await this.loader.importContext(lod);
     const engine = new ModelImportEngine(

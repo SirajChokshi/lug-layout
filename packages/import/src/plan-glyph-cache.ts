@@ -6,7 +6,13 @@ const utf8 = new TextEncoder();
 
 type GlyphBakeInputs = Pick<
   BakeInputs,
-  "source" | "drawn" | "piece" | "studPrimitives" | "unofficialAllowlist" | "translucentColors"
+  | "source"
+  | "drawn"
+  | "piece"
+  | "recordedIdentification"
+  | "studPrimitives"
+  | "unofficialAllowlist"
+  | "translucentColors"
 >;
 
 export interface CachedGlyph {
@@ -29,6 +35,7 @@ export class PlanGlyphCache {
         bake.unofficialAllowlist,
         bake.translucentColors,
         bake.source,
+        bake.recordedIdentification ?? null,
       ]),
     );
     const piece = bake.piece ?? new Uint8Array();

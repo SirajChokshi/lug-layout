@@ -811,6 +811,7 @@ fn run(args: &Args) -> Result<(), String> {
                 &args.omr,
                 BakeOptions {
                     omr_authoring_identification: true,
+                    recorded: None,
                 },
             ),
             Some("generated") => (&args.fixtures, BakeOptions::default()),
