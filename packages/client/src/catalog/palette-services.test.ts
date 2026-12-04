@@ -863,7 +863,7 @@ describe("palette thumbnails", () => {
 });
 
 describe("palette item capabilities", () => {
-  it("marks parts draggable and not toggleable, and each track tool and the pieces and blueprints listed under them toggleable and not draggable, with a piece whose system has no tool, the 32087 crossing, listed under none", async () => {
+  it("marks parts draggable and not toggleable, and each track tool and the pieces and blueprints listed under them toggleable and not draggable, the 32087 crossing, a system with no tool of its own, listed under its brush's 9V tool", async () => {
     const { editor } = await startEditor();
     const { catalog } = editor.snapshot();
     const item = (id: string): CatalogItemView => {
@@ -890,13 +890,12 @@ describe("palette item capabilities", () => {
     const blueprints = catalog.filter((candidate) =>
       candidate.id.startsWith(TRACK_BLUEPRINT_PREFIX),
     );
-    const crossing = item(`${TRACK_PIECE_PREFIX}ldraw:32087`);
-    expect(capabilities(crossing)).toEqual({
+    expect(capabilities(item(`${TRACK_PIECE_PREFIX}ldraw:32087`))).toEqual({
       draggable: false,
       toggleable: true,
-      listedUnder: null,
+      listedUnder: TRACK_ITEM_ID,
     });
-    const listed = [...pieces, ...blueprints].filter((candidate) => candidate !== crossing);
+    const listed = [...pieces, ...blueprints];
     expect(pieces.length).toBeGreaterThan(0);
     expect(blueprints.length).toBeGreaterThan(0);
     expect(
@@ -919,7 +918,7 @@ describe("palette item labels", () => {
     expect(shortLabel(GREEN_BASEPLATE)).toBe("3811 32×32");
     expect(shortLabel(SET)).toBe("7936-1 Level Crossing");
     expect(shortLabel(TRACK_ITEM_ID)).toBe("9V track");
-    expect(shortLabel(trackToolId("ldraw:53401"))).toBe("6 Studs Wide track");
+    expect(shortLabel(trackToolId("ldraw:53401"))).toBe("RC / Powered Up track");
     expect(shortLabel(`${TRACK_PIECE_PREFIX}ldraw:74746`)).toBe("Train Track 9V Straight");
     const pieces = catalog.filter((item) => item.id.startsWith(TRACK_PIECE_PREFIX));
     expect(new Set(pieces.map((item) => item.shortLabel)).size).toBe(pieces.length);

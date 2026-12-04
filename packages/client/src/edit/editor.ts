@@ -852,6 +852,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   frameStats(): EditorStats | null;
   subscribeFrameStats(listener: () => void): () => void;
   chooseItem(id: string | null): void;
+  chooseTrackBrush(brush: string): void;
   pointerMove(ndcX: number, ndcY: number): void;
   pointerLeave(): void;
   click(ndcX: number, ndcY: number, eventTimeMs: number): void;
@@ -1995,6 +1996,7 @@ export class Editor implements IEditor, IEditedWorld {
     catalogSkipped: [],
     trackNotDrawable: [],
     trackTools: [],
+    trackBrushes: [],
     mode: "select",
     activeItem: null,
     ghostRot: 0,
@@ -3682,6 +3684,16 @@ export class Editor implements IEditor, IEditedWorld {
     this.repaintTrackPreview();
   }
 
+  chooseTrackBrush(brush: string): void {
+    const choice = this.state.trackBrushes.find((candidate) => candidate.brush === brush);
+    if (!choice || choice.tool === null) return;
+    if (this.state.mode === "track") {
+      this.chooseItem(choice.tool);
+      return;
+    }
+    if (this.tracks.useBrush(brush)) this.update(this.tracks.view());
+  }
+
   chooseItem(id: string | null): void {
     if (noteToolOf(this.state.mode) !== null) this.setNoteTool(null);
     if (this.state.mode === "measure") this.setMeasuring(false);
@@ -5173,7 +5185,8 @@ export class Editor implements IEditor, IEditedWorld {
       (trackView === null ||
         (trackView.track === state.track &&
           trackView.trackNotDrawable === state.trackNotDrawable &&
-          trackView.trackTools === state.trackTools)) &&
+          trackView.trackTools === state.trackTools &&
+          trackView.trackBrushes === state.trackBrushes)) &&
       hover === state.hover &&
       snap === state.snap &&
       ghostRot === state.ghostRot

@@ -184,6 +184,26 @@ export interface ToBuyFolds {
   readonly bricklink: StickerFold;
 }
 
+export interface ToBuyCounts {
+  readonly rebrickable: number;
+  readonly bricklink: number;
+}
+
+export interface LeftOutOfFile {
+  readonly noId: number;
+  readonly thirdParty: number;
+}
+
+export interface ToBuyLeftOut {
+  readonly rebrickable: LeftOutOfFile;
+  readonly bricklink: LeftOutOfFile;
+}
+
+export interface ToBuyFolds {
+  readonly rebrickable: StickerFold;
+  readonly bricklink: StickerFold;
+}
+
 export interface OwnVsBuyReport {
   readonly lines: ReadonlyArray<OwnBuyLine>;
   readonly own: number;
