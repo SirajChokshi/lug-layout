@@ -19234,3 +19234,44 @@ it("seats a user's own minifig torso with arms and hands on the user's own hips 
     joints: seated?.placement?.joints,
   }).toEqual({ refusal: null, accepted: true, yPlates: HIPS_TOP_PLATES, joints: HIP_PEGS });
 }, 180_000);
+
+it("counts a user's model's placed copies through place, delete, undo, redo and opening a world, so a refusal names the overlapped copy by where it stands exactly when another copy is placed", async () => {
+  const { editor, backend, frame, baseplate: plate } = await editorWithUsersBaseplate();
+  const place = settledPlacer(editor, backend);
+  const overTheFirst = async () => {
+    await chosen(editor, plate);
+    backend.aim(0, 0);
+    editor.pointerMove(0, 0);
+    const hit = (await settledHover(editor, frame))?.placement?.hit;
+    editor.chooseItem(null);
+    return hit?.hasCopies ?? null;
+  };
+  await place(plate, 0, 0);
+  const alone = await overTheFirst();
+  await place(plate, 0, 1280);
+  editor.chooseItem(null);
+  const placed = await overTheFirst();
+  selectAt(editor, backend, 0, 1280);
+  editor.deleteSelection(0);
+  const deleted = await overTheFirst();
+  editor.undo(0);
+  const undone = await overTheFirst();
+  const two = (await editor.exportWorld()).bytes;
+  editor.redo(0);
+  const redone = await overTheFirst();
+  const one = (await editor.exportWorld()).bytes;
+  expect(await editor.importWorld(two)).toBe(true);
+  const openedTwo = await overTheFirst();
+  expect(await editor.importWorld(one)).toBe(true);
+  const openedOne = await overTheFirst();
+
+  expect({ alone, placed, deleted, undone, redone, openedTwo, openedOne }).toEqual({
+    alone: false,
+    placed: true,
+    deleted: false,
+    undone: true,
+    redone: false,
+    openedTwo: true,
+    openedOne: false,
+  });
+}, 240_000);

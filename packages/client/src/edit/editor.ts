@@ -4527,16 +4527,6 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  private hasCopies(model: PlacedModel): boolean {
-    let copies = 0;
-    for (const placed of this.placed.models()) {
-      if (placed.placeable !== model.placeable) continue;
-      copies++;
-      if (copies > 1) return true;
-    }
-    return false;
-  }
-
   private refusalHit(overlap: OverlapHit): HoverRefusalHit | null {
     const model = this.searchModels.get(overlap.owner);
     const placed = this.placedViewOf(overlap.owner);
@@ -4551,7 +4541,7 @@ export class Editor implements IEditor, IEditedWorld {
       part: asset.id,
       partLabel: asset.title,
       wholeModel: model.placeable.partTransforms.count === 1,
-      hasCopies: this.hasCopies(model),
+      hasCopies: this.placed.copiesOf(model.placeable) > 1,
       cellX: overlap.cellX,
       cellZ: overlap.cellZ,
       placedBottomLdu: overlap.bottomLdu,

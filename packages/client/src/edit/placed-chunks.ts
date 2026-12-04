@@ -41,6 +41,7 @@ import { BOX_FLOATS, type LocalBox } from "./local-box.ts";
 import { partBoxGridOf } from "./part-box-grid.ts";
 import { PlanChunks } from "./plan-chunks.ts";
 import { PlanShapes } from "./plan-shapes.ts";
+import { PlaceableCopies } from "./placeable-copies.ts";
 import {
   FOOTPRINT_ANTI_STUD,
   FOOTPRINT_FLAT,
@@ -1095,6 +1096,7 @@ export type PlacedModels = Pick<PlacedChunks, "models" | "version">;
 
 export class PlacedChunks {
   private readonly entries: PlacedEntry[] = [];
+  private readonly copies = new PlaceableCopies();
   private changes = 0;
   private readonly live = new Set<PlacedEntry>();
   private readonly byChunk = new Map<number, Set<PlacedEntry>>();
@@ -1190,6 +1192,10 @@ export class PlacedChunks {
     return this.entries;
   }
 
+  copiesOf(placeable: Placeable): number {
+    return this.copies.count(placeable);
+  }
+
   get version(): number {
     return this.changes;
   }
@@ -1235,6 +1241,8 @@ export class PlacedChunks {
       );
       replaced.drawn = entry.drawn;
       this.entries[index] = replaced;
+      this.copies.remove(previous);
+      this.copies.add(next);
       this.planChunks.remove(entry);
       if (replaced.drawn) this.planChunks.add(replaced);
       removed.push(entry);
@@ -1382,6 +1390,7 @@ export class PlacedChunks {
     this.chunkStuds.clear();
     this.planChunks.clear();
     this.entries.length = 0;
+    this.copies.clear();
     this.changes++;
     this.live.clear();
   }
@@ -1402,6 +1411,7 @@ export class PlacedChunks {
     );
     entry.drawn = this.drawable(entry);
     this.entries.push(entry);
+    this.copies.add(placeable);
     this.changes++;
     if (entry.drawn && this.farModelOf(placeable) !== null) this.showFarModel(entry);
     this.index(entry);
@@ -1445,6 +1455,7 @@ export class PlacedChunks {
     const entry = this.entries[index];
     if (!entry) throw new Error("placement is not in this world view");
     this.entries.splice(index, 1);
+    this.copies.remove(entry.placeable);
     this.changes++;
     this.live.delete(entry);
     this.planChunks.remove(entry);
