@@ -136,7 +136,10 @@ it("stores each model file a world archive carries in bytes of its own, not in t
   );
   if (!read.ok) throw new Error(`the archive didn't read: ${JSON.stringify(read.issues)}`);
 
-  for (const file of read.value.imports) await worlds.putImportedFile({ ...file, number: 1 });
+  const carried = read.value.imports
+    .map((file) => [file.name, file.bytes.buffer.byteLength] as const)
+    .toSorted(([a], [b]) => a.localeCompare(b));
+  await worlds.putImportedFiles(read.value.imports.map((file) => ({ ...file, number: 1 })));
   const stored = await Promise.all(
     [road, modular].map(async (file) => {
       const kept = await worlds.importedFile(file.sha256);
@@ -144,10 +147,11 @@ it("stores each model file a world archive carries in bytes of its own, not in t
     }),
   );
 
-  expect(stored).toEqual([
+  const ownSizes = [
     [road.name, road.bytes.byteLength],
     [modular.name, modular.bytes.byteLength],
-  ]);
+  ];
+  expect({ carried, stored }).toEqual({ carried: ownSizes, stored: ownSizes });
 });
 
 function planPlacing(
@@ -319,7 +323,7 @@ it("refuses to update the model file database while a tab of an older version ha
     `another tab of the editor still has ${IMPORT_DATABASE} open from an older version, so this one can't update it. Close the editor's other tabs and reload`,
   );
   olderTab.close();
-  await imports.putImportedFile({ ...file, number: 1 });
+  await imports.putImportedFiles([{ ...file, number: 1 }]);
 
   expect(await imports.importedFile(file.sha256)).toEqual({ ...file, number: 1 });
   expect(await deletion(factory, IMPORT_DATABASE)).toBe("deleted");
@@ -413,9 +417,11 @@ it("keeps the number each model file is listed under with its stored file, finds
     earlier: await imports.importedFile(earlier.sha256),
     numbers: await imports.importNumbers(name),
   };
-  await imports.putImportedFile({ ...edited, number: 2 });
-  await imports.putImportedFile({ ...other, name: "my-station.ldr", number: 1 });
-  await imports.putImportedFile({ ...earlier, number: 1 });
+  await imports.putImportedFiles([
+    { ...edited, number: 2 },
+    { ...other, name: "my-station.ldr", number: 1 },
+    { ...earlier, number: 1 },
+  ]);
 
   expect({
     before,
