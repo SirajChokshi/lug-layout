@@ -5409,6 +5409,10 @@ export class Editor implements IEditor, IEditedWorld {
     };
     const lifts = lifted.map((model) => ({ placement: model.placement, to: null }));
     this.show(this.history.commit("place", [...lifts, { placement: null, to }]), eventTimeMs);
+    if (this.studsLanding.has(placeable.id) && !this.studChecks.has(placeable)) {
+      this.studChecks.add(placeable);
+      this.update({ studChecks: this.studChecks.size });
+    }
   }
 
   private historyView(): HistoryView {
