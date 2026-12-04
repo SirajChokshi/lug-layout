@@ -7,8 +7,10 @@ export type CanvasCue =
   | "end-joinable"
   | "end-gap"
   | "edge-joined"
+  | "edge-flush"
   | "edge-open"
-  | "edge-mismatch";
+  | "edge-mismatch"
+  | "ramp-suggested";
 
 export interface CanvasKeyEntry {
   readonly cue: CanvasCue;
@@ -25,6 +27,7 @@ export interface CanvasKeySource {
   readonly showJoins: boolean;
   readonly roads: {
     readonly joinedCells: number;
+    readonly flushCells: number;
     readonly openCells: number;
     readonly mismatchedCells: number;
   };
@@ -32,6 +35,7 @@ export interface CanvasKeySource {
     readonly openEnds: number;
     readonly gaps: { readonly length: number };
     readonly held: object | null;
+    readonly crossings: ReadonlyArray<{ readonly suggested: number }>;
   } | null;
   readonly hover: { readonly placement: { readonly trackJoins: number } | null } | null;
 }
@@ -42,8 +46,10 @@ const CUE_LABELS: Readonly<Record<CanvasCue, string>> = {
   "end-joinable": "An end you can join",
   "end-gap": "Ends that don't meet",
   "edge-joined": "Joined",
+  "edge-flush": "Flush against a piece, no road through",
   "edge-open": "Open, nothing joined",
   "edge-mismatch": "Doesn't match its neighbour",
+  "ramp-suggested": "Suggested ramp, not built yet",
 };
 
 const MODEL_JOIN_LABELS: Readonly<Record<CanvasCue, string>> = {
@@ -82,20 +88,27 @@ function trackEnds(source: CanvasKeySource): CanvasKeyGroup | null {
 
 function edges(source: CanvasKeySource, shellMode: ShellMode): CanvasKeyGroup | null {
   if (!source.showJoins || shellMode === "play") return null;
-  const { joinedCells, openCells, mismatchedCells } = source.roads;
+  const { joinedCells, flushCells, openCells, mismatchedCells } = source.roads;
   const shown = entries([
     joinedCells > 0 && "edge-joined",
+    flushCells > 0 && "edge-flush",
     openCells > 0 && "edge-open",
     mismatchedCells > 0 && "edge-mismatch",
   ]);
   return shown.length === 0 ? null : { title: "Edges", entries: shown };
 }
 
+function crossings(source: CanvasKeySource, shellMode: ShellMode): CanvasKeyGroup | null {
+  if (shellMode === "play") return null;
+  const suggested = source.track?.crossings.some((crossing) => crossing.suggested > 0) ?? false;
+  return suggested ? { title: "Level crossings", entries: entries(["ramp-suggested"]) } : null;
+}
+
 export function canvasKey(
   source: CanvasKeySource,
   shellMode: ShellMode,
 ): ReadonlyArray<CanvasKeyGroup> {
-  return [trackEnds(source), edges(source, shellMode)].filter(
+  return [trackEnds(source), edges(source, shellMode), crossings(source, shellMode)].filter(
     (group): group is CanvasKeyGroup => group !== null,
   );
 }
