@@ -12,14 +12,12 @@ import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import type { HeldTrackPose } from "../connect/held-track-turn.ts";
 import { catalogPieceOf, chainedPoses } from "../connect/track-instances.test-support.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG, TRACK_WORLD } from "../tokens.ts";
+import { Editor } from "./editor.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
-import { BOX_FLOATS } from "./local-box.ts";
-import { writePosedPartBoxes } from "./placed-chunks.ts";
 import { measureSteady } from "./steady-allocation.test-support.ts";
 
 const TEST_DATA = new URL("../../../import/test-data/", import.meta.url);
@@ -31,6 +29,7 @@ const WINDOW_SWEEPS = 40;
 const MAX_WINDOWS = 400;
 const INLINING_OFF: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
 const FAR_STUDS = 200;
+const RESTING_Y_PLATES = 0;
 const NO_LOOK: LookSettings = {
   plastic: false,
   gtao: false,
@@ -40,14 +39,35 @@ const NO_LOOK: LookSettings = {
   oit: false,
 };
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
-const USERS_YARDS = [
-  { file: "my-wagon-in-a-crane-yard.ldr", rot: 0 },
-  { file: "my-twin-line-yard.ldr", rot: 1 },
-] as const;
+const NOTHING_SKIPPED = { moving: NO_PLACEMENTS, owners: NO_PLACEMENTS };
 
-function unseated(): boolean {
-  return false;
+const TURNED_SPUR = new TextEncoder().encode(
+  [
+    "0 A user's turned 9V spur",
+    "0 Name: my-turned-spur.ldr",
+    "0 Author: lug-layout test (a user's file written at test time from official parts)",
+    "1 72 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    "1 72 480 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    "1 72 800 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    "1 72 1116.072 0 -15.372 0.980785 0 0.19509 0 1 0 -0.19509 0 0.980785 74747.dat",
+    "1 72 1404.456 0 -134.824 0.83147 0 0.55557 0 1 0 -0.55557 0 0.83147 74747.dat",
+    "",
+  ].join("\n"),
+);
+
+function testData(file: string): () => Promise<Uint8Array> {
+  return async () => new Uint8Array(await readFile(new URL(file, TEST_DATA)));
 }
+
+const USERS_MODELS = [
+  { file: "my-wagon-in-a-crane-yard.ldr", bytes: testData("my-wagon-in-a-crane-yard.ldr"), rot: 0 },
+  { file: "my-twin-line-yard.ldr", bytes: testData("my-twin-line-yard.ldr"), rot: 1 },
+  ...[0, 1, 2, 3].map((rot) => ({
+    file: "my-turned-spur.ldr",
+    bytes: async () => TURNED_SPUR,
+    rot,
+  })),
+];
 
 function steadyBytesPerCheck(sweep: () => void, checksPerSweep: number): number {
   return (
@@ -55,9 +75,9 @@ function steadyBytesPerCheck(sweep: () => void, checksPerSweep: number): number 
   );
 }
 
-it.each(USERS_YARDS)(
-  "checks a user's yard ($file, $rot quarter turns) held over a laid run it can join for blocking track, step after step, building nothing per check once its windows read steady, with inlining off",
-  async ({ file, rot }) => {
+it.each(USERS_MODELS)(
+  "checks a user's $file, held at $rot quarter turns over a laid run it can join, for blocking track through the editor's own check, step after step, building nothing per check once its windows read steady, with inlining off",
+  async ({ file, bytes, rot }) => {
     expect(INLINING_OFF.filter((flag) => !process.execArgv.includes(flag))).toEqual([]);
     vi.stubGlobal("requestAnimationFrame", () => 0);
     const container = new Container();
@@ -68,14 +88,14 @@ it.each(USERS_YARDS)(
       .rebind(MODEL_IMPORTER)
       .toConstantValue(new InThreadModelImporter(container.get(PART_BUNDLE_LOADER)));
     const editor = container.get(EDITOR);
+    if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
     const canvas = {
       clientWidth: 640,
       clientHeight: 480,
       dataset: {},
     } as unknown as HTMLCanvasElement;
     await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-    const bytes = new Uint8Array(await readFile(new URL(file, TEST_DATA)));
-    expect(await editor.importModelFile({ name: file, bytes })).toBe(true);
+    expect(await editor.importModelFile({ name: file, bytes: await bytes() })).toBe(true);
     await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
     const item = editor.snapshot().modelImport?.item;
     const placeable = container
@@ -105,40 +125,20 @@ it.each(USERS_YARDS)(
         drawing.arrangementChange(drawing.arrangementOfPiece(catalogIndex), placement, end.yPlates),
       );
     }
-    trackWorld.ensureObstacles();
 
-    const { min, max } = placeable.box;
-    const turnedBox = writePosedPartBoxes(
-      Float32Array.of(min[0], min[1], min[2], max[0], max[1], max[2]),
-      0,
-      0,
-      0,
-      rot,
-      new Float64Array(BOX_FLOATS),
-    );
-    const held: HeldTrackPose = { turn: null, xStuds: 0, zStuds: 0, yPlates: 0 };
-    const rects = new Float64Array(4);
-    const solids = { rects, floats: rects.length };
-    const heldSolids = () => {
-      rects[0] = (turnedBox[0] ?? 0) + held.xStuds * STUD_LDU;
-      rects[1] = (turnedBox[2] ?? 0) + held.zStuds * STUD_LDU;
-      rects[2] = (turnedBox[3] ?? 0) + held.xStuds * STUD_LDU;
-      rects[3] = (turnedBox[5] ?? 0) + held.zStuds * STUD_LDU;
-      return solids;
-    };
     let blocked = 0;
     let clear = 0;
     const sweepingFrom = (xStuds: number, zStuds: number) => () => {
       for (let step = 0; step <= SWEEP_STEPS; step++) {
-        held.turn = trackWorld.heldTrackTurn(placeable, rot);
-        held.xStuds = xStuds + (step % 5) - 2;
-        held.zStuds = zStuds + (step % 3) - 1;
-        const block = drawing.modelBlocker(
-          heldSolids,
-          held,
-          NO_PLACEMENTS,
-          NO_PLACEMENTS,
-          unseated,
+        const x = (xStuds + (step % 5) - 2) * STUD_LDU;
+        const z = (zStuds + (step % 3) - 1) * STUD_LDU;
+        const block = editor["modelTrackBlock"](
+          placeable,
+          x,
+          z,
+          rot,
+          RESTING_Y_PLATES,
+          NOTHING_SKIPPED,
         );
         if (block === null) clear++;
         else blocked++;
