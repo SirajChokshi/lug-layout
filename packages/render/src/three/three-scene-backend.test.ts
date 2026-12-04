@@ -42,6 +42,7 @@ import { edgeIdOf } from "./edge-ids.ts";
 import { studBasisIndexOf } from "./instance-page.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
 import { StudMesh } from "./stud-mesh.ts";
+import type { PlanSelection } from "./plan-selection.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
@@ -933,8 +934,10 @@ function instancesOf(mesh: Mesh): number {
 it("in the 2D plan, fills and outlines every selected box's own footprint rather than one box around them all", () => {
   const backend = edgeBackend();
   const boxes = [worldBox(0, 0, 20), worldBox(100, 0, 20), worldBox(700, 40, 60)];
+  const selection: PlanSelection = backend["planSelection"];
+  selection.show(true);
   backend.setSelectionBoxes(boxes);
-  const overlay: Object3D = backend["planSelection"]["group"];
+  const overlay: Object3D = selection.group;
   const [fill, halo, core] = overlay.children;
   if (!(fill instanceof Mesh) || !(halo instanceof Mesh) || !(core instanceof Mesh)) {
     throw new Error("no plan selection meshes");

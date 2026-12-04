@@ -2128,6 +2128,7 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/test-fixtures/mils/my-mils-corner.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-mils-straight.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-track-module-fixed.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-models/cottage-on-baseplate.ldr` | `` | C40 critic | Licensed under CC BY 4.0 : see CAreadme.txt | A synthetic model the critic built from official LDraw library parts 3811, 3001 and 3031, header unchanged |
 
 ## BlueBrick maps
 

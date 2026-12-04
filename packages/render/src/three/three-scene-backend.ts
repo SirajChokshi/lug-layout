@@ -776,7 +776,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private ghostHitShown = false;
   private readonly ghostOutline = new LineSegments(
     new EdgesGeometry(new BoxGeometry(1, 1, 1)),
-    new LineBasicNodeMaterial({ color: GHOST_PRECISE_COLOR, depthTest: false }),
+    new LineBasicNodeMaterial({ color: GHOST_PRECISE_COLOR, depthTest: false, transparent: true }),
   );
   private readonly ghostBox = new Float64Array(BOUNDS_FLOATS);
   private ghostPrecise = false;
@@ -791,6 +791,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private readonly issueMaterial = new LineBasicNodeMaterial({
     color: ISSUE_COLOR,
     depthTest: false,
+    transparent: true,
   });
   private readonly rayPoint = new Vector3();
   private readonly projected = new Vector3();
@@ -890,15 +891,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
         config.pixelRatio,
       );
     }
-    this.ghostHit.visible = false;
-    this.ghostHit.matrixAutoUpdate = false;
-    this.ghostHit.renderOrder = GHOST_HIT_RENDER_ORDER;
-    this.scene.add(this.ghostHit);
-    this.scene.add(this.edgeMarkers.group);
-    this.scene.add(this.planSelection.group);
-    this.scene.add(this.trackEndArrows.group);
-    this.scene.add(this.guides.lines, this.noteShapes.fills, this.noteShapes.lines);
-    this.scene.add(this.plan.root);
+    this.stageOverlays();
     this.resize(config.canvas.clientWidth, config.canvas.clientHeight);
     return {
       requestedApi: config.api,
@@ -2587,16 +2580,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.fitShadowRange();
     this.readTierStats(out);
     this.showFarModels();
-    const flat = this.camera === this.orthographic;
-    this.chunkHolders.show(!flat);
-    this.farModelHolders.show(!flat);
-    this.edgeMarkers.group.visible = !flat;
-    this.selectionGroup.visible = !flat;
-    this.planSelection.group.visible = flat;
-    this.plan.root.visible = flat;
-    if (flat) this.planSelection.setScale(this.orthoLduPerPx());
-    if (flat) this.plan.prepare(this.orthoStudPitchPx(), this.orthoLduPerPx());
-    this.showGhostBody(!flat || !this.plan.drawsHeld());
+    this.showLayersFor(this.camera === this.orthographic);
     renderer.info.reset();
     const lookPipeline = this.camera === this.perspective ? this.pipeline : undefined;
     this.noteShapes.showFills(lookPipeline === undefined);
@@ -2609,6 +2593,30 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     out.rebaseCount = this.rebaseCount;
     this.frame++;
     this.changed = !this.shadowsAtRest();
+  }
+
+  private stageOverlays(): void {
+    this.ghostHit.visible = false;
+    this.ghostHit.matrixAutoUpdate = false;
+    this.ghostHit.renderOrder = GHOST_HIT_RENDER_ORDER;
+    this.scene.add(this.ghostHit);
+    this.scene.add(this.edgeMarkers.group);
+    this.scene.add(this.planSelection.group);
+    this.scene.add(this.trackEndArrows.group);
+    this.scene.add(this.guides.lines, this.noteShapes.fills, this.noteShapes.lines);
+    this.scene.add(this.plan.root);
+  }
+
+  private showLayersFor(flat: boolean): void {
+    this.chunkHolders.show(!flat);
+    this.farModelHolders.show(!flat);
+    this.edgeMarkers.group.visible = !flat;
+    this.selectionGroup.visible = !flat;
+    this.planSelection.show(flat);
+    this.plan.root.visible = flat;
+    if (flat) this.planSelection.setScale(this.orthoLduPerPx());
+    if (flat) this.plan.prepare(this.orthoStudPitchPx(), this.orthoLduPerPx());
+    this.showGhostBody(!flat || !this.plan.drawsHeld());
   }
 
   needsFrame(): boolean {
