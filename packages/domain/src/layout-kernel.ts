@@ -18,6 +18,7 @@ const LATTICE_NOT_IN_TILE = -29;
 const LATTICE_NOT_IN_CELL = -30;
 const LATTICE_UNKNOWN_PLACEMENT = -22;
 const LATTICE_PLACED_TWICE = -23;
+const SPARSE_UNKNOWN_FINDER = -50;
 const SPARSE_UNKNOWN_PART = -51;
 const SPARSE_BAD_AXIS = -52;
 const SPARSE_BAD_INSTANCE = -53;
@@ -788,6 +789,8 @@ export class LayoutKernel {
     if (status >= 0) return status;
     const detail = this.rows(3);
     switch (status) {
+      case SPARSE_UNKNOWN_FINDER:
+        throw new RangeError("the layout module has no such sparse finder");
       case SPARSE_UNKNOWN_PART:
         throw new RangeError("the layout module's sparse finder has no such part");
       case SPARSE_BAD_AXIS:

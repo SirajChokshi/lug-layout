@@ -7,6 +7,10 @@ import type { EngineModuleSources } from "../engine/engine-modules.ts";
 import { LAYOUT_KERNEL_INSTALLER } from "../tokens.ts";
 import { layoutExportsOf, layoutKernelOf } from "./layout-kernel-instance.ts";
 
+const NO_SUCH_SPARSE_FINDER = 99;
+const SPARSE_PART = 3;
+const ORIGIN = { x: 0, z: 0, yPlates: 0, rot: 0 };
+
 async function kernel() {
   return layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
 }
@@ -51,6 +55,15 @@ describe("the brick-layout module through its driver", () => {
     };
     expect(() => new LayoutKernel(speaksNext)).toThrow(
       `the layout module speaks protocol ${LAYOUT_PROTOCOL + 1}, but this app speaks protocol ${LAYOUT_PROTOCOL}`,
+    );
+  });
+
+  it("refuses a sparse finder it never made", async () => {
+    const layout = await kernel();
+    layout.sparseNew();
+
+    expect(() => layout.sparseCount(NO_SUCH_SPARSE_FINDER, SPARSE_PART, ORIGIN)).toThrow(
+      "the layout module has no such sparse finder",
     );
   });
 
