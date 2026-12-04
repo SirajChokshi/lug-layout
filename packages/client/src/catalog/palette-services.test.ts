@@ -23,9 +23,10 @@ import {
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { Session } from "node:inspector/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import type { IEditor } from "../edit/editor.ts";
+import type { EditorSnapshot, IEditor } from "../edit/editor.ts";
 import {
   TRACK_BLUEPRINT_GROUP,
   TRACK_BLUEPRINT_PREFIX,
@@ -56,6 +57,7 @@ import {
   PLACEABLE_CATALOG,
 } from "../tokens.ts";
 import { LibraryFilters, type ILibraryFilterStore } from "./library-filters.ts";
+import { PaletteCatalog, type PaletteCatalogSnapshot } from "./palette-catalog.ts";
 import { EMPTY_PALETTE_MEMORY } from "./palette-memory.ts";
 import type { IPaletteSearch, PaletteSearchSnapshot, PaletteSection } from "./palette-search.ts";
 import { chosen } from "../edit/editor-choice.test-support.ts";
@@ -190,7 +192,12 @@ class HeadlessBackend implements ISceneBackend {
     this.aimZ = z;
   }
   rayThrough(_ndcX: number, _ndcY: number, out: Float64Array): void {
-    out.set([this.aimX, RAY_HEIGHT_LDU, this.aimZ, 0, -1, 0]);
+    out[0] = this.aimX;
+    out[1] = RAY_HEIGHT_LDU;
+    out[2] = this.aimZ;
+    out[3] = 0;
+    out[4] = -1;
+    out[5] = 0;
   }
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -378,6 +385,77 @@ function placedItems(editor: IEditor): ReadonlyArray<string> {
   const { refs, placements } = editor.dump();
   return placements.refId.map((refId) => refs[refId] ?? `unknown ref ${refId}`);
 }
+
+class EditorSnapshots implements Pick<IEditor, "snapshot" | "subscribe"> {
+  private readonly listeners = new Set<() => void>();
+
+  constructor(private shown: EditorSnapshot) {}
+
+  snapshot(): EditorSnapshot {
+    return this.shown;
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  show(next: EditorSnapshot): void {
+    this.shown = next;
+    for (const listener of this.listeners) listener();
+  }
+}
+
+interface OneCatalogInputChanged {
+  readonly input: keyof EditorSnapshot;
+  readonly change: (snapshot: EditorSnapshot) => EditorSnapshot;
+  readonly shown: (catalog: PaletteCatalogSnapshot) => unknown;
+  readonly before: unknown;
+  readonly after: unknown;
+}
+
+const ONE_CATALOG_INPUT_CHANGED: ReadonlyArray<OneCatalogInputChanged> = [
+  {
+    input: "trackBrushes",
+    change: (snapshot) => ({
+      ...snapshot,
+      trackBrushes: snapshot.trackBrushes.filter(({ name }) => name !== "RC / Powered Up"),
+    }),
+    shown: (catalog) => catalog.trackBrushes.map(({ name, color }) => [name, color?.code ?? null]),
+    before: [
+      ["9V", 72],
+      ["9V", 8],
+      ["RC / Powered Up", 72],
+      ["12V", null],
+      ["4.5V", null],
+      ["Fx Bricks", 72],
+    ],
+    after: [
+      ["9V", 72],
+      ["9V", 8],
+      ["12V", null],
+      ["4.5V", null],
+      ["Fx Bricks", 72],
+    ],
+  },
+  {
+    input: "thirdPartyCatalog",
+    change: (snapshot) => ({ ...snapshot, thirdPartyCatalog: [] }),
+    shown: (catalog) => catalog.thirdParty.entries("track").map(({ key }) => key),
+    before: [
+      `${TRACK_PIECE_PREFIX}fxbricks:FxTrackR56`,
+      `${TRACK_PIECE_PREFIX}fxbricks:FxTrackR72`,
+    ],
+    after: [],
+  },
+  {
+    input: "allowThirdParty",
+    change: (snapshot) => ({ ...snapshot, allowThirdParty: true }),
+    shown: (catalog) => catalog.allowThirdParty,
+    before: false,
+    after: true,
+  },
+];
 
 afterEach(() => {
   vi.useRealTimers();
@@ -670,6 +748,30 @@ describe("palette search over the editor's catalog", () => {
     search.setQuery(BASEPLATE_32);
     expect(hitKeys(search.snapshot())).not.toContain(TRACK_ITEM_ID);
   }, 120_000);
+});
+
+describe("palette catalog", () => {
+  it.each(ONE_CATALOG_INPUT_CHANGED)(
+    "re-indexes on an editor update that changes only its $input, rather than skipping it as an update that leaves its inputs alone",
+    async ({ change, shown, before, after }) => {
+      const { editor } = await startEditor();
+      const snapshots = new EditorSnapshots(editor.snapshot());
+      const catalog = new PaletteCatalog(snapshots);
+      const indexed = shown(catalog.snapshot());
+      let updates = 0;
+      catalog.subscribe(() => {
+        updates += 1;
+      });
+      snapshots.show(change(snapshots.snapshot()));
+
+      expect({ indexed, updates, reindexed: shown(catalog.snapshot()) }).toEqual({
+        indexed: before,
+        updates: 1,
+        reindexed: after,
+      });
+    },
+    120_000,
+  );
 });
 
 describe("find palette", () => {
@@ -1225,4 +1327,70 @@ describe("on-demand sets", () => {
     expect(search.snapshot().omrSets?.hits).toEqual([]);
     expect(shownItems(search)).toEqual([importRef(sha256)]);
   }, 120_000);
+});
+
+const HOVER_SWEEP_STEPS = 240;
+const HOVER_STEP_LDU = { x: 7, z: 3 };
+const WARM_UP_HOVER_MOVES = 30_000;
+const MEASURED_HOVER_MOVES = 20_000;
+const ALLOCATION_SAMPLING_BYTES = 1_024;
+const MOST_LIBRARY_BYTES_PER_HOVER_MOVE = 32;
+
+interface AllocationNode {
+  readonly selfSize: number;
+  readonly children: ReadonlyArray<AllocationNode>;
+}
+
+function bytesIn(node: AllocationNode): number {
+  return node.children.reduce((sum, child) => sum + bytesIn(child), node.selfSize);
+}
+
+function hoverAcrossTheGround(editor: IEditor, backend: HeadlessBackend, moves: number): void {
+  for (let move = 0; move < moves; move++) {
+    const along = move % (2 * HOVER_SWEEP_STEPS);
+    const step =
+      (along < HOVER_SWEEP_STEPS ? along : 2 * HOVER_SWEEP_STEPS - along) - HOVER_SWEEP_STEPS / 2;
+    backend.aim(step * HOVER_STEP_LDU.x, step * HOVER_STEP_LDU.z);
+    editor.pointerMove(0, 0);
+  }
+}
+
+async function bytesPerHoverMove(editor: IEditor, backend: HeadlessBackend): Promise<number> {
+  hoverAcrossTheGround(editor, backend, WARM_UP_HOVER_MOVES);
+  const session = new Session();
+  session.connect();
+  await session.post("HeapProfiler.enable");
+  await session.post("HeapProfiler.startSampling", {
+    samplingInterval: ALLOCATION_SAMPLING_BYTES,
+    includeObjectsCollectedByMajorGC: true,
+    includeObjectsCollectedByMinorGC: true,
+  });
+  hoverAcrossTheGround(editor, backend, MEASURED_HOVER_MOVES);
+  const { profile } = await session.post("HeapProfiler.stopSampling");
+  session.disconnect();
+  return bytesIn(profile.head) / MEASURED_HOVER_MOVES;
+}
+
+describe("hovering with the library open", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("moves the pointer across the ground allocating no more with the library open than without it, sampled by V8's heap profiler", async () => {
+    const { container, editor, backend } = await startEditor();
+    const hoveredCells = new Set<string>();
+    const unsubscribe = editor.subscribe(() => {
+      const hover = editor.snapshot().hover;
+      if (hover) hoveredCells.add(`${hover.x},${hover.z}`);
+    });
+    hoverAcrossTheGround(editor, backend, HOVER_SWEEP_STEPS);
+    unsubscribe();
+
+    const closed = await bytesPerHoverMove(editor, backend);
+    container.get(PALETTE_SEARCH);
+    const open = await bytesPerHoverMove(editor, backend);
+
+    expect(hoveredCells.size).toBeGreaterThan(HOVER_SWEEP_STEPS / 4);
+    expect(open - closed).toBeLessThan(MOST_LIBRARY_BYTES_PER_HOVER_MOVE);
+  });
 });
