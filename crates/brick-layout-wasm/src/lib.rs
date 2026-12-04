@@ -257,8 +257,11 @@ pub extern "C" fn brr_layout_lattice_load(
     part_low: u32,
     part_high: u32,
     count: usize,
+    transient: u32,
 ) -> i32 {
-    STATE.with_borrow_mut(|state| state.lattice_load(handle, part_key(part_low, part_high), count))
+    STATE.with_borrow_mut(|state| {
+        state.lattice_load(handle, part_key(part_low, part_high), count, transient != 0)
+    })
 }
 
 #[allow(unsafe_code)]

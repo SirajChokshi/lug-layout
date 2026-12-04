@@ -826,6 +826,32 @@ mod tests {
         assert_eq!(state.lattice_classes(finder, 1, 0, 0), 0);
     }
 
+    #[test]
+    fn refuses_a_stud_lattice_part_whose_class_ids_run_past_the_class_table_before_sizing_buckets()
+    {
+        let mut state = State::new(None);
+        let finder = state.lattice_new(1) as u32;
+        state.words(3);
+        state.words[..3].copy_from_slice(&[0, 0, 0]);
+        assert_eq!(state.lattice_classes(finder, 1, 0, 0), 0);
+        let past_the_table = 0x0fff_ffff;
+        let stud = [0, 128, 0, u32::from(Axis::PosY.code()), 0, past_the_table];
+        state.words(stud.len());
+        state.words[..stud.len()].copy_from_slice(&stud);
+        let part = part_key(9, 0);
+        assert_eq!(
+            (state.lattice_load(finder, part, 1, false), &state.out[..2]),
+            (crate::lattice::CLASS_OUT_OF_RANGE, &[past_the_table, 1][..])
+        );
+        let at = crate::lattice::At::of(part, 0, 0, 0, 0);
+        let (inserted, bytes) = bytes_allocated_by(|| state.lattice_insert(finder, 1, at));
+        assert_eq!(inserted, crate::lattice::UNKNOWN_PART);
+        assert!(bytes < 1024, "{bytes} bytes allocated");
+        state.words[5] = 0;
+        assert_eq!(state.lattice_load(finder, part, 1, false), 0);
+        assert_eq!(state.lattice_insert(finder, 1, at), 0);
+    }
+
     const REPEATED_JOINS: u32 = 40;
 
     struct Repeats(&'static str);
