@@ -90,6 +90,15 @@ function countTargets({
   return { total, small };
 }
 
+async function openLayersPanel(page: Page): Promise<void> {
+  const panel = page.locator("details.layers-panel");
+  await panel.scrollIntoViewIfNeeded();
+  if (!(await panel.evaluate((element) => (element as HTMLDetailsElement).open))) {
+    await panel.locator(":scope > summary").click();
+  }
+  await expect(panel.locator(".layer-table")).toBeVisible();
+}
+
 async function smallTargetsAtEveryViewport(page: Page, scope: string): Promise<string[]> {
   const found: string[] = [];
   for (const viewport of VIEWPORTS) {
@@ -115,7 +124,7 @@ for (const pointer of POINTERS) {
   test.describe(`a ${pointer.name} pointer`, () => {
     test.use({ hasTouch: pointer.touch });
 
-    test(`on a ${pointer.name} pointer every target a press can reach is at least 24 px across in Build, Plan and Play, with a user's own train and a switch lever on a hand-drawn oval`, async ({
+    test(`on a ${pointer.name} pointer every target a press can reach is at least 24 px across in Build with the Layers panel open, Plan and Play, with a user's own train and a switch lever on a hand-drawn oval`, async ({
       page,
     }) => {
       const editor = await EditorPage.open(page);
@@ -145,6 +154,7 @@ for (const pointer of POINTERS) {
       await editor.escape();
       expect(await editor.trainsOnRails()).toBe(1);
       await expect(page.locator(".hotbar-pin")).not.toHaveCount(0);
+      await openLayersPanel(page);
 
       const small = await smallTargetsAtEveryViewport(page, "Build");
 
@@ -193,11 +203,7 @@ function layerNameColumn(minPx: number): LayerNameColumn {
 
 async function layerNameColumnWith(page: Page): Promise<LayerNameColumn> {
   await EditorPage.open(page);
-  const panel = page.locator("details.layers-panel");
-  await panel.scrollIntoViewIfNeeded();
-  if (!(await panel.evaluate((element) => (element as HTMLDetailsElement).open))) {
-    await panel.locator(":scope > summary").click();
-  }
+  await openLayersPanel(page);
   const add = page.locator("form.layer-add");
   await add.getByRole("textbox", { name: "New layer name" }).fill(LAYER_NAME);
   await add.getByRole("button", { name: "Add layer" }).click();
