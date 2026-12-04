@@ -16,6 +16,14 @@ const SHED_AT: LatticePoint = { x: -1120, z: -480 };
 const BEHIND_THE_VIEW: LatticePoint = { x: 0, z: -8000 };
 const ZOOM_IN = 2400;
 const SHED = "my-shed.ldr";
+const PLASTIC_RUN = "my-plastic-run.ldr";
+const PLASTIC_RUN_AT: LatticePoint = { x: 0, z: 160 };
+const SHORT_RUN_STRAIGHTS = 2;
+const SHORT_RUN_START: LatticePoint = { x: RUN_START.x, z: -160 };
+const SHORT_RUN_END: LatticePoint = {
+  x: SHORT_RUN_START.x - SHORT_RUN_STRAIGHTS * STRAIGHT_LDU,
+  z: SHORT_RUN_START.z,
+};
 const FAILING = 0;
 const WARNED = 1;
 const PASSING = 2;
@@ -36,6 +44,40 @@ function shed(): string {
     "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
     "",
   ].join("\n");
+}
+
+function plasticRun(): string {
+  return [
+    "0 My plastic run",
+    `0 Name: ${PLASTIC_RUN}`,
+    "0 Author: lug-layout e2e (a user's track container written at test time from official parts)",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+    "1 16 160 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+    "",
+  ].join("\n");
+}
+
+interface CheckLine {
+  readonly rule: string;
+  readonly tally: string;
+  readonly words: string;
+  readonly rows: number;
+}
+
+async function checkLines(page: Page): Promise<ReadonlyArray<CheckLine>> {
+  return page.locator(".plan-checks > li[data-check]").evaluateAll((items) =>
+    items.map((item) => {
+      const tally = item.firstElementChild?.textContent ?? "";
+      const line = item instanceof HTMLElement ? (item.innerText.split("\n")[0] ?? "") : "";
+      return {
+        rule: item.getAttribute("data-check") ?? "",
+        tally,
+        words: line.slice(tally.length).trim(),
+        rows: item.querySelectorAll(":scope > .plan-issues > li").length,
+      };
+    }),
+  );
 }
 
 function rankOf({ errors, warnings }: { readonly errors: number; readonly warnings: number }) {
@@ -213,6 +255,49 @@ test("a world file in which a user's own shed stands on laid track lists it unde
     },
   ]);
   expect(shedRows(beside)).toEqual([]);
+});
+
+test("a plan check reads its passing words only while it has no issue rows, whichever run or model the rows name: a laid run with two open ends on the table and a user's own plastic run with two more", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(900);
+  await editor.drawTable(TABLE_FROM, TABLE_TO);
+  const empty = await checkLines(page);
+  const passingWords = new Map(empty.map((line) => [line.rule, line.words]));
+  await editor.choose(TRACK_ITEM);
+  const laid = await editor.dragTrack(SHORT_RUN_START, SHORT_RUN_END);
+  await editor.escape();
+  await editor.escape();
+  const file = test.info().outputPath(PLASTIC_RUN);
+  await writeFile(file, plasticRun());
+  const imported = await editor.importModel(file);
+  expect(imported.status, imported.text).toBe("placeable");
+  await editor.placeAt(imported.item, PLASTIC_RUN_AT);
+  await editor.escape();
+  const lines = await checkLines(page);
+  const openEnds = page.locator('.plan-checks > li[data-check="trackOpenEnd"]');
+  await openEnds.scrollIntoViewIfNeeded();
+  await page
+    .locator('section[aria-label="Plan issues"]')
+    .screenshot({ path: test.info().outputPath("open-ends-check.png") });
+  const openEndRows = await openEnds.locator(":scope > .plan-issues .plan-issue").allInnerTexts();
+
+  expect(laid.pieces).toBe(SHORT_RUN_STRAIGHTS);
+  expect(empty.filter((line) => line.rows > 0)).toEqual([]);
+  expect({
+    line: lines.find((line) => line.rule === "trackOpenEnd"),
+    plasticRunEnds: openEndRows.filter((row) => row.includes(`on ${PLASTIC_RUN}`)).length,
+    laidRunEnds: openEndRows.filter((row) => row.includes("on Train Track 9V Straight")).length,
+  }).toEqual({
+    line: { rule: "trackOpenEnd", tally: "4 errors", words: "Open track ends", rows: 4 },
+    plasticRunEnds: 2,
+    laidRunEnds: 2,
+  });
+  expect(
+    lines.filter((line) => (line.rows === 0) !== (line.words === passingWords.get(line.rule))),
+  ).toEqual([]);
 });
 
 test("a rule that holds both warnings and errors says which row is which in words, not by colour alone: a Passing siding's dead ends and the open ends of a separate run", async ({
