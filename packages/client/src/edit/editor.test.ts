@@ -10792,32 +10792,44 @@ it("leaves out of a held or selected module's track joins and misses a seam poin
   });
 }, 120_000);
 
-const MY_PINLESS_STRAIGHT = "my-pinless-straight.ldr";
-const PIN_OR_PIN_BRICK_LINE = / (3701|2780)\.dat\s*$/u;
+const MY_RAISED_HALT = "my-raised-halt.ldr";
+const MY_DOUBLED_HALT = "my-raised-halt-doubled-east.ldr";
+const RAISED_HALT_BRICKS = [-300, -100, 100, 300].map(
+  (x) => `1 4 ${x} 0 0 0 0 1 0 1 0 -1 0 0 3001.dat`,
+);
+const RAISED_HALT_WEST_STRAIGHT = "1 72 -160 -8 0 1 0 0 0 1 0 0 0 1 53401.dat";
+const RAISED_HALT_EAST_STRAIGHT = "1 72 160 -8 0 1 0 0 0 1 0 0 0 1 53401.dat";
+const RAISED_HALT_LDU = 32 * STUD;
 const TWO_STUDS_LDU = 2 * STUD;
+const HALT_BASEPLATE_XS = [-1280, -640, 0, 640, 1280] as const;
 
-async function milsStraightWithoutPins(editor: IEditor): Promise<string> {
-  const straight = await readFile(new URL(MY_MILS_STRAIGHT, milsRoot), "utf8");
-  const pinless = straight
-    .split("\n")
-    .filter((line) => !PIN_OR_PIN_BRICK_LINE.test(line))
-    .join("\n");
-  return importUserFile(editor, MY_PINLESS_STRAIGHT, new TextEncoder().encode(pinless));
-}
-
-it("draws a held module onto a track join only where its track joins by the track network's rule: my own pinless MILS straight held two studs east of my own straight is drawn flush onto its lone end, and held two studs east of my own module carrying its east straight twice stays where it's held, as its hover reads no join there", async () => {
+it("draws a held model standing on studs onto a track join only where its track joins by the track network's rule: my own raised halt on a row of baseplates, held two studs off my own halt carrying its east straight twice, is drawn flush onto that halt's lone west end, and held off its doubled east end, where three ends would meet, stays at the cursor on its stud mates, its hover reading no join there", async () => {
   const { editor, backend, frame } = await startMilsEditor();
-  const pinless = await milsStraightWithoutPins(editor);
-  const repeated = await milsModuleRepeatingItsEastStraight(editor);
-  const plain = await milsModule(editor, MY_MILS_STRAIGHT);
+  const halt = await importUserFile(
+    editor,
+    MY_RAISED_HALT,
+    userRoadFile(MY_RAISED_HALT, [
+      ...RAISED_HALT_BRICKS,
+      RAISED_HALT_WEST_STRAIGHT,
+      RAISED_HALT_EAST_STRAIGHT,
+    ]),
+  );
+  const doubled = await importUserFile(
+    editor,
+    MY_DOUBLED_HALT,
+    userRoadFile(MY_DOUBLED_HALT, [
+      ...RAISED_HALT_BRICKS,
+      RAISED_HALT_WEST_STRAIGHT,
+      RAISED_HALT_EAST_STRAIGHT,
+      RAISED_HALT_EAST_STRAIGHT,
+    ]),
+  );
   const place = placer(editor, backend);
-  const crowdedRow = 0;
-  const loneRow = 2 * MODULE_LDU;
-  await place(repeated, 0, crowdedRow);
-  await place(plain, 0, loneRow);
-  const heldAt = async (x: number, z: number) => {
-    await chosen(editor, pinless);
-    backend.aim(x, z);
+  for (const x of HALT_BASEPLATE_XS) await place(BASEPLATE, x, 0);
+  await place(doubled, 0, 0);
+  const heldAt = async (x: number) => {
+    await chosen(editor, halt);
+    backend.aim(x, 0);
     editor.pointerMove(0, 0);
     const placement = (await settledHover(editor, frame))?.placement;
     return {
@@ -10828,16 +10840,18 @@ it("draws a held module onto a track join only where its track joins by the trac
   };
 
   expect({
-    lone: await heldAt(MODULE_LDU + TWO_STUDS_LDU, loneRow),
-    crowded: await heldAt(MODULE_LDU + TWO_STUDS_LDU, crowdedRow),
+    lone: await heldAt(-RAISED_HALT_LDU - TWO_STUDS_LDU),
+    crowded: await heldAt(RAISED_HALT_LDU + TWO_STUDS_LDU),
   }).toEqual({
     lone: {
-      at: [MODULE_LDU, loneRow],
+      at: [-RAISED_HALT_LDU, 0],
       magnetised: true,
-      hint: expect.stringMatching(/track joins at 1 of 2 ends · my-mils-straight\.ldr$/u),
+      hint: expect.stringMatching(
+        /track joins at 1 of 2 ends · my-raised-halt-doubled-east\.ldr$/u,
+      ),
     },
     crowded: {
-      at: [MODULE_LDU + TWO_STUDS_LDU, crowdedRow],
+      at: [RAISED_HALT_LDU + TWO_STUDS_LDU, 0],
       magnetised: false,
       hint: expect.stringMatching(/track joins at 0 of 2 ends$/u),
     },
