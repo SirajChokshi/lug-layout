@@ -1,5 +1,6 @@
 import type { HoverMateCount, PlacementHover, PlacementMode, ShellMode } from "@brr/client";
 import type { FetchFunction } from "@brr/import";
+import type { GraphicsApi } from "@brr/render";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { access, readFile } from "node:fs/promises";
 import { basename } from "node:path";
@@ -21,7 +22,6 @@ const QUARTER_TURNS = 4;
 const SETTLED_STATUS = /^(?:ready|error)$/u;
 const STUDS_META = /(\d+)×(\d+)/u;
 const MODEL_IMPORT_TIMEOUT_MS = 180_000;
-const HOVER_SETTLE_TIMEOUT_MS = 5_000;
 const GITHUB_RAW = "https://raw.githubusercontent.com/**";
 const PINNED_LDRAW = new URL("../../../.cache/ldraw/", import.meta.url);
 const HTTP_NOT_FOUND = 404;
@@ -29,6 +29,16 @@ const PLACEABLE = "placeable";
 
 function pinnedLdrawPath(url: string): string | undefined {
   return LDRAW_PATH.exec(decodeURIComponent(new URL(url).pathname))?.groups?.["path"];
+}
+
+interface EditStateElement extends HTMLElement {
+  json?: () => string;
+}
+
+export function editStateText(page: Page): Promise<string> {
+  return page
+    .locator("#edit-state")
+    .evaluate((element: EditStateElement) => element.json?.() ?? "");
 }
 
 export function pinnedLdrawFetch(): FetchFunction {
@@ -199,7 +209,14 @@ export interface HoverState {
   readonly placement: DumpedPlacementHover | null;
 }
 
+export interface LayoutModuleState {
+  readonly state: string;
+  readonly protocol?: number;
+  readonly plugins?: ReadonlyArray<{ readonly id: string; readonly format: number }>;
+}
+
 interface EditState {
+  readonly engine: { readonly layout: LayoutModuleState };
   readonly placementMode: PlacementMode;
   readonly placementModeOverride: boolean;
   readonly hover: HoverState | null;
@@ -216,6 +233,8 @@ interface EditState {
   };
   readonly routes: ReadonlyArray<TrackRoute>;
 }
+
+export type VenueList = "rooms" | "obstacles" | "aisles";
 
 export interface PlanRect {
   readonly x: number;
@@ -337,11 +356,11 @@ export class EditorPage {
     this.stateDump = page.locator("#edit-state");
   }
 
-  static async open(page: Page, query = ""): Promise<EditorPage> {
+  static async open(page: Page, query = "", api: GraphicsApi = "webgl2"): Promise<EditorPage> {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const bake = await ServedBake.install(page.context());
-    await page.goto(`/?api=webgl2&state=1&dev=1${query}`);
+    await page.goto(`/?api=${api}&state=1&dev=1${query}`);
     const editor = new EditorPage(page, bake);
     await expect(editor.root).toHaveAttribute("data-status", SETTLED_STATUS, {
       timeout: READY_TIMEOUT_MS,
@@ -765,6 +784,12 @@ export class EditorPage {
     return (await this.page.locator("#camera-state").textContent()) ?? "";
   }
 
+  async restingView(): Promise<string> {
+    await this.viewAtRest();
+    this.forgetView();
+    return this.cameraView();
+  }
+
   async selectionCount(): Promise<number> {
     return Number(await this.root.getAttribute("data-selection-count"));
   }
@@ -854,11 +879,14 @@ export class EditorPage {
     };
   }
 
+  async layoutModule(): Promise<LayoutModuleState> {
+    return (await this.editState()).engine.layout;
+  }
+
   private async editState(): Promise<EditState> {
-    const dump = this.page.locator("#edit-state");
     const read = async (): Promise<EditState> => {
-      const text = await dump.textContent();
-      if (!text) throw new Error("the editor state dump is empty; open the editor with state=1");
+      const text = await editStateText(this.page);
+      if (!text) throw new Error("the editor state dump is missing; open the editor with state=1");
       const parsed: EditState = JSON.parse(text);
       return parsed;
     };
@@ -1010,8 +1038,7 @@ export class EditorPage {
           ].join(" and ");
         },
         {
-          message: `the ${mode} hover at cell (${aimed?.x}, ${aimed?.z}) settles within ${HOVER_SETTLE_TIMEOUT_MS} ms; received names the flags still false`,
-          timeout: HOVER_SETTLE_TIMEOUT_MS,
+          message: `the ${mode} hover at cell (${aimed?.x}, ${aimed?.z}) settles; received names the flags still false`,
         },
       )
       .toBe("");
@@ -1133,6 +1160,17 @@ export class EditorPage {
     await this.settle();
     await this.viewAtRest();
     this.forgetView();
+  }
+
+  async addVenueItem(list: VenueList, rect: Partial<PlanRect>, choice?: string): Promise<void> {
+    await this.page.locator(`[data-action="add-${list}"]`).click();
+    const item = this.page.locator(`[data-venue="${list}"]`).last();
+    if (choice !== undefined) await item.locator("select").selectOption(choice);
+    for (const [key, value] of Object.entries(rect)) {
+      const field = item.locator(`input[name$="-${key}"]`);
+      await field.fill(String(value));
+      await field.press("Enter");
+    }
   }
 
   async drawTable(from: LatticePoint, to: LatticePoint): Promise<void> {

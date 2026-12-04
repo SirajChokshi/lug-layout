@@ -7,10 +7,11 @@ import {
 } from "@brr/render";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
-import { emptyFacts, PlanDelta } from "@brr/domain";
+import { emptyFacts, NO_MEETINGS, PlanDelta } from "@brr/domain";
 import { mainThreadModules } from "../client.module.ts";
 import { writeFullRebuild } from "./plan-producer.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
+import { planRecord } from "./plan-document.ts";
 
 class IssueBoxBackend implements ISceneBackend {
   issueBoxes: ReadonlyArray<WorldBox> = [];
@@ -100,6 +101,7 @@ it("commits an unchecked plan, tables kept, when a placement box cannot be read"
         shape: null,
         carried: null,
         facts: emptyFacts(),
+        meetings: NO_MEETINGS,
       },
     ],
     null,
@@ -119,4 +121,31 @@ it("commits an unchecked plan, tables kept, when a placement box cannot be read"
     ["unchecked", 'Plan "Room" could not be checked: Error: box is gone'],
   ]);
   expect(backend.issueBoxes).toEqual([]);
+});
+
+function tableRectAt(x: number) {
+  return { minX: x, minZ: 0, maxX: x + 640, maxZ: 320 };
+}
+
+it("a table drawn in a reopened plan file whose tables skip a number takes a name no table there has", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable(tableRectAt(0));
+  const { tableId: middle } = plans.drawTable(tableRectAt(1280));
+  plans.drawTable(tableRectAt(2560));
+  plans.removeTable(planId, middle);
+  const hall = plans.plans().find((plan) => plan.id === planId);
+  if (!hall) throw new Error("the plan is gone");
+
+  plans.restore(plans.addition(planRecord(hall)).after);
+  const opened = plans.activePlanId();
+  plans.drawTable(tableRectAt(3840));
+  const names = plans
+    .plans()
+    .find((plan) => plan.id === opened)
+    ?.footprint.tables.map((table) => table.name);
+
+  expect(names).toEqual(["Table 1", "Table 3", "Table 2"]);
 });

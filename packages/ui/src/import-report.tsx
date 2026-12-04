@@ -277,10 +277,12 @@ function uniqueText(values: ReadonlyArray<string | null>): string {
 export function ImportReportDetails({
   report,
   studio,
+  refused,
   children,
 }: {
   readonly report: ImportReport;
   readonly studio: StudioReport | null;
+  readonly refused: boolean;
   readonly children?: ReactNode;
 }) {
   const custom = report.parts.filter((p): p is CustomPart => p.kind === "custom");
@@ -292,7 +294,8 @@ export function ImportReportDetails({
   });
   const notDrawnInstances = notDrawn.reduce((sum, { part }) => sum + part.instances, 0);
   const hasLooseGeometry = report.looseGeometry.length > 0;
-  const title = report.sections[0]?.title ?? report.fileName;
+  const [first] = report.sections;
+  const title = first?.title || first?.name || report.fileName;
   return (
     <section className="module-report" data-file={report.fileName}>
       <h2>{report.fileName}</h2>
@@ -311,7 +314,8 @@ export function ImportReportDetails({
         <div>
           <dt>Instances drawn</dt>
           <dd>
-            {integer.format(report.drawnInstanceCount)} of {integer.format(report.instanceCount)}
+            {integer.format(refused ? 0 : report.drawnInstanceCount)} of{" "}
+            {integer.format(report.instanceCount)}
           </dd>
         </div>
         <div>
