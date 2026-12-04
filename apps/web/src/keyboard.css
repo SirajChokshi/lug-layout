@@ -250,6 +250,10 @@
   --tone: var(--tool-track);
 }
 
+.tool-hud[data-tone="caution"] {
+  --tone: var(--status-warn);
+}
+
 .tool-hud[data-tone="warn"] {
   --tone: var(--tool-warn);
 }
@@ -479,6 +483,10 @@
   --tone: var(--status-ok);
 }
 
+.placement-chip[data-tone="warns"] {
+  --tone: var(--status-warn);
+}
+
 .placement-chip[data-tone="refused"] {
   --tone: var(--status-danger);
 }
@@ -501,12 +509,18 @@
   font-weight: var(--weight-strong);
 }
 
+.placement-chip-line[data-line="road-issue"] {
+  color: var(--status-warn);
+  font-weight: var(--weight-strong);
+}
+
 .placement-chip-line[data-line="joints"],
 .placement-chip-line[data-line="queued"] {
   font-weight: var(--weight-strong);
 }
 
-.placement-chip-line[data-line="turn"] {
+.placement-chip-line[data-line="turn"],
+.placement-chip-line[data-line="stage"] {
   color: var(--status-warn);
 }
 
