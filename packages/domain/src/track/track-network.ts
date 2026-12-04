@@ -71,9 +71,9 @@ export interface NetworkWindow extends LatticePose {
 export class NetworkMates {
   count = 0;
   heldEnd = new Int32Array(8);
-  owner = new Uint32Array(8);
-  heldInstance = new Uint32Array(8);
-  instance = new Uint32Array(8);
+  owner = new Int32Array(8);
+  heldInstance = new Int32Array(8);
+  instance = new Int32Array(8);
 
   clear(): void {
     this.count = 0;
@@ -83,9 +83,9 @@ export class NetworkMates {
     if (this.count === this.heldEnd.length) {
       const capacity = this.count * 2;
       this.heldEnd = grown(this.heldEnd, new Int32Array(capacity));
-      this.owner = grown(this.owner, new Uint32Array(capacity));
-      this.heldInstance = grown(this.heldInstance, new Uint32Array(capacity));
-      this.instance = grown(this.instance, new Uint32Array(capacity));
+      this.owner = grown(this.owner, new Int32Array(capacity));
+      this.heldInstance = grown(this.heldInstance, new Int32Array(capacity));
+      this.instance = grown(this.instance, new Int32Array(capacity));
     }
     const k = this.count++;
     this.heldEnd[k] = heldEnd;
@@ -165,10 +165,10 @@ export class TrackNetwork implements TrackNetworkIndex {
   private slotCount = new Int32Array(INITIAL_SLOTS);
   private slotHead = new Int32Array(INITIAL_SLOTS).fill(NONE);
   private readonly byHeading: number[][] = Array.from({ length: ZETA16_ORDER }, () => []);
-  private holderOwner = new Uint32Array(INITIAL_SLOTS);
+  private holderOwner = new Int32Array(INITIAL_SLOTS);
   private holderPiece = new Uint32Array(INITIAL_SLOTS);
   private holderEnd = new Int32Array(INITIAL_SLOTS);
-  private holderInstance = new Uint32Array(INITIAL_SLOTS);
+  private holderInstance = new Int32Array(INITIAL_SLOTS);
   private holderNext = new Int32Array(INITIAL_SLOTS);
   private holders = 0;
   private free = NONE;
@@ -218,10 +218,10 @@ export class TrackNetwork implements TrackNetworkIndex {
       this.writeKey(pose, yPlates + (member.ends[end]?.risePlates ?? 0), frame);
       const slot = this.slot();
       const holder = this.allocate();
-      this.holderOwner[holder] = owner;
+      this.holderOwner[holder] = owner | 0;
       this.holderPiece[holder] = piece;
       this.holderEnd[holder] = end;
-      this.holderInstance[holder] = instance;
+      this.holderInstance[holder] = instance | 0;
       this.holderNext[holder] = this.slotHead[slot] ?? NONE;
       this.slotHead[slot] = holder;
       this.slotCount[slot] = (this.slotCount[slot] ?? 0) + 1;
@@ -359,12 +359,14 @@ export class TrackNetwork implements TrackNetworkIndex {
 
   mates(pose: LatticePose, except: number, out: NetworkMates): void {
     out.clear();
+    const excepting = except !== NO_EXCEPT;
+    const excepted = except | 0;
     for (let e = 0; e < this.heldEnds.length; e++) {
       const across = this.joinable(e, pose, except);
       if (across === NONE) continue;
-      const heldInstance = this.heldEnds[e]?.instance ?? NO_TRACK_INSTANCE;
+      const heldInstance = (this.heldEnds[e]?.instance ?? NO_TRACK_INSTANCE) | 0;
       for (let h = this.slotHead[across] ?? NONE; h !== NONE; h = this.holderNext[h] ?? NONE) {
-        if (this.holderOwner[h] === except) continue;
+        if (excepting && this.holderOwner[h] === excepted) continue;
         out.push(e, this.holderOwner[h] ?? 0, heldInstance, this.holderInstance[h] ?? 0);
       }
     }
@@ -383,7 +385,10 @@ export class TrackNetwork implements TrackNetworkIndex {
       const across = this.joinable(e, pose, except);
       if (across === NONE) continue;
       for (let h = this.slotHead[across] ?? NONE; h !== NONE; h = this.holderNext[h] ?? NONE) {
-        if (this.holderOwner[h] === partner && this.holderInstance[h] === partnerInstance) {
+        if (
+          this.holderOwner[h] === (partner | 0) &&
+          this.holderInstance[h] === (partnerInstance | 0)
+        ) {
           return true;
         }
       }
@@ -462,9 +467,9 @@ export class TrackNetwork implements TrackNetworkIndex {
 
   private joinable(e: number, pose: LatticePose, except: number): number {
     const end = this.heldEnds[e];
-    const frame = latticeNetworkFrame(pose);
-    if (!end || !frame || this.heldCrowded[e] === 1) return NONE;
-    this.writeKey(composePose16(frame, end.pose), end.yPlates + pose.yPlates, WORLD_NETWORK_FRAME);
+    if (!end || pose.x % STUD_LDU !== 0 || pose.z % STUD_LDU !== 0 || this.heldCrowded[e] === 1)
+      return NONE;
+    this.writeHeldKey(e, pose, end.yPlates + pose.yPlates);
     if (this.pointLive(except) !== 1) return NONE;
     this.key[HEADING_KEY] = ((this.key[HEADING_KEY] ?? 0) + HALF_TURN_16) % ZETA16_ORDER;
     const across = this.index.get(this.key);
@@ -502,8 +507,9 @@ export class TrackNetwork implements TrackNetworkIndex {
   private liveExcept(slot: number, except: number): number {
     let live = this.slotCount[slot] ?? 0;
     if (except === NO_EXCEPT) return live;
+    const excepted = except | 0;
     for (let h = this.slotHead[slot] ?? NONE; h !== NONE; h = this.holderNext[h] ?? NONE) {
-      if (this.holderOwner[h] === except) live--;
+      if (this.holderOwner[h] === excepted) live--;
     }
     return live;
   }
@@ -517,6 +523,24 @@ export class TrackNetwork implements TrackNetworkIndex {
     return true;
   }
 
+  private writeHeldKey(e: number, pose: LatticePose, yPlates: number): void {
+    const ends = this.heldEnds.length;
+    const rot = ((pose.rot % QUARTER_TURNS) + QUARTER_TURNS) % QUARTER_TURNS;
+    const turned = (rot * ends + e) * COEFFICIENTS;
+    for (let k = 0; k < COEFFICIENTS; k++) this.key[k] = this.heldTurned[turned + k] ?? 0;
+    this.key[REAL_AXIS] = checkNetworkWord(
+      (this.key[REAL_AXIS] ?? 0) + pose.x / STUD_LDU,
+      "track end coefficient",
+    );
+    this.key[QUARTER_AXIS] = checkNetworkWord(
+      (this.key[QUARTER_AXIS] ?? 0) + pose.z / STUD_LDU,
+      "track end coefficient",
+    );
+    this.key[HEADING_KEY] = this.heldHeading[rot * ends + e] ?? 0;
+    this.key[Y_KEY] = yPlates;
+    this.key[FRAME_KEY] = WORLD_NETWORK_FRAME;
+  }
+
   private writeKey(pose: Pose16, yPlates: number, frame: number): void {
     for (let k = 0; k < COEFFICIENTS; k++) {
       this.key[k] = coefficientWord(pose.position[k] ?? 0n, "track end coefficient");
@@ -527,7 +551,8 @@ export class TrackNetwork implements TrackNetworkIndex {
   }
 
   private copySlotKey(slot: number): void {
-    this.key.set(this.slotPosition.subarray(slot * COEFFICIENTS, (slot + 1) * COEFFICIENTS));
+    const from = slot * COEFFICIENTS;
+    for (let k = 0; k < COEFFICIENTS; k++) this.key[k] = this.slotPosition[from + k] ?? 0;
     this.key[HEADING_KEY] = this.slotHeading[slot] ?? 0;
     this.key[Y_KEY] = this.slotY[slot] ?? 0;
     this.key[FRAME_KEY] = (this.slotFrame[slot] ?? 0) | 0;
@@ -558,10 +583,10 @@ export class TrackNetwork implements TrackNetworkIndex {
     }
     if (this.holders === this.holderOwner.length) {
       const capacity = this.holders * 2;
-      this.holderOwner = grown(this.holderOwner, new Uint32Array(capacity));
+      this.holderOwner = grown(this.holderOwner, new Int32Array(capacity));
       this.holderPiece = grown(this.holderPiece, new Uint32Array(capacity));
       this.holderEnd = grown(this.holderEnd, new Int32Array(capacity));
-      this.holderInstance = grown(this.holderInstance, new Uint32Array(capacity));
+      this.holderInstance = grown(this.holderInstance, new Int32Array(capacity));
       this.holderNext = grown(this.holderNext, new Int32Array(capacity));
     }
     return this.holders++;
@@ -571,7 +596,7 @@ export class TrackNetwork implements TrackNetworkIndex {
     let previous = NONE;
     for (let h = this.slotHead[slot] ?? NONE; h !== NONE; h = this.holderNext[h] ?? NONE) {
       if (
-        this.holderOwner[h] === owner &&
+        this.holderOwner[h] === (owner | 0) &&
         this.holderPiece[h] === piece &&
         this.holderEnd[h] === end
       ) {

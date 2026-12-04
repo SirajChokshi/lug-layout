@@ -21,7 +21,6 @@ const HELD_END_WORDS = POSE_WORDS + 2;
 const POSE_OUT_WORDS = 4;
 const MATE_OUT_WORDS = 4;
 const END_OUT_WORDS = 3;
-const NO_EXCEPT_WORDS = [0, 0] as const;
 
 function writePose(words: Uint32Array, at: number, pose: Pose16): void {
   for (let k = 0; k < COEFFICIENTS; k++) {
@@ -30,11 +29,48 @@ function writePose(words: Uint32Array, at: number, pose: Pose16): void {
   words[at + COEFFICIENTS] = pose.heading;
 }
 
-function exceptWords(except: number): readonly [owner: number, has: number] {
-  return except === NO_EXCEPT ? NO_EXCEPT_WORDS : [checkNetworkId(except, "owner"), 1];
+function exceptOwner(except: number): number {
+  return except === NO_EXCEPT ? 0 : checkNetworkId(except, "owner");
+}
+
+function hasExcept(except: number): number {
+  return except === NO_EXCEPT ? 0 : 1;
+}
+
+const ID_OWNER = 0;
+const ID_PIECE = 1;
+const ID_INSTANCE = 2;
+const ID_FRAME = 3;
+const ID_HEIGHT = 4;
+const ID_WORDS = 5;
+
+interface EncodedMember {
+  readonly ids: Int32Array;
+  readonly words: Uint32Array;
+}
+
+function encodedMember(member: NetworkMember): EncodedMember {
+  const ids = new Int32Array(ID_WORDS);
+  ids[ID_OWNER] = checkNetworkId(member.owner, "owner");
+  ids[ID_PIECE] = checkNetworkId(member.piece, "piece");
+  ids[ID_INSTANCE] = checkNetworkId(member.instance, "instance");
+  ids[ID_FRAME] = checkNetworkId(member.frame, "frame");
+  ids[ID_HEIGHT] = checkNetworkWord(member.yPlates, "height");
+  const words = new Uint32Array(2 * POSE_WORDS + 1 + member.ends.length * PIECE_END_WORDS);
+  writePose(words, 0, member.ownerFrame);
+  writePose(words, POSE_WORDS, member.placement);
+  words[2 * POSE_WORDS] = member.ends.length;
+  member.ends.forEach((end, e) => {
+    const at = 2 * POSE_WORDS + 1 + e * PIECE_END_WORDS;
+    writePose(words, at, end.pose);
+    words[at + POSE_WORDS] = checkNetworkWord(end.risePlates, "rise") >>> 0;
+  });
+  return { ids, words };
 }
 
 export class KernelTrackNetwork implements TrackNetworkIndex {
+  private readonly encoded = new WeakMap<NetworkMember, EncodedMember>();
+
   constructor(private readonly kernel: LayoutKernel) {
     kernel.networkClear();
   }
@@ -52,23 +88,23 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
   }
 
   insert(member: NetworkMember): void {
-    const words = new Uint32Array(2 * POSE_WORDS + 1 + member.ends.length * PIECE_END_WORDS);
-    writePose(words, 0, member.ownerFrame);
-    writePose(words, POSE_WORDS, member.placement);
-    words[2 * POSE_WORDS] = member.ends.length;
-    member.ends.forEach((end, e) => {
-      const at = 2 * POSE_WORDS + 1 + e * PIECE_END_WORDS;
-      writePose(words, at, end.pose);
-      words[at + POSE_WORDS] = checkNetworkWord(end.risePlates, "rise") >>> 0;
-    });
+    const { ids, words } = this.encodedOf(member);
     this.kernel.networkInsert(
-      checkNetworkId(member.owner, "owner"),
-      checkNetworkId(member.piece, "piece"),
-      checkNetworkId(member.instance, "instance"),
-      checkNetworkId(member.frame, "frame"),
-      checkNetworkWord(member.yPlates, "height"),
+      ids[ID_OWNER] ?? 0,
+      ids[ID_PIECE] ?? 0,
+      ids[ID_INSTANCE] ?? 0,
+      ids[ID_FRAME] ?? 0,
+      ids[ID_HEIGHT] ?? 0,
       words,
     );
+  }
+
+  private encodedOf(member: NetworkMember): EncodedMember {
+    const known = this.encoded.get(member);
+    if (known) return known;
+    const made = encodedMember(member);
+    this.encoded.set(member, made);
+    return made;
   }
 
   remove(owner: number, piece: number): void {
@@ -92,23 +128,32 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
   }
 
   propose(window: NetworkWindow, except: number, out: CandidatePoses): void {
-    const [owner, has] = exceptWords(except);
-    const poses = this.kernel.networkPropose(window, window.turns, window.cells, owner, has);
-    for (let at = 0; at < poses.length; at += POSE_OUT_WORDS) {
+    const count = this.kernel.networkPropose(
+      window,
+      window.turns,
+      window.cells,
+      exceptOwner(except),
+      hasExcept(except),
+    );
+    const poses = this.kernel.outSignedWords();
+    const first = this.kernel.outAt();
+    for (let row = 0; row < count; row++) {
+      const at = first + row * POSE_OUT_WORDS;
       out.add(poses[at] ?? 0, poses[at + 1] ?? 0, poses[at + 2] ?? 0, poses[at + 3] ?? 0);
     }
   }
 
   count(pose: LatticePose, except: number): number {
-    const [owner, has] = exceptWords(except);
-    return this.kernel.networkCount(pose, owner, has);
+    return this.kernel.networkCount(pose, exceptOwner(except), hasExcept(except));
   }
 
   mates(pose: LatticePose, except: number, out: NetworkMates): void {
     out.clear();
-    const [owner, has] = exceptWords(except);
-    const rows = this.kernel.networkMates(pose, owner, has);
-    for (let at = 0; at < rows.length; at += MATE_OUT_WORDS) {
+    const count = this.kernel.networkMates(pose, exceptOwner(except), hasExcept(except));
+    const rows = this.kernel.outSignedWords();
+    const first = this.kernel.outAt();
+    for (let row = 0; row < count; row++) {
+      const at = first + row * MATE_OUT_WORDS;
       out.push(rows[at] ?? 0, rows[at + 1] ?? 0, rows[at + 2] ?? 0, rows[at + 3] ?? 0);
     }
   }
@@ -120,8 +165,14 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
     partner: number,
     partnerInstance: number,
   ): boolean {
-    const [owner, has] = exceptWords(except);
-    return this.kernel.networkJoinsPart(pose, owner, has, instance, partner, partnerInstance);
+    return this.kernel.networkJoinsPart(
+      pose,
+      exceptOwner(except),
+      hasExcept(except),
+      instance,
+      partner,
+      partnerInstance,
+    );
   }
 
   openEnds(): ReadonlyArray<NetworkEndRef> {

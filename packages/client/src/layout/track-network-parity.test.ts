@@ -10,6 +10,7 @@ import {
   TrackNetwork,
   WORLD_TRACK_FRAME,
   type LatticePose,
+  type LayoutKernel,
   type NetworkMember,
   type SnapMating,
   type SnapWindow,
@@ -30,10 +31,12 @@ import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, describe, expect, it } from "vitest";
+import { youngAllocatedBy } from "../edit/young-allocation.test-support.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { chainedPoses } from "../connect/track-instances.test-support.ts";
 import { SNAP_MATING } from "../tokens.ts";
 import { layoutKernelOf } from "./layout-kernel-instance.ts";
+import { TrackNetworkService } from "./track-network.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const SEEDS = 40;
@@ -285,6 +288,162 @@ function answers(network: TrackNetworkIndex, seed: number): Answers {
   };
 }
 
+const RESTORE_ROUNDS = 8;
+const NEVER_ARRIVES = -1;
+const ARRIVES_FIRST = 0;
+const ARRIVES_AFTER_START = 1;
+const ARRIVES_MID_EDIT = 5;
+
+function renumbered(members: ReadonlyArray<NetworkMember>): NetworkMember[] {
+  return members.map((member, laidIndex) => ({ ...member, piece: laidIndex }));
+}
+
+function restoredAnswers(
+  network: TrackNetworkService,
+  seed: number,
+  arrivesAt: number,
+  kernel: LayoutKernel,
+): ReadonlyArray<string> {
+  const random = new Seeded(seed);
+  const finder = new TrackEndFinder(network);
+  const out = new CandidatePoses();
+  const report = new MateReport();
+  const log: string[] = [];
+  let step = 0;
+  const maybeArrive = () => {
+    if (step++ === arrivesAt) network.useKernel(kernel);
+  };
+  const ask = (when: string) => {
+    const held = modelOf(random);
+    out.clear();
+    finder.propose(
+      held,
+      { ...latticePose(random), cells: 8 + random.below(40), plates: 2, turns: 4 },
+      out,
+    );
+    for (let k = 0; k < out.count; k++) {
+      const pose = {
+        x: out.x[k] ?? 0,
+        z: out.z[k] ?? 0,
+        yPlates: out.yPlates[k] ?? 0,
+        rot: out.rot[k] ?? 0,
+      };
+      report.clear();
+      finder.mates(held, pose, report);
+      const holders: string[] = [];
+      for (let m = 0; m < report.count; m++) {
+        holders.push(
+          `${report.connector[m]}:${report.partner[m]}:${report.instance[m]}:${report.partnerInstance[m]}`,
+        );
+      }
+      log.push(`${when} ${pose.x},${pose.z},${pose.yPlates},${pose.rot} [${holders.join(" ")}]`);
+    }
+    log.push(`${when} open ${JSON.stringify(network.openEnds())} joins ${network.joins()}`);
+  };
+  maybeArrive();
+  let laid: NetworkMember[] = [];
+  for (let r = 0; r < 4; r++) laid.push(...laidMembers(random, 0));
+  network.syncLaid(renumbered(laid));
+  for (let owner = 0; owner < 6; owner++)
+    finder.insert(modelOf(random), latticePose(random), owner);
+  const undone: NetworkMember[][] = [];
+  for (let round = 0; round < RESTORE_ROUNDS; round++) {
+    maybeArrive();
+    const roll = random.below(5);
+    if (roll === 0) {
+      undone.push(laid);
+      laid = [...laid, ...laidMembers(random, 0)];
+      network.syncLaid(renumbered(laid));
+      ask(`${round} lay`);
+    } else if (roll === 1 && laid.length > 2) {
+      undone.push(laid);
+      laid = laid.filter(() => random.below(3) !== 0);
+      network.syncLaid(renumbered(laid));
+      ask(`${round} lift`);
+    } else if (roll === 2 && undone.length > 0) {
+      laid = undone.pop() ?? laid;
+      network.syncLaid(renumbered(laid));
+      ask(`${round} undo`);
+    } else if (roll === 3) {
+      network.syncLaid(renumbered(laid));
+      ask(`${round} restore`);
+    } else {
+      const withdrawn = renumbered(laid).filter(() => random.below(3) === 0);
+      for (const member of withdrawn) network.remove(member.owner, member.piece);
+      ask(`${round} withdrawn`);
+      for (const member of withdrawn) network.insert(member);
+      ask(`${round} put back`);
+    }
+  }
+  return log;
+}
+
+const HOVER_SEED = 1224;
+const HOVER_LAID_RUNS = 4;
+const HOVER_WARM_WINDOWS = 20;
+const HOVER_WINDOWS = 5;
+const MOVES_PER_WINDOW = 200;
+const HOVER_CELLS = 24;
+
+function nothing(): void {}
+
+function leastOf(values: ReadonlyArray<number>): number {
+  return values.reduce((least, value) => Math.min(least, value), Number.POSITIVE_INFINITY);
+}
+
+function hoveringHeldTrack(network: TrackNetworkIndex) {
+  const random = new Seeded(HOVER_SEED);
+  const finder = new TrackEndFinder(network);
+  let laidPiece = 0;
+  for (let r = 0; r < HOVER_LAID_RUNS; r++) {
+    for (const member of laidMembers(random, laidPiece)) network.insert(member);
+    laidPiece += 8;
+  }
+  const held = modelOf(random);
+  const out = new CandidatePoses();
+  const report = new MateReport();
+  const aimed = {
+    x: 0,
+    z: 0,
+    yPlates: 0,
+    rot: 0,
+    cells: HOVER_CELLS,
+    plates: 2,
+    turns: 4,
+  };
+  const at = { x: 0, z: 0, yPlates: 0, rot: 0 };
+  const answered = { proposals: 0, counts: 0, mates: 0 };
+  const moveTo = (x: number, z: number) => {
+    aimed.x = x;
+    aimed.z = z;
+    out.clear();
+    finder.propose(held, aimed, out);
+    answered.proposals += out.count;
+    at.x = out.x[0] ?? x;
+    at.z = out.z[0] ?? z;
+    at.yPlates = out.yPlates[0] ?? 0;
+    at.rot = out.rot[0] ?? 0;
+    answered.counts += finder.count(held, at);
+    report.clear();
+    finder.mates(held, at, report);
+    answered.mates += report.count;
+  };
+  const moves = () => {
+    for (let move = 0; move < MOVES_PER_WINDOW; move++) {
+      moveTo((move % 40) * STUD_LDU, ((move * 7) % 40) * STUD_LDU);
+    }
+  };
+  for (let warm = 0; warm < HOVER_WARM_WINDOWS; warm++) moves();
+  const windows = Array.from(
+    { length: HOVER_WINDOWS },
+    () => youngAllocatedBy(moves).bytes - youngAllocatedBy(nothing).bytes,
+  );
+  return {
+    bytesPerMove: Math.max(Math.round(leastOf(windows) / MOVES_PER_WINDOW), 0),
+    answeredSomething: answered.proposals > 0 && answered.counts > 0 && answered.mates > 0,
+  };
+}
+
 describe("the track network in the layout module and its TypeScript twin", () => {
   it("answer every held query, placed models asked about in place, open ends, joins, partners and the ends at each point alike over seeded runs of real catalog track, laid, duplicated where ends crowd one point, and carried by models", async () => {
     const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
@@ -299,5 +458,32 @@ describe("the track network in the layout module and its TypeScript twin", () =>
     }
     expect(proposed).toBeGreaterThan(SEEDS);
     expect(crowded).toBeGreaterThan(0);
+  });
+
+  it("come back from lays, lifts, undos, restores and held withdrawals with the same slots and holders in the same order, whenever the module arrives", async () => {
+    const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
+    const arrivals = [ARRIVES_FIRST, ARRIVES_AFTER_START, ARRIVES_MID_EDIT];
+    let asked = 0;
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      const twin = restoredAnswers(new TrackNetworkService(), seed, NEVER_ARRIVES, kernel);
+      const modules = arrivals.map((arrivesAt) =>
+        restoredAnswers(new TrackNetworkService(), seed, arrivesAt, kernel),
+      );
+      expect(modules).toEqual(arrivals.map(() => twin));
+      asked += twin.length;
+    }
+    expect(asked).toBeGreaterThan(SEEDS * RESTORE_ROUNDS);
+  });
+
+  it("answer a held model's hover queries, move after move over laid catalog track, without allocating once warm", async () => {
+    const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
+
+    expect({
+      twin: hoveringHeldTrack(new TrackNetwork()),
+      module: hoveringHeldTrack(new KernelTrackNetwork(kernel)),
+    }).toEqual({
+      twin: { bytesPerMove: 0, answeredSomething: true },
+      module: { bytesPerMove: 0, answeredSomething: true },
+    });
   });
 });
