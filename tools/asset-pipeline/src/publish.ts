@@ -427,7 +427,6 @@ export async function publishBundle(
       );
     }
   }
-  if (manifest.compiler !== null) await publish(manifest.compiler.file);
   const listingRef = manifest.compiler?.libraryFiles;
   if (listingRef !== undefined) {
     const bytes = await readFile(join(directory, listingRef.file));
