@@ -9,6 +9,7 @@ import {
   HOTBAR,
   NOTICES,
   IMPORT_SCENE,
+  LAYER_SERVICE,
   LAYOUT_SIZE,
   mainThreadModules,
   MODEL_SCENE,
@@ -17,6 +18,7 @@ import {
   PANEL_LAYOUT,
   RUNNING_GEAR,
   SCALE_BAR,
+  SHOWCASE,
   STARTER_WORLDS,
   TRACK_SCENE,
   TRAIN_PLAY,
@@ -162,6 +164,7 @@ function root(): ReactNode {
         plans={container.get(PLAN_SERVICE)}
         annotations={container.get(ANNOTATION_SERVICE)}
         notes={container.get(NOTE_EDIT_SESSION)}
+        layers={container.get(LAYER_SERVICE)}
         sheets={container.get(PLAN_SHEET_SERVICE)}
         sheetSets={container.get(SHEET_SETS)}
         events={container.get(EVENT_DETAILS)}
@@ -175,6 +178,7 @@ function root(): ReactNode {
         notices={container.get(NOTICES)}
         runningGear={container.get(RUNNING_GEAR)}
         starters={container.get(STARTER_WORLDS)}
+        showcase={container.get(SHOWCASE)}
         options={{
           api: params.api,
           pixelRatio: scenePixelRatio(),

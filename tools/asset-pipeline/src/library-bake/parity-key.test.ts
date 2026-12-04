@@ -13,7 +13,7 @@ const E2E_FILTER_COMMAND = "pnpm --filter @brr/e2e ";
 const CARGO_BUILD_COMMAND = "cargo build ";
 const PASS_OUTPUTS = "steps.wasm-parity-pass.outputs.";
 const PARITY_GATE =
-  "${{ github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true' }}";
+  "${{ steps.inputs.outputs.changed == 'true' && (github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}";
 const REUSE_CONDITION =
   "${{ github.event_name == 'pull_request' && steps.wasm-parity-pass.outputs.cache-hit == 'true' }}";
 const RECORD_CONDITION =

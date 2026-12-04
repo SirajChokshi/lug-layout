@@ -1,13 +1,15 @@
 use std::collections::BTreeMap;
 
 use super::{corner_box, inverse, world_box, CoverInstance, PartSolid, StudShape};
-use crate::affine::{Affine, Vec3};
 use crate::clip::{clip_to_box, polygon_area, Polygon, MAX_CLIPPED_VERTICES};
-use crate::lattice::STUD_LDU;
 use crate::mesh::{Mesh, WELD_EPSILON_LDU};
 use crate::seat::{SeatProbe, StudIntrusion};
 use crate::stud_fit::ReceptorSeats;
-use crate::trig::planar_length;
+use brick_math::affine::{Affine, Vec3};
+use brick_math::trig::planar_length;
+use brick_math::units;
+
+const STUD_LDU: f64 = units::STUD_LDU as f64;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Reading {
@@ -271,7 +273,7 @@ mod tests {
     use crate::lattice::{AxisPose, LatticeInstance};
     use crate::mesh;
     use crate::round::{PlacedRound, RoundShape};
-    use crate::trig::{cos, sincos};
+    use brick_math::trig::{cos, sincos};
 
     const OPAQUE: u32 = 4;
     const HEIGHT: f64 = 4.0;
