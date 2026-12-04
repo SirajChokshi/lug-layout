@@ -1,8 +1,8 @@
 import type { Vec3 } from "@brr/schema/bundle";
+import { INHERIT_COLOR, type PartMesh } from "../part-bundle.ts";
 
 export const THUMBNAIL_PX = 112;
 export const SUPERSAMPLE = 3;
-export const INHERIT_COLOR = 16;
 export const MATRIX_FLOATS = 12;
 
 const FOV_DEGREES = 30;
@@ -44,29 +44,18 @@ export interface ThumbnailColor {
   readonly alpha: number;
 }
 
-export interface ColorGroup {
-  readonly ldrawColor: number;
-  readonly indices: Uint32Array;
-}
-
-export interface Mesh {
-  readonly positions: Float32Array;
-  readonly normals: Float32Array;
-  readonly groups: ReadonlyArray<ColorGroup>;
-}
-
-export interface Box {
+export interface ThumbnailBox {
   readonly min: Vec3;
   readonly max: Vec3;
 }
 
 export interface ThumbnailScene {
-  readonly meshes: ReadonlyArray<Mesh>;
+  readonly meshes: ReadonlyArray<PartMesh>;
   readonly count: number;
   readonly mesh: Uint32Array;
   readonly color: Uint16Array;
   readonly matrices: Float32Array;
-  readonly box: Box;
+  readonly box: ThumbnailBox;
 }
 
 interface LinearColor {
@@ -129,7 +118,7 @@ interface Camera {
   readonly focal: number;
 }
 
-function frameBox(box: Box, size: number): Camera {
+function frameBox(box: ThumbnailBox, size: number): Camera {
   const centre: Vec3 = [
     (box.min[0] + box.max[0]) / 2,
     (box.min[1] + box.max[1]) / 2,
@@ -235,7 +224,7 @@ class Target {
     this.normal = new Float32Array(pixels * 3);
   }
 
-  project(mesh: Mesh, matrices: Float32Array, instance: number): void {
+  project(mesh: PartMesh, matrices: Float32Array, instance: number): void {
     const vertices = mesh.positions.length / 3;
     if (this.screen.length < vertices * 3) {
       this.screen = new Float32Array(vertices * 3);
