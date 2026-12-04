@@ -10,11 +10,11 @@ const MEASURED_MOVES = 100_000;
 const DRAG_STEP_LDU = 20;
 
 beforeAll(() => {
-  setFlagsFromString("--no-turbo-inlining");
+  setFlagsFromString("--no-turbo-inlining --no-maglev-inlining");
 });
 
 afterAll(() => {
-  setFlagsFromString("--turbo-inlining");
+  setFlagsFromString("--turbo-inlining --maglev-inlining");
 });
 
 function box(minX: number, minZ: number, size: number, height: number): WorldBox {
