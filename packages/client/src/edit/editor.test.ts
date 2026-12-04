@@ -35,6 +35,9 @@ import type {
 } from "@brr/schema/bundle";
 import {
   CAMERA_FOV_DEGREES,
+  GHOST_PART_PLAIN,
+  GHOST_PART_REFUSED,
+  GHOST_PART_WARNED,
   SCENE_BACKEND,
   INSTANCE_MATRIX_FLOATS,
   SIDE_MARK_PIN,
@@ -499,15 +502,17 @@ class HeadlessBackend implements ISceneBackend {
   ghostPlanSprite: number | null = null;
   ghostSides: GhostSideMarks | null = null;
   ghostColors: ReadonlyArray<number> = [];
+  ghostMarks: ReadonlyArray<number> = [];
   ghost: { readonly x: number; readonly z: number; readonly rot: number } | null = null;
   readonly ghostPose: number[] = [];
   setGhost(
     model: ChunkInstances | null,
     planSprite?: number | null,
-    _glyphs?: GhostGlyphs | null,
+    glyphs?: GhostGlyphs | null,
     sides?: GhostSideMarks | null,
   ): void {
     this.ghostInstances = model?.count ?? 0;
+    this.ghostMarks = glyphs?.parts ? Array.from(glyphs.parts) : [];
     this.ghostPlanSprite = planSprite ?? null;
     this.ghostSides = sides ?? null;
     this.ghostColors = model ? Array.from(model.colorIndex.subarray(0, model.count)) : [];
@@ -14910,7 +14915,8 @@ it("with Smart track on, a stroke across the run drawn off a user's own track fi
 
 function heldShown(editor: IEditor, backend: HeadlessBackend) {
   const { tone, title, detail } = toolHints(editor.snapshot());
-  return { tone, title, detail, ghost: backend.verdict?.tone ?? null };
+  const marks = [...new Set(backend.ghostMarks)].toSorted();
+  return { tone, title, detail, ghost: backend.verdict?.tone ?? null, marks };
 }
 
 const CLEAR_ON_THE_TABLE: PlanPoint = [320, -640];
@@ -14988,8 +14994,14 @@ it("tells a track warning that still lays from a refusal: a straight held over a
     tone: "caution",
     detail: "attaches exactly; 1 piece would overhang the tables",
     ghost: "warns",
+    marks: [GHOST_PART_WARNED],
   });
-  expect(clear).toMatchObject({ tone: "place", detail: null, ghost: null });
+  expect(clear).toMatchObject({
+    tone: "place",
+    detail: null,
+    ghost: null,
+    marks: [GHOST_PART_PLAIN],
+  });
   expect(onTheRoadway).toMatchObject({
     tone: "caution",
     title: "Laid unsupported",
@@ -14999,11 +15011,13 @@ it("tells a track warning that still lays from a refusal: a straight held over a
     tone: "caution",
     detail: expect.stringMatching(/^replaces .+ studs out of step, so it can't join both$/u),
     ghost: "warns",
+    marks: [GHOST_PART_PLAIN],
   });
   expect(acrossTheYard).toMatchObject({
     tone: "warn",
     detail: expect.stringMatching(/^would cross the track laid there/u),
     ghost: "refused",
+    marks: [GHOST_PART_REFUSED],
   });
 }, 240_000);
 
