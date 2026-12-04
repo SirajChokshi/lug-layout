@@ -23,7 +23,7 @@ import {
   youngBytes,
 } from "../src/edit/young-allocation.test-support.ts";
 import type { IStarterFiles } from "../src/starters/starter-files.ts";
-import { InThreadModelImporter } from "../src/import/in-thread-importer.test-support.ts";
+import { starterImporter } from "../src/import/in-thread-importer.test-support.ts";
 import {
   EDITOR,
   MODEL_IMPORTER,
@@ -246,7 +246,7 @@ if (fixture) {
   container.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
   container.rebind(STARTER_FILES).toConstantValue(new DirectoryStarterFiles());
   container.rebind(MODEL_IMPORTER).toConstantValue(
-    new InThreadModelImporter(loader, {
+    starterImporter(loader, {
       read: (partId) => loader.readPartConnectors("standard", partId),
     }),
   );

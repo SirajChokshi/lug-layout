@@ -186,6 +186,7 @@ import type { GroundView, ITableGround } from "../ground/table-ground.ts";
 import { MemoryOverrideStore } from "../running-gear/memory-override-store.test-support.ts";
 import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
 import {
+  importerWithArchivedFiles,
   InThreadModelImporter,
   pinnedMirror,
   pinnedOmrModel,
@@ -1399,6 +1400,7 @@ it("lists every vehicle of a train under Rolling stock, a set's locomotive and t
 
 const HOPPER = "omr:10017-1";
 const FREIGHT_STATION = new URL("../../../import/test-data/4557-1.mpd", import.meta.url);
+const FREIGHT_STATION_LIBRARY_FILES = ["parts/2435.dat", "p/t02i4000.dat"];
 const MY_ODD_PARTS = new URL("../../../import/test-data/my-odd-parts.ldr", import.meta.url);
 const MY_OLD_MINIFIG = new URL("../../../import/test-data/my-old-minifig.ldr", import.meta.url);
 
@@ -1434,9 +1436,10 @@ it("credits every imported file a world archive or plan file carries, with the l
       bound
         .rebind(MODEL_IMPORTER)
         .toConstantValue(
-          new InThreadModelImporter(
+          importerWithArchivedFiles(
             bound.get(PART_BUNDLE_LOADER),
             servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+            FREIGHT_STATION_LIBRARY_FILES,
           ),
         ),
   );

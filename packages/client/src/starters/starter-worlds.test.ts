@@ -57,7 +57,7 @@ import { blueprintId, trackToolId } from "../edit/track-edit-session.ts";
 import { toolHints } from "../commands/tool-hints.ts";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import { WithFixtureModels } from "../edit/fixture-model.test-support.ts";
-import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
+import { starterImporter } from "../import/in-thread-importer.test-support.ts";
 import { EDITOR, MODEL_IMPORTER, STARTER_FILES, STARTER_WORLDS } from "../tokens.ts";
 import type { IStarterFiles } from "./starter-files.ts";
 import {
@@ -337,7 +337,7 @@ async function startEditor(starterFiles: ReadonlyMap<string, Uint8Array>) {
   const loader = new WithFixtureModels(shipped, [SYNTHETIC_BRICK]);
   container.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
   container.rebind(MODEL_IMPORTER).toConstantValue(
-    new InThreadModelImporter(loader, {
+    starterImporter(loader, {
       read: (partId) => loader.readPartConnectors(STANDARD, partId),
     }),
   );
