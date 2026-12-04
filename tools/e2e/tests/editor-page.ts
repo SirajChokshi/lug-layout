@@ -488,9 +488,10 @@ export class EditorPage {
     if ((await this.viewAtRest()) !== view) {
       throw new Error("the camera moved while the harness sampled the ground under the cursor");
     }
+    const map = fitGroundMap(this.samples);
+    this.map = map;
     this.mappedView = view;
-    this.map = fitGroundMap(this.samples);
-    return this.map;
+    return map;
   }
 
   async screenOf(target: LatticePoint): Promise<ScreenPoint> {
