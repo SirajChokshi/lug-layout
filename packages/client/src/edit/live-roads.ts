@@ -1,10 +1,11 @@
-import { PLATE_LDU, STUD_LDU } from "@brr/math";
+import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
 import {
   RoadNetwork,
   type RoadEdgeSegment,
   type RoadJoinReport,
   type RoadPlacement,
   type RoadSurface,
+  type RoadSurroundings,
 } from "@brr/domain";
 import type { PlacedModel } from "./placed-chunks.ts";
 import {
@@ -17,6 +18,35 @@ import {
 } from "./road-snap.ts";
 
 const CARRY_LDU = 64 * STUD_LDU;
+const lowestRoadTops = new WeakMap<RoadSurface, number>();
+
+function lowestRoadTopSixteenths(surface: RoadSurface): number {
+  const known = lowestRoadTops.get(surface);
+  if (known !== undefined) return known;
+  let lowest = Number.POSITIVE_INFINITY;
+  for (let cell = 0; cell < surface.road.length; cell++) {
+    if (surface.road[cell] !== 0) lowest = Math.min(lowest, surface.topSixteenths[cell] ?? lowest);
+  }
+  lowestRoadTops.set(surface, lowest);
+  return lowest;
+}
+
+function onOuterEdge(segment: RoadEdgeSegment, extent: CellExtent): boolean {
+  switch (segment.side) {
+    case "minX":
+      return segment.line === extent.minX;
+    case "maxX":
+      return segment.line === extent.maxX;
+    case "minZ":
+      return segment.line === extent.minZ;
+    case "maxZ":
+      return segment.line === extent.maxZ;
+    default: {
+      const unhandled: never = segment.side;
+      throw new Error(`unhandled side ${String(unhandled)}`);
+    }
+  }
+}
 
 export function roadPlacementOf(
   id: number,
@@ -57,13 +87,20 @@ function keptThenAdded(
 }
 
 export class LiveRoads {
-  private readonly network = new RoadNetwork([]);
+  private readonly network: RoadNetwork;
+  private besideRoads: ReadonlySet<PlacedModel> = new Set();
   private readonly placementOf = new Map<number, RoadPlacement>();
   private readonly extentOf = new WeakMap<RoadPlacement, CellExtent>();
   private roadModels: ReadonlyArray<PlacedModel> = [];
   private livePlacements: ReadonlyArray<RoadPlacement> = [];
-  private live: PlacedRoads = placedRoadsOf(this.network, []);
-  private latest: RoadJoinReport = this.network.report();
+  private live: PlacedRoads;
+  private latest: RoadJoinReport;
+
+  constructor(surroundings: RoadSurroundings | null = null) {
+    this.network = new RoadNetwork([], surroundings);
+    this.live = placedRoadsOf(this.network, []);
+    this.latest = this.network.report();
+  }
 
   get models(): ReadonlyArray<PlacedModel> {
     return this.roadModels;
@@ -114,6 +151,37 @@ export class LiveRoads {
     this.latest = this.network.report();
   }
 
+  noteSurroundings(models: ReadonlyArray<PlacedModel>): boolean {
+    const now = new Set<PlacedModel>();
+    for (const model of models) if (model.placeable.road === null) now.add(model);
+    let touched = false;
+    for (const model of now) {
+      if (this.besideRoads.has(model)) continue;
+      this.touchAround(model);
+      touched = true;
+    }
+    for (const model of this.besideRoads) {
+      if (now.has(model)) continue;
+      this.touchAround(model);
+      touched = true;
+    }
+    this.besideRoads = now;
+    return touched;
+  }
+
+  retally(): void {
+    this.latest = this.network.report();
+  }
+
+  private touchAround({ box }: PlacedModel): void {
+    this.network.touch(
+      Math.floor(box.minX / STUD_LDU),
+      Math.floor(box.minZ / STUD_LDU),
+      Math.ceil(box.maxX / STUD_LDU) - 1,
+      Math.ceil(box.maxZ / STUD_LDU) - 1,
+    );
+  }
+
   excluding(exempt: ReadonlySet<PlacedModel>): PlacedRoads {
     if (!this.roadModels.some((model) => exempt.has(model))) return this.live;
     const placements: RoadPlacement[] = [];
@@ -146,6 +214,14 @@ export class LiveRoads {
       extents,
       index,
     };
+  }
+
+  endsItsRoad(segment: RoadEdgeSegment): boolean {
+    const model = this.modelOf(segment.placement);
+    if (!model) return false;
+    const placement = this.placementFor(model);
+    const lowest = lowestRoadTopSixteenths(placement.surface) / SIXTEENTHS_PER_LDU + placement.yLdu;
+    return segment.topLdu === lowest && onOuterEdge(segment, this.extentFor(placement));
   }
 
   modelOf(id: number): PlacedModel | undefined {
