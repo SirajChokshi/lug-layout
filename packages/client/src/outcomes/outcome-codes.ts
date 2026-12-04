@@ -32,7 +32,7 @@ export const REASON = {
   trainStopped: "lug:train-stopped",
   topSpeed: "lug:top-speed",
   nothingSelected: "lug:nothing-selected",
-  selectOne: "lug:select-one",
+  mixedSelection: "lug:mixed-selection",
   selectTwo: "lug:select-two",
   noGroupSelected: "lug:no-group-selected",
   noSwitchSelected: "lug:no-switch-selected",
