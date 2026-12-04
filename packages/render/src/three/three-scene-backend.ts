@@ -118,6 +118,8 @@ import {
   GHOST_HIT_RENDER_ORDER,
   GHOST_OUTLINE_RENDER_ORDER,
   ISSUE_RENDER_ORDER,
+  PART_RENDER_ORDER,
+  PLAN_VEHICLE_RENDER_ORDER,
   SELECTION_RENDER_ORDER,
 } from "./render-orders.ts";
 import { KeyOrderedChildren, opaqueSort, transparentSort } from "./tie-order.ts";
@@ -765,6 +767,9 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private uploadedStudBases = 0;
   private materials = new PlasticMaterials(false, 1, this.studLookups);
   private shellMaterials = new PlasticMaterials(false, 1, this.studLookups);
+  private vehicleMaterials = new PlasticMaterials(false, 1, this.studLookups);
+  private vehicleShellMaterials = new PlasticMaterials(false, 1, this.studLookups);
+  private vehiclesInPlan = false;
   private thumbnailStage: Promise<ThumbnailStage> | undefined;
   private ghostMaterials = new PlasticMaterials(false, GHOST_OPACITY, this.studLookups);
   private look: LookSettings = {
@@ -909,6 +914,8 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.look = config.look;
     this.materials = new PlasticMaterials(config.look.plastic, 1, this.studLookups);
     this.shellMaterials = new PlasticMaterials(config.look.plastic, 1, this.studLookups);
+    this.vehicleMaterials = new PlasticMaterials(config.look.plastic, 1, this.studLookups);
+    this.vehicleShellMaterials = new PlasticMaterials(config.look.plastic, 1, this.studLookups);
     const ghostTint = this.ghostMaterials.tint;
     this.ghostMaterials = new PlasticMaterials(
       config.look.plastic,
@@ -949,7 +956,13 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       const environment = skyEnvironment(renderer);
       this.scene.environment = environment;
       this.scene.environmentIntensity = ENVIRONMENT_INTENSITY;
-      for (const materials of [this.materials, this.shellMaterials, this.ghostMaterials]) {
+      for (const materials of [
+        this.materials,
+        this.shellMaterials,
+        this.vehicleMaterials,
+        this.vehicleShellMaterials,
+        this.ghostMaterials,
+      ]) {
         materials.setEnvironment(environment, ENVIRONMENT_INTENSITY);
       }
       this.scene.add(new HemisphereLight(FILL_SKY_COLOR, FILL_GROUND_COLOR, FILL_INTENSITY));
@@ -1309,6 +1322,8 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       needs,
       vehicleEdgeSlot(vehicle),
       replaced?.rowSpheres,
+      this.vehicleMaterials,
+      this.vehicleShellMaterials,
     );
     body.applyTier(TIER_NEAR);
     this.inheritHolds(body, replaced);
@@ -1318,6 +1333,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     const record = new VehicleRecord(group, body);
     this.vehicles.set(vehicle, record);
     this.vehicleHolders.add(group, vehicle);
+    this.orderVehicle(record);
     this.placeVehicle(record);
   }
 
@@ -1849,6 +1865,8 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     needs: ChunkNeeds,
     edgeSlot: number,
     replacedSpheres: RowSpheres | undefined,
+    materials: PlasticMaterials = this.materials,
+    shellMaterials: PlasticMaterials = this.shellMaterials,
   ): ChunkRecord {
     const group = new Group();
     group.matrixAutoUpdate = false;
@@ -1860,16 +1878,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       replaced: replacedSpheres,
       built: new RowSpheres(page, meshes.kind.length),
     };
-    this.addInstances(
-      group,
-      page,
-      meshes,
-      this.materials,
-      this.shellMaterials,
-      swaps,
-      shadowCasters,
-      reuse,
-    );
+    this.addInstances(group, page, meshes, materials, shellMaterials, swaps, shadowCasters, reuse);
     const meshCount = group.children.length;
     if (!swaps) writeNearEdgeIds(group, meshes, edgeSlot);
     if (shadowCasters) group.add(shadowCasters);
@@ -2676,6 +2685,22 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     if (flat) this.planSelection.setScale(this.orthoLduPerPx());
     if (flat) this.plan.prepare(this.orthoStudPitchPx(), this.orthoLduPerPx());
     this.showGhostBody(!flat || !this.plan.drawsHeld());
+    this.showVehiclesFor(flat);
+  }
+
+  private showVehiclesFor(flat: boolean): void {
+    if (flat === this.vehiclesInPlan) return;
+    this.vehiclesInPlan = flat;
+    this.vehicleMaterials.drawInTransparentPass(flat);
+    this.vehicleShellMaterials.drawInTransparentPass(flat);
+    for (const record of this.vehicles.values()) this.orderVehicle(record);
+  }
+
+  private orderVehicle(record: VehicleRecord): void {
+    const order = this.vehiclesInPlan ? PLAN_VEHICLE_RENDER_ORDER : PART_RENDER_ORDER;
+    record.group.traverse((object) => {
+      if (object instanceof Mesh) object.renderOrder = order;
+    });
   }
 
   needsFrame(): boolean {

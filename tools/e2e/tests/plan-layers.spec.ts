@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { EditorPage, STUD, type Box, type ScreenPoint } from "./editor-page.ts";
+import { EditorPage, STUD, TRACK_ITEM, type Box, type ScreenPoint } from "./editor-page.ts";
 
 const COTTAGE = fileURLToPath(
   new URL("../../../packages/test-fixtures/user-models/cottage-on-baseplate.ldr", import.meta.url),
@@ -14,6 +14,14 @@ const RULER_CLEAR_OF_TRACK_LDU = 5 * STUD;
 const SCAN_LDU = 3 * STUD;
 const ZOOM_IN = -500;
 const SHOWS_LINE = 40;
+const LOCOMOTIVE = "omr:10133-1";
+const RUN_HALF_LDU = 48 * STUD;
+const CLEAR_OF_THE_TRAIN_LDU = 30 * STUD;
+const UNDER_THE_TRAIN_LDU = 12 * STUD;
+const ZOOM_IN_ON_THE_TRAIN = -900;
+const ACROSS_THE_LINE_PX = 2;
+const COVERED_AT_LEAST_PX = 5;
+const MOSTLY_SHOWN = 0.75;
 
 type Rgb = readonly [number, number, number];
 
@@ -173,5 +181,77 @@ test("in the 2D plan, track laid on a user's own model's plate shows over its gl
     issueOutlineFoundBeforeSelecting: true,
     issueOutlineStillRedOnceSelected: true,
     rulerOverTrackAtTheCrossing: true,
+  });
+});
+
+test("in the 2D plan, a train standing on a 9V run is drawn over the run's centre line wherever it covers it", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(700);
+  await editor.choose(TRACK_ITEM);
+  await editor.dragTrack({ x: -RUN_HALF_LDU, z: 0 }, { x: RUN_HALF_LDU, z: 0 });
+  await editor.escape();
+  await editor.placeAt(LOCOMOTIVE, { x: 0, z: 0 });
+  await editor.escape();
+  expect(await editor.trainsOnRails()).toBe(1);
+  await chooseSelect(page);
+  await page.getByRole("button", { name: "2D plan" }).click();
+  const framed = { x: -(CLEAR_OF_THE_TRAIN_LDU - UNDER_THE_TRAIN_LDU) / 2, z: 0 };
+  await editor.goTo(framed);
+  await editor.zoomAt(framed, ZOOM_IN_ON_THE_TRAIN);
+  await page.screenshot({ path: test.info().outputPath("plan-train-on-a-9v-run.png") });
+
+  const withTrain = await shoot(page);
+  const acrossTrack = along(
+    await editor.screenOf({ x: -CLEAR_OF_THE_TRAIN_LDU, z: -STUD }),
+    await editor.screenOf({ x: -CLEAR_OF_THE_TRAIN_LDU, z: STUD }),
+  );
+  const [beside] = acrossTrack;
+  if (!beside) throw new Error("no pixels across the track");
+  const ground = withTrain.at(beside);
+  const centreline = bestOf(acrossTrack, (point) => distance(withTrain.at(point), ground));
+  const lineColour = withTrain.at(centreline);
+  const row = along(
+    { sx: (await editor.screenOf({ x: -UNDER_THE_TRAIN_LDU, z: 0 })).sx, sy: centreline.sy },
+    { sx: (await editor.screenOf({ x: UNDER_THE_TRAIN_LDU, z: 0 })).sx, sy: centreline.sy },
+  );
+  await editor.undo();
+  expect(await editor.trainsOnRails()).toBe(0);
+  const withoutTrain = await shoot(page);
+  const trainAt = (point: ScreenPoint): boolean =>
+    distance(withTrain.at(point), withoutTrain.at(point)) > SHOWS_LINE;
+  const covered = row.filter(
+    (point) =>
+      trainAt({ ...point, sy: point.sy - ACROSS_THE_LINE_PX }) &&
+      trainAt({ ...point, sy: point.sy + ACROSS_THE_LINE_PX }),
+  );
+  const trainShows = (point: ScreenPoint): boolean => {
+    const above = withTrain.at({ ...point, sy: point.sy - ACROSS_THE_LINE_PX });
+    const below = withTrain.at({ ...point, sy: point.sy + ACROSS_THE_LINE_PX });
+    const train: Rgb = [
+      (above[0] + below[0]) / 2,
+      (above[1] + below[1]) / 2,
+      (above[2] + below[2]) / 2,
+    ];
+    const here = withTrain.at(point);
+    return distance(here, train) < distance(here, lineColour);
+  };
+  const trainOverTheLine =
+    covered.filter((point) => trainShows(point)).length / Math.max(covered.length, 1);
+  await writeFile(
+    test.info().outputPath("train-pixels.json"),
+    JSON.stringify({ ground, lineColour, covered: covered.length, trainOverTheLine }, null, 2),
+  );
+
+  expect({
+    centrelineFoundClearOfTheTrain: distance(lineColour, ground) > SHOWS_LINE,
+    trainCoversTheCentreline: covered.length >= COVERED_AT_LEAST_PX,
+    centrelineUnderTheTrain: trainOverTheLine > MOSTLY_SHOWN,
+  }).toEqual({
+    centrelineFoundClearOfTheTrain: true,
+    trainCoversTheCentreline: true,
+    centrelineUnderTheTrain: true,
   });
 });

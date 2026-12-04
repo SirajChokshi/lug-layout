@@ -58,6 +58,24 @@ function studPrimitive(): StudPrimitiveAsset {
   };
 }
 
+function carriagePart(): PartAsset {
+  return {
+    ...trackPart(),
+    id: "carriage",
+    title: "carriage",
+    role: "detail",
+    mesh: {
+      positions: Float32Array.of(-20, 24, -10, 20, 24, -10, 0, 24, 10),
+      normals: Float32Array.of(0, 1, 0, 0, 1, 0, 0, 1, 0),
+      groups: [{ ldrawColor: INHERIT_COLOR, indices: Uint32Array.of(0, 1, 2) }],
+    },
+  };
+}
+
+function trainModel(): ChunkInstances {
+  return { ...chunkWithStuds(0, []), partIndex: Uint16Array.of(CARRIAGE_PART) };
+}
+
 function trackPart(): PartAsset {
   return {
     id: "track",
@@ -80,7 +98,7 @@ function trackPart(): PartAsset {
 
 function palette(): PartPalette {
   return {
-    detailed: { parts: [trackPart()], studPrimitives: [studPrimitive()] },
+    detailed: { parts: [trackPart(), carriagePart()], studPrimitives: [studPrimitive()] },
     colors: plasticColors(Uint8Array.of(0xc9, 0x1a, 0x09), Uint8Array.of(255)),
     ldrawColors: new Map([
       [RED, { srgb: RED_SRGB, alpha: 255 }],
@@ -123,6 +141,8 @@ const PLAN_HALF_HEIGHT_LDU = 1280;
 const PLAN_VIEW_WIDTH_PX = 1280;
 const PLAN_VIEW_HEIGHT_PX = 960;
 const NOTE_RGB = 0x2d6cdf;
+const TRAIN = 1;
+const CARRIAGE_PART = 1;
 const MODEL_ON_ITS_BASEPLATE: WorldBox = {
   minX: -320,
   minY: 0,
@@ -141,6 +161,14 @@ function showPlanLayers(backend: ThreeSceneBackend): void {
   backend["stageOverlays"]();
   backend["showLayersFor"](true);
   backend["noteShapes"].showFills(true);
+}
+
+function trainMeshes(backend: ThreeSceneBackend): ReadonlyArray<Mesh> {
+  const meshes: Mesh[] = [];
+  backend["vehicles"].get(TRAIN)?.group.traverse((object) => {
+    if (object instanceof Mesh) meshes.push(object);
+  });
+  return meshes;
 }
 
 function drawnAt(order: ReadonlyArray<Object3D>, objects: ReadonlyArray<Object3D>): number[] {
@@ -404,6 +432,53 @@ describe("the plan scene", () => {
       trackAndSelectionDrawn: true,
       overlaysDrawn: true,
       overlaysOverTrackAndSelection: true,
+    });
+  });
+
+  it("in the 2D plan, draws a train on laid track over the track's lines and under the selection, and back among the opaque parts in 3D", () => {
+    const backend = backendWithPalette();
+    showThePlan(backend);
+    backend.plan.setSprite(0, {
+      glyph: glyph([BLUE], [[SAMPLES, 0]]),
+      inheritedColor: RED,
+      shiftX: 0,
+      shiftZ: 0,
+    });
+    backend.plan.setPlacements(0, placements(0, 0, 0));
+    backend.plan.setPartLines(0, {
+      topY: 8,
+      outline: Float32Array.of(0, 0, 20, 0),
+      centre: Float32Array.of(0, 4, 20, 4),
+    });
+    backend.setChunk(5, chunkWithStuds(0, []));
+    backend.setVehicle(TRAIN, trainModel());
+    backend.setVehiclePose(TRAIN, 0, 8, 0, 0);
+    backend.setSelectionBoxes([MODEL_ON_ITS_BASEPLATE]);
+    showPlanLayers(backend);
+    const train = trainMeshes(backend);
+    const order = drawOrder(backend["scene"], backend["camera"]);
+    const trainDrawn = drawnAt(order, train);
+    const trackLines = drawnAt(
+      order,
+      meshesOf(backend).filter((mesh) => mesh instanceof LineSegments),
+    );
+    const selection = drawnAt(order, backend["planSelection"].group.children);
+    const inPlan = {
+      trainDrawn: train.length > 0 && trainDrawn.every((index) => index >= 0),
+      trainOverTrackLines: Math.min(...trainDrawn) > Math.max(...trackLines),
+      trainUnderSelection: Math.max(...trainDrawn) < Math.min(...selection),
+    };
+    backend["showLayersFor"](false);
+
+    expect({
+      inPlan,
+      in3d: train.every(
+        (mesh) =>
+          !Array.isArray(mesh.material) && !mesh.material.transparent && mesh.renderOrder === 0,
+      ),
+    }).toEqual({
+      inPlan: { trainDrawn: true, trainOverTrackLines: true, trainUnderSelection: true },
+      in3d: true,
     });
   });
 
