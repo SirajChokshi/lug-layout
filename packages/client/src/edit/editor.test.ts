@@ -184,6 +184,7 @@ import {
   pinnedMirror,
   pinnedOmrModel,
   servedConnectors,
+  wholeLibraryImporter,
 } from "../import/in-thread-importer.test-support.ts";
 import { InThreadSim } from "../sim/in-thread-sim.test-support.ts";
 import { LAYOUT_PROTOCOL, TRACK_SEGMENT, WRITE_ADD, type PlanDelta } from "@brr/domain";
@@ -4402,6 +4403,72 @@ it("lists each part and colour an assembly splits into once in the plain CSV, wi
     "ldraw:3742,4,6,3742,4,3742,5,ldraw:3741ac01,",
     "ldraw:3742,14,3,3742,14,3742,3,ldraw:3741ac01,",
   ]);
+}, 120_000);
+
+const MY_TV_VAN_STICKERS = [
+  "0 My TV van's stickers",
+  "0 Name: my-tv-van-stickers.ldr",
+  "0 Author: lug-layout test",
+  "1 15 0 -8 0 1 0 0 0 1 0 0 0 1 003672a.dat",
+  "1 15 40 -8 0 1 0 0 0 1 0 0 0 1 003672a.dat",
+  "1 1 80 -8 0 1 0 0 0 1 0 0 0 1 003672a.dat",
+  "",
+].join("\n");
+
+function wantedListItems(xml: string): ReadonlyArray<string> {
+  return [...xml.matchAll(/^ {2}<ITEM>$[\s\S]*?^ {2}<\/ITEM>$/gmu)].map(([item]) => item);
+}
+
+it("asks BrickLink for one sticker sheet at its no-colour for a user's file of stickers Rebrickable has no id for, whatever their colours, and leaves them unmapped for Rebrickable at their own colours", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(wholeLibraryImporter(bound.get(PART_BUNDLE_LOADER)));
+    },
+  );
+  const stickers = await importUserFile(
+    editor,
+    "my-tv-van-stickers.ldr",
+    new TextEncoder().encode(MY_TV_VAN_STICKERS),
+  );
+  await placer(editor, backend)(stickers, 0, 0);
+
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+
+  expect(wantedListItems(bom.files.brickLinkXml)).toEqual([
+    [
+      "  <ITEM>",
+      "    <ITEMTYPE>P</ITEMTYPE>",
+      "    <ITEMID>664stk01</ITEMID>",
+      "    <COLOR>0</COLOR>",
+      "    <MINQTY>1</MINQTY>",
+      "    <REMARKS>BrickLink id from an LDraw keyword only</REMARKS>",
+      "  </ITEM>",
+    ].join("\n"),
+  ]);
+  expect(bom.files.plainCsv.trimEnd().split("\r\n").slice(1, -1)).toEqual([
+    "ldraw:003672a,1,1,,1,664stk01,0,,BrickLink id from an LDraw keyword only",
+    "ldraw:003672a,15,2,,15,664stk01,0,,BrickLink id from an LDraw keyword only",
+  ]);
+  expect({
+    rebrickable: bom.rebrickable.lines,
+    unmapped: bom.rebrickable.unmapped.map(({ part, ldrawColor, quantity, missing }) => ({
+      part,
+      ldrawColor,
+      quantity,
+      missing,
+    })),
+  }).toEqual({
+    rebrickable: [],
+    unmapped: [
+      { part: "ldraw:003672a", ldrawColor: 1, quantity: 1, missing: "part" },
+      { part: "ldraw:003672a", ldrawColor: 15, quantity: 2, missing: "part" },
+    ],
+  });
 }, 120_000);
 
 function shoppingLines(groups: ReadonlyArray<ShoppingGroup> | undefined) {
@@ -19485,6 +19552,96 @@ it("names the same model in a stud refusal however the world was reached: a user
     },
   };
   expect([asBuilt, await shown()]).toEqual([expected, expected]);
+}, 180_000);
+
+const MY_PLAZA_MODULE = [
+  "0 My plaza module",
+  "0 Name: my-plaza-module.ldr",
+  "0 Author: Siraj Chokshi's undo pass (lug-layout)",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 4 -40 -24 -20 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 1 60 -24 60 1 0 0 0 1 0 0 0 1 3003.dat",
+  "1 14 -160 -24 140 1 0 0 0 1 0 0 0 1 3005.dat",
+  "",
+].join("\n");
+
+function sheetKey(svg: string): string[] {
+  const texts = sheetTexts(svg);
+  const key = texts.slice(texts.indexOf("Key: numbers on the plan") + 4);
+  const rows: string[] = [];
+  for (let i = 0; key[i + 1] !== undefined && !key[i + 1]?.startsWith("Total:"); i += 3) {
+    rows.push(`${key[i]} ${key[i + 2]?.replace(/ at stud -?\d+, -?\d+$/u, "")}`);
+  }
+  return rows;
+}
+
+it("a placement keeps its number on the plan's sheet when a user's model is moved, a road plate is turned or moved, or a delete or a lift by my own plaza module is undone", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -1280, minZ: -1280, maxX: 1280, maxZ: 1280 });
+  const cottage = await importUserFile(
+    editor,
+    "my-cottage.ldr",
+    new TextEncoder().encode(MY_COTTAGE),
+  );
+  const plaza = await importUserFile(
+    editor,
+    "my-plaza-module.ldr",
+    new TextEncoder().encode(MY_PLAZA_MODULE),
+  );
+  const place = placer(editor, backend);
+  await place(cottage, -960, -960);
+  await place(ROAD_STRAIGHT, -960, 320);
+  await place(ROAD_PLATE, -320, 960);
+  await place(BASEPLATE, 320, 320);
+  editor.chooseItem(null);
+  const reading = async () => {
+    await supportChecked(editor);
+    return sheetKey(container.get(PLAN_SHEET_SERVICE).printable(editor, planId));
+  };
+  const placed = await reading();
+
+  selectAt(editor, backend, -960, -960);
+  editor.moveSelectionBy(40, 0, 0);
+  const moved = await reading();
+  selectAt(editor, backend, -960, 320);
+  editor.rotate(0);
+  const turned = await reading();
+  selectAt(editor, backend, -320, 960);
+  editor.deleteSelection(0);
+  editor.undo(0);
+  const deleteUndone = await reading();
+  selectAt(editor, backend, -960, 320);
+  editor.moveSelectionBy(0, -40, 0);
+  const roadMoved = await reading();
+  const lift = await place(plaza, 320, 320);
+  editor.chooseItem(null);
+  editor.undo(0);
+  const liftUndone = await reading();
+
+  expect(placed).toEqual([
+    "1 my-cottage.ldr",
+    expect.stringMatching(/^2 44336p04 /u),
+    expect.stringMatching(/^3 44336p01 /u),
+    "4 3811 Baseplate 32 x 32, Green",
+  ]);
+  expect(lift).toEqual({ placements: 4, refusedClicks: 0, reason: null });
+  expect({ moved, turned, deleteUndone, roadMoved, liftUndone }).toEqual({
+    moved: placed,
+    turned: placed,
+    deleteUndone: placed,
+    roadMoved: placed,
+    liftUndone: placed,
+  });
 }, 180_000);
 
 const OVAL_SEAM_LDU = 96 * STUD;

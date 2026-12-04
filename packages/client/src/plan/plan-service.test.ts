@@ -95,6 +95,7 @@ it("commits an unchecked plan, tables kept, when a placement box cannot be read"
     [
       {
         id: 1,
+        order: 1,
         handle: { chunkKey: 5, slot: 2, x: 0, z: 0 },
         placeable: { id: "ldraw:3811", label: "3811" },
         box: unreadable,
@@ -164,6 +165,7 @@ it("names a placement's never-produced pairs once the plan learns them, though i
     [
       {
         id: 1,
+        order: 1,
         handle: { chunkKey: 5, slot: 2, x: 0, z: 0 },
         placeable: { id: "ldraw:3001", label: "3001" },
         box: { minX: 200, minY: 0, minZ: 100, maxX: 280, maxY: 24, maxZ: 140 },

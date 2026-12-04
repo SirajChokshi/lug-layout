@@ -988,6 +988,7 @@ export class Pair {
     const z = anchor(() => box.minZ);
     const source: PlanModelSource = {
       id,
+      order: id,
       handle: {
         chunkKey: chunkKey(Math.floor(x / CHUNK), Math.floor(z / CHUNK)),
         slot: this.nextSlot++,
@@ -1044,7 +1045,8 @@ export class Pair {
   }
 
   renumbered(model: TestModel): TestModel {
-    return { ...model, id: this.nextModel++ };
+    const id = this.nextModel++;
+    return { ...model, id, order: id };
   }
 
   unreadableModel(field: BoxField): TestModel {
@@ -1135,8 +1137,10 @@ export class Pair {
   }
 
   copyInPlace(model: TestModel): TestModel {
+    const id = this.nextModel++;
     const source: PlanModelSource = {
-      id: this.nextModel++,
+      id,
+      order: id,
       handle: model.handle,
       placeable: { ...model.placeable },
       box: this.throwing.has(model.box) ? model.box : { ...model.box },
