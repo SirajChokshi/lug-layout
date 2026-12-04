@@ -8,6 +8,7 @@ import {
   normalLocal,
   positionLocal,
   select,
+  max,
   step,
   varying,
   vec4,
@@ -57,9 +58,12 @@ export function slotLengthwiseLdu(): Node<"float"> {
   return select(spanX.greaterThanEqual(spanZ), placed.x, placed.z);
 }
 
-export function strokeShown(lengthwiseLdu: Node<"float">, rhythm: Node<"vec2">): Node<"float"> {
+export function strokeShown(lengthwiseLdu: Node<"float">, rhythm: Node<"vec4">): Node<"float"> {
   const period = rhythm.x;
-  return step(fract(lengthwiseLdu.div(period)).mul(period), rhythm.y);
+  const phase = fract(lengthwiseLdu.div(period)).mul(period);
+  const first = step(phase, rhythm.y);
+  const second = step(rhythm.z, phase).mul(step(phase, rhythm.w));
+  return max(first, second);
 }
 
 function slotNormalMatrix(): Node<"mat3"> {

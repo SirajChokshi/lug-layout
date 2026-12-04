@@ -253,6 +253,28 @@ it("asks for an image at the largest pixels per stud that fits one image until a
   ]);
 });
 
+it("says each saved file as polite status, and says it again when the same sheet is downloaded again", async () => {
+  setUp();
+  const download = screen.getByRole("button", { name: "Download sheet" });
+  const status = screen.getByRole("status");
+  const before = status.textContent;
+  fireEvent.click(download);
+  const whileSaving = status.textContent;
+  await screen.findByText(/^Saved 3 pages as Main plan\.pdf/u);
+  const saved = status.textContent;
+  fireEvent.click(download);
+  const again = status.textContent;
+  await screen.findByText(/^Saved 3 pages as Main plan\.pdf/u);
+
+  expect({ before, whileSaving, saved, again, savedAgain: status.textContent }).toEqual({
+    before: "",
+    whileSaving: "",
+    saved: 'Saved 3 pages as Main plan.pdf · print at 100%1 character prints as "?": Ω.',
+    again: "",
+    savedAgain: 'Saved 3 pages as Main plan.pdf · print at 100%1 character prints as "?": Ω.',
+  });
+});
+
 it("shows why a sheet can't be written and downloads nothing, then downloads once it can be", async () => {
   const tooLarge = "Too big for one PDF page (6,037 × 4,028 mm): use Tiled at 1:1, or SVG.";
   let refusing = true;
@@ -278,4 +300,25 @@ it("shows why a sheet can't be written and downloads nothing, then downloads onc
     refused: document.querySelectorAll("[data-sheet-refused]").length,
     downloads: downloads.length,
   }).toEqual({ refused: 0, downloads: 1 });
+});
+
+it("says why a sheet can't be written as polite status, and says it again when the same sheet is refused again", async () => {
+  const tooLarge = "Too big for one PDF page (6,037 × 4,028 mm): use Tiled at 1:1, or SVG.";
+  setUp(() => [tooLarge]);
+  const download = screen.getByRole("button", { name: "Download sheet" });
+  const status = screen.getByRole("status");
+  fireEvent.click(download);
+  const whileWriting = status.textContent;
+  await screen.findByText(tooLarge);
+  const refused = status.textContent;
+  fireEvent.click(download);
+  const again = status.textContent;
+  await screen.findByText(tooLarge);
+
+  expect({ whileWriting, refused, again, refusedAgain: status.textContent }).toEqual({
+    whileWriting: "",
+    refused: tooLarge,
+    again: "",
+    refusedAgain: tooLarge,
+  });
 });

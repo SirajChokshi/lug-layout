@@ -30,6 +30,7 @@ export type RuleCoverage =
 export interface PlanRuleRow {
   readonly rule: CheckedPlanRuleId;
   readonly label: string;
+  readonly failingLabel: string;
   readonly coverage: RuleCoverage;
   readonly issues: ReadonlyArray<PlanIssue>;
 }
@@ -55,6 +56,7 @@ interface Gap {
 
 interface CheckedRule {
   readonly label: string;
+  readonly failing: string;
   readonly scope: (contents: PlanContents) => CoverageScope;
   readonly gap?: (contents: PlanContents) => Gap;
 }
@@ -102,28 +104,71 @@ function reachGap(contents: PlanContents): Gap {
 }
 
 const CHECKED_RULES = {
-  footprint: { label: "Room and tables", scope: roomScope },
-  crossesRegion: { label: "Inside the plan", scope: placementScope },
-  fit: { label: "On the tables", scope: placementScope },
-  unsupported: { label: "Supported", scope: placementScope, gap: notMeasuredYet },
+  footprint: { label: "Room and tables", failing: "Room and table problems", scope: roomScope },
+  crossesRegion: {
+    label: "Inside the plan",
+    failing: "Across the plan's edge",
+    scope: placementScope,
+  },
+  fit: { label: "On the tables", failing: "Not on the tables", scope: placementScope },
+  unsupported: {
+    label: "Supported",
+    failing: "Unsupported",
+    scope: placementScope,
+    gap: notMeasuredYet,
+  },
   clearance: {
     label: "Headroom under raised track",
+    failing: "Too little headroom under raised track",
     scope: raisedTrackScope,
     gap: noTrainMeasured,
   },
-  seam: { label: "Models clear of seams", scope: acrossSeams(modelScope) },
-  reach: { label: "Within reach", scope: placementScope, gap: reachGap },
-  overlap: { label: "No overlaps", scope: modelScope, gap: notMeasuredYet },
-  roadJoin: { label: "Roads join", scope: roadScope },
-  bomMapping: { label: "Parts have catalog ids", scope: placementScope, gap: notMeasuredYet },
-  unloaded: { label: "Every placement loaded", scope: placementScope },
-  trackOpenEnd: { label: "No open track ends", scope: trackScope },
-  trackJoin: { label: "Track joins exactly", scope: trackScope },
-  trackUnverified: { label: "Track poses verified", scope: trackScope },
-  trackUnidentified: { label: "Model track on exact poses", scope: modelScope },
-  trackReversing: { label: "No reversing loops", scope: trackScope },
-  trackOffTable: { label: "Track on the tables", scope: trackScope },
-  trackSeam: { label: "Track clear of seams", scope: acrossSeams(trackScope) },
+  seam: {
+    label: "Models clear of seams",
+    failing: "Models across table seams",
+    scope: acrossSeams(modelScope),
+  },
+  reach: { label: "Within reach", failing: "Out of reach", scope: placementScope, gap: reachGap },
+  overlap: { label: "No overlaps", failing: "Overlaps", scope: modelScope, gap: notMeasuredYet },
+  roadJoin: { label: "Roads join", failing: "Roads that don't join", scope: roadScope },
+  bomMapping: {
+    label: "Parts have catalog ids",
+    failing: "Parts without catalog ids",
+    scope: placementScope,
+    gap: notMeasuredYet,
+  },
+  unloaded: {
+    label: "Every placement loaded",
+    failing: "Placements that couldn't be loaded",
+    scope: placementScope,
+  },
+  trackOpenEnd: { label: "No open track ends", failing: "Open track ends", scope: trackScope },
+  trackJoin: {
+    label: "Track joins exactly",
+    failing: "Track that doesn't join exactly",
+    scope: trackScope,
+  },
+  trackUnverified: {
+    label: "Track poses verified",
+    failing: "Unverified track poses",
+    scope: trackScope,
+  },
+  trackUnidentified: {
+    label: "Model track on exact poses",
+    failing: "Model track off exact poses",
+    scope: modelScope,
+  },
+  trackReversing: { label: "No reversing loops", failing: "Reversing loops", scope: trackScope },
+  trackOffTable: {
+    label: "Track on the tables",
+    failing: "Track off the tables",
+    scope: trackScope,
+  },
+  trackSeam: {
+    label: "Track clear of seams",
+    failing: "Track across seams",
+    scope: acrossSeams(trackScope),
+  },
 } satisfies Record<CheckedPlanRuleId, CheckedRule>;
 
 function isCheckedRule(rule: string): rule is CheckedPlanRuleId {
@@ -223,6 +268,7 @@ export function planCoverage(plans: IPlanService, planId: string): PlanCoverage 
     return {
       rule,
       label: definition.label,
+      failingLabel: definition.failing,
       coverage: coverageOf(definition, ruleIssues, contents),
       issues: ruleIssues,
     };

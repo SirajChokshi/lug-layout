@@ -414,6 +414,50 @@ export class RoadCellGrid implements BlockSource {
     return false;
   }
 
+  highestBeside(
+    cellX: number,
+    cellZ: number,
+    fromX: number,
+    fromZ: number,
+    phase: number,
+    topAndStud: Float64Array,
+  ): number {
+    const block = this.blockAt(cellX >> BLOCK_SHIFT, cellZ >> BLOCK_SHIFT);
+    let owner = NO_OWNER;
+    let highest = Number.NEGATIVE_INFINITY;
+    let stud = 0;
+    if (block) {
+      for (
+        let r = block.first(slotOf(cellX, cellZ));
+        r !== NO_RECORD;
+        r = block.next[r] ?? NO_RECORD
+      ) {
+        const at = block.top[r] ?? 0;
+        const by = block.owner[r] ?? NO_OWNER;
+        if (block.phase[r] !== phase || at <= highest || this.holdsAny(fromX, fromZ, by)) continue;
+        highest = at;
+        stud = block.stud[r] ?? 0;
+        owner = by;
+      }
+    }
+    topAndStud[0] = highest;
+    topAndStud[1] = stud;
+    return owner;
+  }
+
+  holdsAny(cellX: number, cellZ: number, owner: number): boolean {
+    const block = this.blockAt(cellX >> BLOCK_SHIFT, cellZ >> BLOCK_SHIFT);
+    if (!block) return false;
+    for (
+      let r = block.first(slotOf(cellX, cellZ));
+      r !== NO_RECORD;
+      r = block.next[r] ?? NO_RECORD
+    ) {
+      if (block.owner[r] === owner) return true;
+    }
+    return false;
+  }
+
   holds(cellX: number, cellZ: number, top: number, owner: number): boolean {
     const block = this.blockAt(cellX >> BLOCK_SHIFT, cellZ >> BLOCK_SHIFT);
     if (!block) return false;

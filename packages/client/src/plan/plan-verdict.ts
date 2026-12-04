@@ -40,10 +40,6 @@ function modelsBesideLaidTrack(contents: PlanContents): CoverageScope {
   return contents.trackPieces > 0 ? modelScope(contents) : NOTHING_IN_SCOPE;
 }
 
-function laidTrackScope(contents: PlanContents): CoverageScope {
-  return scopeOf(contents.trackPieces, "track piece", "track pieces");
-}
-
 function tableScope(contents: PlanContents): CoverageScope {
   return scopeOf(contents.tables, "table", "tables");
 }
@@ -83,12 +79,6 @@ export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
     detail:
       "Track a model carries off the track grid is judged like its other parts, by its footing and box, so a seam or overhang row can name it where its real outline would pass.",
     scope: modelScope,
-  },
-  {
-    id: "trackSupportLoading",
-    label: "Laid track's support while its parts load",
-    detail: "Until the parts under laid track have loaded, that track counts as held up.",
-    scope: laidTrackScope,
   },
   {
     id: "roadSurfaces",
