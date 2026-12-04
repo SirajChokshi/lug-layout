@@ -3447,12 +3447,14 @@ export class Editor implements IEditor, IEditedWorld {
     this.takeHeldTurn(id);
     this.placeRot = this.ghostRot;
     this.backend.setGhost(null);
+    this.placeGhost();
     this.select([]);
     this.update({
       mode: "place",
       activeItem: id,
       pendingItem: id,
       heldVehicleIssue: null,
+      hover: this.hoverView(),
       snap: null,
       ghostRot: this.placeRot,
       connectorGaps: [],

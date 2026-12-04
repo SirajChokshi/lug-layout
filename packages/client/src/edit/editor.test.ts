@@ -13459,8 +13459,10 @@ const ESCAPE_KEY = {
   altKey: false,
 };
 
-it("lists the laid end a held model joins in the canvas key only while the model is held, and Esc clears that row without a pointer move, for a user's own file of 9V straights", async () => {
-  const { editor, backend, frame, container } = await startImportingEditor();
+it("lists the laid end a held model joins in the canvas key only while the model is held, and Esc or picking a set that is still loading clears that row and the end's target without a pointer move, for a user's own file of 9V straights", async () => {
+  const { editor, backend, frame, container } = await startImportingEditor(undefined, [
+    PLACEABLE_SET,
+  ]);
   const camera = container.get(EDITOR_CAMERA);
   const file = await importUserFile(
     editor,
@@ -13472,24 +13474,50 @@ it("lists the laid end a held model joins in the canvas key only while the model
   );
   trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [3 * ONE_STRAIGHT_LDU, 0]);
   editor.chooseItem(null);
-  await chosen(editor, file);
-  backend.aim(2 * STUD, STUD);
-  editor.pointerMove(0, 0);
-  const joins = (await settledHover(editor, frame))?.placement?.joints;
   const keyRows = (): ReadonlyArray<string> =>
     canvasKey(editor.snapshot(), "build").flatMap((group) =>
       group.entries.map((entry) => entry.label),
     );
-  const held = keyRows();
+  const heldOverTheOpenEnd = async () => {
+    await chosen(editor, file);
+    backend.aim(2 * STUD, STUD);
+    editor.pointerMove(0, 0);
+    const joins = (await settledHover(editor, frame))?.placement?.joints;
+    return { joins, rows: keyRows() };
+  };
+  const afterLeaving = () => {
+    const { mode, pendingItem, hover } = editor.snapshot();
+    return {
+      mode,
+      pendingItem,
+      placement: hover?.placement ?? null,
+      targets: backend.trackEnds.filter((marker) => marker.kind === "target").length,
+      rows: keyRows(),
+    };
+  };
+
+  const beforeEsc = await heldOverTheOpenEnd();
   const escape = commandForKey(ESCAPE_KEY, false, (id) => commandEnabled(id, editor.snapshot()));
   runEditorAction(editor, camera, "select-tool", 0);
+  const afterEsc = afterLeaving();
+  const beforePick = await heldOverTheOpenEnd();
+  editor.chooseItem(SET);
+  const afterPick = afterLeaving();
+  await settledChoice(editor);
 
   expect(escape?.id).toBe("select-tool");
-  expect(joins).toBe(1);
-  expect(held).toContain("The end your model joins");
-  expect({ mode: editor.snapshot().mode, rows: keyRows() }).toEqual({
-    mode: "select",
-    rows: ["Open end"],
+  expect([beforeEsc.joins, beforePick.joins]).toEqual([1, 1]);
+  expect(beforeEsc.rows).toContain("The end your model joins");
+  expect(beforePick.rows).toContain("The end your model joins");
+  expect({ afterEsc, afterPick }).toEqual({
+    afterEsc: {
+      mode: "select",
+      pendingItem: null,
+      placement: null,
+      targets: 0,
+      rows: ["Open end"],
+    },
+    afterPick: { mode: "place", pendingItem: SET, placement: null, targets: 0, rows: ["Open end"] },
   });
 }, 120_000);
 
