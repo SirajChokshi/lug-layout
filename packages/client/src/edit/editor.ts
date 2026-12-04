@@ -761,6 +761,7 @@ export interface EditorSnapshot
   readonly rulerDraft: boolean;
   readonly hoveredTable: string | null;
   readonly tablePress: TablePress | null;
+  readonly drawingAisles: boolean;
   readonly pressedTable: number | null;
   readonly tableStoppedAt: number | null;
   readonly armedTable: ArmedTableView | null;
@@ -859,6 +860,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   frameStats(): EditorStats | null;
   subscribeFrameStats(listener: () => void): () => void;
   chooseItem(id: string | null): void;
+  chooseTrackBrush(brush: string): void;
   pointerMove(ndcX: number, ndcY: number): void;
   pointerLeave(): void;
   click(ndcX: number, ndcY: number, eventTimeMs: number): void;
@@ -920,6 +922,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   setMeasuring(on: boolean): void;
   setTableTool(on: boolean): void;
   armTableType(typeId: number | null): void;
+  armAisles(on: boolean): void;
   checkLayout(): void;
   setNoteTool(tool: NoteToolKind | null): void;
   finishNote(): void;
@@ -2023,6 +2026,7 @@ export class Editor implements IEditor, IEditedWorld {
     catalogSkipped: [],
     trackNotDrawable: [],
     trackTools: [],
+    trackBrushes: [],
     mode: "select",
     activeItem: null,
     ghostRot: 0,
@@ -2097,6 +2101,7 @@ export class Editor implements IEditor, IEditedWorld {
     rulerDraft: false,
     hoveredTable: null,
     tablePress: null,
+    drawingAisles: false,
     pressedTable: null,
     tableStoppedAt: null,
     armedTable: null,
@@ -3706,6 +3711,16 @@ export class Editor implements IEditor, IEditedWorld {
     this.repaintTrackPreview();
   }
 
+  chooseTrackBrush(brush: string): void {
+    const choice = this.state.trackBrushes.find((candidate) => candidate.brush === brush);
+    if (!choice || choice.tool === null) return;
+    if (this.state.mode === "track") {
+      this.chooseItem(choice.tool);
+      return;
+    }
+    if (this.tracks.useBrush(brush)) this.update(this.tracks.view());
+  }
+
   chooseItem(id: string | null): void {
     if (noteToolOf(this.state.mode) !== null) this.setNoteTool(null);
     if (this.state.mode === "measure") this.setMeasuring(false);
@@ -5197,7 +5212,8 @@ export class Editor implements IEditor, IEditedWorld {
       (trackView === null ||
         (trackView.track === state.track &&
           trackView.trackNotDrawable === state.trackNotDrawable &&
-          trackView.trackTools === state.trackTools)) &&
+          trackView.trackTools === state.trackTools &&
+          trackView.trackBrushes === state.trackBrushes)) &&
       hover === state.hover &&
       snap === state.snap &&
       ghostRot === state.ghostRot
@@ -6186,6 +6202,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (on === (this.state.mode === "table")) return;
     if (!on) {
       this.tables?.arm(null);
+      this.tables?.armAisles(false);
       this.update({ mode: "select" });
       this.showGuides();
       return;
@@ -6206,6 +6223,19 @@ export class Editor implements IEditor, IEditedWorld {
       if (this.state.mode !== "table") return;
     }
     tables.arm(typeId);
+    this.showGuides();
+  }
+
+  armAisles(on: boolean): void {
+    const tables = this.tables;
+    if (!tables) return;
+    if (!on) {
+      if (tables.drawingAisles) this.setTableTool(false);
+      return;
+    }
+    this.setTableTool(true);
+    if (this.state.mode !== "table") return;
+    tables.armAisles(true);
     this.showGuides();
   }
 
@@ -6569,6 +6599,7 @@ export class Editor implements IEditor, IEditedWorld {
       rulerDraft: this.measure?.drafting ?? false,
       hoveredTable: tables?.hoveredTable ?? null,
       tablePress: tables?.press ?? null,
+      drawingAisles: tables?.drawingAisles ?? false,
       pressedTable: tables?.pressedTable ?? null,
       tableStoppedAt: tables?.stoppedAt ?? null,
       armedTable: this.armedTableView(),
@@ -7466,6 +7497,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   cancelGesture(): void {
     if (this.state.mode === "table" && this.tables?.armedTable) this.armTableType(null);
+    if (this.tables?.drawingAisles) this.armAisles(false);
     if (noteToolOf(this.state.mode) !== null) this.notes.cancel();
     if (this.gesture) this.endGesture();
     this.cancelFill();
