@@ -29,7 +29,8 @@ import type {
   TrackDragView,
   TrackRefusal,
 } from "../edit/track-drawing.ts";
-import { trackBlockText } from "../edit/track-drag.ts";
+import type { NoFit } from "../edit/smart-run.ts";
+import { noFitText, trackBlockText } from "../edit/track-drag.ts";
 import type {
   InLineGap,
   TrackChoicePiece,
@@ -194,7 +195,6 @@ export const TOO_STEEP = "too steep";
 const NO_EXACT_JOIN = "no exact join";
 
 const SEARCH_TIMED_OUT = "search timed out";
-const NO_PART_FITS = "no part fits there exactly";
 
 function pieces(count: number): string {
   return counted(count, "piece", "pieces");
@@ -258,11 +258,11 @@ function withLaidOverhangs(
   return cautioned(shown, `${counted(overhangs, "piece overhangs", "pieces overhang")} the tables`);
 }
 
-function smartDetail(detail: string | null, replaces: number, noFit: boolean): string | null {
+function smartDetail(detail: string | null, replaces: number, noFit: NoFit | null): string | null {
   const parts = [
     detail,
     replaces > 0 ? replacedText(replaces, 0) : null,
-    noFit ? NO_PART_FITS : null,
+    noFit === null ? null : noFitText(noFit),
   ];
   const shown = parts.filter((part): part is string => part !== null);
   return shown.length === 0 ? null : shown.join("; ");
@@ -285,7 +285,7 @@ function dragView(drag: TrackDragView, fit: TableFitCounts): Omit<HintView, "hin
       return {
         tone: "warn",
         title: refused,
-        detail: smartDetail(blockedJoinText(drag.blocked), 0, noFit),
+        detail: noFit === null ? blockedJoinText(drag.blocked) : noFitText(noFit),
       };
     case "limit":
       return { tone: "warn", title: refused, detail: SEARCH_TIMED_OUT };
@@ -294,6 +294,9 @@ function dragView(drag: TrackDragView, fit: TableFitCounts): Omit<HintView, "hin
     case "pending":
       return withheldDragView(drag, "pending", title, refused, fit);
     case null:
+      if (drag.blocked && drag.pieces === 0) {
+        return { tone: "warn", title: refused, detail: `would ${trackBlockText(drag.blocked)}` };
+      }
       if (drag.blocked) {
         const stops = `stops short: would ${trackBlockText(drag.blocked)}`;
         return withTableFit(
@@ -334,7 +337,7 @@ function releaseView(track: TrackView): Omit<HintView, "hints"> | null {
       return {
         tone: "warn",
         title: "Nothing laid",
-        detail: smartDetail(blockedJoinText(block), 0, track.lastNoFit),
+        detail: track.lastNoFit === null ? blockedJoinText(block) : noFitText(track.lastNoFit),
       };
     case "refused-limit":
       return { tone: "warn", title: "Nothing laid", detail: SEARCH_TIMED_OUT };
@@ -573,7 +576,7 @@ function releaseMessage(
   return {
     tone: "warn",
     title: track.lastCommit === "laid" ? "Stopped short" : "Nothing laid",
-    detail: track.lastNoFit ? `${would}; ${NO_PART_FITS}` : would,
+    detail: track.lastNoFit === null ? would : `${would}; ${noFitText(track.lastNoFit)}`,
   };
 }
 
