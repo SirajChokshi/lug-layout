@@ -125,6 +125,7 @@ import {
   type CommandId,
 } from "../commands/editor-commands.ts";
 import { toolHints } from "../commands/tool-hints.ts";
+import { TableTool } from "./table-tool.ts";
 import { modelImportText, replaceOfferText } from "./notices.ts";
 import { DEFAULT_NOTE_STYLE } from "../notes/note-edit-session.ts";
 import type {
@@ -182,7 +183,7 @@ import { LAYOUT_PROTOCOL, TRACK_SEGMENT, WRITE_ADD, type PlanDelta } from "@brr/
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import type { BomScope } from "../bom/bom-service.ts";
 import type { ShoppingGroup } from "../bom/shopping-list.ts";
-import type { PlaceableConnectorTables } from "../connect/connector-tables.ts";
+import type { IConnectorTables, PlaceableConnectorTables } from "../connect/connector-tables.ts";
 import { loadCatalogItem } from "../catalog/catalog-item.test-support.ts";
 import { chainedPoses, instancesAt } from "../connect/track-instances.test-support.ts";
 import { rampChunkKey } from "./crossing-ramps.ts";
@@ -193,7 +194,11 @@ import type { IAnnotationService } from "../notes/annotation-service.ts";
 import { DEFAULT_TABLE_HEIGHT_MM, type IPlanService } from "../plan/plan-service.ts";
 import type { SheetDownload } from "../plan/plan-sheet-service.ts";
 import type { SheetFile } from "../sheets/sheet-document.ts";
-import { UNCHECKED_PLAN_RULES } from "../plan/plan-verdict.ts";
+import {
+  UNCHECKED_PLAN_RULES,
+  blockingIssueCount,
+  buildableAsPlanned,
+} from "../plan/plan-verdict.ts";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
 import { onePixelGlyph } from "./plan-scene.test-support.ts";
 import type { TrackEndView, TrackRouteView } from "./track-drawing.ts";
@@ -1448,7 +1453,7 @@ it("credits every imported file a world archive or plan file carries, with the l
       "    Authors: TotalyWicked [TotalyWicked]",
       "    License: Redistributable under CCAL version 2.0 : see CAreadme.txt",
       "    Custom parts, compiled from this file and drawn only on the device that opens it:",
-      "      4557 - ls60.dat: !LEOCAD MODEL BACKGROUND GRADIENT 0 0 0.74902 1 1 1, by Larry Pieniazek, Redistributable under CCAL version 2.0 : see CAreadme.txt",
+      "      4557 - ls60.dat: 4557 - LS60.dat, by Larry Pieniazek, Redistributable under CCAL version 2.0 : see CAreadme.txt",
       "    LDraw library parts compiled for this file, outside the bundle. Modified from LDraw: sub-files flattened, BFC winding resolved, studs extracted, converted to +Y up:",
       "      parts/3828.dat: ~Car Steering Wheel, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
       "      parts/3829a.dat: ~Car Steering Wheel Stand, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
@@ -3987,6 +3992,166 @@ it("says why a key does nothing: PageUp on a placed model, O outside Draw track,
     },
     run: { status: "refused", headline: "Run Play", detail: "no track is laid" },
   });
+}, 120_000);
+
+it("says what a gesture did or why it didn't: a table moved out from under a model, a typed move to where the selection is or off the world, a refused click, a click with Draw track, and the piece that closes a loop", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const outcomes = container.get(OUTCOMES);
+  const plans = container.get(PLAN_SERVICE);
+  const place = placer(editor, backend);
+  editor.setPlacementMode("precise");
+  await place(BASEPLATE, 320, 320);
+  const label = selectAt(editor, backend, 320, 320)?.label ?? "";
+  const { planId, tableId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  const table = plans.plans().find((plan) => plan.id === planId)?.footprint.tables[0]?.name ?? "";
+  plans.placeTable(planId, tableId, { minX: 2560, minZ: 0, maxX: 3840, maxZ: 640 });
+  const tableMoved = saidLast(outcomes);
+
+  selectAt(editor, backend, 320, 320);
+  const here = editor.snapshot().selection?.pivotStuds ?? { x: 0, z: 0 };
+  editor.moveSelectionTo(here.x, here.z, 0);
+  const typedHere = saidLast(outcomes);
+  editor.moveSelectionTo(2 ** 40, here.z, 0);
+  const typedOffWorld = saidLast(outcomes);
+  const refusedClick = await place(BASEPLATE, 320, 320);
+  const clickRefused = saidLast(outcomes);
+  editor.chooseItem(TRACK_ITEM_ID);
+  backend.aim(-3200, -3200);
+  editor.pointerMove(0, 0);
+  editor.dragStart(0, 0);
+  editor.dragEnd(0, 0, 0);
+  const trackClick = saidLast(outcomes);
+  editor.chooseItem(null);
+  drawOval(editor, backend);
+  const closed = saidLast(outcomes);
+
+  expect(label).not.toBe("");
+  expect(refusedClick.placements).toBe(1);
+  expect({ tableMoved, typedHere, typedOffWorld, clickRefused, trackClick, closed }).toEqual({
+    tableMoved: {
+      status: "applied",
+      headline: `Moved ${table}`,
+      detail: `${label} no longer stands on a table`,
+    },
+    typedHere: {
+      status: "no-change",
+      headline: "Move to",
+      detail: "the selection is already there",
+    },
+    typedOffWorld: {
+      status: "refused",
+      headline: "Move to",
+      detail: "that's outside the world's range",
+    },
+    clickRefused: {
+      status: "refused",
+      headline: `Place ${label}`,
+      detail: refusedClick.reason,
+    },
+    trackClick: {
+      status: "no-change",
+      headline: "Draw track",
+      detail: "drag across the table to lay track, or click an open end's arrow to extend it",
+    },
+    closed: {
+      status: "applied",
+      headline: expect.stringMatching(/^Laid \d+ track pieces, closed the loop$/u),
+      detail: null,
+    },
+  });
+}, 120_000);
+
+function appliedSaying(headline: string) {
+  return { status: "applied", headline, detail: null };
+}
+
+it("says what each table tool gesture did to its own table: a move from inside it moved it, an edge or corner drag resized it, an edge dragged past the opposite edge resized it on the other side even where the plan grows to hold it, and a turn turned it", async () => {
+  const { container } = await startEditor([]);
+  const outcomes = container.get(OUTCOMES);
+  const plans = container.get(PLAN_SERVICE);
+  const wide = 48 * STUD_LDU;
+  const deep = 32 * STUD_LDU;
+  const step = 16 * STUD_LDU;
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: wide, maxZ: deep });
+  plans.drawTable({ minX: wide, minZ: 0, maxX: 2 * wide, maxZ: deep });
+  const [first, second] = plans.plans().find((plan) => plan.id === planId)?.footprint.tables ?? [];
+  const tool = new TableTool(plans, 0);
+  const near = STUD_LDU;
+  const surfaces = () => plans.regionView(planId).tables.map(({ surface }) => surface);
+  const outcome = () => ({ said: saidLast(outcomes), surfaces: surfaces() });
+  const drag = (from: readonly [number, number], to: readonly [number, number]) => {
+    tool.hoverAt(...from, near);
+    tool.begin(...from, near);
+    tool.move(...to);
+    tool.end();
+    return outcome();
+  };
+
+  const moved = drag([1.5 * wide, deep / 2], [1.5 * wide + step, deep / 2]);
+  const edgeResized = drag([2 * wide + step - 1, deep / 2], [2 * wide + 2 * step, deep / 2]);
+  const cornerResized = drag([2 * wide + 2 * step, deep], [2 * wide + 2 * step, deep + step]);
+  const flipped = drag([wide - 1, deep / 2], [-step - 1, deep / 2]);
+  tool.hoverAt(-step / 2, deep / 2, near);
+  tool.turn();
+  const turned = outcome();
+
+  const secondAfterResizes = {
+    minX: wide + step,
+    minZ: 0,
+    maxX: 2 * wide + 2 * step,
+    maxZ: deep + step,
+  };
+  expect({ moved, edgeResized, cornerResized, flipped, turned }).toEqual({
+    moved: {
+      said: appliedSaying(`Moved ${second?.name}`),
+      surfaces: [
+        { minX: 0, minZ: 0, maxX: wide, maxZ: deep },
+        { minX: wide + step, minZ: 0, maxX: 2 * wide + step, maxZ: deep },
+      ],
+    },
+    edgeResized: {
+      said: appliedSaying(`Resized ${second?.name}`),
+      surfaces: [
+        { minX: 0, minZ: 0, maxX: wide, maxZ: deep },
+        { minX: wide + step, minZ: 0, maxX: 2 * wide + 2 * step, maxZ: deep },
+      ],
+    },
+    cornerResized: {
+      said: appliedSaying(`Resized ${second?.name}`),
+      surfaces: [{ minX: 0, minZ: 0, maxX: wide, maxZ: deep }, secondAfterResizes],
+    },
+    flipped: {
+      said: appliedSaying(`Resized ${first?.name}`),
+      surfaces: [{ minX: -step, minZ: 0, maxX: 0, maxZ: deep }, secondAfterResizes],
+    },
+    turned: {
+      said: appliedSaying(`Turned ${first?.name}`),
+      surfaces: [{ minX: -step, minZ: 0, maxX: deep - step, maxZ: step }, secondAfterResizes],
+    },
+  });
+}, 120_000);
+
+const LONE_STRAIGHT_Z = 4_800;
+
+it("says it closed the loop only for the edit that closes one, never for deleting a lone straight beside a closed oval", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const outcomes = container.get(OUTCOMES);
+  drawOval(editor, backend);
+  const closing = saidLast(outcomes)?.headline;
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-160, LONE_STRAIGHT_Z], [160, LONE_STRAIGHT_Z]);
+  editor.chooseItem(null);
+  const lone = saidLast(outcomes)?.headline;
+  selectAt(editor, backend, 0, LONE_STRAIGHT_Z);
+  editor.deleteSelection(0);
+  const deleted = saidLast(outcomes);
+
+  expect({ closing, lone, deleted }).toEqual({
+    closing: expect.stringMatching(/^Laid \d+ track pieces, closed the loop$/u),
+    lone: "Laid 1 track piece",
+    deleted: { status: "applied", headline: "Deleted 1 track piece", detail: null },
+  });
+  expect(editor.dump().trackEnds).toEqual([]);
 }, 120_000);
 
 function drawnPartCentres(
@@ -17215,6 +17380,117 @@ it("reports a reopened world's raised run as held by its piers as soon as it ope
   expect(checking).not.toBe(laid);
   await vi.waitFor(() => expect(editor.snapshot().track?.unsupported).toBe(laid));
   expect(editor.snapshot().mode).not.toBe("track");
+}, 180_000);
+
+interface PierEditorLoads {
+  readonly tables?: (inner: IConnectorTables, catalog: IPlaceableCatalog) => IConnectorTables;
+  readonly importer?: (inThread: IModelImporter) => IModelImporter;
+}
+
+function pierEditor(repository: MemoryRepository, loads: PierEditorLoads = {}) {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+    const inThread = new InThreadModelImporter(loader, records);
+    bound.rebind(MODEL_IMPORTER).toConstantValue(loads.importer?.(inThread) ?? inThread);
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+    const tables = bound.get(CONNECTOR_TABLES);
+    const catalog = bound.get(PLACEABLE_CATALOG);
+    bound.rebind(CONNECTOR_TABLES).toConstantValue(loads.tables?.(tables, catalog) ?? tables);
+  });
+}
+
+function planVerdict(plans: IPlanService, planId: string) {
+  return {
+    unmeasured: plans.unmeasuredCount(planId),
+    unsupported: plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "unsupported")
+      .map((issue) => issue.message),
+    blocking: blockingIssueCount(plans, planId),
+  };
+}
+
+function trackNotHeld(piece: number): string {
+  return `Train Track 9V Straight #${piece} isn't held: none of its anti-studs sits on a stud, and it doesn't stand on the bare table.`;
+}
+
+it("counts a reopened plan's raised track over a user's own pier as not measured yet, never as held, while the track's support parts and then the piers' stud seats load, and once they land gives each piece its real verdict: held on the user's pier, unsupported where its generated pier was taken away", async () => {
+  const repository = new MemoryRepository();
+  const first = await pierEditor(repository);
+  const place = placer(first.editor, first.backend);
+  for (const x of [-32, 0, 32]) {
+    for (const z of [-32, 0, 32]) await place(BASEPLATE, x * STUD, z * STUD);
+  }
+  await first.editor.importModelFile({
+    name: "my-viaduct-pier.ldr",
+    bytes: new TextEncoder().encode(MY_PIER),
+  });
+  const mine = first.editor.snapshot().modelImport?.item ?? "";
+  placerNow(first.editor, first.backend)(mine, -8 * STUD, 0);
+  first.editor.chooseItem(TRACK_ITEM_ID);
+  first.editor.raiseTrack(PIER_PLATES);
+  await layRaised(first.editor, first.backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  const generated = placedImports(first.editor).find((pier) => pier.ref !== mine);
+  if (!generated) throw new Error("no pier was generated under the piece the user's pier misses");
+  selectFromSide(first.editor, first.backend, generated.x, generated.z);
+  first.editor.deleteSelection(0);
+  const firstPlans = first.container.get(PLAN_SERVICE);
+  const { planId } = firstPlans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
+  await vi.waitFor(() => expect(firstPlans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const saved = { inside: firstPlans.insideCount(planId), ...planVerdict(firstPlans, planId) };
+  const laid = first.editor.dump().laidTrack.length;
+  await vi.waitFor(() => expect(first.editor.snapshot().world?.save).toBe("saved"));
+  const supportParts = Promise.withResolvers<void>();
+  let studs: StudsLandLaterImporter | null = null;
+  const { editor, container } = await pierEditor(repository, {
+    tables: (inner, catalog) => ({
+      load: async (placeable) => {
+        const straight = catalog.parts().findIndex((part) => part.id === NINE_VOLT_STRAIGHT);
+        if (Array.from(placeable.partTransforms.partIndex).includes(straight)) {
+          await supportParts.promise;
+        }
+        return inner.load(placeable);
+      },
+      loaded: (placeable) => inner.loaded(placeable),
+    }),
+    importer: (inThread) => {
+      studs = new StudsLandLaterImporter(inThread);
+      return studs;
+    },
+  });
+  const plans = container.get(PLAN_SERVICE);
+  await vi.waitFor(() => expect(plans.plans()).toHaveLength(1));
+  const reopened = plans.plans()[0]?.id ?? "";
+  await vi.waitFor(() => expect(plans.insideCount(reopened)).toBe(saved.inside));
+  await vi.waitFor(() => expect(plans.unmeasuredCount(reopened)).toBe(laid));
+  const partsLoading = {
+    ...planVerdict(plans, reopened),
+    track: editor.snapshot().track?.unsupported,
+  };
+  supportParts.resolve();
+  await vi.waitFor(() => expect(container.get(TRACK_WORLD).support()).not.toBeNull());
+  const seatsLoading = {
+    studChecks: editor.snapshot().studChecks,
+    ...planVerdict(plans, reopened),
+    track: editor.snapshot().track?.unsupported,
+  };
+  (studs as StudsLandLaterImporter | null)?.release();
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+  await vi.waitFor(() => expect(editor.snapshot().track?.unsupported).toBe(1));
+  const landed = planVerdict(plans, reopened);
+
+  expect(laid).toBe(2);
+  expect(saved).toMatchObject({ unmeasured: 0, unsupported: [trackNotHeld(2)] });
+  const loading = { unmeasured: laid, unsupported: [], blocking: saved.blocking - 1, track: null };
+  expect(partsLoading).toEqual(loading);
+  expect(seatsLoading).toEqual({ studChecks: 1, ...loading });
+  expect(buildableAsPlanned(plans, reopened)).toBe(false);
+  expect(landed).toEqual({
+    unmeasured: 0,
+    unsupported: saved.unsupported,
+    blocking: saved.blocking,
+  });
 }, 180_000);
 
 const MY_STREET = userRoadFile("my-street.ldr", ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 69958.dat"]);
