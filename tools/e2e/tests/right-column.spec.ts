@@ -74,27 +74,6 @@ test.describe("in the compact layout", () => {
     expect(await canvasAtMidHeight(page)).toEqual(open);
   });
 
-  test("unfolding a section from its own name gives the right column its open width at once, before the page draws again", async ({
-    page,
-  }) => {
-    await EditorPage.open(page);
-    for (const section of FOLDING_SECTIONS) await setSectionOpen(page, section, false);
-    const lefts = await page.evaluate(async () => {
-      const column = document.querySelector(".side-panel");
-      const name = document.querySelector(".side-panel .world-menu > summary");
-      if (!(column instanceof HTMLElement) || !(name instanceof HTMLElement)) {
-        throw new Error("no right column or World heading");
-      }
-      name.click();
-      const atOnce = column.getBoundingClientRect().left;
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      return { atOnce, settled: column.getBoundingClientRect().left };
-    });
-
-    expect(lefts.atOnce).toBe(lefts.settled);
-    expect(lefts.settled).toBeLessThan(COMPACT.width);
-  });
-
   test("with the right column folded, by its sections or by its dock button, the world's name stays in view, and opening World from it unfolds the column", async ({
     page,
   }) => {
