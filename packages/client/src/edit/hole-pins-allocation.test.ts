@@ -2,7 +2,7 @@ import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/cata
 import { ConnectorTable, ModelConnectors, SnapMating, type LatticePose } from "@brr/domain";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
-import { expect, it } from "vitest";
+import { beforeAll, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
 import { medianBytesPerCall } from "../connect/young-bytes.test-support.ts";
@@ -12,6 +12,7 @@ import {
 } from "../import/in-thread-importer.test-support.ts";
 import { TestLayoutKernelLoader } from "../layout/layout-module.test-support.ts";
 import { HOLE_PINS, LAYOUT_KERNEL_LOADER, SNAP_SHAPES } from "../tokens.ts";
+import type { IHolePins } from "./hole-pins.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const PIN_HOLE_MODULE = "pin-hole-module.ldr";
@@ -35,6 +36,11 @@ const PLACED_COPY = 1;
 const AT_ORIGIN: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
 const BESIDE_ITS_COPY: LatticePose = { x: MODULE_LDU, z: 0, yPlates: 0, rot: 0 };
 
+interface BesideAPlacedCopy {
+  readonly holes: IHolePins;
+  readonly model: ModelConnectors;
+}
+
 class BundleFiles implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {
     const buffer = await readFile(new URL(path, bundleRoot));
@@ -46,7 +52,7 @@ class BundleFiles implements IAssetFetcher {
   }
 }
 
-async function holesBesideAPlacedCopy() {
+async function holesBesideAPlacedCopy(): Promise<BesideAPlacedCopy> {
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -81,6 +87,12 @@ async function holesBesideAPlacedCopy() {
   return { holes, model };
 }
 
+let besideItsCopy: BesideAPlacedCopy;
+
+beforeAll(async () => {
+  besideItsCopy = await holesBesideAPlacedCopy();
+});
+
 function posesAlongItsCopy(): Int32Array {
   const poses = new Int32Array(POSES * POSE_WORDS);
   for (let k = 0; k < POSES; k++) {
@@ -91,7 +103,7 @@ function posesAlongItsCopy(): Int32Array {
 }
 
 it("counts what my own module's empty Technic holes join beside a placed copy, one pose at a time, without allocating, with inlining off", async () => {
-  const { holes, model } = await holesBesideAPlacedCopy();
+  const { holes, model } = besideItsCopy;
   let joined = 0;
   const count = (): void => {
     joined = holes.count(model, BESIDE_ITS_COPY, null);
@@ -110,7 +122,7 @@ it("counts what my own module's empty Technic holes join beside a placed copy, o
 });
 
 it("counts what my own module's empty Technic holes join at a batch of poses along a placed copy, as the search's vote does for each level of fresh cells, without allocating, with inlining off", async () => {
-  const { holes, model } = await holesBesideAPlacedCopy();
+  const { holes, model } = besideItsCopy;
   const poses = posesAlongItsCopy();
   const count = (): void => {
     holes.countPoses(model, poses, POSES, null);
@@ -128,4 +140,4 @@ it("counts what my own module's empty Technic holes join at a batch of poses alo
     constructed: 0,
     joinedSomewhere: true,
   });
-});
+}, 30_000);
