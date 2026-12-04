@@ -35,6 +35,10 @@ function upgradedStore(request: IDBOpenDBRequest, store: StoreSpec): IDBObjectSt
     : db.createObjectStore(store.name, { keyPath: store.keyPath });
 }
 
+function upgradeBlockedText(name: string): string {
+  return `another tab of the editor still has ${name} open from an older version, so this one can't update it. Close the editor's other tabs and reload`;
+}
+
 export function openDatabase(
   factory: IDBFactory,
   name: string,
@@ -50,12 +54,24 @@ export function openDatabase(
       }
     }
   });
-  return requestResult(request);
+  return new Promise((resolve, reject) => {
+    let refused = false;
+    request.addEventListener("blocked", () => {
+      refused = true;
+      reject(new Error(upgradeBlockedText(name)));
+    });
+    request.addEventListener("success", () => {
+      if (refused) request.result.close();
+      else resolve(request.result);
+    });
+    request.addEventListener("error", () => reject(request.error));
+  });
 }
 
 export function deleteDatabase(factory: IDBFactory, name: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const request = factory.deleteDatabase(name);
+    request.addEventListener("blocked", () => resolve());
     request.addEventListener("success", () => resolve());
     request.addEventListener("error", () => reject(request.error));
   });

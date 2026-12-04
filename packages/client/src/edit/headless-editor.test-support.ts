@@ -3,6 +3,7 @@ import type {
   BackendInfo,
   BufferMemory,
   ChunkInstances,
+  EdgeMarker,
   FarModelPlacement,
   GhostGlyphs,
   GhostSideMarks,
@@ -126,7 +127,10 @@ export class HeadlessBackend implements ISceneBackend {
     this.verdict = verdict;
   }
   setPlanOverlays(): void {}
-  setMarkers(): void {}
+  markers: ReadonlyArray<EdgeMarker> = [];
+  setMarkers(markers: ReadonlyArray<EdgeMarker>): void {
+    this.markers = markers;
+  }
   trackEnds: ReadonlyArray<TrackEndMarker> = [];
   setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void {
     this.trackEnds = markers;

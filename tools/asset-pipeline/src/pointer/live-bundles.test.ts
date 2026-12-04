@@ -85,6 +85,7 @@ it("the bundle manifest's fields, its model entries' and its compiler's are exac
       "disclaimer",
       "inputs",
       "trackCatalog",
+      "trackBrushes",
       "trackGate",
       "trackShapes",
       "tablePlane",

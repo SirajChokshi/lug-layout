@@ -122,6 +122,8 @@ export function rotateOutline(
   );
 }
 
+const OFFSET_SCRATCH = new Float64Array(OUTLINE_POINT_FLOATS);
+
 export function rotateOutlineInto(
   outline: Float64Array,
   headingSteps: number,
@@ -129,6 +131,20 @@ export function rotateOutlineInto(
   offsetZ: number,
   out: Float64Array,
 ): Float64Array {
+  OFFSET_SCRATCH[0] = offsetX;
+  OFFSET_SCRATCH[1] = offsetZ;
+  return rotateOutlineOffsetInto(outline, headingSteps, OFFSET_SCRATCH, 0, out);
+}
+
+export function rotateOutlineOffsetInto(
+  outline: Float64Array,
+  headingSteps: number,
+  offsets: Float64Array,
+  at: number,
+  out: Float64Array,
+): Float64Array {
+  const offsetX = offsets[at] ?? 0;
+  const offsetZ = offsets[at + 1] ?? 0;
   const theta = headingSteps * HEADING_RADIANS;
   const c = Math.cos(theta);
   const s = Math.sin(theta);

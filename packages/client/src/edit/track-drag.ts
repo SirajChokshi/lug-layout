@@ -142,9 +142,14 @@ export type SupportedPiece = (
   studlessTops: TrackClearance,
 ) => boolean;
 
+const TRACK_BLOCK: TrackBlockView = { kind: "track" };
+const RUN_BLOCK: TrackBlockView = { kind: "run" };
+
 export class DragField {
   readonly clearance = new TrackClearance();
   readonly support: SupportSite;
+  private readonly rectViews = new Map<number, TrackBlockView>();
+  private readonly outlineViews = new Map<number, TrackBlockView>();
   private readonly pieceIds: Int32Array;
   private readonly placementOfId: Int32Array;
   private readonly rectBase: number;
@@ -233,24 +238,34 @@ export class DragField {
   }
 
   describe(blocker: number): TrackBlockView | null {
-    if (blocker === RUN_CROSSING) return { kind: "run" };
+    if (blocker === RUN_CROSSING) return RUN_BLOCK;
     const top = studlessTopOf(blocker);
     if (top !== NO_OBSTACLE) return this.modelView(this.studlessRectOf[top] ?? -1);
     if (blocker < 0) return null;
-    if (blocker < this.rectBase) return { kind: "track" };
+    if (blocker < this.rectBase) return TRACK_BLOCK;
     const rect = blocker - this.rectBase;
     if (rect < this.solidRectOf.length) return this.modelView(this.solidRectOf[rect] ?? -1);
     const owner = this.obstacles.outlineOwners[rect - this.solidRectOf.length] ?? -1;
-    return { kind: "model", label: this.obstacles.labels[owner] ?? "", unseated: false };
+    let view = this.outlineViews.get(owner);
+    if (!view) {
+      view = { kind: "model", label: this.obstacles.labels[owner] ?? "", unseated: false };
+      this.outlineViews.set(owner, view);
+    }
+    return view;
   }
 
   private modelView(rect: number): TrackBlockView {
-    const owner = this.obstacles.owners[rect] ?? -1;
-    return {
-      kind: "model",
-      label: this.obstacles.labels[owner] ?? "",
-      unseated: this.obstacles.unseated[rect] === 1,
-    };
+    let view = this.rectViews.get(rect);
+    if (!view) {
+      const owner = this.obstacles.owners[rect] ?? -1;
+      view = {
+        kind: "model",
+        label: this.obstacles.labels[owner] ?? "",
+        unseated: this.obstacles.unseated[rect] === 1,
+      };
+      this.rectViews.set(rect, view);
+    }
+    return view;
   }
 }
 
