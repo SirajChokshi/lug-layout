@@ -558,7 +558,11 @@ fn compile(
                     glyph_issue,
                     reference,
                     file: compiled.path.clone(),
-                    header: Section::from(&compiled.flattened_files[0].header),
+                    header: Section::from(
+                        &compiled.flattened_files[0]
+                            .header
+                            .with_shown_title(&compiled.path),
+                    ),
                     files: compiled.flattened_files.len(),
                     connectors,
                 }

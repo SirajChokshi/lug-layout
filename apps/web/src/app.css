@@ -380,7 +380,21 @@ footer {
   color: var(--text-primary);
 }
 
-.side-panel:is([data-open="false"], [data-sections="folded"]) {
+.side-panel[data-open="false"],
+.side-panel.side-panel:where(
+    :not(
+      :has(
+        > .side-panel-body
+          > .shell-section:not([hidden])
+          > :not([hidden]):is(details[open], :not(details, section)),
+        > .side-panel-body > .shell-section:not([hidden]) > section:not([hidden]):empty,
+        > .side-panel-body
+          > .shell-section:not([hidden])
+          > section:not([hidden])
+          > :is(:not(details), :not(:only-child), [open])
+      )
+    )
+  ) {
   bottom: auto;
   width: auto;
   max-width: var(--side-column);
@@ -913,6 +927,28 @@ button.plan-issue:hover {
   background: var(--surface-hover);
 }
 
+.plan-severity {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  font-weight: var(--weight-strong);
+  white-space: nowrap;
+}
+
+.plan-severity-mark {
+  flex: none;
+  inline-size: 1em;
+  block-size: 1em;
+  fill: currentColor;
+  stroke: var(--surface-panel-solid);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.plan-severity-mark :first-child {
+  stroke: none;
+}
+
 .plan-checks {
   margin: 0 0 var(--space-2);
   padding: 0;
@@ -1157,6 +1193,30 @@ button.plan-issue:hover {
 #plan-state,
 #camera-state {
   display: none;
+}
+
+.scene[data-table-cursor="crosshair"] {
+  cursor: crosshair;
+}
+
+.scene[data-table-cursor="move"] {
+  cursor: move;
+}
+
+.scene[data-table-cursor="ew-resize"] {
+  cursor: ew-resize;
+}
+
+.scene[data-table-cursor="ns-resize"] {
+  cursor: ns-resize;
+}
+
+.scene[data-table-cursor="nwse-resize"] {
+  cursor: nwse-resize;
+}
+
+.scene[data-table-cursor="nesw-resize"] {
+  cursor: nesw-resize;
 }
 
 .scene[data-space] {

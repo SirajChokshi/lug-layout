@@ -30,6 +30,26 @@
     },
     {
       "files": [
+        "packages/domain/src/**/*.ts",
+        "packages/client/src/**/*.ts",
+        "packages/import/src/**/*.ts",
+        "packages/catalog/src/**/*.ts",
+        "packages/schema/src/**/*.ts",
+        "packages/sim/src/**/*.ts",
+        "packages/workers/*/src/**/*.ts"
+      ],
+      "rules": {
+        "brr/no-mils": "error"
+      }
+    },
+    {
+      "files": ["**/*.test.ts", "**/*.test.tsx", "**/*test-support*.ts"],
+      "rules": {
+        "brr/no-mils": "off"
+      }
+    },
+    {
+      "files": [
         "**/*.config.ts",
         "tools/oxlint-plugin/src/index.ts",
         "apps/catalog-api/src/index.ts"
