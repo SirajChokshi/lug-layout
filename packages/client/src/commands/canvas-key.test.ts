@@ -35,7 +35,7 @@ describe("canvas key", () => {
     const withEnds = {
       ...BARE,
       mode: "place" as const,
-      track: { openEnds: 2, gaps: [], held: null },
+      track: { openEnds: 2, gaps: [], held: null, crossings: [] },
     };
     const holding = (trackJoins: number) => ({ ...withEnds, hover: { placement: { trackJoins } } });
 
