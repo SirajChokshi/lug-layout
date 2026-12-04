@@ -6,10 +6,10 @@ import {
   type GithubArchive,
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, mkdirSync, writeFileSync } from "node:fs";
-import { rm } from "node:fs/promises";
-import { dirname, extname, join } from "node:path";
+import { lstat, mkdtemp, readdir, readlink, rename, rm, symlink } from "node:fs/promises";
+import { basename, dirname, extname, join } from "node:path";
 import { readTarGz } from "./catalog/tar.ts";
 import type { CatalogLock } from "./fetch-ldraw.ts";
 
@@ -50,6 +50,69 @@ function repositoryPath(entryPath: string): string | undefined {
   return slash < 0 ? undefined : entryPath.slice(slash + 1);
 }
 
+const ARCHIVE_TREE_HEX = 16;
+const ARCHIVE_TREE = /-[0-9a-f]{16}$/u;
+
+async function present(path: string): Promise<boolean> {
+  return lstat(path).then(
+    () => true,
+    () => false,
+  );
+}
+
+async function treeFiles(directory: string): Promise<number> {
+  const entries = await readdir(directory, { recursive: true, withFileTypes: true });
+  return entries.filter((entry) => entry.isFile()).length;
+}
+
+async function extractTree(archivePath: string, tree: string): Promise<void> {
+  const staging = await mkdtemp(`${tree}.extracting-`);
+  try {
+    let files = 0;
+    await readTarGz(
+      archivePath,
+      (entryPath) => extname(entryPath).toLowerCase() === SHADOW_EXTENSION,
+      (entryPath, bytes) => {
+        const path = repositoryPath(entryPath);
+        if (path === undefined) return;
+        const target = join(staging, path);
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, bytes);
+        files++;
+      },
+    );
+    if (files === 0) throw new Error(`${archivePath} holds no shadow files`);
+    await rename(staging, tree);
+  } catch (error) {
+    await rm(staging, { recursive: true, force: true });
+    if (!(await present(tree))) throw error;
+  }
+}
+
+async function pointAt(link: string, tree: string): Promise<void> {
+  if ((await readlink(link).catch(() => null)) === tree) return;
+  const staging = `${link}.${process.pid}.${randomUUID()}.linking`;
+  await symlink(tree, staging, "junction");
+  try {
+    await rename(staging, link);
+  } catch {
+    await rename(link, `${link}.${randomUUID()}.replaced`).catch(() => undefined);
+    await rename(staging, link);
+  }
+}
+
+async function removeOtherTrees(directory: string, tree: string): Promise<void> {
+  const name = basename(directory);
+  for (const entry of await readdir(dirname(directory))) {
+    const stale = entry.startsWith(`${name}.`) && entry.endsWith(".replaced");
+    const otherArchive =
+      entry.startsWith(`${name}-`) && ARCHIVE_TREE.test(entry) && entry !== basename(tree);
+    if (stale || otherArchive) {
+      await rm(join(dirname(directory), entry), { recursive: true, force: true });
+    }
+  }
+}
+
 export async function extractShadowArchive(
   archivePath: string,
   sha256: string,
@@ -59,22 +122,11 @@ export async function extractShadowArchive(
   if (actual !== sha256) {
     throw new Error(`${archivePath} has SHA-256 ${actual}, ldraw.lock.json pins ${sha256}`);
   }
-  await rm(directory, { recursive: true, force: true });
-  let files = 0;
-  await readTarGz(
-    archivePath,
-    (entryPath) => extname(entryPath).toLowerCase() === SHADOW_EXTENSION,
-    (entryPath, bytes) => {
-      const path = repositoryPath(entryPath);
-      if (path === undefined) return;
-      const target = join(directory, path);
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, bytes);
-      files++;
-    },
-  );
-  if (files === 0) throw new Error(`${archivePath} holds no shadow files`);
-  return files;
+  const tree = `${directory}-${sha256.slice(0, ARCHIVE_TREE_HEX)}`;
+  if (!(await present(tree))) await extractTree(archivePath, tree);
+  await pointAt(directory, tree);
+  await removeOtherTrees(directory, tree);
+  return treeFiles(tree);
 }
 
 export function shadowVocabularyAttribution(source: GithubArchive): string {

@@ -222,7 +222,7 @@ const libraryConnectorsRoot = new URL(
 );
 const LIBRARY_CONNECTORS_URL = "https://library-connectors.test/";
 const PINNED_RECORDS_HELP =
-  "a declared part reads its pinned record from tools/asset-pipeline/dist/library-connectors: run pnpm --filter @brr/asset-pipeline library-connectors";
+  "a declared part reads its pinned record from tools/asset-pipeline/dist/library-connectors: run pnpm --filter @brr/asset-pipeline library-connectors:records, which pnpm test runs first";
 
 const libraryConnectorFiles: FetchFunction = async (url) =>
   readFile(new URL(url.slice(LIBRARY_CONNECTORS_URL.length), libraryConnectorsRoot)).then(
