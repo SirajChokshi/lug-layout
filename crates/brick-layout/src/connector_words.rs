@@ -2,6 +2,7 @@ use crate::axis::Axis;
 use crate::face::{Gender, RecordFace};
 use crate::ids::ConnectorId;
 use crate::shapes::{Section, Shape};
+use crate::units::REACH_SIXTEENTHS;
 
 pub const CONNECTOR_WORDS_FORMAT: u32 = 1;
 const HEADER_WORDS: usize = 4;
@@ -27,6 +28,7 @@ pub enum WordsError {
     SectionCode { section: u32 },
     SectionSize { section: u32 },
     GroupText { group: u32 },
+    Origin { face: u32 },
 }
 
 impl WordsError {
@@ -44,6 +46,7 @@ impl WordsError {
             WordsError::SectionCode { .. } => 10,
             WordsError::SectionSize { .. } => 11,
             WordsError::GroupText { .. } => 12,
+            WordsError::Origin { .. } => 13,
         }
     }
 }
@@ -157,11 +160,18 @@ pub fn decode(words: &[u32]) -> Result<Vec<RecordFace>, WordsError> {
                 .checked_add(count as usize)
                 .filter(|&end| count > 0 && end <= sections.len())
                 .ok_or(WordsError::Sections { face })?;
+            let origin = [x as i32, y as i32, z as i32];
+            if origin
+                .iter()
+                .any(|along| along.unsigned_abs() >= REACH_SIXTEENTHS.unsigned_abs())
+            {
+                return Err(WordsError::Origin { face });
+            }
             Ok(RecordFace {
                 connector: ConnectorId(connector),
                 gender,
                 axis,
-                origin: [x as i32, y as i32, z as i32],
+                origin,
                 shape: Shape {
                     caps: caps as u8,
                     slide: slide == 1,
@@ -330,5 +340,16 @@ mod tests {
         assert_eq!(field(8, 99), Err(WordsError::Group { face: 0 }));
         assert_eq!(field(10, 0), Err(WordsError::Sections { face: 0 }));
         assert_eq!(field(9, 1000), Err(WordsError::Sections { face: 0 }));
+        let reach = REACH_SIXTEENTHS as u32;
+        assert_eq!(field(3, reach), Err(WordsError::Origin { face: 0 }));
+        assert_eq!(
+            field(4, reach.wrapping_neg()),
+            Err(WordsError::Origin { face: 0 })
+        );
+        assert_eq!(
+            field(5, i32::MIN as u32),
+            Err(WordsError::Origin { face: 0 })
+        );
+        assert!(field(5, reach - 1).is_ok());
     }
 }

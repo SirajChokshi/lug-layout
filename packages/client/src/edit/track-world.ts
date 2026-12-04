@@ -48,6 +48,7 @@ import {
 import type { PlanTrackSource } from "../plan/plan-producer.ts";
 import type { ILayoutKernelInstaller } from "../layout/layout-kernel-installer.ts";
 import type { ITrackNetwork } from "../layout/track-network.ts";
+import type { SupportVerdicts } from "../plan/plan-service.ts";
 import {
   CONNECTOR_TABLES,
   LAYOUT_KERNEL_INSTALLER,
@@ -150,8 +151,8 @@ export interface PlayRails {
 }
 
 export interface UnsupportedTrack {
-  readonly laid: ReadonlySet<number>;
-  readonly carriers: ReadonlySet<number>;
+  readonly laid: SupportVerdicts;
+  readonly carriers: SupportVerdicts;
 }
 
 export type TrackBundle = Pick<
@@ -225,6 +226,8 @@ const NO_TRACK_PARTS: ReadonlySet<number> = new Set();
 const NO_IDS: ReadonlySet<number> = new Set();
 const NO_LAID_MEMBERS: ReadonlyArray<NetworkMember> = [];
 const WITHDRAWN_CAPACITY = 64;
+const ALL_HELD: SupportVerdicts = { notHeld: NO_IDS, unmeasured: NO_IDS };
+const ALL_HELD_TRACK: UnsupportedTrack = { laid: ALL_HELD, carriers: ALL_HELD };
 const TRACK_SUPPORT_TABLES = "track-drawing-kit";
 const NO_PLACED_MODELS: PlacedModels = { models: () => [], version: 0 };
 
@@ -249,8 +252,7 @@ export class TrackWorld implements ITrackWorld {
   private trackSupport: TrackSupport | null = null;
   private supportLoading = false;
   private unsupportedTrack: ReadonlyArray<UnsupportedPiece> | null = null;
-  private unsupportedLaid: ReadonlySet<number> = NO_IDS;
-  private unsupportedCarriers: ReadonlySet<number> = NO_IDS;
+  private supportVerdicts: UnsupportedTrack = ALL_HELD_TRACK;
   private lowTrack: ReadonlyArray<LowClearance> | null = null;
   private crossingRamps: CrossingRamps | null = null;
   private suggested: ReadonlyArray<SuggestedCrossing> = [];
@@ -687,28 +689,36 @@ export class TrackWorld implements ITrackWorld {
     const track = this.track;
     if (!track) return;
     if (track.pieceCount + this.heldTrackModels.length > 0) this.ensureObstacles();
-    const unsupported = track.unsupportedPieces();
-    this.unsupportedTrack = unsupported;
-    if (!unsupported) {
-      this.unsupportedLaid = NO_IDS;
-      this.unsupportedCarriers = NO_IDS;
-      return;
-    }
+    const { unsupported, unmeasured } = track.supportVerdicts();
+    const measured = this.trackSupport !== null && unmeasured.length === 0;
+    this.unsupportedTrack = measured ? unsupported : null;
+    const notHeld = this.splitByOwner(unsupported.map(({ piece }) => piece));
+    const notMeasured = this.splitByOwner(unmeasured);
+    this.supportVerdicts = {
+      laid: { notHeld: notHeld.laid, unmeasured: notMeasured.laid },
+      carriers: { notHeld: notHeld.carriers, unmeasured: notMeasured.carriers },
+    };
+  }
+
+  private splitByOwner(pieces: ReadonlyArray<number>): {
+    readonly laid: ReadonlySet<number>;
+    readonly carriers: ReadonlySet<number>;
+  } {
+    const laidCount = this.track?.pieceCount ?? 0;
     const laid = new Set<number>();
     const carriers = new Set<number>();
-    for (const { piece } of unsupported) {
-      if (piece < track.pieceCount) laid.add(piece);
+    for (const piece of pieces) {
+      if (piece < laidCount) laid.add(piece);
       else {
         const carrier = this.carrierOf(piece);
         if (carrier) carriers.add(carrier.id);
       }
     }
-    this.unsupportedLaid = laid;
-    this.unsupportedCarriers = carriers;
+    return { laid, carriers };
   }
 
   unsupported(): UnsupportedTrack {
-    return { laid: this.unsupportedLaid, carriers: this.unsupportedCarriers };
+    return this.supportVerdicts;
   }
 
   unsupportedCount(): number | null {
@@ -852,8 +862,7 @@ export class TrackWorld implements ITrackWorld {
     }
     this.heldTrackModels = [];
     this.unsupportedTrack = null;
-    this.unsupportedLaid = NO_IDS;
-    this.unsupportedCarriers = NO_IDS;
+    this.supportVerdicts = ALL_HELD_TRACK;
     this.lowTrack = null;
   }
 

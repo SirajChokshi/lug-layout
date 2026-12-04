@@ -63,6 +63,9 @@ const FIELD_STUDS = 200;
 const POINT_SPACING_STUDS = 1;
 const TIMEOUT_MS = 300_000;
 const RAMPED_TO_PLATES = 4;
+const RAISED_PLATES = 8;
+const RAISED_STRAIGHTS = 6;
+const USERS_YARD_PLATES = -1;
 
 class BundleDirectoryFetcher implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {
@@ -102,7 +105,13 @@ function drawing(smart: boolean, closures?: () => ResumableClearClosure): TrackD
   return made;
 }
 
-function layLine(layout: TrackDrawing, start: StudPoint, heading: number, count: number): void {
+function layLine(
+  layout: TrackDrawing,
+  start: StudPoint,
+  heading: number,
+  count: number,
+  yPlates = 0,
+): void {
   const straight = pieceIndex(STRAIGHT);
   const along = heading === 0 ? [1, 0] : [0, 1];
   for (let i = 0; i < count; i++) {
@@ -111,7 +120,7 @@ function layLine(layout: TrackDrawing, start: StudPoint, heading: number, count:
       start[1] + (along[1] ?? 0) * 16 * i,
       heading,
     );
-    layout.applyTrack(layout.arrangementChange(layout.arrangementOfPiece(straight), pose, 0));
+    layout.applyTrack(layout.arrangementChange(layout.arrangementOfPiece(straight), pose, yPlates));
   }
 }
 
@@ -255,6 +264,23 @@ function endsJoinedOrOpen(
   }
   if (layout.coincidentEndIssues() > 0) faults.push("coincident ends left unjoined");
   return faults;
+}
+
+function laidFrom(layout: TrackDrawing, instances: TrackInstances): ReadonlyArray<number> {
+  const track = modelTrackEnds(instances, bundle.parts, bundle.trackCatalog);
+  const frame = latticeFrame(0, 0, 0);
+  if (!frame) throw new Error("the origin is a lattice frame");
+  const pieces = heldPieces(track, frame, 0);
+  for (const piece of pieces) {
+    layout.applyTrack(
+      layout.arrangementChange(
+        layout.arrangementOfPiece(piece.catalogIndex),
+        piece.placement,
+        piece.yPlates,
+      ),
+    );
+  }
+  return pieces.map((piece) => piece.yPlates);
 }
 
 function samePose(a: Pose16, b: Pose16): boolean {
@@ -643,6 +669,106 @@ it(
       expect(faults).toEqual([]);
       expect(layout.records()).toEqual(before);
     }
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a stroke traced along laid track without leaving it lays and lifts nothing, while one that leaves the line and comes back still lays its switches, on a generated line and on a user's own layout",
+  async () => {
+    const layouts: ReadonlyArray<(layout: TrackDrawing) => Promise<unknown>> = [
+      (layout) => {
+        layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
+        return Promise.resolve();
+      },
+      usersYardLaid,
+    ];
+    for (const lay of layouts) {
+      const traced = drawing(true);
+      await lay(traced);
+      const before = traced.records();
+      const along = stroke(
+        traced,
+        polyline([
+          [24, 0.3],
+          [56, -0.4],
+          [88, 0.3],
+        ]),
+      );
+      const looped = drawing(true);
+      await lay(looped);
+      const loop = stroke(
+        looped,
+        polyline([
+          [8, 0.3],
+          [24, -28],
+          [64, -28],
+          [88, 0.3],
+        ]),
+      );
+
+      expect(along.view).toMatchObject({ replaces: 0, noFit: false });
+      expect(along.outcome.change).toEqual({ lift: [], lay: [] });
+      expect(traced.records()).toEqual(before);
+      expect(laidTurnouts(looped).length).toBeGreaterThan(0);
+      expect(loop.outcome.change.lift.length).toBeGreaterThan(0);
+      expect(endsJoinedOrOpen(looped, allPieces(looped))).toEqual([]);
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a stroke pressed on ground track and drawn along a line raised 8 plates over it leaves the ground line, so it branches through a switch, on a generated line and on a user's own layout",
+  async () => {
+    const grounds: ReadonlyArray<(layout: TrackDrawing) => Promise<unknown>> = [
+      (layout) => {
+        layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
+        return Promise.resolve();
+      },
+      usersYardLaid,
+    ];
+    for (const lay of grounds) {
+      const layout = drawing(true);
+      await lay(layout);
+      layLine(layout, [40, -8], 4, RAISED_STRAIGHTS, RAISED_PLATES);
+      const branched = stroke(
+        layout,
+        polyline([
+          [40, 0.4],
+          [40.3, 30],
+          [40, 60],
+        ]),
+      );
+
+      expect(laidTurnouts(layout)).toHaveLength(1);
+      expect(
+        branched.outcome.change.lift.map((at) => bundle.trackCatalog.pieces[at.piece]?.id),
+      ).toContain(STRAIGHT);
+      expect(endsJoinedOrOpen(layout, allPieces(layout))).toEqual([]);
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a stroke traced along a user's own layout laid at the height its file gives, a plate below the drag, counts that track as laid and lays and lifts nothing",
+  async () => {
+    const layout = drawing(true);
+    const heights = laidFrom(layout, await usersYardInstances());
+    const before = layout.records();
+    const along = stroke(
+      layout,
+      polyline([
+        [24, 0.3],
+        [56, -0.4],
+        [88, 0.3],
+      ]),
+    );
+
+    expect(new Set(heights)).toEqual(new Set([USERS_YARD_PLATES]));
+    expect(along.outcome.change).toEqual({ lift: [], lay: [] });
+    expect(layout.records()).toEqual(before);
   },
   TIMEOUT_MS,
 );
