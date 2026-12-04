@@ -5,6 +5,7 @@ const COEFFICIENTS = ZETA16_COEFFICIENT_COUNT;
 const INITIAL_ENDS = 32;
 const NO_END = -1;
 const ALL_CONNECTORS = -1;
+const SMALL_INTEGER_BITS = 0x3fffffff;
 
 const constantCoefficients = new WeakMap<Pose16, Float64Array>();
 
@@ -49,7 +50,7 @@ function hashOf(coefficients: Float64Array, offset: number, yPlates: number): nu
   for (let power = 0; power < COEFFICIENTS; power++) {
     hash = (Math.imul(hash, 31) + ((coefficients[offset + power] ?? 0) | 0)) | 0;
   }
-  return hash;
+  return hash & SMALL_INTEGER_BITS;
 }
 
 class EndTable {
