@@ -639,7 +639,7 @@ function laidOut(view: ViewKind): ThreeSceneBackend {
   const { backend } = tieredBackend();
   backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX);
   if (view === "2D plan") {
-    backend.setView(0, FAR_EYE_HEIGHT_LDU, 0, 0, 0, 1, CLOSE_PLAN_HALF_HEIGHT_LDU);
+    showView(backend, 0, FAR_EYE_HEIGHT_LDU, 0, 0, 0, 1, CLOSE_PLAN_HALF_HEIGHT_LDU);
   } else viewDownOn(backend, 0);
   backend.setChunk(1, chunkOf(0));
   backend.setGround({ topYLdu: -8, floorYLdu: -1879, grid: true, table: tableAt(-100, -60) });
