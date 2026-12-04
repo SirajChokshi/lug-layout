@@ -74,11 +74,16 @@ it("imports a user's file of parts the bundle lists with their connectors, parts
 
   const listed = await importer.importText("my-pin.ldr", usersFile("my-pin.ldr", "2780"));
   const shared = declareOutsideParts("my-shared-frictionless-pin.ldr", ["ldraw:3673"]);
-  const declared = await Promise.all([
-    declaring.importText("my-frictionless-pin.ldr", usersFile("my-frictionless-pin.ldr", "3673")),
-    declaring.importText("my-panel.ldr", usersFile("my-panel.ldr", "30007")),
-    importer.importText(shared, usersFile(shared, "3673")),
-  ]);
+  const declared = (
+    await Promise.allSettled([
+      declaring.importText("my-frictionless-pin.ldr", usersFile("my-frictionless-pin.ldr", "3673")),
+      declaring.importText("my-panel.ldr", usersFile("my-panel.ldr", "30007")),
+      importer.importText(shared, usersFile(shared, "3673")),
+    ])
+  ).map((outcome) => {
+    if (outcome.status === "rejected") throw outcome.reason;
+    return outcome.value;
+  });
   const missingCustom = await importer.importText(
     "my-signal-box.ldr",
     usersFile("my-signal-box.ldr", "my-own-window"),
@@ -128,7 +133,7 @@ it("keeps a declaration in the test that made it: the declarations of 3673 the t
     imports: ["rejected", "rejected"],
     failures: files.map((file) => `${file} uses ldraw:3673, which the part bundle doesn't list`),
   });
-}, 120_000);
+});
 
 it.each([
   {
@@ -203,6 +208,18 @@ it("fails the running test on a declared part when the pinned LDraw library arch
   expect(failures).toEqual([
     `my-panel.ldr: the pinned LDraw library archive ${archive} is missing: run pnpm --filter @brr/asset-pipeline restore-ldraw`,
   ]);
+});
+
+it("fails the running test naming an import it started and never awaited", async () => {
+  const failures: string[] = [];
+  const importer = new InThreadModelImporter(loader).recordingFailures((issues) =>
+    failures.push(...issues),
+  );
+  onTestFinished(() => {
+    expect(failures).toEqual(["my-forgotten-pin.ldr was still importing when its test ended"]);
+  });
+
+  void importer.importText("my-forgotten-pin.ldr", usersFile("my-forgotten-pin.ldr", "2780"));
 });
 
 async function libraryArchive(directory: string, root: string): Promise<string> {

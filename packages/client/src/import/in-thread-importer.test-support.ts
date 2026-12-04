@@ -38,21 +38,46 @@ const pinnedLibraries = [
 const pinnedOmr = new URL("../../../../.cache/omr/", import.meta.url);
 const HTTP_NOT_FOUND = 404;
 const LDRAW_PATH = /\/ldraw\/(?<path>.+)$/u;
-const RUNNING_IMPORTS_TIMEOUT_MS = 120_000;
-const runningImports = new Set<Promise<unknown>>();
+const LEAKED_IMPORT_HELP = "await every import a test starts";
 
-afterEach(async () => {
-  await Promise.allSettled(runningImports);
+interface RunningImport {
+  readonly test: unknown;
+  readonly file: string;
+  readonly record: OutsidePartFailure;
+}
+
+const runningImports = new Map<Promise<unknown>, RunningImport>();
+
+function leakedImports(test: unknown): Map<OutsidePartFailure, string[]> {
+  const leaked = new Map<OutsidePartFailure, string[]>();
+  for (const [running, { test: startedIn, file, record }] of runningImports) {
+    if (startedIn !== test) continue;
+    runningImports.delete(running);
+    leaked.set(record, [
+      ...(leaked.get(record) ?? []),
+      `${file} was still importing when its test ended`,
+    ]);
+  }
+  return leaked;
+}
+
+afterEach(() => {
+  const leaked = leakedImports(TestRunner.getCurrentTest());
+  for (const [record, issues] of leaked) record(issues, LEAKED_IMPORT_HELP);
   const declarations = runningTestDeclarations;
   runningTestDeclarations = null;
-  if (declarations === null) return;
+  if (declarations === null || leaked.size > 0) return;
   for (const [record, issues] of unusedDeclarations(declarations)) {
     record(issues, UNUSED_DECLARATION_HELP);
   }
-}, RUNNING_IMPORTS_TIMEOUT_MS);
+});
 
-function keptInItsTest<T>(running: Promise<T>): Promise<T> {
-  runningImports.add(running);
+function keptInItsTest<T>(
+  running: Promise<T>,
+  file: string,
+  record: OutsidePartFailure,
+): Promise<T> {
+  runningImports.set(running, { test: TestRunner.getCurrentTest(), file, record });
   const settled = (): void => {
     runningImports.delete(running);
   };
@@ -577,16 +602,20 @@ export class InThreadModelImporter implements IModelImporter {
   }
 
   importText(fileName: string, text: string, lod: BundleLod = "standard"): Promise<ImportResult> {
-    return keptInItsTest(this.imported(fileName, text, lod));
+    return keptInItsTest(this.imported(fileName, text, lod), fileName, this.recordFailure);
   }
 
   private async imported(fileName: string, text: string, lod: BundleLod): Promise<ImportResult> {
     const declarations = testDeclarations();
+    const startedIn = TestRunner.getCurrentTest();
+    const record: OutsidePartFailure = (issues, help) => {
+      if (TestRunner.getCurrentTest() === startedIn) this.recordFailure(issues, help);
+    };
     const { context, result, dropped } = await this.compiled(fileName, text, lod).catch(
       (error: unknown) => {
         declarations?.failed.add(fileName);
         const missing = missingTestLibrary(error);
-        if (missing !== null) this.recordFailure([`${fileName}: ${missing.message}`], null);
+        if (missing !== null) record([`${fileName}: ${missing.message}`], null);
         throw error;
       },
     );
@@ -602,7 +631,7 @@ export class InThreadModelImporter implements IModelImporter {
     });
     if (issues.length > 0) {
       declarations?.failed.add(fileName);
-      this.recordFailure(issues);
+      record(issues);
       throw new Error(outsidePartMessage(issues));
     }
     return result;
