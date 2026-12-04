@@ -147,6 +147,7 @@ export interface ITrackWorld extends PlanTrackSource {
   showLayers(visibility: LayerVisibility): RebuildReport;
   syncModelTrack(): boolean;
   modelTrack(placeable: Placeable): ModelTrackEnds | null;
+  withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T;
   carriedParts(placeable: Placeable): ReadonlySet<number>;
   carriedTrackAt(placeable: Placeable, handle: PlacementHandle): CarriedTrackParts | null;
   carriedModels(): ReadonlyArray<PlacedModel>;
@@ -228,7 +229,8 @@ export class TrackWorld implements ITrackWorld {
     @inject(RAIL_YARD) private readonly railYard: Pick<IRailYard, "standingFootprints">,
     @inject(PLAN_SCENE_BACKEND)
     private readonly plan: Pick<IPlanSceneBackend, "setPartLines" | "setPartGlyph">,
-    @inject(TRACK_NETWORK) private readonly network: Pick<ITrackNetwork, "syncLaid">,
+    @inject(TRACK_NETWORK)
+    private readonly network: Pick<ITrackNetwork, "syncLaid" | "insert" | "remove">,
     @inject(LAYOUT_KERNEL_INSTALLER)
     private readonly layoutKernel?: Pick<ILayoutKernelInstaller, "kernel">,
   ) {}
@@ -406,6 +408,18 @@ export class TrackWorld implements ITrackWorld {
     }
     drawing.syncHeld(held, carriers);
     return true;
+  }
+
+  withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T {
+    const drawing = this.track;
+    if (!drawing || pieces.size === 0) return during();
+    const withdrawn = drawing.laidMembers().filter((member) => pieces.has(member.piece));
+    for (const member of withdrawn) this.network.remove(member.owner, member.piece);
+    try {
+      return during();
+    } finally {
+      for (const member of withdrawn) this.network.insert(member);
+    }
   }
 
   modelTrack(placeable: Placeable): ModelTrackEnds | null {
