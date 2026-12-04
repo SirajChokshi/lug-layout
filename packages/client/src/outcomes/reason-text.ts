@@ -48,6 +48,7 @@ const PHRASES: Readonly<Record<ReasonCode, Phrase>> = {
   [REASON.editorLoading]: "the editor is still loading",
   [REASON.readOnly]: "this world is open in another tab, so this tab can only look",
   [REASON.playing]: "leave Play first (Shift+P)",
+  [REASON.showcasing]: "leave the showcase view first (Esc)",
   [REASON.notPlaying]: "Play isn't running: press Shift+P to start it",
   [REASON.derailed]: "the train is off the rails: press E to put it back",
   [REASON.notDerailed]: "every train is on the rails",

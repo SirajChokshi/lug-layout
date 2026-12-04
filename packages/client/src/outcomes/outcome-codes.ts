@@ -48,6 +48,7 @@ export const REASON = {
   editorLoading: "lug:editor-loading",
   readOnly: "lug:read-only",
   playing: "lug:playing",
+  showcasing: "lug:showcasing",
   notPlaying: "lug:not-playing",
   derailed: "lug:derailed",
   notDerailed: "lug:not-derailed",
