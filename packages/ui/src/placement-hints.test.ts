@@ -115,6 +115,7 @@ function placing(
       couples: null,
       refusal: hovered.accepted ? null : refusalOf(hovered.hit),
       waiting,
+      pastStage: false,
       placement: hovered,
     },
   };
