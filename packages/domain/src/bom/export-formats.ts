@@ -77,6 +77,7 @@ export interface UncountedItem {
 }
 
 const CUSTOM_PART_NOTE = "custom part from an imported file, not buyable";
+const NOT_SOLD_ALONE_NOTE = "not sold alone";
 
 function lineNote(
   partId: string,
@@ -86,6 +87,7 @@ function lineNote(
   if (isCustomPartId(partId)) return CUSTOM_PART_NOTE;
   if (vendor !== undefined)
     return `third-party part from ${vendor}, not on Rebrickable or BrickLink`;
+  if (part?.notSoldAlone === true) return NOT_SOLD_ALONE_NOTE;
   return part?.bricklink && part.bricklinkFromKeywordOnly ? KEYWORD_ONLY_NOTE : null;
 }
 

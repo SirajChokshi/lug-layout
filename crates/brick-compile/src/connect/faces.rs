@@ -1,6 +1,6 @@
-use crate::affine::Vec3;
-use crate::identify::sixteenths;
 use crate::wire;
+use brick_math::affine::Vec3;
+use brick_math::identify::sixteenths;
 
 use super::{
     column, direction_code, Bounding, Connector, Gender, GenericMatch, SectionShape, Shape, Source,

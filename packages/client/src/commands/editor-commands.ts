@@ -4,7 +4,7 @@ import type { GroundDirection, IEditorCamera } from "../camera/editor-camera.ts"
 import type { EditorSnapshot, IEditor } from "../edit/editor.ts";
 import { defaultTrackTool } from "../edit/track-edit-session.ts";
 import { placementModeSwitchEnabled, togglePlacementMode } from "../edit/placement-mode.ts";
-import type { ITrainPlay, PlaySnapshot } from "../play/train-play.ts";
+import { playing, type ITrainPlay, type PlaySnapshot } from "../play/train-play.ts";
 import { KEY_FOR_SLOT } from "./hotbar.ts";
 import { chordMatches, type KeyChord, type KeyInput } from "./key-chord.ts";
 import { shellModeOffered, type ShellMode } from "./shell-mode.ts";
@@ -75,7 +75,18 @@ export type ShellCommandId = "show-shortcuts" | "open-palette" | "show-layers" |
 
 export type PlayCommandId = "play" | "throttle-up" | "throttle-down" | "stop-train" | "rerail";
 
-export type CommandId = EditorActionId | ShellCommandId | PlayCommandId | "pick-slot";
+export type ShowcaseCommandId =
+  | "toggle-showcase"
+  | "leave-showcase"
+  | "save-picture"
+  | "save-picture-2x";
+
+export type CommandId =
+  | EditorActionId
+  | ShellCommandId
+  | PlayCommandId
+  | ShowcaseCommandId
+  | "pick-slot";
 
 export type CommandGroup = "Tools" | "Edit" | "View" | "Play" | "Help";
 
@@ -528,6 +539,36 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keywords: "toggle grid ground table floor studs lines guides",
   },
   {
+    id: "toggle-showcase",
+    title: "Showcase view",
+    group: "View",
+    keys: [{ key: "h" }],
+    keywords:
+      "show off present display clean photo picture screenshot hide panels overlays interface full canvas",
+  },
+  {
+    id: "leave-showcase",
+    title: "Leave the showcase view",
+    group: "View",
+    keys: [{ key: "Escape" }],
+    keywords: "exit back editor panels showcase",
+  },
+  {
+    id: "save-picture",
+    title: "Save picture",
+    group: "View",
+    keys: [],
+    keywords: "screenshot photo image png export snapshot share forum camera render",
+  },
+  {
+    id: "save-picture-2x",
+    title: "Save picture at 2×",
+    group: "View",
+    keys: [],
+    keywords:
+      "screenshot photo image png export snapshot share forum camera render large high resolution double",
+  },
+  {
     id: "toggle-placement-mode",
     title: "Precise placement",
     group: "Edit",
@@ -685,6 +726,15 @@ export function isHotbarCommand(id: CommandId): id is "pick-slot" {
   return id === "pick-slot";
 }
 
+export function isShowcaseCommand(id: CommandId): id is ShowcaseCommandId {
+  return (
+    id === "toggle-showcase" ||
+    id === "leave-showcase" ||
+    id === "save-picture" ||
+    id === "save-picture-2x"
+  );
+}
+
 export function commandActive(id: CommandId, snapshot: EditorSnapshot): boolean {
   if (id === "select-tool") return snapshot.mode === "select";
   if (id === "draw-track") return snapshot.mode === "track";
@@ -722,8 +772,81 @@ const CAMERA_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
   "toggle-grid",
 ]);
 
+const TOOL_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
+  "draw-track",
+  "measure",
+  "draw-tables",
+  "zone-tool",
+  "label-tool",
+  "ruler-tool",
+]);
+
 export function runsDuringPlay(id: CommandId): boolean {
-  return isShellCommand(id) || isPlayCommand(id) || CAMERA_COMMANDS.has(id);
+  return (
+    isShellCommand(id) ||
+    isPlayCommand(id) ||
+    isShowcaseCommand(id) ||
+    CAMERA_COMMANDS.has(id) ||
+    TOOL_COMMANDS.has(id)
+  );
+}
+
+const SHOWCASE_VIEW_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
+  "focus",
+  "fit-all",
+  "toggle-plan-view",
+  "cycle-tier",
+  "measure-frames",
+  "centre",
+  "pan-left",
+  "pan-right",
+  "pan-forward",
+  "pan-back",
+  "orbit-left",
+  "orbit-right",
+  "tilt-down",
+  "tilt-up",
+  "zoom-in",
+  "zoom-out",
+]);
+
+const CLOSES_OVERLAY: ReadonlySet<CommandId> = new Set<CommandId>([
+  "select-tool",
+  "cancel",
+  "leave-showcase",
+]);
+
+export function closesOverlay(id: CommandId): boolean {
+  return CLOSES_OVERLAY.has(id);
+}
+
+export function runsDuringShowcase(id: CommandId): boolean {
+  return (
+    isShowcaseCommand(id) ||
+    isShellCommand(id) ||
+    isPlayCommand(id) ||
+    SHOWCASE_VIEW_COMMANDS.has(id)
+  );
+}
+
+function showcaseCommandEnabled(
+  id: ShowcaseCommandId,
+  snapshot: EditorSnapshot,
+  showcase: boolean,
+): boolean {
+  switch (id) {
+    case "toggle-showcase":
+      return showcase || snapshot.status === "ready";
+    case "leave-showcase":
+      return showcase;
+    case "save-picture":
+    case "save-picture-2x":
+      return snapshot.status === "ready";
+    default: {
+      const unhandled: never = id;
+      throw new Error(`unhandled showcase command ${String(unhandled)}`);
+    }
+  }
 }
 
 export function playCommandEnabled(id: PlayCommandId, play: PlaySnapshot | undefined): boolean {
@@ -782,20 +905,24 @@ export function commandEnabled(
   id: CommandId,
   snapshot: EditorSnapshot,
   play?: PlaySnapshot,
+  showcase = false,
 ): boolean {
+  if (showcase && !runsDuringShowcase(id)) return false;
+  if (isShowcaseCommand(id)) return showcaseCommandEnabled(id, snapshot, showcase);
   if (isShellCommand(id)) {
     const mode = shellModeCommand(id);
     return mode === null || shellModeOffered(mode, play);
   }
   if (snapshot.status !== "ready") return false;
   if (isPlayCommand(id)) return playCommandEnabled(id, play);
-  if (play?.status === "running" && !runsDuringPlay(id)) return false;
+  if (play !== undefined && playing(play.status) && !runsDuringPlay(id)) return false;
   switch (id) {
     case "cancel":
       return (
         snapshot.gesture !== null ||
         snapshot.fillDraft !== null ||
         snapshot.armedTable !== null ||
+        snapshot.drawingAisles ||
         snapshot.noteTool?.draft != null ||
         snapshot.noteTool?.selected != null
       );
@@ -1156,18 +1283,12 @@ export function runEditorAction(
   }
 }
 
-export function startPlay(editor: IEditor, play: ITrainPlay): void {
-  if (editor.snapshot().studChecks > 0) return;
-  editor.chooseItem(null);
-  void play.start();
-}
-
-export function runPlayAction(editor: IEditor, play: ITrainPlay, id: PlayCommandId): void {
+export function runPlayAction(play: ITrainPlay, id: PlayCommandId): void {
   const { status, targetLduPerS } = play.snapshot();
   switch (id) {
     case "play":
-      if (status === "running") play.stop();
-      else startPlay(editor, play);
+      if (status === "idle") void play.start();
+      else play.stop();
       return;
     case "throttle-up":
       play.drive(targetLduPerS + PLAY_THROTTLE_STEP_LDU_PER_S);

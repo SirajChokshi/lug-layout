@@ -6,6 +6,7 @@ import {
   PALETTE,
   PANEL_LAYOUT,
   PLAN_SERVICE,
+  SHOWCASE,
   type EditorOptions,
   type InputShell,
   type ShellCommandId,
@@ -43,13 +44,19 @@ function services() {
     camera: container.get(EDITOR_CAMERA),
     input: container.get(INPUT_CONTROLLER),
     paletteDrag: container.get(PALETTE).drag,
+    showcase: container.get(SHOWCASE),
     panels: container.get(PANEL_LAYOUT),
     plans: container.get(PLAN_SERVICE),
   };
 }
 
 function shellFor(onShellCommand: (id: ShellCommandId) => void): InputShell {
-  return { runShellCommand: onShellCommand, overlayOpen: () => false, closeOverlay: () => {} };
+  return {
+    runShellCommand: onShellCommand,
+    savePicture: () => {},
+    overlayOpen: () => false,
+    closeOverlay: () => {},
+  };
 }
 
 function Layout({
@@ -59,7 +66,7 @@ function Layout({
   readonly onShellCommand?: (id: ShellCommandId) => void;
   readonly children?: ReactNode;
 }) {
-  const { editor, input, paletteDrag, panels, plans } = services();
+  const { editor, input, paletteDrag, showcase, panels, plans } = services();
   const shell = shellFor(onShellCommand);
   function Panel() {
     const snapshot = useEditorSnapshot(editor);
@@ -67,7 +74,13 @@ function Layout({
     return createElement(
       "div",
       null,
-      createElement(EditorCanvas, { editor, input, paletteDrag, options: CANVAS_OPTIONS }),
+      createElement(EditorCanvas, {
+        editor,
+        input,
+        showcase,
+        paletteDrag,
+        options: CANVAS_OPTIONS,
+      }),
       createElement(EditorHud, { editor, snapshot, panels, plans }),
       children,
     );
