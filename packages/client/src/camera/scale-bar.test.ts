@@ -1,6 +1,8 @@
 import { STUD_LDU } from "@brr/math";
 import {
+  PERSPECTIVE_VIEW,
   SCENE_BACKEND,
+  VIEW_PLAN_HALF_HEIGHT,
   type BackendInfo,
   type BufferMemory,
   type ISceneBackend,
@@ -45,11 +47,13 @@ class ViewRecordingBackend implements ISceneBackend {
   setNoteShapes(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
+  rayThroughNdc(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
   deleteVehicle(): void {}
-  setView(...view: Parameters<ISceneBackend["setView"]>): void {
-    this.orthoHalfHeightLdu = view[6];
+  setView(view: Float64Array): void {
+    const planHalfHeight = view[VIEW_PLAN_HALF_HEIGHT];
+    this.orthoHalfHeightLdu = planHalfHeight === PERSPECTIVE_VIEW ? undefined : planHalfHeight;
   }
   resize(): void {}
   renderFrame(): void {}
