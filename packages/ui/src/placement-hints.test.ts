@@ -114,6 +114,7 @@ function placing(
       refusal: hovered.accepted ? null : refusalOf(hovered.hit),
       waiting,
       placement: hovered,
+      plan: [],
     },
   };
 }

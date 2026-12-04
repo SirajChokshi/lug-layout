@@ -18,6 +18,7 @@ import {
   type PlacementMode,
   type SectionProfile,
 } from "./placement-hover.ts";
+import { NO_HELD_PLAN_HINTS, heldPlanText, type HeldPlanHint } from "./held-plan-hint.ts";
 import { studsText } from "./size-labels.ts";
 
 export type PlacementTone = "fits" | "mates" | "warns" | "refused" | "pending" | "waiting";
@@ -43,6 +44,7 @@ export type PlacementLineKind =
   | "track"
   | "turn"
   | "rails"
+  | "plan"
   | "road"
   | "road-issue";
 
@@ -62,11 +64,16 @@ export interface PlacementHoverInput {
   readonly refusal: string | null;
   readonly waiting?: string | null;
   readonly placement: PlacementHover | null;
+  readonly plan?: ReadonlyArray<HeldPlanHint>;
 }
 
 export type PlacementGestureView =
   | { readonly kind: "box" }
-  | { readonly kind: "move" | "paste" | "train"; readonly refusal: string | null };
+  | {
+      readonly kind: "move" | "paste" | "train";
+      readonly refusal: string | null;
+      readonly plan?: ReadonlyArray<HeldPlanHint>;
+    };
 
 type HeldGroupGesture = Extract<
   PlacementGestureView,
@@ -145,10 +152,17 @@ function chosenMode(view: PlacementView): PlacementMode {
   return effectivePlacementMode(view.placementMode, view.placementModeOverride);
 }
 
+function groupTone(group: HeldGroupGesture): "fits" | "warns" | "refused" {
+  if (group.refusal !== null) return "refused";
+  return (group.plan ?? NO_HELD_PLAN_HINTS).length > 0 ? "warns" : "fits";
+}
+
 function groupFeedback(view: PlacementView, group: HeldGroupGesture): PlacementFeedback {
   const mode = chosenMode(view);
-  if (group.refusal === null) return { tone: "fits", mode, lines: NO_LINES };
-  return { tone: "refused", mode, lines: [line("refusal", group.refusal)] };
+  const tone = groupTone(group);
+  if (group.refusal !== null) return { tone, mode, lines: [line("refusal", group.refusal)] };
+  const plan = group.plan ?? NO_HELD_PLAN_HINTS;
+  return { tone, mode, lines: plan.length === 0 ? NO_LINES : [line("plan", heldPlanText(plan))] };
 }
 
 function shownMode(view: PlacementView): PlacementMode {
@@ -455,7 +469,12 @@ function heldTone(view: PlacementView, hover: PlacementHoverInput): PlacementTon
   if (view.pendingItem !== null) return "waiting";
   const tone = placementTone(hover);
   const placeable = tone === "fits" || tone === "mates";
-  return placeable && roadNeedsAttention(view.snap?.partners ?? NO_PARTNERS) ? "warns" : tone;
+  return placeable && needsAttention(view, hover) ? "warns" : tone;
+}
+
+function needsAttention(view: PlacementView, hover: PlacementHoverInput): boolean {
+  const planWarns = (hover.plan ?? NO_HELD_PLAN_HINTS).length > 0;
+  return planWarns || roadNeedsAttention(view.snap?.partners ?? NO_PARTNERS);
 }
 
 const NO_PARTNERS: ReadonlyArray<RoadPartnerInput> = [];
@@ -585,6 +604,10 @@ function feedbackOf(view: PlacementView): PlacementFeedback | null {
   const tone = heldTone(view, hover);
   const lines = heldLines(hover, tone);
   if (tone === "fits" || tone === "mates" || tone === "warns") lines.push(...roadLines(view));
+  const plan = hover.plan ?? NO_HELD_PLAN_HINTS;
+  if (tone !== "refused" && tone !== "pending" && plan.length > 0) {
+    lines.push(line("plan", heldPlanText(plan)));
+  }
   const vehicleIssue = view.heldVehicleIssue ?? null;
   if (vehicleIssue !== null) lines.push(line("rails", `Won't run on the rails: ${vehicleIssue}`));
   const queued = view.queuedPlacement;
@@ -623,10 +646,7 @@ function hitBox(hit: HoverRefusalHit): WorldBox | null {
 
 export function ghostVerdict(view: PlacementView): GhostVerdict | null {
   const group = heldGroup(view);
-  if (group) {
-    const tone = group.refusal === null ? "fits" : "refused";
-    return { tone, hit: null, precise: chosenMode(view) === "precise" };
-  }
+  if (group) return { tone: groupTone(group), hit: null, precise: chosenMode(view) === "precise" };
   const { hover } = view;
   if (view.mode !== PLACE_MODE || hover === null || view.fillDraft !== null) return null;
   const precise = shownMode(view) === "precise";
