@@ -3,7 +3,6 @@ import {
   AXIS_NEG_Y,
   AXIS_POS_Y,
   CELL_BOX_INTS,
-  GENDER_FEMALE,
   CandidatePoses,
   HEIGHT_BOX_INTS,
   MateReport,
@@ -50,7 +49,6 @@ const Y = 1;
 const Z = 2;
 const HANGS = 0;
 const RESTS = 1;
-const ONE_PLATE_UP = 1;
 const RESTS_PRESSING_UP = 2;
 const NO_PLACEMENT = -1;
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
@@ -188,15 +186,6 @@ export interface IPlacementSearch {
   overlapOf(placement: number): number;
   standsOnTable(placement: number, tableYPlates: number): boolean;
   restsOnStudTops(placement: number): boolean;
-  seatOnePlateUp(
-    model: ModelConnectors,
-    volumes: FrozenVolumes,
-    boxes: PartBoxes,
-    technic: TechnicSet,
-    studs: StudSolids,
-    window: LatticePose,
-    out: PlacementChoice,
-  ): boolean;
 }
 
 interface Placed extends PlacedParts {
@@ -510,7 +499,6 @@ export class PlacementSearch implements IPlacementSearch {
   private nextHint = 0;
   private readonly scratch = new PosedCells(0);
   private readonly pose = new Pose();
-  private readonly liftedPose = new Pose();
   private readonly hit = placementChoice().overlap;
   private readonly contact: VolumeHit = {
     owner: NO_PLACEMENT,
@@ -785,40 +773,6 @@ export class PlacementSearch implements IPlacementSearch {
       return;
     }
     out.accepted = out.votes > 0 || pose.yPlates === tableYPlates;
-  }
-
-  seatOnePlateUp(
-    model: ModelConnectors,
-    volumes: FrozenVolumes,
-    boxes: PartBoxes,
-    technic: TechnicSet,
-    studs: StudSolids,
-    window: LatticePose,
-    out: PlacementChoice,
-  ): boolean {
-    const lifted = this.liftedPose;
-    lifted.x = window.x;
-    lifted.z = window.z;
-    lifted.yPlates = window.yPlates + ONE_PLATE_UP;
-    lifted.rot = window.rot;
-    out.accepted =
-      this.seatsOnStuds(model, lifted) &&
-      !this.blocked(model, volumes, boxes, technic, studs, lifted, true, false);
-    this.chooseAt(out, lifted, out.accepted ? this.solver.votes(model, lifted) : 0);
-    return out.accepted;
-  }
-
-  private seatsOnStuds(model: ModelConnectors, pose: LatticePose): boolean {
-    const report = this.report;
-    this.solver.evaluate(model, pose, report);
-    for (let k = 0; k < report.count; k++) {
-      if (report.family[k] === TRACK_FAMILY) continue;
-      const connector = report.connector[k] ?? 0;
-      if (model.axis[connector] === AXIS_NEG_Y && model.gender[connector] === GENDER_FEMALE) {
-        return true;
-      }
-    }
-    return false;
   }
 
   private prepareMemo(model: ModelConnectors, count: number): void {

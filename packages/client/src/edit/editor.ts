@@ -1430,11 +1430,9 @@ const TRACK_KEPT: SupportAfter = { kind: "kept" };
 type LiftUnder =
   | { readonly kind: "lifts"; readonly lifted: ReadonlyMap<number, PlacedModel> }
   | { readonly kind: "withheld"; readonly reason: string }
-  | { readonly kind: "refused" }
   | { readonly kind: "none" };
 
 const NO_LIFT: LiftUnder = { kind: "none" };
-const LIFT_REFUSED: LiftUnder = { kind: "refused" };
 
 type SeatsAfter =
   | { readonly kind: "kept" }
@@ -3942,14 +3940,11 @@ export class Editor implements IEditor, IEditedWorld {
           pose,
           lifts: [...lift.lifted.keys()].flatMap((owner) => this.placedViewOf(owner) ?? []),
           withheld: null,
-          applies: true,
         };
       case "withheld":
-        return { pose, lifts: NO_PLACED_VIEWS, withheld: lift.reason, applies: true };
-      case "refused":
-        return { pose, lifts: NO_PLACED_VIEWS, withheld: null, applies: true };
+        return { pose, lifts: NO_PLACED_VIEWS, withheld: lift.reason };
       case "none":
-        return { pose, lifts: NO_PLACED_VIEWS, withheld: null, applies: false };
+        return { pose, lifts: NO_PLACED_VIEWS, withheld: null };
       default: {
         const exhaustive: never = lift;
         throw new Error(`unhandled lift ${String(exhaustive)}`);
@@ -4057,25 +4052,26 @@ export class Editor implements IEditor, IEditedWorld {
       lifted.set(choice.overlap.owner, blocker);
     }
     const models = new Set(lifted.values());
-    if (!choice.accepted || models.size === 0) return NO_LIFT;
-    if (flat && !this.swapsForCoveredPlates(placeable, volumes, pose, models)) return NO_LIFT;
     if (
+      !choice.accepted ||
+      models.size === 0 ||
+      (flat && !this.swapsForCoveredPlates(placeable, volumes, pose, models)) ||
       [...models].some((lift) => this.layers.isLocked(lift.handle.layer)) ||
       this.heldPoseRefusal(placeable, pose, models) !== null
     ) {
-      return LIFT_REFUSED;
+      return NO_LIFT;
     }
     const held = supportModelAt(placeable, pose.x, pose.z, pose.yPlates * PLATE_LDU, pose.rot);
     const seats = this.seatsAfterLift(held, models);
-    if (seats.kind === "pending") return LIFT_REFUSED;
+    if (seats.kind === "pending") return NO_LIFT;
     if (seats.kind === "lost") return { kind: "withheld", reason: liftWithheldText(seats.part) };
-    if (this.groupBlock([...models], NO_PIECES, "delete") !== null) return LIFT_REFUSED;
+    if (this.groupBlock([...models], NO_PIECES, "delete") !== null) return NO_LIFT;
     const track = this.trackAfterLift(held, models);
     switch (track.kind) {
       case "kept":
         return { kind: "lifts", lifted };
       case "pending":
-        return LIFT_REFUSED;
+        return NO_LIFT;
       case "lost": {
         const piece = this.trackWorld.drawing()?.footprintAt(track.piece).label ?? "";
         return { kind: "withheld", reason: liftWithheldText(piece) };

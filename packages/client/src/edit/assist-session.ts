@@ -43,7 +43,6 @@ export interface LiftOffer {
   readonly pose: LatticePose;
   readonly lifts: ReadonlyArray<PlacedModelView>;
   readonly withheld: string | null;
-  readonly applies: boolean;
 }
 
 export interface AssistHost {
@@ -165,7 +164,6 @@ export class AssistSession {
   private readonly pick = new CursorPick();
   private readonly choice = placementChoice();
   private readonly turnChoice = placementChoice();
-  private readonly restChoice = placementChoice();
   private readonly atPick = placementChoice();
   private readonly mates = new MateReport();
   private readonly cell = new HoverCell();
@@ -418,32 +416,19 @@ export class AssistSession {
         : null;
     const lifts = offer?.lifts ?? NO_LIFTS;
     const lifting = lifts.length > 0;
-    const resting =
-      mode === "assist" &&
-      !choice.accepted &&
-      stage !== "provisional" &&
-      !(offer?.applies ?? false) &&
-      this.seatsOnePlateUp(connected);
-    const rest = this.restChoice;
-    const pose =
-      offer && lifting
-        ? offer.pose
-        : resting
-          ? { x: rest.x, z: rest.z, yPlates: rest.yPlates, rot: rest.rot }
-          : chosen;
+    const pose = offer && lifting ? offer.pose : chosen;
     const magnet = magnetOffset(this.pick, pose);
     this.search.evaluate(connected.model, pose, this.mates);
     const mates = this.host.mateCounts(this.mates);
     const joints = this.mates.jointCount;
-    const accepted = choice.accepted || resting;
-    const blocked = accepted ? this.host.heldPoseRefusal(placeable, pose) : null;
+    const blocked = choice.accepted ? this.host.heldPoseRefusal(placeable, pose) : null;
     const shapesWait = blocked !== null && this.host.heldPoseWaits();
     this.shownShapesWait = shapesWait;
     this.shownYPlates = pose.yPlates;
     const shown: PlacementHover = {
       pose,
-      accepted: lifting || (accepted && blocked === null),
-      hit: lifting || resting ? null : hit,
+      accepted: lifting || (choice.accepted && blocked === null),
+      hit: lifting ? null : hit,
       mates,
       joints,
       lifted: pose.yPlates > RESTS_ON_TABLE_Y_PLATES,
@@ -462,29 +447,17 @@ export class AssistSession {
     this.shown = shown;
     this.shownRefusal = lifting
       ? null
-      : this.refusalOf(placeable, accepted, blocked, hit, offer?.withheld ?? null);
+      : this.refusalOf(placeable, choice, blocked, hit, offer?.withheld ?? null);
     return shown.magnetised ? shown : null;
   }
 
   private refusalOf(
     placeable: Placeable,
-    accepted: boolean,
+    choice: PlacementChoice,
     blocked: string | null,
     hit: HoverRefusalHit | null,
     liftWithheld: string | null,
   ): string | null {
-    return accepted ? blocked : refusalText(placeable.label, hit, liftWithheld);
-  }
-
-  private seatsOnePlateUp({ model, volumes, boxes, technic, studs }: Connected): boolean {
-    return this.search.seatOnePlateUp(
-      model,
-      volumes,
-      boxes,
-      technic,
-      studs,
-      this.pick,
-      this.restChoice,
-    );
+    return choice.accepted ? blocked : refusalText(placeable.label, hit, liftWithheld);
   }
 }
