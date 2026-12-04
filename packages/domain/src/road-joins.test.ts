@@ -16,6 +16,7 @@ import {
   type RoadSurface,
 } from "./road-joins.ts";
 import { RoadFit } from "./road-fit.ts";
+import { NOTHING_BESIDE, RoadMeeting, type RoadSurroundings } from "./road-meeting.ts";
 
 interface MeasuredGeometry {
   readonly roadStudZones: ReadonlyArray<{
@@ -1129,6 +1130,213 @@ describe("road ids", () => {
           placement: back(segment.placement),
         })),
       }).toEqual(new RoadNetwork(dense).report());
+    }
+  });
+});
+
+interface PartnerFacts {
+  readonly partner: number;
+  readonly continues: number;
+  readonly level: number;
+  readonly mismatched: number;
+  readonly ends: number;
+  readonly stepped: number;
+  readonly stepLdu: number | null;
+}
+
+function partnersOf(meeting: RoadMeeting): ReadonlyArray<PartnerFacts> {
+  return Array.from({ length: meeting.rows }, (_, row) => ({
+    partner: meeting.partner[row] ?? 0,
+    continues: meeting.continues[row] ?? 0,
+    level: meeting.level[row] ?? 0,
+    mismatched: meeting.mismatched[row] ?? 0,
+    ends: meeting.ends[row] ?? 0,
+    stepped: meeting.stepped[row] ?? 0,
+    stepLdu:
+      (meeting.stepped[row] ?? 0) === 0 || meeting.unevenSteps[row] === 1
+        ? null
+        : (meeting.stepSixteenths[row] ?? 0) / SIXTEENTHS,
+  }));
+}
+
+function meetingOf(
+  placed: ReadonlyArray<RoadPlacement>,
+  candidate: RoadPlacement,
+  surroundings: RoadSurroundings | null = null,
+): ReadonlyArray<PartnerFacts> {
+  return partnersOf(new RoadNetwork(placed).describe(candidate, surroundings, new RoadMeeting()));
+}
+
+const NOTHING_MET = { continues: 0, level: 0, mismatched: 0, ends: 0, stepped: 0, stepLdu: null };
+
+class BlockBeside implements RoadSurroundings {
+  constructor(
+    private readonly id: number,
+    private readonly cells: { minX: number; minZ: number; maxX: number; maxZ: number },
+    private readonly topLdu: number,
+  ) {}
+
+  besideAt(
+    cellX: number,
+    cellZ: number,
+    fromX: number,
+    fromZ: number,
+    topSixteenths: Float64Array,
+  ): number {
+    const { minX, minZ, maxX, maxZ } = this.cells;
+    const holds = (x: number, z: number) => x >= minX && x <= maxX && z >= minZ && z <= maxZ;
+    if (!holds(cellX, cellZ) || holds(fromX, fromZ)) return NOTHING_BESIDE;
+    topSixteenths[0] = this.topLdu * SIXTEENTHS;
+    return this.id;
+  }
+}
+
+describe("what a held road piece meets", () => {
+  const sixStud = roadBaseplate("44336");
+
+  it("names a road baseplate whose road it continues end to end, and its sidewalk studs as level", () => {
+    expect(meetingOf([at(3, sixStud, 0, 0)], at(9, sixStud, 0, 640))).toEqual([
+      { ...NOTHING_MET, partner: 3, continues: 20, level: 12 },
+    ]);
+  });
+
+  it("says a road ends against a baseplate turned side-on, whichever of the two is held", () => {
+    const end = at(3, sixStud, 0, 0);
+    const side = at(4, sixStud, 0, 640, 1);
+    expect(meetingOf([end], side)).toEqual([{ ...NOTHING_MET, partner: 3, ends: 20, level: 12 }]);
+    expect(meetingOf([side], end)).toEqual([{ ...NOTHING_MET, partner: 4, ends: 20, level: 12 }]);
+  });
+
+  it("counts the mismatched edge cells of a 6-stud road end against an 8-stud dual end, among the 32 cells of the shared edge", () => {
+    const [dual] = meetingOf([at(3, roadBaseplate("30225b"), 0, 0)], at(9, sixStud, 0, 640));
+    expect(dual?.partner).toBe(3);
+    expect(dual?.mismatched).toBeGreaterThan(0);
+    expect((dual?.continues ?? 0) + (dual?.level ?? 0) + (dual?.mismatched ?? 0)).toBe(32);
+  });
+
+  it("meets studs a step below it as a step it could be tiled up from, but dead-ends a road running into a taller edge or off a ledge onto a lower flat top", () => {
+    const studded = surfaceOf(1, 4, () => [0, 0, 0]);
+    const flat = strip(Array.from({ length: 4 }, () => [0, 1] as const));
+    const raised = strip(Array.from({ length: 4 }, () => [PLATE, 1] as const));
+    expect(meetingOf([at(5, studded, 0, 0)], at(9, raised, STUD, 0))).toEqual([
+      { ...NOTHING_MET, partner: 5, stepped: 4, stepLdu: -PLATE },
+    ]);
+    expect(meetingOf([at(5, raised, 0, 0)], at(9, studded, STUD, 0))).toEqual([
+      { ...NOTHING_MET, partner: 5, stepped: 4, stepLdu: PLATE },
+    ]);
+    expect(meetingOf([at(5, flat, 0, 0)], at(9, raised, STUD, 0))).toEqual([
+      { ...NOTHING_MET, partner: 5, ends: 4 },
+    ]);
+    expect(meetingOf([at(5, raised, 0, 0)], at(9, flat, STUD, 0))).toEqual([
+      { ...NOTHING_MET, partner: 5, ends: 4 },
+    ]);
+    expect(meetingOf([at(5, raised, 0, 0)], at(9, flat, 2 * STUD, 0))).toEqual([]);
+  });
+
+  it("asks its surroundings about cells no road surface holds: a level or taller block ends the road, and lines up with or steps up from the sidewalk studs", () => {
+    const north = { minX: -16, minZ: -17, maxX: 15, maxZ: -17 };
+    expect(meetingOf([], at(9, sixStud, 0, 0), new BlockBeside(42, north, 0))).toEqual([
+      { ...NOTHING_MET, partner: 42, ends: 20, level: 12 },
+    ]);
+    expect(meetingOf([], at(9, sixStud, 0, 0), new BlockBeside(42, north, PLATE))).toEqual([
+      { ...NOTHING_MET, partner: 42, ends: 20, stepped: 12, stepLdu: PLATE },
+    ]);
+  });
+
+  it("asks its surroundings only where no road surface holds the cell beside it, and never about what lies under the held piece", () => {
+    const placed = [at(3, sixStud, 0, 0)];
+    const held = at(9, sixStud, 0, 640);
+    const continued = { ...NOTHING_MET, partner: 3, continues: 20, level: 12 };
+    const under = { minX: -64, minZ: -64, maxX: 64, maxZ: 64 };
+    const south = { minX: -64, minZ: 48, maxX: 64, maxZ: 48 };
+    expect(meetingOf(placed, held, new BlockBeside(42, under, 0))).toEqual([continued]);
+    expect(meetingOf(placed, held, new BlockBeside(42, south, 0))).toEqual([
+      continued,
+      { ...NOTHING_MET, partner: 42, ends: 20, level: 12 },
+    ]);
+  });
+
+  it("finds nothing beside a tiled roof standing on a road plate, whose cells reach past the roof on every side", () => {
+    const roof = surfaceOf(2, 4, () => [5 * PLATE, NO_STUD, 1]);
+    expect(meetingOf([at(3, sixStud, 0, 0)], at(9, roof, 0, 0))).toEqual([]);
+  });
+});
+
+function planCell(square: string): string {
+  return square.split(" ").slice(0, 2).join(" ");
+}
+
+function stepsBeside(network: ReadonlyArray<RoadPlacement>, candidate: RoadPlacement) {
+  const own = squaresOf(candidate);
+  const ownCells = new Set([...own.keys()].map(planCell));
+  const placed = network.map((placement) => squaresOf(placement));
+  const lowestRoad = Math.min(
+    ...[...own]
+      .filter(([, facts]) => facts.startsWith("1 "))
+      .map(([square]) => Number(square.split(" ")[2])),
+  );
+  let stepped = 0;
+  let ended = 0;
+  for (const [square, facts] of own) {
+    const [, , top = 0] = square.split(" ").map(Number);
+    const ownRoad = facts.startsWith("1 ") && top === lowestRoad;
+    for (const [dx, dz] of DIRECTIONS) {
+      const beside = squareBeside(square, dx, dz);
+      if (ownCells.has(planCell(beside)) || placed.some((other) => other.has(beside))) continue;
+      let highest: readonly [number, string] | null = null;
+      for (const other of placed) {
+        if ([...other.keys()].some((held) => planCell(held) === planCell(square))) continue;
+        for (const [held, heldFacts] of other) {
+          if (planCell(held) !== planCell(beside)) continue;
+          const heldTop = Number(held.split(" ")[2]);
+          if (highest === null || heldTop > highest[0]) highest = [heldTop, heldFacts];
+        }
+      }
+      if (highest === null) continue;
+      const rise = highest[0] - top;
+      const studded = !highest[1].endsWith(` ${NO_STUD}`);
+      if (ownRoad && (rise > 0 || !studded)) ended++;
+      else stepped++;
+    }
+  }
+  return { stepped, ended };
+}
+
+function total(partners: ReadonlyArray<PartnerFacts>, key: keyof Omit<PartnerFacts, "stepLdu">) {
+  return partners.reduce((sum, partner) => sum + partner[key], 0);
+}
+
+describe("what a held road piece meets, on seeded layouts", () => {
+  it("splits exactly the cells the fit meets among the placements it names, as continues, level, mismatched or ends, and the cells beside it held only at another height into steps and road dead ends", () => {
+    const random = seeded(31);
+    for (let layout = 0; layout < LAYOUTS_FOR_IDS; layout++) {
+      const placements = randomLayout(random, false);
+      const placed = placements.slice(0, -1);
+      const candidate = placements.at(-1);
+      if (!candidate) throw new Error("a layout has a candidate");
+      const partners = meetingOf(placed, candidate);
+      const fit = fitOf(new RoadNetwork(placed), candidate);
+      const ids = new Set(placed.map((placement) => placement.id));
+      expect(partners.every((partner) => ids.has(partner.partner))).toBe(true);
+      expect(new Set(partners.map((partner) => partner.partner)).size).toBe(partners.length);
+      if (fit.overlappingCells > 0) continue;
+      const steps = stepsBeside(placed, candidate);
+      expect({
+        met:
+          total(partners, "continues") +
+          total(partners, "level") +
+          total(partners, "mismatched") +
+          total(partners, "ends") -
+          steps.ended,
+        mismatched: total(partners, "mismatched"),
+        continues: total(partners, "continues"),
+        stepped: total(partners, "stepped"),
+      }).toEqual({
+        met: fit.metCells,
+        mismatched: fit.mismatchedCells,
+        continues: fit.joinedRoadCells,
+        stepped: steps.stepped,
+      });
     }
   });
 });
