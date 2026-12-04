@@ -8146,6 +8146,98 @@ it("places an import while its studs are checked, offers none of them to the sta
   expect(posesOf(editor)).toEqual(posesPending);
 }, 120_000);
 
+it("counts a kept, unplaced import once across a fill drag of several copies while its reopen stud check is still running, keeping the count through undo and redo", async () => {
+  const repository = new MemoryRepository();
+  const first = await pierEditor(repository);
+  await placer(first.editor, first.backend)(BASEPLATE, 0, 0);
+  await first.editor.importModelFile({
+    name: "my-viaduct-pier.ldr",
+    bytes: new TextEncoder().encode(MY_PIER),
+  });
+  const mine = first.editor.snapshot().modelImport?.item ?? "";
+  await vi.waitFor(() => expect(first.editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await vi.waitFor(() => expect(first.editor.snapshot().world?.save).toBe("saved"));
+
+  let studs: StudsLandLaterImporter | null = null;
+  const { editor, backend } = await pierEditor(repository, {
+    importer: (inThread) => {
+      studs = new StudsLandLaterImporter(inThread);
+      return studs;
+    },
+  });
+  await vi.waitFor(() => expect(listedLabel(editor, mine)).toBe("my-viaduct-pier.ldr"), {
+    timeout: 60_000,
+  });
+  const before = editor.snapshot().studChecks;
+  const placementsBefore = editor.snapshot().placements;
+  await chosen(editor, mine);
+  dragFill(editor, backend, [0, 0], [1300, 10]);
+  const copies = editor.snapshot().placements - placementsBefore;
+  const whilePending = editor.snapshot().studChecks;
+  editor.undo(0);
+  editor.redo(0);
+  const afterUndoRedo = editor.snapshot().studChecks;
+  (studs as StudsLandLaterImporter | null)?.release();
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  expect(copies).toBeGreaterThan(1);
+  expect({ before, whilePending, afterUndoRedo }).toEqual({
+    before: 0,
+    whilePending: 1,
+    afterUndoRedo: 1,
+  });
+}, 120_000);
+
+function pierEditorOnDb(factory: IDBFactory, loads: PierEditorLoads = {}) {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+    const inThread = new InThreadModelImporter(loader, records);
+    bound.rebind(MODEL_IMPORTER).toConstantValue(loads.importer?.(inThread) ?? inThread);
+    bound.rebind(INDEXED_DB).toConstantValue(factory);
+  });
+}
+
+it("counts a kept, unplaced import once when a kit commit places it while its reopen stud check is still running, rather than skipping it", async () => {
+  const factory = new IDBFactory();
+  const first = await pierEditorOnDb(factory);
+  await placer(first.editor, first.backend)(BASEPLATE, 0, 0);
+  await first.editor.importModelFile({
+    name: "my-viaduct-pier.ldr",
+    bytes: new TextEncoder().encode(MY_PIER),
+  });
+  const mine = first.editor.snapshot().modelImport?.item ?? "";
+  await vi.waitFor(() => expect(first.editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  placerNow(first.editor, first.backend)(mine, 0, 256);
+  selectFromSide(first.editor, first.backend, 0, 256);
+  const kitSaved = await first.editor.saveKit("Pier kit", "personal");
+  if (kitSaved === null) throw new Error(`kit not saved: ${first.editor.snapshot().fileError}`);
+  selectFromSide(first.editor, first.backend, 0, 256);
+  first.editor.deleteSelection(0);
+  await vi.waitFor(() => expect(first.editor.snapshot().world?.save).toBe("saved"));
+
+  let studs: StudsLandLaterImporter | null = null;
+  const { editor, backend } = await pierEditorOnDb(factory, {
+    importer: (inThread) => {
+      studs = new StudsLandLaterImporter(inThread);
+      return studs;
+    },
+  });
+  await vi.waitFor(() => expect(listedLabel(editor, mine)).toBe("my-viaduct-pier.ldr"), {
+    timeout: 60_000,
+  });
+  const [heldKit] = editor.snapshot().kits;
+  if (!heldKit) throw new Error("the kit wasn't listed on reopen");
+  const before = editor.snapshot().studChecks;
+  if (!(await editor.placeKit(heldKit.id))) {
+    throw new Error(`placeKit failed: ${editor.snapshot().fileError}`);
+  }
+  clickGround(editor, backend, 0, 256);
+  const whilePending = editor.snapshot().studChecks;
+  (studs as StudsLandLaterImporter | null)?.release();
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  expect({ before, whilePending }).toEqual({ before: 0, whilePending: 1 });
+}, 120_000);
+
 async function checkingImport(
   fetcher: IAssetFetcher = new BundleDirectoryFetcher(),
   served = PLACEABLE_SET,

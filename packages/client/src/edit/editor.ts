@@ -5569,10 +5569,6 @@ export class Editor implements IEditor, IEditedWorld {
     };
     const lifts = lifted.map((model) => ({ placement: model.placement, to: null }));
     this.show(this.history.commit("place", [...lifts, { placement: null, to }]), eventTimeMs);
-    if (this.studsLanding.has(placeable.id) && !this.studChecks.has(placeable)) {
-      this.studChecks.add(placeable);
-      this.update({ studChecks: this.studChecks.size });
-    }
   }
 
   private historyView(): HistoryView {
@@ -5759,12 +5755,18 @@ export class Editor implements IEditor, IEditedWorld {
     for (const model of view.removed) this.unsearchable(model);
     for (const model of view.added) this.searchable(model);
     const { added } = view;
+    let studCheckAdded = false;
     for (let i = 0; i < added.length; i++) {
       const placeable = added[i]?.placeable;
       if (!placeable || this.seenEarlier(added, i, placeable)) continue;
       this.requestMeshes(placeable);
       this.requestFarModel(placeable);
+      if (this.studsLanding.has(placeable.id) && !this.studChecks.has(placeable)) {
+        this.studChecks.add(placeable);
+        studCheckAdded = true;
+      }
     }
+    if (studCheckAdded) this.update({ studChecks: this.studChecks.size });
     const track = this.applyTrackChange(edit.track);
     this.noteUse(edit, used);
     const worldChanged = edit.changes.length > 0 || (!trackChanged && !documentOnly);
