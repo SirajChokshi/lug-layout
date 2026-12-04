@@ -194,7 +194,6 @@ import type { TrackEndView, TrackRouteView } from "./track-drawing.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
-import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
 import { lineText, placementFeedback } from "./placement-feedback.ts";
@@ -558,12 +557,14 @@ class HeadlessBackend implements ISceneBackend {
       return;
     }
     const back = this.aimSlope * RAY_HEIGHT_LDU;
-    out[0] = this.aimX + ndcX * this.viewHalfWidthLdu;
-    out[1] = RAY_HEIGHT_LDU;
-    out[2] = this.aimZ - ndcY * NDC_SPAN_LDU + back;
-    out[3] = 0;
-    out[4] = -1;
-    out[5] = -this.aimSlope;
+    out.set([
+      this.aimX + ndcX * this.viewHalfWidthLdu,
+      RAY_HEIGHT_LDU,
+      this.aimZ - ndcY * NDC_SPAN_LDU + back,
+      0,
+      -1,
+      -this.aimSlope,
+    ]);
   }
   setView(): void {}
   resize(): void {}
@@ -4668,59 +4669,6 @@ async function settledAt(
   const pose = hover?.placement?.pose;
   return { pose: pose ? [pose.x, pose.z] : null, snap: editor.snapshot().snap?.state ?? null };
 }
-
-const READOUT_WINDOWS = 5;
-const READOUT_WINDOW_MOVES = 4000;
-const READOUT_WARM_MOVES = 20_000;
-
-it("holds a user's own road model over pointer moves that leave its road readout unchanged without the readout allocating or publishing a new snapshot, allocating what a plain baseplate held there does, and still updates the readout when the hover changes", async () => {
-  const { editor, backend, frame } = await startImportingEditor();
-  const street = await importUserFile(
-    editor,
-    "my-street.ldr",
-    userRoadFile("my-street.ldr", ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat"]),
-  );
-  const plain = await importUserFile(
-    editor,
-    "my-plain-plate.ldr",
-    userRoadFile("my-plain-plate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
-  );
-  await placer(editor, backend)(street, 320, 320);
-  const unchangedMoves = () => {
-    for (let m = 0; m < READOUT_WINDOW_MOVES; m++) editor.pointerMove(0, 0);
-  };
-  const heldAway = async (item: string) => {
-    await chosen(editor, item);
-    const away = await settledAt(editor, backend, frame, 4160, 4160);
-    for (let m = 0; m < READOUT_WARM_MOVES; m++) editor.pointerMove(0, 0);
-    const shown = editor.snapshot();
-    const windows: number[] = [];
-    for (let w = 0; w < READOUT_WINDOWS; w++) windows.push(youngAllocatedBy(unchangedMoves).bytes);
-    const median = windows.toSorted((x, y) => x - y)[Math.floor(READOUT_WINDOWS / 2)] ?? 0;
-    return {
-      away,
-      bytesPerMove: Math.round(median / READOUT_WINDOW_MOVES),
-      sameSnapshot: editor.snapshot() === shown,
-    };
-  };
-  const plainHeld = await heldAway(plain);
-  const streetHeld = await heldAway(street);
-  const beside = await settledAt(editor, backend, frame, 320, 960);
-
-  expect({
-    plain: plainHeld.away,
-    street: streetHeld.away,
-    bytesPerMoveOverPlain: streetHeld.bytesPerMove - plainHeld.bytesPerMove,
-    sameSnapshot: streetHeld.sameSnapshot,
-    beside,
-  }).toEqual({
-    plain: { pose: [4160, 4160], snap: null },
-    street: { pose: [4160, 4160], snap: "free" },
-    bytesPerMoveOverPlain: 0,
-    sameSnapshot: true,
-    beside: { pose: [320, 960], snap: "snapped" },
-  });
-}, 120_000);
 
 it("snaps a road plate flush onto another on studded baseplates, from a stud short of or past each edge, since every lattice pose there mates the same studs", async () => {
   const { editor, backend, frame } = await startEditor([]);

@@ -304,6 +304,7 @@ import {
   type RestingHeights,
   type RoadSnap,
 } from "./road-snap.ts";
+import { readsAlike, type ShownRoadReadout } from "./road-readout.ts";
 import { LiveRoads, roadPlacementOf } from "./live-roads.ts";
 import { quarterTurned, type TurnDirection } from "./turn.ts";
 import {
@@ -1289,27 +1290,6 @@ class FixedHeight implements RestingHeights {
   restingYLdu(): number {
     return this.yLdu;
   }
-}
-
-interface ShownRoadReadout extends RoadSnapView {
-  readonly equalCells: number;
-}
-
-function readsAlike(
-  shown: ShownRoadReadout,
-  state: RoadSnapState,
-  fit: RoadFit,
-  overlapping: number,
-): boolean {
-  return (
-    shown.state === state &&
-    shown.metCells === fit.metCells &&
-    shown.equalCells === fit.equalCells &&
-    shown.joinedCells === fit.joinedCells &&
-    shown.joinedRoadCells === fit.joinedRoadCells &&
-    shown.mismatchedCells === fit.mismatchedCells &&
-    shown.overlappingCells === overlapping
-  );
 }
 
 interface KeptRoadSnap {
