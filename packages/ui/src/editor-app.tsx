@@ -383,6 +383,7 @@ export function EditorApp({
         play={play}
         paletteDrag={palette.drag}
         options={options}
+        tablePress={snapshot.mode === "table" ? snapshot.tablePress : null}
       />
       <NoteTexts notes={notes} />
       <SceneLabels editor={editor} snapshot={snapshot} />

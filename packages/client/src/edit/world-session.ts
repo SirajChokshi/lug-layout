@@ -123,6 +123,10 @@ function restoredWorldText(name: string): string {
   return `This browser cleared the saved copy of ${name}. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.`;
 }
 
+function importedFileStoreFailure(file: string, error: unknown): string {
+  return `${file} was added, but it couldn't be stored on this device (${errorText(error)}), so this world can't reopen with it after a reload. Export the world while this tab holds it.`;
+}
+
 function modelImportFailureKey(fileName: string): string {
   return `model import ${fileName}`;
 }
@@ -310,14 +314,25 @@ function importRetry(error: unknown): { readonly retry?: ImportRetry } {
     : {};
 }
 
+function partLibraryFailed(error: unknown): error is PartLibraryUnanswered | PartLibraryUnserved {
+  return error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved;
+}
+
 export function modelImportFailure(error: unknown): string {
   if (error instanceof ImportCancelled) return "you cancelled the import";
-  if (error instanceof PartLibraryUnserved && error.busy)
+  if (error instanceof PartLibraryUnserved && error.busy) {
     return `${error.message}. Try again in a minute`;
-  if (error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved) {
-    return `${error.message}. Try again`;
   }
-  return `model import failed: ${errorText(error)}`;
+  return partLibraryFailed(error) ? `${error.message}. Try again` : errorText(error);
+}
+
+function retryText(error: unknown): string {
+  if (error instanceof PartLibraryUnserved && error.busy) return " Try again in a minute.";
+  return partLibraryFailed(error) ? " Try again." : "";
+}
+
+export function modelImportFailureSentence(file: string, error: unknown): string {
+  return `Couldn't import ${file}: ${errorText(error)}.${retryText(error)}`;
 }
 
 const FILE_ACTIONS = {
@@ -1880,16 +1895,25 @@ export class WorldSession implements IWorldSession {
       if (this.state.storageError === null && stored?.number === undefined) {
         void this.fileAction(
           "model import",
-          () => this.repository.putImportedFile(file),
+          () => this.storeImportedFile(file, input.name),
           true,
           false,
-          undefined,
+          (error) => importedFileStoreFailure(input.name, error),
           failureKey,
-          { name: `Keep ${input.name} on this device`, done: "Kept" },
+          SAVE,
         );
       }
     }
     return placed;
+  }
+
+  private async storeImportedFile(file: LibraryImport, name: string): Promise<void> {
+    try {
+      await this.repository.putImportedFile(file);
+    } catch (error) {
+      this.warnWhileOpen(importedFileStoreFailure(name, error));
+      throw error;
+    }
   }
 
   async addFrameVariant(

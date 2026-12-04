@@ -135,6 +135,7 @@ export class NoticeService implements INotices {
   private catalogError: string | null = null;
   private frameRefusal: string | null = null;
   private toldOutcome = 0;
+  private errorBeforeImportOutcome = false;
 
   private readonly cancelImport: NoticeAction;
 
@@ -157,7 +158,9 @@ export class NoticeService implements INotices {
   }
 
   dismiss(id: number): void {
-    if (!this.shown.some((notice) => notice.id === id)) return;
+    const dismissed = this.shown.find((notice) => notice.id === id);
+    if (dismissed === undefined) return;
+    if (dismissed.source === "outcome") this.errorBeforeImportOutcome = false;
     this.shown = this.shown.filter((notice) => notice.id !== id);
     this.changed();
   }
@@ -168,16 +171,33 @@ export class NoticeService implements INotices {
       return;
     }
     this.toldOutcome = latest.serial;
-    this.show("outcome", { tone: outcomeTone(latest), text: spokenText(latest.text) });
+    const tone = outcomeTone(latest);
+    if (this.errorBeforeImportOutcome && tone !== "error") {
+      this.errorBeforeImportOutcome = false;
+      return;
+    }
+    this.errorBeforeImportOutcome = tone === "error" && this.importUnreported();
+    this.show("outcome", { tone, text: spokenText(latest.text) });
     this.changed();
+  }
+
+  private importUnreported(): boolean {
+    return this.modelImport !== null && this.modelImport.outcome === undefined;
   }
 
   private notice({ modelImport, catalogError, frameRefusal }: EditorSnapshot): void {
     const before = this.shown;
     if (modelImport !== this.modelImport) {
+      const started =
+        modelImport?.status === "importing" &&
+        (this.modelImport?.status !== "importing" || this.modelImport.file !== modelImport.file);
       this.modelImport = modelImport;
       const progress = modelImport !== null && !settled(modelImport);
       const cancellable = modelImport?.status === "importing";
+      if (started) {
+        this.errorBeforeImportOutcome = false;
+        this.show("outcome", null);
+      }
       this.show(
         "model-import",
         progress
