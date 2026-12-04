@@ -462,7 +462,7 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
             .iter()
             .enumerate()
             .filter(|(index, _)| reached.contains(index))
-            .map(|(_, section)| section.header.clone())
+            .map(|(_, section)| section.header.with_shown_title(&section.name))
             .collect(),
         instances,
         submodels,

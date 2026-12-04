@@ -42,3 +42,24 @@ it("says no instance is drawn when the import was refused, and how many are when
 
   expect({ refused, placed }).toEqual({ refused: "0 of 4", placed: "4 of 4" });
 });
+
+it("titles a file whose header has only a Name line by that name, never by an empty line", () => {
+  const report = {
+    ...SIGNAL_CABIN,
+    fileName: "my-named-part.ldr",
+    sections: [
+      {
+        name: "my-named-part.dat",
+        title: "",
+        author: "lug-layout test",
+        license: null,
+        ldrawOrg: null,
+      },
+    ],
+  } as ImportReport;
+  const { container } = render(
+    createElement(ImportReportDetails, { report, studio: null, refused: false }),
+  );
+
+  expect(container.querySelector(".module-title")?.textContent).toBe("my-named-part.dat");
+});
