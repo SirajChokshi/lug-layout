@@ -463,6 +463,16 @@ function disposeInstancedChildren(layer: Group): void {
   }
 }
 
+function disposeDescendants(root: Object3D): void {
+  const { children } = root;
+  for (let c = 0; c < children.length; c++) {
+    const child = children[c];
+    if (!child) continue;
+    child.dispose();
+    disposeDescendants(child);
+  }
+}
+
 const LOOKUP_TEXEL_FLOATS = 4;
 const LUMINANCE_FULL = 255;
 
@@ -1132,6 +1142,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.clearChunks();
     this.studBases = new StudBasisTable();
     this.uploadedStudBases = 0;
+    for (const node of this.farModelList) disposeDescendants(node.group);
     this.farModelHolders.clear();
     this.farModelNodes.clear();
     this.farModelPlacements.clear();
@@ -1827,7 +1838,10 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   ): Anchored[] {
     for (let i = boxes.length; i < shown.length; i++) {
       const extra = shown[i];
-      if (extra) group.remove(extra.object);
+      if (!extra) continue;
+      group.remove(extra.object);
+      extra.object.dispose();
+      disposeDescendants(extra.object);
     }
     return boxes.map((box, i) => {
       const reused = shown[i]?.object;
@@ -2563,6 +2577,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     const existing = this.farModelNodes.get(id);
     if (existing) {
       this.farModelHolders.remove(existing.group);
+      disposeDescendants(existing.group);
       this.farModelNodes.delete(id);
       this.farModelList = this.farModelList.filter((node) => node !== existing);
     }
