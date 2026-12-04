@@ -87,6 +87,7 @@ footer {
   --centre-left: calc(var(--library-reach) + var(--panel-gap));
   --centre-right: calc(var(--side-column) + var(--panel-gap));
   --scale-bar-block: 36px;
+  --tool-hud-block: 0px;
   --target-floor: 24px;
 }
 

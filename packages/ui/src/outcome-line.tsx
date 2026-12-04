@@ -25,7 +25,7 @@ export function OutcomeLine({ outcomes }: { readonly outcomes: IOutcomes }) {
   }, [latest]);
   const shown = latest !== null && latest.serial !== expired ? latest : null;
   return (
-    <>
+    <div className="tool-outcome-overlay">
       <span className="tool-outcome-reserve" aria-hidden="true">
         {RESERVED_ROW}
       </span>
@@ -46,6 +46,6 @@ export function OutcomeLine({ outcomes }: { readonly outcomes: IOutcomes }) {
           </span>
         )}
       </p>
-    </>
+    </div>
   );
 }
