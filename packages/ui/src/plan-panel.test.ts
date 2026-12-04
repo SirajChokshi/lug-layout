@@ -255,6 +255,35 @@ it("renames the plan in place on Enter or blur, and keeps its name on Escape or 
   ]);
 });
 
+it("moves focus to the Plan section's summary, naming the new plan, after New plan here, and not again on switching back to it", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  renderPanel(container);
+
+  fireEvent.click(screen.getByRole("button", { name: "New plan here" }));
+  const afterFirst = {
+    tag: document.activeElement?.tagName,
+    glance: document.activeElement?.querySelector(".plan-glance")?.textContent?.split(" · ")[0],
+  };
+  fireEvent.click(screen.getByRole("button", { name: "New plan here" }));
+  const afterSecond = document.activeElement
+    ?.querySelector(".plan-glance")
+    ?.textContent?.split(" · ")[0];
+  const [first] = plans.plans();
+  screen.getByRole("button", { name: "New plan here" }).focus();
+  act(() => plans.activatePlan(first?.id ?? ""));
+
+  expect({
+    afterFirst,
+    afterSecond,
+    afterSwitch: document.activeElement?.textContent,
+  }).toEqual({
+    afterFirst: { tag: "SUMMARY", glance: "Plan 1" },
+    afterSecond: "Plan 2",
+    afterSwitch: "New plan here",
+  });
+});
+
 it("names each table, table type, obstacle and aisle's group after its own heading, so a field is that item's and not just the first one's", () => {
   const container = clientContainer();
   const plans = container.get(PLAN_SERVICE);
