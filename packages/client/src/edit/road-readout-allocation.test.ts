@@ -181,14 +181,16 @@ it("holds a user's own road model over pointer moves that leave its road readout
     placed: editor.snapshot().placements,
     plain: plainHeld.away,
     street: streetHeld.away,
-    bytesPerMoveOverPlain: Math.round(streetHeld.bytesPerMove - plainHeld.bytesPerMove),
+    bytesPerMoveApartFromPlain: Math.abs(
+      Math.round(streetHeld.bytesPerMove - plainHeld.bytesPerMove),
+    ),
     sameSnapshot: streetHeld.sameSnapshot,
     beside,
   }).toEqual({
     placed: 1,
     plain: { pose: [4160, 4160], snap: null },
     street: { pose: [4160, 4160], snap: "free" },
-    bytesPerMoveOverPlain: 0,
+    bytesPerMoveApartFromPlain: 0,
     sameSnapshot: true,
     beside: { pose: [320, 960], snap: "snapped" },
   });
