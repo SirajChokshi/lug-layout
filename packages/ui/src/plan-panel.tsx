@@ -1169,10 +1169,23 @@ function NotMadeChecks({
   );
 }
 
-function verdictClass(verdict: PlanVerdict, tally: IssueTally): string {
-  if (verdict.kind === "buildable") return "plan-ok";
-  if (verdict.kind === "waiting" && tally.errors === 0) return "plan-unchecked";
-  return tallyClass(tally);
+function verdictClass(verdict: PlanVerdict): string {
+  switch (verdict.kind) {
+    case "buildable":
+      return "plan-ok";
+    case "waiting":
+      return verdict.tally.errors + verdict.tally.warnings === 0
+        ? "plan-unchecked"
+        : "plan-warnings";
+    case "toFix":
+      return verdict.tally.errors > 0 ? "plan-errors" : "plan-warnings";
+    case "unchecked":
+      return "plan-errors";
+    default: {
+      const unhandled: never = verdict;
+      throw new Error(`unhandled verdict ${String(unhandled)}`);
+    }
+  }
 }
 
 function PlanChecks({
@@ -1203,7 +1216,7 @@ function PlanChecks({
       <h3>
         Plan rules:{" "}
         <span
-          className={verdictClass(verdict, tally)}
+          className={verdictClass(verdict)}
           data-plan-verdict={verdict.kind}
           data-plan-errors={tally.errors}
           data-plan-warnings={tally.warnings}
