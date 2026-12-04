@@ -8,5 +8,8 @@ publish.workspace = true
 libm.workspace = true
 num-bigint.workspace = true
 
+[build-dependencies]
+brick-tablegen.workspace = true
+
 [lints]
 workspace = true

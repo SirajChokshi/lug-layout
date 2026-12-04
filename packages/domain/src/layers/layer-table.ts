@@ -25,6 +25,8 @@ export interface CreatedLayer {
   readonly id: number;
 }
 
+export const DEFAULT_NOTES_LAYER_NAME = "Notes";
+
 const HIDDEN = 1;
 const LOCKED = 2;
 
@@ -58,6 +60,7 @@ function trimmedName<T extends LayerPatch>(patch: T): T {
 
 export class LayerTable {
   static readonly base: LayerTable = new LayerTable([BASE_LAYER]);
+  static readonly defaults: LayerTable = LayerTable.base.withDefaultLayers();
 
   private readonly byId: ReadonlyMap<number, LayerRecordV2>;
   private readonly flags: Uint8Array;
@@ -82,6 +85,12 @@ export class LayerTable {
 
   isLocked(id: number): boolean {
     return ((this.flags[id] ?? 0) & LOCKED) !== 0;
+  }
+
+  withDefaultLayers(): LayerTable {
+    if (this.layers.some((layer) => layer.kind === "notes")) return this;
+    const notes = this.created(DEFAULT_NOTES_LAYER_NAME, "notes");
+    return notes.ok ? notes.value.table : this;
   }
 
   created(name: string, kind: LayerKind): Decoded<CreatedLayer> {
