@@ -29,6 +29,7 @@ import type { Issue } from "@brr/schema/decode";
 import type { TrackRecordV2 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
 import type { IConnectorTables } from "../connect/connector-tables.ts";
+import { HeldTrackTurns, type HeldTrackTurn } from "../connect/held-track-turn.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import {
   heldPieces,
@@ -134,7 +135,7 @@ export interface UnsupportedTrack {
 
 export type TrackBundle = Pick<
   BundleIndex,
-  "trackCatalog" | "trackShapes" | "levelCrossing" | "compiler"
+  "trackCatalog" | "trackShapes" | "trackBrushes" | "levelCrossing" | "compiler"
 >;
 
 interface CrossingInputs {
@@ -156,6 +157,7 @@ export interface ITrackWorld extends PlanTrackSource {
   syncModelTrack(): boolean;
   modelTrack(placeable: Placeable): ModelTrackEnds | null;
   withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T;
+  heldTrackTurn(placeable: Placeable, rot: number): HeldTrackTurn | null;
   carriedParts(placeable: Placeable): ReadonlySet<number>;
   carriedTrackAt(placeable: Placeable, handle: PlacementHandle): CarriedTrackParts | null;
   carriedModels(): ReadonlyArray<PlacedModel>;
@@ -232,6 +234,7 @@ export class TrackWorld implements ITrackWorld {
   private libraryPlaced: ReadonlyArray<PlacedTrackSubPart> = [];
   private derivedCatalog: TrackCatalog | null = null;
   private readonly carriedPartSets = new WeakMap<ModelTrackEnds, ReadonlySet<number>>();
+  private readonly heldTurns = new WeakMap<ModelTrackEnds, HeldTrackTurns>();
   private readonly exactTrackParts = new Map<string, ReadonlySet<number>>();
   private heldTrackModels: ReadonlyArray<PlacedModel> = [];
   private readonly heldRanges = new Map<PlacedModel, readonly [number, number]>();
@@ -499,6 +502,17 @@ export class TrackWorld implements ITrackWorld {
       this.modelTracks.set(placeable, track);
     }
     return track;
+  }
+
+  heldTrackTurn(placeable: Placeable, rot: number): HeldTrackTurn | null {
+    const track = this.modelTrack(placeable);
+    if (!track || (track.pieces.length === 0 && track.runs.length === 0)) return null;
+    let turns = this.heldTurns.get(track);
+    if (!turns) {
+      turns = new HeldTrackTurns(track, WORLD_TRACK_FRAME.id + 1);
+      this.heldTurns.set(track, turns);
+    }
+    return turns.at(rot);
   }
 
   private adoptDerived(pieces: ReadonlyArray<TrackPiece>): void {
@@ -843,6 +857,7 @@ export class TrackWorld implements ITrackWorld {
       this.closureEngine,
     );
     drawing.adoptPieces(this.derived);
+    if (this.track) drawing.useSystem(this.track.activeSystem);
     return drawing;
   }
 
