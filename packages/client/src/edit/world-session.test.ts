@@ -18,18 +18,21 @@ import {
   type RebaseEvent,
 } from "@brr/render";
 import type { Decoded, Issue } from "@brr/schema/decode";
-import type { PlanArchive } from "@brr/schema/plan";
+import { planManifest, type PlanArchive } from "@brr/schema/plan";
 import {
   BASE_LAYER,
   BASE_LAYER_ID,
   DEFAULT_WORLD_DOCUMENT,
   WORLD_NAME_MAX_LENGTH,
+  importRef,
   noteShardEntry,
   noteShards,
   shardEntry,
   shardName,
   worldManifest,
   worldShards,
+  worldShardsV1,
+  type ImportedFile,
   type LayerRecordV2,
   type NoteShardV2,
   type PlacementRecordV2,
@@ -41,11 +44,11 @@ import {
 } from "@brr/schema/world";
 import {
   ASSET_CACHE,
-  contentSha256,
   IMPORT_DATABASE,
   INDEXED_DB,
   PERSISTENT_STORAGE,
   WORLD_REPOSITORY,
+  contentSha256,
   type IAssetCache,
   type IWorldRepository,
   type LibraryImport,
@@ -255,6 +258,10 @@ class BaseplateWorld implements IEditedWorld {
     throw new Error("this test counts no parts");
   }
 
+  bomRevision(): number {
+    return 0;
+  }
+
   planSheetShapes(): PlanSheetShapes {
     throw new Error("this test draws no plan sheet");
   }
@@ -380,8 +387,8 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     this.worlds.delete(id);
   }
 
-  async putImportedFile(file: LibraryImport): Promise<void> {
-    this.imports.set(file.sha256, file);
+  async putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void> {
+    for (const file of files) this.imports.set(file.sha256, file);
   }
 
   async importedFile(sha256: string): Promise<StoredImport | undefined> {
@@ -688,7 +695,7 @@ it("compacts the user's model files stored as whole archives in idle time after 
   const repository = container.get(WORLD_REPOSITORY);
   const bytes = new TextEncoder().encode("0 My shed\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n");
   const shed = { sha256: await contentSha256(bytes), name: "my-shed.ldr", bytes, number: 1 };
-  await repository.putImportedFile(shed);
+  await repository.putImportedFiles([shed]);
   await storeTheOldWay(factory, shed);
   const session = container.get(WORLD_SESSION);
 
@@ -718,9 +725,14 @@ it("compacts the user's model files stored as whole archives in idle time after 
 interface IndexedDbTab {
   readonly origin?: IDBFactory;
   readonly storage?: (stored: IWorldRepository) => IWorldRepository;
+  readonly edited?: BaseplateWorld;
 }
 
-async function sessionOnIndexedDb({ origin = new IDBFactory(), storage }: IndexedDbTab = {}) {
+async function sessionOnIndexedDb({
+  origin = new IDBFactory(),
+  storage,
+  edited = new BaseplateWorld(),
+}: IndexedDbTab = {}) {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
   container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
@@ -735,10 +747,125 @@ async function sessionOnIndexedDb({ origin = new IDBFactory(), storage }: Indexe
   const session = container.get(WORLD_SESSION);
   const repository = container.get(WORLD_REPOSITORY);
   const layers = container.get(LAYER_SERVICE);
-  const edited = new BaseplateWorld();
   await session.start(edited, "test");
   return { session, repository, layers, edited, container };
 }
+
+class CountingIndexedDb extends IDBFactory {
+  private readonly opened: string[] = [];
+
+  override open(name: string, version?: number): IDBOpenDBRequest {
+    this.opened.push(name);
+    return super.open(name, version);
+  }
+
+  opens(name: string): number {
+    return this.opened.filter((opened) => opened === name).length;
+  }
+}
+
+class PlanOpeningWorld extends BaseplateWorld {
+  importOpensWhenPlaced = Number.NaN;
+  private readonly importOpens: () => number;
+
+  constructor(importOpens: () => number) {
+    super();
+    this.importOpens = importOpens;
+  }
+
+  override async addImportedModel(): Promise<ModelFileOutcome> {
+    return { kind: "added", item: "imported" };
+  }
+
+  override async addPlan(): Promise<PlanOpening> {
+    this.importOpensWhenPlaced = this.importOpens();
+    return { kind: "opened" };
+  }
+}
+
+const utf8 = new TextEncoder();
+
+async function customModel(name: string, bricks: number): Promise<ImportedFile> {
+  const lines = [`0 ${name}, ${bricks} bricks`];
+  for (let i = 0; i < bricks; i++) {
+    lines.push(`1 4 ${(i % 32) * 20} ${-24 * Math.floor(i / 32)} 0 1 0 0 0 1 0 0 0 1 3001.dat`);
+  }
+  const bytes = utf8.encode(`${lines.join("\n")}\n`);
+  return { sha256: await contentSha256(bytes), name, bytes };
+}
+
+function planCarrying(files: ReadonlyArray<ImportedFile>): PlanArchive {
+  const shards = worldShardsV1(
+    files.map((file, i) => ({
+      ref: importRef(file.sha256),
+      color: 0,
+      x: i * BASEPLATE_LDU,
+      z: 0,
+      yPlates: 0,
+      rot: 0,
+    })),
+    [],
+  );
+  const plan = {
+    name: "Show floor",
+    originChunkX: 0,
+    originChunkZ: 0,
+    maxOverhangMm: 0,
+    maxReachMm: 700,
+    footprint: { roomWidthMm: 4800, roomDepthMm: 3000, tables: [], obstacles: [] },
+  };
+  return {
+    manifest: planManifest(
+      { bundleVersion: "test", plan, disclaimer: "disclaimer" },
+      shards.map(shardEntry),
+    ),
+    shards,
+    credits: "credits",
+    outputs: { "plan.svg": "<svg/>", "parts.csv": "", "bricklink.xml": "", "rebrickable.csv": "" },
+    imports: files,
+  };
+}
+
+describe("plan files", () => {
+  it("stores every model file an opened plan carries over one connection, each numbered and holding only its own bytes", async () => {
+    const indexedDb = new CountingIndexedDb();
+    const edited = new PlanOpeningWorld(() => indexedDb.opens(IMPORT_DATABASE));
+    const { session, repository } = await sessionOnIndexedDb({ edited, origin: indexedDb });
+    const files = await Promise.all([
+      customModel("my-station.mpd", 20_000),
+      customModel("my-module.ldr", 9_000),
+      customModel("my-cottage.ldr", 30),
+      customModel("my-module.ldr", 12_000),
+      customModel("my-yard.ldr", 15_000),
+    ]);
+
+    const opened = await session.openPlan(repository.packPlanArchive(planCarrying(files)));
+    const importOpensToStore = indexedDb.opens(IMPORT_DATABASE) - edited.importOpensWhenPlaced;
+    const stored = await Promise.all(files.map((file) => repository.importedFile(file.sha256)));
+
+    expect({
+      opened,
+      fileError: session.view().fileError,
+      importOpensToStore,
+      numbered: stored.map((file) => `${file?.name} ${file?.number}`).toSorted(),
+      storedAsCarried: stored.map((file) => file?.bytes),
+      storedBufferBytes: stored.map((file) => file?.bytes.buffer.byteLength),
+    }).toEqual({
+      opened: true,
+      fileError: null,
+      importOpensToStore: 1,
+      numbered: [
+        "my-cottage.ldr 1",
+        "my-module.ldr 1",
+        "my-module.ldr 2",
+        "my-station.mpd 1",
+        "my-yard.ldr 1",
+      ],
+      storedAsCarried: files.map((file) => file.bytes),
+      storedBufferBytes: files.map((file) => file.bytes.byteLength),
+    });
+  });
+});
 
 const SHOW: WorldHeader = {
   name: "Show",
