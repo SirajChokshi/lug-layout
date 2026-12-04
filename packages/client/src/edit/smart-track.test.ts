@@ -5,7 +5,14 @@ import {
   type IPartBundleLoader,
   type PartBundle,
 } from "@brr/catalog";
-import { NO_END, PlanDelta, TRACK_SEGMENT, crossingOf, turnoutOf } from "@brr/domain";
+import {
+  NO_END,
+  PlanDelta,
+  TRACK_SEGMENT,
+  crossingOf,
+  turnoutOf,
+  type PlanRegionContext,
+} from "@brr/domain";
 import {
   STUD_LDU,
   planeHypot,
@@ -60,6 +67,8 @@ const RAISED_PLATES = 8;
 const RAISED_STRAIGHTS = 6;
 const USERS_YARD_PLATES = -1;
 const SEAM_STUDS = 50;
+const MIDWAY_STUDS = 48;
+const SEAM_BEFORE_MIDWAY_STUDS = 46;
 
 class BundleDirectoryFetcher implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {
@@ -74,12 +83,16 @@ class BundleDirectoryFetcher implements IAssetFetcher {
 
 let bundle: PartBundle;
 let loader: IPartBundleLoader;
-const container = new Container();
 
-beforeAll(async () => {
+function clientContainer(): Container {
+  const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
-  loader = container.get(PART_BUNDLE_LOADER);
+  return container;
+}
+
+beforeAll(async () => {
+  loader = clientContainer().get(PART_BUNDLE_LOADER);
   bundle = await loader.load("standard", (part) => part.role === "track");
 });
 
@@ -818,44 +831,66 @@ it(
   TIMEOUT_MS,
 );
 
-it(
-  "ranks a fit wholly on one table above a closer one that straddles a seam between two tables, on a generated line and on a user's own layout",
-  async () => {
-    const layouts: ReadonlyArray<(layout: TrackDrawing) => Promise<unknown>> = [
-      (layout) => {
-        layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
-        return Promise.resolve();
-      },
-      usersYardLaid,
-    ];
-    const plans = container.get(PLAN_SERVICE);
-    plans.drawTable(studRect(-200, -60, SEAM_STUDS, 60));
-    plans.drawTable(studRect(SEAM_STUDS, -60, 300, 60));
-    const regions = plans.tableRegions();
-    const crossingsAt = async (tables: boolean) => {
-      const centres: number[] = [];
-      for (const lay of layouts) {
-        const layout = drawing(true);
-        await lay(layout);
-        if (tables) layout.aimTables(regions);
-        const crossed = stroke(
-          layout,
-          polyline([
-            [SEAM_STUDS, 40],
-            [SEAM_STUDS + 0.3, 8],
-            [SEAM_STUDS, -20],
-          ]),
-        );
-        const crossing = crossed.outcome.change.lay.find((at) =>
-          isCrossing(bundle.trackCatalog.pieces[at.piece]?.id ?? ""),
-        );
-        centres.push(crossing ? layout.laidPieceView(crossing.index).xLdu / STUD_LDU : Number.NaN);
-      }
-      return centres;
-    };
+function tablesSplitAt(seamStuds: number): ReadonlyArray<PlanRegionContext> {
+  const plans = clientContainer().get(PLAN_SERVICE);
+  plans.drawTable(studRect(-200, -60, seamStuds, 60));
+  plans.drawTable(studRect(seamStuds, -60, 300, 60));
+  return plans.tableRegions();
+}
 
-    expect(await crossingsAt(false)).toEqual([56, 56]);
-    expect(await crossingsAt(true)).toEqual([40, 40]);
+const LINE_AND_USERS_YARD: ReadonlyArray<(layout: TrackDrawing) => Promise<unknown>> = [
+  (layout) => {
+    layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
+    return Promise.resolve();
+  },
+  usersYardLaid,
+];
+
+async function crossingCentres(
+  regions: ReadonlyArray<PlanRegionContext> | null,
+  points: ReadonlyArray<StudPoint>,
+): Promise<ReadonlyArray<number>> {
+  const centres: number[] = [];
+  for (const lay of LINE_AND_USERS_YARD) {
+    const layout = drawing(true);
+    await lay(layout);
+    if (regions) layout.aimTables(regions);
+    const crossed = stroke(layout, polyline(points));
+    const crossing = crossed.outcome.change.lay.find((at) =>
+      isCrossing(bundle.trackCatalog.pieces[at.piece]?.id ?? ""),
+    );
+    centres.push(crossing ? layout.laidPieceView(crossing.index).xLdu / STUD_LDU : Number.NaN);
+  }
+  return centres;
+}
+
+it(
+  "never lays a crossing further from the stroke to keep it off a seam: a stroke drawn over the seam between a user's own tables crosses where it was drawn, across the seam, on a generated line and on a user's own layout",
+  async () => {
+    const overTheSeam: ReadonlyArray<StudPoint> = [
+      [SEAM_STUDS, 40],
+      [SEAM_STUDS + 0.3, 8],
+      [SEAM_STUDS, -20],
+    ];
+
+    expect(await crossingCentres(null, overTheSeam)).toEqual([56, 56]);
+    expect(await crossingCentres(tablesSplitAt(SEAM_STUDS), overTheSeam)).toEqual([56, 56]);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "ranks a fit wholly on one table first when it's as close to the stroke as the best fit straddling a seam, so a stroke midway between two crossing fits takes the one clear of the seam, whichever side the seam is on, on a generated line and on a user's own layout",
+  async () => {
+    const midway: ReadonlyArray<StudPoint> = [
+      [MIDWAY_STUDS, 40],
+      [MIDWAY_STUDS, -20],
+    ];
+
+    expect(await crossingCentres(tablesSplitAt(SEAM_STUDS), midway)).toEqual([40, 40]);
+    expect(await crossingCentres(tablesSplitAt(SEAM_BEFORE_MIDWAY_STUDS), midway)).toEqual([
+      56, 56,
+    ]);
   },
   TIMEOUT_MS,
 );

@@ -14740,7 +14740,7 @@ it("warns while track is drawn on from a user's own track file, or a switch is h
 const BEHIND_THE_RUN_LDU = -240;
 const PAST_THE_TABLE_FRONT_LDU = 1120;
 
-it("with Smart track on, a stroke drawn along a table seam across the run drawn off a user's own track file and on past the tables' front lays the catalog crossing wholly on one table, in place of a straight clear of the seam, rather than across it, and while drawing the hint says what it replaces and how many pieces would overhang the tables, which the plan then lists exactly, leaving only the run's own straight at the seam across it", async () => {
+it("with Smart track on, a stroke across the run drawn off a user's own track file at a table seam and on past the tables' front lays the catalog crossing in place of the straight there, and while drawing the hint says what it replaces, then how many pieces would overhang the tables and cross a seam, which the plan then lists exactly", async () => {
   const { editor, backend, acrossTheSeam, overhanging } = await runDrawnAcrossASeam();
   const before = laidRefs(editor);
   let drawing: { title: string; detail: string | null } | null = null;
@@ -14757,14 +14757,18 @@ it("with Smart track on, a stroke drawn along a table seam across the run drawn 
   expect(editor.snapshot().track?.smart).toBe(true);
   expect(drawing).toEqual({
     title: "Laying 4 pieces",
-    detail: "replaces 1 piece; 1 piece would overhang the tables",
+    detail: "replaces 1 piece; 1 piece would overhang the tables; 3 pieces would cross a seam",
   });
   expect({
     crossings: laid.filter((ref) => ref === NINE_VOLT_CROSSING).length,
     added: laid.length - before.length,
   }).toEqual({ crossings: 1, added: 3 });
   expect({ across: acrossTheSeam(), over: overhanging() }).toEqual({
-    across: ["Train Track 9V Straight #3"],
+    across: [
+      "Train Track 9V Crossing #3",
+      "Train Track 9V Straight #9",
+      "Train Track 9V Straight #10",
+    ],
     over: ["Train Track 9V Straight #10"],
   });
 }, 120_000);
