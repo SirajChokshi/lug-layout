@@ -206,6 +206,9 @@ export interface TrackEndMarker {
 }
 
 export const RAY_FLOATS = 6;
+export const RAY_NDC_X = 0;
+export const RAY_NDC_Y = 1;
+export const RAY_NDC_FLOATS = 2;
 export const CAMERA_FOV_DEGREES = 40;
 export const VIEW_EYE_X = 0;
 export const VIEW_EYE_Y = 1;
@@ -302,6 +305,16 @@ export interface PlanOverlay {
   readonly active: boolean;
 }
 
+export interface CapturedPicture {
+  readonly canvas: OffscreenCanvas;
+  readonly pixelsPerCssPx: number;
+}
+
+export interface IShowcaseRenderer {
+  setOverlaysShown(shown: boolean): void;
+  capturePicture(scale: number): CapturedPicture;
+}
+
 export interface ISceneBackend {
   init(config: SceneBackendConfig): Promise<BackendInfo>;
   setPalette(palette: PartPalette): void;
@@ -330,6 +343,7 @@ export interface ISceneBackend {
   setGuides(segments: ReadonlyArray<GuideSegment>): void;
   setNoteShapes(shapes: NoteShapes): void;
   rayThrough(ndcX: number, ndcY: number, out: Float64Array): void;
+  rayThroughNdc(ndc: Float64Array, out: Float64Array): void;
   projectToNdc(x: number, y: number, z: number, out: Float64Array, offset: number): void;
   setVehicle(vehicle: number, model: ChunkInstances): void;
   setVehiclePose(

@@ -314,6 +314,25 @@ export const ICON_GLYPHS = {
   focus: [...frameCorners(), rect(5, 5, 6, 6, "accent", { radius: 1 }), rect(7, 7, 2, 2, "tint")],
   "zoom-in": [...magnifier("paper"), rect(4, 6, 5, 1, "ink"), rect(6, 4, 1, 5, "ink")],
   "zoom-out": [...magnifier("paper"), rect(4, 6, 5, 1, "ink")],
+  showcase: [
+    rect(1, 2, 14, 12, "ink", { radius: 1 }),
+    rect(2, 3, 12, 10, "tint"),
+    poly("go", [
+      [2, 13],
+      [6, 7],
+      [9, 11],
+      [11, 9],
+      [14, 13],
+    ]),
+    circle(11, 6, 1.5, "gold"),
+  ],
+  camera: [
+    rect(5, 2, 6, 2, "ink"),
+    rect(1, 4, 14, 10, "ink", { radius: 1.5 }),
+    circle(8, 9, 3.5, "paper"),
+    circle(8, 9, 2, "accent"),
+    rect(12, 5, 2, 1, "warn"),
+  ],
   sidebar: [
     rect(1, 2, 14, 12, "ink", { radius: 1 }),
     rect(2, 3, 12, 10, "paper"),
