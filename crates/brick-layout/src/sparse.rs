@@ -106,6 +106,9 @@ impl PartnerFilter {
 }
 
 fn bad_instance_start(instance_start: &[u32], count: usize) -> Option<u32> {
+    if instance_start.first() != Some(&0) {
+        return Some(0);
+    }
     let mut previous = 0;
     for (at, &start) in instance_start.iter().enumerate() {
         if start < previous || start as usize > count {
@@ -1819,7 +1822,8 @@ mod tests {
     }
 
     #[test]
-    fn refuses_instance_starts_that_run_backwards_past_the_connectors_or_short_of_them() {
+    fn refuses_instance_starts_that_start_past_0_run_backwards_past_the_connectors_or_short_of_them(
+    ) {
         let mut finder = finder();
         let connector = SparseConnector {
             origin: [0, 64, 0],
@@ -1830,24 +1834,28 @@ mod tests {
             instance: 0,
             shape: 0,
         };
-        let three = vec![connector; 3];
-        for (starts, at) in [
-            (vec![0, 4], 1),
-            (vec![0, 2, 1, 3], 2),
-            (vec![0, 2], 1),
-            (vec![], 0),
+        for (count, starts, at) in [
+            (3, vec![0, 4], 1),
+            (3, vec![0, 2, 1, 3], 2),
+            (3, vec![0, 2], 1),
+            (3, vec![], 0),
+            (2, vec![1, 2], 0),
+            (3, vec![1, 3], 0),
         ] {
             assert_eq!(
-                finder.load(PartKey(9), three.clone(), starts.clone(), false),
+                finder.load(PartKey(9), vec![connector; count], starts.clone(), false),
                 Err(SparseError::BadInstanceStart(at)),
-                "{starts:?}"
+                "{count} connectors, {starts:?}"
             );
         }
         assert_eq!(
             finder.joins_part(PartKey(9), pose(0, 0), 0, EVERY_PARTNER),
             Err(SparseError::UnknownPart(PartKey(9)))
         );
-        assert_eq!(finder.load(PartKey(9), three, vec![0, 1, 3], false), Ok(()));
+        assert_eq!(
+            finder.load(PartKey(9), vec![connector; 3], vec![0, 1, 3], false),
+            Ok(())
+        );
     }
 
     #[test]

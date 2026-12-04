@@ -806,7 +806,7 @@ export class LayoutKernel {
         throw new RangeError("the placed connectors changed while a proposal walk was paused");
       case SPARSE_BAD_INSTANCE_START:
         throw new RangeError(
-          `instance start ${detail[0] ?? 0} runs backwards, past the part's connectors or short of them`,
+          `instance start ${detail[0] ?? 0} breaks the run from 0 forwards to the part's connector count`,
         );
       default:
         return this.lattice(status);
