@@ -4,7 +4,7 @@ use brick_layout::stud_lattice::{
 use brick_layout::stud_plane::PlaneError;
 use brick_layout::{Axis, LatticePose, PartKey, PlacementId, Probes, QuarterTurn};
 
-use crate::state::{part_key, State};
+use crate::state::{part_key, State, POSE_OUT_OF_REACH};
 
 pub const UNKNOWN_FINDER: i32 = -20;
 pub const UNKNOWN_PART: i32 = -21;
@@ -20,7 +20,6 @@ pub const NOT_IN_CELL: i32 = -30;
 pub const BAD_TABLE: i32 = -31;
 pub const BAD_POSE: i32 = -32;
 pub const BAD_STAGING: i32 = -33;
-pub const POSE_OUT_OF_REACH: i32 = -34;
 pub const CLASS_OUT_OF_RANGE: i32 = -35;
 
 const CONNECTOR_WORDS: usize = 6;
