@@ -17,7 +17,7 @@ const PARITY_GATE =
 const REUSE_CONDITION =
   "${{ github.event_name == 'pull_request' && steps.wasm-parity-pass.outputs.cache-hit == 'true' }}";
 const RECORD_CONDITION =
-  "${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/pull/1112/merge') && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}";
+  "${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}";
 const CHECK_COMMANDS = ["pnpm ", "cargo "];
 const UNKNOWN_OPTION = "--only-load-modules";
 const BUILT_OR_PINNED_OUTPUTS = [".cache/", "target/"];

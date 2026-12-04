@@ -311,15 +311,15 @@ jobs:
       - if: ${{ github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
         name: Find every library part's track ends natively, then compare each face-end part's ends, gate candidates and rail profile, every part's survey row and import reading, and the track catalog, with the shipped WASM compiler
         run: pnpm --filter @brr/e2e track-geometry-parity
-      - if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/pull/1112/merge') && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
+      - if: ${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
         name: Record main's pass of the WASM parity steps for these inputs
         env:
           KEY: ${{ steps.wasm-parity.outputs.key }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           mkdir -p .cache/wasm-parity-pass
-          echo "${GITHUB_REF} ${GITHUB_SHA} passed all three WASM parity sweeps in full on ${KEY} (${RUN_URL})" > .cache/wasm-parity-pass/pass.txt
-      - if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/pull/1112/merge') && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
+          echo "main ${GITHUB_SHA} passed all three WASM parity sweeps in full on ${KEY} (${RUN_URL})" > .cache/wasm-parity-pass/pass.txt
+      - if: ${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: .cache/wasm-parity-pass
