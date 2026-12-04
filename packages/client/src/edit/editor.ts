@@ -2502,7 +2502,7 @@ export class Editor implements IEditor, IEditedWorld {
     const refId = this.catalog.itemRefId(item);
     const fresh = refId === null ? null : this.catalog.placeables()[refId];
     if (this.state.readOnly || refId === null || !fresh || fresh.credit === null) return;
-    if (this.state.activeItem === item || this.state.pendingItem === item) this.chooseItem(null);
+    if (this.holdsVersionOf(item)) this.chooseItem(null);
     else this.cancelGesture();
     this.select([]);
     const { replaced, kept } = this.replacements(this.olderCopies(fresh), fresh, refId);
@@ -2518,6 +2518,12 @@ export class Editor implements IEditor, IEditedWorld {
     const { replaces: _offered, ...report } = current;
     const outcome = { name: fresh.credit.name, replaced: replaced.length, kept };
     this.update({ modelImport: { ...report, replaced: outcome } });
+  }
+
+  private holdsVersionOf(item: string): boolean {
+    return [this.state.activeItem, this.state.pendingItem].some(
+      (held) => held !== null && this.frameVariants.sourceOf(held) === item,
+    );
   }
 
   private replacements(
@@ -2560,7 +2566,7 @@ export class Editor implements IEditor, IEditedWorld {
           fresh.id,
         );
         trial.push(id);
-        const stranding = this.strandedBy(new Set([...around, copy]));
+        const stranding = this.strandedBy(new Set([...around, copy]), replaced);
         if (stranding.kind === "stranded") {
           this.search.remove(id);
           trial.pop();
@@ -7314,7 +7320,7 @@ export class Editor implements IEditor, IEditedWorld {
   ): RefusedClick | null {
     const [only, second] = chosen;
     if (!only) return null;
-    const stranding = this.strandedBy(new Set(chosen));
+    const stranding = this.strandedBy(new Set(chosen), NO_LIFTED);
     const verb = ACTION_VERBS[action];
     if (stranding.kind === "none") return null;
     const stranded = stranding.model;
@@ -7895,14 +7901,19 @@ export class Editor implements IEditor, IEditedWorld {
     if (queued && this.active && queued.item === this.active.id) this.replayQueued(queued);
   }
 
-  private strandedBy(removed: ReadonlySet<PlacedModel>): ModelStranding {
+  private strandedBy(
+    removed: ReadonlySet<PlacedModel>,
+    swappedOut: ReadonlyArray<PlacedModel>,
+  ): ModelStranding {
     const ids = this.searchIdsOf(removed);
     if (ids.size === 0) return NOT_STRANDED;
+    const leaving = this.searchIdsOf(new Set(swappedOut));
     const stranding = this.search.strandedByRemoval(
       ids,
       (other) =>
+        leaving.has(other) ||
         (this.searchModels.get(other)?.handle.yPlates ?? RESTS_ON_TABLE_Y_PLATES) <=
-        RESTS_ON_TABLE_Y_PLATES,
+          RESTS_ON_TABLE_Y_PLATES,
     );
     switch (stranding.kind) {
       case "none":

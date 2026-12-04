@@ -4,6 +4,7 @@ import { EDITOR } from "../tokens.ts";
 import type {
   EditorSnapshot,
   IEditor,
+  ModelImportStatus,
   ModelImportView,
   ReplacedCopiesView,
   ReplaceOfferView,
@@ -38,10 +39,17 @@ function sameNameText({ numbered }: ModelImportView): string {
   return numbered === undefined ? "" : `; the library already has a different ${numbered.name}`;
 }
 
+const STATUSES_SAID_WITH_REPLACED: ReadonlySet<ModelImportStatus> = new Set([
+  "checking",
+  "check-failed",
+]);
+
 export function modelImportText(view: ModelImportView): string {
-  return view.replaced === undefined
-    ? importStatusText(view)
-    : replacedText(view.replaced, view.numbered);
+  if (view.replaced === undefined) return importStatusText(view);
+  const replaced = replacedText(view.replaced, view.numbered);
+  return STATUSES_SAID_WITH_REPLACED.has(view.status)
+    ? `${importStatusText(view)}. ${replaced}`
+    : replaced;
 }
 
 function importStatusText(view: ModelImportView): string {
