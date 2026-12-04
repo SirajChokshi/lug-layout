@@ -2015,6 +2015,10 @@ footer a {
   color: var(--status-danger);
 }
 
+.world-discard {
+  margin-left: var(--space-3);
+}
+
 .minimap {
   flex-shrink: 0;
 }
@@ -2376,6 +2380,10 @@ footer a {
 .welcome .error {
   margin: 0 0 var(--space-6);
   color: var(--status-danger);
+}
+
+.welcome-discard {
+  margin: 0 0 var(--space-6);
 }
 
 .print-sheets {

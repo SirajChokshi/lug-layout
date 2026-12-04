@@ -1,4 +1,4 @@
-import { CHUNK_LDU, chunkKey, chunkOf, isLatticePose, isRot90 } from "@brr/math";
+import { CHUNK_LDU, chunkKey, chunkOf, isPlacementPose } from "@brr/math";
 import { GROUP_ID_MAX, LAYER_ID_MAX } from "@brr/schema/world";
 
 const INITIAL_CHUNK_CAPACITY = 4;
@@ -261,12 +261,11 @@ export class World {
     layer: number,
     group: number | null,
   ): PlacementHandle {
-    if (!isLatticePose(x, z, yPlates)) {
+    if (!isPlacementPose(x, z, yPlates, rot)) {
       throw new RangeError(
-        `placement (${x}, ${yPlates}, ${z}) is not an integer pose within int32 x/z and int16 yPlates`,
+        `placement (${x}, ${yPlates}, ${z}) turned ${rot} is not a placement pose: x and z whole LDU within int32, yPlates within int16, a quarter turn 0-3`,
       );
     }
-    if (!isRot90(rot)) throw new Error(`rotation ${rot} is not a quarter turn 0-3`);
     if (!isLayerId(layer)) throw new RangeError(`layer ${layer} is not a layer id`);
     checkGroupTag(group);
     const chunkX = chunkOf(x);
@@ -298,7 +297,7 @@ export class World {
   }
 
   has(refId: number, colorId: number, x: number, z: number, yPlates: number, rot: number): boolean {
-    if (!isLatticePose(x, z, yPlates)) return false;
+    if (!isPlacementPose(x, z, yPlates, rot)) return false;
     const chunk = this.byKey.get(chunkKey(chunkOf(x), chunkOf(z)));
     if (!chunk) return false;
     for (let slot = 0; slot < chunk.count; slot++) {
