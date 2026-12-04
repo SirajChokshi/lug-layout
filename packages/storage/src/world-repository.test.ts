@@ -20,7 +20,7 @@ import v1ShardWest from "../../test-fixtures/world-schema/v1/shards/-1_0.json" w
 import v1Shard from "../../test-fixtures/world-schema/v1/shards/0_0.json" with { type: "json" };
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { PersistentStorage } from "./persistent-storage.ts";
 import { storageModule } from "./storage.module.ts";
 import { INDEXED_DB, PERSISTENT_STORAGE, WORLD_REPOSITORY } from "./tokens.ts";
@@ -29,6 +29,7 @@ import {
   WORLD_INDEX_DATABASE,
   contentSha256,
   IndexedDbWorldRepository,
+  WorldNotStored,
   worldDatabaseName,
 } from "./world-repository.ts";
 import { openDatabase, requestResult, transactionDone } from "./indexed-db.ts";
@@ -120,6 +121,32 @@ it("carries each placed model file under its content hash, and refuses one that 
   );
   expect(unplaced.ok ? [] : unplaced.issues.map((issue) => issue.message)).toEqual([
     "is not used by any placement",
+  ]);
+});
+
+it("stores each model file a world archive carries in bytes of its own, not in the whole archive it was read from", async () => {
+  const worlds = repositoryOn(new IDBFactory());
+  const road = await modelFile("custom road.ldr", "0 Road\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat\n");
+  const modular = await modelFile(
+    "modular.mpd",
+    "0 FILE a.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n",
+  );
+  const read = await worlds.readArchive(
+    worlds.packArchive(archivePlacing([road, modular], [road, modular])),
+  );
+  if (!read.ok) throw new Error(`the archive didn't read: ${JSON.stringify(read.issues)}`);
+
+  for (const file of read.value.imports) await worlds.putImportedFile({ ...file, number: 1 });
+  const stored = await Promise.all(
+    [road, modular].map(async (file) => {
+      const kept = await worlds.importedFile(file.sha256);
+      return [file.name, kept?.bytes.buffer.byteLength] as const;
+    }),
+  );
+
+  expect(stored).toEqual([
+    [road.name, road.bytes.byteLength],
+    [modular.name, modular.bytes.byteLength],
   ]);
 });
 
@@ -218,6 +245,85 @@ function repositoryOn(factory: IDBFactory) {
   container.rebind(PERSISTENT_STORAGE).toConstantValue(null);
   return container.get(WORLD_REPOSITORY);
 }
+
+it("refuses a change to a world whose stored copy is gone, writing nothing, and restores the whole world under its id only while nothing is stored there", async () => {
+  const factory = new IDBFactory();
+  const worlds = repositoryOn(factory);
+  const west = worldShards([{ ref: "ldraw:3811", color: 2, x: 0, z: 0, yPlates: 0, rot: 0 }], []);
+  const east = worldShards(
+    [{ ref: "ldraw:3811", color: 2, x: 10_240, z: 0, yPlates: 0, rot: 0 }],
+    [],
+  );
+  const { id } = await worlds.create(HEADER, [...west, ...east], []);
+  await new Promise<void>((resolve, reject) => {
+    const request = factory.deleteDatabase(worldDatabaseName(id));
+    request.addEventListener("success", () => resolve());
+    request.addEventListener("error", () => reject(request.error));
+  });
+
+  const change = worlds.save(id, { header: HEADER, put: west, drop: [], ...NO_NOTES });
+  await expect(change).rejects.toBeInstanceOf(WorldNotStored);
+  const afterRefusal = await storedShardTexts(factory, id);
+  await worlds.restore(id, HEADER, [...west, ...east], []);
+  const restored = await worlds.read(id);
+  const overwrite = worlds.restore(id, HEADER, west, []);
+
+  expect({
+    afterRefusal,
+    restored: restored.ok ? restored.value.shards.length : restored.issues,
+  }).toEqual({ afterRefusal: [], restored: 2 });
+  await expect(overwrite).rejects.toThrow(`world ${id} is stored already`);
+  const kept = await worlds.read(id);
+  expect(kept.ok ? kept.value.shards.length : kept.issues).toBe(2);
+});
+
+function deletion(factory: IDBFactory, name: string): Promise<"blocked" | "deleted"> {
+  return new Promise((resolve, reject) => {
+    const request = factory.deleteDatabase(name);
+    request.addEventListener("blocked", () => resolve("blocked"));
+    request.addEventListener("success", () => resolve("deleted"));
+    request.addEventListener("error", () => reject(request.error));
+  });
+}
+
+it("takes a removed world off the list at once while another tab still has its database open, and deletes the database once that tab lets go", async () => {
+  const factory = new IDBFactory();
+  const worlds = repositoryOn(factory);
+  const { id } = await worlds.create(HEADER, [], []);
+  const otherTab = await openDatabase(factory, worldDatabaseName(id), [
+    { name: "manifest" },
+    { name: "shards" },
+  ]);
+  const databases = async () => (await factory.databases()).map(({ name }) => name);
+
+  await worlds.remove(id);
+  const whileOpen = { listed: await worlds.list(), databases: await databases() };
+  otherTab.close();
+
+  await vi.waitFor(async () => expect(await databases()).not.toContain(worldDatabaseName(id)));
+  expect(whileOpen).toEqual({
+    listed: [],
+    databases: expect.arrayContaining([worldDatabaseName(id)]),
+  });
+});
+
+it("refuses to update the model file database while a tab of an older version has it open, rather than waiting, and updates it once that tab lets go, leaving no connection behind", async () => {
+  const factory = new IDBFactory();
+  const olderTab = await openDatabase(factory, IMPORT_DATABASE, [
+    { name: "files", keyPath: "sha256" },
+  ]);
+  const imports = repositoryOn(factory);
+  const file = await modelFile("my-station.ldr", "0 Station");
+
+  await expect(imports.importedFile(file.sha256)).rejects.toThrow(
+    `another tab of the editor still has ${IMPORT_DATABASE} open from an older version, so this one can't update it. Close the editor's other tabs and reload`,
+  );
+  olderTab.close();
+  await imports.putImportedFile({ ...file, number: 1 });
+
+  expect(await imports.importedFile(file.sha256)).toEqual({ ...file, number: 1 });
+  expect(await deletion(factory, IMPORT_DATABASE)).toBe("deleted");
+});
 
 async function seedV1World(factory: IDBFactory, id: string): Promise<void> {
   const index = await openDatabase(factory, WORLD_INDEX_DATABASE, [

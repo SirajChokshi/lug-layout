@@ -541,7 +541,7 @@ describe("placementIssueCount", () => {
         for (let b = 0; b < 40; b++) {
           const box = placementBox(next, plan);
           const rows = new PlanRows();
-          const row = rows.add(MODEL_SEGMENT, b);
+          const row = rows.add(MODEL_SEGMENT, b, b);
           rows.box.set(boxRow(box), row * BOX_STRIDE);
           const issues: PlanIssue[] = [];
           placementIssues(

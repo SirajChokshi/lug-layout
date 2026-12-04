@@ -145,37 +145,93 @@ test("the hall's Main plan sheet states, in one title line, the errors and warni
   expect(texts).toContain(`${shown} · ${counted(notMadeYet, "check", "checks")} not made yet`);
 });
 
-for (const viewport of [
-  { width: 1024, height: 768 },
-  { width: 1280, height: 800 },
-]) {
-  test(`every Print sheets select is as wide as its longest option at ${viewport.width} × ${viewport.height}`, async ({
-    page,
-  }) => {
-    await page.setViewportSize(viewport);
-    const editor = await EditorPage.open(page);
-    await editor.zoom(500);
-    await editor.drawTable({ x: 0, z: 0 }, { x: 960, z: 640 });
-    await editor.escape();
-    const sheets = page.getByRole("region", { name: "Print sheets" });
-    await sheets.scrollIntoViewIfNeeded();
+for (const pointer of [
+  { name: "fine", hasTouch: false },
+  { name: "coarse", hasTouch: true },
+] as const) {
+  test.describe(`${pointer.name} pointer`, () => {
+    test.use({ hasTouch: pointer.hasTouch });
+    for (const viewport of [
+      { width: 1024, height: 768 },
+      { width: 1280, height: 800 },
+    ]) {
+      test(`every Print sheets select is as wide as its longest option at ${viewport.width} × ${viewport.height}`, async ({
+        page,
+      }) => {
+        await page.setViewportSize(viewport);
+        const editor = await EditorPage.open(page);
+        await editor.zoom(500);
+        await editor.drawTable({ x: 0, z: 0 }, { x: 960, z: 640 });
+        await editor.escape();
+        const sheets = page.getByRole("region", { name: "Print sheets" });
+        await sheets.scrollIntoViewIfNeeded();
 
-    const cut = await sheets.locator("select").evaluateAll((selects) =>
-      selects.flatMap((select) => {
-        const element = select as HTMLSelectElement;
-        const shown = element.getBoundingClientRect().width;
-        const width = element.style.width;
-        element.style.width = "max-content";
-        const needed = element.getBoundingClientRect().width;
-        element.style.width = width;
-        return shown < needed
-          ? [`${element.name}: ${shown.toFixed(1)} of ${needed.toFixed(1)} px`]
-          : [];
-      }),
-    );
-    const spill = await sheets.evaluate((section) => section.scrollWidth - section.clientWidth);
+        const cut = await sheets.locator("select").evaluateAll((selects) =>
+          selects.flatMap((select) => {
+            const element = select as HTMLSelectElement;
+            const shown = element.getBoundingClientRect().width;
+            const width = element.style.width;
+            element.style.width = "max-content";
+            const needed = element.getBoundingClientRect().width;
+            element.style.width = width;
+            return shown < needed
+              ? [`${element.name}: ${shown.toFixed(1)} of ${needed.toFixed(1)} px`]
+              : [];
+          }),
+        );
+        const spill = await sheets.evaluate((section) => section.scrollWidth - section.clientWidth);
 
-    expect(cut).toEqual([]);
-    expect(spill).toBe(0);
+        expect(cut).toEqual([]);
+        expect(spill).toBe(0);
+      });
+    }
   });
 }
+
+test("the parts list's totals are polite status, in a region that is there before the list is built", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.chooseMode("plan");
+  const bom = page.getByRole("region", { name: "Parts list" });
+  const status = bom.getByRole("status");
+  const before = (await status.allTextContents()).map((text) => text.trim());
+  await bom.getByRole("button", { name: "Build parts list" }).click();
+  await expect(bom.locator("dl")).toHaveCount(1);
+
+  expect({ before, totals: await status.locator("dt").allInnerTexts() }).toEqual({
+    before: [""],
+    totals: ["Placements", "Parts (lines)", "Rebrickable", "BrickLink"],
+  });
+});
+
+const MIN_TARGET_PX = 24;
+
+test("every Print sheets layer checkbox has a target at least 24 px square: its label, which toggles it", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.chooseMode("plan");
+  await page.locator('[data-action="new-plan"]').click();
+  const sheets = page.getByRole("region", { name: "Print sheets" });
+  const labels = sheets.locator(".sheet-layers label");
+  const sides = await labels.evaluateAll((nodes) =>
+    nodes.map((node) => {
+      const box = node.getBoundingClientRect();
+      return Math.min(box.width, box.height);
+    }),
+  );
+  const room = sheets.getByRole("checkbox", { name: "Room" });
+  const wasChecked = await room.isChecked();
+  const roomLabel = labels.filter({ has: page.locator('input[name="sheet-layer-room"]') });
+  await roomLabel.scrollIntoViewIfNeeded();
+  const roomTarget = await roomLabel.boundingBox();
+  if (!roomTarget) throw new Error("the Room layer has no label box");
+  await page.mouse.click(roomTarget.x + roomTarget.width - 2, roomTarget.y + 1);
+
+  expect({
+    layers: sides.length,
+    tooSmall: sides.filter((side) => side < MIN_TARGET_PX).length,
+    toggledFromTheCorner: (await room.isChecked()) !== wasChecked,
+  }).toEqual({ layers: 11, tooSmall: 0, toggledFromTheCorner: true });
+});

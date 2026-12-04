@@ -1,4 +1,4 @@
-import { emptyFacts, PlanDelta } from "@brr/domain";
+import { emptyFacts, NO_MEETINGS, PlanDelta } from "@brr/domain";
 import type { WorldBox } from "@brr/render";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
@@ -10,12 +10,14 @@ import { sizeMeasures } from "./layout-size.ts";
 function placed(id: number, ref: string, box: WorldBox): PlanModelSource {
   return {
     id,
+    order: id,
     handle: { chunkKey: id, slot: 0, x: box.minX, z: box.minZ },
     placeable: { id: ref, label: ref },
     box,
     shape: null,
     carried: null,
     facts: emptyFacts(),
+    meetings: NO_MEETINGS,
   };
 }
 

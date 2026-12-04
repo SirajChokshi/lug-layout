@@ -11,6 +11,8 @@ import {
 } from "@brr/math";
 import * as v from "valibot";
 import { BlueBrickRelayQuery } from "../bluebrick/index.ts";
+import { COMPILER_WIRE } from "../compiler-wire/index.ts";
+import { NO_ELEMENT_FAMILY } from "./element-existence.ts";
 import { LevelCrossingFacts, PlanOutline } from "./level-crossing.ts";
 
 const MATRIX_FLOATS = 12;
@@ -39,15 +41,28 @@ export const ExactDecimalText = v.pipe(
 );
 export type ExactDecimalText = v.InferOutput<typeof ExactDecimalText>;
 
+const exactRationalReduced = v.check(
+  (text: unknown) => isCanonicalExactRationalText(text),
+  "must be a reduced exact rational",
+);
+const exactRationalEntries = { numerator: v.string(), denominator: v.string() };
+const EXACT_RATIONAL_DESCRIPTION =
+  "an exact rational as decimal integer strings: the numerator carries the sign, the denominator is positive and shares no factor with it; read with @brr/math parseExactRational";
+
 export const ExactRationalText = v.pipe(
   v.unknown(),
-  v.check((text) => isCanonicalExactRationalText(text), "must be a reduced exact rational"),
-  v.object({ numerator: v.string(), denominator: v.string() }),
-  v.description(
-    "an exact rational as decimal integer strings: the numerator carries the sign, the denominator is positive and shares no factor with it; read with @brr/math parseExactRational",
-  ),
+  exactRationalReduced,
+  v.object(exactRationalEntries),
+  v.description(EXACT_RATIONAL_DESCRIPTION),
 );
 export type ExactRationalText = v.InferOutput<typeof ExactRationalText>;
+
+const CompilerExactRational = v.pipe(
+  v.unknown(),
+  exactRationalReduced,
+  v.strictObject(exactRationalEntries),
+  v.description(EXACT_RATIONAL_DESCRIPTION),
+);
 
 export function encodeZeta16(value: Zeta16): string[] {
   return value.map((coefficient) => coefficient.toString());
@@ -63,7 +78,8 @@ export type Sha256Hex = v.InferOutput<typeof Sha256Hex>;
 export const Vec3 = v.tuple([Finite, Finite, Finite]);
 export type Vec3 = v.InferOutput<typeof Vec3>;
 
-const Bounds = v.object({ min: Vec3, max: Vec3 });
+const boundsEntries = { min: Vec3, max: Vec3 };
+const Bounds = v.object(boundsEntries);
 
 export const CUSTOM_PART_NAMESPACE = "custom:";
 
@@ -176,6 +192,20 @@ export type TrackRoute = v.InferOutput<typeof TrackRoute>;
 export const TrackPartFrame = v.object({ xLdu: Finite, zLdu: Finite, headingHalfSteps: Integer });
 export type TrackPartFrame = v.InferOutput<typeof TrackPartFrame>;
 
+export const LdrawHelpPose = v.pipe(
+  v.object({
+    kind: v.literal("ldraw-help"),
+    file: v.pipe(v.string(), v.minLength(1)),
+    line: v.pipe(Integer, v.minValue(1)),
+    text: v.pipe(v.string(), v.minLength(1)),
+    sha256: Sha256Hex,
+  }),
+  v.description(
+    "a curve's exit taken as LDraw's own value: the arc about the rotation point its part file's !HELP line gives, certified from that line of the pinned file rather than by the field test",
+  ),
+);
+export type LdrawHelpPose = v.InferOutput<typeof LdrawHelpPose>;
+
 export const TrackPiece = v.pipe(
   v.object({
     id: v.string(),
@@ -189,6 +219,7 @@ export const TrackPiece = v.pipe(
     routes: v.array(TrackRoute),
     partFrame: TrackPartFrame,
     thirdParty: v.optional(ThirdPartyProvenance),
+    poseSource: v.optional(LdrawHelpPose),
   }),
   v.check(
     (piece) =>
@@ -289,24 +320,38 @@ export const LibraryEndFaces = v.strictObject({
 });
 export type LibraryEndFaces = v.InferOutput<typeof LibraryEndFaces>;
 
-export const ModelSection = v.object({
+export const LibraryMoves = v.strictObject({
+  ldraw: BundleSource,
+  rule: v.string(),
+  surveyed: Count,
+  moves: v.array(v.strictObject({ part: v.string(), movedTo: v.string() })),
+});
+export type LibraryMoves = v.InferOutput<typeof LibraryMoves>;
+
+const modelSectionEntries = {
   name: v.string(),
   title: v.string(),
   author: v.string(),
   license: v.nullable(v.string()),
   ldrawOrg: v.nullable(v.string()),
-});
+};
+export const ModelSection = v.object(modelSectionEntries);
 export type ModelSection = v.InferOutput<typeof ModelSection>;
+const CompilerSection = v.strictObject(modelSectionEntries);
 
-export const ModelLattice = v.object({
-  phase: v.tuple([StudPhase, StudPhase]),
-  phaseLayerY: Finite,
-  phaseLayerStuds: Count,
-  phaseLayerAgreeing: Count,
-  aabb: Bounds,
-  framed: v.exactOptional(v.literal(true)),
-});
+function modelLatticeEntries<TBounds extends v.GenericSchema>(aabb: TBounds) {
+  return {
+    phase: v.tuple([StudPhase, StudPhase]),
+    phaseLayerY: Finite,
+    phaseLayerStuds: Count,
+    phaseLayerAgreeing: Count,
+    aabb,
+    framed: v.exactOptional(v.literal(true)),
+  };
+}
+export const ModelLattice = v.object(modelLatticeEntries(Bounds));
 export type ModelLattice = v.InferOutput<typeof ModelLattice>;
+const CompilerLattice = v.strictObject(modelLatticeEntries(v.strictObject(boundsEntries)));
 
 const InlinePartResolution = v.object({
   inline: v.string(),
@@ -477,6 +522,35 @@ export const ErratumEvidence = v.variant("kind", [
     course: v.pipe(v.array(OmrLine), v.minLength(2)),
     summary: v.string(),
   }),
+  v.strictObject({
+    kind: v.literal("inventory-colour"),
+    set: v.string(),
+    inventory: v.strictObject({ id: v.string(), version: v.pipe(Integer, v.minValue(1)) }),
+    part: v.string(),
+    fromColor: Integer,
+    toColor: Integer,
+    quantity: v.pipe(Integer, v.minValue(1)),
+    rows: v.pipe(v.array(v.string()), v.minLength(1)),
+    summary: v.string(),
+  }),
+  v.strictObject({
+    kind: v.literal("inventory-part"),
+    set: v.string(),
+    inventory: v.strictObject({ id: v.string(), version: v.pipe(Integer, v.minValue(1)) }),
+    fromPart: v.string(),
+    toPart: v.string(),
+    color: Integer,
+    relation: v.picklist([
+      "revision",
+      "alternate",
+      "sibling-variant",
+      "same-components",
+      "same-category",
+    ]),
+    quantity: v.pipe(Integer, v.minValue(1)),
+    rows: v.pipe(v.array(v.string()), v.minLength(1)),
+    summary: v.string(),
+  }),
 ]);
 export type ErratumEvidence = v.InferOutput<typeof ErratumEvidence>;
 
@@ -562,6 +636,14 @@ export const ManifestPart = v.object({
   producedColors: v.optional(ProducedColors),
   glyph: v.optional(FileRef),
   thirdParty: v.optional(ThirdPartyProvenance),
+  movedFrom: v.optional(
+    v.pipe(
+      v.array(v.string()),
+      v.description(
+        "the old numbers whose ~Moved to stubs in the pinned library end at this part, as bundle ids",
+      ),
+    ),
+  ),
 });
 export type ManifestPart = v.InferOutput<typeof ManifestPart>;
 
@@ -811,8 +893,11 @@ export const RollingDiagnosticsFile = v.strictObject({
 });
 export type RollingDiagnosticsFile = v.InferOutput<typeof RollingDiagnosticsFile>;
 
-export const RollingDiagnosticsRef = v.strictObject({ file: v.string(), sha256: Sha256Hex });
-export type RollingDiagnosticsRef = v.InferOutput<typeof RollingDiagnosticsRef>;
+export const HashedFileRef = v.strictObject({ file: v.string(), sha256: Sha256Hex });
+export type HashedFileRef = v.InferOutput<typeof HashedFileRef>;
+
+export const RollingDiagnosticsRef = HashedFileRef;
+export type RollingDiagnosticsRef = HashedFileRef;
 
 export const TOP_SURFACE_STEPS_PER_LDU = 16;
 
@@ -898,12 +983,12 @@ export const StudPrimitive = v.object({
 });
 export type StudPrimitive = v.InferOutput<typeof StudPrimitive>;
 
-export const CompilerVehicles = v.object({
-  railHeads: v.array(
-    v.object({ railPart: v.string(), inner: ExactDecimalText, outer: ExactDecimalText }),
-  ),
-});
+const railHeadEntries = { railPart: v.string(), inner: ExactDecimalText, outer: ExactDecimalText };
+export const CompilerVehicles = v.object({ railHeads: v.array(v.object(railHeadEntries)) });
 export type CompilerVehicles = v.InferOutput<typeof CompilerVehicles>;
+const CompilerVehicleInputs = v.strictObject({
+  railHeads: v.array(v.strictObject(railHeadEntries)),
+});
 export const TECHNIC_ROLES = ["hole", "pin", "axleEnd"] as const;
 
 export const PrimitiveConnectorTable = v.strictObject({
@@ -955,6 +1040,18 @@ export type LibraryConnectorsIndexRef = v.InferOutput<typeof LibraryConnectorsIn
 export const ShadowLibraryIndexRef = v.strictObject({ file: v.string(), sha256: Sha256Hex });
 export type ShadowLibraryIndexRef = v.InferOutput<typeof ShadowLibraryIndexRef>;
 
+export const LibraryFilesRef = v.strictObject({ file: v.string(), sha256: Sha256Hex });
+export type LibraryFilesRef = v.InferOutput<typeof LibraryFilesRef>;
+
+export const LIBRARY_FILES_FORMAT = 1;
+
+export const LibraryFilesFile = v.strictObject({
+  format: v.literal(LIBRARY_FILES_FORMAT),
+  source: v.strictObject(BundleSource.entries),
+  files: v.pipe(v.array(v.string()), v.readonly()),
+});
+export type LibraryFilesFile = v.InferOutput<typeof LibraryFilesFile>;
+
 export const BundleCompiler = v.object({
   file: v.string(),
   unofficialAllowlist: v.array(v.string()),
@@ -965,10 +1062,11 @@ export const BundleCompiler = v.object({
   libraryBake: v.optional(LibraryBakeIndexRef),
   libraryConnectors: v.optional(LibraryConnectorsIndexRef),
   shadowLibrary: v.optional(ShadowLibraryIndexRef),
+  libraryFiles: v.optional(LibraryFilesRef),
 });
 export type BundleCompiler = v.InferOutput<typeof BundleCompiler>;
 
-export const StudioArchive = v.object({
+export const StudioArchive = v.strictObject({
   status: v.literal("read"),
   entry: v.string(),
   ldraw: v.string(),
@@ -977,14 +1075,14 @@ export const StudioArchive = v.object({
   unconvertedLines: v.array(LineNumber),
   bricklinkIds: v.record(v.string(), v.string()),
   customParts: v.array(v.string()),
-  customFiles: v.array(v.object({ name: v.string(), text: v.string() })),
+  customFiles: v.array(v.strictObject({ name: v.string(), text: v.string() })),
 });
 export type StudioArchive = v.InferOutput<typeof StudioArchive>;
 
 export const StudioRejectionKind = v.picklist(["notZip", "encrypted", "noModel"]);
 export type StudioRejectionKind = v.InferOutput<typeof StudioRejectionKind>;
 
-export const StudioRejection = v.object({
+export const StudioRejection = v.strictObject({
   status: v.literal("rejected"),
   kind: StudioRejectionKind,
   message: v.string(),
@@ -994,11 +1092,45 @@ export type StudioRejection = v.InferOutput<typeof StudioRejection>;
 export const StudioRead = v.variant("status", [StudioArchive, StudioRejection]);
 export type StudioRead = v.InferOutput<typeof StudioRead>;
 
+const ColorChannel = v.pipe(Integer, v.minValue(0), v.maxValue(ALPHA_OPAQUE));
+const ColorFraction = v.pipe(Finite, v.minValue(0), v.maxValue(1));
+const GrainSize = v.pipe(Finite, v.minValue(0));
+
+export const ColorFinish = v.picklist([
+  "chrome",
+  "pearlescent",
+  "rubber",
+  "matteMetallic",
+  "metal",
+]);
+export type ColorFinish = v.InferOutput<typeof ColorFinish>;
+
+const ColorGrains = {
+  rgb: v.string(),
+  alpha: v.optional(ColorChannel),
+  luminance: v.optional(ColorChannel),
+  fraction: ColorFraction,
+  size: v.optional(GrainSize),
+  minSize: v.optional(GrainSize),
+  maxSize: v.optional(GrainSize),
+};
+
+export const ColorMaterial = v.variant("kind", [
+  v.object({ kind: v.literal("glitter"), ...ColorGrains, vfraction: ColorFraction }),
+  v.object({ kind: v.literal("speckle"), ...ColorGrains }),
+  v.object({ kind: v.literal("fabric"), fabric: v.string() }),
+]);
+export type ColorMaterial = v.InferOutput<typeof ColorMaterial>;
+
 export const BundleColor = v.object({
   code: Integer,
   name: v.string(),
   rgb: v.string(),
-  alpha: v.pipe(Integer, v.minValue(0), v.maxValue(ALPHA_OPAQUE)),
+  alpha: ColorChannel,
+  edge: v.optional(v.string()),
+  finish: v.optional(ColorFinish),
+  luminance: v.optional(ColorChannel),
+  material: v.optional(ColorMaterial),
 });
 export type BundleColor = v.InferOutput<typeof BundleColor>;
 
@@ -1017,22 +1149,22 @@ export const BundleLod = v.picklist(["standard", "low", "far"]);
 export type BundleLod = v.InferOutput<typeof BundleLod>;
 
 export const CONNECTIVITY_LICENSE = "CC BY-SA 4.0";
-export const CONNECTOR_SOURCE = { shadow: 1, primitive: 2, inferred: 4, patch: 8 } as const;
-export const CONNECTOR_STATUS = { verified: 0, unverified: 1 } as const;
+export const CONNECTOR_SOURCE = COMPILER_WIRE.source;
+export const CONNECTOR_STATUS = COMPILER_WIRE.status;
 export const CONNECTIVITY_SOURCES: ReadonlyArray<number> = [
   CONNECTOR_SOURCE.shadow,
   CONNECTOR_SOURCE.patch,
 ];
-const AXIS_FREE = -1;
+const AXIS_FREE = COMPILER_WIRE.free.axis;
 const MAX_PIECE = 0xffff;
-const AXIS_LAST = 5;
+const AXIS_LAST = Math.max(...Object.values(COMPILER_WIRE.axis));
 const VECTOR_FLOATS = 3;
 
 export const ConnectorPackage = v.picklist(["connectivity", "connectors"]);
 export type ConnectorPackage = v.InferOutput<typeof ConnectorPackage>;
 
-const ConnectorFaces = v.object({
-  gender: v.array(v.picklist([0, 1])),
+const connectorFacesEntries = {
+  gender: v.array(v.picklist(Object.values(COMPILER_WIRE.gender))),
   source: v.array(v.picklist(Object.values(CONNECTOR_SOURCE))),
   status: v.array(v.picklist(Object.values(CONNECTOR_STATUS))),
   caps: v.array(Count),
@@ -1046,16 +1178,50 @@ const ConnectorFaces = v.object({
   sectionSize: v.array(Finite),
   sectionLength: v.array(Finite),
   piece: v.array(v.pipe(Integer, v.minValue(0), v.maxValue(MAX_PIECE))),
-});
-
-const ConnectorFreeFaces = v.object({
+};
+const connectorFreeFacesEntries = {
   face: v.array(Count),
   origin: v.array(Finite),
   axis: v.array(Finite),
-});
+};
+const ConnectorFaces = v.object(connectorFacesEntries);
+const ConnectorFreeFaces = v.object(connectorFreeFacesEntries);
 
 export const UnreadableConnector = v.picklist(["generic", "closedAtBothEnds"]);
 export type UnreadableConnector = v.InferOutput<typeof UnreadableConnector>;
+
+interface ConnectorColumns {
+  readonly faces: v.InferOutput<typeof ConnectorFaces>;
+  readonly free: v.InferOutput<typeof ConnectorFreeFaces>;
+}
+
+function connectorColumnsAgree({ faces, free }: ConnectorColumns): boolean {
+  const count = faces.gender.length;
+  const perFace = [
+    faces.source,
+    faces.status,
+    faces.caps,
+    faces.slide,
+    faces.group,
+    faces.axis,
+    faces.sectionStart,
+    faces.sectionCount,
+    faces.piece,
+  ];
+  const sections = faces.sectionCode.length;
+  return (
+    perFace.every((column) => column.length === count) &&
+    faces.origin.length === count * VECTOR_FLOATS &&
+    faces.sectionSize.length === sections &&
+    faces.sectionLength.length === sections &&
+    faces.sectionStart.every((start, i) => start + (faces.sectionCount[i] ?? 0) <= sections) &&
+    free.origin.length === free.face.length * VECTOR_FLOATS &&
+    free.axis.length === free.face.length * VECTOR_FLOATS &&
+    free.face.every((face) => face < count && faces.axis[face] === AXIS_FREE)
+  );
+}
+
+const CONNECTOR_COLUMNS_DISAGREE = "connector record arrays are inconsistent";
 
 export const ConnectorRecordFile = v.pipe(
   v.object({
@@ -1066,33 +1232,20 @@ export const ConnectorRecordFile = v.pipe(
     free: ConnectorFreeFaces,
     unreadable: v.array(UnreadableConnector),
   }),
-  v.check(({ faces, free }) => {
-    const count = faces.gender.length;
-    const perFace = [
-      faces.source,
-      faces.status,
-      faces.caps,
-      faces.slide,
-      faces.group,
-      faces.axis,
-      faces.sectionStart,
-      faces.sectionCount,
-      faces.piece,
-    ];
-    const sections = faces.sectionCode.length;
-    return (
-      perFace.every((column) => column.length === count) &&
-      faces.origin.length === count * VECTOR_FLOATS &&
-      faces.sectionSize.length === sections &&
-      faces.sectionLength.length === sections &&
-      faces.sectionStart.every((start, i) => start + (faces.sectionCount[i] ?? 0) <= sections) &&
-      free.origin.length === free.face.length * VECTOR_FLOATS &&
-      free.axis.length === free.face.length * VECTOR_FLOATS &&
-      free.face.every((face) => face < count && faces.axis[face] === AXIS_FREE)
-    );
-  }, "connector record arrays are inconsistent"),
+  v.check((record) => connectorColumnsAgree(record), CONNECTOR_COLUMNS_DISAGREE),
 );
 export type ConnectorRecordFile = v.InferOutput<typeof ConnectorRecordFile>;
+
+const CompilerConnectorRecord = v.pipe(
+  v.strictObject({
+    part: v.string(),
+    license: v.string(),
+    faces: v.strictObject(connectorFacesEntries),
+    free: v.strictObject(connectorFreeFacesEntries),
+    unreadable: v.array(UnreadableConnector),
+  }),
+  v.check((record) => connectorColumnsAgree(record), CONNECTOR_COLUMNS_DISAGREE),
+);
 
 export const ConnectorIndexFile = v.object({
   package: ConnectorPackage,
@@ -1152,6 +1305,7 @@ export const BundleIndex = v.object({
   rollingDiagnostics: v.optional(RollingDiagnosticsRef),
   libraryParts: v.optional(FileRef),
   omrSets: v.optional(FileRef),
+  elementExistence: v.optional(HashedFileRef),
 });
 export type BundleIndex = v.InferOutput<typeof BundleIndex>;
 
@@ -1170,14 +1324,21 @@ export type BundleManifest = v.InferOutput<typeof BundleManifest>;
 
 export const CROSSWALK_FORMAT = 1;
 const MOVED_VIA = /^moved:.+$/u;
+const OBSOLETE_VIA = /^obsolete:.+$/u;
+const VARIANTS_VIA = /^variants:.+$/u;
 
 export const RebrickableVia = v.union([
   v.picklist(["rebrickable-api", "ldraw-keyword", "bricklink-keyword"]),
   v.pipe(v.string(), v.regex(MOVED_VIA)),
+  v.pipe(v.string(), v.regex(OBSOLETE_VIA)),
 ]);
 export type RebrickableVia = v.InferOutput<typeof RebrickableVia>;
 
-export const BrickLinkVia = v.picklist(["rebrickable-api", "ldraw-keyword"]);
+export const BrickLinkVia = v.union([
+  v.picklist(["rebrickable-api", "ldraw-keyword"]),
+  v.pipe(v.string(), v.regex(OBSOLETE_VIA)),
+  v.pipe(v.string(), v.regex(VARIANTS_VIA)),
+]);
 export type BrickLinkVia = v.InferOutput<typeof BrickLinkVia>;
 
 export const CrosswalkComponent = v.object({ part: v.string(), color: Integer });
@@ -1201,6 +1362,7 @@ export const CrosswalkPart = v.object({
   bricklinkAlternatives: v.optional(v.array(v.string())),
   rejectedAssemblyIds: v.optional(RejectedAssemblyIds),
   components: v.optional(v.array(CrosswalkComponent)),
+  stickerSheet: v.optional(v.literal(true)),
 });
 export type CrosswalkPart = v.InferOutput<typeof CrosswalkPart>;
 
@@ -1212,6 +1374,12 @@ export const CrosswalkColor = v.object({
   bricklinkAlternatives: v.optional(v.array(Integer)),
 });
 export type CrosswalkColor = v.InferOutput<typeof CrosswalkColor>;
+
+export const CrosswalkSheetColor = v.object({
+  rebrickable: Integer,
+  bricklink: v.nullable(Integer),
+});
+export type CrosswalkSheetColor = v.InferOutput<typeof CrosswalkSheetColor>;
 
 export const CrosswalkSourcePin = v.object({
   repo: v.string(),
@@ -1229,10 +1397,11 @@ export const CrosswalkFile = v.object({
   bricklinkParts: v.record(v.string(), v.array(v.string())),
   bricklinkPartVariants: v.record(v.string(), v.array(v.string())),
   bricklinkColors: v.record(IntegerString, v.array(Integer)),
+  stickerSheetColor: v.optional(CrosswalkSheetColor),
 });
 export type CrosswalkFile = v.InferOutput<typeof CrosswalkFile>;
 
-export const LIBRARY_PARTS_FORMAT = 1;
+export const LIBRARY_PARTS_FORMAT = 2;
 
 export const LibraryPartColumns = v.strictObject({
   id: v.array(v.string()),
@@ -1242,6 +1411,7 @@ export const LibraryPartColumns = v.strictObject({
   rebrickable: v.array(v.string()),
   colorCount: v.array(v.pipe(Count, v.minValue(1))),
   colors: v.array(Integer),
+  inventoryCount: v.array(v.pipe(Count, v.minValue(1))),
 });
 export type LibraryPartColumns = v.InferOutput<typeof LibraryPartColumns>;
 
@@ -1260,6 +1430,7 @@ export const LibraryPartsFile = v.pipe(
       parts.keywords,
       parts.rebrickable,
       parts.colorCount,
+      parts.inventoryCount,
     ];
     const colors = parts.colorCount.reduce((sum, colorCount) => sum + colorCount, 0);
     return (
@@ -1270,6 +1441,52 @@ export const LibraryPartsFile = v.pipe(
   }, "library part columns are inconsistent"),
 );
 export type LibraryPartsFile = v.InferOutput<typeof LibraryPartsFile>;
+
+export const ELEMENT_EXISTENCE_FORMAT = 1;
+
+export const ElementExistenceParts = v.strictObject({
+  rebrickable: v.array(v.string()),
+  colorCount: v.array(Count),
+  colors: v.array(Integer),
+  family: v.array(v.pipe(Integer, v.minValue(NO_ELEMENT_FAMILY))),
+});
+export type ElementExistenceParts = v.InferOutput<typeof ElementExistenceParts>;
+
+export const ElementFamilies = v.strictObject({
+  colorCount: v.array(Count),
+  colors: v.array(Integer),
+});
+export type ElementFamilies = v.InferOutput<typeof ElementFamilies>;
+
+function strictlyAscending(values: ReadonlyArray<string>): boolean {
+  return values.every((value, i) => i === 0 || (values[i - 1] ?? "") < value);
+}
+
+function summed(values: ReadonlyArray<number>): number {
+  return values.reduce((total, value) => total + value, 0);
+}
+
+export const ElementExistenceFile = v.pipe(
+  v.strictObject({
+    format: v.literal(ELEMENT_EXISTENCE_FORMAT),
+    sources: v.record(v.string(), CrosswalkSourcePin),
+    relaxedRelations: v.array(v.picklist(["P", "M"])),
+    parts: ElementExistenceParts,
+    families: ElementFamilies,
+  }),
+  v.check(({ parts, families }) => {
+    const count = parts.rebrickable.length;
+    return (
+      parts.colorCount.length === count &&
+      parts.family.length === count &&
+      parts.colors.length === summed(parts.colorCount) &&
+      families.colors.length === summed(families.colorCount) &&
+      parts.family.every((family) => family < families.colorCount.length) &&
+      strictlyAscending(parts.rebrickable)
+    );
+  }, "element existence columns are inconsistent"),
+);
+export type ElementExistenceFile = v.InferOutput<typeof ElementExistenceFile>;
 
 export const OmrLibraryPin = v.strictObject({
   source: BundleSource,
@@ -1322,13 +1539,15 @@ export type OmrSetsFile = v.InferOutput<typeof OmrSetsFile>;
 export const VehicleGuideKind = v.picklist(["bogiePivot", "fixedAxle"]);
 export type VehicleGuideKind = v.InferOutput<typeof VehicleGuideKind>;
 
-export const VehicleCoupler = v.object({
+const vehicleCouplerEntries = {
   instance: Count,
   face: Vec3,
   bogie: v.nullable(Count),
   obsoleteSources: v.array(v.string()),
-});
+};
+export const VehicleCoupler = v.object(vehicleCouplerEntries);
 export type VehicleCoupler = v.InferOutput<typeof VehicleCoupler>;
+const CompilerCoupler = v.strictObject(vehicleCouplerEntries);
 
 export const VehicleBogie = v.object({
   instances: v.array(Count),
@@ -1337,15 +1556,19 @@ export const VehicleBogie = v.object({
 });
 export type VehicleBogie = v.InferOutput<typeof VehicleBogie>;
 
-export const VehicleWheelset = v.object({ instance: Count, centre: Vec3 });
+const vehicleWheelsetEntries = { instance: Count, centre: Vec3 };
+export const VehicleWheelset = v.object(vehicleWheelsetEntries);
 export type VehicleWheelset = v.InferOutput<typeof VehicleWheelset>;
+const CompilerWheelset = v.strictObject(vehicleWheelsetEntries);
 
-export const VehicleRailContact = v.object({
+const vehicleRailContactEntries = {
   railPart: v.string(),
   railTopY: Finite,
   spreadLdu: Finite,
-});
+};
+export const VehicleRailContact = v.object(vehicleRailContactEntries);
 export type VehicleRailContact = v.InferOutput<typeof VehicleRailContact>;
+const CompilerRailContact = v.strictObject(vehicleRailContactEntries);
 
 export const ModelVehicle = v.pipe(
   v.object({
@@ -1407,12 +1630,12 @@ export const TrackGeometryQuery = v.pipe(
 );
 export type TrackGeometryQuery = v.InferOutput<typeof TrackGeometryQuery>;
 
-export const SHADOW_NAMESPACE = "shadow:";
-export const SHADOW_PATCH_NAMESPACE = "shadow-patch:";
+export const SHADOW_NAMESPACE = COMPILER_WIRE.namespace.shadow;
+export const SHADOW_PATCH_NAMESPACE = COMPILER_WIRE.namespace.shadowPatch;
 
 export const InferredConnectorRecords = v.strictObject({
-  connectivity: v.nullable(ConnectorRecordFile),
-  connectors: v.nullable(ConnectorRecordFile),
+  connectivity: v.nullable(CompilerConnectorRecord),
+  connectors: v.nullable(CompilerConnectorRecord),
 });
 export type InferredConnectorRecords = v.InferOutput<typeof InferredConnectorRecords>;
 
@@ -1452,50 +1675,92 @@ export const AUTHORED_GRIDS = [
 const AUTHORED_AXES = [0, 1, 2] as const;
 const AuthoredLineKind = v.picklist(AUTHORED_LINE_KINDS);
 
+const authoredLinesEntries = { line: v.array(Count), lineKind: v.array(AuthoredLineKind) };
+const AUTHORED_LINES_DISAGREE = "authored line columns must have equal lengths";
+
+interface AuthoredLineColumns {
+  readonly line: ReadonlyArray<number>;
+  readonly lineKind: ReadonlyArray<string>;
+}
+
+function authoredLinesAgree({ line, lineKind }: AuthoredLineColumns): boolean {
+  return line.length === lineKind.length;
+}
+
 export const AuthoredLines = v.pipe(
-  v.object({ line: v.array(Count), lineKind: v.array(AuthoredLineKind) }),
-  v.check(
-    ({ line, lineKind }) => line.length === lineKind.length,
-    "authored line columns must have equal lengths",
-  ),
+  v.object(authoredLinesEntries),
+  v.check((lines) => authoredLinesAgree(lines), AUTHORED_LINES_DISAGREE),
 );
 export type AuthoredLines = v.InferOutput<typeof AuthoredLines>;
+const CompilerAuthoredLines = v.pipe(
+  v.strictObject(authoredLinesEntries),
+  v.check((lines) => authoredLinesAgree(lines), AUTHORED_LINES_DISAGREE),
+);
 
-export const AuthoredRows = v.pipe(
-  v.object({
+function authoredRowsEntries<TRational extends v.GenericSchema>(rational: TRational) {
+  return {
     line: v.array(Count),
     lineKind: v.array(AuthoredLineKind),
     axis: v.array(v.picklist(AUTHORED_AXES)),
     printed: v.array(v.string()),
     grid: v.array(v.picklist(AUTHORED_GRIDS)),
-    identified: v.array(v.nullable(ExactRationalText)),
-    residual: v.array(v.nullable(ExactRationalText)),
-  }),
-  v.check(
-    (rows) =>
-      [rows.lineKind, rows.axis, rows.printed, rows.grid, rows.identified, rows.residual].every(
-        (column) => column.length === rows.line.length,
-      ),
-    "authored row columns must have equal lengths",
-  ),
-  v.check(
-    ({ grid, identified, residual }) =>
-      grid.every(
-        (name, row) =>
-          (name === "unidentified") === (identified[row] === null) &&
-          (identified[row] === null) === (residual[row] === null),
-      ),
-    "an authored row has an identified value and residual exactly when its grid isn't unidentified",
-  ),
+    identified: v.array(v.nullable(rational)),
+    residual: v.array(v.nullable(rational)),
+  };
+}
+const AUTHORED_ROWS_DISAGREE = "authored row columns must have equal lengths";
+const AUTHORED_ROWS_UNPAIRED =
+  "an authored row has an identified value and residual exactly when its grid isn't unidentified";
+
+interface AuthoredRowColumns {
+  readonly line: ReadonlyArray<number>;
+  readonly lineKind: ReadonlyArray<string>;
+  readonly axis: ReadonlyArray<number>;
+  readonly printed: ReadonlyArray<string>;
+  readonly grid: ReadonlyArray<string>;
+  readonly identified: ReadonlyArray<unknown>;
+  readonly residual: ReadonlyArray<unknown>;
+}
+
+function authoredRowsAgree(rows: AuthoredRowColumns): boolean {
+  return [rows.lineKind, rows.axis, rows.printed, rows.grid, rows.identified, rows.residual].every(
+    (column) => column.length === rows.line.length,
+  );
+}
+
+function authoredRowsPaired({ grid, identified, residual }: AuthoredRowColumns): boolean {
+  return grid.every(
+    (name, row) =>
+      (name === "unidentified") === (identified[row] === null) &&
+      (identified[row] === null) === (residual[row] === null),
+  );
+}
+
+export const AuthoredRows = v.pipe(
+  v.object(authoredRowsEntries(ExactRationalText)),
+  v.check((rows) => authoredRowsAgree(rows), AUTHORED_ROWS_DISAGREE),
+  v.check((rows) => authoredRowsPaired(rows), AUTHORED_ROWS_UNPAIRED),
 );
 export type AuthoredRows = v.InferOutput<typeof AuthoredRows>;
+const CompilerAuthoredRows = v.pipe(
+  v.strictObject(authoredRowsEntries(CompilerExactRational)),
+  v.check((rows) => authoredRowsAgree(rows), AUTHORED_ROWS_DISAGREE),
+  v.check((rows) => authoredRowsPaired(rows), AUTHORED_ROWS_UNPAIRED),
+);
+
+const AuthoredRuleVersion = v.pipe(Integer, v.minValue(1));
 
 export const AuthoredIdentification = v.object({
-  ruleVersion: v.pipe(Integer, v.minValue(1)),
+  ruleVersion: AuthoredRuleVersion,
   rows: AuthoredRows,
   excludedRotated: AuthoredLines,
 });
 export type AuthoredIdentification = v.InferOutput<typeof AuthoredIdentification>;
+const CompilerAuthoredIdentification = v.strictObject({
+  ruleVersion: AuthoredRuleVersion,
+  rows: CompilerAuthoredRows,
+  excludedRotated: CompilerAuthoredLines,
+});
 
 export function authoredLinesFit(
   lines: AuthoredLines,
@@ -1546,7 +1811,7 @@ export const CompilerRequest = v.variant("op", [
   v.strictObject({
     op: v.literal("bakeNeeds"),
     studPrimitives: StringList,
-    vehicles: v.exactOptional(v.nullable(CompilerVehicles)),
+    vehicles: v.exactOptional(v.nullable(CompilerVehicleInputs)),
   }),
   v.strictObject({
     op: v.literal("wheelsetRides"),
@@ -1560,7 +1825,7 @@ export const CompilerRequest = v.variant("op", [
     unofficialAllowlist: StringList,
     translucentColors: v.pipe(v.array(Count), v.readonly()),
     tableDepthLdu: v.pipe(Finite, v.gtValue(0)),
-    vehicles: v.nullable(CompilerVehicles),
+    vehicles: v.nullable(CompilerVehicleInputs),
     shard: v.exactOptional(BakeShard),
     keepParts: v.exactOptional(v.boolean()),
     omrAuthoringIdentification: v.exactOptional(v.boolean()),
@@ -1583,6 +1848,8 @@ export const CompilerRecordDelta = v.strictObject({
 });
 export type CompilerRecordDelta = v.InferOutput<typeof CompilerRecordDelta>;
 
+export const COMPILER_PROTOCOL = COMPILER_WIRE.protocol.version;
+
 export const CompilerEnvelope = v.strictObject({
   request: CompilerRequest,
   segments: v.record(v.string(), ByteRange),
@@ -1594,24 +1861,24 @@ export type CompilerEnvelope = v.InferOutput<typeof CompilerEnvelope>;
 export const CompilerBlobs = v.record(v.string(), ByteRange);
 export type CompilerBlobs = v.InferOutput<typeof CompilerBlobs>;
 
-export const CompilerModelRead = v.object({
+export const CompilerModelRead = v.strictObject({
   status: v.literal("read"),
-  sections: v.array(ModelSection),
+  sections: v.array(CompilerSection),
   parts: v.array(v.string()),
-  inlineParts: v.array(v.object({ inline: v.string(), official: v.string() })),
+  inlineParts: v.array(v.strictObject({ inline: v.string(), official: v.string() })),
   looseGeometry: v.array(
-    v.object({ section: v.string(), triangles: Count, quads: Count, occurrences: Count }),
+    v.strictObject({ section: v.string(), triangles: Count, quads: Count, occurrences: Count }),
   ),
   instances: Count,
-  authoredIdentification: v.optional(AuthoredIdentification),
+  authoredIdentification: v.optional(CompilerAuthoredIdentification),
   blobs: CompilerBlobs,
 });
 export type CompilerModelRead = v.InferOutput<typeof CompilerModelRead>;
 
-const CompilerNeed = v.object({ status: v.literal("need"), paths: v.array(v.string()) });
+const CompilerNeed = v.strictObject({ status: v.literal("need"), paths: v.array(v.string()) });
 
 export const MalformedFinding = v.pipe(
-  v.object({
+  v.strictObject({
     file: v.string(),
     kind: v.picklist(["nonFinite", "unparsed", "unresolvable"]),
   }),
@@ -1621,7 +1888,7 @@ export const MalformedFinding = v.pipe(
 );
 export type MalformedFinding = v.InferOutput<typeof MalformedFinding>;
 
-const CompilerFailure = v.object({
+const CompilerFailure = v.strictObject({
   status: v.literal("failed"),
   kind: v.picklist(["unresolved", "tooDeep", "unofficial", "noStudRing", "malformed", "tooLarge"]),
   message: v.string(),
@@ -1633,14 +1900,23 @@ const CompilerFailure = v.object({
   cause: v.exactOptional(v.picklist(["beyondAddressSpace", "memoryUnavailable"])),
 });
 
+const CompilerInlineFailure = v.strictObject({
+  status: CompilerFailure.entries.status,
+  kind: v.picklist(["unresolved", "tooDeep", "malformed"]),
+  message: CompilerFailure.entries.message,
+  missing: CompilerFailure.entries.missing,
+  from: CompilerFailure.entries.from,
+  findings: CompilerFailure.entries.findings,
+});
+
 const Reference = { reference: v.string() };
 const InlinePair = { inline: v.string(), official: v.string() };
 
-export const CompilerCompile = v.object({
+export const CompilerCompile = v.strictObject({
   status: v.literal("compiled"),
   parts: v.array(
     v.variant("status", [
-      v.object({
+      v.strictObject({
         status: v.literal("compiled"),
         ...Reference,
         glb: ByteRange,
@@ -1648,17 +1924,17 @@ export const CompilerCompile = v.object({
         glyph: v.nullable(ByteRange),
         glyphIssue: v.exactOptional(v.string()),
         file: v.string(),
-        header: ModelSection,
+        header: CompilerSection,
         files: Count,
         connectors: v.nullable(InferredConnectorRecords),
       }),
-      v.object({ ...CompilerNeed.entries, ...Reference }),
-      v.object({ ...CompilerFailure.entries, ...Reference }),
+      v.strictObject({ ...CompilerNeed.entries, ...Reference }),
+      v.strictObject({ ...CompilerFailure.entries, ...Reference }),
     ]),
   ),
   inline: v.array(
     v.variant("status", [
-      v.object({
+      v.strictObject({
         status: v.literal("measured"),
         ...InlinePair,
         maxMeasuredDistanceLdu: Finite,
@@ -1668,32 +1944,32 @@ export const CompilerCompile = v.object({
         colorsMatch: v.boolean(),
         withinWeld: v.boolean(),
       }),
-      v.object({ ...CompilerNeed.entries, ...InlinePair }),
-      v.object({ ...CompilerFailure.entries, ...InlinePair }),
+      v.strictObject({ ...CompilerNeed.entries, ...InlinePair }),
+      v.strictObject({ ...CompilerInlineFailure.entries, ...InlinePair }),
     ]),
   ),
   weldEpsilonLdu: Finite,
 });
 export type CompilerCompile = v.InferOutput<typeof CompilerCompile>;
 
-export const CompilerVehicle = v.object({
+export const CompilerVehicle = v.strictObject({
   origin: v.tuple([Finite, Finite]),
   yaw: Finite,
   guideKind: VehicleGuideKind,
   guides: v.tuple([Finite, Finite]),
   body: IndexRange,
-  bogies: v.array(v.object({ instances: IndexRange, pivot: Vec3, axles: v.array(Vec3) })),
+  bogies: v.array(v.strictObject({ instances: IndexRange, pivot: Vec3, axles: v.array(Vec3) })),
   fixedAxles: v.array(Vec3),
-  wheelsets: v.array(VehicleWheelset),
-  frontCoupler: v.nullable(VehicleCoupler),
-  rearCoupler: v.nullable(VehicleCoupler),
-  railContacts: v.array(VehicleRailContact),
+  wheelsets: v.array(CompilerWheelset),
+  frontCoupler: v.nullable(CompilerCoupler),
+  rearCoupler: v.nullable(CompilerCoupler),
+  railContacts: v.array(CompilerRailContact),
 });
 export type CompilerVehicle = v.InferOutput<typeof CompilerVehicle>;
 
 const Duration = v.pipe(Finite, v.minValue(0));
 
-export const CompilerBakePhases = v.object({
+export const CompilerBakePhases = v.strictObject({
   decodeMs: Duration,
   compileMs: Duration,
   latticeMs: Duration,
@@ -1702,33 +1978,33 @@ export const CompilerBakePhases = v.object({
 });
 export type CompilerBakePhases = v.InferOutput<typeof CompilerBakePhases>;
 
-const SeatIntrusion = v.object({
+const SeatIntrusion = v.strictObject({
   at: v.tuple([Finite, Finite]),
   depth: Finite,
   instance: Count,
 });
 
-export const SeatRefusal = v.object({
+export const SeatRefusal = v.strictObject({
   phase: v.tuple([StudPhase, StudPhase]),
   floorY: Finite,
   intrusions: v.array(SeatIntrusion),
 });
 export type SeatRefusal = v.InferOutput<typeof SeatRefusal>;
 
-export const CompilerBaked = v.object({
+export const CompilerBaked = v.strictObject({
   status: v.literal("baked"),
   instances: Count,
   recordedParts: Count,
   resumedParts: Count,
-  lattice: v.nullable(ModelLattice),
+  lattice: v.nullable(CompilerLattice),
   latticeIssue: v.exactOptional(v.string()),
   seatRefusals: v.exactOptional(v.array(SeatRefusal)),
-  cover: v.object({
+  cover: v.strictObject({
     studs: Count,
     coveredStuds: Count,
     keptOpenBelow: Count,
     cells: v.nullable(
-      v.object({ origin: v.tuple([Finite, Finite]), size: CellGridSize, bottomY: Finite }),
+      v.strictObject({ origin: v.tuple([Finite, Finite]), size: CellGridSize, bottomY: Finite }),
     ),
   }),
   vehicles: v.exactOptional(v.array(CompilerVehicle)),
@@ -1741,7 +2017,7 @@ export const CompilerBaked = v.object({
 export type CompilerBaked = v.InferOutput<typeof CompilerBaked>;
 
 export const CompilerBakeNeeds = v.variant("status", [
-  v.object({ status: v.literal("complete") }),
+  v.strictObject({ status: v.literal("complete") }),
   CompilerNeed,
 ]);
 export type CompilerBakeNeeds = v.InferOutput<typeof CompilerBakeNeeds>;
@@ -1749,14 +2025,14 @@ export type CompilerBakeNeeds = v.InferOutput<typeof CompilerBakeNeeds>;
 export const CompilerBake = v.variant("status", [
   CompilerBaked,
   CompilerNeed,
-  v.object({ status: v.literal("failed"), message: v.string() }),
+  v.strictObject({ status: v.literal("failed"), message: v.string() }),
 ]);
 export type CompilerBake = v.InferOutput<typeof CompilerBake>;
 
-export const CompilerError = v.object({ status: v.literal("error"), message: v.string() });
+export const CompilerError = v.strictObject({ status: v.literal("error"), message: v.string() });
 
 export const CompilerTrackGeometry = v.variant("status", [
-  v.object({
+  v.strictObject({
     status: v.literal("geometry"),
     result: v.pipe(
       v.unknown(),
@@ -1815,13 +2091,13 @@ export type ImportedTrackPart = v.InferOutput<typeof ImportedTrackPart>;
 
 export const ImportedTrackParts = v.array(ImportedTrackPart);
 
-export const CompilerWheelsetRides = v.object({
+export const CompilerWheelsetRides = v.strictObject({
   status: v.literal("rides"),
   wheelsets: v.array(
-    v.object({
+    v.strictObject({
       wheelset: RollingWheelset,
       contacts: v.pipe(
-        v.array(v.nullable(ExactRationalText)),
+        v.array(v.nullable(CompilerExactRational)),
         v.description(
           "per head, in request order: the radius in sixteenths of an LDU at which the wheelset rests on it, or null where it doesn't ride it",
         ),
@@ -2282,3 +2558,10 @@ export {
 } from "./level-crossing.ts";
 
 export { decodePlanGlyph, type PlanGlyph } from "./glyph.ts";
+
+export {
+  ElementExistence,
+  NO_ELEMENT_FAMILY,
+  REBRICKABLE_ANY_COLOR,
+  type ElementStatus,
+} from "./element-existence.ts";
