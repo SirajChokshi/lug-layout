@@ -1,10 +1,10 @@
 import { expect, it } from "vitest";
 
-const MEASURING_FLAGS = ["--expose-gc", "--no-turbo-inlining"];
+const INLINING_OFF = ["--no-turbo-inlining", "--no-maglev-inlining"];
 
-it("runs this project's files with the flags their measurements need", () => {
+it("runs this project's files with inlining off and gc exposed, as their measurements need", () => {
   expect({
-    flags: MEASURING_FLAGS.filter((flag) => process.execArgv.includes(flag)),
+    flags: INLINING_OFF.filter((flag) => process.execArgv.includes(flag)),
     exposesCollection: "gc" in globalThis,
-  }).toEqual({ flags: MEASURING_FLAGS, exposesCollection: true });
+  }).toEqual({ flags: INLINING_OFF, exposesCollection: true });
 });
