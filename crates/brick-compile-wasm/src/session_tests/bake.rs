@@ -52,7 +52,7 @@ fn one_male_face() -> Vec<(&'static str, Vec<u8>)> {
                 gender: 0,
                 caps: 0,
                 slide: 0,
-                group: "",
+                group: String::new(),
                 sections: Vec::new(),
             }],
             Vec::new(),

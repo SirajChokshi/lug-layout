@@ -13,14 +13,14 @@ import { Container } from "inversify";
 import { readdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import {
-  GCProfiler,
-  getHeapSpaceStatistics,
-  type GCProfilerResult,
-  type HeapSpaceStatistics,
-} from "node:v8";
+import { GCProfiler } from "node:v8";
 import { mainThreadModules } from "../src/client.module.ts";
 import type { IEditor } from "../src/edit/editor.ts";
+import {
+  allocatedAcross,
+  youngAllocatedBy,
+  youngBytes,
+} from "../src/edit/young-allocation.test-support.ts";
 import type { IStarterFiles } from "../src/starters/starter-files.ts";
 import { EDITOR, PLAN_SERVICE, STARTER_FILES, STARTER_WORLDS } from "../src/tokens.ts";
 
@@ -82,7 +82,6 @@ const NEAR_CELLS = 9;
 const STUD_OFF_LDU = 20;
 const P95 = 0.95;
 const MICROSECONDS_PER_MS = 1000;
-const YOUNG_GENERATION_SPACES: ReadonlyArray<string> = ["new_space", "new_large_object_space"];
 const TYPED_ARRAYS = [
   Float64Array,
   Float32Array,
@@ -197,50 +196,6 @@ class AimedBackend implements ISceneBackend {
 function flag(name: string): string | null {
   const index = process.argv.indexOf(name);
   return index < 0 ? null : (process.argv[index + 1] ?? null);
-}
-
-function youngBytes(): number {
-  let bytes = 0;
-  for (const space of getHeapSpaceStatistics()) {
-    if (YOUNG_GENERATION_SPACES.includes(space.space_name)) bytes += space.space_used_size;
-  }
-  return bytes;
-}
-
-function youngUsed(spaces: ReadonlyArray<HeapSpaceStatistics>): number {
-  let bytes = 0;
-  for (const space of spaces) {
-    if (YOUNG_GENERATION_SPACES.includes(space.spaceName)) bytes += space.spaceUsedSize;
-  }
-  return bytes;
-}
-
-interface YoungAllocation {
-  readonly bytes: number;
-  readonly collections: number;
-}
-
-function allocatedAcross(
-  from: number,
-  to: number,
-  collections: GCProfilerResult["statistics"],
-): YoungAllocation {
-  let bytes = 0;
-  let segmentStart = from;
-  for (const collection of collections) {
-    bytes += youngUsed(collection.beforeGC.heapSpaceStatistics) - segmentStart;
-    segmentStart = youngUsed(collection.afterGC.heapSpaceStatistics);
-  }
-  return { bytes: bytes + to - segmentStart, collections: collections.length };
-}
-
-function youngAllocatedBy(run: () => void): YoungAllocation {
-  const profiler = new GCProfiler();
-  profiler.start();
-  const before = youngBytes();
-  run();
-  const after = youngBytes();
-  return allocatedAcross(before, after, profiler.stop().statistics);
 }
 
 function report(value: object): void {
