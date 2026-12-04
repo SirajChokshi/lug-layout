@@ -280,7 +280,14 @@ import {
   type StudTotals,
   type ViewUpdate,
 } from "./placed-chunks.ts";
-import { modelKey, pieceKey, trainKey, withActivePlan } from "./kept-selection.ts";
+import {
+  childKey,
+  keptChildren,
+  modelKey,
+  pieceKey,
+  trainKey,
+  withActivePlan,
+} from "./kept-selection.ts";
 import type { Placeable } from "./placeable.ts";
 import {
   AssistSession,
@@ -8384,6 +8391,8 @@ export class Editor implements IEditor, IEditedWorld {
     switch (member.kind) {
       case "model":
         return modelKey(member.model);
+      case "child":
+        return childKey(member.model, member.node);
       case "track": {
         const record = this.trackWorld.records()[member.placement];
         return record ? pieceKey(record) : "";
@@ -8402,8 +8411,11 @@ export class Editor implements IEditor, IEditedWorld {
 
   private membersWithKeys(keys: ReadonlySet<string>): SelectionMember[] {
     const members: SelectionMember[] = [];
+    const children = keptChildren(keys);
     for (const model of this.placed.models()) {
-      if (keys.has(modelKey(model))) members.push({ kind: "model", model });
+      const key = modelKey(model);
+      if (keys.has(key)) members.push({ kind: "model", model });
+      for (const node of children.get(key) ?? []) members.push({ kind: "child", model, node });
     }
     this.trackWorld.records().forEach((record, placement) => {
       if (keys.has(pieceKey(record))) members.push({ kind: "track", placement });

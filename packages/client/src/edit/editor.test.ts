@@ -99,10 +99,12 @@ import {
 } from "@brr/schema/world";
 import {
   WORLD_LOCKS,
+  WORLD_SAVES,
   INDEXED_DB,
   WORLD_REPOSITORY,
   type IWorldLocks,
   type IWorldRepository,
+  type IWorldSaves,
   type LibraryImport,
   type StoredImport,
   type WorldLease,
@@ -3053,6 +3055,100 @@ it("picks a piece of a user's own set with one click and all of the set with a s
     kept: 1,
     nudged: { x: STUD, still: "My figure (2)" },
     wholeAgain: { label: MY_STATION_PLATFORM, of: null, path: [] },
+  });
+}, 240_000);
+
+function placedRefs(editor: IEditor) {
+  const { refs, placements } = editor.dump();
+  return placements.refId
+    .map((refId, i) => ({
+      ref: refs[refId] ?? "",
+      x: placements.x[i] ?? 0,
+      z: placements.z[i] ?? 0,
+      yPlates: placements.yPlates[i] ?? 0,
+      rot: placements.rot[i] ?? 0,
+    }))
+    .toSorted((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0));
+}
+
+class SharedWorldSaves implements IWorldSaves {
+  private readonly listening = new Map<string, Set<() => void>>();
+
+  announce(id: string): void {
+    for (const saved of this.listening.get(id) ?? []) saved();
+  }
+
+  listen(id: string, saved: () => void): () => void {
+    const listeners = this.listening.get(id) ?? new Set<() => void>();
+    listeners.add(saved);
+    this.listening.set(id, listeners);
+    return () => listeners.delete(saved);
+  }
+}
+
+function startTab(repository: IWorldRepository, saves: IWorldSaves, locks: IWorldLocks) {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+    bound.rebind(WORLD_SAVES).toConstantValue(saves);
+    bound.rebind(WORLD_LOCKS).toConstantValue(locks);
+  });
+}
+
+it("keeps a piece of a user's own set selected in a tab that holds the world read-only when the owning tab saves an edit elsewhere", async () => {
+  const repository = new MemoryRepository();
+  const saves = new SharedWorldSaves();
+  const owner = await startTab(repository, saves, new HeldElsewhereLocks());
+  const item = await importUserFile(owner.editor, MY_STATION_PLATFORM, myStationPlatform());
+  await placer(owner.editor, owner.backend)(item, 0, 0);
+  await placer(owner.editor, owner.backend)(BASEPLATE, 4000, 0);
+  owner.editor.chooseItem(null);
+  await vi.waitFor(() =>
+    expect(owner.editor.snapshot()).toMatchObject({
+      unsavedEdits: false,
+      world: { save: "saved" },
+    }),
+  );
+  const id = owner.editor.snapshot().world?.id ?? "";
+  const set = placedRefs(owner.editor).find(({ ref }) => ref === item);
+  const baseplate = placedRefs(owner.editor).find(({ ref }) => ref !== item);
+  if (!set || !baseplate) throw new Error("the owning tab didn't place the set and the baseplate");
+  const readerLocks = new HeldElsewhereLocks();
+  readerLocks.held.add(id);
+  const reader = await startTab(repository, saves, readerLocks);
+  await vi.waitFor(() => expect(placedRefs(reader.editor)).toHaveLength(2), { timeout: 120_000 });
+  clickGround(reader.editor, reader.backend, set.x, set.z);
+  clickGround(reader.editor, reader.backend, set.x, set.z);
+  const whole = reader.editor.snapshot().selection?.primary;
+  const figure =
+    whole?.kind === "model"
+      ? whole.assembly?.children.find((child) => child.label === "My figure (2)")?.node
+      : undefined;
+  reader.editor.selectInAssembly(figure ?? -1);
+  const picked = {
+    readOnly: reader.editor.snapshot().readOnly,
+    piece: selectedPiece(reader.editor),
+  };
+
+  clickGround(owner.editor, owner.backend, baseplate.x, baseplate.z);
+  owner.editor.deleteSelection(0);
+  await vi.waitFor(() => expect(placedRefs(reader.editor)).toHaveLength(1), { timeout: 120_000 });
+
+  const figurePiece = {
+    label: "My figure (2)",
+    of: MY_STATION_PLATFORM,
+    path: [MY_STATION_PLATFORM, "My figure (2)"],
+  };
+  expect({
+    picked,
+    kept: { readOnly: reader.editor.snapshot().readOnly, piece: selectedPiece(reader.editor) },
+    placed: placedRefs(reader.editor).map(({ ref }) => ref),
+  }).toEqual({
+    picked: { readOnly: true, piece: figurePiece },
+    kept: { readOnly: true, piece: figurePiece },
+    placed: [item],
   });
 }, 240_000);
 
