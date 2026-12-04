@@ -3,7 +3,13 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { bundleBuildKey, isBundleBuiltFrom, recordBundleBuild } from "./built-bundle.ts";
+import {
+  bundleBuildKey,
+  bundleBuildState,
+  recordBundleBuild,
+  type BundleBuildKey,
+  type BundleBuildState,
+} from "./built-bundle.ts";
 
 const LODS = ["standard", "low"] as const;
 const BUNDLE_DIRECTORY = "tools/asset-pipeline/dist/bundle";
@@ -32,44 +38,52 @@ function git(...args: ReadonlyArray<string>): void {
   execFileSync("git", args, { cwd: repo });
 }
 
-async function isBuilt(): Promise<boolean> {
+async function buildState(): Promise<BundleBuildState> {
   const outputs = LODS.map((lod) => join(repo, BUNDLE_DIRECTORY, lod));
-  return isBundleBuiltFrom(repo, join(repo, BUNDLE_DIRECTORY), outputs, await bundleBuildKey(repo));
+  return bundleBuildState(repo, join(repo, BUNDLE_DIRECTORY), outputs, await bundleBuildKey(repo));
 }
 
-async function recordBuild(): Promise<void> {
-  await recordBundleBuild(join(repo, BUNDLE_DIRECTORY), await bundleBuildKey(repo));
+async function recordBuild(): Promise<BundleBuildKey> {
+  const key = await bundleBuildKey(repo);
+  await recordBundleBuild(join(repo, BUNDLE_DIRECTORY), key);
+  return key;
 }
 
 afterEach(async () => {
   await rm(repo, { recursive: true, force: true });
 });
 
-describe("isBundleBuiltFrom", () => {
-  it("reuses a built bundle only while its inputs, the lockfile and every LOD manifest are unchanged", async () => {
+describe("bundleBuildState", () => {
+  it("reuses a built bundle only while its inputs, the lockfile and every LOD manifest are unchanged, and says which changed", async () => {
     repo = await mkdtemp(join(tmpdir(), "built-bundle-"));
     for (const [path, contents] of Object.entries(files)) await write(path, contents);
     git("init", "-q");
     git("add", ".");
     for (const lod of LODS) await write(`${BUNDLE_DIRECTORY}/${lod}/manifest.json`, "{}");
-    expect(await isBuilt()).toBe(false);
+    expect(await buildState()).toEqual({ kind: "unbuilt" });
 
-    await recordBuild();
-    expect(await isBuilt()).toBe(true);
+    const first = await recordBuild();
+    expect(await buildState()).toEqual({ kind: "built" });
 
     await write("crates/brick-compile/src/new.rs", "new");
-    expect(await isBuilt()).toBe(false);
+    expect(await buildState()).toEqual({
+      kind: "untracked",
+      inputs: ["crates/brick-compile/src/new.rs"],
+    });
     git("add", "crates/brick-compile/src/new.rs");
-    expect(await isBuilt()).toBe(false);
-    await recordBuild();
-    expect(await isBuilt()).toBe(true);
+    expect(await buildState()).toEqual({ kind: "stale", recorded: first });
+    const second = await recordBuild();
+    expect(await buildState()).toEqual({ kind: "built" });
 
     await write("pnpm-lock.yaml", "lockfileVersion: '9.1'\n");
-    expect(await isBuilt()).toBe(false);
+    expect(await buildState()).toEqual({ kind: "stale", recorded: second });
     await recordBuild();
-    expect(await isBuilt()).toBe(true);
+    expect(await buildState()).toEqual({ kind: "built" });
 
     await rm(join(repo, BUNDLE_DIRECTORY, "low", "manifest.json"));
-    expect(await isBuilt()).toBe(false);
+    expect(await buildState()).toEqual({
+      kind: "incomplete",
+      outputs: [join(repo, BUNDLE_DIRECTORY, "low")],
+    });
   });
 });
