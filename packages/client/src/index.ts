@@ -47,7 +47,6 @@ export {
 } from "./credits/credits-view.ts";
 export type {
   CatalogColorView,
-  CatalogItemModel,
   CatalogItemView,
   ICatalogAssets,
   IPlaceableCatalog,
@@ -163,6 +162,7 @@ export {
   freeTableName,
   lowestFreeTableNumber,
   placedTableCounts,
+  placementKeyText,
   roomOriginCentredOn,
   tableName,
 } from "@brr/domain";
@@ -355,6 +355,7 @@ export {
   TRACK_BLUEPRINT_GROUP,
   TRACK_PIECE_GROUP,
 } from "./edit/track-edit-session.ts";
+export type { TrackBrushChoice } from "./edit/track-edit-session.ts";
 export type {
   RollingDiagnosticsPanel,
   RollingDiagnosticsPartView,
@@ -575,6 +576,8 @@ export type {
   IBomService,
   IBomSource,
   OwnVsBuyReport,
+  LeftOutOfFile,
+  ToBuyFolds,
   UnloadedLine,
 } from "./bom/bom-service.ts";
 export { SHOPPING_SECTION_LABEL } from "./bom/shopping-list.ts";
@@ -587,6 +590,7 @@ export type {
 export type { IOwnedParts, OwnedPartsView, TextFile } from "./bom/owned-parts-service.ts";
 export type {
   CatalogBom,
+  StickerFold,
   CatalogLine,
   OwnedParts,
   PlacementRegion,
