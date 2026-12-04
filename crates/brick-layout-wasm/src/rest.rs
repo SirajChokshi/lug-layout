@@ -12,6 +12,7 @@ pub const REST_BAD_BLOCK: i32 = -75;
 
 const TOP_WORDS: usize = 3;
 const BLOCK_WORDS: usize = 8;
+const NO_REST_PLACEMENT: i32 = -76;
 
 #[derive(Default)]
 pub struct Rests {
@@ -48,6 +49,9 @@ fn verdict(rest: Rest) -> u32 {
 }
 
 fn except(placement: i32) -> Option<PlacementId> {
+    if placement == NO_REST_PLACEMENT {
+        return None;
+    }
     u32::try_from(placement).ok().map(PlacementId)
 }
 
