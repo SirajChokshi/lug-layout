@@ -802,6 +802,30 @@ mod tests {
         );
     }
 
+    #[test]
+    fn refuses_stud_lattice_class_counts_whose_words_overflow_without_reserving_and_keeps_a_table_that_fits(
+    ) {
+        let mut state = State::new(None);
+        let finder = state.lattice_new(4) as u32;
+        state.words(3);
+        state.words[..3].copy_from_slice(&[0, 0, 0]);
+        for (classes, pairs, ranges) in [
+            (usize::MAX - 1, 1, 0),
+            (0, usize::MAX / 2 + 1, 0),
+            (0, 0, usize::MAX / 2 + 1),
+            (usize::MAX, 0, 0),
+        ] {
+            let (status, bytes) =
+                bytes_allocated_by(|| state.lattice_classes(finder, classes, pairs, ranges));
+            assert_eq!(
+                (status, bytes),
+                (crate::lattice::BAD_STAGING, 0),
+                "{classes} classes, {pairs} pairs, {ranges} ranges"
+            );
+        }
+        assert_eq!(state.lattice_classes(finder, 1, 0, 0), 0);
+    }
+
     const REPEATED_JOINS: u32 = 40;
 
     struct Repeats(&'static str);

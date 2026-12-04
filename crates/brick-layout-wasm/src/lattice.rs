@@ -88,6 +88,13 @@ fn report(out: &mut Vec<u32>, error: StudLatticeError) -> i32 {
     code
 }
 
+fn class_table_words(classes: usize, pairs: usize, ranges: usize) -> Option<usize> {
+    classes
+        .checked_add(2)?
+        .checked_add(pairs.checked_mul(2)?)?
+        .checked_add(ranges.checked_mul(2)?)
+}
+
 fn connectors_of(words: &[u32]) -> Option<(StudConnectors, Vec<u32>)> {
     let staged = words.as_chunks::<CONNECTOR_WORDS>().0;
     let mut connectors = StudConnectors::with_capacity(staged.len());
@@ -139,8 +146,9 @@ impl State {
         pairs: usize,
         ranges: usize,
     ) -> i32 {
-        let needed = classes + 1 + pairs + pairs + 1 + ranges + ranges;
-        let Some(words) = self.words.get(..needed) else {
+        let Some(words) =
+            class_table_words(classes, pairs, ranges).and_then(|needed| self.words.get(..needed))
+        else {
             return BAD_STAGING;
         };
         let (pair_start, rest) = words.split_at(classes + 1);
