@@ -120,7 +120,7 @@ function toBuyText({ buy, inFiles, leftOut }: OwnVsBuyReport): string {
   }
   const rebrickable = `the Rebrickable to-buy file has ${integer.format(inFiles.rebrickable)}${leftOutClause("Rebrickable", leftOut.rebrickable)}`;
   const bricklink = `the BrickLink one has ${integer.format(inFiles.bricklink)}${leftOutClause("BrickLink", leftOut.bricklink)}`;
-  return `Of the ${toBuy} to buy, ${rebrickable} and ${bricklink}; the plain CSV lists all ${toBuy}.`;
+  return `Of the ${toBuy} to buy, ${rebrickable} and ${bricklink}; the spreadsheet lists all ${toBuy}.`;
 }
 
 type LineOrder = "buy" | "part" | "colour";

@@ -88,10 +88,10 @@ test("each file's line in a user's own booth with a custom chimney and two stick
   const toBuy = page.getByRole("group", { name: "To buy" });
   const files = {
     rebrickable: csvRows(
-      await downloaded(page, toBuy.getByRole("button", { name: "Rebrickable CSV" })),
+      await downloaded(page, toBuy.getByRole("button", { name: "Rebrickable part list (.csv)" })),
     ),
     bricklink: wantedItems(
-      await downloaded(page, toBuy.getByRole("button", { name: "BrickLink XML" })),
+      await downloaded(page, toBuy.getByRole("button", { name: "BrickLink wanted list (.xml)" })),
     ),
   };
 
@@ -103,7 +103,7 @@ test("each file's line in a user's own booth with a custom chimney and two stick
       bricklink:
         "3 parts in 2 lots · 1 part has no BrickLink id, 1 is custom and 1 is third-party, so the file leaves 3 out · 1 with an id from an LDraw keyword only",
     },
-    note: "Of the 4 to buy, the Rebrickable to-buy file has 1 (it leaves out 2 with no Rebrickable id and 1 third-party part) and the BrickLink one has 2 (it leaves out 1 with no BrickLink id and 1 third-party part); the plain CSV lists all 4.",
+    note: "Of the 4 to buy, the Rebrickable to-buy file has 1 (it leaves out 2 with no Rebrickable id and 1 third-party part) and the BrickLink one has 2 (it leaves out 1 with no BrickLink id and 1 third-party part); the spreadsheet lists all 4.",
     files: {
       rebrickable: ["3001,4,1"],
       bricklink: ["3001 in colour 5 × 1", "664stk01 in colour 1 × 1"],

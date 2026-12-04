@@ -239,7 +239,7 @@ function UnloadedLines({ lines }: { readonly lines: ReadonlyArray<UnloadedLine> 
       <p>
         The world file holds {placements === 1 ? "a placement" : "placements"} this catalog has no
         part or colour for, so {placements === 1 ? "its" : "their"} parts aren't in this list or the
-        Rebrickable and BrickLink files. The plain CSV lists {placements === 1 ? "it" : "them"}.
+        Rebrickable and BrickLink files. The spreadsheet lists {placements === 1 ? "it" : "them"}.
       </p>
       <ul>
         {lines.map((line) => (
