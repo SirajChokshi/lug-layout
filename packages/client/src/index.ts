@@ -162,6 +162,7 @@ export {
   freeTableName,
   lowestFreeTableNumber,
   placedTableCounts,
+  placementKeyText,
   planPointText,
   roomOriginCentredOn,
   tableName,
