@@ -151,9 +151,17 @@ export class PlanSheetService implements IPlanSheetService {
 
   printable(source: IPlanSheetSource, planId: string): string {
     const sheet = this.sheetOf(source, planId);
-    const [page] = this.composer.compose(sheet, { kind: "whole" }, WHOLE_PLAN_SELECTION).pages;
+    const { pages, description } = this.composer.compose(
+      sheet,
+      { kind: "whole" },
+      WHOLE_PLAN_SELECTION,
+    );
+    const [page] = pages;
     if (!page) throw new Error("a whole sheet has one page");
-    return this.svg.pageSvg(page, sheet.name);
+    return this.svg.pageSvg(page, {
+      title: sheet.name,
+      ...(description === undefined ? {} : { description }),
+    });
   }
 
   async download(
