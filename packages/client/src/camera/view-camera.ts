@@ -85,6 +85,7 @@ export class ViewCamera {
   private mode: ViewMode = "orbit";
   private orthographic = false;
   private tweening = false;
+  private framing: Float64Array | null = null;
   private tweenStartMs = Number.NaN;
   private lastStepMs = Number.NaN;
   private glideLog = 0;
@@ -128,6 +129,7 @@ export class ViewCamera {
     this.safeTopPx = Math.max(topPx, 0);
     this.safeRightPx = Math.max(rightPx, 0);
     this.safeBottomPx = Math.max(bottomPx, 0);
+    if (this.tweening && this.framing) this.aimAt(this.framing, this.to);
   }
 
   private get safeWidthShare(): number {
@@ -303,9 +305,9 @@ export class ViewCamera {
   frameBoxes(boxes: Float64Array): void {
     if (boxes.length < BOX_FLOATS) return;
     if (!this.tweening) this.to.copy(this.pose);
-    if (this.mode === "plan") this.framePlan(unionBox(boxes), this.to);
-    else this.fitProjected(boxes, this.to);
+    this.aimAt(boxes, this.to);
     this.startTween();
+    this.framing = boxes;
   }
 
   centreOn(x: number, z: number): void {
@@ -332,9 +334,15 @@ export class ViewCamera {
       this.to.pitch = this.orbitAngles.pitch;
     }
     this.mode = mode;
-    if (box && mode === "plan") this.framePlan(box, this.to);
-    else if (box) this.fitProjected(boxFloats(box), this.to);
+    const boxes = box ? boxFloats(box) : null;
+    if (boxes) this.aimAt(boxes, this.to);
     this.startTween();
+    this.framing = boxes;
+  }
+
+  private aimAt(boxes: Float64Array, out: Pose): void {
+    if (this.mode === "plan") this.framePlan(unionBox(boxes), out);
+    else this.fitProjected(boxes, out);
   }
 
   private framePlan(box: WorldBox, out: Pose): void {
@@ -382,6 +390,7 @@ export class ViewCamera {
   }
 
   private startTween(): void {
+    this.framing = null;
     this.glideLog = 0;
     this.from.copy(this.pose);
     this.to.yaw = this.from.yaw + shortestTurn(this.from.yaw, this.to.yaw);

@@ -1,4 +1,5 @@
 import {
+  Box3,
   Color,
   Group,
   InstancedBufferGeometry,
@@ -7,15 +8,16 @@ import {
   Mesh,
   PerspectiveCamera,
   Scene,
+  Vector3,
   type BufferGeometry,
   type Camera,
 } from "three/webgpu";
 import { expect, it } from "vitest";
 import type { TrackEndKind, TrackEndMarker } from "../scene-backend.ts";
-import { TrackEndArrows, type TrackEndScale } from "./track-end-arrows.ts";
+import { TRACK_END_HEAD_SHAPES, TrackEndArrows, type TrackEndScale } from "./track-end-arrows.ts";
 
-const HEAD = 0;
-const POST = 1;
+const POST = TRACK_END_HEAD_SHAPES.length;
+const KINDS: ReadonlyArray<TrackEndKind> = ["open", "target", "joinable", "gap"];
 const ownSize: TrackEndScale = () => 1;
 const SCALE_STEP = 0.37;
 const SCALE_STEPS = 7;
@@ -90,9 +92,46 @@ function slotNames(geometry: InstancedBufferGeometry): string[] {
   const part = geometry.getAttribute("slotPart");
   const x = geometry.getAttribute("slotWorld3");
   return Array.from({ length: geometry.instanceCount }, (_, slot) => {
-    const name = part.getX(slot) === HEAD ? "head" : "post";
+    const name = part.getX(slot) === POST ? "post" : "head";
     return `${name} at x ${x.getX(slot)}`;
   });
+}
+
+function headSilhouette(arrows: TrackEndArrows): string {
+  const geometry = drawn(arrows, cameraLookingDownZ());
+  const slotPart = geometry.getAttribute("slotPart");
+  const vertexPart = geometry.getAttribute("vertexPart");
+  const position = geometry.getAttribute("position");
+  const slots = Array.from({ length: geometry.instanceCount }, (_, slot) => slotPart.getX(slot));
+  const head = slots.find((part) => part !== POST);
+  const corners = new Set<string>();
+  for (let v = 0; v < position.count; v++) {
+    if (vertexPart.getX(v) !== head) continue;
+    corners.add(`${Math.round(position.getX(v))},${Math.round(position.getZ(v))}`);
+  }
+  return [...corners].toSorted().join(" ");
+}
+
+function headFootprint(kind: TrackEndKind): { readonly along: number; readonly across: number } {
+  const geometry = drawn(
+    withMarkers(new TrackEndArrows(ownSize), [marker(0, 0, 0, kind)]),
+    cameraLookingDownZ(),
+  );
+  const slotPart = geometry.getAttribute("slotPart");
+  const vertexPart = geometry.getAttribute("vertexPart");
+  const position = geometry.getAttribute("position");
+  const head = Array.from({ length: geometry.instanceCount }, (_, slot) =>
+    slotPart.getX(slot),
+  ).find((part) => part !== POST);
+  const footprint = new Box3();
+  const at = new Vector3();
+  for (let v = 0; v < position.count; v++) {
+    if (vertexPart.getX(v) === head) footprint.expandByPoint(at.fromBufferAttribute(position, v));
+  }
+  return {
+    along: footprint.max.x - footprint.min.x,
+    across: footprint.max.z - footprint.min.z,
+  };
 }
 
 function slotBuffer(geometry: BufferGeometry): InterleavedBufferAttribute["data"] {
@@ -184,20 +223,78 @@ it("gives every item, after a rebase too, the world matrix, normal matrix and co
       );
       const expected = posedLikeMeshesInGroups(arrow, originX, originZ);
       const records = [slotRecord(geometry, 0), slotRecord(geometry, 1)];
-      const parts = records.map((record) => record.part).toSorted();
+      const posts = records.filter((record) => record.part === POST).length;
       const same = records.every(
         (record) =>
           bitwiseEqual(record.world, expected.world) &&
           bitwiseEqual(record.normal, expected.normal) &&
           bitwiseEqual(record.color, expected.color),
       );
-      if (geometry.instanceCount !== 2 || !same || parts[0] !== HEAD || parts[1] !== POST) {
+      if (geometry.instanceCount !== 2 || !same || posts !== 1) {
         mismatches.push(JSON.stringify({ arrow, originX, originZ, records, expected }));
       }
     }
   }
 
   expect(mismatches).toEqual([]);
+});
+
+it("draws an open end, the end being extended, an end it can join and a gap with four different head shapes seen from above, so they differ without colour", () => {
+  const silhouettes = KINDS.map((kind) =>
+    headSilhouette(withMarkers(new TrackEndArrows(ownSize), [marker(0, 0, 0, kind)])),
+  );
+
+  expect(silhouettes.every((silhouette) => silhouette.length > 0)).toBe(true);
+  expect(new Set(silhouettes).size).toBe(KINDS.length);
+});
+
+it("draws the end a held piece or model joins at least as long and as wide as an open end, seen from above, so the joint is never the smaller cue", () => {
+  const open = headFootprint("open");
+  const target = headFootprint("target");
+
+  expect(open.along * open.across).toBeGreaterThan(0);
+  expect({
+    asLong: target.along >= open.along,
+    asWide: target.across >= open.across,
+  }).toEqual({ asLong: true, asWide: true });
+});
+
+it("draws a dark rim around every track-end shape before its colour, from the same slots, so a pale arrow still reads on a pale floor", () => {
+  const arrows = withMarkers(new TrackEndArrows(ownSize), [marker(0, 0, 0, "open")]);
+  const [colour, rim] = arrows.group.children;
+  if (!(colour instanceof Mesh) || !(rim instanceof Mesh)) throw new Error("no rim mesh");
+  const geometry = drawn(arrows, cameraLookingDownZ());
+  const position = geometry.getAttribute("position");
+  const outward = geometry.getAttribute("vertexRim");
+  const part = geometry.getAttribute("vertexPart");
+  const parts = [...TRACK_END_HEAD_SHAPES.keys(), POST];
+  const notEnclosed = parts.filter((shape) => {
+    const shapeBox = new Box3();
+    const rimBox = new Box3();
+    const at = new Vector3();
+    for (let v = 0; v < position.count; v++) {
+      if (part.getX(v) !== shape) continue;
+      at.fromBufferAttribute(position, v);
+      shapeBox.expandByPoint(at);
+      rimBox.expandByPoint(at.add(new Vector3().fromBufferAttribute(outward, v)));
+    }
+    const grew = [
+      shapeBox.min.x - rimBox.min.x,
+      shapeBox.min.y - rimBox.min.y,
+      shapeBox.min.z - rimBox.min.z,
+      rimBox.max.x - shapeBox.max.x,
+      rimBox.max.y - shapeBox.max.y,
+      rimBox.max.z - shapeBox.max.z,
+    ];
+    return shapeBox.isEmpty() || grew.some((side) => side <= 0);
+  });
+
+  expect({
+    sharesSlots: rim.geometry === colour.geometry,
+    drawnFirst: rim.renderOrder < colour.renderOrder,
+    shown: rim.visible,
+    notEnclosed,
+  }).toEqual({ sharesSlots: true, drawnFirst: true, shown: true, notEnclosed: [] });
 });
 
 it("writes and uploads the slots a view draws, follows a rebase, a moved camera and more arrows than it had room for, and uploads nothing when no arrow is in view", () => {
