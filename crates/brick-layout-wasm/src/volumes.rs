@@ -97,8 +97,11 @@ pub struct LoadVolumes {
 }
 
 fn volumes_of(words: &[u32], load: &LoadVolumes) -> Option<LocalVolumes> {
-    let cell_words = load.cells * CELL_WORDS;
-    let needed = cell_words + load.groups + 1 + load.entries * 7;
+    let cell_words = load.cells.checked_mul(CELL_WORDS)?;
+    let needed = cell_words
+        .checked_add(load.groups)?
+        .checked_add(1)?
+        .checked_add(load.entries.checked_mul(7)?)?;
     let words = words.get(..needed)?;
     let (cells, rest) = words.split_at(cell_words);
     let (start, rest) = rest.split_at(load.groups + 1);
@@ -229,8 +232,11 @@ impl State {
     }
 
     pub fn volumes_exemptions(&mut self, withheld: usize, zones: usize) -> i32 {
-        let needed = withheld + zones * ZONE_WORDS;
-        let Some(words) = self.words.get(..needed) else {
+        let Some(words) = zones
+            .checked_mul(ZONE_WORDS)
+            .and_then(|zone_words| zone_words.checked_add(withheld))
+            .and_then(|needed| self.words.get(..needed))
+        else {
             return BAD_STAGING;
         };
         let (owners, covers) = words.split_at(withheld);

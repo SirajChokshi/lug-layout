@@ -858,6 +858,46 @@ mod tests {
         assert_eq!(state.sparse_load(finder, load(0, 0)), 0);
     }
 
+    #[test]
+    fn refuses_volume_counts_whose_words_overflow_without_reserving_and_keeps_loading() {
+        let mut state = State::new(None);
+        let world = state.volumes_new() as u32;
+        state.words(1);
+        state.words[0] = 0;
+        let load = |cells, groups, entries| crate::volumes::LoadVolumes {
+            key: 3,
+            cells,
+            groups,
+            entries,
+            turn: 0,
+            sixteenths_up: 0,
+        };
+        for (cells, groups, entries) in [
+            (usize::MAX / 2 + 1, 0, 0),
+            (0, usize::MAX, 0),
+            (0, 0, usize::MAX / 2 + 1),
+            (1, usize::MAX - 5, 0),
+        ] {
+            let (status, bytes) =
+                bytes_allocated_by(|| state.volumes_load(world, load(cells, groups, entries)));
+            assert_eq!(
+                (status, bytes),
+                (crate::lattice::BAD_STAGING, 0),
+                "{cells} cells, {groups} groups, {entries} entries"
+            );
+        }
+        for (withheld, zones) in [(usize::MAX, 1), (0, usize::MAX / 2 + 1)] {
+            let (status, bytes) = bytes_allocated_by(|| state.volumes_exemptions(withheld, zones));
+            assert_eq!(
+                (status, bytes),
+                (crate::lattice::BAD_STAGING, 0),
+                "{withheld} withheld, {zones} zones"
+            );
+        }
+        assert_eq!(state.volumes_load(world, load(0, 0, 0)), 0);
+        assert_eq!(state.volumes_exemptions(1, 0), 0);
+    }
+
     const REPEATED_JOINS: u32 = 40;
 
     struct Repeats(&'static str);
