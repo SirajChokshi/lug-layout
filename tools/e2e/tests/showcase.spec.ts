@@ -273,6 +273,31 @@ test("while a train runs, Space in the showcase stops it, and after a click on t
   });
 });
 
+test("the showcase and Play are left one at a time: Esc in the showcase leaves only the showcase, and Shift+P in the showcase leaves only Play", async ({
+  page,
+}) => {
+  await openTrainLoop(page);
+  const editor = page.locator(".editor");
+  const cab = page.locator("section.play-panel");
+  await chooseShellMode(page, "play");
+  await expect(cab).toHaveAttribute("data-play-status", "running");
+  await page.keyboard.press("h");
+  await expect(editor).toHaveAttribute("data-showcase", "on");
+  await page.keyboard.press("Escape");
+  await expect(editor).toHaveAttribute("data-showcase", "off");
+  const playAfterEscape = await cab.getAttribute("data-play-status");
+  await page.keyboard.press("h");
+  await expect(editor).toHaveAttribute("data-showcase", "on");
+
+  await page.keyboard.press("Shift+P");
+  await expect(cab).toHaveAttribute("data-play-status", "idle");
+
+  expect({ playAfterEscape, showcase: await editor.getAttribute("data-showcase") }).toEqual({
+    playAfterEscape: "running",
+    showcase: "on",
+  });
+});
+
 test("Layers, which only Ctrl+K offers and which reveals the right column, leaves the showcase so its panel shows", async ({
   page,
 }) => {
