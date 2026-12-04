@@ -404,6 +404,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::track::{Begin, BAD_TRACK_STAGING, ENDS_FLOATS, KIT_HEADER_FLOATS, NO_RUN};
     use brick_layout::connector_words::{encode, WordsError, CONNECTOR_WORDS_FORMAT};
     use brick_layout::face::RecordFace;
     use brick_layout::{
@@ -411,6 +412,7 @@ mod tests {
         Section, Shape, WorldView,
     };
     use brick_plugin::{Described, Descriptor, PluginId, Registry};
+    use brick_track::HEADINGS;
     use std::alloc::{GlobalAlloc, Layout, System};
     use std::cell::Cell;
 
@@ -898,5 +900,52 @@ mod tests {
         assert!(state.out[..batch]
             .iter()
             .all(|&count| count == proposed as u32));
+    }
+
+    const STAGED_FRAMES: usize = 4096;
+
+    fn begin_on(kit: i32, clearance: i32, studless_tops: i32, words: usize) -> Begin {
+        Begin {
+            kit: kit as u32,
+            clearance: clearance as u32,
+            studless_tops: studless_tops as u32,
+            start_heading: 0,
+            final_heading: 0,
+            start_owner: -1,
+            goal_owner: -1,
+            words,
+        }
+    }
+
+    #[test]
+    fn refuses_track_staging_counting_more_frames_or_runs_than_it_holds_without_reserving_and_keeps_beginning(
+    ) {
+        let mut state = State::new(None);
+        let lengths = STAGED_FRAMES * HEADINGS;
+        state.words(lengths);
+        state.words[..lengths].fill(0);
+        state.floats(KIT_HEADER_FLOATS.max(ENDS_FLOATS));
+        let (status, bytes) =
+            bytes_allocated_by(|| state.track_kit_new(STAGED_FRAMES, KIT_HEADER_FLOATS));
+        assert_eq!(
+            (status, bytes),
+            (BAD_TRACK_STAGING, 0),
+            "frames past the floats"
+        );
+        let kit = state.track_kit_new(0, KIT_HEADER_FLOATS);
+        let clearance = state.clearance_new();
+        let studless_tops = state.clearance_new();
+        assert!(kit >= 0 && clearance >= 0 && studless_tops >= 0);
+        for runs in [0x1000_0000, u32::MAX] {
+            let staged = [NO_RUN, runs];
+            state.words[..staged.len()].copy_from_slice(&staged);
+            let (status, bytes) = bytes_allocated_by(|| {
+                state.closure_begin(begin_on(kit, clearance, studless_tops, staged.len()))
+            });
+            assert_eq!((status, bytes), (BAD_TRACK_STAGING, 0), "{runs} runs");
+        }
+        let no_runs = [NO_RUN, 0];
+        state.words[..no_runs.len()].copy_from_slice(&no_runs);
+        assert!(state.closure_begin(begin_on(kit, clearance, studless_tops, no_runs.len())) >= 0);
     }
 }
