@@ -3249,7 +3249,7 @@ describe("replacing a module after the first attempt", () => {
     expect(first).toEqual({
       replaces: { name: MODULE_FILE, copies: 1, authorStated: true },
       text: expect.stringContaining(
-        `Replaced 1 placed copy of ${MODULE_FILE}. Left 1 as it was: the copy at stud 0, 0: the new ${MODULE_FILE} (2) would overlap the ${MODULE_FILE} at stud 6, 0. Replace stays offered for it.`,
+        `Replaced 1 placed copy of ${MODULE_FILE}. Left 1 as it was: the copy at stud 0, 0: the new ${MODULE_FILE} (2) · Alice Example would overlap the ${MODULE_FILE} at stud 6, 0. Replace stays offered for it.`,
       ),
       toast: `Replace 1 placed copy of ${MODULE_FILE}`,
     });
