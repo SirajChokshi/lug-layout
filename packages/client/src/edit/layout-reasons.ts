@@ -91,12 +91,13 @@ export function seatApartReason(
 }
 
 export function heightApartReason(
-  aboveLdu: number,
+  apartLdu: number,
   placedAt: AuthoredPlacement | null,
   anchorLabel: string,
 ): string {
-  const above = ((aboveLdu % PLATE_LDU) + PLATE_LDU) % PLATE_LDU;
-  return `sits ${shown(above)} LDU above a whole plate from ${anchorLabel}${atHeight(placedAt)}`;
+  const side = apartLdu < 0 ? "below" : "above";
+  const ldu = Math.abs(apartLdu);
+  return `sits ${shown(ldu)} LDU (${shown(ldu / PLATE_LDU)} plates) ${side} ${anchorLabel}, between whole plates${atHeight(placedAt)}`;
 }
 
 export function unseatedReason(

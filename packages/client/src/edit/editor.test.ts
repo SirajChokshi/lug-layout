@@ -3294,7 +3294,7 @@ it("imports an LDraw file's top-level submodels as separate placements held as l
     file: "brick-layout.ldr",
     status: "held",
     reason:
-      "Left out: tower.ldr (2) · lug-layout test: sits 4 LDU above a whole plate from tower.ldr, at y = -4.",
+      "Left out: tower.ldr (2) · lug-layout test: sits 4 LDU (0.5 plates) above tower.ldr, between whole plates, at y = -4.",
   });
   expect(editor.snapshot()).toMatchObject({ placements: 3, refusedClicks: 0 });
   expect([...editor.dump().placements.yPlates].toSorted()).toEqual([0, 0, 6]);
@@ -3655,8 +3655,18 @@ it.each([
     file: "my-turned-yard.mpd",
     reason: "Left out: shed.ldr: not turned a quarter turn from base.ldr, at 45°.",
   },
+  {
+    file: "my-sunken-yard.mpd",
+    reason:
+      "Left out: hut.ldr: sits 5 LDU (0.625 plates) below base.ldr, between whole plates, at y = 5.",
+  },
+  {
+    file: "my-unbuilt-yard.mpd",
+    reason:
+      "Left out: sign.ldr: nothing in the file is drawn; lamp.ldr: nothing in the file is drawn.",
+  },
 ])(
-  "says why $file leaves out a piece its file puts between whole LDU from the anchor or off a quarter turn",
+  "says why $file leaves out a piece its file puts between whole LDU or plates from the anchor or off a quarter turn, with that piece's pose, and keeps the reason of one that draws nothing",
   async ({ file, reason }) => {
     const { editor } = await startImportingEditor();
 
@@ -3673,24 +3683,34 @@ it.each([
 
 const MY_LAMP_FIRST_YARD = [
   "0 FILE my-lamp-first-yard.mpd",
-  "0 A user's yard whose first line is a one-brick lamp turned a quarter, before the base",
+  "0 A user's yard whose first line is a one-brick lamp turned a quarter, before the base, with a sunken hut and an unbuilt sign",
   "0 Author: lug-layout test",
   "1 16 -110 0 10 0 0 1 0 1 0 -1 0 0 lamp.ldr",
   "1 16 0 0 0 1 0 0 0 1 0 0 0 1 base.ldr",
   "1 16 60 0 300 0.707107 0 0.707107 0 1 0 -0.707107 0 0.707107 shed.ldr",
+  "1 16 120 5 0 1 0 0 0 1 0 0 0 1 hut.ldr",
+  "1 16 -60 0 -300 0.707107 0 0.707107 0 1 0 -0.707107 0 0.707107 sign.ldr",
   "0 FILE lamp.ldr",
   "1 14 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat",
   "0 FILE base.ldr",
   "1 7 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
   "1 4 -20 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 15 40 -24 40 1 0 0 0 1 0 0 0 1 3003.dat",
+  "1 14 -40 -24 -40 1 0 0 0 1 0 0 0 1 3003.dat",
   "0 FILE shed.ldr",
   "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3031.dat",
   "1 15 0 -24 -20 1 0 0 0 1 0 0 0 1 3001.dat",
   "1 15 0 -24 20 1 0 0 0 1 0 0 0 1 3001.dat",
+  "0 FILE hut.ldr",
+  "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3031.dat",
+  "1 15 0 -24 -20 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 15 0 -24 20 1 0 0 0 1 0 0 0 1 3001.dat",
+  "0 FILE sign.ldr",
+  "0 Sign, not built yet",
   "",
 ].join("\n");
 
-it("words a left-out piece's turn from the layout's anchor, the piece with the most parts, not from the file's first piece", async () => {
+it("words a left-out piece's turn and height from the layout's anchor, the piece with the most parts, not from the file's first piece, and keeps the reason of one that draws nothing", async () => {
   const { editor } = await startImportingEditor();
 
   const held = await editor.importLayoutFile({
@@ -3701,7 +3721,8 @@ it("words a left-out piece's turn from the layout's anchor, the piece with the m
   expect(held).toBe(true);
   expect(editor.snapshot().modelImport).toMatchObject({
     status: "held",
-    reason: "Left out: shed.ldr: not turned a quarter turn from base.ldr, at 45°.",
+    reason:
+      "Left out: shed.ldr: not turned a quarter turn from base.ldr, at 45°; sign.ldr: nothing in the file is drawn; hut.ldr: sits 5 LDU (0.625 plates) below base.ldr, between whole plates, at y = 5.",
   });
 }, 240_000);
 
