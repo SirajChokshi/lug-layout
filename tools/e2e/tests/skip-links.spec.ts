@@ -48,13 +48,17 @@ test("skip links lead the Tab order, hidden until focused, and reach the side pa
   expect(hiddenWidths).toEqual([1, 1, 1]);
 });
 
-test("the menubar and the toolstrip share the banner, and the plan's scale sits in the layout", async ({
+test("the menubar and the toolstrip share the banner, the tool HUD's hotbar sits in the Tool region, and the plan's scale sits in the layout", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
   const banner = page.getByRole("banner");
   await expect(banner.getByRole("group", { name: "Mode" })).toBeVisible();
   await expect(banner.getByRole("button", { name: "Fit all" })).toBeVisible();
+  await editor.choose(BASEPLATE);
+  await expect(
+    page.getByRole("region", { name: "Tool", exact: true }).getByRole("list", { name: "Hotbar" }),
+  ).toBeVisible();
   await editor.chooseMode("plan");
   await expect(
     page.getByRole("main", { name: "Layout" }).getByRole("img", { name: /^Scale: / }),
