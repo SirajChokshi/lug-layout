@@ -44,6 +44,7 @@ import { CSMShadowNode } from "three/addons/csm/CSMShadowNode.js";
 import {
   CAMERA_FOV_DEGREES,
   COLOR_CHANNELS,
+  GHOST_PART_REFUSED,
   PROJECTED_IN_VIEW,
   PROJECTED_NDC_X,
   PROJECTED_NDC_Y,
@@ -112,6 +113,7 @@ import {
   TRANSLATION_FLOATS,
   usesAnyShape,
   writeMatrix4,
+  type InstanceMarks,
   type InstancePage,
 } from "./instance-page.ts";
 import { LookPipeline } from "./look-pipeline.ts";
@@ -153,6 +155,7 @@ import {
   OPAQUE_PLASTIC,
   PlasticMaterials,
   materialLookOf,
+  pieceStageAmber,
   type MaterialLook,
   UNTINTED,
   type MaterialTint,
@@ -814,6 +817,25 @@ function sphereOf(mesh: InstancedMesh | StudMesh): Sphere {
   return (mesh.boundingSphere ??= new Sphere());
 }
 
+function writePieceStageAmber(holder: Group, page: InstancePage, meshes: MeshPage): void {
+  const amber = new Float32Array(page.instanceCount).fill(STAGE_AMBER_SHOWN);
+  const { marks } = page;
+  if (marks) {
+    for (let i = 0; i < amber.length; i++) {
+      if (marks[i] === GHOST_PART_REFUSED) amber[i] = STAGE_AMBER_HIDDEN;
+    }
+  }
+  for (let row = 0; row < meshes.kind.length; row++) {
+    const mesh = holder.children[row];
+    if (!(mesh instanceof ColorIndexedMesh) && !(mesh instanceof StudMesh)) {
+      throw new Error(`ghost mesh row ${row} has no per-instance stage amber to set`);
+    }
+    const start = meshes.start[row] ?? 0;
+    const end = start + Math.max(meshes.nearCount[row] ?? 0, meshes.shellCount[row] ?? 0);
+    mesh.pieceStageAmber = new InstancedBufferAttribute(amber.subarray(start, end), 1);
+  }
+}
+
 function writeNearEdgeIds(holder: Group, meshes: MeshPage, edgeSlot: number): void {
   let ordinal = 0;
   for (let row = 0; row < meshes.kind.length; row++) {
@@ -857,7 +879,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     mix(
       own,
       vec3(PAST_STAGE_EMISSIVE.r, PAST_STAGE_EMISSIVE.g, PAST_STAGE_EMISSIVE.b),
-      this.ground.beyondStage().mul(this.ghostStageAmber),
+      this.ground.beyondStage().mul(this.ghostStageAmber).mul(pieceStageAmber()),
     );
   private ghostMaterials = new PlasticMaterials(
     false,
@@ -1348,8 +1370,8 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     return this.paletteCounts;
   }
 
-  private pageFor(instances: ChunkInstances): InstancePage {
-    const page = pageOf(instances, this.linearColors, this.colorLookSlot, this.studBases);
+  private pageFor(instances: ChunkInstances, marks: InstanceMarks | null = null): InstancePage {
+    const page = pageOf(instances, this.linearColors, this.colorLookSlot, this.studBases, marks);
     if (this.studBases.count !== this.uploadedStudBases) {
       refreshLookup(this.studLookups.studBasisTexture, this.studBases.columns);
       this.uploadedStudBases = this.studBases.count;
@@ -1546,7 +1568,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     if (model && glyphs) this.plan.holdGlyphs(model, glyphs);
     else if (model) this.plan.hold(planSprite ?? null, sides ?? null);
     else this.plan.hold(null);
-    this.showGhost(model ? this.pageFor(model) : null);
+    this.showGhost(model ? this.pageFor(model, glyphs ?? null) : null);
   }
 
   private showGhost(page: InstancePage | null): void {
@@ -1570,6 +1592,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     ghost.matrixAutoUpdate = false;
     ghost.visible = false;
     const ghostMeshes = this.addNearInstances(ghost, page, this.ghostMaterials);
+    writePieceStageAmber(ghost, page, ghostMeshes);
     writeNearEdgeIds(ghost, ghostMeshes, GHOST_EDGE_SLOT);
     this.ghostBodyShown = true;
     this.outlineGhost(ghost, page);

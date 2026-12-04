@@ -146,7 +146,7 @@ import {
   type WorldBox,
 } from "@brr/render";
 import type { ChunkPartInstances } from "../scene/placements.ts";
-import { withStuds } from "../scene/stud-stream.ts";
+import { studMarks, withStuds } from "../scene/stud-stream.ts";
 import type { ColorTable } from "../scene/viewer-scene.ts";
 import type { FramedTrackPiece, TrackPartCount } from "../connect/model-track-ends.ts";
 import { FieldClosures } from "./field-closures.ts";
@@ -668,8 +668,12 @@ export interface PreviewGhost {
 
 const NO_GHOST_SPRITES: GhostGlyphs["sprites"] = [];
 
-function partGlyphs(parts: Uint8Array): GhostGlyphs {
-  return { sprites: NO_GHOST_SPRITES, parts };
+function partGlyphs(
+  instances: ChunkInstances,
+  shapes: ReadonlyArray<PartShapeAsset>,
+  parts: Uint8Array,
+): GhostGlyphs {
+  return { sprites: NO_GHOST_SPRITES, parts, studs: studMarks(instances, shapes, parts) };
 }
 
 type LaidRun = ReturnType<typeof layMoves>;
@@ -2983,9 +2987,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       writeMatrix(matrices, i, piece.placement, partFrame, yLdu, originX, originZ, ramp);
     }
     const base: ChunkPartInstances = { originX, originZ, count, partIndex, colorIndex, matrices };
+    const instances = withStuds(base, this.parts, this.colors);
     return {
-      instances: withStuds(base, this.parts, this.colors),
-      glyphs: partGlyphs(marks),
+      instances,
+      glyphs: partGlyphs(instances, this.parts, marks),
       x: originX,
       z: originZ,
       overhangs,
@@ -3751,9 +3756,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       colorIndex,
       matrices,
     };
+    const instances = withStuds(base, this.parts, this.colors);
     const ghost: PreviewGhost = {
-      instances: withStuds(base, this.parts, this.colors),
-      glyphs: partGlyphs(marks),
+      instances,
+      glyphs: partGlyphs(instances, this.parts, marks),
       x: originX,
       z: originZ,
       overhangs,

@@ -1,4 +1,9 @@
-import { COLOR_CHANNELS, INSTANCE_MATRIX_FLOATS, type ChunkInstances } from "../scene-backend.ts";
+import {
+  COLOR_CHANNELS,
+  GHOST_PART_PLAIN,
+  INSTANCE_MATRIX_FLOATS,
+  type ChunkInstances,
+} from "../scene-backend.ts";
 import type { StudBasisTable } from "./stud-basis-table.ts";
 
 export const MATRIX4_FLOATS = 16;
@@ -57,6 +62,12 @@ export interface InstancePage {
   readonly studMirrored: Uint8Array;
   readonly partRuns: InstanceRuns;
   readonly studRuns: InstanceRuns;
+  readonly marks: Uint8Array | null;
+}
+
+export interface InstanceMarks {
+  readonly parts: Uint8Array | null;
+  readonly studs: Uint8Array | null;
 }
 
 export const TRANSLATION_FLOATS = 3;
@@ -72,12 +83,14 @@ interface PartSource extends RunKeys {
   readonly matrices: Float32Array;
   readonly colorIndex: ArrayLike<number>;
   readonly voxelized: ArrayLike<number>;
+  readonly marks: ArrayLike<number> | null;
 }
 
 interface StudSource extends RunKeys {
   readonly translations: Float32Array;
   readonly basisAndColorIndex: Uint32Array;
   readonly mirrored: Uint8Array;
+  readonly marks: ArrayLike<number> | null;
 }
 
 export function isNotUpright(instanceClass: number): boolean {
@@ -323,6 +336,7 @@ function copyParts(
     page.colorIndex[n] = color;
     page.shape[n] = parts.shape[i] ?? 0;
     page.voxelized[n] = parts.voxelized[i] ?? 0;
+    if (page.marks && parts.marks) page.marks[n] = parts.marks[i] ?? GHOST_PART_PLAIN;
   }
 }
 
@@ -336,6 +350,8 @@ function copyStuds(studs: StudSource, order: Uint32Array, page: InstancePage): v
     page.studBasisAndColorIndex[n] = studs.basisAndColorIndex[i] ?? 0;
     page.studMirrored[n] = studs.mirrored[i] ?? 0;
     page.shape[page.partCount + n] = studs.shape[i] ?? 0;
+    if (page.marks && studs.marks)
+      page.marks[page.partCount + n] = studs.marks[i] ?? GHOST_PART_PLAIN;
   }
 }
 
@@ -368,6 +384,10 @@ function build(
     studMirrored: new Uint8Array(studs.count),
     partRuns: runsOf(parts, partOrder, partSlots, partClasses, 0),
     studRuns: runsOf(studs, studOrder, studSlots, studClasses, parts.count),
+    marks:
+      parts.marks || studs.marks
+        ? new Uint8Array(parts.count + studs.count).fill(GHOST_PART_PLAIN)
+        : null,
   };
   copyParts(parts, partOrder, linearColors, page);
   copyStuds(studs, studOrder, page);
@@ -380,7 +400,18 @@ function matrix4Of(source: Float32Array, count: number): Float32Array {
   return matrices;
 }
 
-function studSourceOf(instances: ChunkInstances, studBases: StudBasisTable): StudSource {
+function marksFor(marks: Uint8Array | null, count: number, of: string): Uint8Array | null {
+  if (marks && marks.length !== count) {
+    throw new Error(`${marks.length} ${of} marks were given for ${count} ${of}`);
+  }
+  return marks;
+}
+
+function studSourceOf(
+  instances: ChunkInstances,
+  studBases: StudBasisTable,
+  marks: Uint8Array | null,
+): StudSource {
   const { studs } = instances;
   const translations = new Float32Array(studs.count * TRANSLATION_FLOATS);
   const basisAndColorIndex = new Uint32Array(studs.count);
@@ -401,6 +432,7 @@ function studSourceOf(instances: ChunkInstances, studBases: StudBasisTable): Stu
     translations,
     basisAndColorIndex,
     mirrored,
+    marks: marksFor(marks, studs.count, "studs"),
   };
 }
 
@@ -409,6 +441,7 @@ export function pageOf(
   linearColors: Float32Array,
   colorLookSlot: Uint8Array,
   studBases: StudBasisTable,
+  marks: InstanceMarks | null = null,
 ): InstancePage {
   return build(
     instances.originX,
@@ -419,8 +452,9 @@ export function pageOf(
       shape: instances.partIndex,
       colorIndex: instances.colorIndex,
       voxelized: instances.voxelized ?? new Uint8Array(instances.count),
+      marks: marksFor(marks?.parts ?? null, instances.count, "parts"),
     },
-    studSourceOf(instances, studBases),
+    studSourceOf(instances, studBases, marks?.studs ?? null),
     linearColors,
     colorLookSlot,
   );
@@ -488,6 +522,7 @@ export function regroupedPage(
       shape: page.shape,
       colorIndex: page.colorIndex,
       voxelized: page.voxelized,
+      marks: page.marks?.subarray(0, parts) ?? null,
     },
     {
       count: page.instanceCount - parts,
@@ -495,6 +530,7 @@ export function regroupedPage(
       translations: page.studTranslations,
       basisAndColorIndex: page.studBasisAndColorIndex,
       mirrored: page.studMirrored,
+      marks: page.marks?.subarray(parts) ?? null,
     },
     linearColors,
     colorLookSlot,
