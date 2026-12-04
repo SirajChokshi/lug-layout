@@ -46,11 +46,12 @@ impl StudFit {
 pub struct ReceptorSeats {
     seats: HashSet<(usize, [i64; 3])>,
     roots: HashSet<[i64; 3]>,
+    takes_studs: bool,
 }
 
 impl ReceptorSeats {
     pub fn of(instances: &[LatticeInstance]) -> ReceptorSeats {
-        let seats = instances
+        let taken: Vec<(usize, Vec3)> = instances
             .iter()
             .enumerate()
             .flat_map(|(index, instance)| {
@@ -58,19 +59,26 @@ impl ReceptorSeats {
                     .receptors
                     .iter()
                     .filter(|receptor| downward(instance.matrix.rotate(receptor.axis)))
-                    .filter_map(move |receptor| {
-                        let at = instance.matrix.apply(receptor.origin);
-                        let [x, y, z] = at.map(sixteenths);
-                        Some((index, [x?, y?, z?]))
-                    })
+                    .map(move |receptor| (index, instance.matrix.apply(receptor.origin)))
+            })
+            .collect();
+        let seats = taken
+            .iter()
+            .filter_map(|&(index, at)| {
+                let [x, y, z] = at.map(sixteenths);
+                Some((index, [x?, y?, z?]))
             })
             .collect::<HashSet<_>>();
         let roots = seats.iter().map(|&(_, root)| root).collect();
-        ReceptorSeats { seats, roots }
+        ReceptorSeats {
+            seats,
+            roots,
+            takes_studs: !taken.is_empty(),
+        }
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.seats.is_empty()
+    pub fn takes_studs(&self) -> bool {
+        self.takes_studs
     }
 
     pub fn taken(&self, stud_root: Vec3) -> bool {

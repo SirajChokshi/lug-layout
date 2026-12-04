@@ -113,7 +113,7 @@ impl SeatProbe for StudField<'_> {
     }
 
     fn takes_studs(&self) -> bool {
-        !self.seats.is_empty()
+        self.seats.takes_studs()
     }
 
     fn seats_where_taken(&self, phase: [u32; 2], floor_y: f64) -> bool {

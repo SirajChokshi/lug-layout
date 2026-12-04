@@ -719,3 +719,25 @@ fn a_real_omr_figure_seats_whole_and_by_its_legs_and_head_alone_where_its_file_p
         "its head alone, by its stud"
     );
 }
+
+const FLOWER_OFF_THE_GRID: &str = "0 Custom flower its file puts off the grid
+1 2 -5.2707 0 0 1 0 0 0 1 0 0 0 1 3742.dat
+";
+
+const LEG_TURNED_AN_EIGHTH: &str =
+    "0 Custom leg turned an eighth of a turn, its origin on the grid and its foot off it
+1 2 0 0 0 0.7071 0 0.7071 0 1 0 -0.7071 0 0.7071 3816.dat
+";
+
+#[test]
+fn a_model_whose_origin_or_stud_receptor_is_off_the_grid_is_not_framed_by_its_origin() {
+    let bench = Bench::new();
+    for text in [FLOWER_OFF_THE_GRID, LEG_TURNED_AN_EIGHTH] {
+        let seating = bench.seating(text);
+        assert!(
+            seating.lattice.is_err(),
+            "{text}framed where its file puts it: {:?}",
+            seating.lattice
+        );
+    }
+}

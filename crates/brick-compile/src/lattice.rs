@@ -395,8 +395,18 @@ fn bounds(instances: &[LatticeInstance]) -> (Vec3, Vec3) {
     (aabb_min, aabb_max)
 }
 
+fn origins_identify(instances: &[LatticeInstance]) -> bool {
+    instances.iter().all(|instance| {
+        instance
+            .matrix
+            .apply([0.0; 3])
+            .into_iter()
+            .all(|value| sixteenths(value).is_some())
+    })
+}
+
 pub fn framed_by_origin(instances: &[LatticeInstance]) -> Option<ModelLattice> {
-    if instances.is_empty() || has_upright_stud(instances) {
+    if instances.is_empty() || has_upright_stud(instances) || !origins_identify(instances) {
         return None;
     }
     let (aabb_min, aabb_max) = bounds(instances);
