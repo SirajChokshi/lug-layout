@@ -18,6 +18,7 @@ const QUARTER_TURNS = 4;
 export type EditKind =
   | "place"
   | "fill"
+  | "replace"
   | "rotate"
   | "move"
   | "remove"
@@ -67,7 +68,7 @@ export interface EventChange {
 export type EditSummary =
   | { readonly kind: "place" | "rotate" | "move" | "remove" | "plan" | "note" | "event" }
   | { readonly kind: "throw-switch"; readonly switches: ReadonlyArray<number> }
-  | { readonly kind: "fill"; readonly placements: number }
+  | { readonly kind: "fill" | "replace"; readonly placements: number }
   | { readonly kind: "lay-track"; readonly pieces: number; readonly lifted: number }
   | { readonly kind: "open-plan"; readonly placements: number; readonly pieces: number }
   | { readonly kind: "layer"; readonly action: LayerAction; readonly name: string }
@@ -206,7 +207,7 @@ function checkTags({ layer, group }: PlacementTags): void {
 function checkPose(pose: TaggedPose): void {
   if (!isPlacementPose(pose.x, pose.z, pose.yPlates, pose.rot)) {
     throw new RangeError(
-      `placement (${pose.x}, ${pose.yPlates}, ${pose.z}) turned ${pose.rot} is not a placement pose: x and z on the stud lattice within int32, yPlates within int16, a quarter turn 0-3`,
+      `placement (${pose.x}, ${pose.yPlates}, ${pose.z}) turned ${pose.rot} is not a placement pose: x and z whole LDU within int32, yPlates within int16, a quarter turn 0-3`,
     );
   }
   checkTags(pose);
@@ -249,6 +250,7 @@ function summary(edit: Edit): EditSummary {
     case "throw-switch":
       return { kind: edit.kind, switches: edit.track.lay.map((piece) => piece.index) };
     case "fill":
+    case "replace":
       return { kind: edit.kind, placements: edit.changes.length };
     case "lay-track":
       return { kind: edit.kind, pieces: edit.track.lay.length, lifted: edit.track.lift.length };

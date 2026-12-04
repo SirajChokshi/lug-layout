@@ -1,7 +1,13 @@
 import { inject, injectable } from "inversify";
 import { NO_LATTICE_REASON } from "../catalog/placeable-catalog.ts";
 import { EDITOR } from "../tokens.ts";
-import type { EditorSnapshot, IEditor, ModelImportView } from "./editor.ts";
+import type {
+  EditorSnapshot,
+  IEditor,
+  ModelImportView,
+  ReplacedCopiesView,
+  ReplaceOfferView,
+} from "./editor.ts";
 import { numberedText } from "./numbered-name.ts";
 
 export type NoticeTone = "progress" | "note" | "warn" | "error";
@@ -33,6 +39,11 @@ function sameNameText({ numbered }: ModelImportView): string {
 }
 
 export function modelImportText(view: ModelImportView): string {
+  const status = importStatusText(view);
+  return view.replaced === undefined ? status : `${status}. ${replacedText(view.replaced)}`;
+}
+
+function importStatusText(view: ModelImportView): string {
   switch (view.status) {
     case "importing":
       return `Importing ${view.file}…`;
@@ -46,6 +57,8 @@ export function modelImportText(view: ModelImportView): string {
       return `Can't place ${view.file}: ${view.reason ?? NO_LATTICE_REASON}`;
     case "held":
       return `${view.file} held as layout${view.reason === null ? "" : `: ${view.reason}`}`;
+    case "opened":
+      return `"${view.file}" opened${view.reason === null ? "" : `: ${view.reason}`}`;
     default: {
       const unhandled: never = view.status;
       throw new Error(`unhandled ${String(unhandled)}`);
@@ -53,11 +66,27 @@ export function modelImportText(view: ModelImportView): string {
   }
 }
 
+function placedCopies(count: number): string {
+  return `${count} placed ${count === 1 ? "copy" : "copies"}`;
+}
+
+export function replaceOfferText({ name, copies, authorStated }: ReplaceOfferView): string {
+  return `Replace ${placedCopies(copies)} of ${name}${authorStated ? "" : " (author not stated)"}`;
+}
+
+export function replacedText({ name, replaced, kept }: ReplacedCopiesView): string {
+  const done = `Replaced ${placedCopies(replaced)} of ${name}.`;
+  if (kept.length === 0) return done;
+  const left = kept.map(({ label, x, z, reason }) => `${label} at x ${x}, z ${z}: ${reason}`);
+  return `${done} Left ${kept.length} as ${kept.length === 1 ? "it was" : "they were"}: ${left.join("; ")}.`;
+}
+
 export function modelImportWarns(view: ModelImportView): boolean {
   return (
+    (view.replaced?.kept.length ?? 0) > 0 ||
     view.status === "refused" ||
     view.status === "check-failed" ||
-    (view.status === "held" && view.reason !== null)
+    ((view.status === "held" || view.status === "opened") && view.reason !== null)
   );
 }
 
