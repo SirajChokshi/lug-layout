@@ -438,13 +438,22 @@ class CountingAssetCache implements IAssetCache {
   }
 }
 
-async function sessionWithFullStorage(refusals: number) {
+class UnclearableAssetCache extends CountingAssetCache {
+  override async clear(): Promise<void> {
+    await super.clear();
+    throw new Error("the asset cache couldn't be cleared");
+  }
+}
+
+async function sessionWithFullStorage(
+  refusals: number,
+  assets: CountingAssetCache = new CountingAssetCache(),
+) {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
   container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
   container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
   const repository = new FailingSaveRepository();
-  const assets = new CountingAssetCache();
   container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
   container.rebind(ASSET_CACHE).toConstantValue(assets);
   const session = container.get(WORLD_SESSION);
@@ -478,6 +487,30 @@ describe("a save the browser refuses because the site's storage is full", () => 
       cleared: assets.cleared,
       unsaved: session.view().unsavedEdits,
     }).toEqual({ save: "failed", stored: 0, cleared: 1, unsaved: true });
+  });
+
+  it("still tries once more when clearing the cached part files fails, and reports the full storage rather than the failed clear", async () => {
+    const { session, repository, assets } = await sessionWithFullStorage(
+      2,
+      new UnclearableAssetCache(),
+    );
+
+    expect({
+      refusalsLeft: repository.storageFullSaves,
+      save: session.view().world?.save,
+      stored: repository.storedPlacements(),
+      cleared: assets.cleared,
+      unsaved: session.view().unsavedEdits,
+      fileError: session.view().fileError,
+    }).toEqual({
+      refusalsLeft: 0,
+      save: "failed",
+      stored: 0,
+      cleared: 1,
+      unsaved: true,
+      fileError:
+        "saving failed: this browser's storage for the site is full. The edits stay in this tab and are saved with the next change.",
+    });
   });
 });
 

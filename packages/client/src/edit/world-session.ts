@@ -646,7 +646,7 @@ export class WorldSession implements IWorldSession {
       return await store();
     } catch (error) {
       if (!storageIsFull(error)) throw error;
-      await this.assets.clear();
+      await this.assets.clear().catch(() => undefined);
       return store();
     }
   }
