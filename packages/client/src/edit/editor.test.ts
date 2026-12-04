@@ -1,6 +1,7 @@
 import {
   ASSET_FETCHER,
   BUNDLE_LODS,
+  DEFAULT_BUNDLE_MANIFEST_FILE,
   PART_BUNDLE_LOADER,
   type BricklinkPartCandidates,
   type CatalogCrosswalk,
@@ -47,6 +48,7 @@ import {
   type BufferMemory,
   type ChunkInstances,
   type ChunkTier,
+  type EdgeMarker,
   type FarModelPlacement,
   type GhostGlyphs,
   type GhostSideMarks,
@@ -180,6 +182,7 @@ import {
   SNAP_SHAPES,
   SPARSE_CONNECTOR_FINDER,
   TABLE_GROUND,
+  TRACK_BRUSH_STORE,
   TRAIN_PLAY,
   WORLD_SESSION,
 } from "../tokens.ts";
@@ -201,11 +204,11 @@ import type { ShoppingGroup } from "../bom/shopping-list.ts";
 import type { IConnectorTables, PlaceableConnectorTables } from "../connect/connector-tables.ts";
 import { loadCatalogItem } from "../catalog/catalog-item.test-support.ts";
 import { chainedPoses, instancesAt } from "../connect/track-instances.test-support.ts";
-import { rampChunkKey } from "./crossing-ramps.ts";
 import { BOX_FLOATS } from "./local-box.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { EditorSnapshot, IEditor } from "./editor.ts";
 import { TRACK_PIECE_PREFIX, blueprintId, trackToolId } from "./track-edit-session.ts";
+import type { ITrackBrushStore } from "./track-brush-store.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
 import { DEFAULT_TABLE_HEIGHT_MM, type IPlanService } from "../plan/plan-service.ts";
 import type { SheetDownload } from "../plan/plan-sheet-service.ts";
@@ -302,6 +305,17 @@ class CatalogWithoutColor extends BundleDirectoryFetcher {
         colors: shape.producedColors.colors.filter((color) => color.ldraw !== this.ldraw),
       },
     });
+  }
+}
+
+class PublishedBeforeTrackBrushes extends BundleDirectoryFetcher {
+  override async text(path: string): Promise<string> {
+    const text = await super.text(path);
+    if (!path.endsWith(`/${DEFAULT_BUNDLE_MANIFEST_FILE}`)) return text;
+    const manifest: Record<string, unknown> = JSON.parse(text);
+    return JSON.stringify(
+      Object.fromEntries(Object.entries(manifest).filter(([key]) => key !== "trackBrushes")),
+    );
   }
 }
 
@@ -554,7 +568,10 @@ class HeadlessBackend implements ISceneBackend {
     this.verdict = verdict;
   }
   setPlanOverlays(): void {}
-  setMarkers(): void {}
+  markers: ReadonlyArray<EdgeMarker> = [];
+  setMarkers(markers: ReadonlyArray<EdgeMarker>): void {
+    this.markers = markers;
+  }
   trackEnds: ReadonlyArray<TrackEndMarker> = [];
   setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void {
     this.trackEnds = markers;
@@ -931,8 +948,76 @@ function drawOval(
 
 const PLASTIC_SYSTEM = "ldraw:53401";
 const PLASTIC_TRACK = trackToolId(PLASTIC_SYSTEM);
+const NINE_VOLT_BRUSH = "rebrickable-theme:236";
+const PLASTIC_BRUSH = "rebrickable-theme:66";
 
-it("draws an oval of 6-wide plastic track with its own tool, every end joined exactly, with no unverified poses in the plan, and lays 9V again with the 9V tool", async () => {
+function activeTool(editor: IEditor): string {
+  const tool = editor.snapshot().trackTools.find((candidate) => candidate.active)?.item;
+  if (tool === undefined) throw new Error("no track tool is active");
+  return tool;
+}
+
+function activeBrush(editor: IEditor): string | null {
+  return editor.snapshot().trackBrushes.find((choice) => choice.active)?.brush ?? null;
+}
+
+class MemoryTrackBrushStore implements ITrackBrushStore {
+  brush: string | null = null;
+
+  load(): string | null {
+    return this.brush;
+  }
+
+  save(brush: string): void {
+    this.brush = brush;
+  }
+}
+
+it("a piece of another system is held and laid without changing the system the track tool draws with, the held piece names its system, the open end it leaves extends in the tool's system and joins exactly, and a new editor draws with the system last picked", async () => {
+  const store = new MemoryTrackBrushStore();
+  const remembering = (container: Container) => {
+    container.rebind(TRACK_BRUSH_STORE).toConstantValue(store);
+  };
+  const { editor, backend, container } = await startEditor([], undefined, [], remembering);
+  const camera = container.get(EDITOR_CAMERA);
+  const opened = activeBrush(editor);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:53401`);
+  const heldPlastic = editor.snapshot().track?.held?.otherBrush ?? null;
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const whileLaying = activeBrush(editor);
+  runEditorAction(editor, camera, "select-tool", 0);
+  const [end] = editor.dump().trackEnds;
+  if (!end) throw new Error("the laid plastic straight has no open end");
+  backend.aim(end.xLdu, end.zLdu);
+  editor.pointerMove(0, 0);
+  editor.extendTrack("straight", 0);
+  const laid = editor.dump().laidTrack.map(({ ref }) => ref);
+  const joins = editor.snapshot().track?.joins;
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:32087`);
+  const heldCrossing = editor.snapshot().track?.held?.otherBrush ?? null;
+  editor.chooseItem(null);
+  editor.chooseTrackBrush(PLASTIC_BRUSH);
+  const chosenOutsideTheTool = { brush: activeBrush(editor), mode: editor.snapshot().mode };
+  const reopened = await startEditor([], undefined, [], remembering);
+
+  expect({ opened, heldPlastic, whileLaying, heldCrossing, chosenOutsideTheTool }).toEqual({
+    opened: NINE_VOLT_BRUSH,
+    heldPlastic: "RC / Powered Up track, not the 9V you draw with",
+    whileLaying: NINE_VOLT_BRUSH,
+    heldCrossing: null,
+    chosenOutsideTheTool: { brush: PLASTIC_BRUSH, mode: "select" },
+  });
+  expect({ laid, joins }).toEqual({ laid: ["ldraw:53401", "ldraw:74746"], joins: 1 });
+  expect({ brush: activeBrush(reopened.editor), tool: activeTool(reopened.editor) }).toEqual({
+    brush: PLASTIC_BRUSH,
+    tool: PLASTIC_TRACK,
+  });
+}, 120_000);
+
+it("draws an oval of 6-wide plastic track with the RC / Powered Up brush picked on the track tool, every end joined exactly, with no unverified poses in the plan, and lays 9V again once the 9V brush is picked", async () => {
   const { editor, backend, container } = await startEditor([]);
   const plans = container.get(PLAN_SERVICE);
   const planId = plans.createPlan({
@@ -946,7 +1031,10 @@ it("draws an oval of 6-wide plastic track with its own tool, every end joined ex
   const tools = offered.catalog
     .filter((item) => offered.trackTools.some((tool) => tool.item === item.id))
     .map((item) => [item.id, item.label]);
-  drawOval(editor, backend, PLASTIC_TRACK);
+  const brushes = offered.trackBrushes.map(({ name, tool, pieces }) => ({ name, tool, pieces }));
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.chooseTrackBrush(PLASTIC_BRUSH);
+  drawOval(editor, backend, activeTool(editor));
   const plastic = editor.dump().laidTrack;
   const counts = editor.snapshot().track;
   const toolStates = editor.snapshot().trackTools;
@@ -954,14 +1042,22 @@ it("draws an oval of 6-wide plastic track with its own tool, every end joined ex
     .issues(planId)
     .filter((issue) => issue.rule === "trackUnverified")
     .map((issue) => issue.message);
-  editor.chooseItem(TRACK_ITEM_ID);
+  editor.chooseTrackBrush(NINE_VOLT_BRUSH);
+  editor.chooseItem(activeTool(editor));
   dragTrack(editor, backend, [-24 * STUD, 120 * STUD], [24 * STUD, 120 * STUD]);
   const nineVolt = editor.dump().laidTrack.slice(plastic.length);
   const curves = plastic.filter((piece) => piece.ref === "ldraw:53400").length;
 
   expect(tools).toEqual([
     [TRACK_ITEM_ID, "Track: 9V straights and R40 curves"],
-    [PLASTIC_TRACK, "Track: 6 Studs Wide straights and R40 curves"],
+    [PLASTIC_TRACK, "Track: RC / Powered Up straights and R40 curves"],
+  ]);
+  expect(brushes).toEqual([
+    { name: "9V", tool: TRACK_ITEM_ID, pieces: 7 },
+    { name: "RC / Powered Up", tool: PLASTIC_TRACK, pieces: 2 },
+    { name: "12V", tool: null, pieces: 0 },
+    { name: "4.5V", tool: null, pieces: 0 },
+    { name: "Fx Bricks", tool: null, pieces: 2 },
   ]);
   expect(new Set(plastic.map((piece) => piece.ref))).toEqual(
     new Set(["ldraw:53401", "ldraw:53400"]),
@@ -978,6 +1074,43 @@ it("draws an oval of 6-wide plastic track with its own tool, every end joined ex
   expect(warnings).toEqual([]);
   expect(nineVolt.length).toBeGreaterThan(0);
   expect(new Set(nineVolt.map((piece) => piece.ref))).toEqual(new Set(["ldraw:74746"]));
+}, 120_000);
+
+it("on a bundle published before track brushes, offers no system picker and a track tool for each system that draws, named from its pieces, lists every piece under its own system's tool, and draws a joined oval of 6-wide plastic track with that system's tool", async () => {
+  const { editor, backend } = await startEditor([], new PublishedBeforeTrackBrushes());
+  const offered = editor.snapshot();
+  const tools = offered.catalog
+    .filter((item) => offered.trackTools.some((tool) => tool.item === item.id))
+    .map((item) => [item.id, item.label]);
+  const listedUnder = (piece: string) =>
+    offered.catalog.find((item) => item.id === `${TRACK_PIECE_PREFIX}${piece}`)?.listedUnder;
+  const pieces = ["ldraw:74746", "ldraw:53401", "ldraw:32087"].map((piece) => [
+    piece,
+    listedUnder(piece),
+  ]);
+  drawOval(editor, backend, PLASTIC_TRACK);
+  const plastic = editor.dump().laidTrack;
+  const counts = editor.snapshot().track;
+
+  expect({ brushes: offered.trackBrushes, tools, pieces }).toEqual({
+    brushes: [],
+    tools: [
+      [TRACK_ITEM_ID, "Track: 9V straights and R40 curves"],
+      [PLASTIC_TRACK, "Track: 6 Studs Wide straights and R40 curves"],
+    ],
+    pieces: [
+      ["ldraw:74746", TRACK_ITEM_ID],
+      ["ldraw:53401", PLASTIC_TRACK],
+      ["ldraw:32087", null],
+    ],
+  });
+  expect(new Set(plastic.map((piece) => piece.ref))).toEqual(
+    new Set(["ldraw:53401", "ldraw:53400"]),
+  );
+  expect({ openEnds: counts?.openEnds, joins: counts?.joins }).toEqual({
+    openEnds: 0,
+    joins: plastic.length,
+  });
 }, 120_000);
 
 const MY_WAGONS = new URL(
@@ -7387,6 +7520,7 @@ function refusedBake(fileName: string): ImportResult {
     partIds: [],
     instanceCount: 0,
     partIndex: new Uint32Array(),
+    instanceReference: new Uint32Array(),
     ldrawColor: new Uint32Array(),
     matrices: new Float32Array(),
     partTransforms: new Float64Array(),
@@ -7865,6 +7999,151 @@ const MY_TECHNIC_POST = [
 const MY_PIN = "1 0 0 0 0 1 0 0 0 1 0 0 0 1 2780.dat\n";
 const HALF_TURN = 2;
 const WORKER_CRASH = "the import worker crashed";
+const FAILED_STUD_CHECK = "the stud cover bake stopped";
+const MY_STRAY_BRICK_FILE = "my-stray-brick.ldr";
+
+class FailingStudCheckImporter implements IModelImporter {
+  constructor(private readonly inner: IModelImporter) {}
+
+  async warmCompiler(): Promise<void> {}
+
+  async importText(
+    fileName: string,
+    text: string,
+    lod?: BundleLod,
+    onPlaced?: PlacementListener,
+  ): Promise<ImportResult> {
+    const result = await this.inner.importText(fileName, text, lod);
+    if (!result.bake)
+      throw new Error(`${fileName} didn't bake, so its stud check can't fail later`);
+    const { bake, report, studio: _studio, ...shape } = result;
+    const { studCover: _studCover, ...placement } = bake;
+    onPlaced?.({
+      ...shape,
+      sections: report.sections,
+      refusedConnectorRecords: report.refusedConnectorRecords,
+      bake: placement,
+    });
+    return { ...result, bake: null, report: { ...report, bakeIssue: FAILED_STUD_CHECK } };
+  }
+
+  importStudio(fileName: string): Promise<ImportResult> {
+    return Promise.reject(new Error(`${fileName}: this test imports no Studio files`));
+  }
+
+  studioSource(fileName: string): Promise<StudioSource> {
+    return Promise.reject(new Error(`${fileName}: this test reads no Studio source`));
+  }
+
+  rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
+    return this.inner.rollingDiagnostics([], "standard");
+  }
+
+  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
+    return this.inner.layoutParts(fileName, text);
+  }
+}
+
+it("still lists a user's off-lattice parts in the Import report when the model's stud check fails, beside the failure", async () => {
+  const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(
+        new FailingStudCheckImporter(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+      );
+  });
+  await importUserFile(
+    editor,
+    MY_STRAY_BRICK_FILE,
+    usersBricks(MY_STRAY_BRICK_FILE, [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 80 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 160.004 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+
+  const shown = editor.snapshot().modelImport;
+  expect({
+    status: shown?.status,
+    reason: shown?.reason,
+    reported: shown?.report !== null,
+    offLattice: shown?.offLattice.map(({ part, at }) => ({
+      part,
+      at: at.map((ldu) => Number(ldu.toFixed(4))),
+    })),
+  }).toEqual({
+    status: "check-failed",
+    reason: `stud check failed: ${FAILED_STUD_CHECK}`,
+    reported: true,
+    offLattice: [{ part: "3001.dat", at: [160.004, 0, 0] }],
+  });
+}, 120_000);
+
+const MY_SHED_FILE = "my-shed.mpd";
+const STUDIO_STYLE_COPY = "60581 - 3001.dat";
+
+async function shedWithEmbeddedCopy(): Promise<Uint8Array> {
+  const official = await readFile(new URL("3001.dat", AUDITED_PARTS), "utf8");
+  return new TextEncoder().encode(
+    [
+      `0 FILE ${MY_SHED_FILE}`,
+      `0 ${MY_SHED_FILE}, a user's own model`,
+      `0 Name: ${MY_SHED_FILE}`,
+      "0 Author: lug-layout test",
+      `0 !LICENSE ${CC_BY_4}`,
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 80.003 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      `1 4 0 -24.004 0 1 0 0 0 1 0 0 0 1 ${STUDIO_STYLE_COPY}`,
+      "0 NOFILE",
+      `0 FILE ${STUDIO_STYLE_COPY}`,
+      ...official.split(/\r?\n/u),
+      "0 NOFILE",
+      "",
+    ].join("\n"),
+  );
+}
+
+it("lists each off-lattice brick of a user's file by its own line's name for the part, though another line names the same part by an embedded copy", async () => {
+  const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(
+        new InThreadModelImporter(
+          bound.get(PART_BUNDLE_LOADER),
+          servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+        ),
+      );
+  });
+  await importUserFile(editor, MY_SHED_FILE, await shedWithEmbeddedCopy());
+
+  const shown = editor.snapshot().modelImport;
+  expect({
+    named: shown?.report?.parts.map((part) => [
+      part.reference,
+      "partId" in part ? part.partId : null,
+    ]),
+    offLattice: shown?.offLattice.map(({ part, at }) => ({
+      part,
+      at: at.map((ldu) => Number(ldu.toFixed(4))),
+    })),
+  }).toEqual({
+    named: [
+      ["3001.dat", "ldraw:3001"],
+      [STUDIO_STYLE_COPY, "ldraw:3001"],
+    ],
+    offLattice: [
+      { part: "3001.dat", at: [80.003, 0, 0] },
+      { part: STUDIO_STYLE_COPY, at: [0, -24.004, 0] },
+    ],
+  });
+}, 120_000);
+
 const OUT_OF_ASSIST_REACH_LDU = 400;
 
 class CrashingImporter implements IModelImporter {
@@ -9043,6 +9322,7 @@ class BakedRecordImporter implements IModelImporter {
       partIds: parts.map((part) => part.id),
       instanceCount: model.instanceCount,
       partIndex: Uint32Array.from(model.partIndex),
+      instanceReference: new Uint32Array(model.instanceCount),
       ldrawColor: model.ldrawColor,
       matrices: model.matrices,
       partTransforms: model.partTransforms,
@@ -19551,9 +19831,59 @@ function pick<T>(choices: ReadonlyArray<T>, random: () => number): T {
   return choice;
 }
 
-const RAMP_CHUNK_KEYS_BELOW = rampChunkKey(0, 0) / 2;
+it("places a level crossing's suggested ramps as real ramp parts in one undoable edit, over a user's own road plate file crossed by a user's own file of 9V straights, and counts them placed instead of suggested", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const place = placer(editor, backend);
+  const road = await importUserFile(
+    editor,
+    "my-road.ldr",
+    userRoadFile("my-road.ldr", ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat"]),
+  );
+  const run = await importUserFile(
+    editor,
+    "my-crossing-run.ldr",
+    userRoadFile("my-crossing-run.ldr", [
+      "1 72 -320 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 72 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 72 320 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    ]),
+  );
+  await place(road, 0, 0);
+  await place(run, 0, 0);
+  editor.chooseItem(null);
+  const crossing = () => {
+    const [view] = editor.snapshot().track?.crossings ?? [];
+    return { suggested: view?.suggested, placed: view?.placed, outlined: rampOutlines(backend) };
+  };
+  const before = { placements: editor.snapshot().placements, ...crossing() };
+  const placed = await editor.placeCrossingRamps(0, 0);
+  const after = { placements: editor.snapshot().placements, ...crossing() };
+  const { refs, placements } = editor.dump();
+  const ramps = placements.refId
+    .map((ref) => refs[ref] ?? "")
+    .filter((item) => item !== road && item !== run)
+    .map((item) => editor.snapshot().catalog.find((entry) => entry.id === item)?.label);
+  editor.undo(0);
+  const undone = { placements: editor.snapshot().placements, ...crossing() };
 
-it("opens a world of track over a baseplate without ever drawing ramps for a crossing it doesn't have, though the world it replaces had a road where that track runs", async () => {
+  expect(before.suggested).toBeGreaterThan(0);
+  expect({ before, placed, after, ramps, undone }).toEqual({
+    before: { placements: 2, suggested: before.suggested, placed: 0, outlined: 4 * placed },
+    placed: before.suggested,
+    after: { placements: 2 + placed, suggested: 0, placed, outlined: 0 },
+    ramps: Array.from(
+      { length: placed },
+      () => "4515 Slope Brick 10 6 x 8 in Dark Bluish Grey.ldr",
+    ),
+    undone: before,
+  });
+}, 180_000);
+
+function rampOutlines(backend: HeadlessBackend): number {
+  return backend.markers.filter((marker) => marker.kind === "ramp").length;
+}
+
+it("opens a world of track over a baseplate without drawing ramps for a crossing it doesn't have, though the world it replaces had a road where that track runs and outlined that road's ramps", async () => {
   const repository = new MemoryRepository();
   const { editor, backend } = await startImportingEditor(() => repository);
   await placer(editor, backend)(BASEPLATE_32, 0, 0);
@@ -19565,15 +19895,14 @@ it("opens a world of track over a baseplate without ever drawing ramps for a cro
   expect(await editor.newWorld("Roads")).toBe(true);
   await placer(editor, backend)(ROAD_STRAIGHT, 0, 0);
   expect(editor.dump().roadPlacements).toHaveLength(1);
-  const uploadsBefore = backend.chunksSet.length;
+  trackDrawer(editor, backend)([-480, 0], [480, 0]);
+  const outlinedOverTheRoad = rampOutlines(backend);
   expect(await editor.openWorld(trackOnly)).toBe(true);
-  const rampUploads = backend.chunksSet
-    .slice(uploadsBefore)
-    .filter((key) => key < RAMP_CHUNK_KEYS_BELOW);
-  expect({ crossings: editor.dump().crossings, rampUploads }).toEqual({
-    crossings: [],
-    rampUploads: [],
-  });
+  expect({
+    outlinedOverTheRoad: outlinedOverTheRoad > 0,
+    crossings: editor.dump().crossings,
+    outlined: rampOutlines(backend),
+  }).toEqual({ outlinedOverTheRoad: true, crossings: [], outlined: 0 });
 }, 240_000);
 
 const SUPPORT_SESSION_STEPS = 40;

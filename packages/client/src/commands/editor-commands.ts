@@ -796,6 +796,7 @@ export function commandEnabled(
         snapshot.gesture !== null ||
         snapshot.fillDraft !== null ||
         snapshot.armedTable !== null ||
+        snapshot.drawingAisles ||
         snapshot.noteTool?.draft != null ||
         snapshot.noteTool?.selected != null
       );
