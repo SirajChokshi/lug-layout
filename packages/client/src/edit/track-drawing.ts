@@ -79,7 +79,7 @@ import {
   type Turnout,
   placedOutline,
   placedOutlineInto,
-  rotateOutlineInto,
+  rotateOutlineOffsetInto,
   studlessTopBlocker,
   PlacedOutline,
   OutlineEdges,
@@ -1081,7 +1081,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private readonly carriedJoinOwners = new OwnerList();
   private readonly heldPieceOwners = new OwnerList();
   private readonly heldTurnEnds = new WeakMap<HeldTrackTurn, HeldTurnEnds>();
-  private readonly heldStuds = new Float64Array(2);
+  private readonly heldOffset = new Float64Array(2);
   private openEndCoefficients: Float64Array | null = null;
   private openEndsInNumbers = new Uint8Array(0);
   private readonly scratchBox = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
@@ -2556,21 +2556,17 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     if (turn.inNumbers[piece] !== 1 || !shiftInNumbers(held)) {
       return this.exactHeldOutlineInto(outline, turn, piece, held, out);
     }
-    const studs = this.heldStuds;
+    const offset = this.heldOffset;
     writeZeta16NumberStuds(
       turn.coefficients,
       piece * ZETA16_COEFFICIENT_COUNT,
       held.xStuds,
       held.zStuds,
-      studs,
+      offset,
     );
-    const placed = rotateOutlineInto(
-      outline,
-      turn.heading[piece] ?? 0,
-      (studs[0] ?? 0) * STUD_LDU,
-      (studs[1] ?? 0) * STUD_LDU,
-      out,
-    );
+    offset[0] = (offset[0] ?? 0) * STUD_LDU;
+    offset[1] = (offset[1] ?? 0) * STUD_LDU;
+    const placed = rotateOutlineOffsetInto(outline, turn.heading[piece] ?? 0, offset, 0, out);
     const frameX = turn.frameXLdu[piece] ?? 0;
     const frameZ = turn.frameZLdu[piece] ?? 0;
     for (let i = 0; i < placed.length; i += 2) {

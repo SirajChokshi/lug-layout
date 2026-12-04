@@ -428,6 +428,7 @@ export {
   poseLdu,
   rotateOutline,
   rotateOutlineInto,
+  rotateOutlineOffsetInto,
   studlessTopBlocker,
   studlessTopOf,
   type PlacementFrame,

@@ -1,5 +1,5 @@
 import { OUTLINE_BOX_FLOATS } from "@brr/domain";
-import { CHUNK_LDU, STUD_LDU, assertChunkInRange, chunkOf } from "@brr/math";
+import { CHUNK_LDU, STUD_LDU, assertChunkInRange, chunkOf, chunkOfAt } from "@brr/math";
 import type { WorldBox } from "@brr/render";
 
 const NO_BOXES: ReadonlyArray<number> = [];
@@ -18,10 +18,10 @@ function cellEnd(ldu: number): number {
 
 export function writeChunkSquares(planBoxes: Float64Array, squares: Float64Array): Float64Array {
   for (let at = 0; at < planBoxes.length; at += OUTLINE_BOX_FLOATS) {
-    squares[at] = chunkOf(planBoxes[at] ?? 0) * CHUNK_LDU;
-    squares[at + 1] = chunkOf(planBoxes[at + 1] ?? 0) * CHUNK_LDU;
-    squares[at + 2] = (chunkOf(planBoxes[at + 2] ?? 0) + 1) * CHUNK_LDU;
-    squares[at + 3] = (chunkOf(planBoxes[at + 3] ?? 0) + 1) * CHUNK_LDU;
+    squares[at] = chunkOfAt(planBoxes, at) * CHUNK_LDU;
+    squares[at + 1] = chunkOfAt(planBoxes, at + 1) * CHUNK_LDU;
+    squares[at + 2] = (chunkOfAt(planBoxes, at + 2) + 1) * CHUNK_LDU;
+    squares[at + 3] = (chunkOfAt(planBoxes, at + 3) + 1) * CHUNK_LDU;
   }
   return squares;
 }
