@@ -42,6 +42,7 @@ import { LocalStorageLibraryFilterStore } from "./catalog/library-filters.ts";
 import { PalettePrefetch } from "./catalog/palette-prefetch.ts";
 import { PaletteSearch } from "./catalog/palette-search.ts";
 import { PaletteThumbnails } from "./catalog/palette-thumbnails.ts";
+import { WorkerThumbnails } from "./catalog/worker-thumbnails.ts";
 import { PlaceableCatalog } from "./catalog/placeable-catalog.ts";
 import { CommandPaletteSearch } from "./commands/command-palette-search.ts";
 import { HotbarService } from "./commands/hotbar.ts";
@@ -76,6 +77,7 @@ import { LayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
 import { NoteEditSession } from "./notes/note-edit-session.ts";
 import { PlanService } from "./plan/plan-service.ts";
 import { PlanSheetService } from "./plan/plan-sheet-service.ts";
+import { nextTask } from "./sheets/next-task.ts";
 import { PdfSheetWriter } from "./sheets/pdf-sheet-writer.ts";
 import { PlanDrawing } from "./sheets/plan-drawing.ts";
 import { PngSheetWriter } from "./sheets/png-sheet-writer.ts";
@@ -151,6 +153,7 @@ import {
   PALETTE_PREFETCH,
   PALETTE_SEARCH,
   PALETTE_THUMBNAILS,
+  THUMBNAIL_RENDERER,
   PANEL_LAYOUT,
   PANEL_LAYOUT_STORE,
   SMART_TRACK_STORE,
@@ -174,6 +177,7 @@ import {
   SVG_SHEET_WRITER,
   PDF_SHEET_WRITER,
   PNG_SHEET_WRITER,
+  NEXT_TASK,
   SHEET_SETS,
   EVENT_DETAILS,
   LAYOUT_SIZE,
@@ -230,6 +234,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(SVG_SHEET_WRITER).to(SvgSheetWriter).inSingletonScope();
   bind(PDF_SHEET_WRITER).to(PdfSheetWriter).inSingletonScope();
   bind(PNG_SHEET_WRITER).to(PngSheetWriter).inSingletonScope();
+  bind(NEXT_TASK).toConstantValue(nextTask);
   bind(SHEET_SETS).to(SheetSets).inSingletonScope();
   bind(EVENT_DETAILS).to(EventDetailsService).inSingletonScope();
   bind(LAYOUT_SIZE).to(LayoutSizeMeter).inSingletonScope();
@@ -290,6 +295,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(HOTBAR).to(HotbarService).inSingletonScope();
   bind(NOTICES).to(NoticeService).inSingletonScope();
   bind(PALETTE_THUMBNAILS).to(PaletteThumbnails).inSingletonScope();
+  bind(THUMBNAIL_RENDERER).to(WorkerThumbnails).inSingletonScope();
   bind(LIBRARY_PART_SEARCH).to(LibraryPartSearch).inSingletonScope();
   bind(LIBRARY_PART_PLACER).to(LibraryPartPlacer).inSingletonScope();
   bind(OMR_SET_SEARCH).to(OmrSetSearch).inSingletonScope();

@@ -86,6 +86,9 @@ footer {
   --library-reach: var(--left-column);
   --centre-left: calc(var(--library-reach) + var(--panel-gap));
   --centre-right: calc(var(--side-column) + var(--panel-gap));
+  --hud-dock-height: 66px;
+  --hud-hint-row: 18px;
+  --hud-hotbar-share: 50%;
   --scale-bar-block: 36px;
   --target-floor: 24px;
 }
@@ -1358,6 +1361,14 @@ button.plan-issue:hover {
   stroke: var(--cue-flush);
 }
 
+.cue-glyph[data-cue="ramp-suggested"] :is(.cue-ink, .cue-paint) {
+  stroke-dasharray: 3 1.5 3 4.5;
+}
+
+.cue-glyph[data-cue="ramp-suggested"] .cue-paint {
+  stroke: var(--cue-ramp);
+}
+
 .cue-glyph[data-cue="edge-mismatch"] :is(.cue-ink, .cue-paint) {
   stroke-dasharray: 2 2;
 }
@@ -1715,6 +1726,28 @@ footer a {
   flex: 1;
 }
 
+.road-crossings h3 {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: var(--text-small);
+}
+
+.road-crossings ol {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.road-crossings p {
+  margin: 0 0 var(--space-2);
+}
+
+.road-crossing-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
 .track-loops-panel {
   font-size: var(--text-small);
 }
@@ -1970,7 +2003,6 @@ footer a {
 .world-note,
 .world-row-name span,
 .minimap-legend,
-.play-start label,
 .play-throttle,
 .play-follow,
 .own-vs-buy label,
@@ -2309,14 +2341,22 @@ footer a {
   font-variant-numeric: tabular-nums;
 }
 
-.play-start,
-.play-controls {
+.play-panel,
+.play-controls,
+.play-empty {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
 }
 
-.play-start label,
+.play-empty p {
+  margin: 0;
+}
+
+.play-empty-title {
+  font-weight: var(--weight-strong);
+}
+
 .play-throttle {
   display: flex;
   flex-direction: column;

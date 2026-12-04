@@ -302,7 +302,9 @@ function UnmappedLines({
           <li key={`${line.part}-${line.ldrawColor}`} data-part={line.part}>
             {line.quantity}× {partLabel(names, line.part)}, {colourLabel(names, line.ldrawColor)}{" "}
             <span className="bom-meta">
-              (no {name} {MISSING_TEXT[line.missing]} id)
+              {line.notSoldAlone
+                ? "(not sold alone)"
+                : `(no ${name} ${MISSING_TEXT[line.missing]} id)`}
             </span>
           </li>
         ))}

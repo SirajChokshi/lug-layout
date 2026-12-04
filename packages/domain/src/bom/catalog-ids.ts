@@ -14,6 +14,7 @@ export interface PartCrosswalkEntry {
   readonly bricklinkFromKeywordOnly?: boolean;
   readonly components?: ReadonlyArray<PartComponent>;
   readonly stickerSheet?: boolean;
+  readonly notSoldAlone?: boolean;
 }
 
 export const INHERITED_COLOR = 16;
@@ -60,6 +61,7 @@ export interface ResolvedLine extends BomLine {
 
 export interface UnmappedLine extends ResolvedLine {
   readonly missing: MissingMapping;
+  readonly notSoldAlone?: boolean;
 }
 
 export interface ThirdPartyLine extends ResolvedLine {
@@ -169,12 +171,13 @@ export function catalogOf(
     const entry = crosswalk.parts.get(line.part);
     const part = entry?.[system] ?? null;
     const color = catalogColor(crosswalk, entry, line.ldrawColor, system);
+    const unsold = entry?.notSoldAlone === true ? { notSoldAlone: true } : {};
     if (color === null) {
-      unmapped.push({ ...line, missing: missingMapping(part) });
+      unmapped.push({ ...line, missing: missingMapping(part), ...unsold });
       continue;
     }
     if (part === null) {
-      unmapped.push({ ...line, missing: "part" });
+      unmapped.push({ ...line, missing: "part", ...unsold });
       continue;
     }
     const key = `${part}\u0000${color}`;

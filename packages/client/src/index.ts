@@ -47,7 +47,6 @@ export {
 } from "./credits/credits-view.ts";
 export type {
   CatalogColorView,
-  CatalogItemModel,
   CatalogItemView,
   ICatalogAssets,
   IPlaceableCatalog,
@@ -101,6 +100,7 @@ export type {
   TrackSelectionView,
   TrainSelectionView,
 } from "./edit/editor.ts";
+export type { FileCoordinates, OffLatticePart } from "./edit/off-lattice-parts.ts";
 export type { RealElementsView } from "./edit/real-elements-check.ts";
 export { realElementsOf } from "@brr/domain";
 export type { RealElements } from "@brr/domain";
@@ -334,8 +334,10 @@ export {
   SCALE_BAR,
   STARTER_WORLDS,
 } from "./tokens.ts";
+export { playing } from "./play/train-play.ts";
 export type {
   ITrainPlay,
+  PlayMissing,
   PlaySnapshot,
   PlayStatus,
   PlaySwitchView,
@@ -411,10 +413,10 @@ export {
   playCommandEnabled,
   runsDuringPlay,
   PLAY_THROTTLE_STEP_LDU_PER_S,
+  pickPlacement,
   runEditorAction,
   runPlayAction,
   shellModeCommand,
-  startPlay,
   type CommandGroup,
   type CommandId,
   type CommandSpec,
@@ -426,6 +428,7 @@ export {
 export {
   SHELL_MODES,
   enterShellMode,
+  leavePlayForTool,
   shellModeForTool,
   shellModeOffered,
   shownShellMode,
