@@ -3403,6 +3403,145 @@ it("keeps layout pieces that share a seat offset exactly where the file puts the
   expect(posesOf(reopened.editor)).toEqual(posesOf(saving.editor));
 }, 240_000);
 
+const MY_FRACTION_YARD = new URL("../../../import/test-data/my-fraction-yard.mpd", import.meta.url);
+const FRACTION_YARD_SHED = "sits 0.5 LDU in x between whole LDU from base.ldr, at x = 140.5, z = 0";
+const FRACTION_YARD_SIGN =
+  "sits 0.0625 LDU in z between whole LDU from base.ldr, at x = -140, z = 100.0625";
+const FRACTION_YARD_NOT_COUNTED = "left out of its layout, so its parts aren't counted";
+
+function fractionYardPiece(name: string, reason: string) {
+  return { layout: "my-fraction-yard.mpd", name, reason };
+}
+
+function fractionYardPlanRow(name: string, reason: string): ReadonlyArray<string> {
+  return [
+    "error",
+    `${name} from my-fraction-yard.mpd: ${reason}. It was left out of its layout, so it isn't drawn, checked or counted.`,
+  ];
+}
+
+function fractionYardSpreadsheetRow(name: string, reason: string): string {
+  return `${name},,1,,,,,,"not counted (my-fraction-yard.mpd): ${FRACTION_YARD_NOT_COUNTED}: ${reason}"`;
+}
+
+async function leftOutGaps({
+  editor,
+  container,
+}: Pick<Awaited<ReturnType<typeof startImportingEditor>>, "editor" | "container">) {
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({
+    minX: OPEN_TABLE_X - 640,
+    minZ: -640,
+    maxX: OPEN_TABLE_X + 640,
+    maxZ: 640,
+  });
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+  return {
+    plan: plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "leftOut")
+      .map((issue) => [issue.severity, issue.message])
+      .toSorted(),
+    leftOut: plans.leftOutCount(planId),
+    partsList: bom.leftOut,
+    spreadsheet: bom.files.plainCsv
+      .split("\r\n")
+      .filter((row) => row.startsWith("shed.ldr,") || row.startsWith("sign.ldr,"))
+      .toSorted(),
+  };
+}
+
+function startServedEditor(storage: IDBFactory) {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    bound.rebind(INDEXED_DB).toConstantValue(storage);
+  });
+}
+
+it("reports the pieces a user's layout leaves out in its import report, as a gap in the parts list and as plan issues where they would stand, and names them again when the world reopens", async () => {
+  const storage = new IDBFactory();
+  const saving = await startServedEditor(storage);
+  const repository = saving.container.get(WORLD_REPOSITORY);
+  const storedLeftOut = async () => {
+    const [stored] = await repository.list();
+    const read = await repository.read(stored?.id ?? "");
+    if (!read.ok) throw new Error(issueText(read.issues));
+    return read.value.manifest.leftOut ?? [];
+  };
+
+  await saving.editor.importLayoutFile({
+    name: "my-fraction-yard.mpd",
+    bytes: await readFile(MY_FRACTION_YARD),
+  });
+  const held = saving.editor.snapshot().modelImport?.leftOut;
+  await vi.waitFor(() => expect(saving.editor.snapshot().studChecks).toBe(0), {
+    timeout: 60_000,
+  });
+  saving.backend.aim(OPEN_TABLE_X, 0);
+  saving.editor.pointerMove(0, 0);
+  saving.editor.click(0, 0, 0);
+  const placements = saving.editor.snapshot().placements;
+  await vi.waitFor(() => expect(saving.editor.snapshot().world?.save).toBe("saved"), {
+    timeout: 60_000,
+  });
+  const records = await storedLeftOut();
+  const reopened = await startServedEditor(storage);
+  const opened = shownNotice(reopened.editor);
+  const openedReport = reopened.editor.snapshot().modelImport?.leftOut;
+  const gaps = await leftOutGaps(saving);
+  const reopenedGaps = await leftOutGaps(reopened);
+  saving.editor.undo(0);
+  saving.editor.undo(0);
+  await vi.waitFor(() => expect(saving.editor.snapshot().world?.save).toBe("saved"));
+  const undone = {
+    placements: saving.editor.snapshot().placements,
+    partsList: (
+      await saving.container.get(BOM_SERVICE).billOfMaterials(saving.editor, { kind: "world" })
+    ).leftOut,
+    stored: await storedLeftOut(),
+  };
+
+  const shed = fractionYardPiece("shed.ldr", FRACTION_YARD_SHED);
+  const sign = fractionYardPiece("sign.ldr", FRACTION_YARD_SIGN);
+  const expectedGaps = {
+    plan: [
+      fractionYardPlanRow("shed.ldr", FRACTION_YARD_SHED),
+      fractionYardPlanRow("sign.ldr", FRACTION_YARD_SIGN),
+    ],
+    leftOut: 2,
+    partsList: [shed, sign],
+    spreadsheet: [
+      fractionYardSpreadsheetRow("shed.ldr", FRACTION_YARD_SHED),
+      fractionYardSpreadsheetRow("sign.ldr", FRACTION_YARD_SIGN),
+    ],
+  };
+  expect({
+    held,
+    placements,
+    opened,
+    openedReport,
+    apart: records.map(({ x, z }) => [x - (records[1]?.x ?? 0), z - (records[1]?.z ?? 0)]),
+    gaps,
+    reopenedGaps,
+    undone,
+  }).toEqual({
+    held: [shed, sign],
+    placements: 3,
+    opened: `"World 1" opened: Kept as authored, off the stud grid: bench.ldr by 10 LDU in x and 10 LDU in z. Left out: shed.ldr from my-fraction-yard.mpd: ${FRACTION_YARD_SHED}; sign.ldr from my-fraction-yard.mpd: ${FRACTION_YARD_SIGN}.`,
+    openedReport: [shed, sign],
+    apart: [
+      [280.5, 100.0625],
+      [0, 0],
+    ],
+    gaps: expectedGaps,
+    reopenedGaps: expectedGaps,
+    undone: { placements: 0, partsList: [], stored: [] },
+  });
+}, 240_000);
+
 function usersFigure(stationText: string, x: number, z: number): Uint8Array {
   const name = "4557 - minifig 1.ldr";
   const start = stationText.indexOf(`0 FILE ${name}`);

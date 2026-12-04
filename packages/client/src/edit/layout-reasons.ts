@@ -1,4 +1,5 @@
 import type { AuthoredPlacement, AuthoredTurn } from "@brr/import";
+import { LABEL_MAX_LENGTH, LONG_TEXT_MAX_LENGTH, type LeftOutPieceV2 } from "@brr/schema/world";
 import {
   IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
   IDENTIFICATION_REPRESENTATION_GUARD_LDU,
@@ -13,6 +14,8 @@ const IDENTITY_TURN: AuthoredTurn = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 const DEGREES_PER_RADIAN = 180 / Math.PI;
 const SHOWN_DECIMALS = 4;
 const THE_FILE_AXES = "the file's axes";
+const CLIPPED = "…";
+const FILE_ORIGIN: readonly [number, number, number] = [0, 0, 0];
 
 export interface LayoutAnchorPlacement {
   readonly label: string;
@@ -117,4 +120,37 @@ export function unseatedReason(
   ];
   if (along.length === 0) return null;
   return `sits ${along.join(" and ")} between whole LDU${atPlan(placedAt)}`;
+}
+
+export interface LeftOutAt {
+  readonly x: number;
+  readonly z: number;
+}
+
+export function authoredAt(
+  placedAt: AuthoredPlacement | null,
+  anchorShift: readonly [number, number, number],
+): LeftOutAt {
+  const authored = placedAt?.position.every(Number.isFinite) ? placedAt.position : FILE_ORIGIN;
+  const [x, , z] = authored;
+  return { x: anchorShift[X] + x + 0, z: anchorShift[Z] - z + 0 };
+}
+
+function clipped(text: string, maxLength: number): string {
+  return text.length <= maxLength ? text : `${text.slice(0, maxLength - CLIPPED.length)}${CLIPPED}`;
+}
+
+export function leftOutRecord(
+  layout: string,
+  name: string,
+  reason: string,
+  { x, z }: LeftOutAt,
+): LeftOutPieceV2 {
+  return {
+    layout: clipped(layout, LABEL_MAX_LENGTH),
+    name: clipped(name, LABEL_MAX_LENGTH),
+    reason: clipped(reason, LONG_TEXT_MAX_LENGTH),
+    x,
+    z,
+  };
 }
