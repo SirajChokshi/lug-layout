@@ -107,6 +107,7 @@ jobs:
       - run: pnpm check:rust
       - run: pnpm test:wasm
       - run: pnpm --filter @brr/asset-pipeline verify-ldraw
+      - run: pnpm --filter @brr/asset-pipeline starter-inputs verify
       - run: pnpm --filter @brr/asset-pipeline facts --check
       - run: pnpm --filter @brr/asset-pipeline section-vocabulary --check
       - run: pnpm --filter @brr/asset-pipeline inventory-errata --check
