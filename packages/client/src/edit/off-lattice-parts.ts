@@ -11,6 +11,11 @@ export interface OffLatticePart {
   readonly at: FileCoordinates;
 }
 
+export interface ImportedReferences {
+  readonly report: Pick<ImportReport, "parts">;
+  readonly instanceReference: Uint32Array;
+}
+
 export const NO_OFF_LATTICE_PARTS: ReadonlyArray<OffLatticePart> = [];
 
 const TRANSLATION_X = 3;
@@ -21,30 +26,27 @@ function fileAxes(x: number, y: number, z: number): FileCoordinates {
   return [x + 0, -y + 0, -z + 0];
 }
 
-function referencesById(report: ImportReport): ReadonlyMap<string, string> {
-  return new Map(
-    report.parts.flatMap((part) =>
-      "partId" in part ? [[part.partId, part.reference] as const] : [],
-    ),
-  );
+function referenceOf(
+  { report, instanceReference }: ImportedReferences,
+  instance: number,
+): string | undefined {
+  return report.parts[instanceReference[instance] ?? -1]?.reference;
 }
 
 export function offLatticeParts(
   placeable: Pick<Placeable, "partTransforms" | "frameShift">,
   tables: ReadonlyArray<ConnectorTable | null>,
   parts: ReadonlyArray<Pick<PartShapeAsset, "id">>,
-  report: ImportReport,
+  imported: ImportedReferences,
 ): ReadonlyArray<OffLatticePart> {
   const off = offLatticeInstances(tables, placeable.partTransforms);
   if (off.length === 0) return NO_OFF_LATTICE_PARTS;
-  const references = referencesById(report);
   const { matrices, partIndex } = placeable.partTransforms;
   const [shiftX, shiftY, shiftZ] = placeable.frameShift;
   return Array.from(off, (instance) => {
     const o = instance * INSTANCE_MATRIX_FLOATS;
-    const id = parts[partIndex[instance] ?? -1]?.id ?? "";
     return {
-      part: references.get(id) ?? id,
+      part: referenceOf(imported, instance) ?? parts[partIndex[instance] ?? -1]?.id ?? "",
       at: fileAxes(
         (matrices[o + TRANSLATION_X] ?? 0) - shiftX,
         (matrices[o + TRANSLATION_Y] ?? 0) - shiftY,
