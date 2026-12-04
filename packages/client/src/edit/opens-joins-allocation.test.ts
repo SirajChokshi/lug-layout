@@ -26,7 +26,7 @@ import { Editor } from "./editor.ts";
 import { trackToolId } from "./track-edit-session.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
-const NO_INLINING = "--no-turbo-inlining";
+const NO_INLINING: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
 const TRACK_ITEM = trackToolId("ldraw:74746");
 const STRAIGHT_LDU = 320;
 const STUD = 20;
@@ -250,8 +250,11 @@ function medianBytesPerCall(call: () => void, collect: () => void): number {
 
 it("counts the joins a held user's own track model and a laid piece would open, with inlining off, allocating nothing per count", async () => {
   const collect = globalThis.gc;
-  if (!collect || !process.execArgv.includes(NO_INLINING)) {
-    throw new Error(`run the allocation tests with --expose-gc and ${NO_INLINING}`);
+  const missing = NO_INLINING.filter((flag) => !process.execArgv.includes(flag));
+  if (!collect || missing.length > 0) {
+    throw new Error(
+      `run the allocation tests with ${[...missing, ...(collect ? [] : ["--expose-gc"])].join(" and ")}`,
+    );
   }
   const { editor, backend } = await startEditor();
   await importAndPlace(editor, backend, "my-9v-run.ldr");
