@@ -12,6 +12,7 @@ import {
 import {
   blockingObstacles,
   crewAisleRects,
+  publicAisleRects,
   floorRects,
   isMarker,
   mmRectInWorld,
@@ -44,6 +45,7 @@ import {
   SEAM_FLOATS,
   SEAM_PAIR,
   freeTableEdges,
+  type OpenFloor,
   tableSeams,
   type SeamSides,
   type TableSeams,
@@ -70,6 +72,7 @@ export type PlanRuleId =
   | "overlap"
   | "roadJoin"
   | "bomMapping"
+  | "unloaded"
   | "unchecked"
   | "trackOpenEnd"
   | "trackJoin"
@@ -122,11 +125,18 @@ export type KeepsConnections = (dxLdu: number, dzLdu: number) => boolean;
 
 export type ConnectionCheck = (key: PlacementKey, dxLdu: number, dzLdu: number) => boolean;
 
+export interface IssueGroup {
+  readonly id: string;
+  readonly label: string;
+  readonly order: number;
+}
+
 export interface PlanIssue {
   readonly rule: PlanRuleId;
   readonly severity: IssueSeverity;
   readonly placements: ReadonlyArray<PlacementKey>;
   readonly message: string;
+  readonly group?: IssueGroup;
   readonly overhangMm: number;
   readonly nearestTableMm: number;
   readonly entirelyOffTables: boolean;
@@ -387,6 +397,7 @@ interface StandingObstacle {
 
 interface ReachStanding {
   readonly standing: ReadonlyArray<LduRect>;
+  readonly open: OpenFloor | null;
   readonly obstacles: ReadonlyArray<StandingObstacle>;
   readonly limitLdu: number;
 }
@@ -438,11 +449,12 @@ function sameEdges(a: Float64Array, b: Float64Array): boolean {
 
 function obstaclesCuttingStanding(
   standing: ReadonlyArray<LduRect>,
+  open: OpenFloor | null,
   obstacles: ReadonlyArray<StandingObstacle>,
 ): ReadonlyArray<StandingObstacle> {
-  const open = freeTableEdges(standing, []);
+  const unblocked = freeTableEdges(standing, [], open);
   return obstacles.filter(
-    (obstacle) => !sameEdges(freeTableEdges(standing, [obstacle.rect]), open),
+    (obstacle) => !sameEdges(freeTableEdges(standing, [obstacle.rect], open), unblocked),
   );
 }
 
@@ -460,6 +472,8 @@ export function regionContext(region: PlanRegion): PlanRegionContext {
   const coverage = coverageContext(surfaces, lduFromMm(region.maxOverhangMm));
   const measurable = coverage.surfacesFinite && surfaces.length > 0;
   const standing = crewAisles.length > 0 ? crewAisles : surfaces;
+  const walls = region.footprint.rooms.length > 0 ? floorRects(region) : null;
+  const open = crewAisles.length > 0 ? null : { walls, closed: publicAisleRects(region) };
   const limitLdu = lduFromMm(region.maxReachMm);
   const reachable = measurable && reachLimitValid(region);
   return {
@@ -471,9 +485,9 @@ export function regionContext(region: PlanRegion): PlanRegionContext {
     footprintIssues: footprintIssues(region),
     coverage,
     seams: coverage.surfacesFinite ? tableSeams(tables) : NO_SEAMS,
-    reach: reachable ? reachContext(freeTableEdges(standing, blocking), limitLdu) : null,
+    reach: reachable ? reachContext(freeTableEdges(standing, blocking, open), limitLdu) : null,
     reachStanding: reachable
-      ? { standing, obstacles: obstaclesCuttingStanding(standing, blockers), limitLdu }
+      ? { standing, open, obstacles: obstaclesCuttingStanding(standing, open, blockers), limitLdu }
       : null,
   };
 }
@@ -754,6 +768,33 @@ export function trackOffTables(
   );
 }
 
+export function trackCrossesSeam(
+  ctx: PlanRegionContext,
+  box: Float64Array,
+  offset: number,
+  outline: TrackOutline,
+): boolean {
+  return placementInside(ctx, box, offset) && outlineCrossesAnySeam(ctx.seams, outline);
+}
+
+export function boundsMeetSeam(seams: TableSeams, bounds: Float64Array, offset: number): boolean {
+  const edges = seams.edges;
+  const minX = bounds[offset + BOX_MIN_X] ?? Number.NaN;
+  const minZ = bounds[offset + BOX_MIN_Z] ?? Number.NaN;
+  const maxX = bounds[offset + BOX_MAX_X] ?? Number.NaN;
+  const maxZ = bounds[offset + BOX_MAX_Z] ?? Number.NaN;
+  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
+    const alongX = edges[seam + EDGE_AXIS] === ALONG_X;
+    const line = edges[seam + EDGE_LINE] ?? Number.NaN;
+    const from = Math.max(edges[seam + EDGE_FROM] ?? Number.NaN, alongX ? minX : minZ);
+    const to = Math.min(edges[seam + EDGE_TO] ?? Number.NaN, alongX ? maxX : maxZ);
+    const acrossMin = alongX ? minZ : minX;
+    const acrossMax = alongX ? maxZ : maxX;
+    if (from < to && acrossMin < line && line < acrossMax) return true;
+  }
+  return false;
+}
+
 function anyOutlineOffTable(
   coverage: CoverageContext,
   outlines: ReadonlyArray<TrackOutline>,
@@ -844,6 +885,7 @@ function obstaclesInTheWay(
         freeTableEdges(
           standing.standing,
           present.map((obstacle) => obstacle.rect),
+          standing.open,
         ),
         standing.limitLdu,
       ),
@@ -1321,10 +1363,41 @@ function placedShapeRects(
   return placedRects(rects, Float64Array.of(anchor.x), Float64Array.of(anchor.z), 0, into);
 }
 
+function overlapArea(a: LduRect, b: LduRect): number {
+  const width = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX);
+  const depth = Math.min(a.maxZ, b.maxZ) - Math.max(a.minZ, b.minZ);
+  return width > 0 && depth > 0 ? width * depth : 0;
+}
+
+function standingTable(tables: ReadonlyArray<TableTop>, box: LduRect): IssueGroup | null {
+  let best: TableTop | null = null;
+  let bestArea = 0;
+  for (const table of tables) {
+    const area = overlapArea(table.surface, box);
+    if (area > bestArea) {
+      best = table;
+      bestArea = area;
+    }
+  }
+  return best === null ? null : { id: best.id, label: best.name, order: best.number };
+}
+
 function reachSource(region: PlanRegion): string {
   return region.footprint.aisles.some((aisle) => aisle.side === "crew")
     ? "every crew aisle"
     : "every table edge you can stand at";
+}
+
+export function laidTrackSeamIssue(
+  ctx: PlanRegionContext,
+  placement: PlanPlacement,
+  outline: TrackOutline,
+): PlanIssue | null {
+  return outlineSeamIssue(ctx, placement.key, placement.label, [outline], {
+    outlines: placement.run ?? [outline],
+    footing: null,
+    keepsConnections: null,
+  });
 }
 
 export function placementIssues(
@@ -1405,11 +1478,7 @@ export function placementIssues(
   const anchor = placement.anchor ?? NO_ANCHOR;
   const scratch = listScratch;
   if (outline !== null) {
-    const crossing = outlineSeamIssue(ctx, key, label, [outline], {
-      outlines: placement.run ?? [outline],
-      footing: null,
-      keepsConnections: null,
-    });
+    const crossing = laidTrackSeamIssue(ctx, placement, outline);
     if (crossing) out.push(crossing);
   } else {
     if (shape !== null && ctx.seams.edges.length > 0) {
@@ -1448,9 +1517,13 @@ export function placementIssues(
     const rects = shape === null ? 1 : shape.occupancy.length / RECT_FLOATS;
     if (rowReachFails(ctx, reach, scratch.occupancy, rects, scratch)) {
       const inTheWay = obstaclesInTheWay(ctx, scratch.occupancy, rects, scratch);
-      out.push(
-        issue("reach", [key], `${label} is out of reach: ${outOfReachText(region, inTheWay)}.`),
+      const outOfReach = issue(
+        "reach",
+        [key],
+        `${label} is out of reach: ${outOfReachText(region, inTheWay)}.`,
       );
+      const table = standingTable(ctx.tables, placement.box);
+      out.push(table === null ? outOfReach : { ...outOfReach, group: table });
     }
   }
   const facts = placement.facts;

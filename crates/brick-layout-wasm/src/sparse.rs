@@ -143,8 +143,14 @@ impl State {
     }
 
     pub fn sparse_load(&mut self, handle: u32, load: Load) -> i32 {
-        let connector_words = load.count * CONNECTOR_WORDS;
-        let Some(words) = self.words.get(..connector_words + load.instances + 1) else {
+        let Some(connector_words) = load.count.checked_mul(CONNECTOR_WORDS) else {
+            return BAD_STAGING;
+        };
+        let Some(words) = connector_words
+            .checked_add(load.instances)
+            .and_then(|end| end.checked_add(1))
+            .and_then(|end| self.words.get(..end))
+        else {
             return BAD_STAGING;
         };
         let connectors = connectors_of(&words[..connector_words]);

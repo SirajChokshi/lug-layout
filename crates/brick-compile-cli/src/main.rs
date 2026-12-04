@@ -27,6 +27,7 @@ use brick_compile::vehicle::{GuideKind, PartFace, Vehicle};
 use brick_compile::voxel::{greedy_mesh, CELL_LDU, CELL_MARGIN_LDU, VOXEL_NOTE};
 use brick_compile::{compile_part, CompileOptions, CompiledPart, Library, Lod, TechnicPrimitives};
 use brick_compile_cli::errata::{apply_omr_errata, OmrErratum, PinnedModel};
+use brick_compile_cli::ldconfig::ldconfig_colors_json;
 use brick_compile_cli::rails::{rail_head_texts, rail_heads};
 use brick_compile_cli::shipped::{
     acknowledged_not_drawn, collect, read_errata, third_party_parts, FsLibrary, ThirdPartyInputs,
@@ -1209,17 +1210,7 @@ fn run(args: &Args) -> Result<(), String> {
         LDCONFIG.to_string(),
         credit(&ldconfig_header.name, &ldconfig_header),
     );
-    let colors: Vec<Value> = parse_ldconfig(ldconfig)
-        .into_iter()
-        .map(|c| {
-            json!({
-                "code": c.code,
-                "name": c.name,
-                "rgb": format!("#{:02X}{:02X}{:02X}", c.rgb[0], c.rgb[1], c.rgb[2]),
-                "alpha": c.alpha,
-            })
-        })
-        .collect();
+    let colors = ldconfig_colors_json(ldconfig)?;
 
     let manifest = json!({
         "unit": "LDU",

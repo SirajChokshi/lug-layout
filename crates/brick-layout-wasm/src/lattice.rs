@@ -102,8 +102,9 @@ pub(crate) fn class_table(
     pairs: usize,
     ranges: usize,
 ) -> Result<MateClassTable, i32> {
-    let needed = classes + 1 + pairs + pairs + 1 + ranges + ranges;
-    let Some(words) = words.get(..needed) else {
+    let Some(words) =
+        class_table_words(classes, pairs, ranges).and_then(|needed| words.get(..needed))
+    else {
         return Err(BAD_STAGING);
     };
     let (pair_start, rest) = words.split_at(classes + 1);
@@ -118,6 +119,13 @@ pub(crate) fn class_table(
         range_high.iter().map(|&word| word as i32).collect(),
     )
     .map_err(|_| BAD_TABLE)
+}
+
+fn class_table_words(classes: usize, pairs: usize, ranges: usize) -> Option<usize> {
+    classes
+        .checked_add(2)?
+        .checked_add(pairs.checked_mul(2)?)?
+        .checked_add(ranges.checked_mul(2)?)
 }
 
 fn connectors_of(words: &[u32]) -> Option<(StudConnectors, Vec<u32>)> {

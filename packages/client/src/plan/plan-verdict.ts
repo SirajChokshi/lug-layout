@@ -43,9 +43,9 @@ export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
     owner: NOT_YET_ASSIGNED,
   },
   {
-    id: "aisles",
-    text: "Aisles: reach counts every free table edge as somewhere to stand",
-    owner: NOT_YET_ASSIGNED,
+    id: "aisleWidth",
+    text: "Aisle width: open floor of any width beside a table counts as somewhere to stand (no documented minimum aisle width)",
+    owner: "§12 decision",
   },
 ];
 
@@ -71,10 +71,10 @@ export function issueTallyText({ errors, warnings }: IssueTally): string {
 }
 
 function blocksBuilding(issue: PlanIssue): boolean {
-  return issue.rule !== "bomMapping";
+  return issue.severity === "error";
 }
 
-export function blockingIssueCount(plans: IPlanService, planId: string): number {
+export function blockingIssueCount(plans: Pick<IPlanService, "issues">, planId: string): number {
   return plans.issues(planId).filter(blocksBuilding).length;
 }
 

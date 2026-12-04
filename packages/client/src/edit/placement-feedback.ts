@@ -41,6 +41,7 @@ export type PlacementLineKind =
   | "lift"
   | "loose"
   | "lifts"
+  | "track"
   | "turn"
   | "rails";
 
@@ -313,6 +314,10 @@ function moved(move: MagnetMove | null): move is MagnetMove {
   return move !== null && (move.studsX !== 0 || move.studsZ !== 0 || move.plates !== 0);
 }
 
+function trackJoinsText(joins: number, ends: number): string {
+  return `track joins at ${joins} of ${ends} ${ends === 1 ? "end" : "ends"}`;
+}
+
 function jointsText(joints: number): string {
   return `Mates at ${joints} ${joints === 1 ? "joint" : "joints"}`;
 }
@@ -406,6 +411,9 @@ function placementLines(hover: PlacementHoverInput, placement: PlacementHover): 
     const move = magnetMove(placement);
     if (moved(move) && mates.length > 0) lines.push(line("snap", snapText(move, mates)));
     lines.push(...kindLines);
+    if (placement.trackEnds > 0) {
+      lines.push(line("track", trackJoinsText(placement.trackJoins, placement.trackEnds)));
+    }
     if (mates.length === 0 && placement.lifts.length === 0) {
       const loose = looseText(placement);
       if (loose !== null) lines.push(line("loose", loose));
