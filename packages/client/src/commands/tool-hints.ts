@@ -229,30 +229,13 @@ function smartSkipText(skip: SmartSkip): string {
 }
 
 function withSmartSkip(
-  shown: Omit<HintView, "hints">,
+  reason: string | null,
   block: TrackBlockView | null,
   skip: SmartSkip | null,
-): Omit<HintView, "hints"> {
-  if (skip === null || block?.kind !== "track") return shown;
+): string | null {
+  if (skip === null || block?.kind !== "track") return reason;
   const said = smartSkipText(skip);
-  return { ...shown, detail: shown.detail === null ? said : `${shown.detail}; ${said}` };
-}
-
-function releaseNamesBlock(track: TrackView): boolean {
-  const { lastCommit } = track;
-  const stopped = lastCommit === null || lastCommit === "laid" || lastCommit === "refused-blocked";
-  return (
-    stopped &&
-    track.lastWithheld === null &&
-    track.lastUnsupported === null &&
-    track.lastLowClearance === null
-  );
-}
-
-function releaseWithSkip(track: TrackView): Omit<HintView, "hints"> | null {
-  const released = releaseView(track);
-  if (released === null || !releaseNamesBlock(track)) return released;
-  return withSmartSkip(released, track.lastBlock, track.lastSmartSkip);
+  return reason === null ? said : `${reason}; ${said}`;
 }
 
 function replacedText(replaces: number, newOpenEnds: number): string {
@@ -382,7 +365,11 @@ function dragView(drag: TrackDragView, fit: TableFitCounts): Omit<HintView, "hin
       return {
         tone: "warn",
         title: refused,
-        detail: noFit === null ? blockedJoinText(drag.blocked) : smartSaid(noFitText(noFit)),
+        detail: withSmartSkip(
+          noFit === null ? blockedJoinText(drag.blocked) : smartSaid(noFitText(noFit)),
+          drag.blocked,
+          drag.smartSkip,
+        ),
       };
     case "limit":
       return { tone: "warn", title: refused, detail: SEARCH_TIMED_OUT };
@@ -392,14 +379,24 @@ function dragView(drag: TrackDragView, fit: TableFitCounts): Omit<HintView, "hin
       return withheldDragView(drag, "pending", title, refused, fit);
     case null:
       if (drag.blocked && drag.pieces === 0) {
-        return { tone: "warn", title: refused, detail: `would ${trackBlockText(drag.blocked)}` };
+        return {
+          tone: "warn",
+          title: refused,
+          detail: withSmartSkip(
+            `would ${trackBlockText(drag.blocked)}`,
+            drag.blocked,
+            drag.smartSkip,
+          ),
+        };
       }
       if (drag.blocked) {
         const stops = `stops short: would ${trackBlockText(drag.blocked)}`;
-        return withTableFit(
-          { tone: "warn", title, detail: smartDetail(stops, lifted, noFit) },
-          fit,
+        const detail = withSmartSkip(
+          smartDetail(stops, lifted, noFit),
+          drag.blocked,
+          drag.smartSkip,
         );
+        return withTableFit({ tone: "warn", title, detail }, fit);
       }
       return withTableFit({ tone: "track", title, detail: smartDetail(null, lifted, noFit) }, fit);
     default: {
@@ -431,8 +428,11 @@ function releaseView(track: TrackView): Omit<HintView, "hints"> | null {
       return {
         tone: "warn",
         title: "Nothing laid",
-        detail:
+        detail: withSmartSkip(
           track.lastNoFit === null ? blockedJoinText(block) : smartSaid(noFitText(track.lastNoFit)),
+          block,
+          track.lastSmartSkip,
+        ),
       };
     case "refused-limit":
       return { tone: "warn", title: "Nothing laid", detail: SEARCH_TIMED_OUT };
@@ -673,7 +673,11 @@ function releaseMessage(
   return {
     tone: "warn",
     title: track.lastCommit === "laid" ? "Stopped short" : "Nothing laid",
-    detail: track.lastNoFit === null ? would : `${would}; ${smartSaid(noFitText(track.lastNoFit))}`,
+    detail: withSmartSkip(
+      track.lastNoFit === null ? would : `${would}; ${smartSaid(noFitText(track.lastNoFit))}`,
+      block,
+      track.lastSmartSkip,
+    ),
   };
 }
 
@@ -912,13 +916,13 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
       const drag = track?.drag ?? null;
       if (drag && track) {
         return {
-          ...withSmartSkip(dragView(drag, track), drag.blocked, drag.smartSkip),
+          ...dragView(drag, track),
           hints: [key("select-tool", "stop drawing")],
         };
       }
       const holding = track ? heldPieceView(track) : null;
       if (holding) return holding;
-      const released = track ? releaseWithSkip(track) : null;
+      const released = track ? releaseView(track) : null;
       if (track?.extend) return extendView(track.extend, released, track, track.smart);
       const closable = (track?.loops.closures.length ?? 0) > 0;
       const endsOpen = (track?.openEnds ?? 0) > 0;
