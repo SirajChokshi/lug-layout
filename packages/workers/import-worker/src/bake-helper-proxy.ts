@@ -28,21 +28,17 @@ export class BakeHelperProxy {
     port.start();
   }
 
-  helper(compilerUrl: string): IBakeHelper {
-    return {
-      bake: (request, library, records) => this.bake(compilerUrl, request, library, records),
-    };
+  helper(): IBakeHelper {
+    return { bake: (request, library, records) => this.bake(request, library, records) };
   }
 
   private async bake(
-    compilerUrl: string,
     request: BakeRequest,
     library: LibraryFiles,
     records: RecordFiles | null,
   ): Promise<BakeOutcome> {
     const reply = await Promise.race([
       this.endpoint.request({
-        compilerUrl,
         request,
         library: this.delta(library),
         records: records === null ? null : this.recordDelta(records),
