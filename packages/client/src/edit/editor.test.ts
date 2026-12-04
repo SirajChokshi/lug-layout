@@ -172,6 +172,7 @@ import {
   pinnedMirror,
   pinnedOmrModel,
   servedConnectors,
+  type OutsidePart,
 } from "../import/in-thread-importer.test-support.ts";
 import { InThreadSim } from "../sim/in-thread-sim.test-support.ts";
 import { LAYOUT_PROTOCOL, TRACK_SEGMENT, WRITE_ADD, type PlanDelta } from "@brr/domain";
@@ -1371,6 +1372,28 @@ const HOPPER = "omr:10017-1";
 const FREIGHT_STATION = new URL("../../../import/test-data/4557-1.mpd", import.meta.url);
 const MY_ODD_PARTS = new URL("../../../import/test-data/my-odd-parts.ldr", import.meta.url);
 const MY_OLD_MINIFIG = new URL("../../../import/test-data/my-old-minifig.ldr", import.meta.url);
+const FREIGHT_STATION_COMPILED_OUTSIDE_PARTS = ["3828", "3829a"];
+const FREIGHT_STATION_UNPINNED_OUTSIDE_PARTS = [
+  "2348b",
+  "2349a",
+  "2435",
+  "30007",
+  "30259",
+  "30260p01",
+  "3127a",
+  "3639",
+  "3640",
+  "3707",
+  "3738",
+  "4597",
+  "6016",
+  "6157",
+  "6538b",
+];
+const FREIGHT_STATION_OUTSIDE_PARTS: ReadonlyArray<OutsidePart> = [
+  ...FREIGHT_STATION_COMPILED_OUTSIDE_PARTS,
+  ...FREIGHT_STATION_UNPINNED_OUTSIDE_PARTS,
+].map((part) => ({ file: "4557-1.mpd", part: `ldraw:${part}` }));
 
 const CREDITS_HEADINGS = new Set([
   "LDraw Official Model Repository models",
@@ -1403,7 +1426,12 @@ it("credits every imported file a world archive or plan file carries, with the l
     (bound) =>
       bound
         .rebind(MODEL_IMPORTER)
-        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ).declaringOutsideParts(FREIGHT_STATION_OUTSIDE_PARTS),
+        ),
   );
   const plans = container.get(PLAN_SERVICE);
   const show = plans.createPlan({
@@ -1438,6 +1466,9 @@ it("credits every imported file a world archive or plan file carries, with the l
   const expected = {
     models: [LOCOMOTIVE_LABEL, "10017-1 Hopper Wagon (2001)"],
     imported: [
+      "  my-odd-parts.ldr (sha256 581e60451bf2dd95cd8773c3da9b803d499cd07764d0ab2dd8863a0a414ee5de)",
+      "    Authors: Siraj Chokshi's exports pass (lug-layout)",
+      "    License: Licensed under CC BY 4.0 : see CAreadme.txt",
       "  4557-1.mpd (sha256 f454f0b69b518da6186a2fc3c4a71cc34eb45991e749c55b356493989e08fcf8)",
       "    Authors: TotalyWicked [TotalyWicked]",
       "    License: Redistributable under CCAL version 2.0 : see CAreadme.txt",
@@ -1446,9 +1477,6 @@ it("credits every imported file a world archive or plan file carries, with the l
       "    LDraw library parts compiled for this file, outside the bundle. Modified from LDraw: sub-files flattened, BFC winding resolved, studs extracted, converted to +Y up:",
       "      parts/3828.dat: ~Car Steering Wheel, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
       "      parts/3829a.dat: ~Car Steering Wheel Stand, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
-      "  my-odd-parts.ldr (sha256 fb276ce1115c5511c309cb34368b280a759cdcef20402bdcba17a53f9c8e4fb8)",
-      "    Authors: Siraj Chokshi's exports pass (lug-layout)",
-      "    License: Licensed under CC BY 4.0 : see CAreadme.txt",
     ],
   };
   expect(world.ok && credited(world.value.credits)).toEqual(expected);
@@ -2320,11 +2348,18 @@ function startImportingEditor(
     new MemoryRepository(archives),
   models: ReadonlyArray<string> = [],
   mirror?: FetchFunction,
+  outsideParts: ReadonlyArray<OutsidePart> = [],
 ) {
   return startEditor([...models], new BundleDirectoryFetcher(), [], (bound) => {
     bound
       .rebind(MODEL_IMPORTER)
-      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER), undefined, mirror));
+      .toConstantValue(
+        new InThreadModelImporter(
+          bound.get(PART_BUNDLE_LOADER),
+          undefined,
+          mirror,
+        ).declaringOutsideParts(outsideParts),
+      );
     const archives = bound.get(WORLD_REPOSITORY);
     bound.rebind(WORLD_REPOSITORY).toConstantValue(repository(archives));
   });
@@ -4945,7 +4980,7 @@ it("never road-snaps a dragged road plate into a user's brick standing at the fl
 function startConnectingEditor(models: ReadonlyArray<string> = []) {
   return startEditor(models, new BundleDirectoryFetcher(), [], (bound) => {
     const loader = bound.get(PART_BUNDLE_LOADER);
-    const records = servedConnectors(loader);
+    const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
     bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
   });
 }
@@ -9077,19 +9112,19 @@ async function bundledMilsModuleText(file: string): Promise<string> {
 }
 
 async function milsModule(editor: IEditor, file: string): Promise<string> {
-  return importUserFile(
-    editor,
-    file,
-    new TextEncoder().encode(await bundledMilsModuleText(file)),
-  );
+  return importUserFile(editor, file, new TextEncoder().encode(await bundledMilsModuleText(file)));
 }
 
-function startMilsEditor() {
+function startMilsEditor(outsideParts: ReadonlyArray<OutsidePart> = []) {
   return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     const loader = bound.get(PART_BUNDLE_LOADER);
     bound
       .rebind(MODEL_IMPORTER)
-      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+      .toConstantValue(
+        new InThreadModelImporter(loader, servedConnectors(loader)).declaringOutsideParts(
+          outsideParts,
+        ),
+      );
   });
 }
 const CHAIN_ROW_Z = 320;
@@ -9421,7 +9456,9 @@ it("a 3857 16 x 32 baseplate held over a filled table's 3811, its underside cove
 }, 120_000);
 
 it("names a library part from outside the bundle by its own LDraw title: in the refusal of a baseplate held over my MILS straight module, and as a loose part in the parts list", async () => {
-  const { editor, backend, container, frame } = await startImportingEditor();
+  const { editor, backend, container, frame } = await startMilsEditor(
+    [MY_MILS_STRAIGHT, "my-plate.ldr"].map((file) => ({ file, part: "ldraw:91405" })),
+  );
   const module = await importUserFile(
     editor,
     MY_MILS_STRAIGHT,
@@ -17058,7 +17095,7 @@ function editorOnRepository(
 ) {
   return startEditor([PLAIN_MODULE_MODEL], new BundleDirectoryFetcher(), [], (bound) => {
     const loader = bound.get(PART_BUNDLE_LOADER);
-    const records = servedConnectors(loader);
+    const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
     bound
       .rebind(MODEL_IMPORTER)
       .toConstantValue(importer(new InThreadModelImporter(loader, records)));
@@ -18525,7 +18562,7 @@ function startNamingEditor(
     userModels,
     (bound) => {
       const loader = bound.get(PART_BUNDLE_LOADER);
-      const records = servedConnectors(loader);
+      const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
       bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
       bound.rebind(WORLD_REPOSITORY).toConstantValue(repository);
     },
@@ -18903,8 +18940,13 @@ function modelTrackState(editor: IEditor) {
   };
 }
 
-async function importedModelTrack(name: string, bytes: Uint8Array) {
-  const { editor, backend } = await startImportingEditor();
+async function importedModelTrack(name: string, bytes: Uint8Array, outsidePart?: string) {
+  const { editor, backend } = await startImportingEditor(
+    undefined,
+    [],
+    undefined,
+    outsidePart === undefined ? [] : [{ file: name, part: outsidePart }],
+  );
   const item = await importUserFile(editor, name, bytes);
   const report = editor.snapshot().modelImport?.report?.track ?? [];
   await placer(editor, backend)(item, ...MODEL_AT);
@@ -18946,6 +18988,7 @@ describe("track read from a part's own geometry at import", () => {
         LEAD_IN_STRAIGHT,
         "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74747c04.dat",
       ]),
+      "ldraw:74747c04",
     );
     const direct = await importedModelTrack(
       "my-four-curves.ldr",
@@ -19004,6 +19047,7 @@ describe("track read from a part's own geometry at import", () => {
         ],
         [{ name: "my-straight.dat", lines: nineVoltStraightBody() }],
       ),
+      "ldraw:2859c00",
     );
     const east = state.ends.filter((end) => end.heading === 0);
     for (const end of east) {
@@ -19028,6 +19072,7 @@ describe("track read from a part's own geometry at import", () => {
     const { report, state } = await importedModelTrack(
       "my-sleepers.ldr",
       userRoadFile("my-sleepers.ldr", ["1 16 0 0 0 1 0 0 0 1 0 0 0 1 2865a.dat"]),
+      "ldraw:2865a",
     );
 
     expect(report).toEqual([
@@ -19049,6 +19094,7 @@ describe("track read from a part's own geometry at import", () => {
     const imported = await importedModelTrack(
       "4555-1.mpd",
       new TextEncoder().encode(await pinnedOmrModel("4555-1.mpd")),
+      "ldraw:73435",
     );
 
     expect(palette).toMatchObject({ pieces: 2, derived: 0, offField: 0, openEnds: 2, joins: 1 });
@@ -19314,7 +19360,7 @@ const HIP_PEGS = 2;
 function userModelEditor() {
   return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     const loader = bound.get(PART_BUNDLE_LOADER);
-    const records = servedConnectors(loader);
+    const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
     bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
   });
 }

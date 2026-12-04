@@ -73,6 +73,11 @@ class PinnedLibraryListing implements ILibraryListing {
       files: new Set([...listed.files].filter((path) => pinned.has(path))),
     };
   }
+
+  async dropped(): Promise<ReadonlySet<string>> {
+    const [listed, pinned] = await Promise.all([this.listing.read(), pinnedPaths()]);
+    return new Set([...listed.files].filter((path) => !pinned.has(path)));
+  }
 }
 
 export function pinnedOmrModel(file: string): Promise<string> {
@@ -89,52 +94,90 @@ const bundleFiles: FetchFunction = async (url) =>
     () => new Response(null, { status: HTTP_NOT_FOUND }),
   );
 
-class PartOutsideBundle extends Error {
-  readonly partId: string;
-
-  constructor(partId: string) {
-    super(`${partId} isn't in the part bundle`);
-    this.partId = partId;
-  }
-}
-
 export function servedConnectors(
   loader: IPartBundleLoader,
   lod: BundleLod = "standard",
 ): PartConnectorSource {
-  return {
-    read: async (partId) => {
-      const loaded = await loader.readPartConnectors(lod, partId);
-      if (loaded.kind === "unlisted") throw new PartOutsideBundle(partId);
-      return loaded;
-    },
-  };
+  return { read: (partId) => loader.readPartConnectors(lod, partId) };
 }
 
-function namingTheFile(fileName: string): (error: unknown) => never {
-  return (error) => {
-    if (error instanceof PartOutsideBundle) {
-      throw new Error(
-        `${fileName} uses ${error.partId}, which the part bundle doesn't list: build a unit test's model from parts the bundle lists`,
-      );
-    }
-    throw error;
-  };
+export interface OutsidePart {
+  readonly file: string;
+  readonly part: string;
+}
+
+const LDRAW_NAMESPACE = "ldraw:";
+const LIBRARY_DIRECTORIES = ["parts/", "p/"] as const;
+const DAT_SUFFIX = /\.dat$/iu;
+
+function libraryPath(name: string): string {
+  return name.toLowerCase().replaceAll("\\", "/");
+}
+
+function libraryPartId(name: string): string {
+  return `${LDRAW_NAMESPACE}${libraryPath(name).replace(DAT_SUFFIX, "")}`;
+}
+
+interface ImportedParts {
+  readonly fileName: string;
+  readonly result: ImportResult;
+  readonly bundleParts: ReadonlySet<string>;
+  readonly dropped: ReadonlySet<string>;
+  readonly declared: (part: string) => boolean;
+}
+
+function outsidePartIssues({
+  fileName,
+  result,
+  bundleParts,
+  dropped,
+  declared,
+}: ImportedParts): ReadonlyArray<string> {
+  const outside = [...new Set(result.partIds)]
+    .filter((id) => id.startsWith(LDRAW_NAMESPACE) && !bundleParts.has(id) && !declared(id))
+    .map((id) => `${fileName} uses ${id}, which the part bundle doesn't list`);
+  const refused = result.report.refusedConnectorRecords.map(
+    ({ partId, reason }) =>
+      `${fileName} uses ${partId}, whose connector record was refused: ${reason}`,
+  );
+  const leftOut = result.report.parts
+    .flatMap((part) => (part.kind === "notInLibrary" && !part.definedInline ? [part.official] : []))
+    .filter((name) =>
+      LIBRARY_DIRECTORIES.some((directory) => dropped.has(`${directory}${libraryPath(name)}`)),
+    )
+    .map(libraryPartId)
+    .filter((id) => !declared(id))
+    .map(
+      (id) =>
+        `${fileName} uses ${id}, which the app's library serves but the pinned test library leaves out`,
+    );
+  return [...outside, ...refused, ...leftOut];
 }
 
 export class InThreadModelImporter implements IModelImporter {
   async warmCompiler(): Promise<void> {}
 
-  private readonly listings = new Map<string, ILibraryListing>();
+  private readonly listings = new Map<string, PinnedLibraryListing>();
 
   constructor(
     private readonly loader: IPartBundleLoader,
     private readonly connectors: PartConnectorSource = NO_CONNECTOR_RECORDS,
     private readonly mirror: FetchFunction = pinnedMirror,
     private readonly listedFiles: FetchFunction = bundleFiles,
+    private readonly outsideParts: ReadonlyArray<OutsidePart> = [],
   ) {}
 
-  private listing({ libraryFiles }: ImportContext): ILibraryListing | null {
+  declaringOutsideParts(parts: ReadonlyArray<OutsidePart>): InThreadModelImporter {
+    return new InThreadModelImporter(
+      this.loader,
+      this.connectors,
+      this.mirror,
+      this.listedFiles,
+      parts,
+    );
+  }
+
+  private listing({ libraryFiles }: ImportContext): PinnedLibraryListing | null {
     if (libraryFiles === null) return null;
     let listing = this.listings.get(libraryFiles.sha256);
     if (listing === undefined) {
@@ -152,34 +195,47 @@ export class InThreadModelImporter implements IModelImporter {
     lod: BundleLod = "standard",
   ): Promise<ImportResult> {
     const context = await this.loader.importContext(lod);
+    const listing = this.listing(context);
     const engine = new ModelImportEngine(
       await this.compiler(),
-      new LdrawMirror(context.source, this.mirror, undefined, this.listing(context)),
+      new LdrawMirror(context.source, this.mirror, undefined, listing),
       this.connectors,
       null,
       () => 0,
       [],
       null,
     );
-    return engine
-      .importText({
-        fileName,
-        text,
-        lod,
-        source: context.source,
-        studPrimitives: context.studPrimitiveNames,
-        unofficialAllowlist: context.unofficialAllowlist,
-        primitives: context.primitives,
-        sectionVocabulary: context.sectionVocabulary.vocabulary,
-        cavityProbe: context.cavityProbe,
-        bundlePartIds: context.partIds,
-        ldconfigCodes: context.ldconfigCodes,
-        translucentColors: context.translucentCodes,
-        tableDepthLdu: context.tableDepthLdu,
-        vehicles: context.vehicles,
-        track: context.track,
-      })
-      .catch(namingTheFile(fileName));
+    const result = await engine.importText({
+      fileName,
+      text,
+      lod,
+      source: context.source,
+      studPrimitives: context.studPrimitiveNames,
+      unofficialAllowlist: context.unofficialAllowlist,
+      primitives: context.primitives,
+      sectionVocabulary: context.sectionVocabulary.vocabulary,
+      cavityProbe: context.cavityProbe,
+      bundlePartIds: context.partIds,
+      ldconfigCodes: context.ldconfigCodes,
+      translucentColors: context.translucentCodes,
+      tableDepthLdu: context.tableDepthLdu,
+      vehicles: context.vehicles,
+      track: context.track,
+    });
+    const issues = outsidePartIssues({
+      fileName,
+      result,
+      bundleParts: new Set(context.partIds),
+      dropped: listing === null ? new Set() : await listing.dropped(),
+      declared: (part) =>
+        this.outsideParts.some((declared) => declared.file === fileName && declared.part === part),
+    });
+    if (issues.length > 0) {
+      throw new Error(
+        `${issues.join("; ")}: build a unit test's model from parts the bundle lists, or declare the outside parts a test is about`,
+      );
+    }
+    return result;
   }
 
   importStudio(fileName: string): Promise<ImportResult> {
