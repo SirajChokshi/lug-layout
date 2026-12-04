@@ -201,6 +201,13 @@ interface Placed extends PlacedParts {
   readonly verticalZ1: number;
 }
 
+interface RemovedSupport {
+  readonly owner: number;
+  readonly model: ModelConnectors;
+  readonly pose: LatticePose;
+  readonly fixed: boolean;
+}
+
 function verticalBoxesMeet(a: Placed, b: Placed): boolean {
   return (
     a.verticalX0 <= b.verticalX1 &&
@@ -1218,13 +1225,21 @@ export class PlacementSearch implements IPlacementSearch {
 
   strandedByRemoval(placements: ReadonlySet<number>, restsOnTable: RestsOnTable): Stranding {
     const removed: Array<readonly [number, Placed]> = [];
+    const supports: RemovedSupport[] = [];
     for (const placement of placements) {
       const placed = this.placed.get(placement);
-      if (!placed) throw new RangeError(`placement ${placement} is not placed`);
-      removed.push([placement, placed]);
+      const fixed = this.fixed.get(placement);
+      if (placed) {
+        removed.push([placement, placed]);
+        supports.push({ owner: placement, model: placed.model, pose: placed.pose, fixed: false });
+      } else if (fixed) {
+        supports.push({ owner: placement, model: fixed, pose: FIXED_POSE, fixed: true });
+      } else {
+        throw new RangeError(`placement ${placement} is not placed`);
+      }
     }
     if (this.withheld.size > 0) throw new Error("placements are already withdrawn");
-    const partners = this.partnersOf(removed);
+    const partners = this.partnersOf(supports);
     let candidates = 0;
     for (const [other, placed] of this.placed) {
       if (placements.has(other)) continue;
@@ -1238,9 +1253,7 @@ export class PlacementSearch implements IPlacementSearch {
       }
       this.strandCandidates[candidates++] = other;
     }
-    for (const [placement, placed] of removed) {
-      this.solver.remove(placed.model, placed.pose, placement);
-    }
+    for (const { owner, model, pose } of supports) this.solver.remove(model, pose, owner);
     let stranded: number | null = null;
     let strandedPlaced: Placed | undefined;
     for (let c = 0; c < candidates; c++) {
@@ -1254,16 +1267,15 @@ export class PlacementSearch implements IPlacementSearch {
         strandedPlaced = placed;
       }
     }
-    for (const [placement, placed] of removed) {
-      this.solver.insert(placed.model, placed.pose, placement);
-    }
+    for (const { owner, model, pose } of supports) this.solver.insert(model, pose, owner);
     return stranded === null ? NOT_STRANDED : { kind: "stranded", placement: stranded };
   }
 
-  private partnersOf(removed: ReadonlyArray<readonly [number, Placed]>): ReadonlySet<number> {
+  private partnersOf(removed: ReadonlyArray<RemovedSupport>): ReadonlySet<number> {
     const partners = new Set<number>();
-    for (const [, placed] of removed) {
-      this.solver.partMates(placed.model, placed.pose, this.report);
+    for (const { model, pose, fixed } of removed) {
+      if (fixed) this.solver.evaluate(model, pose, this.report);
+      else this.solver.partMates(model, pose, this.report);
       for (let k = 0; k < this.report.count; k++) {
         partners.add(this.report.partner[k] ?? NO_PARTNER);
       }

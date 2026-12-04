@@ -1228,6 +1228,32 @@ interface FixedLaidSet {
   readonly supports: WorldBox | null;
 }
 
+interface LaidSupport {
+  readonly index: number;
+  readonly owner: number;
+  readonly box: WorldBox;
+}
+
+const NO_LAID_SUPPORTS: ReadonlyArray<LaidSupport> = [];
+
+function laidCarrierAmong(
+  rider: PlacedModel,
+  laid: ReadonlyArray<LaidSupport>,
+): LaidSupport | null {
+  const { box } = rider;
+  return (
+    laid.find(
+      (support) =>
+        support.box.minX < box.maxX &&
+        box.minX < support.box.maxX &&
+        support.box.minZ < box.maxZ &&
+        box.minZ < support.box.maxZ &&
+        support.box.minY <= box.maxY &&
+        box.minY <= support.box.maxY,
+    ) ?? null
+  );
+}
+
 interface SolidProbe {
   placeable: Placeable | null;
   x: number;
@@ -2740,7 +2766,7 @@ export class Editor implements IEditor, IEditedWorld {
           fresh.id,
         );
         trial.push(id);
-        const stranding = this.strandedBy(new Set([...replaced, copy]));
+        const stranding = this.strandedBy(new Set([...replaced, copy]), NO_LAID_SUPPORTS);
         if (stranding.kind === "stranded") {
           this.search.remove(id);
           trial.pop();
@@ -7696,7 +7722,7 @@ export class Editor implements IEditor, IEditedWorld {
     action: GroupAction,
   ): RefusedClick | null {
     return (
-      this.supportBlock(models, action) ??
+      this.supportBlock(models, pieces, action) ??
       this.trainBlock(models, pieces, action) ??
       (action === "delete" ? null : this.seatsBlock(pieces, new Set(models)))
     );
@@ -7704,21 +7730,25 @@ export class Editor implements IEditor, IEditedWorld {
 
   private supportBlock(
     chosen: ReadonlyArray<PlacedModel>,
+    pieces: ReadonlyArray<PieceMember>,
     action: GroupAction,
   ): RefusedClick | null {
     const [only, second] = chosen;
-    if (!only) return null;
-    const stranding = this.strandedBy(new Set(chosen));
+    const laid = this.laidSupportsOf(pieces);
+    if (!only && laid.length === 0) return null;
+    const stranding = this.strandedBy(new Set(chosen), laid);
     const verb = ACTION_VERBS[action];
     if (stranding.kind === "none") return null;
     const stranded = stranding.model;
     const left = stranded.placeable.label;
+    const ending = action === "turn" ? "floating or cut into it" : "floating";
+    const rests = (base: string) =>
+      `${base}: ${left} rests on it, so ${verb} it would leave ${left} ${ending}. ${remedy(action, left)}`;
     const base = this.carrierAmong(stranded, chosen);
-    if (base) {
-      const ending = action === "turn" ? "floating or cut into it" : "floating";
-      const reason = `${base.placeable.label}: ${left} rests on it, so ${verb} it would leave ${left} ${ending}. ${remedy(action, left)}`;
-      return refusedAt(base.placeable.id, base.handle, reason);
-    }
+    if (base) return refusedAt(base.placeable.id, base.handle, rests(base.placeable.label));
+    const piece = laidCarrierAmong(stranded, laid) ?? (only ? null : laid[0]);
+    if (piece) return this.laidPieceRefusal(piece.index, rests(this.pieceView(piece.index).label));
+    if (!only) return null;
     const reason = second
       ? `${left} connects only through the selected models, so ${verb} them would leave ${left} unconnected. ${remedy(action, left)}`
       : `${only.placeable.label}: ${left} connects only through it, so ${verb} it would leave ${left} unconnected. ${remedy(action, left)}`;
@@ -7769,6 +7799,19 @@ export class Editor implements IEditor, IEditedWorld {
     const id = this.searchIds.get(model.id);
     if (id === undefined) return [];
     return this.search.restingOn(this.connectedOf(model.placeable).volumes, poseOf(model), id);
+  }
+
+  private laidSupportsOf(pieces: ReadonlyArray<PieceMember>): ReadonlyArray<LaidSupport> {
+    const track = this.trackWorld.drawing();
+    if (!track || pieces.length === 0) return NO_LAID_SUPPORTS;
+    this.syncLaidTrack();
+    const supports: LaidSupport[] = [];
+    for (const { index } of pieces) {
+      if (index === null) continue;
+      const fixed = this.laidSets.get(track.laidStudSetKey(index));
+      if (fixed?.supports) supports.push({ index, owner: fixed.owner, box: fixed.supports });
+    }
+    return supports;
   }
 
   private carrierAmong(rider: PlacedModel, chosen: ReadonlyArray<PlacedModel>): PlacedModel | null {
@@ -8282,8 +8325,12 @@ export class Editor implements IEditor, IEditedWorld {
     if (queued && this.active && queued.item === this.active.id) this.replayQueued(queued);
   }
 
-  private strandedBy(removed: ReadonlySet<PlacedModel>): ModelStranding {
-    const ids = this.searchIdsOf(removed);
+  private strandedBy(
+    removed: ReadonlySet<PlacedModel>,
+    laid: ReadonlyArray<LaidSupport>,
+  ): ModelStranding {
+    const ids = new Set(this.searchIdsOf(removed));
+    for (const { owner } of laid) ids.add(owner);
     if (ids.size === 0) return NOT_STRANDED;
     const stranding = this.search.strandedByRemoval(
       ids,

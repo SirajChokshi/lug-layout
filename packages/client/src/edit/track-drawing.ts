@@ -1585,6 +1585,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     }));
   }
 
+  laidStudSetKey(placement: number): string {
+    return laidPieceKey(this.placements.at(placement));
+  }
+
   laidConnectorSets(moving: ReadonlySet<number> = NO_PLACEMENTS): ReadonlyArray<LaidConnectorSet> {
     if (this.laidSetList && this.laidSetsMoving === moving) return this.laidSetList;
     const sets: LaidConnectorSet[] = [];

@@ -19262,6 +19262,126 @@ it("offers and holds a user's platform seated one plate up on a laid 9V straight
   });
 }, 240_000);
 
+const PLATFORM_PAST_THE_SLEEPER_ENDS: Ground = [80, 90];
+
+it("refuses to delete laid track a user's platform is seated on, as it refuses to delete a baseplate under a model, keeps both, and deletes the track once the platform is gone", async () => {
+  const { editor, backend, frame, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const platform = await importUserFile(
+    editor,
+    "my-platform.ldr",
+    new TextEncoder().encode(MY_PLATFORM),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  editor.dropTrackEnd();
+  await supportChecked(editor);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  await chosen(editor, platform);
+  backend.aim(...PLATFORM_ON_THE_OUTER_STUDS);
+  editor.pointerMove(0, 0);
+  const hover = await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  const state = async () => {
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+    return {
+      pieces: editor.snapshot().track?.pieces ?? 0,
+      placed: posesOf(editor).filter((pose) => pose.startsWith(platform)),
+      unsupported: plans
+        .issues(planId)
+        .filter((issue) => issue.rule === "unsupported")
+        .map((issue) => issue.message),
+    };
+  };
+  const seated = await state();
+  const underThePlatform = selectAt(editor, backend, 8 * STUD, 0)?.item;
+  editor.deleteSelection(0);
+  const refused = { refusal: editor.snapshot().selectionRefusal, ...(await state()) };
+  const pickedPlatform = selectAt(editor, backend, ...PLATFORM_PAST_THE_SLEEPER_ENDS)?.item;
+  editor.deleteSelection(0);
+  const pickedTrack = selectAt(editor, backend, 8 * STUD, 0)?.item;
+  editor.deleteSelection(0);
+
+  expect({ accepted: hover?.placement?.accepted, seated, underThePlatform }).toEqual({
+    accepted: true,
+    seated: { pieces: 2, placed: [`${platform} 80,80 y1`], unsupported: [] },
+    underThePlatform: STRAIGHT_PIECE,
+  });
+  expect({ refused, pickedPlatform, pickedTrack, left: await state() }).toEqual({
+    refused: {
+      refusal: expect.stringContaining(
+        "my-platform.ldr rests on it, so deleting it would leave my-platform.ldr floating. Delete my-platform.ldr first, or select it too.",
+      ),
+      pieces: 2,
+      placed: [`${platform} 80,80 y1`],
+      unsupported: [],
+    },
+    pickedPlatform: platform,
+    pickedTrack: STRAIGHT_PIECE,
+    left: { pieces: 1, placed: [], unsupported: [] },
+  });
+}, 240_000);
+
+it("holds the middle of three straights in a row, a user's own 9V straight and two laid ones, one stud off and drops it back joining both ends it left, and 16 studs off opens both joins", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const siding = await importUserFile(editor, "my-siding.ldr", new TextEncoder().encode(MY_SIDING));
+  await placer(editor, backend)(siding, 0, 0);
+  const sidingEnd = ONE_STRAIGHT_LDU / 2;
+  trackDrawer(editor, backend)([sidingEnd, 0], [sidingEnd + 2 * ONE_STRAIGHT_LDU, 0]);
+  editor.chooseItem(null);
+  const laid = groupOutcome(editor);
+  const middle = sidingEnd + ONE_STRAIGHT_LDU / 2;
+  const trial = (dx: number, dz: number) => {
+    const picked = selectAt(editor, backend, middle, 0)?.item ?? null;
+    backend.aim(middle, 0);
+    editor.selectDragStart(0, 0, false);
+    backend.aim(middle + dx, dz);
+    editor.pointerMove(0, 0);
+    editor.selectDragMove(0, 0);
+    const gesture = editor.snapshot().gesture;
+    editor.selectDragEnd(0, 0, 0);
+    const dropped = groupOutcome(editor);
+    return {
+      picked,
+      joins: gesture?.kind === "move" ? gesture.trackJoins : null,
+      openEnds: dropped.openEnds,
+      layoutJoins: dropped.joins,
+      samePoses: JSON.stringify(dropped.poses) === JSON.stringify(laid.poses),
+    };
+  };
+  const near = trial(STUD, 0);
+  const far = trial(0, 16 * STUD);
+
+  expect(near).toEqual({
+    picked: STRAIGHT_PIECE,
+    joins: 2,
+    openEnds: laid.openEnds,
+    layoutJoins: laid.joins,
+    samePoses: true,
+  });
+  expect(far).toEqual({
+    picked: STRAIGHT_PIECE,
+    joins: 0,
+    openEnds: (laid.openEnds ?? 0) + 4,
+    layoutJoins: (laid.joins ?? 0) - 2,
+    samePoses: true,
+  });
+}, 300_000);
+
 const OVAL_SEAM_LDU = 96 * STUD;
 const BEFORE_OVAL_SEAM: LduRect = {
   minX: -140 * STUD,
