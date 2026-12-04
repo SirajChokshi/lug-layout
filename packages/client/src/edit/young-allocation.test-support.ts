@@ -6,11 +6,6 @@ import {
 } from "node:v8";
 
 const YOUNG_GENERATION_SPACES: ReadonlyArray<string> = ["new_space", "new_large_object_space"];
-const INLINING_OFF: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
-
-export function inliningFlagsMissing(): ReadonlyArray<string> {
-  return INLINING_OFF.filter((flag) => !process.execArgv.includes(flag));
-}
 
 export interface YoungAllocation {
   readonly bytes: number;

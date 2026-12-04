@@ -20,15 +20,16 @@ import { EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG, TRACK_WORLD } from "../token
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { BOX_FLOATS } from "./local-box.ts";
 import { writePosedPartBoxes } from "./placed-chunks.ts";
-import { inliningFlagsMissing, youngAllocatedBy } from "./young-allocation.test-support.ts";
+import { measureSteady } from "./steady-allocation.test-support.ts";
 
 const TEST_DATA = new URL("../../../import/test-data/", import.meta.url);
 const STRAIGHT = "ldraw:74746";
 const RUN_STRAIGHTS = 3;
 const QUARTER_TURN_STEPS = ZETA16_ORDER / 4;
 const SWEEP_STEPS = 24;
-const WARM_SWEEPS = 150;
-const WINDOWS = 5;
+const WINDOW_SWEEPS = 40;
+const MAX_WINDOWS = 400;
+const INLINING_OFF: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
 const FAR_STUDS = 200;
 const NO_LOOK: LookSettings = {
   plastic: false,
@@ -44,25 +45,20 @@ const USERS_YARDS = [
   { file: "my-twin-line-yard.ldr", rot: 1 },
 ] as const;
 
-function nothing(): void {}
-
 function unseated(): boolean {
   return false;
 }
 
-function leastPerCall(sweep: () => void, calls: number): number {
-  for (let warm = 0; warm < WARM_SWEEPS; warm++) sweep();
-  const windows = Array.from(
-    { length: WINDOWS },
-    () => youngAllocatedBy(sweep).bytes - youngAllocatedBy(nothing).bytes,
+function steadyBytesPerCheck(sweep: () => void, checksPerSweep: number): number {
+  return (
+    measureSteady(sweep, { windowCalls: WINDOW_SWEEPS, maxWindows: MAX_WINDOWS }) / checksPerSweep
   );
-  return Math.max(Math.min(...windows), 0) / calls;
 }
 
 it.each(USERS_YARDS)(
-  "checks a user's yard ($file, $rot quarter turns) held over a laid run it can join for blocking track, step after step, building nothing per check with inlining off",
+  "checks a user's yard ($file, $rot quarter turns) held over a laid run it can join for blocking track, step after step, building nothing per check once its windows read steady, with inlining off",
   async ({ file, rot }) => {
-    expect(inliningFlagsMissing()).toEqual([]);
+    expect(INLINING_OFF.filter((flag) => !process.execArgv.includes(flag))).toEqual([]);
     vi.stubGlobal("requestAnimationFrame", () => 0);
     const container = new Container();
     container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
@@ -151,8 +147,8 @@ it.each(USERS_YARDS)(
     const calls = SWEEP_STEPS + 1;
 
     expect({
-      overTheRun: leastPerCall(sweepingFrom(0, 0), calls),
-      awayFromIt: leastPerCall(sweepingFrom(FAR_STUDS, FAR_STUDS), calls),
+      overTheRun: steadyBytesPerCheck(sweepingFrom(0, 0), calls),
+      awayFromIt: steadyBytesPerCheck(sweepingFrom(FAR_STUDS, FAR_STUDS), calls),
       blockedSomewhere: blocked > 0,
       clearSomewhere: clear > 0,
     }).toEqual({ overTheRun: 0, awayFromIt: 0, blockedSomewhere: true, clearSomewhere: true });
