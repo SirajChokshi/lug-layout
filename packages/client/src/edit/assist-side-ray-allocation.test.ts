@@ -1,9 +1,8 @@
 import { readFile } from "node:fs/promises";
-import { setFlagsFromString } from "node:v8";
 import { ASSET_FETCHER, type IAssetFetcher } from "@brr/catalog";
 import { SCENE_BACKEND, type BackendInfo, type LookSettings } from "@brr/render";
 import { Container } from "inversify";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { EDITOR } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
@@ -48,12 +47,7 @@ const GHOST_WINDOWS = 5;
 const GHOST_WINDOW_MOVES = 4000;
 const GHOST_WARM_WINDOWS = 15;
 
-beforeAll(() => {
-  setFlagsFromString("--no-turbo-inlining");
-});
-
 afterAll(() => {
-  setFlagsFromString("--turbo-inlining");
   vi.unstubAllGlobals();
 });
 

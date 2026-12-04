@@ -12,11 +12,11 @@ const WARM_UP_ZOOMS = 100_000;
 const MEASURED_ZOOMS = 100_000;
 
 beforeAll(() => {
-  setFlagsFromString("--no-turbo-inlining");
+  setFlagsFromString("--no-turbo-inlining --no-maglev-inlining");
 });
 
 afterAll(() => {
-  setFlagsFromString("--turbo-inlining");
+  setFlagsFromString("--turbo-inlining --maglev-inlining");
 });
 
 it("fits the 2D plan camera's projection to each new half height without allocating once warm even when V8 inlines nothing", () => {

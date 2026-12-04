@@ -169,6 +169,7 @@ import {
 } from "./plastic-materials.ts";
 import { writeLookRotation } from "./look-rotation.ts";
 import { writeOrthographicProjection } from "./orthographic-projection.ts";
+import { CameraWorld } from "./camera-world.ts";
 import { NO_MATCH, RowSpheres, type SphereReuse } from "./row-spheres.ts";
 import { SceneBounds } from "./scene-bounds.ts";
 import { ShadowRange } from "./shadow-range.ts";
@@ -856,6 +857,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private readonly aimTarget = new Vector3();
   private readonly aimRotation = new Matrix4();
   private readonly planProjection = new Float64Array(MATRIX4_FLOATS);
+  private readonly cameraWorld = new CameraWorld([this.perspective, this.orthographic]);
   private eyeMoveUnstamped = false;
   private changed = true;
   private readonly sceneBounds = new SceneBounds();
@@ -2307,8 +2309,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     target.y = view[VIEW_AT_Y] ?? 0;
     target.z = (view[VIEW_AT_Z] ?? 0) - this.renderOriginZ;
     writeLookRotation(position, target, camera.up, this.aimRotation);
-    camera.quaternion.setFromRotationMatrix(this.aimRotation);
-    camera.updateMatrixWorld();
+    this.cameraWorld.write(camera, this.aimRotation);
   }
 
   private fitShadowRange(): void {
@@ -2347,8 +2348,8 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   }
 
   private followEye(): void {
-    const chunkX = chunkOf(this.view[VIEW_EYE_X] ?? 0);
-    const chunkZ = chunkOf(this.view[VIEW_EYE_Z] ?? 0);
+    const chunkX = Math.floor((this.view[VIEW_EYE_X] ?? 0) / CHUNK_LDU);
+    const chunkZ = Math.floor((this.view[VIEW_EYE_Z] ?? 0) / CHUNK_LDU);
     const originChunkX = this.renderOriginX / CHUNK_LDU;
     const originChunkZ = this.renderOriginZ / CHUNK_LDU;
     const far =
