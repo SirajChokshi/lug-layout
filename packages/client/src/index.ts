@@ -102,6 +102,8 @@ export type {
   TrainSelectionView,
 } from "./edit/editor.ts";
 export type { RealElementsView } from "./edit/real-elements-check.ts";
+export { realElementsOf } from "@brr/domain";
+export type { RealElements } from "@brr/domain";
 export type {
   CatalogPartView,
   TrackCommitResult,
