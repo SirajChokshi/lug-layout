@@ -70,7 +70,7 @@ jobs:
           retention-days: 1
 
   verify:
-    needs: [bundle, library-connectors]
+    needs: bundle
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -115,16 +115,6 @@ jobs:
       - run: pnpm --filter @brr/asset-pipeline shadow-library --check
       - run: pnpm turbo run typecheck build
       - run: cargo build --release -p brick-compile-cli --bin library-connectors
-      - id: library-connector-records
-        uses: actions/cache/restore@v4
-        with:
-          path: tools/asset-pipeline/dist/library-connectors
-          key: ${{ needs.library-connectors.outputs.records-key }}
-      - if: ${{ steps.library-connector-records.outputs.cache-hit != 'true' }}
-        uses: actions/download-artifact@v4
-        with:
-          name: library-connector-records
-          path: tools/asset-pipeline/dist/library-connectors
       - run: pnpm turbo run test --concurrency=1
 
   e2e:
