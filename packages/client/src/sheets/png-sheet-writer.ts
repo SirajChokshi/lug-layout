@@ -1,8 +1,8 @@
 import { inject, injectable } from "inversify";
-import { SHEET_TYPEFACE, SVG_SHEET_WRITER, TRADEMARK_DISCLAIMER } from "../tokens.ts";
+import { NEXT_TASK, SHEET_TYPEFACE, SVG_SHEET_WRITER, TRADEMARK_DISCLAIMER } from "../tokens.ts";
 import { DrawBounds } from "./draw-bounds.ts";
 import { group, IDENTITY, translation, type Box, type DrawItem } from "./draw-list.ts";
-import { nextTask } from "./next-task.ts";
+import type { NextTask } from "./next-task.ts";
 import type { PageSize } from "./paper.ts";
 import {
   IMAGE_PIXELS_PER_MM,
@@ -58,17 +58,19 @@ function tilingNote(name: string, grid: TileGrid): string {
 class TileRasterizer {
   private canvas: OffscreenCanvas | null = null;
 
+  constructor(private readonly nextTask: NextTask) {}
+
   async png(svg: string): Promise<Uint8Array> {
     const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
     try {
       const image = new Image();
       image.src = url;
       await image.decode();
-      await nextTask();
+      await this.nextTask();
       const context = this.cleared(image.naturalWidth, image.naturalHeight);
       context.drawImage(image, 0, 0);
       context.getImageData(0, 0, 1, 1);
-      await nextTask();
+      await this.nextTask();
       const blob = await context.canvas.convertToBlob({ type: "image/png" });
       return new Uint8Array(await blob.arrayBuffer());
     } finally {
@@ -98,6 +100,7 @@ export class PngSheetWriter implements ISheetWriter {
     @inject(SHEET_TYPEFACE) typeface: ISheetTypeface,
     @inject(SVG_SHEET_WRITER) private readonly svg: ISvgSheetWriter,
     @inject(TRADEMARK_DISCLAIMER) private readonly disclaimer: string,
+    @inject(NEXT_TASK) private readonly nextTask: NextTask,
   ) {
     this.bounds = new DrawBounds(typeface);
   }
@@ -105,16 +108,16 @@ export class PngSheetWriter implements ISheetWriter {
   async write(document: SheetDocument, baseName: string): Promise<SheetFile> {
     const entries: SheetEntry[] = [];
     const notes: string[] = [];
-    const rasterizer = new TileRasterizer();
+    const rasterizer = new TileRasterizer(this.nextTask);
     for (const page of document.pages) {
       const grid = pixelGrid(page.size);
       if (grid.count > 1) notes.push(tilingNote(page.name, grid));
       for (let row = 0; row < grid.rows; row++) {
         for (let column = 0; column < grid.columns; column++) {
-          await nextTask();
+          await this.nextTask();
           const tile = this.tile(page, grid.window(column, row), grid.count > 1);
           const svg = this.svg.pageSvg(tile, document.title, IMAGE_PIXELS_PER_MM);
-          await nextTask();
+          await this.nextTask();
           entries.push({
             name: grid.count === 1 ? page.name : `${page.name}-${grid.name(column, row)}`,
             bytes: await rasterizer.png(svg),
