@@ -246,11 +246,12 @@ export class SvgSheetWriter implements ISvgSheetWriter {
     const { pages } = document;
     const entries = pages.map((page) => {
       const description = page.description ?? document.description;
+      const pageName = page.sheet === undefined ? page.name : `${page.sheet} · ${page.name}`;
       return {
         name: page.name,
         bytes: utf8.encode(
           this.pageSvg(page, {
-            title: pages.length === 1 ? document.title : `${document.title} · ${page.name}`,
+            title: pages.length === 1 ? document.title : `${document.title} · ${pageName}`,
             ...(description === undefined ? {} : { description }),
           }),
         ),

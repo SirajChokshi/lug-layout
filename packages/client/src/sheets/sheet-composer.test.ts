@@ -545,9 +545,10 @@ describe("a sheet's description", () => {
     ).toEqual(layouts.map(() => true));
   });
 
-  it("names each table and describes its own sheet on every page of one file of every table's sheets, fitted or tiled, as that table's sheet alone describes itself", async () => {
+  it("names each table in its title and describes its own sheet on every page of one file of every table's sheets, fitted or tiled, as that table's sheet alone describes itself", async () => {
     const writer = container.get(SVG_SHEET_WRITER);
     const tables = sheetWith([MY_MODULE, MY_STRAIGHT, MY_COTTAGE]);
+    const headings = ["Table 1 · Front", "Table 2 · Back"];
     const layouts: ReadonlyArray<SheetLayout> = [
       { kind: "fit", paper: "a4", orientation: "auto" },
       { ...TILED, paper: "a3", orientation: "landscape" },
@@ -557,20 +558,30 @@ describe("a sheet's description", () => {
         const document = composer.compose(tables, layout, selection(EACH_TABLE_AREA));
         const zip = await readZip((await writer.write(document, "Tables")).bytes);
         const written = zip.ok
-          ? [...zip.value.values()].map(
-              (bytes) => /<desc>([^<]*)<\/desc>/.exec(new TextDecoder().decode(bytes))?.[1] ?? "",
-            )
+          ? [...zip.value.values()].map((bytes) => {
+              const svg = new TextDecoder().decode(bytes);
+              return {
+                title: /<title>([^<]*)<\/title>/.exec(svg)?.[1] ?? "",
+                description: /<desc>([^<]*)<\/desc>/.exec(svg)?.[1] ?? "",
+              };
+            })
           : [];
         const alone = tables.tables.map((table) =>
           composer.compose(tables, layout, selection({ kind: "table", tableId: table.id })),
         );
         return {
           written,
-          alone: alone.flatMap((own) => own.pages.map(() => own.description ?? "")),
+          alone: alone.flatMap((own, i) =>
+            own.pages.map((page) => ({
+              title: `Table setup sheets · Club show · ${headings[i]} · ${page.name}`,
+              description: own.description ?? "",
+            })),
+          ),
           named: tables.tables.map((table, i) => {
             const own = alone[i];
             const [heading = ""] = own?.pages[0] ? titleLines(own.pages[0]) : [];
             return (
+              heading === headings[i] &&
               heading.includes(table.name) &&
               (own?.description?.startsWith(`${heading} · `) ?? false)
             );
