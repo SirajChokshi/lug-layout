@@ -76,8 +76,15 @@
     "@brr/domain#test": {
       "dependsOn": ["^build", "@brr/asset-pipeline#build"]
     },
+    "@brr/asset-pipeline#starter-inputs:restore": {
+      "cache": false
+    },
     "@brr/client#test": {
-      "dependsOn": ["^build", "@brr/asset-pipeline#build"]
+      "dependsOn": [
+        "^build",
+        "@brr/asset-pipeline#build",
+        "@brr/asset-pipeline#starter-inputs:restore"
+      ]
     },
     "@brr/web#build": {
       "dependsOn": ["^build", "@brr/asset-pipeline#build"],

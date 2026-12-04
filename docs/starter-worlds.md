@@ -34,8 +34,8 @@ Keep starters small: everything a starter places is fetched the first time it op
 A starter places imported files exactly as a user's world does: a part picked from the library's Parts library is a one-line `.ldr`, and a set picked under "More sets" is its pinned OMR `.mpd`, each under `imports/<sha256>/`. In the app they read their LDraw files the way any import does. Tests and CI open every starter offline, so every LDraw file those imports reach beyond the part bundle's closure is pinned by SHA-256 in `tools/asset-pipeline/starter-inputs.json`, from the same library commit as the bundle:
 
 - `starter-inputs fetch` (network) walks every starter's imports through their submodels and subfiles, downloads what the bundle closure doesn't hold into the git-ignored `.cache/ldraw-starters`, and rewrites the pin.
-- `starter-inputs restore` downloads exactly the pinned files; the CI LDraw inputs and `pnpm check` run it.
-- `starter-inputs verify` (offline) fails when a starter places a file no pin holds, the pin holds a file no starter places, a restored file differs from its pin, or the pin names another library commit than the bundle. CI and `pnpm check` run it.
+- `starter-inputs restore` downloads exactly the pinned files. `restore-ldraw` runs it after the rest of the pinned LDraw inputs, and turbo runs it (`starter-inputs:restore`, never cached) before `@brr/client`'s tests, which open the shipped starters through those files. The bundle doesn't read them, so neither the pin nor the starter-inputs code is a bundle input.
+- `starter-inputs verify` (offline) fails when a starter places a file no pin holds, the pin holds a file no starter places, a restored file differs from its pin, or the pin names another library commit than the bundle. `verify-ldraw` runs it after its own checks, and CI and `pnpm check` run it.
 
 The pin isn't a part bundle input, so changing a starter never rebuilds or republishes the bundle. Like the bundle's own inputs, the LDraw files are never committed.
 

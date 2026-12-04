@@ -791,16 +791,6 @@ async function sourcePlacedParts(
   return keys;
 }
 
-function suggestedRampParts(editor: IEditor): ReadonlyArray<string> {
-  return editor
-    .dump()
-    .crossings.flatMap((crossing) =>
-      crossing.ramps.map((ramp) =>
-        orientationKey(ramp.part, quarterTurned(IDENTITY_ORIENTATION, ramp.rot)),
-      ),
-    );
-}
-
 function drawnPlacedParts(
   backend: HeadlessBackend,
   shards: ReadonlyArray<WorldShardV2>,
@@ -901,7 +891,7 @@ it("opens the shipped Train loop with straights a Passing siding drops into as h
   });
 }, 120_000);
 
-it("draws every shipped starter's parts in the orientations their sources give them: pinned OMR sets, the files the starter carries compiled offline from pinned LDraw files, coupled cars, suggested crossing ramps, mirrored parts and the figures beside trains included", async () => {
+it("draws every shipped starter's parts in the orientations their sources give them: pinned OMR sets, the files the starter carries compiled offline from pinned LDraw files, coupled cars, mirrored parts and the figures beside trains included, and no suggested crossing ramp as a part", async () => {
   const files = await shippedStarterFiles();
   const shelf = decodedOrThrow(
     decode(StarterShelfV1, jsonFile(files, STARTER_SHELF_FILE), STARTER_SHELF_FILE),
@@ -910,13 +900,10 @@ it("draws every shipped starter's parts in the orientations their sources give t
   const results: StarterOrientations[] = [];
   for (const { world } of shelf.starters) {
     const { manifest, shards, imports } = starterContents(files, world);
-    const { container, editor, backend, starters } = await startEditor(files);
+    const { container, backend, starters } = await startEditor(files);
     await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
     expect(await starters.open(world)).toBe(true);
-    const expected = tally([
-      ...(await sourcePlacedParts(container, shards, imports)),
-      ...suggestedRampParts(editor),
-    ]);
+    const expected = tally(await sourcePlacedParts(container, shards, imports));
     const drawn = tally(drawnPlacedParts(backend, shards));
     const vehicles = unmatchedVehicles(backend, await consistSources(container, manifest));
     results.push({
