@@ -15,6 +15,7 @@ import {
   type PaletteResult,
   type PlacedResult,
   type ShellCommandId,
+  YOUR_MODELS,
 } from "@brr/client";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { IconName } from "./icons/glyphs.ts";
@@ -61,6 +62,10 @@ function displayName(text: string): string {
   return text.replaceAll("_", " ");
 }
 
+function kindLabel(item: CatalogItemView): string {
+  return item.shelf?.id === YOUR_MODELS.id ? YOUR_MODELS.label : KIND_LABELS[item.kind];
+}
+
 function resultKey(result: PaletteResult): string {
   switch (result.kind) {
     case "item":
@@ -80,7 +85,7 @@ function ItemMeta({ item }: { readonly item: CatalogItemView }) {
   const parts = `${integer.format(item.parts)} ${item.parts === 1 ? "part" : "parts"}`;
   return (
     <span className="cmdk-result-meta">
-      {KIND_LABELS[item.kind]} · {item.studsWide}×{item.studsDeep} studs · {parts}
+      {kindLabel(item)} · {item.studsWide}×{item.studsDeep} studs · {parts}
     </span>
   );
 }
