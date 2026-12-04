@@ -219,6 +219,10 @@ class RecordingStorage implements PersistentStorage {
     this.persistRequests++;
     return true;
   }
+
+  async persisted(): Promise<boolean> {
+    return this.persistRequests > 0;
+  }
 }
 
 it("asks for persistent storage once, on the first save that changes a world's content", async () => {
