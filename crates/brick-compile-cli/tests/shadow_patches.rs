@@ -196,3 +196,82 @@ fn open_receptors_off_the_sixteenth_grid_are_neither_patched_nor_refused() {
         "don't identify on the 1/16-LDU grid",
     );
 }
+
+const SOCKET_OFF_CENTRE: &str =
+    "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=S 6 5] [pos=10 28 -1.2]";
+const SOCKET_CENTRED: &str =
+    "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=S 6 5] [pos=10 28 -1.25]";
+const SOCKET_CENTRED_OFF_THE_GRID_ALONG_ITS_AXIS: &str =
+    "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=S 6 5] [pos=10 28.1 -1.25]";
+
+fn socket(x0: f64, x1: f64) -> String {
+    let (z0, z1, top, rim) = (-7.25, 4.75, 23.0, 28.0);
+    [
+        "0 Custom Foot Socket".to_string(),
+        "0 BFC CERTIFY CCW".to_string(),
+        format!("4 16 {x0} {top} {z0} {x0} {top} {z1} {x0} {rim} {z1} {x0} {rim} {z0}"),
+        format!("4 16 {x1} {top} {z0} {x1} {rim} {z0} {x1} {rim} {z1} {x1} {top} {z1}"),
+        format!("4 16 {x0} {top} {z0} {x0} {rim} {z0} {x1} {rim} {z0} {x1} {top} {z0}"),
+        format!("4 16 {x0} {top} {z1} {x1} {top} {z1} {x1} {rim} {z1} {x0} {rim} {z1}"),
+        format!("4 16 {x0} {top} {z0} {x1} {top} {z0} {x1} {top} {z1} {x0} {top} {z1}"),
+    ]
+    .join("\n")
+        + "\n"
+}
+
+fn position_entry(part: &str) -> Value {
+    json!({ "added": "2026-12-02", "feature": "measuredPosition", "part": part, "snap": 0, "status": "unverified" })
+}
+
+#[test]
+fn a_square_socket_off_its_measured_centre_is_patched_to_the_centre_its_walls_measure() {
+    let scenario = Scenario::new("socket");
+    scenario
+        .part("socket", &socket(4.0, 16.0), SOCKET_OFF_CENTRE)
+        .manifest(json!([position_entry("socket")]), json!([]));
+    let output = scenario.run();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = scenario.written("parts/socket.dat");
+    assert!(text.contains(&format!("0 !LDCAD SNAP_CLEAR\n{SOCKET_CENTRED}\n")));
+    let manifest: Value =
+        serde_json::from_str(&scenario.written("manifest.json")).expect("manifest json");
+    assert_eq!(
+        manifest["patches"][0]["measured"]["walls"],
+        json!({ "x": [4.0, 16.0], "z": [-7.25, 4.75] })
+    );
+    assert_eq!(
+        manifest["patches"][0]["measured"]["replacedPos"],
+        "10 28 -1.2"
+    );
+}
+
+#[test]
+fn a_square_socket_already_centred_off_the_grid_along_its_axis_or_wider_than_its_section_is_not_patched(
+) {
+    let centred = Scenario::new("socket-centred");
+    centred
+        .part("socket", &socket(4.0, 16.0), SOCKET_CENTRED)
+        .manifest(json!([position_entry("socket")]), json!([]));
+    assert!(failure(&centred.run()).contains("is centred where its position says"));
+
+    let off_along = Scenario::new("socket-off-along");
+    off_along
+        .part(
+            "socket",
+            &socket(4.0, 16.0),
+            SOCKET_CENTRED_OFF_THE_GRID_ALONG_ITS_AXIS,
+        )
+        .manifest(json!([position_entry("socket")]), json!([]));
+    assert!(failure(&off_along.run()).contains(
+        "position 28.1 along y isn't on the 1/16 LDU grid, and its walls measure it only across"
+    ));
+
+    let wide = Scenario::new("socket-wide");
+    wide.part("socket", &socket(3.0, 17.0), SOCKET_OFF_CENTRE)
+        .manifest(json!([position_entry("socket")]), json!([]));
+    assert!(failure(&wide.run()).contains("socket is 14 LDU wide along x, not 12"));
+}

@@ -23,6 +23,7 @@ const MEASURED_SECTIONS: &str = "measuredSections";
 const UNGROUPED_TWIN: &str = "ungroupedTwin";
 const MEASURED_CAPS: &str = "measuredCaps";
 const MEASURED_GENDER: &str = "measuredGender";
+const MEASURED_POSITION: &str = "measuredPosition";
 const REFUSALS: &str = "refusals";
 const MALE_GENDER_KEY: &str = "[gender=M]";
 const FEMALE_GENDER_KEY: &str = "[gender=F]";
@@ -30,6 +31,8 @@ const CAPS_KEY: &str = "[caps=";
 const GROUP_KEY: &str = " [group=";
 const SNAP_PREFIX: &str = "0 !LDCAD SNAP_";
 const SECS_KEY: &str = "[secs=";
+const POS_KEY: &str = "[pos=";
+const AXIS_NAMES: [&str; 3] = ["x", "y", "z"];
 const SECTION_GAP: &str = "   ";
 const LDRAW_LIBRARY: &str = "ldraw-library";
 const DECIMALS: usize = 4;
@@ -41,6 +44,7 @@ enum Feature {
     MeasuredSections { snap: usize, twin: bool },
     MeasuredCaps { snap: usize },
     MeasuredGender { snap: usize },
+    MeasuredPosition { snap: usize },
 }
 
 struct Entry {
@@ -63,6 +67,15 @@ struct CapsPatch {
     replaced: String,
     caps: Caps,
     ends: [Reading; 2],
+    text: String,
+}
+
+struct PositionPatch {
+    title: String,
+    replaced: String,
+    corrected: String,
+    position: Vec3,
+    walls: Vec<(usize, [f64; 2])>,
     text: String,
 }
 
@@ -149,6 +162,12 @@ fn entries(manifest: &Value) -> Result<Vec<Entry>, String> {
                         .as_u64()
                         .and_then(|i| usize::try_from(i).ok())
                         .ok_or(format!("a {MEASURED_GENDER} entry needs a snap index"))?,
+                },
+                MEASURED_POSITION => Feature::MeasuredPosition {
+                    snap: entry["snap"]
+                        .as_u64()
+                        .and_then(|i| usize::try_from(i).ok())
+                        .ok_or(format!("a {MEASURED_POSITION} entry needs a snap index"))?,
                 },
                 other => return Err(format!("unknown feature {other}")),
             };
@@ -743,6 +762,211 @@ fn caps_round_trip(
     Ok(())
 }
 
+fn socket_walls(
+    triangles: &[Triangle],
+    origin: Vec3,
+    along: usize,
+    inward: f64,
+    depth: (f64, f64),
+    across: usize,
+    half: f64,
+) -> Option<[f64; 2]> {
+    let reach = half / 2.0;
+    let mut low: Option<f64> = None;
+    let mut high: Option<f64> = None;
+    for triangle in triangles {
+        let points = triangle.points;
+        let plane = points[0][across];
+        if !points.iter().all(|q| identifies(q[across] - plane)) {
+            continue;
+        }
+        let deep = |q: &Vec3| (q[along] - origin[along]) * inward;
+        let near = points.iter().map(deep).fold(f64::INFINITY, f64::min);
+        let far = points.iter().map(deep).fold(f64::NEG_INFINITY, f64::max);
+        if far <= depth.0 + IDENTIFY_LDU || near >= depth.1 - IDENTIFY_LDU {
+            continue;
+        }
+        let offset = plane - origin[across];
+        if (offset + half).abs() <= reach
+            && low.is_none_or(|w| (offset + half).abs() < (w + half).abs())
+        {
+            low = Some(offset);
+        }
+        if (offset - half).abs() <= reach
+            && high.is_none_or(|w| (offset - half).abs() < (w - half).abs())
+        {
+            high = Some(offset);
+        }
+    }
+    Some([low?, high?])
+}
+
+fn measure_position(
+    library: &LazyLibrary,
+    entry: &Entry,
+    snap: usize,
+    upstream: &[String],
+    source: &Value,
+) -> Result<PositionPatch, String> {
+    let path = patch_path(&entry.part);
+    let target = upstream
+        .get(snap)
+        .ok_or(format!("{path}: no upstream snap {snap}"))?;
+    let parsed = parse_metas(target)
+        .into_iter()
+        .next()
+        .ok_or(format!("{path}: snap {snap} doesn't parse"))?
+        .map_err(|e| format!("{path}: {e:?}"))?;
+    let Meta::Snap(connector) = parsed.meta else {
+        return Err(format!("{path}: snap {snap} isn't a snap"));
+    };
+    let Shape::Cylinder {
+        gender: Gender::Female,
+        sections,
+        center,
+        ..
+    } = &connector.shape
+    else {
+        return Err(format!("{path}: snap {snap} isn't a female SNAP_CYL"));
+    };
+    let half = sections.first().map_or(0.0, |s| s.radius);
+    if sections.is_empty()
+        || !sections
+            .iter()
+            .all(|s| s.shape == SectionShape::Square && identifies(s.radius - half))
+    {
+        return Err(format!(
+            "{path}: snap {snap} isn't a socket of one square section size"
+        ));
+    }
+    let total: f64 = sections.iter().map(|s| s.length).sum();
+    let m = &connector.placement.m;
+    let origin = [m[3], m[7], m[11]];
+    let local_y = [m[1], m[5], m[9]];
+    let scale = local_y.iter().map(|c| c * c).sum::<f64>().sqrt();
+    let direction = local_y.map(|c| -c / scale + 0.0);
+    let along = (0..3)
+        .find(|&k| identifies(direction[k].abs() - 1.0))
+        .ok_or(format!("{path}: snap {snap}'s axis isn't axis-aligned"))?;
+    let from = if *center { -total / 2.0 } else { 0.0 };
+    let flattened = Flattener::new(library, Lod::Standard, &[])
+        .flatten(&path)
+        .map_err(|e| format!("{path}: {e:?}"))?;
+    let mut position = origin;
+    let mut walls = Vec::new();
+    for across in (0..3).filter(|&k| k != along) {
+        let found = socket_walls(
+            &flattened.triangles,
+            origin,
+            along,
+            direction[along],
+            (from, from + total),
+            across,
+            half,
+        )
+        .ok_or(format!(
+            "{path}: snap {snap}'s socket has no walls facing each other along {}",
+            AXIS_NAMES[across]
+        ))?;
+        let width = found[1] - found[0];
+        if !identifies(width - 2.0 * half) {
+            return Err(format!(
+                "{path}: snap {snap}'s socket is {} LDU wide along {}, not {}",
+                number(width),
+                AXIS_NAMES[across],
+                number(2.0 * half)
+            ));
+        }
+        let centre = origin[across] + (found[0] + found[1]) / 2.0;
+        position[across] = sixteenth(centre).ok_or(format!(
+            "{path}: snap {snap}'s socket centre {} isn't on the 1/{SIXTEENTHS_PER_LDU} LDU grid",
+            number(centre)
+        ))?;
+        walls.push((across, found.map(|w| origin[across] + w)));
+    }
+    position[along] = sixteenth(origin[along]).ok_or(format!(
+        "{path}: snap {snap}'s position {} along {} isn't on the 1/{SIXTEENTHS_PER_LDU} LDU grid, and its walls measure it only across",
+        number(origin[along]),
+        AXIS_NAMES[along]
+    ))?;
+    if (0..3).all(|k| identifies(position[k] - origin[k]) && sixteenth(origin[k]).is_some()) {
+        return Err(format!(
+            "{path}: snap {snap}'s socket is centred where its position says"
+        ));
+    }
+    let replaced = target
+        .split(POS_KEY)
+        .nth(1)
+        .and_then(|rest| rest.split(']').next())
+        .ok_or(format!("{path}: snap {snap} has no pos"))?
+        .to_string();
+    let corrected = target.replacen(
+        &format!("{POS_KEY}{replaced}]"),
+        &format!("{POS_KEY}{}]", position.map(number).join(" ")),
+        1,
+    );
+    let title = title(library, &path)?;
+    let mut lines = header(&title, &entry.added, source);
+    lines.push("0 !LDCAD SNAP_CLEAR".to_string());
+    for (index, line) in upstream.iter().enumerate() {
+        lines.push(if index == snap {
+            corrected.clone()
+        } else {
+            line.clone()
+        });
+    }
+    Ok(PositionPatch {
+        title,
+        replaced,
+        corrected,
+        position,
+        walls,
+        text: lines.join("\n") + "\n",
+    })
+}
+
+fn position_round_trip(
+    library: &LazyLibrary,
+    upstream: &[String],
+    patches: &MemoryLibrary,
+    verified: &HashSet<String>,
+    entry: &Entry,
+    snap: usize,
+    patch: &PositionPatch,
+) -> Result<(), String> {
+    let path = patch_path(&entry.part);
+    let status = if entry.status == VERIFIED {
+        Status::Verified
+    } else {
+        Status::Unverified
+    };
+    let mut corrected = upstream.to_vec();
+    corrected[snap] = patch.corrected.clone();
+    let expected: Vec<Connector> = extracted(library, &path, &corrected)
+        .into_iter()
+        .map(|c| Connector {
+            source: Source::Patch,
+            status,
+            ..c
+        })
+        .collect();
+    let upstream_file = MemoryLibrary([(path.clone(), upstream.join("\n") + "\n")].into());
+    let patched = ShadowSnaps::new(library, &upstream_file)
+        .patched(ShadowPatches {
+            files: patches,
+            verified,
+        })
+        .snaps(&path)
+        .connectors;
+    if patched != expected {
+        return Err(format!(
+            "{path}: the patch doesn't read back as upstream with snap {snap} at {}",
+            patch.position.map(number).join(" ")
+        ));
+    }
+    Ok(())
+}
+
 fn measure_gender(
     library: &LazyLibrary,
     shadow: &LazyLibrary,
@@ -1106,6 +1330,7 @@ fn run() -> Result<bool, String> {
     let mut sections_checks = Vec::new();
     let mut caps_checks = Vec::new();
     let mut gender_checks = Vec::new();
+    let mut position_checks = Vec::new();
     let mut features = match (values.get("--vocabulary"), values.get("--inferred")) {
         (Some(vocabulary), Some(inferred)) => {
             let probe = read_json(Path::new(inferred))?["cavityProbe"]
@@ -1192,6 +1417,31 @@ fn run() -> Result<bool, String> {
                 ));
                 gender_checks.push((entry, upstream, *snap));
             }
+            Feature::MeasuredPosition { snap } => {
+                let upstream = upstream_snaps(&entry.part, row, shadow.as_ref())?;
+                let patch = measure_position(&library, entry, *snap, &upstream, &source)?;
+                texts.insert(patch_path(&entry.part), patch.text.clone());
+                let walls: serde_json::Map<String, Value> = patch
+                    .walls
+                    .iter()
+                    .map(|(axis, found)| {
+                        (
+                            AXIS_NAMES[*axis].to_string(),
+                            json!(found.map(|w| number(w).parse::<f64>().unwrap_or(w))),
+                        )
+                    })
+                    .collect();
+                measured_rows.push((
+                    json!({
+                        "title": patch.title,
+                        "replacedPos": patch.replaced,
+                        "pos": patch.position.map(number).join(" "),
+                        "walls": walls,
+                    }),
+                    Some(json!({ "source": shadow_source, "snaps": upstream })),
+                ));
+                position_checks.push((entry, upstream, *snap, patch));
+            }
         }
     }
     let refusal_rows: Vec<Value> = manifest[REFUSALS].as_array().cloned().unwrap_or_default();
@@ -1248,6 +1498,17 @@ fn run() -> Result<bool, String> {
     }
     for (entry, upstream, snap, patch) in &caps_checks {
         caps_round_trip(
+            &library,
+            upstream,
+            &patch_library,
+            &verified,
+            entry,
+            *snap,
+            patch,
+        )?;
+    }
+    for (entry, upstream, snap, patch) in &position_checks {
+        position_round_trip(
             &library,
             upstream,
             &patch_library,
