@@ -58,6 +58,7 @@ import {
   VIEW_PLAN_HALF_HEIGHT,
   type BackendInfo,
   type BufferMemory,
+  type CapturedPicture,
   type ChunkInstances,
   type EdgeMarker,
   type ChunkTier,
@@ -82,6 +83,7 @@ import {
   type PlanOverlay,
   type RebaseEvent,
   type SceneBackendConfig,
+  type IShowcaseRenderer,
   type TrackEndMarker,
   type WorldBox,
 } from "../scene-backend.ts";
@@ -828,17 +830,20 @@ function writeNearEdgeIds(holder: Group, meshes: MeshPage, edgeSlot: number): vo
 }
 
 @injectable()
-export class ThreeSceneBackend implements ISceneBackend {
+export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private renderer: WebGPURenderer | undefined;
   private readonly scene = new Scene();
   private readonly chunkHolders = new KeyOrderedChildren(this.scene);
   private readonly farModelHolders = new KeyOrderedChildren(this.scene);
   private readonly vehicleHolders = new KeyOrderedChildren(this.scene);
-  private readonly ghostGroup = addContainerGroup(this.scene);
+  private readonly overlayRoot = addContainerGroup(this.scene);
+  private readonly ghostGroup = addContainerGroup(this.overlayRoot);
   private readonly planOverlayGroup = addContainerGroup(this.scene);
-  private readonly issueBoxGroup = addContainerGroup(this.scene);
+  private readonly issueBoxGroup = addContainerGroup(this.overlayRoot);
   private readonly ground = new DisplayGround(addContainerGroup(this.scene), CAMERA_FAR_LDU);
-  private readonly selectionGroup = addContainerGroup(this.scene);
+  private groundSettings: GroundSettings | null = null;
+  private overlaysShown = true;
+  private readonly selectionGroup = addContainerGroup(this.overlayRoot);
   private readonly perspective = new PerspectiveCamera(
     CAMERA_FOV_DEGREES,
     1,
@@ -1030,10 +1035,14 @@ export class ThreeSceneBackend implements ISceneBackend {
     this.ghostHit.visible = false;
     this.ghostHit.matrixAutoUpdate = false;
     this.ghostHit.renderOrder = GHOST_HIT_RENDER_ORDER;
-    this.scene.add(this.ghostHit);
-    this.scene.add(this.edgeMarkers.group);
-    this.scene.add(this.trackEndArrows.group);
-    this.scene.add(this.guides.lines, this.noteShapes.fills, this.noteShapes.lines);
+    this.overlayRoot.add(
+      this.ghostHit,
+      this.edgeMarkers.group,
+      this.trackEndArrows.group,
+      this.guides.lines,
+      this.noteShapes.fills,
+      this.noteShapes.lines,
+    );
     this.scene.add(this.plan.root);
     this.resize(config.canvas.clientWidth, config.canvas.clientHeight);
     return {
@@ -1544,7 +1553,7 @@ export class ThreeSceneBackend implements ISceneBackend {
     if (model === this.ghostModel) return;
     this.ghostModel = model;
     this.changed = true;
-    this.ground.showExtent(model !== null);
+    this.showStageExtent();
     if (model && glyphs) this.plan.holdGlyphs(model, glyphs);
     else if (model) this.plan.hold(planSprite ?? null, sides ?? null);
     else this.plan.hold(null);
@@ -1721,9 +1730,64 @@ export class ThreeSceneBackend implements ISceneBackend {
 
   setGround(ground: GroundSettings | null): void {
     this.changed = true;
-    this.ground.configure(ground);
+    this.groundSettings = ground;
+    this.configureGround();
     this.scene.backgroundNode = ground ? this.ground.backdrop : null;
     this.aimGround();
+  }
+
+  private configureGround(): void {
+    const settings = this.groundSettings;
+    this.ground.configure(
+      settings && !this.overlaysShown ? { ...settings, grid: false } : settings,
+    );
+  }
+
+  setOverlaysShown(shown: boolean): void {
+    if (shown === this.overlaysShown) return;
+    this.showOverlays(shown);
+  }
+
+  private showOverlays(shown: boolean): void {
+    this.changed = true;
+    this.overlaysShown = shown;
+    this.overlayRoot.visible = shown;
+    this.plan.showOverlays(shown);
+    this.configureGround();
+    this.showStageExtent();
+  }
+
+  private showStageExtent(): void {
+    this.ground.showExtent(this.overlaysShown && this.ghostModel !== null);
+  }
+
+  capturePicture(scale: number): CapturedPicture {
+    const renderer = this.renderer;
+    if (!renderer) throw new Error("ThreeSceneBackend.capturePicture called before init");
+    this.throwIfFailed();
+    const shown = this.overlaysShown;
+    const ratio = renderer.getPixelRatio();
+    try {
+      this.showOverlays(false);
+      if (scale !== 1) this.setBufferRatio(renderer, ratio * scale);
+      this.draw(renderer);
+      const source = renderer.domElement;
+      const canvas = new OffscreenCanvas(source.width, source.height);
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("this browser has no 2D canvas to copy the picture onto");
+      context.drawImage(source, 0, 0);
+      return { canvas, pixelsPerCssPx: ratio * scale };
+    } finally {
+      if (scale !== 1) this.setBufferRatio(renderer, ratio);
+      this.showOverlays(shown);
+      this.draw(renderer);
+    }
+  }
+
+  private setBufferRatio(renderer: WebGPURenderer, ratio: number): void {
+    renderer.setPixelRatio(ratio);
+    const { width, height } = renderer.domElement;
+    this.pipeline?.resize(width, height, height / (2 * HALF_FOV_TANGENT));
   }
 
   private aimGround(): void {
@@ -2764,6 +2828,17 @@ export class ThreeSceneBackend implements ISceneBackend {
     this.settleIfDue();
     this.fitShadowRange();
     this.readTierStats(out);
+    this.draw(renderer);
+    out.drawCalls = renderer.info.render.drawCalls;
+    out.triangles = renderer.info.render.triangles;
+    out.renderOriginChunkX = this.renderOriginX / CHUNK_LDU;
+    out.renderOriginChunkZ = this.renderOriginZ / CHUNK_LDU;
+    out.rebaseCount = this.rebaseCount;
+    this.frame++;
+    this.changed = !this.shadowsAtRest();
+  }
+
+  private draw(renderer: WebGPURenderer): void {
     this.showFarModels();
     const flat = this.camera === this.orthographic;
     this.chunkHolders.show(!flat);
@@ -2777,13 +2852,6 @@ export class ThreeSceneBackend implements ISceneBackend {
     this.noteShapes.showFills(lookPipeline === undefined);
     if (lookPipeline) lookPipeline.render();
     else renderer.render(this.scene, this.camera);
-    out.drawCalls = renderer.info.render.drawCalls;
-    out.triangles = renderer.info.render.triangles;
-    out.renderOriginChunkX = this.renderOriginX / CHUNK_LDU;
-    out.renderOriginChunkZ = this.renderOriginZ / CHUNK_LDU;
-    out.rebaseCount = this.rebaseCount;
-    this.frame++;
-    this.changed = !this.shadowsAtRest();
   }
 
   needsFrame(): boolean {
