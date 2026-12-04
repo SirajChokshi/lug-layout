@@ -225,7 +225,7 @@ import { FRAME_OFFSET_INTS, FrameSnap } from "../connect/frame-snap.ts";
 import { FrameVariants, type FrameRefusal } from "./frame-variants.ts";
 import { HeldSides } from "./held-sides.ts";
 import { HeldStreetFacing, type StreetFacing } from "./street-facing.ts";
-import { endsLeftOpen, seamFit, type SeamPartner } from "./seam-fit.ts";
+import { endsLeftOpen, endsSharingPoint, seamFit, type SeamPartner } from "./seam-fit.ts";
 import type { FrameSource } from "./frame-variant.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
@@ -1240,6 +1240,7 @@ function markerBox(segment: RoadEdgeSegment): EdgeMarker["box"] {
 }
 const REFUSED_SEAT_LIFT_LDU = BRICK_LDU;
 const NO_LAID_ENDS: ReadonlyArray<TrackEnd> = [];
+const NO_HELD_TRACK_ENDS: ReadonlyArray<TrackEnd> = [];
 const NO_END_TARGETS: ReadonlyArray<number> = [];
 
 function sameNumbers(a: ReadonlyArray<number>, b: ReadonlyArray<number>): boolean {
@@ -4273,20 +4274,7 @@ export class Editor implements IEditor, IEditedWorld {
     report: MateReport,
   ): SeamView {
     const drawing = this.trackWorld.drawing();
-    const ends = this.trackWorld.modelTrack(placeable)?.pieceEnds ?? [];
-    const frame = latticeFrame(pose.x, pose.z, pose.rot);
-    const heldEnds =
-      drawing !== null && frame !== null
-        ? endsLeftOpen(
-            ends
-              .filter((end) => end.frame.id === WORLD_TRACK_FRAME.id)
-              .map((end) => ({
-                pose: composePose16(frame, end.pose),
-                yPlates: end.yPlates + pose.yPlates,
-                frame: WORLD_TRACK_FRAME,
-              })),
-          )
-        : [];
+    const heldEnds = drawing === null ? NO_HELD_TRACK_ENDS : this.heldTrackEnds(placeable, pose);
     return seamFit({
       held: { sides: this.heldSides.connectorsOf(placeable, connected.model), pose },
       report,
@@ -5695,16 +5683,28 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
+  private heldTrackEnds(placeable: Placeable, pose: LatticePose): ReadonlyArray<TrackEnd> {
+    const ends = this.trackWorld.modelTrack(placeable)?.pieceEnds ?? [];
+    const frame = latticeFrame(pose.x, pose.z, pose.rot);
+    if (frame === null) return NO_HELD_TRACK_ENDS;
+    return endsLeftOpen(
+      ends
+        .filter((end) => end.frame.id === WORLD_TRACK_FRAME.id)
+        .map((end) => ({
+          pose: composePose16(frame, end.pose),
+          yPlates: end.yPlates + pose.yPlates,
+          frame: WORLD_TRACK_FRAME,
+        })),
+    );
+  }
+
   private carriedTrackJoins(placeable: Placeable, pose: LatticePose): CarriedTrackJoins {
     const drawing = this.trackWorld.drawing();
-    const ends = this.trackWorld.modelTrack(placeable)?.openEnds ?? [];
-    const frame = ends.length > 0 ? latticeFrame(pose.x, pose.z, pose.rot) : null;
-    if (!drawing || !frame) return NO_CARRIED_TRACK_JOINS;
+    const ends = drawing === null ? NO_HELD_TRACK_ENDS : this.heldTrackEnds(placeable, pose);
+    if (drawing === null || ends.length === 0) return NO_CARRIED_TRACK_JOINS;
     let trackJoins = 0;
     for (const end of ends) {
-      if (drawing.meetsOpenEnd(composePose16(frame, end.pose), pose.yPlates + end.yPlates)) {
-        trackJoins++;
-      }
+      if (drawing.meetsOpenEnd(end.pose, end.yPlates, endsSharingPoint(ends, end))) trackJoins++;
     }
     return { trackEnds: ends.length, trackJoins };
   }
