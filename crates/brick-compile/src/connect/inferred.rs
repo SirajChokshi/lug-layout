@@ -23,8 +23,8 @@ use super::{
 };
 use brick_math::identify::{
     decimal_sixteenths, identified, identifies, sixteenth, sixteenths, IDENTIFY_LDU,
-    SIXTEENTHS_PER_LDU,
 };
+use brick_math::units::SIXTEENTHS_PER_LDU;
 
 const MAX_DEPTH: usize = 64;
 const KEY_STEPS: f64 = 1.0 / IDENTIFY_LDU;
