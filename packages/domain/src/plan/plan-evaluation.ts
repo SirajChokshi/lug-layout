@@ -593,7 +593,8 @@ export class PlanEvaluation {
       }
     }
     if (this.trackRuns.length < nextCount) this.trackRuns = new Int32Array(nextCount * 2);
-    this.trackRuns.set(next.subarray(0, nextCount));
+    const runs = this.trackRuns;
+    for (let piece = 0; piece < nextCount; piece++) runs[piece] = next[piece] ?? NO_RUN;
     this.trackRunCount = nextCount;
     const known = this.runOutlines;
     if (known) for (let run = 0; run < size; run++) if (changed[run] === 1) known.delete(run);

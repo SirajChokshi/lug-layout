@@ -25,10 +25,6 @@ import {
   modelTrackEnds,
   type TrackInstances,
 } from "../connect/model-track-ends.ts";
-import {
-  InThreadModelImporter,
-  servedConnectors,
-} from "../import/in-thread-importer.test-support.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
 import {
   CORPUS_LAYOUTS,
@@ -39,6 +35,7 @@ import {
 import type { SupportBandAt } from "./track-bands.ts";
 import { TrackDrawing } from "./track-drawing.ts";
 import { NO_TRACK_OBSTACLES, type TrackObstacles } from "./track-obstacles.ts";
+import { usersTrackInstances, usersTrackLaid } from "./users-track.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const SMART_OFF_GOLDEN = new URL(
@@ -290,31 +287,16 @@ function seeded(seed: number): () => number {
 }
 
 async function usersYardInstances(): Promise<TrackInstances> {
-  const imported = await new InThreadModelImporter(loader, servedConnectors(loader)).importText(
+  return usersTrackInstances(
+    loader,
+    bundle,
     "my-twin-line-yard.ldr",
     await readFile(USERS_YARD, "utf8"),
   );
-  const partIndex = Array.from(imported.partIndex.subarray(0, imported.instanceCount), (part) => {
-    const id = imported.partIds[part];
-    const index = bundle.parts.findIndex((candidate) => candidate.id === id);
-    if (index < 0) throw new Error(`${id} is not a bundle part`);
-    return index;
-  });
-  return { count: imported.instanceCount, partIndex, matrices: imported.partTransforms };
 }
 
 async function usersYardLaid(layout: TrackDrawing): Promise<number> {
-  const instances = await usersYardInstances();
-  const track = modelTrackEnds(instances, bundle.parts, bundle.trackCatalog);
-  const frame = latticeFrame(0, 0, 0);
-  if (!frame) throw new Error("the origin is a lattice frame");
-  const pieces = heldPieces(track, frame, 0);
-  for (const piece of pieces) {
-    layout.applyTrack(
-      layout.arrangementChange(layout.arrangementOfPiece(piece.catalogIndex), piece.placement, 0),
-    );
-  }
-  return pieces.length;
+  return usersTrackLaid(layout, bundle, await usersYardInstances());
 }
 
 it(
