@@ -101,8 +101,10 @@ import {
   WORLD_LOCKS,
   INDEXED_DB,
   WORLD_REPOSITORY,
+  WORLD_SAVES,
   type IWorldLocks,
   type IWorldRepository,
+  type IWorldSaves,
   type LibraryImport,
   type StoredImport,
   type WorldLease,
@@ -4403,6 +4405,91 @@ it("lists the parts of a builder's own caboose picked on its own with a second c
     parts: partsOf(caboose),
     rollingStock: ["rollingStock", [["my-blue-caboose.mpd", 1, partsOf(caboose)]]],
   });
+}, 240_000);
+
+class SavedElsewhere implements IWorldSaves {
+  private readonly listeners = new Map<string, Set<() => void>>();
+
+  announce(): void {}
+
+  listen(id: string, saved: () => void): () => void {
+    const listening = this.listeners.get(id) ?? new Set<() => void>();
+    listening.add(saved);
+    this.listeners.set(id, listening);
+    return () => listening.delete(saved);
+  }
+
+  save(id: string): void {
+    for (const saved of this.listeners.get(id) ?? []) saved();
+  }
+}
+
+it("keeps a vehicle of a builder's own train picked in a read-only tab selected when the tab holding the world saves it, a user's wagons coupled behind a user's caboose", async () => {
+  const locks = new HeldElsewhereLocks();
+  const saves = new SavedElsewhere();
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(
+        new InThreadModelImporter(
+          bound.get(PART_BUNDLE_LOADER),
+          servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+        ),
+      );
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
+    bound.rebind(WORLD_LOCKS).toConstantValue(locks);
+    bound.rebind(WORLD_SAVES).toConstantValue(saves);
+  });
+  editor.chooseItem(TRACK_ITEM_ID);
+  strokeTrack(
+    editor,
+    backend,
+    Array.from({ length: DRAG_STEPS + 1 }, (_, step) => {
+      const x = -LONG_STRAIGHT_HALF_LDU + (2 * LONG_STRAIGHT_HALF_LDU * step) / DRAG_STEPS;
+      return [x, 0] as const;
+    }),
+  );
+  await editor.importModelFile({ name: "my-blue-caboose.mpd", bytes: await myBlueCaboose() });
+  const caboose = editor.snapshot().modelImport?.item ?? "";
+  const wagons = await importUserFile(editor, MY_WAGONS_LABEL, await readFile(MY_WAGONS));
+  for (const [item, x, turned] of [
+    [caboose, 0, false],
+    [wagons, -500, true],
+  ] as const) {
+    await chosen(editor, item);
+    if (turned) editor.rotate(0, 1);
+    backend.aim(x, 0);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+  }
+  editor.chooseItem(null);
+  const coupled = trainLabels(editor);
+  await vi.waitFor(() =>
+    expect(editor.snapshot()).toMatchObject({ unsavedEdits: false, world: { save: "saved" } }),
+  );
+  const world = editor.snapshot().world?.id;
+  if (!world) throw new Error("no current world");
+  expect(await editor.newWorld("Second")).toBe(true);
+  locks.held.add(world);
+  expect(await editor.openWorld(world)).toBe(true);
+  const picked = pickVehicle(editor, backend, (count) => count);
+  const opened = editor.snapshot().world?.openMs;
+  saves.save(world);
+  await vi.waitFor(
+    () => {
+      const { world: reopened, fileError } = editor.snapshot();
+      expect(reopened?.openMs !== opened || fileError !== null).toBe(true);
+    },
+    { timeout: 60_000 },
+  );
+  const after = editor.snapshot();
+
+  expect(coupled).toEqual(["my-blue-caboose.mpd + 1"]);
+  expect(after.readOnly).toBe(true);
+  expect(after.fileError).toBeNull();
+  expect(picked).toMatchObject({ kind: "vehicle", position: 2, count: 2, label: MY_WAGONS_LABEL });
+  expect(after.selection?.primary).toEqual(picked);
+  expect(trainLabels(editor)).toEqual(coupled);
 }, 240_000);
 
 it("refuses to take a vehicle out of the middle of a train, and to turn a vehicle round so it would have no coupler facing its neighbour", async () => {
