@@ -19,12 +19,11 @@ import {
 } from "@brr/import";
 import type { BundleLod } from "@brr/schema/bundle";
 import { execFile } from "node:child_process";
-import { mkdtemp, readdir, readFile, rename, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { expect } from "vitest";
+import { afterEach, expect, TestRunner } from "vitest";
 import type { IModelImporter } from "./worker-model-importer.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -39,6 +38,27 @@ const pinnedLibraries = [
 const pinnedOmr = new URL("../../../../.cache/omr/", import.meta.url);
 const HTTP_NOT_FOUND = 404;
 const LDRAW_PATH = /\/ldraw\/(?<path>.+)$/u;
+const RUNNING_IMPORTS_TIMEOUT_MS = 120_000;
+const runningImports = new Set<Promise<unknown>>();
+
+afterEach(async () => {
+  await Promise.allSettled(runningImports);
+  const declarations = runningTestDeclarations;
+  runningTestDeclarations = null;
+  if (declarations === null) return;
+  for (const [record, issues] of unusedDeclarations(declarations)) {
+    record(issues, UNUSED_DECLARATION_HELP);
+  }
+}, RUNNING_IMPORTS_TIMEOUT_MS);
+
+function keptInItsTest<T>(running: Promise<T>): Promise<T> {
+  runningImports.add(running);
+  const settled = (): void => {
+    runningImports.delete(running);
+  };
+  running.then(settled, settled);
+  return running;
+}
 
 async function pinnedText(path: string): Promise<string | null> {
   for (const root of pinnedLibraries) {
@@ -79,13 +99,42 @@ interface ArchivePin {
   readonly files: Readonly<Record<string, string>>;
 }
 
-let archiveLibraryRead: Promise<URL> | null = null;
+export interface LibraryArchive {
+  readonly file: string;
+  readonly root: string;
+  readonly sha256: string;
+}
 
-async function extracted(directory: string): Promise<boolean> {
-  return stat(join(directory, "parts")).then(
+export type ReadLibraryArchive = () => Promise<LibraryArchive>;
+
+const testLibraryRoot = fileURLToPath(
+  new URL("../../../../.cache/test-ldraw-library/", import.meta.url),
+);
+const STAGING_PREFIX = "staging-";
+const RESTORE_ARCHIVE_HELP = "run pnpm --filter @brr/asset-pipeline restore-ldraw";
+
+class MissingTestLibrary extends Error {}
+
+function missingTestLibrary(error: unknown): MissingTestLibrary | null {
+  for (let cause = error; cause instanceof Error; cause = cause.cause) {
+    if (cause instanceof MissingTestLibrary) return cause;
+  }
+  return null;
+}
+
+async function present(path: string): Promise<boolean> {
+  return stat(path).then(
     () => true,
     () => false,
   );
+}
+
+async function removeOtherPins(library: string): Promise<void> {
+  const root = dirname(library);
+  for (const entry of await readdir(root)) {
+    if (entry === basename(library) || entry.startsWith(STAGING_PREFIX)) continue;
+    await rm(join(root, entry), { recursive: true, force: true });
+  }
 }
 
 export async function extractLibraryArchive(
@@ -93,8 +142,14 @@ export async function extractLibraryArchive(
   root: string,
   library: string,
 ): Promise<void> {
-  if (await extracted(library)) return;
-  const staging = await mkdtemp(`${library}-`);
+  if (await present(join(library, "parts"))) return;
+  if (!(await present(archive))) {
+    throw new MissingTestLibrary(
+      `the pinned LDraw library archive ${archive} is missing: ${RESTORE_ARCHIVE_HELP}`,
+    );
+  }
+  await mkdir(dirname(library), { recursive: true });
+  const staging = await mkdtemp(join(dirname(library), STAGING_PREFIX));
   const removeStaging = () => rm(staging, { recursive: true, force: true });
   await runFile("tar", [
     "-xzf",
@@ -108,28 +163,45 @@ export async function extractLibraryArchive(
     await removeStaging();
     throw error;
   });
-  await rename(staging, library).catch(removeStaging);
+  const renamed = await rename(staging, library).then(
+    () => true,
+    async () => {
+      await removeStaging();
+      return false;
+    },
+  );
+  if (renamed) await removeOtherPins(library);
 }
 
-function archiveLibrary(): Promise<URL> {
-  archiveLibraryRead ??= (async () => {
-    const lock = JSON.parse(await readFile(ldrawLock, "utf8")) as {
-      readonly catalog?: Readonly<Record<string, ArchivePin>>;
-    };
-    const pin = lock.catalog?.[LDRAW_ARCHIVE];
-    const [file, sha256] = Object.entries(pin?.files ?? {})[0] ?? [];
-    if (pin === undefined || file === undefined || sha256 === undefined) {
-      throw new Error("ldraw.lock.json pins no LDraw library archive");
-    }
-    const library = join(tmpdir(), `brr-ldraw-library-${sha256}`);
-    await extractLibraryArchive(
-      fileURLToPath(new URL(`${LDRAW_ARCHIVE}/${file}`, catalogRoot)),
-      `${pin.source.repo.split("/").at(-1)}-${pin.source.commit}/${pin.source.root}`,
-      library,
+const pinnedArchive: ReadLibraryArchive = async () => {
+  const lock = JSON.parse(await readFile(ldrawLock, "utf8")) as {
+    readonly catalog?: Readonly<Record<string, ArchivePin>>;
+  };
+  const pin = lock.catalog?.[LDRAW_ARCHIVE];
+  const [file, sha256] = Object.entries(pin?.files ?? {})[0] ?? [];
+  if (pin === undefined || file === undefined || sha256 === undefined) {
+    throw new Error("ldraw.lock.json pins no LDraw library archive");
+  }
+  return {
+    file: fileURLToPath(new URL(`${LDRAW_ARCHIVE}/${file}`, catalogRoot)),
+    root: `${pin.source.repo.split("/").at(-1)}-${pin.source.commit}/${pin.source.root}`,
+    sha256,
+  };
+};
+
+const extractedLibraries = new Map<string, Promise<URL>>();
+
+function archiveLibrary({ file, root, sha256 }: LibraryArchive): Promise<URL> {
+  const key = `${file}\u0000${sha256}`;
+  let library = extractedLibraries.get(key);
+  if (library === undefined) {
+    const directory = join(testLibraryRoot, sha256);
+    library = extractLibraryArchive(file, root, directory).then(() =>
+      pathToFileURL(`${directory}/`),
     );
-    return pathToFileURL(`${library}/`);
-  })();
-  return archiveLibraryRead;
+    extractedLibraries.set(key, library);
+  }
+  return library;
 }
 
 const SUBFILE_LINE = /^\s*1(?:\s+\S+){13}\s+(?<file>\S.*?)\s*$/u;
@@ -138,6 +210,7 @@ async function unpinnedClosure(
   parts: ReadonlyArray<string>,
   listed: ReadonlySet<string>,
   pinned: ReadonlySet<string>,
+  readLibrary: () => Promise<URL>,
 ): Promise<ReadonlySet<string>> {
   const servable = (path: string) => listed.has(path) && !pinned.has(path);
   const wanted = parts
@@ -145,7 +218,7 @@ async function unpinnedClosure(
     .filter(servable);
   const closure = new Set<string>();
   if (wanted.length === 0) return closure;
-  const library = await archiveLibrary();
+  const library = await readLibrary();
   for (let path = wanted.pop(); path !== undefined; path = wanted.pop()) {
     if (closure.has(path)) continue;
     closure.add(path);
@@ -173,12 +246,18 @@ class PinnedLibraryListing implements ILibraryListing {
   constructor(
     private readonly listing: ILibraryListing,
     private readonly declaredParts: ReadonlyArray<string>,
+    private readonly readLibrary: () => Promise<URL>,
   ) {}
 
   private served(): Promise<ServedLibrary> {
     this.servedRead ??= (async () => {
       const [listed, pinned] = await Promise.all([this.listing.read(), pinnedPaths()]);
-      const declared = await unpinnedClosure(this.declaredParts, listed.files, pinned);
+      const declared = await unpinnedClosure(
+        this.declaredParts,
+        listed.files,
+        pinned,
+        this.readLibrary,
+      );
       return { listed, pinned, declared };
     })();
     return this.servedRead;
@@ -201,7 +280,7 @@ class PinnedLibraryListing implements ILibraryListing {
     return async (url) => {
       const path = LDRAW_PATH.exec(url)?.groups?.["path"];
       if (path === undefined || !(await this.served()).declared.has(path)) return pinnedFiles(url);
-      return new Response(await readFile(new URL(path, await archiveLibrary()), "utf8"));
+      return new Response(await readFile(new URL(path, await this.readLibrary()), "utf8"));
     };
   }
 }
@@ -271,11 +350,75 @@ export interface OutsidePart {
   readonly part: string;
 }
 
-const sharedOutsideParts: OutsidePart[] = [];
+interface TestDeclarations {
+  readonly test: unknown;
+  readonly declared: OutsidePart[];
+  readonly used: Set<string>;
+  readonly imported: Map<string, OutsidePartFailure>;
+  readonly failed: Set<string>;
+}
+
+let runningTestDeclarations: TestDeclarations | null = null;
+
+function testDeclarations(): TestDeclarations | null {
+  const test = TestRunner.getCurrentTest();
+  if (test === undefined) return null;
+  if (runningTestDeclarations?.test !== test) {
+    runningTestDeclarations = {
+      test,
+      declared: [],
+      used: new Set(),
+      imported: new Map(),
+      failed: new Set(),
+    };
+  }
+  return runningTestDeclarations;
+}
+
+function declare(parts: ReadonlyArray<OutsidePart>): void {
+  const declarations = testDeclarations();
+  if (declarations === null) {
+    const named = parts.map(({ file, part }) => `${part} in ${file}`).join(", ");
+    throw new Error(
+      `declare outside parts inside the test that imports them, never at module scope: ${named}`,
+    );
+  }
+  declarations.declared.push(...parts);
+}
 
 export function declareOutsideParts(file: string, parts: ReadonlyArray<string>): string {
-  sharedOutsideParts.push(...parts.map((part) => ({ file, part })));
+  declare(parts.map((part) => ({ file, part })));
   return file;
+}
+
+function declaredOutsideParts(): ReadonlyArray<OutsidePart> {
+  return testDeclarations()?.declared ?? [];
+}
+
+function usage(file: string, part: string): string {
+  return `${file}\u0000${part}`;
+}
+
+function unusedDeclarations({
+  declared,
+  used,
+  imported,
+  failed,
+}: TestDeclarations): Map<OutsidePartFailure, string[]> {
+  const unused = new Map<OutsidePartFailure, string[]>();
+  if (failed.size > 0) return unused;
+  const named = new Set<string>();
+  for (const { file, part } of declared) {
+    const key = usage(file, part);
+    if (named.has(key) || used.has(key)) continue;
+    named.add(key);
+    const record = imported.get(file) ?? failTheRunningTest;
+    unused.set(record, [
+      ...(unused.get(record) ?? []),
+      `${file} declares ${part}, but no import of ${file} in this test uses it`,
+    ]);
+  }
+  return unused;
 }
 
 const LDRAW_NAMESPACE = "ldraw:";
@@ -327,19 +470,35 @@ function outsidePartIssues({
   return [...outside, ...refused, ...leftOut];
 }
 
-export type OutsidePartFailure = (issues: ReadonlyArray<string>) => void;
+export type OutsidePartFailure = (issues: ReadonlyArray<string>, help?: string | null) => void;
 
 const OUTSIDE_PART_HELP =
   "build a unit test's model from parts the bundle lists, or declare the outside parts a test is about";
+const UNUSED_DECLARATION_HELP = "declare only the outside parts a test's files use";
 
-function outsidePartMessage(issues: ReadonlyArray<string>): string {
-  return `${issues.join("; ")}: ${OUTSIDE_PART_HELP}`;
+function outsidePartMessage(
+  issues: ReadonlyArray<string>,
+  help: string | null = OUTSIDE_PART_HELP,
+): string {
+  return help === null ? issues.join("; ") : `${issues.join("; ")}: ${help}`;
 }
 
-function failTheRunningTest(issues: ReadonlyArray<string>): void {
+function failTheRunningTest(
+  issues: ReadonlyArray<string>,
+  help: string | null = OUTSIDE_PART_HELP,
+): void {
   expect
     .soft(issues)
-    .toSatisfy((found: ReadonlyArray<string>) => found.length === 0, outsidePartMessage(issues));
+    .toSatisfy(
+      (found: ReadonlyArray<string>) => found.length === 0,
+      outsidePartMessage(issues, help),
+    );
+}
+
+interface CompiledImport {
+  readonly context: ImportContext;
+  readonly result: ImportResult;
+  readonly dropped: ReadonlySet<string>;
 }
 
 export class InThreadModelImporter implements IModelImporter {
@@ -352,19 +511,13 @@ export class InThreadModelImporter implements IModelImporter {
     private readonly connectors: PartConnectorSource = NO_CONNECTOR_RECORDS,
     private readonly mirror: FetchFunction = pinnedMirror,
     private readonly listedFiles: FetchFunction = bundleFiles,
-    private readonly outsideParts: ReadonlyArray<OutsidePart> = [],
+    private readonly readArchive: ReadLibraryArchive = pinnedArchive,
     private readonly recordFailure: OutsidePartFailure = failTheRunningTest,
   ) {}
 
   declaringOutsideParts(parts: ReadonlyArray<OutsidePart>): InThreadModelImporter {
-    return new InThreadModelImporter(
-      this.loader,
-      this.connectors,
-      this.mirror,
-      this.listedFiles,
-      parts,
-      this.recordFailure,
-    );
+    declare(parts);
+    return this;
   }
 
   recordingFailures(record: OutsidePartFailure): InThreadModelImporter {
@@ -373,20 +526,27 @@ export class InThreadModelImporter implements IModelImporter {
       this.connectors,
       this.mirror,
       this.listedFiles,
-      this.outsideParts,
+      this.readArchive,
       record,
+    );
+  }
+
+  readingLibraryArchive(read: ReadLibraryArchive): InThreadModelImporter {
+    return new InThreadModelImporter(
+      this.loader,
+      this.connectors,
+      this.mirror,
+      this.listedFiles,
+      read,
+      this.recordFailure,
     );
   }
 
   private readonly pinned = new Map<string, PartConnectorSource>();
 
-  private declared(): ReadonlyArray<OutsidePart> {
-    return [...sharedOutsideParts, ...this.outsideParts];
-  }
-
   private connectorsFor(fileName: string, context: ImportContext): PartConnectorSource {
     const declared = new Set(
-      this.declared()
+      declaredOutsideParts()
         .filter(({ file }) => file === fileName)
         .map(({ part }) => part),
     );
@@ -402,22 +562,53 @@ export class InThreadModelImporter implements IModelImporter {
 
   private listing({ libraryFiles }: ImportContext): PinnedLibraryListing | null {
     if (libraryFiles === null) return null;
-    let listing = this.listings.get(libraryFiles.sha256);
+    const declaredParts = [...new Set(declaredOutsideParts().map(({ part }) => part))].toSorted();
+    const key = `${libraryFiles.sha256}\u0000${declaredParts.join(",")}`;
+    let listing = this.listings.get(key);
     if (listing === undefined) {
       listing = new PinnedLibraryListing(
         new LibraryListing(libraryFiles, BUNDLE_URL, this.listedFiles, NO_BYTE_CACHE),
-        this.declared().map(({ part }) => part),
+        declaredParts,
+        async () => archiveLibrary(await this.readArchive()),
       );
-      this.listings.set(libraryFiles.sha256, listing);
+      this.listings.set(key, listing);
     }
     return listing;
   }
 
-  async importText(
-    fileName: string,
-    text: string,
-    lod: BundleLod = "standard",
-  ): Promise<ImportResult> {
+  importText(fileName: string, text: string, lod: BundleLod = "standard"): Promise<ImportResult> {
+    return keptInItsTest(this.imported(fileName, text, lod));
+  }
+
+  private async imported(fileName: string, text: string, lod: BundleLod): Promise<ImportResult> {
+    const declarations = testDeclarations();
+    const { context, result, dropped } = await this.compiled(fileName, text, lod).catch(
+      (error: unknown) => {
+        declarations?.failed.add(fileName);
+        const missing = missingTestLibrary(error);
+        if (missing !== null) this.recordFailure([`${fileName}: ${missing.message}`], null);
+        throw error;
+      },
+    );
+    declarations?.imported.set(fileName, this.recordFailure);
+    for (const part of result.partIds) declarations?.used.add(usage(fileName, part));
+    const declared = declaredOutsideParts();
+    const issues = outsidePartIssues({
+      fileName,
+      result,
+      bundleParts: new Set(context.partIds),
+      dropped,
+      declared: (part) => declared.some(({ file, part: id }) => file === fileName && id === part),
+    });
+    if (issues.length > 0) {
+      declarations?.failed.add(fileName);
+      this.recordFailure(issues);
+      throw new Error(outsidePartMessage(issues));
+    }
+    return result;
+  }
+
+  private async compiled(fileName: string, text: string, lod: BundleLod): Promise<CompiledImport> {
     const context = await this.loader.importContext(lod);
     const listing = this.listing(context);
     const engine = new ModelImportEngine(
@@ -451,19 +642,7 @@ export class InThreadModelImporter implements IModelImporter {
       vehicles: context.vehicles,
       track: context.track,
     });
-    const issues = outsidePartIssues({
-      fileName,
-      result,
-      bundleParts: new Set(context.partIds),
-      dropped: listing === null ? new Set() : await listing.dropped(),
-      declared: (part) =>
-        this.declared().some((declared) => declared.file === fileName && declared.part === part),
-    });
-    if (issues.length > 0) {
-      this.recordFailure(issues);
-      throw new Error(outsidePartMessage(issues));
-    }
-    return result;
+    return { context, result, dropped: listing === null ? new Set() : await listing.dropped() };
   }
 
   importStudio(fileName: string): Promise<ImportResult> {

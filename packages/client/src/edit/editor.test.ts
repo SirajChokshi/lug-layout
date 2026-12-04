@@ -938,8 +938,14 @@ it("draws an oval of 6-wide plastic track with its own tool, every end joined ex
   expect(new Set(nineVolt.map((piece) => piece.ref))).toEqual(new Set(["ldraw:74746"]));
 }, 120_000);
 
-const MY_WAGONS_FILE = declareOutsideParts("my-container-and-tank-wagons.ldr", ["ldraw:3048a"]);
+const MY_WAGONS_FILE = "my-container-and-tank-wagons.ldr";
+const MY_WAGONS_ROOF = "ldraw:3048a";
 const MY_WAGONS = new URL(`../../../import/test-data/${MY_WAGONS_FILE}`, import.meta.url);
+
+async function myWagons(): Promise<Uint8Array> {
+  declareOutsideParts(MY_WAGONS_FILE, [MY_WAGONS_ROOF]);
+  return readFile(MY_WAGONS);
+}
 
 function isCurve(route: TrackRouteView): boolean {
   return (route.to.heading - route.from.heading + ZETA16_ORDER) % ZETA16_ORDER !== ZETA16_ORDER / 2;
@@ -1217,7 +1223,7 @@ it("couples a user's own caboose behind a set's locomotive and a user's two wago
   const caboose = editor.snapshot().modelImport?.item ?? "";
   await editor.importModelFile({
     name: "my-container-and-tank-wagons.ldr",
-    bytes: await readFile(MY_WAGONS),
+    bytes: await myWagons(),
   });
   const wagons = editor.snapshot().modelImport?.item ?? "";
   const labels = () => editor.snapshot().trains.map((train) => train.label);
@@ -1568,7 +1574,7 @@ it("names the train that holds another at a switch: the held train's readout and
   await loadCatalogItem(catalog, LOCOMOTIVE);
   await editor.importModelFile({
     name: "my-container-and-tank-wagons.ldr",
-    bytes: await readFile(MY_WAGONS),
+    bytes: await myWagons(),
   });
   const wagons = editor.snapshot().modelImport?.item ?? "";
   const place = placer(editor, backend);
@@ -1637,7 +1643,7 @@ it("runs every train on the rails, imported ones included, from exactly where ea
   const custom = editor.snapshot().modelImport?.item ?? "";
   const importedWagons = await editor.importModelFile({
     name: "my-container-and-tank-wagons.ldr",
-    bytes: await readFile(MY_WAGONS),
+    bytes: await myWagons(),
   });
   const wagons = editor.snapshot().modelImport?.item ?? "";
   const place = placer(editor, backend);
@@ -3970,11 +3976,7 @@ async function startTrainEditor(trains: ReadonlyArray<string>, halfStraightLdu =
   const { editor, backend, catalog } = started;
   drawOval(editor, backend, TRACK_ITEM_ID, halfStraightLdu);
   for (const item of trains) await loadCatalogItem(catalog, item);
-  const wagons = await importUserFile(
-    editor,
-    "my-container-and-tank-wagons.ldr",
-    await readFile(MY_WAGONS),
-  );
+  const wagons = await importUserFile(editor, "my-container-and-tank-wagons.ldr", await myWagons());
   return { ...started, wagons };
 }
 
@@ -9106,16 +9108,20 @@ it.each([
   120_000,
 );
 
+const MILS_DECK_PLATE = "ldraw:91405";
 const MY_FIXED_TRACK_MODULE = "my-track-module-fixed.ldr";
 const MY_MILS_STRAIGHT = "my-mils-straight.ldr";
 const MY_MILS_CORNER = "my-mils-corner.ldr";
+const MILS_OUTSIDE_PARTS: Readonly<Record<string, ReadonlyArray<string>>> = {
+  [MY_MILS_STRAIGHT]: [MILS_DECK_PLATE],
+  [MY_MILS_CORNER]: [MILS_DECK_PLATE],
+};
 const milsRoot = new URL("../../../test-fixtures/mils/", import.meta.url);
-const MILS_DECK_PLATE = "ldraw:91405";
 
 async function milsModule(editor: IEditor, file: string): Promise<string> {
   return importUserFile(
     editor,
-    declareOutsideParts(file, [MILS_DECK_PLATE]),
+    declareOutsideParts(file, MILS_OUTSIDE_PARTS[file] ?? []),
     await readFile(new URL(file, milsRoot)),
   );
 }
@@ -9342,7 +9348,7 @@ it.each([
   120_000,
 );
 
-const MY_MILS_PLAIN = declareOutsideParts("my-mils-plain.ldr", [MILS_DECK_PLATE]);
+const MY_MILS_PLAIN = "my-mils-plain.ldr";
 const MODULE_LDU = 32 * STUD;
 const TRACK_PIECE_LINE = /74746\.dat\s*$/u;
 
@@ -9352,7 +9358,11 @@ async function milsModuleWithoutTrack(editor: IEditor): Promise<string> {
     .split("\n")
     .filter((line) => !TRACK_PIECE_LINE.test(line))
     .join("\n");
-  return importUserFile(editor, MY_MILS_PLAIN, new TextEncoder().encode(plain));
+  return importUserFile(
+    editor,
+    declareOutsideParts(MY_MILS_PLAIN, [MILS_DECK_PLATE]),
+    new TextEncoder().encode(plain),
+  );
 }
 
 it("says how many of a held module's track ends join, from the same exact test laying them uses: my own MILS straight held flush beside a placed one joins 1 of its 2 ends, which laying it bears out, and pinned to my own MILS module without track joins none", async () => {
@@ -16036,11 +16046,7 @@ it("opens a world saved when the 9V straight a user's own train stands on had it
   );
   const repository = container.get(WORLD_REPOSITORY);
   trackDrawer(editor, backend)([-960, 0], [960, 0]);
-  const wagons = await importUserFile(
-    editor,
-    "my-container-and-tank-wagons.ldr",
-    await readFile(MY_WAGONS),
-  );
+  const wagons = await importUserFile(editor, "my-container-and-tank-wagons.ldr", await myWagons());
   await placer(editor, backend)(wagons, 0, 0);
   editor.chooseItem(null);
   const trains = trainsOf(editor);
