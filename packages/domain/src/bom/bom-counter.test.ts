@@ -14,7 +14,9 @@ describe("parts list counting", () => {
     counter.add(0, 0x2ff0000, 1);
     const bom = toCatalog(counter.lines(), crosswalk, "rebrickable");
     expect(counter.total()).toBe(3);
-    expect(bom.lines).toEqual([{ part: "3001", color: 4, quantity: 2, fromKeywordOnly: false }]);
+    expect(bom.lines).toEqual([
+      { part: "3001", color: 4, quantity: 2, fromKeywordOnly: false, stickerSheet: false },
+    ]);
     expect(bom.unmapped).toEqual([
       {
         part: "ldraw:3001",
