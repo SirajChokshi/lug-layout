@@ -60,6 +60,7 @@ export interface TitleLine {
 
 export interface TitleContent {
   readonly name: string;
+  readonly summary: string;
   readonly lines: ReadonlyArray<TitleLine>;
   readonly denominator: number;
   readonly pixelsPerMm?: number;
