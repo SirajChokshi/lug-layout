@@ -74,6 +74,78 @@ pub struct Header {
     pub ldraw_org: Option<String>,
 }
 
+const COMMENT_MARK: &str = "//";
+const META_MARK: char = '!';
+const META_KEYWORDS: [&str; 17] = [
+    "Name:", "Author:", "BFC", "FILE", "NOFILE", "STEP", "CLEAR", "PAUSE", "PRINT", "WRITE",
+    "SAVE", "ROTSTEP", "BUFEXCHG", "GHOST", "MLCAD", "LPUB", "SYNTH",
+];
+
+fn names_title(words: &[&str]) -> bool {
+    words.first().is_some_and(|word| {
+        !word.starts_with(META_MARK)
+            && !word.starts_with(COMMENT_MARK)
+            && !META_KEYWORDS.contains(word)
+    })
+}
+
+pub fn title_of(source: &str) -> String {
+    for raw in source.lines() {
+        let tokens: Vec<&str> = raw.split_whitespace().collect();
+        let Some((kind, rest)) = tokens.split_first() else {
+            continue;
+        };
+        if *kind != "0" {
+            break;
+        }
+        if names_title(rest) {
+            return rest.join(" ");
+        }
+    }
+    String::new()
+}
+
+pub fn header_of(source: &str) -> Header {
+    let mut header = Header {
+        title: title_of(source),
+        ..Header::default()
+    };
+    for raw in source.lines() {
+        let tokens: Vec<&str> = raw.split_whitespace().collect();
+        let Some((kind, rest)) = tokens.split_first() else {
+            continue;
+        };
+        if *kind != "0" {
+            break;
+        }
+        parse_meta(rest, &mut header);
+    }
+    header
+}
+
+fn file_name_of(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+impl Header {
+    pub fn shown_title(&self, file: &str) -> String {
+        if !self.title.is_empty() {
+            self.title.clone()
+        } else if !self.name.is_empty() {
+            self.name.clone()
+        } else {
+            file_name_of(file).to_string()
+        }
+    }
+
+    pub fn with_shown_title(&self, file: &str) -> Header {
+        Header {
+            title: self.shown_title(file),
+            ..self.clone()
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExactNumbers {
     Unavailable,
@@ -224,7 +296,6 @@ const GEOMETRY_KINDS: [&str; 4] = ["1", "2", "3", "4"];
 const LSYNTH: &str = "lsynth";
 const SYNTH_META: &str = "SYNTH";
 const KEYWORDS_META: &str = "!KEYWORDS";
-const COMMENT_PREFIX: &str = "//";
 const SYNTH_PART_PREFIX: char = '~';
 const QUOTE: char = '"';
 
@@ -256,7 +327,7 @@ fn first_quoted(text: &str) -> Option<&str> {
 
 fn without_lsynth_prefix(text: &str) -> Option<&str> {
     let uncommented = text
-        .strip_prefix(COMMENT_PREFIX)
+        .strip_prefix(COMMENT_MARK)
         .map_or(text, str::trim_start);
     let named = uncommented
         .strip_prefix(SYNTH_PART_PREFIX)
@@ -286,7 +357,7 @@ fn note_lsynth(rest: &[&str], meta: &mut LsynthMeta) {
     {
         meta.keyword = true;
     }
-    if meta.description.is_none() && !first.starts_with('!') {
+    if meta.description.is_none() && !first.starts_with(META_MARK) {
         let text = rest.join(" ");
         if has_lsynth_word(&text) {
             meta.description = Some(lsynth_description(&text));
@@ -310,14 +381,16 @@ pub fn parse_exact(source: &str) -> LdrawFile {
 }
 
 fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
-    let mut header = Header::default();
+    let mut header = Header {
+        title: title_of(source),
+        ..Header::default()
+    };
     let mut lines = Vec::new();
     let mut source_lines = Vec::new();
     let mut exact = Vec::new();
     let mut unparsed = 0;
     let mut synth = Vec::new();
     let mut lsynth = LsynthMeta::default();
-    let mut first = true;
     for (index, raw) in source.lines().enumerate() {
         let tokens: Vec<&str> = raw.split_whitespace().collect();
         let Some((kind, rest)) = tokens.split_first() else {
@@ -325,14 +398,6 @@ fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
         };
         if *kind == "0" {
             note_lsynth(rest, &mut lsynth);
-        }
-        if first && *kind == "0" {
-            header.title = rest.join(" ");
-            first = false;
-            continue;
-        }
-        first = false;
-        if *kind == "0" {
             if let Some(words) = synth_words(rest) {
                 synth.push(SynthMark {
                     at: lines.len(),
