@@ -23,6 +23,7 @@ import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { finishIndexOf } from "@brr/render";
 import { ColorTable } from "../scene/viewer-scene.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -216,6 +217,10 @@ async function shapeInBundle(
 
 const BLACK = 0;
 const CHROME_BLACK = 64;
+const CHROME_SILVER = 383;
+const RUBBER_BLACK = 256;
+const GLOW_IN_DARK_OPAQUE = 21;
+const SPECKLE_BLACK_COPPER = 75;
 
 const LDCONFIG_FINISHES = [
   { code: 0, name: "Black", rgb: "#1B2A34", alpha: 255, edge: "#808080" },
@@ -299,6 +304,37 @@ describe.each(BUNDLE_LODS)("the %s bundle's records", (lod) => {
     const codes = new Set(LDCONFIG_FINISHES.map(({ code }) => code));
     const carried = manifestOf(lod).colors.filter(({ code }) => codes.has(code));
     expect(carried.toSorted((a, b) => a.code - b.code)).toEqual(LDCONFIG_FINISHES);
+  });
+
+  it("hand the renderer each colour's finish, glow and grain: chrome and rubber by finish, Glow In Dark Opaque at luminance 15, Speckle Black Copper's #AB6038 grain at fraction 0.4", () => {
+    const colors = new ColorTable({ colors: manifestOf(lod).colors, parts: [] });
+    for (const code of [
+      BLACK,
+      CHROME_SILVER,
+      RUBBER_BLACK,
+      GLOW_IN_DARK_OPAQUE,
+      SPECKLE_BLACK_COPPER,
+    ]) {
+      colors.indexOfCode(code);
+    }
+    const handed = colors.toPaletteColors();
+    expect({
+      finish: [...handed.finish],
+      luminance: [...handed.luminance],
+      grainSrgb: [...handed.grainSrgb],
+      grainFraction: [...handed.grainFraction].map((f) => +f.toFixed(6)),
+    }).toEqual({
+      finish: [
+        finishIndexOf(undefined),
+        finishIndexOf("chrome"),
+        finishIndexOf("rubber"),
+        finishIndexOf(undefined),
+        finishIndexOf(undefined),
+      ],
+      luminance: [0, 0, 0, 15, 0],
+      grainSrgb: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xab, 0x60, 0x38],
+      grainFraction: [0, 0, 0, 0, 0.4],
+    });
   });
 
   it("hand the renderer each colour's own edge colour, so Black and Chrome Black, both #1B2A34, ink their outlines #808080 and #3D5F76", () => {
