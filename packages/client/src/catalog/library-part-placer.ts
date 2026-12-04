@@ -34,7 +34,11 @@ const UNREADABLE_REFUSAL = "it could not be imported";
 
 export function importRefusal(editor: Pick<IEditor, "snapshot">, fileName: string): string {
   const { modelImport, fileError } = editor.snapshot();
-  if (modelImport?.file === fileName && modelImport.reason !== null) return modelImport.reason;
+  if (modelImport?.file === fileName) {
+    const detail = modelImport.outcome?.text.detail ?? null;
+    if (importTransient(editor, fileName) && detail !== null) return detail;
+    if (modelImport.reason !== null) return modelImport.reason;
+  }
   return fileError ?? UNREADABLE_REFUSAL;
 }
 
