@@ -17,7 +17,8 @@ use crate::interlock::{
 use crate::ldraw::header_of;
 use crate::measured_curve::{measure_curve, CurveMeasurement};
 use crate::measured_piece::{
-    build_measured_curve, measured_curve_faces, MeasuredOutcome, MeasuredReason,
+    build_measured_curve, measured_curve_faces, MeasuredEndResult, MeasuredOutcome, MeasuredPiece,
+    MeasuredReason,
 };
 use crate::moves::moved_target;
 use crate::rail_profile::{measure_rail_profile, RailProfile};
@@ -727,10 +728,11 @@ fn riders_of(heads: &[HeadBand], inputs: &ImportInputs) -> Vec<usize> {
         .collect()
 }
 
-fn gate_json(flat: &[FlatPolygon], ends: &[FaceEnd], inputs: &ImportInputs) -> Vec<Value> {
-    ends.iter()
-        .map(|end| {
-            let bands: Vec<HeadBand> = end_face_bands(flat, &face_line(end))
+fn gate_json(flat: &[FlatPolygon], faces: &[EndFaceLine], inputs: &ImportInputs) -> Vec<Value> {
+    faces
+        .iter()
+        .map(|face| {
+            let bands: Vec<HeadBand> = end_face_bands(flat, face)
                 .into_iter()
                 .map(|band| (band.from, band.to))
                 .collect();
@@ -826,9 +828,76 @@ fn wire_piece(piece: &BuiltPiece) -> Value {
     })
 }
 
+fn measured_connector(end: &MeasuredEndResult) -> Value {
+    let mut connector = json!({
+        "coefficients": encode(&conjugate(&end.position)),
+        "heading": normalize_heading(-end.heading),
+        "status": "unverified",
+        "residualLdu": end.residual_ldu,
+        "railPart": end.rail.rail_part,
+    });
+    if let Some(across) = &end.face_across {
+        connector["endFace"] = json!({
+            "from": rational(&across.from),
+            "to": rational(&across.to),
+            "status": "unverified",
+        });
+    }
+    connector
+}
+
+fn measured_wire_piece(title: &str, piece: &MeasuredPiece) -> Value {
+    json!({
+        "title": title,
+        "kind": PieceKind::Curve.name(),
+        "status": "unverified",
+        "connectors": piece.ends.iter().map(measured_connector).collect::<Vec<_>>(),
+        "routes": [{
+            "from": 0,
+            "to": 1,
+            "lengthLdu": piece.path.length_ldu,
+            "segments": piece.path.segments.iter().map(|s| segment(&mirror_segment(s))).collect::<Vec<_>>(),
+        }],
+        "partFrame": {
+            "xLdu": piece.part_frame.x_ldu,
+            "zLdu": piece.part_frame.z_ldu,
+            "headingHalfSteps": piece.part_frame.heading_half_steps,
+        },
+    })
+}
+
 struct ImportedPart {
     row: Value,
     offered: Option<(BuiltPiece, Vec<EndShape>)>,
+}
+
+fn measured_import<L: Library>(
+    part: &str,
+    geometry: &Geometry<L>,
+    inputs: &ImportInputs,
+    tree: &PlacementTree,
+) -> Option<ImportedPart> {
+    let curve = measure_curve(geometry.library, part).ok().flatten()?;
+    let flat = flat_polygons_of(tree);
+    let faces = measured_curve_faces(&curve);
+    let built = build_measured_curve(part, Some(&curve), &flat, &inputs.rails);
+    let mut row = json!({
+        "part": part,
+        "faceEnds": 0,
+        "measuredEnds": faces.len(),
+        "gate": gate_json(&flat, &faces, inputs),
+        "placed": [],
+    });
+    match built {
+        Err(refusal) => row["refusal"] = json!(refusal),
+        Ok(outcome) => {
+            let piece = outcome.piece?;
+            let source = part_source(geometry.library, part).unwrap_or("");
+            row["piece"] = measured_wire_piece(&header_of(source).shown_title(part), &piece);
+            row["system"] = json!({ "own": part });
+        }
+    }
+    Some(ImportedPart { row, offered: None })
 }
 
 fn ridden(gate: &[Value]) -> bool {
@@ -855,6 +924,11 @@ fn import_part<L: Library>(
     };
     let ends = end_faces_of(&tree);
     let placed = placed_catalog_parts(&tree, &inputs.catalog_files);
+    if ends.is_empty() && placed.is_empty() {
+        if let Some(measured) = measured_import(part, geometry, inputs, &tree) {
+            return measured;
+        }
+    }
     if ends.is_empty() || !placed.is_empty() {
         return ImportedPart {
             row: json!({ "part": part, "faceEnds": ends.len(), "gate": [], "placed": placed }),
@@ -862,7 +936,8 @@ fn import_part<L: Library>(
         };
     }
     let flat = flat_polygons_of(&tree);
-    let gate = gate_json(&flat, &ends, inputs);
+    let faces: Vec<EndFaceLine> = ends.iter().map(face_line).collect();
+    let gate = gate_json(&flat, &faces, inputs);
     let source = part_source(geometry.library, part).unwrap_or("");
     let built = build_track_piece(
         part,

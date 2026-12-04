@@ -164,6 +164,14 @@ export const TrackEndFace = v.pipe(
     from: ExactRationalText,
     to: ExactRationalText,
     status: PoseStatus,
+    provenance: v.optional(
+      v.pipe(
+        v.string(),
+        v.description(
+          "where the face was measured, when not by the pipeline: an import names the user's own part it measured, by its custom: id",
+        ),
+      ),
+    ),
   }),
   v.description(
     "the end face this connector shows, across the end in LDU from the track centreline at the end, inner side (toward the curve's centre) first: measured from the part's own end-face polygons and identified to sixteenths within 0.0005 LDU per coordinate; unverified until verify-ldraw-facts records it",
@@ -2065,6 +2073,7 @@ export const ImportedTrackPiece = v.object({
       status: v.literal("unverified"),
       residualLdu: Finite,
       railPart: v.nullable(v.string()),
+      endFace: v.optional(TrackEndFace),
     }),
   ),
   routes: v.array(
@@ -2079,6 +2088,14 @@ export const ImportedTrackPart = v.pipe(
     part: v.string(),
     unreadable: v.optional(v.string()),
     faceEnds: v.optional(Count),
+    measuredEnds: v.optional(
+      v.pipe(
+        Count,
+        v.description(
+          "end faces measured from the part's own mesh as a curve's, by the pipeline's measured-curve path, when the face rule finds none",
+        ),
+      ),
+    ),
     gate: v.optional(v.array(v.object({ riders: v.array(Count), reason: v.nullable(v.string()) }))),
     refusal: v.optional(v.string()),
     piece: v.optional(ImportedTrackPiece),

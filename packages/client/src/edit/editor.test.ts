@@ -19176,6 +19176,79 @@ function nineVoltStraightBody(): ReadonlyArray<string> {
   ];
 }
 
+const MY_FX_CURVE = "my-fx-curve.mpd";
+const PINNED_THIRD_PARTY_TRACK = new URL(
+  "../../../../tools/asset-pipeline/third-party-track.json",
+  import.meta.url,
+);
+const RESTORED_FX_BRICKS = new URL(
+  "../../../../.cache/third-party/fxbricks/parts/",
+  import.meta.url,
+);
+const FX_CURVE_AND_MESHES = [
+  "FxTrackR56.dat",
+  "s/R56.dat",
+  "s/R56InnerRail.dat",
+  "s/R56OuterRail.dat",
+];
+const MPD_SECTION_LINE = /^0 (?:FILE|NOFILE)\b/u;
+const HALF_STEP_RADIANS = Math.PI / 16;
+const PLACEMENT_DECIMALS = 9;
+
+function placementDecimal(value: number): string {
+  return value.toFixed(PLACEMENT_DECIMALS);
+}
+
+function placedAtItsPieceFrame(piece: string, reference: string): string {
+  const frame = trackCatalogFacts.pieces.find(({ id }) => id === piece)?.partFrame;
+  if (!frame) throw new Error(`the catalog measures no ${piece}`);
+  const turn = frame.headingHalfSteps * HALF_STEP_RADIANS;
+  const cos = placementDecimal(Math.cos(turn));
+  return `1 72 ${placementDecimal(frame.xLdu)} 0 ${placementDecimal(-frame.zLdu)} ${cos} 0 ${placementDecimal(Math.sin(turn))} 0 1 0 ${placementDecimal(-Math.sin(turn))} 0 ${cos} ${reference}`;
+}
+
+async function pinnedFxBricksLines(
+  name: string,
+  pins: ReadonlyMap<string, string>,
+): Promise<ReadonlyArray<string>> {
+  const bytes = await readFile(new URL(name, RESTORED_FX_BRICKS));
+  if (createHash("sha256").update(bytes).digest("hex") !== pins.get(name)) {
+    throw new Error(`${name} isn't the pinned Fx Bricks file: run third-party-track restore`);
+  }
+  return bytes
+    .toString("utf8")
+    .split(/\r?\n/u)
+    .filter((line) => line !== "" && !MPD_SECTION_LINE.test(line));
+}
+
+async function myFxCurveFile(): Promise<Uint8Array> {
+  const pinned: { sources: ReadonlyArray<{ namespace: string; files: Record<string, string> }> } =
+    JSON.parse(await readFile(PINNED_THIRD_PARTY_TRACK, "utf8"));
+  const pins = new Map(
+    Object.entries(pinned.sources.find(({ namespace }) => namespace === "fxbricks")?.files ?? {}),
+  );
+  const ownParts = await Promise.all(
+    FX_CURVE_AND_MESHES.map(async (name) => [
+      `0 FILE ${name}`,
+      ...(await pinnedFxBricksLines(name, pins)),
+      "0 NOFILE",
+    ]),
+  );
+  return new TextEncoder().encode(
+    [
+      `0 FILE ${MY_FX_CURVE}`,
+      `0 ${MY_FX_CURVE}, a user's own model`,
+      `0 Name: ${MY_FX_CURVE}`,
+      "0 Author: lug-layout test",
+      `0 !LICENSE ${CC_BY_4}`,
+      placedAtItsPieceFrame(WIDE_CURVE, "FxTrackR56.dat"),
+      "0 NOFILE",
+      ...ownParts.flat(),
+      "",
+    ].join("\n"),
+  );
+}
+
 function twoStraights(secondAt: string): ReadonlyArray<string> {
   return [
     "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
@@ -19296,6 +19369,43 @@ describe("track read from a part's own geometry at import", () => {
       }),
     ]);
     expect(state).toMatchObject({ pieces: 1, derived: 1, openEnds: 2 });
+  }, 240_000);
+
+  it("measures a wide third-party curve a user's own file embeds as its own parts, by its own mesh as the pipeline measures the catalog's: one derived curve with 2 open ends whose end faces are the catalog piece's ±319/4 LDU, marked measured at import from the user's part, and whose arrows fit the 159.5 LDU they measure", async () => {
+    const bytes = await myFxCurveFile();
+    const { editor, backend, container } = await startImportingEditor();
+    const imported = await container
+      .get(MODEL_IMPORTER)
+      .importText(MY_FX_CURVE, new TextDecoder().decode(bytes));
+    const item = await importUserFile(editor, MY_FX_CURVE, bytes);
+    const report = editor.snapshot().modelImport?.report?.track ?? [];
+    await placer(editor, backend)(item, ...MODEL_AT);
+    const state = modelTrackState(editor);
+    const part = imported.track.pieces[0]?.part ?? "";
+    const catalogFaces = trackCatalogFacts.pieces
+      .find(({ id }) => id === WIDE_CURVE)
+      ?.connectors.map((connector) => ("endFace" in connector ? connector.endFace : null));
+
+    expect({
+      report: report.map(({ partId, outcome, kind }) => [partId, outcome, kind]),
+      endFaces: imported.track.pieces.map(({ connectors }) =>
+        connectors.map(({ endFace }) => endFace),
+      ),
+      state: { derived: state.derived, openEnds: state.openEnds },
+      widths: backend.trackEnds.map(({ widthLdu }) => widthLdu),
+    }).toEqual({
+      report: [[part, "derived", "curve"]],
+      endFaces: [
+        (catalogFaces ?? []).map((face) => ({
+          ...face,
+          provenance: expect.stringContaining(`measured at import from ${part}`),
+        })),
+      ],
+      state: { derived: 1, openEnds: 2 },
+      widths: measuredFaceWidths(WIDE_CURVE),
+    });
+    expect(part).toMatch(/^custom:/u);
+    expect(catalogFaces).toHaveLength(2);
   }, 240_000);
 
   it("gives palette 4555-1 exactly the track ends of the same file imported: its two 2865, an LDraw alias whose own file places one 74746, read as those straights", async () => {
