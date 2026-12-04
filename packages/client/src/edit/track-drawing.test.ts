@@ -2778,6 +2778,34 @@ it("judges a laid 9V straight by its own heights: a plate seated one plate up on
   });
 });
 
+it("refuses a model in the end sleepers where two laid 9V straights join, so one straight's hull that its exact outline clears never excuses the other straight there", async () => {
+  const layout = await bareDrawing();
+  layout.setSupport(await kitSupport(layout));
+  const straightStuds = Number(layout.kit.straightStuds);
+  layAt(layout, studPose(-straightStuds, 0, 0), 0);
+  layAt(layout, studPose(0, 0, 0), 0);
+  const [underside] = layout.verticalRange();
+  const inTheSleepers = (minX: number, minZ: number) =>
+    layout.modelBlocker(
+      solidBox(minX, minZ, minX + 2, minZ + 2, underside, underside + 4),
+      [],
+      new Set(),
+      new Set(),
+      null,
+      STUD_NOT_TAKEN,
+    );
+
+  expect({
+    atTheJoint: inTheSleepers(0, 0),
+    pastTheJoint: inTheSleepers(4, 0),
+    besideTheJoint: inTheSleepers(-2, -20),
+  }).toEqual({
+    atTheJoint: { kind: "track" },
+    pastTheJoint: { kind: "track" },
+    besideTheJoint: { kind: "track" },
+  });
+});
+
 it("draws a ramp piece sheared between its two end heights, and keeps both heights through a save and reload", async () => {
   const layout = await bareDrawing();
   const halfLength = Number(layout.kit.straightStuds) / 2;

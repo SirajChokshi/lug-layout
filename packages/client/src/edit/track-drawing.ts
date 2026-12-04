@@ -1092,7 +1092,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private spanSurface = new Float64Array(0);
   private framedSurfaces: Array<FramedSurface | null> = [];
   private readonly framedSurfaceOf = new WeakMap<TrackPlacement, FramedSurface>();
-  private readonly exactExcept: number[] = [];
+  private readonly exactSkipped: number[] = [];
   private readonly studLayerBands = new Map<string, ReadonlyArray<StudLayer>>();
   private studLayersVersion = -1;
   private studPoints = new Float64Array(0);
@@ -2599,15 +2599,15 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     if (layer.exact === EXACT_NONE) {
       return field.clearance.blockerExcept(rect, box, 0, 0, joined, skipped);
     }
-    const except = this.exactExcept;
-    except.length = 0;
-    for (const id of joined) except.push(id);
+    const cleared = this.exactSkipped;
+    cleared.length = 0;
+    for (let i = 0; i < skipped.length; i++) cleared.push(skipped[i] ?? NO_OBSTACLE);
     for (;;) {
-      const hit = field.clearance.blockerExcept(rect, box, 0, 0, except, skipped);
+      const hit = field.clearance.blockerExcept(rect, box, 0, 0, joined, cleared);
       if (!field.isTrack(hit)) return hit;
       const placement = layer.placementOf[hit] ?? NO_OBSTACLE;
       if (rectMeetsRings(rects, r, this.exactRings(layer, placement))) return hit;
-      except.push(hit);
+      cleared.push(hit);
     }
   }
 
