@@ -20,6 +20,7 @@ import {
   BomCounter,
   WORLD_TRACK_FRAME,
   countPlacements,
+  PlacedCounts,
   EditHistory,
   GroupTable,
   groupingChange,
@@ -1071,6 +1072,7 @@ function roadOverlapText(placeable: Placeable, overlapping: number): string {
 type SeatOnRails = "allowed" | "refused";
 
 interface BomContents extends PlacementContents {
+  addPlaced(refId: number, count: number): void;
   addPiece(placement: number): void;
   addVehicle(counter: BomCounter, refId: number): void;
 }
@@ -2114,6 +2116,8 @@ export class Editor implements IEditor, IEditedWorld {
   };
   private world = new World();
   private consists = new ConsistLayout();
+  private readonly placedCounts = new PlacedCounts();
+  private partsRevision = 0;
   private history: EditHistory;
   private groupTable = GroupTable.empty;
   private unresolved: ReadonlyArray<PlacementRecordV2> = [];
@@ -3078,6 +3082,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private layoutChanged(): void {
+    this.partsRevision++;
     if (this.trackWorld.drawing() !== null && this.trackWorld.support() === null) {
       this.loadTrackSupport();
     }
@@ -3090,6 +3095,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private forgetLayout(): void {
+    this.partsRevision++;
     this.pushUnsupported();
     if (this.trackWorld.drawing() !== null) {
       this.plans.setLowClearance(NO_LOW_CLEARANCE, NO_LOW_CLEARANCE, "");
@@ -6121,6 +6127,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private refreshTrains(): void {
+    this.partsRevision++;
     if (this.selection.trains.some((train) => this.trainView(train) === null)) this.select([]);
     const onRails = new Set(this.railYard.trains().map((train) => train.handle));
     this.update({
@@ -6739,12 +6746,29 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  private addPlaceableParts(target: PartSink, placeable: Placeable): void {
+  private addPlaceableParts(target: PartSink, placeable: Placeable, times = 1): void {
     const colors = this.catalog.colors();
     const { parts } = placeable;
     for (let i = 0; i < parts.count; i++) {
-      target.add(parts.partIndex[i] ?? 0, colors.codeAt(parts.colorIndex[i] ?? 0), 1);
+      target.add(parts.partIndex[i] ?? 0, colors.codeAt(parts.colorIndex[i] ?? 0), times);
     }
+  }
+
+  private addCountedParts(
+    target: PartSink,
+    placeables: ReadonlyArray<Placeable | null | undefined>,
+    counts: ReadonlyMap<number, number>,
+    holder: string,
+  ): void {
+    for (const [refId, count] of counts) {
+      const placeable = placeables[refId];
+      if (!placeable) throw new Error(`${holder} unknown placeable ${refId}`);
+      this.addPlaceableParts(target, placeable, count);
+    }
+  }
+
+  bomRevision(): number {
+    return this.partsRevision;
   }
 
   bomInput(scope: BomScope): BomInput {
@@ -6760,17 +6784,14 @@ export class Editor implements IEditor, IEditedWorld {
     const stockCounts = new Map<number, number>();
     const pieceCounts = new Map<number, number>();
     const contents: BomContents = {
-      addTo: (target, refId) => {
-        const placeable = placeables[refId];
-        if (!placeable) throw new Error(`world holds unknown placeable ${refId}`);
+      addTo: (_target, refId) => {
         placedCounts.set(refId, (placedCounts.get(refId) ?? 0) + 1);
-        this.addPlaceableParts(target, placeable);
       },
-      addVehicle: (target, refId) => {
-        const placeable = placeables[refId];
-        if (!placeable) throw new Error(`a train holds unknown placeable ${refId}`);
+      addPlaced: (refId, count) => {
+        placedCounts.set(refId, (placedCounts.get(refId) ?? 0) + count);
+      },
+      addVehicle: (_target, refId) => {
         stockCounts.set(refId, (stockCounts.get(refId) ?? 0) + 1);
-        this.addPlaceableParts(target, placeable);
       },
       addPiece: (placement) => {
         if (!track) throw new Error(`track piece ${placement} is counted with no track laid`);
@@ -6780,10 +6801,15 @@ export class Editor implements IEditor, IEditedWorld {
       },
     };
     const { name, placements, tables } = this.scopedBom(scope, counter, contents);
+    this.addCountedParts(counter, placeables, placedCounts, "the world holds");
+    this.addCountedParts(counter, placeables, stockCounts, "a train holds");
+    let vehicles = 0;
+    for (const count of stockCounts.values()) vehicles += count;
     return {
       name,
       lod: "standard",
       placements,
+      vehicles,
       tables,
       counter,
       uncounted: [...summedCounts(placedCounts, stockCounts)].flatMap(([refId, count]) => {
@@ -6894,7 +6920,15 @@ export class Editor implements IEditor, IEditedWorld {
     counter: BomCounter,
     contents: BomContents,
   ): ScopedBom {
-    let placements = countPlacements(this.world, contents, counter, region);
+    let placements = 0;
+    if (region === null) {
+      for (const [refId, count] of this.placedCounts.of(this.world)) {
+        contents.addPlaced(refId, count);
+        placements += count;
+      }
+    } else {
+      placements = countPlacements(this.world, contents, counter, region);
+    }
     for (const piece of this.trackWorld.drawing()?.piecesIn(region) ?? []) {
       contents.addPiece(piece);
       placements++;
@@ -6984,6 +7018,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private showSelection(): void {
+    this.partsRevision++;
     const selection = this.selection.view(this.views);
     this.backend.setSelectionBoxes(selection?.members.map((member) => member.box) ?? []);
     this.judgeSelectionAsOneBody();
