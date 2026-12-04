@@ -17,6 +17,7 @@
     "facts": "node src/cli.ts facts",
     "colors": "node src/cli.ts colors",
     "sets": "node src/cli.ts sets",
+    "track-brushes": "node src/cli.ts track-brushes",
     "ldraw-library": "node src/library/cli.ts",
     "library-bake": "node src/library-bake/cli.ts",
     "third-party-track": "node src/third-party/cli.ts",

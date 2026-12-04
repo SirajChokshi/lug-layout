@@ -116,6 +116,7 @@ jobs:
       - run: cargo build --release -p brick-compile-cli --bin library-connectors
       - run: pnpm turbo run test --concurrency=1
       - run: pnpm --filter @brr/import test:bundle-models
+      - run: pnpm --filter @brr/client bench:plan-sync probe
 
   e2e:
     needs: bundle
@@ -228,6 +229,7 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
+          targets: wasm32-wasip1
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: Swatinem/rust-cache@v2
         with:
@@ -263,6 +265,11 @@ jobs:
         with:
           path: .cache/catalog
           key: ${{ steps.catalog-cache.outputs.cache-primary-key }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        uses: ./.github/actions/ldraw-inputs
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        name: Bake twenty models' plan glyphs natively, then again in the shipped WASM compiler, and compare bytes
+        run: pnpm glyph-parity
 
   library-bake:
     runs-on: ubuntu-latest
@@ -331,35 +338,9 @@ jobs:
         name: Find every library part's track ends natively, then compare each face-end part's ends, gate candidates and rail profile, every part's survey row and import reading, and the track catalog, with the shipped WASM compiler
         run: pnpm --filter @brr/e2e track-geometry-parity
 
-  glyph-parity:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-      - id: inputs
-        uses: ./.github/actions/pipeline-inputs
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.100.0
-          targets: wasm32-wasip1
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
-        uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.event_name != 'pull_request' }}
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
-        uses: ./.github/actions/pnpm-install
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
-        uses: ./.github/actions/ldraw-inputs
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
-        name: Bake twenty models' plan glyphs natively, then again in the shipped WASM compiler, and compare bytes
-        run: pnpm glyph-parity
-
   check:
     if: ${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
-    needs: [bundle, verify, e2e, held-out, library-connectors, library-bake, glyph-parity]
+    needs: [bundle, verify, e2e, held-out, library-connectors, library-bake]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -370,7 +351,6 @@ jobs:
           HELD_OUT: ${{ needs.held-out.result }}
           LIBRARY_CONNECTORS: ${{ needs.library-connectors.result }}
           LIBRARY_BAKE: ${{ needs.library-bake.result }}
-          GLYPH_PARITY: ${{ needs.glyph-parity.result }}
         run: |
-          echo "bundle: $BUNDLE, verify: $VERIFY, e2e: $E2E, held-out: $HELD_OUT, library connectors: $LIBRARY_CONNECTORS, library-bake: $LIBRARY_BAKE, glyph-parity: $GLYPH_PARITY"
+          echo "bundle: $BUNDLE, verify: $VERIFY, e2e: $E2E, held-out: $HELD_OUT, library connectors: $LIBRARY_CONNECTORS, library-bake: $LIBRARY_BAKE"
           exit 1
