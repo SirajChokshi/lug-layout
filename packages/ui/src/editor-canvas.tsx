@@ -3,6 +3,7 @@ import type {
   IEditor,
   IInputController,
   IPaletteDrag,
+  IShowcase,
   ScreenRect,
 } from "@brr/client";
 import { useEffect, useRef } from "react";
@@ -96,11 +97,12 @@ function showInputState(
 interface EditorCanvasProps {
   readonly editor: IEditor;
   readonly input: IInputController;
+  readonly showcase: IShowcase;
   readonly paletteDrag: IPaletteDrag;
   readonly options: EditorOptions;
 }
 
-export function EditorCanvas({ editor, input, paletteDrag, options }: EditorCanvasProps) {
+export function EditorCanvas({ editor, input, showcase, paletteDrag, options }: EditorCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const marqueeRef = useRef<HTMLDivElement>(null);
   const started = useRef(false);
@@ -198,6 +200,7 @@ export function EditorCanvas({ editor, input, paletteDrag, options }: EditorCanv
     const onDrop = (event: DragEvent): void => {
       if (carriesFiles(event)) {
         event.preventDefault();
+        showcase.setOn(false);
         const x = ndcX(view, event.clientX);
         const y = ndcY(view, event.clientY);
         void importModelFiles(editor, event.dataTransfer?.files ?? []).then((imported) => {
@@ -209,6 +212,7 @@ export function EditorCanvas({ editor, input, paletteDrag, options }: EditorCanv
       }
       if (!carriesPaletteItem(event)) return;
       event.preventDefault();
+      showcase.setOn(false);
       paletteDrag.drop(ndcX(view, event.clientX), ndcY(view, event.clientY), event.timeStamp);
     };
     canvas.addEventListener("pointerdown", onPointerDown);
@@ -240,7 +244,7 @@ export function EditorCanvas({ editor, input, paletteDrag, options }: EditorCanv
       canvas.removeEventListener("dragleave", onLeave);
       canvas.removeEventListener("drop", onDrop);
     };
-  }, [editor, input, paletteDrag]);
+  }, [editor, input, showcase, paletteDrag]);
 
   return (
     <main aria-label="Layout">

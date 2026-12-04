@@ -2,13 +2,14 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt;
 
-use crate::exact::{Exact, ExactVec3};
 use crate::flatten::{Flattened, StudReference};
 use crate::homogeneous::{clip_against, Homogeneous};
-use crate::identify::{decimal_sixteenths, sixteenths};
 use crate::lattice::{downward, LatticeReceptor};
+use brick_math::exact::{Exact, ExactVec3};
+use brick_math::identify::{decimal_sixteenths, sixteenths};
+use brick_math::units;
 
-const PLATE_LDU: u32 = 8;
+const PLATE_LDU: u32 = units::PLATE_LDU as u32;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum TableFooting {
