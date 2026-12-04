@@ -1,0 +1,283 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Map>
+  <Version>9</Version>
+  <nbItems>15</nbItems>
+  <BackgroundColor>
+    <IsKnownColor>false</IsKnownColor>
+    <Name>ff2a6e3c</Name>
+  </BackgroundColor>
+  <Author>Brick Railroad</Author>
+  <LUG>Example LUG</LUG>
+  <Event>Station square</Event>
+  <Date>
+    <Day>2</Day>
+    <Month>12</Month>
+    <Year>2026</Year>
+  </Date>
+  <Comment>Written for Brick Railroad from official LDraw parts: two green 3811 baseplates and a yellow one, two linked 9V straights on the first, a red 3001 on the second, a platform zone, a label, and a ruler from the 3001.</Comment>
+  <ExportInfo>
+    <ExportPath />
+    <ExportFileType>1</ExportFileType>
+    <ExportArea>
+      <X>0</X>
+      <Y>0</Y>
+      <Width>0</Width>
+      <Height>0</Height>
+    </ExportArea>
+    <ExportScale>0</ExportScale>
+    <ExportWatermark>true</ExportWatermark>
+    <ExportElectricCircuit>false</ExportElectricCircuit>
+    <ExportConnectionPoints>false</ExportConnectionPoints>
+  </ExportInfo>
+  <SelectedLayerIndex>0</SelectedLayerIndex>
+  <Layers>
+    <Layer type="brick" id="1">
+      <Name>Baseplates</Name>
+      <Visible>true</Visible>
+      <Transparency>100</Transparency>
+      <HullProperties isVisible="false">
+        <hullColor>
+          <IsKnownColor>true</IsKnownColor>
+          <Name>Black</Name>
+        </hullColor>
+        <hullThickness>1</hullThickness>
+      </HullProperties>
+      <DisplayBrickElevation>false</DisplayBrickElevation>
+      <Bricks>
+        <Brick id="10">
+          <DisplayArea>
+            <X>0</X>
+            <Y>0</Y>
+            <Width>32</Width>
+            <Height>32</Height>
+          </DisplayArea>
+          <MyGroup />
+          <PartNumber>3811.2</PartNumber>
+          <Orientation>0</Orientation>
+          <ActiveConnectionPointIndex>0</ActiveConnectionPointIndex>
+          <Altitude>0</Altitude>
+          <Connexions count="0" />
+        </Brick>
+        <Brick id="11">
+          <DisplayArea>
+            <X>32</X>
+            <Y>0</Y>
+            <Width>32</Width>
+            <Height>32</Height>
+          </DisplayArea>
+          <MyGroup />
+          <PartNumber>3811.2</PartNumber>
+          <Orientation>0</Orientation>
+          <ActiveConnectionPointIndex>0</ActiveConnectionPointIndex>
+          <Altitude>0</Altitude>
+          <Connexions count="0" />
+        </Brick>
+        <Brick id="12">
+          <DisplayArea>
+            <X>0</X>
+            <Y>32</Y>
+            <Width>32</Width>
+            <Height>32</Height>
+          </DisplayArea>
+          <MyGroup />
+          <PartNumber>3811.14</PartNumber>
+          <Orientation>0</Orientation>
+          <ActiveConnectionPointIndex>0</ActiveConnectionPointIndex>
+          <Altitude>0</Altitude>
+          <Connexions count="0" />
+        </Brick>
+      </Bricks>
+      <Groups />
+    </Layer>
+    <Layer type="brick" id="2">
+      <Name>Track</Name>
+      <Visible>true</Visible>
+      <Transparency>100</Transparency>
+      <HullProperties isVisible="false">
+        <hullColor>
+          <IsKnownColor>true</IsKnownColor>
+          <Name>Black</Name>
+        </hullColor>
+        <hullThickness>1</hullThickness>
+      </HullProperties>
+      <DisplayBrickElevation>false</DisplayBrickElevation>
+      <Bricks>
+        <Brick id="20">
+          <DisplayArea>
+            <X>0</X>
+            <Y>12</Y>
+            <Width>16</Width>
+            <Height>8</Height>
+          </DisplayArea>
+          <MyGroup />
+          <PartNumber>2865.8</PartNumber>
+          <Orientation>0</Orientation>
+          <ActiveConnectionPointIndex>0</ActiveConnectionPointIndex>
+          <Altitude>0</Altitude>
+          <Connexions count="2"><Connexion id="100"><LinkedTo></LinkedTo></Connexion><Connexion id="101"><LinkedTo>102</LinkedTo></Connexion></Connexions>
+        </Brick>
+        <Brick id="21">
+          <DisplayArea>
+            <X>16</X>
+            <Y>12</Y>
+            <Width>16</Width>
+            <Height>8</Height>
+          </DisplayArea>
+          <MyGroup />
+          <PartNumber>2865.8</PartNumber>
+          <Orientation>0</Orientation>
+          <ActiveConnectionPointIndex>0</ActiveConnectionPointIndex>
+          <Altitude>0</Altitude>
+          <Connexions count="2"><Connexion id="102"><LinkedTo>101</LinkedTo></Connexion><Connexion id="103"><LinkedTo></LinkedTo></Connexion></Connexions>
+        </Brick>
+      </Bricks>
+      <Groups />
+    </Layer>
+    <Layer type="brick" id="3">
+      <Name>Town</Name>
+      <Visible>true</Visible>
+      <Transparency>100</Transparency>
+      <HullProperties isVisible="false">
+        <hullColor>
+          <IsKnownColor>true</IsKnownColor>
+          <Name>Black</Name>
+        </hullColor>
+        <hullThickness>1</hullThickness>
+      </HullProperties>
+      <DisplayBrickElevation>false</DisplayBrickElevation>
+      <Bricks>
+        <Brick id="40">
+          <DisplayArea>
+            <X>36</X>
+            <Y>4</Y>
+            <Width>4</Width>
+            <Height>2</Height>
+          </DisplayArea>
+          <MyGroup />
+          <PartNumber>3001.4</PartNumber>
+          <Orientation>0</Orientation>
+          <ActiveConnectionPointIndex>0</ActiveConnectionPointIndex>
+          <Altitude>0</Altitude>
+          <Connexions count="0" />
+        </Brick>
+      </Bricks>
+      <Groups />
+    </Layer>
+    <Layer type="area" id="4">
+      <Name>Platform zone</Name>
+      <Visible>true</Visible>
+      <Transparency>40</Transparency>
+      <HullProperties isVisible="false">
+        <hullColor>
+          <IsKnownColor>true</IsKnownColor>
+          <Name>Black</Name>
+        </hullColor>
+        <hullThickness>1</hullThickness>
+      </HullProperties>
+      <AreaCellSize>8</AreaCellSize>
+      <Areas>
+        <Area>
+          <x>5</x>
+          <y>0</y>
+          <color>4C228B22</color>
+        </Area>
+        <Area>
+          <x>5</x>
+          <y>1</y>
+          <color>4C228B22</color>
+        </Area>
+      </Areas>
+    </Layer>
+    <Layer type="text" id="5">
+      <Name>Labels</Name>
+      <Visible>true</Visible>
+      <Transparency>100</Transparency>
+      <HullProperties isVisible="false">
+        <hullColor>
+          <IsKnownColor>true</IsKnownColor>
+          <Name>Black</Name>
+        </hullColor>
+        <hullThickness>1</hullThickness>
+      </HullProperties>
+      <TextCells>
+        <TextCell>
+          <DisplayArea>
+            <X>40</X>
+            <Y>20</Y>
+            <Width>12</Width>
+            <Height>4</Height>
+          </DisplayArea>
+          <MyGroup />
+          <Text>Station square</Text>
+          <Orientation>0</Orientation>
+          <FontColor>
+            <IsKnownColor>true</IsKnownColor><Name>Black</Name>
+          </FontColor>
+          <Font>
+            <FontFamily>Arial</FontFamily>
+            <Size>10</Size>
+            <Style>Regular</Style>
+          </Font>
+          <TextAlignment>Center</TextAlignment>
+        </TextCell>
+      </TextCells>
+      <Groups />
+    </Layer>
+    <Layer type="ruler" id="6">
+      <Name>Measures</Name>
+      <Visible>true</Visible>
+      <Transparency>100</Transparency>
+      <HullProperties isVisible="false">
+        <hullColor>
+          <IsKnownColor>true</IsKnownColor>
+          <Name>Black</Name>
+        </hullColor>
+        <hullThickness>1</hullThickness>
+      </HullProperties>
+      <RulerItems>
+        <LinearRuler>
+          <DisplayArea>
+            <X>38</X>
+            <Y>1</Y>
+            <Width>18</Width>
+            <Height>8</Height>
+          </DisplayArea>
+          <MyGroup />
+          <Color>
+            <IsKnownColor>true</IsKnownColor><Name>Black</Name>
+          </Color>
+          <LineThickness>2</LineThickness>
+          <DisplayDistance>true</DisplayDistance>
+          <DisplayUnit>false</DisplayUnit>
+          <GuidelineColor>
+            <IsKnownColor>true</IsKnownColor><Name>Gray</Name>
+          </GuidelineColor>
+          <GuidelineThickness>1</GuidelineThickness>
+          <GuidelineDashPattern />
+          <Unit>2</Unit>
+          <MeasureFont>
+            <FontFamily>Arial</FontFamily>
+            <Size>10</Size>
+            <Style>Regular</Style>
+          </MeasureFont>
+          <MeasureFontColor>
+            <IsKnownColor>true</IsKnownColor><Name>Black</Name>
+          </MeasureFontColor>
+          <Point1>
+            <X>38</X>
+            <Y>5</Y>
+          </Point1>
+          <Point2>
+            <X>56</X>
+            <Y>5</Y>
+          </Point2>
+          <AttachedBrick1>40</AttachedBrick1>
+          <AttachedBrick2>0</AttachedBrick2>
+          <OffsetDistance>0</OffsetDistance>
+          <AllowOffset>true</AllowOffset>
+        </LinearRuler>
+      </RulerItems>
+      <Groups />
+    </Layer>
+  </Layers>
+</Map>

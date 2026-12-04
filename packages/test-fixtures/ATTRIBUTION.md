@@ -2176,6 +2176,7 @@ BlueBrick `.bbm` layouts read by the `.bbm` reader's tests, listed in `packages/
 
 | File | Author | License | License text | Source | SHA-256 |
 |---|---|---|---|---|---|
+| `packages/test-fixtures/bluebrick/club-square.bbm` | Brick Railroad | this repository's terms |  | written for this repository from LDraw part numbers 3811, 2865 and 3001 | `caba7e16f14d0acad3b449603729adf989c29920469a58e703a34e162583936c` |
 | `packages/test-fixtures/bluebrick/club-town.bbm` | Brick Railroad | this repository's terms |  | written for this repository from LDraw part numbers 3811 and 3001 and OMR set 7936-1 | `419cdb4ba33e05e28ef84248464b0d55d23869f6e62e3e6ef806064c5f0ce523` |
 | `packages/test-fixtures/bluebrick/fordyce-2026.bbm` | Aaron Kimbrell (ArkLUG) | AGPL-3.0 (the repository's LICENSE; its fixtures README says GPL-3.0) | `packages/test-fixtures/bluebrick/licenses/AGPL-3.0.txt` | https://github.com/collaborative-brick-layout-designer/web/blob/73b6e6948f204556d3571b53deafa2ac8209501c/packages/bbm/tests/fixtures/fordyce-2026.bbm | `18c8bb76e4f5ed96e1d9ada7b7d36731953c661b2731e769783b7f2a44811d9d` |
 | `packages/test-fixtures/bluebrick/queue.bbm` | mirabilos (Thorsten Glaser), licensor Deutsche Telekom LLCTO | GPL-2.0 (the repository's COPYING; janz/ is "GPLv2, same as the Linux kernel") | `packages/test-fixtures/bluebrick/licenses/GPL-2.0.txt` | https://github.com/qvest-digital/sch_jens/blob/8a216612cb1ec77eb5346c53bec8ad296d0dcb90/janz/queue.bbm | `686d74bba8ccaf17c92c0529cb9af2cd6a74b572a27ec03f1a1e30bbe8d8abf8` |

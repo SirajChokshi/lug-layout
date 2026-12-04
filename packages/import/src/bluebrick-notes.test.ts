@@ -216,7 +216,14 @@ it("a synthetic yard of official parts brings its zones, hidden layer, turned la
       dx: (16 - 16.25) * STUD,
       dz: (28 - 27.625) * STUD,
     },
-    { kind: "detached", layer: 5, item: 0, end: "from", brick: { layer: 2, brick: 0 } },
+    {
+      kind: "detached",
+      layer: 5,
+      item: 0,
+      note: 3,
+      end: "from",
+      brick: { layer: 2, brick: 0 },
+    },
     { kind: "circularRuler", layer: 5, item: 1 },
   ]);
 });

@@ -1,4 +1,4 @@
-import type { PlacementPose } from "@brr/domain";
+import type { NoteBody, PlacementPose } from "@brr/domain";
 import {
   QUARTER_TURN_16,
   STUD_LDU,
@@ -16,6 +16,7 @@ import {
   type Zeta16,
 } from "@brr/math";
 import type { WorldBox } from "@brr/render";
+import type { RulerEndV2 } from "@brr/schema/world";
 import { quarterTurned } from "./turn.ts";
 
 export const QUAD_FLOATS = 8;
@@ -82,6 +83,30 @@ export function turnedAbout<P extends PlacementPose>(
 
 function latticeZeta16(x: number, z: number): Zeta16 {
   return zeta16([BigInt(x / STUD_LDU), 0n, 0n, 0n, BigInt(z / STUD_LDU), 0n, 0n, 0n]);
+}
+
+function endTranslated(end: RulerEndV2, dx: number, dz: number): RulerEndV2 {
+  return end.on === "point" ? { ...end, x: end.x + dx, z: end.z + dz } : end;
+}
+
+export function noteTranslated(note: NoteBody, dx: number, dz: number): NoteBody {
+  switch (note.kind) {
+    case "zone":
+      return { ...note, outline: note.outline.map(([x, z]) => [x + dx, z + dz]) };
+    case "text":
+    case "legend":
+      return { ...note, x: note.x + dx, z: note.z + dz };
+    case "ruler":
+      return {
+        ...note,
+        from: endTranslated(note.from, dx, dz),
+        to: endTranslated(note.to, dx, dz),
+      };
+    default: {
+      const unhandled: never = note;
+      throw new Error(`unhandled note ${String(unhandled)}`);
+    }
+  }
 }
 
 export function pieceTranslated(pose: Pose16, dx: number, dz: number): Pose16 {

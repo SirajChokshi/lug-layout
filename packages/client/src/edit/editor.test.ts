@@ -154,6 +154,7 @@ import type {
   StudioSource,
 } from "@brr/import";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
+import type { ModelFileInput } from "./world-session.ts";
 import {
   ANNOTATION_SERVICE,
   BOM_SERVICE,
@@ -20279,6 +20280,188 @@ it("names the same model in a stud refusal however the world was reached: a user
   };
   expect([asBuilt, await shown()]).toEqual([expected, expected]);
 }, 180_000);
+
+const BLUEBRICK_FIXTURES = new URL("../../../test-fixtures/bluebrick/", import.meta.url);
+
+async function blueBrickMap(name: string): Promise<ModelFileInput> {
+  return { name, bytes: new Uint8Array(await readFile(new URL(name, BLUEBRICK_FIXTURES))) };
+}
+
+const BLUEBRICK_TOWN_BRICK: Ground = [760, 100];
+const HELD_NOTES_DONT_TURN =
+  "Can't turn while held: this map's notes don't turn. Drop it, then turn its parts.";
+
+async function heldBlueBrickSquare() {
+  const started = await startImportingEditor();
+  const { editor, backend } = started;
+  const held = await editor.importBlueBrickFile(await blueBrickMap("club-square.bbm"));
+  backend.aim(OPEN_TABLE_X, 400);
+  await vi.waitFor(
+    () => {
+      editor.pointerMove(0, 0);
+      const gesture = editor.snapshot().gesture;
+      expect(gesture?.kind === "paste" ? gesture.refusal : "not held").toBeNull();
+    },
+    { timeout: 60_000 },
+  );
+  return { ...started, held, notice: editor.snapshot().modelImport };
+}
+
+async function drop(editor: IEditor): Promise<void> {
+  editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+}
+
+function landedAsDrawn(editor: IEditor, container: Container) {
+  const layers = container.get(LAYER_SERVICE).table();
+  const annotations = container.get(ANNOTATION_SERVICE);
+  const { refs, placements, laidTrack } = editor.dump();
+  const town = placements.refId.findIndex((refId) => refs[refId]?.startsWith("import:"));
+  const dx = (placements.x[town] ?? 0) - BLUEBRICK_TOWN_BRICK[0];
+  const dz = (placements.z[town] ?? 0) - BLUEBRICK_TOWN_BRICK[1];
+  const layerName = (id: number | undefined) => layers.layer(id ?? -1)?.name;
+  const point = (x: number, z: number) => [x - dx, z - dz];
+  return {
+    shiftStuds: [dx / STUD, dz / STUD],
+    placements: placements.refId.map((refId, i) => [
+      refs[refId]?.startsWith("import:") ? "imported 3001" : refs[refId],
+      ...point(placements.x[i] ?? 0, placements.z[i] ?? 0),
+      placements.rot[i],
+      layerName(placements.layer[i]),
+    ]),
+    track: laidTrack.map(({ ref, position, heading, layer }) => [
+      ref,
+      Number(position[0]) - dx / STUD,
+      Number(position[4]) - dz / STUD,
+      heading,
+      layerName(layer),
+    ]),
+    notes: annotations.notes().map(({ id, note }) => {
+      const span = annotations.rulerSpan(id);
+      const at =
+        note.kind === "zone"
+          ? note.outline.map(([x, z]) => point(x, z))
+          : note.kind === "ruler" && span
+            ? [point(span.ax, span.az), point(span.bx, span.bz)]
+            : note.kind === "text" || note.kind === "legend"
+              ? [point(note.x, note.z)]
+              : [];
+      return [note.kind, layerName(note.layer), at];
+    }),
+  };
+}
+
+const CLUB_SQUARE_AS_DRAWN = {
+  placements: [
+    ["ldraw:3811@2", 320, 320, 0, "Baseplates"],
+    ["ldraw:3811@2", 960, 320, 0, "Baseplates"],
+    ["imported 3001", 760, 100, 0, "Town"],
+  ],
+  track: [
+    ["ldraw:74746", 0, 16, 0, "Track"],
+    ["ldraw:74746", 16, 16, 0, "Track"],
+  ],
+  notes: [
+    [
+      "zone",
+      "Platform zone",
+      [
+        [800, 0],
+        [960, 0],
+        [960, 320],
+        [800, 320],
+      ],
+    ],
+    ["text", "Labels", [[920, 440]]],
+    [
+      "ruler",
+      "Measures",
+      [
+        [760, 100],
+        [1120, 100],
+      ],
+    ],
+  ],
+};
+
+describe("BlueBrick maps", () => {
+  it("hold a map as one paste: parts and track on the map's own new layers, every note moved by exactly the drop's whole-stud shift, a palette part in a colour it isn't offered in reported and never imported, and one undo takes it all back", async () => {
+    const { editor, container, held, notice } = await heldBlueBrickSquare();
+    const layersBefore = container
+      .get(LAYER_SERVICE)
+      .table()
+      .layers.map(({ name }) => name);
+    const depth = editor.snapshot().history.undoDepth;
+
+    await drop(editor);
+    const landed = landedAsDrawn(editor, container);
+    const imports = editor.dump().refs.filter((ref) => ref.startsWith("import:"));
+    const steps = editor.snapshot().history.undoDepth - depth;
+    editor.undo(0);
+
+    expect(held).toBe(true);
+    expect(notice?.reason).toBe(
+      "Left out: 3811.14 (1): colour not offered (Yellow). The map's event details weren't applied: Station square, Example LUG, 2026-12-02.",
+    );
+    expect(landed).toEqual({ shiftStuds: [96, 4], ...CLUB_SQUARE_AS_DRAWN });
+    expect(imports).toHaveLength(1);
+    expect(steps).toBe(1);
+    expect(editor.dump().placements.refId).toEqual([]);
+    expect(editor.dump().laidTrack).toEqual([]);
+    expect(container.get(ANNOTATION_SERVICE).notes()).toEqual([]);
+    expect(
+      container
+        .get(LAYER_SERVICE)
+        .table()
+        .layers.map(({ name }) => name),
+    ).toEqual(layersBefore);
+  }, 240_000);
+
+  it("refuse to turn a held map that carries notes, with the reason, and change nothing", async () => {
+    const { editor, container } = await heldBlueBrickSquare();
+    const before = editor.snapshot().gesture;
+
+    editor.rotate(0);
+    const turned = editor.snapshot().gesture;
+    await drop(editor);
+
+    expect(turned).toEqual({ ...before, refusal: HELD_NOTES_DONT_TURN });
+    expect(landedAsDrawn(editor, container)).toEqual({
+      shiftStuds: [96, 4],
+      ...CLUB_SQUARE_AS_DRAWN,
+    });
+  }, 240_000);
+
+  it("attach a ruler end drawn on a part to that part, so it follows the part after the drop", async () => {
+    const { editor, backend, container } = await heldBlueBrickSquare();
+    await drop(editor);
+    const annotations = container.get(ANNOTATION_SERVICE);
+    const dropped = landedAsDrawn(editor, container).notes.find(([kind]) => kind === "ruler")?.[2];
+    const brick = editor.dump().placements;
+    const town = brick.refId.findIndex((refId) => editor.dump().refs[refId]?.startsWith("import:"));
+
+    selectAt(editor, backend, brick.x[town] ?? 0, brick.z[town] ?? 0);
+    editor.moveSelectionBy(200, 0, 0);
+    const moved = rulerSpans(annotations);
+
+    expect(dropped).toEqual([
+      [760, 100],
+      [1120, 100],
+    ]);
+    expect(moved).toEqual([
+      {
+        from: "model",
+        to: "point",
+        span: {
+          ax: (brick.x[town] ?? 0) + 200,
+          az: brick.z[town] ?? 0,
+          bx: (brick.x[town] ?? 0) + 360,
+          bz: brick.z[town] ?? 0,
+        },
+      },
+    ]);
+  }, 240_000);
+});
 
 const MY_PLAZA_MODULE = [
   "0 My plaza module",

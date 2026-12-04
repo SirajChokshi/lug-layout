@@ -15,7 +15,12 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "r
 import { downloadBlob } from "./download.ts";
 import { ImportReportDetails } from "./import-report.tsx";
 import { RealElementsRow } from "./real-elements-row.tsx";
-import { LAYOUT_FILE_ACCEPT, MODEL_FILE_ACCEPT, importModelFiles } from "./model-files.ts";
+import {
+  BLUEBRICK_FILE_ACCEPT,
+  LAYOUT_FILE_ACCEPT,
+  MODEL_FILE_ACCEPT,
+  importModelFiles,
+} from "./model-files.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
@@ -175,6 +180,7 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
   const importInput = useRef<HTMLInputElement>(null);
   const modelInput = useRef<HTMLInputElement>(null);
   const layoutInput = useRef<HTMLInputElement>(null);
+  const blueBrickInput = useRef<HTMLInputElement>(null);
   const { world, worlds, storageError, readOnly } = snapshot;
   const ready = snapshot.status === "ready" && world !== null;
   const stored = ready && storageError === null;
@@ -213,6 +219,20 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
     void file
       .arrayBuffer()
       .then((buffer) => editor.importLayoutFile({ name: file.name, bytes: new Uint8Array(buffer) }))
+      .finally(() => {
+        input.value = "";
+      });
+  };
+
+  const onImportBlueBrick = (event: ChangeEvent<HTMLInputElement>): void => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    void file
+      .arrayBuffer()
+      .then((buffer) =>
+        editor.importBlueBrickFile({ name: file.name, bytes: new Uint8Array(buffer) }),
+      )
       .finally(() => {
         input.value = "";
       });
@@ -355,6 +375,21 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
           accept={LAYOUT_FILE_ACCEPT}
           aria-label="Import an LDraw file's submodels as a layout (.ldr, .mpd)"
           onChange={onImportLayout}
+        />
+        <button
+          type="button"
+          disabled={!ready || readOnly || modelImport?.status === "importing"}
+          onClick={() => blueBrickInput.current?.click()}
+        >
+          Import BlueBrick map
+        </button>
+        <input
+          ref={blueBrickInput}
+          className="world-import bluebrick-file-import"
+          type="file"
+          accept={BLUEBRICK_FILE_ACCEPT}
+          aria-label="Import a BlueBrick map (.bbm)"
+          onChange={onImportBlueBrick}
         />
       </div>
       {modelImport && <ModelImportStatus editor={editor} view={modelImport} readOnly={readOnly} />}
