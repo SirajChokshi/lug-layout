@@ -69,7 +69,12 @@ import { ShellModeSwitch, ShellSection } from "./shell-mode.tsx";
 import { SidePanel } from "./side-panel.tsx";
 import { Toasts } from "./toasts.tsx";
 import { SwitchLevers } from "./switch-levers.tsx";
-import { TrackExtendPanel, TrackHeightPanel, TrackLoopsPanel } from "./track-panel.tsx";
+import {
+  TrackBrushPanel,
+  TrackExtendPanel,
+  TrackHeightPanel,
+  TrackLoopsPanel,
+} from "./track-panel.tsx";
 import { usePlaySnapshot } from "./use-play.ts";
 import { ShortcutSheet } from "./shortcut-sheet.tsx";
 import { ToolHud } from "./tool-hud.tsx";
@@ -427,6 +432,7 @@ export function EditorApp({
             revealed={layersRevealed}
           />
           <NotePanel editor={editor} notes={notes} snapshot={snapshot} />
+          <TrackBrushPanel editor={editor} snapshot={snapshot} />
           <TrackHeightPanel editor={editor} snapshot={snapshot} />
           <TrackExtendPanel editor={editor} snapshot={snapshot} />
           <TrackLoopsPanel editor={editor} snapshot={snapshot} />
@@ -469,6 +475,7 @@ export function EditorApp({
             ready={snapshot.status === "ready"}
             readOnly={snapshot.readOnly}
             armedType={snapshot.armedTable?.typeId ?? null}
+            drawingAisles={snapshot.drawingAisles}
           />
           {snapshot.status === "ready" && (
             <BomPanel

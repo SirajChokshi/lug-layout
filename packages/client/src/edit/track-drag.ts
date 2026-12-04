@@ -119,9 +119,14 @@ export type SupportedPiece = (
   studlessTops: TrackClearance,
 ) => boolean;
 
+const CROSSES_UNNAMED_PIECE: TrackBlock = { code: TRACK_REASON.crossesPiece, subjects: [] };
+
 export class DragField {
   readonly clearance = new TrackClearance();
   readonly support: SupportSite;
+  private readonly pieceBlocks = new Map<number, TrackBlock>();
+  private readonly rectBlocks = new Map<number, TrackBlock>();
+  private readonly outlineBlocks = new Map<number, TrackBlock>();
   private readonly pieceIds: Int32Array;
   private readonly placementOfId: Int32Array;
   private readonly rectBase: number;
@@ -201,22 +206,41 @@ export class DragField {
     const top = studlessTopOf(blocker);
     if (top !== NO_OBSTACLE) return this.modelBlock(this.studlessRectOf[top] ?? -1);
     if (blocker < 0) return null;
-    if (blocker < this.rectBase) {
-      const index = this.placementOf(blocker);
-      const subjects = index === null ? [] : [trackPieceSubject(index, this.pieceName(index))];
-      return { code: TRACK_REASON.crossesPiece, subjects };
-    }
+    if (blocker < this.rectBase) return this.pieceBlock(this.placementOf(blocker));
     const rect = blocker - this.rectBase;
     if (rect < this.solidRectOf.length) return this.modelBlock(this.solidRectOf[rect] ?? -1);
     const owner = this.obstacles.outlineOwners[rect - this.solidRectOf.length] ?? -1;
-    return this.ownedBlock(TRACK_REASON.runsInto, owner);
+    let block = this.outlineBlocks.get(owner);
+    if (!block) {
+      block = this.ownedBlock(TRACK_REASON.runsInto, owner);
+      this.outlineBlocks.set(owner, block);
+    }
+    return block;
+  }
+
+  private pieceBlock(index: number | null): TrackBlock {
+    if (index === null) return CROSSES_UNNAMED_PIECE;
+    let block = this.pieceBlocks.get(index);
+    if (!block) {
+      block = {
+        code: TRACK_REASON.crossesPiece,
+        subjects: [trackPieceSubject(index, this.pieceName(index))],
+      };
+      this.pieceBlocks.set(index, block);
+    }
+    return block;
   }
 
   private modelBlock(rect: number): TrackBlock {
-    const owner = this.obstacles.owners[rect] ?? -1;
-    const code =
-      this.obstacles.unseated[rect] === 1 ? TRACK_REASON.onStudlessTop : TRACK_REASON.runsInto;
-    return this.ownedBlock(code, owner);
+    let block = this.rectBlocks.get(rect);
+    if (!block) {
+      const owner = this.obstacles.owners[rect] ?? -1;
+      const code =
+        this.obstacles.unseated[rect] === 1 ? TRACK_REASON.onStudlessTop : TRACK_REASON.runsInto;
+      block = this.ownedBlock(code, owner);
+      this.rectBlocks.set(rect, block);
+    }
+    return block;
   }
 
   private ownedBlock(

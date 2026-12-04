@@ -63,8 +63,25 @@ const NO_BAND: SupportBand = { obstacles: NO_TRACK_OBSTACLES, pending: false };
 const NO_SHARED_OUTLINES: SharingOutlines = [];
 const UNSUPPORTED: SupportedPiece = () => false;
 
-function bandKey(lowPlates: number, highPlates: number): string {
-  return `${lowPlates}:${highPlates}`;
+class BandTable<T> {
+  private readonly byLow = new Map<number, Map<number, T>>();
+
+  get(lowPlates: number, highPlates: number): T | undefined {
+    return this.byLow.get(lowPlates)?.get(highPlates);
+  }
+
+  set(lowPlates: number, highPlates: number, value: T): void {
+    let byHigh = this.byLow.get(lowPlates);
+    if (!byHigh) {
+      byHigh = new Map();
+      this.byLow.set(lowPlates, byHigh);
+    }
+    byHigh.set(highPlates, value);
+  }
+
+  clear(): void {
+    this.byLow.clear();
+  }
 }
 
 function sameSupportBand(a: SupportBand, b: SupportBand): boolean {
@@ -91,9 +108,9 @@ function builtFrom(built: BuiltBand, support: SupportBand, outlines: SharingOutl
 
 export class TrackBands {
   private source: SupportBandAt = () => NO_BAND;
-  private readonly layingBands = new Map<string, LayingSlots>();
-  private readonly reachedBands = new Map<string, ReachedBand>();
-  private readonly solidBands = new Map<string, DragField>();
+  private readonly layingBands = new BandTable<LayingSlots>();
+  private readonly reachedBands = new BandTable<ReachedBand>();
+  private readonly solidBands = new BandTable<DragField>();
   private changes = 0;
 
   constructor(
@@ -137,8 +154,7 @@ export class TrackBands {
   }
 
   laying(lowPlates: number, highPlates: number): LayingBand {
-    const key = bandKey(lowPlates, highPlates);
-    const slots = this.layingBands.get(key);
+    const slots = this.layingBands.get(lowPlates, highPlates);
     if (slots && slots.last.cachedAt === this.changes) return slots.last.band;
     const support = this.source(lowPlates, highPlates, null);
     const outlines = this.sharingHeight(lowPlates, highPlates);
@@ -152,7 +168,7 @@ export class TrackBands {
       outlines,
       cachedAt: this.changes,
     };
-    this.layingBands.set(key, { last: built, previous: slots?.last ?? null });
+    this.layingBands.set(lowPlates, highPlates, { last: built, previous: slots?.last ?? null });
     return built.band;
   }
 
@@ -174,17 +190,16 @@ export class TrackBands {
   }
 
   reaching(lowPlates: number, highPlates: number, planBoxes: Float64Array): LayingBand {
-    const key = bandKey(lowPlates, highPlates);
-    const whole = this.layingBands.get(key)?.last;
+    const whole = this.layingBands.get(lowPlates, highPlates)?.last;
     if (whole && whole.cachedAt === this.changes) return whole.band;
-    const known = this.reachedBands.get(key);
+    const known = this.reachedBands.get(lowPlates, highPlates);
     if (known?.reach.covers(planBoxes)) return known.band;
     const reach = known ? known.reach.with(planBoxes) : PlanReach.of(planBoxes);
     const band = this.bandOf(
       this.source(lowPlates, highPlates, reach),
       this.sharingHeight(lowPlates, highPlates),
     );
-    this.reachedBands.set(key, { reach, band });
+    this.reachedBands.set(lowPlates, highPlates, { reach, band });
     return band;
   }
 
@@ -203,12 +218,11 @@ export class TrackBands {
   }
 
   solid(lowPlates: number, highPlates: number): DragField {
-    const key = bandKey(lowPlates, highPlates);
-    const known = this.solidBands.get(key);
+    const known = this.solidBands.get(lowPlates, highPlates);
     if (known) return known;
     const outlines = this.sharingHeight(lowPlates, highPlates);
     const field = new DragField(outlines, NO_TRACK_OBSTACLES, UNSUPPORTED, this.pieceName);
-    this.solidBands.set(key, field);
+    this.solidBands.set(lowPlates, highPlates, field);
     return field;
   }
 

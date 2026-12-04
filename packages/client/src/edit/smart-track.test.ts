@@ -347,6 +347,61 @@ it(
   TIMEOUT_MS,
 );
 
+function plasticPicked(layout: TrackDrawing): string {
+  const plastic = layout.brushes().find((brush) => brush.system === "ldraw:53401");
+  if (!plastic || !layout.useBrush(plastic.id))
+    throw new Error("no brush draws the plastic system");
+  return plastic.id;
+}
+
+function plasticOnly(laid: ReadonlyArray<string>): ReadonlyArray<string> {
+  return laid.filter((id) => id !== "ldraw:53401" && id !== "ldraw:53400");
+}
+
+it(
+  "with the RC / Powered Up system picked, smart track still lays the catalog crossing across a laid 9V run and the catalog switch to branch off it, each joined exactly, and draws the rest of each run in that system",
+  async () => {
+    const crossing = drawing(true);
+    layLine(crossing, [0, 0], 0, LINE_STRAIGHTS);
+    const crossingBrush = plasticPicked(crossing);
+    const crossed = stroke(
+      crossing,
+      polyline([
+        [64.4, -44],
+        [65.1, 0],
+        [63.6, 44],
+      ]),
+    );
+    const branching = drawing(true);
+    layLine(branching, [0, 0], 0, LINE_STRAIGHTS);
+    plasticPicked(branching);
+    const branched = stroke(
+      branching,
+      polyline([
+        [40, 0.5],
+        [70, 10],
+        [110, 40],
+      ]),
+    );
+    const drawnAcross = crossed.laid.filter((id) => !isCrossing(id));
+    const drawnOff = branched.laid.filter((id) => !isTurnout(id));
+
+    expect(crossing.activeBrush?.id).toBe(crossingBrush);
+    expect(crossed.laid.filter(isCrossing)).toEqual(["ldraw:32087"]);
+    expect(drawnAcross.length).toBeGreaterThan(0);
+    expect(plasticOnly(drawnAcross)).toEqual([]);
+    expect(endsJoinedOrOpen(crossing, allPieces(crossing))).toEqual([]);
+    expect(crossing.openEnds()).toHaveLength(4);
+    expect(branched.view).toMatchObject({ replaces: 2, noFit: false, blocked: null });
+    expect(laidTurnouts(branching)).toHaveLength(1);
+    expect(drawnOff.length).toBeGreaterThan(0);
+    expect(plasticOnly(drawnOff)).toEqual([]);
+    expect(endsJoinedOrOpen(branching, allPieces(branching))).toEqual([]);
+    expect(branching.openEnds()).toHaveLength(3);
+  },
+  TIMEOUT_MS,
+);
+
 it(
   "crosses both lines of a double track a straight apart, and stops short saying no part fits where the second line is out of step",
   async () => {
