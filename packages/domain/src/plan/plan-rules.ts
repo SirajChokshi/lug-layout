@@ -290,9 +290,33 @@ function footprintIssues(region: PlanRegion): PlanIssue[] {
   return issues;
 }
 
+const frameValues: number[] = [];
+
+function pushRectValues(rect: LduRect): void {
+  frameValues.push(rect.minX, rect.minZ, rect.maxX, rect.maxZ);
+}
+
 function frameFor(box: LduRect, tables: ReadonlyArray<LduRect>, extra: number): ExactFrame {
-  const values = [box, ...tables].flatMap((r) => [r.minX, r.minZ, r.maxX, r.maxZ]);
-  return new ExactFrame([...values, extra]);
+  frameValues.length = 0;
+  pushRectValues(box);
+  for (const table of tables) pushRectValues(table);
+  frameValues.push(extra);
+  return new ExactFrame(frameValues);
+}
+
+function insideOneSurface(box: LduRect, surfaces: ReadonlyArray<LduRect>): boolean {
+  if (!(box.minX < box.maxX && box.minZ < box.maxZ)) return false;
+  for (const surface of surfaces) {
+    if (
+      box.minX >= surface.minX &&
+      box.minZ >= surface.minZ &&
+      box.maxX <= surface.maxX &&
+      box.maxZ <= surface.maxZ
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function isFiniteRect(rect: LduRect): boolean {
@@ -321,6 +345,7 @@ function offTableIssue(
   surfaces: ReadonlyArray<LduRect>,
   limitMm: number,
 ): PlanIssue | null {
+  if (limitMm >= 0 && insideOneSurface(placement.box, surfaces)) return null;
   const limitLdu = lduFromMm(limitMm);
   const frame = frameFor(placement.box, surfaces, limitLdu);
   const box = frame.rect(placement.box);

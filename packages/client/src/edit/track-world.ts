@@ -419,8 +419,9 @@ export class TrackWorld implements ITrackWorld {
   carriedTrackAt(placeable: Placeable, at: PlanPose): CarriedTrackParts | null {
     const drawing = this.track;
     const carried = this.modelTrack(placeable);
+    if (!drawing || !carried || carried.pieces.length === 0) return null;
     const frame = latticeFrame(at.x, at.z, at.rot);
-    if (!drawing || !carried || !frame) return null;
+    if (!frame) return null;
     const catalogSize = this.trackCatalog?.pieces.length ?? 0;
     const outlined = heldPieces(carried, frame, 0).filter(
       (piece) => piece.catalogIndex < catalogSize,
