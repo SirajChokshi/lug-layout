@@ -321,11 +321,11 @@ export function BomPanel({
         </button>
       </div>
       {error && <p className="error">{error}</p>}
-      {bom && (
-        <>
-          <UnloadedLines lines={bom.unloaded} />
-          <LeftOutLines lines={bom.leftOut} />
-          {bom.shopping && <ShoppingLines list={bom.shopping} thumbnails={thumbnails} />}
+      {bom && <UnloadedLines lines={bom.unloaded} />}
+      {bom && <LeftOutLines lines={bom.leftOut} />}
+      {bom?.shopping && <ShoppingLines list={bom.shopping} thumbnails={thumbnails} />}
+      <div role="status">
+        {bom && (
           <dl>
             <div>
               <dt>Placements</dt>
@@ -346,6 +346,10 @@ export function BomPanel({
               <dd>{catalogText(bom.bricklink)}</dd>
             </div>
           </dl>
+        )}
+      </div>
+      {bom && (
+        <>
           {bom.tables && <BomTables needs={bom.tables} />}
           <PartsListDownloads title="Whole list" files={bom.files} stem={bom.name} />
           {bom.rebrickable.custom.length > 0 && (
