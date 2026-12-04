@@ -18,7 +18,6 @@ import {
   pointInRoom,
   regionHolds,
   BomCounter,
-  WORLD_TRACK_FRAME,
   countPlacements,
   PlacedCounts,
   EditHistory,
@@ -212,13 +211,12 @@ import {
   type IPlaceableCatalog,
   type SkippedCatalogModel,
 } from "../catalog/placeable-catalog.ts";
+import type { HeldTrackPose } from "../connect/held-track-turn.ts";
 import {
   heldOpenEnds,
   heldPieces,
-  heldRuns,
   latticeFrame,
   latticeFrameJoining,
-  type FramedTrackPiece,
 } from "../connect/model-track-ends.ts";
 import { partBoxes } from "../connect/part-boxes.ts";
 import { FRAME_OFFSET_INTS, FrameSnap } from "../connect/frame-snap.ts";
@@ -1234,7 +1232,6 @@ function markerBox(segment: RoadEdgeSegment): EdgeMarker["box"] {
   }
 }
 const REFUSED_SEAT_LIFT_LDU = BRICK_LDU;
-const NO_HELD_TRACK: ReadonlyArray<FramedTrackPiece> = [];
 const NO_LAID_ENDS: ReadonlyArray<TrackEnd> = [];
 const NO_END_TARGETS: ReadonlyArray<number> = [];
 
@@ -2262,6 +2259,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly tileModels: PlacedModel[] = [];
   private readonly restingTop = new Float64Array(1);
   private readonly solidProbe: SolidProbe = { placeable: null, x: 0, z: 0, rot: 0, yPlates: 0 };
+  private readonly heldTrackPose: HeldTrackPose = { turn: null, xStuds: 0, zStuds: 0, yPlates: 0 };
   private readonly probeSeatsStud = (cellX: number, cellZ: number, baseLdu: number): boolean => {
     const { placeable, x, z, rot, yPlates } = this.solidProbe;
     return (
@@ -5639,17 +5637,16 @@ export class Editor implements IEditor, IEditedWorld {
   ): TrackBlockView | null {
     const drawing = this.trackWorld.drawing();
     if (!drawing) return null;
-    const track = this.trackWorld.modelTrack(placeable);
-    const carried = track && (track.pieces.length > 0 || track.runs.length > 0) ? track : null;
-    const frame = carried ? latticeFrame(x, z, rot) : null;
-    const pieces =
-      carried && frame
-        ? [
-            ...heldPieces(carried, frame, yPlates),
-            ...heldRuns(carried, frame, yPlates, WORLD_TRACK_FRAME.id + 1),
-          ]
-        : NO_HELD_TRACK;
-    if (pieces.length === 0 && drawing.pieceCount + this.trackWorld.carriedModels().length === 0) {
+    const held = this.heldTrackPose;
+    held.xStuds = x / STUD_LDU;
+    held.zStuds = z / STUD_LDU;
+    held.yPlates = yPlates;
+    held.turn =
+      Number.isInteger(held.xStuds) && Number.isInteger(held.zStuds)
+        ? this.trackWorld.heldTrackTurn(placeable, rot)
+        : null;
+    const heldPieceCount = held.turn?.pieces ?? 0;
+    if (heldPieceCount === 0 && drawing.pieceCount + this.trackWorld.carriedModels().length === 0) {
       return null;
     }
     this.trackWorld.ensureObstacles();
@@ -5661,7 +5658,7 @@ export class Editor implements IEditor, IEditedWorld {
     probe.yPlates = yPlates;
     return drawing.modelBlocker(
       this.solidRectsIn,
-      pieces,
+      held,
       skip.moving,
       skip.owners,
       this.probeSeatsStud,
