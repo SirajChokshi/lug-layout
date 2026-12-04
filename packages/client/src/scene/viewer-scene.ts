@@ -11,9 +11,11 @@ import {
 import type { BundleLod, ModelSection } from "@brr/schema/bundle";
 import {
   COLOR_CHANNELS,
+  finishIndexOf,
   type ChunkInstances,
   type ISceneBackend,
   type LdrawColor,
+  type PaletteColors,
   type PartPalette,
 } from "@brr/render";
 
@@ -112,32 +114,48 @@ export class ColorTable {
   toSrgb(): Uint8Array {
     const lookup = ldrawColors(this.bundle);
     const srgb = new Uint8Array(this.codes.length * COLOR_CHANNELS);
-    this.codes.forEach((code, i) => {
-      const value = ldrawColorOf(lookup, code).srgb;
-      srgb[i * COLOR_CHANNELS] = (value >> 16) & 0xff;
-      srgb[i * COLOR_CHANNELS + 1] = (value >> 8) & 0xff;
-      srgb[i * COLOR_CHANNELS + 2] = value & 0xff;
-    });
+    this.codes.forEach((code, i) => writeSrgb(srgb, i, ldrawColorOf(lookup, code).srgb));
     return srgb;
+  }
+
+  toPaletteColors(): PaletteColors {
+    const entries = new Map(this.bundle.colors.map((c) => [c.code, c]));
+    const count = this.codes.length;
+    const finish = new Uint8Array(count);
+    const luminance = new Uint8Array(count);
+    const grainSrgb = new Uint8Array(count * COLOR_CHANNELS);
+    const grainFraction = new Float32Array(count);
+    this.codes.forEach((code, i) => {
+      const entry = isDirectColor(code) ? undefined : entries.get(code);
+      finish[i] = finishIndexOf(entry?.finish);
+      luminance[i] = entry?.luminance ?? 0;
+      const grain = entry?.material;
+      if (grain === undefined || grain.kind === "fabric") return;
+      writeSrgb(grainSrgb, i, srgbOf(grain.rgb));
+      grainFraction[i] = grain.fraction;
+    });
+    return {
+      srgb: this.toSrgb(),
+      alpha: this.toAlpha(),
+      edgeSrgb: this.toEdgeSrgb(),
+      finish,
+      luminance,
+      grainSrgb,
+      grainFraction,
+    };
   }
 
   toEdgeSrgb(): Uint8Array {
     const edges = new Map(
       this.bundle.colors.map(
-        (c) =>
-          [
-            c.code,
-            c.edge === undefined ? UNCOLOURED_EDGE_SRGB : Number.parseInt(c.edge.slice(1), 16),
-          ] as const,
+        (c) => [c.code, c.edge === undefined ? UNCOLOURED_EDGE_SRGB : srgbOf(c.edge)] as const,
       ),
     );
     const srgb = new Uint8Array(this.codes.length * COLOR_CHANNELS);
     this.codes.forEach((code, i) => {
       const value = isDirectColor(code) ? UNCOLOURED_EDGE_SRGB : edges.get(code);
       if (value === undefined) throw new Error(`LDraw colour ${code} is not in LDConfig`);
-      srgb[i * COLOR_CHANNELS] = (value >> 16) & 0xff;
-      srgb[i * COLOR_CHANNELS + 1] = (value >> 8) & 0xff;
-      srgb[i * COLOR_CHANNELS + 2] = value & 0xff;
+      writeSrgb(srgb, i, value);
     });
     return srgb;
   }
@@ -146,6 +164,16 @@ export class ColorTable {
     const lookup = ldrawColors(this.bundle);
     return Uint8Array.from(this.codes, (code) => ldrawColorOf(lookup, code).alpha);
   }
+}
+
+function srgbOf(hex: string): number {
+  return Number.parseInt(hex.slice(1), 16);
+}
+
+function writeSrgb(out: Uint8Array, index: number, srgb: number): void {
+  out[index * COLOR_CHANNELS] = (srgb >> 16) & 0xff;
+  out[index * COLOR_CHANNELS + 1] = (srgb >> 8) & 0xff;
+  out[index * COLOR_CHANNELS + 2] = srgb & 0xff;
 }
 
 export function ldrawColorOf(lookup: ReadonlyMap<number, LdrawColor>, code: number): LdrawColor {
@@ -157,10 +185,7 @@ export function ldrawColorOf(lookup: ReadonlyMap<number, LdrawColor>, code: numb
 
 export function ldrawColors(bundle: ColorSource): ReadonlyMap<number, LdrawColor> {
   const colors = new Map<number, LdrawColor>(
-    bundle.colors.map((c) => [
-      c.code,
-      { srgb: Number.parseInt(c.rgb.slice(1), 16), alpha: c.alpha },
-    ]),
+    bundle.colors.map((c) => [c.code, { srgb: srgbOf(c.rgb), alpha: c.alpha }]),
   );
   for (const part of bundle.parts) {
     for (const group of part.mesh.groups) {
@@ -185,9 +210,7 @@ function partPalette(
     detailed: { parts: bundle.parts, studPrimitives: bundle.studPrimitives },
     ...(far ? { far: { parts: far.parts, studPrimitives: far.studPrimitives } } : {}),
     ...(farModel ? { farModels: [farModel.mesh] } : {}),
-    colorsSrgb: colors.toSrgb(),
-    colorsAlpha: colors.toAlpha(),
-    colorsEdgeSrgb: colors.toEdgeSrgb(),
+    colors: colors.toPaletteColors(),
     ldrawColors: ldrawColors(bundle),
   };
 }

@@ -6,10 +6,12 @@ import {
   mainThreadModules,
   PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
+  roomOriginCentredOn,
   SHEET_SETS,
+  UNSTATED_OBSTACLE_KIND,
   type HeldItemView,
 } from "@brr/client";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement, useState, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -47,6 +49,14 @@ function addTableType(values: Readonly<Record<string, string>>): void {
     fireEvent.change(namedField(`new-table-type-${key}`), { target: { value } });
   }
   fireEvent.submit(screen.getByRole("form", { name: "New table type" }));
+}
+
+function inGroup(group: string, role: string, name: string): boolean {
+  return within(screen.getByRole("group", { name: group })).queryByRole(role, { name }) !== null;
+}
+
+function shownFields(role: string, name: string): number {
+  return screen.queryAllByRole(role, { name }).length;
 }
 
 function renderPanel(container: Container, held: HeldItemView | null = null): void {
@@ -238,6 +248,83 @@ it("renames the plan in place on Enter or blur, and keeps its name on Escape or 
   ]);
 });
 
+it("names each table, table type, obstacle and aisle's group after its own heading, so a field is that item's and not just the first one's", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  plans.drawTable({ minX: 0, minZ: 1280, maxX: 640, maxZ: 1920 });
+  const rect = { x: 0, z: 0, width: 400, depth: 400 };
+  plans.addVenueItem(planId, "obstacles", { name: "Pillar", rect, kind: UNSTATED_OBSTACLE_KIND });
+  plans.addVenueItem(planId, "aisles", { name: "Crew", rect, side: "crew" });
+  renderPanel(container);
+  addTableType({ name: "Club 6ft", widthMm: "1830", depthMm: "760" });
+
+  expect({
+    secondTableWidth: inGroup("2 · Table 2", "spinbutton", "Width in studs"),
+    pillarKind: inGroup("Pillar", "combobox", "Kind"),
+    crewSide: inGroup("Crew", "combobox", "Side"),
+    clubTableOwned: inGroup("Club 6ft", "spinbutton", "Owned"),
+    openPlanFile: inGroup("Plan files", "button", "Open plan file"),
+  }).toEqual({
+    secondTableWidth: true,
+    pillarKind: true,
+    crewSide: true,
+    clubTableOwned: true,
+    openPlanFile: true,
+  });
+});
+
+it("names the plan picker that appears once there are two plans", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  for (const [name, x] of [
+    ["Hall", 0],
+    ["Annex", 100_000],
+  ] as const) {
+    plans.createPlan({
+      name,
+      roomWidthMm: 4000,
+      roomDepthMm: 3000,
+      ...roomOriginCentredOn(x, 0, 4000, 3000),
+    });
+  }
+  renderPanel(container);
+
+  expect(
+    Array.from(
+      screen.getByRole("combobox", { name: "Active plan" }).querySelectorAll("option"),
+      (option) => option.textContent,
+    ),
+  ).toEqual(plans.plans().map((plan) => plan.name));
+});
+
+it("folds a plan list of more than 8 behind its count, keeps a list of up to 8 open, and opens a folded one on demand", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  const rect = { x: 0, z: 0, width: 400, depth: 400 };
+  for (let i = 0; i < 8; i += 1) {
+    plans.addTable(planId, { name: `Table ${i + 2}`, rect, heightMm: 750 });
+    plans.addVenueItem(planId, "aisles", { name: `Aisle ${i + 1}`, rect, side: "crew" });
+  }
+  renderPanel(container);
+  const folded = {
+    widths: shownFields("spinbutton", "Width in studs"),
+    aisles: shownFields("combobox", "Side"),
+  };
+  fireEvent.click(screen.getByText("9 tables"));
+
+  expect({
+    summaries: Array.from(document.querySelectorAll(".plan-items > summary"), (s) => s.textContent),
+    folded,
+    opened: shownFields("spinbutton", "Width in studs"),
+  }).toEqual({
+    summaries: ["9 tables", "8 aisles"],
+    folded: { widths: 0, aisles: 8 },
+    opened: 9,
+  });
+});
+
 it("puts the plan's checks right after its name, room fields and actions, ahead of the table library, the tables, the venue and the sheets", () => {
   const container = clientContainer();
   container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
@@ -422,7 +509,7 @@ it("warns under Tables owned for a library table placed more often than the club
   expect({ over, enough: tablesOwnedRow()?.textContent }).toEqual({
     over: {
       warnings: "1",
-      text: "1 warning Tables ownedShow table: 3 placed, 2 owned, 1 to get",
+      text: "1 warning Tables ownedWarning Show table: 3 placed, 2 owned, 1 to get",
     },
     enough: "ok Tables owned",
   });

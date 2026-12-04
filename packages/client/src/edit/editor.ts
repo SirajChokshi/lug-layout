@@ -1,6 +1,7 @@
 import {
   decodePlanGlyph,
   type BundleColor,
+  type BundleIndex,
   type BundleLod,
   type TrackPiece,
 } from "@brr/schema/bundle";
@@ -10,13 +11,19 @@ import type {
 } from "../layout/layout-kernel-installer.ts";
 import {
   INHERIT_COLOR,
+  LINK_PROGRESS,
   PART_BUNDLE_LOADER,
+  PartBundleUnreachable,
+  type ILinkProgress,
   type IPartBundleLoader,
   type ModelCells,
   type PartModelLattice,
 } from "@brr/catalog";
+import { RetryWait, retryDelayMs, watchSilence, type StartNotice } from "./bundle-reach.ts";
 import { NO_MESHES, type MeshProgress } from "./mesh-progress.ts";
 import {
+  pointInRoom,
+  regionHolds,
   BomCounter,
   WORLD_TRACK_FRAME,
   countPlacements,
@@ -28,6 +35,8 @@ import {
   PlanDelta,
   placementKeyText,
   RoadFit,
+  RoadMeeting,
+  UNNAMED_PARTNER,
   World,
   addShards,
   withoutUnresolved,
@@ -86,6 +95,7 @@ import {
   CandidatePoses,
   type ModelConnectors,
   type TrackEnd,
+  type UnloadedPoint,
 } from "@brr/domain";
 import {
   BRICK_LDU,
@@ -146,6 +156,7 @@ import type { LibraryImport } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import {
   notDrawnItems,
+  type UnloadedLine,
   type BomInput,
   type BomScope,
   type IBomSource,
@@ -178,6 +189,7 @@ import {
   WORLD_SESSION,
 } from "../tokens.ts";
 import { NOTHING_REBUILT, type ITrackWorld } from "./track-world.ts";
+import { PlacedSurroundings } from "./road-surroundings.ts";
 import type { ITrackPathSelection, TrackPathScope } from "./track-path-selection.ts";
 import {
   trackToolId,
@@ -278,6 +290,7 @@ import {
   type StudTotals,
   type ViewUpdate,
 } from "./placed-chunks.ts";
+import { modelKey, pieceKey, trainKey, withActivePlan } from "./kept-selection.ts";
 import type { Placeable } from "./placeable.ts";
 import {
   AssistSession,
@@ -391,7 +404,7 @@ import { exportFileStem } from "./export-file-name.ts";
 import { boxLabel, type LabelView } from "./size-labels.ts";
 import { MeasureTool } from "./measure-tool.ts";
 import type { NumberedName } from "./numbered-name.ts";
-import { guideGridAround, TableTool, type ArmedTable } from "./table-tool.ts";
+import { guideGridAround, TableTool, type ArmedTable, type TablePress } from "./table-tool.ts";
 import {
   FillTool,
   DEFAULT_FILL_GRID_STUDS,
@@ -520,6 +533,16 @@ export interface RoadJoinView {
 
 export type RoadSnapState = "snapped" | "free" | "mismatched" | "refused";
 
+export interface RoadPartnerView {
+  readonly item: string | null;
+  readonly continues: number;
+  readonly level: number;
+  readonly mismatched: number;
+  readonly ends: number;
+  readonly stepped: number;
+  readonly stepPlates: number | null;
+}
+
 export interface RoadSnapView {
   readonly state: RoadSnapState;
   readonly metCells: number;
@@ -527,6 +550,7 @@ export interface RoadSnapView {
   readonly joinedRoadCells: number;
   readonly mismatchedCells: number;
   readonly overlappingCells: number;
+  readonly partners: ReadonlyArray<RoadPartnerView>;
 }
 
 export interface RefusedClick {
@@ -663,6 +687,7 @@ export interface EditorSnapshot
   readonly status: EditorStatus;
   readonly engine: EngineView;
   readonly error: string | null;
+  readonly startNotice: StartNotice | null;
   readonly loadMs: number | null;
   readonly backend: BackendInfo | null;
   readonly catalog: ReadonlyArray<CatalogItemView>;
@@ -712,6 +737,9 @@ export interface EditorSnapshot
   readonly rulers: number;
   readonly rulerDraft: boolean;
   readonly hoveredTable: string | null;
+  readonly tablePress: TablePress | null;
+  readonly pressedTable: number | null;
+  readonly tableStoppedAt: number | null;
   readonly armedTable: ArmedTableView | null;
   readonly fillGridStuds: number;
   readonly fillDraft: FillView | null;
@@ -802,6 +830,7 @@ export interface EditorOptions {
 
 export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   start(canvas: HTMLCanvasElement, options: EditorOptions): Promise<void>;
+  retryStart(): void;
   subscribe(listener: () => void): () => void;
   snapshot(): EditorSnapshot;
   frameStats(): EditorStats | null;
@@ -1377,6 +1406,35 @@ interface KeptRoadSnap {
   readonly view: RoadSnapView;
 }
 
+interface MetRoads {
+  readonly surface: RoadSurface;
+  readonly x: number;
+  readonly z: number;
+  readonly rot: number;
+  readonly yPlates: number;
+  readonly placedRoads: PlacedRoads;
+  readonly placedVersion: number;
+  readonly partners: ReadonlyArray<RoadPartnerView>;
+}
+
+function stepPlatesOf(meeting: RoadMeeting, row: number): number | null {
+  if ((meeting.stepped[row] ?? 0) === 0 || meeting.unevenSteps[row] === 1) return null;
+  const plates = (meeting.stepSixteenths[row] ?? 0) / (PLATE_LDU * SIXTEENTHS_PER_LDU);
+  return Number.isInteger(plates) ? plates : null;
+}
+
+function roadPartnerView(meeting: RoadMeeting, row: number, item: string | null): RoadPartnerView {
+  return {
+    item,
+    continues: meeting.continues[row] ?? 0,
+    level: meeting.level[row] ?? 0,
+    mismatched: meeting.mismatched[row] ?? 0,
+    ends: meeting.ends[row] ?? 0,
+    stepped: meeting.stepped[row] ?? 0,
+    stepPlates: stepPlatesOf(meeting, row),
+  };
+}
+
 interface RoadOverlap {
   readonly reason: string;
   readonly counts: RoadCellCounts;
@@ -1840,6 +1898,7 @@ export class Editor implements IEditor, IEditedWorld {
   private state: EditorSnapshot = {
     status: "loading",
     error: null,
+    startNotice: null,
     loadMs: null,
     backend: null,
     catalog: [],
@@ -1901,6 +1960,7 @@ export class Editor implements IEditor, IEditedWorld {
     storageError: null,
     readOnly: false,
     unsavedEdits: false,
+    importCompaction: { status: "waiting" },
     catalogError: null,
     frameRefusal: null,
     loadNote: null,
@@ -1917,6 +1977,9 @@ export class Editor implements IEditor, IEditedWorld {
     rulers: 0,
     rulerDraft: false,
     hoveredTable: null,
+    tablePress: null,
+    pressedTable: null,
+    tableStoppedAt: null,
     armedTable: null,
     noteTool: null,
     fillGridStuds: DEFAULT_FILL_GRID_STUDS,
@@ -2073,6 +2136,9 @@ export class Editor implements IEditor, IEditedWorld {
     restingYLdu: (x, z) => this.restingYPlatesAt(x, z) * PLATE_LDU,
   };
   private readonly roadFit = new RoadFit();
+  private readonly roadMeeting = new RoadMeeting();
+  private readonly roadSurroundings = new PlacedSurroundings(() => this.placed);
+  private metRoads: MetRoads | null = null;
   private readonly noteNeighbours: PlacedModel[] = [];
   private readonly restingModels: PlacedModel[] = [];
   private readonly tileModels: PlacedModel[] = [];
@@ -2143,6 +2209,7 @@ export class Editor implements IEditor, IEditedWorld {
     },
   });
   private shownFrameRefusal: FrameRefusal | null = null;
+  private readonly startRetry = new RetryWait();
   private readonly frameOffset = new Int32Array(FRAME_OFFSET_INTS);
   private readonly frameSeat = new Int32Array(FRAME_OFFSET_INTS);
   private readonly frameModels: ModelConnectors[] = [];
@@ -2178,6 +2245,7 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(PLAN_SCENE_BACKEND) plan: IPlanSceneBackend,
     @inject(LAYER_SERVICE) private readonly layers: ILayerService,
     @inject(SNAP_MATING) mating: SnapMating,
+    @inject(LINK_PROGRESS) private readonly link: ILinkProgress,
     @inject(LAYOUT_KERNEL_INSTALLER) private readonly layoutKernel: ILayoutKernelInstaller,
   ) {
     this.frameSnap = new FrameSnap(mating);
@@ -2224,7 +2292,14 @@ export class Editor implements IEditor, IEditedWorld {
     annotations.onEdit((change) => this.notesEdited(change));
     events.onEdit((change) => this.eventEdited(change));
     layers.onEdit((change) => this.layerEdited(change));
+    layers.subscribe(() => this.showLayers());
     notes.subscribe(() => this.noteToolChanged());
+  }
+
+  private showLayers(): void {
+    const table = this.layers.table();
+    this.placed.showLayers(table);
+    this.trackWorld.showLayers(table);
   }
 
   private noteToolChanged(): void {
@@ -2375,7 +2450,7 @@ export class Editor implements IEditor, IEditedWorld {
         look: options.look,
       });
       this.frames.forceTier(options.tier);
-      const index = await this.loader.loadIndex(EDITOR_LOD);
+      const index = await this.reachIndex();
       void this.installLayoutModule();
       this.ground.lay(index.tablePlane);
       this.canvas = canvas;
@@ -2417,7 +2492,30 @@ export class Editor implements IEditor, IEditedWorld {
       void this.startFarTier();
       void this.countCreditedFiles();
     } catch (error) {
-      this.update({ status: "error", error: String(error) });
+      this.update({ status: "error", error: String(error), startNotice: null });
+    }
+  }
+
+  retryStart(): void {
+    this.startRetry.now();
+  }
+
+  private async reachIndex(): Promise<BundleIndex> {
+    for (let attempt = 0; ; attempt++) {
+      const stopWatching = watchSilence(this.link, () => {
+        if (this.state.status === "loading") this.update({ startNotice: "waiting" });
+      });
+      try {
+        const index = await this.loader.loadIndex(EDITOR_LOD);
+        this.update({ status: "loading", error: null, startNotice: null });
+        return index;
+      } catch (error) {
+        if (!(error instanceof PartBundleUnreachable)) throw error;
+        this.update({ status: "error", error: String(error), startNotice: "unreachable" });
+      } finally {
+        stopWatching();
+      }
+      await this.startRetry.wait(retryDelayMs(attempt));
     }
   }
 
@@ -4512,7 +4610,49 @@ export class Editor implements IEditor, IEditedWorld {
     const fit = this.placedRoads.network.fit(probe, this.roadFit);
     const overlapping = roadOverlapCells(this.placedRoads, probe);
     const state = overlapping > 0 ? "refused" : fit.mismatchedCells > 0 ? "mismatched" : "free";
-    return { state, ...fit, overlappingCells: overlapping };
+    const partners = this.roadPartnersAt(surface, pose);
+    return { state, ...fit, overlappingCells: overlapping, partners };
+  }
+
+  private roadPartnersAt(surface: RoadSurface, pose: LatticePose): ReadonlyArray<RoadPartnerView> {
+    const known = this.metRoads;
+    if (
+      known &&
+      known.surface === surface &&
+      known.x === pose.x &&
+      known.z === pose.z &&
+      known.rot === pose.rot &&
+      known.yPlates === pose.yPlates &&
+      known.placedRoads === this.placedRoads &&
+      known.placedVersion === this.placed.version
+    ) {
+      return known.partners;
+    }
+    const surroundings = this.roadSurroundings;
+    surroundings.met.clear();
+    const meeting = this.placedRoads.network.describe(
+      this.reusedRoadProbe(surface, pose),
+      surroundings,
+      this.roadMeeting,
+    );
+    const partners: RoadPartnerView[] = [];
+    for (let row = 0; row < meeting.rows; row++) {
+      const id = meeting.partner[row] ?? UNNAMED_PARTNER;
+      const model =
+        id === UNNAMED_PARTNER ? null : (this.liveRoads.modelOf(id) ?? surroundings.met.get(id));
+      partners.push(roadPartnerView(meeting, row, model?.placeable.id ?? null));
+    }
+    this.metRoads = {
+      surface,
+      x: pose.x,
+      z: pose.z,
+      rot: pose.rot,
+      yPlates: pose.yPlates,
+      placedRoads: this.placedRoads,
+      placedVersion: this.placed.version,
+      partners,
+    };
+    return partners;
   }
 
   private cursorPose(): LatticePose {
@@ -4576,6 +4716,7 @@ export class Editor implements IEditor, IEditedWorld {
       joinedRoadCells: snap.joinedRoadCells,
       mismatchedCells: 0,
       overlappingCells: 0,
+      partners: this.roadPartnersAt(surface, snapped),
     };
     this.keptRoadSnap = {
       item: placeable.id,
@@ -6049,6 +6190,9 @@ export class Editor implements IEditor, IEditedWorld {
       rulers: this.measure?.count ?? 0,
       rulerDraft: this.measure?.drafting ?? false,
       hoveredTable: tables?.hoveredTable ?? null,
+      tablePress: tables?.press ?? null,
+      pressedTable: tables?.pressedTable ?? null,
+      tableStoppedAt: tables?.stoppedAt ?? null,
       armedTable: this.armedTableView(),
       labels: this.labelsOf(this.state),
     });
@@ -6255,8 +6399,56 @@ export class Editor implements IEditor, IEditedWorld {
         if (!placeable) return [];
         return notDrawnItems(placeable.id, this.catalog.notDrawn(placeable), count);
       }),
+      unloaded: this.unloadedLines(scope),
       shopping: this.shoppingList(colors, placedCounts, stockCounts, pieceCounts),
     };
+  }
+
+  private unloadedLines(scope: BomScope): ReadonlyArray<UnloadedLine> {
+    const lines = new Map<string, UnloadedLine>();
+    for (const record of this.unresolved) {
+      if (!this.scopeHolds(scope, record.x, record.z)) continue;
+      const key = `${record.ref} ${record.color}`;
+      const known = lines.get(key);
+      lines.set(key, {
+        ref: record.ref,
+        ldrawColor: record.color,
+        label: this.unloadedWhat(record),
+        quantity: (known?.quantity ?? 0) + 1,
+      });
+    }
+    return [...lines.values()].toSorted((a, b) =>
+      a.label < b.label ? -1 : a.label > b.label ? 1 : 0,
+    );
+  }
+
+  private scopeHolds(scope: BomScope, x: number, z: number): boolean {
+    switch (scope.kind) {
+      case "world":
+        return true;
+      case "region":
+        return regionHolds(scope.region, x, z);
+      case "selection":
+        return false;
+      case "plan":
+        return pointInRoom(this.plans.regionView(scope.planId).room, x, z);
+      default: {
+        const unhandled: never = scope;
+        throw new Error(`unhandled scope ${String(unhandled)}`);
+      }
+    }
+  }
+
+  private unloadedWhat({ ref, color }: PlacementRecordV2): string {
+    return `${partNumber(ref)} in ${this.colorName(color)}`;
+  }
+
+  private unloadedPoints(): ReadonlyArray<UnloadedPoint> {
+    return this.unresolved.map((record) => ({
+      x: record.x,
+      z: record.z,
+      label: `${this.unloadedWhat(record)} at stud ${record.x / STUD_LDU}, ${record.z / STUD_LDU}`,
+    }));
   }
 
   private countTrain(handle: ConsistHandle, counter: BomCounter, contents: BomContents): number {
@@ -8117,12 +8309,62 @@ export class Editor implements IEditor, IEditedWorld {
     return restored.ok ? [] : restored.issues;
   }
 
+  async reload(stored: StoredContents): Promise<ReadonlyArray<Issue>> {
+    const kept = new Set(this.selection.members.map((member) => this.memberKey(member)));
+    const pivot = this.selection.rememberedPivot;
+    const issues = await this.load({
+      ...stored,
+      plans: withActivePlan(stored.plans, this.plans.activePlanId()),
+    });
+    if (issues.length > 0 || kept.size === 0) return issues;
+    const members = this.membersWithKeys(kept);
+    this.select(members, members.length === kept.size ? pivot : null);
+    return issues;
+  }
+
+  private memberKey(member: SelectionMember): string {
+    switch (member.kind) {
+      case "model":
+        return modelKey(member.model);
+      case "track": {
+        const record = this.trackWorld.records()[member.placement];
+        return record ? pieceKey(record) : "";
+      }
+      case "train": {
+        const index = this.consists.consists().indexOf(member.train);
+        const record = this.consistRecords()[index];
+        return record ? trainKey(record) : "";
+      }
+      default: {
+        const unhandled: never = member;
+        throw new Error(`unhandled selection member ${String(unhandled)}`);
+      }
+    }
+  }
+
+  private membersWithKeys(keys: ReadonlySet<string>): SelectionMember[] {
+    const members: SelectionMember[] = [];
+    for (const model of this.placed.models()) {
+      if (keys.has(modelKey(model))) members.push({ kind: "model", model });
+    }
+    this.trackWorld.records().forEach((record, placement) => {
+      if (keys.has(pieceKey(record))) members.push({ kind: "track", placement });
+    });
+    const trains = this.consists.consists();
+    this.consistRecords().forEach((record, index) => {
+      const train = trains[index];
+      if (train && keys.has(trainKey(record))) members.push({ kind: "train", train });
+    });
+    return members;
+  }
+
   async load(stored: StoredContents): Promise<ReadonlyArray<Issue>> {
     await this.ensureStoredPlaceables(stored);
     const restored = this.restore(stored);
     if (!restored.ok) return restored.issues;
     this.replaceWorld(restored.value);
     this.unresolved = restored.value.unresolved;
+    this.plans.setUnloaded(this.unloadedPoints());
     this.groupTable = stored.groups;
     const noteIssues = this.annotations.load({
       notes: stored.notes,

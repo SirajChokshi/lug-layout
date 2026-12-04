@@ -11,6 +11,7 @@ import {
   NO_ROW,
   PlanEvaluation,
   floorRects,
+  freeTableName,
   isMarker,
   lowestFreeTableNumber,
   mmRectFromWorld,
@@ -20,7 +21,6 @@ import {
   regionAround,
   regionAroundEach,
   retypedRegion,
-  tableName,
   TRACK_SEGMENT,
   turnedTable,
   uncheckedPlan,
@@ -42,6 +42,7 @@ import {
   type SeamTally,
   type TableTop,
   type TableType,
+  type UnloadedPoint,
   type VenueItems,
   type VenueList,
 } from "@brr/domain";
@@ -132,6 +133,8 @@ export interface IPlanService {
   joinedRoadCells(planId: string): number;
   unmeasuredCount(planId: string): number;
   customParts(planId: string): number;
+  unloadedCount(planId: string): number;
+  setUnloaded(points: ReadonlyArray<UnloadedPoint>): void;
   seamTally(planId: string): SeamTally;
   contains(planId: string, row: number): boolean;
   containsBox(planId: string, box: WorldBox): boolean;
@@ -278,7 +281,7 @@ function withDrawnTable(
   const table: PlanTable = {
     id: tableId,
     number,
-    name: tableName(number),
+    name: freeTableName(tables),
     rect: mmRectFromWorld(grown, rect),
     heightMm: type?.heightMm ?? tables[0]?.heightMm ?? DEFAULT_TABLE_HEIGHT_MM,
     ...(type ? { typeId: type.id } : {}),
@@ -456,6 +459,18 @@ export class PlanService implements IPlanService {
   customParts(planId: string): number {
     const index = this.indexOf(planId);
     return this.evaluation.unchecked() ? 0 : this.evaluation.customParts(index);
+  }
+
+  unloadedCount(planId: string): number {
+    return this.evaluation.unloadedCount(this.indexOf(planId));
+  }
+
+  setUnloaded(points: ReadonlyArray<UnloadedPoint>): void {
+    const evaluation = this.evaluation;
+    evaluation.resetChanges();
+    const before = evaluation.version;
+    evaluation.setUnloaded(points);
+    if (evaluation.version !== before) this.afterChange(false);
   }
 
   seamTally(planId: string): SeamTally {

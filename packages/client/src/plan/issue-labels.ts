@@ -31,6 +31,8 @@ export function issueLabel(rule: PlanRuleId, severity: IssueSeverity): string {
       return "no catalog id";
     case "unchecked":
       return "not checked";
+    case "unloaded":
+      return "not loaded";
     case "trackOpenEnd":
       return severity === "warning" ? "dead-end siding" : "open end";
     case "trackJoin":
