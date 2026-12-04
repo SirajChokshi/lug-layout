@@ -275,7 +275,7 @@ test("a custom model with a brick in a colour it was never produced in is still 
   ).toBeVisible();
 });
 
-test("a user's file whose lowest brick sits 0.004 LDU low rests by the grid offset most of its upright studs share, so its three exact bricks join a baseplate as they do alone, and the low brick is reported off the lattice", async ({
+test("a user's file whose lowest brick sits 0.004 LDU low rests by the grid offset most of what it stands on shares, so its three exact bricks join a baseplate as they do alone, and the low brick is reported off the lattice", async ({
   page,
 }) => {
   const alone = test.info().outputPath("exact-three.ldr");
@@ -309,7 +309,7 @@ test("a user's file whose lowest brick sits 0.004 LDU low rests by the grid offs
   await expect(offLattice.locator("> div")).toHaveText(["0, 0.004, 40"]);
 });
 
-test("a user's file whose upright studs split evenly between two offsets from the 1/16 LDU grid rests on the nearest sixteenth to its lowest vertex and says so in its Import report", async ({
+test("a user's file whose footing splits evenly between two offsets from the 1/16 LDU grid rests as the file puts it, on its lowest brick, and says so in its Import report", async ({
   page,
 }) => {
   const file = test.info().outputPath("tied-bricks.ldr");
@@ -326,11 +326,11 @@ test("a user's file whose upright studs split evenly between two offsets from th
   const offLattice = report.locator('[data-kind="offLattice"] details');
 
   await expect(report.locator('[data-kind="restTie"] dd')).toHaveText(
-    "Tie: 2 offsets from the 1/16 LDU grid, 8 upright studs each; it rests on the nearest 1/16 LDU",
+    "Tie: what it stands on splits between 2 offsets from the 1/16 LDU grid, 8 studs each; it rests where the file puts it",
   );
   await expect(offLattice.locator("> summary")).toHaveText(["3001 × 1"]);
   await offLattice.locator("> summary").click();
-  await expect(offLattice.locator("> div")).toHaveText(["0, 0.004, 40"]);
+  await expect(offLattice.locator("> div")).toHaveText(["0, 0, 0"]);
 });
 
 test("a layout exported layer by layer, imported as a layout, is held as one placement per layer, lands where the file puts each layer, and leaves out a layer that draws nothing", async ({

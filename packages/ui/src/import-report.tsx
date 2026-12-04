@@ -328,8 +328,9 @@ function RestTieRow({ tie }: { readonly tie: RestTie }) {
     <div data-kind="restTie">
       <dt>Rest height</dt>
       <dd>
-        Tie: {integer.format(tie.offsets)} offsets from the 1/16 LDU grid,{" "}
-        {integer.format(tie.studs)} upright studs each; it rests on the nearest 1/16 LDU
+        Tie: what it stands on splits between {integer.format(tie.offsets)} offsets from the 1/16
+        LDU grid, {integer.format(tie.studs)} {tie.studs === 1 ? "stud" : "studs"} each; it rests
+        where the file puts it
       </dd>
     </div>
   );

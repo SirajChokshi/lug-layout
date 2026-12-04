@@ -353,7 +353,7 @@ interface RestHeight {
   readonly tie: RestTie | null;
 }
 
-interface StudOffsetVote {
+interface FootingVote {
   readonly offset: number | null;
   readonly tie: RestTie | null;
 }
@@ -371,32 +371,38 @@ function apart(a: number, b: number): number {
   return Math.min(along, ONE_SIXTEENTH - along);
 }
 
-function uprightStudOffsets(
+function undersideLdu(transforms: PartInstances, part: PartShapeAsset, instance: number): number {
+  const m = transforms.matrices;
+  const o = instance * INSTANCE_MATRIX_FLOATS;
+  let lowest = m[o + ROW_Y * 4 + COLUMN_TRANSLATION] ?? 0;
+  for (let k = 0; k < 3; k++) {
+    const coefficient = m[o + ROW_Y * 4 + k] ?? 0;
+    lowest += Math.min(
+      coefficient * (part.boundsMin[k] ?? 0),
+      coefficient * (part.boundsMax[k] ?? 0),
+    );
+  }
+  return lowest;
+}
+
+function footingOffsets(
   transforms: PartInstances,
   parts: ReadonlyArray<PartShapeAsset>,
+  footing: InstanceFooting,
 ): Float64Array {
-  let total = 0;
-  for (let i = 0; i < transforms.count; i++) {
-    total += parts[transforms.partIndex[i] ?? 0]?.studPrimitiveIndex.length ?? 0;
-  }
-  const offsets = new Float64Array(total);
-  const m = transforms.matrices;
+  const offsets = new Float64Array(footing.instance.length);
   let count = 0;
-  for (let i = 0; i < transforms.count; i++) {
-    const part = parts[transforms.partIndex[i] ?? 0];
-    if (!part) continue;
-    const o = i * INSTANCE_MATRIX_FLOATS;
-    const local = part.studMatrices;
-    for (let s = 0; s < part.studPrimitiveIndex.length; s++) {
-      const n = s * INSTANCE_MATRIX_FLOATS;
-      const upright =
-        composed(m, o, local, n, ROW_X, COLUMN_Y) === 0 &&
-        composed(m, o, local, n, ROW_Z, COLUMN_Y) === 0 &&
-        composed(m, o, local, n, ROW_Y, COLUMN_Y) > 0;
-      if (upright) {
-        offsets[count++] = offsetFromGrid(composed(m, o, local, n, ROW_Y, COLUMN_TRANSLATION));
-      }
+  let instance = -1;
+  let offset = 0;
+  for (let f = 0; f < footing.instance.length; f++) {
+    const seated = footing.instance[f] ?? 0;
+    if (seated !== instance) {
+      const part = parts[transforms.partIndex[seated] ?? -1];
+      if (!part) continue;
+      instance = seated;
+      offset = offsetFromGrid(undersideLdu(transforms, part, seated));
     }
+    offsets[count++] = offset;
   }
   return offsets.subarray(0, count).toSorted();
 }
@@ -443,7 +449,7 @@ function firstAbove(values: Float64Array, value: number): number {
   return lo;
 }
 
-function studsBetween({ values, below }: DistinctOffsets, from: number, to: number): number {
+function votesBetween({ values, below }: DistinctOffsets, from: number, to: number): number {
   return (below[firstAbove(values, to)] ?? 0) - (below[firstAtLeast(values, from)] ?? 0);
 }
 
@@ -451,51 +457,51 @@ function sharingOffset(offsets: DistinctOffsets, offset: number): number {
   const from = offset - IDENTIFIED_SIXTEENTHS;
   const to = offset + IDENTIFIED_SIXTEENTHS;
   return (
-    studsBetween(offsets, from - ONE_SIXTEENTH, to - ONE_SIXTEENTH) +
-    studsBetween(offsets, from, to) +
-    studsBetween(offsets, from + ONE_SIXTEENTH, to + ONE_SIXTEENTH)
+    votesBetween(offsets, from - ONE_SIXTEENTH, to - ONE_SIXTEENTH) +
+    votesBetween(offsets, from, to) +
+    votesBetween(offsets, from + ONE_SIXTEENTH, to + ONE_SIXTEENTH)
   );
 }
 
-function studOffsetVote(sorted: Float64Array): StudOffsetVote {
+function footingVote(sorted: Float64Array): FootingVote {
   const offsets = distinctOffsets(sorted);
-  const { values } = offsets;
+  const { values, below } = offsets;
   const shared = Uint32Array.from(values, (offset) => sharingOffset(offsets, offset));
   const most = shared.reduce((a, b) => Math.max(a, b), 0);
   if (most === 0) return { offset: null, tie: null };
   let winner: number | null = null;
+  let winnerVotes = 0;
+  let first: number | null = null;
   let previous: number | null = null;
   let groups = 0;
   for (let k = 0; k < values.length; k++) {
     if (shared[k] !== most) continue;
     const offset = values[k] ?? 0;
     if (previous === null || offset - previous > IDENTIFIED_SIXTEENTHS) groups++;
-    winner ??= offset;
+    first ??= offset;
     previous = offset;
+    const votes = (below[k + 1] ?? 0) - (below[k] ?? 0);
+    if (votes > winnerVotes) {
+      winner = offset;
+      winnerVotes = votes;
+    }
   }
-  if (groups > 1 && winner !== null && previous !== null) {
-    if (apart(winner, previous) <= IDENTIFIED_SIXTEENTHS) groups--;
+  if (groups > 1 && first !== null && previous !== null) {
+    if (apart(first, previous) <= IDENTIFIED_SIXTEENTHS) groups--;
   }
   return groups > 1
     ? { offset: null, tie: { offsets: groups, studs: most } }
     : { offset: winner, tie: null };
 }
 
-function nearestSixteenth(ldu: number): number {
-  return Math.round(ldu * SIXTEENTHS_PER_LDU) / SIXTEENTHS_PER_LDU;
-}
-
 function restHeight(
   transforms: PartInstances,
   parts: ReadonlyArray<PartShapeAsset>,
-  lowestY: number,
+  cells: ModelCells,
 ): RestHeight {
-  const { offset, tie } = studOffsetVote(uprightStudOffsets(transforms, parts));
-  if (offset === null) return { restingOn: nearestSixteenth(lowestY), tie };
-  if (apart(offsetFromGrid(lowestY), offset) <= IDENTIFIED_SIXTEENTHS) {
-    return { restingOn: lowestY, tie: null };
-  }
-  const steps = Math.round(lowestY * SIXTEENTHS_PER_LDU - offset);
+  const { offset, tie } = footingVote(footingOffsets(transforms, parts, cells.footing));
+  if (offset === null) return { restingOn: cells.restY, tie };
+  const steps = Math.round(cells.restY * SIXTEENTHS_PER_LDU - offset);
   return { restingOn: (steps + offset) / SIXTEENTHS_PER_LDU, tie: null };
 }
 
@@ -542,6 +548,10 @@ function shiftedSubmodels(submodels: SubmodelInstances, shift: Vec3): SubmodelIn
   return { ...submodels, matrices: shiftedTransforms(submodels.matrices, submodels.count, shift) };
 }
 
+function wholeSixteenths(ldu: number): number {
+  return Math.round(ldu * SIXTEENTHS_PER_LDU);
+}
+
 function isAxisAligned(matrices: Float32Array, o: number): boolean {
   for (let row = 0; row < 3; row++) {
     for (let col = 0; col < 3; col++) {
@@ -557,7 +567,8 @@ function belowRestPlane(instances: ChunkPartInstances, partBoxes: Float32Array):
   for (let i = 0; i < instances.count; i++) {
     const b = i * BOX_FLOATS;
     const bottom = partBoxes[b + 1] ?? 0;
-    if (bottom >= 0 || !isAxisAligned(instances.matrices, i * INSTANCE_MATRIX_FLOATS)) continue;
+    if (wholeSixteenths(bottom) >= 0) continue;
+    if (!isAxisAligned(instances.matrices, i * INSTANCE_MATRIX_FLOATS)) continue;
     slab.push(
       partBoxes[b] ?? 0,
       bottom,
@@ -594,7 +605,7 @@ export function modelPlaceable(
   const rest = restHeight(
     { count: model.instanceCount, partIndex: model.partIndex, matrices: model.partTransforms },
     parts,
-    cells.restY,
+    cells,
   );
   const shift = modelFrameShift(lattice, cells, rest.restingOn);
   const colorIndex = new Uint16Array(model.instanceCount);

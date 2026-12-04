@@ -1528,6 +1528,10 @@ function poseOf(model: PlacedModel): TaggedPose {
   };
 }
 
+function toSixteenths(ldu: number): number {
+  return Math.round(ldu * SIXTEENTHS_PER_LDU) / SIXTEENTHS_PER_LDU;
+}
+
 function partTopsLdu(boxes: Float32Array): readonly [number, number] {
   let lowest = Number.POSITIVE_INFINITY;
   let highest = Number.NEGATIVE_INFINITY;
@@ -1536,7 +1540,7 @@ function partTopsLdu(boxes: Float32Array): readonly [number, number] {
     lowest = Math.min(lowest, top);
     highest = Math.max(highest, top);
   }
-  return [lowest, highest];
+  return [toSixteenths(lowest), toSixteenths(highest)];
 }
 
 function restsOnTopOf(parts: Float64Array, b: number, under: Float64Array): boolean {
@@ -1558,7 +1562,7 @@ function restsOnTopOf(parts: Float64Array, b: number, under: Float64Array): bool
 function lowestPartBottomLdu(boxes: Float32Array): number {
   let lowest = Number.POSITIVE_INFINITY;
   for (let b = 0; b < boxes.length; b += BOX_FLOATS) lowest = Math.min(lowest, boxes[b + 1] ?? 0);
-  return lowest;
+  return toSixteenths(lowest);
 }
 
 function topOfLdu(model: PlacedModel): number {
@@ -2613,6 +2617,7 @@ export class Editor implements IEditor, IEditedWorld {
                 ...this.replaceOffer(outcome.pending),
                 status: "checking",
                 item: outcome.item.id,
+                restTie: outcome.pending.restTie,
               }
             : null,
         );
@@ -2805,8 +2810,17 @@ export class Editor implements IEditor, IEditedWorld {
           const { report, studio } = checked;
           const reason = `stud check failed: ${checked.failure}`;
           const offLattice = report ? this.offLatticeOf(pending, report) : current.offLattice;
+          const { restTie } = pending;
           this.update({
-            modelImport: { ...current, status: "check-failed", reason, report, studio, offLattice },
+            modelImport: {
+              ...current,
+              status: "check-failed",
+              reason,
+              report,
+              studio,
+              offLattice,
+              restTie,
+            },
           });
         }
         break;
@@ -4361,7 +4375,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.topFaceShift[0] = onTopFace ? (ray[0] ?? 0) + (ray[3] ?? 0) * nearest - groundX : 0;
     this.topFaceShift[1] = onTopFace ? (ray[2] ?? 0) + (ray[5] ?? 0) * nearest - groundZ : 0;
     if (!Number.isFinite(top)) return RESTS_ON_TABLE_Y_PLATES;
-    return Math.max(RESTS_ON_TABLE_Y_PLATES, Math.floor(top / PLATE_LDU));
+    return Math.max(RESTS_ON_TABLE_Y_PLATES, Math.floor(toSixteenths(top) / PLATE_LDU));
   }
 
   private searchPick(connected: Connected, moving: number | null, out: PlacementChoice): void {
@@ -4683,7 +4697,7 @@ export class Editor implements IEditor, IEditedWorld {
     for (let m = 0; m < count; m++) models[m]?.raiseToTopOver(x, z, highest);
     const top = highest[0] ?? Number.NEGATIVE_INFINITY;
     if (!Number.isFinite(top)) return RESTS_ON_TABLE_Y_PLATES;
-    return Math.max(RESTS_ON_TABLE_Y_PLATES, Math.floor(top / PLATE_LDU));
+    return Math.max(RESTS_ON_TABLE_Y_PLATES, Math.floor(toSixteenths(top) / PLATE_LDU));
   }
 
   private roadFallback(turns: number): RoadSnapView | null {
