@@ -130,6 +130,10 @@ function restoredWorldText(name: string): string {
   return `This browser cleared the saved copy of ${name}. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.`;
 }
 
+function importedFileStoreFailure(file: string, error: unknown): string {
+  return `${file} was added, but it couldn't be stored on this device (${errorText(error)}), so this world can't reopen with it after a reload. Export the world while this tab holds it.`;
+}
+
 function modelImportFailureKey(fileName: string): string {
   return `model import ${fileName}`;
 }
@@ -1856,12 +1860,12 @@ export class WorldSession implements IWorldSession {
           if (this.state.storageError === null && stored?.number === undefined) {
             void this.fileAction(
               "model import",
-              () => this.repository.putImportedFile(file),
+              () => this.storeImportedFile(file, input.name),
               true,
               false,
-              undefined,
+              (error) => importedFileStoreFailure(input.name, error),
               failureKey,
-              importAction(input.name, null),
+              SAVE,
             );
           }
         }
@@ -1876,6 +1880,15 @@ export class WorldSession implements IWorldSession {
       errorText,
     );
     return outcome ?? { kind: "refused", reason: this.state.fileError ?? "the import failed" };
+  }
+
+  private async storeImportedFile(file: LibraryImport, name: string): Promise<void> {
+    try {
+      await this.repository.putImportedFile(file);
+    } catch (error) {
+      this.warnWhileOpen(importedFileStoreFailure(name, error));
+      throw error;
+    }
   }
 
   async addFrameVariant(

@@ -250,6 +250,10 @@
   --tone: var(--tool-track);
 }
 
+.tool-hud[data-tone="caution"] {
+  --tone: var(--status-warn);
+}
+
 .tool-hud[data-tone="warn"] {
   --tone: var(--tool-warn);
 }
@@ -322,25 +326,35 @@
   font-weight: var(--weight-strong);
 }
 
-.tool-outcome {
-  --outcome-tone: var(--status-ok);
+.tool-outcome,
+.tool-outcome-reserve {
   position: absolute;
   bottom: calc(100% + var(--space-2));
   left: 50%;
-  display: flex;
+  display: block;
   width: max-content;
   max-width: min(600px, calc(100vw - var(--centre-left) - var(--centre-right)));
   margin: 0;
   padding: var(--space-1) var(--space-3);
   border: 1px solid var(--border-chrome);
+  font-size: var(--text-small);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.tool-outcome {
+  --outcome-tone: var(--status-ok);
   border-radius: var(--radius-sm);
   background: var(--surface-panel-solid);
   box-shadow: var(--elevation-2);
-  font-size: var(--text-small);
   text-align: center;
-  overflow-wrap: anywhere;
-  pointer-events: none;
-  transform: translateX(-50%);
+}
+
+.tool-outcome-reserve {
+  visibility: hidden;
 }
 
 .tool-outcome:empty {
@@ -349,19 +363,13 @@
   box-shadow: none;
 }
 
-.tool-outcome > span {
-  display: inline-flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--space-1) var(--space-3);
-}
-
 .tool-outcome strong {
   color: var(--outcome-tone);
   font-weight: var(--weight-strong);
 }
 
 .tool-outcome-detail {
+  margin-inline-start: var(--space-3);
   color: var(--text-secondary);
 }
 
@@ -534,6 +542,10 @@
   --tone: var(--status-ok);
 }
 
+.placement-chip[data-tone="warns"] {
+  --tone: var(--status-warn);
+}
+
 .placement-chip[data-tone="refused"] {
   --tone: var(--status-danger);
 }
@@ -553,6 +565,11 @@
 
 .placement-chip-line[data-line="refusal"] {
   color: var(--status-danger);
+  font-weight: var(--weight-strong);
+}
+
+.placement-chip-line[data-line="road-issue"] {
+  color: var(--status-warn);
   font-weight: var(--weight-strong);
 }
 

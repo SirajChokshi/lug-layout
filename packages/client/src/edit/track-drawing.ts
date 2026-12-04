@@ -1694,6 +1694,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   ): void {
     const ends: DragEnds = {
       near: (x, z, except) => this.endNear(x, z, except, END_PICK_FLOOR_LDU),
+      catches: (end, x, z) => {
+        const at = zeta16ToStuds(end.position);
+        const dx = x - at.x * STUD_LDU;
+        const dz = z - at.z * STUD_LDU;
+        return planeHypot(dx, dz) <= reachToward(end.heading, dx, dz, END_PICK_FLOOR_LDU);
+      },
       pose: (end) => {
         const pose = this.ends[end];
         if (!pose) throw new RangeError(`open end ${end} is out of range`);
