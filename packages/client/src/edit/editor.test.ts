@@ -16135,7 +16135,7 @@ it("tells a track warning that still lays from a refusal: a straight held over a
   });
   expect(acrossTheYard).toMatchObject({
     tone: "warn",
-    detail: expect.stringMatching(/^would cross the track laid there/u),
+    detail: expect.stringMatching(/^crosses the Train Track 9V \w+ laid there/u),
     ghost: "refused",
     marks: [GHOST_PART_REFUSED],
   });
