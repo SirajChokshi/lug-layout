@@ -2169,6 +2169,12 @@ footer a {
   color: var(--status-warn);
 }
 
+.world-not-kept {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+}
+
 .world-list {
   max-height: 140px;
   margin: 0 0 var(--space-4);
