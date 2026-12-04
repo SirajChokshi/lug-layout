@@ -1507,10 +1507,6 @@ it("credits every imported file a world archive or plan file carries, with the l
   expect(planArchive?.ok && credited(planArchive.value.credits)).toEqual(expected);
 }, 480_000);
 
-const MY_WAGONS_OUTSIDE_PARTS: ReadonlyArray<OutsidePart> = [
-  { file: MY_WAGONS_FILE, part: "ldraw:3048a" },
-];
-
 it("names the trains a kit or a plan file leaves behind where they stand, and the trains a world file holds when it's refused as a kit", async () => {
   const { editor, backend, container, catalog } = await startEditor(
     [LOCOMOTIVE.slice(4)],
@@ -1523,7 +1519,7 @@ it("names the trains a kit or a plan file leaves behind where they stand, and th
           new InThreadModelImporter(
             bound.get(PART_BUNDLE_LOADER),
             servedConnectors(bound.get(PART_BUNDLE_LOADER)),
-          ).declaringOutsideParts(MY_WAGONS_OUTSIDE_PARTS),
+          ).declaringOutsideParts([{ file: MY_WAGONS_FILE, part: MY_WAGONS_ROOF }]),
         );
       bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
     },
@@ -1607,11 +1603,7 @@ it("names a train standing on the track a selected model carries when that model
 const LOCOMOTIVE_RECORD = /\/model-10133-1\.[0-9a-f]{16}\.json$/u;
 
 async function worldFileWithTrains(sets: ReadonlyArray<string>): Promise<Uint8Array> {
-  const { editor, backend, wagons } = await startTrainEditor(
-    sets,
-    undefined,
-    MY_WAGONS_OUTSIDE_PARTS,
-  );
+  const { editor, backend, wagons } = await startTrainEditor(sets);
   const place = placer(editor, backend);
   for (const set of sets) await place(set, 0, 0);
   await place(wagons, 0, 1600);
@@ -4105,11 +4097,7 @@ function drawnPartCentres(
   return [...centres.values()];
 }
 
-async function startTrainEditor(
-  trains: ReadonlyArray<string>,
-  halfStraightLdu = 400,
-  outsideParts: ReadonlyArray<OutsidePart> = [],
-) {
+async function startTrainEditor(trains: ReadonlyArray<string>, halfStraightLdu = 400) {
   const started = await startEditor(
     trains.map((item) => item.slice(4)),
     new BundleDirectoryFetcher(),
@@ -4121,7 +4109,7 @@ async function startTrainEditor(
           new InThreadModelImporter(
             bound.get(PART_BUNDLE_LOADER),
             servedConnectors(bound.get(PART_BUNDLE_LOADER)),
-          ).declaringOutsideParts(outsideParts),
+          ),
         ),
   );
   const { editor, backend, catalog } = started;
