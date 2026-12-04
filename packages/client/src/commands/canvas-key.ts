@@ -7,6 +7,7 @@ export type CanvasCue =
   | "end-joinable"
   | "end-gap"
   | "edge-joined"
+  | "edge-flush"
   | "edge-open"
   | "edge-mismatch";
 
@@ -25,6 +26,7 @@ export interface CanvasKeySource {
   readonly showJoins: boolean;
   readonly roads: {
     readonly joinedCells: number;
+    readonly flushCells: number;
     readonly openCells: number;
     readonly mismatchedCells: number;
   };
@@ -41,6 +43,7 @@ const CUE_LABELS: Readonly<Record<CanvasCue, string>> = {
   "end-joinable": "An end you can join",
   "end-gap": "Ends that don't meet",
   "edge-joined": "Joined",
+  "edge-flush": "Flush against a piece, no road through",
   "edge-open": "Open, nothing joined",
   "edge-mismatch": "Doesn't match its neighbour",
 };
@@ -68,9 +71,10 @@ function trackEnds(source: CanvasKeySource): CanvasKeyGroup | null {
 
 function edges(source: CanvasKeySource, shellMode: ShellMode): CanvasKeyGroup | null {
   if (!source.showJoins || shellMode === "play") return null;
-  const { joinedCells, openCells, mismatchedCells } = source.roads;
+  const { joinedCells, flushCells, openCells, mismatchedCells } = source.roads;
   const shown = entries([
     joinedCells > 0 && "edge-joined",
+    flushCells > 0 && "edge-flush",
     openCells > 0 && "edge-open",
     mismatchedCells > 0 && "edge-mismatch",
   ]);
