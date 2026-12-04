@@ -110,6 +110,7 @@ export interface TrackView {
   readonly drag: TrackDragView | null;
   readonly extend: TrackExtendView | null;
   readonly overhangs: number;
+  readonly seams: number;
   readonly loops: TrackLoopsView;
   readonly lastCommit: TrackCommitResult | null;
   readonly lastBlock: TrackBlock | null;
@@ -491,6 +492,7 @@ export class TrackEditSession implements ITrackEditSession {
   private loopsVersion: number | null = null;
   private previewTables: number | null = null;
   private shownOverhangs = 0;
+  private shownSeams = 0;
   private lastCommit: TrackCommitResult | null = null;
   private lastBlock: TrackBlock | null = null;
   private lastWithheld: JoinWithheld | null = null;
@@ -536,6 +538,7 @@ export class TrackEditSession implements ITrackEditSession {
   private trackDrag: TrackDragView | null = null;
   private trackExtend: TrackExtendView | null = null;
   private trackOverhangs = 0;
+  private trackSeams = 0;
   private trackLoops: TrackLoopsView | null = null;
   private trackSolve: TrackSolveStats | null = null;
   private trackPiers = false;
@@ -1370,6 +1373,7 @@ export class TrackEditSession implements ITrackEditSession {
 
   private showGhost(ghost: PreviewGhost | null, hinted = true): void {
     this.shownOverhangs = hinted ? (ghost?.overhangs ?? 0) : 0;
+    this.shownSeams = hinted ? (ghost?.seams ?? 0) : 0;
     this.backend.setGhost(ghost ? ghost.instances : null, null, ghost ? ghost.glyphs : null);
     if (ghost) this.backend.placeGhost(ghost.x, 0, ghost.z, 0);
   }
@@ -1622,6 +1626,7 @@ export class TrackEditSession implements ITrackEditSession {
       drag === this.trackDrag &&
       extend === this.trackExtend &&
       this.shownOverhangs === this.trackOverhangs &&
+      this.shownSeams === this.trackSeams &&
       loops === this.trackLoops &&
       solve === this.trackSolve &&
       this.placingPiers === this.trackPiers &&
@@ -1650,6 +1655,7 @@ export class TrackEditSession implements ITrackEditSession {
       drag,
       extend,
       overhangs: this.shownOverhangs,
+      seams: this.shownSeams,
       loops,
       lastCommit: this.lastCommit,
       lastBlock: this.lastBlock,
@@ -1689,6 +1695,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.trackDrag = drag;
     this.trackExtend = extend;
     this.trackOverhangs = this.shownOverhangs;
+    this.trackSeams = this.shownSeams;
     this.trackLoops = loops;
     this.trackSolve = solve;
     this.trackPiers = this.placingPiers;

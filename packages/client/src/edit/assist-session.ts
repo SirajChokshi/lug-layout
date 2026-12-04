@@ -9,6 +9,7 @@ import {
   SETTLED_AT_ONCE,
   placementChoice,
   type IPlacementSearch,
+  type PlacementChoice,
   type PlacementWindow,
 } from "../connect/placement-search.ts";
 import { CursorPick, RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
@@ -165,6 +166,7 @@ export class AssistSession {
   private readonly pick = new CursorPick();
   private readonly choice = placementChoice();
   private readonly turnChoice = placementChoice();
+  private readonly atPick = placementChoice();
   private readonly mates = new MateReport();
   private readonly cell = new HoverCell();
   private sliceSinceFrame = false;
@@ -409,9 +411,32 @@ export class AssistSession {
     return { turnMates: this.host.mateCounts(this.mates), turnJoints: this.mates.jointCount };
   }
 
-  private publish({ placeable, connected, mode }: AssistTarget, stage: HeldStage): void {
+  private publish(target: AssistTarget, stage: HeldStage): void {
     const startedMs = performance.now();
-    const choice = this.choice;
+    const moved = this.show(target, stage, this.choice);
+    if (moved && !moved.accepted && !this.shownShapesWait) {
+      const { model, volumes, boxes, technic, studs } = target.connected;
+      this.search.check(
+        model,
+        volumes,
+        boxes,
+        technic,
+        studs,
+        this.pick,
+        RESTS_ON_TABLE_Y_PLATES,
+        this.atPick,
+      );
+      this.show(target, stage, this.atPick);
+    }
+    if (this.shown) this.host.showGhost(this.shown.pose);
+    this.lastPublishMs = performance.now() - startedMs;
+  }
+
+  private show(
+    { placeable, connected, mode }: AssistTarget,
+    stage: HeldStage,
+    choice: PlacementChoice,
+  ): PlacementHover | null {
     const chosen = { x: choice.x, z: choice.z, yPlates: choice.yPlates, rot: choice.rot };
     const hit = choice.accepted ? null : this.host.refusalHit(choice.overlap);
     const offer =
@@ -429,7 +454,7 @@ export class AssistSession {
     const shapesWait = blocked !== null && this.host.heldPoseWaits();
     this.shownShapesWait = shapesWait;
     this.shownYPlates = pose.yPlates;
-    this.shown = {
+    const shown: PlacementHover = {
       pose,
       accepted: lifting || (choice.accepted && blocked === null),
       hit: lifting ? null : hit,
@@ -448,17 +473,20 @@ export class AssistSession {
       turnSettled: stage === "final" && !shapesWait,
       ...this.host.trackJoins(placeable, pose),
     };
-    this.shownReason = lifting ? null : this.reasonOf(blocked, hit, offer?.withheld ?? null);
-    this.host.showGhost(pose);
-    this.lastPublishMs = performance.now() - startedMs;
+    this.shown = shown;
+    this.shownReason = lifting
+      ? null
+      : this.reasonOf(choice, blocked, hit, offer?.withheld ?? null);
+    return shown.magnetised ? shown : null;
   }
 
   private reasonOf(
+    choice: PlacementChoice,
     blocked: Reason | null,
     hit: HoverRefusalHit | null,
     liftWithheld: Reason | null,
   ): Reason | null {
-    if (this.choice.accepted) return blocked;
+    if (choice.accepted) return blocked;
     return liftWithheld ?? hitReason(hit);
   }
 }
