@@ -18,7 +18,6 @@ import {
 } from "@brr/domain";
 import {
   IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
-  IDENTIFICATION_REPRESENTATION_GUARD_LDU,
   PLATE_LDU,
   SIXTEENTHS_PER_LDU,
   STUD_LDU,
@@ -126,12 +125,9 @@ function instanceBoxes(
   return boxes;
 }
 
-const MODEL_FRAME_RESIDUAL_LDU =
-  IDENTIFICATION_ACCEPTED_DEVIATION_LDU + IDENTIFICATION_REPRESENTATION_GUARD_LDU;
-
 function identifiedLdu(value: number): number | null {
   const sixteenth = Math.round(value * SIXTEENTHS_PER_LDU) / SIXTEENTHS_PER_LDU + 0;
-  return Math.abs(value - sixteenth) <= MODEL_FRAME_RESIDUAL_LDU ? sixteenth : null;
+  return Math.abs(value - sixteenth) <= IDENTIFICATION_ACCEPTED_DEVIATION_LDU ? sixteenth : null;
 }
 
 function latticeCell(centre: number): number | null {
