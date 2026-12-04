@@ -247,6 +247,13 @@ interface Siting {
   readonly request: PierRequest;
 }
 
+interface Sited {
+  readonly pose: PlacementPose | null;
+  readonly held: boolean;
+}
+
+const NOT_SITED: Sited = { pose: null, held: false };
+
 function flatTopLdu(pier: Placeable): number {
   return pier.box.max[Y];
 }
@@ -321,33 +328,49 @@ export class TrackPiers implements ITrackPiers {
     for (const piece of request.pieces) {
       const { bottomLdu } = piece;
       if (bottomLdu <= 0 || bottomLdu % PLATE_LDU !== 0) continue;
-      for (const choice of this.choicesFor(piece, parts, request.grounding)) {
-        const pose = await this.sited(choice, piece, siting);
-        if (!pose) continue;
-        chosen.push(pose);
-        break;
-      }
+      const pose = await this.pierFor(piece, siting);
+      if (pose) chosen.push(pose);
     }
     return chosen;
   }
 
-  private *choicesFor(
+  private async pierFor(piece: PierPiece, siting: Siting): Promise<PlacementPose | null> {
+    const { kits } = siting.parts;
+    const { grounding } = siting.request;
+    const stud = this.studChoice(piece, kits, grounding);
+    if (stud) {
+      const { pose, held } = await this.sited(stud, piece, siting);
+      if (pose || held) return pose;
+    }
+    for (const flat of this.flatChoices(piece, kits, grounding)) {
+      const { pose } = await this.sited(flat, piece, siting);
+      if (pose) return pose;
+    }
+    return null;
+  }
+
+  private studChoice(
     piece: PierPiece,
-    { kits }: PierParts,
+    kits: PierParts["kits"],
+    grounding: PierGrounding,
+  ): PierChoice | null {
+    const kit = pierKitFor(kits, piece.heldAntiStuds);
+    const stack = kit && pierStack(kit, piece.bottomLdu / PLATE_LDU);
+    if (!kit || !stack) return null;
+    return {
+      kit,
+      stack,
+      top: pierTopLdu,
+      sites: (pier, held) => pierSites(pier, held.antiStuds, held.centreX, held.centreZ, grounding),
+    };
+  }
+
+  private *flatChoices(
+    piece: PierPiece,
+    kits: PierParts["kits"],
     grounding: PierGrounding,
   ): Generator<PierChoice> {
     const plates = piece.bottomLdu / PLATE_LDU;
-    const kit = pierKitFor(kits, piece.heldAntiStuds);
-    const stack = kit && pierStack(kit, plates);
-    if (kit && stack) {
-      yield {
-        kit,
-        stack,
-        top: pierTopLdu,
-        sites: (pier, held) =>
-          pierSites(pier, held.antiStuds, held.centreX, held.centreZ, grounding),
-      };
-    }
     if (piece.restPoints.length === 0) return;
     for (const capped of kits) {
       const flat = flatPierStack(capped, plates, this.mating);
@@ -366,9 +389,9 @@ export class TrackPiers implements ITrackPiers {
     { kit, stack, top, sites }: PierChoice,
     piece: PierPiece,
     { refs, taken, parts, request }: Siting,
-  ): Promise<PlacementPose | null> {
+  ): Promise<Sited> {
     const colors = pierColors(stack, piece.trackColor, parts.produced);
-    if (!colors) return null;
+    if (!colors) return NOT_SITED;
     const key = refKey(stack, colors);
     if (!refs.has(key)) {
       const file = pierFile(kit, stack, colors);
@@ -376,18 +399,20 @@ export class TrackPiers implements ITrackPiers {
     }
     const refId = refs.get(key) ?? null;
     const pier = refId === null ? null : this.catalog.placeables()[refId];
-    if (refId === null || !pier || top(pier) !== piece.bottomLdu) return null;
+    if (refId === null || !pier || top(pier) !== piece.bottomLdu) return NOT_SITED;
+    let held = false;
     for (const site of sites(pier, piece)) {
       if (site.mates === 0) break;
+      held = true;
       const { x, z, rot } = site;
       const pose = { refId, colorId: PIER_COLOR_ID, x, z, yPlates: ON_THE_TABLE, rot };
       const posed = posedBox(pier.box, x, z, ON_THE_TABLE, rot);
       if (taken.some((other) => planOverlap(other, posed))) continue;
       if (!request.fits(pier, pose, posed, piece)) continue;
       taken.push(posed);
-      return pose;
+      return { pose, held };
     }
-    return null;
+    return { pose: null, held };
   }
 
   private pierParts(): Promise<PierParts> {
