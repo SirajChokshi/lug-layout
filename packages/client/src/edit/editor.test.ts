@@ -19556,6 +19556,99 @@ it("moves laid track together with a user's platform seated on its studs, the pl
   });
 }, 240_000);
 
+it("re-poses only the laid pieces a held group's models are seated on while the group is dragged, and none while laid track is held without models", async () => {
+  const { editor, backend, frame, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+  );
+  const platform = await importUserFile(
+    editor,
+    "my-platform.ldr",
+    new TextEncoder().encode(MY_PLATFORM),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  editor.dropTrackEnd();
+  await supportChecked(editor);
+  await chosen(editor, platform);
+  backend.aim(...PLATFORM_ON_THE_OUTER_STUDS);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  const drawing = container.get(TRACK_WORLD).drawing();
+  if (!drawing) throw new Error("no track was laid");
+  const reposed = vi.spyOn(drawing, "laidStudTableAt");
+  const draggedRePosing = () => {
+    reposed.mockClear();
+    backend.aim(8 * STUD, 0);
+    editor.selectDragStart(0, 0, false);
+    for (let step = 1; step <= 6; step++) {
+      backend.aim(8 * STUD + step * STUD, 32 * STUD + step * STUD);
+      editor.pointerMove(0, 0);
+      editor.selectDragMove(0, 0);
+    }
+    editor.cancelGesture();
+    const centres = reposed.mock.calls.map(([placement]) => {
+      const view = drawing.laidPieceView(placement);
+      return `${view.xLdu},${view.zLdu}`;
+    });
+    return [...new Set(centres)];
+  };
+  selectAt(editor, backend, -8 * STUD, 0);
+  const trackOnly = toggleAt(editor, backend, [8 * STUD, 0]);
+  const trackAlone = draggedRePosing();
+  const withPlatform = toggleAt(editor, backend, PLATFORM_PAST_THE_SLEEPER_ENDS);
+  const trackAndPlatform = draggedRePosing();
+
+  expect({ trackOnly, withPlatform }).toEqual({
+    trackOnly: [STRAIGHT_PIECE, STRAIGHT_PIECE],
+    withPlatform: [platform, STRAIGHT_PIECE, STRAIGHT_PIECE].toSorted(),
+  });
+  expect({ trackAlone, trackAndPlatform }).toEqual({
+    trackAlone: [],
+    trackAndPlatform: [`${8 * STUD},0`],
+  });
+}, 240_000);
+
+it("keeps laid track's connector owners below 2^30 so they stay small integers, and reuses the owners a deleted piece freed when track is laid again", async () => {
+  const { editor, backend, container } = await startEditor([], new BundleDirectoryFetcher(), []);
+  const search = container.get(PLACEMENT_SEARCH);
+  const inserted = vi.spyOn(search, "insertFixed");
+  const removed = vi.spyOn(search, "removeFixed");
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  editor.dropTrackEnd();
+  await supportChecked(editor);
+  editor.chooseItem(null);
+  const laid = inserted.mock.calls.map(([owner]) => owner);
+  expect(selectAt(editor, backend, 8 * STUD, 0)?.item).toBe(STRAIGHT_PIECE);
+  editor.deleteSelection(0);
+  const freed = new Set(removed.mock.calls.map(([owner]) => owner));
+  inserted.mockClear();
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [0, 0], [16 * STUD, 0]);
+  editor.dropTrackEnd();
+  const relaid = inserted.mock.calls.map(([owner]) => owner);
+
+  expect({
+    laid: laid.length > 0,
+    relaid: relaid.length > 0,
+    belowSmallIntegerLimit: [...laid, ...relaid].every((owner) => owner < 2 ** 30),
+    reusesFreed: relaid.some((owner) => freed.has(owner)),
+  }).toEqual({ laid: true, relaid: true, belowSmallIntegerLimit: true, reusesFreed: true });
+}, 120_000);
+
 it("holds the middle of three straights in a row, a user's own 9V straight and two laid ones, one stud off and drops it back joining both ends it left, and 16 studs off opens both joins", async () => {
   const { editor, backend } = await startImportingEditor();
   const siding = await importUserFile(editor, "my-siding.ldr", new TextEncoder().encode(MY_SIDING));

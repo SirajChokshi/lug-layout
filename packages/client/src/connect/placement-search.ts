@@ -179,6 +179,7 @@ export interface IPlacementSearch {
   revision(): number;
   has(placement: number): boolean;
   holdingMates(placement: number): number;
+  matedPartners(placement: number, out: Set<number>): void;
   partnersReaching(placement: number, region: Float64Array, out: Set<number>): void;
   connectorCount(placement: number): number;
   connections(placement: number): number;
@@ -1321,6 +1322,12 @@ export class PlacementSearch implements IPlacementSearch {
       if (model.axis[report.connector[k] ?? 0] !== AXIS_POS_Y) holding++;
     }
     return holding;
+  }
+
+  matedPartners(placement: number, out: Set<number>): void {
+    const { model, pose } = this.placedAt(placement);
+    this.solver.evaluate(model, pose, this.report);
+    for (let k = 0; k < this.report.count; k++) out.add(this.report.partner[k] ?? NO_PARTNER);
   }
 
   partnersReaching(placement: number, region: Float64Array, out: Set<number>): void {

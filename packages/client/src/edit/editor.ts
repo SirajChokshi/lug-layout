@@ -1210,7 +1210,7 @@ function sameNumbers(a: ReadonlyArray<number>, b: ReadonlyArray<number>): boolea
   return a.length === b.length && a.every((value, i) => value === b[i]);
 }
 
-const LAID_TRACK_OWNERS = 1 << 30;
+const HIGHEST_LAID_OWNER = (1 << 30) - 1;
 const NO_TRACK_ENDS: ReadonlyArray<never> = [];
 const NO_PARTS: ReadonlyArray<never> = [];
 const ONE_PART: PartInstances = {
@@ -1236,6 +1236,13 @@ interface LaidSupport {
 }
 
 const NO_LAID_SUPPORTS: ReadonlyArray<LaidSupport> = [];
+
+interface CarriedLaid {
+  readonly exempt: ReadonlySet<PlacedModel>;
+  readonly sets: ReadonlyArray<LaidConnectorSet> | null;
+  readonly supports: ReadonlyArray<LaidSupport>;
+  readonly tables: Map<string, ModelConnectors | null>;
+}
 
 function laidCarrierAmong(
   rider: PlacedModel,
@@ -2175,7 +2182,9 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly solidProbe: SolidProbe = { placeable: null, x: 0, z: 0, rot: 0, yPlates: 0 };
   private readonly laidSets = new Map<string, FixedLaidSet>();
   private syncedLaidSets: ReadonlyArray<LaidConnectorSet> | null = null;
-  private nextLaidOwner = LAID_TRACK_OWNERS;
+  private nextLaidOwner = HIGHEST_LAID_OWNER;
+  private readonly freeLaidOwners: number[] = [];
+  private readonly carriedLaid = new WeakMap<ReadonlyArray<PieceMember>, CarriedLaid>();
   private readonly probeSeatsStud = (cellX: number, cellZ: number, baseLdu: number): boolean => {
     const { placeable, x, z, rot, yPlates } = this.solidProbe;
     return (
@@ -2947,6 +2956,7 @@ export class Editor implements IEditor, IEditedWorld {
     for (const [key, fixed] of this.laidSets) {
       if (wanted.has(key)) continue;
       this.search.removeFixed(fixed.owner);
+      this.releaseLaidOwner(fixed.owner);
       this.laidSets.delete(key);
       if (fixed.supports) {
         this.facts.noteTouching(fixed.supports);
@@ -2955,7 +2965,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     for (const set of sets) {
       if (this.laidSets.has(set.key)) continue;
-      const owner = this.nextLaidOwner++;
+      const owner = this.takeLaidOwner();
       this.search.insertFixed(owner, this.laidSetModel(set));
       const supports = set.kind === "studs" ? set.box : null;
       this.laidSets.set(set.key, { owner, supports });
@@ -2965,6 +2975,14 @@ export class Editor implements IEditor, IEditedWorld {
       }
     }
     if (supportChanged) this.queueFactFlush();
+  }
+
+  private takeLaidOwner(): number {
+    return this.freeLaidOwners.pop() ?? this.nextLaidOwner--;
+  }
+
+  private releaseLaidOwner(owner: number): void {
+    this.freeLaidOwners.push(owner);
   }
 
   private studSetModel(table: ConnectorTable): ModelConnectors {
@@ -7571,24 +7589,60 @@ export class Editor implements IEditor, IEditedWorld {
     targets: ReadonlyArray<Pose16>,
     during: (withdrawn: ReadonlySet<number>) => T,
   ): T {
-    const withdrawn = new Set(this.searchIdsOf(edit.exempt));
-    const supports = this.laidSupportsOf(edit.pieces);
-    const track = this.trackWorld.drawing();
+    const moving = this.searchIdsOf(edit.exempt);
+    const carried = this.carriedLaidOf(edit, moving);
+    if (carried.supports.length === 0) return during(moving);
+    const withdrawn = new Set(moving);
     const reposed: number[] = [];
     try {
-      for (const support of supports) {
+      for (const support of carried.supports) {
         withdrawn.add(support.owner);
         const target = targets[edit.pieces.findIndex(({ index }) => index === support.index)];
-        const table = track && target ? track.laidStudTableAt(support.index, target) : null;
-        if (!table) continue;
-        const owner = this.nextLaidOwner++;
-        this.search.insertFixed(owner, this.studSetModel(table));
+        const model = target ? this.reposedStudSet(carried, support.index, target) : null;
+        if (!model) continue;
+        const owner = this.takeLaidOwner();
+        this.search.insertFixed(owner, model);
         reposed.push(owner);
       }
       return during(withdrawn);
     } finally {
-      for (const owner of reposed) this.search.removeFixed(owner);
+      for (const owner of reposed) {
+        this.search.removeFixed(owner);
+        this.releaseLaidOwner(owner);
+      }
     }
+  }
+
+  private carriedLaidOf(edit: GroupEdit, moving: ReadonlySet<number>): CarriedLaid {
+    const known = this.carriedLaid.get(edit.pieces);
+    if (known && known.exempt === edit.exempt && known.sets === this.syncedLaidSets) return known;
+    const partners = new Set<number>();
+    for (const id of moving) this.search.matedPartners(id, partners);
+    const carried = {
+      exempt: edit.exempt,
+      sets: this.syncedLaidSets,
+      supports:
+        partners.size === 0
+          ? NO_LAID_SUPPORTS
+          : this.laidSupportsOf(edit.pieces).filter((support) => partners.has(support.owner)),
+      tables: new Map<string, ModelConnectors | null>(),
+    };
+    this.carriedLaid.set(edit.pieces, carried);
+    return carried;
+  }
+
+  private reposedStudSet(
+    carried: CarriedLaid,
+    placement: number,
+    target: Pose16,
+  ): ModelConnectors | null {
+    const key = `${placement}:${target.position.join(",")}:${target.heading}`;
+    const known = carried.tables.get(key);
+    if (known !== undefined) return known;
+    const table = this.trackWorld.drawing()?.laidStudTableAt(placement, target) ?? null;
+    const model = table ? this.studSetModel(table) : null;
+    carried.tables.set(key, model);
+    return model;
   }
 
   private searchIdsOf(models: ReadonlySet<PlacedModel>): ReadonlySet<number> {
@@ -8644,6 +8698,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.trackWorld.drawing()?.setTallestTrain(this.tallestTrains.current());
     this.search.clear();
     this.laidSets.clear();
+    this.freeLaidOwners.length = 0;
+    this.nextLaidOwner = HIGHEST_LAID_OWNER;
     this.syncedLaidSets = null;
     this.searchIds.clear();
     this.searchModels.clear();
