@@ -220,6 +220,7 @@ export class RecordingBackend implements ISceneBackend, Recorder {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: {
         plastic: false,
         gtao: false,
