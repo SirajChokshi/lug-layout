@@ -14,6 +14,7 @@ use crate::interlock::{
     bands_identify, end_shape, interlock_classes, interlocking_system, published_ends, EndShape,
     FaceRefusal, FaceTriangle, InterlockClasses, PublishedEnd,
 };
+use crate::ldraw::header_of;
 use crate::measured_curve::{measure_curve, CurveMeasurement};
 use crate::measured_piece::{
     build_measured_curve, measured_curve_faces, MeasuredOutcome, MeasuredReason,
@@ -254,16 +255,6 @@ fn strings(request: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn title_of(source: &str) -> String {
-    let first = source.split('\n').next().unwrap_or("");
-    let tokens: Vec<&str> = first.split_whitespace().collect();
-    if tokens.first() == Some(&"0") {
-        tokens[1..].join(" ")
-    } else {
-        String::new()
-    }
-}
-
 fn file_source<'a, L: Library>(library: &'a L, name: &str) -> Option<&'a str> {
     ["parts", "p"]
         .iter()
@@ -334,7 +325,7 @@ impl<'a, L: Library> Geometry<'a, L> {
         let piece = build_track_piece(
             part,
             rotation.as_ref(),
-            &title_of(source),
+            &header_of(source).shown_title(part),
             &ends,
             &flat,
             rails,
@@ -905,7 +896,7 @@ fn import_part<L: Library>(
     let built = build_track_piece(
         part,
         rotation.as_ref(),
-        &title_of(source),
+        &header_of(source).shown_title(part),
         &ends,
         &flat,
         &inputs.rails,
