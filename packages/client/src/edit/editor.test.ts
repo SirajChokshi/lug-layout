@@ -667,17 +667,24 @@ async function startEditor(
   };
 }
 
-function farTierSettled(editor: IEditor): Promise<EditorSnapshot> {
+function snapshotWhen(
+  editor: IEditor,
+  ready: (snapshot: EditorSnapshot) => boolean,
+): Promise<EditorSnapshot> {
   return new Promise((resolve) => {
     const check = (): void => {
       const snapshot = editor.snapshot();
-      if (snapshot.farTier === "loading") return;
+      if (!ready(snapshot)) return;
       unsubscribe();
       resolve(snapshot);
     };
     const unsubscribe = editor.subscribe(check);
     check();
   });
+}
+
+function farTierSettled(editor: IEditor): Promise<EditorSnapshot> {
+  return snapshotWhen(editor, (snapshot) => snapshot.farTier !== "loading");
 }
 
 async function studPrimitivePaths(): Promise<ReadonlySet<string>> {
@@ -16796,14 +16803,14 @@ it("waits for a generated pier's studs to be checked before laying the raised ru
   editor.chooseItem(TRACK_ITEM_ID);
   editor.raiseTrack(PIER_PLATES);
   dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(1));
+  await snapshotWhen(editor, (snapshot) => snapshot.studChecks === 1);
   const waiting = {
     placing: editor.snapshot().track?.placingPiers,
     laid: editor.dump().laidTrack.length,
     piers: placedImports(editor).length,
   };
   (importer as StudsLandLaterImporter | null)?.release();
-  await vi.waitFor(() => expect(editor.snapshot().track?.placingPiers).toBe(false));
+  await snapshotWhen(editor, (snapshot) => snapshot.track?.placingPiers === false);
 
   expect(waiting).toEqual({ placing: true, laid: 0, piers: 0 });
   expect(laidHeights(editor)).toEqual([
