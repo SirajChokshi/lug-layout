@@ -1,0 +1,66 @@
+{
+  "reply": {
+    "blobs": {"visibleBits":[117,4]},
+    "cover": {"cells":null,"coveredStuds":0,"keptOpenBelow":0,"studs":2},
+    "glyph": [0,117],
+    "instances": 2,
+    "lattice": null,
+    "latticeIssue": "lowest stud layer at y = 0 has tied lattice phases [[0, 0], [10, 0]], and no receptor phase the model stands on seats",
+    "phases": {"compileMs":0.0,"coverMs":0.0,"decodeMs":0.0,"latticeMs":0.0,"vehiclesMs":0.0},
+    "recordedParts": 0,
+    "resumedParts": 0,
+    "status": "baked"
+  },
+  "request": {
+    "library": {
+      "absent": [
+        "1-8cyli.dat",
+        "1-8edge.dat",
+        "2-4cyli.dat",
+        "2-4edge.dat",
+        "box4t.dat",
+        "box5.dat",
+        "parts/1-8cyli.dat",
+        "parts/1-8edge.dat",
+        "parts/2-4cyli.dat",
+        "parts/2-4edge.dat",
+        "parts/box4t.dat",
+        "parts/box5.dat"
+      ],
+      "files": [
+        {"bytes":[226,806],"path":"p/1-8cyli.dat"},
+        {"bytes":[1032,480],"path":"p/1-8edge.dat"},
+        {"bytes":[1512,1543],"path":"p/2-4cyli.dat"},
+        {"bytes":[3055,683],"path":"p/2-4edge.dat"},
+        {"bytes":[3738,963],"path":"p/box4t.dat"},
+        {"bytes":[4701,963],"path":"p/box5.dat"}
+      ],
+      "key": "compiler-wire-corpus"
+    },
+    "request": {
+      "glyph": true,
+      "op": "bake",
+      "studPrimitives": ["stud.dat","stud2.dat","stud2a.dat","stud9.dat","stud10.dat","stud15.dat"],
+      "tableDepthLdu": 4.0,
+      "translucentColors": [36,47],
+      "unofficialAllowlist": [],
+      "vehicles": null
+    },
+    "segments": {
+      "drawn": [123,2],
+      "faceCaps": [169,2],
+      "faceDirections": [165,2],
+      "faceGenders": [167,2],
+      "faceGroups": [173,7],
+      "faceParts": [125,8],
+      "faceSectionCodes": [192,2],
+      "faceSectionLengths": [210,16],
+      "faceSectionSizes": [194,16],
+      "faceSectionStarts": [180,12],
+      "faceSixteenths": [141,24],
+      "faceSlides": [171,2],
+      "faceStarts": [133,8],
+      "source": [0,123]
+    }
+  }
+}
