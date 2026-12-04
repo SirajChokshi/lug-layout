@@ -258,7 +258,7 @@ const ARRIVES_AFTER_START = 1;
 const ARRIVES_MID_EDIT = 5;
 
 function renumbered(members: ReadonlyArray<NetworkMember>): NetworkMember[] {
-  return members.map((member, piece) => ({ ...member, piece }));
+  return members.map((member, laidIndex) => ({ ...member, piece: laidIndex }));
 }
 
 function restoredAnswers(
