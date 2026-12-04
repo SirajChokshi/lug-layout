@@ -493,11 +493,12 @@ function heldPieceView(track: TrackView): HintView | null {
         ? "attaches exactly"
         : null;
   const outOfStep = held.offJointStuds === null ? null : outOfStepText(held.offJointStuds);
+  const notes = [fit, outOfStep, held.otherBrush].filter((note) => note !== null);
   const shown = withTableFit(
     {
       tone: blocked ? "warn" : outOfStep !== null ? "caution" : "place",
       title: `Holding ${held.label}`,
-      detail: fit !== null && outOfStep !== null ? `${fit}; ${outOfStep}` : (outOfStep ?? fit),
+      detail: notes.length > 0 ? notes.join("; ") : null,
     },
     track,
   );
@@ -869,6 +870,18 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
             key("rotate", "turn 90°"),
             key("cancel", "put it down"),
             key("draw-tables", "done"),
+          ],
+        };
+      }
+      if (snapshot.drawingAisles) {
+        return {
+          tone: "place",
+          title: "Drawing aisles",
+          detail: null,
+          hints: [
+            gesture("Drag", tablePressText(snapshot.tablePress)),
+            key("undo", "undo"),
+            key("cancel", "done"),
           ],
         };
       }
