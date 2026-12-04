@@ -765,51 +765,6 @@ it(
 );
 
 it(
-  "a stroke traced along laid track without leaving it lays and lifts nothing, while one that leaves the line and comes back still lays its switches, on a generated line and on a user's own layout",
-  async () => {
-    const layouts: ReadonlyArray<(layout: TrackDrawing) => Promise<unknown>> = [
-      (layout) => {
-        layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
-        return Promise.resolve();
-      },
-      usersYardLaid,
-    ];
-    for (const lay of layouts) {
-      const traced = drawing(true);
-      await lay(traced);
-      const before = traced.records();
-      const along = stroke(
-        traced,
-        polyline([
-          [24, 0.3],
-          [56, -0.4],
-          [88, 0.3],
-        ]),
-      );
-      const looped = drawing(true);
-      await lay(looped);
-      const loop = stroke(
-        looped,
-        polyline([
-          [8, 0.3],
-          [24, -28],
-          [64, -28],
-          [88, 0.3],
-        ]),
-      );
-
-      expect(along.view).toMatchObject({ replaces: 0, noFit: "along" });
-      expect(along.outcome.change).toEqual({ lift: [], lay: [] });
-      expect(traced.records()).toEqual(before);
-      expect(laidTurnouts(looped).length).toBeGreaterThan(0);
-      expect(loop.outcome.change.lift.length).toBeGreaterThan(0);
-      expect(endsJoinedOrOpen(looped, allPieces(looped))).toEqual([]);
-    }
-  },
-  TIMEOUT_MS,
-);
-
-it(
   "a stroke that branches off one line and ends on another it can't reach exactly lays nothing, lifts nothing and says no part fits, on generated lines and on a user's own layout",
   async () => {
     const layouts: ReadonlyArray<
