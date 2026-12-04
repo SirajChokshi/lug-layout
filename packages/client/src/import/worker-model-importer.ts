@@ -4,7 +4,7 @@ import {
   type ImportContext,
   type IPartBundleLoader,
 } from "@brr/catalog";
-import type { BundleLod } from "@brr/schema/bundle";
+import type { BundleLod, RecordedIdentification } from "@brr/schema/bundle";
 import type {
   ImportInput,
   ImportJob,
@@ -32,6 +32,7 @@ export interface IModelImporter {
     text: string,
     lod?: BundleLod,
     onPlaced?: PlacementListener,
+    recorded?: RecordedIdentification,
   ): Promise<ImportResult>;
   importStudio(
     fileName: string,
@@ -44,6 +45,7 @@ export interface IModelImporter {
     bytes: Uint8Array,
     piece: ModelPiece,
     lod?: BundleLod,
+    recorded?: RecordedIdentification,
   ): Promise<ImportResult>;
   rollingDiagnostics(
     partIds: ReadonlyArray<string>,
@@ -55,6 +57,12 @@ export interface IModelImporter {
 }
 
 const STUDIO_FILE = /\.io$/iu;
+
+function recordedJob(recorded: RecordedIdentification | undefined): {
+  readonly recordedIdentification?: RecordedIdentification;
+} {
+  return recorded === undefined ? {} : { recordedIdentification: recorded };
+}
 
 @injectable()
 export class WorkerModelImporter implements IModelImporter {
@@ -73,8 +81,9 @@ export class WorkerModelImporter implements IModelImporter {
     text: string,
     lod: BundleLod = "standard",
     onPlaced?: PlacementListener,
+    recorded?: RecordedIdentification,
   ): Promise<ImportResult> {
-    const job = { ...(await this.job(fileName, lod)), text };
+    const job = { ...(await this.job(fileName, lod)), text, ...recordedJob(recorded) };
     return this.request(lod, { kind: "ldraw", job }, [], onPlaced);
   }
 
@@ -83,6 +92,7 @@ export class WorkerModelImporter implements IModelImporter {
     bytes: Uint8Array,
     piece: ModelPiece,
     lod: BundleLod = "standard",
+    recorded?: RecordedIdentification,
   ): Promise<ImportResult> {
     if (STUDIO_FILE.test(fileName)) {
       const [job, bricklinkParts] = await Promise.all([
@@ -96,6 +106,7 @@ export class WorkerModelImporter implements IModelImporter {
       ...(await this.job(fileName, lod)),
       text: new TextDecoder().decode(bytes),
       piece,
+      ...recordedJob(recorded),
     };
     return this.request(lod, { kind: "ldraw", job }, [], undefined);
   }

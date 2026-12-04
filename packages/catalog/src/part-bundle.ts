@@ -9,6 +9,7 @@ import {
   BundleLod,
   type BundleIndex,
   type BundleManifest,
+  type AuthoredIdentification,
   type BundleModelEntry,
   type CatalogPart,
   type BundleSource,
@@ -91,6 +92,7 @@ export interface ModelRecord {
   readonly entry: BundleModelEntry;
   readonly model: PartModel;
   readonly parts: ReadonlyArray<PartShapeRecord>;
+  readonly identification: AuthoredIdentification | null;
 }
 
 export type FetchPriority = "high" | "low";

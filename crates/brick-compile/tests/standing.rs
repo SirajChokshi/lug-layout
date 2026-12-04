@@ -585,6 +585,7 @@ fn the_open_freight_wagon_and_the_tanker_seat_by_their_own_studs_though_their_fi
             &text,
             BakeOptions {
                 omr_authoring_identification: true,
+                recorded: None,
             },
         );
         assert!(

@@ -1867,6 +1867,10 @@ function shapesWaitText(subject: string, other: string): string {
   return `Waiting for part shapes to check ${subject} against ${other}…`;
 }
 
+function lowestOnTable(placeable: Placeable, yPlates: number): boolean {
+  return yPlates * PLATE_LDU + placeable.box.min[1] <= RESTS_ON_TABLE_Y_PLATES * PLATE_LDU;
+}
+
 function remedy(action: BlockAction, other: string): string {
   switch (action) {
     case "delete":
@@ -5398,7 +5402,7 @@ export class Editor implements IEditor, IEditedWorld {
     try {
       const out = await this.piecesOut(model, node, action);
       if (typeof out === "string") {
-        this.update({ selectionRefusal: `${label} stays in ${of}: ${out}.` });
+        this.update({ selectionRefusal: `${label} stays in ${of}: ${out.replace(/\.$/u, "")}.` });
         return false;
       }
       if (!model.handle.live) {
@@ -8765,9 +8769,10 @@ export class Editor implements IEditor, IEditedWorld {
     }
     try {
       const stranding = this.search.strandedByRemoval(ids, (other) => {
-        const yPlates =
-          riders.get(other)?.pose.yPlates ?? this.searchModels.get(other)?.handle.yPlates;
-        return (yPlates ?? RESTS_ON_TABLE_Y_PLATES) <= RESTS_ON_TABLE_Y_PLATES;
+        const rider = riders.get(other);
+        if (rider) return lowestOnTable(rider.placeable, rider.pose.yPlates);
+        const model = this.searchModels.get(other);
+        return model === undefined || lowestOnTable(model.placeable, model.handle.yPlates);
       });
       switch (stranding.kind) {
         case "none":

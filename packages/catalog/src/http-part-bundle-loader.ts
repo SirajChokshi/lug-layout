@@ -370,6 +370,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       entry,
       model: { ...partModel(file), ...glyph },
       parts: file.shapes.map((shape) => shapeRecord(shape, names)),
+      identification: file.authoredIdentification ?? null,
     };
   }
 

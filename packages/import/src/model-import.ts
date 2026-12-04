@@ -47,6 +47,7 @@ import {
   type LibraryBakePart,
   type MalformedFinding,
   type PrimitiveConnectorTable,
+  type RecordedIdentification,
   type SectionVocabulary,
   type ShadowPatchManifest,
 } from "@brr/schema/bundle";
@@ -88,6 +89,13 @@ export interface ImportJob {
   readonly vehicles: CompilerVehicles | null;
   readonly track: ImportTrackInputs | null;
   readonly piece?: ModelPiece;
+  readonly recordedIdentification?: RecordedIdentification;
+}
+
+function recordedOf({ recordedIdentification }: Pick<ImportJob, "recordedIdentification">): {
+  readonly recordedIdentification?: RecordedIdentification;
+} {
+  return recordedIdentification === undefined ? {} : { recordedIdentification };
 }
 
 export interface ModelPiece {
@@ -650,7 +658,7 @@ export class ModelImportEngine {
   ): Promise<ImportResult> {
     const started = this.now();
     const spent = new TimeSpent(this.now);
-    const read = this.compiler.readModel(job.text);
+    const read = this.compiler.readModel(job.text, recordedOf(job));
     const readAt = this.now();
     const library: ImportLibrary = {
       key: libraryKey(job.source),
@@ -1084,6 +1092,7 @@ export class ModelImportEngine {
       source: bakeSource,
       drawn: drawn.mask,
       ...(drawn.piece === null ? {} : { piece: drawn.piece }),
+      ...recordedOf(job),
       studPrimitives: job.studPrimitives,
       unofficialAllowlist,
       translucentColors: job.translucentColors,

@@ -36,6 +36,7 @@ import { STUD_LDU } from "@brr/math";
 import { SCENE_BACKEND, type ChunkInstances, type ISceneBackend, type WorldBox } from "@brr/render";
 import {
   isCustomPartId,
+  recordedIdentification,
   type BundleColor,
   type BundleIndex,
   type BundleLod,
@@ -88,6 +89,7 @@ import { YOUR_MODELS, bundleShelving, type LibraryShelf } from "./library-shelve
 import { modelLabel, withoutYear } from "./model-label.ts";
 import { OMR_SETS_LOD, omrModelLabel, pinnedOmrModel } from "./omr-set-index.ts";
 import { RequestOrder } from "./request-order.ts";
+import { withRecordedErrata, type RecordedCorrections } from "./recorded-corrections.ts";
 import { thumbnailUrls } from "./thumbnail-urls.ts";
 
 export interface CatalogColorView {
@@ -478,6 +480,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly importSources = new Map<string, LibraryImport>();
   private readonly modelSources = new Map<string, ModelSource>();
   private readonly pieces = new Map<string, Promise<PieceOutcome>>();
+  private readonly corrections = new Map<string, Promise<RecordedCorrections | null>>();
   private readonly requests = new RequestOrder();
   private readonly compiledSources = new Map<string, CompiledSource>();
   private readonly farModelIndex = new Map<string, number>();
@@ -766,12 +769,48 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     };
   }
 
-  private importedResult(file: ImportedFile, onPlaced: PlacementListener): Promise<ImportResult> {
+  private async importedResult(
+    file: ImportedFile,
+    onPlaced: PlacementListener,
+  ): Promise<ImportResult> {
     if (STUDIO_FILE.test(file.name)) {
       return this.importer.importStudio(file.name, file.bytes.slice(), this.lod, onPlaced);
     }
-    const text = new TextDecoder().decode(file.bytes);
-    return this.importer.importText(file.name, text, this.lod, onPlaced);
+    const { text, recorded } = await this.correctedText(file.sha256, file.bytes);
+    return this.importer.importText(file.name, text, this.lod, onPlaced, recorded?.identification);
+  }
+
+  private async correctedText(
+    sha256: string,
+    bytes: Uint8Array,
+  ): Promise<{ readonly text: string; readonly recorded: RecordedCorrections | null }> {
+    const text = new TextDecoder().decode(bytes);
+    const recorded = await this.recordedCorrections(sha256);
+    return { text: recorded === null ? text : withRecordedErrata(text, recorded), recorded };
+  }
+
+  private recordedCorrections(sha256: string): Promise<RecordedCorrections | null> {
+    const known = this.corrections.get(sha256);
+    if (known) return known;
+    const loading = this.loadCorrections(sha256);
+    this.corrections.set(sha256, loading);
+    loading.catch(() => this.corrections.delete(sha256));
+    return loading;
+  }
+
+  private async loadCorrections(sha256: string): Promise<RecordedCorrections | null> {
+    const manifest = await this.loader.loadManifest(this.lod);
+    const entry = manifest.models.find((model) => model.sha256 === sha256);
+    if (!entry) return null;
+    const record = await this.loader.loadModelRecord(this.lod, entry.name);
+    return {
+      model: entry.name,
+      errata: entry.errata ?? [],
+      identification:
+        record.identification === null
+          ? undefined
+          : recordedIdentification(entry.name, record.identification),
+    };
   }
 
   async layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>> {
@@ -1177,11 +1216,18 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     }
     const assembly = this.assembly(whole);
     const instances = pieceInstances(assembly, spec) ?? [];
+    const corrected = STUDIO_FILE.test(source.name)
+      ? { bytes: source.bytes.slice(), recorded: null }
+      : await this.correctedText(sha256, source.bytes).then(({ text, recorded }) => ({
+          bytes: new TextEncoder().encode(text),
+          recorded,
+        }));
     const result = await this.importer.importPiece(
       source.name,
-      source.bytes.slice(),
+      corrected.bytes,
       { instances, drawn: whole.parts.count },
       this.lod,
+      corrected.recorded?.identification,
     );
     const { bake } = result;
     if (!bake || bake.lattice === null || bake.cells === null) {
