@@ -180,7 +180,14 @@ export type PartVehicle = Omit<ModelVehicle, "body" | "bogies"> & {
 
 export type PartBundle = Pick<
   BundleManifest,
-  "bundleVersion" | "colors" | "credits" | "models" | "trackCatalog" | "trackShapes" | "tablePlane"
+  | "bundleVersion"
+  | "colors"
+  | "credits"
+  | "models"
+  | "trackCatalog"
+  | "trackBrushes"
+  | "trackShapes"
+  | "tablePlane"
 > & {
   readonly parts: ReadonlyArray<PartAsset>;
   readonly studPrimitives: ReadonlyArray<StudPrimitiveAsset>;

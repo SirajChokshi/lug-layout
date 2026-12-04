@@ -39,6 +39,7 @@ import { PaletteCatalog } from "./catalog/palette-catalog.ts";
 import { PaletteDrag } from "./catalog/palette-drag.ts";
 import { LocalStoragePaletteMemoryStore, PaletteMemoryService } from "./catalog/palette-memory.ts";
 import { LocalStorageLibraryFilterStore } from "./catalog/library-filters.ts";
+import { LocalStorageTrackBrushStore } from "./edit/track-brush-store.ts";
 import { PalettePrefetch } from "./catalog/palette-prefetch.ts";
 import { PaletteSearch } from "./catalog/palette-search.ts";
 import { PaletteThumbnails } from "./catalog/palette-thumbnails.ts";
@@ -150,6 +151,7 @@ import {
   PALETTE_MEMORY,
   PALETTE_MEMORY_STORE,
   LIBRARY_FILTER_STORE,
+  TRACK_BRUSH_STORE,
   PALETTE_PREFETCH,
   PALETTE_SEARCH,
   PALETTE_THUMBNAILS,
@@ -292,6 +294,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(PALETTE_MEMORY_STORE).to(LocalStoragePaletteMemoryStore).inSingletonScope();
   bind(PALETTE_MEMORY).to(PaletteMemoryService).inSingletonScope();
   bind(LIBRARY_FILTER_STORE).to(LocalStorageLibraryFilterStore).inSingletonScope();
+  bind(TRACK_BRUSH_STORE).to(LocalStorageTrackBrushStore).inSingletonScope();
   bind(HOTBAR).to(HotbarService).inSingletonScope();
   bind(NOTICES).to(NoticeService).inSingletonScope();
   bind(PALETTE_THUMBNAILS).to(PaletteThumbnails).inSingletonScope();
