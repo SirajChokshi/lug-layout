@@ -45,11 +45,12 @@ const STATUSES_SAID_WITH_REPLACED: ReadonlySet<ModelImportStatus> = new Set([
 ]);
 
 export function modelImportText(view: ModelImportView): string {
-  if (view.replaced === undefined) return importStatusText(view);
-  const replaced = replacedText(view.replaced, view.numbered);
+  const { replaced, numbered, ...unnumbered } = view;
+  if (replaced === undefined) return importStatusText(view);
+  const replacedLine = replacedText(replaced, numbered);
   return STATUSES_SAID_WITH_REPLACED.has(view.status)
-    ? `${importStatusText(view)}. ${replaced}`
-    : replaced;
+    ? `${importStatusText(unnumbered)}. ${replacedLine}`
+    : replacedLine;
 }
 
 function importStatusText(view: ModelImportView): string {

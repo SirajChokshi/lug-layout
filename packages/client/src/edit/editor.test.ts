@@ -3521,11 +3521,13 @@ describe("replacing an updated module", () => {
       offered: 2,
     });
     expect(accepted?.replaced).toEqual({ name: MODULE_FILE, replaced: 2, kept: [] });
-    expect(accepted && modelImportText(accepted)).toBe(
-      `${MODULE_FILE} added as ${MODULE_FILE} (2) · Alice Example, checking studs. ${replacedLine}`,
-    );
-    expect(failed && { text: modelImportText(failed), warns: modelImportWarns(failed) }).toEqual({
-      text: `${MODULE_FILE} added as ${MODULE_FILE} (2) · Alice Example, stud check failed: ${WORKER_CRASH}; the library already has a different ${MODULE_FILE}. ${replacedLine}`,
+    expect({
+      checking: accepted && modelImportText(accepted),
+      failed: failed && modelImportText(failed),
+      warns: failed && modelImportWarns(failed),
+    }).toEqual({
+      checking: `${MODULE_FILE} added, checking studs. ${replacedLine}`,
+      failed: `${MODULE_FILE} added, stud check failed: ${WORKER_CRASH}. ${replacedLine}`,
       warns: true,
     });
   }, 240_000);
