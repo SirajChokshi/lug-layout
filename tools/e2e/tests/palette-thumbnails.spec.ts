@@ -62,7 +62,7 @@ test("a user's own model gets a library thumbnail that shows it, drawn with no W
   await editor.placeAt(imported.item, { x: 0, z: 0 });
   await editor.escape();
 
-  const thumbnail = page.locator(`img.palette-thumb[data-thumb="${imported.item}"]`);
+  const thumbnail = page.locator(`.palette img.palette-thumb[data-thumb="${imported.item}"]`);
   await thumbnail.waitFor({ timeout: THUMBNAIL_TIMEOUT_MS });
   const coveredShare = await thumbnail.evaluate(async (image: HTMLImageElement) => {
     await image.decode();
