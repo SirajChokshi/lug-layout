@@ -142,6 +142,10 @@ export class ModelScene implements IModelScene {
     return summary;
   }
 
+  bomRevision(): number {
+    return 0;
+  }
+
   bomInput(scope: BomScope): BomInput {
     const loaded = this.loaded;
     if (!loaded) throw new Error("the model scene has not loaded a model");
@@ -161,6 +165,7 @@ export class ModelScene implements IModelScene {
       name: this.modelName,
       lod: loaded.lod,
       placements,
+      vehicles: 0,
       counter,
       uncounted: notDrawnItems(this.modelName, loaded.notDrawn, placements),
       unloaded: [],

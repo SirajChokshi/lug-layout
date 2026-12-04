@@ -64,6 +64,8 @@
         "$TURBO_ROOT$/packages/catalog/src/crosswalk.ts",
         "$TURBO_ROOT$/packages/domain/src/assembly/direct-assemblies.ts",
         "$TURBO_ROOT$/packages/domain/src/assembly/model-assembly.ts",
+        "$TURBO_ROOT$/packages/catalog/src/thumbnail/**",
+        "!$TURBO_ROOT$/packages/catalog/src/thumbnail/**/*.test.ts",
         "$TURBO_ROOT$/packages/domain/src/plan/degenerate-outline.ts",
         "$TURBO_ROOT$/packages/domain/src/track/heading-footprints.ts",
         "$TURBO_ROOT$/packages/domain/src/track/piece-outline.ts"

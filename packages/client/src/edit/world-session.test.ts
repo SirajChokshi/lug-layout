@@ -254,6 +254,10 @@ class BaseplateWorld implements IEditedWorld {
     throw new Error("this test counts no parts");
   }
 
+  bomRevision(): number {
+    return 0;
+  }
+
   planSheetShapes(): PlanSheetShapes {
     throw new Error("this test draws no plan sheet");
   }

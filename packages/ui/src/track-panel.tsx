@@ -1,5 +1,6 @@
 import {
   TOO_STEEP,
+  colorDisplayName,
   commandSpec,
   heightText,
   libraryPieceEndText,
@@ -11,6 +12,7 @@ import {
   type IEditor,
   type LoopClosureView,
   type TrackBlockView,
+  type TrackBrushChoice,
   type TrackChoiceView,
   type TrackDragView,
   type TrackExtendView,
@@ -375,6 +377,63 @@ function ExtendStrip({ editor, extend }: ExtendStripProps) {
         ))}
       </ol>
     </div>
+  );
+}
+
+function brushMeta(choice: TrackBrushChoice): string {
+  if (choice.pieces === 0) return "not in the catalog yet";
+  const pieces = piecesText(choice.pieces);
+  if (choice.tool === null) return `${pieces}, no straight to draw with`;
+  return pieces;
+}
+
+function brushTitle(choice: TrackBrushChoice): string {
+  const color = choice.color ? `, ${colorDisplayName(choice.color.name)}` : "";
+  const vendor =
+    choice.thirdPartyVendor === null ? "" : ` (third-party: ${choice.thirdPartyVendor})`;
+  return `${choice.name}${vendor}${color}: ${brushMeta(choice)}`;
+}
+
+export function TrackBrushPanel({
+  editor,
+  snapshot,
+}: {
+  readonly editor: IEditor;
+  readonly snapshot: EditorSnapshot;
+}) {
+  if (snapshot.mode !== "track" || snapshot.trackBrushes.length === 0) return null;
+  const active = snapshot.trackBrushes.find((choice) => choice.active);
+  return (
+    <section
+      className="inspector track-brush-panel"
+      aria-label="Track system"
+      data-track-brush={active?.brush ?? ""}
+    >
+      <h2>Track system</h2>
+      <div className="track-brushes" role="radiogroup" aria-label="Draw with">
+        {snapshot.trackBrushes.map((choice) => (
+          <button
+            key={choice.brush}
+            type="button"
+            role="radio"
+            className="track-brush"
+            data-brush={choice.brush}
+            aria-checked={choice.active}
+            disabled={choice.tool === null || snapshot.readOnly}
+            title={brushTitle(choice)}
+            onClick={() => editor.chooseTrackBrush(choice.brush)}
+          >
+            <span
+              className="track-brush-swatch"
+              aria-hidden="true"
+              style={{ background: choice.color?.rgb ?? "transparent" }}
+            />
+            <span className="track-brush-name">{choice.name}</span>
+            <span className="track-brush-meta">{brushMeta(choice)}</span>
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }
 
