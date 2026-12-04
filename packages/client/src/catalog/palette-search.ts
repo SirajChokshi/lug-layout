@@ -20,6 +20,7 @@ import {
   PALETTE_CATEGORIES,
   PALETTE_TABS,
   itemInColor,
+  type PaletteFilter,
   type PaletteCategory,
   type PaletteColorChoice,
   type PaletteEntry,
@@ -84,7 +85,12 @@ export interface IPaletteSearch {
 
 type FavoriteTest = (hit: { readonly entry: PaletteEntry }) => boolean;
 
-const NARROWEST_TAB_FIRST: ReadonlyArray<PaletteTab> = [...PALETTE_CATEGORIES, "favorites", "all"];
+const NARROWEST_TAB_FIRST: ReadonlyArray<PaletteTab> = [
+  ...PALETTE_CATEGORIES,
+  "parts",
+  "favorites",
+  "all",
+];
 
 function tabsMatching(
   counts: ReadonlyMap<PaletteTab, number>,
@@ -98,9 +104,22 @@ function listsOnDemandSets(tab: PaletteTab): boolean {
   return tab === "all" || tab === "sets";
 }
 
+function listsLibraryParts(tab: PaletteTab): boolean {
+  return tab === "all" || tab === "parts";
+}
+
+function paletteFilter(tab: PaletteTab): PaletteFilter {
+  return tab === "favorites" || tab === "parts" ? "all" : tab;
+}
+
 function shownCategories(tab: PaletteTab): ReadonlyArray<PaletteCategory> {
   if (tab === "all") return PALETTE_CATEGORIES;
-  return tab === "favorites" ? [] : [tab];
+  return tab === "favorites" || tab === "parts" ? [] : [tab];
+}
+
+function libraryCount(library: LibrarySearchView, searching: boolean): number | null {
+  if (searching) return library.status === "ready" ? library.total : null;
+  return library.parts > 0 ? library.parts : null;
 }
 
 function browseRow(index: PaletteIndex, entry: PaletteEntry, current: number | null): PaletteRow {
@@ -157,7 +176,7 @@ function section(
 
 function localCount(
   index: PaletteIndex,
-  tab: PaletteTab,
+  tab: Exclude<PaletteTab, "parts">,
   query: LibraryQuery,
   isFavorite: FavoriteTest,
 ): number {
@@ -204,6 +223,7 @@ export class PaletteSearch implements IPaletteSearch {
   }
 
   setTab(tab: PaletteTab): void {
+    if (tab === "parts") this.library.open();
     this.change(this.filters.withTab(tab));
   }
 
@@ -258,12 +278,12 @@ export class PaletteSearch implements IPaletteSearch {
     const { index, skipped, unplaceable } = this.catalog.snapshot();
     const favorites = new Set(this.memory.snapshot().favorites);
     const isFavorite: FavoriteTest = (hit) => favorites.has(hit.entry.key);
-    const filter = tab === "favorites" ? "all" : tab;
+    const filter = paletteFilter(tab);
     const results = paletteResults(index, parsed, filter, this.catalogSearch.view());
     const searching = !parsed.isEmpty;
     const listed = <T extends PaletteHit>(found: ReadonlyArray<T>): ReadonlyArray<T> => {
       if (tab === "favorites") return found.filter(isFavorite);
-      return searching ? found : [];
+      return searching && tab !== "parts" ? found : [];
     };
     const hits = listed(results.hits);
     const unplaceableHere = listed(unplaceable.search(parsed, filter)).flatMap(({ entry }) =>
@@ -277,6 +297,9 @@ export class PaletteSearch implements IPaletteSearch {
       ),
       ["favorites", localCount(index, "favorites", parsed, isFavorite)],
     ]);
+    const parts = libraryCount(this.library.view(), searching);
+    if (parts !== null) shownCounts.set("parts", parts);
+    if (parts !== null && searching) shownCounts.set("all", (shownCounts.get("all") ?? 0) + parts);
     const countsForThisQuery = scope === "shared";
     const counts = countsForThisQuery
       ? shownCounts
@@ -300,7 +323,7 @@ export class PaletteSearch implements IPaletteSearch {
       counts,
       elsewhere: searching && countsForThisQuery && listsNoItems ? tabsMatching(counts, tab) : [],
       status: results.status,
-      library: tab === "all" ? this.library.view() : null,
+      library: listsLibraryParts(tab) ? this.library.view() : null,
       omrSets: listsOnDemandSets(tab) ? onDemandSets : null,
     };
   }
@@ -311,10 +334,13 @@ export class PaletteSearch implements IPaletteSearch {
     isFavorite: FavoriteTest,
   ): ReadonlyMap<PaletteTab, number> {
     return new Map(
-      PALETTE_TABS.map((option) => {
-        if (option === this.filters.tab) return [option, shown.get(option) ?? 0];
+      PALETTE_TABS.flatMap((option): ReadonlyArray<readonly [PaletteTab, number]> => {
+        if (option === this.filters.tab || option === "parts") {
+          const count = shown.get(option);
+          return count === undefined ? [] : [[option, count]];
+        }
         const query = LibraryQuery.parse(this.filters.filterOf(option).query);
-        return [option, localCount(index, option, query, isFavorite)];
+        return [[option, localCount(index, option, query, isFavorite)]];
       }),
     );
   }
