@@ -5,6 +5,7 @@ import {
   replaceOfferText,
   type EditorSnapshot,
   type IEditor,
+  type IShowcase,
   type IStarterWorlds,
   type ModelImportView,
   type UnloadedView,
@@ -15,6 +16,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "r
 import { downloadBlob } from "./download.ts";
 import { ModelImportReport } from "./model-import-report.tsx";
 import { LAYOUT_FILE_ACCEPT, MODEL_FILE_ACCEPT, importModelFiles } from "./model-files.ts";
+import { pictureStatusText, savePictureFile, useShowcaseSnapshot } from "./showcase-bar.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
@@ -22,6 +24,7 @@ interface WorldMenuProps {
   readonly editor: IEditor;
   readonly snapshot: EditorSnapshot;
   readonly starters: IStarterWorlds;
+  readonly showcase: IShowcase;
 }
 
 function plural(count: number, one: string, many: string): string {
@@ -182,7 +185,9 @@ function useUnloadGuard(unsavedEdits: boolean): void {
   }, [unsavedEdits]);
 }
 
-export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
+export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuProps) {
+  const { picture } = useShowcaseSnapshot(showcase);
+  const pictureStatus = pictureStatusText(picture);
   const [newName, setNewName] = useState("");
   const [open, setOpen] = useState(false);
   const importInput = useRef<HTMLInputElement>(null);
@@ -339,6 +344,24 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
         <button type="button" disabled={!ready} onClick={onExport}>
           Export .brr.zip
         </button>
+        <button
+          type="button"
+          data-action="save-picture"
+          disabled={!ready || picture.kind === "saving"}
+          title="Save the 3D view or 2D plan as a PNG picture at the canvas size, without the editor's panels and overlays"
+          onClick={() => savePictureFile(showcase, 1)}
+        >
+          Save picture
+        </button>
+        <button
+          type="button"
+          data-action="save-picture-2x"
+          disabled={!ready || picture.kind === "saving"}
+          title="Save the 3D view or 2D plan as a PNG picture at twice the canvas size"
+          onClick={() => savePictureFile(showcase, 2)}
+        >
+          Save picture at 2×
+        </button>
         <button type="button" disabled={!ready} onClick={() => importInput.current?.click()}>
           Import .brr.zip
         </button>
@@ -382,6 +405,15 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
           onChange={onImportLayout}
         />
       </div>
+      {pictureStatus !== null && (
+        <p
+          className={picture.kind === "failed" ? "world-warning" : "world-note"}
+          role="status"
+          data-picture={picture.kind}
+        >
+          {pictureStatus}
+        </p>
+      )}
       {modelImport && <ModelImportStatus editor={editor} view={modelImport} readOnly={readOnly} />}
       {snapshot.fileError !== null && <p className="error">{snapshot.fileError}</p>}
       {snapshot.catalogError !== null && <p className="error">{snapshot.catalogError}</p>}

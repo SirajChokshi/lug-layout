@@ -3,6 +3,7 @@ export type {
   MarkerKind,
   BackendInfo,
   BufferMemory,
+  CapturedPicture,
   ChunkInstances,
   ChunkTier,
   FarModelPlacement,
@@ -19,6 +20,7 @@ export type {
   GuideKind,
   GuideSegment,
   ISceneBackend,
+  IShowcaseRenderer,
   LdrawColor,
   LookFeature,
   LookSettings,
@@ -78,5 +80,5 @@ export {
   PLAN_POSE_Y,
   PLAN_POSE_Z,
 } from "./plan-scene.ts";
-export { PLAN_SCENE_BACKEND, SCENE_BACKEND } from "./tokens.ts";
+export { PLAN_SCENE_BACKEND, SCENE_BACKEND, SHOWCASE_RENDERER } from "./tokens.ts";
 export { renderModule } from "./render.module.ts";
