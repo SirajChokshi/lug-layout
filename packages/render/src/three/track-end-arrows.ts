@@ -413,9 +413,10 @@ export class TrackEndArrows {
       this.arrowPosition.set(marker.xLdu - renderOriginX, marker.yLdu, marker.zLdu - renderOriginZ);
       this.arrowTurn.set(0, -marker.headingRadians, 0);
       this.arrowQuaternion.setFromEuler(this.arrowTurn);
-      this.arrowScale.setScalar(
-        Math.min(this.scaleOf(marker), this.caps[arrow] ?? Number.POSITIVE_INFINITY),
-      );
+      const capped = Math.min(this.scaleOf(marker), this.caps[arrow] ?? Number.POSITIVE_INFINITY);
+      this.arrowScale.x = capped;
+      this.arrowScale.y = capped;
+      this.arrowScale.z = capped;
       this.arrowLocal.compose(this.arrowPosition, this.arrowQuaternion, this.arrowScale);
       this.arrowWorld.multiplyMatrices(ENDS_GROUP_WORLD, this.arrowLocal);
       this.partWorld.multiplyMatrices(this.arrowWorld, PART_LOCAL);
