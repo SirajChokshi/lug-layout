@@ -184,6 +184,7 @@ import {
   pinnedMirror,
   pinnedOmrModel,
   servedConnectors,
+  wholeLibraryImporter,
 } from "../import/in-thread-importer.test-support.ts";
 import { InThreadSim } from "../sim/in-thread-sim.test-support.ts";
 import { LAYOUT_PROTOCOL, TRACK_SEGMENT, WRITE_ADD, type PlanDelta } from "@brr/domain";
@@ -4277,6 +4278,72 @@ it("lists each part and colour an assembly splits into once in the plain CSV, wi
     "ldraw:3742,4,6,3742,4,3742,5,ldraw:3741ac01,",
     "ldraw:3742,14,3,3742,14,3742,3,ldraw:3741ac01,",
   ]);
+}, 120_000);
+
+const MY_TV_VAN_STICKERS = [
+  "0 My TV van's stickers",
+  "0 Name: my-tv-van-stickers.ldr",
+  "0 Author: lug-layout test",
+  "1 15 0 -8 0 1 0 0 0 1 0 0 0 1 003672a.dat",
+  "1 15 40 -8 0 1 0 0 0 1 0 0 0 1 003672a.dat",
+  "1 1 80 -8 0 1 0 0 0 1 0 0 0 1 003672a.dat",
+  "",
+].join("\n");
+
+function wantedListItems(xml: string): ReadonlyArray<string> {
+  return [...xml.matchAll(/^ {2}<ITEM>$[\s\S]*?^ {2}<\/ITEM>$/gmu)].map(([item]) => item);
+}
+
+it("asks BrickLink for one sticker sheet at its no-colour for a user's file of stickers Rebrickable has no id for, whatever their colours, and leaves them unmapped for Rebrickable at their own colours", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(wholeLibraryImporter(bound.get(PART_BUNDLE_LOADER)));
+    },
+  );
+  const stickers = await importUserFile(
+    editor,
+    "my-tv-van-stickers.ldr",
+    new TextEncoder().encode(MY_TV_VAN_STICKERS),
+  );
+  await placer(editor, backend)(stickers, 0, 0);
+
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+
+  expect(wantedListItems(bom.files.brickLinkXml)).toEqual([
+    [
+      "  <ITEM>",
+      "    <ITEMTYPE>P</ITEMTYPE>",
+      "    <ITEMID>664stk01</ITEMID>",
+      "    <COLOR>0</COLOR>",
+      "    <MINQTY>1</MINQTY>",
+      "    <REMARKS>BrickLink id from an LDraw keyword only</REMARKS>",
+      "  </ITEM>",
+    ].join("\n"),
+  ]);
+  expect(bom.files.plainCsv.trimEnd().split("\r\n").slice(1, -1)).toEqual([
+    "ldraw:003672a,1,1,,1,664stk01,0,,BrickLink id from an LDraw keyword only",
+    "ldraw:003672a,15,2,,15,664stk01,0,,BrickLink id from an LDraw keyword only",
+  ]);
+  expect({
+    rebrickable: bom.rebrickable.lines,
+    unmapped: bom.rebrickable.unmapped.map(({ part, ldrawColor, quantity, missing }) => ({
+      part,
+      ldrawColor,
+      quantity,
+      missing,
+    })),
+  }).toEqual({
+    rebrickable: [],
+    unmapped: [
+      { part: "ldraw:003672a", ldrawColor: 1, quantity: 1, missing: "part" },
+      { part: "ldraw:003672a", ldrawColor: 15, quantity: 2, missing: "part" },
+    ],
+  });
 }, 120_000);
 
 function shoppingLines(groups: ReadonlyArray<ShoppingGroup> | undefined) {
