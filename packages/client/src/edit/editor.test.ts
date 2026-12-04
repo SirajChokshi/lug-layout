@@ -61,9 +61,11 @@ import {
   MateReport,
   modelEnd,
   ProposalProgress,
+  NOTHING_BESIDE,
   RoadNetwork,
   levelCrossings,
   type CrossingTrack,
+  type RoadSurroundings,
   type LduRect,
   type RampPart,
   type RoadPlacement,
@@ -71,7 +73,17 @@ import {
 import { isCustomPartId, LevelCrossingFacts } from "@brr/schema/bundle";
 import { decode, decodedOrThrow, issueText } from "@brr/schema/decode";
 import crossingJson from "../../../../docs/verified-facts/level-crossing.json" with { type: "json" };
-import { PLATE_LDU, STUD_LDU, pose16, zeta16, zeta16ToStuds } from "@brr/math";
+import {
+  PLATE_LDU,
+  SIXTEENTHS_PER_LDU,
+  STUD_LDU,
+  isRot90,
+  pose16,
+  rot90Cos,
+  rot90Sin,
+  zeta16,
+  zeta16ToStuds,
+} from "@brr/math";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -183,6 +195,7 @@ import type { IConnectorTables, PlaceableConnectorTables } from "../connect/conn
 import { loadCatalogItem } from "../catalog/catalog-item.test-support.ts";
 import { chainedPoses, instancesAt } from "../connect/track-instances.test-support.ts";
 import { rampChunkKey } from "./crossing-ramps.ts";
+import { BOX_FLOATS } from "./local-box.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { EditorSnapshot, IEditor } from "./editor.ts";
 import { TRACK_PIECE_PREFIX, blueprintId, trackToolId } from "./track-edit-session.ts";
@@ -5359,6 +5372,43 @@ it("warns on the chip and the ghost while a held road piece's road dead-ends aga
       road: ["Road or sidewalk continues into 44336p04 32×32 on 20 studs"],
     },
   });
+}, 120_000);
+
+it("marks a placed road end flush once a user's cottage stands beside it and open again when it's undone, and lists a mismatch first among the road edges to look at", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const place = placer(editor, backend);
+  const cottage = await importUserFile(
+    editor,
+    "my-cottage.ldr",
+    userRoadFile("my-cottage.ldr", USERS_COTTAGE),
+  );
+  await place("ldraw:44336p04@72", 0, 0);
+  const edges = () => {
+    const { joinedCells, openCells, flushCells, mismatchedCells, toLookAt } =
+      editor.snapshot().roads;
+    return { joinedCells, openCells, flushCells, mismatchedCells, first: toLookAt[0]?.status };
+  };
+  const alone = edges();
+  await place(cottage, 0, -480);
+  const besideTheCottage = edges();
+  editor.undo(0);
+  const undone = edges();
+  await place("ldraw:30225b@72", 0, 640);
+  const besideADualCarriageway = edges();
+
+  expect({ alone, besideTheCottage, undone, besideADualCarriageway }).toEqual({
+    alone: { joinedCells: 0, openCells: 40, flushCells: 0, mismatchedCells: 0, first: "open" },
+    besideTheCottage: {
+      joinedCells: 0,
+      openCells: 24,
+      flushCells: 16,
+      mismatchedCells: 0,
+      first: "open",
+    },
+    undone: { joinedCells: 0, openCells: 40, flushCells: 0, mismatchedCells: 0, first: "open" },
+    besideADualCarriageway: expect.objectContaining({ first: "mismatch" }),
+  });
+  expect(besideADualCarriageway.mismatchedCells).toBeGreaterThan(0);
 }, 120_000);
 
 const PLATE_ON_BASEPLATE = [
@@ -18241,10 +18291,91 @@ function crossingRampParts(catalog: IPlaceableCatalog): ReadonlyArray<RampPart> 
   });
 }
 
+interface DumpedModel {
+  readonly x: number;
+  readonly z: number;
+  readonly yLdu: number;
+  readonly rot: number;
+  readonly boxes: Float32Array;
+}
+
+function topOver({ x, z, yLdu, rot, boxes }: DumpedModel, atX: number, atZ: number): number {
+  if (!isRot90(rot)) throw new Error(`rotation ${rot} is not a quarter turn`);
+  const cos = rot90Cos(rot);
+  const sin = rot90Sin(rot);
+  let top = Number.NEGATIVE_INFINITY;
+  for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
+    const loX = boxes[b] ?? 0;
+    const loZ = boxes[b + 2] ?? 0;
+    const hiX = boxes[b + 3] ?? 0;
+    const hiZ = boxes[b + 5] ?? 0;
+    const ax = x + cos * loX + sin * loZ;
+    const az = z - sin * loX + cos * loZ;
+    const bx = x + cos * hiX + sin * hiZ;
+    const bz = z - sin * hiX + cos * hiZ;
+    const over =
+      atX >= Math.min(ax, bx) &&
+      atX <= Math.max(ax, bx) &&
+      atZ >= Math.min(az, bz) &&
+      atZ <= Math.max(az, bz);
+    if (over) top = Math.max(top, yLdu + (boxes[b + 4] ?? 0));
+  }
+  return top;
+}
+
+function cellCentre(cell: number): number {
+  return cell * STUD + STUD / 2;
+}
+
+class DumpedSurroundings implements RoadSurroundings {
+  private readonly models: ReadonlyArray<DumpedModel>;
+
+  constructor(editor: IEditor, catalog: IPlaceableCatalog) {
+    const { refs, placements } = editor.dump();
+    this.models = placements.refId.flatMap((ref, i) => {
+      const refId = catalog.itemRefId(refs[ref] ?? "");
+      const placeable = refId === null ? undefined : catalog.placeables()[refId];
+      if (!placeable || placeable.road !== null) return [];
+      return [
+        {
+          x: placements.x[i] ?? 0,
+          z: placements.z[i] ?? 0,
+          yLdu: (placements.yPlates[i] ?? 0) * PLATE_LDU,
+          rot: placements.rot[i] ?? 0,
+          boxes: placeable.partBoxes,
+        },
+      ];
+    });
+  }
+
+  besideAt(
+    cellX: number,
+    cellZ: number,
+    fromX: number,
+    fromZ: number,
+    topSixteenths: Float64Array,
+  ): number {
+    let beside = NOTHING_BESIDE;
+    let top = Number.NEGATIVE_INFINITY;
+    this.models.forEach((model, index) => {
+      const at = topOver(model, cellCentre(cellX), cellCentre(cellZ));
+      const under =
+        topOver(model, cellCentre(fromX), cellCentre(fromZ)) !== Number.NEGATIVE_INFINITY;
+      if (at <= top || under) return;
+      top = at;
+      beside = index;
+    });
+    if (beside !== NOTHING_BESIDE) topSixteenths[0] = Math.round(top * SIXTEENTHS_PER_LDU);
+    return beside;
+  }
+}
+
 function expectFullRebuild(editor: IEditor, container: Container, catalog: IPlaceableCatalog) {
   const dump = editor.dump();
   const roads = rankedRoads(editor, catalog);
-  expect(dump.roads).toEqual(new RoadNetwork(roads).report());
+  expect(dump.roads).toEqual(
+    new RoadNetwork(roads, new DumpedSurroundings(editor, catalog)).report(),
+  );
   const pieces = container.get(TRACK_WORLD).drawing()?.crossingPieces() ?? [];
   const tracks = pieces.map((piece): CrossingTrack => {
     const system = crossingFacts.systems.find((entry) => entry.system === piece.system);

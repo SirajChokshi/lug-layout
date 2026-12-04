@@ -219,6 +219,10 @@ export function PrintSheets({
     downloadBlob(file.fileName, new Blob([file.bytes.slice()], { type: file.mimeType }));
     setSaved(savedLines(file, format));
   };
+  const clearOutcome = (): void => {
+    setRefused([]);
+    setSaved([]);
+  };
   return (
     <section ref={section} className="print-sheets" aria-label="Print sheets">
       <h3>Print sheets</h3>
@@ -423,6 +427,7 @@ export function PrintSheets({
           disabled={problems.length > 0}
           title="With title block, legend and key"
           onClick={() => {
+            clearOutcome();
             void sheets
               .download(editor, plan.id, requestOf(chosen))
               .then((outcome) => save(outcome, chosen.format));
@@ -436,6 +441,7 @@ export function PrintSheets({
           disabled={!allValid}
           title="Every sheet in one file"
           onClick={() => {
+            clearOutcome();
             void sheets
               .downloadAll(editor, plan.id, sets.map(requestOf), chosen.format)
               .then((outcome) => save(outcome, chosen.format));
@@ -459,16 +465,18 @@ export function PrintSheets({
           Delete sheet
         </button>
       </div>
-      {refused.map((line) => (
-        <p key={line} className="plan-errors" data-sheet-refused="">
-          {line}
-        </p>
-      ))}
-      {saved.map((line) => (
-        <p key={line} className="plan-meta">
-          {line}
-        </p>
-      ))}
+      <div role="status">
+        {refused.map((line) => (
+          <p key={line} className="plan-errors" data-sheet-refused="">
+            {line}
+          </p>
+        ))}
+        {saved.map((line) => (
+          <p key={line} className="plan-meta">
+            {line}
+          </p>
+        ))}
+      </div>
     </section>
   );
 }
