@@ -53,6 +53,8 @@
         "!$TURBO_ROOT$/packages/schema/src/bundle/**/*.test.ts",
         "$TURBO_ROOT$/packages/schema/src/decode/**",
         "!$TURBO_ROOT$/packages/schema/src/decode/**/*.test.ts",
+        "$TURBO_ROOT$/packages/schema/src/outcome/**",
+        "!$TURBO_ROOT$/packages/schema/src/outcome/**/*.test.ts",
         "$TURBO_ROOT$/packages/math/src/**",
         "!$TURBO_ROOT$/packages/math/src/**/*.test.ts",
         "$TURBO_ROOT$/packages/catalog/src/connector-license.ts",
