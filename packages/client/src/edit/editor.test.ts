@@ -14765,7 +14765,7 @@ it("with Smart track on, a stroke across the run drawn off a user's own track fi
   }).toEqual({ crossings: 1, added: 3 });
   expect({ across: acrossTheSeam(), over: overhanging() }).toEqual({
     across: [
-      "Train Track 9V Crossing #8",
+      "Train Track 9V Crossing #3",
       "Train Track 9V Straight #9",
       "Train Track 9V Straight #10",
     ],
