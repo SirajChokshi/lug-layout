@@ -1208,6 +1208,7 @@ export class EditorPage {
       | "refused"
       | "road-joined"
       | "road-open"
+      | "road-flush"
       | "road-mismatch"
       | "module-joined"
       | "module-open"
