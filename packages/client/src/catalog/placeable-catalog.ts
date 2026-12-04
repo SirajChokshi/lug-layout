@@ -123,6 +123,7 @@ export interface StartedCatalog {
 interface ImportReports {
   readonly report: ImportReport;
   readonly studio: StudioReport | null;
+  readonly instanceReference: Uint32Array;
 }
 
 export type CheckedStuds =
@@ -132,6 +133,7 @@ export type CheckedStuds =
       readonly failure: string;
       readonly report: ImportReport | null;
       readonly studio: StudioReport | null;
+      readonly instanceReference: Uint32Array | null;
     };
 
 export type ImportOutcome =
@@ -454,9 +456,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const skipped = this.buildCatalog(index, shapes);
     this.backend.setPalette({
       detailed: { parts: palette.parts, studPrimitives },
-      colorsSrgb: colors.toSrgb(),
-      colorsAlpha: colors.toAlpha(),
-      colorsEdgeSrgb: colors.toEdgeSrgb(),
+      colors: colors.toPaletteColors(),
       ldrawColors: ldrawColors(colorSource),
     });
     this.installedColors = colors.size;
@@ -654,7 +654,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const colors = this.colors();
     if (colors.size === this.installedColors) return;
     this.installedColors = colors.size;
-    this.backend.setColors(colors.toSrgb(), colors.toAlpha(), colors.toEdgeSrgb());
+    this.backend.setColors(colors.toPaletteColors());
   }
 
   async itemModel(itemId: string): Promise<CatalogItemModel | null> {
@@ -829,6 +829,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
           failure: error instanceof Error ? error.message : String(error),
           report: null,
           studio: null,
+          instanceReference: null,
         }),
       ),
     };
@@ -851,7 +852,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     naming: ImportNaming,
   ): Promise<ImportOutcome> {
     this.keepImportedRecords(file, result, result.report.refusedConnectorRecords);
-    const reports = { report: result.report, studio: result.studio ?? null };
+    const reports = {
+      report: result.report,
+      studio: result.studio ?? null,
+      instanceReference: result.instanceReference,
+    };
     const { bake } = result;
     if (!bake || bake.lattice === null || bake.cells === null) {
       const refusal =
@@ -896,7 +901,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       sections: model.sections,
     };
     for (let index = before; index < palette.parts.length; index++) this.meshes?.provide(index);
-    const numbered = file.number === PLAIN_NUMBER ? null : { name: label, number: file.number };
+    const author = model.sections[0]?.author.trim() ?? "";
+    const numbered =
+      file.number === PLAIN_NUMBER
+        ? null
+        : { name: label, number: file.number, ...(author === "" ? {} : { author }) };
     const listed = numbered === null ? label : numberedText(numbered);
     const placeable = this.importedPlaceable(importRef(file.sha256), listed, remapped, credit);
     if (model.vehicles.length > 0) {
@@ -938,7 +947,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     model: PlacementModel,
     result: ImportResult,
   ): CheckedStuds {
-    const reports = { report: result.report, studio: result.studio ?? null };
+    const reports = {
+      report: result.report,
+      studio: result.studio ?? null,
+      instanceReference: result.instanceReference,
+    };
     this.importPartsById.set(pending.id, importPartCredits(result.report));
     const { bake } = result;
     if (!bake) {

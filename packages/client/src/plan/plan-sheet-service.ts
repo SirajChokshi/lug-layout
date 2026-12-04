@@ -12,6 +12,7 @@ import {
 import type { EventRecordV2 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
 import type { IBomSource } from "../bom/bom-service.ts";
+import type { NextTask } from "../sheets/next-task.ts";
 import { pdfPageProblems } from "../sheets/pdf-sheet-writer.ts";
 import { ringsBounds } from "../sheets/plan-drawing.ts";
 import type { ISheetComposer } from "../sheets/sheet-composer.ts";
@@ -23,6 +24,7 @@ import {
   type SheetDocument,
   type SheetFile,
   type SheetFormat,
+  type SheetPage,
   type SheetRequest,
 } from "../sheets/sheet-document.ts";
 import { WHOLE_PLAN_SELECTION } from "../sheets/sheet-sets.ts";
@@ -30,6 +32,7 @@ import type { ISvgSheetWriter } from "../sheets/svg-sheet-writer.ts";
 import type { IEventDetails } from "../event/event-details.ts";
 import {
   EVENT_DETAILS,
+  NEXT_TASK,
   PDF_SHEET_WRITER,
   PLAN_SERVICE,
   PNG_SHEET_WRITER,
@@ -142,6 +145,7 @@ export class PlanSheetService implements IPlanSheetService {
     @inject(PDF_SHEET_WRITER) private readonly pdf: ISheetWriter,
     @inject(PNG_SHEET_WRITER) private readonly png: ISheetWriter,
     @inject(EVENT_DETAILS) private readonly events: IEventDetails,
+    @inject(NEXT_TASK) private readonly nextTask: NextTask,
   ) {}
 
   printable(source: IPlanSheetSource, planId: string): string {
@@ -165,10 +169,13 @@ export class PlanSheetService implements IPlanSheetService {
     request: SheetRequest,
   ): Promise<SheetDownload> {
     const sheet = this.sheetOf(source, planId);
+    await this.nextTask();
     const layout = this.composer.resolved(sheet, request.layout, request.selection);
+    await this.nextTask();
     const document = this.composer.compose(sheet, layout, request.selection);
     const refused = request.format === "pdf" ? pdfPageProblems(document.pages, null) : [];
     if (refused.length > 0) return { ok: false, refused };
+    await this.nextTask();
     const base = sheetFileBase(source.worldName(), sheet.name, request.selection.name, layout);
     return { ok: true, file: await this.writer(request.format).write(document, base) };
   }
@@ -180,10 +187,14 @@ export class PlanSheetService implements IPlanSheetService {
     format: SheetFormat,
   ): Promise<SheetDownload> {
     const sheet = this.sheetOf(source, planId);
-    const composed = requests.map((request) => ({
-      request,
-      pages: this.composer.compose(sheet, request.layout, request.selection).pages,
-    }));
+    const composed: { readonly request: SheetRequest; readonly pages: readonly SheetPage[] }[] = [];
+    for (const request of requests) {
+      await this.nextTask();
+      composed.push({
+        request,
+        pages: this.composer.compose(sheet, request.layout, request.selection).pages,
+      });
+    }
     const refused =
       format === "pdf"
         ? composed.flatMap(({ request, pages }) =>
@@ -191,6 +202,7 @@ export class PlanSheetService implements IPlanSheetService {
           )
         : [];
     if (refused.length > 0) return { ok: false, refused };
+    await this.nextTask();
     const document: SheetDocument = {
       title: sheet.name,
       pages: composed.flatMap(({ request, pages }) =>

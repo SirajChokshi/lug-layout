@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 
 use crate::circle::{cross, dot, is_origin, Direction};
-use crate::exact::{Exact, ExactVec3};
+use brick_math::exact::{Exact, ExactVec3};
 
 #[derive(Clone, Debug)]
 pub struct Homogeneous {
