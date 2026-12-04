@@ -297,7 +297,10 @@ impl Session {
                     },
                 )?;
                 let piece = if request.has_segment(wire::segment::PIECE) {
-                    Some(piece_mask(request.segment(wire::segment::PIECE)?, drawn.len())?)
+                    Some(piece_mask(
+                        request.segment(wire::segment::PIECE)?,
+                        drawn.len(),
+                    )?)
                 } else {
                     None
                 };
