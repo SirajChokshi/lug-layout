@@ -196,6 +196,18 @@ A stalled read isn't tried again; it goes wherever a failed read of that file al
 - **The part's connectors are refused** on a library connector record, and the import report says why.
 - **The part is compiled instead** on a bake record, as if it had none.
 
+## Starting without the bundle
+
+Coordinator decision, Dec 1, pending owner review. If the bundle's index can't be read at startup (`PartBundleUnreachable`: the pointer couldn't be read and the manifest load failed, or the manifest the pointer names failed), the editor doesn't stop at an error:
+- **What it shows:** "Can't reach the part library. Check your connection.", with a Try again button. The loader's own message sits behind a Details disclosure.
+- **When it tries again:**
+  - by itself, on a capped back-off: 2 s, doubling up to 60 s between attempts (`bundle-reach.ts`);
+  - at once, when the browser fires `online` or the user presses Try again.
+- **No reload:** once the index loads, start-up carries on from there.
+- **The newest pointer:** a failed index load forgets the manifest it resolved, so the next attempt reads `current/latest.json` again and follows the newest pointer, as a page load would.
+
+While the index is loading, once it has waited 10 s (`BUNDLE_WAIT_NOTICE_MS`) and the link has carried nothing for as long, the loading line adds "Still waiting for the part library…". The read itself still runs until it answers or stalls (*Stalled reads* above). Other start-up failures, such as WebGL, still say "The editor couldn't start" with their reason.
+
 ## Throttled reads
 
 The bucket's `r2.dev` address is rate-limited: Cloudflare documents it as not for production, with a variable limit of "hundreds of requests/second", past which requests are throttled with `429 Too Many Requests`. Those 429s carry no CORS headers, so the page sees each one as a network error. A custom domain (`part_bundle_domain` in `infra/cloudflare`) isn't limited this way. Until the bucket has one, reads ride the throttle out:

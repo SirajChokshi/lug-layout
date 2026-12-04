@@ -55,6 +55,7 @@ export type {
   SkippedCatalogModel,
   StartedCatalog,
 } from "./catalog/placeable-catalog.ts";
+export { YOUR_MODELS, type LibraryShelf } from "./catalog/library-shelves.ts";
 export type {
   EditorStats,
   FrameLoopView,
@@ -566,6 +567,7 @@ export type {
   IBomService,
   IBomSource,
   OwnVsBuyReport,
+  UnloadedLine,
 } from "./bom/bom-service.ts";
 export { SHOPPING_SECTION_LABEL } from "./bom/shopping-list.ts";
 export type {
