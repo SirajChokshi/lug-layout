@@ -913,6 +913,28 @@ button.plan-issue:hover {
   background: var(--surface-hover);
 }
 
+.plan-severity {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  font-weight: var(--weight-strong);
+  white-space: nowrap;
+}
+
+.plan-severity-mark {
+  flex: none;
+  inline-size: 1em;
+  block-size: 1em;
+  fill: currentColor;
+  stroke: var(--surface-panel-solid);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.plan-severity-mark :first-child {
+  stroke: none;
+}
+
 .plan-checks {
   margin: 0 0 var(--space-2);
   padding: 0;
