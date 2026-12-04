@@ -14,7 +14,9 @@ export const TRACK_ITEM = "track:ldraw:74746";
 const READY_TIMEOUT_MS = 150_000;
 const STATS_SETTLE_MS = 1_500;
 const SAMPLE_GRID = [-2, -1, 0, 1, 2] as const;
-const SAMPLE_STEP_PX = 140;
+const SAMPLE_STEPS_PX = [140, 70] as const;
+const MIN_SAMPLE_ROWS = 2;
+const MIN_ROW_SAMPLES = 2;
 const LOCAL_SAMPLES_PX = [-12, 0, 12] as const;
 const SEEK_ATTEMPTS = 4;
 const DRAG_STEPS = 10;
@@ -26,6 +28,12 @@ const GITHUB_RAW = "https://raw.githubusercontent.com/**";
 const PINNED_LDRAW = new URL("../../../.cache/ldraw/", import.meta.url);
 const HTTP_NOT_FOUND = 404;
 const PLACEABLE = "placeable";
+
+function samplesSpanRows(samples: ReadonlyArray<GroundSample>): boolean {
+  const rows = new Map<number, number>();
+  for (const { sy } of samples) rows.set(sy, (rows.get(sy) ?? 0) + 1);
+  return [...rows.values()].filter((count) => count >= MIN_ROW_SAMPLES).length >= MIN_SAMPLE_ROWS;
+}
 
 function pinnedLdrawPath(url: string): string | undefined {
   return LDRAW_PATH.exec(decodeURIComponent(new URL(url).pathname))?.groups?.["path"];
@@ -493,13 +501,13 @@ export class EditorPage {
   private async groundMap(): Promise<GroundMap> {
     if (this.map) return this.map;
     const centre = await this.canvasCentre();
-    for (const gx of SAMPLE_GRID) {
-      for (const gy of SAMPLE_GRID) {
-        await this.sample({
-          sx: centre.sx + gx * SAMPLE_STEP_PX,
-          sy: centre.sy + gy * SAMPLE_STEP_PX,
-        });
+    for (const step of SAMPLE_STEPS_PX) {
+      for (const gx of SAMPLE_GRID) {
+        for (const gy of SAMPLE_GRID) {
+          await this.sample({ sx: centre.sx + gx * step, sy: centre.sy + gy * step });
+        }
       }
+      if (samplesSpanRows(this.samples)) break;
     }
     this.map = fitGroundMap(this.samples);
     return this.map;
