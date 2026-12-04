@@ -11,6 +11,7 @@ import { emptyFacts, NO_MEETINGS, PlanDelta } from "@brr/domain";
 import { mainThreadModules } from "../client.module.ts";
 import { writeFullRebuild } from "./plan-producer.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
+import { planRecord } from "./plan-document.ts";
 
 class IssueBoxBackend implements ISceneBackend {
   issueBoxes: ReadonlyArray<WorldBox> = [];
@@ -235,4 +236,31 @@ it("starts a plan's first table clear of a pillar at the room's corner when the 
   const tables = plans.plans().find((plan) => plan.id === planId)?.footprint.tables;
 
   expect(tables?.map(({ rect }) => rect)).toEqual([{ x: 1024, z: 0, width: 2400, depth: 1200 }]);
+});
+
+function tableRectAt(x: number) {
+  return { minX: x, minZ: 0, maxX: x + 640, maxZ: 320 };
+}
+
+it("a table drawn in a reopened plan file whose tables skip a number takes a name no table there has", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable(tableRectAt(0));
+  const { tableId: middle } = plans.drawTable(tableRectAt(1280));
+  plans.drawTable(tableRectAt(2560));
+  plans.removeTable(planId, middle);
+  const hall = plans.plans().find((plan) => plan.id === planId);
+  if (!hall) throw new Error("the plan is gone");
+
+  plans.restore(plans.addition(planRecord(hall)).after);
+  const opened = plans.activePlanId();
+  plans.drawTable(tableRectAt(3840));
+  const names = plans
+    .plans()
+    .find((plan) => plan.id === opened)
+    ?.footprint.tables.map((table) => table.name);
+
+  expect(names).toEqual(["Table 1", "Table 3", "Table 2"]);
 });
