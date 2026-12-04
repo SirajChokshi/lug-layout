@@ -3,6 +3,8 @@ import type {
   CompilerVehicles,
   PoseStatus,
   ThirdPartyProvenance,
+  TrackBrush,
+  TrackBrushId,
   TrackPartFrame,
   TrackPiece,
   TrackShape,
@@ -215,6 +217,16 @@ export interface TrackSystemView {
   readonly status: PoseStatus;
   readonly straight: KitPart;
   readonly curve: KitPart | null;
+}
+
+export interface TrackBrushView {
+  readonly id: TrackBrushId;
+  readonly name: string;
+  readonly aliases: ReadonlyArray<string>;
+  readonly color: number | null;
+  readonly system: string | null;
+  readonly pieces: ReadonlyArray<number>;
+  readonly thirdParty: ThirdPartyProvenance | null;
 }
 
 interface SystemKit extends TrackSystemView {
@@ -990,6 +1002,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   readonly extension: TrackExtension;
   readonly closer: LoopCloser;
   private readonly systemKits = new Map<string, SystemKit>();
+  private readonly brushList: ReadonlyArray<TrackBrushView>;
   private active: SystemKit;
   private readonly byDef = new Map<string, KitPart>();
   private readonly byCatalogIndex = new Map<number, KitPart>();
@@ -1164,7 +1177,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private smartFitsBands = -1;
 
   constructor(
-    { trackCatalog: catalog, trackShapes }: Pick<PartBundle, "trackCatalog" | "trackShapes">,
+    {
+      trackCatalog: catalog,
+      trackShapes,
+      trackBrushes = [],
+    }: Pick<PartBundle, "trackCatalog" | "trackShapes" | "trackBrushes">,
     private readonly parts: ReadonlyArray<PartShapeAsset>,
     private readonly colors: ColorTable,
   ) {
@@ -1225,7 +1242,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       const built = this.systemKit(system);
       if (built) this.systemKits.set(system, built);
     }
-    const active = [...this.systemKits.values()][0];
+    this.brushList = trackBrushes.map((brush) => this.brushView(brush, catalog.pieces));
+    const drawable = this.brushList.find((brush) => brush.system !== null)?.system ?? null;
+    const active =
+      (drawable === null ? undefined : this.systemKits.get(drawable)) ??
+      [...this.systemKits.values()][0];
     if (!active) throw new Error("the track catalog has no system to draw: no straight and curve");
     this.active = active;
     this.refusedColor = colors.indexOfCode(REFUSED_PIECE_LDRAW_COLOR);
@@ -1276,6 +1297,47 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
 
   systems(): ReadonlyArray<TrackSystemView> {
     return [...this.systemKits.values()];
+  }
+
+  private brushView(brush: TrackBrush, pieces: ReadonlyArray<TrackPiece>): TrackBrushView {
+    const [shown] = brush.colors;
+    const offered = new Set(brush.colors.flatMap((color) => color.pieces));
+    const indexes = pieces.flatMap((piece, index) => (offered.has(piece.id) ? [index] : []));
+    const draws = brush.systems.find((system) => {
+      const kit = this.systemKits.get(system);
+      return (
+        kit !== undefined &&
+        [kit.straight, kit.curve].every(
+          (part) => part === null || indexes.includes(part.catalogIndex),
+        )
+      );
+    });
+    return {
+      id: brush.id,
+      name: brush.name,
+      aliases: brush.aliases,
+      color: shown?.ldraw ?? null,
+      system: draws ?? null,
+      pieces: indexes,
+      thirdParty: brush.thirdParty ?? null,
+    };
+  }
+
+  brushes(): ReadonlyArray<TrackBrushView> {
+    return this.brushList;
+  }
+
+  get activeBrush(): TrackBrushView | null {
+    return this.brushList.find((brush) => brush.system === this.active.system) ?? null;
+  }
+
+  brushOf(catalogIndex: number): TrackBrushView | null {
+    return this.brushList.find((brush) => brush.pieces.includes(catalogIndex)) ?? null;
+  }
+
+  useBrush(id: string): boolean {
+    const system = this.brushList.find((brush) => brush.id === id)?.system;
+    return system !== undefined && system !== null && this.useSystem(system);
   }
 
   useSystem(system: string): boolean {
@@ -3324,8 +3386,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     }
   }
 
-  blueprint(blueprint: TrackBlueprint, size: number, hand: number): TrackArrangement | null {
-    return this.blueprintIn(this.active, blueprint, size, hand);
+  blueprint(
+    blueprint: TrackBlueprint,
+    size: number,
+    hand: number,
+    system = this.active.system,
+  ): TrackArrangement | null {
+    const kit = this.systemKits.get(system);
+    return kit ? this.blueprintIn(kit, blueprint, size, hand) : null;
   }
 
   private blueprintIn(

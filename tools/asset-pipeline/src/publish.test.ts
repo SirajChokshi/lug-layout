@@ -68,6 +68,7 @@ function compiledManifest() {
     disclaimer: "not affiliated",
     catalogParts: [],
     trackCatalog: { n: 16, pieces: [] },
+    trackBrushes: [],
     trackShapes: [],
     tablePlane: { depthBelowTopLdu: 4 },
     levelCrossing: { systems: [], ramps: [] },

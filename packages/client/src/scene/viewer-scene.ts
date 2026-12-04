@@ -109,6 +109,10 @@ export class ColorTable {
     return this.bundle.colors.find((c) => c.code === code)?.name ?? null;
   }
 
+  bundleColor(code: number): PartBundle["colors"][number] | null {
+    return this.bundle.colors.find((c) => c.code === code) ?? null;
+  }
+
   indexOfName(name: string): number {
     const entry = this.bundle.colors.find((c) => c.name === name);
     if (!entry) throw new Error(`LDConfig colour ${name} is missing from the bundle`);
