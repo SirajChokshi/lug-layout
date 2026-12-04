@@ -515,7 +515,6 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     return {
       bundleVersion: manifest.bundleVersion,
       source: manifest.source,
-      compilerPath: `${lod}/${manifest.compiler.file}`,
       connectorIndexes: connectorIndexPaths(lod, manifest),
       unofficialAllowlist: manifest.compiler.unofficialAllowlist,
       studPrimitiveNames: manifest.studPrimitives.map((primitive) => primitive.name),
