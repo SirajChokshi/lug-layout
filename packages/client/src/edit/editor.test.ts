@@ -225,7 +225,7 @@ import { chosen, settledChoice } from "./editor-choice.test-support.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
 import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
-import { lineText, placementFeedback } from "./placement-feedback.ts";
+import { lineText, placementFeedback, streetText } from "./placement-feedback.ts";
 import type { PlacementHover } from "./placement-hover.ts";
 import { placementModeSwitchEnabled } from "./placement-mode.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
@@ -8726,6 +8726,51 @@ it("keeps a held modular's street facing without allocating on pointer moves tha
     orbited: ["near"],
   });
 }, 240_000);
+
+const HALF_TURN_ORBIT_PRESSES = 12;
+
+it("turns a held modular's street facing as the view orbits from the keyboard with the pointer still: my own shop held, then the view orbited about half a turn with the orbit keys, says on the next frame that its street side faces the other way", async () => {
+  const { editor, backend, frame, container } = await startConnectingEditor();
+  const shop = await importUserFile(editor, "my-modular-shop.ldr", MY_MODULAR_SHOP);
+  await chosen(editor, shop);
+  await settledAt(editor, backend, frame, 4000, 4000);
+  const camera = container.get(EDITOR_CAMERA);
+  const read = () => {
+    const facing = editor.snapshot().hover?.streetFacing ?? null;
+    return {
+      sides: facing?.sides ?? null,
+      inDetail:
+        facing !== null && (toolHints(editor.snapshot()).detail ?? "").includes(streetText(facing)),
+    };
+  };
+  const held = read();
+  for (let press = 0; press < HALF_TURN_ORBIT_PRESSES; press++) {
+    runEditorAction(editor, camera, "orbit-right", 0);
+  }
+  await frame();
+
+  expect({ held, orbited: read() }).toEqual({
+    held: { sides: ["right"], inDetail: true },
+    orbited: { sides: ["left"], inDetail: true },
+  });
+}, 120_000);
+
+it("speaks a held modular's refusal first and its street side after it: my own shop held in precise placement over a placed copy says Refused and the overlap, then which way its street side faces", async () => {
+  const { editor, backend, frame } = await startConnectingEditor();
+  const shop = await importUserFile(editor, "my-modular-shop.ldr", MY_MODULAR_SHOP);
+  await placer(editor, backend)(shop, 320, 320);
+  editor.setPlacementMode("precise");
+  await chosen(editor, shop);
+  await settledAt(editor, backend, frame, 320, 320);
+  const hover = editor.snapshot().hover;
+  const facing = hover?.streetFacing ?? null;
+  if (!hover?.refusal || facing === null)
+    throw new Error("the shop held over its copy isn't refused with a street side");
+
+  expect(toolHints(editor.snapshot()).speech?.verdict).toBe(
+    `Precise, 0°. Refused: ${hover.refusal}. ${streetText(facing)}`,
+  );
+}, 120_000);
 
 it("turns a user's held module straight to the turn that takes a placed copy's pins on the first R, then a quarter turn a press through every facing at that spot, and offers the snap again at the next stud", async () => {
   const { editor, backend, frame } = await startConnectingEditor();
