@@ -136,6 +136,12 @@
   flex: 1 1 200px;
 }
 
+@media (orientation: landscape) {
+  .editor[data-layout="narrow"] .palette-search-field {
+    flex-basis: var(--layout-narrow-search-basis);
+  }
+}
+
 .palette-title-row {
   display: flex;
   align-items: center;
