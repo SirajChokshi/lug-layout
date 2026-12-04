@@ -26,7 +26,7 @@ import { readFile } from "node:fs/promises";
 import { Session } from "node:inspector/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import type { IEditor } from "../edit/editor.ts";
+import type { EditorSnapshot, IEditor } from "../edit/editor.ts";
 import {
   TRACK_BLUEPRINT_GROUP,
   TRACK_BLUEPRINT_PREFIX,
@@ -57,6 +57,7 @@ import {
   PLACEABLE_CATALOG,
 } from "../tokens.ts";
 import { LibraryFilters, type ILibraryFilterStore } from "./library-filters.ts";
+import { PaletteCatalog, type PaletteCatalogSnapshot } from "./palette-catalog.ts";
 import { EMPTY_PALETTE_MEMORY } from "./palette-memory.ts";
 import type { IPaletteSearch, PaletteSearchSnapshot, PaletteSection } from "./palette-search.ts";
 import { chosen } from "../edit/editor-choice.test-support.ts";
@@ -385,6 +386,64 @@ function placedItems(editor: IEditor): ReadonlyArray<string> {
   return placements.refId.map((refId) => refs[refId] ?? `unknown ref ${refId}`);
 }
 
+class EditorSnapshots implements Pick<IEditor, "snapshot" | "subscribe"> {
+  private readonly listeners = new Set<() => void>();
+
+  constructor(private shown: EditorSnapshot) {}
+
+  snapshot(): EditorSnapshot {
+    return this.shown;
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  show(next: EditorSnapshot): void {
+    this.shown = next;
+    for (const listener of this.listeners) listener();
+  }
+}
+
+interface OneCatalogInputChanged {
+  readonly input: keyof EditorSnapshot;
+  readonly change: (snapshot: EditorSnapshot) => EditorSnapshot;
+  readonly shown: (catalog: PaletteCatalogSnapshot) => unknown;
+  readonly before: unknown;
+  readonly after: unknown;
+}
+
+const ONE_CATALOG_INPUT_CHANGED: ReadonlyArray<OneCatalogInputChanged> = [
+  {
+    input: "trackBrushes",
+    change: (snapshot) => ({
+      ...snapshot,
+      trackBrushes: snapshot.trackBrushes.filter(({ name }) => name !== "RC / Powered Up"),
+    }),
+    shown: (catalog) => catalog.trackBrushes.map(({ name }) => name),
+    before: ["9V", "RC / Powered Up", "12V", "4.5V", "Fx Bricks"],
+    after: ["9V", "12V", "4.5V", "Fx Bricks"],
+  },
+  {
+    input: "thirdPartyCatalog",
+    change: (snapshot) => ({ ...snapshot, thirdPartyCatalog: [] }),
+    shown: (catalog) => catalog.thirdParty.entries("track").map(({ key }) => key),
+    before: [
+      `${TRACK_PIECE_PREFIX}fxbricks:FxTrackR56`,
+      `${TRACK_PIECE_PREFIX}fxbricks:FxTrackR72`,
+    ],
+    after: [],
+  },
+  {
+    input: "allowThirdParty",
+    change: (snapshot) => ({ ...snapshot, allowThirdParty: true }),
+    shown: (catalog) => catalog.allowThirdParty,
+    before: false,
+    after: true,
+  },
+];
+
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -675,6 +734,30 @@ describe("palette search over the editor's catalog", () => {
     search.setQuery(BASEPLATE_32);
     expect(hitKeys(search.snapshot())).not.toContain(TRACK_ITEM_ID);
   }, 120_000);
+});
+
+describe("palette catalog", () => {
+  it.each(ONE_CATALOG_INPUT_CHANGED)(
+    "re-indexes on an editor update that changes only its $input, rather than skipping it as an update that leaves its inputs alone",
+    async ({ change, shown, before, after }) => {
+      const { editor } = await startEditor();
+      const snapshots = new EditorSnapshots(editor.snapshot());
+      const catalog = new PaletteCatalog(snapshots);
+      const indexed = shown(catalog.snapshot());
+      let updates = 0;
+      catalog.subscribe(() => {
+        updates += 1;
+      });
+      snapshots.show(change(snapshots.snapshot()));
+
+      expect({ indexed, updates, reindexed: shown(catalog.snapshot()) }).toEqual({
+        indexed: before,
+        updates: 1,
+        reindexed: after,
+      });
+    },
+    120_000,
+  );
 });
 
 describe("find palette", () => {
