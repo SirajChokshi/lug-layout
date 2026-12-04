@@ -4,6 +4,7 @@ import type {
   BlueBrickLayoutRequest,
   FetchFunction,
   ImportWorkerResponse,
+  UseCompilerRequest,
 } from "@brr/import";
 import { IMPORT_PROTOCOL, RpcEndpoint } from "@brr/rpc";
 import {
@@ -15,6 +16,7 @@ import {
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { INDEXED_DB } from "@brr/storage";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
@@ -40,6 +42,7 @@ const HTTP_SERVER_ERROR = 500;
 const BRICK_PATH = "parts/3001.dat";
 const BRICK_ID = "3001.4";
 const LAYOUT_TIMEOUT_MS = 60_000;
+const COMPILER_KEY = "host-test-compiler";
 
 type LibraryFailureMode = "unanswered" | "unserved";
 
@@ -50,7 +53,6 @@ interface FailingFile {
 
 interface Manifest {
   readonly source: BlueBrickBundle["source"];
-  readonly compiler: { readonly file: string };
   readonly crosswalk: { readonly file: string };
   readonly colors: ReadonlyArray<{ readonly code: number }>;
   readonly models: ReadonlyArray<{ readonly name: string; readonly origin: string }>;
@@ -140,7 +142,7 @@ function servedFetch(
   };
 }
 
-function servingWorker(fetchUrl: FetchFunction) {
+async function servingWorker(fetchUrl: FetchFunction) {
   const channel = new MessageChannel();
   const container = new Container();
   container.load(...importWorkerModules(channel.port1));
@@ -148,12 +150,14 @@ function servingWorker(fetchUrl: FetchFunction) {
   container.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
   container.rebind(IMPORT_FETCH).toConstantValue(fetchUrl);
   container.get(IMPORT_WORKER_HOST).serve();
-  const caller = new RpcEndpoint<BlueBrickLayoutRequest, ImportWorkerResponse>(
+  const caller = new RpcEndpoint<BlueBrickLayoutRequest | UseCompilerRequest, ImportWorkerResponse>(
     channel.port2,
     IMPORT_PROTOCOL,
   );
   channel.port1.start();
   channel.port2.start();
+  const module = await WebAssembly.compile(await engineModuleBytes("compiler"));
+  caller.post({ kind: "useCompiler", module, key: COMPILER_KEY });
   closing.push(() => {
     channel.port1.close();
     channel.port2.close();
@@ -167,7 +171,6 @@ async function layoutRequest(
 ): Promise<BlueBrickLayoutRequest> {
   return {
     kind: "blueBrickLayout",
-    compilerUrl: `${BUNDLE_BASE}/${LOD}/${manifest.compiler.file}`,
     ldrawLibraryUrl: LIBRARY_BASE,
     ...(listing === null
       ? {}
@@ -185,7 +188,7 @@ it(
     const manifest = (await bundleJson("manifest.json")) as Manifest;
     const listing = await listingWithout(manifest, BRICK_PATH);
     const requested: string[] = [];
-    const caller = servingWorker(servedFetch(requested, listing, null));
+    const caller = await servingWorker(servedFetch(requested, listing, null));
 
     const reply = await caller.request(await layoutRequest(manifest, listing));
 
@@ -206,7 +209,7 @@ it.each([
   "replies to a BlueBrick map whose part the library left %s with that library failure, naming the part",
   async (mode, message) => {
     const manifest = (await bundleJson("manifest.json")) as Manifest;
-    const caller = servingWorker(servedFetch([], null, { path: BRICK_PATH, mode }));
+    const caller = await servingWorker(servedFetch([], null, { path: BRICK_PATH, mode }));
 
     const reply = await caller.request(await layoutRequest(manifest, null));
 

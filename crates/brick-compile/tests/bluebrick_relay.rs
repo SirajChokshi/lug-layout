@@ -7,8 +7,8 @@ use brick_compile::bluebrick::relay::{
     TrackPieceRecord,
 };
 use brick_compile::bluebrick::BrickRef;
-use brick_compile::trig::{cos, sin};
-use brick_compile::zeta16::{
+use brick_math::trig::{cos, sin};
+use brick_math::zeta16::{
     attach_pose16, compose_pose16, connector_pose, inverse_pose16, rotate, step_radians, to_studs,
     PlaneStuds, Pose16, Zeta16,
 };

@@ -7,6 +7,8 @@ import { ldconfigColors } from "../ldraw/ldconfig-colors.ts";
 import { normalizeReference } from "../ldraw/parse.ts";
 import { readGzipCsv, type CsvRecord } from "./csv.ts";
 import { readTarGz } from "./tar.ts";
+import { readInventoryColorCounts } from "./library-parts.ts";
+import { PART_CATEGORY_SOURCE, ldrawCategoryOf, readLdrawCategories } from "./part-categories.ts";
 import type { CatalogSourceUse, CrosswalkSourcePin } from "@brr/schema/bundle";
 import type {
   ApiColor,
@@ -17,6 +19,7 @@ import type {
 } from "./crosswalk.ts";
 
 const LDCONFIG = "LDConfig.ldr";
+const LDRAW_STICKER_CATEGORY = "Sticker";
 const LDRAW_ARCHIVE_SOURCE = "ldraw-library";
 const LDRAW_PART_FOLDER = "parts";
 const LDRAW_PART_EXTENSION = ".dat";
@@ -61,11 +64,21 @@ export function catalogSources(
 }
 
 export function crosswalkSources(lock: CatalogLock): Record<string, CrosswalkSourcePin> {
-  return catalogSources(lock, ["crosswalk"]);
+  return catalogSources(lock, ["crosswalk", "categories", "inventory-check"]);
 }
 
 export function inventoryPartsPath(lock: CatalogLock, catalogRoot: string): string {
   return sourceFile(lock, catalogRoot, INVENTORY_SOURCE, INVENTORY_PARTS_FILE);
+}
+
+export async function readPartCategories(
+  lock: CatalogLock,
+  catalogRoot: string,
+): Promise<ReadonlyMap<string, string>> {
+  const parts = await readGzipCsv(
+    sourceFile(lock, catalogRoot, "rebrickable-dump", "parts.csv.gz"),
+  );
+  return new Map((parts ?? []).map((part) => [part["part_num"] ?? "", part["part_cat_id"] ?? ""]));
 }
 
 export async function readInventoryTables(
@@ -245,11 +258,21 @@ export async function readCrosswalkInputs(
   const parts = await readGzipCsv(
     sourceFile(lock, catalogRoot, "rebrickable-dump", "parts.csv.gz"),
   );
+  const ldrawParts = await ldrawPartFacts(archivePath, pin);
+  const categories = await readLdrawCategories(
+    catalogSourceDirectory(catalogRoot, PART_CATEGORY_SOURCE),
+  );
   return {
     apiParts,
     apiColors,
     rebrickableParts: new Set(parts.map((part) => part["part_num"] ?? "")),
-    ldrawParts: await ldrawPartFacts(archivePath, pin),
+    ldrawParts,
+    stickers: new Set(
+      [...ldrawParts]
+        .filter(([, facts]) => ldrawCategoryOf(facts, categories) === LDRAW_STICKER_CATEGORY)
+        .map(([id]) => id),
+    ),
+    inventoryColors: await readInventoryColorCounts(inventoryPartsPath(lock, catalogRoot)),
     ldrawColors: ldconfigColors(await readFile(join(ldrawDirectory, LDCONFIG), "utf8")),
   };
 }

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use crate::affine::Vec3;
 use crate::flatten::Triangle;
+use brick_math::affine::Vec3;
 
 pub const WELD_EPSILON_LDU: f64 = 0.05;
 const MIN_SMOOTHING_COSINE: f64 = 0.5;
