@@ -208,7 +208,6 @@
   background: var(--surface-sunken);
 }
 
-.tool-hud,
 .placement-chip {
   box-sizing: border-box;
   border: 1px solid var(--border-chrome);
@@ -223,19 +222,20 @@
 .tool-hud {
   --tone: var(--tool-idle);
   position: fixed;
-  bottom: var(--footer-clearance);
-  left: var(--centre-left);
-  right: var(--centre-right);
+  right: var(--side-column);
+  bottom: var(--statusbar-height);
+  left: var(--library-reach);
   z-index: var(--layer-hud);
+  box-sizing: border-box;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: var(--space-3);
-  width: fit-content;
-  max-width: min(600px, calc(100vw - var(--centre-left) - var(--centre-right)));
-  margin-inline: auto;
-  padding: var(--space-2) var(--space-5);
-  text-align: center;
+  gap: var(--space-6);
+  block-size: var(--hud-dock-height);
+  padding: 0 var(--space-5) 0 var(--space-2);
+  overflow: hidden;
+  border-top: 3px solid var(--tone);
+  background: var(--surface-panel-solid);
+  color: var(--text-primary);
 }
 
 .tool-hud[data-tone="select"] {
@@ -263,21 +263,18 @@
 }
 
 .tool-title {
-  display: inline-flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--space-1) var(--space-4);
-  align-items: baseline;
+  display: block;
   max-width: 100%;
+  overflow: hidden;
   font-weight: var(--weight-strong);
-  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tool-detail {
-  min-width: 0;
+  margin-inline-start: var(--space-4);
   color: var(--tone);
   font-weight: var(--weight-medium);
-  overflow-wrap: anywhere;
 }
 
 .tool-speech {
@@ -295,16 +292,19 @@
 .tool-hints {
   display: flex;
   flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--space-1) var(--space-6);
+  gap: var(--hud-hint-row) var(--space-6);
+  max-block-size: var(--hud-hint-row);
   margin: 0;
   padding: 0;
+  overflow: hidden;
   list-style: none;
   font-size: var(--text-small);
 }
 
 .tool-hints li {
   display: inline-flex;
+  flex: none;
+  block-size: var(--hud-hint-row);
   gap: var(--space-2);
   align-items: center;
   color: var(--text-secondary);
@@ -396,11 +396,10 @@
 
 .tool-status {
   display: flex;
+  flex: 1 1 0;
   flex-direction: column;
-  align-items: center;
   gap: var(--space-1);
   min-width: 0;
-  max-width: 100%;
 }
 
 .tool-start-failure {
@@ -430,9 +429,9 @@
 
 .hotbar {
   display: flex;
-  flex-shrink: 0;
+  flex: 0 1 auto;
   gap: var(--space-2);
-  max-width: 100%;
+  max-width: var(--hud-hotbar-share);
   margin: 0;
   padding: var(--space-4) var(--space-2) var(--space-1) var(--space-4);
   overflow-x: auto;
