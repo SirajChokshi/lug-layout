@@ -54,6 +54,18 @@ export function WelcomeCard({
   const dialog = useRef<HTMLElement>(null);
   useEffect(() => dialog.current?.focus(), []);
   const reading = view.shelf === "unread" || view.shelf === "reading";
+  const blocked = view.blockedByUnsaved;
+  const onDiscardAndOpen = (): void => {
+    if (blocked === null) return;
+    const starter = view.starters.find((s) => s.id === blocked.starter)?.name ?? blocked.starter;
+    if (
+      window.confirm(
+        `Discard the edits made since "${blocked.world}" was last saved, and open "${starter}"?`,
+      )
+    ) {
+      void starters.discardUnsavedAndOpen();
+    }
+  };
   return (
     <div
       className="overlay"
@@ -82,13 +94,13 @@ export function WelcomeCard({
             {view.error}
           </p>
         )}
-        {view.blockedByUnsaved !== null && (
+        {blocked !== null && (
           <button
             type="button"
             className="welcome-discard"
             data-action="discard-unsaved-and-open"
             disabled={view.opening !== null}
-            onClick={() => void starters.discardUnsavedAndOpen()}
+            onClick={onDiscardAndOpen}
           >
             Discard unsaved edits and open
           </button>

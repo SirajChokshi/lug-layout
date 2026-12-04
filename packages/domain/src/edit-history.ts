@@ -207,7 +207,7 @@ function checkTags({ layer, group }: PlacementTags): void {
 function checkPose(pose: TaggedPose): void {
   if (!isPlacementPose(pose.x, pose.z, pose.yPlates, pose.rot)) {
     throw new RangeError(
-      `placement (${pose.x}, ${pose.yPlates}, ${pose.z}) turned ${pose.rot} is not a placement pose: x and z on the stud lattice within int32, yPlates within int16, a quarter turn 0-3`,
+      `placement (${pose.x}, ${pose.yPlates}, ${pose.z}) turned ${pose.rot} is not a placement pose: x and z whole LDU within int32, yPlates within int16, a quarter turn 0-3`,
     );
   }
   checkTags(pose);
