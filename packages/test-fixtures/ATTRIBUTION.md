@@ -2128,6 +2128,7 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/my-old-minifig.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-pushed-together-train.mpd` | `my-pushed-together-train.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-pushed-together-train.mpd` | `my-coach.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-twin-line-yard.ldr` | `` | Brick Railroad tests, a user's own 9V double line with a curved end, placed by hand | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-wagon-in-a-crane-yard.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/plates-and-a-brick-on-the-table.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/terrain-module.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
@@ -2135,6 +2136,44 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/test-fixtures/mils/my-mils-corner.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-mils-straight.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-track-module-fixed.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+
+## Compiler wire corpus
+
+The request and reply headers in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-corpus` from the exchanges `crates/brick-compile-wasm/src/session_tests/wire_corpus.rs` drives through the compiler. They carry what the compiler read or measured from its inputs: LDraw part headers and library paths, connector records, rolling surfaces and track ends, modified from LDraw by measuring them; the section sizes and connectivity derived from the LDCad Shadow Library; and the project shadow patches.
+
+| Input | Author | License |
+|---|---|---|
+| The LDraw files listed above | each file's author | each file's `!LICENSE` line |
+| LDCad Shadow Library, github.com/RolandMelkert/LDCadShadowLibrary at 9b1131fb1991f8c0bfc072325e4e12f6271aba35 | Roland Melkert and the LDCad Shadow Library contributors | CC BY-SA 4.0 |
+| Brick Railroad shadow patches, `tools/asset-pipeline/shadow-patches` | Brick Railroad | CC BY-SA 4.0 |
+| `packages/import/test-data/my-container-and-tank-wagons.ldr`, `packages/test-fixtures/bluebrick/synthetic-yard.bbm` and the parts, models and maps `wire_corpus.rs` writes | Brick Railroad | Licensed under CC BY 4.0 : see CAreadme.txt |
+
+| File |
+|---|
+| `packages/test-fixtures/compiler-wire/bake-failed.json` |
+| `packages/test-fixtures/compiler-wire/bake-glyph-issue.json` |
+| `packages/test-fixtures/compiler-wire/bake-lattice-issue.json` |
+| `packages/test-fixtures/compiler-wire/bake-need.json` |
+| `packages/test-fixtures/compiler-wire/bake-needs-complete.json` |
+| `packages/test-fixtures/compiler-wire/bake-needs-need.json` |
+| `packages/test-fixtures/compiler-wire/bake-seat-refused.json` |
+| `packages/test-fixtures/compiler-wire/bake-vehicle-issue.json` |
+| `packages/test-fixtures/compiler-wire/bake-vehicles.json` |
+| `packages/test-fixtures/compiler-wire/bake-visibility-shard.json` |
+| `packages/test-fixtures/compiler-wire/bake.json` |
+| `packages/test-fixtures/compiler-wire/compile-need.json` |
+| `packages/test-fixtures/compiler-wire/compile.json` |
+| `packages/test-fixtures/compiler-wire/protocol.json` |
+| `packages/test-fixtures/compiler-wire/read-bluebrick-issues.json` |
+| `packages/test-fixtures/compiler-wire/read-bluebrick-rejected.json` |
+| `packages/test-fixtures/compiler-wire/read-bluebrick.json` |
+| `packages/test-fixtures/compiler-wire/read-model-error.json` |
+| `packages/test-fixtures/compiler-wire/read-model.json` |
+| `packages/test-fixtures/compiler-wire/read-studio-rejected.json` |
+| `packages/test-fixtures/compiler-wire/read-studio.json` |
+| `packages/test-fixtures/compiler-wire/track-geometry-need.json` |
+| `packages/test-fixtures/compiler-wire/track-geometry.json` |
+| `packages/test-fixtures/compiler-wire/wheelset-rides.json` |
 
 ## BlueBrick maps
 
