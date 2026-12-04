@@ -124,6 +124,7 @@ it("the bundle manifest's fields, its model entries' and its compiler's are exac
       "glyph",
     ],
     compiler: [
+      "file",
       "unofficialAllowlist",
       "vehicles",
       "primitives",
