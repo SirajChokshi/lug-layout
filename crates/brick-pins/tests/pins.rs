@@ -3,7 +3,9 @@ mod support;
 use std::collections::{BTreeMap, BTreeSet};
 
 use brick_compile::connect::MatingFace;
-use brick_layout::units::{PLATE_SIXTEENTHS, STUD_LDU, STUD_SIXTEENTHS};
+use brick_layout::units::{
+    PLATE_SIXTEENTHS, REACH_SIXTEENTHS, SIXTEENTHS_PER_LDU, STUD_LDU, STUD_SIXTEENTHS,
+};
 use brick_layout::{
     Collide, Completion, Held, LatticePose, PartFrame, PartKey, PlacementId, QuarterTurn, Verdict,
 };
@@ -404,4 +406,54 @@ fn the_friction_and_frictionless_pin_halves_read_as_the_same_faces() {
     let friction = snap_faces(&halves["p/confric5.dat"]);
     assert!(!friction.is_empty());
     assert_eq!(friction, snap_faces(&halves["p/connect.dat"]));
+}
+
+fn last_stud_in_reach() -> i32 {
+    REACH_SIXTEENTHS / SIXTEENTHS_PER_LDU / STUD_LDU * STUD_LDU
+}
+
+fn held_beside_a_copy_at(source: &str, z: i32) -> (Scene, Held) {
+    let (mut scene, module) = module_scene(source, &[]);
+    scene.place(PLACED, module, upright(0, z - CUSTOM_DEPTH_LDU, 0));
+    (scene, held(module, upright(0, z, 0)))
+}
+
+#[test]
+fn a_module_held_with_its_origin_on_the_last_stud_in_reach_gets_every_pin_though_its_faces_run_past_it_and_one_held_a_stud_further_gets_none(
+) {
+    let source = fixture(CUSTOM);
+    let (reference, at_the_origin) = pair_scene(&source, &[], upright(0, CUSTOM_DEPTH_LDU, 0));
+    let (expected, _) = reference.hold(at_the_origin);
+
+    let (scene, at_the_edge) = held_beside_a_copy_at(&source, last_stud_in_reach());
+    let furthest = scene
+        .world
+        .faces(at_the_edge.part)
+        .expect("the held part is loaded")
+        .iter()
+        .filter_map(|face| {
+            at_the_edge
+                .pose
+                .place((face.origin[0], face.origin[1], face.origin[2]))
+        })
+        .map(|(_, _, z)| z)
+        .max();
+    assert!(furthest.is_some_and(|z| z > REACH_SIXTEENTHS));
+    let (edge, edge_count) = scene.hold_everywhere(at_the_edge);
+    assert!(edge.unmet.is_empty());
+    assert_eq!(edge.completions.len(), 6);
+    assert_eq!(edge_count, 3);
+    assert_eq!(joins(&edge.completions), joins(&expected.completions));
+    assert_eq!(
+        names(&scene, &edge.completions),
+        names(&reference, &expected.completions)
+    );
+    let ranks = |found: &[Completion]| found.iter().map(|c| c.rank).collect::<Vec<_>>();
+    assert_eq!(ranks(&edge.completions), ranks(&expected.completions));
+
+    let (scene, past) = held_beside_a_copy_at(&source, last_stud_in_reach() + STUD_LDU);
+    let (beyond, beyond_count) = scene.hold_everywhere(past);
+    assert!(beyond.completions.is_empty());
+    assert!(beyond.unmet.is_empty());
+    assert_eq!(beyond_count, 0);
 }

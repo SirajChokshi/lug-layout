@@ -189,6 +189,37 @@ impl Scene {
             .expect("pins counts its own joins")
     }
 
+    pub fn hold_everywhere(&self, held: Held) -> (Proposals, u32) {
+        let everywhere = Region {
+            min: [i32::MIN; 3],
+            max: [i32::MAX; 3],
+        };
+        let view = WorldView {
+            connectors: self.world.connectors(),
+            shapes: self.world.shapes(),
+            held: Some(HeldView {
+                placement: held.placement,
+                part: held.part,
+                faces: self
+                    .world
+                    .faces(held.part)
+                    .expect("the held part is loaded"),
+                pose: held.pose,
+            }),
+            collide: &Unchecked,
+            support: &Unchecked,
+        };
+        let mut out = Proposals::default();
+        self.pins
+            .propose(&view, everywhere, &mut out, &mut Probes::default());
+        out.settle();
+        let count = self
+            .pins
+            .count(&view, everywhere, &mut Probes::default())
+            .expect("pins counts its own joins");
+        (out, count)
+    }
+
     pub fn propose_placed(&self, held: Held) -> Proposals {
         let mut out = Proposals::default();
         let view = WorldView {
