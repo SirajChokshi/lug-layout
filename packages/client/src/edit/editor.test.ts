@@ -1456,12 +1456,6 @@ it("credits every imported file a world archive or plan file carries, with the l
   expect(planArchive?.ok && credited(planArchive.value.credits)).toEqual(expected);
 }, 480_000);
 
-const MY_WAGONS_FILE = "my-ridge-roof-and-tank-wagons.ldr";
-const MY_RIDGE_ROOF_WAGONS = {
-  name: MY_WAGONS_FILE,
-  url: new URL(`../../../import/test-data/${MY_WAGONS_FILE}`, import.meta.url),
-};
-
 it("names the trains a kit or a plan file leaves behind where they stand, and the trains a world file holds when it's refused as a kit", async () => {
   const { editor, backend, container, catalog } = await startEditor(
     [LOCOMOTIVE.slice(4)],
@@ -1490,8 +1484,8 @@ it("names the trains a kit or a plan file leaves behind where they stand, and th
   drawOval(editor, backend);
   await loadCatalogItem(catalog, LOCOMOTIVE);
   await editor.importModelFile({
-    name: MY_RIDGE_ROOF_WAGONS.name,
-    bytes: await readFile(MY_RIDGE_ROOF_WAGONS.url),
+    name: "my-container-and-tank-wagons.ldr",
+    bytes: await readFile(MY_WAGONS),
   });
   const wagons = editor.snapshot().modelImport?.item ?? "";
   const place = placer(editor, backend);
@@ -1555,10 +1549,11 @@ it("names a train standing on the track a selected model carries when that model
   );
 }, 240_000);
 
+const MY_WAGONS_FILE = "my-container-and-tank-wagons.ldr";
 const LOCOMOTIVE_RECORD = /\/model-10133-1\.[0-9a-f]{16}\.json$/u;
 
 async function worldFileWithTrains(sets: ReadonlyArray<string>): Promise<Uint8Array> {
-  const { editor, backend, wagons } = await startTrainEditor(sets, undefined, MY_RIDGE_ROOF_WAGONS);
+  const { editor, backend, wagons } = await startTrainEditor(sets);
   const place = placer(editor, backend);
   for (const set of sets) await place(set, 0, 0);
   await place(wagons, 0, 1600);
@@ -4043,14 +4038,7 @@ function drawnPartCentres(
   return [...centres.values()];
 }
 
-async function startTrainEditor(
-  trains: ReadonlyArray<string>,
-  halfStraightLdu = 400,
-  wagonsFile: { readonly name: string; readonly url: URL } = {
-    name: "my-container-and-tank-wagons.ldr",
-    url: MY_WAGONS,
-  },
-) {
+async function startTrainEditor(trains: ReadonlyArray<string>, halfStraightLdu = 400) {
   const started = await startEditor(
     trains.map((item) => item.slice(4)),
     new BundleDirectoryFetcher(),
@@ -4068,7 +4056,11 @@ async function startTrainEditor(
   const { editor, backend, catalog } = started;
   drawOval(editor, backend, TRACK_ITEM_ID, halfStraightLdu);
   for (const item of trains) await loadCatalogItem(catalog, item);
-  const wagons = await importUserFile(editor, wagonsFile.name, await readFile(wagonsFile.url));
+  const wagons = await importUserFile(
+    editor,
+    "my-container-and-tank-wagons.ldr",
+    await readFile(MY_WAGONS),
+  );
   return { ...started, wagons };
 }
 
