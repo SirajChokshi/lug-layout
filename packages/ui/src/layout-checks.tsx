@@ -101,7 +101,8 @@ function OutsideChecks({
       </summary>
       <IssueRows issues={issues} onShow={onShow} />
       <p className="plan-note">
-        Outside a plan these are warnings to look at; inside one they're errors to fix.
+        Outside a plan these are warnings to look at. Inside a plan they're errors to fix, except a
+        dead-end siding, which stays a warning.
       </p>
     </details>
   );
