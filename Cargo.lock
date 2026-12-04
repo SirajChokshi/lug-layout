@@ -55,6 +55,7 @@ dependencies = [
  "brick-math",
  "brick-plugin",
  "rustc-hash",
+ "serde_json",
 ]
 
 [[package]]
@@ -75,7 +76,6 @@ dependencies = [
  "brick-tablegen",
  "libm",
  "num-bigint",
- "serde_json",
 ]
 
 [[package]]

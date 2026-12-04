@@ -354,6 +354,61 @@ it(
   TIMEOUT_MS,
 );
 
+function plasticPicked(layout: TrackDrawing): string {
+  const plastic = layout.brushes().find((brush) => brush.system === "ldraw:53401");
+  if (!plastic || !layout.useBrush(plastic.id))
+    throw new Error("no brush draws the plastic system");
+  return plastic.id;
+}
+
+function plasticOnly(laid: ReadonlyArray<string>): ReadonlyArray<string> {
+  return laid.filter((id) => id !== "ldraw:53401" && id !== "ldraw:53400");
+}
+
+it(
+  "with the RC / Powered Up system picked, smart track still lays the catalog crossing across a laid 9V run and the catalog switch to branch off it, each joined exactly, and draws the rest of each run in that system",
+  async () => {
+    const crossing = drawing(true);
+    layLine(crossing, [0, 0], 0, LINE_STRAIGHTS);
+    const crossingBrush = plasticPicked(crossing);
+    const crossed = stroke(
+      crossing,
+      polyline([
+        [64.4, -44],
+        [65.1, 0],
+        [63.6, 44],
+      ]),
+    );
+    const branching = drawing(true);
+    layLine(branching, [0, 0], 0, LINE_STRAIGHTS);
+    plasticPicked(branching);
+    const branched = stroke(
+      branching,
+      polyline([
+        [40, 0.5],
+        [70, 10],
+        [110, 40],
+      ]),
+    );
+    const drawnAcross = crossed.laid.filter((id) => !isCrossing(id));
+    const drawnOff = branched.laid.filter((id) => !isTurnout(id));
+
+    expect(crossing.activeBrush?.id).toBe(crossingBrush);
+    expect(crossed.laid.filter(isCrossing)).toEqual(["ldraw:32087"]);
+    expect(drawnAcross.length).toBeGreaterThan(0);
+    expect(plasticOnly(drawnAcross)).toEqual([]);
+    expect(endsJoinedOrOpen(crossing, allPieces(crossing))).toEqual([]);
+    expect(crossing.openEnds()).toHaveLength(4);
+    expect(branched.view).toMatchObject({ replaces: 2, noFit: false, blocked: null });
+    expect(laidTurnouts(branching)).toHaveLength(1);
+    expect(drawnOff.length).toBeGreaterThan(0);
+    expect(plasticOnly(drawnOff)).toEqual([]);
+    expect(endsJoinedOrOpen(branching, allPieces(branching))).toEqual([]);
+    expect(branching.openEnds()).toHaveLength(3);
+  },
+  TIMEOUT_MS,
+);
+
 it(
   "crosses both lines of a double track a straight apart, and stops short saying no part fits where the second line is out of step",
   async () => {
@@ -544,7 +599,7 @@ it(
 );
 
 it(
-  "a stroke from one line to a parallel line the crossover blueprint's spacing apart composes a crossover of two switches, and at any other spacing stops short saying no part fits",
+  "a stroke from one line to a parallel line the crossover blueprint's spacing apart composes a crossover of two switches, and at any other spacing lays nothing, saying no part fits",
   () => {
     const spacing = crossoverSpacingStuds();
     const exact = lineToLine(spacing);
@@ -554,15 +609,16 @@ it(
     expect(laidTurnouts(exact.layout).map((turnout) => Math.sign(turnout.zStuds))).toEqual([0, 1]);
     expect(exact.layout.openEnds()).toHaveLength(4);
     expect(exact.faults).toEqual([]);
-    expect(wider.drawn.view).toMatchObject({ noFit: true, blocked: { kind: "track" } });
-    expect(wider.drawn.outcome.change.lift).toHaveLength(2);
+    expect(wider.drawn.view).toMatchObject({ closure: "blocked", noFit: true, pieces: 0 });
+    expect(wider.drawn.outcome).toMatchObject({ refusal: "blocked", noFit: true });
+    expect(wider.drawn.outcome.change).toEqual({ lift: [], lay: [] });
     expect(wider.faults).toEqual([]);
   },
   TIMEOUT_MS,
 );
 
 it(
-  "a second crossover drawn across the first, the other half of a scissors, needs a crossing no pinned part has, so it stops short saying no part fits",
+  "a second crossover drawn across the first, the other half of a scissors, needs a crossing no pinned part has, so it lays nothing, saying no part fits",
   () => {
     const spacing = crossoverSpacingStuds();
     const layout = drawing(true);
@@ -586,7 +642,8 @@ it(
     );
     const all = Array.from({ length: layout.pieceCount }, (_v, p) => p);
 
-    expect(second.view).toMatchObject({ noFit: true, closure: null });
+    expect(second.view).toMatchObject({ noFit: true, closure: "blocked", pieces: 0 });
+    expect(second.outcome.change).toEqual({ lift: [], lay: [] });
     expect(second.laid.filter(isCrossing)).toEqual([]);
     expect(endsJoinedOrOpen(layout, all)).toEqual([]);
   },
@@ -674,7 +731,7 @@ it(
 );
 
 it(
-  "a stroke traced along laid track without leaving it lays and lifts nothing, while one that leaves the line and comes back still lays its switches, on a generated line and on a user's own layout",
+  "a stroke traced along laid track without leaving it lays and lifts nothing, while one that leaves the line for open ground still lays its switch, on a generated line and on a user's own layout",
   async () => {
     const layouts: ReadonlyArray<(layout: TrackDrawing) => Promise<unknown>> = [
       (layout) => {
@@ -700,19 +757,60 @@ it(
       const loop = stroke(
         looped,
         polyline([
-          [8, 0.3],
-          [24, -28],
-          [64, -28],
-          [88, 0.3],
+          [24, 0.3],
+          [40, -12],
+          [64, -20],
         ]),
       );
 
       expect(along.view).toMatchObject({ replaces: 0, noFit: false });
       expect(along.outcome.change).toEqual({ lift: [], lay: [] });
       expect(traced.records()).toEqual(before);
-      expect(laidTurnouts(looped).length).toBeGreaterThan(0);
-      expect(loop.outcome.change.lift.length).toBeGreaterThan(0);
+      expect(laidTurnouts(looped)).toHaveLength(1);
+      expect(loop.outcome.change.lift).toHaveLength(2);
       expect(endsJoinedOrOpen(looped, allPieces(looped))).toEqual([]);
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a stroke that branches off one line and ends on another it can't reach exactly lays nothing, lifts nothing and says no part fits, on generated lines and on a user's own layout",
+  async () => {
+    const layouts: ReadonlyArray<
+      readonly [(layout: TrackDrawing) => Promise<unknown>, ReadonlyArray<StudPoint>]
+    > = [
+      [
+        (layout) => {
+          layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
+          layLine(layout, [0, 40], 0, LINE_STRAIGHTS);
+          return Promise.resolve();
+        },
+        [
+          [20, 0.4],
+          [60, 20],
+          [100, 39.6],
+        ],
+      ],
+      [
+        usersYardLaid,
+        [
+          [4, 0.4],
+          [30, -16],
+          [60, -31.6],
+        ],
+      ],
+    ];
+    for (const [lay, points] of layouts) {
+      const layout = drawing(true);
+      await lay(layout);
+      const before = layout.records();
+      const branched = stroke(layout, polyline(points));
+
+      expect(branched.view).toMatchObject({ pieces: 0, closure: "blocked", noFit: true });
+      expect(branched.outcome).toMatchObject({ refusal: "blocked", noFit: true });
+      expect(branched.outcome.change).toEqual({ lift: [], lay: [] });
+      expect(layout.records()).toEqual(before);
     }
   },
   TIMEOUT_MS,

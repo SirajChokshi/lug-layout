@@ -18,18 +18,21 @@ import {
   type RebaseEvent,
 } from "@brr/render";
 import type { Decoded, Issue } from "@brr/schema/decode";
-import type { PlanArchive } from "@brr/schema/plan";
+import { planManifest, type PlanArchive } from "@brr/schema/plan";
 import {
   BASE_LAYER,
   BASE_LAYER_ID,
   DEFAULT_WORLD_DOCUMENT,
   WORLD_NAME_MAX_LENGTH,
+  importRef,
   noteShardEntry,
   noteShards,
   shardEntry,
   shardName,
   worldManifest,
   worldShards,
+  worldShardsV1,
+  type ImportedFile,
   type LayerRecordV2,
   type NoteShardV2,
   type PlacementRecordV2,
@@ -40,13 +43,16 @@ import {
   type WorldShardV2,
 } from "@brr/schema/world";
 import {
-  contentSha256,
+  ASSET_CACHE,
   IMPORT_DATABASE,
   INDEXED_DB,
   PERSISTENT_STORAGE,
   WORLD_REPOSITORY,
+  contentSha256,
+  type IAssetCache,
   type IWorldRepository,
   type LibraryImport,
+  type PersistentStorage,
   type StoredImport,
   type StoredWorld,
   type WorldChange,
@@ -56,6 +62,7 @@ import { Container } from "inversify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { eventDraft } from "../event/event-details.ts";
+import { NO_PLANS } from "../plan/plan-document.ts";
 import { EDITOR, EDITOR_CAMERA, EVENT_DETAILS, LAYER_SERVICE, WORLD_SESSION } from "../tokens.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
 import type { BomInput } from "../bom/bom-service.ts";
@@ -75,6 +82,7 @@ import type {
 import { silentPeers } from "../catalog/silent-peers.test-support.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { MemoryKits } from "./memory-kits.test-support.ts";
+import { OriginLocks } from "./origin-locks.test-support.ts";
 
 const BASEPLATE = "ldraw:3811";
 const BASEPLATE_LDU = 640;
@@ -134,6 +142,7 @@ class BaseplateWorld implements IEditedWorld {
   private history = new EditHistory(this.world);
   private placed: PlacementRef[] = [];
   groups = GroupTable.empty;
+  allowThirdParty = false;
   readonly heldKits: Array<{ name: string; shards: ReadonlyArray<WorldShardV2> }> = [];
 
   get placements(): number {
@@ -174,7 +183,7 @@ class BaseplateWorld implements IEditedWorld {
 
   contents(): WorldContents {
     return {
-      allowThirdParty: false,
+      allowThirdParty: this.allowThirdParty,
       world: this.world,
       refs: [BASEPLATE],
       track: [],
@@ -249,6 +258,10 @@ class BaseplateWorld implements IEditedWorld {
     throw new Error("this test counts no parts");
   }
 
+  bomRevision(): number {
+    return 0;
+  }
+
   planSheetShapes(): PlanSheetShapes {
     throw new Error("this test draws no plan sheet");
   }
@@ -266,6 +279,7 @@ interface MemoryWorld {
 
 class FailingSaveRepository extends MemoryKits implements IWorldRepository {
   failSaves = false;
+  storageFullSaves = 0;
   private readonly worlds = new Map<string, MemoryWorld>();
   private readonly imports = new Map<string, LibraryImport>();
   private nextId = 1;
@@ -335,7 +349,11 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
   }
 
   async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
-    if (this.failSaves) throw new DOMException("", "QuotaExceededError");
+    if (this.failSaves) throw new Error("the disk failed");
+    if (this.storageFullSaves > 0) {
+      this.storageFullSaves--;
+      throw new DOMException("", "QuotaExceededError");
+    }
     const world = this.worlds.get(id) ?? {
       header: change.header,
       shards: new Map(),
@@ -354,8 +372,8 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     this.worlds.delete(id);
   }
 
-  async putImportedFile(file: LibraryImport): Promise<void> {
-    this.imports.set(file.sha256, file);
+  async putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void> {
+    for (const file of files) this.imports.set(file.sha256, file);
   }
 
   async importedFile(sha256: string): Promise<StoredImport | undefined> {
@@ -400,7 +418,7 @@ class ViewRecordingRepository extends FailingSaveRepository {
   }
 }
 
-async function sessionWithFailingSaves() {
+async function sessionWithFailingSaves(failure: "plain" | "storage full" = "plain") {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
   container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
@@ -414,14 +432,105 @@ async function sessionWithFailingSaves() {
 
   session.placementsEdited(edited.place(0));
   await vi.waitFor(() => expect(repository.storedPlacements()).toBe(1));
-  repository.failSaves = true;
+  if (failure === "plain") repository.failSaves = true;
+  else repository.storageFullSaves = Number.POSITIVE_INFINITY;
   session.placementsEdited(edited.place(1));
   await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
   return { session, edited, repository };
 }
 
+class CountingAssetCache implements IAssetCache {
+  cleared = 0;
+
+  async get(): Promise<undefined> {
+    return undefined;
+  }
+
+  async put(): Promise<void> {}
+
+  async clear(): Promise<void> {
+    this.cleared++;
+  }
+}
+
+class UnclearableAssetCache extends CountingAssetCache {
+  override async clear(): Promise<void> {
+    await super.clear();
+    throw new Error("the asset cache couldn't be cleared");
+  }
+}
+
+async function sessionWithFullStorage(
+  refusals: number,
+  assets: CountingAssetCache = new CountingAssetCache(),
+) {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+  container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
+  container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
+  const repository = new FailingSaveRepository();
+  container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+  container.rebind(ASSET_CACHE).toConstantValue(assets);
+  const session = container.get(WORLD_SESSION);
+  const edited = new BaseplateWorld();
+  await session.start(edited, "test");
+  repository.storageFullSaves = refusals;
+  session.placementsEdited(edited.place(0));
+  await vi.waitFor(() => expect(repository.storageFullSaves).toBe(0));
+  await vi.waitFor(() => expect(session.view().world?.save).not.toBe("saving"));
+  return { session, repository, assets };
+}
+
+describe("a save the browser refuses because the site's storage is full", () => {
+  it("frees the cached part files, which download again, and saves the world on a second try", async () => {
+    const { session, repository, assets } = await sessionWithFullStorage(1);
+
+    expect({
+      save: session.view().world?.save,
+      stored: repository.storedPlacements(),
+      cleared: assets.cleared,
+      fileError: session.view().fileError,
+    }).toEqual({ save: "saved", stored: 1, cleared: 1, fileError: null });
+  });
+
+  it("tries only once more, and keeps the edits unsaved when the storage is still full", async () => {
+    const { session, repository, assets } = await sessionWithFullStorage(2);
+
+    expect({
+      save: session.view().world?.save,
+      stored: repository.storedPlacements(),
+      cleared: assets.cleared,
+      unsaved: session.view().unsavedEdits,
+    }).toEqual({ save: "failed", stored: 0, cleared: 1, unsaved: true });
+  });
+
+  it("still tries once more when clearing the cached part files fails, and reports the full storage rather than the failed clear", async () => {
+    const { session, repository, assets } = await sessionWithFullStorage(
+      2,
+      new UnclearableAssetCache(),
+    );
+
+    expect({
+      refusalsLeft: repository.storageFullSaves,
+      save: session.view().world?.save,
+      stored: repository.storedPlacements(),
+      cleared: assets.cleared,
+      unsaved: session.view().unsavedEdits,
+      fileError: session.view().fileError,
+    }).toEqual({
+      refusalsLeft: 0,
+      save: "failed",
+      stored: 0,
+      cleared: 1,
+      unsaved: true,
+      fileError:
+        "saving failed: this browser's storage for the site is full. The edits stay in this tab and are saved with the next change.",
+    });
+  });
+});
+
 it("says in plain words when a save fails because the browser's storage for the site is full, which arrives with no message of its own", async () => {
-  const { session } = await sessionWithFailingSaves();
+  const { session } = await sessionWithFailingSaves("storage full");
 
   expect(session.view().fileError).toBe(
     "saving failed: this browser's storage for the site is full. The edits stay in this tab and are saved with the next change.",
@@ -441,9 +550,7 @@ describe("unsaved edits after a failed save", () => {
     expect(view.world?.name).toBe("World 1");
     expect(edited.placements).toBe(2);
     expect(view.unsavedEdits).toBe(true);
-    expect(view.fileError).toContain(
-      "has unsaved edits (saving failed: this browser's storage for the site is full)",
-    );
+    expect(view.fileError).toContain("has unsaved edits (saving failed: the disk failed)");
   });
 
   it("refuses Open of another world, then saves everything on Retry and lets the switch through", async () => {
@@ -573,7 +680,7 @@ it("compacts the user's model files stored as whole archives in idle time after 
   const repository = container.get(WORLD_REPOSITORY);
   const bytes = new TextEncoder().encode("0 My shed\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n");
   const shed = { sha256: await contentSha256(bytes), name: "my-shed.ldr", bytes, number: 1 };
-  await repository.putImportedFile(shed);
+  await repository.putImportedFiles([shed]);
   await storeTheOldWay(factory, shed);
   const session = container.get(WORLD_SESSION);
 
@@ -600,21 +707,236 @@ it("compacts the user's model files stored as whole archives in idle time after 
   });
 });
 
-async function sessionOnIndexedDb() {
+class AskedStorage implements PersistentStorage {
+  persistRequests = 0;
+
+  constructor(private readonly grants: boolean) {}
+
+  async persist(): Promise<boolean> {
+    this.persistRequests++;
+    return this.grants;
+  }
+
+  async persisted(): Promise<boolean> {
+    return this.grants && this.persistRequests > 0;
+  }
+}
+
+function sessionAsking(storage: PersistentStorage) {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
   container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
   container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
   container.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+  container.rebind(PERSISTENT_STORAGE).toConstantValue(storage);
+  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
+  return { session: container.get(WORLD_SESSION), repository: container.get(WORLD_REPOSITORY) };
+}
+
+it.each([
+  ["refuses", false, "best-effort"],
+  ["grants", true, "persisted"],
+] as const)(
+  "says whether this browser keeps the saved worlds when it %s persistent storage on the first save",
+  async (_answer, grants, afterSave) => {
+    const storage = new AskedStorage(grants);
+    const { session } = sessionAsking(storage);
+    const edited = new BaseplateWorld();
+    await session.start(edited, "test");
+    await vi.waitFor(() => expect(session.view().storageKept).not.toBe("unknown"));
+    const atOpen = session.view().storageKept;
+
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(storage.persistRequests).toBe(1));
+    await vi.waitFor(() => expect(session.view().storageKept).toBe(afterSave));
+
+    expect(atOpen).toBe("best-effort");
+  },
+);
+
+class PromptedStorage implements PersistentStorage {
+  asked = false;
+  private granted = false;
+  private readonly answer = Promise.withResolvers<boolean>();
+
+  persist(): Promise<boolean> {
+    this.asked = true;
+    return this.answer.promise;
+  }
+
+  async persisted(): Promise<boolean> {
+    return this.granted;
+  }
+
+  allow(): void {
+    this.granted = true;
+    this.answer.resolve(true);
+  }
+}
+
+it("stops saying this browser can clear saved worlds once it grants persistent storage after the save that asked, without another save", async () => {
+  const storage = new PromptedStorage();
+  const { session, repository } = sessionAsking(storage);
+  const edited = new BaseplateWorld();
+  await session.start(edited, "test");
+  session.placementsEdited(edited.place(0));
+  await vi.waitFor(() => expect(storage.asked).toBe(true));
+  await vi.waitFor(() =>
+    expect(session.view().world).toMatchObject({ placements: 1, save: "saved" }),
+  );
+  await vi.waitFor(() => expect(session.view().storageKept).toBe("best-effort"));
+  const saves = vi.spyOn(repository, "save");
+
+  storage.allow();
+
+  await vi.waitFor(() => expect(session.view().storageKept).toBe("persisted"));
+  expect(saves).not.toHaveBeenCalled();
+});
+
+interface IndexedDbTab {
+  readonly origin?: IDBFactory;
+  readonly storage?: (stored: IWorldRepository) => IWorldRepository;
+  readonly edited?: BaseplateWorld;
+}
+
+async function sessionOnIndexedDb({
+  origin = new IDBFactory(),
+  storage,
+  edited = new BaseplateWorld(),
+}: IndexedDbTab = {}) {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+  container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
+  container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
+  container.rebind(INDEXED_DB).toConstantValue(origin);
   container.rebind(PERSISTENT_STORAGE).toConstantValue(null);
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
+  if (storage) {
+    const faulty = storage(container.get(WORLD_REPOSITORY));
+    container.rebind(WORLD_REPOSITORY).toConstantValue(faulty);
+  }
   const session = container.get(WORLD_SESSION);
   const repository = container.get(WORLD_REPOSITORY);
   const layers = container.get(LAYER_SERVICE);
-  const edited = new BaseplateWorld();
   await session.start(edited, "test");
   return { session, repository, layers, edited, container };
 }
+
+class CountingIndexedDb extends IDBFactory {
+  private readonly opened: string[] = [];
+
+  override open(name: string, version?: number): IDBOpenDBRequest {
+    this.opened.push(name);
+    return super.open(name, version);
+  }
+
+  opens(name: string): number {
+    return this.opened.filter((opened) => opened === name).length;
+  }
+}
+
+class PlanOpeningWorld extends BaseplateWorld {
+  importOpensWhenPlaced = Number.NaN;
+  private readonly importOpens: () => number;
+
+  constructor(importOpens: () => number) {
+    super();
+    this.importOpens = importOpens;
+  }
+
+  override async addImportedModel(): Promise<ModelFileOutcome> {
+    return { kind: "added", item: "imported" };
+  }
+
+  override async addPlan(): Promise<PlanOpening> {
+    this.importOpensWhenPlaced = this.importOpens();
+    return { kind: "opened" };
+  }
+}
+
+const utf8 = new TextEncoder();
+
+async function customModel(name: string, bricks: number): Promise<ImportedFile> {
+  const lines = [`0 ${name}, ${bricks} bricks`];
+  for (let i = 0; i < bricks; i++) {
+    lines.push(`1 4 ${(i % 32) * 20} ${-24 * Math.floor(i / 32)} 0 1 0 0 0 1 0 0 0 1 3001.dat`);
+  }
+  const bytes = utf8.encode(`${lines.join("\n")}\n`);
+  return { sha256: await contentSha256(bytes), name, bytes };
+}
+
+function planCarrying(files: ReadonlyArray<ImportedFile>): PlanArchive {
+  const shards = worldShardsV1(
+    files.map((file, i) => ({
+      ref: importRef(file.sha256),
+      color: 0,
+      x: i * BASEPLATE_LDU,
+      z: 0,
+      yPlates: 0,
+      rot: 0,
+    })),
+    [],
+  );
+  const plan = {
+    name: "Show floor",
+    originChunkX: 0,
+    originChunkZ: 0,
+    maxOverhangMm: 0,
+    maxReachMm: 700,
+    footprint: { roomWidthMm: 4800, roomDepthMm: 3000, tables: [], obstacles: [] },
+  };
+  return {
+    manifest: planManifest(
+      { bundleVersion: "test", plan, disclaimer: "disclaimer" },
+      shards.map(shardEntry),
+    ),
+    shards,
+    credits: "credits",
+    outputs: { "plan.svg": "<svg/>", "parts.csv": "", "bricklink.xml": "", "rebrickable.csv": "" },
+    imports: files,
+  };
+}
+
+describe("plan files", () => {
+  it("stores every model file an opened plan carries over one connection, each numbered and holding only its own bytes", async () => {
+    const indexedDb = new CountingIndexedDb();
+    const edited = new PlanOpeningWorld(() => indexedDb.opens(IMPORT_DATABASE));
+    const { session, repository } = await sessionOnIndexedDb({ edited, origin: indexedDb });
+    const files = await Promise.all([
+      customModel("my-station.mpd", 20_000),
+      customModel("my-module.ldr", 9_000),
+      customModel("my-cottage.ldr", 30),
+      customModel("my-module.ldr", 12_000),
+      customModel("my-yard.ldr", 15_000),
+    ]);
+
+    const opened = await session.openPlan(repository.packPlanArchive(planCarrying(files)));
+    const importOpensToStore = indexedDb.opens(IMPORT_DATABASE) - edited.importOpensWhenPlaced;
+    const stored = await Promise.all(files.map((file) => repository.importedFile(file.sha256)));
+
+    expect({
+      opened,
+      fileError: session.view().fileError,
+      importOpensToStore,
+      numbered: stored.map((file) => `${file?.name} ${file?.number}`).toSorted(),
+      storedAsCarried: stored.map((file) => file?.bytes),
+      storedBufferBytes: stored.map((file) => file?.bytes.buffer.byteLength),
+    }).toEqual({
+      opened: true,
+      fileError: null,
+      importOpensToStore: 1,
+      numbered: [
+        "my-cottage.ldr 1",
+        "my-module.ldr 1",
+        "my-module.ldr 2",
+        "my-station.mpd 1",
+        "my-yard.ldr 1",
+      ],
+      storedAsCarried: files.map((file) => file.bytes),
+      storedBufferBytes: files.map((file) => file.bytes.byteLength),
+    });
+  });
+});
 
 const SHOW: WorldHeader = {
   name: "Show",
@@ -644,6 +966,10 @@ const LABELS = noteShards([
   },
 ]);
 const PLATE: PlacementRecordV2 = { ref: BASEPLATE, color: 2, x: 0, z: 0, yPlates: 0, rot: 0 };
+
+function worldNames(session: IWorldSession): ReadonlyArray<string> {
+  return session.view().worlds.map((world) => world.name);
+}
 
 function showArchive(
   repository: IWorldRepository,
@@ -949,14 +1275,49 @@ describe("imported world names", () => {
         .toSorted(),
     ).toEqual(
       [
-        "World 1",
         "Show",
         "Show (2)",
-        "World 1 (2)",
+        "World 1",
         longest,
         `${longest.slice(0, WORLD_NAME_MAX_LENGTH - " (2)".length)} (2)`,
       ].toSorted(),
     );
+  });
+
+  it("opens a world exported as World 1 in a fresh profile under that name, in place of the empty World 1 the profile starts with, storing exactly the archive's world, and keeps a World 1 that holds anything", async () => {
+    const exported = { ...SHOW, name: "World 1" };
+    const fresh = await sessionOnIndexedDb();
+    const archive = showArchive(fresh.repository, [PLATE], exported);
+    const sent = await fresh.repository.readArchive(archive);
+    if (!sent.ok) throw new Error("the archive doesn't read back");
+    const startedWith = worldNames(fresh.session);
+    expect(await fresh.session.importWorld(archive)).toBe(true);
+    const stored = await fresh.repository.read(fresh.session.view().world?.id ?? "");
+    if (!stored.ok) throw new Error("the opened world didn't store");
+
+    const used = await sessionOnIndexedDb();
+    used.session.placementsEdited(used.edited.place(1));
+    await vi.waitFor(() => expect(used.session.view().world?.placements).toBe(1));
+    expect(await used.session.importWorld(showArchive(used.repository, [PLATE], exported))).toBe(
+      true,
+    );
+
+    expect({
+      startedWith,
+      worlds: worldNames(fresh.session),
+      open: fresh.session.view().world?.name,
+      manifest: stored.value.manifest,
+      shards: stored.value.shards,
+      notes: stored.value.notes,
+    }).toEqual({
+      startedWith: ["World 1"],
+      worlds: ["World 1"],
+      open: "World 1",
+      manifest: sent.value.manifest,
+      shards: sent.value.shards,
+      notes: sent.value.notes,
+    });
+    expect(worldNames(used.session).toSorted()).toEqual(["World 1", "World 1 (2)"]);
   });
 
   it("names an untyped new world the lowest World N no stored world has, and a typed name a stored world has with the next free number, so New never repeats a stored world's name", async () => {
@@ -974,6 +1335,137 @@ describe("imported world names", () => {
         .worlds.map((world) => world.name)
         .toSorted(),
     ).toEqual(["World 1", "World 2", "World 3", "World 2 (2)"].toSorted());
+  });
+});
+
+type FirstWorldTab = Awaited<ReturnType<typeof sessionOnIndexedDb>>;
+
+const CLUB_TABLE = {
+  id: 1,
+  name: "Club table",
+  widthMm: 1200,
+  depthMm: 600,
+  heightMm: 750,
+  color: "#8c564b",
+  owned: 4,
+};
+
+function worldOneArchive(repository: IWorldRepository): Uint8Array {
+  return showArchive(repository, [PLATE], { ...SHOW, name: "World 1" });
+}
+
+function removalFails(stored: IWorldRepository): IWorldRepository {
+  return new Proxy(stored, {
+    get: (target, key, receiver) =>
+      key === "remove"
+        ? async () => {
+            throw new Error("UnknownError: the database couldn't be deleted");
+          }
+        : Reflect.get(target, key, receiver),
+  });
+}
+
+describe("opening an archive in place of the untouched World 1", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each<[string, (tab: FirstWorldTab) => void, ReadonlyArray<string>]>([
+    ["a renamed layer", ({ layers }) => layers.rename(BASE_LAYER_ID, "Plates"), ["World 1 (2)"]],
+    ["a locked layer", ({ layers }) => layers.setLocked(BASE_LAYER_ID, true), ["World 1 (2)"]],
+    ["a hidden layer", ({ layers }) => layers.setVisible(BASE_LAYER_ID, false), ["World 1 (2)"]],
+    ["an added layer", ({ layers }) => layers.create("Scenery", "parts"), ["World 1 (2)"]],
+    [
+      "third-party track allowed",
+      ({ edited }) => {
+        edited.allowThirdParty = true;
+      },
+      ["World 1 (2)"],
+    ],
+    [
+      "a table type and no plan",
+      ({ session }) => session.plansEdited({ ...NO_PLANS, tableTypes: [CLUB_TABLE] }),
+      ["World 1 (2)"],
+    ],
+    ["only a moved camera", ({ container }) => container.get(EDITOR_CAMERA).orbit(5, 0), []],
+  ])(
+    "keeps a World 1 with %s, where a fresh world differs, and replaces it otherwise",
+    async (_setting, configure, keptBeside) => {
+      const tab = await sessionOnIndexedDb();
+      configure(tab);
+      tab.session.documentEdited();
+      tab.session.pollCamera();
+
+      expect(await tab.session.importWorld(worldOneArchive(tab.repository))).toBe(true);
+
+      expect(worldNames(tab.session).toSorted()).toEqual(["World 1", ...keptBeside]);
+      expect(tab.session.view().world?.name).toBe(keptBeside[0] ?? "World 1");
+    },
+  );
+
+  it("keeps World 1 when another tab has it open read-only as this tab opens an archive of that name, opening the archive under a name of its own, and lets the other tab go on editing World 1", async () => {
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const origin = new IDBFactory();
+    const opener = await sessionOnIndexedDb({ origin });
+    const reader = await sessionOnIndexedDb({ origin });
+    const readOnlyBefore = reader.session.view().readOnly;
+
+    expect(await opener.session.importWorld(worldOneArchive(opener.repository))).toBe(true);
+    await vi.waitFor(() => expect(reader.session.view().readOnly).toBe(false));
+    reader.session.placementsEdited(reader.edited.place(1));
+    await vi.waitFor(() => expect(reader.session.view().world?.placements).toBe(1));
+
+    expect({
+      readOnlyBefore,
+      opener: {
+        open: opener.session.view().world?.name,
+        worlds: worldNames(opener.session).toSorted(),
+        notice: opener.session.view().fileError,
+      },
+      reader: {
+        open: reader.session.view().world?.name,
+        worlds: worldNames(reader.session).toSorted(),
+        saved: reader.session.view().world?.save,
+        notice: reader.session.view().fileError,
+      },
+      stored: (await opener.repository.list())
+        .map(({ name, placements }) => `${name}: ${placements}`)
+        .toSorted(),
+    }).toEqual({
+      readOnlyBefore: true,
+      opener: {
+        open: "World 1 (2)",
+        worlds: ["World 1", "World 1 (2)"],
+        notice:
+          '"World 1 (2)" opened as a world of its own. "World 1" is open in another tab, so it\'s still in the world list.',
+      },
+      reader: {
+        open: "World 1",
+        worlds: ["World 1", "World 1 (2)"],
+        saved: "saved",
+        notice: null,
+      },
+      stored: ["World 1 (2): 1", "World 1: 1"],
+    });
+  });
+
+  it("reports the archive as opened when removing the empty World 1 afterwards fails, and lists both worlds", async () => {
+    const { session, repository } = await sessionOnIndexedDb({ storage: removalFails });
+
+    expect(await session.importWorld(showArchive(repository, [PLATE]))).toBe(true);
+
+    expect({
+      open: session.view().world?.name,
+      worlds: worldNames(session).toSorted(),
+      listed: (await repository.list()).map(({ name }) => name).toSorted(),
+      notice: session.view().fileError,
+    }).toEqual({
+      open: "Show",
+      worlds: ["Show", "World 1"],
+      listed: ["Show", "World 1"],
+      notice:
+        '"Show" opened as a world of its own. "World 1" couldn\'t be removed (UnknownError: the database couldn\'t be deleted), so it\'s still in the world list.',
+    });
   });
 });
 

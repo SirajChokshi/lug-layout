@@ -3,17 +3,12 @@ use std::collections::HashMap;
 use std::f64::consts::{FRAC_1_SQRT_2, PI};
 use std::rc::Rc;
 
-use crate::constants;
 use crate::trig::{cos, sin};
 
 pub const ORDER: i64 = 16;
 pub const COEFFICIENTS: usize = 8;
 pub const HALF_TURN: i64 = ORDER / 2;
 pub const COEFFICIENT_BOUND: i64 = 64;
-pub const CERTIFIED_RESIDUAL_LIMIT_LDU: f64 = constants::identify::LIMIT_LDU;
-pub const IDENTIFICATION_REPRESENTATION_GUARD_LDU: f64 = 1e-9;
-pub const IDENTIFICATION_ACCEPTED_DEVIATION_LDU: f64 =
-    CERTIFIED_RESIDUAL_LIMIT_LDU + IDENTIFICATION_REPRESENTATION_GUARD_LDU;
 const PAIR_WINDOW_SLACK: f64 = 1e-9;
 
 pub type Zeta16 = [i64; COEFFICIENTS];
