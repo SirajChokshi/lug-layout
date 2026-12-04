@@ -34,11 +34,12 @@ import {
   type BufferGeometry,
   type Material,
   MeshStandardNodeMaterial,
+  type Node,
   Sphere,
   type TextureNode,
 } from "three/webgpu";
 import type { Matrix4Tuple } from "three";
-import { materialEmissive, mix, texture, vec3 } from "three/tsl";
+import { mix, texture, vec3 } from "three/tsl";
 import { CSMShadowNode } from "three/addons/csm/CSMShadowNode.js";
 import {
   CAMERA_FOV_DEGREES,
@@ -838,11 +839,12 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private materials = new PlasticMaterials(false, 1, this.studLookups);
   private shellMaterials = new PlasticMaterials(false, 1, this.studLookups);
   private thumbnailStage: Promise<ThumbnailStage> | undefined;
-  private readonly ghostEmissive = mix(
-    materialEmissive,
-    vec3(PAST_STAGE_EMISSIVE.r, PAST_STAGE_EMISSIVE.g, PAST_STAGE_EMISSIVE.b),
-    this.ground.beyondStage(),
-  );
+  private readonly ghostEmissive = (own: Node<"vec3">): Node<"vec3"> =>
+    mix(
+      own,
+      vec3(PAST_STAGE_EMISSIVE.r, PAST_STAGE_EMISSIVE.g, PAST_STAGE_EMISSIVE.b),
+      this.ground.beyondStage(),
+    );
   private ghostMaterials = new PlasticMaterials(
     false,
     GHOST_OPACITY,

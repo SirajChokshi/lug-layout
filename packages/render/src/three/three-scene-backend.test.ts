@@ -25,6 +25,7 @@ import {
   type Camera,
   type LineSegments,
   type MeshStandardNodeMaterial,
+  type Node,
   type WebGPURenderer,
 } from "three/webgpu";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -551,7 +552,7 @@ function tableAt(x: number, z: number) {
   return { minX: x, minZ: z, maxX: x + 240, maxZ: z + 160 };
 }
 
-function drawn(object: Mesh | LineSegments): string {
+function drawnRect(object: Mesh | LineSegments): string {
   if (!object.visible) return "none";
   const world = object.matrixWorld.elements;
   return `at x ${world[12]}, z ${world[14]}, ${world[0]} by ${world[10]}`;
@@ -562,9 +563,9 @@ function drawnStage(backend: ThreeSceneBackend) {
   const extent: LineSegments = backend["ground"]["extent"];
   const world = table.matrixWorld.elements;
   return {
-    table: drawn(table),
+    table: drawnRect(table),
     skirtDownTo: table.visible ? world[13] - world[5] / 2 : null,
-    extent: drawn(extent),
+    extent: drawnRect(extent),
   };
 }
 
@@ -866,7 +867,7 @@ const COPPER_GRAIN_SRGB = [0xab, 0x60, 0x38] as const;
 const COPPER_GRAIN_FRACTION = 0.4;
 const GLOW_LUMINANCE = 15;
 
-function finishedBackend(): ThreeSceneBackend {
+function finishedPaletteBackend(): ThreeSceneBackend {
   const colors = plasticColors(FINISHED_SRGB, Uint8Array.of(OPAQUE, OPAQUE, OPAQUE, OPAQUE));
   colors.finish[CHROME_SILVER] = finishIndexOf("chrome");
   colors.luminance[GLOW] = GLOW_LUMINANCE;
@@ -879,8 +880,11 @@ function finishedBackend(): ThreeSceneBackend {
     ldrawColors: new Map([[RED, { srgb: 0xb40000, alpha: OPAQUE }]]),
   });
   backend.forceTier("near");
-  const colorIndex = Uint16Array.of(PLASTIC_RED, CHROME_SILVER, GLOW, SPECKLE_COPPER);
-  backend.setChunk(1, {
+  return backend;
+}
+
+function coloured(colorIndex: Uint16Array): ChunkInstances {
+  return {
     originX: 0,
     originZ: 0,
     count: colorIndex.length,
@@ -888,7 +892,12 @@ function finishedBackend(): ThreeSceneBackend {
     colorIndex,
     matrices: Float32Array.from(Array.from(colorIndex, () => IDENTITY).flat()),
     studs: NO_STUDS,
-  });
+  };
+}
+
+function finishedBackend(): ThreeSceneBackend {
+  const backend = finishedPaletteBackend();
+  backend.setChunk(1, coloured(Uint16Array.of(PLASTIC_RED, CHROME_SILVER, GLOW, SPECKLE_COPPER)));
   return backend;
 }
 
@@ -935,6 +944,37 @@ it("draws each finish apart from plastic of the same alpha, in its look, glows a
     chromeShares: 1,
     speckle: true,
   });
+});
+
+function ghostEmissiveTerms(backend: ThreeSceneBackend): string[] {
+  const ghost: Object3D | undefined = backend["ghost"];
+  const glowTexture = backend["studLookups"].linearGlowTexture.value;
+  const stageShown = backend["ground"]["tableShown"];
+  const terms = new Set<string>();
+  ghost?.traverse((object) => {
+    if (!(object instanceof Mesh)) return;
+    const materials: ReadonlyArray<MeshStandardNodeMaterial> = [object.material].flat();
+    for (const material of materials) {
+      const nodes: Node[] = [];
+      material.emissiveNode?.traverse((node) => nodes.push(node));
+      const glows = nodes.some((node) => "value" in node && node.value === glowTexture);
+      const tints = nodes.includes(stageShown);
+      terms.add(
+        `${glows ? "glows" : "no glow"}, ${tints ? "amber past the stage" : "no stage tint"}`,
+      );
+    }
+  });
+  return [...terms].toSorted();
+}
+
+it("keeps a held glow-in-the-dark part's glow in the ghost's emissive term and mixes the past-the-stage amber over it, as it does over a plain part", () => {
+  const backend = finishedPaletteBackend();
+  backend.setGhost(coloured(Uint16Array.of(PLASTIC_RED, GLOW)));
+
+  expect(ghostEmissiveTerms(backend)).toEqual([
+    "glows, amber past the stage",
+    "no glow, amber past the stage",
+  ]);
 });
 
 it("keeps chunk groups in chunk-key order whatever order they were built and rebuilt in", () => {
