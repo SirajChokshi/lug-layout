@@ -9,6 +9,16 @@
       }
     },
     {
+      "name": "only-schema-reads-crate-tables",
+      "severity": "error",
+      "from": {
+        "pathNot": "^packages/schema/"
+      },
+      "to": {
+        "path": "^crates/"
+      }
+    },
+    {
       "name": "nothing-imports-tools",
       "severity": "error",
       "from": {
@@ -55,7 +65,11 @@
         "path": "^packages/schema/"
       },
       "to": {
-        "pathNot": ["^packages/(math|schema)/", "(^|/)node_modules/valibot/"]
+        "pathNot": [
+          "^packages/(math|schema)/",
+          "^crates/[^/]+/constants\\.json$",
+          "(^|/)node_modules/valibot/"
+        ]
       }
     },
     {

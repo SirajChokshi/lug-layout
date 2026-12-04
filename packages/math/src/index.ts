@@ -4,8 +4,10 @@ export {
   CHUNK_STUDS,
   MM_PER_STUD,
   PLATE_LDU,
+  PLATE_SIXTEENTHS,
   SIXTEENTHS_PER_LDU,
   STUD_LDU,
+  STUD_SIXTEENTHS,
   lduFromMm,
   mmFromLdu,
 } from "./units.ts";
@@ -52,6 +54,19 @@ export {
   posesJoin16,
   type Pose16,
 } from "./pose16.ts";
+export {
+  composeExactPose,
+  exactPose,
+  exactPoseEquals,
+  exactPoseLaid,
+  exactPoseLattice,
+  headingOfQuarterTurns,
+  laidExactPose,
+  latticeExactPose,
+  type ExactPose,
+  type LaidPose,
+  type LatticePlacementPose,
+} from "./exact-pose.ts";
 export {
   CERTIFIED_RESIDUAL_LIMIT_LDU,
   COEFFICIENT_BOUND,

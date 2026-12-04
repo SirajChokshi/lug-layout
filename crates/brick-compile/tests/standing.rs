@@ -10,13 +10,13 @@ use brick_compile::connect::{
     CAP_FAR, ROUND,
 };
 use brick_compile::cover::CoverShard;
-use brick_compile::exact::Exact;
 use brick_compile::flatten::Flattener;
 use brick_compile::lattice::{LatticeError, LatticeReceptor, ModelLattice, STUD_LDU};
 use brick_compile::model::{bake_model, bake_model_with, BakeOptions};
 use brick_compile::seat::Seating;
 use brick_compile::table::{table_footing, TableFooting};
 use brick_compile::{Library, Lod};
+use brick_math::exact::Exact;
 
 struct Pinned(HashMap<String, String>);
 

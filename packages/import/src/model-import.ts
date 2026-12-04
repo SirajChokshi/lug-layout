@@ -257,6 +257,7 @@ export interface ImportResult {
   readonly partIds: ReadonlyArray<string>;
   readonly instanceCount: number;
   readonly partIndex: Uint32Array;
+  readonly instanceReference: Uint32Array;
   readonly ldrawColor: Uint32Array;
   readonly matrices: Float32Array;
   readonly partTransforms: Float64Array;
@@ -1433,6 +1434,7 @@ function assemble(
   const submodel = read.instanceSubmodel;
   const total = part.length;
   const partIndex = new Uint32Array(total);
+  const instanceReference = new Uint32Array(total);
   const ldrawColor = new Uint32Array(total);
   const matrices = new Float32Array(total * MATRIX_FLOATS);
   const partTransforms = new Float64Array(total * MATRIX_FLOATS);
@@ -1457,6 +1459,7 @@ function assemble(
       partIds.push(resolved.partId);
     }
     partIndex[drawn] = local;
+    instanceReference[drawn] = source;
     ldrawColor[drawn] = code;
     const row = transform.subarray(i * MATRIX_FLOATS, (i + 1) * MATRIX_FLOATS);
     partTransforms.set(row, drawn * MATRIX_FLOATS);
@@ -1514,6 +1517,7 @@ function assemble(
       partIds,
       instanceCount: drawn,
       partIndex: partIndex.slice(0, drawn),
+      instanceReference: instanceReference.slice(0, drawn),
       ldrawColor: ldrawColor.slice(0, drawn),
       matrices: matrices.slice(0, drawn * MATRIX_FLOATS),
       partTransforms: partTransforms.slice(0, drawn * MATRIX_FLOATS),
