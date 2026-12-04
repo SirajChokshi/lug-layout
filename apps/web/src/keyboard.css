@@ -520,7 +520,8 @@
   font-weight: var(--weight-strong);
 }
 
-.placement-chip-line[data-line="turn"] {
+.placement-chip-line[data-line="turn"],
+.placement-chip-line[data-line="stage"] {
   color: var(--status-warn);
 }
 

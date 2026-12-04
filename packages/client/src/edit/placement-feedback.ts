@@ -45,6 +45,7 @@ export type PlacementLineKind =
   | "turn"
   | "rails"
   | "plan"
+  | "stage"
   | "road"
   | "road-issue";
 
@@ -65,6 +66,7 @@ export interface PlacementHoverInput {
   readonly waiting?: string | null;
   readonly placement: PlacementHover | null;
   readonly plan?: ReadonlyArray<HeldPlanHint>;
+  readonly pastStage?: boolean;
 }
 
 export type PlacementGestureView =
@@ -209,6 +211,7 @@ const NO_BADGES: ReadonlyArray<BadgeCount> = [];
 const NO_LINES: ReadonlyArray<PlacementLine> = [];
 const UNPLACEABLE = "Can't place here";
 const FINDING_A_FIT = "Finding a fit…";
+const PAST_STAGE = "Past the table's edge: the table grows to take it";
 
 function hasProfile(kind: ConnectorKindView, profile: SectionProfile): boolean {
   return kind.sections.some((section) => section.profile === profile);
@@ -591,14 +594,16 @@ function feedbackOf(view: PlacementView): PlacementFeedback | null {
   const hover = heldHover(view);
   if (!hover) return null;
   const tone = heldTone(view, hover);
+  const lands = tone === "fits" || tone === "mates" || tone === "warns";
   const lines = heldLines(hover, tone);
-  if (tone === "fits" || tone === "mates" || tone === "warns") lines.push(...roadLines(view));
+  if (lands) lines.push(...roadLines(view));
   const plan = hover.plan ?? NO_HELD_PLAN_HINTS;
   if (tone !== "refused" && tone !== "pending" && plan.length > 0) {
     lines.push(line("plan", heldPlanText(plan)));
   }
   const vehicleIssue = view.heldVehicleIssue ?? null;
   if (vehicleIssue !== null) lines.push(line("rails", `Won't run on the rails: ${vehicleIssue}`));
+  if (hover.pastStage === true && lands) lines.push(line("stage", PAST_STAGE));
   const queued = view.queuedPlacement;
   if (queued) lines.push(line("queued", queuedText(queued)));
   const onTime = lines.filter((placementLine) => !showsLate(placementLine));

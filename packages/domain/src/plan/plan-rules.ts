@@ -32,7 +32,7 @@ import {
   type PlacementFacts,
 } from "./plan-facts.ts";
 import { ReachScratch, reachContext, reachFails, type ReachContext } from "./plan-reach.ts";
-import { HELD, type PlanRows } from "./plan-rows.ts";
+import { notHeld, type PlanRows } from "./plan-rows.ts";
 import { RECT_FLOATS, type PlanShape } from "./plan-shape.ts";
 import {
   ALONG_X,
@@ -1164,7 +1164,7 @@ export function placementIssueCount(
   const minZ = box[offset + BOX_MIN_Z] ?? Number.NaN;
   const maxX = box[offset + BOX_MAX_X] ?? Number.NaN;
   const maxZ = box[offset + BOX_MAX_Z] ?? Number.NaN;
-  let count = rows.unsupported[row] === HELD ? 0 : 1;
+  let count = notHeld(rows.unsupported[row] ?? 0) ? 1 : 0;
   if ((rows.clearanceNeed[row] ?? 0) > 0) count++;
   if (!(minX >= room.minX && maxX <= room.maxX && minZ >= room.minZ && maxZ <= room.maxZ)) count++;
   const obstacles = ctx.obstacleEdges;
