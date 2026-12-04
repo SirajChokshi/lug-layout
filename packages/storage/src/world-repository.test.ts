@@ -415,7 +415,7 @@ it("keeps the number each model file is listed under with its stored file, finds
 
   const before = {
     earlier: await imports.importedFile(earlier.sha256),
-    numbers: await imports.importNumbers(name),
+    numbers: (await imports.importNumbers([name])).get(name),
   };
   await imports.putImportedFiles([
     { ...edited, number: 2 },
@@ -425,7 +425,7 @@ it("keeps the number each model file is listed under with its stored file, finds
 
   expect({
     before,
-    numbers: [...(await imports.importNumbers(name))].toSorted(),
+    numbers: [...((await imports.importNumbers([name])).get(name) ?? [])].toSorted(),
     edited: await imports.importedFile(edited.sha256),
   }).toEqual({
     before: { earlier, numbers: [] },

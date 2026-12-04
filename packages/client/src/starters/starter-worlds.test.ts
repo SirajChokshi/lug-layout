@@ -301,8 +301,8 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     return undefined;
   }
 
-  async importNumbers(): Promise<ReadonlyArray<number>> {
-    return [];
+  async importNumbers(): Promise<ReadonlyMap<string, ReadonlyArray<number>>> {
+    return new Map();
   }
 }
 
