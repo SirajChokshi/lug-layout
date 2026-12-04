@@ -215,6 +215,7 @@ const GHOST_OPACITY = 0.55;
 const GHOST_TINTS: Readonly<Record<GhostTone, MaterialTint>> = {
   fits: { color: 0xd0ffda, emissive: 0x188a36 },
   mates: { color: 0xb8ffc6, emissive: 0x26b84e },
+  warns: { color: 0xffe08a, emissive: 0xb87a00 },
   refused: { color: 0xff7070, emissive: 0xb8141e },
 };
 const GHOST_HIT_COLOR = 0xffc400;
