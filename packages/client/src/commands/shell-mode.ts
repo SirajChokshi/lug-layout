@@ -12,7 +12,7 @@ export function shellModeForTool(chosen: ShellMode, tool: EditorMode): ShellMode
 }
 
 export function shownShellMode(chosen: ShellMode, play: PlaySnapshot): ShellMode {
-  return play.status === "loading" || play.status === "running" ? "play" : chosen;
+  return play.status === "idle" ? chosen : "play";
 }
 
 export function shellModeOffered(mode: ShellMode, play: PlaySnapshot | undefined): boolean {
@@ -25,8 +25,16 @@ export function enterShellMode(
   camera: IEditorCamera,
   play: ITrainPlay,
 ): void {
-  if (mode === "play") editor.chooseItem(null);
-  else if (play.snapshot().status === "running") play.stop();
+  if (mode === "play") {
+    void play.start();
+    camera.setMode("orbit");
+    return;
+  }
+  play.stop();
   if (mode === "build") editor.setTableTool(false);
   camera.setMode(mode === "plan" ? "plan" : "orbit");
+}
+
+export function leavePlayForTool(editor: IEditor, play: ITrainPlay): void {
+  if (editor.snapshot().mode !== "select") play.stop();
 }

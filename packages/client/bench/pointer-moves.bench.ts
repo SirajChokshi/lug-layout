@@ -13,14 +13,14 @@ import { Container } from "inversify";
 import { readdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import {
-  GCProfiler,
-  getHeapSpaceStatistics,
-  type GCProfilerResult,
-  type HeapSpaceStatistics,
-} from "node:v8";
+import { GCProfiler } from "node:v8";
 import { mainThreadModules } from "../src/client.module.ts";
 import type { IEditor } from "../src/edit/editor.ts";
+import {
+  allocatedAcross,
+  youngAllocatedBy,
+  youngBytes,
+} from "../src/edit/young-allocation.test-support.ts";
 import type { IStarterFiles } from "../src/starters/starter-files.ts";
 import { EDITOR, PLAN_SERVICE, STARTER_FILES, STARTER_WORLDS } from "../src/tokens.ts";
 
@@ -58,6 +58,11 @@ const NEAR_ENDS_Z = 12800;
 const BETWEEN_Z = 19200;
 const ON_LINE_Z = 22400;
 const LINES_APART_LDU = 640;
+const ACROSS_Z = 32_000;
+const ACROSS_X = 160;
+const ACROSS_REACH_LDU = 1280;
+const BRANCH_Z = 35_200;
+const MERGE_Z = 38_400;
 const CROSSOVER = "track-blueprint:crossover:ldraw:74746";
 const NEAR_END_RUNS = 6;
 const SELECTION_Z = 25600;
@@ -77,7 +82,6 @@ const NEAR_CELLS = 9;
 const STUD_OFF_LDU = 20;
 const P95 = 0.95;
 const MICROSECONDS_PER_MS = 1000;
-const YOUNG_GENERATION_SPACES: ReadonlyArray<string> = ["new_space", "new_large_object_space"];
 const TYPED_ARRAYS = [
   Float64Array,
   Float32Array,
@@ -194,50 +198,6 @@ function flag(name: string): string | null {
   return index < 0 ? null : (process.argv[index + 1] ?? null);
 }
 
-function youngBytes(): number {
-  let bytes = 0;
-  for (const space of getHeapSpaceStatistics()) {
-    if (YOUNG_GENERATION_SPACES.includes(space.space_name)) bytes += space.space_used_size;
-  }
-  return bytes;
-}
-
-function youngUsed(spaces: ReadonlyArray<HeapSpaceStatistics>): number {
-  let bytes = 0;
-  for (const space of spaces) {
-    if (YOUNG_GENERATION_SPACES.includes(space.spaceName)) bytes += space.spaceUsedSize;
-  }
-  return bytes;
-}
-
-interface YoungAllocation {
-  readonly bytes: number;
-  readonly collections: number;
-}
-
-function allocatedAcross(
-  from: number,
-  to: number,
-  collections: GCProfilerResult["statistics"],
-): YoungAllocation {
-  let bytes = 0;
-  let segmentStart = from;
-  for (const collection of collections) {
-    bytes += youngUsed(collection.beforeGC.heapSpaceStatistics) - segmentStart;
-    segmentStart = youngUsed(collection.afterGC.heapSpaceStatistics);
-  }
-  return { bytes: bytes + to - segmentStart, collections: collections.length };
-}
-
-function youngAllocatedBy(run: () => void): YoungAllocation {
-  const profiler = new GCProfiler();
-  profiler.start();
-  const before = youngBytes();
-  run();
-  const after = youngBytes();
-  return allocatedAcross(before, after, profiler.stop().statistics);
-}
-
 function report(value: object): void {
   process.stdout.write(`${JSON.stringify(value)}\n`);
 }
@@ -262,6 +222,7 @@ Reflect.set(globalThis, "requestAnimationFrame", (callback: FrameRequestCallback
   scheduledFrame = callback;
   return 0;
 });
+const smart = flag("--smart") !== "off";
 const container = new Container();
 container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
 container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
@@ -274,6 +235,7 @@ container.rebind(SCENE_BACKEND).toConstantValue(backend);
 const editor: IEditor = container.get(EDITOR);
 const canvas = { clientWidth: 640, clientHeight: 480, dataset: {} } as unknown as HTMLCanvasElement;
 await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+editor.setSmartTrack(smart);
 async function openStarter(id: string): Promise<void> {
   const starters = container.get(STARTER_WORLDS);
   starters.show();
@@ -481,6 +443,52 @@ async function moves(): Promise<(i: number) => void> {
         aimAt(320 + (i % 23) * 97.3, 6400 + (i % 7) * 41.9);
         editor.dragMove(0, 0);
       };
+    case "drag-across": {
+      editor.chooseItem(TRACK_ITEM);
+      stroke([
+        [-3840, ACROSS_Z],
+        [0, ACROSS_Z],
+        [3840, ACROSS_Z],
+      ]);
+      editor.dropTrackEnd();
+      dragFrom(ACROSS_X, ACROSS_Z - ACROSS_REACH_LDU);
+      return (i) => {
+        aimAt(ACROSS_X + (i % 5) * 7.1, ACROSS_Z - ACROSS_REACH_LDU + (i % 31) * 83.3);
+        editor.dragMove(0, 0);
+      };
+    }
+    case "drag-branch": {
+      editor.chooseItem(TRACK_ITEM);
+      stroke([
+        [-3840, BRANCH_Z],
+        [0, BRANCH_Z],
+        [3840, BRANCH_Z],
+      ]);
+      editor.dropTrackEnd();
+      dragFrom(ACROSS_X, BRANCH_Z + 10);
+      return (i) => {
+        aimAt(ACROSS_X + 400 + (i % 23) * 53.1, BRANCH_Z + 400 + (i % 31) * 61.3);
+        editor.dragMove(0, 0);
+      };
+    }
+    case "drag-merge": {
+      editor.chooseItem(TRACK_ITEM);
+      stroke([
+        [-3840, MERGE_Z],
+        [0, MERGE_Z],
+        [3840, MERGE_Z],
+      ]);
+      editor.dropTrackEnd();
+      dragFrom(-1600, MERGE_Z - ACROSS_REACH_LDU);
+      for (let step = 1; step <= 12; step++) {
+        aimAt(-1600 + step * 100, MERGE_Z - ACROSS_REACH_LDU + step * 105);
+        editor.dragMove(0, 0);
+      }
+      return (i) => {
+        aimAt(-400 + (i % 23) * 37.3, MERGE_Z + ((i % 5) - 2) * 3.1);
+        editor.dragMove(0, 0);
+      };
+    }
     case "drag-table-edge":
       drawTablesAlongEdge();
       dragFrom(320, TABLE_EDGE_Z);
@@ -710,6 +718,7 @@ function measureWindows(move: (i: number) => void): void {
   const perMove = windows.bytesPerMove;
   report({
     mode,
+    smart,
     fixture,
     straightRuns,
     warmupMoves,

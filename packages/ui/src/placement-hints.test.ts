@@ -52,6 +52,8 @@ const REFUSED: PlacementHover = {
     },
     part: "ldraw:3867",
     partLabel: "Baseplate 16 x 16",
+    wholeModel: false,
+    hasCopies: false,
     cellX: -11,
     cellZ: -8,
     placedBottomLdu: -4,
@@ -73,6 +75,8 @@ const REFUSED: PlacementHover = {
   assistNeighbourhood: { ldu: 40, cells: 2, plates: 2 },
   settled: true,
   turnSettled: true,
+  trackEnds: 0,
+  trackJoins: 0,
 };
 
 function services() {
@@ -111,6 +115,7 @@ function placing(
       couples: null,
       refusal: hovered.accepted ? null : refusalOf(hovered.hit),
       waiting,
+      pastStage: false,
       placement: hovered,
     },
   };
@@ -130,7 +135,13 @@ function hintScene(
     return createElement(
       Fragment,
       null,
-      createElement(ToolHud, { snapshot, play, hotbar, shellMode: "build" }),
+      createElement(ToolHud, {
+        snapshot,
+        play,
+        hotbar,
+        shellMode: "build",
+        onTryAgain: () => editor.retryStart(),
+      }),
       createElement(PlacementChip, { snapshot }),
     );
   };

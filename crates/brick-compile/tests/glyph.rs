@@ -3,13 +3,13 @@ mod common;
 use std::fs;
 use std::path::Path;
 
-use brick_compile::affine::Affine;
 use brick_compile::bake::ModelBaker;
 use brick_compile::colors::{parse_ldconfig, ColourTable};
 use brick_compile::compile::stud_primitives_from_table;
 use brick_compile::glyph::{Glyph, GlyphBaker, GlyphInstance, StudMeshes};
 use brick_compile::model::bake_model;
 use brick_compile::{compile_part, CompileOptions, Library};
+use brick_math::affine::Affine;
 use common::{fixture_library, MemoryLibrary};
 
 const FULL: u8 = 16;

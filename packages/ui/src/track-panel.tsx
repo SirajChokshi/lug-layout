@@ -1,5 +1,6 @@
 import {
   TOO_STEEP,
+  commandSpec,
   heightText,
   libraryPieceEndText,
   lowClearanceText,
@@ -18,6 +19,7 @@ import {
   type TrackPieceView,
   type TrackView,
 } from "@brr/client";
+import { shortcutText } from "./keys.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const LISTED_GAPS = 8;
@@ -170,13 +172,16 @@ function lowBridgesText(track: TrackView): string {
 
 function crossingText(crossing: CrossingView, index: number): string {
   const where = `Level crossing ${index + 1}: ${integer.format(crossing.tracks)} ${crossing.tracks === 1 ? "piece" : "pieces"} over ${integer.format(crossing.roadwayCells)} roadway studs`;
+  const placed = crossing.placed > 0 ? ` Ramps placed: ${integer.format(crossing.placed)}.` : "";
   if (crossing.ramps.length === 0) {
-    return `${where}. No ramp part seats flush here: a ramp must reach the rail top, sit against the track and grip at least one road stud.`;
+    return crossing.placed > 0
+      ? `${where}.${placed}`
+      : `${where}. No ramp part seats flush here: a ramp must reach the rail top, sit against the track and grip at least one road stud.`;
   }
   const ramps = crossing.ramps
     .map((ramp) => `${ramp.count} × ${ramp.part} ${ramp.title}`)
     .join(", ");
-  return `${where}. Suggested ramps: ${ramps}.`;
+  return `${where}.${placed} Suggested ramps: ${ramps}.`;
 }
 
 function commitText(track: TrackView): string {
@@ -426,8 +431,35 @@ export function TrackHeightPanel({
           </button>
         ))}
       </div>
+      <SmartTrackToggle editor={editor} snapshot={snapshot} />
       {snapshot.track?.placingPiers && <p role="status">Building piers…</p>}
     </section>
+  );
+}
+
+function SmartTrackToggle({
+  editor,
+  snapshot,
+}: {
+  readonly editor: IEditor;
+  readonly snapshot: EditorSnapshot;
+}) {
+  const smart = snapshot.track?.smart === true;
+  const { title, keys } = commandSpec("toggle-smart-track");
+  return (
+    <div className="track-height-row">
+      <button
+        type="button"
+        aria-pressed={smart}
+        aria-keyshortcuts={keys[0]?.key}
+        data-action="toggle-smart-track"
+        disabled={snapshot.readOnly}
+        title={`${title} (${shortcutText("toggle-smart-track")})`}
+        onClick={() => editor.setSmartTrack(!smart)}
+      >
+        {title}
+      </button>
+    </div>
   );
 }
 

@@ -5,10 +5,22 @@ const GREEN_BASEPLATE = "ldraw:3811@2";
 const FIVE_STUDS_OVER = { x: 100, z: 0 };
 
 const VIEWPORTS = [
-  { width: 1024, height: 768 },
-  { width: 1280, height: 800 },
-  { width: 1440, height: 900 },
+  { width: 1024, height: 768, compact: true },
+  { width: 1280, height: 800, compact: true },
+  { width: 1440, height: 900, compact: false },
 ] as const;
+
+const POINTERS = [
+  { name: "fine", hasTouch: false },
+  { name: "coarse", hasTouch: true },
+] as const;
+
+const PHONE_VIEWPORTS = [
+  { width: 393, height: 852 },
+  { width: 852, height: 393 },
+] as const;
+
+const SHELL_MODES = ["build", "plan", "play"] as const;
 
 const MODES = ["select", "place", "track", "road", "plan", "notes"] as const;
 type Mode = (typeof MODES)[number];
@@ -22,6 +34,7 @@ const MIN_LIBRARY_LIST_SHARE = 0.5;
 interface Viewport {
   readonly width: number;
   readonly height: number;
+  readonly compact: boolean;
 }
 
 interface OverlayBox {
@@ -196,6 +209,59 @@ function coveredLibraryControls(stepPx: number): string[] {
   return found;
 }
 
+function unreachableToolstripControls(): string[] {
+  const strip = document.querySelector(".toolstrip");
+  if (!strip) throw new Error("the toolstrip is not mounted");
+  const found: string[] = [];
+  for (const control of strip.querySelectorAll("button, select")) {
+    control.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const rect = control.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) continue;
+    const name = control.getAttribute("aria-label") ?? control.textContent?.trim() ?? "";
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    const onScreen = x >= 0 && y >= 0 && x <= window.innerWidth && y <= window.innerHeight;
+    const hit = document.elementFromPoint(x, y);
+    if (!onScreen) found.push(`${name} stays off the screen`);
+    else if (!hit || !control.contains(hit)) found.push(`${name} is covered`);
+  }
+  return found;
+}
+
+interface FocusStop {
+  readonly name: string;
+  readonly inStrip: boolean;
+  readonly left: number;
+  readonly right: number;
+}
+
+function focusStop(): FocusStop {
+  const focused = document.activeElement;
+  const rect = focused?.getBoundingClientRect();
+  return {
+    name: focused?.getAttribute("aria-label") ?? focused?.textContent?.trim() ?? "",
+    inStrip: focused?.closest(".toolstrip") !== null,
+    left: rect?.left ?? 0,
+    right: rect?.right ?? 0,
+  };
+}
+
+async function toolstripStopsClippedByTab(page: Page): Promise<ReadonlyArray<string>> {
+  await page.locator(".toolstrip").locator("button, select").first().focus();
+  const clipped: string[] = [];
+  const width = page.viewportSize()?.width ?? 0;
+  for (
+    let stop = await page.evaluate(focusStop);
+    stop.inStrip;
+    stop = await page.evaluate(focusStop)
+  ) {
+    if (Math.round(stop.left) < 0 || Math.round(stop.right) > width)
+      clipped.push(`${stop.name} is clipped when Tab reaches it`);
+    await page.keyboard.press("Tab");
+  }
+  return clipped;
+}
+
 async function expectLibraryHeadClickable(page: Page): Promise<void> {
   await settle(page);
   expect(await page.evaluate(coveredLibraryControls, CONTROL_SAMPLE_STEP_PX)).toEqual([]);
@@ -248,53 +314,145 @@ async function expectChipOnScreen(page: Page, viewport: Viewport): Promise<void>
   }).toEqual({ onScreen: true, pointerEvents: "none" });
 }
 
-for (const viewport of VIEWPORTS) {
-  test.describe(`${viewport.width}×${viewport.height}`, () => {
-    test.use({ viewport, actionTimeout: ACTION_TIMEOUT_MS });
-    for (const mode of MODES) {
-      test(`overlays never overlap or catch each other's clicks in ${mode} mode, library shown or folded, and nothing covers the library's own header controls`, async ({
-        page,
-      }) => {
-        await openEditor(page);
-        await enterMode(page, mode);
-        await expectLibraryListInView(page, viewport);
-        await expectLibraryHeadClickable(page);
-        await expectOverlaysApart(page, viewport);
-        const toggle = page.locator('[data-action="toggle-library"]');
-        await toggle.click();
-        await expect(toggle).toHaveAttribute("aria-expanded", "false");
-        await expectOverlaysApart(page, viewport);
-      });
-    }
-
-    test("overlays never overlap or catch each other's clicks in Play, before and while the cab runs the Station stop train, with the library folded away", async ({
+for (const viewport of PHONE_VIEWPORTS) {
+  test.describe(`phone ${viewport.width}×${viewport.height}`, () => {
+    test.use({ viewport, hasTouch: true, actionTimeout: ACTION_TIMEOUT_MS });
+    test("every toolstrip control scrolls into reach, so a tap at its centre lands on it, and comes fully into view when Tab reaches it, in Build, Plan and Play", async ({
       page,
     }) => {
       await openEditor(page, "station-stop");
-      await chooseShellMode(page, "play");
-      const cab = page.locator("section.play-panel");
-      await expect(cab).toBeVisible();
-      await expect(page.locator(".library")).toBeHidden();
-      await expectOverlaysApart(page, viewport);
-      await cab.locator('[data-action="play"]').click();
-      await expect(cab).toHaveAttribute("data-play-status", "running");
-      await expectOverlaysApart(page, viewport);
-    });
-
-    test("a refused hover's long tool hint, the placement chip and the mode switch held by Alt stay inside their boxes and on screen", async ({
-      page,
-    }) => {
-      const editor = await EditorPage.open(page);
-      await editor.placeAt(GREEN_BASEPLATE, { x: 0, z: 0 });
-      await editor.aim(GREEN_BASEPLATE, FIVE_STUDS_OVER);
-      await expect(page.locator(".tool-hud")).toHaveAttribute("data-tone", "warn");
-      await expectChipOnScreen(page, viewport);
-      await expectOverlaysApart(page, viewport);
-      await page.keyboard.down("Alt");
-      await expect(page.locator('[data-action="placement-mode"]')).toHaveAttribute("data-held", "");
-      await expectChipOnScreen(page, viewport);
-      await expectOverlaysApart(page, viewport);
-      await page.keyboard.up("Alt");
+      const unreachable: Record<string, ReadonlyArray<string>> = {};
+      for (const mode of SHELL_MODES) {
+        await chooseShellMode(page, mode);
+        await settle(page);
+        unreachable[mode] = [
+          ...(await page.evaluate(unreachableToolstripControls)),
+          ...(await toolstripStopsClippedByTab(page)),
+        ];
+      }
+      expect(unreachable).toEqual({ build: [], plan: [], play: [] });
     });
   });
+}
+
+for (const pointer of POINTERS) {
+  for (const viewport of VIEWPORTS) {
+    test.describe(`${viewport.width}×${viewport.height}, ${pointer.name} pointer`, () => {
+      test.use({
+        viewport: { width: viewport.width, height: viewport.height },
+        hasTouch: pointer.hasTouch,
+        actionTimeout: ACTION_TIMEOUT_MS,
+      });
+      for (const mode of MODES) {
+        test(`overlays never overlap or catch each other's clicks in ${mode} mode, library shown or folded, right column folded in the compact layout, and nothing covers the library's own header controls`, async ({
+          page,
+        }) => {
+          await openEditor(page);
+          await enterMode(page, mode);
+          await expectLibraryListInView(page, viewport);
+          await expectLibraryHeadClickable(page);
+          await expectOverlaysApart(page, viewport);
+          const toggle = page.locator('[data-action="toggle-library"]');
+          await toggle.click();
+          await expect(toggle).toHaveAttribute("aria-expanded", "false");
+          await expectOverlaysApart(page, viewport);
+          const sideToggle = page.locator('[data-action="toggle-side-panel"]');
+          await expect(sideToggle).toHaveCount(viewport.compact ? 1 : 0);
+          if (!viewport.compact) return;
+          await sideToggle.click();
+          await expect(sideToggle).toHaveAttribute("aria-expanded", "false");
+          await expectOverlaysApart(page, viewport);
+        });
+      }
+
+      test("overlays never overlap or catch each other's clicks in Play, with the Station stop train standing and while the cab drives it, with the library folded away", async ({
+        page,
+      }) => {
+        await openEditor(page, "station-stop");
+        await chooseShellMode(page, "play");
+        const cab = page.locator("section.play-panel");
+        await expect(cab).toBeVisible();
+        await expect(page.locator(".library")).toBeHidden();
+        await expect(cab).toHaveAttribute("data-play-status", "running");
+        await expectOverlaysApart(page, viewport);
+        await page.keyboard.press("]");
+        await expect
+          .poll(async () => Number(await cab.getAttribute("data-speed")))
+          .toBeGreaterThan(0);
+        await expectOverlaysApart(page, viewport);
+      });
+
+      test("the canvas key that names Main street's edge marks keeps clear of every overlay in 3D, and of the scale bar in the 2D plan", async ({
+        page,
+      }) => {
+        await openEditor(page, "main-street");
+        const key = page.locator(".canvas-key");
+        await expect(key).toBeVisible();
+        await expect(key.locator("[data-cue]")).not.toHaveCount(0);
+        await expectOverlaysApart(page, viewport);
+        await page.keyboard.press("p");
+        await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
+        await expect(page.locator(".scale-bar")).toBeVisible();
+        await expect(key).toBeVisible();
+        await expectOverlaysApart(page, viewport);
+      });
+
+      test("the tool HUD docks flush above the status bar at one height whether selecting, holding a part or laying track, from the library's edge to the right column's, so Fit all's room for it holds", async ({
+        page,
+      }) => {
+        await openEditor(page);
+        const docked = (): Promise<{ readonly box: string; readonly spansColumn: boolean }> =>
+          page.evaluate(() => {
+            const editor = document.querySelector(".editor");
+            const hud = document.querySelector(".tool-hud")?.getBoundingClientRect();
+            const footer = document.querySelector(".editor-footer")?.getBoundingClientRect();
+            if (!editor || !hud || !footer) return { box: "missing", spansColumn: false };
+            const library = document.querySelector(".library")?.getBoundingClientRect();
+            const libraryDown = library !== undefined && library.bottom >= footer.top - 1;
+            const left = libraryDown ? library.right : 0;
+            const sideColumn = Number.parseFloat(
+              getComputedStyle(editor).getPropertyValue("--side-column"),
+            );
+            return {
+              box: [hud.top, hud.height, footer.top - hud.bottom].map(Math.round).join(" "),
+              spansColumn:
+                Math.abs(hud.left - left) < 1 &&
+                Math.abs(hud.right - (innerWidth - sideColumn)) < 1,
+            };
+          });
+        const seen: Array<{ readonly box: string; readonly spansColumn: boolean }> = [];
+        for (const mode of ["select", "place", "track"] as const) {
+          await enterMode(page, mode);
+          await settle(page);
+          seen.push(await docked());
+          await page.keyboard.press("Escape");
+          await page.keyboard.press("Escape");
+        }
+        const [selecting] = seen;
+
+        expect(seen.map(({ box }) => box)).toEqual(seen.map(() => selecting?.box));
+        expect(selecting?.box.endsWith(" 0")).toBe(true);
+        expect(seen.map(({ spansColumn }) => spansColumn)).toEqual([true, true, true]);
+      });
+
+      test("a refused hover's long tool hint, the placement chip and the mode switch held by Alt stay inside their boxes and on screen", async ({
+        page,
+      }) => {
+        const editor = await EditorPage.open(page);
+        await editor.placeAt(GREEN_BASEPLATE, { x: 0, z: 0 });
+        await editor.aim(GREEN_BASEPLATE, FIVE_STUDS_OVER);
+        await expect(page.locator(".tool-hud")).toHaveAttribute("data-tone", "warn");
+        await expectChipOnScreen(page, viewport);
+        await expectOverlaysApart(page, viewport);
+        await page.keyboard.down("Alt");
+        await expect(page.locator('[data-action="placement-mode"]')).toHaveAttribute(
+          "data-held",
+          "",
+        );
+        await expectChipOnScreen(page, viewport);
+        await expectOverlaysApart(page, viewport);
+        await page.keyboard.up("Alt");
+      });
+    });
+  }
 }

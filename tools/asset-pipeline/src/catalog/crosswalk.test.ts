@@ -29,9 +29,27 @@ const inputs: CrosswalkInputs = {
     { r: "970c32pr0401", b: ["970c32pb0401"], l: ["3815bpc44"] },
     { r: "7065", b: ["7065"], l: ["n/a"] },
     { r: "37364c04pr0001", b: ["970cm00pb018"], l: ["37364p01"] },
+    { r: "3815", b: ["970"], l: ["3815b"] },
+    { r: "2454a", b: ["2454"], l: ["2454a"] },
+    { r: "2454b", b: ["2454"], l: ["2454b"] },
   ],
-  apiColors: [],
-  rebrickableParts: new Set(["3001", "4032a", "4032b", "74746", "2889", "37364c04pr0001"]),
+  apiColors: [
+    {
+      id: 9999,
+      name: "[No Color/Any Color]",
+      external_ids: { BrickLink: { ext_ids: [0] } },
+    },
+  ],
+  rebrickableParts: new Set([
+    "3001",
+    "4032a",
+    "4032b",
+    "74746",
+    "2889",
+    "37364c04pr0001",
+    "43822",
+    "3816",
+  ]),
   ldrawParts: new Map([
     ["3001", facts("Brick  2 x  4")],
     ["72841", facts("=Brick  2 x  4 with Bottom Tubes", "BrickLink 3001")],
@@ -52,6 +70,11 @@ const inputs: CrosswalkInputs = {
     ["4032a", facts("Plate  2 x  2 Round with Axlehole", "BrickLink 4032")],
     ["4032b", facts("Plate  2 x  2 Round with Reduced Axlehole", "BrickLink 4032")],
     ["973p8o", facts("Minifig Torso with Safety Vest Pattern", "Bricklink 973pb0278")],
+    [
+      "4174735a",
+      facts("Sticker  2.8 x  2.8 Round Train Fan", "Bricklink 10020stk01", "Rebrickable 43822"),
+    ],
+    ["4125165i", facts("Sticker  1 x  4 Shell Logo", "Bricklink 2431pb044")],
     ["2495", facts("Minifig Hand Truck")],
     ["2496", facts("Minifig Hand Truck Wheel")],
     ["2495c01", shortcut("Minifig Hand Truck (Complete)", ["2495", 16], ["2496", 0])],
@@ -73,6 +96,36 @@ const inputs: CrosswalkInputs = {
         ],
       },
     ],
+    ["3815", facts("~Minifig Hips (Obsolete)")],
+    ["3815b", facts("Minifig  Hips")],
+    ["3816", facts("~Minifig Leg Right (Obsolete)")],
+    ["3816c", facts("Minifig Leg Right", "BrickLink 971", "Rebrickable 3816")],
+    ["3816b", { ...facts("~Minifig Leg Right"), category: "Obsolete" }],
+    ["38160", facts("Minifig Leg Right", "BrickLink 38160")],
+    ["3741", facts("~Plant Flower Stem (Obsolete)")],
+    ["3741a", facts("Plant Flower Stem", "BrickLink 3741")],
+    ["3741b", facts("Plant Flower Stem", "BrickLink 3741b")],
+    ["4343", facts("~Door  1 x  4 x  5 Frame")],
+    ["4343a", facts("Door  1 x  4 x  5 Frame", "BrickLink 4343")],
+    ["2454", facts("~Brick  1 x  2 x  5 (Obsolete)")],
+    ["2454a", facts("Brick  1 x  2 x  5 with Hollow Studs", "BrickLink 2454")],
+    ["2454b", facts("Brick  1 x  2 x  5 with Blocked Open Studs", "BrickLink 2454")],
+    ["6190", facts("~Bar  1 x  3 (Obsolete)")],
+    ["6190a", facts("Bar  1 x  3 Round", "BrickLink 6190")],
+    ["6190b", facts("Bar  1 x  3 Square", "BrickLink 6190b")],
+    ["25893", facts("~Tile Special (Obsolete)")],
+    ["25893a", facts("Tile Special with Groove", "BrickLink 25893")],
+  ]),
+  stickers: new Set(["4174735a", "4125165i"]),
+  inventoryColors: new Map([
+    [
+      "43822",
+      new Map([
+        [9999, 3],
+        [15, 1],
+      ]),
+    ],
+    ["3001", new Map([[4, 9]])],
   ]),
   ldrawColors: [],
 };
@@ -96,6 +149,23 @@ describe("crosswalk derivation", () => {
       bricklink: "973pb0278",
       via: { rebrickable: "bricklink-keyword" },
     });
+  });
+
+  it("marks a sticker whose own keywords give both catalogs' ids as naming its whole sheet, and nothing else", () => {
+    const sheets = Object.entries(crosswalk.parts)
+      .filter(([, part]) => part.stickerSheet === true)
+      .map(([id, part]) => [id, part.rebrickable, part.bricklink]);
+    expect(sheets).toEqual([["ldraw:4174735a", "43822", "10020stk01"]]);
+  });
+
+  it("records the colour Rebrickable's inventories list the marked sheets in, and BrickLink's id for that colour, as the sheets' own colour", () => {
+    expect(crosswalk.stickerSheetColor).toEqual({ rebrickable: 9999, bricklink: 0 });
+  });
+
+  it("refuses to derive a crosswalk that marks sticker sheets the pinned inventories give no colour for", () => {
+    expect(() => deriveCrosswalk({ ...inputs, inventoryColors: new Map() }, {})).toThrow(
+      "1 parts are marked as sticker sheets, but the pinned inventories give no sheet colour for either catalog",
+    );
   });
 
   it("expands an unmapped shortcut into the parts its own file names", () => {
@@ -138,6 +208,41 @@ describe("crosswalk derivation", () => {
     expect(crosswalk.bricklinkParts["970cm00pb018"]).toEqual(["ldraw:37364p01"]);
     expect(crosswalk.parts["ldraw:37364p01"]?.rebrickable).toBe("37364c04pr0001");
     expect(crosswalk.parts["ldraw:59900"]?.rejectedAssemblyIds).toBeUndefined();
+  });
+
+  it("gives an obsolete file the ids of the one mapped current file with its number and title, recorded as obsolete", () => {
+    expect([crosswalk.parts["ldraw:3815"], crosswalk.parts["ldraw:3816"]]).toEqual([
+      {
+        rebrickable: "3815",
+        bricklink: "970",
+        via: { rebrickable: "obsolete:3815b", bricklink: "obsolete:3815b" },
+      },
+      {
+        rebrickable: "3816",
+        bricklink: "971",
+        via: { rebrickable: "obsolete:3816c", bricklink: "obsolete:3816c" },
+      },
+    ]);
+    expect(crosswalk.parts["ldraw:3816b"]?.rebrickable).toBe("3816");
+  });
+
+  it("leaves an obsolete file unmapped when two current files share its number and title, or when its file isn't obsolete", () => {
+    expect(crosswalk.parts["ldraw:3741"]).toBeUndefined();
+    expect(crosswalk.parts["ldraw:4343"]).toBeUndefined();
+  });
+
+  it("gives an obsolete file only the BrickLink id its variants' own keywords all name, with their Rebrickable ids as alternatives", () => {
+    expect(crosswalk.parts["ldraw:2454"]).toEqual({
+      rebrickable: null,
+      bricklink: "2454",
+      via: { rebrickable: null, bricklink: "variants:2454a+2454b" },
+      rebrickableAlternatives: ["2454a", "2454b"],
+    });
+  });
+
+  it("leaves an obsolete file unmapped when its variants name different BrickLink ids, or when it has only one variant", () => {
+    expect(crosswalk.parts["ldraw:6190"]).toBeUndefined();
+    expect(crosswalk.parts["ldraw:25893"]).toBeUndefined();
   });
 
   it("never takes another file's keyword for a canonical part", () => {
