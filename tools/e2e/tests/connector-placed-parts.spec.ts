@@ -149,9 +149,13 @@ test("a custom Studio .io whose only part is a custom peg, with no stud lattice,
   expect(variant).toMatch(IMPORT_REF);
   expect(variant, "the seat is off the peg's own frame").not.toBe(peg.item);
   await expect(
-    page.locator(`.palette [data-item="${variant}"] [data-badge="custom"]`),
-    "the copy at the seat's offset carries the .io's custom part",
+    page.locator(`.palette [data-item="${peg.item}"] [data-badge="custom"]`),
+    "the library lists the .io once, with its custom part",
   ).toBeVisible();
+  await expect(
+    page.locator(`.palette [data-item="${variant}"]`),
+    "the copy at the seat's offset stands for the .io and isn't listed beside it",
+  ).toHaveCount(0);
   await page.mouse.click(atHole.sx, atHole.sy);
   await editor.escape();
   const placed = (await editor.poses()).toSorted(byItem);
