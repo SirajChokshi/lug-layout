@@ -100,12 +100,6 @@ export function zeta16ToStuds(value: Zeta16): PlaneStuds {
   };
 }
 
-export function zeta16CoefficientsInto(value: Zeta16, out: Float64Array, at: number): void {
-  for (let power = 0; power < ZETA16_COEFFICIENT_COUNT; power++) {
-    out[at + power] = Number(coefficientAt(value, power));
-  }
-}
-
 export function coefficientStudsInto(
   coefficients: ArrayLike<number>,
   from: number,
@@ -138,6 +132,37 @@ export function writeZeta16Numbers(value: Zeta16, out: Float64Array, at: number)
     out[at + power] = Number(coefficientAt(value, power));
   }
   return true;
+}
+
+function shiftedWithinBound(coefficients: Float64Array, shift: ArrayLike<number> | null): boolean {
+  if (shift === null) return true;
+  for (let power = 0; power < ZETA16_COEFFICIENT_COUNT; power++) {
+    const coefficient = (coefficients[power] ?? 0) + (shift[power] ?? 0);
+    if (coefficient > ZETA16_EXACT_NUMBER_BOUND || coefficient < -ZETA16_EXACT_NUMBER_BOUND) {
+      return false;
+    }
+    coefficients[power] = coefficient;
+  }
+  return true;
+}
+
+export function zeta16StudsInto(
+  value: Zeta16,
+  shift: ArrayLike<number> | null,
+  scratch: Float64Array,
+  out: Float64Array,
+): void {
+  if (writeZeta16Numbers(value, scratch, 0) && shiftedWithinBound(scratch, shift)) {
+    coefficientStudsInto(scratch, 0, out, 0);
+    return;
+  }
+  const exact =
+    shift === null
+      ? value
+      : fromPowers((power) => coefficientAt(value, power) + BigInt(shift[power] ?? 0));
+  const studs = zeta16ToStuds(exact);
+  out[0] = studs.x;
+  out[1] = studs.z;
 }
 
 export function writeZeta16NumberStuds(

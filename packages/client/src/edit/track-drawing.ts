@@ -143,9 +143,8 @@ import {
   posesJoin16,
   pose16,
   pose16Equals,
-  coefficientStudsInto,
   zeta16,
-  zeta16CoefficientsInto,
+  zeta16StudsInto,
   zeta16Equals,
   zeta16Direction,
   zeta16ToStuds,
@@ -2027,19 +2026,17 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     if (!this.modelMeets) return null;
     const known = this.clearedFor.get(field);
     if (known) return known;
-    const cleared: ClearedBlock = (blocker, move, placement, heading, skips) => {
-      coefficientStudsInto(placement, 0, this.pieceStuds, 0);
-      return this.clearsModel(
+    const cleared: ClearedBlock = (blocker, move, placementStuds, heading, skips) =>
+      this.clearsModel(
         field,
         blocker,
         this.movePart(move),
-        this.pieceStuds[0] ?? 0,
-        this.pieceStuds[1] ?? 0,
+        placementStuds[0] ?? 0,
+        placementStuds[1] ?? 0,
         heading,
         this.dragPlates,
         skips,
       );
-    };
     this.clearedFor.set(field, cleared);
     return cleared;
   }
@@ -2064,8 +2061,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   private placementStuds(placement: Pose16): Float64Array {
-    zeta16CoefficientsInto(placement.position, this.pieceCoefficients, 0);
-    coefficientStudsInto(this.pieceCoefficients, 0, this.pieceStuds, 0);
+    zeta16StudsInto(placement.position, null, this.pieceCoefficients, this.pieceStuds);
     return this.pieceStuds;
   }
 
