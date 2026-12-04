@@ -3,12 +3,12 @@ use std::f64::consts::PI;
 
 use num_bigint::BigInt;
 
-use crate::exact::{Decimal, ExactRational};
 use crate::exact_tree::{FlatPolygon, PlanPoint};
 use crate::rail_scan::{
     crosses_scan, level_scans_from_top, merged_intervals, scan_line_along, Interval, ScanLine,
 };
-use crate::trig::{cos, sin};
+use brick_math::exact::{Decimal, ExactRational};
+use brick_math::trig::{cos, sin};
 
 const SCAN_LEAD_LDU: i64 = 20;
 const BANDS_PER_PAIR: usize = 2;

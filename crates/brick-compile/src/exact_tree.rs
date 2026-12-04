@@ -4,9 +4,9 @@ use std::rc::Rc;
 
 use num_bigint::BigInt;
 
-use crate::exact::{Decimal, Exact, ExactRational};
 use crate::flatten::{Library, INHERIT_COLOR};
 use crate::ldraw::parse_color;
+use brick_math::exact::{Decimal, Exact, ExactRational};
 
 pub type ExactPoint = [Exact; 3];
 pub type ExactMatrix = [Exact; 12];

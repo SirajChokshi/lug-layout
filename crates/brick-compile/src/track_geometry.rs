@@ -4,7 +4,6 @@ use crate::end_faces::{end_faces_of, find_end_faces, FaceEnd};
 use crate::end_rails::{
     end_face_bands, measured_rails, midpoint_of, EndFaceLine, EndRail, MeasuredRail, RailReason,
 };
-use crate::exact::ExactRational;
 use crate::exact_tree::{
     flat_polygons_of, rational_to_f64, ExactMatrix, FlatPolygon, PlacementTree, PlanPoint,
     TreeLibrary,
@@ -28,7 +27,8 @@ use crate::track_gate::{outward_heads, HeadBand};
 use crate::track_paths::{FittedPath, Segment};
 use crate::track_piece::{build_track_piece, mirror_segment, BuiltPiece, Derivation, PieceKind};
 use crate::vehicle::{surfaces_from_json, wheelset_rides};
-use crate::zeta16::{conjugate, encode, normalize_heading};
+use brick_math::exact::ExactRational;
+use brick_math::zeta16::{conjugate, encode, normalize_heading};
 
 fn rational(value: &ExactRational) -> Value {
     json!({ "numerator": value.numerator().to_string(), "denominator": value.denominator().to_string() })

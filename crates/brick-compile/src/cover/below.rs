@@ -6,8 +6,8 @@ use super::{
     broad_cell, ModelSolids, Segment, StudFrame, StudShape, BELOW_ELEVATION_STEPS,
     BELOW_ELEVATION_STEP_DEGREES, BELOW_HEIGHT_STEPS, BELOW_REACH_LDU, BELOW_START_OUTSIDE,
 };
-use crate::affine::Vec3;
-use crate::trig::sincos;
+use brick_math::affine::Vec3;
+use brick_math::trig::sincos;
 
 const FLOAT_ERROR_BOUND_LDU: f64 = 1e-6;
 const SAME_POSE_BOUND_LDU: f64 = 1e-9;
@@ -866,9 +866,9 @@ impl<'m, 'a> BelowCertifier<'m, 'a> {
 mod tests {
     use super::super::{CoverInstance, Coverers, Opacity, PartSolid, StudShape};
     use super::*;
-    use crate::affine::Affine;
     use crate::flatten::{Triangle, INHERIT_COLOR};
     use crate::mesh;
+    use brick_math::affine::Affine;
     use std::collections::HashMap;
 
     const STUD: StudShape = StudShape {
@@ -1302,7 +1302,7 @@ mod tests {
         let tilt = |y: f64| {
             let (rise, run) =
                 sincos((-BELOW_ELEVATION_STEP_DEGREES * (middle + 1) as f64).to_radians());
-            let turn = sincos(-(crate::trig::atan2(rise, run) + std::f64::consts::FRAC_PI_2));
+            let turn = sincos(-(brick_math::trig::atan2(rise, run) + std::f64::consts::FRAC_PI_2));
             Affine {
                 m: [
                     turn.1, -turn.0, 0.0, 0.0, turn.0, turn.1, 0.0, y, 0.0, 0.0, 1.0, 0.0,

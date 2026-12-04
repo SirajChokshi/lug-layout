@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
-use crate::affine::{Affine, Vec3};
 use crate::pieces::NO_PIECE;
+use brick_math::affine::{Affine, Vec3};
 
 use super::{
     Bounding, Caps, Connector, Gender, GenericMatch, Grid, Scaling, Section, SectionShape, Shape,
