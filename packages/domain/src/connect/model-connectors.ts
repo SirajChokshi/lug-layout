@@ -104,6 +104,22 @@ function axisVector(part: ConnectorTable, connector: number, out: Float64Array):
 
 const direction = new Float64Array(VECTOR_FLOATS);
 
+function identifyOrigin(
+  transform: Float64Array,
+  part: ConnectorTable,
+  connector: number,
+  point: IdentifiedPoint,
+): boolean {
+  return identifyPoint(
+    transform,
+    connectorOriginLdu(part, connector, X),
+    connectorOriginLdu(part, connector, Y),
+    connectorOriginLdu(part, connector, Z),
+    ALL_COORDINATES,
+    point,
+  );
+}
+
 function identifyConnector(
   transform: Float64Array,
   part: ConnectorTable,
@@ -118,15 +134,29 @@ function identifyConnector(
     direction[Z] ?? 0,
   );
   if (axis === AXIS_FREE) return AXIS_FREE;
-  const identified = identifyPoint(
-    transform,
-    connectorOriginLdu(part, connector, X),
-    connectorOriginLdu(part, connector, Y),
-    connectorOriginLdu(part, connector, Z),
-    ALL_COORDINATES,
-    point,
-  );
-  return identified ? axis : AXIS_FREE;
+  return identifyOrigin(transform, part, connector, point) ? axis : AXIS_FREE;
+}
+
+export function offLatticeInstances(
+  parts: ReadonlyArray<ConnectorTable | null>,
+  instances: PartInstances,
+): Uint32Array {
+  const transform = new Float64Array(TRANSFORM_FLOATS);
+  const point = new IdentifiedPoint();
+  const off = new Uint32Array(instances.count);
+  let count = 0;
+  for (let i = 0; i < instances.count; i++) {
+    const part = parts[instances.partIndex[i] ?? -1];
+    if (!part) continue;
+    const o = i * TRANSFORM_FLOATS;
+    for (let k = 0; k < TRANSFORM_FLOATS; k++) transform[k] = instances.matrices[o + k] ?? 0;
+    for (let c = 0; c < part.count; c++) {
+      if (identifyOrigin(transform, part, c, point)) continue;
+      off[count++] = i;
+      break;
+    }
+  }
+  return off.slice(0, count);
 }
 
 interface TrackEnds {

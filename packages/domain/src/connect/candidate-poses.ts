@@ -159,7 +159,7 @@ function hashPose(x: number, z: number, yPlates: number, rot: number): number {
     Math.imul(z, HASH_Z) ^
     Math.imul(yPlates, HASH_Y) ^
     Math.imul(rot, HASH_ROT);
-  return (h ^ (h >>> 15)) >>> 0;
+  return (h ^ (h >>> 15)) & 0x3fffffff;
 }
 
 function swapIn(values: Int32Array | Uint8Array, a: number, b: number): void {
