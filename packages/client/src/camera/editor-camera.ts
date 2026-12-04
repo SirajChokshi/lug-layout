@@ -50,6 +50,7 @@ export interface IEditorCamera {
   fitAll(): void;
   setFitsPlan(fitsPlan: boolean): void;
   lookAt(x: number, z: number, animate: boolean): void;
+  follow(x: number, z: number): void;
   viewPlan(planId: string): void;
   viewFootprint(out: Float64Array): boolean;
   planLduPerPx(): number | null;
@@ -251,6 +252,10 @@ export class EditorCamera implements IEditorCamera {
   lookAt(x: number, z: number, animate: boolean): void {
     if (animate) this.view.centreOn(x, z);
     else this.view.jumpTo(x, z);
+  }
+
+  follow(x: number, z: number): void {
+    this.view.follow(x, z);
   }
 
   viewPlan(planId: string): void {
