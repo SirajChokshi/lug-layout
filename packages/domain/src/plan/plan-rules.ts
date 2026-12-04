@@ -72,6 +72,7 @@ export type PlanRuleId =
   | "overlap"
   | "roadJoin"
   | "bomMapping"
+  | "unloaded"
   | "unchecked"
   | "trackOpenEnd"
   | "trackJoin"
@@ -765,6 +766,33 @@ export function trackOffTables(
     fitArm(ctx.coverage, box, offset) === FIT_MEASURED &&
     outlineOffTable(ctx.coverage, outline, scratch)
   );
+}
+
+export function trackCrossesSeam(
+  ctx: PlanRegionContext,
+  box: Float64Array,
+  offset: number,
+  outline: TrackOutline,
+): boolean {
+  return placementInside(ctx, box, offset) && outlineCrossesAnySeam(ctx.seams, outline);
+}
+
+export function boundsMeetSeam(seams: TableSeams, bounds: Float64Array, offset: number): boolean {
+  const edges = seams.edges;
+  const minX = bounds[offset + BOX_MIN_X] ?? Number.NaN;
+  const minZ = bounds[offset + BOX_MIN_Z] ?? Number.NaN;
+  const maxX = bounds[offset + BOX_MAX_X] ?? Number.NaN;
+  const maxZ = bounds[offset + BOX_MAX_Z] ?? Number.NaN;
+  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
+    const alongX = edges[seam + EDGE_AXIS] === ALONG_X;
+    const line = edges[seam + EDGE_LINE] ?? Number.NaN;
+    const from = Math.max(edges[seam + EDGE_FROM] ?? Number.NaN, alongX ? minX : minZ);
+    const to = Math.min(edges[seam + EDGE_TO] ?? Number.NaN, alongX ? maxX : maxZ);
+    const acrossMin = alongX ? minZ : minX;
+    const acrossMax = alongX ? maxZ : maxX;
+    if (from < to && acrossMin < line && line < acrossMax) return true;
+  }
+  return false;
 }
 
 function anyOutlineOffTable(
