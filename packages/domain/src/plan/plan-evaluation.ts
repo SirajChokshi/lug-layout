@@ -41,6 +41,7 @@ import {
   NO_ROW,
   PlanRows,
   RowList,
+  SUPPORT_UNMEASURED,
   TRACK_SEGMENT,
 } from "./plan-rows.ts";
 import {
@@ -79,6 +80,16 @@ const NO_SOURCES: ReadonlySet<number> = new Set();
 interface UnsupportedSources {
   readonly itself: ReadonlySet<number>;
   readonly carriedTrack: ReadonlySet<number>;
+  readonly unmeasured: ReadonlySet<number>;
+}
+
+function unmeasuredRow(rows: PlanRows, row: number): number {
+  const flagged = ((rows.facts[row * FACT_STRIDE + FACT_FLAGS] ?? 0) & FLAG_UNMEASURED) !== 0;
+  return flagged || rows.unsupported[row] === SUPPORT_UNMEASURED ? 1 : 0;
+}
+
+function sameOutlines(a: ReadonlyArray<TrackOutline>, b: ReadonlyArray<TrackOutline>): boolean {
+  return a.length === b.length && a.every((outline, i) => outline === b[i]);
 }
 
 function sameMembers(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
@@ -183,7 +194,7 @@ class RegionState {
     tallySeamMeetings(this.ctx.seams.edges, rows.meetings[row] ?? NO_MEETINGS, sign, this.seams);
     this.roadJoined += sign * (facts[at + FACT_ROAD_JOINED] ?? 0);
     this.roadMismatched += sign * (facts[at + FACT_ROAD_MISMATCHED] ?? 0);
-    this.unmeasured += sign * ((facts[at + FACT_FLAGS] ?? 0) & FLAG_UNMEASURED);
+    this.unmeasured += sign * unmeasuredRow(rows, row);
     this.unmappedRebrickable += sign * (facts[at + FACT_UNMAPPED_REBRICKABLE] ?? 0);
     this.unmappedBrickLink += sign * (facts[at + FACT_UNMAPPED_BRICKLINK] ?? 0);
     this.customParts += sign * (facts[at + FACT_CUSTOM_PARTS] ?? 0);
@@ -301,7 +312,7 @@ function factsOf(rows: PlanRows, row: number): PlacementFacts {
   const segment = facts[at + FACT_OVERLAP_SEGMENT] ?? -1;
   const partner = segment < 0 ? NO_ROW : rows.find(segment, facts[at + FACT_OVERLAP_SOURCE] ?? -1);
   return {
-    unmeasured: ((facts[at + FACT_FLAGS] ?? 0) & FLAG_UNMEASURED) !== 0,
+    unmeasured: unmeasuredRow(rows, row) === 1,
     overlapWith:
       segment < 0 ? null : partner === NO_ROW ? "another placement" : rows.labelOf(partner),
     roadJoinedCells: facts[at + FACT_ROAD_JOINED] ?? 0,
@@ -412,7 +423,9 @@ export class PlanEvaluation {
   private trackRuns = new Int32Array(0);
   private trackRunCount = 0;
   private changedRuns = new Uint8Array(0);
-  private runOutlines: Map<number, TrackOutline[]> | null = null;
+  private runOutlines: Map<number, ReadonlyArray<TrackOutline>> | null = null;
+  private readonly runsByFirst = new WeakMap<TrackOutline, ReadonlyArray<TrackOutline>>();
+  private readonly soleRuns = new WeakMap<TrackOutline, ReadonlyArray<TrackOutline>>();
   private rowWrites = new Uint32Array(0);
   private connections: ConnectionCheck | null = null;
   private unloaded: ReadonlyArray<UnloadedPoint> = [];
@@ -511,14 +524,22 @@ export class PlanEvaluation {
     const outline = rows.outline[row] ?? null;
     if (rows.segment[row] !== TRACK_SEGMENT || outline === null) return null;
     const source = rows.source[row] ?? 0;
-    if (source >= this.trackRunCount) return [outline];
+    if (source >= this.trackRunCount) return this.soleRun(outline);
     const run = this.trackRuns[source] ?? source;
     const known = (this.runOutlines ??= new Map());
     if (!known.has(run)) this.fillRunOutlines(known);
-    return known.get(run) ?? [outline];
+    return known.get(run) ?? this.soleRun(outline);
   };
 
-  private fillRunOutlines(known: Map<number, TrackOutline[]>): void {
+  private soleRun(outline: TrackOutline): ReadonlyArray<TrackOutline> {
+    const known = this.soleRuns.get(outline);
+    if (known) return known;
+    const run = [outline];
+    this.soleRuns.set(outline, run);
+    return run;
+  }
+
+  private fillRunOutlines(known: Map<number, ReadonlyArray<TrackOutline>>): void {
     const rows = this.rows;
     const fresh = new Map<number, TrackOutline[]>();
     for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
@@ -532,7 +553,14 @@ export class PlanEvaluation {
       members.push(outline);
       fresh.set(run, members);
     }
-    for (const [run, members] of fresh) known.set(run, members);
+    for (const [run, members] of fresh) {
+      const first = members[0];
+      if (first === undefined) continue;
+      const before = this.runsByFirst.get(first);
+      const outlines = before && sameOutlines(before, members) ? before : members;
+      known.set(run, outlines);
+      this.runsByFirst.set(first, outlines);
+    }
   }
 
   trackIssueInRegions(issue: number): boolean {
@@ -659,20 +687,27 @@ export class PlanEvaluation {
     segment: number,
     itself: ReadonlySet<number>,
     carriedTrack: ReadonlySet<number>,
+    unmeasured: ReadonlySet<number>,
   ): boolean {
     const known = this.unsupportedSources.get(segment);
     if (
       sameMembers(known?.itself ?? NO_SOURCES, itself) &&
-      sameMembers(known?.carriedTrack ?? NO_SOURCES, carriedTrack)
+      sameMembers(known?.carriedTrack ?? NO_SOURCES, carriedTrack) &&
+      sameMembers(known?.unmeasured ?? NO_SOURCES, unmeasured)
     ) {
       return false;
     }
     this.unsupportedSources.set(segment, {
       itself: new Set(itself),
       carriedTrack: new Set(carriedTrack),
+      unmeasured: new Set(unmeasured),
     });
     const rows = this.rows;
     const wanted = new Map<number, number>();
+    for (const source of unmeasured) {
+      const row = rows.find(segment, source);
+      if (row !== NO_ROW) wanted.set(row, SUPPORT_UNMEASURED);
+    }
     for (const source of carriedTrack) {
       const row = rows.find(segment, source);
       if (row !== NO_ROW) wanted.set(row, CARRIED_TRACK_NOT_HELD);
@@ -768,7 +803,8 @@ export class PlanEvaluation {
     const sources = this.unsupportedSources.get(segment);
     if (!sources) return HELD;
     if (sources.itself.has(source)) return NOT_HELD;
-    return sources.carriedTrack.has(source) ? CARRIED_TRACK_NOT_HELD : HELD;
+    if (sources.carriedTrack.has(source)) return CARRIED_TRACK_NOT_HELD;
+    return sources.unmeasured.has(source) ? SUPPORT_UNMEASURED : HELD;
   }
 
   private reflag(row: number, unsupported: number): void {
