@@ -1188,11 +1188,13 @@ export class SheetComposer implements ISheetComposer {
     for (const { job, summary } of drafts) {
       if (summary !== undefined && !jobSummaries.has(job)) jobSummaries.set(job, summary);
     }
+    const severalSheets = new Set(drafts.map((draft) => draft.job)).size > 1;
     const pages: SheetPage[] = drafts.map((draft, i) => {
       const description = jobSummaries.get(draft.job);
       return {
         name: draft.name,
         ...(description === undefined ? {} : { description }),
+        ...(severalSheets ? { sheet: draft.job.title } : {}),
         size: draft.size,
         items: [
           {

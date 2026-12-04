@@ -10,6 +10,7 @@ import type { SheetArea } from "./sheet-areas.ts";
 export interface SheetPage {
   readonly name: string;
   readonly description?: string;
+  readonly sheet?: string;
   readonly size: PageSize;
   readonly items: ReadonlyArray<DrawItem>;
 }
