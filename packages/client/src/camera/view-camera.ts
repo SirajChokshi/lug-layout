@@ -298,6 +298,14 @@ export class ViewCamera {
     this.offsetToSafeCentre(this.pose);
   }
 
+  follow(x: number, z: number): void {
+    const pose = this.tweening ? this.to : this.pose;
+    pose.targetX = x;
+    pose.targetY = GROUND_Y_LDU;
+    pose.targetZ = z;
+    this.offsetToSafeCentre(pose);
+  }
+
   frame(box: WorldBox): void {
     this.frameBoxes(boxFloats(box));
   }
