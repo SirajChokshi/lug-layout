@@ -4,7 +4,7 @@ import type { PlanRegion } from "./plan-region.ts";
 import type { UnloadedPoint } from "./unloaded-placements.ts";
 import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 
-const PRE_WARM_READS = 200_000;
+const PRE_WARM_CALLS = 4_000;
 const WINDOW_READS = 1_000;
 const CALLS_PER_READ = 2;
 const MAX_WARM_UP_WINDOWS = 50;
@@ -43,42 +43,61 @@ function readCounts(evaluation: PlanEvaluation, reads: number): number {
   return total;
 }
 
-function collectionFreeBytesPerCall(evaluation: PlanEvaluation): number | null {
+function collectOrThrow(): () => void {
+  const collect = globalThis.gc;
+  if (!collect) throw new Error("run the domain tests with --expose-gc, as vitest.config.ts does");
+  return collect;
+}
+
+function bytesBeyondProbe(evaluation: PlanEvaluation, collect: () => void): number | null {
   for (let attempt = 0; attempt < TRIES_PER_WINDOW; attempt++) {
+    collect();
     const probe = youngAllocatedBy(() => readCounts(evaluation, 0));
     const reads = youngAllocatedBy(() => readCounts(evaluation, WINDOW_READS));
-    if (probe.collections === 0 && reads.collections === 0) {
-      const perCall = Math.round((reads.bytes - probe.bytes) / (WINDOW_READS * CALLS_PER_READ));
-      return perCall === 0 ? 0 : perCall;
-    }
+    if (probe.collections === 0 && reads.collections === 0) return reads.bytes - probe.bytes;
   }
   return null;
 }
 
-it("reads a region's issue and unloaded counts without allocating: once a warm-up window of reads allocates 0 young bytes beyond the probe's own, every measured window does too, with placements unloaded inside and outside the room", () => {
+function bytesPerCall(bytes: number | null): number | null {
+  if (bytes === null) return null;
+  const perCall = Math.round(bytes / (WINDOW_READS * CALLS_PER_READ));
+  return perCall === 0 ? 0 : perCall;
+}
+
+function warmUntilSettled(evaluation: PlanEvaluation, collect: () => void): void {
+  const windows: Array<number | null> = [bytesBeyondProbe(evaluation, collect)];
+  while (windows.length < MAX_WARM_UP_WINDOWS) {
+    const bytes = bytesBeyondProbe(evaluation, collect);
+    if (bytes !== null && bytes === windows.at(-1)) return;
+    windows.push(bytes);
+  }
+  throw new Error(
+    `the reads never allocated the same young bytes beyond the probe's own in two warm-up windows running, in ${MAX_WARM_UP_WINDOWS} windows: ${windows.join(", ")}`,
+  );
+}
+
+it("reads a region's issue and unloaded counts without allocating: once two warm-up windows of reads running allocate the same young bytes beyond the probe's own, every measured window allocates 0 bytes per read, with placements unloaded inside and outside the room", () => {
+  const collect = collectOrThrow();
   const evaluation = new PlanEvaluation();
   evaluation.addRegion(ROOM);
   const loadedIssues = evaluation.issueCount(0);
   evaluation.setUnloaded(UNLOADED);
 
-  readCounts(evaluation, PRE_WARM_READS);
-  let warmUpWindows = 0;
-  let warm = false;
-  while (!warm && warmUpWindows < MAX_WARM_UP_WINDOWS) {
-    warmUpWindows++;
-    warm = collectionFreeBytesPerCall(evaluation) === 0;
+  for (let call = 0; call < PRE_WARM_CALLS; call++) {
+    readCounts(evaluation, WINDOW_READS);
+    youngAllocatedBy(() => readCounts(evaluation, 0));
   }
+  warmUntilSettled(evaluation, collect);
   const measured = Array.from({ length: MEASURED_WINDOWS }, () =>
-    collectionFreeBytesPerCall(evaluation),
+    bytesPerCall(bytesBeyondProbe(evaluation, collect)),
   );
 
   expect({
-    warm,
     measured,
     unloaded: evaluation.unloadedCount(0),
     addedIssues: evaluation.issueCount(0) - loadedIssues,
   }).toEqual({
-    warm: true,
     measured: Array.from({ length: MEASURED_WINDOWS }, () => 0),
     unloaded: 2,
     addedIssues: 2,
