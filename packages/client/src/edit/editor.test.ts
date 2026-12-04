@@ -8788,6 +8788,43 @@ it.each([
   120_000,
 );
 
+it("a pasted group of two bricks held on the bare table beside a baseplate whose track runs along its edge stays where it's held, never pulled onto a pose the track refuses", async () => {
+  const { editor, backend, catalog, frame } = await startEditor(
+    [USER_BRICK],
+    new BundleDirectoryFetcher(),
+    [USER_BRICK],
+  );
+  await loadCatalogItem(catalog, HELD_BRICK);
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-320, PLATE_EDGE_TRACK_Z], [320, PLATE_EDGE_TRACK_Z]);
+  await place(HELD_BRICK, 2000, 0);
+  await place(HELD_BRICK, 2080, 0);
+  boxSelect(editor, backend, [1900, -100], [2200, 100]);
+  editor.copySelection();
+  editor.pasteClipboard();
+  const held = [];
+  for (const [x, z] of [
+    [0, 340],
+    [0, 360],
+    [40, 345],
+  ] as const) {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    const gesture = await settledGesture(editor, frame);
+    held.push(
+      gesture?.kind === "paste" ? verdictOf(gesture.placement, gesture.refusal) : gesture?.kind,
+    );
+  }
+
+  expect(held).toEqual([
+    { pose: [-40, 340, 0], accepted: true, magnetised: false, refusal: null },
+    { pose: [-40, 360, 0], accepted: true, magnetised: false, refusal: null },
+    { pose: [0, 340, 0], accepted: true, magnetised: false, refusal: null },
+  ]);
+}, 120_000);
+
 const MY_MODULE_FILE = "my-module.ldr";
 
 function myModuleOnItsOwnBaseplate(): Uint8Array {
