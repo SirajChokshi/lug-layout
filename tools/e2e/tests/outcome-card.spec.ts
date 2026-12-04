@@ -55,6 +55,11 @@ async function selectedColumn(
   return { editor, item: column.item };
 }
 
+async function nudgedThereAndBack(editor: EditorPage): Promise<void> {
+  await editor.press("ArrowRight");
+  await editor.press("ArrowLeft");
+}
+
 async function framedCard(page: Page, editor: EditorPage, item: string): Promise<CardReading> {
   const outcome = page.locator(".tool-outcome");
   await expect(outcome).not.toBeEmpty();
@@ -98,6 +103,7 @@ test("an outcome too long for one row stays on one row with its full text, and F
   page,
 }) => {
   const { editor, item } = await selectedColumn(page, LONG_NAME, LAPTOP);
+  await nudgedThereAndBack(editor);
   const reading = await framedCard(page, editor, item);
 
   expect({
