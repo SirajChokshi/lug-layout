@@ -37,7 +37,7 @@ async function worldAndVerdict(editor: EditorPage) {
 async function worldPartsList(page: Page): Promise<string> {
   const list = page.getByRole("region", { name: "Parts list" });
   await list.locator('input[name="bom-scope"][value="world"]').check();
-  await list.getByRole("button", { name: "Build parts list" }).click();
+  await expect(list).toHaveAttribute("data-parts-list", "current");
   await expect(list.locator("dl")).toHaveCount(1);
   return list.locator("dl").innerText();
 }
