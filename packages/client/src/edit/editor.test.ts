@@ -198,6 +198,7 @@ import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
+import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
 import { lineText, placementFeedback } from "./placement-feedback.ts";
 import type { PlacementHover } from "./placement-hover.ts";
@@ -19382,6 +19383,313 @@ it("names the same model in a stud refusal however the world was reached: a user
   expect([asBuilt, await shown()]).toEqual([expected, expected]);
 }, 180_000);
 
+const MINIFIG_BODY = [
+  "1 2 0 -40 0 0 0 -1 0 1 0 1 0 0 3815.dat",
+  "1 2 0 -28 0 0 0 -1 0 1 0 1 0 0 3817.dat",
+  "1 2 0 -28 0 0 0 -1 0 1 0 1 0 0 3816.dat",
+  "1 1 0 -72 0 0 0 -1 0 1 0 1 0 0 973.dat",
+];
+const MINIFIG_HEAD = ["1 14 0 -24 0 0 0 -1 0 1 0 1 0 0 3626bp03.dat"];
+const FIGURE_X = 320;
+const FIGURE_Z = 320;
+const NECK_PEG = 1;
+const HEAD_ABOVE_TORSO_ORIGIN = 24;
+
+function drawnTranslations(backend: HeadlessBackend, partId: string): number[][] {
+  const found: number[][] = [];
+  for (const chunk of backend.chunks.values()) {
+    for (let i = 0; i < chunk.count; i++) {
+      if (backend.partIds[chunk.partIndex[i] ?? -1] !== partId) continue;
+      const at = i * INSTANCE_MATRIX_FLOATS;
+      found.push([3, 7, 11].map((k) => chunk.matrices[at + k] ?? Number.NaN));
+    }
+  }
+  return found;
+}
+
+function headOnNeck(backend: HeadlessBackend): number[] {
+  const [head] = drawnTranslations(backend, "ldraw:3626bp03");
+  const [torso] = drawnTranslations(backend, "ldraw:973");
+  if (!head || !torso) throw new Error("the head and the torso are drawn");
+  return head.map((value, k) => value - (torso[k] ?? Number.NaN));
+}
+
+it("seats a user's own minifig head on the neck peg of the user's own figure standing on a 3811, whose axis stands off the stud grid, through a frame variant that keeps its seat through save, reload and export", async () => {
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+      bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    },
+  );
+  expect(await editor.newWorld("Figures")).toBe(true);
+  const body = await importUserFile(
+    editor,
+    "my-minifig-body.ldr",
+    userRoadFile("my-minifig-body.ldr", MINIFIG_BODY),
+  );
+  const head = await importUserFile(
+    editor,
+    "my-minifig-head.ldr",
+    userRoadFile("my-minifig-head.ldr", MINIFIG_HEAD),
+  );
+  const place = settledPlacer(editor, backend);
+  expect((await place(BASEPLATE, FIGURE_X, FIGURE_Z)).reason).toBeNull();
+  expect((await place(body, FIGURE_X, FIGURE_Z)).reason).toBeNull();
+
+  await chosen(editor, head);
+  backend.aim(FIGURE_X, FIGURE_Z);
+  const seated = await vi.waitFor(
+    async () => {
+      editor.pointerMove(0, 0);
+      const hover = await settledHover(editor, frame);
+      if (!hover?.placement?.accepted || (hover.placement.joints ?? 0) === 0) {
+        throw new Error(hover?.refusal ?? "unseated");
+      }
+      return hover;
+    },
+    { timeout: 60_000, interval: 20 },
+  );
+  expect(seated?.placement?.joints).toBe(NECK_PEG);
+  editor.click(0, 0, 0);
+  await queueSettled(editor);
+  const onNeck = [0, HEAD_ABOVE_TORSO_ORIGIN, 0];
+  expect(headOnNeck(backend)).toEqual(onNeck);
+  const poses = posesOf(editor);
+  await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("saved"));
+  const id = editor.snapshot().world?.id;
+  if (!id) throw new Error("no current world");
+
+  expect(await editor.newWorld("Other")).toBe(true);
+  expect(await editor.openWorld(id)).toBe(true);
+  await vi.waitFor(() => expect(posesOf(editor)).toEqual(poses), { timeout: 60_000 });
+  await vi.waitFor(() => expect(headOnNeck(backend)).toEqual(onNeck), { timeout: 60_000 });
+
+  const exported = (await editor.exportWorld()).bytes;
+  expect(await editor.deleteWorld(id)).toBe(true);
+  expect(await editor.importWorld(exported)).toBe(true);
+  await vi.waitFor(() => expect(posesOf(editor)).toEqual(poses), { timeout: 60_000 });
+  await vi.waitFor(() => expect(headOnNeck(backend)).toEqual(onNeck), { timeout: 60_000 });
+}, 240_000);
+
+const MINIFIG_LEGS_ALONE = MINIFIG_BODY.slice(0, 3);
+const MINIFIG_BARE_TORSO = ["1 1 0 -32 0 0 0 -1 0 1 0 1 0 0 973.dat"];
+const HIP_PEGS_OF_A_FIGURE = 2;
+const TORSO_ABOVE_HIPS_ORIGIN = 32;
+
+it("seats a user's own bare minifig torso, with no arms, on both hip pegs of the user's own legs standing on a 3811, though the torso's hip holes frame it on the stud grid and the hips stand off it", async () => {
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+      bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+    },
+  );
+  const legs = await importUserFile(
+    editor,
+    "my-minifig-legs.ldr",
+    userRoadFile("my-minifig-legs.ldr", MINIFIG_LEGS_ALONE),
+  );
+  const torso = await importUserFile(
+    editor,
+    "my-bare-torso.ldr",
+    userRoadFile("my-bare-torso.ldr", MINIFIG_BARE_TORSO),
+  );
+  const place = settledPlacer(editor, backend);
+  expect((await place(BASEPLATE, FIGURE_X, FIGURE_Z)).reason).toBeNull();
+  expect((await place(legs, FIGURE_X, FIGURE_Z)).reason).toBeNull();
+
+  await chosen(editor, torso);
+  backend.aim(FIGURE_X, FIGURE_Z);
+  const seated = await vi.waitFor(
+    async () => {
+      editor.pointerMove(0, 0);
+      const hover = await settledHover(editor, frame);
+      const onTheLegs = hover?.placement?.restsOn.some((placed) => placed.item === legs);
+      if (!hover?.placement?.accepted || !onTheLegs) throw new Error(hover?.refusal ?? "unseated");
+      return hover;
+    },
+    { timeout: 60_000, interval: 20 },
+  );
+  expect(seated?.placement?.joints).toBe(HIP_PEGS_OF_A_FIGURE);
+  editor.click(0, 0, 0);
+  await queueSettled(editor);
+  const [drawnTorso] = drawnTranslations(backend, "ldraw:973");
+  const [drawnHips] = drawnTranslations(backend, "ldraw:3815");
+  if (!drawnTorso || !drawnHips) throw new Error("the torso and the hips are drawn");
+  expect(drawnTorso.map((value, k) => value - (drawnHips[k] ?? Number.NaN))).toEqual([
+    0,
+    TORSO_ABOVE_HIPS_ORIGIN,
+    0,
+  ]);
+}, 180_000);
+
+const MINIFIG_TORSO_FRAMED_BY_ITS_ORIGIN = [
+  "0 !BRR FRAME ORIGIN",
+  "1 1 0 -32 0 0 0 -1 0 1 0 1 0 0 973.dat",
+  "1 1 0 -24 15.5 0 0 -1 -0.17 0.99 0 0.99 0.17 0 3819.dat",
+  "1 1 0 -24 -15.5 0 0 -1 0.17 0.99 0 0.99 -0.17 0 3818.dat",
+  "1 14 10 -6.13 23.66 0 -0.71 -0.71 -0.17 0.7 -0.7 0.99 0.12 -0.12 3820.dat",
+  "1 14 10 -6.13 -23.66 0 -0.71 -0.71 0.17 0.7 -0.7 0.99 -0.12 0.12 3820.dat",
+];
+const STUD_UNDER_A_FOOT_X = FIGURE_X + STUD / 2;
+const STUD_UNDER_A_FOOT_Z = FIGURE_Z - STUD / 2;
+const HIPS_SEAT_PLATES = 4;
+const ASSIST_VIEW_WIDTH_PX = 640;
+const ASSIST_FLOOR_LDU = 20;
+const ASSIST_CAP_LDU = 60;
+const STRAIGHT_DOWN = 0;
+const SLANTED = 0.5;
+
+const STEADY_POLLS = 100;
+const STEADY_POLL_LIMIT = 1_500;
+const STEADY_POLL_MS = 20;
+
+function viewHalfWidthForLduPer32Px(lduPer32Px: number): number {
+  return (lduPer32Px * ASSIST_VIEW_WIDTH_PX) / 2 / 32;
+}
+
+async function steadyHover(editor: IEditor, frame: () => Promise<void>) {
+  let last = "";
+  let steady = 0;
+  for (let poll = 0; steady < STEADY_POLLS; poll++) {
+    if (poll >= STEADY_POLL_LIMIT) throw new Error("the held item and its hover never hold still");
+    editor.pointerMove(0, 0);
+    const hover = await settledHover(editor, frame);
+    await new Promise((resolve) => setTimeout(resolve, STEADY_POLL_MS));
+    const now = JSON.stringify([
+      editor.snapshot().activeItem,
+      hover?.placement?.accepted,
+      hover?.placement?.pose,
+      hover?.refusal,
+    ]);
+    steady = now === last ? steady + 1 : 0;
+    last = now;
+  }
+  return editor.snapshot().hover;
+}
+
+it.each([
+  ["straight down", "the floor", STRAIGHT_DOWN, 5, ASSIST_FLOOR_LDU],
+  ["straight down", "the cap", STRAIGHT_DOWN, 100, ASSIST_CAP_LDU],
+  ["slanted", "the floor", SLANTED, 5, ASSIST_FLOOR_LDU],
+  ["slanted", "the cap", SLANTED, 100, ASSIST_CAP_LDU],
+])(
+  "seats the user's own torso, framed by its origin, on the hip pegs of the user's own legs on a 3811, never on the baseplate stud hidden under a foot that the cursor ray passes through, %s at %s of the assist reach",
+  async (_camera, _reach, slope, lduPer32Px, reachLdu) => {
+    const { editor, backend, frame } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        const loader = bound.get(PART_BUNDLE_LOADER);
+        const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+        bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+      },
+    );
+    const legs = await importUserFile(
+      editor,
+      "my-minifig-legs.ldr",
+      userRoadFile("my-minifig-legs.ldr", MINIFIG_LEGS_ALONE),
+    );
+    const torso = await importUserFile(
+      editor,
+      "my-torso-from-a-seat.ldr",
+      userRoadFile("my-torso-from-a-seat.ldr", MINIFIG_TORSO_FRAMED_BY_ITS_ORIGIN),
+    );
+    const place = settledPlacer(editor, backend);
+    expect((await place(BASEPLATE, FIGURE_X, FIGURE_Z)).reason).toBeNull();
+    expect((await place(legs, FIGURE_X, FIGURE_Z)).reason).toBeNull();
+
+    await chosen(editor, torso);
+    backend.viewHalfWidthLdu = viewHalfWidthForLduPer32Px(lduPer32Px);
+    backend.aim(STUD_UNDER_A_FOOT_X, STUD_UNDER_A_FOOT_Z, slope);
+    const seated = (await steadyHover(editor, frame))?.placement;
+    expect({
+      reach: seated?.assistNeighbourhood?.ldu,
+      accepted: seated?.accepted,
+      yPlates: seated?.pose.yPlates,
+      joints: seated?.joints,
+      partners: [...new Set(seated?.mates.flatMap((mate) => mate.partners.map((p) => p.item)))],
+    }).toEqual({
+      reach: reachLdu,
+      accepted: true,
+      yPlates: HIPS_SEAT_PLATES,
+      joints: HIP_PEGS_OF_A_FIGURE,
+      partners: [legs],
+    });
+  },
+  120_000,
+);
+
+const MY_CANOPY = [
+  "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3005.dat",
+  "1 4 0 -48 0 1 0 0 0 1 0 0 0 1 3005.dat",
+  "1 4 0 -72 0 1 0 0 0 1 0 0 0 1 3005.dat",
+  "1 4 0 -96 0 1 0 0 0 1 0 0 0 1 3005.dat",
+  "1 4 0 -104 -10 0 0 1 0 1 0 -1 0 0 3023.dat",
+];
+const CANOPY_OVER_A_HIP_PEG_X = FIGURE_X + STUD;
+const CANOPY_OVER_A_HIP_PEG_Z = FIGURE_Z - STUD;
+const BESIDE_THE_OPEN_HIP_PEG_Z = FIGURE_Z + STUD / 2;
+const MINIFIG_BARE_TORSO_FRAMED_BY_ITS_ORIGIN = ["0 !BRR FRAME ORIGIN", ...MINIFIG_BARE_TORSO];
+const BARE_TORSO_SEAT_PLATES = 5;
+
+it("seats the user's own bare torso, framed by its origin, on both hip pegs of the user's own legs on a 3811 though the user's own canopy hides one of them: a ray down past the open peg takes the seat on both pegs, never the weaker seat on the open peg alone", async () => {
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+      bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+    },
+  );
+  const legs = await importUserFile(
+    editor,
+    "my-minifig-legs.ldr",
+    userRoadFile("my-minifig-legs.ldr", MINIFIG_LEGS_ALONE),
+  );
+  const canopy = await importUserFile(
+    editor,
+    "my-canopy.ldr",
+    userRoadFile("my-canopy.ldr", MY_CANOPY),
+  );
+  const torso = await importUserFile(
+    editor,
+    "my-bare-torso-from-a-seat.ldr",
+    userRoadFile("my-bare-torso-from-a-seat.ldr", MINIFIG_BARE_TORSO_FRAMED_BY_ITS_ORIGIN),
+  );
+  const place = settledPlacer(editor, backend);
+  expect((await place(BASEPLATE, FIGURE_X, FIGURE_Z)).reason).toBeNull();
+  expect((await place(legs, FIGURE_X, FIGURE_Z)).reason).toBeNull();
+  expect((await place(canopy, CANOPY_OVER_A_HIP_PEG_X, CANOPY_OVER_A_HIP_PEG_Z)).reason).toBeNull();
+
+  await chosen(editor, torso);
+  backend.aim(STUD_UNDER_A_FOOT_X, BESIDE_THE_OPEN_HIP_PEG_Z, STRAIGHT_DOWN);
+  const taken = (await steadyHover(editor, frame))?.placement;
+
+  expect({
+    accepted: taken?.accepted,
+    yPlates: taken?.pose.yPlates,
+    joints: taken?.joints,
+    partners: [...new Set(taken?.mates.flatMap((mate) => mate.partners.map((p) => p.item)))],
+  }).toEqual({
+    accepted: true,
+    yPlates: BARE_TORSO_SEAT_PLATES,
+    joints: HIP_PEGS_OF_A_FIGURE,
+    partners: [legs],
+  });
+}, 120_000);
+
 const OVAL_SEAM_LDU = 96 * STUD;
 const BEFORE_OVAL_SEAM: LduRect = {
   minX: -140 * STUD,
@@ -19495,3 +19803,124 @@ it("seats a user's own minifig torso with arms and hands on the user's own hips 
     joints: seated?.placement?.joints,
   }).toEqual({ refusal: null, accepted: true, yPlates: HIPS_TOP_PLATES, joints: HIP_PEGS });
 }, 180_000);
+
+const ONE_HIP_PEG = 1;
+const QUARTER_TURN = 1;
+
+it("says a torso turned a quarter on the user's own hips is held by 1 of 2 hip pegs, from the two parts' own connectors", async () => {
+  const { editor, backend, frame } = await userModelEditor();
+  const legs = await importUserFile(
+    editor,
+    "my-minifig-legs.ldr",
+    userRoadFile("my-minifig-legs.ldr", MINIFIG_LEGS),
+  );
+  const torso = await importUserFile(
+    editor,
+    "my-minifig-torso.ldr",
+    userRoadFile("my-minifig-torso.ldr", MINIFIG_TORSO_WITH_ARMS),
+  );
+  expect((await settledPlacer(editor, backend)(legs, LEGS_X, LEGS_Z)).reason).toBeNull();
+
+  await chosen(editor, torso);
+  editor.rotate(0, QUARTER_TURN);
+  backend.aim(LEGS_X, LEGS_Z);
+  const twisted = await vi.waitFor(
+    async () => {
+      editor.pointerMove(0, 0);
+      const hover = await settledHover(editor, frame);
+      const onTheLegs = hover?.placement?.restsOn.some((placed) => placed.item === legs);
+      if (!hover?.placement?.accepted || !onTheLegs) throw new Error(hover?.refusal ?? "unseated");
+      return hover;
+    },
+    { timeout: 60_000, interval: 20 },
+  );
+  expect({
+    joints: twisted?.placement?.joints,
+    lines: (placementFeedback(editor.snapshot())?.lines ?? []).map(lineText),
+  }).toEqual({
+    joints: ONE_HIP_PEG,
+    lines: [
+      "1 round socket takes 1 round peg from my-minifig-legs.ldr · held by 1 of 2 round pegs",
+      `Lands ${HIPS_TOP_PLATES} plates up on my-minifig-legs.ldr`,
+    ],
+  });
+}, 180_000);
+
+const MY_SIXTEEN_BY_SIXTEEN_PLATE = ["1 71 0 0 0 1 0 0 0 1 0 0 0 1 91405.dat"];
+const MY_ONE_BY_ONE_PLATE = ["1 71 0 0 0 1 0 0 0 1 0 0 0 1 3024.dat"];
+const STUDS_UNDER_A_SIXTEEN_BY_SIXTEEN_PLATE = 256;
+const STUDS_UNDER_A_ONE_BY_ONE_PLATE = 1;
+const SMALLEST_HEAP_OBJECT_BYTES = 16;
+const TALLY_WINDOWS = 5;
+const TALLY_WINDOW_MOVES = 200;
+const TALLY_WARM_MOVES = 200;
+const TALLY_CELLS: ReadonlyArray<readonly [number, number]> = [
+  [0, 0],
+  [STUD, 0],
+];
+
+it("tallies the 256 studs a user's own 16 x 16 plate takes on a 3811 without allocating a heap object for any of them on pointer moves that seat it afresh: over a user's own 1 x 1 plate on the same studs, each move's extra bytes come to less than the smallest heap object per extra stud", async () => {
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    },
+  );
+  const big = await importUserFile(
+    editor,
+    "my-16x16-plate.ldr",
+    userRoadFile("my-16x16-plate.ldr", MY_SIXTEEN_BY_SIXTEEN_PLATE),
+  );
+  const small = await importUserFile(
+    editor,
+    "my-1x1-plate.ldr",
+    userRoadFile("my-1x1-plate.ldr", MY_ONE_BY_ONE_PLATE),
+  );
+  expect((await settledPlacer(editor, backend)(BASEPLATE, 0, 0)).reason).toBeNull();
+  const seatAfresh = (moves: number) => {
+    for (let m = 0; m < moves; m++) {
+      const [x, z] = TALLY_CELLS[m % TALLY_CELLS.length] ?? [0, 0];
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+    }
+  };
+  const studsHeld = () => {
+    let studs = 0;
+    for (const mate of editor.snapshot().hover?.placement?.mates ?? []) studs += mate.connectors;
+    return studs;
+  };
+  const windowBytes = new Map<string, number[]>([
+    [small, []],
+    [big, []],
+  ]);
+  const held = new Map<string, number>();
+  for (let w = 0; w < TALLY_WINDOWS; w++) {
+    for (const item of [small, big]) {
+      await chosen(editor, item);
+      await settledAt(editor, backend, frame, 0, 0);
+      seatAfresh(TALLY_WARM_MOVES);
+      windowBytes.get(item)?.push(youngAllocatedBy(() => seatAfresh(TALLY_WINDOW_MOVES)).bytes);
+      held.set(item, studsHeld());
+    }
+  }
+  const median = (item: string) =>
+    (windowBytes.get(item) ?? []).toSorted((a, b) => a - b)[Math.floor(TALLY_WINDOWS / 2)] ?? 0;
+  const extraStuds = STUDS_UNDER_A_SIXTEEN_BY_SIXTEEN_PLATE - STUDS_UNDER_A_ONE_BY_ONE_PLATE;
+  const objectsPerExtraStud = Math.floor(
+    Math.max(0, median(big) - median(small)) /
+      TALLY_WINDOW_MOVES /
+      extraStuds /
+      SMALLEST_HEAP_OBJECT_BYTES,
+  );
+
+  expect({ objectsPerExtraStud, big: held.get(big), small: held.get(small) }).toEqual({
+    objectsPerExtraStud: 0,
+    big: STUDS_UNDER_A_SIXTEEN_BY_SIXTEEN_PLATE,
+    small: STUDS_UNDER_A_ONE_BY_ONE_PLATE,
+  });
+}, 240_000);

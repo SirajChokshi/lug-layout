@@ -46,7 +46,7 @@ export interface LiftOffer {
 }
 
 export interface AssistHost {
-  mateCounts(report: MateReport): ReadonlyArray<HoverMateCount>;
+  mateCounts(report: MateReport, held: ModelConnectors): ReadonlyArray<HoverMateCount>;
   refusalHit(overlap: OverlapHit): HoverRefusalHit | null;
   heldPoseRefusal(placeable: Placeable, pose: LatticePose): string | null;
   heldPoseWaits(): boolean;
@@ -379,7 +379,10 @@ export class AssistSession {
       { x: turned.x, z: turned.z, yPlates: turned.yPlates, rot: turned.rot },
       this.mates,
     );
-    return { turnMates: this.host.mateCounts(this.mates), turnJoints: this.mates.jointCount };
+    return {
+      turnMates: this.host.mateCounts(this.mates, connected.model),
+      turnJoints: this.mates.jointCount,
+    };
   }
 
   private publish(target: AssistTarget, stage: HeldStage): void {
@@ -419,7 +422,7 @@ export class AssistSession {
     const pose = offer && lifting ? offer.pose : chosen;
     const magnet = magnetOffset(this.pick, pose);
     this.search.evaluate(connected.model, pose, this.mates);
-    const mates = this.host.mateCounts(this.mates);
+    const mates = this.host.mateCounts(this.mates, connected.model);
     const joints = this.mates.jointCount;
     const blocked = choice.accepted ? this.host.heldPoseRefusal(placeable, pose) : null;
     const shapesWait = blocked !== null && this.host.heldPoseWaits();
