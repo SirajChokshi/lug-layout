@@ -290,8 +290,7 @@ function sectionName(subject: Subject | undefined): string {
 function loopText(subjects: ReadonlyArray<Subject>): string {
   if (subjects.length <= 1) return `its submodel ${sectionName(subjects[0])} includes itself`;
   const names = subjects.map(sectionName);
-  const listed = `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? SOMETHING}`;
-  return `its submodels ${listed} include each other`;
+  return `its submodels refer to each other in a loop: ${[...names, names[0]].join(" → ")}`;
 }
 
 function unreadRecords(count: number | undefined): string {

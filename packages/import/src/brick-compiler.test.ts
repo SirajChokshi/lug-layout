@@ -1,4 +1,5 @@
 import {
+  COMPILER_PROTOCOL,
   decodePlanGlyph,
   SectionVocabularyFile,
   type CompilerGlyphInputs,
@@ -416,9 +417,9 @@ function crc32(bytes: Uint8Array): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function studioArchive(name: string, body: string, encrypted: boolean): Uint8Array {
+function studioArchive(name: string, contents: string, encrypted: boolean): Uint8Array {
   const nameBytes = encode(name);
-  const data = encode(body);
+  const data = encode(contents);
   const flags = encrypted ? ZIP_ENCRYPTED_FLAG : 0;
   const crc = crc32(data);
   const local = new DataView(new ArrayBuffer(30));
@@ -585,4 +586,114 @@ it("a file the reader refuses comes back with the reader's reason", async () => 
     message:
       'the BlueBrick map is damaged: Map/Layers/Layer[6]/RulerItems/CircularRuler[1]/Radius "twelve" isn\'t a finite decimal',
   });
+});
+
+const WASM_PREAMBLE = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+const TYPE_SECTION = 1;
+const FUNCTION_SECTION = 3;
+const MEMORY_SECTION = 5;
+const EXPORT_SECTION = 7;
+const CODE_SECTION = 10;
+const FUNCTION_TYPE = 0x60;
+const I32 = 0x7f;
+const I32_CONST = 0x41;
+const END = 0x0b;
+const NO_LOCALS = 0;
+const FUNCTION_EXPORT = 0x00;
+const MEMORY_EXPORT = 0x02;
+const MINIMUM_ONLY = 0x00;
+const ONE_PAGE = 1;
+const LEB_PAYLOAD_BITS = 7;
+const LEB_PAYLOAD = 0x7f;
+const LEB_MORE = 0x80;
+const LEB_SIGN = 0x40;
+const INITIALIZER_TYPE = 0;
+const ANSWER_TYPE = 1;
+const REQUEST_TYPE = 2;
+
+function unsignedLeb(value: number): number[] {
+  const bytes: number[] = [];
+  let rest = value;
+  do {
+    const low = rest & LEB_PAYLOAD;
+    rest >>>= LEB_PAYLOAD_BITS;
+    bytes.push(rest === 0 ? low : low | LEB_MORE);
+  } while (rest !== 0);
+  return bytes;
+}
+
+function signedLeb(value: number): number[] {
+  const bytes: number[] = [];
+  let rest = value;
+  for (;;) {
+    const low = rest & LEB_PAYLOAD;
+    rest >>= LEB_PAYLOAD_BITS;
+    const last = (rest === 0 && (low & LEB_SIGN) === 0) || (rest === -1 && (low & LEB_SIGN) !== 0);
+    bytes.push(last ? low : low | LEB_MORE);
+    if (last) return bytes;
+  }
+}
+
+function section(id: number, items: ReadonlyArray<ReadonlyArray<number>>): number[] {
+  const content = [...unsignedLeb(items.length), ...items.flat()];
+  return [id, ...unsignedLeb(content.length), ...content];
+}
+
+function exported(name: string, kind: number, index: number): number[] {
+  const bytes = [...encode(name)];
+  return [...unsignedLeb(bytes.length), ...bytes, kind, ...unsignedLeb(index)];
+}
+
+function body(...instructions: number[]): number[] {
+  const code = [NO_LOCALS, ...instructions, END];
+  return [...unsignedLeb(code.length), ...code];
+}
+
+function answering(value: number): number[] {
+  return body(I32_CONST, ...signedLeb(value));
+}
+
+function standInCompiler(protocol: number | null): WebAssembly.Module {
+  const functions = [
+    { name: "_initialize", type: INITIALIZER_TYPE, code: body() },
+    { name: "brr_request", type: REQUEST_TYPE, code: answering(0) },
+    { name: "brr_call", type: ANSWER_TYPE, code: answering(0) },
+    { name: "brr_response", type: ANSWER_TYPE, code: answering(0) },
+    ...(protocol === null
+      ? []
+      : [{ name: "brr_protocol", type: ANSWER_TYPE, code: answering(protocol) }]),
+  ];
+  return new WebAssembly.Module(
+    new Uint8Array([
+      ...WASM_PREAMBLE,
+      ...section(TYPE_SECTION, [
+        [FUNCTION_TYPE, 0, 0],
+        [FUNCTION_TYPE, 0, 1, I32],
+        [FUNCTION_TYPE, 1, I32, 1, I32],
+      ]),
+      ...section(
+        FUNCTION_SECTION,
+        functions.map(({ type }) => [type]),
+      ),
+      ...section(MEMORY_SECTION, [[MINIMUM_ONLY, ONE_PAGE]]),
+      ...section(EXPORT_SECTION, [
+        exported("memory", MEMORY_EXPORT, 0),
+        ...functions.map(({ name }, index) => exported(name, FUNCTION_EXPORT, index)),
+      ]),
+      ...section(
+        CODE_SECTION,
+        functions.map(({ code }) => code),
+      ),
+    ]),
+  );
+}
+
+it("a compiler that speaks another protocol than the app, or states none, is refused by name before any request", () => {
+  expect(() => new BrickCompiler(standInCompiler(COMPILER_PROTOCOL))).not.toThrow();
+  expect(() => new BrickCompiler(standInCompiler(COMPILER_PROTOCOL + 1))).toThrow(
+    `brick-compile speaks protocol ${COMPILER_PROTOCOL + 1}, but this app speaks protocol ${COMPILER_PROTOCOL}`,
+  );
+  expect(() => new BrickCompiler(standInCompiler(null))).toThrow(
+    `brick-compile speaks protocol 0, but this app speaks protocol ${COMPILER_PROTOCOL}`,
+  );
 });

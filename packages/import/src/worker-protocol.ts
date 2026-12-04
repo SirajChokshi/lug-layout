@@ -41,7 +41,6 @@ export interface ShadowLibrarySource {
 export interface ImportWorkerRequest {
   readonly kind: "import";
   readonly ticket: number;
-  readonly compilerUrl: string;
   readonly bundleBaseUrl: string;
   readonly connectorIndexes: ConnectorIndexPaths;
   readonly connectorVocabulary: string;
@@ -63,22 +62,24 @@ export type RollingDiagnosticsRows = Readonly<Record<string, ReadonlyArray<Unrea
 
 export interface LayoutPartsRequest {
   readonly kind: "layoutParts";
-  readonly compilerUrl: string;
   readonly fileName: string;
   readonly text: string;
 }
 
 export interface StudioSourceRequest {
   readonly kind: "studioSource";
-  readonly compilerUrl: string;
   readonly ldrawLibraryUrl?: string;
   readonly libraryFiles?: LibraryFilesSource;
   readonly input: StudioFileInput;
 }
 
-export interface WarmCompilerRequest {
-  readonly kind: "warmCompiler";
-  readonly compilerUrl: string;
+export interface PostedCompiler {
+  readonly module: WebAssembly.Module;
+  readonly key: string;
+}
+
+export interface UseCompilerRequest extends PostedCompiler {
+  readonly kind: "useCompiler";
 }
 
 export type ImportWorkerResponse =

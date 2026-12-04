@@ -174,8 +174,12 @@ export class NoticeService implements INotices {
   private notice({ modelImport, catalogError, frameRefusal }: EditorSnapshot): void {
     const before = this.shown;
     if (modelImport !== this.modelImport) {
+      const started =
+        modelImport?.status === "importing" &&
+        (this.modelImport?.status !== "importing" || this.modelImport.file !== modelImport.file);
       this.modelImport = modelImport;
       const progress = modelImport !== null && !settled(modelImport);
+      if (started) this.show("outcome", null);
       this.show(
         "model-import",
         progress ? { tone: "progress", text: modelImportText(modelImport) } : null,

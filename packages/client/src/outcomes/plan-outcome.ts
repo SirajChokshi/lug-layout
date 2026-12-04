@@ -1,4 +1,5 @@
 import {
+  mmRectInWorld,
   regionContext,
   type LduRect,
   type PlanChange,
@@ -6,7 +7,7 @@ import {
   type PlanTable,
 } from "@brr/domain";
 import type { Change, Reason, Subject } from "@brr/schema/outcome";
-import { REASON, SUBJECT } from "./outcome-codes.ts";
+import { CHANGE, REASON, SUBJECT } from "./outcome-codes.ts";
 import type { OutcomeAction } from "./outcome-text.ts";
 
 export interface PlanBox {
@@ -23,26 +24,68 @@ export interface PlanEditOutcome {
   readonly reasons: ReadonlyArray<Reason>;
 }
 
-interface MovedTable {
+type TableChange = "moved" | "resized" | "turned";
+
+interface ChangedTable {
   readonly region: PlanRegion;
   readonly before: PlanTable;
+  readonly change: TableChange;
 }
 
-function sameRect(a: PlanTable["rect"], b: PlanTable["rect"]): boolean {
-  return a.x === b.x && a.z === b.z && a.width === b.width && a.depth === b.depth;
+const TABLE_ACTIONS: Readonly<Record<TableChange, OutcomeAction>> = {
+  moved: { name: "Move", done: "Moved" },
+  resized: { name: "Resize", done: "Resized" },
+  turned: { name: "Turn", done: "Turned" },
+};
+
+const MIXED_TABLE_CHANGES: OutcomeAction = { name: "Change", done: "Changed" };
+
+function sameRect(a: LduRect, b: LduRect): boolean {
+  return a.minX === b.minX && a.minZ === b.minZ && a.maxX === b.maxX && a.maxZ === b.maxZ;
 }
 
-function movedTables(change: PlanChange): MovedTable[] {
-  const moved: MovedTable[] = [];
+function tableChange(was: LduRect, now: LduRect): TableChange {
+  const wasWidth = was.maxX - was.minX;
+  const wasDepth = was.maxZ - was.minZ;
+  const nowWidth = now.maxX - now.minX;
+  const nowDepth = now.maxZ - now.minZ;
+  if (nowWidth === wasWidth && nowDepth === wasDepth) return "moved";
+  const turnedInPlace =
+    now.minX === was.minX &&
+    now.minZ === was.minZ &&
+    nowWidth === wasDepth &&
+    nowDepth === wasWidth;
+  return turnedInPlace ? "turned" : "resized";
+}
+
+function changedTables(change: PlanChange): ChangedTable[] {
+  const changed: ChangedTable[] = [];
   for (const after of change.after.regions) {
     const before = change.before.regions.find((region) => region.id === after.id);
     if (!before) continue;
     for (const table of before.footprint.tables) {
       const now = after.footprint.tables.find((candidate) => candidate.id === table.id);
-      if (now && !sameRect(now.rect, table.rect)) moved.push({ region: before, before: table });
+      if (!now) continue;
+      const was = mmRectInWorld(before, table.rect);
+      const placed = mmRectInWorld(after, now.rect);
+      if (sameRect(was, placed)) continue;
+      changed.push({ region: before, before: table, change: tableChange(was, placed) });
     }
   }
-  return moved;
+  return changed;
+}
+
+function changeRecord({ before, change }: ChangedTable): Change {
+  const subject = tableSubject(before);
+  if (change === "moved") return { kind: "moved", subject };
+  const code = change === "resized" ? CHANGE.tableResized : CHANGE.tableTurned;
+  return { kind: "extension", code, subjects: [subject] };
+}
+
+function tableAction(changed: ReadonlyArray<ChangedTable>): OutcomeAction {
+  const [first, ...rest] = changed;
+  if (!first || rest.some(({ change }) => change !== first.change)) return MIXED_TABLE_CHANGES;
+  return TABLE_ACTIONS[first.change];
 }
 
 function overlaps(box: PlanBox, rect: LduRect): boolean {
@@ -95,20 +138,19 @@ export function planEditOutcome(
   change: PlanChange,
   boxes: ReadonlyArray<PlanBox>,
 ): PlanEditOutcome | null {
-  const moved = movedTables(change);
-  if (moved.length === 0) return tableCountChange(change);
+  const changed = changedTables(change);
+  if (changed.length === 0) return tableCountChange(change);
   const surfacesAfter = surfacesOf(change.after.regions);
   const leftOff = boxes.filter(
     (box) =>
-      moved.some(({ region, before }) => {
+      changed.some(({ region, before }) => {
         const was = tableSurface(region, before.id);
         return was !== null && overlaps(box, was);
       }) && !surfacesAfter.some((surface) => overlaps(box, surface)),
   );
-  const tables = moved.map(({ before }) => tableSubject(before));
   return {
-    action: { name: "Move", done: "Moved" },
-    changes: tables.map((subject) => ({ kind: "moved", subject })),
+    action: tableAction(changed),
+    changes: changed.map(changeRecord),
     reasons:
       leftOff.length === 0
         ? []

@@ -53,11 +53,14 @@
         "!$TURBO_ROOT$/packages/schema/src/bundle/**/*.test.ts",
         "$TURBO_ROOT$/packages/schema/src/decode/**",
         "!$TURBO_ROOT$/packages/schema/src/decode/**/*.test.ts",
+        "$TURBO_ROOT$/packages/schema/src/outcome/**",
+        "!$TURBO_ROOT$/packages/schema/src/outcome/**/*.test.ts",
         "$TURBO_ROOT$/packages/math/src/**",
         "!$TURBO_ROOT$/packages/math/src/**/*.test.ts",
         "$TURBO_ROOT$/packages/catalog/src/connector-license.ts",
         "$TURBO_ROOT$/packages/catalog/src/glb.ts",
         "$TURBO_ROOT$/packages/catalog/src/part-bundle.ts",
+        "$TURBO_ROOT$/packages/catalog/src/crosswalk.ts",
         "$TURBO_ROOT$/packages/domain/src/plan/degenerate-outline.ts",
         "$TURBO_ROOT$/packages/domain/src/track/heading-footprints.ts",
         "$TURBO_ROOT$/packages/domain/src/track/piece-outline.ts"
@@ -91,7 +94,7 @@
     "@brr/e2e#e2e": {
       "dependsOn": ["@brr/web#build"],
       "cache": false,
-      "passThroughEnv": ["CI", "CHROME", "HELD_OUT_SEED", "LIBRARY_BAKE_REQUEST_LOG"]
+      "passThroughEnv": ["CI", "CHROME", "HELD_OUT_SEED"]
     },
     "@brr/e2e#e2e:library-bake": {
       "dependsOn": ["@brr/web#build"],

@@ -122,7 +122,7 @@ it.each<[Reason, string]>([
   [reason(CORE_REASON.noParts), "it has only comments, no parts"],
   [
     reason(CORE_REASON.submodelLoop, [section("a.ldr"), section("b.ldr")]),
-    "its submodels a.ldr and b.ldr include each other",
+    "its submodels refer to each other in a loop: a.ldr → b.ldr → a.ldr",
   ],
   [reason(CORE_REASON.submodelLoop, [section("a.ldr")]), "its submodel a.ldr includes itself"],
   [
@@ -285,6 +285,6 @@ it("leads with the member or layout piece a reason names as its own subject, cal
     copy: "my cottage: overlaps another my cottage",
     piece: "Grid.ldr: it has only comments, no parts",
     offPlates: "tower.ldr: its height isn't a whole number of plates from brick-layout.ldr's",
-    loop: "Grid.ldr: its submodels a.ldr and b.ldr include each other",
+    loop: "Grid.ldr: its submodels refer to each other in a loop: a.ldr → b.ldr → a.ldr",
   });
 });

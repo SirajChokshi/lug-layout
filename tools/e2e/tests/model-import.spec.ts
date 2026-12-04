@@ -4,6 +4,11 @@ import { writeFile } from "node:fs/promises";
 import { EditorPage, byPosition } from "./editor-page.ts";
 
 const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
+const APP_COMPILER = /^\/assets\/brick-compile-[\w-]+\.wasm$/u;
+const APP_WASM_MODULE = /^\/assets\/[\w-]+-[\w-]+\.wasm$/u;
+const BUNDLE_PATH = /^\/bundle\//u;
+const MISSING_BUNDLE_COMPILER = "brick-compile.0000000000000000.wasm";
+const HTTP_NOT_FOUND = 404;
 
 function customModule(): string {
   return [
@@ -106,6 +111,68 @@ test("a custom model file imported through the UI says so in a toast that goes b
   await expect
     .poll(() => reopened.poses(), { timeout: 180_000, message: "the import comes back" })
     .toEqual(placed);
+});
+
+const SELF_PLACING = "my-self-placing.ldr";
+
+function selfPlacing(): string {
+  return [
+    `0 FILE ${SELF_PLACING}`,
+    "0 A model that places itself",
+    `0 Name: ${SELF_PLACING}`,
+    "0 Author: lug-layout e2e (generated at test time)",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    `1 16 0 -24 0 1 0 0 0 1 0 0 0 1 ${SELF_PLACING}`,
+    "",
+  ].join("\n");
+}
+
+test("a model import that fails names its file in the World menu and in its notice", async ({
+  page,
+}) => {
+  const failing = test.info().outputPath(SELF_PLACING);
+  await writeFile(failing, selfPlacing());
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const failed = `Import ${SELF_PLACING}`;
+
+  await page.locator("input.model-file-import").setInputFiles(failing);
+
+  await expect(page.locator('.world-menu .model-import[data-status="refused"] p')).toContainText(
+    `${failed}: `,
+  );
+  await expect(page.locator(".toast", { hasText: `${failed}: ` })).toHaveCount(1);
+});
+
+test("a custom model imports with the compiler built into the app, and no wasm comes from the part bundle, whatever compiler the bundle names", async ({
+  page,
+}) => {
+  const wasmRequests: string[] = [];
+  await page.context().route("**/*.wasm", async (route) => {
+    const { pathname } = new URL(route.request().url());
+    wasmRequests.push(pathname);
+    if (BUNDLE_PATH.test(pathname)) await route.fulfill({ status: HTTP_NOT_FOUND });
+    else await route.continue();
+  });
+  await page.context().route("**/bundle/*/manifest.json", async (route) => {
+    const response = await route.fetch();
+    const manifest: { readonly compiler: object } = await response.json();
+    await route.fulfill({
+      response,
+      json: { ...manifest, compiler: { ...manifest.compiler, file: MISSING_BUNDLE_COMPILER } },
+    });
+  });
+  const file = test.info().outputPath("custom-module.ldr");
+  await writeFile(file, customModule());
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+
+  const imported = await editor.importModel(file);
+
+  expect(imported.status, imported.text).toBe("placeable");
+  expect(wasmRequests.filter((path) => !APP_WASM_MODULE.test(path))).toEqual([]);
+  expect(wasmRequests).toContainEqual(expect.stringMatching(APP_COMPILER));
 });
 
 test("a custom model's Import report keeps what a builder reads, its authors, licence, instances and parts, and the import's pipeline figures are in the Stats drawer instead", async ({
@@ -237,7 +304,7 @@ const BROKEN_FILES: ReadonlyArray<readonly [string, string | Uint8Array, string]
       "1 16 0 0 0 1 0 0 0 1 0 0 0 1 a.ldr",
       "",
     ].join("\n"),
-    "Import loop.mpd: its submodels a.ldr and b.ldr include each other",
+    "Import loop.mpd: its submodels refer to each other in a loop: a.ldr → b.ldr → a.ldr",
   ],
   ["shopping.ldr", "Milk 2L\nEggs\n", "Import shopping.ldr: 2 of its lines aren't LDraw"],
   [
@@ -272,5 +339,47 @@ test("a file the importer can't take is named with what's wrong and what to do: 
   }
 
   expect(said).toEqual(BROKEN_FILES.map(([, , text]) => `refused: ${text}`));
+  expect(await editor.poses()).toEqual([]);
+});
+
+const LOOP_FILE = "my-loop.mpd";
+
+function loopingModel(): string {
+  const placed = "1 0 0 0 1 0 0 0 1";
+  return [
+    `0 FILE ${LOOP_FILE}`,
+    "0 Submodels in a loop",
+    `0 Name: ${LOOP_FILE}`,
+    "0 Author: lug-layout e2e (generated at test time)",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    `1 4 0 0 0 ${placed} 3001.dat`,
+    `1 16 0 -24 0 ${placed} left.ldr`,
+    "0 NOFILE",
+    "0 FILE left.ldr",
+    "0 Left",
+    `1 1 0 0 0 ${placed} 3001.dat`,
+    `1 16 0 -24 0 ${placed} right.ldr`,
+    "0 NOFILE",
+    "0 FILE right.ldr",
+    "0 Right",
+    `1 2 0 0 0 ${placed} 3001.dat`,
+    `1 16 0 -24 0 ${placed} left.ldr`,
+    "0 NOFILE",
+    "",
+  ].join("\n");
+}
+
+test("a file whose submodels place each other in a loop is refused, naming the loop by its files", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const file = test.info().outputPath(LOOP_FILE);
+  await writeFile(file, loopingModel());
+  await page.locator("input.model-file-import").setInputFiles(file);
+
+  await expect(page.locator('.world-menu .model-import[data-status="refused"] p')).toContainText(
+    "submodels refer to each other in a loop: left.ldr → right.ldr → left.ldr",
+  );
   expect(await editor.poses()).toEqual([]);
 });

@@ -519,7 +519,13 @@ export const ErratumEvidence = v.variant("kind", [
     fromPart: v.string(),
     toPart: v.string(),
     color: Integer,
-    relation: v.picklist(["revision", "alternate", "sibling-variant", "same-components"]),
+    relation: v.picklist([
+      "revision",
+      "alternate",
+      "sibling-variant",
+      "same-components",
+      "same-category",
+    ]),
     quantity: v.pipe(Integer, v.minValue(1)),
     rows: v.pipe(v.array(v.string()), v.minLength(1)),
     summary: v.string(),
@@ -1750,6 +1756,8 @@ export const CompilerRecordDelta = v.strictObject({
   references: StringList,
 });
 export type CompilerRecordDelta = v.InferOutput<typeof CompilerRecordDelta>;
+
+export const COMPILER_PROTOCOL = 1;
 
 export const CompilerEnvelope = v.strictObject({
   request: CompilerRequest,
