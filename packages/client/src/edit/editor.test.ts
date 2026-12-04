@@ -231,6 +231,12 @@ import { placementModeSwitchEnabled } from "./placement-mode.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
 import { ViewCamera } from "../camera/view-camera.ts";
 import { MemoryKits } from "./memory-kits.test-support.ts";
+import {
+  MY_MODULAR_SHOP,
+  MY_WALK_THROUGH_SHOP,
+  TEST_AUTHOR,
+  moduleFile,
+} from "./user-module-files.test-support.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
 
 const TRACK_SYSTEM = "ldraw:74746";
@@ -8548,14 +8554,6 @@ it("draws an import held through its stud check in the 2D plan from the plan gly
   });
 }, 120_000);
 
-const TEST_AUTHOR = "lug-layout tests";
-
-function moduleFile(name: string, lines: ReadonlyArray<string>): Uint8Array {
-  return new TextEncoder().encode(
-    [`0 ${name}`, `0 Name: ${name}`, `0 Author: ${TEST_AUTHOR}`, ...lines, ""].join("\n"),
-  );
-}
-
 const MY_PINNED_MODULE = moduleFile("my-pinned-module.ldr", [
   "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
   "1 0 310 -24 -120 0 0 1 0 1 0 -1 0 0 3700.dat",
@@ -8609,23 +8607,6 @@ it("marks the held model's plan outline where its own exposed level connectors r
   });
 }, 120_000);
 
-const ALONG_Z = "0 0 1 0 1 0 -1 0 0";
-const SHOP_ROWS = [-280, -200, -120, -40, 40, 120, 200, 280];
-const MY_MODULAR_SHOP = moduleFile("my-modular-shop.ldr", [
-  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
-  ...SHOP_ROWS.map((z) => `1 71 300 -8 ${z} ${ALONG_Z} 87079.dat`),
-  ...SHOP_ROWS.flatMap((z) => [
-    `1 4 -300 -24 ${z} ${ALONG_Z} 3001.dat`,
-    `1 4 -300 -48 ${z} ${ALONG_Z} 3001.dat`,
-    `1 72 -300 -56 ${z} ${ALONG_Z} 87079.dat`,
-  ]),
-  ...[-120, 120].flatMap((x) => [
-    `1 0 ${x} -24 310 1 0 0 0 1 0 0 0 1 3700.dat`,
-    `1 0 ${x} -24 -310 1 0 0 0 1 0 0 0 1 3700.dat`,
-    `1 0 ${x} -14 320 ${ALONG_Z} 2780.dat`,
-  ]),
-]);
-
 it("marks a held model's street side where its own ground-level walkway reaches its outline, and says which way it faces as the model turns: three official modulars and a user's own shop with a tiled roof over its wall", async () => {
   const { editor, backend, frame } = await startConnectingEditor(["10185-1", "10190-1", "10218-1"]);
   const shop = await importUserFile(editor, "my-modular-shop.ldr", MY_MODULAR_SHOP);
@@ -8664,15 +8645,6 @@ it("marks a held model's street side where its own ground-level walkway reaches 
   });
 }, 180_000);
 
-const MY_WALK_THROUGH_SHOP = moduleFile("my-walk-through-shop.ldr", [
-  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
-  ...SHOP_ROWS.flatMap((z) => [-300, 300].map((x) => `1 71 ${x} -8 ${z} ${ALONG_Z} 87079.dat`)),
-  ...[-120, 120].flatMap((x) => [
-    `1 0 ${x} -24 310 1 0 0 0 1 0 0 0 1 3700.dat`,
-    `1 0 ${x} -24 -310 1 0 0 0 1 0 0 0 1 3700.dat`,
-    `1 0 ${x} -14 320 ${ALONG_Z} 2780.dat`,
-  ]),
-]);
 const FACING_WINDOWS = 5;
 const FACING_WINDOW_MOVES = 4000;
 const FACING_WARM_MOVES = 4000;
