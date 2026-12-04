@@ -169,7 +169,7 @@ import {
   type TrackDragView,
 } from "./track-drag.ts";
 import { OBSTACLE_RECT_FLOATS, cellKey, type StudSeats } from "./track-obstacles.ts";
-import type { TrackSupport } from "./track-support.ts";
+import type { SeatAt, TrackSupport } from "./track-support.ts";
 import { writeChunkSquares } from "./plan-reach.ts";
 import {
   TrackBands,
@@ -379,6 +379,33 @@ export interface PlacedTrackPiece {
   readonly bedLdu: number;
   readonly system: string;
 }
+
+interface Seated {
+  readonly key: string;
+  readonly box: WorldBox;
+  readonly seat: SeatAt;
+}
+
+export interface SeatPiece extends Seated {
+  readonly joints: ReadonlyArray<number>;
+  readonly carriers: ReadonlyArray<TrackOwner>;
+}
+
+interface CachedSeat {
+  readonly support: TrackSupport;
+  readonly seat: Seated | null;
+}
+
+interface SeatList {
+  readonly graph: TrackGraph;
+  readonly support: TrackSupport;
+  readonly pieces: ReadonlyArray<SeatPiece>;
+}
+
+export const NO_SEAT_PIECES: ReadonlyArray<SeatPiece> = [];
+const NO_JOINTS: ReadonlyArray<number> = [];
+const NO_SEAT_CARRIERS: ReadonlyArray<TrackOwner> = [];
+const NOT_SEATED = -1;
 
 const NO_JOINS: ReadonlyArray<number> = [];
 const NO_POSES: ReadonlyArray<Pose16> = [];
@@ -1051,6 +1078,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private openList: TrackEnd[] = [];
   private endReachLdu = END_PICK_FLOOR_LDU;
   private support: TrackSupport | null = null;
+  private readonly seatOf = new WeakMap<TrackPlacement, CachedSeat>();
+  private seatList: SeatList | null = null;
   private readonly skipped = new Map<DragField, SkippedIds>();
   private freed: FreedEnds | null = null;
   private boundary: MovingBoundary | null = null;
@@ -1411,6 +1440,79 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       railPart: rail.straight.piece.part,
       railTopY: rail.railTopLdu,
       halfWidthLdu: Math.min((box[2] ?? 0) - (box[0] ?? 0), (box[3] ?? 0) - (box[1] ?? 0)) / 2,
+    };
+  }
+
+  seatPieces(): ReadonlyArray<SeatPiece> {
+    const support = this.support;
+    if (!support) return NO_SEAT_PIECES;
+    const listed = this.seatList;
+    if (listed?.graph === this.graph && listed.support === support) return listed.pieces;
+    const pieces = this.listSeatPieces(support);
+    this.seatList = { graph: this.graph, support, pieces };
+    return pieces;
+  }
+
+  private listSeatPieces(support: TrackSupport): ReadonlyArray<SeatPiece> {
+    const seatOfPiece = new Int32Array(this.pieceCount).fill(NOT_SEATED);
+    const seated: Seated[] = [];
+    for (let p = 0; p < this.pieceCount; p++) {
+      const entry = this.placements.at(p);
+      const cached = this.seatOf.get(entry);
+      const seat = cached?.support === support ? cached.seat : this.seatedPiece(p, entry, support);
+      if (cached?.support !== support) this.seatOf.set(entry, { support, seat });
+      if (!seat) continue;
+      seatOfPiece[p] = seated.length;
+      seated.push(seat);
+    }
+    const joints = seated.map((): number[] => []);
+    const carriers = seated.map((): TrackOwner[] => []);
+    const graph = this.graph;
+    for (let end = 0; end < graph.endPartner.length; end++) {
+      const partner = graph.endPartner[end] ?? NO_END;
+      if (partner === NO_END) continue;
+      const from = seatOfPiece[graph.endPlacement[end] ?? 0] ?? NOT_SEATED;
+      if (from === NOT_SEATED) continue;
+      const placement = graph.endPlacement[partner] ?? 0;
+      const to = seatOfPiece[placement] ?? NOT_SEATED;
+      if (to !== NOT_SEATED) joints[from]?.push(to);
+      const carrier = this.carrierAt(placement);
+      if (carrier && !carriers[from]?.includes(carrier)) carriers[from]?.push(carrier);
+    }
+    return seated.map((seat, s) => ({
+      ...seat,
+      joints: joints[s] ?? NO_JOINTS,
+      carriers: carriers[s] ?? NO_SEAT_CARRIERS,
+    }));
+  }
+
+  private carrierAt(placement: number): TrackOwner | null {
+    const laid = this.layout.count;
+    if (placement < laid) return null;
+    return this.carriers[this.heldCarrier[placement - laid] ?? -1]?.model ?? null;
+  }
+
+  private seatedPiece(p: number, entry: TrackPlacement, support: TrackSupport): Seated | null {
+    if (entry.rise !== 0 || entry.frame.id !== WORLD_TRACK_FRAME.id) return null;
+    const piece = this.pieces[entry.piece];
+    const outline = this.framed[p];
+    const bottomLdu = this.spanBottom[p] ?? Number.NaN;
+    if (!piece || !outline) return null;
+    const seat = support.seatAt(entry.piece, piece.partFrame, entry.pose, bottomLdu);
+    if (!seat) return null;
+    const box = new Float64Array(OUTLINE_BOX_FLOATS);
+    outlineBox(outline, box, 0);
+    return {
+      key: `${entry.piece}:${entry.pose.position.join(",")}:${entry.pose.heading}:${entry.yPlates}`,
+      seat,
+      box: {
+        minX: box[0] ?? 0,
+        minY: bottomLdu,
+        minZ: box[1] ?? 0,
+        maxX: box[2] ?? 0,
+        maxY: this.spanTop[p] ?? 0,
+        maxZ: box[3] ?? 0,
+      },
     };
   }
 
@@ -4766,9 +4868,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private addEndOwner(rows: TrackIssueRows, issue: number, placement: number): void {
     const laid = this.layout.count;
     if (placement >= laid) {
-      const carrier = this.carriers[this.heldCarrier[placement - laid] ?? -1];
+      const carrier = this.carrierAt(placement);
       if (!carrier) throw new RangeError(`held track piece ${placement - laid} has no carrier`);
-      this.addModelOwner(rows, issue, carrier.model);
+      this.addModelOwner(rows, issue, carrier);
       return;
     }
     if (this.ownsLaidPiece(rows, issue, placement)) return;

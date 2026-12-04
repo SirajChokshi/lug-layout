@@ -233,10 +233,10 @@ export function lowClearanceText({ train, needPlates, hasPlates }: TrackLowClear
   return `too low: ${train} needs ${needPlates} plates, has ${hasPlates}`;
 }
 
-function warned(shown: Omit<HintView, "hints">, warning: string): Omit<HintView, "hints"> {
+function cautioned(shown: Omit<HintView, "hints">, warning: string): Omit<HintView, "hints"> {
   return {
     ...shown,
-    tone: "warn",
+    tone: shown.tone === "warn" ? "warn" : "caution",
     detail: shown.detail === null ? warning : `${shown.detail}; ${warning}`,
   };
 }
@@ -248,8 +248,8 @@ function withTableFit(
   { overhangs, seams }: TableFitCounts,
 ): Omit<HintView, "hints"> {
   const overhanging =
-    overhangs === 0 ? shown : warned(shown, `${pieces(overhangs)} would overhang the tables`);
-  return seams === 0 ? overhanging : warned(overhanging, `${pieces(seams)} would cross a seam`);
+    overhangs === 0 ? shown : cautioned(shown, `${pieces(overhangs)} would overhang the tables`);
+  return seams === 0 ? overhanging : cautioned(overhanging, `${pieces(seams)} would cross a seam`);
 }
 
 function withLaidOverhangs(
@@ -257,7 +257,7 @@ function withLaidOverhangs(
   overhangs: number,
 ): Omit<HintView, "hints"> {
   if (overhangs === 0) return shown;
-  return warned(shown, `${counted(overhangs, "piece overhangs", "pieces overhang")} the tables`);
+  return cautioned(shown, `${counted(overhangs, "piece overhangs", "pieces overhang")} the tables`);
 }
 
 function smartDetail(
@@ -536,7 +536,7 @@ function heldPieceView(track: TrackView): HintView | null {
   const outOfStep = held.offJointStuds === null ? null : outOfStepText(held.offJointStuds);
   const shown = withTableFit(
     {
-      tone: blocked || outOfStep !== null ? "warn" : "place",
+      tone: blocked ? "warn" : outOfStep !== null ? "caution" : "place",
       title: `Holding ${held.label}`,
       detail: fit !== null && outOfStep !== null ? `${fit}; ${outOfStep}` : (outOfStep ?? fit),
     },
@@ -625,10 +625,10 @@ function releaseMessage(
       detail: unsupported ? `${withheld}; ${unsupported}` : withheld,
     };
   }
-  if (unsupported) return { tone: "warn", title: "Laid unsupported", detail: unsupported };
+  if (unsupported) return { tone: "caution", title: "Laid unsupported", detail: unsupported };
   if (track.lastLowClearance) {
     return {
-      tone: "warn",
+      tone: "caution",
       title: "Laid too low",
       detail: lowClearanceText(track.lastLowClearance),
     };
@@ -755,6 +755,10 @@ function unturned(placementLine: PlacementLine): boolean {
   return placementLine.kind !== "turn";
 }
 
+function shownInDetail(placementLine: PlacementLine): boolean {
+  return !showsLate(placementLine) && placementLine.kind !== "stage";
+}
+
 function clickText(tone: PlacementTone | undefined): string {
   if (tone === "refused") return "refused here";
   return tone === "waiting" ? "place when ready" : "place";
@@ -797,7 +801,7 @@ function placeView(snapshot: EditorSnapshot, name: string): HintView {
   const degrees = `${snapshot.ghostRot * DEGREES_PER_QUARTER_TURN}°`;
   const title = `Placing ${name}`;
   const lines = feedback?.lines ?? [];
-  const said = lines.filter((placementLine) => !showsLate(placementLine)).map(lineText);
+  const said = lines.filter(shownInDetail).map(lineText);
   const turn = lines.find((placementLine) => !unturned(placementLine));
   const tone =
     feedback?.tone === "refused" ? "warn" : feedback?.tone === "warns" ? "caution" : "place";
