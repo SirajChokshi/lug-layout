@@ -753,6 +753,51 @@ describe("plan files", () => {
   });
 });
 
+class StoredModelWorld extends BaseplateWorld {
+  readonly heldBufferBytes = new Map<string, number>();
+
+  override async addImportedModel(file: LibraryImport): Promise<ModelFileOutcome> {
+    this.heldBufferBytes.set(file.sha256, file.bytes.buffer.byteLength);
+    return { kind: "added", item: "imported" };
+  }
+
+  override async load(): Promise<ReadonlyArray<Issue>> {
+    return [];
+  }
+}
+
+it("holds a model file an earlier version stored as a view into its whole archive as only its own bytes when a world placing it opens", async () => {
+  const factory = new IDBFactory();
+  const edited = new StoredModelWorld();
+  const { session, repository } = await sessionOnIndexedDb(edited, factory);
+  await vi.waitFor(() => expect(session.view().importCompaction.status).toBe("done"));
+  const shed = { ...(await customModel("my-shed.ldr", 40)), number: 1 };
+  await repository.putImportedFiles([shed]);
+  await storeTheOldWay(factory, shed);
+  const asStored = await repository.importedFile(shed.sha256);
+  const placing: PlacementRecordV2 = {
+    ref: importRef(shed.sha256),
+    color: 0,
+    x: 0,
+    z: 0,
+    yPlates: 0,
+    rot: 0,
+  };
+  const world = await repository.create(SHOW, worldShards([placing], []), []);
+
+  const opened = await session.openWorld(world.id);
+
+  expect({
+    storedBufferBytes: asStored?.bytes.buffer.byteLength,
+    opened,
+    heldBufferBytes: edited.heldBufferBytes.get(shed.sha256),
+  }).toEqual({
+    storedBufferBytes: shed.bytes.byteLength + 200_000,
+    opened: true,
+    heldBufferBytes: shed.bytes.byteLength,
+  });
+});
+
 const SHOW: WorldHeader = {
   name: "Show",
   bundleVersion: "test",
