@@ -1025,13 +1025,12 @@ export class ModelImportEngine {
       tableDepthLdu: job.tableDepthLdu,
       vehicles: job.vehicles,
     };
-    const cached = (await this.glyphs?.entry(library.key, inputs)) ?? UNCACHED_GLYPH;
+    let cached = UNCACHED_GLYPH;
     const of = HELPER_SLICES * this.helpers.length + PRIMARY_SLICES;
     const visibility = (from: number, slices: number): VisibilityBakeRequest => ({
       ...inputs,
       shard: { from, to: from + slices, of, visibilityOnly: true },
     });
-    const primaryCoverRequest = { ...visibility(0, PRIMARY_SLICES), glyph: cached.glyph === null };
     const helped = this.helpers.map((helper, index) => ({
       helper,
       request: visibility(PRIMARY_SLICES + HELPER_SLICES * index, HELPER_SLICES),
@@ -1044,10 +1043,6 @@ export class ModelImportEngine {
         await this.fetchNeeded(library, new Set(needs.paths), spent);
         continue;
       }
-      const assisted = helped.map(({ helper, request }) => ({
-        request,
-        outcome: helper.bake(request, library, records),
-      }));
       const placementRequest: PlacementBakeRequest = {
         ...inputs,
         faces,
@@ -1056,12 +1051,21 @@ export class ModelImportEngine {
       };
       const primaryStarted = this.now();
       const placement = this.compiler.bake(placementRequest, library, records);
+      const seat = placement.status === "baked" ? seatOffsetOf(placement) : {};
+      const assisted = helped.map(({ helper, request }) => {
+        const seated = { ...request, ...seat };
+        return { request: seated, outcome: helper.bake(seated, library, records) };
+      });
       if (placement.status === "baked") await announce(placement);
       const placedAt = this.now();
+      cached =
+        placement.status === "baked"
+          ? ((await this.glyphs?.entry(library.key, { ...inputs, ...seat })) ?? UNCACHED_GLYPH)
+          : UNCACHED_GLYPH;
       const primaryCover =
         placement.status === "baked"
           ? this.compiler.bake(
-              { ...primaryCoverRequest, ...seatOffsetOf(placement) },
+              { ...visibility(0, PRIMARY_SLICES), glyph: cached.glyph === null, ...seat },
               library,
               records,
             )
