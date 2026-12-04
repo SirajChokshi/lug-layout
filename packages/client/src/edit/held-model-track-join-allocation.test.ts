@@ -177,7 +177,7 @@ it.each(HELD_MODELS)(
     trackWorld.ensureObstacles();
     editor.pointerMove(0, 0);
 
-    const host = editor["assist"]["host"];
+    const host = editor["query"]["host"];
     const connected = editor["connectedOf"](placeable);
     const counts = { trackEnds: 0, trackJoins: 0 };
     const kept = { connectorJoints: 0, trackJoins: 0 };
