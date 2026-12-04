@@ -10,6 +10,7 @@ import type {
 import type { TrackView } from "../edit/track-edit-session.ts";
 import type { TrackLowClearanceView, TrackUnsupportedView } from "../edit/track-world.ts";
 import { heldItem, type HeldItemView } from "../edit/held-item.ts";
+import type { TablePress } from "../edit/table-tool.ts";
 import {
   itemLabel,
   lineText,
@@ -42,7 +43,7 @@ import type { NoteToolView } from "../notes/note-edit-session.ts";
 import type { NoteToolKind } from "../notes/note-tool.ts";
 import { commandEnabled, type CommandId } from "./editor-commands.ts";
 
-export type ToolTone = "idle" | "select" | "place" | "track" | "play" | "warn";
+export type ToolTone = "idle" | "select" | "place" | "track" | "play" | "caution" | "warn";
 
 export type ToolHint =
   | { readonly kind: "key"; readonly command: CommandId; readonly text: string }
@@ -108,6 +109,20 @@ export function tallyText(tally: SelectionTally): string {
     tally.trains > 0 ? counted(tally.trains, "train", "trains") : null,
   ].filter((part) => part !== null);
   return parts.length === 0 ? counted(0, "model", "models") : parts.join(" and ");
+}
+
+function tablePressText(press: TablePress | null): string {
+  if (press === null || press === "draw") return "draw";
+  return press === "move" ? "move" : "resize";
+}
+
+function tablePressTarget(press: TablePress | null, table: number | null): string {
+  const text = tablePressText(press);
+  return table === null || text === "draw" ? text : `${text} table ${table}`;
+}
+
+function tableStopText(table: number | null): string | null {
+  return table === null ? null : `stops at table ${table}`;
 }
 
 function opensText(joins: number): string {
@@ -667,6 +682,10 @@ function unturned(placementLine: PlacementLine): boolean {
   return placementLine.kind !== "turn";
 }
 
+function shownInDetail(placementLine: PlacementLine): boolean {
+  return !showsLate(placementLine) && placementLine.kind !== "stage";
+}
+
 function clickText(tone: PlacementTone | undefined): string {
   if (tone === "refused") return "refused here";
   return tone === "waiting" ? "place when ready" : "place";
@@ -709,10 +728,12 @@ function placeView(snapshot: EditorSnapshot, name: string): HintView {
   const degrees = `${snapshot.ghostRot * DEGREES_PER_QUARTER_TURN}°`;
   const title = `Placing ${name}`;
   const lines = feedback?.lines ?? [];
-  const said = lines.filter((placementLine) => !showsLate(placementLine)).map(lineText);
+  const said = lines.filter(shownInDetail).map(lineText);
   const turn = lines.find((placementLine) => !unturned(placementLine));
+  const tone =
+    feedback?.tone === "refused" ? "warn" : feedback?.tone === "warns" ? "caution" : "place";
   return {
-    tone: feedback?.tone === "refused" ? "warn" : "place",
+    tone,
     title,
     detail: [MODE_NAMES[mode], degrees, ...said].join(" · "),
     hints,
@@ -834,9 +855,9 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
       return {
         tone: "place",
         title: "Drawing tables",
-        detail: null,
+        detail: tableStopText(snapshot.tableStoppedAt),
         hints: [
-          gesture("Drag", "draw, move, resize"),
+          gesture("Drag", tablePressTarget(snapshot.tablePress, snapshot.pressedTable)),
           key("rotate", "turn table"),
           key("delete", "remove table"),
           key("undo", "undo"),
