@@ -10,6 +10,7 @@ export function ModelImportReport({ view }: { readonly view: ModelImportView }) 
       <ImportReportDetails
         report={view.report}
         studio={view.studio}
+        offLattice={view.offLattice}
         refused={view.status === "refused"}
       >
         <RealElementsRow view={view.realElements} />

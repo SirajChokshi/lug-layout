@@ -186,6 +186,8 @@ import {
 } from "../tokens.ts";
 import { NOTHING_REBUILT, type ITrackWorld } from "./track-world.ts";
 import { PlacedSurroundings } from "./road-surroundings.ts";
+import type { SeatedRamp, SuggestedCrossing } from "./crossing-ramps.ts";
+import { libraryPartFile } from "../catalog/library-part-placer.ts";
 import type { ITrackPathSelection, TrackPathScope } from "./track-path-selection.ts";
 import {
   trackToolId,
@@ -293,6 +295,12 @@ import {
   type ViewUpdate,
 } from "./placed-chunks.ts";
 import { modelKey, pieceKey, trainKey, withActivePlan } from "./kept-selection.ts";
+import {
+  NO_OFF_LATTICE_PARTS,
+  offLatticeParts,
+  type ImportedReferences,
+  type OffLatticePart,
+} from "./off-lattice-parts.ts";
 import type { Placeable } from "./placeable.ts";
 import {
   AssistSession,
@@ -689,6 +697,7 @@ export interface ModelImportView {
   readonly reason: string | null;
   readonly report: ImportReport | null;
   readonly studio: StudioReport | null;
+  readonly offLattice: ReadonlyArray<OffLatticePart>;
   readonly numbered?: NumberedName;
   readonly replaces?: ReplaceOfferView;
   readonly replaced?: ReplacedCopiesView;
@@ -891,6 +900,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   dropTrackEnd(): boolean;
   previewTrackLoop(key: string | null): void;
   closeTrackLoop(key: string | null, eventTimeMs: number): void;
+  placeCrossingRamps(crossing: number, eventTimeMs: number): Promise<number>;
   deleteSelection(eventTimeMs: number): void;
   throwSelectedSwitches(eventTimeMs: number): void;
   removeTrain(index: number, eventTimeMs: number): void;
@@ -1443,6 +1453,31 @@ interface KeptRoadSnap {
   readonly view: RoadSnapView;
 }
 
+interface RampOutlines {
+  readonly crossings: ReadonlyArray<SuggestedCrossing>;
+  readonly markers: ReadonlyArray<EdgeMarker>;
+}
+
+const RAMP_OUTLINE_LDU = 4;
+const RAMP_OUTLINE_LIFT_LDU = 5;
+const RAMP_OUTLINE_HEIGHT_LDU = 2;
+
+function rampOutlineMarkers({ rect, undersideLdu }: SeatedRamp): ReadonlyArray<EdgeMarker> {
+  const minY = undersideLdu + RAMP_OUTLINE_LIFT_LDU;
+  const maxY = minY + RAMP_OUTLINE_HEIGHT_LDU;
+  const { minX, minZ, maxX, maxZ } = rect;
+  const edge = (x0: number, z0: number, x1: number, z1: number): EdgeMarker => ({
+    kind: "ramp",
+    box: { minX: x0, minY, minZ: z0, maxX: x1, maxY, maxZ: z1 },
+  });
+  return [
+    edge(minX, minZ, maxX, minZ + RAMP_OUTLINE_LDU),
+    edge(minX, maxZ - RAMP_OUTLINE_LDU, maxX, maxZ),
+    edge(minX, minZ, minX + RAMP_OUTLINE_LDU, maxZ),
+    edge(maxX - RAMP_OUTLINE_LDU, minZ, maxX, maxZ),
+  ];
+}
+
 interface MetRoads {
   readonly surface: RoadSurface;
   readonly x: number;
@@ -1452,6 +1487,20 @@ interface MetRoads {
   readonly placedRoads: PlacedRoads;
   readonly placedVersion: number;
   readonly partners: ReadonlyArray<RoadPartnerView>;
+}
+
+function rampPose(placeable: Placeable, refId: number, ramp: SeatedRamp): PlacementPose | null {
+  const { matrices } = placeable.partTransforms;
+  const cos = rot90Cos(ramp.rot);
+  const sin = rot90Sin(ramp.rot);
+  const localX = matrices[3] ?? 0;
+  const localY = matrices[7] ?? 0;
+  const localZ = matrices[11] ?? 0;
+  const x = ramp.x - (cos * localX + sin * localZ);
+  const z = ramp.z - (-sin * localX + cos * localZ);
+  const yPlates = (ramp.y - localY) / PLATE_LDU;
+  if (!isLatticePose(x, z, 0) || !Number.isInteger(yPlates)) return null;
+  return { refId, colorId: 0, x, z, yPlates, rot: ramp.rot };
 }
 
 function stepPlatesOf(meeting: RoadMeeting, row: number): number | null {
@@ -2222,6 +2271,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly roadFit = new RoadFit();
   private readonly roadMeeting = new RoadMeeting();
   private metRoads: MetRoads | null = null;
+  private rampOutlines: RampOutlines | null = null;
   private readonly noteNeighbours: PlacedModel[] = [];
   private readonly restingModels: PlacedModel[] = [];
   private readonly tileModels: PlacedModel[] = [];
@@ -2664,6 +2714,7 @@ export class Editor implements IEditor, IEditedWorld {
       reason: null,
       report: null,
       studio: null,
+      offLattice: NO_OFF_LATTICE_PARTS,
     } as const;
     if (announced) this.update({ modelImport: importing });
     try {
@@ -2702,6 +2753,7 @@ export class Editor implements IEditor, IEditedWorld {
           studio: outcome.studio,
           status: "placeable",
           item: outcome.item.id,
+          offLattice: this.offLatticeOf(imported, outcome),
         };
         this.recordReport(reported);
         this.addImportedItem(outcome.item, outcome.credit, announced ? reported : null);
@@ -2909,7 +2961,10 @@ export class Editor implements IEditor, IEditedWorld {
         const { report, studio } = checked;
         if (recorded) this.recordReport({ ...recorded, status: "placeable", report, studio });
         if (ours) {
-          this.update({ modelImport: { ...current, status: "placeable", report, studio } });
+          const offLattice = this.offLatticeOf(checked.placeable, checked);
+          this.update({
+            modelImport: { ...current, status: "placeable", report, studio, offLattice },
+          });
         }
         break;
       }
@@ -2920,8 +2975,13 @@ export class Editor implements IEditor, IEditedWorld {
           this.recordReport({ ...recorded, status: "check-failed", reason, report, studio });
         }
         if (ours) {
+          const { instanceReference } = checked;
+          const offLattice =
+            report && instanceReference
+              ? this.offLatticeOf(pending, { report, instanceReference })
+              : current.offLattice;
           this.update({
-            modelImport: { ...current, status: "check-failed", reason, report, studio },
+            modelImport: { ...current, status: "check-failed", reason, report, studio, offLattice },
           });
         }
         break;
@@ -2936,6 +2996,15 @@ export class Editor implements IEditor, IEditedWorld {
       studs: this.placed.studTotals(),
       hover: this.hoverView(),
     });
+  }
+
+  private offLatticeOf(
+    placeable: Placeable | null | undefined,
+    imported: ImportedReferences,
+  ): ReadonlyArray<OffLatticePart> {
+    const tables = placeable && this.connectorTables.loaded(placeable);
+    if (!placeable || !tables) return NO_OFF_LATTICE_PARTS;
+    return offLatticeParts(placeable, tables.tables, this.catalog.parts(), imported);
   }
 
   private studsLanded(pending: Placeable, checked: Placeable): void {
@@ -3037,6 +3106,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.pushUnsupported();
     this.reportClearance();
     this.trackWorld.refreshCrossings();
+    this.showMarkers();
   }
 
   private forgetLayout(): void {
@@ -3045,6 +3115,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.plans.setLowClearance(NO_LOW_CLEARANCE, NO_LOW_CLEARANCE, "");
     }
     this.trackWorld.refreshCrossings();
+    this.showMarkers();
   }
 
   private reportClearance(): void {
@@ -3154,6 +3225,50 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
+  async placeCrossingRamps(crossing: number, eventTimeMs: number): Promise<number> {
+    const suggested = this.trackWorld.crossings()[crossing];
+    if (!suggested || suggested.ramps.length === 0 || this.state.readOnly) return 0;
+    if (this.layers.activeLayerRefusal() !== null) return 0;
+    const refs = new Map<string, number | null>();
+    for (const { part } of suggested.ramps) {
+      if (!refs.has(part)) refs.set(part, await this.rampRef(part));
+    }
+    if (this.trackWorld.crossings()[crossing] !== suggested) return 0;
+    const requests: Array<{ readonly placement: null; readonly to: TaggedPose }> = [];
+    for (const ramp of suggested.ramps) {
+      const refId = refs.get(ramp.part) ?? null;
+      const placeable = refId === null ? undefined : this.catalog.placeables()[refId];
+      const pose = refId !== null && placeable ? rampPose(placeable, refId, ramp) : null;
+      if (!placeable || !pose) continue;
+      const layered = this.asNewPlacement(pose);
+      const check: ModelCheck = {
+        models: [{ model: null, placeable, pose: layered, component: 0 }],
+        exempt: NO_MODELS,
+        placedRoads: this.placedRoads,
+        trackSkip: NO_TRACK_SKIP,
+      };
+      if (this.modelRefusal(check, [layered]) === null)
+        requests.push({ placement: null, to: layered });
+    }
+    if (requests.length === 0) return 0;
+    this.show(this.history.commit("place", requests, NO_TRACK_CHANGE), eventTimeMs);
+    return requests.length;
+  }
+
+  private async rampRef(part: string): Promise<number | null> {
+    const facts = this.trackWorld.crossingRampPart(part);
+    if (!facts) return null;
+    const name = this.catalog.colors().nameOfCode(facts.colorCode) ?? String(facts.colorCode);
+    const file = libraryPartFile(
+      { id: part.replace(/^ldraw:/u, ""), title: facts.title },
+      { code: facts.colorCode, name, rgb: "" },
+    );
+    const added = await this.session.addModelFile(file, "quiet");
+    if (added.kind === "refused") return null;
+    await (this.studsLanding.get(added.item) ?? Promise.resolve());
+    return this.catalog.itemRefId(added.item);
+  }
+
   private pushUnsupported(): void {
     const unsupported = this.trackWorld.unsupported();
     this.plans.setUnsupported(unsupported.laid, this.facts.unsupported, unsupported.carriers);
@@ -3185,7 +3300,13 @@ export class Editor implements IEditor, IEditedWorld {
 
   async importLayoutFile(file: ModelFileInput): Promise<boolean> {
     if (this.state.readOnly) return false;
-    const layout = { file: file.name, item: null, report: null, studio: null } as const;
+    const layout = {
+      file: file.name,
+      item: null,
+      report: null,
+      studio: null,
+      offLattice: NO_OFF_LATTICE_PARTS,
+    } as const;
     this.update({ modelImport: { ...layout, status: "importing", reason: null } });
     const parts = await this.catalog.layoutParts(file.name, file.bytes).catch(errorText);
     if (typeof parts === "string") {
@@ -6050,7 +6171,19 @@ export class Editor implements IEditor, IEditedWorld {
       this.state.showJoins && !this.playView
         ? this.liveRoads.report.segments.map((segment) => this.joinMarkerOf(segment))
         : [];
-    this.backend.setMarkers(joins);
+    const ramps = this.playView ? [] : this.rampMarkers();
+    this.backend.setMarkers(ramps.length === 0 ? joins : [...joins, ...ramps]);
+  }
+
+  private rampMarkers(): ReadonlyArray<EdgeMarker> {
+    const crossings = this.trackWorld.crossings();
+    if (this.rampOutlines?.crossings !== crossings) {
+      this.rampOutlines = {
+        crossings,
+        markers: crossings.flatMap(({ ramps }) => ramps.flatMap(rampOutlineMarkers)),
+      };
+    }
+    return this.rampOutlines.markers;
   }
 
   private joinMarkerOf(segment: RoadEdgeSegment): EdgeMarker {
