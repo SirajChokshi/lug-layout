@@ -22,6 +22,7 @@ import {
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { Session } from "node:inspector/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import type { IEditor } from "../edit/editor.ts";
@@ -62,7 +63,10 @@ import type { IModelImporter } from "../import/worker-model-importer.ts";
 import type { ICommandPaletteSearch } from "../commands/command-palette-search.ts";
 import type { ImportResult, LayoutPart, RollingDiagnosticsRows, StudioSource } from "@brr/import";
 import type { BundleLod } from "@brr/schema/bundle";
-import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
+import {
+  declareOutsideParts,
+  InThreadModelImporter,
+} from "../import/in-thread-importer.test-support.ts";
 
 const TRACK_ITEM_ID = trackToolId("ldraw:74746");
 
@@ -100,10 +104,8 @@ const PUBLISHED_MANIFEST = `manifest.${PUBLISHED_KEY}.json`;
 const CATALOG_WORKER = "https://catalog.test";
 const PALETTE_FILE = new URL("../../../../tools/asset-pipeline/palette.json", import.meta.url);
 const PINNED_OMR = new URL("../../../../.cache/omr/", import.meta.url);
-const MY_WAGONS = new URL(
-  "../../../import/test-data/my-container-and-tank-wagons.ldr",
-  import.meta.url,
-);
+const MY_WAGONS_FILE = declareOutsideParts("my-container-and-tank-wagons.ldr", ["ldraw:3048a"]);
+const MY_WAGONS = new URL(`../../../import/test-data/${MY_WAGONS_FILE}`, import.meta.url);
 
 class BundleDirectoryFetcher implements IAssetFetcher {
   readonly paths: string[] = [];
@@ -178,7 +180,12 @@ class HeadlessBackend implements ISceneBackend {
     this.aimZ = z;
   }
   rayThrough(_ndcX: number, _ndcY: number, out: Float64Array): void {
-    out.set([this.aimX, RAY_HEIGHT_LDU, this.aimZ, 0, -1, 0]);
+    out[0] = this.aimX;
+    out[1] = RAY_HEIGHT_LDU;
+    out[2] = this.aimZ;
+    out[3] = 0;
+    out[4] = -1;
+    out[5] = 0;
   }
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -999,7 +1006,7 @@ describe("parts library", () => {
       refused: {
         part: BRICK_2_X_4,
         color: RED,
-        reason: `model import failed: ${WORKER_UNREACHABLE}`,
+        reason: `Couldn't import 3001 Brick 2 x 4 in Red.ldr: ${WORKER_UNREACHABLE}.`,
       },
     });
   }, 120_000);
@@ -1068,7 +1075,9 @@ describe("on-demand sets", () => {
     expect(importer.files).toEqual([
       { name: `${set.number} ${set.name}.mpd`, text: bytes.toString("utf8") },
     ]);
-    expect(placer.view().refused?.reason).toBe(`model import failed: ${WORKER_UNREACHABLE}`);
+    expect(placer.view().refused?.reason).toBe(
+      `Couldn't import ${set.number} ${set.name}.mpd: ${WORKER_UNREACHABLE}.`,
+    );
   }, 120_000);
 
   it("names an imported file after the set whose model the index pins at its bytes, lists it once in the palette, and stops offering it under More sets", async () => {
@@ -1119,4 +1128,70 @@ describe("on-demand sets", () => {
     expect(search.snapshot().omrSets?.hits).toEqual([]);
     expect(shownItems(search)).toEqual([importRef(sha256)]);
   }, 120_000);
+});
+
+const HOVER_SWEEP_STEPS = 240;
+const HOVER_STEP_LDU = { x: 7, z: 3 };
+const WARM_UP_HOVER_MOVES = 30_000;
+const MEASURED_HOVER_MOVES = 20_000;
+const ALLOCATION_SAMPLING_BYTES = 1_024;
+const MOST_LIBRARY_BYTES_PER_HOVER_MOVE = 32;
+
+interface AllocationNode {
+  readonly selfSize: number;
+  readonly children: ReadonlyArray<AllocationNode>;
+}
+
+function bytesIn(node: AllocationNode): number {
+  return node.children.reduce((sum, child) => sum + bytesIn(child), node.selfSize);
+}
+
+function hoverAcrossTheGround(editor: IEditor, backend: HeadlessBackend, moves: number): void {
+  for (let move = 0; move < moves; move++) {
+    const along = move % (2 * HOVER_SWEEP_STEPS);
+    const step =
+      (along < HOVER_SWEEP_STEPS ? along : 2 * HOVER_SWEEP_STEPS - along) - HOVER_SWEEP_STEPS / 2;
+    backend.aim(step * HOVER_STEP_LDU.x, step * HOVER_STEP_LDU.z);
+    editor.pointerMove(0, 0);
+  }
+}
+
+async function bytesPerHoverMove(editor: IEditor, backend: HeadlessBackend): Promise<number> {
+  hoverAcrossTheGround(editor, backend, WARM_UP_HOVER_MOVES);
+  const session = new Session();
+  session.connect();
+  await session.post("HeapProfiler.enable");
+  await session.post("HeapProfiler.startSampling", {
+    samplingInterval: ALLOCATION_SAMPLING_BYTES,
+    includeObjectsCollectedByMajorGC: true,
+    includeObjectsCollectedByMinorGC: true,
+  });
+  hoverAcrossTheGround(editor, backend, MEASURED_HOVER_MOVES);
+  const { profile } = await session.post("HeapProfiler.stopSampling");
+  session.disconnect();
+  return bytesIn(profile.head) / MEASURED_HOVER_MOVES;
+}
+
+describe("hovering with the library open", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("moves the pointer across the ground allocating no more with the library open than without it, sampled by V8's heap profiler", async () => {
+    const { container, editor, backend } = await startEditor();
+    const hoveredCells = new Set<string>();
+    const unsubscribe = editor.subscribe(() => {
+      const hover = editor.snapshot().hover;
+      if (hover) hoveredCells.add(`${hover.x},${hover.z}`);
+    });
+    hoverAcrossTheGround(editor, backend, HOVER_SWEEP_STEPS);
+    unsubscribe();
+
+    const closed = await bytesPerHoverMove(editor, backend);
+    container.get(PALETTE_SEARCH);
+    const open = await bytesPerHoverMove(editor, backend);
+
+    expect(hoveredCells.size).toBeGreaterThan(HOVER_SWEEP_STEPS / 4);
+    expect(open - closed).toBeLessThan(MOST_LIBRARY_BYTES_PER_HOVER_MOVE);
+  });
 });

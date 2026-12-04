@@ -171,14 +171,16 @@ import {
   InThreadModelImporter,
   pinnedMirror,
   pinnedOmrModel,
+  declareOutsideParts,
   servedConnectors,
+  type OutsidePart,
 } from "../import/in-thread-importer.test-support.ts";
 import { InThreadSim } from "../sim/in-thread-sim.test-support.ts";
 import { LAYOUT_PROTOCOL, TRACK_SEGMENT, WRITE_ADD, type PlanDelta } from "@brr/domain";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import type { BomScope } from "../bom/bom-service.ts";
 import type { ShoppingGroup } from "../bom/shopping-list.ts";
-import type { PlaceableConnectorTables } from "../connect/connector-tables.ts";
+import type { IConnectorTables, PlaceableConnectorTables } from "../connect/connector-tables.ts";
 import { loadCatalogItem } from "../catalog/catalog-item.test-support.ts";
 import { chainedPoses, instancesAt } from "../connect/track-instances.test-support.ts";
 import { rampChunkKey } from "./crossing-ramps.ts";
@@ -189,7 +191,11 @@ import type { IAnnotationService } from "../notes/annotation-service.ts";
 import { DEFAULT_TABLE_HEIGHT_MM, type IPlanService } from "../plan/plan-service.ts";
 import type { SheetDownload } from "../plan/plan-sheet-service.ts";
 import type { SheetFile } from "../sheets/sheet-document.ts";
-import { UNCHECKED_PLAN_RULES } from "../plan/plan-verdict.ts";
+import {
+  UNCHECKED_PLAN_RULES,
+  blockingIssueCount,
+  buildableAsPlanned,
+} from "../plan/plan-verdict.ts";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
 import { onePixelGlyph } from "./plan-scene.test-support.ts";
 import type { TrackEndView, TrackRouteView } from "./track-drawing.ts";
@@ -932,10 +938,8 @@ it("draws an oval of 6-wide plastic track with its own tool, every end joined ex
   expect(new Set(nineVolt.map((piece) => piece.ref))).toEqual(new Set(["ldraw:74746"]));
 }, 120_000);
 
-const MY_WAGONS = new URL(
-  "../../../import/test-data/my-container-and-tank-wagons.ldr",
-  import.meta.url,
-);
+const MY_WAGONS_FILE = declareOutsideParts("my-container-and-tank-wagons.ldr", ["ldraw:3048a"]);
+const MY_WAGONS = new URL(`../../../import/test-data/${MY_WAGONS_FILE}`, import.meta.url);
 
 function isCurve(route: TrackRouteView): boolean {
   return (route.to.heading - route.from.heading + ZETA16_ORDER) % ZETA16_ORDER !== ZETA16_ORDER / 2;
@@ -1367,6 +1371,30 @@ const HOPPER = "omr:10017-1";
 const FREIGHT_STATION = new URL("../../../import/test-data/4557-1.mpd", import.meta.url);
 const MY_ODD_PARTS = new URL("../../../import/test-data/my-odd-parts.ldr", import.meta.url);
 const MY_OLD_MINIFIG = new URL("../../../import/test-data/my-old-minifig.ldr", import.meta.url);
+const FREIGHT_STATION_COMPILED_OUTSIDE_PARTS = ["3828", "3829a"];
+const FREIGHT_STATION_UNPINNED_OUTSIDE_PARTS = [
+  "2348b",
+  "2349a",
+  "2435",
+  "30007",
+  "30259",
+  "30260p01",
+  "3127a",
+  "3639",
+  "3640",
+  "3707",
+  "3738",
+  "4597",
+  "6016",
+  "6157",
+  "6538b",
+];
+const CREDITED_OUTSIDE_PARTS: ReadonlyArray<OutsidePart> = [
+  ...[...FREIGHT_STATION_COMPILED_OUTSIDE_PARTS, ...FREIGHT_STATION_UNPINNED_OUTSIDE_PARTS].map(
+    (part) => ({ file: "4557-1.mpd", part: `ldraw:${part}` }),
+  ),
+  { file: "my-odd-parts.ldr", part: "ldraw:79759" },
+];
 
 const CREDITS_HEADINGS = new Set([
   "LDraw Official Model Repository models",
@@ -1403,7 +1431,7 @@ it("credits every imported file a world archive or plan file carries, with the l
           new InThreadModelImporter(
             bound.get(PART_BUNDLE_LOADER),
             servedConnectors(bound.get(PART_BUNDLE_LOADER)),
-          ),
+          ).declaringOutsideParts(CREDITED_OUTSIDE_PARTS),
         ),
   );
   const plans = container.get(PLAN_SERVICE);
@@ -1443,13 +1471,30 @@ it("credits every imported file a world archive or plan file carries, with the l
       "    Authors: TotalyWicked [TotalyWicked]",
       "    License: Redistributable under CCAL version 2.0 : see CAreadme.txt",
       "    Custom parts, compiled from this file and drawn only on the device that opens it:",
-      "      4557 - ls60.dat: !LEOCAD MODEL BACKGROUND GRADIENT 0 0 0.74902 1 1 1, by Larry Pieniazek, Redistributable under CCAL version 2.0 : see CAreadme.txt",
+      "      4557 - ls60.dat: 4557 - LS60.dat, by Larry Pieniazek, Redistributable under CCAL version 2.0 : see CAreadme.txt",
       "    LDraw library parts compiled for this file, outside the bundle. Modified from LDraw: sub-files flattened, BFC winding resolved, studs extracted, converted to +Y up:",
+      "      parts/2348b.dat: Glass for Hinge Car Roof 4 x 4 Sunroof with Ridges, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/2349a.dat: Hinge Car Roof 4 x 4 Sunroof without Ledges, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/2435.dat: Plant Tree Pyramidal 3 x 3 x 4, by Ildefonso Zanette [izanette], Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt",
+      "      parts/30007.dat: =Panel 1 x 4 x 3 with Hollow Studs, by Steve Bliss [sbliss], Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/30259.dat: ~Roadsign Clip-on 2.2 x 2.667 Triangular (Obsolete), by John Van Zwieten [jvan], Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt",
+      "      parts/30260p01.dat: Roadsign Clip-on 2 x 2 Octagonal w/ Red Stop Sign Pattern, by Franklin W. Cain [fwcain], Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/3127a.dat: Plate 1 x 2 with Crane Hook Left, by Steve Bliss [sbliss], Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/3639.dat: Hinge Plate 2 x 4 with Articulated Joint - Male, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/3640.dat: Hinge Plate 2 x 4 with Articulated Joint - Female, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/3707.dat: Technic Axle 8, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/3738.dat: Technic Plate 2 x 8 with Holes, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
       "      parts/3828.dat: ~Car Steering Wheel, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
       "      parts/3829a.dat: ~Car Steering Wheel Stand, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/4597.dat: Cockpit 6 x 6, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/6016.dat: Bar 1 x 4 x 3 Window, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/6157.dat: Plate 2 x 2 with 2 Wheel Pins Extended without Wishbones, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/6538b.dat: Technic Axle Joiner Offset, by Steve Bliss [sbliss], Licensed under CC BY 4.0 : see CAreadme.txt",
       "  my-odd-parts.ldr (sha256 fb276ce1115c5511c309cb34368b280a759cdcef20402bdcba17a53f9c8e4fb8)",
       "    Authors: Siraj Chokshi's exports pass (lug-layout)",
       "    License: Licensed under CC BY 4.0 : see CAreadme.txt",
+      "    LDraw library parts compiled for this file, outside the bundle. Modified from LDraw: sub-files flattened, BFC winding resolved, studs extracted, converted to +Y up:",
+      "      parts/79759.dat: Baseplate 8 x 8 with Sharp Corners, by Magnus Forsberg [MagFors], Licensed under CC BY 4.0 : see CAreadme.txt",
     ],
   };
   expect(world.ok && credited(world.value.credits)).toEqual(expected);
@@ -1484,7 +1529,7 @@ it("names the trains a kit or a plan file leaves behind where they stand, and th
   drawOval(editor, backend);
   await loadCatalogItem(catalog, LOCOMOTIVE);
   await editor.importModelFile({
-    name: "my-container-and-tank-wagons.ldr",
+    name: MY_WAGONS_FILE,
     bytes: await readFile(MY_WAGONS),
   });
   const wagons = editor.snapshot().modelImport?.item ?? "";
@@ -1549,7 +1594,6 @@ it("names a train standing on the track a selected model carries when that model
   );
 }, 240_000);
 
-const MY_WAGONS_FILE = "my-container-and-tank-wagons.ldr";
 const LOCOMOTIVE_RECORD = /\/model-10133-1\.[0-9a-f]{16}\.json$/u;
 
 async function worldFileWithTrains(sets: ReadonlyArray<string>): Promise<Uint8Array> {
@@ -1820,7 +1864,9 @@ function userFileWithOwnPart(name: string, partLicense: string | null): Uint8Arr
 }
 
 async function importUserFile(editor: IEditor, name: string, bytes: Uint8Array): Promise<string> {
-  expect(await editor.importModelFile({ name, bytes })).toBe(true);
+  if (!(await editor.importModelFile({ name, bytes }))) {
+    throw new Error(`${name} wasn't imported: ${editor.snapshot().fileError}`);
+  }
   await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
   const item = editor.snapshot().modelImport?.item;
   if (!item) throw new Error(`${name} didn't import`);
@@ -2456,11 +2502,18 @@ function startImportingEditor(
     new MemoryRepository(archives),
   models: ReadonlyArray<string> = [],
   mirror?: FetchFunction,
+  outsideParts: ReadonlyArray<OutsidePart> = [],
 ) {
   return startEditor([...models], new BundleDirectoryFetcher(), [], (bound) => {
     bound
       .rebind(MODEL_IMPORTER)
-      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER), undefined, mirror));
+      .toConstantValue(
+        new InThreadModelImporter(
+          bound.get(PART_BUNDLE_LOADER),
+          undefined,
+          mirror,
+        ).declaringOutsideParts(outsideParts),
+      );
     const archives = bound.get(WORLD_REPOSITORY);
     bound.rebind(WORLD_REPOSITORY).toConstantValue(repository(archives));
   });
@@ -5369,6 +5422,121 @@ it("joins road plates to a user's street of a road plate, a grass baseplate and 
   });
 }, 120_000);
 
+const USERS_SIDEWALK = [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  ...[-280, -200, -120, -40, 40, 120, 200, 280].map(
+    (x) => `1 71 ${x} -8 300 1 0 0 0 1 0 0 0 1 87079.dat`,
+  ),
+];
+
+const USERS_COTTAGE = [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3867.dat",
+  "1 15 -40 -24 -60 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 15 40 -24 -60 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 4 -40 -48 -60 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 4 40 -48 -60 1 0 0 0 1 0 0 0 1 3001.dat",
+];
+
+async function heldRoadAt(
+  editor: IEditor,
+  backend: HeadlessBackend,
+  frame: () => Promise<void>,
+  item: string,
+  [x, z, rot]: readonly [number, number, number],
+) {
+  await chosen(editor, item);
+  backend.aim(-20_000, -20_000);
+  editor.pointerMove(0, 0);
+  for (let turn = 0; turn < 4 && editor.snapshot().ghostRot !== rot; turn++) editor.rotate(0, 1);
+  backend.aim(x, z);
+  editor.pointerMove(0, 0);
+  const pose = (await settledHover(editor, frame))?.placement?.pose;
+  const feedback = placementFeedback(editor.snapshot());
+  return {
+    pose: pose ? [pose.x, pose.z, pose.rot] : null,
+    tone: feedback?.tone ?? null,
+    ghost: backend.verdict?.tone ?? null,
+    road: (feedback?.lines ?? [])
+      .filter((line) => line.kind === "road" || line.kind === "road-issue")
+      .map(lineText),
+  };
+}
+
+it("tells a held road plate it sits flush a plate below a user's own tiled sidewalk, and that its road dead-ends against a user's cottage with no flat top at all", async () => {
+  const { editor, backend, frame } = await startImportingEditor();
+  const place = placer(editor, backend);
+  const sidewalk = await importUserFile(
+    editor,
+    "my-sidewalk.ldr",
+    userRoadFile("my-sidewalk.ldr", USERS_SIDEWALK),
+  );
+  const cottage = await importUserFile(
+    editor,
+    "my-cottage.ldr",
+    userRoadFile("my-cottage.ldr", USERS_COTTAGE),
+  );
+  await place(sidewalk, 320, 320);
+  await place(cottage, 2560, 2560);
+  const { refs, placements } = editor.dump();
+  const at = placements.refId.findIndex((ref) => refs[ref] === cottage);
+  const cottageX = placements.x[at] ?? 0;
+  const roadEndZ = (placements.z[at] ?? 0) - 160 - 320;
+  const road = "ldraw:44336p04@72";
+
+  expect({
+    alongTheSidewalk: await heldRoadAt(editor, backend, frame, road, [320, -320, 1]),
+    endOnToTheCottage: await heldRoadAt(editor, backend, frame, road, [cottageX, roadEndZ, 0]),
+  }).toEqual({
+    alongTheSidewalk: {
+      pose: [320, -320, 1],
+      tone: "fits",
+      ghost: "fits",
+      road: ["Flush with my-sidewalk.ldr along 32 studs, its edge a plate higher"],
+    },
+    endOnToTheCottage: {
+      pose: [cottageX, roadEndZ, 0],
+      tone: "warns",
+      ghost: "warns",
+      road: ["Road or sidewalk dead-ends against my-cottage.ldr on 16 studs"],
+    },
+  });
+}, 120_000);
+
+it("warns on the chip and the ghost while a held road piece's road dead-ends against a road end or doesn't line up with it, and says the road continues once a piece joins it", async () => {
+  const { editor, backend, frame } = await startEditor([]);
+  await placer(editor, backend)("ldraw:44336p04@72", 0, 0);
+  const southOfIt = (item: string, rot: number) =>
+    heldRoadAt(editor, backend, frame, item, [0, 640, rot]);
+
+  expect({
+    curveAway: await southOfIt("ldraw:44342p02@72", 0),
+    dualCarriageway: await southOfIt("ldraw:30225b@72", 0),
+    straight: await southOfIt("ldraw:44336p04@72", 0),
+  }).toEqual({
+    curveAway: {
+      pose: [0, 640, 0],
+      tone: "warns",
+      ghost: "warns",
+      road: ["Road or sidewalk dead-ends against 44336p04 32×32 on 20 studs"],
+    },
+    dualCarriageway: {
+      pose: [0, 640, 0],
+      tone: "warns",
+      ghost: "warns",
+      road: [
+        "Road edge doesn't line up with 44336p04 32×32 on 4 studs: another width or curb",
+        "Road or sidewalk continues into 44336p04 32×32 on 16 studs",
+      ],
+    },
+    straight: {
+      pose: [0, 640, 0],
+      tone: "fits",
+      ghost: "fits",
+      road: ["Road or sidewalk continues into 44336p04 32×32 on 20 studs"],
+    },
+  });
+}, 120_000);
+
 const PLATE_ON_BASEPLATE = [
   "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
   "1 72 -160 -16 160 1 0 0 0 1 0 0 0 1 69958.dat",
@@ -7338,6 +7506,31 @@ it("keeps one file's import failure on show while a builder imports another file
   });
 }, 120_000);
 
+it("names a builder's file when it imports but can't be stored on this device, and keeps it placeable in this tab", async () => {
+  const { editor, backend, container } = await startImportingEditor(
+    (archives) => new FileRefusingRepository(archives),
+  );
+  const notices = container.get(NOTICES);
+  const wall = await importUserFile(
+    editor,
+    "my-wall.ldr",
+    usersBricks("my-wall.ldr", ["1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat"]),
+  );
+  await vi.waitFor(() => expect(editor.snapshot().fileError).not.toBeNull());
+  const placed = await placer(editor, backend)(wall, 0, 0);
+
+  const unstored =
+    "my-wall.ldr was added, but it couldn't be stored on this device (this browser's storage for the site is full), so this world can't reopen with it after a reload. Export the world while this tab holds it.";
+  expect({
+    fileError: editor.snapshot().fileError,
+    errors: notices
+      .notices()
+      .filter((notice) => notice.tone === "error")
+      .map((notice) => notice.text),
+    placed: placed.placements,
+  }).toEqual({ fileError: unstored, errors: [unstored], placed: 1 });
+}, 120_000);
+
 const MY_TRACK_MODULE = "my-track-module.ldr";
 
 function trackModuleIn(color: number): Uint8Array {
@@ -8845,6 +9038,59 @@ it.each([
   120_000,
 );
 
+const PLATE_EDGE_TRACK_Z = 240;
+const INNER_TRACK_Z = 200;
+
+it.each([
+  {
+    what: "the plate's edge studs it would mate are clear of the track, so it settles on them",
+    trackZ: INNER_TRACK_Z,
+    shown: [
+      [0, 320, 0, true, null],
+      [0, 320, 0, true, null],
+      [40, 320, 0, true, null],
+    ],
+  },
+  {
+    what: "the track runs along the plate's edge, so it stays where it's held on the bare table",
+    trackZ: PLATE_EDGE_TRACK_Z,
+    shown: [
+      [0, 340, 0, true, null],
+      [0, 360, 0, true, null],
+      [40, 340, 0, true, null],
+    ],
+  },
+])(
+  "a brick held on the bare table beside a baseplate with track on it is never pulled onto a pose the track refuses: $what",
+  async ({ trackZ, shown }) => {
+    const { editor, backend, catalog, frame } = await startEditor(
+      [USER_BRICK],
+      new BundleDirectoryFetcher(),
+      [USER_BRICK],
+    );
+    await loadCatalogItem(catalog, HELD_BRICK);
+    await placer(editor, backend)(BASEPLATE, 0, 0);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-320, trackZ], [320, trackZ]);
+    const hovers = [];
+    for (const [x, z] of [
+      [0, 340],
+      [0, 360],
+      [40, 345],
+    ] as const) {
+      await chosen(editor, HELD_BRICK);
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      const hover = await settledHover(editor, frame);
+      const pose = hover?.placement?.pose;
+      hovers.push([pose?.x, pose?.z, pose?.yPlates, hover?.placement?.accepted, hover?.refusal]);
+    }
+
+    expect(hovers).toEqual(shown);
+  },
+  120_000,
+);
+
 const MY_MODULE_FILE = "my-module.ldr";
 
 function myModuleOnItsOwnBaseplate(): Uint8Array {
@@ -9003,17 +9249,26 @@ const MY_FIXED_TRACK_MODULE = "my-track-module-fixed.ldr";
 const MY_MILS_STRAIGHT = "my-mils-straight.ldr";
 const MY_MILS_CORNER = "my-mils-corner.ldr";
 const milsRoot = new URL("../../../test-fixtures/mils/", import.meta.url);
+const MILS_DECK_PLATE = "ldraw:91405";
 
 async function milsModule(editor: IEditor, file: string): Promise<string> {
-  return importUserFile(editor, file, await readFile(new URL(file, milsRoot)));
+  return importUserFile(
+    editor,
+    declareOutsideParts(file, [MILS_DECK_PLATE]),
+    await readFile(new URL(file, milsRoot)),
+  );
 }
 
-function startMilsEditor() {
+function startMilsEditor(outsideParts: ReadonlyArray<OutsidePart> = []) {
   return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     const loader = bound.get(PART_BUNDLE_LOADER);
     bound
       .rebind(MODEL_IMPORTER)
-      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+      .toConstantValue(
+        new InThreadModelImporter(loader, servedConnectors(loader)).declaringOutsideParts(
+          outsideParts,
+        ),
+      );
   });
 }
 const CHAIN_ROW_Z = 320;
@@ -9164,16 +9419,21 @@ it.each([
       await loadCatalogItem(catalog, GREEN_GROCER);
       return GREEN_GROCER;
     },
+    meets: {
+      beyondReach: ["Flush with 3811 32×32 along 58 studs, at a step"],
+      offACell: ["Flush with 3811 32×32 along 122 studs, at a step"],
+    },
     track: "",
   },
   {
     name: "my own track module, an .ldr of a 3811 with track and Technic bricks on it,",
     hold: (editor: IEditor) => milsModule(editor, MY_FIXED_TRACK_MODULE),
+    meets: { beyondReach: [], offACell: [] },
     track: " · track joins at 0 of 2 ends",
   },
 ])(
   "$name held a stud or two off a cell of filled 3811s takes the nearest pose whose lifted plates its own lowest layer covers, leaving no bare table, and held beyond magnetic reach of one lifts what lies under the cursor",
-  async ({ hold, track }) => {
+  async ({ hold, meets, track }) => {
     const { editor, backend, catalog, frame } = await startEditor(
       [GREEN_GROCER.slice("omr:".length)],
       new BundleDirectoryFetcher(),
@@ -9201,8 +9461,14 @@ it.each([
     const clicked = await place(held, 20, 40);
 
     expect({ beyondReach, offACell, clicked, poses: posesOf(editor) }).toEqual({
-      beyondReach: { at: [100, 0], hint: `Magnetic · 0° · Click replaces 2 plates${track}` },
-      offACell: { at: [0, 0], hint: `Magnetic · 0° · Click replaces 1 plate${track}` },
+      beyondReach: {
+        at: [100, 0],
+        hint: ["Magnetic · 0° · Click replaces 2 plates", ...meets.beyondReach].join(" · ") + track,
+      },
+      offACell: {
+        at: [0, 0],
+        hint: ["Magnetic · 0° · Click replaces 1 plate", ...meets.offACell].join(" · ") + track,
+      },
       clicked: { placements: FILLED_TABLE.length, refusedClicks: 0, reason: null },
       poses: [
         `${held} 0,0 y0`,
@@ -9215,7 +9481,7 @@ it.each([
   120_000,
 );
 
-const MY_MILS_PLAIN = "my-mils-plain.ldr";
+const MY_MILS_PLAIN = declareOutsideParts("my-mils-plain.ldr", [MILS_DECK_PLATE]);
 const MODULE_LDU = 32 * STUD;
 const TRACK_PIECE_LINE = /74746\.dat\s*$/u;
 
@@ -9282,7 +9548,15 @@ async function heldOverAFilledTable(hold: (editor: IEditor) => Promise<string>) 
 }
 
 it.each([
-  { name: "the 44336 road plate", hold: () => Promise.resolve(GREY_ROAD) },
+  {
+    name: "the 44336 road plate",
+    hold: () => Promise.resolve(GREY_ROAD),
+    hint: {
+      tone: "caution",
+      detail:
+        "Magnetic · 0° · Click replaces 1 plate · Road or sidewalk dead-ends against 3811 32×32 on 40 studs · Flush with 3811 32×32 along 64 studs, level with it",
+    },
+  },
   {
     name: "my own one-plate file, a white 3811 in an .ldr,",
     hold: (editor: IEditor) =>
@@ -9291,10 +9565,11 @@ it.each([
         MY_ONE_PLATE_FILE,
         new TextEncoder().encode("1 15 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat\n"),
       ),
+    hint: { tone: "place", detail: "Magnetic · 0° · Click replaces 1 plate" },
   },
 ])(
   "$name held exactly over a filled table's 3811 lifts that plate, its own underside covering all of it, and the click swaps it in with one undo step",
-  async ({ hold }) => {
+  async ({ hold, hint: expectedHint }) => {
     const { editor, held, place, table, hint, lifts } = await heldOverAFilledTable(hold);
     const clicked = await place(held, 0, 0);
     const swapped = posesOf(editor);
@@ -9302,7 +9577,7 @@ it.each([
 
     const neighbours = table.filter((pose) => pose !== `${BASEPLATE} 0,0 y0`);
     expect({ hint, lifts, clicked, swapped, undone: posesOf(editor) }).toEqual({
-      hint: { tone: "place", detail: "Magnetic · 0° · Click replaces 1 plate" },
+      hint: expectedHint,
       lifts: [`${BASEPLATE} 0,0`],
       clicked: { placements: FILLED_TABLE.length, refusedClicks: 0, reason: null },
       swapped: [`${held} 0,0 y0`, ...neighbours].toSorted(),
@@ -9325,7 +9600,9 @@ it("a 3857 16 x 32 baseplate held over a filled table's 3811, its underside cove
 }, 120_000);
 
 it("names a library part from outside the bundle by its own LDraw title: in the refusal of a baseplate held over my MILS straight module, and as a loose part in the parts list", async () => {
-  const { editor, backend, container, frame } = await startMilsEditor();
+  const { editor, backend, container, frame } = await startMilsEditor([
+    { file: "my-plate.ldr", part: MILS_DECK_PLATE },
+  ]);
   const module = await milsModule(editor, MY_MILS_STRAIGHT);
   const plate = await importUserFile(
     editor,
@@ -14765,6 +15042,101 @@ it("warns while track is drawn on from a user's own track file, extended or held
   });
 }, 120_000);
 
+const SEAM_LDU = 1120;
+const CLEAR_OF_SEAM_LDU = 1760;
+const BEFORE_SEAM_TABLE: LduRect = { minX: -640, minZ: -640, maxX: SEAM_LDU, maxZ: 640 };
+const AFTER_SEAM_TABLE: LduRect = { minX: SEAM_LDU, minZ: -640, maxX: 3520, maxZ: 640 };
+
+async function runDrawnAcrossASeam() {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const file = await importUserFile(
+    editor,
+    "my-9v-run.ldr",
+    userRoadFile("my-9v-run.ldr", twoStraightsAt(0)),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const { planId } = plans.drawTable(BEFORE_SEAM_TABLE);
+  plans.drawTable(AFTER_SEAM_TABLE);
+  const listed = (rule: string, verb: string) =>
+    plans
+      .issues(planId)
+      .filter((issue) => issue.rule === rule)
+      .map((issue) => issue.message.split(` ${verb}`)[0]);
+  const runEnd = ONE_STRAIGHT_LDU;
+  let drawing: string | null = null;
+  trackDrawer(editor, backend)(
+    [runEnd, 0],
+    [runEnd + STROKE_STRAIGHTS * ONE_STRAIGHT_LDU, 0],
+    () => {
+      drawing = toolHints(editor.snapshot()).detail;
+    },
+  );
+  return {
+    editor,
+    backend,
+    drawing,
+    acrossTheSeam: () => listed("trackSeam", "stands"),
+    overhanging: () => listed("trackOffTable", "overhangs"),
+  };
+}
+
+it("warns while track is drawn on from a user's own track file, or a switch is held into it, that a piece would cross a table seam off its joints, and the plan then lists exactly those pieces across it", async () => {
+  const { editor, backend, drawing, acrossTheSeam } = await runDrawnAcrossASeam();
+  const acrossAfterDrawing = acrossTheSeam();
+  editor.dropTrackEnd();
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
+  const clearOfSeam = heldDetail(editor, backend, [CLEAR_OF_SEAM_LDU, 0]);
+  const onSeam = heldDetail(editor, backend, [SEAM_LDU, 0]);
+  editor.click(0, 0, 0);
+
+  expect({ drawing, acrossAfterDrawing }).toEqual({
+    drawing: "1 piece would cross a seam",
+    acrossAfterDrawing: [expect.stringMatching(/^Train Track 9V Straight #/u)],
+  });
+  expect({ clearOfSeam, onSeam }).toEqual({
+    clearOfSeam: "replaces 2 pieces · 1 end open",
+    onSeam: "replaces 2 pieces · 1 end open; 1 piece would cross a seam",
+  });
+  expect(acrossTheSeam()).toEqual([expect.stringMatching(/^Train Track 9V Switch Right /u)]);
+}, 120_000);
+
+const BEHIND_THE_RUN_LDU = -240;
+const PAST_THE_TABLE_FRONT_LDU = 1120;
+
+it("with Smart track on, a stroke across the run drawn off a user's own track file at a table seam and on past the tables' front lays the catalog crossing in place of the straight there, and while drawing the hint says what it replaces, then how many pieces would overhang the tables and cross a seam, which the plan then lists exactly", async () => {
+  const { editor, backend, acrossTheSeam, overhanging } = await runDrawnAcrossASeam();
+  const before = laidRefs(editor);
+  let drawing: { title: string; detail: string | null } | null = null;
+  trackDrawer(editor, backend)(
+    [SEAM_LDU, BEHIND_THE_RUN_LDU],
+    [SEAM_LDU, PAST_THE_TABLE_FRONT_LDU],
+    () => {
+      const { title, detail } = toolHints(editor.snapshot());
+      drawing = { title, detail };
+    },
+  );
+  const laid = laidRefs(editor);
+
+  expect(editor.snapshot().track?.smart).toBe(true);
+  expect(drawing).toEqual({
+    title: "Laying 4 pieces",
+    detail: "replaces 1 piece; 1 piece would overhang the tables; 3 pieces would cross a seam",
+  });
+  expect({
+    crossings: laid.filter((ref) => ref === NINE_VOLT_CROSSING).length,
+    added: laid.length - before.length,
+  }).toEqual({ crossings: 1, added: 3 });
+  expect({ across: acrossTheSeam(), over: overhanging() }).toEqual({
+    across: [
+      "Train Track 9V Crossing #8",
+      "Train Track 9V Straight #9",
+      "Train Track 9V Straight #10",
+    ],
+    over: ["Train Track 9V Straight #10"],
+  });
+}, 120_000);
+
 const AWAY_FROM_THE_ENDS: PlanPoint = [200, 400];
 const BRICK_AHEAD_LDU = 720;
 
@@ -16743,6 +17115,117 @@ it("reports a reopened world's raised run as held by its piers as soon as it ope
   expect(editor.snapshot().mode).not.toBe("track");
 }, 180_000);
 
+interface PierEditorLoads {
+  readonly tables?: (inner: IConnectorTables, catalog: IPlaceableCatalog) => IConnectorTables;
+  readonly importer?: (inThread: IModelImporter) => IModelImporter;
+}
+
+function pierEditor(repository: MemoryRepository, loads: PierEditorLoads = {}) {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+    const inThread = new InThreadModelImporter(loader, records);
+    bound.rebind(MODEL_IMPORTER).toConstantValue(loads.importer?.(inThread) ?? inThread);
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+    const tables = bound.get(CONNECTOR_TABLES);
+    const catalog = bound.get(PLACEABLE_CATALOG);
+    bound.rebind(CONNECTOR_TABLES).toConstantValue(loads.tables?.(tables, catalog) ?? tables);
+  });
+}
+
+function planVerdict(plans: IPlanService, planId: string) {
+  return {
+    unmeasured: plans.unmeasuredCount(planId),
+    unsupported: plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "unsupported")
+      .map((issue) => issue.message),
+    blocking: blockingIssueCount(plans, planId),
+  };
+}
+
+function trackNotHeld(piece: number): string {
+  return `Train Track 9V Straight #${piece} isn't held: none of its anti-studs sits on a stud, and it doesn't stand on the bare table.`;
+}
+
+it("counts a reopened plan's raised track over a user's own pier as not measured yet, never as held, while the track's support parts and then the piers' stud seats load, and once they land gives each piece its real verdict: held on the user's pier, unsupported where its generated pier was taken away", async () => {
+  const repository = new MemoryRepository();
+  const first = await pierEditor(repository);
+  const place = placer(first.editor, first.backend);
+  for (const x of [-32, 0, 32]) {
+    for (const z of [-32, 0, 32]) await place(BASEPLATE, x * STUD, z * STUD);
+  }
+  await first.editor.importModelFile({
+    name: "my-viaduct-pier.ldr",
+    bytes: new TextEncoder().encode(MY_PIER),
+  });
+  const mine = first.editor.snapshot().modelImport?.item ?? "";
+  placerNow(first.editor, first.backend)(mine, -8 * STUD, 0);
+  first.editor.chooseItem(TRACK_ITEM_ID);
+  first.editor.raiseTrack(PIER_PLATES);
+  await layRaised(first.editor, first.backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  const generated = placedImports(first.editor).find((pier) => pier.ref !== mine);
+  if (!generated) throw new Error("no pier was generated under the piece the user's pier misses");
+  selectFromSide(first.editor, first.backend, generated.x, generated.z);
+  first.editor.deleteSelection(0);
+  const firstPlans = first.container.get(PLAN_SERVICE);
+  const { planId } = firstPlans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
+  await vi.waitFor(() => expect(firstPlans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const saved = { inside: firstPlans.insideCount(planId), ...planVerdict(firstPlans, planId) };
+  const laid = first.editor.dump().laidTrack.length;
+  await vi.waitFor(() => expect(first.editor.snapshot().world?.save).toBe("saved"));
+  const supportParts = Promise.withResolvers<void>();
+  let studs: StudsLandLaterImporter | null = null;
+  const { editor, container } = await pierEditor(repository, {
+    tables: (inner, catalog) => ({
+      load: async (placeable) => {
+        const straight = catalog.parts().findIndex((part) => part.id === NINE_VOLT_STRAIGHT);
+        if (Array.from(placeable.partTransforms.partIndex).includes(straight)) {
+          await supportParts.promise;
+        }
+        return inner.load(placeable);
+      },
+      loaded: (placeable) => inner.loaded(placeable),
+    }),
+    importer: (inThread) => {
+      studs = new StudsLandLaterImporter(inThread);
+      return studs;
+    },
+  });
+  const plans = container.get(PLAN_SERVICE);
+  await vi.waitFor(() => expect(plans.plans()).toHaveLength(1));
+  const reopened = plans.plans()[0]?.id ?? "";
+  await vi.waitFor(() => expect(plans.insideCount(reopened)).toBe(saved.inside));
+  await vi.waitFor(() => expect(plans.unmeasuredCount(reopened)).toBe(laid));
+  const partsLoading = {
+    ...planVerdict(plans, reopened),
+    track: editor.snapshot().track?.unsupported,
+  };
+  supportParts.resolve();
+  await vi.waitFor(() => expect(container.get(TRACK_WORLD).support()).not.toBeNull());
+  const seatsLoading = {
+    studChecks: editor.snapshot().studChecks,
+    ...planVerdict(plans, reopened),
+    track: editor.snapshot().track?.unsupported,
+  };
+  (studs as StudsLandLaterImporter | null)?.release();
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+  await vi.waitFor(() => expect(editor.snapshot().track?.unsupported).toBe(1));
+  const landed = planVerdict(plans, reopened);
+
+  expect(laid).toBe(2);
+  expect(saved).toMatchObject({ unmeasured: 0, unsupported: [trackNotHeld(2)] });
+  const loading = { unmeasured: laid, unsupported: [], blocking: saved.blocking - 1, track: null };
+  expect(partsLoading).toEqual(loading);
+  expect(seatsLoading).toEqual({ studChecks: 1, ...loading });
+  expect(buildableAsPlanned(plans, reopened)).toBe(false);
+  expect(landed).toEqual({
+    unmeasured: 0,
+    unsupported: saved.unsupported,
+    blocking: saved.blocking,
+  });
+}, 180_000);
+
 const MY_STREET = userRoadFile("my-street.ldr", ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 69958.dat"]);
 const ROW_X = -1280;
 
@@ -17253,6 +17736,50 @@ function arcPoints(
     ] as const;
   });
 }
+
+function strokeLine(fromX: number, toX: number, z: number) {
+  return Array.from({ length: ARC_POINTS + 1 }, (_, k): readonly [number, number] => [
+    Math.round(fromX + ((toX - fromX) * k) / ARC_POINTS),
+    z,
+  ]);
+}
+
+function strokeHalfTurn(centreX: number, from: number) {
+  return Array.from({ length: ARC_POINTS + 1 }, (_, k): readonly [number, number] => {
+    const angle = from + (Math.PI * k) / ARC_POINTS;
+    return [
+      Math.round(centreX + LOOP_RADIUS_LDU * Math.cos(angle)),
+      Math.round(LOOP_RADIUS_LDU * Math.sin(angle)),
+    ];
+  });
+}
+
+function ovalStrokeAround(halfStraightLdu: number): ReadonlyArray<readonly [number, number]> {
+  return [
+    ...strokeLine(-halfStraightLdu, halfStraightLdu, -LOOP_RADIUS_LDU),
+    ...strokeHalfTurn(halfStraightLdu, -Math.PI / 2).slice(1),
+    ...strokeLine(halfStraightLdu, -halfStraightLdu, LOOP_RADIUS_LDU).slice(1),
+    ...strokeHalfTurn(-halfStraightLdu, Math.PI / 2).slice(1),
+  ];
+}
+
+it("closes an oval drawn in one stroke around a builder's own cottage, every end joined and the cottage untouched", async () => {
+  const { editor, backend } = await startImportingEditor();
+  await editor.importModelFile({
+    name: "my-cottage.ldr",
+    bytes: new TextEncoder().encode(MY_COTTAGE),
+  });
+  const cottage = editor.snapshot().modelImport?.item ?? "";
+  await placer(editor, backend)(cottage, 0, 0);
+  const placed = editor.dump().placements.refId.length;
+  editor.chooseItem(TRACK_ITEM_ID);
+  strokeTrack(editor, backend, ovalStrokeAround(32 * STUD));
+
+  expect(editor.snapshot().track?.lastCommit).toBe("joined");
+  expect(editor.dump().trackEnds).toEqual([]);
+  expect(editor.dump().laidTrack.length).toBeGreaterThan(16);
+  expect(editor.dump().placements.refId).toHaveLength(placed);
+}, 180_000);
 
 async function rampedLoop(sim: InThreadSim) {
   const started = await startEditor(
@@ -18553,8 +19080,13 @@ function modelTrackState(editor: IEditor) {
   };
 }
 
-async function importedModelTrack(name: string, bytes: Uint8Array) {
-  const { editor, backend } = await startImportingEditor();
+async function importedModelTrack(name: string, bytes: Uint8Array, outsidePart?: string) {
+  const { editor, backend } = await startImportingEditor(
+    undefined,
+    [],
+    undefined,
+    outsidePart === undefined ? [] : [{ file: name, part: outsidePart }],
+  );
   const item = await importUserFile(editor, name, bytes);
   const report = editor.snapshot().modelImport?.report?.track ?? [];
   await placer(editor, backend)(item, ...MODEL_AT);
@@ -18596,6 +19128,7 @@ describe("track read from a part's own geometry at import", () => {
         LEAD_IN_STRAIGHT,
         "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74747c04.dat",
       ]),
+      "ldraw:74747c04",
     );
     const direct = await importedModelTrack(
       "my-four-curves.ldr",
@@ -18654,6 +19187,7 @@ describe("track read from a part's own geometry at import", () => {
         ],
         [{ name: "my-straight.dat", lines: nineVoltStraightBody() }],
       ),
+      "ldraw:2859c00",
     );
     const east = state.ends.filter((end) => end.heading === 0);
     for (const end of east) {
@@ -18678,6 +19212,7 @@ describe("track read from a part's own geometry at import", () => {
     const { report, state } = await importedModelTrack(
       "my-sleepers.ldr",
       userRoadFile("my-sleepers.ldr", ["1 16 0 0 0 1 0 0 0 1 0 0 0 1 2865a.dat"]),
+      "ldraw:2865a",
     );
 
     expect(report).toEqual([
@@ -18699,6 +19234,7 @@ describe("track read from a part's own geometry at import", () => {
     const imported = await importedModelTrack(
       "4555-1.mpd",
       new TextEncoder().encode(await pinnedOmrModel("4555-1.mpd")),
+      "ldraw:73435",
     );
 
     expect(palette).toMatchObject({ pieces: 2, derived: 0, offField: 0, openEnds: 2, joins: 1 });
