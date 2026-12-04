@@ -33,6 +33,13 @@ const SHELL_MODES = ["build", "plan", "play"] as const;
 const MODES = ["select", "place", "track", "road", "plan", "notes"] as const;
 type Mode = (typeof MODES)[number];
 
+const COLUMN_STATES = [
+  { name: "both closed", open: [] },
+  { name: "library open", open: ["toggle-library"] },
+  { name: "side panel open", open: ["toggle-side-drawer"] },
+  { name: "library, then side panel opened", open: ["toggle-library", "toggle-side-drawer"] },
+] as const;
+
 const READY_TIMEOUT_MS = 150_000;
 const ACTION_TIMEOUT_MS = 30_000;
 const CLICK_SAMPLE_STEP_PX = 8;
@@ -313,6 +320,48 @@ async function expectOverlaysApart(page: Page, viewport: Viewport): Promise<void
   ).toEqual([]);
 }
 
+function centreSpills(): string[] {
+  const editor = document.querySelector(".editor");
+  if (!editor) throw new Error("the editor is not mounted");
+  const reach = (token: string): number => {
+    const probe = document.createElement("div");
+    probe.style.width = `var(${token})`;
+    editor.append(probe);
+    const width = probe.getBoundingClientRect().width;
+    probe.remove();
+    return width;
+  };
+  const [hud, status, hotbar, key] = [
+    ".tool-hud",
+    ".tool-hud .tool-status",
+    ".tool-hud .hotbar",
+    ".canvas-key",
+  ].map((selector) => {
+    const element = editor.querySelector<HTMLElement>(selector);
+    if (element === null || element.getClientRects().length === 0) return null;
+    return {
+      width: Math.round(element.getBoundingClientRect().width),
+      hidden: element.scrollWidth - element.clientWidth,
+    };
+  });
+  const spills: string[] = [];
+  const centre = Math.round(innerWidth - reach("--centre-left") - reach("--centre-right"));
+  if (centre <= 0) spills.push(`the centre is ${centre} px wide`);
+  const statusWidth = status?.width ?? 0;
+  if (hud && (hud.hidden > 0 || statusWidth === 0)) {
+    spills.push(
+      `the tool HUD is ${hud.width} px wide with ${hud.hidden} px hidden and a ${statusWidth} px status line`,
+    );
+  }
+  if (hotbar && hotbar.hidden > 0) {
+    spills.push(`the hotbar is ${hotbar.width} px wide with ${hotbar.hidden} px of slots hidden`);
+  }
+  if (key && key.hidden > 0) {
+    spills.push(`the canvas key is ${key.width} px wide with ${key.hidden} px overflowing`);
+  }
+  return spills;
+}
+
 interface ChipPlacement {
   readonly left: number;
   readonly top: number;
@@ -400,6 +449,23 @@ for (const viewport of PHONE_VIEWPORTS) {
       }
     });
 
+    test("with a part held, the centre keeps a positive width, the tool HUD isn't squeezed, the hotbar hides no slot and the canvas key doesn't overflow, with the library and the side panel each open and closed", async ({
+      page,
+    }) => {
+      await openEditor(page, "station-stop");
+      await enterMode(page, "place");
+      await expect(page.locator(".tool-hud .hotbar")).toBeVisible();
+      await expect(page.locator(".canvas-key")).toBeVisible();
+      const spills: Record<string, ReadonlyArray<string>> = {};
+      for (const { name, open } of COLUMN_STATES) {
+        await closeDrawers(page);
+        for (const toggle of open) await showDrawer(page, toggle);
+        await settle(page);
+        spills[name] = await page.evaluate(centreSpills);
+      }
+      expect(spills).toEqual(Object.fromEntries(COLUMN_STATES.map(({ name }) => [name, []])));
+    });
+
     test("the Find palette's Layers command opens the side drawer on the Layers panel", async ({
       page,
     }) => {
@@ -468,7 +534,7 @@ for (const pointer of POINTERS) {
         });
       }
 
-      test("overlays never overlap or catch each other's clicks in Play, before and while the cab runs the Station stop train, with the library folded away", async ({
+      test("overlays never overlap or catch each other's clicks in Play, with the Station stop train standing and while the cab drives it, with the library folded away", async ({
         page,
       }) => {
         await openEditor(page, "station-stop");
@@ -477,9 +543,12 @@ for (const pointer of POINTERS) {
         const cab = page.locator("section.play-panel");
         await expect(cab).toBeVisible();
         await expect(page.locator(".library")).toBeHidden();
-        await expectOverlaysApart(page, viewport);
-        await cab.locator('[data-action="play"]').click();
         await expect(cab).toHaveAttribute("data-play-status", "running");
+        await expectOverlaysApart(page, viewport);
+        await page.keyboard.press("]");
+        await expect
+          .poll(async () => Number(await cab.getAttribute("data-speed")))
+          .toBeGreaterThan(0);
         await expectOverlaysApart(page, viewport);
       });
 

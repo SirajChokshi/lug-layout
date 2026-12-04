@@ -182,7 +182,7 @@ test("on a coarse pointer every tap target a tap can reach is at least 24 px acr
   small.push(...(await smallTargetsAtEveryViewport(page, "Plan", [LIBRARY_DRAWER, SIDE_DRAWER])));
 
   await chooseShellMode(page, "play");
-  await editor.startPlay();
+  await expect(page.locator("section.play-panel")).toHaveAttribute("data-play-status", "running");
   await expect(page.locator(".switch-lever")).toHaveCount(1);
   small.push(...(await smallTargetsAtEveryViewport(page, "Play", [SIDE_DRAWER])));
 
