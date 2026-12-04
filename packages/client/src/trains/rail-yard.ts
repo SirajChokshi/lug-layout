@@ -477,6 +477,8 @@ export class RailYard implements IRailYard {
       return { kind: "refused", reason, seat: stood };
     }
     const held = { model, reversed };
+    const uncoupled = this.uncoupledJoint(held, holder, end, rails);
+    if (uncoupled) return { kind: "refused", reason: uncoupled, seat: stood };
     const members = end === "rear" ? [...holder.members, held] : [held, ...holder.members];
     const head = end === "rear" ? standing.head : this.headAhead(standing.head, stood.lengthLdu);
     const coupledLabel = trainLabel(members);
@@ -494,6 +496,30 @@ export class RailYard implements IRailYard {
       return { kind: "refused", reason, seat: coupled };
     }
     return { kind: "couple", seat: coupled, holder: holder.handle, end, reversed };
+  }
+
+  private uncoupledJoint(
+    held: TrainMember,
+    holder: Parked,
+    end: CoupledEnd,
+    rails: RailTrack,
+  ): string | null {
+    const standing = trainLabel(holder.members);
+    const ahead = this.prepare(end === "rear" ? holder.members : [held], rails);
+    const behind = this.prepare(end === "rear" ? [held] : holder.members, rails);
+    if (typeof ahead === "string") return ahead;
+    if (typeof behind === "string") return behind;
+    const leading = ahead.vehicles.at(-1)?.couplers.rear ?? false;
+    const trailing = behind.vehicles[0]?.couplers.front ?? false;
+    const side = end === "rear" ? "behind" : "in front of";
+    if (end === "rear" ? !leading : !trailing) {
+      return `${standing} has no coupler at its ${end}, so ${held.model.label} can't couple ${side} it.`;
+    }
+    if (end === "rear" ? !trailing : !leading) {
+      const own = end === "rear" ? "front" : "rear";
+      return `${held.model.label} has no coupler at its ${own}, so it can't couple ${side} ${standing}.`;
+    }
+    return null;
   }
 
   runsSameWay(held: RailSeat, standing: RailSeat): boolean | null {
