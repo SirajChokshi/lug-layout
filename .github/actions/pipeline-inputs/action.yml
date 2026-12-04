@@ -1,5 +1,5 @@
 name: Pipeline inputs
-description: Says whether this run recomputes the whole-library pipeline checks. A pull request skips them when its merge commit changes nothing the native and WASM compilers, the asset pipeline, the packages they import or the parity scripts read, because main, its queue tails, pushes to a pull request's branch, dispatched runs and the nightly run always recompute them. Needs a checkout with fetch-depth 2, so the merge commit's first parent is there.
+description: Says whether this run recomputes the whole-library pipeline checks. Runs that save caches (SAVE_CACHES in ci.yml) always recompute them. A pull request skips them when its merge commit changes nothing the native and WASM compilers, the asset pipeline, the packages they import or the parity scripts read, and so does a push to another branch when GitHub's compare of its head with its open pull request's base, or with main when it has none, changes none of them. Needs a checkout with fetch-depth 2, so the merge commit's first parent is there.
 outputs:
   changed:
     description: true when the checks have to run
@@ -11,14 +11,31 @@ runs:
       shell: bash
       env:
         EVENT: ${{ github.event_name }}
+        GH_TOKEN: ${{ github.token }}
+        INPUTS: crates Cargo.toml Cargo.lock rust-toolchain.toml tools/asset-pipeline tools/e2e/src tools/e2e/package.json packages/schema packages/math packages/import packages/catalog packages/domain packages/engine-wasm docs/verified-facts package.json pnpm-lock.yaml .github
       run: |
-        if [ "$EVENT" != pull_request ] || ! git diff --quiet HEAD^1 HEAD -- \
-          crates Cargo.toml Cargo.lock rust-toolchain.toml \
-          tools/asset-pipeline tools/e2e/src tools/e2e/package.json \
-          packages/schema packages/math packages/import packages/catalog packages/domain packages/engine-wasm \
-          docs/verified-facts package.json pnpm-lock.yaml .github; then
-          echo "changed=true" >> "$GITHUB_OUTPUT"
+        read -ra inputs <<< "$INPUTS"
+        touches_inputs() {
+          while read -r file; do
+            for input in "${inputs[@]}"; do
+              [[ "$file" == "$input" || "$file" == "$input"/* ]] && return 0
+            done
+          done
+          return 1
+        }
+        if [ "$SAVE_CACHES" = true ]; then
+          changed=true
+        elif [ "$EVENT" = pull_request ] && files=$(git diff --name-only HEAD^1 HEAD); then
+          touches_inputs <<< "$files" && changed=true || changed=false
+        elif [ "$EVENT" != pull_request ] \
+          && base=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$GITHUB_REF_NAME" --state open --json baseRefName --jq '.[0].baseRefName // "main"') \
+          && files=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${base}...${GITHUB_SHA}" --jq 'if (.files | length) < 300 then .files[].filename else error("more files than the compare lists") end'); then
+          touches_inputs <<< "$files" && changed=true || changed=false
         else
-          echo "changed=false" >> "$GITHUB_OUTPUT"
-          echo "This pull request changes none of the pipeline's inputs against its base, so this job's whole-library checks are left to main, its queue tails and the nightly run." >> "$GITHUB_STEP_SUMMARY"
+          changed=true
+          echo "This run's changes against its base couldn't be listed in full, so this job runs its whole-library checks." >> "$GITHUB_STEP_SUMMARY"
+        fi
+        echo "changed=${changed}" >> "$GITHUB_OUTPUT"
+        if [ "$changed" = false ]; then
+          echo "This run changes none of the pipeline's inputs against its base, so this job's whole-library checks are left to main, its queue tails and the nightly run." >> "$GITHUB_STEP_SUMMARY"
         fi
