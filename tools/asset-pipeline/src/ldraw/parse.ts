@@ -193,6 +193,18 @@ export function modelStructure(source: string): ModelStructure {
   };
 }
 
+export function libraryReferences(source: string): string[] {
+  const sections = splitMultiPart(source);
+  const ownSections = new Set(sections.map((section) => section.name));
+  const references = new Set<string>();
+  for (const section of sections) {
+    for (const reference of subfileReferences(parseLdraw(section.source))) {
+      if (!ownSections.has(reference)) references.add(reference);
+    }
+  }
+  return [...references].toSorted();
+}
+
 export const LDCAD_META = "!LDCAD";
 
 const STUD_PRIMITIVE = /^stud\d*a?\.dat$/u;

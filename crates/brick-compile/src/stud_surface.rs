@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
-use crate::affine::{Affine, Vec3};
 use crate::flatten::{resolve_reference, Library, Lod};
 use crate::ldraw::Line;
+use brick_math::affine::{Affine, Vec3};
 
 const UNITS_PER_LDU: f64 = 1_000_000.0;
 const LDRAW_Y: usize = 1;

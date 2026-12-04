@@ -5,11 +5,20 @@ import { inject, injectable } from "inversify";
 import type { IPlanService } from "../plan/plan-service.ts";
 import { placementsBox } from "../plan/placements-box.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
-import { ViewCamera, type GroundDirection, type ViewMode } from "./view-camera.ts";
+import {
+  ViewCamera,
+  ZOOM_REQUEST_FLOATS,
+  ZOOM_REQUEST_LOG_SCALE,
+  ZOOM_REQUEST_NDC_X,
+  ZOOM_REQUEST_NDC_Y,
+  type CapturedView,
+  type GroundDirection,
+  type ViewMode,
+} from "./view-camera.ts";
 
 export { FOOTPRINT_FLOATS } from "./view-camera.ts";
 
-export type { GroundDirection, ViewMode } from "./view-camera.ts";
+export type { CapturedView, GroundDirection, ViewMode } from "./view-camera.ts";
 export type ScrollGesture = "zoom" | "pan";
 
 export interface CameraSnapshot {
@@ -58,6 +67,8 @@ export interface IEditorCamera {
   matchesView(view: SavedViewV1): boolean;
   copyView(out: SavedViewV1): void;
   restoreView(view: SavedViewV1 | null): void;
+  captureView(): CapturedView;
+  resumeView(view: CapturedView): void;
 }
 
 const DOM_DELTA_LINE = 1;
@@ -126,6 +137,7 @@ function union(boxes: ReadonlyArray<WorldBox>): WorldBox | null {
 export class EditorCamera implements IEditorCamera {
   private readonly listeners = new Set<() => void>();
   private readonly view = new ViewCamera(CAMERA_FOV_DEGREES);
+  private readonly zoomRequest = new Float64Array(ZOOM_REQUEST_FLOATS);
   private readonly hit = new Float64Array(2);
   private state: CameraSnapshot = { mode: "orbit", scroll: "zoom", scrollDetected: false };
   private fitsPlan = false;
@@ -192,12 +204,17 @@ export class EditorCamera implements IEditorCamera {
     }
     const dx = wheelPixels(input.deltaX, input.deltaMode);
     const dy = wheelPixels(input.deltaY, input.deltaMode);
+    const request = this.zoomRequest;
+    request[ZOOM_REQUEST_NDC_X] = input.ndcX;
+    request[ZOOM_REQUEST_NDC_Y] = input.ndcY;
     if (input.ctrlKey) {
-      this.view.zoomAt(input.ndcX, input.ndcY, dy * PINCH_ZOOM_PER_PX);
+      request[ZOOM_REQUEST_LOG_SCALE] = dy * PINCH_ZOOM_PER_PX;
+      this.view.zoomAtRequest(request);
       return;
     }
     if (this.state.scroll === "zoom" || input.deltaMode !== 0) {
-      this.view.glideZoomAt(input.ndcX, input.ndcY, (dy === 0 ? dx : dy) * WHEEL_ZOOM_PER_PX);
+      request[ZOOM_REQUEST_LOG_SCALE] = (dy === 0 ? dx : dy) * WHEEL_ZOOM_PER_PX;
+      this.view.glideZoomAtRequest(request);
       return;
     }
     if (input.altKey) {
@@ -209,7 +226,7 @@ export class EditorCamera implements IEditorCamera {
 
   pinch(scaleRatio: number, ndcX: number, ndcY: number): void {
     if (!(scaleRatio > 0)) return;
-    this.view.zoomAt(ndcX, ndcY, -Math.log(scaleRatio));
+    this.view.zoomByRatioAt(ndcX, ndcY, scaleRatio);
     this.view.apply(this.backend);
   }
 
@@ -288,5 +305,14 @@ export class EditorCamera implements IEditorCamera {
     this.view.restore(view);
     if (this.state.mode !== "orbit") this.update({ mode: "orbit" });
     this.view.apply(this.backend);
+  }
+
+  captureView(): CapturedView {
+    return this.view.capture();
+  }
+
+  resumeView(view: CapturedView): void {
+    this.view.resume(view);
+    if (this.state.mode !== view.mode) this.update({ mode: view.mode });
   }
 }

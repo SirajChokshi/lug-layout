@@ -5,6 +5,8 @@ import {
   type PlanPoint,
   type PoseStatus,
   type ThirdPartyProvenance,
+  type TrackBrush,
+  type TrackBrushId,
   type TrackPartFrame,
   type TrackPiece,
   type TrackShape,
@@ -83,6 +85,7 @@ import {
   type Turnout,
   placedOutline,
   placedOutlineInto,
+  rotateOutlineOffsetInto,
   studlessTopBlocker,
   PlacedOutline,
   OutlineEdges,
@@ -122,6 +125,11 @@ import {
 import {
   CHUNK_LDU,
   HALF_TURN_16,
+  ZETA16_COEFFICIENT_COUNT,
+  addZeta16,
+  ZETA16_EXACT_NUMBER_BOUND,
+  writeZeta16NumberStuds,
+  writeZeta16Numbers,
   PLATE_LDU,
   SIXTEENTHS_PER_LDU,
   STUD_LDU,
@@ -137,9 +145,11 @@ import {
   pose16,
   pose16Equals,
   zeta16,
+  zeta16Equals,
   zeta16Direction,
   zeta16ToStuds,
   type Pose16,
+  type Zeta16,
   planeHypot,
   rotateZeta16,
   subtractZeta16,
@@ -156,6 +166,7 @@ import {
 import type { ChunkPartInstances } from "../scene/placements.ts";
 import { withStuds } from "../scene/stud-stream.ts";
 import type { ColorTable } from "../scene/viewer-scene.ts";
+import type { HeldTrackPose, HeldTrackTurn } from "../connect/held-track-turn.ts";
 import type { FramedTrackPiece, TrackPartCount } from "../connect/model-track-ends.ts";
 import { FieldClosures } from "./field-closures.ts";
 import {
@@ -185,6 +196,7 @@ import {
 import { rectMeetsRings, rectMeetsSection } from "./track-studs.ts";
 import { writeChunkSquares } from "./plan-reach.ts";
 import {
+  BandTable,
   EXACT_BODY,
   EXACT_NONE,
   TrackBands,
@@ -237,6 +249,16 @@ export interface TrackSystemView {
   readonly status: PoseStatus;
   readonly straight: KitPart;
   readonly curve: KitPart | null;
+}
+
+export interface TrackBrushView {
+  readonly id: TrackBrushId;
+  readonly name: string;
+  readonly aliases: ReadonlyArray<string>;
+  readonly color: number | null;
+  readonly system: string | null;
+  readonly pieces: ReadonlyArray<number>;
+  readonly thirdParty: ThirdPartyProvenance | null;
 }
 
 interface SystemKit extends TrackSystemView {
@@ -507,12 +529,81 @@ function pieceSurface(
   };
 }
 
+const FIRST_OWNER_CAPACITY = 8;
+const IMAGINARY_POWER = ZETA16_COEFFICIENT_COUNT / 2;
+
 function writeRectOutline(out: Float64Array, rects: Float64Array, at: number): void {
   const minX = rects[at] ?? 0;
   const minZ = rects[at + 1] ?? 0;
   const maxX = rects[at + 2] ?? 0;
   const maxZ = rects[at + 3] ?? 0;
-  out.set([minX, minZ, maxX, minZ, maxX, maxZ, minX, maxZ]);
+  out[0] = minX;
+  out[1] = minZ;
+  out[2] = maxX;
+  out[3] = minZ;
+  out[4] = maxX;
+  out[5] = maxZ;
+  out[6] = minX;
+  out[7] = maxZ;
+}
+
+class OwnerList {
+  ids = new Int32Array(FIRST_OWNER_CAPACITY).fill(NO_OBSTACLE);
+  count = 0;
+
+  clear(): void {
+    this.ids.fill(NO_OBSTACLE, 0, this.count);
+    this.count = 0;
+  }
+
+  has(owner: number): boolean {
+    for (let k = 0; k < this.count; k++) if (this.ids[k] === owner) return true;
+    return false;
+  }
+
+  add(owner: number): void {
+    if (this.has(owner)) return;
+    if (this.count === this.ids.length) {
+      const grown = new Int32Array(2 * this.ids.length).fill(NO_OBSTACLE);
+      grown.set(this.ids);
+      this.ids = grown;
+    }
+    this.ids[this.count++] = owner;
+  }
+
+  copy(from: OwnerList): void {
+    this.clear();
+    for (let k = 0; k < from.count; k++) this.add(from.ids[k] ?? NO_OBSTACLE);
+  }
+}
+
+function shiftInNumbers(held: Readonly<HeldTrackPose>): boolean {
+  return (
+    Math.abs(held.xStuds) <= ZETA16_EXACT_NUMBER_BOUND &&
+    Math.abs(held.zStuds) <= ZETA16_EXACT_NUMBER_BOUND
+  );
+}
+
+function shiftedPosition(position: Zeta16, held: Readonly<HeldTrackPose>): Zeta16 {
+  return addZeta16(
+    position,
+    zeta16([BigInt(held.xStuds), 0n, 0n, 0n, BigInt(held.zStuds), 0n, 0n, 0n]),
+  );
+}
+
+function sameShiftedCoefficients(
+  placed: Float64Array,
+  placedAt: number,
+  held: Float64Array,
+  heldAt: number,
+  xStuds: number,
+  zStuds: number,
+): boolean {
+  for (let power = 0; power < ZETA16_COEFFICIENT_COUNT; power++) {
+    const shift = power === 0 ? xStuds : power === IMAGINARY_POWER ? zStuds : 0;
+    if (placed[placedAt + power] !== (held[heldAt + power] ?? 0) + shift) return false;
+  }
+  return true;
 }
 
 export interface RaisedPiece {
@@ -848,6 +939,16 @@ interface FreedEnds {
   readonly poses: ReadonlyArray<Pose16>;
   readonly plates: ReadonlyArray<number>;
   readonly owners: ReadonlyArray<number>;
+  readonly coefficients: Float64Array;
+  readonly inNumbers: Uint8Array;
+}
+
+interface HeldTurnEnds {
+  readonly firstEnd: Int32Array;
+  readonly heading: Int32Array;
+  readonly coefficients: Float64Array;
+  readonly inNumbers: Uint8Array;
+  readonly poses: ReadonlyArray<Pose16>;
 }
 
 export interface MovedTrackPiece {
@@ -1102,6 +1203,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   readonly extension: TrackExtension;
   readonly closer: LoopCloser;
   private readonly systemKits = new Map<string, SystemKit>();
+  private readonly brushList: ReadonlyArray<TrackBrushView>;
   private active: SystemKit;
   private readonly byDef = new Map<string, KitPart>();
   private readonly byCatalogIndex = new Map<number, KitPart>();
@@ -1135,7 +1237,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private readonly ownerBox = new Float64Array(PIECE_BOX_FLOATS);
   private readonly headingOutlines = new Map<number, HeadingOutline>();
   private readonly joinedOwners: number[] = [];
-  private readonly carriedJoinOwners: number[] = [];
+  private readonly carriedJoinOwners = new OwnerList();
+  private readonly heldPieceOwners = new OwnerList();
+  private readonly heldTurnEnds = new WeakMap<HeldTrackTurn, HeldTurnEnds>();
+  private readonly heldOffset = new Float64Array(2);
+  private openEndCoefficients: Float64Array | null = null;
+  private openEndsInNumbers = new Uint8Array(0);
   private readonly scratchBox = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
   private ends: Pose16[] = [];
   private endPlates: number[] = [];
@@ -1158,13 +1265,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private spanSurface = new Float64Array(0);
   private framedSurfaces: Array<FramedSurface | null> = [];
   private readonly framedSurfaceOf = new WeakMap<TrackPlacement, FramedSurface>();
-  private readonly exactSkipped: number[] = [];
+  private readonly exactSkipped = new OwnerList();
   private readonly studSetOf = new WeakMap<TrackPlacement, CachedStudSet>();
-  private readonly studLayerBands = new Map<string, ReadonlyArray<StudLayer>>();
+  private readonly studLayerBands = new BandTable<ReadonlyArray<StudLayer>>();
   private studLayersVersion = -1;
   private studPoints = new Float64Array(0);
-  private readonly studExcused: number[] = [];
-  private readonly studSkipped: number[] = [];
+  private readonly studExcused = new OwnerList();
+  private readonly studSkipped = new OwnerList();
+  private readonly studJoinOwners = new OwnerList();
   private heightPlates = GROUND_PLATES;
   private risePerPiece = DEFAULT_RAMP_PLATES;
   private dragPlates = GROUND_PLATES;
@@ -1253,7 +1361,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private pieceGhostRefused = false;
   private pieceGhostTables = -1;
   private bandsChanges = 0;
-  private readonly seatedRampOwners: number[] = [];
+  private readonly seatedRampOwners = new OwnerList();
   private rampRows: ReadonlyArray<RampEndRow> = [];
   private rampRowsGraph: TrackGraph | null = null;
   private rampRowsSupport: TrackSupport | null = null;
@@ -1287,7 +1395,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private smartFitsBands = -1;
 
   constructor(
-    { trackCatalog: catalog, trackShapes }: Pick<PartBundle, "trackCatalog" | "trackShapes">,
+    {
+      trackCatalog: catalog,
+      trackShapes,
+      trackBrushes = [],
+    }: Pick<PartBundle, "trackCatalog" | "trackShapes" | "trackBrushes">,
     private readonly parts: ReadonlyArray<PartShapeAsset>,
     private readonly colors: ColorTable,
   ) {
@@ -1354,7 +1466,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       const built = this.systemKit(system);
       if (built) this.systemKits.set(system, built);
     }
-    const active = [...this.systemKits.values()][0];
+    this.brushList = trackBrushes.map((brush) => this.brushView(brush, catalog.pieces));
+    const drawable = this.brushList.find((brush) => brush.system !== null)?.system ?? null;
+    const active =
+      (drawable === null ? undefined : this.systemKits.get(drawable)) ??
+      [...this.systemKits.values()][0];
     if (!active) throw new Error("the track catalog has no system to draw: no straight and curve");
     this.active = active;
     this.refusedColor = colors.indexOfCode(REFUSED_PIECE_LDRAW_COLOR);
@@ -1410,6 +1526,47 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
 
   systems(): ReadonlyArray<TrackSystemView> {
     return [...this.systemKits.values()];
+  }
+
+  private brushView(brush: TrackBrush, pieces: ReadonlyArray<TrackPiece>): TrackBrushView {
+    const [shown] = brush.colors;
+    const offered = new Set(brush.colors.flatMap((color) => color.pieces));
+    const indexes = pieces.flatMap((piece, index) => (offered.has(piece.id) ? [index] : []));
+    const draws = brush.systems.find((system) => {
+      const kit = this.systemKits.get(system);
+      return (
+        kit !== undefined &&
+        [kit.straight, kit.curve].every(
+          (part) => part === null || indexes.includes(part.catalogIndex),
+        )
+      );
+    });
+    return {
+      id: brush.id,
+      name: brush.name,
+      aliases: brush.aliases,
+      color: shown?.ldraw ?? null,
+      system: draws ?? null,
+      pieces: indexes,
+      thirdParty: brush.thirdParty ?? null,
+    };
+  }
+
+  brushes(): ReadonlyArray<TrackBrushView> {
+    return this.brushList;
+  }
+
+  get activeBrush(): TrackBrushView | null {
+    return this.brushList.find((brush) => brush.system === this.active.system) ?? null;
+  }
+
+  brushOf(catalogIndex: number): TrackBrushView | null {
+    return this.brushList.find((brush) => brush.pieces.includes(catalogIndex)) ?? null;
+  }
+
+  useBrush(id: string): boolean {
+    const system = this.brushList.find((brush) => brush.id === id)?.system;
+    return system !== undefined && system !== null && this.useSystem(system);
   }
 
   useSystem(system: string): boolean {
@@ -2568,7 +2725,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         owners.push(owner);
       }
     }
-    this.freed = { graph, moving, poses, plates, owners };
+    const coefficients = new Float64Array(poses.length * ZETA16_COEFFICIENT_COUNT);
+    const inNumbers = new Uint8Array(poses.length);
+    for (let index = 0; index < poses.length; index++) {
+      const pose = poses[index] ?? POSE16_IDENTITY;
+      const at = index * ZETA16_COEFFICIENT_COUNT;
+      inNumbers[index] = writeZeta16Numbers(pose.position, coefficients, at) ? 1 : 0;
+    }
+    this.freed = { graph, moving, poses, plates, owners, coefficients, inNumbers };
     return this.freed;
   }
 
@@ -2700,32 +2864,24 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
 
   modelBlocker(
     rectsIn: SolidRects,
-    carried: ReadonlyArray<FramedTrackPiece>,
+    held: Readonly<HeldTrackPose>,
     moving: ReadonlySet<number>,
     movingOwners: ReadonlySet<number>,
     seated: StudSeatProbe | null = null,
     takes: StudTakeProbe | null = null,
   ): TrackBlockView | null {
-    const block = this.firstModelBlock(
-      rectsIn,
-      carried,
-      moving,
-      movingOwners,
-      seated,
-      false,
-      takes,
-    );
+    const block = this.firstModelBlock(rectsIn, held, moving, movingOwners, seated, false, takes);
     if (block.studs) return TRACK_BLOCK;
     return block.field === null ? null : block.field.describe(block.id);
   }
 
   modelTrackPlacement(
     rectsIn: SolidRects,
-    carried: ReadonlyArray<FramedTrackPiece>,
+    held: Readonly<HeldTrackPose>,
     moving: ReadonlySet<number>,
     seated: StudSeatProbe,
   ): number {
-    const block = this.firstModelBlock(rectsIn, carried, moving, NO_OWNERS, seated, true, null);
+    const block = this.firstModelBlock(rectsIn, held, moving, NO_OWNERS, seated, true, null);
     return block.field?.placementOf(block.id) ?? NO_OBSTACLE;
   }
 
@@ -2751,7 +2907,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
 
   private firstModelBlock(
     rectsIn: SolidRects,
-    carried: ReadonlyArray<FramedTrackPiece>,
+    held: Readonly<HeldTrackPose>,
     moving: ReadonlySet<number>,
     movingOwners: ReadonlySet<number>,
     seated: StudSeatProbe | null,
@@ -2762,57 +2918,65 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     block.field = null;
     block.id = NO_OBSTACLE;
     block.studs = false;
+    const turn = held.turn;
     const box = this.collisionBox;
     const rect = this.rectOutline;
     let studBlocked = false;
-    for (const [low, high] of this.pieceBands) {
-      for (const layer of this.bands.solidLayers(low, high)) {
-        const { field } = layer;
+    const bands = this.pieceBands;
+    for (let b = 0; b < bands.length; b++) {
+      const band = bands[b];
+      if (!band) continue;
+      const low = band[0];
+      const high = band[1];
+      const layers = this.bands.solidLayers(low, high);
+      for (let l = 0; l < layers.length; l++) {
+        const layer = layers[l];
+        if (!layer) continue;
+        const field = layer.field;
         const skipped = this.skippedIds(field, moving, movingOwners);
-        const carriedJoined = this.carriedJoins(field, carried, moving);
+        const carriedJoined = this.carriedJoinOwners;
+        carriedJoined.clear();
+        if (turn !== null)
+          this.addHeldJoins(field, turn, 0, turn.pieces, held, moving, carriedJoined);
         const joined = seated ? this.withSeatedRamps(field, carriedJoined, seated) : carriedJoined;
         const { rects, floats } = rectsIn(layer.bottomLdu, layer.topLdu);
         for (let r = 0; r < floats; r += OBSTACLE_RECT_FLOATS) {
           writeRectOutline(rect, rects, r);
           outlineBox(rect, box, 0);
-          const hit = this.layerBlocker(layer, rects, r, joined, skipped);
+          const hit = this.layerBlocker(layer, rects, r, joined.ids, skipped);
           if (field.isTrack(hit)) return this.blockAt(field, hit);
         }
       }
-      if (!studBlocked && this.studBlocks(rectsIn, low, high, carried, moving, takes)) {
+      if (!studBlocked && this.studBlocks(rectsIn, low, high, held, moving, takes)) {
         if (!trackOnly) return this.studBlock();
         studBlocked = true;
       }
     }
-    for (const piece of carried) {
-      const pieceOutline = this.outlines.get(piece.catalogIndex);
+    if (turn === null) return studBlocked ? this.studBlock() : block;
+    for (let p = 0; p < turn.pieces; p++) {
+      const pieceOutline = this.outlines.get(turn.catalogIndex[p] ?? NO_PIECE);
       if (!pieceOutline) continue;
-      const outline = framedOutlineInto(
+      const outline = this.heldOutlineInto(
         pieceOutline,
-        piece.placement,
-        piece.frame,
+        turn,
+        p,
+        held,
         this.framedScratchFor(pieceOutline.length),
       );
       outlineBox(outline, box, 0);
+      const yPlates = held.yPlates + (turn.yPlates[p] ?? 0);
       const field = trackOnly
-        ? this.bands.solid(piece.yPlates, piece.yPlates)
-        : this.bands.reaching(
-            piece.yPlates,
-            piece.yPlates,
-            writeChunkSquares(box, this.chunkSquareScratch),
-          ).field;
+        ? this.bands.solid(yPlates, yPlates)
+        : this.bands.reaching(yPlates, yPlates, writeChunkSquares(box, this.chunkSquareScratch))
+            .field;
       const skipped = this.skippedIds(field, moving, movingOwners);
-      const joined =
-        piece.frame.id === WORLD_TRACK_FRAME.id
-          ? this.joinedAt(
-              field,
-              this.layout.pieces[piece.catalogIndex]?.connectors ?? NO_POSES,
-              piece.placement,
-              piece.yPlates,
-              0,
-              moving,
-            )
-          : NO_JOINS;
+      let joined: ArrayLike<number> = NO_JOINS;
+      if (turn.frameId[p] === WORLD_TRACK_FRAME.id) {
+        const owners = this.heldPieceOwners;
+        owners.clear();
+        this.addHeldJoins(field, turn, p, p + 1, held, moving, owners);
+        joined = owners.ids;
+      }
       const hit = field.clearance.blockerExcept(outline, box, 0, 0, joined, skipped);
       if (hit !== NO_OBSTACLE) return this.blockAt(field, hit);
     }
@@ -2859,7 +3023,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     layer: SolidLayer,
     rects: Float64Array,
     r: number,
-    joined: ReadonlyArray<number>,
+    joined: ArrayLike<number>,
     skipped: ArrayLike<number>,
   ): number {
     const { field } = layer;
@@ -2869,14 +3033,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       return field.clearance.blockerExcept(rect, box, 0, 0, joined, skipped);
     }
     const cleared = this.exactSkipped;
-    cleared.length = 0;
-    for (let i = 0; i < skipped.length; i++) cleared.push(skipped[i] ?? NO_OBSTACLE);
+    cleared.clear();
+    for (let i = 0; i < skipped.length; i++) cleared.add(skipped[i] ?? NO_OBSTACLE);
     for (;;) {
-      const hit = field.clearance.blockerExcept(rect, box, 0, 0, joined, cleared);
+      const hit = field.clearance.blockerExcept(rect, box, 0, 0, joined, cleared.ids);
       if (!field.isTrack(hit)) return hit;
       const placement = layer.placementOf[hit] ?? NO_OBSTACLE;
       if (rectMeetsRings(rects, r, this.exactRings(layer, placement))) return hit;
-      cleared.push(hit);
+      cleared.add(hit);
     }
   }
 
@@ -2970,8 +3134,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       this.studLayerBands.clear();
       this.studLayersVersion = this.bands.version;
     }
-    const key = `${lowPlates}:${highPlates}`;
-    const known = this.studLayerBands.get(key);
+    const known = this.studLayerBands.get(lowPlates, highPlates);
     if (known) return known;
     const span = this.bands.span(lowPlates, highPlates);
     const groups = new Map<string, StudLayer>();
@@ -3031,7 +3194,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       }
     }
     const layers = [...groups.values()];
-    this.studLayerBands.set(key, layers);
+    this.studLayerBands.set(lowPlates, highPlates, layers);
     return layers;
   }
 
@@ -3039,33 +3202,39 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     rectsIn: SolidRects,
     lowPlates: number,
     highPlates: number,
-    carried: ReadonlyArray<FramedTrackPiece>,
+    held: Readonly<HeldTrackPose>,
     moving: ReadonlySet<number>,
     takes: StudTakeProbe | null,
   ): boolean {
     const layers = this.studLayers(lowPlates, highPlates);
     if (layers.length === 0) return false;
-    const joined = this.carriedJoins(PLACEMENT_OWNERS, carried, moving);
+    const joined = this.studJoinOwners;
+    joined.clear();
+    const turn = held.turn;
+    if (turn !== null)
+      this.addHeldJoins(PLACEMENT_OWNERS, turn, 0, turn.pieces, held, moving, joined);
     const box = this.collisionBox;
     const rect = this.rectOutline;
     const excused = this.studExcused;
     const skipped = this.studSkipped;
-    for (const layer of layers) {
+    for (let l = 0; l < layers.length; l++) {
+      const layer = layers[l];
+      if (!layer) continue;
       const { rects, floats } = rectsIn(layer.bottomLdu, layer.topLdu);
       if (floats === 0) continue;
-      skipped.length = 0;
+      skipped.clear();
       for (let id = 0; id < layer.placement.length; id++) {
         const placement = layer.placement[id] ?? NO_OBSTACLE;
-        if (moving.has(placement) || joined.includes(placement)) skipped.push(id);
+        if (moving.has(placement) || joined.has(placement)) skipped.add(id);
       }
       for (let r = 0; r < floats; r += OBSTACLE_RECT_FLOATS) {
         writeRectOutline(rect, rects, r);
         outlineBox(rect, box, 0);
-        excused.length = 0;
+        excused.clear();
         for (;;) {
-          const hit = layer.clearance.blockerExcept(rect, box, 0, 0, excused, skipped);
+          const hit = layer.clearance.blockerExcept(rect, box, 0, 0, excused.ids, skipped.ids);
           if (hit === NO_OBSTACLE) break;
-          excused.push(hit);
+          excused.add(hit);
           const x16 = layer.x16[hit] ?? 0;
           const z16 = layer.z16[hit] ?? 0;
           const solid = rectMeetsSection(
@@ -3089,22 +3258,190 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return false;
   }
 
-  private withSeatedRamps(
-    field: DragField,
-    joined: ReadonlyArray<number>,
-    seated: StudSeatProbe,
-  ): ReadonlyArray<number> {
+  private heldOutlineInto(
+    outline: Float64Array,
+    turn: HeldTrackTurn,
+    piece: number,
+    held: Readonly<HeldTrackPose>,
+    out: Float64Array,
+  ): Float64Array {
+    if (turn.inNumbers[piece] !== 1 || !shiftInNumbers(held)) {
+      return this.exactHeldOutlineInto(outline, turn, piece, held, out);
+    }
+    const offset = this.heldOffset;
+    writeZeta16NumberStuds(
+      turn.coefficients,
+      piece * ZETA16_COEFFICIENT_COUNT,
+      held.xStuds,
+      held.zStuds,
+      offset,
+    );
+    offset[0] = (offset[0] ?? 0) * STUD_LDU;
+    offset[1] = (offset[1] ?? 0) * STUD_LDU;
+    const placed = rotateOutlineOffsetInto(outline, turn.heading[piece] ?? 0, offset, 0, out);
+    const frameX = turn.frameXLdu[piece] ?? 0;
+    const frameZ = turn.frameZLdu[piece] ?? 0;
+    for (let i = 0; i < placed.length; i += 2) {
+      placed[i] = (placed[i] ?? 0) + frameX;
+      placed[i + 1] = (placed[i + 1] ?? 0) + frameZ;
+    }
+    return placed;
+  }
+
+  private exactHeldOutlineInto(
+    outline: Float64Array,
+    turn: HeldTrackTurn,
+    piece: number,
+    held: Readonly<HeldTrackPose>,
+    out: Float64Array,
+  ): Float64Array {
+    const placement = turn.placements[piece] ?? POSE16_IDENTITY;
+    const frameId = turn.frameId[piece] ?? WORLD_TRACK_FRAME.id;
+    return framedOutlineInto(
+      outline,
+      pose16(shiftedPosition(placement.position, held), placement.heading),
+      frameId === WORLD_TRACK_FRAME.id
+        ? WORLD_TRACK_FRAME
+        : { id: frameId, xLdu: turn.frameXLdu[piece] ?? 0, zLdu: turn.frameZLdu[piece] ?? 0 },
+      out,
+    );
+  }
+
+  private addHeldJoins(
+    field: Pick<DragField, "pieceOwner">,
+    turn: HeldTrackTurn,
+    fromPiece: number,
+    toPiece: number,
+    held: Readonly<HeldTrackPose>,
+    moving: ReadonlySet<number>,
+    owners: OwnerList,
+  ): void {
+    const ends = this.heldEndsOf(turn);
+    const open = this.openEndNumbers();
+    const openInNumbers = this.openEndsInNumbers;
+    const shiftFits = shiftInNumbers(held);
+    const last = ends.firstEnd[toPiece] ?? 0;
+    for (let piece = fromPiece; piece < toPiece; piece++) {
+      const plates = held.yPlates + (turn.yPlates[piece] ?? 0);
+      const pieceLast = ends.firstEnd[piece + 1] ?? last;
+      for (let end = ends.firstEnd[piece] ?? last; end < pieceLast; end++) {
+        const heading = ends.heading[end] ?? 0;
+        const at = end * ZETA16_COEFFICIENT_COUNT;
+        const endFits = shiftFits && ends.inNumbers[end] === 1;
+        for (let index = 0; index < this.ends.length; index++) {
+          const placedEnd = this.ends[index];
+          const placed = this.endOwners[index];
+          if (!placedEnd || this.endPlates[index] !== plates) continue;
+          if (normalizeHeading16(placedEnd.heading - heading) !== HALF_TURN_16) continue;
+          const placedAt = index * ZETA16_COEFFICIENT_COUNT;
+          const meets =
+            endFits && openInNumbers[index] === 1
+              ? sameShiftedCoefficients(
+                  open,
+                  placedAt,
+                  ends.coefficients,
+                  at,
+                  held.xStuds,
+                  held.zStuds,
+                )
+              : this.heldEndMeets(placedEnd, ends, end, held);
+          if (!meets) continue;
+          if (placed !== undefined && moving.has(placed)) continue;
+          owners.add(field.pieceOwner(placed));
+        }
+        if (moving.size === 0) continue;
+        const freed = this.freedEnds(moving);
+        for (let index = 0; index < freed.owners.length; index++) {
+          const freedEnd = freed.poses[index];
+          if (!freedEnd || freed.plates[index] !== plates) continue;
+          if (normalizeHeading16(freedEnd.heading - heading) !== HALF_TURN_16) continue;
+          const freedAt = index * ZETA16_COEFFICIENT_COUNT;
+          const meets =
+            endFits && freed.inNumbers[index] === 1
+              ? sameShiftedCoefficients(
+                  freed.coefficients,
+                  freedAt,
+                  ends.coefficients,
+                  at,
+                  held.xStuds,
+                  held.zStuds,
+                )
+              : this.heldEndMeets(freedEnd, ends, end, held);
+          if (!meets) continue;
+          owners.add(field.pieceOwner(freed.owners[index]));
+        }
+      }
+    }
+  }
+
+  private heldEndMeets(
+    placedEnd: Pose16,
+    ends: HeldTurnEnds,
+    end: number,
+    held: Readonly<HeldTrackPose>,
+  ): boolean {
+    const heldEnd = ends.poses[end] ?? POSE16_IDENTITY;
+    return zeta16Equals(placedEnd.position, shiftedPosition(heldEnd.position, held));
+  }
+
+  private heldEndsOf(turn: HeldTrackTurn): HeldTurnEnds {
+    const known = this.heldTurnEnds.get(turn);
+    if (known) return known;
+    const firstEnd = new Int32Array(turn.pieces + 1);
+    const ends: Pose16[] = [];
+    for (let piece = 0; piece < turn.pieces; piece++) {
+      firstEnd[piece] = ends.length;
+      const placement = turn.placements[piece];
+      if (!placement || turn.frameId[piece] !== WORLD_TRACK_FRAME.id) continue;
+      const connectors =
+        this.layout.pieces[turn.catalogIndex[piece] ?? NO_PIECE]?.connectors ?? NO_POSES;
+      for (const local of connectors) {
+        if (local) ends.push(composePose16(placement, local));
+      }
+    }
+    firstEnd[turn.pieces] = ends.length;
+    const coefficients = new Float64Array(ends.length * ZETA16_COEFFICIENT_COUNT);
+    const heading = new Int32Array(ends.length);
+    const inNumbers = new Uint8Array(ends.length);
+    for (let e = 0; e < ends.length; e++) {
+      const end = ends[e] ?? POSE16_IDENTITY;
+      const at = e * ZETA16_COEFFICIENT_COUNT;
+      inNumbers[e] = writeZeta16Numbers(end.position, coefficients, at) ? 1 : 0;
+      heading[e] = end.heading;
+    }
+    const turned: HeldTurnEnds = { firstEnd, heading, coefficients, inNumbers, poses: ends };
+    this.heldTurnEnds.set(turn, turned);
+    return turned;
+  }
+
+  private openEndNumbers(): Float64Array {
+    const known = this.openEndCoefficients;
+    if (known) return known;
+    const coefficients = new Float64Array(this.ends.length * ZETA16_COEFFICIENT_COUNT);
+    const inNumbers = new Uint8Array(this.ends.length);
+    for (let index = 0; index < this.ends.length; index++) {
+      const pose = this.ends[index] ?? POSE16_IDENTITY;
+      const at = index * ZETA16_COEFFICIENT_COUNT;
+      inNumbers[index] = writeZeta16Numbers(pose.position, coefficients, at) ? 1 : 0;
+    }
+    this.openEndsInNumbers = inNumbers;
+    this.openEndCoefficients = coefficients;
+    return coefficients;
+  }
+
+  private withSeatedRamps(field: DragField, joined: OwnerList, seated: StudSeatProbe): OwnerList {
     const rows = this.rampEndRows();
     if (rows.length === 0) return joined;
     const owners = this.seatedRampOwners;
-    owners.length = 0;
-    for (const owner of joined) owners.push(owner);
-    for (const row of rows) {
+    owners.copy(joined);
+    for (let r = 0; r < rows.length; r++) {
+      const row = rows[r];
+      if (!row) continue;
       const owner = field.pieceOwner(row.piece);
-      if (owners.includes(owner)) continue;
+      if (owners.has(owner)) continue;
       for (let i = 0; i < row.cells.length; i += 2) {
         if (!seated(row.cells[i] ?? 0, row.cells[i + 1] ?? 0, row.baseLdu)) continue;
-        owners.push(owner);
+        owners.add(owner);
         break;
       }
     }
@@ -3142,30 +3479,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       }
     }
     return rows;
-  }
-
-  private carriedJoins(
-    field: Pick<DragField, "pieceOwner">,
-    carried: ReadonlyArray<FramedTrackPiece>,
-    moving: ReadonlySet<number>,
-  ): ReadonlyArray<number> {
-    const owners = this.carriedJoinOwners;
-    owners.length = 0;
-    for (const piece of carried) {
-      if (piece.frame.id !== WORLD_TRACK_FRAME.id) continue;
-      const connectors = this.layout.pieces[piece.catalogIndex]?.connectors ?? NO_POSES;
-      for (const owner of this.joinedAt(
-        field,
-        connectors,
-        piece.placement,
-        piece.yPlates,
-        0,
-        moving,
-      )) {
-        if (!owners.includes(owner)) owners.push(owner);
-      }
-    }
-    return owners;
   }
 
   private framedScratchFor(floats: number): Float64Array {
@@ -3608,7 +3921,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       withheld === null &&
       (closure === "impossible" || closure === "blocked" || closure === "limit")
     ) {
-      return { ...NOTHING_LAID, refusal: closure, blocked: route.blocked };
+      return { ...NOTHING_LAID, refusal: closure, blocked: route.blocked, noFit: route.noFit };
     }
     const blocked = run?.blocked ?? route.blocked;
     const { noFit } = route;
@@ -3820,8 +4133,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     }
   }
 
-  blueprint(blueprint: TrackBlueprint, size: number, hand: number): TrackArrangement | null {
-    return this.blueprintIn(this.active, blueprint, size, hand);
+  blueprint(
+    blueprint: TrackBlueprint,
+    size: number,
+    hand: number,
+    system = this.active.system,
+  ): TrackArrangement | null {
+    const kit = this.systemKits.get(system);
+    return kit ? this.blueprintIn(kit, blueprint, size, hand) : null;
   }
 
   private blueprintIn(
@@ -4588,6 +4907,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     this.ends = world.map((end) => end.pose);
     this.endPlates = world.map((end) => end.yPlates);
     this.endOwners = owners;
+    this.openEndCoefficients = null;
     this.openList = [...world, ...inRunFrames];
     this.gapList = endGaps(this.openList);
     this.changes++;
@@ -5330,6 +5650,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
 
   movedPieceId(ref: string): string | null {
     return this.byPieceId.has(ref) ? null : (this.movedPieceIds.get(ref) ?? null);
+  }
+
+  laysPiece(ref: string): boolean {
+    return this.pieceByRef(ref) !== undefined;
   }
 
   private pieceByRef(ref: string): KitPart | undefined {

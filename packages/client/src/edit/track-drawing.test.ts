@@ -53,6 +53,7 @@ import { PLAN_SERVICE, SNAP_SHAPES } from "../tokens.ts";
 import { fixtureModel, fixtureModelChecks } from "./fixture-model.test-support.ts";
 import { partPlaceable, type Placeable } from "./placeable.ts";
 import { PlacedChunks, type PlacedModel } from "./placed-chunks.ts";
+import { NO_HELD_TRACK } from "../connect/held-track-turn.ts";
 import type { FramedTrackPiece } from "../connect/model-track-ends.ts";
 import {
   TrackDrawing,
@@ -151,6 +152,7 @@ class PlanOnlyBackend implements ISceneBackend {
   setNoteShapes(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
+  rayThroughNdc(): void {}
   setView(): void {}
   resize(): void {}
   renderFrame(): void {}
@@ -435,6 +437,36 @@ function offTableIssues(table: { x: number; z: number; width: number; depth: num
   plans.removePlan(planId);
   return issues.filter((issue) => issue.rule === "trackOffTable").length;
 }
+
+it("indexes every colour a brush offers, so a piece offered only in its second colour belongs to that brush, which still shows its first colour", async () => {
+  const bundle = await container
+    .get(PART_BUNDLE_LOADER)
+    .load("standard", (part) => part.role === "track");
+  const brushes = bundle.trackBrushes ?? [];
+  const nineVolt = brushes.find((brush) => brush.systems.includes("ldraw:74746"));
+  const [first, second] = nineVolt?.colors ?? [];
+  if (!nineVolt || !first || !second) throw new Error("the 9V brush has fewer than two colours");
+  const drawn = ["ldraw:74746", "ldraw:74747"];
+  const split = {
+    ...nineVolt,
+    colors: [{ ...first, pieces: first.pieces.filter((piece) => drawn.includes(piece)) }, second],
+  };
+  const layout = new TrackDrawing(
+    { ...bundle, trackBrushes: brushes.map((brush) => (brush === nineVolt ? split : brush)) },
+    bundle.parts,
+    new ColorTable(bundle),
+  );
+  const onlyInSecond = second.pieces.find((piece) => !drawn.includes(piece));
+  const index = bundle.trackCatalog.pieces.findIndex((piece) => piece.id === onlyInSecond);
+  const brush = layout.brushOf(index);
+
+  expect(index).toBeGreaterThanOrEqual(0);
+  expect({ brush: brush?.id, color: brush?.color, system: brush?.system }).toEqual({
+    brush: nineVolt.id,
+    color: first.ldraw,
+    system: "ldraw:74746",
+  });
+});
 
 it("closes an oval drawn by hand in two strokes, every piece within half a straight of the stroke", () => {
   const halfStraight = Number(drawing.kit.straightStuds) / 2;
@@ -2736,8 +2768,10 @@ it("refuses a model that reaches into raised track's own band and passes one tha
   layAt(layout, studPose(-halfLength, 0, 0), raised);
   const underside = layout.bandBottomLdu(raised);
 
-  expect(layout.modelBlocker(column(underside), [], new Set(), new Set())).toBeNull();
-  expect(layout.modelBlocker(column(underside + PLATE_LDU), [], new Set(), new Set())).toEqual({
+  expect(layout.modelBlocker(column(underside), NO_HELD_TRACK, new Set(), new Set())).toBeNull();
+  expect(
+    layout.modelBlocker(column(underside + PLATE_LDU), NO_HELD_TRACK, new Set(), new Set()),
+  ).toEqual({
     kind: "track",
   });
 });
@@ -2768,7 +2802,7 @@ it("judges a laid 9V straight by its own heights: a plate seated one plate up on
   const [underside, railTop] = layout.verticalRange();
   const onStuds = underside + PLATE_LDU;
   const blocker = (solid: SolidRects, takes: StudTakeProbe) =>
-    layout.modelBlocker(solid, [], new Set(), new Set(), null, takes);
+    layout.modelBlocker(solid, NO_HELD_TRACK, new Set(), new Set(), null, takes);
   const outsideRails = (bottom: number) => solidBox(60, 60, 100, 100, bottom, bottom + PLATE_LDU);
 
   expect({
@@ -2806,16 +2840,21 @@ it("blocks a model on the sleeper studs of a laid 9V straight that it takes no s
   expect({
     blocked: layout.modelBlocker(
       onStudsOutsideTheRails,
-      [],
+      NO_HELD_TRACK,
       new Set(),
       new Set(),
       null,
       STUD_NOT_TAKEN,
     ),
-    placement: layout.modelTrackPlacement(onStudsOutsideTheRails, [], new Set(), NOTHING_SEATED),
+    placement: layout.modelTrackPlacement(
+      onStudsOutsideTheRails,
+      NO_HELD_TRACK,
+      new Set(),
+      NOTHING_SEATED,
+    ),
     seatedBlock: layout.modelBlocker(
       onStudsOutsideTheRails,
-      [],
+      NO_HELD_TRACK,
       new Set(),
       new Set(),
       null,
@@ -2834,7 +2873,7 @@ it("refuses a model in the end sleepers where two laid 9V straights join, so one
   const inTheSleepers = (minX: number, minZ: number) =>
     layout.modelBlocker(
       solidBox(minX, minZ, minX + 2, minZ + 2, underside, underside + 4),
-      [],
+      NO_HELD_TRACK,
       new Set(),
       new Set(),
       null,
@@ -3788,7 +3827,7 @@ it(
             SAMPLE_POSES.map((pose) => layout.pieceBlock(straight, pose, yPlates)),
           ),
           modelBlocks: brickSamples.map((sample) =>
-            layout.modelBlocker(sample, [], new Set(), new Set()),
+            layout.modelBlocker(sample, NO_HELD_TRACK, new Set(), new Set()),
           ),
         });
         const now = observe(live);
