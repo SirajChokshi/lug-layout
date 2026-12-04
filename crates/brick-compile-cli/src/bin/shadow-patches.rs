@@ -884,6 +884,11 @@ fn measure_position(
         ))?;
         walls.push((across, found.map(|w| origin[across] + w)));
     }
+    position[along] = sixteenth(origin[along]).ok_or(format!(
+        "{path}: snap {snap}'s position {} along {} isn't on the 1/{SIXTEENTHS_PER_LDU} LDU grid, and its walls measure it only across",
+        number(origin[along]),
+        AXIS_NAMES[along]
+    ))?;
     if (0..3).all(|k| identifies(position[k] - origin[k]) && sixteenth(origin[k]).is_some()) {
         return Err(format!(
             "{path}: snap {snap}'s socket is centred where its position says"

@@ -201,6 +201,8 @@ const SOCKET_OFF_CENTRE: &str =
     "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=S 6 5] [pos=10 28 -1.2]";
 const SOCKET_CENTRED: &str =
     "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=S 6 5] [pos=10 28 -1.25]";
+const SOCKET_CENTRED_OFF_THE_GRID_ALONG_ITS_AXIS: &str =
+    "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=S 6 5] [pos=10 28.1 -1.25]";
 
 fn socket(x0: f64, x1: f64) -> String {
     let (z0, z1, top, rim) = (-7.25, 4.75, 23.0, 28.0);
@@ -248,12 +250,25 @@ fn a_square_socket_off_its_measured_centre_is_patched_to_the_centre_its_walls_me
 }
 
 #[test]
-fn a_square_socket_already_centred_or_wider_than_its_section_is_not_patched() {
+fn a_square_socket_already_centred_off_the_grid_along_its_axis_or_wider_than_its_section_is_not_patched(
+) {
     let centred = Scenario::new("socket-centred");
     centred
         .part("socket", &socket(4.0, 16.0), SOCKET_CENTRED)
         .manifest(json!([position_entry("socket")]), json!([]));
     assert!(failure(&centred.run()).contains("is centred where its position says"));
+
+    let off_along = Scenario::new("socket-off-along");
+    off_along
+        .part(
+            "socket",
+            &socket(4.0, 16.0),
+            SOCKET_CENTRED_OFF_THE_GRID_ALONG_ITS_AXIS,
+        )
+        .manifest(json!([position_entry("socket")]), json!([]));
+    assert!(failure(&off_along.run()).contains(
+        "position 28.1 along y isn't on the 1/16 LDU grid, and its walls measure it only across"
+    ));
 
     let wide = Scenario::new("socket-wide");
     wide.part("socket", &socket(3.0, 17.0), SOCKET_OFF_CENTRE)
