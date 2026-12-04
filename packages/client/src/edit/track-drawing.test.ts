@@ -97,7 +97,7 @@ import {
 import { DragField } from "./track-drag.ts";
 import { FRAME_CLOSURE_WORK, FieldClosures } from "./field-closures.ts";
 import { heightText } from "./size-labels.ts";
-import { TrackSupport, antiStudsOf } from "./track-support.ts";
+import { TrackSupport, undersideOf, type TrackUnderside } from "./track-support.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
 import { layoutKernel, searchingClosures } from "./closure-search.test-support.ts";
 
@@ -2121,16 +2121,16 @@ async function kitSupport(layout: TrackDrawing): Promise<TrackSupport> {
   const loader = container.get(PART_BUNDLE_LOADER);
   const shapes = container.get(SNAP_SHAPES);
   const { parts } = await trackAndRoadBundle();
-  const antiStuds = new Map<number, Int32Array>();
+  const undersides = new Map<number, TrackUnderside>();
   for (const kit of layout.pieceParts()) {
     const part = parts[kit.partIndex];
     if (!part) throw new Error(`kit part index ${kit.partIndex} is not in the bundle`);
     const loaded = await loader.readPartConnectors("standard", part.id);
     if (loaded.kind !== "loaded") throw new Error(`${part.id} has no connector record`);
     const table = ConnectorTable.fromColumns(loaded.connectors, shapes, part.id);
-    antiStuds.set(kit.catalogIndex, antiStudsOf(table, part.boundsMin[1]));
+    undersides.set(kit.catalogIndex, undersideOf(table, part.boundsMin[1]));
   }
-  return new TrackSupport(antiStuds);
+  return new TrackSupport(undersides);
 }
 
 async function roadPlateGround() {
@@ -3774,10 +3774,8 @@ const SEARCH_WALL_BRICKS = 12;
 const SEARCH_AREA_STUDS: StudPoint = [96, 80];
 const SEARCH_WALL_SPAN_STUDS: StudPoint = [20, 60];
 
-async function searchScene(seed: number): Promise<ReadonlyArray<PlacedModel>> {
+function searchScene(seed: number, brick: Placeable, road: Placeable): ReadonlyArray<PlacedModel> {
   const random = seeded(seed);
-  const brick = await fixtureModel(CUSTOM_BRICK);
-  const road = await loosePart(ROAD_BASEPLATE_32);
   const [width, depth] = SEARCH_AREA_STUDS;
   const at = (span: number) => Math.round(random() * span);
   const items: GroundItem[] = [
@@ -3835,12 +3833,15 @@ function shownDrag(layout: TrackDrawing) {
 
 it("lays the closure the TypeScript search lays, move for move and on release, when the layout module searches around custom bricks and a road plate's studless roadway", async () => {
   const searching = await searchingClosures();
+  const brick = await fixtureModel(CUSTOM_BRICK);
+  const road = await loosePart(ROAD_BASEPLATE_32);
+  const oracle = await searchLayout([]);
+  const kernel = await searchLayout([], () => searching);
   let searchedMoves = 0;
   const closures = new Set<ClosureState>();
   for (let scene = 0; scene < SEARCH_SCENES; scene++) {
-    const ground = await searchScene(SEARCH_SCENE_SEED + scene);
-    const oracle = await searchLayout(ground);
-    const kernel = await searchLayout(ground, () => searching);
+    const ground = searchScene(SEARCH_SCENE_SEED + scene, brick, road);
+    for (const layout of [oracle, kernel]) layout.setBands(bandsOver(ground, layout));
     const expected: ReturnType<typeof shownDrag>[] = [];
     const seen: ReturnType<typeof shownDrag>[] = [];
     searchDrag(oracle, (layout) => expected.push(shownDrag(layout)));

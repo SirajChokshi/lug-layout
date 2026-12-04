@@ -83,7 +83,7 @@ import { ModelBands } from "./model-bands.ts";
 import { planPartGlyph, planPartLines } from "./plan-part-lines.ts";
 import type { SupportBand } from "./track-bands.ts";
 import { OBSTACLE_RECT_FLOATS, solidRectsIn, withStanding } from "./track-obstacles.ts";
-import { TrackSupport, antiStudsOf } from "./track-support.ts";
+import { TrackSupport, undersideOf, type TrackUnderside } from "./track-support.ts";
 
 export interface TrackUnsupportedView {
   readonly pieces: number;
@@ -320,14 +320,14 @@ export class TrackWorld implements ITrackWorld {
     return this.connectorTables.load(tables).then(
       (loaded) => {
         const parts = this.catalog.parts();
-        const antiStuds = new Map<number, Int32Array>();
+        const undersides = new Map<number, TrackUnderside>();
         for (const { catalogIndex, partIndex } of kit) {
           const table = loaded.tables[partIndex];
           const part = parts[partIndex];
-          if (table && part) antiStuds.set(catalogIndex, antiStudsOf(table, part.boundsMin[1]));
+          if (table && part) undersides.set(catalogIndex, undersideOf(table, part.boundsMin[1]));
         }
         this.supportLoading = false;
-        this.trackSupport = new TrackSupport(antiStuds);
+        this.trackSupport = new TrackSupport(undersides);
         this.track?.setSupport(this.trackSupport);
       },
       (error: unknown) => {
@@ -841,12 +841,12 @@ export class TrackWorld implements ITrackWorld {
     return drawing;
   }
 
-  private readonly meetsModel: ModelMeets = (owner, part, placement, yPlates) => {
+  private readonly meetsModel: ModelMeets = (owner, part, xStuds, zStuds, heading, yPlates) => {
     const model = this.placed.models()[owner];
     if (!model) return true;
     const solids = this.catalog.partSolids();
     const piece = this.posedPiece;
-    writePieceSolidMatrix(piece.matrices, part, placement, yPlates);
+    writePieceSolidMatrix(piece.matrices, part, xStuds, zStuds, heading, yPlates);
     piece.partIndex[0] = part.partIndex;
     posedBoxBounds(piece.matrices, 0, solids.box(part.partIndex), 0, piece.boxes, 0);
     piece.bounds.set(piece.boxes);

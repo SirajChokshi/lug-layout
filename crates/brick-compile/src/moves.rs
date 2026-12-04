@@ -1,11 +1,10 @@
 use std::collections::BTreeSet;
 
-use brick_math::affine::Affine;
-
 use crate::exact_tree::normalized_reference;
 use crate::flatten::Library;
 use crate::ldraw;
 use crate::model::{bake_model, BakedModel};
+use brick_math::affine::Affine;
 
 const MOVED_TITLE: &str = "~Moved to";
 const INHERIT_COLOR: u32 = 16;

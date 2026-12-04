@@ -6,6 +6,7 @@ import {
   studlessTopOf,
   type ClearedBlock,
   type ClosureResult,
+  type ObstacleSkips,
   type ClosureSite,
   type FollowedRun,
   type MoveFrame,
@@ -213,6 +214,14 @@ export class DragField {
     return Int32Array.from(ids);
   }
 
+  pushOwnerIds(owner: number, into: ObstacleSkips): void {
+    const owners = this.obstacles.owners;
+    for (let k = 0; k < this.solidRectOf.length; k++) {
+      if ((owners[this.solidRectOf[k] ?? -1] ?? NO_OBSTACLE) === owner)
+        into.push(this.rectBase + k);
+    }
+  }
+
   solidOwner(blocker: number): number {
     const rect = blocker - this.rectBase;
     if (blocker < 0 || rect < 0 || rect >= this.solidRectOf.length) return NO_OBSTACLE;
@@ -315,13 +324,12 @@ export class TrackDrag {
 
   private siteOf(field: DragField): StrokeSite {
     const start = this.fromEnd === null ? undefined : this.ends.placement(this.fromEnd);
-    const site = {
-      clearance: field.clearance,
-      support: field.support,
-      startOwner: field.pieceOwner(start),
-    };
+    const { clearance, support } = field;
+    const startOwner = field.pieceOwner(start);
     const cleared = this.clearedIn(field);
-    return cleared ? { ...site, cleared } : site;
+    return cleared
+      ? { clearance, support, startOwner, cleared }
+      : { clearance, support, startOwner };
   }
 
   private owner(end: number): number {

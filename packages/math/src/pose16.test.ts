@@ -12,6 +12,7 @@ import {
 } from "./pose16.ts";
 import {
   addZeta16,
+  coefficientStudsInto,
   conjugateZeta16,
   rotateZeta16,
   subtractZeta16,
@@ -19,6 +20,7 @@ import {
   ZETA16_COEFFICIENT_COUNT,
   ZETA16_ORDER,
   ZETA16_ZERO,
+  zeta16CoefficientsInto,
   zeta16Direction,
   zeta16Equals,
   zeta16ToStuds,
@@ -57,6 +59,18 @@ describe("ℤ[ζ₁₆] ring", () => {
         subtractZeta16(ZETA16_ZERO, a.position),
       );
       expect(rotateZeta16(rotateZeta16(a.position, steps), -steps)).toEqual(a.position);
+    }
+  });
+
+  it("places a value at exactly the studs zeta16ToStuds gives when read through its number coefficients, to the bit", () => {
+    const coefficients = new Float64Array(ZETA16_COEFFICIENT_COUNT + 1);
+    const studs = new Float64Array(3);
+    for (const [a, b] of samples) {
+      const value = addZeta16(a.position, rotateZeta16(b.position, a.heading));
+      zeta16CoefficientsInto(value, coefficients, 1);
+      coefficientStudsInto(coefficients, 1, studs, 1);
+      const plane = zeta16ToStuds(value);
+      expect([Object.is(studs[1], plane.x), Object.is(studs[2], plane.z)]).toEqual([true, true]);
     }
   });
 
