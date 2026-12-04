@@ -7,7 +7,6 @@ import {
 import {
   ConnectorTable,
   EditHistory,
-  KernelClearClosure,
   KitOutlines,
   LayerTable,
   PlanDelta,
@@ -43,12 +42,10 @@ import {
   type RebaseEvent,
   type WorldBox,
 } from "@brr/render";
-import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
 import { writeFullRebuild, writeTrackChange, writeTrackLay } from "../plan/plan-producer.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
@@ -96,6 +93,7 @@ import { FieldClosures } from "./field-closures.ts";
 import { heightText } from "./size-labels.ts";
 import { TrackSupport, antiStudsOf } from "./track-support.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
+import { searchingClosures } from "./closure-search.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const NO_TRACK_PARTS = (): ReadonlySet<number> => new Set();
@@ -3593,18 +3591,6 @@ const SEARCH_WALLS = 6;
 const SEARCH_WALL_BRICKS = 12;
 const SEARCH_AREA_STUDS: StudPoint = [96, 80];
 const SEARCH_WALL_SPAN_STUDS: StudPoint = [20, 60];
-
-async function searchingClosures(): Promise<ResumableClearClosure> {
-  const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
-  const search = new KernelClearClosure(kernel);
-  return {
-    prepare: (clearance, studlessTops) => search.prepare(clearance, studlessTops, 1),
-    begin: (...closure) => {
-      const job = search.begin(...closure);
-      return { advance: () => job.advance(1), drop: () => job.drop() };
-    },
-  };
-}
 
 async function searchScene(seed: number): Promise<ReadonlyArray<PlacedModel>> {
   const random = seeded(seed);
