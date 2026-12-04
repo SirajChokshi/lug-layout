@@ -379,7 +379,6 @@ export {
   togglePlacementMode,
   type PlacementModeView,
 } from "./edit/placement-mode.ts";
-export { NO_TABLE_WARNINGS, type TableWarnings } from "./edit/held-table-check.ts";
 export { tableCursor, type TableCursor, type TablePress } from "./edit/table-tool.ts";
 export {
   badgeText,

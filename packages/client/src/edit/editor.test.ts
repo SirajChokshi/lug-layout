@@ -198,7 +198,6 @@ import { meshesSettled } from "./mesh-progress.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
-import { NO_TABLE_WARNINGS } from "./held-table-check.ts";
 import { lineText, placementFeedback } from "./placement-feedback.ts";
 import type { PlacementHover } from "./placement-hover.ts";
 import { placementModeSwitchEnabled } from "./placement-mode.ts";
@@ -10067,7 +10066,7 @@ it("says while a user's model is held, or moved in a selection, that it would ov
     const snapshot = editor.snapshot();
     const { tone, detail } = toolHints(snapshot);
     const chip = (placementFeedback(snapshot)?.lines ?? [])
-      .filter(({ kind }) => kind === "tables" || kind === "seam")
+      .filter(({ kind }) => kind === "plan")
       .map(({ text }) => text);
     return { tone, detail, chip };
   };
@@ -10107,13 +10106,15 @@ it("says while a user's model is held, or moved in a selection, that it would ov
     onTable: { tone: "place", detail: expect.not.stringMatching(/[Ww]ould /u), chip: [] },
     acrossTheSeam: {
       tone: "caution",
-      detail: expect.stringMatching(/ · Would stand across a seam$/u),
-      chip: ["Would stand across a seam"],
+      detail: expect.stringMatching(/ · would stand across a table seam$/u),
+      chip: ["would stand across a table seam"],
     },
     overTheEdge: {
       tone: "caution",
-      detail: expect.stringMatching(/ · Would overhang the tables$/u),
-      chip: ["Would overhang the tables"],
+      detail: expect.stringMatching(
+        / · would overhang the tables by 8 mm and cross the plan's edge$/u,
+      ),
+      chip: ["would overhang the tables by 8 mm and cross the plan's edge"],
     },
   });
   expect(placed).toEqual([null, null, null]);
@@ -10123,14 +10124,15 @@ it("says while a user's model is held, or moved in a selection, that it would ov
   ]);
   expect(moving).toEqual({
     tone: "caution",
-    detail: "by 75, -45 studs · would stand across a seam",
-    chip: ["Would stand across a seam"],
+    detail: "by 75, -45 studs · would stand across a table seam",
+    chip: ["would stand across a table seam"],
   });
 }, 120_000);
 
 const MY_SIGNAL_BOX = "my-signal-box.ldr";
+const OVERHANG_LINE = "would overhang the tables by 8 mm and cross the plan's edge";
 
-it("reads my own model held over a table's edge or across a seam in amber caution, since it still places, and the same model refused where a copy stands in red warn", async () => {
+it("reads my own model held, moved or pasted over a table's back edge as a placement that lands with a warning, the same tone for the ghost, the chip and the hint, and the same model refused where a copy stands as refused", async () => {
   const { editor, backend, container, frame } = await startImportingEditor();
   const plans = container.get(PLAN_SERVICE);
   const box = await importUserFile(
@@ -10154,30 +10156,51 @@ it("reads my own model held over a table's edge or across a seam in amber cautio
   ] as const) {
     plans.addTable(planId, { name, rect: { x, z: 0, width: 1000, depth: 2000 }, heightMm: 750 });
   }
+  const read = () => {
+    const snapshot = editor.snapshot();
+    const feedback = placementFeedback(snapshot);
+    return {
+      placement: feedback?.tone ?? null,
+      ghost: backend.verdict?.tone ?? null,
+      hint: toolHints(snapshot).tone,
+      plan: (feedback?.lines ?? []).filter(({ kind }) => kind === "plan").map(lineText),
+    };
+  };
   const heldAt = async ([x, z]: readonly [number, number]) => {
     await chosen(editor, box);
     backend.aim(x, z);
     editor.pointerMove(0, 0);
-    const hover = await settledHover(editor, frame);
-    const { tone } = toolHints(editor.snapshot());
-    const lines = (placementFeedback(editor.snapshot())?.lines ?? []).map(({ kind }) => kind);
-    return {
-      tone,
-      lines: lines.filter((kind) => kind !== "lift"),
-      refused: hover?.refusal !== null,
-    };
+    await settledHover(editor, frame);
+    return read();
   };
 
-  const overTheEdge = await heldAt(OVER_THE_BACK_EDGE);
-  const acrossTheSeam = await heldAt(ACROSS_THE_SEAM);
+  const held = await heldAt(OVER_THE_BACK_EDGE);
+  expect((await placer(editor, backend)(box, ...ON_TABLE_A)).reason).toBeNull();
+  editor.chooseItem(null);
+  selectAt(editor, backend, ...ON_TABLE_A);
+  backend.aim(...ON_TABLE_A);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(...OVER_THE_BACK_EDGE);
+  editor.pointerMove(0, 0);
+  editor.selectDragMove(0, 0);
+  const moved = read();
+  editor.cancelGesture();
+  editor.copySelection();
+  editor.pasteClipboard();
+  backend.aim(...OVER_THE_BACK_EDGE);
+  editor.pointerMove(0, 0);
+  const pasted = read();
+  editor.cancelGesture();
   expect((await placer(editor, backend)(box, ...OVER_THE_BACK_EDGE)).reason).toBeNull();
   editor.setPlacementMode("precise");
   const whereACopyStands = await heldAt(OVER_THE_BACK_EDGE);
 
-  expect({ overTheEdge, acrossTheSeam, whereACopyStands }).toEqual({
-    overTheEdge: { tone: "caution", lines: ["tables"], refused: false },
-    acrossTheSeam: { tone: "caution", lines: ["seam"], refused: false },
-    whereACopyStands: { tone: "warn", lines: ["refusal"], refused: true },
+  const warns = { placement: "warns", ghost: "warns", hint: "caution", plan: [OVERHANG_LINE] };
+  expect({ held, moved, pasted, whereACopyStands }).toEqual({
+    held: warns,
+    moved: warns,
+    pasted: warns,
+    whereACopyStands: { placement: "refused", ghost: "refused", hint: "warn", plan: [] },
   });
 }, 120_000);
 
@@ -10195,7 +10218,7 @@ it("reads a road plate that dead-ends against a table's plates and would overhan
   expect({ tone, detail }).toEqual({
     tone: "caution",
     detail:
-      "Magnetic · 0° · Click replaces 1 plate · Would overhang the tables · Road or sidewalk dead-ends against 3811 32×32 on 40 studs · Flush with 3811 32×32 along 64 studs, level with it",
+      "Magnetic · 0° · Click replaces 1 plate · Road or sidewalk dead-ends against 3811 32×32 on 40 studs · Flush with 3811 32×32 along 64 studs, level with it · would overhang the tables by 128 mm and cross the plan's edge",
   });
 }, 120_000);
 
@@ -11585,7 +11608,7 @@ describe("selection groups", () => {
           refusal: null,
           opensJoins: 0,
           trackJoins: 0,
-          tables: NO_TABLE_WARNINGS,
+          plan: [],
         },
         ghost: { x: 640, z: 0, rot: 0 },
       },
@@ -12268,7 +12291,7 @@ describe("selection groups with laid track", () => {
           refusal: null,
           opensJoins: 0,
           trackJoins: 1,
-          tables: NO_TABLE_WARNINGS,
+          plan: [],
         },
         ghost: { x: -16 * STUD, z: 0, rot: 0 },
       },
@@ -14185,13 +14208,13 @@ it("says in one line while a user's own track file is pasted onto laid track's o
     tone,
     detail,
     trackJoins: gesture?.kind === "paste" ? gesture.trackJoins : null,
-    tables: gesture?.kind === "paste" ? gesture.tables : null,
+    plan: gesture?.kind === "paste" ? gesture.plan : null,
   }).toEqual({
     ghost: { x: joinedAt, z: 0, rot: 0 },
     tone: "caution",
-    detail: "Joins 1 track end · would overhang the tables",
+    detail: "Joins 1 track end · would overhang the tables by 16 mm and cross the plan's edge",
     trackJoins: 1,
-    tables: { offTables: true, acrossSeam: false },
+    plan: [{ kind: "overhang", mm: 16 }, { kind: "planEdge" }],
   });
 }, 120_000);
 

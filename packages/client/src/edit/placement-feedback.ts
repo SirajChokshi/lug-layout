@@ -69,7 +69,11 @@ export interface PlacementHoverInput {
 
 export type PlacementGestureView =
   | { readonly kind: "box" }
-  | { readonly kind: "move" | "paste" | "train"; readonly refusal: string | null };
+  | {
+      readonly kind: "move" | "paste" | "train";
+      readonly refusal: string | null;
+      readonly plan?: ReadonlyArray<HeldPlanHint>;
+    };
 
 type HeldGroupGesture = Extract<
   PlacementGestureView,
@@ -148,10 +152,17 @@ function chosenMode(view: PlacementView): PlacementMode {
   return effectivePlacementMode(view.placementMode, view.placementModeOverride);
 }
 
+function groupTone(group: HeldGroupGesture): "fits" | "warns" | "refused" {
+  if (group.refusal !== null) return "refused";
+  return (group.plan ?? NO_HELD_PLAN_HINTS).length > 0 ? "warns" : "fits";
+}
+
 function groupFeedback(view: PlacementView, group: HeldGroupGesture): PlacementFeedback {
   const mode = chosenMode(view);
-  if (group.refusal === null) return { tone: "fits", mode, lines: NO_LINES };
-  return { tone: "refused", mode, lines: [line("refusal", group.refusal)] };
+  const tone = groupTone(group);
+  if (group.refusal !== null) return { tone, mode, lines: [line("refusal", group.refusal)] };
+  const plan = group.plan ?? NO_HELD_PLAN_HINTS;
+  return { tone, mode, lines: plan.length === 0 ? NO_LINES : [line("plan", heldPlanText(plan))] };
 }
 
 function shownMode(view: PlacementView): PlacementMode {
@@ -635,10 +646,7 @@ function hitBox(hit: HoverRefusalHit): WorldBox | null {
 
 export function ghostVerdict(view: PlacementView): GhostVerdict | null {
   const group = heldGroup(view);
-  if (group) {
-    const tone = group.refusal === null ? "fits" : "refused";
-    return { tone, hit: null, precise: chosenMode(view) === "precise" };
-  }
+  if (group) return { tone: groupTone(group), hit: null, precise: chosenMode(view) === "precise" };
   const { hover } = view;
   if (view.mode !== PLACE_MODE || hover === null || view.fillDraft !== null) return null;
   const precise = shownMode(view) === "precise";

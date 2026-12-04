@@ -1,5 +1,4 @@
 import {
-  NO_TABLE_WARNINGS,
   EDITOR,
   mainThreadModules,
   TRAIN_PLAY,
@@ -177,7 +176,7 @@ it("offers the selection panel's position, rotation and grouping only when the a
           refusal: null,
           opensJoins: 0,
           trackJoins: 0,
-          tables: NO_TABLE_WARNINGS,
+          plan: [],
           models: 1,
           pieces: 0,
           trains: 0,
@@ -220,7 +219,7 @@ it("offers the selection panel's position, rotation and grouping only when the a
           refusal: null,
           opensJoins: 0,
           trackJoins: 0,
-          tables: NO_TABLE_WARNINGS,
+          plan: [],
           models: 2,
           pieces: 0,
           trains: 0,

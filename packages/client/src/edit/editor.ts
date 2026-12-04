@@ -467,6 +467,7 @@ export type GestureView =
       readonly refusal: string | null;
       readonly opensJoins: number;
       readonly trackJoins: number;
+      readonly plan: ReadonlyArray<HeldPlanHint>;
     } & SelectionTally)
   | ({
       readonly kind: "train";
@@ -1977,6 +1978,9 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly heldPlan = new HeldPlanCheck(this.carriedTrack, (placeable) =>
     this.trackWorld.carriedInstances(placeable),
   );
+  private readonly heldGroupPlan = new HeldPlanCheck(this.carriedTrack, (placeable) =>
+    this.trackWorld.carriedInstances(placeable),
+  );
   private history: EditHistory;
   private groupTable = GroupTable.empty;
   private unresolved: ReadonlyArray<PlacementRecordV2> = [];
@@ -2063,6 +2067,7 @@ export class Editor implements IEditor, IEditedWorld {
     plan: ReadonlyArray<HeldPlanHint>;
     grouped: boolean;
     groupRefusal: string | null;
+    groupPlan: ReadonlyArray<HeldPlanHint>;
     filling: boolean;
     settled: boolean;
     placementMode: PlacementMode | null;
@@ -2075,6 +2080,7 @@ export class Editor implements IEditor, IEditedWorld {
     plan: NO_HELD_PLAN_HINTS,
     grouped: false,
     groupRefusal: null,
+    groupPlan: NO_HELD_PLAN_HINTS,
     filling: false,
     settled: false,
     placementMode: null,
@@ -2394,6 +2400,8 @@ export class Editor implements IEditor, IEditedWorld {
     const plan = hover?.plan ?? NO_HELD_PLAN_HINTS;
     const grouped = gesture !== null && gesture.kind !== "box";
     const groupRefusal = gesture !== null && gesture.kind !== "box" ? gesture.refusal : null;
+    const groupPlan =
+      gesture?.kind === "move" || gesture?.kind === "paste" ? gesture.plan : NO_HELD_PLAN_HINTS;
     const filling = fillDraft !== null;
     const shown = this.verdictShownFor;
     if (
@@ -2404,6 +2412,7 @@ export class Editor implements IEditor, IEditedWorld {
       shown.plan === plan &&
       shown.grouped === grouped &&
       shown.groupRefusal === groupRefusal &&
+      shown.groupPlan === groupPlan &&
       shown.filling === filling &&
       shown.settled === ghostSettled &&
       shown.placementMode === placementMode &&
@@ -2418,6 +2427,7 @@ export class Editor implements IEditor, IEditedWorld {
     shown.plan = plan;
     shown.grouped = grouped;
     shown.groupRefusal = groupRefusal;
+    shown.groupPlan = groupPlan;
     shown.filling = filling;
     shown.settled = ghostSettled;
     shown.placementMode = placementMode;
@@ -7228,7 +7238,14 @@ export class Editor implements IEditor, IEditedWorld {
       refusal: placement?.refusal?.reason ?? null,
       opensJoins: placement === null ? 0 : this.opensJoins(held, placement),
       trackJoins,
+      plan: placement === null ? NO_HELD_PLAN_HINTS : this.groupPlanHints(held, placement),
     };
+  }
+
+  private groupPlanHints(held: HeldGroup, placement: GroupPlacement): ReadonlyArray<HeldPlanHint> {
+    if (placement.refusal !== null) return NO_HELD_PLAN_HINTS;
+    const regions = this.plans.tableRegions();
+    return this.heldGroupPlan.hintsForGroup(held.models, placement.modelPoses, regions);
   }
 
   private opensJoins(held: HeldGroup, placement: GroupPlacement): number {

@@ -10,7 +10,7 @@ import type {
 import type { TrackView } from "../edit/track-edit-session.ts";
 import type { TrackLowClearanceView, TrackUnsupportedView } from "../edit/track-world.ts";
 import { heldItem, type HeldItemView } from "../edit/held-item.ts";
-import type { TableWarnings } from "../edit/held-table-check.ts";
+import { heldPlanText, type HeldPlanHint } from "../edit/held-plan-hint.ts";
 import type { TablePress } from "../edit/table-tool.ts";
 import {
   itemLabel,
@@ -130,26 +130,13 @@ function opensText(joins: number): string {
   return joins > 0 ? ` · opens ${counted(joins, "join", "joins")}` : "";
 }
 
-function tableWarnings(tables: TableWarnings): string[] {
-  const warnings: string[] = [];
-  if (tables.offTables) warnings.push("would overhang the tables");
-  if (tables.acrossSeam) warnings.push("would stand across a seam");
-  return warnings;
+function planText(plan: ReadonlyArray<HeldPlanHint>): string {
+  return plan.length === 0 ? "" : ` · ${heldPlanText(plan)}`;
 }
 
-function tablesText(tables: TableWarnings): string {
-  return tableWarnings(tables)
-    .map((warning) => ` · ${warning}`)
-    .join("");
-}
-
-function warnedByTables(tables: TableWarnings): boolean {
-  return tables.offTables || tables.acrossSeam;
-}
-
-function heldGroupTone(refusal: string | null, tables: TableWarnings, fits: ToolTone): ToolTone {
-  if (refusal !== null) return "warn";
-  return warnedByTables(tables) ? "caution" : fits;
+function groupTone(tone: PlacementTone | undefined, fits: ToolTone): ToolTone {
+  if (tone === "refused") return "warn";
+  return tone === "warns" ? "caution" : fits;
 }
 
 function trackEnds(joins: number): string {
@@ -160,13 +147,13 @@ function joinsText(joins: number): string {
   return joins > 0 ? ` · joins ${trackEnds(joins)}` : "";
 }
 
-function pasteDetail(trackJoins: number, tables: TableWarnings): string | null {
+function pasteDetail(trackJoins: number, plan: ReadonlyArray<HeldPlanHint>): string | null {
   const parts = trackJoins > 0 ? [`Joins ${trackEnds(trackJoins)}`] : [];
-  parts.push(...tableWarnings(tables));
+  if (plan.length > 0) parts.push(heldPlanText(plan));
   return parts.length === 0 ? null : parts.join(" · ");
 }
 
-function gestureView(drag: GestureView): HintView {
+function gestureView(drag: GestureView, tone: PlacementTone | undefined): HintView {
   switch (drag.kind) {
     case "box":
       return {
@@ -177,11 +164,11 @@ function gestureView(drag: GestureView): HintView {
       };
     case "move":
       return {
-        tone: heldGroupTone(drag.refusal, drag.tables, "select"),
+        tone: groupTone(tone, "select"),
         title: `Moving ${tallyText(drag)}`,
         detail:
           drag.refusal ??
-          `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs${joinsText(drag.trackJoins)}${opensText(drag.opensJoins)}${tablesText(drag.tables)}`,
+          `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs${joinsText(drag.trackJoins)}${opensText(drag.opensJoins)}${planText(drag.plan)}`,
         hints: [
           gesture("Release", drag.refusal === null ? "drop" : "leave it"),
           key("rotate", "rotate"),
@@ -190,9 +177,9 @@ function gestureView(drag: GestureView): HintView {
       };
     case "paste":
       return {
-        tone: heldGroupTone(drag.refusal, drag.tables, "place"),
+        tone: groupTone(tone, "place"),
         title: `Pasting ${tallyText(drag)}`,
-        detail: drag.refusal ?? pasteDetail(drag.trackJoins, drag.tables),
+        detail: drag.refusal ?? pasteDetail(drag.trackJoins, drag.plan),
         hints: [gesture("Click", "drop"), key("rotate", "rotate"), key("cancel", "cancel")],
       };
     case "train": {
@@ -754,13 +741,8 @@ function placeView(snapshot: EditorSnapshot, name: string): HintView {
   const lines = feedback?.lines ?? [];
   const said = lines.filter((placementLine) => !showsLate(placementLine)).map(lineText);
   const turn = lines.find((placementLine) => !unturned(placementLine));
-  const warnedLines = lines.some(({ kind }) => kind === "tables" || kind === "seam");
   const tone =
-    feedback?.tone === "refused"
-      ? "warn"
-      : warnedLines || feedback?.tone === "warns"
-        ? "caution"
-        : "place";
+    feedback?.tone === "refused" ? "warn" : feedback?.tone === "warns" ? "caution" : "place";
   return {
     tone,
     title,
@@ -900,7 +882,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
       return snapshot.noteTool ? noteView(snapshot.noteTool) : NOTE_TOOL_STARTING;
     case "select": {
       const { selection } = snapshot;
-      if (snapshot.gesture) return gestureView(snapshot.gesture);
+      if (snapshot.gesture) return gestureView(snapshot.gesture, placementFeedback(snapshot)?.tone);
       const primary = selection?.primary;
       if (primary?.kind === "train") {
         return {

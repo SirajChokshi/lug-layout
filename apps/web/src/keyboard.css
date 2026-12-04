@@ -520,9 +520,7 @@
   font-weight: var(--weight-strong);
 }
 
-.placement-chip-line[data-line="turn"],
-.placement-chip-line[data-line="tables"],
-.placement-chip-line[data-line="seam"] {
+.placement-chip-line[data-line="turn"] {
   color: var(--status-warn);
 }
 
