@@ -369,6 +369,20 @@ export function posedBox(box: LocalBox, x: number, z: number, yLdu: number, rot:
   return new LatticePose(x, z, rot).boxOf(box, yLdu);
 }
 
+export function posedBoxInto(
+  box: LocalBox,
+  x: number,
+  z: number,
+  yLdu: number,
+  rot: number,
+  out: Float64Array,
+): void {
+  const { min, max } = box;
+  posingScratch
+    .at(x, z, rot)
+    .worldBoxOf(min[0], min[1], min[2], max[0], max[1], max[2], yLdu, out, 0);
+}
+
 export function posedCell(
   x: number,
   z: number,
