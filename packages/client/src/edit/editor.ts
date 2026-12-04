@@ -119,6 +119,9 @@ import {
   PLAN_SCENE_BACKEND,
   PROJECTION_FLOATS,
   RAY_FLOATS,
+  RAY_NDC_FLOATS,
+  RAY_NDC_X,
+  RAY_NDC_Y,
   SCENE_BACKEND,
   type BackendInfo,
   type EdgeMarker,
@@ -2219,6 +2222,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly surface = new Float64Array(3);
   private readonly topFaceShift = new Float64Array(2);
   private readonly sideRay = new Float64Array(6);
+  private readonly sideRayNdc = new Float64Array(RAY_NDC_FLOATS);
   private readonly tilePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
   private readonly tileChoice = placementChoice();
   private readonly groupChoice = placementChoice();
@@ -4684,17 +4688,24 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private screenReachLdu(px: number, planeY: number): number {
-    const widthPx = this.canvas?.clientWidth ?? 0;
-    if (widthPx <= 0) return 0;
-    const sideNdcX = this.pointerNdcX + (NDC_SPAN * px) / widthPx;
+    if (!this.castSideRay(px)) return 0;
     const side = this.sideRay;
-    this.backend.rayThrough(sideNdcX, this.pointerNdcY, side);
     const directionY = side[4] ?? 0;
     if (directionY >= 0) return Number.POSITIVE_INFINITY;
     const t = (planeY - (side[1] ?? 0)) / directionY;
     const dx = (side[0] ?? 0) + (side[3] ?? 0) * t - this.hitX;
     const dz = (side[2] ?? 0) + (side[5] ?? 0) * t - this.hitZ;
     return planeHypot(dx, dz);
+  }
+
+  private castSideRay(px: number): boolean {
+    const widthPx = this.canvas?.clientWidth ?? 0;
+    if (widthPx <= 0) return false;
+    const sideNdc = this.sideRayNdc;
+    sideNdc[RAY_NDC_X] = this.pointerNdcX + (NDC_SPAN * px) / widthPx;
+    sideNdc[RAY_NDC_Y] = this.pointerNdcY;
+    this.backend.rayThroughNdc(sideNdc, this.sideRay);
+    return true;
   }
 
   private aimPick(rot: number, turns: number, mode: PlacementMode): void {

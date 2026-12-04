@@ -42,6 +42,8 @@ import {
   SCENE_BACKEND,
   INSTANCE_MATRIX_FLOATS,
   SIDE_MARK_PIN,
+  RAY_NDC_X,
+  RAY_NDC_Y,
   type BackendInfo,
   type BufferMemory,
   type ChunkInstances,
@@ -605,6 +607,21 @@ class HeadlessBackend implements ISceneBackend {
     this.aimSlope = slope;
   }
   camera: ViewCamera | null = null;
+  rayThroughNdc(ndc: Float64Array, out: Float64Array): void {
+    const ndcX = ndc[RAY_NDC_X] ?? 0;
+    const ndcY = ndc[RAY_NDC_Y] ?? 0;
+    if (this.camera) {
+      this.camera.rayThrough(ndcX, ndcY, out);
+      return;
+    }
+    const back = this.aimSlope * RAY_HEIGHT_LDU;
+    out[0] = this.aimX + ndcX * this.viewHalfWidthLdu;
+    out[1] = RAY_HEIGHT_LDU;
+    out[2] = this.aimZ - ndcY * NDC_SPAN_LDU + back;
+    out[3] = 0;
+    out[4] = -1;
+    out[5] = -this.aimSlope;
+  }
   rayThrough(ndcX: number, ndcY: number, out: Float64Array): void {
     if (this.camera) {
       this.camera.rayThrough(ndcX, ndcY, out);
@@ -14078,6 +14095,10 @@ class StreamingBackend implements ISceneBackend, AimedBackend {
 
   rayThrough(_ndcX: number, _ndcY: number, out: Float64Array): void {
     out.set([this.aimX, RAY_HEIGHT_LDU, this.aimZ, 0, -1, 0]);
+  }
+
+  rayThroughNdc(_ndc: Float64Array, out: Float64Array): void {
+    this.rayThrough(0, 0, out);
   }
 
   renderFrame(): void {}
