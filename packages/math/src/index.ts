@@ -22,7 +22,7 @@ export {
 } from "./lattice.ts";
 export { zeta16FloorStuds, type FloorStuds } from "./zeta16-floor.ts";
 export { zeta16ImaginarySign, zeta16RealSign, type Sign } from "./zeta16-sign.ts";
-export { assertChunkInRange, chunkKey, chunkOf } from "./chunk-key.ts";
+export { assertChunkInRange, chunkKey, chunkOf, chunkOfAt } from "./chunk-key.ts";
 export { planeHypot, planeHypotInto } from "./plane-hypot.ts";
 export {
   addZeta16,
@@ -33,8 +33,11 @@ export {
   subtractZeta16,
   zeta16,
   ZETA16_COEFFICIENT_COUNT,
+  ZETA16_EXACT_NUMBER_BOUND,
   ZETA16_ORDER,
   ZETA16_ZERO,
+  writeZeta16NumberStuds,
+  writeZeta16Numbers,
   zeta16Equals,
   zeta16Direction,
   zeta16ToStuds,

@@ -299,7 +299,7 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     return this.archives.readPlanArchive(bytes);
   }
 
-  async putImportedFile(): Promise<void> {}
+  async putImportedFiles(): Promise<void> {}
 
   async importedFile(): Promise<ImportedFile | undefined> {
     return undefined;
