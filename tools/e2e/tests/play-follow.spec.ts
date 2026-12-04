@@ -4,6 +4,7 @@ const READY_TIMEOUT_MS = 150_000;
 const ZOOM_IN_PRESSES = 4;
 const THROTTLE_PRESSES = 3;
 const REST_CHECK_MS = 250;
+const REST_FRAMES = 3;
 
 interface CameraView {
   readonly targetX: number;
@@ -27,12 +28,34 @@ async function zoomInThenFitAll(page: Page): Promise<number> {
 async function distanceAtRest(page: Page): Promise<number> {
   let rested = Number.NaN;
   await expect
-    .poll(async () => {
-      const before = (await cameraView(page)).distance;
-      await page.waitForTimeout(REST_CHECK_MS);
-      rested = (await cameraView(page)).distance;
-      return rested === before;
-    })
+    .poll(
+      async () => {
+        const held = await page.evaluate(
+          ({ frames, ms }) =>
+            new Promise<number | null>((resolve) => {
+              const dump = document.getElementById("camera-state");
+              const first: number = JSON.parse(dump?.textContent ?? "{}").distance;
+              const startMs = performance.now();
+              let seen = 0;
+              const check = (): void => {
+                const current: number = JSON.parse(dump?.textContent ?? "{}").distance;
+                if (current !== first) {
+                  resolve(null);
+                  return;
+                }
+                seen += 1;
+                if (seen >= frames && performance.now() - startMs >= ms) resolve(first);
+                else requestAnimationFrame(check);
+              };
+              requestAnimationFrame(check);
+            }),
+          { frames: REST_FRAMES, ms: REST_CHECK_MS },
+        );
+        if (held !== null) rested = held;
+        return held !== null;
+      },
+      { message: "the camera's distance holds across consecutive rendered frames" },
+    )
     .toBe(true);
   return rested;
 }
