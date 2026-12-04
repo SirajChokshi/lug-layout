@@ -2,6 +2,7 @@ import { INHERIT_COLOR, type PartAsset } from "@brr/catalog";
 import { CHUNK_LDU, chunkKey } from "@brr/math";
 import {
   SCENE_BACKEND,
+  finishIndexOf,
   type ChunkInstances,
   type PartPalette,
   type TrackEndMarker,
@@ -58,9 +59,15 @@ const BRICK: PartAsset = {
 
 const PALETTE: PartPalette = {
   detailed: { parts: [BRICK], studPrimitives: [] },
-  colorsSrgb: Uint8Array.of(200, 0, 0),
-  colorsAlpha: Uint8Array.of(255),
-  colorsEdgeSrgb: new Uint8Array(3),
+  colors: {
+    srgb: Uint8Array.of(200, 0, 0),
+    alpha: Uint8Array.of(255),
+    edgeSrgb: new Uint8Array(3),
+    finish: Uint8Array.of(finishIndexOf(undefined)),
+    luminance: new Uint8Array(1),
+    grainSrgb: new Uint8Array(3),
+    grainFraction: new Float32Array(1),
+  },
   ldrawColors: new Map(),
 };
 
