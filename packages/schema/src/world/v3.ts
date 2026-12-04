@@ -25,6 +25,7 @@ import {
   SuperChunk,
   compareSuperChunks,
   decodeWorldSchemaVersion,
+  readablePosition,
   schemaVersionField,
   strictMessage,
   superChunkOf,
@@ -117,14 +118,28 @@ export function recordOfPose(pose: ExactPose): PoseRecordV3 {
   return { heading: pose.heading, position: encodeZeta16(pose.position), height: pose.height };
 }
 
+function readablePose(record: PoseRecordV3): boolean {
+  return (
+    Number.isSafeInteger(record.heading) &&
+    Number.isSafeInteger(record.height) &&
+    readablePosition(record.position)
+  );
+}
+
 export const ModelPoseV3 = v.pipe(
   PoseRecordV3,
-  v.check((record) => admitsPlacementPose(poseOfRecord(record)), MODEL_POSE_MESSAGE),
+  v.check(
+    (record) => !readablePose(record) || admitsPlacementPose(poseOfRecord(record)),
+    MODEL_POSE_MESSAGE,
+  ),
 );
 
 export const TrackPoseV3 = v.pipe(
   PoseRecordV3,
-  v.check((record) => exactPoseLaid(poseOfRecord(record)) !== null, TRACK_POSE_MESSAGE),
+  v.check(
+    (record) => !readablePose(record) || exactPoseLaid(poseOfRecord(record)) !== null,
+    TRACK_POSE_MESSAGE,
+  ),
 );
 
 export const PlacementRecordV3 = v.strictObject(
@@ -176,7 +191,9 @@ function posesInside(
   records: ReadonlyArray<{ readonly pose: PoseRecordV3 }>,
 ): boolean {
   return records.every(
-    (record) => compareSuperChunks(superChunkOfPose(record.pose), superChunk) === 0,
+    (record) =>
+      !readablePosition(record.pose.position) ||
+      compareSuperChunks(superChunkOfPose(record.pose), superChunk) === 0,
   );
 }
 

@@ -17,6 +17,7 @@ import {
   CREDITS_FILE,
   MANIFEST_FILE,
   PlacementRecordV3,
+  decodeWorldShard,
   TrackRecordV3,
   WorldManifestV3,
   WorldShardV3,
@@ -182,6 +183,69 @@ describe("world schema v3", () => {
     const read = decode(WorldShardV3, shard);
     expect(read.ok ? [] : read.issues).toEqual([
       { path: "$.placements", message: "must all lie inside the shard's super-chunk" },
+    ]);
+  });
+});
+
+const SHARD_FILE = "shards/0_0.json";
+const BRICK = { ref: "ldraw:3001", color: 4, pose: pose(0, AT_ORIGIN, 0) };
+const CURVE = {
+  index: 0,
+  ref: "ldraw:74746",
+  pose: pose(1, [960, 320, 0, -640, 320, 0, 320, 0], 256),
+};
+const HALF_RED_BRICK = { ...BRICK, color: 4.5 };
+const HALF_RED_ISSUE = { path: `${SHARD_FILE}.placements.1.color`, message: "must be an integer" };
+
+function shardOf(placements: ReadonlyArray<unknown>, track: ReadonlyArray<unknown>) {
+  return { format: "brr.shard", schemaVersion: 3, superChunk: [0, 0], placements, track };
+}
+
+function shardIssues(placements: ReadonlyArray<unknown>, track: ReadonlyArray<unknown>) {
+  const read = decodeWorldShard(shardOf(placements, track), SHARD_FILE);
+  return read.ok ? [] : read.issues;
+}
+
+describe("world schema v3 poses that can't be read", () => {
+  it("names a track piece's heading between ζ₁₆ steps, and keeps the shard's other issues", () => {
+    const halfStep = { ...CURVE, pose: { ...CURVE.pose, heading: 1.5 } };
+
+    expect(shardIssues([BRICK, HALF_RED_BRICK], [halfStep])).toEqual([
+      HALF_RED_ISSUE,
+      { path: `${SHARD_FILE}.track.0.pose.heading`, message: "must be an integer" },
+    ]);
+  });
+
+  it("names a placement's height between sixteenths of an LDU, and keeps the shard's other issues", () => {
+    const halfSixteenth = { ...BRICK, pose: { ...BRICK.pose, height: 64.5 } };
+
+    expect(shardIssues([halfSixteenth, HALF_RED_BRICK], [])).toEqual([
+      { path: `${SHARD_FILE}.placements.0.pose.height`, message: "must be an integer" },
+      HALF_RED_ISSUE,
+    ]);
+  });
+
+  it("names a placement's position with seven coefficients, and keeps the shard's other issues", () => {
+    const seven = { ...BRICK, pose: { ...BRICK.pose, position: AT_ORIGIN.slice(1).map(String) } };
+
+    expect(shardIssues([seven, HALF_RED_BRICK], [])).toEqual([
+      { path: `${SHARD_FILE}.placements.0.pose.position`, message: "must have 8 coefficients" },
+      HALF_RED_ISSUE,
+    ]);
+  });
+
+  it("names a track piece's coefficient that isn't an integer, and keeps the shard's other issues", () => {
+    const position = CURVE.pose.position.map((coefficient, i) =>
+      i === 3 ? "-640.5" : coefficient,
+    );
+    const fractional = { ...CURVE, pose: { ...CURVE.pose, position } };
+
+    expect(shardIssues([BRICK, HALF_RED_BRICK], [fractional])).toEqual([
+      HALF_RED_ISSUE,
+      {
+        path: `${SHARD_FILE}.track.0.pose.position.3`,
+        message: "must be a canonical decimal integer",
+      },
     ]);
   });
 });
