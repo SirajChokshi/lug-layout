@@ -11,6 +11,7 @@ import {
   Box3,
   Color,
   DirectionalLight,
+  InstancedBufferAttribute,
   InstancedBufferGeometry,
   InstancedMesh,
   InterleavedBufferAttribute,
@@ -1024,8 +1025,10 @@ function ghostInstanceAmber(backend: ThreeSceneBackend): InstanceAmber[] {
       if (factor instanceof UniformNode && typeof factor.value === "number") shared *= factor.value;
     }
     const perPiece = factors.some(
-      (factor) => "property" in factor && factor.property === "pieceStageAmber",
+      (factor) => "property" in factor && factor.property === "userData.pieceStageAmber",
     );
+    const pieceAmber: unknown = object.userData["pieceStageAmber"];
+    const pieceValues = pieceAmber instanceof InstancedBufferAttribute ? pieceAmber.array : null;
     const colors = onStud
       ? Array.from(
           object.studBasisAndColorIndex.array,
@@ -1033,7 +1036,7 @@ function ghostInstanceAmber(backend: ThreeSceneBackend): InstanceAmber[] {
         )
       : Array.from(object.instanceColorIndex.array);
     colors.forEach((color, i) => {
-      const piece = perPiece ? (object.pieceStageAmber?.array[i] ?? 0) : 1;
+      const piece = perPiece ? (pieceValues?.[i] ?? 0) : 1;
       reads.push({ color, kind: onStud ? "stud" : "part", amber: shared * piece > 0 });
     });
   });

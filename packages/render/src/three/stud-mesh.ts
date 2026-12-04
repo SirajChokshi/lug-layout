@@ -33,7 +33,6 @@ export function studGeometry(
 
 export class StudMesh extends Mesh<InstancedBufferGeometry, Material> {
   readonly boundingSphere = new Sphere();
-  pieceStageAmber: InstancedBufferAttribute | null = null;
 
   constructor(
     geometry: InstancedBufferGeometry,
@@ -72,7 +71,6 @@ export class StudMesh extends Mesh<InstancedBufferGeometry, Material> {
     super.dispose();
     this.studTranslations.dispose();
     this.studBasisAndColorIndex.dispose();
-    this.pieceStageAmber?.dispose();
   }
 }
 

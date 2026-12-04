@@ -666,14 +666,8 @@ export interface PreviewGhost {
   readonly seams: number;
 }
 
-const NO_GHOST_SPRITES: GhostGlyphs["sprites"] = [];
-
-function partGlyphs(
-  instances: ChunkInstances,
-  shapes: ReadonlyArray<PartShapeAsset>,
-  parts: Uint8Array,
-): GhostGlyphs {
-  return { sprites: NO_GHOST_SPRITES, parts, studs: studMarks(instances, shapes, parts) };
+function partGlyphs(parts: Uint8Array, studs: Uint8Array): GhostGlyphs {
+  return { parts, studs };
 }
 
 type LaidRun = ReturnType<typeof layMoves>;
@@ -1099,6 +1093,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private snapHeading = 0;
   private snapPreferred: InsertionEnds | null = null;
   private lastPieceGhost: PreviewGhost | null = null;
+  private pieceStudMarks: Uint8Array = new Uint8Array(0);
+  private dragStudMarks: Uint8Array = new Uint8Array(0);
   private pieceGhostArrangement: TrackArrangement | null = null;
   private pieceGhostPlacement: Pose16 | null = null;
   private pieceGhostPlates = GROUND_PLATES;
@@ -2988,9 +2984,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     }
     const base: ChunkPartInstances = { originX, originZ, count, partIndex, colorIndex, matrices };
     const instances = withStuds(base, this.parts, this.colors);
+    this.dragStudMarks = studMarks(instances, this.parts, marks, this.dragStudMarks);
     return {
       instances,
-      glyphs: partGlyphs(instances, this.parts, marks),
+      glyphs: partGlyphs(marks, this.dragStudMarks),
       x: originX,
       z: originZ,
       overhangs,
@@ -3757,9 +3754,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       matrices,
     };
     const instances = withStuds(base, this.parts, this.colors);
+    this.pieceStudMarks = studMarks(instances, this.parts, marks, this.pieceStudMarks);
     const ghost: PreviewGhost = {
       instances,
-      glyphs: partGlyphs(instances, this.parts, marks),
+      glyphs: partGlyphs(marks, this.pieceStudMarks),
       x: originX,
       z: originZ,
       overhangs,

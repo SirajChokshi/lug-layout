@@ -5,6 +5,7 @@ import {
   type BufferGeometry,
   type InstancedBufferAttribute,
   type Material,
+  type Object3D,
   type MeshPhysicalNodeMaterialParameters,
   type MeshStandardNodeMaterialParameters,
   type MRTNode,
@@ -34,7 +35,6 @@ import { PALETTE_FINISHES, finishIndexOf } from "../scene-backend.ts";
 import { FINISH_LOOKS, finishLookAt, type FinishLook } from "./finish-looks.ts";
 import { STUD_BASIS_INDEX_MASK, STUD_COLOR_INDEX_SHIFT } from "./instance-page.ts";
 import { STUD_BASIS_TEXELS } from "./stud-basis-table.ts";
-import type { StudMesh } from "./stud-mesh.ts";
 
 const M0_ROUGHNESS = 0.3;
 const PLASTIC_ROUGHNESS = 0.25;
@@ -77,7 +77,6 @@ const INSTANCE_COLOR_INDEX = "instanceColorIndex";
 
 export class ColorIndexedMesh extends InstancedMesh {
   readonly [INSTANCE_COLOR_INDEX]: InstancedBufferAttribute;
-  pieceStageAmber: InstancedBufferAttribute | null = null;
 
   constructor(
     geometry: BufferGeometry,
@@ -88,23 +87,25 @@ export class ColorIndexedMesh extends InstancedMesh {
     super(geometry, material, count);
     this[INSTANCE_COLOR_INDEX] = colorIndices;
   }
-
-  override dispose(): void {
-    super.dispose();
-    this.pieceStageAmber?.dispose();
-  }
 }
 
-const PIECE_STAGE_AMBER = "pieceStageAmber" satisfies keyof ColorIndexedMesh & keyof StudMesh;
+const PIECE_STAGE_AMBER = "pieceStageAmber";
+const PIECE_STAGE_AMBER_PATH = `userData.${PIECE_STAGE_AMBER}`;
 
 function isFloatNode(node: Node): node is Node<"float"> {
   return node.nodeType === "float";
 }
 
 export function pieceStageAmber(): Node<"float"> {
-  const node = referenceAttribute(PIECE_STAGE_AMBER, "float");
-  if (!isFloatNode(node)) throw new Error(`${PIECE_STAGE_AMBER} must read as a float attribute`);
+  const node = referenceAttribute(PIECE_STAGE_AMBER_PATH, "float");
+  if (!isFloatNode(node)) {
+    throw new Error(`${PIECE_STAGE_AMBER_PATH} must read as a float attribute`);
+  }
   return varying(node);
+}
+
+export function showPieceStageAmber(mesh: Object3D, amber: InstancedBufferAttribute): void {
+  mesh.userData[PIECE_STAGE_AMBER] = amber;
 }
 
 function lookupTexel(index: Node<"uint">): Node {

@@ -51,18 +51,19 @@ export function studMarks(
   instances: ChunkInstances,
   parts: ReadonlyArray<PartShapeAsset>,
   partMarks: Uint8Array,
+  reused: Uint8Array,
 ): Uint8Array {
-  const marks = new Uint8Array(instances.studs.count);
+  const needed = instances.studs.count;
+  const marks =
+    reused.length >= needed ? reused : new Uint8Array(Math.max(needed, reused.length * 2));
   let stud = 0;
   for (let i = 0; i < instances.count; i++) {
     const studs = parts[instances.partIndex[i] ?? 0]?.studPrimitiveIndex.length ?? 0;
     marks.fill(partMarks[i] ?? GHOST_PART_PLAIN, stud, stud + studs);
     stud += studs;
   }
-  if (stud !== instances.studs.count) {
-    throw new Error(
-      `the parts place ${stud} studs but the instances hold ${instances.studs.count}`,
-    );
+  if (stud !== needed) {
+    throw new Error(`the parts place ${stud} studs but the instances hold ${needed}`);
   }
   return marks;
 }
