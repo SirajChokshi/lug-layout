@@ -61,6 +61,11 @@ export interface StrokeSite {
 export interface StrokeGoal {
   readonly pose: Pose16;
   readonly owner: number;
+  readonly closesRun?: boolean;
+}
+
+function goalOwnerIn(goal: StrokeGoal, runMark: number): number {
+  return goal.closesRun ? runMark : goal.owner;
 }
 
 export interface StudlessScan {
@@ -138,6 +143,7 @@ export class StrokeRouter {
   private lastScanMoves: ReadonlyArray<TrackMove> | null = null;
   private lastScanSite: StrokeSite | null = null;
   private lastScanGoalOwner = NO_OBSTACLE;
+  private lastScanClosesRun = false;
   private readonly windowLdu: number;
   private readonly tangentSpanLdu: number;
   private readonly headingWeightLdu: number;
@@ -188,7 +194,7 @@ export class StrokeRouter {
         const lands =
           final !== null && nextHeading === finalHeading && sameCoefficients(next, final);
         const exceptA = count === 0 ? site.startOwner : mark + count - 1;
-        const exceptB = lands && goal ? goal.owner : NO_OBSTACLE;
+        const exceptB = lands && goal ? goalOwnerIn(goal, mark) : NO_OBSTACLE;
         let hit = outlines.blocker(clearance, frame, heading, x, z, exceptA, exceptB);
         const cleared = site.cleared;
         if (hit !== NO_OBSTACLE && hit < mark && cleared) {
@@ -378,7 +384,13 @@ export class StrokeRouter {
           kit,
           from,
           goal.pose,
-          { clearance, support, outlines, startOwner: mark + k - 1, goalOwner: goal.owner },
+          {
+            clearance,
+            support,
+            outlines,
+            startOwner: mark + k - 1,
+            goalOwner: goalOwnerIn(goal, mark),
+          },
           maxPieces,
         );
         if (run) {
@@ -386,6 +398,7 @@ export class StrokeRouter {
         }
       }
       clearance.truncate(mark);
+      if (goal.closesRun) return { kind: "impossible" };
       const whole = closeWhole({
         clearance,
         support,
@@ -416,6 +429,7 @@ export class StrokeRouter {
     moves: ReadonlyArray<TrackMove>,
     site: StrokeSite,
     goalOwner: number,
+    closesRun = false,
   ): StudlessScan {
     const last = this.lastScan;
     if (
@@ -423,16 +437,18 @@ export class StrokeRouter {
       start === this.lastScanStart &&
       moves === this.lastScanMoves &&
       site === this.lastScanSite &&
-      goalOwner === this.lastScanGoalOwner
+      goalOwner === this.lastScanGoalOwner &&
+      closesRun === this.lastScanClosesRun
     ) {
       return last;
     }
-    const scan = this.scanStudless(start, moves, site, goalOwner);
+    const scan = this.scanStudless(start, moves, site, goalOwner, closesRun);
     this.lastScan = scan;
     this.lastScanStart = start;
     this.lastScanMoves = moves;
     this.lastScanSite = site;
     this.lastScanGoalOwner = goalOwner;
+    this.lastScanClosesRun = closesRun;
     return scan;
   }
 
@@ -441,6 +457,7 @@ export class StrokeRouter {
     moves: ReadonlyArray<TrackMove>,
     site: StrokeSite,
     goalOwner: number,
+    closesRun: boolean,
   ): StudlessScan {
     const { outlines } = this;
     const { clearance, support } = site;
@@ -460,7 +477,7 @@ export class StrokeRouter {
           at.x,
           at.z,
           i === 0 ? site.startOwner : mark + i - 1,
-          i === moves.length - 1 ? goalOwner : NO_OBSTACLE,
+          i === moves.length - 1 ? (closesRun ? mark : goalOwner) : NO_OBSTACLE,
         );
         if (top !== NO_OBSTACLE && !support.supported(frame, pose)) {
           return { supportedPieces: i, blocker: studlessTopBlocker(top) };
