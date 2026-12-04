@@ -8,6 +8,7 @@ const MINIMAP_MOVES = 12;
 const MINIMAP_MOVE_PX = 3;
 const EDITOR_QUIET_MS = 1_000;
 const ONE_CAMERA_SAVE_COMMITS = 2;
+const CAMERA_SAVE_DELAY_MS = 500;
 
 interface CommitCounter {
   commits: number;
@@ -97,6 +98,28 @@ async function editorQuiet(page: Page): Promise<void> {
       { timeout: READY_TIMEOUT_MS },
     )
     .toBe(true);
+}
+
+async function recordMinimapMoves(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const handledAt: number[] = [];
+    Object.assign(window, { minimapMoves: handledAt });
+    document
+      .querySelector(".minimap canvas")
+      ?.addEventListener("pointermove", () => handledAt.push(performance.now()));
+  });
+}
+
+async function cameraRests(page: Page): Promise<number> {
+  const handledAt = await page.evaluate(
+    () => (window as unknown as { minimapMoves: number[] }).minimapMoves,
+  );
+  let rests = 1;
+  for (let move = 1; move < handledAt.length; move++) {
+    const gap = (handledAt[move] ?? 0) - (handledAt[move - 1] ?? 0);
+    if (gap >= CAMERA_SAVE_DELAY_MS) rests++;
+  }
+  return rests;
 }
 
 async function settled(page: Page): Promise<void> {
@@ -199,11 +222,13 @@ test("a minimap drag stops following when it's pressed, then pans the view with 
   await restingView(page, camera);
   await editorQuiet(page);
   const pressed = { view: await camera.textContent(), commits: await commitCounts(page) };
+  await recordMinimapMoves(page);
   await page.mouse.move(from.x + MINIMAP_MOVES * MINIMAP_MOVE_PX, from.y, {
     steps: MINIMAP_MOVES,
   });
   await settled(page);
   const dragged = { view: await camera.textContent(), commits: await commitCounts(page) };
+  const rests = await cameraRests(page);
   await page.mouse.up();
   await chooseShellMode(page, "play");
   await run(cab, page);
@@ -216,8 +241,8 @@ test("a minimap drag stops following when it's pressed, then pans the view with 
   expect
     .soft(
       dragged.commits.droppedAsSaveOnly - pressed.commits.droppedAsSaveOnly,
-      "commits left out as changing only the save status, at most one camera save's",
+      "commits left out as changing only the save status, at most one camera save's for each time the camera rested",
     )
-    .toBeLessThanOrEqual(ONE_CAMERA_SAVE_COMMITS);
+    .toBeLessThanOrEqual(ONE_CAMERA_SAVE_COMMITS * rests);
   await expect(follow).not.toBeChecked();
 });
