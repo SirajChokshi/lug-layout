@@ -307,6 +307,11 @@ export class HolePins implements IHolePins {
   }
 
   insert(placement: number, model: FaceColumns, pose: LatticePose): void {
+    if (!Number.isInteger(placement) || placement < 0 || placement >= HELD_PLACEMENT) {
+      throw new RangeError(
+        `placement ${placement} isn't a hole world id, a whole number from 0 to ${HELD_PLACEMENT - 1}`,
+      );
+    }
     this.placed.set(placement, { model, pose });
     this.markStale(placement);
   }
