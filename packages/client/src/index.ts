@@ -354,6 +354,7 @@ export {
   TRACK_BLUEPRINT_GROUP,
   TRACK_PIECE_GROUP,
 } from "./edit/track-edit-session.ts";
+export type { TrackBrushChoice } from "./edit/track-edit-session.ts";
 export type {
   RollingDiagnosticsPanel,
   RollingDiagnosticsPartView,
