@@ -35,6 +35,9 @@ import type {
 } from "@brr/schema/bundle";
 import {
   CAMERA_FOV_DEGREES,
+  GHOST_PART_PLAIN,
+  GHOST_PART_REFUSED,
+  GHOST_PART_WARNED,
   SCENE_BACKEND,
   INSTANCE_MATRIX_FLOATS,
   SIDE_MARK_PIN,
@@ -61,9 +64,11 @@ import {
   MateReport,
   modelEnd,
   ProposalProgress,
+  NOTHING_BESIDE,
   RoadNetwork,
   levelCrossings,
   type CrossingTrack,
+  type RoadSurroundings,
   type LduRect,
   type RampPart,
   type RoadPlacement,
@@ -71,7 +76,17 @@ import {
 import { isCustomPartId, LevelCrossingFacts } from "@brr/schema/bundle";
 import { decode, decodedOrThrow, issueText } from "@brr/schema/decode";
 import crossingJson from "../../../../docs/verified-facts/level-crossing.json" with { type: "json" };
-import { PLATE_LDU, STUD_LDU, pose16, zeta16, zeta16ToStuds } from "@brr/math";
+import {
+  PLATE_LDU,
+  SIXTEENTHS_PER_LDU,
+  STUD_LDU,
+  isRot90,
+  pose16,
+  rot90Cos,
+  rot90Sin,
+  zeta16,
+  zeta16ToStuds,
+} from "@brr/math";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -161,9 +176,11 @@ import {
   SMART_TRACK_STORE,
   SNAP_SHAPES,
   SPARSE_CONNECTOR_FINDER,
+  TABLE_GROUND,
   TRAIN_PLAY,
   WORLD_SESSION,
 } from "../tokens.ts";
+import type { GroundView, ITableGround } from "../ground/table-ground.ts";
 import { MemoryOverrideStore } from "../running-gear/memory-override-store.test-support.ts";
 import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
 import {
@@ -171,6 +188,7 @@ import {
   pinnedMirror,
   pinnedOmrModel,
   servedConnectors,
+  wholeLibraryImporter,
 } from "../import/in-thread-importer.test-support.ts";
 import { InThreadSim } from "../sim/in-thread-sim.test-support.ts";
 import { LAYOUT_PROTOCOL, TRACK_SEGMENT, WRITE_ADD, type PlanDelta } from "@brr/domain";
@@ -181,6 +199,7 @@ import type { IConnectorTables, PlaceableConnectorTables } from "../connect/conn
 import { loadCatalogItem } from "../catalog/catalog-item.test-support.ts";
 import { chainedPoses, instancesAt } from "../connect/track-instances.test-support.ts";
 import { rampChunkKey } from "./crossing-ramps.ts";
+import { BOX_FLOATS } from "./local-box.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { EditorSnapshot, IEditor } from "./editor.ts";
 import { TRACK_PIECE_PREFIX, blueprintId, trackToolId } from "./track-edit-session.ts";
@@ -200,6 +219,7 @@ import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
+import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
 import { lineText, placementFeedback } from "./placement-feedback.ts";
 import type { PlacementHover } from "./placement-hover.ts";
@@ -502,15 +522,17 @@ class HeadlessBackend implements ISceneBackend {
   ghostPlanSprite: number | null = null;
   ghostSides: GhostSideMarks | null = null;
   ghostColors: ReadonlyArray<number> = [];
+  ghostMarks: ReadonlyArray<number> = [];
   ghost: { readonly x: number; readonly z: number; readonly rot: number } | null = null;
   readonly ghostPose: number[] = [];
   setGhost(
     model: ChunkInstances | null,
     planSprite?: number | null,
-    _glyphs?: GhostGlyphs | null,
+    glyphs?: GhostGlyphs | null,
     sides?: GhostSideMarks | null,
   ): void {
     this.ghostInstances = model?.count ?? 0;
+    this.ghostMarks = glyphs?.parts ? Array.from(glyphs.parts) : [];
     this.ghostPlanSprite = planSprite ?? null;
     this.ghostSides = sides ?? null;
     this.ghostColors = model ? Array.from(model.colorIndex.subarray(0, model.count)) : [];
@@ -571,14 +593,12 @@ class HeadlessBackend implements ISceneBackend {
       return;
     }
     const back = this.aimSlope * RAY_HEIGHT_LDU;
-    out.set([
-      this.aimX + ndcX * this.viewHalfWidthLdu,
-      RAY_HEIGHT_LDU,
-      this.aimZ - ndcY * NDC_SPAN_LDU + back,
-      0,
-      -1,
-      -this.aimSlope,
-    ]);
+    out[0] = this.aimX + ndcX * this.viewHalfWidthLdu;
+    out[1] = RAY_HEIGHT_LDU;
+    out[2] = this.aimZ - ndcY * NDC_SPAN_LDU + back;
+    out[3] = 0;
+    out[4] = -1;
+    out[5] = -this.aimSlope;
   }
   setView(): void {}
   resize(): void {}
@@ -670,17 +690,24 @@ async function startEditor(
   };
 }
 
-function farTierSettled(editor: IEditor): Promise<EditorSnapshot> {
+function snapshotWhen(
+  editor: IEditor,
+  ready: (snapshot: EditorSnapshot) => boolean,
+): Promise<EditorSnapshot> {
   return new Promise((resolve) => {
     const check = (): void => {
       const snapshot = editor.snapshot();
-      if (snapshot.farTier === "loading") return;
+      if (!ready(snapshot)) return;
       unsubscribe();
       resolve(snapshot);
     };
     const unsubscribe = editor.subscribe(check);
     check();
   });
+}
+
+function farTierSettled(editor: IEditor): Promise<EditorSnapshot> {
+  return snapshotWhen(editor, (snapshot) => snapshot.farTier !== "loading");
 }
 
 async function studPrimitivePaths(): Promise<ReadonlySet<string>> {
@@ -3319,30 +3346,60 @@ async function checkedPlan(plans: IPlanService) {
   };
 }
 
-const EMPTY_WORLD_TABLE = { minX: -CHUNK_LDU, minZ: -CHUNK_LDU, maxX: CHUNK_LDU, maxZ: CHUNK_LDU };
-const TABLE_BORDER_LDU = 8 * STUD;
+const EMPTY_WORLD_STAGE = { minX: -CHUNK_LDU, minZ: -CHUNK_LDU, maxX: CHUNK_LDU, maxZ: CHUNK_LDU };
+const STAGE_BORDER_LDU = 8 * STUD;
+const STILL_HOVER_WINDOWS = 5;
+const STILL_HOVER_WINDOW_MOVES = 4000;
+const STILL_HOVER_WARM_MOVES = 4000;
 
-function laidRoundOnWholeStuds(plans: IPlanService) {
-  const boxes = plans.materialize().placements.map((placement) => placement.box);
+interface FlatRect {
+  readonly minX: number;
+  readonly minZ: number;
+  readonly maxX: number;
+  readonly maxZ: number;
+}
+
+function roundOnWholeStuds(rects: ReadonlyArray<FlatRect>) {
   return {
-    minX: Math.floor(Math.min(...boxes.map((box) => box.minX)) / STUD) * STUD - TABLE_BORDER_LDU,
-    minZ: Math.floor(Math.min(...boxes.map((box) => box.minZ)) / STUD) * STUD - TABLE_BORDER_LDU,
-    maxX: Math.ceil(Math.max(...boxes.map((box) => box.maxX)) / STUD) * STUD + TABLE_BORDER_LDU,
-    maxZ: Math.ceil(Math.max(...boxes.map((box) => box.maxZ)) / STUD) * STUD + TABLE_BORDER_LDU,
+    minX: Math.floor(Math.min(...rects.map((rect) => rect.minX)) / STUD) * STUD - STAGE_BORDER_LDU,
+    minZ: Math.floor(Math.min(...rects.map((rect) => rect.minZ)) / STUD) * STUD - STAGE_BORDER_LDU,
+    maxX: Math.ceil(Math.max(...rects.map((rect) => rect.maxX)) / STUD) * STUD + STAGE_BORDER_LDU,
+    maxZ: Math.ceil(Math.max(...rects.map((rect) => rect.maxZ)) / STUD) * STUD + STAGE_BORDER_LDU,
   };
 }
 
-function storingImportingEditor() {
+function laidRoundOnWholeStuds(plans: IPlanService) {
+  return roundOnWholeStuds(plans.materialize().placements.map((placement) => placement.box));
+}
+
+class StagelessGround implements ITableGround {
+  view(): GroundView {
+    return STAGELESS_VIEW;
+  }
+  subscribe(): () => void {
+    return () => {};
+  }
+  lay(): void {}
+  setShowGrid(): void {}
+  stage(): null {
+    return null;
+  }
+}
+
+const STAGELESS_VIEW: GroundView = { showGrid: true };
+
+function storingImportingEditor(stageless = false) {
   return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound
       .rebind(MODEL_IMPORTER)
       .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
     bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    if (stageless) bound.rebind(TABLE_GROUND).toConstantValue(new StagelessGround());
   });
 }
 
-async function editorWithUsersBaseplate() {
-  const started = await storingImportingEditor();
+async function editorWithUsersBaseplate(stageless = false) {
+  const started = await storingImportingEditor(stageless);
   const baseplate = await importUserFile(
     started.editor,
     "my-baseplate.ldr",
@@ -3351,67 +3408,173 @@ async function editorWithUsersBaseplate() {
   return { ...started, baseplate, plans: started.container.get(PLAN_SERVICE) };
 }
 
-describe("display table", () => {
-  it("stands every world on a table: two baseplates square round the origin while it's empty, grown with 8 studs to spare on whole studs to take a user's own baseplate and a run of track laid past its edge, back when they're undone, fitted round the layout alone when the world reopens, its top at the bundle's table plane and its floor a table's height below, with the stud grid on it until it's hidden", async () => {
+async function editorHoldingUsersBrick(stageless: boolean) {
+  const started = await editorWithUsersBaseplate(stageless);
+  await placer(started.editor, started.backend)(started.baseplate, 0, 0);
+  const brick = await importUserFile(
+    started.editor,
+    "my-brick.ldr",
+    usersBricks("my-brick.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  await chosen(started.editor, brick);
+  return started;
+}
+
+async function reopenedHere(editor: IEditor): Promise<void> {
+  expect(await editor.importWorld((await editor.exportWorld()).bytes)).toBe(true);
+}
+
+describe("display stage", () => {
+  it("fits every world's stage to what's laid on every change, 8 studs to spare on whole studs, so the same world gets the same stage built up, reopened, after an undo and after a delete; two baseplates square round the origin while it's empty; its top at the bundle's table plane and its floor a table's height below, with the stud grid on it until it's hidden", async () => {
     const { editor, backend, manifest, baseplate, plans } = await editorWithUsersBaseplate();
     const topYLdu = -manifest.tablePlane.depthBelowTopLdu;
     const ground = { topYLdu, floorYLdu: topYLdu - lduFromMm(DEFAULT_TABLE_HEIGHT_MM), grid: true };
     const empty = backend.ground;
     const place = placer(editor, backend);
     await place(baseplate, 0, 0);
-    const onTheTable = backend.ground;
+    const one = backend.ground;
     await place(baseplate, 1280, 0);
-    const pastTheEdge = backend.ground;
     editor.chooseItem(TRACK_ITEM_ID);
     dragTrack(editor, backend, [-20 * STUD, -1400], [20 * STUD, -1400]);
     const laid = laidRoundOnWholeStuds(plans);
-    const withTrack = backend.ground;
+    const builtUp = backend.ground;
     editor.undo(0);
-    editor.undo(0);
-    const undone = backend.ground;
+    const withoutTrack = backend.ground;
     editor.redo(0);
-    editor.redo(0);
-    expect(await editor.importWorld((await editor.exportWorld()).bytes)).toBe(true);
+    await reopenedHere(editor);
     const reopened = backend.ground;
+    selectAt(editor, backend, 1280, 0);
+    editor.deleteSelection(0);
+    const afterDelete = laidRoundOnWholeStuds(plans);
+    const deleted = backend.ground;
+    await reopenedHere(editor);
+    const deletedReopened = backend.ground;
     editor.setShowGrid(false);
 
-    expect({ empty, onTheTable, pastTheEdge, withTrack, undone, reopened }).toEqual({
-      empty: { ...ground, table: EMPTY_WORLD_TABLE },
-      onTheTable: { ...ground, table: EMPTY_WORLD_TABLE },
-      pastTheEdge: { ...ground, table: { ...EMPTY_WORLD_TABLE, maxX: 1600 + TABLE_BORDER_LDU } },
-      withTrack: {
-        ...ground,
-        table: { minX: -CHUNK_LDU, minZ: laid.minZ, maxX: laid.maxX, maxZ: CHUNK_LDU },
-      },
-      undone: { ...ground, table: EMPTY_WORLD_TABLE },
+    expect({ empty, one, builtUp, withoutTrack, reopened, deleted, deletedReopened }).toEqual({
+      empty: { ...ground, table: EMPTY_WORLD_STAGE },
+      one: { ...ground, table: { minX: -480, minZ: -480, maxX: 480, maxZ: 480 } },
+      builtUp: { ...ground, table: laid },
+      withoutTrack: { ...ground, table: { minX: -480, minZ: -480, maxX: 1760, maxZ: 480 } },
       reopened: { ...ground, table: laid },
+      deleted: { ...ground, table: afterDelete },
+      deletedReopened: { ...ground, table: afterDelete },
     });
-    expect(laid.minZ).toBeLessThan(-CHUNK_LDU);
-    expect(laid.maxZ).toBeLessThan(CHUNK_LDU);
-    expect(backend.ground).toEqual({ ...ground, grid: false, table: laid });
+    expect(laid.minZ).toBeLessThan(-480);
+    expect({ ...afterDelete, maxX: laid.maxX }).toEqual(laid);
+    expect(afterDelete.maxX).toBeLessThan(laid.maxX);
+    expect(backend.ground).toEqual({ ...ground, grid: false, table: afterDelete });
   }, 240_000);
 
-  it("gives way to a plan's own tables: no table of its own while a plan has one, the floor at that table's height, and back round the layout when it's gone", async () => {
+  it("keeps the stage under a plan's tables as well as the layout, the tables inside it with 8 studs to spare and the floor at their height, and fits it round the layout alone once they're gone", async () => {
     const { editor, backend, manifest, baseplate, plans } = await editorWithUsersBaseplate();
     const topYLdu = -manifest.tablePlane.depthBelowTopLdu;
     await placer(editor, backend)(baseplate, 0, 0);
     const laidAlone = backend.ground;
-    drawTable(editor, backend, [-800, -800], [800, 800]);
+    drawTable(editor, backend, [-1600, -800], [800, 1600]);
     const planId = plans.activePlanId() ?? "";
     const [drawn] = plans.plans().find((plan) => plan.id === planId)?.footprint.tables ?? [];
-    if (!drawn) throw new Error("no table was drawn");
+    const [top] = plans.regionView(planId).tables;
+    if (!drawn || !top) throw new Error("no table was drawn");
     plans.updateTable(planId, drawn.id, { heightMm: 900 });
-    const underThePlan = backend.ground;
+    const withPlanTable = backend.ground;
     plans.removeTable(planId, drawn.id);
 
-    expect({ underThePlan, afterwards: backend.ground }).toEqual({
-      underThePlan: {
+    expect({ withPlanTable, afterwards: backend.ground }).toEqual({
+      withPlanTable: {
         topYLdu,
         floorYLdu: topYLdu - lduFromMm(900),
         grid: true,
-        table: null,
+        table: roundOnWholeStuds([top.surface, { minX: -320, minZ: -320, maxX: 320, maxZ: 320 }]),
       },
       afterwards: laidAlone,
+    });
+    expect(top.surface.minX).toBeLessThan(-480);
+    expect(top.surface.maxZ).toBeGreaterThan(480);
+  }, 240_000);
+
+  it("adds no bytes to pointer moves that leave a held model's hover unchanged by reading the stage, on it or past its edge: a user's own brick held where the stage is, against the same hover with no stage to read", async () => {
+    const staged = await editorHoldingUsersBrick(false);
+    const stageless = await editorHoldingUsersBrick(true);
+    const heldStillAt = async (x: number, z: number) => {
+      const windowBytes = new Map([
+        [staged, [] as number[]],
+        [stageless, [] as number[]],
+      ]);
+      for (let w = 0; w < STILL_HOVER_WINDOWS; w++) {
+        for (const { editor, backend, frame } of [stageless, staged]) {
+          await settledAt(editor, backend, frame, x, z);
+          for (let m = 0; m < STILL_HOVER_WARM_MOVES; m++) editor.pointerMove(0, 0);
+          windowBytes.get(editor === staged.editor ? staged : stageless)?.push(
+            youngAllocatedBy(() => {
+              for (let m = 0; m < STILL_HOVER_WINDOW_MOVES; m++) editor.pointerMove(0, 0);
+            }).bytes,
+          );
+        }
+      }
+      const median = (held: typeof staged) =>
+        (windowBytes.get(held) ?? []).toSorted((a, b) => a - b)[
+          Math.floor(STILL_HOVER_WINDOWS / 2)
+        ] ?? 0;
+      return {
+        pastStage: staged.editor.snapshot().hover?.pastStage,
+        bytesPerMoveApart: Math.abs(
+          Math.round((median(staged) - median(stageless)) / STILL_HOVER_WINDOW_MOVES),
+        ),
+      };
+    };
+
+    expect({ onStage: await heldStillAt(400, 0), pastEdge: await heldStillAt(1400, 0) }).toEqual({
+      onStage: { pastStage: false, bytesPerMoveApart: 0 },
+      pastEdge: { pastStage: true, bytesPerMoveApart: 0 },
+    });
+  }, 240_000);
+
+  it("says a user's own model held past the stage's edge is past it in the placement chip and the tool HUD's spoken verdict, never in the HUD's detail line, while one held on the stage says nothing, and placing it there grows the stage to take it", async () => {
+    const { editor, backend, frame, baseplate } = await editorWithUsersBaseplate();
+    await placer(editor, backend)(baseplate, 0, 0);
+    const brick = await importUserFile(
+      editor,
+      "my-brick.ldr",
+      usersBricks("my-brick.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+    );
+    await chosen(editor, brick);
+    const heldAt = async (x: number, z: number) => {
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      await settledHover(editor, frame);
+      const feedback = placementFeedback(editor.snapshot());
+      const hud = toolHints(editor.snapshot());
+      return {
+        tone: feedback?.tone,
+        pastStage: editor.snapshot().hover?.pastStage,
+        said: (feedback?.lines ?? []).filter((line) => line.kind === "stage").map(lineText),
+        hudDetail: hud.detail,
+        spoken: hud.speech?.verdict,
+      };
+    };
+    const onStage = await heldAt(400, 0);
+    const pastEdge = await heldAt(1400, 0);
+    editor.click(0, 0, 0);
+    await chosen(editor, null);
+
+    const pastStageLine = "Past the table's edge: the table grows to take it";
+    expect({ onStage, pastEdge, stage: backend.ground?.table }).toEqual({
+      onStage: {
+        tone: "fits",
+        pastStage: false,
+        said: [],
+        hudDetail: "Magnetic · 0°",
+        spoken: "Magnetic, 0°. Fits here",
+      },
+      pastEdge: {
+        tone: "fits",
+        pastStage: true,
+        said: [pastStageLine],
+        hudDetail: "Magnetic · 0°",
+        spoken: `Magnetic, 0°. ${pastStageLine}`,
+      },
+      stage: { minX: -480, minZ: -480, maxX: 1600, maxZ: 480 },
     });
   }, 240_000);
 });
@@ -3590,6 +3753,29 @@ it("refuses a PDF whose one page is past PDF's 200 in page limit, naming its siz
     ],
   });
   expect(written(await sheets.download(editor, planId, tiled)).pages).toBeGreaterThan(1);
+}, 120_000);
+
+it("writes a plan sheet alone and all the sheets together while timers never fire, as in a background tab that throttles them", async () => {
+  const { editor, container } = await startImportingEditor();
+  const planId = container.get(PLAN_SERVICE).createPlan({
+    name: "Hall",
+    roomWidthMm: 1000,
+    roomDepthMm: 1000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  const sheets = container.get(PLAN_SHEET_SERVICE);
+  const sheet = {
+    selection: { name: "Main plan", content: "placements", layers: MAIN_PLAN_LAYERS },
+    format: "svg",
+    layout: { kind: "whole" },
+  } as const;
+  vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "setImmediate"] });
+
+  const alone = written(await sheets.download(editor, planId, sheet));
+  const together = written(await sheets.downloadAll(editor, planId, [sheet, sheet], "svg"));
+
+  expect({ alone: alone.pages, together: together.pages }).toEqual({ alone: 1, together: 2 });
 }, 120_000);
 
 it("names every export after the world, filesystem-safe: the world file, the plan file, a plan sheet alone and all the sheets together, and the parts lists of the world, a region, the selection and the plan", async () => {
@@ -4264,6 +4450,72 @@ it("lists each part and colour an assembly splits into once in the plain CSV, wi
     "ldraw:3742,4,6,3742,4,3742,5,ldraw:3741ac01,",
     "ldraw:3742,14,3,3742,14,3742,3,ldraw:3741ac01,",
   ]);
+}, 120_000);
+
+const MY_TV_VAN_STICKERS = [
+  "0 My TV van's stickers",
+  "0 Name: my-tv-van-stickers.ldr",
+  "0 Author: lug-layout test",
+  "1 15 0 -8 0 1 0 0 0 1 0 0 0 1 003672a.dat",
+  "1 15 40 -8 0 1 0 0 0 1 0 0 0 1 003672a.dat",
+  "1 1 80 -8 0 1 0 0 0 1 0 0 0 1 003672a.dat",
+  "",
+].join("\n");
+
+function wantedListItems(xml: string): ReadonlyArray<string> {
+  return [...xml.matchAll(/^ {2}<ITEM>$[\s\S]*?^ {2}<\/ITEM>$/gmu)].map(([item]) => item);
+}
+
+it("asks BrickLink for one sticker sheet at its no-colour for a user's file of stickers Rebrickable has no id for, whatever their colours, and leaves them unmapped for Rebrickable at their own colours", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(wholeLibraryImporter(bound.get(PART_BUNDLE_LOADER)));
+    },
+  );
+  const stickers = await importUserFile(
+    editor,
+    "my-tv-van-stickers.ldr",
+    new TextEncoder().encode(MY_TV_VAN_STICKERS),
+  );
+  await placer(editor, backend)(stickers, 0, 0);
+
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+
+  expect(wantedListItems(bom.files.brickLinkXml)).toEqual([
+    [
+      "  <ITEM>",
+      "    <ITEMTYPE>P</ITEMTYPE>",
+      "    <ITEMID>664stk01</ITEMID>",
+      "    <COLOR>0</COLOR>",
+      "    <MINQTY>1</MINQTY>",
+      "    <REMARKS>BrickLink id from an LDraw keyword only</REMARKS>",
+      "  </ITEM>",
+    ].join("\n"),
+  ]);
+  expect(bom.files.plainCsv.trimEnd().split("\r\n").slice(1, -1)).toEqual([
+    "ldraw:003672a,1,1,,1,664stk01,0,,BrickLink id from an LDraw keyword only",
+    "ldraw:003672a,15,2,,15,664stk01,0,,BrickLink id from an LDraw keyword only",
+  ]);
+  expect({
+    rebrickable: bom.rebrickable.lines,
+    unmapped: bom.rebrickable.unmapped.map(({ part, ldrawColor, quantity, missing }) => ({
+      part,
+      ldrawColor,
+      quantity,
+      missing,
+    })),
+  }).toEqual({
+    rebrickable: [],
+    unmapped: [
+      { part: "ldraw:003672a", ldrawColor: 1, quantity: 1, missing: "part" },
+      { part: "ldraw:003672a", ldrawColor: 15, quantity: 2, missing: "part" },
+    ],
+  });
 }, 120_000);
 
 function shoppingLines(groups: ReadonlyArray<ShoppingGroup> | undefined) {
@@ -5346,6 +5598,43 @@ it("warns on the chip and the ghost while a held road piece's road dead-ends aga
       road: ["Road or sidewalk continues into 44336p04 32×32 on 20 studs"],
     },
   });
+}, 120_000);
+
+it("marks a placed road end flush once a user's cottage stands beside it and open again when it's undone, and lists a mismatch first among the road edges to look at", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const place = placer(editor, backend);
+  const cottage = await importUserFile(
+    editor,
+    "my-cottage.ldr",
+    userRoadFile("my-cottage.ldr", USERS_COTTAGE),
+  );
+  await place("ldraw:44336p04@72", 0, 0);
+  const edges = () => {
+    const { joinedCells, openCells, flushCells, mismatchedCells, toLookAt } =
+      editor.snapshot().roads;
+    return { joinedCells, openCells, flushCells, mismatchedCells, first: toLookAt[0]?.status };
+  };
+  const alone = edges();
+  await place(cottage, 0, -480);
+  const besideTheCottage = edges();
+  editor.undo(0);
+  const undone = edges();
+  await place("ldraw:30225b@72", 0, 640);
+  const besideADualCarriageway = edges();
+
+  expect({ alone, besideTheCottage, undone, besideADualCarriageway }).toEqual({
+    alone: { joinedCells: 0, openCells: 40, flushCells: 0, mismatchedCells: 0, first: "open" },
+    besideTheCottage: {
+      joinedCells: 0,
+      openCells: 24,
+      flushCells: 16,
+      mismatchedCells: 0,
+      first: "open",
+    },
+    undone: { joinedCells: 0, openCells: 40, flushCells: 0, mismatchedCells: 0, first: "open" },
+    besideADualCarriageway: expect.objectContaining({ first: "mismatch" }),
+  });
+  expect(besideADualCarriageway.mismatchedCells).toBeGreaterThan(0);
 }, 120_000);
 
 const PLATE_ON_BASEPLATE = [
@@ -6914,7 +7203,7 @@ it("lays a piece onto a road plate's roadway, reports it unsupported, and says w
   expect(onRoadway).toEqual({
     laid: laid + 1,
     hud: expect.objectContaining({
-      tone: "warn",
+      tone: "caution",
       title: "Laid unsupported",
       detail: expect.stringMatching(/^1 piece unsupported on .+$/u),
     }),
@@ -8051,6 +8340,281 @@ it("tallies, at each table seam, a user's own modules butted there, pinned acros
       `${pinned} 320,${pinnedRow} y0`,
       `${pinned} 960,${pinnedRow} y0`,
     ].toSorted(),
+  });
+}, 120_000);
+
+const TILED_EDGE_COLUMNS_X = [-280, -200, 200, 280] as const;
+const PLATED_MIDDLE_COLUMNS_X = [-120, -40, 40, 120] as const;
+const TRACK_BED_ROWS_Z = [-60, -20, 20, 60] as const;
+const MY_TILED_EDGE_MODULE = moduleFile("my-tiled-edge-module.ldr", [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  ...TRACK_BED_ROWS_Z.flatMap((z) => [
+    ...PLATED_MIDDLE_COLUMNS_X.map((x) => `1 7 ${x} -8 ${z} 1 0 0 0 1 0 0 0 1 3020.dat`),
+    ...TILED_EDGE_COLUMNS_X.map((x) => `1 72 ${x} -8 ${z} 1 0 0 0 1 0 0 0 1 87079.dat`),
+  ]),
+]);
+
+it("joins a user's own modules at a table seam through laid 9V track only where one piece seats on both or two pieces joined at the seam seat one on each, never through a whole run whose middle piece lies on the modules' tiles, keeps them joined when one module is deleted and the delete undone under the track left alone, and counts them butted again on undo", async () => {
+  const { editor, backend, container } = await startConnectingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
+  const tiled = await importUserFile(editor, "my-tiled-edge-module.ldr", MY_TILED_EDGE_MODULE);
+  const planId = plans.createPlan({
+    name: "Two rows of two tables",
+    roomWidthMm: 1000,
+    roomDepthMm: 1000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [row, z] of [0, 512].entries()) {
+    for (const [column, x] of [0, 256].entries()) {
+      plans.addTable(planId, {
+        name: `Row ${row + 1} table ${column + 1}`,
+        rect: { x, z, width: 256 + column * 16, depth: 256 },
+        heightMm: 750,
+      });
+    }
+  }
+  const place = placer(editor, backend);
+  const [pinlessRow, tiledRow] = SEAM_ROW_Z;
+  const lay = async (plates: number, from: number, to: number, z: number) => {
+    const before = editor.dump().laidTrack.length;
+    drawnAt(editor, plates);
+    dragTrack(editor, backend, [from, z], [to, z]);
+    await vi.waitFor(() => expect(editor.dump().laidTrack.length).toBeGreaterThan(before));
+    editor.dropTrackEnd();
+    await supportChecked(editor);
+  };
+  const settled = async () => {
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    return {
+      seams: plans.seamTally(planId),
+      issues: plans
+        .issues(planId)
+        .map((issue) => issue.rule)
+        .toSorted(),
+      pieces: editor.dump().laidTrack.length,
+      ends: editor
+        .dump()
+        .trackEnds.map((end) => `${end.xLdu},${end.zLdu}`)
+        .toSorted(),
+    };
+  };
+
+  await place(pinless, 320, pinlessRow);
+  await place(pinless, 960, pinlessRow);
+  await place(tiled, 320, tiledRow);
+  await place(tiled, 960, tiledRow);
+  const butted = await settled();
+  await lay(0, 480, 800, pinlessRow);
+  const oneAcross = await settled();
+  selectAt(editor, backend, 960, pinlessRow);
+  editor.deleteSelection(0);
+  const refusedDelete = refusalShown(editor);
+  const moduleDeleted = await settled();
+  editor.undo(0);
+  const deleteUndone = await settled();
+  editor.undo(0);
+  const undone = await settled();
+  await lay(0, 320, 960, pinlessRow);
+  const twoJoinedAtTheSeam = await settled();
+  await lay(1, 160, 1120, tiledRow);
+  const runOverTiles = await settled();
+
+  expect({
+    butted,
+    oneAcross,
+    refusedDelete,
+    moduleDeleted: moduleDeleted.seams,
+    deleteUndone,
+    undone,
+    twoJoinedAtTheSeam,
+    runOverTiles,
+  }).toEqual({
+    butted: { seams: { joined: 0, butted: 2 }, issues: [], pieces: 0, ends: [] },
+    oneAcross: {
+      seams: { joined: 1, butted: 1 },
+      issues: ["trackOpenEnd", "trackOpenEnd", "trackSeam"],
+      pieces: 1,
+      ends: [`480,${pinlessRow}`, `800,${pinlessRow}`],
+    },
+    refusedDelete: null,
+    moduleDeleted: { joined: 0, butted: 1 },
+    deleteUndone: {
+      seams: { joined: 1, butted: 1 },
+      issues: ["trackOpenEnd", "trackOpenEnd", "trackSeam"],
+      pieces: 1,
+      ends: [`480,${pinlessRow}`, `800,${pinlessRow}`],
+    },
+    undone: { seams: { joined: 0, butted: 2 }, issues: [], pieces: 0, ends: [] },
+    twoJoinedAtTheSeam: {
+      seams: { joined: 1, butted: 1 },
+      issues: ["trackOpenEnd", "trackOpenEnd"],
+      pieces: 2,
+      ends: [`320,${pinlessRow}`, `960,${pinlessRow}`],
+    },
+    runOverTiles: {
+      seams: { joined: 1, butted: 1 },
+      issues: [
+        "trackOpenEnd",
+        "trackOpenEnd",
+        "trackOpenEnd",
+        "trackOpenEnd",
+        "trackSeam",
+        "unsupported",
+      ],
+      pieces: 5,
+      ends: [`1120,${tiledRow}`, `160,${tiledRow}`, `320,${pinlessRow}`, `960,${pinlessRow}`],
+    },
+  });
+}, 120_000);
+
+const MY_TRACK_CONTAINER_MODULE = moduleFile("my-track-container-module.ldr", [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 16 -160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+]);
+
+it("joins a user's track-container module to a user's module beside it at a table seam through a laid 9V straight seated on the second that joins the first's own track exactly, and counts them butted again when the straight is undone", async () => {
+  const { editor, backend, container } = await startConnectingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const carrying = await importUserFile(
+    editor,
+    "my-track-container-module.ldr",
+    MY_TRACK_CONTAINER_MODULE,
+  );
+  const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
+  const planId = plans.createPlan({
+    name: "Two tables",
+    roomWidthMm: 1000,
+    roomDepthMm: 1000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [column, x] of [0, 256].entries()) {
+    plans.addTable(planId, {
+      name: `Table ${column + 1}`,
+      rect: { x, z: 0, width: 256 + column * 16, depth: 256 },
+      heightMm: 750,
+    });
+  }
+  const place = placer(editor, backend);
+  const [row] = SEAM_ROW_Z;
+  const settled = async () => {
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    return {
+      seams: plans.seamTally(planId),
+      laid: editor.dump().laidTrack.length,
+      ends: editor
+        .dump()
+        .trackEnds.map((end) => `${end.xLdu},${end.zLdu}`)
+        .toSorted(),
+    };
+  };
+
+  await place(carrying, 320, row);
+  await place(pinless, 960, row);
+  const butted = await settled();
+  drawnAt(editor, 0);
+  dragTrack(editor, backend, [640, row], [960, row]);
+  await vi.waitFor(() => expect(editor.dump().laidTrack.length).toBe(1));
+  editor.dropTrackEnd();
+  await supportChecked(editor);
+  const joinedToItsTrack = await settled();
+  editor.undo(0);
+  const undone = await settled();
+
+  expect({ butted, joinedToItsTrack, undone }).toEqual({
+    butted: { seams: { joined: 0, butted: 1 }, laid: 0, ends: [`0,${row}`, `640,${row}`] },
+    joinedToItsTrack: {
+      seams: { joined: 1, butted: 0 },
+      laid: 1,
+      ends: [`0,${row}`, `960,${row}`],
+    },
+    undone: { seams: { joined: 0, butted: 1 }, laid: 0, ends: [`0,${row}`, `640,${row}`] },
+  });
+}, 120_000);
+
+class HeldCrosswalkLoader extends ModelSubsetLoader {
+  private readonly arrival = Promise.withResolvers<CatalogCrosswalk>();
+
+  constructor(private readonly palette: IPartBundleLoader) {
+    super(palette, []);
+  }
+
+  override loadCrosswalk(): Promise<CatalogCrosswalk> {
+    return this.arrival.promise;
+  }
+
+  async delivery(lod: BundleLod): Promise<() => void> {
+    const crosswalk = await this.palette.loadCrosswalk(lod);
+    return () => this.arrival.resolve(crosswalk);
+  }
+}
+
+async function heldCrosswalkEditor() {
+  const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = new HeldCrosswalkLoader(bound.get(PART_BUNDLE_LOADER));
+    const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+    bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
+    bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+  });
+  const loader = started.container.get(PART_BUNDLE_LOADER);
+  if (!(loader instanceof HeldCrosswalkLoader)) throw new Error("the crosswalk isn't held");
+  return { ...started, loader };
+}
+
+const OFF_THE_TABLES_Z = 1600;
+
+it("joins a user's own modules at a table seam through a 9V straight laid across it in the same plan-facts flush as the part crosswalk arrives, after their meetings were measured butted", async () => {
+  const { editor, backend, container, loader } = await heldCrosswalkEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
+  const planId = plans.createPlan({
+    name: "Two tables",
+    roomWidthMm: 1000,
+    roomDepthMm: 1000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [column, x] of [0, 256].entries()) {
+    plans.addTable(planId, {
+      name: `Table ${column + 1}`,
+      rect: { x, z: 0, width: 256 + column * 16, depth: 256 },
+      heightMm: 750,
+    });
+  }
+  const place = placer(editor, backend);
+  const [row] = SEAM_ROW_Z;
+  drawnAt(editor, 0);
+  dragTrack(editor, backend, [480, OFF_THE_TABLES_Z], [800, OFF_THE_TABLES_Z]);
+  await vi.waitFor(() => expect(editor.dump().laidTrack.length).toBe(1));
+  editor.dropTrackEnd();
+  await place(pinless, 320, row);
+  await place(pinless, 960, row);
+  await supportChecked(editor);
+  const unmeasuredBeforeTheCrosswalk = plans.unmeasuredCount(planId);
+  const deliver = await loader.delivery("standard");
+
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${TRACK_STRAIGHT}`);
+  backend.aim(480, row);
+  editor.pointerMove(0, 0);
+  deliver();
+  editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+
+  expect({
+    unmeasuredBeforeTheCrosswalk,
+    seams: plans.seamTally(planId),
+    ends: editor
+      .dump()
+      .trackEnds.filter((end) => end.zLdu === row)
+      .map((end) => `${end.xLdu},${end.zLdu}`)
+      .toSorted(),
+  }).toEqual({
+    unmeasuredBeforeTheCrosswalk: 2,
+    seams: { joined: 1, butted: 0 },
+    ends: [`480,${row}`, `800,${row}`],
   });
 }, 120_000);
 
@@ -14939,6 +15503,114 @@ it("with Smart track on, a stroke across the run drawn off a user's own track fi
   });
 }, 120_000);
 
+function heldShown(editor: IEditor, backend: HeadlessBackend) {
+  const { tone, title, detail } = toolHints(editor.snapshot());
+  const marks = [...new Set(backend.ghostMarks)].toSorted();
+  return { tone, title, detail, ghost: backend.verdict?.tone ?? null, marks };
+}
+
+const CLEAR_ON_THE_TABLE: PlanPoint = [320, -640];
+
+async function heldOnTheTables() {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const file = await importUserFile(
+    editor,
+    "my-9v-run.ldr",
+    userRoadFile("my-9v-run.ldr", twoStraightsAt(0)),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  plans.drawTable(DEEP_TABLE);
+  plans.drawTable(SHALLOW_TABLE);
+  const runEnd = ONE_STRAIGHT_LDU;
+  trackDrawer(editor, backend)([runEnd, 0], [runEnd + STROKE_STRAIGHTS * ONE_STRAIGHT_LDU, 0]);
+  editor.extendTrack(null, 0);
+  editor.dropTrackEnd();
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${NINE_VOLT_STRAIGHT}`);
+  backend.aim(runEnd + (STROKE_STRAIGHTS + 1) * ONE_STRAIGHT_LDU, 0);
+  editor.pointerMove(0, 0);
+  const overTheEdge = heldShown(editor, backend);
+  backend.aim(...CLEAR_ON_THE_TABLE);
+  editor.pointerMove(0, 0);
+  return { overTheEdge, clear: heldShown(editor, backend) };
+}
+
+async function laidOnTheRoadwayOfAUsersStreet() {
+  const { editor, backend } = await startImportingEditor();
+  const street = userRoadFile("my-street-with-grass.ldr", [
+    "1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat",
+    "1 2 640 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  ]);
+  await placer(editor, backend)(
+    await importUserFile(editor, "my-street-with-grass.ldr", street),
+    320,
+    0,
+  );
+  await supportChecked(editor);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [0, -48 * STUD], [0, -16 * STUD]);
+  editor.extendTrack("straight", 0);
+  return toolHints(editor.snapshot());
+}
+
+async function heldAcrossAUsersYard() {
+  const { editor, backend } = await startImportingEditor();
+  const yard = await importUserFile(editor, "my-twin-line-yard.ldr", await readFile(USERS_YARD));
+  editor.setPlacementMode("precise");
+  await placer(editor, backend)(yard, 0, 0);
+  const west = editor
+    .dump()
+    .trackEnds.filter((end) => end.heading === ZETA16_ORDER / 2)
+    .toSorted((a, b) => b.zLdu - a.zLdu)[0];
+  if (!west) throw new Error("the user's yard has no open end facing west");
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${NINE_VOLT_STRAIGHT}`);
+  backend.aim(west.xLdu + 40 * STUD, west.zLdu);
+  editor.pointerMove(0, 0);
+  editor.rotate(0);
+  editor.pointerMove(0, 0);
+  return heldShown(editor, backend);
+}
+
+it("tells a track warning that still lays from a refusal: a straight held over a table edge off a user's own file, a piece laid onto the roadway of a user's own street and a crossover held on one of the out-of-step runs of a user's own double track read caution, the held ones with an amber ghost; a straight held across a user's yard reads warn with a red ghost, and one held clear on the table stays plain", async () => {
+  const { overTheEdge, clear } = await heldOnTheTables();
+  const onTheRoadway = await laidOnTheRoadwayOfAUsersStreet();
+  const outOfStep = await runsOffDoubleTrack(STAGGER_LDU);
+  outOfStep.editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
+  heldDetail(outOfStep.editor, outOfStep.backend, outOfStep.onNearRun(BLUEPRINT_RUN_STRAIGHTS / 2));
+  const onTheNearRun = heldShown(outOfStep.editor, outOfStep.backend);
+  const acrossTheYard = await heldAcrossAUsersYard();
+
+  expect(overTheEdge).toMatchObject({
+    tone: "caution",
+    detail: "attaches exactly; 1 piece would overhang the tables",
+    ghost: "warns",
+    marks: [GHOST_PART_WARNED],
+  });
+  expect(clear).toMatchObject({
+    tone: "place",
+    detail: null,
+    ghost: null,
+    marks: [GHOST_PART_PLAIN],
+  });
+  expect(onTheRoadway).toMatchObject({
+    tone: "caution",
+    title: "Laid unsupported",
+    detail: expect.stringMatching(/^1 piece unsupported on /u),
+  });
+  expect(onTheNearRun).toMatchObject({
+    tone: "caution",
+    detail: expect.stringMatching(/^replaces .+ studs out of step, so it can't join both$/u),
+    ghost: "warns",
+    marks: [GHOST_PART_PLAIN],
+  });
+  expect(acrossTheYard).toMatchObject({
+    tone: "warn",
+    detail: expect.stringMatching(/^would cross the track laid there/u),
+    ghost: "refused",
+    marks: [GHOST_PART_REFUSED],
+  });
+}, 240_000);
+
 const AWAY_FROM_THE_ENDS: PlanPoint = [200, 400];
 const BRICK_AHEAD_LDU = 720;
 
@@ -16533,7 +17205,7 @@ it("lays a bridge over laid track wherever its own height clears, reports one lo
       train: TALLEST_TRAIN,
     },
   });
-  expect(hint).toMatchObject({ tone: "warn", title: "Laid too low", detail: tooLow });
+  expect(hint).toMatchObject({ tone: "caution", title: "Laid too low", detail: tooLow });
   expect(issues).toEqual([expect.stringContaining(tooLow)]);
   expect(issuesUndone).toEqual([]);
   expect(labels).toEqual([`35 plates (112 mm) clear: too low for ${TALLEST_TRAIN}`]);
@@ -16802,14 +17474,14 @@ it("waits for a generated pier's studs to be checked before laying the raised ru
   editor.chooseItem(TRACK_ITEM_ID);
   editor.raiseTrack(PIER_PLATES);
   dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(1));
+  await snapshotWhen(editor, (snapshot) => snapshot.studChecks === 1);
   const waiting = {
     placing: editor.snapshot().track?.placingPiers,
     laid: editor.dump().laidTrack.length,
     piers: placedImports(editor).length,
   };
   (importer as StudsLandLaterImporter | null)?.release();
-  await vi.waitFor(() => expect(editor.snapshot().track?.placingPiers).toBe(false));
+  await snapshotWhen(editor, (snapshot) => snapshot.track?.placingPiers === false);
 
   expect(waiting).toEqual({ placing: true, laid: 0, piers: 0 });
   expect(laidHeights(editor)).toEqual([
@@ -17817,10 +18489,91 @@ function crossingRampParts(catalog: IPlaceableCatalog): ReadonlyArray<RampPart> 
   });
 }
 
+interface DumpedModel {
+  readonly x: number;
+  readonly z: number;
+  readonly yLdu: number;
+  readonly rot: number;
+  readonly boxes: Float32Array;
+}
+
+function topOver({ x, z, yLdu, rot, boxes }: DumpedModel, atX: number, atZ: number): number {
+  if (!isRot90(rot)) throw new Error(`rotation ${rot} is not a quarter turn`);
+  const cos = rot90Cos(rot);
+  const sin = rot90Sin(rot);
+  let top = Number.NEGATIVE_INFINITY;
+  for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
+    const loX = boxes[b] ?? 0;
+    const loZ = boxes[b + 2] ?? 0;
+    const hiX = boxes[b + 3] ?? 0;
+    const hiZ = boxes[b + 5] ?? 0;
+    const ax = x + cos * loX + sin * loZ;
+    const az = z - sin * loX + cos * loZ;
+    const bx = x + cos * hiX + sin * hiZ;
+    const bz = z - sin * hiX + cos * hiZ;
+    const over =
+      atX >= Math.min(ax, bx) &&
+      atX <= Math.max(ax, bx) &&
+      atZ >= Math.min(az, bz) &&
+      atZ <= Math.max(az, bz);
+    if (over) top = Math.max(top, yLdu + (boxes[b + 4] ?? 0));
+  }
+  return top;
+}
+
+function cellCentre(cell: number): number {
+  return cell * STUD + STUD / 2;
+}
+
+class DumpedSurroundings implements RoadSurroundings {
+  private readonly models: ReadonlyArray<DumpedModel>;
+
+  constructor(editor: IEditor, catalog: IPlaceableCatalog) {
+    const { refs, placements } = editor.dump();
+    this.models = placements.refId.flatMap((ref, i) => {
+      const refId = catalog.itemRefId(refs[ref] ?? "");
+      const placeable = refId === null ? undefined : catalog.placeables()[refId];
+      if (!placeable || placeable.road !== null) return [];
+      return [
+        {
+          x: placements.x[i] ?? 0,
+          z: placements.z[i] ?? 0,
+          yLdu: (placements.yPlates[i] ?? 0) * PLATE_LDU,
+          rot: placements.rot[i] ?? 0,
+          boxes: placeable.partBoxes,
+        },
+      ];
+    });
+  }
+
+  besideAt(
+    cellX: number,
+    cellZ: number,
+    fromX: number,
+    fromZ: number,
+    topSixteenths: Float64Array,
+  ): number {
+    let beside = NOTHING_BESIDE;
+    let top = Number.NEGATIVE_INFINITY;
+    this.models.forEach((model, index) => {
+      const at = topOver(model, cellCentre(cellX), cellCentre(cellZ));
+      const under =
+        topOver(model, cellCentre(fromX), cellCentre(fromZ)) !== Number.NEGATIVE_INFINITY;
+      if (at <= top || under) return;
+      top = at;
+      beside = index;
+    });
+    if (beside !== NOTHING_BESIDE) topSixteenths[0] = Math.round(top * SIXTEENTHS_PER_LDU);
+    return beside;
+  }
+}
+
 function expectFullRebuild(editor: IEditor, container: Container, catalog: IPlaceableCatalog) {
   const dump = editor.dump();
   const roads = rankedRoads(editor, catalog);
-  expect(dump.roads).toEqual(new RoadNetwork(roads).report());
+  expect(dump.roads).toEqual(
+    new RoadNetwork(roads, new DumpedSurroundings(editor, catalog)).report(),
+  );
   const pieces = container.get(TRACK_WORLD).drawing()?.crossingPieces() ?? [];
   const tracks = pieces.map((piece): CrossingTrack => {
     const system = crossingFacts.systems.find((entry) => entry.system === piece.system);
@@ -19215,6 +19968,96 @@ it("names the same model in a stud refusal however the world was reached: a user
     },
   };
   expect([asBuilt, await shown()]).toEqual([expected, expected]);
+}, 180_000);
+
+const MY_PLAZA_MODULE = [
+  "0 My plaza module",
+  "0 Name: my-plaza-module.ldr",
+  "0 Author: Siraj Chokshi's undo pass (lug-layout)",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 4 -40 -24 -20 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 1 60 -24 60 1 0 0 0 1 0 0 0 1 3003.dat",
+  "1 14 -160 -24 140 1 0 0 0 1 0 0 0 1 3005.dat",
+  "",
+].join("\n");
+
+function sheetKey(svg: string): string[] {
+  const texts = sheetTexts(svg);
+  const key = texts.slice(texts.indexOf("Key: numbers on the plan") + 4);
+  const rows: string[] = [];
+  for (let i = 0; key[i + 1] !== undefined && !key[i + 1]?.startsWith("Total:"); i += 3) {
+    rows.push(`${key[i]} ${key[i + 2]?.replace(/ at stud -?\d+, -?\d+$/u, "")}`);
+  }
+  return rows;
+}
+
+it("a placement keeps its number on the plan's sheet when a user's model is moved, a road plate is turned or moved, or a delete or a lift by my own plaza module is undone", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -1280, minZ: -1280, maxX: 1280, maxZ: 1280 });
+  const cottage = await importUserFile(
+    editor,
+    "my-cottage.ldr",
+    new TextEncoder().encode(MY_COTTAGE),
+  );
+  const plaza = await importUserFile(
+    editor,
+    "my-plaza-module.ldr",
+    new TextEncoder().encode(MY_PLAZA_MODULE),
+  );
+  const place = placer(editor, backend);
+  await place(cottage, -960, -960);
+  await place(ROAD_STRAIGHT, -960, 320);
+  await place(ROAD_PLATE, -320, 960);
+  await place(BASEPLATE, 320, 320);
+  editor.chooseItem(null);
+  const reading = async () => {
+    await supportChecked(editor);
+    return sheetKey(container.get(PLAN_SHEET_SERVICE).printable(editor, planId));
+  };
+  const placed = await reading();
+
+  selectAt(editor, backend, -960, -960);
+  editor.moveSelectionBy(40, 0, 0);
+  const moved = await reading();
+  selectAt(editor, backend, -960, 320);
+  editor.rotate(0);
+  const turned = await reading();
+  selectAt(editor, backend, -320, 960);
+  editor.deleteSelection(0);
+  editor.undo(0);
+  const deleteUndone = await reading();
+  selectAt(editor, backend, -960, 320);
+  editor.moveSelectionBy(0, -40, 0);
+  const roadMoved = await reading();
+  const lift = await place(plaza, 320, 320);
+  editor.chooseItem(null);
+  editor.undo(0);
+  const liftUndone = await reading();
+
+  expect(placed).toEqual([
+    "1 my-cottage.ldr",
+    expect.stringMatching(/^2 44336p04 /u),
+    expect.stringMatching(/^3 44336p01 /u),
+    "4 3811 Baseplate 32 x 32, Green",
+  ]);
+  expect(lift).toEqual({ placements: 4, refusedClicks: 0, reason: null });
+  expect({ moved, turned, deleteUndone, roadMoved, liftUndone }).toEqual({
+    moved: placed,
+    turned: placed,
+    deleteUndone: placed,
+    roadMoved: placed,
+    liftUndone: placed,
+  });
 }, 180_000);
 
 const OVAL_SEAM_LDU = 96 * STUD;

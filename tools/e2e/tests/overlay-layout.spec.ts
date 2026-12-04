@@ -448,6 +448,44 @@ for (const pointer of POINTERS) {
         await expectOverlaysApart(page, viewport);
       });
 
+      test("the tool HUD docks flush above the status bar at one height whether selecting, holding a part or laying track, from the library's edge to the right column's, so Fit all's room for it holds", async ({
+        page,
+      }) => {
+        await openEditor(page);
+        const docked = (): Promise<{ readonly box: string; readonly spansColumn: boolean }> =>
+          page.evaluate(() => {
+            const editor = document.querySelector(".editor");
+            const hud = document.querySelector(".tool-hud")?.getBoundingClientRect();
+            const footer = document.querySelector(".editor-footer")?.getBoundingClientRect();
+            if (!editor || !hud || !footer) return { box: "missing", spansColumn: false };
+            const library = document.querySelector(".library")?.getBoundingClientRect();
+            const libraryDown = library !== undefined && library.bottom >= footer.top - 1;
+            const left = libraryDown ? library.right : 0;
+            const sideColumn = Number.parseFloat(
+              getComputedStyle(editor).getPropertyValue("--side-column"),
+            );
+            return {
+              box: [hud.top, hud.height, footer.top - hud.bottom].map(Math.round).join(" "),
+              spansColumn:
+                Math.abs(hud.left - left) < 1 &&
+                Math.abs(hud.right - (innerWidth - sideColumn)) < 1,
+            };
+          });
+        const seen: Array<{ readonly box: string; readonly spansColumn: boolean }> = [];
+        for (const mode of ["select", "place", "track"] as const) {
+          await enterMode(page, mode);
+          await settle(page);
+          seen.push(await docked());
+          await page.keyboard.press("Escape");
+          await page.keyboard.press("Escape");
+        }
+        const [selecting] = seen;
+
+        expect(seen.map(({ box }) => box)).toEqual(seen.map(() => selecting?.box));
+        expect(selecting?.box.endsWith(" 0")).toBe(true);
+        expect(seen.map(({ spansColumn }) => spansColumn)).toEqual([true, true, true]);
+      });
+
       test("a refused hover's long tool hint, the placement chip and the mode switch held by Alt stay inside their boxes and on screen", async ({
         page,
       }) => {

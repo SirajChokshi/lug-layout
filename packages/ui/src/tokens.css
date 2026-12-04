@@ -9,6 +9,7 @@
   --ref-gray-400: #a6a6a6;
   --ref-gray-450: #878787;
   --ref-gray-500: #7d7d7d;
+  --ref-gray-550: #646464;
   --ref-gray-600: #5e5e5e;
   --ref-gray-800: #333333;
   --ref-gray-900: #1e1e1e;
@@ -34,6 +35,7 @@
   --ref-cue-green-500: #1fbf4a;
   --ref-cue-amber-400: #ffb000;
   --ref-cue-red-500: #e0202a;
+  --ref-cue-blue-400: #2f7fe0;
   --ref-sky: #d9e6f2;
 
   --surface-canvas: var(--ref-sky);
@@ -46,7 +48,7 @@
 
   --text-primary: var(--ref-gray-900);
   --text-secondary: var(--ref-gray-600);
-  --text-muted: var(--ref-gray-500);
+  --text-muted: var(--ref-gray-550);
   --text-disabled: var(--ref-gray-400);
   --text-on-accent: var(--ref-gray-0);
 
@@ -97,6 +99,7 @@
   --cue-joined: var(--ref-cue-green-500);
   --cue-open: var(--ref-cue-amber-400);
   --cue-mismatch: var(--ref-cue-red-500);
+  --cue-flush: var(--ref-cue-blue-400);
   --cue-end-open: var(--cue-open);
   --cue-end-target: var(--cue-joined);
   --cue-end-gap: var(--cue-mismatch);
