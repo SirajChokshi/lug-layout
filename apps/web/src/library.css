@@ -2,7 +2,7 @@
   position: fixed;
   top: var(--chrome-top);
   left: 0;
-  bottom: var(--statusbar-height);
+  bottom: var(--statusbar-reach);
   box-sizing: border-box;
   width: var(--left-column);
   display: flex;
@@ -15,6 +15,12 @@
 
 .library[hidden] {
   display: none;
+}
+
+.editor[data-layout="narrow"] .library {
+  right: 0;
+  width: auto;
+  border-right: 0;
 }
 
 .library[data-open="false"] {
@@ -119,6 +125,21 @@
   gap: var(--space-4);
   padding: var(--space-5) var(--space-5) var(--space-4);
   border-bottom: 1px solid var(--border-subtle);
+}
+
+.editor[data-layout="narrow"] .palette-head {
+  flex-flow: row wrap;
+  align-items: center;
+}
+
+.editor[data-layout="narrow"] .palette-search-field {
+  flex: 1 1 200px;
+}
+
+@media (orientation: landscape) {
+  .editor[data-layout="narrow"] .palette-search-field {
+    flex-basis: var(--layout-narrow-search-basis);
+  }
 }
 
 .palette-title-row {
