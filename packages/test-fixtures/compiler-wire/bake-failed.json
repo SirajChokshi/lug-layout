@@ -1,0 +1,30 @@
+{
+  "reply": {"message":"instances of 3001.dat name different connector face parts","status":"failed"},
+  "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "request": {
+      "op": "bake",
+      "studPrimitives": ["stud.dat","stud2.dat","stud2a.dat","stud9.dat","stud10.dat","stud15.dat"],
+      "tableDepthLdu": 4.0,
+      "translucentColors": [36,47],
+      "unofficialAllowlist": [],
+      "vehicles": null
+    },
+    "segments": {
+      "drawn": [198,3],
+      "faceCaps": [519,21],
+      "faceDirections": [477,21],
+      "faceGenders": [498,21],
+      "faceGroups": [561,64],
+      "faceParts": [201,12],
+      "faceSectionCodes": [713,21],
+      "faceSectionLengths": [902,168],
+      "faceSectionSizes": [734,168],
+      "faceSectionStarts": [625,88],
+      "faceSixteenths": [225,252],
+      "faceSlides": [540,21],
+      "faceStarts": [213,12],
+      "source": [0,198]
+    }
+  }
+}

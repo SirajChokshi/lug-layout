@@ -2142,6 +2142,43 @@ World archives the round-2 product critic made by exporting this repository's ow
 | `packages/test-fixtures/hand-edited-worlds/club-unknown2.brr.zip` | Train loop with two baseplates made unloadable (colour 9999, part `ldraw:3811zz`) and two placements the catalog lacks (`ldraw:99999`, `omr:99999-1`) | `9b617c2c8427f563196df0fe49f607a9722e235432733dd739268cd75a8f723b` |
 | `packages/test-fixtures/hand-edited-worlds/club-unknown-loco-colour.brr.zip` | Train loop with its locomotive `omr:10133-1` in colour 9999 | `a17b3b665cc8471a60da406f5a17265c57e4413b6cef201290a3d7a0d91fb402` |
 | `packages/test-fixtures/hand-edited-worlds/club-unknown-track.brr.zip` | Train loop with one track piece replaced by `ldraw:2859c01x`, which no catalog has | `d42f0516315b9fdbbc6f8b5c659e0003562956eafebeeaddc106915f14d38f63` |
+## Compiler wire corpus
+
+The request and reply headers in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-corpus` from the exchanges `crates/brick-compile-wasm/src/session_tests/wire_corpus.rs` drives through the compiler. They carry what the compiler read or measured from its inputs: LDraw part headers and library paths, connector records, rolling surfaces and track ends, modified from LDraw by measuring them; the section sizes and connectivity derived from the LDCad Shadow Library; and the project shadow patches.
+
+| Input | Author | License |
+|---|---|---|
+| The LDraw files listed above | each file's author | each file's `!LICENSE` line |
+| LDCad Shadow Library, github.com/RolandMelkert/LDCadShadowLibrary at 9b1131fb1991f8c0bfc072325e4e12f6271aba35 | Roland Melkert and the LDCad Shadow Library contributors | CC BY-SA 4.0 |
+| Brick Railroad shadow patches, `tools/asset-pipeline/shadow-patches` | Brick Railroad | CC BY-SA 4.0 |
+| `packages/import/test-data/my-container-and-tank-wagons.ldr`, `packages/test-fixtures/bluebrick/synthetic-yard.bbm` and the parts, models and maps `wire_corpus.rs` writes | Brick Railroad | Licensed under CC BY 4.0 : see CAreadme.txt |
+
+| File |
+|---|
+| `packages/test-fixtures/compiler-wire/bake-failed.json` |
+| `packages/test-fixtures/compiler-wire/bake-glyph-issue.json` |
+| `packages/test-fixtures/compiler-wire/bake-lattice-issue.json` |
+| `packages/test-fixtures/compiler-wire/bake-need.json` |
+| `packages/test-fixtures/compiler-wire/bake-needs-complete.json` |
+| `packages/test-fixtures/compiler-wire/bake-needs-need.json` |
+| `packages/test-fixtures/compiler-wire/bake-seat-refused.json` |
+| `packages/test-fixtures/compiler-wire/bake-vehicle-issue.json` |
+| `packages/test-fixtures/compiler-wire/bake-vehicles.json` |
+| `packages/test-fixtures/compiler-wire/bake-visibility-shard.json` |
+| `packages/test-fixtures/compiler-wire/bake.json` |
+| `packages/test-fixtures/compiler-wire/compile-need.json` |
+| `packages/test-fixtures/compiler-wire/compile.json` |
+| `packages/test-fixtures/compiler-wire/protocol.json` |
+| `packages/test-fixtures/compiler-wire/read-bluebrick-issues.json` |
+| `packages/test-fixtures/compiler-wire/read-bluebrick-rejected.json` |
+| `packages/test-fixtures/compiler-wire/read-bluebrick.json` |
+| `packages/test-fixtures/compiler-wire/read-model-error.json` |
+| `packages/test-fixtures/compiler-wire/read-model.json` |
+| `packages/test-fixtures/compiler-wire/read-studio-rejected.json` |
+| `packages/test-fixtures/compiler-wire/read-studio.json` |
+| `packages/test-fixtures/compiler-wire/track-geometry-need.json` |
+| `packages/test-fixtures/compiler-wire/track-geometry.json` |
+| `packages/test-fixtures/compiler-wire/wheelset-rides.json` |
 
 ## BlueBrick maps
 
