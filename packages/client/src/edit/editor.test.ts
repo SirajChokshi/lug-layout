@@ -14004,7 +14004,7 @@ it("refuses a user's file held onto laid track whose straight's shape didn't loa
     },
   );
   await chosen(editor, file);
-  backend.aim(STUD, STUD);
+  backend.aim(0, 0);
   editor.pointerMove(0, 0);
   const hover = await settledHover(editor, frame);
   editor.click(0, 0, 0);
