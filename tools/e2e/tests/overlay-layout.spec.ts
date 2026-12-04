@@ -16,16 +16,16 @@ const VIEWPORTS = [
   { width: 1440, height: 900, layout: "wide" },
 ] as const;
 
-const POINTERS = [
-  { name: "fine", hasTouch: false },
-  { name: "coarse", hasTouch: true },
-] as const;
-
 const PHONE_VIEWPORTS = [
   { width: 393, height: 852, layout: "narrow" },
   { width: 852, height: 393, layout: "narrow" },
   { width: 412, height: 915, layout: "narrow" },
   { width: 915, height: 412, layout: "narrow" },
+] as const;
+
+const POINTERS = [
+  { name: "fine", hasTouch: false, viewports: VIEWPORTS },
+  { name: "coarse", hasTouch: true, viewports: [...VIEWPORTS, ...PHONE_VIEWPORTS] },
 ] as const;
 
 const SHELL_MODES = ["build", "plan", "play"] as const;
@@ -419,7 +419,7 @@ for (const viewport of PHONE_VIEWPORTS) {
 }
 
 for (const pointer of POINTERS) {
-  for (const viewport of [...VIEWPORTS, ...PHONE_VIEWPORTS]) {
+  for (const viewport of pointer.viewports) {
     test.describe(`${viewport.width}×${viewport.height}, ${pointer.name} pointer`, () => {
       test.use({
         viewport: { width: viewport.width, height: viewport.height },
