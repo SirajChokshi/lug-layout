@@ -18,7 +18,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/siraj/queue-tail-')) }}
 
 env:
-  SAVE_CACHES: ${{ github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/siraj/queue-tail-')) }}
+  SAVE_CACHES: ${{ github.ref == 'refs/heads/main' }}
+  BRANCH_PUSH: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/siraj/queue-tail-') }}
 
 jobs:
   bundle:
@@ -30,7 +31,7 @@ jobs:
     outputs:
       key: ${{ steps.bundle.outputs.key }}
     steps:
-      - if: ${{ github.event_name == 'push' && env.SAVE_CACHES != 'true' }}
+      - if: ${{ env.BRANCH_PUSH == 'true' }}
         name: Re-run this head's pull request run if this push run's arrival cancelled it
         env:
           GH_TOKEN: ${{ github.token }}
@@ -194,6 +195,8 @@ jobs:
           retention-days: 90
 
   library-connectors:
+    needs: bundle
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -249,6 +252,8 @@ jobs:
         run: pnpm glyph-parity
 
   library-bake:
+    needs: bundle
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

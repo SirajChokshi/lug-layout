@@ -1,5 +1,5 @@
 name: LDraw inputs
-description: Restores the pinned LDraw inputs from the pin-keyed Actions cache, falling back to the newest entry for other pins, and runs restore-ldraw, which downloads only the files whose hash is missing or wrong and prunes the rest. Only runs whose SAVE_CACHES is true save the cache.
+description: Restores the pinned LDraw inputs from the pin-keyed Actions cache, falling back to the newest entry for other pins, and runs restore-ldraw, which downloads only the files whose hash is missing or wrong and prunes the rest. Only runs on main save the cache, the runs where ci.yml's SAVE_CACHES is true.
 runs:
   using: composite
   steps:

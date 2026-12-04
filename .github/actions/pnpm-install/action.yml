@@ -1,5 +1,5 @@
 name: pnpm install
-description: Installs the workspace with pnpm's store restored from the Actions cache. Only runs whose SAVE_CACHES is true save it.
+description: Installs the workspace with pnpm's store restored from the Actions cache. Only runs on main save it, the runs where ci.yml's SAVE_CACHES is true.
 inputs:
   filter:
     description: A pnpm --filter selector for a partial install; empty installs the whole workspace.
