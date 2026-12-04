@@ -112,6 +112,7 @@ const ROAD_SHAPE = rectShape(ROAD_LDU / 2, ROAD_LDU / 2);
 
 interface BenchModel extends PlanModelSource {
   id: number;
+  order: number;
 }
 
 interface Span {
@@ -246,6 +247,7 @@ function brick(i: number, id: number, shiftZ: number): BenchModel {
   const y = layer * BRICK_HEIGHT;
   return {
     id,
+    order: id,
     handle: {
       chunkKey: chunkKey(Math.floor(x / CHUNK_LDU), Math.floor(z / CHUNK_LDU)),
       slot: i,
@@ -273,6 +275,7 @@ function turned(model: BenchModel, id: number): BenchModel {
   return {
     ...model,
     id,
+    order: id,
     shape: TURNED_BRICK_SHAPE,
     facts: emptyFacts(),
     box: {
@@ -290,6 +293,7 @@ function road(k: number, id: number): BenchModel {
   const z = Math.floor(k / 8) * ROAD_LDU + ROAD_LDU / 2;
   return {
     id,
+    order: id,
     handle: {
       chunkKey: chunkKey(Math.floor(x / CHUNK_LDU), Math.floor(z / CHUNK_LDU)),
       slot: k,
@@ -425,7 +429,7 @@ function viewScenarios(built: Built, ids: Ids): Scenario[] {
     {
       name: "place",
       edit: () => {
-        placedLast.id = ids.fresh();
+        placedLast.order = placedLast.id = ids.fresh();
         applyView(built, placeView);
       },
       inverse: () => applyView(built, unplaceView),
@@ -440,18 +444,18 @@ function viewScenarios(built: Built, ids: Ids): Scenario[] {
       },
       inverse: () => {
         const target = middle[0];
-        if (target) (target as BenchModel).id = ids.fresh();
+        if (target) (target as BenchModel).order = (target as BenchModel).id = ids.fresh();
         applyView(built, restoreView);
       },
     },
     {
       name: "rotate",
       edit: () => {
-        after.id = ids.fresh();
+        after.order = after.id = ids.fresh();
         applyView(built, rotateView);
       },
       inverse: () => {
-        before.id = ids.fresh();
+        before.order = before.id = ids.fresh();
         applyView(built, rotateBackView);
       },
     },
@@ -475,14 +479,14 @@ function viewScenarios(built: Built, ids: Ids): Scenario[] {
       name: "undo (of a place: the tail row leaves)",
       edit: () => applyView(built, unplaceView),
       inverse: () => {
-        placedLast.id = ids.fresh();
+        placedLast.order = placedLast.id = ids.fresh();
         applyView(built, placeView);
       },
     },
     {
       name: "redo (of a place: a row joins the tail)",
       edit: () => {
-        placedLast.id = ids.fresh();
+        placedLast.order = placedLast.id = ids.fresh();
         applyView(built, placeView);
       },
       inverse: () => applyView(built, unplaceView),
@@ -497,7 +501,7 @@ function viewScenarios(built: Built, ids: Ids): Scenario[] {
         edit: () => {
           for (let k = 0; k < plates.length; k++) {
             const plate = plates[k];
-            if (plate) plate.id = ids.fresh();
+            if (plate) plate.order = plate.id = ids.fresh();
           }
           applyView(built, fill);
         },
@@ -897,6 +901,7 @@ function carriedRun({ drawing, catalog }: LoadedTrack): BenchModel {
   }
   return {
     id: CARRIED_RUN_ID,
+    order: CARRIED_RUN_ID,
     handle: { chunkKey: chunkKey(0, 0), slot: 0, x: 0, z: 0 },
     placeable: { id: "user:carried-run.ldr", label: "carried-run.ldr" },
     shape: null,
@@ -1026,7 +1031,7 @@ async function flaggedCosts(ids: Ids, lines: string[]): Promise<void> {
     const add = { added: one, removed: NONE };
     const drop = { added: NONE, removed: one };
     const click = (): void => {
-      extra.id = ids.fresh();
+      extra.order = extra.id = ids.fresh();
       applyView(built, add);
     };
     const unclick = (): void => applyView(built, drop);
@@ -1058,11 +1063,11 @@ async function flaggedCosts(ids: Ids, lines: string[]): Promise<void> {
     const before: PlanModelSource[] = [extra];
     const after: PlanModelSource[] = [turnedExtra];
     const rotate = (): void => {
-      turnedExtra.id = ids.fresh();
+      turnedExtra.order = turnedExtra.id = ids.fresh();
       applyView(built, { removed: before, added: after });
     };
     const rotateBack = (): void => {
-      extra.id = ids.fresh();
+      extra.order = extra.id = ids.fresh();
       applyView(built, { removed: after, added: before });
     };
     lines.push(
@@ -1186,8 +1191,10 @@ async function fallbackCosts(ids: Ids, lines: string[]): Promise<void> {
       maxReachMm: region.maxReachMm,
     });
     const origin = FALLBACK_CHUNK_X * CHUNK_LDU;
+    const id = ids.fresh();
     const model: BenchModel = {
-      id: ids.fresh(),
+      id,
+      order: id,
       handle: { chunkKey: 0, slot: 0, x: origin + 15, z: 15 },
       placeable: BRICK,
       shape: null,
@@ -1209,7 +1216,7 @@ async function fallbackCosts(ids: Ids, lines: string[]): Promise<void> {
     const delta = new PlanDelta();
     const one: PlanModelSource[] = [model];
     const add = (): void => {
-      model.id = ids.fresh();
+      model.order = model.id = ids.fresh();
       writeViewUpdate(delta, { added: one, removed: NONE });
       plans.apply(delta);
     };
@@ -1480,7 +1487,7 @@ async function regionEditCosts(ids: Ids, lines: string[]): Promise<void> {
   const add = { added: one, removed: NONE };
   const drop = { added: NONE, removed: one };
   const click = (): void => {
-    middle.id = ids.fresh();
+    middle.order = middle.id = ids.fresh();
     applyView(built, add);
   };
   const unclick = (): void => applyView(built, drop);

@@ -19,7 +19,7 @@ const EAST = 0;
 const WEST = HEADINGS / 2;
 const THROTTLE_PRESSES = 3;
 
-test("Play starts with a user's own train standing and its HUD offering the Play keys, and the Play cab throws a switch dropped into a hand-drawn oval from its lever on the layout, by click or key, and Space on the lever throws it without stopping the train", async ({
+test("Play starts with a user's own train standing and its HUD titled Playing and offering the Play keys, and the Play cab throws a switch dropped into a hand-drawn oval from its lever on the layout, by click or key, and Space on the lever throws it without stopping the train", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -52,6 +52,7 @@ test("Play starts with a user's own train standing and its HUD offering the Play
   const hints = hud.locator(".tool-hints li");
   const panel = page.locator("section.play-panel");
   await expect(panel).toHaveAttribute("data-play-status", "running");
+  await expect(hud.locator(".tool-title")).toHaveText("Playing");
   await expect(hints.and(page.locator('[data-hint="play"]'))).toHaveCount(1);
   await expect(panel).toHaveAttribute("data-speed", "0.0");
   await page.locator(":focus").blur();

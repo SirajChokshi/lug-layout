@@ -31,7 +31,7 @@ const MISSING_TEXT: Readonly<Record<PlayMissing, string>> = {
 };
 
 function followWith(camera: IEditorCamera, play: ITrainPlay, on: boolean): void {
-  play.follow(on ? (x, z) => camera.lookAt(x, z, false) : null);
+  play.follow(on ? (x, z) => camera.follow(x, z) : null);
 }
 
 function studsPerSecond(lduPerS: number): string {
