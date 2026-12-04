@@ -27,8 +27,10 @@ const AIM_LDU = 4000;
 const SETTLE_FRAMES = 10_000;
 const WARM_FRAMES = 4000;
 const WINDOW_FRAMES = 4000;
+const WARM_ROUNDS = 3;
 const WINDOWS = 5;
 const ORBIT_STEP_PX = 1;
+const FRAME_TICK_MS = 16;
 const HALF_TURN_ORBIT_PX = 628;
 const NO_LOOK: LookSettings = {
   plastic: false,
@@ -106,6 +108,7 @@ class AimedBackend implements ISceneBackend {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  Reflect.deleteProperty(performance, "now");
 });
 
 function collectOrThrow(): () => void {
@@ -125,6 +128,8 @@ function macrotask(): Promise<void> {
 
 async function startEditor() {
   let scheduled: FrameRequestCallback | null = null;
+  let tickMs = 0;
+  Object.defineProperty(performance, "now", { configurable: true, value: () => tickMs });
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
     scheduled = callback;
     return 1;
@@ -154,7 +159,8 @@ async function startEditor() {
   const step = (): void => {
     const callback = scheduled;
     if (!callback) throw new Error("no frame is scheduled");
-    callback(performance.now());
+    tickMs += FRAME_TICK_MS;
+    callback(tickMs);
   };
   return { editor, backend, camera: container.get(EDITOR_CAMERA), step };
 }
@@ -167,11 +173,11 @@ async function imported(editor: IEditor, name: string, bytes: Uint8Array): Promi
   return item;
 }
 
-function median(values: ReadonlyArray<number>): number {
-  return values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)] ?? Number.NaN;
+function bytesPerFrame(windowBytes: number | undefined): number {
+  return Math.round((windowBytes ?? Number.NaN) / WINDOW_FRAMES);
 }
 
-it("re-reads a held modular's street facing on every frame as the view orbits, building nothing per frame beyond what its twin with no street side builds, and turns it over a half-turn orbit: a user's shop against its twin, a 1 px orbit before every frame through the frame loop's own step, with inlining off", async () => {
+it("re-reads a held modular's street facing on every frame as the view orbits, building nothing per frame beyond what its twin with no street side builds, and turns it over a half-turn orbit: a user's shop against its twin, a 1 px orbit before every frame through the frame loop's own step on a whole-number clock the test owns, with inlining off", async () => {
   const collect = collectOrThrow();
   const { editor, backend, camera, step } = await startEditor();
   const shop = await imported(editor, "my-modular-shop.ldr", MY_MODULAR_SHOP);
@@ -201,17 +207,21 @@ it("re-reads a held modular's street facing on every frame as the view orbits, b
     [shop, []],
     [twin, []],
   ]);
-  for (let window = 0; window < WINDOWS; window++) {
+  for (let round = 0; round < WARM_ROUNDS + WINDOWS; round++) {
     for (const item of [twin, shop]) {
       await held(item);
       orbitingFrames(WARM_FRAMES);
       await macrotask();
       collect();
-      windowBytes.get(item)?.push(youngAllocatedBy(() => orbitingFrames(WINDOW_FRAMES)).bytes);
+      const { bytes } = youngAllocatedBy(() => orbitingFrames(WINDOW_FRAMES));
+      if (round >= WARM_ROUNDS) windowBytes.get(item)?.push(bytes);
     }
   }
-  const bytesPerFrame = (item: string) =>
-    Math.round(median(windowBytes.get(item) ?? []) / WINDOW_FRAMES);
+  const shopWindows = windowBytes.get(shop) ?? [];
+  const twinWindows = windowBytes.get(twin) ?? [];
+  const facingBytesPerFrame = shopWindows.map(
+    (bytes, window) => bytesPerFrame(bytes) - bytesPerFrame(twinWindows[window]),
+  );
   await held(twin);
   const twinFacing = sides();
   await held(shop);
@@ -221,10 +231,10 @@ it("re-reads a held modular's street facing on every frame as the view orbits, b
     step();
   }
 
-  expect({
-    facingBytesPerFrame: bytesPerFrame(shop) - bytesPerFrame(twin),
-    twinFacing,
-    before,
-    orbited: sides(),
-  }).toEqual({ facingBytesPerFrame: 0, twinFacing: null, before: ["right"], orbited: ["left"] });
+  expect({ facingBytesPerFrame, twinFacing, before, orbited: sides() }).toEqual({
+    facingBytesPerFrame: Array.from({ length: WINDOWS }, () => 0),
+    twinFacing: null,
+    before: ["right"],
+    orbited: ["left"],
+  });
 }, 240_000);
