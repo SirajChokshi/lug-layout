@@ -13935,8 +13935,7 @@ const MY_SIXTEEN_PLATE = [
   "0 Name: my-sixteen-plate.ldr",
   "0 Author: Brick Railroad tests",
   "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
-  "1 7 0 0 -80 1 0 0 0 1 0 0 0 1 92438.dat",
-  "1 7 0 0 80 1 0 0 0 1 0 0 0 1 92438.dat",
+  "1 7 0 0 0 1 0 0 0 1 0 0 0 1 91405.dat",
   "",
 ].join("\n");
 
