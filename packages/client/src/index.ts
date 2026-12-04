@@ -47,7 +47,6 @@ export {
 } from "./credits/credits-view.ts";
 export type {
   CatalogColorView,
-  CatalogItemModel,
   CatalogItemView,
   ICatalogAssets,
   IPlaceableCatalog,
@@ -101,6 +100,7 @@ export type {
   TrackSelectionView,
   TrainSelectionView,
 } from "./edit/editor.ts";
+export type { FileCoordinates, OffLatticePart } from "./edit/off-lattice-parts.ts";
 export type { RealElementsView } from "./edit/real-elements-check.ts";
 export { realElementsOf } from "@brr/domain";
 export type { RealElements } from "@brr/domain";

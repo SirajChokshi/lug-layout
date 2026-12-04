@@ -57,6 +57,30 @@ it("keeps a custom part from an imported file out of the buyable and unmapped li
   expect(rows).toContain(`${custom},4,3,,4,,5,,"custom part from an imported file, not buyable"`);
 });
 
+it("lists a sticker neither catalog sells alone as not sold alone, in both catalogs' unmapped lines and in the plain CSV's note", () => {
+  const sticker = "ldraw:4188571a";
+  const stickers: Crosswalk = {
+    ...crosswalk,
+    parts: new Map([[sticker, { rebrickable: null, bricklink: null, notSoldAlone: true }]]),
+  };
+  const counter = new BomCounter([sticker], [4]);
+  counter.add(0, 4, 2);
+
+  const unmapped = (["rebrickable", "bricklink"] as const).map(
+    (system) => toCatalog(counter.lines(), stickers, system).unmapped,
+  );
+  const rows = plainBomCsv(resolveLines(counter.lines(), stickers), stickers, [], DISCLAIMER).split(
+    "\r\n",
+  );
+
+  const line = { part: sticker, ldrawColor: 4, quantity: 2, expandedFrom: null };
+  expect(unmapped).toEqual([
+    [{ ...line, missing: "part", notSoldAlone: true }],
+    [{ ...line, missing: "part", notSoldAlone: true }],
+  ]);
+  expect(rows).toContain(`${sticker},4,2,,4,,5,,not sold alone`);
+});
+
 it("asks BrickLink and Rebrickable for one sticker sheet, at each catalog's sheet colour, however many of its stickers the parts use in whatever colours, and remarks every BrickLink lot whose id came from an LDraw keyword only", () => {
   const sheet = { rebrickable: "43822", bricklink: "10020stk01", bricklinkFromKeywordOnly: true };
   const stickers: Crosswalk = {

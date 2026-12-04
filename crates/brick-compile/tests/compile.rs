@@ -10,8 +10,8 @@ use brick_compile::flatten::{FlattenError, INHERIT_COLOR};
 use brick_compile::inline::compare_inline_part;
 use brick_compile::lattice::{Malformation, MalformedGeometry};
 use brick_compile::technic::{Line, Pin, TechnicPart};
-use brick_compile::trig::{atan2, planar_length};
 use brick_compile::{compile_part, CompileError, CompileOptions, Library, Lod, TechnicPrimitives};
+use brick_math::trig::{atan2, planar_length};
 use common::{fixture_library, MemoryLibrary};
 
 fn memory(files: &[(&str, &str)]) -> MemoryLibrary {
@@ -110,6 +110,26 @@ fn one_compile_pass_asks_for_every_missing_file_in_the_closure_and_reports_the_f
             "{reference} was not asked for in the same pass: {asked:?}"
         );
     }
+}
+
+#[test]
+fn a_part_the_library_lacks_is_named_alone_and_a_missing_sub_file_with_the_file_that_needs_it() {
+    let part = format!("0 Part\n{CA}\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 s\\gone.dat\n");
+    let library = memory(&[("parts/part.dat", &part)]);
+    let message = |reference: &str| {
+        compile_part(&library, reference, &CompileOptions::default())
+            .err()
+            .map(|error| error.to_string())
+    };
+
+    assert_eq!(
+        message("3005.dat").as_deref(),
+        Some("unresolved reference 3005.dat")
+    );
+    assert_eq!(
+        message("part.dat").as_deref(),
+        Some("unresolved reference s/gone.dat in parts/part.dat")
+    );
 }
 
 #[test]

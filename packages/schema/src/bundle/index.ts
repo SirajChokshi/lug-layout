@@ -1362,6 +1362,7 @@ export const CrosswalkPart = v.object({
   rejectedAssemblyIds: v.optional(RejectedAssemblyIds),
   components: v.optional(v.array(CrosswalkComponent)),
   stickerSheet: v.optional(v.literal(true)),
+  notSoldAlone: v.optional(v.literal(true)),
 });
 export type CrosswalkPart = v.InferOutput<typeof CrosswalkPart>;
 
