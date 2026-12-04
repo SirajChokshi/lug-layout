@@ -150,7 +150,7 @@ export interface WorldBox {
   readonly maxZ: number;
 }
 
-export type MarkerKind = "joined" | "open" | "flush" | "mismatch";
+export type MarkerKind = "joined" | "open" | "flush" | "mismatch" | "ramp";
 
 export interface EdgeMarker {
   readonly box: WorldBox;
@@ -271,16 +271,6 @@ export interface PlanOverlay {
   readonly markers: ReadonlyArray<WorldBox>;
   readonly aisles: ReadonlyArray<PlanAisleOverlay>;
   readonly active: boolean;
-}
-
-export interface ThumbnailRequest {
-  readonly model: ChunkInstances;
-  readonly box: WorldBox;
-  readonly sizePx: number;
-}
-
-export interface IThumbnailRenderer {
-  renderThumbnail(request: ThumbnailRequest): Promise<string>;
 }
 
 export interface ISceneBackend {

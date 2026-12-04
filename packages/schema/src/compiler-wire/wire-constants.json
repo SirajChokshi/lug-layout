@@ -1,8 +1,6 @@
 {
   "protocol": { "version": 1 },
   "frame": { "headerLengthBytes": 4 },
-  "units": { "sixteenthsPerLdu": 16 },
-  "identify": { "limitLdu": 0.0005 },
   "gender": { "male": 0, "female": 1 },
   "source": { "shadow": 1, "primitive": 2, "inferred": 4, "patch": 8 },
   "status": { "verified": 0, "unverified": 1 },
