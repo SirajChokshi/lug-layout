@@ -1,8 +1,8 @@
 use std::thread;
 
-use crate::affine::Vec3;
 use crate::flatten::Triangle;
-use crate::trig::{cos, sin};
+use brick_math::affine::Vec3;
+use brick_math::trig::{cos, sin};
 
 const HEMISPHERE_RAYS: usize = 1024;
 const HORIZON_RAYS: usize = 64;
