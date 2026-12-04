@@ -40,7 +40,6 @@ crates/                 brick-compile (lib), brick-compile-cli; -wasm (planned)
                         brick-plugin (lib): plugin ids, descriptors and the sealed registries every extension point uses
                         brick-tablegen (lib): the build helper that types a crate's shared constants table (the JSON `@brr/schema` reads from that crate) into Rust
                         lug-engine (lib): the lug-layout profile, the one list of plugins the composition roots register
-                        brick-math (lib): exact numbers the engine is built on: sixteenth identification, exact decimals, ℤ[ζ₁₆], LDraw matrices, libm trig
 tools/oxlint-plugin     repo-specific oxlint rules (brr/no-comments)
 tools/asset-pipeline    offline Node CLI: fetch and pin LDraw inputs, build the part bundle. Apps never import it.
 tools/rust-comment-check  no-comments check for Rust sources

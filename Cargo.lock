@@ -75,7 +75,6 @@ dependencies = [
  "brick-tablegen",
  "libm",
  "num-bigint",
- "serde_json",
 ]
 
 [[package]]
