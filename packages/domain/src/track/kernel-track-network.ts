@@ -44,9 +44,66 @@ const ID_FRAME = 3;
 const ID_HEIGHT = 4;
 const ID_WORDS = 5;
 
+interface EncodedMember {
+  readonly ids: Int32Array;
+  readonly words: Uint32Array;
+  ownerFrame: Pose16;
+  placement: Pose16;
+  ends: NetworkMember["ends"];
+}
+
+function memberWordCount(member: NetworkMember): number {
+  return 2 * POSE_WORDS + 1 + member.ends.length * PIECE_END_WORDS;
+}
+
+function writeMemberIds(ids: Int32Array, member: NetworkMember): void {
+  ids[ID_OWNER] = checkNetworkId(member.owner, "owner");
+  ids[ID_PIECE] = checkNetworkId(member.piece, "piece");
+  ids[ID_INSTANCE] = checkNetworkId(member.instance, "instance");
+  ids[ID_FRAME] = checkNetworkId(member.frame, "frame");
+  ids[ID_HEIGHT] = checkNetworkWord(member.yPlates, "height");
+}
+
+function idsMatch(ids: Int32Array, member: NetworkMember): boolean {
+  return (
+    ids[ID_OWNER] === (member.owner | 0) &&
+    ids[ID_PIECE] === (member.piece | 0) &&
+    ids[ID_INSTANCE] === (member.instance | 0) &&
+    ids[ID_FRAME] === (member.frame | 0) &&
+    ids[ID_HEIGHT] === (member.yPlates | 0)
+  );
+}
+
+function writeMemberWords(words: Uint32Array, member: NetworkMember): void {
+  const { ends } = member;
+  writePose(words, 0, member.ownerFrame);
+  writePose(words, POSE_WORDS, member.placement);
+  words[2 * POSE_WORDS] = ends.length;
+  for (let e = 0; e < ends.length; e++) {
+    const end = ends[e];
+    if (!end) continue;
+    const at = 2 * POSE_WORDS + 1 + e * PIECE_END_WORDS;
+    writePose(words, at, end.pose);
+    words[at + POSE_WORDS] = checkNetworkWord(end.risePlates, "rise") >>> 0;
+  }
+}
+
+function encodedMember(member: NetworkMember): EncodedMember {
+  const words = new Uint32Array(memberWordCount(member));
+  writeMemberWords(words, member);
+  const ids = new Int32Array(ID_WORDS);
+  writeMemberIds(ids, member);
+  return {
+    ids,
+    words,
+    ownerFrame: member.ownerFrame,
+    placement: member.placement,
+    ends: member.ends,
+  };
+}
+
 export class KernelTrackNetwork implements TrackNetworkIndex {
-  private insertWords = new Uint32Array(2 * POSE_WORDS + 1 + 2 * PIECE_END_WORDS);
-  private readonly insertIds = new Int32Array(ID_WORDS);
+  private readonly encoded = new WeakMap<NetworkMember, EncodedMember>();
 
   constructor(private readonly kernel: LayoutKernel) {
     kernel.networkClear();
@@ -65,28 +122,7 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
   }
 
   insert(member: NetworkMember): void {
-    const { ends } = member;
-    const length = 2 * POSE_WORDS + 1 + ends.length * PIECE_END_WORDS;
-    if (this.insertWords.length < length) {
-      this.insertWords = new Uint32Array(Math.max(length, 2 * this.insertWords.length));
-    }
-    const words = this.insertWords;
-    writePose(words, 0, member.ownerFrame);
-    writePose(words, POSE_WORDS, member.placement);
-    words[2 * POSE_WORDS] = ends.length;
-    for (let e = 0; e < ends.length; e++) {
-      const end = ends[e];
-      if (!end) continue;
-      const at = 2 * POSE_WORDS + 1 + e * PIECE_END_WORDS;
-      writePose(words, at, end.pose);
-      words[at + POSE_WORDS] = checkNetworkWord(end.risePlates, "rise") >>> 0;
-    }
-    const ids = this.insertIds;
-    ids[ID_OWNER] = checkNetworkId(member.owner, "owner");
-    ids[ID_PIECE] = checkNetworkId(member.piece, "piece");
-    ids[ID_INSTANCE] = checkNetworkId(member.instance, "instance");
-    ids[ID_FRAME] = checkNetworkId(member.frame, "frame");
-    ids[ID_HEIGHT] = checkNetworkWord(member.yPlates, "height");
+    const { ids, words } = this.encodedOf(member);
     this.kernel.networkInsert(
       ids[ID_OWNER] ?? 0,
       ids[ID_PIECE] ?? 0,
@@ -94,8 +130,28 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
       ids[ID_FRAME] ?? 0,
       ids[ID_HEIGHT] ?? 0,
       words,
-      length,
     );
+  }
+
+  private encodedOf(member: NetworkMember): EncodedMember {
+    const known = this.encoded.get(member);
+    if (!known || known.words.length !== memberWordCount(member)) {
+      const made = encodedMember(member);
+      this.encoded.set(member, made);
+      return made;
+    }
+    if (
+      known.ownerFrame !== member.ownerFrame ||
+      known.placement !== member.placement ||
+      known.ends !== member.ends
+    ) {
+      writeMemberWords(known.words, member);
+      known.ownerFrame = member.ownerFrame;
+      known.placement = member.placement;
+      known.ends = member.ends;
+    }
+    if (!idsMatch(known.ids, member)) writeMemberIds(known.ids, member);
+    return known;
   }
 
   remove(owner: number, piece: number): void {
