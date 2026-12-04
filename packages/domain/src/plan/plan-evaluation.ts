@@ -52,6 +52,7 @@ import {
   type SeamTally,
 } from "./seam-meetings.ts";
 import { trackIssue, TrackIssueRows } from "./track-issue-rows.ts";
+import { unloadedInRoom, unloadedIssue, type UnloadedPoint } from "./unloaded-placements.ts";
 import type { TrackOutline } from "./track-outline.ts";
 
 type RunOf = (row: number) => ReadonlyArray<TrackOutline> | null;
@@ -64,6 +65,10 @@ const NO_SOURCES: ReadonlySet<number> = new Set();
 interface UnsupportedSources {
   readonly itself: ReadonlySet<number>;
   readonly carriedTrack: ReadonlySet<number>;
+}
+
+function sameOutlines(a: ReadonlyArray<TrackOutline>, b: ReadonlyArray<TrackOutline>): boolean {
+  return a.length === b.length && a.every((outline, i) => outline === b[i]);
 }
 
 function sameMembers(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
@@ -101,6 +106,7 @@ interface IssueInputs {
   readonly runOf: RunOf;
   readonly rowWrites: Uint32Array;
   readonly connections: ConnectionCheck | null;
+  readonly unloaded: ReadonlyArray<UnloadedPoint>;
 }
 
 class RegionState {
@@ -184,6 +190,9 @@ class RegionState {
       this.rowIssuesCtx = this.ctx;
     }
     const issues = [...this.ctx.footprintIssues];
+    for (const point of unloadedInRoom(this.ctx.room, inputs.unloaded)) {
+      issues.push(unloadedIssue(point));
+    }
     bomMappingIssues(this.unmappedRebrickable, this.unmappedBrickLink, issues);
     this.staleSeamRows.clear();
     this.seamIssues.length = 0;
@@ -358,9 +367,12 @@ export class PlanEvaluation {
   private trackRuns = new Int32Array(0);
   private trackRunCount = 0;
   private changedRuns = new Uint8Array(0);
-  private runOutlines: Map<number, TrackOutline[]> | null = null;
+  private runOutlines: Map<number, ReadonlyArray<TrackOutline>> | null = null;
+  private readonly runsByFirst = new WeakMap<TrackOutline, ReadonlyArray<TrackOutline>>();
+  private readonly soleRuns = new WeakMap<TrackOutline, ReadonlyArray<TrackOutline>>();
   private rowWrites = new Uint32Array(0);
   private connections: ConnectionCheck | null = null;
+  private unloaded: ReadonlyArray<UnloadedPoint> = [];
 
   constructor() {
     this.fit();
@@ -395,6 +407,7 @@ export class PlanEvaluation {
   issueCount(region: number): number {
     const state = this.state(region);
     return (
+      this.unloadedCount(region) +
       state.ctx.footprintIssues.length +
       state.bomIssueCount() +
       state.rowIssueCount +
@@ -431,7 +444,19 @@ export class PlanEvaluation {
       runOf: this.runOf,
       rowWrites: this.rowWrites,
       connections: this.connections,
+      unloaded: this.unloaded,
     });
+  }
+
+  unloadedCount(region: number): number {
+    return unloadedInRoom(this.state(region).ctx.room, this.unloaded).length;
+  }
+
+  setUnloaded(points: ReadonlyArray<UnloadedPoint>): void {
+    if (points.length === 0 && this.unloaded.length === 0) return;
+    this.unloaded = points;
+    for (const state of this.regions) state.issueVersion++;
+    this.version++;
   }
 
   private readonly runOf: RunOf = (row) => {
@@ -439,14 +464,22 @@ export class PlanEvaluation {
     const outline = rows.outline[row] ?? null;
     if (rows.segment[row] !== TRACK_SEGMENT || outline === null) return null;
     const source = rows.source[row] ?? 0;
-    if (source >= this.trackRunCount) return [outline];
+    if (source >= this.trackRunCount) return this.soleRun(outline);
     const run = this.trackRuns[source] ?? source;
     const known = (this.runOutlines ??= new Map());
     if (!known.has(run)) this.fillRunOutlines(known);
-    return known.get(run) ?? [outline];
+    return known.get(run) ?? this.soleRun(outline);
   };
 
-  private fillRunOutlines(known: Map<number, TrackOutline[]>): void {
+  private soleRun(outline: TrackOutline): ReadonlyArray<TrackOutline> {
+    const known = this.soleRuns.get(outline);
+    if (known) return known;
+    const run = [outline];
+    this.soleRuns.set(outline, run);
+    return run;
+  }
+
+  private fillRunOutlines(known: Map<number, ReadonlyArray<TrackOutline>>): void {
     const rows = this.rows;
     const fresh = new Map<number, TrackOutline[]>();
     for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
@@ -460,7 +493,14 @@ export class PlanEvaluation {
       members.push(outline);
       fresh.set(run, members);
     }
-    for (const [run, members] of fresh) known.set(run, members);
+    for (const [run, members] of fresh) {
+      const first = members[0];
+      if (first === undefined) continue;
+      const before = this.runsByFirst.get(first);
+      const outlines = before && sameOutlines(before, members) ? before : members;
+      known.set(run, outlines);
+      this.runsByFirst.set(first, outlines);
+    }
   }
 
   trackIssueInRegions(issue: number): boolean {
