@@ -73,6 +73,13 @@ const LINE_SOFTNESS_PX = 0.5;
 const VANISHED_SPACING_PX = 4;
 const FULL_SPACING_PX = 18;
 const LEAST_LDU_PER_PX = 1e-6;
+export const GROUND_CENTRE_X = 0;
+export const GROUND_CENTRE_Z = 1;
+export const GROUND_EYE_DISTANCE = 2;
+export const GROUND_HALF_WIDTH = 3;
+export const GROUND_HALF_HEIGHT = 4;
+const GROUND_REACH = 5;
+const GROUND_AIM_FLOATS = 6;
 const FOG_START_EYE_DISTANCES = 2.5;
 const FOG_END_EYE_DISTANCES = 9;
 const FOG_END_TABLE_DEPTHS = 3;
@@ -185,8 +192,8 @@ export class DisplayGround {
   private readonly extent: LineSegments;
   private readonly gridShown = uniform(1);
   private readonly floorGridShown = uniform(0);
-  private readonly fogStart = uniform(0);
-  private readonly fogEnd = uniform(1);
+  readonly aim = new Float64Array(GROUND_AIM_FLOATS);
+  private readonly fogRange = uniform(new Vector2(0, 1));
   private readonly topY = uniform(0);
   private readonly floorY = uniform(0);
   private readonly tableShown = uniform(0);
@@ -228,7 +235,11 @@ export class DisplayGround {
   }
 
   private fogged(color: Node<"vec3">, distance: Node<"float">): Node<"vec3"> {
-    return mix(color, linearRgb(HORIZON_COLOR), smoothstep(this.fogStart, this.fogEnd, distance));
+    return mix(
+      color,
+      linearRgb(HORIZON_COLOR),
+      smoothstep(this.fogRange.x, this.fogRange.y, distance),
+    );
   }
 
   private floorShade(at: Node<"vec2">): Node<"float"> {
@@ -325,43 +336,47 @@ export class DisplayGround {
     this.tableHalf.value.set(width / 2, depth / 2);
   }
 
-  followPerspective(centreX: number, centreZ: number, eyeDistanceLdu: number): void {
-    const tableDepth = this.tableDepth();
+  followPerspective(): void {
+    const aim = this.aim;
+    const eyeDistanceLdu = aim[GROUND_EYE_DISTANCE] ?? 0;
+    const settings = this.settings;
+    const tableDepth = settings ? settings.topYLdu - settings.floorYLdu : 0;
     const fogEnd = Math.min(
       eyeDistanceLdu * FOG_END_EYE_DISTANCES + tableDepth * FOG_END_TABLE_DEPTHS,
       this.farPlaneLdu * FOG_SHARE_OF_FAR_PLANE,
     );
-    this.fogStart.value = Math.min(eyeDistanceLdu * FOG_START_EYE_DISTANCES + tableDepth, fogEnd);
-    this.fogEnd.value = fogEnd;
+    const fogRange = this.fogRange.value;
+    fogRange.x = Math.min(eyeDistanceLdu * FOG_START_EYE_DISTANCES + tableDepth, fogEnd);
+    fogRange.y = fogEnd;
     this.floorGridShown.value = 0;
-    this.placeFloor(centreX, centreZ, fogEnd + eyeDistanceLdu);
+    aim[GROUND_REACH] = fogEnd + eyeDistanceLdu;
+    this.placeFloor();
   }
 
-  followOrthographic(
-    centreX: number,
-    centreZ: number,
-    halfWidthLdu: number,
-    halfHeightLdu: number,
-  ): void {
-    this.fogStart.value = this.farPlaneLdu * NO_FOG_FAR_PLANES;
-    this.fogEnd.value = this.farPlaneLdu * (NO_FOG_FAR_PLANES + 1);
+  followOrthographic(): void {
+    const aim = this.aim;
+    const halfWidthLdu = aim[GROUND_HALF_WIDTH] ?? 0;
+    const halfHeightLdu = aim[GROUND_HALF_HEIGHT] ?? 0;
+    const fogRange = this.fogRange.value;
+    fogRange.x = this.farPlaneLdu * NO_FOG_FAR_PLANES;
+    fogRange.y = this.farPlaneLdu * (NO_FOG_FAR_PLANES + 1);
     this.floorGridShown.value = this.gridShown.value;
-    this.placeFloor(
-      centreX,
-      centreZ,
-      Math.hypot(halfWidthLdu, halfHeightLdu) * ORTHOGRAPHIC_REACH_MARGIN,
-    );
+    aim[GROUND_REACH] =
+      Math.sqrt(halfWidthLdu * halfWidthLdu + halfHeightLdu * halfHeightLdu) *
+      ORTHOGRAPHIC_REACH_MARGIN;
+    this.placeFloor();
   }
 
-  private tableDepth(): number {
-    const settings = this.settings;
-    return settings ? settings.topYLdu - settings.floorYLdu : 0;
-  }
-
-  private placeFloor(centreX: number, centreZ: number, reachLdu: number): void {
+  private placeFloor(): void {
+    const aim = this.aim;
+    const reachLdu = aim[GROUND_REACH] ?? 0;
     const mesh = this.floor;
-    mesh.position.set(centreX, this.settings?.floorYLdu ?? 0, centreZ);
-    mesh.scale.set(2 * reachLdu, 1, 2 * reachLdu);
+    mesh.position.x = aim[GROUND_CENTRE_X] ?? 0;
+    mesh.position.y = this.settings?.floorYLdu ?? 0;
+    mesh.position.z = aim[GROUND_CENTRE_Z] ?? 0;
+    mesh.scale.x = 2 * reachLdu;
+    mesh.scale.y = 1;
+    mesh.scale.z = 2 * reachLdu;
     mesh.updateMatrix();
     mesh.updateMatrixWorld(true);
   }
