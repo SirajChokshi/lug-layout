@@ -2,12 +2,12 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
 
-use crate::affine::{Affine, Vec3};
-use crate::exact::{Decimal, ExactAffine, ExactVec3};
 use crate::lattice::{non_finite, record, unplaceable, Malformation, MalformedGeometry};
 use crate::ldraw::{self, ExactNumbers, LdrawFile, Line, Winding};
 use crate::pieces::{PieceMap, NO_PIECE};
 use crate::round::{unit_round, UnitShape};
+use brick_math::affine::{Affine, Vec3};
+use brick_math::exact::{Decimal, ExactAffine, ExactVec3};
 
 pub const INHERIT_COLOR: u32 = 16;
 const MAX_DEPTH: usize = 64;
