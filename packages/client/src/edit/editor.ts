@@ -6294,7 +6294,6 @@ export class Editor implements IEditor, IEditedWorld {
     const models = new Map(this.placed.models().map((model) => [model.id, model]));
     const track = this.trackWorld.drawing();
     const ramps = this.trackWorld.crossingOutlines();
-    const runs = track ? trackRuns(track.trackGraph) : null;
     const modelOf = (id: number): PlacedModel => {
       const model = models.get(id);
       if (!model) throw new Error(`no placed model has id ${id}`);
@@ -6342,7 +6341,8 @@ export class Editor implements IEditor, IEditedWorld {
         );
       },
       trackOutlineOf: (piece) => trackOf().laidOutline(piece).lduRings(),
-      trackRunOf: (piece) => runs?.[piece] ?? piece,
+      trackRuns: (pieces) =>
+        track ? trackRuns(track.trackGraph, pieces) : Int32Array.from(pieces, (_, i) => i),
       crossingRamps: ramps.map((outline) => outline.lduRings()),
     };
   }
