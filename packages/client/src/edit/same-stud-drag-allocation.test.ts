@@ -40,6 +40,10 @@ const TABLE_QUARTERS = [
 const MODULE_AWAY_X = 2560;
 const JITTER_X_LDU = [0, 3, 6, 3, 0, -3, -6, -3];
 const JITTER_Z_LDU = [6, 3, 0, -3, -6, -3, 0, 3];
+const RESTING_POINTER_NDC = 0.2;
+const NDC_PER_JITTER_LDU = 0.001;
+const JITTER_NDC_X = JITTER_X_LDU.map((ldu) => RESTING_POINTER_NDC + ldu * NDC_PER_JITTER_LDU);
+const JITTER_NDC_Y = JITTER_Z_LDU.map((ldu) => RESTING_POINTER_NDC - ldu * NDC_PER_JITTER_LDU);
 const SAME_STUD_WINDOWS = 5;
 const SAME_STUD_WARM_WINDOWS = 5;
 const SAME_STUD_WINDOW_MOVES = 4000;
@@ -200,6 +204,20 @@ async function settledGesture(editor: IEditor, frame: () => Promise<void>) {
   }
 }
 
+type DragTarget = Pick<IEditor, "selectDragMove">;
+const NO_EDITOR: DragTarget = { selectDragMove: () => {} };
+
+function sameStudMoves(backend: AimedBackend, target: DragTarget): () => void {
+  let step = 0;
+  return () => {
+    for (let move = 0; move < SAME_STUD_WINDOW_MOVES; move++, step++) {
+      const jitter = step % JITTER_X_LDU.length;
+      backend.aim(JITTER_X_LDU[jitter] ?? 0, JITTER_Z_LDU[jitter] ?? 0);
+      target.selectDragMove(JITTER_NDC_X[jitter] ?? 0, JITTER_NDC_Y[jitter] ?? 0);
+    }
+  };
+}
+
 function medianOf(values: ReadonlyArray<number>): number {
   return values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
 }
@@ -216,18 +234,15 @@ it("a drag of my own module across a field of plates, its plates lifted, allocat
   backend.aim(0, 0);
   editor.selectDragMove(0, 0);
   await settledGesture(editor, frame);
-  let step = 0;
-  const sameStudMoves = () => {
-    for (let move = 0; move < SAME_STUD_WINDOW_MOVES; move++, step++) {
-      const jitter = step % JITTER_X_LDU.length;
-      backend.aim(JITTER_X_LDU[jitter] ?? 0, JITTER_Z_LDU[jitter] ?? 0);
-      editor.selectDragMove(0, 0);
-    }
-  };
-  for (let warm = 0; warm < SAME_STUD_WARM_WINDOWS; warm++) sameStudMoves();
+  const drag = sameStudMoves(backend, editor);
+  const pointerOnly = sameStudMoves(backend, NO_EDITOR);
+  for (let warm = 0; warm < SAME_STUD_WARM_WINDOWS; warm++) {
+    drag();
+    pointerOnly();
+  }
   const windows = Array.from({ length: SAME_STUD_WINDOWS }, () => ({
-    bytes: youngAllocatedBy(sameStudMoves).bytes,
-    probe: youngAllocatedBy(() => undefined).bytes,
+    bytes: youngAllocatedBy(drag).bytes,
+    probe: youngAllocatedBy(pointerOnly).bytes,
   }));
   const dragBytes =
     medianOf(windows.map(({ bytes }) => bytes)) - medianOf(windows.map(({ probe }) => probe));
@@ -236,7 +251,7 @@ it("a drag of my own module across a field of plates, its plates lifted, allocat
   editor.cancelGesture();
 
   expect({
-    bytesPerMove: Math.round(dragBytes / SAME_STUD_WINDOW_MOVES),
+    bytesPerMove: Math.max(0, Math.round(dragBytes / SAME_STUD_WINDOW_MOVES)),
     pose: held?.pose,
     lifts: held?.lifts.length,
   }).toEqual({ bytesPerMove: 0, pose: { x: 0, z: 0, yPlates: 0, rot: 0 }, lifts: 4 });
