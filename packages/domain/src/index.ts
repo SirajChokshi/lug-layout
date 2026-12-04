@@ -37,6 +37,7 @@ export {
   type EditKind,
   type EditSummary,
   type EventChange,
+  type LeftOutChange,
   type HistoryStep,
   type LayerLocks,
   type PlanChange,

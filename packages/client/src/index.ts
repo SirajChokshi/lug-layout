@@ -570,6 +570,7 @@ export type {
   BomScope,
   IBomService,
   IBomSource,
+  LeftOutLine,
   OwnVsBuyReport,
   UnloadedLine,
 } from "./bom/bom-service.ts";

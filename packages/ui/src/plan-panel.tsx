@@ -912,6 +912,7 @@ const PLAN_CHECKS = {
   roadJoin: "Roads join",
   bomMapping: "Parts have catalog ids",
   unloaded: "Every placement loaded",
+  leftOut: "Every layout piece placed",
   trackOpenEnd: "No open track ends",
   trackJoin: "Track joins exactly",
   trackUnverified: "Track poses verified",
@@ -1232,6 +1233,12 @@ function ActivePlan({
           <span className="plan-errors" data-unloaded={plans.unloadedCount(plan.id)}>
             {" "}
             · {plans.unloadedCount(plan.id)} not loaded
+          </span>
+        )}
+        {plans.leftOutCount(plan.id) > 0 && (
+          <span className="plan-errors" data-left-out={plans.leftOutCount(plan.id)}>
+            {" "}
+            · {plans.leftOutCount(plan.id)} left out
           </span>
         )}
       </p>

@@ -62,22 +62,29 @@ export function translated<P extends PlacementPose>(pose: P, dx: number, dz: num
   return { ...pose, x: pose.x + dx + 0, z: pose.z + dz + 0 };
 }
 
-export function turnedAbout<P extends PlacementPose>(
-  pose: P,
+export function pointTurnedAbout<P extends LatticePoint>(
+  point: P,
   pivot: LatticePoint,
   turns: number,
 ): P {
   const turn = quarterTurn(turns);
   const cos = rot90Cos(turn);
   const sin = rot90Sin(turn);
-  const dx = pose.x - pivot.x;
-  const dz = pose.z - pivot.z;
+  const dx = point.x - pivot.x;
+  const dz = point.z - pivot.z;
   return {
-    ...pose,
+    ...point,
     x: pivot.x + cos * dx + sin * dz + 0,
     z: pivot.z - sin * dx + cos * dz + 0,
-    rot: quarterTurned(pose.rot, turns),
   };
+}
+
+export function turnedAbout<P extends PlacementPose>(
+  pose: P,
+  pivot: LatticePoint,
+  turns: number,
+): P {
+  return { ...pointTurnedAbout(pose, pivot, turns), rot: quarterTurned(pose.rot, turns) };
 }
 
 function latticeZeta16(x: number, z: number): Zeta16 {

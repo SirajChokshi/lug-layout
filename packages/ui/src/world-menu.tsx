@@ -7,6 +7,7 @@ import {
   type EditorSnapshot,
   type IEditor,
   type IStarterWorlds,
+  type LeftOutLine,
   type ModelImportView,
   type WorldFileView,
 } from "@brr/client";
@@ -100,6 +101,39 @@ function WorldRow({
   );
 }
 
+function LeftOutReport({
+  file,
+  pieces,
+}: {
+  readonly file: string;
+  readonly pieces: ReadonlyArray<LeftOutLine>;
+}) {
+  return (
+    <details className="model-import-report" data-left-out={pieces.length}>
+      <summary>Import report</summary>
+      <section className="module-report" data-file={file}>
+        <h2>{file}</h2>
+        <dl>
+          <div>
+            <dt>Left out</dt>
+            <dd>
+              {plural(pieces.length, "piece", "pieces")}, not drawn, checked or counted
+              <ul>
+                {pieces.map((piece) => (
+                  <li key={`${piece.layout}-${piece.name}-${piece.reason}`} data-piece={piece.name}>
+                    {piece.layout === file ? piece.name : `${piece.name} from ${piece.layout}`}:{" "}
+                    {piece.reason}
+                  </li>
+                ))}
+              </ul>
+            </dd>
+          </div>
+        </dl>
+      </section>
+    </details>
+  );
+}
+
 function ModelImportStatus({
   editor,
   view,
@@ -132,6 +166,7 @@ function ModelImportStatus({
           {replaceOfferText(replaces)}
         </button>
       )}
+      {!view.report && view.leftOut && <LeftOutReport file={view.file} pieces={view.leftOut} />}
       {view.report && (
         <details className="model-import-report">
           <summary>Import report</summary>
