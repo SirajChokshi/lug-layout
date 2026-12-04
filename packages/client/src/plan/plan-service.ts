@@ -124,6 +124,11 @@ export interface DrawnTable {
   readonly tableId: string;
 }
 
+export interface SupportVerdicts {
+  readonly notHeld: ReadonlySet<number>;
+  readonly unmeasured: ReadonlySet<number>;
+}
+
 export interface IPlanService {
   subscribe(listener: () => void): () => void;
   version(): number;
@@ -150,9 +155,9 @@ export interface IPlanService {
   materialize(): PlanStateDump;
   apply(delta: PlanDelta): void;
   setUnsupported(
-    track: ReadonlySet<number>,
+    track: SupportVerdicts,
     models: ReadonlySet<number>,
-    carriers: ReadonlySet<number>,
+    carriers: SupportVerdicts,
   ): void;
   setLowClearance(
     track: ReadonlyMap<number, PlateHeights>,
@@ -627,14 +632,24 @@ export class PlanService implements IPlanService {
   }
 
   setUnsupported(
-    track: ReadonlySet<number>,
+    track: SupportVerdicts,
     models: ReadonlySet<number>,
-    carriers: ReadonlySet<number>,
+    carriers: SupportVerdicts,
   ): void {
     const evaluation = this.evaluation;
     evaluation.resetChanges();
-    const trackChanged = evaluation.setUnsupported(TRACK_SEGMENT, track, NO_CARRIERS);
-    const modelsChanged = evaluation.setUnsupported(MODEL_SEGMENT, models, carriers);
+    const trackChanged = evaluation.setUnsupported(
+      TRACK_SEGMENT,
+      track.notHeld,
+      NO_CARRIERS,
+      track.unmeasured,
+    );
+    const modelsChanged = evaluation.setUnsupported(
+      MODEL_SEGMENT,
+      models,
+      carriers.notHeld,
+      carriers.unmeasured,
+    );
     if (trackChanged || modelsChanged) this.afterChange(false);
   }
 
