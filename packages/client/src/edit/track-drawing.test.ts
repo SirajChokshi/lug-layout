@@ -8,6 +8,7 @@ import {
   ConnectorTable,
   EditHistory,
   KitOutlines,
+  LayerTable,
   PlanDelta,
   NO_STUD,
   TrackGraph,
@@ -381,7 +382,7 @@ beforeAll(async () => {
   footprints = Array.from({ length: drawing.pieceCount }, (_, p) => drawing.footprintAt(p));
   rendered = emptyExtent();
   for (const key of new Set(footprints.map((f) => f.key.chunkKey))) {
-    const chunk = drawing.chunkInstances(key);
+    const chunk = drawing.chunkInstances(key, LayerTable.base);
     if (!chunk) continue;
     for (let i = 0; i < chunk.count; i++) {
       const positions = bundle.parts[chunk.partIndex[i] ?? 0]?.mesh.positions ?? new Float32Array();
@@ -434,6 +435,94 @@ it("closes an oval drawn by hand in two strokes, every piece within half a strai
   for (const stroke of ovalStrokes) {
     expect(furthestFromStroke(stroke)).toBeLessThanOrEqual(halfStraight);
   }
+});
+
+it.each([
+  { shape: "an oval with 4 straights a side", straights: 64, phase: 0.7 },
+  { shape: "an oval with 2 straights a side", straights: 32, phase: 2.3 },
+])(
+  "closes $shape drawn by hand in one stroke that ends where it began, straights where the stroke runs straight, every piece within half a straight of it",
+  async ({ straights, phase }) => {
+    const bundle = await container
+      .get(PART_BUNDLE_LOADER)
+      .load("standard", (part) => part.role === "track");
+    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+    const [x, z] = [0, 0];
+    const stroke = drawStroke(
+      layout,
+      byHand(
+        chained(
+          linePoints([x, z], [x + straights, z]),
+          arcPoints([x + straights, z + 40], 40, -90, 90),
+          linePoints([x + straights, z + 80], [x, z + 80]),
+          arcPoints([x, z + 40], 40, 90, 270),
+        ),
+        phase,
+      ),
+    );
+    const halfStraight = Number(layout.kit.straightStuds) / 2;
+    const laidStraights = layout
+      .records()
+      .filter((piece) => piece.ref === NINE_VOLT_STRAIGHT).length;
+
+    expect(stroke.commit.blocked).toBeNull();
+    expect(stroke.commit.joined).toBe(true);
+    expect(layout.openEnds()).toHaveLength(0);
+    expect(layout.joinedPairs()).toBe(layout.pieceCount);
+    expect(laidStraights).toBe((2 * straights) / Number(layout.kit.straightStuds));
+    expect(furthestFromStroke(stroke)).toBeLessThanOrEqual(halfStraight);
+  },
+);
+
+it("keeps what a looping stroke laid when it comes back to its start where no exact close exists, as a stroke that ends in open ground does", async () => {
+  const bundle = await container
+    .get(PART_BUNDLE_LOADER)
+    .load("standard", (part) => part.role === "track");
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const stroke = drawStroke(
+    layout,
+    byHand(
+      chained(
+        linePoints([0, 0], [80, 0]),
+        arcPoints([80, 40], 40, -90, 90),
+        linePoints([80, 80], [0, 80]),
+        linePoints([0, 80], [0, 0]),
+      ),
+      0.4,
+    ),
+  );
+
+  expect(stroke.commit.joined).toBe(false);
+  expect(stroke.commit.refusal).toBeNull();
+  expect(stroke.commit.laid).toBeGreaterThan(0);
+});
+
+it("keeps what a looping stroke laid, Smart track's crossing included, when it crosses laid track on the way round and comes back to its start where no exact close exists, its own two ends left open", async () => {
+  const bundle = await container
+    .get(PART_BUNDLE_LOADER)
+    .load("standard", (part) => part.role === "track");
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  drawStroke(layout, linePoints([40, -56], [40, 40]));
+  const lineEnds = layout.openEnds().length;
+  layout.setSmart(true);
+  const stroke = drawStroke(
+    layout,
+    byHand(
+      chained(
+        linePoints([0, 0], [80, 0]),
+        arcPoints([80, 40], 40, -90, 90),
+        linePoints([80, 80], [0, 80]),
+        linePoints([0, 80], [0, 0]),
+      ),
+      0.4,
+    ),
+  );
+
+  expect(stroke.commit.joined).toBe(false);
+  expect(stroke.commit.refusal).toBeNull();
+  expect(stroke.commit.laid).toBeGreaterThan(0);
+  expect(layout.records().filter((piece) => piece.ref === NINE_VOLT_CROSSING)).toHaveLength(1);
+  expect(layout.openEnds()).toHaveLength(lineEnds + 2);
 });
 
 it("gives the plan the same extent as the rendered geometry of the laid pieces", () => {
@@ -568,7 +657,7 @@ it(
     const offGrid: string[] = [];
     let checked = 0;
     for (const key of yard.chunkKeys()) {
-      const chunk = yard.chunkInstances(key);
+      const chunk = yard.chunkInstances(key, LayerTable.base);
       if (!chunk) continue;
       for (let i = 0; i < chunk.count; i++) {
         const part = bundle.parts[chunk.partIndex[i] ?? 0];
@@ -757,7 +846,7 @@ function laidFootprints(layout: TrackDrawing, parts: ReadonlyArray<PartAsset>): 
     byChunk.set(footprint.key.chunkKey, slots);
   }
   for (const [key, slots] of byChunk) {
-    const chunk = layout.chunkInstances(key);
+    const chunk = layout.chunkInstances(key, LayerTable.base);
     if (!chunk) throw new Error(`chunk ${key} has footprints but no instances`);
     slots.sort((a, b) => a - b);
     slots.forEach((slot, i) => {
@@ -1264,6 +1353,7 @@ it("drops its offers and the preview while the ends change, offers again once a 
 const RIGHT_SWITCH = "ldraw:75541-f1";
 const NINE_VOLT_CURVE = "ldraw:74747";
 const NINE_VOLT_STRAIGHT = "ldraw:74746";
+const NINE_VOLT_CROSSING = "ldraw:32087";
 const PLASTIC_STRAIGHT = "ldraw:53401";
 const SWITCH_ENTRY = 0;
 const CURVE_REVERSED = 1;
@@ -2623,7 +2713,7 @@ it("draws a ramp piece sheared between its two end heights, and keeps both heigh
   const start = studPose(-halfLength, 0, 0);
   const ramp = layAt(layout, start, 3, 2);
   const [chunk] = layout.chunkKeys();
-  const instances = chunk === undefined ? null : layout.chunkInstances(chunk);
+  const instances = chunk === undefined ? null : layout.chunkInstances(chunk, LayerTable.base);
   const m = instances?.matrices ?? new Float32Array(INSTANCE_MATRIX_FLOATS);
   const yAt = (connector: number): number => {
     const end = zeta16ToStuds(layout.connectorPose(straight, start, connector).position);
