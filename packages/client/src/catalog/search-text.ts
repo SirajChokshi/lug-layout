@@ -1,8 +1,11 @@
 const SIZE_PATTERN = /(\d+)\s*[x×]\s*(\d+)/gu;
 const SPACE = " ";
 
+const BEYOND_ASCII = /\P{ASCII}/u;
+
 export function normalizedSearchText(text: string): string {
-  return text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(SIZE_PATTERN, "$1x$2");
+  const unmarked = BEYOND_ASCII.test(text) ? text.normalize("NFKD").replace(/\p{M}/gu, "") : text;
+  return unmarked.toLowerCase().replace(SIZE_PATTERN, "$1x$2");
 }
 
 export function searchWords(text: string): ReadonlyArray<string> {
@@ -19,10 +22,13 @@ const SPELLINGS: ReadonlyMap<string, string> = new Map([
 ]);
 
 export function withSpellings(words: ReadonlyArray<string>): ReadonlyArray<string> {
-  return words.flatMap((word) => {
+  const spelt: string[] = [];
+  for (const word of words) {
+    spelt.push(word);
     const other = SPELLINGS.get(word);
-    return other ? [word, other] : [word];
-  });
+    if (other !== undefined) spelt.push(other);
+  }
+  return spelt;
 }
 
 export function spaced(words: ReadonlyArray<string>): string {
@@ -93,9 +99,24 @@ export function stem(word: string): string {
   return word;
 }
 
+function pushWithStem(into: string[], word: string): void {
+  into.push(word);
+  const stemmed = stem(word);
+  if (stemmed !== word) into.push(stemmed);
+}
+
 export function withStems(words: ReadonlyArray<string>): ReadonlyArray<string> {
-  return words.flatMap((word) => {
-    const stemmed = stem(word);
-    return stemmed === word ? [word] : [word, stemmed];
-  });
+  const stemmed: string[] = [];
+  for (const word of words) pushWithStem(stemmed, word);
+  return stemmed;
+}
+
+export function withSpellingsAndStems(words: ReadonlyArray<string>): ReadonlyArray<string> {
+  const forms: string[] = [];
+  for (const word of words) {
+    pushWithStem(forms, word);
+    const other = SPELLINGS.get(word);
+    if (other !== undefined) pushWithStem(forms, other);
+  }
+  return forms;
 }

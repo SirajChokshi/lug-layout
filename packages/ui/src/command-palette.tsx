@@ -3,6 +3,7 @@ import {
   commandEnabled,
   isPlayCommand,
   isShellCommand,
+  pickPlacement,
   runEditorAction,
   runPlayAction,
   type CatalogItemView,
@@ -251,9 +252,8 @@ export function CommandPalette({
       return;
     }
     if (result.kind === "placed") {
-      editor.selectPlacements([result.key]);
       onClose();
-      runEditorAction(editor, camera, "focus", eventTimeMs);
+      pickPlacement(editor, camera, result.key);
       return;
     }
     if (!result.enabled) return;
@@ -263,7 +263,7 @@ export function CommandPalette({
       return;
     }
     onClose();
-    if (isPlayCommand(id)) runPlayAction(editor, play, id);
+    if (isPlayCommand(id)) runPlayAction(play, id);
     else runEditorAction(editor, camera, id, eventTimeMs);
   };
 

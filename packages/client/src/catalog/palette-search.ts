@@ -1,8 +1,10 @@
 import { inject, injectable } from "inversify";
 import type { CatalogItemView, SkippedCatalogModel } from "./placeable-catalog.ts";
+import { idleTime } from "../edit/idle-time.ts";
 import {
   CATALOG_SEARCH,
   LIBRARY_FILTER_STORE,
+  LIBRARY_PART_INDEX_SOURCE,
   LIBRARY_PART_SEARCH,
   OMR_SET_SEARCH,
   PALETTE_CATALOG,
@@ -11,6 +13,7 @@ import {
 import type { CatalogSearchStatus, ICatalogSearch } from "./catalog-search.ts";
 import { rankedRows, type CatalogRow } from "./catalog-results.ts";
 import type { ILibraryFilterStore, LibraryFilterScope, LibraryFilters } from "./library-filters.ts";
+import type { ILibraryPartIndexSource } from "./library-part-index-source.ts";
 import type { ILibraryPartSearch, LibrarySearchView } from "./library-part-search.ts";
 import { OTHER_SETS, compareShelves, type LibraryShelf } from "./library-shelves.ts";
 import { LibraryQuery } from "./library-query.ts";
@@ -201,6 +204,7 @@ export class PaletteSearch implements IPaletteSearch {
   private setFilter: OmrSetFilter = ANY_OMR_SET;
   private setFilterOffTheSetsTab: OmrSetFilter = ANY_OMR_SET;
   private state: PaletteSearchSnapshot;
+  private preparing = false;
 
   constructor(
     @inject(PALETTE_CATALOG)
@@ -210,9 +214,12 @@ export class PaletteSearch implements IPaletteSearch {
     @inject(LIBRARY_PART_SEARCH) private readonly library: ILibraryPartSearch,
     @inject(LIBRARY_FILTER_STORE) private readonly store: ILibraryFilterStore,
     @inject(OMR_SET_SEARCH) private readonly omrSets: IOmrSetSearch,
+    @inject(LIBRARY_PART_INDEX_SOURCE)
+    private readonly partIndex: Pick<ILibraryPartIndexSource, "prepare">,
   ) {
     this.filters = store.load();
     this.state = this.searched();
+    this.prepareWhenListed();
     catalog.subscribe(() => this.reindexed());
     catalogSearch.subscribe(() => this.update());
     memory.subscribe(() => this.update());
@@ -299,8 +306,15 @@ export class PaletteSearch implements IPaletteSearch {
   }
 
   private reindexed(): void {
+    this.prepareWhenListed();
     this.searchLibraries(this.currentQuery());
     this.update();
+  }
+
+  private prepareWhenListed(): void {
+    if (this.preparing || this.catalog.snapshot().catalog.length === 0) return;
+    this.preparing = true;
+    void idleTime().then(() => this.partIndex.prepare());
   }
 
   private update(): void {
