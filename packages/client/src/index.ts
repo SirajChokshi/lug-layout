@@ -91,6 +91,8 @@ export type {
   ReplaceOfferView,
   RoadSnapState,
   RoadSnapView,
+  UnloadedPlace,
+  UnloadedView,
   PlaceableCoverView,
   QueuedPlacement,
   SelectDragKind,
@@ -101,6 +103,7 @@ export type {
   TrainSelectionView,
 } from "./edit/editor.ts";
 export type { FileCoordinates, OffLatticePart } from "./edit/off-lattice-parts.ts";
+export type { RestTie } from "./edit/placeable.ts";
 export type { RealElementsView } from "./edit/real-elements-check.ts";
 export { realElementsOf } from "@brr/domain";
 export type { RealElements } from "@brr/domain";
@@ -162,6 +165,7 @@ export {
   freeTableName,
   lowestFreeTableNumber,
   placedTableCounts,
+  placementKeyText,
   roomOriginCentredOn,
   tableName,
 } from "@brr/domain";
@@ -333,6 +337,7 @@ export {
   HOTBAR,
   NOTICES,
   SCALE_BAR,
+  SHOWCASE,
   STARTER_WORLDS,
 } from "./tokens.ts";
 export { playing } from "./play/train-play.ts";
@@ -341,6 +346,14 @@ export type {
   SwitchRouteLegView,
   SwitchRoutesView,
 } from "./trains/switch-routes.ts";
+export type {
+  IShowcase,
+  PictureScale,
+  PictureStatus,
+  SavedPicture,
+  ShowcaseSnapshot,
+} from "./showcase/showcase.ts";
+export { showcaseDrag, type ShowcaseDrag } from "./showcase/showcase-drag.ts";
 export type {
   ITrainPlay,
   PlayMissing,
@@ -417,8 +430,11 @@ export {
   isHotbarCommand,
   isPlayCommand,
   isShellCommand,
+  isShowcaseCommand,
   playCommandEnabled,
   runsDuringPlay,
+  runsDuringShowcase,
+  closesOverlay,
   PLAY_THROTTLE_STEP_LDU_PER_S,
   pickPlacement,
   runEditorAction,
@@ -431,6 +447,7 @@ export {
   type PlayCommandId,
   type PointerGesture,
   type ShellCommandId,
+  type ShowcaseCommandId,
 } from "./commands/editor-commands.ts";
 export {
   SHELL_MODES,
