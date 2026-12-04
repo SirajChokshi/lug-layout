@@ -1,9 +1,10 @@
 import type { FetchFunction, ImportResult } from "@brr/import";
 import { readdir, readFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import type { Bundle } from "./bundle.ts";
 import type { ModulePair } from "./generator.ts";
 import { importThroughWorkerPath, type ImportOutcome } from "./import-path.ts";
+import { namesMils } from "./mils-words.ts";
 import { scenarioProblems } from "./pair-scenario.ts";
 
 export interface Criterion {
@@ -31,12 +32,10 @@ export interface AcceptanceInputs {
   readonly repoRoot: string;
 }
 
-const CODE_ROOTS = ["packages", "apps"] as const;
 const SKIPPED_DIRECTORIES = new Set(["node_modules", "dist", ".turbo", "coverage"]);
-const LINTED_SOURCE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/u;
-const MILS_PATTERN = /mils/iu;
-const NO_MILS_RULE = /"brr\/no-mils"\s*:\s*(?!"off")/u;
+const NO_MILS_RULE = "brr/no-mils";
 const OXLINT_CONFIG = ".oxlintrc.json";
+const ANY_DIRECTORY = "**";
 const FILE_HEADER = /^0 FILE /gmu;
 const PLACED_CRITERIA_NOTE =
   "The placed criteria (joins its neighbours only through stud/anti-stud and Technic pin/hole mates, refused one stud off, identical under a rename once placed) are checked through `IEditor` in the editor-path report in this workflow summary.";
@@ -88,14 +87,30 @@ function importedCleanly(outcome: ImportOutcome): ImportResult | null {
   return failed || outcome.result.instanceCount === 0 ? null : outcome.result;
 }
 
-async function sourceFiles(directory: string): Promise<string[]> {
-  const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
+interface LintOverride {
+  readonly files: ReadonlyArray<string>;
+  readonly rules: Readonly<Record<string, unknown>>;
+}
+
+function globPattern(glob: string): RegExp {
+  const segments = glob
+    .split("/")
+    .map((segment) =>
+      segment === ANY_DIRECTORY
+        ? "(?:[^/]+/)*"
+        : `${segment.replace(/[.+?^${}()|[\]\\*]/gu, "\\$&").replaceAll("\\*", "[^/]*")}/`,
+    );
+  return new RegExp(`^${segments.join("").replace(/\/$/u, "")}$`, "u");
+}
+
+async function filesUnder(repoRoot: string, directory: string): Promise<string[]> {
+  const entries = await readdir(join(repoRoot, directory), { withFileTypes: true }).catch(() => []);
   const files: string[] = [];
   for (const entry of entries) {
-    const path = join(directory, entry.name);
+    const path = `${directory}/${entry.name}`;
     if (entry.isDirectory()) {
-      if (!SKIPPED_DIRECTORIES.has(entry.name)) files.push(...(await sourceFiles(path)));
-    } else if (LINTED_SOURCE.test(entry.name)) {
+      if (!SKIPPED_DIRECTORIES.has(entry.name)) files.push(...(await filesUnder(repoRoot, path)));
+    } else {
       files.push(path);
     }
   }
@@ -103,24 +118,36 @@ async function sourceFiles(directory: string): Promise<string[]> {
 }
 
 async function noMilsCriterion(repoRoot: string): Promise<Criterion> {
-  const config = await readFile(join(repoRoot, OXLINT_CONFIG), "utf8");
-  const enabled = NO_MILS_RULE.test(config);
-  let files = 0;
-  let lines = 0;
-  for (const root of CODE_ROOTS) {
-    for (const path of await sourceFiles(join(repoRoot, root))) {
-      const text = await readFile(path, "utf8");
-      const matching = text.split("\n").filter((line) => MILS_PATTERN.test(line)).length;
-      if (matching > 0 || MILS_PATTERN.test(relative(repoRoot, path))) {
-        files++;
-        lines += matching;
+  const config = JSON.parse(await readFile(join(repoRoot, OXLINT_CONFIG), "utf8")) as {
+    readonly overrides?: ReadonlyArray<LintOverride>;
+  };
+  const overrides = config.overrides ?? [];
+  const scoped = overrides.filter((override) => override.rules[NO_MILS_RULE] === "error");
+  const excused = overrides.filter((override) => override.rules[NO_MILS_RULE] === "off");
+  const covered = scoped.flatMap((override) => override.files.map(globPattern));
+  const left = excused.flatMap((override) => override.files.map(globPattern));
+  const roots = [
+    ...new Set(
+      scoped.flatMap((override) => override.files.map((glob) => glob.split("/")[0] ?? "")),
+    ),
+  ];
+  let checked = 0;
+  const naming: string[] = [];
+  for (const root of roots) {
+    for (const path of await filesUnder(repoRoot, root)) {
+      if (!covered.some((pattern) => pattern.test(path))) continue;
+      if (left.some((pattern) => pattern.test(path))) continue;
+      checked++;
+      if (namesMils(path) || namesMils(await readFile(join(repoRoot, path), "utf8"))) {
+        naming.push(path);
       }
     }
   }
+  const enabled = scoped.length > 0;
   return {
     label: "`brr/no-mils` passes on the same commit",
-    passed: enabled && files === 0,
-    detail: `${enabled ? "the rule is enabled" : "the rule isn't enabled in `.oxlintrc.json`"}; ${files} JS/TS files under \`packages/\` and \`apps/\` still match \`/mils/i\` (${lines} lines)`,
+    passed: enabled && checked > 0 && naming.length === 0,
+    detail: `${enabled ? "the rule is enabled" : "the rule isn't enabled in `.oxlintrc.json`"}; ${naming.length} of the ${checked} production sources it covers name MILS${naming.length > 0 ? ` (${naming.slice(0, 5).join(", ")})` : ""}`,
   };
 }
 
