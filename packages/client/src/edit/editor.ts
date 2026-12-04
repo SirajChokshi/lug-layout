@@ -1,14 +1,18 @@
-import type { BundleColor, BundleLod, TrackPiece } from "@brr/schema/bundle";
+import type { BundleColor, BundleIndex, BundleLod, TrackPiece } from "@brr/schema/bundle";
 import type {
   ILayoutKernelInstaller,
   LayoutModuleStatus,
 } from "../layout/layout-kernel-installer.ts";
 import {
+  LINK_PROGRESS,
   PART_BUNDLE_LOADER,
+  PartBundleUnreachable,
+  type ILinkProgress,
   type IPartBundleLoader,
   type ModelCells,
   type PartModelLattice,
 } from "@brr/catalog";
+import { RetryWait, retryDelayMs, watchSilence, type StartNotice } from "./bundle-reach.ts";
 import { NO_MESHES, type MeshProgress } from "./mesh-progress.ts";
 import {
   pointInRoom,
@@ -24,6 +28,8 @@ import {
   PlanDelta,
   placementKeyText,
   RoadFit,
+  RoadMeeting,
+  UNNAMED_PARTNER,
   World,
   addShards,
   withoutUnresolved,
@@ -82,6 +88,10 @@ import {
   type ModelConnectors,
   type TrackEnd,
   type UnloadedPoint,
+  BOX_MAX_X,
+  BOX_MAX_Z,
+  BOX_MIN_X,
+  BOX_MIN_Z,
 } from "@brr/domain";
 import {
   BRICK_LDU,
@@ -170,6 +180,7 @@ import {
   WORLD_SESSION,
 } from "../tokens.ts";
 import { NOTHING_REBUILT, type ITrackWorld } from "./track-world.ts";
+import { PlacedSurroundings } from "./road-surroundings.ts";
 import type { ITrackPathSelection, TrackPathScope } from "./track-path-selection.ts";
 import {
   trackToolId,
@@ -263,6 +274,7 @@ import {
   ON_TOP_FACE,
   PlacedChunks,
   posedBox,
+  posedBoxInto,
   posedSeatsStudAt,
   writePosedPartBoxes,
   type PlacedModel,
@@ -384,7 +396,7 @@ import { exportFileStem } from "./export-file-name.ts";
 import { boxLabel, type LabelView } from "./size-labels.ts";
 import { MeasureTool } from "./measure-tool.ts";
 import type { NumberedName } from "./numbered-name.ts";
-import { guideGridAround, TableTool, type ArmedTable } from "./table-tool.ts";
+import { guideGridAround, TableTool, type ArmedTable, type TablePress } from "./table-tool.ts";
 import {
   FillTool,
   DEFAULT_FILL_GRID_STUDS,
@@ -499,6 +511,8 @@ export interface RoadIssueView {
   readonly from: number;
   readonly to: number;
   readonly topLdu: number;
+  readonly cells: number;
+  readonly frame: WorldBox;
 }
 
 export interface RoadJoinView {
@@ -506,12 +520,24 @@ export interface RoadJoinView {
   readonly placements: number;
   readonly joinedCells: number;
   readonly openCells: number;
+  readonly flushCells: number;
   readonly mismatchedCells: number;
   readonly overlaps: number;
   readonly issues: ReadonlyArray<RoadIssueView>;
+  readonly toLookAt: ReadonlyArray<RoadIssueView>;
 }
 
 export type RoadSnapState = "snapped" | "free" | "mismatched" | "refused";
+
+export interface RoadPartnerView {
+  readonly item: string | null;
+  readonly continues: number;
+  readonly level: number;
+  readonly mismatched: number;
+  readonly ends: number;
+  readonly stepped: number;
+  readonly stepPlates: number | null;
+}
 
 export interface RoadSnapView {
   readonly state: RoadSnapState;
@@ -520,6 +546,7 @@ export interface RoadSnapView {
   readonly joinedRoadCells: number;
   readonly mismatchedCells: number;
   readonly overlappingCells: number;
+  readonly partners: ReadonlyArray<RoadPartnerView>;
 }
 
 export interface RefusedClick {
@@ -588,6 +615,7 @@ export interface HoverView {
   readonly onRails: boolean;
   readonly couples: CouplingView | null;
   readonly placement: PlacementHover | null;
+  readonly pastStage: boolean;
 }
 
 export interface PlaceableCoverView {
@@ -656,6 +684,7 @@ export interface EditorSnapshot
   readonly status: EditorStatus;
   readonly engine: EngineView;
   readonly error: string | null;
+  readonly startNotice: StartNotice | null;
   readonly loadMs: number | null;
   readonly backend: BackendInfo | null;
   readonly catalog: ReadonlyArray<CatalogItemView>;
@@ -705,6 +734,9 @@ export interface EditorSnapshot
   readonly rulers: number;
   readonly rulerDraft: boolean;
   readonly hoveredTable: string | null;
+  readonly tablePress: TablePress | null;
+  readonly pressedTable: number | null;
+  readonly tableStoppedAt: number | null;
   readonly armedTable: ArmedTableView | null;
   readonly fillGridStuds: number;
   readonly fillDraft: FillView | null;
@@ -795,6 +827,7 @@ export interface EditorOptions {
 
 export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   start(canvas: HTMLCanvasElement, options: EditorOptions): Promise<void>;
+  retryStart(): void;
   subscribe(listener: () => void): () => void;
   snapshot(): EditorSnapshot;
   frameStats(): EditorStats | null;
@@ -1121,9 +1154,11 @@ const EMPTY_ROADS: RoadJoinView = {
   placements: 0,
   joinedCells: 0,
   openCells: 0,
+  flushCells: 0,
   mismatchedCells: 0,
   overlaps: 0,
   issues: [],
+  toLookAt: [],
 };
 
 function markerBox(segment: RoadEdgeSegment): EdgeMarker["box"] {
@@ -1359,6 +1394,54 @@ interface KeptRoadSnap {
   readonly placedRoads: PlacedRoads;
   readonly pose: LatticePose;
   readonly view: RoadSnapView;
+}
+
+interface MetRoads {
+  readonly surface: RoadSurface;
+  readonly x: number;
+  readonly z: number;
+  readonly rot: number;
+  readonly yPlates: number;
+  readonly placedRoads: PlacedRoads;
+  readonly placedVersion: number;
+  readonly partners: ReadonlyArray<RoadPartnerView>;
+}
+
+function stepPlatesOf(meeting: RoadMeeting, row: number): number | null {
+  if ((meeting.stepped[row] ?? 0) === 0 || meeting.unevenSteps[row] === 1) return null;
+  const plates = (meeting.stepSixteenths[row] ?? 0) / (PLATE_LDU * SIXTEENTHS_PER_LDU);
+  return Number.isInteger(plates) ? plates : null;
+}
+
+function roadPartnerView(meeting: RoadMeeting, row: number, item: string | null): RoadPartnerView {
+  return {
+    item,
+    continues: meeting.continues[row] ?? 0,
+    level: meeting.level[row] ?? 0,
+    mismatched: meeting.mismatched[row] ?? 0,
+    ends: meeting.ends[row] ?? 0,
+    stepped: meeting.stepped[row] ?? 0,
+    stepPlates: stepPlatesOf(meeting, row),
+  };
+}
+
+function roadIssueOf(
+  segment: RoadEdgeSegment,
+  status: RoadIssueView["status"],
+  model: PlacedModel,
+): RoadIssueView {
+  const { minX, minY, minZ, maxX, maxY, maxZ } = model.box;
+  return {
+    status,
+    item: model.placeable.id,
+    side: segment.side,
+    line: segment.line,
+    from: segment.from,
+    to: segment.to,
+    topLdu: segment.topLdu,
+    cells: (segment.to - segment.from) / STUD_LDU,
+    frame: { minX, minY, minZ, maxX, maxY, maxZ },
+  };
 }
 
 interface RoadOverlap {
@@ -1824,6 +1907,7 @@ export class Editor implements IEditor, IEditedWorld {
   private state: EditorSnapshot = {
     status: "loading",
     error: null,
+    startNotice: null,
     loadMs: null,
     backend: null,
     catalog: [],
@@ -1902,6 +1986,9 @@ export class Editor implements IEditor, IEditedWorld {
     rulers: 0,
     rulerDraft: false,
     hoveredTable: null,
+    tablePress: null,
+    pressedTable: null,
+    tableStoppedAt: null,
     armedTable: null,
     noteTool: null,
     fillGridStuds: DEFAULT_FILL_GRID_STUDS,
@@ -1951,6 +2038,7 @@ export class Editor implements IEditor, IEditedWorld {
   private copied: Copied | null = null;
   private readonly boxQuad = new Float64Array(QUAD_FLOATS);
   private readonly groundScratch = new Float64Array(2);
+  private readonly heldStageBox = new Float64Array(BOX_FLOATS);
   private readonly boxedPlacements: number[] = [];
   private ghostRot = 0;
   private placeRot = 0;
@@ -2044,7 +2132,8 @@ export class Editor implements IEditor, IEditedWorld {
   private mappingRequested = false;
   private trackSupportError: string | null = null;
   private trackSupportLoad: Promise<void> | null = null;
-  private readonly liveRoads = new LiveRoads();
+  private readonly roadSurroundings = new PlacedSurroundings(() => this.placed);
+  private readonly liveRoads = new LiveRoads(this.roadSurroundings);
   private readonly joinMarkers = new WeakMap<RoadEdgeSegment, EdgeMarker>();
   private placedRoads: PlacedRoads = this.liveRoads.placedRoads;
   private keptRoadSnap: KeptRoadSnap | null = null;
@@ -2058,6 +2147,8 @@ export class Editor implements IEditor, IEditedWorld {
     restingYLdu: (x, z) => this.restingYPlatesAt(x, z) * PLATE_LDU,
   };
   private readonly roadFit = new RoadFit();
+  private readonly roadMeeting = new RoadMeeting();
+  private metRoads: MetRoads | null = null;
   private readonly noteNeighbours: PlacedModel[] = [];
   private readonly restingModels: PlacedModel[] = [];
   private readonly tileModels: PlacedModel[] = [];
@@ -2128,6 +2219,7 @@ export class Editor implements IEditor, IEditedWorld {
     },
   });
   private shownFrameRefusal: FrameRefusal | null = null;
+  private readonly startRetry = new RetryWait();
   private readonly frameOffset = new Int32Array(FRAME_OFFSET_INTS);
   private readonly frameSeat = new Int32Array(FRAME_OFFSET_INTS);
   private readonly frameModels: ModelConnectors[] = [];
@@ -2163,6 +2255,7 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(PLAN_SCENE_BACKEND) plan: IPlanSceneBackend,
     @inject(LAYER_SERVICE) private readonly layers: ILayerService,
     @inject(SNAP_MATING) mating: SnapMating,
+    @inject(LINK_PROGRESS) private readonly link: ILinkProgress,
     @inject(LAYOUT_KERNEL_INSTALLER) private readonly layoutKernel: ILayoutKernelInstaller,
   ) {
     this.frameSnap = new FrameSnap(mating);
@@ -2367,7 +2460,7 @@ export class Editor implements IEditor, IEditedWorld {
         look: options.look,
       });
       this.frames.forceTier(options.tier);
-      const index = await this.loader.loadIndex(EDITOR_LOD);
+      const index = await this.reachIndex();
       void this.installLayoutModule();
       this.ground.lay(index.tablePlane);
       this.canvas = canvas;
@@ -2409,7 +2502,30 @@ export class Editor implements IEditor, IEditedWorld {
       void this.startFarTier();
       void this.countCreditedFiles();
     } catch (error) {
-      this.update({ status: "error", error: String(error) });
+      this.update({ status: "error", error: String(error), startNotice: null });
+    }
+  }
+
+  retryStart(): void {
+    this.startRetry.now();
+  }
+
+  private async reachIndex(): Promise<BundleIndex> {
+    for (let attempt = 0; ; attempt++) {
+      const stopWatching = watchSilence(this.link, () => {
+        if (this.state.status === "loading") this.update({ startNotice: "waiting" });
+      });
+      try {
+        const index = await this.loader.loadIndex(EDITOR_LOD);
+        this.update({ status: "loading", error: null, startNotice: null });
+        return index;
+      } catch (error) {
+        if (!(error instanceof PartBundleUnreachable)) throw error;
+        this.update({ status: "error", error: String(error), startNotice: "unreachable" });
+      } finally {
+        stopWatching();
+      }
+      await this.startRetry.wait(retryDelayMs(attempt));
     }
   }
 
@@ -4469,6 +4585,7 @@ export class Editor implements IEditor, IEditedWorld {
     const { placement } = this.assist;
     const couples =
       aim?.kind === "couple" ? { end: aim.end, train: this.trainLabelOf(aim.holder.pose) } : null;
+    const pastStage = !onRails && this.heldPastStage(placement, yPlates);
     const shown = this.state.hover;
     if (
       shown !== null &&
@@ -4480,7 +4597,8 @@ export class Editor implements IEditor, IEditedWorld {
       shown.onRails === onRails &&
       shown.couples?.end === couples?.end &&
       shown.couples?.train === couples?.train &&
-      shown.placement === placement
+      shown.placement === placement &&
+      shown.pastStage === pastStage
     ) {
       return shown;
     }
@@ -4493,7 +4611,30 @@ export class Editor implements IEditor, IEditedWorld {
       onRails,
       couples,
       placement,
+      pastStage,
     };
+  }
+
+  private heldPastStage(placement: PlacementHover | null, yPlates: number): boolean {
+    const held = this.active;
+    const stage = this.ground.stage();
+    if (held === null || stage === null) return false;
+    const pose = placement?.pose;
+    const box = this.heldStageBox;
+    posedBoxInto(
+      held.box,
+      pose ? pose.x : this.hoverX,
+      pose ? pose.z : this.hoverZ,
+      (pose ? pose.yPlates : yPlates) * PLATE_LDU,
+      pose ? pose.rot : this.placeRot,
+      box,
+    );
+    return (
+      (box[BOX_MIN_X] ?? 0) < stage.minX ||
+      (box[BOX_MIN_Z] ?? 0) < stage.minZ ||
+      (box[BOX_MAX_X] ?? 0) > stage.maxX ||
+      (box[BOX_MAX_Z] ?? 0) > stage.maxZ
+    );
   }
 
   private roadReadout(): RoadSnapView | null {
@@ -4504,7 +4645,52 @@ export class Editor implements IEditor, IEditedWorld {
     const fit = this.placedRoads.network.fit(probe, this.roadFit);
     const overlapping = roadOverlapCells(this.placedRoads, probe);
     const state = overlapping > 0 ? "refused" : fit.mismatchedCells > 0 ? "mismatched" : "free";
-    return { state, ...fit, overlappingCells: overlapping };
+    const partners = this.roadPartnersAt(surface, pose);
+    return { state, ...fit, overlappingCells: overlapping, partners };
+  }
+
+  private roadPartnersAt(surface: RoadSurface, pose: LatticePose): ReadonlyArray<RoadPartnerView> {
+    const known = this.metRoads;
+    if (
+      known &&
+      known.surface === surface &&
+      known.x === pose.x &&
+      known.z === pose.z &&
+      known.rot === pose.rot &&
+      known.yPlates === pose.yPlates &&
+      known.placedRoads === this.placedRoads &&
+      known.placedVersion === this.placed.version
+    ) {
+      return known.partners;
+    }
+    const surroundings = this.roadSurroundings;
+    surroundings.met.clear();
+    surroundings.recording = true;
+    const meeting = this.placedRoads.network.describe(
+      this.reusedRoadProbe(surface, pose),
+      surroundings,
+      this.roadMeeting,
+    );
+    surroundings.recording = false;
+    const partners: RoadPartnerView[] = [];
+    for (let row = 0; row < meeting.rows; row++) {
+      const id = meeting.partner[row] ?? UNNAMED_PARTNER;
+      const model =
+        id === UNNAMED_PARTNER ? null : (this.liveRoads.modelOf(id) ?? surroundings.met.get(id));
+      partners.push(roadPartnerView(meeting, row, model?.placeable.id ?? null));
+    }
+    surroundings.met.clear();
+    this.metRoads = {
+      surface,
+      x: pose.x,
+      z: pose.z,
+      rot: pose.rot,
+      yPlates: pose.yPlates,
+      placedRoads: this.placedRoads,
+      placedVersion: this.placed.version,
+      partners,
+    };
+    return partners;
   }
 
   private cursorPose(): LatticePose {
@@ -4568,6 +4754,7 @@ export class Editor implements IEditor, IEditedWorld {
       joinedRoadCells: snap.joinedRoadCells,
       mismatchedCells: 0,
       overlappingCells: 0,
+      partners: this.roadPartnersAt(surface, snapped),
     };
     this.keptRoadSnap = {
       item: placeable.id,
@@ -5554,39 +5741,85 @@ export class Editor implements IEditor, IEditedWorld {
 
   private refreshRoads(): void {
     const started = performance.now();
-    const roadModels = this.placed.models().filter((model) => model.placeable.road !== null);
-    if (sameModels(roadModels, this.liveRoads.models)) return;
-    this.liveRoads.refresh(roadModels);
-    this.trackWorld.setRoads(this.liveRoads.placements);
-    this.placedRoads = this.liveRoads.placedRoads;
-    this.facts.noteRoads(this.liveRoads.report, roadModels);
+    const models = this.placed.models();
+    const roadModels = models.filter((model) => model.placeable.road !== null);
+    const roadsChanged = !sameModels(roadModels, this.liveRoads.models);
+    const besideChanged = this.liveRoads.noteSurroundings(models);
+    if (!roadsChanged && !besideChanged) return;
+    if (roadsChanged) {
+      this.liveRoads.refresh(roadModels);
+      this.trackWorld.setRoads(this.liveRoads.placements);
+      this.placedRoads = this.liveRoads.placedRoads;
+      this.facts.noteRoads(this.liveRoads.report, roadModels);
+    } else {
+      this.liveRoads.retally();
+    }
     const checkMs = performance.now() - started;
     this.showMarkers();
     const report = this.liveRoads.report;
-    const issues: RoadIssueView[] = [];
-    for (const segment of report.segments) {
-      if (segment.status === "joined" || issues.length >= LISTED_ROAD_ISSUES) continue;
-      issues.push({
-        status: segment.status,
-        item: this.liveRoads.modelOf(segment.placement)?.placeable.id ?? "",
-        side: segment.side,
-        line: segment.line,
-        from: segment.from,
-        to: segment.to,
-        topLdu: segment.topLdu,
-      });
-    }
     this.update({
       roads: {
         checkMs,
         placements: report.placements,
         joinedCells: report.joinedCells,
         openCells: report.openCells,
+        flushCells: report.flushCells,
         mismatchedCells: report.mismatchedCells,
         overlaps: report.overlaps.length,
-        issues,
+        issues: this.roadIssues(report),
+        toLookAt: [
+          ...this.roadEdgesToLookAt(report, "mismatch"),
+          ...this.roadEdgesToLookAt(report, "open"),
+        ].slice(0, LISTED_ROAD_ISSUES),
       },
     });
+  }
+
+  private roadIssues(report: RoadJoinReport): ReadonlyArray<RoadIssueView> {
+    const issues: RoadIssueView[] = [];
+    for (const segment of report.segments) {
+      const { status } = segment;
+      if (status === "joined" || status === "flush" || issues.length >= LISTED_ROAD_ISSUES)
+        continue;
+      const model = this.liveRoads.modelOf(segment.placement);
+      if (!model) continue;
+      issues.push(roadIssueOf(segment, status, model));
+    }
+    return issues;
+  }
+
+  private roadEdgesToLookAt(
+    report: RoadJoinReport,
+    status: RoadIssueView["status"],
+  ): ReadonlyArray<RoadIssueView> {
+    const issues: RoadIssueView[] = [];
+    const placements: number[] = [];
+    for (const segment of report.segments) {
+      if (segment.status !== status) continue;
+      if (status === "open" && !this.liveRoads.endsItsRoad(segment)) continue;
+      const model = this.liveRoads.modelOf(segment.placement);
+      if (!model) continue;
+      const at = issues.findIndex(
+        (issue, i) =>
+          placements[i] === segment.placement &&
+          issue.side === segment.side &&
+          issue.line === segment.line &&
+          issue.topLdu === segment.topLdu,
+      );
+      const known = issues[at];
+      if (known) {
+        issues[at] = {
+          ...known,
+          from: Math.min(known.from, segment.from),
+          to: Math.max(known.to, segment.to),
+          cells: known.cells + (segment.to - segment.from) / STUD_LDU,
+        };
+      } else if (issues.length < LISTED_ROAD_ISSUES) {
+        issues.push(roadIssueOf(segment, status, model));
+        placements.push(segment.placement);
+      }
+    }
+    return issues;
   }
 
   private refreshTrains(): void {
@@ -6041,6 +6274,9 @@ export class Editor implements IEditor, IEditedWorld {
       rulers: this.measure?.count ?? 0,
       rulerDraft: this.measure?.drafting ?? false,
       hoveredTable: tables?.hoveredTable ?? null,
+      tablePress: tables?.press ?? null,
+      pressedTable: tables?.pressedTable ?? null,
+      tableStoppedAt: tables?.stoppedAt ?? null,
       armedTable: this.armedTableView(),
       labels: this.labelsOf(this.state),
     });
@@ -8231,7 +8467,6 @@ export class Editor implements IEditor, IEditedWorld {
     const fullRebuild = new PlanDelta();
     writeFullRebuild(fullRebuild, this.placed.models(), this.trackWorld);
     this.plans.apply(fullRebuild);
-    this.ground.fit();
     this.trackWorld.invalidateObstacles();
     this.layoutChanged();
     this.update(this.tracks.view());
