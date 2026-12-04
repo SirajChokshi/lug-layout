@@ -1,7 +1,18 @@
-import type { ImportReport, PartResolution, StudioPart, StudioReport } from "@brr/client";
+import type {
+  ImportReport,
+  OffLatticePart,
+  PartResolution,
+  StudioPart,
+  StudioReport,
+} from "@brr/client";
 import type { ReactNode } from "react";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+const fileLdu = new Intl.NumberFormat("en-US", {
+  maximumFractionDigits: 6,
+  useGrouping: false,
+  signDisplay: "negative",
+});
 const SHORT_COMMIT = 7;
 const KIBIBYTE = 1024;
 
@@ -270,6 +281,23 @@ function TrackParts({ parts }: { readonly parts: ImportReport["track"] }) {
   );
 }
 
+function OffLatticeParts({ parts }: { readonly parts: ReadonlyArray<OffLatticePart> }) {
+  return (
+    <div data-kind="offLattice">
+      <dt>Off the lattice</dt>
+      <dd>
+        {integer.format(parts.length)} {parts.length === 1 ? "part" : "parts"}, left where the file
+        puts {parts.length === 1 ? "it" : "them"}:
+        {parts.map(({ part, at }, index) => (
+          <div key={`${index}:${part}`}>
+            <code>{part}</code> at {at.map((ldu) => fileLdu.format(ldu)).join(", ")}
+          </div>
+        ))}
+      </dd>
+    </div>
+  );
+}
+
 function uniqueText(values: ReadonlyArray<string | null>): string {
   return [...new Set(values.filter((v): v is string => v !== null && v !== ""))].join("; ");
 }
@@ -277,11 +305,13 @@ function uniqueText(values: ReadonlyArray<string | null>): string {
 export function ImportReportDetails({
   report,
   studio,
+  offLattice = [],
   refused,
   children,
 }: {
   readonly report: ImportReport;
   readonly studio: StudioReport | null;
+  readonly offLattice?: ReadonlyArray<OffLatticePart>;
   readonly refused: boolean;
   readonly children?: ReactNode;
 }) {
@@ -328,6 +358,7 @@ export function ImportReportDetails({
             ].join(", ")}
           </dd>
         </div>
+        {offLattice.length > 0 && <OffLatticeParts parts={offLattice} />}
         {report.vehicleIssue !== null && (
           <div data-kind="vehicleIssue">
             <dt>Train</dt>
