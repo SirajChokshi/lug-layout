@@ -117,17 +117,17 @@ export class TrackNetworkService implements ITrackNetwork {
 
   insert(member: NetworkMember): void {
     this.index.insert(member);
-    this.journaled(JOURNAL_INSERT, member, member.owner, member.piece);
+    if (this.journal) this.journaled(JOURNAL_INSERT, member, 0, 0);
   }
 
   remove(owner: number, piece: number): void {
     this.index.remove(owner, piece);
-    this.journaled(JOURNAL_REMOVE, null, owner, piece);
+    if (this.journal) this.journaled(JOURNAL_REMOVE, null, owner, piece);
   }
 
   removeOwner(owner: number): number {
     const removed = this.index.removeOwner(owner);
-    this.journaled(JOURNAL_REMOVE_OWNER, null, owner, 0);
+    if (this.journal) this.journaled(JOURNAL_REMOVE_OWNER, null, owner, 0);
     return removed;
   }
 

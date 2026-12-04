@@ -737,8 +737,8 @@ export class LayoutKernel {
   }
 
   private stageWords(words: Uint32Array): void {
-    const at = this.exports.brr_layout_words(words.length) >>> 0;
-    new Uint32Array(this.exports.memory.buffer, at, words.length).set(words);
+    const at = this.exports.brr_layout_words(words.length) >>> WORD_SHIFT;
+    this.memoryWords().set(words, at);
   }
 
   private listPlugins(): ReadonlyArray<LayoutPluginInfo> {

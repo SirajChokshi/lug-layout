@@ -37,7 +37,40 @@ function hasExcept(except: number): number {
   return except === NO_EXCEPT ? 0 : 1;
 }
 
+const ID_OWNER = 0;
+const ID_PIECE = 1;
+const ID_INSTANCE = 2;
+const ID_FRAME = 3;
+const ID_HEIGHT = 4;
+const ID_WORDS = 5;
+
+interface EncodedMember {
+  readonly ids: Int32Array;
+  readonly words: Uint32Array;
+}
+
+function encodedMember(member: NetworkMember): EncodedMember {
+  const ids = new Int32Array(ID_WORDS);
+  ids[ID_OWNER] = checkNetworkId(member.owner, "owner");
+  ids[ID_PIECE] = checkNetworkId(member.piece, "piece");
+  ids[ID_INSTANCE] = checkNetworkId(member.instance, "instance");
+  ids[ID_FRAME] = checkNetworkId(member.frame, "frame");
+  ids[ID_HEIGHT] = checkNetworkWord(member.yPlates, "height");
+  const words = new Uint32Array(2 * POSE_WORDS + 1 + member.ends.length * PIECE_END_WORDS);
+  writePose(words, 0, member.ownerFrame);
+  writePose(words, POSE_WORDS, member.placement);
+  words[2 * POSE_WORDS] = member.ends.length;
+  member.ends.forEach((end, e) => {
+    const at = 2 * POSE_WORDS + 1 + e * PIECE_END_WORDS;
+    writePose(words, at, end.pose);
+    words[at + POSE_WORDS] = checkNetworkWord(end.risePlates, "rise") >>> 0;
+  });
+  return { ids, words };
+}
+
 export class KernelTrackNetwork implements TrackNetworkIndex {
+  private readonly encoded = new WeakMap<NetworkMember, EncodedMember>();
+
   constructor(private readonly kernel: LayoutKernel) {
     kernel.networkClear();
   }
@@ -55,23 +88,23 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
   }
 
   insert(member: NetworkMember): void {
-    const words = new Uint32Array(2 * POSE_WORDS + 1 + member.ends.length * PIECE_END_WORDS);
-    writePose(words, 0, member.ownerFrame);
-    writePose(words, POSE_WORDS, member.placement);
-    words[2 * POSE_WORDS] = member.ends.length;
-    member.ends.forEach((end, e) => {
-      const at = 2 * POSE_WORDS + 1 + e * PIECE_END_WORDS;
-      writePose(words, at, end.pose);
-      words[at + POSE_WORDS] = checkNetworkWord(end.risePlates, "rise") >>> 0;
-    });
+    const { ids, words } = this.encodedOf(member);
     this.kernel.networkInsert(
-      checkNetworkId(member.owner, "owner"),
-      checkNetworkId(member.piece, "piece"),
-      checkNetworkId(member.instance, "instance"),
-      checkNetworkId(member.frame, "frame"),
-      checkNetworkWord(member.yPlates, "height"),
+      ids[ID_OWNER] ?? 0,
+      ids[ID_PIECE] ?? 0,
+      ids[ID_INSTANCE] ?? 0,
+      ids[ID_FRAME] ?? 0,
+      ids[ID_HEIGHT] ?? 0,
       words,
     );
+  }
+
+  private encodedOf(member: NetworkMember): EncodedMember {
+    const known = this.encoded.get(member);
+    if (known) return known;
+    const made = encodedMember(member);
+    this.encoded.set(member, made);
+    return made;
   }
 
   remove(owner: number, piece: number): void {
