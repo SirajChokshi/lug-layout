@@ -86,6 +86,7 @@ const SLOT_PART_OFFSET = OVERLAY_SLOT_FLOATS;
 const ARROW_SLOT_FLOATS = SLOT_PART_OFFSET + 1;
 
 const ENDS_GROUP_WORLD = new Matrix4();
+const NATURAL_SIZE_SCALE = 1;
 const PART_LOCAL = new Matrix4();
 
 const VERTEX_PART = "vertexPart";
@@ -343,6 +344,7 @@ export class TrackEndArrows {
   private arrowCount = 0;
   private records = new Float32Array(0);
   private worlds = new Float64Array(0);
+  private caps = new Float64Array(0);
   private slots = new SlotBuffer(new Float32Array(0), ARROW_SLOT_FLOATS);
   private rimOrderedFor: Camera | null = null;
   private readonly arrowPosition = new Vector3();
@@ -353,10 +355,6 @@ export class TrackEndArrows {
   private readonly arrowWorld = new Matrix4();
   private readonly partWorld = new Matrix4();
   private readonly partNormal = new Matrix3();
-
-  planExtentLdu(kind: TrackEndKind): number {
-    return this.template.headPlanExtents[this.headParts[kind]] ?? 0;
-  }
 
   constructor(private readonly scaleOf: TrackEndScale) {
     this.group.renderOrder = TRACK_END_GROUP_ORDER;
@@ -389,7 +387,14 @@ export class TrackEndArrows {
     const items = this.arrowCount * PARTS_PER_ARROW;
     if (items > this.slots.count) this.reserve(items);
     for (let arrow = 0; arrow < this.arrowCount; arrow++) {
-      const { kind } = markerAt(markers, arrow);
+      const { kind, widthLdu } = markerAt(markers, arrow);
+      this.caps[arrow] =
+        widthLdu === null
+          ? Number.POSITIVE_INFINITY
+          : Math.max(
+              NATURAL_SIZE_SCALE,
+              widthLdu / (this.template.headPlanExtents[this.headParts[kind]] ?? 0),
+            );
       const color = this.kindColors[kind];
       for (let slot = HEAD_SLOT; slot <= POST_SLOT; slot++) {
         const recordOffset = (arrow * PARTS_PER_ARROW + slot) * ARROW_SLOT_FLOATS;
@@ -410,7 +415,9 @@ export class TrackEndArrows {
       this.arrowPosition.set(marker.xLdu - renderOriginX, marker.yLdu, marker.zLdu - renderOriginZ);
       this.arrowTurn.set(0, -marker.headingRadians, 0);
       this.arrowQuaternion.setFromEuler(this.arrowTurn);
-      this.arrowScale.setScalar(this.scaleOf(marker));
+      this.arrowScale.setScalar(
+        Math.min(this.scaleOf(marker), this.caps[arrow] ?? Number.POSITIVE_INFINITY),
+      );
       this.arrowLocal.compose(this.arrowPosition, this.arrowQuaternion, this.arrowScale);
       this.arrowWorld.multiplyMatrices(ENDS_GROUP_WORLD, this.arrowLocal);
       this.partWorld.multiplyMatrices(this.arrowWorld, PART_LOCAL);
@@ -445,6 +452,7 @@ export class TrackEndArrows {
     while (capacity < items) capacity *= 2;
     this.records = new Float32Array(capacity * ARROW_SLOT_FLOATS);
     this.worlds = new Float64Array((capacity / PARTS_PER_ARROW) * MATRIX4_FLOATS);
+    this.caps = new Float64Array(capacity / PARTS_PER_ARROW);
     this.slots = new SlotBuffer(new Float32Array(capacity * ARROW_SLOT_FLOATS), ARROW_SLOT_FLOATS);
     this.projection.reserve(capacity);
     const previous = this.mesh.geometry;

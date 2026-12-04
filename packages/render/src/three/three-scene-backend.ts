@@ -1571,12 +1571,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
             HALF_FOV_TANGENT *
             Math.hypot(marker.xLdu - this.eyeX, marker.yLdu - this.eyeY, marker.zLdu - this.eyeZ)) /
           this.viewHeightPx;
-    const screenSized = (TRACK_END_LEAST_ARROW_PX * lduPerPx) / TRACK_END_ARROW_LENGTH_LDU;
-    const endSized =
-      marker.widthLdu === null
-        ? Number.POSITIVE_INFINITY
-        : marker.widthLdu / this.trackEndArrows.planExtentLdu(marker.kind);
-    return Math.max(1, Math.min(screenSized, endSized));
+    return Math.max(1, (TRACK_END_LEAST_ARROW_PX * lduPerPx) / TRACK_END_ARROW_LENGTH_LDU);
   }
 
   setGround(ground: GroundSettings | null): void {
