@@ -1297,7 +1297,6 @@ interface TrackSkip {
 const NO_TRACK_SKIP: TrackSkip = { moving: new Set(), owners: new Set() };
 const NO_RIDING_TRAINS: ReadonlySet<ConsistHandle> = new Set();
 const HALF_TURN_RADIANS = Math.PI;
-
 const GROUP_JOIN_TRIES = 2;
 
 interface HeldGroupTrack {
@@ -1387,35 +1386,12 @@ const ACTION_VERBS: Readonly<Record<GroupAction, string>> = {
   replace: "replacing",
 };
 
-function carriesTrains(action: GroupAction): boolean {
-  switch (action) {
-    case "turn":
-    case "move":
-      return true;
-    case "delete":
-    case "replace":
-      return false;
-    default: {
-      const unknown: never = action;
-      throw new Error(`unknown group action ${String(unknown)}`);
-    }
-  }
-}
-
-function standingTrainAdvice(action: GroupAction, label: string): string {
-  switch (action) {
-    case "turn":
-    case "move":
-    case "delete":
-      return `Select ${label} too to ${action} them together, or move it along the rails first.`;
-    case "replace":
-      return `Move ${label} along the rails off it first, or delete it.`;
-    default: {
-      const unknown: never = action;
-      throw new Error(`unknown group action ${String(unknown)}`);
-    }
-  }
-}
+const ACTION_NAMES: Readonly<Record<GroupAction, string>> = {
+  turn: "turn",
+  move: "move",
+  delete: "delete",
+  replace: "replace",
+};
 
 const NO_OFFSET = { dx: 0, dz: 0 } as const;
 const NO_JOINTS_TO_KEEP = 0;
@@ -2826,17 +2802,16 @@ export class Editor implements IEditor, IEditedWorld {
       return `layer "${layers.layer(copy.handle.layer)?.name ?? copy.handle.layer}" is locked`;
     }
     const exempt = new Set<PlacedModel>([...alongside, copy]);
-    const standing = this.ridingTrains([], [copy], NO_PIECES, "replace");
     const edit: GroupEdit = {
       action: "replace",
       models: [{ model: copy, placeable: fresh, pose, component: WHOLE_GROUP_COMPONENT }],
       pieces: NO_PIECES,
       exempt,
       placedRoads: this.roadsWithout(exempt),
-      block: standing.block,
+      block: this.replacedTrackBlock(copy),
       trackSkip: this.trackSkip(NO_PIECES, exempt),
-      trains: standing.trains,
-      riding: new Set(standing.trains.map((train) => train.handle)),
+      trains: [],
+      riding: NO_RIDING_TRAINS,
     };
     return this.groupRefusal(edit, { modelPoses: [pose], piecePoses: [] })?.reason ?? null;
   }
@@ -7495,7 +7470,7 @@ export class Editor implements IEditor, IEditedWorld {
         riding.push(train);
         continue;
       }
-      if (moving === seat.pieces.size && carriesTrains(action)) {
+      if (moving === seat.pieces.size && action !== "delete") {
         riding.push(train);
         continue;
       }
@@ -7503,7 +7478,7 @@ export class Editor implements IEditor, IEditedWorld {
         const reason = `${label} stands on track that isn't selected, so ${verb} it with the selection would leave it off the rails. Select the track it stands on too, or move the train along the rails.`;
         return { trains: riding, block: this.trainRefusal(handle, seat, reason) };
       }
-      const takeAlong = standingTrainAdvice(action, label);
+      const takeAlong = `Select ${label} too to ${ACTION_NAMES[action]} them together, or move it along the rails first.`;
       const carrier = firstMoving === null ? undefined : models[carriers.get(firstMoving) ?? -1];
       if (carrier) {
         const reason = `${carrier.placeable.label}: ${label} stands on its track, so ${verb} it would leave the train off the rails. ${takeAlong}`;
@@ -7517,6 +7492,20 @@ export class Editor implements IEditor, IEditedWorld {
       return { trains: riding, block };
     }
     return { trains: riding, block: null };
+  }
+
+  private replacedTrackBlock(copy: PlacedModel): RefusedClick | null {
+    const range = this.trackWorld.carriedRange(copy);
+    if (!range) return null;
+    const laid = this.trackWorld.pieceCount;
+    for (let p = laid + range[0]; p < laid + range[1]; p++) {
+      const standing = this.railYard.standingOn(p);
+      if (!standing) continue;
+      const train = this.trainLabelOf(standing.pose);
+      const reason = `${copy.placeable.label}: ${train} stands on its track, so ${ACTION_VERBS.replace} it would leave the train off the rails. Delete ${train} first.`;
+      return refusedAt(copy.placeable.id, copy.handle, reason);
+    }
+    return null;
   }
 
   private trainRefusal(handle: ConsistHandle, seat: RailSeat, reason: string): RefusedClick {
