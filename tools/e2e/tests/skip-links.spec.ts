@@ -62,7 +62,7 @@ test("the menubar and the toolstrip share the banner, and the plan's scale sits 
 });
 
 test.describe("on a phone", () => {
-  test.use({ viewport: PHONE });
+  test.use({ viewport: PHONE, hasTouch: true });
 
   test("the library and side panel drawer toggles sit in the banner by name, and each opens the landmark it names", async ({
     page,
