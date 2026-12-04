@@ -117,6 +117,7 @@ import {
   CHUNK_LDU,
   HALF_TURN_16,
   ZETA16_COEFFICIENT_COUNT,
+  addZeta16,
   ZETA16_EXACT_NUMBER_BOUND,
   writeZeta16NumberStuds,
   writeZeta16Numbers,
@@ -134,9 +135,11 @@ import {
   pose16,
   pose16Equals,
   zeta16,
+  zeta16Equals,
   zeta16Direction,
   zeta16ToStuds,
   type Pose16,
+  type Zeta16,
   planeHypot,
   rotateZeta16,
   subtractZeta16,
@@ -423,15 +426,18 @@ class OwnerList {
   }
 }
 
-function assertExactStudShift(held: Readonly<HeldTrackPose>): void {
-  if (
-    Math.abs(held.xStuds) > ZETA16_EXACT_NUMBER_BOUND ||
-    Math.abs(held.zStuds) > ZETA16_EXACT_NUMBER_BOUND
-  ) {
-    throw new RangeError(
-      `held track at studs (${held.xStuds}, ${held.zStuds}) is past the exact number bound`,
-    );
-  }
+function shiftInNumbers(held: Readonly<HeldTrackPose>): boolean {
+  return (
+    Math.abs(held.xStuds) <= ZETA16_EXACT_NUMBER_BOUND &&
+    Math.abs(held.zStuds) <= ZETA16_EXACT_NUMBER_BOUND
+  );
+}
+
+function shiftedPosition(position: Zeta16, held: Readonly<HeldTrackPose>): Zeta16 {
+  return addZeta16(
+    position,
+    zeta16([BigInt(held.xStuds), 0n, 0n, 0n, BigInt(held.zStuds), 0n, 0n, 0n]),
+  );
 }
 
 function sameShiftedCoefficients(
@@ -776,12 +782,15 @@ interface FreedEnds {
   readonly plates: ReadonlyArray<number>;
   readonly owners: ReadonlyArray<number>;
   readonly coefficients: Float64Array;
+  readonly inNumbers: Uint8Array;
 }
 
 interface HeldTurnEnds {
   readonly firstEnd: Int32Array;
   readonly heading: Int32Array;
   readonly coefficients: Float64Array;
+  readonly inNumbers: Uint8Array;
+  readonly poses: ReadonlyArray<Pose16>;
 }
 
 export interface MovedTrackPiece {
@@ -1074,6 +1083,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private readonly heldTurnEnds = new WeakMap<HeldTrackTurn, HeldTurnEnds>();
   private readonly heldStuds = new Float64Array(2);
   private openEndCoefficients: Float64Array | null = null;
+  private openEndsInNumbers = new Uint8Array(0);
   private readonly scratchBox = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
   private ends: Pose16[] = [];
   private endPlates: number[] = [];
@@ -2340,11 +2350,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       }
     }
     const coefficients = new Float64Array(poses.length * ZETA16_COEFFICIENT_COUNT);
+    const inNumbers = new Uint8Array(poses.length);
     for (let index = 0; index < poses.length; index++) {
       const pose = poses[index] ?? POSE16_IDENTITY;
-      writeZeta16Numbers(pose.position, coefficients, index * ZETA16_COEFFICIENT_COUNT);
+      const at = index * ZETA16_COEFFICIENT_COUNT;
+      inNumbers[index] = writeZeta16Numbers(pose.position, coefficients, at) ? 1 : 0;
     }
-    this.freed = { graph, moving, poses, plates, owners, coefficients };
+    this.freed = { graph, moving, poses, plates, owners, coefficients, inNumbers };
     return this.freed;
   }
 
@@ -2482,7 +2494,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     seated: StudSeatProbe | null = null,
   ): TrackBlockView | null {
     const turn = held.turn;
-    if (turn !== null) assertExactStudShift(held);
     const box = this.collisionBox;
     const rect = this.rectOutline;
     const bands = this.pieceBands;
@@ -2542,6 +2553,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     held: Readonly<HeldTrackPose>,
     out: Float64Array,
   ): Float64Array {
+    if (turn.inNumbers[piece] !== 1 || !shiftInNumbers(held)) {
+      return this.exactHeldOutlineInto(outline, turn, piece, held, out);
+    }
     const studs = this.heldStuds;
     writeZeta16NumberStuds(
       turn.coefficients,
@@ -2566,6 +2580,25 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return placed;
   }
 
+  private exactHeldOutlineInto(
+    outline: Float64Array,
+    turn: HeldTrackTurn,
+    piece: number,
+    held: Readonly<HeldTrackPose>,
+    out: Float64Array,
+  ): Float64Array {
+    const placement = turn.placements[piece] ?? POSE16_IDENTITY;
+    const frameId = turn.frameId[piece] ?? WORLD_TRACK_FRAME.id;
+    return framedOutlineInto(
+      outline,
+      pose16(shiftedPosition(placement.position, held), placement.heading),
+      frameId === WORLD_TRACK_FRAME.id
+        ? WORLD_TRACK_FRAME
+        : { id: frameId, xLdu: turn.frameXLdu[piece] ?? 0, zLdu: turn.frameZLdu[piece] ?? 0 },
+      out,
+    );
+  }
+
   private addHeldJoins(
     field: DragField,
     turn: HeldTrackTurn,
@@ -2577,6 +2610,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   ): void {
     const ends = this.heldEndsOf(turn);
     const open = this.openEndNumbers();
+    const openInNumbers = this.openEndsInNumbers;
+    const shiftFits = shiftInNumbers(held);
     const last = ends.firstEnd[toPiece] ?? 0;
     for (let piece = fromPiece; piece < toPiece; piece++) {
       const plates = held.yPlates + (turn.yPlates[piece] ?? 0);
@@ -2584,18 +2619,25 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       for (let end = ends.firstEnd[piece] ?? last; end < pieceLast; end++) {
         const heading = ends.heading[end] ?? 0;
         const at = end * ZETA16_COEFFICIENT_COUNT;
+        const endFits = shiftFits && ends.inNumbers[end] === 1;
         for (let index = 0; index < this.ends.length; index++) {
           const placedEnd = this.ends[index];
           const placed = this.endOwners[index];
           if (!placedEnd || this.endPlates[index] !== plates) continue;
           if (normalizeHeading16(placedEnd.heading - heading) !== HALF_TURN_16) continue;
           const placedAt = index * ZETA16_COEFFICIENT_COUNT;
-          const coefficients = ends.coefficients;
-          if (
-            !sameShiftedCoefficients(open, placedAt, coefficients, at, held.xStuds, held.zStuds)
-          ) {
-            continue;
-          }
+          const meets =
+            endFits && openInNumbers[index] === 1
+              ? sameShiftedCoefficients(
+                  open,
+                  placedAt,
+                  ends.coefficients,
+                  at,
+                  held.xStuds,
+                  held.zStuds,
+                )
+              : this.heldEndMeets(placedEnd, ends, end, held);
+          if (!meets) continue;
           if (placed !== undefined && moving.has(placed)) continue;
           owners.add(field.pieceOwner(placed));
         }
@@ -2606,22 +2648,32 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
           if (!freedEnd || freed.plates[index] !== plates) continue;
           if (normalizeHeading16(freedEnd.heading - heading) !== HALF_TURN_16) continue;
           const freedAt = index * ZETA16_COEFFICIENT_COUNT;
-          if (
-            !sameShiftedCoefficients(
-              freed.coefficients,
-              freedAt,
-              ends.coefficients,
-              at,
-              held.xStuds,
-              held.zStuds,
-            )
-          ) {
-            continue;
-          }
+          const meets =
+            endFits && freed.inNumbers[index] === 1
+              ? sameShiftedCoefficients(
+                  freed.coefficients,
+                  freedAt,
+                  ends.coefficients,
+                  at,
+                  held.xStuds,
+                  held.zStuds,
+                )
+              : this.heldEndMeets(freedEnd, ends, end, held);
+          if (!meets) continue;
           owners.add(field.pieceOwner(freed.owners[index]));
         }
       }
     }
+  }
+
+  private heldEndMeets(
+    placedEnd: Pose16,
+    ends: HeldTurnEnds,
+    end: number,
+    held: Readonly<HeldTrackPose>,
+  ): boolean {
+    const heldEnd = ends.poses[end] ?? POSE16_IDENTITY;
+    return zeta16Equals(placedEnd.position, shiftedPosition(heldEnd.position, held));
   }
 
   private heldEndsOf(turn: HeldTrackTurn): HeldTurnEnds {
@@ -2642,12 +2694,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     firstEnd[turn.pieces] = ends.length;
     const coefficients = new Float64Array(ends.length * ZETA16_COEFFICIENT_COUNT);
     const heading = new Int32Array(ends.length);
+    const inNumbers = new Uint8Array(ends.length);
     for (let e = 0; e < ends.length; e++) {
       const end = ends[e] ?? POSE16_IDENTITY;
-      writeZeta16Numbers(end.position, coefficients, e * ZETA16_COEFFICIENT_COUNT);
+      const at = e * ZETA16_COEFFICIENT_COUNT;
+      inNumbers[e] = writeZeta16Numbers(end.position, coefficients, at) ? 1 : 0;
       heading[e] = end.heading;
     }
-    const turned: HeldTurnEnds = { firstEnd, heading, coefficients };
+    const turned: HeldTurnEnds = { firstEnd, heading, coefficients, inNumbers, poses: ends };
     this.heldTurnEnds.set(turn, turned);
     return turned;
   }
@@ -2656,10 +2710,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const known = this.openEndCoefficients;
     if (known) return known;
     const coefficients = new Float64Array(this.ends.length * ZETA16_COEFFICIENT_COUNT);
+    const inNumbers = new Uint8Array(this.ends.length);
     for (let index = 0; index < this.ends.length; index++) {
       const pose = this.ends[index] ?? POSE16_IDENTITY;
-      writeZeta16Numbers(pose.position, coefficients, index * ZETA16_COEFFICIENT_COUNT);
+      const at = index * ZETA16_COEFFICIENT_COUNT;
+      inNumbers[index] = writeZeta16Numbers(pose.position, coefficients, at) ? 1 : 0;
     }
+    this.openEndsInNumbers = inNumbers;
     this.openEndCoefficients = coefficients;
     return coefficients;
   }

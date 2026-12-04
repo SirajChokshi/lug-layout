@@ -40,6 +40,7 @@ export class HeldTrackTurn {
   readonly yPlates: Int32Array;
   readonly heading: Int32Array;
   readonly coefficients: Float64Array;
+  readonly inNumbers: Uint8Array;
   readonly placements: ReadonlyArray<Pose16>;
   readonly frameId: Int32Array;
   readonly frameXLdu: Float64Array;
@@ -65,6 +66,7 @@ export class HeldTrackTurn {
     this.yPlates = new Int32Array(framed.length);
     this.heading = new Int32Array(framed.length);
     this.coefficients = new Float64Array(framed.length * ZETA16_COEFFICIENT_COUNT);
+    this.inNumbers = new Uint8Array(framed.length);
     this.frameId = new Int32Array(framed.length);
     this.frameXLdu = new Float64Array(framed.length);
     this.frameZLdu = new Float64Array(framed.length);
@@ -76,7 +78,8 @@ export class HeldTrackTurn {
       this.catalogIndex[p] = piece.catalogIndex;
       this.yPlates[p] = piece.yPlates;
       this.heading[p] = placement.heading;
-      writeZeta16Numbers(placement.position, this.coefficients, p * ZETA16_COEFFICIENT_COUNT);
+      const at = p * ZETA16_COEFFICIENT_COUNT;
+      this.inNumbers[p] = writeZeta16Numbers(placement.position, this.coefficients, at) ? 1 : 0;
       this.frameId[p] = frame.id;
       this.frameXLdu[p] = frame.xLdu;
       this.frameZLdu[p] = frame.zLdu;
