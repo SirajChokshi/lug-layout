@@ -12004,6 +12004,8 @@ it("a set placed from the library, dragged or pasted to the same cursor on a use
   const precise = { picked: precisePicked, dragged: preciseDragged, pasted: await pasted() };
 
   const [x = 0, z = 0, yPlates = 0] = assist.picked.pose ?? [];
+  const setTitle = "7936-1 Level Crossing (2010)";
+  const movedSetRefusal = `${setTitle}: ${precise.picked.refusal?.replace(/^Overlaps/u, OVERLAP)}`;
   expect(assist.picked).toEqual({
     pose: [x, z, yPlates],
     accepted: true,
@@ -12018,10 +12020,10 @@ it("a set placed from the library, dragged or pasted to the same cursor on a use
         pose: [twoStudsIn, 320, precise.picked.pose?.[2]],
         accepted: false,
         magnetised: false,
-        refusal: expect.stringContaining(OVERLAP),
+        refusal: expect.stringMatching(/^Overlaps 7936-1 Level Crossing \(2010\) at stud /u),
       },
-      dragged: precise.picked,
-      pasted: precise.picked,
+      dragged: { ...precise.picked, refusal: movedSetRefusal },
+      pasted: { ...precise.picked, refusal: movedSetRefusal },
     },
   });
 }, 120_000);
