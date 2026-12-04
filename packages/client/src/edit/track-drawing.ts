@@ -1814,6 +1814,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         crossingsNear: (placement) => this.fitsNear(placement, thirdParty, "crossing"),
         turnoutsNear: (placement) => this.fitsNear(placement, thirdParty, "turnout"),
         pieceUnder: (near, x, z) => this.pieceUnder(near, x, z),
+        onLaidTrack: (x, z) => this.onLaidTrack(x, z),
       },
       this.layout.count,
       canLift,
@@ -1823,15 +1824,34 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private pieceUnder(near: number, x: number, z: number): number | null {
     this.freshSmartFits();
     for (const placement of this.runNeighbours(near)) {
-      let outline = this.smartOutlines.get(placement);
-      if (!outline) {
-        const placed = this.placedAt(placement);
-        outline = placedOutline(placed.part.outline, placed.placement);
-        this.smartOutlines.set(placement, outline);
-      }
-      if (outlineContains(outline, x, z)) return placement;
+      if (outlineContains(this.smartOutline(placement), x, z)) return placement;
     }
     return null;
+  }
+
+  private onLaidTrack(x: number, z: number): boolean {
+    const boxes = this.pieceBoxes;
+    const bottomLdu = this.bands.bandBottomLdu(this.dragPlates);
+    const topLdu = this.bands.bandTopLdu(this.dragPlates);
+    for (let p = 0; p < this.layout.count; p++) {
+      if (!this.bands.sharesSpan(p, bottomLdu, topLdu)) continue;
+      const at = p * PIECE_BOX_FLOATS;
+      if (x < (boxes[at] ?? 0) || x > (boxes[at + 3] ?? 0)) continue;
+      if (z < (boxes[at + 2] ?? 0) || z > (boxes[at + 5] ?? 0)) continue;
+      if (outlineContains(this.smartOutline(p), x, z)) return true;
+    }
+    return false;
+  }
+
+  private smartOutline(placement: number): Float64Array {
+    this.freshSmartFits();
+    let outline = this.smartOutlines.get(placement);
+    if (!outline) {
+      const placed = this.placedAt(placement);
+      outline = placedOutline(placed.part.outline, placed.placement);
+      this.smartOutlines.set(placement, outline);
+    }
+    return outline;
   }
 
   private freshSmartFits(): void {
