@@ -19,6 +19,7 @@ import type { IHotbar } from "../commands/hotbar.ts";
 import type { KeyInput } from "../commands/key-chord.ts";
 import type { IEditor } from "../edit/editor.ts";
 import { holdPlacementModeOverride } from "../edit/placement-mode.ts";
+import { tableCursor, type TableCursor } from "../edit/table-tool.ts";
 import type { ITrainPlay } from "../play/train-play.ts";
 import { EDITOR, EDITOR_CAMERA, HOTBAR, TRAIN_PLAY } from "../tokens.ts";
 import { controlOwnsKey, type KeyFocus } from "./key-focus.ts";
@@ -65,6 +66,7 @@ export interface InputSnapshot {
   readonly drag: CanvasDrag | null;
   readonly spaceHeld: boolean;
   readonly marquee: Marquee | null;
+  readonly tableCursor: TableCursor | null;
 }
 
 export interface InputShell {
@@ -138,7 +140,12 @@ function leavesField(focus: KeyFocus, key: string): boolean {
 @injectable()
 export class InputController implements IInputController {
   private readonly listeners = new Set<() => void>();
-  private state: InputSnapshot = { drag: null, spaceHeld: false, marquee: null };
+  private state: InputSnapshot = {
+    drag: null,
+    spaceHeld: false,
+    marquee: null,
+    tableCursor: null,
+  };
   private shell: InputShell | null = null;
   private drag: Drag | null = null;
   private altDown = false;
@@ -159,6 +166,17 @@ export class InputController implements IInputController {
       orbit: (dxPx, dyPx) => this.orbitView(dxPx, dyPx),
     };
     this.twoFingers = new TwoFingerTouch(view);
+    editor.subscribe(() => this.showTableCursor());
+  }
+
+  private showTableCursor(): void {
+    const cursor = this.tableCursorFor();
+    if (cursor !== this.state.tableCursor) this.publish({ tableCursor: cursor });
+  }
+
+  private tableCursorFor(): TableCursor | null {
+    const { mode, tablePress } = this.editor.snapshot();
+    return mode === "table" && tablePress !== null ? tableCursor(tablePress, this.camera) : null;
   }
 
   subscribe(listener: () => void): () => void {
@@ -180,7 +198,8 @@ export class InputController implements IInputController {
     if (
       next.drag === state.drag &&
       next.spaceHeld === state.spaceHeld &&
-      next.marquee === state.marquee
+      next.marquee === state.marquee &&
+      next.tableCursor === state.tableCursor
     ) {
       return;
     }
