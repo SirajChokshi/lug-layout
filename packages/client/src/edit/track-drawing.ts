@@ -266,6 +266,16 @@ function endFaceWidths(interlock: TrackInterlock | undefined): ReadonlyMap<strin
   }
   return widths;
 }
+
+function connectorFaceWidths(piece: TrackPiece): ReadonlyArray<number | null> {
+  return piece.connectors.map(({ endFace }) =>
+    endFace === undefined
+      ? null
+      : exactRationalToFloat64(
+          subtractExactRational(parseExactRational(endFace.to), parseExactRational(endFace.from)),
+        ),
+  );
+}
 const END_PICK_FLOOR_LDU = 3 * STUD_LDU;
 const NAMED_UNALLOWED_PIECES = 3;
 const HEADING_COS = Float64Array.from({ length: ZETA16_ORDER }, (_, heading) =>
@@ -1109,6 +1119,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private openEndViews: ReadonlyArray<TrackEndView> | null = null;
   private openEndWidthList: ReadonlyArray<number | null> = [];
   private readonly endWidths: ReadonlyMap<string, number>;
+  private readonly faceWidths: ReadonlyArray<ReadonlyArray<number | null>>;
   private laidEndList: ReadonlyArray<TrackEnd> | null = null;
   private laidEndsMoving: ReadonlySet<number> = NO_PLACEMENTS;
   private gapViews: ReadonlyArray<TrackGapView> | null = null;
@@ -1175,6 +1186,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   ) {
     this.pieces = catalog.pieces;
     this.endWidths = endFaceWidths(catalog.interlock);
+    this.faceWidths = catalog.pieces.map(connectorFaceWidths);
     const shapes = new Map(trackShapes.map((shape) => [shape.piece, shape]));
     this.layout = new TrackLayout(catalog.pieces.map(pieceSpec));
     this.pieceSpecs = this.layout.pieces;
@@ -1479,8 +1491,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return this.openEndWidthList;
   }
 
-  private trackWidthAt(placement: number): number | null {
-    const system = this.pieces[this.combined.piece(placement)]?.system;
+  private trackWidthAt(placement: number, connector: number): number | null {
+    const index = this.combined.piece(placement);
+    const ownFace = this.faceWidths[index]?.[connector] ?? null;
+    if (ownFace !== null) return ownFace;
+    const system = this.pieces[index]?.system;
     return system === undefined ? null : (this.endWidths.get(system) ?? null);
   }
 
@@ -3969,18 +3984,19 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const inRunFrameWidths: Array<number | null> = [];
     for (const end of this.graph.openEnds) {
       const placement = this.graph.endPlacement[end] ?? 0;
+      const connector = this.graph.endConnector[end] ?? 0;
       const piece = ends[placement];
-      const at = piece?.ends[this.graph.endConnector[end] ?? 0];
+      const at = piece?.ends[connector];
       if (!piece || !at) throw new Error(`open end ${end} has no cached end on its piece`);
       const open: TrackEnd = { pose: at.pose, yPlates: at.yPlates, frame: piece.placement.frame };
       if (open.frame.id !== WORLD_TRACK_FRAME.id) {
         inRunFrames.push(open);
-        inRunFrameWidths.push(this.trackWidthAt(placement));
+        inRunFrameWidths.push(this.trackWidthAt(placement, connector));
         continue;
       }
       owners.push(placement);
       world.push(open);
-      worldWidths.push(this.trackWidthAt(placement));
+      worldWidths.push(this.trackWidthAt(placement, connector));
     }
     this.ends = world.map((end) => end.pose);
     this.endPlates = world.map((end) => end.yPlates);

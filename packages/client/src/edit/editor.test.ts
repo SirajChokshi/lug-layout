@@ -72,7 +72,17 @@ import { isCustomPartId, LevelCrossingFacts } from "@brr/schema/bundle";
 import { decode, decodedOrThrow, issueText } from "@brr/schema/decode";
 import crossingJson from "../../../../docs/verified-facts/level-crossing.json" with { type: "json" };
 import geometryFacts from "../../../../docs/verified-facts/geometry.json" with { type: "json" };
-import { PLATE_LDU, STUD_LDU, pose16, zeta16, zeta16ToStuds } from "@brr/math";
+import trackCatalogFacts from "../../../../docs/verified-facts/track-catalog.json" with { type: "json" };
+import {
+  PLATE_LDU,
+  STUD_LDU,
+  exactRationalToFloat64,
+  parseExactRational,
+  pose16,
+  subtractExactRational,
+  zeta16,
+  zeta16ToStuds,
+} from "@brr/math";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -14030,6 +14040,55 @@ it("lays a third-party wide curve only while the world allows third-party parts:
   expect(reopened).toBe(true);
   expect(editor.snapshot().allowThirdParty).toBe(true);
   expect(editor.dump().laidTrack).toEqual([expect.objectContaining({ ref: WIDE_CURVE })]);
+}, 120_000);
+
+const NINE_VOLT_STRAIGHT_PART = "74746";
+
+function measuredFaceWidths(piece: string): ReadonlyArray<number | null> {
+  const curve = trackCatalogFacts.thirdParty
+    .flatMap(({ curves }) => curves)
+    .find(({ part }) => `fxbricks:${part}` === piece);
+  return (curve?.endFaces ?? []).map(({ across }) =>
+    across === null
+      ? null
+      : exactRationalToFloat64(
+          subtractExactRational(parseExactRational(across[1]), parseExactRational(across[0])),
+        ),
+  );
+}
+
+it("gives the open end of a third-party wide curve, laid on a user's own 9V track file with third-party parts allowed, the width its own end face measures, beside the file's 9V end", async () => {
+  const curveFaces = measuredFaceWidths(WIDE_CURVE);
+  const nineVoltWidth = Number(
+    geometryFacts.rails.find(({ part }) => part === NINE_VOLT_STRAIGHT_PART)?.trackWidthLdu,
+  );
+  const { editor, backend } = await startImportingEditor();
+  const run = await importUserFile(
+    editor,
+    "my-9v-run.ldr",
+    userRoadFile("my-9v-run.ldr", [
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    ]),
+  );
+  await placer(editor, backend)(run, 0, 0);
+  editor.setAllowThirdParty(true);
+  holdAndClick(editor, backend, WIDE_CURVE, [ONE_STRAIGHT_LDU, 0]);
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${NINE_VOLT_STRAIGHT}`);
+  backend.aim(...AWAY_FROM_THE_ENDS);
+  editor.pointerMove(0, 0);
+  const onTheFile = ({ xLdu, zLdu }: { xLdu: number; zLdu: number }): boolean =>
+    xLdu === -ONE_STRAIGHT_LDU && zLdu === 0;
+  const [curveWidth] = curveFaces;
+
+  expect(curveFaces).toEqual([curveWidth, curveWidth]);
+  expect(curveWidth).toBeGreaterThan(0);
+  expect(nineVoltWidth).toBeGreaterThan(0);
+  expect({
+    file: backend.trackEnds.filter(onTheFile).map(({ widthLdu }) => widthLdu),
+    curve: backend.trackEnds.filter((end) => !onTheFile(end)).map(({ widthLdu }) => widthLdu),
+  }).toEqual({ file: [nineVoltWidth], curve: [curveWidth] });
 }, 120_000);
 
 const BLUEPRINT_RUN_STRAIGHTS = 10;
