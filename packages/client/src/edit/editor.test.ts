@@ -119,6 +119,7 @@ import { mainThreadModules } from "../client.module.ts";
 import {
   commandEnabled,
   commandForKey,
+  pickPlacement,
   runEditorAction,
   startPlay,
   type CommandId,
@@ -2883,6 +2884,50 @@ describe("groups", () => {
       deleted: { poses: [], track: laid.slice(1) },
       restored: { poses: [`${baseplate} 0,1280 in 0`], track: groupedTrack },
       reselected: together,
+    });
+  }, 240_000);
+
+  it("a command-palette pick of a copy whose group has a part on a locked layer frames that copy and keeps the note saying it was left out", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const camera = container.get(EDITOR_CAMERA);
+    const layers = container.get(LAYER_SERVICE);
+    const created = layers.create("Scenery", "parts");
+    if (!created.ok) throw new Error("the layer wasn't created");
+    const plate = await importUserFile(
+      editor,
+      "my-baseplate.ldr",
+      userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+    );
+    await placer(editor, backend)(plate, 0, 1280);
+    expect(layers.setActiveLayer(BASE_LAYER_ID)).toEqual([]);
+    await placer(editor, backend)(plate, 0, -1280);
+    editor.chooseItem(null);
+    const [picked] = editor.placedCopies(new Set([plate])).toSorted((a, b) => a.z - b.z);
+    if (!picked) throw new Error("no copy offered");
+    const framed = () => {
+      camera.frame(0);
+      camera.frame(1000);
+      return camera.target();
+    };
+    pickPlacement(editor, camera, picked.key);
+    const alone = framed();
+    selectAt(editor, backend, 0, 1280);
+    toggleAt(editor, backend, [0, -1280]);
+    editor.groupSelection(0);
+    layers.setLocked(created.value, true);
+    runEditorAction(editor, camera, "select-tool", 0);
+    camera.fitAll();
+    const away = framed();
+
+    pickPlacement(editor, camera, picked.key);
+
+    expect({ moved: away.z !== alone.z, ...groupedSelection(editor), target: framed() }).toEqual({
+      moved: true,
+      selected: [],
+      groups: [],
+      loose: 0,
+      refusal: "1 part in groups with parts on locked or hidden layers left out.",
+      target: alone,
     });
   }, 240_000);
 });

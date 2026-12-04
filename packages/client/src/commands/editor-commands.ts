@@ -1,3 +1,4 @@
+import type { PlacementKey } from "@brr/domain";
 import { BRICK_LDU, PLATE_LDU, STUD_LDU } from "@brr/math";
 import type { GroundDirection, IEditorCamera } from "../camera/editor-camera.ts";
 import type { EditorSnapshot, IEditor } from "../edit/editor.ts";
@@ -935,6 +936,12 @@ function nudge(editor: IEditor, camera: IEditorCamera, id: NudgeId, eventTimeMs:
   const [rightPx, downPx] = NUDGE_SCREEN[id];
   const { dx, dz } = studStep(camera.groundDirection(rightPx, downPx));
   editor.moveSelectionBy(dx, dz, eventTimeMs);
+}
+
+export function pickPlacement(editor: IEditor, camera: IEditorCamera, key: PlacementKey): void {
+  editor.selectPlacements([key]);
+  const box = editor.snapshot().selection?.box ?? editor.placementsBox([key]);
+  if (box) camera.focus(box);
 }
 
 export function runEditorAction(
