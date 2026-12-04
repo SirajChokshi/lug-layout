@@ -18,7 +18,8 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 name = "brick-compile"
 version = "0.1.0"
 dependencies = [
- "libm",
+ "brick-math",
+ "brick-tablegen",
  "miniz_oxide",
  "num-bigint",
  "quick-xml",
@@ -33,6 +34,7 @@ version = "0.1.0"
 dependencies = [
  "brick-compile",
  "brick-layout",
+ "brick-math",
  "serde_json",
 ]
 
@@ -41,6 +43,7 @@ name = "brick-compile-wasm"
 version = "0.1.0"
 dependencies = [
  "brick-compile",
+ "brick-math",
  "serde",
  "serde_json",
 ]
@@ -64,8 +67,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "brick-math"
+version = "0.1.0"
+dependencies = [
+ "brick-tablegen",
+ "libm",
+ "num-bigint",
+]
+
+[[package]]
 name = "brick-plugin"
 version = "0.1.0"
+
+[[package]]
+name = "brick-tablegen"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "itoa"
