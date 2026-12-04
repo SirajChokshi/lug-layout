@@ -1,11 +1,17 @@
 import { NO_TRACK_CHANGE, type PlacementHandle } from "@brr/domain";
-import type { BufferMemory, ChunkInstances, ISceneBackend, RebaseEvent } from "@brr/render";
+import {
+  PLAN_POSE_FLOATS,
+  type BufferMemory,
+  type ChunkInstances,
+  type ISceneBackend,
+  type RebaseEvent,
+} from "@brr/render";
 import { IDENTIFICATION_ACCEPTED_DEVIATION_LDU, SIXTEENTHS_PER_LDU } from "@brr/math";
 import { expect, it } from "vitest";
 import { ColorTable } from "../scene/viewer-scene.ts";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
 import { modelPlaceable, partPlaceable, type Placeable } from "./placeable.ts";
-import { PlacedChunks, type PlacedModel } from "./placed-chunks.ts";
+import { PlacedChunks, type LayerVisibility, type PlacedModel } from "./placed-chunks.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
 
 const TILE_LDU = 640;
@@ -131,6 +137,7 @@ function placementHandle(
   z: number,
   yPlates: number,
   rot: number,
+  layer = 0,
 ): KillableHandle {
   let live = true;
   return {
@@ -149,7 +156,7 @@ function placementHandle(
       return yPlates;
     },
     rot,
-    layer: 0,
+    layer,
     group: null,
     kill() {
       live = false;
@@ -357,4 +364,96 @@ it("finds the highest part top over a point, the parts meeting a plan rectangle 
       });
     }
   }
+}, 120_000);
+
+function planPoses(
+  plan: RecordingPlanScene,
+): ReadonlyArray<readonly [number, ReadonlyArray<string>]> {
+  return [...plan.placements]
+    .map(([key, { count, pose }]): readonly [number, ReadonlyArray<string>] => [
+      key,
+      Array.from({ length: count }, (_, i) =>
+        Array.from(pose.subarray(i * PLAN_POSE_FLOATS, (i + 1) * PLAN_POSE_FLOATS)).join(","),
+      ).toSorted(),
+    ])
+    .toSorted(([a], [b]) => a - b);
+}
+
+it("draws exactly what a fresh build of the shown placements draws while a layer is hidden, studs under its covers included, and draws everything again once it's shown", async () => {
+  const placeables = await baseplateAndCovers();
+  const placeableOf = (refId: number) => placeables[refId] as Placeable;
+  const scenery = 3;
+  const hidingScenery: LayerVisibility = { isHidden: (layer) => layer === scenery };
+  const showingAll: LayerVisibility = { isHidden: () => false };
+  const placed = [
+    placementHandle(0, 0, HALF_TILE_LDU, HALF_TILE_LDU, 0, 0),
+    placementHandle(1, 0, TILE_LDU + HALF_TILE_LDU, HALF_TILE_LDU, 0, 0),
+    placementHandle(2, 1, 0, 0, 1, 0, scenery),
+    placementHandle(3, 2, 160, 240, 1, 1, scenery),
+    placementHandle(4, 1, 400, 80, 2, 2),
+  ];
+  const placedWhileHidden = placementHandle(5, 1, TILE_LDU + 80, 160, 1, 3, scenery);
+  const sources = (handles: ReadonlyArray<KillableHandle>) =>
+    handles.map((handle) => ({
+      placement: { handle },
+      handle,
+      placeable: placeableOf(handle.refId),
+    }));
+  const freshBuild = (handles: ReadonlyArray<KillableHandle>) => {
+    const recorder = new ChunkRecorder();
+    const plan = new RecordingPlanScene();
+    new PlacedChunks(recorder, plan).addAll(sources(handles));
+    return { chunks: recorder.chunks, plan: planPoses(plan) };
+  };
+  const recorder = new ChunkRecorder();
+  const plan = new RecordingPlanScene();
+  const chunks = new PlacedChunks(recorder, plan);
+  chunks.addAll(sources(placed));
+  const drawn = () => ({ chunks: new Map(recorder.chunks), plan: planPoses(plan) });
+
+  chunks.showLayers(hidingScenery);
+  const hidden = drawn();
+  chunks.apply(
+    {
+      kind: "place",
+      step: "do",
+      changes: [
+        {
+          placement: { handle: null },
+          from: null,
+          to: {
+            refId: 1,
+            colorId: 0,
+            x: TILE_LDU + 80,
+            z: 160,
+            yPlates: 1,
+            rot: 3,
+            layer: scenery,
+            group: null,
+          },
+          removed: null,
+          added: placedWhileHidden,
+        },
+      ],
+      consists: [],
+      track: NO_TRACK_CHANGE,
+      plan: null,
+      notes: null,
+      event: null,
+      layers: null,
+      groups: null,
+    },
+    placeableOf,
+  );
+  const hiddenAfterPlacing = drawn();
+  chunks.showLayers(showingAll);
+  const shown = drawn();
+
+  const onShownLayers = placed.filter((handle) => handle.layer !== scenery);
+  expect(freshBuild(onShownLayers).chunks).not.toEqual(freshBuild(placed).chunks);
+  expect({ hidden, hiddenAfterPlacing, shown }).toEqual({
+    hidden: freshBuild(onShownLayers),
+    hiddenAfterPlacing: freshBuild(onShownLayers),
+    shown: freshBuild([...placed, placedWhileHidden]),
+  });
 }, 120_000);
