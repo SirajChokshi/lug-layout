@@ -55,6 +55,8 @@ export interface IEditorCamera {
   focus(box: WorldBox): void;
   fitAll(): void;
   setFitsPlan(fitsPlan: boolean): void;
+  setHeld(held: boolean): void;
+  isHeld(): boolean;
   lookAt(x: number, z: number, animate: boolean): void;
   goTo(x: number, z: number, animate: boolean): void;
   follow(x: number, z: number): void;
@@ -140,6 +142,7 @@ export class EditorCamera implements IEditorCamera {
   private readonly hit = new Float64Array(2);
   private state: CameraSnapshot = { mode: "orbit", scroll: "zoom", scrollDetected: false };
   private fitsPlan = false;
+  private held = false;
 
   constructor(
     @inject(SCENE_BACKEND) private readonly backend: ISceneBackend,
@@ -277,6 +280,14 @@ export class EditorCamera implements IEditorCamera {
 
   setFitsPlan(fitsPlan: boolean): void {
     this.fitsPlan = fitsPlan;
+  }
+
+  setHeld(held: boolean): void {
+    this.held = held;
+  }
+
+  isHeld(): boolean {
+    return this.held;
   }
 
   lookAt(x: number, z: number, animate: boolean): void {
