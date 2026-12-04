@@ -103,6 +103,7 @@ jobs:
       - uses: ./.github/actions/ldraw-inputs
       - run: pnpm lint
       - run: pnpm lint:boundaries
+      - run: pnpm check:strip-only
       - run: pnpm lint:rust
       - run: pnpm format:check
       - run: pnpm check:infra
