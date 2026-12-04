@@ -168,7 +168,6 @@ export type LayOrigin =
       readonly goal: Pose16 | null;
       readonly smartSkip: SmartSkip | null;
       readonly end: Pose16 | null;
-      readonly firstLaid: number;
       readonly blocked: TrackBlockView | null;
       readonly withheld: JoinWithheld | null;
       readonly noFit: NoFit | null;
@@ -178,10 +177,9 @@ export type LayOrigin =
       readonly goal: Pose16 | null;
       readonly run: ExtensionRun;
       readonly end: Pose16;
-      readonly firstLaid: number;
     }
-  | { readonly kind: "loop"; readonly goal: Pose16; readonly firstLaid: number }
-  | { readonly kind: "held"; readonly joinsBefore: number; readonly firstLaid: number };
+  | { readonly kind: "loop"; readonly goal: Pose16 }
+  | { readonly kind: "held"; readonly joinsBefore: number };
 
 export interface TrackLayRequest {
   readonly change: TrackChange;
@@ -577,6 +575,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.smartOn = on;
     this.clearLayOutcome();
     this.smartStore.save(on);
+    this.trackWorld.drawing()?.setSmart(on);
   }
 
   start(): ReadonlyArray<CatalogItemView> {
@@ -634,6 +633,7 @@ export class TrackEditSession implements ITrackEditSession {
       (pieceIndex === null ? null : track.pieceByIndex(pieceIndex).piece.system);
     if (system === null) return false;
     if (!track.useSystem(system) && pieceIndex === null) return false;
+    track.setSmart(this.smartOn);
     const source: HeldSource | null = blueprint
       ? {
           kind: "blueprint",
@@ -850,7 +850,6 @@ export class TrackEditSession implements ITrackEditSession {
     this.showTrackEnds(NO_ENDS, NO_ENDS);
     const clicked = unmoved || (outcome.refusal === null && outcome.withheld === null);
     if (hit && stayed && clicked) return { kind: "click" };
-    const firstLaid = track.pieceCount;
     if (outcome.refusal) {
       this.lastCommit = `refused-${outcome.refusal}`;
     } else if (outcome.change.lay.length > 0) {
@@ -864,7 +863,6 @@ export class TrackEditSession implements ITrackEditSession {
             goal: outcome.goal,
             smartSkip: outcome.smartSkip,
             end: outcome.end,
-            firstLaid,
             blocked: outcome.blocked,
             withheld: outcome.withheld,
             noFit: outcome.noFit,
@@ -911,7 +909,6 @@ export class TrackEditSession implements ITrackEditSession {
           goal: plan.goal,
           run: plan.run,
           end: plan.end,
-          firstLaid: track.pieceCount,
         },
       },
     };
@@ -992,7 +989,7 @@ export class TrackEditSession implements ITrackEditSession {
     return {
       change: plan.change,
       sample: null,
-      origin: { kind: "loop", goal: plan.closure.goal, firstLaid: track.pieceCount },
+      origin: { kind: "loop", goal: plan.closure.goal },
     };
   }
 
@@ -1020,7 +1017,7 @@ export class TrackEditSession implements ITrackEditSession {
       };
     }
     const joinsBefore = track.joinedPairs();
-    const firstLaid = track.pieceCount;
+
     const change = track.arrangementChange(
       held.arrangement,
       snap.placement,
@@ -1030,7 +1027,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastBlock = null;
     return {
       kind: "lay",
-      lay: { change, sample: null, origin: { kind: "held", joinsBefore, firstLaid } },
+      lay: { change, sample: null, origin: { kind: "held", joinsBefore } },
     };
   }
 
@@ -1127,28 +1124,29 @@ export class TrackEditSession implements ITrackEditSession {
     const { origin } = lay;
     this.aimTables(track);
     this.lastOverhangs = track.overhangingLaid(lay.change);
+    const laid = new Set(lay.change.lay.map((at) => at.index));
     switch (origin.kind) {
       case "drag":
         this.lastCommit = origin.goal !== null && track.joinsAt(origin.goal) ? "joined" : "laid";
         track.extension.continueFrom(origin.end);
-        this.lastUnsupported = this.trackWorld.unsupportedSince(origin.firstLaid);
-        this.lastLow = this.trackWorld.lowClearanceSince(origin.firstLaid);
+        this.lastUnsupported = this.trackWorld.unsupportedAmong(laid);
+        this.lastLow = this.trackWorld.lowClearanceAmong(laid);
         return;
       case "extension":
         this.lastCommit = origin.goal !== null && track.joinsAt(origin.goal) ? "joined" : "laid";
-        this.lastUnsupported = this.trackWorld.unsupportedSince(origin.firstLaid);
-        this.lastLow = this.trackWorld.lowClearanceSince(origin.firstLaid);
+        this.lastUnsupported = this.trackWorld.unsupportedAmong(laid);
+        this.lastLow = this.trackWorld.lowClearanceAmong(laid);
         track.extension.laid(origin.run, origin.end);
         return;
       case "loop":
         this.lastCommit = track.joinsAt(origin.goal) ? "joined" : "laid";
-        this.lastUnsupported = this.trackWorld.unsupportedSince(origin.firstLaid);
-        this.lastLow = this.trackWorld.lowClearanceSince(origin.firstLaid);
+        this.lastUnsupported = this.trackWorld.unsupportedAmong(laid);
+        this.lastLow = this.trackWorld.lowClearanceAmong(laid);
         return;
       case "held":
         this.lastCommit = track.joinedPairs() > origin.joinsBefore ? "joined" : "laid";
-        this.lastUnsupported = this.trackWorld.unsupportedSince(origin.firstLaid);
-        this.lastLow = this.trackWorld.lowClearanceSince(origin.firstLaid);
+        this.lastUnsupported = this.trackWorld.unsupportedAmong(laid);
+        this.lastLow = this.trackWorld.lowClearanceAmong(laid);
         return;
       default: {
         const unhandled: never = origin;

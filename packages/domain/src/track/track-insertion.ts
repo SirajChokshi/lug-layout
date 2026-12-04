@@ -7,7 +7,6 @@ import {
   pose16,
   rotateZeta16,
   subtractZeta16,
-  zeta16Equals,
   zeta16ImaginarySign,
   zeta16RealSign,
   zeta16ToStuds,
@@ -87,11 +86,8 @@ function exactIndex(graph: TrackGraph, layout: TrackLayout): ExactIndex {
   return index;
 }
 
-function samePose(a: Pose16, b: Pose16): boolean {
-  return (
-    normalizeHeading16(a.heading) === normalizeHeading16(b.heading) &&
-    zeta16Equals(a.position, b.position)
-  );
+export function prepareInsertions(graph: TrackGraph, layout: TrackLayout): void {
+  exactIndex(graph, layout);
 }
 
 export function trackInsertions(
@@ -109,6 +105,11 @@ export function trackInsertions(
   const [only, second] = arrangement.pieces;
   const yPlates = layout.yPlates(through);
   const found: TrackInsertion[] = [];
+  const exitsAt = new Map<string, number[]>();
+  for (let last = at; last < links.length; last++) {
+    const target = index.poses[links[last]?.exit ?? NO_END];
+    if (target) listed(exitsAt, poseKey(target), last);
+  }
   for (let first = 0; first <= at; first++) {
     const entry = links[first]?.entry ?? NO_END;
     const outward = index.poses[entry];
@@ -119,41 +120,53 @@ export function trackInsertions(
       if (!local) continue;
       const placement = attachPose16(local, mate);
       const placedEnds = connectors.map((far) => composePose16(placement, far));
-      for (let last = at; last < links.length; last++) {
+      for (const { last, other } of exitsMatched(exitsAt, placedEnds, held)) {
         const exit = links[last]?.exit ?? NO_END;
-        const target = index.poses[exit];
-        if (!target) continue;
-        for (let other = 0; other < connectors.length; other++) {
-          const placedFar = placedEnds[other];
-          if (other === held || !placedFar || !samePose(placedFar, target)) continue;
-          const along = replacedBy(links, first, last);
-          if (along.size === 1 && !second && layout.piece(through) === only?.piece) continue;
-          const others = otherRunsReplaced(graph, layout, liftable, placement, connectors, [
-            held,
-            other,
-          ]);
-          if (others === null) continue;
-          if ([...others.replaces].some((placementIndex) => along.has(placementIndex))) continue;
-          found.push({
-            placement,
-            yPlates,
-            replaces: new Set([...along, ...others.replaces].toSorted((a, b) => a - b)),
-            joins: joined(graph, entry) + joined(graph, exit) + others.joins,
-            ends: [held, other],
-            otherRuns: others.runs,
-            offJointStuds:
-              others.replaces.size > 0
-                ? null
-                : offJointStuds(graph, layout, liftable, yPlates, placement, connectors, [
-                    held,
-                    other,
-                  ]),
-          });
-        }
+        const along = replacedBy(links, first, last);
+        if (along.size === 1 && !second && layout.piece(through) === only?.piece) continue;
+        const others = otherRunsReplaced(graph, layout, liftable, placement, connectors, [
+          held,
+          other,
+        ]);
+        if (others === null) continue;
+        if ([...others.replaces].some((placementIndex) => along.has(placementIndex))) continue;
+        found.push({
+          placement,
+          yPlates,
+          replaces: new Set([...along, ...others.replaces].toSorted((a, b) => a - b)),
+          joins: joined(graph, entry) + joined(graph, exit) + others.joins,
+          ends: [held, other],
+          otherRuns: others.runs,
+          offJointStuds:
+            others.replaces.size > 0
+              ? null
+              : offJointStuds(graph, layout, liftable, yPlates, placement, connectors, [
+                  held,
+                  other,
+                ]),
+        });
       }
     }
   }
   return found;
+}
+
+interface ExitMatch {
+  readonly last: number;
+  readonly other: number;
+}
+
+function exitsMatched(
+  exitsAt: ReadonlyMap<string, ReadonlyArray<number>>,
+  placedEnds: ReadonlyArray<Pose16>,
+  held: number,
+): ReadonlyArray<ExitMatch> {
+  const matches: ExitMatch[] = [];
+  placedEnds.forEach((placedFar, other) => {
+    if (other === held) return;
+    for (const last of exitsAt.get(poseKey(placedFar)) ?? NOTHING) matches.push({ last, other });
+  });
+  return matches.toSorted((a, b) => a.last - b.last || a.other - b.other);
 }
 
 interface OtherRuns {
