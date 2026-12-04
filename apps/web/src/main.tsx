@@ -9,6 +9,7 @@ import {
   HOTBAR,
   NOTICES,
   IMPORT_SCENE,
+  LAYER_SERVICE,
   LAYOUT_SIZE,
   mainThreadModules,
   MODEL_SCENE,
@@ -162,6 +163,7 @@ function root(): ReactNode {
         plans={container.get(PLAN_SERVICE)}
         annotations={container.get(ANNOTATION_SERVICE)}
         notes={container.get(NOTE_EDIT_SESSION)}
+        layers={container.get(LAYER_SERVICE)}
         sheets={container.get(PLAN_SHEET_SERVICE)}
         sheetSets={container.get(SHEET_SETS)}
         events={container.get(EVENT_DETAILS)}
