@@ -52,6 +52,7 @@ import type { ILayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
 import type { INoteEditSession } from "./notes/note-edit-session.ts";
 import type { IPlanService } from "./plan/plan-service.ts";
 import type { IPlanSheetService } from "./plan/plan-sheet-service.ts";
+import type { NextTask } from "./sheets/next-task.ts";
 import type { IPlanDrawing } from "./sheets/plan-drawing.ts";
 import type { ISheetComposer } from "./sheets/sheet-composer.ts";
 import type { ISheetWriter } from "./sheets/sheet-document.ts";
@@ -142,6 +143,8 @@ export const SHADOW_LIBRARY_BASE_URL: ServiceIdentifier<string | null> = Symbol.
 export const ENGINE_MODULE_SOURCES: ServiceIdentifier<EngineModuleSources> = Symbol.for(
   "brr.client.EngineModuleSources",
 );
+export const ENGINE_MODULE_FETCH: ServiceIdentifier<(url: string) => Promise<Response>> =
+  Symbol.for("brr.client.EngineModuleFetch");
 export const ENGINE_MODULES: ServiceIdentifier<IEngineModules> = Symbol.for(
   "brr.client.EngineModules",
 );
@@ -195,6 +198,7 @@ export const PDF_SHEET_WRITER: ServiceIdentifier<ISheetWriter> = Symbol.for(
 export const PNG_SHEET_WRITER: ServiceIdentifier<ISheetWriter> = Symbol.for(
   "brr.client.PngSheetWriter",
 );
+export const NEXT_TASK: ServiceIdentifier<NextTask> = Symbol.for("brr.client.NextTask");
 export const SHEET_SETS: ServiceIdentifier<ISheetSets> = Symbol.for("brr.client.SheetSets");
 export const EVENT_DETAILS: ServiceIdentifier<IEventDetails> =
   Symbol.for("brr.client.EventDetails");

@@ -430,7 +430,7 @@ impl CompiledPart {
             "ldraw": {
                 "file": self.path,
                 "name": top.name,
-                "title": top.title,
+                "title": top.shown_title(&self.path),
                 "author": top.author,
                 "license": top.license,
                 "ldrawOrg": top.ldraw_org,

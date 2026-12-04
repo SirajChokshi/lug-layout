@@ -113,6 +113,56 @@ pub fn direction(heading: i64) -> PlaneStuds {
     to_studs(&rotate(&ONE, heading))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Pose16 {
+    pub position: Zeta16,
+    pub heading: i64,
+}
+
+impl Pose16 {
+    pub const IDENTITY: Pose16 = Pose16 {
+        position: ZERO,
+        heading: 0,
+    };
+
+    pub fn new(position: Zeta16, heading: i64) -> Pose16 {
+        Pose16 {
+            position,
+            heading: normalize_heading(heading),
+        }
+    }
+}
+
+pub fn compose_pose16(frame: &Pose16, local: &Pose16) -> Pose16 {
+    Pose16::new(
+        add(&frame.position, &rotate(&local.position, frame.heading)),
+        frame.heading + local.heading,
+    )
+}
+
+pub fn inverse_pose16(pose: &Pose16) -> Pose16 {
+    Pose16::new(
+        rotate(&scale(&pose.position, -1), -pose.heading),
+        -pose.heading,
+    )
+}
+
+pub fn connector_pose(placement: &Pose16, local_end: &Pose16) -> Pose16 {
+    compose_pose16(placement, local_end)
+}
+
+pub fn attach_pose16(local_end: &Pose16, target: &Pose16) -> Pose16 {
+    let heading = target.heading + HALF_TURN - local_end.heading;
+    Pose16::new(
+        subtract(&target.position, &rotate(&local_end.position, heading)),
+        heading,
+    )
+}
+
+pub fn poses_join16(a: &Pose16, b: &Pose16) -> bool {
+    a.position == b.position && normalize_heading(a.heading - b.heading) == HALF_TURN
+}
+
 pub fn encode(value: &Zeta16) -> Vec<String> {
     value.iter().map(ToString::to_string).collect()
 }

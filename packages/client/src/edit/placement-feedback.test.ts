@@ -161,6 +161,8 @@ const HIT: HoverRefusalHit = {
   placed: model("Market Street", 0),
   part: "ldraw:3700",
   partLabel: "Technic Brick 1 x 2 with Hole",
+  wholeModel: false,
+  hasCopies: false,
   cellX: 16,
   cellZ: -7,
   placedBottomLdu: 0,
@@ -353,6 +355,42 @@ it.each([
   const feedback = placementFeedback(hover(placement, "view" in row ? row.view : {}));
 
   expect({ tone: feedback?.tone, lines: feedback?.lines.map(lineText) }).toEqual({ tone, lines });
+});
+
+const MISMATCHED_ROAD = {
+  item: null,
+  continues: 0,
+  level: 0,
+  mismatched: 2,
+  ends: 0,
+  stepped: 0,
+  stepPlates: null,
+};
+
+function pastStage(view: PlacementView): PlacementView {
+  return { ...view, hover: view.hover && { ...view.hover, pastStage: true } };
+}
+
+function stageSaid(view: PlacementView) {
+  const feedback = placementFeedback(view);
+  return {
+    tone: feedback?.tone,
+    stage: (feedback?.lines ?? []).filter((line) => line.kind === "stage").map(lineText),
+  };
+}
+
+it("says a held model past the stage's edge is past it whenever it would land, a road that needs attention included, and never over a refusal", () => {
+  const past = ["Past the table's edge: the table grows to take it"];
+
+  expect({
+    fits: stageSaid(pastStage(hover({}))),
+    warns: stageSaid(pastStage(hover({}, { snap: { partners: [MISMATCHED_ROAD] } }))),
+    refused: stageSaid(pastStage(hover({ accepted: false, hit: HIT }))),
+  }).toEqual({
+    fits: { tone: "fits", stage: past },
+    warns: { tone: "warns", stage: past },
+    refused: { tone: "refused", stage: [] },
+  });
 });
 
 it("boxes a refusal's hit in its stud cell over the height the held and placed parts share", () => {

@@ -1,6 +1,7 @@
+use crate::constants;
 use crate::units::SIXTEENTHS_PER_LDU;
 
-pub const IDENTIFY_LDU: f64 = 0.0005;
+pub const IDENTIFY_LDU: f64 = constants::identify::LIMIT_LDU;
 pub const JOIN_REPRESENTATION_EPSILON_LDU: f64 = 1e-6;
 pub const IDENTIFY_REPRESENTATION_GUARD_LDU: f64 = 1e-9;
 pub const IDENTIFY_ACCEPTED_LDU: f64 = IDENTIFY_LDU + IDENTIFY_REPRESENTATION_GUARD_LDU;
