@@ -7827,6 +7827,59 @@ const HALF_TURN = 2;
 const WORKER_CRASH = "the import worker crashed";
 const FAILED_STUD_CHECK = "the stud cover bake stopped";
 const MY_STRAY_BRICK_FILE = "my-stray-brick.ldr";
+const MY_FAILS_LATER_FILE = "my-fails-later-brick.ldr";
+
+class FailsLaterStudCheckImporter implements IModelImporter {
+  private readonly gate = Promise.withResolvers<void>();
+
+  constructor(
+    private readonly inner: IModelImporter,
+    private readonly failFile: string,
+  ) {}
+
+  async warmCompiler(): Promise<void> {}
+
+  release(): void {
+    this.gate.resolve();
+  }
+
+  async importText(
+    fileName: string,
+    text: string,
+    lod?: BundleLod,
+    onPlaced?: PlacementListener,
+  ): Promise<ImportResult> {
+    const result = await this.inner.importText(fileName, text, lod);
+    if (fileName !== this.failFile) return result;
+    if (!result.bake) throw new Error(`${fileName} didn't bake, so its check can't fail later`);
+    const { bake, report, studio: _studio, ...shape } = result;
+    const { studCover: _studCover, ...placement } = bake;
+    onPlaced?.({
+      ...shape,
+      sections: report.sections,
+      refusedConnectorRecords: report.refusedConnectorRecords,
+      bake: placement,
+    });
+    await this.gate.promise;
+    throw new Error(FAILED_STUD_CHECK);
+  }
+
+  importStudio(fileName: string): Promise<ImportResult> {
+    return Promise.reject(new Error(`${fileName}: this test imports no Studio files`));
+  }
+
+  studioSource(fileName: string): Promise<StudioSource> {
+    return Promise.reject(new Error(`${fileName}: this test reads no Studio source`));
+  }
+
+  rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
+    return this.inner.rollingDiagnostics([], "standard");
+  }
+
+  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
+    return this.inner.layoutParts(fileName, text);
+  }
+}
 
 class FailingStudCheckImporter implements IModelImporter {
   constructor(private readonly inner: IModelImporter) {}
@@ -8025,6 +8078,51 @@ it("records a user's off-lattice parts in the saved import report when the model
   expect(live?.status).toBe("check-failed");
   expect(live?.offLattice.length ?? 0).toBeGreaterThan(0);
   expect(editor.snapshot().importReports.get(item)?.offLattice).toEqual(live?.offLattice);
+}, 120_000);
+
+it("records a failed import's off-lattice list from its own report, not a later import's live list, when its check fails with no report", async () => {
+  let failing: FailsLaterStudCheckImporter | null = null;
+  const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    failing = new FailsLaterStudCheckImporter(
+      new InThreadModelImporter(
+        bound.get(PART_BUNDLE_LOADER),
+        servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+      ),
+      MY_FAILS_LATER_FILE,
+    );
+    bound.rebind(MODEL_IMPORTER).toConstantValue(failing);
+  });
+  expect(
+    await editor.importModelFile({
+      name: MY_FAILS_LATER_FILE,
+      bytes: usersBricks(MY_FAILS_LATER_FILE, [
+        "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 4 40.004 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      ]),
+    }),
+  ).toBe(true);
+  const failingItem = editor.snapshot().modelImport?.item;
+  if (!failingItem) throw new Error("the failing import didn't announce");
+
+  const laterBytes = await shedWithEmbeddedCopy();
+  expect(await editor.importModelFile({ name: MY_SHED_FILE, bytes: laterBytes })).toBe(true);
+  const later = await snapshotWhen(
+    editor,
+    (snapshot) =>
+      snapshot.modelImport?.item !== failingItem && (snapshot.modelImport?.offLattice.length ?? 0) > 0,
+  );
+  const laterOffLattice = later.modelImport?.offLattice;
+  expect(laterOffLattice?.length ?? 0).toBeGreaterThan(0);
+
+  (failing as FailsLaterStudCheckImporter | null)?.release();
+  await snapshotWhen(
+    editor,
+    (snapshot) => snapshot.importReports.get(failingItem)?.status === "check-failed",
+  );
+  const failed = editor.snapshot().importReports.get(failingItem);
+  expect(failed?.offLattice).not.toEqual(laterOffLattice);
+  expect(failed?.offLattice.length ?? -1).toBe(0);
 }, 120_000);
 
 const OUT_OF_ASSIST_REACH_LDU = 400;

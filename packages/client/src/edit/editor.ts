@@ -2970,7 +2970,7 @@ export class Editor implements IEditor, IEditedWorld {
         const offLattice =
           report && instanceReference
             ? this.offLatticeOf(pending, { report, instanceReference })
-            : (current?.offLattice ?? recorded?.offLattice ?? NO_OFF_LATTICE_PARTS);
+            : ((ours ? current?.offLattice : recorded?.offLattice) ?? NO_OFF_LATTICE_PARTS);
         if (recorded) {
           this.recordReport({
             ...recorded,
