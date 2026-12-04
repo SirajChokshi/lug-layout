@@ -48,6 +48,8 @@ import {
   PROJECTED_IN_VIEW,
   PROJECTED_NDC_X,
   PROJECTED_NDC_Y,
+  RAY_NDC_X,
+  RAY_NDC_Y,
   VIEW_AT_X,
   VIEW_AT_Y,
   VIEW_AT_Z,
@@ -177,6 +179,7 @@ import {
   type StudLookups,
 } from "./plastic-materials.ts";
 import { writeLookRotation } from "./look-rotation.ts";
+import { writeOrthographicProjection } from "./orthographic-projection.ts";
 import { CameraWorld } from "./camera-world.ts";
 import { NO_MATCH, RowSpheres, type SphereReuse } from "./row-spheres.ts";
 import { SceneBounds } from "./scene-bounds.ts";
@@ -188,9 +191,10 @@ import { skyEnvironment } from "./sky-environment.ts";
 const REBASE_DISTANCE_CHUNKS = 8;
 const SETTLED_EYE_MS = 250;
 const VIEW_EYE_MOVED_AT = VIEW_FLOATS;
+const VIEW_PLAN_STUD_PITCH = VIEW_FLOATS + 1;
 const ORTHOGRAPHIC_RAY_NDC_Z = -1;
 const PERSPECTIVE_RAY_NDC_Z = 0.5;
-const BACKEND_VIEW_FLOATS = VIEW_FLOATS + 1;
+const BACKEND_VIEW_FLOATS = VIEW_FLOATS + 2;
 const REBASE_LOG_LIMIT = 256;
 const CAMERA_NEAR_LDU = 20;
 const CAMERA_FAR_LDU = 400_000;
@@ -973,6 +977,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly view = new Float64Array(BACKEND_VIEW_FLOATS);
   private readonly aimTarget = new Vector3();
   private readonly aimRotation = new Matrix4();
+  private readonly planProjection = new Float64Array(MATRIX4_FLOATS);
   private readonly cameraWorld = new CameraWorld([this.perspective, this.orthographic]);
   private eyeMoveUnstamped = false;
   private changed = true;
@@ -2015,10 +2020,22 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   rayThrough(ndcX: number, ndcY: number, out: Float64Array): void {
-    const camera = this.camera;
     const point = this.rayPoint;
     point.x = ndcX;
     point.y = ndcY;
+    this.castRayThroughPoint(out);
+  }
+
+  rayThroughNdc(ndc: Float64Array, out: Float64Array): void {
+    const point = this.rayPoint;
+    point.x = ndc[RAY_NDC_X] ?? 0;
+    point.y = ndc[RAY_NDC_Y] ?? 0;
+    this.castRayThroughPoint(out);
+  }
+
+  private castRayThroughPoint(out: Float64Array): void {
+    const camera = this.camera;
+    const point = this.rayPoint;
     if (camera === this.orthographic) {
       point.z = ORTHOGRAPHIC_RAY_NDC_Z;
       point.unproject(camera);
@@ -2544,11 +2561,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private fitOrthographic(): void {
     const camera = this.orthographic;
-    camera.top = this.orthoHalfHeight;
-    camera.bottom = -this.orthoHalfHeight;
-    camera.right = this.orthoHalfHeight * this.aspect;
+    const halfHeight = this.view[VIEW_PLAN_HALF_HEIGHT] ?? 0;
+    camera.top = halfHeight;
+    camera.bottom = -halfHeight;
+    camera.right = halfHeight * this.aspect;
     camera.left = -camera.right;
-    camera.updateProjectionMatrix();
+    writeOrthographicProjection(camera, this.planProjection);
   }
 
   private followEye(): void {
@@ -2774,15 +2792,16 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     return (2 * this.orthoHalfHeight) / this.viewHeightPx;
   }
 
-  private orthoStudPitchPx(): number {
-    return (
+  private measurePlanStudPitch(): void {
+    const view = this.view;
+    view[VIEW_PLAN_STUD_PITCH] =
       (STUD_PITCH_LDU * this.focalLengthPx * HALF_FOV_TANGENT) /
-      Math.max(this.orthoHalfHeight, CAMERA_NEAR_LDU)
-    );
+      Math.max(view[VIEW_PLAN_HALF_HEIGHT] ?? 0, CAMERA_NEAR_LDU);
   }
 
   private measureOrthoStudPitch(): void {
-    const studPitchPx = this.orthoStudPitchPx();
+    this.measurePlanStudPitch();
+    const studPitchPx = this.view[VIEW_PLAN_STUD_PITCH] ?? 0;
     for (let i = 0; i < this.chunkList.length; i++) {
       const record = this.chunkList[i];
       if (record) record.studPitchPx = studPitchPx;
@@ -2791,7 +2810,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private measureStudPitch(record: ChunkRecord, flat: boolean): void {
     if (flat) {
-      record.studPitchPx = this.orthoStudPitchPx();
+      this.measurePlanStudPitch();
+      record.studPitchPx = this.view[VIEW_PLAN_STUD_PITCH] ?? 0;
       return;
     }
     const view = this.view;
@@ -2860,7 +2880,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.farModelHolders.show(!flat);
     this.edgeMarkers.group.visible = !flat;
     this.plan.root.visible = flat;
-    if (flat) this.plan.prepare(this.orthoStudPitchPx(), this.orthoLduPerPx());
+    if (flat) {
+      this.measurePlanStudPitch();
+      this.plan.prepare(this.view[VIEW_PLAN_STUD_PITCH] ?? 0, this.orthoLduPerPx());
+    }
     this.showGhostBody(!flat || !this.plan.drawsHeld());
     renderer.info.reset();
     const lookPipeline = this.camera === this.perspective ? this.pipeline : undefined;
