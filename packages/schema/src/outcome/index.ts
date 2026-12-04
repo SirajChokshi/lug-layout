@@ -60,6 +60,8 @@ const Count = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(0xffff_f
 
 const Turn = v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(SIXTEENTHS_OF_A_TURN - 1));
 
+export const NO_REMEDIES = "lists no remedies; leave the list out when there are none";
+
 export const Remedy = v.strictObject({
   code: Code,
   subjects: v.array(Subject),
@@ -73,12 +75,7 @@ export const Reason = v.strictObject({
   at: v.optional(Place),
   count: v.optional(Count),
   detail: v.optional(v.string()),
-  remedies: v.optional(
-    v.pipe(
-      v.array(Remedy),
-      v.minLength(1, "lists no remedies; leave the list out when there are none"),
-    ),
-  ),
+  remedies: v.optional(v.pipe(v.array(Remedy), v.minLength(1, NO_REMEDIES))),
 });
 export type Reason = v.InferOutput<typeof Reason>;
 

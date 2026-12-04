@@ -11,7 +11,7 @@ import {
 } from "@brr/math";
 import * as v from "valibot";
 import { COMPILER_WIRE } from "../compiler-wire/index.ts";
-import { Reason } from "../outcome/index.ts";
+import { NO_REMEDIES, Reason, Remedy } from "../outcome/index.ts";
 import { NO_ELEMENT_FAMILY } from "./element-existence.ts";
 import { LevelCrossingFacts, PlanOutline } from "./level-crossing.ts";
 
@@ -1089,11 +1089,18 @@ export const StudioRejectionKind = v.picklist([
 ]);
 export type StudioRejectionKind = v.InferOutput<typeof StudioRejectionKind>;
 
+const CompilerRemedy = v.omit(Remedy, ["turn"]);
+
+const CompilerReason = v.strictObject({
+  ...v.omit(Reason, ["at", "remedies"]).entries,
+  remedies: v.exactOptional(v.pipe(v.array(CompilerRemedy), v.minLength(1, NO_REMEDIES))),
+});
+
 export const StudioRejection = v.strictObject({
   status: v.literal("rejected"),
   kind: StudioRejectionKind,
   message: v.string(),
-  reason: Reason,
+  reason: CompilerReason,
 });
 export type StudioRejection = v.InferOutput<typeof StudioRejection>;
 
@@ -2005,7 +2012,7 @@ export const CompilerBaked = v.strictObject({
   resumedParts: Count,
   lattice: v.nullable(CompilerLattice),
   latticeIssue: v.exactOptional(v.string()),
-  latticeReason: v.exactOptional(Reason),
+  latticeReason: v.exactOptional(CompilerReason),
   seatRefusals: v.exactOptional(v.array(SeatRefusal)),
   cover: v.strictObject({
     studs: Count,
@@ -2040,7 +2047,7 @@ export type CompilerBake = v.InferOutput<typeof CompilerBake>;
 export const CompilerError = v.strictObject({
   status: v.literal("error"),
   message: v.string(),
-  reason: v.exactOptional(Reason),
+  reason: v.exactOptional(CompilerReason),
 });
 
 export const CompilerTrackGeometry = v.variant("status", [
