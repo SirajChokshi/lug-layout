@@ -19,6 +19,7 @@ import {
   BOX_MAX_Z,
   BOX_MIN_X,
   BOX_MIN_Z,
+  BOX_MIN_Y,
   BOX_STRIDE,
   CoverageScratch,
   bomMappingIssueCount,
@@ -62,6 +63,7 @@ export interface PlanContents {
   readonly models: number;
   readonly trackPieces: number;
   readonly trackCarriers: number;
+  readonly raisedTrack: number;
   readonly tables: number;
   readonly seams: number;
   readonly roadCells: number;
@@ -137,6 +139,7 @@ class RegionState {
   customParts = 0;
   trackPieces = 0;
   trackCarriers = 0;
+  raisedTrack = 0;
   readonly seams = new Int32Array(SEAM_TALLY_INTS);
   ctx: PlanRegionContext;
   private cached: ReadonlyArray<PlanIssue> = [];
@@ -171,6 +174,7 @@ class RegionState {
     this.customParts = 0;
     this.trackPieces = 0;
     this.trackCarriers = 0;
+    this.raisedTrack = 0;
     this.seams.fill(0);
   }
 
@@ -184,8 +188,13 @@ class RegionState {
     this.unmappedRebrickable += sign * (facts[at + FACT_UNMAPPED_REBRICKABLE] ?? 0);
     this.unmappedBrickLink += sign * (facts[at + FACT_UNMAPPED_BRICKLINK] ?? 0);
     this.customParts += sign * (facts[at + FACT_CUSTOM_PARTS] ?? 0);
+    const carriesTrack = (rows.carried[row] ?? null) !== null;
     if (rows.segment[row] === TRACK_SEGMENT) this.trackPieces += sign;
-    else if ((rows.carried[row] ?? null) !== null) this.trackCarriers += sign;
+    else if (carriesTrack) this.trackCarriers += sign;
+    const aboveTheSurface = (rows.box[row * BOX_STRIDE + BOX_MIN_Y] ?? 0) > 0;
+    if (aboveTheSurface && (rows.segment[row] === TRACK_SEGMENT || carriesTrack)) {
+      this.raisedTrack += sign;
+    }
   }
 
   contents(): Omit<PlanContents, "clearanceMeasured"> {
@@ -194,6 +203,7 @@ class RegionState {
       models: this.insideCount - this.trackPieces,
       trackPieces: this.trackPieces,
       trackCarriers: this.trackCarriers,
+      raisedTrack: this.raisedTrack,
       tables: this.ctx.tables.length,
       seams: this.ctx.seams.pairs.length,
       roadCells: this.roadJoined + this.roadMismatched,
