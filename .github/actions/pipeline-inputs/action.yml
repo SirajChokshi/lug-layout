@@ -1,0 +1,24 @@
+name: Pipeline inputs
+description: Says whether this run recomputes the whole-library pipeline checks. A pull request skips them when its merge commit changes nothing the native and WASM compilers, the asset pipeline, the packages they import or the parity scripts read, because main, its queue tails, dispatched runs and the nightly run always recompute them. Needs a checkout with fetch-depth 2, so the merge commit's first parent is there.
+outputs:
+  changed:
+    description: true when the checks have to run
+    value: ${{ steps.diff.outputs.changed }}
+runs:
+  using: composite
+  steps:
+    - id: diff
+      shell: bash
+      env:
+        EVENT: ${{ github.event_name }}
+      run: |
+        if [ "$EVENT" != pull_request ] || ! git diff --quiet HEAD^1 HEAD -- \
+          crates Cargo.toml Cargo.lock rust-toolchain.toml \
+          tools/asset-pipeline tools/e2e/src tools/e2e/package.json \
+          packages/schema packages/math packages/import packages/catalog packages/domain packages/engine-wasm \
+          docs/verified-facts package.json pnpm-lock.yaml .github; then
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "changed=false" >> "$GITHUB_OUTPUT"
+          echo "This pull request changes none of the pipeline's inputs against its base, so this job's whole-library checks are left to main, its queue tails and the nightly run." >> "$GITHUB_STEP_SUMMARY"
+        fi
