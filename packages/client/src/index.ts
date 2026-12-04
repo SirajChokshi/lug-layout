@@ -572,6 +572,7 @@ export type {
   IBomSource,
   OwnVsBuyReport,
   PartNames,
+  LeftOutOfFile,
   UnloadedLine,
 } from "./bom/bom-service.ts";
 export { UNCOUNTED_WHY_TEXT, colourLabel, partLabel } from "./bom/part-labels.ts";

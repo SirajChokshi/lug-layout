@@ -167,11 +167,22 @@ export interface ToBuyCounts {
   readonly bricklink: number;
 }
 
+export interface LeftOutOfFile {
+  readonly noId: number;
+  readonly thirdParty: number;
+}
+
+export interface ToBuyLeftOut {
+  readonly rebrickable: LeftOutOfFile;
+  readonly bricklink: LeftOutOfFile;
+}
+
 export interface OwnVsBuyReport {
   readonly lines: ReadonlyArray<OwnBuyLine>;
   readonly own: number;
   readonly buy: number;
   readonly inFiles: ToBuyCounts;
+  readonly leftOut: ToBuyLeftOut;
   readonly unmatched: number;
   readonly custom: number;
   readonly unknown: ReadonlyArray<UnknownOwnedPart>;
@@ -185,10 +196,18 @@ export interface IBomService {
 
 const NOTHING_UNCOUNTED: ReadonlyArray<UncountedItem> = [];
 
-function catalogParts(catalog: CatalogBom): number {
+function quantityOf(lines: ReadonlyArray<{ readonly quantity: number }>): number {
   let parts = 0;
-  for (const line of catalog.lines) parts += line.quantity;
+  for (const line of lines) parts += line.quantity;
   return parts;
+}
+
+function catalogParts(catalog: CatalogBom): number {
+  return quantityOf(catalog.lines);
+}
+
+function leftOutOf(catalog: CatalogBom): LeftOutOfFile {
+  return { noId: quantityOf(catalog.unmapped), thirdParty: quantityOf(catalog.thirdParty) };
 }
 
 function splitAssemblies(ldraw: ReadonlyArray<BomLine>, crosswalk: Crosswalk): number {
@@ -270,6 +289,10 @@ export class BomService implements IBomService {
       inFiles: {
         rebrickable: catalogParts(shortfall.rebrickable),
         bricklink: catalogParts(shortfall.bricklink),
+      },
+      leftOut: {
+        rebrickable: leftOutOf(shortfall.rebrickable),
+        bricklink: leftOutOf(shortfall.bricklink),
       },
       unmatched: compared.unmatched,
       custom: compared.custom,
