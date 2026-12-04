@@ -52,6 +52,7 @@ name = "brick-layout"
 version = "0.1.0"
 dependencies = [
  "brick-plugin",
+ "serde_json",
 ]
 
 [[package]]
