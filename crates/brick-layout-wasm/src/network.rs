@@ -8,10 +8,10 @@ use brick_track::{
 
 use crate::state::{State, BAD_POSE};
 
-pub const MEMBER_TWICE: i32 = -50;
-pub const UNKNOWN_MEMBER: i32 = -51;
-pub const BAD_NETWORK_STAGING: i32 = -52;
-pub const NOTHING_HELD: i32 = -53;
+pub const MEMBER_TWICE: i32 = -90;
+pub const UNKNOWN_MEMBER: i32 = -91;
+pub const BAD_NETWORK_STAGING: i32 = -92;
+pub const NOTHING_HELD: i32 = -93;
 
 pub(crate) const POSE_WORDS: usize = COEFFICIENTS + 1;
 const PIECE_END_WORDS: usize = POSE_WORDS + 1;
