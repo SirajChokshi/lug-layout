@@ -2121,6 +2121,12 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/critic-gap.mpd` | `9998-1 - 3001.dat` | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-11-16 [critic] Modified from LDraw parts/3001.dat: side quads listed from a different starting vertex |
 | `packages/import/test-data/custom-pile.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-container-and-tank-wagons.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-fraction-yard.mpd` | `my-fraction-yard.mpd` | screening worker 4 | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-fraction-yard.mpd` | `base.ldr` | screening worker 4 | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-fraction-yard.mpd` | `shed.ldr` | screening worker 4 | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-fraction-yard.mpd` | `sign.ldr` | screening worker 4 | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-fraction-yard.mpd` | `crate.ldr` | screening worker 4 | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-fraction-yard.mpd` | `bench.ldr` | screening worker 4 | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-log-train.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-luggage-yard.mpd` | `my-luggage-yard.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-03 [Brick Railroad tests] Synthetic: written for this repository from official LDraw parts 3958 and 4449 |
 | `packages/import/test-data/my-luggage-yard.mpd` | `platform.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
@@ -2141,11 +2147,18 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/my-signal-yard.mpd` | `hut.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-signal-yard.mpd` | `roof.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-signal-yard.mpd` | `lamp.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-sunken-yard.mpd` | `my-sunken-yard.mpd` | lug-layout test | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-sunken-yard.mpd` | `base.ldr` | lug-layout test | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-sunken-yard.mpd` | `hut.ldr` | lug-layout test | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-turned-yard.mpd` | `my-turned-yard.mpd` | Screening worker 2 | (no !LICENSE line) |  |
 | `packages/import/test-data/my-turned-yard.mpd` | `base.ldr` |  | (no !LICENSE line) |  |
 | `packages/import/test-data/my-turned-yard.mpd` | `shed.ldr` |  | (no !LICENSE line) |  |
 | `packages/import/test-data/my-turned-yard.mpd` | `post.ldr` |  | (no !LICENSE line) |  |
 | `packages/import/test-data/my-twin-line-yard.ldr` | `` | Brick Railroad tests, a user's own 9V double line with a curved end, placed by hand | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-unbuilt-yard.mpd` | `my-unbuilt-yard.mpd` | lug-layout test | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-unbuilt-yard.mpd` | `base.ldr` | lug-layout test | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-unbuilt-yard.mpd` | `sign.ldr` | lug-layout test | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-unbuilt-yard.mpd` | `lamp.ldr` | lug-layout test | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-wagon-in-a-crane-yard.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/plates-and-a-brick-on-the-table.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/terrain-module.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |

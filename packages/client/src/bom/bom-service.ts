@@ -52,6 +52,12 @@ export interface UnloadedLine {
   readonly quantity: number;
 }
 
+export interface LeftOutLine {
+  readonly layout: string;
+  readonly name: string;
+  readonly reason: string;
+}
+
 export interface BomInput {
   readonly name: string;
   readonly lod: BundleLod;
@@ -59,6 +65,7 @@ export interface BomInput {
   readonly counter: BomCounter;
   readonly uncounted: ReadonlyArray<UncountedItem>;
   readonly unloaded: ReadonlyArray<UnloadedLine>;
+  readonly leftOut: ReadonlyArray<LeftOutLine>;
   readonly shopping: ShoppingList | null;
   readonly tables: TableNeeds | null;
 }
@@ -74,6 +81,18 @@ function unloadedItems(unloaded: ReadonlyArray<UnloadedLine>): ReadonlyArray<Unc
     ldrawColor: line.ldrawColor,
     quantity: line.quantity,
     reason: UNLOADED_REASON,
+  }));
+}
+
+const LEFT_OUT_QUANTITY = 1;
+
+function leftOutItems(leftOut: ReadonlyArray<LeftOutLine>): ReadonlyArray<UncountedItem> {
+  return leftOut.map((line) => ({
+    source: line.layout,
+    item: line.name,
+    ldrawColor: null,
+    quantity: LEFT_OUT_QUANTITY,
+    reason: `left out of its layout, so its parts aren't counted: ${line.reason}`,
   }));
 }
 
@@ -133,6 +152,7 @@ export interface BillOfMaterials {
   readonly ldraw: ReadonlyArray<BomLine>;
   readonly uncounted: ReadonlyArray<UncountedItem>;
   readonly unloaded: ReadonlyArray<UnloadedLine>;
+  readonly leftOut: ReadonlyArray<LeftOutLine>;
   readonly rebrickable: CatalogBom;
   readonly bricklink: CatalogBom;
   readonly files: BomFiles;
@@ -203,11 +223,12 @@ export class BomService implements IBomService {
       ldraw,
       uncounted: input.uncounted,
       unloaded: input.unloaded,
+      leftOut: input.leftOut,
       shopping: input.shopping,
       tables: input.tables,
       ...catalogViews(
         resolveLines(ldraw, crosswalk),
-        [...input.uncounted, ...unloadedItems(input.unloaded)],
+        [...input.uncounted, ...unloadedItems(input.unloaded), ...leftOutItems(input.leftOut)],
         crosswalk,
         disclaimer,
       ),

@@ -30,3 +30,16 @@ export function unloadedIssue(point: UnloadedPoint): PlanIssue {
     offTableMm2: 0,
   };
 }
+
+export function leftOutIssue(point: UnloadedPoint): PlanIssue {
+  return {
+    rule: "leftOut",
+    severity: "error",
+    placements: [],
+    message: `${point.label}. It was left out of its layout, so it isn't drawn, checked or counted.`,
+    overhangMm: 0,
+    nearestTableMm: 0,
+    entirelyOffTables: false,
+    offTableMm2: 0,
+  };
+}
