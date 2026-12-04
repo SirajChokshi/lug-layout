@@ -123,10 +123,15 @@ function restoredWorldText(name: string): string {
 }
 
 function modelImportFailure(file: string, error: unknown): string {
-  if (error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved) {
-    return `Couldn't import ${file}: ${error.message}. Try again.`;
-  }
-  return `model import failed: ${errorText(error)}`;
+  const retry =
+    error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved
+      ? " Try again."
+      : "";
+  return `Couldn't import ${file}: ${errorText(error)}.${retry}`;
+}
+
+function importedFileStoreFailure(file: string, error: unknown): string {
+  return `${file} was added, but it couldn't be stored on this device (${errorText(error)}), so this world can't reopen with it after a reload. Export the world while this tab holds it.`;
 }
 
 function modelImportDetail(error: unknown): string {
@@ -1844,12 +1849,12 @@ export class WorldSession implements IWorldSession {
           if (this.state.storageError === null && stored?.number === undefined) {
             void this.fileAction(
               "model import",
-              () => this.repository.putImportedFile(file),
+              () => this.storeImportedFile(file, input.name),
               true,
               false,
-              undefined,
+              (error) => importedFileStoreFailure(input.name, error),
               failureKey,
-              importAction(input.name, null),
+              SAVE,
             );
           }
         }
@@ -1863,6 +1868,15 @@ export class WorldSession implements IWorldSession {
       modelImportDetail,
     );
     return outcome ?? { kind: "refused", reason: this.state.fileError ?? "the import failed" };
+  }
+
+  private async storeImportedFile(file: LibraryImport, name: string): Promise<void> {
+    try {
+      await this.repository.putImportedFile(file);
+    } catch (error) {
+      this.warnWhileOpen(importedFileStoreFailure(name, error));
+      throw error;
+    }
   }
 
   async addFrameVariant(
