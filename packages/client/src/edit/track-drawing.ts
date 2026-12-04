@@ -389,6 +389,12 @@ export interface PlacedTrackPiece {
 }
 
 const NO_JOINS: ReadonlyArray<number> = [];
+
+interface ModelBlock {
+  field: DragField | null;
+  id: number;
+  studs: boolean;
+}
 const NO_POSES: ReadonlyArray<Pose16> = [];
 const RECT_OUTLINE_FLOATS = 8;
 const TRACK_BLOCK: TrackBlockView = { kind: "track" };
@@ -1156,6 +1162,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private readonly collisionBox = new Float64Array(OUTLINE_BOX_FLOATS);
   private readonly chunkSquareScratch = new Float64Array(OUTLINE_BOX_FLOATS);
   private readonly rectOutline = new Float64Array(RECT_OUTLINE_FLOATS);
+  private readonly tableCell = new Float64Array(OBSTACLE_RECT_FLOATS);
+  private readonly modelBlock: ModelBlock = { field: null, id: NO_OBSTACLE, studs: false };
   private gapList: ReadonlyArray<EndGap> = [];
   private readonly refusedColor: number;
   private readonly overhangColor: number;
@@ -2595,8 +2603,65 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     seated: StudSeatProbe | null = null,
     takes: StudTakeProbe | null = null,
   ): TrackBlockView | null {
+    const block = this.firstModelBlock(
+      rectsIn,
+      carried,
+      moving,
+      movingOwners,
+      seated,
+      false,
+      takes,
+    );
+    if (block.studs) return TRACK_BLOCK;
+    return block.field === null ? null : block.field.describe(block.id);
+  }
+
+  modelTrackPlacement(
+    rectsIn: SolidRects,
+    carried: ReadonlyArray<FramedTrackPiece>,
+    moving: ReadonlySet<number>,
+    seated: StudSeatProbe,
+  ): number {
+    const block = this.firstModelBlock(rectsIn, carried, moving, NO_OWNERS, seated, true, null);
+    return block.field?.placementOf(block.id) ?? NO_OBSTACLE;
+  }
+
+  coversTableCell(
+    cellX: number,
+    cellZ: number,
+    tablePlates: number,
+    moving: ReadonlySet<number>,
+  ): boolean {
+    const field = this.bands.solid(tablePlates, tablePlates);
+    const rect = this.rectOutline;
+    const box = this.collisionBox;
+    const cell = this.tableCell;
+    cell[0] = cellX * STUD_LDU;
+    cell[1] = cellZ * STUD_LDU;
+    cell[2] = (cellX + 1) * STUD_LDU;
+    cell[3] = (cellZ + 1) * STUD_LDU;
+    writeRectOutline(rect, cell, 0);
+    outlineBox(rect, box, 0);
+    const skipped = this.skippedIds(field, moving, NO_OWNERS);
+    return field.isTrack(field.clearance.blockerExcept(rect, box, 0, 0, NO_JOINS, skipped));
+  }
+
+  private firstModelBlock(
+    rectsIn: SolidRects,
+    carried: ReadonlyArray<FramedTrackPiece>,
+    moving: ReadonlySet<number>,
+    movingOwners: ReadonlySet<number>,
+    seated: StudSeatProbe | null,
+    trackOnly: boolean,
+    takes: StudTakeProbe | null,
+  ): ModelBlock {
+    const block = this.modelBlock;
+    block.field = null;
+    block.id = NO_OBSTACLE;
+    block.studs = false;
     const box = this.collisionBox;
     const rect = this.rectOutline;
+    let studBlocked = false;
     for (const [low, high] of this.pieceBands) {
       for (const layer of this.bands.solidLayers(low, high)) {
         const { field } = layer;
@@ -2608,10 +2673,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
           writeRectOutline(rect, rects, r);
           outlineBox(rect, box, 0);
           const hit = this.layerBlocker(layer, rects, r, joined, skipped);
-          if (field.isTrack(hit)) return field.describe(hit);
+          if (field.isTrack(hit)) return this.blockAt(field, hit);
         }
       }
-      if (this.studBlocks(rectsIn, low, high, carried, moving, takes)) return TRACK_BLOCK;
+      if (!studBlocked && this.studBlocks(rectsIn, low, high, carried, moving, takes)) {
+        if (!trackOnly) return this.studBlock();
+        studBlocked = true;
+      }
     }
     for (const piece of carried) {
       const pieceOutline = this.outlines.get(piece.catalogIndex);
@@ -2623,8 +2691,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         this.framedScratchFor(pieceOutline.length),
       );
       outlineBox(outline, box, 0);
-      const squares = writeChunkSquares(box, this.chunkSquareScratch);
-      const { field } = this.bands.reaching(piece.yPlates, piece.yPlates, squares);
+      const field = trackOnly
+        ? this.bands.solid(piece.yPlates, piece.yPlates)
+        : this.bands.reaching(
+            piece.yPlates,
+            piece.yPlates,
+            writeChunkSquares(box, this.chunkSquareScratch),
+          ).field;
       const skipped = this.skippedIds(field, moving, movingOwners);
       const joined =
         piece.frame.id === WORLD_TRACK_FRAME.id
@@ -2638,9 +2711,25 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
             )
           : NO_JOINS;
       const hit = field.clearance.blockerExcept(outline, box, 0, 0, joined, skipped);
-      if (hit !== NO_OBSTACLE) return field.describe(hit);
+      if (hit !== NO_OBSTACLE) return this.blockAt(field, hit);
     }
-    return null;
+    return studBlocked ? this.studBlock() : block;
+  }
+
+  private blockAt(field: DragField, id: number): ModelBlock {
+    const block = this.modelBlock;
+    block.field = field;
+    block.id = id;
+    block.studs = false;
+    return block;
+  }
+
+  private studBlock(): ModelBlock {
+    const block = this.modelBlock;
+    block.field = null;
+    block.id = NO_OBSTACLE;
+    block.studs = true;
+    return block;
   }
 
   private framedSurface(entry: TrackPlacement, surface: PieceSurface): FramedSurface {

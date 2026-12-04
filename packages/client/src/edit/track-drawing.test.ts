@@ -10,6 +10,7 @@ import {
   KitOutlines,
   LayerTable,
   PlanDelta,
+  NO_OBSTACLE,
   NO_STUD,
   TrackGraph,
   WORLD_TRACK_FRAME,
@@ -58,6 +59,7 @@ import {
   type ClosureState,
   type LoopClosureView,
   type SolidRects,
+  type StudSeatProbe,
   type StudTakeProbe,
   type TrackBlockView,
   type TrackCarrier,
@@ -2776,6 +2778,44 @@ it("judges a laid 9V straight by its own heights: a plate seated one plate up on
     onStudsNotTaken: { kind: "track" },
     acrossRail: { kind: "track" },
   });
+});
+
+const NOTHING_SEATED: StudSeatProbe = () => false;
+
+it("blocks a model on the sleeper studs of a laid 9V straight that it takes no stud of, and reports that block as no placement, since no model lies under it", async () => {
+  const layout = await bareDrawing();
+  layout.setSupport(await kitSupport(layout));
+  const halfLength = Number(layout.kit.straightStuds) / 2;
+  layAt(layout, studPose(-halfLength, 0, 0), 0);
+  const [underside] = layout.verticalRange();
+  const onStudsOutsideTheRails = solidBox(
+    60,
+    60,
+    100,
+    100,
+    underside + PLATE_LDU,
+    underside + 2 * PLATE_LDU,
+  );
+
+  expect({
+    blocked: layout.modelBlocker(
+      onStudsOutsideTheRails,
+      [],
+      new Set(),
+      new Set(),
+      null,
+      STUD_NOT_TAKEN,
+    ),
+    placement: layout.modelTrackPlacement(onStudsOutsideTheRails, [], new Set(), NOTHING_SEATED),
+    seatedBlock: layout.modelBlocker(
+      onStudsOutsideTheRails,
+      [],
+      new Set(),
+      new Set(),
+      null,
+      STUD_TAKEN,
+    ),
+  }).toEqual({ blocked: { kind: "track" }, placement: NO_OBSTACLE, seatedBlock: null });
 });
 
 it("refuses a model in the end sleepers where two laid 9V straights join, so one straight's hull that its exact outline clears never excuses the other straight there", async () => {
