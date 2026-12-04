@@ -520,11 +520,13 @@ function endMarkers(
   joinables: ReadonlyArray<number>,
 ): ReadonlyArray<TrackEndMarker> {
   const gapped = track.gappedEnds();
+  const widths = track.openEndWidths();
   return track.openEnds().map((end, index) => ({
     xLdu: end.xLdu,
     yLdu: track.bandBottomLdu(end.yPlates),
     zLdu: end.zLdu,
     headingRadians: end.heading * TRACK_HEADING_RADIANS,
+    widthLdu: widths[index] ?? null,
     kind: targets.includes(index)
       ? "target"
       : joinables.includes(index)

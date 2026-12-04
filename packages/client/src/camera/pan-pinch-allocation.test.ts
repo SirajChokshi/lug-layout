@@ -1,5 +1,5 @@
 import { INHERIT_COLOR, type PartAsset } from "@brr/catalog";
-import { CHUNK_LDU, chunkKey } from "@brr/math";
+import { CHUNK_LDU, STUD_LDU, chunkKey } from "@brr/math";
 import {
   SCENE_BACKEND,
   finishIndexOf,
@@ -31,6 +31,7 @@ const PINCH_AT_NDC_X = 0.2;
 const PINCH_AT_NDC_Y = -0.1;
 const PLAN_TWEEN_FRAMES = 250;
 const FRAME_MS = 16;
+const TRACK_WIDTH_LDU = 8 * STUD_LDU;
 const TRACKPAD_PINCH_DELTA_PX = 3;
 const WHEEL_NOTCH_PX = 100;
 const TRACKPAD_PINCH_IN = wheelAt(-TRACKPAD_PINCH_DELTA_PX, true);
@@ -38,8 +39,8 @@ const TRACKPAD_PINCH_OUT = wheelAt(TRACKPAD_PINCH_DELTA_PX, true);
 const WHEEL_NOTCH_IN = wheelAt(-WHEEL_NOTCH_PX, false);
 const WHEEL_NOTCH_OUT = wheelAt(WHEEL_NOTCH_PX, false);
 const OPEN_ENDS: ReadonlyArray<TrackEndMarker> = [
-  { xLdu: 160, yLdu: 16, zLdu: 0, headingRadians: 0, kind: "open" },
-  { xLdu: -160, yLdu: 16, zLdu: 0, headingRadians: Math.PI, kind: "open" },
+  { xLdu: 160, yLdu: 16, zLdu: 0, headingRadians: 0, kind: "open", widthLdu: TRACK_WIDTH_LDU },
+  { xLdu: -160, yLdu: 16, zLdu: 0, headingRadians: Math.PI, kind: "open", widthLdu: null },
 ];
 
 function wheelAt(deltaY: number, ctrlKey: boolean): WheelInput {
@@ -193,7 +194,7 @@ function perCall({ bytes, collections }: YoungAllocation) {
   return { bytesPerCall: Math.round(bytes / MEASURED_CALLS), collections };
 }
 
-it("pans and pinches the editor camera over placed chunks and open track ends without allocating once warm, in 3D and panning the 2D plan", () => {
+it("pans and pinches the editor camera over placed chunks and open track ends, one carrying its track's width and one without, without allocating once warm, in 3D and panning the 2D plan", () => {
   const { pans, pinches, showPlan, tierChanges } = cameraOverPlacedChunks();
   for (let round = 0; round < WARM_UP_ROUNDS; round++) {
     pans(WARM_UP_CALLS);
