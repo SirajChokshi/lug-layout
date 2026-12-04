@@ -52,7 +52,13 @@ import {
   type SeamTally,
 } from "./seam-meetings.ts";
 import { trackIssue, TrackIssueRows } from "./track-issue-rows.ts";
-import { unloadedInRoom, unloadedIssue, type UnloadedPoint } from "./unloaded-placements.ts";
+import {
+  leftOutIssue,
+  pointInRoom,
+  unloadedInRoom,
+  unloadedIssue,
+  type UnloadedPoint,
+} from "./unloaded-placements.ts";
 import type { TrackOutline } from "./track-outline.ts";
 
 type RunOf = (row: number) => ReadonlyArray<TrackOutline> | null;
@@ -107,6 +113,7 @@ interface IssueInputs {
   readonly rowWrites: Uint32Array;
   readonly connections: ConnectionCheck | null;
   readonly unloaded: ReadonlyArray<UnloadedPoint>;
+  readonly leftOut: ReadonlyArray<UnloadedPoint>;
 }
 
 class RegionState {
@@ -192,6 +199,9 @@ class RegionState {
     const issues = [...this.ctx.footprintIssues];
     for (const point of unloadedInRoom(this.ctx.room, inputs.unloaded)) {
       issues.push(unloadedIssue(point));
+    }
+    for (const point of unloadedInRoom(this.ctx.room, inputs.leftOut)) {
+      issues.push(leftOutIssue(point));
     }
     bomMappingIssues(this.unmappedRebrickable, this.unmappedBrickLink, issues);
     this.staleSeamRows.clear();
@@ -373,6 +383,7 @@ export class PlanEvaluation {
   private rowWrites = new Uint32Array(0);
   private connections: ConnectionCheck | null = null;
   private unloaded: ReadonlyArray<UnloadedPoint> = [];
+  private leftOut: ReadonlyArray<UnloadedPoint> = [];
 
   constructor() {
     this.fit();
@@ -408,6 +419,7 @@ export class PlanEvaluation {
     const state = this.state(region);
     return (
       this.unloadedCount(region) +
+      this.leftOutCount(region) +
       state.ctx.footprintIssues.length +
       state.bomIssueCount() +
       state.rowIssueCount +
@@ -445,6 +457,7 @@ export class PlanEvaluation {
       rowWrites: this.rowWrites,
       connections: this.connections,
       unloaded: this.unloaded,
+      leftOut: this.leftOut,
     });
   }
 
@@ -452,9 +465,27 @@ export class PlanEvaluation {
     return unloadedInRoom(this.state(region).ctx.room, this.unloaded).length;
   }
 
+  leftOutCount(region: number): number {
+    const { room } = this.state(region).ctx;
+    const leftOut = this.leftOut;
+    let count = 0;
+    for (let i = 0; i < leftOut.length; i++) {
+      const point = leftOut[i];
+      if (point !== undefined && pointInRoom(room, point.x, point.z)) count++;
+    }
+    return count;
+  }
+
   setUnloaded(points: ReadonlyArray<UnloadedPoint>): void {
     if (points.length === 0 && this.unloaded.length === 0) return;
     this.unloaded = points;
+    for (const state of this.regions) state.issueVersion++;
+    this.version++;
+  }
+
+  setLeftOut(points: ReadonlyArray<UnloadedPoint>): void {
+    if (points.length === 0 && this.leftOut.length === 0) return;
+    this.leftOut = points;
     for (const state of this.regions) state.issueVersion++;
     this.version++;
   }
