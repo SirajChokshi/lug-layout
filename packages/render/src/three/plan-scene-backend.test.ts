@@ -14,6 +14,7 @@ import {
 import { describe, expect, it } from "vitest";
 import { PLAN_POSE_FLOATS, type PlanInstances } from "../plan-scene.ts";
 import type { ChunkInstances, PartPalette, WorldBox } from "../scene-backend.ts";
+import { DisposeWatch, drawState, renderablesUnder } from "./dispose-watch.test-support.ts";
 import { drawOrder } from "./draw-order.test-support.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
 
@@ -31,6 +32,7 @@ const STUD_RADIUS_LDU = 6;
 const UPRIGHT = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 const ON_ITS_SIDE = [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0];
 const BATCH_LDU = 8 * CHUNK_LDU;
+const REBUILDS = 5;
 
 function glyph(colors: ReadonlyArray<number>, pixels: ReadonlyArray<[number, number]>): PlanGlyph {
   return {
@@ -480,6 +482,49 @@ describe("the plan scene", () => {
       inPlan: { trainDrawn: true, trainOverTrackLines: true, trainUnderSelection: true },
       in3d: true,
     });
+  });
+
+  it("lets the renderer release every sprite, dot and line draw an area's rebuilds drop, and leaves another area, and the materials both draw with, drawing", () => {
+    const backend = backendWithPalette();
+    backend.plan.setSprite(0, {
+      glyph: glyph([BLUE], [[SAMPLES, 0]]),
+      inheritedColor: RED,
+      shiftX: 0,
+      shiftZ: 0,
+    });
+    backend.plan.setPartLines(0, {
+      topY: 8,
+      outline: Float32Array.of(0, 0, 20, 0),
+      centre: new Float32Array(0),
+    });
+    const upright = [...UPRIGHT];
+    upright[7] = 8;
+    backend.plan.setPlacements(100, placements(BATCH_LDU, 0, 0));
+    backend.setChunk(101, chunkWithStuds(BATCH_LDU, upright));
+    backend.plan.prepare(ZOOMED_IN_PX, 1);
+    const otherArea = renderablesUnder(backend.plan.root);
+    const otherDrawn = drawState(otherArea);
+    const watch = new DisposeWatch();
+    watch.watch(otherArea);
+
+    for (let rebuild = 0; rebuild < REBUILDS; rebuild++) {
+      backend.plan.setPlacements(1, placements(rebuild * STUD_RADIUS_LDU, 0, 0));
+      backend.setChunk(2, chunkWithStuds(0, upright));
+      backend.plan.prepare(ZOOMED_IN_PX, 1);
+      watch.watch(renderablesUnder(backend.plan.root));
+    }
+    backend.plan.deletePlacements(1);
+    backend.deleteChunk(2);
+    backend.plan.prepare(ZOOMED_IN_PX, 1);
+    const live = renderablesUnder(backend.plan.root);
+    const dropped = watch.dropped(live);
+
+    expect({
+      droppedUndisposed: dropped.kept,
+      otherArea: drawState(otherArea),
+      otherAreaDisposed: watch.disposedAmong(otherArea),
+    }).toEqual({ droppedUndisposed: 0, otherArea: otherDrawn, otherAreaDisposed: [] });
+    expect(dropped.disposed).toBeGreaterThan(0);
   });
 
   it("outlines a part with plan lines wherever a chunk places it, in the part's own pose", () => {
