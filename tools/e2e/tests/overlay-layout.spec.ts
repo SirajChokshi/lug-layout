@@ -365,7 +365,7 @@ for (const pointer of POINTERS) {
         });
       }
 
-      test("overlays never overlap or catch each other's clicks in Play, before and while the cab runs the Station stop train, with the library folded away", async ({
+      test("overlays never overlap or catch each other's clicks in Play, with the Station stop train standing and while the cab drives it, with the library folded away", async ({
         page,
       }) => {
         await openEditor(page, "station-stop");
@@ -373,9 +373,12 @@ for (const pointer of POINTERS) {
         const cab = page.locator("section.play-panel");
         await expect(cab).toBeVisible();
         await expect(page.locator(".library")).toBeHidden();
-        await expectOverlaysApart(page, viewport);
-        await cab.locator('[data-action="play"]').click();
         await expect(cab).toHaveAttribute("data-play-status", "running");
+        await expectOverlaysApart(page, viewport);
+        await page.keyboard.press("]");
+        await expect
+          .poll(async () => Number(await cab.getAttribute("data-speed")))
+          .toBeGreaterThan(0);
         await expectOverlaysApart(page, viewport);
       });
 
