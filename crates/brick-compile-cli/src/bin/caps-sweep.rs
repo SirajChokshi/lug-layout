@@ -3,11 +3,11 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use brick_compile::affine::Affine;
 use brick_compile::connect::{Gender, ShadowSnaps, Shape};
 use brick_compile::ends::{cylinder_ends, read_end, Reading};
 use brick_compile::flatten::{Flattener, Library, Lod, Triangle};
 use brick_compile_cli::LazyLibrary;
+use brick_math::affine::Affine;
 use serde_json::{json, Value};
 
 const PRIMITIVE_FOLDER: &str = "p/";

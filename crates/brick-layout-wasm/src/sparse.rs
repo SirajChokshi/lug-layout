@@ -18,7 +18,7 @@ pub const SPARSE_BAD_INSTANCE_START: i32 = -56;
 const CONNECTOR_WORDS: usize = 8;
 const ROW_WORDS: usize = 15;
 const PROGRESS_WORDS: usize = 5;
-const NO_BUDGET: i32 = -1;
+const NO_BUDGET: i32 = -57;
 
 #[derive(Default)]
 pub struct Sparse {
