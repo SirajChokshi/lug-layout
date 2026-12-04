@@ -9,8 +9,8 @@ members = [
   "crates/brick-math",
   "crates/brick-plugin",
   "crates/brick-rolling",
-  "crates/brick-track",
   "crates/brick-tablegen",
+  "crates/brick-track",
   "crates/lug-engine",
 ]
 
