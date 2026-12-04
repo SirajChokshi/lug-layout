@@ -8022,6 +8022,63 @@ it("lists each off-lattice brick of a user's file by its own line's name for the
   });
 }, 120_000);
 
+it("records a user's off-lattice parts in the saved import report through a stud check, and shows them when the file is announced again", async () => {
+  let importer: StudsLandLaterImporter | null = null;
+  const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    importer = new StudsLandLaterImporter(
+      new InThreadModelImporter(
+        bound.get(PART_BUNDLE_LOADER),
+        servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+      ),
+    );
+    bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+  });
+  const bytes = await shedWithEmbeddedCopy();
+  const importing = editor.importModelFile({ name: MY_SHED_FILE, bytes });
+  await snapshotWhen(editor, (snapshot) => snapshot.studChecks === 1);
+  (importer as StudsLandLaterImporter | null)?.release();
+  expect(await importing).toBe(true);
+  await snapshotWhen(editor, (snapshot) => snapshot.studChecks === 0);
+  const live = editor.snapshot().modelImport;
+  const item = live?.item;
+  if (!item) throw new Error("the shed didn't import");
+  expect(live?.status).toBe("placeable");
+  expect(live?.offLattice.length ?? 0).toBeGreaterThan(0);
+  expect(editor.snapshot().importReports.get(item)?.offLattice).toEqual(live?.offLattice);
+
+  expect(await editor.importModelFile({ name: MY_SHED_FILE, bytes })).toBe(true);
+  expect(editor.snapshot().modelImport?.offLattice).toEqual(live?.offLattice);
+}, 120_000);
+
+it("records a user's off-lattice parts in the saved import report when the model's stud check fails, not only in the live Import report", async () => {
+  const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(
+        new FailingStudCheckImporter(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+      );
+  });
+  const item = await importUserFile(
+    editor,
+    MY_STRAY_BRICK_FILE,
+    usersBricks(MY_STRAY_BRICK_FILE, [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 80 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 160.004 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  const live = editor.snapshot().modelImport;
+  expect(live?.status).toBe("check-failed");
+  expect(live?.offLattice.length ?? 0).toBeGreaterThan(0);
+  expect(editor.snapshot().importReports.get(item)?.offLattice).toEqual(live?.offLattice);
+}, 120_000);
+
 const OUT_OF_ASSIST_REACH_LDU = 400;
 
 class CrashingImporter implements IModelImporter {

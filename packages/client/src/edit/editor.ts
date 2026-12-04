@@ -2959,9 +2959,11 @@ export class Editor implements IEditor, IEditedWorld {
       case "checked": {
         this.studsLanded(pending, checked.placeable);
         const { report, studio } = checked;
-        if (recorded) this.recordReport({ ...recorded, status: "placeable", report, studio });
+        const offLattice = this.offLatticeOf(checked.placeable, checked);
+        if (recorded) {
+          this.recordReport({ ...recorded, status: "placeable", report, studio, offLattice });
+        }
         if (ours) {
-          const offLattice = this.offLatticeOf(checked.placeable, checked);
           this.update({
             modelImport: { ...current, status: "placeable", report, studio, offLattice },
           });
@@ -2969,17 +2971,23 @@ export class Editor implements IEditor, IEditedWorld {
         break;
       }
       case "failed": {
-        const { report, studio } = checked;
+        const { report, studio, instanceReference } = checked;
         const reason = `stud check failed: ${checked.failure}`;
+        const offLattice =
+          report && instanceReference
+            ? this.offLatticeOf(pending, { report, instanceReference })
+            : (current?.offLattice ?? recorded?.offLattice ?? NO_OFF_LATTICE_PARTS);
         if (recorded) {
-          this.recordReport({ ...recorded, status: "check-failed", reason, report, studio });
+          this.recordReport({
+            ...recorded,
+            status: "check-failed",
+            reason,
+            report,
+            studio,
+            offLattice,
+          });
         }
         if (ours) {
-          const { instanceReference } = checked;
-          const offLattice =
-            report && instanceReference
-              ? this.offLatticeOf(pending, { report, instanceReference })
-              : current.offLattice;
           this.update({
             modelImport: { ...current, status: "check-failed", reason, report, studio, offLattice },
           });
