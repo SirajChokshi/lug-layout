@@ -2598,6 +2598,7 @@ export class Editor implements IEditor, IEditedWorld {
   async addImportedModel(
     file: LibraryImport,
     notice: ModelImportNotice,
+    forPlacement = true,
   ): Promise<ModelFileOutcome> {
     const id = importRef(file.sha256);
     const announced = notice === "announce";
@@ -2616,7 +2617,7 @@ export class Editor implements IEditor, IEditedWorld {
     } as const;
     if (announced) this.update({ modelImport: importing });
     try {
-      return await this.adoptImport(file, importing, announced);
+      return await this.adoptImport(file, importing, announced, forPlacement);
     } catch (error) {
       if (this.state.modelImport === importing) this.update({ modelImport: null });
       throw error;
@@ -2627,6 +2628,7 @@ export class Editor implements IEditor, IEditedWorld {
     file: LibraryImport,
     importing: ModelImportView,
     announced: boolean,
+    forPlacement: boolean,
   ): Promise<ModelFileOutcome> {
     const outcome = await this.catalog.addImported(file);
     switch (outcome.kind) {
@@ -2659,7 +2661,7 @@ export class Editor implements IEditor, IEditedWorld {
       case "checking": {
         await this.connectorTables.load(outcome.pending);
         this.remeasureTrains(outcome.pending);
-        this.studChecks.add(outcome.pending);
+        if (forPlacement) this.studChecks.add(outcome.pending);
         const checking: ModelImportView = {
           ...importing,
           ...listedAs(outcome.item),

@@ -233,7 +233,11 @@ export interface IEditedWorld extends IPlanSheetSource {
   validate(stored: StoredContents): ReadonlyArray<Issue>;
   load(stored: StoredContents): Promise<ReadonlyArray<Issue>>;
   reload(stored: StoredContents): Promise<ReadonlyArray<Issue>>;
-  addImportedModel(file: LibraryImport, notice: ModelImportNotice): Promise<ModelFileOutcome>;
+  addImportedModel(
+    file: LibraryImport,
+    notice: ModelImportNotice,
+    forPlacement?: boolean,
+  ): Promise<ModelFileOutcome>;
   prepareImportedModel(file: ImportedFile): void;
   frameSource(file: ImportedFile): Promise<FrameSource>;
   planContents(planId: string): Decoded<PlanContents>;
@@ -1016,7 +1020,9 @@ export class WorldSession implements IWorldSession {
       const found = this.importedFiles.get(sha256) ?? (await fileOf(sha256));
       if (!found) continue;
       const file = await this.numberedImport(found);
-      if ((await this.editedWorld().addImportedModel(file, "quiet")).kind === "refused") continue;
+      if ((await this.editedWorld().addImportedModel(file, "quiet", false)).kind === "refused") {
+        continue;
+      }
       this.importedFiles.set(sha256, file);
       if (keep) this.keptModels.add(sha256);
       if (found.number === undefined) numbered.push(file);

@@ -17066,6 +17066,45 @@ function trackNotHeld(piece: number): string {
   return `Train Track 9V Straight #${piece} isn't held: none of its anti-studs sits on a stud, and it doesn't stand on the bare table.`;
 }
 
+it("keeps a user's own imported model that was never placed in the library only, so reopening a world takes no stud-seat check and draws no plan issue for it even while its studs are still loading", async () => {
+  const repository = new MemoryRepository();
+  const first = await pierEditor(repository);
+  await placer(first.editor, first.backend)(BASEPLATE, 0, 0);
+  await first.editor.importModelFile({
+    name: "my-viaduct-pier.ldr",
+    bytes: new TextEncoder().encode(MY_PIER),
+  });
+  const mine = first.editor.snapshot().modelImport?.item ?? "";
+  const firstPlans = first.container.get(PLAN_SERVICE);
+  const { planId } = firstPlans.drawTable({ minX: -320, minZ: -320, maxX: 320, maxZ: 320 });
+  await vi.waitFor(() => expect(firstPlans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  await vi.waitFor(() => expect(first.editor.snapshot().world?.save).toBe("saved"));
+
+  let studs: StudsLandLaterImporter | null = null;
+  const { editor, container } = await pierEditor(repository, {
+    importer: (inThread) => {
+      studs = new StudsLandLaterImporter(inThread);
+      return studs;
+    },
+  });
+  const plans = container.get(PLAN_SERVICE);
+  await vi.waitFor(() => expect(plans.plans()).toHaveLength(1));
+  const reopened = plans.plans()[0]?.id ?? "";
+  await vi.waitFor(() => expect(plans.unmeasuredCount(reopened)).toBe(0), { timeout: 60_000 });
+  const whileLoading = {
+    studChecks: editor.snapshot().studChecks,
+    issues: planVerdict(plans, reopened),
+    listed: listedLabel(editor, mine),
+  };
+  (studs as StudsLandLaterImporter | null)?.release();
+
+  expect(whileLoading).toEqual({
+    studChecks: 0,
+    issues: { unmeasured: 0, unsupported: [], blocking: 0 },
+    listed: "my-viaduct-pier.ldr",
+  });
+});
+
 it("counts a reopened plan's raised track over a user's own pier as not measured yet, never as held, while the track's support parts and then the piers' stud seats load, and once they land gives each piece its real verdict: held on the user's pier, unsupported where its generated pier was taken away", async () => {
   const repository = new MemoryRepository();
   const first = await pierEditor(repository);
