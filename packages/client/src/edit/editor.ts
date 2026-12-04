@@ -8782,7 +8782,13 @@ export class Editor implements IEditor, IEditedWorld {
     });
     if (offLattice.length > 0) {
       const reason = `Kept as authored, off the stud grid: ${offLattice.join("; ")}.`;
-      const opened = { file: worldName, item: null, report: null, studio: null } as const;
+      const opened = {
+        file: worldName,
+        item: null,
+        report: null,
+        studio: null,
+        offLattice: NO_OFF_LATTICE_PARTS,
+      } as const;
       this.update({ modelImport: { ...opened, status: "opened", reason } });
     } else if (this.state.modelImport?.status === "opened") {
       this.update({ modelImport: null });
