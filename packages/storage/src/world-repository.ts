@@ -36,7 +36,13 @@ import {
   type WorldManifestV2,
 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
-import { deleteDatabase, openDatabase, requestResult, transactionDone } from "./indexed-db.ts";
+import {
+  deleteDatabase,
+  openDatabase,
+  openExistingDatabase,
+  requestResult,
+  transactionDone,
+} from "./indexed-db.ts";
 import type { PersistentStorage } from "./persistent-storage.ts";
 import { INDEXED_DB, PERSISTENT_STORAGE } from "./tokens.ts";
 import { readZip, writeStoredZip } from "./zip.ts";
@@ -302,7 +308,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
 
   async sheetSets(id: string): Promise<unknown> {
     if (!(await this.listed(id))) return undefined;
-    return this.withWorld(id, (db) =>
+    return this.withSheetSetStore(id, (db) =>
       requestResult(
         db.transaction(SHEET_SET_STORE).objectStore(SHEET_SET_STORE).get(SHEET_SET_KEY),
       ),
@@ -311,11 +317,24 @@ export class IndexedDbWorldRepository implements IWorldRepository {
 
   async putSheetSets(id: string, sets: unknown): Promise<void> {
     if (!(await this.listed(id))) return;
-    await this.withWorld(id, async (db) => {
+    await this.withSheetSetStore(id, async (db) => {
       const transaction = db.transaction(SHEET_SET_STORE, "readwrite");
       transaction.objectStore(SHEET_SET_STORE).put(sets, SHEET_SET_KEY);
       await transactionDone(transaction);
     });
+  }
+
+  private async withSheetSetStore<T>(
+    id: string,
+    use: (db: IDBDatabase) => Promise<T>,
+  ): Promise<T | undefined> {
+    const db = await openExistingDatabase(this.factory, worldDatabaseName(id));
+    if (db === null) return undefined;
+    try {
+      return db.objectStoreNames.contains(SHEET_SET_STORE) ? await use(db) : undefined;
+    } finally {
+      db.close();
+    }
   }
 
   private async withIndex<T>(use: (db: IDBDatabase) => Promise<T>): Promise<T> {
