@@ -101,6 +101,20 @@ function gapText({ element, set, line }: SetGap, colorName: ColorName): string {
   return `${pairText(element, colorName)} (set ${set} lists ${line.part} in ${colorText(element.ldrawColor, colorName)} ×${line.quantity}, which LDraw has no part for)`;
 }
 
+export class PlaceableElementCounts {
+  private readonly counted = new WeakMap<object, ElementCounts>();
+
+  known(placeable: object): ElementCounts | undefined {
+    return this.counted.get(placeable);
+  }
+
+  remember(placeable: object, result: RealElements, realSet: RealSetMatch | null): ElementCounts {
+    const counts = elementCounts(result, realSet);
+    this.counted.set(placeable, counts);
+    return counts;
+  }
+}
+
 export function describeRealElements(
   result: RealElements,
   colorName: ColorName,

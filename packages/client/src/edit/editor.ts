@@ -323,7 +323,7 @@ import { PlanFacts } from "./plan-facts.ts";
 import { RealElementsCheck, type RealElementsView } from "./real-elements-check.ts";
 import {
   describeRealElements,
-  elementCounts,
+  PlaceableElementCounts,
   type ElementCounts,
 } from "../plan/real-elements-text.ts";
 import {
@@ -2237,6 +2237,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly bridgedPieces = new Map<string, WorldBox>();
   private syncedSeatPieces: ReadonlyArray<SeatPiece> | null = null;
   private readonly realElements: RealElementsCheck;
+  private readonly elementCounts = new PlaceableElementCounts();
   private readonly factUpdates: PlacedModel[] = [];
   private factsQueued = false;
   private mappingRequested = false;
@@ -6657,8 +6658,13 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private elementCountsOf(placeable: Placeable): ElementCounts | null {
+    const known = this.elementCounts.known(placeable);
+    if (known) return known;
     const result = this.realElements.checked(placeable);
-    return result && elementCounts(result, this.catalog.realSetOf(placeable.group));
+    return (
+      result &&
+      this.elementCounts.remember(placeable, result, this.catalog.realSetOf(placeable.group))
+    );
   }
 
   private describeElements(ref: string): RealElementsDescription | null {

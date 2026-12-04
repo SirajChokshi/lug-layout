@@ -2047,13 +2047,20 @@ it("warns without blocking when a palette set's own inventory explains a never-p
     await place(`omr:${set}`, 4000, z);
   }
   await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const neverProduced = plans
+    .issues(planId)
+    .filter((issue) => issue.rule === "realElements")
+    .map((issue) => [issue.severity, blocksBuilding(issue), issue.message]);
+  const bothSets = plans.realSets(planId);
+  const rereadUnchanged = Object.is(plans.realSets(planId), bothSets);
+  editor.undo(0);
+  await vi.waitFor(() => expect(plans.realSets(planId)).toHaveLength(1), { timeout: 60_000 });
 
   expect({
-    neverProduced: plans
-      .issues(planId)
-      .filter((issue) => issue.rule === "realElements")
-      .map((issue) => [issue.severity, blocksBuilding(issue), issue.message]),
-    realSet: realSetsText(plans.realSets(planId)),
+    neverProduced,
+    realSet: realSetsText(bothSets),
+    rereadUnchanged,
+    afterUndo: realSetsText(plans.realSets(planId)),
   }).toEqual({
     neverProduced: [
       [
@@ -2069,6 +2076,8 @@ it("warns without blocking when a palette set's own inventory explains a never-p
     ],
     realSet:
       "2150-1 Train Station (1996) at stud 200, 100: 83 pieces aren't in set 2150-1; 4554-1 Metro Station (1991) at stud 200, 300: 63 pieces aren't in set 4554-1",
+    rereadUnchanged: true,
+    afterUndo: "2150-1 Train Station (1996) at stud 200, 100: 83 pieces aren't in set 2150-1",
   });
 }, 120_000);
 

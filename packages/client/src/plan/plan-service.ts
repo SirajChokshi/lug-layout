@@ -227,6 +227,7 @@ const AISLE_NOUN = "Aisle";
 const DRAWN_AISLE_SIDE: AisleSide = "crew";
 const HEX_COLOR_DIGITS_FROM = 1;
 const NO_SEAMS_MET: SeamTally = { joined: 0, butted: 0 };
+const NO_REAL_SETS: ReadonlyArray<PlanRealSet> = [];
 
 function tableSrgb(top: TableTop, types: ReadonlyArray<TableType>): number | null {
   const type = top.typeId === undefined ? undefined : types.find((t) => t.id === top.typeId);
@@ -404,6 +405,11 @@ export class PlanService implements IPlanService {
   private readonly deliver = (listener: () => void): void => listener();
   private readonly evaluation = new PlanEvaluation();
   private realSetOf: RealSetLookup | null = null;
+  private realSetsRead: ReadonlyArray<PlanRealSet> = NO_REAL_SETS;
+  private realSetsReadFor: RealSetLookup | null = null;
+  private realSetsReadIn: ReadonlyArray<PlanRegion> = [];
+  private realSetsReadPlan = "";
+  private realSetsReadAt = -1;
   private readonly unreadable = new Map<number, UnreadableBox>();
   private readonly uncheckedIssues = new Map<string, UncheckedIssues>();
   private readonly boxScratch = new Float64Array(BOX_STRIDE);
@@ -529,8 +535,17 @@ export class PlanService implements IPlanService {
 
   realSets(planId: string): ReadonlyArray<PlanRealSet> {
     const lookup = this.realSetOf;
-    if (lookup === null || this.evaluation.unchecked()) return [];
+    if (lookup === null || this.evaluation.unchecked()) return NO_REAL_SETS;
     const index = this.indexOf(planId);
+    const at = this.evaluation.issueVersion(index);
+    if (
+      lookup === this.realSetsReadFor &&
+      this.regions === this.realSetsReadIn &&
+      planId === this.realSetsReadPlan &&
+      at === this.realSetsReadAt
+    ) {
+      return this.realSetsRead;
+    }
     const rows = this.evaluation.rows;
     const sets: PlanRealSet[] = [];
     for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
@@ -538,6 +553,11 @@ export class PlanService implements IPlanService {
       const realSet = lookup(rows.refOf(row));
       if (realSet !== null) sets.push({ key: rows.keyOf(row), label: rows.labelOf(row), realSet });
     }
+    this.realSetsRead = sets;
+    this.realSetsReadFor = lookup;
+    this.realSetsReadIn = this.regions;
+    this.realSetsReadPlan = planId;
+    this.realSetsReadAt = at;
     return sets;
   }
 
