@@ -138,6 +138,7 @@ function ModelImportStatus({
           <ImportReportDetails
             report={view.report}
             studio={view.studio}
+            offLattice={view.offLattice}
             refused={view.status === "refused"}
           >
             <RealElementsRow view={view.realElements} />
@@ -265,6 +266,17 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
       {storageError !== null && (
         <p className="world-warning" data-storage="unavailable" title={storageError}>
           Storage unavailable
+        </p>
+      )}
+      {stored && snapshot.storageKept === "best-effort" && snapshot.placements > 0 && (
+        <p className="world-warning world-not-kept" data-storage="best-effort">
+          <span>
+            This browser can clear saved worlds when it runs low on space. Export a .brr.zip to keep
+            a copy.
+          </span>
+          <button type="button" onClick={onExport}>
+            Export this world before the browser clears it
+          </button>
         </p>
       )}
       {readOnly && (
