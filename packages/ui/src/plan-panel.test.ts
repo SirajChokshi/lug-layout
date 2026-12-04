@@ -72,6 +72,7 @@ function renderPanel(container: Container, held: HeldItemView | null = null): vo
       camera: container.get(EDITOR_CAMERA),
       editor: container.get(EDITOR),
       drawing: false,
+      drawingAisles: false,
       held,
       fillGridStuds: 8,
       plans: container.get(PLAN_SERVICE),
