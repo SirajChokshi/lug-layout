@@ -4614,12 +4614,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private addModelOwner(rows: TrackIssueRows, issue: number, model: TrackOwner): void {
     const { handle, placeable, box } = model;
     if (this.ownsModel(rows, issue, handle)) return;
+    const named = handle.name;
     const owner = rows.addOwner(
       issue,
-      handle.name === null ? LABEL_AT : LABEL_NAMED,
-      handle.name ?? placeable.label,
+      named === null ? LABEL_AT : LABEL_NAMED,
+      placeable.label,
       handle.slot,
     );
+    if (named !== null) rows.ownerLabelBase[owner] = named;
     rows.ownerChunkKey[owner] = handle.chunkKey;
     rows.ownerLabelA[owner] = handle.x;
     rows.ownerLabelB[owner] = handle.z;
