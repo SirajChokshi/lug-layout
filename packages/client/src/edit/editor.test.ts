@@ -8270,7 +8270,8 @@ it("records a failed import's off-lattice list from its own report, not a later 
   const later = await snapshotWhen(
     editor,
     (snapshot) =>
-      snapshot.modelImport?.item !== failingItem && (snapshot.modelImport?.offLattice.length ?? 0) > 0,
+      snapshot.modelImport?.item !== failingItem &&
+      (snapshot.modelImport?.offLattice.length ?? 0) > 0,
   );
   const laterOffLattice = later.modelImport?.offLattice;
   expect(laterOffLattice?.length ?? 0).toBeGreaterThan(0);
