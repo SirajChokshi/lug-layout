@@ -59,7 +59,12 @@ import {
   trackIssue,
   TrackIssueRows,
 } from "./track-issue-rows.ts";
-import { unloadedInRoom, unloadedIssue, type UnloadedPoint } from "./unloaded-placements.ts";
+import {
+  pointInRoom,
+  unloadedInRoom,
+  unloadedIssue,
+  type UnloadedPoint,
+} from "./unloaded-placements.ts";
 import type { TrackOutline } from "./track-outline.ts";
 
 type RunOf = (row: number) => ReadonlyArray<TrackOutline> | null;
@@ -478,7 +483,14 @@ export class PlanEvaluation {
   }
 
   unloadedCount(region: number): number {
-    return unloadedInRoom(this.state(region).ctx.room, this.unloaded).length;
+    const { room } = this.state(region).ctx;
+    const unloaded = this.unloaded;
+    let count = 0;
+    for (let i = 0; i < unloaded.length; i++) {
+      const point = unloaded[i];
+      if (point !== undefined && pointInRoom(room, point.x, point.z)) count++;
+    }
+    return count;
   }
 
   setUnloaded(points: ReadonlyArray<UnloadedPoint>): void {
