@@ -278,7 +278,7 @@ mod tests {
     use crate::plugin::{LayoutPlugin, PluginRefusal};
     use crate::shapes::{Section, Shape};
     use crate::turn::QuarterTurn;
-    use crate::units::SIXTEENTHS_PER_LDU;
+    use crate::units::{SIXTEENTHS_PER_LDU, STUD_LDU};
     use brick_plugin::{Described, Descriptor, PluginId, Registry};
 
     struct FacingHoles {
@@ -610,7 +610,7 @@ mod tests {
                 (-3..2).flat_map(move |z| {
                     QuarterTurn::ALL
                         .into_iter()
-                        .map(move |turn| LatticePose::new(x * 20, z * 20, 0, turn))
+                        .map(move |turn| LatticePose::new(x * STUD_LDU, z * STUD_LDU, 0, turn))
                 })
             })
             .collect();
