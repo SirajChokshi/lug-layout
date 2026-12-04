@@ -74,3 +74,29 @@ test("a set the palette doesn't carry is found by its number and refused unless 
   expect(wagons.status, wagons.text).toBe("placeable");
   expect(wagons.item).toMatch(IMPORT_REF);
 });
+
+test("the Sets tab browses a theme and a part of it with no query, says which sets have no LDraw model, and with only sets that have a model hides and counts the rest", async ({
+  page,
+}) => {
+  await EditorPage.open(page);
+  const palette = page.locator(".palette");
+  await palette.locator('[role="tab"][data-filter="sets"]').click();
+  const theme = palette.locator('[data-set-filter="theme"]');
+  await expect(theme.locator('option[value="Train"]')).toHaveCount(1);
+  await theme.selectOption("Train");
+  await palette.locator('[data-set-filter="subtheme"]').selectOption("9V");
+  const sets = palette.locator(".palette-results [data-omr-set]");
+  const unmodelled = palette.locator('.palette-results [data-omr-set][data-modelled="false"]');
+  await expect(sets.first()).toBeVisible();
+  const tags = await sets.locator(".palette-tag").allTextContents();
+  expect(new Set(tags)).toEqual(new Set(["Train › 9V"]));
+  await expect(unmodelled.first().locator('[data-badge="no-model"]')).toBeVisible();
+
+  await palette.locator('[data-set-filter="modelled"]').check();
+  await expect(unmodelled).toHaveCount(0);
+  const hidden = palette.locator("[data-sets-without-model]");
+  expect(Number(await hidden.getAttribute("data-sets-without-model"))).toBeGreaterThan(0);
+  await hidden.locator("button").click();
+  await expect(unmodelled.first()).toBeVisible();
+  await expect(hidden).toHaveCount(0);
+});

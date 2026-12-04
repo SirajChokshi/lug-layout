@@ -105,6 +105,7 @@ export interface CatalogItemView {
   readonly numbered?: NumberedName;
   readonly officialSet?: true;
   readonly listing?: CatalogListing;
+  readonly theme?: ReadonlyArray<string>;
 }
 
 export interface SkippedCatalogModel {
@@ -203,6 +204,7 @@ interface CatalogSlot {
 interface ImportNaming {
   readonly label: string;
   readonly officialSet: boolean;
+  readonly theme?: ReadonlyArray<string>;
 }
 
 interface ResolvedListing {
@@ -212,6 +214,7 @@ interface ResolvedListing {
   readonly numbered: NumberedName | null;
   readonly officialSet: boolean;
   readonly listing?: CatalogListing;
+  readonly theme?: ReadonlyArray<string>;
 }
 
 interface SkippedModel extends SkippedCatalogModel {
@@ -381,6 +384,7 @@ function lazySlot(
       listedUnder: null,
       customParts: 0,
       shelf,
+      ...(entry.set?.theme === undefined ? {} : { theme: entry.set.theme }),
     },
     model: entry.name,
     credit: { name: entry.name, source: entry.source, sections: entry.sections },
@@ -855,7 +859,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return this.loader.loadOmrSets(OMR_SETS_LOD).then(
       (sets) => {
         const pinned = sets === null ? null : pinnedOmrModel(sets, file.sha256);
-        return pinned === null ? asFile : { label: omrModelLabel(pinned), officialSet: true };
+        if (pinned === null) return asFile;
+        return { label: omrModelLabel(pinned), officialSet: true, theme: pinned.set.theme };
       },
       () => asFile,
     );
@@ -942,6 +947,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       ...(listing.listing === undefined ? {} : { listing: listing.listing }),
       ...(numbered === null ? {} : { numbered }),
       ...(listing.officialSet ? { officialSet: true } : {}),
+      ...(listing.theme === undefined ? {} : { theme: listing.theme }),
     };
     const slot = { ...plain, view };
     this.slots.push(slot);
@@ -974,6 +980,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
           ? null
           : { name: label, number: file.number, ...(author === "" ? {} : { author }) },
       officialSet: naming.officialSet,
+      ...(naming.theme === undefined ? {} : { theme: naming.theme }),
     });
     switch (facts.kind) {
       case "file":

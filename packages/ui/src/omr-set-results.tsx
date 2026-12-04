@@ -89,10 +89,16 @@ export function OmrSetRow({
         {set.name}
       </span>
       <span className="palette-result-meta">
-        <span className="palette-tag">{set.theme.at(-1)}</span>
+        <span className="palette-tag">{set.theme.join(" › ")}</span>
         <span>{set.year}</span>
         <span>{integer.format(set.parts)} parts</span>
-        {main && <span>{loading(main)}</span>}
+        {main ? (
+          <span>{loading(main)}</span>
+        ) : (
+          <span className="part-badge" data-badge="no-model">
+            no LDraw model
+          </span>
+        )}
       </span>
     </>
   );
@@ -105,6 +111,7 @@ export function OmrSetRow({
       ref={rowRef}
       className="palette-result library-part"
       data-omr-set={set.number}
+      data-modelled={main !== undefined}
       data-highlighted={highlighted}
       aria-selected={highlighted}
       role="option"
