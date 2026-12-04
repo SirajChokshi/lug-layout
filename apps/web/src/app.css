@@ -2391,6 +2391,10 @@ footer a {
   cursor: pointer;
 }
 
+.train-tag-hit {
+  fill: transparent;
+}
+
 .train-tag-text {
   fill: var(--text-secondary);
   font-size: var(--text-body);

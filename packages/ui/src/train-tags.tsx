@@ -7,12 +7,14 @@ import {
   type ITrainPlay,
   type PlayTrainView,
 } from "@brr/client";
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { placedLabel, type PlacedLabel } from "./scene-labels.tsx";
 import { usePlaySnapshot } from "./use-play.ts";
 
 const TAG_RISE_PX = 34;
 const TAG_LABEL_CHARACTERS = 26;
+const TAG_HIT_MIN_PX = 28;
+const TAG_HIT_PADDING_PX = 6;
 
 function placeTags(
   play: ITrainPlay,
@@ -67,6 +69,20 @@ function Tag({
   readonly train: PlayTrainView;
   readonly driven: boolean;
 }) {
+  const textRef = useRef<SVGTextElement>(null);
+  const hitRef = useRef<SVGRectElement>(null);
+  const label = `${driven ? "▸ " : ""}${shortName(train)} · ${speedText(train)}`;
+  useLayoutEffect(() => {
+    const text = textRef.current;
+    const hit = hitRef.current;
+    if (!text || !hit) return;
+    const box = text.getBBox();
+    const height = Math.max(box.height + 2 * TAG_HIT_PADDING_PX, TAG_HIT_MIN_PX);
+    hit.setAttribute("x", String(box.x - TAG_HIT_PADDING_PX));
+    hit.setAttribute("y", String(box.y + box.height / 2 - height / 2));
+    hit.setAttribute("width", String(box.width + 2 * TAG_HIT_PADDING_PX));
+    hit.setAttribute("height", String(height));
+  });
   return (
     <g
       className="train-tag"
@@ -80,9 +96,9 @@ function Tag({
       onClick={() => play.chooseDriven(train.index)}
     >
       <title>{driven ? `Driving ${trainName(train)}` : `Click to drive ${trainName(train)}`}</title>
-      <text className="train-tag-text" textAnchor="middle">
-        {driven ? "▸ " : ""}
-        {shortName(train)} · {speedText(train)}
+      <rect ref={hitRef} className="train-tag-hit" />
+      <text ref={textRef} className="train-tag-text" textAnchor="middle">
+        {label}
       </text>
     </g>
   );
