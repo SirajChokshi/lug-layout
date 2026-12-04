@@ -322,10 +322,7 @@ function dragView(drag: TrackDragView, fit: TableFitCounts): Omit<HintView, "hin
           fit,
         );
       }
-      return withTableFit(
-        { tone: "track", title, detail: smartDetail(null, lifted, noFit) },
-        fit,
-      );
+      return withTableFit({ tone: "track", title, detail: smartDetail(null, lifted, noFit) }, fit);
     default: {
       const unhandled: never = drag.closure;
       throw new Error(`unhandled closure ${String(unhandled)}`);
