@@ -9,7 +9,6 @@ import {
   issueTally,
   issueTallyText,
   lduFromMm,
-  freeTableName,
   notMadeReach,
   notMadeSummary,
   placedTableCounts,
@@ -51,9 +50,7 @@ import { usePlanVersion } from "./use-plan-version.ts";
 import { useSettledText } from "./use-settled-text.ts";
 
 const DEFAULT_ROOM_MM = { width: 4000, depth: 3000 } as const;
-const DEFAULT_TABLE: MmRect = { x: 800, z: 800, width: 2400, depth: 1200 };
 const DEFAULT_OBSTACLE: MmRect = { x: 0, z: 0, width: 400, depth: 400 };
-const DEFAULT_AISLE: MmRect = { x: 0, z: 0, width: 1200, depth: 1200 };
 const FOLDED_PAST = 8;
 const VERDICT_HOLD_MS = 1000;
 
@@ -501,6 +498,16 @@ const TableRow = memo(function TableRow({
   );
 });
 
+const ADD_TABLE_HINT =
+  "Adds one the size of the last, beside it in the room. Or draw tables on the plan (B).";
+const ADD_TABLE_FLOOR_FULL =
+  "No free spot on the room's floor for a table this size. Add a room, or draw tables on the plan (B).";
+
+interface FloorFull {
+  readonly planId: string;
+  readonly tables: number;
+}
+
 function TablesEditor({
   editor,
   drawing,
@@ -518,6 +525,13 @@ function TablesEditor({
   readonly tops: ReadonlyArray<TableTop>;
   readonly plans: IPlanService;
 }) {
+  const [floorFull, setFloorFull] = useState<FloorFull | null>(null);
+  const tables = plan.footprint.tables.length;
+  const refused = floorFull?.planId === plan.id && floorFull.tables === tables;
+  const addTable = () => {
+    const added = plans.addNextTable(plan.id);
+    setFloorFull(added === null ? { planId: plan.id, tables } : null);
+  };
   return (
     <section className="plan-section">
       <h3>Tables</h3>
@@ -546,19 +560,12 @@ function TablesEditor({
           />
         ))}
       </PlanItems>
-      <button
-        type="button"
-        data-action="add-table"
-        onClick={() =>
-          plans.addTable(plan.id, {
-            name: freeTableName(plan.footprint.tables),
-            rect: DEFAULT_TABLE,
-            heightMm: plan.footprint.tables[0]?.heightMm ?? DEFAULT_TABLE_HEIGHT_MM,
-          })
-        }
-      >
+      <button type="button" data-action="add-table" onClick={addTable}>
         Add table
       </button>
+      <p className="plan-meta" data-add-table-hint aria-live="polite" data-refused={refused}>
+        {refused ? ADD_TABLE_FLOOR_FULL : ADD_TABLE_HINT}
+      </p>
     </section>
   );
 }
@@ -785,6 +792,7 @@ function VenueSection<L extends VenueList, T extends string>({
   nouns,
   newItem,
   choice,
+  action,
 }: {
   readonly plan: PlanRegion;
   readonly plans: IPlanService;
@@ -793,8 +801,9 @@ function VenueSection<L extends VenueList, T extends string>({
   readonly title: string;
   readonly noun: string;
   readonly nouns: string;
-  readonly newItem: (name: string) => VenueInput<L>;
+  readonly newItem?: (name: string) => VenueInput<L>;
   readonly choice?: VenueChoice<L, T>;
+  readonly action?: ReactNode;
 }) {
   const ids = useId();
   return (
@@ -845,13 +854,18 @@ function VenueSection<L extends VenueList, T extends string>({
           </div>
         ))}
       </PlanItems>
-      <button
-        type="button"
-        data-action={`add-${list}`}
-        onClick={() => plans.addVenueItem(plan.id, list, newItem(`${noun} ${items.length + 1}`))}
-      >
-        Add {noun.toLowerCase()}
-      </button>
+      {action ??
+        (newItem && (
+          <button
+            type="button"
+            data-action={`add-${list}`}
+            onClick={() =>
+              plans.addVenueItem(plan.id, list, newItem(`${noun} ${items.length + 1}`))
+            }
+          >
+            Add {noun.toLowerCase()}
+          </button>
+        ))}
     </section>
   );
 }
@@ -859,9 +873,13 @@ function VenueSection<L extends VenueList, T extends string>({
 function VenueEditors({
   plan,
   plans,
+  editor,
+  drawingAisles,
 }: {
   readonly plan: PlanRegion;
   readonly plans: IPlanService;
+  readonly editor: IEditor;
+  readonly drawingAisles: boolean;
 }) {
   const { rooms, obstacles, aisles, roomWidthMm, roomDepthMm } = plan.footprint;
   return (
@@ -900,7 +918,16 @@ function VenueEditors({
         title="Aisles"
         noun="Aisle"
         nouns="aisles"
-        newItem={(name) => ({ name, rect: DEFAULT_AISLE, side: "crew" as const })}
+        action={
+          <button
+            type="button"
+            data-action="draw-aisles"
+            aria-pressed={drawingAisles}
+            onClick={() => editor.armAisles(!drawingAisles)}
+          >
+            {drawingAisles ? "Done drawing aisles" : "Draw aisles"}
+          </button>
+        }
         choice={{
           label: "Side",
           options: AISLE_SIDES,
@@ -1336,10 +1363,12 @@ function ActivePlan({
   plan,
   readOnly,
   armedType,
+  drawingAisles,
 }: {
   readonly camera: IEditorCamera;
   readonly editor: IEditor;
   readonly drawing: boolean;
+  readonly drawingAisles: boolean;
   readonly held: HeldItemView | null;
   readonly fillGridStuds: number;
   readonly plans: IPlanService;
@@ -1420,7 +1449,7 @@ function ActivePlan({
           tops={plans.regionView(plan.id).tables}
           plans={plans}
         />
-        <VenueEditors plan={plan} plans={plans} />
+        <VenueEditors plan={plan} plans={plans} editor={editor} drawingAisles={drawingAisles} />
       </PlanEdits>
       <PrintSheets editor={editor} sheets={sheets} sheetSets={sheetSets} plan={plan} />
     </>
@@ -1501,10 +1530,12 @@ export function PlanPanel({
   ready,
   readOnly,
   armedType,
+  drawingAisles,
 }: {
   readonly camera: IEditorCamera;
   readonly editor: IEditor;
   readonly drawing: boolean;
+  readonly drawingAisles: boolean;
   readonly held: HeldItemView | null;
   readonly fillGridStuds: number;
   readonly plans: IPlanService;
@@ -1570,6 +1601,7 @@ export function PlanPanel({
           plan={active}
           readOnly={readOnly}
           armedType={armedType}
+          drawingAisles={drawingAisles}
         />
       ) : (
         <>

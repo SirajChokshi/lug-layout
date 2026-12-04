@@ -37,6 +37,8 @@ export interface HoverRefusalHit {
   readonly placed: PlacedModelView;
   readonly part: string;
   readonly partLabel: string;
+  readonly wholeModel: boolean;
+  readonly hasCopies: boolean;
   readonly cellX: number;
   readonly cellZ: number;
   readonly placedBottomLdu: number;
@@ -80,6 +82,11 @@ export interface PlacementHover {
   readonly turnSettled: boolean;
   readonly trackEnds: number;
   readonly trackJoins: number;
+}
+
+export interface LeftJoinView {
+  readonly placed: PlacedModelView;
+  readonly joints: number;
 }
 
 export type CarriedTrackJoins = Pick<PlacementHover, "trackEnds" | "trackJoins">;
