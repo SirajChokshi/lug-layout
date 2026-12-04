@@ -18,7 +18,7 @@ use brick_compile::cover::{CoverShard, ModelCover};
 use brick_compile::glb::{self, UintArray};
 use brick_compile::glyph::Glyph;
 use brick_compile::inline::compare_inline_part;
-use brick_compile::lattice::ModelLattice;
+use brick_compile::lattice::{LatticeError, ModelLattice};
 use brick_compile::ldraw::{parse as parse_ldraw, Header};
 use brick_compile::model::{
     bake_model_with, submodel_index, AuthoredColumns, BakeOptions, ModelInstance, RationalText,
@@ -184,6 +184,14 @@ fn cover_json(cover: &ModelCover) -> Value {
         "visibleBits": cover.visible_bits(),
         "cells": cells,
     })
+}
+
+fn seated_submodel_matrices(mut matrices: Vec<f64>, offset: [f64; 2]) -> Vec<f64> {
+    for matrix in matrices.as_chunks_mut::<12>().0 {
+        matrix[3] += offset[0];
+        matrix[11] += offset[1];
+    }
+    matrices
 }
 
 fn bake_color(entry: &Value) -> Option<u64> {
@@ -933,8 +941,6 @@ fn run(args: &Args) -> Result<(), String> {
             instance_parts.push(local);
             instance_global_parts.push(index);
             instance_colors.push(instance.color);
-            instance_matrices.extend(instance.matrix.m.map(|v| v as f32));
-            part_transforms.extend(instance.matrix.m);
             of_part.push(submodel_index(instance.submodel));
         }
         let mut faces_of_part: HashMap<usize, Vec<PartFace>> = HashMap::new();
@@ -955,19 +961,32 @@ fn run(args: &Args) -> Result<(), String> {
             .iter()
             .map(|index| faces_of_part[index].as_slice())
             .collect();
+        let drawn_shapes: Vec<&LatticeShape> = instance_global_parts
+            .iter()
+            .map(|&index| &shapes[index])
+            .collect();
+        let seated = baker
+            .seated(&drawn, &drawn_shapes)
+            .map_err(|e| format!("{file}: {e}"))?;
+        let lattice = match seated.seating.lattice {
+            Ok(lattice) => Some(lattice),
+            Err(LatticeError::NoIntegerPhase) => None,
+            Err(error) => return Err(format!("{file}: {}", BakeError::Lattice(error))),
+        };
+        let drawn = seated.instances.into_owned();
+        let seat_offset = lattice
+            .as_ref()
+            .map_or([0.0, 0.0], |lattice| lattice.seat_offset);
+        for instance in &drawn {
+            instance_matrices.extend(instance.matrix.m.map(|v| v as f32));
+            part_transforms.extend(instance.matrix.m);
+        }
         let vehicles: Vec<Value> = baker
             .vehicles(&drawn, &drawn_faces, &rails)
             .map_err(|e| format!("{file}: {e}"))?
             .iter()
             .map(vehicle_json)
             .collect();
-        let drawn_shapes: Vec<&LatticeShape> = instance_global_parts
-            .iter()
-            .map(|&index| &shapes[index])
-            .collect();
-        let lattice = baker
-            .lattice(&drawn, &drawn_shapes)
-            .map_err(|e| format!("{file}: {e}"))?;
         let total_studs = baker
             .stud_total(&drawn, &drawn_shapes)
             .map_err(|e| format!("{file}: {e}"))?;
@@ -1024,6 +1043,9 @@ fn run(args: &Args) -> Result<(), String> {
                 if lattice.framed {
                     value["framed"] = json!(true);
                 }
+                if lattice.seat_offset != [0.0, 0.0] {
+                    value["seatOffset"] = json!(lattice.seat_offset);
+                }
                 value
             }
             None => Value::Null,
@@ -1049,7 +1071,7 @@ fn run(args: &Args) -> Result<(), String> {
             "partTransforms": part_transforms,
             "submodels": {
                 "parent": baked.submodel_parents(),
-                "matrices": baked.submodel_matrices(),
+                "matrices": seated_submodel_matrices(baked.submodel_matrices(), seat_offset),
                 "ofPart": of_part,
             },
             "vehicles": vehicles,

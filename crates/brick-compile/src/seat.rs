@@ -1,4 +1,4 @@
-use crate::lattice::{model_lattice, LatticeError, LatticeInstance, ModelLattice};
+use crate::lattice::{model_lattice_by, LatticeError, LatticeInstance, ModelLattice, StudPhases};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StudIntrusion {
@@ -66,8 +66,16 @@ pub trait SeatProbe {
 }
 
 pub fn seat(instances: &[LatticeInstance], probe: &impl SeatProbe) -> Seating {
+    seat_by(instances, StudPhases::Exact, probe)
+}
+
+pub fn seat_by(
+    instances: &[LatticeInstance],
+    phases: StudPhases,
+    probe: &impl SeatProbe,
+) -> Seating {
     let mut refused_frames = Vec::new();
-    let lattice = model_lattice(instances, |phase, floor_y| {
+    let lattice = model_lattice_by(instances, phases, |phase, floor_y| {
         let seats = probe.seats(phase, floor_y);
         if !seats {
             refused_frames.push((phase, floor_y));

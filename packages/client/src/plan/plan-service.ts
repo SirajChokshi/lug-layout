@@ -133,6 +133,8 @@ export interface IPlanService {
   customParts(planId: string): number;
   unloadedCount(planId: string): number;
   setUnloaded(points: ReadonlyArray<UnloadedPoint>): void;
+  leftOutCount(planId: string): number;
+  setLeftOut(points: ReadonlyArray<UnloadedPoint>): void;
   seamTally(planId: string): SeamTally;
   contains(planId: string, row: number): boolean;
   containsBox(planId: string, box: WorldBox): boolean;
@@ -467,6 +469,18 @@ export class PlanService implements IPlanService {
     evaluation.resetChanges();
     const before = evaluation.version;
     evaluation.setUnloaded(points);
+    if (evaluation.version !== before) this.afterChange(false);
+  }
+
+  leftOutCount(planId: string): number {
+    return this.evaluation.leftOutCount(this.indexOf(planId));
+  }
+
+  setLeftOut(points: ReadonlyArray<UnloadedPoint>): void {
+    const evaluation = this.evaluation;
+    evaluation.resetChanges();
+    const before = evaluation.version;
+    evaluation.setLeftOut(points);
     if (evaluation.version !== before) this.afterChange(false);
   }
 

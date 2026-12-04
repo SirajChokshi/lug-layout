@@ -182,6 +182,7 @@ class BaseplateWorld implements IEditedWorld {
       notes: [],
       groups: this.groups,
       unresolved: [],
+      leftOut: [],
     };
   }
 

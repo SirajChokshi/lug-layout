@@ -302,6 +302,8 @@ const HELPER_DEADLINE_PER_PRIMARY_MS = 4;
 const HELPER_DEADLINE_SLACK_MS = 5_000;
 const FETCH_CONCURRENCY = 16;
 const MATRIX_FLOATS = 12;
+const MATRIX_TRANSLATION_X = 3;
+const MATRIX_TRANSLATION_Z = 11;
 const UNCACHED_GLYPH: CachedGlyph = { glyph: null, keep: async () => undefined };
 
 function bitCount(word: number): number {
@@ -633,7 +635,7 @@ export class ModelImportEngine {
       if (loads === null) return;
       const { report, ...shape } = assembled.result;
       onPlaced({
-        ...shape,
+        ...seatedShape(shape, placement),
         sections: report.sections,
         connectors: loadedConnectors(loads),
         refusedConnectorRecords: refusedRecords(shape.partIds, loads),
@@ -655,7 +657,7 @@ export class ModelImportEngine {
     const bakedAt = this.now();
     const placedAt = baked.placedAt ?? bakedAt;
     return {
-      ...assembled.result,
+      ...seatedShape(assembled.result, baked.bake),
       connectors,
       bake: baked.bake,
       track,
@@ -1058,7 +1060,11 @@ export class ModelImportEngine {
       const placedAt = this.now();
       const primaryCover =
         placement.status === "baked"
-          ? this.compiler.bake(primaryCoverRequest, library, records)
+          ? this.compiler.bake(
+              { ...primaryCoverRequest, ...seatOffsetOf(placement) },
+              library,
+              records,
+            )
           : null;
       const deadlineMs =
         HELPER_DEADLINE_PER_PRIMARY_MS * (this.now() - primaryStarted) + HELPER_DEADLINE_SLACK_MS;
@@ -1511,6 +1517,37 @@ function assemble(
       compiled,
     },
   };
+}
+
+function translatedRows<Rows extends Float32Array | Float64Array>(
+  rows: Rows,
+  [x, z]: readonly [number, number],
+): Rows {
+  const moved = rows.slice() as Rows;
+  for (let o = 0; o < moved.length; o += MATRIX_FLOATS) {
+    moved[o + MATRIX_TRANSLATION_X] = (moved[o + MATRIX_TRANSLATION_X] ?? 0) + x;
+    moved[o + MATRIX_TRANSLATION_Z] = (moved[o + MATRIX_TRANSLATION_Z] ?? 0) + z;
+  }
+  return moved;
+}
+
+function seatedShape<Shape extends Pick<ImportResult, "matrices" | "partTransforms" | "submodels">>(
+  shape: Shape,
+  bake: { readonly lattice: { readonly seatOffset: readonly [number, number] } | null } | null,
+): Shape {
+  const offset = bake?.lattice?.seatOffset;
+  if (offset === undefined || (offset[0] === 0 && offset[1] === 0)) return shape;
+  return {
+    ...shape,
+    matrices: translatedRows(shape.matrices, offset),
+    partTransforms: translatedRows(shape.partTransforms, offset),
+    submodels: { ...shape.submodels, matrices: translatedRows(shape.submodels.matrices, offset) },
+  };
+}
+
+function seatOffsetOf(baked: BakedModel): Pick<BakeInputs, "seatOffset"> {
+  const offset = baked.lattice?.seatOffset;
+  return offset === undefined || (offset[0] === 0 && offset[1] === 0) ? {} : { seatOffset: offset };
 }
 
 function compiledGlb(

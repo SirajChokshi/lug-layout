@@ -4,7 +4,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use brick_compile::bake::{known_parts, KeptParts, LatticeShape, ModelBaker, RecordShelf};
+use brick_compile::bake::{
+    known_parts, translated, KeptParts, LatticeShape, ModelBaker, RecordShelf,
+};
 use brick_compile::bluebrick::read_bbm;
 use brick_compile::compile::rolling_mode_from_studs;
 use brick_compile::cover::{CoverShard, ModelCover};
@@ -87,6 +89,7 @@ struct BakeInputs<'a> {
     shard: CoverShard,
     faces: Option<DrawnFaces>,
     glyph: bool,
+    seat_offset: Option<[f64; 2]>,
 }
 
 struct PartGlyphs {
@@ -279,6 +282,7 @@ impl Session {
                 keep_parts,
                 omr_authoring_identification,
                 glyph,
+                seat_offset,
             } => {
                 let drawn = drawn_instances(
                     &request.text("source")?,
@@ -302,6 +306,7 @@ impl Session {
                     shard: shard.map_or(Ok(CoverShard::WHOLE), |shard| shard.cover())?,
                     faces,
                     glyph: *glyph,
+                    seat_offset: *seat_offset,
                 };
                 let decoded = std::mem::take(&mut self.decoded_since_bake);
                 let offered = self.offered_references();
@@ -769,6 +774,22 @@ fn bake_drawn(
         .iter()
         .map(|instance| &shapes[instance.part.as_str()].1)
         .collect();
+    let latticing = Instant::now();
+    let seated = inputs.faces.as_ref().map(|_| {
+        baker
+            .seated(drawn, &drawn_shapes)
+            .map_err(|error| error.to_string())
+    });
+    let seated_lattice_ms = ms(latticing.elapsed());
+    let moved_for_visibility = match (&seated, inputs.seat_offset) {
+        (None, Some(offset)) => Some(translated(drawn, offset)),
+        _ => None,
+    };
+    let drawn: &[ModelInstance] = match (&seated, &moved_for_visibility) {
+        (Some(Ok(seated)), _) => &seated.instances,
+        (_, Some(moved)) => moved,
+        _ => drawn,
+    };
     let (glyph, glyph_issue) = placed_glyph(
         body,
         inputs.glyph.then(|| {
@@ -802,16 +823,21 @@ fn bake_drawn(
         };
         return Ok((reply, baker.keep()));
     };
-    let latticing = Instant::now();
-    let (lattice, lattice_issue, seat_refusals) = match baker.seating(drawn, &drawn_shapes) {
-        Ok(seating) => (
-            seating.lattice.as_ref().ok().cloned(),
-            seating.issue(),
-            seating.refused.iter().map(SeatRefusal::from).collect(),
+    let (lattice, lattice_issue, seat_refusals) = match &seated {
+        Some(Ok(seated)) => (
+            seated.seating.lattice.as_ref().ok().cloned(),
+            seated.seating.issue(),
+            seated
+                .seating
+                .refused
+                .iter()
+                .map(SeatRefusal::from)
+                .collect(),
         ),
-        Err(error) => (None, Some(error.to_string()), Vec::new()),
+        Some(Err(error)) => (None, Some(error.clone()), Vec::new()),
+        None => (None, None, Vec::new()),
     };
-    phases.lattice_ms = ms(latticing.elapsed());
+    phases.lattice_ms = seated_lattice_ms;
     let covering = Instant::now();
     let cover = baker
         .cover(drawn, lattice.as_ref(), inputs.shard)

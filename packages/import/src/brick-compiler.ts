@@ -126,6 +126,7 @@ export interface BakeInputs {
   readonly keepParts?: boolean;
   readonly omrAuthoringIdentification?: boolean;
   readonly glyph?: boolean;
+  readonly seatOffset?: readonly [number, number];
 }
 
 export interface VisibilityBakeRequest extends BakeInputs {
@@ -204,6 +205,7 @@ function faceSegments(faces: BakeFaces): Segments {
   };
 }
 
+const UNMOVED: readonly [number, number] = [0, 0];
 const HEADER_LENGTH_BYTES = 4;
 const utf8 = new TextEncoder();
 
@@ -283,6 +285,7 @@ function bakedModel(header: CompilerBaked, body: Uint8Array): BakedModel {
             aabbMin: lattice.aabb.min,
             aabbMax: lattice.aabb.max,
             framed: lattice.framed === true,
+            seatOffset: lattice.seatOffset ?? UNMOVED,
           },
     latticeIssue: header.latticeIssue ?? null,
     seatRefusals: header.seatRefusals ?? [],

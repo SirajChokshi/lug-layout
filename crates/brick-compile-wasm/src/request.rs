@@ -99,6 +99,8 @@ pub enum Operation {
         omr_authoring_identification: bool,
         #[serde(default)]
         glyph: bool,
+        #[serde(default)]
+        seat_offset: Option<[f64; 2]>,
     },
 }
 
