@@ -447,6 +447,8 @@ export {
   placedOutlineInto,
   poseLdu,
   rotateOutline,
+  rotateOutlineInto,
+  rotateOutlineOffsetInto,
   studlessTopBlocker,
   studlessTopOf,
   type PlacementFrame,
@@ -478,8 +480,10 @@ export {
   type BomLine,
   type PartSink,
 } from "./bom/bom-counter.ts";
+export { ChunkQueryCache } from "./chunk-query-cache.ts";
 export {
   countPlacements,
+  PlacedCounts,
   regionHolds,
   type PlacementContents,
   type PlacementRegion,
@@ -490,6 +494,7 @@ export {
   resolveLines,
   toCatalog,
   type CatalogBom,
+  type StickerFold,
   type CatalogLine,
   type CatalogSystem,
   type ColorCrosswalkEntry,
@@ -567,6 +572,7 @@ export { SnapMating, type MateFreedom } from "./connect/mating.ts";
 export {
   ModelConnectors,
   NO_INSTANCE,
+  offLatticeInstances,
   REGION_FLOATS,
   REGION_MAX_X,
   REGION_MAX_Y,
