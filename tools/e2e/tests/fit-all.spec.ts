@@ -136,19 +136,24 @@ async function run(cab: Locator, page: Page): Promise<void> {
   await expect.poll(async () => Number(await cab.getAttribute("data-speed"))).toBeGreaterThan(0);
 }
 
-test("Fit all while a train runs stops following it, so the whole layout stays framed as the train goes round, and ticking Follow follows again", async ({
+test("Fit all while a train runs leaves Follow as it was: on stays on, and off stays off with the whole layout framed as the train goes round, until ticking Follow follows again", async ({
   page,
 }) => {
   const { cab, follow } = await trainLoopInPlay(page);
   await run(cab, page);
   await expect(follow).toBeChecked();
   const camera = page.locator("#camera-state");
+  const fitAll = page.locator('[data-action="fit-all"]');
 
-  await page.locator('[data-action="fit-all"]').click();
-  await expect(follow).not.toBeChecked();
+  await fitAll.click();
+  await settled(page);
+  await expect(follow).toBeChecked();
+  await follow.uncheck();
+  await fitAll.click();
   const framed = await restingView(page, camera);
   await page.waitForTimeout(TRAIN_RUNS_MS);
   const later = await restingView(page, camera);
+  await expect(follow).not.toBeChecked();
   await follow.check();
   await expect.poll(async () => camera.textContent()).not.toBe(later);
 
@@ -156,7 +161,7 @@ test("Fit all while a train runs stops following it, so the whole layout stays f
   await expect(cab).toHaveAttribute("data-play-status", "running");
 });
 
-test("Fit all before Run stops following too, so the train leaves the framed view where it is when it starts", async ({
+test("Fit all before Run leaves Follow on, so Run follows the train away from the framed view", async ({
   page,
 }) => {
   const { cab, follow } = await trainLoopInPlay(page);
@@ -165,10 +170,9 @@ test("Fit all before Run stops following too, so the train leaves the framed vie
   await page.locator('[data-action="fit-all"]').click();
   const framed = await restingView(page, camera);
   await run(cab, page);
-  await page.waitForTimeout(TRAIN_RUNS_MS);
 
-  await expect(follow).not.toBeChecked();
-  expect(await restingView(page, camera)).toBe(framed);
+  await expect.poll(async () => camera.textContent()).not.toBe(framed);
+  await expect(follow).toBeChecked();
 });
 
 test("a minimap drag in Play stops following when it's pressed, then pans the view with every move without re-rendering the editor", async ({

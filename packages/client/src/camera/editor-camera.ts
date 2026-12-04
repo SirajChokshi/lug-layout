@@ -49,7 +49,6 @@ export interface IEditorCamera {
   setScroll(scroll: ScrollGesture): void;
   focus(box: WorldBox): void;
   fitAll(): void;
-  frameLayout(): void;
   setFitsPlan(fitsPlan: boolean): void;
   lookAt(x: number, z: number, animate: boolean): void;
   goTo(x: number, z: number, animate: boolean): void;
@@ -252,11 +251,6 @@ export class EditorCamera implements IEditorCamera {
   }
 
   fitAll(): void {
-    this.frameLayout();
-    this.framed();
-  }
-
-  frameLayout(): void {
     const boxes = this.fitAllBoxes();
     if (boxes.length > 0) this.view.frameBoxes(boxes);
     else this.view.frame(fitAllBox(this.plans, this.fitsPlan));

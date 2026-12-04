@@ -6676,7 +6676,7 @@ it("frames the active plan's room with the placements on Fit all in Plan mode, a
   expect(plan.fill).toBeCloseTo(1 / FRAME_MARGIN, 9);
 }, 120_000);
 
-it("tells Follow the user took the view for Fit all, Frame selection, Go to and View plan, but not when Follow itself moves the camera or an opened world is framed", async () => {
+it("tells Follow the user took the view for Frame selection, Go to and View plan, but not for Fit all or when Follow itself moves the camera", async () => {
   const { editor, container } = await startEditor([]);
   const camera = container.get(EDITOR_CAMERA);
   const hall = container.get(PLAN_SERVICE).createPlan({
@@ -6702,14 +6702,12 @@ it("tells Follow the user took the view for Fit all, Frame selection, Go to and 
     goTo: takesTheView(() => editor.goTo(1200, 800)),
     viewPlan: takesTheView(() => camera.viewPlan(hall)),
     follow: takesTheView(() => camera.lookAt(400, 400, false)),
-    openedWorld: takesTheView(() => camera.frameLayout()),
   }).toEqual({
-    fitAll: true,
+    fitAll: false,
     frameSelection: true,
     goTo: true,
     viewPlan: true,
     follow: false,
-    openedWorld: false,
   });
 });
 

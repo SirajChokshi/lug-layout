@@ -77,7 +77,7 @@ export class StarterWorlds implements IStarterWorlds {
     @inject(WORLD_SESSION) private readonly session: Pick<IWorldSession, "importWorldFiles">,
     @inject(STARTER_FILES) private readonly files: IStarterFiles,
     @inject(PLAN_SERVICE) private readonly plans: Pick<IPlanService, "plans">,
-    @inject(EDITOR_CAMERA) private readonly camera: Pick<IEditorCamera, "frameLayout">,
+    @inject(EDITOR_CAMERA) private readonly camera: Pick<IEditorCamera, "fitAll">,
   ) {
     editor.subscribe(() => this.editorChanged());
     this.editorChanged();
@@ -115,7 +115,7 @@ export class StarterWorlds implements IStarterWorlds {
     }
     if (opened) {
       this.offer = "none";
-      this.camera.frameLayout();
+      this.camera.fitAll();
     }
     this.publish({ opening: null, error });
     return opened;
