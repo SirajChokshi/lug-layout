@@ -70,6 +70,7 @@ const JIT_WARMUP_PASSES = 2;
 const JIT_WARMUP_CYCLES = 1000;
 const WARMUP_CYCLES = 200;
 const CYCLES = 200;
+const CONTROL_WINDOW_LIMIT = 16;
 const COST_WINDOWS = 11;
 const REGION_EDITS = 21;
 const SETTLE_MS = 50;
@@ -523,9 +524,21 @@ function windowOf(cycles: number, scenario: Scenario, work: boolean): Span {
   return { bytes: heapBytes() - before, start, end };
 }
 
-function settledControl(scenario: Scenario): Span {
-  windowOf(CYCLES, scenario, false);
-  return windowOf(CYCLES, scenario, false);
+interface Control {
+  readonly span: Span;
+  readonly windows: number;
+}
+
+function settledControl(scenario: Scenario): Control {
+  let previous = windowOf(CYCLES, scenario, false);
+  for (let windows = 2; windows <= CONTROL_WINDOW_LIMIT; windows++) {
+    const span = windowOf(CYCLES, scenario, false);
+    if (span.bytes === previous.bytes) return { span, windows };
+    previous = span;
+  }
+  throw new Error(
+    `the skipped loop of "${scenario.name}" never read the same bytes in two windows running, in ${CONTROL_WINDOW_LIMIT} windows`,
+  );
 }
 
 async function counted(span: Span): Promise<Window> {
@@ -538,6 +551,7 @@ interface ProbeRow {
   readonly scenario: string;
   readonly times: Float64Array;
   readonly beyond: number;
+  readonly controlWindows: number;
   readonly gcs: number;
   readonly mismatches: number;
   readonly endSandbox: number;
@@ -548,6 +562,7 @@ interface ShortRow {
   readonly variant: string;
   readonly scenario: string;
   readonly beyond: number;
+  readonly controlWindows: number;
   readonly gcs: number;
   readonly mismatches: number;
 }
@@ -568,7 +583,8 @@ async function shortProbe(
   return {
     variant,
     scenario: scenario.name,
-    beyond: measured.bytes - control.bytes,
+    beyond: measured.bytes - control.span.bytes,
+    controlWindows: control.windows,
     gcs: measured.gcs,
     mismatches: reads.mismatches - mismatchesBefore,
   };
@@ -576,10 +592,11 @@ async function shortProbe(
 
 function shortTable(rows: ReadonlyArray<ShortRow>): string[] {
   return [
-    "| Variant | Edit | Bytes beyond the skipped loop | GCs in the window | Reference mismatches |",
-    "|---|---|---|---|---|",
+    "| Variant | Edit | Bytes beyond the skipped loop | Control windows | GCs in the window | Reference mismatches |",
+    "|---|---|---|---|---|---|",
     ...rows.map(
-      (r) => `| ${r.variant} | ${r.scenario} | ${r.beyond} | ${r.gcs} | ${r.mismatches} |`,
+      (r) =>
+        `| ${r.variant} | ${r.scenario} | ${r.beyond} | ${r.controlWindows} | ${r.gcs} | ${r.mismatches} |`,
     ),
   ];
 }
@@ -616,7 +633,8 @@ async function probe(
     variant,
     scenario: scenario.name,
     times,
-    beyond: measured.bytes - control.bytes,
+    beyond: measured.bytes - control.span.bytes,
+    controlWindows: control.windows,
     gcs: measured.gcs,
     mismatches: reads.mismatches - mismatchesBefore,
     endSandbox: built.plans.sandboxCount(),
@@ -1562,11 +1580,11 @@ async function memoryPerRow(ids: Ids, lines: string[]): Promise<void> {
 
 function probeTable(rows: ReadonlyArray<ProbeRow>): string[] {
   return [
-    "| Variant | Edit | p50 µs | p95 µs | worst µs | Bytes beyond the skipped loop | GCs in the window | Reference mismatches | Sandbox after | Issues after |",
-    "|---|---|---|---|---|---|---|---|---|---|",
+    "| Variant | Edit | p50 µs | p95 µs | worst µs | Bytes beyond the skipped loop | Control windows | GCs in the window | Reference mismatches | Sandbox after | Issues after |",
+    "|---|---|---|---|---|---|---|---|---|---|---|",
     ...rows.map((r) => {
       const times = Array.from(r.times);
-      return `| ${r.variant} | ${r.scenario} | ${(percentile(times, 0.5) * 1000).toFixed(1)} | ${(percentile(times, 0.95) * 1000).toFixed(1)} | ${(Math.max(...times) * 1000).toFixed(1)} | ${r.beyond} | ${r.gcs} | ${r.mismatches} | ${r.endSandbox.toLocaleString("en-US")} | ${r.endIssues} |`;
+      return `| ${r.variant} | ${r.scenario} | ${(percentile(times, 0.5) * 1000).toFixed(1)} | ${(percentile(times, 0.95) * 1000).toFixed(1)} | ${(Math.max(...times) * 1000).toFixed(1)} | ${r.beyond} | ${r.controlWindows} | ${r.gcs} | ${r.mismatches} | ${r.endSandbox.toLocaleString("en-US")} | ${r.endIssues} |`;
     }),
   ];
 }
@@ -1625,9 +1643,11 @@ if (mode === "all" || mode === "probe") {
     "",
     `### Allocation probe, JIT protocol (the gate), the plan path at ${ROWS.toLocaleString("en-US")} dense bricks plus ${drawing.pieceCount} track pieces with no open end: a passing loop with two switches and an R40 circle; and a region holding ${KEPT_OPEN_STRAIGHTS} separate open straights and an L of two straights meeting without joining, whose ${2 * KEPT_OPEN_STRAIGHTS + KEPT_L_ROWS} rows (one with two owners) must stay as they are while a straight is laid and lifted outside it; and the same track in a region of three tables whose seam passes through two joints of the circle facing across it, so laying the circle runs the outline rows, the off-table cut and the exact joint test, and a model carrying two straights whose run ends exactly on that seam runs its own track's outlines through the same tests, beside direct calls of the outline predicate on a 22.5° curve (certified floats) and on a straight with rectangles flush to its edges (exact integers)`,
     "",
-    `Each edit is the real producer (writeViewUpdate, or a delta filled by writeTrackLay and writeTrackThrow before the window) plus PlanService.apply plus one subscribed listener making the production reader path's reads: what PlanPanel reads on each version (version(), plans(), activePlanId(), sandboxCount(), and for the active region insideCount(), issues() and regionView().tables) and the minimap legend's placementCount(), plus issueCount() and issueVersion(), checking with Object.is that each reference is unchanged unless its own version bumped. The two TrackOutline rows time the predicate calls themselves, with no apply and so no reads. First every edit of every variant runs ${JIT_WARMUP_PASSES} passes of ${JIT_WARMUP_CYCLES} cycles of edit plus inverse through the same window loop, so V8 has optimized the plan path and the loop; then each edit runs another ${WARMUP_CYCLES} warm-up cycles; then, after gc() and ${SETTLE_MS} ms, ${CYCLES} cycles with the work skipped and ${CYCLES} with it; times are the edit alone over another ${CYCLES} cycles.`,
+    `Each edit is the real producer (writeViewUpdate, or a delta filled by writeTrackLay and writeTrackThrow before the window) plus PlanService.apply plus one subscribed listener making the production reader path's reads: what PlanPanel reads on each version (version(), plans(), activePlanId(), sandboxCount(), and for the active region insideCount(), issues() and regionView().tables) and the minimap legend's placementCount(), plus issueCount() and issueVersion(), checking with Object.is that each reference is unchanged unless its own version bumped. The two TrackOutline rows time the predicate calls themselves, with no apply and so no reads. First every edit of every variant runs ${JIT_WARMUP_PASSES} passes of ${JIT_WARMUP_CYCLES} cycles of edit plus inverse through the same window loop, so V8 has optimized the plan path and the loop; then each edit runs another ${WARMUP_CYCLES} warm-up cycles; then, after gc() and ${SETTLE_MS} ms, windows of ${CYCLES} cycles with the work skipped until two running read the same bytes (at most ${CONTROL_WINDOW_LIMIT}), the second of them the control, and after gc() and ${SETTLE_MS} ms again ${CYCLES} cycles with the work; times are the edit alone over another ${CYCLES} cycles.`,
     "",
     ...probeTable(rows),
+    "",
+    `The skipped loop settled in at most ${Math.max(...rows.map((row) => row.controlWindows))} windows on the gated rows and ${Math.max(...shortRows.map((row) => row.controlWindows))} in the short protocol.`,
   );
   for (const row of rows) {
     const expected = endIssues.get(row.variant) ?? null;
