@@ -25,6 +25,12 @@ const PINCH_TO = [
   { x: 700, y: 470 },
   { x: 900, y: 470 },
 ] as const;
+const TABLE_ZOOM = 500;
+const TABLE_FROM = { x: 0, z: 0 } as const;
+const TABLE_TO = { x: 960, z: 640 } as const;
+const TABLE_EDGE = { x: 940, z: 320 } as const;
+const TABLE_PULLED = { x: 1240, z: 320 } as const;
+const MOUSE_DRAG_STEPS = 12;
 
 interface Point {
   readonly x: number;
@@ -137,6 +143,11 @@ async function savedPicture(page: Page, button: string): Promise<PictureFile> {
   const file = await download;
   const path = await file.path();
   return { name: file.suggestedFilename(), bytes: await readFile(path) };
+}
+
+async function tableRects(built: EditorPage) {
+  const [plan] = await built.plans();
+  return (plan?.footprint.tables ?? []).map(({ rect }) => rect);
 }
 
 async function canvasSize(page: Page): Promise<{ widthPx: number; heightPx: number }> {
@@ -279,6 +290,57 @@ test("Layers, which only Ctrl+K offers and which reveals the right column, leave
   await expect(editor).toHaveAttribute("data-showcase", "off");
   await expect(page.locator(".layers-panel")).toBeVisible();
   await expect(page.locator(".cmdk")).toHaveCount(0);
+});
+
+test("the showcase puts the table tool down, so a drag from the edge of a drawn table, which resizes it while editing, resizes nothing", async ({
+  page,
+}) => {
+  const built = await EditorPage.open(page);
+  const editor = page.locator(".editor");
+  const canvas = page.locator("canvas.scene");
+  await built.zoom(TABLE_ZOOM);
+  await built.press("b");
+  await built.dragFrom(TABLE_FROM, TABLE_TO);
+  const pulled = await built.screenOf(TABLE_PULLED);
+  const edge = await built.screenOf(TABLE_EDGE);
+  await expect(editor).toHaveAttribute("data-mode", "table");
+  await expect(canvas).toHaveAttribute("data-table-cursor", /resize$/);
+  const drawn = await tableRects(built);
+  const placements = await page.locator("#edit-state").getAttribute("data-placements");
+
+  await page.keyboard.press("h");
+  await expect(editor).toHaveAttribute("data-showcase", "on");
+  await page.mouse.move(pulled.sx, pulled.sy);
+  await page.mouse.move(edge.sx, edge.sy);
+  await settled(page);
+  const showcaseCursor = await canvas.getAttribute("data-table-cursor");
+  await page.mouse.down();
+  for (let step = 1; step <= MOUSE_DRAG_STEPS; step++) {
+    const t = step / MOUSE_DRAG_STEPS;
+    await page.mouse.move(edge.sx + (pulled.sx - edge.sx) * t, edge.sy + (pulled.sy - edge.sy) * t);
+  }
+  await page.mouse.up();
+  await settled(page);
+  const showcase = {
+    mode: await editor.getAttribute("data-mode"),
+    selection: await editor.getAttribute("data-selection-count"),
+    showcaseCursor,
+  };
+  await page.keyboard.press("Escape");
+  await expect(editor).toHaveAttribute("data-showcase", "off");
+
+  expect(drawn).toHaveLength(1);
+  expect({
+    ...showcase,
+    tables: await tableRects(built),
+    placements: await page.locator("#edit-state").getAttribute("data-placements"),
+  }).toEqual({
+    mode: "select",
+    selection: "0",
+    showcaseCursor: null,
+    tables: drawn,
+    placements,
+  });
 });
 
 test.describe("on a touchscreen", () => {
