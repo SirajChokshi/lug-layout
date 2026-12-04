@@ -9109,6 +9109,47 @@ async function heldSearchInputs(container: Container, item: string) {
   };
 }
 
+const HELD_QUERY_ID = 2 ** 30 - 1;
+
+it("the hole world takes a placed copy of my own module at every id below the one its held queries use, so a held module beside it still joins it, and refuses that id and any id that isn't a whole number below it rather than let a held module skip the copy as its own old self", async () => {
+  const { editor, container } = await startPinEditor();
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  const holes = container.get(HOLE_PINS);
+  await holes.start();
+  const { model } = await heldSearchInputs(container, module);
+  const origin = { x: 0, z: 0, yPlates: 0, rot: 0 };
+  const beside = { x: 640, z: 0, yPlates: 0, rot: 0 };
+  const joinsBesideCopyAt = (id: number) => {
+    holes.insert(id, model, origin);
+    const joins = holes.count(model, beside, null);
+    holes.remove(id);
+    return joins;
+  };
+  const refused = (id: number) => {
+    try {
+      holes.insert(id, model, origin);
+    } catch (error) {
+      return error instanceof RangeError;
+    }
+    holes.remove(id);
+    return false;
+  };
+
+  expect({
+    joinsAtTheLargestId: joinsBesideCopyAt(HELD_QUERY_ID - 1),
+    joinsAtTheSmallestId: joinsBesideCopyAt(0),
+    refused: [HELD_QUERY_ID, 2 ** 32 - 1, 2 ** 32, -1, 0.5].map(refused),
+  }).toEqual({
+    joinsAtTheLargestId: 6,
+    joinsAtTheSmallestId: 6,
+    refused: [true, true, true, true, true],
+  });
+});
+
 it("a plan check that withdraws the only placed module whose empty holes line up with the held one gives the held module beside it no pin votes from those holes, and they count again afterwards, even when the check throws", async () => {
   const { editor, backend, container } = await startPinEditor();
   const module = await importUserFile(
