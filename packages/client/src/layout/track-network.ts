@@ -23,12 +23,20 @@ export interface ITrackNetwork extends TrackNetworkIndex {
   onLaidChange(changed: () => void): void;
 }
 
-type Recorded = Map<number, Map<number, NetworkMember>>;
+const JOURNAL_INSERT = 0;
+const JOURNAL_REMOVE = 1;
+const JOURNAL_REMOVE_OWNER = 2;
+const JOURNAL_WORDS = 3;
+
+interface Journal {
+  readonly members: Array<NetworkMember | null>;
+  readonly words: number[];
+}
 
 @injectable()
 export class TrackNetworkService implements ITrackNetwork {
   private index: TrackNetworkIndex = new TrackNetwork();
-  private recorded: Recorded | null = new Map();
+  private journal: Journal | null = { members: [], words: [] };
   private kernelled = false;
   private laid = 0;
   private readonly laidListeners: Array<() => void> = [];
@@ -50,18 +58,37 @@ export class TrackNetworkService implements ITrackNetwork {
   }
 
   useKernel(kernel: LayoutKernel): void {
-    const recorded = this.recorded;
-    if (recorded === null) return;
+    const journal = this.journal;
+    if (journal === null) return;
     const next = new KernelTrackNetwork(kernel);
-    for (const pieces of recorded.values())
-      for (const member of pieces.values()) next.insert(member);
+    for (let entry = 0; entry < journal.members.length; entry++) {
+      const at = entry * JOURNAL_WORDS;
+      const kind = journal.words[at];
+      const owner = journal.words[at + 1] ?? 0;
+      const member = journal.members[entry];
+      if (kind === JOURNAL_INSERT && member) next.insert(member);
+      else if (kind === JOURNAL_REMOVE) next.remove(owner, journal.words[at + 2] ?? 0);
+      else if (kind === JOURNAL_REMOVE_OWNER) next.removeOwner(owner);
+    }
     this.index = next;
-    this.recorded = null;
+    this.journal = null;
     this.kernelled = true;
   }
 
   withoutKernel(): void {
-    this.recorded = null;
+    this.journal = null;
+  }
+
+  private journaled(
+    kind: number,
+    member: NetworkMember | null,
+    owner: number,
+    piece: number,
+  ): void {
+    const journal = this.journal;
+    if (!journal) return;
+    journal.members.push(member);
+    journal.words.push(kind, owner, piece);
   }
 
   onLaidChange(changed: () => void): void {
@@ -82,31 +109,26 @@ export class TrackNetworkService implements ITrackNetwork {
 
   clear(): void {
     this.index.clear();
-    this.recorded?.clear();
+    const journal = this.journal;
+    if (!journal) return;
+    journal.members.length = 0;
+    journal.words.length = 0;
   }
 
   insert(member: NetworkMember): void {
     this.index.insert(member);
-    const recorded = this.recorded;
-    if (!recorded) return;
-    let pieces = recorded.get(member.owner);
-    if (!pieces) {
-      pieces = new Map();
-      recorded.set(member.owner, pieces);
-    }
-    pieces.set(member.piece, member);
+    if (this.journal) this.journaled(JOURNAL_INSERT, member, 0, 0);
   }
 
   remove(owner: number, piece: number): void {
     this.index.remove(owner, piece);
-    const pieces = this.recorded?.get(owner);
-    pieces?.delete(piece);
-    if (pieces?.size === 0) this.recorded?.delete(owner);
+    if (this.journal) this.journaled(JOURNAL_REMOVE, null, owner, piece);
   }
 
   removeOwner(owner: number): number {
-    this.recorded?.delete(owner);
-    return this.index.removeOwner(owner);
+    const removed = this.index.removeOwner(owner);
+    if (this.journal) this.journaled(JOURNAL_REMOVE_OWNER, null, owner, 0);
+    return removed;
   }
 
   hold(ends: ReadonlyArray<NetworkHeldEnd>): void {

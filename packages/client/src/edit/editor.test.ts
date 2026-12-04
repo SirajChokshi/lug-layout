@@ -14281,6 +14281,7 @@ it("keeps a laid straight joined to the run it came from when it's dragged a stu
 
 const ASSIST_MOVE_STEPS = 24;
 const ASSIST_FAR_STUDS = 120;
+const ASSIST_SWEEPS = 3;
 
 it("asks the placement search and the track ends the same assist question on every pointer move, holding a user's crane yard over a laid run it can join and away from it, building nothing per move", async () => {
   const exemptPerDuring = new Map<unknown, Set<unknown>>();
@@ -14321,13 +14322,31 @@ it("asks the placement search and the track ends the same assist question on eve
   await placer(editor, backend)(file, 0, 0);
   const placedAt = editor.dump().placements;
   const placed = { x: placedAt.x[0] ?? 0, z: placedAt.z[0] ?? 0 };
-  const east = editor.dump().trackEnds.find((end) => end.heading === EAST_HEADING);
-  if (!east) throw new Error("my-wagon-in-a-crane-yard.ldr has no open end facing east");
+  const yardEnds = editor.dump().trackEnds;
+  const east = yardEnds.find((end) => end.heading === EAST_HEADING);
+  const west = yardEnds.find((end) => end.heading === WEST_HEADING);
+  if (!east || !west) {
+    throw new Error("my-wagon-in-a-crane-yard.ldr has no open ends facing east and west");
+  }
   const runEnd = east.xLdu + 3 * ONE_STRAIGHT_LDU;
   trackDrawer(editor, backend)([east.xLdu, east.zLdu], [runEnd, east.zLdu]);
   editor.chooseItem(null);
+  const joined = { x: placed.x + runEnd - west.xLdu, z: placed.z + east.zLdu - west.zLdu };
   expect(selectAt(editor, backend, placed.x, placed.z)?.item).toBe(file);
   editor.copySelection();
+  editor.setPlacementMode("precise");
+  const probeAim = { x: joined.x, z: joined.z + 40 * STUD };
+  editor.pasteClipboard();
+  backend.aim(probeAim.x, probeAim.z);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const { placements } = editor.dump();
+  const probed = placements.x.findIndex((x, i) => x !== placed.x || placements.z[i] !== placed.z);
+  const nearAim = {
+    x: probeAim.x + joined.x - (placements.x[probed] ?? 0) + 2 * STUD,
+    z: probeAim.z + joined.z - (placements.z[probed] ?? 0) + STUD,
+  };
+  editor.undo(0);
   editor.pasteClipboard();
   editor.setPlacementMode("assist");
   const sweepAt = (x: number, z: number) => {
@@ -14336,29 +14355,39 @@ it("asks the placement search and the track ends the same assist question on eve
       editor.pointerMove(0, 0);
     }
   };
-  sweepAt(runEnd + 2 * STUD, east.zLdu + STUD);
+  const nearTheRun = () => sweepAt(nearAim.x, nearAim.z);
+  const tally = () => ({ windows: seen.windows.size, poses: seen.poses.size, counts: seen.counts });
+  nearTheRun();
   const pasteHeld = editor.snapshot().gesture?.kind === "paste";
-  const afterFirstSweep = { windows: seen.windows.size, poses: seen.poses.size };
+  const afterFirstSweep = tally();
+  nearTheRun();
+  const afterSecondNearSweep = tally();
   sweepAt(runEnd + ASSIST_FAR_STUDS * STUD, east.zLdu + ASSIST_FAR_STUDS * STUD);
-  const moves = 2 * (ASSIST_MOVE_STEPS + 1);
+  const moves = ASSIST_SWEEPS * (ASSIST_MOVE_STEPS + 1);
   const joinSearches = [...movesPerDuring.values()].reduce((most, n) => Math.max(most, n), 0);
   const asked = [...movesPerDuring].find(([, n]) => n === joinSearches)?.[0];
 
   expect({
     joinSearchesInOneCallback: joinSearches >= moves,
     exemptSetsItSaw: exemptPerDuring.get(asked)?.size,
-    windowsNewInTheSecondSweep: seen.windows.size - afterFirstSweep.windows,
-    posesNewInTheSecondSweep: seen.poses.size - afterFirstSweep.poses,
+    windowsNewNearTheRunAgain: afterSecondNearSweep.windows - afterFirstSweep.windows,
+    posesNewNearTheRunAgain: afterSecondNearSweep.poses - afterFirstSweep.poses,
+    countedMoreNearTheRunThanAwayFromIt:
+      afterSecondNearSweep.counts - afterFirstSweep.counts >
+      seen.counts - afterSecondNearSweep.counts,
+    windowsNewAwayFromIt: seen.windows.size - afterSecondNearSweep.windows,
+    posesNewAwayFromIt: seen.poses.size - afterSecondNearSweep.poses,
     proposedEveryMove: seen.proposals >= moves,
-    countedCandidates: seen.counts > 0,
     pasteHeld,
   }).toEqual({
     joinSearchesInOneCallback: true,
     exemptSetsItSaw: 1,
-    windowsNewInTheSecondSweep: 0,
-    posesNewInTheSecondSweep: 0,
+    windowsNewNearTheRunAgain: 0,
+    posesNewNearTheRunAgain: 0,
+    countedMoreNearTheRunThanAwayFromIt: true,
+    windowsNewAwayFromIt: 0,
+    posesNewAwayFromIt: 0,
     proposedEveryMove: true,
-    countedCandidates: true,
     pasteHeld: true,
   });
 }, 240_000);

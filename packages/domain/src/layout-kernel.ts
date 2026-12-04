@@ -1,4 +1,4 @@
-export const LAYOUT_PROTOCOL = 8;
+export const LAYOUT_PROTOCOL = 2;
 const LOADED = 0;
 const UNKNOWN_PLUGIN = -1;
 const FORMAT_MISMATCH = -2;
@@ -22,10 +22,10 @@ const CLOSURE_LIMIT = 2;
 const CLOSURE_NEEDS_SUPPORT = 3;
 const CLOSURE_PENDING = 4;
 const CELL_OUT_OF_RANGE = -44;
-const MEMBER_TWICE = -50;
-const UNKNOWN_MEMBER = -51;
-const BAD_NETWORK_STAGING = -52;
-const NOTHING_HELD = -53;
+const MEMBER_TWICE = -90;
+const UNKNOWN_MEMBER = -91;
+const BAD_NETWORK_STAGING = -92;
+const NOTHING_HELD = -93;
 const NETWORK_END_WORDS = 3;
 const NO_RUN = 0xffffffff;
 const KIT_HEADINGS = 16;
@@ -737,8 +737,8 @@ export class LayoutKernel {
   }
 
   private stageWords(words: Uint32Array): void {
-    const at = this.exports.brr_layout_words(words.length) >>> 0;
-    new Uint32Array(this.exports.memory.buffer, at, words.length).set(words);
+    const at = this.exports.brr_layout_words(words.length) >>> WORD_SHIFT;
+    this.memoryWords().set(words, at);
   }
 
   private listPlugins(): ReadonlyArray<LayoutPluginInfo> {
