@@ -19235,17 +19235,24 @@ it("seats a user's own minifig torso with arms and hands on the user's own hips 
   }).toEqual({ refusal: null, accepted: true, yPlates: HIPS_TOP_PLATES, joints: HIP_PEGS });
 }, 180_000);
 
-it("counts a user's model's placed copies through place, delete, undo, redo and opening a world, so a refusal names the overlapped copy by where it stands exactly when another copy is placed", async () => {
+async function copiesOverTheOrigin(
+  editor: IEditor,
+  backend: AimedBackend,
+  frame: () => Promise<void>,
+  item: string,
+): Promise<boolean | null> {
+  await chosen(editor, item);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  const hit = (await settledHover(editor, frame))?.placement?.hit;
+  editor.chooseItem(null);
+  return hit?.hasCopies ?? null;
+}
+
+it("counts a user's model's placed copies through place, delete, undo, redo, opening a world and the stud check that replaces the model, so a refusal names the overlapped copy by where it stands exactly when another copy is placed", async () => {
   const { editor, backend, frame, baseplate: plate } = await editorWithUsersBaseplate();
   const place = settledPlacer(editor, backend);
-  const overTheFirst = async () => {
-    await chosen(editor, plate);
-    backend.aim(0, 0);
-    editor.pointerMove(0, 0);
-    const hit = (await settledHover(editor, frame))?.placement?.hit;
-    editor.chooseItem(null);
-    return hit?.hasCopies ?? null;
-  };
+  const overTheFirst = () => copiesOverTheOrigin(editor, backend, frame, plate);
   await place(plate, 0, 0);
   const alone = await overTheFirst();
   await place(plate, 0, 1280);
@@ -19264,8 +19271,36 @@ it("counts a user's model's placed copies through place, delete, undo, redo and 
   const openedTwo = await overTheFirst();
   expect(await editor.importWorld(one)).toBe(true);
   const openedOne = await overTheFirst();
+  const checking = await checkingImport(new BundleDirectoryFetcher(), PLAIN_MODULE_MODEL);
+  const module = await importChecking(checking.editor);
+  const placeChecking = placer(checking.editor, checking.backend);
+  await placeChecking(module, 0, 0);
+  await placeChecking(module, 4000, 0);
+  checking.editor.chooseItem(null);
+  const pendingChecks = checking.editor.snapshot().studChecks;
+  checking.importer.release();
+  await vi.waitFor(() => expect(checking.editor.snapshot().modelImport?.status).toBe("placeable"), {
+    timeout: 60_000,
+  });
+  const overTheChecked = () =>
+    copiesOverTheOrigin(checking.editor, checking.backend, checking.frame, module);
+  const checkedTwo = await overTheChecked();
+  selectAt(checking.editor, checking.backend, 4000, 0);
+  checking.editor.deleteSelection(0);
+  const checkedOne = await overTheChecked();
 
-  expect({ alone, placed, deleted, undone, redone, openedTwo, openedOne }).toEqual({
+  expect({
+    alone,
+    placed,
+    deleted,
+    undone,
+    redone,
+    openedTwo,
+    openedOne,
+    pendingChecks,
+    checkedTwo,
+    checkedOne,
+  }).toEqual({
     alone: false,
     placed: true,
     deleted: false,
@@ -19273,5 +19308,8 @@ it("counts a user's model's placed copies through place, delete, undo, redo and 
     redone: false,
     openedTwo: true,
     openedOne: false,
+    pendingChecks: 1,
+    checkedTwo: true,
+    checkedOne: false,
   });
 }, 240_000);
