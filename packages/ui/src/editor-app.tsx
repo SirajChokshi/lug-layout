@@ -2,6 +2,7 @@ import {
   SHELL_MODES,
   enterShellMode,
   heldItem,
+  leavePlayForTool,
   meshesSettled,
   placementFeedback,
   runEditorAction,
@@ -52,6 +53,7 @@ import { PlacementChip } from "./placement-chip.tsx";
 import { NotePanel } from "./note-panel.tsx";
 import { NoteTexts } from "./note-texts.tsx";
 import { PlanPanel } from "./plan-panel.tsx";
+import { RoadsPanel } from "./roads-panel.tsx";
 import { PlanScaleBar } from "./plan-scale-bar.tsx";
 import { SceneLabels } from "./scene-labels.tsx";
 import { PlayPanel } from "./play-panel.tsx";
@@ -59,7 +61,12 @@ import { ShellModeSwitch, ShellSection } from "./shell-mode.tsx";
 import { SidePanel } from "./side-panel.tsx";
 import { Toasts } from "./toasts.tsx";
 import { SwitchLevers } from "./switch-levers.tsx";
-import { TrackExtendPanel, TrackHeightPanel, TrackLoopsPanel } from "./track-panel.tsx";
+import {
+  TrackBrushPanel,
+  TrackExtendPanel,
+  TrackHeightPanel,
+  TrackLoopsPanel,
+} from "./track-panel.tsx";
 import { usePlaySnapshot } from "./use-play.ts";
 import { ShortcutSheet } from "./shortcut-sheet.tsx";
 import { ToolHud } from "./tool-hud.tsx";
@@ -242,10 +249,11 @@ export function EditorApp({
   const [chosenMode, setChosenMode] = useState<ShellMode>("build");
   useEffect(
     () =>
-      editor.subscribe(() =>
-        setChosenMode((chosen) => shellModeForTool(chosen, editor.snapshot().mode)),
-      ),
-    [editor],
+      editor.subscribe(() => {
+        leavePlayForTool(editor, play);
+        setChosenMode((chosen) => shellModeForTool(chosen, editor.snapshot().mode));
+      }),
+    [editor, play],
   );
   const mode = shownShellMode(chosenMode, playSnapshot);
   useEffect(() => editor.setPlayView(mode === "play"), [editor, mode]);
@@ -263,7 +271,7 @@ export function EditorApp({
   const chooseMode = useCallback(
     (next: ShellMode) => {
       enterShellMode(next, editor, camera, play);
-      setChosenMode(next);
+      if (next !== "play") setChosenMode(next);
     },
     [editor, camera, play],
   );
@@ -323,6 +331,7 @@ export function EditorApp({
       data-refused={snapshot.refusedClicks}
       data-road-joined={snapshot.roads.joinedCells}
       data-road-open={snapshot.roads.openCells}
+      data-road-flush={snapshot.roads.flushCells}
       data-road-mismatch={snapshot.roads.mismatchedCells}
       data-world={snapshot.world?.id ?? ""}
       data-save={snapshot.world?.save ?? ""}
@@ -391,6 +400,7 @@ export function EditorApp({
             revealed={layersRevealed}
           />
           <NotePanel editor={editor} notes={notes} snapshot={snapshot} />
+          <TrackBrushPanel editor={editor} snapshot={snapshot} />
           <TrackHeightPanel editor={editor} snapshot={snapshot} />
           <TrackExtendPanel editor={editor} snapshot={snapshot} />
           <TrackLoopsPanel editor={editor} snapshot={snapshot} />
@@ -400,6 +410,7 @@ export function EditorApp({
             play={playSnapshot}
             onEditorAction={runAction}
           />
+          <RoadsPanel editor={editor} camera={camera} snapshot={snapshot} />
         </ShellSection>
         <ShellSection mode={mode} modes={IN_3D}>
           <Minimap editor={editor} camera={camera} plans={plans} snapshot={snapshot} />
@@ -410,8 +421,8 @@ export function EditorApp({
             camera={camera}
             play={play}
             runningGear={runningGear}
-            ready={snapshot.status === "ready"}
-            checkingStuds={snapshot.studChecks > 0}
+            returnTo={chosenMode}
+            onLeave={() => chooseMode(chosenMode)}
           />
         </ShellSection>
         <ShellSection mode={mode} modes={PLANNING}>
@@ -432,6 +443,7 @@ export function EditorApp({
             ready={snapshot.status === "ready"}
             readOnly={snapshot.readOnly}
             armedType={snapshot.armedTable?.typeId ?? null}
+            drawingAisles={snapshot.drawingAisles}
           />
           {snapshot.status === "ready" && (
             <BomPanel

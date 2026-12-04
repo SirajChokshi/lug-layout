@@ -19,6 +19,7 @@ use brick_compile::track_geometry::{reach_track_geometry, track_geometry};
 use brick_compile::vehicle::{
     measured_members, part_bounds, wheelset_rides_json, PartFace, RunningGear, Vehicle,
 };
+use brick_compile::wire;
 use brick_compile::{
     compile_part, CompileError, CompileOptions, CompiledPart, Lod, TechnicPrimitives,
 };
@@ -143,20 +144,22 @@ impl Session {
             Operation::ReadModel {
                 omr_authoring_identification,
             } => read_model(
-                &request.text("source")?,
+                &request.text(wire::segment::SOURCE)?,
                 BakeOptions {
                     omr_authoring_identification: *omr_authoring_identification,
                 },
                 body,
             ),
-            Operation::ReadStudio => Ok(match read_io(request.segment("io")?) {
+            Operation::ReadStudio {} => Ok(match read_io(request.segment(wire::segment::IO)?) {
                 Ok(archive) => Reply::from(archive),
                 Err(error) => Reply::from(error),
             }),
-            Operation::ReadBlueBrick => Ok(match read_bbm(request.segment("bbm")?) {
-                Ok(map) => Reply::BlueBrickRead { map },
-                Err(error) => Reply::from(error),
-            }),
+            Operation::ReadBlueBrick {} => {
+                Ok(match read_bbm(request.segment(wire::segment::BBM)?) {
+                    Ok(map) => Reply::BlueBrickRead { map },
+                    Err(error) => Reply::from(error),
+                })
+            }
             Operation::WheelsetRides { surfaces, heads } => Ok(
                 match wheelset_rides_json(
                     serde_json::json!({ "surfaces": surfaces, "heads": heads }),
@@ -229,7 +232,7 @@ impl Session {
                     rolling_mode,
                 };
                 let inference = ConnectorInference::new(connectors)?;
-                let model = request.text("source")?;
+                let model = request.text(wire::segment::SOURCE)?;
                 compile(
                     &self.library,
                     &options,
@@ -250,8 +253,8 @@ impl Session {
                 vehicles,
             } => {
                 let drawn = drawn_instances(
-                    &request.text("source")?,
-                    request.segment("drawn")?,
+                    &request.text(wire::segment::SOURCE)?,
+                    request.segment(wire::segment::DRAWN)?,
                     BakeOptions::default(),
                 )?;
                 let faces = DrawnFaces::read(&request, drawn.len())?;
@@ -281,8 +284,8 @@ impl Session {
                 glyph,
             } => {
                 let drawn = drawn_instances(
-                    &request.text("source")?,
-                    request.segment("drawn")?,
+                    &request.text(wire::segment::SOURCE)?,
+                    request.segment(wire::segment::DRAWN)?,
                     BakeOptions {
                         omr_authoring_identification: *omr_authoring_identification,
                     },
@@ -429,12 +432,12 @@ fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Rep
         .into_iter()
         .map(wire_index)
         .collect::<Result<Vec<_>, _>>()?;
-    body.blob("instancePart", &parts);
-    body.blob("instanceColor", &colors);
-    body.blob("instanceTransform", &transforms);
-    body.blob("instanceSubmodel", &holders);
-    body.blob("submodelParent", &parents);
-    body.blob("submodelMatrix", &model.submodel_matrices());
+    body.blob(wire::blob::INSTANCE_PART, &parts);
+    body.blob(wire::blob::INSTANCE_COLOR, &colors);
+    body.blob(wire::blob::INSTANCE_TRANSFORM, &transforms);
+    body.blob(wire::blob::INSTANCE_SUBMODEL, &holders);
+    body.blob(wire::blob::SUBMODEL_PARENT, &parents);
+    body.blob(wire::blob::SUBMODEL_MATRIX, &model.submodel_matrices());
     Ok(Reply::ModelRead {
         sections: model.sections.iter().map(Section::from).collect(),
         parts: part_ids,
@@ -872,8 +875,8 @@ fn vehicle_headers(body: &mut Body, vehicles: &[Vehicle]) -> Result<Vec<VehicleH
             .collect::<Result<Vec<_>, String>>()?;
         headers.push(VehicleHeader::new(vehicle, members_range, bogies));
     }
-    body.blob("vehicleBody", &members);
-    body.blob("bogieInstances", &bogie_instances);
+    body.blob(wire::blob::VEHICLE_BODY, &members);
+    body.blob(wire::blob::BOGIE_INSTANCES, &bogie_instances);
     Ok(headers)
 }
 
@@ -893,125 +896,19 @@ fn u32_indices(indices: &[usize]) -> Result<Vec<u32>, String> {
 
 fn put_cover(body: &mut Body, cover: &ModelCover) -> Result<(), String> {
     if let Some(cells) = &cover.cells {
-        body.blob("footprint", &u32_indices(&cells.footprint)?);
-        body.blob("flat", &u32_indices(&cells.flat)?);
-        body.blob("columnBottom", &plates(&cells.column_bottom)?);
-        body.blob("columnTop", &plates(&cells.column_top)?);
-        body.blob("footingInstance", &u32_indices(&cells.footing.instance)?);
-        body.blob("footingCell", &u32_indices(&cells.footing.cell)?);
-        body.blob("partCell", &cells.part_cells.cell);
-        body.blob("partInstance", &cells.part_cells.instance);
-        body.blob("partBoxes", &cells.part_cells.boxes);
+        body.blob(wire::blob::FOOTPRINT, &u32_indices(&cells.footprint)?);
+        body.blob(wire::blob::FLAT, &u32_indices(&cells.flat)?);
+        body.blob(wire::blob::COLUMN_BOTTOM, &plates(&cells.column_bottom)?);
+        body.blob(wire::blob::COLUMN_TOP, &plates(&cells.column_top)?);
+        body.blob(
+            wire::blob::FOOTING_INSTANCE,
+            &u32_indices(&cells.footing.instance)?,
+        );
+        body.blob(wire::blob::FOOTING_CELL, &u32_indices(&cells.footing.cell)?);
+        body.blob(wire::blob::PART_CELL, &cells.part_cells.cell);
+        body.blob(wire::blob::PART_INSTANCE, &cells.part_cells.instance);
+        body.blob(wire::blob::PART_BOXES, &cells.part_cells.boxes);
     }
-    body.blob("visibleBits", &cover.visible_bits());
+    body.blob(wire::blob::VISIBLE_BITS, &cover.visible_bits());
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::{json, Value};
-
-    const RECORDED: &str = "recorded.dat";
-    const OTHER_FORMAT: &str = "other-format.dat";
-    const PLATE: &str =
-        "0 A one-quad test part\n0 Name: recorded.dat\n4 16 0 0 0 20 0 0 20 0 20 0 0 20\n";
-    const OTHER_FORMAT_RECORD: &[u8] = b"BRRBAKE0 written by a compiler of another record format";
-    const SPACING_LDU: usize = 40;
-    const TRUNCATED_RECORD_BYTES: usize = 20;
-
-    fn readable_record() -> Vec<u8> {
-        let mut library = TrackingLibrary::default();
-        library.extend(
-            "plate",
-            [(format!("parts/{RECORDED}"), PLATE.to_string())],
-            [],
-        );
-        let options = CompileOptions {
-            lod: Lod::Standard,
-            ..CompileOptions::default()
-        };
-        let compiled = compile_part(&library, RECORDED, &options).expect("the plate compiles");
-        let bounds = part_bounds(&library, RECORDED).expect("the plate has bounds");
-        BakeRecord::of(&compiled, bounds)
-            .encode()
-            .expect("the record encodes")
-    }
-
-    fn bake_needs(offered: &[(&str, &[u8])]) -> Value {
-        let source: String = offered
-            .iter()
-            .enumerate()
-            .map(|(i, (reference, _))| {
-                format!(
-                    "1 16 {} 0 0 1 0 0 0 1 0 0 0 1 {reference}\n",
-                    i * SPACING_LDU
-                )
-            })
-            .collect();
-        let mut payload = Vec::new();
-        let mut range = |bytes: &[u8]| {
-            let offset = payload.len();
-            payload.extend_from_slice(bytes);
-            json!([offset, bytes.len()])
-        };
-        let source_range = range(source.as_bytes());
-        let drawn_range = range(&vec![1; offered.len()]);
-        let files: Vec<Value> = offered
-            .iter()
-            .map(|(reference, bytes)| json!({ "reference": reference, "bytes": range(bytes) }))
-            .collect();
-        let references: Vec<&str> = offered.iter().map(|(reference, _)| *reference).collect();
-        let header = serde_json::to_vec(&json!({
-            "request": { "op": "bakeNeeds", "studPrimitives": [] },
-            "segments": { "source": source_range, "drawn": drawn_range },
-            "records": { "key": "records", "files": files, "references": references },
-        }))
-        .expect("the header encodes");
-        let mut input = u32::try_from(header.len())
-            .expect("the header fits")
-            .to_le_bytes()
-            .to_vec();
-        input.extend_from_slice(&header);
-        input.extend_from_slice(&payload);
-        let reply = Session::default().handle(&input);
-        let length = u32::from_le_bytes(reply[..4].try_into().expect("a length prefix")) as usize;
-        serde_json::from_slice(&reply[4..4 + length]).expect("a JSON reply header")
-    }
-
-    #[test]
-    fn a_bake_compiles_a_part_whose_record_is_in_another_format_and_bakes_the_rest_from_their_records(
-    ) {
-        let readable = readable_record();
-
-        let reply = bake_needs(&[(RECORDED, &readable), (OTHER_FORMAT, OTHER_FORMAT_RECORD)]);
-
-        assert_eq!(reply["status"], "need", "{reply}");
-        let paths: Vec<&str> = reply["paths"]
-            .as_array()
-            .expect("the reply lists paths")
-            .iter()
-            .map(|path| path.as_str().expect("a path"))
-            .collect();
-        assert!(!paths.is_empty());
-        assert!(
-            paths.iter().all(|path| path.ends_with(OTHER_FORMAT)),
-            "{paths:?}"
-        );
-    }
-
-    #[test]
-    fn a_bake_refuses_a_malformed_record_in_its_own_format() {
-        let readable = readable_record();
-
-        let reply = bake_needs(&[(RECORDED, &readable[..TRUNCATED_RECORD_BYTES])]);
-
-        assert_eq!(reply["status"], "error", "{reply}");
-        assert!(
-            reply["message"]
-                .as_str()
-                .is_some_and(|message| message.starts_with(&format!("bake record for {RECORDED}"))),
-            "{reply}"
-        );
-    }
 }

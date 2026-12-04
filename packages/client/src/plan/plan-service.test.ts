@@ -95,6 +95,7 @@ it("commits an unchecked plan, tables kept, when a placement box cannot be read"
     [
       {
         id: 1,
+        order: 1,
         handle: { chunkKey: 5, slot: 2, x: 0, z: 0 },
         placeable: { id: "ldraw:3811", label: "3811" },
         box: unreadable,
@@ -121,6 +122,121 @@ it("commits an unchecked plan, tables kept, when a placement box cannot be read"
     ["unchecked", 'Plan "Room" could not be checked: Error: box is gone'],
   ]);
   expect(backend.issueBoxes).toEqual([]);
+});
+
+function planService() {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
+  return container.get(PLAN_SERVICE);
+}
+
+it("adds each new table the size of the last, beside it in the room and clear of a pillar but not of a power point, and past every table, growing the room, once the room is full", () => {
+  const plans = planService();
+  const hall = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 3840,
+    roomDepthMm: 1536,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  const pillared = plans.createPlan({
+    name: "Pillared",
+    roomWidthMm: 3840,
+    roomDepthMm: 1536,
+    originChunkX: 40,
+    originChunkZ: 0,
+  });
+  for (const planId of [hall, pillared]) {
+    plans.addTable(planId, {
+      name: "Table 1",
+      rect: { x: 0, z: 0, width: 1920, depth: 768 },
+      heightMm: 800,
+    });
+  }
+  plans.addVenueItem(hall, "obstacles", {
+    name: "Socket",
+    rect: { x: 2000, z: 100, width: 100, depth: 100 },
+    kind: "power",
+  });
+  plans.addVenueItem(pillared, "obstacles", {
+    name: "Pillar",
+    rect: { x: 2000, z: 100, width: 400, depth: 400 },
+    kind: "pillar",
+  });
+  for (let i = 0; i < 4; i++) plans.addNextTable(hall);
+  plans.addNextTable(pillared);
+  const footprint = (planId: string) => plans.plans().find((plan) => plan.id === planId)?.footprint;
+
+  expect({
+    hall: {
+      room: [footprint(hall)?.roomWidthMm, footprint(hall)?.roomDepthMm],
+      tables: footprint(hall)?.tables.map(({ rect, heightMm }) => ({ ...rect, heightMm })),
+    },
+    pillared: footprint(pillared)?.tables.map(({ rect }) => rect),
+  }).toEqual({
+    hall: {
+      room: [5760, 1536],
+      tables: [
+        { x: 0, z: 0, width: 1920, depth: 768, heightMm: 800 },
+        { x: 1920, z: 0, width: 1920, depth: 768, heightMm: 800 },
+        { x: 1920, z: 768, width: 1920, depth: 768, heightMm: 800 },
+        { x: 0, z: 768, width: 1920, depth: 768, heightMm: 800 },
+        { x: 3840, z: 768, width: 1920, depth: 768, heightMm: 800 },
+      ],
+    },
+    pillared: [
+      { x: 0, z: 0, width: 1920, depth: 768 },
+      { x: 0, z: 768, width: 1920, depth: 768 },
+    ],
+  });
+});
+
+it("adds no table when every free spot on a plan's room rectangles is taken, rather than one outside their walls", () => {
+  const plans = planService();
+  const planId = plans.createPlan({
+    name: "Walled",
+    roomWidthMm: 3840,
+    roomDepthMm: 1536,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addVenueItem(planId, "rooms", {
+    name: "Room 1",
+    rect: { x: 0, z: 0, width: 1920, depth: 768 },
+  });
+  plans.addTable(planId, {
+    name: "Table 1",
+    rect: { x: 0, z: 0, width: 1920, depth: 768 },
+    heightMm: 800,
+  });
+  const added = plans.addNextTable(planId);
+  const tables = plans.plans().find((plan) => plan.id === planId)?.footprint.tables;
+
+  expect({ added, tables: tables?.map(({ rect }) => rect) }).toEqual({
+    added: null,
+    tables: [{ x: 0, z: 0, width: 1920, depth: 768 }],
+  });
+});
+
+it("starts a plan's first table clear of a pillar at the room's corner when the table doesn't fit the room", () => {
+  const plans = planService();
+  const planId = plans.createPlan({
+    name: "Small",
+    roomWidthMm: 1000,
+    roomDepthMm: 1000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addVenueItem(planId, "obstacles", {
+    name: "Pillar",
+    rect: { x: 0, z: 0, width: 400, depth: 400 },
+    kind: "pillar",
+  });
+  plans.addNextTable(planId);
+  const tables = plans.plans().find((plan) => plan.id === planId)?.footprint.tables;
+
+  expect(tables?.map(({ rect }) => rect)).toEqual([{ x: 1024, z: 0, width: 2400, depth: 1200 }]);
 });
 
 function tableRectAt(x: number) {

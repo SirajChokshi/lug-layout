@@ -346,6 +346,7 @@ export class EditorPage {
   private readonly stateDump: Locator;
   private readonly samples: GroundSample[] = [];
   private map: GroundMap | null = null;
+  private mappedView = "";
 
   private constructor(
     readonly page: Page,
@@ -447,17 +448,13 @@ export class EditorPage {
   }
 
   async screenOfPoint(x: number, y: number, z: number): Promise<ScreenPoint> {
-    const view: CameraView = JSON.parse(
-      (await this.page.locator("#camera-state").textContent()) ?? "",
-    );
+    const map = await this.groundMap();
+    const view: CameraView = JSON.parse(this.mappedView);
     const eyeX = view.targetX + Math.cos(view.pitch) * Math.cos(view.yaw) * view.distance;
     const eyeY = view.targetY + Math.sin(view.pitch) * view.distance;
     const eyeZ = view.targetZ + Math.cos(view.pitch) * Math.sin(view.yaw) * view.distance;
     const toGround = eyeY / (eyeY - y);
-    return (await this.groundMap()).screenOf(
-      eyeX + (x - eyeX) * toGround,
-      eyeZ + (z - eyeZ) * toGround,
-    );
+    return map.screenOf(eyeX + (x - eyeX) * toGround, eyeZ + (z - eyeZ) * toGround);
   }
 
   async hoverAt(point: ScreenPoint): Promise<LatticePoint | null> {
@@ -476,7 +473,9 @@ export class EditorPage {
   }
 
   private async groundMap(): Promise<GroundMap> {
-    if (this.map) return this.map;
+    const view = await this.viewAtRest();
+    if (this.map && view === this.mappedView) return this.map;
+    this.samples.length = 0;
     const centre = await this.canvasCentre();
     for (const gx of SAMPLE_GRID) {
       for (const gy of SAMPLE_GRID) {
@@ -486,8 +485,13 @@ export class EditorPage {
         });
       }
     }
-    this.map = fitGroundMap(this.samples);
-    return this.map;
+    if ((await this.viewAtRest()) !== view) {
+      throw new Error("the camera moved while the harness sampled the ground under the cursor");
+    }
+    const map = fitGroundMap(this.samples);
+    this.map = map;
+    this.mappedView = view;
+    return map;
   }
 
   async screenOf(target: LatticePoint): Promise<ScreenPoint> {
@@ -508,32 +512,31 @@ export class EditorPage {
     throw new Error(`no screen point reads ${target.x}, ${target.z} LDU`);
   }
 
-  private forgetView(): void {
-    this.map = null;
-    this.samples.length = 0;
-  }
-
-  private async viewAtRest(): Promise<void> {
+  private async viewAtRest(): Promise<string> {
+    let resting = "";
     await expect
       .poll(
-        () =>
-          this.page.evaluate(
+        async () => {
+          resting = await this.page.evaluate(
             () =>
-              new Promise<boolean>((resolve) => {
+              new Promise<string>((resolve) => {
                 const dump = document.getElementById("camera-state");
                 const before = dump?.textContent ?? "";
                 requestAnimationFrame(() =>
                   requestAnimationFrame(() =>
                     requestAnimationFrame(() =>
-                      resolve(before !== "" && dump?.textContent === before),
+                      resolve(dump?.textContent === before ? before : ""),
                     ),
                   ),
                 );
               }),
-          ),
+          );
+          return resting !== "";
+        },
         { message: "the camera's view holds still across consecutive frames" },
       )
       .toBe(true);
+    return resting;
   }
 
   async openStats(): Promise<Locator> {
@@ -546,7 +549,6 @@ export class EditorPage {
   async chooseMode(mode: ShellMode): Promise<void> {
     await chooseShellMode(this.page, mode);
     await this.viewAtRest();
-    this.forgetView();
   }
 
   async goTo(target: LatticePoint): Promise<void> {
@@ -555,7 +557,6 @@ export class EditorPage {
     await this.page.getByLabel("Go to z (LDU)").fill(String(target.z));
     await this.page.getByRole("button", { name: "Go to x, z" }).click();
     await this.settle();
-    this.forgetView();
   }
 
   async zoomAt(target: LatticePoint, wheelDelta: number): Promise<void> {
@@ -563,7 +564,6 @@ export class EditorPage {
     await this.page.mouse.move(point.sx, point.sy);
     await this.page.mouse.wheel(0, wheelDelta);
     await this.viewAtRest();
-    this.forgetView();
   }
 
   async zoom(wheelDelta: number): Promise<void> {
@@ -571,7 +571,6 @@ export class EditorPage {
     await this.page.mouse.move(centre.sx, centre.sy);
     await this.page.mouse.wheel(0, wheelDelta);
     await this.viewAtRest();
-    this.forgetView();
   }
 
   async catalog(): Promise<ReadonlyArray<CatalogEntry>> {
@@ -771,13 +770,11 @@ export class EditorPage {
 
   async doubleClickAt(target: LatticePoint, modifier: "Shift" | null = null): Promise<void> {
     const point = await this.screenOf(target);
-    const view = await this.cameraView();
     if (modifier) await this.page.keyboard.down(modifier);
     await this.page.mouse.dblclick(point.sx, point.sy);
     if (modifier) await this.page.keyboard.up(modifier);
     await this.settle();
     await this.viewAtRest();
-    if ((await this.cameraView()) !== view) this.forgetView();
   }
 
   async cameraView(): Promise<string> {
@@ -785,9 +782,7 @@ export class EditorPage {
   }
 
   async restingView(): Promise<string> {
-    await this.viewAtRest();
-    this.forgetView();
-    return this.cameraView();
+    return this.viewAtRest();
   }
 
   async selectionCount(): Promise<number> {
@@ -1159,18 +1154,36 @@ export class EditorPage {
       .click();
     await this.settle();
     await this.viewAtRest();
-    this.forgetView();
   }
 
   async addVenueItem(list: VenueList, rect: Partial<PlanRect>, choice?: string): Promise<void> {
     await this.page.locator(`[data-action="add-${list}"]`).click();
-    const item = this.page.locator(`[data-venue="${list}"]`).last();
+    const added = (await this.page.locator(`[data-venue="${list}"]`).count()) - 1;
+    await this.editVenueItem(list, added, rect, choice);
+  }
+
+  async editVenueItem(
+    list: VenueList,
+    index: number,
+    rect: Partial<PlanRect>,
+    choice?: string,
+  ): Promise<void> {
+    const item = this.page.locator(`[data-venue="${list}"]`).nth(index);
     if (choice !== undefined) await item.locator("select").selectOption(choice);
     for (const [key, value] of Object.entries(rect)) {
       const field = item.locator(`input[name$="-${key}"]`);
       await field.fill(String(value));
       await field.press("Enter");
     }
+  }
+
+  async drawAisles(aisles: ReadonlyArray<readonly [LatticePoint, LatticePoint]>): Promise<void> {
+    const toggle = this.page.locator('[data-action="draw-aisles"]');
+    await toggle.click();
+    await expect(toggle).toHaveText("Done drawing aisles");
+    for (const [from, to] of aisles) await this.dragFrom(from, to);
+    await toggle.click();
+    await expect(toggle).toHaveText("Draw aisles");
   }
 
   async drawTable(from: LatticePoint, to: LatticePoint): Promise<void> {
@@ -1185,6 +1198,7 @@ export class EditorPage {
       | "refused"
       | "road-joined"
       | "road-open"
+      | "road-flush"
       | "road-mismatch"
       | "module-joined"
       | "module-open"
