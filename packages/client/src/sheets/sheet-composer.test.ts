@@ -586,6 +586,82 @@ describe("every page", () => {
     });
     expect(outside).toEqual([]);
   });
+
+  it("never cuts a footer line, on a page or a tile, on every paper either way up: each line is whole and fits the width it's drawn in, clear of the check bar beside it", () => {
+    const type = container.get(SHEET_TYPEFACE);
+    const tables = sheetWith([MY_MODULE, MY_STRAIGHT, MY_COTTAGE]);
+    const runs = (["a4", "letter", "a3"] as const).flatMap((paper) =>
+      (["portrait", "landscape"] as const).flatMap((orientation) => [
+        {
+          name: `the whole plan tiled on ${paper} ${orientation}`,
+          sheet: SHEET,
+          layout: { ...TILED, paper, orientation },
+          chosen: WHOLE_PLAN_SELECTION,
+        },
+        {
+          name: `each table tiled on ${paper} ${orientation}`,
+          sheet: tables,
+          layout: { ...TILED, paper, orientation },
+          chosen: selection(EACH_TABLE_AREA),
+        },
+        {
+          name: `each table fitted to ${paper} ${orientation}`,
+          sheet: tables,
+          layout: { kind: "fit" as const, paper, orientation },
+          chosen: selection(EACH_TABLE_AREA),
+        },
+      ]),
+    );
+    const cut = runs.flatMap(({ name, sheet, layout, chosen }) => {
+      const { pages } = composer.compose(sheet, layout, chosen);
+      return pages.flatMap((page, index) => {
+        const drawn = walk(page.items);
+        const footers = drawn.flatMap(({ item, transform }) =>
+          item.kind === "text" && item.role === "footer"
+            ? [
+                {
+                  text: item.text,
+                  origin: onPage(item.at, transform),
+                  sizeMm: item.style.sizeMm * transform.scale,
+                },
+              ]
+            : [],
+        );
+        const bar = drawn.flatMap(({ item, transform }) => {
+          if (item.kind === "line" && item.role === "check-bar") {
+            return [onPage(item.from, transform), onPage(item.to, transform)];
+          }
+          if (item.kind === "text" && item.role === "check-bar") {
+            const [x, y] = onPage(item.at, transform);
+            return [[x, y - item.style.sizeMm * transform.scale] as const];
+          }
+          return [];
+        });
+        const footerTop = Math.min(...footers.map(({ origin, sizeMm }) => origin[1] - sizeMm));
+        const besideBar = bar.filter(([, y]) => y >= footerTop);
+        const barLeft = Math.min(...besideBar.map(([x]) => x));
+        const barTop = Math.min(...besideBar.map(([, y]) => y));
+        const barBottom = Math.max(...besideBar.map(([, y]) => y));
+        const left = Math.min(...footers.map(({ origin }) => origin[0]));
+        const label = `page ${index + 1} of ${pages.length}`;
+        const problems = footers.flatMap(({ text, origin: [x, y], sizeMm }) => {
+          const right = x + type.widthMm(text, sizeMm);
+          const limit = y >= barTop && y - sizeMm <= barBottom ? barLeft : page.size.widthMm - left;
+          return [
+            ...(text.includes("…") ? [`cut: "${text}"`] : []),
+            ...(right > limit
+              ? [`past its width by ${(right - limit).toFixed(1)} mm: "${text}"`]
+              : []),
+          ];
+        });
+        const labelled = footers.some(({ text }) => text.includes(label));
+        return [...problems, ...(labelled ? [] : [`no "${label}"`])].map(
+          (problem) => `${name}, page ${page.name}: ${problem}`,
+        );
+      });
+    });
+    expect(cut).toEqual([]);
+  });
 });
 
 describe("a sheet fitted to one page", () => {
