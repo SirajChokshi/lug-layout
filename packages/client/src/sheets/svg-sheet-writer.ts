@@ -11,6 +11,7 @@ import {
   type TextItem,
 } from "./draw-list.ts";
 import {
+  SHEET_LANGUAGE,
   packedSheetFile,
   type ISheetWriter,
   type SheetDocument,
@@ -108,7 +109,7 @@ class SvgPage {
         : `width="${svgNumber(widthMm * pixelsPerMm)}" height="${svgNumber(heightMm * pixelsPerMm)}"`;
     this.out.push(
       `<?xml version="1.0" encoding="UTF-8"?>`,
-      `<svg xmlns="http://www.w3.org/2000/svg" ${size} viewBox="0 0 ${width} ${height}" font-family="${this.typeface.svgFontFamily}">`,
+      `<svg xmlns="http://www.w3.org/2000/svg" xml:lang="${SHEET_LANGUAGE}" ${size} viewBox="0 0 ${width} ${height}" font-family="${this.typeface.svgFontFamily}">`,
       `<title>${escaped(title)}</title>`,
     );
     this.items(page.items, 1);

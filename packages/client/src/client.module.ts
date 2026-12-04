@@ -6,11 +6,14 @@ import {
   CATALOG_API_BASE_URL,
   catalogModule,
   DEFAULT_BUNDLE_MANIFEST_FILE,
+  LINK_PROGRESS,
   LINK_PROGRESS_SHARE,
   PART_BUNDLE_LOADER,
   RETRIED_ASSET_FETCHER,
   RetryingAssetFetcher,
 } from "@brr/catalog";
+import { retryingFetch } from "@brr/catalog/asset-retry";
+import { watchedFetch } from "@brr/catalog/link-progress";
 import { ConnectionSolver, SnapMating, SnapShapes, TrackEndFinder } from "@brr/domain";
 import { renderModule } from "@brr/render";
 import { openLinkProgressBroadcast, type RpcPort } from "@brr/rpc";
@@ -45,6 +48,7 @@ import { ConnectorTables } from "./connect/connector-tables.ts";
 import { CreditsService } from "./credits/credits-service.ts";
 import { Editor } from "./edit/editor.ts";
 import { EditorFrameLoop } from "./edit/editor-frame-loop.ts";
+import { LocalStorageSmartTrackStore } from "./edit/smart-track-store.ts";
 import { TrackEditSession } from "./edit/track-edit-session.ts";
 import { TrackPathSelection } from "./edit/track-path-selection.ts";
 import { TrackWorld } from "./edit/track-world.ts";
@@ -115,6 +119,7 @@ import {
   IMPORT_SCENE,
   IMPORT_BAKE_HELPERS,
   IMPORT_WORKER_FACTORY,
+  ENGINE_MODULE_FETCH,
   ENGINE_MODULE_SOURCES,
   ENGINE_MODULES,
   LAYOUT_KERNEL_INSTALLER,
@@ -143,6 +148,7 @@ import {
   PALETTE_THUMBNAILS,
   PANEL_LAYOUT,
   PANEL_LAYOUT_STORE,
+  SMART_TRACK_STORE,
   RUNNING_GEAR,
   RUNNING_GEAR_OVERRIDES,
   SIM_CLIENT,
@@ -230,6 +236,13 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(RAIL_YARD).to(RailYard).inSingletonScope();
   bind(TALLEST_TRAIN).to(TallestTrainMeter).inSingletonScope();
   bind(TRACK_PIERS).to(TrackPiers).inSingletonScope();
+  bind(ENGINE_MODULE_FETCH)
+    .toDynamicValue((context) =>
+      retryingFetch(
+        watchedFetch((url, signal) => fetch(url, { signal }), context.get(LINK_PROGRESS)),
+      ),
+    )
+    .inSingletonScope();
   bind(ENGINE_MODULES).to(EngineModules).inSingletonScope();
   bind(LAYOUT_KERNEL_LOADER).to(LayoutKernelLoader).inSingletonScope();
   bind(LAYOUT_KERNEL_INSTALLER).to(LayoutKernelInstaller).inSingletonScope();
@@ -284,6 +297,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(PALETTE).to(Palette).inSingletonScope();
   bind(PANEL_LAYOUT_STORE).to(LocalStoragePanelLayoutStore).inSingletonScope();
   bind(PANEL_LAYOUT).to(PanelLayoutService).inSingletonScope();
+  bind(SMART_TRACK_STORE).to(LocalStorageSmartTrackStore).inSingletonScope();
   bind(STARTER_FILES).to(FetchedStarterFiles).inSingletonScope();
   bind(STARTER_WORLDS).to(StarterWorlds).inSingletonScope();
 });
