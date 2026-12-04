@@ -24,9 +24,9 @@ import { createHash } from "node:crypto";
 import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isDeepStrictEqual } from "node:util";
 import * as v from "valibot";
 import { renderBlueBrickAttribution } from "./bluebrick-attribution.ts";
+import { renderCompilerWireAttribution } from "./compiler-wire-attribution.ts";
 import { BUNDLE_DATA_DIRECTORIES, BUNDLE_DATA_FILES, FIXTURES_DIRECTORY } from "./bundle-data.ts";
 import { bundleInputKey, remoteManifestFile } from "./bundle-key.ts";
 import {
@@ -44,12 +44,12 @@ import {
 import {
   catalogSources,
   crosswalkSources,
-  inventoryPartsPath,
   ldrawArchivePath,
   readCrosswalkInputs,
   extractTopLevelParts,
   readElementsAndRelationships,
   readInventoryTables,
+  readPartCategories,
   readSetCatalog,
 } from "./catalog/inputs.ts";
 import { erratumOf, inventoryErrata, isInventoryErratum } from "./catalog/inventory-errata.ts";
@@ -59,11 +59,7 @@ import {
   rewrittenLines,
   type ErrataInputs,
 } from "./catalog/native-omr-errata.ts";
-import {
-  deriveLibraryParts,
-  readInventoryColorCounts,
-  type DerivedLibraryParts,
-} from "./catalog/library-parts.ts";
+import { deriveLibraryParts, type DerivedLibraryParts } from "./catalog/library-parts.ts";
 import { bomCheck } from "./catalog/bom-check.ts";
 import { attachMovedFrom, readLibraryMoves } from "./catalog/moved-parts.ts";
 import {
@@ -145,6 +141,7 @@ import {
   sectionVocabularyFile,
 } from "./section-vocabulary.ts";
 import { R2ObjectStore, sha256Hex } from "./r2.ts";
+import { writeOrCheckPin } from "./pin-file.ts";
 import { attachThumbnails, type RenderedThumbnail } from "./thumbnails/catalog-thumbnails.ts";
 import {
   isPartBundlePublished,
@@ -313,6 +310,7 @@ async function writeAttribution(lock: InputLock, palette: Palette): Promise<void
       await readOmrErrata(omrErrataPath),
     ),
     await renderTestDataAttribution(repoRoot, TEST_DATA_DIRECTORIES),
+    await renderCompilerWireAttribution(repoRoot, connectivityLock(lock)),
     await renderBlueBrickAttribution(repoRoot),
   ].join("\n");
   await writeFile(join(fixturesRoot, "ATTRIBUTION.md"), attribution);
@@ -448,7 +446,7 @@ async function inventoryErrataCommand(check: boolean): Promise<void> {
   const palette = await readPalette(palettePath);
   const crosswalkInputs = await readCrosswalkInputs(catalog, catalogRoot, lock.source, ldrawRoot);
   const crosswalk = deriveCrosswalk(crosswalkInputs, crosswalkSources(catalog));
-  const inventoryColors = await readInventoryColorCounts(inventoryPartsPath(catalog, catalogRoot));
+  const inventoryColors = crosswalkInputs.inventoryColors;
   const elementsAndRelationships = await readElementsAndRelationships(catalog, catalogRoot);
   const existence = new ElementExistence(
     deriveElementExistence({ crosswalk, inventoryColors, ...elementsAndRelationships }, {}).file,
@@ -488,6 +486,7 @@ async function inventoryErrataCommand(check: boolean): Promise<void> {
     sameComponents: native.sameComponents,
     crosswalk,
     ldrawParts: crosswalkInputs.ldrawParts,
+    partCategories: await readPartCategories(catalog, catalogRoot),
     relationships: elementsAndRelationships.relationships,
     existence,
     ...(await readInventoryTables(catalog, catalogRoot)),
@@ -558,23 +557,17 @@ async function sectionVocabularyCommand(check: boolean): Promise<void> {
   const derived = sectionVocabularyFile(archive, JSON.parse(await readFile(derivedPath, "utf8")));
   const committedPath = join(repoRoot, BUNDLE_DATA_FILES.sectionVocabulary);
   const summary = `${derived.sizes.length} sizes and ${derived.lengths.length} lengths from ${files} shadow files of ${archive.source.repo}@${archive.source.commit}`;
-  if (!check) {
-    await writeFile(committedPath, `${JSON.stringify(derived, null, 2)}\n`);
+  const outcome = await writeOrCheckPin(committedPath, SectionVocabularyFile, derived, check);
+  if (outcome === "written") {
     process.stdout.write(`wrote ${BUNDLE_DATA_FILES.sectionVocabulary}: ${summary}\n`);
-    return;
-  }
-  const committed = decodedOrThrow(
-    decode(SectionVocabularyFile, JSON.parse(await readFile(committedPath, "utf8"))),
-    committedPath,
-  );
-  if (!isDeepStrictEqual(committed, derived)) {
+  } else if (outcome === "differs") {
     process.stderr.write(
       `${BUNDLE_DATA_FILES.sectionVocabulary} differs from the vocabulary derived from the pinned shadow archive (${summary}); run section-vocabulary\n`,
     );
     process.exitCode = 1;
-    return;
+  } else {
+    process.stdout.write(`${BUNDLE_DATA_FILES.sectionVocabulary} matches: ${summary}\n`);
   }
-  process.stdout.write(`${BUNDLE_DATA_FILES.sectionVocabulary} matches: ${summary}\n`);
 }
 
 async function deriveRoadCells(): Promise<RoadCellsReport> {
@@ -1196,7 +1189,7 @@ async function bundleCommand(): Promise<void> {
     lockSha256: await fileSha256(lockPath),
   };
   const ldrawParts = crosswalkInputs.ldrawParts;
-  const inventoryColors = await readInventoryColorCounts(inventoryPartsPath(catalog, catalogRoot));
+  const inventoryColors = crosswalkInputs.inventoryColors;
   const libraryParts = deriveLibraryParts(
     {
       ldrawParts,

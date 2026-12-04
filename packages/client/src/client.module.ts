@@ -6,11 +6,14 @@ import {
   CATALOG_API_BASE_URL,
   catalogModule,
   DEFAULT_BUNDLE_MANIFEST_FILE,
+  LINK_PROGRESS,
   LINK_PROGRESS_SHARE,
   PART_BUNDLE_LOADER,
   RETRIED_ASSET_FETCHER,
   RetryingAssetFetcher,
 } from "@brr/catalog";
+import { retryingFetch } from "@brr/catalog/asset-retry";
+import { watchedFetch } from "@brr/catalog/link-progress";
 import {
   ConnectionSolver,
   LatticeStudFinder,
@@ -73,6 +76,7 @@ import { LayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
 import { NoteEditSession } from "./notes/note-edit-session.ts";
 import { PlanService } from "./plan/plan-service.ts";
 import { PlanSheetService } from "./plan/plan-sheet-service.ts";
+import { nextTask } from "./sheets/next-task.ts";
 import { PdfSheetWriter } from "./sheets/pdf-sheet-writer.ts";
 import { PlanDrawing } from "./sheets/plan-drawing.ts";
 import { PngSheetWriter } from "./sheets/png-sheet-writer.ts";
@@ -121,6 +125,7 @@ import {
   IMPORT_SCENE,
   IMPORT_BAKE_HELPERS,
   IMPORT_WORKER_FACTORY,
+  ENGINE_MODULE_FETCH,
   ENGINE_MODULE_SOURCES,
   ENGINE_MODULES,
   LAYOUT_KERNEL_INSTALLER,
@@ -170,6 +175,7 @@ import {
   SVG_SHEET_WRITER,
   PDF_SHEET_WRITER,
   PNG_SHEET_WRITER,
+  NEXT_TASK,
   SHEET_SETS,
   EVENT_DETAILS,
   LAYOUT_SIZE,
@@ -226,6 +232,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(SVG_SHEET_WRITER).to(SvgSheetWriter).inSingletonScope();
   bind(PDF_SHEET_WRITER).to(PdfSheetWriter).inSingletonScope();
   bind(PNG_SHEET_WRITER).to(PngSheetWriter).inSingletonScope();
+  bind(NEXT_TASK).toConstantValue(nextTask);
   bind(SHEET_SETS).to(SheetSets).inSingletonScope();
   bind(EVENT_DETAILS).to(EventDetailsService).inSingletonScope();
   bind(LAYOUT_SIZE).to(LayoutSizeMeter).inSingletonScope();
@@ -237,6 +244,13 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(RAIL_YARD).to(RailYard).inSingletonScope();
   bind(TALLEST_TRAIN).to(TallestTrainMeter).inSingletonScope();
   bind(TRACK_PIERS).to(TrackPiers).inSingletonScope();
+  bind(ENGINE_MODULE_FETCH)
+    .toDynamicValue((context) =>
+      retryingFetch(
+        watchedFetch((url, signal) => fetch(url, { signal }), context.get(LINK_PROGRESS)),
+      ),
+    )
+    .inSingletonScope();
   bind(ENGINE_MODULES).to(EngineModules).inSingletonScope();
   bind(LAYOUT_KERNEL_LOADER).to(LayoutKernelLoader).inSingletonScope();
   bind(LAYOUT_KERNEL_INSTALLER).to(LayoutKernelInstaller).inSingletonScope();

@@ -61,8 +61,8 @@ pub enum Operation {
         #[serde(default)]
         omr_authoring_identification: bool,
     },
-    ReadStudio,
-    ReadBlueBrick,
+    ReadStudio {},
+    ReadBlueBrick {},
     RelayBlueBrick {
         query: RelayQuery,
     },
