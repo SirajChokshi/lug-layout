@@ -22,10 +22,7 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function serveBakes(
-  port: MessagePort,
-  compilerFor: (url: string) => Promise<BrickCompiler>,
-): void {
+export function serveBakes(port: MessagePort, compilerFor: () => Promise<BrickCompiler>): void {
   const endpoint = new RpcEndpoint<BakeHelperReply, BakeHelperRequest>(port, BAKE_HELPER_PROTOCOL);
   const library: HeldLibrary = { key: "", files: new Map(), absent: new Set() };
   const snapshotWith = (delta: LibraryDelta): HeldLibrary => {
@@ -55,7 +52,7 @@ export function serveBakes(
   endpoint.listen((request, id) => {
     const held = snapshotWith(request.library);
     const shelved = recordsWith(request.records);
-    compilerFor(request.compilerUrl)
+    compilerFor()
       .then((compiler) => compiler.bake(request.request, held, shelved))
       .then(
         (outcome) =>
