@@ -20,7 +20,6 @@ export type {
   GuideKind,
   GuideSegment,
   ISceneBackend,
-  IThumbnailRenderer,
   LdrawColor,
   LookFeature,
   LookSettings,
@@ -40,7 +39,6 @@ export type {
   StudInstances,
   TrackEndKind,
   TrackEndMarker,
-  ThumbnailRequest,
   WorldBox,
 } from "./scene-backend.ts";
 export {
@@ -71,6 +69,5 @@ export {
   PLAN_POSE_Y,
   PLAN_POSE_Z,
 } from "./plan-scene.ts";
-export { PLAN_SCENE_BACKEND, SCENE_BACKEND, THUMBNAIL_RENDERER } from "./tokens.ts";
-
+export { PLAN_SCENE_BACKEND, SCENE_BACKEND } from "./tokens.ts";
 export { renderModule } from "./render.module.ts";

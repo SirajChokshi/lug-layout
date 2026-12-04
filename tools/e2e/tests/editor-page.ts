@@ -1218,13 +1218,32 @@ export class EditorPage {
 
   async addVenueItem(list: VenueList, rect: Partial<PlanRect>, choice?: string): Promise<void> {
     await this.page.locator(`[data-action="add-${list}"]`).click();
-    const item = this.page.locator(`[data-venue="${list}"]`).last();
+    const added = (await this.page.locator(`[data-venue="${list}"]`).count()) - 1;
+    await this.editVenueItem(list, added, rect, choice);
+  }
+
+  async editVenueItem(
+    list: VenueList,
+    index: number,
+    rect: Partial<PlanRect>,
+    choice?: string,
+  ): Promise<void> {
+    const item = this.page.locator(`[data-venue="${list}"]`).nth(index);
     if (choice !== undefined) await item.locator("select").selectOption(choice);
     for (const [key, value] of Object.entries(rect)) {
       const field = item.locator(`input[name$="-${key}"]`);
       await field.fill(String(value));
       await field.press("Enter");
     }
+  }
+
+  async drawAisles(aisles: ReadonlyArray<readonly [LatticePoint, LatticePoint]>): Promise<void> {
+    const toggle = this.page.locator('[data-action="draw-aisles"]');
+    await toggle.click();
+    await expect(toggle).toHaveText("Done drawing aisles");
+    for (const [from, to] of aisles) await this.dragFrom(from, to);
+    await toggle.click();
+    await expect(toggle).toHaveText("Draw aisles");
   }
 
   async drawTable(from: LatticePoint, to: LatticePoint): Promise<void> {
