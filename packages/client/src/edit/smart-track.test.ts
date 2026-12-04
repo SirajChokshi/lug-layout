@@ -54,6 +54,16 @@ const FIELD_STUDS = 200;
 const POINT_SPACING_STUDS = 1;
 const TIMEOUT_MS = 300_000;
 const RAMPED_TO_PLATES = 4;
+const SLOW_STEP_STUDS = 0.5;
+const SLOW_SPIRAL = {
+  start: [56, 0],
+  innerStuds: 29,
+  outerStuds: 83,
+  facing: 2.96,
+  turns: -1.3,
+  steps: 682,
+  movesDrawn: 150,
+} as const;
 
 class BundleDirectoryFetcher implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {
@@ -261,6 +271,23 @@ function seeded(seed: number): () => number {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
   };
+}
+
+function slowSpiral(): StudPoint[] {
+  const { start, innerStuds, outerStuds, facing, turns, steps, movesDrawn } = SLOW_SPIRAL;
+  const centre = [
+    start[0] - innerStuds * Math.cos(facing),
+    start[1] - innerStuds * Math.sin(facing),
+  ];
+  return Array.from({ length: movesDrawn + 1 }, (_v, i): StudPoint => {
+    const t = i / steps;
+    const radius = innerStuds + t * (outerStuds - innerStuds);
+    const angle = facing + t * turns * 2 * Math.PI;
+    return [
+      (centre[0] ?? 0) + radius * Math.cos(angle),
+      (centre[1] ?? 0) + radius * Math.sin(angle),
+    ];
+  });
 }
 
 async function usersYardInstances(): Promise<TrackInstances> {
@@ -705,6 +732,33 @@ it(
 
     expect(JSON.parse(JSON.stringify(observed))).toEqual(golden);
     expect(JSON.parse(JSON.stringify(smart))).not.toEqual(golden);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "leaves the user's yard through the same switch after a slow spiral as after one move to where it got to",
+  async () => {
+    const points = slowSpiral();
+    const first = points[0];
+    const last = points.at(-1);
+    if (!first || !last) throw new Error("the spiral has points");
+    const steps = points.slice(1).map((point, i) => {
+      const before = points[i] ?? point;
+      return planeHypot(point[0] - before[0], point[1] - before[1]);
+    });
+    const slow = drawing(true);
+    const quick = drawing(true);
+    await usersYardLaid(slow);
+    await usersYardLaid(quick);
+
+    const drawnSlowly = stroke(slow, points);
+    const drawnAtOnce = stroke(quick, [first, last]);
+
+    expect(Math.max(...steps)).toBeLessThan(SLOW_STEP_STUDS);
+    expect(drawnSlowly.laid.filter(isTurnout)).toHaveLength(1);
+    expect(drawnSlowly.outcome.change.lift).toEqual(drawnAtOnce.outcome.change.lift);
+    expect(drawnSlowly.laid).toEqual(drawnAtOnce.laid);
   },
   TIMEOUT_MS,
 );

@@ -539,7 +539,7 @@ export class SmartRun {
       kind === "merge"
         ? { fromArc: Math.max(from.fromArc, blockArc - maxLengthLdu), toArc: stroke.length }
         : { fromArc: from.fromArc, toArc: blockArc + 2 * maxLengthLdu };
-    const settled = stroke.length > window.toArc + maxLengthLdu;
+    const settled = stroke.fixedLength > window.toArc + maxLengthLdu;
     const key = `${kind}|${within.signature}|${from.blocked}|${poseKey(from.anchor)}|${from.fixed}|${from.owner}|${movesKey(from.segment.moves)}|${window.toArc}`;
     const { clearance } = within.field;
     const known = settled ? this.crossedAt.get(key) : undefined;

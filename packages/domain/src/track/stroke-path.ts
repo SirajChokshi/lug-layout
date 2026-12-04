@@ -40,6 +40,10 @@ export class StrokePath {
     return this.arcs[this.count - 1] ?? 0;
   }
 
+  get fixedLength(): number {
+    return this.count < 2 ? 0 : (this.arcs[this.count - 2] ?? 0);
+  }
+
   get startX(): number {
     return this.xs[0] ?? 0;
   }
