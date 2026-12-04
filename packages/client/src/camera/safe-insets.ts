@@ -25,13 +25,7 @@ interface Candidate {
   readonly lostArea: number;
 }
 
-function spansMiddleOf(side: Side, widthPx: number, heightPx: number, panel: ScreenRect): boolean {
-  return side === "left" || side === "right"
-    ? panel.top < heightPx / 2 && panel.bottom > heightPx / 2
-    : panel.left < widthPx / 2 && panel.right > widthPx / 2;
-}
-
-function sideFor(widthPx: number, heightPx: number, panel: ScreenRect): Candidate | null {
+function sideFor(widthPx: number, heightPx: number, panel: ScreenRect): Candidate {
   const candidates: ReadonlyArray<Candidate> = [
     {
       side: "left",
@@ -58,12 +52,10 @@ function sideFor(widthPx: number, heightPx: number, panel: ScreenRect): Candidat
       lostArea: (heightPx - panel.top + PANEL_GAP_PX) * widthPx,
     },
   ];
-  const spanning = candidates.filter(({ side }) => spansMiddleOf(side, widthPx, heightPx, panel));
-  if (spanning.length === 0) return null;
-  const leavingRoom = spanning.filter(
+  const leavingRoom = candidates.filter(
     ({ side, inset }) => inset < (side === "left" || side === "right" ? widthPx : heightPx),
   );
-  const sides = leavingRoom.length > 0 ? leavingRoom : spanning;
+  const sides = leavingRoom.length > 0 ? leavingRoom : candidates;
   const nearest = Math.min(...sides.map((candidate) => candidate.edgeDistance));
   return sides
     .filter((candidate) => candidate.edgeDistance <= nearest + SAME_EDGE_DISTANCE_PX)
@@ -78,9 +70,8 @@ export function safeInsets(
   const insets = { left: 0, top: 0, right: 0, bottom: 0 };
   for (const panel of panels) {
     if (panel.right <= panel.left || panel.bottom <= panel.top) continue;
-    const reserved = sideFor(widthPx, heightPx, panel);
-    if (reserved === null) continue;
-    insets[reserved.side] = Math.max(insets[reserved.side], reserved.inset);
+    const { side, inset } = sideFor(widthPx, heightPx, panel);
+    insets[side] = Math.max(insets[side], inset);
   }
   return insets;
 }
