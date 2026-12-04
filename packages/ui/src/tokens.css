@@ -140,6 +140,8 @@
   --control-height: 22px;
   --control-height-sm: 20px;
   --control-height-lg: 26px;
+  --control-min-size: auto;
+  --control-hit-size: 0px;
   --target-min: 24px;
 
   --menubar-height: 28px;
@@ -153,6 +155,17 @@
   --motion-fast: 80ms;
   --motion-base: 140ms;
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@media (pointer: coarse) {
+  :root {
+    --control-height: 28px;
+    --control-height-sm: 24px;
+    --control-height-lg: 32px;
+    --control-min-size: var(--target-min);
+    --control-hit-size: var(--target-min);
+    --statusbar-height: 28px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
