@@ -209,6 +209,10 @@ class BaseplateWorld implements IEditedWorld {
     return [];
   }
 
+  reload(stored: StoredContents): Promise<ReadonlyArray<Issue>> {
+    return this.load(stored);
+  }
+
   async addImportedModel(): Promise<ModelFileOutcome> {
     return { kind: "refused", reason: "this test imports no models" };
   }

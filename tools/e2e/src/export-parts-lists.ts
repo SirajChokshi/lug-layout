@@ -146,10 +146,10 @@ try {
     await page.locator('input[name="bom-scope"][value="selection"]').check();
     panels[`editor/selection-${selected}`] = await buildAndDownload(page, join(out, "editor"));
     await page.screenshot({ path: join(out, "editor-selection.png") });
-    writeFileSync(
-      join(out, "editor-state.json"),
-      `${(await page.locator("#edit-state").textContent()) ?? ""}\n`,
-    );
+    const editState = await page
+      .locator("#edit-state")
+      .evaluate((element: HTMLElement & { json?: () => string }) => element.json?.() ?? "");
+    writeFileSync(join(out, "editor-state.json"), `${editState}\n`);
     process.stdout.write(`editor: world and selection (${selected}) exported\n`);
     await page.context().close();
   }

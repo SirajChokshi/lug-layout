@@ -143,40 +143,65 @@ test("the hall's Main plan sheet states, in one title line, the errors and warni
   expect(texts).toContain(`${shown} · ${counted(notMadeYet, "check", "checks")} not made yet`);
 });
 
-for (const viewport of [
-  { width: 1024, height: 768 },
-  { width: 1280, height: 800 },
-]) {
-  test(`every Print sheets select is as wide as its longest option at ${viewport.width} × ${viewport.height}`, async ({
-    page,
-  }) => {
-    await page.setViewportSize(viewport);
-    const editor = await EditorPage.open(page);
-    await editor.zoom(500);
-    await editor.drawTable({ x: 0, z: 0 }, { x: 960, z: 640 });
-    await editor.escape();
-    const sheets = page.getByRole("region", { name: "Print sheets" });
-    await sheets.scrollIntoViewIfNeeded();
+for (const pointer of [
+  { name: "fine", hasTouch: false },
+  { name: "coarse", hasTouch: true },
+] as const) {
+  test.describe(`${pointer.name} pointer`, () => {
+    test.use({ hasTouch: pointer.hasTouch });
+    for (const viewport of [
+      { width: 1024, height: 768 },
+      { width: 1280, height: 800 },
+    ]) {
+      test(`every Print sheets select is as wide as its longest option at ${viewport.width} × ${viewport.height}`, async ({
+        page,
+      }) => {
+        await page.setViewportSize(viewport);
+        const editor = await EditorPage.open(page);
+        await editor.zoom(500);
+        await editor.drawTable({ x: 0, z: 0 }, { x: 960, z: 640 });
+        await editor.escape();
+        const sheets = page.getByRole("region", { name: "Print sheets" });
+        await sheets.scrollIntoViewIfNeeded();
 
-    const cut = await sheets.locator("select").evaluateAll((selects) =>
-      selects.flatMap((select) => {
-        const element = select as HTMLSelectElement;
-        const shown = element.getBoundingClientRect().width;
-        const width = element.style.width;
-        element.style.width = "max-content";
-        const needed = element.getBoundingClientRect().width;
-        element.style.width = width;
-        return shown < needed
-          ? [`${element.name}: ${shown.toFixed(1)} of ${needed.toFixed(1)} px`]
-          : [];
-      }),
-    );
-    const spill = await sheets.evaluate((section) => section.scrollWidth - section.clientWidth);
+        const cut = await sheets.locator("select").evaluateAll((selects) =>
+          selects.flatMap((select) => {
+            const element = select as HTMLSelectElement;
+            const shown = element.getBoundingClientRect().width;
+            const width = element.style.width;
+            element.style.width = "max-content";
+            const needed = element.getBoundingClientRect().width;
+            element.style.width = width;
+            return shown < needed
+              ? [`${element.name}: ${shown.toFixed(1)} of ${needed.toFixed(1)} px`]
+              : [];
+          }),
+        );
+        const spill = await sheets.evaluate((section) => section.scrollWidth - section.clientWidth);
 
-    expect(cut).toEqual([]);
-    expect(spill).toBe(0);
+        expect(cut).toEqual([]);
+        expect(spill).toBe(0);
+      });
+    }
   });
 }
+
+test("the parts list's totals are polite status, in a region that is there before the list is built", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.chooseMode("plan");
+  const bom = page.getByRole("region", { name: "Parts list" });
+  const status = bom.getByRole("status");
+  const before = (await status.allTextContents()).map((text) => text.trim());
+  await bom.getByRole("button", { name: "Build parts list" }).click();
+  await expect(bom.locator("dl")).toHaveCount(1);
+
+  expect({ before, totals: await status.locator("dt").allInnerTexts() }).toEqual({
+    before: [""],
+    totals: ["Placements", "Parts (lines)", "Rebrickable", "BrickLink"],
+  });
+});
 
 const MIN_TARGET_PX = 24;
 
