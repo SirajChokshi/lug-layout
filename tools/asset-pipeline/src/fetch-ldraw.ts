@@ -8,6 +8,7 @@ import {
   splitMultiPart,
   subfileReferences,
 } from "./ldraw/parse.ts";
+import { byCodePoints } from "./code-point-order.ts";
 import { fetchWithRetry, NETWORK, type RetryingFetch } from "./fetch-retry.ts";
 import type {
   CatalogLocation,
@@ -194,7 +195,7 @@ export async function fetchClosure(
 }
 
 function sortedRecord(files: Record<string, string>): Record<string, string> {
-  return Object.fromEntries(Object.entries(files).toSorted(([a], [b]) => a.localeCompare(b)));
+  return Object.fromEntries(Object.entries(files).toSorted(([a], [b]) => byCodePoints(a, b)));
 }
 
 async function storeInto(
@@ -468,6 +469,9 @@ function evidenceLines(erratum: OmrErratum): ReadonlyArray<{ line: number; text:
       return [erratum.evidence.twin];
     case "wall-course":
       return erratum.evidence.course;
+    case "inventory-colour":
+    case "inventory-part":
+      return [];
     default: {
       const unknown: never = erratum.evidence;
       throw new Error(`unknown erratum evidence ${String(unknown)}`);
@@ -546,7 +550,7 @@ export async function renderModelAttribution(
     "",
     "### Modified from OMR",
     "",
-    "The bake applies these line errata from `tools/asset-pipeline/omr-errata.json` to the OMR files above. Each is pinned to the file's SHA-256 and proved from the model's own geometry; `verify-ldraw` and the bake fail if a pin or a line no longer matches.",
+    "The bake applies these line errata from `tools/asset-pipeline/omr-errata.json` to the OMR files above. Each is pinned to the file's SHA-256. A geometry erratum is proved from the model's own geometry; a colour or part erratum, from the set's pinned Rebrickable inventory, which lists that colour or that related part where the file's pair was never produced. `verify-ldraw` and the bake fail if a pin or a line no longer matches, and `inventory-errata --check` fails if the inventories now give other errata.",
     "",
     "| Model | Line | From | To | Evidence |",
     "|---|---|---|---|---|",

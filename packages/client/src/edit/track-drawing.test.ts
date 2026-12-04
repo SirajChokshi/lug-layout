@@ -9,6 +9,7 @@ import {
   EditHistory,
   KernelClearClosure,
   KitOutlines,
+  LayerTable,
   PlanDelta,
   NO_STUD,
   TrackGraph,
@@ -385,7 +386,7 @@ beforeAll(async () => {
   footprints = Array.from({ length: drawing.pieceCount }, (_, p) => drawing.footprintAt(p));
   rendered = emptyExtent();
   for (const key of new Set(footprints.map((f) => f.key.chunkKey))) {
-    const chunk = drawing.chunkInstances(key);
+    const chunk = drawing.chunkInstances(key, LayerTable.base);
     if (!chunk) continue;
     for (let i = 0; i < chunk.count; i++) {
       const positions = bundle.parts[chunk.partIndex[i] ?? 0]?.mesh.positions ?? new Float32Array();
@@ -572,7 +573,7 @@ it(
     const offGrid: string[] = [];
     let checked = 0;
     for (const key of yard.chunkKeys()) {
-      const chunk = yard.chunkInstances(key);
+      const chunk = yard.chunkInstances(key, LayerTable.base);
       if (!chunk) continue;
       for (let i = 0; i < chunk.count; i++) {
         const part = bundle.parts[chunk.partIndex[i] ?? 0];
@@ -761,7 +762,7 @@ function laidFootprints(layout: TrackDrawing, parts: ReadonlyArray<PartAsset>): 
     byChunk.set(footprint.key.chunkKey, slots);
   }
   for (const [key, slots] of byChunk) {
-    const chunk = layout.chunkInstances(key);
+    const chunk = layout.chunkInstances(key, LayerTable.base);
     if (!chunk) throw new Error(`chunk ${key} has footprints but no instances`);
     slots.sort((a, b) => a - b);
     slots.forEach((slot, i) => {
@@ -2627,7 +2628,7 @@ it("draws a ramp piece sheared between its two end heights, and keeps both heigh
   const start = studPose(-halfLength, 0, 0);
   const ramp = layAt(layout, start, 3, 2);
   const [chunk] = layout.chunkKeys();
-  const instances = chunk === undefined ? null : layout.chunkInstances(chunk);
+  const instances = chunk === undefined ? null : layout.chunkInstances(chunk, LayerTable.base);
   const m = instances?.matrices ?? new Float32Array(INSTANCE_MATRIX_FLOATS);
   const yAt = (connector: number): number => {
     const end = zeta16ToStuds(layout.connectorPose(straight, start, connector).position);
