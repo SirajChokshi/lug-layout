@@ -14,7 +14,6 @@ const PHRASES: Readonly<Record<ReasonCode, Phrase>> = {
   [REASON.noTrack]: "no track is laid",
   [REASON.noTrain]:
     "no train is on the rails: hold a train over the track and click to set it down",
-  [REASON.studChecks]: "the stud checks are still running",
   [REASON.trainStopped]: "the train is already stopped",
   [REASON.topSpeed]: "the train is already at top speed that way",
   [REASON.nothingSelected]: "nothing is selected",

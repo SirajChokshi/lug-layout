@@ -5,7 +5,7 @@ import type { GroundDirection, IEditorCamera } from "../camera/editor-camera.ts"
 import type { EditorSnapshot, IEditor } from "../edit/editor.ts";
 import { defaultTrackTool } from "../edit/track-edit-session.ts";
 import { placementModeSwitchEnabled, togglePlacementMode } from "../edit/placement-mode.ts";
-import type { ITrainPlay, PlaySnapshot } from "../play/train-play.ts";
+import { playing, type ITrainPlay, type PlaySnapshot } from "../play/train-play.ts";
 import { KEY_FOR_SLOT, type IHotbar } from "./hotbar.ts";
 import { chordMatches, type KeyChord, type KeyInput } from "./key-chord.ts";
 import { shellModeOffered, type ShellMode } from "./shell-mode.ts";
@@ -17,7 +17,6 @@ import {
   type ReportedOutcome,
 } from "../outcomes/outcome-channel.ts";
 import type { OutcomeAction } from "../outcomes/outcome-text.ts";
-import { RUN_PLAY } from "../outcomes/actions.ts";
 
 export type NudgeId = "nudge-left" | "nudge-right" | "nudge-forward" | "nudge-back";
 
@@ -721,8 +720,19 @@ const CAMERA_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
   "toggle-grid",
 ]);
 
+const TOOL_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
+  "draw-track",
+  "measure",
+  "draw-tables",
+  "zone-tool",
+  "label-tool",
+  "ruler-tool",
+]);
+
 export function runsDuringPlay(id: CommandId): boolean {
-  return isShellCommand(id) || isPlayCommand(id) || CAMERA_COMMANDS.has(id);
+  return (
+    isShellCommand(id) || isPlayCommand(id) || CAMERA_COMMANDS.has(id) || TOOL_COMMANDS.has(id)
+  );
 }
 
 export interface CommandBlock {
@@ -924,7 +934,8 @@ export function commandBlocker(
   }
   if (snapshot.status !== "ready") return refused(REASON.editorLoading);
   if (isPlayCommand(id)) return playCommandBlocker(id, play);
-  if (play?.status === "running" && !runsDuringPlay(id)) return refused(REASON.playing);
+  if (play !== undefined && playing(play.status) && !runsDuringPlay(id))
+    return refused(REASON.playing);
   switch (id) {
     case "cancel":
       return cancelBlocker(snapshot);
@@ -1293,31 +1304,17 @@ export function runCommand(
     return false;
   }
   if (match.id === "pick-slot") hotbar.pick(match.slot);
-  else if (isPlayCommand(match.id)) runPlayAction(editor, play, outcomes, match.id);
+  else if (isPlayCommand(match.id)) runPlayAction(play, match.id);
   else runEditorAction(editor, camera, match.id, eventTimeMs);
   return true;
 }
 
-export function startPlay(editor: IEditor, play: ITrainPlay, outcomes: IOutcomes): void {
-  if (editor.snapshot().studChecks > 0) {
-    reportRefused(outcomes, RUN_PLAY, reasonFor(REASON.studChecks));
-    return;
-  }
-  editor.chooseItem(null);
-  void play.start();
-}
-
-export function runPlayAction(
-  editor: IEditor,
-  play: ITrainPlay,
-  outcomes: IOutcomes,
-  id: PlayCommandId,
-): void {
+export function runPlayAction(play: ITrainPlay, id: PlayCommandId): void {
   const { status, targetLduPerS } = play.snapshot();
   switch (id) {
     case "play":
-      if (status === "running") play.stop();
-      else startPlay(editor, play, outcomes);
+      if (status === "idle") void play.start();
+      else play.stop();
       return;
     case "throttle-up":
       play.drive(targetLduPerS + PLAY_THROTTLE_STEP_LDU_PER_S);
