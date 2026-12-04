@@ -443,10 +443,14 @@ export function posedBoxInto(
   rot: number,
   out: Float64Array,
 ): void {
-  const { min, max } = box;
-  posingScratch
-    .at(x, z, rot)
-    .worldBoxOf(min[0], min[1], min[2], max[0], max[1], max[2], yLdu, out, 0);
+  const local = localBoxScratch;
+  local[0] = box.min[0];
+  local[1] = box.min[1];
+  local[2] = box.min[2];
+  local[3] = box.max[0];
+  local[4] = box.max[1];
+  local[5] = box.max[2];
+  posingScratch.at(x, z, rot).worldBox(local, 0, yLdu, out, 0);
 }
 
 export function posedCell(
