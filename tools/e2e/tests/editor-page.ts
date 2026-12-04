@@ -34,6 +34,16 @@ function pinnedLdrawPath(url: string): string | undefined {
   return LDRAW_PATH.exec(decodeURIComponent(new URL(url).pathname))?.groups?.["path"];
 }
 
+interface EditStateElement extends HTMLElement {
+  json?: () => string;
+}
+
+export function editStateText(page: Page): Promise<string> {
+  return page
+    .locator("#edit-state")
+    .evaluate((element: EditStateElement) => element.json?.() ?? "");
+}
+
 export function pinnedLdrawFetch(): FetchFunction {
   return async (url) => {
     const path = pinnedLdrawPath(url);
@@ -897,10 +907,9 @@ export class EditorPage {
   }
 
   private async editState(): Promise<EditState> {
-    const dump = this.page.locator("#edit-state");
     const read = async (): Promise<EditState> => {
-      const text = await dump.textContent();
-      if (!text) throw new Error("the editor state dump is empty; open the editor with state=1");
+      const text = await editStateText(this.page);
+      if (!text) throw new Error("the editor state dump is missing; open the editor with state=1");
       const parsed: EditState = JSON.parse(text);
       return parsed;
     };

@@ -48,6 +48,8 @@ import { paletteDragProps } from "./palette-drag.ts";
 import { Thumbnail, ThumbnailsContext } from "./thumbnail.tsx";
 import { usePaletteSearchSnapshot } from "./use-palette-search.ts";
 
+const PALETTE_LIST_ID = "palette-list";
+
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
 const PALETTE_FIELDS = [
@@ -958,7 +960,7 @@ export const PalettePanel = memo(function PalettePanel({
                 placeholder={searchPlaceholder(scope, tab)}
                 title={SEARCH_SYNTAX}
                 aria-label="Search parts and sets"
-                aria-controls="palette-results"
+                aria-controls={PALETTE_LIST_ID}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={onSearchKey}
@@ -985,15 +987,14 @@ export const PalettePanel = memo(function PalettePanel({
                   data-filter={option}
                   data-filtered={filteredTabs.has(option)}
                   aria-selected={tab === option}
-                  aria-label={
-                    option === "favorites"
-                      ? `Favourites${filteredTabs.has(option) ? ", filtered" : ""}`
-                      : undefined
-                  }
                   onClick={() => showTab(option)}
                 >
                   <Icon name={TAB_ICONS[option]} />
-                  {option === "favorites" ? null : tabName(option)}
+                  {option === "favorites" ? (
+                    <span className="visually-hidden">{tabName(option)}</span>
+                  ) : (
+                    tabName(option)
+                  )}
                   <span className="palette-tab-count">{counts.get(option) ?? 0}</span>
                   {filteredTabs.has(option) && <span className="visually-hidden">, filtered</span>}
                 </button>
@@ -1005,7 +1006,7 @@ export const PalettePanel = memo(function PalettePanel({
               onForget={() => memory.forgetRecents()}
             />
           </div>
-          <div className="palette-list" ref={listRef}>
+          <div id={PALETTE_LIST_ID} className="palette-list" ref={listRef}>
             {listing ? (
               <>
                 {hiddenThirdParty !== null && (
@@ -1029,7 +1030,6 @@ export const PalettePanel = memo(function PalettePanel({
                   <AlsoOn elsewhere={elsewhere} counts={counts} onShow={showTab} />
                 )}
                 <ul
-                  id="palette-results"
                   className="palette-results"
                   role="listbox"
                   aria-label={searching ? "Search results" : "Favourites"}
