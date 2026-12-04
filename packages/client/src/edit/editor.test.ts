@@ -199,7 +199,7 @@ import { chosen, settledChoice } from "./editor-choice.test-support.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
 import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
-import { joinsFeedback, lineText, placementFeedback } from "./placement-feedback.ts";
+import { ghostVerdict, joinsFeedback, lineText, placementFeedback } from "./placement-feedback.ts";
 import type { PlacementHover } from "./placement-hover.ts";
 import { placementModeSwitchEnabled } from "./placement-mode.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
@@ -9279,7 +9279,7 @@ it("my own track module chained from a laid 9V end on a row of table plates, a s
   });
 }, 120_000);
 
-it("grades my MILS modules held beside a placed straight by what meets at the seam, in caution for every seam warning where the module still places and refused only where it can't go: a straight copy flush mates with its track joined, a copy held 4 studs short whose only issue is its track missing the straight's, my two-line track module pinned there joining at 1 of its 2 places with its track missing the straight's, a copy held between two straights joining both ends, named once, and my track module held over the straight", async () => {
+it("grades my MILS modules held beside a placed straight by what meets at the seam, in caution, HUD and ghost alike, for every seam warning where the module still places and refused only where it can't go: a straight copy flush mates with its track joined, a copy held 4 studs short whose only issue is its track missing the straight's, my two-line track module pinned there joining at 1 of its 2 places with its track missing the straight's, a copy held between two straights joining both ends, named once, and my track module held over the straight", async () => {
   const { editor, backend, frame } = await startMilsEditor();
   const straight = await milsModule(editor, MY_MILS_STRAIGHT);
   const trackModule = await milsModule(editor, MY_FIXED_TRACK_MODULE);
@@ -9294,6 +9294,7 @@ it("grades my MILS modules held beside a placed straight by what meets at the se
       pose: snapshot.hover?.placement?.pose,
       tone: feedback?.tone,
       hud: toolHints(snapshot).tone,
+      ghost: ghostVerdict(snapshot)?.tone ?? null,
       seamLines: lines.filter((said) => /^(Joins at|Track misses|track joins at)/u.test(said)),
     };
   };
@@ -9316,12 +9317,14 @@ it("grades my MILS modules held beside a placed straight by what meets at the se
       pose: { x: 960, z: 320, yPlates: 0, rot: 0 },
       tone: "mates",
       hud: "place",
+      ghost: "mates",
       seamLines: [`track joins at 1 of 2 ends · ${MY_MILS_STRAIGHT}`],
     },
     shortCopy: {
       pose: { x: 1040, z: 320, yPlates: 0, rot: 0 },
       tone: "partial",
       hud: "caution",
+      ghost: "warns",
       seamLines: [
         "track joins at 0 of 2 ends",
         `Track misses ${MY_MILS_STRAIGHT}'s track by 4 studs`,
@@ -9331,6 +9334,7 @@ it("grades my MILS modules held beside a placed straight by what meets at the se
       pose: { x: 960, z: 360, yPlates: 0, rot: 0 },
       tone: "partial",
       hud: "caution",
+      ghost: "warns",
       seamLines: [
         "track joins at 0 of 2 ends",
         `Joins at 1 of 2 places along ${MY_MILS_STRAIGHT}`,
@@ -9341,12 +9345,14 @@ it("grades my MILS modules held beside a placed straight by what meets at the se
       pose: { x: 320, z: 360, yPlates: 4, rot: 0 },
       tone: "refused",
       hud: "warn",
+      ghost: "refused",
       seamLines: [],
     },
     betweenTwo: {
       pose: { x: 960, z: 320, yPlates: 0, rot: 0 },
       tone: "mates",
       hud: "place",
+      ghost: "mates",
       seamLines: [`track joins at 2 of 2 ends · ${MY_MILS_STRAIGHT}`],
     },
   });

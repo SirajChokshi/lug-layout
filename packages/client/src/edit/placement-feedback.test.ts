@@ -612,11 +612,11 @@ it.each([
   expect({ ...read(view), ghost: read(view).ghost?.tone }).toEqual({
     tone,
     lines,
-    ghost: tone === "partial" ? "fits" : tone,
+    ghost: tone === "partial" ? "warns" : tone,
   });
 });
 
-it("reads track ends that join with no other connector as a mate, and a near miss alone as a caution that says so, its ghost tinted as a plain fit", () => {
+it("reads track ends that join with no other connector as a mate, and a near miss alone as a caution that says so, its ghost tinted amber", () => {
   const joinedOnly = hover({
     seam: { faces: [], trackEnds: 2, trackJoins: [{ partner: null, ends: 1 }], trackMisses: [] },
   });
@@ -638,7 +638,7 @@ it("reads track ends that join with no other connector as a mate, and a near mis
     missOnly: {
       tone: "partial",
       lines: ["track joins at 0 of 1 end", "Track misses the laid track by 1.5 studs"],
-      ghost: { tone: "fits", hit: null, precise: false },
+      ghost: { tone: "warns", hit: null, precise: false },
     },
   });
 });
