@@ -46,7 +46,6 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
-          targets: wasm32-wasip1
       - if: ${{ steps.bundle-cache.outputs.cache-hit != 'true' }}
         uses: Swatinem/rust-cache@v2
         with:

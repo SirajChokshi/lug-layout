@@ -843,15 +843,6 @@ async function setsCommand(
   process.stdout.write(`Rebrickable name, year and theme for ${sets.size} OMR sets\n`);
 }
 
-const COMPILER_TARGET = "wasm32-wasip1";
-const compilerWasm = join(
-  repoRoot,
-  "target",
-  COMPILER_TARGET,
-  "release",
-  "brick_compile_wasm.wasm",
-);
-
 function runCargo(args: ReadonlyArray<string>): void {
   const result = spawnSync("cargo", args, { cwd: repoRoot, stdio: "inherit" });
   if (result.status !== 0) throw new Error(`cargo ${args.join(" ")} exited with ${result.status}`);
@@ -1054,8 +1045,6 @@ async function compileLod(
     out,
     "--lod",
     lod,
-    "--compiler",
-    compilerWasm,
     "--cover-cache",
     shared.coverCache,
     "--third-party",
@@ -1171,15 +1160,6 @@ async function bundleCommand(): Promise<void> {
     throw new Error(`palette parts are uncategorized or misfiled:\n${misfiled.join("\n")}`);
   }
   runCargo(["build", "--release", "--quiet", "-p", "brick-compile-cli"]);
-  runCargo([
-    "build",
-    "--release",
-    "--quiet",
-    "--target",
-    COMPILER_TARGET,
-    "-p",
-    "brick-compile-wasm",
-  ]);
   const coverCache = join(toolRoot, "dist", "cover-cache");
   await rm(coverCache, { recursive: true, force: true });
   await writeFixturePalette(palette, fixturePalette);
