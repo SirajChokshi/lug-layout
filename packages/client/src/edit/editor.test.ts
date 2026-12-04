@@ -19556,7 +19556,7 @@ it("moves laid track together with a user's platform seated on its studs, the pl
   });
 }, 240_000);
 
-it("re-poses only the laid pieces a held group's models are seated on while the group is dragged, and none while laid track is held without models", async () => {
+it("leaves the placement search unchanged while laid track with no model on it is dragged, and while a user's platform is dragged with the straight it sits on, adding a bare straight to the group changes the search no further", async () => {
   const { editor, backend, frame, container } = await startEditor(
     [],
     new BundleDirectoryFetcher(),
@@ -19586,38 +19586,46 @@ it("re-poses only the laid pieces a held group's models are seated on while the 
   await settledHover(editor, frame);
   editor.click(0, 0, 0);
   editor.chooseItem(null);
-  const drawing = container.get(TRACK_WORLD).drawing();
-  if (!drawing) throw new Error("no track was laid");
-  const reposed = vi.spyOn(drawing, "laidStudTableAt");
-  const draggedRePosing = () => {
-    reposed.mockClear();
+  const search = container.get(PLACEMENT_SEARCH);
+  const searchEditsPerMove = () => {
     backend.aim(8 * STUD, 0);
     editor.selectDragStart(0, 0, false);
+    const revisions: number[] = [];
     for (let step = 1; step <= 6; step++) {
       backend.aim(8 * STUD + step * STUD, 32 * STUD + step * STUD);
       editor.pointerMove(0, 0);
       editor.selectDragMove(0, 0);
+      revisions.push(search.revision());
     }
     editor.cancelGesture();
-    const centres = reposed.mock.calls.map(([placement]) => {
-      const view = drawing.laidPieceView(placement);
-      return `${view.xLdu},${view.zLdu}`;
-    });
-    return [...new Set(centres)];
+    const steps = revisions.slice(1).map((revision, move) => revision - (revisions[move] ?? 0));
+    return [...new Set(steps)];
   };
   selectAt(editor, backend, -8 * STUD, 0);
-  const trackOnly = toggleAt(editor, backend, [8 * STUD, 0]);
-  const trackAlone = draggedRePosing();
-  const withPlatform = toggleAt(editor, backend, PLATFORM_PAST_THE_SLEEPER_ENDS);
-  const trackAndPlatform = draggedRePosing();
+  const bothStraights = toggleAt(editor, backend, [8 * STUD, 0]);
+  const trackAlone = searchEditsPerMove();
+  selectAt(editor, backend, 8 * STUD, 0);
+  const platformAndItsStraight = toggleAt(editor, backend, PLATFORM_PAST_THE_SLEEPER_ENDS);
+  const underThePlatform = searchEditsPerMove();
+  const withTheBareStraight = toggleAt(editor, backend, [-8 * STUD, 0]);
+  const withBareStraight = searchEditsPerMove();
+  const [platformStep] = underThePlatform;
 
-  expect({ trackOnly, withPlatform }).toEqual({
-    trackOnly: [STRAIGHT_PIECE, STRAIGHT_PIECE],
-    withPlatform: [platform, STRAIGHT_PIECE, STRAIGHT_PIECE].toSorted(),
+  expect({ bothStraights, platformAndItsStraight, withTheBareStraight }).toEqual({
+    bothStraights: [STRAIGHT_PIECE, STRAIGHT_PIECE],
+    platformAndItsStraight: [platform, STRAIGHT_PIECE].toSorted(),
+    withTheBareStraight: [platform, STRAIGHT_PIECE, STRAIGHT_PIECE].toSorted(),
   });
-  expect({ trackAlone, trackAndPlatform }).toEqual({
-    trackAlone: [],
-    trackAndPlatform: [`${8 * STUD},0`],
+  expect({
+    trackAlone,
+    steadyUnderThePlatform: underThePlatform.length,
+    changesUnderThePlatform: (platformStep ?? 0) > 0,
+    withBareStraight,
+  }).toEqual({
+    trackAlone: [0],
+    steadyUnderThePlatform: 1,
+    changesUnderThePlatform: true,
+    withBareStraight: underThePlatform,
   });
 }, 240_000);
 
