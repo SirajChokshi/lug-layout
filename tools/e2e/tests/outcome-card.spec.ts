@@ -1,0 +1,108 @@
+import { expect, test, type Page } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { EditorPage, STUD } from "./editor-page.ts";
+
+const PLATE_LDU = 4 * STUD;
+const PLATES = 6;
+const AT = { x: 20 * STUD, z: 8 * STUD };
+const PHONE_LANDSCAPE = { width: 852, height: 393 };
+const LAPTOP = { width: 1024, height: 768 };
+const LONG_NAME =
+  "riverside-station-modular-with-platform-canopy-and-goods-shed-final-version-3-for-club-show.ldr";
+
+interface Viewport {
+  readonly width: number;
+  readonly height: number;
+}
+
+interface CardReading {
+  readonly text: string;
+  readonly rows: number;
+  readonly coveredProbes: number;
+}
+
+function flatColumn(name: string): string {
+  const plates = Array.from(
+    { length: PLATES },
+    (_, i) => `1 4 0 0 ${i * PLATE_LDU} 1 0 0 0 1 0 0 0 1 3031.dat`,
+  );
+  return [
+    `0 ${name}, a user's own column of ${PLATES} 4 x 4 plates laid along z`,
+    `0 Name: ${name}`,
+    "0 Author: lug-layout e2e",
+    ...plates,
+    "",
+  ].join("\n");
+}
+
+async function selectedColumn(
+  page: Page,
+  name: string,
+  viewport: Viewport | null,
+): Promise<{ readonly editor: EditorPage; readonly item: string }> {
+  const file = test.info().outputPath(name);
+  await writeFile(file, flatColumn(name));
+  const editor = await EditorPage.open(page);
+  if (viewport) await page.setViewportSize(viewport);
+  await editor.serveLdrawLibrary();
+  const column = await editor.importModel(file);
+  expect(column.status, column.text).toBe("placeable");
+  await editor.escape();
+  await editor.zoom(600);
+  await editor.placeAt(column.item, AT);
+  await editor.escape();
+  expect(await editor.select(AT)).toBe(column.item);
+  return { editor, item: column.item };
+}
+
+async function framedCard(page: Page, editor: EditorPage, item: string): Promise<CardReading> {
+  const outcome = page.locator(".tool-outcome");
+  await expect(outcome).not.toBeEmpty();
+  await editor.press("f");
+  await editor.restingView();
+  const card = await outcome.boundingBox();
+  if (!card) throw new Error("the outcome card has no box");
+  const { text, rows } = await outcome.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const tops = new Set([...range.getClientRects()].map((rect) => Math.round(rect.top)));
+    return { text: element.textContent ?? "", rows: tops.size };
+  });
+  await editor.escape();
+  let coveredProbes = 0;
+  for (const across of [0.25, 0.5, 0.75]) {
+    for (const down of [3, card.height / 2]) {
+      await page.mouse.click(card.x + card.width * across, card.y + down);
+      if ((await page.locator(".editor").getAttribute("data-selection")) === item) {
+        coveredProbes += 1;
+      }
+      await editor.escape();
+    }
+  }
+  return { text, rows, coveredProbes };
+}
+
+test("Frame keeps a user's own model clear of the outcome card at 852 × 393", async ({ page }) => {
+  const { editor, item } = await selectedColumn(page, "flat-column.ldr", null);
+  await page.setViewportSize(PHONE_LANDSCAPE);
+  await editor.press("Control+c");
+  const reading = await framedCard(page, editor, item);
+
+  expect({ rows: reading.rows, coveredProbes: reading.coveredProbes }).toEqual({
+    rows: 1,
+    coveredProbes: 0,
+  });
+});
+
+test("an outcome too long for one row stays on one row with its full text, and Frame keeps the model clear of it", async ({
+  page,
+}) => {
+  const { editor, item } = await selectedColumn(page, LONG_NAME, LAPTOP);
+  const reading = await framedCard(page, editor, item);
+
+  expect({
+    fullName: reading.text.includes(LONG_NAME),
+    rows: reading.rows,
+    coveredProbes: reading.coveredProbes,
+  }).toEqual({ fullName: true, rows: 1, coveredProbes: 0 });
+});

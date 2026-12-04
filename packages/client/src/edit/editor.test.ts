@@ -7613,10 +7613,12 @@ it("refuses a builder's import, storing nothing, when the part library doesn't s
   });
 }, 120_000);
 
-it("shows the next file's import result in place of one file's import failure, each naming its file, and keeps the failure among the recent results", async () => {
+it("clears one file's import failure as soon as the next import starts, shows the next file's result in its place, each naming its file, and keeps the failure among the recent results", async () => {
   let reachable = false;
+  const wallServed = Promise.withResolvers<void>();
   const mirror: FetchFunction = async (url) => {
     if (!reachable && url.endsWith("/3001.dat")) throw new TypeError("Failed to fetch");
+    if (url.endsWith("/3004.dat")) await wallServed.promise;
     return pinnedMirror(url);
   };
   const { editor, container } = await startImportingEditor(undefined, [], mirror);
@@ -7644,24 +7646,71 @@ it("shows the next file's import result in place of one file's import failure, e
   const shown = () => notices.notices().map((notice) => notice.text);
 
   const signalBoxFailed = await editor.importModelFile(signalBox);
-  const wallImported = await editor.importModelFile(wall);
+  const failedShown = shown();
+  const importingWall = editor.importModelFile(wall);
+  await vi.waitFor(() =>
+    expect(editor.snapshot().modelImport).toMatchObject({
+      file: "my-wall.ldr",
+      status: "importing",
+    }),
+  );
+  const whileTheWallImports = shown();
+  wallServed.resolve();
+  const wallImported = await importingWall;
   const afterTheWall = { errors: errors(), shown: shown(), recent: recentHeadlines() };
   reachable = true;
   const signalBoxImported = await editor.importModelFile(signalBox);
 
-  expect({ signalBoxFailed, wallImported, afterTheWall }).toEqual({
-    signalBoxFailed: false,
-    wallImported: true,
-    afterTheWall: {
-      errors: [],
-      shown: ["my-wall.ldr added"],
-      recent: ["Import my-signal-box.ldr", "my-wall.ldr added"],
+  expect({ signalBoxFailed, failedShown, whileTheWallImports, wallImported, afterTheWall }).toEqual(
+    {
+      signalBoxFailed: false,
+      failedShown: [
+        "Import my-signal-box.ldr: the part library didn't answer for 3001.dat. Try again.",
+      ],
+      whileTheWallImports: ["Importing my-wall.ldr…"],
+      wallImported: true,
+      afterTheWall: {
+        errors: [],
+        shown: ["my-wall.ldr added"],
+        recent: ["Import my-signal-box.ldr", "my-wall.ldr added"],
+      },
     },
-  });
+  );
   expect({ signalBoxImported, errors: errors(), shown: shown() }).toEqual({
     signalBoxImported: true,
     errors: [],
     shown: ["my-signal-box.ldr added"],
+  });
+}, 120_000);
+
+it("names a builder's file when it imports but can't be stored on this device, keeps saying so on the World card, and keeps it placeable in this tab", async () => {
+  const { editor, backend, container } = await startImportingEditor(
+    (archives) => new FileRefusingRepository(archives),
+  );
+  const notices = container.get(NOTICES);
+  const wall = await importUserFile(
+    editor,
+    "my-wall.ldr",
+    usersBricks("my-wall.ldr", ["1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat"]),
+  );
+  await vi.waitFor(() => expect(editor.snapshot().fileError).not.toBeNull());
+  const placed = await placer(editor, backend)(wall, 0, 0);
+
+  const unstored =
+    "my-wall.ldr was added, but it couldn't be stored on this device (this browser's storage for the site is full), so this world can't reopen with it after a reload. Export the world while this tab holds it.";
+  expect({
+    fileError: editor.snapshot().fileError,
+    errors: notices
+      .notices()
+      .filter((notice) => notice.tone === "error")
+      .map((notice) => notice.text),
+    warnings: editor.snapshot().storageWarnings,
+    placed: placed.placements,
+  }).toEqual({
+    fileError: unstored,
+    errors: [`Save: ${unstored}`],
+    warnings: [unstored],
+    placed: 1,
   });
 }, 120_000);
 

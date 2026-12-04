@@ -113,6 +113,36 @@ test("a custom model file imported through the UI says so in a toast that goes b
     .toEqual(placed);
 });
 
+const SELF_PLACING = "my-self-placing.ldr";
+
+function selfPlacing(): string {
+  return [
+    `0 FILE ${SELF_PLACING}`,
+    "0 A model that places itself",
+    `0 Name: ${SELF_PLACING}`,
+    "0 Author: lug-layout e2e (generated at test time)",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    `1 16 0 -24 0 1 0 0 0 1 0 0 0 1 ${SELF_PLACING}`,
+    "",
+  ].join("\n");
+}
+
+test("a model import that fails names its file in the World menu and in its notice", async ({
+  page,
+}) => {
+  const failing = test.info().outputPath(SELF_PLACING);
+  await writeFile(failing, selfPlacing());
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const failed = `Import ${SELF_PLACING}`;
+
+  await page.locator("input.model-file-import").setInputFiles(failing);
+
+  await expect(page.locator(".world-menu .world-outcome strong")).toHaveText(failed);
+  await expect(page.locator(".toast", { hasText: `${failed}: ` })).toHaveCount(1);
+});
+
 test("a custom model imports with the compiler built into the app, and no wasm comes from the part bundle, whatever compiler the bundle names", async ({
   page,
 }) => {
@@ -293,7 +323,7 @@ test("a file whose submodels place each other in a loop is refused, naming the l
   await writeFile(file, loopingModel());
   await page.locator("input.model-file-import").setInputFiles(file);
 
-  await expect(page.locator(".toast p")).toContainText(
+  await expect(page.locator(".world-menu .world-outcome span")).toContainText(
     "submodels refer to each other in a loop: left.ldr → right.ldr → left.ldr",
   );
   expect(await editor.poses()).toEqual([]);
