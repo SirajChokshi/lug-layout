@@ -12,7 +12,7 @@ import { Container } from "inversify";
 import { describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import type { PlanSheet, SheetPlacement } from "../plan/plan-sheet.ts";
-import { PLAN_DRAWING, SHEET_COMPOSER, SHEET_TYPEFACE } from "../tokens.ts";
+import { PDF_SHEET_WRITER, PLAN_DRAWING, SHEET_COMPOSER, SHEET_TYPEFACE } from "../tokens.ts";
 import {
   boxesOverlap,
   composed,
@@ -43,6 +43,8 @@ container.load(
   }),
 );
 const composer = container.get(SHEET_COMPOSER);
+const PARTS_CREDIT =
+  "Parts from the LDraw library (ldraw.org). Model credits are in the plan file.";
 
 const REGION: PlanRegion = {
   id: "plan-1",
@@ -98,6 +100,17 @@ function square(x: number, z: number, side: number): SheetPlacement["rings"] {
       [x + side, z],
       [x + side, z + side],
       [x, z + side],
+    ],
+  ];
+}
+
+function rectangle(x: number, z: number, width: number, depth: number): SheetPlacement["rings"] {
+  return [
+    [
+      [x, z],
+      [x + width, z],
+      [x + width, z + depth],
+      [x, z + depth],
     ],
   ];
 }
@@ -193,6 +206,98 @@ function tilePages(layout: SheetLayout, sheet: PlanSheet = SHEET): SheetPage[] {
     .pages.filter((page) => /^[A-Z]+\d+$/u.test(page.name));
 }
 
+type Matrix = readonly [number, number, number, number, number, number];
+
+const PDF_POINTS_PER_MM = 72 / 25.4;
+const COURIER_ADVANCE_EM = 0.6;
+const COURIER_DESCENT_EM = 0.25;
+const COURIER_ASCENT_EM = 0.8;
+const PDF_TEXT_TOKEN = /\((?:\\.|[^\\)])*\)|\[[^\]]*\]|\/\S+|-?\d*\.?\d+|[A-Za-z*']+/gu;
+const PDF_NUMBER = /^-?\d*\.?\d+$/u;
+
+function times(a: Matrix, b: Matrix): Matrix {
+  return [
+    a[0] * b[0] + a[1] * b[2],
+    a[0] * b[1] + a[1] * b[3],
+    a[2] * b[0] + a[3] * b[2],
+    a[2] * b[1] + a[3] * b[3],
+    a[4] * b[0] + a[5] * b[2] + b[4],
+    a[4] * b[1] + a[5] * b[3] + b[5],
+  ];
+}
+
+function matrixOf(numbers: ReadonlyArray<number>): Matrix {
+  const [a = 1, b = 0, c = 0, d = 1, e = 0, f = 0] = numbers.slice(-6);
+  return [a, b, c, d, e, f];
+}
+
+function pdfTextBoxes(
+  pdf: string,
+  pageHeightsMm: ReadonlyArray<number>,
+): ReadonlyArray<ReadonlyArray<{ readonly text: string; readonly box: Box }>> {
+  const streams = [...pdf.matchAll(/stream\n([^]*?)\nendstream/gu)].map((match) => match[1] ?? "");
+  return streams.map((content, page) => {
+    const heightPt = (pageHeightsMm[page] ?? 0) * PDF_POINTS_PER_MM;
+    const runs: Array<{ text: string; box: Box }> = [];
+    let ctm: Matrix = [1, 0, 0, 1, 0, 0];
+    const saved: Matrix[] = [];
+    let size = 0;
+    let textMatrix: Matrix = [1, 0, 0, 1, 0, 0];
+    let operands: string[] = [];
+    for (const [token] of content.matchAll(PDF_TEXT_TOKEN)) {
+      if (PDF_NUMBER.test(token) || /^[([/]/u.test(token)) {
+        operands.push(token);
+        continue;
+      }
+      const numbers = operands.filter((operand) => PDF_NUMBER.test(operand)).map(Number);
+      if (token === "q") saved.push(ctm);
+      else if (token === "Q") ctm = saved.pop() ?? ctm;
+      else if (token === "cm") ctm = times(matrixOf(numbers), ctm);
+      else if (token === "Tf") size = numbers.at(-1) ?? 0;
+      else if (token === "Tm") textMatrix = matrixOf(numbers);
+      else if (token === "Tj") {
+        const shown = (operands.at(-1) ?? "()")
+          .slice(1, -1)
+          .replaceAll(/\\([0-7]{1,3})/gu, (_, octal: string) =>
+            String.fromCodePoint(Number.parseInt(octal, 8)),
+          )
+          .replaceAll(/\\(.)/gu, "$1");
+        const m = times(textMatrix, ctm);
+        const corners = [
+          [0, -COURIER_DESCENT_EM * size],
+          [COURIER_ADVANCE_EM * size * shown.length, -COURIER_DESCENT_EM * size],
+          [0, COURIER_ASCENT_EM * size],
+          [COURIER_ADVANCE_EM * size * shown.length, COURIER_ASCENT_EM * size],
+        ].map(([x = 0, y = 0]) => [
+          (m[0] * x + m[2] * y + m[4]) / PDF_POINTS_PER_MM,
+          (heightPt - (m[1] * x + m[3] * y + m[5])) / PDF_POINTS_PER_MM,
+        ]);
+        const xs = corners.map(([x = 0]) => x);
+        const ys = corners.map(([, y = 0]) => y);
+        const x = Math.min(...xs);
+        const y = Math.min(...ys);
+        runs.push({
+          text: shown,
+          box: { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y },
+        });
+      }
+      operands = [];
+    }
+    return runs;
+  });
+}
+
+const WITHIN_MM = 1e-6;
+
+function boxWithin(outer: Box, inner: Box): boolean {
+  return (
+    inner.x >= outer.x - WITHIN_MM &&
+    inner.y >= outer.y - WITHIN_MM &&
+    inner.x + inner.width <= outer.x + outer.width + WITHIN_MM &&
+    inner.y + inner.height <= outer.y + outer.height + WITHIN_MM
+  );
+}
+
 function keyRows(column: DrawItem): string[] {
   const rows = new Map<number, Array<{ x: number; text: string }>>();
   for (const { item } of walk([column])) {
@@ -257,6 +362,48 @@ describe("tiled sheets", () => {
     expect(new Set(front.map((table) => table.height.toFixed(9)))).toEqual(
       new Set(["600.000000000"]),
     );
+  });
+
+  it("print every label of a tiled page wholly inside its tile, label on each page every table it shows, and lose no label of the whole sheet, measured in the PDF", async () => {
+    const document = composer.compose(SHEET, TILED, WHOLE_PLAN_SELECTION);
+    const file = await container.get(PDF_SHEET_WRITER).write(document, "tiled");
+    const runs = pdfTextBoxes(
+      new TextDecoder("latin1").decode(file.bytes),
+      document.pages.map((page) => page.size.heightMm),
+    );
+    const cut: string[] = [];
+    const unlabelled: string[] = [];
+    const whole = new Set(
+      walk(
+        composer.compose(SHEET, { kind: "whole" }, WHOLE_PLAN_SELECTION).pages[0]?.items ?? [],
+      ).flatMap(({ item, roles }) =>
+        item.kind === "text" && roles.includes("layer-dimensions") ? [item.text] : [],
+      ),
+    );
+    const printed = new Set<string>();
+    for (const [index, page] of document.pages.entries()) {
+      if (!/^[A-Z]+\d+$/u.test(page.name)) continue;
+      const frame = frameOf(page);
+      const labels = (runs[index] ?? []).filter(({ box }) => boxesOverlap(box, frame));
+      for (const { text, box } of labels) {
+        if (boxWithin(frame, box)) printed.add(text);
+        else cut.push(`${page.name}: ${text}`);
+      }
+      for (const table of tableTops(REGION)) {
+        const widthMm = (table.surface.maxX - table.surface.minX) * 0.4;
+        const shown = tablesOn(page).some(
+          (box) => Math.abs(box.width - widthMm) < 1e-6 && boxesOverlap(box, frame),
+        );
+        const named = labels.some(({ text }) => text.startsWith(table.name));
+        if (shown && !named) unlabelled.push(`${page.name}: ${table.name}`);
+      }
+    }
+    expect({
+      labels: whole.size,
+      cut,
+      unlabelled,
+      lost: [...whole].filter((text) => !printed.has(text)),
+    }).toEqual({ labels: 9, cut: [], unlabelled: [], lost: [] });
   });
 
   it("put the marks a page shares with its right and lower neighbours at the same place on both, one window step apart, and never cut a mark off", () => {
@@ -332,6 +479,79 @@ describe("tiled sheets", () => {
     expect(() =>
       composer.compose(SHEET, { ...TILED, denominator: 3 }, WHOLE_PLAN_SELECTION),
     ).toThrow(RangeError);
+  });
+});
+
+describe("every page", () => {
+  it("carries the trademark disclaimer and the parts credit, wholly on the page, on every layout and every kind of page", () => {
+    const longKey = sheetWith(
+      Array.from({ length: 150 }, (_, i): SheetPlacement => ({
+        number: i + 1,
+        label: `Train Track 9V Straight #${i + 1}`,
+        parts: 1,
+        segment: "track",
+        rings: square(400 + (i % 30) * 160, 800 + Math.floor(i / 30) * 160, 160),
+        flagged: false,
+      })),
+    );
+    const layouts: ReadonlyArray<readonly [string, PlanSheet, SheetLayout]> = [
+      ["whole", SHEET, { kind: "whole" }],
+      ["fit A3", SHEET, { kind: "fit", paper: "a3", orientation: "auto" }],
+      ["fit A4 with a long key", longKey, { kind: "fit", paper: "a4", orientation: "portrait" }],
+      ["tiled A4 at 1:1", SHEET, TILED],
+      ["image", SHEET, { kind: "image", pixelsPerStud: "auto" }],
+    ];
+    const type = container.get(SHEET_TYPEFACE);
+    const missing = layouts.flatMap(([name, sheet, layout]) =>
+      composer.compose(sheet, layout, WHOLE_PLAN_SELECTION).pages.flatMap((page) => {
+        const printed = new Set(
+          walk(page.items).flatMap(({ item, transform }) => {
+            if (item.kind !== "text") return [];
+            const [x, y] = onPage(item.at, transform);
+            const whole =
+              x >= 0 &&
+              y - SMALL_MM >= 0 &&
+              x + type.widthMm(item.text, item.style.sizeMm * transform.scale) <=
+                page.size.widthMm &&
+              y <= page.size.heightMm;
+            return whole ? [item.text] : [];
+          }),
+        );
+        return [sheet.disclaimer, PARTS_CREDIT]
+          .filter((line) => !printed.has(line))
+          .map((line) => `${name}, page ${page.name}: ${line}`);
+      }),
+    );
+    expect(missing).toEqual([]);
+  });
+
+  it("keeps every footer line of a tiled sheet, the parts credit last, inside the margin its frame keeps from the page's edges, on every paper either way up", () => {
+    const type = container.get(SHEET_TYPEFACE);
+    const layouts = (["a4", "letter", "a3"] as const).flatMap((paper) =>
+      (["portrait", "landscape"] as const).map((orientation) => ({
+        name: `${paper} ${orientation}`,
+        layout: { ...TILED, paper, orientation },
+      })),
+    );
+    const outside = layouts.flatMap(({ name, layout }) => {
+      const { pages } = composer.compose(SHEET, layout, WHOLE_PLAN_SELECTION);
+      const frame = pages
+        .flatMap((page) => page.items)
+        .find((item) => item.kind === "rect" && item.role === "frame");
+      if (frame?.kind !== "rect") throw new Error("a tiled sheet has a framed tile");
+      const margin = frame.box.x;
+      return pages.flatMap((page) =>
+        walk(page.items).flatMap(({ item, transform }) => {
+          if (item.kind !== "text" || item.role !== "footer") return [];
+          const [x, y] = onPage(item.at, transform);
+          const right = x + type.widthMm(item.text, item.style.sizeMm * transform.scale);
+          const inside =
+            x >= margin && right <= page.size.widthMm - margin && y <= page.size.heightMm - margin;
+          return inside ? [] : [`${name}, page ${page.name}: ${item.text}`];
+        }),
+      );
+    });
+    expect(outside).toEqual([]);
   });
 });
 
@@ -564,6 +784,143 @@ describe("a table's notes on the plan", () => {
   });
 });
 
+describe("placement markers on the plan", () => {
+  const drawings = container.get(PLAN_DRAWING);
+  const placements: ReadonlyArray<SheetPlacement> = [
+    {
+      number: 1,
+      label: "module.mpd",
+      parts: 120,
+      segment: "model",
+      rings: square(1000, 800, 640),
+      flagged: false,
+    },
+    {
+      number: 2,
+      label: "module.mpd (2)",
+      parts: 96,
+      segment: "model",
+      rings: square(1000, 1440, 640),
+      flagged: true,
+    },
+    {
+      number: 3,
+      label: "2150-1 Train Station",
+      parts: 400,
+      segment: "model",
+      rings: rectangle(2200, 700, 1280, 960),
+      flagged: false,
+    },
+    {
+      number: 4,
+      label: "Train Track 9V Straight",
+      parts: 1,
+      segment: "track",
+      rings: rectangle(1700, 900, 320, 160),
+      flagged: false,
+    },
+  ];
+
+  function measured(denominator: number) {
+    const sheet = sheetWith(placements);
+    const items = walk(
+      drawings
+        .draw(sheet, denominator, new Set(drawings.layersOf(sheet)))
+        .layers.flatMap((layer) => layer.items),
+    );
+    const markers = items.flatMap(({ item, transform }): Box[] => {
+      if (item.kind !== "circle" || !item.role.startsWith("number")) return [];
+      const [x, y] = onPage(item.center, transform);
+      const radius = item.radius * transform.scale;
+      return [{ x: x - radius, y: y - radius, width: 2 * radius, height: 2 * radius }];
+    });
+    const diameter = markers[0]?.width ?? 0;
+    const footprints = items.flatMap(({ item, transform }): Box[] => {
+      if (item.kind !== "path" || !/^(model|track)/u.test(item.role)) return [];
+      const points = item.rings.flat().map((point) => onPage(point, transform));
+      const xs = points.map(([x]) => x);
+      const ys = points.map(([, y]) => y);
+      const x = Math.min(...xs);
+      const y = Math.min(...ys);
+      return [{ x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y }];
+    });
+    const small = footprints.filter((box) => box.width < diameter || box.height < diameter);
+    return {
+      numbers: items
+        .flatMap(({ item }) => (item.kind === "text" && item.role === "number" ? [item.text] : []))
+        .toSorted(),
+      markersOverlapping: markers.flatMap((a, i) =>
+        markers
+          .slice(i + 1)
+          .filter((b) => boxesOverlap(a, b))
+          .map(() => i),
+      ).length,
+      markersOnSmallFootprints: markers.filter((marker) =>
+        small.some((footprint) => boxesOverlap(marker, footprint)),
+      ).length,
+      smallFootprints: small.length,
+    };
+  }
+
+  it("puts a marker with no free spot back at its own footprint's centre, with no leader, on a table tiled with footprints smaller than it", () => {
+    const side = 640;
+    const tiles = Array.from({ length: 16 }, (_, i): SheetPlacement => ({
+      number: i + 1,
+      label: `plate ${i + 1}`,
+      parts: 1,
+      segment: "model",
+      rings: square((i % 4) * side, Math.floor(i / 4) * side, side),
+      flagged: false,
+    }));
+    const room = mmRectInWorld(REGION, { x: 0, z: 0, width: 1024, depth: 1024 });
+    const sheet: PlanSheet = {
+      ...sheetWith(tiles),
+      room,
+      tables: [{ ...tableTops(REGION)[0], surface: room } as TableTop],
+    };
+    const layers = new Set(drawings.layersOf(sheet).filter((layer) => layer !== "dimensions"));
+    const items = walk(drawings.draw(sheet, 100, layers).layers.flatMap((layer) => layer.items));
+    const centres = new Set<string>(
+      items.flatMap(({ item, transform }) => {
+        if (item.kind !== "path" || !item.role.startsWith("model")) return [];
+        const points = item.rings.flat().map((point) => onPage(point, transform));
+        const xs = points.map(([x]) => x);
+        const ys = points.map(([, y]) => y);
+        return [
+          `${(Math.min(...xs) + Math.max(...xs)) / 2},${(Math.min(...ys) + Math.max(...ys)) / 2}`,
+        ];
+      }),
+    );
+    const markers = items.flatMap(({ item, transform }) => {
+      if (item.kind !== "circle" || !item.role.startsWith("number")) return [];
+      const [x, y] = onPage(item.center, transform);
+      return [`${x},${y}`];
+    });
+    expect({
+      markers: markers.length,
+      offTheirCentres: markers.filter((centre) => !centres.has(centre)),
+      leaders: items.filter(({ item }) => item.kind === "line" && item.role === "leader").length,
+    }).toEqual({ markers: 16, offTheirCentres: [], leaders: 0 });
+  });
+
+  it("draws a marker beside a footprint smaller than it, so no marker covers a small footprint or another marker, and never drops one, at 1:50 and 1:100", () => {
+    expect({ at50: measured(50), at100: measured(100) }).toEqual({
+      at50: {
+        numbers: ["1", "2", "3", "4"],
+        markersOverlapping: 0,
+        markersOnSmallFootprints: 0,
+        smallFootprints: 3,
+      },
+      at100: {
+        numbers: ["1", "2", "3", "4"],
+        markersOverlapping: 0,
+        markersOnSmallFootprints: 0,
+        smallFootprints: 4,
+      },
+    });
+  });
+});
+
 describe("an image", () => {
   it("draws the plan so a stud is the chosen whole pixels at the PNG's density, and states its check bar in pixels", () => {
     const counts = [1, 3, 8, 32];
@@ -725,7 +1082,7 @@ describe("sheet sets", () => {
     );
     expect(textsIn(page, "drawing").filter((t) => /^\d+$/u.test(t))).toEqual(["1", "2", "3"]);
     expect(schedule.slice(0, 7)).toEqual([
-      "Tables: numbers on the plan",
+      "Tables: numbers on the plan · 3 tables at 2 heights",
       "No.",
       "Height",
       "Size",
@@ -741,7 +1098,6 @@ describe("sheet sets", () => {
       "20, 20 cm",
       "Front",
     ]);
-    expect(schedule).toContain("3 tables at 2 heights");
     expect(legendLabels(page)).toEqual([
       "Room walls",
       "Dimension in studs and cm",
@@ -751,6 +1107,49 @@ describe("sheet sets", () => {
     ]);
     expect(titleLines(page)[0]).toBe("Table plan · Club show");
     expect(drawn.some(({ item }) => item.role === "model" || item.role === "number")).toBe(false);
+  });
+
+  it("keep a table plan's summary in its schedule's title line, so seven club tables in a U fit one page with no page left for the summary alone", () => {
+    const club = { width: 1800, depth: 750, heightMm: 750 };
+    const hall: PlanRegion = {
+      ...REGION,
+      footprint: {
+        ...REGION.footprint,
+        roomWidthMm: 9000,
+        roomDepthMm: 7000,
+        tables: [
+          [1472, 1472, club.width, club.depth],
+          [3272, 1472, club.width, club.depth],
+          [5072, 1472, club.width, club.depth],
+          [1472, 2222, club.depth, club.width],
+          [1472, 4022, club.depth, club.width],
+          [6122, 2222, club.depth, club.width],
+          [6122, 4022, club.depth, club.width],
+        ].map(([x = 0, z = 0, width = 0, depth = 0], i) => ({
+          id: `t${i + 1}`,
+          name: `Table ${i + 1}`,
+          number: i + 1,
+          rect: { x, z, width, depth },
+          heightMm: club.heightMm,
+        })),
+      },
+    };
+    const sheet = {
+      ...sheetWith([]),
+      room: mmRectInWorld(hall, { x: 0, z: 0, width: 9000, depth: 7000 }),
+      tables: tableTops(hall),
+    };
+    const { pages } = composer.compose(
+      sheet,
+      { kind: "fit", paper: "a3", orientation: "auto" },
+      TABLE_PLAN,
+    );
+    const schedule = pages.map((page) => textsIn(page, "key"));
+
+    expect({ pages: pages.length, title: schedule[0]?.[0] }).toEqual({
+      pages: 1,
+      title: "Tables: numbers on the plan · 7 tables at 1 height",
+    });
   });
 
   it("draw each obstacle by its kind and each aisle by its side: only obstacles that block are hatched, a power point is a filled marker, the public aisle is dashed, every aisle is labelled with its side, and the legend lists the kinds and sides shown", () => {

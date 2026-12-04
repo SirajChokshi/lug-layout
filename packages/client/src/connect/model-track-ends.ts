@@ -37,6 +37,8 @@ import type { PoseStatus, TrackCatalog } from "@brr/schema/bundle";
 
 const HALF_STEP_RADIANS = ZETA16_STEP_RADIANS / 2;
 const QUARTER_TURN_STEPS = ZETA16_ORDER / 4;
+const LATTICE_X_POWER = 0;
+const LATTICE_Z_POWER = ZETA16_COEFFICIENT_COUNT / 2;
 const RESIDUAL_LIMIT_STUDS = IDENTIFICATION_ACCEPTED_DEVIATION_LDU / STUD_LDU;
 const ROTATION_ENTRY_RESIDUAL = IDENTIFICATION_ACCEPTED_DEVIATION_LDU;
 const PAIRED_ENDS_REACH_STUDS = 2 * RESIDUAL_LIMIT_STUDS;
@@ -143,8 +145,8 @@ function rotated(point: PlaneStuds, radians: number): PlaneStuds {
 
 function latticePoint(xStuds: number, zStuds: number): Zeta16 {
   const coefficients = Array.from({ length: ZETA16_COEFFICIENT_COUNT }, () => 0n);
-  coefficients[0] = BigInt(xStuds);
-  coefficients[ZETA16_COEFFICIENT_COUNT / 2] = BigInt(zStuds);
+  coefficients[LATTICE_X_POWER] = BigInt(xStuds);
+  coefficients[LATTICE_Z_POWER] = BigInt(zStuds);
   return zeta16(coefficients);
 }
 
@@ -822,6 +824,18 @@ export function heldPieces(
   }));
 }
 
+export function heldOpenEnds(
+  track: ModelTrackEnds,
+  frame: Pose16,
+  yPlates: number,
+): ReadonlyArray<TrackEnd> {
+  return track.openEnds.map((end) => ({
+    pose: composePose16(frame, end.pose),
+    yPlates: yPlates + end.yPlates,
+    frame: WORLD_TRACK_FRAME,
+  }));
+}
+
 export function heldRuns(
   track: ModelTrackEnds,
   frame: Pose16,
@@ -851,4 +865,19 @@ export function latticeFrame(xLdu: number, zLdu: number, rot: number): Pose16 | 
   const zStuds = zLdu / STUD_LDU;
   if (!Number.isInteger(xStuds) || !Number.isInteger(zStuds)) return null;
   return pose16(latticePoint(xStuds, zStuds), normalizeHeading16(-QUARTER_TURN_STEPS * rot));
+}
+
+export interface LatticeSpot {
+  readonly xLdu: number;
+  readonly zLdu: number;
+}
+
+export function latticeFrameJoining(end: TrackEnd, laid: Pose16, rot: number): LatticeSpot | null {
+  const frame = attachPose16(end.pose, laid);
+  if (!isLatticePose16(frame)) return null;
+  if (frame.heading !== normalizeHeading16(-QUARTER_TURN_STEPS * rot)) return null;
+  return {
+    xLdu: Number(frame.position[LATTICE_X_POWER] ?? 0n) * STUD_LDU,
+    zLdu: Number(frame.position[LATTICE_Z_POWER] ?? 0n) * STUD_LDU,
+  };
 }

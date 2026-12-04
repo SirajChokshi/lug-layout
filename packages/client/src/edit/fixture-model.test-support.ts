@@ -25,6 +25,7 @@ import type {
   BundleLod,
   BundleManifest,
   CatalogPart,
+  ElementExistenceFile,
   LibraryPartsFile,
   OmrSetsFile,
   RollingDiagnosticsFile,
@@ -215,6 +216,10 @@ export class WithFixtureModels implements IPartBundleLoader {
 
   loadOmrSets(lod: BundleLod): Promise<OmrSetsFile | null> {
     return this.shipped.loadOmrSets(lod);
+  }
+
+  loadElementExistence(lod: BundleLod): Promise<ElementExistenceFile | null> {
+    return this.shipped.loadElementExistence(lod);
   }
 
   private from(name: string): IPartBundleLoader {

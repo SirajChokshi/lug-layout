@@ -1,6 +1,7 @@
 import { CHUNK_LDU, SIXTEENTHS_PER_LDU } from "@brr/math";
 import type { CandidatePoses, LatticePose, SnapWindow } from "./candidate-poses.ts";
 import {
+  AXIS_CODES,
   GENDER_MALE,
   VECTOR_FLOATS,
   axisDimension,
@@ -22,7 +23,7 @@ import {
   turnSin,
 } from "./lattice-frame.ts";
 import { MateClasses } from "./mate-classes.ts";
-import type { PartnerNamingFinder } from "./mate-finder.ts";
+import type { PartNamingFinder } from "./mate-finder.ts";
 import { MODEL_CACHE_CONNECTORS, MODEL_CACHE_MODELS, ModelCache } from "./model-cache.ts";
 import { NO_PROPOSAL_SLOT, ProposalProgress } from "./proposal-progress.ts";
 import {
@@ -44,7 +45,6 @@ const CHUNK_SIXTEENTHS = CHUNK_LDU * SIXTEENTHS_PER_LDU;
 const REGIONS_PER_CHUNK = CHUNK_SIXTEENTHS / REGION_SIXTEENTHS;
 const WALK_MODEL = -1;
 const WALKS_PER_PROBE = 8;
-const AXIS_CODES = 6;
 const GATHER_MARGIN = 2 * STUD_SIXTEENTHS;
 const NO_SLOT = MISSING;
 const CELL_KEY_INTS = 3;
@@ -309,8 +309,8 @@ class TurnedModel {
   lineShared = new Uint8Array(0);
 }
 
-export class SparseConnectorFinder implements PartnerNamingFinder {
-  readonly namesPartners = true;
+export class SparseConnectorFinder implements PartNamingFinder {
+  readonly namesPartnerParts = true;
   readonly proposesEveryPose = false;
   private readonly classes: MateClasses;
   private readonly cells = new IntKeyMap(CELL_KEY_INTS);
@@ -427,6 +427,10 @@ export class SparseConnectorFinder implements PartnerNamingFinder {
 
   placedChanged(): void {
     this.revision++;
+  }
+
+  pinModels(models: ReadonlySet<ModelConnectors>): void {
+    this.turnedModels.pin(models);
   }
 
   propose(model: ModelConnectors, window: SnapWindow, out: CandidatePoses): void {

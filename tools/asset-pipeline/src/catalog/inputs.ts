@@ -1,11 +1,15 @@
-import { readFile } from "node:fs/promises";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { catalogSourceDirectory, type CatalogLock } from "../fetch-ldraw.ts";
+import { ldconfigColors } from "../ldraw/ldconfig-colors.ts";
 import { normalizeReference } from "../ldraw/parse.ts";
-import { readGzipCsv } from "./csv.ts";
+import { readGzipCsv, type CsvRecord } from "./csv.ts";
 import { readTarGz } from "./tar.ts";
-import { ALPHA_OPAQUE, type CatalogSourceUse, type CrosswalkSourcePin } from "@brr/schema/bundle";
+import { readInventoryColorCounts } from "./library-parts.ts";
+import { PART_CATEGORY_SOURCE, ldrawCategoryOf, readLdrawCategories } from "./part-categories.ts";
+import type { CatalogSourceUse, CrosswalkSourcePin } from "@brr/schema/bundle";
 import type {
   ApiColor,
   ApiPart,
@@ -15,9 +19,16 @@ import type {
 } from "./crosswalk.ts";
 
 const LDCONFIG = "LDConfig.ldr";
+const LDRAW_STICKER_CATEGORY = "Sticker";
 const LDRAW_ARCHIVE_SOURCE = "ldraw-library";
+const LDRAW_PART_FOLDER = "parts";
+const LDRAW_PART_EXTENSION = ".dat";
 const INVENTORY_SOURCE = "rebrickable-inventories";
 const INVENTORY_PARTS_FILE = "inventory_parts.csv.gz";
+const ELEMENTS_FILE = "elements.csv.gz";
+const INVENTORIES_FILE = "inventories.csv.gz";
+const INVENTORY_MINIFIGS_FILE = "inventory_minifigs.csv.gz";
+const PART_RELATIONSHIPS_FILE = "part_relationships.csv.gz";
 const SET_SOURCE = "rebrickable-sets";
 const SETS_FILE = "sets.csv.gz";
 const THEMES_FILE = "themes.csv.gz";
@@ -53,11 +64,56 @@ export function catalogSources(
 }
 
 export function crosswalkSources(lock: CatalogLock): Record<string, CrosswalkSourcePin> {
-  return catalogSources(lock, ["crosswalk"]);
+  return catalogSources(lock, ["crosswalk", "categories", "inventory-check"]);
 }
 
 export function inventoryPartsPath(lock: CatalogLock, catalogRoot: string): string {
   return sourceFile(lock, catalogRoot, INVENTORY_SOURCE, INVENTORY_PARTS_FILE);
+}
+
+export async function readPartCategories(
+  lock: CatalogLock,
+  catalogRoot: string,
+): Promise<ReadonlyMap<string, string>> {
+  const parts = await readGzipCsv(
+    sourceFile(lock, catalogRoot, "rebrickable-dump", "parts.csv.gz"),
+  );
+  return new Map((parts ?? []).map((part) => [part["part_num"] ?? "", part["part_cat_id"] ?? ""]));
+}
+
+export async function readInventoryTables(
+  lock: CatalogLock,
+  catalogRoot: string,
+): Promise<{
+  readonly inventories: ReadonlyArray<CsvRecord>;
+  readonly inventoryParts: ReadonlyArray<CsvRecord>;
+  readonly inventoryMinifigs: ReadonlyArray<CsvRecord>;
+}> {
+  const [inventories, inventoryParts, inventoryMinifigs] = await Promise.all(
+    [INVENTORIES_FILE, INVENTORY_PARTS_FILE, INVENTORY_MINIFIGS_FILE].map((file) =>
+      readGzipCsv(sourceFile(lock, catalogRoot, INVENTORY_SOURCE, file)),
+    ),
+  );
+  return {
+    inventories: inventories ?? [],
+    inventoryParts: inventoryParts ?? [],
+    inventoryMinifigs: inventoryMinifigs ?? [],
+  };
+}
+
+export async function readElementsAndRelationships(
+  lock: CatalogLock,
+  catalogRoot: string,
+): Promise<{
+  readonly elements: ReadonlyArray<CsvRecord>;
+  readonly relationships: ReadonlyArray<CsvRecord>;
+}> {
+  const [elements, relationships] = await Promise.all(
+    [ELEMENTS_FILE, PART_RELATIONSHIPS_FILE].map((file) =>
+      readGzipCsv(sourceFile(lock, catalogRoot, INVENTORY_SOURCE, file)),
+    ),
+  );
+  return { elements: elements ?? [], relationships: relationships ?? [] };
 }
 
 export async function readSetCatalog(
@@ -113,11 +169,15 @@ function scanPart(text: string): ScannedPart {
   return { title: title ?? "", category, keywords, ldrawOrg, license, references };
 }
 
+function topLevelPartPattern(pin: LdrawPin): RegExp {
+  return new RegExp(`^[^/]+/${pin.root}/parts/([^/]+)\\.dat$`, "u");
+}
+
 async function ldrawPartFacts(
   archive: string,
   pin: LdrawPin,
 ): Promise<Map<string, LdrawPartFacts>> {
-  const topLevelPart = new RegExp(`^[^/]+/${pin.root}/parts/([^/]+)\\.dat$`, "u");
+  const topLevelPart = topLevelPartPattern(pin);
   const scanned = new Map<string, ScannedPart>();
   await readTarGz(
     archive,
@@ -142,26 +202,7 @@ async function ldrawPartFacts(
   );
 }
 
-export function ldconfigColors(
-  source: string,
-): Array<{ code: number; name: string; alpha: number }> {
-  return source.split(/\r?\n/u).flatMap((line) => {
-    const tokens = line.trim().split(/\s+/u);
-    if (tokens[0] !== "0" || tokens[1] !== "!COLOUR") return [];
-    const name = tokens[2];
-    const code = Number(tokens[tokens.indexOf("CODE") + 1]);
-    const alphaAt = tokens.indexOf("ALPHA");
-    const alpha = alphaAt < 0 ? ALPHA_OPAQUE : Number(tokens[alphaAt + 1]);
-    return name !== undefined && Number.isInteger(code) ? [{ code, name, alpha }] : [];
-  });
-}
-
-export async function readCrosswalkInputs(
-  lock: CatalogLock,
-  catalogRoot: string,
-  pin: LdrawPin,
-  ldrawDirectory: string,
-): Promise<CrosswalkInputs> {
+export function ldrawArchivePath(lock: CatalogLock, catalogRoot: string, pin: LdrawPin): string {
   const archive = lock[LDRAW_ARCHIVE_SOURCE];
   if (archive?.source.repo !== pin.repo || archive.source.commit !== pin.commit) {
     throw new Error(
@@ -170,6 +211,39 @@ export async function readCrosswalkInputs(
   }
   const [archiveFile] = Object.keys(archive.files);
   if (archiveFile === undefined) throw new Error(`catalog ${LDRAW_ARCHIVE_SOURCE} pins no file`);
+  return sourceFile(lock, catalogRoot, LDRAW_ARCHIVE_SOURCE, archiveFile);
+}
+
+export async function extractTopLevelParts(
+  lock: CatalogLock,
+  catalogRoot: string,
+  pin: LdrawPin,
+  directory: string,
+): Promise<string> {
+  const topLevelPart = topLevelPartPattern(pin);
+  const parts = join(directory, LDRAW_PART_FOLDER);
+  await rm(directory, { recursive: true, force: true });
+  mkdirSync(parts, { recursive: true });
+  await readTarGz(
+    ldrawArchivePath(lock, catalogRoot, pin),
+    (path) => topLevelPart.test(path),
+    (path, bytes) => {
+      const id = topLevelPart.exec(path)?.[1];
+      if (id !== undefined) {
+        writeFileSync(join(parts, `${id.toLowerCase()}${LDRAW_PART_EXTENSION}`), bytes);
+      }
+    },
+  );
+  return directory;
+}
+
+export async function readCrosswalkInputs(
+  lock: CatalogLock,
+  catalogRoot: string,
+  pin: LdrawPin,
+  ldrawDirectory: string,
+): Promise<CrosswalkInputs> {
+  const archivePath = ldrawArchivePath(lock, catalogRoot, pin);
   const apiParts = JSON.parse(
     await readFile(sourceFile(lock, catalogRoot, "rebrickable-parts-api", "partList.json"), "utf8"),
   ) as ReadonlyArray<ApiPart>;
@@ -184,14 +258,21 @@ export async function readCrosswalkInputs(
   const parts = await readGzipCsv(
     sourceFile(lock, catalogRoot, "rebrickable-dump", "parts.csv.gz"),
   );
+  const ldrawParts = await ldrawPartFacts(archivePath, pin);
+  const categories = await readLdrawCategories(
+    catalogSourceDirectory(catalogRoot, PART_CATEGORY_SOURCE),
+  );
   return {
     apiParts,
     apiColors,
     rebrickableParts: new Set(parts.map((part) => part["part_num"] ?? "")),
-    ldrawParts: await ldrawPartFacts(
-      sourceFile(lock, catalogRoot, LDRAW_ARCHIVE_SOURCE, archiveFile),
-      pin,
+    ldrawParts,
+    stickers: new Set(
+      [...ldrawParts]
+        .filter(([, facts]) => ldrawCategoryOf(facts, categories) === LDRAW_STICKER_CATEGORY)
+        .map(([id]) => id),
     ),
+    inventoryColors: await readInventoryColorCounts(inventoryPartsPath(lock, catalogRoot)),
     ldrawColors: ldconfigColors(await readFile(join(ldrawDirectory, LDCONFIG), "utf8")),
   };
 }

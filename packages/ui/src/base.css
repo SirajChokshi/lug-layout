@@ -48,6 +48,19 @@ body {
   background: var(--surface-panel-solid);
 }
 
+:where(
+  button,
+  select,
+  summary,
+  input:not([type="hidden"]),
+  [role="button"],
+  [role="option"],
+  [role="tab"]
+) {
+  min-inline-size: var(--control-min-size);
+  min-block-size: var(--control-min-size);
+}
+
 :where(button) {
   padding: var(--space-1) var(--space-4);
   line-height: 16px;
@@ -100,6 +113,14 @@ body {
 }
 
 :where(button:focus-visible, summary:focus-visible, a:focus-visible, [tabindex]:focus-visible) {
+  outline: var(--focus-visible-outline);
+  outline-offset: var(--focus-visible-offset);
+}
+
+:where(
+  select:focus-visible,
+  input:is([type="checkbox"], [type="radio"], [type="range"]):focus-visible
+) {
   outline: var(--focus-visible-outline);
   outline-offset: var(--focus-visible-offset);
 }
