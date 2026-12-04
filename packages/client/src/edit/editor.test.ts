@@ -14033,7 +14033,6 @@ it("keeps a laid straight joined to the run it came from when it's dragged a stu
 
 const ASSIST_MOVE_STEPS = 24;
 const ASSIST_FAR_STUDS = 120;
-const WINDOWS_THE_ASSIST_MOVE_ASKS_WITH = 2;
 
 it("asks the placement search and the track ends the same assist question on every pointer move, holding a user's crane yard over a laid run it can join and away from it, building nothing per move", async () => {
   const exemptPerDuring = new Map<unknown, Set<unknown>>();
@@ -14091,6 +14090,7 @@ it("asks the placement search and the track ends the same assist question on eve
   };
   sweepAt(runEnd + 2 * STUD, east.zLdu + STUD);
   const pasteHeld = editor.snapshot().gesture?.kind === "paste";
+  const afterFirstSweep = { windows: seen.windows.size, poses: seen.poses.size };
   sweepAt(runEnd + ASSIST_FAR_STUDS * STUD, east.zLdu + ASSIST_FAR_STUDS * STUD);
   const moves = 2 * (ASSIST_MOVE_STEPS + 1);
   const joinSearches = [...movesPerDuring.values()].reduce((most, n) => Math.max(most, n), 0);
@@ -14099,16 +14099,16 @@ it("asks the placement search and the track ends the same assist question on eve
   expect({
     joinSearchesInOneCallback: joinSearches >= moves,
     exemptSetsItSaw: exemptPerDuring.get(asked)?.size,
-    windowsSeen: seen.windows.size,
-    posesSeen: seen.poses.size,
+    windowsNewInTheSecondSweep: seen.windows.size - afterFirstSweep.windows,
+    posesNewInTheSecondSweep: seen.poses.size - afterFirstSweep.poses,
     proposedEveryMove: seen.proposals >= moves,
     countedCandidates: seen.counts > 0,
     pasteHeld,
   }).toEqual({
     joinSearchesInOneCallback: true,
     exemptSetsItSaw: 1,
-    windowsSeen: WINDOWS_THE_ASSIST_MOVE_ASKS_WITH,
-    posesSeen: 1,
+    windowsNewInTheSecondSweep: 0,
+    posesNewInTheSecondSweep: 0,
     proposedEveryMove: true,
     countedCandidates: true,
     pasteHeld: true,
