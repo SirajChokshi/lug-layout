@@ -95,12 +95,11 @@ export interface IPlanDrawing {
     layers: ReadonlySet<SheetLayerId>,
     options?: DrawingOptions,
   ): SheetDrawing;
-  extent(
+  extents(
     sheet: PlanSheet,
-    denominator: number,
     layers: ReadonlySet<SheetLayerId>,
     options?: DrawingOptions,
-  ): Box;
+  ): (denominator: number) => Box;
   labeller(
     sheet: PlanSheet,
     denominator: number,
@@ -235,6 +234,22 @@ function rectInside(outer: LduRect, inner: LduRect): boolean {
   );
 }
 
+interface Framing {
+  readonly bounds: LduRect;
+  readonly crop: LduRect | null;
+  readonly bandMm: number;
+  readonly type: SheetType;
+}
+
+function framingOf(
+  sheet: PlanSheet,
+  layers: ReadonlySet<SheetLayerId>,
+  options: DrawingOptions,
+): Framing {
+  const crop = options.crop !== null && isFiniteRect(options.crop) ? options.crop : null;
+  return { bounds: crop ?? sheetBounds(sheet), crop, bandMm: bandFor(layers), type: options.type };
+}
+
 class DrawingFrame {
   readonly mmPerLdu: number;
   readonly bounds: LduRect;
@@ -244,15 +259,14 @@ class DrawingFrame {
 
   constructor(
     private readonly sheet: PlanSheet,
+    framing: Framing,
     denominator: number,
-    layers: ReadonlySet<SheetLayerId>,
-    options: DrawingOptions,
   ) {
     this.mmPerLdu = mmFromLdu(1) / denominator;
-    this.type = options.type;
-    this.crop = options.crop !== null && isFiniteRect(options.crop) ? options.crop : null;
-    this.bounds = this.crop ?? sheetBounds(sheet);
-    this.bandMm = bandFor(layers);
+    this.type = framing.type;
+    this.crop = framing.crop;
+    this.bounds = framing.bounds;
+    this.bandMm = framing.bandMm;
   }
 
   shows(rect: LduRect): boolean {
@@ -481,13 +495,13 @@ export class PlanDrawing implements IPlanDrawing {
     this.bounds = new DrawBounds(typeface);
   }
 
-  extent(
+  extents(
     sheet: PlanSheet,
-    denominator: number,
     layers: ReadonlySet<SheetLayerId>,
     options: DrawingOptions = ACTUAL_DRAWING,
-  ): Box {
-    return new DrawingFrame(sheet, denominator, layers, options).extent;
+  ): (denominator: number) => Box {
+    const framing = framingOf(sheet, layers, options);
+    return (denominator) => new DrawingFrame(sheet, framing, denominator).extent;
   }
 
   layersOf(sheet: PlanSheet): ReadonlyArray<SheetLayerId> {
@@ -520,7 +534,7 @@ export class PlanDrawing implements IPlanDrawing {
     layers: ReadonlySet<SheetLayerId>,
     options: DrawingOptions = ACTUAL_DRAWING,
   ): SheetDrawing {
-    const frame = new DrawingFrame(sheet, denominator, layers, options);
+    const frame = new DrawingFrame(sheet, framingOf(sheet, layers, options), denominator);
     const markers = layers.has("numbers") ? this.numberItems(sheet, frame, layers) : [];
     const drawn: SheetLayer[] = [];
     for (const id of SHEET_LAYER_IDS) {
@@ -546,7 +560,7 @@ export class PlanDrawing implements IPlanDrawing {
     options: DrawingOptions = ACTUAL_DRAWING,
   ): TileLabeller {
     if (!layers.has("dimensions")) return () => [];
-    const frame = new DrawingFrame(sheet, denominator, layers, options);
+    const frame = new DrawingFrame(sheet, framingOf(sheet, layers, options), denominator);
     const markers = layers.has("numbers") ? this.numberItems(sheet, frame, layers) : [];
     const keptClear = this.keptClear(sheet, frame, layers, markers);
     return (window) => {

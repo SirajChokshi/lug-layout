@@ -399,17 +399,13 @@ export class SheetComposer implements ISheetComposer {
 
   private largestOneImage(job: SheetJob): number {
     const side = this.wholeSide(job);
+    const extentAt = this.drawings.extents(job.sheet, job.layers, job.drawing);
     for (
       let pixelsPerStud = MAX_PIXELS_PER_STUD;
       pixelsPerStud > MIN_PIXELS_PER_STUD;
       pixelsPerStud--
     ) {
-      const extent = this.drawings.extent(
-        job.sheet,
-        imageDenominator(pixelsPerStud),
-        job.layers,
-        job.drawing,
-      );
+      const extent = extentAt(imageDenominator(pixelsPerStud));
       const title = this.wholeTitle(job, extent, side, this.imageTitle(job, pixelsPerStud));
       if (fitsOneImage(this.wholeSize(extent, side, title))) return pixelsPerStud;
     }
@@ -483,14 +479,13 @@ export class SheetComposer implements ISheetComposer {
           `drawn at ${scaleText(denominator)} to fit one ${paper.name} page (${orientation})`,
           [],
         );
+    const extentAt = this.drawings.extents(job.sheet, job.layers, job.drawing);
     const candidates: FitCandidate[] = orientationsFor(choice).flatMap((orientation) =>
       ARRANGEMENTS.flatMap((arrangement) => {
         const page = paperPage(paper, orientation);
         const area = this.bodyArea(job, page, legend, titleFor(orientation), arrangement);
         if (!(area.height > 0)) return [];
-        const largest = largestFittingScale((n) =>
-          fits(this.drawings.extent(job.sheet, n, job.layers, job.drawing), area),
-        );
+        const largest = largestFittingScale((n) => fits(extentAt(n), area));
         const candidate = (denominator: number): FitCandidate => {
           const drawing = this.drawings.draw(job.sheet, denominator, job.layers, job.drawing);
           const first = this.bodyPage(
