@@ -1,6 +1,6 @@
 import { isLatticePose, isPlacementPose, type Pose16 } from "@brr/math";
 import type { NoteChange } from "./notes/note-state.ts";
-import type { EventRecordV2 } from "@brr/schema/world";
+import type { EventRecordV2, LeftOutPieceV2 } from "@brr/schema/world";
 import type {
   GroupAction,
   GroupChange,
@@ -63,6 +63,11 @@ export interface PlanChange {
 export interface EventChange {
   readonly before: EventRecordV2 | null;
   readonly after: EventRecordV2 | null;
+}
+
+export interface LeftOutChange {
+  readonly before: ReadonlyArray<LeftOutPieceV2>;
+  readonly after: ReadonlyArray<LeftOutPieceV2>;
 }
 
 export type EditSummary =
@@ -146,6 +151,7 @@ export interface AppliedEdit {
   readonly event: EventChange | null;
   readonly layers: LayerChange | null;
   readonly groups: AppliedGroupChange | null;
+  readonly leftOut?: LeftOutChange;
 }
 
 export type AppliedGroupChange = GroupChange<PlacementRef>;
@@ -184,6 +190,7 @@ interface Edit {
   readonly event: EventChange | null;
   readonly layers: LayerChange | null;
   readonly groups: GroupChange<Ref> | null;
+  readonly leftOut?: LeftOutChange;
 }
 
 function poseOf(handle: PlacementHandle): TaggedPose {
@@ -473,6 +480,7 @@ export class EditHistory {
     track: TrackChange = NO_TRACK_CHANGE,
     plan: PlanChange | null = null,
     groups: GroupTableChange | null = null,
+    leftOut: LeftOutChange | null = null,
   ): AppliedEdit {
     checkTrackPieces(track.lift, "lift");
     checkTrackPieces(track.lay, "lay");
@@ -502,6 +510,7 @@ export class EditHistory {
       event: null,
       layers: null,
       groups: groups && { ...groups, placements: [], pieces: [] },
+      ...(leftOut ? { leftOut } : {}),
     });
   }
 
@@ -610,6 +619,10 @@ export class EditHistory {
       backwards && edit.layers
         ? { ...edit.layers, before: edit.layers.after, after: edit.layers.before }
         : edit.layers;
+    const leftOut =
+      backwards && edit.leftOut
+        ? { before: edit.leftOut.after, after: edit.leftOut.before }
+        : edit.leftOut;
     return {
       kind: edit.kind,
       step,
@@ -621,6 +634,7 @@ export class EditHistory {
       event,
       layers,
       groups: this.applyGroups(edit, step),
+      ...(leftOut ? { leftOut } : {}),
     };
   }
 
