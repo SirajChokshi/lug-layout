@@ -117,6 +117,15 @@ export function builtModel(
   );
 }
 
+export function officialTable(
+  tables: ReadonlyArray<ConnectorTable>,
+  part: (typeof OFFICIAL_PARTS)[number],
+): ConnectorTable {
+  const table = tables[OFFICIAL_PARTS.indexOf(part)];
+  if (!table) throw new Error(`${part} is not in the official parts`);
+  return table;
+}
+
 export function singleModel(table: ConnectorTable, mating: SnapMating): ModelConnectors {
   return ModelConnectors.fromParts(
     [table],

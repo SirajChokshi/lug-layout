@@ -57,6 +57,7 @@ const SWITCH_SEEDS = [31, 32, 33, 34] as const;
 const SWITCH_STEPS = 250;
 const SWITCH_SLOT_BUDGET = 2;
 const SWITCH_MIN_ENGAGED_ROWS = 300;
+const EVERY = -1;
 
 function aroundPose(pose: LatticePose, reach: number): Float64Array {
   const region = new Float64Array(REGION_FLOATS);
@@ -84,6 +85,7 @@ class Twins {
   private readonly progress = new ProposalProgress();
   engagedRows = 0;
   joins = 0;
+  joinsAnyPartner = 0;
   pauses = 0;
   readonly differences: string[] = [];
 
@@ -125,19 +127,27 @@ class Twins {
     const asked = new Set<string>();
     for (const row of [...rows.rows, [0, 0, 0, 0, 0, 0, 0, stranger[0], 0, stranger[1]]]) {
       const instance = row[8] ?? 0;
-      const partner = row[7] ?? 0;
-      const partnerInstance = row[9] ?? 0;
-      const key = `${instance} ${partner} ${partnerInstance}`;
-      if (asked.has(key)) continue;
-      asked.add(key);
-      const joined = this.oracle.joinsPart(model, pose, instance, partner, partnerInstance);
-      if (joined) this.joins++;
-      this.compare(
-        `joinsPart ${key}`,
-        pose,
-        joined,
-        this.kernel.joinsPart(model, pose, instance, partner, partnerInstance),
-      );
+      const owner = row[7] ?? 0;
+      const ownerInstance = row[9] ?? 0;
+      for (const [partner, partnerInstance] of [
+        [owner, ownerInstance],
+        [EVERY, ownerInstance],
+        [owner, EVERY],
+        [EVERY, EVERY],
+      ] as const) {
+        const key = `${instance} ${partner} ${partnerInstance}`;
+        if (asked.has(key)) continue;
+        asked.add(key);
+        const joined = this.oracle.joinsPart(model, pose, instance, partner, partnerInstance);
+        if (joined) this.joins++;
+        if (joined && partner === EVERY) this.joinsAnyPartner++;
+        this.compare(
+          `joinsPart ${key}`,
+          pose,
+          joined,
+          this.kernel.joinsPart(model, pose, instance, partner, partnerInstance),
+        );
+      }
     }
   }
 
@@ -277,13 +287,14 @@ function sortedPoses(out: CandidatePoses): string[] {
 
 describe("the brick-layout sparse finder against the TypeScript sparse connector finder", () => {
   it(
-    "counts, reports the same mates and engagements, joins the same parts and proposes the same poses, whole or in slices, over random edits of official parts and models built from them and transient subsets of them",
+    "counts, reports the same mates and engagements, joins the same parts, named or any, and proposes the same poses, whole or in slices, over random edits of official parts and models built from them and transient subsets of them",
     async () => {
       const kernel = await layoutKernelOf(
         new WebAssembly.Module(await engineModuleBytes("layout")),
       );
       let engaged = 0;
       let joins = 0;
+      let joinsAnyPartner = 0;
       let pauses = 0;
       let subsetQueries = 0;
       const differences: string[] = [];
@@ -305,12 +316,14 @@ describe("the brick-layout sparse finder against the TypeScript sparse connector
         subsetQueries += edits.subsetQueries;
         engaged += twins.engagedRows;
         joins += twins.joins;
+        joinsAnyPartner += twins.joinsAnyPartner;
         pauses += twins.pauses;
         differences.push(...twins.differences.map((difference) => `seed ${seed}: ${difference}`));
       }
       expect(differences.slice(0, DIFFERENCES_SHOWN)).toEqual([]);
       expect(engaged).toBeGreaterThan(MIN_ENGAGED_ROWS);
       expect(joins).toBeGreaterThan(MIN_JOINS);
+      expect(joinsAnyPartner).toBeGreaterThan(MIN_JOINS);
       expect(pauses).toBeGreaterThan(MIN_PAUSES);
       expect(subsetQueries).toBeGreaterThan(MIN_SUBSET_QUERIES);
     },

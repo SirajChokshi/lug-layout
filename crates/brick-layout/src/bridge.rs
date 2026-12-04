@@ -56,13 +56,13 @@ impl Completion {
         }
     }
 
-    pub fn origin(&self) -> [i32; 3] {
-        let (x, y, z) = self.pose.origin_sixteenths();
-        [
-            x + self.frame.offset[0],
-            y + self.frame.offset[1],
-            z + self.frame.offset[2],
-        ]
+    pub fn origin(&self) -> Option<[i32; 3]> {
+        let (x, y, z) = self.pose.origin_sixteenths()?;
+        Some([
+            x.checked_add(self.frame.offset[0])?,
+            y.checked_add(self.frame.offset[1])?,
+            z.checked_add(self.frame.offset[2])?,
+        ])
     }
 
     fn order(&self) -> ([i32; 4], PartKey, LatticePose, PartFrame, [Join; 2]) {
@@ -137,7 +137,7 @@ impl HeldView<'_> {
     pub fn posed(&self) -> impl Iterator<Item = PlacedFace> + '_ {
         self.faces
             .iter()
-            .map(|face| PlacedFace::posed(self.placement, self.pose, face))
+            .filter_map(|face| PlacedFace::posed(self.placement, self.pose, face))
     }
 }
 
@@ -178,7 +178,7 @@ mod tests {
                 for z in [-641, -320, -1, 0, 159, 320, 959] {
                     let completion =
                         Completion::at(PartKey(5), [x, y, z], Orientation::IDENTITY, joins, [0; 4]);
-                    assert_eq!(completion.origin(), [x, y, z]);
+                    assert_eq!(completion.origin(), Some([x, y, z]));
                     assert_eq!(completion.pose.turn, QuarterTurn::R0);
                     assert_eq!(completion.pose.x % STUD_LDU, 0);
                     assert_eq!(completion.pose.z % STUD_LDU, 0);
