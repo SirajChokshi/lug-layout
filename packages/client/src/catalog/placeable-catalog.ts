@@ -123,6 +123,7 @@ export interface StartedCatalog {
 interface ImportReports {
   readonly report: ImportReport;
   readonly studio: StudioReport | null;
+  readonly instanceReference: Uint32Array;
 }
 
 export type CheckedStuds =
@@ -132,6 +133,7 @@ export type CheckedStuds =
       readonly failure: string;
       readonly report: ImportReport | null;
       readonly studio: StudioReport | null;
+      readonly instanceReference: Uint32Array | null;
     };
 
 export type ImportOutcome =
@@ -833,6 +835,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
           failure: error instanceof Error ? error.message : String(error),
           report: null,
           studio: null,
+          instanceReference: null,
         }),
       ),
     };
@@ -855,7 +858,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     naming: ImportNaming,
   ): Promise<ImportOutcome> {
     this.keepImportedRecords(file, result, result.report.refusedConnectorRecords);
-    const reports = { report: result.report, studio: result.studio ?? null };
+    const reports = {
+      report: result.report,
+      studio: result.studio ?? null,
+      instanceReference: result.instanceReference,
+    };
     const { bake } = result;
     if (!bake || bake.lattice === null || bake.cells === null) {
       const refusal =
@@ -946,7 +953,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     model: PlacementModel,
     result: ImportResult,
   ): CheckedStuds {
-    const reports = { report: result.report, studio: result.studio ?? null };
+    const reports = {
+      report: result.report,
+      studio: result.studio ?? null,
+      instanceReference: result.instanceReference,
+    };
     this.importPartsById.set(pending.id, importPartCredits(result.report));
     const { bake } = result;
     if (!bake) {

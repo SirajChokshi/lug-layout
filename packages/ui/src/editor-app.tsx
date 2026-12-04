@@ -5,6 +5,7 @@ import {
   isImportCommand,
   reportBlockedCommand,
   heldItem,
+  leavePlayForTool,
   meshesSettled,
   placementFeedback,
   runEditorAction,
@@ -277,10 +278,11 @@ export function EditorApp({
   const [chosenMode, setChosenMode] = useState<ShellMode>("build");
   useEffect(
     () =>
-      editor.subscribe(() =>
-        setChosenMode((chosen) => shellModeForTool(chosen, editor.snapshot().mode)),
-      ),
-    [editor],
+      editor.subscribe(() => {
+        leavePlayForTool(editor, play);
+        setChosenMode((chosen) => shellModeForTool(chosen, editor.snapshot().mode));
+      }),
+    [editor, play],
   );
   const mode = shownShellMode(chosenMode, playSnapshot);
   useEffect(() => editor.setPlayView(mode === "play"), [editor, mode]);
@@ -298,7 +300,7 @@ export function EditorApp({
   const chooseMode = useCallback(
     (next: ShellMode) => {
       enterShellMode(next, editor, camera, play);
-      setChosenMode(next);
+      if (next !== "play") setChosenMode(next);
     },
     [editor, camera, play],
   );
@@ -464,10 +466,9 @@ export function EditorApp({
             editor={editor}
             camera={camera}
             play={play}
-            outcomes={outcomes}
             runningGear={runningGear}
-            ready={snapshot.status === "ready"}
-            checkingStuds={snapshot.studChecks > 0}
+            returnTo={chosenMode}
+            onLeave={() => chooseMode(chosenMode)}
           />
         </ShellSection>
         <ShellSection mode={mode} modes={PLANNING}>
@@ -522,7 +523,6 @@ export function EditorApp({
           editor={editor}
           camera={camera}
           play={play}
-          outcomes={outcomes}
           search={palette.commandSearch}
           snapshot={snapshot}
           onClose={closeOverlay}

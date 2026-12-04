@@ -281,11 +281,11 @@ export function ToolHud({
   const title = detail === null ? view.title : `${view.title} · ${detail}`;
   return (
     <>
+      <OutcomeLine outcomes={outcomes} />
       <div className="tool-hud" data-tone={view.tone}>
         {shellMode !== "play" && slots.length > 0 && (
           <HotbarSlots snapshot={snapshot} hotbar={hotbar} slots={slots} />
         )}
-        <OutcomeLine outcomes={outcomes} />
         <HeldReplaceOffer editor={editor} snapshot={snapshot} />
         <div
           className="tool-status"

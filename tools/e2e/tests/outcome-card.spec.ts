@@ -18,7 +18,25 @@ interface Viewport {
 interface CardReading {
   readonly text: string;
   readonly rows: number;
+  readonly painted: boolean;
   readonly coveredProbes: number;
+}
+
+function paintedWhole(element: Element): boolean {
+  if (!element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+  const rect = element.getBoundingClientRect();
+  const inside = (box: DOMRect): boolean =>
+    rect.left >= box.left &&
+    rect.top >= box.top &&
+    rect.right <= box.right &&
+    rect.bottom <= box.bottom;
+  if (!inside(new DOMRect(0, 0, innerWidth, innerHeight))) return false;
+  for (let clip = element.parentElement; clip !== null; clip = clip.parentElement) {
+    const { overflowX, overflowY } = getComputedStyle(clip);
+    const clips = overflowX !== "visible" || overflowY !== "visible";
+    if (clips && !inside(clip.getBoundingClientRect())) return false;
+  }
+  return true;
 }
 
 function flatColumn(name: string): string {
@@ -55,6 +73,11 @@ async function selectedColumn(
   return { editor, item: column.item };
 }
 
+async function nudgedThereAndBack(editor: EditorPage): Promise<void> {
+  await editor.press("ArrowRight");
+  await editor.press("ArrowLeft");
+}
+
 async function framedCard(page: Page, editor: EditorPage, item: string): Promise<CardReading> {
   const outcome = page.locator(".tool-outcome");
   await expect(outcome).not.toBeEmpty();
@@ -68,6 +91,7 @@ async function framedCard(page: Page, editor: EditorPage, item: string): Promise
     const tops = new Set([...range.getClientRects()].map((rect) => Math.round(rect.top)));
     return { text: element.textContent ?? "", rows: tops.size };
   });
+  const painted = await outcome.evaluate(paintedWhole);
   await editor.escape();
   let coveredProbes = 0;
   for (const across of [0.25, 0.5, 0.75]) {
@@ -79,7 +103,7 @@ async function framedCard(page: Page, editor: EditorPage, item: string): Promise
       await editor.escape();
     }
   }
-  return { text, rows, coveredProbes };
+  return { text, rows, painted, coveredProbes };
 }
 
 test("Frame keeps a user's own model clear of the outcome card at 852 × 393", async ({ page }) => {
@@ -88,8 +112,13 @@ test("Frame keeps a user's own model clear of the outcome card at 852 × 393", a
   await editor.press("Control+c");
   const reading = await framedCard(page, editor, item);
 
-  expect({ rows: reading.rows, coveredProbes: reading.coveredProbes }).toEqual({
+  expect({
+    rows: reading.rows,
+    painted: reading.painted,
+    coveredProbes: reading.coveredProbes,
+  }).toEqual({
     rows: 1,
+    painted: true,
     coveredProbes: 0,
   });
 });
@@ -98,11 +127,13 @@ test("an outcome too long for one row stays on one row with its full text, and F
   page,
 }) => {
   const { editor, item } = await selectedColumn(page, LONG_NAME, LAPTOP);
+  await nudgedThereAndBack(editor);
   const reading = await framedCard(page, editor, item);
 
   expect({
     fullName: reading.text.includes(LONG_NAME),
     rows: reading.rows,
+    painted: reading.painted,
     coveredProbes: reading.coveredProbes,
-  }).toEqual({ fullName: true, rows: 1, coveredProbes: 0 });
+  }).toEqual({ fullName: true, rows: 1, painted: true, coveredProbes: 0 });
 });
