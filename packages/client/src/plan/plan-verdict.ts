@@ -16,11 +16,6 @@ export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
     owner: `${NOT_YET_ASSIGNED} (needs exact poses for run-frame track)`,
   },
   {
-    id: "seamJoins",
-    text: "Whether placements meeting at a seam join or leave a gap: stud mates name no partner, so a join through a bridging part can't be told from a gap yet",
-    owner: NOT_YET_ASSIGNED,
-  },
-  {
     id: "modelTrackOverlap",
     text: "Models overlapping laid track: refused while editing, not checked in a loaded world, where support is judged as if that track weren't there",
     owner: NOT_YET_ASSIGNED,
@@ -48,9 +43,9 @@ export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
     owner: NOT_YET_ASSIGNED,
   },
   {
-    id: "aisles",
-    text: "Aisles: reach counts every free table edge as somewhere to stand",
-    owner: NOT_YET_ASSIGNED,
+    id: "aisleWidth",
+    text: "Aisle width: open floor of any width beside a table counts as somewhere to stand (no documented minimum aisle width)",
+    owner: "§12 decision",
   },
 ];
 
@@ -76,10 +71,10 @@ export function issueTallyText({ errors, warnings }: IssueTally): string {
 }
 
 function blocksBuilding(issue: PlanIssue): boolean {
-  return issue.rule !== "bomMapping";
+  return issue.severity === "error";
 }
 
-export function blockingIssueCount(plans: IPlanService, planId: string): number {
+export function blockingIssueCount(plans: Pick<IPlanService, "issues">, planId: string): number {
   return plans.issues(planId).filter(blocksBuilding).length;
 }
 
