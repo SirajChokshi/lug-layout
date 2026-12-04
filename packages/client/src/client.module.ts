@@ -46,6 +46,7 @@ import { PlaceableCatalog } from "./catalog/placeable-catalog.ts";
 import { CommandPaletteSearch } from "./commands/command-palette-search.ts";
 import { HotbarService } from "./commands/hotbar.ts";
 import { NoticeService } from "./edit/notices.ts";
+import { OutcomeChannel } from "./outcomes/outcome-channel.ts";
 import { solverFinders } from "./connect/finders.ts";
 import { PlacementSearch } from "./connect/placement-search.ts";
 import { StudClearance } from "./connect/stud-clearance.ts";
@@ -145,6 +146,7 @@ import {
   PALETTE_DRAG,
   HOTBAR,
   NOTICES,
+  OUTCOMES,
   PALETTE_MEMORY,
   PALETTE_MEMORY_STORE,
   LIBRARY_FILTER_STORE,
@@ -289,6 +291,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(LIBRARY_FILTER_STORE).to(LocalStorageLibraryFilterStore).inSingletonScope();
   bind(HOTBAR).to(HotbarService).inSingletonScope();
   bind(NOTICES).to(NoticeService).inSingletonScope();
+  bind(OUTCOMES).to(OutcomeChannel).inSingletonScope();
   bind(PALETTE_THUMBNAILS).to(PaletteThumbnails).inSingletonScope();
   bind(LIBRARY_PART_SEARCH).to(LibraryPartSearch).inSingletonScope();
   bind(LIBRARY_PART_PLACER).to(LibraryPartPlacer).inSingletonScope();

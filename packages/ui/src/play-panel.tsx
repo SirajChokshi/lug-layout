@@ -4,6 +4,7 @@ import {
   startPlay,
   type IEditor,
   type IEditorCamera,
+  type IOutcomes,
   type IRunningGear,
   type ITrainPlay,
   type PlaySnapshot,
@@ -35,6 +36,7 @@ interface PlayPanelProps {
   readonly editor: IEditor;
   readonly camera: IEditorCamera;
   readonly play: ITrainPlay;
+  readonly outcomes: IOutcomes;
   readonly runningGear: IRunningGear;
   readonly ready: boolean;
   readonly checkingStuds: boolean;
@@ -50,6 +52,7 @@ export function PlayPanel({
   editor,
   camera,
   play,
+  outcomes,
   runningGear,
   ready,
   checkingStuds,
@@ -124,7 +127,7 @@ export function PlayPanel({
             className="play-primary"
             data-action="play"
             disabled={!ready || busy || checkingStuds || refusal !== null}
-            onClick={() => startPlay(editor, play)}
+            onClick={() => startPlay(editor, play, outcomes)}
           >
             {playButtonText(busy, checkingStuds, onRails)}
           </button>

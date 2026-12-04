@@ -326,6 +326,65 @@
   font-weight: var(--weight-strong);
 }
 
+.tool-outcome,
+.tool-outcome-reserve {
+  position: absolute;
+  bottom: calc(100% + var(--space-2));
+  left: 50%;
+  display: block;
+  width: max-content;
+  max-width: min(600px, calc(100vw - var(--centre-left) - var(--centre-right)));
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--border-chrome);
+  font-size: var(--text-small);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.tool-outcome {
+  --outcome-tone: var(--status-ok);
+  border-radius: var(--radius-sm);
+  background: var(--surface-panel-solid);
+  box-shadow: var(--elevation-2);
+  text-align: center;
+}
+
+.tool-outcome-reserve {
+  visibility: hidden;
+}
+
+.tool-outcome:empty {
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+
+.tool-outcome strong {
+  color: var(--outcome-tone);
+  font-weight: var(--weight-strong);
+}
+
+.tool-outcome-detail {
+  margin-inline-start: var(--space-3);
+  color: var(--text-secondary);
+}
+
+.tool-outcome[data-tone="partial"] {
+  --outcome-tone: var(--status-warn);
+}
+
+.tool-outcome[data-tone="refused"] {
+  --outcome-tone: var(--status-danger);
+}
+
+.tool-outcome[data-tone="unchanged"] {
+  --outcome-tone: var(--text-primary);
+}
+
 .tool-status {
   display: flex;
   flex-direction: column;

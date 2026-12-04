@@ -9,7 +9,17 @@ import { consistVehicles, type ConsistVehicle } from "../sim/consist.ts";
 import type { ISimClient } from "../sim/sim-client.ts";
 import { routeLifts, routeSegments, simTopology } from "../sim/sim-track-input.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
-import { PLACEABLE_CATALOG, RAIL_YARD, RUNNING_GEAR, SIM_CLIENT, VEHICLE_IDS } from "../tokens.ts";
+import {
+  OUTCOMES,
+  PLACEABLE_CATALOG,
+  RAIL_YARD,
+  RUNNING_GEAR,
+  SIM_CLIENT,
+  VEHICLE_IDS,
+} from "../tokens.ts";
+import { RUN_PLAY } from "../outcomes/actions.ts";
+import { reportRefused, type IOutcomes } from "../outcomes/outcome-channel.ts";
+import { REASON, type ReasonCode } from "../outcomes/outcome-codes.ts";
 import { playObstacles } from "./play-obstacles.ts";
 import { ConsistBodies } from "../trains/consist-bodies.ts";
 import { trainLabel, type IRailYard } from "../trains/rail-yard.ts";
@@ -88,6 +98,11 @@ export function playRefusal(yard: Pick<IRailYard, "rails" | "trains">): string |
   return yard.trains().length === 0 ? NO_TRAIN_PLACED : null;
 }
 
+function playBlocker(yard: Pick<IRailYard, "rails" | "trains">): ReasonCode | null {
+  if (!yard.rails()) return REASON.noTrack;
+  return yard.trains().length === 0 ? REASON.noTrain : null;
+}
+
 const MAX_SPEED_LDU_PER_S = 400;
 const START_SPEED_LDU_PER_S = 10 * STUD_LDU;
 const ACCELERATION_LDU_PER_S2 = 150;
@@ -154,6 +169,7 @@ export class TrainPlay implements ITrainPlay {
     @inject(RAIL_YARD) private readonly yard: IRailYard,
     @inject(VEHICLE_IDS) private readonly vehicleIds: IVehicleIds,
     @inject(PLACEABLE_CATALOG) private readonly catalog: IPlaceableCatalog,
+    @inject(OUTCOMES) private readonly outcomes: IOutcomes,
   ) {}
 
   subscribe(listener: () => void): () => void {
@@ -172,6 +188,12 @@ export class TrainPlay implements ITrainPlay {
 
   async start(): Promise<void> {
     if (this.state.status === "loading" || this.state.status === "running") return;
+    const blocked = playBlocker(this.yard);
+    if (blocked !== null) {
+      this.update({ status: "error", error: playRefusal(this.yard), notice: null });
+      reportRefused(this.outcomes, RUN_PLAY, { code: blocked, subjects: [] });
+      return;
+    }
     this.update({ status: "loading", error: null, notice: null });
     try {
       await this.load();
@@ -182,9 +204,12 @@ export class TrainPlay implements ITrainPlay {
       requestAnimationFrame(this.step);
     } catch (error) {
       this.clearTrains();
-      this.update({
-        status: "error",
-        error: error instanceof Error ? error.message : String(error),
+      const message = error instanceof Error ? error.message : String(error);
+      this.update({ status: "error", error: message });
+      reportRefused(this.outcomes, RUN_PLAY, {
+        code: REASON.explained,
+        subjects: [],
+        detail: message,
       });
     }
   }

@@ -331,6 +331,7 @@ export {
   LAYER_SERVICE,
   HOTBAR,
   NOTICES,
+  OUTCOMES,
   SCALE_BAR,
   STARTER_WORLDS,
 } from "./tokens.ts";
@@ -402,6 +403,7 @@ export {
   COMMANDS,
   POINTER_GESTURES,
   commandActive,
+  commandBlocker,
   commandEnabled,
   commandForKey,
   commandSpec,
@@ -409,13 +411,18 @@ export {
   isPlayCommand,
   isShellCommand,
   playCommandEnabled,
+  reportBlockedCommand,
+  runCommand,
   runsDuringPlay,
   PLAY_THROTTLE_STEP_LDU_PER_S,
   runEditorAction,
   runPlayAction,
   shellModeCommand,
   startPlay,
+  type CommandBlock,
   type CommandGroup,
+  type CommandMatch,
+  type CommandServices,
   type CommandId,
   type CommandSpec,
   type EditorActionId,
@@ -442,6 +449,25 @@ export {
   type NoticeTone,
 } from "./edit/notices.ts";
 export { numberedText, type NumberedName } from "./edit/numbered-name.ts";
+export {
+  RECENT_OUTCOMES,
+  reportRefused,
+  reportUnchanged,
+  type IOutcomes,
+  type OutcomeSurface,
+  type ReportedOutcome,
+} from "./outcomes/outcome-channel.ts";
+export {
+  actionLabel,
+  outcomeText,
+  spokenText,
+  subjectsText,
+  type OutcomeAction,
+  type OutcomeText,
+  type OutcomeTone,
+} from "./outcomes/outcome-text.ts";
+export { reasonText } from "./outcomes/reason-text.ts";
+export { REDO, RUN_PLAY, UNDO } from "./outcomes/actions.ts";
 export {
   hotbarView,
   itemCaption,
