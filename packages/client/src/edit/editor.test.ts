@@ -6910,7 +6910,7 @@ it("lays a piece onto a road plate's roadway, reports it unsupported, and says w
   expect(onRoadway).toEqual({
     laid: laid + 1,
     hud: expect.objectContaining({
-      tone: "warn",
+      tone: "caution",
       title: "Laid unsupported",
       detail: expect.stringMatching(/^1 piece unsupported on .+$/u),
     }),
@@ -14908,6 +14908,91 @@ it("with Smart track on, a stroke across the run drawn off a user's own track fi
   });
 }, 120_000);
 
+async function heldOverTheTableEdge() {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const file = await importUserFile(
+    editor,
+    "my-9v-run.ldr",
+    userRoadFile("my-9v-run.ldr", twoStraightsAt(0)),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  plans.drawTable(DEEP_TABLE);
+  plans.drawTable(SHALLOW_TABLE);
+  const runEnd = ONE_STRAIGHT_LDU;
+  trackDrawer(editor, backend)([runEnd, 0], [runEnd + STROKE_STRAIGHTS * ONE_STRAIGHT_LDU, 0]);
+  editor.extendTrack(null, 0);
+  editor.dropTrackEnd();
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${NINE_VOLT_STRAIGHT}`);
+  backend.aim(runEnd + (STROKE_STRAIGHTS + 1) * ONE_STRAIGHT_LDU, 0);
+  editor.pointerMove(0, 0);
+  return toolHints(editor.snapshot());
+}
+
+async function laidOnTheRoadwayOfAUsersStreet() {
+  const { editor, backend } = await startImportingEditor();
+  const street = userRoadFile("my-street-with-grass.ldr", [
+    "1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat",
+    "1 2 640 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  ]);
+  await placer(editor, backend)(
+    await importUserFile(editor, "my-street-with-grass.ldr", street),
+    320,
+    0,
+  );
+  await supportChecked(editor);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [0, -48 * STUD], [0, -16 * STUD]);
+  editor.extendTrack("straight", 0);
+  return toolHints(editor.snapshot());
+}
+
+async function heldAcrossAUsersYard() {
+  const { editor, backend } = await startImportingEditor();
+  const yard = await importUserFile(editor, "my-twin-line-yard.ldr", await readFile(USERS_YARD));
+  editor.setPlacementMode("precise");
+  await placer(editor, backend)(yard, 0, 0);
+  const west = editor
+    .dump()
+    .trackEnds.filter((end) => end.heading === ZETA16_ORDER / 2)
+    .toSorted((a, b) => b.zLdu - a.zLdu)[0];
+  if (!west) throw new Error("the user's yard has no open end facing west");
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${NINE_VOLT_STRAIGHT}`);
+  backend.aim(west.xLdu + 40 * STUD, west.zLdu);
+  editor.pointerMove(0, 0);
+  editor.rotate(0);
+  editor.pointerMove(0, 0);
+  return toolHints(editor.snapshot());
+}
+
+it("tells a track warning that still lays from a refusal: a straight held over a table edge off a user's own file, a piece laid onto the roadway of a user's own street and a crossover held on one of the out-of-step runs of a user's own double track read caution, and a straight held across a user's yard reads warn", async () => {
+  const overTheEdge = await heldOverTheTableEdge();
+  const onTheRoadway = await laidOnTheRoadwayOfAUsersStreet();
+  const outOfStep = await runsOffDoubleTrack(STAGGER_LDU);
+  outOfStep.editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
+  heldDetail(outOfStep.editor, outOfStep.backend, outOfStep.onNearRun(BLUEPRINT_RUN_STRAIGHTS / 2));
+  const onTheNearRun = toolHints(outOfStep.editor.snapshot());
+  const acrossTheYard = await heldAcrossAUsersYard();
+
+  expect(overTheEdge).toMatchObject({
+    tone: "caution",
+    detail: "attaches exactly; 1 piece would overhang the tables",
+  });
+  expect(onTheRoadway).toMatchObject({
+    tone: "caution",
+    title: "Laid unsupported",
+    detail: expect.stringMatching(/^1 piece unsupported on /u),
+  });
+  expect(onTheNearRun).toMatchObject({
+    tone: "caution",
+    detail: expect.stringMatching(/^replaces .+ studs out of step, so it can't join both$/u),
+  });
+  expect(acrossTheYard).toMatchObject({
+    tone: "warn",
+    detail: expect.stringMatching(/^would cross the track laid there/u),
+  });
+}, 240_000);
+
 const AWAY_FROM_THE_ENDS: PlanPoint = [200, 400];
 const BRICK_AHEAD_LDU = 720;
 
@@ -16502,7 +16587,7 @@ it("lays a bridge over laid track wherever its own height clears, reports one lo
       train: TALLEST_TRAIN,
     },
   });
-  expect(hint).toMatchObject({ tone: "warn", title: "Laid too low", detail: tooLow });
+  expect(hint).toMatchObject({ tone: "caution", title: "Laid too low", detail: tooLow });
   expect(issues).toEqual([expect.stringContaining(tooLow)]);
   expect(issuesUndone).toEqual([]);
   expect(labels).toEqual([`35 plates (112 mm) clear: too low for ${TALLEST_TRAIN}`]);
