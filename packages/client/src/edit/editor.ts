@@ -272,6 +272,7 @@ import {
   type StudTotals,
   type ViewUpdate,
 } from "./placed-chunks.ts";
+import { modelKey, pieceKey, trainKey, withActivePlan } from "./kept-selection.ts";
 import type { Placeable } from "./placeable.ts";
 import {
   AssistSession,
@@ -8200,6 +8201,55 @@ export class Editor implements IEditor, IEditedWorld {
   validate(stored: StoredContents): ReadonlyArray<Issue> {
     const restored = this.restore(stored);
     return restored.ok ? [] : restored.issues;
+  }
+
+  async reload(stored: StoredContents): Promise<ReadonlyArray<Issue>> {
+    const kept = new Set(this.selection.members.map((member) => this.memberKey(member)));
+    const pivot = this.selection.rememberedPivot;
+    const issues = await this.load({
+      ...stored,
+      plans: withActivePlan(stored.plans, this.plans.activePlanId()),
+    });
+    if (issues.length > 0 || kept.size === 0) return issues;
+    const members = this.membersWithKeys(kept);
+    this.select(members, members.length === kept.size ? pivot : null);
+    return issues;
+  }
+
+  private memberKey(member: SelectionMember): string {
+    switch (member.kind) {
+      case "model":
+        return modelKey(member.model);
+      case "track": {
+        const record = this.trackWorld.records()[member.placement];
+        return record ? pieceKey(record) : "";
+      }
+      case "train": {
+        const index = this.consists.consists().indexOf(member.train);
+        const record = this.consistRecords()[index];
+        return record ? trainKey(record) : "";
+      }
+      default: {
+        const unhandled: never = member;
+        throw new Error(`unhandled selection member ${String(unhandled)}`);
+      }
+    }
+  }
+
+  private membersWithKeys(keys: ReadonlySet<string>): SelectionMember[] {
+    const members: SelectionMember[] = [];
+    for (const model of this.placed.models()) {
+      if (keys.has(modelKey(model))) members.push({ kind: "model", model });
+    }
+    this.trackWorld.records().forEach((record, placement) => {
+      if (keys.has(pieceKey(record))) members.push({ kind: "track", placement });
+    });
+    const trains = this.consists.consists();
+    this.consistRecords().forEach((record, index) => {
+      const train = trains[index];
+      if (train && keys.has(trainKey(record))) members.push({ kind: "train", train });
+    });
+    return members;
   }
 
   async load(stored: StoredContents): Promise<ReadonlyArray<Issue>> {

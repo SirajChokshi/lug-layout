@@ -55,6 +55,7 @@ export type {
   SkippedCatalogModel,
   StartedCatalog,
 } from "./catalog/placeable-catalog.ts";
+export { YOUR_MODELS, type LibraryShelf } from "./catalog/library-shelves.ts";
 export type {
   EditorStats,
   FrameLoopView,
