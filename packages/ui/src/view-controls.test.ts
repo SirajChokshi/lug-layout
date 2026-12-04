@@ -22,6 +22,8 @@ it("names the toolstrip's button for framing the selection after the command it 
       camera: container.get(EDITOR_CAMERA),
       snapshot: container.get(EDITOR).snapshot(),
       compact: false,
+      showcaseOn: false,
+      onShowcaseCommand: () => undefined,
     }),
   );
   const button = screen.getByRole("button", { name: "Frame" });

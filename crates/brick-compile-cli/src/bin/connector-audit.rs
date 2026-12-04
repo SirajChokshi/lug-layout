@@ -15,7 +15,8 @@ use brick_compile::ldraw::{parse, Line};
 use brick_compile::model::{bake_model, official_reference};
 use brick_compile_cli::{read_section_vocabulary, LazyLibrary};
 use brick_math::affine::{Affine, Vec3};
-use brick_math::identify::{self, identifies, SIXTEENTHS_PER_LDU};
+use brick_math::identify::{self, identifies};
+use brick_math::units::SIXTEENTHS_PER_LDU;
 use serde_json::{json, Value};
 
 const SAME_LDU: f64 = 0.01;

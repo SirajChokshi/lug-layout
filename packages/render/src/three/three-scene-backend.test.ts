@@ -636,6 +636,73 @@ it("draws the display stage, and its extent while something is held, from the re
   });
 });
 
+type ViewKind = "3D view" | "2D plan";
+
+function laidOut(view: ViewKind): ThreeSceneBackend {
+  const { backend } = tieredBackend();
+  backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX);
+  if (view === "2D plan") {
+    showView(backend, 0, FAR_EYE_HEIGHT_LDU, 0, 0, 0, 1, CLOSE_PLAN_HALF_HEIGHT_LDU);
+  } else viewDownOn(backend, 0);
+  backend.setChunk(1, chunkOf(0));
+  backend.setGround({ topYLdu: -8, floorYLdu: -1879, grid: true, table: tableAt(-100, -60) });
+  return backend;
+}
+
+function markedUp(backend: ThreeSceneBackend): void {
+  const box = worldBox(0, 0, 40);
+  backend.setGhost(chunkOf(1));
+  backend.placeGhost(40, 0, 0, 0);
+  backend.setGhostVerdict({ tone: "refused", hit: box, precise: true });
+  backend.setSelectionBoxes([box]);
+  backend.setIssueBoxes([worldBox(80, 0, 20)]);
+  backend.setMarkers([edgeMarker(0)]);
+  backend.setTrackEnds([trackEnd(0)]);
+  backend.setGuides([ruler(0, 0)]);
+  backend.setNoteShapes({
+    y: 8,
+    areas: [{ outline: Float64Array.of(0, 0, 40, 0, 40, 40), rgb: 0x3366cc }],
+    paths: [{ points: Float64Array.of(0, 0, 60, 60), closed: false, rgb: 0x3366cc }],
+  });
+}
+
+function drawnScene(backend: ThreeSceneBackend): string[] {
+  let drawnFrom: Object3D | undefined;
+  backend["renderer"] = {
+    shadowMap: { enabled: false },
+    info: { reset: () => undefined, render: { drawCalls: 0, triangles: 0 } },
+    render: (scene: Object3D) => {
+      drawnFrom = scene;
+    },
+  } as unknown as WebGPURenderer;
+  backend.renderFrame(frameStats());
+  const drawn: string[] = [];
+  drawnFrom?.traverseVisible((object) => {
+    if ("geometry" in object) drawn.push(`${object.type} order ${object.renderOrder}`);
+  });
+  return drawn.toSorted();
+}
+
+it.each<ViewKind>(["3D view", "2D plan"])(
+  "with its overlays hidden the %s draws exactly what a layout on its display table without a ghost, selection, issues, road joins, track ends, guides or notes draws, and shows them all again after",
+  (view) => {
+    const plain = drawnScene(laidOut(view));
+    const backend = laidOut(view);
+    markedUp(backend);
+
+    const marked = drawnScene(backend);
+    backend.setOverlaysShown(false);
+    const hidden = drawnScene(backend);
+    backend.setOverlaysShown(true);
+
+    expect({ hidden, markedDrawsMore: marked.length > plain.length }).toEqual({
+      hidden: plain,
+      markedDrawsMore: true,
+    });
+    expect(drawnScene(backend)).toEqual(marked);
+  },
+);
+
 it("leaves a placed ghost where it is, asking for no frame, when placed at the same pose, and moves it for another", () => {
   const { backend } = tieredBackend();
   backend.setGhost(chunkOf(0));
@@ -1118,9 +1185,12 @@ function containerContents(backend: ThreeSceneBackend): Array<Array<number | str
   for (const [id, node] of farModels) labels.set(node.group, `far model ${id}`);
   for (const [id, record] of vehicles) labels.set(record.group, `vehicle ${id}`);
   if (ghost) labels.set(ghost, "ghost");
-  return scene.children.map((container) =>
-    container.children.map((child) => labels.get(child) ?? `at x ${child.position.x}`),
-  );
+  const overlayRoot: Object3D = backend["overlayRoot"];
+  return scene.children
+    .flatMap((child) => (child === overlayRoot ? overlayRoot.children : [child]))
+    .map((container) =>
+      container.children.map((child) => labels.get(child) ?? `at x ${child.position.x}`),
+    );
 }
 
 it("outlines every selected box with a wide white halo under a narrower selection-blue core, never in the open-join amber", () => {
@@ -1174,20 +1244,20 @@ it("keeps every holder under its own container, and the scene's direct children 
       ["far model 7", "far model 9"],
       ["vehicle 0", "vehicle 3"],
       ["ghost"],
-      ["at x 1280", "at x 0"],
       ["at x 210", "at x 10"],
-      ["floor", "table", "extent"],
       ["at x 410", "at x 510"],
+      ["at x 1280", "at x 0"],
+      ["floor", "table", "extent"],
     ],
     [
       [],
       [],
       [],
       [],
-      ["at x 1280", "at x 0"],
       ["at x 210", "at x 10"],
-      ["floor", "table", "extent"],
       ["at x 410", "at x 510"],
+      ["at x 1280", "at x 0"],
+      ["floor", "table", "extent"],
     ],
   ]);
 });
