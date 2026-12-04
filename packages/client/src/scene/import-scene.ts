@@ -280,6 +280,7 @@ export class ImportScene implements IImportScene {
       counter,
       uncounted,
       lsynth,
+      unloaded: [],
       shopping: null,
       tables: null,
     };

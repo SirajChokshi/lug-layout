@@ -164,6 +164,7 @@ export class ModelScene implements IModelScene {
       counter,
       uncounted: notDrawnItems(this.modelName, loaded.notDrawn, placements),
       lsynth: [],
+      unloaded: [],
       shopping: null,
       tables: null,
     };

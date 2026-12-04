@@ -97,6 +97,13 @@ export function lsynthInputs(
   }));
 }
 
+export interface UnloadedLine {
+  readonly ref: string;
+  readonly ldrawColor: number;
+  readonly label: string;
+  readonly quantity: number;
+}
+
 export interface BomInput {
   readonly name: string;
   readonly lod: BundleLod;
@@ -104,8 +111,23 @@ export interface BomInput {
   readonly counter: BomCounter;
   readonly uncounted: ReadonlyArray<UncountedItem>;
   readonly lsynth: ReadonlyArray<LsynthInput>;
+  readonly unloaded: ReadonlyArray<UnloadedLine>;
   readonly shopping: ShoppingList | null;
   readonly tables: TableNeeds | null;
+}
+
+const UNLOADED_SOURCE = "world file";
+const UNLOADED_REASON =
+  "couldn't be loaded: the catalog has no such part or colour, so its parts aren't counted";
+
+function unloadedItems(unloaded: ReadonlyArray<UnloadedLine>): ReadonlyArray<UncountedItem> {
+  return unloaded.map((line) => ({
+    source: UNLOADED_SOURCE,
+    item: line.ref,
+    ldrawColor: line.ldrawColor,
+    quantity: line.quantity,
+    reason: UNLOADED_REASON,
+  }));
 }
 
 function countedColors(
@@ -170,6 +192,7 @@ export interface BillOfMaterials {
   readonly listed: BomTotals;
   readonly uncounted: ReadonlyArray<UncountedItem>;
   readonly notCounted: ReadonlyArray<UncountedItem>;
+  readonly unloaded: ReadonlyArray<UnloadedLine>;
   readonly rebrickable: CatalogBom;
   readonly bricklink: CatalogBom;
   readonly files: BomFiles;
@@ -351,7 +374,11 @@ export class BomService implements IBomService {
       lsynth,
       removed,
     } = withoutLsynthSegments(input.counter.lines(), input.lsynth, crosswalk);
-    const notCounted = [...input.uncounted, ...lsynth.map(lsynthUncounted)];
+    const notCounted = [
+      ...input.uncounted,
+      ...lsynth.map(lsynthUncounted),
+      ...unloadedItems(input.unloaded),
+    ];
     const listed = totalsOf(ldraw);
     return {
       name: input.name,
@@ -363,6 +390,7 @@ export class BomService implements IBomService {
       listed,
       uncounted: input.uncounted,
       notCounted,
+      unloaded: input.unloaded,
       lsynth,
       shopping: shoppingWithoutSegments(input.shopping, lsynth, removed),
       tables: input.tables,
