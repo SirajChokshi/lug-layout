@@ -87,7 +87,7 @@ export class TrackNetworkService implements ITrackNetwork {
   ): void {
     const journal = this.journal;
     if (!journal) return;
-    journal.members.push(member);
+    journal.members.push(member === null ? null : { ...member });
     journal.words.push(kind, owner, piece);
   }
 

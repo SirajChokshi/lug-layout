@@ -429,6 +429,40 @@ function restoredAnswers(
   return log;
 }
 
+const REUSED_SEED = 7;
+const REUSED_POSES = 3;
+const ARRIVES_AFTER_ALL = Number.POSITIVE_INFINITY;
+
+function reusedPlacementAnswers(
+  network: TrackNetworkService,
+  arrivesAt: number,
+  kernel: LayoutKernel,
+): { readonly answers: string; readonly members: number } {
+  const random = new Seeded(REUSED_SEED);
+  const finder = new TrackEndFinder(network);
+  const model = modelOf(random);
+  const poses = Array.from({ length: REUSED_POSES }, () => latticePose(random));
+  const [first, second, third] = poses;
+  if (!first || !second || !third) throw new Error("three poses were drawn");
+  const steps = [
+    () => finder.insert(model, first, 1),
+    () => finder.remove(model, first, 1),
+    () => finder.insert(model, second, 2),
+    () => finder.insert(model, third, 3),
+    () => finder.remove(model, second, 2),
+    () => finder.insert(model, first, 4),
+  ];
+  steps.forEach((step, k) => {
+    if (k === arrivesAt) network.useKernel(kernel);
+    step();
+  });
+  if (arrivesAt >= steps.length) network.useKernel(kernel);
+  return {
+    answers: JSON.stringify([network.openEnds(), network.joins()]),
+    members: network.memberCount,
+  };
+}
+
 const HOVER_SEED = 1224;
 const HOVER_LAID_RUNS = 4;
 const HOVER_WARM_WINDOWS = 20;
@@ -535,6 +569,18 @@ describe("the track network in the layout module and its TypeScript twin", () =>
       asked += twin.length;
     }
     expect(asked).toBeGreaterThan(SEEDS * RESTORE_ROUNDS);
+  });
+
+  it("replay a placement's track the same way when the finder reuses its records for a later owner, whenever the module arrives", async () => {
+    const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
+    const twin = reusedPlacementAnswers(new TrackNetworkService(), NEVER_ARRIVES, kernel);
+    const arrivals = [ARRIVES_FIRST, ARRIVES_MID_EDIT, ARRIVES_AFTER_ALL];
+    const modules = arrivals.map((arrivesAt) =>
+      reusedPlacementAnswers(new TrackNetworkService(), arrivesAt, kernel),
+    );
+
+    expect(twin.members).toBeGreaterThan(0);
+    expect(modules).toEqual(arrivals.map(() => twin));
   });
 
   it("answer a held model's hover queries, move after move over laid catalog track, without allocating once warm", async () => {
