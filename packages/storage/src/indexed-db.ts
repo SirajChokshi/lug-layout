@@ -75,6 +75,7 @@ export function openExistingDatabase(
   const request = factory.open(name);
   request.addEventListener("upgradeneeded", () => request.transaction?.abort());
   return new Promise((resolve, reject) => {
+    request.addEventListener("blocked", () => reject(new Error(upgradeBlockedText(name))));
     request.addEventListener("success", () => resolve(request.result));
     request.addEventListener("error", () => {
       if (request.error?.name === "AbortError") resolve(null);
