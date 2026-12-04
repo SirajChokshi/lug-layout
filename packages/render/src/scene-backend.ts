@@ -150,7 +150,7 @@ export interface WorldBox {
   readonly maxZ: number;
 }
 
-export type MarkerKind = "joined" | "open" | "flush" | "mismatch";
+export type MarkerKind = "joined" | "open" | "flush" | "mismatch" | "ramp";
 
 export interface EdgeMarker {
   readonly box: WorldBox;
