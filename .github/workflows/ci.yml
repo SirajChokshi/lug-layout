@@ -113,8 +113,8 @@ jobs:
       - run: pnpm --filter @brr/asset-pipeline section-vocabulary --check
       - run: pnpm --filter @brr/asset-pipeline inventory-errata --check
       - run: pnpm --filter @brr/asset-pipeline shadow-library --check
-      - run: pnpm --filter @brr/asset-pipeline connector-words-parity
       - run: pnpm turbo run typecheck build
+      - run: pnpm --filter @brr/asset-pipeline connector-words-parity
       - run: cargo build --release -p brick-compile-cli --bin library-connectors
       - run: pnpm turbo run test --concurrency=1
 
