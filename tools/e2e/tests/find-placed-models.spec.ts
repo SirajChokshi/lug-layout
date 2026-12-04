@@ -85,8 +85,10 @@ test("Frame frames a user's own model to the same view whether or not the Tool H
   await editor.placeAt(cabin.item, EAST);
   await editor.escape();
   await editor.select(EAST);
+  await editor.press("ArrowRight");
+  await editor.press("ArrowLeft");
   const outcome = page.locator(".tool-outcome");
-  await expect(outcome).toHaveText(`Placed ${CABIN_FILE}`);
+  await expect(outcome).toHaveText(`Moved ${CABIN_FILE}`);
   await editor.press("f");
   const withOutcome = await editor.restingView();
   await expect(outcome).toBeEmpty({ timeout: 15_000 });
