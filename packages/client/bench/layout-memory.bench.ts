@@ -17,6 +17,7 @@ import {
   type LookSettings,
   type NeededMeshListener,
   type PartMeshUpdate,
+  type PaletteColors,
   type PartPalette,
   type PlanOverlay,
   type RebaseEvent,
@@ -294,13 +295,8 @@ class WindowlessBackend implements ISceneBackend {
   setFarModelMesh(modelIndex: number, mesh: PartMesh): void {
     this.scene.setFarModelMesh(modelIndex, mesh);
   }
-  setColors(
-    colorsSrgb: Uint8Array,
-    colorsAlpha: Uint8Array,
-    colorsEdgeSrgb: Uint8Array,
-    ldrawColors: ReadonlyMap<number, LdrawColor>,
-  ): void {
-    this.scene.setColors(colorsSrgb, colorsAlpha, colorsEdgeSrgb, ldrawColors);
+  setColors(colors: PaletteColors, ldrawColors: ReadonlyMap<number, LdrawColor>): void {
+    this.scene.setColors(colors, ldrawColors);
   }
   setChunk(key: number, chunk: ChunkInstances): void {
     this.chunkDigests.set(key, chunkDigest(chunk));
