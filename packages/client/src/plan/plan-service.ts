@@ -155,6 +155,7 @@ export interface IPlanService {
     models: ReadonlyMap<number, PlateHeights>,
     train: string,
   ): void;
+  setRaisedTrack(track: ReadonlyMap<number, number>, models: ReadonlyMap<number, number>): void;
   checkConnectionsWith(connections: ConnectionCheck | null): void;
   createPlan(plan: NewPlan): string;
   updatePlan(planId: string, patch: PlanPatch): void;
@@ -623,6 +624,14 @@ export class PlanService implements IPlanService {
     evaluation.resetChanges();
     const trackChanged = evaluation.setLowClearance(TRACK_SEGMENT, track, train);
     const modelsChanged = evaluation.setLowClearance(MODEL_SEGMENT, models, train);
+    if (trackChanged || modelsChanged) this.afterChange(false);
+  }
+
+  setRaisedTrack(track: ReadonlyMap<number, number>, models: ReadonlyMap<number, number>): void {
+    const evaluation = this.evaluation;
+    evaluation.resetChanges();
+    const trackChanged = evaluation.setRaisedTrack(TRACK_SEGMENT, track);
+    const modelsChanged = evaluation.setRaisedTrack(MODEL_SEGMENT, models);
     if (trackChanged || modelsChanged) this.afterChange(false);
   }
 

@@ -136,7 +136,7 @@ function carrier(id: number, x: number, minY: number) {
   };
 }
 
-it("checks headroom only where track stands above the surface, and holds it at not checked there until a train has been measured", () => {
+it("counts raised track by the pieces the drawing reports raised, whatever the carrying model's box, and holds headroom at not checked there until a train has been measured", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
   container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
@@ -156,27 +156,29 @@ it("checks headroom only where track stands above the surface, and holds it at n
   const delta = new PlanDelta();
   const headroom = () =>
     planCoverage(plans, planId).rules.find((rule) => rule.rule === "clearance");
+  const flatOnTheTable = carrier(1, 320, 0);
+  const floating = carrier(2, 960, 24);
+  const viaductOnTheTable = carrier(3, 1600, 0);
+  writeFullRebuild(delta, [flatOnTheTable, floating, viaductOnTheTable], null);
+  plans.apply(delta);
 
-  writeFullRebuild(delta, [carrier(1, 320, 0)], null);
-  plans.apply(delta);
-  const flatOnTheSurface = headroom();
-  writeFullRebuild(delta, [carrier(1, 320, 0), carrier(2, 960, 24)], null);
-  plans.apply(delta);
-  const raised = headroom();
+  const nothingReported = headroom();
+  plans.setRaisedTrack(new Map(), new Map([[viaductOnTheTable.id, 3]]));
+  const viaductReported = headroom();
   plans.setLowClearance(new Map(), new Map(), "Burlington Northern Santa Fe Locomotive");
-  const raisedAndMeasured = headroom();
+  const measured = headroom();
 
   expect({
-    flatOnTheSurface: flatOnTheSurface?.coverage,
-    raised: raised?.coverage,
-    raisedAndMeasured: raisedAndMeasured?.coverage,
+    nothingReported: nothingReported?.coverage,
+    viaductReported: viaductReported?.coverage,
+    measured: measured?.coverage,
   }).toEqual({
-    flatOnTheSurface: { kind: "nothingToCheck" },
-    raised: {
+    nothingReported: { kind: "nothingToCheck" },
+    viaductReported: {
       kind: "notChecked",
-      notChecked: { count: 1, text: "1 raised track piece" },
+      notChecked: { count: 3, text: "3 raised track pieces" },
       why: "until a train is measured",
     },
-    raisedAndMeasured: { kind: "ok", checked: { count: 1, text: "1 raised track piece" } },
+    measured: { kind: "ok", checked: { count: 3, text: "3 raised track pieces" } },
   });
 });
