@@ -84,15 +84,19 @@ export interface CarriedTrackParts {
   readonly outlines: ReadonlyArray<TrackOutline>;
 }
 
-export type CarriedTrackSource = (
-  placeable: Placeable,
-  handle: PlacementHandle,
-) => CarriedTrackParts | null;
+export type PlanPose = Pick<PlacementHandle, "x" | "z" | "yPlates" | "rot">;
+
+export type CarriedTrackSource = (placeable: Placeable, at: PlanPose) => CarriedTrackParts | null;
+
+export interface PlanFootprint {
+  readonly shape: PlanShape | null;
+  readonly carried: CarriedTrack | null;
+}
 
 export type LayerVisibility = Pick<LayerTable, "isHidden">;
 
 const NO_CARRIED_TRACK: CarriedTrackSource = () => null;
-const NO_INSTANCES: ReadonlySet<number> = new Set();
+export const NO_INSTANCES: ReadonlySet<number> = new Set();
 const AXES = 3;
 
 const HALF_STUD_LDU = STUD_LDU / 2;
@@ -370,6 +374,68 @@ export function posedBox(box: LocalBox, x: number, z: number, yLdu: number, rot:
   return new LatticePose(x, z, rot).boxOf(box, yLdu);
 }
 
+export function localBodyBox(
+  partBoxes: Float32Array,
+  without: ReadonlySet<number>,
+): Float64Array | null {
+  const body = new Float64Array(BOX_STRIDE);
+  let found = false;
+  for (let b = 0, instance = 0; b < partBoxes.length; b += BOX_FLOATS, instance++) {
+    if (without.has(instance)) continue;
+    for (let axis = 0; axis < AXES; axis++) {
+      const lo = partBoxes[b + BOX_MIN_X + axis] ?? 0;
+      const hi = partBoxes[b + BOX_MAX_X + axis] ?? 0;
+      body[BOX_MIN_X + axis] = found ? Math.min(body[BOX_MIN_X + axis] ?? 0, lo) : lo;
+      body[BOX_MAX_X + axis] = found ? Math.max(body[BOX_MAX_X + axis] ?? 0, hi) : hi;
+    }
+    found = true;
+  }
+  return found ? body : null;
+}
+
+export function writePosedBox(
+  local: ArrayLike<number>,
+  x: number,
+  z: number,
+  yLdu: number,
+  rot: number,
+  out: Float64Array,
+): void {
+  posingScratch.at(x, z, rot).worldBox(local, 0, yLdu, out, 0);
+}
+
+function bodyBoxWithout(
+  partBoxes: Float32Array,
+  pose: LatticePose,
+  yLdu: number,
+  without: ReadonlySet<number>,
+): Float64Array | null {
+  const local = localBodyBox(partBoxes, without);
+  if (local === null) return null;
+  const body = new Float64Array(BOX_STRIDE);
+  pose.worldBox(local, 0, yLdu, body, 0);
+  return body;
+}
+
+export function planFootprint(
+  placeable: Placeable,
+  at: PlanPose,
+  carriedTrack: CarriedTrackSource,
+  planShapes: PlanShapes,
+): PlanFootprint {
+  const carried = carriedTrack(placeable, at);
+  const shape = planShapes.of(placeable, at.rot, carried?.instances ?? NO_INSTANCES);
+  if (carried === null) return { shape, carried: null };
+  const pose = new LatticePose(at.x, at.z, at.rot);
+  const bodyBox = bodyBoxWithout(
+    placeable.partBoxes,
+    pose,
+    at.yPlates * PLATE_LDU,
+    carried.instances,
+  );
+  return { shape, carried: { outlines: carried.outlines, bodyBox } };
+}
+
 export function posedBoxInto(
   box: LocalBox,
   x: number,
@@ -508,34 +574,10 @@ class PlacedEntry implements PlacedModel {
     this.tallyStuds(chunkOrigins);
     this.markCells(chunkOrigins);
     this.box = this.worldBox();
-    const carried = carriedTrack(placeable, handle);
-    this.shape = planShapes.of(placeable, handle.rot, carried?.instances ?? NO_INSTANCES);
-    this.carried =
-      carried === null
-        ? null
-        : { outlines: carried.outlines, bodyBox: this.bodyBox(carried.instances) };
+    const { shape, carried } = planFootprint(placeable, handle, carriedTrack, planShapes);
+    this.shape = shape;
+    this.carried = carried;
     clearFacts(this.facts, 0);
-  }
-
-  private bodyBox(without: ReadonlySet<number>): Float64Array | null {
-    const local = this.placeable.partBoxes;
-    const part = new Float64Array(BOX_STRIDE);
-    const body = new Float64Array(BOX_STRIDE);
-    let found = false;
-    for (let b = 0, instance = 0; b < local.length; b += BOX_FLOATS, instance++) {
-      if (without.has(instance)) continue;
-      this.pose.worldBox(local, b, this.yLdu, part, 0);
-      if (!found) {
-        body.set(part);
-        found = true;
-        continue;
-      }
-      for (let axis = 0; axis < AXES; axis++) {
-        body[BOX_MIN_X + axis] = Math.min(body[BOX_MIN_X + axis] ?? 0, part[BOX_MIN_X + axis] ?? 0);
-        body[BOX_MAX_X + axis] = Math.max(body[BOX_MAX_X + axis] ?? 0, part[BOX_MAX_X + axis] ?? 0);
-      }
-    }
-    return found ? body : null;
   }
 
   worldPartBoxes(): Float64Array {
