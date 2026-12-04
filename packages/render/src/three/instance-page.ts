@@ -36,7 +36,7 @@ const UPRIGHT_TOLERANCE = 1e-6;
 
 export interface InstanceRuns {
   readonly shape: Uint16Array;
-  readonly alphaSlot: Uint8Array;
+  readonly lookSlot: Uint8Array;
   readonly instanceClass: Uint8Array;
   readonly start: Uint32Array;
   readonly end: Uint32Array;
@@ -49,7 +49,7 @@ export interface InstancePage {
   readonly instanceCount: number;
   readonly matrices: Float32Array;
   readonly linearColors: Float32Array;
-  readonly colorIndex: Uint16Array;
+  readonly colorIndex: Uint32Array;
   readonly voxelized: Uint8Array;
   readonly shape: Uint16Array;
   readonly studTranslations: Float32Array;
@@ -181,16 +181,16 @@ function studClassesOf(studs: StudSource): Uint8Array {
   return classes;
 }
 
-function partSlotsOf(parts: PartSource, colorAlphaSlot: Uint8Array): Uint8Array {
+function partSlotsOf(parts: PartSource, colorLookSlot: Uint8Array): Uint8Array {
   const slots = new Uint8Array(parts.count);
-  for (let i = 0; i < parts.count; i++) slots[i] = colorAlphaSlot[parts.colorIndex[i] ?? 0] ?? 0;
+  for (let i = 0; i < parts.count; i++) slots[i] = colorLookSlot[parts.colorIndex[i] ?? 0] ?? 0;
   return slots;
 }
 
-function studSlotsOf(studs: StudSource, colorAlphaSlot: Uint8Array): Uint8Array {
+function studSlotsOf(studs: StudSource, colorLookSlot: Uint8Array): Uint8Array {
   const slots = new Uint8Array(studs.count);
   for (let i = 0; i < studs.count; i++) {
-    slots[i] = colorAlphaSlot[studColorIndexOf(studs.basisAndColorIndex[i] ?? 0)] ?? 0;
+    slots[i] = colorLookSlot[studColorIndexOf(studs.basisAndColorIndex[i] ?? 0)] ?? 0;
   }
   return slots;
 }
@@ -284,7 +284,7 @@ function runsOf(
   }
   const runs: InstanceRuns = {
     shape: new Uint16Array(count),
-    alphaSlot: new Uint8Array(count),
+    lookSlot: new Uint8Array(count),
     instanceClass: new Uint8Array(count),
     start: new Uint32Array(count),
     end: new Uint32Array(count),
@@ -295,7 +295,7 @@ function runsOf(
     if (n === 0 || !sameRun(keys, slots, classes, i, order[n - 1] ?? 0)) {
       run++;
       runs.shape[run] = keys.shape[i] ?? 0;
-      runs.alphaSlot[run] = slots[i] ?? 0;
+      runs.lookSlot[run] = slots[i] ?? 0;
       runs.instanceClass[run] = classes[i] ?? 0;
       runs.start[run] = pageOffset + n;
     }
@@ -345,12 +345,12 @@ function build(
   parts: PartSource,
   studs: StudSource,
   linearColors: Float32Array,
-  colorAlphaSlot: Uint8Array,
+  colorLookSlot: Uint8Array,
 ): InstancePage {
-  const partSlots = partSlotsOf(parts, colorAlphaSlot);
+  const partSlots = partSlotsOf(parts, colorLookSlot);
   const partClasses = partClassesOf(parts);
   const partOrder = pageOrder(parts, partSlots, partClasses);
-  const studSlots = studSlotsOf(studs, colorAlphaSlot);
+  const studSlots = studSlotsOf(studs, colorLookSlot);
   const studClasses = studClassesOf(studs);
   const studOrder = pageOrder(studs, studSlots, studClasses);
   const page: InstancePage = {
@@ -360,7 +360,7 @@ function build(
     instanceCount: parts.count + studs.count,
     matrices: new Float32Array(parts.count * MATRIX4_FLOATS),
     linearColors: new Float32Array(parts.count * COLOR_CHANNELS),
-    colorIndex: new Uint16Array(parts.count),
+    colorIndex: new Uint32Array(parts.count),
     voxelized: new Uint8Array(parts.count),
     shape: new Uint16Array(parts.count + studs.count),
     studTranslations: new Float32Array(studs.count * TRANSLATION_FLOATS),
@@ -407,7 +407,7 @@ function studSourceOf(instances: ChunkInstances, studBases: StudBasisTable): Stu
 export function pageOf(
   instances: ChunkInstances,
   linearColors: Float32Array,
-  colorAlphaSlot: Uint8Array,
+  colorLookSlot: Uint8Array,
   studBases: StudBasisTable,
 ): InstancePage {
   return build(
@@ -422,11 +422,11 @@ export function pageOf(
     },
     studSourceOf(instances, studBases),
     linearColors,
-    colorAlphaSlot,
+    colorLookSlot,
   );
 }
 
-const ALPHA_SLOT_LIMIT = 256;
+const LOOK_SLOT_LIMIT = 256;
 const UNMAPPED_SLOT = -1;
 
 function colorIndexAt(page: InstancePage, instance: number): number {
@@ -438,14 +438,14 @@ function colorIndexAt(page: InstancePage, instance: number): number {
 function mapsSlotsOneToOne(
   page: InstancePage,
   runs: InstanceRuns,
-  colorAlphaSlot: Uint8Array,
+  colorLookSlot: Uint8Array,
   newSlotOf: Int16Array,
   oldSlotOf: Int16Array,
 ): boolean {
   for (let run = 0; run < runs.shape.length; run++) {
-    const oldSlot = runs.alphaSlot[run] ?? 0;
+    const oldSlot = runs.lookSlot[run] ?? 0;
     for (let i = runs.start[run] ?? 0; i < (runs.end[run] ?? 0); i++) {
-      const newSlot = colorAlphaSlot[colorIndexAt(page, i)] ?? 0;
+      const newSlot = colorLookSlot[colorIndexAt(page, i)] ?? 0;
       const mapped = newSlotOf[oldSlot] ?? UNMAPPED_SLOT;
       if (mapped === UNMAPPED_SLOT) {
         if ((oldSlotOf[newSlot] ?? UNMAPPED_SLOT) !== UNMAPPED_SLOT) return false;
@@ -459,23 +459,23 @@ function mapsSlotsOneToOne(
   return true;
 }
 
-export function preservesAlphaSlotSharing(page: InstancePage, colorAlphaSlot: Uint8Array): boolean {
-  const newSlotOf = new Int16Array(ALPHA_SLOT_LIMIT).fill(UNMAPPED_SLOT);
-  const oldSlotOf = new Int16Array(ALPHA_SLOT_LIMIT).fill(UNMAPPED_SLOT);
+export function preservesLookSlotSharing(page: InstancePage, colorLookSlot: Uint8Array): boolean {
+  const newSlotOf = new Int16Array(LOOK_SLOT_LIMIT).fill(UNMAPPED_SLOT);
+  const oldSlotOf = new Int16Array(LOOK_SLOT_LIMIT).fill(UNMAPPED_SLOT);
   return (
-    mapsSlotsOneToOne(page, page.partRuns, colorAlphaSlot, newSlotOf, oldSlotOf) &&
-    mapsSlotsOneToOne(page, page.studRuns, colorAlphaSlot, newSlotOf, oldSlotOf)
+    mapsSlotsOneToOne(page, page.partRuns, colorLookSlot, newSlotOf, oldSlotOf) &&
+    mapsSlotsOneToOne(page, page.studRuns, colorLookSlot, newSlotOf, oldSlotOf)
   );
 }
 
 export function regroupedPage(
   page: InstancePage,
   linearColors: Float32Array,
-  colorAlphaSlot: Uint8Array,
+  colorLookSlot: Uint8Array,
 ): InstancePage {
-  if (!preservesAlphaSlotSharing(page, colorAlphaSlot)) {
+  if (!preservesLookSlotSharing(page, colorLookSlot)) {
     throw new Error(
-      "a page can only be regrouped when the same colours still share each alpha slot",
+      "a page can only be regrouped when the same colours still share each look slot",
     );
   }
   const parts = page.partCount;
@@ -497,7 +497,7 @@ export function regroupedPage(
       mirrored: page.studMirrored,
     },
     linearColors,
-    colorAlphaSlot,
+    colorLookSlot,
   );
 }
 
@@ -506,7 +506,7 @@ export function groupRunEnd(runs: InstanceRuns, firstRun: number): number {
   while (
     end < runs.shape.length &&
     runs.shape[end] === runs.shape[firstRun] &&
-    runs.alphaSlot[end] === runs.alphaSlot[firstRun] &&
+    runs.lookSlot[end] === runs.lookSlot[firstRun] &&
     sameHandedness(runs.instanceClass[end] ?? 0, runs.instanceClass[firstRun] ?? 0)
   ) {
     end++;
@@ -527,6 +527,10 @@ export function matricesOf(page: InstancePage, start: number, end: number): Floa
 
 export function linearColorsOf(page: InstancePage, start: number, end: number): Float32Array {
   return page.linearColors.subarray(start * COLOR_CHANNELS, end * COLOR_CHANNELS);
+}
+
+export function colorIndicesOf(page: InstancePage, start: number, end: number): Uint32Array {
+  return page.colorIndex.subarray(start, end);
 }
 
 export function studTranslationsOf(page: InstancePage, start: number, end: number): Float32Array {

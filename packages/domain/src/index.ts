@@ -18,6 +18,13 @@ export {
 } from "./road-joins.ts";
 export { RoadFit } from "./road-fit.ts";
 export {
+  NAMED_PARTNERS,
+  NOTHING_BESIDE,
+  RoadMeeting,
+  UNNAMED_PARTNER,
+  type RoadSurroundings,
+} from "./road-meeting.ts";
+export {
   SLOT_LIVE,
   World,
   groupAt,
@@ -81,6 +88,7 @@ export {
 } from "./notes/ruler-snap.ts";
 export { studRect, zoneContains, type ZoneOutline } from "./notes/zone-outline.ts";
 export {
+  DEFAULT_NOTES_LAYER_NAME,
   LayerTable,
   type CreatedLayer,
   type LayerAction,
@@ -192,12 +200,15 @@ export {
   type TrackArrangement,
 } from "./track/track-arrangement.ts";
 export {
+  crossingOf,
   crossoverBlueprint,
   doubleOvalBlueprint,
   ovalBlueprint,
   passingSidingBlueprint,
   reversingLoopBlueprint,
   turnoutOf,
+  type Crossing,
+  type RouteEnds,
   type Turnout,
 } from "./track/track-blueprints.ts";
 export {
@@ -246,6 +257,7 @@ export {
   type VenueList,
 } from "./plan/plan-region.ts";
 export {
+  freeTableName,
   lowestFreeTableNumber,
   placedTableCounts,
   retypedRegion,
@@ -269,6 +281,7 @@ export {
   BOX_MIN_Z,
   BOX_STRIDE,
   bomMappingIssues,
+  boundsMeetSeam,
   checkPlan,
   CoverageScratch,
   coverageContext,
@@ -279,6 +292,7 @@ export {
   placementKeyText,
   regionContext,
   regionOf,
+  trackCrossesSeam,
   trackOffTables,
   uncheckedPlan,
   uncoveredPieces,
@@ -307,10 +321,30 @@ export {
   PlanRows,
   RowList,
   TRACK_SEGMENT,
+  placementLabel,
 } from "./plan/plan-rows.ts";
 export { PlanDelta, WRITE_ADD, WRITE_UPDATE } from "./plan/plan-delta.ts";
+export {
+  pointInRoom,
+  unloadedInRoom,
+  unloadedIssue,
+  type UnloadedPoint,
+} from "./plan/unloaded-placements.ts";
 export { PlanEvaluation, type PlateHeights } from "./plan/plan-evaluation.ts";
 export { RECT_FLOATS, type PlanShape } from "./plan/plan-shape.ts";
+export { ALONG_X, ALONG_Z } from "./plan/plan-table-edges.ts";
+export {
+  MEETING_AXIS,
+  MEETING_FLOATS,
+  MEETING_FROM,
+  MEETING_JOINED,
+  MEETING_LINE,
+  MEETING_TO,
+  NO_MEETINGS,
+  meetingStretches,
+  sameMeetings,
+  type SeamTally,
+} from "./plan/seam-meetings.ts";
 export {
   FACT_CONNECTIONS,
   FACT_CUSTOM_PARTS,
@@ -367,9 +401,21 @@ export {
   type ClosureResult,
   type SearchBudget,
 } from "./track/closure.ts";
-export type { ClosureSite, SupportSite } from "./track/clear-closure.ts";
+export { shortClearClosure, type ClosureSite, type SupportSite } from "./track/clear-closure.ts";
 export { KitOutlines, type MoveFrame } from "./track/kit-outlines.ts";
-export { StrokePath } from "./track/stroke-path.ts";
+export {
+  PROJECTED_ARC,
+  PROJECTED_DISTANCE,
+  PROJECTED_TANGENT,
+  PROJECTION_FLOATS,
+  PROJECTION_QUERY_FLOATS,
+  QUERY_FROM_ARC,
+  QUERY_TANGENT_HALF_SPAN,
+  QUERY_TO_ARC,
+  QUERY_X,
+  QUERY_Z,
+  StrokePath,
+} from "./track/stroke-path.ts";
 export {
   StrokeRouter,
   type FollowedRun,
@@ -390,6 +436,7 @@ export {
   outlinesOverlap,
   placedOutline,
   placedOutlineInto,
+  poseLdu,
   rotateOutline,
   studlessTopBlocker,
   studlessTopOf,
@@ -409,8 +456,10 @@ export {
   DirtyShards,
   addShards,
   shardPoses,
+  withoutUnresolved,
   worldPlacements,
   type PlacementTarget,
+  type ResolvableShards,
   type ShardChange,
 } from "./world-shards.ts";
 export {
@@ -443,6 +492,15 @@ export {
   type ThirdPartyLine,
   type UnmappedLine,
 } from "./bom/catalog-ids.ts";
+export {
+  realElementsOf,
+  type CheckedElement,
+  type MappedElement,
+  type RealElements,
+  type RealElementsLevel,
+  type UnverifiableElement,
+  type UnverifiableReason,
+} from "./bom/real-elements.ts";
 export {
   brickLinkWantedListXml,
   plainBomCsv,
@@ -497,7 +555,18 @@ export {
   SnapShapes,
 } from "./connect/snap-shapes.ts";
 export { SnapMating, type MateFreedom } from "./connect/mating.ts";
-export { ModelConnectors, NO_INSTANCE } from "./connect/model-connectors.ts";
+export {
+  ModelConnectors,
+  NO_INSTANCE,
+  offLatticeInstances,
+  REGION_FLOATS,
+  REGION_MAX_X,
+  REGION_MAX_Y,
+  REGION_MAX_Z,
+  REGION_MIN_X,
+  REGION_MIN_Y,
+  REGION_MIN_Z,
+} from "./connect/model-connectors.ts";
 export { SideConnectors, type PlanCells } from "./connect/side-connectors.ts";
 export { rotatedAxis } from "./connect/lattice-frame.ts";
 export {
@@ -538,6 +607,15 @@ export {
 export type { MateFinder } from "./connect/mate-finder.ts";
 export { NO_PROPOSAL_SLOT, ProposalProgress } from "./connect/proposal-progress.ts";
 export { LatticeStudFinder } from "./connect/lattice-stud-finder.ts";
+export {
+  LAYOUT_EXPORT_NAMES,
+  LAYOUT_PROTOCOL,
+  LayoutKernel,
+  type LayoutExportName,
+  type LayoutExports,
+  type LayoutPluginInfo,
+  type PluginLoad,
+} from "./layout-kernel.ts";
 export { SparseConnectorFinder } from "./connect/sparse-connector-finder.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export { ConnectionSolver } from "./connect/connection-solver.ts";

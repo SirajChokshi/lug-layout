@@ -9,6 +9,16 @@
       }
     },
     {
+      "name": "only-schema-reads-crate-tables",
+      "severity": "error",
+      "from": {
+        "pathNot": "^packages/schema/"
+      },
+      "to": {
+        "path": "^crates/"
+      }
+    },
+    {
       "name": "nothing-imports-tools",
       "severity": "error",
       "from": {
@@ -55,7 +65,11 @@
         "path": "^packages/schema/"
       },
       "to": {
-        "pathNot": ["^packages/(math|schema)/", "(^|/)node_modules/valibot/"]
+        "pathNot": [
+          "^packages/(math|schema)/",
+          "^crates/[^/]+/constants\\.json$",
+          "(^|/)node_modules/valibot/"
+        ]
       }
     },
     {
@@ -222,7 +236,7 @@
       "to": {
         "pathNot": [
           "^apps/web/",
-          "^packages/(ui|client|workers|schema)/",
+          "^packages/(ui|client|workers|schema|engine-wasm)/",
           "(^|/)node_modules/(inversify|react|react-dom)/"
         ]
       }
@@ -268,7 +282,7 @@
       },
       "to": {
         "path": "^(packages|apps|tools/asset-pipeline)/",
-        "pathNot": "^packages/(math|schema|catalog|import|client|render|storage)/"
+        "pathNot": "^packages/(math|schema|catalog|import|client|render|storage|test-fixtures|engine-wasm)/"
       }
     },
     {
@@ -302,6 +316,27 @@
       "to": {
         "path": "^apps/catalog-api/"
       }
+    },
+    {
+      "name": "engine-wasm-only-from-roots-and-fixtures",
+      "severity": "error",
+      "from": {
+        "pathNot": "^(apps/web|tools/e2e|packages/test-fixtures|packages/engine-wasm)/"
+      },
+      "to": {
+        "path": "^packages/engine-wasm/"
+      }
+    },
+    {
+      "name": "test-fixtures-depends-only-on-engine-wasm",
+      "severity": "error",
+      "from": {
+        "path": "^packages/test-fixtures/"
+      },
+      "to": {
+        "path": "^(packages|apps|tools)/",
+        "pathNot": "^packages/(test-fixtures|engine-wasm)/"
+      }
     }
   ],
   "options": {
@@ -309,7 +344,7 @@
       "path": "(^|/)node_modules/"
     },
     "exclude": {
-      "path": "(\\.(test|test-support|bench)\\.ts$|(^|/)vitest\\.config\\.ts$|(^|/)vite\\.config\\.ts$|^(apps|packages|tools)/[^/]+/dist/)"
+      "path": "(\\.(test|test-support|bench)\\.ts$|(^|/)vitest\\.config\\.ts$|(^|/)vite\\.config\\.ts$|^(apps|tools)/[^/]+/dist/|^packages/(?!engine-wasm/)[^/]+/dist/)"
     },
     "parser": "swc",
     "tsPreCompilationDeps": true,

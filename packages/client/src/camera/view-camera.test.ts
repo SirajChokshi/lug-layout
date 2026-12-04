@@ -6,6 +6,7 @@ const WIDTH_PX = 1280;
 const HEIGHT_PX = 720;
 const SETTLED_MS = 5_000;
 const LDU_TOLERANCE_DIGITS = 6;
+const SLOW_FRAME_MS = 1_000;
 
 function settledCamera(mode: ViewMode): ViewCamera {
   const camera = new ViewCamera(CAMERA_FOV_DEGREES);
@@ -87,6 +88,22 @@ describe.each<ViewMode>(["orbit", "plan"])("in the %s view", (mode) => {
     },
   );
 
+  it("a wheel glide has landed by its second frame when each frame takes a second", () => {
+    const cursor = [0.62, -0.35] as const;
+    const instant = settledCamera(mode);
+    instant.zoomAt(...cursor, 1.3);
+    const glided = settledCamera(mode);
+
+    glided.glideZoomAt(...cursor, 1.3);
+    glided.step(SETTLED_MS + SLOW_FRAME_MS);
+    glided.step(SETTLED_MS + 2 * SLOW_FRAME_MS);
+
+    const [x, z] = ground(glided, 0, 0);
+    const [instantX, instantZ] = ground(instant, 0, 0);
+    expect(x).toBeCloseTo(instantX, LDU_TOLERANCE_DIGITS);
+    expect(z).toBeCloseTo(instantZ, LDU_TOLERANCE_DIGITS);
+  });
+
   it("dragging the ground carries the grabbed point with the cursor", () => {
     const camera = settledCamera(mode);
     const grabbed = ground(camera, -0.4, -0.2);
@@ -135,6 +152,37 @@ it("leaving the 2D plan returns to the 3D angle it was entered from", () => {
 
   const after = ray(camera, 0, 0).slice(3);
   after.forEach((component, i) => expect(component).toBeCloseTo(before[i] ?? Number.NaN, 9));
+});
+
+describe.each<ViewMode>(["orbit", "plan"])("a view captured in the %s view", (mode) => {
+  it("comes back exactly after zooming, panning, orbiting and a mode change, and the plan still leaves for the 3D angle it was entered from", () => {
+    const camera = settledCamera("orbit");
+    camera.orbit(140, -60);
+    const entered = ray(camera, 0, 0).slice(3);
+    camera.setMode(mode);
+    camera.step(SETTLED_MS + 1);
+    camera.step(SETTLED_MS * 2);
+    const captured = camera.capture();
+    const before = [ray(camera, 0, 0), ray(camera, 0.6, -0.4)];
+
+    camera.setMode(mode === "plan" ? "orbit" : "plan");
+    camera.step(SETTLED_MS * 2 + 1);
+    camera.step(SETTLED_MS * 3);
+    camera.zoomAt(0.3, 0.2, -1.1);
+    camera.grabPan(0, 0, 0.4, -0.3);
+    camera.orbit(-300, 80);
+    camera.resume(captured);
+    camera.step(SETTLED_MS * 3 + 1);
+    camera.step(SETTLED_MS * 4);
+    const after = [ray(camera, 0, 0), ray(camera, 0.6, -0.4)];
+    camera.setMode("orbit");
+    camera.step(SETTLED_MS * 4 + 1);
+    camera.step(SETTLED_MS * 5);
+    const left = ray(camera, 0, 0).slice(3);
+
+    after.flat().forEach((value, i) => expect(value).toBeCloseTo(before.flat()[i] ?? NaN, 6));
+    left.forEach((component, i) => expect(component).toBeCloseTo(entered[i] ?? NaN, 9));
+  });
 });
 
 it("framing a layout in the 2D plan shows all of it, filling the tighter axis", () => {
@@ -204,6 +252,50 @@ describe("after framing a tall model in 3D, so the orbit pivot is off the ground
     expect(safeCentre[0]).toBeCloseTo(point[0], 3);
     expect(safeCentre[1]).toBeCloseTo(point[1], 3);
   });
+});
+
+describe.each<ViewMode>(["orbit", "plan"])("framing in the %s view", (mode) => {
+  const box = { minX: -320, minY: 0, minZ: -480, maxX: 640, maxY: 480, maxZ: 320 };
+  const panels = [420, 60, 380, 80] as const;
+  const grownHud = [420, 60, 380, 140] as const;
+
+  function framedWith(insets: readonly [number, number, number, number]) {
+    const camera = settledCamera(mode);
+    camera.setSafeArea(...insets);
+    camera.frame(box);
+    camera.step(SETTLED_MS + 1);
+    camera.step(SETTLED_MS * 2);
+    return camera.savedView();
+  }
+
+  it("lands centred in the uncovered area as it is when it ends, though a panel changed as it glided, and a finished frame stays put", () => {
+    const camera = settledCamera(mode);
+    camera.setSafeArea(...panels);
+    camera.frame(box);
+    camera.step(SETTLED_MS + 1);
+    camera.step(SETTLED_MS + 50);
+    camera.setSafeArea(...grownHud);
+    camera.step(SETTLED_MS * 2);
+    const landed = camera.savedView();
+    camera.setSafeArea(...panels);
+    camera.step(SETTLED_MS * 3);
+
+    expect(landed).toEqual(framedWith(grownHud));
+    expect(landed).not.toEqual(framedWith(panels));
+    expect(camera.savedView()).toEqual(landed);
+  });
+});
+
+it("refuses a target that isn't a finite ground point, leaving the view where it was", () => {
+  const camera = settledCamera("orbit");
+  camera.jumpTo(320, 160);
+  const before = { x: camera.targetX(), z: camera.targetZ() };
+
+  expect(() => camera.centreOn(Number.NaN, Number.NaN)).toThrow(RangeError);
+  expect(() => camera.jumpTo(0, Number.POSITIVE_INFINITY)).toThrow(RangeError);
+  camera.step(SETTLED_MS * 2);
+
+  expect({ x: camera.targetX(), z: camera.targetZ() }).toEqual(before);
 });
 
 it("the view footprint stays a finite quad around the target even with the horizon in view", () => {

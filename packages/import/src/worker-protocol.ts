@@ -9,6 +9,7 @@ import type {
   BlueBrickPartTarget,
 } from "./bluebrick-layout.ts";
 import type { LayoutPart } from "./layout-parts.ts";
+import type { LibraryFilesSource } from "./library-listing.ts";
 import type { StudioSource } from "./studio-import.ts";
 import type { PinnedRecords } from "./library-bake-store.ts";
 import type { ImportResult, ImportJob, ModelBake, PlacedImport } from "./model-import.ts";
@@ -45,7 +46,6 @@ export interface ShadowLibrarySource {
 export interface ImportWorkerRequest {
   readonly kind: "import";
   readonly ticket: number;
-  readonly compilerUrl: string;
   readonly bundleBaseUrl: string;
   readonly connectorIndexes: ConnectorIndexPaths;
   readonly connectorVocabulary: string;
@@ -53,6 +53,7 @@ export interface ImportWorkerRequest {
   readonly libraryBake?: LibraryBakeSource;
   readonly libraryConnectors?: LibraryConnectorsSource;
   readonly shadowLibrary?: ShadowLibrarySource;
+  readonly libraryFiles?: LibraryFilesSource;
   readonly input: ImportInput;
 }
 
@@ -66,36 +67,38 @@ export type RollingDiagnosticsRows = Readonly<Record<string, ReadonlyArray<Unrea
 
 export interface LayoutPartsRequest {
   readonly kind: "layoutParts";
-  readonly compilerUrl: string;
   readonly fileName: string;
   readonly text: string;
 }
 
 export interface BlueBrickLayoutRequest {
   readonly kind: "blueBrickLayout";
-  readonly compilerUrl: string;
   readonly ldrawLibraryUrl?: string;
+  readonly libraryFiles?: LibraryFilesSource;
   readonly bytes: Uint8Array;
   readonly bundle: BlueBrickBundle;
 }
 
 export interface BlueBrickPartsRequest {
   readonly kind: "blueBrickParts";
-  readonly compilerUrl: string;
   readonly bytes: Uint8Array;
   readonly targets: ReadonlyArray<BlueBrickPartTarget>;
 }
 
 export interface StudioSourceRequest {
   readonly kind: "studioSource";
-  readonly compilerUrl: string;
   readonly ldrawLibraryUrl?: string;
+  readonly libraryFiles?: LibraryFilesSource;
   readonly input: StudioFileInput;
 }
 
-export interface WarmCompilerRequest {
-  readonly kind: "warmCompiler";
-  readonly compilerUrl: string;
+export interface PostedCompiler {
+  readonly module: WebAssembly.Module;
+  readonly key: string;
+}
+
+export interface UseCompilerRequest extends PostedCompiler {
+  readonly kind: "useCompiler";
 }
 
 export type ImportWorkerResponse =
@@ -105,7 +108,16 @@ export type ImportWorkerResponse =
   | { readonly kind: "blueBrickLayout"; readonly layout: BlueBrickLayout }
   | { readonly kind: "blueBrickParts"; readonly placements: BlueBrickPartPlacements }
   | { readonly kind: "studioSource"; readonly source: StudioSource }
-  | { readonly kind: "failed"; readonly message: string };
+  | {
+      readonly kind: "failed";
+      readonly message: string;
+      readonly libraryFailure?: PartLibraryFailure;
+    };
+
+export interface PartLibraryFailure {
+  readonly kind: "unanswered" | "unserved";
+  readonly part: string;
+}
 
 export interface ImportWorkerPlaced {
   readonly kind: "placed";
@@ -166,6 +178,7 @@ function connectorBuffers(connectors: PartConnectors): ArrayBufferLike[] {
 export function transferablesOf(model: ImportResult): Transferable[] {
   return [
     model.partIndex.buffer,
+    model.instanceReference.buffer,
     model.ldrawColor.buffer,
     model.matrices.buffer,
     model.partTransforms.buffer,

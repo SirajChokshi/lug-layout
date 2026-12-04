@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize, Serializer};
 
 use super::{BlueBrickMap, Brick, BrickRef, ConnectionRef, DecimalText, LayerContent};
-use crate::trig::{cos, planar_length, sin};
-use crate::zeta16::{
+use brick_math::trig::{cos, planar_length, sin};
+use brick_math::zeta16::{
     attach_pose16, connector_pose, encode, js_round, normalize_heading, poses_join16, step_radians,
     to_studs, PlaneStuds, Pose16, Zeta16, COEFFICIENTS, HALF_TURN,
     IDENTIFICATION_REPRESENTATION_GUARD_LDU, ORDER,

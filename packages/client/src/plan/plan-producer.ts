@@ -23,6 +23,7 @@ import type { WorldBox } from "@brr/render";
 
 export interface PlanModelSource {
   readonly id: number;
+  readonly order: number;
   readonly handle: {
     readonly chunkKey: number;
     readonly slot: number;
@@ -34,6 +35,7 @@ export interface PlanModelSource {
   readonly shape: PlanShape | null;
   readonly carried: CarriedTrack | null;
   readonly facts: Int32Array;
+  readonly meetings: Float64Array;
 }
 
 export interface PlanTrackSource {
@@ -82,11 +84,13 @@ export function writeModelRow(delta: PlanDelta, kind: number, model: PlanModelSo
     LABEL_AT,
     placeable.label,
   );
+  delta.writeRank[entry] = model.order;
   delta.chunkKey[entry] = handle.chunkKey;
   delta.labelA[entry] = handle.x;
   delta.labelB[entry] = handle.z;
   delta.shape[entry] = model.shape;
   delta.carried[entry] = model.carried;
+  delta.meetings[entry] = model.meetings;
   const facts = model.facts;
   const factsAt = entry * FACT_STRIDE;
   for (let k = 0; k < FACT_STRIDE; k++) delta.facts[factsAt + k] = facts[k] ?? 0;

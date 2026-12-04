@@ -1,6 +1,8 @@
 import {
+  LayerTable,
   TrackClearance,
   WORLD_TRACK_FRAME,
+  type LevelCrossing,
   type PlacementHandle,
   type PlanDelta,
   type PlateHeights,
@@ -14,6 +16,7 @@ import {
   SCENE_BACKEND,
   type IPlanSceneBackend,
   type ISceneBackend,
+  type WorldBox,
 } from "@brr/render";
 import type { BundleIndex, TrackCatalog, TrackPiece } from "@brr/schema/bundle";
 import type { Issue } from "@brr/schema/decode";
@@ -33,14 +36,16 @@ import {
   type ModelTrackEnds,
 } from "../connect/model-track-ends.ts";
 import type { PlanTrackSource } from "../plan/plan-producer.ts";
+import type { SupportVerdicts } from "../plan/plan-service.ts";
 import { CONNECTOR_TABLES, PLACEABLE_CATALOG, RAIL_YARD } from "../tokens.ts";
 import type { RailCarrier } from "../trains/rail-track.ts";
 import type { IRailYard } from "../trains/rail-yard.ts";
-import { CrossingRamps, type SuggestedCrossing } from "./crossing-ramps.ts";
+import { CrossingRamps, type RampPartFacts, type SuggestedCrossing } from "./crossing-ramps.ts";
 import type { Placeable } from "./placeable.ts";
 import type { PlanReach } from "./plan-reach.ts";
 import type {
   CarriedTrackParts,
+  LayerVisibility,
   PlacedModels,
   PlacedModel,
   RebuildReport,
@@ -60,7 +65,7 @@ import { ModelBands } from "./model-bands.ts";
 import { planPartGlyph, planPartLines } from "./plan-part-lines.ts";
 import type { SupportBand } from "./track-bands.ts";
 import { OBSTACLE_RECT_FLOATS, solidRectsIn, withStanding } from "./track-obstacles.ts";
-import { TrackSupport, antiStudsOf } from "./track-support.ts";
+import { TrackSupport, undersideOf, type TrackUnderside } from "./track-support.ts";
 
 export interface TrackUnsupportedView {
   readonly pieces: number;
@@ -98,6 +103,9 @@ export interface CrossingView {
   readonly tracks: number;
   readonly roadwayCells: number;
   readonly ramps: ReadonlyArray<CrossingRampView>;
+  readonly suggested: number;
+  readonly placed: number;
+  readonly frame: WorldBox;
 }
 
 export interface PlayRails {
@@ -106,8 +114,8 @@ export interface PlayRails {
 }
 
 export interface UnsupportedTrack {
-  readonly laid: ReadonlySet<number>;
-  readonly carriers: ReadonlySet<number>;
+  readonly laid: SupportVerdicts;
+  readonly carriers: SupportVerdicts;
 }
 
 export type TrackBundle = Pick<
@@ -130,6 +138,7 @@ export interface ITrackWorld extends PlanTrackSource {
   pieceCatalog(): TrackCatalog["pieces"];
   requestPieceMeshes(): void;
   apply(change: TrackChange): RebuildReport;
+  showLayers(visibility: LayerVisibility): RebuildReport;
   syncModelTrack(): boolean;
   modelTrack(placeable: Placeable): ModelTrackEnds | null;
   carriedParts(placeable: Placeable): ReadonlySet<number>;
@@ -153,6 +162,7 @@ export interface ITrackWorld extends PlanTrackSource {
   crossings(): ReadonlyArray<SuggestedCrossing>;
   crossingViews(): ReadonlyArray<CrossingView>;
   crossingOutlines(): ReadonlyArray<PlacedOutline>;
+  crossingRampPart(part: string): RampPartFacts | null;
   restore(records: ReadonlyArray<TrackRecordV2>): ReadonlyArray<Issue>;
   adoptRestored(): void;
   records(): TrackRecordV2[];
@@ -161,8 +171,34 @@ export interface ITrackWorld extends PlanTrackSource {
 }
 
 export const NOTHING_REBUILT: RebuildReport = { chunks: 0, instances: 0, studs: 0 };
+const CROSSING_FRAME_RISE_LDU = 24;
+
+function crossingFrame(
+  { tracks }: LevelCrossing,
+  pieces: ReadonlyArray<PlacedTrackPiece>,
+): WorldBox {
+  let minX = Number.POSITIVE_INFINITY;
+  let minZ = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxZ = Number.NEGATIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  for (const track of tracks) {
+    const piece = pieces[track];
+    if (!piece) continue;
+    const { bounds } = piece.outline;
+    minX = Math.min(minX, bounds.minX);
+    minZ = Math.min(minZ, bounds.minZ);
+    maxX = Math.max(maxX, bounds.maxX);
+    maxZ = Math.max(maxZ, bounds.maxZ);
+    minY = Math.min(minY, piece.bedLdu);
+  }
+  if (!Number.isFinite(minX)) return { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
+  return { minX, minY, minZ, maxX, maxY: minY + CROSSING_FRAME_RISE_LDU, maxZ };
+}
 const NO_TRACK_PARTS: ReadonlySet<number> = new Set();
 const NO_IDS: ReadonlySet<number> = new Set();
+const ALL_HELD: SupportVerdicts = { notHeld: NO_IDS, unmeasured: NO_IDS };
+const ALL_HELD_TRACK: UnsupportedTrack = { laid: ALL_HELD, carriers: ALL_HELD };
 const TRACK_SUPPORT_TABLES = "track-drawing-kit";
 const NO_PLACED_MODELS: PlacedModels = { models: () => [], version: 0 };
 
@@ -187,18 +223,17 @@ export class TrackWorld implements ITrackWorld {
   private trackSupport: TrackSupport | null = null;
   private supportLoading = false;
   private unsupportedTrack: ReadonlyArray<UnsupportedPiece> | null = null;
-  private unsupportedLaid: ReadonlySet<number> = NO_IDS;
-  private unsupportedCarriers: ReadonlySet<number> = NO_IDS;
+  private supportVerdicts: UnsupportedTrack = ALL_HELD_TRACK;
   private lowTrack: ReadonlyArray<LowClearance> | null = null;
   private crossingRamps: CrossingRamps | null = null;
   private suggested: ReadonlyArray<SuggestedCrossing> = [];
   private suggestedViews: ReadonlyArray<CrossingView> | null = null;
   private crossingInputs: CrossingInputs | null = null;
-  private rampChunks: ReadonlyArray<number> = [];
   private countedModels: PlacedModels | null = null;
   private countedVersion = -1;
   private counts: ModelTrackCounts | null = null;
   private readonly modelBands = new ModelBands((model) => this.carriedParts(model.placeable));
+  private visibility: LayerVisibility = LayerTable.base;
 
   constructor(
     @inject(SCENE_BACKEND)
@@ -228,11 +263,7 @@ export class TrackWorld implements ITrackWorld {
       const glyph = planPartGlyph(part);
       if (glyph) this.plan.setPartGlyph(index, glyph.sprite, glyph.outline);
     });
-    this.crossingRamps = new CrossingRamps(
-      bundle.levelCrossing,
-      this.catalog.parts(),
-      this.catalog.colors(),
-    );
+    this.crossingRamps = new CrossingRamps(bundle.levelCrossing, this.catalog.parts());
   }
 
   setRoads(roads: ReadonlyArray<RoadPlacement>): void {
@@ -255,14 +286,14 @@ export class TrackWorld implements ITrackWorld {
     return this.connectorTables.load(tables).then(
       (loaded) => {
         const parts = this.catalog.parts();
-        const antiStuds = new Map<number, Int32Array>();
+        const undersides = new Map<number, TrackUnderside>();
         for (const { catalogIndex, partIndex } of kit) {
           const table = loaded.tables[partIndex];
           const part = parts[partIndex];
-          if (table && part) antiStuds.set(catalogIndex, antiStudsOf(table, part.boundsMin[1]));
+          if (table && part) undersides.set(catalogIndex, undersideOf(table, part.boundsMin[1]));
         }
         this.supportLoading = false;
-        this.trackSupport = new TrackSupport(antiStuds);
+        this.trackSupport = new TrackSupport(undersides);
         this.track?.setSupport(this.trackSupport);
       },
       (error: unknown) => {
@@ -292,11 +323,28 @@ export class TrackWorld implements ITrackWorld {
   apply(change: TrackChange): RebuildReport {
     const track = this.track;
     if (!track || change.lift.length + change.lay.length === 0) return NOTHING_REBUILT;
+    return this.redraw(track, track.applyTrack(change));
+  }
+
+  showLayers(visibility: LayerVisibility): RebuildReport {
+    const track = this.track;
+    const before = this.visibility;
+    this.visibility = visibility;
+    if (!track) return NOTHING_REBUILT;
+    for (let piece = 0; piece < track.pieceCount; piece++) {
+      const layer = track.pieceLayer(piece);
+      if (before.isHidden(layer) !== visibility.isHidden(layer)) {
+        return this.redraw(track, track.chunkKeys());
+      }
+    }
+    return NOTHING_REBUILT;
+  }
+
+  private redraw(track: TrackDrawing, keys: ReadonlyArray<number>): RebuildReport {
     let instances = 0;
     let studs = 0;
-    const chunks = track.applyTrack(change);
-    for (const key of chunks) {
-      const chunk = track.chunkInstances(key);
+    for (const key of keys) {
+      const chunk = track.chunkInstances(key, this.visibility);
       if (!chunk) {
         this.backend.deleteChunk(key);
         continue;
@@ -305,7 +353,7 @@ export class TrackWorld implements ITrackWorld {
       instances += chunk.count;
       studs += chunk.studs.count;
     }
-    return { chunks: chunks.length, instances, studs };
+    return { chunks: keys.length, instances, studs };
   }
 
   syncModelTrack(): boolean {
@@ -500,28 +548,36 @@ export class TrackWorld implements ITrackWorld {
     const track = this.track;
     if (!track) return;
     if (track.pieceCount + this.heldTrackModels.length > 0) this.ensureObstacles();
-    const unsupported = track.unsupportedPieces();
-    this.unsupportedTrack = unsupported;
-    if (!unsupported) {
-      this.unsupportedLaid = NO_IDS;
-      this.unsupportedCarriers = NO_IDS;
-      return;
-    }
+    const { unsupported, unmeasured } = track.supportVerdicts();
+    const measured = this.trackSupport !== null && unmeasured.length === 0;
+    this.unsupportedTrack = measured ? unsupported : null;
+    const notHeld = this.splitByOwner(unsupported.map(({ piece }) => piece));
+    const notMeasured = this.splitByOwner(unmeasured);
+    this.supportVerdicts = {
+      laid: { notHeld: notHeld.laid, unmeasured: notMeasured.laid },
+      carriers: { notHeld: notHeld.carriers, unmeasured: notMeasured.carriers },
+    };
+  }
+
+  private splitByOwner(pieces: ReadonlyArray<number>): {
+    readonly laid: ReadonlySet<number>;
+    readonly carriers: ReadonlySet<number>;
+  } {
+    const laidCount = this.track?.pieceCount ?? 0;
     const laid = new Set<number>();
     const carriers = new Set<number>();
-    for (const { piece } of unsupported) {
-      if (piece < track.pieceCount) laid.add(piece);
+    for (const piece of pieces) {
+      if (piece < laidCount) laid.add(piece);
       else {
         const carrier = this.carrierOf(piece);
         if (carrier) carriers.add(carrier.id);
       }
     }
-    this.unsupportedLaid = laid;
-    this.unsupportedCarriers = carriers;
+    return { laid, carriers };
   }
 
   unsupported(): UnsupportedTrack {
-    return { laid: this.unsupportedLaid, carriers: this.unsupportedCarriers };
+    return this.supportVerdicts;
   }
 
   unsupportedCount(): number | null {
@@ -602,13 +658,6 @@ export class TrackWorld implements ITrackWorld {
       (model) => (this.modelTrack(model.placeable)?.runs.length ?? 0) > 0,
     );
     this.suggestedViews = null;
-    const chunks = ramps.instances(this.suggested);
-    for (const key of this.rampChunks) if (!chunks.has(key)) this.backend.deleteChunk(key);
-    for (const [key, chunk] of chunks) {
-      this.catalog.requestMeshes(new Set(chunk.partIndex));
-      this.backend.setChunk(key, chunk);
-    }
-    this.rampChunks = [...chunks.keys()];
   }
 
   crossings(): ReadonlyArray<SuggestedCrossing> {
@@ -624,7 +673,7 @@ export class TrackWorld implements ITrackWorld {
     return this.suggested.map((crossing) => this.crossingView(crossing));
   }
 
-  private crossingView({ crossing, ramps }: SuggestedCrossing): CrossingView {
+  private crossingView({ crossing, ramps, placed }: SuggestedCrossing): CrossingView {
     const parts = this.catalog.parts();
     const counts = new Map<string, number>();
     for (const ramp of ramps) counts.set(ramp.part, (counts.get(ramp.part) ?? 0) + 1);
@@ -636,11 +685,18 @@ export class TrackWorld implements ITrackWorld {
         title: parts.find((asset) => asset.id === part)?.title ?? part,
         count,
       })),
+      suggested: ramps.length,
+      placed: placed.length,
+      frame: crossingFrame(crossing, this.crossingInputs?.pieces ?? []),
     };
   }
 
   crossingOutlines(): ReadonlyArray<PlacedOutline> {
     return this.crossingRamps?.outlines(this.suggested) ?? [];
+  }
+
+  crossingRampPart(part: string): RampPartFacts | null {
+    return this.crossingRamps?.rampPart(part) ?? null;
   }
 
   restore(records: ReadonlyArray<TrackRecordV2>): ReadonlyArray<Issue> {
@@ -659,13 +715,12 @@ export class TrackWorld implements ITrackWorld {
     this.track = track;
     if (track && this.trackSupport) track.setSupport(this.trackSupport);
     for (const key of track?.chunkKeys() ?? []) {
-      const chunk = track?.chunkInstances(key);
+      const chunk = track?.chunkInstances(key, this.visibility);
       if (chunk) this.backend.setChunk(key, chunk);
     }
     this.heldTrackModels = [];
     this.unsupportedTrack = null;
-    this.unsupportedLaid = NO_IDS;
-    this.unsupportedCarriers = NO_IDS;
+    this.supportVerdicts = ALL_HELD_TRACK;
     this.lowTrack = null;
   }
 
