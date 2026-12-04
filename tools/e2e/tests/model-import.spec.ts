@@ -84,6 +84,20 @@ function farLayout(): string {
   ].join("\n");
 }
 
+function offLatticeFile(): string {
+  return [
+    "0 Bricks a hair off the lattice",
+    "0 Name: off-lattice.ldr",
+    "0 Author: lug-layout import pass (generated)",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 4 40.0004 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 4 80.003 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 4 0 -24.004 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    "",
+  ].join("\r\n");
+}
+
 test("a custom model file imported through the UI says so in a toast that goes by itself without opening the World card, is placed, and comes back with the world after a reload", async ({
   page,
 }) => {
@@ -321,6 +335,33 @@ test("a custom model's Import report keeps what a builder reads, its authors, li
     await expect(stats).toContainText(pipeline);
   }
   await expect(stats).toContainText("custom-module.ldr");
+});
+
+test("a user's file with bricks 0.0004, 0.003 and 0.004 LDU off the lattice lists the two beyond the identification residual in its Import report, by the file's part name and its own coordinates", async ({
+  page,
+}) => {
+  const file = test.info().outputPath("off-lattice.ldr");
+  await writeFile(file, offLatticeFile());
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+
+  const imported = await editor.importModel(file);
+  expect(imported.status, imported.text).toBe("placeable");
+  const menu = page.locator(".world-menu");
+  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
+  const report = page.locator('.model-import[data-file="off-lattice.ldr"] .model-import-report');
+  await report.locator("summary").click();
+  const offLattice = report.locator('[data-kind="offLattice"]');
+
+  await expect(offLattice.locator("dt")).toHaveText("Off the lattice");
+  await expect(offLattice.locator("dd")).toContainText("2 parts, left where the file puts them");
+  await expect(offLattice.locator("dd > div")).toHaveText([
+    "3001.dat at 80.003, 0, 0",
+    "3001.dat at 0, -24.004, 0",
+  ]);
+  await expect(report.locator("dt", { hasText: "Instances drawn" }).locator("+ dd")).toHaveText(
+    "4 of 4",
+  );
 });
 
 test("a custom model with a brick in a colour it was never produced in is still placed, and its Import report names that part and colour as never produced", async ({

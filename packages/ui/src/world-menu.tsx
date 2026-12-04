@@ -156,6 +156,7 @@ function ModelImportStatus({
           <ImportReportDetails
             report={view.report}
             studio={view.studio}
+            offLattice={view.offLattice}
             refused={view.status === "refused"}
           >
             <RealElementsRow view={view.realElements} />

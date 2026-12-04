@@ -1,5 +1,6 @@
 {
   "$schema": "https://turborepo.com/schema.json",
+  "globalDependencies": ["crates/*/constants.json"],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
