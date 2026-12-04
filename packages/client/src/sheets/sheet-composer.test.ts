@@ -483,6 +483,31 @@ describe("tiled sheets", () => {
   });
 });
 
+describe("a sheet's description", () => {
+  it("is the title block's room line in full, in every layout, even where the title block wraps it", () => {
+    const sheet = sheetWith([COTTAGE, TRACK_PIECE]);
+    const layouts: ReadonlyArray<SheetLayout> = [
+      { kind: "whole" },
+      { kind: "image", pixelsPerStud: 4 },
+      { kind: "fit", paper: "a3", orientation: "auto" },
+      { kind: "tiled", paper: "a4", orientation: "auto", denominator: 10, overlapMm: 10 },
+    ];
+    const described = layouts.map((layout) => {
+      const document = composer.compose(sheet, layout, WHOLE_PLAN_SELECTION);
+      const [first] = document.pages;
+      if (!first) throw new Error(`${layout.kind} has no page`);
+      return { description: document.description ?? "", titleBlock: titleLines(first).join(" ") };
+    });
+
+    expect(described.map(({ description }) => description?.split(" · ")[0])).toEqual(
+      layouts.map(() => "Room 375 × 150 studs"),
+    );
+    expect(
+      described.map(({ description, titleBlock }) => titleBlock.includes(description)),
+    ).toEqual(layouts.map(() => true));
+  });
+});
+
 describe("every page", () => {
   it("carries the trademark disclaimer and the parts credit, wholly on the page, on every layout and every kind of page", () => {
     const longKey = sheetWith(
