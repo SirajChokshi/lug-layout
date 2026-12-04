@@ -17262,6 +17262,50 @@ function arcPoints(
   });
 }
 
+function strokeLine(fromX: number, toX: number, z: number) {
+  return Array.from({ length: ARC_POINTS + 1 }, (_, k): readonly [number, number] => [
+    Math.round(fromX + ((toX - fromX) * k) / ARC_POINTS),
+    z,
+  ]);
+}
+
+function strokeHalfTurn(centreX: number, from: number) {
+  return Array.from({ length: ARC_POINTS + 1 }, (_, k): readonly [number, number] => {
+    const angle = from + (Math.PI * k) / ARC_POINTS;
+    return [
+      Math.round(centreX + LOOP_RADIUS_LDU * Math.cos(angle)),
+      Math.round(LOOP_RADIUS_LDU * Math.sin(angle)),
+    ];
+  });
+}
+
+function ovalStrokeAround(halfStraightLdu: number): ReadonlyArray<readonly [number, number]> {
+  return [
+    ...strokeLine(-halfStraightLdu, halfStraightLdu, -LOOP_RADIUS_LDU),
+    ...strokeHalfTurn(halfStraightLdu, -Math.PI / 2).slice(1),
+    ...strokeLine(halfStraightLdu, -halfStraightLdu, LOOP_RADIUS_LDU).slice(1),
+    ...strokeHalfTurn(-halfStraightLdu, Math.PI / 2).slice(1),
+  ];
+}
+
+it("closes an oval drawn in one stroke around a builder's own cottage, every end joined and the cottage untouched", async () => {
+  const { editor, backend } = await startImportingEditor();
+  await editor.importModelFile({
+    name: "my-cottage.ldr",
+    bytes: new TextEncoder().encode(MY_COTTAGE),
+  });
+  const cottage = editor.snapshot().modelImport?.item ?? "";
+  await placer(editor, backend)(cottage, 0, 0);
+  const placed = editor.dump().placements.refId.length;
+  editor.chooseItem(TRACK_ITEM_ID);
+  strokeTrack(editor, backend, ovalStrokeAround(32 * STUD));
+
+  expect(editor.snapshot().track?.lastCommit).toBe("joined");
+  expect(editor.dump().trackEnds).toEqual([]);
+  expect(editor.dump().laidTrack.length).toBeGreaterThan(16);
+  expect(editor.dump().placements.refId).toHaveLength(placed);
+}, 180_000);
+
 async function rampedLoop(sim: InThreadSim) {
   const started = await startEditor(
     [LOCOMOTIVE.slice(4)],
