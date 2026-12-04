@@ -2164,7 +2164,7 @@ async function roadPlateGround() {
 }
 
 function unsupportedOf(layout: TrackDrawing) {
-  return (layout.unsupportedPieces() ?? []).map(({ piece, block }) => ({
+  return layout.supportVerdicts().unsupported.map(({ piece, block }) => ({
     piece,
     on: block?.kind === "model" ? block.label : null,
   }));
@@ -2271,7 +2271,7 @@ function brickFloor(brick: Placeable, ends: ReadonlyArray<Pose16>): GroundItem[]
   return items;
 }
 
-it("rests a ramp's end on the level piece it joins while that piece is held, and on studs at that end's height without one, and tilts it otherwise", async () => {
+it("rests a ramp's end on the level piece it joins while that piece is held, and on studs at that end's height without one, and tilts it otherwise; while the stud seats at a band are pending, the pieces judged there, and a ramp resting on one of them, are unmeasured and the others keep their verdicts", async () => {
   const [baseplate, brick] = await Promise.all([
     loosePart(GROUND_BASEPLATE),
     fixtureModel(CUSTOM_BRICK),
@@ -2289,25 +2289,43 @@ it("rests a ramp's end on the level piece it joins while that piece is held, and
   );
   const level = ramp + 1;
   const levelEnds = [0, 1].map((c) => layout.connectorPose(straight, highEnd, c));
-  const verdicts = (items: ReadonlyArray<GroundItem>) => {
-    layout.setBands(bandsOver(placeGround(items), layout));
-    return layout.unsupportedPieces();
+  const verdicts = (items: ReadonlyArray<GroundItem>, pendingPlates: number | null = null) => {
+    const pendingBottom = layout.verticalRange()[0] + (pendingPlates ?? 0) * PLATE_LDU;
+    const pending =
+      pendingPlates === null
+        ? undefined
+        : ([bottom]: readonly [number, number]) => bottom === pendingBottom;
+    layout.setBands(bandsOver(placeGround(items), layout, pending));
+    return layout.supportVerdicts();
   };
 
   const onBricks = verdicts([onBaseplate, ...brickFloor(brick, levelEnds)]);
+  const levelSeatsPending = verdicts(
+    [onBaseplate, ...brickFloor(brick, levelEnds)],
+    RAMP_UP_PLATES,
+  );
+  const groundSeatsPending = verdicts([onBaseplate, ...brickFloor(brick, levelEnds)], 0);
   const overAir = verdicts([onBaseplate]);
   layout.applyTrack(layout.removal(level));
   const rampAlone = verdicts([onBaseplate]);
   const onStudsAlone = verdicts([onBaseplate, ...brickFloor(brick, [highEnd])]);
 
   expect(layout.openEnds()).toHaveLength(2);
-  expect(onBricks).toEqual([]);
-  expect(overAir).toEqual([
-    { piece: level, block: null, tilted: false },
-    { piece: ramp, block: null, tilted: true },
-  ]);
-  expect(rampAlone).toEqual([{ piece: ramp, block: null, tilted: true }]);
-  expect(onStudsAlone).toEqual([]);
+  expect(onBricks).toEqual({ unsupported: [], unmeasured: [] });
+  expect(levelSeatsPending).toEqual({ unsupported: [], unmeasured: [level, ramp] });
+  expect(groundSeatsPending).toEqual({ unsupported: [], unmeasured: [ramp] });
+  expect(overAir).toEqual({
+    unsupported: [
+      { piece: level, block: null, tilted: false },
+      { piece: ramp, block: null, tilted: true },
+    ],
+    unmeasured: [],
+  });
+  expect(rampAlone).toEqual({
+    unsupported: [{ piece: ramp, block: null, tilted: true }],
+    unmeasured: [],
+  });
+  expect(onStudsAlone).toEqual({ unsupported: [], unmeasured: [] });
 });
 
 const REACH_SEED = 581;
@@ -2569,10 +2587,15 @@ it("reports unsupported track inside a plan as a plan issue, so the plan isn't V
   writeFullRebuild(delta, ground, layout);
   plans.apply(delta);
   layout.setBands(bandsOver(ground, layout));
-  const unsupported = (layout.unsupportedPieces() ?? []).map(({ piece }) => piece);
-  plans.setUnsupported(new Set(unsupported), new Set(), new Set());
+  const unsupported = layout.supportVerdicts().unsupported.map(({ piece }) => piece);
+  const noCarriers = { notHeld: new Set<number>(), unmeasured: new Set<number>() };
+  plans.setUnsupported(
+    { notHeld: new Set(unsupported), unmeasured: new Set() },
+    new Set(),
+    noCarriers,
+  );
   const flagged = plans.issues(planId).filter((issue) => issue.rule === "unsupported");
-  plans.setUnsupported(new Set(), new Set(), new Set());
+  plans.setUnsupported(noCarriers, new Set(), noCarriers);
   const cleared = plans.issues(planId).filter((issue) => issue.rule === "unsupported");
   plans.removePlan(planId);
 
@@ -3659,7 +3682,7 @@ it(
         fresh.syncHeld(held, carriers);
         const heights = heightsInUse(live, held);
         const observe = (layout: TrackDrawing) => ({
-          unsupported: layout.unsupportedPieces(),
+          support: layout.supportVerdicts(),
           openEnds: layout.openEnds(),
           endPoses: layout.endPoses(),
           gaps: layout.gaps(),
@@ -3676,8 +3699,8 @@ it(
         const now = observe(live);
         expect(now, `seed ${seed}, step ${step}, ${kind}`).toEqual(observe(fresh));
 
-        const unsupported = now.unsupported;
-        if (unsupported === null) seen.pending++;
+        const { unsupported, unmeasured } = now.support;
+        if (unmeasured.length > 0) seen.pending++;
         else {
           if (previousUnsupported >= 0 && unsupported.length > previousUnsupported) seen.appeared++;
           if (previousUnsupported >= 0 && unsupported.length < previousUnsupported)
