@@ -46,6 +46,7 @@ import type { IPlacementSearch } from "../connect/placement-search.ts";
 import type { Placeable } from "./placeable.ts";
 import { placeableLines } from "./placeable-lines.ts";
 import type { PlacedChunks, PlacedModel } from "./placed-chunks.ts";
+import type { TrackBridges } from "./track-bridges.ts";
 
 const NOT_PLACED = -1;
 
@@ -59,7 +60,7 @@ interface UnmappedParts {
   readonly bricklink: number;
 }
 
-function boxesTouch(a: WorldBox, b: WorldBox): boolean {
+export function boxesTouch(a: WorldBox, b: WorldBox): boolean {
   return (
     a.minX <= b.maxX &&
     b.minX <= a.maxX &&
@@ -96,6 +97,7 @@ function unmappedIn(
 export class PlanFacts {
   private readonly dirty = new Set<PlacedModel>();
   private readonly nearby = new Set<PlacedModel>();
+  private readonly meetingsStale = new Set<PlacedModel>();
   private readonly removedIds = new Set<number>();
   private readonly walked = new Set<number>();
   private readonly fresh = new Set<PlacedModel>();
@@ -121,6 +123,7 @@ export class PlanFacts {
     private readonly searched: SearchedModels,
     private readonly catalog: IPlaceableCatalog,
     private readonly tableYPlates: number,
+    private readonly trackBridges: TrackBridges,
   ) {}
 
   get unsupported(): ReadonlySet<number> {
@@ -152,6 +155,7 @@ export class PlanFacts {
   noteWorld(models: ReadonlyArray<PlacedModel>): void {
     this.dirty.clear();
     this.nearby.clear();
+    this.meetingsStale.clear();
     this.removedIds.clear();
     this.walked.clear();
     this.fresh.clear();
@@ -163,6 +167,14 @@ export class PlanFacts {
       this.fresh.add(model);
       this.dirty.add(model);
       this.meetingsCurrent.delete(model);
+    }
+  }
+
+  noteTouching(box: WorldBox): void {
+    this.placed.touching(box, this.near);
+    for (const other of this.near) {
+      this.meetingsStale.add(other);
+      this.meetingsCurrent.delete(other);
     }
   }
 
@@ -207,6 +219,7 @@ export class PlanFacts {
   flush(out: PlacedModel[]): number {
     out.length = 0;
     this.standing.clear();
+    this.trackBridges.forget();
     for (const model of this.dirty) {
       if (this.placed.contains(model) && this.measure(model)) this.rewritten.add(model);
     }
@@ -215,11 +228,16 @@ export class PlanFacts {
       if (this.dirty.has(model) || !this.placed.contains(model)) continue;
       if (this.remeasureBeside(model, rewalk)) this.rewritten.add(model);
     }
+    for (const model of this.meetingsStale) {
+      if (this.dirty.has(model) || this.nearby.has(model) || !this.placed.contains(model)) continue;
+      if (this.remeasureMeetings(model)) this.rewritten.add(model);
+    }
     for (const model of this.rewritten) {
       if (!this.fresh.has(model) && this.placed.contains(model)) out.push(model);
     }
     this.dirty.clear();
     this.nearby.clear();
+    this.meetingsStale.clear();
     this.removedIds.clear();
     this.fresh.clear();
     this.rewritten.clear();
@@ -258,6 +276,12 @@ export class PlanFacts {
     const reconnected = this.writeConnections(model, id);
     const met = this.refreshMeetings(model, id);
     return changed || reconnected || met;
+  }
+
+  private remeasureMeetings(model: PlacedModel): boolean {
+    const id = this.measurableIdOf(model);
+    if (!this.walked.has(model.id) || id === NOT_PLACED) return this.measure(model);
+    return this.writeMeetings(model, id);
   }
 
   private writeConnections(model: PlacedModel, id: number): boolean {
@@ -328,7 +352,7 @@ export class PlanFacts {
         return true;
       }
     }
-    return false;
+    return this.trackBridges.bridge(id, model, otherId, other);
   }
 
   private mated(a: PlacedModel, aId: number, b: PlacedModel, bId: number): boolean {
