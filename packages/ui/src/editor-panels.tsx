@@ -25,6 +25,7 @@ import {
   type RollingDiagnosticsPanel,
   type TrainSelectionView,
   type UndrawnPart,
+  type VehicleSelectionView,
 } from "@brr/client";
 import type { KitLibrary } from "@brr/schema/world";
 import { downloadBlob } from "./download.ts";
@@ -614,7 +615,40 @@ function itemsText(labels: ReadonlyArray<string>): string {
 
 function lowestPlates(members: ReadonlyArray<SelectionItemView>): number {
   return Math.min(
-    ...members.flatMap((member) => (member.kind === "train" ? [] : [member.yPlates])),
+    ...members.flatMap((member) =>
+      member.kind === "train" || member.kind === "vehicle" ? [] : [member.yPlates],
+    ),
+  );
+}
+
+function couplersText({ front, rear }: VehicleSelectionView["couplers"]): string {
+  if (front && rear) return "front and rear";
+  if (front) return "front only";
+  return rear ? "rear only" : "none";
+}
+
+function VehicleFacts({ vehicle }: { readonly vehicle: VehicleSelectionView }) {
+  return (
+    <dl>
+      <div>
+        <dt>Vehicle</dt>
+        <dd>{vehicle.label}</dd>
+      </div>
+      <div>
+        <dt>In train</dt>
+        <dd>
+          {vehicle.position} of {vehicle.count}, {vehicle.train}
+        </dd>
+      </div>
+      <div>
+        <dt>Faces</dt>
+        <dd>{vehicle.reversed ? "backward" : "forward"}</dd>
+      </div>
+      <div>
+        <dt>Couplers</dt>
+        <dd>{couplersText(vehicle.couplers)}</dd>
+      </div>
+    </dl>
   );
 }
 
@@ -732,6 +766,8 @@ export function SelectionPanel({
       <h2>Selection</h2>
       {primary.kind === "train" && single ? (
         <TrainFacts train={primary} />
+      ) : primary.kind === "vehicle" ? (
+        <VehicleFacts vehicle={primary} />
       ) : (
         <>
           <p className="selection-name">{single ? items : tallyText(tally)}</p>
@@ -792,6 +828,33 @@ export function SelectionPanel({
           </div>
         </>
       )}
+      {single && (primary.kind === "train" || primary.kind === "vehicle") && (
+        <div className="selection-actions" role="group" aria-label="Train">
+          <button type="button" data-action="turn-round" {...action("rotate")}>
+            Turn round <kbd>{shortcutText("rotate")}</kbd>
+          </button>
+          {primary.kind === "vehicle" && (
+            <>
+              <button
+                type="button"
+                data-action="vehicle-toward-front"
+                disabled={snapshot.readOnly || primary.position === 1}
+                onClick={(event) => editor.moveSelectedVehicle("front", event.timeStamp)}
+              >
+                Toward front
+              </button>
+              <button
+                type="button"
+                data-action="vehicle-toward-rear"
+                disabled={snapshot.readOnly || primary.position === primary.count}
+                onClick={(event) => editor.moveSelectedVehicle("rear", event.timeStamp)}
+              >
+                Toward rear
+              </button>
+            </>
+          )}
+        </div>
+      )}
       <div className="selection-actions">
         {movable && (
           <button type="button" {...action("copy")}>
@@ -807,7 +870,7 @@ export function SelectionPanel({
           </button>
         )}
         <button type="button" className="selection-delete" {...action("delete")}>
-          Delete
+          {primary.kind === "vehicle" ? "Take out" : "Delete"}
         </button>
       </div>
       {movable && (

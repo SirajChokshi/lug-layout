@@ -869,15 +869,33 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
       const { selection } = snapshot;
       if (snapshot.gesture) return gestureView(snapshot.gesture);
       const primary = selection?.primary;
-      if (primary?.kind === "train") {
+      const single = selection?.members.length === 1;
+      if (primary?.kind === "train" && single) {
         return {
           tone: snapshot.selectionRefusal === null ? "select" : "warn",
           title: primary.label,
           detail: snapshot.selectionRefusal ?? "on the rails",
           hints: [
             gesture("Drag", "move"),
+            gesture("Click a vehicle", "pick it"),
+            key("rotate", "turn round"),
             key("delete", "delete"),
             key("duplicate", "place more"),
+            key("focus", "frame"),
+            key("select-tool", "deselect"),
+          ],
+        };
+      }
+      if (primary?.kind === "vehicle") {
+        return {
+          tone: snapshot.selectionRefusal === null ? "select" : "warn",
+          title: primary.label,
+          detail:
+            snapshot.selectionRefusal ??
+            `${primary.position} of ${primary.count} in ${primary.train}`,
+          hints: [
+            key("rotate", "turn round"),
+            key("delete", "take out"),
             key("focus", "frame"),
             key("select-tool", "deselect"),
           ],
@@ -906,9 +924,9 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
           title: primary.label,
           detail:
             snapshot.selectionRefusal ??
-            (primary.kind === "track"
-              ? "laid track"
-              : `${primary.rot * DEGREES_PER_QUARTER_TURN}°`),
+            (primary.kind === "model"
+              ? `${primary.rot * DEGREES_PER_QUARTER_TURN}°`
+              : "laid track"),
           hints: [
             gesture("Drag", "move"),
             gesture("Shift-click", "add more"),

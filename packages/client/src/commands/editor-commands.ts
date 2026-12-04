@@ -767,6 +767,17 @@ function groupingEnabled(snapshot: EditorSnapshot): boolean {
   );
 }
 
+function turnsRoundOnRails(snapshot: EditorSnapshot): boolean {
+  const selection = snapshot.selection;
+  const kind = selection?.primary.kind;
+  return (
+    selection?.members.length === 1 &&
+    (kind === "train" || kind === "vehicle") &&
+    snapshot.mode === "select" &&
+    snapshot.gesture === null
+  );
+}
+
 export function commandEnabled(
   id: CommandId,
   snapshot: EditorSnapshot,
@@ -799,6 +810,7 @@ export function commandEnabled(
             (snapshot.armedTable !== null || snapshot.hoveredTable !== null)) ||
           snapshot.noteTool?.selected?.note.kind === "text" ||
           snapshot.selection?.movable === true ||
+          turnsRoundOnRails(snapshot) ||
           (snapshot.gesture !== null && snapshot.gesture.kind !== "box") ||
           snapshot.track?.held != null)
       );
