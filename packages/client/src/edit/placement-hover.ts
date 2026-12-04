@@ -82,10 +82,6 @@ export interface PlacementHover {
   readonly trackJoins: number;
 }
 
-export type CarriedTrackJoins = Pick<PlacementHover, "trackEnds" | "trackJoins">;
-
-export const NO_CARRIED_TRACK_JOINS: CarriedTrackJoins = { trackEnds: 0, trackJoins: 0 };
-
 export function distinctJoints(
   mates: ReadonlyArray<{ readonly jointIds: Iterable<number> }>,
 ): number {
