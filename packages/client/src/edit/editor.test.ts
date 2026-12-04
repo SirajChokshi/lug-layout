@@ -1298,6 +1298,77 @@ it("couples a user's own caboose behind a set's locomotive and a user's two wago
 
 const MY_LOG_TRAIN = new URL("../../../import/test-data/my-log-train.ldr", import.meta.url);
 
+async function myBareNosedCoach(): Promise<Uint8Array> {
+  const train = await readFile(MY_LOG_TRAIN, "utf8");
+  const [header = "", firstWagon = ""] = train.split("\n\n");
+  const frontCoupler = /^1 0 (270|307) /u;
+  const bare = firstWagon
+    .split("\n")
+    .filter((line) => !frontCoupler.test(line))
+    .join("\n");
+  const named = header.replace("my-log-train.ldr", "my-bare-nosed-coach.ldr");
+  return new TextEncoder().encode(`${named}\n\n${bare}\n`);
+}
+
+it("sets a user's coach with a coupler at its rear only on the rails and runs it, couples a wagon behind it and refuses one at its bare front, saying which end has no coupler", async () => {
+  const sim = new InThreadSim();
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        );
+      bound.rebind(SIM_CLIENT).toConstantValue(sim);
+    },
+  );
+  drawOval(editor, backend);
+  await editor.importModelFile({
+    name: "my-bare-nosed-coach.mpd",
+    bytes: await myBareNosedCoach(),
+  });
+  const coach = editor.snapshot().modelImport?.item ?? "";
+  await editor.importModelFile({ name: "my-log-train.ldr", bytes: await readFile(MY_LOG_TRAIN) });
+  const logTrain = editor.snapshot().modelImport?.item ?? "";
+  const hold = async (item: string, x: number) => {
+    await chosen(editor, item);
+    backend.aim(x, 0);
+    editor.pointerMove(0, 0);
+    const couples = editor.snapshot().hover?.couples ?? null;
+    const before = editor.snapshot().lastRefusal;
+    editor.click(0, 0, 0);
+    const after = editor.snapshot().lastRefusal;
+    return { couples, refused: after === before ? null : (after?.reason ?? null) };
+  };
+
+  const coachAlone = await hold(coach, 0);
+  const inFront = await hold(logTrain, 700);
+  const behind = await hold(logTrain, -700);
+  editor.chooseItem(null);
+  const trains = editor.snapshot().trains.map((train) => train.label);
+  const play = container.get(TRAIN_PLAY);
+  await play.start();
+  const running = play.snapshot().trains.map((train) => train.vehicles);
+  play.stop();
+
+  expect({ coachAlone, inFront, behind }).toEqual({
+    coachAlone: { couples: null, refused: null },
+    inFront: {
+      couples: null,
+      refused:
+        "my-bare-nosed-coach.mpd has no coupler at its front, so my-log-train.ldr can't couple in front of it.",
+    },
+    behind: { couples: { end: "rear", train: "my-bare-nosed-coach.mpd" }, refused: null },
+  });
+  expect({ trains, running }).toEqual({ trains: ["my-bare-nosed-coach.mpd + 1"], running: [3] });
+}, 240_000);
+
 it("lists every vehicle of a train under Rolling stock, a set's locomotive and the user's own two-wagon log train coupled behind it alike: in the world, in a selection of the train and in a plan it stands in, whose Rebrickable export then matches the world's, and not in a plan away from it", async () => {
   const { editor, backend, container, catalog } = await startEditor(
     [LOCOMOTIVE.slice(4)],

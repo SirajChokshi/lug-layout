@@ -10,6 +10,11 @@ const MY_WAGONS: &str =
 const MY_WAGON_IN_A_CRANE_YARD: &str =
     include_str!("../../../packages/import/test-data/my-wagon-in-a-crane-yard.ldr");
 
+const MY_PUSHED_TOGETHER_TRAIN: &str =
+    include_str!("../../../packages/import/test-data/my-pushed-together-train.mpd");
+
+const COACH_LINES: usize = 29;
+
 const FIRST_WAGON: &str = "0 The first of my wagons, alone
 1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat
 1 0 140 -63 0 1 0 0 0 1 0 0 0 1 4092a.dat
@@ -160,6 +165,65 @@ fn my_wagon_turned_to_any_heading_still_turns_on_its_bogie_pins_and_couples() {
             4,
             [Some(None), Some(None)]
         )]
+    );
+}
+
+#[test]
+fn my_coaches_pushed_together_until_their_magnets_overlap_part_where_the_magnets_meet() {
+    let vehicles = Pipeline::new()
+        .vehicles(MY_PUSHED_TOGETHER_TRAIN)
+        .expect("the train is read");
+
+    assert_eq!(
+        vehicles.iter().map(instances_of).collect::<Vec<_>>(),
+        vec![
+            (0..COACH_LINES).collect::<Vec<_>>(),
+            (COACH_LINES..2 * COACH_LINES).collect::<Vec<_>>()
+        ]
+    );
+}
+
+#[test]
+fn a_buffer_beam_pinned_on_a_bogie_turns_with_that_bogie() {
+    let text = format!(
+        "0 FILE alone.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-coach.ldr\n0 NOFILE\n{MY_PUSHED_TOGETHER_TRAIN}"
+    );
+    let vehicles = Pipeline::new().vehicles(&text).expect("the coach is read");
+
+    let bogie_plate_pivots = [-180.0, 180.0];
+    assert_eq!(
+        vehicles
+            .iter()
+            .map(|vehicle| (
+                vehicle
+                    .bogies
+                    .iter()
+                    .map(|b| b.pivot[0])
+                    .collect::<Vec<_>>(),
+                [&vehicle.front_coupler, &vehicle.rear_coupler]
+                    .map(|coupler| coupler.as_ref().and_then(|c| c.bogie).is_some())
+            ))
+            .collect::<Vec<_>>(),
+        vec![(bogie_plate_pivots.to_vec(), [true, true])]
+    );
+}
+
+#[test]
+fn a_wagon_without_couplers_ends_where_its_own_parts_end() {
+    let text: String = FIRST_WAGON
+        .lines()
+        .filter(|line| !line.ends_with("2920.dat") && !line.ends_with("73092.dat"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let vehicles = Pipeline::new().vehicles(&text).expect("the wagon is read");
+
+    let half_train_base = 280.0;
+    assert_eq!(
+        vehicles
+            .iter()
+            .map(|vehicle| (vehicle.front_coupler.is_none(), vehicle.ends))
+            .collect::<Vec<_>>(),
+        vec![(true, [half_train_base, -half_train_base])]
     );
 }
 

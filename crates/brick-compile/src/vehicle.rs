@@ -190,6 +190,7 @@ pub struct Vehicle {
     pub front_coupler: Option<Coupler>,
     pub rear_coupler: Option<Coupler>,
     pub rail_contacts: Vec<RailContact>,
+    pub ends: [f64; 2],
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1164,6 +1165,43 @@ fn contact_graph(bounds: &[Bounds], axles: &[Option<f64>]) -> Vec<Vec<usize>> {
     neighbours
 }
 
+fn volume(bounds: &Bounds) -> f64 {
+    (0..3)
+        .map(|axis| bounds[1][axis] - bounds[0][axis])
+        .product()
+}
+
+fn coupler_assemblies(couplers: &[usize], bounds: &[Bounds]) -> Vec<Option<usize>> {
+    let mut assembly = vec![None; bounds.len()];
+    for &coupler in couplers {
+        assembly[coupler] = Some(coupler);
+    }
+    for (instance, slot) in assembly.iter_mut().enumerate() {
+        if slot.is_some() {
+            continue;
+        }
+        *slot = couplers
+            .iter()
+            .copied()
+            .filter(|&coupler| lies_within(&bounds[instance], &bounds[coupler]))
+            .min_by(|&a, &b| volume(&bounds[a]).total_cmp(&volume(&bounds[b])));
+    }
+    assembly
+}
+
+fn uncouple(neighbours: &mut [Vec<usize>], couplers: &[usize], bounds: &[Bounds]) {
+    if couplers.len() < 2 {
+        return;
+    }
+    let assembly = coupler_assemblies(couplers, bounds);
+    for (instance, adjacent) in neighbours.iter_mut().enumerate() {
+        adjacent.retain(|&other| match (assembly[instance], assembly[other]) {
+            (Some(a), Some(b)) => a == b,
+            _ => true,
+        });
+    }
+}
+
 fn shared_box(a: &Bounds, b: &Bounds) -> Bounds {
     [
         [0, 1, 2].map(|axis| a[0][axis].max(b[0][axis])),
@@ -1508,6 +1546,28 @@ fn couples(placed: &ModelInstance, faces: &[PlacedFace]) -> bool {
     })
 }
 
+fn holds_all(outer: &[usize], inner: &[usize]) -> bool {
+    inner
+        .iter()
+        .all(|member| outer.binary_search(member).is_ok())
+}
+
+fn outermost_bogies(bogies: Vec<(Vec3, Vec<usize>)>) -> Vec<(Vec3, Vec<usize>)> {
+    let nested = |k: usize| {
+        (0..bogies.len()).any(|m| {
+            m != k
+                && holds_all(&bogies[m].1, &bogies[k].1)
+                && (bogies[m].1.len() > bogies[k].1.len() || m < k)
+        })
+    };
+    let keep: Vec<bool> = (0..bogies.len()).map(|k| !nested(k)).collect();
+    bogies
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(bogie, kept)| kept.then_some(bogie))
+        .collect()
+}
+
 struct Guides {
     kind: GuideKind,
     front: Vec3,
@@ -1628,9 +1688,24 @@ fn touching_groups(
     groups
 }
 
+fn coupler_instances(instances: &[ModelInstance], faces: &[&[PartFace]]) -> Vec<usize> {
+    instances
+        .iter()
+        .enumerate()
+        .filter(|&(i, placed)| {
+            couples(
+                placed,
+                &placed_faces(placed, faces.get(i).copied().unwrap_or_default()),
+            )
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
 fn running<L: Library>(
     geometry: &mut Geometry<L>,
     instances: &[ModelInstance],
+    faces: &[&[PartFace]],
     standing_groups: StandingGroups,
 ) -> Result<Running, VehicleError> {
     let mut bounds = Vec::with_capacity(instances.len());
@@ -1657,7 +1732,12 @@ fn running<L: Library>(
         .zip(&lines)
         .map(|(placed, lines)| lowest_axle(placed, lines))
         .collect();
-    let neighbours = contact_graph(&bounds, &axles);
+    let mut neighbours = contact_graph(&bounds, &axles);
+    uncouple(
+        &mut neighbours,
+        &coupler_instances(instances, faces),
+        &bounds,
+    );
     let mut seen = vec![false; instances.len()];
     let mut vehicles = Vec::new();
     let mut loose = Vec::new();
@@ -1705,7 +1785,7 @@ pub fn measured_members<L: Library>(
     known: KnownParts,
 ) -> Result<Vec<usize>, VehicleError> {
     let mut geometry = Geometry::new(library, gear, known);
-    let running = running(&mut geometry, instances, StandingGroups::ListMembers)?;
+    let running = running(&mut geometry, instances, faces, StandingGroups::ListMembers)?;
     let mut measured: Vec<usize> = running
         .vehicles
         .iter()
@@ -1736,6 +1816,7 @@ pub fn detect_vehicles<L: Library>(
     let running = running(
         &mut geometry,
         instances,
+        faces,
         StandingGroups::SplitBySurfaces(surfaces),
     )?;
     let mut vehicles = Vec::with_capacity(running.vehicles.len());
@@ -1790,6 +1871,7 @@ fn analyse<L: Library>(
         }
         bogie_members.push((pivot, group));
     }
+    let bogie_members = outermost_bogies(bogie_members);
     let on_bogie = |i: usize| bogie_members.iter().any(|(_, g)| g.contains(&i));
     let fixed: Vec<&Axle> = axles.iter().filter(|a| !on_bogie(a.instance)).collect();
     let pivots: Vec<Vec3> = bogie_members.iter().map(|(p, _)| *p).collect();
@@ -1865,6 +1947,15 @@ fn analyse<L: Library>(
             }
         })
         .collect();
+    let ends = members
+        .iter()
+        .zip(&local)
+        .flat_map(|(&i, &own)| corners(&instances[i].matrix, own))
+        .map(|corner| frame.local(corner)[0])
+        .fold(
+            [f64::NEG_INFINITY, f64::INFINITY],
+            |[front, rear], along| [front.max(along), rear.min(along)],
+        );
     let body = members.iter().copied().filter(|&i| !on_bogie(i)).collect();
     let half = norm([forward[0], 0.0, forward[2]]) / 2.0;
     Ok(Vehicle {
@@ -1885,6 +1976,7 @@ fn analyse<L: Library>(
         front_coupler,
         rear_coupler,
         rail_contacts,
+        ends,
     })
 }
 

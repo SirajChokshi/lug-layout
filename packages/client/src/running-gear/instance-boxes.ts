@@ -95,6 +95,40 @@ export function instanceBoxes(
   return out;
 }
 
+export const CORNER_FLOATS = BOX_CORNERS * POSITION_FLOATS;
+
+export function instanceCorners(
+  model: Omit<PartModel, "studCover">,
+  bundle: { readonly parts: ReadonlyArray<PartShapeAsset> },
+  studBoxes: ReadonlyArray<Float64Array> = NO_STUD_BOXES,
+): Float64Array {
+  const out = new Float64Array(model.instanceCount * CORNER_FLOATS).fill(Number.NaN);
+  const local = new Map<number, Float64Array>();
+  for (let i = 0; i < model.instanceCount; i++) {
+    const partIndex = model.partIndex[i] ?? 0;
+    const part = bundle.parts[partIndex];
+    if (!part) continue;
+    let box = local.get(partIndex);
+    if (!box) {
+      box = partBox(part, studBoxes);
+      local.set(partIndex, box);
+    }
+    const o = i * INSTANCE_MATRIX_FLOATS;
+    for (let corner = 0; corner < BOX_CORNERS; corner++) {
+      const x = corner & 1 ? (box[3] ?? 0) : (box[0] ?? 0);
+      const y = corner & 2 ? (box[4] ?? 0) : (box[1] ?? 0);
+      const z = corner & 4 ? (box[5] ?? 0) : (box[2] ?? 0);
+      for (let axis = 0; axis < POSITION_FLOATS; axis++) {
+        const r = o + axis * MATRIX_ROW_FLOATS;
+        const m = model.matrices;
+        out[i * CORNER_FLOATS + corner * POSITION_FLOATS + axis] =
+          (m[r] ?? 0) * x + (m[r + 1] ?? 0) * y + (m[r + 2] ?? 0) * z + (m[r + 3] ?? 0);
+      }
+    }
+  }
+  return out;
+}
+
 export function vehicleTop(boxes: Float64Array, vehicle: PartVehicle): number {
   let top = Number.NEGATIVE_INFINITY;
   const reach = (instance: number): void => {

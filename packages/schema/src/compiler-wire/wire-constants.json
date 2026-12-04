@@ -1,5 +1,5 @@
 {
-  "protocol": { "version": 1 },
+  "protocol": { "version": 2 },
   "frame": { "headerLengthBytes": 4 },
   "units": { "sixteenthsPerLdu": 16 },
   "identify": { "limitLdu": 0.0005 },
