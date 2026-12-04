@@ -63,7 +63,10 @@ import type { IModelImporter } from "../import/worker-model-importer.ts";
 import type { ICommandPaletteSearch } from "../commands/command-palette-search.ts";
 import type { ImportResult, LayoutPart, RollingDiagnosticsRows, StudioSource } from "@brr/import";
 import type { BundleLod } from "@brr/schema/bundle";
-import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
+import {
+  declareOutsideParts,
+  InThreadModelImporter,
+} from "../import/in-thread-importer.test-support.ts";
 
 const TRACK_ITEM_ID = trackToolId("ldraw:74746");
 
@@ -101,10 +104,8 @@ const PUBLISHED_MANIFEST = `manifest.${PUBLISHED_KEY}.json`;
 const CATALOG_WORKER = "https://catalog.test";
 const PALETTE_FILE = new URL("../../../../tools/asset-pipeline/palette.json", import.meta.url);
 const PINNED_OMR = new URL("../../../../.cache/omr/", import.meta.url);
-const MY_WAGONS = new URL(
-  "../../../import/test-data/my-container-and-tank-wagons.ldr",
-  import.meta.url,
-);
+const MY_WAGONS_FILE = declareOutsideParts("my-container-and-tank-wagons.ldr", ["ldraw:3048a"]);
+const MY_WAGONS = new URL(`../../../import/test-data/${MY_WAGONS_FILE}`, import.meta.url);
 
 class BundleDirectoryFetcher implements IAssetFetcher {
   readonly paths: string[] = [];
