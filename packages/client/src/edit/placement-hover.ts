@@ -37,6 +37,8 @@ export interface HoverRefusalHit {
   readonly placed: PlacedModelView;
   readonly part: string;
   readonly partLabel: string;
+  readonly wholeModel: boolean;
+  readonly hasCopies: boolean;
   readonly cellX: number;
   readonly cellZ: number;
   readonly placedBottomLdu: number;
@@ -107,6 +109,13 @@ export interface PlacementHover {
   readonly settled: boolean;
   readonly turnSettled: boolean;
 }
+
+export interface CarriedTrackJoins {
+  readonly trackEnds: number;
+  readonly trackJoins: number;
+}
+
+export const NO_CARRIED_TRACK_JOINS: CarriedTrackJoins = { trackEnds: 0, trackJoins: 0 };
 
 export function distinctJoints(
   mates: ReadonlyArray<{ readonly jointIds: Iterable<number> }>,

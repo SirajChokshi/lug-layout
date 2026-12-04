@@ -22,9 +22,11 @@ import {
   NoColorSpace,
   Object3D,
   OrthographicCamera,
+  PlaneGeometry,
   PerspectiveCamera,
   Quaternion,
   RGBAFormat,
+  RenderTarget,
   Scene,
   SRGBColorSpace,
   Vector3,
@@ -33,11 +35,12 @@ import {
   type BufferGeometry,
   type Material,
   MeshStandardNodeMaterial,
+  type Node,
   Sphere,
   type TextureNode,
 } from "three/webgpu";
 import type { Matrix4Tuple } from "three";
-import { texture } from "three/tsl";
+import { mix, texture, vec3 } from "three/tsl";
 import { CSMShadowNode } from "three/addons/csm/CSMShadowNode.js";
 import {
   CAMERA_FOV_DEGREES,
@@ -113,13 +116,16 @@ import {
   writeMatrix4,
   type InstancePage,
 } from "./instance-page.ts";
-import { LookPipeline } from "./look-pipeline.ts";
+import { LookPipeline, drawsGBuffer } from "./look-pipeline.ts";
 import { PlanSceneBackend } from "./plan-scene-backend.ts";
 import {
   GHOST_HIT_RENDER_ORDER,
   GHOST_OUTLINE_RENDER_ORDER,
   ISSUE_RENDER_ORDER,
+  PLAN_TABLE_TOP_RENDER_ORDER,
+  ROOM_FLOOR_RENDER_ORDER,
   SELECTION_RENDER_ORDER,
+  STAGE_EXTENT_RENDER_ORDER,
 } from "./render-orders.ts";
 import { KeyOrderedChildren, opaqueSort, transparentSort } from "./tie-order.ts";
 import { streetArrowMaterial, streetArrowMesh } from "./ghost-street-arrows.ts";
@@ -218,6 +224,7 @@ const GHOST_TINTS: Readonly<Record<GhostTone, MaterialTint>> = {
   warns: { color: 0xffe08a, emissive: 0xb87a00 },
   refused: { color: 0xff7070, emissive: 0xb8141e },
 };
+const PAST_STAGE_EMISSIVE = new Color(0xd97a00);
 const GHOST_HIT_COLOR = 0xffc400;
 const GHOST_HIT_OPACITY = 0.9;
 const GHOST_PRECISE_COLOR = 0x00b8ff;
@@ -234,6 +241,8 @@ const FLOOR_COLOR = 0xd8d2c8;
 const INACTIVE_FLOOR_COLOR = 0xe6e2dc;
 const ROOM_OUTLINE_COLOR = 0x3a3a3a;
 const TABLE_COLOR = 0xb58b5a;
+const PLAN_TABLE_EDGE_LIGHT = new Color(0xffffff);
+const PLAN_TABLE_EDGE_LIGHTEN = 0.35;
 const OBSTACLE_COLOR = 0xc0392b;
 const OBSTACLE_OPACITY = 0.45;
 const MARKER_COLOR = 0xf1c40f;
@@ -280,12 +289,78 @@ function boxMesh(
   return mesh;
 }
 
+function planTableTop(
+  table: WorldBox,
+  anchorX: number,
+  anchorZ: number,
+  material: MeshBasicNodeMaterial,
+): Mesh {
+  const geometry = new PlaneGeometry(table.maxX - table.minX, table.maxZ - table.minZ);
+  geometry.rotateX(-Math.PI / 2);
+  const mesh = new Mesh(geometry, material);
+  mesh.position.set(
+    (table.minX + table.maxX) / 2 - anchorX,
+    table.maxY,
+    (table.minZ + table.maxZ) / 2 - anchorZ,
+  );
+  mesh.renderOrder = PLAN_TABLE_TOP_RENDER_ORDER;
+  return mesh;
+}
+
+function planTableEdge(
+  table: WorldBox,
+  anchorX: number,
+  anchorZ: number,
+  srgb: number,
+): LineSegments {
+  const minX = table.minX - anchorX;
+  const minZ = table.minZ - anchorZ;
+  const maxX = table.maxX - anchorX;
+  const maxZ = table.maxZ - anchorZ;
+  const y = table.maxY + GRID_LIFT_LDU;
+  const edge = lineSegments(
+    [
+      minX,
+      y,
+      minZ,
+      maxX,
+      y,
+      minZ,
+      maxX,
+      y,
+      minZ,
+      maxX,
+      y,
+      maxZ,
+      maxX,
+      y,
+      maxZ,
+      minX,
+      y,
+      maxZ,
+      minX,
+      y,
+      maxZ,
+      minX,
+      y,
+      minZ,
+    ],
+    new Color(srgb).lerp(PLAN_TABLE_EDGE_LIGHT, PLAN_TABLE_EDGE_LIGHTEN).getHex(),
+  );
+  edge.renderOrder = STAGE_EXTENT_RENDER_ORDER;
+  return edge;
+}
+
 function disposeTree(root: Anchored["object"]): void {
   root.traverse((child) => {
     if (child instanceof Mesh || child instanceof LineSegments) {
       child.geometry.dispose();
       const material: unknown = child.material;
-      if (material instanceof MeshStandardNodeMaterial || material instanceof LineBasicNodeMaterial)
+      if (
+        material instanceof MeshStandardNodeMaterial ||
+        material instanceof MeshBasicNodeMaterial ||
+        material instanceof LineBasicNodeMaterial
+      )
         material.dispose();
     }
   });
@@ -414,6 +489,16 @@ function pageBox(page: InstancePage, partBounds: Float32Array, out: Float64Array
 function disposeInstancedChildren(layer: Group): void {
   for (const child of layer.children) {
     if (isInstanced(child)) child.dispose();
+  }
+}
+
+function disposeDescendants(root: Object3D): void {
+  const { children } = root;
+  for (let c = 0; c < children.length; c++) {
+    const child = children[c];
+    if (!child) continue;
+    child.dispose();
+    disposeDescendants(child);
   }
 }
 
@@ -684,11 +769,47 @@ class FarModelNode {
 }
 
 interface ThumbnailStage {
-  readonly canvas: HTMLCanvasElement;
   readonly renderer: WebGPURenderer;
   readonly scene: Scene;
   readonly camera: PerspectiveCamera;
   readonly materials: PlasticMaterials;
+  readonly targets: Map<number, RenderTarget>;
+}
+
+const RGBA_BYTES = 4;
+const ALPHA_OFFSET = 3;
+const BYTE_MAX = 255;
+
+function thumbnailTarget(stage: ThumbnailStage, sizePx: number): RenderTarget {
+  const known = stage.targets.get(sizePx);
+  if (known) return known;
+  const target = new RenderTarget(sizePx, sizePx);
+  stage.targets.set(sizePx, target);
+  return target;
+}
+
+function thumbnailPng(pixels: ArrayLike<number>, sizePx: number): string {
+  const image = new ImageData(sizePx, sizePx);
+  const rowBytes = sizePx * RGBA_BYTES;
+  for (let y = 0; y < sizePx; y += 1) {
+    const from = (sizePx - 1 - y) * rowBytes;
+    const to = y * rowBytes;
+    for (let x = 0; x < rowBytes; x += RGBA_BYTES) {
+      const alpha = pixels[from + x + ALPHA_OFFSET] ?? 0;
+      const unpremultiply = alpha === 0 ? 0 : BYTE_MAX / alpha;
+      for (let channel = 0; channel < ALPHA_OFFSET; channel += 1) {
+        image.data[to + x + channel] = (pixels[from + x + channel] ?? 0) * unpremultiply;
+      }
+      image.data[to + x + ALPHA_OFFSET] = alpha;
+    }
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = sizePx;
+  canvas.height = sizePx;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("no 2D canvas context to encode a thumbnail with");
+  context.putImageData(image, 0, 0);
+  return canvas.toDataURL("image/png");
 }
 
 const THUMBNAIL_FOV_DEGREES = 30;
@@ -765,10 +886,22 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private studBases = new StudBasisTable();
   private readonly mirroredGeometries = new MirroredGeometries();
   private uploadedStudBases = 0;
-  private materials = new PlasticMaterials(false, 1, this.studLookups);
-  private shellMaterials = new PlasticMaterials(false, 1, this.studLookups);
+  private materials = new PlasticMaterials(false, 1, this.studLookups, false);
+  private shellMaterials = new PlasticMaterials(false, 1, this.studLookups, false);
   private thumbnailStage: Promise<ThumbnailStage> | undefined;
-  private ghostMaterials = new PlasticMaterials(false, GHOST_OPACITY, this.studLookups);
+  private readonly ghostEmissive = (own: Node<"vec3">): Node<"vec3"> =>
+    mix(
+      own,
+      vec3(PAST_STAGE_EMISSIVE.r, PAST_STAGE_EMISSIVE.g, PAST_STAGE_EMISSIVE.b),
+      this.ground.beyondStage(),
+    );
+  private ghostMaterials = new PlasticMaterials(
+    false,
+    GHOST_OPACITY,
+    this.studLookups,
+    false,
+    this.ghostEmissive,
+  );
   private look: LookSettings = {
     plastic: false,
     gtao: false,
@@ -909,13 +1042,16 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     renderer.setOpaqueSort(opaqueSort);
     renderer.setTransparentSort(transparentSort);
     this.look = config.look;
-    this.materials = new PlasticMaterials(config.look.plastic, 1, this.studLookups);
-    this.shellMaterials = new PlasticMaterials(config.look.plastic, 1, this.studLookups);
+    const gBuffer = drawsGBuffer(config.look);
+    this.materials = new PlasticMaterials(config.look.plastic, 1, this.studLookups, gBuffer);
+    this.shellMaterials = new PlasticMaterials(config.look.plastic, 1, this.studLookups, gBuffer);
     const ghostTint = this.ghostMaterials.tint;
     this.ghostMaterials = new PlasticMaterials(
       config.look.plastic,
       GHOST_OPACITY,
       this.studLookups,
+      gBuffer,
+      this.ghostEmissive,
     );
     this.ghostMaterials.tint = ghostTint;
     this.scene.background = new Color(SKY_COLOR);
@@ -1087,6 +1223,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.clearChunks();
     this.studBases = new StudBasisTable();
     this.uploadedStudBases = 0;
+    for (const node of this.farModelList) disposeDescendants(node.group);
     this.farModelHolders.clear();
     this.farModelNodes.clear();
     this.farModelPlacements.clear();
@@ -1447,6 +1584,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.ghostModel = model;
     this.changed = true;
     this.holdStreets(model && !glyphs ? (sides?.streets ?? null) : null);
+    this.ground.showExtent(model !== null);
     if (model && glyphs) this.plan.holdGlyphs(model, glyphs);
     else if (model) this.plan.hold(planSprite ?? null, sides ?? null);
     else this.plan.hold(null);
@@ -1671,9 +1809,9 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     }
   }
 
-  private tableMaterial(srgb: number): MeshStandardNodeMaterial {
-    const material = new MeshStandardNodeMaterial({ roughness: 0.8 });
-    material.colorNode = this.ground.griddedTop(srgb);
+  private planTableMaterial(srgb: number): MeshBasicNodeMaterial {
+    const material = new MeshBasicNodeMaterial({ depthTest: false, depthWrite: false });
+    material.colorNode = this.ground.planTableTop(srgb);
     return material;
   }
 
@@ -1686,9 +1824,18 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     const floorMaterial = new MeshStandardNodeMaterial({
       color: overlay.active ? FLOOR_COLOR : INACTIVE_FLOOR_COLOR,
       roughness: 1,
+      depthTest: false,
+      depthWrite: false,
     });
     for (const floor of overlay.floors) {
-      group.add(boxMesh({ ...floor, minY: floor.minY - FLOOR_THICKNESS_LDU }, x, z, floorMaterial));
+      const slab = boxMesh(
+        { ...floor, minY: floor.minY - FLOOR_THICKNESS_LDU },
+        x,
+        z,
+        floorMaterial,
+      );
+      slab.renderOrder = ROOM_FLOOR_RENDER_ORDER;
+      group.add(slab);
     }
     const outlineY = room.maxY + GRID_LIFT_LDU;
     const w = room.maxX - x;
@@ -1724,12 +1871,12 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
         ROOM_OUTLINE_COLOR,
       ),
     );
-    const tableMaterials = new Map<number, MeshStandardNodeMaterial>();
+    const tableMaterials = new Map<number, MeshBasicNodeMaterial>();
     for (const table of overlay.tables) {
       const srgb = table.srgb ?? TABLE_COLOR;
-      const material = tableMaterials.get(srgb) ?? this.tableMaterial(srgb);
+      const material = tableMaterials.get(srgb) ?? this.planTableMaterial(srgb);
       tableMaterials.set(srgb, material);
-      group.add(boxMesh(table, x, z, material));
+      group.add(planTableTop(table, x, z, material), planTableEdge(table, x, z, srgb));
     }
     const obstacleMaterial = translucent(OBSTACLE_COLOR, OBSTACLE_OPACITY);
     for (const obstacle of overlay.obstacles) group.add(boxMesh(obstacle, x, z, obstacleMaterial));
@@ -1781,7 +1928,10 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   ): Anchored[] {
     for (let i = boxes.length; i < shown.length; i++) {
       const extra = shown[i];
-      if (extra) group.remove(extra.object);
+      if (!extra) continue;
+      group.remove(extra.object);
+      extra.object.dispose();
+      disposeDescendants(extra.object);
     }
     return boxes.map((box, i) => {
       const reused = shown[i]?.object;
@@ -2439,9 +2589,14 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     return this.rebases;
   }
 
+  async prepareThumbnails(): Promise<void> {
+    await (this.thumbnailStage ??= this.createThumbnailStage());
+  }
+
   async renderThumbnail({ model, box, sizePx }: ThumbnailRequest): Promise<string> {
     const stage = await (this.thumbnailStage ??= this.createThumbnailStage());
-    stage.renderer.setSize(sizePx, sizePx, false);
+    const { renderer, scene, camera } = stage;
+    renderer.setSize(sizePx, sizePx, false);
     const group = new Group();
     const page = this.pageFor(model);
     this.addNearInstances(group, page, stage.materials);
@@ -2450,21 +2605,29 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       -(box.minY + box.maxY) / 2,
       -(box.minZ + box.maxZ) / 2,
     );
-    stage.scene.add(group);
+    scene.add(group);
     const radius = Math.hypot(box.maxX - box.minX, box.maxY - box.minY, box.maxZ - box.minZ) / 2;
     const distance =
       (radius * THUMBNAIL_MARGIN) / Math.sin((THUMBNAIL_FOV_DEGREES * Math.PI) / 360);
-    const { camera } = stage;
     camera.position.copy(THUMBNAIL_VIEW).multiplyScalar(distance);
     camera.near = Math.max(1, distance - radius * THUMBNAIL_DEPTH_SLACK);
     camera.far = distance + radius * THUMBNAIL_DEPTH_SLACK;
     camera.lookAt(0, 0, 0);
     camera.updateProjectionMatrix();
-    stage.renderer.render(stage.scene, camera);
-    const url = stage.canvas.toDataURL("image/png");
-    stage.scene.remove(group);
-    disposeInstancedChildren(group);
-    return url;
+    const target = thumbnailTarget(stage, sizePx);
+    renderer.setOutputRenderTarget(target);
+    try {
+      await renderer.compileAsync(scene, camera);
+      renderer.render(scene, camera);
+      return thumbnailPng(
+        await renderer.readRenderTargetPixelsAsync(target, 0, 0, sizePx, sizePx),
+        sizePx,
+      );
+    } finally {
+      renderer.setOutputRenderTarget(null);
+      scene.remove(group);
+      disposeInstancedChildren(group);
+    }
   }
 
   private async createThumbnailStage(): Promise<ThumbnailStage> {
@@ -2474,7 +2637,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     renderer.setPixelRatio(1);
     renderer.setClearColor(0x000000, 0);
     const scene = new Scene();
-    const materials = new PlasticMaterials(this.look.plastic, 1, this.studLookups);
+    const materials = new PlasticMaterials(this.look.plastic, 1, this.studLookups, false);
     const sun = new DirectionalLight(
       0xffffff,
       this.look.plastic ? PLASTIC_SUN_INTENSITY : SUN_INTENSITY,
@@ -2491,7 +2654,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       scene.add(new HemisphereLight(SKY_COLOR, GROUND_BOUNCE_COLOR, HEMISPHERE_INTENSITY));
     }
     const camera = new PerspectiveCamera(THUMBNAIL_FOV_DEGREES, 1, 1, CAMERA_FAR_LDU);
-    return { canvas, renderer, scene, camera, materials };
+    return { renderer, scene, camera, materials, targets: new Map() };
   }
 
   resize(width: number, height: number): void {
@@ -2517,6 +2680,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     const existing = this.farModelNodes.get(id);
     if (existing) {
       this.farModelHolders.remove(existing.group);
+      disposeDescendants(existing.group);
       this.farModelNodes.delete(id);
       this.farModelList = this.farModelList.filter((node) => node !== existing);
     }
