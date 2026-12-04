@@ -58,6 +58,8 @@ import {
   footprintOutline,
   regionHolds,
   outlineContains,
+  prepareInsertions,
+  prepareTurnSequences,
   trackInsertions,
   type InsertionEnds,
   type TrackInsertion,
@@ -1772,6 +1774,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   setSmart(on: boolean): void {
+    if (on) {
+      prepareTurnSequences(this.active.kit);
+      if (!this.smartOn) prepareInsertions(this.graph, this.combined);
+    }
     this.smartOn = on;
   }
 
@@ -1815,6 +1821,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   private smartRun({ canLift, thirdParty }: SmartDragOptions): SmartRun {
+    prepareTurnSequences(this.active.kit);
     return new SmartRun(
       this.active.router,
       this.active.outlines,
@@ -3209,11 +3216,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private appended(entries: ReadonlyArray<Placed>, replaces: Replacements): TrackChange {
     const lifted = [...new Set(replaces.pieces)].toSorted((a, b) => a - b);
     const lift = lifted.map((p) => this.laidPiece(p));
-    const first = this.layout.count - lift.length;
+    const count = this.layout.count;
     return {
       lift,
       lay: entries.map((entry, i) => ({
-        index: first + i,
+        index: lifted[i] ?? count + i - lifted.length,
         piece: entry.part.catalogIndex,
         pose: entry.placement,
         yPlates: entry.yPlates,
@@ -4071,6 +4078,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       this.placementEnds.of(this.placements.at(p), this.combined.pieces),
     );
     this.graph = TrackGraph.fromEnds(this.combined, ends);
+    if (this.smartOn) prepareInsertions(this.graph, this.combined);
     const world: TrackEnd[] = [];
     const inRunFrames: TrackEnd[] = [];
     const owners: number[] = [];
