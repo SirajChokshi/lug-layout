@@ -11,19 +11,21 @@ import {
   type PlacementChoice,
   type PlacementWindow,
 } from "../connect/placement-search.ts";
-import { CursorPick, RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
-import type { Placeable } from "./placeable.ts";
-import type {
-  AssistNeighbourhood,
-  CarriedTrackJoins,
-  HoverMateCount,
-  HoverRefusalHit,
-  MagnetOffset,
-  PlacedModelView,
-  PlacementHover,
-  PlacementMode,
-} from "./placement-hover.ts";
-import { refusalText } from "./placement-hover-view.ts";
+import { CursorPick, RESTS_ON_TABLE_Y_PLATES } from "../edit/cursor-pick.ts";
+import type { Placeable } from "../edit/placeable.ts";
+import {
+  NO_CARRIED_TRACK_JOINS,
+  type AssistNeighbourhood,
+  type CarriedTrackJoins,
+  type HoverMateCount,
+  type HoverRefusalHit,
+  type MagnetOffset,
+  type PlacedModelView,
+  type PlacementHover,
+  type PlacementMode,
+} from "../edit/placement-hover.ts";
+import { refusalText } from "../edit/placement-hover-view.ts";
+import { searchWindow, type GestureInput } from "./gesture-input.ts";
 
 export interface Connected {
   readonly model: ModelConnectors;
@@ -33,11 +35,22 @@ export interface Connected {
   readonly studs: StudSolids;
 }
 
-export interface AssistTarget {
+export interface HeldItem {
+  readonly kind: "item";
   readonly placeable: Placeable;
   readonly connected: Connected;
   readonly mode: PlacementMode;
 }
+
+export interface MovedGroup {
+  readonly kind: "group";
+  readonly placeable: Placeable;
+  readonly connected: Connected;
+  readonly mode: PlacementMode;
+  readonly withheld: ReadonlySet<number>;
+}
+
+export type PlacementSubject = HeldItem | MovedGroup;
 
 export interface LiftOffer {
   readonly pose: LatticePose;
@@ -45,12 +58,18 @@ export interface LiftOffer {
   readonly withheld: string | null;
 }
 
+export interface GroupVerdict<Group> {
+  readonly pose: LatticePose;
+  readonly refusal: string | null;
+  readonly group: Group;
+}
+
 export interface KeptJoints {
   readonly connectorJoints: number;
   readonly trackJoins: number;
 }
 
-export interface AssistHost {
+export interface PlacementHost<Group> {
   mateCounts(report: MateReport, held: ModelConnectors): ReadonlyArray<HoverMateCount>;
   refusalHit(overlap: OverlapHit): HoverRefusalHit | null;
   heldPoseRefusal(placeable: Placeable, pose: LatticePose): string | null;
@@ -70,28 +89,35 @@ export interface AssistHost {
     window: PlacementWindow,
     pose: LatticePose,
   ): LiftOffer;
+  groupAt(pose: LatticePose): GroupVerdict<Group>;
   neighbourhood(): AssistNeighbourhood;
   showGhost(pose: LatticePose): void;
 }
 
-export type AssistPhase = "idle" | "held" | "held-due" | "turn-next" | "turn";
-export type AssistSlice = "pointer" | "frame" | "between" | "commit";
-export type AssistFrameOutcome = "quiet" | "published" | "restart";
+export type QueryPhase = "idle" | "held" | "held-due" | "turn-next" | "turn";
+export type QuerySlice = "pointer" | "frame" | "between" | "commit";
+export type QueryFrameOutcome = "quiet" | "published" | "restart";
 type HeldStage = "provisional" | "held" | "final";
 type TurnMates = Pick<PlacementHover, "turnMates" | "turnJoints">;
 
-const ASSIST_SLICE_MS = 6;
-const ASSIST_FRAME_BUDGET_MS = 14;
-const ASSIST_UNIT_ALLOWANCE_MS = 2;
-const ASSIST_MIN_FRAME_SLICE_MS = 3;
+const SLICE_MS = 6;
+const FRAME_BUDGET_MS = 14;
+const UNIT_ALLOWANCE_MS = 2;
+const MIN_FRAME_SLICE_MS = 3;
 const NEXT_TURN = 1;
 const EVERY_TURN = 4;
 const NO_MATES: ReadonlyArray<HoverMateCount> = [];
 const NO_LIFTS: ReadonlyArray<PlacedModelView> = [];
 const NO_TURN_MATES: TurnMates = { turnMates: NO_MATES, turnJoints: 0 };
+const NOTHING_WITHHELD: ReadonlySet<number> = new Set();
+
+function withheldOf(subject: PlacementSubject): ReadonlySet<number> {
+  return subject.kind === "group" ? subject.withheld : NOTHING_WITHHELD;
+}
 
 class HoverCell {
   private placeable: Placeable | null = null;
+  private withheld: ReadonlySet<number> = NOTHING_WITHHELD;
   private x = 0;
   private z = 0;
   private yPlates = 0;
@@ -101,35 +127,35 @@ class HoverCell {
   private revision = -1;
 
   holds(
-    placeable: Placeable,
+    subject: PlacementSubject,
     pick: CursorPick,
-    mode: PlacementMode,
     search: Pick<IPlacementSearch, "revision">,
   ): boolean {
     return (
-      placeable === this.placeable &&
+      subject.placeable === this.placeable &&
+      withheldOf(subject) === this.withheld &&
       pick.x === this.x &&
       pick.z === this.z &&
       pick.yPlates === this.yPlates &&
       pick.rot === this.rot &&
-      mode === this.mode &&
+      subject.mode === this.mode &&
       pick.radiusLdu === this.radiusLdu &&
       search.revision() === this.revision
     );
   }
 
   keep(
-    placeable: Placeable,
+    subject: PlacementSubject,
     pick: CursorPick,
-    mode: PlacementMode,
     search: Pick<IPlacementSearch, "revision">,
   ): void {
-    this.placeable = placeable;
+    this.placeable = subject.placeable;
+    this.withheld = withheldOf(subject);
     this.x = pick.x;
     this.z = pick.z;
     this.yPlates = pick.yPlates;
     this.rot = pick.rot;
-    this.mode = mode;
+    this.mode = subject.mode;
     this.radiusLdu = pick.radiusLdu;
     this.revision = search.revision();
   }
@@ -141,22 +167,22 @@ class HoverCell {
 
 function frameSliceDeadlineMs(frameStartMs: number): number {
   const sliceStartMs = performance.now();
-  const left = ASSIST_FRAME_BUDGET_MS - ASSIST_UNIT_ALLOWANCE_MS - (sliceStartMs - frameStartMs);
-  return sliceStartMs + Math.min(ASSIST_SLICE_MS, Math.max(ASSIST_MIN_FRAME_SLICE_MS, left));
+  const left = FRAME_BUDGET_MS - UNIT_ALLOWANCE_MS - (sliceStartMs - frameStartMs);
+  return sliceStartMs + Math.min(SLICE_MS, Math.max(MIN_FRAME_SLICE_MS, left));
 }
 
-function sliceDeadlineMs(slice: AssistSlice, startedMs: number): number {
+function sliceDeadlineMs(slice: QuerySlice, startedMs: number): number {
   switch (slice) {
     case "pointer":
     case "between":
-      return startedMs + ASSIST_SLICE_MS;
+      return startedMs + SLICE_MS;
     case "frame":
       return frameSliceDeadlineMs(startedMs);
     case "commit":
       return Number.POSITIVE_INFINITY;
     default: {
       const unhandled: never = slice;
-      throw new Error(`unhandled assist slice ${String(unhandled)}`);
+      throw new Error(`unhandled query slice ${String(unhandled)}`);
     }
   }
 }
@@ -169,10 +195,20 @@ function magnetOffset(cursor: CursorPick, pose: LatticePose): MagnetOffset {
   return { dxLdu, dzLdu, dyPlates, distanceLdu: Math.hypot(dxLdu, dzLdu, dyLdu) };
 }
 
-export class AssistSession {
-  private phase: AssistPhase = "idle";
+function atCursor(cursor: CursorPick, pose: LatticePose): boolean {
+  return (
+    cursor.x === pose.x &&
+    cursor.z === pose.z &&
+    cursor.yPlates === pose.yPlates &&
+    cursor.rot === pose.rot
+  );
+}
+
+export class PlacementQuery<Group> {
+  private phase: QueryPhase = "idle";
   private ticket = SETTLED_AT_ONCE;
-  private target: AssistTarget | null = null;
+  private subject: PlacementSubject | null = null;
+  private readonly window = new CursorPick();
   private readonly pick = new CursorPick();
   private readonly choice = placementChoice();
   private readonly turnChoice = placementChoice();
@@ -183,6 +219,7 @@ export class AssistSession {
   private lastPublishMs = 0;
   private revision = -1;
   private shown: PlacementHover | null = null;
+  private shownGroup: Group | null = null;
   private shownRefusal: string | null = null;
   private shownShapesWait = false;
   private shownYPlates = RESTS_ON_TABLE_Y_PLATES;
@@ -190,11 +227,15 @@ export class AssistSession {
 
   constructor(
     private readonly search: IPlacementSearch,
-    private readonly host: AssistHost,
+    private readonly host: PlacementHost<Group>,
   ) {}
 
   get placement(): PlacementHover | null {
     return this.shown;
+  }
+
+  get group(): Group | null {
+    return this.shownGroup;
   }
 
   get refusal(): string | null {
@@ -218,37 +259,24 @@ export class AssistSession {
     return shown !== null && shown.turnSettled && shown.turnBlocksSnap ? this.snapRot : null;
   }
 
-  aim(target: AssistTarget, pick: CursorPick, startedMs: number): void {
-    if (
-      this.shown &&
-      !this.shownShapesWait &&
-      this.cell.holds(target.placeable, pick, target.mode, this.search)
-    ) {
+  propose(subject: PlacementSubject, input: GestureInput, startedMs: number): void {
+    const window = this.window;
+    searchWindow(input, window);
+    if (this.shown && !this.shownShapesWait && this.cell.holds(subject, window, this.search)) {
       return;
     }
     this.drop();
-    this.pick.copy(pick);
-    this.target = target;
+    this.pick.copy(window);
+    this.subject = subject;
     this.phase = "held";
-    const { model, volumes, boxes, technic, studs } = target.connected;
-    this.ticket = this.search.begin(
-      model,
-      volumes,
-      boxes,
-      technic,
-      studs,
-      this.pick,
-      RESTS_ON_TABLE_Y_PLATES,
-      null,
-      this.choice,
-    );
-    this.cell.keep(target.placeable, pick, target.mode, this.search);
+    this.ticket = this.begin(subject, this.choice);
+    this.cell.keep(subject, window, this.search);
     this.revision = this.search.revision();
     this.sliceSinceFrame = true;
-    if (!this.continue(startedMs, "pointer")) this.publish(target, "provisional");
+    if (!this.continue(startedMs, "pointer")) this.publish(subject, "provisional");
   }
 
-  frame(startMs: number): AssistFrameOutcome {
+  frame(startMs: number): QueryFrameOutcome {
     const sliced = this.sliceSinceFrame;
     this.sliceSinceFrame = false;
     if (sliced || this.idle()) return "quiet";
@@ -256,14 +284,10 @@ export class AssistSession {
     return this.idle() ? "restart" : "quiet";
   }
 
-  between(startMs: number): AssistFrameOutcome {
+  between(startMs: number): QueryFrameOutcome {
     if (this.idle()) return "quiet";
     if (this.continue(startMs, "between")) return "published";
     return this.idle() ? "restart" : "quiet";
-  }
-
-  private idle(): boolean {
-    return this.phase === "idle";
   }
 
   commit(): void {
@@ -273,6 +297,7 @@ export class AssistSession {
   cancel(): void {
     this.drop();
     this.shown = null;
+    this.shownGroup = null;
     this.shownRefusal = null;
   }
 
@@ -280,19 +305,46 @@ export class AssistSession {
     this.drop();
     this.cell.forget();
     this.shown = null;
+    this.shownGroup = null;
   }
 
-  private continue(startedMs: number, slice: AssistSlice): boolean {
-    const target = this.target;
-    if (!target) return false;
+  private idle(): boolean {
+    return this.phase === "idle";
+  }
+
+  private withoutWithheld<T>(subject: PlacementSubject, during: () => T): T {
+    const withheld = withheldOf(subject);
+    return withheld.size === 0 ? during() : this.search.withdrawn(withheld, during);
+  }
+
+  private begin(subject: PlacementSubject, out: ReturnType<typeof placementChoice>): number {
+    const { model, volumes, boxes, technic, studs } = subject.connected;
+    return this.withoutWithheld(subject, () =>
+      this.search.begin(
+        model,
+        volumes,
+        boxes,
+        technic,
+        studs,
+        this.pick,
+        RESTS_ON_TABLE_Y_PLATES,
+        null,
+        out,
+      ),
+    );
+  }
+
+  private continue(startedMs: number, slice: QuerySlice): boolean {
+    const subject = this.subject;
+    if (!subject) return false;
     const deadline = sliceDeadlineMs(slice, startedMs);
     let published = false;
     if (this.phase === "held") {
-      if (!this.advance(deadline)) return false;
+      if (!this.advance(subject, deadline)) return false;
       this.phase = "held-due";
       if (
         slice === "frame" &&
-        performance.now() - startedMs + this.lastPublishMs > ASSIST_FRAME_BUDGET_MS
+        performance.now() - startedMs + this.lastPublishMs > FRAME_BUDGET_MS
       ) {
         return false;
       }
@@ -303,45 +355,30 @@ export class AssistSession {
         this.cell.forget();
         return false;
       }
-      if (this.choice.accepted && this.choice.votes > 0) {
+      if (subject.kind === "group" || (this.choice.accepted && this.choice.votes > 0)) {
         this.drop();
-        this.publish(target, "final");
+        this.publish(subject, "final");
         return true;
       }
-      this.publish(target, "held");
+      this.publish(subject, "held");
       this.phase = "turn-next";
       published = true;
     }
     if (slice === "commit") return published;
     if (this.phase === "turn-next") {
       if (performance.now() >= deadline) return published;
-      this.beginTurnProbe(target.connected);
+      this.phase = "turn";
+      this.pick.turns = EVERY_TURN;
+      this.pick.firstTurn = NEXT_TURN;
+      this.ticket = this.begin(subject, this.turnChoice);
     }
-    if (!this.advance(deadline)) return published;
+    if (!this.advance(subject, deadline)) return published;
     this.settleTurn();
     return true;
   }
 
-  private beginTurnProbe(connected: Connected): void {
-    this.pick.turns = EVERY_TURN;
-    this.pick.firstTurn = NEXT_TURN;
-    this.phase = "turn";
-    const { model, volumes, boxes, technic, studs } = connected;
-    this.ticket = this.search.begin(
-      model,
-      volumes,
-      boxes,
-      technic,
-      studs,
-      this.pick,
-      RESTS_ON_TABLE_Y_PLATES,
-      null,
-      this.turnChoice,
-    );
-  }
-
   private settleTurn(): void {
-    const connected = this.target?.connected;
+    const connected = this.subject?.connected;
     const turned = this.turnChoice;
     const turnBlocksSnap = turned.accepted && turned.votes > 0 && turned.rot !== this.pick.rot;
     this.snapRot = turned.rot;
@@ -356,9 +393,10 @@ export class AssistSession {
     };
   }
 
-  private advance(deadlineMs: number): boolean {
+  private advance(subject: PlacementSubject, deadlineMs: number): boolean {
     if (this.ticket === SETTLED_AT_ONCE) return true;
-    const step = this.search.advance(this.ticket, deadlineMs);
+    const ticket = this.ticket;
+    const step = this.withoutWithheld(subject, () => this.search.advance(ticket, deadlineMs));
     switch (step) {
       case "running":
         return false;
@@ -381,7 +419,7 @@ export class AssistSession {
     if (this.ticket !== SETTLED_AT_ONCE) this.search.cancel();
     this.ticket = SETTLED_AT_ONCE;
     this.phase = "idle";
-    this.target = null;
+    this.subject = null;
   }
 
   private turnMates(connected: Connected): TurnMates {
@@ -397,11 +435,26 @@ export class AssistSession {
     };
   }
 
-  private publish(target: AssistTarget, stage: HeldStage): void {
+  private publish(subject: PlacementSubject, stage: HeldStage): void {
+    switch (subject.kind) {
+      case "item":
+        this.publishItem(subject, stage);
+        return;
+      case "group":
+        this.publishGroup(subject, stage);
+        return;
+      default: {
+        const unhandled: never = subject;
+        throw new Error(`unhandled placement subject ${String(unhandled)}`);
+      }
+    }
+  }
+
+  private publishItem(subject: HeldItem, stage: HeldStage): void {
     const startedMs = performance.now();
-    const moved = this.show(target, stage, this.choice);
+    const moved = this.show(subject, stage, this.choice);
     if (moved && !moved.accepted && !this.shownShapesWait) {
-      const { model, volumes, boxes, technic, studs } = target.connected;
+      const { model, volumes, boxes, technic, studs } = subject.connected;
       this.search.check(
         model,
         volumes,
@@ -412,14 +465,14 @@ export class AssistSession {
         RESTS_ON_TABLE_Y_PLATES,
         this.atPick,
       );
-      this.show(target, stage, this.atPick);
+      this.show(subject, stage, this.atPick);
     }
     if (this.shown) this.host.showGhost(this.shown.pose);
     this.lastPublishMs = performance.now() - startedMs;
   }
 
   private show(
-    { placeable, connected, mode }: AssistTarget,
+    { placeable, connected, mode }: HeldItem,
     stage: HeldStage,
     choice: PlacementChoice,
   ): PlacementHover | null {
@@ -456,6 +509,7 @@ export class AssistSession {
     const shapesWait = joining === null && offeredWaits;
     this.shownShapesWait = shapesWait;
     this.shownYPlates = pose.yPlates;
+    this.shownGroup = null;
     const shown: PlacementHover = {
       pose,
       accepted: joining !== null || lifting || (choice.accepted && blocked === null),
@@ -481,6 +535,55 @@ export class AssistSession {
         ? null
         : this.refusalOf(placeable, choice, blocked, hit, offer?.withheld ?? null);
     return shown.magnetised ? shown : null;
+  }
+
+  private publishGroup(subject: MovedGroup, stage: HeldStage): void {
+    const { connected, mode } = subject;
+    const startedMs = performance.now();
+    const choice = this.choice;
+    const cursor = this.pick;
+    const chosen = { x: choice.x, z: choice.z, yPlates: choice.yPlates, rot: choice.rot };
+    let verdict = this.host.groupAt(chosen);
+    if (verdict.refusal !== null && !atCursor(cursor, chosen)) {
+      verdict = this.host.groupAt({
+        x: cursor.x,
+        z: cursor.z,
+        yPlates: cursor.yPlates,
+        rot: cursor.rot,
+      });
+    }
+    const { pose } = verdict;
+    const magnet = magnetOffset(cursor, pose);
+    this.withoutWithheld(subject, () => this.search.evaluate(connected.model, pose, this.mates));
+    const mates = this.host.mateCounts(this.mates, connected.model);
+    const joints = this.mates.jointCount;
+    const restsOn = this.withoutWithheld(subject, () => this.host.restsOn(connected, pose));
+    const settled = stage !== "provisional";
+    this.shownShapesWait = false;
+    this.shownYPlates = pose.yPlates;
+    this.shownGroup = verdict.group;
+    this.shown = {
+      pose,
+      accepted: verdict.refusal === null,
+      hit: null,
+      mates,
+      joints,
+      lifted: pose.yPlates > RESTS_ON_TABLE_Y_PLATES,
+      restsOn,
+      lifts: NO_LIFTS,
+      turnBlocksSnap: false,
+      ...NO_TURN_MATES,
+      mode,
+      magnetised: magnet.distanceLdu > 0,
+      magnet,
+      assistNeighbourhood: this.host.neighbourhood(),
+      settled,
+      turnSettled: settled,
+      ...NO_CARRIED_TRACK_JOINS,
+    };
+    this.shownRefusal = verdict.refusal;
+    this.host.showGhost(pose);
+    this.lastPublishMs = performance.now() - startedMs;
   }
 
   private refusalOf(

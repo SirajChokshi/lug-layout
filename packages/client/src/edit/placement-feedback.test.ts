@@ -511,7 +511,7 @@ function holdingGroup(refusal: string | null): PlacementView {
   return {
     ...hover({ magnetised: true, mates: [mate(TECHNIC_HOLE, [FRICTION_PIN], 2, [PINNED])] }),
     mode: "select",
-    gesture: { kind: "move", refusal },
+    gesture: { kind: "move", refusal, placement: null, leaves: [] },
   };
 }
 
