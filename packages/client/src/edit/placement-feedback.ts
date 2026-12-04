@@ -767,18 +767,20 @@ const NOT_JOINED: JoinsFeedback = {
   lines: [line("joints", "Not joined to anything beside it")],
 };
 
+function joinsTone(seam: SeamView, joinedAny: boolean): JoinsTone {
+  if (partlyJoined(seam)) return "partial";
+  return joinedAny ? "mates" : "none";
+}
+
 export function joinsFeedback({ mates, joints, seam }: SelectionJoinsView): JoinsFeedback {
   const kindLines = mateLines(joined(mates));
   const track = trackLine(seam);
   const detail = [...(track ? [track] : []), ...seamLines(seam)];
-  if (kindLines.length === 0 && trackJoinCount(seam) === 0) {
-    return detail.length === 0
-      ? NOT_JOINED
-      : { tone: "none", lines: [...NOT_JOINED.lines, ...detail] };
+  const joinedAny = kindLines.length > 0 || trackJoinCount(seam) > 0;
+  const tone = joinsTone(seam, joinedAny);
+  if (!joinedAny) {
+    return detail.length === 0 ? NOT_JOINED : { tone, lines: [...NOT_JOINED.lines, ...detail] };
   }
   const lead = kindLines.length > 1 ? [line("joints", jointsText(joints))] : [];
-  return {
-    tone: partlyJoined(seam) ? "partial" : "mates",
-    lines: [...lead, ...kindLines, ...detail],
-  };
+  return { tone, lines: [...lead, ...kindLines, ...detail] };
 }

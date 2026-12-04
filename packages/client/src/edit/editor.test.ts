@@ -9353,11 +9353,16 @@ it("grades my MILS modules held beside a placed straight by what meets at the se
 }, 120_000);
 
 function selectedJoins(editor: IEditor): ReadonlyArray<string> {
-  const joins = editor.snapshot().selectionJoins;
-  return joins ? joinsFeedback(joins).lines.map(lineText) : [];
+  return selectedJoinsBlock(editor).lines;
 }
 
-it("says what a selected model is joined to, from the same mates the ghost reads: Market Street alone and then pinned to the Corner Garage, my MILS straight copy flush with its track joined, and my two-line track module pinned with its track missing", async () => {
+function selectedJoinsBlock(editor: IEditor) {
+  const joins = editor.snapshot().selectionJoins;
+  const feedback = joins ? joinsFeedback(joins) : null;
+  return { tone: feedback?.tone ?? null, lines: feedback?.lines.map(lineText) ?? [] };
+}
+
+it("says what a selected model is joined to, from the same mates the ghost reads, its block amber for every seam warning: Market Street alone and then pinned to the Corner Garage, my MILS straight copy flush with its track joined, my two-line track module pinned with its track missing, and a straight copy placed 4 studs short whose only issue is its track missing", async () => {
   const { editor, backend } = await startEditor(
     ["10190-1", "10264-1"],
     new BundleDirectoryFetcher(),
@@ -9372,37 +9377,67 @@ it("says what a selected model is joined to, from the same mates the ghost reads
   const place = placer(editor, backend);
   await place("omr:10190-1", 320, 320);
   selectAt(editor, backend, 320, 320);
-  const marketAlone = selectedJoins(editor);
+  const marketAlone = selectedJoinsBlock(editor);
   await place("omr:10264-1", 960, 320);
   selectAt(editor, backend, 320, 320);
-  const marketPinned = selectedJoins(editor);
+  const marketPinned = selectedJoinsBlock(editor);
   const straight = await milsModule(editor, MY_MILS_STRAIGHT);
   const trackModule = await milsModule(editor, MY_FIXED_TRACK_MODULE);
   await place(straight, 320, 1600);
   await place(straight, 960, 1600);
   await place(trackModule, -320, 1640);
   selectAt(editor, backend, 960, 1600);
-  const copy = selectedJoins(editor);
+  const copy = selectedJoinsBlock(editor);
   selectAt(editor, backend, -320, 1640);
-  const pinnedTrackModule = selectedJoins(editor);
+  const pinnedTrackModule = selectedJoinsBlock(editor);
   await place(straight, 1600, 1600);
   selectAt(editor, backend, 960, 1600);
   const copyBetweenTwo = selectedJoins(editor).filter((said) => said.startsWith("track joins"));
+  await place(straight, 320, 2880);
+  await place(straight, 1040, 2880);
+  selectAt(editor, backend, 1040, 2880);
+  const shortCopy = selectedJoinsBlock(editor);
 
-  expect({ marketAlone, marketPinned, copy, pinnedTrackModule, copyBetweenTwo }).toEqual({
-    marketAlone: ["Not joined to anything beside it"],
-    marketPinned: ["2 pin holes on 10264-1 Corner Garage (2019) line up flush, 2 pins go in"],
-    copy: [
-      `2 pin holes line up flush with ${MY_MILS_STRAIGHT}, 2 pins go in`,
-      `track joins at 1 of 2 ends · ${MY_MILS_STRAIGHT}`,
-    ],
-    pinnedTrackModule: [
-      `1 pin hole on ${MY_MILS_STRAIGHT} lines up flush, 1 pin goes in`,
-      "track joins at 0 of 2 ends",
-      `Joins at 1 of 2 places along ${MY_MILS_STRAIGHT}`,
-      `Track misses ${MY_MILS_STRAIGHT}'s track by 6 studs, 4 plates below it`,
-    ],
+  expect({
+    marketAlone,
+    marketPinned,
+    copy,
+    pinnedTrackModule,
+    copyBetweenTwo,
+    shortCopy,
+    poses: posesOf(editor).filter((pose) => pose.endsWith(",2880 y0")),
+  }).toEqual({
+    marketAlone: { tone: "none", lines: ["Not joined to anything beside it"] },
+    marketPinned: {
+      tone: "mates",
+      lines: ["2 pin holes on 10264-1 Corner Garage (2019) line up flush, 2 pins go in"],
+    },
+    copy: {
+      tone: "mates",
+      lines: [
+        `2 pin holes line up flush with ${MY_MILS_STRAIGHT}, 2 pins go in`,
+        `track joins at 1 of 2 ends · ${MY_MILS_STRAIGHT}`,
+      ],
+    },
+    pinnedTrackModule: {
+      tone: "partial",
+      lines: [
+        `1 pin hole on ${MY_MILS_STRAIGHT} lines up flush, 1 pin goes in`,
+        "track joins at 0 of 2 ends",
+        `Joins at 1 of 2 places along ${MY_MILS_STRAIGHT}`,
+        `Track misses ${MY_MILS_STRAIGHT}'s track by 6 studs, 4 plates below it`,
+      ],
+    },
     copyBetweenTwo: [`track joins at 2 of 2 ends · ${MY_MILS_STRAIGHT}`],
+    shortCopy: {
+      tone: "partial",
+      lines: [
+        "Not joined to anything beside it",
+        "track joins at 0 of 2 ends",
+        `Track misses ${MY_MILS_STRAIGHT}'s track by 4 studs`,
+      ],
+    },
+    poses: [`${straight} 1040,2880 y0`, `${straight} 320,2880 y0`],
   });
 }, 180_000);
 
