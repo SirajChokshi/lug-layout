@@ -258,6 +258,12 @@ interface Anchored {
   readonly z: number;
 }
 
+interface MovableAnchor {
+  readonly object: Mesh;
+  x: number;
+  z: number;
+}
+
 function lineSegments(positions: number[], color: number): LineSegments {
   const geometry = new LineGeometry();
   geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
@@ -900,7 +906,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       opacity: GHOST_HIT_OPACITY,
     }),
   );
-  private ghostHitAnchor: Anchored = { object: this.ghostHit, x: 0, z: 0 };
+  private readonly ghostHitAnchor: MovableAnchor = { object: this.ghostHit, x: 0, z: 0 };
   private ghostHitShown = false;
   private readonly ghostOutline = new LineSegments(
     new EdgesGeometry(new BoxGeometry(1, 1, 1)),
@@ -1633,11 +1639,8 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     if (box) {
       this.ghostHit.scale.set(box.maxX - box.minX, box.maxY - box.minY, box.maxZ - box.minZ);
       this.ghostHit.position.y = (box.minY + box.maxY) / 2;
-      this.ghostHitAnchor = {
-        object: this.ghostHit,
-        x: (box.minX + box.maxX) / 2,
-        z: (box.minZ + box.maxZ) / 2,
-      };
+      this.ghostHitAnchor.x = (box.minX + box.maxX) / 2;
+      this.ghostHitAnchor.z = (box.minZ + box.maxZ) / 2;
       this.positionAnchored(this.ghostHitAnchor);
     }
     this.showGhostHit();
