@@ -226,7 +226,7 @@ interface NativeOutcome {
   } | null;
 }
 
-interface NativeInterlock {
+interface NativeCurveInterlock {
   readonly face: string;
   readonly bandsIdentify: boolean;
 }
@@ -273,7 +273,7 @@ interface NativeCatalog {
       readonly part: string;
       readonly curve: NativeCurve | null;
       readonly outcome: NativeOutcome;
-      readonly interlock: NativeInterlock;
+      readonly interlock: NativeCurveInterlock;
     }>;
   }>;
   readonly systems: NativeSystems;
@@ -339,7 +339,7 @@ function systemsReport(native: NativeSystems): TrackSystemsReport {
   };
 }
 
-function vendorSystem(source: MeasuredCurveSource, interlock: NativeInterlock): string {
+function vendorSystem(source: MeasuredCurveSource, interlock: NativeCurveInterlock): string {
   const bands = interlock.bandsIdentify
     ? ""
     : ", and its rail bands identify with no official end's";
@@ -578,7 +578,7 @@ function measuredReport(
   part: string,
   curve: NativeCurve | null,
   outcome: NativeOutcome,
-  interlock: NativeInterlock,
+  interlock: NativeCurveInterlock,
 ): MeasuredCurveReport {
   return {
     part,

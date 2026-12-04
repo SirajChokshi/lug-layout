@@ -22,7 +22,7 @@ function planSheetSvg(sheet: PlanSheet): string {
   const document = composer.compose(sheet, { kind: "whole" }, WHOLE_PLAN_SELECTION);
   const [page] = document.pages;
   if (!page || document.pages.length !== 1) throw new Error("a whole sheet is one page");
-  return writer.pageSvg(page, sheet.name);
+  return writer.pageSvg(page, { title: sheet.name });
 }
 
 const ORIGIN_X = -1280;

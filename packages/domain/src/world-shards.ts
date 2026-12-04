@@ -80,6 +80,10 @@ export class DirtyShards {
     this.dirty.set(shardName(superChunk), superChunk);
   }
 
+  touchShards(superChunks: Iterable<SuperChunk>): void {
+    for (const superChunk of superChunks) this.dirty.set(shardName(superChunk), superChunk);
+  }
+
   touchTrack(track: ReadonlyArray<TrackRecordV2>): void {
     for (const piece of track) {
       const superChunk = superChunkOfTrack(piece.position);
