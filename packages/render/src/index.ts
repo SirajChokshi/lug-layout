@@ -3,6 +3,7 @@ export type {
   MarkerKind,
   BackendInfo,
   BufferMemory,
+  CapturedPicture,
   ChunkInstances,
   ChunkTier,
   FarModelPlacement,
@@ -19,7 +20,7 @@ export type {
   GuideKind,
   GuideSegment,
   ISceneBackend,
-  IThumbnailRenderer,
+  IShowcaseRenderer,
   LdrawColor,
   LookFeature,
   LookSettings,
@@ -28,6 +29,8 @@ export type {
   NotePath,
   NoteShapes,
   PartMeshUpdate,
+  PaletteColors,
+  PaletteFinish,
   PaletteLevel,
   PartPalette,
   PlanOverlay,
@@ -37,13 +40,13 @@ export type {
   StudInstances,
   TrackEndKind,
   TrackEndMarker,
-  ThumbnailRequest,
   WorldBox,
 } from "./scene-backend.ts";
 export {
   CAMERA_FOV_DEGREES,
   COLOR_CHANNELS,
   DEFAULT_LOOK_FEATURES,
+  finishIndexOf,
   GHOST_PART_HIDDEN,
   GHOST_PART_PLAIN,
   GHOST_PART_REFUSED,
@@ -56,8 +59,18 @@ export {
   PROJECTED_NDC_Y,
   PROJECTION_FLOATS,
   RAY_FLOATS,
+  PERSPECTIVE_VIEW,
   SIDE_MARK_HOLE,
   SIDE_MARK_PIN,
+  VIEW_AT_X,
+  VIEW_AT_Y,
+  VIEW_AT_Z,
+  VIEW_EYE_X,
+  VIEW_EYE_Y,
+  VIEW_EYE_Z,
+  VIEW_FLOATS,
+  VIEW_PLAN_HALF_HEIGHT,
+  writePerspectiveView,
 } from "./scene-backend.ts";
 export type { IPlanSceneBackend, PlanInstances, PlanPartLines, PlanSprite } from "./plan-scene.ts";
 export {
@@ -67,5 +80,5 @@ export {
   PLAN_POSE_Y,
   PLAN_POSE_Z,
 } from "./plan-scene.ts";
-export { PLAN_SCENE_BACKEND, SCENE_BACKEND, THUMBNAIL_RENDERER } from "./tokens.ts";
+export { PLAN_SCENE_BACKEND, SCENE_BACKEND, SHOWCASE_RENDERER } from "./tokens.ts";
 export { renderModule } from "./render.module.ts";

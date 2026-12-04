@@ -3,7 +3,7 @@ import { STARTER_SHELF_FILE, StarterShelfV1, starterFilePath } from "@brr/schema
 import { MANIFEST_FILE, decodeWorldManifest } from "@brr/schema/world";
 import { expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { chooseShellMode } from "./editor-page.ts";
+import { chooseShellMode, editStateText } from "./editor-page.ts";
 
 const STARTERS = new URL("../../../apps/web/starters/", import.meta.url);
 export const STARTER_VIEWPORT = { width: 1024, height: 768 } as const;
@@ -62,7 +62,7 @@ async function showStarters(page: Page): Promise<void> {
 
 async function openedWorld(page: Page): Promise<StarterContents> {
   const state: { world: { placements: { refId: ReadonlyArray<number> } } } = JSON.parse(
-    (await page.locator("#edit-state").textContent()) ?? "",
+    await editStateText(page),
   );
   const trackPanel = page.locator("section.track-panel");
   return {
@@ -108,12 +108,11 @@ async function framedAsFitAll(page: Page): Promise<boolean> {
 
 async function runATrain(page: Page): Promise<PlayOffer> {
   const panel = page.locator("section.play-panel");
-  const run = panel.locator('[data-action="play"]');
-  if (!(await run.isEnabled())) {
-    return { ran: false, reason: (await panel.locator("[data-play-refusal]").textContent()) ?? "" };
+  await expect(panel).toHaveAttribute("data-play-status", /^(?:running|empty)$/u);
+  if ((await panel.getAttribute("data-play-status")) === "empty") {
+    return { ran: false, reason: (await panel.locator(".play-empty").textContent()) ?? "" };
   }
-  await run.click();
-  await expect(panel).toHaveAttribute("data-play-status", "running");
+  await expect(panel).toHaveAttribute("data-speed", "0.0");
   for (let press = 0; press < THROTTLE_PRESSES; press++) await page.keyboard.press("]");
   await expect.poll(async () => Number(await panel.getAttribute("data-speed"))).toBeGreaterThan(0);
   await panel.locator('[data-action="stop-play"]').click();

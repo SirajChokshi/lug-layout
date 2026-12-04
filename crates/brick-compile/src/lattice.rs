@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 
-use crate::affine::{Affine, Vec3};
 use crate::connect::SnapShape;
-pub use crate::identify::IDENTIFY_LDU;
-use crate::identify::{sixteenths, SIXTEENTHS_PER_LDU};
+use brick_math::affine::{Affine, Vec3};
+use brick_math::identify::sixteenths;
+pub use brick_math::identify::IDENTIFY_LDU;
+use brick_math::units::{self, SIXTEENTHS_PER_LDU};
 
-pub const STUD_LDU: f64 = 20.0;
+const STUD_LDU: f64 = units::STUD_LDU as f64;
 const ORIGIN_ON_CELL_CORNER: [u32; 2] = [STUD_LDU as u32 / 2; 2];
 pub const RESOLVABLE_LDU: f64 = IDENTIFY_LDU / f64::EPSILON;
 const LAYER_KEY_SCALE: f64 = 1_000.0;
