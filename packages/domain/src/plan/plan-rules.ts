@@ -1,4 +1,4 @@
-import { STUD_LDU, lduFromMm } from "@brr/math";
+import { STUD_LDU, lduFromMm, type Sign } from "@brr/math";
 import {
   ExactFrame,
   exactArea,
@@ -734,18 +734,35 @@ function outlineOffTableExactly(coverage: CoverageContext, outline: TrackOutline
   return pieces.some((piece) => outline.meetsExactRect(piece, frame.shift));
 }
 
+function outlineUncoveredPieces(
+  coverage: CoverageContext,
+  outline: TrackOutline,
+  scratch: CoverageScratch,
+): number {
+  outlineBox[BOX_MIN_X] = outline.minX;
+  outlineBox[BOX_MIN_Z] = outline.minZ;
+  outlineBox[BOX_MAX_X] = outline.maxX;
+  outlineBox[BOX_MAX_Z] = outline.maxZ;
+  return uncoveredPieces(coverage, outlineBox, 0, scratch);
+}
+
 function outlineOffTable(
   coverage: CoverageContext,
   outline: TrackOutline,
   scratch: CoverageScratch,
 ): boolean {
-  outlineBox[BOX_MIN_X] = outline.minX;
-  outlineBox[BOX_MIN_Z] = outline.minZ;
-  outlineBox[BOX_MAX_X] = outline.maxX;
-  outlineBox[BOX_MAX_Z] = outline.maxZ;
-  const pieces = uncoveredPieces(coverage, outlineBox, 0, scratch);
+  const pieces = outlineUncoveredPieces(coverage, outline, scratch);
   if (pieces === 0) return false;
   clipTabs(coverage, outline);
+  return clippedPiecesMet(coverage, outline, pieces, scratch);
+}
+
+function clippedPiecesMet(
+  coverage: CoverageContext,
+  outline: TrackOutline,
+  pieces: number,
+  scratch: CoverageScratch,
+): boolean {
   if (pieces === UNDECIDED) return outlineOffTableExactly(coverage, outline);
   const rects = scratch.pieces;
   for (let p = 0; p < pieces; p++) {
@@ -913,11 +930,27 @@ function shiftedPieceMet(
   return false;
 }
 
-function endNearTableEdge(
-  coverage: CoverageContext,
+function excuseRunTabs(
   outline: TrackOutline,
-  shift: LduRect,
-): boolean {
+  alongX: boolean,
+  line: number,
+  low: number,
+  high: number,
+  from: number,
+  to: number,
+  outward: Sign,
+): void {
+  if (!outline.endFacingWithin(alongX, line - high, line - low, from, to, outward)) return;
+  const slot = alongX ? (outward > 0 ? TAB_MAX_Z : TAB_MIN_Z) : outward > 0 ? TAB_MAX_X : TAB_MIN_X;
+  const bound = tabClip[slot] ?? Number.NaN;
+  tabClip[slot] = outward > 0 ? Math.min(bound, line - high) : Math.max(bound, line - low);
+}
+
+function clipRunTabs(coverage: CoverageContext, outline: TrackOutline, shift: LduRect): void {
+  tabClip[TAB_MIN_X] = Number.NEGATIVE_INFINITY;
+  tabClip[TAB_MIN_Z] = Number.NEGATIVE_INFINITY;
+  tabClip[TAB_MAX_X] = Number.POSITIVE_INFINITY;
+  tabClip[TAB_MAX_Z] = Number.POSITIVE_INFINITY;
   const tables = coverage.surfaceEdges;
   for (let t = 0; t < tables.length; t += RECT_STRIDE) {
     const minX = tables[t] ?? Number.NaN;
@@ -928,16 +961,11 @@ function endNearTableEdge(
     const alongXTo = maxX - shift.minX;
     const alongZFrom = minZ - shift.maxZ;
     const alongZTo = maxZ - shift.minZ;
-    if (
-      outline.endFacingWithin(true, minZ - shift.maxZ, minZ - shift.minZ, alongXFrom, alongXTo) ||
-      outline.endFacingWithin(true, maxZ - shift.maxZ, maxZ - shift.minZ, alongXFrom, alongXTo) ||
-      outline.endFacingWithin(false, minX - shift.maxX, minX - shift.minX, alongZFrom, alongZTo) ||
-      outline.endFacingWithin(false, maxX - shift.maxX, maxX - shift.minX, alongZFrom, alongZTo)
-    ) {
-      return true;
-    }
+    excuseRunTabs(outline, true, minZ, shift.minZ, shift.maxZ, alongXFrom, alongXTo, -1);
+    excuseRunTabs(outline, true, maxZ, shift.minZ, shift.maxZ, alongXFrom, alongXTo, 1);
+    excuseRunTabs(outline, false, minX, shift.minX, shift.maxX, alongZFrom, alongZTo, -1);
+    excuseRunTabs(outline, false, maxX, shift.minX, shift.maxX, alongZFrom, alongZTo, 1);
   }
-  return false;
 }
 
 function tablesShiftedBack(coverage: CoverageContext, shift: LduRect): CoverageContext {
@@ -968,10 +996,20 @@ function runOutlineOffTableVerdict(
   if (pieces !== UNDECIDED && !shiftedPieceMet(scratch.pieces, pieces, outline, shift)) {
     return RUN_CLEAR;
   }
-  if (endNearTableEdge(coverage, outline, shift)) return RUN_UNDECIDED;
-  return outlineOffTable(tablesShiftedBack(coverage, shift), outline, scratch)
-    ? RUN_ACROSS
-    : RUN_UNDECIDED;
+  return runOutlineCertainlyOff(coverage, outline, shift, scratch) ? RUN_ACROSS : RUN_UNDECIDED;
+}
+
+function runOutlineCertainlyOff(
+  coverage: CoverageContext,
+  outline: TrackOutline,
+  shift: LduRect,
+  scratch: CoverageScratch,
+): boolean {
+  const everyTranslation = tablesShiftedBack(coverage, shift);
+  const pieces = outlineUncoveredPieces(everyTranslation, outline, scratch);
+  if (pieces === 0) return false;
+  clipRunTabs(coverage, outline, shift);
+  return clippedPiecesMet(everyTranslation, outline, pieces, scratch);
 }
 
 function runsOffTableVerdict(
@@ -1183,13 +1221,28 @@ function keepsConnectionsMoved(body: MovingBody, axis: number, move: number): bo
   return axis === ALONG_X ? body.keepsConnections(0, move) : body.keepsConnections(move, 0);
 }
 
+function runsKeptClearOfSeam(
+  edges: Float64Array,
+  seam: number,
+  moved: Float64Array,
+  runs: ReadonlyArray<RunFrameTrack>,
+): boolean {
+  return runs.every((run) =>
+    run.outlines.every(
+      (outline) =>
+        runOutlineSeamVerdict(edges, seam, outline, run.shift) !== RUN_CLEAR ||
+        runOutlineSeamVerdict(moved, 0, outline, run.shift) === RUN_CLEAR,
+    ),
+  );
+}
+
 function clearedByMove(edges: Float64Array, axis: number, body: MovingBody, move: number): boolean {
   for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
     if (edges[seam + EDGE_AXIS] !== axis) continue;
     movedSeam.set(edges.subarray(seam, seam + SEAM_FLOATS));
     movedSeam[EDGE_LINE] = (edges[seam + EDGE_LINE] ?? Number.NaN) - move;
     if (body.outlines.some((outline) => outlineCrossesSeam(movedSeam, 0, outline))) return false;
-    if (runsSeamVerdict(movedSeam, 0, body.runs) !== RUN_CLEAR) return false;
+    if (!runsKeptClearOfSeam(edges, seam, movedSeam, body.runs)) return false;
   }
   return true;
 }
@@ -1313,12 +1366,11 @@ function seamLinesUnder(
   for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
     const line = edges[seam + EDGE_LINE] ?? Number.NaN;
     if (edges[seam + EDGE_AXIS] !== axis || lines.includes(line)) continue;
-    const reaches =
-      body.outlines.some(
-        (outline) =>
-          outlineCrossesSeam(edges, seam, outline) ||
-          (withJoints && outline.jointOnSeam(edges, seam)),
-      ) || runsSeamVerdict(edges, seam, body.runs) !== RUN_CLEAR;
+    const reaches = body.outlines.some(
+      (outline) =>
+        outlineCrossesSeam(edges, seam, outline) ||
+        (withJoints && outline.jointOnSeam(edges, seam)),
+    );
     if (reaches) lines.push(line);
   }
   return lines.toSorted((a, b) => a - b);

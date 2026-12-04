@@ -499,12 +499,23 @@ export class TrackOutline {
     return 0;
   }
 
-  endFacingWithin(alongX: boolean, low: number, high: number, from: number, to: number): boolean {
+  endFacingWithin(
+    alongX: boolean,
+    low: number,
+    high: number,
+    from: number,
+    to: number,
+    facing: Sign = 0,
+  ): boolean {
     const across = alongX ? AT_Z : AT_X;
     const along = alongX ? AT_X : AT_Z;
     const ends = this.placedEnds();
     for (let e = 0; e < ends.heading.length; e++) {
-      if (!seamNormal(ends.heading[e] ?? -1, alongX)) continue;
+      const heading = ends.heading[e] ?? -1;
+      if (!seamNormal(heading, alongX)) continue;
+      if (facing !== 0 && (heading === (alongX ? QUARTER_TURN_16 : 0) ? 1 : -1) !== facing) {
+        continue;
+      }
       if (
         mayLieWithin(ends, 2 * e + across, low, high) &&
         mayLieWithin(ends, 2 * e + along, from, to)
