@@ -1,5 +1,6 @@
 import { ASSET_FETCHER, type IAssetFetcher } from "@brr/catalog";
 import {
+  RAY_NDC_X,
   SCENE_BACKEND,
   type BackendInfo,
   type BufferMemory,
@@ -172,6 +173,14 @@ class AimedBackend implements ISceneBackend {
   }
   rayThrough(ndcX: number, _ndcY: number, out: Float64Array): void {
     out[0] = this.aimX + ndcX * this.viewHalfWidthLdu;
+    out[1] = RAY_HEIGHT_LDU;
+    out[2] = this.aimZ;
+    out[3] = 0;
+    out[4] = -1;
+    out[5] = 0;
+  }
+  rayThroughNdc(ndc: Float64Array, out: Float64Array): void {
+    out[0] = this.aimX + (ndc[RAY_NDC_X] ?? 0) * this.viewHalfWidthLdu;
     out[1] = RAY_HEIGHT_LDU;
     out[2] = this.aimZ;
     out[3] = 0;
