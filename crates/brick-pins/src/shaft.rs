@@ -1,5 +1,5 @@
 use brick_layout::{Axis, ConnectorId, Gender};
-use brick_math::identify::SIXTEENTHS_PER_LDU;
+use brick_math::units::SIXTEENTHS_PER_LDU;
 
 use crate::shapes::{Snap, Snaps};
 

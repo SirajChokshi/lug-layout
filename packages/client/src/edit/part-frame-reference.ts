@@ -3,8 +3,8 @@ import { SIXTEENTHS_PER_LDU } from "@brr/math";
 
 const DIMENSIONS = 3;
 const LDRAW_FLIP = [1, -1, -1] as const;
-const DECIMALS_PER_SIXTEENTH = 625;
 const FRACTION_DIGITS = 4;
+const DECIMALS_PER_SIXTEENTH = 10 ** FRACTION_DIGITS / SIXTEENTHS_PER_LDU;
 const AXIS_CODES = [0, 1, 2, 3, 4, 5];
 const IMAGES_PER_X = 4;
 

@@ -4,22 +4,23 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use brick_compile::connect::MatingFace;
-use brick_compile_cli::layout_inputs::{model_faces, model_parts, part_faces, record_words};
+use brick_compile_cli::layout_inputs::{
+    model_faces, model_parts, part_faces, record_words, NEAR_MARGIN_SIXTEENTHS,
+};
 use brick_layout::{
     Held, HeldPart, LatticePose, LayoutPlugins, PartKey, PlacementId, Probes, Proposals,
     QuarterTurn, Region, World,
 };
+use brick_math::units::STUD_LDU;
 use serde_json::{json, Value};
 
 const CUSTOM: &str = "packages/import/test-data/technic-bricks-and-loose-pins.ldr";
 const OFFICIAL: &str = "packages/test-fixtures/mils/my-mils-straight.ldr";
 const SIDEWAYS_LOWER: &str = "0 Lower\n1 4 0 -10 10 1 0 0 0 0 1 0 -1 0 3701.dat\n";
 const SIDEWAYS_UPPER: &str = "0 Upper\n1 4 0 -14 10 1 0 0 0 0 1 0 -1 0 3701.dat\n";
-const NEAR_MARGIN: i32 = 16;
 const PLACED: u32 = 1;
 const HELD: u32 = 2;
 const COUNT_REACH_STUDS: i32 = 3;
-const STUD_LDU: i32 = 20;
 
 struct Case {
     name: &'static str,
@@ -181,8 +182,8 @@ fn near(faces: &[MatingFace], pose: LatticePose) -> Result<Region, String> {
             .place((x, y, z))
             .ok_or_else(|| format!("a face at {pose:?} is past the layout module's reach"))?;
         for (k, at) in [px, py, pz].into_iter().enumerate() {
-            min[k] = min[k].min(at - NEAR_MARGIN);
-            max[k] = max[k].max(at + NEAR_MARGIN);
+            min[k] = min[k].min(at - NEAR_MARGIN_SIXTEENTHS);
+            max[k] = max[k].max(at + NEAR_MARGIN_SIXTEENTHS);
         }
     }
     Ok(Region { min, max })

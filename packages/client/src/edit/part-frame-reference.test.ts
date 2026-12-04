@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { axisDimension } from "@brr/domain";
+import { SIXTEENTHS_PER_LDU } from "@brr/math";
 import { describe, expect, it } from "vitest";
 import {
   exactLdu,
@@ -14,7 +15,7 @@ const CUSTOM_MODULE = new URL(
   import.meta.url,
 );
 const AXES = [0, 1, 2, 3, 4, 5];
-const SIXTEENTHS_PER_LDU = 16n;
+const BIG_SIXTEENTHS_PER_LDU = BigInt(SIXTEENTHS_PER_LDU);
 const LDRAW_FLIP = [1, -1, -1];
 
 function flip(d: number): number {
@@ -25,7 +26,7 @@ function sixteenthsOf(decimal: string): number {
   const negative = decimal.startsWith("-");
   const [whole = "0", fraction = ""] = decimal.replace(/^-/u, "").split(".");
   const scale = 10n ** BigInt(fraction.length);
-  const numerator = (BigInt(whole) * scale + BigInt(fraction || "0")) * SIXTEENTHS_PER_LDU;
+  const numerator = (BigInt(whole) * scale + BigInt(fraction || "0")) * BIG_SIXTEENTHS_PER_LDU;
   expect(numerator % scale).toBe(0n);
   const sixteenths = Number(numerator / scale);
   return negative ? -sixteenths : sixteenths;
