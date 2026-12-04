@@ -11,6 +11,7 @@
     "inventory-errata": "node src/cli.ts inventory-errata",
     "library-connectors": "node src/library-connectors/cli.ts",
     "shadow-library": "node src/shadow-library/cli.ts",
+    "shadow-library:check": "node src/shadow-library/cli.ts --check",
     "build": "node src/cli.ts bundle",
     "typecheck": "tsc -p tsconfig.json",
     "facts": "node src/cli.ts facts",

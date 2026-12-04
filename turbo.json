@@ -63,8 +63,28 @@
         "$TURBO_ROOT$/packages/domain/src/track/heading-footprints.ts",
         "$TURBO_ROOT$/packages/domain/src/track/piece-outline.ts"
       ],
-      "outputs": ["dist/**", "fixture-bundle/**"],
+      "outputs": ["dist/bundle/**", "dist/cover-cache/**", "fixture-bundle/**"],
       "passThroughEnv": ["RUSTUP_HOME", "CARGO_HOME", "RUSTUP_TOOLCHAIN"]
+    },
+    "@brr/asset-pipeline#shadow-library:check": {
+      "dependsOn": ["@brr/asset-pipeline#build"],
+      "inputs": [
+        "package.json",
+        "src/**",
+        "!src/**/*.test.ts",
+        "shadow-patches/**",
+        "ldraw.lock.json",
+        "shadow-library.json",
+        "$TURBO_ROOT$/packages/schema/src/bundle/**",
+        "!$TURBO_ROOT$/packages/schema/src/bundle/**/*.test.ts",
+        "$TURBO_ROOT$/packages/schema/src/decode/**",
+        "!$TURBO_ROOT$/packages/schema/src/decode/**/*.test.ts",
+        "$TURBO_ROOT$/packages/math/src/**",
+        "!$TURBO_ROOT$/packages/math/src/**/*.test.ts",
+        "$TURBO_ROOT$/packages/catalog/src/connector-license.ts",
+        "$TURBO_ROOT$/packages/domain/src/plan/degenerate-outline.ts"
+      ],
+      "outputs": ["dist/shadow-library/**", "$TURBO_ROOT$/.cache/ldcad-shadow-library/**"]
     },
     "@brr/asset-pipeline#test": {
       "dependsOn": ["^build", "@brr/asset-pipeline#build"]
@@ -80,10 +100,18 @@
       "outputs": ["dist/**"]
     },
     "@brr/import#test": {
-      "dependsOn": ["^build", "@brr/asset-pipeline#build"]
+      "dependsOn": [
+        "^build",
+        "@brr/asset-pipeline#build",
+        "@brr/asset-pipeline#shadow-library:check"
+      ]
     },
     "@brr/import-worker#test": {
-      "dependsOn": ["^build", "@brr/asset-pipeline#build"]
+      "dependsOn": [
+        "^build",
+        "@brr/asset-pipeline#build",
+        "@brr/asset-pipeline#shadow-library:check"
+      ]
     },
     "@brr/e2e#e2e": {
       "dependsOn": ["@brr/web#build"],
