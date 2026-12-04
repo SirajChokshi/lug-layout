@@ -1,3 +1,4 @@
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import type { ImportContext, IPartBundleLoader } from "@brr/catalog";
 import {
   BrickCompiler,
@@ -175,7 +176,7 @@ export class InThreadModelImporter implements IModelImporter {
   ): Promise<ImportResult> {
     const context = await this.loader.importContext(lod);
     const engine = new ModelImportEngine(
-      await this.compiler(lod),
+      await this.compiler(),
       new LdrawMirror(context.source, this.mirror, undefined, this.listing(context)),
       this.connectors,
       null,
@@ -216,12 +217,10 @@ export class InThreadModelImporter implements IModelImporter {
   }
 
   async layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return layoutParts(await this.compiler("standard"), fileName, text);
+    return layoutParts(await this.compiler(), fileName, text);
   }
 
-  private async compiler(lod: BundleLod): Promise<BrickCompiler> {
-    const context = await this.loader.importContext(lod);
-    const wasm = await readFile(new URL(context.compilerPath, bundleRoot));
-    return new BrickCompiler(await WebAssembly.compile(wasm));
+  private async compiler(): Promise<BrickCompiler> {
+    return new BrickCompiler(await WebAssembly.compile(await engineModuleBytes("compiler")));
   }
 }

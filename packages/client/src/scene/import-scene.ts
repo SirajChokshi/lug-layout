@@ -265,6 +265,8 @@ export class ImportScene implements IImportScene {
       placements,
       counter,
       uncounted,
+      unloaded: [],
+      leftOut: [],
       shopping: null,
       tables: null,
     };

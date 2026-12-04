@@ -165,7 +165,11 @@ export type ImportOutcome =
       readonly pending: Placeable;
       readonly checked: Promise<CheckedStuds>;
     }
-  | (ImportReports & { readonly kind: "refused"; readonly refusal: string });
+  | (ImportReports & {
+      readonly kind: "refused";
+      readonly refusal: string;
+      readonly lattice: boolean;
+    });
 
 export type PieceOutcome =
   | { readonly kind: "piece"; readonly refId: number; readonly placeable: Placeable }
@@ -521,9 +525,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const skipped = this.buildCatalog(index, shapes);
     this.backend.setPalette({
       detailed: { parts: palette.parts, studPrimitives },
-      colorsSrgb: colors.toSrgb(),
-      colorsAlpha: colors.toAlpha(),
-      colorsEdgeSrgb: colors.toEdgeSrgb(),
+      colors: colors.toPaletteColors(),
       ldrawColors: ldrawColors(colorSource),
     });
     this.installedColors = colors.size;
@@ -727,7 +729,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const colors = this.colors();
     if (colors.size === this.installedColors) return;
     this.installedColors = colors.size;
-    this.backend.setColors(colors.toSrgb(), colors.toAlpha(), colors.toEdgeSrgb());
+    this.backend.setColors(colors.toPaletteColors());
   }
 
   async itemModel(itemId: string): Promise<CatalogItemModel | null> {
@@ -821,7 +823,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   warmImports(): void {
     if (this.warmed) return;
     this.warmed = true;
-    this.importer.warmCompiler(this.lod).catch(() => {
+    this.importer.warmCompiler().catch(() => {
       this.warmed = false;
     });
   }
@@ -928,9 +930,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const reports = { report: result.report, studio: result.studio ?? null };
     const { bake } = result;
     if (!bake || bake.lattice === null || bake.cells === null) {
-      const refusal =
-        result.report.bakeIssue ?? bake?.latticeIssue ?? noLatticeReason(result.report);
-      return { ...reports, kind: "refused", refusal };
+      const { bakeIssue } = result.report;
+      if (bakeIssue !== null)
+        return { ...reports, kind: "refused", refusal: bakeIssue, lattice: false };
+      const refusal = bake?.latticeIssue ?? noLatticeReason(result.report);
+      return { ...reports, kind: "refused", refusal, lattice: true };
     }
     const placed = { ...result, sections: result.report.sections, bake };
     const model: PartModel = withGlyph({ ...placedModel(placed), studCover: bake.studCover }, bake);
@@ -970,7 +974,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       sections: model.sections,
     };
     for (let index = before; index < palette.parts.length; index++) this.meshes?.provide(index);
-    const numbered = file.number === PLAIN_NUMBER ? null : { name: label, number: file.number };
+    const author = model.sections[0]?.author.trim() ?? "";
+    const numbered =
+      file.number === PLAIN_NUMBER
+        ? null
+        : { name: label, number: file.number, ...(author === "" ? {} : { author }) };
     const listed = numbered === null ? label : numberedText(numbered);
     const placeable = this.importedPlaceable(importRef(file.sha256), listed, remapped, credit);
     if (model.vehicles.length > 0) {

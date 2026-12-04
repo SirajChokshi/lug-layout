@@ -1,5 +1,6 @@
 export { AssetResponseError } from "./asset-response-error.ts";
 export { AssetStalledError } from "./asset-stalled-error.ts";
+export { PartBundleUnreachable } from "./part-bundle-unreachable.ts";
 export type { ICatalogApi } from "./catalog-api-client.ts";
 export { catalogModule } from "./catalog.module.ts";
 export {
@@ -8,6 +9,7 @@ export {
   directColorSrgb,
   isDirectColor,
 } from "./colors.ts";
+export { lowestLdrawCodeOfRebrickableColor } from "./crosswalk.ts";
 export { DEFAULT_FETCH_POOL_POLICY, type FetchPoolPolicy } from "./fetch-pool.ts";
 export { importTrackContext } from "./import-track-context.ts";
 export type { ILibraryPartCatalog, LibraryPartList } from "./library-part-catalog.ts";
@@ -81,3 +83,4 @@ export {
   PART_BUNDLE_LOADER,
   RETRIED_ASSET_FETCHER,
 } from "./tokens.ts";
+export { crosswalkMaps } from "./crosswalk.ts";

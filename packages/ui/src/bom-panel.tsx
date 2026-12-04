@@ -8,9 +8,11 @@ import {
   type IPaletteThumbnails,
   type IPlanService,
   type IOwnedParts,
+  type LeftOutLine,
   type PlacementRegion,
   type PlanRegion,
   type PlanRenames,
+  type UnloadedLine,
 } from "@brr/client";
 import { useEffect, useState } from "react";
 import { useActivePlan } from "./use-plan-version.ts";
@@ -137,6 +139,54 @@ function followedList(built: BuiltList | null, renames: PlanRenames): BuiltList 
   };
 }
 
+function UnloadedLines({ lines }: { readonly lines: ReadonlyArray<UnloadedLine> }) {
+  if (lines.length === 0) return null;
+  const placements = lines.reduce((sum, line) => sum + line.quantity, 0);
+  return (
+    <details className="bom-unloaded" data-unloaded={placements} open>
+      <summary className="plan-errors">
+        {integer.format(placements)} {placements === 1 ? "placement" : "placements"} not loaded
+      </summary>
+      <p>
+        The world file holds {placements === 1 ? "a placement" : "placements"} this catalog has no
+        part or colour for, so {placements === 1 ? "its" : "their"} parts aren't in this list or the
+        Rebrickable and BrickLink files. The plain CSV lists {placements === 1 ? "it" : "them"}.
+      </p>
+      <ul>
+        {lines.map((line) => (
+          <li key={`${line.ref}-${line.ldrawColor}`} data-part={line.ref}>
+            {line.quantity}× {line.label}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function LeftOutLines({ lines }: { readonly lines: ReadonlyArray<LeftOutLine> }) {
+  if (lines.length === 0) return null;
+  const one = lines.length === 1;
+  return (
+    <details className="bom-unloaded bom-left-out" data-left-out={lines.length} open>
+      <summary className="plan-errors">
+        {integer.format(lines.length)} {one ? "layout piece" : "layout pieces"} left out
+      </summary>
+      <p>
+        {one ? "A piece" : "Pieces"} of an imported layout couldn't be placed where the file puts{" "}
+        {one ? "it" : "them"}, so {one ? "its" : "their"} parts aren't in this list or the
+        Rebrickable and BrickLink files. The plain CSV lists {one ? "it" : "them"}.
+      </p>
+      <ul>
+        {lines.map((line) => (
+          <li key={`${line.layout}-${line.name}-${line.reason}`} data-piece={line.name}>
+            {line.name} from {line.layout}: {line.reason}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function UnmappedLines({ catalog, name }: { readonly catalog: CatalogBom; readonly name: string }) {
   if (catalog.unmapped.length === 0) return null;
   return (
@@ -202,7 +252,7 @@ export function BomPanel({
   return (
     <section className="bom" aria-label="Parts list">
       <h2>Parts list</h2>
-      <div className="bom-controls">
+      <div className="bom-controls" role="radiogroup" aria-label="Count parts in">
         <label>
           <input
             type="radio"
@@ -273,6 +323,8 @@ export function BomPanel({
       {error && <p className="error">{error}</p>}
       {bom && (
         <>
+          <UnloadedLines lines={bom.unloaded} />
+          <LeftOutLines lines={bom.leftOut} />
           {bom.shopping && <ShoppingLines list={bom.shopping} thumbnails={thumbnails} />}
           <dl>
             <div>

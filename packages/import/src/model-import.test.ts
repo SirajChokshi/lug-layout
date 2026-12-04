@@ -58,6 +58,7 @@ import { NO_BYTE_CACHE, type IByteCache } from "./verified-files.ts";
 const bundleRoot = new URL("../../../tools/asset-pipeline/dist/bundle/standard/", import.meta.url);
 const pinnedLibrary = new URL("../../../.cache/ldraw/", import.meta.url);
 const probeFile = new URL("../test-data/critic-gap.mpd", import.meta.url);
+const freightLoadingStationFile = new URL("../test-data/4557-1.mpd", import.meta.url);
 const holeProbeFile = new URL("../test-data/critic-gap-3.mpd", import.meta.url);
 const customPileFile = new URL("../test-data/custom-pile.ldr", import.meta.url);
 const terrainModuleFile = new URL("../test-data/terrain-module.ldr", import.meta.url);
@@ -2346,6 +2347,69 @@ it(
     expect(result.report.bakeIssue).toBe(
       `the drawn parts span ${BRICKS_APART_LDU + HALF_BRICK_2X4_LDU + HALF_BRICK_2X2_LDU} LDU from 3001.dat to 3003.dat along x and ${BRICKS_APART_LDU + HALF_BRICK_DEPTH_LDU + HALF_BRICK_2X2_LDU} LDU from 3003.dat to 3001.dat along z, and a stud cover of ${cellsApart + 3} × ${cellsApart + 2} cells ${BEYOND_WASM32}`,
     );
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+const MY_STAMPED_PARTS = [
+  "0 FILE my-stamped-parts.ldr",
+  "0 My stamped parts",
+  "0 Name: my-stamped-parts.ldr",
+  "0 Author: Siraj Chokshi's part-title check (lug-layout)",
+  `0 !LICENSE ${CC_BY_4}`,
+  "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 14 0 -24 -20 1 0 0 0 1 0 0 0 1 my-ribbed-tile.dat",
+  "1 1 0 -24 20 1 0 0 0 1 0 0 0 1 my-untitled-plate.dat",
+  "0 NOFILE",
+  "0 FILE my-ribbed-tile.dat",
+  "0 !LEOCAD PART NAME my-ribbed-tile.dat",
+  "0 Ribbed Tile  1 x  2 of my own",
+  "0 Name: my-ribbed-tile.dat",
+  "0 Author: Siraj Chokshi's part-title check (lug-layout)",
+  "0 !LDRAW_ORG Unofficial_Part",
+  `0 !LICENSE ${CC_BY_4}`,
+  "0 BFC CERTIFY CCW",
+  "4 16 -20 -8 -10 -20 -8 10 20 -8 10 20 -8 -10",
+  "4 16 -20 -8 10 -20 0 10 20 0 10 20 -8 10",
+  "4 16 20 -8 -10 20 0 -10 -20 0 -10 -20 -8 -10",
+  "0 NOFILE",
+  "0 FILE my-untitled-plate.dat",
+  "0 !LEOCAD PART NAME my-untitled-plate.dat",
+  "0 Author: Siraj Chokshi's part-title check (lug-layout)",
+  "0 !LDRAW_ORG Unofficial_Part",
+  `0 !LICENSE ${CC_BY_4}`,
+  "0 BFC CERTIFY CCW",
+  "0 // a plate cut to fit, with no title line",
+  "4 16 -20 -8 -10 -20 -8 10 20 -8 10 20 -8 -10",
+  "4 16 -20 -8 10 -20 0 10 20 0 10 20 -8 10",
+  "4 16 20 -8 -10 20 0 -10 -20 0 -10 -20 -8 -10",
+  "0 NOFILE",
+  "",
+].join("\n");
+
+function customPartTitles(result: ImportResult): string[][] {
+  return drawnCustomParts(result).map((part) => [part.reference, part.header.title]);
+}
+
+it(
+  "titles a custom part by its title line past a meta stamped on line 1, never by a meta or a comment, and by its file name when it has no title line: my own stamped parts and the LSynth string ls60 in the pinned 4557-1.mpd",
+  async () => {
+    const mine = await importWith(pinnedMirror, "my-stamped-parts.mpd", MY_STAMPED_PARTS);
+    const freightLoadingStation = await importWith(
+      pinnedMirror,
+      "4557-1.mpd",
+      await readFile(freightLoadingStationFile, "utf8"),
+    );
+    expect({
+      mine: customPartTitles(mine),
+      freightLoadingStation: customPartTitles(freightLoadingStation),
+    }).toEqual({
+      mine: [
+        ["my-ribbed-tile.dat", "Ribbed Tile 1 x 2 of my own"],
+        ["my-untitled-plate.dat", "my-untitled-plate.dat"],
+      ],
+      freightLoadingStation: [["4557 - ls60.dat", "4557 - LS60.dat"]],
+    });
   },
   BAKE_TIMEOUT_MS,
 );

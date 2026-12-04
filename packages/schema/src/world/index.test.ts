@@ -130,8 +130,29 @@ describe("world schema", () => {
     );
   });
 
+  it("keeps a placement and a consist's carrier off the stud lattice at whole LDU unchanged", () => {
+    const offLattice = withPlacement({ x: 30, z: 65 });
+    const carried = withConsist({
+      track: {
+        on: "model",
+        ref: "omr:7936-1",
+        color: 0,
+        x: 30,
+        z: -5,
+        yPlates: 0,
+        rot: 0,
+        piece: 2,
+      },
+    });
+    const decodedShard = decode(WorldShardV1, offLattice);
+    const decodedManifest = decode(WorldManifestV1, carried);
+
+    expect(decodedShard.ok && canonicalJson(decodedShard.value)).toBe(canonicalJson(offLattice));
+    expect(decodedManifest.ok && canonicalJson(decodedManifest.value)).toBe(canonicalJson(carried));
+  });
+
   it.each([
-    ["an x off the 20-LDU lattice", withPlacement({ x: 30 }), "$.placements.0.x"],
+    ["an x between whole LDU", withPlacement({ x: 30.5 }), "$.placements.0.x"],
     ["a fractional height", withPlacement({ yPlates: 0.5 }), "$.placements.0.yPlates"],
     ["a non-quarter turn", withPlacement({ rot: 4 }), "$.placements.0.rot"],
     ["a placement outside its super-chunk", withPlacement({ x: 5120 }), "$.placements"],
@@ -209,13 +230,13 @@ describe("world schema", () => {
       "$.consists.0.coupled.0.ref",
     ],
     [
-      "a consist on a model off the lattice",
+      "a consist on a model between whole LDU",
       withConsist({
         track: {
           on: "model",
           ref: "omr:7936-1",
           color: 0,
-          x: 30,
+          x: 30.5,
           z: 0,
           yPlates: 0,
           rot: 0,

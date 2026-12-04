@@ -45,14 +45,55 @@ export function sceneRegion(scope: BomScope): PlacementRegion | null {
   }
 }
 
+export interface UnloadedLine {
+  readonly ref: string;
+  readonly ldrawColor: number;
+  readonly label: string;
+  readonly quantity: number;
+}
+
+export interface LeftOutLine {
+  readonly layout: string;
+  readonly name: string;
+  readonly reason: string;
+}
+
 export interface BomInput {
   readonly name: string;
   readonly lod: BundleLod;
   readonly placements: number;
   readonly counter: BomCounter;
   readonly uncounted: ReadonlyArray<UncountedItem>;
+  readonly unloaded: ReadonlyArray<UnloadedLine>;
+  readonly leftOut: ReadonlyArray<LeftOutLine>;
   readonly shopping: ShoppingList | null;
   readonly tables: TableNeeds | null;
+}
+
+const UNLOADED_SOURCE = "world file";
+const UNLOADED_REASON =
+  "couldn't be loaded: the catalog has no such part or colour, so its parts aren't counted";
+
+function unloadedItems(unloaded: ReadonlyArray<UnloadedLine>): ReadonlyArray<UncountedItem> {
+  return unloaded.map((line) => ({
+    source: UNLOADED_SOURCE,
+    item: line.ref,
+    ldrawColor: line.ldrawColor,
+    quantity: line.quantity,
+    reason: UNLOADED_REASON,
+  }));
+}
+
+const LEFT_OUT_QUANTITY = 1;
+
+function leftOutItems(leftOut: ReadonlyArray<LeftOutLine>): ReadonlyArray<UncountedItem> {
+  return leftOut.map((line) => ({
+    source: line.layout,
+    item: line.name,
+    ldrawColor: null,
+    quantity: LEFT_OUT_QUANTITY,
+    reason: `left out of its layout, so its parts aren't counted: ${line.reason}`,
+  }));
 }
 
 function countedColors(
@@ -110,6 +151,8 @@ export interface BillOfMaterials {
   readonly parts: number;
   readonly ldraw: ReadonlyArray<BomLine>;
   readonly uncounted: ReadonlyArray<UncountedItem>;
+  readonly unloaded: ReadonlyArray<UnloadedLine>;
+  readonly leftOut: ReadonlyArray<LeftOutLine>;
   readonly rebrickable: CatalogBom;
   readonly bricklink: CatalogBom;
   readonly files: BomFiles;
@@ -179,9 +222,16 @@ export class BomService implements IBomService {
       parts: input.counter.total(),
       ldraw,
       uncounted: input.uncounted,
+      unloaded: input.unloaded,
+      leftOut: input.leftOut,
       shopping: input.shopping,
       tables: input.tables,
-      ...catalogViews(resolveLines(ldraw, crosswalk), input.uncounted, crosswalk, disclaimer),
+      ...catalogViews(
+        resolveLines(ldraw, crosswalk),
+        [...input.uncounted, ...unloadedItems(input.unloaded), ...leftOutItems(input.leftOut)],
+        crosswalk,
+        disclaimer,
+      ),
     };
   }
 
