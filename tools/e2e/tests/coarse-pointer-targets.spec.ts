@@ -1,0 +1,229 @@
+import { expect, test, type Page } from "@playwright/test";
+import { fileURLToPath } from "node:url";
+import {
+  EditorPage,
+  TRACK_ITEM,
+  chooseShellMode,
+  curveFarthestFrom,
+  isCurve,
+  nearestLattice,
+  routeMiddle,
+} from "./editor-page.ts";
+
+const MY_WAGONS = fileURLToPath(
+  new URL("../../../packages/import/test-data/my-container-and-tank-wagons.ldr", import.meta.url),
+);
+const RIGHT_SWITCH = "track-piece:ldraw:75541-f1";
+const HEADINGS = 16;
+const EAST = 0;
+const WEST = HEADINGS / 2;
+const MIN_TARGET_PX = 24;
+const TAP_PROBES = [0.25, 0.5, 0.75];
+const LAYER_NAME = "Scenery";
+const COMPACT_VIEWPORT = { width: 1280, height: 800 };
+
+const VIEWPORTS = [
+  { width: 1024, height: 768 },
+  { width: 1280, height: 800 },
+  { width: 1440, height: 900 },
+] as const;
+
+const TARGETS = [
+  "button",
+  "input:not([type=hidden])",
+  "select",
+  "summary",
+  "a[href]",
+  "[role=button]",
+  "[role=option]",
+  "[role=tab]",
+  "[data-item]",
+].join(",");
+
+interface TargetCount {
+  readonly total: number;
+  readonly small: ReadonlyArray<string>;
+}
+
+function countTargets({
+  selector,
+  minPx,
+  probes,
+}: {
+  selector: string;
+  minPx: number;
+  probes: ReadonlyArray<number>;
+}): TargetCount {
+  const tappable = (element: Element, rect: DOMRect): boolean =>
+    probes.some((fx) =>
+      probes.some((fy) => {
+        const hit = document.elementFromPoint(
+          rect.left + rect.width * fx,
+          rect.top + rect.height * fy,
+        );
+        return hit !== null && element.contains(hit);
+      }),
+    );
+  const small: string[] = [];
+  let total = 0;
+  for (const element of document.querySelectorAll(selector)) {
+    const rect = element.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) continue;
+    if (rect.right < 0 || rect.bottom < 0 || rect.left > innerWidth || rect.top > innerHeight) {
+      continue;
+    }
+    if (!tappable(element, rect)) continue;
+    total += 1;
+    if (Math.min(rect.width, rect.height) >= minPx) continue;
+    const name =
+      element.getAttribute("aria-label") ||
+      element.getAttribute("data-action") ||
+      element.getAttribute("data-item") ||
+      (element.textContent ?? "").trim().slice(0, 40) ||
+      [element.tagName.toLowerCase(), ...element.classList].join(".");
+    small.push(`${name} ${rect.width.toFixed(0)}×${rect.height.toFixed(0)}`);
+  }
+  return { total, small };
+}
+
+async function smallTargetsAtEveryViewport(page: Page, scope: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const viewport of VIEWPORTS) {
+    await page.setViewportSize(viewport);
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
+    const { total, small } = await page.evaluate(countTargets, {
+      selector: TARGETS,
+      minPx: MIN_TARGET_PX,
+      probes: TAP_PROBES,
+    });
+    expect(total, `${scope} at ${viewport.width}×${viewport.height} shows targets`).toBeGreaterThan(
+      0,
+    );
+    for (const target of small)
+      found.push(`${scope} at ${viewport.width}×${viewport.height}: ${target}`);
+  }
+  return found;
+}
+
+test.use({ hasTouch: true });
+
+test("on a coarse pointer every tap target a tap can reach is at least 24 px across in Build, Plan and Play, with a user's own train and a switch lever on a hand-drawn oval", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(700);
+  await editor.choose(TRACK_ITEM);
+  await editor.dragTrack({ x: -800, z: 0 }, { x: 800, z: 0 });
+  const ends = await editor.trackEnds();
+  const east = ends.find((end) => end.heading === EAST);
+  const west = ends.find((end) => end.heading === WEST);
+  if (!east || !west) throw new Error(`a straight run has two ends: ${JSON.stringify(ends)}`);
+  expect((await editor.dragTrack(nearestLattice(east), nearestLattice(west))).openEnds).toBe(0);
+  await editor.escape();
+  const middle = (await editor.trackRoutes())
+    .filter((route) => !isCurve(route))
+    .map(routeMiddle)
+    .toSorted((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z))[0];
+  if (!middle) throw new Error("the oval has no straight");
+  await editor.placeAt(RIGHT_SWITCH, middle);
+  await editor.escape();
+  const wagons = await editor.importModel(MY_WAGONS);
+  expect(wagons.status, wagons.text).toBe("placeable");
+  await editor.placeAt(wagons.item, curveFarthestFrom(await editor.trackRoutes(), [middle]));
+  await editor.escape();
+  expect(await editor.trainsOnRails()).toBe(1);
+  await expect(page.locator(".hotbar-pin")).not.toHaveCount(0);
+
+  const small = await smallTargetsAtEveryViewport(page, "Build");
+
+  await chooseShellMode(page, "plan");
+  await page.locator('[data-action="new-plan"]').click();
+  await expect(page.locator(".plan-panel")).toHaveAttribute("data-active-plan", /.+/u);
+  small.push(...(await smallTargetsAtEveryViewport(page, "Plan")));
+
+  await chooseShellMode(page, "play");
+  await editor.startPlay();
+  await expect(page.locator(".switch-lever")).toHaveCount(1);
+  small.push(...(await smallTargetsAtEveryViewport(page, "Play")));
+
+  expect(small).toEqual([]);
+});
+
+interface LayerNameColumn {
+  readonly columnPx: number;
+  readonly namePx: number;
+  readonly neededPx: number;
+  readonly smallTargets: ReadonlyArray<string>;
+}
+
+function layerNameColumn(minPx: number): LayerNameColumn {
+  const table = document.querySelector(".layer-table");
+  if (!table) throw new Error("the Layers panel isn't open");
+  const column = table.querySelector("thead th");
+  const field = table.querySelector<HTMLInputElement>("input.layer-name");
+  if (!column || !field) throw new Error("the Layers panel has no name column");
+  const small: string[] = [];
+  for (const target of table.querySelectorAll("input, button")) {
+    const box = target.getBoundingClientRect();
+    if (Math.min(box.width, box.height) >= minPx) continue;
+    const name = target.getAttribute("aria-label") ?? target.tagName.toLowerCase();
+    small.push(`${name} ${box.width.toFixed(0)}×${box.height.toFixed(0)}`);
+  }
+  return {
+    columnPx: Math.round(column.getBoundingClientRect().width),
+    namePx: field.clientWidth,
+    neededPx: field.scrollWidth,
+    smallTargets: small,
+  };
+}
+
+async function layerNameColumnWith(page: Page): Promise<LayerNameColumn> {
+  await EditorPage.open(page);
+  const panel = page.locator("details.layers-panel");
+  await panel.scrollIntoViewIfNeeded();
+  if (!(await panel.evaluate((element) => (element as HTMLDetailsElement).open))) {
+    await panel.locator(":scope > summary").click();
+  }
+  const add = page.locator("form.layer-add");
+  await add.getByRole("textbox", { name: "New layer name" }).fill(LAYER_NAME);
+  await add.getByRole("button", { name: "Add layer" }).click();
+  await expect(page.locator(`.layer-table input.layer-name[value="${LAYER_NAME}"]`)).toHaveCount(1);
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  return page.evaluate(layerNameColumn, MIN_TARGET_PX);
+}
+
+test.use({ viewport: COMPACT_VIEWPORT });
+
+test("a coarse pointer leaves the Layers panel's name column as wide as a fine pointer does, so a layer's name still shows in full beside its 24 px targets", async ({
+  page,
+  browser,
+  baseURL,
+  deviceScaleFactor,
+}) => {
+  const coarse = await layerNameColumnWith(page);
+
+  const finePointer = await browser.newContext({
+    ...(baseURL === undefined ? {} : { baseURL }),
+    viewport: COMPACT_VIEWPORT,
+    ...(deviceScaleFactor === undefined ? {} : { deviceScaleFactor }),
+    hasTouch: false,
+  });
+  const fine = await layerNameColumnWith(await finePointer.newPage());
+  await finePointer.close();
+
+  expect({
+    nameFitsOnACoarsePointer: coarse.neededPx <= coarse.namePx,
+    columnKeepsAFinePointersWidth: coarse.columnPx >= fine.columnPx,
+    smallTargets: coarse.smallTargets,
+  }).toEqual({
+    nameFitsOnACoarsePointer: true,
+    columnKeepsAFinePointersWidth: true,
+    smallTargets: [],
+  });
+});
