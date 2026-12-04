@@ -107,6 +107,7 @@ import {
   type TrackPieceSpec,
   WORLD_TRACK_FRAME,
   boxesOverlap,
+  endsAtPointJoin,
   outlinesOverlap,
   rampRises,
   runMoves,
@@ -1874,11 +1875,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     );
   }
 
-  meetsOpenEnd(end: Pose16, yPlates: number): boolean {
-    return this.openEndsAt(endKeyOf(end, yPlates)).some((index) => {
-      const open = this.ends[index];
-      return open !== undefined && posesJoin16(open, end);
-    });
+  meetsOpenEnd(end: Pose16, yPlates: number, heldAtPoint: number): boolean {
+    const open = this.openEndsAt(endKeyOf(end, yPlates));
+    const first = open[0];
+    const joined = first === undefined ? undefined : this.ends[first];
+    return endsAtPointJoin(open.length + heldAtPoint, end, joined);
   }
 
   private openEndsAt(key: string): ReadonlyArray<number> {

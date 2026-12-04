@@ -204,6 +204,13 @@ function endsByPoint(ends: ReadonlyArray<OwnedEnd>): Map<string, OwnedEnd[]> {
   return byPoint;
 }
 
+export function endsSharingPoint(ends: ReadonlyArray<TrackEnd>, end: TrackEnd): number {
+  const point = pointOf(end);
+  let sharing = 0;
+  for (const other of ends) if (pointOf(other) === point) sharing += 1;
+  return sharing;
+}
+
 export function endsLeftOpen(ends: ReadonlyArray<TrackEnd>): ReadonlyArray<TrackEnd> {
   const atPoint = new Map<string, TrackEnd[]>();
   for (const end of ends) {

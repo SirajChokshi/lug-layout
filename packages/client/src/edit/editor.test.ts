@@ -10702,6 +10702,58 @@ it("leaves out of a held or selected module's track joins and misses a seam poin
   });
 }, 120_000);
 
+const MY_PINLESS_STRAIGHT = "my-pinless-straight.ldr";
+const PIN_OR_PIN_BRICK_LINE = / (3701|2780)\.dat\s*$/u;
+const TWO_STUDS_LDU = 2 * STUD;
+
+async function milsStraightWithoutPins(editor: IEditor): Promise<string> {
+  const straight = await readFile(new URL(MY_MILS_STRAIGHT, milsRoot), "utf8");
+  const pinless = straight
+    .split("\n")
+    .filter((line) => !PIN_OR_PIN_BRICK_LINE.test(line))
+    .join("\n");
+  return importUserFile(editor, MY_PINLESS_STRAIGHT, new TextEncoder().encode(pinless));
+}
+
+it("draws a held module onto a track join only where its track joins by the track network's rule: my own pinless MILS straight held two studs east of my own straight is drawn flush onto its lone end, and held two studs east of my own module carrying its east straight twice stays where it's held, as its hover reads no join there", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const pinless = await milsStraightWithoutPins(editor);
+  const repeated = await milsModuleRepeatingItsEastStraight(editor);
+  const plain = await milsModule(editor, MY_MILS_STRAIGHT);
+  const place = placer(editor, backend);
+  const crowdedRow = 0;
+  const loneRow = 2 * MODULE_LDU;
+  await place(repeated, 0, crowdedRow);
+  await place(plain, 0, loneRow);
+  const heldAt = async (x: number, z: number) => {
+    await chosen(editor, pinless);
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    const placement = (await settledHover(editor, frame))?.placement;
+    return {
+      at: [placement?.pose.x, placement?.pose.z],
+      magnetised: placement?.magnetised,
+      hint: toolHints(editor.snapshot()).detail,
+    };
+  };
+
+  expect({
+    lone: await heldAt(MODULE_LDU + TWO_STUDS_LDU, loneRow),
+    crowded: await heldAt(MODULE_LDU + TWO_STUDS_LDU, crowdedRow),
+  }).toEqual({
+    lone: {
+      at: [MODULE_LDU, loneRow],
+      magnetised: true,
+      hint: expect.stringMatching(/track joins at 1 of 2 ends · my-mils-straight\.ldr$/u),
+    },
+    crowded: {
+      at: [MODULE_LDU + TWO_STUDS_LDU, crowdedRow],
+      magnetised: false,
+      hint: expect.stringMatching(/track joins at 0 of 2 ends$/u),
+    },
+  });
+}, 120_000);
+
 const MY_MILS_T_JUNCTION = "my-mils-t-junction.ldr";
 const STRAIGHT_INTO_THE_JOINT = "1 16 0 -40 0 0 0 1 0 1 0 -1 0 0 74746.dat";
 
