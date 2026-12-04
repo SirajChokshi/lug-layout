@@ -3,10 +3,10 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde_json::{json, Value};
 
-use crate::affine::Vec3;
 use crate::flatten::Triangle;
-use crate::identify::{self, identifies, SIXTEENTHS_PER_LDU};
-use crate::trig::acos;
+use brick_math::affine::Vec3;
+use brick_math::identify::{self, identifies, SIXTEENTHS_PER_LDU};
+use brick_math::trig::acos;
 
 const AXES: [usize; 3] = [0, 1, 2];
 

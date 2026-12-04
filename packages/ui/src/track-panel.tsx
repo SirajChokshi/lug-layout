@@ -172,13 +172,16 @@ function lowBridgesText(track: TrackView): string {
 
 function crossingText(crossing: CrossingView, index: number): string {
   const where = `Level crossing ${index + 1}: ${integer.format(crossing.tracks)} ${crossing.tracks === 1 ? "piece" : "pieces"} over ${integer.format(crossing.roadwayCells)} roadway studs`;
+  const placed = crossing.placed > 0 ? ` Ramps placed: ${integer.format(crossing.placed)}.` : "";
   if (crossing.ramps.length === 0) {
-    return `${where}. No ramp part seats flush here: a ramp must reach the rail top, sit against the track and grip at least one road stud.`;
+    return crossing.placed > 0
+      ? `${where}.${placed}`
+      : `${where}. No ramp part seats flush here: a ramp must reach the rail top, sit against the track and grip at least one road stud.`;
   }
   const ramps = crossing.ramps
     .map((ramp) => `${ramp.count} × ${ramp.part} ${ramp.title}`)
     .join(", ");
-  return `${where}. Suggested ramps: ${ramps}.`;
+  return `${where}.${placed} Suggested ramps: ${ramps}.`;
 }
 
 function commitText(track: TrackView): string {

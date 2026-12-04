@@ -90,7 +90,7 @@ import {
 import { DragField } from "./track-drag.ts";
 import { FieldClosures } from "./field-closures.ts";
 import { heightText } from "./size-labels.ts";
-import { TrackSupport, antiStudsOf } from "./track-support.ts";
+import { TrackSupport, undersideOf, type TrackUnderside } from "./track-support.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -436,6 +436,94 @@ it("closes an oval drawn by hand in two strokes, every piece within half a strai
   for (const stroke of ovalStrokes) {
     expect(furthestFromStroke(stroke)).toBeLessThanOrEqual(halfStraight);
   }
+});
+
+it.each([
+  { shape: "an oval with 4 straights a side", straights: 64, phase: 0.7 },
+  { shape: "an oval with 2 straights a side", straights: 32, phase: 2.3 },
+])(
+  "closes $shape drawn by hand in one stroke that ends where it began, straights where the stroke runs straight, every piece within half a straight of it",
+  async ({ straights, phase }) => {
+    const bundle = await container
+      .get(PART_BUNDLE_LOADER)
+      .load("standard", (part) => part.role === "track");
+    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+    const [x, z] = [0, 0];
+    const stroke = drawStroke(
+      layout,
+      byHand(
+        chained(
+          linePoints([x, z], [x + straights, z]),
+          arcPoints([x + straights, z + 40], 40, -90, 90),
+          linePoints([x + straights, z + 80], [x, z + 80]),
+          arcPoints([x, z + 40], 40, 90, 270),
+        ),
+        phase,
+      ),
+    );
+    const halfStraight = Number(layout.kit.straightStuds) / 2;
+    const laidStraights = layout
+      .records()
+      .filter((piece) => piece.ref === NINE_VOLT_STRAIGHT).length;
+
+    expect(stroke.commit.blocked).toBeNull();
+    expect(stroke.commit.joined).toBe(true);
+    expect(layout.openEnds()).toHaveLength(0);
+    expect(layout.joinedPairs()).toBe(layout.pieceCount);
+    expect(laidStraights).toBe((2 * straights) / Number(layout.kit.straightStuds));
+    expect(furthestFromStroke(stroke)).toBeLessThanOrEqual(halfStraight);
+  },
+);
+
+it("keeps what a looping stroke laid when it comes back to its start where no exact close exists, as a stroke that ends in open ground does", async () => {
+  const bundle = await container
+    .get(PART_BUNDLE_LOADER)
+    .load("standard", (part) => part.role === "track");
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const stroke = drawStroke(
+    layout,
+    byHand(
+      chained(
+        linePoints([0, 0], [80, 0]),
+        arcPoints([80, 40], 40, -90, 90),
+        linePoints([80, 80], [0, 80]),
+        linePoints([0, 80], [0, 0]),
+      ),
+      0.4,
+    ),
+  );
+
+  expect(stroke.commit.joined).toBe(false);
+  expect(stroke.commit.refusal).toBeNull();
+  expect(stroke.commit.laid).toBeGreaterThan(0);
+});
+
+it("keeps what a looping stroke laid, Smart track's crossing included, when it crosses laid track on the way round and comes back to its start where no exact close exists, its own two ends left open", async () => {
+  const bundle = await container
+    .get(PART_BUNDLE_LOADER)
+    .load("standard", (part) => part.role === "track");
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  drawStroke(layout, linePoints([40, -56], [40, 40]));
+  const lineEnds = layout.openEnds().length;
+  layout.setSmart(true);
+  const stroke = drawStroke(
+    layout,
+    byHand(
+      chained(
+        linePoints([0, 0], [80, 0]),
+        arcPoints([80, 40], 40, -90, 90),
+        linePoints([80, 80], [0, 80]),
+        linePoints([0, 80], [0, 0]),
+      ),
+      0.4,
+    ),
+  );
+
+  expect(stroke.commit.joined).toBe(false);
+  expect(stroke.commit.refusal).toBeNull();
+  expect(stroke.commit.laid).toBeGreaterThan(0);
+  expect(layout.records().filter((piece) => piece.ref === NINE_VOLT_CROSSING)).toHaveLength(1);
+  expect(layout.openEnds()).toHaveLength(lineEnds + 2);
 });
 
 it("gives the plan the same extent as the rendered geometry of the laid pieces", () => {
@@ -1266,6 +1354,7 @@ it("drops its offers and the preview while the ends change, offers again once a 
 const RIGHT_SWITCH = "ldraw:75541-f1";
 const NINE_VOLT_CURVE = "ldraw:74747";
 const NINE_VOLT_STRAIGHT = "ldraw:74746";
+const NINE_VOLT_CROSSING = "ldraw:32087";
 const PLASTIC_STRAIGHT = "ldraw:53401";
 const SWITCH_ENTRY = 0;
 const CURVE_REVERSED = 1;
@@ -2025,16 +2114,16 @@ async function kitSupport(layout: TrackDrawing): Promise<TrackSupport> {
   const loader = container.get(PART_BUNDLE_LOADER);
   const shapes = container.get(SNAP_SHAPES);
   const { parts } = await trackAndRoadBundle();
-  const antiStuds = new Map<number, Int32Array>();
+  const undersides = new Map<number, TrackUnderside>();
   for (const kit of layout.pieceParts()) {
     const part = parts[kit.partIndex];
     if (!part) throw new Error(`kit part index ${kit.partIndex} is not in the bundle`);
     const loaded = await loader.readPartConnectors("standard", part.id);
     if (loaded.kind !== "loaded") throw new Error(`${part.id} has no connector record`);
     const table = ConnectorTable.fromColumns(loaded.connectors, shapes, part.id);
-    antiStuds.set(kit.catalogIndex, antiStudsOf(table, part.boundsMin[1]));
+    undersides.set(kit.catalogIndex, undersideOf(table, part.boundsMin[1]));
   }
-  return new TrackSupport(antiStuds);
+  return new TrackSupport(undersides);
 }
 
 async function roadPlateGround() {
@@ -2046,7 +2135,7 @@ async function roadPlateGround() {
 }
 
 function unsupportedOf(layout: TrackDrawing) {
-  return (layout.unsupportedPieces() ?? []).map(({ piece, block }) => ({
+  return layout.supportVerdicts().unsupported.map(({ piece, block }) => ({
     piece,
     on: block?.kind === "model" ? block.label : null,
   }));
@@ -2153,7 +2242,7 @@ function brickFloor(brick: Placeable, ends: ReadonlyArray<Pose16>): GroundItem[]
   return items;
 }
 
-it("rests a ramp's end on the level piece it joins while that piece is held, and on studs at that end's height without one, and tilts it otherwise", async () => {
+it("rests a ramp's end on the level piece it joins while that piece is held, and on studs at that end's height without one, and tilts it otherwise; while the stud seats at a band are pending, the pieces judged there, and a ramp resting on one of them, are unmeasured and the others keep their verdicts", async () => {
   const [baseplate, brick] = await Promise.all([
     loosePart(GROUND_BASEPLATE),
     fixtureModel(CUSTOM_BRICK),
@@ -2171,25 +2260,43 @@ it("rests a ramp's end on the level piece it joins while that piece is held, and
   );
   const level = ramp + 1;
   const levelEnds = [0, 1].map((c) => layout.connectorPose(straight, highEnd, c));
-  const verdicts = (items: ReadonlyArray<GroundItem>) => {
-    layout.setBands(bandsOver(placeGround(items), layout));
-    return layout.unsupportedPieces();
+  const verdicts = (items: ReadonlyArray<GroundItem>, pendingPlates: number | null = null) => {
+    const pendingBottom = layout.verticalRange()[0] + (pendingPlates ?? 0) * PLATE_LDU;
+    const pending =
+      pendingPlates === null
+        ? undefined
+        : ([bottom]: readonly [number, number]) => bottom === pendingBottom;
+    layout.setBands(bandsOver(placeGround(items), layout, pending));
+    return layout.supportVerdicts();
   };
 
   const onBricks = verdicts([onBaseplate, ...brickFloor(brick, levelEnds)]);
+  const levelSeatsPending = verdicts(
+    [onBaseplate, ...brickFloor(brick, levelEnds)],
+    RAMP_UP_PLATES,
+  );
+  const groundSeatsPending = verdicts([onBaseplate, ...brickFloor(brick, levelEnds)], 0);
   const overAir = verdicts([onBaseplate]);
   layout.applyTrack(layout.removal(level));
   const rampAlone = verdicts([onBaseplate]);
   const onStudsAlone = verdicts([onBaseplate, ...brickFloor(brick, [highEnd])]);
 
   expect(layout.openEnds()).toHaveLength(2);
-  expect(onBricks).toEqual([]);
-  expect(overAir).toEqual([
-    { piece: level, block: null, tilted: false },
-    { piece: ramp, block: null, tilted: true },
-  ]);
-  expect(rampAlone).toEqual([{ piece: ramp, block: null, tilted: true }]);
-  expect(onStudsAlone).toEqual([]);
+  expect(onBricks).toEqual({ unsupported: [], unmeasured: [] });
+  expect(levelSeatsPending).toEqual({ unsupported: [], unmeasured: [level, ramp] });
+  expect(groundSeatsPending).toEqual({ unsupported: [], unmeasured: [ramp] });
+  expect(overAir).toEqual({
+    unsupported: [
+      { piece: level, block: null, tilted: false },
+      { piece: ramp, block: null, tilted: true },
+    ],
+    unmeasured: [],
+  });
+  expect(rampAlone).toEqual({
+    unsupported: [{ piece: ramp, block: null, tilted: true }],
+    unmeasured: [],
+  });
+  expect(onStudsAlone).toEqual({ unsupported: [], unmeasured: [] });
 });
 
 const REACH_SEED = 581;
@@ -2451,10 +2558,15 @@ it("reports unsupported track inside a plan as a plan issue, so the plan isn't V
   writeFullRebuild(delta, ground, layout);
   plans.apply(delta);
   layout.setBands(bandsOver(ground, layout));
-  const unsupported = (layout.unsupportedPieces() ?? []).map(({ piece }) => piece);
-  plans.setUnsupported(new Set(unsupported), new Set(), new Set());
+  const unsupported = layout.supportVerdicts().unsupported.map(({ piece }) => piece);
+  const noCarriers = { notHeld: new Set<number>(), unmeasured: new Set<number>() };
+  plans.setUnsupported(
+    { notHeld: new Set(unsupported), unmeasured: new Set() },
+    new Set(),
+    noCarriers,
+  );
   const flagged = plans.issues(planId).filter((issue) => issue.rule === "unsupported");
-  plans.setUnsupported(new Set(), new Set(), new Set());
+  plans.setUnsupported(noCarriers, new Set(), noCarriers);
   const cleared = plans.issues(planId).filter((issue) => issue.rule === "unsupported");
   plans.removePlan(planId);
 
@@ -3541,7 +3653,7 @@ it(
         fresh.syncHeld(held, carriers);
         const heights = heightsInUse(live, held);
         const observe = (layout: TrackDrawing) => ({
-          unsupported: layout.unsupportedPieces(),
+          support: layout.supportVerdicts(),
           openEnds: layout.openEnds(),
           endPoses: layout.endPoses(),
           gaps: layout.gaps(),
@@ -3558,8 +3670,8 @@ it(
         const now = observe(live);
         expect(now, `seed ${seed}, step ${step}, ${kind}`).toEqual(observe(fresh));
 
-        const unsupported = now.unsupported;
-        if (unsupported === null) seen.pending++;
+        const { unsupported, unmeasured } = now.support;
+        if (unmeasured.length > 0) seen.pending++;
         else {
           if (previousUnsupported >= 0 && unsupported.length > previousUnsupported) seen.appeared++;
           if (previousUnsupported >= 0 && unsupported.length < previousUnsupported)

@@ -54,9 +54,8 @@ const TRACK_END_COLORS: Readonly<Record<TrackEndKind, number>> = {
 const ARROW_RADIUS_LDU = 16;
 const ARROW_LIFT_LDU = 44;
 const ARROW_SEGMENTS = 12;
-const CHEVRON_SCALE = 0.7;
 const CHEVRON_GAP_LDU = 4;
-const CHEVRON_STEP_LDU = TRACK_END_ARROW_LENGTH_LDU * CHEVRON_SCALE + CHEVRON_GAP_LDU;
+const CHEVRON_STEP_LDU = TRACK_END_ARROW_LENGTH_LDU + CHEVRON_GAP_LDU;
 const RING_RADIUS_LDU = 13;
 const RING_TUBE_LDU = 4;
 const RING_RADIAL_SEGMENTS = 6;
@@ -176,13 +175,12 @@ function placed(turnY: number, turnZ: number, x: number, y: number): Matrix4 {
   return new Matrix4().makeTranslation(x, y, 0).multiply(rotation);
 }
 
-function cone(scale: number, tailX: number, part: number): ShapedPiece {
-  const length = TRACK_END_ARROW_LENGTH_LDU * scale;
-  const geometry = new ConeGeometry(ARROW_RADIUS_LDU * scale, length, ARROW_SEGMENTS);
+function cone(tailX: number, part: number): ShapedPiece {
+  const geometry = new ConeGeometry(ARROW_RADIUS_LDU, TRACK_END_ARROW_LENGTH_LDU, ARROW_SEGMENTS);
   return shaped(
     geometry,
     "faces",
-    placed(0, -Math.PI / 2, tailX + length / 2, ARROW_LIFT_LDU),
+    placed(0, -Math.PI / 2, tailX + TRACK_END_ARROW_LENGTH_LDU / 2, ARROW_LIFT_LDU),
     part,
   );
 }
@@ -213,9 +211,9 @@ function crossArm(turn: number, part: number): ShapedPiece {
 function headPieces(shape: TrackEndHeadShape, part: number): ReadonlyArray<ShapedPiece> {
   switch (shape) {
     case "arrow":
-      return [cone(1, 0, part)];
+      return [cone(0, part)];
     case "double-arrow":
-      return [cone(CHEVRON_SCALE, 0, part), cone(CHEVRON_SCALE, CHEVRON_STEP_LDU, part)];
+      return [cone(0, part), cone(CHEVRON_STEP_LDU, part)];
     case "ring":
       return [ring(part)];
     case "cross":

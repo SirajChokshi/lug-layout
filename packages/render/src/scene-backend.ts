@@ -150,14 +150,14 @@ export interface WorldBox {
   readonly maxZ: number;
 }
 
-export type MarkerKind = "joined" | "open" | "mismatch";
+export type MarkerKind = "joined" | "open" | "flush" | "mismatch" | "ramp";
 
 export interface EdgeMarker {
   readonly box: WorldBox;
   readonly kind: MarkerKind;
 }
 
-export type GhostTone = "fits" | "mates" | "refused";
+export type GhostTone = "fits" | "mates" | "warns" | "refused";
 
 export const GHOST_PART_HIDDEN = 0;
 export const GHOST_PART_PLAIN = 1;
