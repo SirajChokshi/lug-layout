@@ -28,6 +28,7 @@ export const SPARSE_ROW_WORDS = 15;
 export const SPARSE_PROGRESS_WORDS = 6;
 const SPARSE_PROGRESS_IN_WORDS = 5;
 const SPARSE_NO_BUDGET = -1;
+const VOLUMES_UNKNOWN_WORLD = -60;
 const VOLUMES_UNKNOWN = -61;
 const VOLUMES_NOT_INDEXED = -62;
 const VOLUMES_OUTSIDE_FOOTPRINT = -63;
@@ -978,6 +979,8 @@ export class LayoutKernel {
     if (status >= 0) return status;
     const detail = this.rows(2);
     switch (status) {
+      case VOLUMES_UNKNOWN_WORLD:
+        throw new RangeError("the layout module has no such volume world");
       case VOLUMES_UNKNOWN:
         throw new RangeError("the layout module's volume world has no such volumes");
       case VOLUMES_NOT_INDEXED:
