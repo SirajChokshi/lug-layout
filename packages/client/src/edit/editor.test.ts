@@ -134,6 +134,7 @@ import { mainThreadModules } from "../client.module.ts";
 import {
   commandEnabled,
   commandForKey,
+  pickPlacement,
   runEditorAction,
   startPlay,
   type CommandId,
@@ -2914,6 +2915,50 @@ describe("groups", () => {
       deleted: { poses: [], track: laid.slice(1) },
       restored: { poses: [`${baseplate} 0,1280 in 0`], track: groupedTrack },
       reselected: together,
+    });
+  }, 240_000);
+
+  it("a command-palette pick of a copy whose group has a part on a locked layer frames that copy and keeps the note saying it was left out", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const camera = container.get(EDITOR_CAMERA);
+    const layers = container.get(LAYER_SERVICE);
+    const created = layers.create("Scenery", "parts");
+    if (!created.ok) throw new Error("the layer wasn't created");
+    const plate = await importUserFile(
+      editor,
+      "my-baseplate.ldr",
+      userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+    );
+    await placer(editor, backend)(plate, 0, 1280);
+    expect(layers.setActiveLayer(BASE_LAYER_ID)).toEqual([]);
+    await placer(editor, backend)(plate, 0, -1280);
+    editor.chooseItem(null);
+    const [picked] = editor.placedCopies(new Set([plate])).toSorted((a, b) => a.z - b.z);
+    if (!picked) throw new Error("no copy offered");
+    const framed = () => {
+      camera.frame(0);
+      camera.frame(1000);
+      return camera.target();
+    };
+    pickPlacement(editor, camera, picked.key);
+    const alone = framed();
+    selectAt(editor, backend, 0, 1280);
+    toggleAt(editor, backend, [0, -1280]);
+    editor.groupSelection(0);
+    layers.setLocked(created.value, true);
+    runEditorAction(editor, camera, "select-tool", 0);
+    camera.fitAll();
+    const away = framed();
+
+    pickPlacement(editor, camera, picked.key);
+
+    expect({ moved: away.z !== alone.z, ...groupedSelection(editor), target: framed() }).toEqual({
+      moved: true,
+      selected: [],
+      groups: [],
+      loose: 0,
+      refusal: "1 part in groups with parts on locked or hidden layers left out.",
+      target: alone,
     });
   }, 240_000);
 });
@@ -8371,6 +8416,281 @@ it("tallies, at each table seam, a user's own modules butted there, pinned acros
   });
 }, 120_000);
 
+const TILED_EDGE_COLUMNS_X = [-280, -200, 200, 280] as const;
+const PLATED_MIDDLE_COLUMNS_X = [-120, -40, 40, 120] as const;
+const TRACK_BED_ROWS_Z = [-60, -20, 20, 60] as const;
+const MY_TILED_EDGE_MODULE = moduleFile("my-tiled-edge-module.ldr", [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  ...TRACK_BED_ROWS_Z.flatMap((z) => [
+    ...PLATED_MIDDLE_COLUMNS_X.map((x) => `1 7 ${x} -8 ${z} 1 0 0 0 1 0 0 0 1 3020.dat`),
+    ...TILED_EDGE_COLUMNS_X.map((x) => `1 72 ${x} -8 ${z} 1 0 0 0 1 0 0 0 1 87079.dat`),
+  ]),
+]);
+
+it("joins a user's own modules at a table seam through laid 9V track only where one piece seats on both or two pieces joined at the seam seat one on each, never through a whole run whose middle piece lies on the modules' tiles, keeps them joined when one module is deleted and the delete undone under the track left alone, and counts them butted again on undo", async () => {
+  const { editor, backend, container } = await startConnectingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
+  const tiled = await importUserFile(editor, "my-tiled-edge-module.ldr", MY_TILED_EDGE_MODULE);
+  const planId = plans.createPlan({
+    name: "Two rows of two tables",
+    roomWidthMm: 1000,
+    roomDepthMm: 1000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [row, z] of [0, 512].entries()) {
+    for (const [column, x] of [0, 256].entries()) {
+      plans.addTable(planId, {
+        name: `Row ${row + 1} table ${column + 1}`,
+        rect: { x, z, width: 256 + column * 16, depth: 256 },
+        heightMm: 750,
+      });
+    }
+  }
+  const place = placer(editor, backend);
+  const [pinlessRow, tiledRow] = SEAM_ROW_Z;
+  const lay = async (plates: number, from: number, to: number, z: number) => {
+    const before = editor.dump().laidTrack.length;
+    drawnAt(editor, plates);
+    dragTrack(editor, backend, [from, z], [to, z]);
+    await vi.waitFor(() => expect(editor.dump().laidTrack.length).toBeGreaterThan(before));
+    editor.dropTrackEnd();
+    await supportChecked(editor);
+  };
+  const settled = async () => {
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    return {
+      seams: plans.seamTally(planId),
+      issues: plans
+        .issues(planId)
+        .map((issue) => issue.rule)
+        .toSorted(),
+      pieces: editor.dump().laidTrack.length,
+      ends: editor
+        .dump()
+        .trackEnds.map((end) => `${end.xLdu},${end.zLdu}`)
+        .toSorted(),
+    };
+  };
+
+  await place(pinless, 320, pinlessRow);
+  await place(pinless, 960, pinlessRow);
+  await place(tiled, 320, tiledRow);
+  await place(tiled, 960, tiledRow);
+  const butted = await settled();
+  await lay(0, 480, 800, pinlessRow);
+  const oneAcross = await settled();
+  selectAt(editor, backend, 960, pinlessRow);
+  editor.deleteSelection(0);
+  const refusedDelete = refusalShown(editor);
+  const moduleDeleted = await settled();
+  editor.undo(0);
+  const deleteUndone = await settled();
+  editor.undo(0);
+  const undone = await settled();
+  await lay(0, 320, 960, pinlessRow);
+  const twoJoinedAtTheSeam = await settled();
+  await lay(1, 160, 1120, tiledRow);
+  const runOverTiles = await settled();
+
+  expect({
+    butted,
+    oneAcross,
+    refusedDelete,
+    moduleDeleted: moduleDeleted.seams,
+    deleteUndone,
+    undone,
+    twoJoinedAtTheSeam,
+    runOverTiles,
+  }).toEqual({
+    butted: { seams: { joined: 0, butted: 2 }, issues: [], pieces: 0, ends: [] },
+    oneAcross: {
+      seams: { joined: 1, butted: 1 },
+      issues: ["trackOpenEnd", "trackOpenEnd", "trackSeam"],
+      pieces: 1,
+      ends: [`480,${pinlessRow}`, `800,${pinlessRow}`],
+    },
+    refusedDelete: null,
+    moduleDeleted: { joined: 0, butted: 1 },
+    deleteUndone: {
+      seams: { joined: 1, butted: 1 },
+      issues: ["trackOpenEnd", "trackOpenEnd", "trackSeam"],
+      pieces: 1,
+      ends: [`480,${pinlessRow}`, `800,${pinlessRow}`],
+    },
+    undone: { seams: { joined: 0, butted: 2 }, issues: [], pieces: 0, ends: [] },
+    twoJoinedAtTheSeam: {
+      seams: { joined: 1, butted: 1 },
+      issues: ["trackOpenEnd", "trackOpenEnd"],
+      pieces: 2,
+      ends: [`320,${pinlessRow}`, `960,${pinlessRow}`],
+    },
+    runOverTiles: {
+      seams: { joined: 1, butted: 1 },
+      issues: [
+        "trackOpenEnd",
+        "trackOpenEnd",
+        "trackOpenEnd",
+        "trackOpenEnd",
+        "trackSeam",
+        "unsupported",
+      ],
+      pieces: 5,
+      ends: [`1120,${tiledRow}`, `160,${tiledRow}`, `320,${pinlessRow}`, `960,${pinlessRow}`],
+    },
+  });
+}, 120_000);
+
+const MY_TRACK_CONTAINER_MODULE = moduleFile("my-track-container-module.ldr", [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 16 -160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+]);
+
+it("joins a user's track-container module to a user's module beside it at a table seam through a laid 9V straight seated on the second that joins the first's own track exactly, and counts them butted again when the straight is undone", async () => {
+  const { editor, backend, container } = await startConnectingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const carrying = await importUserFile(
+    editor,
+    "my-track-container-module.ldr",
+    MY_TRACK_CONTAINER_MODULE,
+  );
+  const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
+  const planId = plans.createPlan({
+    name: "Two tables",
+    roomWidthMm: 1000,
+    roomDepthMm: 1000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [column, x] of [0, 256].entries()) {
+    plans.addTable(planId, {
+      name: `Table ${column + 1}`,
+      rect: { x, z: 0, width: 256 + column * 16, depth: 256 },
+      heightMm: 750,
+    });
+  }
+  const place = placer(editor, backend);
+  const [row] = SEAM_ROW_Z;
+  const settled = async () => {
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    return {
+      seams: plans.seamTally(planId),
+      laid: editor.dump().laidTrack.length,
+      ends: editor
+        .dump()
+        .trackEnds.map((end) => `${end.xLdu},${end.zLdu}`)
+        .toSorted(),
+    };
+  };
+
+  await place(carrying, 320, row);
+  await place(pinless, 960, row);
+  const butted = await settled();
+  drawnAt(editor, 0);
+  dragTrack(editor, backend, [640, row], [960, row]);
+  await vi.waitFor(() => expect(editor.dump().laidTrack.length).toBe(1));
+  editor.dropTrackEnd();
+  await supportChecked(editor);
+  const joinedToItsTrack = await settled();
+  editor.undo(0);
+  const undone = await settled();
+
+  expect({ butted, joinedToItsTrack, undone }).toEqual({
+    butted: { seams: { joined: 0, butted: 1 }, laid: 0, ends: [`0,${row}`, `640,${row}`] },
+    joinedToItsTrack: {
+      seams: { joined: 1, butted: 0 },
+      laid: 1,
+      ends: [`0,${row}`, `960,${row}`],
+    },
+    undone: { seams: { joined: 0, butted: 1 }, laid: 0, ends: [`0,${row}`, `640,${row}`] },
+  });
+}, 120_000);
+
+class HeldCrosswalkLoader extends ModelSubsetLoader {
+  private readonly arrival = Promise.withResolvers<CatalogCrosswalk>();
+
+  constructor(private readonly palette: IPartBundleLoader) {
+    super(palette, []);
+  }
+
+  override loadCrosswalk(): Promise<CatalogCrosswalk> {
+    return this.arrival.promise;
+  }
+
+  async delivery(lod: BundleLod): Promise<() => void> {
+    const crosswalk = await this.palette.loadCrosswalk(lod);
+    return () => this.arrival.resolve(crosswalk);
+  }
+}
+
+async function heldCrosswalkEditor() {
+  const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = new HeldCrosswalkLoader(bound.get(PART_BUNDLE_LOADER));
+    const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+    bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
+    bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+  });
+  const loader = started.container.get(PART_BUNDLE_LOADER);
+  if (!(loader instanceof HeldCrosswalkLoader)) throw new Error("the crosswalk isn't held");
+  return { ...started, loader };
+}
+
+const OFF_THE_TABLES_Z = 1600;
+
+it("joins a user's own modules at a table seam through a 9V straight laid across it in the same plan-facts flush as the part crosswalk arrives, after their meetings were measured butted", async () => {
+  const { editor, backend, container, loader } = await heldCrosswalkEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
+  const planId = plans.createPlan({
+    name: "Two tables",
+    roomWidthMm: 1000,
+    roomDepthMm: 1000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [column, x] of [0, 256].entries()) {
+    plans.addTable(planId, {
+      name: `Table ${column + 1}`,
+      rect: { x, z: 0, width: 256 + column * 16, depth: 256 },
+      heightMm: 750,
+    });
+  }
+  const place = placer(editor, backend);
+  const [row] = SEAM_ROW_Z;
+  drawnAt(editor, 0);
+  dragTrack(editor, backend, [480, OFF_THE_TABLES_Z], [800, OFF_THE_TABLES_Z]);
+  await vi.waitFor(() => expect(editor.dump().laidTrack.length).toBe(1));
+  editor.dropTrackEnd();
+  await place(pinless, 320, row);
+  await place(pinless, 960, row);
+  await supportChecked(editor);
+  const unmeasuredBeforeTheCrosswalk = plans.unmeasuredCount(planId);
+  const deliver = await loader.delivery("standard");
+
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${TRACK_STRAIGHT}`);
+  backend.aim(480, row);
+  editor.pointerMove(0, 0);
+  deliver();
+  editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+
+  expect({
+    unmeasuredBeforeTheCrosswalk,
+    seams: plans.seamTally(planId),
+    ends: editor
+      .dump()
+      .trackEnds.filter((end) => end.zLdu === row)
+      .map((end) => `${end.xLdu},${end.zLdu}`)
+      .toSorted(),
+  }).toEqual({
+    unmeasuredBeforeTheCrosswalk: 2,
+    seams: { joined: 1, butted: 0 },
+    ends: [`480,${row}`, `800,${row}`],
+  });
+}, 120_000);
+
 const MY_THREE_BOGIE_WAGON = moduleFile("my-three-bogie-wagon.ldr", [
   "1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat",
   ...[-200, 0, 200].flatMap((x) => [
@@ -8878,13 +9198,13 @@ const OVERLAP_REFUSED = {
   outcome: {
     placements: 1,
     refusedClicks: 1,
-    reason: expect.stringContaining(`${OVERLAP} Baseplate 32 x 32 in 3811 Baseplate 32 x 32`),
+    reason: expect.stringContaining(`${OVERLAP} 3811 Baseplate 32 x 32`),
   },
   ghostRefusal: expect.stringContaining(OVERLAP),
   ghostTone: "refused",
   hint: {
     tone: "warn",
-    detail: expect.stringContaining("overlaps Baseplate 32 x 32 in 3811 Baseplate 32 x 32"),
+    detail: expect.stringContaining("overlaps 3811 Baseplate 32 x 32"),
   },
 };
 const LIFTS_THE_3811 = {
@@ -9281,7 +9601,7 @@ const TABLE_QUARTERS = [
   [320, 320],
 ] as const;
 
-const PLATE_HIT = `${OVERLAP} Baseplate 32 x 32 in 3811 Baseplate 32 x 32`;
+const PLATE_HIT = `${OVERLAP} 3811 Baseplate 32 x 32, Green at stud -16, -16`;
 
 async function myModuleOverFourPlates() {
   const started = await startEditor(
@@ -9366,7 +9686,7 @@ it("a hotbar switch from my own module to a baseplate, with the pointer resting 
   expect(moved).toMatchObject({ accepted: false, refusal: expect.stringContaining(PLATE_HIT) });
 }, 120_000);
 
-const PLATE_REFUSAL = `${MY_MODULE_FILE} ${PLATE_HIT}, Green`;
+const PLATE_REFUSAL = `${MY_MODULE_FILE} ${PLATE_HIT}`;
 
 it.each([
   {
@@ -14132,8 +14452,7 @@ it("skips and reports the tiles a click would refuse, counts the tiles already h
       placed: lastFill?.placed ?? null,
       refused: lastFill?.refused ?? null,
       alreadyThere: lastFill?.alreadyThere ?? null,
-      overlap:
-        lastFill?.reason?.includes("overlaps Baseplate 32 x 32 in 3811 Baseplate 32 x 32") ?? null,
+      overlap: lastFill?.reason?.includes("overlaps 3811 Baseplate 32 x 32") ?? null,
       undo: history.undoLabel,
     };
   };
@@ -19571,12 +19890,14 @@ describe("the model a refusal names, for a given world however it was reached", 
       shown.push({
         poses,
         refusal: hover?.refusal ?? null,
+        part: hit?.partLabel ?? null,
         cell: hit === null ? null : [hit.cellX, hit.cellZ],
       });
     }
     const expected = {
       poses: shown[0]?.poses,
-      refusal: `my-tower.ldr overlaps Brick 1 x 1 in ${lower.name}`,
+      refusal: `my-tower.ldr overlaps ${lower.name}`,
+      part: "Brick 1 x 1",
       cell: [30, 30],
     };
     expect(shown).toEqual([expected, expected]);
@@ -19612,7 +19933,7 @@ describe("the model a refusal names, for a given world however it was reached", 
         x: 200 + DROP_BETWEEN_BRICKS_X - GRAB_AT_EAST_EDGE_X,
         z: 1600,
         rot: 0,
-        reason: "brick-2x4 overlaps Brick 2 x 4 in brick-2x4",
+        reason: "brick-2x4 overlaps brick-2x4 at stud 10, 80",
       },
     };
     expect(shown).toEqual([expected, expected]);
@@ -20326,3 +20647,82 @@ it("seats a user's own minifig torso with arms and hands on the user's own hips 
     joints: seated?.placement?.joints,
   }).toEqual({ refusal: null, accepted: true, yPlates: HIPS_TOP_PLATES, joints: HIP_PEGS });
 }, 180_000);
+
+async function copiesOverTheOrigin(
+  editor: IEditor,
+  backend: AimedBackend,
+  frame: () => Promise<void>,
+  item: string,
+): Promise<boolean | null> {
+  await chosen(editor, item);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  const hit = (await settledHover(editor, frame))?.placement?.hit;
+  editor.chooseItem(null);
+  return hit?.hasCopies ?? null;
+}
+
+it("counts a user's model's placed copies through place, delete, undo, redo, opening a world and the stud check that replaces the model, so a refusal names the overlapped copy by where it stands exactly when another copy is placed", async () => {
+  const { editor, backend, frame, baseplate: plate } = await editorWithUsersBaseplate();
+  const place = settledPlacer(editor, backend);
+  const overTheFirst = () => copiesOverTheOrigin(editor, backend, frame, plate);
+  await place(plate, 0, 0);
+  const alone = await overTheFirst();
+  await place(plate, 0, 1280);
+  editor.chooseItem(null);
+  const placed = await overTheFirst();
+  selectAt(editor, backend, 0, 1280);
+  editor.deleteSelection(0);
+  const deleted = await overTheFirst();
+  editor.undo(0);
+  const undone = await overTheFirst();
+  const two = (await editor.exportWorld()).bytes;
+  editor.redo(0);
+  const redone = await overTheFirst();
+  const one = (await editor.exportWorld()).bytes;
+  expect(await editor.importWorld(two)).toBe(true);
+  const openedTwo = await overTheFirst();
+  expect(await editor.importWorld(one)).toBe(true);
+  const openedOne = await overTheFirst();
+  const checking = await checkingImport(new BundleDirectoryFetcher(), PLAIN_MODULE_MODEL);
+  const module = await importChecking(checking.editor);
+  const placeChecking = placer(checking.editor, checking.backend);
+  await placeChecking(module, 0, 0);
+  await placeChecking(module, 4000, 0);
+  checking.editor.chooseItem(null);
+  const pendingChecks = checking.editor.snapshot().studChecks;
+  checking.importer.release();
+  await vi.waitFor(() => expect(checking.editor.snapshot().modelImport?.status).toBe("placeable"), {
+    timeout: 60_000,
+  });
+  const overTheChecked = () =>
+    copiesOverTheOrigin(checking.editor, checking.backend, checking.frame, module);
+  const checkedTwo = await overTheChecked();
+  selectAt(checking.editor, checking.backend, 4000, 0);
+  checking.editor.deleteSelection(0);
+  const checkedOne = await overTheChecked();
+
+  expect({
+    alone,
+    placed,
+    deleted,
+    undone,
+    redone,
+    openedTwo,
+    openedOne,
+    pendingChecks,
+    checkedTwo,
+    checkedOne,
+  }).toEqual({
+    alone: false,
+    placed: true,
+    deleted: false,
+    undone: true,
+    redone: false,
+    openedTwo: true,
+    openedOne: false,
+    pendingChecks: 1,
+    checkedTwo: true,
+    checkedOne: false,
+  });
+}, 240_000);
