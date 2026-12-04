@@ -266,7 +266,7 @@ export interface ITrackEditSession {
   throwSwitchAt(hitX: number, hitZ: number): SwitchAttempt;
   throwSwitches(pieces: ReadonlyArray<number>): SwitchAttempt;
   switchRefusal(piece: number, x: number, z: number): TrackClickRefusal | null;
-  finishLay(lay: TrackLayRequest, laid: TrackChange): void;
+  finishLay(lay: TrackLayRequest, change: TrackChange): void;
   edited(redone: TrackChange | null): void;
   settleLay(lay: TrackLayRequest): void;
   finishThrow(thrown: SwitchThrowRequest): void;
@@ -1113,12 +1113,12 @@ export class TrackEditSession implements ITrackEditSession {
     return layer?.locked ? layer.name : null;
   }
 
-  finishLay(lay: TrackLayRequest, laid: TrackChange): void {
+  finishLay(lay: TrackLayRequest, change: TrackChange): void {
     const track = this.trackWorld.drawing();
     if (!track) return;
     const { origin } = lay;
     this.lastMismatched = origin.kind === "drag" ? origin.mismatched : NO_MISMATCHES;
-    if (this.lastMismatched.length > 0) this.layMismatches.set(laid, this.lastMismatched);
+    if (this.lastMismatched.length > 0) this.layMismatches.set(change, this.lastMismatched);
     this.aimTables(track);
     this.lastOverhangs = track.overhangingLaid(lay.change);
     const laid = new Set(lay.change.lay.map((at) => at.index));
