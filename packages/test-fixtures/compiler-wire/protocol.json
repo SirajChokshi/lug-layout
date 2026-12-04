@@ -51,6 +51,8 @@
     "bake baked reply.lattice.phaseLayerStuds: number",
     "bake baked reply.lattice.phaseLayerY: number",
     "bake baked reply.lattice.phase[]: number",
+    "bake baked reply.lattice.seatOffset: array",
+    "bake baked reply.lattice.seatOffset[]: number",
     "bake baked reply.lattice: null",
     "bake baked reply.lattice: object",
     "bake baked reply.latticeIssue: string",

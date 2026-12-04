@@ -1,0 +1,68 @@
+{
+  "reply": {
+    "blobs": {
+      "columnBottom": [93,16],
+      "columnTop": [109,16],
+      "flat": [93,0],
+      "footingCell": [157,32],
+      "footingInstance": [125,32],
+      "footprint": [61,32],
+      "partBoxes": [253,192],
+      "partCell": [189,32],
+      "partInstance": [221,32],
+      "visibleBits": [445,4]
+    },
+    "cover": {
+      "cells": {"bottomY":0.0,"origin":[-40.0,-20.0],"size":[4,2]},
+      "coveredStuds": 0,
+      "keptOpenBelow": 0,
+      "studs": 8
+    },
+    "glyph": [0,61],
+    "instances": 1,
+    "lattice": {
+      "aabb": {"max":[40.0,24.0,20.0],"min":[-40.0,0.0,-20.0]},
+      "phase": [10,10],
+      "phaseLayerAgreeing": 8,
+      "phaseLayerStuds": 8,
+      "phaseLayerY": 24.0,
+      "seatOffset": [-0.25,0.0]
+    },
+    "phases": {"compileMs":0.0,"coverMs":0.0,"decodeMs":0.0,"latticeMs":0.0,"vehiclesMs":0.0},
+    "recordedParts": 0,
+    "resumedParts": 0,
+    "status": "baked"
+  },
+  "request": {
+    "library": {
+      "absent": ["4-4ring3.dat","parts/4-4ring3.dat"],
+      "files": [{"bytes":[877,1628],"path":"p/4-4ring3.dat"}],
+      "key": "compiler-wire-corpus"
+    },
+    "request": {
+      "glyph": true,
+      "op": "bake",
+      "studPrimitives": ["stud.dat","stud2.dat","stud2a.dat","stud9.dat","stud10.dat","stud15.dat"],
+      "tableDepthLdu": 4.0,
+      "translucentColors": [36,47],
+      "unofficialAllowlist": [],
+      "vehicles": null
+    },
+    "segments": {
+      "drawn": [99,1],
+      "faceCaps": [378,19],
+      "faceDirections": [340,19],
+      "faceGenders": [359,19],
+      "faceGroups": [416,58],
+      "faceParts": [100,4],
+      "faceSectionCodes": [554,19],
+      "faceSectionLengths": [725,152],
+      "faceSectionSizes": [573,152],
+      "faceSectionStarts": [474,80],
+      "faceSixteenths": [112,228],
+      "faceSlides": [397,19],
+      "faceStarts": [104,8],
+      "source": [0,99]
+    }
+  }
+}
