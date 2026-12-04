@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::affine::Vec3;
+use brick_math::affine::Vec3;
 
 pub type Face = [Vec3; 3];
 
