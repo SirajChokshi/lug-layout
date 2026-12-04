@@ -29,6 +29,7 @@ import {
   type CatalogPart,
   type ConnectorPacks,
   type HashedFileRef,
+  type LibraryFilesRef,
   type ManifestPart,
   type StudRecord,
 } from "@brr/schema/bundle";
@@ -39,6 +40,7 @@ import type * as v from "valibot";
 import { crosswalkMaps } from "./crosswalk.ts";
 import { importTrackContext } from "./import-track-context.ts";
 import { modelPartCells } from "./model-part-cells.ts";
+import { PartBundleUnreachable } from "./part-bundle-unreachable.ts";
 import {
   parseFarMeshGlb,
   parseGlb,
@@ -211,6 +213,10 @@ export class HttpAssetFetcher implements IAssetFetcher {
   }
 }
 
+function bundleRelative(lod: BundleLod, ref: LibraryFilesRef | undefined): LibraryFilesRef | null {
+  return ref === undefined ? null : { file: `${lod}/${ref.file}`, sha256: ref.sha256 };
+}
+
 @injectable()
 export class HttpPartBundleLoader implements IPartBundleLoader {
   private readonly indices = new Map<BundleLod, Promise<BundleIndex>>();
@@ -273,13 +279,15 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     try {
       return await this.json(BundleIndex, path);
     } catch (error) {
+      this.resolvedManifest = undefined;
       const source = fromPointer
         ? `the manifest ${BUNDLE_POINTER_FILE} names`
         : `${BUNDLE_POINTER_FILE} could not be read and the fallback manifest`;
       const cause = error instanceof Error ? error.message : String(error);
-      throw new Error(`The part bundle is unreachable: ${source}, ${path}, failed: ${cause}`, {
-        cause: error,
-      });
+      throw new PartBundleUnreachable(
+        `The part bundle is unreachable: ${source}, ${path}, failed: ${cause}`,
+        { cause: error },
+      );
     }
   }
 
@@ -340,7 +348,11 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       this.json(PartShape, `${lod}/${part.shape.file}`),
       this.glyph(lod, part.glyph),
     ]);
-    return { ...shapeRecord(shape, studPrimitiveNamesOf(index)), ...glyph };
+    return {
+      ...shapeRecord(shape, studPrimitiveNamesOf(index)),
+      ...glyph,
+      ...(part.movedFrom ? { movedFrom: part.movedFrom } : {}),
+    };
   }
 
   async loadModelRecord(lod: BundleLod, name: string): Promise<ModelRecord> {
@@ -505,7 +517,6 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     return {
       bundleVersion: manifest.bundleVersion,
       source: manifest.source,
-      compilerPath: `${lod}/${manifest.compiler.file}`,
       connectorIndexes: connectorIndexPaths(lod, manifest),
       unofficialAllowlist: manifest.compiler.unofficialAllowlist,
       studPrimitiveNames: manifest.studPrimitives.map((primitive) => primitive.name),
@@ -523,6 +534,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       libraryBake: manifest.compiler.libraryBake ?? null,
       libraryConnectors: manifest.compiler.libraryConnectors ?? null,
       shadowLibrary: manifest.compiler.shadowLibrary ?? null,
+      libraryFiles: bundleRelative(lod, manifest.compiler.libraryFiles),
     };
   }
 

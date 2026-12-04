@@ -13,16 +13,17 @@ import {
   type CrosswalkFile,
   ElementExistence,
   type OmrErratum,
+  type LibraryFilesFile,
   type Palette,
   type PaletteModel,
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
+import { readLibraryFiles } from "./library-files.ts";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isDeepStrictEqual } from "node:util";
 import * as v from "valibot";
 import { renderBlueBrickAttribution } from "./bluebrick-attribution.ts";
 import { BUNDLE_DATA_DIRECTORIES, BUNDLE_DATA_FILES, FIXTURES_DIRECTORY } from "./bundle-data.ts";
@@ -43,6 +44,7 @@ import {
   catalogSources,
   crosswalkSources,
   inventoryPartsPath,
+  ldrawArchivePath,
   readCrosswalkInputs,
   extractTopLevelParts,
   readElementsAndRelationships,
@@ -64,6 +66,7 @@ import {
   type DerivedLibraryParts,
 } from "./catalog/library-parts.ts";
 import { bomCheck } from "./catalog/bom-check.ts";
+import { attachMovedFrom, readLibraryMoves } from "./catalog/moved-parts.ts";
 import {
   attachPartCategories,
   paletteCategoryProblems,
@@ -126,6 +129,7 @@ import {
   attachLibraryBake,
   attachLibraryConnectors,
   attachShadowLibrary,
+  attachLibraryFiles,
   attachElementExistence,
   attachLibraryParts,
   attachOmrSets,
@@ -142,6 +146,7 @@ import {
   sectionVocabularyFile,
 } from "./section-vocabulary.ts";
 import { R2ObjectStore, sha256Hex } from "./r2.ts";
+import { writeOrCheckPin } from "./pin-file.ts";
 import { attachThumbnails, type RenderedThumbnail } from "./thumbnails/catalog-thumbnails.ts";
 import {
   isPartBundlePublished,
@@ -199,6 +204,7 @@ const catalogRoot = join(repoRoot, ".cache", "catalog");
 const modelRoots: ModelRoots = { omr: omrRoot, generated: fixturesRoot };
 const TEST_DATA_DIRECTORIES = [
   join("packages", "import", "test-data"),
+  join("packages", "test-fixtures", "ldconfig"),
   join("packages", "test-fixtures", "mils"),
 ];
 const verifiedFactsRoot = join(repoRoot, "docs", "verified-facts");
@@ -559,23 +565,17 @@ async function sectionVocabularyCommand(check: boolean): Promise<void> {
   const derived = sectionVocabularyFile(archive, JSON.parse(await readFile(derivedPath, "utf8")));
   const committedPath = join(repoRoot, BUNDLE_DATA_FILES.sectionVocabulary);
   const summary = `${derived.sizes.length} sizes and ${derived.lengths.length} lengths from ${files} shadow files of ${archive.source.repo}@${archive.source.commit}`;
-  if (!check) {
-    await writeFile(committedPath, `${JSON.stringify(derived, null, 2)}\n`);
+  const outcome = await writeOrCheckPin(committedPath, SectionVocabularyFile, derived, check);
+  if (outcome === "written") {
     process.stdout.write(`wrote ${BUNDLE_DATA_FILES.sectionVocabulary}: ${summary}\n`);
-    return;
-  }
-  const committed = decodedOrThrow(
-    decode(SectionVocabularyFile, JSON.parse(await readFile(committedPath, "utf8"))),
-    committedPath,
-  );
-  if (!isDeepStrictEqual(committed, derived)) {
+  } else if (outcome === "differs") {
     process.stderr.write(
       `${BUNDLE_DATA_FILES.sectionVocabulary} differs from the vocabulary derived from the pinned shadow archive (${summary}); run section-vocabulary\n`,
     );
     process.exitCode = 1;
-    return;
+  } else {
+    process.stdout.write(`${BUNDLE_DATA_FILES.sectionVocabulary} matches: ${summary}\n`);
   }
-  process.stdout.write(`${BUNDLE_DATA_FILES.sectionVocabulary} matches: ${summary}\n`);
 }
 
 async function deriveRoadCells(): Promise<RoadCellsReport> {
@@ -1016,6 +1016,7 @@ interface SharedBuild {
   readonly ldrawParts: ReadonlyMap<string, LdrawPartFacts>;
   readonly categories: LdrawCategories;
   readonly libraryParts: DerivedLibraryParts;
+  readonly libraryFiles: LibraryFilesFile;
   readonly elementExistence: DerivedElementExistence;
   readonly realSets: RealSets;
   readonly omrSets: DerivedOmrSets;
@@ -1077,6 +1078,10 @@ async function compileLod(
   ]);
   await attachSectionVocabulary(out, join(repoRoot, BUNDLE_DATA_FILES.sectionVocabulary));
   await attachPartCategories(join(out, MANIFEST_FILE), shared.ldrawParts, shared.categories);
+  await attachMovedFrom(
+    join(out, MANIFEST_FILE),
+    await readLibraryMoves(join(repoRoot, BUNDLE_DATA_FILES.libraryMoves)),
+  );
   await addVerifiedFacts(out);
   await attachModelTrackPieces(out, shared.ldrawParts);
   await attachRealSets(out, shared.realSets);
@@ -1090,6 +1095,7 @@ async function compileLod(
   await attachLibraryBake(out, join(repoRoot, BUNDLE_DATA_FILES.libraryBakePin));
   await attachLibraryConnectors(out, join(repoRoot, BUNDLE_DATA_FILES.libraryConnectorsPin));
   await attachShadowLibrary(out, join(repoRoot, BUNDLE_DATA_FILES.shadowLibraryPin));
+  await attachLibraryFiles(out, shared.libraryFiles);
   await attachRollingDiagnostics(out);
   const started = performance.now();
   reportThumbnails(lod, await attachThumbnails(out, lod, () => performance.now()), started);
@@ -1234,6 +1240,11 @@ async function bundleCommand(): Promise<void> {
     catalogSources(catalog, ["sets"]),
   );
   reportOmrSets(omrSets);
+  const libraryFiles = await readLibraryFiles(
+    ldrawArchivePath(catalog, catalogRoot, lock.source),
+    lock.source,
+  );
+  process.stdout.write(`library files: ${libraryFiles.files.length} listed\n`);
   const outlines = await catalogPlanOutlines();
   const shared = {
     inputs,
@@ -1242,6 +1253,7 @@ async function bundleCommand(): Promise<void> {
     ldrawParts,
     categories,
     libraryParts,
+    libraryFiles,
     elementExistence,
     realSets: realSetData,
     omrSets,
