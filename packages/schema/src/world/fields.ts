@@ -3,6 +3,7 @@ import {
   ZETA16_COEFFICIENT_COUNT,
   chunkOf,
   isLatticePose,
+  isPlacementLdu,
   isRot90,
   isStudLatticeLdu,
   zeta16,
@@ -72,7 +73,7 @@ export const Ldu = v.config(
   v.pipe(
     v.number(),
     v.safeInteger("must be an integer"),
-    v.check((ldu) => isLatticePose(ldu, 0, 0), "is outside the int32 LDU range"),
+    v.check(isPlacementLdu, "is outside the int32 LDU range"),
   ),
   { abortPipeEarly: true },
 );
@@ -81,7 +82,7 @@ export const LatticeLdu = v.config(
   v.pipe(
     v.number(),
     v.safeInteger("must be an integer"),
-    v.check((ldu) => isLatticePose(ldu, 0, 0), "is outside the int32 LDU range"),
+    v.check(isPlacementLdu, "is outside the int32 LDU range"),
     v.check(isStudLatticeLdu, `must be a multiple of ${STUD_LDU} LDU`),
   ),
   { abortPipeEarly: true },

@@ -51,7 +51,7 @@ const SchemaVersion = schemaVersionField(3);
 
 const HEADING_MESSAGE = `must be a heading 0-${ZETA16_ORDER - 1}`;
 const MODEL_POSE_MESSAGE =
-  "must be a pose this app places a model at: x and z on the stud lattice, whole plates and a quarter turn";
+  "must be a pose this app places a model at: x and z in whole LDU, whole plates and a quarter turn";
 const TRACK_POSE_MESSAGE = "must be a pose track is laid at: whole studs and whole plates";
 const LDU_SCALE = BigInt(SIXTEENTHS_PER_LDU);
 
