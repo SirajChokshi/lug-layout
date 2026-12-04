@@ -7313,6 +7313,31 @@ it("keeps one file's import failure on show while a builder imports another file
   });
 }, 120_000);
 
+it("names a builder's file when it imports but can't be stored on this device, and keeps it placeable in this tab", async () => {
+  const { editor, backend, container } = await startImportingEditor(
+    (archives) => new FileRefusingRepository(archives),
+  );
+  const notices = container.get(NOTICES);
+  const wall = await importUserFile(
+    editor,
+    "my-wall.ldr",
+    usersBricks("my-wall.ldr", ["1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat"]),
+  );
+  await vi.waitFor(() => expect(editor.snapshot().fileError).not.toBeNull());
+  const placed = await placer(editor, backend)(wall, 0, 0);
+
+  const unstored =
+    "my-wall.ldr was added, but it couldn't be stored on this device (this browser's storage for the site is full), so this world can't reopen with it after a reload. Export the world while this tab holds it.";
+  expect({
+    fileError: editor.snapshot().fileError,
+    errors: notices
+      .notices()
+      .filter((notice) => notice.tone === "error")
+      .map((notice) => notice.text),
+    placed: placed.placements,
+  }).toEqual({ fileError: unstored, errors: [unstored], placed: 1 });
+}, 120_000);
+
 const MY_TRACK_MODULE = "my-track-module.ldr";
 
 function trackModuleIn(color: number): Uint8Array {
