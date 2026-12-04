@@ -193,6 +193,7 @@ function userModel(
   const held = heldPieces(track, frame, 0);
   const model: PlanModelSource = {
     id: 1,
+    order: 1,
     handle: {
       chunkKey: chunkKey(chunkOf(MODEL_AT.x), chunkOf(MODEL_AT.z)),
       slot: 0,
