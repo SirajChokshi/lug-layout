@@ -7,6 +7,8 @@
     "./bundle": "./src/bundle/index.ts",
     "./bundle-pointer": "./src/bundle-pointer/index.ts",
     "./catalog-api": "./src/catalog-api/index.ts",
+    "./compiler-replies": "./src/compiler-replies/index.ts",
+    "./compiler-wire": "./src/compiler-wire/index.ts",
     "./decode": "./src/decode/index.ts",
     "./owned-parts": "./src/owned-parts/index.ts",
     "./palette": "./src/palette/index.ts",
