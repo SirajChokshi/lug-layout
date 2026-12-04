@@ -5799,6 +5799,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return this.byPieceId.has(ref) ? null : (this.movedPieceIds.get(ref) ?? null);
   }
 
+  laysPiece(ref: string): boolean {
+    return this.pieceByRef(ref) !== undefined;
+  }
+
   private pieceByRef(ref: string): KitPart | undefined {
     return this.byPieceId.get(ref) ?? this.byPieceId.get(this.movedPieceIds.get(ref) ?? ref);
   }
