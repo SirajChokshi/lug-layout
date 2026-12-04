@@ -237,11 +237,10 @@ On 74746 that's a 1.75 × 3 LDU strip at the outer edge on one side only, and an
 
 **Names and the default.**
 - A system is named after its first straight in palette order, or its first piece when it has none, so its id is that piece's bundle id.
-- The track tool's default is the system of the first straight in palette order. `palette.json` lists 74746 before 53401, so that's 9V.
-- Tool labels come from the titles their straight and curve share: "9V track" and "6 Studs Wide track".
+- The track tool draws with a brush (*Track brushes*, below). Its default is the first brush in `palette.json` `trackBrushes` that can draw, 9V, and tool labels are brush names: "9V track" and "RC / Powered Up track".
 
 **32087, a known limitation.** LDraw models the 9V crossing's ends with `s/2865s04.dat` ("9V Sleeper Interlocking End Section"), not the 9V straights' `s/2867as05.dat`. Its face differs from 9V's by 25.96 LDU², and its rail heads are 7 LDU wide against 6.25. So it's a system of its own, named after itself:
-- It has no straight, so it has no kit and no track tool. The library lists it in the plain "Track pieces" group.
+- It has no straight, so it has no kit of its own. Its sets are 9V sets, so it belongs to the 9V brush, and the library lists it under the 9V track tool.
 - Road ramps over it have no measured rail top, because a system's rail top is its straight's.
 - Joins never read a system, so it still joins 9V track in the editor wherever their ends meet exactly.
 
@@ -261,6 +260,42 @@ On 74746 that's a 1.75 × 3 LDU strip at the outer edge on one side only, and an
 - **Chord:** the printed three-decimal ends put the chord 0.0038 off a whole-stud arc.
 
 Without a radius the plastic system would have no curve, so no kit and no track tool. So `arc_from_help` (`track_piece.rs`) is kept for this one derivation (coordinator decision 2026-11-28, pending owner review). It reads LDraw data from the part's own file, and it's no list, memory or category. Since 2026-12-01 the exit it derives counts as LDraw's own value: the catalog piece is `certified`, labelled with the file, line and pinned hash (`poseSource`), and its residual stays reported (coordinator decision 2026-12-01, pending owner review). Track read at import never takes this route to a certified pose: import-derived pieces are always `unverified`.
+
+## Track brushes
+
+A track brush is the category a builder draws with and filters the library by: a product line such as 9V, in one colour (decided Dec 2, 2026, pending owner review). Brushes are a tool and library filter only. No join, snap, support or collision rule reads one, so an adapter or an imported file joins across brushes exactly as before, wherever the ends meet exactly.
+
+**Written by hand** in `palette.json` `trackBrushes`, in the order the library lists them: each brush's name, the Rebrickable theme whose sets define it, and optional search aliases.
+
+| Brush | Rebrickable theme | Aliases |
+|---|---|---|
+| 9V | 236 Train > 9V | |
+| RC / Powered Up | 66 City > Trains | Power Functions, Plastic |
+| 12V | 234 Train > 12V | |
+| 4.5V | 235 Train > 4.5V | |
+
+RC, Power Functions and Powered Up trains all run on the same plastic pieces, so they're one brush. The City > Trains theme holds the RC (2006), Power Functions and Powered Up train sets; Rebrickable's Train > RC Train theme holds no set, and its Power Functions and Powered Up themes hold motors and hubs, not track.
+
+**Derived** by `cli.ts track-brushes <S13 export directory> [--check]` from the S13 export (`themes`, `sets`, `inventories`, `inventory_parts`, `elements`, `colors`, each hash-checked) and the track catalog, never from a title, part number or category in code:
+- **Systems.** A track catalog system (*Track systems*, above) belongs to the brush whose theme, or one of its descendant themes, has a set holding one of the system's pieces, read by each piece's Rebrickable number (its `!KEYWORDS Rebrickable` entry, or its LDraw number). A system that no brush's sets hold, or that two brushes' sets both hold, stops the command and is named. Each system records its pieces and how many of the theme's sets hold each, as evidence.
+- **Colours.** A brush's colours are the ones its straight was produced in (every piece's, when it has no straight), with the rule `producedColors` uses for baseplates: a colour counts only when its Rebrickable id and name equal an LDConfig code and name. The straight's `palette.json` display colour comes first, then the rest by code. Each colour lists the brush's pieces produced in it, with their elements.
+- **Third-party sources.** `cli.ts bundle` adds one brush per third-party source in the catalog, named after its vendor, in the colour its parts are drawn in, behind `allowThirdParty` like its pieces.
+
+The bundle ships them as the manifest's `trackBrushes`. `cli.ts bundle` fails when a catalog system is in no brush, a brush names a system the catalog doesn't have or another brush claims, or a brush's piece is made in none of its colours, so a catalog change can't leave a piece out of every brush.
+
+`trackBrushes` is optional, so a manifest published before brushes still loads (a preview, or production while `publish` and `pointer` catch up, *Skew* in `docs/part-bundle.md`). With no brushes the track tool works as it did before them (decided Dec 3, 2026, pending owner review): there's no Track system panel, there's one track tool for each system with a straight and a curve, named from the words its straight's and curve's titles share less the leading words every such system's titles share ("9V", "6 Studs Wide"), and each piece is listed under its own system's tool, or under none when its system has no tool.
+
+**At the pin (S13, 2026-11-14):**
+
+| Brush | Sets | Systems | Colours, pieces |
+|---|---|---|---|
+| 9V | 102 | `ldraw:74746` (74746 in 17 sets, 74747 in 14, 75541 in 2, 75542 in 1), `ldraw:32087` (1) | 72 Dark Bluish Grey: all seven pieces; 8 Dark Grey: all but the crossing 32087, which Rebrickable lists only in Dark Bluish Grey (element 4493794) |
+| RC / Powered Up | 35 | `ldraw:53401` (53401 in 21 sets, 53400 in 16) | 72 Dark Bluish Grey: 53401, 53400 |
+| 12V | 53 | none | none |
+| 4.5V | 88 | none | none |
+| Fx Bricks | | `thirdparty-fxbricks` | its parts' drawn colour: R56, R72 |
+
+12V and 4.5V have no pieces yet: no catalog piece is in any of their sets. The library's complete 12V and 4.5V sections (for example 3240ac01, 3241ac01, 3228bc01, 3229bc01) aren't in the palette, so the track gate has never read them (*Track gate*, 12V and 4.5V track).
 
 ## Track read from a part's own geometry
 
