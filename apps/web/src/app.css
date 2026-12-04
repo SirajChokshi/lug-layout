@@ -1888,7 +1888,6 @@ footer a {
 .world-row-name span,
 .minimap-legend,
 .play-throttle,
-.play-follow,
 .play-option,
 .own-vs-buy label,
 .bom-region label {
@@ -2493,7 +2492,6 @@ footer a {
   stroke-linecap: round;
 }
 
-.play-follow,
 .play-option {
   display: flex;
   align-items: center;
