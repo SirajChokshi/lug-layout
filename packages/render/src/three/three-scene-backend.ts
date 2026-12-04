@@ -1548,7 +1548,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer, ISh
     if (model === this.ghostModel) return;
     this.ghostModel = model;
     this.changed = true;
-    this.ground.showExtent(model !== null);
+    this.showStageExtent();
     if (model && glyphs) this.plan.holdGlyphs(model, glyphs);
     else if (model) this.plan.hold(planSprite ?? null, sides ?? null);
     else this.plan.hold(null);
@@ -1748,6 +1748,11 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer, ISh
     this.overlayRoot.visible = shown;
     this.plan.showOverlays(shown);
     this.configureGround();
+    this.showStageExtent();
+  }
+
+  private showStageExtent(): void {
+    this.ground.showExtent(this.overlaysShown && this.ghostModel !== null);
   }
 
   capturePicture(scale: number): CapturedPicture {
