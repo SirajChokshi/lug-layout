@@ -1,0 +1,12 @@
+{
+  "reply": {
+    "kind": "encrypted",
+    "message": "this .io file is an encrypted archive written by an older Studio; open it in a current Studio, save it again, and import the new file",
+    "status": "rejected"
+  },
+  "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "request": {"op":"readStudio"},
+    "segments": {"io":[0,120]}
+  }
+}
