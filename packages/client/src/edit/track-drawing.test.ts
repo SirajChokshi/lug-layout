@@ -7,8 +7,8 @@ import {
 import {
   ConnectorTable,
   EditHistory,
-  KernelClearClosure,
   KitOutlines,
+  LayerTable,
   PlanDelta,
   NO_STUD,
   TRACK_OPEN_END,
@@ -45,12 +45,10 @@ import {
   type RebaseEvent,
   type WorldBox,
 } from "@brr/render";
-import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
 import { writeFullRebuild, writeTrackChange, writeTrackLay } from "../plan/plan-producer.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
@@ -98,6 +96,7 @@ import { FieldClosures } from "./field-closures.ts";
 import { heightText } from "./size-labels.ts";
 import { TrackSupport, antiStudsOf } from "./track-support.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
+import { searchingClosures } from "./closure-search.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const NO_TRACK_PARTS = (): ReadonlySet<number> => new Set();
@@ -388,7 +387,7 @@ beforeAll(async () => {
   footprints = Array.from({ length: drawing.pieceCount }, (_, p) => drawing.footprintAt(p));
   rendered = emptyExtent();
   for (const key of new Set(footprints.map((f) => f.key.chunkKey))) {
-    const chunk = drawing.chunkInstances(key);
+    const chunk = drawing.chunkInstances(key, LayerTable.base);
     if (!chunk) continue;
     for (let i = 0; i < chunk.count; i++) {
       const positions = bundle.parts[chunk.partIndex[i] ?? 0]?.mesh.positions ?? new Float32Array();
@@ -575,7 +574,7 @@ it(
     const offGrid: string[] = [];
     let checked = 0;
     for (const key of yard.chunkKeys()) {
-      const chunk = yard.chunkInstances(key);
+      const chunk = yard.chunkInstances(key, LayerTable.base);
       if (!chunk) continue;
       for (let i = 0; i < chunk.count; i++) {
         const part = bundle.parts[chunk.partIndex[i] ?? 0];
@@ -764,7 +763,7 @@ function laidFootprints(layout: TrackDrawing, parts: ReadonlyArray<PartAsset>): 
     byChunk.set(footprint.key.chunkKey, slots);
   }
   for (const [key, slots] of byChunk) {
-    const chunk = layout.chunkInstances(key);
+    const chunk = layout.chunkInstances(key, LayerTable.base);
     if (!chunk) throw new Error(`chunk ${key} has footprints but no instances`);
     slots.sort((a, b) => a - b);
     slots.forEach((slot, i) => {
@@ -2630,7 +2629,7 @@ it("draws a ramp piece sheared between its two end heights, and keeps both heigh
   const start = studPose(-halfLength, 0, 0);
   const ramp = layAt(layout, start, 3, 2);
   const [chunk] = layout.chunkKeys();
-  const instances = chunk === undefined ? null : layout.chunkInstances(chunk);
+  const instances = chunk === undefined ? null : layout.chunkInstances(chunk, LayerTable.base);
   const m = instances?.matrices ?? new Float32Array(INSTANCE_MATRIX_FLOATS);
   const yAt = (connector: number): number => {
     const end = zeta16ToStuds(layout.connectorPose(straight, start, connector).position);
@@ -3594,18 +3593,6 @@ const SEARCH_WALLS = 6;
 const SEARCH_WALL_BRICKS = 12;
 const SEARCH_AREA_STUDS: StudPoint = [96, 80];
 const SEARCH_WALL_SPAN_STUDS: StudPoint = [20, 60];
-
-async function searchingClosures(): Promise<ResumableClearClosure> {
-  const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
-  const search = new KernelClearClosure(kernel);
-  return {
-    prepare: (clearance, studlessTops) => search.prepare(clearance, studlessTops, 1),
-    begin: (...closure) => {
-      const job = search.begin(...closure);
-      return { advance: () => job.advance(1), drop: () => job.drop() };
-    },
-  };
-}
 
 async function searchScene(seed: number): Promise<ReadonlyArray<PlacedModel>> {
   const random = seeded(seed);

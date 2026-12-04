@@ -12,10 +12,10 @@
     "root": ""
   },
   "bundleClosure": {
-    "files": 1979,
+    "files": 1982,
     "licenses": {
       "Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt": 136,
-      "Licensed under CC BY 4.0 : see CAreadme.txt": 1843
+      "Licensed under CC BY 4.0 : see CAreadme.txt": 1846
     },
     "withoutLicense": [],
     "nonCaLicense": [],

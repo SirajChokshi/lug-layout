@@ -40,6 +40,24 @@ describe("LayerTable", () => {
     });
   });
 
+  it("completes the default set with a shown, unlocked Notes layer on top, and keeps any table that has a notes layer of its own", () => {
+    const hiddenNotes = { ...SCENERY, id: 7, name: "Markup", kind: "notes" };
+    const own = table([BASE_LAYER, SCENERY, hiddenNotes]);
+
+    expect(table([BASE_LAYER, SCENERY, PLAN]).withDefaultLayers().layers).toEqual([
+      BASE_LAYER,
+      SCENERY,
+      PLAN,
+      { id: 10, name: "Notes", kind: "notes", visible: true, locked: false, opacity: 100 },
+    ]);
+    expect(LayerTable.defaults.layers.map(({ id, kind }) => [id, kind])).toEqual([
+      [BASE_LAYER_ID, "parts"],
+      [1, "notes"],
+    ]);
+    expect(own.withDefaultLayers()).toBe(own);
+    expect(LayerTable.defaults.withDefaultLayers()).toBe(LayerTable.defaults);
+  });
+
   it("takes the lowest free id once the highest id is used", () => {
     const top = { ...PLAN, id: LAYER_ID_MAX };
 

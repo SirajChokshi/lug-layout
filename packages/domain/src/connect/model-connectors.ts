@@ -18,6 +18,8 @@ import {
   MatePairs,
   type MatePass,
 } from "./mate-pairs.ts";
+import type { LatticePose } from "./candidate-poses.ts";
+import { PLATE_SIXTEENTHS, turnCos, turnSin } from "./lattice-frame.ts";
 import { SPAN_FLOATS, SPAN_FROM, SPAN_TO, type SnapMating } from "./mating.ts";
 import { CAP_FAR, CAP_ROOT, type SnapShapes } from "./snap-shapes.ts";
 import {
@@ -52,9 +54,30 @@ export interface ModelTrackPieces {
   readonly run: Int32Array;
   readonly instance: Int32Array;
 }
+
+export const REGION_MIN_X = 0;
+export const REGION_MIN_Y = 1;
+export const REGION_MIN_Z = 2;
+export const REGION_MAX_X = 3;
+export const REGION_MAX_Y = 4;
+export const REGION_MAX_Z = 5;
+export const REGION_FLOATS = 6;
+const SPAN_BOX_FLOATS = 6;
+let reachingScratch = new Uint32Array(0);
+const NO_CONNECTORS = new Uint32Array(0);
+const reachingSpan = new Float64Array(SPAN_BOX_FLOATS);
 const X = 0;
 const Y = 1;
 const Z = 2;
+const NO_MATE_PAIRS = new MatePairs(
+  new Uint32Array(0),
+  new Uint32Array(0),
+  new Uint32Array(0),
+  new Uint32Array(0),
+  new Uint8Array(0),
+  new Int8Array(0),
+  new Int32Array(0),
+);
 const LINE_KEYS = 4;
 const ALONG = 3;
 const INT32_LIMIT = 2 ** 31;
@@ -588,10 +611,150 @@ export class ModelConnectors {
     readonly trackInstance: Int32Array,
     readonly instanceStart: Int32Array,
     readonly trackPieces: ModelTrackPieces,
+    readonly transient = false,
   ) {}
+
+  private spanBounds: Float64Array | null = null;
+  private reachingNone: ModelConnectors | null = null;
 
   get internalMates(): number {
     return this.mates.count;
+  }
+
+  reaching(shapes: SnapShapes, pose: LatticePose, region: Float64Array): ModelConnectors {
+    const cos = turnCos(pose.rot);
+    const sin = turnSin(pose.rot);
+    const x0 = (region[REGION_MIN_X] ?? 0) - pose.x * SIXTEENTHS_PER_LDU;
+    const z0 = (region[REGION_MIN_Z] ?? 0) - pose.z * SIXTEENTHS_PER_LDU;
+    const x1 = (region[REGION_MAX_X] ?? 0) - pose.x * SIXTEENTHS_PER_LDU;
+    const z1 = (region[REGION_MAX_Z] ?? 0) - pose.z * SIXTEENTHS_PER_LDU;
+    const lowX = Math.min(cos * x0 - sin * z0, cos * x1 - sin * z1);
+    const highX = Math.max(cos * x0 - sin * z0, cos * x1 - sin * z1);
+    const lowZ = Math.min(sin * x0 + cos * z0, sin * x1 + cos * z1);
+    const highZ = Math.max(sin * x0 + cos * z0, sin * x1 + cos * z1);
+    const lowY = (region[REGION_MIN_Y] ?? 0) - pose.yPlates * PLATE_SIXTEENTHS;
+    const highY = (region[REGION_MAX_Y] ?? 0) - pose.yPlates * PLATE_SIXTEENTHS;
+    const span = reachingSpan;
+    const bounds = this.spanBounds ?? this.measureSpans(shapes);
+    if (
+      (bounds[X + VECTOR_FLOATS] ?? 0) < lowX ||
+      (bounds[X] ?? 0) > highX ||
+      (bounds[Y + VECTOR_FLOATS] ?? 0) < lowY ||
+      (bounds[Y] ?? 0) > highY ||
+      (bounds[Z + VECTOR_FLOATS] ?? 0) < lowZ ||
+      (bounds[Z] ?? 0) > highZ
+    ) {
+      return (this.reachingNone ??= this.subset(NO_CONNECTORS));
+    }
+    if (reachingScratch.length < this.count) reachingScratch = new Uint32Array(this.count);
+    const keep = reachingScratch;
+    let kept = 0;
+    for (let i = 0; i < this.count; i++) {
+      this.spanOf(shapes, i, span);
+      if (
+        (span[X + VECTOR_FLOATS] ?? 0) < lowX ||
+        (span[X] ?? 0) > highX ||
+        (span[Y + VECTOR_FLOATS] ?? 0) < lowY ||
+        (span[Y] ?? 0) > highY ||
+        (span[Z + VECTOR_FLOATS] ?? 0) < lowZ ||
+        (span[Z] ?? 0) > highZ
+      ) {
+        continue;
+      }
+      keep[kept++] = i;
+    }
+    return kept === this.count ? this : this.subset(keep.subarray(0, kept));
+  }
+
+  private measureSpans(shapes: SnapShapes): Float64Array {
+    const bounds = Float64Array.of(
+      Number.POSITIVE_INFINITY,
+      Number.POSITIVE_INFINITY,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+    );
+    const span = reachingSpan;
+    for (let i = 0; i < this.count; i++) {
+      this.spanOf(shapes, i, span);
+      for (let d = 0; d < VECTOR_FLOATS; d++) {
+        bounds[d] = Math.min(bounds[d] ?? 0, span[d] ?? 0);
+        bounds[d + VECTOR_FLOATS] = Math.max(
+          bounds[d + VECTOR_FLOATS] ?? 0,
+          span[d + VECTOR_FLOATS] ?? 0,
+        );
+      }
+    }
+    this.spanBounds = bounds;
+    return bounds;
+  }
+
+  private spanOf(shapes: SnapShapes, i: number, out: Float64Array): void {
+    const at = i * VECTOR_FLOATS;
+    const x = this.origin[at + X] ?? 0;
+    const y = this.origin[at + Y] ?? 0;
+    const z = this.origin[at + Z] ?? 0;
+    out[X] = x;
+    out[Y] = y;
+    out[Z] = z;
+    out[X + VECTOR_FLOATS] = x;
+    out[Y + VECTOR_FLOATS] = y;
+    out[Z + VECTOR_FLOATS] = z;
+    const axis = this.axis[i] ?? AXIS_FREE;
+    const d = axisDimension(axis);
+    const reach =
+      shapes.length(this.shape[i] ?? 0) *
+      SIXTEENTHS_PER_LDU *
+      extentSign(this.gender[i] ?? GENDER_MALE, axis);
+    if (reach < 0) out[d] = (out[d] ?? 0) + reach;
+    else out[d + VECTOR_FLOATS] = (out[d + VECTOR_FLOATS] ?? 0) + reach;
+  }
+
+  private subset(keep: Uint32Array): ModelConnectors {
+    const n = keep.length;
+    const pick = <A extends Uint8Array | Int8Array | Uint16Array | Uint32Array>(
+      column: A,
+      make: (length: number) => A,
+    ): A => {
+      const out = make(n);
+      for (let k = 0; k < n; k++) out[k] = column[keep[k] ?? 0] ?? 0;
+      return out;
+    };
+    const origin = new Int32Array(n * VECTOR_FLOATS);
+    for (let k = 0; k < n; k++) {
+      const from = (keep[k] ?? 0) * VECTOR_FLOATS;
+      origin.set(this.origin.subarray(from, from + VECTOR_FLOATS), k * VECTOR_FLOATS);
+    }
+    const instance = pick(this.instance, (length) => new Uint32Array(length));
+    const instanceStart = new Int32Array(this.instanceStart.length);
+    let connector = 0;
+    for (let i = 0; i < instanceStart.length; i++) {
+      while (connector < n && (instance[connector] ?? 0) < i) connector++;
+      instanceStart[i] = connector;
+    }
+    return new ModelConnectors(
+      n,
+      pick(this.shape, (length) => new Uint16Array(length)),
+      pick(this.gender, (length) => new Uint8Array(length)),
+      pick(this.source, (length) => new Uint8Array(length)),
+      pick(this.status, (length) => new Uint8Array(length)),
+      origin,
+      pick(this.axis, (length) => new Int8Array(length)),
+      instance,
+      pick(this.connector, (length) => new Uint32Array(length)),
+      NO_MATE_PAIRS,
+      0,
+      0,
+      this.trackEndCount,
+      this.trackHeading,
+      this.trackPosition,
+      this.trackYPlates,
+      this.trackInstance,
+      instanceStart,
+      this.trackPieces,
+      true,
+    );
   }
 
   static fromParts(
