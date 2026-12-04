@@ -2895,34 +2895,33 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         studBlocked = true;
       }
     }
-    if (turn !== null) {
-      for (let p = 0; p < turn.pieces; p++) {
-        const pieceOutline = this.outlines.get(turn.catalogIndex[p] ?? NO_PIECE);
-        if (!pieceOutline) continue;
-        const outline = this.heldOutlineInto(
-          pieceOutline,
-          turn,
-          p,
-          held,
-          this.framedScratchFor(pieceOutline.length),
-        );
-        outlineBox(outline, box, 0);
-        const yPlates = held.yPlates + (turn.yPlates[p] ?? 0);
-        const field = trackOnly
-          ? this.bands.solid(yPlates, yPlates)
-          : this.bands.reaching(yPlates, yPlates, writeChunkSquares(box, this.chunkSquareScratch))
-              .field;
-        const skipped = this.skippedIds(field, moving, movingOwners);
-        let joined: ArrayLike<number> = NO_JOINS;
-        if (turn.frameId[p] === WORLD_TRACK_FRAME.id) {
-          const owners = this.heldPieceOwners;
-          owners.clear();
-          this.addHeldJoins(field, turn, p, p + 1, held, moving, owners);
-          joined = owners.ids;
-        }
-        const hit = field.clearance.blockerExcept(outline, box, 0, 0, joined, skipped);
-        if (hit !== NO_OBSTACLE) return this.blockAt(field, hit);
+    if (turn === null) return studBlocked ? this.studBlock() : block;
+    for (let p = 0; p < turn.pieces; p++) {
+      const pieceOutline = this.outlines.get(turn.catalogIndex[p] ?? NO_PIECE);
+      if (!pieceOutline) continue;
+      const outline = this.heldOutlineInto(
+        pieceOutline,
+        turn,
+        p,
+        held,
+        this.framedScratchFor(pieceOutline.length),
+      );
+      outlineBox(outline, box, 0);
+      const yPlates = held.yPlates + (turn.yPlates[p] ?? 0);
+      const field = trackOnly
+        ? this.bands.solid(yPlates, yPlates)
+        : this.bands.reaching(yPlates, yPlates, writeChunkSquares(box, this.chunkSquareScratch))
+            .field;
+      const skipped = this.skippedIds(field, moving, movingOwners);
+      let joined: ArrayLike<number> = NO_JOINS;
+      if (turn.frameId[p] === WORLD_TRACK_FRAME.id) {
+        const owners = this.heldPieceOwners;
+        owners.clear();
+        this.addHeldJoins(field, turn, p, p + 1, held, moving, owners);
+        joined = owners.ids;
       }
+      const hit = field.clearance.blockerExcept(outline, box, 0, 0, joined, skipped);
+      if (hit !== NO_OBSTACLE) return this.blockAt(field, hit);
     }
     return studBlocked ? this.studBlock() : block;
   }

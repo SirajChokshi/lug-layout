@@ -2269,7 +2269,6 @@ export class Editor implements IEditor, IEditedWorld {
     tableCovered: (model) => this.tableCoveredUnder(model),
   };
   private readonly heldTrackPose: HeldTrackPose = { turn: null, xStuds: 0, zStuds: 0, yPlates: 0 };
-  private readonly planTrackPose: HeldTrackPose = { turn: null, xStuds: 0, zStuds: 0, yPlates: 0 };
   private readonly probeSeatsStud = (cellX: number, cellZ: number, baseLdu: number): boolean => {
     const { placeable, x, z, rot, yPlates } = this.solidProbe;
     return (
@@ -5658,7 +5657,7 @@ export class Editor implements IEditor, IEditedWorld {
   ): TrackBlockView | null {
     const drawing = this.trackWorld.drawing();
     if (!drawing) return null;
-    const held = this.probedTrack(drawing, this.heldTrackPose, placeable, x, z, rot, yPlates);
+    const held = this.probedTrack(drawing, placeable, x, z, rot, yPlates);
     if (held === null) return null;
     this.trackWorld.ensureObstacles();
     return drawing.modelBlocker(
@@ -5673,13 +5672,13 @@ export class Editor implements IEditor, IEditedWorld {
 
   private probedTrack(
     drawing: TrackDrawing,
-    held: HeldTrackPose,
     placeable: Placeable,
     x: number,
     z: number,
     rot: number,
     yPlates: number,
   ): Readonly<HeldTrackPose> | null {
+    const held = this.heldTrackPose;
     held.xStuds = x / STUD_LDU;
     held.zStuds = z / STUD_LDU;
     held.yPlates = yPlates;
@@ -5704,7 +5703,7 @@ export class Editor implements IEditor, IEditedWorld {
     const drawing = this.trackWorld.drawing();
     if (!drawing) return null;
     const { x, z, rot, yPlates } = model.handle;
-    const held = this.probedTrack(drawing, this.planTrackPose, model.placeable, x, z, rot, yPlates);
+    const held = this.probedTrack(drawing, model.placeable, x, z, rot, yPlates);
     if (held === null) return null;
     const placement = drawing.modelTrackPlacement(
       this.solidRectsIn,
