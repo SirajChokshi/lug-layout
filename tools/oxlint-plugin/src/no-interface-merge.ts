@@ -1,17 +1,21 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
 
-type Statement = ESTree.Program["body"][number];
+const DECLARATION_FILE = /\.d\.[cm]?ts$/u;
 
-function declaredInterface(statement: Statement): ESTree.TSInterfaceDeclaration | null {
-  if (statement.type === "TSInterfaceDeclaration") return statement;
-  if (
-    (statement.type === "ExportNamedDeclaration" ||
-      statement.type === "ExportDefaultDeclaration") &&
-    statement.declaration?.type === "TSInterfaceDeclaration"
-  ) {
-    return statement.declaration;
-  }
-  return null;
+type ModuleName = ESTree.TSModuleDeclaration["id"];
+
+function nameParts(id: ModuleName | ESTree.TSQualifiedName["left"]): string {
+  if (id.type === "TSQualifiedName") return `${nameParts(id.left)}/${id.right.name}`;
+  if (id.type === "Identifier") return id.name;
+  if (id.type === "Literal") return id.value;
+  return "this";
+}
+
+function exportedFrom(node: ESTree.Node): ESTree.Node | null {
+  const { parent } = node;
+  return parent?.type === "ExportNamedDeclaration" || parent?.type === "ExportDefaultDeclaration"
+    ? parent
+    : null;
 }
 
 export const noInterfaceMerge = defineRule({
@@ -28,27 +32,61 @@ export const noInterfaceMerge = defineRule({
     schema: [],
   },
   create(context) {
-    const checkScope = (statements: ReadonlyArray<Statement>): void => {
-      const seen = new Set<string>();
-      for (const statement of statements) {
-        const declared = declaredInterface(statement);
-        if (declared === null) continue;
-        const { name } = declared.id;
-        if (seen.has(name)) {
-          context.report({ node: declared.id, messageId: "merged", data: { name } });
-        }
-        seen.add(name);
+    const declarationFile = DECLARATION_FILE.test(context.filename);
+    const declared = new Map<string, Set<string>>();
+
+    const ambient = (node: ESTree.Node): boolean => {
+      for (let at: ESTree.Node | null = node; at !== null; at = at.parent) {
+        if (at.type === "TSModuleDeclaration" && at.declare) return true;
+      }
+      return declarationFile;
+    };
+
+    const scopeOf = (member: ESTree.Node, exported: boolean): string | null => {
+      const container = member.parent;
+      if (container === null) return null;
+      switch (container.type) {
+        case "Program":
+          return "file";
+        case "BlockStatement":
+        case "StaticBlock":
+          return `block:${container.start}`;
+        case "SwitchCase":
+          return `switch:${container.parent.start}`;
+        case "TSModuleBlock":
+          return moduleBlockScope(container, exported);
+        default:
+          return null;
       }
     };
+
+    const moduleBlockScope = (block: ESTree.TSModuleBlock, exported: boolean): string | null => {
+      const declaration = block.parent;
+      if (declaration.type !== "TSModuleDeclaration") return null;
+      if (declaration.kind === "global") return "global";
+      if (declaration.id.type === "Literal") return `ambient-module:${declaration.id.value}`;
+      if (!exported && !ambient(declaration)) return `local:${block.start}`;
+      return namespaceScope(declaration);
+    };
+
+    const namespaceScope = (declaration: ESTree.TSModuleDeclaration): string | null => {
+      const holder = exportedFrom(declaration) ?? declaration;
+      const outer = scopeOf(holder, holder !== declaration);
+      return outer === null ? null : `${outer}/${nameParts(declaration.id)}`;
+    };
+
     return {
-      Program(node) {
-        checkScope(node.body);
-      },
-      TSModuleBlock(node) {
-        checkScope(node.body);
-      },
-      BlockStatement(node) {
-        checkScope(node.body);
+      TSInterfaceDeclaration(node) {
+        const holder = exportedFrom(node) ?? node;
+        const scope = scopeOf(holder, holder !== node);
+        if (scope === null) return;
+        const names = declared.get(scope) ?? new Set<string>();
+        const { name } = node.id;
+        if (names.has(name)) {
+          context.report({ node: node.id, messageId: "merged", data: { name } });
+        }
+        names.add(name);
+        declared.set(scope, names);
       },
     };
   },

@@ -33,6 +33,18 @@ new RuleTester().run("no-interface-merge", noInterfaceMerge, {
       code: "namespace A {\n  export interface Shape { readonly a: number }\n}\nnamespace B {\n  export interface Shape { readonly b: number }\n}",
       filename: "a.ts",
     },
+    {
+      code: "export interface Shape { readonly a: number }\nexport namespace Q {\n  export interface Shape { readonly b: number }\n}",
+      filename: "a.ts",
+    },
+    {
+      code: "export function f(): void {\n  {\n    interface Local { readonly a: number }\n  }\n  {\n    interface Local { readonly b: number }\n  }\n}",
+      filename: "a.ts",
+    },
+    {
+      code: "export namespace L {\n  interface Shape { readonly a: number }\n}\nexport namespace L {\n  interface Shape { readonly b: number }\n}",
+      filename: "a.ts",
+    },
   ],
   invalid: [
     {
@@ -64,6 +76,36 @@ new RuleTester().run("no-interface-merge", noInterfaceMerge, {
       code: "export function f(): void {\n  interface Local { readonly a: number }\n  interface Local { readonly b: number }\n}",
       filename: "a.ts",
       errors: [merged("Local")],
+    },
+    {
+      code: "export {};\ndeclare global {\n  interface Window { readonly a: number }\n}\ndeclare global {\n  interface Window { readonly b: number }\n}",
+      filename: "a.ts",
+      errors: [merged("Window")],
+    },
+    {
+      code: 'declare module "valibot" {\n  interface BaseIssue { readonly a?: number }\n}\ndeclare module "valibot" {\n  interface BaseIssue { readonly b?: number }\n}',
+      filename: "a.ts",
+      errors: [merged("BaseIssue")],
+    },
+    {
+      code: "export namespace A {\n  export interface Shape { readonly a: number }\n}\nexport namespace A {\n  export interface Shape { readonly b: number }\n}",
+      filename: "a.ts",
+      errors: [merged("Shape")],
+    },
+    {
+      code: "export function f(k: number): void {\n  switch (k) {\n    case 1:\n      interface Local { readonly a: number }\n      break;\n    default:\n      interface Local { readonly b: number }\n  }\n}",
+      filename: "a.ts",
+      errors: [merged("Local")],
+    },
+    {
+      code: "export {};\ndeclare namespace D {\n  interface Shape { readonly a: number }\n}\ndeclare namespace D {\n  interface Shape { readonly b: number }\n}",
+      filename: "a.ts",
+      errors: [merged("Shape")],
+    },
+    {
+      code: "export namespace A.B {\n  export interface Shape { readonly a: number }\n}\nexport namespace A {\n  export namespace B {\n    export interface Shape { readonly b: number }\n  }\n}",
+      filename: "a.ts",
+      errors: [merged("Shape")],
     },
   ],
 });
