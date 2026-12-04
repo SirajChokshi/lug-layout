@@ -77,15 +77,17 @@ function readHeights(delta: PlanDelta, at: number, box: WorldBox): unknown {
 
 export function writeModelRow(delta: PlanDelta, kind: number, model: PlanModelSource): void {
   const { handle, placeable, box } = model;
+  const named = handle.name;
   const entry = delta.write(
     kind,
     MODEL_SEGMENT,
     model.id,
     handle.slot,
     placeable.id,
-    handle.name === null ? LABEL_AT : LABEL_NAMED,
-    handle.name ?? placeable.label,
+    named === null ? LABEL_AT : LABEL_NAMED,
+    placeable.label,
   );
+  if (named !== null) delta.labelBase[entry] = named;
   delta.writeRank[entry] = model.order;
   delta.chunkKey[entry] = handle.chunkKey;
   delta.labelA[entry] = handle.x;
