@@ -16,7 +16,7 @@ import { expect, it } from "vitest";
 import { BOX_FLOATS } from "./local-box.ts";
 import { writePosedPartBoxes } from "./placed-chunks.ts";
 
-const NO_INLINING = "--no-turbo-inlining";
+const NO_INLINING: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
 const WARMUP_CALLS = 20_000;
 const WINDOW_CALLS = 10_000;
 const WINDOWS = 5;
@@ -66,8 +66,11 @@ function youngAllocatedBy(run: () => void): number {
 
 function medianBytesPerCall(call: () => void, inner = 1): number {
   const collect = globalThis.gc;
-  if (!collect || !process.execArgv.includes(NO_INLINING)) {
-    throw new Error(`run the allocation tests with --expose-gc and ${NO_INLINING}`);
+  const missing = NO_INLINING.filter((flag) => !process.execArgv.includes(flag));
+  if (!collect || missing.length > 0) {
+    throw new Error(
+      `run the allocation tests with ${[...missing, ...(collect ? [] : ["--expose-gc"])].join(" and ")}`,
+    );
   }
   for (let i = 0; i < WARMUP_CALLS; i++) call();
   const perCall: number[] = [];

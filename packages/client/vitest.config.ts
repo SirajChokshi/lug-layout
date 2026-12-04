@@ -18,7 +18,7 @@ export default defineConfig({
           ...nodePreset.test,
           name: "client-allocation",
           include: [ALLOCATION_TESTS],
-          execArgv: ["--expose-gc", "--no-turbo-inlining"],
+          execArgv: ["--expose-gc", "--no-turbo-inlining", "--no-maglev-inlining"],
         },
       },
     ],
