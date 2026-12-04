@@ -8338,6 +8338,8 @@ const MY_STRAY_BRICK_FILE = "my-stray-brick.ldr";
 class FailingStudCheckImporter implements IModelImporter {
   constructor(private readonly inner: IModelImporter) {}
 
+  cancelImports(): void {}
+
   async warmCompiler(): Promise<void> {}
 
   async importText(
