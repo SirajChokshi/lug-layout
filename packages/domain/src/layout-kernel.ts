@@ -413,7 +413,9 @@ export class LayoutKernel {
 
   latticeLoad(finder: number, part: number, connectors: Uint32Array, count: number): void {
     this.stageWords(connectors);
-    this.lattice(this.exports.brr_layout_lattice_load(finder, ...partHalves(part), count));
+    this.lattice(
+      this.exports.brr_layout_lattice_load(finder, lowHalf(part), highHalf(part), count),
+    );
   }
 
   latticePin(finder: number, parts: ReadonlyArray<number>): void {
@@ -424,7 +426,7 @@ export class LayoutKernel {
   }
 
   latticeUnload(finder: number, part: number): void {
-    this.lattice(this.exports.brr_layout_lattice_unload(finder, ...partHalves(part)));
+    this.lattice(this.exports.brr_layout_lattice_unload(finder, lowHalf(part), highHalf(part)));
   }
 
   latticeInsert(finder: number, placement: number, part: number, pose: KernelPose): void {
@@ -432,7 +434,8 @@ export class LayoutKernel {
       this.exports.brr_layout_lattice_insert(
         finder,
         placement,
-        ...partHalves(part),
+        lowHalf(part),
+        highHalf(part),
         pose.x,
         pose.z,
         pose.yPlates,
@@ -453,7 +456,8 @@ export class LayoutKernel {
     return this.lattice(
       this.exports.brr_layout_lattice_count(
         finder,
-        ...partHalves(part),
+        lowHalf(part),
+        highHalf(part),
         pose.x,
         pose.z,
         pose.yPlates,
@@ -466,7 +470,8 @@ export class LayoutKernel {
     return this.lattice(
       this.exports.brr_layout_lattice_mates(
         finder,
-        ...partHalves(part),
+        lowHalf(part),
+        highHalf(part),
         pose.x,
         pose.z,
         pose.yPlates,
@@ -485,7 +490,8 @@ export class LayoutKernel {
     return this.lattice(
       this.exports.brr_layout_lattice_propose(
         finder,
-        ...partHalves(part),
+        lowHalf(part),
+        highHalf(part),
         window.x,
         window.z,
         window.yPlates,
