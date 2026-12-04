@@ -604,6 +604,28 @@ fn read_model(corpus: &mut Corpus, inputs: &Inputs) {
     let refused = compiler.call(&json!({ "op": "readModel" }), &[], None);
     assert_eq!(refused.status(), "error", "{}", refused.header);
     corpus.record("read-model-error", &compiler, &refused);
+    refused_model(
+        corpus,
+        &mut compiler,
+        "read-model-loop",
+        "0 FILE left.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 right.ldr\n0 FILE right.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 left.ldr\n",
+    );
+    refused_model(
+        corpus,
+        &mut compiler,
+        "read-model-damaged",
+        "0 my part\n1 16 0 0 0 1 0 0 0 1 0 0 0 1\n",
+    );
+}
+
+fn refused_model(corpus: &mut Corpus, compiler: &mut Compiler, name: &str, source: &str) {
+    let refused = compiler.call(
+        &json!({ "op": "readModel" }),
+        &[(wire::segment::SOURCE, source.as_bytes().to_vec())],
+        None,
+    );
+    assert_eq!(refused.status(), "error", "{}", refused.header);
+    corpus.record(name, compiler, &refused);
 }
 
 fn read_studio(corpus: &mut Corpus, inputs: &Inputs) {

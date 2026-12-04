@@ -6,6 +6,11 @@
     "instances": 2,
     "lattice": null,
     "latticeIssue": "lowest stud layer at y = 0 has tied lattice phases [[0, 0], [10, 0]], and no receptor phase the model stands on seats",
+    "latticeReason": {
+      "code": "core:off-grid",
+      "detail": "lowest stud layer at y = 0 has tied lattice phases [[0, 0], [10, 0]], and no receptor phase the model stands on seats",
+      "subjects": []
+    },
     "phases": {"compileMs":0.0,"coverMs":0.0,"decodeMs":0.0,"latticeMs":0.0,"vehiclesMs":0.0},
     "recordedParts": 0,
     "resumedParts": 0,
