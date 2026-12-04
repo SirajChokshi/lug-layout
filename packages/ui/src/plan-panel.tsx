@@ -37,16 +37,18 @@ import {
   type VenueItems,
   type VenueList,
 } from "@brr/client";
-import { memo, useId, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { memo, useEffect, useId, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { downloadBlob } from "./download.ts";
 import { PrintSheets } from "./print-sheets.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
+import { useSettledText } from "./use-settled-text.ts";
 
 const DEFAULT_ROOM_MM = { width: 4000, depth: 3000 } as const;
 const DEFAULT_TABLE: MmRect = { x: 800, z: 800, width: 2400, depth: 1200 };
 const DEFAULT_OBSTACLE: MmRect = { x: 0, z: 0, width: 400, depth: 400 };
 const DEFAULT_AISLE: MmRect = { x: 0, z: 0, width: 1200, depth: 1200 };
 const FOLDED_PAST = 8;
+const VERDICT_HOLD_MS = 1000;
 
 function CommitInput<T>({
   value,
@@ -375,9 +377,11 @@ function planGlance(active: PlanRegion | null, plans: IPlanService): string {
 function NewPlanForm({
   camera,
   plans,
+  onMade,
 }: {
   readonly camera: IEditorCamera;
   readonly plans: IPlanService;
+  readonly onMade: (planId: string) => void;
 }) {
   const [width, setWidth] = useState<number>(DEFAULT_ROOM_MM.width);
   const [depth, setDepth] = useState<number>(DEFAULT_ROOM_MM.depth);
@@ -397,6 +401,7 @@ function NewPlanForm({
             ...roomOriginCentredOn(target.x, target.z, width, depth),
           });
           camera.viewPlan(id);
+          onMade(id);
         }}
       >
         New plan here
@@ -902,28 +907,39 @@ function VenueEditors({
 
 type CheckedRule = Exclude<PlanRuleId, "unchecked">;
 
+interface CheckWords {
+  readonly passing: string;
+  readonly failing: string;
+}
+
 const PLAN_CHECKS = {
-  footprint: "Room and tables",
-  crossesRegion: "Inside the plan",
-  fit: "On the tables",
-  unsupported: "Supported",
-  clearance: "Bridge clearance",
-  seam: "Clear of seams",
-  reach: "Within reach",
-  overlap: "No overlaps",
-  roadJoin: "Roads join",
-  bomMapping: "Parts have catalog ids",
-  realElements: "Real elements",
-  realElementsUnverifiable: "Real elements checked",
-  unloaded: "Every placement loaded",
-  trackOpenEnd: "No open track ends",
-  trackJoin: "Track joins exactly",
-  trackUnverified: "Track poses verified",
-  trackUnidentified: "Model track on exact poses",
-  trackReversing: "No reversing loops",
-  trackOffTable: "Track on the tables",
-  trackSeam: "Track clear of seams",
-} satisfies Record<CheckedRule, string>;
+  footprint: { passing: "Room and tables", failing: "Room and table problems" },
+  crossesRegion: { passing: "Inside the plan", failing: "Across the plan's edge" },
+  fit: { passing: "On the tables", failing: "Not on the tables" },
+  unsupported: { passing: "Supported", failing: "Unsupported" },
+  clearance: { passing: "Bridge clearance", failing: "Too little bridge clearance" },
+  seam: { passing: "Clear of seams", failing: "Across table seams" },
+  reach: { passing: "Within reach", failing: "Out of reach" },
+  overlap: { passing: "No overlaps", failing: "Overlaps" },
+  roadJoin: { passing: "Roads join", failing: "Roads that don't join" },
+  bomMapping: { passing: "Parts have catalog ids", failing: "Parts without catalog ids" },
+  realElements: { passing: "Real elements", failing: "Part and colour pairs never produced" },
+  realElementsUnverifiable: {
+    passing: "Real elements checked",
+    failing: "Part and colour pairs that can't be checked",
+  },
+  unloaded: { passing: "Every placement loaded", failing: "Placements that couldn't be loaded" },
+  trackOpenEnd: { passing: "No open track ends", failing: "Open track ends" },
+  trackJoin: { passing: "Track joins exactly", failing: "Track that doesn't join exactly" },
+  trackUnverified: { passing: "Track poses verified", failing: "Unverified track poses" },
+  trackUnidentified: {
+    passing: "Model track on exact poses",
+    failing: "Model track off exact poses",
+  },
+  trackReversing: { passing: "No reversing loops", failing: "Reversing loops" },
+  trackOffTable: { passing: "Track on the tables", failing: "Track off the tables" },
+  trackSeam: { passing: "Track clear of seams", failing: "Track across seams" },
+} satisfies Record<CheckedRule, CheckWords>;
 
 function isCheckedRule(rule: string): rule is CheckedRule {
   return rule in PLAN_CHECKS;
@@ -935,13 +951,32 @@ const NO_ISSUES: ReadonlyArray<PlanIssue> = [];
 
 type IssuesByRule = ReadonlyMap<PlanRuleId, ReadonlyArray<PlanIssue>>;
 
-function failingFirst(byRule: IssuesByRule): ReadonlyArray<CheckedRule> {
-  const rank = (rule: CheckedRule): number => {
-    const { errors, warnings } = issueTally(byRule.get(rule) ?? NO_ISSUES);
-    if (errors > 0) return 0;
-    return warnings > 0 ? 1 : 2;
+interface CheckRow {
+  readonly rule: CheckedRule;
+  readonly issues: ReadonlyArray<PlanIssue>;
+  readonly tally: IssueTally;
+  readonly words: string;
+}
+
+function checkRow(rule: CheckedRule, issues: ReadonlyArray<PlanIssue>): CheckRow {
+  const { passing, failing } = PLAN_CHECKS[rule];
+  return {
+    rule,
+    issues,
+    tally: issueTally(issues),
+    words: issues.length === 0 ? passing : failing,
   };
-  return CHECKED_RULES.toSorted((a, b) => rank(a) - rank(b));
+}
+
+function failingRank({ tally }: CheckRow): number {
+  if (tally.errors > 0) return 0;
+  return tally.warnings > 0 ? 1 : 2;
+}
+
+function checkRows(byRule: IssuesByRule): ReadonlyArray<CheckRow> {
+  return CHECKED_RULES.map((rule) => checkRow(rule, byRule.get(rule) ?? NO_ISSUES)).toSorted(
+    (a, b) => failingRank(a) - failingRank(b),
+  );
 }
 
 function verdictText(plans: IPlanService, planId: string, tally: IssueTally): string {
@@ -1146,6 +1181,8 @@ function PlanChecks({
   const customParts = plans.customParts(planId);
   const realSets = realSetsText(plans.realSets(planId));
   const byRule: IssuesByRule = Map.groupBy(issues, (issue) => issue.rule);
+  const verdict = verdictText(plans, planId, tally);
+  const announced = useSettledText(`Plan rules: ${verdict}`, VERDICT_HOLD_MS, planId);
   const show: ShowPlacements = (placements) => {
     editor.selectPlacements(placements);
     const selection = editor.snapshot().selection;
@@ -1160,28 +1197,26 @@ function PlanChecks({
           data-plan-errors={tally.errors}
           data-plan-warnings={tally.warnings}
         >
-          {verdictText(plans, planId, tally)}
+          {verdict}
         </span>
       </h3>
+      <p className="visually-hidden" role="status" aria-atomic="true">
+        {announced}
+      </p>
       <IssueRows issues={byRule.get("unchecked") ?? NO_ISSUES} onShow={show} />
       <ul className="plan-checks">
-        {failingFirst(byRule).map((rule) => {
-          const ruleIssues = byRule.get(rule) ?? NO_ISSUES;
-          const counts = issueTally(ruleIssues);
-          return (
-            <li
-              key={rule}
-              data-check={rule}
-              data-check-errors={counts.errors}
-              data-check-warnings={counts.warnings}
-            >
-              <span className={tallyClass(counts)}>{issueTallyText(counts)}</span>{" "}
-              {PLAN_CHECKS[rule]}
-              {rule === "seam" && <SeamsMet tally={plans.seamTally(planId)} />}
-              <IssueRows issues={ruleIssues} onShow={show} />
-            </li>
-          );
-        })}
+        {checkRows(byRule).map(({ rule, issues: ruleIssues, tally: counts, words }) => (
+          <li
+            key={rule}
+            data-check={rule}
+            data-check-errors={counts.errors}
+            data-check-warnings={counts.warnings}
+          >
+            <span className={tallyClass(counts)}>{issueTallyText(counts)}</span> {words}
+            {rule === "seam" && <SeamsMet tally={plans.seamTally(planId)} />}
+            <IssueRows issues={ruleIssues} onShow={show} />
+          </li>
+        ))}
         {customParts > 0 && (
           <li className="plan-note" data-custom-parts={customParts}>
             {customParts} custom {customParts === 1 ? "part" : "parts"}, not buyable
@@ -1413,6 +1448,13 @@ export function PlanPanel({
   const [open, setOpen] = useState(true);
   const [openedFor, setOpenedFor] = useState<string | null>(null);
   const activeId = active?.id ?? null;
+  const heading = useRef<HTMLElement>(null);
+  const headingToFocus = useRef<string | null>(null);
+  useEffect(() => {
+    if (headingToFocus.current === null || headingToFocus.current !== activeId) return;
+    headingToFocus.current = null;
+    heading.current?.focus();
+  });
   if (activeId !== openedFor) {
     setOpenedFor(activeId);
     if (activeId !== null) setOpen(true);
@@ -1425,7 +1467,7 @@ export function PlanPanel({
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary>
+      <summary ref={heading}>
         <h2>Plan</h2>
         <span className="plan-glance">{planGlance(active, plans)}</span>
       </summary>
@@ -1474,7 +1516,13 @@ export function PlanPanel({
       )}
       <PlanFiles editor={editor} plan={active} ready={ready} readOnly={readOnly} />
       <PlanEdits readOnly={readOnly}>
-        <NewPlanForm camera={camera} plans={plans} />
+        <NewPlanForm
+          camera={camera}
+          plans={plans}
+          onMade={(planId) => {
+            headingToFocus.current = planId;
+          }}
+        />
       </PlanEdits>
     </details>
   );
