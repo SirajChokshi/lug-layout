@@ -1,0 +1,18 @@
+{
+  "reply": {
+    "bricklinkIds": {"3001.dat":"3001"},
+    "convertedLines": 1,
+    "customFiles": [{"name":"my-custom.dat","text":"0 My custom part\n3 16 0 0 0 20 0 0 0 0 20\n"}],
+    "customParts": ["my-custom.dat"],
+    "entry": "modelv2.ldr",
+    "ldraw": "0 FILE m.io\n1 15 -597.7588 -94.99998 -262.0742 0 0 -1 0 1 0 1 0 0 3001.dat\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 my-custom.dat\n",
+    "status": "read",
+    "studioVersion": null,
+    "unconvertedLines": []
+  },
+  "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "request": {"op":"readStudio"},
+    "segments": {"io":[0,546]}
+  }
+}
