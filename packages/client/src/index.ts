@@ -102,6 +102,8 @@ export type {
   TrainSelectionView,
 } from "./edit/editor.ts";
 export type { RealElementsView } from "./edit/real-elements-check.ts";
+export { realElementsOf } from "@brr/domain";
+export type { RealElements } from "@brr/domain";
 export type {
   CatalogPartView,
   TrackCommitResult,
@@ -157,6 +159,7 @@ export type { RpcPort } from "@brr/rpc";
 export { CHUNK_LDU, MM_PER_STUD, STUD_LDU, ZETA16_ORDER, lduFromMm } from "@brr/math";
 export {
   NO_ROW,
+  freeTableName,
   lowestFreeTableNumber,
   placedTableCounts,
   roomOriginCentredOn,
@@ -376,6 +379,7 @@ export {
   togglePlacementMode,
   type PlacementModeView,
 } from "./edit/placement-mode.ts";
+export { tableCursor, type TableCursor, type TablePress } from "./edit/table-tool.ts";
 export {
   badgeText,
   placementFeedback,
