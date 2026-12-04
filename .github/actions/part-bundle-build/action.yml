@@ -1,5 +1,5 @@
 name: Part bundle build
-description: Finds this commit's part bundle in the Actions cache by its exact key. On a miss it reuses another run's unexpired part-bundle-<key> artifact from this repository (on main, only from main's own runs) once it holds exactly the files of the hash list beside it, each matching, and its build key matches, and otherwise builds the bundle. Either way it saves the cache and uploads the bundle with its hash list as this run's part-bundle-<key> artifact.
+description: Finds this commit's part bundle in the Actions cache by its exact key. On a miss it reuses another run's unexpired part-bundle-<key> artifact from this repository (on main, only from main's own push, scheduled or dispatched runs) once it holds exactly the files of the hash list beside it, each matching, and its build key matches, and otherwise builds the bundle. Either way it saves the cache and uploads the bundle with its hash list as this run's part-bundle-<key> artifact.
 outputs:
   key:
     description: The bundle's cache key, which also names its artifact.

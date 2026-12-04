@@ -26,7 +26,10 @@ read -r id size run <<< "$newest"
 from="artifact ${id} from run ${run}"
 if [ -n "$ONLY_BRANCH" ]; then
   event=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run}" --jq .event) || refuse "the event of run ${run} could not be read"
-  [ "$event" != pull_request ] || refuse "${from} is a pull request's run"
+  case "$event" in
+    push | schedule | workflow_dispatch) ;;
+    *) refuse "${from} is a ${event} run, not a push, schedule or dispatch on ${ONLY_BRANCH}" ;;
+  esac
 fi
 
 rm -rf "$staging" && mkdir -p "$staging"
@@ -41,7 +44,8 @@ cd "$staging"
 ! grep -q -v -E '^[0-9a-f]{64}  (dist/bundle|fixture-bundle)/' dist/part-bundle.sha256 || refuse "${from} lists files outside dist/bundle and fixture-bundle"
 [ "$(find . -type f ! -path ./dist/part-bundle.sha256 | cut -c3- | sort)" = "$(cut -c67- dist/part-bundle.sha256 | sort)" ] || refuse "${from} does not hold exactly the files its hash list names"
 sha256sum --check --quiet --strict dist/part-bundle.sha256 || refuse "a file in ${from} does not match its hash"
-read -r input_key lockfile < <(node -p "const k = require('./dist/bundle/build-key.json'); k.inputKey + ' ' + k.lockfileSha256") || refuse "${from} has no readable build key"
+[ -f dist/bundle/build-key.json ] || refuse "${from} has no build-key.json file"
+read -r input_key lockfile < <(jq -r '.inputKey + " " + .lockfileSha256' dist/bundle/build-key.json) || refuse "${from} has no readable build key"
 [[ "$KEY" == "part-bundle-${input_key}-"* ]] || refuse "${from} was built from input key ${input_key}"
 [ "$lockfile" = "$(sha256sum "${GITHUB_WORKSPACE}/pnpm-lock.yaml" | cut -d' ' -f1)" ] || refuse "${from} was built against another pnpm-lock.yaml"
 
