@@ -1,0 +1,13 @@
+name: Library bake
+description: Restores the pinned library's whole .cache/library-bake, which CI's library-bake job saves once its --check has matched it to tools/asset-pipeline/library-bake.json, or compiles and checks it here while no run on main has saved it for this pin. Needs pnpm, the Rust toolchain and the LDraw inputs.
+runs:
+  using: composite
+  steps:
+    - id: restore
+      uses: actions/cache/restore@v4
+      with:
+        path: .cache/library-bake
+        key: library-bake-pinned-${{ hashFiles('tools/asset-pipeline/library-bake.json') }}
+    - if: ${{ steps.restore.outputs.cache-hit != 'true' }}
+      shell: bash
+      run: pnpm --filter @brr/asset-pipeline library-bake --check
