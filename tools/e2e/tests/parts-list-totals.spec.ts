@@ -6,18 +6,19 @@ const BOOTH = "my-booth-with-extras.mpd";
 const OWNED = "my-owned.csv";
 const FX_CURVE = '.palette [data-item*="FxTrackR56"]';
 const LIST_TIMEOUT_MS = 120_000;
-const WANTED_QUANTITY = /<MINQTY>(\d+)<\/MINQTY>/gu;
+const WANTED_ITEM =
+  /<ITEMID>([^<]+)<\/ITEMID>\s*<COLOR>([^<]+)<\/COLOR>\s*<MINQTY>([^<]+)<\/MINQTY>/gu;
 
 function booth(): string {
   return [
     `0 FILE ${BOOTH}`,
-    `0 ${BOOTH}, a screener's own booth: official bricks, a custom chimney part, a printed torso and a sticker`,
+    `0 ${BOOTH}, a screener's own booth: official bricks, a custom chimney part and two stickers`,
     `0 Name: ${BOOTH}`,
     "0 Author: lug-layout screening",
     "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
     "1 4 80 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
     "1 16 0 -24 0 1 0 0 0 1 0 0 0 1 my-chimney.dat",
-    "1 15 40 -24 40 1 0 0 0 1 0 0 0 1 973p7j.dat",
+    "1 15 40 -24 40 1 0 0 0 1 0 0 0 1 003672a.dat",
     "1 15 80 -24 40 1 0 0 0 1 0 0 0 1 4188571a.dat",
     "0 NOFILE",
     "0 FILE my-chimney.dat",
@@ -46,22 +47,17 @@ async function downloaded(page: Page, button: Locator): Promise<string> {
   return readFile((await file.path()) ?? "", "utf8");
 }
 
-function csvParts(csv: string): number {
-  return csv
-    .trim()
-    .split("\n")
-    .slice(1)
-    .reduce((sum, line) => sum + Number(line.split(",").at(-1) ?? 0), 0);
+function csvRows(csv: string): ReadonlyArray<string> {
+  return csv.trim().split(/\r?\n/u).slice(1);
 }
 
-function wantedParts(xml: string): number {
-  return [...xml.matchAll(WANTED_QUANTITY)].reduce(
-    (sum, [, quantity]) => sum + Number(quantity),
-    0,
+function wantedItems(xml: string): ReadonlyArray<string> {
+  return [...xml.matchAll(WANTED_ITEM)].map(
+    ([, id, colour, quantity]) => `${id} in colour ${colour} × ${quantity}`,
   );
 }
 
-test("each file's line in a user's own booth with a custom chimney, a printed torso and a sticker, beside a third-party curve, adds what it holds and what it leaves out up to the parts to get, and the to-buy note says what each to-buy file holds and leaves out", async ({
+test("each file's line in a user's own booth with a custom chimney and two stickers, beside a third-party curve, adds what it holds and what it leaves out up to the parts to get, and the to-buy note says what each to-buy file holds and leaves out", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -91,10 +87,10 @@ test("each file's line in a user's own booth with a custom chimney, a printed to
   await expect(note).toHaveCount(1, { timeout: LIST_TIMEOUT_MS });
   const toBuy = page.getByRole("group", { name: "To buy" });
   const files = {
-    rebrickable: csvParts(
+    rebrickable: csvRows(
       await downloaded(page, toBuy.getByRole("button", { name: "Rebrickable CSV" })),
     ),
-    bricklink: wantedParts(
+    bricklink: wantedItems(
       await downloaded(page, toBuy.getByRole("button", { name: "BrickLink XML" })),
     ),
   };
@@ -108,7 +104,10 @@ test("each file's line in a user's own booth with a custom chimney, a printed to
         "3 parts in 2 lots · 1 part has no BrickLink id, 1 is custom and 1 is third-party, so the file leaves 3 out · 1 with an id from an LDraw keyword only",
     },
     note: "Of the 4 to buy, the Rebrickable to-buy file has 1 (it leaves out 2 with no Rebrickable id and 1 third-party part) and the BrickLink one has 2 (it leaves out 1 with no BrickLink id and 1 third-party part); the plain CSV lists all 4.",
-    files: { rebrickable: 1, bricklink: 2 },
+    files: {
+      rebrickable: ["3001,4,1"],
+      bricklink: ["3001 in colour 5 × 1", "664stk01 in colour 1 × 1"],
+    },
   });
 });
 
