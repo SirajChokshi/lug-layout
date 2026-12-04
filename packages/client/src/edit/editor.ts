@@ -95,6 +95,7 @@ import {
   SIXTEENTHS_PER_LDU,
   STUD_LDU,
   isLatticePose,
+  isPlacementLdu,
   isPlacementPose,
   isRot90,
   isStudLatticeLdu,
@@ -1531,32 +1532,24 @@ interface LayoutPiece {
 
 interface LayoutMembers {
   readonly members: ReadonlyArray<ModelMember>;
-  readonly moved: ReadonlyArray<string>;
+  readonly offLattice: ReadonlyArray<string>;
   readonly leftOut: ReadonlyArray<string>;
 }
 
-function nearestStudLatticeLdu(ldu: number): number {
-  return Math.round(ldu / STUD_LDU) * STUD_LDU + 0;
-}
-
-function lduText(ldu: number): string {
-  return `${Number(Math.abs(ldu).toFixed(4))} LDU`;
-}
-
-function movedText(label: string, dx: number, dz: number): string {
+function offLatticeText(label: string, x: number, z: number): string | null {
   const along = [
-    ...(dx === 0 ? [] : [`${lduText(dx)} in x`]),
-    ...(dz === 0 ? [] : [`${lduText(dz)} in z`]),
+    ...(isStudLatticeLdu(x) ? [] : [`${offStudLatticeLdu(x)} LDU in x`]),
+    ...(isStudLatticeLdu(z) ? [] : [`${offStudLatticeLdu(z)} LDU in z`]),
   ];
-  return `${label} by ${along.join(" and ")}`;
+  return along.length === 0 ? null : `${label} by ${along.join(" and ")}`;
 }
 
 function layoutMembers(pieces: ReadonlyArray<LayoutPiece>, layer: number): LayoutMembers {
   const [anchor] = pieces;
-  if (!anchor) return { members: [], moved: [], leftOut: [] };
+  if (!anchor) return { members: [], offLattice: [], leftOut: [] };
   const [anchorX, anchorY, anchorZ] = anchor.placeable.frameShift;
   const members: ModelMember[] = [];
-  const moved: string[] = [];
+  const offLattice: string[] = [];
   const leftOut: string[] = [];
   for (const { refId, placeable } of pieces) {
     const [shiftX, shiftY, shiftZ] = placeable.frameShift;
@@ -1568,13 +1561,10 @@ function layoutMembers(pieces: ReadonlyArray<LayoutPiece>, layer: number): Layou
       );
       continue;
     }
-    const authoredX = anchorX - shiftX;
-    const authoredZ = anchorZ - shiftZ;
-    const x = nearestStudLatticeLdu(authoredX);
-    const z = nearestStudLatticeLdu(authoredZ);
-    if (x !== authoredX || z !== authoredZ) {
-      moved.push(movedText(placeable.label, x - authoredX, z - authoredZ));
-    }
+    const x = anchorX - shiftX + 0;
+    const z = anchorZ - shiftZ + 0;
+    const off = offLatticeText(placeable.label, x, z);
+    if (off !== null) offLattice.push(off);
     const pose = {
       refId,
       colorId: placeable.worldColor,
@@ -1594,27 +1584,29 @@ function layoutMembers(pieces: ReadonlyArray<LayoutPiece>, layer: number): Layou
       ...member,
       pose: { ...member.pose, yPlates: member.pose.yPlates + resting },
     })),
-    moved,
+    offLattice,
     leftOut,
   };
 }
 
-function layoutHeldReason(moved: ReadonlyArray<string>, omitted: string): string | null {
+function layoutHeldReason(offLattice: ReadonlyArray<string>, omitted: string): string | null {
   const notes = [
-    ...(moved.length === 0 ? [] : [`Moved onto the stud grid: ${moved.join("; ")}.`]),
+    ...(offLattice.length === 0
+      ? []
+      : [`Kept as authored, off the stud grid: ${offLattice.join("; ")}.`]),
     ...(omitted === "" ? [] : [`Left out: ${omitted}.`]),
   ];
   return notes.length === 0 ? null : notes.join(" ");
 }
 
-function offLatticeRefusal(label: string, pose: PlacementPose): string {
-  const off = [
-    ...(isStudLatticeLdu(pose.x) ? [] : [`${lduText(offStudLatticeLdu(pose.x))} in x`]),
-    ...(isStudLatticeLdu(pose.z) ? [] : [`${lduText(offStudLatticeLdu(pose.z))} in z`]),
+function unstorablePoseRefusal(label: string, pose: PlacementPose): string {
+  const unstorable = [
+    ...(isPlacementLdu(pose.x) ? [] : [`x = ${pose.x} LDU`]),
+    ...(isPlacementLdu(pose.z) ? [] : [`z = ${pose.z} LDU`]),
+    ...(isLatticePose(0, 0, pose.yPlates) ? [] : [`${pose.yPlates} plates up`]),
+    ...(isRot90(pose.rot) ? [] : [`turn ${pose.rot}`]),
   ];
-  return off.length === 0
-    ? `${label} can't be placed at that height or turn.`
-    : `${label} would sit ${off.join(" and ")} off the stud grid, so it can't be placed there.`;
+  return `${label} would sit at ${unstorable.join(", ")}, which a world can't store (whole LDU within int32, whole plates within int16, a quarter turn), so it can't be placed there.`;
 }
 
 function firstByPlacement(
@@ -3042,7 +3034,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (typeof piece === "string") unplaced.push(`${part.name}: ${piece}`);
       else pieces.push(piece);
     }
-    const { members, moved, leftOut } = layoutMembers(pieces, this.layers.activeLayer());
+    const { members, offLattice, leftOut } = layoutMembers(pieces, this.layers.activeLayer());
     const omitted = [...unplaced, ...leftOut].join("; ");
     const [frame] = members;
     if (!frame) {
@@ -3050,7 +3042,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.update({ modelImport: { ...layout, status: "refused", reason } });
       return false;
     }
-    const reason = layoutHeldReason(moved, omitted);
+    const reason = layoutHeldReason(offLattice, omitted);
     this.update({ modelImport: { ...layout, status: "held", reason } });
     this.chooseItem(null);
     for (const { placeable } of members) this.requestMeshes(placeable);
@@ -7489,7 +7481,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (!pose || !member) continue;
       const { placeable, component } = member;
       if (!isPlacementPose(pose.x, pose.z, pose.yPlates, pose.rot)) {
-        return refusedAt(placeable.id, pose, offLatticeRefusal(placeable.label, pose));
+        return refusedAt(placeable.id, pose, unstorablePoseRefusal(placeable.label, pose));
       }
       const { yPlates } = pose;
       const connected = this.connectedOf(placeable);

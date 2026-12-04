@@ -268,8 +268,10 @@ export interface IWorldSession extends IWorldFiles {
   addModelFile(file: ModelFileInput, notice: ModelImportNotice): Promise<ModelFileOutcome>;
   prepareModelFile(file: ModelFileInput): Promise<void>;
   addFrameVariant(item: string, offsetSixteenths: ArrayLike<number>): Promise<ModelFileOutcome>;
-  importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<boolean>;
+  importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<FileActionOutcome>;
 }
+
+export type FileActionOutcome = "done" | "refusedUnsaved" | "failed";
 
 export interface ModelFileInput {
   readonly name: string;
@@ -1073,30 +1075,34 @@ export class WorldSession implements IWorldSession {
     return `Can't ${attempted} yet: "${this.current?.name ?? ""}" has edits that weren't saved${reason}. Retry the save, export the world, or discard the unsaved edits to go back to its last save.`;
   }
 
-  private fileAction(
+  private async fileAction(...action: Parameters<WorldSession["fileOutcome"]>): Promise<boolean> {
+    return (await this.fileOutcome(...action)) === "done";
+  }
+
+  private fileOutcome(
     action: string,
     task: () => Promise<void>,
     keepsCurrentEdits = false,
     savesFirst = true,
     failureText: (error: unknown) => string = (error) => `${action} failed: ${errorText(error)}`,
     failureKey = action,
-  ): Promise<boolean> {
+  ): Promise<FileActionOutcome> {
     return this.inFileQueue(async () => {
       if (savesFirst) await this.saveNow();
       const refusal = keepsCurrentEdits ? null : this.unsavedRefusal(action);
       if (refusal !== null) {
         this.update({ fileError: refusal });
-        return false;
+        return "refusedUnsaved";
       }
       try {
         await task();
         this.clearOwnFailure(failureKey);
-        return true;
+        return "done";
       } catch (error) {
         const fileError = failureText(error);
         this.actionFailure = { key: failureKey, fileError };
         this.update({ fileError });
-        return false;
+        return "failed";
       }
     });
   }
@@ -1220,11 +1226,11 @@ export class WorldSession implements IWorldSession {
     }));
   }
 
-  importWorld(bytes: Uint8Array): Promise<boolean> {
-    return this.importArchive(() => this.repository.readArchive(bytes));
+  async importWorld(bytes: Uint8Array): Promise<boolean> {
+    return (await this.importArchive(() => this.repository.readArchive(bytes))) === "done";
   }
 
-  importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<boolean> {
+  importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<FileActionOutcome> {
     return this.importArchive(() => this.repository.readWorldFiles(files), STARTER_ACTION);
   }
 
@@ -1495,8 +1501,8 @@ export class WorldSession implements IWorldSession {
   private importArchive(
     read: () => Promise<Decoded<WorldFiles>>,
     action = "import",
-  ): Promise<boolean> {
-    return this.fileAction(action, async () => {
+  ): Promise<FileActionOutcome> {
+    return this.fileOutcome(action, async () => {
       const started = performance.now();
       const archive = await read();
       if (!archive.ok) throw new Error(issueText(archive.issues));

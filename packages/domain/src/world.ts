@@ -263,7 +263,7 @@ export class World {
   ): PlacementHandle {
     if (!isPlacementPose(x, z, yPlates, rot)) {
       throw new RangeError(
-        `placement (${x}, ${yPlates}, ${z}) turned ${rot} is not a placement pose: x and z on the stud lattice within int32, yPlates within int16, a quarter turn 0-3`,
+        `placement (${x}, ${yPlates}, ${z}) turned ${rot} is not a placement pose: x and z whole LDU within int32, yPlates within int16, a quarter turn 0-3`,
       );
     }
     if (!isLayerId(layer)) throw new RangeError(`layer ${layer} is not a layer id`);

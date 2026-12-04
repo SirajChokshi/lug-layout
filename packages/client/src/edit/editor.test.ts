@@ -3288,50 +3288,58 @@ it("imports an LDraw file's top-level submodels as separate placements held as l
   ]);
 }, 240_000);
 
-const HALF_STUD_LAYOUT = [
-  "0 FILE half-stud-layout.ldr",
-  "0 A user's layout with a tower set half a stud off the brick beside it",
-  "0 Author: lug-layout test",
-  "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-  "1 16 150 0 30 1 0 0 0 1 0 0 0 1 tower.ldr",
-  "0 FILE tower.ldr",
-  "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-  "1 2 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
-  "",
-].join("\n");
+const MY_SIGNAL_YARD = new URL("../../../import/test-data/my-signal-yard.mpd", import.meta.url);
+const SIGNAL_YARD_AS_AUTHORED = [
+  "1 0 0 0 1 0 0 0 1 at 0 0 0",
+  "1 0 0 0 1 0 0 0 1 at 10 24 -10",
+  "1 0 0 0 1 0 0 0 1 at 10 48 -10",
+  "1 0 0 0 1 0 0 0 1 at 130 24 95",
+  "1 0 0 0 1 0 0 0 1 at 150 0 95",
+  "1 0 0 0 1 0 0 0 1 at 190 24 55",
+  "1 0 0 0 1 0 0 0 1 at 320 0 125",
+  "1 0 0 0 1 0 0 0 1 at 320 24 105",
+  "1 0 0 0 1 0 0 0 1 at 320 24 145",
+  "1 0 0 0 1 0 0 0 1 at 320 32 125",
+];
 
-it("moves a layout's piece that sits off the stud grid onto it, says by how much, and saves every piece it drops", async () => {
+it("keeps a user's layout pieces off the stud grid exactly where the file puts them, names how far off each is, and saves and reopens them there", async () => {
   const repository = new MemoryRepository();
-  const { editor, backend } = await startImportingEditor(() => repository);
+  const saving = await startImportingEditor(() => repository);
 
-  const held = await editor.importLayoutFile({
-    name: "half-stud-layout.ldr",
-    bytes: new TextEncoder().encode(HALF_STUD_LAYOUT),
+  const held = await saving.editor.importLayoutFile({
+    name: "my-signal-yard.mpd",
+    bytes: await readFile(MY_SIGNAL_YARD),
   });
-  const notice = editor.snapshot().modelImport;
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
-  backend.aim(OPEN_TABLE_X, 0);
-  editor.pointerMove(0, 0);
-  editor.click(0, 0, 0);
-  await vi.waitFor(() => expect(repository.storedPlacements()).toBe(2), { timeout: 60_000 });
+  const notice = saving.editor.snapshot().modelImport;
+  await vi.waitFor(() => expect(saving.editor.snapshot().studChecks).toBe(0), {
+    timeout: 60_000,
+  });
+  saving.backend.aim(OPEN_TABLE_X, 0);
+  saving.editor.pointerMove(0, 0);
+  saving.editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(repository.storedPlacements()).toBe(3), { timeout: 60_000 });
   const [stored] = await repository.list();
   const read = await repository.read(stored?.id ?? "");
   const shards = read.ok ? read.value.shards : [];
+  const reopened = await startImportingEditor(() => repository);
 
   expect(held).toBe(true);
-  expect(shards.flatMap((shard) => shard.placements)).toHaveLength(2);
+  expect(notice).toMatchObject({
+    status: "held",
+    reason:
+      "Kept as authored, off the stud grid: hut.ldr by 10 LDU in x and 10 LDU in z; lamp.ldr by 10 LDU in x and 5 LDU in z.",
+  });
   expect(
     shards.flatMap((shard, i) => {
       const decoded = decodeWorldShard(shard, `shard ${i}`);
       return decoded.ok ? [] : decoded.issues;
     }),
   ).toEqual([]);
-  expect(notice).toMatchObject({
-    status: "held",
-    reason: "Moved onto the stud grid: tower.ldr by 10 LDU in x and 10 LDU in z.",
-  });
-  expect(editor.snapshot()).toMatchObject({ placements: 2, refusedClicks: 0 });
-  expect(editor.snapshot().world?.save).toBe("saved");
+  expect(saving.editor.snapshot()).toMatchObject({ placements: 3, refusedClicks: 0 });
+  expect(saving.editor.snapshot().world?.save).toBe("saved");
+  expect(reopened.editor.snapshot().placements).toBe(3);
+  expect(placedPartFrames(reopened.editor, reopened.catalog)).toEqual(SIGNAL_YARD_AS_AUTHORED);
+  expect(posesOf(reopened.editor)).toEqual(posesOf(saving.editor));
 }, 240_000);
 
 function drawTable(
