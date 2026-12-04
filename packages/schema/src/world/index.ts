@@ -55,6 +55,7 @@ export {
   TrackRecordV1,
   WorldManifestV1,
   WorldShardV1,
+  rollingStockCount,
   worldShardV1,
   worldShardsV1,
 } from "./v1.ts";
