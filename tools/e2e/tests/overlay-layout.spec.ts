@@ -10,6 +10,11 @@ const VIEWPORTS = [
   { width: 1440, height: 900, compact: false },
 ] as const;
 
+const POINTERS = [
+  { name: "fine", hasTouch: false },
+  { name: "coarse", hasTouch: true },
+] as const;
+
 const PHONE_VIEWPORTS = [
   { width: 393, height: 852 },
   { width: 852, height: 393 },
@@ -330,77 +335,83 @@ for (const viewport of PHONE_VIEWPORTS) {
   });
 }
 
-for (const viewport of VIEWPORTS) {
-  test.describe(`${viewport.width}×${viewport.height}`, () => {
-    test.use({
-      viewport: { width: viewport.width, height: viewport.height },
-      actionTimeout: ACTION_TIMEOUT_MS,
-    });
-    for (const mode of MODES) {
-      test(`overlays never overlap or catch each other's clicks in ${mode} mode, library shown or folded, right column folded in the compact layout, and nothing covers the library's own header controls`, async ({
+for (const pointer of POINTERS) {
+  for (const viewport of VIEWPORTS) {
+    test.describe(`${viewport.width}×${viewport.height}, ${pointer.name} pointer`, () => {
+      test.use({
+        viewport: { width: viewport.width, height: viewport.height },
+        hasTouch: pointer.hasTouch,
+        actionTimeout: ACTION_TIMEOUT_MS,
+      });
+      for (const mode of MODES) {
+        test(`overlays never overlap or catch each other's clicks in ${mode} mode, library shown or folded, right column folded in the compact layout, and nothing covers the library's own header controls`, async ({
+          page,
+        }) => {
+          await openEditor(page);
+          await enterMode(page, mode);
+          await expectLibraryListInView(page, viewport);
+          await expectLibraryHeadClickable(page);
+          await expectOverlaysApart(page, viewport);
+          const toggle = page.locator('[data-action="toggle-library"]');
+          await toggle.click();
+          await expect(toggle).toHaveAttribute("aria-expanded", "false");
+          await expectOverlaysApart(page, viewport);
+          const sideToggle = page.locator('[data-action="toggle-side-panel"]');
+          await expect(sideToggle).toHaveCount(viewport.compact ? 1 : 0);
+          if (!viewport.compact) return;
+          await sideToggle.click();
+          await expect(sideToggle).toHaveAttribute("aria-expanded", "false");
+          await expectOverlaysApart(page, viewport);
+        });
+      }
+
+      test("overlays never overlap or catch each other's clicks in Play, before and while the cab runs the Station stop train, with the library folded away", async ({
         page,
       }) => {
-        await openEditor(page);
-        await enterMode(page, mode);
-        await expectLibraryListInView(page, viewport);
-        await expectLibraryHeadClickable(page);
+        await openEditor(page, "station-stop");
+        await chooseShellMode(page, "play");
+        const cab = page.locator("section.play-panel");
+        await expect(cab).toBeVisible();
+        await expect(page.locator(".library")).toBeHidden();
         await expectOverlaysApart(page, viewport);
-        const toggle = page.locator('[data-action="toggle-library"]');
-        await toggle.click();
-        await expect(toggle).toHaveAttribute("aria-expanded", "false");
-        await expectOverlaysApart(page, viewport);
-        const sideToggle = page.locator('[data-action="toggle-side-panel"]');
-        await expect(sideToggle).toHaveCount(viewport.compact ? 1 : 0);
-        if (!viewport.compact) return;
-        await sideToggle.click();
-        await expect(sideToggle).toHaveAttribute("aria-expanded", "false");
+        await cab.locator('[data-action="play"]').click();
+        await expect(cab).toHaveAttribute("data-play-status", "running");
         await expectOverlaysApart(page, viewport);
       });
-    }
 
-    test("overlays never overlap or catch each other's clicks in Play, before and while the cab runs the Station stop train, with the library folded away", async ({
-      page,
-    }) => {
-      await openEditor(page, "station-stop");
-      await chooseShellMode(page, "play");
-      const cab = page.locator("section.play-panel");
-      await expect(cab).toBeVisible();
-      await expect(page.locator(".library")).toBeHidden();
-      await expectOverlaysApart(page, viewport);
-      await cab.locator('[data-action="play"]').click();
-      await expect(cab).toHaveAttribute("data-play-status", "running");
-      await expectOverlaysApart(page, viewport);
-    });
+      test("the canvas key that names Main street's edge marks keeps clear of every overlay in 3D, and of the scale bar in the 2D plan", async ({
+        page,
+      }) => {
+        await openEditor(page, "main-street");
+        const key = page.locator(".canvas-key");
+        await expect(key).toBeVisible();
+        await expect(key.locator("[data-cue]")).not.toHaveCount(0);
+        await expectOverlaysApart(page, viewport);
+        await page.keyboard.press("p");
+        await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
+        await expect(page.locator(".scale-bar")).toBeVisible();
+        await expect(key).toBeVisible();
+        await expectOverlaysApart(page, viewport);
+      });
 
-    test("the canvas key that names Main street's edge marks keeps clear of every overlay in 3D, and of the scale bar in the 2D plan", async ({
-      page,
-    }) => {
-      await openEditor(page, "main-street");
-      const key = page.locator(".canvas-key");
-      await expect(key).toBeVisible();
-      await expect(key.locator("[data-cue]")).not.toHaveCount(0);
-      await expectOverlaysApart(page, viewport);
-      await page.keyboard.press("p");
-      await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
-      await expect(page.locator(".scale-bar")).toBeVisible();
-      await expect(key).toBeVisible();
-      await expectOverlaysApart(page, viewport);
+      test("a refused hover's long tool hint, the placement chip and the mode switch held by Alt stay inside their boxes and on screen", async ({
+        page,
+      }) => {
+        const editor = await EditorPage.open(page);
+        await editor.placeAt(GREEN_BASEPLATE, { x: 0, z: 0 });
+        await editor.aim(GREEN_BASEPLATE, FIVE_STUDS_OVER);
+        await expect(page.locator(".tool-hud")).toHaveAttribute("data-tone", "warn");
+        await expectChipOnScreen(page, viewport);
+        await expectOverlaysApart(page, viewport);
+        await page.keyboard.down("Alt");
+        await expect(page.locator('[data-action="placement-mode"]')).toHaveAttribute(
+          "data-held",
+          "",
+        );
+        await expectChipOnScreen(page, viewport);
+        await expectOverlaysApart(page, viewport);
+        await page.keyboard.up("Alt");
+      });
     });
-
-    test("a refused hover's long tool hint, the placement chip and the mode switch held by Alt stay inside their boxes and on screen", async ({
-      page,
-    }) => {
-      const editor = await EditorPage.open(page);
-      await editor.placeAt(GREEN_BASEPLATE, { x: 0, z: 0 });
-      await editor.aim(GREEN_BASEPLATE, FIVE_STUDS_OVER);
-      await expect(page.locator(".tool-hud")).toHaveAttribute("data-tone", "warn");
-      await expectChipOnScreen(page, viewport);
-      await expectOverlaysApart(page, viewport);
-      await page.keyboard.down("Alt");
-      await expect(page.locator('[data-action="placement-mode"]')).toHaveAttribute("data-held", "");
-      await expectChipOnScreen(page, viewport);
-      await expectOverlaysApart(page, viewport);
-      await page.keyboard.up("Alt");
-    });
-  });
+  }
 }
