@@ -259,8 +259,10 @@ import {
   type PlacementWindow,
 } from "../connect/placement-search.ts";
 import {
+  NO_SEAT_PIECES,
   thirdPartyRefusal,
   type RaisedPiece,
+  type SeatPiece,
   type SolidRects,
   type SupportAfter,
   type TrackBlockView,
@@ -268,6 +270,7 @@ import {
   type TrackDrawing,
   type TrackRouteView,
 } from "./track-drawing.ts";
+import { TrackBridges } from "./track-bridges.ts";
 import { PlanReach } from "./plan-reach.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
 import { BOX_FLOATS } from "./local-box.ts";
@@ -1219,6 +1222,21 @@ function sameNumbers(a: ReadonlyArray<number>, b: ReadonlyArray<number>): boolea
   return a.length === b.length && a.every((value, i) => value === b[i]);
 }
 
+function seatSignatures(pieces: ReadonlyArray<SeatPiece>): Map<string, WorldBox> {
+  return new Map(
+    pieces.map((piece) => [
+      [
+        piece.key,
+        ...piece.joints.map((joint) => pieces[joint]?.key ?? "").toSorted(),
+        ...piece.carriers
+          .map(({ handle }) => `carried by ${handle.chunkKey}:${handle.slot}`)
+          .toSorted(),
+      ].join("|"),
+      piece.box,
+    ]),
+  );
+}
+
 interface SolidProbe {
   placeable: Placeable | null;
   x: number;
@@ -2131,6 +2149,9 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly studsLanding = new Map<string, Promise<void>>();
   private nextSearchId = 1;
   private readonly facts: PlanFacts;
+  private readonly trackBridges: TrackBridges;
+  private readonly bridgedPieces = new Map<string, WorldBox>();
+  private syncedSeatPieces: ReadonlyArray<SeatPiece> | null = null;
   private readonly realElements: RealElementsCheck;
   private readonly factUpdates: PlacedModel[] = [];
   private factsQueued = false;
@@ -2269,6 +2290,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.placed = new PlacedChunks(backend, plan, (placeable, handle) =>
       this.trackWorld.carriedTrackAt(placeable, handle),
     );
+    this.trackBridges = new TrackBridges(search);
     this.facts = new PlanFacts(
       this.placed,
       search,
@@ -2278,6 +2300,7 @@ export class Editor implements IEditor, IEditedWorld {
       },
       catalog,
       RESTS_ON_TABLE_Y_PLATES,
+      this.trackBridges,
     );
     this.realElements = new RealElementsCheck(loader, catalog, EDITOR_LOD);
     plans.checkConnectionsWith((key, dxLdu, dzLdu) =>
@@ -2918,10 +2941,33 @@ export class Editor implements IEditor, IEditedWorld {
     );
   }
 
+  private syncTrackBridges(): void {
+    const pieces = this.trackWorld.drawing()?.seatPieces() ?? NO_SEAT_PIECES;
+    if (pieces === this.syncedSeatPieces) return;
+    this.syncedSeatPieces = pieces;
+    const wanted = seatSignatures(pieces);
+    let changed = false;
+    for (const [signature, box] of this.bridgedPieces) {
+      if (wanted.has(signature)) continue;
+      this.bridgedPieces.delete(signature);
+      this.facts.noteTouching(box);
+      changed = true;
+    }
+    for (const [signature, box] of wanted) {
+      if (this.bridgedPieces.has(signature)) continue;
+      this.bridgedPieces.set(signature, box);
+      this.facts.noteTouching(box);
+      changed = true;
+    }
+    this.trackBridges.layWith(pieces);
+    if (changed) this.queueFactFlush();
+  }
+
   private layoutChanged(): void {
     if (this.trackWorld.drawing() !== null && this.trackWorld.support() === null) {
       this.loadTrackSupport();
     }
+    this.syncTrackBridges();
     this.trackWorld.measureSupport();
     this.pushUnsupported();
     this.reportClearance();
@@ -8680,6 +8726,9 @@ export class Editor implements IEditor, IEditedWorld {
     );
     for (const model of this.placed.models()) this.searchable(model);
     this.facts.noteWorld(this.placed.models());
+    this.bridgedPieces.clear();
+    this.syncedSeatPieces = null;
+    this.syncTrackBridges();
     if (this.trackWorld.drawing() !== null && this.state.mode === "track") {
       this.trackWorld.setObstacles();
     }
