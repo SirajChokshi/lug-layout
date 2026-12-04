@@ -27,6 +27,11 @@ const WORDS_TRUNCATED = 2;
 const GROUPS_PAST_THE_WORDS = 0x1000_0000;
 const MATRIX = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 const STUD_LDU = 20;
+const PAST_REACH_LDU = 134_217_740;
+const LAST_STUD_IN_REACH_LDU = 67_108_860;
+const REACH_SIXTEENTHS = 2 ** 30;
+const FIRST_FACE_X = 7;
+const WORDS_ORIGIN_REFUSAL = 13;
 
 async function json(file: string): Promise<unknown> {
   return JSON.parse(await readFile(new URL(file, bundle), "utf8"));
@@ -132,5 +137,38 @@ describe("connector words through the brick-layout module's world", () => {
     });
     expect(layout.partLoad(2, short)).toEqual({ kind: "loaded", faces: short[HEADER_FACES] });
     expect(layout.countHeld({ ...held, part: 2 }, near)).toBe(0);
+  });
+
+  it("refuses a pose past its reach when placing any part, faceless or not, holding or counting, and a face past it when loading, where a part at the last stud in reach is placed and counted", async () => {
+    const layout = await kernel();
+    const shapes = new SnapShapes();
+    const brick = connectorWords(await table(TECHNIC_BRICK, shapes), shapes);
+    layout.partLoad(1, brick);
+    const pastReach = { x: PAST_REACH_LDU, z: 0, yPlates: 0, rot: 0 };
+    const lastStud = { x: LAST_STUD_IN_REACH_LDU, z: 0, yPlates: 0, rot: 0 };
+    const near = { min: [-4000, -4000, -4000], max: [4000, 4000, 4000] } as const;
+    const heldPart = { placement: 20, part: 1 };
+    const refusal = "the layout module refused a pose past its reach";
+    const poses = Int32Array.of(LAST_STUD_IN_REACH_LDU, 0, 0, 0, PAST_REACH_LDU, 0, 0, 0);
+    const farFace = Uint32Array.from(brick);
+    farFace[FIRST_FACE_X] = REACH_SIXTEENTHS;
+
+    expect(() => layout.place(10, 1, pastReach)).toThrow(refusal);
+    expect(layout.partLoad(3, Uint32Array.of(CONNECTOR_WORDS_FORMAT, 0, 0, 0))).toEqual({
+      kind: "loaded",
+      faces: 0,
+    });
+    expect(() => layout.place(11, 3, pastReach)).toThrow(refusal);
+    expect(() => layout.proposeHeld({ ...heldPart, pose: pastReach }, near)).toThrow(refusal);
+    expect(() => layout.countHeld({ ...heldPart, pose: pastReach }, near)).toThrow(refusal);
+    expect(() => layout.countHeldPoses(heldPart, poses, 2, near, new Uint32Array(2))).toThrow(
+      refusal,
+    );
+    expect(layout.partLoad(2, farFace)).toEqual({ kind: "words", code: WORDS_ORIGIN_REFUSAL });
+    expect(layout.place(10, 1, lastStud)).toBe("placed");
+    expect(layout.countHeld({ ...heldPart, pose: lastStud }, near)).toBe(0);
+    expect(layout.countHeldPoses(heldPart, poses, 1, near, new Uint32Array(1))).toEqual(
+      Uint32Array.of(0),
+    );
   });
 });

@@ -54,12 +54,6 @@ const RESTS_PRESSING_UP = 2;
 const NO_PLACEMENT = -1;
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
 const INITIAL_STRAND_CANDIDATES = 64;
-const NO_CONNECTOR_TABLES: ReadonlyArray<ConnectorTable | null> = [];
-const NO_PART_INSTANCES: PartInstances = {
-  count: 0,
-  partIndex: new Int32Array(0),
-  matrices: new Float64Array(0),
-};
 
 function bearsAcrossItsAxis(axis: number): boolean {
   return axis !== AXIS_FREE && axisDimension(axis) !== Y;
@@ -133,8 +127,6 @@ export interface IPlacementSearch {
     item: string,
   ): void;
   remove(placement: number): void;
-  trackModel(ends: ReadonlyArray<TrackEnd>): ModelConnectors;
-  rankTrackJoins(track: ModelConnectors, window: SnapWindow, out: CandidatePoses): void;
   clear(): void;
   search(
     model: ModelConnectors,
@@ -613,14 +605,6 @@ export class PlacementSearch implements IPlacementSearch {
     this.placed.set(placement, placed);
     while (this.records.length < placement) this.records.push(undefined);
     this.records[placement] = placed;
-  }
-
-  trackModel(ends: ReadonlyArray<TrackEnd>): ModelConnectors {
-    return ModelConnectors.fromParts(NO_CONNECTOR_TABLES, NO_PART_INSTANCES, this.mating, ends);
-  }
-
-  rankTrackJoins(track: ModelConnectors, window: SnapWindow, out: CandidatePoses): void {
-    this.solver.rank(track, window, out);
   }
 
   remove(placement: number): void {

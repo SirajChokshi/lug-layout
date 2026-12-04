@@ -2,6 +2,7 @@ import {
   KernelClearClosure,
   SOLID_BOX_FLOATS,
   SOLID_MATRIX_FLOATS,
+  LAID_TRACK_OWNER,
   LayerTable,
   TrackClearance,
   WORLD_TRACK_FRAME,
@@ -47,6 +48,7 @@ import {
 import type { PlanTrackSource } from "../plan/plan-producer.ts";
 import type { ILayoutKernelInstaller } from "../layout/layout-kernel-installer.ts";
 import type { ITrackNetwork } from "../layout/track-network.ts";
+import type { SupportVerdicts } from "../plan/plan-service.ts";
 import {
   CONNECTOR_TABLES,
   LAYOUT_KERNEL_INSTALLER,
@@ -142,8 +144,8 @@ export interface PlayRails {
 }
 
 export interface UnsupportedTrack {
-  readonly laid: ReadonlySet<number>;
-  readonly carriers: ReadonlySet<number>;
+  readonly laid: SupportVerdicts;
+  readonly carriers: SupportVerdicts;
 }
 
 export type TrackBundle = Pick<
@@ -207,15 +209,12 @@ export interface ITrackWorld extends PlanTrackSource {
 export const NOTHING_REBUILT: RebuildReport = { chunks: 0, instances: 0, studs: 0 };
 const NO_TRACK_PARTS: ReadonlySet<number> = new Set();
 const NO_IDS: ReadonlySet<number> = new Set();
+const NO_LAID_MEMBERS: ReadonlyArray<NetworkMember> = [];
+const WITHDRAWN_CAPACITY = 64;
+const ALL_HELD: SupportVerdicts = { notHeld: NO_IDS, unmeasured: NO_IDS };
+const ALL_HELD_TRACK: UnsupportedTrack = { laid: ALL_HELD, carriers: ALL_HELD };
 const TRACK_SUPPORT_TABLES = "track-drawing-kit";
 const NO_PLACED_MODELS: PlacedModels = { models: () => [], version: 0 };
-
-function laidMembersAmong(
-  members: ReadonlyArray<NetworkMember>,
-  pieces: ReadonlySet<number>,
-): ReadonlyArray<NetworkMember> {
-  return members.filter((member) => pieces.has(member.piece));
-}
 
 @injectable()
 export class TrackWorld implements ITrackWorld {
@@ -238,8 +237,7 @@ export class TrackWorld implements ITrackWorld {
   private trackSupport: TrackSupport | null = null;
   private supportLoading = false;
   private unsupportedTrack: ReadonlyArray<UnsupportedPiece> | null = null;
-  private unsupportedLaid: ReadonlySet<number> = NO_IDS;
-  private unsupportedCarriers: ReadonlySet<number> = NO_IDS;
+  private supportVerdicts: UnsupportedTrack = ALL_HELD_TRACK;
   private lowTrack: ReadonlyArray<LowClearance> | null = null;
   private crossingRamps: CrossingRamps | null = null;
   private suggested: ReadonlyArray<SuggestedCrossing> = [];
@@ -262,6 +260,10 @@ export class TrackWorld implements ITrackWorld {
   private clash: PartClash | null = null;
   private awaitingSolids = false;
   private visibility: LayerVisibility = LayerTable.base;
+  private laidMembers: ReadonlyArray<NetworkMember> = NO_LAID_MEMBERS;
+  private withdrawn = new Int32Array(WITHDRAWN_CAPACITY);
+  private withdrawnFrom = 0;
+  private withdrawnTo = 0;
 
   constructor(
     @inject(SCENE_BACKEND)
@@ -410,8 +412,24 @@ export class TrackWorld implements ITrackWorld {
   }
 
   private syncLaidTrack(): void {
-    this.network.syncLaid(this.track?.laidMembers() ?? []);
+    this.laidMembers = this.track?.laidMembers() ?? NO_LAID_MEMBERS;
+    this.network.syncLaid(this.laidMembers);
   }
+
+  private readonly withdrawLaid = (piece: number): void => {
+    if (piece >= this.laidMembers.length) return;
+    if (this.withdrawnTo === this.withdrawn.length) {
+      const wider = new Int32Array(this.withdrawn.length * 2);
+      wider.set(this.withdrawn);
+      this.withdrawn = wider;
+    }
+    let at = this.withdrawnTo++;
+    while (at > this.withdrawnFrom && (this.withdrawn[at - 1] ?? 0) > piece) {
+      this.withdrawn[at] = this.withdrawn[at - 1] ?? 0;
+      at--;
+    }
+    this.withdrawn[at] = piece;
+  };
 
   syncModelTrack(): boolean {
     const drawing = this.track;
@@ -484,14 +502,26 @@ export class TrackWorld implements ITrackWorld {
   }
 
   withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T {
-    const drawing = this.track;
-    if (!drawing || pieces.size === 0) return during();
-    const withdrawn = laidMembersAmong(drawing.laidMembers(), pieces);
-    for (const member of withdrawn) this.network.remove(member.owner, member.piece);
+    const laid = this.laidMembers;
+    if (laid.length === 0 || pieces.size === 0) return during();
+    const outer = this.withdrawnFrom;
+    const from = this.withdrawnTo;
+    this.withdrawnFrom = from;
+    pieces.forEach(this.withdrawLaid);
+    const to = this.withdrawnTo;
+    for (let k = from; k < to; k++) {
+      const member = laid[this.withdrawn[k] ?? 0];
+      if (member) this.network.remove(LAID_TRACK_OWNER, member.piece);
+    }
     try {
       return during();
     } finally {
-      for (const member of withdrawn) this.network.insert(member);
+      for (let k = from; k < to; k++) {
+        const member = laid[this.withdrawn[k] ?? 0];
+        if (member) this.network.insert(member);
+      }
+      this.withdrawnTo = from;
+      this.withdrawnFrom = outer;
     }
   }
 
@@ -644,28 +674,36 @@ export class TrackWorld implements ITrackWorld {
     const track = this.track;
     if (!track) return;
     if (track.pieceCount + this.heldTrackModels.length > 0) this.ensureObstacles();
-    const unsupported = track.unsupportedPieces();
-    this.unsupportedTrack = unsupported;
-    if (!unsupported) {
-      this.unsupportedLaid = NO_IDS;
-      this.unsupportedCarriers = NO_IDS;
-      return;
-    }
+    const { unsupported, unmeasured } = track.supportVerdicts();
+    const measured = this.trackSupport !== null && unmeasured.length === 0;
+    this.unsupportedTrack = measured ? unsupported : null;
+    const notHeld = this.splitByOwner(unsupported.map(({ piece }) => piece));
+    const notMeasured = this.splitByOwner(unmeasured);
+    this.supportVerdicts = {
+      laid: { notHeld: notHeld.laid, unmeasured: notMeasured.laid },
+      carriers: { notHeld: notHeld.carriers, unmeasured: notMeasured.carriers },
+    };
+  }
+
+  private splitByOwner(pieces: ReadonlyArray<number>): {
+    readonly laid: ReadonlySet<number>;
+    readonly carriers: ReadonlySet<number>;
+  } {
+    const laidCount = this.track?.pieceCount ?? 0;
     const laid = new Set<number>();
     const carriers = new Set<number>();
-    for (const { piece } of unsupported) {
-      if (piece < track.pieceCount) laid.add(piece);
+    for (const piece of pieces) {
+      if (piece < laidCount) laid.add(piece);
       else {
         const carrier = this.carrierOf(piece);
         if (carrier) carriers.add(carrier.id);
       }
     }
-    this.unsupportedLaid = laid;
-    this.unsupportedCarriers = carriers;
+    return { laid, carriers };
   }
 
   unsupported(): UnsupportedTrack {
-    return { laid: this.unsupportedLaid, carriers: this.unsupportedCarriers };
+    return this.supportVerdicts;
   }
 
   unsupportedCount(): number | null {
@@ -809,8 +847,7 @@ export class TrackWorld implements ITrackWorld {
     }
     this.heldTrackModels = [];
     this.unsupportedTrack = null;
-    this.unsupportedLaid = NO_IDS;
-    this.unsupportedCarriers = NO_IDS;
+    this.supportVerdicts = ALL_HELD_TRACK;
     this.lowTrack = null;
   }
 
