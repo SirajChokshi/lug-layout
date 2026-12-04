@@ -4,6 +4,7 @@ import { EditorPage } from "./editor-page.ts";
 
 const BOOTH = "my-booth-with-extras.mpd";
 const SIGN = "my-sign.ldr";
+const FLOWER_BED = "my-flower-bed.ldr";
 const OWNED = "my-owned.csv";
 const FX_CURVE = '.palette [data-item*="FxTrackR56"]';
 const LIST_TIMEOUT_MS = 120_000;
@@ -42,6 +43,19 @@ function sign(): string {
     "1 15 -20 -8 0 1 0 0 0 1 0 0 0 1 004283a.dat",
     "1 15 20 -8 0 1 0 0 0 1 0 0 0 1 004283b.dat",
     "1 15 0 -8 -20 1 0 0 0 1 0 0 0 1 003672b.dat",
+    "",
+  ].join("\n");
+}
+
+function flowerBed(): string {
+  return [
+    `0 ${FLOWER_BED}, a user's own flower bed of official parts: a 2 x 4 plate with three 3741ac01 flower stems, each an assembly of a stem and three flowers`,
+    `0 Name: ${FLOWER_BED}`,
+    "0 Author: lug-layout tests",
+    "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat",
+    "1 4 -30 -8 0 1 0 0 0 1 0 0 0 1 3741ac01.dat",
+    "1 4 -10 -8 0 1 0 0 0 1 0 0 0 1 3741ac01.dat",
+    "1 14 30 -8 0 1 0 0 0 1 0 0 0 1 3741ac01.dat",
     "",
   ].join("\n");
 }
@@ -207,6 +221,61 @@ test("every count in the parts list and own vs buy adds up, sticker sheets count
         `361stk01 in colour 0 × 1, remarks "BrickLink id from an LDraw keyword only"`,
         `664stk01 in colour 0 × 1, remarks "BrickLink id from an LDraw keyword only"`,
       ],
+    },
+    offBy: Object.fromEntries(Object.keys(offBy).map((key) => [key, 0])),
+  });
+});
+
+test("the parts list counts each flower assembly in a user's own flower bed as the stem and flowers it's sold as, and every file of the whole list holds that total", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const bed = await editor.importModel(await userFile(FLOWER_BED, flowerBed()));
+  expect(bed.status, bed.text).toBe("placeable");
+  await editor.placeAt(bed.item, { x: 0, z: 0 });
+  await editor.escape();
+  await editor.escape();
+  await editor.chooseMode("plan");
+  await expect(page.locator('.bom[data-parts-list="current"]')).toHaveCount(1, {
+    timeout: LIST_TIMEOUT_MS,
+  });
+  const totals = {
+    placed: await row(page, "Parts placed").innerText(),
+    toGet: await row(page, "Parts to get").innerText(),
+    rebrickable: await row(page, "Rebrickable file").innerText(),
+    bricklink: await row(page, "BrickLink file").innerText(),
+  };
+  const wholeList = page.getByRole("group", { name: "Whole list" });
+  const rebrickableCsv = await downloaded(
+    page,
+    wholeList.getByRole("button", { name: "Rebrickable CSV" }),
+  );
+  const wantedList = await downloaded(
+    page,
+    wholeList.getByRole("button", { name: "BrickLink XML" }),
+  );
+  const plainCsv = await downloaded(page, wholeList.getByRole("button", { name: "Plain CSV" }));
+
+  const [toGet = 0, placed = 0, more = 0] = numbers(totals.toGet);
+  const [rbHeld = 0] = numbers(totals.rebrickable);
+  const [blHeld = 0] = numbers(totals.bricklink);
+  const offBy = {
+    toGetFromPlaced: toGet - (placed + more),
+    rebrickableRow: toGet - rbHeld,
+    bricklinkRow: toGet - blHeld,
+    rebrickableFile: rbHeld - quantitiesIn(csvRows(rebrickableCsv)),
+    bricklinkFile: blHeld - wantedQuantity(wantedList),
+    plainFile: toGet - quantitiesIn(csvRows(plainCsv)),
+  };
+
+  expect({ totals, offBy }).toEqual({
+    totals: {
+      placed: "4 in 3 part and colour lines",
+      toGet:
+        "13: the 4 placed and 9 more for the 3 assemblies counted as the parts they're sold as",
+      rebrickable: "13 parts in 4 lots",
+      bricklink: "13 parts in 4 lots",
     },
     offBy: Object.fromEntries(Object.keys(offBy).map((key) => [key, 0])),
   });
