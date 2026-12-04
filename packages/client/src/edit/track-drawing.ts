@@ -251,6 +251,8 @@ const DEFAULT_RAMP_PLATES = 1;
 const NO_PIECE = -1;
 const SUPPORT_KEPT: SupportAfter = { kind: "kept" };
 const SUPPORT_PENDING: SupportAfter = { kind: "pending" };
+const LEVEL_HELD = 1;
+const LEVEL_UNMEASURED = 2;
 
 function builtBand(bands: ReadonlyMap<number, LayingBand>, yPlates: number): LayingBand {
   const band = bands.get(yPlates);
@@ -464,6 +466,11 @@ export interface UnsupportedPiece {
   readonly piece: number;
   readonly block: TrackBlockView | null;
   readonly tilted: boolean;
+}
+
+export interface TrackSupportVerdicts {
+  readonly unsupported: ReadonlyArray<UnsupportedPiece>;
+  readonly unmeasured: ReadonlyArray<number>;
 }
 
 export type SupportBandFor = (range: readonly [number, number], reach: Float64Array) => SupportBand;
@@ -1729,6 +1736,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   ): void {
     const ends: DragEnds = {
       near: (x, z, except) => this.endNear(x, z, except, END_PICK_FLOOR_LDU),
+      catches: (end, x, z) => {
+        const at = zeta16ToStuds(end.position);
+        const dx = x - at.x * STUD_LDU;
+        const dz = z - at.z * STUD_LDU;
+        return planeHypot(dx, dz) <= reachToward(end.heading, dx, dz, END_PICK_FLOOR_LDU);
+      },
       pose: (end) => {
         const pose = this.ends[end];
         if (!pose) throw new RangeError(`open end ${end} is out of range`);
@@ -1761,6 +1774,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         crossingsNear: (placement) => this.fitsNear(placement, thirdParty, "crossing"),
         turnoutsNear: (placement) => this.fitsNear(placement, thirdParty, "turnout"),
         pieceUnder: (near, x, z) => this.pieceUnder(near, x, z),
+        onLaidTrack: (x, z) => this.onLaidTrack(x, z),
       },
       this.layout.count,
       canLift,
@@ -1770,15 +1784,34 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private pieceUnder(near: number, x: number, z: number): number | null {
     this.freshSmartFits();
     for (const placement of this.runNeighbours(near)) {
-      let outline = this.smartOutlines.get(placement);
-      if (!outline) {
-        const placed = this.placedAt(placement);
-        outline = placedOutline(placed.part.outline, placed.placement);
-        this.smartOutlines.set(placement, outline);
-      }
-      if (outlineContains(outline, x, z)) return placement;
+      if (outlineContains(this.smartOutline(placement), x, z)) return placement;
     }
     return null;
+  }
+
+  private onLaidTrack(x: number, z: number): boolean {
+    const boxes = this.pieceBoxes;
+    const bottomLdu = this.bands.bandBottomLdu(this.dragPlates);
+    const topLdu = this.bands.bandTopLdu(this.dragPlates);
+    for (let p = 0; p < this.layout.count; p++) {
+      if (!this.bands.sharesSpan(p, bottomLdu, topLdu)) continue;
+      const at = p * PIECE_BOX_FLOATS;
+      if (x < (boxes[at] ?? 0) || x > (boxes[at + 3] ?? 0)) continue;
+      if (z < (boxes[at + 2] ?? 0) || z > (boxes[at + 5] ?? 0)) continue;
+      if (outlineContains(this.smartOutline(p), x, z)) return true;
+    }
+    return false;
+  }
+
+  private smartOutline(placement: number): Float64Array {
+    this.freshSmartFits();
+    let outline = this.smartOutlines.get(placement);
+    if (!outline) {
+      const placed = this.placedAt(placement);
+      outline = placedOutline(placed.part.outline, placed.placement);
+      this.smartOutlines.set(placement, outline);
+    }
+    return outline;
   }
 
   private freshSmartFits(): void {
@@ -1950,25 +1983,36 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     this.endsChanged();
   }
 
-  unsupportedPieces(): ReadonlyArray<UnsupportedPiece> | null {
+  supportVerdicts(): TrackSupportVerdicts {
     const support = this.support;
-    if (!support) return null;
     const count = this.combined.count;
+    const unmeasured: number[] = [];
+    if (!support) {
+      for (let p = 0; p < count; p++) {
+        const entry = this.placements.at(p);
+        if (this.outlines.has(entry.piece) && this.pieces[entry.piece]) unmeasured.push(p);
+      }
+      return { unsupported: [], unmeasured };
+    }
     const bands = this.supportBands(support);
     const found: UnsupportedPiece[] = [];
-    const levelHeld = new Uint8Array(count);
+    const level = new Uint8Array(count);
     const ramps: number[] = [];
     for (let p = 0; p < count; p++) {
       const entry = this.placements.at(p);
       if (!this.outlines.has(entry.piece) || !this.pieces[entry.piece]) continue;
       const band = builtBand(bands, entry.yPlates);
-      if (band.pending) return null;
+      if (band.pending) {
+        level[p] = LEVEL_UNMEASURED;
+        unmeasured.push(p);
+        continue;
+      }
       if (entry.rise !== 0) {
         ramps.push(p);
         continue;
       }
       const verdict = this.levelVerdicts.of(entry, support, band);
-      if (verdict.held) levelHeld[p] = 1;
+      if (verdict.held) level[p] = LEVEL_HELD;
       else found.push({ piece: p, block: verdict.block, tilted: false });
     }
     for (const p of ramps) {
@@ -1976,12 +2020,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         p,
         support,
         (yPlates) => builtBand(bands, yPlates),
-        (neighbour) => levelHeld[neighbour] === 1,
+        (neighbour) =>
+          level[neighbour] === LEVEL_UNMEASURED ? null : level[neighbour] === LEVEL_HELD,
       );
-      if (rests === null) return null;
-      if (!rests) found.push({ piece: p, block: null, tilted: true });
+      if (rests === null) unmeasured.push(p);
+      else if (!rests) found.push({ piece: p, block: null, tilted: true });
     }
-    return found;
+    return { unsupported: found, unmeasured };
   }
 
   supportAfter(pieces: ReadonlyArray<number>, bandFor: SupportBandFor): SupportAfter {
@@ -2077,7 +2122,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     p: number,
     support: TrackSupport,
     bandAt: (yPlates: number) => LayingBand,
-    levelHeldAt: (neighbour: number) => boolean,
+    levelHeldAt: (neighbour: number) => boolean | null,
   ): boolean | null {
     const graph = this.graph;
     const layout = this.combined;
@@ -2088,7 +2133,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     for (let end = graph.endStart[p] ?? 0; end < last; end++) {
       const partner = graph.endPartner[end] ?? -1;
       const neighbour = partner < 0 ? -1 : (graph.endPlacement[partner] ?? -1);
-      if (neighbour >= 0 && layout.rise(neighbour) === 0 && levelHeldAt(neighbour)) continue;
+      if (neighbour >= 0 && layout.rise(neighbour) === 0) {
+        const held = levelHeldAt(neighbour);
+        if (held === null) return null;
+        if (held) continue;
+      }
       const yPlates = graph.endYPlates[end] ?? GROUND_PLATES;
       const band = bandAt(yPlates);
       if (band.pending) return null;
