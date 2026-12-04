@@ -46,7 +46,7 @@ export const WORLD_DATABASE_PREFIX = "brr-world-";
 export const IMPORT_DATABASE = "brr-imports";
 const IMPORT_DATABASE_VERSION = 2;
 const KIT_DATABASE = "brr-kits";
-const IMPORT_STORE = "files";
+export const IMPORT_STORE = "files";
 const IMPORT_NAME_INDEX = "name";
 const IMPORT_TRANSACTION_BYTES = 1_048_576;
 const KIT_STORE = "kits";
@@ -127,6 +127,23 @@ export interface IWorldRepository {
 const HEX_RADIX = 16;
 const HEX_BYTE_DIGITS = 2;
 
+export async function withImportDatabase<T>(
+  factory: IDBFactory,
+  use: (db: IDBDatabase) => Promise<T>,
+): Promise<T> {
+  const db = await openDatabase(
+    factory,
+    IMPORT_DATABASE,
+    [{ name: IMPORT_STORE, keyPath: "sha256", indexes: [IMPORT_NAME_INDEX] }],
+    IMPORT_DATABASE_VERSION,
+  );
+  try {
+    return await use(db);
+  } finally {
+    db.close();
+  }
+}
+
 export async function contentSha256(bytes: Uint8Array): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes.slice()));
   return Array.from(digest, (byte) => byte.toString(HEX_RADIX).padStart(HEX_BYTE_DIGITS, "0")).join(
@@ -172,7 +189,7 @@ function transactionBatches(
   return batches;
 }
 
-function storedImport(value: unknown): StoredImport | null {
+export function storedImport(value: unknown): StoredImport | null {
   if (!isImportedFile(value)) return null;
   const { sha256, name, bytes } = value;
   const number = storedNumber(value);
@@ -599,18 +616,8 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     return { ok: true, value: { ...archive.value, imports } };
   }
 
-  private async withImports<T>(use: (db: IDBDatabase) => Promise<T>): Promise<T> {
-    const db = await openDatabase(
-      this.factory,
-      IMPORT_DATABASE,
-      [{ name: IMPORT_STORE, keyPath: "sha256", indexes: [IMPORT_NAME_INDEX] }],
-      IMPORT_DATABASE_VERSION,
-    );
-    try {
-      return await use(db);
-    } finally {
-      db.close();
-    }
+  private withImports<T>(use: (db: IDBDatabase) => Promise<T>): Promise<T> {
+    return withImportDatabase(this.factory, use);
   }
 
   async putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void> {
