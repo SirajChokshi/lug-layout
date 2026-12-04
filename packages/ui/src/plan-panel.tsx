@@ -1165,7 +1165,7 @@ export function IssueRows({
   );
 }
 
-export function useFocusKeptOnCurrentRow(
+function useFocusKeptOnCurrentRow(
   section: RefObject<HTMLElement | null>,
   currentRow: RefObject<HTMLButtonElement | null>,
 ): () => void {

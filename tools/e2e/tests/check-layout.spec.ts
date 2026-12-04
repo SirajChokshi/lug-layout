@@ -4,7 +4,9 @@ import { writeFile } from "node:fs/promises";
 import { EditorPage, STUD, startEmpty, type PlanRegion } from "./editor-page.ts";
 
 const BASEPLATE = "ldraw:3811@2";
+const ROAD_STRAIGHT = "ldraw:44336p04@72";
 const COTTAGE_FILE = "my-cottage.ldr";
+const SHED_FILE = "my-shed.ldr";
 const TABLE_GRID_LDU = 8 * STUD;
 const PLATE_HALF_LDU = 16 * STUD;
 const TRACK_Z_LDU = 2 * PLATE_HALF_LDU;
@@ -18,6 +20,15 @@ const USER_COTTAGE = [
   "1 15 -20 -24 -40 1 0 0 0 1 0 0 0 1 3001.dat",
   "1 15 -20 -24 40 1 0 0 0 1 0 0 0 1 3001.dat",
   "1 4 -20 -48 0 0 0 1 0 1 0 -1 0 0 3001.dat",
+  "",
+].join("\n");
+
+const USER_SHED = [
+  `0 ${SHED_FILE}, a user's own shed of official parts on a 6 x 6 plate`,
+  `0 Name: ${SHED_FILE}`,
+  "0 Author: lug-layout e2e",
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
+  "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
   "",
 ].join("\n");
 
@@ -140,4 +151,67 @@ test("Check this layout plans what's laid, a user's own model over a baseplate e
     .click();
   await expect(page.locator(".world-glance strong")).not.toHaveText("Elsewhere");
   await expect.poll(() => planOf(editor)).toEqual(checked);
+});
+
+test("with no plan, the Checks row naming the selection is marked current and keeps the keyboard focus while nudges move what it names: a user's own cottage loose on a road plate's roadway, which no stud holds, with their shed loose beside it", async ({
+  page,
+}) => {
+  const cottageFile = test.info().outputPath(COTTAGE_FILE);
+  const shedFile = test.info().outputPath(SHED_FILE);
+  await writeFile(cottageFile, USER_COTTAGE);
+  await writeFile(shedFile, USER_SHED);
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const cottage = await editor.importModel(cottageFile);
+  expect(cottage.status, cottage.text).toBe("placeable");
+  await editor.escape();
+  const shed = await editor.importModel(shedFile);
+  expect(shed.status, shed.text).toBe("placeable");
+  await editor.escape();
+  await editor.zoom(400);
+  await editor.placeAt(ROAD_STRAIGHT, { x: 0, z: 0 });
+  await editor.placeAt(cottage.item, { x: 0, z: 0 });
+  await editor.placeAt(shed.item, { x: 0, z: 8 * STUD });
+  await editor.escape();
+  const checks = page.locator("details.layout-checks");
+  const rows = checks.locator("button.plan-issue");
+  const cottageRow = rows.filter({ hasText: COTTAGE_FILE });
+  await expect(checks.locator("[data-sandbox-warnings]")).toHaveAttribute(
+    "data-sandbox-warnings",
+    "2",
+  );
+  await expect(cottageRow).toContainText("isn't held");
+  await expect(rows.filter({ hasText: SHED_FILE })).toContainText("isn't held");
+
+  await page.keyboard.press("Shift");
+  await cottageRow.focus();
+  await page.keyboard.press("Enter");
+  await expect(rows.and(page.locator('[aria-current="true"]'))).toHaveCount(1);
+  const heldBy = async () =>
+    page.evaluate((cottageName) => {
+      const focused = document.activeElement;
+      return {
+        focusedCurrent: focused?.getAttribute("aria-current") ?? null,
+        inChecks: focused?.closest("details.layout-checks") !== null,
+        namesCottage: focused?.textContent?.includes(cottageName) ?? false,
+        current: document.querySelectorAll(
+          'details.layout-checks button.plan-issue[aria-current="true"]',
+        ).length,
+      };
+    }, COTTAGE_FILE);
+  const selected = await heldBy();
+  const selection = await editor.root.getAttribute("data-selection");
+  const nudged = [];
+  for (let press = 0; press < 3; press += 1) {
+    await editor.press("ArrowUp");
+    nudged.push(await heldBy());
+  }
+  await page.screenshot({ path: test.info().outputPath("checks-row-current-after-nudges.png") });
+  const held = { focusedCurrent: "true", inChecks: true, namesCottage: true, current: 1 };
+
+  expect({ selection, selected, nudged }).toEqual({
+    selection: cottage.item,
+    selected: held,
+    nudged: [held, held, held],
+  });
 });

@@ -10,7 +10,7 @@ import {
   type PlanVerdict,
 } from "@brr/client";
 import { useRef, useState, type RefObject } from "react";
-import { IssueRows, useFocusKeptOnCurrentRow, type ShowPlacements } from "./plan-panel.tsx";
+import { IssueRows, type ShowPlacements } from "./plan-panel.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
 
 const FOLDED_PAST = 8;
@@ -136,18 +136,14 @@ export function LayoutChecks({
   const outside = plans.sandboxIssues();
   const placed = plans.placementCount();
   const selected = new Set(editor.selectedPlacements().map(placementKeyText));
-  const section = useRef<HTMLDetailsElement>(null);
   const currentRow = useRef<HTMLButtonElement>(null);
-  const hold = useFocusKeptOnCurrentRow(section, currentRow);
   const show: ShowPlacements = (placements) => {
-    hold();
     editor.selectPlacements(placements);
     const selection = editor.snapshot().selection;
     if (selection) camera.focus(selection.box);
   };
   return (
     <details
-      ref={section}
       className="layout-checks"
       aria-label="Checks"
       open={open}
