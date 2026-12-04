@@ -129,7 +129,7 @@ import {
   writeMatrix4,
   type InstancePage,
 } from "./instance-page.ts";
-import { LookPipeline, drawsGBuffer } from "./look-pipeline.ts";
+import { LookPipeline } from "./look-pipeline.ts";
 import { PlanSceneBackend } from "./plan-scene-backend.ts";
 import {
   GHOST_HIT_RENDER_ORDER,
@@ -856,8 +856,8 @@ export class ThreeSceneBackend implements ISceneBackend {
   private studBases = new StudBasisTable();
   private readonly mirroredGeometries = new MirroredGeometries();
   private uploadedStudBases = 0;
-  private materials = new PlasticMaterials(false, 1, this.studLookups, false);
-  private shellMaterials = new PlasticMaterials(false, 1, this.studLookups, false);
+  private materials = new PlasticMaterials(false, 1, this.studLookups);
+  private shellMaterials = new PlasticMaterials(false, 1, this.studLookups);
   private readonly ghostEmissive = (own: Node<"vec3">): Node<"vec3"> =>
     mix(
       own,
@@ -868,7 +868,6 @@ export class ThreeSceneBackend implements ISceneBackend {
     false,
     GHOST_OPACITY,
     this.studLookups,
-    false,
     this.ghostEmissive,
   );
   private look: LookSettings = {
@@ -1010,15 +1009,13 @@ export class ThreeSceneBackend implements ISceneBackend {
     renderer.setOpaqueSort(opaqueSort);
     renderer.setTransparentSort(transparentSort);
     this.look = config.look;
-    const gBuffer = drawsGBuffer(config.look);
-    this.materials = new PlasticMaterials(config.look.plastic, 1, this.studLookups, gBuffer);
-    this.shellMaterials = new PlasticMaterials(config.look.plastic, 1, this.studLookups, gBuffer);
+    this.materials = new PlasticMaterials(config.look.plastic, 1, this.studLookups);
+    this.shellMaterials = new PlasticMaterials(config.look.plastic, 1, this.studLookups);
     const ghostTint = this.ghostMaterials.tint;
     this.ghostMaterials = new PlasticMaterials(
       config.look.plastic,
       GHOST_OPACITY,
       this.studLookups,
-      gBuffer,
       this.ghostEmissive,
     );
     this.ghostMaterials.tint = ghostTint;
