@@ -28,7 +28,7 @@ jobs:
       contents: read
       actions: write
     outputs:
-      key: ${{ steps.bundle-key.outputs.key }}
+      key: ${{ steps.bundle.outputs.key }}
     steps:
       - if: ${{ github.event_name == 'push' && env.SAVE_CACHES != 'true' }}
         name: Re-run this head's pull request run if this push run's arrival cancelled it
@@ -47,54 +47,8 @@ jobs:
             echo "::warning::This push run's arrival cancelled pull request run ${cancelled} for the same head, and re-running it failed."
           fi
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - id: bundle-key
-        run: |
-          input_key=$(node tools/asset-pipeline/src/input-key-cli.ts)
-          echo "key=part-bundle-${input_key}-${{ hashFiles('pnpm-lock.yaml') }}" >> "$GITHUB_OUTPUT"
-      - id: bundle-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            tools/asset-pipeline/dist/bundle
-            tools/asset-pipeline/fixture-bundle
-          key: ${{ steps.bundle-key.outputs.key }}
-          lookup-only: true
-      - if: ${{ steps.bundle-cache.outputs.cache-hit != 'true' }}
-        uses: pnpm/action-setup@v4
-      - if: ${{ steps.bundle-cache.outputs.cache-hit != 'true' }}
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.100.0
-          targets: wasm32-wasip1
-      - if: ${{ steps.bundle-cache.outputs.cache-hit != 'true' }}
-        uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ env.SAVE_CACHES == 'true' }}
-      - if: ${{ steps.bundle-cache.outputs.cache-hit != 'true' }}
-        run: pnpm install --frozen-lockfile --filter "@brr/asset-pipeline..."
-      - if: ${{ steps.bundle-cache.outputs.cache-hit != 'true' }}
-        uses: ./.github/actions/ldraw-inputs
-      - if: ${{ steps.bundle-cache.outputs.cache-hit != 'true' }}
-        run: pnpm --filter @brr/asset-pipeline build
-      - if: ${{ steps.bundle-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            tools/asset-pipeline/dist/bundle
-            tools/asset-pipeline/fixture-bundle
-          key: ${{ steps.bundle-key.outputs.key }}
-      - if: ${{ steps.bundle-cache.outputs.cache-hit != 'true' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: part-bundle
-          path: |
-            tools/asset-pipeline/dist/bundle
-            tools/asset-pipeline/fixture-bundle
-          if-no-files-found: error
-          retention-days: 1
+      - id: bundle
+        uses: ./.github/actions/part-bundle-build
 
   verify:
     needs: bundle
@@ -137,6 +91,7 @@ jobs:
       - run: cargo build --release -p brick-compile-cli --bin library-connectors
       - run: pnpm turbo run test --concurrency=1
       - run: pnpm --filter @brr/import test:bundle-models
+      - run: pnpm --filter @brr/client bench:plan-sync probe
 
   e2e:
     needs: bundle
@@ -166,6 +121,8 @@ jobs:
       - uses: ./.github/actions/library-bake
       - run: pnpm --filter @brr/asset-pipeline shadow-library --check
       - uses: ./.github/actions/library-connector-records
+      - name: Install Mesa's lavapipe Vulkan driver, so Chrome presents WebGPU without a GPU
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mesa-vulkan-drivers
       - id: e2e
         run: pnpm turbo run e2e -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - uses: actions/upload-artifact@v4

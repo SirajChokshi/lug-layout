@@ -8,11 +8,13 @@
   },
   "rules": {
     "brr/no-comments": "error",
+    "brr/no-interface-merge": "error",
     "typescript/no-explicit-any": "error",
     "typescript/no-non-null-assertion": "error",
     "typescript/consistent-type-imports": "error",
     "import/no-default-export": "error",
     "no-console": "error",
+    "no-underscore-dangle": ["error", { "allow": ["_onChange"] }],
     "react/react-in-jsx-scope": "off"
   },
   "overrides": [
