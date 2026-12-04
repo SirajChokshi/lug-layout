@@ -3,6 +3,7 @@ import type { IAssetCache } from "./asset-cache.ts";
 import type { IImportCompactor } from "./import-compaction.ts";
 import type { IOwnedPartsRepository } from "./owned-parts-repository.ts";
 import type { PersistentStorage } from "./persistent-storage.ts";
+import type { StorageEstimator } from "./storage-estimate.ts";
 import type { IWorldLocks } from "./world-locks.ts";
 import type { IWorldRepository } from "./world-repository.ts";
 import type { IWorldSaves } from "./world-saves.ts";
@@ -23,6 +24,9 @@ export const ASSET_CACHE_BUDGET: ServiceIdentifier<number> = Symbol.for(
   "brr.storage.AssetCacheBudget",
 );
 export const ASSET_CACHE: ServiceIdentifier<IAssetCache> = Symbol.for("brr.storage.AssetCache");
+export const STORAGE_ESTIMATE: ServiceIdentifier<StorageEstimator | null> = Symbol.for(
+  "brr.storage.StorageEstimate",
+);
 export const IMPORT_COMPACTOR: ServiceIdentifier<IImportCompactor> = Symbol.for(
   "brr.storage.ImportCompactor",
 );
