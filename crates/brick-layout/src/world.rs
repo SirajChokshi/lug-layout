@@ -107,6 +107,7 @@ impl World {
         part: PartKey,
         pose: LatticePose,
     ) -> Result<(), WorldError> {
+        within_reach(pose)?;
         if self.placements.contains_key(&placement) {
             return Err(WorldError::PlacedTwice(placement));
         }
@@ -754,7 +755,7 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_pose_past_its_reach_when_placing_holding_or_counting_and_joins_at_the_last_stud_in_reach(
+    fn refuses_a_pose_past_its_reach_when_placing_any_part_holding_or_counting_and_joins_at_the_last_stud_in_reach(
     ) {
         let reach_ldu = crate::units::REACH_SIXTEENTHS / crate::units::SIXTEENTHS_PER_LDU;
         let edge = reach_ldu - reach_ldu % crate::units::STUD_LDU;
@@ -823,6 +824,15 @@ mod tests {
         assert_eq!(
             world.place(PlacementId(11), PartKey(1), far),
             Err(WorldError::PoseOutOfReach(far))
+        );
+        assert_eq!(world.load_part(PartKey(3), &encode(&[])), Ok(0));
+        assert_eq!(
+            world.place(PlacementId(12), PartKey(3), far),
+            Err(WorldError::PoseOutOfReach(far))
+        );
+        assert_eq!(
+            world.unplace(PlacementId(12)),
+            Err(WorldError::UnknownPlacement(PlacementId(12)))
         );
         assert_eq!(world.connectors().len(), 1);
         assert_eq!(

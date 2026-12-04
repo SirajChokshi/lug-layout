@@ -139,7 +139,7 @@ describe("connector words through the brick-layout module's world", () => {
     expect(layout.countHeld({ ...held, part: 2 }, near)).toBe(0);
   });
 
-  it("refuses a pose past its reach when placing, holding or counting, and a face past it when loading, where a part at the last stud in reach is placed and counted", async () => {
+  it("refuses a pose past its reach when placing any part, faceless or not, holding or counting, and a face past it when loading, where a part at the last stud in reach is placed and counted", async () => {
     const layout = await kernel();
     const shapes = new SnapShapes();
     const brick = connectorWords(await table(TECHNIC_BRICK, shapes), shapes);
@@ -154,6 +154,11 @@ describe("connector words through the brick-layout module's world", () => {
     farFace[FIRST_FACE_X] = REACH_SIXTEENTHS;
 
     expect(() => layout.place(10, 1, pastReach)).toThrow(refusal);
+    expect(layout.partLoad(3, Uint32Array.of(CONNECTOR_WORDS_FORMAT, 0, 0, 0))).toEqual({
+      kind: "loaded",
+      faces: 0,
+    });
+    expect(() => layout.place(11, 3, pastReach)).toThrow(refusal);
     expect(() => layout.proposeHeld({ ...heldPart, pose: pastReach }, near)).toThrow(refusal);
     expect(() => layout.countHeld({ ...heldPart, pose: pastReach }, near)).toThrow(refusal);
     expect(() => layout.countHeldPoses(heldPart, poses, 2, near, new Uint32Array(2))).toThrow(
