@@ -25,6 +25,12 @@ const SHORT_RUN_END: LatticePoint = {
 const FAILING = 0;
 const WARNED = 1;
 const PASSING = 2;
+const PASSING_SIDING = "track-blueprint:passing-siding:ldraw:74746";
+const SIDING_AT: LatticePoint = { x: -1280, z: -640 };
+const SIDING_TABLE_FROM: LatticePoint = { x: -2560, z: -1600 };
+const SIDING_TABLE_TO: LatticePoint = { x: 2560, z: 1600 };
+const SIDING_RUN_START: LatticePoint = { x: -640, z: 960 };
+const SIDING_RUN_END: LatticePoint = { x: 640, z: 960 };
 
 function shed(): string {
   return [
@@ -174,4 +180,32 @@ test("a plan check reads its passing words only while it has no issue rows, whic
   expect(
     lines.filter((line) => (line.rows === 0) !== (line.words === passingWords.get(line.rule))),
   ).toEqual([]);
+});
+
+test("a rule that holds both warnings and errors says which row is which in words, not by colour alone: a Passing siding's dead ends and the open ends of a separate run", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.zoom(900);
+  await editor.drawTable(SIDING_TABLE_FROM, SIDING_TABLE_TO);
+  await editor.placeAt(PASSING_SIDING, SIDING_AT);
+  await editor.escape();
+  await editor.escape();
+  await editor.choose(TRACK_ITEM);
+  await editor.dragTrack(SIDING_RUN_START, SIDING_RUN_END);
+  await editor.escape();
+  await editor.escape();
+  const openEnds = page.locator('.plan-checks > li[data-check="trackOpenEnd"]');
+  await openEnds.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: test.info().outputPath("mixed-severity-rows.png") });
+  const warnings = openEnds.locator('li[data-severity="warning"]');
+  const errors = openEnds.locator('li[data-severity="error"]');
+  const rows = { warnings: await warnings.count(), errors: await errors.count() };
+  const said = {
+    warnings: await warnings.getByRole("button", { name: /^Warning Dead-end siding at /u }).count(),
+    errors: await errors.getByRole("button", { name: /^Error Open end at /u }).count(),
+  };
+
+  expect(rows.warnings * rows.errors).toBeGreaterThan(0);
+  expect(said).toEqual(rows);
 });
