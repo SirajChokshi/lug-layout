@@ -103,10 +103,21 @@ describe("connector words through the brick-layout module's world", () => {
     expect(layout.proposeHeld({ ...held, part: 2 }, near)).toBe("unknown-part");
     expect(layout.countHeld(held, near)).toBe(0);
     expect(layout.countHeld({ ...held, part: 2 }, near)).toBe("unknown-part");
-    const poses = Int32Array.of(0, 0, 0, 0, 20, -40, 3, 1, -60, 20, -2, 3);
-    expect(layout.countHeldPoses(held, poses, near)).toEqual(new Uint32Array(3));
-    expect(layout.countHeldPoses({ ...held, part: 2 }, poses, near)).toBe("unknown-part");
-    expect(() => layout.countHeldPoses(held, poses.subarray(1), near)).toThrow(RangeError);
+    const poses = Int32Array.of(0, 0, 0, 0, 20, -40, 3, 1, -60, 20, -2, 3, 40, 0, 1, 5);
+    const untouched = 7;
+    const counts = Uint32Array.of(untouched, untouched, untouched, untouched);
+    expect(layout.countHeldPoses(held, poses, 3, near, counts)).toEqual(
+      Uint32Array.of(0, 0, 0, untouched),
+    );
+    expect(layout.countHeldPoses({ ...held, part: 2 }, poses, 3, near, counts)).toBe(
+      "unknown-part",
+    );
+    expect(() => layout.countHeldPoses(held, poses, 5, near, new Uint32Array(5))).toThrow(
+      RangeError,
+    );
+    expect(() => layout.countHeldPoses(held, poses, 3, near, new Uint32Array(2))).toThrow(
+      RangeError,
+    );
     expect(layout.unplace(10)).toBe(true);
     expect(layout.unplace(10)).toBe(false);
     expect(layout.unplace(11)).toBe(true);
