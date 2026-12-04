@@ -70,6 +70,10 @@ export type StrokeJoin =
 
 export type WholeClosure = (site: ClosureSite) => ClosureResult | null;
 
+export type SettledWholeClosure = (site: ClosureSite) => ClosureResult;
+
+export type SettledStrokeJoin = Exclude<StrokeJoin, { readonly kind: "searching" }>;
+
 const SEARCHING: StrokeJoin = { kind: "searching" };
 
 const HEADING_RADIANS = (2 * Math.PI) / ZETA16_ORDER;
@@ -135,6 +139,7 @@ export class StrokeRouter {
     stroke: StrokePath,
     site: StrokeSite,
     goal: StrokeGoal | null = null,
+    fromArcLdu = 0,
   ): FollowedRun {
     const { outlines, coefficients, next, stepLdu, chosenFrames, chosenProgress } = this;
     const { clearance } = site;
@@ -147,10 +152,10 @@ export class StrokeRouter {
     let heading = start.heading;
     let x = originX;
     let z = originZ;
-    let progress = this.progressOf(stroke, x, z, 0);
+    let progress = this.progressOf(stroke, x, z, fromArcLdu);
     let count = 0;
     chosenProgress[0] = progress;
-    let laidLdu = 0;
+    let laidLdu = Math.min(fromArcLdu, stroke.length);
     let blocked: TrackMove | null = null;
     let blocker = NO_OBSTACLE;
     let joined = false;
@@ -242,6 +247,22 @@ export class StrokeRouter {
     return moves;
   }
 
+  join(
+    start: Pose16,
+    stroke: StrokePath,
+    followed: FollowedRun,
+    goal: StrokeGoal,
+    site: StrokeSite,
+    closeWhole: SettledWholeClosure,
+  ): SettledStrokeJoin;
+  join(
+    start: Pose16,
+    stroke: StrokePath,
+    followed: FollowedRun,
+    goal: StrokeGoal,
+    site: StrokeSite,
+    closeWhole: WholeClosure,
+  ): StrokeJoin;
   join(
     start: Pose16,
     stroke: StrokePath,

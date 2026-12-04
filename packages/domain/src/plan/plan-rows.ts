@@ -3,6 +3,7 @@ import { IdTable } from "../id-table.ts";
 import { FACT_STRIDE, clearFacts } from "./plan-facts.ts";
 import { BOX_STRIDE, type PlacementKey } from "./plan-rules.ts";
 import { NO_PLAN_SHAPE, ShapeTable, type PlanShape } from "./plan-shape.ts";
+import { NO_MEETINGS } from "./seam-meetings.ts";
 import type { TrackOutline } from "./track-outline.ts";
 import type { CarriedTrack, TrainBlock } from "./plan-rules.ts";
 
@@ -169,6 +170,7 @@ export class PlanRows {
   readonly outline: Array<TrackOutline | null> = Array.from({ length: INITIAL_ROWS }, () => null);
   readonly carried: Array<CarriedTrack | null> = Array.from({ length: INITIAL_ROWS }, () => null);
   readonly trainBlock: Array<TrainBlock | null> = Array.from({ length: INITIAL_ROWS }, () => null);
+  readonly meetings: Float64Array[] = Array.from({ length: INITIAL_ROWS }, () => NO_MEETINGS);
   readonly shapes = new ShapeTable();
   readonly order = new RowList(INITIAL_ROWS);
   private free = new Int32Array(INITIAL_ROWS);
@@ -189,6 +191,7 @@ export class PlanRows {
     this.outline[row] = null;
     this.carried[row] = null;
     this.trainBlock[row] = null;
+    this.meetings[row] = NO_MEETINGS;
     clearFacts(this.facts, row * FACT_STRIDE);
     if (segment === TRACK_SEGMENT) this.setTrackRow(source, row);
     else this.models.set(source, row);
@@ -205,6 +208,7 @@ export class PlanRows {
     this.outline[row] = null;
     this.carried[row] = null;
     this.trainBlock[row] = null;
+    this.meetings[row] = NO_MEETINGS;
     this.free[this.freeCount++] = row;
     this.count--;
   }
@@ -216,6 +220,7 @@ export class PlanRows {
     this.outline.fill(null);
     this.carried.fill(null);
     this.trainBlock.fill(null);
+    this.meetings.fill(NO_MEETINGS);
     this.freeCount = 0;
     this.allocated = 0;
     this.count = 0;
@@ -288,6 +293,7 @@ export class PlanRows {
     for (let row = this.outline.length; row < capacity; row++) this.outline.push(null);
     for (let row = this.carried.length; row < capacity; row++) this.carried.push(null);
     for (let row = this.trainBlock.length; row < capacity; row++) this.trainBlock.push(null);
+    for (let row = this.meetings.length; row < capacity; row++) this.meetings.push(NO_MEETINGS);
     this.free = grownInt32(this.free, capacity);
     this.order.grow(capacity);
     this.capacity = capacity;

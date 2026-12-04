@@ -1,4 +1,6 @@
 import {
+  ALONG_X,
+  ALONG_Z,
   BOX_STRIDE,
   checkPlan,
   emptyFacts,
@@ -18,14 +20,17 @@ import {
   MODEL_SEGMENT,
   mmRectFromWorld,
   mmRectInWorld,
+  NO_MEETINGS,
   NO_OVERLAP_PARTNER,
   NO_ROW,
+  OutlineEdges,
   PlanDelta,
   regionAround,
   regionOf,
   roomRect,
   tableName,
   TRACK_SEGMENT,
+  TrackOutline,
   uncheckedPlan,
   type LduRect,
   type PlacementKey,
@@ -37,13 +42,26 @@ import {
   type TrainBlock,
   type TrainClearanceGap,
   type PlacementFacts,
+  type PlateHeights,
 } from "@brr/domain";
-import { CHUNK_LDU, STUD_LDU, chunkKey, chunkOf, lduFromMm, mmFromLdu } from "@brr/math";
+import {
+  CHUNK_LDU,
+  STUD_LDU,
+  chunkKey,
+  chunkOf,
+  lduFromMm,
+  mmFromLdu,
+  pose16,
+  zeta16,
+  type Pose16,
+} from "@brr/math";
+import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
 import { OBSTACLE_KINDS } from "@brr/schema/world";
 import type { BufferMemory, ISceneBackend, PlanOverlay, RebaseEvent, WorldBox } from "@brr/render";
 import { fitAllBox } from "../camera/editor-camera.ts";
 import { overviewOf } from "../camera/overview.ts";
 import { GUIDE_GRID_LDU } from "../edit/table-tool.ts";
+import { planIdAt, tableIdOf, venueItemIdOf, withPlanIds } from "./plan-document.ts";
 import {
   writeFullRebuild,
   writeModelUpdates,
@@ -246,9 +264,17 @@ interface DomainExtras {
   readonly trainBlock: TrainBlock | null;
   readonly unsupported: boolean;
   readonly carriedTrackUnsupported: boolean;
+  readonly lowClearance?: PlanPlacement["lowClearance"];
   readonly shape: PlanShape | null;
   readonly anchor: { readonly x: number; readonly z: number };
   readonly facts: PlacementFacts | undefined;
+  readonly track: PieceGeometry | null;
+  readonly meetings: Float64Array;
+}
+
+interface PieceGeometry {
+  readonly outline: TrackOutline;
+  readonly run: ReadonlyArray<TrackOutline>;
 }
 
 function todaysFacts(facts: Int32Array, overlapWith: string | null): PlacementFacts {
@@ -298,9 +324,12 @@ function todaysToDomain(placement: PlacedForPlan, extras: DomainExtras | undefin
     unsupported: extras?.unsupported ?? false,
     carriedTrackUnsupported: extras?.carriedTrackUnsupported ?? false,
     ...(extras?.trainBlock ? { trainBlock: extras.trainBlock } : {}),
+    ...(extras?.lowClearance ? { lowClearance: extras.lowClearance } : {}),
     shape: extras?.shape ?? null,
     anchor: extras?.anchor ?? { x: 0, z: 0 },
     ...(extras?.facts ? { facts: extras.facts } : {}),
+    ...(extras?.track ? { outline: extras.track.outline, run: extras.track.run } : {}),
+    meetings: extras?.meetings ?? NO_MEETINGS,
   };
 }
 
@@ -310,17 +339,21 @@ interface TodaysModel {
   readonly handle: { readonly x: number; readonly z: number };
   readonly shape: PlanShape | null;
   readonly facts: Int32Array;
+  readonly meetings: Float64Array;
 }
 
 class TodaysPlanService {
   private readonly listeners = new Set<() => void>();
-  private nextId = 1;
   private models: ReadonlyArray<TodaysModel> = [];
+  private trackGeometry: ReadonlyArray<PieceGeometry | null> = [];
   private unsupportedTrack: ReadonlySet<number> = new Set();
   private unsupportedModels: ReadonlySet<number> = new Set();
   private unsupportedCarriers: ReadonlySet<number> = new Set();
   private trainBlocks: ReadonlyMap<number, TrainBlock> = new Map();
   private trainGap: TrainClearanceGap | null = null;
+  private lowTrack: ReadonlyMap<number, PlateHeights> = new Map();
+  private lowModels: ReadonlyMap<number, PlateHeights> = new Map();
+  private lowTrain = "";
   private state: PlanSnapshot = {
     plans: [],
     activePlanId: null,
@@ -341,10 +374,6 @@ class TodaysPlanService {
     return this.state;
   }
 
-  private newId(prefix: string): string {
-    return `${prefix}-${this.nextId++}`;
-  }
-
   private plan(planId: string): PlanRegion {
     const plan = this.state.plans.find((p) => p.id === planId);
     if (!plan) throw new Error(`no plan ${planId}`);
@@ -358,7 +387,7 @@ class TodaysPlanService {
   }
 
   createPlan(plan: NewPlan): string {
-    const id = this.newId("plan");
+    const id = planIdAt(this.state.plans.length);
     const region: PlanRegion = {
       id,
       name: plan.name,
@@ -397,11 +426,14 @@ class TodaysPlanService {
 
   removePlan(planId: string): void {
     this.plan(planId);
-    const plans = this.state.plans.filter((p) => p.id !== planId);
+    const kept = this.state.plans.filter((p) => p.id !== planId);
+    const plans = kept.map((plan, i) => withPlanIds(plan, i));
+    const { activePlanId } = this.state;
+    const active = kept.findIndex((plan) => plan.id === activePlanId);
     this.commit({
       plans,
       activePlanId:
-        this.state.activePlanId === planId ? (plans[0]?.id ?? null) : this.state.activePlanId,
+        activePlanId === null ? null : active < 0 ? (plans[0]?.id ?? null) : planIdAt(active),
     });
   }
 
@@ -411,15 +443,13 @@ class TodaysPlanService {
   }
 
   addTable(planId: string, table: TableInput): string {
-    const id = this.newId("table");
+    const number = lowestFreeTableNumber(this.plan(planId).footprint.tables);
+    const id = tableIdOf(planId, number);
     this.replacePlan(planId, (plan) => ({
       ...plan,
       footprint: {
         ...plan.footprint,
-        tables: [
-          ...plan.footprint.tables,
-          { ...table, id, number: lowestFreeTableNumber(plan.footprint.tables) },
-        ],
+        tables: [...plan.footprint.tables, { ...table, id, number }],
       },
     }));
     return id;
@@ -447,7 +477,7 @@ class TodaysPlanService {
 
   drawTable(rect: LduRect): { planId: string; tableId: string } {
     const planId = this.state.activePlanId ?? this.createPlanAround(rect);
-    const tableId = this.newId("table");
+    const tableId = tableIdOf(planId, lowestFreeTableNumber(this.plan(planId).footprint.tables));
     this.replacePlan(planId, (plan) => {
       const grown = regionAround(plan, rect);
       const { tables } = grown.footprint;
@@ -497,7 +527,7 @@ class TodaysPlanService {
   }
 
   addVenueItem(planId: string, _list: "obstacles", obstacle: VenueInput<"obstacles">): string {
-    const id = this.newId("obstacles");
+    const id = venueItemIdOf(planId, "obstacles", this.plan(planId).footprint.obstacles.length);
     this.replacePlan(planId, (plan) => ({
       ...plan,
       footprint: {
@@ -530,13 +560,20 @@ class TodaysPlanService {
       ...plan,
       footprint: {
         ...plan.footprint,
-        obstacles: plan.footprint.obstacles.filter((o) => o.id !== obstacleId),
+        obstacles: plan.footprint.obstacles
+          .filter((o) => o.id !== obstacleId)
+          .map((o, i) => ({ ...o, id: venueItemIdOf(planId, "obstacles", i) })),
       },
     }));
   }
 
-  setPlacements(models: ReadonlyArray<TodaysModel>, track: ReadonlyArray<PlacedForPlan>): void {
+  setPlacements(
+    models: ReadonlyArray<TodaysModel>,
+    track: ReadonlyArray<PlacedForPlan>,
+    trackGeometry: ReadonlyArray<PieceGeometry | null>,
+  ): void {
     this.models = models;
+    this.trackGeometry = trackGeometry;
     this.commit({ placements: [...models.map((model) => model.todays), ...track] });
   }
 
@@ -557,6 +594,21 @@ class TodaysPlanService {
     this.commit({});
   }
 
+  setLowClearance(
+    track: ReadonlyMap<number, PlateHeights>,
+    models: ReadonlyMap<number, PlateHeights>,
+    train: string,
+  ): void {
+    this.lowTrack = new Map(track);
+    this.lowModels = new Map(models);
+    this.lowTrain = train;
+    this.commit({});
+  }
+
+  private lowClearanceOf(heights: PlateHeights | undefined): PlanPlacement["lowClearance"] {
+    return heights === undefined ? undefined : { train: this.lowTrain, ...heights };
+  }
+
   private domainExtras(placements: ReadonlyArray<PlacedForPlan>): DomainExtras[] {
     const models = this.models;
     return placements.map((_, i) => {
@@ -566,9 +618,12 @@ class TodaysPlanService {
           trainBlock: null,
           unsupported: this.unsupportedTrack.has(i - models.length),
           carriedTrackUnsupported: false,
+          lowClearance: this.lowClearanceOf(this.lowTrack.get(i - models.length)),
           shape: null,
           anchor: { x: 0, z: 0 },
           facts: undefined,
+          track: this.trackGeometry[i - models.length] ?? null,
+          meetings: NO_MEETINGS,
         };
       }
       return {
@@ -576,9 +631,12 @@ class TodaysPlanService {
         unsupported: this.unsupportedModels.has(model.id),
         carriedTrackUnsupported:
           !this.unsupportedModels.has(model.id) && this.unsupportedCarriers.has(model.id),
+        lowClearance: this.lowClearanceOf(this.lowModels.get(model.id)),
         shape: model.shape,
         anchor: { x: model.handle.x, z: model.handle.z },
         facts: todaysFacts(model.facts, this.partnerLabel(placements, model.facts)),
+        track: null,
+        meetings: model.meetings,
       };
     });
   }
@@ -675,6 +733,7 @@ class TodaysPlanService {
 const EDITS = 1_000;
 const MAX_MODELS = 24;
 const MAX_PIECES = 10;
+const CLEARANCE_TRAINS: ReadonlyArray<string> = ["my tall train", "my other train"];
 const TEST_SHAPES: ReadonlyArray<PlanShape> = [
   {
     footing: Float64Array.of(0, 0, 40, 40, 80, 0, 120, 40),
@@ -709,6 +768,7 @@ function throwingBox(box: WorldBox, field: BoxField, message: string): WorldBox 
 
 interface TestModel extends PlanModelSource {
   readonly todays: PlacedForPlan;
+  meetings: Float64Array;
 }
 
 function todaysEntry(model: PlanModelSource): PlacedForPlan {
@@ -725,6 +785,53 @@ interface TestPiece {
   readonly ref: string;
   readonly title: string;
   readonly box: WorldBox;
+  readonly outline: TrackOutline | null;
+  run: number;
+}
+
+const OUTLINE_UNIT = OUTLINE_UNITS_PER_LDU;
+const STRAIGHT_STUDS = 16;
+const STRAIGHT_LDU = STRAIGHT_STUDS * STUD_LDU;
+const STRAIGHT_TAB_LDU = 9;
+const STRAIGHT_HALF_WIDTH_LDU = 80;
+const STRAIGHT_HEIGHT_LDU = 8;
+const EAST = 0;
+const WEST = 8;
+const STRAIGHT_EDGES = new OutlineEdges([
+  [
+    [-STRAIGHT_TAB_LDU * OUTLINE_UNIT, -STRAIGHT_HALF_WIDTH_LDU * OUTLINE_UNIT],
+    [(STRAIGHT_LDU + STRAIGHT_TAB_LDU) * OUTLINE_UNIT, -STRAIGHT_HALF_WIDTH_LDU * OUTLINE_UNIT],
+    [(STRAIGHT_LDU + STRAIGHT_TAB_LDU) * OUTLINE_UNIT, STRAIGHT_HALF_WIDTH_LDU * OUTLINE_UNIT],
+    [-STRAIGHT_TAB_LDU * OUTLINE_UNIT, STRAIGHT_HALF_WIDTH_LDU * OUTLINE_UNIT],
+  ],
+]);
+
+function planeStuds(xStuds: number, zStuds: number) {
+  return zeta16([BigInt(xStuds), 0n, 0n, 0n, BigInt(zStuds), 0n, 0n, 0n]);
+}
+
+const STRAIGHT_ENDS: ReadonlyArray<Pose16> = [
+  pose16(planeStuds(0, 0), WEST),
+  pose16(planeStuds(STRAIGHT_STUDS, 0), EAST),
+];
+
+function straightAt(xStuds: number, zStuds: number): Pick<TestPiece, "outline" | "box"> {
+  const outline = new TrackOutline(
+    STRAIGHT_EDGES,
+    pose16(planeStuds(xStuds, zStuds), EAST),
+    STRAIGHT_ENDS,
+  );
+  return {
+    outline,
+    box: {
+      minX: outline.minX,
+      minY: 0,
+      minZ: outline.minZ,
+      maxX: outline.maxX,
+      maxY: STRAIGHT_HEIGHT_LDU,
+      maxZ: outline.maxZ,
+    },
+  };
 }
 
 class TestTrack implements PlanTrackSource {
@@ -735,8 +842,9 @@ class TestTrack implements PlanTrackSource {
   }
 
   writeFootprint(piece: number, delta: PlanDelta, kind: number): void {
-    const { chunkKey: key, ref, title, box } = this.pieces[piece] ?? this.missing(piece);
+    const { chunkKey: key, ref, title, box, outline } = this.pieces[piece] ?? this.missing(piece);
     const entry = delta.write(kind, TRACK_SEGMENT, piece, piece, ref, LABEL_NUMBERED, title);
+    delta.outline[entry] = outline;
     delta.chunkKey[entry] = key;
     delta.labelA[entry] = piece + 1;
     delta.labelB[entry] = 0;
@@ -747,6 +855,30 @@ class TestTrack implements PlanTrackSource {
 
   writeIssues(delta: PlanDelta): void {
     delta.writeTrackIssues();
+    this.writeRuns(delta);
+  }
+
+  writeRuns(delta: PlanDelta): void {
+    const runs = delta.writeTrackRuns(this.pieces.length);
+    this.pieces.forEach((piece, p) => {
+      runs[p] = this.runOf(p, piece);
+    });
+  }
+
+  geometry(): Array<PieceGeometry | null> {
+    const runs = new Map<number, TrackOutline[]>();
+    this.pieces.forEach((piece, p) => {
+      if (!piece.outline) return;
+      const run = this.runOf(p, piece);
+      runs.set(run, [...(runs.get(run) ?? []), piece.outline]);
+    });
+    return this.pieces.map((piece, p) =>
+      piece.outline ? { outline: piece.outline, run: runs.get(this.runOf(p, piece)) ?? [] } : null,
+    );
+  }
+
+  private runOf(p: number, piece: TestPiece): number {
+    return piece.run < this.pieces.length ? piece.run : p;
   }
 
   todays(): PlacedForPlan[] {
@@ -826,7 +958,7 @@ export class Pair {
   }
 
   syncToday(): void {
-    this.today.setPlacements(this.models, this.track.todays());
+    this.today.setPlacements(this.models, this.track.todays(), this.track.geometry());
   }
 
   randomBox(): WorldBox {
@@ -860,8 +992,29 @@ export class Pair {
       shape: this.next() < 0.5 ? this.pick(TEST_SHAPES) : null,
       carried: null,
       facts: this.randomFacts(),
+      meetings: this.randomMeetings(),
     };
     return { ...source, todays: todaysEntry(source) };
+  }
+
+  randomMeetings(): Float64Array {
+    if (this.next() < 0.6) return NO_MEETINGS;
+    const tables = this.today.snapshot().checks.flatMap((check) => check.tables);
+    const met: number[] = [];
+    for (let k = 1 + this.int(2); k > 0; k--) {
+      const axis = this.next() < 0.5 ? ALONG_X : ALONG_Z;
+      const table = tables.length > 0 && this.next() < 0.8 ? this.pick(tables).surface : null;
+      const [line, low, high] =
+        table === null
+          ? [this.int(120) * 20 - 1200, -1200, 1200]
+          : axis === ALONG_X
+            ? [this.next() < 0.5 ? table.minZ : table.maxZ, table.minX, table.maxX]
+            : [this.next() < 0.5 ? table.minX : table.maxX, table.minZ, table.maxZ];
+      const from = low + this.next() * (high - low) - 200;
+      const to = from + (1 + this.int(32)) * 20;
+      met.push(axis, line, from, to, this.next() < 0.5 ? 1 : 0);
+    }
+    return Float64Array.from(met);
   }
 
   randomFacts(): Int32Array {
@@ -919,6 +1072,7 @@ export class Pair {
       const model = this.pick(this.models);
       if (updated.includes(model)) continue;
       model.facts.set(this.randomFacts());
+      if (this.next() < 0.3) model.meetings = this.randomMeetings();
       updated.push(model);
     }
     this.delta.reset();
@@ -982,6 +1136,7 @@ export class Pair {
       shape: model.shape,
       carried: model.carried,
       facts: model.facts.slice(),
+      meetings: model.meetings,
     };
     return { ...source, todays: todaysEntry(source) };
   }
@@ -1001,11 +1156,13 @@ export class Pair {
 
   trackLay(laid = 1 + this.int(3)): void {
     for (let k = 0; k < laid; k++) {
+      const p = this.track.pieces.length;
       this.track.pieces.push({
         chunkKey: -1 - chunkKey(this.int(6) - 3, this.int(6) - 3),
         ref: this.pick(["ldraw:53401", "ldraw:74746", "ldraw:2861"]),
         title: this.pick(["Straight", "Curve", "Switch"]),
-        box: this.randomBox(),
+        ...this.pieceGeometry(),
+        run: this.randomRun(p),
       });
     }
     writeTrackLay(this.delta, this.track, laid);
@@ -1013,10 +1170,48 @@ export class Pair {
     this.syncToday();
   }
 
+  layStraights(xStuds: ReadonlyArray<number>, zStuds: number): number {
+    const first = this.track.pieces.length;
+    for (const x of xStuds) {
+      this.track.pieces.push({
+        chunkKey:
+          -1 -
+          chunkKey(Math.floor((x * STUD_LDU) / CHUNK), Math.floor((zStuds * STUD_LDU) / CHUNK)),
+        ref: "ldraw:74746",
+        title: "Straight",
+        ...straightAt(x, zStuds),
+        run: first,
+      });
+    }
+    writeTrackLay(this.delta, this.track, xStuds.length);
+    this.sut.apply(this.delta);
+    this.syncToday();
+    return first;
+  }
+
+  pieceGeometry(): Pick<TestPiece, "outline" | "box"> {
+    if (this.next() < 0.5) return { outline: null, box: this.randomBox() };
+    return straightAt(this.int(260) - 60, this.int(260) - 60);
+  }
+
+  randomRun(p: number): number {
+    return p > 0 && this.next() < 0.6 ? this.int(p) : p;
+  }
+
+  relabel(runs: (piece: number) => number = (p) => this.randomRun(p)): void {
+    this.track.pieces.forEach((piece, p) => {
+      piece.run = runs(p);
+    });
+    this.delta.reset();
+    this.track.writeRuns(this.delta);
+    this.sut.apply(this.delta);
+    this.syncToday();
+  }
+
   switchThrow(piece = this.int(this.track.pieces.length)): void {
     const old = this.track.pieces[piece];
     if (!old) return this.trackLay();
-    this.track.pieces[piece] = { ...old, ref: `${old.ref}-thrown`, box: this.randomBox() };
+    this.track.pieces[piece] = { ...old, ref: `${old.ref}-thrown`, ...this.pieceGeometry() };
     writeTrackThrow(this.delta, this.track, piece);
     this.sut.apply(this.delta);
     this.syncToday();
@@ -1090,6 +1285,21 @@ export class Pair {
           ? { kind: "checking" }
           : null;
     this.setTrainClearance(blocks, gap);
+  }
+
+  clearanceEdit(): void {
+    const heights = (): PlateHeights => {
+      const needPlates = 1 + this.int(40);
+      return { needPlates, hasPlates: this.int(needPlates) };
+    };
+    const track = new Map<number, PlateHeights>();
+    for (let piece = 0; piece < MAX_PIECES + 2; piece++) {
+      if (this.next() < 0.2) track.set(piece, heights());
+    }
+    const models = new Map<number, PlateHeights>();
+    for (const model of this.models) if (this.next() < 0.2) models.set(model.id, heights());
+    const train = this.pick(CLEARANCE_TRAINS);
+    this.both((s) => s.setLowClearance(track, models, train));
   }
 
   load(): void {
@@ -1168,6 +1378,23 @@ export class Pair {
     ]);
   }
 
+  tableBeside(planId: string): TableInput | null {
+    const tables = this.today.snapshot().plans.find((p) => p.id === planId)?.footprint.tables;
+    if (!tables || tables.length === 0) return null;
+    const { rect, heightMm } = this.pick(tables);
+    const width = 200 + this.int(2400);
+    const depth = 200 + this.int(1200);
+    const along = this.int(400) - 200;
+    return {
+      name: `Table ${this.int(9)}`,
+      rect:
+        this.next() < 0.5
+          ? { x: rect.x + rect.width, z: rect.z + along, width, depth }
+          : { x: rect.x + along, z: rect.z + rect.depth, width, depth },
+      heightMm,
+    };
+  }
+
   firstTable(planId: string): string | null {
     return (
       this.today.snapshot().plans.find((p) => p.id === planId)?.footprint.tables[0]?.id ?? null
@@ -1228,6 +1455,8 @@ export class Pair {
       (s) => s.drawTable(drawn),
       (s) => s.restore(saved),
     ];
+    const beside = this.tableBeside(planId);
+    if (beside) edits.push((s) => s.addTable(planId, beside));
     if (tableId) {
       edits.push((s) => s.updateTable(planId, tableId, { rect: table.rect }));
       edits.push((s) => s.updateTable(planId, tableId, { name }));
@@ -1253,7 +1482,8 @@ export class Pair {
     if (roll < 0.55) return this.undo();
     if (roll < 0.57) return this.models.length > 0 ? this.redo() : this.place();
     if (roll < 0.62 && this.track.pieces.length < MAX_PIECES) return this.trackLay();
-    if (roll < 0.67) return this.switchThrow();
+    if (roll < 0.65) return this.switchThrow();
+    if (roll < 0.67) return this.track.pieces.length > 0 ? this.relabel() : this.trackLay();
     if (roll < 0.85) return this.regionEdit();
     if (roll < 0.87) return this.load();
     if (roll < 0.89) {
@@ -1262,7 +1492,8 @@ export class Pair {
     }
     if (roll < 0.91) return this.place(this.unreadableModel(this.pick(BOX_FIELDS)));
     if (roll < 0.93) return this.unsupportedEdit();
-    if (roll < 0.97) return this.factUpdate();
+    if (roll < 0.95) return this.factUpdate();
+    if (roll < 0.97) return this.clearanceEdit();
     if (roll < 0.99) return this.replaceInPlace();
     const unreadable = this.models.findIndex((m) => this.throwing.has(m.box));
     if (unreadable >= 0) return this.remove(unreadable);
@@ -1318,6 +1549,7 @@ export class Pair {
         ],
         `region tallies ${id}`,
       );
+      sameObject(sut.seamTally(id), check.seams, `seam tally ${id}`);
     });
     sameObject(this.sutBackend.overlays, this.todayBackend.overlays, "overlays sent");
     sameObject(
@@ -1383,6 +1615,53 @@ function unchecked(pair: Pair, then: (pair: Pair) => void): void {
   then(pair);
 }
 
+const SEAM_ROOM_CHUNK_X = 20;
+const SEAM_TABLE_WIDTH_MM = 1600;
+const SEAM_TABLE_DEPTH_MM = 800;
+const IN_STEP_STUDS = [800, 816, 832, 848];
+const OUT_OF_STEP_STUDS = IN_STEP_STUDS.map((x) => x + 4);
+const IN_STEP_ROW_STUDS = 30;
+const OUT_OF_STEP_ROW_STUDS = 70;
+
+type SeamRows = ReadonlyArray<string>;
+
+export function runsJoinedAndSplitAcrossASeam(pair: Pair): readonly [SeamRows, SeamRows, SeamRows] {
+  pair.both((s) =>
+    s.createPlan({
+      name: "Seam",
+      roomWidthMm: 2 * SEAM_TABLE_WIDTH_MM,
+      roomDepthMm: SEAM_TABLE_DEPTH_MM,
+      originChunkX: SEAM_ROOM_CHUNK_X,
+      originChunkZ: 0,
+    }),
+  );
+  const planId = pair.planIds().at(-1) ?? "";
+  for (const x of [0, SEAM_TABLE_WIDTH_MM]) {
+    pair.both((s) =>
+      s.addTable(planId, {
+        name: `Seam ${x}`,
+        rect: { x, z: 0, width: SEAM_TABLE_WIDTH_MM, depth: SEAM_TABLE_DEPTH_MM },
+        heightMm: DEFAULT_TABLE_HEIGHT_MM,
+      }),
+    );
+  }
+  const seamRows = (): SeamRows =>
+    pair.sut
+      .issues(planId)
+      .filter((issue) => issue.rule === "trackSeam")
+      .map((issue) => issue.message);
+  const inStep = pair.layStraights(IN_STEP_STUDS, IN_STEP_ROW_STUDS);
+  const outOfStep = pair.layStraights(OUT_OF_STEP_STUDS, OUT_OF_STEP_ROW_STUDS);
+  pair.compare();
+  const apart = seamRows();
+  const runs = pair.track.pieces.map((piece) => piece.run);
+  pair.relabel((p) => (p >= outOfStep ? inStep : (runs[p] ?? p)));
+  pair.compare();
+  const joined = seamRows();
+  pair.relabel((p) => runs[p] ?? p);
+  return [apart, joined, seamRows()];
+}
+
 function recover(pair: Pair): void {
   for (let i = pair.models.length - 1; i >= 0; i--) {
     const model = pair.models[i];
@@ -1413,6 +1692,10 @@ const MANDATORY: ReadonlyArray<MandatoryCase> = [
       p.undo();
       p.redo();
     },
+  },
+  {
+    name: "a label-only rewrite joins two runs crossing a seam out of step, then splits them",
+    run: runsJoinedAndSplitAcrossASeam,
   },
   {
     name: "track lay between model edits",
@@ -1663,6 +1946,20 @@ const MANDATORY: ReadonlyArray<MandatoryCase> = [
       const id = withPlan(p);
       p.both((s) => s.updatePlan(id, { maxOverhangMm: Number.NaN }));
       p.place();
+    },
+  },
+  {
+    name: "flag models too low under a train, then rename the train",
+    run: (p) => {
+      withPlan(p);
+      p.place();
+      p.place();
+      const low = new Map(
+        p.models.slice(-2).map((model) => [model.id, { needPlates: 9, hasPlates: 3 }]),
+      );
+      p.both((s) => s.setLowClearance(new Map(), low, "my tall train"));
+      p.compare();
+      p.both((s) => s.setLowClearance(new Map(), low, "my other train"));
     },
   },
   {

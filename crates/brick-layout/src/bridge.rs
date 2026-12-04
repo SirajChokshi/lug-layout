@@ -88,10 +88,10 @@ impl Proposals {
     }
 
     pub fn settle(&mut self) {
-        self.completions.sort_by_key(Completion::order);
+        self.completions.sort_unstable_by_key(Completion::order);
         self.completions
             .dedup_by_key(|completion| completion.order());
-        self.unmet.sort();
+        self.unmet.sort_unstable();
         self.unmet.dedup();
     }
 }
@@ -158,10 +158,8 @@ pub trait Bridge: LayoutPlugin {
         probes: &mut Probes,
     );
 
-    fn count(&self, world: &WorldView<'_>, near: Region, probes: &mut Probes) -> u32 {
-        let mut out = Proposals::default();
-        self.propose(world, near, &mut out, probes);
-        u32::try_from(out.completions.len()).unwrap_or(u32::MAX)
+    fn count(&self, _world: &WorldView<'_>, _near: Region, _probes: &mut Probes) -> Option<u32> {
+        None
     }
 }
 

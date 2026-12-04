@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { ldconfigColors } from "../ldraw/ldconfig-colors.ts";
 
 export interface RebrickableExportFile {
   readonly file: string;
@@ -37,7 +38,6 @@ interface LdrawColor {
 }
 
 const REBRICKABLE_KEYWORD = /Rebrickable\s+([^\s,]+)/u;
-const LDCONFIG_COLOUR = /^0\s+!COLOUR\s+(\S+)\s+CODE\s+(\d+)\s/u;
 
 export async function verifiedText(
   directory: string,
@@ -66,17 +66,6 @@ export function comparableColorName(name: string): string {
     .replace(/[^a-z0-9]/gu, "");
 }
 
-export function ldconfigColors(text: string): ReadonlyMap<number, LdrawColor> {
-  const colors = new Map<number, LdrawColor>();
-  for (const line of text.split("\n")) {
-    const match = LDCONFIG_COLOUR.exec(line.trim());
-    if (!match?.[1] || !match[2]) continue;
-    const code = Number(match[2]);
-    colors.set(code, { code, name: match[1] });
-  }
-  return colors;
-}
-
 export function rebrickablePartNumber(ldrawId: string, datText: string): string {
   return REBRICKABLE_KEYWORD.exec(datText)?.[1] ?? ldrawId;
 }
@@ -84,7 +73,7 @@ export function rebrickablePartNumber(ldrawId: string, datText: string): string 
 export interface ProducedColorInputs {
   readonly elementsCsv: string;
   readonly colorsCsv: string;
-  readonly ldconfig: string;
+  readonly ldrawColors: ReadonlyArray<LdrawColor>;
   readonly parts: ReadonlyArray<{ readonly id: string; readonly datText: string }>;
 }
 
@@ -93,7 +82,7 @@ export function producedColors(inputs: ProducedColorInputs): ProducedColorReport
   for (const [id, name] of csvRows(inputs.colorsCsv)) {
     if (id !== undefined && name !== undefined) rebrickableNames.set(Number(id), name);
   }
-  const ldraw = ldconfigColors(inputs.ldconfig);
+  const ldraw = new Map(inputs.ldrawColors.map((color) => [color.code, color]));
   const elementsByPart = new Map<string, Map<number, string[]>>();
   for (const [element, part, color] of csvRows(inputs.elementsCsv)) {
     if (element === undefined || part === undefined || color === undefined) continue;
@@ -142,7 +131,7 @@ export async function readProducedColorInputs(
   return {
     elementsCsv: await verifiedText(rebrickableDirectory, REBRICKABLE_EXPORT.elements),
     colorsCsv: await verifiedText(rebrickableDirectory, REBRICKABLE_EXPORT.colors),
-    ldconfig: await readFile(join(ldrawRoot, "LDConfig.ldr"), "utf8"),
+    ldrawColors: ldconfigColors(await readFile(join(ldrawRoot, "LDConfig.ldr"), "utf8")),
     parts: await Promise.all(
       partIds.map(async (id) => ({
         id,

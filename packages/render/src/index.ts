@@ -14,6 +14,7 @@ export type {
   GhostTone,
   GhostVerdict,
   GraphicsApi,
+  GroundRect,
   GroundSettings,
   GuideKind,
   GuideSegment,
@@ -28,6 +29,8 @@ export type {
   NoteShapes,
   EnvelopeShape,
   PartMeshUpdate,
+  PaletteColors,
+  PaletteFinish,
   PaletteLevel,
   PartPalette,
   PlanOverlay,
@@ -44,6 +47,7 @@ export {
   CAMERA_FOV_DEGREES,
   COLOR_CHANNELS,
   DEFAULT_LOOK_FEATURES,
+  finishIndexOf,
   GHOST_PART_HIDDEN,
   GHOST_PART_PLAIN,
   GHOST_PART_REFUSED,
@@ -68,4 +72,5 @@ export {
   PLAN_POSE_Z,
 } from "./plan-scene.ts";
 export { PLAN_SCENE_BACKEND, SCENE_BACKEND, THUMBNAIL_RENDERER } from "./tokens.ts";
+
 export { renderModule } from "./render.module.ts";
