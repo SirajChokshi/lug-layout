@@ -4,6 +4,57 @@ import { chooseShellMode } from "./editor-page.ts";
 const READY_TIMEOUT_MS = 150_000;
 const THROTTLE_PRESSES = 3;
 const TRAIN_RUNS_MS = 2_000;
+const MINIMAP_MOVES = 12;
+const MINIMAP_MOVE_PX = 3;
+const EDITOR_QUIET_MS = 1_000;
+
+interface CommitCounter {
+  commits: number;
+  saveStatus: string | null;
+}
+
+function countCommitsBesidesSaveStatus(page: Page): Promise<void> {
+  return page.addInitScript(() => {
+    const counter: CommitCounter = { commits: 0, saveStatus: null };
+    Object.assign(window, {
+      reactCommits: counter,
+      __REACT_DEVTOOLS_GLOBAL_HOOK__: {
+        isDisabled: false,
+        supportsFiber: true,
+        renderers: new Map(),
+        inject: () => 1,
+        checkDCE: () => undefined,
+        onScheduleFiberRoot: () => undefined,
+        onCommitFiberRoot: () => {
+          const saveStatus = document.querySelector(".editor")?.getAttribute("data-save") ?? null;
+          if (saveStatus === counter.saveStatus) counter.commits++;
+          counter.saveStatus = saveStatus;
+        },
+        onPostCommitFiberRoot: () => undefined,
+        onCommitFiberUnmount: () => undefined,
+      },
+    });
+  });
+}
+
+function commitsBesidesSaveStatus(page: Page): Promise<number> {
+  return page.evaluate(
+    () => (window as unknown as { reactCommits: CommitCounter }).reactCommits.commits,
+  );
+}
+
+async function editorQuiet(page: Page): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const before = await commitsBesidesSaveStatus(page);
+        await page.waitForTimeout(EDITOR_QUIET_MS);
+        return (await commitsBesidesSaveStatus(page)) === before;
+      },
+      { timeout: READY_TIMEOUT_MS },
+    )
+    .toBe(true);
+}
 
 async function settled(page: Page): Promise<void> {
   await page.evaluate(
@@ -75,4 +126,44 @@ test("Fit all before Run stops following too, so the train leaves the framed vie
 
   await expect(follow).not.toBeChecked();
   expect(await restingView(page, camera)).toBe(framed);
+});
+
+test("a minimap drag in Play stops following when it's pressed, then pans the view with every move without re-rendering the editor", async ({
+  page,
+}) => {
+  await countCommitsBesidesSaveStatus(page);
+  const { cab, follow } = await trainLoopInPlay(page);
+  const editor = page.locator(".editor");
+  const camera = page.locator("#camera-state");
+  const minimap = page.locator(".minimap canvas");
+  await expect(cab).toHaveAttribute("data-play-status", "idle");
+  await expect(editor).toHaveAttribute("data-meshes", "settled", { timeout: READY_TIMEOUT_MS });
+  await expect(editor).not.toHaveAttribute("data-far-tier", "loading");
+  const box = await minimap.boundingBox();
+  if (!box) throw new Error("the minimap is not laid out");
+  const from = { x: box.x + box.width / 3, y: box.y + box.height / 2 };
+
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await restingView(page, camera);
+  await editorQuiet(page);
+  const pressed = {
+    view: await camera.textContent(),
+    commits: await commitsBesidesSaveStatus(page),
+  };
+  await page.mouse.move(from.x + MINIMAP_MOVES * MINIMAP_MOVE_PX, from.y, {
+    steps: MINIMAP_MOVES,
+  });
+  await settled(page);
+  const dragged = {
+    view: await camera.textContent(),
+    commits: await commitsBesidesSaveStatus(page),
+  };
+  await page.mouse.up();
+  await run(cab, page);
+
+  expect(pressed.commits).toBeGreaterThan(0);
+  expect(dragged.view).not.toBe(pressed.view);
+  expect(dragged.commits - pressed.commits).toBe(0);
+  await expect(follow).not.toBeChecked();
 });
