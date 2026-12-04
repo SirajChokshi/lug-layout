@@ -1,0 +1,13 @@
+name: Library connector records
+description: Restores tools/asset-pipeline/dist/library-connectors, which CI's library-connectors job saves once its --check has matched them to tools/asset-pipeline/library-connectors.json, or computes and checks them here while no run on main has saved them for this pin. Needs pnpm and the Rust toolchain.
+runs:
+  using: composite
+  steps:
+    - id: restore
+      uses: actions/cache/restore@v4
+      with:
+        path: tools/asset-pipeline/dist/library-connectors
+        key: library-connector-records-${{ hashFiles('tools/asset-pipeline/library-connectors.json') }}
+    - if: ${{ steps.restore.outputs.cache-hit != 'true' }}
+      shell: bash
+      run: pnpm --filter @brr/asset-pipeline library-connectors --check

@@ -1024,7 +1024,7 @@ describe("parts library", () => {
       refused: {
         part: BRICK_2_X_4,
         color: RED,
-        reason: `model import failed: ${WORKER_UNREACHABLE}`,
+        reason: `Couldn't import 3001 Brick 2 x 4 in Red.ldr: ${WORKER_UNREACHABLE}.`,
       },
     });
   }, 120_000);
@@ -1093,7 +1093,9 @@ describe("on-demand sets", () => {
     expect(importer.files).toEqual([
       { name: `${set.number} ${set.name}.mpd`, text: bytes.toString("utf8") },
     ]);
-    expect(placer.view().refused?.reason).toBe(`model import failed: ${WORKER_UNREACHABLE}`);
+    expect(placer.view().refused?.reason).toBe(
+      `Couldn't import ${set.number} ${set.name}.mpd: ${WORKER_UNREACHABLE}.`,
+    );
   }, 120_000);
 
   it("names an imported file after the set whose model the index pins at its bytes, lists it once in the palette, and stops offering it under More sets", async () => {
