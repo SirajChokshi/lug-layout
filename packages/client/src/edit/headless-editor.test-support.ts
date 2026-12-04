@@ -97,15 +97,17 @@ export class HeadlessBackend implements ISceneBackend {
   ghostPlanSprite: number | null = null;
   ghostSides: GhostSideMarks | null = null;
   ghostColors: ReadonlyArray<number> = [];
+  ghostMarks: ReadonlyArray<number> = [];
   ghost: { readonly x: number; readonly z: number; readonly rot: number } | null = null;
   readonly ghostPose: number[] = [];
   setGhost(
     model: ChunkInstances | null,
     planSprite?: number | null,
-    _glyphs?: GhostGlyphs | null,
+    glyphs?: GhostGlyphs | null,
     sides?: GhostSideMarks | null,
   ): void {
     this.ghostInstances = model?.count ?? 0;
+    this.ghostMarks = glyphs?.parts ? Array.from(glyphs.parts) : [];
     this.ghostPlanSprite = planSprite ?? null;
     this.ghostSides = sides ?? null;
     this.ghostColors = model ? Array.from(model.colorIndex.subarray(0, model.count)) : [];
@@ -166,14 +168,12 @@ export class HeadlessBackend implements ISceneBackend {
       return;
     }
     const back = this.aimSlope * RAY_HEIGHT_LDU;
-    out.set([
-      this.aimX + ndcX * this.viewHalfWidthLdu,
-      RAY_HEIGHT_LDU,
-      this.aimZ - ndcY * NDC_SPAN_LDU + back,
-      0,
-      -1,
-      -this.aimSlope,
-    ]);
+    out[0] = this.aimX + ndcX * this.viewHalfWidthLdu;
+    out[1] = RAY_HEIGHT_LDU;
+    out[2] = this.aimZ - ndcY * NDC_SPAN_LDU + back;
+    out[3] = 0;
+    out[4] = -1;
+    out[5] = -this.aimSlope;
   }
   setView(): void {}
   resize(): void {}
