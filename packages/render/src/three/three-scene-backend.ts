@@ -1637,7 +1637,10 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     const box = verdict?.hit ?? null;
     this.ghostHitShown = box !== null;
     if (box) {
-      this.ghostHit.scale.set(box.maxX - box.minX, box.maxY - box.minY, box.maxZ - box.minZ);
+      const { scale } = this.ghostHit;
+      scale.x = box.maxX - box.minX;
+      scale.y = box.maxY - box.minY;
+      scale.z = box.maxZ - box.minZ;
       this.ghostHit.position.y = (box.minY + box.maxY) / 2;
       this.ghostHitAnchor.x = (box.minX + box.maxX) / 2;
       this.ghostHitAnchor.z = (box.minZ + box.maxZ) / 2;
@@ -1899,11 +1902,8 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
 
   private positionAnchored(anchored: Anchored): void {
     const { object } = anchored;
-    object.position.set(
-      anchored.x - this.renderOriginX,
-      object.position.y,
-      anchored.z - this.renderOriginZ,
-    );
+    object.position.x = anchored.x - this.renderOriginX;
+    object.position.z = anchored.z - this.renderOriginZ;
     object.updateMatrix();
     object.updateMatrixWorld(true);
   }

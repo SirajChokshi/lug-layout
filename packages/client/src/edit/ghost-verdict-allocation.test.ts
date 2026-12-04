@@ -59,6 +59,11 @@ const REFUSED_ON_THE_PLACED_WALL: GhostVerdict = {
   hit: { minX: 120, minY: 0, minZ: -20, maxX: 160, maxY: 72, maxZ: 20 },
   precise: true,
 };
+const REFUSED_ON_A_SIXTEENTHS_BAND_OF_THE_PLACED_WALL: GhostVerdict = {
+  tone: "refused",
+  hit: { minX: 140, minY: 0.5, minZ: 0, maxX: 160, maxY: 9, maxZ: 20 },
+  precise: true,
+};
 const WARNS: GhostVerdict = { tone: "warns", hit: null, precise: true };
 const FITS: GhostVerdict = { tone: "fits", hit: null, precise: false };
 
@@ -170,11 +175,16 @@ const ALLOCATES_NOTHING = {
   measuredBytesPerCall: Array.from({ length: WINDOWS }, () => 0),
 };
 
-it("changes the verdict on a held user's wall past the stage, refused to warned and back, with and without a hit box, repeats it and clears it, and changes it with nothing held, all without allocating once warm, with inlining off", async () => {
+it("changes the verdict on a held user's wall past the stage, refused to warned and back, with and without a hit box, whole or on a sixteenths band, repeats it and clears it, and changes it with nothing held, all without allocating once warm, with inlining off", async () => {
   const { editor, backend, wall } = await holdingASecondWallPastTheStage();
   const held = { placements: editor.snapshot().placements, holding: editor.snapshot().activeItem };
   const alternating = warmedThenMeasured(backend, [REFUSED, WARNS]);
   const withAHitBox = warmedThenMeasured(backend, [REFUSED_ON_THE_PLACED_WALL, WARNS, FITS]);
+  const withASixteenthsHitBox = warmedThenMeasured(backend, [
+    REFUSED_ON_A_SIXTEENTHS_BAND_OF_THE_PLACED_WALL,
+    WARNS,
+    FITS,
+  ]);
   const repeated = warmedThenMeasured(backend, [REFUSED]);
   const clearedAndBack = warmedThenMeasured(backend, [null, WARNS]);
   await chosen(editor, null);
@@ -184,6 +194,7 @@ it("changes the verdict on a held user's wall past the stage, refused to warned 
     held,
     alternating,
     withAHitBox,
+    withASixteenthsHitBox,
     repeated,
     clearedAndBack,
     nothingHeld,
@@ -191,6 +202,7 @@ it("changes the verdict on a held user's wall past the stage, refused to warned 
     held: { placements: 1, holding: wall },
     alternating: ALLOCATES_NOTHING,
     withAHitBox: ALLOCATES_NOTHING,
+    withASixteenthsHitBox: ALLOCATES_NOTHING,
     repeated: ALLOCATES_NOTHING,
     clearedAndBack: ALLOCATES_NOTHING,
     nothingHeld: ALLOCATES_NOTHING,
