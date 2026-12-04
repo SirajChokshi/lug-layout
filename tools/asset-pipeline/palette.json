@@ -1324,5 +1324,180 @@
       },
       "files": ["ldcad-shadow-library.tar.gz"]
     }
-  ]
+  ],
+  "trackBrushes": [
+    {
+      "name": "9V",
+      "theme": 236,
+      "themePath": ["Train", "9V"],
+      "sets": 102,
+      "systems": [
+        {
+          "system": "ldraw:74746",
+          "evidence": [
+            {
+              "piece": "ldraw:74746",
+              "rebrickable": "74746",
+              "sets": 17
+            },
+            {
+              "piece": "ldraw:74747",
+              "rebrickable": "74747",
+              "sets": 14
+            },
+            {
+              "piece": "ldraw:75541-f1",
+              "rebrickable": "75541",
+              "sets": 2
+            },
+            {
+              "piece": "ldraw:75541-f2",
+              "rebrickable": "75541",
+              "sets": 2
+            },
+            {
+              "piece": "ldraw:75542-f1",
+              "rebrickable": "75542",
+              "sets": 1
+            },
+            {
+              "piece": "ldraw:75542-f2",
+              "rebrickable": "75542",
+              "sets": 1
+            }
+          ]
+        },
+        {
+          "system": "ldraw:32087",
+          "evidence": [
+            {
+              "piece": "ldraw:32087",
+              "rebrickable": "32087",
+              "sets": 1
+            }
+          ]
+        }
+      ],
+      "colors": [
+        {
+          "ldraw": 72,
+          "pieces": [
+            {
+              "piece": "ldraw:74746",
+              "elements": ["4235339"]
+            },
+            {
+              "piece": "ldraw:74747",
+              "elements": ["4235341"]
+            },
+            {
+              "piece": "ldraw:75541-f1",
+              "elements": ["4493796"]
+            },
+            {
+              "piece": "ldraw:75541-f2",
+              "elements": ["4493796"]
+            },
+            {
+              "piece": "ldraw:75542-f1",
+              "elements": ["4493797"]
+            },
+            {
+              "piece": "ldraw:75542-f2",
+              "elements": ["4493797"]
+            },
+            {
+              "piece": "ldraw:32087",
+              "elements": ["4493794"]
+            }
+          ]
+        },
+        {
+          "ldraw": 8,
+          "pieces": [
+            {
+              "piece": "ldraw:74746",
+              "elements": ["4190054", "74746"]
+            },
+            {
+              "piece": "ldraw:74747",
+              "elements": ["4190056", "74747"]
+            },
+            {
+              "piece": "ldraw:75541-f1",
+              "elements": ["75541"]
+            },
+            {
+              "piece": "ldraw:75541-f2",
+              "elements": ["75541"]
+            },
+            {
+              "piece": "ldraw:75542-f1",
+              "elements": ["75542"]
+            },
+            {
+              "piece": "ldraw:75542-f2",
+              "elements": ["75542"]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "RC / Powered Up",
+      "theme": 66,
+      "aliases": ["Power Functions", "Plastic"],
+      "themePath": ["City", "Trains"],
+      "sets": 35,
+      "systems": [
+        {
+          "system": "ldraw:53401",
+          "evidence": [
+            {
+              "piece": "ldraw:53401",
+              "rebrickable": "53401",
+              "sets": 21
+            },
+            {
+              "piece": "ldraw:53400",
+              "rebrickable": "53400",
+              "sets": 16
+            }
+          ]
+        }
+      ],
+      "colors": [
+        {
+          "ldraw": 72,
+          "pieces": [
+            {
+              "piece": "ldraw:53401",
+              "elements": ["4279714", "6037688", "6070018"]
+            },
+            {
+              "piece": "ldraw:53400",
+              "elements": ["4279717"]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "12V",
+      "theme": 234,
+      "themePath": ["Train", "12V"],
+      "sets": 53,
+      "systems": [],
+      "colors": []
+    },
+    {
+      "name": "4.5V",
+      "theme": 235,
+      "themePath": ["Train", "4.5V"],
+      "sets": 88,
+      "systems": [],
+      "colors": []
+    }
+  ],
+  "trackBrushSource": "Rebrickable database export (themes.csv.gz sha256 c8fa2edf3f2b884f6500d1d6d96a5ca6a314fb446ff7793847d34a0f25800c7c, sets.csv.gz sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739, inventories.csv.gz sha256 7f8aa66dbc6197faed3ec5886c34431a99a99cd98b054583dd63e3d7f27e4ad1, inventory_parts.csv.gz sha256 0a3a96a017d0202027a0750baeb401e49b0c3ae20cb18c1137945aaf36fddb25, elements.csv.gz sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, colors.csv.gz sha256 3eb7dbb76409f8234d321cfc767ffa31fd54f1b01c6ad4f199e5baf4bdf66095), docs/verified-facts.md S13; a brush's systems are the track catalog systems whose pieces the sets of its theme (and the theme's descendants) hold, and its colours are the ones its straight was produced in, a colour counting only when its Rebrickable id and name equal an LDConfig code and name"
 }
