@@ -26,7 +26,6 @@ import {
   PerspectiveCamera,
   Quaternion,
   RGBAFormat,
-  RenderTarget,
   Scene,
   SRGBColorSpace,
   Vector3,
@@ -75,9 +74,7 @@ import {
   type PlanOverlay,
   type RebaseEvent,
   type SceneBackendConfig,
-  type IThumbnailRenderer,
   type TrackEndMarker,
-  type ThumbnailRequest,
   type WorldBox,
 } from "../scene-backend.ts";
 import {
@@ -768,55 +765,6 @@ class FarModelNode {
   ) {}
 }
 
-interface ThumbnailStage {
-  readonly renderer: WebGPURenderer;
-  readonly scene: Scene;
-  readonly camera: PerspectiveCamera;
-  readonly materials: PlasticMaterials;
-  readonly targets: Map<number, RenderTarget>;
-}
-
-const RGBA_BYTES = 4;
-const ALPHA_OFFSET = 3;
-const BYTE_MAX = 255;
-
-function thumbnailTarget(stage: ThumbnailStage, sizePx: number): RenderTarget {
-  const known = stage.targets.get(sizePx);
-  if (known) return known;
-  const target = new RenderTarget(sizePx, sizePx);
-  stage.targets.set(sizePx, target);
-  return target;
-}
-
-function thumbnailPng(pixels: ArrayLike<number>, sizePx: number): string {
-  const image = new ImageData(sizePx, sizePx);
-  const rowBytes = sizePx * RGBA_BYTES;
-  for (let y = 0; y < sizePx; y += 1) {
-    const from = (sizePx - 1 - y) * rowBytes;
-    const to = y * rowBytes;
-    for (let x = 0; x < rowBytes; x += RGBA_BYTES) {
-      const alpha = pixels[from + x + ALPHA_OFFSET] ?? 0;
-      const unpremultiply = alpha === 0 ? 0 : BYTE_MAX / alpha;
-      for (let channel = 0; channel < ALPHA_OFFSET; channel += 1) {
-        image.data[to + x + channel] = (pixels[from + x + channel] ?? 0) * unpremultiply;
-      }
-      image.data[to + x + ALPHA_OFFSET] = alpha;
-    }
-  }
-  const canvas = document.createElement("canvas");
-  canvas.width = sizePx;
-  canvas.height = sizePx;
-  const context = canvas.getContext("2d");
-  if (!context) throw new Error("no 2D canvas context to encode a thumbnail with");
-  context.putImageData(image, 0, 0);
-  return canvas.toDataURL("image/png");
-}
-
-const THUMBNAIL_FOV_DEGREES = 30;
-const THUMBNAIL_VIEW = new Vector3(0.9, 0.85, 1.15).normalize();
-const THUMBNAIL_MARGIN = 1.04;
-const THUMBNAIL_DEPTH_SLACK = 2;
-
 interface LookSlots {
   readonly slotLooks: MaterialLook[];
   readonly colorLookSlot: Uint8Array<ArrayBuffer>;
@@ -860,7 +808,7 @@ function writeNearEdgeIds(holder: Group, meshes: MeshPage, edgeSlot: number): vo
 }
 
 @injectable()
-export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
+export class ThreeSceneBackend implements ISceneBackend {
   private renderer: WebGPURenderer | undefined;
   private readonly scene = new Scene();
   private readonly chunkHolders = new KeyOrderedChildren(this.scene);
@@ -888,7 +836,6 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private uploadedStudBases = 0;
   private materials = new PlasticMaterials(false, 1, this.studLookups, false);
   private shellMaterials = new PlasticMaterials(false, 1, this.studLookups, false);
-  private thumbnailStage: Promise<ThumbnailStage> | undefined;
   private readonly ghostEmissive = (own: Node<"vec3">): Node<"vec3"> =>
     mix(
       own,
@@ -2587,74 +2534,6 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
 
   rebaseLog(): ReadonlyArray<RebaseEvent> {
     return this.rebases;
-  }
-
-  async prepareThumbnails(): Promise<void> {
-    await (this.thumbnailStage ??= this.createThumbnailStage());
-  }
-
-  async renderThumbnail({ model, box, sizePx }: ThumbnailRequest): Promise<string> {
-    const stage = await (this.thumbnailStage ??= this.createThumbnailStage());
-    const { renderer, scene, camera } = stage;
-    renderer.setSize(sizePx, sizePx, false);
-    const group = new Group();
-    const page = this.pageFor(model);
-    this.addNearInstances(group, page, stage.materials);
-    group.position.set(
-      -(box.minX + box.maxX) / 2,
-      -(box.minY + box.maxY) / 2,
-      -(box.minZ + box.maxZ) / 2,
-    );
-    scene.add(group);
-    const radius = Math.hypot(box.maxX - box.minX, box.maxY - box.minY, box.maxZ - box.minZ) / 2;
-    const distance =
-      (radius * THUMBNAIL_MARGIN) / Math.sin((THUMBNAIL_FOV_DEGREES * Math.PI) / 360);
-    camera.position.copy(THUMBNAIL_VIEW).multiplyScalar(distance);
-    camera.near = Math.max(1, distance - radius * THUMBNAIL_DEPTH_SLACK);
-    camera.far = distance + radius * THUMBNAIL_DEPTH_SLACK;
-    camera.lookAt(0, 0, 0);
-    camera.updateProjectionMatrix();
-    const target = thumbnailTarget(stage, sizePx);
-    renderer.setOutputRenderTarget(target);
-    try {
-      await renderer.compileAsync(scene, camera);
-      renderer.render(scene, camera);
-      return thumbnailPng(
-        await renderer.readRenderTargetPixelsAsync(target, 0, 0, sizePx, sizePx),
-        sizePx,
-      );
-    } finally {
-      renderer.setOutputRenderTarget(null);
-      scene.remove(group);
-      disposeInstancedChildren(group);
-    }
-  }
-
-  private async createThumbnailStage(): Promise<ThumbnailStage> {
-    const canvas = document.createElement("canvas");
-    const renderer = new WebGPURenderer({ canvas, alpha: true, antialias: true, forceWebGL: true });
-    await renderer.init();
-    renderer.setPixelRatio(1);
-    renderer.setClearColor(0x000000, 0);
-    const scene = new Scene();
-    const materials = new PlasticMaterials(this.look.plastic, 1, this.studLookups, false);
-    const sun = new DirectionalLight(
-      0xffffff,
-      this.look.plastic ? PLASTIC_SUN_INTENSITY : SUN_INTENSITY,
-    );
-    sun.position.copy(SUN_DIRECTION);
-    scene.add(sun);
-    if (this.look.plastic) {
-      const environment = skyEnvironment(renderer);
-      scene.environment = environment;
-      scene.environmentIntensity = ENVIRONMENT_INTENSITY;
-      materials.setEnvironment(environment, ENVIRONMENT_INTENSITY);
-      scene.add(new HemisphereLight(FILL_SKY_COLOR, FILL_GROUND_COLOR, FILL_INTENSITY));
-    } else {
-      scene.add(new HemisphereLight(SKY_COLOR, GROUND_BOUNCE_COLOR, HEMISPHERE_INTENSITY));
-    }
-    const camera = new PerspectiveCamera(THUMBNAIL_FOV_DEGREES, 1, 1, CAMERA_FAR_LDU);
-    return { renderer, scene, camera, materials, targets: new Map() };
   }
 
   resize(width: number, height: number): void {

@@ -115,6 +115,11 @@ export interface CarriedTrackJoins {
   readonly trackJoins: number;
 }
 
+export interface LeftJoinView {
+  readonly placed: PlacedModelView;
+  readonly joints: number;
+}
+
 export const NO_CARRIED_TRACK_JOINS: CarriedTrackJoins = { trackEnds: 0, trackJoins: 0 };
 
 export function distinctJoints(

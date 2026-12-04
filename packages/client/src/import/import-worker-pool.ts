@@ -12,6 +12,7 @@ import type {
   RollingDiagnosticsRows,
   StudioSource,
   StudioSourceRequest,
+  ThumbnailRequest,
   UseCompilerRequest,
 } from "@brr/import";
 import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
@@ -61,6 +62,7 @@ export interface IImportWorkerPool {
   ): Promise<RollingDiagnosticsRows>;
   layoutParts(request: Omit<LayoutPartsRequest, "kind">): Promise<ReadonlyArray<LayoutPart>>;
   studioSource(request: Omit<StudioSourceRequest, "kind">): Promise<StudioSource>;
+  thumbnail(request: Omit<ThumbnailRequest, "kind">, transfer: Transferable[]): Promise<string>;
   warmCompiler(): void;
 }
 
@@ -71,6 +73,7 @@ interface Primary {
     | RollingDiagnosticsRequest
     | LayoutPartsRequest
     | StudioSourceRequest
+    | ThumbnailRequest
     | UseCompilerRequest
     | BakeHelperHandoff,
     ImportWorkerResponse | ImportWorkerPlaced
@@ -149,6 +152,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
         case "rollingDiagnostics":
         case "layoutParts":
         case "studioSource":
+        case "thumbnail":
           throw new Error(`the import worker answered an import with ${response.kind}`);
         default: {
           const unhandled: never = response;
@@ -179,6 +183,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "placed":
       case "layoutParts":
       case "studioSource":
+      case "thumbnail":
         throw new Error(
           `the import worker answered a rolling diagnostics request with ${response.kind}`,
         );
@@ -204,6 +209,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "placed":
       case "rollingDiagnostics":
       case "studioSource":
+      case "thumbnail":
         throw new Error(`the import worker answered a layout request with ${response.kind}`);
       default: {
         const unhandled: never = response;
@@ -227,7 +233,35 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "placed":
       case "rollingDiagnostics":
       case "layoutParts":
+      case "thumbnail":
         throw new Error(`the import worker answered a Studio source request with ${response.kind}`);
+      default: {
+        const unhandled: never = response;
+        throw new Error(`unhandled import worker response ${String(unhandled)}`);
+      }
+    }
+  }
+
+  async thumbnail(
+    request: Omit<ThumbnailRequest, "kind">,
+    transfer: Transferable[],
+  ): Promise<string> {
+    const primary = this.primary ?? this.startPrimary();
+    const response = await Promise.race([
+      primary.endpoint.request({ ...request, kind: "thumbnail" }, transfer),
+      primary.crashed,
+    ]);
+    switch (response.kind) {
+      case "thumbnail":
+        return response.url;
+      case "failed":
+        throw new Error(response.message);
+      case "imported":
+      case "placed":
+      case "rollingDiagnostics":
+      case "layoutParts":
+      case "studioSource":
+        throw new Error(`the import worker answered a thumbnail request with ${response.kind}`);
       default: {
         const unhandled: never = response;
         throw new Error(`unhandled import worker response ${String(unhandled)}`);
