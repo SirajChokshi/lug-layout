@@ -17,10 +17,11 @@ pub const CELL_OUT_OF_RANGE: i32 = -44;
 pub const NOTHING_ASKED: i32 = -45;
 
 const COEFFICIENTS: usize = 8;
-const KIT_HEADER_FLOATS: usize = 2 + 2 * COEFFICIENTS;
+pub(crate) const KIT_HEADER_FLOATS: usize = 2 + 2 * COEFFICIENTS;
 const FRAME_FLOATS: usize = COEFFICIENTS + 2 + HEADINGS * 4;
-const ENDS_FLOATS: usize = 2 + COEFFICIENTS + 1;
-const NO_RUN: u32 = u32::MAX;
+pub(crate) const ENDS_FLOATS: usize = 2 + COEFFICIENTS + 1;
+pub(crate) const NO_RUN: u32 = u32::MAX;
+const RUN_MIN_WORDS: usize = 1;
 
 struct Job {
     kit: u32,
@@ -60,6 +61,10 @@ fn coefficients(floats: &[f64]) -> Option<[f64; COEFFICIENTS]> {
 fn kit_of(floats: &[f64], lengths: &[u32], frames: usize) -> Option<KitFrames> {
     let header = floats.get(..KIT_HEADER_FLOATS)?;
     let mut at = KIT_HEADER_FLOATS;
+    let frame_floats = frames.checked_mul(FRAME_FLOATS)?;
+    if frame_floats > floats.len() - at {
+        return None;
+    }
     let mut parsed = Vec::with_capacity(frames);
     for _ in 0..frames {
         let block = floats.get(at..at + FRAME_FLOATS)?;
@@ -117,6 +122,9 @@ fn algebraic_of(words: &[u32], fewest_pieces: f64) -> Option<Algebraic> {
     };
     let count = *words.get(at)? as usize;
     at += 1;
+    if count > (words.len() - at) / RUN_MIN_WORDS {
+        return None;
+    }
     let mut within_turns = Vec::with_capacity(count);
     for _ in 0..count {
         within_turns.push(run_of(words, &mut at)?);
@@ -196,7 +204,9 @@ impl State {
     }
 
     pub fn track_kit_new(&mut self, frames: usize, floats: usize) -> i32 {
-        let lengths = self.words.get(..frames * HEADINGS);
+        let lengths = frames
+            .checked_mul(HEADINGS)
+            .and_then(|count| self.words.get(..count));
         let points = self.floats.get(..floats);
         match (lengths, points) {
             (Some(lengths), Some(points)) => match kit_of(points, lengths, frames) {

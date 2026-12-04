@@ -848,6 +848,18 @@ export function heldPieces(
   }));
 }
 
+export function heldOpenEnds(
+  track: ModelTrackEnds,
+  frame: Pose16,
+  yPlates: number,
+): ReadonlyArray<TrackEnd> {
+  return track.openEnds.map((end) => ({
+    pose: composePose16(frame, end.pose),
+    yPlates: yPlates + end.yPlates,
+    frame: WORLD_TRACK_FRAME,
+  }));
+}
+
 export function heldRuns(
   track: ModelTrackEnds,
   frame: Pose16,

@@ -8,12 +8,12 @@ use brick_track::{
 
 use crate::state::{State, BAD_POSE};
 
-pub const MEMBER_TWICE: i32 = -50;
-pub const UNKNOWN_MEMBER: i32 = -51;
-pub const BAD_NETWORK_STAGING: i32 = -52;
-pub const NOTHING_HELD: i32 = -53;
+pub const MEMBER_TWICE: i32 = -90;
+pub const UNKNOWN_MEMBER: i32 = -91;
+pub const BAD_NETWORK_STAGING: i32 = -92;
+pub const NOTHING_HELD: i32 = -93;
 
-const POSE_WORDS: usize = COEFFICIENTS + 1;
+pub(crate) const POSE_WORDS: usize = COEFFICIENTS + 1;
 const PIECE_END_WORDS: usize = POSE_WORDS + 1;
 const HELD_END_WORDS: usize = POSE_WORDS + 2;
 
@@ -63,6 +63,9 @@ fn piece_ends_of(words: &[u32]) -> Option<(Pose16, Pose16, Vec<PieceEnd>)> {
     let piece = pose_of(words.get(POSE_WORDS..)?)?;
     let count = *words.get(2 * POSE_WORDS)? as usize;
     let mut at = 2 * POSE_WORDS + 1;
+    if count > (words.len() - at) / PIECE_END_WORDS {
+        return None;
+    }
     let mut ends = Vec::with_capacity(count);
     for _ in 0..count {
         let block = words.get(at..at + PIECE_END_WORDS)?;
@@ -78,6 +81,9 @@ fn piece_ends_of(words: &[u32]) -> Option<(Pose16, Pose16, Vec<PieceEnd>)> {
 fn held_ends_of(words: &[u32]) -> Option<Vec<HeldEnd>> {
     let count = *words.first()? as usize;
     let mut at = 1;
+    if count > (words.len() - at) / HELD_END_WORDS {
+        return None;
+    }
     let mut ends = Vec::with_capacity(count);
     for _ in 0..count {
         let block = words.get(at..at + HELD_END_WORDS)?;

@@ -23,6 +23,8 @@ import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { finishIndexOf } from "@brr/render";
+import { ColorTable } from "../scene/viewer-scene.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const fixtureBundleRoot = new URL(
@@ -192,7 +194,138 @@ async function shapeInBundle(
   };
 }
 
+const BLACK = 0;
+const CHROME_BLACK = 64;
+const CHROME_SILVER = 383;
+const RUBBER_BLACK = 256;
+const GLOW_IN_DARK_OPAQUE = 21;
+const SPECKLE_BLACK_COPPER = 75;
+
+const LDCONFIG_FINISHES = [
+  { code: 0, name: "Black", rgb: "#1B2A34", alpha: 255, edge: "#808080" },
+  {
+    code: 21,
+    name: "Glow_In_Dark_Opaque",
+    rgb: "#E0FFB0",
+    alpha: 245,
+    edge: "#B8FF4D",
+    luminance: 15,
+  },
+  {
+    code: 75,
+    name: "Speckle_Black_Copper",
+    rgb: "#000000",
+    alpha: 255,
+    edge: "#AB6038",
+    material: { kind: "speckle", rgb: "#AB6038", fraction: 0.4, minSize: 1, maxSize: 3 },
+  },
+  { code: 82, name: "Metallic_Gold", rgb: "#DBAC34", alpha: 255, edge: "#333333", finish: "metal" },
+  {
+    code: 114,
+    name: "Glitter_Trans_Dark_Pink",
+    rgb: "#DF6695",
+    alpha: 128,
+    edge: "#B9275F",
+    material: { kind: "glitter", rgb: "#B92790", fraction: 0.17, vfraction: 0.2, size: 1 },
+  },
+  {
+    code: 135,
+    name: "Pearl_Light_Grey",
+    rgb: "#A0A0A0",
+    alpha: 255,
+    edge: "#333333",
+    finish: "pearlescent",
+  },
+  {
+    code: 256,
+    name: "Rubber_Black",
+    rgb: "#1B2A34",
+    alpha: 255,
+    edge: "#808080",
+    finish: "rubber",
+  },
+  {
+    code: 360,
+    name: "Opal_Trans_Clear",
+    rgb: "#FCFCFC",
+    alpha: 240,
+    edge: "#C9C9C9",
+    luminance: 5,
+    material: {
+      kind: "glitter",
+      rgb: "#FFFFFF",
+      fraction: 0.8,
+      vfraction: 0.6,
+      minSize: 0.02,
+      maxSize: 0.1,
+    },
+  },
+  {
+    code: 383,
+    name: "Chrome_Silver",
+    rgb: "#CECECE",
+    alpha: 255,
+    edge: "#9C9C9C",
+    finish: "chrome",
+  },
+  {
+    code: 20000,
+    name: "Canvas_Black",
+    rgb: "#1B2A34",
+    alpha: 255,
+    edge: "#808080",
+    material: { kind: "fabric", fabric: "CANVAS" },
+  },
+];
+
 describe.each(BUNDLE_LODS)("the %s bundle's records", (lod) => {
+  it("carry each LDConfig colour's edge colour, finish, luminance and material as the pinned LDConfig writes them", () => {
+    const codes = new Set(LDCONFIG_FINISHES.map(({ code }) => code));
+    const carried = manifestOf(lod).colors.filter(({ code }) => codes.has(code));
+    expect(carried.toSorted((a, b) => a.code - b.code)).toEqual(LDCONFIG_FINISHES);
+  });
+
+  it("hand the renderer each colour's finish, glow and grain: chrome and rubber by finish, Glow In Dark Opaque at luminance 15, Speckle Black Copper's #AB6038 grain at fraction 0.4", () => {
+    const colors = new ColorTable({ colors: manifestOf(lod).colors, parts: [] });
+    for (const code of [
+      BLACK,
+      CHROME_SILVER,
+      RUBBER_BLACK,
+      GLOW_IN_DARK_OPAQUE,
+      SPECKLE_BLACK_COPPER,
+    ]) {
+      colors.indexOfCode(code);
+    }
+    const handed = colors.toPaletteColors();
+    expect({
+      finish: [...handed.finish],
+      luminance: [...handed.luminance],
+      grainSrgb: [...handed.grainSrgb],
+      grainFraction: [...handed.grainFraction].map((f) => +f.toFixed(6)),
+    }).toEqual({
+      finish: [
+        finishIndexOf(undefined),
+        finishIndexOf("chrome"),
+        finishIndexOf("rubber"),
+        finishIndexOf(undefined),
+        finishIndexOf(undefined),
+      ],
+      luminance: [0, 0, 0, 15, 0],
+      grainSrgb: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xab, 0x60, 0x38],
+      grainFraction: [0, 0, 0, 0, 0.4],
+    });
+  });
+
+  it("hand the renderer each colour's own edge colour, so Black and Chrome Black, both #1B2A34, ink their outlines #808080 and #3D5F76", () => {
+    const colors = new ColorTable({ colors: manifestOf(lod).colors, parts: [] });
+    colors.indexOfCode(BLACK);
+    colors.indexOfCode(CHROME_BLACK);
+    expect({ value: [...colors.toSrgb()], edge: [...colors.toEdgeSrgb()] }).toEqual({
+      value: [0x1b, 0x2a, 0x34, 0x1b, 0x2a, 0x34],
+      edge: [0x80, 0x80, 0x80, 0x3d, 0x5f, 0x76],
+    });
+  });
+
   it(
     "give every model the shape of each part it places, as its GLB and manifest entry hold it",
     async () => {
