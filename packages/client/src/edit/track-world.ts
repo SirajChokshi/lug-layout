@@ -82,6 +82,11 @@ export interface LowClearanceRows {
   readonly carriers: ReadonlyMap<number, PlateHeights>;
 }
 
+export interface RaisedTrackRows {
+  readonly laid: ReadonlyMap<number, number>;
+  readonly carriers: ReadonlyMap<number, number>;
+}
+
 export interface ModelTrackCounts {
   readonly pieces: number;
   readonly runFrame: number;
@@ -150,6 +155,7 @@ export interface ITrackWorld extends PlanTrackSource {
   unsupportedCount(): number | null;
   unsupportedSince(firstPiece: number): TrackUnsupportedView | null;
   measureClearance(): LowClearanceRows | null;
+  raisedTrack(): RaisedTrackRows;
   lowClearanceCount(): number | null;
   lowClearanceSince(firstPiece: number): TrackLowClearanceView | null;
   refreshCrossings(): void;
@@ -576,6 +582,22 @@ export class TrackWorld implements ITrackWorld {
       const carrier = this.carrierOf(piece);
       const known = carrier ? carriers.get(carrier.id) : undefined;
       if (carrier && (!known || known.needPlates < needPlates)) carriers.set(carrier.id, heights);
+    }
+    return { laid, carriers };
+  }
+
+  raisedTrack(): RaisedTrackRows {
+    const laid = new Map<number, number>();
+    const carriers = new Map<number, number>();
+    const track = this.track;
+    if (!track) return { laid, carriers };
+    for (const piece of track.raisedPieces()) {
+      if (piece < track.pieceCount) {
+        laid.set(piece, 1);
+        continue;
+      }
+      const carrier = this.carrierOf(piece);
+      if (carrier) carriers.set(carrier.id, (carriers.get(carrier.id) ?? 0) + 1);
     }
     return { laid, carriers };
   }

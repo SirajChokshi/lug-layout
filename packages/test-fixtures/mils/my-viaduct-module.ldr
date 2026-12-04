@@ -1,0 +1,15 @@
+0 my-viaduct-module.ldr, a screener's own module: a 9V run raised on brick piers over its own baseplate
+0 Name: my-viaduct-module.ldr
+0 Author: lug-layout screening
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat
+1 4 -160 -24 0 0 0 1 0 1 0 -1 0 0 3001.dat
+1 4 160 -24 0 0 0 1 0 1 0 -1 0 0 3001.dat
+1 4 -160 -48 0 0 0 1 0 1 0 -1 0 0 3001.dat
+1 4 160 -48 0 0 0 1 0 1 0 -1 0 0 3001.dat
+1 4 -160 -72 0 0 0 1 0 1 0 -1 0 0 3001.dat
+1 4 160 -72 0 0 0 1 0 1 0 -1 0 0 3001.dat
+1 4 -160 -96 0 0 0 1 0 1 0 -1 0 0 3001.dat
+1 4 160 -96 0 0 0 1 0 1 0 -1 0 0 3001.dat
+1 16 -160 -104 0 1 0 0 0 1 0 0 0 1 74746.dat
+1 16 160 -104 0 1 0 0 0 1 0 0 0 1 74746.dat

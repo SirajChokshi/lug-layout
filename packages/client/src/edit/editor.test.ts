@@ -195,6 +195,7 @@ import type { IAnnotationService } from "../notes/annotation-service.ts";
 import { DEFAULT_TABLE_HEIGHT_MM, type IPlanService } from "../plan/plan-service.ts";
 import type { SheetDownload } from "../plan/plan-sheet-service.ts";
 import type { SheetFile } from "../sheets/sheet-document.ts";
+import { planCoverage } from "../plan/plan-coverage.ts";
 import { UNCHECKED_PLAN_RULES } from "../plan/plan-verdict.ts";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
 import { onePixelGlyph } from "./plan-scene.test-support.ts";
@@ -8867,6 +8868,7 @@ it.each([
 
 const MY_FIXED_TRACK_MODULE = "my-track-module-fixed.ldr";
 const MY_MILS_STRAIGHT = "my-mils-straight.ldr";
+const MY_VIADUCT_MODULE = "my-viaduct-module.ldr";
 const MY_MILS_CORNER = "my-mils-corner.ldr";
 const milsRoot = new URL("../../../test-fixtures/mils/", import.meta.url);
 
@@ -8882,6 +8884,42 @@ function startMilsEditor() {
       .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
   });
 }
+it("checks headroom over the track a user's module raises on its own piers, counting its raised pieces, while a module whose track lies on its baseplate has nothing to check", async () => {
+  const { editor, backend, container } = await startMilsEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -1280, minZ: -640, maxX: 1280, maxZ: 640 });
+  const place = placer(editor, backend);
+  const headroom = () =>
+    planCoverage(plans, planId).rules.find((rule) => rule.rule === "clearance")?.coverage;
+  const flat = await importUserFile(
+    editor,
+    "my-flat-run.ldr",
+    userRoadFile("my-flat-run.ldr", [
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    ]),
+  );
+  await place(flat, -640, 0);
+  await supportChecked(editor);
+  const flatOnly = headroom();
+  await place(await milsModule(editor, MY_VIADUCT_MODULE), 640, 0);
+  await supportChecked(editor);
+  const raisedNoTrain = headroom();
+  plans.setLowClearance(new Map(), new Map(), "Burlington Northern Santa Fe Locomotive");
+  const measured = headroom();
+
+  expect({ flatOnly, raisedNoTrain, measured }).toEqual({
+    flatOnly: { kind: "nothingToCheck" },
+    raisedNoTrain: {
+      kind: "notChecked",
+      notChecked: { count: 2, text: "2 raised track pieces" },
+      why: "until a train is measured",
+    },
+    measured: { kind: "ok", checked: { count: 2, text: "2 raised track pieces" } },
+  });
+}, 120_000);
+
 const CHAIN_ROW_Z = 320;
 const CHAIN_PLATE_XS = [320, 960, 1600, 2240, 2880] as const;
 
