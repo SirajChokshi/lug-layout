@@ -387,9 +387,11 @@ function planGlance(active: PlanRegion | null, plans: IPlanService): string {
 function NewPlanForm({
   camera,
   plans,
+  onMade,
 }: {
   readonly camera: IEditorCamera;
   readonly plans: IPlanService;
+  readonly onMade: (planId: string) => void;
 }) {
   const [width, setWidth] = useState<number>(DEFAULT_ROOM_MM.width);
   const [depth, setDepth] = useState<number>(DEFAULT_ROOM_MM.depth);
@@ -409,6 +411,7 @@ function NewPlanForm({
             ...roomOriginCentredOn(target.x, target.z, width, depth),
           });
           camera.viewPlan(id);
+          onMade(id);
         }}
       >
         New plan here
@@ -1518,6 +1521,13 @@ export function PlanPanel({
   const [open, setOpen] = useState(true);
   const [openedFor, setOpenedFor] = useState<string | null>(null);
   const activeId = active?.id ?? null;
+  const heading = useRef<HTMLElement>(null);
+  const headingToFocus = useRef<string | null>(null);
+  useEffect(() => {
+    if (headingToFocus.current === null || headingToFocus.current !== activeId) return;
+    headingToFocus.current = null;
+    heading.current?.focus();
+  });
   if (activeId !== openedFor) {
     setOpenedFor(activeId);
     if (activeId !== null) setOpen(true);
@@ -1530,7 +1540,7 @@ export function PlanPanel({
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary>
+      <summary ref={heading}>
         <h2>Plan</h2>
         <span className="plan-glance">{planGlance(active, plans)}</span>
       </summary>
@@ -1579,7 +1589,13 @@ export function PlanPanel({
       )}
       <PlanFiles editor={editor} plan={active} ready={ready} readOnly={readOnly} />
       <PlanEdits readOnly={readOnly}>
-        <NewPlanForm camera={camera} plans={plans} />
+        <NewPlanForm
+          camera={camera}
+          plans={plans}
+          onMade={(planId) => {
+            headingToFocus.current = planId;
+          }}
+        />
       </PlanEdits>
     </details>
   );
