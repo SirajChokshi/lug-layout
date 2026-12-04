@@ -306,6 +306,7 @@ class PlanBatch {
 function disposeChildren(group: Group): void {
   for (const child of group.children) {
     if (child instanceof Mesh || child instanceof LineSegments) child.geometry.dispose();
+    child.dispose();
   }
   group.clear();
 }
