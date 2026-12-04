@@ -475,6 +475,7 @@ export function EditorApp({
           camera={camera}
           play={play}
           search={palette.commandSearch}
+          placer={palette.libraryPlacer}
           snapshot={snapshot}
           onClose={closeOverlay}
           onShellCommand={runShellCommand}

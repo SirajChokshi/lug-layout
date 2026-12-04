@@ -31,6 +31,7 @@ import { ScaleBar } from "./camera/scale-bar.ts";
 import { CachingAssetFetcher } from "./catalog/caching-asset-fetcher.ts";
 import { CatalogSearch } from "./catalog/catalog-search.ts";
 import { LibraryPartPlacer } from "./catalog/library-part-placer.ts";
+import { LibraryPartIndexSource } from "./catalog/library-part-index-source.ts";
 import { LibraryPartSearch } from "./catalog/library-part-search.ts";
 import { OmrSetPlacer } from "./catalog/omr-set-placer.ts";
 import { OmrSetSearch } from "./catalog/omr-set-search.ts";
@@ -109,6 +110,7 @@ import {
   OWNED_PARTS,
   CATALOG_SEARCH,
   COMMAND_CATALOG_SEARCH,
+  COMMAND_LIBRARY_PART_SEARCH,
   COMMAND_PALETTE_SEARCH,
   CONNECTION_SOLVER,
   LATTICE_STUD_FINDER,
@@ -137,6 +139,7 @@ import {
   LIBRARY_CONNECTORS_BASE_URL,
   SHADOW_LIBRARY_BASE_URL,
   LIBRARY_PART_PLACER,
+  LIBRARY_PART_INDEX_SOURCE,
   LIBRARY_PART_SEARCH,
   OMR_SET_PLACER,
   OMR_SET_SEARCH,
@@ -299,7 +302,9 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(NOTICES).to(NoticeService).inSingletonScope();
   bind(PALETTE_THUMBNAILS).to(PaletteThumbnails).inSingletonScope();
   bind(THUMBNAIL_RENDERER).to(WorkerThumbnails).inSingletonScope();
+  bind(LIBRARY_PART_INDEX_SOURCE).to(LibraryPartIndexSource).inSingletonScope();
   bind(LIBRARY_PART_SEARCH).to(LibraryPartSearch).inSingletonScope();
+  bind(COMMAND_LIBRARY_PART_SEARCH).to(LibraryPartSearch).inSingletonScope();
   bind(LIBRARY_PART_PLACER).to(LibraryPartPlacer).inSingletonScope();
   bind(OMR_SET_SEARCH).to(OmrSetSearch).inSingletonScope();
   bind(OMR_SET_PLACER).to(OmrSetPlacer).inSingletonScope();
