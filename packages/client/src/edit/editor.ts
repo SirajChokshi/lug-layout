@@ -217,7 +217,7 @@ import {
   type FramedTrackPiece,
 } from "../connect/model-track-ends.ts";
 import { partBoxes } from "../connect/part-boxes.ts";
-import { FRAME_OFFSET_INTS, FrameSnap } from "../connect/frame-snap.ts";
+import { FRAME_OFFSET_INTS, FrameSnap, restFrameOffset } from "../connect/frame-snap.ts";
 import { FrameVariants, type FrameRefusal } from "./frame-variants.ts";
 import { HeldSides } from "./held-sides.ts";
 import type { FrameSource } from "./frame-variant.ts";
@@ -2262,13 +2262,21 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly frameVariants = new FrameVariants({
     build: (source, offset) => this.session.addFrameVariant(source, offset),
     built: (variant, held) => {
-      if (this.active?.id === held && this.hovering) this.holdFrameVariant(variant);
+      if (this.active?.id !== held) return;
+      const queued = this.queuedClick?.item === held ? this.queuedClick : null;
+      if (queued === null && !this.hovering) return;
+      this.holdFrameVariant(variant);
+      if (queued !== null) this.replayFrameClick({ ...queued, item: variant });
     },
     refused: (_refusal, held) => {
-      if (this.active?.id === held) this.rehover();
+      if (this.active?.id !== held) return;
+      const queued = this.queuedClick?.item === held ? this.queuedClick : null;
+      if (queued !== null) this.replayQueued(queued);
+      else this.rehover();
     },
   });
   private shownFrameRefusal: FrameRefusal | null = null;
+  private frameCopyBuilding = false;
   private readonly startRetry = new RetryWait();
   private readonly frameOffset = new Int32Array(FRAME_OFFSET_INTS);
   private readonly frameSeat = new Int32Array(FRAME_OFFSET_INTS);
@@ -3635,6 +3643,8 @@ export class Editor implements IEditor, IEditedWorld {
     if (placeable) this.takeHeldTurn(placeable.id);
     this.placeRot = this.ghostRot;
     this.placeGhost();
+    const heldSwitched = this.active !== placeable;
+    if (heldSwitched) return;
     const snap = this.roadFallback(this.pendingTurns) ?? this.roadReadout();
     this.update({
       mode: placeable ? "place" : "select",
@@ -3688,18 +3698,23 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private takeHeldTurn(item: string): void {
-    this.ghostRot = this.heldTurns.get(item) ?? 0;
+    this.ghostRot = this.heldTurns.get(this.frameVariants.sourceOf(item)) ?? 0;
     this.pendingTurns = HELD_TURN;
   }
 
   private setHeldTurn(rot: number): void {
     this.ghostRot = rot;
-    if (this.active) this.heldTurns.set(this.active.id, rot);
+    if (this.active) this.heldTurns.set(this.frameVariants.sourceOf(this.active.id), rot);
   }
 
   private holdFrameVariant(variant: string): void {
-    this.heldTurns.set(variant, this.ghostRot);
+    this.heldTurns.set(this.frameVariants.sourceOf(variant), this.ghostRot);
     this.chooseItem(variant);
+  }
+
+  private replayFrameClick(queued: QueuedClick): void {
+    if (this.active?.id === queued.item) this.replayQueued(queued);
+    else if (this.state.pendingItem === queued.item) this.queueClick(queued);
   }
 
   private showHeldPiece(): void {
@@ -3875,6 +3890,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private placeGhost(): void {
     const placeable = this.active;
+    this.frameCopyBuilding = false;
     if (!placeable || !this.hovering || this.fillTool?.previewing) {
       this.assist.cancel();
       this.releaseHeldJoins();
@@ -3894,8 +3910,10 @@ export class Editor implements IEditor, IEditedWorld {
     const mode = this.placementMode();
     this.searchLaidTrack();
     this.aimPick(this.placeRot, HELD_TURN_ONLY, mode);
-    const framed = mode === "assist" && this.catalog.baked(placeable)?.lattice?.framed === true;
-    const refusal = framed ? this.followFrame(placeable, connected.model) : null;
+    const framed = this.catalog.baked(placeable)?.lattice?.framed === true;
+    const refusal = framed ? this.followFrame(placeable, connected.model, mode === "assist") : null;
+    const heldSwitched = this.active !== placeable;
+    if (heldSwitched) return;
     this.assist.aim({ placeable, connected, mode }, this.pick, startedMs);
     if (this.assist.searching) this.betweenFrames.continueIfSlow();
     this.showFrameRefusal(refusal);
@@ -3911,10 +3929,43 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
-  private followFrame(placeable: Placeable, held: ModelConnectors): FrameRefusal | null {
+  private followFrame(
+    placeable: Placeable,
+    held: ModelConnectors,
+    seeksConnectors: boolean,
+  ): FrameRefusal | null {
+    const { frameOffset, frameSeat } = this;
+    const seated = seeksConnectors && this.seatOnConnector(held);
+    if (seated && isZeroOffset(frameOffset)) {
+      this.pick.x = frameSeat[0] ?? this.pick.x;
+      this.pick.yPlates = frameSeat[1] ?? this.pick.yPlates;
+      this.pick.z = frameSeat[2] ?? this.pick.z;
+      return null;
+    }
+    if (!seated) {
+      restFrameOffset(placeable.box.min[1], frameOffset);
+      if (isZeroOffset(frameOffset)) return null;
+    }
+    const lookup = this.frameVariants.variantFor(placeable.id, frameOffset);
+    switch (lookup.kind) {
+      case "variant":
+        if (this.catalog.itemRefId(lookup.item) !== null) this.holdFrameVariant(lookup.item);
+        return null;
+      case "building":
+        this.frameCopyBuilding = true;
+        return null;
+      case "refused":
+        return seated ? lookup.refusal : null;
+      default: {
+        const unhandled: never = lookup;
+        throw new Error(`unhandled frame variant lookup ${String(unhandled)}`);
+      }
+    }
+  }
+
+  private seatOnConnector(held: ModelConnectors): boolean {
     const count = this.connectorsNearRay(this.assistLdu);
     const rot = isRot90(this.placeRot) ? this.placeRot : 0;
-    const { frameOffset, frameSeat } = this;
     const found = this.frameSnap.nearest(
       held,
       rot,
@@ -3923,32 +3974,12 @@ export class Editor implements IEditor, IEditedWorld {
       count,
       this.ray,
       this.assistLdu,
-      frameOffset,
-      frameSeat,
+      this.frameOffset,
+      this.frameSeat,
     );
     this.frameModels.length = 0;
     this.framePoses.length = 0;
-    if (!found) return null;
-    if (isZeroOffset(frameOffset)) {
-      this.pick.x = frameSeat[0] ?? this.pick.x;
-      this.pick.yPlates = frameSeat[1] ?? this.pick.yPlates;
-      this.pick.z = frameSeat[2] ?? this.pick.z;
-      return null;
-    }
-    const lookup = this.frameVariants.variantFor(placeable.id, frameOffset);
-    switch (lookup.kind) {
-      case "variant":
-        if (this.catalog.itemRefId(lookup.item) !== null) this.holdFrameVariant(lookup.item);
-        return null;
-      case "building":
-        return null;
-      case "refused":
-        return lookup.refusal;
-      default: {
-        const unhandled: never = lookup;
-        throw new Error(`unhandled frame variant lookup ${String(unhandled)}`);
-      }
-    }
+    return found;
   }
 
   private connectorsNearRay(reachLdu: number): number {
@@ -5017,6 +5048,10 @@ export class Editor implements IEditor, IEditedWorld {
       this.keptRoadSnap = null;
       this.placeRot = this.ghostRot;
       this.placeGhost();
+      if (this.frameCopyBuilding && this.active === active) {
+        this.queueClick(this.clickedPick(active.id, eventTimeMs));
+        return;
+      }
     }
     this.assist.commit();
     if (!kept && this.roadFallback(this.pendingTurns)) this.assist.commit();
