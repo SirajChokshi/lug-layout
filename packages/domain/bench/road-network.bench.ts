@@ -5,6 +5,7 @@ import { SIXTEENTHS_PER_LDU } from "@brr/math";
 import measured from "../../../docs/verified-facts/geometry.json" with { type: "json" };
 import { RoadFit } from "../src/road-fit.ts";
 import { NO_STUD, RoadNetwork, type RoadPlacement, type RoadSurface } from "../src/road-joins.ts";
+import { RoadMeeting } from "../src/road-meeting.ts";
 
 const STUD = 20;
 const BASEPLATE_SPAN = 640;
@@ -124,6 +125,32 @@ function hover(rounds: number): number {
   return joining;
 }
 
+const meeting = new RoadMeeting();
+
+function describeHover(rounds: number): number {
+  let met = 0;
+  for (let round = 0; round < rounds; round++) {
+    for (let rot = 0; rot < QUARTER_TURNS; rot++) {
+      probe.rot = rot;
+      for (let step = 0; step < slidePositions; step++) {
+        probe.surface = straight;
+        probe.x = slideFromX + step * STUD;
+        probe.z = pastLastRowZ;
+        if (network.describe(probe, null, meeting).rows > 0) met++;
+        probe.z = pastLastRowZ - BASEPLATE_SPAN / 2;
+        if (network.describe(probe, null, meeting).rows > 0) met++;
+        probe.surface = plate;
+        probe.x = step * STUD;
+        probe.z = pastPlateRowZ;
+        if (network.describe(probe, null, meeting).rows > 0) met++;
+        probe.x = step * STUD + OFF_LATTICE_LDU;
+        if (network.describe(probe, null, meeting).rows > 0) met++;
+      }
+    }
+  }
+  return met;
+}
+
 function hoverCalls(rounds: number): number {
   return rounds * QUARTER_TURNS * slidePositions * PROBES_PER_STEP;
 }
@@ -176,10 +203,10 @@ interface Probe {
   readonly joining: number;
 }
 
-function probeHover(rounds: number): Probe {
+function probeHover(rounds: number, run: (rounds: number) => number = hover): Probe {
   const youngBefore = youngGenerationBytes();
   const startMs = performance.now();
-  const joining = hover(rounds);
+  const joining = run(rounds);
   const endMs = performance.now();
   return { startMs, endMs, youngBytes: youngGenerationBytes() - youngBefore, joining };
 }
@@ -233,6 +260,7 @@ for (let warm = 0; warm < WARMUP_CALLS; warm++) {
   changeNetwork();
   probeHover(1);
   probeHover(1);
+  probeHover(1, describeHover);
 }
 probeHover(0);
 const collections: number[] = [];
@@ -248,12 +276,16 @@ const cold = probeCold(HOVER_ROUNDS, idle.youngBytes);
 changeNetwork();
 probeHover(1);
 const busy = probeHover(HOVER_ROUNDS);
+const described = probeHover(HOVER_ROUNDS, describeHover);
 await settle();
 observer.disconnect();
 const during = (from: number, to: number) => collections.filter((at) => at >= from && at <= to);
 const coldGcs = cold.windows.reduce((sum, [from, to]) => sum + during(from, to).length, 0);
 const gcs = during(busy.startMs, busy.endMs).length;
 const allocated = busy.youngBytes - idle.youngBytes;
+const describeGcs = during(described.startMs, described.endMs).length;
+const describeAllocated = described.youngBytes - idle.youngBytes;
+const describeNs = ((described.endMs - described.startMs) * 1e6) / hoverCalls(HOVER_ROUNDS);
 const calls = hoverCalls(HOVER_ROUNDS);
 const coldNs = (cold.ms * 1e6) / calls;
 const perCallNs = ((busy.endMs - busy.startMs) * 1e6) / calls;
@@ -298,6 +330,7 @@ process.stdout.write(
     "|---|---:|---:|---:|---:|---:|",
     `| hover fit and cleanFit, first fits after a change | ${calls.toLocaleString("en-US")} | ${coldNs.toFixed(0)} | ${cold.joining} | ${coldGcs} | ${cold.youngBytes} |`,
     `| hover fit and cleanFit, repeated poses | ${calls.toLocaleString("en-US")} | ${perCallNs.toFixed(0)} | ${busy.joining} | ${gcs} | ${allocated} |`,
+    `| hover describe, what each pose meets (same poses, unremembered) | ${calls.toLocaleString("en-US")} | ${describeNs.toFixed(0)} | ${described.joining} | ${describeGcs} | ${describeAllocated} |`,
     "",
     "| Work | ms (median) |",
     "|---|---:|",
@@ -311,9 +344,14 @@ process.stdout.write(
     "",
   ].join("\n"),
 );
-if (gcs + coldGcs !== 0 || allocated !== 0 || cold.youngBytes !== 0) {
+if (
+  gcs + coldGcs + describeGcs !== 0 ||
+  allocated !== 0 ||
+  cold.youngBytes !== 0 ||
+  describeAllocated !== 0
+) {
   process.stderr.write(
-    `road fits allocated: ${coldGcs} and ${gcs} collections, ${cold.youngBytes} and ${allocated} bytes\n`,
+    `road fits allocated: ${coldGcs}, ${gcs} and ${describeGcs} collections, ${cold.youngBytes}, ${allocated} and ${describeAllocated} bytes\n`,
   );
   process.exitCode = 1;
 }

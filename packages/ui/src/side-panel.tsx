@@ -1,40 +1,10 @@
 import type { IPanelLayout } from "@brr/client";
-import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Icon } from "./icons/icon.tsx";
 import { SIDE_PANEL_ID } from "./skip-links.tsx";
 import { usePanelLayout } from "./use-panel-layout.ts";
 
 const SIDE_PANEL_BODY_ID = "side-panel-body";
-
-function foldOf(section: Element): HTMLDetailsElement | null {
-  if (section instanceof HTMLDetailsElement) return section;
-  const only = section.childElementCount === 1 ? section.firstElementChild : null;
-  return only instanceof HTMLDetailsElement ? only : null;
-}
-
-function everySectionFolded(body: HTMLElement): boolean {
-  return [...body.querySelectorAll(":scope > .shell-section:not([hidden]) > :not([hidden])")].every(
-    (section) => foldOf(section)?.open === false,
-  );
-}
-
-function useEverySectionFolded(body: HTMLElement | null): boolean {
-  const [folded, setFolded] = useState(false);
-  useLayoutEffect(() => {
-    if (body === null) return;
-    const update = () => setFolded(everySectionFolded(body));
-    update();
-    const observer = new MutationObserver(update);
-    observer.observe(body, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: ["open", "hidden"],
-    });
-    return () => observer.disconnect();
-  }, [body]);
-  return folded;
-}
 
 export function SidePanel({
   panels,
@@ -47,7 +17,6 @@ export function SidePanel({
 }) {
   const { side } = usePanelLayout(panels);
   const [body, setBody] = useState<HTMLDivElement | null>(null);
-  const sectionsFolded = useEverySectionFolded(body);
   const open = !compact || side !== false;
   useEffect(() => {
     if (body === null || open) return;
@@ -69,7 +38,6 @@ export function SidePanel({
       aria-label="Side panel"
       tabIndex={-1}
       data-open={open}
-      data-sections={sectionsFolded ? "folded" : undefined}
     >
       {compact && (
         <header className="side-panel-bar">
