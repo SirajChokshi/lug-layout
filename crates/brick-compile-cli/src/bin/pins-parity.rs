@@ -355,6 +355,7 @@ fn run_case(root: &Path, case: &Case) -> Result<Value, String> {
                     &poses,
                     counted,
                     &mut values,
+                    &mut Proposals::default(),
                     &mut Probes::default(),
                 )
                 .map_err(|error| format!("{error:?}"))?;

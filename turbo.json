@@ -58,12 +58,16 @@
         "$TURBO_ROOT$/packages/catalog/src/connector-license.ts",
         "$TURBO_ROOT$/packages/catalog/src/glb.ts",
         "$TURBO_ROOT$/packages/catalog/src/part-bundle.ts",
+        "$TURBO_ROOT$/packages/catalog/src/crosswalk.ts",
         "$TURBO_ROOT$/packages/domain/src/plan/degenerate-outline.ts",
         "$TURBO_ROOT$/packages/domain/src/track/heading-footprints.ts",
         "$TURBO_ROOT$/packages/domain/src/track/piece-outline.ts"
       ],
       "outputs": ["dist/**", "fixture-bundle/**"],
       "passThroughEnv": ["RUSTUP_HOME", "CARGO_HOME", "RUSTUP_TOOLCHAIN"]
+    },
+    "@brr/asset-pipeline#test": {
+      "dependsOn": ["^build", "@brr/asset-pipeline#build"]
     },
     "@brr/domain#test": {
       "dependsOn": ["^build", "@brr/asset-pipeline#build"]

@@ -178,11 +178,13 @@ impl Scene {
             collide: &Unchecked,
             support: &Unchecked,
         };
-        self.pins.count(
-            &view,
-            self.near(held.part, held.pose),
-            &mut Probes::default(),
-        )
+        self.pins
+            .count(
+                &view,
+                self.near(held.part, held.pose),
+                &mut Probes::default(),
+            )
+            .expect("pins counts its own joins")
     }
 
     pub fn propose_placed(&self, held: Held) -> Proposals {
