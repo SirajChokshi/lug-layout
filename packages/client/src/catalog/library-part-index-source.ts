@@ -52,8 +52,8 @@ export class LibraryPartIndexSource implements ILibraryPartIndexSource {
     return this.building;
   }
 
-  private pauses(): () => Promise<void> {
+  private pauses(): () => Promise<void> | null {
     const slice = idleSlices();
-    return () => (this.wanted ? Promise.resolve() : Promise.race([slice(), this.hurry]));
+    return () => (this.wanted ? null : Promise.race([slice(), this.hurry]));
   }
 }
