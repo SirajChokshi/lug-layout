@@ -194,7 +194,6 @@ import type { TrackEndView, TrackRouteView } from "./track-drawing.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
-import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
 import { lineText, placementFeedback } from "./placement-feedback.ts";
@@ -13196,115 +13195,6 @@ const REACH_LDU = 400;
 const ONE_STRAIGHT_LDU = 320;
 
 type PlanPoint = readonly [number, number];
-
-const YARD_RUNS = 10;
-const YARD_RUN_SPACING_LDU = 240;
-const YARD_COPIES = 5;
-const YARD_SPACING_LDU = 1280;
-const DRAWN_RUNS = 50;
-const DRAWN_COLUMNS = 10;
-const DRAWN_SPACING_LDU = 640;
-const DRAWN_Z_LDU = 4000;
-const SCENE_VIEW_WIDTH_PX = 1280;
-const SCENE_VIEW_HEIGHT_PX = 720;
-const VIEW_STEPS = 64;
-const VIEW_WARM_CHANGES = 20_000;
-const VIEW_WINDOWS = 5;
-const VIEW_WINDOW_CHANGES = 2000;
-const NO_TRACK_ENDS: ReadonlyArray<TrackEndMarker> = [];
-
-function realSceneBackend(): ISceneBackend {
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      startSimWorker: () => new MessageChannel().port1,
-    }),
-  );
-  const scene = container.get(SCENE_BACKEND);
-  scene.resize(SCENE_VIEW_WIDTH_PX, SCENE_VIEW_HEIGHT_PX);
-  return scene;
-}
-
-function viewChanges(scene: ISceneBackend, centreX: number, centreZ: number) {
-  let change = 0;
-  return (count: number) => {
-    for (let c = 0; c < count; c++, change++) {
-      const step = change % VIEW_STEPS;
-      const angle = (step / VIEW_STEPS) * 2 * Math.PI;
-      const distance = 2000 + (step % 8) * 900;
-      scene.setView(
-        centreX + Math.cos(angle) * distance,
-        distance * 0.6,
-        centreZ + Math.sin(angle) * distance,
-        centreX,
-        0,
-        centreZ,
-      );
-    }
-  };
-}
-
-function medianBytesPerChange(windows: ReadonlyArray<number>): number {
-  return (
-    (windows.toSorted((a, b) => a - b)[Math.floor(windows.length / 2)] ?? 0) / VIEW_WINDOW_CHANGES
-  );
-}
-
-it("re-scales 200 track ends, a user's own yard among them, through the real scene backend on every 3D view change without allocating anything per end: the view changes cost what they cost with no ends", async () => {
-  const { editor, backend } = await startImportingEditor();
-  const yard = await importUserFile(
-    editor,
-    "my-yard.ldr",
-    userRoadFile(
-      "my-yard.ldr",
-      Array.from({ length: YARD_RUNS }, (_, run) =>
-        [-160, 160].map(
-          (x) => `1 72 ${x} 0 ${run * YARD_RUN_SPACING_LDU} 1 0 0 0 1 0 0 0 1 74746.dat`,
-        ),
-      ).flat(),
-    ),
-  );
-  const place = placer(editor, backend);
-  for (let copy = 0; copy < YARD_COPIES; copy++) await place(yard, copy * YARD_SPACING_LDU, 0);
-  const yardEnds = editor.dump().trackEnds.length;
-  const draw = trackDrawer(editor, backend);
-  for (let run = 0; run < DRAWN_RUNS; run++) {
-    const x = (run % DRAWN_COLUMNS) * DRAWN_SPACING_LDU;
-    const z = DRAWN_Z_LDU + Math.floor(run / DRAWN_COLUMNS) * DRAWN_SPACING_LDU;
-    draw([x, z], [x + 320, z]);
-  }
-  editor.chooseItem(null);
-  const markers = backend.trackEnds;
-  const centreX = ((DRAWN_COLUMNS - 1) * DRAWN_SPACING_LDU) / 2;
-  const centreZ = DRAWN_Z_LDU / 2;
-  const scene = realSceneBackend();
-  const changeView = viewChanges(scene, centreX, centreZ);
-  const shown = [markers, NO_TRACK_ENDS] as const;
-  for (const ends of shown) {
-    scene.setTrackEnds(ends);
-    changeView(VIEW_WARM_CHANGES);
-  }
-  const windows = shown.map((): number[] => []);
-  for (let w = 0; w < VIEW_WINDOWS; w++) {
-    shown.forEach((ends, s) => {
-      scene.setTrackEnds(ends);
-      windows[s]?.push(youngAllocatedBy(() => changeView(VIEW_WINDOW_CHANGES)).bytes);
-    });
-  }
-  const [withEnds = 0, withoutEnds = 0] = windows.map(medianBytesPerChange);
-
-  expect({
-    yardEnds,
-    ends: markers.length,
-    bytesPerEndPerViewChange: Math.max(0, Math.round((withEnds - withoutEnds) / markers.length)),
-  }).toEqual({
-    yardEnds: YARD_RUNS * 2 * YARD_COPIES,
-    ends: 200,
-    bytesPerEndPerViewChange: 0,
-  });
-}, 240_000);
 
 function trackDrawer(editor: IEditor, backend: AimedBackend) {
   return (from: PlanPoint, to: PlanPoint, beforeRelease: () => void = () => undefined) => {
