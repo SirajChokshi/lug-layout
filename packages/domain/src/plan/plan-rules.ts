@@ -452,6 +452,8 @@ export class CoverageScratch {
   occupancy = new Float64Array(INITIAL_PIECE_FLOATS);
   footing = new Float64Array(INITIAL_PIECE_FLOATS);
   candidates = new Float64Array(INITIAL_PIECE_FLOATS);
+  readonly grownBy = new Float64Array(1);
+  readonly overhang = new Float64Array(1);
   readonly reach = new ReachScratch();
 }
 
@@ -530,11 +532,11 @@ function certifiedEdge(
   edges: Float64Array,
   grown: Float64Array,
   at: number,
-  reachLdu: number,
+  grownBy: Float64Array,
   direction: number,
 ): boolean {
   const t = edges[at] ?? Number.NaN;
-  const q = direction * reachLdu;
+  const q = direction * (grownBy[0] ?? Number.NaN);
   const s = t + q;
   if (!(Math.abs(t) <= CERTIFIED_MAGNITUDE) || !(Math.abs(q) <= CERTIFIED_MAGNITUDE)) return false;
   if (!Number.isFinite(s)) return false;
@@ -544,20 +546,17 @@ function certifiedEdge(
   return true;
 }
 
-function certifyGrownEdges(
-  coverage: CoverageContext,
-  reachLdu: number,
-  scratch: CoverageScratch,
-): boolean {
+function certifyGrownEdges(coverage: CoverageContext, scratch: CoverageScratch): boolean {
   const edges = coverage.surfaceEdges;
   scratch.grown = growTo(scratch.grown, edges.length);
   const grown = scratch.grown;
+  const by = scratch.grownBy;
   for (let i = 0; i < edges.length; i += RECT_STRIDE) {
     if (
-      !certifiedEdge(edges, grown, i, reachLdu, INWARD) ||
-      !certifiedEdge(edges, grown, i + 1, reachLdu, INWARD) ||
-      !certifiedEdge(edges, grown, i + 2, reachLdu, OUTWARD) ||
-      !certifiedEdge(edges, grown, i + 3, reachLdu, OUTWARD)
+      !certifiedEdge(edges, grown, i, by, INWARD) ||
+      !certifiedEdge(edges, grown, i + 1, by, INWARD) ||
+      !certifiedEdge(edges, grown, i + 2, by, OUTWARD) ||
+      !certifiedEdge(edges, grown, i + 3, by, OUTWARD)
     ) {
       return false;
     }
@@ -571,17 +570,17 @@ export function uncoveredPieces(
   offset: number,
   scratch: CoverageScratch,
 ): number {
-  return uncoveredPiecesWithin(coverage, coverage.reachLdu, box, offset, scratch);
+  scratch.grownBy[0] = coverage.reachLdu;
+  return uncoveredPiecesGrown(coverage, box, offset, scratch);
 }
 
-function uncoveredPiecesWithin(
+function uncoveredPiecesGrown(
   coverage: CoverageContext,
-  reachLdu: number,
   box: Float64Array,
   offset: number,
   scratch: CoverageScratch,
 ): number {
-  if (!certifyGrownEdges(coverage, reachLdu, scratch)) return UNDECIDED;
+  if (!certifyGrownEdges(coverage, scratch)) return UNDECIDED;
   const grown = scratch.grown;
   const cuts = coverage.surfaceEdges.length;
   let current = growTo(scratch.pieces, RECT_STRIDE);
@@ -973,25 +972,28 @@ const TENTHS_PER_MM = 10;
 const heldAnchorX = new Float64Array(1);
 const heldAnchorZ = new Float64Array(1);
 
-function certifiedDifference(a: number, b: number): number {
-  if (!(Math.abs(a) <= CERTIFIED_MAGNITUDE) || !(Math.abs(b) <= CERTIFIED_MAGNITUDE)) {
-    return Number.NaN;
+function pushDifference(
+  out: Float64Array,
+  count: number,
+  from: Float64Array,
+  at: number,
+  less: Float64Array,
+  lessAt: number,
+  halved: boolean,
+): number {
+  if (count === UNDECIDED) return UNDECIDED;
+  const a = from[at] ?? Number.NaN;
+  const q = -(less[lessAt] ?? Number.NaN);
+  if (!(Math.abs(a) <= CERTIFIED_MAGNITUDE) || !(Math.abs(q) <= CERTIFIED_MAGNITUDE)) {
+    return UNDECIDED;
   }
-  const q = -b;
   const s = a + q;
   const bb = s - a;
-  return a - (s - bb) + (q - bb) === 0 ? s : Number.NaN;
-}
-
-function certifiedHalf(value: number): number {
-  const half = value / 2;
-  return half * 2 === value ? half : Number.NaN;
-}
-
-function withCandidate(candidates: Float64Array, count: number, value: number): number {
-  if (count === UNDECIDED || Number.isNaN(value)) return UNDECIDED;
+  if (a - (s - bb) + (q - bb) !== 0) return UNDECIDED;
+  const value = halved ? s / 2 : s;
+  if (halved && value * 2 !== s) return UNDECIDED;
   if (!(value > 0)) return count;
-  candidates[count] = value;
+  out[count] = value;
   return count + 1;
 }
 
@@ -1001,37 +1003,29 @@ function reachCandidates(
   offset: number,
   scratch: CoverageScratch,
 ): number {
-  const minX = box[offset + BOX_MIN_X] ?? Number.NaN;
-  const minZ = box[offset + BOX_MIN_Z] ?? Number.NaN;
-  const maxX = box[offset + BOX_MAX_X] ?? Number.NaN;
-  const maxZ = box[offset + BOX_MAX_Z] ?? Number.NaN;
   const tables = edges.length / RECT_STRIDE;
   scratch.candidates = growTo(scratch.candidates, 1 + 8 * tables + 2 * tables * tables);
   const out = scratch.candidates;
+  const minX = offset + BOX_MIN_X;
+  const minZ = offset + BOX_MIN_Z;
+  const maxX = offset + BOX_MAX_X;
+  const maxZ = offset + BOX_MAX_Z;
   out[0] = 0;
   let count = 1;
   for (let i = 0; i < edges.length; i += RECT_STRIDE) {
-    const tMinX = edges[i] ?? Number.NaN;
-    const tMinZ = edges[i + 1] ?? Number.NaN;
-    const tMaxX = edges[i + 2] ?? Number.NaN;
-    const tMaxZ = edges[i + 3] ?? Number.NaN;
-    count = withCandidate(out, count, certifiedDifference(tMinX, minX));
-    count = withCandidate(out, count, certifiedDifference(maxX, tMaxX));
-    count = withCandidate(out, count, certifiedDifference(tMinX, maxX));
-    count = withCandidate(out, count, certifiedDifference(minX, tMaxX));
-    count = withCandidate(out, count, certifiedDifference(tMinZ, minZ));
-    count = withCandidate(out, count, certifiedDifference(maxZ, tMaxZ));
-    count = withCandidate(out, count, certifiedDifference(tMinZ, maxZ));
-    count = withCandidate(out, count, certifiedDifference(minZ, tMaxZ));
+    count = pushDifference(out, count, edges, i, box, minX, false);
+    count = pushDifference(out, count, box, maxX, edges, i + 2, false);
+    count = pushDifference(out, count, edges, i, box, maxX, false);
+    count = pushDifference(out, count, box, minX, edges, i + 2, false);
+    count = pushDifference(out, count, edges, i + 1, box, minZ, false);
+    count = pushDifference(out, count, box, maxZ, edges, i + 3, false);
+    count = pushDifference(out, count, edges, i + 1, box, maxZ, false);
+    count = pushDifference(out, count, box, minZ, edges, i + 3, false);
     for (let j = i + RECT_STRIDE; j < edges.length; j += RECT_STRIDE) {
-      const oMinX = edges[j] ?? Number.NaN;
-      const oMinZ = edges[j + 1] ?? Number.NaN;
-      const oMaxX = edges[j + 2] ?? Number.NaN;
-      const oMaxZ = edges[j + 3] ?? Number.NaN;
-      count = withCandidate(out, count, certifiedHalf(certifiedDifference(oMinX, tMaxX)));
-      count = withCandidate(out, count, certifiedHalf(certifiedDifference(tMinX, oMaxX)));
-      count = withCandidate(out, count, certifiedHalf(certifiedDifference(oMinZ, tMaxZ)));
-      count = withCandidate(out, count, certifiedHalf(certifiedDifference(tMinZ, oMaxZ)));
+      count = pushDifference(out, count, edges, j, edges, i + 2, true);
+      count = pushDifference(out, count, edges, i, edges, j + 2, true);
+      count = pushDifference(out, count, edges, j + 1, edges, i + 3, true);
+      count = pushDifference(out, count, edges, i + 1, edges, j + 3, true);
     }
   }
   return count;
@@ -1042,20 +1036,23 @@ function certifiedReach(
   box: Float64Array,
   offset: number,
   scratch: CoverageScratch,
-): number {
+): boolean {
   const count = reachCandidates(coverage.surfaceEdges, box, offset, scratch);
-  if (count === UNDECIDED) return Number.NaN;
+  if (count === UNDECIDED) return false;
+  const candidates = scratch.candidates;
   let covering = Number.POSITIVE_INFINITY;
   let largest = 0;
   for (let c = 0; c < count; c++) {
-    const candidate = scratch.candidates[c] ?? Number.NaN;
+    const candidate = candidates[c] ?? Number.NaN;
     largest = Math.max(largest, candidate);
     if (!(candidate < covering)) continue;
-    const pieces = uncoveredPiecesWithin(coverage, candidate, box, offset, scratch);
-    if (pieces === UNDECIDED) return Number.NaN;
+    scratch.grownBy[0] = candidate;
+    const pieces = uncoveredPiecesGrown(coverage, box, offset, scratch);
+    if (pieces === UNDECIDED) return false;
     if (pieces === 0) covering = candidate;
   }
-  return covering === Number.POSITIVE_INFINITY ? largest : covering;
+  scratch.overhang[0] = covering === Number.POSITIVE_INFINITY ? largest : covering;
+  return true;
 }
 
 function overlapsAnySurface(edges: Float64Array, box: Float64Array, offset: number): boolean {
@@ -1091,7 +1088,8 @@ function heldOffTable(
     out.offTables = true;
     return true;
   }
-  const reach = certifiedReach(coverage, box, offset, scratch);
+  if (!certifiedReach(coverage, box, offset, scratch)) return false;
+  const reach = scratch.overhang[0] ?? Number.NaN;
   if (!(reach > 0)) return false;
   const shownMm = Math.ceil(reach * TENTHS_OF_MM_PER_LDU) / TENTHS_PER_MM;
   out.overhangShownMm = Math.max(out.overhangShownMm, shownMm);

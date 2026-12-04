@@ -199,6 +199,7 @@ import { chosen, settledChoice } from "./editor-choice.test-support.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
 import { lineText, placementFeedback } from "./placement-feedback.ts";
+import { HeldPlanCheck } from "./held-plan-check.ts";
 import type { PlacementHover } from "./placement-hover.ts";
 import { placementModeSwitchEnabled } from "./placement-mode.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
@@ -15541,6 +15542,62 @@ it("gives a user's MILS module whose track reaches past its baseplate the same v
   );
 
   expect(atTheEdge).toEqual({ heldAt: 320, held: [], placed: [] });
+}, 120_000);
+
+const MY_MILS_MODULE = [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 16 -140 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 180 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+];
+
+it("gives a user's MILS module whose track reaches past its baseplate the same verdict held half a stud off the grid as its placed copy moved there, where its track counts as its other parts", async () => {
+  const { editor, backend, frame, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  plans.updatePlan(planId, { roomWidthMm: 2048, roomDepthMm: 2048 });
+  const name = "my-mils-module.ldr";
+  const item = await importUserFile(editor, name, userRoadFile(name, MY_MILS_MODULE));
+  await chosen(editor, item);
+  backend.aim(320, 0);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+  await supportChecked(editor);
+  selectAt(editor, backend, 320, 0);
+  editor.moveSelectionBy(STUD / 2, 0, 0);
+  await supportChecked(editor);
+  const [copy] = editor.placedCopies(new Set([item]));
+  const placeable = container
+    .get(PLACEABLE_CATALOG)
+    .placeables()
+    .find((candidate) => candidate?.id === item);
+  if (!copy || !placeable) throw new Error(`${name} wasn't placed`);
+  const trackWorld = container.get(TRACK_WORLD);
+  const held = new HeldPlanCheck(
+    (model, at) => trackWorld.carriedTrackAt(model, at),
+    (model) => trackWorld.carriedInstances(model),
+  );
+
+  expect({
+    placedAt: copy.x,
+    held: held.hintsFor(placeable, copy.x, copy.z, 0, 0, plans.tableRegions()),
+    placed: plans
+      .issues(planId)
+      .filter((issue) => HELD_HINT_RULES.has(issue.rule))
+      .map((issue) => issue.message),
+  }).toEqual({
+    placedAt: 330,
+    held: [{ kind: "overhang", mm: 7.6 }],
+    placed: [expect.stringContaining("reaches 7.6 mm past the nearest table edge")],
+  });
 }, 120_000);
 
 it("states an overhang that isn't a whole millimetre the same while held as the plan row does once placed", async () => {

@@ -858,9 +858,14 @@ export function heldRuns(
   });
 }
 
+export function onStudLattice(xLdu: number, zLdu: number): boolean {
+  return Number.isInteger(xLdu / STUD_LDU) && Number.isInteger(zLdu / STUD_LDU);
+}
+
 export function latticeFrame(xLdu: number, zLdu: number, rot: number): Pose16 | null {
-  const xStuds = xLdu / STUD_LDU;
-  const zStuds = zLdu / STUD_LDU;
-  if (!Number.isInteger(xStuds) || !Number.isInteger(zStuds)) return null;
-  return pose16(latticePoint(xStuds, zStuds), normalizeHeading16(-QUARTER_TURN_STEPS * rot));
+  if (!onStudLattice(xLdu, zLdu)) return null;
+  return pose16(
+    latticePoint(xLdu / STUD_LDU, zLdu / STUD_LDU),
+    normalizeHeading16(-QUARTER_TURN_STEPS * rot),
+  );
 }

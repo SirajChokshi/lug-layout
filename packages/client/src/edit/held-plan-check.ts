@@ -8,6 +8,7 @@ import {
   type PlanRegionContext,
 } from "@brr/domain";
 import { PLATE_LDU } from "@brr/math";
+import { onStudLattice } from "../connect/model-track-ends.ts";
 import type { Placeable } from "./placeable.ts";
 import {
   localBodyBox,
@@ -187,9 +188,10 @@ export class HeldPlanCheck {
     tally.clear();
     clearFacts(facts);
     if (regions.length === 0) return;
-    const parts = this.carriedParts(placeable);
-    if (placeable !== this.bodyOf || parts !== this.bodyParts) this.takeBody(placeable, parts);
+    const carried = this.carriedParts(placeable);
+    if (placeable !== this.bodyOf || carried !== this.bodyParts) this.takeBody(placeable, carried);
     const { x, z, rot } = pose;
+    const parts = carried !== null && onStudLattice(x, z) ? carried : null;
     const yLdu = pose.yPlates * PLATE_LDU;
     writePosedBox(this.localBox, x, z, yLdu, rot, this.box);
     const body = parts !== null && this.localBody !== null ? this.bodyBox : null;
