@@ -722,7 +722,7 @@ async function kinkedRunBesidePlasticOval(): Promise<string> {
   return file;
 }
 
-test("a plan lists the kink in a user's 9V run as ends that don't join, closes the user's plastic oval on its curves while warning that their poses are unverified, and lists drawn track past the table edge", async ({
+test("a plan lists the kink in a user's 9V run as ends that don't join, closes the user's plastic oval on its curves with nothing to warn about, and lists drawn track past the table edge", async ({
   page,
 }) => {
   const editor = await importAndPlace(page, await kinkedRunBesidePlasticOval());
@@ -740,7 +740,7 @@ test("a plan lists the kink in a user's 9V run as ends that don't join, closes t
   const from = nearestLattice(westmost);
   await editor.dragTrack(from, { x: from.x - DRAWN_PAST_TABLE_LDU, z: from.z });
   const drawn = await editor.planRows();
-  await planShot(page, "plan-kink-unverified-and-off-the-table");
+  await planShot(page, "plan-kink-and-off-the-table");
   await page.screenshot({ path: test.info().outputPath("kink-plastic-oval-and-drawn-run.png") });
 
   expect(ruled(placed, "trackOpenEnd")).toHaveLength(KINKED_RUN_FREE_ENDS);
@@ -757,13 +757,6 @@ test("a plan lists the kink in a user's 9V run as ends that don't join, closes t
         /^kinked-run-and-plastic-oval\.ldr at stud -?\d+, -?\d+ has 3 part and colour pairs that can't be checked against real elements: 53400 in Main Colour ×16 \(no single Rebrickable colour\); 53401 in Main Colour ×8 \(no single Rebrickable colour\); 74746 in Main Colour ×2 \(no single Rebrickable colour\)\.$/u,
       ),
     },
-    {
-      rule: "trackUnverified",
-      severity: "warning",
-      message: expect.stringMatching(
-        /^kinked-run-and-plastic-oval\.ldr at stud -?\d+, -?\d+ holds 16 × 53400 Train Track 6 Studs Wide Curved, poses unverified$/u,
-      ),
-    },
   ]);
   expect(ruled(placed, "fit")).toEqual([]);
   expect(ruled(drawn, "trackOffTable").length).toBeGreaterThan(0);
@@ -773,5 +766,95 @@ test("a plan lists the kink in a user's 9V run as ends that don't join, closes t
     );
   }
   expect(ruled(drawn, "trackJoin")).toEqual(ruled(placed, "trackJoin"));
-  expect(ruled(drawn, "trackUnverified")).toEqual(ruled(placed, "trackUnverified"));
+  expect(ruled(drawn, "trackUnverified")).toEqual([]);
+});
+
+const SIX_WIDE_OVAL = "my-6-wide-oval.ldr";
+const R40_LDU = 40 * STUD;
+const PLASTIC_STRAIGHT_LDU = 16 * STUD;
+const PLASTIC_STRAIGHTS_A_SIDE = 2;
+const PLASTIC_CURVE_FILE = "53400.dat";
+const PLASTIC_CURVE_ENTRY_SLEEPER = "s\\53400s03.dat";
+const PINNED_PARTS = new URL("../../../.cache/ldraw/", import.meta.url);
+const PLASTIC_STRAIGHT_FILE = "53401.dat";
+const DARK_BLUISH_GRAY = "72";
+const IDENTITY = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+
+async function printedEndSleeper(
+  part: string,
+  sleeper: string,
+): Promise<readonly [number, number]> {
+  const text = await readFile(new URL(`parts/${part}`, PINNED_PARTS), "utf8");
+  const fields = text
+    .split(/\r?\n/u)
+    .map((line) => line.trim().split(/\s+/u))
+    .find((line) => line[0] === "1" && line[TYPE_ONE_FIELDS - 1]?.toLowerCase() === sleeper);
+  if (!fields) throw new Error(`${part} places no ${sleeper}`);
+  return [Number(fields[2]), Number(fields[4])];
+}
+
+async function sixWideOval(): Promise<string> {
+  const [entryX, entryZ] = await printedEndSleeper(PLASTIC_CURVE_FILE, PLASTIC_CURVE_ENTRY_SLEEPER);
+  const half = (PLASTIC_STRAIGHTS_A_SIDE * PLASTIC_STRAIGHT_LDU) / 2;
+  const curves = [half, -half].flatMap((centreX, side) =>
+    Array.from({ length: HALF_TURN_CURVES }, (_, k): Reference => {
+      const step = side * HALF_TURN_CURVES + k;
+      const turn = (step + 1 / 2) * ZETA16_STEP_RADIANS;
+      const entry = step * ZETA16_STEP_RADIANS;
+      const sin = Math.sin(turn);
+      const cos = Math.cos(turn);
+      return {
+        color: DARK_BLUISH_GRAY,
+        position: [
+          centreX + R40_LDU * Math.sin(entry) - (entryX * cos + entryZ * sin),
+          0,
+          R40_LDU * Math.cos(entry) - (-entryX * sin + entryZ * cos),
+        ],
+        matrix: [cos, 0, sin, 0, 1, 0, -sin, 0, cos],
+        file: PLASTIC_CURVE_FILE,
+      };
+    }),
+  );
+  const straights = [R40_LDU, -R40_LDU].flatMap((z) =>
+    Array.from({ length: PLASTIC_STRAIGHTS_A_SIDE }, (_, i): Reference => ({
+      color: DARK_BLUISH_GRAY,
+      position: [-half + (i + 1 / 2) * PLASTIC_STRAIGHT_LDU, 0, z],
+      matrix: IDENTITY,
+      file: PLASTIC_STRAIGHT_FILE,
+    })),
+  );
+  return [
+    "0 My 6-wide oval",
+    `0 Name: ${SIX_WIDE_OVAL}`,
+    "0 Author: lug-layout e2e (generated at test time from official parts, each curve's printed entry sleeper on the R40 circle)",
+    ...[...curves, ...straights].map((reference) => ldrawLine(reference, LDRAW_DECIMALS)),
+    "",
+  ].join("\n");
+}
+
+test("a user's own 6-wide oval of 53400 curves and 53401 straights closes, and its plan has nothing that keeps it from being built", async ({
+  page,
+}) => {
+  const file = test.info().outputPath(SIX_WIDE_OVAL);
+  await writeFile(file, await sixWideOval());
+  const editor = await importAndPlace(page, file);
+  const track = await editor.modelTrack();
+  const ends = await editor.trackEnds();
+  const [model] = await editor.footprints();
+  if (!model) throw new Error("the oval wasn't placed");
+  await editor.drawTable(
+    { x: gridDown(model.box.minX), z: gridDown(model.box.minZ) },
+    { x: gridUp(model.box.maxX), z: gridUp(model.box.maxZ) },
+  );
+  const rows = await editor.planRows();
+  await planShot(page, "plan-6-wide-oval");
+
+  expect(track).toEqual({
+    pieces: 2 * (HALF_TURN_CURVES + PLASTIC_STRAIGHTS_A_SIDE),
+    runFrame: 0,
+    offField: 0,
+    unanchored: 0,
+  });
+  expect(ends).toEqual([]);
+  expect(rows.filter((row) => row.rule !== "bomMapping")).toEqual([]);
 });

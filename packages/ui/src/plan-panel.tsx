@@ -12,17 +12,17 @@ import {
   realSetsText,
   issueTallyText,
   lduFromMm,
-  lowestFreeTableNumber,
+  freeTableName,
   placedTableCounts,
   roomOriginCentredOn,
   studsText,
-  tableName,
   type HeldItemView,
   type IEditor,
   type IEditorCamera,
   type IPlanService,
   type IPlanSheetService,
   type ISheetSets,
+  type IssueSeverity,
   type IssueTally,
   type MmRect,
   type PlanIssue,
@@ -37,7 +37,7 @@ import {
   type VenueItems,
   type VenueList,
 } from "@brr/client";
-import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { memo, useId, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { downloadBlob } from "./download.ts";
 import { PrintSheets } from "./print-sheets.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
@@ -46,6 +46,7 @@ const DEFAULT_ROOM_MM = { width: 4000, depth: 3000 } as const;
 const DEFAULT_TABLE: MmRect = { x: 800, z: 800, width: 2400, depth: 1200 };
 const DEFAULT_OBSTACLE: MmRect = { x: 0, z: 0, width: 400, depth: 400 };
 const DEFAULT_AISLE: MmRect = { x: 0, z: 0, width: 1200, depth: 1200 };
+const FOLDED_PAST = 8;
 
 function CommitInput<T>({
   value,
@@ -333,6 +334,34 @@ function counted(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 
+function PlanItems({
+  list,
+  count,
+  one,
+  many,
+  children,
+}: {
+  readonly list: string;
+  readonly count: number;
+  readonly one: string;
+  readonly many: string;
+  readonly children: ReactNode;
+}) {
+  const [open, setOpen] = useState(count <= FOLDED_PAST);
+  if (count === 0) return null;
+  return (
+    <details
+      className="plan-items"
+      data-list={list}
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>{counted(count, one, many)}</summary>
+      {open && children}
+    </details>
+  );
+}
+
 function tallyClass({ errors, warnings }: IssueTally): string {
   if (errors > 0) return "plan-errors";
   return warnings > 0 ? "plan-warnings" : "plan-ok";
@@ -415,6 +444,51 @@ function FillTablesButton({
   );
 }
 
+const TableRow = memo(function TableRow({
+  planId,
+  table,
+  type,
+  studs,
+  plans,
+}: {
+  readonly planId: string;
+  readonly table: PlanTable;
+  readonly type: TableType | undefined;
+  readonly studs: string;
+  readonly plans: IPlanService;
+}) {
+  const headId = useId();
+  return (
+    <div className="plan-item" data-table={table.id} role="group" aria-labelledby={headId}>
+      <div className="plan-item-head">
+        <strong id={headId} data-table-number={table.number}>
+          {type && <span className="table-swatch" style={{ background: type.color }} />}
+          {table.number} · {table.name}
+        </strong>
+        <button
+          type="button"
+          data-action="turn-table"
+          title="Turn 90°"
+          onClick={() => plans.turnTable(planId, table.id)}
+        >
+          Turn
+        </button>
+        <button type="button" onClick={() => plans.removeTable(planId, table.id)}>
+          Remove
+        </button>
+      </div>
+      <TableFields
+        table={table}
+        typed={type !== undefined}
+        onChange={(patch) => plans.updateTable(planId, table.id, patch)}
+      />
+      <p className="plan-meta" data-table-studs={table.id}>
+        {studs}
+      </p>
+    </div>
+  );
+});
+
 function TablesEditor({
   editor,
   drawing,
@@ -442,44 +516,30 @@ function TablesEditor({
         fillGridStuds={fillGridStuds}
         tables={plan.footprint.tables.length}
       />
-      {plan.footprint.tables.map((table) => {
-        const type = plans.tableTypes().find((t) => t.id === table.typeId);
-        return (
-          <div className="plan-item" key={table.id} data-table={table.id}>
-            <div className="plan-item-head">
-              <strong data-table-number={table.number}>
-                {type && <span className="table-swatch" style={{ background: type.color }} />}
-                {table.number} · {table.name}
-              </strong>
-              <button
-                type="button"
-                data-action="turn-table"
-                title="Turn 90°"
-                onClick={() => plans.turnTable(plan.id, table.id)}
-              >
-                Turn
-              </button>
-              <button type="button" onClick={() => plans.removeTable(plan.id, table.id)}>
-                Remove
-              </button>
-            </div>
-            <TableFields
-              table={table}
-              typed={type !== undefined}
-              onChange={(patch) => plans.updateTable(plan.id, table.id, patch)}
-            />
-            <p className="plan-meta" data-table-studs={table.id}>
-              {latticeText(tops, table.id)}
-            </p>
-          </div>
-        );
-      })}
+      <PlanItems
+        key={plan.id}
+        list="tables"
+        count={plan.footprint.tables.length}
+        one="table"
+        many="tables"
+      >
+        {plan.footprint.tables.map((table) => (
+          <TableRow
+            key={table.id}
+            planId={plan.id}
+            table={table}
+            type={plans.tableTypes().find((t) => t.id === table.typeId)}
+            studs={latticeText(tops, table.id)}
+            plans={plans}
+          />
+        ))}
+      </PlanItems>
       <button
         type="button"
         data-action="add-table"
         onClick={() =>
           plans.addTable(plan.id, {
-            name: tableName(lowestFreeTableNumber(plan.footprint.tables)),
+            name: freeTableName(plan.footprint.tables),
             rect: DEFAULT_TABLE,
             heightMm: plan.footprint.tables[0]?.heightMm ?? DEFAULT_TABLE_HEIGHT_MM,
           })
@@ -555,7 +615,13 @@ function TableLibrary({
         const update = (patch: Partial<TableTypeInput>): void =>
           report(plans.updateTableType(type.id, patch));
         return (
-          <div className="plan-item" key={type.id} data-table-type={type.id}>
+          <div
+            className="plan-item"
+            key={type.id}
+            data-table-type={type.id}
+            role="group"
+            aria-label={type.name}
+          >
             <div className="plan-item-head">
               <input
                 key={type.color}
@@ -704,6 +770,7 @@ function VenueSection<L extends VenueList, T extends string>({
   items,
   title,
   noun,
+  nouns,
   newItem,
   choice,
 }: {
@@ -713,42 +780,59 @@ function VenueSection<L extends VenueList, T extends string>({
   readonly items: ReadonlyArray<VenueItems[L]>;
   readonly title: string;
   readonly noun: string;
+  readonly nouns: string;
   readonly newItem: (name: string) => VenueInput<L>;
   readonly choice?: VenueChoice<L, T>;
 }) {
+  const ids = useId();
   return (
     <section className="plan-section" aria-label={title}>
       <h3>{title}</h3>
-      {items.map((item) => (
-        <div className="plan-item" key={item.id} data-venue={list} data-venue-item={item.id}>
-          <div className="plan-item-head">
-            <strong>{item.name}</strong>
-            <button type="button" onClick={() => plans.removeVenueItem(plan.id, list, item.id)}>
-              Remove
-            </button>
-          </div>
-          <div className="plan-grid">
-            {choice && (
-              <Choice
-                name={`${item.id}-${choice.label.toLowerCase()}`}
-                label={choice.label}
-                value={choice.of(item)}
-                options={choice.options}
-                onChange={(value) =>
-                  plans.updateVenueItem(plan.id, list, item.id, choice.patch(value))
+      <PlanItems
+        key={plan.id}
+        list={list}
+        count={items.length}
+        one={noun.toLowerCase()}
+        many={nouns}
+      >
+        {items.map((item) => (
+          <div
+            className="plan-item"
+            key={item.id}
+            data-venue={list}
+            data-venue-item={item.id}
+            role="group"
+            aria-labelledby={`${ids}-${item.id}`}
+          >
+            <div className="plan-item-head">
+              <strong id={`${ids}-${item.id}`}>{item.name}</strong>
+              <button type="button" onClick={() => plans.removeVenueItem(plan.id, list, item.id)}>
+                Remove
+              </button>
+            </div>
+            <div className="plan-grid">
+              {choice && (
+                <Choice
+                  name={`${item.id}-${choice.label.toLowerCase()}`}
+                  label={choice.label}
+                  value={choice.of(item)}
+                  options={choice.options}
+                  onChange={(value) =>
+                    plans.updateVenueItem(plan.id, list, item.id, choice.patch(value))
+                  }
+                />
+              )}
+              <RectFields
+                prefix={item.id}
+                rect={item.rect}
+                onChange={(rect) =>
+                  plans.updateVenueItem<VenueList>(plan.id, list, item.id, { rect })
                 }
               />
-            )}
-            <RectFields
-              prefix={item.id}
-              rect={item.rect}
-              onChange={(rect) =>
-                plans.updateVenueItem<VenueList>(plan.id, list, item.id, { rect })
-              }
-            />
+            </div>
           </div>
-        </div>
-      ))}
+        ))}
+      </PlanItems>
       <button
         type="button"
         data-action={`add-${list}`}
@@ -777,6 +861,7 @@ function VenueEditors({
         items={rooms}
         title="Rooms"
         noun="Room"
+        nouns="rooms"
         newItem={(name) => ({ name, rect: { x: 0, z: 0, width: roomWidthMm, depth: roomDepthMm } })}
       />
       <VenueSection
@@ -786,6 +871,7 @@ function VenueEditors({
         items={obstacles}
         title="Obstacles"
         noun="Obstacle"
+        nouns="obstacles"
         newItem={(name) => ({ name, rect: DEFAULT_OBSTACLE, kind: UNSTATED_OBSTACLE_KIND })}
         choice={{
           label: "Kind",
@@ -801,6 +887,7 @@ function VenueEditors({
         items={aisles}
         title="Aisles"
         noun="Aisle"
+        nouns="aisles"
         newItem={(name) => ({ name, rect: DEFAULT_AISLE, side: "crew" as const })}
         choice={{
           label: "Side",
@@ -828,6 +915,7 @@ const PLAN_CHECKS = {
   bomMapping: "Parts have catalog ids",
   realElements: "Real elements",
   realElementsUnverifiable: "Real elements checked",
+  unloaded: "Every placement loaded",
   trackOpenEnd: "No open track ends",
   trackJoin: "Track joins exactly",
   trackUnverified: "Track poses verified",
@@ -862,32 +950,168 @@ function verdictText(plans: IPlanService, planId: string, tally: IssueTally): st
   return issueTallyText(tally);
 }
 
+type ShowPlacements = (placements: PlanIssue["placements"]) => void;
+type IssueGroup = NonNullable<PlanIssue["group"]>;
+
+type IssueEntry =
+  | { readonly kind: "single"; readonly issue: PlanIssue }
+  | { readonly kind: "group"; readonly group: IssueGroup; readonly issues: PlanIssue[] };
+
+function issueEntries(issues: ReadonlyArray<PlanIssue>): ReadonlyArray<IssueEntry> {
+  const singles: IssueEntry[] = [];
+  const groups = new Map<string, { readonly group: IssueGroup; readonly issues: PlanIssue[] }>();
+  for (const issue of issues) {
+    const { group } = issue;
+    if (group === undefined) {
+      singles.push({ kind: "single", issue });
+      continue;
+    }
+    const members = groups.get(group.id);
+    if (members) members.issues.push(issue);
+    else groups.set(group.id, { group, issues: [issue] });
+  }
+  const grouped = [...groups.values()]
+    .toSorted((a, b) => a.group.order - b.group.order)
+    .map(({ group, issues: members }): IssueEntry => ({ kind: "group", group, issues: members }));
+  return [...singles, ...grouped];
+}
+
+function placementsText(count: number): string {
+  return `${count} ${count === 1 ? "placement" : "placements"}`;
+}
+
+const SEVERITY_WORDS: Readonly<Record<IssueSeverity, string>> = {
+  error: "Error",
+  warning: "Warning",
+};
+
+function SeverityMark({ severity }: { readonly severity: IssueSeverity }) {
+  switch (severity) {
+    case "error":
+      return (
+        <svg className="plan-severity-mark" viewBox="0 0 16 16" aria-hidden="true">
+          <circle cx="8" cy="8" r="7" />
+          <path d="M5.5 5.5l5 5m0-5l-5 5" />
+        </svg>
+      );
+    case "warning":
+      return (
+        <svg className="plan-severity-mark" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M8 1 15.5 14.5H.5z" />
+          <path d="M8 6v4.5m0 1.75v.5" />
+        </svg>
+      );
+    default: {
+      const unhandled: never = severity;
+      throw new Error(`unhandled issue severity ${String(unhandled)}`);
+    }
+  }
+}
+
+function SeverityTag({ severity }: { readonly severity: IssueSeverity }) {
+  return (
+    <span className="plan-severity" data-severity={severity}>
+      <SeverityMark severity={severity} />
+      {SEVERITY_WORDS[severity]}
+    </span>
+  );
+}
+
+function worstSeverity(issues: ReadonlyArray<PlanIssue>): IssueSeverity {
+  return issues.some((issue) => issue.severity === "error") ? "error" : "warning";
+}
+
+function IssueRow({
+  issue,
+  onShow,
+}: {
+  readonly issue: PlanIssue;
+  readonly onShow: ShowPlacements;
+}) {
+  const text = (
+    <>
+      <SeverityTag severity={issue.severity} /> {issue.message}
+    </>
+  );
+  return (
+    <li data-rule={issue.rule} data-severity={issue.severity}>
+      {issue.placements.length === 0 ? (
+        <span className="plan-issue">{text}</span>
+      ) : (
+        <button
+          type="button"
+          className="plan-issue"
+          title="Select and frame"
+          onClick={() => onShow(issue.placements)}
+        >
+          {text}
+        </button>
+      )}
+    </li>
+  );
+}
+
+function IssueGroupRow({
+  group,
+  issues,
+  onShow,
+}: {
+  readonly group: IssueGroup;
+  readonly issues: ReadonlyArray<PlanIssue>;
+  readonly onShow: ShowPlacements;
+}) {
+  const [open, setOpen] = useState(false);
+  const [first] = issues;
+  const severity = worstSeverity(issues);
+  return (
+    <li
+      data-rule={first?.rule}
+      data-severity={severity}
+      data-issue-group={group.label}
+      data-issue-group-count={issues.length}
+    >
+      <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+        <summary>
+          <SeverityTag severity={severity} /> {group.label} · {placementsText(issues.length)}
+        </summary>
+        {open && (
+          <>
+            <button
+              type="button"
+              className="plan-issue"
+              onClick={() => onShow(issues.flatMap((issue) => issue.placements))}
+            >
+              Select and frame all {issues.length}
+            </button>
+            <ul className="plan-issues">
+              {issues.map((issue, i) => (
+                <IssueRow key={i} issue={issue} onShow={onShow} />
+              ))}
+            </ul>
+          </>
+        )}
+      </details>
+    </li>
+  );
+}
+
 function IssueRows({
   issues,
   onShow,
 }: {
   readonly issues: ReadonlyArray<PlanIssue>;
-  readonly onShow: (issue: PlanIssue) => void;
+  readonly onShow: ShowPlacements;
 }) {
   if (issues.length === 0) return null;
   return (
     <ul className="plan-issues">
-      {issues.map((issue, i) => (
-        <li key={i} data-rule={issue.rule} data-severity={issue.severity}>
-          {issue.placements.length === 0 ? (
-            <span className="plan-issue">{issue.message}</span>
-          ) : (
-            <button
-              type="button"
-              className="plan-issue"
-              title="Select and frame"
-              onClick={() => onShow(issue)}
-            >
-              {issue.message}
-            </button>
-          )}
-        </li>
-      ))}
+      {issueEntries(issues).map((entry, i) =>
+        entry.kind === "single" ? (
+          <IssueRow key={i} issue={entry.issue} onShow={onShow} />
+        ) : (
+          <IssueGroupRow key={i} group={entry.group} issues={entry.issues} onShow={onShow} />
+        ),
+      )}
     </ul>
   );
 }
@@ -922,8 +1146,8 @@ function PlanChecks({
   const customParts = plans.customParts(planId);
   const realSets = realSetsText(plans.realSets(planId));
   const byRule: IssuesByRule = Map.groupBy(issues, (issue) => issue.rule);
-  const show = (issue: PlanIssue): void => {
-    editor.selectPlacements(issue.placements);
+  const show: ShowPlacements = (placements) => {
+    editor.selectPlacements(placements);
     const selection = editor.snapshot().selection;
     if (selection) camera.focus(selection.box);
   };
@@ -1061,6 +1285,12 @@ function ActivePlan({
       <p className="plan-meta">
         {counted(plans.insideCount(plan.id), "placement", "placements")} in this plan ·{" "}
         {plans.sandboxCount()} in the sandbox
+        {plans.unloadedCount(plan.id) > 0 && (
+          <span className="plan-errors" data-unloaded={plans.unloadedCount(plan.id)}>
+            {" "}
+            · {plans.unloadedCount(plan.id)} not loaded
+          </span>
+        )}
       </p>
       <div className="plan-actions">
         <button type="button" data-action="view-plan" onClick={() => camera.viewPlan(plan.id)}>
@@ -1070,6 +1300,7 @@ function ActivePlan({
           Delete plan
         </button>
       </div>
+      <PlanChecks camera={camera} editor={editor} plans={plans} planId={plan.id} />
       <PlanEdits readOnly={readOnly}>
         <TableLibrary editor={editor} plans={plans} planId={plan.id} armedType={armedType} />
         <TablesEditor
@@ -1084,7 +1315,6 @@ function ActivePlan({
         <VenueEditors plan={plan} plans={plans} />
       </PlanEdits>
       <PrintSheets editor={editor} sheets={sheets} sheetSets={sheetSets} plan={plan} />
-      <PlanChecks camera={camera} editor={editor} plans={plans} planId={plan.id} />
     </>
   );
 }
@@ -1120,7 +1350,7 @@ function PlanFiles({
       });
   };
   return (
-    <div className="plan-actions" aria-label="Plan files">
+    <div className="plan-actions" role="group" aria-label="Plan files">
       {plan && (
         <button
           type="button"
@@ -1201,6 +1431,7 @@ export function PlanPanel({
       </summary>
       {regions.length > 1 && (
         <select
+          aria-label="Active plan"
           value={activePlanId ?? ""}
           onChange={(event) => plans.activatePlan(event.target.value)}
         >

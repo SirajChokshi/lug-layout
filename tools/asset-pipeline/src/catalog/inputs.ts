@@ -3,12 +3,13 @@ import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { catalogSourceDirectory, type CatalogLock } from "../fetch-ldraw.ts";
+import { ldconfigColors } from "../ldraw/ldconfig-colors.ts";
 import { normalizeReference } from "../ldraw/parse.ts";
 import { readGzipCsv, readGzipCsvWhere, type CsvRecord } from "./csv.ts";
 import { reachedInventories, type InventoryTables } from "./set-inventory.ts";
 import type { CompositionPins } from "./assembly-compositions.ts";
 import { readTarGz } from "./tar.ts";
-import { ALPHA_OPAQUE, type CatalogSourceUse, type CrosswalkSourcePin } from "@brr/schema/bundle";
+import type { CatalogSourceUse, CrosswalkSourcePin } from "@brr/schema/bundle";
 import type {
   ApiColor,
   ApiPart,
@@ -240,21 +241,7 @@ async function ldrawPartFacts(
   );
 }
 
-export function ldconfigColors(
-  source: string,
-): Array<{ code: number; name: string; alpha: number }> {
-  return source.split(/\r?\n/u).flatMap((line) => {
-    const tokens = line.trim().split(/\s+/u);
-    if (tokens[0] !== "0" || tokens[1] !== "!COLOUR") return [];
-    const name = tokens[2];
-    const code = Number(tokens[tokens.indexOf("CODE") + 1]);
-    const alphaAt = tokens.indexOf("ALPHA");
-    const alpha = alphaAt < 0 ? ALPHA_OPAQUE : Number(tokens[alphaAt + 1]);
-    return name !== undefined && Number.isInteger(code) ? [{ code, name, alpha }] : [];
-  });
-}
-
-function ldrawArchivePath(lock: CatalogLock, catalogRoot: string, pin: LdrawPin): string {
+export function ldrawArchivePath(lock: CatalogLock, catalogRoot: string, pin: LdrawPin): string {
   const archive = lock[LDRAW_ARCHIVE_SOURCE];
   if (archive?.source.repo !== pin.repo || archive.source.commit !== pin.commit) {
     throw new Error(
