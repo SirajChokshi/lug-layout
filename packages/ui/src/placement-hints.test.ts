@@ -1,5 +1,4 @@
 import {
-  NO_TABLE_WARNINGS,
   EDITOR,
   HOTBAR,
   mainThreadModules,
@@ -115,7 +114,7 @@ function placing(
       refusal: hovered.accepted ? null : refusalOf(hovered.hit),
       waiting,
       placement: hovered,
-      tables: NO_TABLE_WARNINGS,
+      plan: [],
     },
   };
 }

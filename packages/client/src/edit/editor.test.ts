@@ -15650,6 +15650,134 @@ const MY_COTTAGE = [
   "",
 ].join("\n");
 
+it("warns while a user's own cottage is held over a table edge just as the plan does once it lands, in amber on the hint, the chip and the ghost, as for any placement that lands with a warning: 8 mm over when a stud hangs off, off the tables past the edge, nothing and green over the middle, and red for a cottage held onto the placed one", async () => {
+  const { editor, backend, frame, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  plans.updatePlan(planId, { roomWidthMm: 2048, roomDepthMm: 2048 });
+  await editor.importModelFile({
+    name: "my-cottage.ldr",
+    bytes: new TextEncoder().encode(MY_COTTAGE),
+  });
+  await chosen(editor, editor.snapshot().modelImport?.item ?? "");
+  const heldAt = async (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    const hover = await settledHover(editor, frame);
+    return {
+      at: [hover?.placement?.pose.x, hover?.placement?.pose.z],
+      plan: hover?.plan,
+      tone: toolHints(editor.snapshot()).tone,
+      chip: placementFeedback(editor.snapshot())?.tone,
+      ghost: backend.verdict?.tone,
+    };
+  };
+  const middle = await heldAt(0, 0);
+  const pastTheEdge = await heldAt(800, 0);
+  const oneStudOver = await heldAt(500, 0);
+  editor.click(0, 0, 0);
+  await supportChecked(editor);
+  const placed = plans
+    .issues(planId)
+    .filter((issue) => issue.rule === "fit")
+    .map((issue) => ({ overhangMm: issue.overhangMm, offTables: issue.entirelyOffTables }));
+  await heldAt(0, 0);
+  const ontoThePlacedOne = await heldAt(500, 0);
+
+  const { tone, chip, ghost } = ontoThePlacedOne;
+
+  expect({ middle, pastTheEdge, oneStudOver, placed, refused: { tone, chip, ghost } }).toEqual({
+    middle: { at: [0, 0], plan: [], tone: "place", chip: "fits", ghost: "fits" },
+    pastTheEdge: {
+      at: [800, 0],
+      plan: [{ kind: "offTables" }],
+      tone: "caution",
+      chip: "warns",
+      ghost: "warns",
+    },
+    oneStudOver: {
+      at: [500, 0],
+      plan: [{ kind: "overhang", mm: 8 }],
+      tone: "caution",
+      chip: "warns",
+      ghost: "warns",
+    },
+    placed: [{ overhangMm: 8, offTables: false }],
+    refused: { tone: "warn", chip: "refused", ghost: "refused" },
+  });
+}, 120_000);
+
+const HELD_HINT_RULES: ReadonlySet<string> = new Set(["fit", "seam", "reach", "crossesRegion"]);
+
+async function heldThenPlaced(name: string, parts: ReadonlyArray<string>, x: number) {
+  const { editor, backend, frame, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  plans.updatePlan(planId, { roomWidthMm: 2048, roomDepthMm: 2048 });
+  await chosen(editor, await importUserFile(editor, name, userRoadFile(name, parts)));
+  backend.aim(x, 0);
+  editor.pointerMove(0, 0);
+  const hover = await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+  await supportChecked(editor);
+  return {
+    heldAt: hover?.placement?.pose.x,
+    held: hover?.plan,
+    placed: plans
+      .issues(planId)
+      .filter((issue) => HELD_HINT_RULES.has(issue.rule))
+      .map((issue) => issue.message),
+  };
+}
+
+it("gives a user's MILS module whose track reaches past its baseplate the same verdict held as placed: the track hanging past the table edge isn't the module overhanging", async () => {
+  const atTheEdge = await heldThenPlaced(
+    "my-mils-module.ldr",
+    [
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+      "1 16 -140 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 180 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    ],
+    320,
+  );
+
+  expect(atTheEdge).toEqual({ heldAt: 320, held: [], placed: [] });
+}, 120_000);
+
+it("states an overhang that isn't a whole millimetre the same while held as the plan row does once placed", async () => {
+  const oneLduOff = await heldThenPlaced(
+    "my-cottage-with-a-step.ldr",
+    [
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3867.dat",
+      "1 15 -40 -24 -60 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 171 -8 0 1 0 0 0 1 0 0 0 1 3024.dat",
+    ],
+    480,
+  );
+
+  expect(oneLduOff).toEqual({
+    heldAt: 480,
+    held: [{ kind: "overhang", mm: 8.4 }],
+    placed: [expect.stringContaining("reaches 8.4 mm past the nearest table edge")],
+  });
+}, 120_000);
+
 function sheetTexts(svg: string): string[] {
   return [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/gu)].map((match) =>
     (match[1] ?? "").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&"),

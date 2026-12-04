@@ -1,7 +1,6 @@
 import { STUD_LDU } from "@brr/math";
 import type { GhostVerdict, WorldBox } from "@brr/render";
 import type { FillView } from "./fill-tool.ts";
-import type { TableWarnings } from "./held-table-check.ts";
 import {
   effectivePlacementMode,
   magnetMove,
@@ -19,6 +18,7 @@ import {
   type PlacementMode,
   type SectionProfile,
 } from "./placement-hover.ts";
+import { NO_HELD_PLAN_HINTS, heldPlanText, type HeldPlanHint } from "./held-plan-hint.ts";
 import { studsText } from "./size-labels.ts";
 
 export type PlacementTone = "fits" | "mates" | "warns" | "refused" | "pending" | "waiting";
@@ -44,8 +44,7 @@ export type PlacementLineKind =
   | "track"
   | "turn"
   | "rails"
-  | "tables"
-  | "seam"
+  | "plan"
   | "road"
   | "road-issue";
 
@@ -65,16 +64,12 @@ export interface PlacementHoverInput {
   readonly refusal: string | null;
   readonly waiting?: string | null;
   readonly placement: PlacementHover | null;
-  readonly tables?: TableWarnings;
+  readonly plan?: ReadonlyArray<HeldPlanHint>;
 }
 
 export type PlacementGestureView =
   | { readonly kind: "box" }
-  | {
-      readonly kind: "move" | "paste" | "train";
-      readonly refusal: string | null;
-      readonly tables?: TableWarnings;
-    };
+  | { readonly kind: "move" | "paste" | "train"; readonly refusal: string | null };
 
 type HeldGroupGesture = Extract<
   PlacementGestureView,
@@ -155,21 +150,8 @@ function chosenMode(view: PlacementView): PlacementMode {
 
 function groupFeedback(view: PlacementView, group: HeldGroupGesture): PlacementFeedback {
   const mode = chosenMode(view);
-  if (group.refusal !== null) {
-    return { tone: "refused", mode, lines: [line("refusal", group.refusal)] };
-  }
-  const lines = tableLines(group.tables);
-  return { tone: "fits", mode, lines: lines.length === 0 ? NO_LINES : lines };
-}
-
-export const WOULD_OVERHANG_TABLES = "Would overhang the tables";
-export const WOULD_CROSS_SEAM = "Would stand across a seam";
-
-function tableLines(tables: TableWarnings | undefined): PlacementLine[] {
-  const lines: PlacementLine[] = [];
-  if (tables?.offTables) lines.push(line("tables", WOULD_OVERHANG_TABLES));
-  if (tables?.acrossSeam) lines.push(line("seam", WOULD_CROSS_SEAM));
-  return lines;
+  if (group.refusal === null) return { tone: "fits", mode, lines: NO_LINES };
+  return { tone: "refused", mode, lines: [line("refusal", group.refusal)] };
 }
 
 function shownMode(view: PlacementView): PlacementMode {
@@ -450,7 +432,6 @@ function placementLines(hover: PlacementHoverInput, placement: PlacementHover): 
         line("lift", `Lands ${plates(placement.pose.yPlates)} up${on ? ` on ${on}` : ""}`),
       );
     }
-    lines.push(...tableLines(hover.tables));
   }
   if (turnToSnap(placement)) {
     const { turnMates } = placement;
@@ -477,7 +458,12 @@ function heldTone(view: PlacementView, hover: PlacementHoverInput): PlacementTon
   if (view.pendingItem !== null) return "waiting";
   const tone = placementTone(hover);
   const placeable = tone === "fits" || tone === "mates";
-  return placeable && roadNeedsAttention(view.snap?.partners ?? NO_PARTNERS) ? "warns" : tone;
+  return placeable && needsAttention(view, hover) ? "warns" : tone;
+}
+
+function needsAttention(view: PlacementView, hover: PlacementHoverInput): boolean {
+  const planWarns = (hover.plan ?? NO_HELD_PLAN_HINTS).length > 0;
+  return planWarns || roadNeedsAttention(view.snap?.partners ?? NO_PARTNERS);
 }
 
 const NO_PARTNERS: ReadonlyArray<RoadPartnerInput> = [];
@@ -607,6 +593,10 @@ function feedbackOf(view: PlacementView): PlacementFeedback | null {
   const tone = heldTone(view, hover);
   const lines = heldLines(hover, tone);
   if (tone === "fits" || tone === "mates" || tone === "warns") lines.push(...roadLines(view));
+  const plan = hover.plan ?? NO_HELD_PLAN_HINTS;
+  if (tone !== "refused" && tone !== "pending" && plan.length > 0) {
+    lines.push(line("plan", heldPlanText(plan)));
+  }
   const vehicleIssue = view.heldVehicleIssue ?? null;
   if (vehicleIssue !== null) lines.push(line("rails", `Won't run on the rails: ${vehicleIssue}`));
   const queued = view.queuedPlacement;

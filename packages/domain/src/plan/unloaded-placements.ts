@@ -25,6 +25,7 @@ export function unloadedIssue(point: UnloadedPoint): PlanIssue {
     placements: [],
     message: `${point.label} couldn't be loaded, so it isn't drawn, checked or counted.`,
     overhangMm: 0,
+    overhangShownMm: 0,
     nearestTableMm: 0,
     entirelyOffTables: false,
     offTableMm2: 0,

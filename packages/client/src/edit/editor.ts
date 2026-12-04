@@ -154,6 +154,8 @@ import {
   type IBomSource,
 } from "../bom/bom-service.ts";
 import { ShoppingListBuilder, type ShoppingList } from "../bom/shopping-list.ts";
+import { HeldPlanCheck } from "./held-plan-check.ts";
+import { NO_HELD_PLAN_HINTS, type HeldPlanHint } from "./held-plan-hint.ts";
 import type { IPlanSheetSource, PlanSheetShapes } from "../plan/plan-sheet-service.ts";
 import { dumpPlacements, type PlacementDump } from "../scene/placements.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
@@ -272,6 +274,7 @@ import {
   posedBox,
   posedSeatsStudAt,
   writePosedPartBoxes,
+  type CarriedTrackSource,
   type PlacedModel,
   type RebuildReport,
   type StudTotals,
@@ -279,12 +282,6 @@ import {
 } from "./placed-chunks.ts";
 import { modelKey, pieceKey, trainKey, withActivePlan } from "./kept-selection.ts";
 import type { Placeable } from "./placeable.ts";
-import {
-  HeldTableCheck,
-  NO_TABLE_WARNINGS,
-  type HeldPose,
-  type TableWarnings,
-} from "./held-table-check.ts";
 import {
   AssistSession,
   type AssistFrameOutcome,
@@ -470,7 +467,6 @@ export type GestureView =
       readonly refusal: string | null;
       readonly opensJoins: number;
       readonly trackJoins: number;
-      readonly tables: TableWarnings;
     } & SelectionTally)
   | ({
       readonly kind: "train";
@@ -613,7 +609,7 @@ export interface HoverView {
   readonly onRails: boolean;
   readonly couples: CouplingView | null;
   readonly placement: PlacementHover | null;
-  readonly tables: TableWarnings;
+  readonly plan: ReadonlyArray<HeldPlanHint>;
 }
 
 export interface PlaceableCoverView {
@@ -1976,6 +1972,11 @@ export class Editor implements IEditor, IEditedWorld {
   };
   private world = new World();
   private consists = new ConsistLayout();
+  private readonly carriedTrack: CarriedTrackSource = (placeable, at) =>
+    this.trackWorld.carriedTrackAt(placeable, at);
+  private readonly heldPlan = new HeldPlanCheck(this.carriedTrack, (placeable) =>
+    this.trackWorld.carriedInstances(placeable),
+  );
   private history: EditHistory;
   private groupTable = GroupTable.empty;
   private unresolved: ReadonlyArray<PlacementRecordV2> = [];
@@ -2059,6 +2060,7 @@ export class Editor implements IEditor, IEditedWorld {
     hovered: boolean;
     refusal: string | null;
     placement: PlacementHover | null;
+    plan: ReadonlyArray<HeldPlanHint>;
     grouped: boolean;
     groupRefusal: string | null;
     filling: boolean;
@@ -2070,6 +2072,7 @@ export class Editor implements IEditor, IEditedWorld {
     hovered: false,
     refusal: null,
     placement: null,
+    plan: NO_HELD_PLAN_HINTS,
     grouped: false,
     groupRefusal: null,
     filling: false,
@@ -2184,10 +2187,6 @@ export class Editor implements IEditor, IEditedWorld {
   private reportedPlans: PlanState;
   private readonly frameSnap: FrameSnap;
   private readonly heldSides: HeldSides;
-  private readonly tableCheck = new HeldTableCheck(
-    () => this.plans.tableRegions(),
-    (placeable, pose) => this.trackWorld.carriedTrackAt(placeable, pose),
-  );
   private notRunningAt = -1;
   private readonly frameVariants = new FrameVariants({
     build: (source, offset) => this.session.addFrameVariant(source, offset),
@@ -2241,9 +2240,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.frameSnap = new FrameSnap(mating);
     this.heldSides = new HeldSides(mating);
     this.history = new EditHistory(this.world, this.consists, annotations, this.layerLocks);
-    this.placed = new PlacedChunks(backend, plan, (placeable, handle) =>
-      this.trackWorld.carriedTrackAt(placeable, handle),
-    );
+    this.placed = new PlacedChunks(backend, plan, this.carriedTrack);
     this.facts = new PlanFacts(
       this.placed,
       search,
@@ -2394,6 +2391,7 @@ export class Editor implements IEditor, IEditedWorld {
     const hovered = hover !== null;
     const refusal = hover?.refusal ?? null;
     const placement = hover?.placement ?? null;
+    const plan = hover?.plan ?? NO_HELD_PLAN_HINTS;
     const grouped = gesture !== null && gesture.kind !== "box";
     const groupRefusal = gesture !== null && gesture.kind !== "box" ? gesture.refusal : null;
     const filling = fillDraft !== null;
@@ -2403,6 +2401,7 @@ export class Editor implements IEditor, IEditedWorld {
       shown.hovered === hovered &&
       shown.refusal === refusal &&
       shown.placement === placement &&
+      shown.plan === plan &&
       shown.grouped === grouped &&
       shown.groupRefusal === groupRefusal &&
       shown.filling === filling &&
@@ -2416,6 +2415,7 @@ export class Editor implements IEditor, IEditedWorld {
     shown.hovered = hovered;
     shown.refusal = refusal;
     shown.placement = placement;
+    shown.plan = plan;
     shown.grouped = grouped;
     shown.groupRefusal = groupRefusal;
     shown.filling = filling;
@@ -4565,7 +4565,7 @@ export class Editor implements IEditor, IEditedWorld {
     const { placement } = this.assist;
     const couples =
       aim?.kind === "couple" ? { end: aim.end, train: this.trainLabelOf(aim.holder.pose) } : null;
-    const tables = this.heldTableWarnings(placement, onRails);
+    const plan = onRails ? NO_HELD_PLAN_HINTS : this.heldPlanHints(yPlates);
     const shown = this.state.hover;
     if (
       shown !== null &&
@@ -4578,7 +4578,7 @@ export class Editor implements IEditor, IEditedWorld {
       shown.couples?.end === couples?.end &&
       shown.couples?.train === couples?.train &&
       shown.placement === placement &&
-      shown.tables === tables
+      shown.plan === plan
     ) {
       return shown;
     }
@@ -4591,16 +4591,22 @@ export class Editor implements IEditor, IEditedWorld {
       onRails,
       couples,
       placement,
-      tables,
+      plan,
     };
   }
 
-  private heldTableWarnings(placement: PlacementHover | null, onRails: boolean): TableWarnings {
-    const held = this.active;
-    if (onRails || held === null || placement === null || !placement.accepted) {
-      return NO_TABLE_WARNINGS;
-    }
-    return this.tableCheck.of(held, placement.pose);
+  private heldPlanHints(yPlates: number): ReadonlyArray<HeldPlanHint> {
+    const placeable = this.active;
+    if (placeable === null || this.state.mode !== "place") return NO_HELD_PLAN_HINTS;
+    const pose = this.assist.placement?.pose ?? this.cursorPose();
+    return this.heldPlan.hintsFor(
+      placeable,
+      pose.x,
+      pose.z,
+      yPlates,
+      pose.rot,
+      this.plans.tableRegions(),
+    );
   }
 
   private roadReadout(): RoadSnapView | null {
@@ -7222,18 +7228,7 @@ export class Editor implements IEditor, IEditedWorld {
       refusal: placement?.refusal?.reason ?? null,
       opensJoins: placement === null ? 0 : this.opensJoins(held, placement),
       trackJoins,
-      tables: placement === null ? NO_TABLE_WARNINGS : this.groupTableWarnings(held, placement),
     };
-  }
-
-  private groupTableWarnings(held: HeldGroup, placement: GroupPlacement): TableWarnings {
-    if (placement.refusal !== null) return NO_TABLE_WARNINGS;
-    const models: Array<{ readonly placeable: Placeable; readonly pose: HeldPose }> = [];
-    held.models.forEach(({ placeable }, member) => {
-      const pose = placement.modelPoses[member];
-      if (pose) models.push({ placeable, pose });
-    });
-    return models.length === 0 ? NO_TABLE_WARNINGS : this.tableCheck.ofAll(models);
   }
 
   private opensJoins(held: HeldGroup, placement: GroupPlacement): number {
