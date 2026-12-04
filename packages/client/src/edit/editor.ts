@@ -4157,7 +4157,16 @@ export class Editor implements IEditor, IEditedWorld {
     this.betweenFrames.frame(startMs);
     this.assistFrame(startMs);
     this.loopScanFrame(startMs);
+    this.facingFrame();
   };
+
+  private facingFrame(): void {
+    const shown = this.state.hover;
+    if (shown === null || shown.streetFacing === null) return;
+    const facing = this.heldStreetFacing(shown.placement?.pose.rot ?? this.placeRot);
+    if (facing === shown.streetFacing) return;
+    this.update({ hover: { ...shown, streetFacing: facing } });
+  }
 
   private loopScanFrame(startMs: number): void {
     if (this.state.mode !== "track") return;
