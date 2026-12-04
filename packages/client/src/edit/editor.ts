@@ -113,6 +113,9 @@ import {
   PLAN_SCENE_BACKEND,
   PROJECTION_FLOATS,
   RAY_FLOATS,
+  RAY_NDC_FLOATS,
+  RAY_NDC_X,
+  RAY_NDC_Y,
   SCENE_BACKEND,
   type BackendInfo,
   type EdgeMarker,
@@ -1346,10 +1349,6 @@ const KEPT_REACH = 3;
 const KEPT_REVISION = 4;
 const KEPT_LOADED = 5;
 const KEPT_AIM_SLOTS = 6;
-const SIDE_FROM_NDC_X = 0;
-const SIDE_FROM_PX = 1;
-const SIDE_FROM_WIDTH = 2;
-const SIDE_FROM_SLOTS = 3;
 
 interface KeptHeldAim {
   models: ReadonlyArray<ModelMember> | null;
@@ -2089,8 +2088,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly surface = new Float64Array(3);
   private readonly topFaceShift = new Float64Array(2);
   private readonly sideRay = new Float64Array(6);
-  private readonly sideNdcFrom = new Float64Array(SIDE_FROM_SLOTS);
-  private keptSideNdcX: number | null = null;
+  private readonly sideRayNdc = new Float64Array(RAY_NDC_FLOATS);
   private readonly tilePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
   private readonly tileChoice = placementChoice();
   private readonly groupChoice = placementChoice();
@@ -4444,30 +4442,17 @@ export class Editor implements IEditor, IEditedWorld {
   private screenReachLdu(px: number, planeY: number): number {
     const widthPx = this.canvas?.clientWidth ?? 0;
     if (widthPx <= 0) return 0;
+    const sideNdc = this.sideRayNdc;
+    sideNdc[RAY_NDC_X] = this.pointerNdcX + (NDC_SPAN * px) / widthPx;
+    sideNdc[RAY_NDC_Y] = this.pointerNdcY;
     const side = this.sideRay;
-    this.backend.rayThrough(this.sideNdcX(px, widthPx), this.pointerNdcY, side);
+    this.backend.rayThroughNdc(sideNdc, side);
     const directionY = side[4] ?? 0;
     if (directionY >= 0) return Number.POSITIVE_INFINITY;
     const t = (planeY - (side[1] ?? 0)) / directionY;
     const dx = (side[0] ?? 0) + (side[3] ?? 0) * t - this.hitX;
     const dz = (side[2] ?? 0) + (side[5] ?? 0) * t - this.hitZ;
     return planeHypot(dx, dz);
-  }
-
-  private sideNdcX(px: number, widthPx: number): number {
-    const from = this.sideNdcFrom;
-    if (
-      this.keptSideNdcX === null ||
-      from[SIDE_FROM_NDC_X] !== this.pointerNdcX ||
-      from[SIDE_FROM_PX] !== px ||
-      from[SIDE_FROM_WIDTH] !== widthPx
-    ) {
-      from[SIDE_FROM_NDC_X] = this.pointerNdcX;
-      from[SIDE_FROM_PX] = px;
-      from[SIDE_FROM_WIDTH] = widthPx;
-      this.keptSideNdcX = this.pointerNdcX + (NDC_SPAN * px) / widthPx;
-    }
-    return this.keptSideNdcX;
   }
 
   private aimPick(rot: number, turns: number, mode: PlacementMode): void {

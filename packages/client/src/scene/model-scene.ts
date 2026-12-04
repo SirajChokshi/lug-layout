@@ -1,6 +1,12 @@
 import type { BundleLod, NotDrawnSection } from "@brr/schema/bundle";
 import { PART_BUNDLE_LOADER, type IPartBundleLoader } from "@brr/catalog";
-import { INSTANCE_MATRIX_FLOATS, SCENE_BACKEND, type ISceneBackend } from "@brr/render";
+import {
+  INSTANCE_MATRIX_FLOATS,
+  SCENE_BACKEND,
+  VIEW_FLOATS,
+  writePerspectiveView,
+  type ISceneBackend,
+} from "@brr/render";
 import { BomCounter } from "@brr/domain";
 import { inject, injectable } from "inversify";
 import { chunkKey } from "@brr/math";
@@ -53,6 +59,7 @@ interface LoadedModel {
 
 @injectable()
 export class ModelScene implements IModelScene {
+  private readonly cameraView = new Float64Array(VIEW_FLOATS);
   private modelName = "";
   private view: ModelView = "orbit";
   private camera: ModelCamera = { distanceLdu: null, zoom: false };
@@ -203,12 +210,15 @@ export class ModelScene implements IModelScene {
   setCamera(t: number): void {
     if (this.view === "top") {
       this.backend.setView(
-        this.centreX,
-        this.centreY + this.radius * TOP_VIEW_DISTANCE_FACTOR,
-        this.centreZ + TOP_VIEW_TILT_LDU,
-        this.centreX,
-        this.centreY,
-        this.centreZ,
+        writePerspectiveView(
+          this.cameraView,
+          this.centreX,
+          this.centreY + this.radius * TOP_VIEW_DISTANCE_FACTOR,
+          this.centreZ + TOP_VIEW_TILT_LDU,
+          this.centreX,
+          this.centreY,
+          this.centreZ,
+        ),
       );
       return;
     }
@@ -218,12 +228,15 @@ export class ModelScene implements IModelScene {
       ? this.zoomDistance(t)
       : (this.camera.distanceLdu ?? this.radius * ORBIT_DISTANCE_FACTOR);
     this.backend.setView(
-      this.centreX + distance * Math.cos(angle),
-      this.centreY + (this.view === "below" ? -1 : 1) * distance * ELEVATION_PER_DISTANCE,
-      this.centreZ + distance * Math.sin(angle),
-      this.centreX,
-      this.centreY,
-      this.centreZ,
+      writePerspectiveView(
+        this.cameraView,
+        this.centreX + distance * Math.cos(angle),
+        this.centreY + (this.view === "below" ? -1 : 1) * distance * ELEVATION_PER_DISTANCE,
+        this.centreZ + distance * Math.sin(angle),
+        this.centreX,
+        this.centreY,
+        this.centreZ,
+      ),
     );
   }
 }

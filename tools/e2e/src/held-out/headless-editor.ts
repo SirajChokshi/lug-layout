@@ -27,6 +27,8 @@ import {
   type StudioSourceRequest,
 } from "@brr/import";
 import {
+  RAY_NDC_X,
+  RAY_NDC_Y,
   SCENE_BACKEND,
   type BackendInfo,
   type BufferMemory,
@@ -141,6 +143,10 @@ export class AimedBackend implements ISceneBackend {
       -1,
       0,
     ]);
+  }
+
+  rayThroughNdc(ndc: Float64Array, out: Float64Array): void {
+    this.rayThrough(ndc[RAY_NDC_X] ?? 0, ndc[RAY_NDC_Y] ?? 0, out);
   }
 
   setView(): void {}

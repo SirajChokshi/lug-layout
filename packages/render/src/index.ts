@@ -59,8 +59,21 @@ export {
   PROJECTED_NDC_Y,
   PROJECTION_FLOATS,
   RAY_FLOATS,
+  RAY_NDC_FLOATS,
+  RAY_NDC_X,
+  RAY_NDC_Y,
+  PERSPECTIVE_VIEW,
   SIDE_MARK_HOLE,
   SIDE_MARK_PIN,
+  VIEW_AT_X,
+  VIEW_AT_Y,
+  VIEW_AT_Z,
+  VIEW_EYE_X,
+  VIEW_EYE_Y,
+  VIEW_EYE_Z,
+  VIEW_FLOATS,
+  VIEW_PLAN_HALF_HEIGHT,
+  writePerspectiveView,
 } from "./scene-backend.ts";
 export type { IPlanSceneBackend, PlanInstances, PlanPartLines, PlanSprite } from "./plan-scene.ts";
 export {

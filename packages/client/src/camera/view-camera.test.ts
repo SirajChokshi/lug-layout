@@ -467,8 +467,8 @@ describe.each([
 it("sends the view to its target only when the eye, target or projection changes", () => {
   const sent: Array<ReadonlyArray<number | undefined>> = [];
   const target: CameraTarget = {
-    setView: (...view) => {
-      sent.push(view);
+    setView: (view) => {
+      sent.push([...view]);
     },
   };
   const camera = settledCamera("orbit");
