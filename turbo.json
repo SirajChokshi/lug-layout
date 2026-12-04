@@ -55,6 +55,8 @@
         "!$TURBO_ROOT$/packages/schema/src/decode/**/*.test.ts",
         "$TURBO_ROOT$/packages/schema/src/outcome/**",
         "!$TURBO_ROOT$/packages/schema/src/outcome/**/*.test.ts",
+        "$TURBO_ROOT$/packages/schema/src/compiler-wire/**",
+        "!$TURBO_ROOT$/packages/schema/src/compiler-wire/**/*.test.ts",
         "$TURBO_ROOT$/packages/math/src/**",
         "!$TURBO_ROOT$/packages/math/src/**/*.test.ts",
         "$TURBO_ROOT$/packages/catalog/src/connector-license.ts",
@@ -86,7 +88,8 @@
       "outputs": ["dist/**"]
     },
     "@brr/import#test": {
-      "dependsOn": ["^build", "@brr/asset-pipeline#build"]
+      "dependsOn": ["^build", "@brr/asset-pipeline#build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/test-fixtures/compiler-wire/**"]
     },
     "@brr/import-worker#test": {
       "dependsOn": ["^build", "@brr/asset-pipeline#build"]

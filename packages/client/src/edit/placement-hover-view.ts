@@ -1,5 +1,6 @@
 import {
   GENDER_MALE,
+  LABEL_AT,
   NO_PARTNER,
   NO_SHAPE,
   SECTION_AXLE,
@@ -10,6 +11,7 @@ import {
   SECTION_ROUND,
   SECTION_SQUARE,
   SOURCE_INFERRED,
+  placementLabel,
   type MateReport,
   type SnapShapes,
 } from "@brr/domain";
@@ -337,13 +339,18 @@ export function hitReason(hit: HoverRefusalHit | null): Reason {
   if (!hit) return reasonFor(CORE_REASON.noSupport);
   return {
     code: CORE_REASON.collides,
-    subjects: [{ kind: PLACEMENT_SUBJECT, id: hit.placed.id, name: hit.placed.label }],
+    subjects: [{ kind: PLACEMENT_SUBJECT, id: hit.placed.id, name: overlappedModelName(hit) }],
     at: {
       x: (hit.cellX * STUD_LDU + HALF_STUD_LDU) * SIXTEENTHS_PER_LDU,
       y: Math.max(hit.placedBottomLdu, hit.heldBottomLdu) * SIXTEENTHS_PER_LDU,
       z: (hit.cellZ * STUD_LDU + HALF_STUD_LDU) * SIXTEENTHS_PER_LDU,
     },
   };
+}
+
+function overlappedModelName({ placed, hasCopies }: HoverRefusalHit): string {
+  const label = placed.label || placed.item;
+  return hasCopies ? placementLabel(LABEL_AT, label, placed.pose.x, placed.pose.z) : label;
 }
 
 export function liftStrandsReason(stranded: Subject): Reason {

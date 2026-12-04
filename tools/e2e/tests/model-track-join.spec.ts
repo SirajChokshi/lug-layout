@@ -1,0 +1,189 @@
+import { expect, test, type Page } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { EditorPage, STUD, type LatticePoint } from "./editor-page.ts";
+
+const WIDE_TRACK = "track:ldraw:53401";
+const BASEPLATE = "ldraw:3811@2";
+const BRICK_PLATES = 3;
+const RUN_Z = -2400;
+const RUN_WEST = -1600;
+const RUN_EAST = -640;
+const STRAIGHT_LDU = 16 * STUD;
+const TWO_STUDS = 2 * STUD;
+const OUT_OF_REACH = 20 * STUD;
+const QUARTER_TURN = 1;
+const ONE_ROW_SHORT_OF_THE_JOIN = 15 * STUD;
+const SITE: LatticePoint = { x: 0, z: 0 };
+
+function userFile(name: string, lines: ReadonlyArray<string>): string {
+  return [
+    `0 ${name}`,
+    `0 Name: ${name}`,
+    "0 Author: lug-layout e2e (a user's file written at test time from official parts)",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    ...lines,
+    "",
+  ].join("\n");
+}
+
+const WIDE_HALT = userFile("my-wide-halt.ldr", [
+  "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+  "1 16 160 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+  ...[-240, -80, 80, 240].flatMap((x) => [
+    `1 71 ${x} 0 -110 1 0 0 0 1 0 0 0 1 3460.dat`,
+    `1 71 ${x} 0 -130 1 0 0 0 1 0 0 0 1 3460.dat`,
+  ]),
+]);
+
+const RAISED_HALT = userFile("my-raised-halt.ldr", [
+  ...[-300, -100, 100, 300].map((x) => `1 4 ${x} 0 0 0 0 1 0 1 0 -1 0 0 3001.dat`),
+  "1 72 -160 -8 0 1 0 0 0 1 0 0 0 1 53401.dat",
+  "1 72 160 -8 0 1 0 0 0 1 0 0 0 1 53401.dat",
+]);
+
+async function imported(editor: EditorPage, name: string, text: string): Promise<string> {
+  const file = test.info().outputPath(name);
+  await writeFile(file, text);
+  const outcome = await editor.importModel(file);
+  expect(outcome.status, outcome.text).toBe("placeable");
+  return outcome.item;
+}
+
+async function hoverPose(
+  editor: EditorPage,
+  item: string,
+  at: LatticePoint,
+  rot = 0,
+): Promise<{ readonly x: number; readonly z: number; readonly joints: number } | null> {
+  await editor.aim(item, at, rot);
+  await expect.poll(async () => (await editor.hoverState())?.placement?.settled).toBe(true);
+  const placement = (await editor.hoverState())?.placement;
+  if (!placement?.accepted) return null;
+  return { x: placement.pose.x, z: placement.pose.z, joints: placement.joints };
+}
+
+async function placementAt(
+  editor: EditorPage,
+  item: string,
+  at: LatticePoint,
+): Promise<{
+  readonly accepted: boolean;
+  readonly x: number;
+  readonly z: number;
+  readonly joints: number;
+}> {
+  await editor.aim(item, at);
+  await expect.poll(async () => (await editor.hoverState())?.placement?.settled).toBe(true);
+  const placement = (await editor.hoverState())?.placement;
+  if (!placement) throw new Error(`${item} has no placement at ${at.x}, ${at.z}`);
+  return {
+    accepted: placement.accepted,
+    x: placement.pose.x,
+    z: placement.pose.z,
+    joints: placement.joints,
+  };
+}
+
+async function openEditor(page: Page): Promise<EditorPage> {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(700);
+  return editor;
+}
+
+test("a user's own 6-wide halt held two studs off where its track meets drawn track is drawn onto that exact join and placed joined, while turned a quarter or out of reach it stays at the cursor", async ({
+  page,
+}) => {
+  const editor = await openEditor(page);
+  await editor.choose(WIDE_TRACK);
+  await editor.dragTrack({ x: RUN_WEST, z: RUN_Z }, { x: RUN_EAST, z: RUN_Z });
+  await editor.escape();
+  await editor.escape();
+  const halt = await imported(editor, "my-wide-halt.ldr", WIDE_HALT);
+  const [shiftX, , shiftZ] = await editor.frameShift(halt);
+  const join = { x: RUN_EAST + STRAIGHT_LDU - shiftX, z: RUN_Z - shiftZ };
+
+  const off = await hoverPose(editor, halt, { x: join.x, z: join.z - TWO_STUDS });
+  const turned = await hoverPose(editor, halt, { x: join.x, z: join.z - TWO_STUDS }, QUARTER_TURN);
+  const far = await hoverPose(editor, halt, {
+    x: join.x + OUT_OF_REACH,
+    z: join.z - OUT_OF_REACH,
+  });
+  await editor.placeAt(halt, { x: join.x + TWO_STUDS, z: join.z });
+
+  expect({
+    off: off && { x: off.x, z: off.z },
+    turned: turned && { x: turned.x, z: turned.z },
+    far: far && { x: far.x, z: far.z },
+  }).toEqual({
+    off: join,
+    turned: { x: join.x, z: join.z - TWO_STUDS },
+    far: { x: join.x + OUT_OF_REACH, z: join.z - OUT_OF_REACH },
+  });
+  expect(await editor.trackCounts()).toMatchObject({ openEnds: 2, joins: 4 });
+  expect((await editor.trackEnds()).map((end) => [end.xLdu, end.zLdu])).toEqual([
+    [RUN_WEST, RUN_Z],
+    [RUN_EAST + 2 * STRAIGHT_LDU, RUN_Z],
+  ]);
+});
+
+test("a user's raised halt standing on bricks keeps its stud mates on a baseplate while it is drawn onto the exact join with a raised 6-wide run, and away from the run its stud-mate assist is unchanged", async ({
+  page,
+}) => {
+  const editor = await openEditor(page);
+  await editor.placeAt(BASEPLATE, SITE);
+  await editor.escape();
+  await editor.choose(WIDE_TRACK);
+  for (let plate = 0; plate < BRICK_PLATES; plate++) await editor.press("PageUp");
+  await editor.dragTrack({ x: -3 * STRAIGHT_LDU - STRAIGHT_LDU, z: 0 }, { x: -STRAIGHT_LDU, z: 0 });
+  await editor.escape();
+  await editor.escape();
+  const raised = await imported(editor, "my-raised-halt.ldr", RAISED_HALT);
+  const [shiftX, , shiftZ] = await editor.frameShift(raised);
+  const join = { x: SITE.x - shiftX, z: SITE.z - shiftZ };
+  const atJoin = await hoverPose(editor, raised, join);
+
+  const off = await hoverPose(editor, raised, { x: join.x, z: join.z + TWO_STUDS });
+  const away = { x: join.x + 10 * STUD, z: join.z + 10 * STUD };
+  const far = await hoverPose(editor, raised, away);
+  await editor.placeAt(raised, { x: join.x + TWO_STUDS, z: join.z - TWO_STUDS });
+
+  expect({ off, far: far && { x: far.x, z: far.z } }).toEqual({
+    off: { x: join.x, z: join.z, joints: atJoin?.joints },
+    far: away,
+  });
+  expect(far?.joints ?? 0).toBeGreaterThan(0);
+  expect(atJoin?.joints ?? 0).toBeGreaterThan(0);
+  expect(await editor.trackCounts()).toMatchObject({ openEnds: 2, joins: 4 });
+  expect((await editor.trackEnds()).map((end) => [end.xLdu, end.zLdu])).toEqual([
+    [-4 * STRAIGHT_LDU, 0],
+    [STRAIGHT_LDU, 0],
+  ]);
+});
+
+test("a user's raised halt held two studs off and refused where it would cross the run isn't drawn onto the run's join when that join would sit it on fewer baseplate studs than where it's held", async ({
+  page,
+}) => {
+  const editor = await openEditor(page);
+  await editor.placeAt(BASEPLATE, { x: SITE.x, z: SITE.z + ONE_ROW_SHORT_OF_THE_JOIN });
+  await editor.escape();
+  await editor.choose(WIDE_TRACK);
+  for (let plate = 0; plate < BRICK_PLATES; plate++) await editor.press("PageUp");
+  await editor.dragTrack({ x: -3 * STRAIGHT_LDU - STRAIGHT_LDU, z: 0 }, { x: -STRAIGHT_LDU, z: 0 });
+  await editor.escape();
+  await editor.escape();
+  const raised = await imported(editor, "my-raised-halt.ldr", RAISED_HALT);
+  const [shiftX, , shiftZ] = await editor.frameShift(raised);
+  const join = { x: SITE.x - shiftX, z: SITE.z - shiftZ };
+  const held = { x: join.x, z: join.z + TWO_STUDS };
+
+  const atJoin = await placementAt(editor, raised, join);
+  const heldOff = await placementAt(editor, raised, held);
+
+  expect(heldOff).toEqual({ accepted: false, ...held, joints: heldOff.joints });
+  expect(atJoin).toMatchObject({ accepted: true, ...join });
+  expect(atJoin.joints).toBeLessThan(heldOff.joints);
+  expect(await editor.toolHint()).toMatch(
+    /Placing my-raised-halt\.ldr.*Crosses the Train Track 6 Studs Wide Straight laid there/u,
+  );
+});

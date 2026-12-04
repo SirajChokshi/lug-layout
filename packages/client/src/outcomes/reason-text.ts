@@ -160,6 +160,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.planFileLeavesOut]: ({ detail }) =>
     `a plan file holds the plan's models and track only, so ${detail ?? "it leaves the rest out"}; export the world (.brr.zip) to keep everything`,
   [REASON.storageUnavailable]: "this browser isn't letting the app store worlds",
+  [REASON.storageFull]:
+    "this browser's storage for the site is full, even after freeing its cached part files; the edits stay in this tab and are saved with the next change",
   [REASON.savesItself]:
     "every change is saved in this browser as you go; Export .brr.zip makes a file to keep or share",
   [REASON.editorLoading]: "the editor is still loading",
@@ -171,12 +173,10 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.noTrack]: "no track is laid",
   [REASON.noTrain]:
     "no train is on the rails: hold a train over the track and click to set it down",
-  [REASON.studChecks]: "the stud checks are still running",
   [REASON.trainStopped]: "the train is already stopped",
   [REASON.topSpeed]: "the train is already at top speed that way",
   [REASON.nothingSelected]: "nothing is selected",
-  [REASON.selectOne]: ({ subjects }) =>
-    `it works on one selected item, and ${counted(subjects.length, "is", "are")} selected; copy and paste repeat a group`,
+  [REASON.mixedSelection]: "the selection mixes different items: copy and paste instead",
   [REASON.selectTwo]: "select two or more items to group them",
   [REASON.noGroupSelected]: "no group is selected",
   [REASON.noSwitchSelected]: "no switch is selected",
