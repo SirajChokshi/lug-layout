@@ -302,6 +302,10 @@ function seeded(seed: number): () => number {
   };
 }
 
+async function usersYardInstances(): Promise<TrackInstances> {
+  return fileInstances(USERS_YARD_FILE, await readFile(USERS_YARD, "utf8"));
+}
+
 async function fileInstances(name: string, text: string): Promise<TrackInstances> {
   const imported = await new InThreadModelImporter(loader, servedConnectors(loader)).importText(
     name,
