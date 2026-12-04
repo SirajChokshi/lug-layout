@@ -905,26 +905,34 @@ function VenueEditors({
 
 type CheckedRule = Exclude<PlanRuleId, "unchecked">;
 
+interface CheckWords {
+  readonly passing: string;
+  readonly failing: string;
+}
+
 const PLAN_CHECKS = {
-  footprint: "Room and tables",
-  crossesRegion: "Inside the plan",
-  fit: "On the tables",
-  unsupported: "Supported",
-  clearance: "Bridge clearance",
-  seam: "Clear of seams",
-  reach: "Within reach",
-  overlap: "No overlaps",
-  roadJoin: "Roads join",
-  bomMapping: "Parts have catalog ids",
-  unloaded: "Every placement loaded",
-  trackOpenEnd: "No open track ends",
-  trackJoin: "Track joins exactly",
-  trackUnverified: "Track poses verified",
-  trackUnidentified: "Model track on exact poses",
-  trackReversing: "No reversing loops",
-  trackOffTable: "Track on the tables",
-  trackSeam: "Track clear of seams",
-} satisfies Record<CheckedRule, string>;
+  footprint: { passing: "Room and tables", failing: "Room and table problems" },
+  crossesRegion: { passing: "Inside the plan", failing: "Across the plan's edge" },
+  fit: { passing: "On the tables", failing: "Not on the tables" },
+  unsupported: { passing: "Supported", failing: "Unsupported" },
+  clearance: { passing: "Bridge clearance", failing: "Too little bridge clearance" },
+  seam: { passing: "Clear of seams", failing: "Across table seams" },
+  reach: { passing: "Within reach", failing: "Out of reach" },
+  overlap: { passing: "No overlaps", failing: "Overlaps" },
+  roadJoin: { passing: "Roads join", failing: "Roads that don't join" },
+  bomMapping: { passing: "Parts have catalog ids", failing: "Parts without catalog ids" },
+  unloaded: { passing: "Every placement loaded", failing: "Placements that couldn't be loaded" },
+  trackOpenEnd: { passing: "No open track ends", failing: "Open track ends" },
+  trackJoin: { passing: "Track joins exactly", failing: "Track that doesn't join exactly" },
+  trackUnverified: { passing: "Track poses verified", failing: "Unverified track poses" },
+  trackUnidentified: {
+    passing: "Model track on exact poses",
+    failing: "Model track off exact poses",
+  },
+  trackReversing: { passing: "No reversing loops", failing: "Reversing loops" },
+  trackOffTable: { passing: "Track on the tables", failing: "Track off the tables" },
+  trackSeam: { passing: "Track clear of seams", failing: "Track across seams" },
+} satisfies Record<CheckedRule, CheckWords>;
 
 function isCheckedRule(rule: string): rule is CheckedRule {
   return rule in PLAN_CHECKS;
@@ -936,13 +944,32 @@ const NO_ISSUES: ReadonlyArray<PlanIssue> = [];
 
 type IssuesByRule = ReadonlyMap<PlanRuleId, ReadonlyArray<PlanIssue>>;
 
-function failingFirst(byRule: IssuesByRule): ReadonlyArray<CheckedRule> {
-  const rank = (rule: CheckedRule): number => {
-    const { errors, warnings } = issueTally(byRule.get(rule) ?? NO_ISSUES);
-    if (errors > 0) return 0;
-    return warnings > 0 ? 1 : 2;
+interface CheckRow {
+  readonly rule: CheckedRule;
+  readonly issues: ReadonlyArray<PlanIssue>;
+  readonly tally: IssueTally;
+  readonly words: string;
+}
+
+function checkRow(rule: CheckedRule, issues: ReadonlyArray<PlanIssue>): CheckRow {
+  const { passing, failing } = PLAN_CHECKS[rule];
+  return {
+    rule,
+    issues,
+    tally: issueTally(issues),
+    words: issues.length === 0 ? passing : failing,
   };
-  return CHECKED_RULES.toSorted((a, b) => rank(a) - rank(b));
+}
+
+function failingRank({ tally }: CheckRow): number {
+  if (tally.errors > 0) return 0;
+  return tally.warnings > 0 ? 1 : 2;
+}
+
+function checkRows(byRule: IssuesByRule): ReadonlyArray<CheckRow> {
+  return CHECKED_RULES.map((rule) => checkRow(rule, byRule.get(rule) ?? NO_ISSUES)).toSorted(
+    (a, b) => failingRank(a) - failingRank(b),
+  );
 }
 
 function verdictText(plans: IPlanService, planId: string, tally: IssueTally): string {
@@ -1170,23 +1197,18 @@ function PlanChecks({
       </p>
       <IssueRows issues={byRule.get("unchecked") ?? NO_ISSUES} onShow={show} />
       <ul className="plan-checks">
-        {failingFirst(byRule).map((rule) => {
-          const ruleIssues = byRule.get(rule) ?? NO_ISSUES;
-          const counts = issueTally(ruleIssues);
-          return (
-            <li
-              key={rule}
-              data-check={rule}
-              data-check-errors={counts.errors}
-              data-check-warnings={counts.warnings}
-            >
-              <span className={tallyClass(counts)}>{issueTallyText(counts)}</span>{" "}
-              {PLAN_CHECKS[rule]}
-              {rule === "seam" && <SeamsMet tally={plans.seamTally(planId)} />}
-              <IssueRows issues={ruleIssues} onShow={show} />
-            </li>
-          );
-        })}
+        {checkRows(byRule).map(({ rule, issues: ruleIssues, tally: counts, words }) => (
+          <li
+            key={rule}
+            data-check={rule}
+            data-check-errors={counts.errors}
+            data-check-warnings={counts.warnings}
+          >
+            <span className={tallyClass(counts)}>{issueTallyText(counts)}</span> {words}
+            {rule === "seam" && <SeamsMet tally={plans.seamTally(planId)} />}
+            <IssueRows issues={ruleIssues} onShow={show} />
+          </li>
+        ))}
         {customParts > 0 && (
           <li className="plan-note" data-custom-parts={customParts}>
             {customParts} custom {customParts === 1 ? "part" : "parts"}, not buyable
@@ -1465,6 +1487,10 @@ export function PlanPanel({
         />
       ) : (
         <>
+          <p className="plan-stage-note">
+            The slate under the layout is a display stage, not a planned table. Table under layout
+            or Draw a table plans real ones, and they stand on the stage.
+          </p>
           <PlanEdits readOnly={readOnly}>
             <button
               type="button"
