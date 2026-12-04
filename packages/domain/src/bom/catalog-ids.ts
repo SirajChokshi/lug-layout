@@ -38,7 +38,9 @@ export function catalogColor(
   ldrawColor: number,
   system: CatalogSystem,
 ): number | null {
-  if (part?.stickerSheet === true) return crosswalk.stickerSheetColor?.[system] ?? null;
+  if (part?.stickerSheet === true && part[system] !== null) {
+    return crosswalk.stickerSheetColor?.[system] ?? null;
+  }
   return crosswalk.colors.get(ldrawColor)?.[system] ?? null;
 }
 
