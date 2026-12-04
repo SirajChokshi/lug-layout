@@ -33,6 +33,7 @@
   --ref-cue-green-500: #1fbf4a;
   --ref-cue-amber-400: #ffb000;
   --ref-cue-red-500: #e0202a;
+  --ref-cue-blue-400: #2f7fe0;
   --ref-sky: #d9e6f2;
 
   --surface-canvas: var(--ref-sky);
@@ -95,6 +96,7 @@
   --cue-joined: var(--ref-cue-green-500);
   --cue-open: var(--ref-cue-amber-400);
   --cue-mismatch: var(--ref-cue-red-500);
+  --cue-flush: var(--ref-cue-blue-400);
   --cue-end-open: var(--cue-open);
   --cue-end-target: var(--cue-joined);
   --cue-end-gap: var(--cue-mismatch);
@@ -139,6 +141,8 @@
   --control-height: 22px;
   --control-height-sm: 20px;
   --control-height-lg: 26px;
+  --control-min-size: auto;
+  --control-hit-size: 0px;
   --target-min: 24px;
 
   --menubar-height: 28px;
@@ -152,6 +156,17 @@
   --motion-fast: 80ms;
   --motion-base: 140ms;
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@media (pointer: coarse) {
+  :root {
+    --control-height: 28px;
+    --control-height-sm: 24px;
+    --control-height-lg: 32px;
+    --control-min-size: var(--target-min);
+    --control-hit-size: var(--target-min);
+    --statusbar-height: 28px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

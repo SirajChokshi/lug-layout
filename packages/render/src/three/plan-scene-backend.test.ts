@@ -287,36 +287,37 @@ describe("the plan scene", () => {
     });
   });
 
-  it("draws every edge marker as one instanced draw, at its box's top in its kind's colour, once studs are big enough to see", () => {
+  it("draws every edge marker as one instanced draw, at its box's top in its kind's colour, however far the plan is zoomed out", () => {
     const backend = backendWithPalette();
     backend.setMarkers([
       { box: markerBox(0), kind: "joined" },
       { box: markerBox(20), kind: "open" },
-      { box: markerBox(40), kind: "mismatch" },
+      { box: markerBox(40), kind: "flush" },
+      { box: markerBox(60), kind: "mismatch" },
     ]);
     const [markers] = backend.plan.root.children;
     backend.plan.prepare(1, 1);
-    const hiddenWhileSmall = markers?.visible;
+    const shownWhileSmall = markers?.visible;
     backend.plan.prepare(ZOOMED_IN_PX, 1);
     const meshes = markers?.children ?? [];
     const geometry = (meshes[0] as Mesh | undefined)?.geometry as InstancedBufferGeometry;
     const colors = Array.from(geometry.getAttribute("markerColor").array);
-    const kindColors = [0x1fbf4a, 0xffb000, 0xe0202a].flatMap((srgb) => [
+    const kindColors = [0x1fbf4a, 0xffb000, 0x2f7fe0, 0xe0202a].flatMap((srgb) => [
       ...new Color(srgb).toArray(),
       3,
     ]);
 
     expect({
-      hiddenWhileSmall,
+      shownWhileSmall,
       shown: markers?.visible,
       draws: meshes.length,
       count: geometry.instanceCount,
       colors,
     }).toEqual({
-      hiddenWhileSmall: false,
+      shownWhileSmall: true,
       shown: true,
       draws: 1,
-      count: 3,
+      count: 4,
       colors: Array.from(Float32Array.from(kindColors)),
     });
   });
