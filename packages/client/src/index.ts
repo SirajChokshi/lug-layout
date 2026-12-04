@@ -573,6 +573,7 @@ export type {
   OwnVsBuyReport,
   PartNames,
   LeftOutOfFile,
+  ToBuyFolds,
   UnloadedLine,
 } from "./bom/bom-service.ts";
 export { UNCOUNTED_WHY_TEXT, colourLabel, partLabel } from "./bom/part-labels.ts";
@@ -586,6 +587,7 @@ export type {
 export type { IOwnedParts, OwnedPartsView, TextFile } from "./bom/owned-parts-service.ts";
 export type {
   CatalogBom,
+  StickerFold,
   CatalogLine,
   OwnedParts,
   OwnBuyLine,
