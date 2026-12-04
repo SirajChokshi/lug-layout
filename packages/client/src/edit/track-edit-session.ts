@@ -707,7 +707,6 @@ export class TrackEditSession implements ITrackEditSession {
     const track = this.trackWorld.drawing();
     if (!track?.useBrush(id)) return false;
     this.brushStore.save(id);
-    track.setSmart(this.smartOn);
     return true;
   }
 
