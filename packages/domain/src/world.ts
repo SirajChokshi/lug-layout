@@ -68,6 +68,7 @@ export interface ChunkView {
   readonly key: number;
   readonly originX: number;
   readonly originZ: number;
+  readonly revision: number;
   readonly count: number;
   readonly liveCount: number;
   readonly flags: Uint8Array;
@@ -124,6 +125,7 @@ function labelFlags({ owner, name }: PlacementLabels): number {
 }
 
 class Chunk {
+  revision = 0;
   count = 0;
   liveCount = 0;
   private capacity = INITIAL_CHUNK_CAPACITY;
@@ -205,6 +207,7 @@ class Chunk {
     this.owner[slot] = labels.owner ?? 0;
     this.nameId[slot] = labels.name === undefined ? 0 : this.names.idOf(labels.name);
     this.liveCount++;
+    this.revision++;
     return slot;
   }
 
@@ -212,6 +215,7 @@ class Chunk {
     const labels = (this.flags[slot] ?? 0) & (SLOT_OWNED | SLOT_NAMED);
     this.flags[slot] = SLOT_LIVE | groupFlag(group) | labels;
     this.group[slot] = group ?? 0;
+    this.revision++;
   }
 
   nameAt(slot: number): string | null {
@@ -233,6 +237,7 @@ class Chunk {
     this.generation[slot] = ((this.generation[slot] ?? 0) + 1) >>> 0;
     this.freeSlots[this.freeCount++] = slot;
     this.liveCount--;
+    this.revision++;
   }
 
   view(): ChunkView {
@@ -241,6 +246,7 @@ class Chunk {
       key: this.key,
       originX: this.originX,
       originZ: this.originZ,
+      revision: this.revision,
       count: n,
       liveCount: this.liveCount,
       flags: this.flags.subarray(0, n),
@@ -333,9 +339,14 @@ export class World {
   private readonly byKey = new Map<number, Chunk>();
   private readonly ordered: Chunk[] = [];
   private live = 0;
+  private writes = 0;
 
   get size(): number {
     return this.live;
+  }
+
+  get revision(): number {
+    return this.writes;
   }
 
   add(
@@ -369,17 +380,20 @@ export class World {
     }
     const slot = chunk.push(refId, colorId, x, z, yPlates, rot, layer, group, labels);
     this.live++;
+    this.writes++;
     return new SlotHandle(chunk, slot, chunk.generation[slot] ?? 0);
   }
 
   regroup(handle: PlacementHandle, group: number | null): void {
     checkGroupTag(group);
     this.ownChunk(handle).regroup(handle.slot, group);
+    this.writes++;
   }
 
   remove(handle: PlacementHandle): void {
     this.ownChunk(handle).release(handle.slot);
     this.live--;
+    this.writes++;
   }
 
   chunks(): ReadonlyArray<ChunkView> {
