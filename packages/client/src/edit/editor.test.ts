@@ -19336,6 +19336,86 @@ it("refuses to delete laid track a user's platform is seated on, as it refuses t
   });
 }, 240_000);
 
+it("moves laid track together with a user's platform seated on its studs, the platform still held by the moved studs, and refuses to move the track alone out from under it", async () => {
+  const { editor, backend, frame, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const platform = await importUserFile(
+    editor,
+    "my-platform.ldr",
+    new TextEncoder().encode(MY_PLATFORM),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  editor.dropTrackEnd();
+  await supportChecked(editor);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 1280 });
+  await chosen(editor, platform);
+  backend.aim(...PLATFORM_ON_THE_OUTER_STUDS);
+  editor.pointerMove(0, 0);
+  const hover = await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  const outcome = async () => {
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+    return {
+      refusal: editor.snapshot().selectionRefusal,
+      undo: editor.snapshot().history.undoLabel,
+      placed: posesOf(editor).filter((pose) => pose.startsWith(platform)),
+      ends: editor
+        .dump()
+        .trackEnds.map((end) => `${end.xLdu},${end.zLdu}`)
+        .toSorted(),
+      unsupported: plans
+        .issues(planId)
+        .filter((issue) => issue.rule === "unsupported")
+        .map((issue) => issue.message),
+    };
+  };
+  selectAt(editor, backend, 8 * STUD, 0);
+  editor.moveSelectionBy(0, 32 * STUD, 0);
+  const alone = await outcome();
+  selectAt(editor, backend, 8 * STUD, 0);
+  const selected = toggleAt(editor, backend, PLATFORM_PAST_THE_SLEEPER_ENDS);
+  editor.moveSelectionBy(0, 32 * STUD, 0);
+  const together = await outcome();
+
+  expect({ accepted: hover?.placement?.accepted, selected }).toEqual({
+    accepted: true,
+    selected: [platform, STRAIGHT_PIECE].toSorted(),
+  });
+  expect({ alone, together }).toEqual({
+    alone: {
+      refusal: expect.stringContaining(
+        "my-platform.ldr rests on it, so moving it would leave my-platform.ldr floating. Select my-platform.ldr too to take it along.",
+      ),
+      undo: "place",
+      placed: [`${platform} 80,80 y1`],
+      ends: ["-320,0", "320,0"],
+      unsupported: [],
+    },
+    together: {
+      refusal: null,
+      undo: "move",
+      placed: [`${platform} 80,720 y1`],
+      ends: ["-320,0", "0,0", "0,640", "320,640"].toSorted(),
+      unsupported: [],
+    },
+  });
+}, 240_000);
+
 it("holds the middle of three straights in a row, a user's own 9V straight and two laid ones, one stud off and drops it back joining both ends it left, and 16 studs off opens both joins", async () => {
   const { editor, backend } = await startImportingEditor();
   const siding = await importUserFile(editor, "my-siding.ldr", new TextEncoder().encode(MY_SIDING));

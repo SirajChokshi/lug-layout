@@ -201,10 +201,13 @@ interface Placed extends PlacedParts {
   readonly verticalZ1: number;
 }
 
-interface RemovedSupport {
-  readonly owner: number;
+interface PosedConnectors {
   readonly model: ModelConnectors;
   readonly pose: LatticePose;
+}
+
+interface RemovedSupport extends PosedConnectors {
+  readonly owner: number;
   readonly fixed: boolean;
 }
 
@@ -1289,10 +1292,12 @@ export class PlacementSearch implements IPlacementSearch {
 
   withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T {
     if (this.withheld.size > 0) throw new Error("placements are already withdrawn");
-    const removed: Array<readonly [number, Placed]> = [];
+    const removed: Array<readonly [number, PosedConnectors]> = [];
     for (const placement of placements) {
       const placed = this.placed.get(placement);
+      const fixed = this.fixed.get(placement);
       if (placed) removed.push([placement, placed]);
+      else if (fixed) removed.push([placement, { model: fixed, pose: FIXED_POSE }]);
     }
     this.withheld = placements;
     try {

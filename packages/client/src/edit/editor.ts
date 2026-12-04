@@ -85,6 +85,7 @@ import {
   GENDER_MALE,
   NO_SHAPE,
   CandidatePoses,
+  type ConnectorTable,
   type ModelConnectors,
   type PartInstances,
   type TrackEnd,
@@ -2966,10 +2967,14 @@ export class Editor implements IEditor, IEditedWorld {
     if (supportChanged) this.queueFactFlush();
   }
 
+  private studSetModel(table: ConnectorTable): ModelConnectors {
+    return this.search.model([table], ONE_PART, NO_TRACK_ENDS);
+  }
+
   private laidSetModel(set: LaidConnectorSet): ModelConnectors {
     switch (set.kind) {
       case "studs":
-        return this.search.model([set.table], ONE_PART, NO_TRACK_ENDS);
+        return this.studSetModel(set.table);
       case "ends":
         return this.search.model(NO_PARTS, NO_PART_INSTANCES, set.ends);
       default: {
@@ -7548,15 +7553,42 @@ export class Editor implements IEditor, IEditedWorld {
 
   private groupRefusal(edit: GroupEdit, placed: GroupTargets): RefusedClick | null {
     this.syncLaidTrack(edit.trackSkip.moving);
-    return this.search.withdrawn(
-      this.searchIdsOf(edit.exempt),
-      () =>
-        this.newMembersRefusal(edit) ??
-        edit.block ??
-        this.unreadConnectors(edit.models) ??
-        this.modelRefusal(edit, placed.modelPoses) ??
-        this.pieceRefusal(edit, placed.piecePoses),
+    return this.withLaidSupportsMoved(edit, placed.piecePoses, (withdrawn) =>
+      this.search.withdrawn(
+        withdrawn,
+        () =>
+          this.newMembersRefusal(edit) ??
+          edit.block ??
+          this.unreadConnectors(edit.models) ??
+          this.modelRefusal(edit, placed.modelPoses) ??
+          this.pieceRefusal(edit, placed.piecePoses),
+      ),
     );
+  }
+
+  private withLaidSupportsMoved<T>(
+    edit: GroupEdit,
+    targets: ReadonlyArray<Pose16>,
+    during: (withdrawn: ReadonlySet<number>) => T,
+  ): T {
+    const withdrawn = new Set(this.searchIdsOf(edit.exempt));
+    const supports = this.laidSupportsOf(edit.pieces);
+    const track = this.trackWorld.drawing();
+    const reposed: number[] = [];
+    try {
+      for (const support of supports) {
+        withdrawn.add(support.owner);
+        const target = targets[edit.pieces.findIndex(({ index }) => index === support.index)];
+        const table = track && target ? track.laidStudTableAt(support.index, target) : null;
+        if (!table) continue;
+        const owner = this.nextLaidOwner++;
+        this.search.insertFixed(owner, this.studSetModel(table));
+        reposed.push(owner);
+      }
+      return during(withdrawn);
+    } finally {
+      for (const owner of reposed) this.search.removeFixed(owner);
+    }
   }
 
   private searchIdsOf(models: ReadonlySet<PlacedModel>): ReadonlySet<number> {
@@ -7804,7 +7836,6 @@ export class Editor implements IEditor, IEditedWorld {
   private laidSupportsOf(pieces: ReadonlyArray<PieceMember>): ReadonlyArray<LaidSupport> {
     const track = this.trackWorld.drawing();
     if (!track || pieces.length === 0) return NO_LAID_SUPPORTS;
-    this.syncLaidTrack();
     const supports: LaidSupport[] = [];
     for (const { index } of pieces) {
       if (index === null) continue;

@@ -1589,6 +1589,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return laidPieceKey(this.placements.at(placement));
   }
 
+  laidStudTableAt(placement: number, pose: Pose16): ConnectorTable | null {
+    const support = this.support;
+    const entry = this.placements.at(placement);
+    if (!support || entry.rise !== 0 || entry.frame.id !== WORLD_TRACK_FRAME.id) return null;
+    return this.latticeStudTable(placement, entry, pose, support);
+  }
+
   laidConnectorSets(moving: ReadonlySet<number> = NO_PLACEMENTS): ReadonlyArray<LaidConnectorSet> {
     if (this.laidSetList && this.laidSetsMoving === moving) return this.laidSetList;
     const sets: LaidConnectorSet[] = [];
@@ -2656,15 +2663,40 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     entry: TrackPlacement,
     support: TrackSupport,
   ): LatticeStudSet | null {
+    const outline = this.framed[p];
+    const table = outline ? this.latticeStudTable(p, entry, entry.pose, support) : null;
+    if (!outline || !table) return null;
+    const box = new Float64Array(OUTLINE_BOX_FLOATS);
+    outlineBox(outline, box, 0);
+    return {
+      kind: "studs",
+      key: laidPieceKey(entry),
+      table,
+      box: {
+        minX: box[0] ?? 0,
+        minY: this.spanBottom[p] ?? 0,
+        minZ: box[1] ?? 0,
+        maxX: box[2] ?? 0,
+        maxY: this.spanTop[p] ?? 0,
+        maxZ: box[3] ?? 0,
+      },
+    };
+  }
+
+  private latticeStudTable(
+    p: number,
+    entry: TrackPlacement,
+    pose: Pose16,
+    support: TrackSupport,
+  ): ConnectorTable | null {
     const surfaceLdu = this.spanSurface[p] ?? Number.NaN;
     const studs = support.surfaceStuds(entry.piece);
     const piece = this.pieces[entry.piece];
-    const outline = this.framed[p];
     const y16 = surfaceLdu * SIXTEENTHS_PER_LDU;
-    if (!studs || !piece || !outline || !Number.isInteger(y16)) return null;
+    if (!studs || !piece || !Number.isInteger(y16)) return null;
     const count = studs.shape.length;
     const points = new Float64Array(count * PLACED_STUD_FLOATS);
-    placedStudsInto(piece.partFrame, entry.pose, entry.frame, studs.origins, points);
+    placedStudsInto(piece.partFrame, pose, entry.frame, studs.origins, points);
     const kept: number[] = [];
     for (let s = 0; s < count; s++) {
       if (points[s * PLACED_STUD_FLOATS + 2] === 1) kept.push(s);
@@ -2684,7 +2716,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
           studs.originFree[s * ORIGIN_COORDINATES + axis] ?? 0;
       }
     });
-    const table = new ConnectorTable(
+    return new ConnectorTable(
       Uint16Array.from(kept, (s) => studs.shape[s] ?? 0),
       new Uint8Array(kept.length).fill(GENDER_MALE),
       Uint8Array.from(kept, (s) => studs.source[s] ?? 0),
@@ -2696,21 +2728,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       originFree,
       NO_UNREADABLE,
     );
-    const box = new Float64Array(OUTLINE_BOX_FLOATS);
-    outlineBox(outline, box, 0);
-    return {
-      kind: "studs",
-      key: laidPieceKey(entry),
-      table,
-      box: {
-        minX: box[0] ?? 0,
-        minY: this.spanBottom[p] ?? 0,
-        minZ: box[1] ?? 0,
-        maxX: box[2] ?? 0,
-        maxY: this.spanTop[p] ?? 0,
-        maxZ: box[3] ?? 0,
-      },
-    };
   }
 
   private studLayers(lowPlates: number, highPlates: number): ReadonlyArray<StudLayer> {
