@@ -869,6 +869,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   toggleSelected(ndcX: number, ndcY: number): void;
   selectTrackPath(ndcX: number, ndcY: number, scope: TrackPathScope): boolean;
   selectPlacements(keys: ReadonlyArray<PlacementKey>): void;
+  selectedPlacements(): ReadonlyArray<PlacementKey>;
   placementsBox(keys: ReadonlyArray<PlacementKey>): WorldBox | null;
   placedCopies(items: ReadonlySet<string>): ReadonlyArray<PlacedCopy>;
   selectDragStart(ndcX: number, ndcY: number, additive: boolean): SelectDragKind | null;
@@ -5632,6 +5633,24 @@ export class Editor implements IEditor, IEditedWorld {
             track.laidPieceView(slot).chunkKey === chunkKey,
         )
         .map(({ slot }): SelectionMember => ({ kind: "track", placement: slot })),
+    ];
+  }
+
+  selectedPlacements(): ReadonlyArray<PlacementKey> {
+    const track = this.trackWorld.drawing();
+    const pieces =
+      track === null
+        ? []
+        : this.selection.pieces.map((slot): PlacementKey => ({
+            chunkKey: track.laidPieceView(slot).chunkKey,
+            slot,
+          }));
+    return [
+      ...this.selection.models.map(({ handle }): PlacementKey => ({
+        chunkKey: handle.chunkKey,
+        slot: handle.slot,
+      })),
+      ...pieces,
     ];
   }
 
