@@ -1,0 +1,23 @@
+import { join } from "node:path";
+import { renderBlueBrickAttribution } from "./bluebrick-attribution.ts";
+import { renderCompilerWireAttribution } from "./compiler-wire-attribution.ts";
+import { renderTestDataAttribution, type ConnectivityLock } from "./fetch-ldraw.ts";
+import { renderHandEditedWorldsAttribution } from "./hand-edited-worlds-attribution.ts";
+
+const TEST_DATA_DIRECTORIES = [
+  join("packages", "import", "test-data"),
+  join("packages", "test-fixtures", "ldconfig"),
+  join("packages", "test-fixtures", "mils"),
+];
+
+export async function renderCommittedFixtureAttribution(
+  repoRoot: string,
+  connectivity: ConnectivityLock,
+): Promise<ReadonlyArray<string>> {
+  return [
+    await renderTestDataAttribution(repoRoot, TEST_DATA_DIRECTORIES),
+    await renderHandEditedWorldsAttribution(repoRoot),
+    await renderCompilerWireAttribution(repoRoot, connectivity),
+    await renderBlueBrickAttribution(repoRoot),
+  ];
+}
