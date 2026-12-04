@@ -40,11 +40,15 @@ import {
   type WorldShardV2,
 } from "@brr/schema/world";
 import {
+  contentSha256,
+  IMPORT_DATABASE,
   INDEXED_DB,
   PERSISTENT_STORAGE,
   WORLD_REPOSITORY,
+  WORLD_SAVES,
   worldDatabaseName,
   type IWorldRepository,
+  type IWorldSaves,
   type LibraryImport,
   type StoredImport,
   type StoredWorld,
@@ -213,6 +217,10 @@ class BaseplateWorld implements IEditedWorld {
     this.placed = handles.value.map((handle) => this.history.adopt(handle));
     this.groups = groups;
     return [];
+  }
+
+  reload(stored: StoredContents): Promise<ReadonlyArray<Issue>> {
+    return this.load(stored);
   }
 
   async addImportedModel(): Promise<ModelFileOutcome> {
@@ -495,6 +503,18 @@ class HeldSheetSetRepository extends FailingSaveRepository {
   }
 }
 
+class RecordingWorldSaves implements IWorldSaves {
+  readonly announced: string[] = [];
+
+  announce(id: string): void {
+    this.announced.push(id);
+  }
+
+  listen(): () => void {
+    return () => undefined;
+  }
+}
+
 async function sessionWithHeldSheetSets() {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
@@ -502,10 +522,12 @@ async function sessionWithHeldSheetSets() {
   container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
   const repository = new HeldSheetSetRepository();
   container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+  const saves = new RecordingWorldSaves();
+  container.rebind(WORLD_SAVES).toConstantValue(saves);
   const session = container.get(WORLD_SESSION);
   await session.start(new BaseplateWorld(), "test");
   expect(session.view().unsavedEdits).toBe(false);
-  return { session, repository, sheetSets: container.get(SHEET_SETS) };
+  return { session, repository, saves, sheetSets: container.get(SHEET_SETS) };
 }
 
 function deleteDatabase(factory: IDBFactory, name: string): Promise<void> {
@@ -517,26 +539,28 @@ function deleteDatabase(factory: IDBFactory, name: string): Promise<void> {
 }
 
 describe("print sheet sets", () => {
-  it("count as unsaved work while a write is in flight, and not once it settles", async () => {
-    const { session, repository, sheetSets } = await sessionWithHeldSheetSets();
+  it("count as unsaved work while a write is in flight and not once it settles, and tell other tabs of the stored write once", async () => {
+    const { session, repository, saves, sheetSets } = await sessionWithHeldSheetSets();
 
     sheetSets.add("plan-0");
-    const whileWriting = session.view().unsavedEdits;
+    const whileWriting = { unsavedEdits: session.view().unsavedEdits, told: [...saves.announced] };
     repository.settle();
 
-    expect(whileWriting).toBe(true);
+    expect(whileWriting).toEqual({ unsavedEdits: true, told: [] });
     await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
     expect(session.view().world?.save).toBe("saved");
+    expect(saves.announced).toEqual(["world-1"]);
   });
 
-  it("report a failed write in the plain words of a failed save, stay unsaved, and are stored by Retry", async () => {
-    const { session, repository, sheetSets } = await sessionWithHeldSheetSets();
+  it("report a failed write in the plain words of a failed save, stay unsaved, tell no other tab, and are stored by Retry, which tells them once", async () => {
+    const { session, repository, saves, sheetSets } = await sessionWithHeldSheetSets();
     repository.failSheetSets = true;
 
     sheetSets.add("plan-0");
     repository.settle();
     await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
     const failed = session.view();
+    const toldOfTheFailure = [...saves.announced];
     repository.failSheetSets = false;
     const retrying = session.retrySave();
     await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
@@ -556,9 +580,13 @@ describe("print sheet sets", () => {
     expect(await repository.sheetSets("world-1")).toMatchObject({
       plans: { "plan-0": sheetSets.sets("plan-0").map(() => expect.any(Object)) },
     });
+    expect({ toldOfTheFailure, toldAfterRetry: saves.announced }).toEqual({
+      toldOfTheFailure: [],
+      toldAfterRetry: ["world-1"],
+    });
   });
 
-  it("are stored again with a world the browser cleared and this tab saves again, so a reload with no sheet-set change still has them", async () => {
+  it("are stored again with a world the browser cleared and this tab saves again, which tells other tabs once, so a reload with no sheet-set change still has them", async () => {
     const factory = new IDBFactory();
     const { session, edited, container } = await sessionOnIndexedDb(factory);
     const sheetSets = container.get(SHEET_SETS);
@@ -568,15 +596,18 @@ describe("print sheet sets", () => {
     const names = sheetSets.sets("plan-0").map((set) => set.name);
     const id = session.view().world?.id ?? "";
     await deleteDatabase(factory, worldDatabaseName(id));
+    const told = vi.spyOn(container.get(WORLD_SAVES), "announce");
 
     session.placementsEdited(edited.place(1));
     await vi.waitFor(() =>
       expect(session.view().fileError).toMatch(/^This browser cleared the saved copy/u),
     );
     await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const toldOfTheRestore = told.mock.calls.map(([world]) => world);
     const reloaded = await sessionOnIndexedDb(factory);
     const reloadedSets = reloaded.container.get(SHEET_SETS);
 
+    expect(toldOfTheRestore).toEqual([id]);
     expect(reloaded.session.view().world?.id).toBe(id);
     expect(names).toContain("Yard sheet");
     await vi.waitFor(() =>
@@ -722,6 +753,67 @@ describe("camera saving", () => {
       settledView: cameraWhenSettled,
       afterRestoredView: afterOpen,
     });
+  });
+});
+
+function storeTheOldWay(factory: IDBFactory, file: LibraryImport): Promise<void> {
+  const archive = new Uint8Array(file.bytes.byteLength + 200_000);
+  archive.set(file.bytes, 100_000);
+  const view = archive.subarray(100_000, 100_000 + file.bytes.byteLength);
+  return new Promise((resolve, reject) => {
+    const opening = factory.open(IMPORT_DATABASE);
+    opening.addEventListener("error", () => reject(opening.error));
+    opening.addEventListener("success", () => {
+      const db = opening.result;
+      const [store] = db.objectStoreNames;
+      if (store === undefined) throw new Error("the import store doesn't exist");
+      const transaction = db.transaction(store, "readwrite");
+      transaction.objectStore(store).put({ ...file, bytes: view });
+      transaction.addEventListener("complete", () => {
+        db.close();
+        resolve();
+      });
+      transaction.addEventListener("error", () => reject(transaction.error));
+    });
+  });
+}
+
+it("compacts the user's model files stored as whole archives in idle time after the world opens, and reports what it freed", async () => {
+  const factory = new IDBFactory();
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+  container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
+  container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
+  container.rebind(INDEXED_DB).toConstantValue(factory);
+  container.rebind(PERSISTENT_STORAGE).toConstantValue(null);
+  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
+  const repository = container.get(WORLD_REPOSITORY);
+  const bytes = new TextEncoder().encode("0 My shed\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n");
+  const shed = { sha256: await contentSha256(bytes), name: "my-shed.ldr", bytes, number: 1 };
+  await repository.putImportedFile(shed);
+  await storeTheOldWay(factory, shed);
+  const session = container.get(WORLD_SESSION);
+
+  await session.start(new BaseplateWorld(), "test");
+  const whenOpened = session.view().importCompaction.status;
+  await vi.waitFor(() => expect(session.view().importCompaction.status).toBe("done"));
+  const stored = await repository.importedFile(shed.sha256);
+
+  expect({
+    whenOpened,
+    compaction: { ...session.view().importCompaction, ms: 0, workMs: 0 },
+    stored: stored && [stored.bytes.buffer.byteLength, new TextDecoder().decode(stored.bytes)],
+  }).toEqual({
+    whenOpened: "waiting",
+    compaction: {
+      status: "done",
+      ms: 0,
+      workMs: 0,
+      compacted: 1,
+      mismatched: 0,
+      freedBytes: 200_000,
+    },
+    stored: [bytes.byteLength, "0 My shed\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"],
   });
 });
 

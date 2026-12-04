@@ -71,6 +71,40 @@ test("a sheet set made for a plan with a user's own model on it is there after a
   expect({ reloaded, reopened }).toEqual({ reloaded: made, reopened: made });
 });
 
+test("a read-only second tab on a world with a user's own model shows a sheet set the first tab adds, with no other edit and no reload", async ({
+  page,
+}) => {
+  const owner = await EditorPage.open(page);
+  await owner.serveLdrawLibrary();
+  const file = test.info().outputPath("my-signal-box.ldr");
+  await writeFile(file, SIGNAL_BOX);
+  const model = await owner.importModel(file);
+  expect(model.status, model.text).toBe("placeable");
+  await owner.placeAt(model.item, { x: 0, z: 0 });
+  await owner.escape();
+  await owner.chooseMode("plan");
+  await owner.drawTable({ x: -640, z: -640 }, { x: 640, z: 640 });
+  await owner.saved();
+  const readerTab = await page.context().newPage();
+  await EditorPage.open(readerTab);
+  await expect(readerTab.getByText("Read-only: open in another tab")).toHaveCount(1);
+  await chooseShellMode(readerTab, "plan");
+  const readerSets = readerTab
+    .getByRole("region", { name: "Print sheets" })
+    .locator('select[name="sheet-set"] option');
+  await expect(readerSets).toHaveText(["Main plan", "Table plan"]);
+
+  const sheets = page.getByRole("region", { name: "Print sheets" });
+  await sheets.locator('[data-action="add-sheet"]').click();
+  await sheets.locator('input[name="sheet-name"]').fill(YARD_SHEET);
+  await sheets.locator('select[name="sheet-paper"]').selectOption("a4");
+  await owner.saved();
+  const added = await yardSheet(page);
+
+  expect(await yardSheet(readerTab)).toEqual(added);
+  await readerTab.close();
+});
+
 async function fillTheSheetSetStore(page: Page): Promise<void> {
   await page.evaluate(() => {
     const put = IDBObjectStore.prototype.put;
