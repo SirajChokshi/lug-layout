@@ -70,6 +70,20 @@ export {
   PLAN_POSE_Y,
   PLAN_POSE_Z,
 } from "./plan-scene.ts";
+export type { TrackLevelTone } from "./plan-track-levels.ts";
+export {
+  GROUND_CENTRELINE_SRGB,
+  RAISED_TRACK_MIN_LDU,
+  SUPPORT_FLOATS,
+  SUPPORT_MAX_X,
+  SUPPORT_MAX_Z,
+  SUPPORT_MIN_X,
+  SUPPORT_MIN_Z,
+  SUPPORT_Y,
+  srgbHex,
+  trackLevelTone,
+  trackRampFootTone,
+} from "./plan-track-levels.ts";
 export { PLAN_SCENE_BACKEND, SCENE_BACKEND, THUMBNAIL_RENDERER } from "./tokens.ts";
 
 export { renderModule } from "./render.module.ts";

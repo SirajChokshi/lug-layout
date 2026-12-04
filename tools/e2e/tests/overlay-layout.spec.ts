@@ -1,8 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
-import { EditorPage, chooseShellMode, startEmpty } from "./editor-page.ts";
+import { EditorPage, STUD, TRACK_ITEM, chooseShellMode, startEmpty } from "./editor-page.ts";
 
 const GREEN_BASEPLATE = "ldraw:3811@2";
 const FIVE_STUDS_OVER = { x: 100, z: 0 };
+const RAISED_RUN_PLATE_XS = [-320, 320];
+const RAISED_RUN_END_LDU = 16 * STUD;
+const RAISED_RUN_PLATES = 4;
 
 const VIEWPORTS = [
   { width: 1024, height: 768, compact: true },
@@ -391,6 +394,23 @@ for (const pointer of POINTERS) {
         await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
         await expect(page.locator(".scale-bar")).toBeVisible();
         await expect(key).toBeVisible();
+        await expectOverlaysApart(page, viewport);
+      });
+
+      test("the track height key and the canvas key naming a raised run's open ends keep clear of each other and of the scale bar in the 2D plan", async ({
+        page,
+      }) => {
+        const editor = await EditorPage.open(page);
+        for (const x of RAISED_RUN_PLATE_XS) await editor.placeAt(GREEN_BASEPLATE, { x, z: 0 });
+        await editor.choose(TRACK_ITEM);
+        for (let plate = 0; plate < RAISED_RUN_PLATES; plate++) await editor.press("PageUp");
+        await editor.dragTrack({ x: -RAISED_RUN_END_LDU, z: 0 }, { x: RAISED_RUN_END_LDU, z: 0 });
+        await expect.poll(async () => (await editor.laidTrack()).length).toBeGreaterThan(0);
+        await page.keyboard.press("p");
+        await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
+        await expect(page.locator(".scale-bar")).toBeVisible();
+        await expect(page.locator(".height-key")).toBeVisible();
+        await expect(page.locator(".canvas-key li[data-cue='end-open']")).toBeVisible();
         await expectOverlaysApart(page, viewport);
       });
 

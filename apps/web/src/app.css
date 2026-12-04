@@ -1220,6 +1220,30 @@ button.plan-issue:hover {
   pointer-events: none;
 }
 
+.height-key-swatch {
+  box-sizing: border-box;
+  flex: none;
+  width: 20px;
+  height: 12px;
+}
+
+.height-key-ground {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--border-strong);
+}
+
+.height-key-ground > span {
+  width: 100%;
+  height: 2px;
+}
+
+.height-key-support {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
 .scale-bar-rule {
   box-sizing: border-box;
   height: 7px;

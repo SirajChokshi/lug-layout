@@ -23,8 +23,11 @@ export interface PlanInstances {
 
 export interface PlanPartLines {
   readonly topY: number;
+  readonly bottomY: number;
   readonly outline: Float32Array;
   readonly centre: Float32Array;
+  readonly deck: Float32Array;
+  readonly deckEdges: Float32Array;
 }
 
 export interface IPlanSceneBackend {
@@ -33,4 +36,6 @@ export interface IPlanSceneBackend {
   deletePlacements(key: number): void;
   setPartLines(partIndex: number, lines: PlanPartLines): void;
   setPartGlyph(partIndex: number, sprite: PlanSprite, outline: Float32Array): void;
+  setTrackLevels(heightsLdu: Float64Array): void;
+  setTrackSupports(supports: Float64Array): void;
 }

@@ -78,6 +78,11 @@ const PLATES_ACROSS = 5;
 const MAGNETIC_VIEW_HALF_WIDTH_LDU = 4000;
 const SETTLE_FRAMES = 1000;
 const WARM_AIMS = 50;
+const HOVER_Z = 41_600;
+const HOVER_DECK_PLATES = 8;
+const HOVER_RUN_START_X = -3840;
+const HOVER_SWEEP_MOVES = 1200;
+const HOVER_STEP_LDU = 3.1;
 const NEAR_CELLS = 9;
 const STUD_OFF_LDU = 20;
 const P95 = 0.95;
@@ -595,6 +600,31 @@ async function moves(): Promise<(i: number) => void> {
       return (i) => {
         aimAt(end.xLdu + ((i % 5) - 2) * 6.1, end.zLdu + ((i % 3) - 1) * 5.3);
         editor.dragMove(0, 0);
+      };
+    }
+    case "select-hover": {
+      editor.chooseItem(TRACK_ITEM);
+      stroke([
+        [HOVER_RUN_START_X, HOVER_Z],
+        [HOVER_RUN_START_X / 2, HOVER_Z],
+        [0, HOVER_Z],
+      ]);
+      editor.dropTrackEnd();
+      editor.raiseTrack(HOVER_DECK_PLATES);
+      stroke([
+        [HOVER_RUN_START_X, HOVER_Z + RUN_SPACING_LDU],
+        [HOVER_RUN_START_X / 2, HOVER_Z + RUN_SPACING_LDU],
+        [0, HOVER_Z + RUN_SPACING_LDU],
+      ]);
+      editor.dropTrackEnd();
+      editor.chooseItem(null);
+      return (i) => {
+        const sweep = Math.floor(i / HOVER_SWEEP_MOVES) % 2;
+        aimAt(
+          HOVER_RUN_START_X + (i % HOVER_SWEEP_MOVES) * HOVER_STEP_LDU,
+          HOVER_Z + sweep * RUN_SPACING_LDU,
+        );
+        editor.pointerMove(0, 0);
       };
     }
     case "selection-held": {

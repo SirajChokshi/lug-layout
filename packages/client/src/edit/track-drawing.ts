@@ -184,6 +184,7 @@ import { PlacementBands, type PlacementBand } from "./placement-bands.ts";
 import { SupportReach } from "./support-reach.ts";
 import { LevelVerdicts, type LevelVerdict } from "./level-verdicts.ts";
 import { heightText, type LabelView } from "./size-labels.ts";
+import { stretchLabels, type TrackHeightProfile } from "./track-height-labels.ts";
 import type { TallestTrain } from "../trains/tallest-train.ts";
 import { TrackPieceSet, type Lever } from "./track-pieces.ts";
 import {
@@ -270,6 +271,7 @@ const ENDS_PER_RUN = 2;
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
 const NO_OWNERS: ReadonlySet<number> = new Set();
 const PIECE_BOX_FLOATS = 6;
+const SPAN_BOX_FLOATS = 4;
 
 interface SkippedIds {
   readonly moving: ReadonlySet<number>;
@@ -425,6 +427,12 @@ function writeRectOutline(out: Float64Array, rects: Float64Array, at: number): v
   const maxX = rects[at + 2] ?? 0;
   const maxZ = rects[at + 3] ?? 0;
   out.set([minX, minZ, maxX, minZ, maxX, maxZ, minX, maxZ]);
+}
+
+export interface RaisedSpan {
+  readonly outline: Float64Array;
+  readonly bottomLdu: number;
+  readonly topLdu: number;
 }
 
 export interface RaisedPiece {
@@ -961,6 +969,25 @@ function rampShear(placed: Placed): RampShear | null {
   );
 }
 
+function outlineBoxInto(outline: Float64Array, out: Float64Array, at: number): void {
+  let minX = Number.POSITIVE_INFINITY;
+  let minZ = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxZ = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i + 1 < outline.length; i += 2) {
+    const x = outline[i] ?? 0;
+    const z = outline[i + 1] ?? 0;
+    minX = Math.min(minX, x);
+    minZ = Math.min(minZ, z);
+    maxX = Math.max(maxX, x);
+    maxZ = Math.max(maxZ, z);
+  }
+  out[at] = minX;
+  out[at + 1] = minZ;
+  out[at + 2] = maxX;
+  out[at + 3] = maxZ;
+}
+
 function framedOutline(outline: Float64Array, placement: Pose16, frame: TrackFrame): Float64Array {
   return framedOutlineInto(outline, placement, frame, new Float64Array(outline.length));
 }
@@ -1080,6 +1107,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private spanBottom = new Float64Array(0);
   private spanTop = new Float64Array(0);
   private spanRailTop = new Float64Array(0);
+  private spanBoxes = new Float64Array(0);
+  private profile: TrackHeightProfile | null = null;
   private raisedAt = new Int32Array(0);
   private readonly pieceBoxScratch = new Float64Array(OUTLINE_BOX_FLOATS);
   private tallest: TallestTrain | null = null;
@@ -4204,10 +4233,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     this.spanBottom = new Float64Array(count);
     this.spanTop = new Float64Array(count);
     this.spanRailTop = new Float64Array(count);
+    this.spanBoxes = new Float64Array(count * SPAN_BOX_FLOATS);
     for (let p = 0; p < count; p++) {
       const entry = this.placements.at(p);
       const { framed: outline, band, key, bottomLdu, topLdu } = this.placementBands.of(entry);
       framed.push(outline);
+      if (outline) outlineBoxInto(outline, this.spanBoxes, p * SPAN_BOX_FLOATS);
       bands.set(key, band);
       if (band[1] !== GROUND_PLATES) raised.push(p);
       this.spanBottom[p] = bottomLdu;
@@ -4346,35 +4377,52 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   heightLabels(): ReadonlyArray<LabelView> {
-    this.labelCache ??= this.measuredLabels();
+    this.labelCache ??= [...this.clearanceLabels(), ...stretchLabels(this.heightProfile(), null)];
     return this.labelCache;
   }
 
-  private measuredLabels(): ReadonlyArray<LabelView> {
-    const graph = this.graph;
-    const layout = this.combined;
-    const [, top] = this.verticalRange();
-    const labels = new Map<string, LabelView>();
-    for (let end = 0; end < graph.endCount; end++) {
-      const yPlates = graph.endYPlates[end] ?? GROUND_PLATES;
-      if (yPlates === GROUND_PLATES) continue;
-      const placement = graph.endPlacement[end] ?? 0;
-      const at = endView(
-        layout.connectorPose(placement, graph.endConnector[end] ?? 0),
-        layout.frame(placement),
-        yPlates,
-      );
-      const id = `height:${yPlates}:${at.xLdu}:${at.zLdu}`;
-      labels.set(id, {
-        id,
-        kind: "height",
-        text: heightText(yPlates * PLATE_LDU),
-        x: at.xLdu,
-        y: top + yPlates * PLATE_LDU,
-        z: at.zLdu,
-      });
+  heightProfile(): TrackHeightProfile {
+    if (this.profile?.graph !== this.graph) {
+      this.profile = { layout: this.combined, graph: this.graph, topLdu: this.verticalRange()[1] };
     }
-    return [...this.clearanceLabels(), ...labels.values()];
+    return this.profile;
+  }
+
+  raisedSpans(): ReadonlyArray<RaisedSpan> {
+    const spans: RaisedSpan[] = [];
+    const layout = this.combined;
+    for (const p of this.raisedAt) {
+      const outline = this.framed[p];
+      if (p >= this.layout.count || !outline) continue;
+      if (Math.min(layout.yPlates(p), layout.yPlates(p) + layout.rise(p)) <= GROUND_PLATES)
+        continue;
+      spans.push({ outline, bottomLdu: this.spanBottom[p] ?? 0, topLdu: this.spanTop[p] ?? 0 });
+    }
+    return spans;
+  }
+
+  pieceUnderRay(ray: Float64Array, layers: Pick<LayerTable, "isHidden">): number | null {
+    const dy = ray[RAY_DIRECTION_Y] ?? 0;
+    if (dy === 0) return null;
+    const layout = this.combined;
+    const boxes = this.spanBoxes;
+    let best: number | null = null;
+    let bestDistance = Number.POSITIVE_INFINITY;
+    for (let p = 0; p < layout.count; p++) {
+      const outline = this.framed[p];
+      if (!outline || layers.isHidden(layout.layer(p))) continue;
+      const distance = ((this.spanTop[p] ?? 0) - (ray[RAY_ORIGIN_Y] ?? 0)) / dy;
+      if (distance < 0 || distance >= bestDistance) continue;
+      const x = (ray[RAY_ORIGIN_X] ?? 0) + distance * (ray[RAY_DIRECTION_X] ?? 0);
+      const z = (ray[RAY_ORIGIN_Z] ?? 0) + distance * (ray[RAY_DIRECTION_Z] ?? 0);
+      const o = p * SPAN_BOX_FLOATS;
+      if (x < (boxes[o] ?? 0) || z < (boxes[o + 1] ?? 0)) continue;
+      if (x > (boxes[o + 2] ?? 0) || z > (boxes[o + 3] ?? 0)) continue;
+      if (!outlineContains(outline, x, z)) continue;
+      best = p;
+      bestDistance = distance;
+    }
+    return best;
   }
 
   previewLabels(): ReadonlyArray<LabelView> {

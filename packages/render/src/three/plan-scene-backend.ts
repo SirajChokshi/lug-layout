@@ -2,6 +2,7 @@ import type { StudPrimitiveAsset } from "@brr/catalog";
 import { CHUNK_LDU, chunkKey, chunkOf } from "@brr/math";
 import {
   BufferAttribute,
+  BufferGeometry,
   Color,
   DoubleSide,
   Float32BufferAttribute,
@@ -45,6 +46,16 @@ import {
   type PlanSprite,
 } from "../plan-scene.ts";
 import {
+  GROUND_CENTRELINE_SRGB,
+  RAISED_TRACK_MIN_LDU,
+  SUPPORT_FLOATS,
+  SUPPORT_MAX_X,
+  SUPPORT_MAX_Z,
+  SUPPORT_MIN_X,
+  SUPPORT_MIN_Z,
+  SUPPORT_Y,
+} from "../plan-track-levels.ts";
+import {
   COLOR_CHANNELS,
   GHOST_PART_HIDDEN,
   GHOST_PART_PLAIN,
@@ -64,6 +75,14 @@ import {
 } from "./cue-styles.ts";
 import { type AtlasPage, type AtlasSlot, GlyphAtlas, type LdrawColorOf } from "./glyph-atlas.ts";
 import { GLYPH_AFFINE_FLOATS, HeldGlyph, heldOutline, quarterTurnAffine } from "./held-glyph.ts";
+import {
+  DECK_EDGE_OUTWARD,
+  DECK_STROKE_CENTRED,
+  TrackLevelScale,
+  deckFillMaterial,
+  deckStrokeMaterial,
+  linearColor,
+} from "./plan-decks.ts";
 import {
   MATRIX4_FLOATS,
   STUD_COLOR_INDEX_SHIFT,
@@ -100,8 +119,20 @@ const DOT_RING_SHADE = 0.6;
 const SPRITE_RENDER_ORDER = 0;
 const DOT_RENDER_ORDER = 1;
 const LINE_RENDER_ORDER = 2;
+const DECK_FILL_RENDER_ORDER = 0;
+const DECK_HALO_RENDER_ORDER = 0.25;
+const DECK_INK_RENDER_ORDER = 0.5;
+const SUPPORT_HALO_RENDER_ORDER = 1.25;
+const SUPPORT_INK_RENDER_ORDER = 1.5;
 const OUTLINE_COLOR = 0x262626;
-const CENTRELINE_COLOR = 0xd96c1f;
+const DECK_HALO_COLOR = 0xffffff;
+const SUPPORT_INK_COLOR = 0x1e1e1e;
+const DECK_HALO_EXTRA_PX = 2;
+const SUPPORT_INK_HALF_PX = 1;
+const SUPPORT_HALO_EXTRA_PX = 1.5;
+const SUPPORT_STROKES = 6;
+const SEGMENT_FLOATS = 4;
+const RGB = 3;
 const COLUMN_Y_X = 4;
 const COLUMN_Y_Y = 5;
 const COLUMN_Y_Z = 6;
@@ -292,7 +323,7 @@ function uprightStud(page: InstancePage, stud: number, columns: Float32Array): b
 function placeSegments(
   page: InstancePage,
   part: number,
-  lines: PlanPartLines,
+  y: number,
   segments: Float32Array,
   batch: PlanBatch,
   out: Float32Array,
@@ -302,7 +333,6 @@ function placeSegments(
   const offsetZ = page.originZ - batch.originZ;
   const m = part * MATRIX4_FLOATS;
   const e = page.matrices;
-  const y = lines.topY;
   for (let s = 0; s < segments.length; s += 2) {
     const x = segments[s] ?? 0;
     const z = segments[s + 1] ?? 0;
@@ -317,6 +347,31 @@ function placeSegments(
 
 function placedFloats(segments: Float32Array): number {
   return (segments.length / 2) * LINE_VERTEX_FLOATS;
+}
+
+function bottomAt(page: InstancePage, part: number, bottomY: number, x: number, z: number): number {
+  const m = part * MATRIX4_FLOATS;
+  const e = page.matrices;
+  return (e[m + 1] ?? 0) * x + (e[m + 5] ?? 0) * bottomY + (e[m + 9] ?? 0) * z + (e[m + 13] ?? 0);
+}
+
+function raisedPart(page: InstancePage, part: number, lines: PlanPartLines): boolean {
+  const { centre, bottomY } = lines;
+  for (let s = 0; s < centre.length; s += 2) {
+    const height = bottomAt(page, part, bottomY, centre[s] ?? 0, centre[s + 1] ?? 0);
+    if (height >= RAISED_TRACK_MIN_LDU) return true;
+  }
+  return false;
+}
+
+function mirrored(page: InstancePage, part: number): boolean {
+  const m = part * MATRIX4_FLOATS;
+  const e = page.matrices;
+  return (e[m] ?? 0) * (e[m + 10] ?? 0) - (e[m + 8] ?? 0) * (e[m + 2] ?? 0) < 0;
+}
+
+function midY(lines: PlanPartLines): number {
+  return (lines.topY + lines.bottomY) / 2;
 }
 
 class PlanBatch {
@@ -338,6 +393,18 @@ class PlanBatch {
   }
 }
 
+function strokeMesh(
+  geometry: InstancedBufferGeometry,
+  material: MeshBasicNodeMaterial,
+  renderOrder: number,
+): Mesh {
+  const mesh = new Mesh(geometry, material);
+  mesh.matrixAutoUpdate = false;
+  mesh.frustumCulled = false;
+  mesh.renderOrder = renderOrder;
+  return mesh;
+}
+
 function disposeChildren(group: Group): void {
   for (const child of group.children) {
     if (child instanceof Mesh || child instanceof LineSegments) child.geometry.dispose();
@@ -355,7 +422,36 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly partGlyphMaterials: MeshBasicNodeMaterial[] = [];
   private readonly dots = dotMaterial();
   private readonly outlines = new LineBasicNodeMaterial({ color: OUTLINE_COLOR });
-  private readonly centrelines = new LineBasicNodeMaterial({ color: CENTRELINE_COLOR });
+  private readonly centrelines = new LineBasicNodeMaterial({ color: GROUND_CENTRELINE_SRGB });
+  private readonly raisedCentrelines = new LineBasicNodeMaterial({
+    vertexColors: true,
+    transparent: true,
+  });
+  private readonly lduPerPx = uniform(1);
+  private readonly levels = new TrackLevelScale();
+  private readonly deckFill = deckFillMaterial();
+  private readonly deckHalo = deckStrokeMaterial(
+    DECK_HALO_EXTRA_PX,
+    linearColor(DECK_HALO_COLOR),
+    this.lduPerPx,
+    true,
+  );
+  private readonly deckInk = deckStrokeMaterial(0, null, this.lduPerPx, true);
+  private readonly supportHalo = deckStrokeMaterial(
+    SUPPORT_HALO_EXTRA_PX,
+    linearColor(DECK_HALO_COLOR),
+    this.lduPerPx,
+    true,
+  );
+  private readonly supportInk = deckStrokeMaterial(
+    0,
+    linearColor(SUPPORT_INK_COLOR),
+    this.lduPerPx,
+    true,
+  );
+  private readonly supportGroup = new Group();
+  private supportAnchorX = 0;
+  private supportAnchorZ = 0;
   private readonly partLines: Array<PlanPartLines | undefined> = [];
   private studShapes: ReadonlyArray<StudShape> = [];
   private readonly batches = new Map<number, PlanBatch>();
@@ -395,6 +491,9 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.markerGroup.matrixAutoUpdate = false;
     this.markerGroup.visible = false;
     this.root.add(this.markerGroup);
+    this.supportGroup.matrixAutoUpdate = false;
+    this.supportGroup.visible = false;
+    this.root.add(this.supportGroup);
     this.root.add(this.held.group);
   }
 
@@ -476,6 +575,56 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.placeGroup(this.markerGroup, anchorX, anchorZ);
   }
 
+  setTrackLevels(heightsLdu: Float64Array): void {
+    if (!this.levels.set(heightsLdu)) return;
+    for (const batch of this.batches.values()) this.markDirty(batch);
+  }
+
+  setTrackSupports(supports: Float64Array): void {
+    disposeChildren(this.supportGroup);
+    this.source.changed();
+    const count = supports.length / SUPPORT_FLOATS;
+    if (count === 0) return;
+    const anchorX = chunkOf(supports[SUPPORT_MIN_X] ?? 0) * CHUNK_LDU;
+    const anchorZ = chunkOf(supports[SUPPORT_MIN_Z] ?? 0) * CHUNK_LDU;
+    const from = new Float32Array(count * SUPPORT_STROKES * VEC4);
+    const to = new Float32Array(count * SUPPORT_STROKES * VEC4);
+    let at = 0;
+    const stroke = (ax: number, az: number, bx: number, bz: number, y: number): void => {
+      from[at] = ax;
+      from[at + 1] = y;
+      from[at + 2] = az;
+      from[at + 3] = SUPPORT_INK_HALF_PX;
+      to[at] = bx;
+      to[at + 1] = y;
+      to[at + 2] = bz;
+      to[at + 3] = DECK_STROKE_CENTRED;
+      at += VEC4;
+    };
+    for (let s = 0; s < count; s++) {
+      const o = s * SUPPORT_FLOATS;
+      const minX = (supports[o + SUPPORT_MIN_X] ?? 0) - anchorX;
+      const minZ = (supports[o + SUPPORT_MIN_Z] ?? 0) - anchorZ;
+      const maxX = (supports[o + SUPPORT_MAX_X] ?? 0) - anchorX;
+      const maxZ = (supports[o + SUPPORT_MAX_Z] ?? 0) - anchorZ;
+      const y = supports[o + SUPPORT_Y] ?? 0;
+      stroke(minX, minZ, maxX, minZ, y);
+      stroke(maxX, minZ, maxX, maxZ, y);
+      stroke(maxX, maxZ, minX, maxZ, y);
+      stroke(minX, maxZ, minX, minZ, y);
+      stroke(minX, minZ, maxX, maxZ, y);
+      stroke(minX, maxZ, maxX, minZ, y);
+    }
+    const geometry = instancedQuad(count * SUPPORT_STROKES, { deckFrom: from, deckTo: to });
+    this.supportGroup.add(
+      strokeMesh(geometry, this.supportHalo, SUPPORT_HALO_RENDER_ORDER),
+      strokeMesh(geometry, this.supportInk, SUPPORT_INK_RENDER_ORDER),
+    );
+    this.supportAnchorX = anchorX;
+    this.supportAnchorZ = anchorZ;
+    this.placeGroup(this.supportGroup, anchorX, anchorZ);
+  }
+
   setSprite(id: number, sprite: PlanSprite): void {
     this.unpacked.push([id, sprite]);
     this.source.changed();
@@ -542,6 +691,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     for (const batch of this.batches.values())
       this.placeGroup(batch.group, batch.originX, batch.originZ);
     this.placeGroup(this.markerGroup, this.markerAnchorX, this.markerAnchorZ);
+    this.placeGroup(this.supportGroup, this.supportAnchorX, this.supportAnchorZ);
     this.held.rebase(renderOriginX, renderOriginZ);
   }
 
@@ -554,11 +704,13 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.dirty.length = 0;
     if (this.heldStale) this.showHeld();
     this.held.setScale(lduPerPx);
+    this.lduPerPx.value = lduPerPx;
     this.markerLduPerPx.value = lduPerPx;
     this.markerGroup.visible = true;
     const detail = detailAt(studPitchPx);
     if (detail === this.detail) return;
     this.detail = detail;
+    this.supportGroup.visible = detail !== NO_DETAIL;
     for (const batch of this.batches.values()) {
       for (const child of batch.group.children) {
         if (child instanceof Mesh || child instanceof LineSegments) {
@@ -923,7 +1075,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
 
   private addMesh(
     batch: PlanBatch,
-    geometry: InstancedBufferGeometry,
+    geometry: BufferGeometry,
     material: MeshBasicNodeMaterial,
     renderOrder: number,
   ): void {
@@ -937,38 +1089,171 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private addLines(batch: PlanBatch): void {
     let outlineFloats = 0;
     let centreFloats = 0;
+    let raisedCentreFloats = 0;
+    let deckFloats = 0;
+    let edges = 0;
+    let instances = 0;
+    for (const page of batch.parts.values()) instances += page.partCount;
+    const raised = new Uint8Array(instances);
+    let instance = 0;
     for (const page of batch.parts.values()) {
-      for (let n = 0; n < page.partCount; n++) {
+      for (let n = 0; n < page.partCount; n++, instance++) {
         const lines = this.partLines[page.shape[n] ?? 0];
         if (!lines) continue;
         outlineFloats += placedFloats(lines.outline);
-        centreFloats += placedFloats(lines.centre);
+        if (!raisedPart(page, n, lines)) {
+          centreFloats += placedFloats(lines.centre);
+          continue;
+        }
+        raised[instance] = 1;
+        raisedCentreFloats += placedFloats(lines.centre);
+        deckFloats += placedFloats(lines.deck);
+        edges += lines.deckEdges.length / SEGMENT_FLOATS;
       }
     }
     const outline = new Float32Array(outlineFloats);
     const centre = new Float32Array(centreFloats);
+    const raisedCentre = new Float32Array(raisedCentreFloats);
+    const raisedCentreColors = new Float32Array(raisedCentreFloats);
+    const deck = new Float32Array(deckFloats);
+    const deckColors = new Float32Array(deckFloats);
+    const edgeFrom = new Float32Array(edges * VEC4);
+    const edgeTo = new Float32Array(edges * VEC4);
+    const edgeInk = new Float32Array(edges * VEC4);
     let outlineAt = 0;
     let centreAt = 0;
+    let raisedCentreAt = 0;
+    let deckAt = 0;
+    let edgeAt = 0;
+    instance = 0;
     for (const page of batch.parts.values()) {
-      for (let n = 0; n < page.partCount; n++) {
+      for (let n = 0; n < page.partCount; n++, instance++) {
         const lines = this.partLines[page.shape[n] ?? 0];
         if (!lines) continue;
-        outlineAt = placeSegments(page, n, lines, lines.outline, batch, outline, outlineAt);
-        centreAt = placeSegments(page, n, lines, lines.centre, batch, centre, centreAt);
+        outlineAt = placeSegments(page, n, lines.topY, lines.outline, batch, outline, outlineAt);
+        if (raised[instance] !== 1) {
+          centreAt = placeSegments(page, n, lines.topY, lines.centre, batch, centre, centreAt);
+          continue;
+        }
+        this.shade(page, n, lines, lines.centre, raisedCentreColors, raisedCentreAt, false);
+        raisedCentreAt = placeSegments(
+          page,
+          n,
+          lines.topY,
+          lines.centre,
+          batch,
+          raisedCentre,
+          raisedCentreAt,
+        );
+        this.shade(page, n, lines, lines.deck, deckColors, deckAt, true);
+        deckAt = placeSegments(page, n, midY(lines), lines.deck, batch, deck, deckAt);
+        edgeAt = this.placeEdges(page, n, lines, batch, edgeFrom, edgeTo, edgeInk, edgeAt);
       }
     }
-    this.addLineSegments(batch, outline, this.outlines);
-    this.addLineSegments(batch, centre, this.centrelines);
+    this.addDeck(batch, deck, deckColors);
+    if (edges > 0) {
+      const geometry = instancedQuad(edges, {
+        deckFrom: edgeFrom,
+        deckTo: edgeTo,
+        deckInk: edgeInk,
+      });
+      batch.group.add(
+        strokeMesh(geometry, this.deckHalo, DECK_HALO_RENDER_ORDER),
+        strokeMesh(geometry, this.deckInk, DECK_INK_RENDER_ORDER),
+      );
+    }
+    this.addLineSegments(batch, outline, this.outlines, null);
+    this.addLineSegments(batch, centre, this.centrelines, null);
+    this.addLineSegments(batch, raisedCentre, this.raisedCentrelines, raisedCentreColors);
+  }
+
+  private shade(
+    page: InstancePage,
+    part: number,
+    lines: PlanPartLines,
+    points: Float32Array,
+    out: Float32Array,
+    at: number,
+    fill: boolean,
+  ): void {
+    const { bottomY } = lines;
+    for (let s = 0; s < points.length; s += 2, at += RGB) {
+      const height = bottomAt(page, part, bottomY, points[s] ?? 0, points[s + 1] ?? 0);
+      if (fill) this.levels.fillAt(height, out, at);
+      else this.levels.inkAt(height, out, at);
+    }
+  }
+
+  private placeEdges(
+    page: InstancePage,
+    part: number,
+    lines: PlanPartLines,
+    batch: PlanBatch,
+    from: Float32Array,
+    to: Float32Array,
+    ink: Float32Array,
+    at: number,
+  ): number {
+    const { deckEdges, bottomY } = lines;
+    const y = lines.topY;
+    const flip = mirrored(page, part);
+    const offsetX = page.originX - batch.originX;
+    const offsetZ = page.originZ - batch.originZ;
+    const m = part * MATRIX4_FLOATS;
+    const e = page.matrices;
+    for (let s = 0; s < deckEdges.length; s += SEGMENT_FLOATS, at += VEC4) {
+      const first = flip ? s + 2 : s;
+      const second = flip ? s : s + 2;
+      const ax = deckEdges[first] ?? 0;
+      const az = deckEdges[first + 1] ?? 0;
+      const bx = deckEdges[second] ?? 0;
+      const bz = deckEdges[second + 1] ?? 0;
+      from[at] =
+        offsetX + (e[m] ?? 0) * ax + (e[m + 4] ?? 0) * y + (e[m + 8] ?? 0) * az + (e[m + 12] ?? 0);
+      from[at + 1] =
+        (e[m + 1] ?? 0) * ax + (e[m + 5] ?? 0) * y + (e[m + 9] ?? 0) * az + (e[m + 13] ?? 0);
+      from[at + 2] =
+        offsetZ +
+        (e[m + 2] ?? 0) * ax +
+        (e[m + 6] ?? 0) * y +
+        (e[m + 10] ?? 0) * az +
+        (e[m + 14] ?? 0);
+      to[at] =
+        offsetX + (e[m] ?? 0) * bx + (e[m + 4] ?? 0) * y + (e[m + 8] ?? 0) * bz + (e[m + 12] ?? 0);
+      to[at + 1] =
+        (e[m + 1] ?? 0) * bx + (e[m + 5] ?? 0) * y + (e[m + 9] ?? 0) * bz + (e[m + 13] ?? 0);
+      to[at + 2] =
+        offsetZ +
+        (e[m + 2] ?? 0) * bx +
+        (e[m + 6] ?? 0) * y +
+        (e[m + 10] ?? 0) * bz +
+        (e[m + 14] ?? 0);
+      to[at + 3] = DECK_EDGE_OUTWARD;
+      const height = bottomAt(page, part, bottomY, (ax + bx) / 2, (az + bz) / 2);
+      from[at + 3] = this.levels.inkWidthAt(height) / 2;
+      this.levels.inkAt(height, ink, at);
+    }
+    return at;
+  }
+
+  private addDeck(batch: PlanBatch, positions: Float32Array, colors: Float32Array): void {
+    if (positions.length === 0) return;
+    const geometry = new BufferGeometry();
+    geometry.setAttribute("position", new BufferAttribute(positions, LINE_VERTEX_FLOATS));
+    geometry.setAttribute("color", new BufferAttribute(colors, RGB));
+    this.addMesh(batch, geometry, this.deckFill, DECK_FILL_RENDER_ORDER);
   }
 
   private addLineSegments(
     batch: PlanBatch,
     positions: Float32Array,
     material: LineBasicNodeMaterial,
+    colors: Float32Array | null,
   ): void {
     if (positions.length === 0) return;
     const geometry = new LineGeometry();
     geometry.setAttribute("position", new BufferAttribute(positions, LINE_VERTEX_FLOATS));
+    if (colors) geometry.setAttribute("color", new BufferAttribute(colors, RGB));
     const lines = new LineSegments(geometry, material);
     lines.matrixAutoUpdate = false;
     lines.renderOrder = LINE_RENDER_ORDER;
