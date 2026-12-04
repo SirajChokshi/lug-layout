@@ -14,6 +14,7 @@ import {
 import { describe, expect, it } from "vitest";
 import { PLAN_POSE_FLOATS, type PlanInstances } from "../plan-scene.ts";
 import type { ChunkInstances, PartPalette, WorldBox } from "../scene-backend.ts";
+import { VIEW_FLOATS, VIEW_PLAN_HALF_HEIGHT, writePerspectiveView } from "../scene-backend.ts";
 import { DisposeWatch, drawState, renderablesUnder } from "./dispose-watch.test-support.ts";
 import { drawOrder } from "./draw-order.test-support.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
@@ -154,9 +155,13 @@ const MODEL_ON_ITS_BASEPLATE: WorldBox = {
   maxZ: 320,
 };
 
+const PLAN_VIEW = new Float64Array(VIEW_FLOATS);
+
 function showThePlan(backend: ThreeSceneBackend): void {
   backend.resize(PLAN_VIEW_WIDTH_PX, PLAN_VIEW_HEIGHT_PX);
-  backend.setView(0, PLAN_EYE_HEIGHT_LDU, 0, 0, 0, 1, PLAN_HALF_HEIGHT_LDU);
+  writePerspectiveView(PLAN_VIEW, 0, PLAN_EYE_HEIGHT_LDU, 0, 0, 0, 1);
+  PLAN_VIEW[VIEW_PLAN_HALF_HEIGHT] = PLAN_HALF_HEIGHT_LDU;
+  backend.setView(PLAN_VIEW);
 }
 
 function showPlanLayers(backend: ThreeSceneBackend): void {
