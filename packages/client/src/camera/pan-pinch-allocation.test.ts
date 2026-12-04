@@ -12,6 +12,7 @@ import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { youngAllocatedBy, type YoungAllocation } from "../edit/young-allocation.test-support.ts";
 import { EDITOR_CAMERA } from "../tokens.ts";
+import type { WheelInput } from "./editor-camera.ts";
 
 const WIDTH_PX = 1600;
 const HEIGHT_PX = 900;
@@ -30,10 +31,30 @@ const PINCH_AT_NDC_X = 0.2;
 const PINCH_AT_NDC_Y = -0.1;
 const PLAN_TWEEN_FRAMES = 250;
 const FRAME_MS = 16;
+const TRACKPAD_PINCH_DELTA_PX = 3;
+const WHEEL_NOTCH_PX = 100;
+const WHEEL_EVENT_TIME_MS = 1_000;
+const TRACKPAD_PINCH_IN = wheelAt(-TRACKPAD_PINCH_DELTA_PX, true);
+const TRACKPAD_PINCH_OUT = wheelAt(TRACKPAD_PINCH_DELTA_PX, true);
+const WHEEL_NOTCH_IN = wheelAt(-WHEEL_NOTCH_PX, false);
+const WHEEL_NOTCH_OUT = wheelAt(WHEEL_NOTCH_PX, false);
 const OPEN_ENDS: ReadonlyArray<TrackEndMarker> = [
   { xLdu: 160, yLdu: 16, zLdu: 0, headingRadians: 0, kind: "open" },
   { xLdu: -160, yLdu: 16, zLdu: 0, headingRadians: Math.PI, kind: "open" },
 ];
+
+function wheelAt(deltaY: number, ctrlKey: boolean): WheelInput {
+  return {
+    deltaX: 0,
+    deltaY,
+    deltaMode: 0,
+    ctrlKey,
+    altKey: false,
+    eventTimeMs: WHEEL_EVENT_TIME_MS,
+    ndcX: PINCH_AT_NDC_X,
+    ndcY: PINCH_AT_NDC_Y,
+  };
+}
 
 const BRICK: PartAsset = {
   id: "brick",
@@ -137,11 +158,36 @@ function cameraOverPlacedChunks() {
       camera.pinch(PINCH_OUT, PINCH_AT_NDC_X, PINCH_AT_NDC_Y);
     }
   };
+  let nowMs = 0;
   const showPlan = (): void => {
     camera.setMode("plan");
-    for (let frame = 1; frame <= PLAN_TWEEN_FRAMES; frame++) camera.frame(frame * FRAME_MS);
+    for (let frame = 1; frame <= PLAN_TWEEN_FRAMES; frame++) {
+      nowMs += FRAME_MS;
+      camera.frame(nowMs);
+    }
   };
-  return { pans, pinches, showPlan, tierChanges };
+  const trackpadPinches = (calls: number): void => {
+    for (let call = 0; call < calls; call += 2) {
+      camera.wheel(TRACKPAD_PINCH_IN);
+      camera.wheel(TRACKPAD_PINCH_OUT);
+    }
+  };
+  const wheelNotches = (calls: number): void => {
+    for (let call = 0; call < calls; call += 2) {
+      camera.wheel(WHEEL_NOTCH_IN);
+      nowMs += FRAME_MS;
+      camera.frame(nowMs);
+      camera.wheel(WHEEL_NOTCH_OUT);
+      nowMs += FRAME_MS;
+      camera.frame(nowMs);
+    }
+  };
+  return { pans, pinches, trackpadPinches, wheelNotches, showPlan, tierChanges };
+}
+
+function warmedThenMeasured(gesture: (calls: number) => void): YoungAllocation {
+  gesture(WARM_UP_CALLS);
+  return youngAllocatedBy(() => gesture(MEASURED_CALLS));
 }
 
 function perCall({ bytes, collections }: YoungAllocation) {
@@ -167,5 +213,28 @@ it("pans and pinches the editor camera over placed chunks and open track ends wi
     pan: { bytesPerCall: 0, collections: 0 },
     pinch: { bytesPerCall: 0, collections: 0 },
     planPan: { bytesPerCall: 0, collections: 0 },
+  });
+}, 120_000);
+
+it("zooms the 2D plan by pinch, trackpad pinch and mouse wheel over placed chunks and open track ends without allocating once warm", () => {
+  const { pinches, trackpadPinches, wheelNotches, showPlan } = cameraOverPlacedChunks();
+  showPlan();
+  for (let round = 0; round < WARM_UP_ROUNDS; round++) {
+    pinches(WARM_UP_CALLS);
+    trackpadPinches(WARM_UP_CALLS);
+    wheelNotches(WARM_UP_CALLS);
+  }
+  const pinch = warmedThenMeasured(pinches);
+  const trackpadPinch = warmedThenMeasured(trackpadPinches);
+  const wheel = warmedThenMeasured(wheelNotches);
+
+  expect({
+    pinch: perCall(pinch),
+    trackpadPinch: perCall(trackpadPinch),
+    wheel: perCall(wheel),
+  }).toEqual({
+    pinch: { bytesPerCall: 0, collections: 0 },
+    trackpadPinch: { bytesPerCall: 0, collections: 0 },
+    wheel: { bytesPerCall: 0, collections: 0 },
   });
 }, 120_000);
