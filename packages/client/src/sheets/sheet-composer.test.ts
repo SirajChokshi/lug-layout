@@ -524,6 +524,35 @@ describe("every page", () => {
     );
     expect(missing).toEqual([]);
   });
+
+  it("keeps every footer line of a tiled sheet, the parts credit last, inside the margin its frame keeps from the page's edges, on every paper either way up", () => {
+    const type = container.get(SHEET_TYPEFACE);
+    const layouts = (["a4", "letter", "a3"] as const).flatMap((paper) =>
+      (["portrait", "landscape"] as const).map((orientation) => ({
+        name: `${paper} ${orientation}`,
+        layout: { ...TILED, paper, orientation },
+      })),
+    );
+    const outside = layouts.flatMap(({ name, layout }) => {
+      const { pages } = composer.compose(SHEET, layout, WHOLE_PLAN_SELECTION);
+      const frame = pages
+        .flatMap((page) => page.items)
+        .find((item) => item.kind === "rect" && item.role === "frame");
+      if (frame?.kind !== "rect") throw new Error("a tiled sheet has a framed tile");
+      const margin = frame.box.x;
+      return pages.flatMap((page) =>
+        walk(page.items).flatMap(({ item, transform }) => {
+          if (item.kind !== "text" || item.role !== "footer") return [];
+          const [x, y] = onPage(item.at, transform);
+          const right = x + type.widthMm(item.text, item.style.sizeMm * transform.scale);
+          const inside =
+            x >= margin && right <= page.size.widthMm - margin && y <= page.size.heightMm - margin;
+          return inside ? [] : [`${name}, page ${page.name}: ${item.text}`];
+        }),
+      );
+    });
+    expect(outside).toEqual([]);
+  });
 });
 
 describe("a sheet fitted to one page", () => {
