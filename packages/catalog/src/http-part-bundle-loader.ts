@@ -41,6 +41,7 @@ import { crosswalkMaps } from "./crosswalk.ts";
 import { importTrackContext } from "./import-track-context.ts";
 import { NO_SEAT_OFFSET } from "./part-bundle.ts";
 import { modelPartCells } from "./model-part-cells.ts";
+import { PartBundleUnreachable } from "./part-bundle-unreachable.ts";
 import {
   parseFarMeshGlb,
   parseGlb,
@@ -280,13 +281,15 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     try {
       return await this.json(BundleIndex, path);
     } catch (error) {
+      this.resolvedManifest = undefined;
       const source = fromPointer
         ? `the manifest ${BUNDLE_POINTER_FILE} names`
         : `${BUNDLE_POINTER_FILE} could not be read and the fallback manifest`;
       const cause = error instanceof Error ? error.message : String(error);
-      throw new Error(`The part bundle is unreachable: ${source}, ${path}, failed: ${cause}`, {
-        cause: error,
-      });
+      throw new PartBundleUnreachable(
+        `The part bundle is unreachable: ${source}, ${path}, failed: ${cause}`,
+        { cause: error },
+      );
     }
   }
 

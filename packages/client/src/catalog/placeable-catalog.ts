@@ -565,9 +565,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const skipped = this.buildCatalog(index, shapes);
     this.backend.setPalette({
       detailed: { parts: palette.parts, studPrimitives },
-      colorsSrgb: colors.toSrgb(),
-      colorsAlpha: colors.toAlpha(),
-      colorsEdgeSrgb: colors.toEdgeSrgb(),
+      colors: colors.toPaletteColors(),
       ldrawColors: ldrawColors(colorSource),
     });
     this.installedColors = colors.size;
@@ -775,7 +773,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const colors = this.colors();
     if (colors.size === this.installedColors) return;
     this.installedColors = colors.size;
-    this.backend.setColors(colors.toSrgb(), colors.toAlpha(), colors.toEdgeSrgb());
+    this.backend.setColors(colors.toPaletteColors());
   }
 
   async itemModel(itemId: string): Promise<CatalogItemModel | null> {

@@ -78,9 +78,11 @@ function indexCatalog(
 export class PaletteCatalog implements IPaletteCatalog {
   private readonly listeners = new Set<() => void>();
   private indexed: IndexedCatalog;
+  private indexedFrom: EditorSnapshot;
 
   constructor(@inject(EDITOR) private readonly editor: Pick<IEditor, "snapshot" | "subscribe">) {
-    this.indexed = indexCatalog(editor.snapshot(), null);
+    this.indexedFrom = editor.snapshot();
+    this.indexed = indexCatalog(this.indexedFrom, null);
     editor.subscribe(() => this.reindex());
   }
 
@@ -94,7 +96,18 @@ export class PaletteCatalog implements IPaletteCatalog {
   }
 
   private reindex(): void {
-    const next = indexCatalog(this.editor.snapshot(), this.indexed);
+    const snapshot = this.editor.snapshot();
+    const from = this.indexedFrom;
+    if (
+      snapshot.catalog === from.catalog &&
+      snapshot.catalogSkipped === from.catalogSkipped &&
+      snapshot.track === from.track &&
+      snapshot.trackTools === from.trackTools
+    ) {
+      return;
+    }
+    this.indexedFrom = snapshot;
+    const next = indexCatalog(snapshot, this.indexed);
     if (next === this.indexed) return;
     this.indexed = next;
     for (const listener of this.listeners) listener();

@@ -53,6 +53,7 @@ import type { ILayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
 import type { INoteEditSession } from "./notes/note-edit-session.ts";
 import type { IPlanService } from "./plan/plan-service.ts";
 import type { IPlanSheetService } from "./plan/plan-sheet-service.ts";
+import type { NextTask } from "./sheets/next-task.ts";
 import type { IPlanDrawing } from "./sheets/plan-drawing.ts";
 import type { ISheetComposer } from "./sheets/sheet-composer.ts";
 import type { ISheetWriter } from "./sheets/sheet-document.ts";
@@ -204,6 +205,7 @@ export const PDF_SHEET_WRITER: ServiceIdentifier<ISheetWriter> = Symbol.for(
 export const PNG_SHEET_WRITER: ServiceIdentifier<ISheetWriter> = Symbol.for(
   "brr.client.PngSheetWriter",
 );
+export const NEXT_TASK: ServiceIdentifier<NextTask> = Symbol.for("brr.client.NextTask");
 export const SHEET_SETS: ServiceIdentifier<ISheetSets> = Symbol.for("brr.client.SheetSets");
 export const EVENT_DETAILS: ServiceIdentifier<IEventDetails> =
   Symbol.for("brr.client.EventDetails");
