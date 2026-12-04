@@ -9,7 +9,7 @@ import {
   zeta16ToStuds,
   type Pose16,
 } from "@brr/math";
-import { SCENE_BACKEND, type ISceneBackend, type TrackEndMarker } from "@brr/render";
+import { SCENE_BACKEND, type ISceneBackend } from "@brr/render";
 import { inject, injectable } from "inversify";
 import type { CatalogItemView, IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
@@ -28,6 +28,7 @@ import { blockRefusalText } from "./placement-hover-view.ts";
 import { studsText } from "./size-labels.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
 import type { DragTargetView } from "./track-drag.ts";
+import { TrackEndMarkers } from "./track-end-markers.ts";
 import {
   RAMP_RATES,
   type JoinWithheld,
@@ -362,14 +363,12 @@ const TRACK_PIECE_GROUP_LABEL = "Track pieces";
 const NO_TOOLS: ReadonlyArray<TrackToolView> = [];
 
 const TRACK_TITLE_WORDS = ["Train", "Track"];
-const TRACK_HEADING_RADIANS = (2 * Math.PI) / ZETA16_ORDER;
 const NOTHING: { readonly kind: "none" } = { kind: "none" };
 const NO_ENDS: ReadonlyArray<number> = [];
 const JOINABLE_CANDIDATES = 8;
 const VERDICT_UNKNOWN = 0;
 const VERDICT_JOINS = 1;
 const VERDICT_REFUSED = 2;
-const NO_MARKERS: ReadonlyArray<TrackEndMarker> = [];
 
 type HeldSource =
   | { readonly kind: "piece"; readonly catalogIndex: number }
@@ -456,28 +455,6 @@ function undrawableTrack(
     .map((part) => ({ id: part.id.replace("ldraw:", ""), title: part.title }));
 }
 
-function endMarkers(
-  track: TrackDrawing,
-  targets: ReadonlyArray<number>,
-  misses: ReadonlyArray<number>,
-  joinables: ReadonlyArray<number>,
-): ReadonlyArray<TrackEndMarker> {
-  const gapped = track.gappedEnds();
-  return track.openEnds().map((end, index) => ({
-    xLdu: end.xLdu,
-    yLdu: track.bandBottomLdu(end.yPlates),
-    zLdu: end.zLdu,
-    headingRadians: end.heading * TRACK_HEADING_RADIANS,
-    kind: targets.includes(index)
-      ? "target"
-      : joinables.includes(index)
-        ? "joinable"
-        : gapped.has(index) || misses.includes(index)
-          ? "gap"
-          : "open",
-  }));
-}
-
 @injectable()
 export class TrackEditSession implements ITrackEditSession {
   private notDrawable: ReadonlyArray<CatalogPartView> = [];
@@ -501,11 +478,6 @@ export class TrackEditSession implements ITrackEditSession {
   private dragEndsFor: DragTargetView | null = null;
   private dragTargets: ReadonlyArray<number> = NO_ENDS;
   private dragMisses: ReadonlyArray<number> = NO_ENDS;
-  private endsDrawing: TrackDrawing | null = null;
-  private endsVersion = -1;
-  private endsTargets: ReadonlyArray<number> | null = null;
-  private endsMisses: ReadonlyArray<number> | null = null;
-  private endsJoinables: ReadonlyArray<number> | null = null;
   private joinableShown: number | null = null;
   private joinableEnds: ReadonlyArray<number> = NO_ENDS;
   private readonly nearestEnds = new Int32Array(JOINABLE_CANDIDATES);
@@ -516,7 +488,7 @@ export class TrackEditSession implements ITrackEditSession {
   private verdictsVersion = -1;
   private verdictsBands = -1;
   private verdictsLayers: LayerTable | null = null;
-  private endsShown: ReadonlyArray<TrackEndMarker> = NO_MARKERS;
+  private readonly endMarkers = new TrackEndMarkers();
   private lastEditView: TrackEditView | null = null;
   private lastTrack: TrackView | null = null;
   private trackDrawing: TrackDrawing | null = null;
@@ -1391,23 +1363,7 @@ export class TrackEditSession implements ITrackEditSession {
   ): void {
     const track = this.trackWorld.drawing();
     if (!track) return;
-    if (
-      track === this.endsDrawing &&
-      track.version === this.endsVersion &&
-      targets === this.endsTargets &&
-      misses === this.endsMisses &&
-      joinables === this.endsJoinables
-    ) {
-      this.backend.setTrackEnds(this.endsShown);
-      return;
-    }
-    this.endsDrawing = track;
-    this.endsVersion = track.version;
-    this.endsTargets = targets;
-    this.endsMisses = misses;
-    this.endsJoinables = joinables;
-    this.endsShown = endMarkers(track, targets, misses, joinables);
-    this.backend.setTrackEnds(this.endsShown);
+    this.backend.setTrackEnds(this.endMarkers.show(track, targets, misses, joinables));
   }
 
   private targetTrackEnds(

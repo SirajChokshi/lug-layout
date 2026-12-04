@@ -2097,7 +2097,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     }
     const bands = new Map<number, LayingBand>();
     for (const [yPlates, reach] of reachAt) {
-      const { bottomLdu, topLdu } = this.bands.span(yPlates, yPlates);
+      const bottomLdu = this.bands.bandBottomLdu(yPlates);
+      const topLdu = this.bands.bandTopLdu(yPlates);
       bands.set(
         yPlates,
         this.bands.detached(bandFor([bottomLdu, topLdu], Float64Array.from(reach))),
@@ -2549,11 +2550,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const rect = this.rectOutline;
     for (const [low, high] of this.pieceBands) {
       const field = this.bands.solid(low, high);
-      const span = this.bands.span(low, high);
       const skipped = this.skippedIds(field, moving, movingOwners);
       const carriedJoined = this.carriedJoins(field, carried, moving);
       const joined = seated ? this.withSeatedRamps(field, carriedJoined, seated) : carriedJoined;
-      const { rects, floats } = rectsIn(span.bottomLdu, span.topLdu);
+      const { rects, floats } = rectsIn(this.bands.bandBottomLdu(low), this.bands.bandTopLdu(high));
       for (let r = 0; r < floats; r += OBSTACLE_RECT_FLOATS) {
         writeRectOutline(rect, rects, r);
         outlineBox(rect, box, 0);
@@ -4250,7 +4250,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   bandBottomLdu(yPlates: number): number {
-    return this.bands.span(yPlates, yPlates).bottomLdu;
+    return this.bands.bandBottomLdu(yPlates);
   }
 
   heightLabels(): ReadonlyArray<LabelView> {

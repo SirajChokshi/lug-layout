@@ -20,11 +20,6 @@ export type SupportBandAt = (
   reach: PlanReach | null,
 ) => SupportBand;
 
-export interface HeightSpan {
-  readonly bottomLdu: number;
-  readonly topLdu: number;
-}
-
 export interface BandPieces {
   count(): number;
   outline(placement: number): Float64Array | null;
@@ -119,10 +114,6 @@ export class TrackBands {
   clear(): void {
     this.changed();
     this.layingBands.clear();
-  }
-
-  span(lowPlates: number, highPlates: number): HeightSpan {
-    return { bottomLdu: this.bandBottomLdu(lowPlates), topLdu: this.bandTopLdu(highPlates) };
   }
 
   bandBottomLdu(lowPlates: number): number {
