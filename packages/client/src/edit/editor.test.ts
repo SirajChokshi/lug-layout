@@ -918,6 +918,11 @@ const PLASTIC_SYSTEM = "ldraw:53401";
 const PLASTIC_TRACK = trackToolId(PLASTIC_SYSTEM);
 const NINE_VOLT_BRUSH = "rebrickable-theme:236";
 const PLASTIC_BRUSH = "rebrickable-theme:66";
+const TWELVE_VOLT_SYSTEM = "ldraw:3240bc01";
+const TWELVE_VOLT_TRACK = trackToolId(TWELVE_VOLT_SYSTEM);
+const TWELVE_VOLT_BRUSH = "rebrickable-theme:234";
+const FOUR_AND_A_HALF_VOLT_SYSTEM = "ldraw:3228bc01";
+const FOUR_AND_A_HALF_VOLT_BRUSH = "rebrickable-theme:235";
 const DARK_GREY = 8;
 const DARK_GREY_9V_BRUSH = `${NINE_VOLT_BRUSH}@${DARK_GREY}`;
 const DARK_GREY_9V_TRACK = `${TRACK_ITEM_ID}@${DARK_GREY}`;
@@ -1062,13 +1067,14 @@ it("draws an oval of 6-wide plastic track with the RC / Powered Up brush picked 
     [TRACK_ITEM_ID, "Track: 9V · Dark Bluish Grey straights and R40 curves"],
     [DARK_GREY_9V_TRACK, "Track: 9V · Dark Grey straights and R40 curves"],
     [PLASTIC_TRACK, "Track: RC / Powered Up straights and R40 curves"],
+    [TWELVE_VOLT_TRACK, "Track: 12V straights and R40 curves"],
   ]);
   expect(brushes).toEqual([
     { label: "9V · Dark Bluish Grey", tool: TRACK_ITEM_ID, pieces: 7 },
     { label: "9V · Dark Grey", tool: DARK_GREY_9V_TRACK, pieces: 6 },
     { label: "RC / Powered Up", tool: PLASTIC_TRACK, pieces: 2 },
-    { label: "12V", tool: null, pieces: 0 },
-    { label: "4.5V", tool: null, pieces: 0 },
+    { label: "12V", tool: TWELVE_VOLT_TRACK, pieces: 2 },
+    { label: "4.5V", tool: null, pieces: 1 },
     { label: "Fx Bricks", tool: null, pieces: 2 },
   ]);
   expect(new Set(plastic.map((piece) => piece.ref))).toEqual(
@@ -1082,11 +1088,68 @@ it("draws an oval of 6-wide plastic track with the RC / Powered Up brush picked 
     { item: TRACK_ITEM_ID, status: "certified", active: false },
     { item: DARK_GREY_9V_TRACK, status: "certified", active: false },
     { item: PLASTIC_TRACK, status: "certified", active: true },
+    { item: TWELVE_VOLT_TRACK, status: "unverified", active: false },
   ]);
   expect(curves).toBeGreaterThan(0);
   expect(warnings).toEqual([]);
   expect(nineVolt.length).toBeGreaterThan(0);
   expect(new Set(nineVolt.map((piece) => piece.ref))).toEqual(new Set(["ldraw:74746"]));
+}, 120_000);
+
+it("draws a closed oval of 12V track with the 12V brush, from its straight and its curve though they are two systems, every end joined exactly, with smart track on and off", async () => {
+  const ovals = [];
+  for (const smart of [true, false]) {
+    const { editor, backend } = await startEditor([]);
+    editor.setSmartTrack(smart);
+    editor.chooseItem(TRACK_ITEM_ID);
+    editor.chooseTrackBrush(TWELVE_VOLT_BRUSH);
+    const tool = activeTool(editor);
+    drawOval(editor, backend, tool);
+    const laid = editor.dump().laidTrack;
+    const counts = editor.snapshot().track;
+    ovals.push({
+      smart: counts?.smart,
+      tool,
+      refs: new Set(laid.map((piece) => piece.ref)),
+      openEnds: counts?.openEnds,
+      unjoined: laid.length - (counts?.joins ?? 0),
+    });
+  }
+
+  expect(ovals).toEqual(
+    [true, false].map((smart) => ({
+      smart,
+      tool: TWELVE_VOLT_TRACK,
+      refs: new Set(["ldraw:3240bc01", "ldraw:3241ac01"]),
+      openEnds: 0,
+      unjoined: 0,
+    })),
+  );
+}, 120_000);
+
+it("lists the 4.5V straight under the 4.5V brush, which has no curve to draw with, and lays a run of it piece by piece at its open end, every piece joined to the next", async () => {
+  const { editor, backend } = await startEditor([]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  const brush = editor
+    .snapshot()
+    .trackBrushes.find((choice) => choice.brush === FOUR_AND_A_HALF_VOLT_BRUSH);
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${FOUR_AND_A_HALF_VOLT_SYSTEM}`);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  for (let more = 0; more < 3; more++) {
+    const east = editor.dump().trackEnds.toSorted((a, b) => b.xLdu - a.xLdu)[0];
+    if (!east) throw new Error("the run has no open end");
+    backend.aim(onLattice(east.xLdu) + END_OFFSET_LDU, onLattice(east.zLdu));
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+  }
+  const laid = editor.dump().laidTrack;
+  const counts = editor.snapshot().track;
+
+  expect({ pieces: brush?.pieces, tool: brush?.tool }).toEqual({ pieces: 1, tool: null });
+  expect(laid.map((piece) => piece.ref)).toEqual(Array.from({ length: 4 }, () => "ldraw:3228bc01"));
+  expect({ openEnds: counts?.openEnds, joins: counts?.joins }).toEqual({ openEnds: 2, joins: 3 });
 }, 120_000);
 
 it("on a bundle published before track brushes, offers no system picker and a track tool for each system that draws, named from its pieces, lists every piece under its own system's tool, and draws a joined oval of 6-wide plastic track with that system's tool", async () => {

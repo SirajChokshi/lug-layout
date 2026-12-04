@@ -90,10 +90,14 @@ function pieceIndex(id: string): number {
   return index;
 }
 
-function drawing(smart: boolean): TrackDrawing {
-  const made = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+function drawingWith(colors: ColorTable, smart: boolean): TrackDrawing {
+  const made = new TrackDrawing(bundle, bundle.parts, colors);
   made.setSmart(smart);
   return made;
+}
+
+function drawing(smart: boolean): TrackDrawing {
+  return drawingWith(new ColorTable(bundle), smart);
 }
 
 function layLine(
@@ -871,17 +875,19 @@ it(
   async () => {
     const golden: unknown = JSON.parse(await readFile(SMART_OFF_GOLDEN, "utf8"));
     const observed = CORPUS_STROKES.map((corpus) => {
-      const layout = drawing(true);
+      const colors = new ColorTable(bundle);
+      const layout = drawingWith(colors, true);
       const lay = CORPUS_LAYOUTS.find((candidate) => candidate.name === corpus.layout);
       if (!lay) throw new Error(`no corpus layout ${corpus.layout}`);
       lay.lay(layout, bundle);
       layout.setSmart(false);
-      return drawCorpusStroke(layout, corpus.points);
+      return drawCorpusStroke(layout, corpus.points, colors);
     });
     const smart = CORPUS_STROKES.map((corpus) => {
-      const layout = drawing(true);
+      const colors = new ColorTable(bundle);
+      const layout = drawingWith(colors, true);
       CORPUS_LAYOUTS.find((candidate) => candidate.name === corpus.layout)?.lay(layout, bundle);
-      return drawCorpusStroke(layout, corpus.points);
+      return drawCorpusStroke(layout, corpus.points, colors);
     });
 
     expect(JSON.parse(JSON.stringify(observed))).toEqual(golden);

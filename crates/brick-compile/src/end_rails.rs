@@ -23,6 +23,7 @@ pub struct EndFaceLine {
     pub centre: PlanPoint,
     pub outward: f64,
     pub extremes: [PlanPoint; 2],
+    pub rail_ends: Vec<[PlanPoint; 2]>,
 }
 
 #[derive(Clone, Debug)]
@@ -124,12 +125,51 @@ pub fn face_bands(flat: &[FlatPolygon], face: &EndFaceLine) -> Vec<Interval> {
         z: face.centre.z.sub(&direction.z.mul(&lead)),
     };
     let line = scan_line_along(&start, &direction, &face.extremes);
+    if !face.rail_ends.is_empty() {
+        return merged_intervals(
+            &face
+                .rail_ends
+                .iter()
+                .map(|ends| {
+                    let line = scan_line_along(&start, &direction, ends);
+                    line.face_span
+                })
+                .collect::<Vec<_>>(),
+        );
+    }
     let all: Vec<&FlatPolygon> = flat.iter().collect();
     let levels = level_scans_from_top(&all, &line);
-    levels
+    let heads = levels
         .first()
         .map(|top| merged_intervals(&top.intervals))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    outermost_each_side(heads)
+}
+
+fn outermost_each_side(heads: Vec<Interval>) -> Vec<Interval> {
+    let below = heads
+        .iter()
+        .filter(|head| head.to.sign() == Ordering::Less)
+        .count();
+    let above = heads
+        .iter()
+        .filter(|head| head.from.sign() == Ordering::Greater)
+        .count();
+    let last = heads.len().saturating_sub(1);
+    heads
+        .into_iter()
+        .enumerate()
+        .filter(|(at, head)| {
+            if head.to.sign() == Ordering::Less {
+                below == 1 || *at == 0
+            } else if head.from.sign() == Ordering::Greater {
+                above == 1 || *at == last
+            } else {
+                true
+            }
+        })
+        .map(|(_, head)| head)
+        .collect()
 }
 
 pub fn closed_under_half_turn(bands: &[Interval]) -> Vec<Interval> {

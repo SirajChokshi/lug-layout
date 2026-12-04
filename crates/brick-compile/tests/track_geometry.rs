@@ -4,9 +4,7 @@ mod wheel_profiles;
 use std::collections::HashMap;
 
 use brick_compile::end_faces::end_faces_of;
-use brick_compile::end_rails::{
-    identify_end_rail, measured_rails, midpoint_of, rational_from_f64, EndFaceLine, RailReason,
-};
+use brick_compile::end_rails::{identify_end_rail, measured_rails, rational_from_f64, RailReason};
 use brick_compile::exact::ExactRational;
 use brick_compile::exact_tree::{flat_polygons_of, PlanPoint, TreeLibrary};
 use brick_compile::flatten::Library;
@@ -246,15 +244,7 @@ fn end_rails(
     end_faces_of(&tree)
         .iter()
         .map(|end| {
-            let rail = identify_end_rail(
-                &flat,
-                &EndFaceLine {
-                    centre: midpoint_of(&end.face),
-                    outward: end.outward,
-                    extremes: end.face.clone(),
-                },
-                &rails,
-            );
+            let rail = identify_end_rail(&flat, &end.line(), &rails);
             (rail.rail_part, rail.reason)
         })
         .collect()

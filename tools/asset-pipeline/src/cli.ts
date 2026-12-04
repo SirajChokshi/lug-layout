@@ -108,7 +108,12 @@ import { omrSetNumber, readSetExport, rebrickableSets } from "./catalog/rebricka
 import {
   bundleTrackBrushes,
   deriveTrackBrushes,
+  movedParts,
+  readShortcut,
+  readShortcutColorInputs,
   readTrackBrushInputs,
+  shortcutColorSource,
+  shortcutProducedColors,
   trackBrushSource,
 } from "./catalog/track-brushes.ts";
 import {
@@ -768,6 +773,41 @@ function producedColorSource(): string {
   return `Rebrickable database export (${files}), docs/verified-facts.md S13; a colour counts only when its Rebrickable id and name equal an LDConfig code and name`;
 }
 
+async function shortcutDisplayColors(
+  palette: Palette,
+  roles: Awaited<ReturnType<typeof readPartRoles>>,
+  rebrickableDirectory: string,
+): Promise<ReadonlyMap<string, { ldraw: number; source: string }>> {
+  const unshown = palette.parts.filter(
+    (part) =>
+      roles.get(`${LDRAW_NAMESPACE}${part.id}`) === "track" &&
+      (part.displayColor === undefined || part.displayColor.source.startsWith(`${part.id}: `)),
+  );
+  if (unshown.length === 0) return new Map();
+  const inputs = await readShortcutColorInputs(rebrickableDirectory, ldrawRoot);
+  const moved = movedParts(await readLibraryMoves(join(repoRoot, BUNDLE_DATA_FILES.libraryMoves)));
+  const names = new Map(inputs.ldrawColors.map((color) => [color.code, color]));
+  const shortcuts = (
+    await Promise.all(
+      palette.parts
+        .filter((part) => roles.get(`${LDRAW_NAMESPACE}${part.id}`) === "track")
+        .map((part) => readShortcut(ldrawRoot, part.id, moved)),
+    )
+  ).flatMap((shortcut) => (shortcut ? [shortcut] : []));
+  const shown = new Map<string, { ldraw: number; source: string }>();
+  for (const part of unshown) {
+    const shortcut = shortcuts.find((candidate) => candidate.ldraw === part.id);
+    const [first] = shortcut ? shortcutProducedColors(shortcut, inputs, shortcuts) : [];
+    if (!first) throw new Error(`no produced colour for track part ${part.id}`);
+    const name = names.get(first.ldraw)?.name.replaceAll("_", " ") ?? String(first.ldraw);
+    shown.set(part.id, {
+      ldraw: first.ldraw,
+      source: shortcutColorSource(part.id, first, name),
+    });
+  }
+  return shown;
+}
+
 async function colorsCommand(
   rebrickableDirectory: string | undefined,
   check: boolean,
@@ -799,12 +839,15 @@ async function colorsCommand(
       `no produced colour for ${unproduced.map(([id, entry]) => `${id} (${entry.rebrickable})`).join(", ")}`,
     );
   }
+  const displayColors = await shortcutDisplayColors(palette, roles, rebrickableDirectory);
   const updated: Palette = {
     ...palette,
     producedColorSource: producedColorSource(),
     parts: palette.parts.map((part) => {
       const entry = report.parts.get(part.id);
-      return entry ? { ...part, producedColors: entry } : part;
+      const shown = displayColors.get(part.id);
+      const colored = shown ? { ...part, displayColor: shown } : part;
+      return entry ? { ...colored, producedColors: entry } : colored;
     }),
   };
   const text = `${JSON.stringify(updated, null, 2)}\n`;
@@ -880,7 +923,13 @@ async function trackBrushesCommand(
   );
   const brushes = deriveTrackBrushes(
     palette.trackBrushes ?? [],
-    await readTrackBrushInputs(rebrickableDirectory, ldrawRoot, pieces, displayColors),
+    await readTrackBrushInputs(
+      rebrickableDirectory,
+      ldrawRoot,
+      pieces,
+      displayColors,
+      movedParts(await readLibraryMoves(join(repoRoot, BUNDLE_DATA_FILES.libraryMoves))),
+    ),
   );
   const updated: Palette = {
     ...palette,

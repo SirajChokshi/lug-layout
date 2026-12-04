@@ -149,6 +149,7 @@ interface NativeDerivation {
   readonly turn?: number;
   readonly line?: number;
   readonly text?: string;
+  readonly statedIn?: string;
 }
 
 interface NativePartFrame {
@@ -413,7 +414,7 @@ function helpPose(
   part: string,
   derivation: NativeDerivation,
 ): LdrawHelpPose {
-  const reference = `${part}${PART_FILE_EXTENSION}`;
+  const reference = derivation.statedIn ?? `${part}${PART_FILE_EXTENSION}`;
   const file = library.resolve(reference);
   const sha256 = library.sha256(reference);
   const { line, text } = derivation;
@@ -430,6 +431,9 @@ function derivationText(library: LdrawLibrary, part: string, derivation: NativeD
       return REFERENCE_END;
     case "arc-from-help": {
       const { file, line, text, sha256 } = helpPose(library, part, derivation);
+      if (derivation.statedIn !== undefined) {
+        return `arc of radius ${derivation.radiusStuds} studs about the rotation centre that ${file} line ${line} states in its own frame ("${text}", sha256 ${sha256}), carried into the part's frame by its placement to (${derivation.pivotX}/${derivation.pivotZ}), turn ${derivation.turn} step from the end faces; not certified: the centre is stated in a sub-file, not by the part file's own !HELP line`;
+      }
       return `LDraw's own value: arc of radius ${derivation.radiusStuds} studs about the rotation point (${derivation.pivotX}/${derivation.pivotZ}) that ${file} line ${line} gives ("${text}", sha256 ${sha256}), turn ${derivation.turn} step from the end faces; certified from that line of the part file, not by the field test`;
     }
     default: {
@@ -470,7 +474,9 @@ function officialPiece(
   readonly checks: PieceChecks;
 } {
   const id = bundlePartId(native.part);
-  const fromHelp = native.checks.find((check) => check.derivation.kind === "arc-from-help");
+  const fromHelp = native.checks.find(
+    (check) => check.derivation.kind === "arc-from-help" && check.derivation.statedIn === undefined,
+  );
   const piece: v.InferInput<typeof TrackPiece> = {
     id,
     part: id,

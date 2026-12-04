@@ -588,6 +588,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/phandle2.dat` | Bar Handle Attachment with 2 Open Sides | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/r04o1000.dat` | Torus Outside 1 x 1.0000 x 0.25 | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/r04o1500.dat` | Torus Outside 1 x 1.5000 x 0.25 | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/rail12v.dat` | Train Track 12V Electric Connector | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/rect.dat` | Rectangle | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/rect1.dat` | Rectangle with 1 Edge | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/rect2a.dat` | Rectangle with 2 Adjacent Edges | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1007,6 +1008,13 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/32124.dat` | Technic Rotor 2 Blade with 4 Studs | Rene Rechthaler [Blechtaler] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/32270.dat` | Technic Gear 12 Tooth Double Bevel | Marc Klein [marckl] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3228b.dat` | Train Track Rail Slotted Straight | Manfred Moolhuysen | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
+| `parts/3229b.dat` | Train Track Slotted Rail Curved Outside | Manfred Moolhuysen | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
+| `parts/3230b.dat` | Train Track Slotted Rail Curved Inside | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3228bc01.dat` | Train Track 4.5V Slotted Straight (Complete) | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3240b.dat` | Train Track 12V Straight Insert Type 3 | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3240bc01.dat` | Train Track 12V Slotted Straight with Conductive Centre Rail with Sockets (Complete) | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3241a.dat` | Train Track 12V Curved Insert Type 2 with Plug Sockets | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3241ac01.dat` | Train Track 12V Slotted Curved (Complete 1 Segment) | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/32449.dat` | Technic Beam 4 x 0.5 Liftarm | Guy Vivan [guyvivan] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/3245b.dat` | Brick 1 x 2 x 2 with Inside Axle Holder | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/32474.dat` | Technic Ball Joint with Axlehole Blind | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1199,6 +1207,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/4159998c.dat` | Sticker 2.2 x 1.8 with Silver Frame and Rivets on Black Background | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4161.dat` | Slope Brick 33 3 x 3 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4162.dat` | Tile 1 x 8 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4166a.dat` | Train Track Sleeper Plate 2 x 8 without Cable Grooves | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/41677.dat` | Technic Beam 2 x 0.5 Liftarm | Orion Pobursky [OrionP] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/41682.dat` | Bracket 2 x 2 - 1 x 2 Up Centred | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4174735a.dat` | Sticker 2.8 x 2.8 Round Train Fan | Tony Hafner [hafhead] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1492,6 +1501,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/75542-f1.dat` | Train Track 9V Switch Left Straight | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/75542-f2.dat` | Train Track 9V Switch Left Branching | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/756.dat` | ~Hose Flexible Segment Center Section | John Van Zwieten [jvan] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
+| `parts/767.dat` | ~Moved to 4166a | [PTadmin] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/77.dat` | ~Technic Flex-System Hose Segment | William Howard [WilliamH] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/80547.dat` | Baseplate 32 x 32 Road 7-Stud Straight with Road Pattern | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/84954.dat` | Windscreen 3 x 4 x 3 | Joerg Sommerer [Brickaneer] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
@@ -1720,6 +1730,18 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/s/32087s02.dat` | ~Train Track 9V Crossing - Approach Track | Ludo Soete [ludo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/32124s01.dat` | ~Technic Rotor 2 Blade with 4 Studs - Quarter | Rene Rechthaler [Blechtaler] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/3228s01.dat` | ~Train Track Rail Straight 4 Teeth | Tore Eriksson [Tore_Eriksson] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/3230bs01.dat` | ~Train Track Slotted Rail Curved Inside - Middle Slot Segment | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/3230bs02.dat` | ~Train Track Slotted Rail Curved Inside - End Slot Segment | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/3230s01.dat` | ~Train Track Rail Curved Inside - Plain Segment | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/3240s01.dat` | ~Train Track 12V Straight Insert: Sweep Front/End | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/3241s01.dat` | ~Train Track 12V Curved Insert: Sweep Front/End | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/3241s02.dat` | ~Train Track 12V Insert: Main Sweep, no Top, no Rim | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/3241s03.dat` | ~Train Track 12V Insert: Main Sweep, with Top | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/3241s04.dat` | ~Train Track 12V Insert: main sweep, plus top, plus rim | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/3241s05.dat` | ~Train Track 12V Insert: Plug Socket Sweep Half Segment | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/3241s06.dat` | ~Train Track 12V Insert: Plug Socket Metal Portion | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/3241s07.dat` | ~Train Track 12V Insert: Sweep Half Segment | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/3241s08.dat` | ~Train Track 12V Underside Metal Lip | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/3245bs01.dat` | ~Brick 1 x 2 x 2 with Inside Axle Holder without Front Face | Takeshi Takahashi [RainbowDolphin] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/3245bs02.dat` | ~Brick 1 x 2 x 2 with Inside Axleholder without Side Surfaces | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/32474s01.dat` | ~Technic Ball Joint with Axlehole Blind Interior | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
