@@ -892,6 +892,7 @@ function cancelBlocker(snapshot: EditorSnapshot): CommandBlock | null {
     snapshot.gesture !== null ||
     snapshot.fillDraft !== null ||
     snapshot.armedTable !== null ||
+    snapshot.drawingAisles ||
     snapshot.noteTool?.draft != null ||
     snapshot.noteTool?.selected != null;
   return cancellable ? null : nothingToDo(REASON.nothingToCancel);
