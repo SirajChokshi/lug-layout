@@ -55,7 +55,10 @@ import { distinctJoints } from "../edit/placement-hover.ts";
 import { connectorKind, mateCounts } from "../edit/placement-hover-view.ts";
 import type { HoverMateCount, PlacedModelView } from "../edit/placement-hover.ts";
 import type { PlaceablePartCells } from "../edit/placeable.ts";
-import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
+import {
+  InThreadModelImporter,
+  servedConnectors,
+} from "../import/in-thread-importer.test-support.ts";
 import {
   CONNECTION_SOLVER,
   CONNECTOR_TABLES,
@@ -3690,7 +3693,7 @@ async function technicNamingParts(): Promise<NamingParts> {
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
   container.rebind(ASSET_FETCHER).toConstantValue(realBundleFetcher());
   const loader = container.get(PART_BUNDLE_LOADER);
-  const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+  const records = servedConnectors(loader);
   container.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
   const catalog = container.get(PLACEABLE_CATALOG);
   await catalog.start(await loader.loadIndex("standard"));

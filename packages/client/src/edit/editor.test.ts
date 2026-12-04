@@ -1399,12 +1399,7 @@ it("credits every imported file a world archive or plan file carries, with the l
     (bound) =>
       bound
         .rebind(MODEL_IMPORTER)
-        .toConstantValue(
-          new InThreadModelImporter(
-            bound.get(PART_BUNDLE_LOADER),
-            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
-          ),
-        ),
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
   );
   const plans = container.get(PLAN_SERVICE);
   const show = plans.createPlan({
@@ -1683,7 +1678,8 @@ function userFileWithOwnPart(name: string, partLicense: string | null): Uint8Arr
 }
 
 async function importUserFile(editor: IEditor, name: string, bytes: Uint8Array): Promise<string> {
-  expect(await editor.importModelFile({ name, bytes })).toBe(true);
+  const imported = await editor.importModelFile({ name, bytes });
+  expect(imported, editor.snapshot().modelImport?.reason ?? name).toBe(true);
   await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
   const item = editor.snapshot().modelImport?.item;
   if (!item) throw new Error(`${name} didn't import`);
@@ -4944,7 +4940,7 @@ it("never road-snaps a dragged road plate into a user's brick standing at the fl
 function startConnectingEditor(models: ReadonlyArray<string> = []) {
   return startEditor(models, new BundleDirectoryFetcher(), [], (bound) => {
     const loader = bound.get(PART_BUNDLE_LOADER);
-    const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+    const records = servedConnectors(loader);
     bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
   });
 }
@@ -7479,7 +7475,7 @@ const MY_TECHNIC_POST = [
   "1 4 0 -32 0 0 0 1 0 1 0 -1 0 0 3700.dat",
   "",
 ].join("\n");
-const MY_PIN = "1 0 0 0 0 1 0 0 0 1 0 0 0 1 3673.dat\n";
+const MY_PIN = "1 0 0 0 0 1 0 0 0 1 0 0 0 1 2780.dat\n";
 const HALF_TURN = 2;
 const WORKER_CRASH = "the import worker crashed";
 const OUT_OF_ASSIST_REACH_LDU = 400;
@@ -9056,9 +9052,31 @@ const MY_FIXED_TRACK_MODULE = "my-track-module-fixed.ldr";
 const MY_MILS_STRAIGHT = "my-mils-straight.ldr";
 const MY_MILS_CORNER = "my-mils-corner.ldr";
 const milsRoot = new URL("../../../test-fixtures/mils/", import.meta.url);
+const SIXTEEN_PLATE_LINE =
+  /^1 (?<colour>\S+) (?<x>\S+) (?<y>\S+) (?<z>\S+) 1 0 0 0 1 0 0 0 1 91405\.dat$/u;
+const EIGHT_BY_SIXTEEN_PLATE_OFFSETS_LDU = [-80, 80] as const;
+
+async function bundledMilsModuleText(file: string): Promise<string> {
+  const text = await readFile(new URL(file, milsRoot), "utf8");
+  return text
+    .split("\n")
+    .flatMap((line) => {
+      const plate = SIXTEEN_PLATE_LINE.exec(line)?.groups;
+      if (!plate) return [line];
+      return EIGHT_BY_SIXTEEN_PLATE_OFFSETS_LDU.map(
+        (dz) =>
+          `1 ${plate["colour"]} ${plate["x"]} ${plate["y"]} ${Number(plate["z"]) + dz} 1 0 0 0 1 0 0 0 1 92438.dat`,
+      );
+    })
+    .join("\n");
+}
 
 async function milsModule(editor: IEditor, file: string): Promise<string> {
-  return importUserFile(editor, file, await readFile(new URL(file, milsRoot)));
+  return importUserFile(
+    editor,
+    file,
+    new TextEncoder().encode(await bundledMilsModuleText(file)),
+  );
 }
 
 function startMilsEditor() {
@@ -9284,7 +9302,7 @@ const MODULE_LDU = 32 * STUD;
 const TRACK_PIECE_LINE = /74746\.dat\s*$/u;
 
 async function milsModuleWithoutTrack(editor: IEditor): Promise<string> {
-  const straight = await readFile(new URL(MY_MILS_STRAIGHT, milsRoot), "utf8");
+  const straight = await bundledMilsModuleText(MY_MILS_STRAIGHT);
   const plain = straight
     .split("\n")
     .filter((line) => !TRACK_PIECE_LINE.test(line))
@@ -9398,8 +9416,12 @@ it("a 3857 16 x 32 baseplate held over a filled table's 3811, its underside cove
 }, 120_000);
 
 it("names a library part from outside the bundle by its own LDraw title: in the refusal of a baseplate held over my MILS straight module, and as a loose part in the parts list", async () => {
-  const { editor, backend, container, frame } = await startMilsEditor();
-  const module = await milsModule(editor, MY_MILS_STRAIGHT);
+  const { editor, backend, container, frame } = await startImportingEditor();
+  const module = await importUserFile(
+    editor,
+    MY_MILS_STRAIGHT,
+    await readFile(new URL(MY_MILS_STRAIGHT, milsRoot)),
+  );
   const plate = await importUserFile(
     editor,
     "my-plate.ldr",
@@ -16920,7 +16942,7 @@ function editorOnRepository(
 ) {
   return startEditor([PLAIN_MODULE_MODEL], new BundleDirectoryFetcher(), [], (bound) => {
     const loader = bound.get(PART_BUNDLE_LOADER);
-    const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+    const records = servedConnectors(loader);
     bound
       .rebind(MODEL_IMPORTER)
       .toConstantValue(importer(new InThreadModelImporter(loader, records)));
@@ -18387,7 +18409,7 @@ function startNamingEditor(
     userModels,
     (bound) => {
       const loader = bound.get(PART_BUNDLE_LOADER);
-      const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+      const records = servedConnectors(loader);
       bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
       bound.rebind(WORLD_REPOSITORY).toConstantValue(repository);
     },
@@ -19176,7 +19198,7 @@ const HIP_PEGS = 2;
 function userModelEditor() {
   return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     const loader = bound.get(PART_BUNDLE_LOADER);
-    const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+    const records = servedConnectors(loader);
     bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
   });
 }

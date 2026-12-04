@@ -2,9 +2,7 @@ import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import type { ImportContext, IPartBundleLoader } from "@brr/catalog";
 import {
   BrickCompiler,
-  BundleThenLibraryConnectors,
   LdrawMirror,
-  LibraryConnectorStore,
   LibraryListing,
   ModelImportEngine,
   NO_BYTE_CACHE,
@@ -20,7 +18,6 @@ import {
 } from "@brr/import";
 import type { BundleLod } from "@brr/schema/bundle";
 import { readdir, readFile } from "node:fs/promises";
-import { expect } from "vitest";
 import type { IModelImporter } from "./worker-model-importer.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -92,49 +89,36 @@ const bundleFiles: FetchFunction = async (url) =>
     () => new Response(null, { status: HTTP_NOT_FOUND }),
   );
 
-const libraryConnectorsRoot = new URL(
-  "../../../../tools/asset-pipeline/dist/library-connectors/",
-  import.meta.url,
-);
-const LIBRARY_CONNECTORS_URL = "https://library-connectors.test/";
+class PartOutsideBundle extends Error {
+  readonly partId: string;
 
-const LIBRARY_CONNECTORS_COMMAND = "pnpm --filter @brr/asset-pipeline library-connectors";
-
-const libraryConnectorFiles: FetchFunction = async (url) => {
-  const file = url.slice(LIBRARY_CONNECTORS_URL.length);
-  const bytes = await readFile(new URL(file, libraryConnectorsRoot)).catch(() => null);
-  expect
-    .soft(
-      bytes,
-      `tools/asset-pipeline/dist/library-connectors has no ${file}, so a part outside the part bundle gets no connectors: run ${LIBRARY_CONNECTORS_COMMAND} first`,
-    )
-    .not.toBeNull();
-  return bytes === null ? new Response(null, { status: HTTP_NOT_FOUND }) : new Response(bytes);
-};
-
-async function bundleThenLibrary(
-  loader: IPartBundleLoader,
-  lod: BundleLod,
-): Promise<PartConnectorSource> {
-  const context = await loader.importContext(lod);
-  const bundle: PartConnectorSource = { read: (partId) => loader.readPartConnectors(lod, partId) };
-  if (context.libraryConnectors === null) return bundle;
-  const library = new LibraryConnectorStore(
-    LIBRARY_CONNECTORS_URL,
-    context.libraryConnectors,
-    libraryConnectorFiles,
-    NO_BYTE_CACHE,
-  ).source({ source: context.source, sectionVocabulary: context.sectionVocabulary.sha256 });
-  return new BundleThenLibraryConnectors(bundle, library);
+  constructor(partId: string) {
+    super(`${partId} isn't in the part bundle`);
+    this.partId = partId;
+  }
 }
 
 export function servedConnectors(
   loader: IPartBundleLoader,
   lod: BundleLod = "standard",
 ): PartConnectorSource {
-  let composed: Promise<PartConnectorSource> | null = null;
   return {
-    read: async (partId) => (await (composed ??= bundleThenLibrary(loader, lod))).read(partId),
+    read: async (partId) => {
+      const loaded = await loader.readPartConnectors(lod, partId);
+      if (loaded.kind === "unlisted") throw new PartOutsideBundle(partId);
+      return loaded;
+    },
+  };
+}
+
+function namingTheFile(fileName: string): (error: unknown) => never {
+  return (error) => {
+    if (error instanceof PartOutsideBundle) {
+      throw new Error(
+        `${fileName} uses ${error.partId}, which the part bundle doesn't list: build a unit test's model from parts the bundle lists`,
+      );
+    }
+    throw error;
   };
 }
 
@@ -177,23 +161,25 @@ export class InThreadModelImporter implements IModelImporter {
       [],
       null,
     );
-    return engine.importText({
-      fileName,
-      text,
-      lod,
-      source: context.source,
-      studPrimitives: context.studPrimitiveNames,
-      unofficialAllowlist: context.unofficialAllowlist,
-      primitives: context.primitives,
-      sectionVocabulary: context.sectionVocabulary.vocabulary,
-      cavityProbe: context.cavityProbe,
-      bundlePartIds: context.partIds,
-      ldconfigCodes: context.ldconfigCodes,
-      translucentColors: context.translucentCodes,
-      tableDepthLdu: context.tableDepthLdu,
-      vehicles: context.vehicles,
-      track: context.track,
-    });
+    return engine
+      .importText({
+        fileName,
+        text,
+        lod,
+        source: context.source,
+        studPrimitives: context.studPrimitiveNames,
+        unofficialAllowlist: context.unofficialAllowlist,
+        primitives: context.primitives,
+        sectionVocabulary: context.sectionVocabulary.vocabulary,
+        cavityProbe: context.cavityProbe,
+        bundlePartIds: context.partIds,
+        ldconfigCodes: context.ldconfigCodes,
+        translucentColors: context.translucentCodes,
+        tableDepthLdu: context.tableDepthLdu,
+        vehicles: context.vehicles,
+        track: context.track,
+      })
+      .catch(namingTheFile(fileName));
   }
 
   importStudio(fileName: string): Promise<ImportResult> {
