@@ -39,7 +39,7 @@ import {
   type TextureNode,
 } from "three/webgpu";
 import type { Matrix4Tuple } from "three";
-import { mix, texture, vec3 } from "three/tsl";
+import { mix, texture, uniform, vec3 } from "three/tsl";
 import { CSMShadowNode } from "three/addons/csm/CSMShadowNode.js";
 import {
   CAMERA_FOV_DEGREES,
@@ -222,6 +222,8 @@ const GHOST_TINTS: Readonly<Record<GhostTone, MaterialTint>> = {
   refused: { color: 0xff7070, emissive: 0xb8141e },
 };
 const PAST_STAGE_EMISSIVE = new Color(0xd97a00);
+const STAGE_AMBER_SHOWN = 1;
+const STAGE_AMBER_HIDDEN = 0;
 const GHOST_HIT_COLOR = 0xffc400;
 const GHOST_HIT_OPACITY = 0.9;
 const GHOST_PRECISE_COLOR = 0x00b8ff;
@@ -850,11 +852,12 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private materials = new PlasticMaterials(false, 1, this.studLookups);
   private shellMaterials = new PlasticMaterials(false, 1, this.studLookups);
   private thumbnailStage: Promise<ThumbnailStage> | undefined;
+  private readonly ghostStageAmber = uniform(STAGE_AMBER_SHOWN);
   private readonly ghostEmissive = (own: Node<"vec3">): Node<"vec3"> =>
     mix(
       own,
       vec3(PAST_STAGE_EMISSIVE.r, PAST_STAGE_EMISSIVE.g, PAST_STAGE_EMISSIVE.b),
-      this.ground.beyondStage(),
+      this.ground.beyondStage().mul(this.ghostStageAmber),
     );
   private ghostMaterials = new PlasticMaterials(
     false,
@@ -1625,6 +1628,8 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.changed = true;
     const tint = verdict?.tone ? GHOST_TINTS[verdict.tone] : UNTINTED;
     if (tint !== this.ghostMaterials.tint) this.ghostMaterials.tint = tint;
+    const stageAmber = verdict?.tone === "refused" ? STAGE_AMBER_HIDDEN : STAGE_AMBER_SHOWN;
+    if (this.ghostStageAmber.value !== stageAmber) this.ghostStageAmber.value = stageAmber;
     this.plan.setHeldTone(verdict?.tone ?? null);
     this.ghostPrecise = verdict?.precise ?? false;
     this.ghostOutline.visible = this.ghostPrecise;

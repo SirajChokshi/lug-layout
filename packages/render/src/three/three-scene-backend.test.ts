@@ -16,10 +16,12 @@ import {
   InterleavedBufferAttribute,
   Line2NodeMaterial,
   Matrix3,
+  MathNode,
   Matrix4,
   Mesh,
   Object3D,
   SRGBColorSpace,
+  UniformNode,
   Vector3,
   type BufferGeometry,
   type Camera,
@@ -978,6 +980,64 @@ it("keeps a held glow-in-the-dark part's glow in the ghost's emissive term and m
     "glows, amber past the stage",
     "no glow, amber past the stage",
   ]);
+});
+
+function stageAmberWeight(emissive: Node | null, stageShown: Node): number {
+  let weight = 0;
+  emissive?.traverse((node) => {
+    if (!(node instanceof MathNode) || node.method !== "mix" || !node.cNode) return;
+    const factors: Node[] = [];
+    node.cNode.traverse((factor) => factors.push(factor));
+    if (!factors.includes(stageShown)) return;
+    weight = 1;
+    for (const factor of factors) {
+      if (factor instanceof UniformNode && typeof factor.value === "number") weight *= factor.value;
+    }
+  });
+  return weight;
+}
+
+function ghostStageAmber(backend: ThreeSceneBackend): string[] {
+  const ghost: Object3D | undefined = backend["ghost"];
+  const stageShown = backend["ground"]["tableShown"];
+  const reads = new Set<string>();
+  ghost?.traverse((object) => {
+    if (!(object instanceof Mesh)) return;
+    const materials: ReadonlyArray<MeshStandardNodeMaterial> = [object.material].flat();
+    for (const material of materials) {
+      const amber = stageAmberWeight(material.emissiveNode, stageShown) > 0;
+      reads.add(amber ? "amber past the stage" : "no amber");
+    }
+  });
+  return [...reads].toSorted();
+}
+
+it("never mixes the past-the-stage amber into a refused ghost, on any of its parts, while a fitting or warned ghost past the stage still takes it", () => {
+  const backend = finishedPaletteBackend();
+  backend.setGround({
+    topYLdu: 0,
+    floorYLdu: -800,
+    grid: true,
+    table: { minX: -100, minZ: -100, maxX: 100, maxZ: 100 },
+  });
+  backend.setGhost(coloured(Uint16Array.of(PLASTIC_RED, GLOW)));
+  backend.placeGhost(160, 0, 0, 0);
+  const amberWhen = (tone: "fits" | "warns" | "refused") => {
+    backend.setGhostVerdict({ tone, hit: null, precise: false });
+    return ghostStageAmber(backend);
+  };
+
+  expect({
+    fits: amberWhen("fits"),
+    warns: amberWhen("warns"),
+    refused: amberWhen("refused"),
+    fitsAgain: amberWhen("fits"),
+  }).toEqual({
+    fits: ["amber past the stage"],
+    warns: ["amber past the stage"],
+    refused: ["no amber"],
+    fitsAgain: ["amber past the stage"],
+  });
 });
 
 it("keeps chunk groups in chunk-key order whatever order they were built and rebuilt in", () => {
