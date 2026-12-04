@@ -1,9 +1,10 @@
-import { CHUNK_LDU, chunkOf } from "@brr/math";
+import { CHUNK_LDU } from "@brr/math";
 import { attribute, mix, normalize, positionGeometry, uniform, vec2, vec3 } from "three/tsl";
 import {
   BufferAttribute,
   Color,
   DoubleSide,
+  DynamicDrawUsage,
   Float32BufferAttribute,
   Group,
   InstancedBufferAttribute,
@@ -25,6 +26,7 @@ export const PLAN_SELECTION_HALO_HALF_PX = 2.5;
 export const PLAN_SELECTION_CORE_HALF_PX = 1.25;
 
 const VEC4 = 4;
+const INITIAL_BOXES = 16;
 const EDGES_PER_BOX = 4;
 const QUAD_INDEX = [0, 1, 2, 0, 2, 3];
 const QUAD_CORNERS = [0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1];
@@ -37,13 +39,19 @@ function linearRgb(srgb: number): Node<"vec3"> {
   return vec3(color.r, color.g, color.b);
 }
 
-function quads(name: string, values: Float32Array, count: number): InstancedBufferGeometry {
+function quads(name: string, values: InstancedBufferAttribute): InstancedBufferGeometry {
   const geometry = new InstancedBufferGeometry();
   geometry.setIndex(new BufferAttribute(Uint16Array.from(QUAD_INDEX), 1));
   geometry.setAttribute("position", new Float32BufferAttribute(QUAD_CORNERS, VERTEX_FLOATS));
-  geometry.setAttribute(name, new InstancedBufferAttribute(values, VEC4));
-  geometry.instanceCount = count;
+  geometry.setAttribute(name, values);
+  geometry.instanceCount = 0;
   return geometry;
+}
+
+function instanced(floats: number): InstancedBufferAttribute {
+  const values = new InstancedBufferAttribute(new Float32Array(floats), VEC4);
+  values.setUsage(DynamicDrawUsage);
+  return values;
 }
 
 function overlayMaterial(opacity = 1): MeshBasicNodeMaterial {
@@ -84,8 +92,12 @@ function strokeMaterial(halfWidthPx: number, srgb: number, lduPerPx: Node<"float
 
 type OverlayMesh = Mesh<InstancedBufferGeometry, MeshBasicNodeMaterial>;
 
-function overlayMesh(material: MeshBasicNodeMaterial, renderOrder: number): OverlayMesh {
-  const mesh = new Mesh(new InstancedBufferGeometry(), material);
+function overlayMesh(
+  geometry: InstancedBufferGeometry,
+  material: MeshBasicNodeMaterial,
+  renderOrder: number,
+): OverlayMesh {
+  const mesh = new Mesh(geometry, material);
   mesh.matrixAutoUpdate = false;
   mesh.frustumCulled = false;
   mesh.renderOrder = renderOrder;
@@ -96,15 +108,28 @@ function overlayMesh(material: MeshBasicNodeMaterial, renderOrder: number): Over
 export class PlanSelection {
   readonly group = new Group();
   private readonly lduPerPx = uniform(1);
-  private readonly fill = overlayMesh(fillMaterial(), PLAN_SELECTION_FILL_RENDER_ORDER);
+  private capacity = INITIAL_BOXES;
+  private rects = instanced(INITIAL_BOXES * VEC4);
+  private edges = instanced(INITIAL_BOXES * EDGES_PER_BOX * VEC4);
+  private readonly fillGeometry = quads(FILL_BOX, this.rects);
+  private readonly strokeGeometry = quads(EDGE, this.edges);
+  private readonly fill = overlayMesh(
+    this.fillGeometry,
+    fillMaterial(),
+    PLAN_SELECTION_FILL_RENDER_ORDER,
+  );
   private readonly halo = overlayMesh(
+    this.strokeGeometry,
     strokeMaterial(PLAN_SELECTION_HALO_HALF_PX, CUE_SELECTION_HALO_SRGB, this.lduPerPx),
     PLAN_SELECTION_HALO_RENDER_ORDER,
   );
   private readonly core = overlayMesh(
+    this.strokeGeometry,
     strokeMaterial(PLAN_SELECTION_CORE_HALF_PX, CUE_SELECTION_SRGB, this.lduPerPx),
     PLAN_SELECTION_CORE_RENDER_ORDER,
   );
+  private boxes: ReadonlyArray<WorldBox> = [];
+  private stale = false;
   private anchorX = 0;
   private anchorZ = 0;
   private topY = 0;
@@ -113,58 +138,23 @@ export class PlanSelection {
 
   constructor() {
     this.group.matrixAutoUpdate = false;
+    this.group.visible = false;
     this.group.add(this.fill, this.halo, this.core);
   }
 
   get selectedCount(): number {
-    return this.fill.visible ? this.fill.geometry.instanceCount : 0;
+    return this.fill.visible ? this.fillGeometry.instanceCount : 0;
   }
 
   set(boxes: ReadonlyArray<WorldBox>): void {
-    const first = boxes[0];
-    const shown = first !== undefined;
-    for (const mesh of [this.fill, this.halo, this.core]) mesh.visible = shown;
-    if (!first) return;
-    this.anchorX = chunkOf(first.minX) * CHUNK_LDU;
-    this.anchorZ = chunkOf(first.minZ) * CHUNK_LDU;
-    const rects = new Float32Array(boxes.length * VEC4);
-    const edges = new Float32Array(boxes.length * EDGES_PER_BOX * VEC4);
-    let top = Number.NEGATIVE_INFINITY;
-    boxes.forEach((box, b) => {
-      const minX = box.minX - this.anchorX;
-      const minZ = box.minZ - this.anchorZ;
-      const maxX = box.maxX - this.anchorX;
-      const maxZ = box.maxZ - this.anchorZ;
-      rects.set([minX, minZ, maxX, maxZ], b * VEC4);
-      edges.set(
-        [
-          minX,
-          minZ,
-          maxX,
-          minZ,
-          maxX,
-          minZ,
-          maxX,
-          maxZ,
-          maxX,
-          maxZ,
-          minX,
-          maxZ,
-          minX,
-          maxZ,
-          minX,
-          minZ,
-        ],
-        b * EDGES_PER_BOX * VEC4,
-      );
-      top = Math.max(top, box.maxY);
-    });
-    this.topY = top;
-    this.replace(this.fill, quads(FILL_BOX, rects, boxes.length));
-    const strokes = quads(EDGE, edges, boxes.length * EDGES_PER_BOX);
-    this.replace(this.halo, strokes);
-    this.core.geometry = strokes;
-    this.place();
+    this.boxes = boxes;
+    this.stale = true;
+    if (this.group.visible) this.refresh();
+  }
+
+  show(shown: boolean): void {
+    this.group.visible = shown;
+    if (shown && this.stale) this.refresh();
   }
 
   setScale(lduPerPx: number): void {
@@ -177,18 +167,78 @@ export class PlanSelection {
     this.place();
   }
 
-  private replace(mesh: OverlayMesh, geometry: InstancedBufferGeometry): void {
-    const previous = mesh.geometry;
-    mesh.geometry = geometry;
-    if (previous !== geometry) previous.dispose();
+  private refresh(): void {
+    this.stale = false;
+    const boxes = this.boxes;
+    const count = boxes.length;
+    const first = boxes[0];
+    const shown = first !== undefined;
+    this.fill.visible = shown;
+    this.halo.visible = shown;
+    this.core.visible = shown;
+    this.fillGeometry.instanceCount = count;
+    this.strokeGeometry.instanceCount = count * EDGES_PER_BOX;
+    if (!first) return;
+    if (count > this.capacity) this.grow(count);
+    const anchorX = Math.floor(first.minX / CHUNK_LDU) * CHUNK_LDU;
+    const anchorZ = Math.floor(first.minZ / CHUNK_LDU) * CHUNK_LDU;
+    this.anchorX = anchorX;
+    this.anchorZ = anchorZ;
+    const rects = this.rects.array;
+    const edges = this.edges.array;
+    let top = Number.NEGATIVE_INFINITY;
+    for (let b = 0; b < count; b++) {
+      const box = boxes[b];
+      if (!box) continue;
+      const minX = box.minX - anchorX;
+      const minZ = box.minZ - anchorZ;
+      const maxX = box.maxX - anchorX;
+      const maxZ = box.maxZ - anchorZ;
+      const rect = b * VEC4;
+      rects[rect] = minX;
+      rects[rect + 1] = minZ;
+      rects[rect + 2] = maxX;
+      rects[rect + 3] = maxZ;
+      const edge = b * EDGES_PER_BOX * VEC4;
+      edges[edge] = minX;
+      edges[edge + 1] = minZ;
+      edges[edge + 2] = maxX;
+      edges[edge + 3] = minZ;
+      edges[edge + 4] = maxX;
+      edges[edge + 5] = minZ;
+      edges[edge + 6] = maxX;
+      edges[edge + 7] = maxZ;
+      edges[edge + 8] = maxX;
+      edges[edge + 9] = maxZ;
+      edges[edge + 10] = minX;
+      edges[edge + 11] = maxZ;
+      edges[edge + 12] = minX;
+      edges[edge + 13] = maxZ;
+      edges[edge + 14] = minX;
+      edges[edge + 15] = minZ;
+      top = Math.max(top, box.maxY);
+    }
+    this.rects.needsUpdate = true;
+    this.edges.needsUpdate = true;
+    this.topY = top;
+    this.place();
+  }
+
+  private grow(count: number): void {
+    let capacity = this.capacity;
+    while (capacity < count) capacity *= 2;
+    this.capacity = capacity;
+    this.rects = instanced(capacity * VEC4);
+    this.edges = instanced(capacity * EDGES_PER_BOX * VEC4);
+    this.fillGeometry.setAttribute(FILL_BOX, this.rects);
+    this.strokeGeometry.setAttribute(EDGE, this.edges);
   }
 
   private place(): void {
-    this.group.position.set(
-      this.anchorX - this.renderOriginX,
-      this.topY,
-      this.anchorZ - this.renderOriginZ,
-    );
+    const position = this.group.position;
+    position.x = this.anchorX - this.renderOriginX;
+    position.y = this.topY;
+    position.z = this.anchorZ - this.renderOriginZ;
     this.group.updateMatrix();
     this.group.updateMatrixWorld(true);
   }
