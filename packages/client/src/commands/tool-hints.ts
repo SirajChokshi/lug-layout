@@ -147,6 +147,11 @@ function warnedByTables(tables: TableWarnings): boolean {
   return tables.offTables || tables.acrossSeam;
 }
 
+function heldGroupTone(refusal: string | null, tables: TableWarnings, fits: ToolTone): ToolTone {
+  if (refusal !== null) return "warn";
+  return warnedByTables(tables) ? "caution" : fits;
+}
+
 function trackEnds(joins: number): string {
   return counted(joins, "track end", "track ends");
 }
@@ -172,7 +177,7 @@ function gestureView(drag: GestureView): HintView {
       };
     case "move":
       return {
-        tone: drag.refusal === null && !warnedByTables(drag.tables) ? "select" : "warn",
+        tone: heldGroupTone(drag.refusal, drag.tables, "select"),
         title: `Moving ${tallyText(drag)}`,
         detail:
           drag.refusal ??
@@ -185,7 +190,7 @@ function gestureView(drag: GestureView): HintView {
       };
     case "paste":
       return {
-        tone: drag.refusal === null && !warnedByTables(drag.tables) ? "place" : "warn",
+        tone: heldGroupTone(drag.refusal, drag.tables, "place"),
         title: `Pasting ${tallyText(drag)}`,
         detail: drag.refusal ?? pasteDetail(drag.trackJoins, drag.tables),
         hints: [gesture("Click", "drop"), key("rotate", "rotate"), key("cancel", "cancel")],
@@ -751,9 +756,9 @@ function placeView(snapshot: EditorSnapshot, name: string): HintView {
   const turn = lines.find((placementLine) => !unturned(placementLine));
   const warnedLines = lines.some(({ kind }) => kind === "tables" || kind === "seam");
   const tone =
-    feedback?.tone === "refused" || warnedLines
+    feedback?.tone === "refused"
       ? "warn"
-      : feedback?.tone === "warns"
+      : warnedLines || feedback?.tone === "warns"
         ? "caution"
         : "place";
   return {

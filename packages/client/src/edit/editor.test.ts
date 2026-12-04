@@ -10106,12 +10106,12 @@ it("says while a user's model is held, or moved in a selection, that it would ov
   expect({ onTable, acrossTheSeam, overTheEdge }).toEqual({
     onTable: { tone: "place", detail: expect.not.stringMatching(/[Ww]ould /u), chip: [] },
     acrossTheSeam: {
-      tone: "warn",
+      tone: "caution",
       detail: expect.stringMatching(/ · Would stand across a seam$/u),
       chip: ["Would stand across a seam"],
     },
     overTheEdge: {
-      tone: "warn",
+      tone: "caution",
       detail: expect.stringMatching(/ · Would overhang the tables$/u),
       chip: ["Would overhang the tables"],
     },
@@ -10122,9 +10122,80 @@ it("says while a user's model is held, or moved in a selection, that it would ov
     ["seam", "brick-2x4 at stud 125, 75"],
   ]);
   expect(moving).toEqual({
-    tone: "warn",
+    tone: "caution",
     detail: "by 75, -45 studs · would stand across a seam",
     chip: ["Would stand across a seam"],
+  });
+}, 120_000);
+
+const MY_SIGNAL_BOX = "my-signal-box.ldr";
+
+it("reads my own model held over a table's edge or across a seam in amber caution, since it still places, and the same model refused where a copy stands in red warn", async () => {
+  const { editor, backend, container, frame } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const box = await importUserFile(
+    editor,
+    MY_SIGNAL_BOX,
+    usersBricks(MY_SIGNAL_BOX, [
+      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -48 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  const planId = plans.createPlan({
+    name: "Two tables",
+    roomWidthMm: 3000,
+    roomDepthMm: 3000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [name, x] of [
+    ["A", 0],
+    ["B", 1000],
+  ] as const) {
+    plans.addTable(planId, { name, rect: { x, z: 0, width: 1000, depth: 2000 }, heightMm: 750 });
+  }
+  const heldAt = async ([x, z]: readonly [number, number]) => {
+    await chosen(editor, box);
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    const hover = await settledHover(editor, frame);
+    const { tone } = toolHints(editor.snapshot());
+    const lines = (placementFeedback(editor.snapshot())?.lines ?? []).map(({ kind }) => kind);
+    return {
+      tone,
+      lines: lines.filter((kind) => kind !== "lift"),
+      refused: hover?.refusal !== null,
+    };
+  };
+
+  const overTheEdge = await heldAt(OVER_THE_BACK_EDGE);
+  const acrossTheSeam = await heldAt(ACROSS_THE_SEAM);
+  expect((await placer(editor, backend)(box, ...OVER_THE_BACK_EDGE)).reason).toBeNull();
+  editor.setPlacementMode("precise");
+  const whereACopyStands = await heldAt(OVER_THE_BACK_EDGE);
+
+  expect({ overTheEdge, acrossTheSeam, whereACopyStands }).toEqual({
+    overTheEdge: { tone: "caution", lines: ["tables"], refused: false },
+    acrossTheSeam: { tone: "caution", lines: ["seam"], refused: false },
+    whereACopyStands: { tone: "warn", lines: ["refusal"], refused: true },
+  });
+}, 120_000);
+
+it("reads a road plate that dead-ends against a table's plates and would overhang the plan's table in amber caution, since it still places", async () => {
+  const { editor, backend, container, frame } = await startImportingEditor();
+  const place = placer(editor, backend);
+  for (const [x, z] of FILLED_TABLE) await place(BASEPLATE, x, z);
+  container.get(PLAN_SERVICE).drawTable({ minX: -960, minZ: -960, maxX: 0, maxZ: 960 });
+  await chosen(editor, GREY_ROAD);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  const { tone, detail } = toolHints(editor.snapshot());
+
+  expect({ tone, detail }).toEqual({
+    tone: "caution",
+    detail:
+      "Magnetic · 0° · Click replaces 1 plate · Would overhang the tables · Road or sidewalk dead-ends against 3811 32×32 on 40 studs · Flush with 3811 32×32 along 64 studs, level with it",
   });
 }, 120_000);
 
@@ -14117,7 +14188,7 @@ it("says in one line while a user's own track file is pasted onto laid track's o
     tables: gesture?.kind === "paste" ? gesture.tables : null,
   }).toEqual({
     ghost: { x: joinedAt, z: 0, rot: 0 },
-    tone: "warn",
+    tone: "caution",
     detail: "Joins 1 track end · would overhang the tables",
     trackJoins: 1,
     tables: { offTables: true, acrossSeam: false },
