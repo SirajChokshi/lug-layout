@@ -45,7 +45,9 @@ import {
   INDEXED_DB,
   PERSISTENT_STORAGE,
   WORLD_REPOSITORY,
+  WORLD_SAVES,
   type IWorldRepository,
+  type IWorldSaves,
   type LibraryImport,
   type StoredImport,
   type StoredWorld,
@@ -500,6 +502,18 @@ class HeldSheetSetRepository extends FailingSaveRepository {
   }
 }
 
+class RecordingWorldSaves implements IWorldSaves {
+  readonly announced: string[] = [];
+
+  announce(id: string): void {
+    this.announced.push(id);
+  }
+
+  listen(): () => void {
+    return () => undefined;
+  }
+}
+
 async function sessionWithHeldSheetSets() {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
@@ -507,33 +521,37 @@ async function sessionWithHeldSheetSets() {
   container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
   const repository = new HeldSheetSetRepository();
   container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+  const saves = new RecordingWorldSaves();
+  container.rebind(WORLD_SAVES).toConstantValue(saves);
   const session = container.get(WORLD_SESSION);
   await session.start(new BaseplateWorld(), "test");
   expect(session.view().unsavedEdits).toBe(false);
-  return { session, repository, sheetSets: container.get(SHEET_SETS) };
+  return { session, repository, saves, sheetSets: container.get(SHEET_SETS) };
 }
 
 describe("print sheet sets", () => {
-  it("count as unsaved work while a write is in flight, and not once it settles", async () => {
-    const { session, repository, sheetSets } = await sessionWithHeldSheetSets();
+  it("count as unsaved work while a write is in flight and not once it settles, and tell other tabs of the stored write once", async () => {
+    const { session, repository, saves, sheetSets } = await sessionWithHeldSheetSets();
 
     sheetSets.add("plan-0");
-    const whileWriting = session.view().unsavedEdits;
+    const whileWriting = { unsavedEdits: session.view().unsavedEdits, told: [...saves.announced] };
     repository.settle();
 
-    expect(whileWriting).toBe(true);
+    expect(whileWriting).toEqual({ unsavedEdits: true, told: [] });
     await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
     expect(session.view().world?.save).toBe("saved");
+    expect(saves.announced).toEqual(["world-1"]);
   });
 
-  it("report a failed write in the plain words of a failed save, stay unsaved, and are stored by Retry", async () => {
-    const { session, repository, sheetSets } = await sessionWithHeldSheetSets();
+  it("report a failed write in the plain words of a failed save, stay unsaved, tell no other tab, and are stored by Retry, which tells them once", async () => {
+    const { session, repository, saves, sheetSets } = await sessionWithHeldSheetSets();
     repository.failSheetSets = true;
 
     sheetSets.add("plan-0");
     repository.settle();
     await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
     const failed = session.view();
+    const toldOfTheFailure = [...saves.announced];
     repository.failSheetSets = false;
     const retrying = session.retrySave();
     await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
@@ -552,6 +570,10 @@ describe("print sheet sets", () => {
     expect(session.view().world?.save).toBe("saved");
     expect(await repository.sheetSets("world-1")).toMatchObject({
       plans: { "plan-0": sheetSets.sets("plan-0").map(() => expect.any(Object)) },
+    });
+    expect({ toldOfTheFailure, toldAfterRetry: saves.announced }).toEqual({
+      toldOfTheFailure: [],
+      toldAfterRetry: ["world-1"],
     });
   });
 });

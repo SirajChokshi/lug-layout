@@ -939,6 +939,7 @@ export class WorldSession implements IWorldSession {
     this.syncUnsaved();
     try {
       await this.repository.putSheetSets(worldId, record);
+      this.saves.announce(worldId);
       if (this.unstoredSheetSets?.worldId === worldId) this.sheetSetsStored(this.unstoredSheetSets);
     } catch (error) {
       if (this.current?.id === worldId) this.sheetSetsUnstored(worldId, record, error);
