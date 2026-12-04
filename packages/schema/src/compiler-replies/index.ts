@@ -8,7 +8,9 @@ import {
   type CompilerRequest,
   CompilerTrackGeometry,
   CompilerWheelsetRides,
+  ImportedTrackParts,
   StudioRead,
+  type TrackGeometryQuery,
 } from "../bundle/index.ts";
 
 export const CompilerReplies = {
@@ -21,3 +23,7 @@ export const CompilerReplies = {
   wheelsetRides: CompilerWheelsetRides,
   trackGeometry: CompilerTrackGeometry,
 } as const satisfies Readonly<Record<CompilerRequest["op"], v.GenericSchema>>;
+
+export const TrackGeometryResults = {
+  "import-pieces": ImportedTrackParts,
+} as const satisfies Partial<Readonly<Record<TrackGeometryQuery["op"], v.GenericSchema>>>;

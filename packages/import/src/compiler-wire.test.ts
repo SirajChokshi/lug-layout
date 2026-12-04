@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { CompilerEnvelope, CompilerError } from "@brr/schema/bundle";
-import { CompilerReplies } from "@brr/schema/compiler-replies";
+import { CompilerReplies, TrackGeometryResults } from "@brr/schema/compiler-replies";
 import { decode, type Decoded, type Issue } from "@brr/schema/decode";
 import { describe, expect, it } from "vitest";
 
@@ -8,6 +8,7 @@ const CORPUS = new URL("../../test-fixtures/compiler-wire/", import.meta.url);
 const PROTOCOL_PIN = "protocol.json";
 const UNKNOWN_FIELD = "fieldTypeScriptDoesNotKnow";
 const ERROR_STATUS = "error";
+const GEOMETRY_STATUS = "geometry";
 const OBJECT_TYPES: ReadonlySet<unknown> = new Set([
   "object",
   "strict_object",
@@ -42,6 +43,14 @@ interface DeclaredObject {
   readonly keys: ReadonlyArray<string>;
 }
 
+type TrackGeometryResultQuery = keyof typeof TrackGeometryResults;
+
+interface Reading {
+  readonly label: string;
+  readonly schema: ReplySchema | (typeof TrackGeometryResults)[TrackGeometryResultQuery];
+  readonly value: unknown;
+}
+
 function isFields(value: unknown): value is Fields {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -66,10 +75,10 @@ function pipedSchemas(schema: unknown): ReadonlyArray<unknown> {
     .filter((step) => field(step, "kind") === "schema");
 }
 
-function variantLabel(schema: unknown, option: unknown): string {
+function optionLabel(schema: unknown, option: unknown, at: number): string {
   const key = field(schema, "key");
-  const tag = typeof key === "string" ? field(field(field(option, "entries"), key), "literal") : "";
-  return `${String(key)}=${String(tag)}`;
+  if (typeof key !== "string") return String(at);
+  return `${key}=${String(field(field(field(option, "entries"), key), "literal"))}`;
 }
 
 function declaredObjects(
@@ -97,9 +106,9 @@ function declaredObjects(
   } else if (type === "record") {
     declaredObjects(schema["value"], `${path}{}`, found, walked);
   } else if (type === "variant" || type === "union") {
-    for (const option of list(schema, "options")) {
-      declaredObjects(option, `${path}|${variantLabel(schema, option)}`, found, walked);
-    }
+    list(schema, "options").forEach((option, at) =>
+      declaredObjects(option, `${path}|${optionLabel(schema, option, at)}`, found, walked),
+    );
   }
 }
 
@@ -111,24 +120,42 @@ function chosenVariant(schema: Fields, value: unknown): unknown {
   );
 }
 
+function chosenUnionOption(schema: Fields, value: unknown, pointer: Pointer): unknown {
+  if (!isFields(value)) return undefined;
+  const keys = Object.keys(value);
+  const fitting = list(schema, "options").filter((option) => {
+    const declared = new Set(entriesOf(option).map(([key]) => key));
+    return OBJECT_TYPES.has(field(option, "type")) && keys.every((key) => declared.has(key));
+  });
+  if (fitting.length !== 1) {
+    throw new Error(
+      `${["$", ...pointer].join(".")}: ${fitting.length} of a union's object options declare every key it carries`,
+    );
+  }
+  return fitting[0];
+}
+
 function visitObjects(
   schema: unknown,
   value: unknown,
   pointer: Pointer,
-  onObject: (schema: unknown, value: Fields, pointer: Pointer) => void,
+  onObject: (schema: unknown, value: Fields, pointer: Pointer, throughUnion: boolean) => void,
+  throughUnion = false,
 ): void {
   if (!isFields(schema)) return;
-  for (const piped of pipedSchemas(schema)) visitObjects(piped, value, pointer, onObject);
+  for (const piped of pipedSchemas(schema)) {
+    visitObjects(piped, value, pointer, onObject, throughUnion);
+  }
   const type = schema["type"];
   if (OBJECT_TYPES.has(type)) {
     if (!isFields(value)) return;
-    onObject(schema, value, pointer);
+    onObject(schema, value, pointer, throughUnion);
     for (const [key, entry] of entriesOf(schema)) {
       if (key in value) visitObjects(entry, value[key], [...pointer, key], onObject);
     }
   } else if (WRAPPER_TYPES.has(type)) {
     if (value !== null && value !== undefined) {
-      visitObjects(schema["wrapped"], value, pointer, onObject);
+      visitObjects(schema["wrapped"], value, pointer, onObject, throughUnion);
     }
   } else if (type === "array") {
     if (Array.isArray(value)) {
@@ -149,7 +176,7 @@ function visitObjects(
   } else if (type === "variant") {
     visitObjects(chosenVariant(schema, value), value, pointer, onObject);
   } else if (type === "union") {
-    throw new Error(`${["$", ...pointer].join(".")}: choose a union's option before reading it`);
+    visitObjects(chosenUnionOption(schema, value, pointer), value, pointer, onObject, true);
   }
 }
 
@@ -168,10 +195,10 @@ function issuesOf(decoded: Decoded<unknown>): ReadonlyArray<Issue> {
   return decoded.ok ? [] : decoded.issues;
 }
 
-function opOf(exchange: Exchange): keyof typeof CompilerReplies {
+function requestOf(exchange: Exchange): CompilerEnvelope["request"] {
   const envelope = decode(CompilerEnvelope, exchange.request);
   if (!envelope.ok) throw new Error(`${exchange.name}: its request does not decode`);
-  return envelope.value.request.op;
+  return envelope.value.request;
 }
 
 type ReplySchema = typeof CompilerError | (typeof CompilerReplies)[keyof typeof CompilerReplies];
@@ -179,7 +206,29 @@ type ReplySchema = typeof CompilerError | (typeof CompilerReplies)[keyof typeof 
 function replySchema(exchange: Exchange): ReplySchema {
   return field(exchange.reply, "status") === ERROR_STATUS
     ? CompilerError
-    : CompilerReplies[opOf(exchange)];
+    : CompilerReplies[requestOf(exchange).op];
+}
+
+function isResultQuery(query: string): query is TrackGeometryResultQuery {
+  return Object.hasOwn(TrackGeometryResults, query);
+}
+
+function readings(exchange: Exchange): ReadonlyArray<Reading> {
+  const reply: Reading = { label: "reply", schema: replySchema(exchange), value: exchange.reply };
+  const request = requestOf(exchange);
+  if (request.op !== "trackGeometry" || field(exchange.reply, "status") !== GEOMETRY_STATUS) {
+    return [reply];
+  }
+  const query = request.query.op;
+  if (!isResultQuery(query)) return [reply];
+  return [
+    reply,
+    {
+      label: `${query} result`,
+      schema: TrackGeometryResults[query],
+      value: field(exchange.reply, "result"),
+    },
+  ];
 }
 
 const corpus: ReadonlyArray<Exchange> = readdirSync(CORPUS)
@@ -200,42 +249,60 @@ describe("the compiler wire corpus Rust writes", () => {
   });
 
   it.each(corpus)(
-    "$name: the reply decodes strictly with the schema it is read with",
+    "$name: the reply, and any result it carries, decode strictly with the schemas they are read with",
     (exchange) => {
-      expect(issuesOf(decode(replySchema(exchange), exchange.reply))).toEqual([]);
+      expect(
+        readings(exchange).flatMap(({ schema, value }) => issuesOf(decode(schema, value))),
+      ).toEqual([]);
     },
   );
 
   it.each(corpus)(
     "$name: a field TypeScript doesn't know fails the decode wherever Rust adds it",
     (exchange) => {
-      const schema = replySchema(exchange);
-      const pointers: Pointer[] = [];
-      visitObjects(schema, exchange.reply, [], (_, __, pointer) => pointers.push(pointer));
-      expect(pointers.length).toBeGreaterThan(0);
-      const accepted = pointers.filter((pointer) => {
-        const decoded = decode(schema, withUnknownField(exchange.reply, pointer));
-        const at = ["$", ...pointer, UNKNOWN_FIELD].join(".");
-        return decoded.ok || !decoded.issues.some((issue) => issue.path === at);
+      const accepted = readings(exchange).flatMap(({ label, schema, value }) => {
+        const objects: Array<{ readonly pointer: Pointer; readonly throughUnion: boolean }> = [];
+        visitObjects(schema, value, [], (_, __, pointer, throughUnion) =>
+          objects.push({ pointer, throughUnion }),
+        );
+        expect(objects.length).toBeGreaterThan(0);
+        return objects
+          .filter(({ pointer, throughUnion }) => {
+            const decoded = decode(schema, withUnknownField(value, pointer));
+            const object = ["$", ...pointer].join(".");
+            const at = `${object}.${UNKNOWN_FIELD}`;
+            return (
+              decoded.ok ||
+              !decoded.issues.some(
+                (issue) => issue.path === at || (throughUnion && issue.path === object),
+              )
+            );
+          })
+          .map(({ pointer }) => `${label} ${["$", ...pointer].join(".")}`);
       });
-      expect(accepted.map((pointer) => ["$", ...pointer].join("."))).toEqual([]);
+      expect(accepted).toEqual([]);
     },
   );
 
-  it("carries every field the reply schemas declare, so none is read without Rust sending it", () => {
+  it("carries every field the reply and result schemas declare, so none is read without Rust sending it", () => {
     const declared = new Map<unknown, DeclaredObject>();
     const walked = new Set<unknown>();
     declaredObjects(CompilerError, ERROR_STATUS, declared, walked);
     for (const [op, schema] of Object.entries(CompilerReplies)) {
       declaredObjects(schema, op, declared, walked);
     }
+    for (const [query, schema] of Object.entries(TrackGeometryResults)) {
+      declaredObjects(schema, `trackGeometry ${query} result`, declared, walked);
+    }
     const carried = new Map<unknown, Set<string>>();
     for (const exchange of corpus) {
-      visitObjects(replySchema(exchange), exchange.reply, [], (schema, value) => {
-        const keys = carried.get(schema) ?? new Set<string>();
-        for (const key of Object.keys(value)) keys.add(key);
-        carried.set(schema, keys);
-      });
+      for (const { schema, value } of readings(exchange)) {
+        visitObjects(schema, value, [], (object, fields) => {
+          const keys = carried.get(object) ?? new Set<string>();
+          for (const key of Object.keys(fields)) keys.add(key);
+          carried.set(object, keys);
+        });
+      }
     }
     const missing = [...declared].flatMap(([schema, object]) =>
       object.keys
