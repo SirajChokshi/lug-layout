@@ -1,8 +1,10 @@
+import { encodePng, THUMBNAIL_PX } from "@brr/catalog/thumbnail";
 import { CONNECTIVITY_LICENSE, CONNECTOR_SOURCE, LIBRARY_PARTS_FORMAT } from "@brr/schema/bundle";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { deflateSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   attachRollingDiagnostics,
@@ -13,8 +15,6 @@ import {
   SECTION_VOCABULARY_FILE,
 } from "./publish.ts";
 import { CA_LICENSE_LINES } from "./verify/license-audit.ts";
-import { encodePng } from "./thumbnails/png.ts";
-import { THUMBNAIL_PX } from "./thumbnails/rasterizer.ts";
 
 const GLB_MAGIC = 0x46546c67;
 const GLB_VERSION = 2;
@@ -140,9 +140,13 @@ function sectionVocabulary() {
   };
 }
 
-function png(size: number): Buffer {
-  return encodePng(size, size, new Uint8Array(size * size * 4));
+async function png(size: number): Promise<Buffer> {
+  const blank = new Uint8Array(size * size * 4);
+  return Buffer.from(await encodePng(size, size, blank, async (bytes) => deflateSync(bytes)));
 }
+
+const THUMBNAIL_PNG = await png(THUMBNAIL_PX);
+const HALF_SIZE_PNG = await png(THUMBNAIL_PX / 2);
 
 function crosswalkFile() {
   return {
@@ -745,13 +749,13 @@ describe("publishBundle", () => {
   });
 
   it("publishes each thumbnail in thumb/ under its content address", async () => {
-    const { directory, published } = await publish(withThumbnail(png(THUMBNAIL_PX)));
+    const { directory, published } = await publish(withThumbnail(THUMBNAIL_PNG));
     expect(published.files).toBe(13);
     const manifest = JSON.parse(await readFile(join(directory, MANIFEST_FILE), "utf8"));
     const [thumbnail] = manifest.thumbnails;
     expect(thumbnail.item).toBe("ldraw:3811@2");
     expect(thumbnail.file).toMatch(/^thumb\/ldraw-3811-2\.[0-9a-f]{16}\.png$/u);
-    expect(await readFile(join(directory, thumbnail.file))).toEqual(png(THUMBNAIL_PX));
+    expect(await readFile(join(directory, thumbnail.file))).toEqual(THUMBNAIL_PNG);
   });
 
   it("publishes each model's plan glyph under its content address, which the manifest names", async () => {
@@ -785,7 +789,7 @@ describe("publishBundle", () => {
     },
     {
       file: "a thumbnail of the wrong size",
-      edit: withThumbnail(png(THUMBNAIL_PX / 2)),
+      edit: withThumbnail(HALF_SIZE_PNG),
       refusal: `thumb/ldraw-3811-2.png is 56×56, not ${THUMBNAIL_PX}×${THUMBNAIL_PX}`,
     },
     {
@@ -801,7 +805,7 @@ describe("publishBundle", () => {
     {
       file: "an unreferenced file in a subdirectory",
       edit: ({ files }: CompiledBundle) => {
-        files.set("thumb/stray.png", png(THUMBNAIL_PX));
+        files.set("thumb/stray.png", THUMBNAIL_PNG);
       },
       refusal: "has files the manifest does not reference: thumb/stray.png",
     },
