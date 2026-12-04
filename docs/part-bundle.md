@@ -459,7 +459,7 @@ It reads the package indexes and records with `ConnectorRecords`, the loader the
 
 **Held-out and e2e.** CI's `library-connectors` job saves the records it checked against the pin to the Actions cache under `library-connector-records-` and the SHA-256 of `library-connectors.json`, on pushes, dispatches and the nightly run, unless an entry for that pin is already there. The `held-out` job and every e2e shard restore them into `dist/library-connectors` through `.github/actions/library-connector-records`, and run `library-connectors --check` themselves only on a miss. The harness reads them from disk, and e2e builds the app with them, so library parts outside the bundle carry their connectors there as they do in a deployed app.
 
-**Unit tests.** A client unit test that declares an outside part reads that part's pinned record from `dist/library-connectors`, which CI's `verify` restores with the same `library-connector-records` action before the tests.
+**Unit tests.** A client unit test that declares an outside part reads that part's pinned record from `dist/library-connectors`. `@brr/client#test` depends on the `@brr/asset-pipeline#library-connectors:records` Turbo task, which leaves records in `dist` alone when their top index matches the pin and otherwise computes and checks them (`library-connectors --check`), so a plain `pnpm test` has them; CI's `verify` restores them first with the same `library-connector-records` action, and the task then finds them in place.
 
 ## Publishing the library connector records
 
