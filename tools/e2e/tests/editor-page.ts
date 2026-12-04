@@ -16,7 +16,9 @@ const TRACK_ITEM_PREFIX = "track";
 const READY_TIMEOUT_MS = 150_000;
 const STATS_SETTLE_MS = 1_500;
 const SAMPLE_GRID = [-2, -1, 0, 1, 2] as const;
-const SAMPLE_STEP_PX = 140;
+const SAMPLE_STEPS_PX = [140, 70] as const;
+const MIN_SAMPLE_ROWS = 2;
+const MIN_ROW_SAMPLES = 2;
 const LOCAL_SAMPLES_PX = [-12, 0, 12] as const;
 const SEEK_ATTEMPTS = 4;
 const DRAG_STEPS = 10;
@@ -28,6 +30,12 @@ const GITHUB_RAW = "https://raw.githubusercontent.com/**";
 const PINNED_LDRAW = new URL("../../../.cache/ldraw/", import.meta.url);
 const HTTP_NOT_FOUND = 404;
 const PLACEABLE = "placeable";
+
+function samplesSpanRows(samples: ReadonlyArray<GroundSample>): boolean {
+  const rows = new Map<number, number>();
+  for (const { sy } of samples) rows.set(sy, (rows.get(sy) ?? 0) + 1);
+  return [...rows.values()].filter((count) => count >= MIN_ROW_SAMPLES).length >= MIN_SAMPLE_ROWS;
+}
 
 function pinnedLdrawPath(url: string): string | undefined {
   return LDRAW_PATH.exec(decodeURIComponent(new URL(url).pathname))?.groups?.["path"];
@@ -314,6 +322,21 @@ export async function chooseShellMode(page: Page, mode: ShellMode): Promise<void
   await expect(page.locator(".editor")).toHaveAttribute("data-shell-mode", mode);
 }
 
+export type DrawerToggle = "toggle-library" | "toggle-side-drawer";
+
+export async function showDrawer(page: Page, toggle: DrawerToggle): Promise<void> {
+  const button = page.locator(`.toolstrip [data-action="${toggle}"]`);
+  if ((await button.count()) === 0) return;
+  if ((await button.getAttribute("aria-expanded")) === "false") await button.click();
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+}
+
+export async function closeDrawers(page: Page): Promise<void> {
+  for (const open of await page.locator('.drawer-toggles [aria-expanded="true"]').all()) {
+    await open.click();
+  }
+}
+
 const Z_COEFFICIENT = 4;
 
 export function shiftedPosition(position: ReadonlyArray<string>, dx: number, dz: number): string[] {
@@ -479,13 +502,13 @@ export class EditorPage {
     if (this.map && view === this.mappedView) return this.map;
     this.samples.length = 0;
     const centre = await this.canvasCentre();
-    for (const gx of SAMPLE_GRID) {
-      for (const gy of SAMPLE_GRID) {
-        await this.sample({
-          sx: centre.sx + gx * SAMPLE_STEP_PX,
-          sy: centre.sy + gy * SAMPLE_STEP_PX,
-        });
+    for (const step of SAMPLE_STEPS_PX) {
+      for (const gx of SAMPLE_GRID) {
+        for (const gy of SAMPLE_GRID) {
+          await this.sample({ sx: centre.sx + gx * step, sy: centre.sy + gy * step });
+        }
       }
+      if (samplesSpanRows(this.samples)) break;
     }
     if ((await this.viewAtRest()) !== view) {
       throw new Error("the camera moved while the harness sampled the ground under the cursor");
@@ -542,6 +565,7 @@ export class EditorPage {
   }
 
   async openStats(): Promise<Locator> {
+    await showDrawer(this.page, "toggle-side-drawer");
     const stats = this.page.locator(".editor-hud");
     if ((await stats.getAttribute("open")) === null) await stats.locator("> summary").click();
     await expect(stats).toHaveAttribute("open", "");
@@ -558,6 +582,7 @@ export class EditorPage {
     await this.page.getByLabel("Go to x (LDU)").fill(String(target.x));
     await this.page.getByLabel("Go to z (LDU)").fill(String(target.z));
     await this.page.getByRole("button", { name: "Go to x, z" }).click();
+    await closeDrawers(this.page);
     await this.settle();
   }
 
@@ -587,6 +612,7 @@ export class EditorPage {
   }
 
   async chooseTrackSystem(brush: string): Promise<void> {
+    await showDrawer(this.page, "toggle-library");
     const category = this.page.locator(`.palette [data-track-category="${brush}"]`);
     await category.click();
     await expect(category).toHaveAttribute("aria-checked", "true");
@@ -595,6 +621,7 @@ export class EditorPage {
   private async revealTrackItem(item: string): Promise<void> {
     const button = this.page.locator(`.palette [data-item="${item}"]`);
     if (!item.startsWith(TRACK_ITEM_PREFIX) || (await button.count()) > 0) return;
+    await showDrawer(this.page, "toggle-library");
     const systems = this.page.locator(".palette [data-track-category]");
     const count = await systems.count();
     for (let system = 0; system < count; system++) {
@@ -605,6 +632,7 @@ export class EditorPage {
   }
 
   async pick(item: string): Promise<void> {
+    await showDrawer(this.page, "toggle-library");
     await this.revealTrackItem(item);
     const button = this.page.locator(`.palette [data-item="${item}"]`);
     await button.click();
