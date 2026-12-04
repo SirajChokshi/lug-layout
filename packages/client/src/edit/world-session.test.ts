@@ -207,6 +207,10 @@ class BaseplateWorld implements IEditedWorld {
     return handles.ok ? [] : handles.issues;
   }
 
+  openedWithOlderNumbers(): boolean {
+    return false;
+  }
+
   async load({ shards, groups }: StoredContents): Promise<ReadonlyArray<Issue>> {
     const world = new World();
     const handles = addShards(world, shards, baseplateTarget);
