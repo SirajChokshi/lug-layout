@@ -147,6 +147,8 @@ jobs:
       - uses: ./.github/actions/library-bake
       - run: pnpm --filter @brr/asset-pipeline shadow-library --check
       - uses: ./.github/actions/library-connector-records
+      - name: Install Mesa's lavapipe Vulkan driver, so Chrome presents WebGPU without a GPU
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mesa-vulkan-drivers
       - id: e2e
         run: pnpm turbo run e2e -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - uses: actions/upload-artifact@v4

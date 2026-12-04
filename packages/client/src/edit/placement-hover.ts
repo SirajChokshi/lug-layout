@@ -92,9 +92,15 @@ export interface PlacementHover {
   readonly trackJoins: number;
 }
 
+export interface LeftJoinView {
+  readonly placed: PlacedModelView;
+  readonly joints: number;
+}
+
 export type CarriedTrackJoins = Pick<PlacementHover, "trackEnds" | "trackJoins">;
 
 export const NO_CARRIED_TRACK_JOINS: CarriedTrackJoins = { trackEnds: 0, trackJoins: 0 };
+export const NO_BRIDGES: ReadonlyArray<HoverBridgeCount> = [];
 
 export function distinctJoints(
   mates: ReadonlyArray<{ readonly jointIds: Iterable<number> }>,
