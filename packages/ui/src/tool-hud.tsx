@@ -246,11 +246,11 @@ export function ToolHud({ snapshot, play, hotbar, outcomes, shellMode, onTryAgai
   const title = detail === null ? view.title : `${view.title} · ${detail}`;
   return (
     <>
+      <OutcomeLine outcomes={outcomes} />
       <div className="tool-hud" data-tone={view.tone}>
         {shellMode !== "play" && slots.length > 0 && (
           <HotbarSlots snapshot={snapshot} hotbar={hotbar} slots={slots} />
         )}
-        <OutcomeLine outcomes={outcomes} />
         <div
           className="tool-status"
           role="status"
