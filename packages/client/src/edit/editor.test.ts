@@ -9279,7 +9279,7 @@ it("my own track module chained from a laid 9V end on a row of table plates, a s
   });
 }, 120_000);
 
-it("grades my MILS modules held beside a placed straight by what meets at the seam: a straight copy flush mates with its track joined, my two-line track module pinned there joins at 1 of its 2 places with its track missing the straight's across the seam, and a copy held between two straights joins both ends, named once", async () => {
+it("grades my MILS modules held beside a placed straight by what meets at the seam, in caution for every seam warning where the module still places and refused only where it can't go: a straight copy flush mates with its track joined, a copy held 4 studs short whose only issue is its track missing the straight's, my two-line track module pinned there joining at 1 of its 2 places with its track missing the straight's, a copy held between two straights joining both ends, named once, and my track module held over the straight", async () => {
   const { editor, backend, frame } = await startMilsEditor();
   const straight = await milsModule(editor, MY_MILS_STRAIGHT);
   const trackModule = await milsModule(editor, MY_FIXED_TRACK_MODULE);
@@ -9299,16 +9299,33 @@ it("grades my MILS modules held beside a placed straight by what meets at the se
   };
 
   const flushCopy = await graded(straight, 960, 320);
+  const shortCopy = await graded(straight, 1040, 320);
   const pinnedTrackModule = await graded(trackModule, 960, 360);
+  const overTheStraight = await graded(trackModule, 320, 360);
   await placer(editor, backend)(straight, 1600, 320);
   const betweenTwo = await graded(straight, 960, 320);
 
-  expect({ flushCopy, trackModule: pinnedTrackModule, betweenTwo }).toEqual({
+  expect({
+    flushCopy,
+    shortCopy,
+    trackModule: pinnedTrackModule,
+    overTheStraight,
+    betweenTwo,
+  }).toEqual({
     flushCopy: {
       pose: { x: 960, z: 320, yPlates: 0, rot: 0 },
       tone: "mates",
       hud: "place",
       seamLines: [`track joins at 1 of 2 ends · ${MY_MILS_STRAIGHT}`],
+    },
+    shortCopy: {
+      pose: { x: 1040, z: 320, yPlates: 0, rot: 0 },
+      tone: "partial",
+      hud: "caution",
+      seamLines: [
+        "track joins at 0 of 2 ends",
+        `Track misses ${MY_MILS_STRAIGHT}'s track by 4 studs`,
+      ],
     },
     trackModule: {
       pose: { x: 960, z: 360, yPlates: 0, rot: 0 },
@@ -9319,6 +9336,12 @@ it("grades my MILS modules held beside a placed straight by what meets at the se
         `Joins at 1 of 2 places along ${MY_MILS_STRAIGHT}`,
         `Track misses ${MY_MILS_STRAIGHT}'s track by 6 studs, 4 plates below it`,
       ],
+    },
+    overTheStraight: {
+      pose: { x: 320, z: 360, yPlates: 4, rot: 0 },
+      tone: "refused",
+      hud: "warn",
+      seamLines: [],
     },
     betweenTwo: {
       pose: { x: 960, z: 320, yPlates: 0, rot: 0 },
