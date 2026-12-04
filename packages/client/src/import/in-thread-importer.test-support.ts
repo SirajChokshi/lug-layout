@@ -1,21 +1,27 @@
-import type { IPartBundleLoader } from "@brr/catalog";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
+import type { ImportContext, IPartBundleLoader } from "@brr/catalog";
 import {
   BrickCompiler,
   BundleThenLibraryConnectors,
   LdrawMirror,
   LibraryConnectorStore,
+  LibraryListing,
   ModelImportEngine,
   NO_BYTE_CACHE,
   layoutParts,
   type FetchFunction,
+  type ILibraryListing,
   type ImportResult,
+  type ListedFiles,
   type LayoutPart,
   type PartConnectorSource,
   type RollingDiagnosticsRows,
   type StudioSource,
 } from "@brr/import";
 import type { BundleLod } from "@brr/schema/bundle";
-import { readFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { readdir, readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import type { IModelImporter } from "./worker-model-importer.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -35,17 +41,95 @@ async function pinnedText(path: string): Promise<string | null> {
   return null;
 }
 
-const pinnedMirror: FetchFunction = async (url) => {
+export const pinnedMirror: FetchFunction = async (url) => {
   const path = LDRAW_PATH.exec(url)?.groups?.["path"];
   const text = path === undefined ? null : await pinnedText(path);
   return text === null ? new Response(null, { status: HTTP_NOT_FOUND }) : new Response(text);
 };
+
+const pinnedArchive = fileURLToPath(
+  new URL("../../../../.cache/catalog/ldraw-library/ldraw-parts.tar.gz", import.meta.url),
+);
+const MIRRORED_FILE = /^\/[^/]+\/(?<repo>[^/]+)\/(?<commit>[0-9a-f]{40})\/(?<path>.+)$/u;
+const ARCHIVED_FILE_BYTES = 16 * 1024 * 1024;
+
+function archivedText(url: string): Promise<string | null> {
+  const file = MIRRORED_FILE.exec(new URL(url).pathname)?.groups;
+  const repo = file?.["repo"];
+  const commit = file?.["commit"];
+  const path = file?.["path"];
+  if (repo === undefined || commit === undefined || path === undefined) {
+    return Promise.resolve(null);
+  }
+  const inArchive = path.split("/").map(decodeURIComponent).join("/");
+  const member = `${decodeURIComponent(repo)}-${commit}/${inArchive}`;
+  return new Promise((resolve) => {
+    execFile(
+      "tar",
+      ["-xzOf", pinnedArchive, member],
+      { maxBuffer: ARCHIVED_FILE_BYTES },
+      (error, stdout) => resolve(error ? null : stdout),
+    );
+  });
+}
+
+const pinnedArchiveMirror: FetchFunction = async (url) => {
+  const pinned = await pinnedMirror(url);
+  if (pinned.ok) return pinned;
+  const text = await archivedText(url);
+  return text === null ? new Response(null, { status: HTTP_NOT_FOUND }) : new Response(text);
+};
+
+const LISTED_DIRECTORIES = ["parts", "p"] as const;
+
+let pinnedPathsRead: Promise<ReadonlySet<string>> | null = null;
+
+function pinnedPaths(): Promise<ReadonlySet<string>> {
+  pinnedPathsRead ??= (async () => {
+    const paths = new Set<string>();
+    for (const root of pinnedLibraries) {
+      for (const directory of LISTED_DIRECTORIES) {
+        const entries = await readdir(new URL(`${directory}/`, root), { recursive: true }).catch(
+          (): string[] => [],
+        );
+        for (const entry of entries) paths.add(`${directory}/${entry.replaceAll("\\", "/")}`);
+      }
+    }
+    return paths;
+  })();
+  return pinnedPathsRead;
+}
+
+class PinnedLibraryListing implements ILibraryListing {
+  constructor(private readonly listing: ILibraryListing) {}
+
+  async read(): Promise<ListedFiles> {
+    const [listed, pinned] = await Promise.all([this.listing.read(), pinnedPaths()]);
+    return {
+      source: listed.source,
+      files: new Set([...listed.files].filter((path) => pinned.has(path))),
+    };
+  }
+}
+
+type LibraryScope = (listing: ILibraryListing) => ILibraryListing;
+
+const PINNED_CLOSURE: LibraryScope = (listing) => new PinnedLibraryListing(listing);
+const WHOLE_LIBRARY: LibraryScope = (listing) => listing;
 
 export function pinnedOmrModel(file: string): Promise<string> {
   return readFile(new URL(file, pinnedOmr), "utf8");
 }
 
 const NO_CONNECTOR_RECORDS: PartConnectorSource = { read: async () => ({ kind: "unlisted" }) };
+
+const BUNDLE_URL = "https://bundle.test/";
+
+const bundleFiles: FetchFunction = async (url) =>
+  readFile(new URL(url.slice(BUNDLE_URL.length), bundleRoot)).then(
+    (bytes) => new Response(bytes),
+    () => new Response(null, { status: HTTP_NOT_FOUND }),
+  );
 
 const libraryConnectorsRoot = new URL(
   "../../../../tools/asset-pipeline/dist/library-connectors/",
@@ -88,11 +172,27 @@ export function servedConnectors(
 export class InThreadModelImporter implements IModelImporter {
   async warmCompiler(): Promise<void> {}
 
+  private readonly listings = new Map<string, ILibraryListing>();
+
   constructor(
     private readonly loader: IPartBundleLoader,
     private readonly connectors: PartConnectorSource = NO_CONNECTOR_RECORDS,
     private readonly mirror: FetchFunction = pinnedMirror,
+    private readonly listedFiles: FetchFunction = bundleFiles,
+    private readonly scope: LibraryScope = PINNED_CLOSURE,
   ) {}
+
+  private listing({ libraryFiles }: ImportContext): ILibraryListing | null {
+    if (libraryFiles === null) return null;
+    let listing = this.listings.get(libraryFiles.sha256);
+    if (listing === undefined) {
+      listing = this.scope(
+        new LibraryListing(libraryFiles, BUNDLE_URL, this.listedFiles, NO_BYTE_CACHE),
+      );
+      this.listings.set(libraryFiles.sha256, listing);
+    }
+    return listing;
+  }
 
   async importText(
     fileName: string,
@@ -101,8 +201,8 @@ export class InThreadModelImporter implements IModelImporter {
   ): Promise<ImportResult> {
     const context = await this.loader.importContext(lod);
     const engine = new ModelImportEngine(
-      await this.compiler(lod),
-      new LdrawMirror(context.source, this.mirror),
+      await this.compiler(),
+      new LdrawMirror(context.source, this.mirror, undefined, this.listing(context)),
       this.connectors,
       null,
       () => 0,
@@ -141,12 +241,20 @@ export class InThreadModelImporter implements IModelImporter {
   }
 
   async layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return layoutParts(await this.compiler("standard"), fileName, text);
+    return layoutParts(await this.compiler(), fileName, text);
   }
 
-  private async compiler(lod: BundleLod): Promise<BrickCompiler> {
-    const context = await this.loader.importContext(lod);
-    const wasm = await readFile(new URL(context.compilerPath, bundleRoot));
-    return new BrickCompiler(await WebAssembly.compile(wasm));
+  private async compiler(): Promise<BrickCompiler> {
+    return new BrickCompiler(await WebAssembly.compile(await engineModuleBytes("compiler")));
   }
+}
+
+export function wholeLibraryImporter(loader: IPartBundleLoader): InThreadModelImporter {
+  return new InThreadModelImporter(
+    loader,
+    NO_CONNECTOR_RECORDS,
+    pinnedArchiveMirror,
+    bundleFiles,
+    WHOLE_LIBRARY,
+  );
 }

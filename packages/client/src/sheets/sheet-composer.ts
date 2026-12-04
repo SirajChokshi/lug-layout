@@ -20,6 +20,7 @@ import {
   type IPlanDrawing,
   type SheetDrawing,
   type SheetLayerId,
+  type TileLabeller,
 } from "./plan-drawing.ts";
 import {
   CHECK_BAR_MM,
@@ -40,6 +41,7 @@ import {
   imageDenominator,
   MAX_PIXELS_PER_STUD,
   MIN_PIXELS_PER_STUD,
+  SHEET_CREDIT,
   sheetLayoutProblems,
   type ResolvedSheetLayout,
   type SheetDocument,
@@ -100,8 +102,10 @@ const WHOLE_MARGIN_MM = 15;
 const PAPER_MARGIN_MM = 10;
 const GAP_MM = 8;
 const FOOTER_LINES = 4;
+const TILE_FOOTER_LINES = 5;
 const LINE_SPACING = 1.3;
 const FOOTER_MM = FOOTER_LINES * SMALL_MM * LINE_SPACING + 2;
+const TILE_FOOTER_MM = TILE_FOOTER_LINES * SMALL_MM * LINE_SPACING + 2;
 const REGISTRATION_REACH = 0.45;
 const TILE_NAME_GAP_MM = 4;
 const CHECK_TICK_MM = 2;
@@ -285,12 +289,13 @@ export class SheetComposer implements ISheetComposer {
 
   private largestOneImage(job: SheetJob): number {
     const side = this.wholeSide(job);
+    const extentAt = this.drawings.extents(job.sheet, job.layers);
     for (
       let pixelsPerStud = MAX_PIXELS_PER_STUD;
       pixelsPerStud > MIN_PIXELS_PER_STUD;
       pixelsPerStud--
     ) {
-      const extent = this.drawings.extent(job.sheet, imageDenominator(pixelsPerStud), job.layers);
+      const extent = extentAt(imageDenominator(pixelsPerStud));
       const title = this.wholeTitle(extent, side, this.imageTitle(job, pixelsPerStud));
       if (fitsOneImage(this.wholeSize(extent, side, title))) return pixelsPerStud;
     }
@@ -336,7 +341,14 @@ export class SheetComposer implements ISheetComposer {
     const bodyHeight = Math.max(extent.height, side.key.height + GAP_MM + side.legend.height);
     return {
       widthMm: 2 * WHOLE_MARGIN_MM + extent.width + GAP_MM + side.width,
-      heightMm: WHOLE_MARGIN_MM + title.height + bodyHeight + GAP_MM + SMALL_MM + WHOLE_MARGIN_MM,
+      heightMm:
+        WHOLE_MARGIN_MM +
+        title.height +
+        bodyHeight +
+        GAP_MM +
+        SMALL_MM +
+        SMALL_MM * LINE_SPACING +
+        WHOLE_MARGIN_MM,
     };
   }
 
@@ -351,12 +363,11 @@ export class SheetComposer implements ISheetComposer {
           `drawn at ${scaleText(denominator)} to fit one ${paper.name} page (${orientation})`,
           [],
         );
+    const extentAt = this.drawings.extents(job.sheet, job.layers);
     const candidates = orientationsFor(choice).map((orientation) => {
       const page = paperPage(paper, orientation);
       const area = this.bodyArea(page, legend, titleFor(orientation));
-      const denominator = largestFittingScale((n) =>
-        fits(this.drawings.extent(job.sheet, n, job.layers), area),
-      );
+      const denominator = largestFittingScale((n) => fits(extentAt(n), area));
       return { page, denominator };
     });
     const largest = bestBy(candidates, (candidate) => candidate.denominator).denominator;
@@ -389,7 +400,7 @@ export class SheetComposer implements ISheetComposer {
         const page = paperPage(paper, orientation);
         const window = {
           widthMm: page.content.width,
-          heightMm: page.content.height - FOOTER_MM - GAP_MM / 2,
+          heightMm: page.content.height - TILE_FOOTER_MM - GAP_MM / 2,
         };
         return { page, grid: this.tiler.tile(drawing.extent, window, overlapMm) };
       }),
@@ -426,9 +437,10 @@ export class SheetComposer implements ISheetComposer {
       size: { widthMm: covered.width * factor, heightMm: covered.height * factor },
     });
     const pages = this.withKey(job, page, cover);
+    const labels = this.drawings.labeller(job.sheet, drawing.denominator, job.layers);
     for (let row = 0; row < grid.rows; row++) {
       for (let column = 0; column < grid.columns; column++) {
-        pages.push(this.tilePage(page, drawing, grid, column, row));
+        pages.push(this.tilePage(page, drawing, labels, grid, column, row));
       }
     }
     return pages;
@@ -588,6 +600,7 @@ export class SheetComposer implements ISheetComposer {
   private tilePage(
     page: PaperPage,
     drawing: SheetDrawing,
+    labels: TileLabeller,
     grid: TileGrid,
     column: number,
     row: number,
@@ -613,7 +626,13 @@ export class SheetComposer implements ISheetComposer {
       })),
       ...grid.marks().flatMap((mark) => registrationMark(mark, reach)),
     ];
-    const content = [...drawing.layers.flatMap((layer) => layer.items), ...overlays];
+    const content = [
+      ...drawing.layers
+        .filter((layer) => layer.id !== "dimensions")
+        .flatMap((layer) => layer.items),
+      ...labels(window),
+      ...overlays,
+    ];
     return {
       name: grid.name(column, row),
       size: page.size,
@@ -711,8 +730,14 @@ export class SheetComposer implements ISheetComposer {
       case "disclaimer":
         return [
           text(
-            [WHOLE_MARGIN_MM, heightMm - WHOLE_MARGIN_MM],
+            [WHOLE_MARGIN_MM, heightMm - WHOLE_MARGIN_MM - SMALL_MM * LINE_SPACING],
             sheet.disclaimer,
+            textStyle(SMALL_MM),
+            "footer",
+          ),
+          text(
+            [WHOLE_MARGIN_MM, heightMm - WHOLE_MARGIN_MM],
+            SHEET_CREDIT,
             textStyle(SMALL_MM),
             "footer",
           ),
@@ -720,7 +745,11 @@ export class SheetComposer implements ISheetComposer {
       case "page": {
         const width = widthMm - 2 * PAPER_MARGIN_MM;
         const block = this.blocks.footerLines(
-          [`${job.title} · ${footer.label} · page ${number} of ${total}`, sheet.disclaimer],
+          [
+            `${job.title} · ${footer.label} · page ${number} of ${total}`,
+            sheet.disclaimer,
+            SHEET_CREDIT,
+          ],
           width,
         );
         return [
@@ -745,7 +774,7 @@ export class SheetComposer implements ISheetComposer {
   ): DrawItem[] {
     const { grid, column, row, denominator } = footer;
     const name = grid.name(column, row);
-    const top = size.heightMm - PAPER_MARGIN_MM - FOOTER_MM + 1;
+    const top = size.heightMm - PAPER_MARGIN_MM - TILE_FOOTER_MM + 1;
     const nameWidth = this.typeface.widthMm(name, TITLE_MM);
     const left = PAPER_MARGIN_MM + nameWidth + TILE_NAME_GAP_MM;
     const barLeft = size.widthMm - PAPER_MARGIN_MM - CHECK_BAR_MM;
@@ -764,7 +793,11 @@ export class SheetComposer implements ISheetComposer {
       barLeft - GAP_MM - left,
     );
     const below = this.blocks.footerLines(
-      [`${job.title} · ${scaleText(denominator)}, ${PRINT_AT_100}`, job.sheet.disclaimer],
+      [
+        `${job.title} · ${scaleText(denominator)}, ${PRINT_AT_100}`,
+        job.sheet.disclaimer,
+        SHEET_CREDIT,
+      ],
       size.widthMm - 2 * PAPER_MARGIN_MM,
     );
     const barY = top + SMALL_MM * LINE_SPACING + CHECK_TICK_MM;

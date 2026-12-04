@@ -1,14 +1,68 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Finish {
+    Chrome,
+    Pearlescent,
+    Rubber,
+    MatteMetallic,
+    Metal,
+}
+
+impl Finish {
+    const KEYWORDS: [(&'static str, Finish); 5] = [
+        ("CHROME", Finish::Chrome),
+        ("PEARLESCENT", Finish::Pearlescent),
+        ("RUBBER", Finish::Rubber),
+        ("MATTE_METALLIC", Finish::MatteMetallic),
+        ("METAL", Finish::Metal),
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Finish::Chrome => "chrome",
+            Finish::Pearlescent => "pearlescent",
+            Finish::Rubber => "rubber",
+            Finish::MatteMetallic => "matteMetallic",
+            Finish::Metal => "metal",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum MaterialKind {
+    Glitter,
+    Speckle,
+    Fabric(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Material {
+    pub kind: MaterialKind,
+    pub rgb: Option<[u8; 3]>,
+    pub alpha: Option<u8>,
+    pub luminance: Option<u8>,
+    pub fraction: Option<f64>,
+    pub vfraction: Option<f64>,
+    pub size: Option<f64>,
+    pub min_size: Option<f64>,
+    pub max_size: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Colour {
     pub name: String,
     pub code: u32,
     pub rgb: [u8; 3],
     pub alpha: u8,
+    pub edge: Option<[u8; 3]>,
+    pub finish: Option<Finish>,
+    pub luminance: Option<u8>,
+    pub material: Option<Material>,
 }
 
 const OPAQUE: u8 = 255;
+const FIRST_ATTRIBUTE: usize = 3;
 
 pub fn parse_hex_rgb(token: &str) -> Option<[u8; 3]> {
     let hex = token.strip_prefix('#')?;
@@ -24,22 +78,92 @@ fn value_after<'a>(tokens: &[&'a str], key: &str) -> Option<&'a str> {
     tokens.get(position + 1).copied()
 }
 
+fn parsed_after<T: std::str::FromStr>(tokens: &[&str], key: &str) -> Option<T> {
+    value_after(tokens, key).and_then(|value| value.parse().ok())
+}
+
+pub fn translucent_codes(colours: &[Colour]) -> HashSet<u32> {
+    colours
+        .iter()
+        .filter(|colour| colour.alpha < OPAQUE)
+        .map(|colour| colour.code)
+        .collect()
+}
+
+enum Edge {
+    Rgb([u8; 3]),
+    Code(u32),
+}
+
+fn edge_of(tokens: &[&str]) -> Option<Edge> {
+    let token = value_after(tokens, "EDGE")?;
+    parse_hex_rgb(token)
+        .map(Edge::Rgb)
+        .or_else(|| token.parse().ok().map(Edge::Code))
+}
+
+fn material_of(tokens: &[&str]) -> Option<Material> {
+    let kind = match *tokens.first()? {
+        "GLITTER" => MaterialKind::Glitter,
+        "SPECKLE" => MaterialKind::Speckle,
+        "FABRIC" => MaterialKind::Fabric(tokens.get(1).copied().unwrap_or_default().to_string()),
+        _ => return None,
+    };
+    Some(Material {
+        kind,
+        rgb: value_after(tokens, "VALUE").and_then(parse_hex_rgb),
+        alpha: parsed_after(tokens, "ALPHA"),
+        luminance: parsed_after(tokens, "LUMINANCE"),
+        fraction: parsed_after(tokens, "FRACTION"),
+        vfraction: parsed_after(tokens, "VFRACTION"),
+        size: parsed_after(tokens, "SIZE"),
+        min_size: parsed_after(tokens, "MINSIZE"),
+        max_size: parsed_after(tokens, "MAXSIZE"),
+    })
+}
+
+fn colour_line(line: &str) -> Option<(Colour, Option<Edge>)> {
+    let tokens: Vec<&str> = line.split_whitespace().collect();
+    if tokens.get(..2) != Some(&["0", "!COLOUR"]) {
+        return None;
+    }
+    let attributes = tokens.get(FIRST_ATTRIBUTE..).unwrap_or_default();
+    let material_at = attributes
+        .iter()
+        .position(|t| *t == "MATERIAL")
+        .unwrap_or(attributes.len());
+    let (base, material) = attributes.split_at(material_at);
+    let colour = Colour {
+        name: tokens.get(2)?.to_string(),
+        code: parsed_after(base, "CODE")?,
+        rgb: parse_hex_rgb(value_after(base, "VALUE")?)?,
+        alpha: parsed_after(base, "ALPHA").unwrap_or(OPAQUE),
+        edge: None,
+        finish: Finish::KEYWORDS
+            .iter()
+            .find(|(keyword, _)| base.contains(keyword))
+            .map(|&(_, finish)| finish),
+        luminance: parsed_after(base, "LUMINANCE"),
+        material: material.get(1..).and_then(material_of),
+    };
+    Some((colour, edge_of(base)))
+}
+
 pub fn parse_ldconfig(source: &str) -> Vec<Colour> {
-    source
-        .lines()
-        .filter_map(|line| {
-            let tokens: Vec<&str> = line.split_whitespace().collect();
-            if tokens.get(..2) != Some(&["0", "!COLOUR"]) {
-                return None;
-            }
-            Some(Colour {
-                name: tokens.get(2)?.to_string(),
-                code: value_after(&tokens, "CODE")?.parse().ok()?,
-                rgb: parse_hex_rgb(value_after(&tokens, "VALUE")?)?,
-                alpha: value_after(&tokens, "ALPHA")
-                    .and_then(|a| a.parse().ok())
-                    .unwrap_or(OPAQUE),
-            })
+    let parsed: Vec<(Colour, Option<Edge>)> = source.lines().filter_map(colour_line).collect();
+    let values: HashMap<u32, [u8; 3]> = parsed
+        .iter()
+        .map(|(colour, _)| (colour.code, colour.rgb))
+        .collect();
+    parsed
+        .into_iter()
+        .map(|(colour, edge)| Colour {
+            edge: match edge {
+                Some(Edge::Rgb(rgb)) => Some(rgb),
+                Some(Edge::Code(code)) => values.get(&code).copied(),
+                None => None,
+            },
+            ..colour
         })
         .collect()
 }

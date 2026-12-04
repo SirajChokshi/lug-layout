@@ -5,11 +5,16 @@ import { inject, injectable } from "inversify";
 import type { IPlanService } from "../plan/plan-service.ts";
 import { placementsBox } from "../plan/placements-box.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
-import { ViewCamera, type GroundDirection, type ViewMode } from "./view-camera.ts";
+import {
+  ViewCamera,
+  type CapturedView,
+  type GroundDirection,
+  type ViewMode,
+} from "./view-camera.ts";
 
 export { FOOTPRINT_FLOATS } from "./view-camera.ts";
 
-export type { GroundDirection, ViewMode } from "./view-camera.ts";
+export type { CapturedView, GroundDirection, ViewMode } from "./view-camera.ts";
 export type ScrollGesture = "zoom" | "pan";
 
 export interface CameraSnapshot {
@@ -47,7 +52,9 @@ export interface IEditorCamera {
   setScroll(scroll: ScrollGesture): void;
   focus(box: WorldBox): void;
   fitAll(): void;
+  setFitsPlan(fitsPlan: boolean): void;
   lookAt(x: number, z: number, animate: boolean): void;
+  follow(x: number, z: number): void;
   viewPlan(planId: string): void;
   viewFootprint(out: Float64Array): boolean;
   planLduPerPx(): number | null;
@@ -56,6 +63,8 @@ export interface IEditorCamera {
   matchesView(view: SavedViewV1): boolean;
   copyView(out: SavedViewV1): void;
   restoreView(view: SavedViewV1 | null): void;
+  captureView(): CapturedView;
+  resumeView(view: CapturedView): void;
 }
 
 const DOM_DELTA_LINE = 1;
@@ -96,12 +105,13 @@ function flatBox(rect: LduRect): WorldBox {
   return { minX: rect.minX, minY: 0, minZ: rect.minZ, maxX: rect.maxX, maxY: 0, maxZ: rect.maxZ };
 }
 
-export function fitAllBox(plans: IPlanService): WorldBox {
-  return (
-    placementsBox(plans.placements()) ??
-    union(plans.plans().map((plan) => flatBox(roomRect(plan)))) ??
-    HOME_BOX
-  );
+export function fitAllBox(plans: IPlanService, withActivePlan = false): WorldBox {
+  const placed = placementsBox(plans.placements());
+  const active = withActivePlan
+    ? plans.plans().find((plan) => plan.id === plans.activePlanId())
+    : undefined;
+  if (active) return union([flatBox(roomRect(active)), ...(placed ? [placed] : [])]) ?? HOME_BOX;
+  return placed ?? union(plans.plans().map((plan) => flatBox(roomRect(plan)))) ?? HOME_BOX;
 }
 
 function union(boxes: ReadonlyArray<WorldBox>): WorldBox | null {
@@ -125,6 +135,7 @@ export class EditorCamera implements IEditorCamera {
   private readonly view = new ViewCamera(CAMERA_FOV_DEGREES);
   private readonly hit = new Float64Array(2);
   private state: CameraSnapshot = { mode: "orbit", scroll: "zoom", scrollDetected: false };
+  private fitsPlan = false;
 
   constructor(
     @inject(SCENE_BACKEND) private readonly backend: ISceneBackend,
@@ -233,12 +244,20 @@ export class EditorCamera implements IEditorCamera {
   }
 
   fitAll(): void {
-    this.view.frame(fitAllBox(this.plans));
+    this.view.frame(fitAllBox(this.plans, this.fitsPlan));
+  }
+
+  setFitsPlan(fitsPlan: boolean): void {
+    this.fitsPlan = fitsPlan;
   }
 
   lookAt(x: number, z: number, animate: boolean): void {
     if (animate) this.view.centreOn(x, z);
     else this.view.jumpTo(x, z);
+  }
+
+  follow(x: number, z: number): void {
+    this.view.follow(x, z);
   }
 
   viewPlan(planId: string): void {
@@ -276,5 +295,14 @@ export class EditorCamera implements IEditorCamera {
     this.view.restore(view);
     if (this.state.mode !== "orbit") this.update({ mode: "orbit" });
     this.view.apply(this.backend);
+  }
+
+  captureView(): CapturedView {
+    return this.view.capture();
+  }
+
+  resumeView(view: CapturedView): void {
+    this.view.resume(view);
+    if (this.state.mode !== view.mode) this.update({ mode: view.mode });
   }
 }

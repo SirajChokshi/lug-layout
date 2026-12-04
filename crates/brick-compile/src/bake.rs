@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::affine::{Affine, Vec3};
 use crate::colors::ColourTable;
 use crate::compile::{compile_part, CompileError, CompileOptions, CompiledPart, RollingMode};
 use crate::connect::ShapeError;
@@ -24,6 +23,7 @@ use crate::vehicle::{
     VehicleError,
 };
 use crate::voxel::{voxelize, VoxelError, VoxelGrid, VoxelPart};
+use brick_math::affine::{Affine, Vec3};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum BakeError {

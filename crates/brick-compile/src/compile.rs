@@ -1,7 +1,6 @@
 use rustc_hash::FxHashSet;
 use serde_json::{json, Value};
 
-use crate::affine::{Affine, Vec3};
 use crate::cover::{part_cover_fits, CellsTooLarge};
 use crate::flatten::{
     ExactTriangle, FlattenError, Flattened, Flattener, Library, Lod, RoundReference, StudReference,
@@ -17,6 +16,7 @@ use crate::technic::{self, TechnicPart, TechnicPrimitives};
 use crate::top_surface::{ExactCorners, TopSurface};
 use crate::voxel::VOXEL_NOTE;
 use crate::wheelset::{wheelsets, WheelsetProfile};
+use brick_math::affine::{Affine, Vec3};
 
 pub const MODIFIED_NOTE: &str =
     "Modified from LDraw: sub-files flattened, BFC winding resolved, studs extracted, converted to +Y up";
@@ -84,6 +84,11 @@ impl CompileError {
 impl std::fmt::Display for CompileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            CompileError::Flatten(FlattenError::Unresolved { reference, from })
+                if from.is_empty() =>
+            {
+                write!(f, "unresolved reference {reference}")
+            }
             CompileError::Flatten(FlattenError::Unresolved { reference, from }) => {
                 write!(f, "unresolved reference {reference} in {from}")
             }
@@ -425,7 +430,7 @@ impl CompiledPart {
             "ldraw": {
                 "file": self.path,
                 "name": top.name,
-                "title": top.title,
+                "title": top.shown_title(&self.path),
                 "author": top.author,
                 "license": top.license,
                 "ldrawOrg": top.ldraw_org,

@@ -2,6 +2,7 @@ import {
   SHELL_MODES,
   enterShellMode,
   heldItem,
+  leavePlayForTool,
   meshesSettled,
   placementFeedback,
   runEditorAction,
@@ -17,6 +18,7 @@ import {
   type IEditorCamera,
   type IEventDetails,
   type IHotbar,
+  type ILayerService,
   type INotices,
   type ILayoutSize,
   type IOwnedParts,
@@ -34,14 +36,16 @@ import {
   type ShellCommandId,
   type ShellMode,
 } from "@brr/client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type FocusEvent } from "react";
 import { BomPanel } from "./bom-panel.tsx";
 import { CommandPalette } from "./command-palette.tsx";
+import { CanvasKey } from "./canvas-key.tsx";
 import { EditorCanvas } from "./editor-canvas.tsx";
 import { Icon } from "./icons/icon.tsx";
 import { EditorFooter, EditorHud, PlacementToolbar, SelectionPanel } from "./editor-panels.tsx";
 import { EventPanel } from "./event-panel.tsx";
 import { KitLibrary } from "./kit-library.tsx";
+import { LayersPanel } from "./layers-panel.tsx";
 import { LibraryColumn } from "./library-column.tsx";
 import { Minimap } from "./minimap.tsx";
 import { PalettePanel } from "./palette-panel.tsx";
@@ -49,10 +53,12 @@ import { PlacementChip } from "./placement-chip.tsx";
 import { NotePanel } from "./note-panel.tsx";
 import { NoteTexts } from "./note-texts.tsx";
 import { PlanPanel } from "./plan-panel.tsx";
+import { RoadsPanel } from "./roads-panel.tsx";
 import { PlanScaleBar } from "./plan-scale-bar.tsx";
 import { SceneLabels } from "./scene-labels.tsx";
 import { PlayPanel } from "./play-panel.tsx";
 import { ShellModeSwitch, ShellSection } from "./shell-mode.tsx";
+import { SidePanel } from "./side-panel.tsx";
 import { Toasts } from "./toasts.tsx";
 import { SwitchLevers } from "./switch-levers.tsx";
 import { TrackExtendPanel, TrackHeightPanel, TrackLoopsPanel } from "./track-panel.tsx";
@@ -69,7 +75,7 @@ import { useWelcome } from "./use-welcome.ts";
 import { ViewControls } from "./view-controls.tsx";
 import { WelcomeCard } from "./welcome-card.tsx";
 import { WorldMenu } from "./world-menu.tsx";
-import { SIDE_PANEL_ID, SkipLinks } from "./skip-links.tsx";
+import { SkipLinks } from "./skip-links.tsx";
 
 const EDITING: ReadonlyArray<ShellMode> = ["build", "plan"];
 const IN_3D: ReadonlyArray<ShellMode> = ["build", "play"];
@@ -89,6 +95,7 @@ interface EditorAppProps {
   readonly plans: IPlanService;
   readonly annotations: IAnnotationService;
   readonly notes: INoteEditSession;
+  readonly layers: ILayerService;
   readonly sheets: IPlanSheetService;
   readonly sheetSets: ISheetSets;
   readonly events: IEventDetails;
@@ -112,33 +119,51 @@ function setsAsArrays(_key: string, value: unknown): unknown {
   return value instanceof Set ? [...value] : value;
 }
 
+interface EditStateElement extends HTMLPreElement {
+  json?: () => string;
+}
+
+function editStateJson(editor: IEditor): string {
+  const snapshot = editor.snapshot();
+  return JSON.stringify(
+    {
+      held: heldItem(snapshot),
+      hover: snapshot.hover,
+      engine: snapshot.engine,
+      placementMode: snapshot.placementMode,
+      placementModeOverride: snapshot.placementModeOverride,
+      latencies: snapshot.latencies,
+      stats: editor.frameStats(),
+      measurement: snapshot.measurement,
+      world: editor.dump(),
+      routes: editor.trackRoutes(),
+    },
+    setsAsArrays,
+  );
+}
+
 function EditorState({ editor }: { readonly editor: IEditor }) {
   const snapshot = useEditorSnapshot(editor);
   const held = heldItem(snapshot);
+  const dump = useRef<EditStateElement>(null);
+  useEffect(() => {
+    const element = dump.current;
+    if (!element) return;
+    element.json = () => editStateJson(editor);
+    return () => {
+      delete element.json;
+    };
+  }, [editor]);
   return (
     <pre
       id="edit-state"
+      ref={dump}
       data-placements={snapshot.placements}
       data-samples={snapshot.latencies.length}
       data-measuring={snapshot.measuring ? "1" : "0"}
       data-held-item={held?.item}
       data-held-tables={held?.tables}
-    >
-      {JSON.stringify(
-        {
-          held,
-          hover: snapshot.hover,
-          placementMode: snapshot.placementMode,
-          placementModeOverride: snapshot.placementModeOverride,
-          latencies: snapshot.latencies,
-          stats: snapshot.stats,
-          measurement: snapshot.measurement,
-          world: editor.dump(),
-          routes: editor.trackRoutes(),
-        },
-        setsAsArrays,
-      )}
-    </pre>
+    />
   );
 }
 
@@ -182,6 +207,10 @@ function PlanState({ plans }: { readonly plans: IPlanService }) {
   );
 }
 
+function revealFocused(event: FocusEvent<HTMLElement>): void {
+  event.target.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
 export function EditorApp({
   editor,
   camera,
@@ -189,6 +218,7 @@ export function EditorApp({
   plans,
   annotations,
   notes,
+  layers,
   sheets,
   sheetSets,
   events,
@@ -214,13 +244,20 @@ export function EditorApp({
   const [chosenMode, setChosenMode] = useState<ShellMode>("build");
   useEffect(
     () =>
-      editor.subscribe(() =>
-        setChosenMode((chosen) => shellModeForTool(chosen, editor.snapshot().mode)),
-      ),
-    [editor],
+      editor.subscribe(() => {
+        leavePlayForTool(editor, play);
+        setChosenMode((chosen) => shellModeForTool(chosen, editor.snapshot().mode));
+      }),
+    [editor, play],
   );
   const mode = shownShellMode(chosenMode, playSnapshot);
   useEffect(() => editor.setPlayView(mode === "play"), [editor, mode]);
+  useEffect(() => {
+    const retry = (): void => editor.retryStart();
+    window.addEventListener("online", retry);
+    return () => window.removeEventListener("online", retry);
+  }, [editor]);
+  useEffect(() => camera.setFitsPlan(mode === "plan"), [camera, mode]);
   const closeOverlay = useCallback(() => setOverlay(null), []);
   const closeTopOverlay = useCallback(() => {
     if (overlay !== null) setOverlay(null);
@@ -229,12 +266,22 @@ export function EditorApp({
   const chooseMode = useCallback(
     (next: ShellMode) => {
       enterShellMode(next, editor, camera, play);
-      setChosenMode(next);
+      if (next !== "play") setChosenMode(next);
     },
     [editor, camera, play],
   );
+  const [layersOpen, setLayersOpen] = useState(false);
+  const [layersRevealed, setLayersRevealed] = useState(0);
   const runShellCommand = useCallback(
     (id: ShellCommandId) => {
+      if (id === "show-layers") {
+        setOverlay(null);
+        if (mode === "play") chooseMode("build");
+        panels.setOpen("side", true);
+        setLayersOpen(true);
+        setLayersRevealed((count) => count + 1);
+        return;
+      }
       const next = shellModeCommand(id);
       if (next === null) {
         setOverlay((open) => (open === id ? null : id));
@@ -243,7 +290,7 @@ export function EditorApp({
       setOverlay(null);
       chooseMode(next);
     },
-    [chooseMode],
+    [chooseMode, mode, panels],
   );
   const runAction = useCallback(
     (id: EditorActionId, eventTimeMs: number) => runEditorAction(editor, camera, id, eventTimeMs),
@@ -279,6 +326,7 @@ export function EditorApp({
       data-refused={snapshot.refusedClicks}
       data-road-joined={snapshot.roads.joinedCells}
       data-road-open={snapshot.roads.openCells}
+      data-road-flush={snapshot.roads.flushCells}
       data-road-mismatch={snapshot.roads.mismatchedCells}
       data-world={snapshot.world?.id ?? ""}
       data-save={snapshot.world?.save ?? ""}
@@ -295,11 +343,19 @@ export function EditorApp({
         play={play}
         paletteDrag={palette.drag}
         options={options}
+        tablePress={snapshot.mode === "table" ? snapshot.tablePress : null}
       />
       <NoteTexts notes={notes} />
       <SceneLabels editor={editor} snapshot={snapshot} />
       <SwitchLevers play={play} />
-      <ToolHud snapshot={snapshot} play={playSnapshot} hotbar={hotbar} shellMode={mode} />
+      <ToolHud
+        snapshot={snapshot}
+        play={playSnapshot}
+        hotbar={hotbar}
+        shellMode={mode}
+        onTryAgain={() => editor.retryStart()}
+      />
+      <CanvasKey snapshot={snapshot} shellMode={mode} />
       <PlacementChip snapshot={snapshot} />
       <Toasts notices={notices} />
       <div className="chrome">
@@ -311,7 +367,7 @@ export function EditorApp({
           <ShellModeSwitch mode={mode} play={playSnapshot} onChoose={chooseMode} />
           <span className="menubar-title">{snapshot.world?.name}</span>
         </header>
-        <div className="toolstrip">
+        <div className="toolstrip" onFocus={revealFocused}>
           <PlacementToolbar
             editor={editor}
             snapshot={snapshot}
@@ -328,9 +384,16 @@ export function EditorApp({
         <KitLibrary editor={editor} snapshot={snapshot} />
       </LibraryColumn>
       <PlanScaleBar scaleBar={scaleBar} />
-      <aside id={SIDE_PANEL_ID} className="side-panel" aria-label="Side panel" tabIndex={-1}>
+      <SidePanel panels={panels} compact={compact}>
         <ShellSection mode={mode} modes={EDITING}>
           <WorldMenu editor={editor} snapshot={snapshot} starters={starters} />
+          <LayersPanel
+            layers={layers}
+            readOnly={snapshot.readOnly}
+            open={layersOpen}
+            onOpenChange={setLayersOpen}
+            revealed={layersRevealed}
+          />
           <NotePanel editor={editor} notes={notes} snapshot={snapshot} />
           <TrackHeightPanel editor={editor} snapshot={snapshot} />
           <TrackExtendPanel editor={editor} snapshot={snapshot} />
@@ -341,6 +404,7 @@ export function EditorApp({
             play={playSnapshot}
             onEditorAction={runAction}
           />
+          <RoadsPanel editor={editor} camera={camera} snapshot={snapshot} />
         </ShellSection>
         <ShellSection mode={mode} modes={IN_3D}>
           <Minimap editor={editor} camera={camera} plans={plans} snapshot={snapshot} />
@@ -351,8 +415,8 @@ export function EditorApp({
             camera={camera}
             play={play}
             runningGear={runningGear}
-            ready={snapshot.status === "ready"}
-            checkingStuds={snapshot.studChecks > 0}
+            returnTo={chosenMode}
+            onLeave={() => chooseMode(chosenMode)}
           />
         </ShellSection>
         <ShellSection mode={mode} modes={PLANNING}>
@@ -390,7 +454,7 @@ export function EditorApp({
             <EditorHud editor={editor} snapshot={snapshot} panels={panels} plans={plans} />
           </ShellSection>
         )}
-      </aside>
+      </SidePanel>
       {showState && <EditorState editor={editor} />}
       {showState && <PlanState plans={plans} />}
       {showState && <NoteState annotations={annotations} />}
