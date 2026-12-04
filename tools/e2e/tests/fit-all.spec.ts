@@ -11,11 +11,30 @@ const EDITOR_QUIET_MS = 1_000;
 interface CommitCounter {
   commits: number;
   saveStatus: string | null;
+  rest: string;
 }
 
-function countCommitsBesidesSaveStatus(page: Page): Promise<void> {
+function countCommitsExceptSaveStatusAlone(page: Page): Promise<void> {
   return page.addInitScript(() => {
-    const counter: CommitCounter = { commits: 0, saveStatus: null };
+    const counter: CommitCounter = { commits: 0, saveStatus: null, rest: "" };
+    const saveAttribute = "data-save";
+    const reactPanels = ".chrome, .library, .side-panel, .tool-hud, footer";
+    const restOfTheEditor = (editor: Element | null): string => {
+      if (!editor) return "";
+      const rootAttributes = [...editor.attributes]
+        .filter((attribute) => attribute.name !== saveAttribute)
+        .map((attribute) => `${attribute.name}=${attribute.value}`)
+        .toSorted();
+      const panels = [...editor.querySelectorAll(reactPanels)].map((panel) => {
+        const copy = panel.cloneNode(true) as Element;
+        for (const saveStatus of copy.querySelectorAll(`[${saveAttribute}]`)) {
+          saveStatus.removeAttribute(saveAttribute);
+          saveStatus.textContent = "";
+        }
+        return copy.outerHTML;
+      });
+      return [...rootAttributes, ...panels].join("\n");
+    };
     Object.assign(window, {
       reactCommits: counter,
       __REACT_DEVTOOLS_GLOBAL_HOOK__: {
@@ -26,9 +45,13 @@ function countCommitsBesidesSaveStatus(page: Page): Promise<void> {
         checkDCE: () => undefined,
         onScheduleFiberRoot: () => undefined,
         onCommitFiberRoot: () => {
-          const saveStatus = document.querySelector(".editor")?.getAttribute("data-save") ?? null;
-          if (saveStatus === counter.saveStatus) counter.commits++;
+          const editor = document.querySelector(".editor");
+          const saveStatus = editor?.getAttribute("data-save") ?? null;
+          const rest = restOfTheEditor(editor);
+          const saveStatusAlone = saveStatus !== counter.saveStatus && rest === counter.rest;
+          if (!saveStatusAlone) counter.commits++;
           counter.saveStatus = saveStatus;
+          counter.rest = rest;
         },
         onPostCommitFiberRoot: () => undefined,
         onCommitFiberUnmount: () => undefined,
@@ -37,7 +60,7 @@ function countCommitsBesidesSaveStatus(page: Page): Promise<void> {
   });
 }
 
-function commitsBesidesSaveStatus(page: Page): Promise<number> {
+function commitsExceptSaveStatusAlone(page: Page): Promise<number> {
   return page.evaluate(
     () => (window as unknown as { reactCommits: CommitCounter }).reactCommits.commits,
   );
@@ -47,9 +70,9 @@ async function editorQuiet(page: Page): Promise<void> {
   await expect
     .poll(
       async () => {
-        const before = await commitsBesidesSaveStatus(page);
+        const before = await commitsExceptSaveStatusAlone(page);
         await page.waitForTimeout(EDITOR_QUIET_MS);
-        return (await commitsBesidesSaveStatus(page)) === before;
+        return (await commitsExceptSaveStatusAlone(page)) === before;
       },
       { timeout: READY_TIMEOUT_MS },
     )
@@ -131,7 +154,7 @@ test("Fit all before Run stops following too, so the train leaves the framed vie
 test("a minimap drag in Play stops following when it's pressed, then pans the view with every move without re-rendering the editor", async ({
   page,
 }) => {
-  await countCommitsBesidesSaveStatus(page);
+  await countCommitsExceptSaveStatusAlone(page);
   const { cab, follow } = await trainLoopInPlay(page);
   const editor = page.locator(".editor");
   const camera = page.locator("#camera-state");
@@ -149,7 +172,7 @@ test("a minimap drag in Play stops following when it's pressed, then pans the vi
   await editorQuiet(page);
   const pressed = {
     view: await camera.textContent(),
-    commits: await commitsBesidesSaveStatus(page),
+    commits: await commitsExceptSaveStatusAlone(page),
   };
   await page.mouse.move(from.x + MINIMAP_MOVES * MINIMAP_MOVE_PX, from.y, {
     steps: MINIMAP_MOVES,
@@ -157,7 +180,7 @@ test("a minimap drag in Play stops following when it's pressed, then pans the vi
   await settled(page);
   const dragged = {
     view: await camera.textContent(),
-    commits: await commitsBesidesSaveStatus(page),
+    commits: await commitsExceptSaveStatusAlone(page),
   };
   await page.mouse.up();
   await run(cab, page);
