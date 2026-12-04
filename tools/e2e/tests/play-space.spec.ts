@@ -9,7 +9,7 @@ const HEADINGS = 16;
 const EAST = 0;
 const WEST = HEADINGS / 2;
 
-test("in Play, Space stops a user's own train after a mouse click on a camera button, still presses a camera button reached by Tab, and on the Throttle still stops the train", async ({
+test("in Play, Space stops a user's own train without pressing the camera button a mouse click focused, still presses a camera button reached by Tab, and on the Throttle still stops the train", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -40,6 +40,11 @@ test("in Play, Space stops a user's own train after a mouse click on a camera bu
 
   await camera("free").click();
   const clicked = await chosenCamera();
+  await camera("chase").dispatchEvent("click");
+  const switched = await chosenCamera();
+  const focusStayedOnClicked = await camera("free").evaluate(
+    (button) => button === document.activeElement,
+  );
   await page.keyboard.press(" ");
   await expect(panel).toHaveAttribute("data-speed", "0.0");
   const afterMouseSpace = await chosenCamera();
@@ -56,9 +61,18 @@ test("in Play, Space stops a user's own train after a mouse click on a camera bu
   await page.keyboard.press(" ");
   await expect(panel).toHaveAttribute("data-speed", "0.0");
 
-  expect({ clicked, afterMouseSpace, afterTabSpace, moving: stillMoving > 0 }).toEqual({
+  expect({
+    clicked,
+    switched,
+    focusStayedOnClicked,
+    afterMouseSpace,
+    afterTabSpace,
+    moving: stillMoving > 0,
+  }).toEqual({
     clicked: "free",
-    afterMouseSpace: "free",
+    switched: "chase",
+    focusStayedOnClicked: true,
+    afterMouseSpace: "chase",
     afterTabSpace: "follow",
     moving: true,
   });
