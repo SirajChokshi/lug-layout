@@ -2164,6 +2164,7 @@ footer a {
 .minimap-legend,
 .play-throttle,
 .play-follow,
+.play-option,
 .own-vs-buy label,
 .bom-region label {
   color: var(--text-secondary);
@@ -2829,7 +2830,8 @@ footer a {
   stroke-linecap: round;
 }
 
-.play-follow {
+.play-follow,
+.play-option {
   display: flex;
   align-items: center;
   gap: var(--space-3);
