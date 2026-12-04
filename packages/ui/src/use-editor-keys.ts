@@ -124,7 +124,7 @@ export function useEditorKeys(
       if (!commandEnabled(match.id, editor.snapshot(), play.snapshot())) return;
       event.preventDefault();
       if (match.id === "pick-slot") hotbar.pick(match.slot);
-      else if (isPlayCommand(match.id)) runPlayAction(editor, play, match.id);
+      else if (isPlayCommand(match.id)) runPlayAction(play, match.id);
       else runEditorAction(editor, camera, match.id, event.timeStamp);
     };
     window.addEventListener("focusin", onFocusIn);
