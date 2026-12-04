@@ -35,6 +35,22 @@ function inside(point: Point, box: Box, margin: number): boolean {
   );
 }
 
+const QUARTER_POINTS = [1 / 4, 3 / 4] as const;
+const NANOMETRES_PER_MM = 1e6;
+
+function pointKey(point: Point): string {
+  return `${Math.round(point[0] * NANOMETRES_PER_MM)},${Math.round(point[1] * NANOMETRES_PER_MM)}`;
+}
+
+function quarterPointsBetween(bounds: ReadonlyArray<number>): number[] {
+  return bounds.slice(1).flatMap((to, index) => {
+    const from = bounds[index];
+    return from === undefined
+      ? []
+      : QUARTER_POINTS.map((fraction) => from + (to - from) * fraction);
+  });
+}
+
 function windows(grid: TileGrid): Box[] {
   const all: Box[] = [];
   for (let row = 0; row < grid.rows; row++) {
@@ -111,7 +127,7 @@ describe("SheetTiler", () => {
     }
   });
 
-  it("puts registration marks on the seams where both neighbours print them whole, at least two on every shared edge", () => {
+  it("puts registration marks at the quarter points of every shared edge and at every four-page corner and nowhere else, on the seams where both neighbours print them whole, at least two on every shared edge", () => {
     for (const { extent, window, overlapMm } of CASES) {
       const grid = tiler.tile(extent, window, overlapMm);
       const reach = overlapMm * REACH;
@@ -148,10 +164,30 @@ describe("SheetTiler", () => {
           }
         }
       }
-      expect({ offTheSeams, wholeOnFewerThanTwoPages, edgesWithFewerThanTwoMarks }).toEqual({
+      const covered = grid.covered;
+      const edgeBoundsX = [covered.x, ...seamsX, covered.x + covered.width];
+      const edgeBoundsY = [covered.y, ...seamsY, covered.y + covered.height];
+      const edgeMarks: Point[] = [
+        ...seamsX.flatMap((x) => quarterPointsBetween(edgeBoundsY).map((y): Point => [x, y])),
+        ...seamsY.flatMap((y) => quarterPointsBetween(edgeBoundsX).map((x): Point => [x, y])),
+      ];
+      const cornerMarks = seamsX.flatMap((x) => seamsY.map((y): Point => [x, y]));
+      const placed = new Set(marks.map(pointKey));
+      const expected = new Set([...edgeMarks, ...cornerMarks].map(pointKey));
+      expect({
+        offTheSeams,
+        wholeOnFewerThanTwoPages,
+        edgesWithFewerThanTwoMarks,
+        edgeMarksMissing: edgeMarks.filter((mark) => !placed.has(pointKey(mark))),
+        cornerMarksMissing: cornerMarks.filter((mark) => !placed.has(pointKey(mark))),
+        marksAtNeitherPlace: marks.filter((mark) => !expected.has(pointKey(mark))),
+      }).toEqual({
         offTheSeams: [],
         wholeOnFewerThanTwoPages: [],
         edgesWithFewerThanTwoMarks: [],
+        edgeMarksMissing: [],
+        cornerMarksMissing: [],
+        marksAtNeitherPlace: [],
       });
     }
   });
