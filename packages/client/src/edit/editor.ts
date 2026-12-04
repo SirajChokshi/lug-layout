@@ -1087,7 +1087,13 @@ const NO_HELD_TRACK: ReadonlyArray<FramedTrackPiece> = [];
 function seatSignatures(pieces: ReadonlyArray<SeatPiece>): Map<string, WorldBox> {
   return new Map(
     pieces.map((piece) => [
-      [piece.key, ...piece.joints.map((joint) => pieces[joint]?.key ?? "").toSorted()].join("|"),
+      [
+        piece.key,
+        ...piece.joints.map((joint) => pieces[joint]?.key ?? "").toSorted(),
+        ...piece.carriers
+          .map(({ handle }) => `carried by ${handle.chunkKey}:${handle.slot}`)
+          .toSorted(),
+      ].join("|"),
       piece.box,
     ]),
   );

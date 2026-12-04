@@ -346,6 +346,7 @@ interface Seated {
 
 export interface SeatPiece extends Seated {
   readonly joints: ReadonlyArray<number>;
+  readonly carriers: ReadonlyArray<TrackOwner>;
 }
 
 interface CachedSeat {
@@ -361,6 +362,7 @@ interface SeatList {
 
 export const NO_SEAT_PIECES: ReadonlyArray<SeatPiece> = [];
 const NO_JOINTS: ReadonlyArray<number> = [];
+const NO_SEAT_CARRIERS: ReadonlyArray<TrackOwner> = [];
 const NOT_SEATED = -1;
 
 const NO_JOINS: ReadonlyArray<number> = [];
@@ -1350,15 +1352,30 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       seated.push(seat);
     }
     const joints = seated.map((): number[] => []);
+    const carriers = seated.map((): TrackOwner[] => []);
     const graph = this.graph;
     for (let end = 0; end < graph.endPartner.length; end++) {
       const partner = graph.endPartner[end] ?? NO_END;
       if (partner === NO_END) continue;
       const from = seatOfPiece[graph.endPlacement[end] ?? 0] ?? NOT_SEATED;
-      const to = seatOfPiece[graph.endPlacement[partner] ?? 0] ?? NOT_SEATED;
-      if (from !== NOT_SEATED && to !== NOT_SEATED) joints[from]?.push(to);
+      if (from === NOT_SEATED) continue;
+      const placement = graph.endPlacement[partner] ?? 0;
+      const to = seatOfPiece[placement] ?? NOT_SEATED;
+      if (to !== NOT_SEATED) joints[from]?.push(to);
+      const carrier = this.carrierAt(placement);
+      if (carrier && !carriers[from]?.includes(carrier)) carriers[from]?.push(carrier);
     }
-    return seated.map((seat, s) => ({ ...seat, joints: joints[s] ?? NO_JOINTS }));
+    return seated.map((seat, s) => ({
+      ...seat,
+      joints: joints[s] ?? NO_JOINTS,
+      carriers: carriers[s] ?? NO_SEAT_CARRIERS,
+    }));
+  }
+
+  private carrierAt(placement: number): TrackOwner | null {
+    const laid = this.layout.count;
+    if (placement < laid) return null;
+    return this.carriers[this.heldCarrier[placement - laid] ?? -1]?.model ?? null;
   }
 
   private seatedPiece(p: number, entry: TrackPlacement, support: TrackSupport): Seated | null {
@@ -4440,9 +4457,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private addEndOwner(rows: TrackIssueRows, issue: number, placement: number): void {
     const laid = this.layout.count;
     if (placement >= laid) {
-      const carrier = this.carriers[this.heldCarrier[placement - laid] ?? -1];
+      const carrier = this.carrierAt(placement);
       if (!carrier) throw new RangeError(`held track piece ${placement - laid} has no carrier`);
-      this.addModelOwner(rows, issue, carrier.model);
+      this.addModelOwner(rows, issue, carrier);
       return;
     }
     if (this.ownsLaidPiece(rows, issue, placement)) return;

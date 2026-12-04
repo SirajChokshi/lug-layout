@@ -7377,6 +7377,72 @@ it("joins a user's own modules at a table seam through laid 9V track only where 
   });
 }, 120_000);
 
+const MY_TRACK_CONTAINER_MODULE = moduleFile("my-track-container-module.ldr", [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 16 -160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+]);
+
+it("joins a user's track-container module to a user's module beside it at a table seam through a laid 9V straight seated on the second that joins the first's own track exactly, and counts them butted again when the straight is undone", async () => {
+  const { editor, backend, container } = await startConnectingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const carrying = await importUserFile(
+    editor,
+    "my-track-container-module.ldr",
+    MY_TRACK_CONTAINER_MODULE,
+  );
+  const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
+  const planId = plans.createPlan({
+    name: "Two tables",
+    roomWidthMm: 1000,
+    roomDepthMm: 1000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [column, x] of [0, 256].entries()) {
+    plans.addTable(planId, {
+      name: `Table ${column + 1}`,
+      rect: { x, z: 0, width: 256 + column * 16, depth: 256 },
+      heightMm: 750,
+    });
+  }
+  const place = placer(editor, backend);
+  const [row] = SEAM_ROW_Z;
+  const settled = async () => {
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    return {
+      seams: plans.seamTally(planId),
+      laid: editor.dump().laidTrack.length,
+      ends: editor
+        .dump()
+        .trackEnds.map((end) => `${end.xLdu},${end.zLdu}`)
+        .toSorted(),
+    };
+  };
+
+  await place(carrying, 320, row);
+  await place(pinless, 960, row);
+  const butted = await settled();
+  drawnAt(editor, 0);
+  dragTrack(editor, backend, [640, row], [960, row]);
+  await vi.waitFor(() => expect(editor.dump().laidTrack.length).toBe(1));
+  editor.dropTrackEnd();
+  await supportChecked(editor);
+  const joinedToItsTrack = await settled();
+  editor.undo(0);
+  const undone = await settled();
+
+  expect({ butted, joinedToItsTrack, undone }).toEqual({
+    butted: { seams: { joined: 0, butted: 1 }, laid: 0, ends: [`0,${row}`, `640,${row}`] },
+    joinedToItsTrack: {
+      seams: { joined: 1, butted: 0 },
+      laid: 1,
+      ends: [`0,${row}`, `960,${row}`],
+    },
+    undone: { seams: { joined: 0, butted: 1 }, laid: 0, ends: [`0,${row}`, `640,${row}`] },
+  });
+}, 120_000);
+
 class HeldCrosswalkLoader extends ModelSubsetLoader {
   private readonly arrival = Promise.withResolvers<CatalogCrosswalk>();
 

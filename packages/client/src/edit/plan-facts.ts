@@ -352,7 +352,7 @@ export class PlanFacts {
         return true;
       }
     }
-    return this.trackBridges.bridge(id, model.box, otherId, other.box);
+    return this.trackBridges.bridge(id, model, otherId, other);
   }
 
   private mated(a: PlacedModel, aId: number, b: PlacedModel, bId: number): boolean {

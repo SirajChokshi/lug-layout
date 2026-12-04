@@ -3,7 +3,7 @@ import { chunkKey, chunkOf } from "@brr/math";
 import type { WorldBox } from "@brr/render";
 import type { IPlacementSearch } from "../connect/placement-search.ts";
 import { boxesTouch } from "./plan-facts.ts";
-import type { SeatPiece } from "./track-drawing.ts";
+import type { SeatPiece, TrackOwner } from "./track-drawing.ts";
 
 const ONE_PART: PartInstances = {
   count: 1,
@@ -12,6 +12,13 @@ const ONE_PART: PartInstances = {
 };
 const NO_TRACK_ENDS: ReadonlyArray<never> = [];
 const NO_PIECES: ReadonlyArray<number> = [];
+const NO_CARRIERS: ReadonlyArray<TrackOwner> = [];
+
+type BridgeSide = Pick<TrackOwner, "box" | "handle">;
+
+function samePlacement(a: BridgeSide, b: BridgeSide): boolean {
+  return a.handle.chunkKey === b.handle.chunkKey && a.handle.slot === b.handle.slot;
+}
 
 export class TrackBridges {
   private pieces: ReadonlyArray<SeatPiece> = [];
@@ -46,18 +53,26 @@ export class TrackBridges {
     this.seats.clear();
   }
 
-  bridge(a: number, aBox: WorldBox, b: number, bBox: WorldBox): boolean {
+  bridge(a: number, aSide: BridgeSide, b: number, bSide: BridgeSide): boolean {
     if (this.pieces.length === 0) return false;
-    for (const p of this.touching(aBox)) {
+    for (const p of this.touching(aSide.box)) {
       const piece = this.pieces[p];
       if (!piece) continue;
-      if (boxesTouch(piece.box, bBox) && this.seatsBoth(p, a, p, b)) return true;
+      if (this.joinsCarried(p, a, bSide) || this.joinsCarried(p, b, aSide)) return true;
+      if (boxesTouch(piece.box, bSide.box) && this.seatsBoth(p, a, p, b)) return true;
       for (const q of piece.joints) {
         const joined = this.pieces[q];
-        if (joined && boxesTouch(joined.box, bBox) && this.seatsBoth(p, a, q, b)) return true;
+        if (joined && boxesTouch(joined.box, bSide.box) && this.seatsBoth(p, a, q, b)) {
+          return true;
+        }
       }
     }
     return false;
+  }
+
+  private joinsCarried(p: number, seat: number, carrier: BridgeSide): boolean {
+    const carriers = this.pieces[p]?.carriers ?? NO_CARRIERS;
+    return carriers.some((owner) => samePlacement(owner, carrier)) && this.seatsOf(p).has(seat);
   }
 
   private seatsBoth(p: number, a: number, q: number, b: number): boolean {
