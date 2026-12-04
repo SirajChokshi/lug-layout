@@ -29,7 +29,8 @@ import type {
   TrackDragView,
   TrackRefusal,
 } from "../edit/track-drawing.ts";
-import { trackBlockText } from "../edit/track-drag.ts";
+import type { NoFit } from "../edit/smart-run.ts";
+import { noFitText, trackBlockText } from "../edit/track-drag.ts";
 import type {
   InLineGap,
   TrackChoicePiece,
@@ -195,7 +196,6 @@ export const TOO_STEEP = "too steep";
 const NO_EXACT_JOIN = "no exact join";
 
 const SEARCH_TIMED_OUT = "search timed out";
-const NO_PART_FITS = "no part fits there exactly";
 
 function pieces(count: number): string {
   return counted(count, "piece", "pieces");
@@ -309,11 +309,11 @@ function withLaidOverhangs(
   return warned(shown, `${counted(overhangs, "piece overhangs", "pieces overhang")} the tables`);
 }
 
-function smartDetail(detail: string | null, replaces: number, noFit: boolean): string | null {
+function smartDetail(detail: string | null, replaces: number, noFit: NoFit | null): string | null {
   const parts = [
     detail,
     replaces > 0 ? replacedText(replaces, 0) : null,
-    noFit ? smartSaid(NO_PART_FITS) : null,
+    noFit === null ? null : smartSaid(noFitText(noFit)),
   ];
   const shown = parts.filter((part): part is string => part !== null);
   return shown.length === 0 ? null : shown.join("; ");
@@ -333,7 +333,11 @@ function dragView(drag: TrackDragView, fit: TableFitCounts): Omit<HintView, "hin
       return { tone: "warn", title: refused, detail: NO_EXACT_JOIN };
     case "blocked":
       if (drag.withheld) return withheldDragView(drag, drag.withheld, title, refused, fit);
-      return { tone: "warn", title: refused, detail: blockedJoinText(drag.blocked) };
+      return {
+        tone: "warn",
+        title: refused,
+        detail: noFit === null ? blockedJoinText(drag.blocked) : smartSaid(noFitText(noFit)),
+      };
     case "limit":
       return { tone: "warn", title: refused, detail: SEARCH_TIMED_OUT };
     case "too-steep":
@@ -378,7 +382,12 @@ function releaseView(track: TrackView): Omit<HintView, "hints"> | null {
     case "refused-impossible":
       return { tone: "warn", title: "Nothing laid", detail: NO_EXACT_JOIN };
     case "refused-blocked":
-      return { tone: "warn", title: "Nothing laid", detail: blockedJoinText(block) };
+      return {
+        tone: "warn",
+        title: "Nothing laid",
+        detail:
+          track.lastNoFit === null ? blockedJoinText(block) : smartSaid(noFitText(track.lastNoFit)),
+      };
     case "refused-limit":
       return { tone: "warn", title: "Nothing laid", detail: SEARCH_TIMED_OUT };
     case "refused-too-steep":
@@ -618,7 +627,7 @@ function releaseMessage(
   return {
     tone: "warn",
     title: track.lastCommit === "laid" ? "Stopped short" : "Nothing laid",
-    detail: track.lastNoFit ? `${would}; ${smartSaid(NO_PART_FITS)}` : would,
+    detail: track.lastNoFit === null ? would : `${would}; ${smartSaid(noFitText(track.lastNoFit))}`,
   };
 }
 

@@ -26,7 +26,14 @@ import {
   type Pose16,
   planeHypot,
 } from "@brr/math";
-import { NO_REPLACEMENTS, type Replacements, type SmartRoute, type SmartRun } from "./smart-run.ts";
+import {
+  NO_REPLACEMENTS,
+  type NoFit,
+  type Replacements,
+  type SideMiss,
+  type SmartRoute,
+  type SmartRun,
+} from "./smart-run.ts";
 import { OBSTACLE_RECT_FLOATS, type TrackObstacles } from "./track-obstacles.ts";
 
 export type ClosureState =
@@ -72,6 +79,26 @@ export function trackBlockText(block: TrackBlockView): string {
   }
 }
 
+const NO_PART_FITS = "no part fits there exactly";
+
+function sideMissText({ hand, block }: SideMiss): string {
+  if (hand === null) return "no switch toward the stroke fits here";
+  const wanted = `a ${hand} switch toward the stroke`;
+  return block === null ? `${wanted} doesn't fit here` : `${wanted} would ${trackBlockText(block)}`;
+}
+
+export function noFitText(noFit: NoFit): string {
+  if (typeof noFit !== "string") return sideMissText(noFit);
+  switch (noFit) {
+    case "no-exact":
+      return NO_PART_FITS;
+    default: {
+      const unhandled: never = noFit;
+      throw new Error(`unhandled no-fit reason ${String(unhandled)}`);
+    }
+  }
+}
+
 export interface TrackDragView {
   readonly pieces: number;
   readonly straights: number;
@@ -84,7 +111,7 @@ export interface TrackDragView {
   readonly smartSkip: SmartSkip | null;
   readonly solveMs: number;
   readonly replaces: number;
-  readonly noFit: boolean;
+  readonly noFit: NoFit | null;
 }
 
 export interface DragTargetView {
@@ -132,7 +159,7 @@ export interface DragRoute {
   readonly blocked: TrackBlockView | null;
   readonly withheld: JoinWithheld | null;
   readonly replaces: Replacements;
-  readonly noFit: boolean;
+  readonly noFit: NoFit | null;
 }
 
 const QUARTER_TURN_RADIANS = Math.PI / 2;
@@ -574,7 +601,7 @@ export class TrackDrag {
       blocked: this.field.describe(this.blocker),
       withheld: this.withheld,
       replaces: smart?.replaces ?? NO_REPLACEMENTS,
-      noFit: smart?.noFit ?? false,
+      noFit: smart?.noFit ?? null,
     };
     this.lastRoute = route;
     this.routeBlocker = this.blocker;
