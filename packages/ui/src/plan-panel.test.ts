@@ -546,7 +546,7 @@ function tablesOwnedRow(): Element | null {
   return document.querySelector('[data-check="tablesOwned"]');
 }
 
-it("warns under Tables owned for a library table placed more often than the club owns it, and reads ok once it owns enough", () => {
+it("warns under Tables to get for a library table placed more often than the club owns it, and reads ok under Tables owned once it owns enough", () => {
   const container = clientContainer();
   const plans = container.get(PLAN_SERVICE);
   const added = plans.addTableType({
@@ -573,7 +573,7 @@ it("warns under Tables owned for a library table placed more often than the club
   expect({ over, enough: tablesOwnedRow()?.textContent }).toEqual({
     over: {
       warnings: "1",
-      text: "1 warning Tables ownedWarning Show table: 3 placed, 2 owned, 1 to get",
+      text: "1 warning Tables to getWarning Show table: 3 placed, 2 owned, 1 to get",
     },
     enough: "ok Tables owned",
   });

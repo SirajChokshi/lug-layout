@@ -957,13 +957,16 @@ interface CheckRow {
   readonly words: string;
 }
 
+function checkWords({ passing, failing }: CheckWords, issueCount: number): string {
+  return issueCount === 0 ? passing : failing;
+}
+
 function checkRow(rule: CheckedRule, issues: ReadonlyArray<PlanIssue>): CheckRow {
-  const { passing, failing } = PLAN_CHECKS[rule];
   return {
     rule,
     issues,
     tally: issueTally(issues),
-    words: issues.length === 0 ? passing : failing,
+    words: checkWords(PLAN_CHECKS[rule], issues.length),
   };
 }
 
@@ -1150,6 +1153,8 @@ function IssueRows({
   );
 }
 
+const TABLES_OWNED: CheckWords = { passing: "Tables owned", failing: "Tables to get" };
+
 function TablesOwned({ plans, planId }: { readonly plans: IPlanService; readonly planId: string }) {
   const region = plans.plans().find((plan) => plan.id === planId);
   if (!region) return null;
@@ -1159,7 +1164,8 @@ function TablesOwned({ plans, planId }: { readonly plans: IPlanService; readonly
   const counts = { errors: 0, warnings: short.length };
   return (
     <li data-check="tablesOwned" data-check-errors={0} data-check-warnings={short.length}>
-      <span className={tallyClass(counts)}>{issueTallyText(counts)}</span> Tables owned
+      <span className={tallyClass(counts)}>{issueTallyText(counts)}</span>{" "}
+      {checkWords(TABLES_OWNED, short.length)}
       {short.length > 0 && (
         <ul className="plan-issues">
           {short.map((need) => (
