@@ -249,6 +249,11 @@ export function EditorApp({
   );
   const mode = shownShellMode(chosenMode, playSnapshot);
   useEffect(() => editor.setPlayView(mode === "play"), [editor, mode]);
+  useEffect(() => {
+    const retry = (): void => editor.retryStart();
+    window.addEventListener("online", retry);
+    return () => window.removeEventListener("online", retry);
+  }, [editor]);
   useEffect(() => camera.setFitsPlan(mode === "plan"), [camera, mode]);
   const closeOverlay = useCallback(() => setOverlay(null), []);
   const closeTopOverlay = useCallback(() => {
@@ -334,11 +339,18 @@ export function EditorApp({
         play={play}
         paletteDrag={palette.drag}
         options={options}
+        tablePress={snapshot.mode === "table" ? snapshot.tablePress : null}
       />
       <NoteTexts notes={notes} />
       <SceneLabels editor={editor} snapshot={snapshot} />
       <SwitchLevers play={play} />
-      <ToolHud snapshot={snapshot} play={playSnapshot} hotbar={hotbar} shellMode={mode} />
+      <ToolHud
+        snapshot={snapshot}
+        play={playSnapshot}
+        hotbar={hotbar}
+        shellMode={mode}
+        onTryAgain={() => editor.retryStart()}
+      />
       <CanvasKey snapshot={snapshot} shellMode={mode} />
       <PlacementChip snapshot={snapshot} />
       <Toasts notices={notices} />
