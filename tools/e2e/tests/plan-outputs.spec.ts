@@ -186,20 +186,44 @@ for (const pointer of [
   });
 }
 
+const PARTS_LIST_STATUS = '[aria-label="Parts list"] [role="status"]';
+const FIRST_STATUS_KEY = "partsListStatusFirstSeen";
+
 test("the parts list's totals are polite status, in a region that is there before the list is built", async ({
   page,
 }) => {
+  await page.addInitScript(
+    ({ selector, key }) => {
+      const observer = new MutationObserver(() => {
+        const region = document.querySelector(selector);
+        if (region === null) return;
+        observer.disconnect();
+        Reflect.set(window, key, { region, text: region.textContent?.trim() ?? "" });
+      });
+      observer.observe(document, { childList: true, subtree: true });
+    },
+    { selector: PARTS_LIST_STATUS, key: FIRST_STATUS_KEY },
+  );
   const editor = await EditorPage.open(page);
   await editor.chooseMode("plan");
   const bom = page.getByRole("region", { name: "Parts list" });
   const status = bom.getByRole("status");
-  const before = (await status.allTextContents()).map((text) => text.trim());
-  await bom.getByRole("button", { name: "Build parts list" }).click();
   await expect(bom.locator("dl")).toHaveCount(1);
+  const first = await page.evaluate(
+    ({ selector, key }) => {
+      const seen: unknown = Reflect.get(window, key);
+      if (typeof seen !== "object" || seen === null) return null;
+      return {
+        before: Reflect.get(seen, "text"),
+        sameRegion: Reflect.get(seen, "region") === document.querySelector(selector),
+      };
+    },
+    { selector: PARTS_LIST_STATUS, key: FIRST_STATUS_KEY },
+  );
 
-  expect({ before, totals: await status.locator("dt").allInnerTexts() }).toEqual({
-    before: [""],
-    totals: ["Placements", "Parts (lines)", "Rebrickable", "BrickLink"],
+  expect({ first, totals: await status.locator("dt").allInnerTexts() }).toEqual({
+    first: { before: "", sameRegion: true },
+    totals: ["Placements", "Parts placed", "Parts to get", "Rebrickable file", "BrickLink file"],
   });
 });
 
