@@ -1,3 +1,4 @@
+export const FLOOR_RENDER_ORDER = -2;
 export const GROUND_RENDER_ORDER = -1;
 export const PART_RENDER_ORDER = 0;
 export const SELECTION_RENDER_ORDER = 1;

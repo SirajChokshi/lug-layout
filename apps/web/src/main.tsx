@@ -9,6 +9,7 @@ import {
   HOTBAR,
   NOTICES,
   IMPORT_SCENE,
+  LAYER_SERVICE,
   LAYOUT_SIZE,
   mainThreadModules,
   MODEL_SCENE,
@@ -33,6 +34,7 @@ import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./app.tsx";
 import { TRADEMARK_DISCLAIMER } from "./disclaimer.ts";
+import { scenePixelRatio } from "./scene-pixel-ratio.ts";
 import { readSitePage } from "./site-page.ts";
 import { readViewerParams, type ViewerParams } from "./viewer/viewer-params.ts";
 
@@ -57,6 +59,10 @@ const startSimWorker = (): Worker =>
   new Worker(new URL("@brr/sim-worker/entry", import.meta.url), { type: "module" });
 const createImportWorker = (): Worker =>
   new Worker(new URL("@brr/import-worker/entry", import.meta.url), { type: "module" });
+const engine = {
+  layout: { url: new URL("@brr/engine-wasm/brick-layout.wasm", import.meta.url).href },
+  compiler: { url: new URL("@brr/engine-wasm/brick-compile.wasm", import.meta.url).href },
+};
 const IMPORT_BAKE_HELPERS_MAX = 3;
 const THREADS_KEPT_FOR_EDITOR = 3;
 const DEVICE_GIB_PER_BAKE_HELPER = 2;
@@ -94,6 +100,7 @@ container.load(
       ? { catalogApiBaseUrl: import.meta.env.VITE_CATALOG_API_BASE_URL }
       : {}),
     starterFileUrls,
+    engine,
     disclaimer: TRADEMARK_DISCLAIMER,
   }),
 );
@@ -156,6 +163,7 @@ function root(): ReactNode {
         plans={container.get(PLAN_SERVICE)}
         annotations={container.get(ANNOTATION_SERVICE)}
         notes={container.get(NOTE_EDIT_SESSION)}
+        layers={container.get(LAYER_SERVICE)}
         sheets={container.get(PLAN_SHEET_SERVICE)}
         sheetSets={container.get(SHEET_SETS)}
         events={container.get(EVENT_DETAILS)}
@@ -171,7 +179,7 @@ function root(): ReactNode {
         starters={container.get(STARTER_WORLDS)}
         options={{
           api: params.api,
-          pixelRatio: window.devicePixelRatio,
+          pixelRatio: scenePixelRatio(),
           look: params.look,
           tier: params.tier,
         }}
