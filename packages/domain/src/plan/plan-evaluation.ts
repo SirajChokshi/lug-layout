@@ -53,7 +53,11 @@ import {
   type SeamTally,
 } from "./seam-meetings.ts";
 import { trackIssue, TrackIssueRows } from "./track-issue-rows.ts";
-import { unloadedInRoom, unloadedIssue, type UnloadedPoint } from "./unloaded-placements.ts";
+import {
+  unloadedCountInRoom,
+  unloadedIssuesInRoom,
+  type UnloadedPoint,
+} from "./unloaded-placements.ts";
 import type { TrackOutline } from "./track-outline.ts";
 
 type RunOf = (row: number) => ReadonlyArray<TrackOutline> | null;
@@ -184,11 +188,13 @@ class RegionState {
     return bomMappingIssueCount(this.unmappedRebrickable, this.unmappedBrickLink);
   }
 
+  currentIssues(): ReadonlyArray<PlanIssue> | null {
+    const current = this.cachedAt === this.issueVersion && this.seamsAt === this.seamVersion;
+    return current ? this.cached : null;
+  }
+
   issueList(inputs: IssueInputs): ReadonlyArray<PlanIssue> {
     const { rows, track, runOf, connections } = inputs;
-    if (this.cachedAt === this.issueVersion && this.seamsAt === this.seamVersion) {
-      return this.cached;
-    }
     if (this.cachedAt === this.issueVersion && this.refreshSeams(rows, runOf, connections)) {
       return this.cached;
     }
@@ -197,9 +203,7 @@ class RegionState {
       this.rowIssuesCtx = this.ctx;
     }
     const issues = [...this.ctx.footprintIssues];
-    for (const point of unloadedInRoom(this.ctx.room, inputs.unloaded)) {
-      issues.push(unloadedIssue(point));
-    }
+    unloadedIssuesInRoom(this.ctx.room, inputs.unloaded, issues);
     bomMappingIssues(this.unmappedRebrickable, this.unmappedBrickLink, issues);
     this.staleSeamRows.clear();
     this.seamIssues.length = 0;
@@ -445,18 +449,22 @@ export class PlanEvaluation {
   }
 
   issues(region: number): ReadonlyArray<PlanIssue> {
-    return this.state(region).issueList({
-      rows: this.rows,
-      track: this.trackIssues,
-      runOf: this.runOf,
-      rowWrites: this.rowWrites,
-      connections: this.connections,
-      unloaded: this.unloaded,
-    });
+    const state = this.state(region);
+    return (
+      state.currentIssues() ??
+      state.issueList({
+        rows: this.rows,
+        track: this.trackIssues,
+        runOf: this.runOf,
+        rowWrites: this.rowWrites,
+        connections: this.connections,
+        unloaded: this.unloaded,
+      })
+    );
   }
 
   unloadedCount(region: number): number {
-    return unloadedInRoom(this.state(region).ctx.room, this.unloaded).length;
+    return unloadedCountInRoom(this.state(region).ctx.room, this.unloaded);
   }
 
   setUnloaded(points: ReadonlyArray<UnloadedPoint>): void {
