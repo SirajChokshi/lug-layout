@@ -8,6 +8,7 @@ import {
   SETTLED_AT_ONCE,
   placementChoice,
   type IPlacementSearch,
+  type PlacementChoice,
   type PlacementWindow,
 } from "../connect/placement-search.ts";
 import { CursorPick, RESTS_ON_TABLE_Y_PLATES } from "../edit/cursor-pick.ts";
@@ -199,6 +200,7 @@ export class PlacementQuery<Group> {
   private readonly pick = new CursorPick();
   private readonly choice = placementChoice();
   private readonly turnChoice = placementChoice();
+  private readonly atPick = placementChoice();
   private readonly mates = new MateReport();
   private readonly cell = new HoverCell();
   private sliceSinceFrame = false;
@@ -433,9 +435,32 @@ export class PlacementQuery<Group> {
     }
   }
 
-  private publishItem({ placeable, connected, mode }: HeldItem, stage: HeldStage): void {
+  private publishItem(subject: HeldItem, stage: HeldStage): void {
     const startedMs = performance.now();
-    const choice = this.choice;
+    const moved = this.show(subject, stage, this.choice);
+    if (moved && !moved.accepted && !this.shownShapesWait) {
+      const { model, volumes, boxes, technic, studs } = subject.connected;
+      this.search.check(
+        model,
+        volumes,
+        boxes,
+        technic,
+        studs,
+        this.pick,
+        RESTS_ON_TABLE_Y_PLATES,
+        this.atPick,
+      );
+      this.show(subject, stage, this.atPick);
+    }
+    if (this.shown) this.host.showGhost(this.shown.pose);
+    this.lastPublishMs = performance.now() - startedMs;
+  }
+
+  private show(
+    { placeable, connected, mode }: HeldItem,
+    stage: HeldStage,
+    choice: PlacementChoice,
+  ): PlacementHover | null {
     const chosen = { x: choice.x, z: choice.z, yPlates: choice.yPlates, rot: choice.rot };
     const hit = choice.accepted ? null : this.host.refusalHit(choice.overlap);
     const offer =
@@ -454,7 +479,7 @@ export class PlacementQuery<Group> {
     this.shownShapesWait = shapesWait;
     this.shownYPlates = pose.yPlates;
     this.shownGroup = null;
-    this.shown = {
+    const shown: PlacementHover = {
       pose,
       accepted: lifting || (choice.accepted && blocked === null),
       hit: lifting ? null : hit,
@@ -473,11 +498,11 @@ export class PlacementQuery<Group> {
       turnSettled: stage === "final" && !shapesWait,
       ...this.host.trackJoins(placeable, pose),
     };
+    this.shown = shown;
     this.shownRefusal = lifting
       ? null
-      : this.refusalOf(placeable, blocked, hit, offer?.withheld ?? null);
-    this.host.showGhost(pose);
-    this.lastPublishMs = performance.now() - startedMs;
+      : this.refusalOf(placeable, choice, blocked, hit, offer?.withheld ?? null);
+    return shown.magnetised ? shown : null;
   }
 
   private publishGroup(subject: MovedGroup, stage: HeldStage): void {
@@ -531,10 +556,11 @@ export class PlacementQuery<Group> {
 
   private refusalOf(
     placeable: Placeable,
+    choice: PlacementChoice,
     blocked: string | null,
     hit: HoverRefusalHit | null,
     liftWithheld: string | null,
   ): string | null {
-    return this.choice.accepted ? blocked : refusalText(placeable.label, hit, liftWithheld);
+    return choice.accepted ? blocked : refusalText(placeable.label, hit, liftWithheld);
   }
 }
