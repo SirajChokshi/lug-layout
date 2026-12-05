@@ -1,6 +1,9 @@
-use brick_layout::{LayoutPlugins, PartKey, PluginLoadError};
+use brick_layout::{
+    Held, HeldPart, LatticePose, LayoutPlugins, PartKey, PlacementId, PluginLoadError, Probes,
+    Proposals, QuarterTurn, Region, World, WorldError,
+};
 
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -8,16 +11,38 @@ pub const REFUSED: i32 = -3;
 pub const BAD_ID: i32 = -4;
 pub const REGISTRY_BROKEN: i32 = -5;
 pub const NO_SUCH_PLUGIN: i32 = -6;
+pub const WORDS_REFUSED: i32 = -7;
+pub const PART_PLACED: i32 = -8;
+pub const UNKNOWN_PART: i32 = -9;
+pub const PLACED_TWICE: i32 = -10;
+pub const UNKNOWN_PLACEMENT: i32 = -11;
+pub const BAD_POSE: i32 = -12;
+pub const POSE_OUT_OF_REACH: i32 = -13;
+const PROPOSAL_HEADER_WORDS: usize = 2;
+const COMPLETION_WORDS: usize = 18;
+const UNMET_WORDS: usize = 4;
+const POSE_WORDS: usize = 4;
 
 pub struct State {
     plugins: Option<LayoutPlugins>,
     words: Vec<u32>,
     text: Vec<u8>,
+    out: Vec<u32>,
     detail: u32,
+    world: World,
+    proposals: Proposals,
+    probes: Probes,
+    poses: Vec<LatticePose>,
+    counts: Vec<u32>,
 }
 
-fn part_key(low: u32, high: u32) -> PartKey {
+pub fn part_key(low: u32, high: u32) -> PartKey {
     PartKey(u64::from(high) << 32 | u64::from(low))
+}
+
+pub fn lattice_pose(x: i32, z: i32, y_plates: i32, turn: u32) -> Option<LatticePose> {
+    let turn = QuarterTurn::from_index(u8::try_from(turn).ok()?)?;
+    Some(LatticePose::new(x, z, y_plates, turn))
 }
 
 impl State {
@@ -26,8 +51,222 @@ impl State {
             plugins,
             words: Vec::new(),
             text: Vec::new(),
+            out: Vec::new(),
             detail: 0,
+            world: World::default(),
+            proposals: Proposals::default(),
+            probes: Probes::default(),
+            poses: Vec::new(),
+            counts: Vec::new(),
         }
+    }
+
+    pub fn out(&mut self) -> usize {
+        self.out.as_mut_ptr() as usize
+    }
+
+    fn world_refusal(&mut self, error: WorldError) -> i32 {
+        match error {
+            WorldError::Words(words) => {
+                self.detail = words.code();
+                WORDS_REFUSED
+            }
+            WorldError::PartPlaced(_) => PART_PLACED,
+            WorldError::UnknownPart(_) => UNKNOWN_PART,
+            WorldError::PlacedTwice(_) => PLACED_TWICE,
+            WorldError::UnknownPlacement(_) => UNKNOWN_PLACEMENT,
+            WorldError::PoseOutOfReach(_) => POSE_OUT_OF_REACH,
+        }
+    }
+
+    pub fn part_load(&mut self, part_low: u32, part_high: u32, words: usize) -> i32 {
+        let Some(staged) = self.words.get(..words) else {
+            return BAD_ID;
+        };
+        match self.world.load_part(part_key(part_low, part_high), staged) {
+            Ok(faces) => faces as i32,
+            Err(error) => self.world_refusal(error),
+        }
+    }
+
+    pub fn part_unload(&mut self, part_low: u32, part_high: u32) -> i32 {
+        let part = part_key(part_low, part_high);
+        if self.world.faces(part).is_none() {
+            return UNKNOWN_PART;
+        }
+        if self.world.unload_part(part) {
+            LOADED
+        } else {
+            PART_PLACED
+        }
+    }
+
+    pub fn place(&mut self, placement: u32, part: PartKey, pose: Option<LatticePose>) -> i32 {
+        let Some(pose) = pose else {
+            return BAD_POSE;
+        };
+        match self.world.place(PlacementId(placement), part, pose) {
+            Ok(()) => LOADED,
+            Err(error) => self.world_refusal(error),
+        }
+    }
+
+    pub fn unplace(&mut self, placement: u32) -> i32 {
+        match self.world.unplace(PlacementId(placement)) {
+            Ok(()) => LOADED,
+            Err(error) => self.world_refusal(error),
+        }
+    }
+
+    pub fn propose(&mut self, near: Region) -> i32 {
+        let Some(plugins) = &self.plugins else {
+            return REGISTRY_BROKEN;
+        };
+        self.world
+            .propose(plugins, near, &mut self.proposals, &mut self.probes);
+        self.write_proposals()
+    }
+
+    pub fn propose_held(
+        &mut self,
+        placement: u32,
+        part: PartKey,
+        pose: Option<LatticePose>,
+        near: Region,
+    ) -> i32 {
+        let Some(plugins) = &self.plugins else {
+            return REGISTRY_BROKEN;
+        };
+        let Some(pose) = pose else {
+            return BAD_POSE;
+        };
+        let held = Held {
+            placement: PlacementId(placement),
+            part,
+            pose,
+        };
+        match self
+            .world
+            .propose_held(plugins, held, near, &mut self.proposals, &mut self.probes)
+        {
+            Ok(()) => self.write_proposals(),
+            Err(error) => self.world_refusal(error),
+        }
+    }
+
+    pub fn count_held(
+        &mut self,
+        placement: u32,
+        part: PartKey,
+        pose: Option<LatticePose>,
+        near: Region,
+    ) -> i32 {
+        let Some(plugins) = &self.plugins else {
+            return REGISTRY_BROKEN;
+        };
+        let Some(pose) = pose else {
+            return BAD_POSE;
+        };
+        let held = Held {
+            placement: PlacementId(placement),
+            part,
+            pose,
+        };
+        match self
+            .world
+            .count_held(plugins, held, near, &mut self.proposals, &mut self.probes)
+        {
+            Ok(count) => i32::try_from(count).unwrap_or(i32::MAX),
+            Err(error) => self.world_refusal(error),
+        }
+    }
+
+    pub fn count_held_poses(
+        &mut self,
+        placement: u32,
+        part: PartKey,
+        poses: usize,
+        near: Region,
+    ) -> i32 {
+        let Some(plugins) = &self.plugins else {
+            return REGISTRY_BROKEN;
+        };
+        let Some(staged) = poses
+            .checked_mul(POSE_WORDS)
+            .and_then(|end| self.words.get(..end))
+        else {
+            return BAD_POSE;
+        };
+        self.poses.clear();
+        for &[x, z, y_plates, turn] in staged.as_chunks::<POSE_WORDS>().0 {
+            let Some(pose) = lattice_pose(x as i32, z as i32, y_plates as i32, turn) else {
+                return BAD_POSE;
+            };
+            self.poses.push(pose);
+        }
+        let held = HeldPart {
+            placement: PlacementId(placement),
+            part,
+        };
+        match self.world.count_held_poses(
+            plugins,
+            held,
+            &self.poses,
+            near,
+            &mut self.counts,
+            &mut self.proposals,
+            &mut self.probes,
+        ) {
+            Ok(()) => {
+                self.out.clear();
+                self.out.extend_from_slice(&self.counts);
+                i32::try_from(self.counts.len()).unwrap_or(i32::MAX)
+            }
+            Err(error) => self.world_refusal(error),
+        }
+    }
+
+    fn write_proposals(&mut self) -> i32 {
+        let Proposals { completions, unmet } = &self.proposals;
+        self.out.clear();
+        self.out.reserve(
+            PROPOSAL_HEADER_WORDS
+                + completions.len() * COMPLETION_WORDS
+                + unmet.len() * UNMET_WORDS,
+        );
+        self.out
+            .extend_from_slice(&[completions.len() as u32, unmet.len() as u32]);
+        for completion in completions {
+            let [ox, oy, oz] = completion.frame.offset;
+            let [first, second] = completion.joins;
+            let [r0, r1, r2, r3] = completion.rank;
+            self.out.extend_from_slice(&[
+                completion.part.0 as u32,
+                (completion.part.0 >> 32) as u32,
+                completion.pose.x as u32,
+                completion.pose.z as u32,
+                completion.pose.y_plates as u32,
+                u32::from(completion.pose.turn.index()),
+                u32::from(completion.frame.orientation.index()),
+                ox as u32,
+                oy as u32,
+                oz as u32,
+                first.0 .0,
+                first.1 .0,
+                second.0 .0,
+                second.1 .0,
+                r0 as u32,
+                r1 as u32,
+                r2 as u32,
+                r3 as u32,
+            ]);
+        }
+        for join in unmet {
+            let [first, second] = join.joins;
+            self.out
+                .extend_from_slice(&[first.0 .0, first.1 .0, second.0 .0, second.1 .0]);
+        }
+        completions.len() as i32
     }
 
     pub fn words(&mut self, length: usize) -> usize {
@@ -97,7 +336,30 @@ impl State {
         let Some(words) = self.words.get(..words) else {
             return BAD_ID;
         };
-        match plugins.load(id, format, part_key(part_low, part_high), words) {
+        let part = part_key(part_low, part_high);
+        match plugins.admits(id, format) {
+            Err(PluginLoadError::Unknown) => return UNKNOWN_PLUGIN,
+            Err(PluginLoadError::Format { speaks }) => {
+                self.detail = speaks;
+                return FORMAT_MISMATCH;
+            }
+            Err(PluginLoadError::Refused(_)) | Ok(()) => {}
+        }
+        let previous = self.world.faces(part).map(Box::from);
+        if let Err(error) = self.world.load_part(part, words) {
+            return match error {
+                WorldError::Words(refusal) => {
+                    self.detail = refusal.code();
+                    WORDS_REFUSED
+                }
+                _ => PART_PLACED,
+            };
+        }
+        let loaded = plugins.load(id, format, part, words);
+        if loaded.is_err() {
+            self.world.restore_part(part, previous);
+        }
+        match loaded {
             Ok(()) => LOADED,
             Err(PluginLoadError::Unknown) => UNKNOWN_PLUGIN,
             Err(PluginLoadError::Format { speaks }) => {
@@ -132,8 +394,64 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brick_layout::{LayoutPlugin, PluginRefusal};
+    use brick_layout::connector_words::{encode, WordsError, CONNECTOR_WORDS_FORMAT};
+    use brick_layout::face::RecordFace;
+    use brick_layout::{
+        Axis, Bridge, Completion, ConnectorId, Gender, LayoutPlugin, Orientation, PluginRefusal,
+        Section, Shape, WorldView,
+    };
     use brick_plugin::{Described, Descriptor, PluginId, Registry};
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    struct CountingAllocator;
+
+    thread_local! {
+        static COUNTING: Cell<bool> = const { Cell::new(false) };
+        static ALLOCATED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn record_allocation(bytes: usize) {
+        let _ = COUNTING.try_with(|counting| {
+            if counting.get() {
+                let _ = ALLOCATED.try_with(|allocated| allocated.set(allocated.get() + bytes));
+            }
+        });
+    }
+
+    #[allow(unsafe_code)]
+    unsafe impl GlobalAlloc for CountingAllocator {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            record_allocation(layout.size());
+            System.alloc(layout)
+        }
+
+        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+            record_allocation(layout.size());
+            System.alloc_zeroed(layout)
+        }
+
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+            record_allocation(new_size);
+            System.realloc(ptr, layout, new_size)
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            System.dealloc(ptr, layout);
+        }
+    }
+
+    #[allow(unsafe_code)]
+    #[global_allocator]
+    static ALLOCATOR: CountingAllocator = CountingAllocator;
+
+    fn bytes_allocated_by<T>(run: impl FnOnce() -> T) -> (T, usize) {
+        ALLOCATED.with(|allocated| allocated.set(0));
+        COUNTING.with(|counting| counting.set(true));
+        let result = run();
+        COUNTING.with(|counting| counting.set(false));
+        (result, ALLOCATED.with(Cell::get))
+    }
 
     struct Keeps(Vec<(u64, Vec<u32>)>);
 
@@ -145,7 +463,7 @@ mod tests {
 
     impl LayoutPlugin for Keeps {
         fn load(&mut self, part: PartKey, words: &[u32]) -> Result<(), PluginRefusal> {
-            if words.first() == Some(&0) {
+            if words.get(1) == Some(&0) {
                 return Err(PluginRefusal(11));
             }
             self.0.push((part.0, words.to_vec()));
@@ -163,6 +481,28 @@ mod tests {
         State::new(Some(LayoutPlugins::new(registry.seal().unwrap())))
     }
 
+    fn record(holes: u32) -> Vec<u32> {
+        let faces: Vec<RecordFace> = (0..holes)
+            .map(|n| RecordFace {
+                connector: ConnectorId(n),
+                gender: Gender::Female,
+                axis: Axis::PosX,
+                origin: [n as i32 * 320, 0, 0],
+                shape: Shape {
+                    caps: 0,
+                    slide: true,
+                    group: None,
+                    sections: Box::new([Section {
+                        code: 0,
+                        size: 6.0,
+                        length: 16.0,
+                    }]),
+                },
+            })
+            .collect();
+        encode(&faces)
+    }
+
     fn stage(state: &mut State, id: &str, words: &[u32]) {
         state.text(id.len());
         state.text[..id.len()].copy_from_slice(id.as_bytes());
@@ -178,17 +518,39 @@ mod tests {
         assert_eq!(&state.text[..5], b"keeps");
         assert_eq!(state.plugin_format(0), 2);
         assert_eq!(state.plugin_id(1), NO_SUCH_PLUGIN);
-        stage(&mut state, "keeps", &[4, 5, 6]);
-        assert_eq!(state.plugin_load(5, 7, 1, 3, 2), LOADED);
-        stage(&mut state, "keeps", &[0]);
-        assert_eq!(state.plugin_load(5, 8, 0, 1, 2), REFUSED);
+        let two = record(2);
+        stage(&mut state, "keeps", &two);
+        assert_eq!(state.plugin_load(5, 7, 1, two.len(), 2), LOADED);
+        assert_eq!(state.world.faces(part_key(7, 1)).map(<[_]>::len), Some(2));
+        let none = record(0);
+        stage(&mut state, "keeps", &none);
+        assert_eq!(state.plugin_load(5, 8, 0, none.len(), 2), REFUSED);
         assert_eq!(state.detail(), 11);
-        assert_eq!(state.plugin_load(5, 8, 0, 1, 3), FORMAT_MISMATCH);
+        assert_eq!(state.plugin_load(5, 8, 0, none.len(), 3), FORMAT_MISMATCH);
         assert_eq!(state.detail(), 2);
-        stage(&mut state, "other", &[1]);
-        assert_eq!(state.plugin_load(5, 8, 0, 1, 2), UNKNOWN_PLUGIN);
-        assert_eq!(state.plugin_load(9, 8, 0, 1, 2), BAD_ID);
+        stage(&mut state, "other", &two);
+        assert_eq!(state.plugin_load(5, 8, 0, two.len(), 2), UNKNOWN_PLUGIN);
+        assert_eq!(state.plugin_load(9, 8, 0, two.len(), 2), BAD_ID);
+        stage(&mut state, "keeps", &[9, 9]);
+        assert_eq!(state.plugin_load(5, 8, 0, 2, 2), WORDS_REFUSED);
         assert_eq!(part_key(7, 1), PartKey((1 << 32) | 7));
+    }
+
+    #[test]
+    fn a_load_the_plugin_refuses_leaves_the_world_with_the_faces_it_had_before() {
+        let mut state = keeping();
+        let none = record(0);
+        stage(&mut state, "keeps", &none);
+        assert_eq!(state.plugin_load(5, 8, 0, none.len(), 2), REFUSED);
+        assert_eq!(state.world.faces(part_key(8, 0)), None);
+        let two = record(2);
+        stage(&mut state, "keeps", &two);
+        assert_eq!(state.plugin_load(5, 7, 0, two.len(), 2), LOADED);
+        let before = state.world.faces(part_key(7, 0)).map(<[_]>::to_vec);
+        stage(&mut state, "keeps", &none);
+        assert_eq!(state.plugin_load(5, 7, 0, none.len(), 2), REFUSED);
+        assert_eq!(state.world.faces(part_key(7, 0)).map(<[_]>::to_vec), before);
+        assert_eq!(before.map(|faces| faces.len()), Some(2));
     }
 
     #[test]
@@ -196,12 +558,337 @@ mod tests {
         let mut state = State::new(None);
         assert_eq!(state.plugins(), REGISTRY_BROKEN);
         assert_eq!(state.plugin_id(0), REGISTRY_BROKEN);
-        stage(&mut state, "keeps", &[1]);
-        assert_eq!(state.plugin_load(5, 0, 0, 1, 2), REGISTRY_BROKEN);
+        let one = record(1);
+        stage(&mut state, "keeps", &one);
+        assert_eq!(state.plugin_load(5, 0, 0, one.len(), 2), REGISTRY_BROKEN);
+        assert_eq!(
+            state.propose(Region {
+                min: [0; 3],
+                max: [0; 3]
+            }),
+            REGISTRY_BROKEN
+        );
+        assert_eq!(
+            state.propose_held(
+                1,
+                part_key(5, 0),
+                lattice_pose(0, 0, 0, 0),
+                Region {
+                    min: [0; 3],
+                    max: [0; 3]
+                }
+            ),
+            REGISTRY_BROKEN
+        );
+        assert_eq!(
+            state.count_held_poses(
+                1,
+                part_key(5, 0),
+                0,
+                Region {
+                    min: [0; 3],
+                    max: [0; 3]
+                }
+            ),
+            REGISTRY_BROKEN
+        );
+    }
+
+    struct EchoesHeld;
+
+    impl Described for EchoesHeld {
+        fn descriptor(&self) -> Descriptor {
+            Descriptor::new(PluginId::new("echoes-held"), 1)
+        }
+    }
+
+    impl LayoutPlugin for EchoesHeld {
+        fn load(&mut self, _part: PartKey, _words: &[u32]) -> Result<(), PluginRefusal> {
+            Ok(())
+        }
+
+        fn unload(&mut self, _part: PartKey) {}
+
+        fn bridge(&self) -> Option<&dyn Bridge> {
+            Some(self)
+        }
+    }
+
+    impl Bridge for EchoesHeld {
+        fn propose(
+            &self,
+            world: &WorldView<'_>,
+            _near: Region,
+            out: &mut Proposals,
+            _probes: &mut Probes,
+        ) {
+            let Some(held) = world.held else {
+                return;
+            };
+            let Some((x, y, z)) = held.pose.origin_sixteenths() else {
+                return;
+            };
+            let last = held.faces.len() as u32 - 1;
+            out.completions.push(Completion::at(
+                held.part,
+                [x, y, z],
+                Orientation::from(held.pose.turn),
+                [
+                    (held.placement, held.faces[0].connector),
+                    (held.placement, ConnectorId(last)),
+                ],
+                [held.faces.len() as i32, 0, 0, 0],
+            ));
+        }
+    }
+
+    #[test]
+    fn hands_bridges_the_held_part_and_pose_and_writes_what_they_propose() {
+        let mut registry: Registry<dyn LayoutPlugin> = Registry::new();
+        registry.add(Box::new(EchoesHeld)).unwrap();
+        let mut state = State::new(Some(LayoutPlugins::new(registry.seal().unwrap())));
+        let three = record(3);
+        state.words(three.len());
+        state.words[..three.len()].copy_from_slice(&three);
+        let part = (6, 1);
+        assert_eq!(state.part_load(part.0, part.1, three.len()), 3);
+        let near = Region {
+            min: [-640; 3],
+            max: [640; 3],
+        };
+        assert_eq!(
+            state.propose_held(
+                9,
+                part_key(part.0, part.1),
+                lattice_pose(40, -20, 3, 1),
+                near
+            ),
+            1
+        );
+        assert_eq!(
+            &state.out[..PROPOSAL_HEADER_WORDS + COMPLETION_WORDS],
+            &[
+                1,
+                0,
+                part.0,
+                part.1,
+                40,
+                (-20i32) as u32,
+                3,
+                0,
+                u32::from(Orientation::from(QuarterTurn::R90).index()),
+                0,
+                0,
+                0,
+                9,
+                0,
+                9,
+                2,
+                3,
+                0,
+                0,
+                0
+            ]
+        );
+        assert_eq!(state.propose(near), 0);
+        assert_eq!(
+            state.propose_held(9, part_key(7, 0), lattice_pose(0, 0, 0, 0), near),
+            UNKNOWN_PART
+        );
+        assert_eq!(
+            state.propose_held(9, part_key(part.0, part.1), lattice_pose(0, 0, 0, 4), near),
+            BAD_POSE
+        );
+        assert_eq!(
+            state.count_held(
+                9,
+                part_key(part.0, part.1),
+                lattice_pose(40, -20, 3, 1),
+                near
+            ),
+            1
+        );
+        let poses = [0, 0, 0, 0, 20, 0, 1, 2, 40, (-20i32) as u32, 3, 3];
+        state.words(poses.len());
+        state.words[..poses.len()].copy_from_slice(&poses);
+        assert_eq!(
+            state.count_held_poses(9, part_key(part.0, part.1), 3, near),
+            3
+        );
+        assert_eq!(&state.out[..3], &[1, 1, 1]);
+        assert_eq!(
+            state.count_held_poses(9, part_key(7, 0), 3, near),
+            UNKNOWN_PART
+        );
+        assert_eq!(
+            state.count_held_poses(9, part_key(part.0, part.1), usize::MAX, near),
+            BAD_POSE
+        );
+        state.words[7] = 4;
+        assert_eq!(
+            state.count_held_poses(9, part_key(part.0, part.1), 3, near),
+            BAD_POSE
+        );
+    }
+
+    #[test]
+    fn places_loaded_parts_and_writes_proposals_behind_a_two_word_header() {
+        let mut state = keeping();
+        let two = record(2);
+        state.words(two.len());
+        state.words[..two.len()].copy_from_slice(&two);
+        assert_eq!(state.part_load(4, 0, two.len()), 2);
+        assert_eq!(
+            state.place(1, part_key(5, 0), lattice_pose(0, 0, 0, 0)),
+            UNKNOWN_PART
+        );
+        assert_eq!(
+            state.place(1, part_key(4, 0), lattice_pose(0, 0, 0, 4)),
+            BAD_POSE
+        );
+        assert_eq!(
+            state.place(1, part_key(4, 0), lattice_pose(0, 0, 0, 1)),
+            LOADED
+        );
+        assert_eq!(
+            state.place(1, part_key(4, 0), lattice_pose(20, 0, 0, 0)),
+            PLACED_TWICE
+        );
+        assert_eq!(state.part_unload(4, 0), PART_PLACED);
+        assert_eq!(
+            state.propose(Region {
+                min: [-640; 3],
+                max: [640; 3]
+            }),
+            0
+        );
+        assert_eq!(&state.out[..2], &[0, 0]);
+        assert_eq!(state.unplace(1), LOADED);
+        assert_eq!(state.unplace(1), UNKNOWN_PLACEMENT);
+        assert_eq!(state.part_unload(4, 0), LOADED);
+        assert_eq!(state.part_unload(4, 0), UNKNOWN_PART);
     }
 
     #[test]
     fn seals_the_lug_layout_profile_for_the_layout_module() {
         assert!(lug_engine::layout_plugins().is_ok());
+    }
+
+    #[test]
+    fn refuses_a_header_counting_more_groups_than_its_words_hold_without_reserving_and_keeps_loading(
+    ) {
+        let mut state = keeping();
+        for groups in [0x1000_0000, u32::MAX] {
+            let hostile = [CONNECTOR_WORDS_FORMAT, 0, 0, groups];
+            stage(&mut state, "keeps", &hostile);
+            let (status, bytes) = bytes_allocated_by(|| state.part_load(4, 0, hostile.len()));
+            assert_eq!(
+                (status, state.detail(), bytes),
+                (WORDS_REFUSED, WordsError::Truncated.code(), 0),
+                "{groups} groups"
+            );
+        }
+        let two = record(2);
+        stage(&mut state, "keeps", &two);
+        assert_eq!(state.part_load(4, 0, two.len()), 2);
+        assert_eq!(
+            state.place(1, part_key(4, 0), lattice_pose(0, 0, 0, 0)),
+            LOADED
+        );
+        assert_eq!(
+            state.propose(Region {
+                min: [-640; 3],
+                max: [640; 3]
+            }),
+            0
+        );
+    }
+
+    const REPEATED_JOINS: u32 = 40;
+
+    struct Repeats(&'static str);
+
+    impl Described for Repeats {
+        fn descriptor(&self) -> Descriptor {
+            Descriptor::new(PluginId::new(self.0), 1)
+        }
+    }
+
+    impl LayoutPlugin for Repeats {
+        fn load(&mut self, _part: PartKey, _words: &[u32]) -> Result<(), PluginRefusal> {
+            Ok(())
+        }
+
+        fn unload(&mut self, _part: PartKey) {}
+
+        fn bridge(&self) -> Option<&dyn Bridge> {
+            Some(self)
+        }
+    }
+
+    impl Bridge for Repeats {
+        fn propose(
+            &self,
+            world: &WorldView<'_>,
+            _near: Region,
+            out: &mut Proposals,
+            _probes: &mut Probes,
+        ) {
+            let Some(held) = world.held else {
+                return;
+            };
+            for face in held.posed() {
+                for other in 0..REPEATED_JOINS {
+                    out.completions.push(Completion::at(
+                        held.part,
+                        face.origin,
+                        Orientation::from(held.pose.turn),
+                        [
+                            (face.placement, face.connector),
+                            (PlacementId(0), ConnectorId(other)),
+                        ],
+                        [0; 4],
+                    ));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn counts_what_every_bridge_would_propose_once_without_allocating_per_call_or_per_pose() {
+        let mut registry: Registry<dyn LayoutPlugin> = Registry::new();
+        registry.add(Box::new(Repeats("repeats"))).unwrap();
+        registry.add(Box::new(Repeats("repeats-too"))).unwrap();
+        let mut state = State::new(Some(LayoutPlugins::new(registry.seal().unwrap())));
+        let three = record(3);
+        stage(&mut state, "repeats", &three);
+        let part = part_key(6, 0);
+        assert_eq!(state.part_load(6, 0, three.len()), 3);
+        let near = Region {
+            min: [-640; 3],
+            max: [640; 3],
+        };
+        let pose = lattice_pose(40, -20, 3, 1);
+        let proposed = state.propose_held(9, part, pose, near);
+        assert_eq!(proposed, 3 * REPEATED_JOINS as i32);
+        let poses: Vec<u32> = (0..8u32).flat_map(|k| [20 * k, 0, k, k % 4]).collect();
+        stage(&mut state, "repeats", &poses);
+        let batch = poses.len() / POSE_WORDS;
+        assert_eq!(state.count_held(9, part, pose, near), proposed);
+        assert_eq!(state.count_held_poses(9, part, batch, near), batch as i32);
+
+        let (answers, bytes) = bytes_allocated_by(|| {
+            let mut answers = [i32::MAX, i32::MIN];
+            for _ in 0..50 {
+                let one = state.count_held(9, part, pose, near);
+                let many = state.count_held_poses(9, part, batch, near);
+                answers = [answers[0].min(one.min(many)), answers[1].max(one.max(many))];
+            }
+            answers
+        });
+        assert_eq!((answers, bytes), ([batch as i32, proposed], 0));
+        assert!(state.out[..batch]
+            .iter()
+            .all(|&count| count == proposed as u32));
     }
 }

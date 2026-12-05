@@ -120,7 +120,9 @@ mod tests {
         for turn in QuarterTurn::ALL {
             let lattice = LatticePose::new(40, -20, 3, turn);
             let placed = Pose::from(lattice).then(point);
-            let (x, y, z) = lattice.place((16 * 7, 5, -16 * 3));
+            let (x, y, z) = lattice
+                .place((16 * 7, 5, -16 * 3))
+                .expect("a part-local point near the origin is in reach");
             let mut expected = [0; COEFFICIENTS];
             expected[REAL] = i64::from(x);
             expected[IMAGINARY] = i64::from(z);
