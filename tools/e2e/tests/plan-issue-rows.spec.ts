@@ -1,6 +1,8 @@
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { EditorPage, TRACK_ITEM, type LatticePoint } from "./editor-page.ts";
+import { readWorldArchive, worldArchiveFiles } from "@brr/schema/world";
+import { readZip, writeStoredZip } from "@brr/storage/zip";
+import { EditorPage, TRACK_ITEM, type LatticePoint, type PlanRow } from "./editor-page.ts";
 
 const STRAIGHT_PIECE = "track-piece:ldraw:74746";
 const STRAIGHT_LDU = 320;
@@ -157,6 +159,122 @@ test("each plan issue is a row under its rule, failing rules first, and clicking
   expect(before).toEqual({ item: "", count: 0, framed: false });
   expect(shedRow).toEqual({ item: imported.item, count: 1, framed: true });
   expect(openEndRow).toEqual({ item: STRAIGHT_PIECE, count: 1, framed: true });
+});
+
+const IMPORTS = "imports/";
+const TRACK_Z = 320;
+const SHED_BESIDE: LatticePoint = { x: 640, z: 80 };
+const TRACK_FROM: LatticePoint = { x: 1120, z: TRACK_Z };
+const TRACK_TO: LatticePoint = { x: 160, z: TRACK_Z };
+const YARD_FROM: LatticePoint = { x: 0, z: 0 };
+const YARD_TO: LatticePoint = { x: 1280, z: 640 };
+
+async function exportedWorld(page: Page): Promise<ReadonlyMap<string, Uint8Array>> {
+  const menu = page.locator(".world-menu > summary");
+  await menu.click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export .brr.zip" }).click();
+  const exported = test.info().outputPath("exported.brr.zip");
+  await (await download).saveAs(exported);
+  await menu.click();
+  const zip = await readZip(new Uint8Array(await readFile(exported)));
+  if (!zip.ok) throw new Error("the exported world isn't a zip");
+  return zip.value;
+}
+
+function shedMovedBy(
+  files: ReadonlyMap<string, Uint8Array>,
+  shedRef: string,
+  dz: number,
+): ReadonlyArray<{ readonly name: string; readonly bytes: Uint8Array }> {
+  const texts = new Map(
+    [...files]
+      .filter(([name]) => !name.startsWith(IMPORTS))
+      .map(([name, bytes]) => [name, new TextDecoder().decode(bytes)]),
+  );
+  const archive = readWorldArchive(texts);
+  if (!archive.ok) throw new Error("the exported world doesn't read back");
+  const shards = archive.value.shards.map((shard) => ({
+    ...shard,
+    placements: shard.placements.map((placement) =>
+      placement.ref === shedRef ? { ...placement, z: placement.z + dz } : placement,
+    ),
+  }));
+  return [
+    ...worldArchiveFiles({ ...archive.value, shards }).map(({ name, text }) => ({
+      name,
+      bytes: new TextEncoder().encode(text),
+    })),
+    ...[...files]
+      .filter(([name]) => name.startsWith(IMPORTS))
+      .map(([name, bytes]) => ({ name, bytes })),
+  ];
+}
+
+async function openWorldFile(
+  page: Page,
+  name: string,
+  files: ReadonlyArray<{ readonly name: string; readonly bytes: Uint8Array }>,
+): Promise<void> {
+  const path = test.info().outputPath(name);
+  await writeFile(path, writeStoredZip(files));
+  const root = page.locator(".editor");
+  const open = (await root.getAttribute("data-world")) ?? "";
+  await page.locator('input[aria-label="Import a .brr.zip world"]').setInputFiles(path);
+  await expect(root).not.toHaveAttribute("data-world", open);
+}
+
+function shedRows(rows: ReadonlyArray<PlanRow>): ReadonlyArray<PlanRow> {
+  return rows.filter((row) => row.message.startsWith(SHED));
+}
+
+test("a world file in which a user's own shed stands on laid track lists it under No overlaps as an error, and the shed as standing on no bare table, while the same file with the shed beside the track lists neither", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(900);
+  const file = test.info().outputPath(SHED);
+  await writeFile(file, shed());
+  const imported = await editor.importModel(file);
+  expect(imported.status, imported.text).toBe("placeable");
+  await editor.placeAt(imported.item, SHED_BESIDE);
+  await editor.escape();
+  await editor.choose(TRACK_ITEM);
+  await editor.dragTrack(TRACK_FROM, TRACK_TO);
+  await editor.escape();
+  await editor.escape();
+  const files = await exportedWorld(page);
+
+  await openWorldFile(
+    page,
+    "shed-on-the-track.brr.zip",
+    shedMovedBy(files, imported.item, TRACK_Z - SHED_BESIDE.z),
+  );
+  await editor.drawTable(YARD_FROM, YARD_TO);
+  const over = await editor.planRows();
+  await page
+    .locator(".plan-panel")
+    .screenshot({ path: test.info().outputPath("shed-on-the-track.png") });
+  await openWorldFile(page, "shed-beside-the-track.brr.zip", shedMovedBy(files, imported.item, 0));
+  await editor.drawTable(YARD_FROM, YARD_TO);
+  const beside = await editor.planRows();
+
+  expect(shedRows(over)).toEqual([
+    {
+      rule: "unsupported",
+      severity: "error",
+      message: expect.stringMatching(/^my-shed\.ldr at stud \d+, \d+ isn't held: /u),
+    },
+    {
+      rule: "overlap",
+      severity: "error",
+      message: expect.stringMatching(
+        /^my-shed\.ldr at stud \d+, \d+ overlaps Train Track 9V Straight #\d\.$/u,
+      ),
+    },
+  ]);
+  expect(shedRows(beside)).toEqual([]);
 });
 
 async function nextFrames(page: Page): Promise<void> {

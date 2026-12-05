@@ -6,14 +6,14 @@ use num_bigint::BigInt;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::bake::BakeError;
 use crate::compile::{standard_rolling, stud_roundness, CompileError};
 use crate::connect::{
     FaceSection, Gender, Mate, MatingFace, SnapShape, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND,
 };
 use crate::cover::PartSolid;
-use crate::flatten::{FlattenError, Flattened, Flattener, Library, Lod, Triangle};
-use crate::lattice::{describe_malformed, MalformedGeometry};
+use crate::flatten::{FlattenError, Flattened, Flattener, Triangle};
+use crate::library::{Library, Lod};
+use crate::malformed::{describe_malformed, MalformedGeometry};
 use crate::model::ModelInstance;
 use crate::pieces::PieceNumbering;
 use crate::rolling::{across, read_rolling, RollingSurface, Roundness};
@@ -202,7 +202,6 @@ pub enum VehicleError {
     WheelsNotMirrored { part: String },
     UnsupportedRunningGear { bogies: usize, fixed_axles: usize },
     DuplicateCoupler { part: String },
-    Surfaces(Box<BakeError>),
 }
 
 fn counted(count: usize, one: &str, many: &str) -> String {
@@ -246,14 +245,7 @@ impl std::fmt::Display for VehicleError {
                 f,
                 "a vehicle in it has two couplers at the same end, and the second is {part}"
             ),
-            VehicleError::Surfaces(error) => write!(f, "vehicle surfaces: {error}"),
         }
-    }
-}
-
-impl From<BakeError> for VehicleError {
-    fn from(error: BakeError) -> Self {
-        VehicleError::Surfaces(Box::new(error))
     }
 }
 
@@ -1893,7 +1885,7 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
-    use crate::lattice::Malformation;
+    use crate::malformed::Malformation;
     use brick_math::trig::{cos, sin};
 
     struct Files(HashMap<String, String>);
