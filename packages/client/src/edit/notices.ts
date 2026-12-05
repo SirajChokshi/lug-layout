@@ -2,17 +2,18 @@ import type { Outcome, Subject } from "@brr/schema/outcome";
 import { inject, injectable } from "inversify";
 import { NO_LATTICE_REASON } from "../catalog/placeable-catalog.ts";
 import type { IOutcomes, ReportedOutcome } from "../outcomes/outcome-channel.ts";
-import { REASON } from "../outcomes/outcome-codes.ts";
+import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
 import { spokenText } from "../outcomes/outcome-text.ts";
 import { EDITOR, OUTCOMES } from "../tokens.ts";
 import type {
   EditorSnapshot,
   IEditor,
+  ModelImportStatus,
   ModelImportView,
   ReplacedCopiesView,
   ReplaceOfferView,
 } from "./editor.ts";
-import { numberedText } from "./numbered-name.ts";
+import { numberedText, type NumberedName } from "./numbered-name.ts";
 
 export type NoticeTone = "progress" | "note" | "warn" | "error";
 
@@ -78,9 +79,18 @@ function importText(view: ModelImportView): string {
   return statusText(view);
 }
 
+const STATUSES_SAID_WITH_REPLACED: ReadonlySet<ModelImportStatus> = new Set([
+  "checking",
+  "check-failed",
+]);
+
 export function modelImportText(view: ModelImportView): string {
-  const status = importText(view);
-  return view.replaced === undefined ? status : `${status}. ${replacedText(view.replaced)}`;
+  const { replaced, numbered, ...unnumbered } = view;
+  if (replaced === undefined) return importText(view);
+  const replacedLine = replacedText(replaced, numbered);
+  return STATUSES_SAID_WITH_REPLACED.has(view.status)
+    ? `${statusText(unnumbered)}. ${replacedLine}`
+    : replacedLine;
 }
 
 function placedCopies(count: number): string {
@@ -91,8 +101,17 @@ export function replaceOfferText({ name, copies, authorStated }: ReplaceOfferVie
   return `Replace ${placedCopies(copies)} of ${name}${authorStated ? "" : " (author not stated)"}`;
 }
 
-export function replacedText({ name, replaced, kept }: ReplacedCopiesView): string {
-  const done = `Replaced ${placedCopies(replaced)} of ${name}.`;
+function updatedFileText(numbered: NumberedName | undefined): string {
+  return numbered === undefined
+    ? "the updated file"
+    : `the updated file, listed as ${numberedText(numbered)}`;
+}
+
+function replacedText(
+  { name, replaced, kept }: ReplacedCopiesView,
+  numbered: NumberedName | undefined,
+): string {
+  const done = `Replaced ${placedCopies(replaced)} of ${name} with ${updatedFileText(numbered)}.`;
   if (kept.length === 0) return done;
   const left = kept.map(({ label, x, z, reason }) => `${label} at x ${x}, z ${z}: ${reason}`);
   return `${done} Left ${kept.length} as ${kept.length === 1 ? "it was" : "they were"}: ${left.join("; ")}.`;
@@ -100,7 +119,7 @@ export function replacedText({ name, replaced, kept }: ReplacedCopiesView): stri
 
 export function modelImportWarns(view: ModelImportView): boolean {
   if ((view.replaced?.kept.length ?? 0) > 0) return true;
-  if (view.outcome !== undefined && settled(view)) {
+  if (view.replaced === undefined && view.outcome !== undefined && settled(view)) {
     const { tone } = view.outcome.text;
     return tone === "partial" || tone === "refused";
   }
@@ -119,8 +138,12 @@ function subjectsOf({ changes, reasons }: Outcome): ReadonlyArray<Subject> {
   return [...changed, ...reasons.flatMap((reason) => reason.subjects)];
 }
 
-function namesFile(outcome: Outcome, file: string): boolean {
-  return subjectsOf(outcome).some((subject) => subject.name === file);
+function reportsImport(outcome: Outcome, view: ModelImportView): boolean {
+  return subjectsOf(outcome).some((subject) =>
+    view.item === null
+      ? subject.name === view.file
+      : subject.kind === SUBJECT.catalogItem && subject.id === view.item,
+  );
 }
 
 export function outcomeTone({ outcome, text }: ReportedOutcome): NoticeTone {
@@ -148,7 +171,7 @@ export class NoticeService implements INotices {
   private catalogError: string | null = null;
   private frameRefusal: string | null = null;
   private toldOutcome = 0;
-  private errorBeforeImport: string | null = null;
+  private errorBeforeImport = false;
 
   private readonly cancelImport: NoticeAction;
 
@@ -173,7 +196,7 @@ export class NoticeService implements INotices {
   dismiss(id: number): void {
     const dismissed = this.shown.find((notice) => notice.id === id);
     if (dismissed === undefined) return;
-    if (dismissed.source === "outcome") this.errorBeforeImport = null;
+    if (dismissed.source === "outcome") this.errorBeforeImport = false;
     this.shown = this.shown.filter((notice) => notice.id !== id);
     this.changed();
   }
@@ -185,19 +208,21 @@ export class NoticeService implements INotices {
     }
     this.toldOutcome = latest.serial;
     const tone = outcomeTone(latest);
-    const waiting = this.errorBeforeImport;
-    if (waiting !== null && tone !== "error" && namesFile(latest.outcome, waiting)) {
-      this.errorBeforeImport = null;
+    if (this.errorBeforeImport && tone !== "error" && this.reportsCurrentImport(latest.outcome)) {
+      this.errorBeforeImport = false;
       return;
     }
-    this.errorBeforeImport = tone === "error" ? this.unreportedImport() : null;
+    this.errorBeforeImport = tone === "error" && this.importUnreported();
     this.show("outcome", { tone, text: spokenText(latest.text) });
     this.changed();
   }
 
-  private unreportedImport(): string | null {
-    const view = this.modelImport;
-    return view !== null && view.outcome === undefined ? view.file : null;
+  private importUnreported(): boolean {
+    return this.modelImport !== null && this.modelImport.outcome === undefined;
+  }
+
+  private reportsCurrentImport(outcome: Outcome): boolean {
+    return this.modelImport !== null && reportsImport(outcome, this.modelImport);
   }
 
   private notice({ modelImport, catalogError, frameRefusal }: EditorSnapshot): void {
@@ -210,7 +235,7 @@ export class NoticeService implements INotices {
       const progress = modelImport !== null && !settled(modelImport);
       const cancellable = modelImport?.status === "importing";
       if (started) {
-        this.errorBeforeImport = null;
+        this.errorBeforeImport = false;
         this.show("outcome", null);
       }
       this.show(
