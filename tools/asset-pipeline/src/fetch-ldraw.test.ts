@@ -6,6 +6,7 @@ import { afterAll, afterEach, describe, expect, it } from "vitest";
 import type { OmrErratum, Palette, PaletteModel } from "@brr/schema/bundle";
 import {
   bundleRoots,
+  droppedPins,
   lockDrift,
   restoreFiles,
   verifyConnectivity,
@@ -217,9 +218,47 @@ describe("lockDrift", () => {
       "ldraw.lock.json files: a fresh fetch would change p/8/stud.dat",
       "ldraw.lock.json files: a fresh fetch would add parts/3010.dat",
       "ldraw.lock.json files: a fresh fetch would add parts/s/3001s01.dat",
-      "ldraw.lock.json files: a fresh fetch would drop parts/1751.dat",
+      "ldraw.lock.json files: no input reaches parts/1751.dat, so a fresh fetch would drop it",
       "ldraw.lock.json audit: a fresh fetch would add parts/4515.dat",
       "ldraw.lock.json audit absentParts: a fresh fetch would add 9999",
+    ]);
+  });
+});
+
+describe("droppedPins", () => {
+  it("names each pin a re-pin drops because no input reaches it, in every pinned section of the lock, and never one it keeps or changes", () => {
+    const pins = (paths: ReadonlyArray<string>) =>
+      Object.fromEntries(paths.map((path) => [path, sha256(path)]));
+    const previous = {
+      source: SOURCE,
+      files: pins(["parts/3001.dat", "parts/1751.dat", "p/8/stud.dat"]),
+      connectivity: { source: SOURCE, files: pins(["parts/3001.dat", "parts/1751.dat"]) },
+      audit: {
+        files: pins(["parts/4515.dat", "parts/2445.dat"]),
+        absentParts: [],
+        connectivity: { source: SOURCE, files: pins(["LICENSE.md", "parts/2445.dat"]) },
+      },
+      catalog: {},
+    };
+    const repinned = {
+      ...previous,
+      files: {
+        ...pins(["parts/3001.dat", "parts/3010.dat"]),
+        "p/8/stud.dat": sha256("0 the stud after an upstream edit\n"),
+      },
+      connectivity: { source: SOURCE, files: pins(["parts/3001.dat"]) },
+      audit: {
+        files: pins(["parts/4515.dat"]),
+        absentParts: [],
+        connectivity: { source: SOURCE, files: pins(["LICENSE.md"]) },
+      },
+    };
+
+    expect(droppedPins(previous, repinned)).toEqual([
+      "ldraw.lock.json files: no input reaches parts/1751.dat, so fetch-ldraw dropped it",
+      "ldraw.lock.json connectivity: no input reaches parts/1751.dat, so fetch-ldraw dropped it",
+      "ldraw.lock.json audit: no input reaches parts/2445.dat, so fetch-ldraw dropped it",
+      "ldraw.lock.json audit connectivity: no input reaches parts/2445.dat, so fetch-ldraw dropped it",
     ]);
   });
 });

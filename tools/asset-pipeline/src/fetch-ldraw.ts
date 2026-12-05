@@ -570,6 +570,10 @@ export async function readUserFiles(repoRoot: string, directory: string): Promis
   );
 }
 
+function unreachablePin(name: string, path: string): string {
+  return `${name}: no input reaches ${path}`;
+}
+
 function pinDrift(
   name: string,
   pinned: Readonly<Record<string, string>>,
@@ -584,7 +588,8 @@ function pinDrift(
       changes.push(`${name}: a fresh fetch would change ${path}`);
   }
   for (const path of Object.keys(pinned).toSorted(byCodePoints)) {
-    if (!hashes.has(path)) changes.push(`${name}: a fresh fetch would drop ${path}`);
+    if (!hashes.has(path))
+      changes.push(`${unreachablePin(name, path)}, so a fresh fetch would drop it`);
   }
   return changes;
 }
@@ -673,6 +678,25 @@ export function lockDrift(
     ),
     ...catalogDrift(lock.catalog ?? {}, palette.catalogSources),
   ];
+}
+
+const PIN_SECTIONS: ReadonlyArray<
+  readonly [string, (lock: InputLock) => Readonly<Record<string, string>>]
+> = [
+  ["ldraw.lock.json files", (lock) => lock.files],
+  ["ldraw.lock.json connectivity", (lock) => lock.connectivity?.files ?? {}],
+  ["ldraw.lock.json audit", (lock) => lock.audit?.files ?? {}],
+  ["ldraw.lock.json audit connectivity", (lock) => lock.audit?.connectivity.files ?? {}],
+];
+
+export function droppedPins(previous: InputLock, next: InputLock): string[] {
+  return PIN_SECTIONS.flatMap(([name, pins]) => {
+    const kept = pins(next);
+    return Object.keys(pins(previous))
+      .filter((path) => kept[path] === undefined)
+      .toSorted(byCodePoints)
+      .map((path) => `${unreachablePin(name, path)}, so fetch-ldraw dropped it`);
+  });
 }
 
 export async function renderTestDataAttribution(

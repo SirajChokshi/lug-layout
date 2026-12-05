@@ -80,6 +80,7 @@ import {
   auditSeeds,
   bundleRoots,
   catalogSourceDirectory,
+  droppedPins,
   fetchAuditInputs,
   fetchCatalogSources,
   fetchClosure,
@@ -326,6 +327,7 @@ async function closureRoots(palette: Palette): Promise<ClosureRoots> {
 
 async function fetchCommand(): Promise<void> {
   const palette = await readPalette(palettePath);
+  const previous = await readLock();
   await restoreModels(palette);
   const roots = await closureRoots(palette);
   const { closure, connectivity } = await fetchClosure(
@@ -337,6 +339,8 @@ async function fetchCommand(): Promise<void> {
   const audit = await fetchAuditInputs(palette, auditRoot, connectivityRoot, roots.vocabularySnaps);
   const catalog = await fetchCatalogSources(palette.catalogSources, catalogRoot);
   const lock: InputLock = { ...closure, connectivity, audit, catalog };
+  const dropped = droppedPins(previous, lock);
+  if (dropped.length > 0) process.stderr.write(`${dropped.join("\n")}\n`);
   await writeFile(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
   await writeAttribution(lock, palette);
   process.stdout.write(`pinned ${Object.keys(lock.files).length} files\n`);
