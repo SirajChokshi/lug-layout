@@ -17,12 +17,22 @@ import {
   type PlacedModelView,
   type PlacementHover,
   type PlacementMode,
+  type SeamTrackMiss,
+  type SeamView,
   type SectionProfile,
 } from "./placement-hover.ts";
+import { partlyJoined, trackJoinCount } from "./seam-fit.ts";
 import { studsText } from "./size-labels.ts";
 import type { ScreenSide, StreetFacing } from "./street-facing.ts";
 
-export type PlacementTone = "fits" | "mates" | "warns" | "refused" | "pending" | "waiting";
+export type PlacementTone =
+  | "fits"
+  | "mates"
+  | "partial"
+  | "warns"
+  | "refused"
+  | "pending"
+  | "waiting";
 
 export type ConnectorBadge = "inferred";
 
@@ -45,6 +55,8 @@ export type PlacementLineKind =
   | "track"
   | "turn"
   | "street"
+  | "partial"
+  | "miss"
   | "rails"
   | "leaves"
   | "stage"
@@ -470,7 +482,57 @@ function placementTone(hover: PlacementHoverInput): PlacementTone {
   if (searching(placement)) return "pending";
   if (!placement) return hover.refusal === null ? "fits" : "refused";
   if (!placement.accepted) return "refused";
-  return joined(placement.mates).length > 0 ? "mates" : "fits";
+  if (partlyJoined(placement.seam)) return "partial";
+  const mated = joined(placement.mates).length > 0 || trackJoinCount(placement.seam) > 0;
+  return mated ? "mates" : "fits";
+}
+
+function partnerName(partner: PlacedModelView | null): string {
+  return partner === null ? "the laid track" : partner.label || partner.item;
+}
+
+function missText(miss: SeamTrackMiss): string {
+  const studs = studsText(miss.gapLdu);
+  const aside = `by ${studs} ${studs === "1" ? "stud" : "studs"}`;
+  const height = Math.abs(miss.plates);
+  if (height === 0) return aside;
+  const level = `${height} ${height === 1 ? "plate" : "plates"} ${miss.plates > 0 ? "below" : "above"} it`;
+  return miss.gapLdu === 0 ? level : `${aside}, ${level}`;
+}
+
+function trackLine(seam: SeamView): PlacementLine | null {
+  if (seam.trackEnds === 0) return null;
+  const joinsAt = trackJoinsText(trackJoinCount(seam), seam.trackEnds);
+  const byName = new Map<string, number>();
+  for (const join of seam.trackJoins) {
+    const name = partnerName(join.partner);
+    byName.set(name, (byName.get(name) ?? 0) + join.ends);
+  }
+  if (byName.size === 0) return line("track", joinsAt);
+  const partners =
+    byName.size === 1
+      ? [...byName.keys()].join("")
+      : [...byName].map(([name, ends]) => `${name} (${ends})`).join(", ");
+  return line("track", `${joinsAt} · ${partners}`);
+}
+
+function seamLines(seam: SeamView): PlacementLine[] {
+  const lines: PlacementLine[] = [];
+  for (const face of seam.faces) {
+    if (face.mated >= face.possible) continue;
+    lines.push(
+      line(
+        "partial",
+        `Joins at ${face.mated} of ${face.possible} places along ${partnerName(face.partner)}`,
+      ),
+    );
+  }
+  for (const miss of seam.trackMisses) {
+    const missed =
+      miss.partner === null ? "the laid track" : `${partnerName(miss.partner)}'s track`;
+    lines.push(line("miss", `Track misses ${missed} ${missText(miss)}`));
+  }
+  return lines;
 }
 
 function turnToSnap(placement: PlacementHover): boolean {
@@ -491,9 +553,9 @@ function placementLines(hover: PlacementHoverInput, placement: PlacementHover): 
     const move = magnetMove(placement);
     if (moved(move) && mates.length > 0) lines.push(line("snap", snapText(move, mates)));
     lines.push(...kindLines);
-    if (placement.trackEnds > 0) {
-      lines.push(line("track", trackJoinsText(placement.trackJoins, placement.trackEnds)));
-    }
+    const track = trackLine(placement.seam);
+    if (track) lines.push(track);
+    lines.push(...seamLines(placement.seam));
     if (placement.lifted && placement.pose.yPlates > 0) {
       const on = modelNames(placement.restsOn);
       lines.push(
@@ -525,8 +587,13 @@ export function queuedText({ x, z }: QueuedPlacementView): string {
 function heldTone(view: PlacementView, hover: PlacementHoverInput): PlacementTone {
   if (view.pendingItem !== null) return "waiting";
   const tone = placementTone(hover);
-  const placeable = tone === "fits" || tone === "mates";
-  return placeable && roadNeedsAttention(view.snap?.partners ?? NO_PARTNERS) ? "warns" : tone;
+  return placeableTone(tone) && roadNeedsAttention(view.snap?.partners ?? NO_PARTNERS)
+    ? "warns"
+    : tone;
+}
+
+function placeableTone(tone: PlacementTone): boolean {
+  return tone === "fits" || tone === "mates" || tone === "partial";
 }
 
 const NO_PARTNERS: ReadonlyArray<RoadPartnerInput> = [];
@@ -655,7 +722,7 @@ function feedbackOf(view: PlacementView): PlacementFeedback | null {
   const hover = heldHover(view);
   if (!hover) return null;
   const tone = heldTone(view, hover);
-  const lands = tone === "fits" || tone === "mates" || tone === "warns";
+  const lands = placeableTone(tone) || tone === "warns";
   const lines = heldLines(hover, tone);
   if (lands) lines.push(...roadLines(view));
   const vehicleIssue = view.heldVehicleIssue ?? null;
@@ -702,7 +769,8 @@ export function ghostVerdict(view: PlacementView): GhostVerdict | null {
     const precise = (placement?.mode ?? chosenMode(view)) === "precise";
     if (placement) {
       const tone = placementTone({ refusal: group.refusal, placement });
-      return { tone: tone === "pending" || tone === "waiting" ? null : tone, hit: null, precise };
+      if (tone === "pending" || tone === "waiting") return { tone: null, hit: null, precise };
+      return { tone: tone === "partial" ? "warns" : tone, hit: null, precise };
     }
     return { tone: group.refusal === null ? "fits" : "refused", hit: null, precise };
   }
@@ -714,7 +782,7 @@ export function ghostVerdict(view: PlacementView): GhostVerdict | null {
     return { tone: null, hit: null, precise };
   }
   const hit = hover.placement?.accepted === false ? hover.placement.hit : null;
-  return { tone, hit: hit ? hitBox(hit) : null, precise };
+  return { tone: tone === "partial" ? "warns" : tone, hit: hit ? hitBox(hit) : null, precise };
 }
 
 function sameBox(a: WorldBox | null, b: WorldBox | null): boolean {

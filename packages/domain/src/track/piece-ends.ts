@@ -33,7 +33,7 @@ export function endYPlatesOf(yPlates: number, rise: number, connector: number): 
   return connector === RAMP_HIGH_END ? yPlates + rise : yPlates;
 }
 
-function endKey(pose: Pose16, yPlates: number, frame: number): string {
+export function trackEndKey(pose: Pose16, yPlates: number, frame: number): string {
   return `${frame}:${yPlates}:${pose.position.join(",")}`;
 }
 
@@ -48,7 +48,7 @@ export function pieceEnds(spec: TrackPieceSpec, placement: PiecePlacement): Piec
       yPlates,
       xLdu: studs.x * STUD_LDU + frame.xLdu,
       zLdu: studs.z * STUD_LDU + frame.zLdu,
-      key: endKey(pose, yPlates, frame.id),
+      key: trackEndKey(pose, yPlates, frame.id),
     };
   });
   return { [MADE_BY_PIECE_ENDS]: true, spec, placement, ends };

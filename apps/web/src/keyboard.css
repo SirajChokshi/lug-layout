@@ -482,6 +482,7 @@
   --tone: var(--status-ok);
 }
 
+.placement-chip[data-tone="partial"],
 .placement-chip[data-tone="warns"] {
   --tone: var(--status-warn);
 }
@@ -506,6 +507,11 @@
 .placement-chip-line[data-line="refusal"] {
   color: var(--status-danger);
   font-weight: var(--weight-strong);
+}
+
+.placement-chip-line[data-line="partial"],
+.placement-chip-line[data-line="miss"] {
+  color: var(--status-warn);
 }
 
 .placement-chip-line[data-line="road-issue"] {

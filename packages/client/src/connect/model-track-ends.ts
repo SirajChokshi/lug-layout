@@ -89,6 +89,7 @@ export interface TrackPartCount {
 
 export interface ModelTrackEnds {
   readonly pieces: ReadonlyArray<HeldTrackPiece>;
+  readonly pieceEnds: ReadonlyArray<TrackEnd>;
   readonly openEnds: ReadonlyArray<TrackEnd>;
   readonly runs: ReadonlyArray<TrackRun>;
   readonly uncertified: ReadonlyArray<UncertifiedPiece>;
@@ -789,6 +790,7 @@ export function modelTrackEnds(
   }));
   return {
     pieces,
+    pieceEnds: ends,
     openEnds,
     runs: trackRuns,
     uncertified,
