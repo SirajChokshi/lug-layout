@@ -54,7 +54,6 @@ async function bundleWithTiers(
         partTable: { file: "parts.json" },
         studPrimitives: [],
         compiler: {
-          file: "brick-compile.wasm",
           unofficialAllowlist: [],
           sectionVocabulary: { file: "section-vocabulary.json" },
           cavityProbe: "",

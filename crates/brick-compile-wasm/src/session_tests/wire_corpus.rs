@@ -1079,19 +1079,19 @@ fn committed_host() -> Option<String> {
 }
 
 fn refuse_a_new_host_interface_without_a_new_protocol(host: &Value) {
-    let Some(pin) = committed_host() else {
-        return;
-    };
-    let pin: Value = serde_json::from_str(&pin).expect("the host pin is JSON");
-    if pin["protocol"] != json!(wire::protocol::VERSION) {
-        return;
-    }
-    let changes = host_interface::changes(&pin, host);
+    let pin: Option<Value> =
+        committed_host().map(|text| serde_json::from_str(&text).expect("the host pin is JSON"));
+    let refused = host_interface::refused(
+        pin.as_ref(),
+        host,
+        &host_interface::COMPILER_TARGETS,
+        &host_interface::scripted(),
+        wire::protocol::VERSION,
+    );
     assert!(
-        changes.is_empty(),
-        "the compiler module's host interface changed ({}), but the compiler protocol is still {}; bump {PROTOCOL_SOURCE}, then run `{REWRITE}`",
-        changes.join("; "),
-        wire::protocol::VERSION
+        refused.is_empty(),
+        "the built compiler modules don't fit the host pin ({}): build exactly the targets in COMPILER_TARGETS, and for a new target or a changed import or export bump {PROTOCOL_SOURCE}, then run `{REWRITE}`",
+        refused.join("; ")
     );
 }
 
