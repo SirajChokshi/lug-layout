@@ -10,7 +10,10 @@ import {
   FACT_OVERLAP_SOURCE,
   FACT_ROAD_JOINED,
   FACT_ROAD_MISMATCHED,
+  FACT_NEVER_PRODUCED,
+  FACT_EXPLAINED_NEVER_PRODUCED,
   FACT_UNMAPPED_BRICKLINK,
+  FACT_UNVERIFIABLE_ELEMENTS,
   FACT_UNMAPPED_REBRICKABLE,
   FLAG_UNMEASURED,
   floorRects,
@@ -303,6 +306,9 @@ function todaysFacts(facts: Int32Array, overlapWith: string | null): PlacementFa
     roadMismatchedCells: facts[FACT_ROAD_MISMATCHED] ?? 0,
     unmappedRebrickable: facts[FACT_UNMAPPED_REBRICKABLE] ?? 0,
     unmappedBrickLink: facts[FACT_UNMAPPED_BRICKLINK] ?? 0,
+    neverProduced: facts[FACT_NEVER_PRODUCED] ?? 0,
+    explainedNeverProduced: facts[FACT_EXPLAINED_NEVER_PRODUCED] ?? 0,
+    unverifiableElements: facts[FACT_UNVERIFIABLE_ELEMENTS] ?? 0,
   };
 }
 

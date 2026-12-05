@@ -305,6 +305,8 @@ export {
   type PlanPlacement,
   type CarriedTrack,
   type ConnectionCheck,
+  type ElementsDescriber,
+  type RealElementsDescription,
   type PlateClearance,
   type PlanRegionContext,
   type PlanRuleId,
@@ -347,6 +349,9 @@ export {
 } from "./plan/seam-meetings.ts";
 export {
   FACT_CONNECTIONS,
+  FACT_NEVER_PRODUCED,
+  FACT_UNVERIFIABLE_ELEMENTS,
+  FACT_EXPLAINED_NEVER_PRODUCED,
   FACT_CUSTOM_PARTS,
   FACT_FLAGS,
   FACT_OVERLAP_SEGMENT,

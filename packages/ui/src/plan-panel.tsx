@@ -6,9 +6,11 @@ import {
   MM_PER_STUD,
   OBSTACLE_KINDS,
   UNSTATED_OBSTACLE_KIND,
+  REAL_SET_TITLE,
   buildableAsPlanned,
   cmText,
   issueTally,
+  realSetsText,
   issueTallyText,
   lduFromMm,
   placedTableCounts,
@@ -969,6 +971,11 @@ const PLAN_CHECKS = {
   overlap: { passing: "No overlaps", failing: "Overlaps" },
   roadJoin: { passing: "Roads join", failing: "Roads that don't join" },
   bomMapping: { passing: "Parts have catalog ids", failing: "Parts without catalog ids" },
+  realElements: { passing: "Real elements", failing: "Part and colour pairs never produced" },
+  realElementsUnverifiable: {
+    passing: "Real elements checked",
+    failing: "Part and colour pairs that can't be checked",
+  },
   unloaded: { passing: "Every placement loaded", failing: "Placements that couldn't be loaded" },
   trackOpenEnd: { passing: "No open track ends", failing: "Open track ends" },
   trackJoin: { passing: "Track joins exactly", failing: "Track that doesn't join exactly" },
@@ -1334,6 +1341,7 @@ function PlanChecks({
   const tally = issueTally(issues);
   const unmeasured = plans.unmeasuredCount(planId);
   const customParts = plans.customParts(planId);
+  const realSets = realSetsText(plans.realSets(planId));
   const byRule: IssuesByRule = Map.groupBy(issues, (issue) => issue.rule);
   const selected = new Set(editor.selectedPlacements().map(placementKeyText));
   const section = useRef<HTMLElement>(null);
@@ -1389,6 +1397,11 @@ function PlanChecks({
         {customParts > 0 && (
           <li className="plan-note" data-custom-parts={customParts}>
             {customParts} custom {customParts === 1 ? "part" : "parts"}, not buyable
+          </li>
+        )}
+        {realSets !== null && (
+          <li className="plan-note" data-real-sets={plans.realSets(planId).length}>
+            {REAL_SET_TITLE}: {realSets}
           </li>
         )}
       </ul>

@@ -3,6 +3,7 @@ import {
   FACT_CONNECTIONS,
   FACT_CUSTOM_PARTS,
   FACT_FLAGS,
+  FACT_NEVER_PRODUCED,
   FACT_OVERLAP_SEGMENT,
   FACT_OVERLAP_SOURCE,
   FACT_ROAD_JOINED,
@@ -10,6 +11,8 @@ import {
   FACT_STRIDE,
   FACT_UNMAPPED_BRICKLINK,
   FACT_UNMAPPED_REBRICKABLE,
+  FACT_UNVERIFIABLE_ELEMENTS,
+  FACT_EXPLAINED_NEVER_PRODUCED,
   FLAG_UNMEASURED,
   MEETING_AXIS,
   MEETING_FLOATS,
@@ -47,9 +50,12 @@ import type { IPlacementSearch, TableCellCovered } from "../connect/placement-se
 import type { Placeable } from "./placeable.ts";
 import { placeableLines } from "./placeable-lines.ts";
 import type { PlacedChunks, PlacedModel } from "./placed-chunks.ts";
+import type { ElementCounts } from "../plan/real-elements-text.ts";
 import type { TrackBridges } from "./track-bridges.ts";
 
 const NOT_PLACED = -1;
+
+export type ElementsCheck = (placeable: Placeable) => ElementCounts | null;
 
 export type TrackOverlap =
   | { readonly kind: "laid"; readonly piece: number }
@@ -161,6 +167,7 @@ export class PlanFacts {
   private unmapped = new WeakMap<Placeable, UnmappedParts>();
   private readonly customParts = new WeakMap<Placeable, number>();
   private crosswalk: Crosswalk | null = null;
+  private elements: ElementsCheck | null = null;
 
   constructor(
     private readonly placed: PlacedChunks,
@@ -187,6 +194,11 @@ export class PlanFacts {
   mapWith(crosswalk: Crosswalk): void {
     this.crosswalk = crosswalk;
     this.unmapped = new WeakMap();
+    for (const model of this.placed.models()) this.dirty.add(model);
+  }
+
+  checkElementsWith(elements: ElementsCheck): void {
+    this.elements = elements;
     for (const model of this.placed.models()) this.dirty.add(model);
   }
 
@@ -508,7 +520,8 @@ export class PlanFacts {
     const id = this.measurableIdOf(model);
     const searchable = id !== NOT_PLACED;
     const unmapped = this.unmappedOf(model.placeable);
-    facts[FACT_FLAGS] = searchable && unmapped !== null ? 0 : FLAG_UNMEASURED;
+    const elements = this.elements?.(model.placeable) ?? null;
+    facts[FACT_FLAGS] = searchable && unmapped !== null && elements !== null ? 0 : FLAG_UNMEASURED;
     let meetingsChanged = false;
     if (searchable) {
       this.walked.add(model.id);
@@ -531,6 +544,9 @@ export class PlanFacts {
     facts[FACT_UNMAPPED_REBRICKABLE] = unmapped?.rebrickable ?? 0;
     facts[FACT_UNMAPPED_BRICKLINK] = unmapped?.bricklink ?? 0;
     facts[FACT_CUSTOM_PARTS] = this.customPartsOf(model.placeable);
+    facts[FACT_NEVER_PRODUCED] = elements?.neverProduced ?? 0;
+    facts[FACT_EXPLAINED_NEVER_PRODUCED] = elements?.explained ?? 0;
+    facts[FACT_UNVERIFIABLE_ELEMENTS] = elements?.unverifiable ?? 0;
     for (let k = 0; k < FACT_STRIDE; k++) {
       if (facts[k] !== before[k]) return true;
     }
