@@ -1166,6 +1166,44 @@ it("turns my own track module held a quarter turn off onto the laid 9V end one o
   });
 }, 120_000);
 
+it("keeps my own plastic run where it's held beside a laid 9V run when its only join would turn it half way round onto ground it doesn't cover, and places it there with all four ends open", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const run = await importUserFile(
+    editor,
+    MY_PLASTIC_RUN,
+    usersBricks(MY_PLASTIC_RUN, [
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+    ]),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [400, -160], [-240, -160]);
+  const west = editor.dump().trackEnds.find((end) => end.heading === 8);
+  if (!west) throw new Error("the laid run has no west end");
+  const cursor = [nearestStud(west.xLdu) + 240, nearestStud(west.zLdu) + 160] as const;
+  await chosen(editor, run);
+  backend.aim(...cursor);
+  editor.pointerMove(0, 0);
+  const placement = (await settledHover(editor, frame))?.placement;
+  const held = {
+    at: [placement?.pose.x, placement?.pose.z],
+    rot: placement?.pose.rot,
+    trackJoins: placement?.trackJoins,
+    hint: toolHints(editor.snapshot()).detail,
+  };
+  editor.click(0, 0, 1);
+
+  expect({ held, openEnds: editor.dump().trackEnds.length }).toEqual({
+    held: {
+      at: [...cursor],
+      rot: 0,
+      trackJoins: 0,
+      hint: expect.stringMatching(/^Magnetic · 0° · /u),
+    },
+    openEnds: 4,
+  });
+}, 120_000);
+
 function heldSnap(editor: IEditor): { readonly snapped: boolean; readonly connector: number } {
   const held = editor.snapshot().track?.held;
   return { snapped: held?.snapped ?? false, connector: held?.connector ?? -1 };
@@ -10636,6 +10674,7 @@ it.each([
 );
 
 const MY_FIXED_TRACK_MODULE = "my-track-module-fixed.ldr";
+const MY_PLASTIC_RUN = "my-plastic-run.ldr";
 const MY_MILS_STRAIGHT = "my-mils-straight.ldr";
 const MY_MILS_CORNER = "my-mils-corner.ldr";
 const milsRoot = new URL("../../../test-fixtures/mils/", import.meta.url);

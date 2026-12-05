@@ -975,6 +975,15 @@ function listedAs(item: CatalogItemView): Pick<ModelImportView, "numbered"> {
   return item.numbered ? { numbered: item.numbered } : {};
 }
 
+function footprintsOverlap(a: Float64Array, b: Float64Array): boolean {
+  return (
+    (a[BOX_MAX_X] ?? 0) > (b[BOX_MIN_X] ?? 0) &&
+    (a[BOX_MIN_X] ?? 0) < (b[BOX_MAX_X] ?? 0) &&
+    (a[BOX_MAX_Z] ?? 0) > (b[BOX_MIN_Z] ?? 0) &&
+    (a[BOX_MIN_Z] ?? 0) < (b[BOX_MAX_Z] ?? 0)
+  );
+}
+
 function mainAuthor(credit: ModelCredit): string {
   const main = credit.sections.find((section) => section.name === credit.name);
   return (main ?? credit.sections[0])?.author.trim() ?? "";
@@ -2226,6 +2235,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly boxQuad = new Float64Array(QUAD_FLOATS);
   private readonly groundScratch = new Float64Array(2);
   private readonly heldStageBox = new Float64Array(BOX_FLOATS);
+  private readonly carriedHeldBox = new Float64Array(BOX_FLOATS);
+  private readonly carriedJoinBox = new Float64Array(BOX_FLOATS);
   private readonly boxedPlacements: number[] = [];
   private ghostRot = 0;
   private placeRot = 0;
@@ -5331,8 +5342,13 @@ export class Editor implements IEditor, IEditedWorld {
     const count = this.connectorSnap.aim(drawing, this.carriedConnectorsOf(carried), aim);
     const words = this.connectorSnap.candidates();
     const spot = this.carriedSpot;
+    const held = this.carriedHeldBox;
+    const joined = this.carriedJoinBox;
+    posedBoxInto(placeable.box, cursor.x, cursor.z, yPlates * PLATE_LDU, cursor.rot, held);
     for (let i = 0; i < count; i++) {
       if (!writeCandidateLatticePose(words, i, spot)) continue;
+      posedBoxInto(placeable.box, spot.x, spot.z, spot.yPlates * PLATE_LDU, spot.rot, joined);
+      if (!footprintsOverlap(joined, held)) continue;
       if (this.trackJoinAccepted(placeable, connected, spot, kept)) return this.carriedJoinAt(spot);
     }
     return null;
