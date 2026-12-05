@@ -101,7 +101,13 @@ import {
   type InputLock,
   type ModelRoots,
 } from "./fetch-ldraw.ts";
-import { readE2eImports, unpinnedLibraryPicks, type E2eImports } from "./e2e-imports.ts";
+import {
+  readE2eImports,
+  unpinnedLibraryPicks,
+  unpinnedWrittenNames,
+  writtenLibraryReferences,
+  type E2eImports,
+} from "./e2e-imports.ts";
 import { LdrawLibrary } from "./ldraw/library.ts";
 import {
   producedColors,
@@ -272,6 +278,14 @@ async function restoreModels(palette: Palette): Promise<void> {
   );
 }
 
+async function libraryListing(
+  catalog: CatalogLock,
+  source: InputLock["source"],
+): Promise<ReadonlySet<string>> {
+  const listing = await readLibraryFiles(ldrawArchivePath(catalog, catalogRoot, source), source);
+  return new Set(listing.files);
+}
+
 async function pinnedUserFiles(e2e: E2eImports): Promise<UserFile[]> {
   const files = new Map<string, UserFile>();
   for (const file of [...(await readUserFiles(repoRoot, PINNED_USER_FILES)), ...e2e.files]) {
@@ -302,6 +316,9 @@ async function fetchCommand(): Promise<void> {
   );
   const inferred = await inferredConnectors();
   const e2e = await readE2eImports(repoRoot, E2E_TESTS);
+  if (e2e.refused.length > 0) throw new Error(e2e.refused.join("\n"));
+  const catalog = await fetchCatalogSources(palette.catalogSources, catalogRoot);
+  const library = await libraryListing(catalog, palette.source);
   const { closure, connectivity } = await fetchClosure(
     palette,
     ldrawRoot,
@@ -310,7 +327,10 @@ async function fetchCommand(): Promise<void> {
     studPrimitives(await readPrimitiveTable(primitiveTablePath)),
     [inferred.cavityProbe, inferred.axleProbe],
     await pinnedUserFiles(e2e),
-    e2e.picks.map(({ part }) => `${part}.dat`),
+    [
+      ...e2e.picks.map(({ part }) => `${part}.dat`),
+      ...writtenLibraryReferences(e2e.written, library),
+    ],
   );
   const audit = await fetchAuditInputs(
     palette,
@@ -318,7 +338,6 @@ async function fetchCommand(): Promise<void> {
     connectivityRoot,
     inferred.vocabularySnaps,
   );
-  const catalog = await fetchCatalogSources(palette.catalogSources, catalogRoot);
   const lock: InputLock = { ...closure, connectivity, audit, catalog };
   await writeFile(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
   await writeAttribution(lock, palette);
@@ -421,7 +440,13 @@ async function verifyCommand(): Promise<void> {
   const problems = [
     ...(await verifyClosure(lock, ldrawRoot)),
     ...unpinnedUserFileReferences(lock, await pinnedUserFiles(e2e)),
+    ...e2e.refused,
     ...unpinnedLibraryPicks(lock, e2e.picks),
+    ...unpinnedWrittenNames(
+      lock,
+      e2e.written,
+      await libraryListing(catalogLock(lock), lock.source),
+    ),
     ...(await verifyConnectivity(
       connectivityLock(lock),
       palette.connectivitySource,
