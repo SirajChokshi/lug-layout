@@ -16,9 +16,12 @@ import { InThreadModelImporter } from "../import/in-thread-importer.test-support
 import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
-import { youngAllocatedBy } from "./young-allocation.test-support.ts";
+import {
+  allocationWindows,
+  missingMeasuringFlags,
+  type HeapAllocation,
+} from "./heap-allocation.test-support.ts";
 
-const NO_INLINING: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const WALL = "my-long-wall.ldr";
 const USERS_WALL = [
@@ -35,8 +38,8 @@ const USERS_WALL = [
 ].join("\n");
 const PAST_THE_STAGE_LDU = 300;
 const RAY_HEIGHT_LDU = 10_000;
-const WARM_UP_CALLS = 200_000;
-const WINDOW_CALLS = 100_000;
+const WINDOW_CALLS = 10_000;
+const WARM_WINDOWS = 20;
 const WINDOWS = 5;
 const NO_LOOK: LookSettings = {
   plastic: false,
@@ -81,17 +84,6 @@ class BundleDirectoryFetcher implements IAssetFetcher {
 afterEach(() => {
   vi.unstubAllGlobals();
 });
-
-function collectOrThrow(): () => void {
-  const collect = globalThis.gc;
-  const missing = NO_INLINING.filter((flag) => !process.execArgv.includes(flag));
-  if (!collect || missing.length > 0) {
-    throw new Error(
-      `run the allocation tests with ${[...missing, ...(collect ? [] : ["--expose-gc"])].join(" and ")}`,
-    );
-  }
-  return collect;
-}
 
 async function startOnTheRealBackend() {
   vi.stubGlobal("requestAnimationFrame", () => 1);
@@ -148,47 +140,41 @@ async function holdingASecondWallPastTheStage() {
   return { editor, backend, wall };
 }
 
-function bytesPerCall(call: () => void): number {
-  return Math.round(youngAllocatedBy(call).bytes / WINDOW_CALLS);
-}
-
-function warmedThenMeasured(backend: ISceneBackend, verdicts: ReadonlyArray<GhostVerdict | null>) {
-  const collect = collectOrThrow();
-  const judge = (calls: number): void => {
-    for (let call = 0; call < calls; call++) {
+function windowsChanging(
+  backend: ISceneBackend,
+  verdicts: ReadonlyArray<GhostVerdict | null>,
+): ReadonlyArray<HeapAllocation> {
+  let call = 0;
+  return allocationWindows(
+    () => {
       backend.setGhostVerdict(verdicts[call % verdicts.length] ?? null);
-    }
-  };
-  judge(WARM_UP_CALLS);
-  collect();
-  const lastWarmUp = bytesPerCall(() => judge(WINDOW_CALLS));
-  const measured: number[] = [];
-  for (let window = 0; window < WINDOWS; window++) {
-    collect();
-    measured.push(bytesPerCall(() => judge(WINDOW_CALLS)));
-  }
-  return { lastWarmUpBytesPerCall: lastWarmUp, measuredBytesPerCall: measured };
+      call++;
+    },
+    { windowCalls: WINDOW_CALLS, warmWindows: WARM_WINDOWS, windows: WINDOWS },
+  );
 }
 
-const ALLOCATES_NOTHING = {
-  lastWarmUpBytesPerCall: 0,
-  measuredBytesPerCall: Array.from({ length: WINDOWS }, () => 0),
-};
+const ALLOCATES_NOTHING: ReadonlyArray<HeapAllocation> = Array.from({ length: WINDOWS }, () => ({
+  young: 0,
+  old: 0,
+  collections: 0,
+}));
 
-it("changes the verdict on a held user's wall past the stage, refused to warned and back, with and without a hit box, whole or on a sixteenths band, repeats it and clears it, and changes it with nothing held, all without allocating once warm, with inlining off", async () => {
+it("changes the verdict on a held user's wall past the stage, refused to warned and back, with and without a hit box, whole or on a sixteenths band, repeats it and clears it, and changes it with nothing held, allocating nothing in either generation once warm, in every measured window, with inlining off", async () => {
+  expect(missingMeasuringFlags()).toEqual([]);
   const { editor, backend, wall } = await holdingASecondWallPastTheStage();
   const held = { placements: editor.snapshot().placements, holding: editor.snapshot().activeItem };
-  const alternating = warmedThenMeasured(backend, [REFUSED, WARNS]);
-  const withAHitBox = warmedThenMeasured(backend, [REFUSED_ON_THE_PLACED_WALL, WARNS, FITS]);
-  const withASixteenthsHitBox = warmedThenMeasured(backend, [
+  const alternating = windowsChanging(backend, [REFUSED, WARNS]);
+  const withAHitBox = windowsChanging(backend, [REFUSED_ON_THE_PLACED_WALL, WARNS, FITS]);
+  const withASixteenthsHitBox = windowsChanging(backend, [
     REFUSED_ON_A_SIXTEENTHS_BAND_OF_THE_PLACED_WALL,
     WARNS,
     FITS,
   ]);
-  const repeated = warmedThenMeasured(backend, [REFUSED]);
-  const clearedAndBack = warmedThenMeasured(backend, [null, WARNS]);
+  const repeated = windowsChanging(backend, [REFUSED]);
+  const clearedAndBack = windowsChanging(backend, [null, WARNS]);
   await chosen(editor, null);
-  const nothingHeld = warmedThenMeasured(backend, [REFUSED, WARNS]);
+  const nothingHeld = windowsChanging(backend, [REFUSED, WARNS]);
 
   expect({
     held,
