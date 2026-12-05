@@ -35,6 +35,7 @@ const HELD_MOVES: ReadonlyArray<readonly [number, number]> = [
 const WINDOW_CALLS = 100;
 const WARM_WINDOWS = 400;
 const WINDOWS = 20;
+const TEST_TIMEOUT_MS = 15_000;
 const NOTHING: HeapAllocation = { young: 0, old: 0, collections: 0 };
 
 async function editorWithTheLayoutModule() {
@@ -124,27 +125,31 @@ async function heldYardJoinedToALaidRun() {
   return { editor, placements };
 }
 
-it("counts the joins a held user's yard would open on every move without allocating, through the layout module, once warm, with inlining off", async () => {
-  const { editor, placements } = await heldYardJoinedToALaidRun();
-  let next = 0;
-  let opened = 0;
+it(
+  "counts the joins a held user's yard would open on every move without allocating, through the layout module, once warm, with inlining off",
+  async () => {
+    const { editor, placements } = await heldYardJoinedToALaidRun();
+    let next = 0;
+    let opened = 0;
 
-  const windows = allocationWindows(
-    () => {
-      const move = placements[next] ?? placements[0];
-      if (move) opened += editor["opensJoins"](move.held, move.placement);
-      next = next + 1 === placements.length ? 0 : next + 1;
-    },
-    { windowCalls: WINDOW_CALLS, warmWindows: WARM_WINDOWS, windows: WINDOWS },
-  );
+    const windows = allocationWindows(
+      () => {
+        const move = placements[next] ?? placements[0];
+        if (move) opened += editor["opensJoins"](move.held, move.placement);
+        next = next + 1 === placements.length ? 0 : next + 1;
+      },
+      { windowCalls: WINDOW_CALLS, warmWindows: WARM_WINDOWS, windows: WINDOWS },
+    );
 
-  expect({
-    opensPerMove: placements.map(({ opens }) => opens),
-    windows,
-    openedEveryFourth: opened > 0,
-  }).toEqual({
-    opensPerMove: [1, 1, 0, 1],
-    windows: Array.from({ length: WINDOWS }, () => NOTHING),
-    openedEveryFourth: true,
-  });
-}, 240_000);
+    expect({
+      opensPerMove: placements.map(({ opens }) => opens),
+      windows,
+      openedEveryFourth: opened > 0,
+    }).toEqual({
+      opensPerMove: [1, 1, 0, 1],
+      windows: Array.from({ length: WINDOWS }, () => NOTHING),
+      openedEveryFourth: true,
+    });
+  },
+  TEST_TIMEOUT_MS,
+);
