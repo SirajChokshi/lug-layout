@@ -62,6 +62,7 @@
         "$TURBO_ROOT$/packages/catalog/src/glb.ts",
         "$TURBO_ROOT$/packages/catalog/src/part-bundle.ts",
         "$TURBO_ROOT$/packages/catalog/src/crosswalk.ts",
+        "$TURBO_ROOT$/packages/domain/src/bom/catalog-ids.ts",
         "$TURBO_ROOT$/packages/catalog/src/thumbnail/**",
         "!$TURBO_ROOT$/packages/catalog/src/thumbnail/**/*.test.ts",
         "$TURBO_ROOT$/packages/domain/src/plan/degenerate-outline.ts",

@@ -59,6 +59,7 @@ import {
   rewrittenLines,
   type ErrataInputs,
 } from "./catalog/native-omr-errata.ts";
+import { attachRealSets, realSets, type RealSets } from "./catalog/real-sets.ts";
 import { deriveLibraryParts, type DerivedLibraryParts } from "./catalog/library-parts.ts";
 import { bomCheck } from "./catalog/bom-check.ts";
 import { attachMovedFrom, readLibraryMoves } from "./catalog/moved-parts.ts";
@@ -501,7 +502,11 @@ async function inventoryErrataCommand(check: boolean): Promise<void> {
     partCategories: await readPartCategories(catalog, catalogRoot),
     relationships: elementsAndRelationships.relationships,
     existence,
-    ...(await readInventoryTables(catalog, catalogRoot)),
+    ...(await readInventoryTables(
+      catalog,
+      catalogRoot,
+      models.map((model) => model.set),
+    )),
   });
   const replacements = rewrittenLines(
     generated.drafts.map((draft) => ({ text: draft.from, ...draft.edit })),
@@ -1082,6 +1087,7 @@ interface SharedBuild {
   readonly libraryParts: DerivedLibraryParts;
   readonly libraryFiles: LibraryFilesFile;
   readonly elementExistence: DerivedElementExistence;
+  readonly realSets: RealSets;
   readonly omrSets: DerivedOmrSets;
   readonly outlines: ReadonlyMap<string, PlanOutline>;
 }
@@ -1147,6 +1153,7 @@ async function compileLod(
   );
   await addVerifiedFacts(out, palette);
   await attachModelTrackPieces(out, shared.ldrawParts);
+  await attachRealSets(out, shared.realSets);
   await attachCrosswalk(out, shared.crosswalk);
   await attachElementExistence(out, shared.elementExistence.file);
   if (offersSearchFiles) {
@@ -1273,11 +1280,25 @@ async function bundleCommand(): Promise<void> {
     catalogSources(catalog, LIBRARY_PART_SOURCES),
   );
   reportLibraryParts(libraryParts);
+  const elementsAndRelationships = await readElementsAndRelationships(catalog, catalogRoot);
   const elementExistence = deriveElementExistence(
-    { crosswalk, inventoryColors, ...(await readElementsAndRelationships(catalog, catalogRoot)) },
+    { crosswalk, inventoryColors, ...elementsAndRelationships },
     catalogSources(catalog, ["inventory-check"]),
   );
   reportElementExistence(elementExistence);
+  const paletteSets = new Map(
+    palette.models.flatMap((model) => {
+      const set = model.origin === "omr" ? omrModelSet(model.file) : null;
+      return set === null ? [] : [[model.name, set] as const];
+    }),
+  );
+  const realSetData = realSets({
+    crosswalk,
+    ldrawParts,
+    relationships: elementsAndRelationships.relationships,
+    tables: await readInventoryTables(catalog, catalogRoot, paletteSets.values()),
+    setOf: paletteSets,
+  });
   const omrSets = deriveOmrSets(
     {
       pin: await readOmrLibrary(),
@@ -1302,6 +1323,7 @@ async function bundleCommand(): Promise<void> {
     libraryParts,
     libraryFiles,
     elementExistence,
+    realSets: realSetData,
     omrSets,
     outlines,
   };
