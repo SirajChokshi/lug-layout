@@ -411,33 +411,35 @@ async function calledIn(): Promise<ReadonlySet<string>> {
   return called;
 }
 
-let cleanest: Window | null = null;
-for (let window = 0; window < GATE_WINDOWS; window++) {
-  const sampled = await sampledWindow();
-  if (!cleanest || sampled.gated < cleanest.gated) cleanest = sampled;
-}
+const windows: Window[] = [];
+for (let window = 0; window < GATE_WINDOWS; window++) windows.push(await sampledWindow());
 const ran = await calledIn();
 const missing = MUST_RUN.filter((name) => !ran.has(name));
 if (missing.length > 0) {
   throw new Error(`${missing.join(", ")} never ran, so the gate wouldn't watch them`);
 }
-if (!cleanest) throw new Error("no window was sampled");
-const perFrame = cleanest.gated / cleanest.frames;
-const perDirty = cleanest.gated / cleanest.dirties;
 process.stdout.write(
   [
-    "| Window | Dirties | Frames | Clearance bytes per frame | Clearance bytes per dirty | Announced bytes per dirty |",
-    "|---|---|---|---|---|---|",
-    `| cleanest of ${GATE_WINDOWS} | ${cleanest.dirties} | ${cleanest.frames} | ${perFrame.toFixed(1)} | ${perDirty.toFixed(1)} | ${(cleanest.announced / cleanest.dirties).toFixed(0)} |`,
+    "| Window | Dirties | Frames | Clearance bytes | Clearance bytes per frame | Clearance bytes per dirty | Announced bytes per dirty |",
+    "|---|---|---|---|---|---|---|",
+    ...windows.map(
+      (sampled, index) =>
+        `| ${index + 1} of ${GATE_WINDOWS} | ${sampled.dirties} | ${sampled.frames} | ${sampled.gated} | ${(sampled.gated / sampled.frames).toFixed(1)} | ${(sampled.gated / sampled.dirties).toFixed(1)} | ${(sampled.announced / sampled.dirties).toFixed(0)} |`,
+    ),
     "",
-    "Clearance bytes: everything allocated under clearanceFrame, envelopeFrame and publishTrainClearance, sampled every 64 bytes by V8's heap profiler, except announceTrainClearance, which hands Plan rules and the editor snapshot a new view only when what they show changes (here twice a dirty: checking, then checked).",
+    "Clearance bytes: everything allocated under clearanceFrame, envelopeFrame and publishTrainClearance, sampled every 64 bytes by V8's heap profiler, except announceTrainClearance, which hands Plan rules and the editor snapshot a new view only when what they show changes (here twice a dirty: checking, then checked). Every window must read 0.",
     "",
   ].join("\n"),
 );
-if (cleanest.gated > 0) {
-  for (const [path, size] of cleanest.where) process.stdout.write(`${size} bytes in ${path}\n`);
+const allocating = windows.filter((sampled) => sampled.gated > 0);
+for (const [index, sampled] of windows.entries()) {
+  for (const [path, size] of sampled.where) {
+    process.stdout.write(`window ${index + 1}: ${size} bytes in ${path}\n`);
+  }
+}
+if (allocating.length > 0) {
   throw new Error(
-    `clearance frames allocate ${perFrame.toFixed(1)} bytes per frame and ${perDirty.toFixed(1)} per dirty; the gate is 0`,
+    `clearance frames allocate in ${allocating.length} of ${GATE_WINDOWS} windows (${allocating.map((sampled) => sampled.gated).join(", ")} bytes); the gate is 0 bytes in every window`,
   );
 }
 process.exit(0);
