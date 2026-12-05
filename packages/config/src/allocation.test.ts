@@ -35,6 +35,8 @@ const DEEP_CHAIN_TIER_UP_CALLS = 13_000;
 const LATE_TIER_UP_CALLS = 50_000;
 const SHRUNK_CONFIRM_CALLS = 1_000;
 const SECOND_CHANGE_CALLS = 70_000;
+const RARE_CHURN_PERIOD_CALLS = 3_000;
+const WINDOWS_OF_DIFFERENT_SIZES = 7;
 const SESSION_CONFIRM_CALLS = 300;
 const MAX_SESSION_WINDOWS = 20;
 
@@ -82,6 +84,22 @@ function allocatingFrom(onsetCall: number, moreFromCall = Number.POSITIVE_INFINI
     calls++;
     if (calls > moreFromCall) kept = [calls, calls];
     else if (calls > onsetCall) kept = [calls];
+  };
+}
+
+function keepingOneObjectEvery(period: number): () => void {
+  let calls = 0;
+  return () => {
+    calls++;
+    if (calls % period === 0) kept = [calls];
+  };
+}
+
+function neverTheSameTwice(): () => void {
+  let calls = 0;
+  return () => {
+    calls++;
+    kept = Array.from({ length: (calls % WINDOWS_OF_DIFFERENT_SIZES) + 1 }, () => calls);
   };
 }
 
@@ -288,6 +306,31 @@ it("misses a run that starts allocating only after its warm-up, settling and con
   });
 
   expect(windows).toEqual(everyWindow({ young: 0, old: 0, collections: 0 }));
+});
+
+it("refuses to measure churn rarer than its measured windows but inside its confirmation, a fresh object every 3,000 calls, at the warm-up floor and with many warm windows", () => {
+  const unconfirmed =
+    /^no settled reading of 100 calls held for 60000 more calls \(600 windows\) in \d+ rounds;/;
+
+  expect(() =>
+    allocationWindows(keepingOneObjectEvery(RARE_CHURN_PERIOD_CALLS), {
+      ...FIXED_WINDOWS,
+      warmWindows: 40,
+    }),
+  ).toThrow(unconfirmed);
+  expect(() =>
+    allocationWindows(keepingOneObjectEvery(RARE_CHURN_PERIOD_CALLS), {
+      ...FIXED_WINDOWS,
+      warmWindows: 400,
+      windows: 20,
+    }),
+  ).toThrow(unconfirmed);
+});
+
+it("refuses to measure a run whose windows never read the same five times in a row", () => {
+  expect(() => allocationWindows(neverTheSameTwice(), FIXED_WINDOWS)).toThrow(
+    /^no 5 windows of 100 calls in a row read the same within \d+ windows;/,
+  );
 });
 
 it("counts the young-generation bytes of a fresh array each call, with none old", () => {
