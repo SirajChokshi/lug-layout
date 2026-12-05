@@ -239,7 +239,7 @@ import { chosen, settledChoice } from "./editor-choice.test-support.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
 import { lineText, placementFeedback } from "./placement-feedback.ts";
-import type { PlacementHover } from "./placement-hover.ts";
+import type { PlacementHover, PlacementMode } from "./placement-hover.ts";
 import { placementModeSwitchEnabled } from "./placement-mode.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
 import { ViewCamera } from "../camera/view-camera.ts";
@@ -10894,6 +10894,11 @@ it.each([
 const MY_FIXED_TRACK_MODULE = "my-track-module-fixed.ldr";
 const MY_PLASTIC_RUN = "my-plastic-run.ldr";
 const MY_MILS_STRAIGHT = "my-mils-straight.ldr";
+const GENERATED_PINNED_MODULE = "mils-module-528882929.mpd";
+const GENERATED_HOLED_PARTNER = "mils-partner-528882929.mpd";
+const GENERATED_PARTNER_FLUSH_Z = -640;
+const GENERATED_SEAM_MATE = { x: STUD_LDU, z: GENERATED_PARTNER_FLUSH_Z, yPlates: 0, rot: 0 };
+const GENERATED_SEAM_MATE_JOINTS = 2;
 const MY_MILS_CORNER = "my-mils-corner.ldr";
 const milsRoot = new URL("../../../test-fixtures/mils/", import.meta.url);
 
@@ -11270,6 +11275,539 @@ it("names a library part from outside the bundle by its own LDraw title: in the 
 function cornerAcrossTheSeam(moves: string): string {
   return `Track carried by my-mils-corner.ldr at stud 80, 16 stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. ${moves}`;
 }
+
+it("snaps a held generated MILS partner, from 3 and from 4 studs along its pinned module's seam and from 1 and 2 studs pressed into the module at 3 along, to the nearest seam mate on the table, 1 stud along with 2 pins seated, never to the pose 3 plates up where 1 pin seats though it's nearer in space", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const pinned = await milsModule(editor, GENERATED_PINNED_MODULE);
+  const partner = await milsModule(editor, GENERATED_HOLED_PARTNER);
+  const placed = await placer(editor, backend)(pinned, 0, 0);
+  editor.setPlacementMode("assist");
+  await chosen(editor, partner);
+  const snapFrom = async (studsAlong: number, studsIn = 0) => {
+    backend.aim(studsAlong * STUD_LDU, GENERATED_PARTNER_FLUSH_Z + studsIn * STUD_LDU);
+    editor.pointerMove(0, 0);
+    const placement = (await settledHover(editor, frame))?.placement;
+    return {
+      pose: placement?.pose,
+      accepted: placement?.accepted,
+      joints: placement?.joints,
+      reach: placement?.assistNeighbourhood.ldu,
+    };
+  };
+  const snapped = {
+    pose: GENERATED_SEAM_MATE,
+    accepted: true,
+    joints: GENERATED_SEAM_MATE_JOINTS,
+    reach: 3 * STUD_LDU,
+  };
+
+  expect({
+    placed: placed.refusedClicks,
+    threeAlong: await snapFrom(3),
+    fourAlong: await snapFrom(4),
+    oneInThreeAlong: await snapFrom(3, 1),
+    twoInThreeAlong: await snapFrom(3, 2),
+  }).toEqual({
+    placed: 0,
+    threeAlong: snapped,
+    fourAlong: snapped,
+    oneInThreeAlong: snapped,
+    twoInThreeAlong: snapped,
+  });
+}, 240_000);
+
+const MY_PLATE = "my-plate.ldr";
+const MY_PLATE_AT = 80;
+const JUST_PAST_THE_FRONT_EDGE_LDU = 2;
+
+async function aimedHover(
+  editor: IEditor,
+  backend: AimedBackend,
+  frame: () => Promise<void>,
+  mode: PlacementMode,
+  x: number,
+  z: number,
+) {
+  editor.setPlacementMode(mode);
+  backend.aim(x, z);
+  editor.pointerMove(0, 0);
+  const placement = (await settledHover(editor, frame))?.placement;
+  return {
+    pose: placement?.pose,
+    accepted: placement?.accepted,
+    joints: placement?.joints,
+    hits: placement?.hit !== null,
+  };
+}
+
+it("stacks a user's held plate on the copy its aim is refused against: aimed just past the placed copy's front edge, at the table, it would overlap that copy, so assist takes the real mate nearest in space, one plate up over the aim, not a table mate a stud away", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const plate = await importUserFile(
+    editor,
+    MY_PLATE,
+    usersBricks(MY_PLATE, ["1 15 0 -8 0 1 0 0 0 1 0 0 0 1 3023.dat"]),
+  );
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  await place(plate, MY_PLATE_AT, 0);
+  await chosen(editor, plate);
+  const hoverIn = (mode: PlacementMode, z: number) =>
+    aimedHover(editor, backend, frame, mode, MY_PLATE_AT, z);
+
+  expect({
+    preciseAtTheAim: await hoverIn("precise", JUST_PAST_THE_FRONT_EDGE_LDU),
+    preciseOneStudInFront: await hoverIn("precise", STUD_LDU),
+    assistAtTheAim: await hoverIn("assist", JUST_PAST_THE_FRONT_EDGE_LDU),
+  }).toEqual({
+    preciseAtTheAim: {
+      pose: { x: MY_PLATE_AT, z: 0, yPlates: 0, rot: 0 },
+      accepted: false,
+      joints: 2,
+      hits: true,
+    },
+    preciseOneStudInFront: {
+      pose: { x: MY_PLATE_AT, z: STUD_LDU, yPlates: 0, rot: 0 },
+      accepted: true,
+      joints: 2,
+      hits: false,
+    },
+    assistAtTheAim: {
+      pose: { x: MY_PLATE_AT, z: 0, yPlates: 1, rot: 0 },
+      accepted: true,
+      joints: 2,
+      hits: false,
+    },
+  });
+}, 240_000);
+
+const MY_TWO_PLATES = "my-two-plate-stack.ldr";
+const MY_JUMPER = "my-jumper.ldr";
+const MY_TWO_JUMPERS = "my-two-jumper-stack.ldr";
+const JUMPER = "15573.dat";
+
+it("stacks a user's held plate or jumper two plates up on a user's two-high stack of the same part its aim is refused against, where the held part overlaps only the stack's bottom part, whose studs the top part covers: the stack's own top studs set the level", async () => {
+  const stackOnto = async (heldFile: string, heldPart: string, stackFile: string) => {
+    const { editor, backend, frame } = await startMilsEditor();
+    const stack = await importUserFile(
+      editor,
+      stackFile,
+      usersBricks(stackFile, [
+        `1 15 0 -8 0 1 0 0 0 1 0 0 0 1 ${heldPart}`,
+        `1 4 0 -16 0 1 0 0 0 1 0 0 0 1 ${heldPart}`,
+      ]),
+    );
+    const held = await importUserFile(
+      editor,
+      heldFile,
+      usersBricks(heldFile, [`1 14 0 -8 0 1 0 0 0 1 0 0 0 1 ${heldPart}`]),
+    );
+    const place = placer(editor, backend);
+    await place(BASEPLATE, 0, 0);
+    await place(stack, MY_PLATE_AT, 0);
+    await chosen(editor, held);
+    return aimedHover(editor, backend, frame, "assist", MY_PLATE_AT, JUST_PAST_THE_FRONT_EDGE_LDU);
+  };
+
+  expect({
+    plate: await stackOnto(MY_PLATE, "3023.dat", MY_TWO_PLATES),
+    jumper: await stackOnto(MY_JUMPER, JUMPER, MY_TWO_JUMPERS),
+  }).toEqual({
+    plate: {
+      pose: { x: MY_PLATE_AT, z: 0, yPlates: 2, rot: 0 },
+      accepted: true,
+      joints: 2,
+      hits: false,
+    },
+    jumper: {
+      pose: { x: MY_PLATE_AT, z: 0, yPlates: 2, rot: 0 },
+      accepted: true,
+      joints: 1,
+      hits: false,
+    },
+  });
+}, 240_000);
+
+const MY_STACK = "my-stack.ldr";
+const MY_STACKS_PLATE = "1 15 0 -8 0 1 0 0 0 1 0 0 0 1 3023.dat";
+const MY_STACKS_BRICK = "1 4 0 -32 0 1 0 0 0 1 0 0 0 1 3004.dat";
+const MY_BRICK = "my-brick.ldr";
+
+it("takes the table mate a stud behind a user's brick-on-a-plate stack its aim is refused against, whichever of the stack's parts comes first in its file, rather than stacking 4 plates up on it", async () => {
+  const snapAgainst = async (parts: ReadonlyArray<string>) => {
+    const { editor, backend, frame } = await startMilsEditor();
+    const stack = await importUserFile(editor, MY_STACK, usersBricks(MY_STACK, parts));
+    const brick = await importUserFile(
+      editor,
+      MY_BRICK,
+      usersBricks(MY_BRICK, ["1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3004.dat"]),
+    );
+    const place = placer(editor, backend);
+    await place(BASEPLATE, 0, 0);
+    await place(stack, MY_PLATE_AT, 0);
+    await chosen(editor, brick);
+    const hoverIn = (mode: PlacementMode) =>
+      aimedHover(editor, backend, frame, mode, MY_PLATE_AT, JUST_PAST_THE_FRONT_EDGE_LDU);
+    const refused = (await hoverIn("precise")).accepted === false;
+    const { pose, accepted, joints } = await hoverIn("assist");
+    return { refused, pose, accepted, joints };
+  };
+  const tableMate = {
+    refused: true,
+    pose: { x: MY_PLATE_AT, z: -STUD_LDU, yPlates: 0, rot: 0 },
+    accepted: true,
+    joints: 2,
+  };
+
+  expect({
+    plateFirst: await snapAgainst([MY_STACKS_PLATE, MY_STACKS_BRICK]),
+    brickFirst: await snapAgainst([MY_STACKS_BRICK, MY_STACKS_PLATE]),
+  }).toEqual({ plateFirst: tableMate, brickFirst: tableMate });
+}, 240_000);
+
+const MY_STEP = "my-brick-and-plate-step.ldr";
+const MY_STEPS_PLATE_AT = MY_PLATE_AT + STUD_LDU;
+
+it("stacks a user's held plate one plate up on the plate end of a user's brick-and-plate step its aim is refused against: the stud tops of the step's second part, not its first, set the level, and the stack is nearer than a table mate", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const step = await importUserFile(
+    editor,
+    MY_STEP,
+    usersBricks(MY_STEP, [
+      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3004.dat",
+      "1 15 40 -8 0 1 0 0 0 1 0 0 0 1 3023.dat",
+    ]),
+  );
+  const plate = await importUserFile(
+    editor,
+    MY_PLATE,
+    usersBricks(MY_PLATE, ["1 15 0 -8 0 1 0 0 0 1 0 0 0 1 3023.dat"]),
+  );
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  await place(step, MY_PLATE_AT, 0);
+  await chosen(editor, plate);
+
+  expect(
+    await aimedHover(
+      editor,
+      backend,
+      frame,
+      "assist",
+      MY_STEPS_PLATE_AT,
+      JUST_PAST_THE_FRONT_EDGE_LDU,
+    ),
+  ).toEqual({
+    pose: { x: MY_STEPS_PLATE_AT, z: 0, yPlates: 1, rot: 0 },
+    accepted: true,
+    joints: 2,
+    hits: false,
+  });
+}, 240_000);
+
+const MY_PLACED_BRICK = "my-placed-brick.ldr";
+
+it("takes the table mate a stud behind a user's single brick its aim is refused against rather than stacking 3 plates up on it", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const placedBrick = await importUserFile(
+    editor,
+    MY_PLACED_BRICK,
+    usersBricks(MY_PLACED_BRICK, ["1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3004.dat"]),
+  );
+  const held = await importUserFile(
+    editor,
+    MY_BRICK,
+    usersBricks(MY_BRICK, ["1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3004.dat"]),
+  );
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  await place(placedBrick, MY_PLATE_AT, 0);
+  await chosen(editor, held);
+
+  expect(
+    await aimedHover(editor, backend, frame, "assist", MY_PLATE_AT, JUST_PAST_THE_FRONT_EDGE_LDU),
+  ).toEqual({
+    pose: { x: MY_PLATE_AT, z: -STUD_LDU, yPlates: 0, rot: 0 },
+    accepted: true,
+    joints: 2,
+    hits: false,
+  });
+}, 240_000);
+
+const MY_LEDGE = "my-tile-and-plate-ledge.ldr";
+const MY_LEDGE_AT = 80;
+const MY_ONE_BY_ONE = "my-one-by-one-plate.ldr";
+
+it("ranks an unsupported aim from the level aimed at: a user's held 1 x 1 plate aimed onto the far cell of a user's 2 x 2 tile, where it overlaps nothing and nothing holds it, takes the stud mate on the tile's level 2 studs along, on the plate beside the tile, not a table mate a stud off the tile that's nearer in space", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const ledge = await importUserFile(
+    editor,
+    MY_LEDGE,
+    usersBricks(MY_LEDGE, [
+      "1 15 0 -8 0 1 0 0 0 1 0 0 0 1 3068b.dat",
+      "1 15 40 -8 0 1 0 0 0 1 0 0 0 1 3022.dat",
+    ]),
+  );
+  const held = await importUserFile(
+    editor,
+    MY_ONE_BY_ONE,
+    usersBricks(MY_ONE_BY_ONE, ["1 14 0 -8 0 1 0 0 0 1 0 0 0 1 3024.dat"]),
+  );
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  await place(ledge, MY_LEDGE_AT, 0);
+  await chosen(editor, held);
+  const tilesFarCellX = MY_LEDGE_AT - 1.5 * STUD_LDU;
+  const tilesFarCellZ = -STUD_LDU / 2;
+  const hoverIn = (mode: PlacementMode) =>
+    aimedHover(editor, backend, frame, mode, tilesFarCellX, tilesFarCellZ);
+
+  expect({
+    preciseAtTheAim: await hoverIn("precise"),
+    assistAtTheAim: await hoverIn("assist"),
+  }).toEqual({
+    preciseAtTheAim: {
+      pose: { x: MY_LEDGE_AT - STUD_LDU, z: 0, yPlates: 1, rot: 0 },
+      accepted: false,
+      joints: 0,
+      hits: false,
+    },
+    assistAtTheAim: {
+      pose: { x: MY_LEDGE_AT + STUD_LDU, z: 0, yPlates: 1, rot: 0 },
+      accepted: true,
+      joints: 1,
+      hits: false,
+    },
+  });
+}, 240_000);
+
+const MY_TALL_BRICK = "my-one-by-one-by-five.ldr";
+const MY_TALL_BRICK_AT = 80;
+const MY_SHELF = "my-shelf-plate.ldr";
+
+it("takes the table mate a stud beside the aim when a user's held 1 x 1 plate is aimed at the table against a user's 1 x 1 x 5 brick, rather than the top of a user's 1 x 1 plate 2 studs away", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const tall = await importUserFile(
+    editor,
+    MY_TALL_BRICK,
+    usersBricks(MY_TALL_BRICK, ["1 15 0 -120 0 1 0 0 0 1 0 0 0 1 2453b.dat"]),
+  );
+  const shelf = await importUserFile(
+    editor,
+    MY_SHELF,
+    usersBricks(MY_SHELF, ["1 4 0 -8 0 1 0 0 0 1 0 0 0 1 3024.dat"]),
+  );
+  const held = await importUserFile(
+    editor,
+    MY_ONE_BY_ONE,
+    usersBricks(MY_ONE_BY_ONE, ["1 14 0 -8 0 1 0 0 0 1 0 0 0 1 3024.dat"]),
+  );
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  await place(tall, MY_TALL_BRICK_AT, 0);
+  await place(shelf, MY_TALL_BRICK_AT + 2 * STUD_LDU, 0);
+  await chosen(editor, held);
+  const hoverIn = (mode: PlacementMode) =>
+    aimedHover(
+      editor,
+      backend,
+      frame,
+      mode,
+      MY_TALL_BRICK_AT - STUD_LDU / 2,
+      JUST_PAST_THE_FRONT_EDGE_LDU,
+    );
+
+  expect({
+    preciseAtTheAim: await hoverIn("precise"),
+    assistAtTheAim: await hoverIn("assist"),
+  }).toEqual({
+    preciseAtTheAim: {
+      pose: { x: MY_TALL_BRICK_AT, z: 0, yPlates: 0, rot: 0 },
+      accepted: false,
+      joints: 1,
+      hits: true,
+    },
+    assistAtTheAim: {
+      pose: { x: MY_TALL_BRICK_AT - STUD_LDU, z: 0, yPlates: 0, rot: 0 },
+      accepted: true,
+      joints: 1,
+      hits: false,
+    },
+  });
+}, 240_000);
+
+const MY_AWNING = "my-awning.ldr";
+const MY_POST = "my-post.ldr";
+const MY_POST_AT = 80;
+
+it("takes the table mate a stud beside the aim when a user's held 1 x 1 brick with a 1 x 2 plate overhanging its front is aimed so only the overhang runs into a user's post a brick and a plate high, rather than lifting the whole model onto the post", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const post = await importUserFile(
+    editor,
+    MY_POST,
+    usersBricks(MY_POST, [
+      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3005.dat",
+      "1 4 0 -32 0 1 0 0 0 1 0 0 0 1 3024.dat",
+    ]),
+  );
+  const awning = await importUserFile(
+    editor,
+    MY_AWNING,
+    usersBricks(MY_AWNING, [
+      "1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3005.dat",
+      "1 14 0 -32 10 0 0 1 0 1 0 -1 0 0 3023.dat",
+    ]),
+  );
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  await place(post, MY_POST_AT, 0);
+  await chosen(editor, awning);
+  const hoverIn = (mode: PlacementMode) =>
+    aimedHover(editor, backend, frame, mode, MY_POST_AT - STUD_LDU / 2, STUD_LDU / 2);
+  const preciseAtTheAim = await hoverIn("precise");
+  const hit = editor.snapshot().hover?.placement?.hit;
+
+  expect({
+    preciseAtTheAim,
+    overlap: hit && {
+      part: hit.part,
+      heldBottomLdu: hit.heldBottomLdu,
+      placedTopLdu: hit.placedTopLdu,
+    },
+    assistAtTheAim: await hoverIn("assist"),
+  }).toEqual({
+    preciseAtTheAim: {
+      pose: { x: MY_POST_AT, z: STUD_LDU, yPlates: 0, rot: 0 },
+      accepted: false,
+      joints: 1,
+      hits: true,
+    },
+    overlap: { part: "ldraw:3024", heldBottomLdu: BRICK_LDU, placedTopLdu: BRICK_LDU + PLATE_LDU },
+    assistAtTheAim: {
+      pose: { x: MY_POST_AT - STUD_LDU, z: STUD_LDU, yPlates: 0, rot: 0 },
+      accepted: true,
+      joints: 1,
+      hits: false,
+    },
+  });
+}, 240_000);
+
+const MY_PINNED_BRICK = "my-pinned-technic-brick.ldr";
+const MY_PINNED_BRICK_AT = 80;
+const OFF_THE_PINS_AXIS_LDU = 12;
+
+it("takes the table mate a stud along when a user's held 1 x 2 brick is aimed at the table beside a user's Technic brick so only the pin sticking out of its hole pokes into the held brick's side, rather than stacking on the Technic brick", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const pinned = await importUserFile(
+    editor,
+    MY_PINNED_BRICK,
+    usersBricks(MY_PINNED_BRICK, [
+      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3700.dat",
+      "1 0 0 -14 10 0 0 -1 0 1 0 1 0 0 2780.dat",
+    ]),
+  );
+  const brick = await importUserFile(
+    editor,
+    MY_BRICK,
+    usersBricks(MY_BRICK, ["1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3004.dat"]),
+  );
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  await place(pinned, MY_PINNED_BRICK_AT, 0);
+  await chosen(editor, brick);
+  const hoverIn = (mode: PlacementMode) =>
+    aimedHover(
+      editor,
+      backend,
+      frame,
+      mode,
+      MY_PINNED_BRICK_AT - OFF_THE_PINS_AXIS_LDU,
+      -1.5 * STUD_LDU,
+    );
+  const preciseAtTheAim = await hoverIn("precise");
+  const hit = editor.snapshot().hover?.placement?.hit;
+
+  expect({
+    preciseAtTheAim,
+    overlap: hit && {
+      part: hit.part,
+      heldBottomLdu: hit.heldBottomLdu,
+      startsAboveTheHeldBottom: hit.placedBottomLdu > hit.heldBottomLdu,
+    },
+    assistAtTheAim: await hoverIn("assist"),
+  }).toEqual({
+    preciseAtTheAim: {
+      pose: { x: MY_PINNED_BRICK_AT - STUD_LDU, z: -STUD_LDU, yPlates: 0, rot: 0 },
+      accepted: false,
+      joints: 2,
+      hits: true,
+    },
+    overlap: { part: "ldraw:2780", heldBottomLdu: 0, startsAboveTheHeldBottom: true },
+    assistAtTheAim: {
+      pose: { x: MY_PINNED_BRICK_AT - 2 * STUD_LDU, z: -STUD_LDU, yPlates: 0, rot: 0 },
+      accepted: true,
+      joints: 2,
+      hits: false,
+    },
+  });
+}, 240_000);
+
+it("takes the table mate a stud along when a user's held brick on its own plate is aimed at the table beside a user's Technic brick so only its pin pokes into the held model, from just below the held brick's bottom, rather than rising to a user's plate a level up 2 studs away", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const pinned = await importUserFile(
+    editor,
+    MY_PINNED_BRICK,
+    usersBricks(MY_PINNED_BRICK, [
+      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3700.dat",
+      "1 0 0 -14 10 0 0 -1 0 1 0 1 0 0 2780.dat",
+    ]),
+  );
+  const shelf = await importUserFile(
+    editor,
+    MY_PLATE,
+    usersBricks(MY_PLATE, ["1 15 0 -8 0 1 0 0 0 1 0 0 0 1 3023.dat"]),
+  );
+  const stack = await importUserFile(
+    editor,
+    MY_STACK,
+    usersBricks(MY_STACK, [MY_STACKS_PLATE, MY_STACKS_BRICK]),
+  );
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  await place(pinned, MY_PINNED_BRICK_AT, 0);
+  await place(shelf, MY_PINNED_BRICK_AT - STUD_LDU, -3 * STUD_LDU);
+  await chosen(editor, stack);
+  const hoverIn = (mode: PlacementMode) =>
+    aimedHover(
+      editor,
+      backend,
+      frame,
+      mode,
+      MY_PINNED_BRICK_AT - OFF_THE_PINS_AXIS_LDU,
+      -1.5 * STUD_LDU,
+    );
+  const preciseAtTheAim = await hoverIn("precise");
+  const hit = editor.snapshot().hover?.placement?.hit;
+
+  expect({
+    preciseAtTheAim,
+    overlap: hit?.part,
+    assistAtTheAim: await hoverIn("assist"),
+  }).toEqual({
+    preciseAtTheAim: {
+      pose: { x: MY_PINNED_BRICK_AT - STUD_LDU, z: -STUD_LDU, yPlates: 0, rot: 0 },
+      accepted: false,
+      joints: 2,
+      hits: true,
+    },
+    overlap: "ldraw:2780",
+    assistAtTheAim: {
+      pose: { x: MY_PINNED_BRICK_AT - 2 * STUD_LDU, z: -STUD_LDU, yPlates: 0, rot: 0 },
+      accepted: true,
+      joints: 2,
+      hits: false,
+    },
+  });
+}, 240_000);
 
 it("offers no seam move that would pull a pinned model's pins out: my MILS corner across a seam gets its move alone, none while my own module is pinned to it, and the move again once that module is lifted", async () => {
   const { editor, backend, container, frame } = await startMilsEditor();
