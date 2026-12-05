@@ -16208,7 +16208,7 @@ it("keeps a laid straight joined to the run it came from when it's dragged a stu
 
 const ASSIST_MOVE_STEPS = 24;
 const ASSIST_FAR_STUDS = 120;
-const ASSIST_SWEEPS = 3;
+const ASSIST_CHECKED_SWEEPS = 16;
 
 it("asks the placement search and the track ends the same assist question on every pointer move, holding a user's crane yard over a laid run it can join and away from it, building nothing per move", async () => {
   const exemptPerDuring = new Map<unknown, Set<unknown>>();
@@ -16292,6 +16292,8 @@ it("asks the placement search and the track ends the same assist question on eve
     }
   };
   const nearTheRun = () => sweepAt(nearAim.x, nearAim.z);
+  const awayFromIt = () =>
+    sweepAt(runEnd + ASSIST_FAR_STUDS * STUD, east.zLdu + ASSIST_FAR_STUDS * STUD);
   const tally = () => ({
     windows: seen.windows.size,
     poses: seen.poses.size,
@@ -16300,10 +16302,10 @@ it("asks the placement search and the track ends the same assist question on eve
   nearTheRun();
   const pasteHeld = editor.snapshot().gesture?.kind === "paste";
   const afterFirstSweep = tally();
-  nearTheRun();
-  const afterSecondNearSweep = tally();
-  sweepAt(runEnd + ASSIST_FAR_STUDS * STUD, east.zLdu + ASSIST_FAR_STUDS * STUD);
-  const moves = ASSIST_SWEEPS * (ASSIST_MOVE_STEPS + 1);
+  for (let sweep = 0; sweep < ASSIST_CHECKED_SWEEPS; sweep++) nearTheRun();
+  const afterNearSweeps = tally();
+  for (let sweep = 0; sweep < ASSIST_CHECKED_SWEEPS; sweep++) awayFromIt();
+  const moves = (1 + 2 * ASSIST_CHECKED_SWEEPS) * (ASSIST_MOVE_STEPS + 1);
   const joinSearches = [...movesPerDuring.values()].reduce((most, n) => Math.max(most, n), 0);
   const asked = [...movesPerDuring].find(([, n]) => n === joinSearches)?.[0];
   const everyMove = [...movesPerDuring].filter(([, n]) => n >= moves).map(([during]) => during);
@@ -16316,13 +16318,12 @@ it("asks the placement search and the track ends the same assist question on eve
   expect({
     joinSearchesInOneCallback: joinSearches >= moves,
     exemptSetsItSaw: exemptPerDuring.get(asked)?.size,
-    windowsNewNearTheRunAgain: afterSecondNearSweep.windows - afterFirstSweep.windows,
-    posesNewNearTheRunAgain: afterSecondNearSweep.poses - afterFirstSweep.poses,
+    windowsNewNearTheRunAgain: afterNearSweeps.windows - afterFirstSweep.windows,
+    posesNewNearTheRunAgain: afterNearSweeps.poses - afterFirstSweep.poses,
     countedMoreNearTheRunThanAwayFromIt:
-      countedBetween(afterFirstSweep, afterSecondNearSweep) >
-      countedBetween(afterSecondNearSweep, tally()),
-    windowsNewAwayFromIt: seen.windows.size - afterSecondNearSweep.windows,
-    posesNewAwayFromIt: seen.poses.size - afterSecondNearSweep.poses,
+      countedBetween(afterFirstSweep, afterNearSweeps) > countedBetween(afterNearSweeps, tally()),
+    windowsNewAwayFromIt: seen.windows.size - afterNearSweeps.windows,
+    posesNewAwayFromIt: seen.poses.size - afterNearSweeps.poses,
     proposedEveryMove: seen.proposals >= moves,
     pasteHeld,
   }).toEqual({

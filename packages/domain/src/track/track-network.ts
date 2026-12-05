@@ -291,6 +291,7 @@ export class TrackNetwork implements TrackNetworkIndex {
   private memberSlotsUsed = 0;
   private readonly freeMembers = new Int32Array(POOLED_MEMBER_ENDS + 1).fill(NONE);
   private memberTotal = 0;
+  private readonly recordMember: Array<NetworkMember | undefined> = [];
   private heldEnds: ReadonlyArray<NetworkHeldEnd> = [];
   private heldTurned: Int32Array = new Int32Array(0);
   private heldHeading: Uint8Array = new Uint8Array(0);
@@ -322,6 +323,7 @@ export class TrackNetwork implements TrackNetworkIndex {
     this.free = NONE;
     this.memberAt.clear();
     this.ownerHead.clear();
+    this.recordMember.length = 0;
     this.memberSlotsUsed = 0;
     this.freeMembers.fill(NONE);
     this.memberTotal = 0;
@@ -333,14 +335,25 @@ export class TrackNetwork implements TrackNetworkIndex {
 
   insert(member: NetworkMember): void {
     const { owner, piece, instance, frame, yPlates, ends } = member;
-    checkNetworkId(owner, "owner");
-    checkNetworkId(piece, "piece");
-    checkNetworkId(instance, "instance");
-    checkNetworkId(frame, "frame");
-    checkNetworkWord(yPlates, "height");
-    if (this.recordOf(owner, piece) !== MISSING) {
+    const ownerWord = owner | 0;
+    const instanceWord = instance | 0;
+    const reserved = this.recordOf(ownerWord, piece);
+    const known = reserved !== MISSING && this.recordMember[reserved] === member;
+    if (!known) {
+      checkNetworkId(owner, "owner");
+      checkNetworkId(piece, "piece");
+      checkNetworkId(instance, "instance");
+      checkNetworkId(frame, "frame");
+      checkNetworkWord(yPlates, "height");
+    }
+    if (reserved !== MISSING && this.memberSlots[reserved + LIVE_AT] === 1) {
       throw new RangeError(`track network member ${owner}:${piece} is already a member`);
     }
+    if (known) {
+      this.relink(reserved, ownerWord, piece, instanceWord);
+      return;
+    }
+    if (reserved !== MISSING) this.dropRecord(reserved, ownerWord);
     const poses = composesInWords(member) ? null : memberEnds(member);
     if (!poses) this.composePiece(member);
     const record = this.memberRecord(ends.length);
@@ -352,39 +365,70 @@ export class TrackNetwork implements TrackNetworkIndex {
       if (pose) slot = this.endSlot(pose, plates, frame);
       else if (this.writeEndKey(local, plates, frame)) slot = this.slot();
       else slot = this.endSlot(composedEnd(member, local), plates, frame);
-      const holder = this.allocate();
-      this.holderOwner[holder] = owner | 0;
-      this.holderPiece[holder] = piece;
-      this.holderEnd[holder] = end;
-      this.holderInstance[holder] = instance | 0;
-      this.holderNext[holder] = this.slotHead[slot] ?? NONE;
-      this.slotHead[slot] = holder;
-      this.slotCount[slot] = (this.slotCount[slot] ?? 0) + 1;
+      this.linkHolder(slot, ownerWord, piece, end, instanceWord);
       this.memberSlots[record + MEMBER_HEADER + end] = slot;
     }
-    this.chain(record, owner, piece);
+    this.chain(record, ownerWord, piece);
+    this.recordMember[record] = member;
     this.memberTotal++;
   }
 
   remove(owner: number, piece: number): void {
-    const record = this.recordOf(owner, piece);
-    if (record === MISSING) {
+    const ownerWord = owner | 0;
+    const record = this.recordOf(ownerWord, piece);
+    if (record === MISSING || this.memberSlots[record + LIVE_AT] !== 1) {
       throw new RangeError(`track network member ${owner}:${piece} is not a member`);
     }
-    this.removeRecord(record, owner, piece);
+    this.unlinkRecord(record, ownerWord, piece);
   }
 
   removeOwner(owner: number): number {
-    this.ownerKey[0] = owner | 0;
+    const ownerWord = owner | 0;
+    this.ownerKey[0] = ownerWord;
     let record = this.ownerHead.get(this.ownerKey);
     let removed = 0;
     while (record !== MISSING) {
       const next = this.memberSlots[record + NEXT_AT] ?? NONE;
-      this.removeRecord(record, owner, (this.memberSlots[record + PIECE_AT] ?? 0) >>> 0);
-      removed++;
+      if (this.memberSlots[record + LIVE_AT] === 1) {
+        this.unlinkRecord(record, ownerWord, (this.memberSlots[record + PIECE_AT] ?? 0) >>> 0);
+        removed++;
+      }
+      this.dropRecord(record, ownerWord);
       record = next;
     }
     return removed;
+  }
+
+  private relink(record: number, owner: number, piece: number, instance: number): void {
+    const ends = this.memberSlots[record + ENDS_AT] ?? 0;
+    for (let end = 0; end < ends; end++) {
+      this.linkHolder(
+        this.memberSlots[record + MEMBER_HEADER + end] ?? 0,
+        owner,
+        piece,
+        end,
+        instance,
+      );
+    }
+    this.memberSlots[record + LIVE_AT] = 1;
+    this.memberTotal++;
+  }
+
+  private linkHolder(
+    slot: number,
+    owner: number,
+    piece: number,
+    end: number,
+    instance: number,
+  ): void {
+    const holder = this.allocate();
+    this.holderOwner[holder] = owner | 0;
+    this.holderPiece[holder] = piece;
+    this.holderEnd[holder] = end;
+    this.holderInstance[holder] = instance | 0;
+    this.holderNext[holder] = this.slotHead[slot] ?? NONE;
+    this.slotHead[slot] = holder;
+    this.slotCount[slot] = (this.slotCount[slot] ?? 0) + 1;
   }
 
   private recordOf(owner: number, piece: number): number {
@@ -409,7 +453,7 @@ export class TrackNetwork implements TrackNetworkIndex {
     this.memberAt.set(this.memberKey, record);
   }
 
-  private removeRecord(record: number, owner: number, piece: number): void {
+  private unlinkRecord(record: number, owner: number, piece: number): void {
     const slots = this.memberSlots;
     const ends = slots[record + ENDS_AT] ?? 0;
     for (let end = 0; end < ends; end++) {
@@ -417,6 +461,12 @@ export class TrackNetwork implements TrackNetworkIndex {
       this.unlink(slot, owner, piece, end);
       this.slotCount[slot] = (this.slotCount[slot] ?? 0) - 1;
     }
+    slots[record + LIVE_AT] = 0;
+    this.memberTotal--;
+  }
+
+  private dropRecord(record: number, owner: number): void {
+    const slots = this.memberSlots;
     const next = slots[record + NEXT_AT] ?? NONE;
     const previous = slots[record + PREVIOUS_AT] ?? NONE;
     if (previous === NONE) {
@@ -424,12 +474,11 @@ export class TrackNetwork implements TrackNetworkIndex {
       this.ownerHead.set(this.ownerKey, next);
     } else slots[previous + NEXT_AT] = next;
     if (next !== NONE) slots[next + PREVIOUS_AT] = previous;
-    slots[record + LIVE_AT] = 0;
     this.memberKey[0] = owner | 0;
-    this.memberKey[1] = piece | 0;
+    this.memberKey[1] = slots[record + PIECE_AT] ?? 0;
     this.memberAt.set(this.memberKey, MISSING);
+    this.recordMember[record] = undefined;
     this.freeMember(record);
-    this.memberTotal--;
   }
 
   private composePiece(member: NetworkMember): void {
@@ -643,7 +692,12 @@ export class TrackNetwork implements TrackNetworkIndex {
 
   private slotOf(owner: number, piece: number, end: number): number {
     const record = this.recordOf(owner, piece);
-    if (record === MISSING || end < 0 || end >= (this.memberSlots[record + ENDS_AT] ?? 0)) {
+    if (
+      record === MISSING ||
+      this.memberSlots[record + LIVE_AT] !== 1 ||
+      end < 0 ||
+      end >= (this.memberSlots[record + ENDS_AT] ?? 0)
+    ) {
       return NONE;
     }
     return this.memberSlots[record + MEMBER_HEADER + end] ?? NONE;
