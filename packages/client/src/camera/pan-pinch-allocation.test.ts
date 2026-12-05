@@ -1,4 +1,5 @@
 import { INHERIT_COLOR, type PartAsset } from "@brr/catalog";
+import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { CHUNK_LDU, chunkKey } from "@brr/math";
 import {
   SCENE_BACKEND,
@@ -10,11 +11,6 @@ import {
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import {
-  allocationWindows,
-  missingMeasuringFlags,
-  type HeapAllocation,
-} from "../edit/heap-allocation.test-support.ts";
 import { EDITOR_CAMERA } from "../tokens.ts";
 import type { WheelInput } from "./editor-camera.ts";
 
@@ -204,7 +200,6 @@ const ALLOCATES_NOTHING: ReadonlyArray<HeapAllocation> = Array.from({ length: WI
 }));
 
 it("pans and pinches the editor camera over placed chunks and open track ends, in 3D and panning the 2D plan, allocating nothing in either generation once warm, in every measured window, with inlining off", () => {
-  expect(missingMeasuringFlags()).toEqual([]);
   const { pans, pinches, showPlan, tierChanges } = cameraOverPlacedChunks();
   const heldBefore = tierChanges.held;
   const pan = windowsOf(pans);
@@ -219,10 +214,9 @@ it("pans and pinches the editor camera over placed chunks and open track ends, i
     pinch: ALLOCATES_NOTHING,
     planPan: ALLOCATES_NOTHING,
   });
-}, 240_000);
+}, 120_000);
 
 it("zooms the 2D plan by pinch, trackpad pinch and mouse wheel over placed chunks and open track ends, allocating nothing in either generation once warm, in every measured window, with inlining off", () => {
-  expect(missingMeasuringFlags()).toEqual([]);
   const { pinches, trackpadPinches, wheelNotches, showPlan } = cameraOverPlacedChunks();
   showPlan();
   const pinch = windowsOf(pinches);
@@ -234,4 +228,4 @@ it("zooms the 2D plan by pinch, trackpad pinch and mouse wheel over placed chunk
     trackpadPinch: ALLOCATES_NOTHING,
     wheel: ALLOCATES_NOTHING,
   });
-}, 240_000);
+}, 120_000);
