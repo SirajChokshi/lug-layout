@@ -1156,3 +1156,4 @@ export class LayoutService implements ILayoutService {
 - The domain API hands out **views** (`ChunkView`, `PlacementHandle`) over the arrays. Objects are fine for cold data: catalog metadata, profiles, plan footprints, UI view models, and a single facade for the current selection.
 - Exact `bigint` arithmetic runs only when editing or validating. The sim and the renderer use float64 or float32 data derived from exact poses.
 - Enforced by review checklists and `bench` tasks: a frame and tick allocation probe, plus the camera-path benchmarks. Those run in CI, and the benchmarks gate each phase.
+
