@@ -1,4 +1,5 @@
 import { INHERIT_COLOR, type PartAsset } from "@brr/catalog";
+import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { CHUNK_LDU, chunkKey } from "@brr/math";
 import {
   SCENE_BACKEND,
@@ -7,7 +8,6 @@ import {
   type PartPalette,
   type TrackEndMarker,
 } from "@brr/render";
-import { allocationWindows } from "@brr/config/allocation";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
@@ -20,9 +20,10 @@ const CHUNK_REACH = 2;
 const PART_SIZE_LDU = 20;
 const INSTANCE_OFFSET_LDU = 100;
 const ZOOMED_OUT = 0.5;
-const WARM_UP_WINDOWS = 1;
-const MEASURED_CALLS = 100_000;
-const CALLS_PER_RUN = 2;
+const GESTURE_CALLS = 2;
+const WINDOW_CALLS = 10_000;
+const WARM_WINDOWS = 20;
+const WINDOWS = 5;
 const PAN_TO_NDC = 0.01;
 const PAN_BACK_NDC = -0.01;
 const PINCH_IN = 1.01;
@@ -33,6 +34,7 @@ const PLAN_TWEEN_FRAMES = 250;
 const FRAME_MS = 16;
 const TRACKPAD_PINCH_DELTA_PX = 3;
 const WHEEL_NOTCH_PX = 100;
+const WHEEL_EVENT_TIME_MS = 1_000;
 const TRACKPAD_PINCH_IN = wheelAt(-TRACKPAD_PINCH_DELTA_PX, true);
 const TRACKPAD_PINCH_OUT = wheelAt(TRACKPAD_PINCH_DELTA_PX, true);
 const WHEEL_NOTCH_IN = wheelAt(-WHEEL_NOTCH_PX, false);
@@ -49,7 +51,7 @@ function wheelAt(deltaY: number, ctrlKey: boolean): WheelInput {
     deltaMode: 0,
     ctrlKey,
     altKey: false,
-    shiftKey: false,
+    eventTimeMs: WHEEL_EVENT_TIME_MS,
     ndcX: PINCH_AT_NDC_X,
     ndcY: PINCH_AT_NDC_Y,
   };
@@ -145,13 +147,17 @@ function cameraOverPlacedChunks() {
   camera.resize(WIDTH_PX, HEIGHT_PX);
   camera.frame(0);
   camera.zoomBy(ZOOMED_OUT);
-  const panAndBack = (): void => {
-    camera.pan(0, 0, PAN_TO_NDC, 0);
-    camera.pan(0, 0, PAN_BACK_NDC, 0);
+  const pans = (calls: number): void => {
+    for (let call = 0; call < calls; call += 2) {
+      camera.pan(0, 0, PAN_TO_NDC, 0);
+      camera.pan(0, 0, PAN_BACK_NDC, 0);
+    }
   };
-  const pinchInAndOut = (): void => {
-    camera.pinch(PINCH_IN, PINCH_AT_NDC_X, PINCH_AT_NDC_Y);
-    camera.pinch(PINCH_OUT, PINCH_AT_NDC_X, PINCH_AT_NDC_Y);
+  const pinches = (calls: number): void => {
+    for (let call = 0; call < calls; call += 2) {
+      camera.pinch(PINCH_IN, PINCH_AT_NDC_X, PINCH_AT_NDC_Y);
+      camera.pinch(PINCH_OUT, PINCH_AT_NDC_X, PINCH_AT_NDC_Y);
+    }
   };
   let nowMs = 0;
   const showPlan = (): void => {
@@ -161,68 +167,66 @@ function cameraOverPlacedChunks() {
       camera.frame(nowMs);
     }
   };
-  const trackpadPinchInAndOut = (): void => {
-    camera.wheel(TRACKPAD_PINCH_IN);
-    camera.wheel(TRACKPAD_PINCH_OUT);
+  const trackpadPinches = (calls: number): void => {
+    for (let call = 0; call < calls; call += 2) {
+      camera.wheel(TRACKPAD_PINCH_IN);
+      camera.wheel(TRACKPAD_PINCH_OUT);
+    }
   };
-  const wheelNotchInAndOut = (): void => {
-    camera.wheel(WHEEL_NOTCH_IN);
-    nowMs += FRAME_MS;
-    camera.frame(nowMs);
-    camera.wheel(WHEEL_NOTCH_OUT);
-    nowMs += FRAME_MS;
-    camera.frame(nowMs);
+  const wheelNotches = (calls: number): void => {
+    for (let call = 0; call < calls; call += 2) {
+      camera.wheel(WHEEL_NOTCH_IN);
+      nowMs += FRAME_MS;
+      camera.frame(nowMs);
+      camera.wheel(WHEEL_NOTCH_OUT);
+      nowMs += FRAME_MS;
+      camera.frame(nowMs);
+    }
   };
-  return {
-    panAndBack,
-    pinchInAndOut,
-    trackpadPinchInAndOut,
-    wheelNotchInAndOut,
-    showPlan,
-    tierChanges,
-  };
+  return { pans, pinches, trackpadPinches, wheelNotches, showPlan, tierChanges };
 }
 
-function warmedThenMeasured(gesture: () => void) {
-  const [window] = allocationWindows(gesture, {
-    windowCalls: MEASURED_CALLS / CALLS_PER_RUN,
-    warmWindows: WARM_UP_WINDOWS,
-    windows: 1,
+function windowsOf(gesture: (calls: number) => void): ReadonlyArray<HeapAllocation> {
+  return allocationWindows(() => gesture(GESTURE_CALLS), {
+    windowCalls: WINDOW_CALLS,
+    warmWindows: WARM_WINDOWS,
+    windows: WINDOWS,
   });
-  if (!window) throw new Error("no window was measured");
-  return window;
 }
 
-const NOTHING_IN_THE_WINDOW = { young: 0, old: 0, collections: 0 };
+const ALLOCATES_NOTHING: ReadonlyArray<HeapAllocation> = Array.from({ length: WINDOWS }, () => ({
+  young: 0,
+  old: 0,
+  collections: 0,
+}));
 
-it("pans and pinches the editor camera over placed chunks and open track ends without allocating in either generation once warm, in 3D and panning the 2D plan", () => {
-  const { panAndBack, pinchInAndOut, showPlan, tierChanges } = cameraOverPlacedChunks();
+it("pans and pinches the editor camera over placed chunks and open track ends, in 3D and panning the 2D plan, allocating nothing in either generation once warm, in every measured window, with inlining off", () => {
+  const { pans, pinches, showPlan, tierChanges } = cameraOverPlacedChunks();
   const heldBefore = tierChanges.held;
-  const pan = warmedThenMeasured(panAndBack);
-  const pinch = warmedThenMeasured(pinchInAndOut);
-  const heldWhileMeasuring = tierChanges.held - heldBefore;
+  const pan = windowsOf(pans);
+  const pinch = windowsOf(pinches);
+  const heldWhilePanningAndPinching = tierChanges.held - heldBefore;
   showPlan();
-  const planPan = warmedThenMeasured(panAndBack);
+  const planPan = windowsOf(pans);
 
-  expect(heldWhileMeasuring).toBe(0);
-  expect({ pan, pinch, planPan }).toEqual({
-    pan: NOTHING_IN_THE_WINDOW,
-    pinch: NOTHING_IN_THE_WINDOW,
-    planPan: NOTHING_IN_THE_WINDOW,
+  expect({ heldWhilePanningAndPinching, pan, pinch, planPan }).toEqual({
+    heldWhilePanningAndPinching: 0,
+    pan: ALLOCATES_NOTHING,
+    pinch: ALLOCATES_NOTHING,
+    planPan: ALLOCATES_NOTHING,
   });
 }, 120_000);
 
-it("zooms the 2D plan by pinch, trackpad pinch and mouse wheel over placed chunks and open track ends without allocating in either generation once warm", () => {
-  const { pinchInAndOut, trackpadPinchInAndOut, wheelNotchInAndOut, showPlan } =
-    cameraOverPlacedChunks();
+it("zooms the 2D plan by pinch, trackpad pinch and mouse wheel over placed chunks and open track ends, allocating nothing in either generation once warm, in every measured window, with inlining off", () => {
+  const { pinches, trackpadPinches, wheelNotches, showPlan } = cameraOverPlacedChunks();
   showPlan();
-  const pinch = warmedThenMeasured(pinchInAndOut);
-  const trackpadPinch = warmedThenMeasured(trackpadPinchInAndOut);
-  const wheel = warmedThenMeasured(wheelNotchInAndOut);
+  const pinch = windowsOf(pinches);
+  const trackpadPinch = windowsOf(trackpadPinches);
+  const wheel = windowsOf(wheelNotches);
 
   expect({ pinch, trackpadPinch, wheel }).toEqual({
-    pinch: NOTHING_IN_THE_WINDOW,
-    trackpadPinch: NOTHING_IN_THE_WINDOW,
-    wheel: NOTHING_IN_THE_WINDOW,
+    pinch: ALLOCATES_NOTHING,
+    trackpadPinch: ALLOCATES_NOTHING,
+    wheel: ALLOCATES_NOTHING,
   });
 }, 120_000);

@@ -1,5 +1,6 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
+import { STUD_LDU } from "@brr/math";
 import { SCENE_BACKEND } from "@brr/render";
 import { INDEXED_DB } from "@brr/storage";
 import { IDBFactory } from "fake-indexeddb";
@@ -19,7 +20,6 @@ import { UNKNOWN } from "./pose-memo.ts";
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const CRANE_YARD = "my-wagon-in-a-crane-yard.ldr";
 const CRANE_YARD_FILE = new URL(`../../../import/test-data/${CRANE_YARD}`, import.meta.url);
-const STUD_LDU = 20;
 const BASEPLATE_LDU = 640;
 const HOVER_CELLS_ACROSS = 3;
 const HOVER_CELLS_DEEP = 2;
