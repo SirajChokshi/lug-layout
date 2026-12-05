@@ -7,6 +7,7 @@ import {
   type CellVolumes,
   type OwnerFilter,
   type PartOverlaps,
+  type PlacedPartVisitor,
   type VolumeIndex,
 } from "../volume-index.ts";
 import type { LatticePose } from "./candidate-poses.ts";
@@ -28,6 +29,8 @@ const PAIR_INTS = 3;
 const PAIR_OWNER = 0;
 const PAIR_HELD = 1;
 const PAIR_PLACED = 2;
+const MEETING_INTS = 2;
+const OVERLAPS = 1;
 const INITIAL_PAIRS = 64;
 const INITIAL_HELD_PARTS = 64;
 const CELL_SIXTEENTHS = STUD_LDU * SIXTEENTHS_PER_LDU;
@@ -48,9 +51,13 @@ function widened(values: Int32Array<ArrayBuffer>, needed: number): Int32Array<Ar
   return next;
 }
 
-export class StudTopLift implements PartOverlaps {
+export class StudTopLift implements PartOverlaps, PlacedPartVisitor {
   private readonly seen = new IntKeyMap(PAIR_INTS);
   private readonly key = new Int32Array(PAIR_INTS);
+  private readonly meets = new IntKeyMap(MEETING_INTS);
+  private readonly meeting = new Int32Array(MEETING_INTS);
+  private held: CellVolumes | null = null;
+  private heldCell = 0;
   private readonly box = new Int32Array(CELL_BOX_INTS);
   private pairs = new Int32Array(INITIAL_PAIRS * PAIR_INTS);
   private pairCount = 0;
@@ -69,6 +76,7 @@ export class StudTopLift implements PartOverlaps {
     connectorsOf: ConnectorsOf,
   ): number {
     this.seen.clear();
+    this.meets.clear();
     this.pairCount = 0;
     this.generation++;
     for (let c = 0; c < held.count; c++) {
@@ -76,6 +84,13 @@ export class StudTopLift implements PartOverlaps {
       this.spanParts(held, c);
       bodies.overlappingParts(held.cellX[c] ?? 0, held.cellZ[c] ?? 0, held, c, ignore, this);
     }
+    this.held = held;
+    for (let c = 0; c < held.count; c++) {
+      if ((held.topLdu[c] ?? 0) <= (held.bottomLdu[c] ?? 0)) continue;
+      this.heldCell = c;
+      bodies.placedPartsAt(held.cellX[c] ?? 0, held.cellZ[c] ?? 0, c, ignore, this);
+    }
+    this.held = null;
     let lowest = NO_LIFT;
     for (let k = 0; k < this.pairCount; k++) {
       const at = k * PAIR_INTS;
@@ -93,6 +108,30 @@ export class StudTopLift implements PartOverlaps {
 
   add(owner: number, heldInstance: number, placedInstance: number): void {
     if (heldInstance === NO_PART_INSTANCE || placedInstance === NO_PART_INSTANCE) return;
+    const meeting = this.meeting;
+    meeting[0] = owner;
+    meeting[1] = heldInstance;
+    this.meets.set(meeting, OVERLAPS);
+  }
+
+  part(owner: number, placedInstance: number): void {
+    const held = this.held;
+    if (!held || placedInstance === NO_PART_INSTANCE) return;
+    const at = held.partsAt[this.heldCell] ?? NO_PART_INSTANCE;
+    if (at < 0) return;
+    const parts = held.parts;
+    const meeting = this.meeting;
+    meeting[0] = owner;
+    for (let h = parts.start[at] ?? 0; h < (parts.start[at + 1] ?? 0); h++) {
+      const heldInstance = parts.instance[h] ?? NO_PART_INSTANCE;
+      if (heldInstance === NO_PART_INSTANCE) continue;
+      meeting[1] = heldInstance;
+      if (this.meets.get(meeting) === MISSING) continue;
+      this.keep(owner, heldInstance, placedInstance);
+    }
+  }
+
+  private keep(owner: number, heldInstance: number, placedInstance: number): void {
     const key = this.key;
     key[PAIR_OWNER] = owner;
     key[PAIR_HELD] = heldInstance;

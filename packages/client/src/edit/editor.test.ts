@@ -10979,6 +10979,53 @@ it("stacks a user's held plate on the copy its aim is refused against: aimed jus
   });
 }, 240_000);
 
+const MY_TWO_PLATES = "my-two-plate-stack.ldr";
+const MY_JUMPER = "my-jumper.ldr";
+const MY_TWO_JUMPERS = "my-two-jumper-stack.ldr";
+const JUMPER = "15573.dat";
+
+it("stacks a user's held plate or jumper two plates up on a user's two-high stack of the same part its aim is refused against, where the held part overlaps only the stack's bottom part, whose studs the top part covers: the stack's own top studs set the level", async () => {
+  const stackOnto = async (heldFile: string, heldPart: string, stackFile: string) => {
+    const { editor, backend, frame } = await startMilsEditor();
+    const stack = await importUserFile(
+      editor,
+      stackFile,
+      usersBricks(stackFile, [
+        `1 15 0 -8 0 1 0 0 0 1 0 0 0 1 ${heldPart}`,
+        `1 4 0 -16 0 1 0 0 0 1 0 0 0 1 ${heldPart}`,
+      ]),
+    );
+    const held = await importUserFile(
+      editor,
+      heldFile,
+      usersBricks(heldFile, [`1 14 0 -8 0 1 0 0 0 1 0 0 0 1 ${heldPart}`]),
+    );
+    const place = placer(editor, backend);
+    await place(BASEPLATE, 0, 0);
+    await place(stack, MY_PLATE_AT, 0);
+    await chosen(editor, held);
+    return aimedHover(editor, backend, frame, "assist", MY_PLATE_AT, JUST_PAST_THE_FRONT_EDGE_LDU);
+  };
+
+  expect({
+    plate: await stackOnto(MY_PLATE, "3023.dat", MY_TWO_PLATES),
+    jumper: await stackOnto(MY_JUMPER, JUMPER, MY_TWO_JUMPERS),
+  }).toEqual({
+    plate: {
+      pose: { x: MY_PLATE_AT, z: 0, yPlates: 2, rot: 0 },
+      accepted: true,
+      joints: 2,
+      hits: false,
+    },
+    jumper: {
+      pose: { x: MY_PLATE_AT, z: 0, yPlates: 2, rot: 0 },
+      accepted: true,
+      joints: 1,
+      hits: false,
+    },
+  });
+}, 240_000);
+
 const MY_STACK = "my-stack.ldr";
 const MY_STACKS_PLATE = "1 15 0 -8 0 1 0 0 0 1 0 0 0 1 3023.dat";
 const MY_STACKS_BRICK = "1 4 0 -32 0 1 0 0 0 1 0 0 0 1 3004.dat";

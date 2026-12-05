@@ -153,6 +153,10 @@ export interface PartOverlaps {
   add(owner: number, heldInstance: number, placedInstance: number): void;
 }
 
+export interface PlacedPartVisitor {
+  part(owner: number, placedInstance: number): void;
+}
+
 export interface PairExcuse {
   excuses(
     owner: number,
@@ -281,6 +285,36 @@ export class VolumeIndex {
       if (ignore(owner, cellX, cellZ, heldCell)) continue;
       const placedUp = grid.sixteenthsUp + y * SIXTEENTHS_PER_LDU;
       addPartOverlaps(held, heldCell, grid, k, placedUp, owner, out);
+    }
+  }
+
+  placedPartsAt(
+    cellX: number,
+    cellZ: number,
+    heldCell: number,
+    ignore: OwnerFilter,
+    out: PlacedPartVisitor,
+  ): void {
+    const chunk = this.chunkAt(cellX, cellZ);
+    if (!chunk) return;
+    const nodes = chunk.nodes;
+    for (
+      let n = chunk.heads[bucketOf(cellX, cellZ)] ?? NONE;
+      n !== NONE;
+      n = nodes[n + NEXT] ?? NONE
+    ) {
+      const row = nodes[n + ROW] ?? 0;
+      const k = this.cellOf(row, cellX, cellZ);
+      if (k === NONE) continue;
+      const grid = this.grids[row];
+      if (!grid || (grid.topLdu[k] ?? 0) <= (grid.bottomLdu[k] ?? 0)) continue;
+      const owner = this.owners[row] ?? 0;
+      if (ignore(owner, cellX, cellZ, heldCell)) continue;
+      const parts = grid.parts;
+      const at = grid.partsAt[k] ?? NO_PARTS;
+      for (let p = partRange(parts, at); p < partEnd(parts, at); p++) {
+        out.part(owner, parts.instance[p] ?? NO_PART_INSTANCE);
+      }
     }
   }
 
