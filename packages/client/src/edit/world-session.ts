@@ -436,9 +436,11 @@ function byReference(parts: ReadonlyArray<PartFileCredit>): PartFileCredit[] {
   return unique;
 }
 
-interface NextLease {
-  readonly lease: WorldLease;
-  readonly stopFollowing: () => void;
+class NextLease {
+  stopFollowing: () => void = NOT_FOLLOWING;
+  savedWhileOpening = false;
+
+  constructor(readonly lease: WorldLease) {}
 }
 
 interface OpenWorld {
@@ -918,18 +920,23 @@ export class WorldSession implements IWorldSession {
     this.lease = null;
   }
 
-  private followSaves(id: string, lease: WorldLease): () => void {
-    if (lease.exclusive) return NOT_FOLLOWING;
-    return this.saves.listen(id, () => this.otherTabSaved(id, lease));
+  private followSaves(id: string, next: NextLease): () => void {
+    if (next.lease.exclusive) return NOT_FOLLOWING;
+    return this.saves.listen(id, () => {
+      if (this.lease === next.lease) this.otherTabSaved(id, next.lease);
+      else next.savedWhileOpening = true;
+    });
   }
 
-  private holdOpen(id: string, { lease, stopFollowing }: NextLease): void {
+  private holdOpen(id: string, next: NextLease): void {
+    const { lease } = next;
     this.releaseLease();
     this.stopFollowingSaves();
-    this.stopFollowingSaves = stopFollowing;
+    this.stopFollowingSaves = next.stopFollowing;
     this.lease = lease;
     this.update({ readOnly: !lease.exclusive });
     if (lease.exclusive) return;
+    if (next.savedWhileOpening) this.otherTabSaved(id, lease);
     void lease.whenExclusive.then(() =>
       this.fileAction("reopen", async () => {
         if (this.lease !== lease) return;
@@ -953,14 +960,14 @@ export class WorldSession implements IWorldSession {
   }
 
   private async openHolding(id: string, open: (next: NextLease) => Promise<void>): Promise<void> {
-    const lease = await this.locks.hold(id);
-    const stopFollowing = this.followSaves(id, lease);
+    const next = new NextLease(await this.locks.hold(id));
+    next.stopFollowing = this.followSaves(id, next);
     try {
-      await open({ lease, stopFollowing });
+      await open(next);
     } catch (error) {
-      if (this.lease !== lease) {
-        stopFollowing();
-        lease.release();
+      if (this.lease !== next.lease) {
+        next.stopFollowing();
+        next.lease.release();
       }
       throw error;
     }
