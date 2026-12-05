@@ -436,6 +436,11 @@ function byReference(parts: ReadonlyArray<PartFileCredit>): PartFileCredit[] {
   return unique;
 }
 
+interface NextLease {
+  readonly lease: WorldLease;
+  readonly stopFollowing: () => void;
+}
+
 interface OpenWorld {
   readonly id: string | null;
   readonly name: string;
@@ -487,7 +492,7 @@ export class WorldSession implements IWorldSession {
   private creditsView: Promise<CreditsView> | null = null;
   private lease: WorldLease | null = null;
   private stopFollowingSaves: () => void = NOT_FOLLOWING;
-  private reloadQueued = false;
+  private readonly reloadsQueued = new Set<WorldLease>();
   private saveFailed = false;
   private lastSaveError: string | null = null;
   private actionFailure: { readonly key: string; readonly fileError: string } | null = null;
@@ -913,14 +918,18 @@ export class WorldSession implements IWorldSession {
     this.lease = null;
   }
 
-  private holdOpen(id: string, lease: WorldLease): void {
+  private followSaves(id: string, lease: WorldLease): () => void {
+    if (lease.exclusive) return NOT_FOLLOWING;
+    return this.saves.listen(id, () => this.otherTabSaved(id, lease));
+  }
+
+  private holdOpen(id: string, { lease, stopFollowing }: NextLease): void {
     this.releaseLease();
     this.stopFollowingSaves();
-    this.stopFollowingSaves = NOT_FOLLOWING;
+    this.stopFollowingSaves = stopFollowing;
     this.lease = lease;
     this.update({ readOnly: !lease.exclusive });
     if (lease.exclusive) return;
-    this.stopFollowingSaves = this.saves.listen(id, () => this.otherTabSaved(id, lease));
     void lease.whenExclusive.then(() =>
       this.fileAction("reopen", async () => {
         if (this.lease !== lease) return;
@@ -943,23 +952,27 @@ export class WorldSession implements IWorldSession {
     );
   }
 
-  private async openHolding(id: string, open: (lease: WorldLease) => Promise<void>): Promise<void> {
+  private async openHolding(id: string, open: (next: NextLease) => Promise<void>): Promise<void> {
     const lease = await this.locks.hold(id);
+    const stopFollowing = this.followSaves(id, lease);
     try {
-      await open(lease);
+      await open({ lease, stopFollowing });
     } catch (error) {
-      if (this.lease !== lease) lease.release();
+      if (this.lease !== lease) {
+        stopFollowing();
+        lease.release();
+      }
       throw error;
     }
   }
 
   private otherTabSaved(id: string, lease: WorldLease): void {
-    if (this.reloadQueued) return;
-    this.reloadQueued = true;
+    if (this.reloadsQueued.has(lease)) return;
+    this.reloadsQueued.add(lease);
     void this.fileAction(
       "reopen",
       async () => {
-        this.reloadQueued = false;
+        this.reloadsQueued.delete(lease);
         if (this.lease !== lease || !this.state.readOnly) return;
         await this.loadWorld(id, "reloaded");
       },
@@ -975,7 +988,7 @@ export class WorldSession implements IWorldSession {
   }
 
   private openStored(id: string): Promise<void> {
-    return this.openHolding(id, (lease) => this.loadWorld(id, "opened", lease));
+    return this.openHolding(id, (next) => this.loadWorld(id, "opened", next));
   }
 
   private restoreView(savedView: SavedViewV1 | null): void {
@@ -988,7 +1001,7 @@ export class WorldSession implements IWorldSession {
     notes: ReadonlyArray<NoteShardV2>,
     event: EventRecordV2 | null,
     plans: PlanState,
-    held: WorldLease | null,
+    held: NextLease | null,
   ): void {
     this.events.restore(event);
     this.current = current;
@@ -1062,7 +1075,7 @@ export class WorldSession implements IWorldSession {
   private async createWorld(name: string): Promise<void> {
     const started = performance.now();
     const summary = await this.repository.create(this.newWorldHeader(name), [], []);
-    await this.openHolding(summary.id, async (lease) => {
+    await this.openHolding(summary.id, async (next) => {
       const current: OpenWorld = {
         id: summary.id,
         name,
@@ -1072,7 +1085,7 @@ export class WorldSession implements IWorldSession {
       };
       await this.loadEditedWorld(name, NOTHING_STORED, "opened");
       this.restoreView(null);
-      this.finishOpen(current, [], null, NOTHING_STORED.plans, lease);
+      this.finishOpen(current, [], null, NOTHING_STORED.plans, next);
       this.setWorldView(current, { placements: 0, shards: 0, save: "saved" });
     });
   }
@@ -1098,7 +1111,7 @@ export class WorldSession implements IWorldSession {
     contents: StoredContents,
     started: number,
     opening: WorldOpening,
-    held: WorldLease | null,
+    held: NextLease | null,
   ): Promise<void> {
     const { manifest, notes } = stored;
     await this.loadEditedWorld(manifest.name, contents, opening);
@@ -1127,7 +1140,7 @@ export class WorldSession implements IWorldSession {
   private async loadWorld(
     id: string,
     opening: WorldOpening = "opened",
-    held: WorldLease | null = null,
+    held: NextLease | null = null,
   ): Promise<void> {
     const started = performance.now();
     const stored = await this.repository.read(id);
