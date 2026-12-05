@@ -3,9 +3,10 @@ import { INLINED_PROJECT_MARKER } from "./src/allocation.ts";
 import { nodePreset } from "./src/vitest.preset.ts";
 
 const INLINED_TESTS = "src/**/*-inlined.test.ts";
-const LATE_COMPILE_TESTS = "src/**/*-late-compiles.test.ts";
-const MEASURING_FLAGS = ["--expose-gc", "--no-turbo-inlining", "--no-maglev-inlining"];
-const LATE_COMPILE_DELAY_MS = 50;
+const UNPINNED_TESTS = "src/**/*-unpinned.test.ts";
+const COMPILES_ON_THE_MAIN_THREAD = "--no-concurrent-recompilation";
+const INLINING_OFF = ["--no-turbo-inlining", "--no-maglev-inlining"];
+const MEASURING_FLAGS = ["--expose-gc", ...INLINING_OFF, COMPILES_ON_THE_MAIN_THREAD];
 
 export default defineConfig({
   test: {
@@ -14,7 +15,7 @@ export default defineConfig({
         test: {
           ...nodePreset.test,
           name: "config",
-          exclude: [...configDefaults.exclude, INLINED_TESTS, LATE_COMPILE_TESTS],
+          exclude: [...configDefaults.exclude, INLINED_TESTS, UNPINNED_TESTS],
           execArgv: MEASURING_FLAGS,
         },
       },
@@ -23,19 +24,17 @@ export default defineConfig({
           ...nodePreset.test,
           name: "config-inlined",
           include: [INLINED_TESTS],
-          execArgv: ["--expose-gc"],
+          execArgv: ["--expose-gc", COMPILES_ON_THE_MAIN_THREAD],
           env: { [INLINED_PROJECT_MARKER]: "on" },
         },
       },
       {
         test: {
           ...nodePreset.test,
-          name: "config-late-compiles",
-          include: [LATE_COMPILE_TESTS],
-          execArgv: [
-            ...MEASURING_FLAGS,
-            `--concurrent-recompilation-delay=${LATE_COMPILE_DELAY_MS}`,
-          ],
+          name: "config-unpinned",
+          include: [UNPINNED_TESTS],
+          execArgv: ["--expose-gc", ...INLINING_OFF],
+          env: { [INLINED_PROJECT_MARKER]: "on" },
         },
       },
     ],
