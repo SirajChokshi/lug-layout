@@ -8308,11 +8308,13 @@ const MY_PLATE_HUT = [
 ].join("\n");
 const PLATE_MESH = /^standard\/3020\.[0-9a-f]+\.glb$/u;
 const PLATE_UNSENT = "the part bundle didn't send the mesh of 3020 Plate 2 x 4. Try again";
+const DETAILED_MESH = /^standard\/[^/]+\.glb$/u;
 
 class PlateMeshFetcher extends BundleDirectoryFetcher {
   refusing = true;
   held: PromiseWithResolvers<void> | null = null;
   plateFetches = 0;
+  readonly meshFetches: string[] = [];
   readonly heldElsewhere = Promise.withResolvers<void>();
   holdingElsewhere: RegExp | null = null;
   heldHits = 0;
@@ -8324,6 +8326,7 @@ class PlateMeshFetcher extends BundleDirectoryFetcher {
 
   override async bytes(path: string): Promise<ArrayBuffer> {
     await this.holdIfAsked(path);
+    if (DETAILED_MESH.test(path)) this.meshFetches.push(path);
     if (PLATE_MESH.test(path)) {
       this.plateFetches++;
       await this.held?.promise;
@@ -8416,13 +8419,20 @@ it("names the part whose mesh the part bundle doesn't send while a builder's own
     said: saidLast(outcomes),
     cause: causeOf(outcomes),
     toast: notices.notices().map((notice) => [notice.tone, notice.text]),
+    reason: editor.snapshot().modelImport?.reason,
     retry: editor.snapshot().importRetry,
   };
+  const fetchedBeforeRetry = fetcher.meshFetches.length;
   await (
     await editor.retryImport()
   ).reported;
-  const refusedAgain = { said: saidLast(outcomes), retry: editor.snapshot().importRetry };
+  const refusedAgain = {
+    said: saidLast(outcomes),
+    retry: editor.snapshot().importRetry,
+    fetched: fetcher.meshFetches.slice(fetchedBeforeRetry),
+  };
   fetcher.refusing = false;
+  const fetchedBeforeServed = fetcher.meshFetches.length;
   const served = await editor.retryImport();
   await served.reported;
 
@@ -8435,20 +8445,27 @@ it("names the part whose mesh the part bundle doesn't send while a builder's own
         subjects: [{ kind: "core:part", id: "ldraw:3020", name: "3020 Plate 2 x 4" }],
       },
       toast: [["warn", `Import my-plate-hut.ldr: ${PLATE_UNSENT}`]],
+      reason: `Couldn't import my-plate-hut.ldr: ${PLATE_UNSENT}.`,
       retry: ["my-plate-hut.ldr"],
     },
-    refusedAgain: { said: unsent, retry: ["my-plate-hut.ldr"] },
+    refusedAgain: {
+      said: unsent,
+      retry: ["my-plate-hut.ldr"],
+      fetched: [expect.stringMatching(PLATE_MESH)],
+    },
   });
   expect({
     offered: served.offered,
     said: saidLast(outcomes),
     retry: editor.snapshot().importRetry,
+    fetched: fetcher.meshFetches.slice(fetchedBeforeServed),
     plateFetches: fetcher.plateFetches,
     imports: importer.imports,
   }).toEqual({
     offered: 1,
     said: { status: "applied", headline: "my-plate-hut.ldr added", detail: null },
     retry: null,
+    fetched: [expect.stringMatching(PLATE_MESH)],
     plateFetches: 3,
     imports: 1,
   });
@@ -8611,6 +8628,49 @@ it("starts a fresh import on a Try again pressed before a cancelled import has s
     said: { status: "applied", headline: "my-plate-hut.ldr added", detail: null },
     status: "placeable",
     imports: 2,
+  });
+}, 120_000);
+
+const MY_HUT_LAYOUT = [
+  "0 FILE my-hut-layout.ldr",
+  "0 My hut layout: a wall with a roof plate beside it",
+  "0 Author: Siraj Example",
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 hut-wall.ldr",
+  "1 16 100 0 0 1 0 0 0 1 0 0 0 1 hut-roof.ldr",
+  "0 FILE hut-wall.ldr",
+  "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "0 FILE hut-roof.ldr",
+  "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat",
+  "",
+].join("\n");
+
+it("says Try again in the outcome of a builder's own layout piece whose mesh the part bundle doesn't send, and holds the rest of the layout", async () => {
+  const fetcher = new PlateMeshFetcher();
+  const { editor, container } = await startPlateHutEditor(fetcher);
+  const outcomes = container.get(OUTCOMES);
+
+  const held = await editor.importLayoutFile({
+    name: "my-hut-layout.ldr",
+    bytes: new TextEncoder().encode(MY_HUT_LAYOUT),
+  });
+
+  expect({
+    held,
+    told: outcomes.recent().map(({ outcome, text }) => ({
+      status: outcome.status,
+      headline: text.headline,
+      detail: text.detail,
+    })),
+  }).toEqual({
+    held: true,
+    told: [
+      { status: "refused", headline: "Import hut-roof.ldr", detail: PLATE_UNSENT },
+      {
+        status: "partly-applied",
+        headline: "Holding my-hut-layout.ldr as a layout: hut-wall.ldr, skipped 1 item",
+        detail: `hut-roof.ldr: Couldn't import hut-roof.ldr: ${PLATE_UNSENT}.`,
+      },
+    ],
   });
 }, 120_000);
 
