@@ -273,6 +273,8 @@ const NO_LATTICE_REASON = "off the stud grid";
 const NDC_SPAN_LDU = 4_000;
 const STUD = 20;
 const HOVER_STEPS_ON_ONE_PIECE = 24;
+const GLIDE_FRAME_MS = 16;
+const GLIDE_FRAMES = 120;
 const STUDLESS_SET = "10016-1";
 const NO_LOOK: LookSettings = {
   plastic: false,
@@ -3227,6 +3229,52 @@ describe("groups", () => {
       raised: true,
       zoomedIn: true,
     });
+    expect(after.targetX).toBeCloseTo(topX + (before.targetX - topX) * scale, 6);
+    expect(after.targetY).toBeCloseTo(topY + (before.targetY - topY) * scale, 6);
+    expect(after.targetZ).toBeCloseTo(topZ + (before.targetZ - topZ) * scale, 6);
+  }, 240_000);
+
+  it("zooms toward the surface under the pointer on a plain wheel notch: over a user's own tower of bricks, the notch's glide, stepped through camera.frame until it settles, moves the orbit target toward the tower's top by the zoom's own factor", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const tower = await importUserFile(
+      editor,
+      "my-tower.ldr",
+      userRoadFile(
+        "my-tower.ldr",
+        [0, 1, 2].map((course) => `1 4 0 ${-24 * course} 0 1 0 0 0 1 0 0 0 1 3001.dat`),
+      ),
+    );
+    await placer(editor, backend)(tower, 0, 640);
+    editor.chooseItem(null);
+    const camera = container.get(EDITOR_CAMERA);
+    const input = container.get(INPUT_CONTROLLER);
+    backend.aim(0, 640);
+    const top = new Float64Array(3);
+    const found = editor.surfaceAt(0, 0, top);
+    const [topX = 0, topY = 0, topZ = 0] = top;
+    camera.frame(0);
+    const before = camera.savedView();
+    input.wheel({
+      deltaX: 0,
+      deltaY: -100,
+      deltaMode: 0,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      ndcX: 0,
+      ndcY: 0,
+    });
+    for (let frame = 1; frame <= GLIDE_FRAMES; frame++) camera.frame(frame * GLIDE_FRAME_MS);
+    const after = camera.savedView();
+    camera.frame((GLIDE_FRAMES + 1) * GLIDE_FRAME_MS);
+    const scale = after.distance / before.distance;
+
+    expect({
+      found,
+      raised: topY > 3 * PLATE_LDU,
+      zoomedIn: scale < 1,
+      settled: camera.matchesView(after),
+    }).toEqual({ found: true, raised: true, zoomedIn: true, settled: true });
     expect(after.targetX).toBeCloseTo(topX + (before.targetX - topX) * scale, 6);
     expect(after.targetY).toBeCloseTo(topY + (before.targetY - topY) * scale, 6);
     expect(after.targetZ).toBeCloseTo(topZ + (before.targetZ - topZ) * scale, 6);
