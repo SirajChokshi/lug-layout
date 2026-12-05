@@ -1,3 +1,4 @@
+mod network;
 mod state;
 mod track;
 
@@ -5,6 +6,7 @@ use std::cell::RefCell;
 
 use brick_layout::LayoutPlugins;
 use brick_layout::Region;
+use network::{except_owner, Insert};
 use state::{lattice_pose, part_key, State};
 use track::Begin;
 
@@ -317,4 +319,150 @@ pub extern "C" fn brr_layout_closure_answer(handle: u32, supported: u32) -> i32 
 #[no_mangle]
 pub extern "C" fn brr_layout_closure_drop(handle: u32) {
     STATE.with_borrow_mut(|state| state.closure_drop(handle));
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_network_clear() {
+    STATE.with_borrow_mut(State::network_clear);
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_network_insert(
+    owner: u32,
+    piece: u32,
+    instance: u32,
+    frame: u32,
+    y_plates: i32,
+    words: usize,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.network_insert(Insert {
+            owner,
+            piece,
+            instance,
+            frame,
+            y_plates,
+            words,
+        })
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_network_remove(owner: u32, piece: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.network_remove(owner, piece))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_network_remove_owner(owner: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.network_remove_owner(owner))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_network_hold(words: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.network_hold(words))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_network_propose(
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    turn: u32,
+    turns: u32,
+    cells: i32,
+    except: u32,
+    has_except: u32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.network_propose(
+            lattice_pose(x, z, y_plates, turn),
+            turns,
+            cells,
+            except_owner(except, has_except),
+        )
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_network_count(
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    turn: u32,
+    except: u32,
+    has_except: u32,
+) -> i32 {
+    STATE.with_borrow(|state| {
+        state.network_count(
+            lattice_pose(x, z, y_plates, turn),
+            except_owner(except, has_except),
+        )
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_network_mates(
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    turn: u32,
+    except: u32,
+    has_except: u32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.network_mates(
+            lattice_pose(x, z, y_plates, turn),
+            except_owner(except, has_except),
+        )
+    })
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_network_joins_part(
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    turn: u32,
+    except: u32,
+    has_except: u32,
+    instance: u32,
+    partner: u32,
+    partner_instance: u32,
+) -> i32 {
+    STATE.with_borrow(|state| {
+        state.network_joins_part(
+            lattice_pose(x, z, y_plates, turn),
+            except_owner(except, has_except),
+            instance,
+            partner,
+            partner_instance,
+        )
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_network_open_ends() -> i32 {
+    STATE.with_borrow_mut(State::network_open_ends)
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_network_joins() -> i32 {
+    STATE.with_borrow(State::network_joins)
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_network_members() -> i32 {
+    STATE.with_borrow(State::network_members)
 }

@@ -69,6 +69,7 @@ name = "brick-layout-wasm"
 version = "0.1.0"
 dependencies = [
  "brick-layout",
+ "brick-math",
  "brick-plugin",
  "brick-track",
  "lug-engine",
@@ -98,6 +99,8 @@ dependencies = [
 name = "brick-track"
 version = "0.1.0"
 dependencies = [
+ "brick-layout",
+ "brick-math",
  "rustc-hash",
 ]
 

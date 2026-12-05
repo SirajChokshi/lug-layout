@@ -3,6 +3,7 @@ import type {
   ILayoutKernelInstaller,
   LayoutModuleStatus,
 } from "../layout/layout-kernel-installer.ts";
+import type { ITrackNetwork } from "../layout/track-network.ts";
 import {
   LINK_PROGRESS,
   PART_BUNDLE_LOADER,
@@ -176,6 +177,7 @@ import {
   EVENT_DETAILS,
   PLACEABLE_CATALOG,
   LAYOUT_KERNEL_INSTALLER,
+  TRACK_NETWORK,
   PLACEMENT_SEARCH,
   RAIL_YARD,
   TALLEST_TRAIN,
@@ -2422,7 +2424,6 @@ export class Editor implements IEditor, IEditedWorld {
     readonly exempt: ReadonlySet<PlacedModel>;
     readonly ids: ReadonlySet<number>;
   } | null = null;
-  private searchedLaidEnds: ReadonlyArray<TrackEnd> | null = null;
   private heldJoinTargets: ReadonlyArray<number> = NO_END_TARGETS;
   private heldTrack: HeldGroupTrack | null = null;
   private readonly groupJoinPoses = new CandidatePoses();
@@ -2454,6 +2455,7 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(SNAP_MATING) mating: SnapMating,
     @inject(LINK_PROGRESS) private readonly link: ILinkProgress,
     @inject(LAYOUT_KERNEL_INSTALLER) private readonly layoutKernel: ILayoutKernelInstaller,
+    @inject(TRACK_NETWORK) private readonly trackNetwork: ITrackNetwork,
   ) {
     this.frameSnap = new FrameSnap(mating);
     this.heldSides = new HeldSides(mating);
@@ -2735,7 +2737,11 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private async installLayoutModule(): Promise<void> {
-    this.update({ engine: { layout: await this.layoutKernel.install() } });
+    const layout = await this.layoutKernel.install();
+    const kernel = this.layoutKernel.kernel;
+    if (kernel) this.trackNetwork.useKernel(kernel);
+    else this.trackNetwork.withoutKernel();
+    this.update({ engine: { layout } });
   }
 
   private async startFarTier(): Promise<void> {
@@ -4165,7 +4171,6 @@ export class Editor implements IEditor, IEditedWorld {
     check.trackBlock = null;
     if (check.aim && check.aim.kind !== "off") return check;
     const connected = this.connectedOf(placeable);
-    this.searchLaidTrack();
     const pose = this.tilePose;
     pose.x = x;
     pose.z = z;
@@ -4203,7 +4208,6 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const connected = this.connectedOf(placeable);
     const mode = this.placementMode();
-    this.searchLaidTrack();
     this.aimPick(this.placeRot, HELD_TURN_ONLY, mode);
     const framed = mode === "assist" && this.catalog.baked(placeable)?.lattice?.framed === true;
     const refusal = framed ? this.followFrame(placeable, connected.model) : null;
@@ -4360,6 +4364,7 @@ export class Editor implements IEditor, IEditedWorld {
       lift: (placeable, connected, window, pose) =>
         this.liftOffer(placeable, connected, window, pose),
       groupAt: (pose) => this.queriedGroupAt(pose),
+      withoutLaid: (pieces, during) => this.trackWorld.withoutLaid(pieces, during),
       neighbourhood: () => ({
         ldu: this.assistLdu,
         cells: cellsWithin(this.assistLdu),
@@ -7953,6 +7958,7 @@ export class Editor implements IEditor, IEditedWorld {
       connected: this.connectedOf(frame.placeable),
       mode: this.placementMode(),
       withheld: this.heldSearchIds(held.exempt),
+      movingPieces: held.trackSkip.moving,
     };
   }
 
@@ -8056,9 +8062,10 @@ export class Editor implements IEditor, IEditedWorld {
       turns: 1,
     };
     const poses = this.groupJoinPoses;
-    this.searchLaidTrack(held.trackSkip.moving);
-    this.search.withdrawn(this.heldSearchIds(held.exempt), () =>
-      this.search.rankTrackJoins(track, window, poses),
+    this.trackWorld.withoutLaid(held.trackSkip.moving, () =>
+      this.search.withdrawn(this.heldSearchIds(held.exempt), () =>
+        this.search.rankTrackJoins(track, window, poses),
+      ),
     );
     let tried = 0;
     for (let i = 0; i < poses.count && tried < GROUP_JOIN_TRIES; i++) {
@@ -8087,12 +8094,13 @@ export class Editor implements IEditor, IEditedWorld {
       }));
       this.showJoinTargets(drawing.openEndsJoining(ends, held.trackSkip.moving));
     }
-    this.searchLaidTrack(held.trackSkip.moving);
     const pose = { x: shift.dx, z: shift.dz, yPlates: rise, rot: 0 };
-    return this.search.withdrawn(this.heldSearchIds(held.exempt), () => {
-      this.search.evaluate(track, pose, this.groupJoinMates);
-      return this.groupJoinMates.count;
-    });
+    return this.trackWorld.withoutLaid(held.trackSkip.moving, () =>
+      this.search.withdrawn(this.heldSearchIds(held.exempt), () => {
+        this.search.evaluate(track, pose, this.groupJoinMates);
+        return this.groupJoinMates.count;
+      }),
+    );
   }
 
   private pinHeldModels(held: HeldGroup): void {
@@ -8426,15 +8434,16 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private groupRefusal(edit: GroupEdit, placed: GroupTargets): RefusedClick | null {
-    this.searchLaidTrack(edit.trackSkip.moving);
-    return this.search.withdrawn(
-      this.searchIdsOf(edit.exempt),
-      () =>
-        this.newMembersRefusal(edit) ??
-        edit.block ??
-        this.unreadConnectors(edit.models) ??
-        this.modelRefusal(edit, placed.modelPoses) ??
-        this.pieceRefusal(edit, placed.piecePoses),
+    return this.trackWorld.withoutLaid(edit.trackSkip.moving, () =>
+      this.search.withdrawn(
+        this.searchIdsOf(edit.exempt),
+        () =>
+          this.newMembersRefusal(edit) ??
+          edit.block ??
+          this.unreadConnectors(edit.models) ??
+          this.modelRefusal(edit, placed.modelPoses) ??
+          this.pieceRefusal(edit, placed.piecePoses),
+      ),
     );
   }
 
@@ -9177,13 +9186,6 @@ export class Editor implements IEditor, IEditedWorld {
     this.searchModels.set(id, model);
   }
 
-  private searchLaidTrack(moving: ReadonlySet<number> = NO_TRACK_SKIP.moving): void {
-    const ends = this.trackWorld.drawing()?.laidEnds(moving) ?? NO_LAID_ENDS;
-    if (ends === this.searchedLaidEnds) return;
-    this.searchedLaidEnds = ends;
-    this.search.setLaidTrack(ends);
-  }
-
   private unsearchable(model: PlacedModel): void {
     const id = this.searchIds.get(model.id);
     if (id === undefined) return;
@@ -9607,7 +9609,6 @@ export class Editor implements IEditor, IEditedWorld {
     this.trackWorld.adoptRestored();
     this.trackWorld.drawing()?.setTallestTrain(this.tallestTrains.current());
     this.search.clear();
-    this.searchedLaidEnds = null;
     this.searchIds.clear();
     this.searchModels.clear();
     this.tracks.clearEnds();

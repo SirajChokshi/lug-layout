@@ -25,6 +25,11 @@ const CLOSURE_PENDING = 4;
 const CELL_OUT_OF_RANGE = -44;
 const FRAME_NOT_IN_KIT = -46;
 const ODD_OUTLINE = -47;
+const MEMBER_TWICE = -90;
+const UNKNOWN_MEMBER = -91;
+const BAD_NETWORK_STAGING = -92;
+const NOTHING_HELD = -93;
+const NETWORK_END_WORDS = 3;
 const NO_RUN = 0xffffffff;
 const KIT_HEADINGS = 16;
 const ZETA_COEFFICIENTS = 8;
@@ -71,6 +76,18 @@ export interface LayoutExports {
   readonly brr_layout_closure_advance: Call;
   readonly brr_layout_closure_answer: Call;
   readonly brr_layout_closure_drop: Call;
+  readonly brr_layout_network_clear: Call;
+  readonly brr_layout_network_insert: Call;
+  readonly brr_layout_network_remove: Call;
+  readonly brr_layout_network_remove_owner: Call;
+  readonly brr_layout_network_hold: Call;
+  readonly brr_layout_network_propose: Call;
+  readonly brr_layout_network_count: Call;
+  readonly brr_layout_network_mates: Call;
+  readonly brr_layout_network_joins_part: Call;
+  readonly brr_layout_network_open_ends: Call;
+  readonly brr_layout_network_joins: Call;
+  readonly brr_layout_network_members: Call;
 }
 
 export type LayoutExportName = Exclude<keyof LayoutExports, "memory">;
@@ -106,6 +123,18 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_closure_advance",
   "brr_layout_closure_answer",
   "brr_layout_closure_drop",
+  "brr_layout_network_clear",
+  "brr_layout_network_insert",
+  "brr_layout_network_remove",
+  "brr_layout_network_remove_owner",
+  "brr_layout_network_hold",
+  "brr_layout_network_propose",
+  "brr_layout_network_count",
+  "brr_layout_network_mates",
+  "brr_layout_network_joins_part",
+  "brr_layout_network_open_ends",
+  "brr_layout_network_joins",
+  "brr_layout_network_members",
 ];
 
 export interface LayoutPluginInfo {
@@ -579,14 +608,149 @@ export class LayoutKernel {
     this.exports.brr_layout_closure_drop(handle);
   }
 
+  networkClear(): void {
+    this.exports.brr_layout_network_clear();
+  }
+
+  networkInsert(
+    owner: number,
+    piece: number,
+    instance: number,
+    frame: number,
+    yPlates: number,
+    words: Uint32Array,
+  ): void {
+    this.stageWords(words);
+    const status = this.exports.brr_layout_network_insert(
+      owner,
+      piece,
+      instance,
+      frame,
+      yPlates,
+      words.length,
+    );
+    if (status !== 0) throw this.failure(status);
+  }
+
+  networkRemove(owner: number, piece: number): void {
+    const status = this.exports.brr_layout_network_remove(owner, piece);
+    if (status !== 0) throw this.failure(status);
+  }
+
+  networkRemoveOwner(owner: number): number {
+    return this.exports.brr_layout_network_remove_owner(owner);
+  }
+
+  networkHold(words: Uint32Array): number {
+    this.stageWords(words);
+    const count = this.exports.brr_layout_network_hold(words.length);
+    if (count < 0) throw this.failure(count);
+    return count;
+  }
+
+  networkPropose(
+    pose: KernelPose,
+    turns: number,
+    cells: number,
+    except: number,
+    hasExcept: number,
+  ): number {
+    const count = this.exports.brr_layout_network_propose(
+      pose.x,
+      pose.z,
+      pose.yPlates,
+      pose.rot,
+      turns,
+      cells,
+      except,
+      hasExcept,
+    );
+    if (count < 0) throw this.failure(count);
+    return count;
+  }
+
+  outSignedWords(): Int32Array {
+    return this.memoryInts();
+  }
+
+  outAt(): number {
+    return (this.exports.brr_layout_out() >>> 0) / Uint32Array.BYTES_PER_ELEMENT;
+  }
+
+  networkCount(pose: KernelPose, except: number, hasExcept: number): number {
+    const count = this.exports.brr_layout_network_count(
+      pose.x,
+      pose.z,
+      pose.yPlates,
+      pose.rot,
+      except,
+      hasExcept,
+    );
+    if (count < 0) throw this.failure(count);
+    return count;
+  }
+
+  networkMates(pose: KernelPose, except: number, hasExcept: number): number {
+    const count = this.exports.brr_layout_network_mates(
+      pose.x,
+      pose.z,
+      pose.yPlates,
+      pose.rot,
+      except,
+      hasExcept,
+    );
+    if (count < 0) throw this.failure(count);
+    return count;
+  }
+
+  networkJoinsPart(
+    pose: KernelPose,
+    except: number,
+    hasExcept: number,
+    instance: number,
+    partner: number,
+    partnerInstance: number,
+  ): boolean {
+    const joins = this.exports.brr_layout_network_joins_part(
+      pose.x,
+      pose.z,
+      pose.yPlates,
+      pose.rot,
+      except,
+      hasExcept,
+      instance,
+      partner,
+      partnerInstance,
+    );
+    if (joins < 0) throw this.failure(joins);
+    return joins === 1;
+  }
+
+  networkOpenEnds(): Uint32Array {
+    const count = this.exports.brr_layout_network_open_ends();
+    return new Uint32Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_out() >>> 0,
+      count * NETWORK_END_WORDS,
+    );
+  }
+
+  networkJoins(): number {
+    return this.exports.brr_layout_network_joins();
+  }
+
+  networkMembers(): number {
+    return this.exports.brr_layout_network_members();
+  }
+
   private floatsView(count: number): Float64Array {
     const at = this.exports.brr_layout_floats(count) >>> 0;
     return new Float64Array(this.exports.memory.buffer, at, count);
   }
 
   private stageWords(words: Uint32Array): void {
-    const at = this.exports.brr_layout_words(words.length) >>> 0;
-    new Uint32Array(this.exports.memory.buffer, at, words.length).set(words);
+    const at = this.exports.brr_layout_words(words.length) >>> WORD_SHIFT;
+    this.memoryWords().set(words, at);
   }
 
   private listPlugins(): ReadonlyArray<LayoutPluginInfo> {
@@ -631,6 +795,14 @@ export class LayoutKernel {
         );
       case ODD_OUTLINE:
         return new RangeError("the layout module refused an outline with an odd number of floats");
+      case MEMBER_TWICE:
+        return new RangeError("the track network already holds that member");
+      case UNKNOWN_MEMBER:
+        return new RangeError("the track network holds no such member");
+      case BAD_NETWORK_STAGING:
+        return new Error("the layout module could not read the staged track network words");
+      case NOTHING_HELD:
+        return new Error("the track network was asked about a held model before one was held");
       default:
         return new Error(`the layout module answered ${status}`);
     }
