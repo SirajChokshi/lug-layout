@@ -11,11 +11,15 @@ const MeasuredCourses = v.looseObject({
 
 const NOTHING_PRODUCED: ReadonlyArray<number> = [];
 
+export type ProducedColumns = Pick<
+  LibraryPartsFile["parts"],
+  "rebrickable" | "colorCount" | "colors"
+>;
+
 export function libraryProducedColors(
-  file: LibraryPartsFile,
+  { rebrickable, colorCount, colors }: ProducedColumns,
   crosswalk: Pick<CrosswalkFile, "parts">,
 ): ReadonlyMap<string, ReadonlyArray<number>> {
-  const { rebrickable, colorCount, colors } = file.parts;
   const byRebrickable = new Map<string, ReadonlyArray<number>>();
   let at = 0;
   for (let i = 0; i < rebrickable.length; i++) {

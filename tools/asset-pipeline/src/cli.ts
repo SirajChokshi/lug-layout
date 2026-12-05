@@ -1136,7 +1136,7 @@ async function compileLod(
   ]);
   await attachPierCourseColors(
     join(out, MANIFEST_FILE),
-    libraryProducedColors(shared.libraryParts.file, shared.crosswalk),
+    libraryProducedColors(shared.libraryParts.file.parts, shared.crosswalk),
   );
   await attachSectionVocabulary(out, join(repoRoot, BUNDLE_DATA_FILES.sectionVocabulary));
   await attachPartCategories(join(out, MANIFEST_FILE), shared.ldrawParts, shared.categories);
