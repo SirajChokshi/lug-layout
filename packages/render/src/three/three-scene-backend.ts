@@ -134,6 +134,7 @@ import {
 } from "./instance-page.ts";
 import { LookPipeline } from "./look-pipeline.ts";
 import { PlanSceneBackend } from "./plan-scene-backend.ts";
+import { PLAN_LDU_PER_PX, PLAN_SCALE_FLOATS, PLAN_STUD_PITCH_PX } from "./plan-scale.ts";
 import {
   GHOST_HIT_RENDER_ORDER,
   GHOST_OUTLINE_RENDER_ORDER,
@@ -971,6 +972,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private renderOriginX = 0;
   private renderOriginZ = 0;
   private readonly view = new Float64Array(BACKEND_VIEW_FLOATS);
+  private readonly planScale = new Float64Array(PLAN_SCALE_FLOATS);
   private readonly aimTarget = new Vector3();
   private readonly aimRotation = new Matrix4();
   private readonly planProjection = new Float64Array(MATRIX4_FLOATS);
@@ -2653,10 +2655,6 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     return this.view[VIEW_AT_Z] ?? 0;
   }
 
-  private get orthoHalfHeight(): number {
-    return this.view[VIEW_PLAN_HALF_HEIGHT] ?? 0;
-  }
-
   private settleIfDue(): void {
     if (!this.settleDue()) return;
     this.followEye();
@@ -2773,8 +2771,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.rebuildKeys.length = 0;
   }
 
-  private orthoLduPerPx(): number {
-    return (2 * this.orthoHalfHeight) / this.viewHeightPx;
+  private measurePlanScale(): void {
+    this.measurePlanStudPitch();
+    const view = this.view;
+    const scale = this.planScale;
+    scale[PLAN_STUD_PITCH_PX] = view[VIEW_PLAN_STUD_PITCH] ?? 0;
+    scale[PLAN_LDU_PER_PX] = (2 * (view[VIEW_PLAN_HALF_HEIGHT] ?? 0)) / this.viewHeightPx;
   }
 
   private measurePlanStudPitch(): void {
@@ -2866,8 +2868,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.edgeMarkers.group.visible = !flat;
     this.plan.root.visible = flat;
     if (flat) {
-      this.measurePlanStudPitch();
-      this.plan.prepare(this.view[VIEW_PLAN_STUD_PITCH] ?? 0, this.orthoLduPerPx());
+      this.measurePlanScale();
+      this.plan.prepare(this.planScale);
     }
     this.showGhostBody(!flat || !this.plan.drawsHeld());
     renderer.info.reset();
