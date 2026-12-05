@@ -1027,6 +1027,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
             ? [
                 gesture("Click", "select"),
                 gesture("Drag", "box-select"),
+                gesture("Right-drag", "orbit"),
                 key("paste", "paste"),
                 key("open-palette", "find a part"),
                 key("draw-track", "draw track"),

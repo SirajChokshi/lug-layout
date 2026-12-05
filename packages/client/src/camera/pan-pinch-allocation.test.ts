@@ -167,16 +167,16 @@ function cameraOverPlacedChunks() {
   };
   const trackpadPinches = (calls: number): void => {
     for (let call = 0; call < calls; call += 2) {
-      camera.wheel(TRACKPAD_PINCH_IN);
-      camera.wheel(TRACKPAD_PINCH_OUT);
+      camera.wheel(TRACKPAD_PINCH_IN, null);
+      camera.wheel(TRACKPAD_PINCH_OUT, null);
     }
   };
   const wheelNotches = (calls: number): void => {
     for (let call = 0; call < calls; call += 2) {
-      camera.wheel(WHEEL_NOTCH_IN);
+      camera.wheel(WHEEL_NOTCH_IN, null);
       nowMs += FRAME_MS;
       camera.frame(nowMs);
-      camera.wheel(WHEEL_NOTCH_OUT);
+      camera.wheel(WHEEL_NOTCH_OUT, null);
       nowMs += FRAME_MS;
       camera.frame(nowMs);
     }

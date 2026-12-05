@@ -7,6 +7,7 @@ import {
   CUE_END_OPEN_SRGB,
   CUE_END_TARGET_SRGB,
   CUE_FLUSH_SRGB,
+  CUE_HOVER_SRGB,
   CUE_INK_SRGB,
   CUE_JOINED_SRGB,
   CUE_MISMATCH_SRGB,
@@ -35,6 +36,7 @@ const DRAWN_AS: ReadonlyArray<readonly [string, number]> = [
   ["--cue-end-joinable", CUE_END_JOINABLE_SRGB],
   ["--cue-selection", CUE_SELECTION_SRGB],
   ["--cue-selection-halo", CUE_SELECTION_HALO_SRGB],
+  ["--cue-hover", CUE_HOVER_SRGB],
   ["--cue-ink", CUE_INK_SRGB],
 ];
 

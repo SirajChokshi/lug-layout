@@ -98,6 +98,7 @@ import {
   type StudPrimitiveAsset,
 } from "@brr/catalog";
 import { CHUNK_LDU, chunkOf } from "@brr/math";
+import { CUE_HOVER_SRGB } from "../design-tokens.ts";
 import { type ChunkNeeds, ChunkNeedsBuilder } from "./chunk-needs.ts";
 import { GpuBufferTally } from "./gpu-buffer-tally.ts";
 import { webGlCommandsDone } from "./gpu-fence.ts";
@@ -848,6 +849,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private groundSettings: GroundSettings | null = null;
   private overlaysShown = true;
   private readonly selectionGroup = addContainerGroup(this.overlayRoot);
+  private readonly hoverGroup = addContainerGroup(this.overlayRoot);
   private readonly perspective = new PerspectiveCamera(
     CAMERA_FOV_DEGREES,
     1,
@@ -904,6 +906,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private ghostX = 0;
   private ghostZ = 0;
   private selectionObjects: Anchored[] = [];
+  private hoverObjects: Anchored[] = [];
+  private readonly hoverEdges = new EdgesGeometry(new BoxGeometry(1, 1, 1));
+  private readonly hoverMaterial = new LineBasicNodeMaterial({
+    color: CUE_HOVER_SRGB,
+    depthTest: false,
+  });
   private readonly selectionStrokes = new BoxStrokes(SELECTION_STROKE, SELECTION_RENDER_ORDER);
   private readonly ghostHit = new Mesh(
     new BoxGeometry(1, 1, 1),
@@ -1699,6 +1707,18 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.changed = true;
     this.selectionObjects = this.fitBoxes(this.selectionGroup, this.selectionObjects, boxes, () =>
       this.selectionStrokes.box(),
+    );
+  }
+
+  setHoverBoxes(boxes: ReadonlyArray<WorldBox>): void {
+    this.changed = true;
+    this.hoverObjects = this.outlineBoxes(
+      this.hoverGroup,
+      this.hoverObjects,
+      boxes,
+      this.hoverEdges,
+      this.hoverMaterial,
+      SELECTION_RENDER_ORDER,
     );
   }
 
@@ -2592,6 +2612,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       ghost.updateMatrixWorld(true);
     }
     for (const anchored of this.selectionObjects) this.positionAnchored(anchored);
+    for (const anchored of this.hoverObjects) this.positionAnchored(anchored);
     this.positionAnchored(this.ghostHitAnchor);
     for (const record of this.vehicles.values()) this.placeVehicle(record);
     this.edgeMarkers.place(this.renderOriginX, this.renderOriginZ);

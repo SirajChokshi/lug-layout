@@ -284,6 +284,7 @@ const ENDS_PER_RUN = 2;
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
 const NO_OWNERS: ReadonlySet<number> = new Set();
 const PIECE_BOX_FLOATS = 6;
+const MAX_Y_IN_BOX = 4;
 
 interface SkippedIds {
   readonly moving: ReadonlySet<number>;
@@ -416,6 +417,11 @@ const NO_SEAT_CARRIERS: ReadonlyArray<TrackOwner> = [];
 const NOT_SEATED = -1;
 
 const NO_JOINS: ReadonlyArray<number> = [];
+
+interface ModelBlock {
+  field: DragField | null;
+  id: number;
+}
 const NO_POSES: ReadonlyArray<Pose16> = [];
 const RECT_OUTLINE_FLOATS = 8;
 
@@ -737,8 +743,8 @@ export interface SwitchThrow {
 }
 
 export interface TrackPieceHit {
-  readonly placement: number;
-  readonly distance: number;
+  placement: number;
+  distance: number;
 }
 
 export interface LaidPieceView {
@@ -1122,6 +1128,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private readonly chunkMembers = new Map<number, number[]>();
   private pieceBoxes = new Float64Array(0);
   private pieceKeys = new Float64Array(0);
+  private pieceOutlines: ReadonlyArray<Float64Array> = [];
+  private pieceOutlineBoxes = new Float64Array(0);
   private failedEnds = new Uint8Array(0);
   private readonly ownerBox = new Float64Array(PIECE_BOX_FLOATS);
   private readonly headingOutlines = new Map<number, HeadingOutline>();
@@ -1177,6 +1185,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private readonly collisionBox = new Float64Array(OUTLINE_BOX_FLOATS);
   private readonly chunkSquareScratch = new Float64Array(OUTLINE_BOX_FLOATS);
   private readonly rectOutline = new Float64Array(RECT_OUTLINE_FLOATS);
+  private readonly tableCell = new Float64Array(OBSTACLE_RECT_FLOATS);
+  private readonly modelBlock: ModelBlock = { field: null, id: NO_OBSTACLE };
   private gapList: ReadonlyArray<EndGap> = [];
   private readonly refusedColor: number;
   private readonly overhangColor: number;
@@ -2707,6 +2717,51 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     movingOwners: ReadonlySet<number>,
     seated: StudSeatProbe | null = null,
   ): TrackBlockView | null {
+    const block = this.firstModelBlock(rectsIn, held, moving, movingOwners, seated, false);
+    return block.field === null ? null : block.field.describe(block.id);
+  }
+
+  modelTrackPlacement(
+    rectsIn: SolidRects,
+    held: Readonly<HeldTrackPose>,
+    moving: ReadonlySet<number>,
+    seated: StudSeatProbe,
+  ): number {
+    const block = this.firstModelBlock(rectsIn, held, moving, NO_OWNERS, seated, true);
+    return block.field?.placementOf(block.id) ?? NO_OBSTACLE;
+  }
+
+  coversTableCell(
+    cellX: number,
+    cellZ: number,
+    tablePlates: number,
+    moving: ReadonlySet<number>,
+  ): boolean {
+    const field = this.bands.solid(tablePlates, tablePlates);
+    const rect = this.rectOutline;
+    const box = this.collisionBox;
+    const cell = this.tableCell;
+    cell[0] = cellX * STUD_LDU;
+    cell[1] = cellZ * STUD_LDU;
+    cell[2] = (cellX + 1) * STUD_LDU;
+    cell[3] = (cellZ + 1) * STUD_LDU;
+    writeRectOutline(rect, cell, 0);
+    outlineBox(rect, box, 0);
+    const skipped = this.skippedIds(field, moving, NO_OWNERS);
+    return field.isTrack(field.clearance.blockerExcept(rect, box, 0, 0, NO_JOINS, skipped));
+  }
+
+  private firstModelBlock(
+    rectsIn: SolidRects,
+    held: Readonly<HeldTrackPose>,
+    moving: ReadonlySet<number>,
+    movingOwners: ReadonlySet<number>,
+    seated: StudSeatProbe | null,
+    trackOnly: boolean,
+  ): ModelBlock {
+    const block = this.modelBlock;
+    block.field = null;
+    block.id = NO_OBSTACLE;
     const turn = held.turn;
     const box = this.collisionBox;
     const rect = this.rectOutline;
@@ -2728,10 +2783,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         writeRectOutline(rect, rects, r);
         outlineBox(rect, box, 0);
         const hit = field.clearance.blockerExcept(rect, box, 0, 0, joined.ids, skipped);
-        if (field.isTrack(hit)) return field.describe(hit);
+        if (field.isTrack(hit)) return this.blockAt(field, hit);
       }
     }
-    if (turn === null) return null;
+    if (turn === null) return block;
     for (let p = 0; p < turn.pieces; p++) {
       const pieceOutline = this.outlines.get(turn.catalogIndex[p] ?? NO_PIECE);
       if (!pieceOutline) continue;
@@ -2743,9 +2798,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         this.framedScratchFor(pieceOutline.length),
       );
       outlineBox(outline, box, 0);
-      const squares = writeChunkSquares(box, this.chunkSquareScratch);
       const yPlates = held.yPlates + (turn.yPlates[p] ?? 0);
-      const { field } = this.bands.reaching(yPlates, yPlates, squares);
+      const field = trackOnly
+        ? this.bands.solid(yPlates, yPlates)
+        : this.bands.reaching(yPlates, yPlates, writeChunkSquares(box, this.chunkSquareScratch))
+            .field;
       const skipped = this.skippedIds(field, moving, movingOwners);
       let joined: ArrayLike<number> = NO_JOINS;
       if (turn.frameId[p] === WORLD_TRACK_FRAME.id) {
@@ -2755,9 +2812,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         joined = owners.ids;
       }
       const hit = field.clearance.blockerExcept(outline, box, 0, 0, joined, skipped);
-      if (hit !== NO_OBSTACLE) return field.describe(hit);
+      if (hit !== NO_OBSTACLE) return this.blockAt(field, hit);
     }
-    return null;
+    return block;
+  }
+
+  private blockAt(field: DragField, id: number): ModelBlock {
+    const block = this.modelBlock;
+    block.field = field;
+    block.id = id;
+    return block;
   }
 
   private heldOutlineInto(
@@ -3579,6 +3643,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     this.chunkMembers.clear();
     this.pieceBoxes = new Float64Array(this.layout.count * PIECE_BOX_FLOATS);
     this.pieceKeys = new Float64Array(this.layout.count);
+    this.indexOutlines();
     for (let p = 0; p < this.layout.count; p++) {
       const placed = this.placedAt(p);
       const box = partBox(placed);
@@ -3595,6 +3660,29 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       if (members) members.push(p);
       else this.chunkMembers.set(key, [p]);
     }
+  }
+
+  private indexOutlines(): void {
+    const count = this.layout.count;
+    let floats = 0;
+    for (let p = 0; p < count; p++) floats += this.placedAt(p).part.outline.length;
+    const all = new Float64Array(floats);
+    const outlines: Float64Array[] = [];
+    this.pieceOutlineBoxes = new Float64Array(count * OUTLINE_BOX_FLOATS);
+    let start = 0;
+    for (let p = 0; p < count; p++) {
+      const placed = this.placedAt(p);
+      const end = start + placed.part.outline.length;
+      const outline = placedOutlineInto(
+        placed.part.outline,
+        placed.placement,
+        all.subarray(start, end),
+      );
+      outlineBox(outline, this.pieceOutlineBoxes, p * OUTLINE_BOX_FLOATS);
+      outlines.push(outline);
+      start = end;
+    }
+    this.pieceOutlines = outlines;
   }
 
   private chunkOfPlaced(placed: Placed): number {
@@ -4288,23 +4376,39 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     for (const { member, to } of retags) this.layout.regroup(member, to);
   }
 
-  pieceOnRay(ray: Float64Array, layers: Pick<LayerTable, "isHidden">): TrackPieceHit | null {
+  pieceOnRay(ray: Float64Array, layers: Pick<LayerTable, "isHidden">, out: TrackPieceHit): boolean {
     const dy = ray[RAY_DIRECTION_Y] ?? 0;
-    if (dy === 0) return null;
-    let best: TrackPieceHit | null = null;
+    if (dy === 0) return false;
+    const boxes = this.pieceBoxes;
+    const outlineBoxes = this.pieceOutlineBoxes;
+    let bestPlacement = -1;
+    let bestDistance = Number.POSITIVE_INFINITY;
     for (let p = 0; p < this.layout.count; p++) {
       if (layers.isHidden(this.layout.layer(p))) continue;
-      const placed = this.placedAt(p);
-      const top = partBox(placed).maxY;
+      const top = boxes[p * PIECE_BOX_FLOATS + MAX_Y_IN_BOX] ?? 0;
       const distance = (top - (ray[RAY_ORIGIN_Y] ?? 0)) / dy;
-      if (distance < 0 || (best && distance >= best.distance)) continue;
+      if (distance < 0 || distance >= bestDistance) continue;
       const x = (ray[RAY_ORIGIN_X] ?? 0) + distance * (ray[RAY_DIRECTION_X] ?? 0);
       const z = (ray[RAY_ORIGIN_Z] ?? 0) + distance * (ray[RAY_DIRECTION_Z] ?? 0);
-      if (outlineContains(placedOutline(placed.part.outline, placed.placement), x, z)) {
-        best = { placement: p, distance };
+      const at = p * OUTLINE_BOX_FLOATS;
+      if (
+        x < (outlineBoxes[at] ?? 0) ||
+        z < (outlineBoxes[at + 1] ?? 0) ||
+        x > (outlineBoxes[at + 2] ?? 0) ||
+        z > (outlineBoxes[at + 3] ?? 0)
+      ) {
+        continue;
+      }
+      const outline = this.pieceOutlines[p];
+      if (outline && outlineContains(outline, x, z)) {
+        bestPlacement = p;
+        bestDistance = distance;
       }
     }
-    return best;
+    if (bestPlacement < 0) return false;
+    out.placement = bestPlacement;
+    out.distance = bestDistance;
+    return true;
   }
 
   laidPieceView(placement: number): LaidPieceView {

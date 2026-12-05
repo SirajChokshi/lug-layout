@@ -292,6 +292,7 @@ footer {
 }
 
 .shell-section > details > summary,
+.bom-fold > summary,
 .stats-section > summary {
   display: flex;
   align-items: baseline;
@@ -303,27 +304,32 @@ footer {
 }
 
 .shell-section > details > summary::-webkit-details-marker,
+.bom-fold > summary::-webkit-details-marker,
 .stats-section > summary::-webkit-details-marker {
   display: none;
 }
 
 .shell-section > details > summary::before,
+.bom-fold > summary::before,
 .stats-section > summary::before {
   content: "▸";
   color: var(--text-muted);
   transition: transform var(--motion-fast) var(--ease-out);
 }
 
-.shell-section > details[open] > summary {
+.shell-section > details[open] > summary,
+.bom-fold[open] > summary {
   margin-bottom: var(--space-3);
 }
 
 .shell-section > details[open] > summary::before,
+.bom-fold[open] > summary::before,
 .stats-section[open] > summary::before {
   transform: rotate(90deg);
 }
 
 .shell-section > details > summary h2,
+.bom-fold > summary h2,
 .stats-section > summary h3 {
   margin: 0;
 }
@@ -1203,6 +1209,20 @@ button.plan-issue:hover {
   display: none;
 }
 
+.orbit-handle {
+  cursor: all-scroll;
+  touch-action: none;
+}
+
+.scene[data-cursor="aim"],
+.scene[data-drag="box"] {
+  cursor: crosshair;
+}
+
+.scene[data-cursor="pick"] {
+  cursor: pointer;
+}
+
 .scene[data-table-cursor="crosshair"] {
   cursor: crosshair;
 }
@@ -1231,9 +1251,12 @@ button.plan-issue:hover {
   cursor: grab;
 }
 
-.scene[data-drag="pan"],
-.scene[data-drag="orbit"] {
+.scene[data-drag="pan"] {
   cursor: grabbing;
+}
+
+.scene[data-drag="orbit"] {
+  cursor: all-scroll;
 }
 
 .scene[data-drag="move"] {
@@ -2368,6 +2391,47 @@ footer a {
 
 .bom details {
   max-height: 160px;
+  overflow: auto;
+}
+
+.bom details.bom-fold,
+.bom details.own-buy-details {
+  max-height: none;
+  overflow: visible;
+}
+
+.bom-fold > summary {
+  cursor: pointer;
+}
+
+.bom-glance,
+.bom-meta {
+  color: var(--text-secondary);
+  font-size: var(--text-small);
+}
+
+.own-buy-lines .bom-meta {
+  display: block;
+}
+
+.own-buy-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  align-items: center;
+  margin: var(--space-2) 0;
+  font-size: var(--text-small);
+}
+
+.own-vs-buy .own-buy-controls label {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: 0;
+}
+
+.own-buy-scroll {
+  max-height: 50vh;
   overflow: auto;
 }
 

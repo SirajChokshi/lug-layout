@@ -118,8 +118,8 @@ const FRONT_BOGIE = 1;
 const REAR_BOGIE = 2;
 
 export interface RailPick {
-  readonly handle: ConsistHandle;
-  readonly t: number;
+  handle: ConsistHandle | null;
+  t: number;
 }
 
 export interface RailGhost {
@@ -146,7 +146,7 @@ export interface IRailYard {
   add(handle: ConsistHandle, members: ReadonlyArray<TrainMember>): void;
   remove(handle: ConsistHandle): void;
   clear(): void;
-  pick(ray: Float64Array): RailPick | null;
+  pick(ray: Float64Array, out: RailPick): boolean;
   box(handle: ConsistHandle): WorldBox | null;
   standingFootprints(): ReadonlyArray<VehicleFootprint>;
   seatFootprints(seat: RailSeat, label: string): ReadonlyArray<VehicleFootprint>;
@@ -580,15 +580,23 @@ export class RailYard implements IRailYard {
     this.registerGear();
   }
 
-  pick(ray: Float64Array): RailPick | null {
-    let best: RailPick | null = null;
-    for (const parked of this.parked) {
-      const seat = parked.seat;
-      if (!seat) continue;
+  pick(ray: Float64Array, out: RailPick): boolean {
+    let best: ConsistHandle | null = null;
+    let bestT = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < this.parked.length; i++) {
+      const parked = this.parked[i];
+      const seat = parked?.seat;
+      if (!parked || !seat) continue;
       const t = this.partsHit(seat.solids, ray);
-      if (t < (best?.t ?? Number.POSITIVE_INFINITY)) best = { handle: parked.handle, t };
+      if (t < bestT) {
+        best = parked.handle;
+        bestT = t;
+      }
     }
-    return best;
+    if (best === null) return false;
+    out.handle = best;
+    out.t = bestT;
+    return true;
   }
 
   private partsHit(parts: PosedParts, ray: Float64Array): number {
