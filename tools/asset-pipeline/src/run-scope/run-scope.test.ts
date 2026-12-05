@@ -10,6 +10,7 @@ import {
   runScope,
   type RunScope,
 } from "./run-scope.ts";
+import { workspacePackages, type WorkspacePackage } from "./workspace.ts";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 const workflow = readFileSync(join(repoRoot, WORKFLOW_FILE), "utf8");
@@ -21,6 +22,7 @@ const actions: ReadonlyMap<string, string> = new Map(
       readFileSync(join(repoRoot, ACTIONS_DIRECTORY, entry.name, "action.yml"), "utf8"),
     ]),
 );
+const packages = workspacePackages(repoRoot);
 const NOTHING: RunScope = {
   verify: false,
   verifyCode: false,
@@ -30,12 +32,19 @@ const NOTHING: RunScope = {
   libraryConnectors: false,
   libraryBake: false,
 };
+const CODE_ONLY: RunScope = { ...NOTHING, verify: true, verifyCode: true };
 const REPO_PATH_LITERAL = /"(?:\.\.\/)*((?:docs|tools|packages|apps|infra|\.cache)\/[^"\s]*)"/g;
 const CACHE_DIRECTORY = ".cache";
 const PINS_THAT_FILL_THE_CACHE = "tools/asset-pipeline/ldraw.lock.json";
+const IMPORT_PACKAGE = "@brr/import";
+const NEW_PACKAGE = { name: "@brr/geometry", directory: "packages/geometry", dependencies: [] };
 
-function scopeOf(files: ReadonlyArray<string>, workflowBefore: string = workflow): RunScope {
-  return runScope({ files, workflowBefore, workflowAfter: workflow, actions });
+function scopeOf(
+  files: ReadonlyArray<string>,
+  workflowBefore: string = workflow,
+  workspace: ReadonlyArray<WorkspacePackage> = packages,
+): RunScope {
+  return runScope({ files, workflowBefore, workflowAfter: workflow, actions, packages: workspace });
 }
 
 function withJobEdited(job: string): string {
@@ -43,6 +52,10 @@ function withJobEdited(job: string): string {
   const at = workflow.indexOf(header);
   if (at < 0) throw new Error(`ci.yml has no ${job} job`);
   return `${workflow.slice(0, at + header.length)}    timeout-minutes: 1\n${workflow.slice(at + header.length)}`;
+}
+
+function withJobRenamed(job: string, to: string): string {
+  return workflow.replace(`\n  ${job}:\n`, `\n  ${to}:\n`);
 }
 
 function rustSources(directory: string): ReadonlyArray<string> {
@@ -67,6 +80,23 @@ function readByRustTests(path: string): boolean {
   return scopeOf([file]).verifyRust || RUST_INPUTS.some((input) => input.startsWith(`${file}/`));
 }
 
+function runtimeDependencyDirectories(name: string): ReadonlyArray<string> {
+  const found = packages.find((workspacePackage) => workspacePackage.name === name);
+  if (!found) return [];
+  return [found.directory, ...found.dependencies.flatMap(runtimeDependencyDirectories)];
+}
+
+function withImportDependingOn(added: WorkspacePackage): ReadonlyArray<WorkspacePackage> {
+  return [
+    ...packages.map((workspacePackage) =>
+      workspacePackage.name === IMPORT_PACKAGE
+        ? { ...workspacePackage, dependencies: [...workspacePackage.dependencies, added.name] }
+        : workspacePackage,
+    ),
+    added,
+  ];
+}
+
 describe("run scope", () => {
   it("checks nothing for a change to docs alone", () => {
     expect(scopeOf(["docs/architecture.md", ".cursor/rules/no-comments.mdc", "AGENTS.md"])).toEqual(
@@ -75,12 +105,7 @@ describe("run scope", () => {
   });
 
   it("runs verify's code checks and the e2e shards, without Rust or the library jobs, for client code", () => {
-    expect(scopeOf(["packages/client/src/edit/editor.ts"])).toEqual({
-      ...NOTHING,
-      verify: true,
-      verifyCode: true,
-      e2e: true,
-    });
+    expect(scopeOf(["packages/client/src/edit/editor.ts"])).toEqual({ ...CODE_ONLY, e2e: true });
   });
 
   it("leaves the e2e shards out for a change to unit tests and benches alone", () => {
@@ -89,54 +114,124 @@ describe("run scope", () => {
         "packages/client/src/edit/editor.test.ts",
         "packages/client/bench/pointer-moves.bench.ts",
       ]),
-    ).toEqual({ ...NOTHING, verify: true, verifyCode: true });
+    ).toEqual(CODE_ONLY);
+  });
+
+  it("scopes a moved file by the path it left as well as the one it reached", () => {
+    expect(scopeOf(["packages/client/src/edit/road-snap.ts", "docs/road-snap-notes.ts"])).toEqual({
+      ...CODE_ONLY,
+      e2e: true,
+    });
   });
 
   it("runs everything for a change to the compiler crate", () => {
     expect(scopeOf(["crates/brick-compile/src/lib.rs"])).toEqual(EVERY_JOB);
   });
 
-  it("runs the library jobs and verify's pipeline checks for a change to the import package, which the parity scripts read", () => {
-    expect(scopeOf(["packages/import/src/index.ts"])).toEqual({
-      ...EVERY_JOB,
-      verifyRust: false,
-    });
+  it.each(["Cargo.lock", "Cargo.toml", "rust-toolchain.toml"])(
+    "runs every job for a change to %s alone, which the compilers, the bundle and the app all build from",
+    (file) => {
+      expect(scopeOf([file])).toEqual(EVERY_JOB);
+    },
+  );
+
+  it("runs the Rust checks for a change to clippy's settings alone", () => {
+    expect(scopeOf(["clippy.toml"])).toMatchObject({ verifyRust: true });
   });
 
-  it("formats a change to another workflow, and runs none of ci.yml's other checks", () => {
-    expect(scopeOf([".github/workflows/cache-cleanup.yml"])).toEqual({ ...NOTHING, verify: true });
-  });
-
-  it("runs only the job whose block of ci.yml changed, and formats the file", () => {
-    expect(scopeOf([WORKFLOW_FILE], withJobEdited("library-bake"))).toEqual({
-      ...NOTHING,
-      verify: true,
+  it.each([
+    "tools/asset-pipeline/src/cli.ts",
+    "packages/import/src/index.ts",
+    "packages/schema/src/world/world.ts",
+    "packages/math/src/index.ts",
+    "packages/catalog/src/index.ts",
+    "packages/domain/src/index.ts",
+  ])("runs the library jobs and verify's pipeline checks for %s", (file) => {
+    expect(scopeOf([file])).toMatchObject({
+      verifyPipeline: true,
+      libraryConnectors: true,
       libraryBake: true,
     });
-    expect(scopeOf([WORKFLOW_FILE], withJobEdited("e2e"))).toEqual({
-      ...NOTHING,
-      verify: true,
-      e2e: true,
+  });
+
+  it("counts every package the asset pipeline and the import package depend on at run time as a library input, as their manifests declare", () => {
+    const declared = [
+      ...new Set([
+        ...runtimeDependencyDirectories("@brr/asset-pipeline"),
+        ...runtimeDependencyDirectories(IMPORT_PACKAGE),
+      ]),
+    ];
+    const skipped = declared.filter(
+      (directory) => !scopeOf([`${directory}/src/index.ts`]).libraryBake,
+    );
+
+    expect({ declared: declared.length > 2, skipped }).toEqual({ declared: true, skipped: [] });
+  });
+
+  it("follows a dependency the import package gains, and leaves out a package nothing in the pipeline depends on", () => {
+    const changed = ["packages/geometry/src/index.ts"];
+
+    expect({
+      gained: scopeOf(changed, workflow, withImportDependingOn(NEW_PACKAGE)).libraryBake,
+      unused: scopeOf(changed, workflow, [...packages, NEW_PACKAGE]).libraryBake,
+      client: scopeOf(["packages/client/src/index.ts"]).libraryBake,
+    }).toEqual({ gained: true, unused: false, client: false });
+  });
+
+  it.each([
+    "turbo.json",
+    "pnpm-workspace.yaml",
+    "pnpm-lock.yaml",
+    "package.json",
+    ".gitignore",
+    "packages/config/tsconfig.base.json",
+    "scripts/new-tool.ts",
+    "packages/README.md",
+  ])("runs everything for %s, which no narrower rule covers", (file) => {
+    expect(scopeOf([file])).toEqual(EVERY_JOB);
+  });
+
+  it("runs verify's code checks, and no other job, for a change to another workflow, since tests read .github", () => {
+    expect(scopeOf([".github/workflows/cache-cleanup.yml"])).toEqual(CODE_ONLY);
+  });
+
+  it("runs only the job whose block of ci.yml changed, with verify's code checks", () => {
+    expect({
+      libraryBake: scopeOf([WORKFLOW_FILE], withJobEdited("library-bake")),
+      e2e: scopeOf([WORKFLOW_FILE], withJobEdited("e2e")),
+    }).toEqual({
+      libraryBake: { ...CODE_ONLY, libraryBake: true },
+      e2e: { ...CODE_ONLY, e2e: true },
     });
   });
 
-  it("runs every job when ci.yml changes outside its jobs, or in the bundle job they all read", () => {
-    expect(scopeOf([WORKFLOW_FILE], workflow.replace("name: CI", "name: Checks"))).toEqual(
-      EVERY_JOB,
-    );
-    expect(scopeOf([WORKFLOW_FILE], withJobEdited("bundle"))).toEqual(EVERY_JOB);
-    expect(
-      runScope({ files: [WORKFLOW_FILE], workflowBefore: null, workflowAfter: workflow, actions }),
-    ).toEqual(EVERY_JOB);
+  it("runs every job when ci.yml changes outside its jobs, in a job it doesn't scope, or in a job's name", () => {
+    expect({
+      top: scopeOf([WORKFLOW_FILE], workflow.replace("name: CI", "name: Checks")),
+      bundle: scopeOf([WORKFLOW_FILE], withJobEdited("bundle")),
+      check: scopeOf([WORKFLOW_FILE], withJobEdited("check")),
+      renamed: scopeOf([WORKFLOW_FILE], withJobRenamed("e2e", "scenarios")),
+      unknownBefore: runScope({
+        files: [WORKFLOW_FILE],
+        workflowBefore: null,
+        workflowAfter: workflow,
+        actions,
+        packages,
+      }),
+    }).toEqual({
+      top: EVERY_JOB,
+      bundle: EVERY_JOB,
+      check: EVERY_JOB,
+      renamed: EVERY_JOB,
+      unknownBefore: EVERY_JOB,
+    });
   });
 
   it("runs the jobs that use a changed composite action, through the actions that use it", () => {
-    expect(scopeOf([".github/actions/library-connector-records/action.yml"])).toEqual({
-      ...NOTHING,
-      verify: true,
-      e2e: true,
-    });
-    expect(scopeOf([".github/actions/ldraw-inputs/action.yml"])).toEqual(EVERY_JOB);
+    expect({
+      records: scopeOf([".github/actions/library-connector-records/action.yml"]),
+      ldrawInputs: scopeOf([".github/actions/ldraw-inputs/action.yml"]),
+    }).toEqual({ records: { ...CODE_ONLY, e2e: true }, ldrawInputs: EVERY_JOB });
   });
 
   it("counts as a Rust input every repository path a crate's sources name", () => {
