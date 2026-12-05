@@ -356,6 +356,7 @@ export type {
   PlaySwitchView,
   PlayTrainView,
 } from "./play/train-play.ts";
+export { followTrain, followUntilFramed } from "./play/follow-camera.ts";
 export type {
   IStarterWorlds,
   StarterShelfStatus,
@@ -525,7 +526,7 @@ export {
 export type {
   CameraSnapshot,
   IEditorCamera,
-  ScrollGesture,
+  ScrollChoice,
   ViewMode,
   WheelInput,
 } from "./camera/editor-camera.ts";

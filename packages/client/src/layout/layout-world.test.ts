@@ -94,10 +94,10 @@ describe("connector words through the brick-layout module's world", () => {
     const brick = connectorWords(await table(TECHNIC_BRICK, shapes), shapes);
     const short = connectorWords(await table(TECHNIC_BRICK_SHORT, shapes), shapes);
     layout.partLoad(1, brick);
-    expect(layout.place(10, 1, { x: 0, z: 0, yPlates: 0, rot: 0 })).toBe("placed");
-    expect(layout.place(11, 1, { x: 80, z: 0, yPlates: 0, rot: 1 })).toBe("placed");
-    expect(layout.place(11, 1, { x: 0, z: 0, yPlates: 3, rot: 0 })).toBe("placed-twice");
-    expect(layout.place(12, 2, { x: 0, z: 0, yPlates: 0, rot: 0 })).toBe("unknown-part");
+    expect(layout.placePart(10, 1, { x: 0, z: 0, yPlates: 0, rot: 0 })).toBe("placed");
+    expect(layout.placePart(11, 1, { x: 80, z: 0, yPlates: 0, rot: 1 })).toBe("placed");
+    expect(layout.placePart(11, 1, { x: 0, z: 0, yPlates: 3, rot: 0 })).toBe("placed-twice");
+    expect(layout.placePart(12, 2, { x: 0, z: 0, yPlates: 0, rot: 0 })).toBe("unknown-part");
     expect(layout.partLoad(1, short)).toEqual({ kind: "placed" });
     expect(layout.partUnload(1)).toBe("placed");
     const near = { min: [-4000, -4000, -4000], max: [4000, 4000, 4000] } as const;
@@ -123,9 +123,9 @@ describe("connector words through the brick-layout module's world", () => {
     expect(() => layout.countHeldPoses(held, poses, 3, near, new Uint32Array(2))).toThrow(
       RangeError,
     );
-    expect(layout.unplace(10)).toBe(true);
-    expect(layout.unplace(10)).toBe(false);
-    expect(layout.unplace(11)).toBe(true);
+    expect(layout.unplacePart(10)).toBe(true);
+    expect(layout.unplacePart(10)).toBe(false);
+    expect(layout.unplacePart(11)).toBe(true);
     expect(layout.partUnload(1)).toBe("unloaded");
     const broken = Uint32Array.from(short);
     broken[FIRST_FACE_GENDER] = GENDER_OUT_OF_RANGE;
@@ -153,19 +153,19 @@ describe("connector words through the brick-layout module's world", () => {
     const farFace = Uint32Array.from(brick);
     farFace[FIRST_FACE_X] = REACH_SIXTEENTHS;
 
-    expect(() => layout.place(10, 1, pastReach)).toThrow(refusal);
+    expect(() => layout.placePart(10, 1, pastReach)).toThrow(refusal);
     expect(layout.partLoad(3, Uint32Array.of(CONNECTOR_WORDS_FORMAT, 0, 0, 0))).toEqual({
       kind: "loaded",
       faces: 0,
     });
-    expect(() => layout.place(11, 3, pastReach)).toThrow(refusal);
+    expect(() => layout.placePart(11, 3, pastReach)).toThrow(refusal);
     expect(() => layout.proposeHeld({ ...heldPart, pose: pastReach }, near)).toThrow(refusal);
     expect(() => layout.countHeld({ ...heldPart, pose: pastReach }, near)).toThrow(refusal);
     expect(() => layout.countHeldPoses(heldPart, poses, 2, near, new Uint32Array(2))).toThrow(
       refusal,
     );
     expect(layout.partLoad(2, farFace)).toEqual({ kind: "words", code: WORDS_ORIGIN_REFUSAL });
-    expect(layout.place(10, 1, lastStud)).toBe("placed");
+    expect(layout.placePart(10, 1, lastStud)).toBe("placed");
     expect(layout.countHeld({ ...heldPart, pose: lastStud }, near)).toBe(0);
     expect(layout.countHeldPoses(heldPart, poses, 1, near, new Uint32Array(1))).toEqual(
       Uint32Array.of(0),
