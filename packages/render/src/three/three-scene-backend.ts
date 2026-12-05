@@ -97,7 +97,7 @@ import {
   type PartMesh,
   type StudPrimitiveAsset,
 } from "@brr/catalog";
-import { CHUNK_LDU, chunkOf } from "@brr/math";
+import { CHUNK_LDU, chunkOfAt } from "@brr/math";
 import { type ChunkNeeds, ChunkNeedsBuilder } from "./chunk-needs.ts";
 import { GpuBufferTally } from "./gpu-buffer-tally.ts";
 import { webGlCommandsDone } from "./gpu-fence.ts";
@@ -2557,8 +2557,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   private followEye(): void {
-    const chunkX = Math.floor((this.view[VIEW_EYE_X] ?? 0) / CHUNK_LDU);
-    const chunkZ = Math.floor((this.view[VIEW_EYE_Z] ?? 0) / CHUNK_LDU);
+    const chunkX = chunkOfAt(this.view, VIEW_EYE_X);
+    const chunkZ = chunkOfAt(this.view, VIEW_EYE_Z);
     const originChunkX = this.renderOriginX / CHUNK_LDU;
     const originChunkZ = this.renderOriginZ / CHUNK_LDU;
     const far =
@@ -2616,8 +2616,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private eyeInOriginChunk(): boolean {
     return (
-      chunkOf(this.view[VIEW_EYE_X] ?? 0) === this.renderOriginX / CHUNK_LDU &&
-      chunkOf(this.view[VIEW_EYE_Z] ?? 0) === this.renderOriginZ / CHUNK_LDU
+      chunkOfAt(this.view, VIEW_EYE_X) === this.renderOriginX / CHUNK_LDU &&
+      chunkOfAt(this.view, VIEW_EYE_Z) === this.renderOriginZ / CHUNK_LDU
     );
   }
 
