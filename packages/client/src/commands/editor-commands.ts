@@ -85,7 +85,18 @@ export type ShellCommandId = "show-shortcuts" | "open-palette" | "show-layers" |
 
 export type PlayCommandId = "play" | "throttle-up" | "throttle-down" | "stop-train" | "rerail";
 
-export type CommandId = EditorActionId | ShellCommandId | PlayCommandId | "pick-slot";
+export type ShowcaseCommandId =
+  | "toggle-showcase"
+  | "leave-showcase"
+  | "save-picture"
+  | "save-picture-2x";
+
+export type CommandId =
+  | EditorActionId
+  | ShellCommandId
+  | PlayCommandId
+  | ShowcaseCommandId
+  | "pick-slot";
 
 export type CommandGroup = "Tools" | "Edit" | "View" | "Play" | "Help";
 
@@ -535,6 +546,36 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keywords: "toggle grid ground table floor studs lines guides",
   },
   {
+    id: "toggle-showcase",
+    title: "Showcase view",
+    group: "View",
+    keys: [{ key: "h" }],
+    keywords:
+      "show off present display clean photo picture screenshot hide panels overlays interface full canvas",
+  },
+  {
+    id: "leave-showcase",
+    title: "Leave the showcase view",
+    group: "View",
+    keys: [{ key: "Escape" }],
+    keywords: "exit back editor panels showcase",
+  },
+  {
+    id: "save-picture",
+    title: "Save picture",
+    group: "View",
+    keys: [],
+    keywords: "screenshot photo image png export snapshot share forum camera render",
+  },
+  {
+    id: "save-picture-2x",
+    title: "Save picture at 2×",
+    group: "View",
+    keys: [],
+    keywords:
+      "screenshot photo image png export snapshot share forum camera render large high resolution double",
+  },
+  {
     id: "toggle-placement-mode",
     title: "Precise placement",
     group: "Edit",
@@ -692,6 +733,15 @@ export function isHotbarCommand(id: CommandId): id is "pick-slot" {
   return id === "pick-slot";
 }
 
+export function isShowcaseCommand(id: CommandId): id is ShowcaseCommandId {
+  return (
+    id === "toggle-showcase" ||
+    id === "leave-showcase" ||
+    id === "save-picture" ||
+    id === "save-picture-2x"
+  );
+}
+
 export function commandActive(id: CommandId, snapshot: EditorSnapshot): boolean {
   if (id === "select-tool") return snapshot.mode === "select";
   if (id === "draw-track") return snapshot.mode === "track";
@@ -742,9 +792,48 @@ export function runsDuringPlay(id: CommandId): boolean {
   return (
     isShellCommand(id) ||
     isPlayCommand(id) ||
+    isShowcaseCommand(id) ||
     CAMERA_COMMANDS.has(id) ||
     TOOL_COMMANDS.has(id) ||
     id === "save"
+  );
+}
+
+const SHOWCASE_VIEW_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
+  "focus",
+  "fit-all",
+  "toggle-plan-view",
+  "cycle-tier",
+  "measure-frames",
+  "centre",
+  "pan-left",
+  "pan-right",
+  "pan-forward",
+  "pan-back",
+  "orbit-left",
+  "orbit-right",
+  "tilt-down",
+  "tilt-up",
+  "zoom-in",
+  "zoom-out",
+]);
+
+const CLOSES_OVERLAY: ReadonlySet<CommandId> = new Set<CommandId>([
+  "select-tool",
+  "cancel",
+  "leave-showcase",
+]);
+
+export function closesOverlay(id: CommandId): boolean {
+  return CLOSES_OVERLAY.has(id);
+}
+
+export function runsDuringShowcase(id: CommandId): boolean {
+  return (
+    isShowcaseCommand(id) ||
+    isShellCommand(id) ||
+    isPlayCommand(id) ||
+    SHOWCASE_VIEW_COMMANDS.has(id)
   );
 }
 
@@ -759,6 +848,26 @@ function refused(code: ReasonCode, subjects: ReadonlyArray<Subject> = []): Comma
 
 function nothingToDo(code: ReasonCode): CommandBlock {
   return { status: "no-change", reason: reasonFor(code) };
+}
+
+function showcaseCommandBlocker(
+  id: ShowcaseCommandId,
+  snapshot: EditorSnapshot,
+  showcase: boolean,
+): CommandBlock | null {
+  switch (id) {
+    case "toggle-showcase":
+      return showcase || snapshot.status === "ready" ? null : refused(REASON.editorLoading);
+    case "leave-showcase":
+      return showcase ? null : nothingToDo(REASON.nothingToCancel);
+    case "save-picture":
+    case "save-picture-2x":
+      return snapshot.status === "ready" ? null : refused(REASON.editorLoading);
+    default: {
+      const unhandled: never = id;
+      throw new Error(`unhandled showcase command ${String(unhandled)}`);
+    }
+  }
 }
 
 function playCommandBlocker(
@@ -941,7 +1050,10 @@ export function commandBlocker(
   id: CommandId,
   snapshot: EditorSnapshot,
   play?: PlaySnapshot,
+  showcase = false,
 ): CommandBlock | null {
+  if (showcase && !runsDuringShowcase(id)) return refused(REASON.showcasing);
+  if (isShowcaseCommand(id)) return showcaseCommandBlocker(id, snapshot, showcase);
   if (isShellCommand(id)) {
     const mode = shellModeCommand(id);
     return mode === null || shellModeOffered(mode, play) ? null : refused(REASON.editorLoading);
@@ -1066,11 +1178,16 @@ export function commandEnabled(
   id: CommandId,
   snapshot: EditorSnapshot,
   play?: PlaySnapshot,
+  showcase = false,
 ): boolean {
-  return commandBlocker(id, snapshot, play) === null;
+  return commandBlocker(id, snapshot, play, showcase) === null;
 }
 
-const QUIET_WHEN_BLOCKED: ReadonlySet<CommandId> = new Set<CommandId>(["cancel", "stop-train"]);
+const QUIET_WHEN_BLOCKED: ReadonlySet<CommandId> = new Set<CommandId>([
+  "cancel",
+  "leave-showcase",
+  "stop-train",
+]);
 
 export function reportBlockedCommand(
   outcomes: IOutcomes,
@@ -1308,6 +1425,12 @@ export interface CommandServices {
   readonly play: ITrainPlay;
   readonly hotbar: IHotbar;
   readonly outcomes: IOutcomes;
+  readonly showcase: ShowcaseKeys;
+}
+
+export interface ShowcaseKeys {
+  readonly on: boolean;
+  readonly run: (id: ShowcaseCommandId) => void;
 }
 
 export function runCommand(
@@ -1316,14 +1439,15 @@ export function runCommand(
   eventTimeMs: number,
   repeat = false,
 ): boolean {
-  const { editor, camera, play, hotbar, outcomes } = services;
+  const { editor, camera, play, hotbar, outcomes, showcase } = services;
   if (isShellCommand(match.id)) return false;
-  const block = commandBlocker(match.id, editor.snapshot(), play.snapshot());
+  const block = commandBlocker(match.id, editor.snapshot(), play.snapshot(), showcase.on);
   if (block !== null) {
     if (!repeat) reportBlockedCommand(outcomes, match.id, block);
     return false;
   }
   if (match.id === "pick-slot") hotbar.pick(match.slot);
+  else if (isShowcaseCommand(match.id)) showcase.run(match.id);
   else if (isPlayCommand(match.id)) runPlayAction(play, match.id);
   else runEditorAction(editor, camera, match.id, eventTimeMs);
   return true;

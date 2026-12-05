@@ -1,4 +1,4 @@
-import { EDITOR, mainThreadModules, OUTCOMES, STARTER_WORLDS } from "@brr/client";
+import { EDITOR, mainThreadModules, OUTCOMES, SHOWCASE, STARTER_WORLDS } from "@brr/client";
 import { cleanup, render, screen } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
@@ -35,6 +35,7 @@ it("keeps a world's standing storage warning on the World card beside a newer re
     createElement(WorldMenu, {
       editor,
       outcomes,
+      showcase: container.get(SHOWCASE),
       starters: container.get(STARTER_WORLDS),
       snapshot: { ...editor.snapshot(), status: "ready", storageWarnings: [UNSTORED] },
     }),

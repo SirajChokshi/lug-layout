@@ -62,6 +62,8 @@ import {
 } from "@brr/schema/world";
 import {
   ASSET_CACHE,
+  PERSISTENCE_REQUESTS,
+  PERSISTENT_STORAGE,
   IMPORT_COMPACTOR,
   WORLD_LOCKS,
   WORLD_REPOSITORY,
@@ -69,9 +71,11 @@ import {
   WorldNotStored,
   contentSha256,
   type IAssetCache,
+  type IPersistenceRequests,
   type IImportCompactor,
   type ImportCompaction,
   type IWorldLocks,
+  type PersistentStorage,
   type IWorldRepository,
   type IWorldSaves,
   type LibraryImport,
@@ -175,6 +179,7 @@ export interface ExportedWorld {
   readonly bytes: Uint8Array;
 }
 
+export type StorageKept = "persisted" | "best-effort" | "unknown";
 export type ImportCompactionView =
   | { readonly status: "waiting" | "running" }
   | ({ readonly status: "done"; readonly ms: number; readonly workMs: number } & ImportCompaction)
@@ -189,6 +194,7 @@ export interface WorldSessionView {
   readonly storageWarnings: ReadonlyArray<string>;
   readonly readOnly: boolean;
   readonly unsavedEdits: boolean;
+  readonly storageKept: StorageKept;
   readonly importCompaction: ImportCompactionView;
 }
 
@@ -249,9 +255,15 @@ export type PlanOpening =
   | { readonly kind: "present" }
   | { readonly kind: "refused"; readonly issues: ReadonlyArray<Issue> };
 
+export interface UnloadedCounts {
+  readonly placements: number;
+  readonly trackPieces: number;
+  readonly trains: number;
+}
+
 export interface WorldLoadReport {
   readonly moved: string | null;
-  readonly unloaded: { readonly count: number; readonly text: string } | null;
+  readonly unloaded: { readonly counts: UnloadedCounts; readonly text: string } | null;
 }
 
 export interface IEditedWorld extends IPlanSheetSource {
@@ -261,6 +273,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   importedCredits(): ReadonlyArray<WorldImportCredit>;
   validate(stored: StoredContents): ReadonlyArray<Issue>;
   load(stored: StoredContents): Promise<ReadonlyArray<Issue>>;
+  openedWithOlderNumbers(): boolean;
   reload(stored: StoredContents): Promise<ReadonlyArray<Issue>>;
   addImportedModel(file: LibraryImport, notice: ModelImportNotice): Promise<ModelFileOutcome>;
   prepareImportedModel(file: ImportedFile): void;
@@ -300,6 +313,10 @@ export interface IWorldSession extends IWorldFiles {
   trackEdited(lifted: ReadonlyArray<TrackPieceAt>): void;
   notesEdited(): void;
   documentEdited(): void;
+  unloadedRemoved(
+    placements: ReadonlyArray<Pick<PlacementRecordV2, "x" | "z">>,
+    track: ReadonlyArray<TrackRecordV2>,
+  ): void;
   plansEdited(plans: PlanState): void;
   groupsEdited(change: AppliedGroupChange): void;
   pollCamera(): void;
@@ -515,6 +532,7 @@ export class WorldSession implements IWorldSession {
     storageWarnings: [],
     readOnly: false,
     unsavedEdits: false,
+    storageKept: "unknown",
     importCompaction: { status: "waiting" },
   };
   private edited: IEditedWorld | null = null;
@@ -553,6 +571,9 @@ export class WorldSession implements IWorldSession {
     @inject(BOM_SERVICE) private readonly boms: IBomService,
     @inject(EVENT_DETAILS) private readonly events: Pick<IEventDetails, "event" | "restore">,
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "table" | "reset">,
+    @inject(PERSISTENT_STORAGE) private readonly storage: PersistentStorage | null,
+    @inject(PERSISTENCE_REQUESTS)
+    private readonly persistence: Pick<IPersistenceRequests, "onSettled">,
     @inject(ASSET_CACHE) private readonly assets: Pick<IAssetCache, "clear">,
     @inject(IMPORT_COMPACTOR) private readonly compactor: IImportCompactor,
     @inject(PLAN_SERVICE) private readonly planService: Pick<IPlanService, "onRenamed" | "plans">,
@@ -589,12 +610,18 @@ export class WorldSession implements IWorldSession {
     if (moved !== null) reasons.push({ code: REASON.partsMoved, subjects: [], detail: moved });
     if (unloaded !== null) {
       reasons.push({ code: REASON.partsUnloaded, subjects: [], detail: unloaded.text });
-      changes.push({
-        kind: "skipped",
-        subject: { kind: SUBJECT.placement, id: "unloaded" },
-        count: unloaded.count,
-        reason: reasons.length - 1,
-      });
+      const reason = reasons.length - 1;
+      const { placements, trackPieces, trains } = unloaded.counts;
+      const skipped = [
+        [SUBJECT.placement, placements],
+        [SUBJECT.trackPiece, trackPieces],
+        [SUBJECT.train, trains],
+      ] as const;
+      for (const [kind, count] of skipped) {
+        if (count > 0) {
+          changes.push({ kind: "skipped", subject: { kind, id: "unloaded" }, count, reason });
+        }
+      }
     }
     return { changes, reasons, noted: reasons.length > base.length };
   }
@@ -632,7 +659,17 @@ export class WorldSession implements IWorldSession {
     this.edited = edited;
     this.bundleVersion = bundleVersion;
     await this.openFirstWorld();
+    this.persistence.onSettled(() => void this.checkStorageKept());
+    void this.checkStorageKept();
     void this.compactStoredImports();
+  }
+
+  private async checkStorageKept(): Promise<void> {
+    if (this.storage === null || this.state.storageError !== null) return;
+    const persisted = await this.storage.persisted().catch(() => null);
+    const storageKept: StorageKept =
+      persisted === null ? "unknown" : persisted ? "persisted" : "best-effort";
+    if (storageKept !== this.state.storageKept) this.update({ storageKept });
   }
 
   private async compactStoredImports(): Promise<void> {
@@ -729,6 +766,18 @@ export class WorldSession implements IWorldSession {
 
   documentEdited(): void {
     if (this.state.readOnly) return;
+    this.documentDirty = true;
+    this.scheduleSave();
+  }
+
+  unloadedRemoved(
+    placements: ReadonlyArray<Pick<PlacementRecordV2, "x" | "z">>,
+    track: ReadonlyArray<TrackRecordV2>,
+  ): void {
+    if (this.state.readOnly) return;
+    for (const { x, z } of placements) this.dirty.touch(x, z);
+    this.dirty.touchTrack(track);
+    this.dirty.touchTrack(this.editedWorld().contents().track);
     this.documentDirty = true;
     this.scheduleSave();
   }
@@ -857,6 +906,7 @@ export class WorldSession implements IWorldSession {
         },
       );
       this.savedNotes.accept(noteChange);
+      void this.checkStorageKept();
       const rewritten =
         change.put.length + change.drop.length + noteChange.put.length + noteChange.drop.length;
       if (rewritten > 0 || consistsWereDirty || documentWasDirty || plansWereDirty) {
@@ -1169,6 +1219,11 @@ export class WorldSession implements IWorldSession {
       shards: manifest.shards.length,
       save: id === null ? "off" : "saved",
     });
+    if (this.canSave() && this.editedWorld().openedWithOlderNumbers()) {
+      this.dirty.touchShards(manifest.shards.map((entry) => entry.superChunk));
+      this.consistsDirty = true;
+      this.scheduleSave();
+    }
   }
 
   private async loadWorld(id: string, opening: WorldOpening = "opened"): Promise<void> {
@@ -1226,7 +1281,7 @@ export class WorldSession implements IWorldSession {
   ): Promise<void> {
     if (this.state.storageError !== null) return;
     try {
-      for (const file of numbered) await this.repository.putImportedFile(file);
+      await this.repository.putImportedFiles(numbered);
     } catch (error) {
       const fileError = `"${opened}" opened, but the names of its model files couldn't be stored on this device (${errorText(error)})`;
       this.update({ fileError });
@@ -1238,9 +1293,9 @@ export class WorldSession implements IWorldSession {
   private async restoreClearedWorld(current: OpenWorld, id: string) {
     const contents = this.editedWorld().contents();
     const shards = worldShards(worldPlacements(contents.world, contents.refs), contents.track);
-    for (const file of this.loadedImports(shards, contents.consists)) {
-      await this.repository.putImportedFile(this.libraryImport(file));
-    }
+    await this.repository.putImportedFiles(
+      this.loadedImports(shards, contents.consists).map((file) => this.libraryImport(file)),
+    );
     return this.repository.restore(id, this.header(current), shards, noteShards(contents.notes));
   }
 
@@ -1403,6 +1458,7 @@ export class WorldSession implements IWorldSession {
   private packWorld(): Promise<ExportedWorld> {
     return this.inFileQueue(async () => {
       await this.saveNow();
+      void this.checkStorageKept();
       const current = this.current;
       if (!current) throw new Error("no world is open");
       const edited = this.editedWorld();
@@ -1664,7 +1720,7 @@ export class WorldSession implements IWorldSession {
   ): Promise<void> {
     if (this.state.storageError !== null) return;
     try {
-      for (const file of imports) await this.repository.putImportedFile(this.libraryImport(file));
+      await this.repository.putImportedFiles(imports.map((file) => this.libraryImport(file)));
     } catch (error) {
       const fileError = `${opened}, but its model files couldn't be stored on this device (${errorText(error)}), so this world can't reopen with them after a reload. Export the world while this tab holds them.`;
       this.update({ fileError });
@@ -1850,7 +1906,7 @@ export class WorldSession implements IWorldSession {
       const carried = new Map(imports.map((file) => [file.sha256, file]));
       await this.ensureImports(stored, async (sha256) => carried.get(sha256));
       if (this.state.storageError === null) {
-        for (const file of imports) await this.repository.putImportedFile(this.libraryImport(file));
+        await this.repository.putImportedFiles(imports.map((file) => this.libraryImport(file)));
       }
       const issues = this.editedWorld().validate(stored);
       if (issues.length > 0) throw new Error(issueText(issues));
@@ -1985,7 +2041,7 @@ export class WorldSession implements IWorldSession {
 
   private async storeImportedFile(file: LibraryImport, name: string): Promise<void> {
     try {
-      await this.repository.putImportedFile(file);
+      await this.repository.putImportedFiles([file]);
     } catch (error) {
       this.warnWhileOpen(importedFileStoreFailure(name, error));
       throw error;
