@@ -33,6 +33,7 @@ import {
   GHOST_PART_WARNED,
   SIDE_MARK_PIN,
   type GhostSideMarks,
+  type GhostStreetSide,
   type GhostTone,
 } from "../scene-backend.ts";
 import type { AtlasPage, AtlasSlot } from "./glyph-atlas.ts";
@@ -66,6 +67,10 @@ const PIN_LENGTH_PX = 12;
 const HOLE_HALF_WIDTH_PX = 6;
 const HOLE_DEPTH_PX = 8;
 const STROKE_FLOATS = 4;
+const STREET_SHAFT_PX = 18;
+const STREET_HEAD_PX = 10;
+const STREET_HEAD_HALF_WIDTH_PX = 8;
+const STREET_STROKES_PER_SIDE = 4;
 const PIN_STROKES = Float32Array.of(0, 0, 0, PIN_LENGTH_PX);
 const HOLE_STROKES = Float32Array.of(
   -HOLE_HALF_WIDTH_PX,
@@ -302,11 +307,80 @@ function strokesOf(sides: GhostSideMarks, mark: number): Float32Array {
 }
 
 function sideStrokes(sides: GhostSideMarks | null): number {
-  let count = 0;
-  for (let mark = 0; mark < (sides?.count ?? 0); mark++) {
-    if (sides) count += strokesOf(sides, mark).length / STROKE_FLOATS;
+  if (!sides) return 0;
+  let count = sides.streets.length * STREET_STROKES_PER_SIDE;
+  for (let mark = 0; mark < sides.count; mark++) {
+    count += strokesOf(sides, mark).length / STROKE_FLOATS;
   }
   return count;
+}
+
+function writeStreetStroke(
+  from: Float32Array,
+  to: Float32Array,
+  at: number,
+  stroke: StreetStroke,
+): void {
+  from[at] = stroke.fromX;
+  from[at + 1] = stroke.fromZ;
+  from[at + 2] = stroke.fromPxX;
+  from[at + 3] = stroke.fromPxZ;
+  to[at] = stroke.toX;
+  to[at + 1] = stroke.toZ;
+  to[at + 2] = stroke.toPxX;
+  to[at + 3] = stroke.toPxZ;
+}
+
+interface StreetStroke {
+  readonly fromX: number;
+  readonly fromZ: number;
+  readonly fromPxX: number;
+  readonly fromPxZ: number;
+  readonly toX: number;
+  readonly toZ: number;
+  readonly toPxX: number;
+  readonly toPxZ: number;
+}
+
+function streetStrokes(street: GhostStreetSide): ReadonlyArray<StreetStroke> {
+  const { x, z, outwardX: outX, outwardZ: outZ, halfLength } = street;
+  const alongX = -outZ;
+  const alongZ = outX;
+  const tip = STREET_SHAFT_PX + STREET_HEAD_PX;
+  const head = (across: number): StreetStroke => ({
+    fromX: x,
+    fromZ: z,
+    fromPxX: outX * STREET_SHAFT_PX + alongX * across,
+    fromPxZ: outZ * STREET_SHAFT_PX + alongZ * across,
+    toX: x,
+    toZ: z,
+    toPxX: outX * tip,
+    toPxZ: outZ * tip,
+  });
+  return [
+    {
+      fromX: x - alongX * halfLength,
+      fromZ: z - alongZ * halfLength,
+      fromPxX: 0,
+      fromPxZ: 0,
+      toX: x + alongX * halfLength,
+      toZ: z + alongZ * halfLength,
+      toPxX: 0,
+      toPxZ: 0,
+    },
+    {
+      fromX: x,
+      fromZ: z,
+      fromPxX: 0,
+      fromPxZ: 0,
+      toX: x,
+      toZ: z,
+      toPxX: outX * tip,
+      toPxZ: outZ * tip,
+    },
+    head(STREET_HEAD_HALF_WIDTH_PX),
+    head(-STREET_HEAD_HALF_WIDTH_PX),
+  ];
 }
 
 function glyphMaterial(
@@ -626,6 +700,12 @@ export class HeldGlyph {
         to[at + 1] = z;
         to[at + 2] = outX * outTo - outZ * acrossTo;
         to[at + 3] = outZ * outTo + outX * acrossTo;
+        at += VEC4;
+      }
+    }
+    for (const street of sides.streets) {
+      for (const stroke of streetStrokes(street)) {
+        writeStreetStroke(from, to, at, stroke);
         at += VEC4;
       }
     }

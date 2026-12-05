@@ -135,13 +135,58 @@ function setsAsArrays(_key: string, value: unknown): unknown {
 
 interface EditStateElement extends HTMLPreElement {
   json?: () => string;
+  longTasks?: () => string;
 }
 
-function editStateJson(editor: IEditor): string {
+interface LongTask {
+  readonly startMs: number;
+  readonly durationMs: number;
+}
+
+const LONG_TASKS_KEPT = 32;
+
+class LongTasks {
+  private readonly kept: LongTask[] = [];
+  private readonly observer: PerformanceObserver | null;
+
+  constructor() {
+    const supported =
+      typeof PerformanceObserver === "function" &&
+      PerformanceObserver.supportedEntryTypes.includes("longtask");
+    this.observer = supported ? new PerformanceObserver((list) => this.note(list)) : null;
+    this.observer?.observe({ type: "longtask", buffered: true });
+  }
+
+  entries(): ReadonlyArray<LongTask> {
+    if (this.observer) this.noteEach(this.observer.takeRecords());
+    return this.kept;
+  }
+
+  stop(): void {
+    this.observer?.disconnect();
+  }
+
+  private note(list: PerformanceObserverEntryList): void {
+    this.noteEach(list.getEntries());
+  }
+
+  private noteEach(entries: PerformanceEntryList): void {
+    for (const entry of entries) {
+      this.kept.push({
+        startMs: Math.round(entry.startTime),
+        durationMs: Math.round(entry.duration),
+      });
+      if (this.kept.length > LONG_TASKS_KEPT) this.kept.shift();
+    }
+  }
+}
+
+function editStateJson(editor: IEditor, longTasks: ReadonlyArray<LongTask>): string {
   const snapshot = editor.snapshot();
   return JSON.stringify(
     {
       held: heldItem(snapshot),
+      longTasks,
       hover: snapshot.hover,
       engine: snapshot.engine,
       placementMode: snapshot.placementMode,
@@ -163,9 +208,13 @@ function EditorState({ editor }: { readonly editor: IEditor }) {
   useEffect(() => {
     const element = dump.current;
     if (!element) return;
-    element.json = () => editStateJson(editor);
+    const longTasks = new LongTasks();
+    element.json = () => editStateJson(editor, longTasks.entries());
+    element.longTasks = () => JSON.stringify(longTasks.entries());
     return () => {
+      longTasks.stop();
       delete element.json;
+      delete element.longTasks;
     };
   }, [editor]);
   return (
