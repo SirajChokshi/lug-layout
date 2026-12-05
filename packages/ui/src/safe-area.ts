@@ -1,7 +1,7 @@
 import { safeInsets, type IEditorCamera } from "@brr/client";
 import { useEffect } from "react";
 
-const FRAME_PANELS = [".chrome", ".tool-hud", ".tool-outcome-overlay", "footer"];
+const FRAME_PANELS = [".chrome", ".tool-hud", ".tool-outcome-overlay", ".showcase-bar", "footer"];
 const COLUMN_PANELS = [".library", ".side-panel"];
 const OVERLAY_PANELS = [...FRAME_PANELS, ...COLUMN_PANELS].join(", ");
 const TOOL_HUD = ".tool-hud";

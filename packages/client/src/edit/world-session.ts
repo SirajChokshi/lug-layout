@@ -240,9 +240,15 @@ export type PlanOpening =
   | { readonly kind: "present" }
   | { readonly kind: "refused"; readonly issues: ReadonlyArray<Issue> };
 
+export interface UnloadedCounts {
+  readonly placements: number;
+  readonly trackPieces: number;
+  readonly trains: number;
+}
+
 export interface WorldLoadReport {
   readonly moved: string | null;
-  readonly unloaded: { readonly count: number; readonly text: string } | null;
+  readonly unloaded: { readonly counts: UnloadedCounts; readonly text: string } | null;
 }
 
 export interface IEditedWorld extends IPlanSheetSource {
@@ -252,6 +258,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   importedCredits(): ReadonlyArray<WorldImportCredit>;
   validate(stored: StoredContents): ReadonlyArray<Issue>;
   load(stored: StoredContents): Promise<ReadonlyArray<Issue>>;
+  openedWithOlderNumbers(): boolean;
   reload(stored: StoredContents): Promise<ReadonlyArray<Issue>>;
   addImportedModel(file: LibraryImport, notice: ModelImportNotice): Promise<ModelFileOutcome>;
   prepareImportedModel(file: ImportedFile): void;
@@ -291,6 +298,10 @@ export interface IWorldSession extends IWorldFiles {
   trackEdited(lifted: ReadonlyArray<TrackPieceAt>): void;
   notesEdited(): void;
   documentEdited(): void;
+  unloadedRemoved(
+    placements: ReadonlyArray<Pick<PlacementRecordV2, "x" | "z">>,
+    track: ReadonlyArray<TrackRecordV2>,
+  ): void;
   plansEdited(plans: PlanState): void;
   groupsEdited(change: AppliedGroupChange): void;
   pollCamera(): void;
@@ -603,12 +614,18 @@ export class WorldSession implements IWorldSession {
     if (moved !== null) reasons.push({ code: REASON.partsMoved, subjects: [], detail: moved });
     if (unloaded !== null) {
       reasons.push({ code: REASON.partsUnloaded, subjects: [], detail: unloaded.text });
-      changes.push({
-        kind: "skipped",
-        subject: { kind: SUBJECT.placement, id: "unloaded" },
-        count: unloaded.count,
-        reason: reasons.length - 1,
-      });
+      const reason = reasons.length - 1;
+      const { placements, trackPieces, trains } = unloaded.counts;
+      const skipped = [
+        [SUBJECT.placement, placements],
+        [SUBJECT.trackPiece, trackPieces],
+        [SUBJECT.train, trains],
+      ] as const;
+      for (const [kind, count] of skipped) {
+        if (count > 0) {
+          changes.push({ kind: "skipped", subject: { kind, id: "unloaded" }, count, reason });
+        }
+      }
     }
     return { changes, reasons, noted: reasons.length > base.length };
   }
@@ -753,6 +770,18 @@ export class WorldSession implements IWorldSession {
 
   documentEdited(): void {
     if (this.state.readOnly) return;
+    this.documentDirty = true;
+    this.scheduleSave();
+  }
+
+  unloadedRemoved(
+    placements: ReadonlyArray<Pick<PlacementRecordV2, "x" | "z">>,
+    track: ReadonlyArray<TrackRecordV2>,
+  ): void {
+    if (this.state.readOnly) return;
+    for (const { x, z } of placements) this.dirty.touch(x, z);
+    this.dirty.touchTrack(track);
+    this.dirty.touchTrack(this.editedWorld().contents().track);
     this.documentDirty = true;
     this.scheduleSave();
   }
@@ -1194,6 +1223,11 @@ export class WorldSession implements IWorldSession {
       shards: manifest.shards.length,
       save: id === null ? "off" : "saved",
     });
+    if (this.canSave() && this.editedWorld().openedWithOlderNumbers()) {
+      this.dirty.touchShards(manifest.shards.map((entry) => entry.superChunk));
+      this.consistsDirty = true;
+      this.scheduleSave();
+    }
   }
 
   private async loadWorld(id: string, opening: WorldOpening = "opened"): Promise<void> {
