@@ -286,7 +286,7 @@ export function EditorCanvas({
         deltaMode: event.deltaMode,
         ctrlKey: event.ctrlKey,
         altKey: event.altKey,
-        shiftKey: event.shiftKey,
+        eventTimeMs: event.timeStamp,
         ndcX: x,
         ndcY: y,
       });
