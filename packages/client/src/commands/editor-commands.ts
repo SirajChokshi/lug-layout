@@ -1,7 +1,7 @@
 import type { PlacementKey } from "@brr/domain";
 import { BRICK_LDU, PLATE_LDU, STUD_LDU } from "@brr/math";
 import type { GroundDirection, IEditorCamera } from "../camera/editor-camera.ts";
-import type { EditorSnapshot, IEditor } from "../edit/editor.ts";
+import type { EditorSnapshot, IEditor, SelectKinds } from "../edit/editor.ts";
 import { defaultTrackTool } from "../edit/track-edit-session.ts";
 import { placementModeSwitchEnabled, togglePlacementMode } from "../edit/placement-mode.ts";
 import { playing, type ITrainPlay, type PlaySnapshot } from "../play/train-play.ts";
@@ -40,6 +40,9 @@ export type EditorActionId =
   | "lower-track-brick"
   | "delete"
   | "select-all"
+  | "pick-track-only"
+  | "pick-models-only"
+  | "select-one-side"
   | "throw-switch"
   | "duplicate"
   | "copy"
@@ -328,6 +331,27 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keys: [{ key: "a", mod: true }],
     keywords: "select all every whole layout everything",
     claimsKey: true,
+  },
+  {
+    id: "pick-track-only",
+    title: "Pick only track",
+    group: "Edit",
+    keys: [],
+    keywords: "select filter track rails only box stretch oval without baseplates",
+  },
+  {
+    id: "pick-models-only",
+    title: "Pick only models",
+    group: "Edit",
+    keys: [],
+    keywords: "select filter models sets baseplates buildings only without track",
+  },
+  {
+    id: "select-one-side",
+    title: "Select one side of a line",
+    group: "Edit",
+    keys: [],
+    keywords: "select cut side half beyond line stretch split move apart",
   },
   {
     id: "throw-switch",
@@ -627,7 +651,11 @@ export const POINTER_GESTURES: ReadonlyArray<PointerGesture> = [
   { gesture: "Click", action: "Place or select" },
   { gesture: "Shift-click", action: "Add to or remove from selection" },
   { gesture: "Drag", action: "Lay track, or fill an area" },
-  { gesture: "Drag from outside the selection", action: "Box select (Ctrl or Cmd adds)" },
+  {
+    gesture: "Drag from outside the selection",
+    action:
+      "Box select: rightward takes what's fully inside, leftward what it touches (Ctrl or Cmd adds)",
+  },
   { gesture: "Drag a selected model or track piece", action: "Move the selection" },
   { gesture: "Right-drag", action: "Orbit (pan in 2D)" },
   { gesture: "Shift-, Space- or middle-drag", action: "Pan" },
@@ -747,6 +775,9 @@ export function commandActive(id: CommandId, snapshot: EditorSnapshot): boolean 
   if (id === "toggle-smart-track") return snapshot.track?.smart === true;
   if (id === "toggle-grid") return snapshot.showGrid;
   if (id === "toggle-placement-mode") return snapshot.placementMode === "precise";
+  if (id === "pick-track-only") return snapshot.selectionFilter.kinds === "track";
+  if (id === "pick-models-only") return snapshot.selectionFilter.kinds === "models";
+  if (id === "select-one-side") return snapshot.selectionFilter.shape === "side";
   return false;
 }
 
@@ -972,6 +1003,10 @@ export function commandEnabled(
       return snapshot.selection !== null && snapshot.gesture === null && !snapshot.readOnly;
     case "select-all":
       return snapshot.mode === "select" && snapshot.gesture === null;
+    case "pick-track-only":
+    case "pick-models-only":
+    case "select-one-side":
+      return snapshot.gesture === null;
     case "throw-switch":
       return (
         snapshot.mode === "select" &&
@@ -1064,6 +1099,11 @@ export function commandEnabled(
       throw new Error(`unhandled command ${String(unhandled)}`);
     }
   }
+}
+
+function pickOnly(editor: IEditor, kinds: SelectKinds): void {
+  const filter = editor.snapshot().selectionFilter;
+  editor.setSelectionFilter({ ...filter, kinds: filter.kinds === kinds ? "everything" : kinds });
 }
 
 function studStep({ x, z }: GroundDirection): { readonly dx: number; readonly dz: number } {
@@ -1164,6 +1204,17 @@ export function runEditorAction(
     case "select-all":
       editor.selectAll();
       return;
+    case "pick-track-only":
+      pickOnly(editor, "track");
+      return;
+    case "pick-models-only":
+      pickOnly(editor, "models");
+      return;
+    case "select-one-side": {
+      const filter = editor.snapshot().selectionFilter;
+      editor.setSelectionFilter({ ...filter, shape: filter.shape === "side" ? "box" : "side" });
+      return;
+    }
     case "throw-switch":
       editor.throwSelectedSwitches(eventTimeMs);
       return;
