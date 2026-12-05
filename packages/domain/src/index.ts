@@ -626,9 +626,27 @@ export {
 } from "./connect/kernel-rest-faces.ts";
 export { KernelSparseConnectorFinder } from "./connect/kernel-sparse-connector-finder.ts";
 export {
+  CANDIDATE_GAP,
+  CANDIDATE_HEADING,
+  CANDIDATE_HEIGHT,
+  CANDIDATE_HELD,
+  CANDIDATE_JOINS,
+  CANDIDATE_PLACEMENT,
+  CANDIDATE_POSITION,
+  CANDIDATE_TARGET,
+  CANDIDATE_WORDS,
+  CONNECTOR_GROUP,
+  CONNECTOR_HEADING,
+  CONNECTOR_HEIGHT,
+  CONNECTOR_KIND,
+  CONNECTOR_POSITION,
+  CONNECTOR_WORDS,
   LAYOUT_EXPORT_NAMES,
   LAYOUT_PROTOCOL,
   LayoutKernel,
+  MAX_CANDIDATES,
+  NO_ANCHOR,
+  NO_TARGET,
   type LayoutExportName,
   type LayoutExports,
   type KernelCompletion,
@@ -643,6 +661,7 @@ export {
   type PartLoad,
   type Placing,
   type PluginLoad,
+  type SnapAim,
 } from "./layout-kernel.ts";
 export { CONNECTOR_WORDS_FORMAT, connectorWords, type FaceColumns } from "./connector-words.ts";
 export { SparseConnectorFinder } from "./connect/sparse-connector-finder.ts";

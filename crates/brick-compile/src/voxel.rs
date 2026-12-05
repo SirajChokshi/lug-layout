@@ -5,11 +5,12 @@ use crate::flatten::INHERIT_COLOR;
 use crate::lattice::ModelLattice;
 use crate::mesh::{ColorGroup, Mesh, WELD_EPSILON_LDU};
 use brick_math::affine::{Affine, Vec3};
+use brick_math::units::{PLATE_LDU, STUD_LDU};
 
-pub const CELL_LDU: [i64; 3] = [20, 8, 20];
+pub const CELL_LDU: [i64; 3] = [STUD_LDU as i64, PLATE_LDU as i64, STUD_LDU as i64];
 pub const CELL_MARGIN_LDU: f64 = 2.0 * WELD_EPSILON_LDU;
 pub const VOXEL_NOTE: &str = "model far meshes voxelize the standard-detail body triangles (studs excluded) of every drawn part onto 20 x 8 x 20 LDU cells on the model's stud lattice, colour each cell by its largest clipped area, and greedy-mesh the exposed cell faces into one primitive per colour";
-const STUD_CENTRE_TO_CELL_EDGE_LDU: i64 = 10;
+const STUD_CENTRE_TO_CELL_EDGE_LDU: i64 = STUD_LDU as i64 / 2;
 const EMPTY: u32 = u32::MAX;
 const AREA_TIE_LDU2: f64 = 1e-6;
 
