@@ -55,6 +55,12 @@ export type TrackBlockView =
   | { readonly kind: "model"; readonly label: string; readonly unseated: boolean }
   | { readonly kind: "locked"; readonly layer: string };
 
+export type SmartSkip = { readonly kind: "off" };
+
+export const SMART_OFF: SmartSkip = { kind: "off" };
+
+export type SmartSkipOf = (field: DragField, blocker: number) => SmartSkip | null;
+
 export interface PieceCount {
   readonly kind: PieceKind;
   readonly count: number;
@@ -137,6 +143,7 @@ export interface TrackDragView {
   readonly blocked: TrackBlockView | null;
   readonly withheld: JoinWithheld | null;
   readonly fromOpenEnd: boolean;
+  readonly smartSkip: SmartSkip | null;
   readonly solveMs: number;
   readonly replaces: number;
   readonly noFit: NoFit | null;
@@ -183,6 +190,7 @@ export interface DragRoute {
   readonly closure: ClosureState;
   readonly goal: Pose16 | null;
   readonly goalEnd: number | null;
+  readonly smartSkip: SmartSkip | null;
   readonly blocked: TrackBlockView | null;
   readonly withheld: JoinWithheld | null;
   readonly replaces: Replacements;
@@ -351,6 +359,10 @@ export class TrackDrag {
   private runStart: Pose16 | null = null;
   private smartRoute: SmartRoute | null = null;
   private routeSmart: SmartRoute | null = null;
+  private smartSkip: SmartSkip | null = null;
+  private skipBlocker = NO_OBSTACLE;
+  private skipField: DragField | null = null;
+  private skipFound: SmartSkip | null = null;
 
   constructor(
     private readonly wholeClosure: WholeClosureOf,
@@ -362,6 +374,7 @@ export class TrackDrag {
     field: DragField,
     seatsPending: boolean,
     private readonly smart: SmartRun | null = null,
+    private readonly skipOf: SmartSkipOf | null = null,
   ) {
     this.stroke = new StrokePath(press.hitX, press.hitZ, STROKE_SPACING_LDU);
     this.start = fromEnd === null ? null : ends.pose(fromEnd);
@@ -424,8 +437,19 @@ export class TrackDrag {
       this.joinOrWithhold(start, followed, goal);
       if (goal.closesRun && this.closure !== "exact") this.keepFollowed(followed);
     }
+    this.smartSkip = this.skipAt(smart ? smart.blocker : followed.blocker);
     const end = this.runEnd(this.runStart, this.moves);
     this.missStuds = planeHypot(end.endXStuds - hitX / STUD_LDU, end.endZStuds - hitZ / STUD_LDU);
+  }
+
+  private skipAt(blocker: number): SmartSkip | null {
+    if (!this.skipOf || this.seatsPending) return null;
+    if (blocker !== this.skipBlocker || this.field !== this.skipField) {
+      this.skipBlocker = blocker;
+      this.skipField = this.field;
+      this.skipFound = this.skipOf(this.field, blocker);
+    }
+    return this.skipFound;
   }
 
   private smartPlan(
@@ -611,6 +635,7 @@ export class TrackDrag {
       last.closure === this.closure &&
       last.goal === this.goal &&
       last.withheld === this.withheld &&
+      last.smartSkip === this.smartSkip &&
       this.routeBlocker === this.blocker &&
       this.routeField === this.field &&
       this.routeSmart === smart
@@ -624,6 +649,7 @@ export class TrackDrag {
       closure: this.closure,
       goal: this.goal,
       goalEnd: this.goal === null ? null : this.target,
+      smartSkip: this.smartSkip,
       blocked: this.field.describe(this.blocker),
       withheld: this.withheld,
       replaces: smart?.replaces ?? NO_REPLACEMENTS,
@@ -656,6 +682,7 @@ export class TrackDrag {
       blocked: route.blocked,
       withheld: this.withheld,
       fromOpenEnd: this.fromEnd !== null,
+      smartSkip: this.smartSkip,
       solveMs,
       replaces: route.replaces.pieces.length,
       noFit: route.noFit,

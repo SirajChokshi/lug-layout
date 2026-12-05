@@ -48,7 +48,8 @@ import type { NamedPieceCount, PieceCount, RailMismatch } from "../edit/track-dr
 import type { ShellMode } from "./shell-mode.ts";
 import type { NoteToolView } from "../notes/note-edit-session.ts";
 import type { NoteToolKind } from "../notes/note-tool.ts";
-import { commandEnabled, type CommandId } from "./editor-commands.ts";
+import type { SmartSkip } from "../edit/track-drag.ts";
+import { commandEnabled, commandSpec, type CommandId } from "./editor-commands.ts";
 
 export type ToolTone = "idle" | "select" | "place" | "track" | "play" | "caution" | "warn";
 
@@ -215,6 +216,41 @@ function pieces(count: number): string {
   return counted(count, "piece", "pieces");
 }
 
+const SMART_TRACK = "Smart track";
+
+function smartSaid(reason: string): string {
+  return `${SMART_TRACK}: ${reason}`;
+}
+
+function smartHint(on: boolean): ToolHint {
+  return key("toggle-smart-track", `${SMART_TRACK}: ${on ? "on" : "off"}`);
+}
+
+function smartKeyText(): string {
+  return commandSpec("toggle-smart-track").keys[0]?.key.toUpperCase() ?? "";
+}
+
+function smartSkipText(skip: SmartSkip): string {
+  switch (skip.kind) {
+    case "off":
+      return `${SMART_TRACK} is off (${smartKeyText()})`;
+    default: {
+      const unhandled: never = skip.kind;
+      throw new Error(`unhandled smart skip ${String(unhandled)}`);
+    }
+  }
+}
+
+function withSmartSkip(
+  reason: string | null,
+  block: TrackBlockView | null,
+  skip: SmartSkip | null,
+): string | null {
+  if (skip === null || block?.kind !== "track") return reason;
+  const said = smartSkipText(skip);
+  return reason === null ? said : `${reason}; ${said}`;
+}
+
 function replacedText(replaces: number, newOpenEnds: number): string {
   const replaced = `replaces ${pieces(replaces)}`;
   return newOpenEnds > 0 ? `${replaced} · ${counted(newOpenEnds, "end", "ends")} open` : replaced;
@@ -286,7 +322,7 @@ function smartDetail(
   replacing: string | null,
   noFit: NoFit | null,
 ): string | null {
-  const parts = [detail, replacing, noFit === null ? null : noFitText(noFit)];
+  const parts = [detail, replacing, noFit === null ? null : smartSaid(noFitText(noFit))];
   const shown = parts.filter((part): part is string => part !== null);
   return shown.length === 0 ? null : shown.join("; ");
 }
@@ -359,7 +395,11 @@ function dragView(drag: TrackDragView, fit: TableFitCounts): Omit<HintView, "hin
       return {
         tone: "warn",
         title: refused,
-        detail: noFit === null ? blockedJoinText(drag.blocked) : noFitText(noFit),
+        detail: withSmartSkip(
+          noFit === null ? blockedJoinText(drag.blocked) : smartSaid(noFitText(noFit)),
+          drag.blocked,
+          drag.smartSkip,
+        ),
       };
     case "limit":
       return { tone: "warn", title: refused, detail: SEARCH_TIMED_OUT };
@@ -369,14 +409,24 @@ function dragView(drag: TrackDragView, fit: TableFitCounts): Omit<HintView, "hin
       return withheldDragView(drag, "pending", title, refused, fit);
     case null:
       if (drag.blocked && drag.pieces === 0) {
-        return { tone: "warn", title: refused, detail: `would ${trackBlockText(drag.blocked)}` };
+        return {
+          tone: "warn",
+          title: refused,
+          detail: withSmartSkip(
+            `would ${trackBlockText(drag.blocked)}`,
+            drag.blocked,
+            drag.smartSkip,
+          ),
+        };
       }
       if (drag.blocked) {
         const stops = `stops short: would ${trackBlockText(drag.blocked)}`;
-        return withTableFit(
-          { tone: "warn", title, detail: smartDetail(stops, replacing, noFit) },
-          fit,
+        const detail = withSmartSkip(
+          smartDetail(stops, replacing, noFit),
+          drag.blocked,
+          drag.smartSkip,
         );
+        return withTableFit({ tone: "warn", title, detail }, fit);
       }
       return withTableFit(
         { tone: "track", title, detail: smartDetail(null, replacing, noFit) },
@@ -411,7 +461,11 @@ function releaseView(track: TrackView): Omit<HintView, "hints"> | null {
       return {
         tone: "warn",
         title: "Nothing laid",
-        detail: track.lastNoFit === null ? blockedJoinText(block) : noFitText(track.lastNoFit),
+        detail: withSmartSkip(
+          track.lastNoFit === null ? blockedJoinText(block) : smartSaid(noFitText(track.lastNoFit)),
+          block,
+          track.lastSmartSkip,
+        ),
       };
     case "refused-limit":
       return { tone: "warn", title: "Nothing laid", detail: SEARCH_TIMED_OUT };
@@ -512,6 +566,7 @@ function extendView(
   extend: TrackExtendView,
   released: Omit<HintView, "hints"> | null,
   fit: TableFitCounts,
+  smart: boolean,
 ): HintView {
   const choice = extend.choices[extend.index];
   const blocked = choice?.blocked ?? null;
@@ -535,6 +590,7 @@ function extendView(
       key("extend-preview", choice?.joinsEnd ? "join" : "lay the shown piece"),
       key("next-connector", "next end"),
       key("next-track-choice", "other choices"),
+      smartHint(smart),
       key("undo", "undo"),
       key("select-tool", extend.continuing ? "let go of the end" : "done"),
     ],
@@ -692,7 +748,11 @@ function releaseMessage(
   return {
     tone: "warn",
     title: track.lastCommit === "laid" ? "Stopped short" : "Nothing laid",
-    detail: track.lastNoFit === null ? would : `${would}; ${noFitText(track.lastNoFit)}`,
+    detail: withSmartSkip(
+      track.lastNoFit === null ? would : `${would}; ${smartSaid(noFitText(track.lastNoFit))}`,
+      block,
+      track.lastSmartSkip,
+    ),
   };
 }
 
@@ -930,18 +990,22 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
       const track = snapshot.track;
       const drag = track?.drag ?? null;
       if (drag && track) {
-        return { ...dragView(drag, track), hints: [key("select-tool", "stop drawing")] };
+        return {
+          ...dragView(drag, track),
+          hints: [key("select-tool", "stop drawing")],
+        };
       }
       const holding = track ? heldPieceView(track) : null;
       if (holding) return holding;
       const released = track ? releaseView(track) : null;
-      if (track?.extend) return extendView(track.extend, released, track);
+      if (track?.extend) return extendView(track.extend, released, track, track.smart);
       const closable = (track?.loops.closures.length ?? 0) > 0;
       const endsOpen = (track?.openEnds ?? 0) > 0;
       const hints = [
         gesture("Drag", "lay track"),
         ...(endsOpen ? [key("next-connector", "pick an open end")] : []),
         ...(closable ? [key("close-track-loop", "close gap")] : []),
+        ...(track ? [smartHint(track.smart)] : []),
         key("undo", "undo"),
         key("draw-track", "done"),
       ];
