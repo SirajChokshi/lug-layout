@@ -93,11 +93,11 @@ test("a baseplate row's name says the colour it places, on Any and with a colour
   await palette.locator('[role="tab"][data-filter="baseplates"]').click();
 
   await expect(row).toHaveAttribute("data-item", GREEN_BASEPLATE);
-  await expect(row).toHaveAccessibleName(/3811 Baseplate 32 x 32\s*, Green\b/u);
+  await expect(row).toHaveAccessibleName("32×32 3811 Baseplate 32 x 32, Green, 12 colours");
 
   await shelf.locator('.palette-color[data-color="19"]').click();
   await expect(row).toHaveAttribute("data-item", TAN_BASEPLATE);
-  await expect(row).toHaveAccessibleName(/3811 Baseplate 32 x 32\s*, Tan\b/u);
+  await expect(row).toHaveAccessibleName("32×32 3811 Baseplate 32 x 32, Tan");
 });
 
 test("mirroring a held switch shows only the mirrored switch as picked", async ({ page }) => {

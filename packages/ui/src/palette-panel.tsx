@@ -204,6 +204,14 @@ function PaintedRow({
 }: PaletteProps & { readonly row: PaletteRow; readonly showsColors: boolean }) {
   const { entry, chosen } = row;
   const shown = row.items.find((item) => item.id === snapshot.activeItem) ?? row.preview;
+  const colors = showsColors && entry.items.length > 1 ? `${entry.items.length} colours` : null;
+  const name = [
+    [entry.size, entry.title].filter((part) => part !== "").join(" "),
+    chosen?.color ? colorDisplayName(chosen.color.name) : null,
+    colors,
+  ]
+    .filter((part) => part !== null)
+    .join(", ");
   return (
     <li className="palette-row" data-group={entry.key} data-unavailable={chosen === undefined}>
       <Thumbnail item={shown} />
@@ -212,6 +220,7 @@ function PaintedRow({
           type="button"
           className="palette-row-label"
           data-item={chosen?.id}
+          aria-label={name}
           disabled={!chosen || snapshot.readOnly}
           aria-pressed={chosen !== undefined && snapshot.activeItem === chosen.id}
           aria-busy={chosen !== undefined && snapshot.pendingItem === chosen.id}
@@ -221,12 +230,7 @@ function PaintedRow({
         >
           <span className="palette-size">{entry.size}</span>
           <span className="palette-title">{entry.title}</span>
-          {chosen?.color && (
-            <span className="visually-hidden">, {colorDisplayName(chosen.color.name)}</span>
-          )}
-          {showsColors && entry.items.length > 1 && (
-            <span className="palette-row-colors">{`${entry.items.length} colours`}</span>
-          )}
+          {colors !== null && <span className="palette-row-colors">{colors}</span>}
         </button>
         <FavoriteStar entryKey={entry.key} title={entry.title} />
       </div>
