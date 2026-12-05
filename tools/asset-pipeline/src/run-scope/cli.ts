@@ -10,6 +10,7 @@ import {
   scopeOutputs,
   type RunScope,
 } from "./run-scope.ts";
+import { workspacePackages } from "./workspace.ts";
 
 const ACTION_FILE = "action.yml";
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
@@ -32,6 +33,7 @@ function scopeOf(files: string | undefined, workflowBefore: string | undefined):
     workflowBefore: workflowBefore === undefined ? null : readFileSync(workflowBefore, "utf8"),
     workflowAfter: readFileSync(join(repoRoot, WORKFLOW_FILE), "utf8"),
     actions: localActions(),
+    packages: workspacePackages(repoRoot),
   });
 }
 

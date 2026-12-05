@@ -1,5 +1,5 @@
 name: Run scope
-description: Says which of ci.yml's jobs and verify's step groups this run needs, from the files it changes. Pushes to main and the queue tails, dispatched runs and the nightly run need everything. A pull request reads its merge commit's diff, and a push to another branch (BRANCH_PUSH in ci.yml) reads GitHub's compare of its head with its open pull request's base, or with main when it has none; when that can't be listed in full, everything runs. A change to ci.yml counts against the jobs whose own block changed, or every job when anything outside the jobs changed; a change to a composite action counts against every job that uses it. tools/asset-pipeline/src/run-scope/run-scope.ts holds the rules. Needs a checkout with fetch-depth 2, so the merge commit's first parent is there.
+description: Says which of ci.yml's jobs and verify's step groups this run needs, from the files it changes. Pushes to main and the queue tails, dispatched runs and the nightly run need everything. A pull request reads its merge commit's diff, and a push to another branch (BRANCH_PUSH in ci.yml) reads GitHub's compare of its head with its open pull request's base, or with main when it has none; a renamed file counts at both paths, and when the changes can't be listed in full, everything runs. A path no rule knows runs everything. A change to ci.yml counts against the jobs whose own block changed, or every job when anything outside the jobs changed or a job it doesn't scope (bundle, check, or a renamed or new job) did; a change to a composite action counts against every job that uses it. tools/asset-pipeline/src/run-scope/run-scope.ts holds the rules. Needs a checkout with fetch-depth 2, so the merge commit's first parent is there.
 outputs:
   verify:
     description: false when the run changes only docs, so verify has nothing to check
@@ -40,13 +40,13 @@ runs:
         if [ "$EVENT" != pull_request ] && [ "$BRANCH_PUSH" != true ]; then
           listed=()
         elif [ "$EVENT" = pull_request ] \
-          && git diff --name-only HEAD^1 HEAD > "$files" \
+          && git diff --name-only --no-renames HEAD^1 HEAD > "$files" \
           && git show HEAD^1:.github/workflows/ci.yml > "$before"; then
           :
         elif [ "$BRANCH_PUSH" = true ] \
           && base=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$GITHUB_REF_NAME" --state open --json baseRefName --jq '.[0].baseRefName // "main"') \
           && compare=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${base}...${GITHUB_SHA}") \
-          && jq -r 'if (.files | length) < 300 then .files[].filename else error("more files than the compare lists") end' <<< "$compare" > "$files" \
+          && jq -r 'if (.files | length) < 300 then .files[] | .filename, (.previous_filename // empty) else error("more files than the compare lists") end' <<< "$compare" > "$files" \
           && merge_base=$(jq -r '.merge_base_commit.sha' <<< "$compare") \
           && gh api -H "Accept: application/vnd.github.raw" "repos/${GITHUB_REPOSITORY}/contents/.github/workflows/ci.yml?ref=${merge_base}" > "$before"; then
           :
