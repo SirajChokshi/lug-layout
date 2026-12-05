@@ -737,6 +737,11 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ConnectorExtractor<'a, L, S> 
         extraction.issues.extend(opened.issues);
         extraction.off_lattice.extend(opened.off_lattice);
         merge(&mut extraction, opened.connectors, anchor_and_face_keys);
+        let holes = self.primitives.split_holes(path);
+        let split = self.inferred.hole_inner_ends(path, holes);
+        extraction.issues.extend(split.issues);
+        extraction.off_lattice.extend(split.off_lattice);
+        merge(&mut extraction, split.connectors, anchor_and_face_keys);
         let inferred = self.inferred.infer(path);
         let held: HashSet<Slot> = extraction
             .connectors
