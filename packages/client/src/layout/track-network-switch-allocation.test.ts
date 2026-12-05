@@ -72,15 +72,19 @@ function switchingHeldTrack(network: TrackNetworkIndex) {
   };
 }
 
-it("switches a held model between two models' track and back, ranking each, without allocating once warm, in the TypeScript twin and the layout module alike", async () => {
-  const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
-  const quiet = Array.from({ length: MEASURED_WINDOWS }, () => QUIET_WINDOW);
+it(
+  "switches a held model between two models' track and back, ranking each, without allocating once warm, in the TypeScript twin and the layout module alike",
+  async () => {
+    const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
+    const quiet = Array.from({ length: MEASURED_WINDOWS }, () => QUIET_WINDOW);
 
-  expect({
-    twin: switchingHeldTrack(new TrackNetwork()),
-    module: switchingHeldTrack(new KernelTrackNetwork(kernel)),
-  }).toEqual({
-    twin: { windows: quiet, answeredBoth: true },
-    module: { windows: quiet, answeredBoth: true },
-  });
-}, TIMEOUT_MS);
+    expect({
+      twin: switchingHeldTrack(new TrackNetwork()),
+      module: switchingHeldTrack(new KernelTrackNetwork(kernel)),
+    }).toEqual({
+      twin: { windows: quiet, answeredBoth: true },
+      module: { windows: quiet, answeredBoth: true },
+    });
+  },
+  TIMEOUT_MS,
+);

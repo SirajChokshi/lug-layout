@@ -81,17 +81,23 @@ function hoveringHeldTrack(network: TrackNetworkIndex) {
   };
 }
 
-describe("the track network in the layout module and its TypeScript twin", () => {
-  it("answer a held model's hover queries, move after move over laid catalog track, without allocating once warm", async () => {
-    const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
-    const quiet = Array.from({ length: HOVER_WINDOWS }, () => QUIET_WINDOW);
+describe(
+  "the track network in the layout module and its TypeScript twin",
+  () => {
+    it("answer a held model's hover queries, move after move over laid catalog track, without allocating once warm", async () => {
+      const kernel = await layoutKernelOf(
+        new WebAssembly.Module(await engineModuleBytes("layout")),
+      );
+      const quiet = Array.from({ length: HOVER_WINDOWS }, () => QUIET_WINDOW);
 
-    expect({
-      twin: hoveringHeldTrack(new TrackNetwork()),
-      module: hoveringHeldTrack(new KernelTrackNetwork(kernel)),
-    }).toEqual({
-      twin: { windows: quiet, answeredSomething: true },
-      module: { windows: quiet, answeredSomething: true },
+      expect({
+        twin: hoveringHeldTrack(new TrackNetwork()),
+        module: hoveringHeldTrack(new KernelTrackNetwork(kernel)),
+      }).toEqual({
+        twin: { windows: quiet, answeredSomething: true },
+        module: { windows: quiet, answeredSomething: true },
+      });
     });
-  });
-}, TIMEOUT_MS);
+  },
+  TIMEOUT_MS,
+);

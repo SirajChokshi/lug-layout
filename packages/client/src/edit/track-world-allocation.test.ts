@@ -76,17 +76,21 @@ async function withdrawingWorld(laid: number, engine: "twin" | "module") {
   };
 }
 
-it("withdraws a held group's laid pieces from the track network and puts them back without allocating on the module, however much track is laid, and puts them all back on the twin", async () => {
-  const module = [];
-  const twin = [];
-  for (const laid of LAID_SIZES) {
-    module.push(await withdrawingWorld(laid, "module"));
-    twin.push(await withdrawingWorld(laid, "twin"));
-  }
+it(
+  "withdraws a held group's laid pieces from the track network and puts them back without allocating on the module, however much track is laid, and puts them all back on the twin",
+  async () => {
+    const module = [];
+    const twin = [];
+    for (const laid of LAID_SIZES) {
+      module.push(await withdrawingWorld(laid, "module"));
+      twin.push(await withdrawingWorld(laid, "twin"));
+    }
 
-  const quiet = Array.from({ length: MEASURED_WINDOWS }, () => QUIET_WINDOW);
-  expect(module).toEqual(
-    LAID_SIZES.map((laid) => ({ members: laid, windows: quiet, withdrawnEveryCall: true })),
-  );
-  expect(twin).toEqual(LAID_SIZES.map((laid) => ({ members: laid, withdrawnEveryCall: true })));
-}, TIMEOUT_MS);
+    const quiet = Array.from({ length: MEASURED_WINDOWS }, () => QUIET_WINDOW);
+    expect(module).toEqual(
+      LAID_SIZES.map((laid) => ({ members: laid, windows: quiet, withdrawnEveryCall: true })),
+    );
+    expect(twin).toEqual(LAID_SIZES.map((laid) => ({ members: laid, withdrawnEveryCall: true })));
+  },
+  TIMEOUT_MS,
+);
