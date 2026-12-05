@@ -1295,6 +1295,7 @@ async function bundleCommand(): Promise<void> {
   const realSetData = realSets({
     crosswalk,
     ldrawParts,
+    partCategories: await readPartCategories(catalog, catalogRoot),
     relationships: elementsAndRelationships.relationships,
     tables: await readInventoryTables(catalog, catalogRoot, paletteSets.values()),
     setOf: paletteSets,

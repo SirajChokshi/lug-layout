@@ -26,7 +26,6 @@ export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
     owner: "#150",
   },
   { id: "clearance", text: "Clearance envelopes along the track", owner: "M6" },
-  { id: "realElements", text: "Real-element badges L1 and L2", owner: NOT_YET_ASSIGNED },
   {
     id: "mixedTrack",
     text: "Mixed 9V and plastic track in one powered loop",
@@ -60,7 +59,7 @@ export function issueTallyText({ errors, warnings }: IssueTally): string {
   return errors === 0 ? warned : `${counted(errors, "error", "errors")}, ${warned}`;
 }
 
-function blocksBuilding(issue: PlanIssue): boolean {
+export function blocksBuilding(issue: PlanIssue): boolean {
   return issue.severity === "error";
 }
 

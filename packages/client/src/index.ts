@@ -179,6 +179,7 @@ export {
   type NewPlan,
   type PlanPatch,
   type PlanPlacementsView,
+  type PlanRealSet,
   type PlanRenames,
   type PlanRowSegment,
   type TableInput,
@@ -230,6 +231,7 @@ export {
   type IssueTally,
   type UncheckedPlanRule,
 } from "./plan/plan-verdict.ts";
+export { REAL_SET_TITLE, realSetsText } from "./plan/real-elements-text.ts";
 export type {
   IPlanSheetService,
   IPlanSheetSource,
