@@ -4595,6 +4595,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return this.raisedAt.length;
   }
 
+  raisedPieces(): Int32Array {
+    return this.raisedAt;
+  }
+
   seated(piece: RaisedPiece): boolean {
     const support = this.support;
     if (!support) return false;

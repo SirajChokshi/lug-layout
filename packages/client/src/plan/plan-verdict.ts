@@ -1,41 +1,93 @@
-import type { PlanIssue } from "@brr/domain";
+import type { PlanContents, PlanIssue } from "@brr/domain";
 import type { IPlanService } from "./plan-service.ts";
+
+export interface CoverageScope {
+  readonly count: number;
+  readonly text: string;
+}
 
 export interface UncheckedPlanRule {
   readonly id: string;
-  readonly text: string;
-  readonly owner: string;
+  readonly label: string;
+  readonly detail: string;
+  readonly scope: (contents: PlanContents) => CoverageScope;
 }
 
-export const NOT_YET_ASSIGNED = "not yet assigned";
+function counted(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+export function scopeOf(count: number, one: string, many: string): CoverageScope {
+  return { count, text: counted(count, one, many) };
+}
+
+export const NOTHING_IN_SCOPE: CoverageScope = { count: 0, text: "nothing" };
+
+export function modelScope(contents: PlanContents): CoverageScope {
+  return scopeOf(contents.models, "model", "models");
+}
+
+export function trackScope({ trackPieces, trackCarriers }: PlanContents): CoverageScope {
+  const parts: string[] = [];
+  if (trackPieces > 0) parts.push(counted(trackPieces, "track piece", "track pieces"));
+  if (trackCarriers > 0)
+    parts.push(counted(trackCarriers, "model with track", "models with track"));
+  if (parts.length === 0) return NOTHING_IN_SCOPE;
+  return { count: trackPieces + trackCarriers, text: parts.join(" and ") };
+}
+
+function tableScope(contents: PlanContents): CoverageScope {
+  return scopeOf(contents.tables, "table", "tables");
+}
 
 export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
   {
-    id: "runFrameTrack",
-    text: "A model's own track off the track lattice (in a run frame) counts as ordinary parts: its footing cells and box can report it across a seam or off the table where its exact outline wouldn't",
-    owner: `${NOT_YET_ASSIGNED} (needs exact poses for run-frame track)`,
+    id: "clearance",
+    label: "Room for trains beside and above the track",
+    detail:
+      "Nothing checks that a train passes models, platforms, signals or other track beside or above the line.",
+    scope: trackScope,
+  },
+  {
+    id: "mixedTrack",
+    label: "9V and plastic track mixed in one powered loop",
+    detail:
+      "Plastic track joins 9V track exactly, but it carries no power, and nothing warns when a powered loop mixes them.",
+    scope: trackScope,
   },
   {
     id: "supportChains",
-    text: "Support through chains: models held only by each other's side connections, off the table, count as held",
-    owner: NOT_YET_ASSIGNED,
+    label: "Models held up only by their neighbours",
+    detail:
+      "A model off the table held only by side connections to other models counts as held up.",
+    scope: modelScope,
+  },
+  {
+    id: "runFrameTrack",
+    label: "Track inside a model, off the track grid",
+    detail:
+      "Track a model carries off the track grid is judged like its other parts, by its footing and box, so a seam or overhang row can name it where its real outline would pass.",
+    scope: modelScope,
   },
   {
     id: "roadSurfaces",
-    text: "Road joins for models that aren't palette road plates",
-    owner: "#150",
+    label: "Road that continues across models other than road plates",
+    detail:
+      "Lanes and curbs are checked between road plates only, not on road inside other models.",
+    scope: modelScope,
   },
-  { id: "clearance", text: "Clearance envelopes along the track", owner: "M6" },
-  { id: "realElements", text: "Real-element badges L1 and L2", owner: NOT_YET_ASSIGNED },
   {
-    id: "mixedTrack",
-    text: "Mixed 9V and plastic track in one powered loop",
-    owner: NOT_YET_ASSIGNED,
+    id: "realElements",
+    label: "Every part made in its colour",
+    detail: "Whether each part was ever produced in its colour (badges L1 and L2) isn't checked.",
+    scope: modelScope,
   },
   {
     id: "aisleWidth",
-    text: "Aisle width: open floor of any width beside a table counts as somewhere to stand (no documented minimum aisle width)",
-    owner: "§12 decision",
+    label: "Aisle width",
+    detail:
+      "Open floor of any width beside a table counts as somewhere to stand: no minimum aisle width is set.",
+    scope: tableScope,
   },
 ];
 
@@ -48,10 +100,6 @@ export function issueTally(issues: ReadonlyArray<PlanIssue>): IssueTally {
   let warnings = 0;
   for (const issue of issues) if (issue.severity === "warning") warnings++;
   return { errors: issues.length - warnings, warnings };
-}
-
-function counted(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`;
 }
 
 export function issueTallyText({ errors, warnings }: IssueTally): string {
@@ -74,4 +122,80 @@ export function buildableAsPlanned(plans: IPlanService, planId: string): boolean
     blockingIssueCount(plans, planId) === 0 &&
     plans.unmeasuredCount(planId) === 0
   );
+}
+
+export type PlanVerdict =
+  | { readonly kind: "buildable" }
+  | { readonly kind: "unchecked" }
+  | {
+      readonly kind: "toFix";
+      readonly tally: IssueTally;
+      readonly unmeasured: number;
+      readonly notMade: number;
+    }
+  | { readonly kind: "waiting"; readonly tally: IssueTally; readonly notMade: number };
+
+export function planVerdict(plans: IPlanService, planId: string): PlanVerdict {
+  const issues = plans.issues(planId);
+  if (issues.some((issue) => issue.rule === "unchecked")) return { kind: "unchecked" };
+  if (buildableAsPlanned(plans, planId)) return { kind: "buildable" };
+  const tally = issueTally(issues);
+  const unmeasured = plans.unmeasuredCount(planId);
+  const notMade = UNCHECKED_PLAN_RULES.length;
+  if (blockingIssueCount(plans, planId) > 0 || unmeasured > 0) {
+    return { kind: "toFix", tally, unmeasured, notMade };
+  }
+  return { kind: "waiting", tally, notMade };
+}
+
+function notMadeText(notMade: number): string {
+  return `${counted(notMade, "check", "checks")} not made yet`;
+}
+
+export function planVerdictText(verdict: PlanVerdict): string {
+  switch (verdict.kind) {
+    case "buildable":
+      return "Buildable as planned";
+    case "unchecked":
+      return "Couldn't be checked";
+    case "toFix": {
+      const reasons: string[] = [];
+      if (verdict.tally.errors + verdict.tally.warnings > 0) {
+        reasons.push(issueTallyText(verdict.tally));
+      }
+      if (verdict.unmeasured > 0) {
+        reasons.push(`${counted(verdict.unmeasured, "placement", "placements")} not measured yet`);
+      }
+      if (verdict.notMade > 0) reasons.push(notMadeText(verdict.notMade));
+      return reasons.join(" · ");
+    }
+    case "waiting": {
+      const tally = verdict.tally;
+      const fixed = tally.errors + tally.warnings > 0 ? issueTallyText(tally) : "Nothing to fix";
+      return `${fixed} · ${notMadeText(verdict.notMade)}`;
+    }
+    default: {
+      const exhaustive: never = verdict;
+      throw new Error(`unhandled verdict ${String(exhaustive)}`);
+    }
+  }
+}
+
+export function planVerdictReason(verdict: PlanVerdict): string | null {
+  switch (verdict.kind) {
+    case "buildable":
+      return null;
+    case "unchecked":
+      return "The plan rules couldn't run, so nothing below has been checked.";
+    case "toFix":
+      return verdict.notMade > 0
+        ? `Fix the rows below. "Buildable as planned" also waits for the ${notMadeText(verdict.notMade)}, listed last.`
+        : `Fix the rows below to reach "Buildable as planned".`;
+    case "waiting":
+      return `Nothing here is left to fix. "Buildable as planned" needs every check, and ${counted(verdict.notMade, "check isn't", "checks aren't")} made yet, so the plan waits for these:`;
+    default: {
+      const exhaustive: never = verdict;
+      throw new Error(`unhandled verdict ${String(exhaustive)}`);
+    }
+  }
 }
