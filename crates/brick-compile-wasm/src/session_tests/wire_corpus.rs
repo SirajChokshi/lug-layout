@@ -1023,6 +1023,71 @@ fn track_geometry(corpus: &mut Corpus, inputs: &Inputs) {
     corpus.record("track-geometry", &compiler, &geometry);
 }
 
+const RECORDED_MODEL_NAME: &str = "corpus-recorded.mpd";
+
+const RECORDED_MODEL: &str = "0 FILE corpus-recorded.mpd
+0 Compiler wire corpus recorded identification
+0 Name: corpus-recorded.mpd
+0 Author: Brick Railroad
+1 16 10.02 0 -7.05 1 0 0 0 1 0 0 0 1 corpus-recorded-sub.ldr
+1 4 3.13 -24 0.185 1 0 0 0 1 0 0 0 1 3001.dat
+0 FILE corpus-recorded-sub.ldr
+0 Corpus recorded submodel
+1 1 10.02 -24.03 4.1 1 0 0 0 1 0 0 0 1 3001.dat
+";
+
+const RECORDED_ROW_COLUMNS: [&str; 5] = ["line", "lineKind", "axis", "printed", "identified"];
+
+const THE_SUBMODEL_BRICK_ALONE: [u8; 2] = [1, 0];
+
+fn recorded_identification(authored: &Value) -> Value {
+    let rows = &authored["rows"];
+    let mut recorded = serde_json::Map::new();
+    recorded.insert("model".to_string(), json!(RECORDED_MODEL_NAME));
+    for column in RECORDED_ROW_COLUMNS {
+        recorded.insert(column.to_string(), rows[column].clone());
+    }
+    Value::Object(recorded)
+}
+
+fn recorded_pieces(corpus: &mut Corpus, inputs: &Inputs) {
+    let source = RECORDED_MODEL.as_bytes().to_vec();
+    let mut compiler = inputs.compiler();
+    let authored = compiler.call(
+        &json!({ "op": "readModel", "omrAuthoringIdentification": true }),
+        &[(wire::segment::SOURCE, source.clone())],
+        None,
+    );
+    assert_eq!(authored.status(), "read", "{}", authored.header);
+    corpus.record("read-model-authored", &compiler, &authored);
+    let recorded = recorded_identification(&authored.header["authoredIdentification"]);
+    assert!(
+        recorded["identified"]
+            .as_array()
+            .is_some_and(|identified| identified.iter().any(Value::is_object)),
+        "the authoring walk identifies a line of {RECORDED_MODEL_NAME}: {}",
+        authored.header
+    );
+
+    let read = compiler.call(
+        &json!({ "op": "readModel", "recordedIdentification": recorded }),
+        &[(wire::segment::SOURCE, source)],
+        None,
+    );
+    assert_eq!(read.status(), "read", "{}", read.header);
+    corpus.record("read-model-recorded", &compiler, &read);
+
+    let faces = ModelFaces::of(inputs, RECORDED_MODEL);
+    let mut segments = with_faces(RECORDED_MODEL, &faces);
+    segments.push((wire::segment::PIECE, THE_SUBMODEL_BRICK_ALONE.to_vec()));
+    let mut baking = bake_request(inputs, false);
+    baking["recordedIdentification"] = recorded;
+    let mut compiler = inputs.compiler();
+    let baked = compiler.served(&baking, &segments, None);
+    assert_eq!(baked.status(), "baked", "{}", baked.header);
+    corpus.record("bake-piece-recorded", &compiler, &baked);
+}
+
 fn generated() -> Corpus {
     let inputs = Inputs::load();
     let mut corpus = Corpus::default();
@@ -1032,6 +1097,7 @@ fn generated() -> Corpus {
     let shelved = compile(&mut corpus, &inputs);
     bake(&mut corpus, &inputs, &shelved);
     bake_outcomes(&mut corpus, &inputs);
+    recorded_pieces(&mut corpus, &inputs);
     wheelset_rides(&mut corpus, &inputs);
     track_geometry(&mut corpus, &inputs);
     corpus

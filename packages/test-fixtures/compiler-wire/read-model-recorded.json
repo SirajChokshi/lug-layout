@@ -1,0 +1,51 @@
+{
+  "reply": {
+    "blobs": {
+      "instanceColor": [8,8],
+      "instancePart": [0,8],
+      "instanceSubmodel": [208,8],
+      "instanceTransform": [16,192],
+      "submodelMatrix": [220,96],
+      "submodelParent": [216,4]
+    },
+    "inlineParts": [],
+    "instances": 2,
+    "looseGeometry": [],
+    "parts": ["3001.dat"],
+    "sections": [
+      {
+        "author": "Brick Railroad",
+        "ldrawOrg": null,
+        "license": null,
+        "name": "corpus-recorded.mpd",
+        "title": "Compiler wire corpus recorded identification"
+      },
+      {"author":"","ldrawOrg":null,"license":null,"name":"","title":"Corpus recorded submodel"}
+    ],
+    "status": "read",
+    "submodelNames": ["corpus-recorded-sub.ldr"]
+  },
+  "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "request": {
+      "op": "readModel",
+      "recordedIdentification": {
+        "axis": [0,2,0,1,2,0,2],
+        "identified": [
+          {"denominator":"1","numerator":"10"},
+          {"denominator":"1","numerator":"-7"},
+          {"denominator":"1","numerator":"10"},
+          {"denominator":"1","numerator":"-24"},
+          null,
+          {"denominator":"8","numerator":"25"},
+          null
+        ],
+        "line": [0,0,0,0,0,1,1],
+        "lineKind": ["placement","placement","instance","instance","instance","instance","instance"],
+        "model": "corpus-recorded.mpd",
+        "printed": ["10.02","-7.05","10.02","-24.03","4.1","3.13","0.185"]
+      }
+    },
+    "segments": {"source":[0,340]}
+  }
+}
