@@ -10,7 +10,7 @@ import {
   type ITrainPlay,
   type TablePress,
 } from "@brr/client";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { controlTakesKey, isTyping } from "./use-editor-keys.ts";
 import { carriesPaletteItem } from "./palette-drag.ts";
 import { carriesFiles, importModelFiles } from "./model-files.ts";
@@ -83,6 +83,7 @@ interface EditorCanvasProps {
   readonly paletteDrag: IPaletteDrag;
   readonly options: EditorOptions;
   readonly tablePress?: TablePress | null;
+  readonly children?: ReactNode;
 }
 
 export function EditorCanvas({
@@ -93,6 +94,7 @@ export function EditorCanvas({
   paletteDrag,
   options,
   tablePress,
+  children,
 }: EditorCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const marqueeRef = useRef<HTMLDivElement>(null);
@@ -286,7 +288,7 @@ export function EditorCanvas({
         deltaMode: event.deltaMode,
         ctrlKey: event.ctrlKey,
         altKey: event.altKey,
-        shiftKey: event.shiftKey,
+        eventTimeMs: event.timeStamp,
         ndcX: x,
         ndcY: y,
       });
@@ -412,6 +414,7 @@ export function EditorCanvas({
         data-table-cursor={tablePress ? tableCursor(tablePress, camera) : undefined}
       />
       <div ref={marqueeRef} className="marquee" hidden />
+      {children}
     </main>
   );
 }
