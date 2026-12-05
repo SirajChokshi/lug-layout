@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { ROAD_REASON } from "../edit/road-reasons.ts";
 import { TRACK_REASON } from "../edit/track-reasons.ts";
 import { RAIL_REASON, RAIL_REMEDY } from "../trains/rail-reasons.ts";
-import { REASON } from "./outcome-codes.ts";
+import { REASON, SUBJECT } from "./outcome-codes.ts";
 import {
   colourSubject,
   heldSubject,
@@ -98,7 +98,7 @@ it.each<[Reason, string]>([
   expect(reasonLine(said, held)).toBe(line);
 });
 
-it("words the moved and unloaded parts of a world it opened from their subject pairs, tallying repeated parts in a colour", () => {
+it("words the moved and unloaded parts of a world it opened from their subjects, tallying repeated parts in a colour, and the track pieces and trains it kept by part", () => {
   const baseplate = partSubject("ldraw:3811", "3811");
   const yellow = colourSubject(14, "Yellow");
   expect({
@@ -131,12 +131,26 @@ it("words the moved and unloaded parts of a world it opened from their subject p
     one: reasonText(
       reason(REASON.partsUnloaded, [baseplate, colourSubject(4, "Red")], { count: 1 }),
     ),
+    kinds: reasonText(
+      reason(
+        REASON.partsUnloaded,
+        [
+          baseplate,
+          yellow,
+          { kind: SUBJECT.trackPiece, id: "track 0", name: "2865" },
+          { kind: SUBJECT.trackPiece, id: "track 1", name: "2865" },
+          { kind: SUBJECT.train, id: "train 0", name: "10133-1 in colour 9999" },
+        ],
+        { count: 4 },
+      ),
+    ),
   }).toEqual({
-    moved:
-      "262 is now 3811 (moved in the LDraw library); 2865 is now 74746 (moved in the LDraw library)",
+    moved: "Updated from older part numbers (262 is now 3811, 2865 is now 74746).",
     unloaded:
       "3 placements couldn't be loaded: 3811 in Yellow ×2, 3811m in Green. They're kept in the world file but not drawn or counted.",
     one: "1 placement couldn't be loaded: 3811 in Red. It's kept in the world file but not drawn or counted.",
+    kinds:
+      "1 placement couldn't be loaded: 3811 in Yellow. It's kept in the world file but not drawn or counted. 2 track pieces couldn't be loaded: 2865 ×2. They're kept in the world file but not drawn or counted. 1 train couldn't be loaded: 10133-1 in colour 9999. It's kept in the world file but not drawn or counted.",
   });
 });
 
