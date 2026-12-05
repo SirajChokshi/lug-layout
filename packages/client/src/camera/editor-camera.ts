@@ -109,6 +109,20 @@ function flatBox(rect: LduRect): WorldBox {
   return { minX: rect.minX, minY: 0, minZ: rect.minZ, maxX: rect.maxX, maxY: 0, maxZ: rect.maxZ };
 }
 
+const CONTEXT_SPANS = 3;
+
+export function boxInContext(box: WorldBox): WorldBox {
+  const growX = ((box.maxX - box.minX) * (CONTEXT_SPANS - 1)) / 2;
+  const growZ = ((box.maxZ - box.minZ) * (CONTEXT_SPANS - 1)) / 2;
+  return {
+    ...box,
+    minX: box.minX - growX,
+    maxX: box.maxX + growX,
+    minZ: box.minZ - growZ,
+    maxZ: box.maxZ + growZ,
+  };
+}
+
 export function fitAllBox(plans: IPlanService, withActivePlan = false): WorldBox {
   const placed = placementsBox(plans.placements());
   const active = withActivePlan
