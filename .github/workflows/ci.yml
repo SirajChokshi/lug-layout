@@ -126,6 +126,8 @@ jobs:
         run: pnpm --filter @brr/asset-pipeline shadow-library --check
       - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
         run: pnpm turbo run typecheck build
+      - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-rust != 'false' }}
+        run: pnpm --filter @brr/asset-pipeline connector-words-parity
       - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
         run: cargo build --release -p brick-compile-cli --bin library-connectors
       - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
