@@ -303,6 +303,7 @@ export function WorldMenu({
     snapshot.importRetry !== null ||
     opening !== null ||
     retriesWorld;
+  const shown = open || needsAttention;
   useUnloadGuard(snapshot.unsavedEdits);
 
   const onNew = (event: FormEvent<HTMLFormElement>): void => {
@@ -342,8 +343,10 @@ export function WorldMenu({
     <details
       className="world-menu"
       aria-label="World"
-      open={open || needsAttention}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
+      open={shown}
+      onToggle={(event) => {
+        if (event.currentTarget.open !== shown) setOpen(event.currentTarget.open);
+      }}
     >
       <summary>
         <h2>World</h2>
