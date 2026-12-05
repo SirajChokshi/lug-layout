@@ -118,28 +118,41 @@ describe("SheetTiler", () => {
       const all = windows(grid);
       const seamsX = grid.seamsX();
       const seamsY = grid.seamsY();
-      for (const mark of grid.marks()) {
-        const onSeam =
-          seamsX.some((x) => Math.abs(x - mark[0]) < EXACT) ||
-          seamsY.some((y) => Math.abs(y - mark[1]) < EXACT);
-        expect(onSeam).toBe(true);
-        expect(all.filter((box) => inside(mark, box, reach)).length).toBeGreaterThanOrEqual(2);
-      }
+      const marks = grid.marks();
+      const offTheSeams = marks.filter(
+        (mark) =>
+          !seamsX.some((x) => Math.abs(x - mark[0]) < EXACT) &&
+          !seamsY.some((y) => Math.abs(y - mark[1]) < EXACT),
+      );
+      const wholeOnFewerThanTwoPages = marks.filter(
+        (mark) => all.filter((box) => inside(mark, box, reach)).length < 2,
+      );
+      const edgesWithFewerThanTwoMarks: string[] = [];
       for (let row = 0; row < grid.rows; row++) {
         for (let column = 0; column < grid.columns; column++) {
           const own = grid.window(column, row);
-          const neighbours = [
-            column + 1 < grid.columns ? grid.window(column + 1, row) : null,
-            row + 1 < grid.rows ? grid.window(column, row + 1) : null,
-          ];
-          for (const other of neighbours.filter((box) => box !== null)) {
-            const shared = grid
-              .marks()
-              .filter((mark) => inside(mark, own, reach) && inside(mark, other, reach));
-            expect(shared.length).toBeGreaterThanOrEqual(2);
+          for (const [otherColumn, otherRow] of [
+            [column + 1, row],
+            [column, row + 1],
+          ] as const) {
+            if (otherColumn >= grid.columns || otherRow >= grid.rows) continue;
+            const other = grid.window(otherColumn, otherRow);
+            const shared = marks.filter(
+              (mark) => inside(mark, own, reach) && inside(mark, other, reach),
+            );
+            if (shared.length < 2) {
+              edgesWithFewerThanTwoMarks.push(
+                `${grid.name(column, row)}|${grid.name(otherColumn, otherRow)}`,
+              );
+            }
           }
         }
       }
+      expect({ offTheSeams, wholeOnFewerThanTwoPages, edgesWithFewerThanTwoMarks }).toEqual({
+        offTheSeams: [],
+        wholeOnFewerThanTwoPages: [],
+        edgesWithFewerThanTwoMarks: [],
+      });
     }
   });
 
