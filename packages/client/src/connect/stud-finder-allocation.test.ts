@@ -29,7 +29,7 @@ const HELD_POSES: ReadonlyArray<LatticePose> = [ON_THE_ORIGIN, { ...ON_THE_ORIGI
 const MATE_REPORTS_PER_HELD_MOVE = 2;
 const WINDOW_CALLS = 2000;
 const WARM_WINDOWS = 2;
-const WINDOWS = 5;
+const WINDOWS = 100;
 const BASEPLATE_OWNER = 0;
 const ALLOCATES_NOTHING: ReadonlyArray<HeapAllocation> = Array.from({ length: WINDOWS }, () => ({
   young: 0,
