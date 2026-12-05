@@ -413,7 +413,7 @@ mod tests {
 
     const GENERATED_POINTS: u64 = 12;
     const STUD_SPAN: f64 = 24.0;
-    const TOLERANCES_STUDS: [f64; 4] = [1e-6 / 20.0, 2e-6, 2e-5, 1e-4];
+    const TOLERANCES_STUDS: [f64; 4] = [1e-6 / crate::units::STUD_LDU as f64, 2e-6, 2e-5, 1e-4];
 
     fn every_pair(x: f64, y: f64, tolerance: f64) -> Option<(Zeta16, u64)> {
         let step = step_radians();

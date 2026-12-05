@@ -103,6 +103,7 @@ import { TrackPiers } from "./edit/track-piers.ts";
 import { VehicleIds } from "./trains/vehicle-ids.ts";
 import { FetchedStarterFiles } from "./starters/starter-files.ts";
 import { StarterWorlds } from "./starters/starter-worlds.ts";
+import { Showcase } from "./showcase/showcase.ts";
 import {
   ANNOTATION_SERVICE,
   NOTE_EDIT_SESSION,
@@ -194,6 +195,7 @@ import {
   STARTER_FILE_URLS,
   STARTER_FILES,
   STARTER_WORLDS,
+  SHOWCASE,
   WORLD_SESSION,
 } from "./tokens.ts";
 
@@ -317,6 +319,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(SMART_TRACK_STORE).to(LocalStorageSmartTrackStore).inSingletonScope();
   bind(STARTER_FILES).to(FetchedStarterFiles).inSingletonScope();
   bind(STARTER_WORLDS).to(StarterWorlds).inSingletonScope();
+  bind(SHOWCASE).to(Showcase).inSingletonScope();
 });
 
 export interface MainThreadConfig {

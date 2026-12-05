@@ -110,22 +110,26 @@ struct Holder {
     next: u32,
 }
 
+#[derive(Default)]
 pub struct HeldTrack {
-    ends: Box<[HeldEnd]>,
-    turned: [Box<[Pose16]>; 4],
+    ends: Vec<HeldEnd>,
+    turned: [Vec<Pose16>; 4],
 }
 
 impl HeldTrack {
     pub fn new(ends: &[HeldEnd]) -> HeldTrack {
-        let turned = QuarterTurn::ALL.map(|turn| {
+        let mut held = HeldTrack::default();
+        held.hold(ends);
+        held
+    }
+
+    pub fn hold(&mut self, ends: &[HeldEnd]) {
+        self.ends.clear();
+        self.ends.extend_from_slice(ends);
+        for (turn, turned) in QuarterTurn::ALL.into_iter().zip(self.turned.iter_mut()) {
             let frame = Pose16::new(ZERO, heading_of_turn(turn));
-            ends.iter()
-                .map(|end| compose_pose16(&frame, &end.pose))
-                .collect()
-        });
-        HeldTrack {
-            ends: ends.into(),
-            turned,
+            turned.clear();
+            turned.extend(ends.iter().map(|end| compose_pose16(&frame, &end.pose)));
         }
     }
 
@@ -907,5 +911,37 @@ mod tests {
             lattice_frame(LatticePose::new(10, 0, 0, QuarterTurn::R0)),
             None
         );
+    }
+
+    fn held_ends(ends: &[EndPose]) -> Vec<HeldEnd> {
+        ends.iter()
+            .enumerate()
+            .map(|(k, end)| HeldEnd {
+                pose: end.pose,
+                y_plates: end.y_plates,
+                instance: u32::try_from(k).unwrap_or(0),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn holding_another_model_and_back_refills_the_held_buffers_in_place() {
+        let straight = held_ends(&laid(Pose16::IDENTITY, &STRAIGHT));
+        let curve = held_ends(&laid(Pose16::IDENTITY, &CURVE));
+        let buffers = |held: &HeldTrack| {
+            (
+                held.ends.as_ptr(),
+                held.turned.each_ref().map(|turned| turned.as_ptr()),
+            )
+        };
+        let mut held = HeldTrack::new(&straight);
+        let first = buffers(&held);
+        held.hold(&curve);
+        held.hold(&straight);
+        let fresh = HeldTrack::new(&straight);
+
+        assert_eq!(buffers(&held), first);
+        assert_eq!(held.ends, fresh.ends);
+        assert_eq!(held.turned, fresh.turned);
     }
 }

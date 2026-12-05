@@ -2,6 +2,7 @@ import type {
   ImportReport,
   OffLatticePart,
   PartResolution,
+  RestTie,
   StudioPart,
   StudioReport,
 } from "@brr/client";
@@ -322,6 +323,24 @@ function OffLatticeParts({ parts }: { readonly parts: ReadonlyArray<OffLatticePa
   );
 }
 
+const TIED_VOTERS: Readonly<Record<RestTie["voters"], string>> = {
+  footing: "what it stands on splits",
+  uprightStuds: "nothing seats at its underside, and its upright studs split",
+};
+
+function RestTieRow({ tie }: { readonly tie: RestTie }) {
+  return (
+    <div data-kind="restTie">
+      <dt>Rest height</dt>
+      <dd>
+        Tie: {TIED_VOTERS[tie.voters]} between {integer.format(tie.offsets)} offsets from the 1/16
+        LDU grid, {integer.format(tie.studs)} {tie.studs === 1 ? "stud" : "studs"} each; it rests
+        where the file puts it
+      </dd>
+    </div>
+  );
+}
+
 function uniqueText(values: ReadonlyArray<string | null>): string {
   return [...new Set(values.filter((v): v is string => v !== null && v !== ""))].join("; ");
 }
@@ -330,12 +349,14 @@ export function ImportReportDetails({
   report,
   studio,
   offLattice = [],
+  restTie = null,
   refused,
   children,
 }: {
   readonly report: ImportReport;
   readonly studio: StudioReport | null;
   readonly offLattice?: ReadonlyArray<OffLatticePart>;
+  readonly restTie?: RestTie | null;
   readonly refused: boolean;
   readonly children?: ReactNode;
 }) {
@@ -382,6 +403,7 @@ export function ImportReportDetails({
             ].join(", ")}
           </dd>
         </div>
+        {restTie && <RestTieRow tie={restTie} />}
         {offLattice.length > 0 && <OffLatticeParts parts={offLattice} />}
         {report.vehicleIssue !== null && (
           <div data-kind="vehicleIssue">

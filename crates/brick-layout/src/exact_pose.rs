@@ -116,12 +116,13 @@ mod tests {
 
     #[test]
     fn a_lattice_pose_and_its_exact_pose_turn_a_part_local_point_alike() {
-        let point = Pose::new([16 * 7, 0, 0, 0, -16 * 3, 0, 0, 0], 0, 5);
+        let along = i64::from(SIXTEENTHS_PER_LDU);
+        let point = Pose::new([along * 7, 0, 0, 0, -along * 3, 0, 0, 0], 0, 5);
         for turn in QuarterTurn::ALL {
             let lattice = LatticePose::new(40, -20, 3, turn);
             let placed = Pose::from(lattice).then(point);
             let (x, y, z) = lattice
-                .place((16 * 7, 5, -16 * 3))
+                .place((SIXTEENTHS_PER_LDU * 7, 5, -SIXTEENTHS_PER_LDU * 3))
                 .expect("a part-local point near the origin is in reach");
             let mut expected = [0; COEFFICIENTS];
             expected[REAL] = i64::from(x);
