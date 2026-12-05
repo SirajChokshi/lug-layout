@@ -18615,6 +18615,139 @@ it("marks each joined track run and each set of identical placements laid side b
   });
 }, 120_000);
 
+const SEAM_TABLES = [
+  { minX: -1280, minZ: 0, maxX: 1280, maxZ: 1920 },
+  { minX: 1280, minZ: 0, maxX: 3840, maxZ: 1920 },
+] as const;
+
+function seamIssues(plans: IPlanService, planId: string) {
+  return plans
+    .issues(planId)
+    .filter((issue) => issue.rule === "seam" || issue.rule === "trackSeam")
+    .map((issue) => ({ rule: issue.rule, placements: issue.placements.length }));
+}
+
+async function placementsInPlan(editor: IEditor, container: Container, planId: string) {
+  return (await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId }))
+    .placements;
+}
+
+async function setupSheetsByTable(editor: IEditor, container: Container, planId: string) {
+  const setup = container
+    .get(SHEET_SETS)
+    .sets(planId)
+    .find((set) => set.name === "Table setup sheets");
+  if (!setup) throw new Error("the plan has no table setup sheets");
+  const { layout, ...selection } = setup;
+  const file = written(
+    await container
+      .get(PLAN_SHEET_SERVICE)
+      .download(editor, planId, { selection, layout, format: "svg" }),
+  );
+  const zip = await readZip(file.bytes);
+  const pages = [...(zip.ok ? zip.value.values() : [])].map((bytes) => {
+    const svg = new TextDecoder().decode(bytes);
+    return {
+      table: /· (Table \d+) · [^·<]+<\/title>/u.exec(svg)?.[1] ?? "",
+      key: setupSheetKey(svg),
+      total: sheetTexts(svg).find((text) => text.startsWith("Total:")) ?? null,
+    };
+  });
+  return ["Table 1", "Table 2"].map((table) => {
+    const own = pages.filter((page) => page.table === table);
+    const key = own.map((page) => page.key).join(" ");
+    return {
+      table,
+      runs: key.match(/Track run, \d+ pieces: \d+ × Train Track 9V Straight/gu) ?? [],
+      models: key.match(/my-9v-halt\.ldr/gu) ?? [],
+      totals: own.flatMap((page) => (page.total === null ? [] : [page.total])),
+    };
+  });
+}
+
+it("lists a placement the seam check passes as standing between placements on one table's setup sheet only, a joined run crossing two tables at a joint and a user's own track module ending at the seam, so the sheets add up to the world; a piece the seam check flags across the seam stays on both", async () => {
+  const atJoint = await startImportingEditor();
+  const jointPlans = atJoint.container.get(PLAN_SERVICE);
+  const { planId: jointPlan } = jointPlans.drawTable(SEAM_TABLES[0]);
+  jointPlans.drawTable(SEAM_TABLES[1]);
+  const halt = await importUserFile(
+    atJoint.editor,
+    "my-9v-halt.ldr",
+    userRoadFile("my-9v-halt.ldr", [
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -40 -120 1 0 0 0 1 0 0 0 1 3022.dat",
+    ]),
+  );
+  await placer(atJoint.editor, atJoint.backend)(halt, 960, 1440);
+  trackDrawer(atJoint.editor, atJoint.backend)([-640, 480], [2560, 480]);
+  atJoint.editor.chooseItem(null);
+  await supportChecked(atJoint.editor);
+  await vi.waitFor(() => expect(jointPlans.unmeasuredCount(jointPlan)).toBe(0), {
+    timeout: 60_000,
+  });
+
+  const midPiece = await startImportingEditor();
+  const midPlans = midPiece.container.get(PLAN_SERVICE);
+  const { planId: midPlan } = midPlans.drawTable(SEAM_TABLES[0]);
+  midPlans.drawTable(SEAM_TABLES[1]);
+  trackDrawer(midPiece.editor, midPiece.backend)([-800, 480], [2400, 480]);
+  midPiece.editor.chooseItem(null);
+  await supportChecked(midPiece.editor);
+  await vi.waitFor(() => expect(midPlans.unmeasuredCount(midPlan)).toBe(0), { timeout: 60_000 });
+
+  expect({
+    atJoint: {
+      seamIssues: seamIssues(jointPlans, jointPlan),
+      world: await placementsInPlan(atJoint.editor, atJoint.container, jointPlan),
+      sheets: await setupSheetsByTable(atJoint.editor, atJoint.container, jointPlan),
+    },
+    midPiece: {
+      seamIssues: seamIssues(midPlans, midPlan),
+      world: await placementsInPlan(midPiece.editor, midPiece.container, midPlan),
+      sheets: await setupSheetsByTable(midPiece.editor, midPiece.container, midPlan),
+    },
+  }).toEqual({
+    atJoint: {
+      seamIssues: [],
+      world: 11,
+      sheets: [
+        {
+          table: "Table 1",
+          runs: ["Track run, 6 pieces: 6 × Train Track 9V Straight"],
+          models: ["my-9v-halt.ldr"],
+          totals: ["Total: 7 placements"],
+        },
+        {
+          table: "Table 2",
+          runs: ["Track run, 4 pieces: 4 × Train Track 9V Straight"],
+          models: [],
+          totals: ["Total: 4 placements"],
+        },
+      ],
+    },
+    midPiece: {
+      seamIssues: [{ rule: "trackSeam", placements: 1 }],
+      world: 10,
+      sheets: [
+        {
+          table: "Table 1",
+          runs: ["Track run, 7 pieces: 7 × Train Track 9V Straight"],
+          models: [],
+          totals: ["Total: 7 placements"],
+        },
+        {
+          table: "Table 2",
+          runs: ["Track run, 4 pieces: 4 × Train Track 9V Straight"],
+          models: [],
+          totals: ["Total: 4 placements"],
+        },
+      ],
+    },
+  });
+}, 240_000);
+
 it("marks two copies of a user's own model laid edge to edge once on a plan sheet, as it does any identical placements side by side", async () => {
   const { editor, backend, container } = await startEditor(
     [],

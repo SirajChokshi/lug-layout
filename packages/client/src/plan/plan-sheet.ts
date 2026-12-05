@@ -15,6 +15,7 @@ export interface SheetPlacement {
   readonly top: number;
   readonly colours: ReadonlyArray<SheetColourPatch>;
   readonly issue: PlacementIssue | null;
+  readonly straddles?: boolean;
 }
 
 export interface SheetObstacle {

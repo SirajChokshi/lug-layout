@@ -8,6 +8,7 @@ import {
   type LduRect,
   type OutlineRing,
   type PlanIssue,
+  type PlanRuleId,
 } from "@brr/domain";
 import type { EventRecordV2 } from "@brr/schema/world";
 import { placementIssues } from "./issue-labels.ts";
@@ -82,6 +83,20 @@ export interface IPlanSheetService {
     requests: ReadonlyArray<SheetRequest>,
     format: SheetFormat,
   ): Promise<SheetDownload>;
+}
+
+const SEAM_RULES: ReadonlySet<PlanRuleId> = new Set<PlanRuleId>(["seam", "trackSeam"]);
+
+function flaggedKeys(
+  issues: ReadonlyArray<PlanIssue>,
+  rules: ReadonlySet<PlanRuleId>,
+): ReadonlySet<string> {
+  const flagged = new Set<string>();
+  for (const issue of issues) {
+    if (!rules.has(issue.rule)) continue;
+    for (const key of issue.placements) flagged.add(placementKeyText(key));
+  }
+  return flagged;
 }
 
 function boxRings(rows: PlanPlacementsView, row: number): ReadonlyArray<OutlineRing> {
@@ -301,6 +316,7 @@ export class PlanSheetService implements IPlanSheetService {
     const issues = plans.issues(planId);
     const unchecked = issues.find((issue) => issue.rule === "unchecked")?.message ?? null;
     const marked = placementIssues(issues, placementKeyText);
+    const straddling = flaggedKeys(issues, SEAM_RULES);
     const rows = plans.placements();
     const placements: SheetPlacement[] = [];
     const roadway: LduRect[] = [];
@@ -349,6 +365,7 @@ export class PlanSheetService implements IPlanSheetService {
         top: rows.maxY(row),
         colours,
         issue: marked.get(placementKeyText(rows.keyOf(row))) ?? null,
+        ...(straddling.has(placementKeyText(rows.keyOf(row))) ? { straddles: true } : {}),
       });
       if (segment === "model" && colours.length === 0) roadway.push(...shapes.roadwayOf(id));
     });
