@@ -58,8 +58,6 @@ export interface ISheetSets {
   version(): number;
   records(planId: string): ReadonlyArray<SheetSetRecordV2> | null;
   restore(planId: string, records: ReadonlyArray<SheetSetRecordV2>): void;
-  clear(): void;
-  onEdit(listener: () => void): () => void;
 }
 
 const KNOWN_LAYERS: ReadonlySet<string> = new Set(SHEET_LAYER_IDS);
@@ -242,7 +240,6 @@ export class SheetSets implements ISheetSets {
   private customised = new Set<string>();
   private ofDroppedPlan = new WeakMap<PlanRegion, DroppedSets>();
   private readonly listeners = new Set<() => void>();
-  private readonly editListeners = new Set<() => void>();
   private store: SheetSetStore | null = null;
   private serial = 0;
   private revision = 0;
@@ -295,6 +292,7 @@ export class SheetSets implements ISheetSets {
         const stored = this.storedPlans(record);
         if (stored.size === 0) return;
         this.byPlan = stored;
+        this.customised = new Set(stored.keys());
         this.told();
       })
       .catch(() => undefined);
@@ -322,7 +320,9 @@ export class SheetSets implements ISheetSets {
     return {
       version: STORED_VERSION,
       plans: Object.fromEntries(
-        [...this.byPlan].map(([planId, sets]) => [planId, sets.map(({ id: _id, ...set }) => set)]),
+        [...this.byPlan]
+          .filter(([planId]) => this.customised.has(planId))
+          .map(([planId, sets]) => [planId, sets.map(({ id: _id, ...set }) => set)]),
       ),
     };
   }
@@ -405,21 +405,9 @@ export class SheetSets implements ISheetSets {
     this.changed();
   }
 
-  clear(): void {
-    this.byPlan.clear();
-    this.customised.clear();
-    this.changed();
-  }
-
-  onEdit(listener: () => void): () => void {
-    this.editListeners.add(listener);
-    return () => this.editListeners.delete(listener);
-  }
-
   private edited(planId: string): void {
     this.customised.add(planId);
     this.changed();
-    for (const listener of this.editListeners) listener();
   }
 
   subscribe(listener: () => void): () => void {

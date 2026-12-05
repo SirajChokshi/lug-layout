@@ -531,13 +531,9 @@ export class WorldSession implements IWorldSession {
     @inject(CONTRIBUTOR_ROSTER)
     private readonly roster: Pick<IContributorRoster, "contributors" | "restore" | "onEdit">,
     @inject(SHEET_SETS)
-    private readonly sheetSets: Pick<
-      ISheetSets,
-      "showWorld" | "records" | "restore" | "clear" | "onEdit"
-    >,
+    private readonly sheetSets: Pick<ISheetSets, "showWorld" | "records" | "restore">,
   ) {
     roster.onEdit(() => this.documentEdited());
-    sheetSets.onEdit(() => this.documentEdited());
   }
 
   view(): WorldSessionView {
@@ -624,10 +620,6 @@ export class WorldSession implements IWorldSession {
     } = worldDocument(current.document);
     const contributors = this.roster.contributors();
     const models = [...this.keptModels].toSorted();
-    const sheets = this.plans.regions.flatMap((region, plan) => {
-      const sets = this.sheetSets.records(region.id);
-      return sets ? [{ plan, sets: [...sets] }] : [];
-    });
     return {
       name: current.name,
       bundleVersion: this.bundleVersion,
@@ -635,13 +627,20 @@ export class WorldSession implements IWorldSession {
       disclaimer: this.disclaimer,
       ...(consists.length > 0 ? { consists: [...consists] } : {}),
       ...(models.length > 0 ? { models } : {}),
-      ...(sheets.length > 0 ? { sheets } : {}),
       ...withPlanState({ ...document, layers: [...this.layers.table().layers] }, this.plans),
       ...(event === null ? {} : { event }),
       ...(groups.groups.length > 0 ? { groups: [...groups.groups] } : {}),
       ...(contributors.length > 0 ? { contributors: [...contributors] } : {}),
       ...(allowThirdParty ? { allowThirdParty: true } : {}),
     };
+  }
+
+  private exportedHeader(current: OpenWorld): WorldHeader {
+    const sheets = this.plans.regions.flatMap((region, plan) => {
+      const sets = this.sheetSets.records(region.id);
+      return sets ? [{ plan, sets: [...sets] }] : [];
+    });
+    return { ...this.header(current), ...(sheets.length > 0 ? { sheets } : {}) };
   }
 
   private inFileQueue<T>(task: () => Promise<T>): Promise<T> {
@@ -1104,11 +1103,6 @@ export class WorldSession implements IWorldSession {
     }
     this.layers.reset(openedLayers(stored.document));
     this.roster.restore(stored.document.contributors ?? []);
-    this.sheetSets.clear();
-    for (const { plan, sets } of stored.sheets) {
-      const region = stored.plans.regions[plan];
-      if (region) this.sheetSets.restore(region.id, sets);
-    }
   }
 
   private async loadShards(
@@ -1375,7 +1369,7 @@ export class WorldSession implements IWorldSession {
     );
     const notes = noteShards(contents.notes);
     const manifest = worldManifest(
-      this.header(current),
+      this.exportedHeader(current),
       shards.map(shardEntry),
       notes.map(noteShardEntry),
     );
@@ -1533,6 +1527,13 @@ export class WorldSession implements IWorldSession {
       },
       true,
     );
+  }
+
+  private adoptWorldSheets(sheets: ReadonlyArray<PlanSheetsV2>): void {
+    for (const { plan, sets } of sheets) {
+      const region = this.plans.regions[plan];
+      if (region) this.sheetSets.restore(region.id, sets);
+    }
   }
 
   private adoptPlanFile(
@@ -1737,17 +1738,19 @@ export class WorldSession implements IWorldSession {
       if (issues.length > 0) throw new Error(issueText(issues));
       if (this.state.storageError !== null) {
         await this.loadShards(null, archive.value, stored, started, "opened");
+        this.adoptWorldSheets(stored.sheets);
         return;
       }
       const replaced = replacesUntouchedFirstWorld ? await this.untouchedFirstWorld() : null;
       const listed = await this.repository.list();
-      const header = worldHeader(manifest);
+      const { sheets: _keptBesideTheWorld, ...header } = worldHeader(manifest);
       const summary = await this.repository.create(
         { ...header, name: unusedWorldName(header.name, listed) },
         shards,
         notes,
       );
       await this.openStored(summary.id);
+      this.adoptWorldSheets(stored.sheets);
       if (replaced !== null) {
         const others = listed.filter((world) => world.id !== replaced);
         await this.replaceFirstWorld(replaced, unusedWorldName(header.name, others));

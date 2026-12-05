@@ -1453,43 +1453,44 @@ describe("schema v2 document data", () => {
     });
   });
 
-  it("saves the print sheets of a plan whose sets were changed, gives them back to that plan when the world reopens, and writes nothing for a plan left with its default sheets", async () => {
+  it("keeps the print sheets of a plan whose sets were changed beside the world and out of its manifest, gives them back to that plan when the world reopens, and keeps nothing for a plan left with its default sheets", async () => {
     const { session, repository, container } = await sessionOnIndexedDb();
     const sheetSets = container.get(SHEET_SETS);
     const id = session.view().world?.id ?? "";
     session.plansEdited({
-      regions: [emptyPlan("plan-1", "Show floor"), emptyPlan("plan-2", "Workshop")],
-      activePlanId: "plan-1",
+      regions: [emptyPlan("plan-0", "Show floor"), emptyPlan("plan-1", "Workshop")],
+      activePlanId: "plan-0",
       tableTypes: [],
     });
-    const yard = sheetSets.add("plan-1");
-    sheetSets.update("plan-1", yard.id, { name: " Yard plan ", format: "svg" });
-    const storedSheets = async () => {
-      const stored = await repository.read(id);
-      return stored.ok ? (stored.value.manifest.sheets ?? []) : [];
-    };
-    await vi.waitFor(async () => expect(await storedSheets()).toHaveLength(1));
-    const saved = await storedSheets();
+    sheetSets.sets("plan-1");
+    const yard = sheetSets.add("plan-0");
+    sheetSets.update("plan-0", yard.id, { name: "Yard plan", format: "svg" });
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const stored = await repository.read(id);
+    const kept = await repository.sheetSets(id);
 
     expect(await session.newWorld("Other")).toBe(true);
     expect(await session.openWorld(id)).toBe(true);
     const names = (planId: string) => sheetSets.sets(planId).map((set) => [set.name, set.format]);
 
     expect({
-      saved: saved.map(({ plan, sets }) => [plan, sets.map((set) => [set.name, set.format])]),
-      reopened: { first: names("plan-0"), second: names("plan-1") },
+      manifestSheets: stored.ok ? stored.value.manifest.sheets : stored.issues,
+      kept,
     }).toEqual({
-      saved: [
-        [
-          0,
-          [
-            ["Main plan", "pdf"],
-            ["Table plan", "pdf"],
-            ["Yard plan", "svg"],
+      manifestSheets: undefined,
+      kept: {
+        version: 1,
+        plans: {
+          "plan-0": [
+            expect.objectContaining({ name: "Main plan" }),
+            expect.objectContaining({ name: "Table plan" }),
+            expect.objectContaining({ name: "Yard plan", format: "svg" }),
           ],
-        ],
-      ],
-      reopened: {
+        },
+      },
+    });
+    await vi.waitFor(() =>
+      expect({ first: names("plan-0"), second: names("plan-1") }).toEqual({
         first: [
           ["Main plan", "pdf"],
           ["Table plan", "pdf"],
@@ -1499,8 +1500,8 @@ describe("schema v2 document data", () => {
           ["Main plan", "pdf"],
           ["Table plan", "pdf"],
         ],
-      },
-    });
+      }),
+    );
   });
 
   it("opens a world whose placements are in nested groups, keeps each one's group when its shard is rewritten, saves an ungroup and leaves the group list out once it's empty", async () => {
