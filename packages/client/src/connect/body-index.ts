@@ -142,6 +142,7 @@ export function exemptFilter(exempt: BodyExemptions): OwnerFilter {
 }
 
 const CELL_SIXTEENTHS = STUD_LDU * SIXTEENTHS_PER_LDU;
+const NOT_STANDING = -1;
 const BOX_X1 = 2;
 const BOX_Z1 = 3;
 const BOTTOM = 0;
@@ -198,6 +199,8 @@ export class TsBodyIndex implements IBodyIndex {
   private readonly slab = new SlabUnder();
   private readonly indexed = new Map<number, Indexed>();
   private readonly contact: VolumeHit = { owner: 0, instance: 0, bottomLdu: 0, topLdu: 0 };
+  private standing = NOT_STANDING;
+  private readonly isStanding = (owner: number): boolean => owner === this.standing;
   private readonly standingHit: OverlapHit = {
     owner: 0,
     instance: 0,
@@ -336,17 +339,23 @@ export class TsBodyIndex implements IBodyIndex {
     covered: TableCellCovered,
   ): boolean {
     const world = held.posed;
-    const isStanding = (owner: number): boolean => owner === standing;
-    for (let c = 0; c < world.count; c++) {
-      const bottom = world.bottomLdu[c] ?? 0;
-      if (bottom > tableLdu || (world.topLdu[c] ?? 0) <= bottom) continue;
-      const x = world.cellX[c] ?? 0;
-      const z = world.cellZ[c] ?? 0;
-      if (covered(x, z)) continue;
-      const slab = this.slab.under(x, z, bottom);
-      if (!this.volumes.firstOverlap(x, z, slab, 0, isStanding, this.standingHit)) return true;
+    this.standing = standing;
+    try {
+      for (let c = 0; c < world.count; c++) {
+        const bottom = world.bottomLdu[c] ?? 0;
+        if (bottom > tableLdu || (world.topLdu[c] ?? 0) <= bottom) continue;
+        const x = world.cellX[c] ?? 0;
+        const z = world.cellZ[c] ?? 0;
+        if (covered(x, z)) continue;
+        const slab = this.slab.under(x, z, bottom);
+        if (!this.volumes.firstOverlap(x, z, slab, 0, this.isStanding, this.standingHit)) {
+          return true;
+        }
+      }
+      return false;
+    } finally {
+      this.standing = NOT_STANDING;
     }
-    return false;
   }
 }
 
