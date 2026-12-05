@@ -259,6 +259,7 @@ export class RecordingBackend implements ISceneBackend, Recorder {
   setNoteShapes(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
+  rayThroughNdc(): void {}
   setView(): void {}
   resize(): void {}
   renderFrame(): void {}
