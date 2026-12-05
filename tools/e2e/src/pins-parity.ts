@@ -158,7 +158,7 @@ async function throughWasm(entry: ParityCase, protocol: number): Promise<Replaye
   }
   for (const placed of entry.placements) {
     const status = layout.call(
-      "brr_layout_place",
+      "brr_layout_place_part",
       placed.placement,
       ...halves(placed.part),
       placed.x,

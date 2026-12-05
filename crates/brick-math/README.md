@@ -5,7 +5,8 @@ The exact arithmetic the brick engine is built on. It has no I/O and no LEGO rul
 | Module | What it holds |
 |---|---|
 | `identify` | Identifying a decimal coordinate with the 1/16 LDU grid. The residual limit is 0.0005 LDU per coordinate (`IDENTIFY_LDU`), with a 1e-9 LDU representation guard. `decimal_sixteenths` decides from a coordinate's printed decimals in exact integer arithmetic. |
-| `constants` | The table this crate shares with TypeScript. `constants.json` at the crate root holds the sixteenths per LDU, the one-LDU margin a held part's faces are probed within, and the identification limit; `build.rs` types it through `brick-tablegen`, `units` and `identify` read it, and `@brr/schema` imports the same file. |
+| `constants` | The table this crate shares with TypeScript. `constants.json` at the crate root holds the sixteenths per LDU, the one-LDU margin a held part's faces are probed within, and the identification limit; `build.rs` types it through `brick-tablegen`, `units` and `identify` read it, and `@brr/schema` and `@brr/math` import the same file. |
+| `units` | The canonical units as integers, the only literals `real-parts.mdc` allows: sixteenths per LDU (read from `constants.json`), and stud 20, plate 8, brick 24 and chunk 640 LDU. `identify` here, and `brick-compile`, `brick-compile-cli` and `brick-layout`, read them from this module. |
 | `exact` | Exact decimals and rationals on `num-bigint`, for geometry that must compare without rounding. |
 | `zeta16` | The ring ℤ[ζ₁₆]: plan positions as 8 integer coefficients, rotated exactly by sixteenth turns, and identified from decimals within the same 0.0005 LDU limit. |
 | `affine` | 3×4 `f64` matrices for LDraw placements, including the one −Y-up to +Y-up conversion. Floats live only at the import boundary; joins compare identified integers. |

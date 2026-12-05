@@ -24,7 +24,10 @@ test("the editor instantiates the layout module the app ships at start, fetched 
   expect(await editor.layoutModule()).toEqual({
     state: "loaded",
     protocol: await shippedProtocol(),
-    plugins: [{ id: "pins", format: 1 }],
+    plugins: [
+      { id: "pins", format: 1 },
+      { id: "track", format: 1 },
+    ],
   });
   const layout = fetched.filter((url) => url.pathname.includes("brick-layout"));
   expect(layout.map((url) => url.pathname)).toEqual([expect.stringMatching(LAYOUT_ASSET)]);

@@ -61,6 +61,7 @@ dependencies = [
 name = "brick-layout"
 version = "0.1.0"
 dependencies = [
+ "brick-math",
  "brick-plugin",
  "rustc-hash",
  "serde_json",
@@ -109,6 +110,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "brick-track"
+version = "0.1.0"
+dependencies = [
+ "brick-layout",
+ "brick-plugin",
+ "serde_json",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -149,6 +159,7 @@ dependencies = [
  "brick-layout",
  "brick-pins",
  "brick-plugin",
+ "brick-track",
 ]
 
 [[package]]
