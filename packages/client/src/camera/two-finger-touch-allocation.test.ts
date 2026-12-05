@@ -1,13 +1,12 @@
+import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { youngAllocatedBy } from "../edit/young-allocation.test-support.ts";
 import { EDITOR_CAMERA } from "../tokens.ts";
 import type { IEditorCamera } from "./editor-camera.ts";
 import { TwoFingerTouch, type PointerPosition, type TwoFingerGesture } from "./two-finger-touch.ts";
 
-const NO_INLINING: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
 const WIDTH_PX = 1360;
 const HEIGHT_PX = 900;
 const VIEW = { left: 40, top: 60, right: 1320, bottom: 860 };
@@ -16,7 +15,8 @@ const SECOND = 9;
 const CENTRE = { x: 600, y: 410 };
 const HALF_SPREAD_PX = 100;
 const WARM_UP_MOVES = 200_000;
-const WINDOW_MOVES = 100_000;
+const WINDOW_MOVES = 10_000;
+const WARM_WINDOWS = 20;
 const WINDOWS = 5;
 const SWEEP_STEPS = 240;
 const SWEEP_STEP_PX = 0.75;
@@ -114,25 +114,24 @@ function feed(touch: TwoFingerTouch, moves: ReadonlyArray<PointerPosition>, coun
   }
 }
 
-function collectOrThrow(): () => void {
-  const collect = globalThis.gc;
-  const missing = NO_INLINING.filter((flag) => !process.execArgv.includes(flag));
-  if (!collect || missing.length > 0) {
-    throw new Error(
-      `run the allocation tests with ${[...missing, ...(collect ? [] : ["--expose-gc"])].join(" and ")}`,
-    );
-  }
-  return collect;
+function oneMoveAtATime(touch: TwoFingerTouch, moves: ReadonlyArray<PointerPosition>): () => void {
+  let next = 0;
+  return () => {
+    const pointer = moves[next];
+    next = (next + 1) % moves.length;
+    if (pointer) touch.move(pointer);
+  };
 }
 
-function bytesPerMove(run: () => void): number {
-  return Math.round(youngAllocatedBy(run).bytes / WINDOW_MOVES);
-}
+const ALLOCATES_NOTHING: ReadonlyArray<HeapAllocation> = Array.from({ length: WINDOWS }, () => ({
+  young: 0,
+  old: 0,
+  collections: 0,
+}));
 
 it.each(GESTURES)(
-  "drives the editor camera by two-finger moves without allocating once they lock to %s: after a warm-up through every two-finger gesture and then the locked one, the last warm-up window reads 0 B and so does every measured window, with inlining off",
+  "drives the editor camera by two-finger moves without allocating once they lock to %s: after a warm-up through every two-finger gesture and then the locked one, every measured window allocates nothing in either generation and runs no collection, with inlining off",
   (gesture, moves) => {
-    const collect = collectOrThrow();
     const camera = editorCamera();
     const touch = new TwoFingerTouch(camera);
     for (const [, warmUpMoves] of GESTURES) {
@@ -143,25 +142,17 @@ it.each(GESTURES)(
     const locked = lockTo(touch, moves);
     const viewWhenLocked = camera.savedView();
     feed(touch, moves, WARM_UP_MOVES);
-    collect();
-    const lastWarmUp = bytesPerMove(() => feed(touch, moves, WINDOW_MOVES));
     const lockedMovesMovedCamera = !camera.matchesView(viewWhenLocked);
-    const measured: number[] = [];
-    for (let window = 0; window < WINDOWS; window++) {
-      collect();
-      measured.push(bytesPerMove(() => feed(touch, moves, WINDOW_MOVES)));
-    }
+    const windows = allocationWindows(oneMoveAtATime(touch, moves), {
+      windowCalls: WINDOW_MOVES,
+      warmWindows: WARM_WINDOWS,
+      windows: WINDOWS,
+    });
 
-    expect({
-      locked,
-      lockedMovesMovedCamera,
-      lastWarmUpBytesPerMove: lastWarmUp,
-      measuredBytesPerMove: measured,
-    }).toEqual({
+    expect({ locked, lockedMovesMovedCamera, windows }).toEqual({
       locked: gesture,
       lockedMovesMovedCamera: true,
-      lastWarmUpBytesPerMove: 0,
-      measuredBytesPerMove: Array.from({ length: WINDOWS }, () => 0),
+      windows: ALLOCATES_NOTHING,
     });
   },
   240_000,
