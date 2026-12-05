@@ -22,6 +22,7 @@ import {
   STARTER_WORLDS,
   TRACK_SCENE,
   TRAIN_PLAY,
+  SWITCH_ROUTES,
   type IBomSource,
   type IImportScene,
   PLAN_SERVICE,
@@ -172,6 +173,7 @@ function root(): ReactNode {
         bomService={container.get(BOM_SERVICE)}
         ownedParts={container.get(OWNED_PARTS)}
         play={container.get(TRAIN_PLAY)}
+        switchRoutes={container.get(SWITCH_ROUTES)}
         palette={container.get(PALETTE)}
         panels={container.get(PANEL_LAYOUT)}
         hotbar={container.get(HOTBAR)}
