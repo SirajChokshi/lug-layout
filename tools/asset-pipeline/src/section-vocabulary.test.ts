@@ -80,6 +80,6 @@ it("extracts a pinned shadow archive into a tree that a reader finds whole whene
     afterRace: SHADOW_FILES,
     whole: true,
     partial: 0,
-    cache: ["ldcad-shadow-library", `ldcad-shadow-library-${sha256.slice(0, 16)}`],
+    cache: ["ldcad-shadow-library"],
   });
 });
