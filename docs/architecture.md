@@ -477,19 +477,23 @@ Failing a badge never blocks placement. Users fix their bricks in their own CAD 
 
 **L2 and the "Real set" badge** (coordinator decision A, Dec 1, pending owner review):
 - **How it's computed.** For each palette OMR model, the bundle build records L2: the model's placed parts, mapped as for L1, against the set's first Rebrickable inventory version. Minifigs come through their fig inventories and the sets inside it through `inventory_sets`; spares are left out.
-- **Matching.** Parts match exactly first, then within a print-and-mould family in the same colour. Alternates stay strict.
+- **Matching.** Parts match exactly first, then within a print-and-mould family in the same colour. Alternates stay strict. Then each set line left over that has a pinned composition counts as its component parts, and both stages run again. So a model that places an assembly's parts apart, as OMR files place a minifigure's hips and legs, matches a set that lists the assembly, and a model that places the assembly whole still matches it first.
+- **Assembly compositions** (coordinator decision, Dec 2, pending owner review). `tools/asset-pipeline/assembly-compositions.json` holds the composition of each assembly line in the inventories L2 reads, from pinned sources only. Every entry records its source and stays `unverified`, and `assembly-compositions --check` fails when the pinned inputs give another file.
+  - *An LDraw shortcut:* the Shortcut file the crosswalk maps the assembly to, with its components' colours from its sub-file lines. A component in colour 16 takes the line's colour. That covers a torso with its arms and hands (76382pNN), and any other assembly with a shortcut.
+  - *The Rebrickable name*, for hips and legs: a name that fits "Hips and {Rebrickable colour} Legs" exactly gives the part named "Hips" in the line's colour, and the parts named "Leg, Right" and "Leg, Left" in the named colour, each unique in the assembly's Rebrickable category.
+  - *Reported, never guessed:* a shortcut with a component that has no Rebrickable part or colour, a name that starts "Hips and " but doesn't fit the grammar, and a colour name that isn't one Rebrickable colour. These assembly lines stay whole.
 - **The result.**
   - *exact*: nothing missing and nothing left over;
   - *buildable from*: nothing missing;
   - failing: the model needs pieces the set doesn't list.
 
   Each entry carries the missing pieces and the set's surplus pieces. Each surplus line is flagged when LDraw has no part for it, so a gap like a sign LDraw lacks can be named without a special case. Lines L1 can't map are counted apart.
-- **It's a badge, not a plan rule.** L2 is the "Real set" badge, shown per model with its missing and surplus lines; it never decides whether a layout is buildable. All 18 palette OMR models fail it, by 2 to 542 missing pieces. The files are community rebuilds that:
+- **It's a badge, not a plan rule.** L2 is the "Real set" badge, shown per model with its missing and surplus lines; it never decides whether a layout is buildable. With assembly lines counted as their parts, 7936-1 is buildable from its set and the other 17 palette OMR models fail it, by 2 to 527 missing pieces. The files are community rebuilds that:
   - substitute equivalent parts;
   - use the nearest LDraw part where the real one has none;
   - leave parts out;
   - differ in colour where no erratum can prove it;
-  - and use parts with no Rebrickable id.
+  - and use parts with no Rebrickable id, including printed minifigure torsos, which leave their torso assemblies whole.
 
   The full analysis is the stop-check report `internal/palette-real-sets-l2.md` in the Project store. "Buildable as planned" asks whether the placed bricks can be built, and L1 and the parts list decide that from each model's actual parts.
 - **More sets.** Models from the "More sets" index aren't covered yet. Their full results would add 5.9% to the standard bundle (3.5 MB for 1,803 files) and about 42 s to the build (call D), so they come in a follow-up.

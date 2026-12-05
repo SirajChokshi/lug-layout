@@ -2102,9 +2102,9 @@ it("warns without blocking when a palette set's own inventory explains a never-p
       ],
     ],
     realSet:
-      "2150-1 Train Station (1996) at stud 200, 100: 83 pieces aren't in set 2150-1; 4554-1 Metro Station (1991) at stud 200, 300: 63 pieces aren't in set 4554-1",
+      "2150-1 Train Station (1996) at stud 200, 100: 34 pieces aren't in set 2150-1; 4554-1 Metro Station (1991) at stud 200, 300: 24 pieces aren't in set 4554-1",
     rereadUnchanged: true,
-    afterUndo: "2150-1 Train Station (1996) at stud 200, 100: 83 pieces aren't in set 2150-1",
+    afterUndo: "2150-1 Train Station (1996) at stud 200, 100: 34 pieces aren't in set 2150-1",
   });
 }, 120_000);
 
