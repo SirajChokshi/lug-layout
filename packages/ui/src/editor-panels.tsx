@@ -18,6 +18,7 @@ import {
   type LatencySample,
   type MeshCounts,
   type MeshProgress,
+  type ModelImportView,
   type PlaySnapshot,
   type RoadIssueView,
   type SelectionItemView,
@@ -36,6 +37,7 @@ import { Icon } from "./icons/icon.tsx";
 import { PLATFORM, shortcutText } from "./keys.tsx";
 import { CreditLinks } from "./site-chrome.tsx";
 import { OwnerField } from "./builders.tsx";
+import { ModelImportReport } from "./model-import-report.tsx";
 import { useId, useRef, useState, type ComponentProps, type FormEvent } from "react";
 import { TrackPanel } from "./track-panel.tsx";
 import { isCompactLayout } from "./use-compact-layout.ts";
@@ -705,6 +707,16 @@ function KitSaver({ editor, disabled }: { readonly editor: IEditor; readonly dis
   );
 }
 
+function SelectedModelReport({ view }: { readonly view: ModelImportView | undefined }) {
+  if (!view?.report) return null;
+  return (
+    <div className="selection-import" data-item={view.item ?? ""}>
+      <p className="selection-import-file">From {view.file}</p>
+      <ModelImportReport view={view} />
+    </div>
+  );
+}
+
 interface LabelFieldsProps {
   readonly editor: IEditor;
   readonly roster: IContributorRoster;
@@ -790,6 +802,9 @@ export function SelectionPanel({
           <p className="selection-name">{single ? items : tallyText(tally)}</p>
           {grouping !== null && <p className="selection-group">{grouping}</p>}
           <p className="selection-meta">{selectionMeta(selection, size, items)}</p>
+          {single && primary.kind === "model" && (
+            <SelectedModelReport view={snapshot.importReports.get(primary.item)} />
+          )}
         </>
       )}
       {selection.labels && (

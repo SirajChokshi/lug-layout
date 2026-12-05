@@ -143,6 +143,7 @@ export {
 export {
   ConsistListV2,
   ConsistRecordV2,
+  KeptModelListV2,
   PlacementRecordV2,
   TrackRecordV2,
   WorldHeader,

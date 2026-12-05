@@ -771,6 +771,7 @@ export interface EditorSnapshot
   readonly unloadedNote: string | null;
   readonly unloaded: ReadonlyArray<UnloadedView>;
   readonly modelImport: ModelImportView | null;
+  readonly importReports: ReadonlyMap<string, ModelImportView>;
   readonly studChecks: number;
   readonly connectorGaps: ReadonlyArray<PartWithoutConnectorRecord>;
   readonly queuedPlacement: QueuedPlacement | null;
@@ -2176,6 +2177,7 @@ export class Editor implements IEditor, IEditedWorld {
     unloaded: [],
     coldStartMs: null,
     modelImport: null,
+    importReports: new Map(),
     studChecks: 0,
     engine: { layout: { state: "loading" } },
     connectorGaps: [],
@@ -2807,10 +2809,15 @@ export class Editor implements IEditor, IEditedWorld {
   async addImportedModel(
     file: LibraryImport,
     notice: ModelImportNotice,
+    forPlacement = true,
   ): Promise<ModelFileOutcome> {
     const id = importRef(file.sha256);
-    if (this.catalog.itemRefId(id) !== null) return { kind: "added", item: id };
     const announced = notice === "announce";
+    if (this.catalog.itemRefId(id) !== null) {
+      const recorded = this.state.importReports.get(id);
+      if (announced && recorded) this.update({ modelImport: recorded });
+      return { kind: "added", item: id };
+    }
     const importing = {
       file: file.name,
       status: "importing",
@@ -2823,7 +2830,7 @@ export class Editor implements IEditor, IEditedWorld {
     } as const;
     if (announced) this.update({ modelImport: importing });
     try {
-      return await this.adoptImport(file, importing, announced);
+      return await this.adoptImport(file, importing, announced, forPlacement);
     } catch (error) {
       if (this.state.modelImport === importing) this.update({ modelImport: null });
       throw error;
@@ -2834,6 +2841,7 @@ export class Editor implements IEditor, IEditedWorld {
     file: LibraryImport,
     importing: ModelImportView,
     announced: boolean,
+    forPlacement: boolean,
   ): Promise<ModelFileOutcome> {
     const outcome = await this.catalog.addImported(file);
     switch (outcome.kind) {
@@ -2849,41 +2857,36 @@ export class Editor implements IEditor, IEditedWorld {
         const imported = refId === null ? null : this.catalog.placeables()[refId];
         if (imported) await this.connectorTables.load(imported);
         this.remeasureTrains(imported);
-        const reported = {
+        const reported: ModelImportView = {
           ...importing,
           ...listedAs(outcome.item),
           ...(imported ? this.replaceOffer(imported) : {}),
           report: outcome.report,
           studio: outcome.studio,
+          status: "placeable",
+          item: outcome.item.id,
           offLattice: this.offLatticeOf(imported, outcome),
           restTie: imported?.restTie ?? null,
         };
-        this.addImportedItem(
-          outcome.item,
-          outcome.credit,
-          announced ? { ...reported, status: "placeable", item: outcome.item.id } : null,
-        );
+        this.recordReport(reported);
+        this.addImportedItem(outcome.item, outcome.credit, announced ? reported : null);
         if (announced && imported) void this.reportRealElements(imported);
         return { kind: "added", item: outcome.item.id };
       }
       case "checking": {
         await this.connectorTables.load(outcome.pending);
         this.remeasureTrains(outcome.pending);
-        this.studChecks.add(outcome.pending);
-        this.addImportedItem(
-          outcome.item,
-          outcome.credit,
-          announced
-            ? {
-                ...importing,
-                ...listedAs(outcome.item),
-                ...this.replaceOffer(outcome.pending),
-                status: "checking",
-                item: outcome.item.id,
-                restTie: outcome.pending.restTie,
-              }
-            : null,
-        );
+        if (forPlacement) this.studChecks.add(outcome.pending);
+        const checking: ModelImportView = {
+          ...importing,
+          ...listedAs(outcome.item),
+          ...this.replaceOffer(outcome.pending),
+          status: "checking",
+          item: outcome.item.id,
+          restTie: outcome.pending.restTie,
+        };
+        this.recordReport(checking);
+        this.addImportedItem(outcome.item, outcome.credit, announced ? checking : null);
         if (announced) void this.reportRealElements(outcome.pending);
         const landed = outcome.checked.then((checked) =>
           this.studsChecked(outcome.pending, checked),
@@ -3061,9 +3064,19 @@ export class Editor implements IEditor, IEditedWorld {
     } catch (error) {
       realElements = { kind: "unchecked", reason: errorText(error) };
     }
+    const recorded = this.state.importReports.get(placeable.id);
+    if (recorded) this.recordReport({ ...recorded, realElements });
     const current = this.state.modelImport;
     if (current === null || current.item !== placeable.id) return;
     this.update({ modelImport: { ...current, realElements } });
+  }
+
+  private recordReport(view: ModelImportView): void {
+    if (view.item === null) return;
+    const { replaces: _offered, replaced: _done, ...report } = view;
+    const reports = new Map(this.state.importReports);
+    reports.set(view.item, report);
+    this.update({ importReports: reports });
   }
 
   private addImportedItem(
@@ -3085,13 +3098,24 @@ export class Editor implements IEditor, IEditedWorld {
     this.studChecks.delete(pending);
     const current = this.state.modelImport;
     const ours = current !== null && current.item === pending.id;
+    const recorded = this.state.importReports.get(pending.id);
     switch (checked.kind) {
       case "checked": {
         this.studsLanded(pending, checked.placeable);
+        const { report, studio } = checked;
+        const offLattice = this.offLatticeOf(checked.placeable, checked);
+        const { restTie } = checked.placeable;
+        if (recorded) {
+          this.recordReport({
+            ...recorded,
+            status: "placeable",
+            report,
+            studio,
+            offLattice,
+            restTie,
+          });
+        }
         if (ours) {
-          const { report, studio } = checked;
-          const offLattice = this.offLatticeOf(checked.placeable, checked);
-          const { restTie } = checked.placeable;
           this.update({
             modelImport: { ...current, status: "placeable", report, studio, offLattice, restTie },
           });
@@ -3099,14 +3123,25 @@ export class Editor implements IEditor, IEditedWorld {
         break;
       }
       case "failed": {
+        const { report, studio, instanceReference } = checked;
+        const reason = `stud check failed: ${checked.failure}`;
+        const offLattice =
+          report && instanceReference
+            ? this.offLatticeOf(pending, { report, instanceReference })
+            : ((ours ? current?.offLattice : recorded?.offLattice) ?? NO_OFF_LATTICE_PARTS);
+        const { restTie } = pending;
+        if (recorded) {
+          this.recordReport({
+            ...recorded,
+            status: "check-failed",
+            reason,
+            report,
+            studio,
+            offLattice,
+            restTie,
+          });
+        }
         if (ours) {
-          const { report, studio, instanceReference } = checked;
-          const reason = `stud check failed: ${checked.failure}`;
-          const offLattice =
-            report && instanceReference
-              ? this.offLatticeOf(pending, { report, instanceReference })
-              : current.offLattice;
-          const { restTie } = pending;
           this.update({
             modelImport: {
               ...current,
@@ -6180,12 +6215,18 @@ export class Editor implements IEditor, IEditedWorld {
     for (const model of view.removed) this.unsearchable(model);
     for (const model of view.added) this.searchable(model);
     const { added } = view;
+    let studCheckAdded = false;
     for (let i = 0; i < added.length; i++) {
       const placeable = added[i]?.placeable;
       if (!placeable || this.seenEarlier(added, i, placeable)) continue;
       this.requestMeshes(placeable);
       this.requestFarModel(placeable);
+      if (this.studsLanding.has(placeable.id) && !this.studChecks.has(placeable)) {
+        this.studChecks.add(placeable);
+        studCheckAdded = true;
+      }
     }
+    if (studCheckAdded) this.update({ studChecks: this.studChecks.size });
     const track = this.applyTrackChange(edit.track);
     this.noteUse(edit, used);
     const worldChanged = edit.changes.length > 0 || (!trackChanged && !documentOnly);

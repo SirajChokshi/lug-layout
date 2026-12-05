@@ -88,7 +88,7 @@ function archivePlacing(
   };
 }
 
-it("carries each placed model file under its content hash, and refuses one that is altered, missing or unplaced", async () => {
+it("carries each placed model file under its content hash, and one the world keeps unplaced, and refuses one that is altered, missing, or neither placed nor kept", async () => {
   const repository = new IndexedDbWorldRepository(NO_DATABASE, null);
   const road = await modelFile("custom road.ldr", "0 Road\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat\n");
   const modular = await modelFile(
@@ -122,6 +122,18 @@ it("carries each placed model file under its content hash, and refuses one that 
   );
   expect(unplaced.ok ? [] : unplaced.issues.map((issue) => issue.message)).toEqual([
     "is not used by any placement",
+  ]);
+
+  const keeping = archivePlacing([road], [road, modular]);
+  const kept = await repository.readArchive(
+    repository.packArchive({
+      ...keeping,
+      manifest: { ...keeping.manifest, models: [modular.sha256] },
+    }),
+  );
+  expect(kept.ok && kept.value.imports.map((file) => file.name).toSorted()).toEqual([
+    "custom road.ldr",
+    "modular.mpd",
   ]);
 });
 

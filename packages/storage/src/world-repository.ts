@@ -282,6 +282,7 @@ interface ArchiveTexts {
   readonly manifest: {
     readonly shards: ReadonlyArray<ShardEntryV1>;
     readonly consists?: ReadonlyArray<ConsistRecordV1>;
+    readonly models?: ReadonlyArray<string>;
   };
   readonly shards: ReadonlyArray<PlacedRefs>;
 }
@@ -647,9 +648,11 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     }
     const archive = readTexts(texts);
     if (!archive.ok) return { ok: false, issues: [...issues, ...archive.issues] };
+    const { manifest } = archive.value;
     const referenced = referencedImports(
       archive.value.shards,
-      archive.value.manifest.consists ?? [],
+      manifest.consists ?? [],
+      manifest.models ?? [],
     );
     const carried = new Set(imports.map((file) => file.sha256));
     for (const sha256 of referenced) {
