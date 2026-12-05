@@ -11,6 +11,7 @@ import { PlacementSearch } from "./placement-search.ts";
 const WINDOW_CALLS = 100;
 const WARM_WINDOWS = 400;
 const WINDOWS = 20;
+const TEST_TIMEOUT_MS = 2_000;
 const NOTHING: HeapAllocation = { young: 0, old: 0, collections: 0 };
 const HELD_MEMBER: PlacementPose = { refId: 7, colorId: 4, x: 200, z: -9020, yPlates: 3, rot: 1 };
 const HALF_TURNED_FRAME: PlacementPose = {
@@ -76,21 +77,25 @@ function placementPathShapes(): {
   };
 }
 
-it("reads each pose shape the placement path builds at one pose check without boxing a field, so the checks of a held paste's search allocate nothing", () => {
-  const { votesAt, shapes } = placementPathShapes();
-  let next = 0;
-  let votes = 0;
+it(
+  "reads each pose shape the placement path builds at one pose check without boxing a field, so the checks of a held paste's search allocate nothing",
+  () => {
+    const { votesAt, shapes } = placementPathShapes();
+    let next = 0;
+    let votes = 0;
 
-  const windows = allocationWindows(
-    () => {
-      votes += votesAt(shapes[next] ?? shapes[0]);
-      next = next + 1 === shapes.length ? 0 : next + 1;
-    },
-    { windowCalls: WINDOW_CALLS, warmWindows: WARM_WINDOWS, windows: WINDOWS },
-  );
+    const windows = allocationWindows(
+      () => {
+        votes += votesAt(shapes[next] ?? shapes[0]);
+        next = next + 1 === shapes.length ? 0 : next + 1;
+      },
+      { windowCalls: WINDOW_CALLS, warmWindows: WARM_WINDOWS, windows: WINDOWS },
+    );
 
-  expect({ windows, votes }).toEqual({
-    windows: Array.from({ length: WINDOWS }, () => NOTHING),
-    votes: 0,
-  });
-});
+    expect({ windows, votes }).toEqual({
+      windows: Array.from({ length: WINDOWS }, () => NOTHING),
+      votes: 0,
+    });
+  },
+  TEST_TIMEOUT_MS,
+);
