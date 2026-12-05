@@ -16,11 +16,6 @@ export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
     owner: `${NOT_YET_ASSIGNED} (needs exact poses for run-frame track)`,
   },
   {
-    id: "supportChains",
-    text: "Support through chains: models held only by each other's side connections, off the table, count as held",
-    owner: NOT_YET_ASSIGNED,
-  },
-  {
     id: "roadSurfaces",
     text: "Road joins for models that aren't palette road plates",
     owner: "#150",

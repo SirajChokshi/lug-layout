@@ -180,7 +180,7 @@ export interface IPlacementSearch {
   ): void;
   revision(): number;
   has(placement: number): boolean;
-  holdingMates(placement: number): number;
+  holdingMates(placement: number, holders?: Set<number>): number;
   partnersReaching(placement: number, region: Float64Array, out: Set<number>): void;
   partnersOfConnectors(model: ModelConnectors, pose: LatticePose, out: Set<number>): void;
   connectorCount(placement: number): number;
@@ -1313,14 +1313,17 @@ export class PlacementSearch implements IPlacementSearch {
     return this.placed.has(placement);
   }
 
-  holdingMates(placement: number): number {
+  holdingMates(placement: number, holders?: Set<number>): number {
     const { model, pose } = this.placedAt(placement);
     const report = this.report;
     this.solver.evaluate(model, pose, report);
+    holders?.clear();
     let holding = 0;
     for (let k = 0; k < report.count; k++) {
       if (report.family[k] === TRACK_FAMILY) continue;
-      if (model.axis[report.connector[k] ?? 0] !== AXIS_POS_Y) holding++;
+      if (model.axis[report.connector[k] ?? 0] === AXIS_POS_Y) continue;
+      holding++;
+      holders?.add(report.partner[k] ?? NO_PARTNER);
     }
     return holding;
   }

@@ -3425,7 +3425,12 @@ export class Editor implements IEditor, IEditedWorld {
 
   private pushUnsupported(): void {
     const unsupported = this.trackWorld.unsupported();
-    this.plans.setUnsupported(unsupported.laid, this.facts.unsupported, unsupported.carriers);
+    this.plans.setUnsupported(
+      unsupported.laid,
+      this.facts.unsupported,
+      unsupported.carriers,
+      this.facts.heldByUnheld,
+    );
   }
 
   async importModelFile(file: ModelFileInput): Promise<boolean> {
