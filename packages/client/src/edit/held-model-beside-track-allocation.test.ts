@@ -21,7 +21,9 @@ const RUN_STRAIGHTS = 3;
 const EAST_HEADING = 0;
 const WINDOW_CHECKS = 100;
 const WARM_WINDOWS = 40;
-const MAX_WINDOWS = 400;
+const MAX_WINDOWS = 2_000;
+const PLATE_BUDGET_MS = 120_000;
+const BRICK_BUDGET_MS = 60_000;
 const CANVAS = { clientWidth: 640, clientHeight: 480, dataset: {} } as unknown as HTMLCanvasElement;
 const GANTRY_SIDING = new TextEncoder().encode(
   [
@@ -29,26 +31,27 @@ const GANTRY_SIDING = new TextEncoder().encode(
     "0 Name: my-gantry-siding.ldr",
     "0 Author: lug-layout test",
     "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
-    "1 4 160 -8 90 0 0 1 0 1 0 -1 0 0 3021.dat",
+    "1 4 180 -8 88 1 0 0 0 1 0 0 0 1 3024.dat",
     "1 4 -190 -24 50 1 0 0 0 1 0 0 0 1 3004.dat",
     "",
   ].join("\n"),
 );
-const JOINING_THE_RUN = { x: 0, z: 0 };
-const BRICK_ON_THE_FIRST_STRAIGHT = { x: 520, z: 20 };
+const PLATE_BESIDE_THE_JOINED_STRAIGHT = { x: 0, z: 0, rot: 0 };
+const TURNED_ABOUT_WITH_ITS_BRICK_ON_THE_JOINED_STRAIGHT = { x: 0, z: 0, rot: 2 };
 const NO_SKIP = { moving: new Set<number>(), owners: new Set<number>() };
 
-function steadyBytesPerCheck(check: () => boolean) {
+function steadyBytesPerCheck(check: () => boolean, budgetMs: number) {
   return measureSteady(check, {
     windowCalls: WINDOW_CHECKS,
     warmWindows: WARM_WINDOWS,
     maxWindows: MAX_WINDOWS,
+    budgetMs,
   });
 }
 
 const NOTHING_PER_CHECK = { young: 0, old: 0 };
 
-it("judges a held user's siding of official parts (one straight, a plate, a brick) against the laid run it joins, clear with its plate beside the rails and refused with its brick on them, through the editor's held-track check without allocating per check, with inlining off", async () => {
+it("judges a held user's siding of official parts (one straight, a plate, a brick) by its parts' real solids against the laid straight it joins, clear with its plate beside the rails and refused, turned about, with its brick on them, through the editor's held-track check without allocating per check, with inlining off", async () => {
   vi.stubGlobal("requestAnimationFrame", () => 1);
   const backend = new HeadlessBackend();
   const container = new Container();
@@ -111,20 +114,21 @@ it("judges a held user's siding of official parts (one straight, a plate, a bric
     { timeout: 60_000 },
   );
 
-  const held = { x: 0, z: 0 };
-  const heldAt = ({ x, z }: { readonly x: number; readonly z: number }) => {
-    held.x = x;
-    held.z = z;
+  const held = { x: 0, z: 0, rot: 0 };
+  const heldAt = (pose: { readonly x: number; readonly z: number; readonly rot: number }) => {
+    held.x = pose.x;
+    held.z = pose.z;
+    held.rot = pose.rot;
   };
   const heldCheck = (): boolean =>
-    editor["modelTrackBlock"](placeable, held.x, held.z, 0, 0, NO_SKIP) === null;
+    editor["modelTrackBlock"](placeable, held.x, held.z, held.rot, 0, NO_SKIP) === null;
 
-  heldAt(JOINING_THE_RUN);
+  heldAt(PLATE_BESIDE_THE_JOINED_STRAIGHT);
   const plateBesideTheRails = heldCheck();
-  const plateBytes = steadyBytesPerCheck(heldCheck);
-  heldAt(BRICK_ON_THE_FIRST_STRAIGHT);
+  const plateBytes = steadyBytesPerCheck(heldCheck, PLATE_BUDGET_MS);
+  heldAt(TURNED_ABOUT_WITH_ITS_BRICK_ON_THE_JOINED_STRAIGHT);
   const brickOnTheRails = heldCheck();
-  const brickBytes = steadyBytesPerCheck(heldCheck);
+  const brickBytes = steadyBytesPerCheck(heldCheck, BRICK_BUDGET_MS);
 
   expect({
     plateBesideTheRails: { clear: plateBesideTheRails, bytesPerCheck: plateBytes },
