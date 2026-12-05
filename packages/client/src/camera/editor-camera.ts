@@ -3,8 +3,9 @@ import { CAMERA_FOV_DEGREES, SCENE_BACKEND, type ISceneBackend, type WorldBox } 
 import type { SavedViewV1 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
 import type { IPlanService } from "../plan/plan-service.ts";
-import { placementsBox } from "../plan/placements-box.ts";
+import { placementBoxes, placementsBox } from "../plan/placements-box.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
+import { BOX_FLOATS, boxFloats } from "./projected-fit.ts";
 import {
   ViewCamera,
   ZOOM_REQUEST_FLOATS,
@@ -16,7 +17,7 @@ import {
   type ViewMode,
 } from "./view-camera.ts";
 
-export { FOOTPRINT_FLOATS } from "./view-camera.ts";
+export { FOOTPRINT_FLOATS, FRAME_MARGIN } from "./view-camera.ts";
 
 export type { CapturedView, GroundDirection, ViewMode } from "./view-camera.ts";
 export type ScrollGesture = "zoom" | "pan";
@@ -40,6 +41,7 @@ export interface WheelInput {
 
 export interface IEditorCamera {
   subscribe(listener: () => void): () => void;
+  subscribeFraming(listener: () => void): () => void;
   snapshot(): CameraSnapshot;
   resize(widthPx: number, heightPx: number): void;
   setSafeArea(leftPx: number, topPx: number, rightPx: number, bottomPx: number): void;
@@ -57,8 +59,11 @@ export interface IEditorCamera {
   focus(box: WorldBox): void;
   fitAll(): void;
   setFitsPlan(fitsPlan: boolean): void;
+  setHeld(held: boolean): void;
+  isHeld(): boolean;
   lookAt(x: number, z: number, animate: boolean): void;
   showsGround(x: number, z: number): boolean;
+  goTo(x: number, z: number, animate: boolean): void;
   follow(x: number, z: number): void;
   viewPlan(planId: string): void;
   viewFootprint(out: Float64Array): boolean;
@@ -111,6 +116,20 @@ function flatBox(rect: LduRect): WorldBox {
   return { minX: rect.minX, minY: 0, minZ: rect.minZ, maxX: rect.maxX, maxY: 0, maxZ: rect.maxZ };
 }
 
+const CONTEXT_SPANS = 3;
+
+export function boxInContext(box: WorldBox): WorldBox {
+  const growX = ((box.maxX - box.minX) * (CONTEXT_SPANS - 1)) / 2;
+  const growZ = ((box.maxZ - box.minZ) * (CONTEXT_SPANS - 1)) / 2;
+  return {
+    ...box,
+    minX: box.minX - growX,
+    maxX: box.maxX + growX,
+    minZ: box.minZ - growZ,
+    maxZ: box.maxZ + growZ,
+  };
+}
+
 export function fitAllBox(plans: IPlanService, withActivePlan = false): WorldBox {
   const placed = placementsBox(plans.placements());
   const active = withActivePlan
@@ -138,11 +157,13 @@ function union(boxes: ReadonlyArray<WorldBox>): WorldBox | null {
 @injectable()
 export class EditorCamera implements IEditorCamera {
   private readonly listeners = new Set<() => void>();
+  private readonly framingListeners = new Set<() => void>();
   private readonly view = new ViewCamera(CAMERA_FOV_DEGREES);
   private readonly zoomRequest = new Float64Array(ZOOM_REQUEST_FLOATS);
   private readonly hit = new Float64Array(2);
   private state: CameraSnapshot = { mode: "orbit", scroll: "zoom", scrollDetected: false };
   private fitsPlan = false;
+  private held = false;
 
   constructor(
     @inject(SCENE_BACKEND) private readonly backend: ISceneBackend,
@@ -152,6 +173,15 @@ export class EditorCamera implements IEditorCamera {
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  subscribeFraming(listener: () => void): () => void {
+    this.framingListeners.add(listener);
+    return () => this.framingListeners.delete(listener);
+  }
+
+  private framed(): void {
+    for (const listener of this.framingListeners) listener();
   }
 
   snapshot(): CameraSnapshot {
@@ -253,14 +283,37 @@ export class EditorCamera implements IEditorCamera {
 
   focus(box: WorldBox): void {
     this.view.frame(box);
+    this.framed();
   }
 
   fitAll(): void {
-    this.view.frame(fitAllBox(this.plans, this.fitsPlan));
+    const boxes = this.fitAllBoxes();
+    if (boxes.length > 0) this.view.frameBoxes(boxes);
+    else this.view.frame(fitAllBox(this.plans, this.fitsPlan));
+  }
+
+  private fitAllBoxes(): Float64Array {
+    const placed = placementBoxes(this.plans.placements());
+    const active = this.fitsPlan
+      ? this.plans.plans().find((plan) => plan.id === this.plans.activePlanId())
+      : undefined;
+    if (!active) return placed;
+    const withRoom = new Float64Array(placed.length + BOX_FLOATS);
+    withRoom.set(placed);
+    withRoom.set(boxFloats(flatBox(roomRect(active))), placed.length);
+    return withRoom;
   }
 
   setFitsPlan(fitsPlan: boolean): void {
     this.fitsPlan = fitsPlan;
+  }
+
+  setHeld(held: boolean): void {
+    this.held = held;
+  }
+
+  isHeld(): boolean {
+    return this.held;
   }
 
   lookAt(x: number, z: number, animate: boolean): void {
@@ -272,6 +325,11 @@ export class EditorCamera implements IEditorCamera {
     return this.view.showsGround(x, z, SHOWN_MARGIN_SHARE);
   }
 
+  goTo(x: number, z: number, animate: boolean): void {
+    this.lookAt(x, z, animate);
+    this.framed();
+  }
+
   follow(x: number, z: number): void {
     this.view.follow(x, z);
   }
@@ -281,6 +339,7 @@ export class EditorCamera implements IEditorCamera {
     if (!plan) return;
     this.view.setMode("plan", flatBox(roomRect(plan)));
     if (this.state.mode !== "plan") this.update({ mode: "plan" });
+    this.framed();
   }
 
   viewFootprint(out: Float64Array): boolean {
