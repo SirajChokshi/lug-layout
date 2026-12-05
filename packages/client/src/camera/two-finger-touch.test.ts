@@ -1,6 +1,13 @@
 import { PerformanceObserver, performance } from "node:perf_hooks";
 import { afterAll, expect, it } from "vitest";
 import { TwoFingerTouch, type PointerPosition, type TwoFingerCamera } from "./two-finger-touch.ts";
+import {
+  TWO_FINGER_FROM_NDC_X,
+  TWO_FINGER_FROM_NDC_Y,
+  TWO_FINGER_SPREAD_RATIO,
+  TWO_FINGER_TO_NDC_X,
+  TWO_FINGER_TO_NDC_Y,
+} from "./view-camera.ts";
 
 const VIEW = { left: 40, top: 60, right: 1320, bottom: 860 };
 const FIRST = 7;
@@ -17,12 +24,13 @@ class TotallingCamera implements TwoFingerCamera {
   panTravel = 0;
   zoom = 1;
 
-  pan(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void {
+  twoFingerMove(move: Float64Array): void {
     this.pans++;
-    this.panTravel += Math.abs(toNdcX - fromNdcX) + Math.abs(toNdcY - fromNdcY);
-  }
-
-  pinch(scaleRatio: number): void {
+    this.panTravel +=
+      Math.abs((move[TWO_FINGER_TO_NDC_X] ?? 0) - (move[TWO_FINGER_FROM_NDC_X] ?? 0)) +
+      Math.abs((move[TWO_FINGER_TO_NDC_Y] ?? 0) - (move[TWO_FINGER_FROM_NDC_Y] ?? 0));
+    const scaleRatio = move[TWO_FINGER_SPREAD_RATIO] ?? 0;
+    if (!(scaleRatio > 0)) return;
     this.pinches++;
     this.zoom *= scaleRatio;
   }

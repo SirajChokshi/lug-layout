@@ -8,6 +8,34 @@ const EAST = 0;
 const WEST = HEADINGS / 2;
 const FOCUS_RING = "solid 2px";
 const READY_TIMEOUT_MS = 120_000;
+const SHOWCASE_VIEWPORTS = [
+  { width: 1440, height: 900, hasTouch: false },
+  { width: 390, height: 844, hasTouch: true },
+] as const;
+
+function controlsOutsideLandmarks(): string[] {
+  const landmark = [
+    "header",
+    "main",
+    "nav",
+    "aside",
+    "footer",
+    "section[aria-label]",
+    "[role='banner']",
+    "[role='main']",
+    "[role='navigation']",
+    "[role='complementary']",
+    "[role='contentinfo']",
+    "[role='region'][aria-label]",
+  ].join(", ");
+  return [
+    ...document.querySelectorAll<HTMLElement>(
+      "button, a[href], input, select, textarea, summary, [role='button']",
+    ),
+  ]
+    .filter((control) => control.getClientRects().length > 0 && control.closest(landmark) === null)
+    .map((control) => control.getAttribute("aria-label") ?? control.textContent?.trim() ?? "");
+}
 
 async function ringOf(control: Locator): Promise<string> {
   return control.evaluate((element) => {
@@ -127,3 +155,24 @@ test("each hotbar slot is named by the caption and key it shows", async ({ page 
     );
   }
 });
+
+for (const { width, height, hasTouch } of SHOWCASE_VIEWPORTS) {
+  test.describe(`${width}×${height}`, () => {
+    test.use({ viewport: { width, height }, hasTouch });
+
+    test("with the showcase on, its bar is a toolbar in the Showcase region and no shown control sits outside a landmark, and the region goes when the showcase is left", async ({
+      page,
+    }) => {
+      const editor = await EditorPage.open(page);
+      const showcase = page.getByRole("region", { name: "Showcase", exact: true });
+      await expect(showcase).toHaveCount(0);
+      await page.keyboard.press("h");
+      await expect(editor.root).toHaveAttribute("data-showcase", "on");
+      await expect(showcase.getByRole("toolbar", { name: "Showcase view" })).toBeVisible();
+      expect(await page.evaluate(controlsOutsideLandmarks)).toEqual([]);
+      await page.keyboard.press("Escape");
+      await expect(editor.root).toHaveAttribute("data-showcase", "off");
+      await expect(showcase).toHaveCount(0);
+    });
+  });
+}

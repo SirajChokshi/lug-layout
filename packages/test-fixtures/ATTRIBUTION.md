@@ -685,6 +685,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/t01o1429.dat` | Torus Outside 1 x 0.1429 x 1 | Santeri Piippo [arezey] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/t01o3333.dat` | Torus Outside 1 x 0.3333 x 1 | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/t02i2258.dat` | Torus Inside 1 x 0.2258 x 0.5 | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/t02i4000.dat` | Torus Inside 1 x 0.4000 x 0.5 | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/t02o2000.dat` | Torus Outside 1 x 0.2000 x 0.5 | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/t04i0625.dat` | Torus Inside 1 x 0.0625 x 0.25 | Paul Easter [pneaster] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/t04i1304.dat` | Torus Inside 1 x 0.1304 x 0.25 | Paul Easter [pneaster] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1043,6 +1044,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/3460.dat` | Plate 1 x 8 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3464.dat` | ~Moved to 3464b | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3464b.dat` | Wheel Centre with Stub Axles | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3470.dat` | Plant Tree Oval 4 x 4 x 6 | Christian M. Angele [cma_1971] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/3497.dat` | Baseplate 8 x 24 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/35464.dat` | Slope Brick 45 1 x 1 Double | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/35480.dat` | Plate 1 x 2 with Round Ends and 2 Open Studs | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1204,6 +1206,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/4161.dat` | Slope Brick 33 3 x 3 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4162.dat` | Tile 1 x 8 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/41677.dat` | Technic Beam 2 x 0.5 Liftarm | Orion Pobursky [OrionP] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4168.dat` | Train Signal Mast | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/41682.dat` | Bracket 2 x 2 - 1 x 2 Up Centred | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4174735a.dat` | Sticker 2.8 x 2.8 Round Train Fan | Tony Hafner [hafhead] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/41749.dat` | Slope Brick Round 3 x 8 x 2 Right | Brent Jackson [bjackson] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
@@ -2134,6 +2137,15 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/plates-and-a-brick-on-the-table.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/terrain-module.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/ldconfig/edge-cases.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/mils/mils-module-528882929.mpd` | `mils-module-528882929.mpd` | lug-layout held-out generator | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/mils/mils-module-528882929.mpd` | `mils-module-528882929-ground.ldr` | lug-layout held-out generator | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/mils/mils-module-528882929.mpd` | `mils-module-528882929-edge-technic.ldr` | lug-layout held-out generator | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/mils/mils-module-528882929.mpd` | `mils-module-528882929-pins.ldr` | lug-layout held-out generator | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/mils/mils-module-528882929.mpd` | `mils-module-528882929-scenery.ldr` | lug-layout held-out generator | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/mils/mils-partner-528882929.mpd` | `mils-partner-528882929.mpd` | lug-layout held-out generator | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/mils/mils-partner-528882929.mpd` | `mils-partner-528882929-ground.ldr` | lug-layout held-out generator | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/mils/mils-partner-528882929.mpd` | `mils-partner-528882929-edge-technic.ldr` | lug-layout held-out generator | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/mils/mils-partner-528882929.mpd` | `mils-partner-528882929-scenery.ldr` | lug-layout held-out generator | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-mils-corner.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-mils-straight.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-track-module-fixed.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
@@ -2153,7 +2165,7 @@ World archives the round-2 product critic made by exporting this repository's ow
 | `packages/test-fixtures/hand-edited-worlds/club-unknown-track.brr.zip` | Train loop with one track piece replaced by `ldraw:2859c01x`, which no catalog has | `d42f0516315b9fdbbc6f8b5c659e0003562956eafebeeaddc106915f14d38f63` |
 ## Compiler wire corpus
 
-The request and reply headers in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-corpus` from the exchanges `crates/brick-compile-wasm/src/session_tests/wire_corpus.rs` drives through the compiler. They carry what the compiler read or measured from its inputs: LDraw part headers and library paths, connector records, rolling surfaces and track ends, modified from LDraw by measuring them; the section sizes and connectivity derived from the LDCad Shadow Library; and the project shadow patches.
+The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-corpus`. Each exchange file holds the request and reply headers of one exchange that `crates/brick-compile-wasm/src/session_tests/wire_corpus.rs` drives through the compiler, and carries what the compiler read or measured from its inputs: LDraw part headers and library paths, connector records, rolling surfaces and track ends, modified from LDraw by measuring them; the section sizes and connectivity derived from the LDCad Shadow Library; and the project shadow patches. `protocol.json` and `host.json` hold no headers: they pin, under the compiler protocol, the field paths the headers carry and the imports and exports of the built compiler modules.
 
 | Input | Author | License |
 |---|---|---|
@@ -2177,6 +2189,7 @@ The request and reply headers in `packages/test-fixtures/compiler-wire` are writ
 | `packages/test-fixtures/compiler-wire/bake.json` |
 | `packages/test-fixtures/compiler-wire/compile-need.json` |
 | `packages/test-fixtures/compiler-wire/compile.json` |
+| `packages/test-fixtures/compiler-wire/host.json` |
 | `packages/test-fixtures/compiler-wire/protocol.json` |
 | `packages/test-fixtures/compiler-wire/read-bluebrick-issues.json` |
 | `packages/test-fixtures/compiler-wire/read-bluebrick-rejected.json` |
