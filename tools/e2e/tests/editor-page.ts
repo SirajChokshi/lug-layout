@@ -5,6 +5,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { access, readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { fitGroundMap, type GroundMap, type GroundSample } from "./ground-map.ts";
+import type { LibraryPart } from "./library-part.ts";
 import { ServedBake } from "./served-bake.ts";
 import { UsersOwnParts } from "./users-own-parts.ts";
 
@@ -1043,11 +1044,13 @@ export class EditorPage {
       .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-library-part") ?? ""));
   }
 
-  async pickLibraryPart(part: string, color: number): Promise<ModelImport> {
-    const swatch = this.page.locator(`.palette-library [data-library-item="${part}@${color}"]`);
+  async pickLibraryPart({ number }: LibraryPart, color: number): Promise<ModelImport> {
+    const swatch = this.page.locator(`.palette-library [data-library-item="${number}@${color}"]`);
     const partInColor = await swatch.getAttribute("aria-label");
-    if (partInColor === null) throw new Error(`the library offers no ${part} in colour ${color}`);
-    const refused = this.page.locator(`.palette-library [data-library-refused="${part}@${color}"]`);
+    if (partInColor === null) throw new Error(`the library offers no ${number} in colour ${color}`);
+    const refused = this.page.locator(
+      `.palette-library [data-library-refused="${number}@${color}"]`,
+    );
     await swatch.click();
     await expect
       .poll(
