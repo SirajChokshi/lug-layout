@@ -3,19 +3,30 @@ import { CAMERA_FOV_DEGREES, SCENE_BACKEND, type ISceneBackend, type WorldBox } 
 import type { SavedViewV1 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
 import type { IPlanService } from "../plan/plan-service.ts";
-import { placementsBox } from "../plan/placements-box.ts";
+import { placementBoxes, placementsBox } from "../plan/placements-box.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
-import { ViewCamera, type GroundDirection, type ViewMode } from "./view-camera.ts";
+import { BOX_FLOATS, boxFloats } from "./projected-fit.ts";
+import {
+  ViewCamera,
+  TWO_FINGER_SPREAD_RATIO,
+  ZOOM_REQUEST_FLOATS,
+  ZOOM_REQUEST_LOG_SCALE,
+  ZOOM_REQUEST_NDC_X,
+  ZOOM_REQUEST_NDC_Y,
+  type CapturedView,
+  type GroundDirection,
+  type ViewMode,
+} from "./view-camera.ts";
 
-export { FOOTPRINT_FLOATS } from "./view-camera.ts";
+export { FOOTPRINT_FLOATS, FRAME_MARGIN } from "./view-camera.ts";
 
-export type { GroundDirection, ViewMode } from "./view-camera.ts";
+export type { CapturedView, GroundDirection, ViewMode } from "./view-camera.ts";
 export type ScrollGesture = "zoom" | "pan";
+export type ScrollChoice = "auto" | ScrollGesture;
 
 export interface CameraSnapshot {
   readonly mode: ViewMode;
-  readonly scroll: ScrollGesture;
-  readonly scrollDetected: boolean;
+  readonly scroll: ScrollChoice;
 }
 
 export interface WheelInput {
@@ -24,31 +35,39 @@ export interface WheelInput {
   readonly deltaMode: number;
   readonly ctrlKey: boolean;
   readonly altKey: boolean;
-  readonly shiftKey: boolean;
+  readonly eventTimeMs: number;
   readonly ndcX: number;
   readonly ndcY: number;
 }
 
 export interface IEditorCamera {
   subscribe(listener: () => void): () => void;
+  subscribeFraming(listener: () => void): () => void;
   snapshot(): CameraSnapshot;
   resize(widthPx: number, heightPx: number): void;
   setSafeArea(leftPx: number, topPx: number, rightPx: number, bottomPx: number): void;
   frame(nowMs: number): void;
+  glideSettled(): boolean;
+  onGlideStart(listener: (() => void) | null): void;
   orbit(dxPx: number, dyPx: number): void;
   pan(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void;
   panBy(dxPx: number, dyPx: number): void;
   groundDirection(rightPx: number, downPx: number): GroundDirection;
   wheel(input: WheelInput): void;
   pinch(scaleRatio: number, ndcX: number, ndcY: number): void;
+  twoFingerMove(move: Float64Array): void;
   zoomStep(steps: number): void;
   zoomBy(scaleRatio: number): void;
   setMode(mode: ViewMode): void;
-  setScroll(scroll: ScrollGesture): void;
+  setScroll(scroll: ScrollChoice): void;
   focus(box: WorldBox): void;
   fitAll(): void;
   setFitsPlan(fitsPlan: boolean): void;
+  setHeld(held: boolean): void;
+  isHeld(): boolean;
   lookAt(x: number, z: number, animate: boolean): void;
+  goTo(x: number, z: number, animate: boolean): void;
+  follow(x: number, z: number): void;
   viewPlan(planId: string): void;
   viewFootprint(out: Float64Array): boolean;
   planLduPerPx(): number | null;
@@ -57,12 +76,17 @@ export interface IEditorCamera {
   matchesView(view: SavedViewV1): boolean;
   copyView(out: SavedViewV1): void;
   restoreView(view: SavedViewV1 | null): void;
+  captureView(): CapturedView;
+  resumeView(view: CapturedView): void;
 }
 
+const DOM_DELTA_PIXEL = 0;
 const DOM_DELTA_LINE = 1;
 const DOM_DELTA_PAGE = 2;
 const LINE_PX = 16;
 const PAGE_PX = 800;
+const WHEEL_GESTURE_GAP_MS = 300;
+const WHEEL_GESTURE_GAP_FRAMES = 2;
 const WHEEL_ZOOM_PER_PX = 0.0015;
 const PINCH_ZOOM_PER_PX = 0.01;
 const ZOOM_STEP_LOG = 0.35;
@@ -83,18 +107,30 @@ function wheelPixels(delta: number, deltaMode: number): number {
   return delta;
 }
 
-function looksLikeTrackpad(input: WheelInput): boolean {
-  return (
-    input.deltaMode === 0 &&
-    input.deltaX !== 0 &&
-    input.deltaY !== 0 &&
-    !input.shiftKey &&
-    !input.ctrlKey
-  );
+function isDiagonal(input: WheelInput): boolean {
+  return input.deltaX !== 0 && input.deltaY !== 0;
+}
+
+function isNotchSized(input: WheelInput): boolean {
+  return Math.abs(input.deltaX) + Math.abs(input.deltaY) >= LINE_PX;
 }
 
 function flatBox(rect: LduRect): WorldBox {
   return { minX: rect.minX, minY: 0, minZ: rect.minZ, maxX: rect.maxX, maxY: 0, maxZ: rect.maxZ };
+}
+
+const CONTEXT_SPANS = 3;
+
+export function boxInContext(box: WorldBox): WorldBox {
+  const growX = ((box.maxX - box.minX) * (CONTEXT_SPANS - 1)) / 2;
+  const growZ = ((box.maxZ - box.minZ) * (CONTEXT_SPANS - 1)) / 2;
+  return {
+    ...box,
+    minX: box.minX - growX,
+    maxX: box.maxX + growX,
+    minZ: box.minZ - growZ,
+    maxZ: box.maxZ + growZ,
+  };
 }
 
 export function fitAllBox(plans: IPlanService, withActivePlan = false): WorldBox {
@@ -124,10 +160,16 @@ function union(boxes: ReadonlyArray<WorldBox>): WorldBox | null {
 @injectable()
 export class EditorCamera implements IEditorCamera {
   private readonly listeners = new Set<() => void>();
+  private readonly framingListeners = new Set<() => void>();
   private readonly view = new ViewCamera(CAMERA_FOV_DEGREES);
+  private readonly zoomRequest = new Float64Array(ZOOM_REQUEST_FLOATS);
   private readonly hit = new Float64Array(2);
-  private state: CameraSnapshot = { mode: "orbit", scroll: "zoom", scrollDetected: false };
+  private state: CameraSnapshot = { mode: "orbit", scroll: "auto" };
   private fitsPlan = false;
+  private wheelGesture: ScrollGesture = "pan";
+  private wheelGestureLastMs = Number.NEGATIVE_INFINITY;
+  private framesSinceWheel = Number.POSITIVE_INFINITY;
+  private held = false;
 
   constructor(
     @inject(SCENE_BACKEND) private readonly backend: ISceneBackend,
@@ -137,6 +179,15 @@ export class EditorCamera implements IEditorCamera {
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  subscribeFraming(listener: () => void): () => void {
+    this.framingListeners.add(listener);
+    return () => this.framingListeners.delete(listener);
+  }
+
+  private framed(): void {
+    for (const listener of this.framingListeners) listener();
   }
 
   snapshot(): CameraSnapshot {
@@ -157,8 +208,17 @@ export class EditorCamera implements IEditorCamera {
   }
 
   frame(nowMs: number): void {
+    this.framesSinceWheel += 1;
     this.view.step(nowMs);
     this.view.apply(this.backend);
+  }
+
+  glideSettled(): boolean {
+    return this.view.glideSettled();
+  }
+
+  onGlideStart(listener: (() => void) | null): void {
+    this.view.onGlideStart(listener);
   }
 
   orbit(dxPx: number, dyPx: number): void {
@@ -186,17 +246,19 @@ export class EditorCamera implements IEditorCamera {
   }
 
   private applyWheel(input: WheelInput): void {
-    if (!this.state.scrollDetected && looksLikeTrackpad(input)) {
-      this.update({ scroll: "pan", scrollDetected: true });
-    }
     const dx = wheelPixels(input.deltaX, input.deltaMode);
     const dy = wheelPixels(input.deltaY, input.deltaMode);
+    const request = this.zoomRequest;
+    request[ZOOM_REQUEST_NDC_X] = input.ndcX;
+    request[ZOOM_REQUEST_NDC_Y] = input.ndcY;
     if (input.ctrlKey) {
-      this.view.zoomAt(input.ndcX, input.ndcY, dy * PINCH_ZOOM_PER_PX);
+      request[ZOOM_REQUEST_LOG_SCALE] = dy * PINCH_ZOOM_PER_PX;
+      this.view.zoomAtRequest(request);
       return;
     }
-    if (this.state.scroll === "zoom" || input.deltaMode !== 0) {
-      this.view.glideZoomAt(input.ndcX, input.ndcY, (dy === 0 ? dx : dy) * WHEEL_ZOOM_PER_PX);
+    if (this.scrollGesture(input) === "zoom") {
+      request[ZOOM_REQUEST_LOG_SCALE] = (dy === 0 ? dx : dy) * WHEEL_ZOOM_PER_PX;
+      this.view.glideZoomAtRequest(request);
       return;
     }
     if (input.altKey) {
@@ -206,9 +268,31 @@ export class EditorCamera implements IEditorCamera {
     this.view.scrollPan(dx, dy);
   }
 
+  private scrollGesture(input: WheelInput): ScrollGesture {
+    if (input.deltaMode !== DOM_DELTA_PIXEL) return "zoom";
+    if (this.state.scroll !== "auto") return this.state.scroll;
+    const eventTimeMs = input.eventTimeMs > 0 ? input.eventTimeMs : performance.now();
+    const paused =
+      eventTimeMs - this.wheelGestureLastMs > WHEEL_GESTURE_GAP_MS &&
+      this.framesSinceWheel > WHEEL_GESTURE_GAP_FRAMES;
+    this.wheelGestureLastMs = eventTimeMs;
+    this.framesSinceWheel = 0;
+    if (isDiagonal(input)) this.wheelGesture = "pan";
+    else if (paused) this.wheelGesture = isNotchSized(input) ? "zoom" : "pan";
+    return this.wheelGesture;
+  }
+
   pinch(scaleRatio: number, ndcX: number, ndcY: number): void {
     if (!(scaleRatio > 0)) return;
-    this.view.zoomAt(ndcX, ndcY, -Math.log(scaleRatio));
+    this.view.zoomByRatioAt(ndcX, ndcY, scaleRatio);
+    this.view.apply(this.backend);
+  }
+
+  twoFingerMove(move: Float64Array): void {
+    this.view.grabPanMove(move);
+    this.view.apply(this.backend);
+    if (!((move[TWO_FINGER_SPREAD_RATIO] ?? 0) > 0)) return;
+    this.view.zoomByRatioAtMove(move);
     this.view.apply(this.backend);
   }
 
@@ -227,20 +311,43 @@ export class EditorCamera implements IEditorCamera {
     this.update({ mode });
   }
 
-  setScroll(scroll: ScrollGesture): void {
-    this.update({ scroll, scrollDetected: true });
+  setScroll(scroll: ScrollChoice): void {
+    this.update({ scroll });
   }
 
   focus(box: WorldBox): void {
     this.view.frame(box);
+    this.framed();
   }
 
   fitAll(): void {
-    this.view.frame(fitAllBox(this.plans, this.fitsPlan));
+    const boxes = this.fitAllBoxes();
+    if (boxes.length > 0) this.view.frameBoxes(boxes);
+    else this.view.frame(fitAllBox(this.plans, this.fitsPlan));
+  }
+
+  private fitAllBoxes(): Float64Array {
+    const placed = placementBoxes(this.plans.placements());
+    const active = this.fitsPlan
+      ? this.plans.plans().find((plan) => plan.id === this.plans.activePlanId())
+      : undefined;
+    if (!active) return placed;
+    const withRoom = new Float64Array(placed.length + BOX_FLOATS);
+    withRoom.set(placed);
+    withRoom.set(boxFloats(flatBox(roomRect(active))), placed.length);
+    return withRoom;
   }
 
   setFitsPlan(fitsPlan: boolean): void {
     this.fitsPlan = fitsPlan;
+  }
+
+  setHeld(held: boolean): void {
+    this.held = held;
+  }
+
+  isHeld(): boolean {
+    return this.held;
   }
 
   lookAt(x: number, z: number, animate: boolean): void {
@@ -248,11 +355,21 @@ export class EditorCamera implements IEditorCamera {
     else this.view.jumpTo(x, z);
   }
 
+  goTo(x: number, z: number, animate: boolean): void {
+    this.lookAt(x, z, animate);
+    this.framed();
+  }
+
+  follow(x: number, z: number): void {
+    this.view.follow(x, z);
+  }
+
   viewPlan(planId: string): void {
     const plan = this.plans.plans().find((p) => p.id === planId);
     if (!plan) return;
     this.view.setMode("plan", flatBox(roomRect(plan)));
     if (this.state.mode !== "plan") this.update({ mode: "plan" });
+    this.framed();
   }
 
   viewFootprint(out: Float64Array): boolean {
@@ -283,5 +400,14 @@ export class EditorCamera implements IEditorCamera {
     this.view.restore(view);
     if (this.state.mode !== "orbit") this.update({ mode: "orbit" });
     this.view.apply(this.backend);
+  }
+
+  captureView(): CapturedView {
+    return this.view.capture();
+  }
+
+  resumeView(view: CapturedView): void {
+    this.view.resume(view);
+    if (this.state.mode !== view.mode) this.update({ mode: view.mode });
   }
 }

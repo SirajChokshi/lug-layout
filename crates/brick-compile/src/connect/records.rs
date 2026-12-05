@@ -2,14 +2,14 @@ use std::collections::HashMap;
 
 use serde_json::{json, Value};
 
-use crate::lattice::{AxisPose, LatticeReceptor};
+use crate::wire;
 
 use super::{
-    joined_pieces, mating_faces, Extraction, Gender, MatingFace, SnapShape, Source, Status,
-    Unreadable, WithheldFace,
+    joined_pieces, mating_faces, Extraction, Gender, MatingFace, Source, Status, Unreadable,
+    WithheldFace,
 };
 
-const FREE_AXIS: i64 = -1;
+const FREE_AXIS: i64 = wire::free::AXIS;
 
 pub const CONNECTIVITY_LICENSE: &str = "CC BY-SA 4.0";
 
@@ -231,20 +231,6 @@ pub fn published_faces(extraction: &Extraction) -> Vec<PublishedFace> {
         .collect()
 }
 
-pub fn lattice_receptors(extraction: &Extraction) -> Vec<LatticeReceptor> {
-    published_faces(extraction)
-        .iter()
-        .map(|published| &published.face)
-        .filter(|face| face.gender == Gender::Female)
-        .filter_map(|face| {
-            Some(LatticeReceptor {
-                pose: AxisPose::of_face(face.sixteenths?, face.direction?)?,
-                shape: SnapShape::of_face(face).ok()?,
-            })
-        })
-        .collect()
-}
-
 fn unreadable_name(reason: Unreadable) -> &'static str {
     match reason {
         Unreadable::Generic => "generic",
@@ -261,24 +247,24 @@ pub fn is_connectivity(source: Source) -> bool {
 
 pub fn source_code(source: Source) -> u8 {
     match source {
-        Source::Shadow => 1,
-        Source::Primitive => 2,
-        Source::Inferred => 4,
-        Source::Patch => 8,
+        Source::Shadow => wire::source::SHADOW,
+        Source::Primitive => wire::source::PRIMITIVE,
+        Source::Inferred => wire::source::INFERRED,
+        Source::Patch => wire::source::PATCH,
     }
 }
 
 pub fn status_code(status: Status) -> u8 {
     match status {
-        Status::Verified => 0,
-        Status::Unverified => 1,
+        Status::Verified => wire::status::VERIFIED,
+        Status::Unverified => wire::status::UNVERIFIED,
     }
 }
 
 fn gender_code(gender: Gender) -> u8 {
     match gender {
-        Gender::Male => 0,
-        Gender::Female => 1,
+        Gender::Male => wire::gender::MALE,
+        Gender::Female => wire::gender::FEMALE,
     }
 }
 

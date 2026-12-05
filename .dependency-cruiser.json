@@ -9,6 +9,16 @@
       }
     },
     {
+      "name": "only-schema-and-math-read-crate-tables",
+      "severity": "error",
+      "from": {
+        "pathNot": "^packages/(schema|math)/"
+      },
+      "to": {
+        "path": "^crates/"
+      }
+    },
+    {
       "name": "nothing-imports-tools",
       "severity": "error",
       "from": {
@@ -45,7 +55,18 @@
         "path": "^packages/math/"
       },
       "to": {
-        "pathNot": "^packages/math/"
+        "pathNot": ["^packages/math/", "^crates/brick-math/constants\\.json$"]
+      }
+    },
+    {
+      "name": "engine-wasm-depends-on-nothing",
+      "severity": "error",
+      "from": {
+        "path": "^packages/engine-wasm/"
+      },
+      "to": {
+        "pathNot": "^packages/engine-wasm/",
+        "dependencyTypesNot": ["core"]
       }
     },
     {
@@ -55,7 +76,11 @@
         "path": "^packages/schema/"
       },
       "to": {
-        "pathNot": ["^packages/(math|schema)/", "(^|/)node_modules/valibot/"]
+        "pathNot": [
+          "^packages/(math|schema)/",
+          "^crates/[^/]+/constants\\.json$",
+          "(^|/)node_modules/valibot/"
+        ]
       }
     },
     {

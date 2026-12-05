@@ -33,6 +33,7 @@ import {
   type PlanDelta,
   type PlanIssue,
   type PlanRegion,
+  type PlanAisle,
   type PlanRegionContext,
   type PlanState,
   type PlanTable,
@@ -47,10 +48,16 @@ import {
 } from "@brr/domain";
 import { chunkOf, lduFromMm } from "@brr/math";
 import { decode, type Decoded, type Issue } from "@brr/schema/decode";
-import { TABLE_TYPE_ID_MAX, TableTypeRecordV2, type PlanRecordV2 } from "@brr/schema/world";
+import {
+  TABLE_TYPE_ID_MAX,
+  TableTypeRecordV2,
+  type PlanRecordV2,
+  type AisleSide,
+} from "@brr/schema/world";
 import { SCENE_BACKEND, type ISceneBackend, type PlanOverlay, type WorldBox } from "@brr/render";
 import { inject, injectable } from "inversify";
 import { planIdAt, tableIdOf, venueItemIdOf, venueOf, withPlanIds } from "./plan-document.ts";
+import { nextTableRect } from "./next-table.ts";
 
 export const DEFAULT_MAX_OVERHANG_MM = 0;
 export const DEFAULT_MAX_REACH_MM = 700;
@@ -86,6 +93,7 @@ export interface PlanPlacementsView {
   segmentOf(row: number): PlanRowSegment;
   sourceOf(row: number): number;
   refOf(row: number): string;
+  nameOf(row: number): string;
   labelOf(row: number): string;
   keyOf(row: number): PlacementKey;
   minX(row: number): number;
@@ -118,6 +126,11 @@ export interface DrawnTable {
   readonly tableId: string;
 }
 
+export interface SupportVerdicts {
+  readonly notHeld: ReadonlySet<number>;
+  readonly unmeasured: ReadonlySet<number>;
+}
+
 export interface IPlanService {
   subscribe(listener: () => void): () => void;
   version(): number;
@@ -144,9 +157,9 @@ export interface IPlanService {
   materialize(): PlanStateDump;
   apply(delta: PlanDelta): void;
   setUnsupported(
-    track: ReadonlySet<number>,
+    track: SupportVerdicts,
     models: ReadonlySet<number>,
-    carriers: ReadonlySet<number>,
+    carriers: SupportVerdicts,
   ): void;
   setLowClearance(
     track: ReadonlyMap<number, PlateHeights>,
@@ -163,9 +176,12 @@ export interface IPlanService {
   updateTableType(typeId: number, patch: Partial<TableTypeInput>): ReadonlyArray<Issue>;
   removeTableType(typeId: number): void;
   addTable(planId: string, table: TableInput): string;
+  addNextTable(planId: string): string | null;
   updateTable(planId: string, tableId: string, patch: Partial<TableInput>): void;
   removeTable(planId: string, tableId: string): void;
   drawTable(rect: LduRect, typeId?: number): DrawnTable;
+  drawAisle(rect: LduRect): string | null;
+  placeAisle(planId: string, aisleId: string, rect: LduRect): void;
   placeTable(planId: string, tableId: string, rect: LduRect): void;
   turnTable(planId: string, tableId: string): void;
   addVenueItem<L extends VenueList>(planId: string, list: L, item: VenueInput<L>): string;
@@ -195,6 +211,8 @@ interface UncheckedIssues {
 }
 
 const HEX_RADIX = 16;
+const AISLE_NOUN = "Aisle";
+const DRAWN_AISLE_SIDE: AisleSide = "crew";
 const HEX_COLOR_DIGITS_FROM = 1;
 const NO_SEAMS_MET: SeamTally = { joined: 0, butted: 0 };
 
@@ -291,6 +309,27 @@ function withDrawnTable(
   };
 }
 
+function withDrawnAisle(plan: PlanRegion, aisleId: string, rect: LduRect): PlanRegion {
+  const grown = regionAround(plan, rect);
+  const { aisles } = grown.footprint;
+  const aisle: PlanAisle = {
+    id: aisleId,
+    name: `${AISLE_NOUN} ${aisles.length + 1}`,
+    rect: mmRectFromWorld(grown, rect),
+    side: DRAWN_AISLE_SIDE,
+  };
+  return { ...grown, footprint: { ...grown.footprint, aisles: [...aisles, aisle] } };
+}
+
+function withPlacedAisle(plan: PlanRegion, aisleId: string, rect: LduRect): PlanRegion {
+  const grown = regionAround(plan, rect);
+  const placed = mmRectFromWorld(grown, rect);
+  const aisles = grown.footprint.aisles.map((aisle) =>
+    aisle.id === aisleId ? { ...aisle, rect: placed } : aisle,
+  );
+  return { ...grown, footprint: { ...grown.footprint, aisles } };
+}
+
 function withPlacedTable(
   plan: PlanRegion,
   tableId: string,
@@ -374,6 +413,7 @@ export class PlanService implements IPlanService {
       segmentOf: (row) => segmentName(rows.segment[row] ?? -1),
       sourceOf: (row) => rows.source[row] ?? -1,
       refOf: (row) => rows.refOf(row),
+      nameOf: (row) => rows.nameOf(row),
       labelOf: (row) => rows.labelOf(row),
       keyOf: (row) => rows.keyOf(row),
       minX: (row) => this.edge(row, BOX_MIN_X, "minX"),
@@ -596,14 +636,24 @@ export class PlanService implements IPlanService {
   }
 
   setUnsupported(
-    track: ReadonlySet<number>,
+    track: SupportVerdicts,
     models: ReadonlySet<number>,
-    carriers: ReadonlySet<number>,
+    carriers: SupportVerdicts,
   ): void {
     const evaluation = this.evaluation;
     evaluation.resetChanges();
-    const trackChanged = evaluation.setUnsupported(TRACK_SEGMENT, track, NO_CARRIERS);
-    const modelsChanged = evaluation.setUnsupported(MODEL_SEGMENT, models, carriers);
+    const trackChanged = evaluation.setUnsupported(
+      TRACK_SEGMENT,
+      track.notHeld,
+      NO_CARRIERS,
+      track.unmeasured,
+    );
+    const modelsChanged = evaluation.setUnsupported(
+      MODEL_SEGMENT,
+      models,
+      carriers.notHeld,
+      carriers.unmeasured,
+    );
     if (trackChanged || modelsChanged) this.afterChange(false);
   }
 
@@ -761,12 +811,17 @@ export class PlanService implements IPlanService {
   }
 
   open(state: PlanState): void {
-    this.restore(state);
+    this.replace(state);
     this.announce(OPENED);
   }
 
   restore(state: PlanState): void {
-    if (this.sameState(state)) return;
+    const renames = this.replace(state);
+    if (renames) this.announce(renames);
+  }
+
+  private replace(state: PlanState): PlanRenames | null {
+    if (this.sameState(state)) return null;
     const renames = sameRegionIds(this.regions, state.regions)
       ? null
       : this.renamesTo(state.regions);
@@ -786,7 +841,7 @@ export class PlanService implements IPlanService {
     this.regions = target;
     this.active = state.activePlanId;
     this.afterChange(true);
-    if (renames) this.announce(renames);
+    return renames;
   }
 
   addition(plan: PlanRecordV2): PlanChange {
@@ -937,6 +992,25 @@ export class PlanService implements IPlanService {
     return id;
   }
 
+  addNextTable(planId: string): string | null {
+    const plan = this.regionOf(planId);
+    const rect = plan && nextTableRect(plan);
+    if (!rect) return null;
+    let tableId = "";
+    this.editRegion(
+      planId,
+      (region) => {
+        const typeId = region.footprint.tables.at(-1)?.typeId;
+        const type = typeId === undefined ? undefined : this.types.find((t) => t.id === typeId);
+        const drawn = withDrawnTable(region, rect, type);
+        tableId = drawn.tableId;
+        return drawn.region;
+      },
+      true,
+    );
+    return tableId;
+  }
+
   private regionOf(planId: string): PlanRegion | undefined {
     return this.regions.find((plan) => plan.id === planId);
   }
@@ -1006,6 +1080,18 @@ export class PlanService implements IPlanService {
 
   turnTable(planId: string, tableId: string): void {
     this.editRegion(planId, (plan) => withTurnedTable(plan, tableId), true);
+  }
+
+  drawAisle(rect: LduRect): string | null {
+    const planId = this.active;
+    if (planId === null) return null;
+    const id = venueItemIdOf(planId, "aisles", this.regionOf(planId)?.footprint.aisles.length ?? 0);
+    this.editRegion(planId, (plan) => withDrawnAisle(plan, id, rect), true);
+    return id;
+  }
+
+  placeAisle(planId: string, aisleId: string, rect: LduRect): void {
+    this.editRegion(planId, (plan) => withPlacedAisle(plan, aisleId, rect), true);
   }
 
   addVenueItem<L extends VenueList>(planId: string, list: L, item: VenueInput<L>): string {

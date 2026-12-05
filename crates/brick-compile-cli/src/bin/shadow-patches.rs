@@ -3,7 +3,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use brick_compile::affine::{Affine, Vec3};
 use brick_compile::bands::{end_faces, outward_round_bands, EndFace};
 use brick_compile::bore::{bore_sections, BoreAxis, BoreSection, BoreShape};
 use brick_compile::connect::{
@@ -11,11 +10,14 @@ use brick_compile::connect::{
     Openness, SectionShape, ShadowPatches, ShadowSnaps, Shape, Source, Status,
 };
 use brick_compile::ends::{cylinder_ends, read_end, Reading};
-use brick_compile::flatten::{resolve_reference, Flattener, Library, Lod, Triangle};
-use brick_compile::identify::{identifies, sixteenth, IDENTIFY_LDU, SIXTEENTHS_PER_LDU};
+use brick_compile::flatten::{Flattener, Triangle};
 use brick_compile::ldraw::{parse, Line};
+use brick_compile::library::{resolve_reference, Library, Lod};
 use brick_compile::technic::is_circular_primitive;
 use brick_compile_cli::{patch_path, read_section_vocabulary, verified_patch_paths, LazyLibrary};
+use brick_math::affine::{Affine, Vec3};
+use brick_math::identify::{identifies, sixteenth, IDENTIFY_LDU};
+use brick_math::units::SIXTEENTHS_PER_LDU;
 use serde_json::{json, Value};
 
 const WIDEST_BAND_END_FACES: &str = "widestOutwardRoundBandEndFaces";

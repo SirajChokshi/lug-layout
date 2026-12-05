@@ -132,6 +132,14 @@ export function PrintSheets({
   const [chosenId, setChosenId] = useState<string | null>(null);
   const [saved, setSaved] = useState<ReadonlyArray<string>>([]);
   const [refused, setRefused] = useState<ReadonlyArray<string>>([]);
+  if (sheetSets.loading()) {
+    return (
+      <section className="print-sheets" aria-label="Print sheets">
+        <h3>Print sheets</h3>
+        <p className="plan-meta">Loading this world's sheets…</p>
+      </section>
+    );
+  }
   const sets = sheetSets.sets(plan.id);
   const chosen = sets.find((set) => set.id === chosenId) ?? sets[0] ?? null;
   const add = (): void => setChosenId(sheetSets.add(plan.id).id);
@@ -166,6 +174,10 @@ export function PrintSheets({
     setRefused([]);
     downloadBlob(file.fileName, new Blob([file.bytes.slice()], { type: file.mimeType }));
     setSaved(savedLines(file, format));
+  };
+  const clearOutcome = (): void => {
+    setRefused([]);
+    setSaved([]);
   };
   return (
     <section className="print-sheets" aria-label="Print sheets">
@@ -355,6 +367,7 @@ export function PrintSheets({
           disabled={problems.length > 0}
           title="With title block, legend and key"
           onClick={() => {
+            clearOutcome();
             void sheets
               .download(editor, plan.id, requestOf(chosen))
               .then((outcome) => save(outcome, chosen.format));
@@ -368,6 +381,7 @@ export function PrintSheets({
           disabled={!allValid}
           title="Every sheet in one file"
           onClick={() => {
+            clearOutcome();
             void sheets
               .downloadAll(editor, plan.id, sets.map(requestOf), chosen.format)
               .then((outcome) => save(outcome, chosen.format));
@@ -391,16 +405,18 @@ export function PrintSheets({
           Delete sheet
         </button>
       </div>
-      {refused.map((line) => (
-        <p key={line} className="plan-errors" data-sheet-refused="">
-          {line}
-        </p>
-      ))}
-      {saved.map((line) => (
-        <p key={line} className="plan-meta">
-          {line}
-        </p>
-      ))}
+      <div role="status">
+        {refused.map((line) => (
+          <p key={line} className="plan-errors" data-sheet-refused="">
+            {line}
+          </p>
+        ))}
+        {saved.map((line) => (
+          <p key={line} className="plan-meta">
+            {line}
+          </p>
+        ))}
+      </div>
     </section>
   );
 }

@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::affine::Affine;
 use crate::authored::{identify_authored, is_signed_permutation, Authored, Rational};
 use crate::flatten::INHERIT_COLOR;
 use crate::ldraw::{self, Header, Line, PrintedDecimal};
+use brick_math::affine::Affine;
 
 const MAX_SUBMODEL_DEPTH: usize = 32;
 pub const MODEL_ROOT: i64 = -1;
@@ -411,7 +411,7 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
             .iter()
             .enumerate()
             .filter(|(index, _)| reached.contains(index))
-            .map(|(_, section)| section.header.clone())
+            .map(|(_, section)| section.header.with_shown_title(&section.name))
             .collect(),
         instances,
         submodels,

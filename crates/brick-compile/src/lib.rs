@@ -1,4 +1,3 @@
-pub mod affine;
 pub mod authored;
 pub mod bake;
 pub mod bands;
@@ -13,17 +12,17 @@ pub mod cover;
 pub mod end_faces;
 pub mod end_rails;
 pub mod ends;
-pub mod exact;
 pub mod exact_tree;
 pub mod flatten;
 pub mod glb;
 pub mod glyph;
 pub mod homogeneous;
-pub mod identify;
 pub mod inline;
 pub mod interlock;
 pub mod lattice;
 pub mod ldraw;
+pub mod library;
+pub mod malformed;
 pub mod measured_curve;
 pub mod measured_piece;
 pub mod mesh;
@@ -50,13 +49,14 @@ pub mod track_gate;
 pub mod track_geometry;
 pub mod track_paths;
 pub mod track_piece;
-pub mod trig;
 pub mod vehicle;
 pub mod voxel;
 pub mod wheelset;
-pub mod zeta16;
+pub mod wire {
+    include!(concat!(env!("OUT_DIR"), "/wire.rs"));
+}
 pub mod zip;
 
 pub use compile::{compile_part, CompileError, CompileOptions, CompiledPart};
-pub use flatten::{Library, Lod};
+pub use library::{Library, Lod};
 pub use technic::TechnicPrimitives;

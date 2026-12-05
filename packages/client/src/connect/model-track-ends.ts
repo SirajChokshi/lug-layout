@@ -37,6 +37,8 @@ import type { PoseStatus, TrackCatalog } from "@brr/schema/bundle";
 
 const HALF_STEP_RADIANS = ZETA16_STEP_RADIANS / 2;
 const QUARTER_TURN_STEPS = ZETA16_ORDER / 4;
+const LATTICE_X_POWER = 0;
+const LATTICE_Z_POWER = ZETA16_COEFFICIENT_COUNT / 2;
 const RESIDUAL_LIMIT_STUDS = IDENTIFICATION_ACCEPTED_DEVIATION_LDU / STUD_LDU;
 const ROTATION_ENTRY_RESIDUAL = IDENTIFICATION_ACCEPTED_DEVIATION_LDU;
 const PAIRED_ENDS_REACH_STUDS = 2 * RESIDUAL_LIMIT_STUDS;
@@ -143,8 +145,8 @@ function rotated(point: PlaneStuds, radians: number): PlaneStuds {
 
 function latticePoint(xStuds: number, zStuds: number): Zeta16 {
   const coefficients = Array.from({ length: ZETA16_COEFFICIENT_COUNT }, () => 0n);
-  coefficients[0] = BigInt(xStuds);
-  coefficients[ZETA16_COEFFICIENT_COUNT / 2] = BigInt(zStuds);
+  coefficients[LATTICE_X_POWER] = BigInt(xStuds);
+  coefficients[LATTICE_Z_POWER] = BigInt(zStuds);
   return zeta16(coefficients);
 }
 

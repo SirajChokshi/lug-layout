@@ -13,11 +13,12 @@ mod solid;
 
 use std::collections::{HashMap, HashSet};
 
-use crate::affine::{Affine, Vec3};
-use crate::flatten::Library;
-use crate::identify::{identifies, sixteenths};
-use crate::lattice::{non_finite, unplaceable, Malformation, MalformedGeometry};
+use crate::library::Library;
+use crate::malformed::{non_finite, unplaceable, Malformation, MalformedGeometry};
 use crate::pieces::NO_PIECE;
+use crate::wire;
+use brick_math::affine::{Affine, Vec3};
+use brick_math::identify::{identifies, sixteenths};
 
 pub use covered::CoveredFloor;
 pub use faces::{
@@ -31,8 +32,8 @@ pub use mating::{EngagedOffsets, Mate, ShapeError, SnapShape};
 pub use meta::{parse_metas, Meta, MetaError, ParsedMeta};
 pub use primitive::{PrimitiveConnectors, PrimitiveTable};
 pub use records::{
-    is_connectivity, lattice_receptors, published_faces, record_json, source_code, status_code,
-    PartRecords, PublishedFace, TierRecord, CONNECTIVITY_LICENSE,
+    is_connectivity, published_faces, record_json, source_code, status_code, PartRecords,
+    PublishedFace, TierRecord, CONNECTIVITY_LICENSE,
 };
 pub use shadow::{patch_path, verified_patch_paths, IncludeRefusal, ShadowPatches, ShadowSnaps};
 
@@ -495,13 +496,20 @@ enum Slot {
 const FREE_ORIGIN_STEPS_PER_LDU: f64 = 1e3;
 const FREE_AXIS_STEPS: f64 = 1e6;
 
+const DIRECTION_CODES: [[u8; 2]; 3] = [
+    [wire::axis::POS_X, wire::axis::NEG_X],
+    [wire::axis::POS_Y, wire::axis::NEG_Y],
+    [wire::axis::POS_Z, wire::axis::NEG_Z],
+];
+
 fn direction_code(axis: Vec3) -> Option<u8> {
     (0..3).find_map(|k| {
         let aligned = (0..3).all(|j| j == k || identifies(axis[j]));
         let sign = axis[k];
+        let [positive, negative] = DIRECTION_CODES[k];
         match aligned && identifies(sign.abs() - 1.0) {
-            true if sign > 0.0 => Some(2 * k as u8),
-            true => Some(2 * k as u8 + 1),
+            true if sign > 0.0 => Some(positive),
+            true => Some(negative),
             false => None,
         }
     })
