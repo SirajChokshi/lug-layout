@@ -11,7 +11,7 @@ path = "src/lib.rs"
 [dependencies]
 brick-layout.workspace = true
 brick-math.workspace = true
-brick-track.workspace = true
+brick-track = { workspace = true, features = ["layout"] }
 lug-engine.workspace = true
 
 [dev-dependencies]
