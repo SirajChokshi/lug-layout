@@ -1,4 +1,5 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import { allocationWindows } from "@brr/config/allocation";
 import {
   RAY_NDC_X,
   RAY_NDC_Y,
@@ -17,14 +18,8 @@ import { InThreadModelImporter } from "../import/in-thread-importer.test-support
 import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor, type IEditor } from "./editor.ts";
-import { measureSteady } from "./steady-allocation.test-support.ts";
 import { trackToolId } from "./track-edit-session.ts";
 
-const ALLOCATION_FLAGS: ReadonlyArray<string> = [
-  "--expose-gc",
-  "--no-turbo-inlining",
-  "--no-maglev-inlining",
-];
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const CRANE_YARD = "my-wagon-in-a-crane-yard.ldr";
 const CRANE_YARD_FILE = new URL(`../../../import/test-data/${CRANE_YARD}`, import.meta.url);
@@ -38,7 +33,10 @@ const NDC_SPAN_LDU = 4000;
 const RAY_HEIGHT_LDU = 10_000;
 const MOVES_PER_SWEEP = 25;
 const WARM_SWEEPS = 20;
-const STEADY_WINDOWS = { windowCalls: 1000, maxWindows: 60 };
+const CALLS_PER_WINDOW = 10_000;
+const WARM_WINDOWS = 1;
+const MEASURED_WINDOWS = 20;
+const QUIET_WINDOW = { young: 0, old: 0, collections: 0 };
 const STUD_CHECKS_TIMEOUT_MS = 60_000;
 const TIMEOUT_MS = 240_000;
 const NO_LOOK: LookSettings = {
@@ -133,13 +131,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function refuseWithoutAllocationFlags(): void {
-  const missing = ALLOCATION_FLAGS.filter((flag) => !process.execArgv.includes(flag));
-  if (!globalThis.gc || missing.length > 0) {
-    throw new Error(
-      `run the allocation tests with ${ALLOCATION_FLAGS.join(" ")}; missing ${missing.join(" ") || "gc"}`,
-    );
-  }
+function collectSetupGarbage(): void {
+  globalThis.gc?.();
 }
 
 async function startEditor() {
@@ -250,18 +243,22 @@ function groupRefusalWithoutMembers(editor: Editor): () => void {
   };
 }
 
-function warmBytesPerCall(sweep: () => void, call: () => void): number {
+function windowsAfterSweeps(sweep: () => void, call: () => void) {
   for (let warm = 0; warm < WARM_SWEEPS; warm++) sweep();
-  return measureSteady(call, STEADY_WINDOWS);
+  collectSetupGarbage();
+  return allocationWindows(call, {
+    windowCalls: CALLS_PER_WINDOW,
+    warmWindows: WARM_WINDOWS,
+    windows: MEASURED_WINDOWS,
+  });
 }
 
 it(
-  "asks whether a held paste of a user's crane yard beside a laid run it joins is refused, apart from its members' own checks, without allocating, before any assist move and after assist moves on the same editor, with inlining off",
+  "asks whether a held paste of a user's crane yard beside a laid run it joins is refused, apart from its members' own checks, without allocating in young or old space, before any assist move and after assist moves on the same editor",
   async () => {
-    refuseWithoutAllocationFlags();
     const preciseFirst = await holdingThePastedYardBesideARun();
     preciseFirst.editor.setPlacementMode("precise");
-    const beforeAnyAssist = warmBytesPerCall(
+    const beforeAnyAssist = windowsAfterSweeps(
       preciseFirst.sweep,
       groupRefusalWithoutMembers(preciseFirst.editor),
     );
@@ -270,15 +267,16 @@ it(
     const pasteJoinsTheRun = assistFirst.joinsAddedByAPlacedPaste() > 0;
     for (let warm = 0; warm < WARM_SWEEPS; warm++) assistFirst.sweep();
     assistFirst.editor.setPlacementMode("precise");
-    const afterAssist = warmBytesPerCall(
+    const afterAssist = windowsAfterSweeps(
       assistFirst.sweep,
       groupRefusalWithoutMembers(assistFirst.editor),
     );
 
+    const quiet = Array.from({ length: MEASURED_WINDOWS }, () => QUIET_WINDOW);
     expect({ pasteJoinsTheRun, beforeAnyAssist, afterAssist }).toEqual({
       pasteJoinsTheRun: true,
-      beforeAnyAssist: 0,
-      afterAssist: 0,
+      beforeAnyAssist: quiet,
+      afterAssist: quiet,
     });
   },
   TIMEOUT_MS,
