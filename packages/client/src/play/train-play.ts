@@ -507,8 +507,10 @@ export class TrainPlay implements ITrainPlay {
   }
 
   follow(camera: FollowCamera | null): void {
+    if (camera === this.camera) return;
     this.camera = camera;
-    this.update({ following: camera !== null });
+    const following = camera !== null;
+    if (following !== this.state.following) this.update({ following });
     this.followTrain();
   }
 

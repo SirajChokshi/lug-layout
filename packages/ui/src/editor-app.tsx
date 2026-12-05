@@ -199,16 +199,30 @@ function CameraState({ camera }: { readonly camera: IEditorCamera }) {
     if (!element) return;
     const view = camera.savedView();
     element.textContent = JSON.stringify(view);
+    let glideSettled = camera.glideSettled();
+    element.dataset["glideSettled"] = glideSettled ? "true" : "false";
+    camera.onGlideStart(() => {
+      if (!glideSettled) return;
+      glideSettled = false;
+      element.dataset["glideSettled"] = "false";
+    });
     let frame = 0;
     const publish = (): void => {
       if (!camera.matchesView(view)) {
         camera.copyView(view);
         element.textContent = JSON.stringify(view);
       }
+      if (camera.glideSettled() !== glideSettled) {
+        glideSettled = !glideSettled;
+        element.dataset["glideSettled"] = glideSettled ? "true" : "false";
+      }
       frame = requestAnimationFrame(publish);
     };
     frame = requestAnimationFrame(publish);
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      camera.onGlideStart(null);
+    };
   }, [camera]);
   return <pre id="camera-state" ref={dump} />;
 }
