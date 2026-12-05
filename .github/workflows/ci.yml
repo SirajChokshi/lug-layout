@@ -290,6 +290,9 @@ jobs:
         name: Ride every library wheelset natively and in the shipped WASM compiler, on decimal and rational rails, and compare
         run: pnpm --filter @brr/e2e wheelset-rides-parity
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        name: Restore the pinned LDraw inputs, the third-party track sources among them, which the measured-import parity reads
+        uses: ./.github/actions/ldraw-inputs
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
         name: Build the native track geometry command
         run: cargo build --release -p brick-compile-cli --bin track-geometry
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
