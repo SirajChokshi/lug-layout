@@ -49,6 +49,7 @@ export interface StoredSheetSets {
 
 export interface ISheetSets {
   showWorld(store: SheetSetStore | null): void;
+  loading(): boolean;
   sets(planId: string): ReadonlyArray<SheetSet>;
   add(planId: string): SheetSet;
   update(planId: string, setId: string, patch: SheetSetPatch): void;
@@ -147,6 +148,7 @@ function canonicalLayers(layers: ReadonlyArray<SheetLayerId>): ReadonlyArray<She
 }
 
 const STORED_VERSION = 1;
+const NO_SETS: ReadonlyArray<SheetSet> = [];
 const PAPER_IDS: ReadonlySet<unknown> = new Set(PAPER_SIZES.map((paper) => paper.id));
 const ORIENTATIONS: ReadonlySet<unknown> = new Set(["portrait", "landscape", "auto"]);
 const CONTENTS: ReadonlySet<unknown> = new Set(["placements", "tables"]);
@@ -221,6 +223,7 @@ export class SheetSets implements ISheetSets {
   private ofDroppedPlan = new WeakMap<PlanRegion, ReadonlyArray<SheetSet>>();
   private readonly listeners = new Set<() => void>();
   private store: SheetSetStore | null = null;
+  private unread: SheetSetStore | null = null;
   private serial = 0;
   private revision = 0;
 
@@ -231,6 +234,7 @@ export class SheetSets implements ISheetSets {
   private follow({ renamed, dropped, returned, opened }: PlanRenames): void {
     if (opened) {
       this.store = null;
+      this.unread = null;
       this.byPlan.clear();
       this.ofDroppedPlan = new WeakMap();
       this.told();
@@ -252,18 +256,29 @@ export class SheetSets implements ISheetSets {
 
   showWorld(store: SheetSetStore | null): void {
     this.store = store;
+    this.unread = store;
     if (!store) return;
-    const shown = this.revision;
-    store
-      .load()
-      .then((record) => {
-        if (this.store !== store || this.revision !== shown) return;
-        const stored = this.storedPlans(record);
-        if (stored.size === 0) return;
-        this.byPlan = stored;
-        this.told();
-      })
-      .catch(() => undefined);
+    this.told();
+    store.load().then(
+      (record) => this.landed(store, record),
+      () => this.landed(store, null),
+    );
+  }
+
+  loading(): boolean {
+    return this.unread !== null;
+  }
+
+  private landed(store: SheetSetStore, record: unknown): void {
+    if (this.unread !== store) return;
+    this.unread = null;
+    const stored = this.storedPlans(record);
+    if (stored.size > 0) this.byPlan = stored;
+    this.told();
+  }
+
+  private refuseWhileLoading(): void {
+    if (this.unread !== null) throw new Error("this world's sheet sets are still loading");
   }
 
   private storedPlans(record: unknown): Map<string, ReadonlyArray<SheetSet>> {
@@ -294,6 +309,7 @@ export class SheetSets implements ISheetSets {
   }
 
   sets(planId: string): ReadonlyArray<SheetSet> {
+    if (this.unread !== null) return NO_SETS;
     const known = this.byPlan.get(planId);
     if (known) return known;
     const defaults = [this.created(MAIN_PLAN), this.created(TABLE_PLAN)];
@@ -302,6 +318,7 @@ export class SheetSets implements ISheetSets {
   }
 
   add(planId: string): SheetSet {
+    this.refuseWhileLoading();
     const current = this.sets(planId);
     const names = new Set(current.map((set) => set.name));
     let n = current.length + 1;
@@ -313,6 +330,7 @@ export class SheetSets implements ISheetSets {
   }
 
   update(planId: string, setId: string, patch: SheetSetPatch): void {
+    this.refuseWhileLoading();
     const current = this.sets(planId);
     if (!current.some((set) => set.id === setId)) throw new Error(`no sheet set ${setId}`);
     this.byPlan.set(
@@ -332,6 +350,7 @@ export class SheetSets implements ISheetSets {
   }
 
   remove(planId: string, setId: string): void {
+    this.refuseWhileLoading();
     const current = this.sets(planId);
     this.byPlan.set(
       planId,
@@ -356,7 +375,7 @@ export class SheetSets implements ISheetSets {
 
   private changed(): void {
     this.told();
-    this.store?.save(this.record());
+    if (this.unread === null) this.store?.save(this.record());
   }
 
   private told(): void {
