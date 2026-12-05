@@ -224,7 +224,21 @@ const SHADOW_NORMAL_BIAS_TEXELS = 1.5;
 const SHADOW_VIEW_REACH = 2;
 const SHADOW_DEPTH_MARGIN_LDU = 100;
 const SHADOW_LEAST_TOP_LDU = 480;
-const SHADOW_EDGE_GUARD_LDU = 1e-6;
+const SHADOW_PROJECTION_ROUNDING_ULPS = 16_384;
+const SHADOW_PROJECTION_ROUNDING = SHADOW_PROJECTION_ROUNDING_ULPS * Number.EPSILON;
+const SUN_TARGET_X = 0;
+const SUN_TARGET_Y = 1;
+const SUN_TARGET_Z = 2;
+const SUN_POSITION_X = 3;
+const SUN_POSITION_Y = 4;
+const SUN_POSITION_Z = 5;
+const AIMED_MIN_X = 6;
+const AIMED_MAX_X = 7;
+const AIMED_MIN_Y = 8;
+const AIMED_MAX_Y = 9;
+const AIMED_MIN_Z = 10;
+const AIMED_MAX_Z = 11;
+const SUN_AIM_FLOATS = 12;
 const SHADOW_UP = new Vector3(0, 1, 0);
 const SUN_TOWARD = SUN_DIRECTION.clone().normalize();
 const SUN_ACROSS = new Vector3().crossVectors(SHADOW_UP, SUN_TOWARD).normalize();
@@ -963,6 +977,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private shadowFitSettled = false;
   private viewMoved = false;
   private readonly shadowProjection = new Float64Array(MATRIX4_FLOATS);
+  private readonly sunAim = new Float64Array(SUN_AIM_FLOATS);
+  private sunAimed = false;
   private readonly orthographic = new OrthographicCamera(
     -1,
     1,
@@ -1202,22 +1218,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     wanted[FIT_REACH] =
       SHADOW_VIEW_REACH *
       Math.sqrt(eyeOffsetX * eyeOffsetX + eyeOffsetY * eyeOffsetY + eyeOffsetZ * eyeOffsetZ);
-    const hadFit = fit.hasFit;
-    const keptMinX = fit.minX;
-    const keptMaxX = fit.maxX;
-    const keptMinZ = fit.minZ;
-    const keptMaxZ = fit.maxZ;
     if (settling) fit.clear();
     const refitted = fit.fit();
     this.shadowFitSettled = settling || refitted;
-    if (!refitted) return;
-    const unmoved =
-      hadFit &&
-      fit.minX === keptMinX &&
-      fit.maxX === keptMaxX &&
-      fit.minZ === keptMinZ &&
-      fit.maxZ === keptMaxZ;
-    if (!unmoved) this.aimSun();
+    this.aimSun();
   }
 
   private shadowsAtRest(): boolean {
@@ -1235,26 +1239,42 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const bounds = this.sceneBounds;
     const minY = Math.min(bounds.minY, 0);
     const maxY = Math.max(bounds.maxY, SHADOW_LEAST_TOP_LDU);
-    const minX = fit.minX - this.renderOriginX;
-    const maxX = fit.maxX - this.renderOriginX;
-    const minZ = fit.minZ - this.renderOriginZ;
-    const maxZ = fit.maxZ - this.renderOriginZ;
+    const aim = this.sunAim;
+    if (
+      this.sunAimed &&
+      aim[AIMED_MIN_X] === fit.minX &&
+      aim[AIMED_MAX_X] === fit.maxX &&
+      aim[AIMED_MIN_Y] === minY &&
+      aim[AIMED_MAX_Y] === maxY &&
+      aim[AIMED_MIN_Z] === fit.minZ &&
+      aim[AIMED_MAX_Z] === fit.maxZ
+    ) {
+      return;
+    }
+    this.sunAimed = true;
+    aim[AIMED_MIN_X] = fit.minX;
+    aim[AIMED_MAX_X] = fit.maxX;
+    aim[AIMED_MIN_Y] = minY;
+    aim[AIMED_MAX_Y] = maxY;
+    aim[AIMED_MIN_Z] = fit.minZ;
+    aim[AIMED_MAX_Z] = fit.maxZ;
     const spanX = fit.maxX - fit.minX;
     const spanY = maxY - minY;
     const spanZ = fit.maxZ - fit.minZ;
     const reach =
       Math.sqrt(spanX * spanX + spanY * spanY + spanZ * spanZ) / 2 + SHADOW_DEPTH_MARGIN_LDU;
-    const sun = this.sun;
-    const target = sun.target.position;
-    target.x = (fit.minX + fit.maxX) / 2 - this.renderOriginX;
-    target.y = (minY + maxY) / 2;
-    target.z = (fit.minZ + fit.maxZ) / 2 - this.renderOriginZ;
-    const position = sun.position;
-    position.x = SUN_TOWARD.x * reach + target.x;
-    position.y = SUN_TOWARD.y * reach + target.y;
-    position.z = SUN_TOWARD.z * reach + target.z;
-    sun.updateMatrixWorld();
-    sun.target.updateMatrixWorld();
+    const targetX = (fit.minX + fit.maxX) / 2;
+    const targetY = (minY + maxY) / 2;
+    const targetZ = (fit.minZ + fit.maxZ) / 2;
+    const sunX = SUN_TOWARD.x * reach + targetX;
+    const sunY = SUN_TOWARD.y * reach + targetY;
+    const sunZ = SUN_TOWARD.z * reach + targetZ;
+    aim[SUN_TARGET_X] = targetX;
+    aim[SUN_TARGET_Y] = targetY;
+    aim[SUN_TARGET_Z] = targetZ;
+    aim[SUN_POSITION_X] = sunX;
+    aim[SUN_POSITION_Y] = sunY;
+    aim[SUN_POSITION_Z] = sunZ;
     let left = Number.POSITIVE_INFINITY;
     let right = Number.NEGATIVE_INFINITY;
     let bottom = Number.POSITIVE_INFINITY;
@@ -1262,9 +1282,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     let near = Number.POSITIVE_INFINITY;
     let far = Number.NEGATIVE_INFINITY;
     for (let corner = 0; corner < 8; corner++) {
-      const offsetX = (corner & 1 ? maxX : minX) - position.x;
-      const offsetY = (corner & 2 ? maxY : minY) - position.y;
-      const offsetZ = (corner & 4 ? maxZ : minZ) - position.z;
+      const offsetX = (corner & 1 ? fit.maxX : fit.minX) - sunX;
+      const offsetY = (corner & 2 ? maxY : minY) - sunY;
+      const offsetZ = (corner & 4 ? fit.maxZ : fit.minZ) - sunZ;
       const x = offsetX * SUN_ACROSS.x + offsetY * SUN_ACROSS.y + offsetZ * SUN_ACROSS.z;
       const y = offsetX * SUN_UP.x + offsetY * SUN_UP.y + offsetZ * SUN_UP.z;
       const depth = -(offsetX * SUN_TOWARD.x + offsetY * SUN_TOWARD.y + offsetZ * SUN_TOWARD.z);
@@ -1275,18 +1295,37 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       near = Math.min(near, depth);
       far = Math.max(far, depth);
     }
-    const shadow = sun.shadow;
+    const shadow = this.sun.shadow;
     const camera = shadow.camera;
-    camera.left = left - SHADOW_EDGE_GUARD_LDU;
-    camera.right = right + SHADOW_EDGE_GUARD_LDU;
-    camera.bottom = bottom - SHADOW_EDGE_GUARD_LDU;
-    camera.top = top + SHADOW_EDGE_GUARD_LDU;
+    const span = Math.max(right - left, top - bottom);
+    const widening = (span / 2) * SHADOW_PROJECTION_ROUNDING;
+    camera.left = left - widening;
+    camera.right = right + widening;
+    camera.bottom = bottom - widening;
+    camera.top = top + widening;
     camera.near = Math.max(1, near - SHADOW_DEPTH_MARGIN_LDU);
     camera.far = far + SHADOW_DEPTH_MARGIN_LDU;
     writeOrthographicProjection(camera, this.shadowProjection);
-    const texelLdu = Math.max(right - left, top - bottom) / SHADOW_MAP_SIZE;
+    const texelLdu = span / SHADOW_MAP_SIZE;
     shadow.normalBias = texelLdu * SHADOW_NORMAL_BIAS_TEXELS;
     shadow.bias = -SHADOW_BIAS_LDU / (camera.far - camera.near);
+    this.placeSun();
+  }
+
+  private placeSun(): void {
+    if (!this.sunAimed) return;
+    const aim = this.sunAim;
+    const sun = this.sun;
+    const target = sun.target.position;
+    target.x = (aim[SUN_TARGET_X] ?? 0) - this.renderOriginX;
+    target.y = aim[SUN_TARGET_Y] ?? 0;
+    target.z = (aim[SUN_TARGET_Z] ?? 0) - this.renderOriginZ;
+    const position = sun.position;
+    position.x = (aim[SUN_POSITION_X] ?? 0) - this.renderOriginX;
+    position.y = aim[SUN_POSITION_Y] ?? 0;
+    position.z = (aim[SUN_POSITION_Z] ?? 0) - this.renderOriginZ;
+    sun.updateMatrixWorld();
+    sun.target.updateMatrixWorld();
     this.staleShadows();
   }
 
@@ -2687,7 +2726,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.guides.place(this.renderOriginX, this.renderOriginZ);
     this.noteShapes.place(this.renderOriginX, this.renderOriginZ);
     this.plan.place(this.renderOriginX, this.renderOriginZ);
-    this.aimSun();
+    this.placeSun();
     if (this.rebases.length === REBASE_LOG_LIMIT) this.rebases.shift();
     this.rebaseCount++;
     this.rebases.push({

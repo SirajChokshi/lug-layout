@@ -1737,6 +1737,19 @@ const SHADOWS_ONLY = {
 } as const;
 const HARDWARE = false;
 const SOFTWARE = true;
+const TALL_COLUMN_LDU = 1_200;
+
+function column(id: string, width: number, height: number): PartAsset {
+  return {
+    ...part(id, width),
+    boundsMax: [width, height, 0],
+    mesh: { ...triangle(width), positions: Float32Array.of(0, 0, 0, width, 0, 0, 0, height, 0) },
+  };
+}
+
+const SHADOWED_PARTS = [...PARTS, column("tall", 20, TALL_COLUMN_LDU)];
+const TALL_COLUMN_PART = PARTS.length;
+const SHADOWED_PART_SIZES = SHADOWED_PARTS.map(({ boundsMax }) => [boundsMax[0], boundsMax[1]]);
 
 function frameStats(): FrameStats {
   return {
@@ -1763,6 +1776,7 @@ function shadowedBackend(
   software = HARDWARE,
 ): ShadowedBackend {
   const { backend } = tieredBackend();
+  backend.setPalette(palette(SHADOWED_PARTS));
   backend.resize(640, 480);
   const renderer = {
     shadowMap: { enabled: false },
@@ -1832,20 +1846,54 @@ it("redraws the shadow map only when what casts, a tier or the fitted area chang
   });
 });
 
-it("fits the sun's shadow camera around every chunk in view, from the ground to the tallest part", () => {
-  const shadowed = shadowedBackend(TOWN_CHUNKS);
-  showView(shadowed.backend, ...TOWN_VIEW);
-  shadowed.backend.renderFrame(frameStats());
-  const { sun } = shadowed;
+interface PlacedPart {
+  readonly originX: number;
+  readonly originZ: number;
+  readonly part: number;
+}
+
+const TOWN_PARTS: ReadonlyArray<PlacedPart> = TOWN_CHUNKS.map(([originX, originZ]) => ({
+  originX,
+  originZ,
+  part: 0,
+}));
+const TALL_COLUMN = { originX: 2 * CHUNK_LDU, originZ: 0, part: TALL_COLUMN_PART };
+const ZOOM_LIMIT_CORNER_VIEW = [-636_000, 150_000, -636_500, -495_000, 0, -495_000] as const;
+const MOST_FRAMES_TO_REST = 8;
+
+function drawUntilRest(backend: ThreeSceneBackend): void {
+  const stats = frameStats();
+  let frames = 0;
+  do {
+    backend.renderFrame(stats);
+    frames++;
+  } while (backend.needsFrame() && frames < MOST_FRAMES_TO_REST);
+}
+
+function placeParts(
+  backend: ThreeSceneBackend,
+  placed: ReadonlyArray<PlacedPart>,
+  firstKey: number,
+): void {
+  placed.forEach(({ originX, originZ, part }, index) =>
+    backend.setChunk(firstKey + index, { ...chunkOf(part), originX, originZ }),
+  );
+}
+
+function partsOutsideShadowCamera(
+  { backend, sun }: ShadowedBackend,
+  placed: ReadonlyArray<PlacedPart>,
+): ReadonlyArray<string> {
   sun.shadow.updateMatrices(sun);
   const camera = sun.shadow.camera;
-  const renderOriginX: number = shadowed.backend["renderOriginX"];
-  const renderOriginZ: number = shadowed.backend["renderOriginZ"];
+  const renderOriginX: number = backend["renderOriginX"];
+  const renderOriginZ: number = backend["renderOriginZ"];
   const corner = new Vector3();
   const outside: string[] = [];
-  for (const [originX, originZ] of TOWN_CHUNKS) {
-    for (const y of [0, 20]) {
-      for (const x of [originX, originX + 20]) {
+  for (const { originX, originZ, part } of placed) {
+    const [width, height] = SHADOWED_PART_SIZES[part] ?? [0, 0];
+    for (const y of [0, height]) {
+      for (const x of [originX, originX + width]) {
         corner.set(x - renderOriginX, y, originZ - renderOriginZ).project(camera);
         if (Math.max(Math.abs(corner.x), Math.abs(corner.y), Math.abs(corner.z)) > 1) {
           outside.push(`${x}, ${y}, ${originZ}`);
@@ -1853,9 +1901,36 @@ it("fits the sun's shadow camera around every chunk in view, from the ground to 
       }
     }
   }
+  return outside;
+}
 
-  expect(outside).toEqual([]);
-});
+it.each([
+  { scene: "every chunk in view", opened: TOWN_PARTS, view: TOWN_VIEW, placedAfter: [] },
+  {
+    scene: "a model placed inside the kept fit that stands taller than the rest of the scene",
+    opened: TOWN_PARTS,
+    view: TOWN_VIEW,
+    placedAfter: [TALL_COLUMN],
+  },
+  {
+    scene: "a single part in the corner of the view's reach, seen from the zoom limit",
+    opened: [{ originX: 0, originZ: 0, part: 0 }],
+    view: ZOOM_LIMIT_CORNER_VIEW,
+    placedAfter: [],
+  },
+])(
+  "fits the sun's shadow camera around $scene, from the ground to the tallest part",
+  ({ opened, view, placedAfter }) => {
+    const shadowed = shadowedBackend([]);
+    placeParts(shadowed.backend, opened, 0);
+    showView(shadowed.backend, ...view);
+    drawUntilRest(shadowed.backend);
+    placeParts(shadowed.backend, placedAfter, opened.length);
+    drawUntilRest(shadowed.backend);
+
+    expect(partsOutsideShadowCamera(shadowed, [...opened, ...placedAfter])).toEqual([]);
+  },
+);
 
 it.each([
   { start: "shadows on a hardware renderer", look: SHADOWS_ONLY, software: HARDWARE, on: true },
@@ -1891,61 +1966,68 @@ const RESTING_ROW = [
   [3 * CHUNK_LDU, 0],
   [4 * CHUNK_LDU, 0],
 ] as const;
-const RESTING_AT = { x: 1_700, z: 100 };
+const RESTING_POINTS = [
+  { x: 1_700, z: 100 },
+  { x: 1_900, z: 300 },
+] as const;
 const RESTING_EYE_RISE = 300;
 const PANNED_AWAY_LDU = 200;
 const ZOOMED_OUT_RISE = 1.3 * RESTING_EYE_RISE;
-const MOST_FRAMES_TO_REST = 8;
-const SHOWN_LDU_DIGITS = 1_000;
 
-function viewOverRestingTarget(backend: ThreeSceneBackend, panX: number, rise: number): void {
-  const atX = RESTING_AT.x + panX;
-  showView(backend, atX, rise, RESTING_AT.z + rise, atX, 0, RESTING_AT.z);
+interface RestingPoint {
+  readonly x: number;
+  readonly z: number;
 }
 
-function shown(ldu: number): number {
-  return Math.round(ldu * SHOWN_LDU_DIGITS) / SHOWN_LDU_DIGITS;
+function viewOverRestingPoint(
+  backend: ThreeSceneBackend,
+  at: RestingPoint,
+  panX: number,
+  rise: number,
+): void {
+  const atX = at.x + panX;
+  showView(backend, atX, rise, at.z + rise, atX, 0, at.z);
 }
 
 function restedShadowCamera(backend: ThreeSceneBackend) {
-  const stats = frameStats();
-  let frames = 0;
-  do {
-    backend.renderFrame(stats);
-    frames++;
-  } while (backend.needsFrame() && frames < MOST_FRAMES_TO_REST);
+  drawUntilRest(backend);
   const sun: DirectionalLight = backend["sun"];
   sun.shadow.updateMatrices(sun);
   const camera = sun.shadow.camera;
   const originX: number = backend["renderOriginX"];
   const originZ: number = backend["renderOriginZ"];
   return {
-    widthLdu: shown(camera.right - camera.left),
-    heightLdu: shown(camera.top - camera.bottom),
-    farLdu: shown(camera.far),
-    sunTargetX: shown(sun.target.position.x + originX),
-    sunTargetZ: shown(sun.target.position.z + originZ),
+    sides: [camera.left, camera.right, camera.bottom, camera.top],
+    depth: [camera.near, camera.far],
+    sunTarget: [
+      sun.target.position.x + originX,
+      sun.target.position.y,
+      sun.target.position.z + originZ,
+    ],
     stillAsking: backend.needsFrame(),
   };
 }
 
-it("rests at the shadow camera the settled view and the live chunks alone decide, whether the view was opened there, panned back to it or zoomed in to it", () => {
-  const opened = shadowedBackend(RESTING_ROW).backend;
-  viewOverRestingTarget(opened, 0, RESTING_EYE_RISE);
-  const openedThere = restedShadowCamera(opened);
-  const panned = shadowedBackend(RESTING_ROW).backend;
-  viewOverRestingTarget(panned, PANNED_AWAY_LDU, RESTING_EYE_RISE);
-  restedShadowCamera(panned);
-  viewOverRestingTarget(panned, 0, RESTING_EYE_RISE);
-  const pannedBack = restedShadowCamera(panned);
-  const zoomed = shadowedBackend(RESTING_ROW).backend;
-  viewOverRestingTarget(zoomed, 0, ZOOMED_OUT_RISE);
-  restedShadowCamera(zoomed);
-  viewOverRestingTarget(zoomed, 0, RESTING_EYE_RISE);
-  const zoomedIn = restedShadowCamera(zoomed);
+it.each(RESTING_POINTS)(
+  "rests at the same shadow camera in world space over ($x, $z) whether the view was opened there, panned back to it or zoomed in to it, whichever chunk each session's render origin is left in",
+  (at) => {
+    const opened = shadowedBackend(RESTING_ROW).backend;
+    viewOverRestingPoint(opened, at, 0, RESTING_EYE_RISE);
+    const openedThere = restedShadowCamera(opened);
+    const panned = shadowedBackend(RESTING_ROW).backend;
+    viewOverRestingPoint(panned, at, PANNED_AWAY_LDU, RESTING_EYE_RISE);
+    restedShadowCamera(panned);
+    viewOverRestingPoint(panned, at, 0, RESTING_EYE_RISE);
+    const pannedBack = restedShadowCamera(panned);
+    const zoomed = shadowedBackend(RESTING_ROW).backend;
+    viewOverRestingPoint(zoomed, at, 0, ZOOMED_OUT_RISE);
+    restedShadowCamera(zoomed);
+    viewOverRestingPoint(zoomed, at, 0, RESTING_EYE_RISE);
+    const zoomedIn = restedShadowCamera(zoomed);
 
-  expect({ pannedBack, zoomedIn }).toEqual({ pannedBack: openedThere, zoomedIn: openedThere });
-});
+    expect({ pannedBack, zoomedIn }).toEqual({ pannedBack: openedThere, zoomedIn: openedThere });
+  },
+);
 
 const ORBIT_STEPS = 400;
 const ORBIT_EYE = { x: -1_200, z: 900 };
