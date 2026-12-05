@@ -74,7 +74,7 @@ export interface PlacedModel {
   readonly facts: Int32Array;
   meetings: Float64Array;
   rayHit(ray: Float64Array): number;
-  aimedTop(ray: Float64Array, groundX: number, groundZ: number, out: Float64Array): boolean;
+  aimedTop(ray: Float64Array, ground: Float64Array, out: Float64Array): boolean;
   worldPartBoxes(): Float64Array;
   raiseToTopOver(x: number, z: number, highest: Float64Array): void;
   meetsInPlan(box: WorldBox): boolean;
@@ -101,12 +101,14 @@ const THROUGH_SIDE = 0;
 export const ON_TOP_FACE = 1;
 
 function slab(
-  origin: number,
-  direction: number,
+  ray: Float64Array,
+  axis: number,
   lo: number,
   hi: number,
   range: Float64Array,
 ): boolean {
+  const origin = ray[axis] ?? 0;
+  const direction = ray[axis + AXES] ?? 0;
   if (direction === 0) return origin >= lo && origin <= hi;
   const t1 = (lo - origin) / direction;
   const t2 = (hi - origin) / direction;
@@ -116,6 +118,27 @@ function slab(
 }
 
 const rayRange = new Float64Array(2);
+const rayDistance = new Float64Array(1);
+const aimedDistance = new Float64Array(1);
+
+export function rayBoxDistanceInto(
+  ray: Float64Array,
+  minX: number,
+  minY: number,
+  minZ: number,
+  maxX: number,
+  maxY: number,
+  maxZ: number,
+  out: Float64Array,
+): void {
+  rayRange[0] = 0;
+  rayRange[1] = Number.POSITIVE_INFINITY;
+  const hit =
+    slab(ray, 0, minX, maxX, rayRange) &&
+    slab(ray, 1, minY, maxY, rayRange) &&
+    slab(ray, 2, minZ, maxZ, rayRange);
+  out[0] = hit ? (rayRange[0] ?? 0) : Number.POSITIVE_INFINITY;
+}
 
 export function rayBoxDistance(
   ray: Float64Array,
@@ -126,30 +149,27 @@ export function rayBoxDistance(
   maxY: number,
   maxZ: number,
 ): number {
-  rayRange[0] = 0;
-  rayRange[1] = Number.POSITIVE_INFINITY;
-  const hit =
-    slab(ray[0] ?? 0, ray[3] ?? 0, minX, maxX, rayRange) &&
-    slab(ray[1] ?? 0, ray[4] ?? 0, minY, maxY, rayRange) &&
-    slab(ray[2] ?? 0, ray[5] ?? 0, minZ, maxZ, rayRange);
-  return hit ? (rayRange[0] ?? 0) : Number.POSITIVE_INFINITY;
+  rayBoxDistanceInto(ray, minX, minY, minZ, maxX, maxY, maxZ, rayDistance);
+  return rayDistance[0] ?? Number.POSITIVE_INFINITY;
 }
 
-export function rayTopFaceDistance(
+function rayTopFaceDistanceInto(
   ray: Float64Array,
   minX: number,
   minZ: number,
   maxX: number,
   maxZ: number,
   top: number,
-): number {
+  out: Float64Array,
+): void {
+  out[0] = Number.POSITIVE_INFINITY;
   const down = ray[4] ?? 0;
-  if (down >= 0) return Number.POSITIVE_INFINITY;
+  if (down >= 0) return;
   const t = (top - (ray[1] ?? 0)) / down;
-  if (t < 0) return Number.POSITIVE_INFINITY;
+  if (t < 0) return;
   const x = (ray[0] ?? 0) + (ray[3] ?? 0) * t;
   const z = (ray[2] ?? 0) + (ray[5] ?? 0) * t;
-  return x >= minX && x <= maxX && z >= minZ && z <= maxZ ? t : Number.POSITIVE_INFINITY;
+  if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) out[0] = t;
 }
 
 const FOOTPRINT_FLAG = 1;
@@ -835,14 +855,13 @@ class PlacedEntry implements PlacedModel {
     return restPlaneLdu(this.placeable.restDipLdu, ldu);
   }
 
-  aimedTop(ray: Float64Array, groundX: number, groundZ: number, out: Float64Array): boolean {
+  aimedTop(ray: Float64Array, ground: Float64Array, out: Float64Array): boolean {
     const box = this.box;
-    if (
-      rayBoxDistance(ray, box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ) ===
-      Number.POSITIVE_INFINITY
-    ) {
-      return false;
-    }
+    const distance = aimedDistance;
+    rayBoxDistanceInto(ray, box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ, distance);
+    if (distance[0] === Number.POSITIVE_INFINITY) return false;
+    const groundX = ground[0] ?? 0;
+    const groundZ = ground[1] ?? 0;
     const boxes = this.placeable.partBoxes;
     const { cos, sin } = this;
     let found = false;
@@ -861,9 +880,21 @@ class PlacedEntry implements PlacedModel {
       const maxZ = Math.max(az, bz);
       const top = this.yLdu + (boxes[b + 4] ?? 0);
       const overGround = groundX >= minX && groundX <= maxX && groundZ >= minZ && groundZ <= maxZ;
-      const t = overGround
-        ? rayBoxDistance(ray, minX, this.yLdu + (boxes[b + 1] ?? 0), minZ, maxX, top, maxZ)
-        : rayTopFaceDistance(ray, minX, minZ, maxX, maxZ, top);
+      if (overGround) {
+        rayBoxDistanceInto(
+          ray,
+          minX,
+          this.yLdu + (boxes[b + 1] ?? 0),
+          minZ,
+          maxX,
+          top,
+          maxZ,
+          distance,
+        );
+      } else {
+        rayTopFaceDistanceInto(ray, minX, minZ, maxX, maxZ, top, distance);
+      }
+      const t = distance[0] ?? Number.POSITIVE_INFINITY;
       if (t === Number.POSITIVE_INFINITY || (found && t >= (out[0] ?? 0))) continue;
       out[0] = t;
       out[1] = this.yLdu + this.restTop(boxes[b + 4] ?? 0);
