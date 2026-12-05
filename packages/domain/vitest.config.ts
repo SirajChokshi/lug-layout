@@ -1,3 +1,3 @@
-import { nodeProjectsWithAllocation } from "@brr/config/vitest-preset";
+import { nodePreset } from "@brr/config/vitest-preset";
 
-export default nodeProjectsWithAllocation("domain");
+export default nodePreset;

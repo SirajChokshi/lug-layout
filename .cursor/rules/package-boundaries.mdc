@@ -35,7 +35,7 @@ L0 math
 | tools/e2e | math, schema, catalog, import, client, render, storage, test-fixtures, engine-wasm, inversify, valibot, Playwright, Vitest. A test-tooling composition root like apps/web: builds a `Container` from `mainThreadModules` with only boundary tokens rebound, and passes engine modules as `{ bytes }` from `engineModuleBytes`. Nothing imports it. |
 | engine-wasm | nothing: cargo builds it, and it holds no TypeScript. It sits below every layer, and an access rule keeps it out of the rest: only apps/web, tools/e2e and test-fixtures import it (dependency-cruiser `engine-wasm-only-from-roots-and-fixtures`). |
 | test-fixtures | engine-wasm and Node built-ins. Imported only by tests (as a devDependency) and tools/e2e. |
-| config | Node built-ins and Vitest. Every package's tsconfig extends its presets. Its runtime exports, `vitest-preset` and `allocation`, are imported only by Vitest configs and tests (as a devDependency), never by production code. |
+| config | Node built-ins and Vitest. Every package's tsconfig extends its presets. Its runtime exports, `vitest-preset` and `allocation`, are imported only by Vitest configs, tests and benches (as a devDependency), never by production code. |
 | apps/catalog-api | schema and valibot only (`@brr/config`, wrangler and `@cloudflare/workers-types` as dev tooling). Nothing imports it. |
 | tools/oxlint-plugin | `@oxlint/plugins` only. Loaded by `.oxlintrc.json`, never imported by code. |
 | tools/wasi-test-runner | Node built-ins only (`@brr/config` as dev tooling). Run by `pnpm test:wasm`, never imported by code. |
