@@ -3,6 +3,13 @@ import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
 import { afterAll, expect, it } from "vitest";
 import { EditorCamera } from "../camera/editor-camera.ts";
+import {
+  TWO_FINGER_FROM_NDC_X,
+  TWO_FINGER_FROM_NDC_Y,
+  TWO_FINGER_SPREAD_RATIO,
+  TWO_FINGER_TO_NDC_X,
+  TWO_FINGER_TO_NDC_Y,
+} from "../camera/view-camera.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { EDITOR, HOTBAR, PLAN_SERVICE, SHOWCASE, TRAIN_PLAY } from "../tokens.ts";
 import { InputController } from "./input-controller.ts";
@@ -40,14 +47,15 @@ class TotallingCamera extends EditorCamera {
   panTravel = 0;
   zoom = 1;
 
-  override pan(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void {
+  override twoFingerMove(move: Float64Array): void {
     this.pans++;
-    this.panTravel += Math.abs(toNdcX - fromNdcX) + Math.abs(toNdcY - fromNdcY);
-  }
-
-  override pinch(scaleRatio: number): void {
+    this.panTravel +=
+      Math.abs((move[TWO_FINGER_TO_NDC_X] ?? 0) - (move[TWO_FINGER_FROM_NDC_X] ?? 0)) +
+      Math.abs((move[TWO_FINGER_TO_NDC_Y] ?? 0) - (move[TWO_FINGER_FROM_NDC_Y] ?? 0));
+    const spreadRatio = move[TWO_FINGER_SPREAD_RATIO] ?? 0;
+    if (!(spreadRatio > 0)) return;
     this.pinches++;
-    this.zoom *= scaleRatio;
+    this.zoom *= spreadRatio;
   }
 }
 
