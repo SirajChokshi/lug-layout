@@ -1,4 +1,8 @@
-import { allocationWindows, type AllocationWindows, type HeapAllocation } from "@brr/config/allocation";
+import {
+  allocationWindows,
+  type AllocationWindows,
+  type HeapAllocation,
+} from "@brr/config/allocation";
 import type { WebGPURenderer } from "three/webgpu";
 import { expect, it } from "vitest";
 import {
