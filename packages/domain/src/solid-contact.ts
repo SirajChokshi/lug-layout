@@ -247,30 +247,37 @@ export function boxesCross(
   return true;
 }
 
-function straddles(a: number, b: number, c: number): boolean {
+const distances = new Float64Array(2 * AXES);
+const P_DISTANCES = 0;
+const Q_DISTANCES = AXES;
+
+function straddles(values: Float64Array, at: number): boolean {
+  const a = values[at] ?? 0;
+  const b = values[at + 1] ?? 0;
+  const c = values[at + 2] ?? 0;
   return (a > 0 || b > 0 || c > 0) && (a < 0 || b < 0 || c < 0);
 }
 
 const span = new Float64Array(2);
 const SPAN_LO = 0;
 const SPAN_HI = 1;
+const crossing = new Float64Array(2 * AXES);
+const CROSSING_T = 0;
+const CROSSING_D = AXES;
 
-function crossingSpan(
-  t0: number,
-  t1: number,
-  t2: number,
-  d0: number,
-  d1: number,
-  d2: number,
-): void {
+function crossingSpan(): void {
   span[SPAN_LO] = Number.POSITIVE_INFINITY;
   span[SPAN_HI] = Number.NEGATIVE_INFINITY;
-  spanEdge(t0, d0, t1, d1);
-  spanEdge(t1, d1, t2, d2);
-  spanEdge(t2, d2, t0, d0);
+  spanEdge(0, 1);
+  spanEdge(1, 2);
+  spanEdge(2, 0);
 }
 
-function spanEdge(ta: number, da: number, tb: number, db: number): void {
+function spanEdge(a: number, b: number): void {
+  const ta = crossing[CROSSING_T + a] ?? 0;
+  const da = crossing[CROSSING_D + a] ?? 0;
+  const tb = crossing[CROSSING_T + b] ?? 0;
+  const db = crossing[CROSSING_D + b] ?? 0;
   if (da === 0) {
     span[SPAN_LO] = Math.min(span[SPAN_LO] ?? 0, ta);
     span[SPAN_HI] = Math.max(span[SPAN_HI] ?? 0, ta);
@@ -318,7 +325,10 @@ function trianglesCross(
   const dp0 = nx * (p0x - q0x) + ny * (p0y - q0y) + nz * (p0z - q0z);
   const dp1 = nx * (p1x - q0x) + ny * (p1y - q0y) + nz * (p1z - q0z);
   const dp2 = nx * (p2x - q0x) + ny * (p2y - q0y) + nz * (p2z - q0z);
-  if (!straddles(dp0, dp1, dp2)) return false;
+  distances[P_DISTANCES] = dp0;
+  distances[P_DISTANCES + 1] = dp1;
+  distances[P_DISTANCES + 2] = dp2;
+  if (!straddles(distances, P_DISTANCES)) return false;
   const cx = p1x - p0x;
   const cy = p1y - p0y;
   const cz = p1z - p0z;
@@ -331,28 +341,29 @@ function trianglesCross(
   const dq0 = mx * (q0x - p0x) + my * (q0y - p0y) + mz * (q0z - p0z);
   const dq1 = mx * (q1x - p0x) + my * (q1y - p0y) + mz * (q1z - p0z);
   const dq2 = mx * (q2x - p0x) + my * (q2y - p0y) + mz * (q2z - p0z);
-  if (!straddles(dq0, dq1, dq2)) return false;
+  distances[Q_DISTANCES] = dq0;
+  distances[Q_DISTANCES + 1] = dq1;
+  distances[Q_DISTANCES + 2] = dq2;
+  if (!straddles(distances, Q_DISTANCES)) return false;
   const lx = my * nz - mz * ny;
   const ly = mz * nx - mx * nz;
   const lz = mx * ny - my * nx;
-  crossingSpan(
-    lx * p0x + ly * p0y + lz * p0z,
-    lx * p1x + ly * p1y + lz * p1z,
-    lx * p2x + ly * p2y + lz * p2z,
-    dp0,
-    dp1,
-    dp2,
-  );
+  crossing[CROSSING_T] = lx * p0x + ly * p0y + lz * p0z;
+  crossing[CROSSING_T + 1] = lx * p1x + ly * p1y + lz * p1z;
+  crossing[CROSSING_T + 2] = lx * p2x + ly * p2y + lz * p2z;
+  crossing[CROSSING_D] = dp0;
+  crossing[CROSSING_D + 1] = dp1;
+  crossing[CROSSING_D + 2] = dp2;
+  crossingSpan();
   const pLo = span[SPAN_LO] ?? 0;
   const pHi = span[SPAN_HI] ?? 0;
-  crossingSpan(
-    lx * q0x + ly * q0y + lz * q0z,
-    lx * q1x + ly * q1y + lz * q1z,
-    lx * q2x + ly * q2y + lz * q2z,
-    dq0,
-    dq1,
-    dq2,
-  );
+  crossing[CROSSING_T] = lx * q0x + ly * q0y + lz * q0z;
+  crossing[CROSSING_T + 1] = lx * q1x + ly * q1y + lz * q1z;
+  crossing[CROSSING_T + 2] = lx * q2x + ly * q2y + lz * q2z;
+  crossing[CROSSING_D] = dq0;
+  crossing[CROSSING_D + 1] = dq1;
+  crossing[CROSSING_D + 2] = dq2;
+  crossingSpan();
   return Math.max(pLo, span[SPAN_LO] ?? 0) < Math.min(pHi, span[SPAN_HI] ?? 0);
 }
 

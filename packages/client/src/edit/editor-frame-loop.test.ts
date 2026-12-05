@@ -66,6 +66,7 @@ class RecordingBackend implements ISceneBackend {
   setNoteShapes(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
+  rayThroughNdc(): void {}
   setView(): void {}
   resize(width: number, height: number): void {
     this.resizes.push([width, height]);

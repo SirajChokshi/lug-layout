@@ -8,6 +8,7 @@ import {
   pose16,
   zeta16,
   type Pose16,
+  type Zeta16,
 } from "@brr/math";
 import type { CandidatePoses, LatticePose } from "../connect/candidate-poses.ts";
 import { IntKeyMap, MISSING } from "../connect/int-key-map.ts";
@@ -34,6 +35,17 @@ const POOLED_MEMBER_ENDS = 8;
 const INT32_MIN = -(2 ** 31);
 const INT32_MAX = 2 ** 31 - 1;
 const UINT32_MAX = 2 ** 32 - 1;
+const INT32_MIN_COEFFICIENT = BigInt(INT32_MIN);
+const INT32_MAX_COEFFICIENT = BigInt(INT32_MAX);
+const EXACT_NUMBER_COEFFICIENT = BigInt(Number.MAX_SAFE_INTEGER);
+const WIDE_HEADING_KEY = 2 * COEFFICIENTS;
+const WIDE_Y_KEY = WIDE_HEADING_KEY + 1;
+const WIDE_FRAME_KEY = WIDE_HEADING_KEY + 2;
+const WIDE_KEY_INTS = WIDE_HEADING_KEY + 3;
+const WORD_SPAN = 2 ** 32;
+const NARROW_SLOT = 0;
+const WIDE_SLOT = 1;
+const HUGE_SLOT = 2;
 
 export interface NetworkPieceEnd {
   readonly pose: Pose16;
@@ -123,6 +135,39 @@ export function headingOfTurn(rot: number): number {
   return (((-rot * STEPS_PER_TURN) % ZETA16_ORDER) + ZETA16_ORDER) % ZETA16_ORDER;
 }
 
+interface TurnedHeldEnds {
+  readonly position: Int32Array;
+  readonly heading: Uint8Array;
+  readonly crowded: Uint8Array;
+}
+
+function turnedHeldEnds(ends: ReadonlyArray<NetworkHeldEnd>): TurnedHeldEnds {
+  const position = new Int32Array(QUARTER_TURNS * ends.length * COEFFICIENTS);
+  const heading = new Uint8Array(QUARTER_TURNS * ends.length);
+  for (let rot = 0; rot < QUARTER_TURNS; rot++) {
+    const frame = pose16(ZETA16_ZERO, headingOfTurn(rot));
+    ends.forEach((end, e) => {
+      const turned = composePose16(frame, end.pose);
+      const at = (rot * ends.length + e) * COEFFICIENTS;
+      for (let k = 0; k < COEFFICIENTS; k++) {
+        position[at + k] = coefficientWord(turned.position[k] ?? 0n, "held coefficient");
+      }
+      heading[rot * ends.length + e] = turned.heading;
+    });
+  }
+  const crowded = Uint8Array.from(ends, (end, e) =>
+    ends.some(
+      (other, o) =>
+        o !== e &&
+        other.yPlates === end.yPlates &&
+        other.pose.position.every((coefficient, k) => coefficient === end.pose.position[k]),
+    )
+      ? 1
+      : 0,
+  );
+  return { position, heading, crowded };
+}
+
 export function latticeNetworkFrame(pose: LatticePose): Pose16 | null {
   if (pose.x % STUD_LDU !== 0 || pose.z % STUD_LDU !== 0) return null;
   const position = [...ZETA16_ZERO];
@@ -154,6 +199,28 @@ export function coefficientWord(value: bigint, what: string): number {
   return checkNetworkWord(Number(value), what);
 }
 
+export function poseFitsNetworkWords(pose: Pose16): boolean {
+  for (let k = 0; k < COEFFICIENTS; k++) {
+    const coefficient = pose.position[k] ?? 0n;
+    if (coefficient < INT32_MIN_COEFFICIENT || coefficient > INT32_MAX_COEFFICIENT) return false;
+  }
+  return true;
+}
+
+function poseFitsExactNumbers(pose: Pose16): boolean {
+  for (let k = 0; k < COEFFICIENTS; k++) {
+    const coefficient = pose.position[k] ?? 0n;
+    if (coefficient < -EXACT_NUMBER_COEFFICIENT || coefficient > EXACT_NUMBER_COEFFICIENT) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function hugeKey(position: Zeta16, heading: number, yPlates: number, frame: number): string {
+  return `${position.join(",")};${heading};${yPlates};${frame >>> 0}`;
+}
+
 export class TrackNetwork implements TrackNetworkIndex {
   private readonly index = new IntKeyMap(KEY_INTS);
   private readonly key = new Int32Array(KEY_INTS);
@@ -181,6 +248,16 @@ export class TrackNetwork implements TrackNetworkIndex {
   private heldTurned: Int32Array = new Int32Array(0);
   private heldHeading: Uint8Array = new Uint8Array(0);
   private heldCrowded: Uint8Array = new Uint8Array(0);
+  private readonly turnedHeld = new WeakMap<ReadonlyArray<NetworkHeldEnd>, TurnedHeldEnds>();
+  private slotTier = new Uint8Array(INITIAL_SLOTS);
+  private slotWideAt = new Int32Array(INITIAL_SLOTS);
+  private readonly wideIndex = new IntKeyMap(WIDE_KEY_INTS);
+  private readonly wideKey = new Int32Array(WIDE_KEY_INTS);
+  private readonly wideQuery = new Float64Array(COEFFICIENTS);
+  private wideValues = new Float64Array(0);
+  private wideSlots = 0;
+  private readonly hugeIndex = new Map<string, number>();
+  private readonly hugePositions: Zeta16[] = [];
 
   get current(): TrackNetworkIndex {
     return this;
@@ -200,6 +277,10 @@ export class TrackNetwork implements TrackNetworkIndex {
     this.memberSlotsUsed = 0;
     this.freeMembers.fill(NONE);
     this.memberTotal = 0;
+    this.wideIndex.clear();
+    this.wideSlots = 0;
+    this.hugeIndex.clear();
+    this.hugePositions.length = 0;
   }
 
   insert(member: NetworkMember): void {
@@ -215,8 +296,7 @@ export class TrackNetwork implements TrackNetworkIndex {
     const poses = memberEnds(member);
     const record = this.memberRecord(poses.length);
     poses.forEach((pose, end) => {
-      this.writeKey(pose, yPlates + (member.ends[end]?.risePlates ?? 0), frame);
-      const slot = this.slot();
+      const slot = this.endSlot(pose, yPlates + (member.ends[end]?.risePlates ?? 0), frame);
       const holder = this.allocate();
       this.holderOwner[holder] = owner | 0;
       this.holderPiece[holder] = piece;
@@ -288,30 +368,15 @@ export class TrackNetwork implements TrackNetworkIndex {
   }
 
   hold(ends: ReadonlyArray<NetworkHeldEnd>): void {
-    this.heldEnds = ends;
-    this.heldTurned = new Int32Array(QUARTER_TURNS * ends.length * COEFFICIENTS);
-    this.heldHeading = new Uint8Array(QUARTER_TURNS * ends.length);
-    for (let rot = 0; rot < QUARTER_TURNS; rot++) {
-      const frame = pose16(ZETA16_ZERO, headingOfTurn(rot));
-      ends.forEach((end, e) => {
-        const turned = composePose16(frame, end.pose);
-        const at = (rot * ends.length + e) * COEFFICIENTS;
-        for (let k = 0; k < COEFFICIENTS; k++) {
-          this.heldTurned[at + k] = coefficientWord(turned.position[k] ?? 0n, "held coefficient");
-        }
-        this.heldHeading[rot * ends.length + e] = turned.heading;
-      });
+    let turned = this.turnedHeld.get(ends);
+    if (!turned) {
+      turned = turnedHeldEnds(ends);
+      this.turnedHeld.set(ends, turned);
     }
-    this.heldCrowded = Uint8Array.from(ends, (end, e) =>
-      ends.some(
-        (other, o) =>
-          o !== e &&
-          other.yPlates === end.yPlates &&
-          other.pose.position.every((coefficient, k) => coefficient === end.pose.position[k]),
-      )
-        ? 1
-        : 0,
-    );
+    this.heldEnds = ends;
+    this.heldTurned = turned.position;
+    this.heldHeading = turned.heading;
+    this.heldCrowded = turned.crowded;
   }
 
   propose(window: NetworkWindow, except: number, out: CandidatePoses): void {
@@ -427,9 +492,7 @@ export class TrackNetwork implements TrackNetworkIndex {
   partner(owner: number, piece: number, end: number): NetworkEndRef | null {
     const slot = this.slotOf(owner, piece, end);
     if (slot === NONE || !this.joined(slot, NO_EXCEPT)) return null;
-    this.copySlotKey(slot);
-    this.key[HEADING_KEY] = ((this.key[HEADING_KEY] ?? 0) + HALF_TURN_16) % ZETA16_ORDER;
-    const across = this.index.get(this.key);
+    const across = this.acrossSlot(slot);
     const h = across === MISSING ? NONE : (this.slotHead[across] ?? NONE);
     if (h === NONE) return null;
     return {
@@ -443,10 +506,8 @@ export class TrackNetwork implements TrackNetworkIndex {
     const slot = this.slotOf(owner, piece, end);
     if (slot === NONE) return [];
     const holders: NetworkEndRef[] = [];
-    this.copySlotKey(slot);
     for (let heading = 0; heading < ZETA16_ORDER; heading++) {
-      this.key[HEADING_KEY] = heading;
-      const at = this.index.get(this.key);
+      const at = this.slotAtHeading(slot, heading);
       if (at === MISSING) continue;
       for (let h = this.slotHead[at] ?? NONE; h !== NONE; h = this.holderNext[h] ?? NONE) {
         holders.push({
@@ -469,7 +530,9 @@ export class TrackNetwork implements TrackNetworkIndex {
     const end = this.heldEnds[e];
     if (!end || pose.x % STUD_LDU !== 0 || pose.z % STUD_LDU !== 0 || this.heldCrowded[e] === 1)
       return NONE;
-    this.writeHeldKey(e, pose, end.yPlates + pose.yPlates);
+    if (!this.writeHeldKey(e, pose, end.yPlates + pose.yPlates)) {
+      return this.wideJoinable(e, pose, end.yPlates + pose.yPlates, except);
+    }
     if (this.pointLive(except) !== 1) return NONE;
     this.key[HEADING_KEY] = ((this.key[HEADING_KEY] ?? 0) + HALF_TURN_16) % ZETA16_ORDER;
     const across = this.index.get(this.key);
@@ -478,10 +541,78 @@ export class TrackNetwork implements TrackNetworkIndex {
 
   private joined(slot: number, except: number): boolean {
     if (this.liveExcept(slot, except) !== 1) return false;
+    if (this.slotTier[slot] !== NARROW_SLOT) {
+      if (this.slotPointLive(slot, except) !== 2) return false;
+      const across = this.acrossSlot(slot);
+      return across !== MISSING && this.liveExcept(across, except) === 1;
+    }
     this.copySlotKey(slot);
     if (this.pointLive(except) !== 2) return false;
     this.key[HEADING_KEY] = ((this.key[HEADING_KEY] ?? 0) + HALF_TURN_16) % ZETA16_ORDER;
     return this.liveAt(except) === 1;
+  }
+
+  private wideJoinable(e: number, pose: LatticePose, yPlates: number, except: number): number {
+    const ends = this.heldEnds.length;
+    const rot = ((pose.rot % QUARTER_TURNS) + QUARTER_TURNS) % QUARTER_TURNS;
+    const turned = (rot * ends + e) * COEFFICIENTS;
+    const real = (this.heldTurned[turned + REAL_AXIS] ?? 0) + pose.x / STUD_LDU;
+    const quarter = (this.heldTurned[turned + QUARTER_AXIS] ?? 0) + pose.z / STUD_LDU;
+    if (!Number.isSafeInteger(real) || !Number.isSafeInteger(quarter)) {
+      throw new RangeError(`held track end ${real}, ${quarter} is not an exact number of studs`);
+    }
+    for (let k = 0; k < COEFFICIENTS; k++) this.wideQuery[k] = this.heldTurned[turned + k] ?? 0;
+    this.wideQuery[REAL_AXIS] = real;
+    this.wideQuery[QUARTER_AXIS] = quarter;
+    const heading = this.heldHeading[rot * ends + e] ?? 0;
+    this.writeWideKey(this.wideQuery, heading, yPlates, WORLD_NETWORK_FRAME);
+    let live = 0;
+    for (let h = 0; h < ZETA16_ORDER; h++) {
+      this.wideKey[WIDE_HEADING_KEY] = h;
+      const at = this.wideIndex.get(this.wideKey);
+      if (at !== MISSING) live += this.liveExcept(at, except);
+    }
+    if (live !== 1) return NONE;
+    this.wideKey[WIDE_HEADING_KEY] = (heading + HALF_TURN_16) % ZETA16_ORDER;
+    const across = this.wideIndex.get(this.wideKey);
+    return across === MISSING || this.liveExcept(across, except) !== 1 ? NONE : across;
+  }
+
+  private slotPointLive(slot: number, except: number): number {
+    let live = 0;
+    for (let heading = 0; heading < ZETA16_ORDER; heading++) {
+      const at = this.slotAtHeading(slot, heading);
+      if (at !== MISSING) live += this.liveExcept(at, except);
+    }
+    return live;
+  }
+
+  private acrossSlot(slot: number): number {
+    return this.slotAtHeading(slot, ((this.slotHeading[slot] ?? 0) + HALF_TURN_16) % ZETA16_ORDER);
+  }
+
+  private slotAtHeading(slot: number, heading: number): number {
+    const yPlates = this.slotY[slot] ?? 0;
+    const frame = this.slotFrame[slot] ?? 0;
+    const at = this.slotWideAt[slot] ?? 0;
+    switch (this.slotTier[slot]) {
+      case WIDE_SLOT:
+        for (let k = 0; k < COEFFICIENTS; k++) {
+          this.wideQuery[k] = this.wideValues[at * COEFFICIENTS + k] ?? 0;
+        }
+        this.writeWideKey(this.wideQuery, heading, yPlates, frame);
+        return this.wideIndex.get(this.wideKey);
+      case HUGE_SLOT:
+        return (
+          this.hugeIndex.get(
+            hugeKey(this.hugePositions[at] ?? ZETA16_ZERO, heading, yPlates, frame),
+          ) ?? MISSING
+        );
+      default:
+        this.copySlotKey(slot);
+        this.key[HEADING_KEY] = heading;
+        return this.index.get(this.key);
+    }
   }
 
   private slotOpen(slot: number, except: number): boolean {
@@ -523,22 +654,39 @@ export class TrackNetwork implements TrackNetworkIndex {
     return true;
   }
 
-  private writeHeldKey(e: number, pose: LatticePose, yPlates: number): void {
+  private writeHeldKey(e: number, pose: LatticePose, yPlates: number): boolean {
     const ends = this.heldEnds.length;
     const rot = ((pose.rot % QUARTER_TURNS) + QUARTER_TURNS) % QUARTER_TURNS;
     const turned = (rot * ends + e) * COEFFICIENTS;
+    const real = (this.heldTurned[turned + REAL_AXIS] ?? 0) + pose.x / STUD_LDU;
+    const quarter = (this.heldTurned[turned + QUARTER_AXIS] ?? 0) + pose.z / STUD_LDU;
+    if (real < INT32_MIN || real > INT32_MAX || quarter < INT32_MIN || quarter > INT32_MAX) {
+      return false;
+    }
     for (let k = 0; k < COEFFICIENTS; k++) this.key[k] = this.heldTurned[turned + k] ?? 0;
-    this.key[REAL_AXIS] = checkNetworkWord(
-      (this.key[REAL_AXIS] ?? 0) + pose.x / STUD_LDU,
-      "track end coefficient",
-    );
-    this.key[QUARTER_AXIS] = checkNetworkWord(
-      (this.key[QUARTER_AXIS] ?? 0) + pose.z / STUD_LDU,
-      "track end coefficient",
-    );
+    this.key[REAL_AXIS] = real;
+    this.key[QUARTER_AXIS] = quarter;
     this.key[HEADING_KEY] = this.heldHeading[rot * ends + e] ?? 0;
     this.key[Y_KEY] = yPlates;
     this.key[FRAME_KEY] = WORLD_NETWORK_FRAME;
+    return true;
+  }
+
+  private writeWideKey(
+    values: Float64Array,
+    heading: number,
+    yPlates: number,
+    frame: number,
+  ): void {
+    for (let k = 0; k < COEFFICIENTS; k++) {
+      const value = values[k] ?? 0;
+      const high = Math.floor(value / WORD_SPAN);
+      this.wideKey[2 * k] = high;
+      this.wideKey[2 * k + 1] = value - high * WORD_SPAN;
+    }
+    this.wideKey[WIDE_HEADING_KEY] = heading;
+    this.wideKey[WIDE_Y_KEY] = yPlates;
+    this.wideKey[WIDE_FRAME_KEY] = frame | 0;
   }
 
   private writeKey(pose: Pose16, yPlates: number, frame: number): void {
@@ -558,11 +706,64 @@ export class TrackNetwork implements TrackNetworkIndex {
     this.key[FRAME_KEY] = (this.slotFrame[slot] ?? 0) | 0;
   }
 
+  private endSlot(pose: Pose16, yPlates: number, frame: number): number {
+    if (poseFitsNetworkWords(pose)) {
+      this.writeKey(pose, yPlates, frame);
+      return this.slot();
+    }
+    return poseFitsExactNumbers(pose)
+      ? this.wideSlot(pose, yPlates, frame)
+      : this.hugeSlot(pose, yPlates, frame);
+  }
+
+  private wideSlot(pose: Pose16, yPlates: number, frame: number): number {
+    for (let k = 0; k < COEFFICIENTS; k++) this.wideQuery[k] = Number(pose.position[k] ?? 0n);
+    this.writeWideKey(this.wideQuery, pose.heading, yPlates, frame);
+    const known = this.wideIndex.get(this.wideKey);
+    if (known !== MISSING) return known;
+    const slot = this.tieredSlot(pose.heading, yPlates, frame, WIDE_SLOT);
+    const at = this.wideSlots++;
+    if (this.wideSlots * COEFFICIENTS > this.wideValues.length) {
+      this.wideValues = grown(
+        this.wideValues,
+        new Float64Array(Math.max(INITIAL_SLOTS, 2 * this.wideSlots) * COEFFICIENTS),
+      );
+    }
+    this.wideValues.set(this.wideQuery, at * COEFFICIENTS);
+    this.slotWideAt[slot] = at;
+    this.wideIndex.set(this.wideKey, slot);
+    return slot;
+  }
+
+  private hugeSlot(pose: Pose16, yPlates: number, frame: number): number {
+    const key = hugeKey(pose.position, pose.heading, yPlates, frame);
+    const known = this.hugeIndex.get(key);
+    if (known !== undefined) return known;
+    const slot = this.tieredSlot(pose.heading, yPlates, frame, HUGE_SLOT);
+    this.slotWideAt[slot] = this.hugePositions.length;
+    this.hugePositions.push(pose.position);
+    this.hugeIndex.set(key, slot);
+    return slot;
+  }
+
+  private tieredSlot(heading: number, yPlates: number, frame: number, tier: number): number {
+    if (this.slots === this.slotCount.length) this.growSlots();
+    const slot = this.slots++;
+    this.slotHeading[slot] = heading;
+    this.slotY[slot] = yPlates;
+    this.slotFrame[slot] = frame >>> 0;
+    this.slotCount[slot] = 0;
+    this.slotHead[slot] = NONE;
+    this.slotTier[slot] = tier;
+    return slot;
+  }
+
   private slot(): number {
     const known = this.index.get(this.key);
     if (known !== MISSING) return known;
     if (this.slots === this.slotCount.length) this.growSlots();
     const slot = this.slots++;
+    this.slotTier[slot] = NARROW_SLOT;
     this.slotPosition.set(this.key.subarray(0, COEFFICIENTS), slot * COEFFICIENTS);
     this.slotHeading[slot] = this.key[HEADING_KEY] ?? 0;
     this.slotY[slot] = this.key[Y_KEY] ?? 0;
@@ -619,10 +820,12 @@ export class TrackNetwork implements TrackNetworkIndex {
     this.slotFrame = grown(this.slotFrame, new Uint32Array(capacity));
     this.slotCount = grown(this.slotCount, new Int32Array(capacity));
     this.slotHead = grown(this.slotHead, new Int32Array(capacity).fill(NONE));
+    this.slotTier = grown(this.slotTier, new Uint8Array(capacity));
+    this.slotWideAt = grown(this.slotWideAt, new Int32Array(capacity));
   }
 }
 
-function grown<T extends Int32Array | Uint32Array | Uint8Array>(from: T, to: T): T {
+function grown<T extends Int32Array | Uint32Array | Uint8Array | Float64Array>(from: T, to: T): T {
   to.set(from);
   return to;
 }
