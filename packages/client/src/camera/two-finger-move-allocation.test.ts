@@ -21,8 +21,8 @@ const SLIDE_PX = 6;
 const ROOMS = 12;
 const ROOM_MM = 2400;
 const ROOM_SPACING_CHUNKS = 6;
-const WARM_UP_MOVES = 20_480;
 const WINDOW_MOVES = 8_192;
+const WARM_UP_WINDOWS = 3;
 const SETTLED_WINDOWS = 5;
 const MAX_WINDOWS = 40;
 
@@ -92,9 +92,9 @@ function bracket(collect: NodeJS.GCFunction, run: () => void): Window {
 
 function nothing(): void {}
 
-function windowOf(collect: NodeJS.GCFunction, gesture: (moves: number) => void): Window {
+function windowOf(collect: NodeJS.GCFunction, window: () => void): Window {
   const empty = bracket(collect, nothing);
-  const full = bracket(collect, () => gesture(WINDOW_MOVES));
+  const full = bracket(collect, window);
   return {
     young: full.young - empty.young,
     old: full.old - empty.old,
@@ -106,15 +106,12 @@ function sameWindow(a: Window, b: Window): boolean {
   return a.young === b.young && a.old === b.old && a.collections === b.collections;
 }
 
-function settledWindows(
-  collect: NodeJS.GCFunction,
-  gesture: (moves: number) => void,
-): ReadonlyArray<Window> {
-  gesture(WARM_UP_MOVES);
+function settledWindows(collect: NodeJS.GCFunction, window: () => void): ReadonlyArray<Window> {
+  for (let warmUp = 0; warmUp < WARM_UP_WINDOWS; warmUp++) window();
   const readings: string[] = [];
   let run: Window[] = [];
-  for (let window = 0; window < MAX_WINDOWS; window++) {
-    const reading = windowOf(collect, gesture);
+  for (let measured = 0; measured < MAX_WINDOWS; measured++) {
+    const reading = windowOf(collect, window);
     readings.push(`${reading.young}/${reading.old}/${reading.collections}`);
     const last = run.at(-1);
     run = last && sameWindow(last, reading) ? [...run, reading] : [reading];
@@ -161,8 +158,8 @@ it("moves the view with two fingers without allocating once warm, with V8 inlini
   touch.move(FIRST_SPREAD);
   touch.move(SECOND_SPREAD);
   const spread = camera.savedView();
-  const windows = settledWindows(collect, (moves) => {
-    for (let move = 0; move < moves; move += 4) {
+  const windows = settledWindows(collect, () => {
+    for (let move = 0; move < WINDOW_MOVES; move += 4) {
       touch.move(FIRST_LANDED);
       touch.move(SECOND_LANDED);
       touch.move(FIRST_SPREAD);
