@@ -3,11 +3,16 @@ mod common;
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "wasi"))]
+use std::sync::mpsc;
+#[cfg(not(target_os = "wasi"))]
+use std::thread;
+use std::time::Duration;
 
 use brick_compile::connect::{
-    mating_faces, Caps, Connector, ConnectorExtractor, Gender, InferredFeatures, Issue, Mate,
-    MatingFace, PrimitiveConnectors, PrimitiveTable, Section, SectionShape, SectionVocabulary,
-    ShadowSnaps, Shape, SnapShape, Source,
+    mating_faces, Caps, Connector, ConnectorExtractor, Extraction, Gender, InferredFeatures, Issue,
+    Mate, MatingFace, PrimitiveConnectors, PrimitiveTable, Section, SectionShape,
+    SectionVocabulary, ShadowSnaps, Shape, SnapShape, Source, Status, Uninferred,
 };
 use brick_compile::library::{resolve_reference, Lod};
 use brick_compile::model::bake_model;
@@ -75,7 +80,7 @@ fn round(radius: f64, length: f64) -> Section {
     }
 }
 
-type Hole = ([f64; 3], Source, Caps, Vec<Section>);
+type Hole = ([f64; 3], Source, Status, Caps, Vec<Section>);
 
 fn pin_holes(connectors: &[Connector]) -> Vec<Hole> {
     let mut holes: Vec<Hole> = connectors
@@ -88,7 +93,13 @@ fn pin_holes(connectors: &[Connector]) -> Vec<Hole> {
                 ..
             } if sections.first().is_some_and(|s| s.radius == 8.0) => {
                 let m = &c.placement.m;
-                Some(([m[3], m[7], m[11]], c.source, *caps, sections.clone()))
+                Some((
+                    [m[3], m[7], m[11]],
+                    c.source,
+                    c.status,
+                    *caps,
+                    sections.clone(),
+                ))
             }
             _ => None,
         })
@@ -107,20 +118,32 @@ fn refused_mouths(issues: &[Issue]) -> Vec<[f64; 3]> {
         .collect()
 }
 
-type ForkCase = (&'static str, String, Vec<Hole>, Vec<[f64; 3]>);
-
-#[test]
-fn paired_hole_ends_read_their_bores_from_the_cylinders_drawn_and_the_geometry_past_them() {
-    let fork = format!(
-        "0 A user's fork: two peg hole ends facing each other, each bore drawn 6 deep\n\
+fn fork(near_bore: f64) -> String {
+    format!(
+        "0 A user's fork: two peg hole ends facing each other, each bore drawn short of the other\n\
          0 BFC CERTIFY CCW\n\
          1 16 0 0 -18 {TOWARD_PLUS_Z} peghole.dat\n\
          1 16 0 0 18 {TOWARD_MINUS_Z} peghole.dat\n\
          0 BFC INVERTNEXT\n\
-         1 16 0 0 -16 {SIX_ALONG_PLUS_Z} 4-4cyli.dat\n\
+         1 16 0 0 -16 6 0 0 0 0 -6 0 {near_bore} 0 4-4cyli.dat\n\
          0 BFC INVERTNEXT\n\
          1 16 0 0 10 {SIX_ALONG_PLUS_Z} 4-4cyli.dat\n"
-    );
+    )
+}
+
+fn extract(part: String) -> Extraction {
+    let mut files = fixture_library().0;
+    files.insert("parts/fork.dat".to_string(), part);
+    let library = MemoryLibrary(files);
+    let shadow = restored_library("ldcad-shadow-bundle");
+    extractor(&library, &shadow).extract("parts/fork.dat")
+}
+
+type ForkCase = (&'static str, String, Vec<Hole>, Vec<[f64; 3]>);
+
+#[test]
+fn paired_hole_ends_read_their_bores_from_the_cylinders_drawn_and_the_geometry_past_them() {
+    let drawn = fork(6.0);
     let floors_at = |z: f64| {
         format!(
             "1 16 0 0 {} {SIX_ALONG_PLUS_Z} 4-4disc.dat\n1 16 0 0 {z} {SIX_ALONG_MINUS_Z} 4-4disc.dat\n",
@@ -133,31 +156,55 @@ fn paired_hole_ends_read_their_bores_from_the_cylinders_drawn_and_the_geometry_p
     let wall_off_the_grid = "4 16 -10 -10 0.03 10 -10 0.03 10 10 0.03 -10 10 0.03\n";
     let split = |caps: Caps, sections: Vec<Section>| -> Vec<Hole> {
         [-18.0, 18.0]
-            .map(|z| ([0.0, 0.0, z], Source::Inferred, caps, sections.clone()))
+            .map(|z| {
+                (
+                    [0.0, 0.0, z],
+                    Source::Inferred,
+                    Status::Unverified,
+                    caps,
+                    sections.clone(),
+                )
+            })
             .to_vec()
     };
-    let cases: [ForkCase; 6] = [
+    let through = |status: Status, bore: Vec<Section>| -> Vec<Hole> {
+        let sections = [vec![round(8.0, 2.0)], bore, vec![round(8.0, 2.0)]].concat();
+        vec![(
+            [0.0, 0.0, 0.0],
+            Source::Primitive,
+            status,
+            Caps::None,
+            sections,
+        )]
+    };
+    let bore_all_the_way = "0 BFC INVERTNEXT\n1 16 0 0 -10 6 0 0 0 0 -6 0 20 0 4-4cyli.dat\n";
+    let ends_only = format!(
+        "0 BFC CERTIFY CCW\n\
+         1 16 0 0 -18 {TOWARD_PLUS_Z} peghole.dat\n\
+         1 16 0 0 18 {TOWARD_MINUS_Z} peghole.dat\n"
+    );
+    let cases: [ForkCase; 9] = [
         (
             "open into a free gap",
-            fork.clone(),
+            drawn.clone(),
             split(Caps::None, vec![round(8.0, 2.0), round(6.0, 6.0)]),
             Vec::new(),
         ),
         (
             "closed by a floor where each bore stops",
-            fork.clone() + &floors_at(10.0),
+            drawn.clone() + &floors_at(10.0),
             split(Caps::One, vec![round(8.0, 2.0), round(6.0, 6.0)]),
             Vec::new(),
         ),
         (
             "closed by a floor 2 past where each bore stops",
-            fork.clone() + &floors_at(8.0),
+            drawn.clone() + &floors_at(8.0),
             split(Caps::One, vec![round(8.0, 2.0), round(6.0, 8.0)]),
             Vec::new(),
         ),
         (
             "open past a counterbore drawn on each inner end",
-            fork.clone() + &counterbore(-10.0, 2.0) + &counterbore(8.0, 2.0),
+            drawn.clone() + &counterbore(-10.0, 2.0) + &counterbore(8.0, 2.0),
             split(
                 Caps::None,
                 vec![round(8.0, 2.0), round(6.0, 6.0), round(8.0, 2.0)],
@@ -165,38 +212,112 @@ fn paired_hole_ends_read_their_bores_from_the_cylinders_drawn_and_the_geometry_p
             Vec::new(),
         ),
         (
-            "one through hole where a wider middle is drawn all the way",
-            fork.clone() + &counterbore(-10.0, 20.0),
-            vec![(
-                [0.0, 0.0, 0.0],
-                Source::Primitive,
-                Caps::None,
-                vec![
-                    round(8.0, 2.0),
-                    round(6.0, 6.0),
-                    round(8.0, 20.0),
-                    round(6.0, 6.0),
-                    round(8.0, 2.0),
-                ],
-            )],
+            "one verified through hole where the bore is drawn at R 6 all the way",
+            drawn.clone() + bore_all_the_way,
+            through(Status::Verified, vec![round(6.0, 32.0)]),
             Vec::new(),
         ),
         (
+            "one unverified through hole where a wider middle is drawn all the way",
+            drawn.clone() + &counterbore(-10.0, 20.0),
+            through(
+                Status::Unverified,
+                vec![round(6.0, 6.0), round(8.0, 20.0), round(6.0, 6.0)],
+            ),
+            Vec::new(),
+        ),
+        (
+            "refused where a wider middle is drawn off the 1/16-LDU grid",
+            fork(6.03) + &counterbore(-9.97, 19.97),
+            Vec::new(),
+            vec![[0.0, 0.0, -18.0]],
+        ),
+        (
+            "refused where only the counterbore radius is drawn between the ends",
+            ends_only.clone() + &counterbore(-16.0, 32.0),
+            Vec::new(),
+            vec![[0.0, 0.0, -18.0]],
+        ),
+        (
             "closed off the 1/16-LDU grid",
-            fork.clone() + wall_off_the_grid,
+            drawn.clone() + wall_off_the_grid,
             Vec::new(),
             vec![[0.0, 0.0, -18.0], [0.0, 0.0, 18.0]],
         ),
     ];
-    let shadow = restored_library("ldcad-shadow-bundle");
     for (name, part, holes, refused) in cases {
-        let mut files = fixture_library().0;
-        files.insert("parts/fork.dat".to_string(), part);
-        let library = MemoryLibrary(files);
-        let extraction = extractor(&library, &shadow).extract("parts/fork.dat");
+        let extraction = extract(part);
         assert_eq!(pin_holes(&extraction.connectors), holes, "{name}");
         assert_eq!(refused_mouths(&extraction.issues), refused, "{name}");
     }
+}
+
+#[test]
+fn a_split_hole_whose_drawn_bore_is_off_the_1_16_grid_is_reported_not_published() {
+    let extraction = extract(fork(6.03));
+    assert_eq!(
+        pin_holes(&extraction.connectors),
+        vec![(
+            [0.0, 0.0, -18.0],
+            Source::Inferred,
+            Status::Unverified,
+            Caps::None,
+            vec![round(8.0, 2.0), round(6.0, 6.0)],
+        )]
+    );
+    let unidentified: Vec<(f64, f64)> = extraction
+        .issues
+        .iter()
+        .filter_map(|issue| match issue {
+            Issue::Uninferred {
+                reason: Uninferred::UnidentifiedSize { size, length },
+                ..
+            } => Some((*size, *length)),
+            _ => None,
+        })
+        .collect();
+    let [(size, length)] = unidentified[..] else {
+        panic!("exactly one unidentified section: {unidentified:?}");
+    };
+    assert_eq!(size, 6.0);
+    assert!((length - 6.03).abs() < 1e-9, "{length}");
+}
+
+#[cfg(not(target_os = "wasi"))]
+fn within<T: Send + 'static>(limit: Duration, run: impl FnOnce() -> T + Send + 'static) -> T {
+    let (sent, received) = mpsc::channel();
+    thread::spawn(move || sent.send(run()));
+    received
+        .recv_timeout(limit)
+        .unwrap_or_else(|_| panic!("returns within {limit:?}"))
+}
+
+#[cfg(target_os = "wasi")]
+fn within<T>(_limit: Duration, run: impl FnOnce() -> T) -> T {
+    run()
+}
+
+#[test]
+fn a_counterbore_cylinder_clipped_to_a_sliver_still_returns_promptly() {
+    let sliver = format!(
+        "0 A user's part: a full R 8 cylinder that reaches 0.0005 past one counterbore\n\
+         0 BFC CERTIFY CCW\n\
+         1 16 0 0 -18 {TOWARD_PLUS_Z} peghole.dat\n\
+         1 16 0 0 18 {TOWARD_MINUS_Z} peghole.dat\n\
+         0 BFC INVERTNEXT\n\
+         1 16 0 0 10 {SIX_ALONG_PLUS_Z} 4-4cyli.dat\n\
+         0 BFC INVERTNEXT\n\
+         1 16 0 0 -20 8 0 0 0 0 -8 0 4.0005 0 4-4cyli.dat\n"
+    );
+    let (holes, refused) = within(Duration::from_secs(10), move || {
+        let extraction = extract(sliver);
+        (
+            pin_holes(&extraction.connectors),
+            refused_mouths(&extraction.issues),
+        )
+    });
+    assert!(holes.is_empty());
+    assert_eq!(refused, [[0.0, 0.0, -18.0]]);
 }
 
 type FaceKey = ([Option<i64>; 3], [i64; 3], Vec<(i64, i64)>, u8);

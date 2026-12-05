@@ -8,6 +8,7 @@ use crate::library::{resolve_reference, Library, Lod};
 use crate::malformed::{non_finite, record, unplaceable, Malformation, MalformedGeometry};
 use crate::pieces::{PieceMap, PieceNumbering};
 use brick_math::affine::{Affine, Vec3};
+use brick_math::identify::sixteenth;
 
 use super::meta::{parse_metas, Meta};
 use super::{
@@ -213,9 +214,14 @@ fn through(a: &PlacedEnd, b: &PlacedEnd, bore: Vec<Section>, pieces: &PieceMap) 
             x[0], -along[0], -z[0], x[1], -along[1], -z[1], x[2], -along[2], -z[2],
         ],
     );
+    let status = if bore.iter().all(|s| s.radius == a.end.bore_radius) {
+        Status::Verified
+    } else {
+        Status::Unverified
+    };
     Connector {
         source: Source::Primitive,
-        status: Status::Verified,
+        status,
         id: None,
         group: None,
         shape: Shape::Cylinder {
@@ -318,18 +324,20 @@ struct Run {
 fn chained(runs: &[Run], from: f64, forward: bool) -> (Vec<Section>, f64, usize) {
     let mut sections: Vec<Section> = Vec::new();
     let mut reached = from;
-    let mut used = 0;
+    let mut used = vec![false; runs.len()];
     loop {
-        let mut next = runs.iter().filter(|run| {
-            if forward {
-                (run.low - reached).abs() <= COAXIAL_LDU
-            } else {
-                (run.high - reached).abs() <= COAXIAL_LDU
-            }
+        let mut next = runs.iter().enumerate().filter(|(k, run)| {
+            !used[*k]
+                && if forward {
+                    (run.low - reached).abs() <= COAXIAL_LDU
+                } else {
+                    (run.high - reached).abs() <= COAXIAL_LDU
+                }
         });
-        let (Some(run), None) = (next.next(), next.next()) else {
+        let (Some((k, run)), None) = (next.next(), next.next()) else {
             break;
         };
+        used[k] = true;
         sections.push(Section {
             shape: SectionShape::Round,
             radius: run.radius,
@@ -340,9 +348,12 @@ fn chained(runs: &[Run], from: f64, forward: bool) -> (Vec<Section>, f64, usize)
             },
         });
         reached = if forward { run.high } else { run.low };
-        used += 1;
     }
-    (sections, reached, used)
+    (
+        sections,
+        reached,
+        used.iter().filter(|&&taken| taken).count(),
+    )
 }
 
 struct Stop {
@@ -386,15 +397,25 @@ fn bore(a: &PlacedEnd, b: &PlacedEnd, walls: Walls) -> Bore {
         .chain(tagged(counterbores, a.end.counterbore_radius))
         .collect();
     runs.sort_by(|p, q| p.low.total_cmp(&q.low));
+    let bored = |sections: &[Section]| sections.iter().any(|s| s.radius == a.end.bore_radius);
     let (mut a_sections, a_reach, a_used) = chained(&runs, from, true);
     if a_reach >= to - COAXIAL_LDU && a_used == runs.len() {
         if let Some(last) = a_sections.last_mut() {
             last.length += to - a_reach;
         }
-        return Bore::Drawn(a_sections);
+        for section in &mut a_sections {
+            match sixteenth(section.length) {
+                Some(length) => section.length = length,
+                None => return Bore::Undrawn,
+            }
+        }
+        return if bored(&a_sections) {
+            Bore::Drawn(a_sections)
+        } else {
+            Bore::Undrawn
+        };
     }
     let (b_sections, b_reach, b_used) = chained(&runs, to, false);
-    let bored = |sections: &[Section]| sections.iter().any(|s| s.radius == a.end.bore_radius);
     if a_used + b_used != runs.len()
         || a_reach >= b_reach - COAXIAL_LDU
         || !bored(&a_sections)
@@ -534,28 +555,6 @@ impl SplitHole {
             })
             .chain(stop.sections),
         );
-        let raw = Connector {
-            source: Source::Primitive,
-            status: Status::Verified,
-            id: None,
-            group: None,
-            shape: Shape::Cylinder {
-                gender: Gender::Female,
-                sections: sections.clone(),
-                caps: Caps::None,
-                center: false,
-                slide: true,
-                scaling: Scaling::Fixed,
-            },
-            placement: Affine::from_ldraw(
-                mouth,
-                [
-                    x[0], -along[0], -z[0], x[1], -along[1], -z[1], x[2], -along[2], -z[2],
-                ],
-            ),
-            grid: None,
-            pieces: vec![pieces.piece(&end.trail)],
-        };
         SplitHole {
             primitive: end.primitive.clone(),
             mouth,
@@ -569,7 +568,12 @@ impl SplitHole {
                 length: 0.0,
             },
             sections,
-            placement: finished(&raw, &mut Vec::new()).placement,
+            placement: Affine::from_ldraw(
+                mouth,
+                [
+                    x[0], -along[0], -z[0], x[1], -along[1], -z[1], x[2], -along[2], -z[2],
+                ],
+            ),
             piece: pieces.piece(&end.trail),
         }
     }

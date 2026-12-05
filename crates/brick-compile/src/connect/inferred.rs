@@ -682,14 +682,38 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 .as_ref()
                 .and_then(|solid| inner_end(solid, &hole))
             {
-                Some(end) => self.keep(hole.with_inner_end(end), None, &mut inference),
+                Some(end) => self.identified(hole.with_inner_end(end), &mut inference),
                 None => inference.issues.push(Issue::UndrawnHoleInterior {
                     primitive: hole.primitive,
                     origin: hole.mouth,
                 }),
             }
         }
+        let kept = std::mem::take(&mut inference.connectors);
+        inference.connectors = kept
+            .iter()
+            .map(|connector| finished(connector, &mut inference.issues))
+            .collect();
+        let refused = std::mem::take(&mut inference.off_lattice);
+        inference.off_lattice = refused
+            .iter()
+            .map(|connector| finished(connector, &mut inference.issues))
+            .collect();
         inference
+    }
+
+    fn identified(&self, connector: Connector, inference: &mut Inference) {
+        let mut shape = connector.shape.clone();
+        if let Shape::Cylinder { sections, .. } = &mut shape {
+            for section in sections.iter_mut() {
+                let Some(length) = self.vocabulary.length(section.shape, section.length) else {
+                    let (size, length) = (section.radius, section.length);
+                    return self.unidentified(connector, size, length, inference);
+                };
+                section.length = length;
+            }
+        }
+        self.keep(Connector { shape, ..connector }, None, inference);
     }
 
     pub fn infer(&mut self, path: &str) -> Inference {
