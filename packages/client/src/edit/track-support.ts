@@ -8,9 +8,11 @@ import {
   type TrackClearance,
 } from "@brr/domain";
 import {
-  PLATE_LDU,
+  PLATE_SIXTEENTHS,
   QUARTER_TURN_16,
+  SIXTEENTHS_PER_LDU,
   STUD_LDU,
+  STUD_SIXTEENTHS,
   isLatticePose16,
   isRot90,
   rot90Cos,
@@ -23,8 +25,6 @@ import {
 import type { TrackPartFrame } from "@brr/schema/bundle";
 import { cellKey, type StudSeats } from "./track-obstacles.ts";
 
-const SIXTEENTHS_PER_LDU = 16;
-const STUD_SIXTEENTHS = STUD_LDU * SIXTEENTHS_PER_LDU;
 const STUD_CENTRE_SIXTEENTHS = STUD_SIXTEENTHS / 2;
 const HALF_STEPS_PER_QUARTER_TURN = 8;
 const QUARTER_TURNS = 4;
@@ -46,7 +46,6 @@ export interface SeatAt {
 }
 
 const NO_UNREADABLE: ReadonlyArray<string> = [];
-const PLATE_SIXTEENTHS = PLATE_LDU * SIXTEENTHS_PER_LDU;
 const IDENTITY_POSE: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
 const ROTATIONS = [0, 1, 2, 3] as const;
 

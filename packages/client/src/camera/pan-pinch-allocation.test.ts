@@ -33,6 +33,7 @@ const PLAN_TWEEN_FRAMES = 250;
 const FRAME_MS = 16;
 const TRACKPAD_PINCH_DELTA_PX = 3;
 const WHEEL_NOTCH_PX = 100;
+const WHEEL_EVENT_TIME_MS = 1_000;
 const TRACKPAD_PINCH_IN = wheelAt(-TRACKPAD_PINCH_DELTA_PX, true);
 const TRACKPAD_PINCH_OUT = wheelAt(TRACKPAD_PINCH_DELTA_PX, true);
 const WHEEL_NOTCH_IN = wheelAt(-WHEEL_NOTCH_PX, false);
@@ -49,7 +50,7 @@ function wheelAt(deltaY: number, ctrlKey: boolean): WheelInput {
     deltaMode: 0,
     ctrlKey,
     altKey: false,
-    shiftKey: false,
+    eventTimeMs: WHEEL_EVENT_TIME_MS,
     ndcX: PINCH_AT_NDC_X,
     ndcY: PINCH_AT_NDC_Y,
   };
