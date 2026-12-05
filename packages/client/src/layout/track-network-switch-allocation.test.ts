@@ -6,10 +6,10 @@ import {
   type ModelConnectors,
   type TrackNetworkIndex,
 } from "@brr/domain";
+import { allocationWindows } from "@brr/config/allocation";
 import { STUD_LDU } from "@brr/math";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { beforeAll, expect, it } from "vitest";
-import { allocationWindows, quietWindows } from "./allocation-windows.test-support.ts";
 import { layoutKernelOf } from "./layout-kernel-instance.ts";
 import {
   laidMembers,
@@ -23,9 +23,15 @@ beforeAll(loadTrackNetworkScene);
 const SWITCH_SEED = 4242;
 const SWITCH_LAID_RUNS = 4;
 const SWITCH_CELLS = 24;
-const SWITCHES_PER_WINDOW = 100;
-const WARM_WINDOWS = 120;
-const MEASURED_WINDOWS = 8;
+const SWITCHES_PER_WINDOW = 10_000;
+const WARM_WINDOWS = 1;
+const MEASURED_WINDOWS = 20;
+const QUIET_WINDOW = { young: 0, old: 0, collections: 0 };
+const TIMEOUT_MS = 60_000;
+
+function collectSetupGarbage(): void {
+  globalThis.gc?.();
+}
 
 function switchingHeldTrack(network: TrackNetworkIndex) {
   const random = new Seeded(SWITCH_SEED);
@@ -55,27 +61,35 @@ function switchingHeldTrack(network: TrackNetworkIndex) {
     at.rot = out.rot[0] ?? 0;
     answered.counts += finder.count(model, at);
   };
-  const switches = () => {
-    for (let k = 0; k < SWITCHES_PER_WINDOW; k++) {
-      rank(first);
-      rank(second);
-    }
+  let turn = 0;
+  const nextSwitch = () => {
+    rank(turn % 2 === 0 ? first : second);
+    turn++;
   };
+  collectSetupGarbage();
   return {
-    windows: allocationWindows(switches, { warmUp: WARM_WINDOWS, measured: MEASURED_WINDOWS }),
+    windows: allocationWindows(nextSwitch, {
+      windowCalls: SWITCHES_PER_WINDOW,
+      warmWindows: WARM_WINDOWS,
+      windows: MEASURED_WINDOWS,
+    }),
     answeredBoth: answered.proposals > 0 && answered.counts > 0,
   };
 }
 
-it("switches a held model between two models' track and back, ranking each, without allocating once warm, in the TypeScript twin and the layout module alike", async () => {
-  const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
-  const quiet = quietWindows(MEASURED_WINDOWS);
+it(
+  "switches a held model between two models' track and back, ranking each, without allocating once warm, in the TypeScript twin and the layout module alike",
+  async () => {
+    const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
+    const quiet = Array.from({ length: MEASURED_WINDOWS }, () => QUIET_WINDOW);
 
-  expect({
-    twin: switchingHeldTrack(new TrackNetwork()),
-    module: switchingHeldTrack(new KernelTrackNetwork(kernel)),
-  }).toEqual({
-    twin: { windows: quiet, answeredBoth: true },
-    module: { windows: quiet, answeredBoth: true },
-  });
-});
+    expect({
+      twin: switchingHeldTrack(new TrackNetwork()),
+      module: switchingHeldTrack(new KernelTrackNetwork(kernel)),
+    }).toEqual({
+      twin: { windows: quiet, answeredBoth: true },
+      module: { windows: quiet, answeredBoth: true },
+    });
+  },
+  TIMEOUT_MS,
+);
