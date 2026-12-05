@@ -18635,6 +18635,7 @@ async function anotherTab(origin: IDBFactory, locks: IWorldLocks) {
   return {
     editor,
     plans: container.get(PLAN_SERVICE),
+    saves: container.get(WORLD_SAVES),
     sheetSets: container.get(SHEET_SETS),
     session: container.get(WORLD_SESSION),
   };
@@ -18986,6 +18987,60 @@ it("follows the saves of another tab that holds the world being opened from when
       sheets: ["Main plan", "Table plan", SAVED_BY_THE_HOLDER],
     }),
   );
+}, 120_000);
+
+it("follows the saves of another tab that holds the world a tab opens as it starts, so a save made while that world loads is shown, read-only, once the tab has started", async () => {
+  const locks = new SharedWorldLocks();
+  const origin = new IDBFactory();
+  const holder = await anotherTab(origin, locks);
+  const held = holder.editor.snapshot().world?.id ?? "";
+  let holderPlan = "";
+  const { editor, container } = await startEditor(
+    [USER_BRICK],
+    new BundleDirectoryFetcher(),
+    [USER_BRICK],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      bound.rebind(INDEXED_DB).toConstantValue(origin);
+      bound.rebind(WORLD_LOCKS).toConstantValue(locks);
+      const repository = bound.get(WORLD_REPOSITORY);
+      const read = repository.read.bind(repository);
+      vi.spyOn(repository, "read").mockImplementation(async (id) => {
+        const snapshot = await read(id);
+        if (id !== held || holderPlan !== "") return snapshot;
+        const heard = new Promise<void>((resolve) => {
+          const stop = holder.saves.listen(held, () => {
+            stop();
+            resolve();
+          });
+        });
+        holderPlan = holder.plans.drawTable({
+          minX: -640,
+          minZ: -640,
+          maxX: 640,
+          maxZ: 640,
+        }).planId;
+        await vi.waitFor(() => expect(holder.session.view().unsavedEdits).toBe(false));
+        await heard;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        return snapshot;
+      });
+    },
+  );
+  const session = container.get(WORLD_SESSION);
+  const plans = container.get(PLAN_SERVICE);
+
+  expect({
+    holderReadOnly: holder.session.view().readOnly,
+    started: editor.snapshot().world?.id === held,
+    readOnly: session.view().readOnly,
+    savedWhileStarting: holderPlan !== "",
+  }).toEqual({ holderReadOnly: false, started: true, readOnly: true, savedWhileStarting: true });
+  await vi.waitFor(() => expect(plans.plans().map((plan) => plan.id)).toEqual([holderPlan]), {
+    timeout: 10_000,
+  });
 }, 120_000);
 
 const RENAMED_DURING_A_FAILED_OPEN = "Renamed during a failed open";
