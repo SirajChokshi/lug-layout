@@ -65,6 +65,10 @@ const MEASURED_FRAMES = 60;
 const TIER_CYCLE: ReadonlyArray<ChunkTier | null> = [null, "near", "mid", "far"];
 const UNSET_CSS_PX = -1;
 
+function callListener(listener: () => void): void {
+  listener();
+}
+
 function quantileOfSorted(sorted: Float64Array, fraction: number): number {
   return sorted[Math.min(sorted.length - 1, Math.ceil(fraction * sorted.length) - 1)] ?? Number.NaN;
 }
@@ -257,7 +261,7 @@ export class EditorFrameLoop implements IEditorFrameLoop {
       farChunks: stats.farChunks,
       nearestStudPitchPx: stats.nearestStudPitchPx,
     };
-    for (const listener of this.statsListeners) listener();
+    this.statsListeners.forEach(callListener);
     this.framesSinceStats = 0;
     this.statsSinceMs = nowMs;
   }
