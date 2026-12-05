@@ -1,6 +1,12 @@
-use brick_layout::{LayoutPlugins, PartKey, PluginLoadError};
+use brick_layout::exact_pose::COEFFICIENTS;
+use brick_layout::units::{PLATE_SIXTEENTHS, STUD_SIXTEENTHS};
+use brick_layout::{
+    joined_ends, LatticePose, LayoutPlugins, OpenEnd, PartKey, PluginLoadError, Pose, QuarterTurn,
+};
 
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
+pub const HELD_END_WORDS: usize = COEFFICIENTS + 2;
+pub const OPEN_END_WORDS: usize = HELD_END_WORDS + 1;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -14,6 +20,28 @@ pub struct State {
     words: Vec<u32>,
     text: Vec<u8>,
     detail: u32,
+    open_ends: Vec<OpenEnd>,
+    held_ends: Vec<Pose>,
+    moving: Vec<i32>,
+    joined: Vec<u32>,
+}
+
+fn signed(word: u32) -> i32 {
+    i32::from_ne_bytes(word.to_ne_bytes())
+}
+
+fn end_pose(words: &[u32]) -> Pose {
+    let mut position = [0; COEFFICIENTS];
+    for (coefficient, &word) in position.iter_mut().zip(words) {
+        *coefficient = i64::from(signed(word)) * i64::from(STUD_SIXTEENTHS);
+    }
+    let heading = words.get(COEFFICIENTS).copied().map_or(0, signed);
+    let plates = words.get(COEFFICIENTS + 1).copied().map_or(0, signed);
+    Pose::new(
+        position,
+        i64::from(heading),
+        i64::from(plates) * i64::from(PLATE_SIXTEENTHS),
+    )
 }
 
 fn part_key(low: u32, high: u32) -> PartKey {
@@ -27,6 +55,10 @@ impl State {
             words: Vec::new(),
             text: Vec::new(),
             detail: 0,
+            open_ends: Vec::new(),
+            held_ends: Vec::new(),
+            moving: Vec::new(),
+            joined: Vec::new(),
         }
     }
 
@@ -109,6 +141,64 @@ impl State {
                 REFUSED
             }
         }
+    }
+
+    pub fn end_joins(
+        &mut self,
+        open_count: usize,
+        held_count: usize,
+        moving_count: usize,
+        x_ldu: i32,
+        z_ldu: i32,
+        rise_plates: i32,
+    ) -> i32 {
+        let open_words = open_count.checked_mul(OPEN_END_WORDS);
+        let held_words = held_count.checked_mul(HELD_END_WORDS);
+        let total = open_words
+            .zip(held_words)
+            .and_then(|(open, held)| open.checked_add(held))
+            .and_then(|staged| staged.checked_add(moving_count));
+        let (Some(open_words), Some(held_words), Some(total)) = (open_words, held_words, total)
+        else {
+            return BAD_ID;
+        };
+        let Some(staged) = self.words.get(..total) else {
+            return BAD_ID;
+        };
+        let (open, rest) = staged.split_at(open_words);
+        let (held, moving) = rest.split_at(held_words);
+        self.open_ends.clear();
+        self.open_ends.extend(
+            open.as_chunks::<OPEN_END_WORDS>()
+                .0
+                .iter()
+                .map(|end| OpenEnd {
+                    pose: end_pose(end),
+                    owner: signed(end[HELD_END_WORDS]),
+                }),
+        );
+        self.held_ends.clear();
+        self.held_ends.extend(
+            held.as_chunks::<HELD_END_WORDS>()
+                .0
+                .iter()
+                .map(|end| end_pose(end)),
+        );
+        self.moving.clear();
+        self.moving.extend(moving.iter().copied().map(signed));
+        joined_ends(
+            &self.open_ends,
+            &self.held_ends,
+            LatticePose::new(x_ldu, z_ldu, rise_plates, QuarterTurn::R0),
+            &self.moving,
+            &mut self.joined,
+        );
+        let count = self.joined.len();
+        let Some(out) = self.words.get_mut(..count) else {
+            return BAD_ID;
+        };
+        out.copy_from_slice(&self.joined);
+        i32::try_from(count).unwrap_or(BAD_ID)
     }
 
     pub fn plugin_unload(&mut self, id_length: usize, part_low: u32, part_high: u32) -> i32 {
@@ -198,6 +288,33 @@ mod tests {
         assert_eq!(state.plugin_id(0), REGISTRY_BROKEN);
         stage(&mut state, "keeps", &[1]);
         assert_eq!(state.plugin_load(5, 0, 0, 1, 2), REGISTRY_BROKEN);
+    }
+
+    fn words_of(values: &[i32]) -> Vec<u32> {
+        values
+            .iter()
+            .map(|value| u32::from_ne_bytes(value.to_ne_bytes()))
+            .collect()
+    }
+
+    #[test]
+    fn joins_staged_held_ends_to_staged_open_ends_in_whole_studs_and_plates_and_writes_the_joined_indices_back(
+    ) {
+        let mut state = State::new(None);
+        let staged = words_of(&[
+            12, 0, 0, 0, 3, 0, 0, 0, 8, 2, 7, 5, 0, 0, 0, 0, 0, 0, 0, 8, 1, 4, 2, 0, 0, 0, 1, 0, 0,
+            0, 0, 1, -5, 0, 0, 0, -2, 0, 0, 0, 0, 0, 4,
+        ]);
+        stage(&mut state, "", &staged);
+        assert_eq!(state.end_joins(2, 2, 0, 200, 40, 1), 2);
+        assert_eq!(&state.words[..2], &[0, 1]);
+        stage(&mut state, "", &staged);
+        assert_eq!(state.end_joins(2, 2, 1, 200, 40, 1), 1);
+        assert_eq!(&state.words[..1], &[0]);
+        stage(&mut state, "", &staged);
+        assert_eq!(state.end_joins(2, 2, 0, 220, 40, 1), 0);
+        assert_eq!(state.end_joins(3, 2, 0, 200, 40, 1), BAD_ID);
+        assert_eq!(state.end_joins(usize::MAX, 1, 0, 0, 0, 0), BAD_ID);
     }
 
     #[test]

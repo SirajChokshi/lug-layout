@@ -1,4 +1,8 @@
-export const LAYOUT_PROTOCOL = 1;
+import { ZETA16_COEFFICIENT_COUNT } from "@brr/math";
+
+export const LAYOUT_PROTOCOL = 2;
+export const HELD_END_WORDS = ZETA16_COEFFICIENT_COUNT + 2;
+export const OPEN_END_WORDS = HELD_END_WORDS + 1;
 const LOADED = 0;
 const UNKNOWN_PLUGIN = -1;
 const FORMAT_MISMATCH = -2;
@@ -21,6 +25,7 @@ export interface LayoutExports {
   readonly brr_layout_plugin_format: Call;
   readonly brr_layout_plugin_load: Call;
   readonly brr_layout_plugin_unload: Call;
+  readonly brr_layout_end_joins: Call;
 }
 
 export type LayoutExportName = Exclude<keyof LayoutExports, "memory">;
@@ -35,11 +40,22 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_plugin_format",
   "brr_layout_plugin_load",
   "brr_layout_plugin_unload",
+  "brr_layout_end_joins",
 ];
 
 export interface LayoutPluginInfo {
   readonly id: string;
   readonly format: number;
+}
+
+export interface EndJoinWords {
+  open: Int32Array;
+  openCount: number;
+  held: Int32Array;
+  heldCount: number;
+  moving: Int32Array;
+  movingCount: number;
+  joined: Int32Array;
 }
 
 export type PluginLoad =
@@ -53,6 +69,7 @@ const UNKNOWN_RESULT: PluginLoad = { kind: "unknown" };
 
 export class LayoutKernel {
   readonly plugins: ReadonlyArray<LayoutPluginInfo>;
+  private memoryWords: Int32Array | null = null;
 
   constructor(private readonly exports: LayoutExports) {
     const protocol = exports.brr_layout_protocol();
@@ -93,6 +110,45 @@ export class LayoutKernel {
     if (status === LOADED) return true;
     if (status === UNKNOWN_PLUGIN) return false;
     throw this.failure(status);
+  }
+
+  endJoins(stage: EndJoinWords, xLdu: number, zLdu: number, risePlates: number): number {
+    const openWords = stage.openCount * OPEN_END_WORDS;
+    const heldWords = stage.heldCount * HELD_END_WORDS;
+    if (
+      stage.open.length < openWords ||
+      stage.held.length < heldWords ||
+      stage.moving.length < stage.movingCount ||
+      stage.joined.length < stage.openCount
+    ) {
+      throw new RangeError("the staged end words are shorter than their counts");
+    }
+    const total = openWords + heldWords + stage.movingCount;
+    const base = (this.exports.brr_layout_words(total) >>> 0) / Int32Array.BYTES_PER_ELEMENT;
+    const words = this.wordsOfMemory();
+    for (let i = 0; i < openWords; i++) words[base + i] = stage.open[i] ?? 0;
+    const heldAt = base + openWords;
+    for (let i = 0; i < heldWords; i++) words[heldAt + i] = stage.held[i] ?? 0;
+    const movingAt = heldAt + heldWords;
+    for (let i = 0; i < stage.movingCount; i++) words[movingAt + i] = stage.moving[i] ?? 0;
+    const count = this.exports.brr_layout_end_joins(
+      stage.openCount,
+      stage.heldCount,
+      stage.movingCount,
+      xLdu,
+      zLdu,
+      risePlates,
+    );
+    if (count < 0) throw this.failure(count);
+    const answered = this.wordsOfMemory();
+    for (let i = 0; i < count; i++) stage.joined[i] = answered[base + i] ?? 0;
+    return count;
+  }
+
+  private wordsOfMemory(): Int32Array {
+    const buffer = this.exports.memory.buffer;
+    if (this.memoryWords?.buffer !== buffer) this.memoryWords = new Int32Array(buffer);
+    return this.memoryWords;
   }
 
   private listPlugins(): ReadonlyArray<LayoutPluginInfo> {

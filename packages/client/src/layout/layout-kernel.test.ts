@@ -1,4 +1,4 @@
-import { LAYOUT_PROTOCOL, LayoutKernel } from "@brr/domain";
+import { LAYOUT_PROTOCOL, LayoutKernel, type EndJoinWords } from "@brr/domain";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { describe, expect, it } from "vitest";
@@ -41,6 +41,38 @@ describe("the brick-layout module through its driver", () => {
     }
     expect(() => layout.pluginLoad("pins", 2 ** 53, new Uint32Array(0), 1)).toThrow(RangeError);
     expect(() => layout.pluginUnload("pins", -1)).toThrow(RangeError);
+  });
+
+  it("joins staged held ends, shifted by whole studs and raised by plates, to the open ends they meet head on, leaving out ends whose owner is moving", async () => {
+    const layout = await kernel();
+    const stage: EndJoinWords = {
+      open: Int32Array.of(12, 0, 0, 0, 3, 0, 0, 0, 8, 2, 7, 5, 0, 0, 0, 0, 0, 0, 0, 8, 1, 4),
+      openCount: 2,
+      held: Int32Array.of(2, 0, 0, 0, 1, 0, 0, 0, 0, 1, -5, 0, 0, 0, -2, 0, 0, 0, 0, 0),
+      heldCount: 2,
+      moving: Int32Array.of(4),
+      movingCount: 0,
+      joined: new Int32Array(2),
+    };
+    const joinedAt = (xLdu: number, zLdu: number, risePlates: number) => {
+      const count = layout.endJoins(stage, xLdu, zLdu, risePlates);
+      return Array.from(stage.joined.slice(0, count));
+    };
+
+    const bothEnds = joinedAt(200, 40, 1);
+    stage.movingCount = 1;
+    const ownerMoving = joinedAt(200, 40, 1);
+    stage.movingCount = 0;
+    const offByAStud = joinedAt(220, 40, 1);
+    const offByAPlate = joinedAt(200, 40, 0);
+
+    expect({ bothEnds, ownerMoving, offByAStud, offByAPlate }).toEqual({
+      bothEnds: [0, 1],
+      ownerMoving: [0],
+      offByAStud: [],
+      offByAPlate: [],
+    });
+    expect(() => layout.endJoins({ ...stage, openCount: 3 }, 0, 0, 0)).toThrow(RangeError);
   });
 
   it("refuses a module that speaks another protocol, naming both", async () => {
