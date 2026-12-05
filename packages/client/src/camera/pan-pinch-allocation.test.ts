@@ -7,7 +7,7 @@ import {
   type PartPalette,
   type TrackEndMarker,
 } from "@brr/render";
-import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
+import { allocationWindows } from "@brr/config/allocation";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
@@ -183,14 +183,6 @@ function cameraOverPlacedChunks() {
   };
 }
 
-function perCall({ young, old, collections }: HeapAllocation) {
-  return {
-    young: Math.round(young / MEASURED_CALLS),
-    old: Math.round(old / MEASURED_CALLS),
-    collections,
-  };
-}
-
 function warmedThenMeasured(gesture: () => void) {
   const [window] = allocationWindows(gesture, {
     windowCalls: MEASURED_CALLS / CALLS_PER_RUN,
@@ -198,10 +190,10 @@ function warmedThenMeasured(gesture: () => void) {
     windows: 1,
   });
   if (!window) throw new Error("no window was measured");
-  return perCall(window);
+  return window;
 }
 
-const NOTHING_PER_CALL = { young: 0, old: 0, collections: 0 };
+const NOTHING_IN_THE_WINDOW = { young: 0, old: 0, collections: 0 };
 
 it("pans and pinches the editor camera over placed chunks and open track ends without allocating in either generation once warm, in 3D and panning the 2D plan", () => {
   const { panAndBack, pinchInAndOut, showPlan, tierChanges } = cameraOverPlacedChunks();
@@ -214,9 +206,9 @@ it("pans and pinches the editor camera over placed chunks and open track ends wi
 
   expect(heldWhileMeasuring).toBe(0);
   expect({ pan, pinch, planPan }).toEqual({
-    pan: NOTHING_PER_CALL,
-    pinch: NOTHING_PER_CALL,
-    planPan: NOTHING_PER_CALL,
+    pan: NOTHING_IN_THE_WINDOW,
+    pinch: NOTHING_IN_THE_WINDOW,
+    planPan: NOTHING_IN_THE_WINDOW,
   });
 }, 120_000);
 
@@ -229,8 +221,8 @@ it("zooms the 2D plan by pinch, trackpad pinch and mouse wheel over placed chunk
   const wheel = warmedThenMeasured(wheelNotchInAndOut);
 
   expect({ pinch, trackpadPinch, wheel }).toEqual({
-    pinch: NOTHING_PER_CALL,
-    trackpadPinch: NOTHING_PER_CALL,
-    wheel: NOTHING_PER_CALL,
+    pinch: NOTHING_IN_THE_WINDOW,
+    trackpadPinch: NOTHING_IN_THE_WINDOW,
+    wheel: NOTHING_IN_THE_WINDOW,
   });
 }, 120_000);

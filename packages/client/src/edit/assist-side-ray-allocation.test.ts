@@ -37,10 +37,10 @@ function median(bytes: ReadonlyArray<number>): number {
   return bytes.toSorted((a, b) => a - b)[Math.floor(bytes.length / 2)] ?? 0;
 }
 
-function medianPerMove(windows: ReadonlyArray<HeapAllocation>) {
+function medianWindow(windows: ReadonlyArray<HeapAllocation>) {
   return {
-    young: Math.round(median(windows.map(({ young }) => young)) / GHOST_WINDOW_MOVES),
-    old: Math.round(median(windows.map(({ old }) => old)) / GHOST_WINDOW_MOVES),
+    young: median(windows.map(({ young }) => young)),
+    old: median(windows.map(({ old }) => old)),
   };
 }
 
@@ -94,9 +94,9 @@ it("casts the assist reach's side ray for a held part through the real backend a
   const unchangedMove = (): void => {
     editor.pointerMove(0, 0);
   };
-  const bytesPerMoveAt = (widthPx: number) => {
+  const bytesPerWindowAt = (widthPx: number) => {
     Object.assign(canvas, { clientWidth: widthPx });
-    return medianPerMove(
+    return medianWindow(
       allocationWindows(unchangedMove, {
         windowCalls: GHOST_WINDOW_MOVES,
         warmWindows: GHOST_WARM_WINDOWS,
@@ -104,18 +104,18 @@ it("casts the assist reach's side ray for a held part through the real backend a
       }),
     );
   };
-  const atNdcOne = bytesPerMoveAt(CANVAS_PX_PUTTING_THE_ASSIST_SIDE_RAY_ON_NDC_ONE);
-  const atNdcATenth = bytesPerMoveAt(CANVAS_PX_PUTTING_THE_ASSIST_SIDE_RAY_ON_NDC_A_TENTH);
+  const atNdcOne = bytesPerWindowAt(CANVAS_PX_PUTTING_THE_ASSIST_SIDE_RAY_ON_NDC_ONE);
+  const atNdcATenth = bytesPerWindowAt(CANVAS_PX_PUTTING_THE_ASSIST_SIDE_RAY_ON_NDC_A_TENTH);
 
   expect({
     hovering: editor.snapshot().hover !== null,
-    sideRayBytesPerMove: {
+    sideRayBytesPerWindow: {
       young: atNdcATenth.young - atNdcOne.young,
       old: atNdcATenth.old - atNdcOne.old,
     },
   }).toEqual({
     hovering: true,
-    sideRayBytesPerMove: { young: 0, old: 0 },
+    sideRayBytesPerWindow: { young: 0, old: 0 },
   });
 }, 120_000);
 
@@ -127,24 +127,21 @@ it("casts the editor's assist side ray for a held part through the real backend 
   const cast = (): void => {
     everyCast = editor["castSideRay"](SIDE_RAY_PX_A_TENTH_OF_NDC_ACROSS_THE_CANVAS) && everyCast;
   };
-  const bytesPerCast = allocationWindows(cast, {
+  const bytesPerWindow = allocationWindows(cast, {
     windowCalls: SIDE_RAY_WINDOW_CASTS,
     warmWindows: SIDE_RAY_WARM_UP_WINDOWS,
     windows: SIDE_RAY_WINDOWS,
-  }).map(({ young, old }) => ({
-    young: Math.round(young / SIDE_RAY_WINDOW_CASTS),
-    old: Math.round(old / SIDE_RAY_WINDOW_CASTS),
-  }));
+  }).map(({ young, old }) => ({ young, old }));
 
   expect({
     hovering: editor.snapshot().hover !== null,
     everyCast,
     sideRayDown: (editor["sideRay"][4] ?? 0) < 0,
-    bytesPerCast,
+    bytesPerWindow,
   }).toEqual({
     hovering: true,
     everyCast: true,
     sideRayDown: true,
-    bytesPerCast: Array.from({ length: SIDE_RAY_WINDOWS }, () => ({ young: 0, old: 0 })),
+    bytesPerWindow: Array.from({ length: SIDE_RAY_WINDOWS }, () => ({ young: 0, old: 0 })),
   });
 }, 120_000);

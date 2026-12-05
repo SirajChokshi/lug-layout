@@ -47,14 +47,6 @@ function measured(castPair: () => void): HeapAllocation {
   };
 }
 
-function perRay({ young, old, collections }: HeapAllocation) {
-  return {
-    youngPerRay: Math.round(young / MEASURED_RAYS),
-    oldPerRay: Math.round(old / MEASURED_RAYS),
-    collections,
-  };
-}
-
 export function sideRaysAllocation() {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
@@ -72,8 +64,8 @@ export function sideRaysAllocation() {
     backend.rayThroughNdc(otherSideNdc, ray);
   };
   const bothWays = () => ({
-    numbers: perRay(measured(castThroughNumbers)),
-    ndcArray: perRay(measured(castThroughNdcArrays)),
+    numbers: measured(castThroughNumbers),
+    ndcArray: measured(castThroughNdcArrays),
   });
   const view = writePerspectiveView(
     new Float64Array(VIEW_FLOATS),

@@ -160,10 +160,6 @@ async function heldStillAt({ editor, backend, frame }: HeldEditor, x: number) {
   };
 }
 
-function bytesPerMoveApart(staged: number, stageless: number): number {
-  return Math.abs(Math.round((staged - stageless) / STILL_HOVER_WINDOW_MOVES));
-}
-
 it("adds no bytes in either generation to pointer moves that leave a held model's hover unchanged by reading the stage, on it or past its edge: a user's own brick held where the stage is, against the same hover with no stage to read", async () => {
   const staged = await holdingUsersBrickOverTheirBaseplate(false);
   const stagedOn = await heldStillAt(staged, ON_THE_STAGE_X);
@@ -175,20 +171,20 @@ it("adds no bytes in either generation to pointer moves that leave a held model'
   expect({
     onStage: {
       pastStage: stagedOn.pastStage,
-      bytesPerMoveApart: {
-        young: bytesPerMoveApart(stagedOn.young, stagelessOn.young),
-        old: bytesPerMoveApart(stagedOn.old, stagelessOn.old),
+      bytesPerWindowApart: {
+        young: stagedOn.young - stagelessOn.young,
+        old: stagedOn.old - stagelessOn.old,
       },
     },
     pastEdge: {
       pastStage: stagedPast.pastStage,
-      bytesPerMoveApart: {
-        young: bytesPerMoveApart(stagedPast.young, stagelessPast.young),
-        old: bytesPerMoveApart(stagedPast.old, stagelessPast.old),
+      bytesPerWindowApart: {
+        young: stagedPast.young - stagelessPast.young,
+        old: stagedPast.old - stagelessPast.old,
       },
     },
   }).toEqual({
-    onStage: { pastStage: false, bytesPerMoveApart: { young: 0, old: 0 } },
-    pastEdge: { pastStage: true, bytesPerMoveApart: { young: 0, old: 0 } },
+    onStage: { pastStage: false, bytesPerWindowApart: { young: 0, old: 0 } },
+    pastEdge: { pastStage: true, bytesPerWindowApart: { young: 0, old: 0 } },
   });
 }, 240_000);

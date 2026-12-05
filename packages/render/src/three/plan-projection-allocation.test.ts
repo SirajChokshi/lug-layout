@@ -1,4 +1,4 @@
-import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
+import { allocationWindows } from "@brr/config/allocation";
 import { expect, it } from "vitest";
 import { VIEW_FLOATS, VIEW_PLAN_HALF_HEIGHT, writePerspectiveView } from "../scene-backend.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
@@ -10,14 +10,6 @@ const FARTHER_HALF_HEIGHT_LDU = 2810.25;
 const ZOOMS_PER_RUN = 2;
 const WARM_UP_WINDOWS = 2;
 const MEASURED_ZOOMS = 100_000;
-
-function perZoom({ young, old, collections }: HeapAllocation) {
-  return {
-    youngPerZoom: Math.round(young / MEASURED_ZOOMS),
-    oldPerZoom: Math.round(old / MEASURED_ZOOMS),
-    collections,
-  };
-}
 
 it("fits the 2D plan camera's projection to each new half height without allocating in either generation once warm even when V8 inlines nothing", () => {
   const backend = new ThreeSceneBackend();
@@ -47,5 +39,5 @@ it("fits the 2D plan camera's projection to each new half height without allocat
     windows: 1,
   });
 
-  expect(windows.map(perZoom)).toEqual([{ youngPerZoom: 0, oldPerZoom: 0, collections: 0 }]);
+  expect(windows).toEqual([{ young: 0, old: 0, collections: 0 }]);
 });

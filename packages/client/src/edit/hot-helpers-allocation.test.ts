@@ -29,16 +29,15 @@ function median(values: ReadonlyArray<number>): number {
   return values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)] ?? Number.NaN;
 }
 
-function medianBytesPerCall(call: () => void, inner = 1) {
+function medianBytesPerWindow(call: () => void) {
   const windows = allocationWindows(call, {
     windowCalls: WINDOW_CALLS,
     warmWindows: WARMUP_WINDOWS,
     windows: WINDOWS,
   });
-  const perCall = (bytes: number) => Math.round(bytes / (WINDOW_CALLS * inner));
   return {
-    young: median(windows.map(({ young }) => perCall(young))),
-    old: median(windows.map(({ old }) => perCall(old))),
+    young: median(windows.map(({ young }) => young)),
+    old: median(windows.map(({ old }) => old)),
   };
 }
 
@@ -94,14 +93,14 @@ it("measures the plane hypotenuse of off-lattice spans without allocating in eit
   const out = new Float64Array(2);
   let pair = 0;
 
-  const bytesPerCall = medianBytesPerCall(() => {
+  const bytesPerWindow = medianBytesPerWindow(() => {
     planeHypotInto(values, 2 * pair, out, 0);
     if ((out[0] ?? 0) > (out[1] ?? 0)) out[1] = out[0] ?? 0;
     pair = pair + 1 === PAIRS ? 0 : pair + 1;
   });
 
-  expect({ bytesPerCall, longest: out[1] }).toEqual({
-    bytesPerCall: { young: 0, old: 0 },
+  expect({ bytesPerWindow, longest: out[1] }).toEqual({
+    bytesPerWindow: { young: 0, old: 0 },
     longest: planeHypot(PAIRS * SWEEP_LDU, Math.SQRT2),
   });
 });
@@ -113,13 +112,13 @@ it("tests whether two turned outlines overlap without allocating in either gener
   let shifted = 0;
   const seen = new Set<boolean>();
 
-  const bytesPerCall = medianBytesPerCall(() => {
+  const bytesPerWindow = medianBytesPerWindow(() => {
     shifted = shifted === 0 ? apart : 0;
     seen.add(outlinesOverlap(held, shifted, 0, laid, 0, 0));
   });
 
-  expect({ bytesPerCall, verdicts: [...seen].toSorted() }).toEqual({
-    bytesPerCall: { young: 0, old: 0 },
+  expect({ bytesPerWindow, verdicts: [...seen].toSorted() }).toEqual({
+    bytesPerWindow: { young: 0, old: 0 },
     verdicts: [false, true],
   });
 });
@@ -135,13 +134,13 @@ it("asks whether a piece reaches outside the pieces it joins without allocating 
   let shifted = 0;
   const seen = new Set<number>();
 
-  const bytesPerCall = medianBytesPerCall(() => {
+  const bytesPerWindow = medianBytesPerWindow(() => {
     shifted = shifted === 0 ? apart : 0;
     seen.add(clearance.blockerExcept(held, box, shifted, 0, joined));
   });
 
-  expect({ bytesPerCall, blockers: [...seen].toSorted() }).toEqual({
-    bytesPerCall: { young: 0, old: 0 },
+  expect({ bytesPerWindow, blockers: [...seen].toSorted() }).toEqual({
+    bytesPerWindow: { young: 0, old: 0 },
     blockers: [-1, unjoined],
   });
 });
@@ -151,14 +150,14 @@ it("poses a model's part boxes into the world without allocating in either gener
   const out = new Float64Array(boxes.length);
   let yLdu = POSE_Y_LDU;
 
-  const bytesPerCall = medianBytesPerCall(() => {
+  const bytesPerWindow = medianBytesPerWindow(() => {
     yLdu = yLdu === POSE_Y_LDU ? POSE_Y_LDU + BOX_FLOATS : POSE_Y_LDU;
     writePosedPartBoxes(boxes, POSE_X, POSE_Z, yLdu, POSE_ROT, out);
-  }, PART_BOXES);
+  });
   const posed = writePosedPartBoxes(boxes, POSE_X, POSE_Z, POSE_Y_LDU, POSE_ROT, out);
 
-  expect({ bytesPerCall, minX: posed[0], maxY: posed[4] }).toEqual({
-    bytesPerCall: { young: 0, old: 0 },
+  expect({ bytesPerWindow, minX: posed[0], maxY: posed[4] }).toEqual({
+    bytesPerWindow: { young: 0, old: 0 },
     minX: POSE_X - 19.200000762939453,
     maxY: POSE_Y_LDU + 24.799999237060547,
   });

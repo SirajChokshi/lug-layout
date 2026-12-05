@@ -116,8 +116,8 @@ function pickAt(picks: ReadonlyArray<CursorPick>, call: number): CursorPick {
   return pick;
 }
 
-function perCall({ young, old }: HeapAllocation) {
-  return { young: Math.round(young / WINDOW_CALLS), old: Math.round(old / WINDOW_CALLS) };
+function generations({ young, old }: HeapAllocation) {
+  return { young, old };
 }
 
 function warmedThenMeasured(hover: () => void) {
@@ -126,11 +126,11 @@ function warmedThenMeasured(hover: () => void) {
     warmWindows: WARM_UP_WINDOWS,
     windows: WINDOWS,
   });
-  return { bytesPerCall: windows.map(perCall) };
+  return { bytesPerWindow: windows.map(generations) };
 }
 
 const ALLOCATES_NOTHING = {
-  bytesPerCall: Array.from({ length: WINDOWS }, () => ({ young: 0, old: 0 })),
+  bytesPerWindow: Array.from({ length: WINDOWS }, () => ({ young: 0, old: 0 })),
 };
 
 it("proposes a held user's track model's joins to a placed copy, hover cell after hover cell around the join, without allocating in either generation once warm, with inlining off", async () => {

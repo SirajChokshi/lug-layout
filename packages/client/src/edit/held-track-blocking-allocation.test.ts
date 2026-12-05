@@ -30,6 +30,7 @@ const SWEEP_STEPS = 24;
 const WINDOW_SWEEPS = 40;
 const WARM_WINDOWS = 60;
 const MAX_WINDOWS = 400;
+const MEASURING_BUDGET_MS = 120_000;
 const FAR_STUDS = 200;
 const NO_LOOK: LookSettings = {
   plastic: false,
@@ -54,6 +55,7 @@ function steadyBytesPerCheck(check: () => void) {
     windowCalls: WINDOW_SWEEPS * (SWEEP_STEPS + 1),
     warmWindows: WARM_WINDOWS,
     maxWindows: MAX_WINDOWS,
+    budgetMs: MEASURING_BUDGET_MS,
   });
 }
 

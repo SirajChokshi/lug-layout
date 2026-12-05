@@ -1,9 +1,9 @@
 import { ASSET_FETCHER, type IAssetFetcher } from "@brr/catalog";
 import {
+  allocationSession,
   allocationWindows,
   MIN_WARM_CALLS,
-  startAllocationWindow,
-  type HeapAllocation,
+  type SessionWindow,
 } from "@brr/config/allocation";
 import {
   RAY_NDC_X,
@@ -48,6 +48,8 @@ const DEGREES = 360;
 const SESSION_DRAGS = 100;
 const SESSION_MOVES_PER_DRAG = 200;
 const SESSION_REPORT_MOVES = 2_000;
+const SESSION_CONFIRM_WINDOWS = 3;
+const SESSION_BUDGET_MS = 600_000;
 const TABLE_EDGE_Z = 6400;
 const TABLE_BACK_Z = 4480;
 const DEEP_TABLE_EDGE_LDU = 120;
@@ -651,8 +653,8 @@ function windowBytes(move: (i: number) => void, first: number): Windows {
     inlining: "on",
   });
   return {
-    youngBytesPerMove: windows.map(({ young }) => Math.round(young / windowMoves)),
-    oldBytesPerMove: windows.map(({ old }) => Math.round(old / windowMoves)),
+    youngBytesPerMove: windows.map(({ young }) => young / windowMoves),
+    oldBytesPerMove: windows.map(({ old }) => old / windowMoves),
     collections: windows.reduce((sum, { collections }) => sum + collections, 0),
   };
 }
@@ -735,9 +737,7 @@ function measureWindows(move: (i: number) => void): void {
     windowMoves,
     youngBytesPerMove: median(perMove),
     oldBytesPerMove: median(windows.oldBytesPerMove),
-    meanYoungBytesPerMove: Math.round(
-      perMove.reduce((sum, bytes) => sum + bytes, 0) / perMove.length,
-    ),
+    meanYoungBytesPerMove: perMove.reduce((sum, bytes) => sum + bytes, 0) / perMove.length,
     harnessYoungBytesPerMove: median(harness.youngBytesPerMove),
     harnessOldBytesPerMove: median(harness.oldBytesPerMove),
     collectionsInWindows: windows.collections,
@@ -750,18 +750,30 @@ function measureWindows(move: (i: number) => void): void {
 }
 
 function measureLongSession(): void {
-  let moved = 0;
-  let stopWindow: (() => HeapAllocation) | null = null;
+  const session = allocationSession(
+    () => {
+      const moved = session.calls;
+      aimAt(320 + (moved % 23) * 97.3, 6400 + (moved % 7) * 41.9);
+      editor.dragMove(0, 0);
+    },
+    {
+      windowCalls: windowMoves,
+      budgetMs: SESSION_BUDGET_MS,
+      confirmCalls: SESSION_CONFIRM_WINDOWS * windowMoves,
+      inlining: "on",
+    },
+  );
+  let stopWindow: (() => SessionWindow) | null = null;
   for (let drag = 0; drag < SESSION_DRAGS; drag++) {
     dragFrom(320, 6400);
     for (let m = 0; m < SESSION_MOVES_PER_DRAG; m++) {
-      if (moved % SESSION_REPORT_MOVES === SESSION_REPORT_MOVES - windowMoves) {
-        stopWindow = startAllocationWindow({ inlining: "on" });
+      const windowOpens =
+        session.calls % SESSION_REPORT_MOVES === SESSION_REPORT_MOVES - windowMoves;
+      if (windowOpens && session.calls >= MIN_WARM_CALLS) {
+        stopWindow = session.startAllocationWindow();
       }
-      aimAt(320 + (moved % 23) * 97.3, 6400 + (moved % 7) * 41.9);
-      editor.dragMove(0, 0);
-      moved++;
-      if (moved % SESSION_REPORT_MOVES === 0 && stopWindow) {
+      session.call();
+      if (session.calls % SESSION_REPORT_MOVES === 0 && stopWindow) {
         const window = stopWindow();
         stopWindow = null;
         gc();
@@ -769,10 +781,14 @@ function measureLongSession(): void {
         const solve = editor.snapshot().track?.solve ?? null;
         report({
           mode,
-          moves: moved,
-          youngBytesPerMove: Math.round(window.young / windowMoves),
-          oldBytesPerMove: Math.round(window.old / windowMoves),
+          moves: session.calls,
+          youngBytesInWindow: window.young,
+          oldBytesInWindow: window.old,
+          youngBytesPerMove: window.young / windowMoves,
+          oldBytesPerMove: window.old / windowMoves,
           collectionsInWindow: window.collections,
+          heldMoves: window.heldCalls,
+          confirmed: window.confirmed,
           retainedHeap,
           solveSamples: solve?.samples ?? 0,
         });
