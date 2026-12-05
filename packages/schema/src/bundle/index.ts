@@ -1324,6 +1324,34 @@ export const TablePlane = v.object({
 });
 export type TablePlane = v.InferOutput<typeof TablePlane>;
 
+const Positive = v.pipe(Count, v.minValue(1));
+
+export const PierCourse = v.object({
+  part: v.string(),
+  plates: Positive,
+  columns: Positive,
+  rows: Positive,
+  centreX: Integer,
+  centreZ: Integer,
+  topSixteenths: Integer,
+  bottomSixteenths: Integer,
+  producedColors: v.array(Integer),
+});
+export type PierCourse = v.InferOutput<typeof PierCourse>;
+
+export const PierCourses = v.pipe(
+  v.object({
+    courses: v.array(PierCourse),
+    stacks: v.array(v.tuple([Integer, Integer])),
+  }),
+  v.check(
+    ({ courses, stacks }) =>
+      stacks.every((pair) => pair.every((course) => course >= 0 && course < courses.length)),
+    "every stacked pair names two of the pier courses",
+  ),
+);
+export type PierCourses = v.InferOutput<typeof PierCourses>;
+
 export const BundleIndex = v.object({
   bundleVersion: v.pipe(v.string(), v.regex(/^[0-9a-f]{16}$/u)),
   unit: v.literal("LDU"),
@@ -1348,6 +1376,7 @@ export const BundleIndex = v.object({
   trackShapes: v.array(TrackShape),
   tablePlane: TablePlane,
   levelCrossing: LevelCrossingFacts,
+  pierCourses: PierCourses,
   compiler: v.nullable(BundleCompiler),
   connectors: FileRef,
   connectivity: FileRef,

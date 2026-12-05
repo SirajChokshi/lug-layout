@@ -18386,7 +18386,7 @@ it("lays raised runs on generated brick piers of real parts without announcing t
 
 it.each([
   { end: "on the ground, laid at once", plates: 0 },
-  { end: "raised on piers, laid once its piers are built", plates: PIER_PLATES },
+  { end: "raised on piers prepared ahead, laid at once with its pier", plates: PIER_PLATES },
 ])(
   "counts laying a switch from its hotbar slot onto an open end $end as using it, so a model imported after it takes the least recently used slot and the switch keeps its own",
   async ({ plates }) => {
@@ -18414,7 +18414,7 @@ it.each([
     );
 
     expect(before).toEqual([BASEPLATE, rightSwitch, ROAD_STRAIGHT, TRACK_ITEM_ID]);
-    expect({ piering, laid, held }).toEqual({ piering: plates > 0, laid: 1, held: TRACK_ITEM_ID });
+    expect({ piering, laid, held }).toEqual({ piering: false, laid: 1, held: TRACK_ITEM_ID });
     expect(slots()).toEqual([imported, rightSwitch, ROAD_STRAIGHT, TRACK_ITEM_ID]);
   },
   180_000,
@@ -18510,7 +18510,43 @@ const MY_PIER = `0 My viaduct pier
 1 15 0 -16 0 1 0 0 0 1 0 0 0 1 3022.dat
 `;
 
-it("holds raised track on a user's own pier of official parts exactly like a generated one, and builds piers only where nothing holds a piece already", async () => {
+function importedRefs(editor: IEditor): number {
+  return editor.dump().refs.filter((ref) => ref.startsWith("import:")).length;
+}
+
+async function piersPrepared(editor: IEditor, imports: number): Promise<void> {
+  await vi.waitFor(
+    () =>
+      expect({ imports: importedRefs(editor), checking: editor.snapshot().studChecks }).toEqual({
+        imports,
+        checking: 0,
+      }),
+    { timeout: 60_000 },
+  );
+}
+
+function pierLabels(editor: IEditor): ReadonlyArray<string> {
+  return editor
+    .snapshot()
+    .catalog.map((item) => item.label)
+    .filter((label) => label.startsWith("track-pier-"));
+}
+
+function layAtOnce(
+  editor: IEditor,
+  backend: AimedBackend,
+  from: readonly [number, number],
+  to: readonly [number, number],
+) {
+  dragTrack(editor, backend, from, to);
+  return {
+    placing: editor.snapshot().track?.placingPiers,
+    heights: laidHeights(editor),
+    piers: placedImports(editor).length,
+  };
+}
+
+it("holds raised track on a user's own pier of official parts exactly like a generated one, builds piers only where nothing holds a piece already, and lays that run at once on the pier prepared when the track was raised", async () => {
   const { editor, backend } = await raisedEditor([]);
   const imported = await editor.importModelFile({
     name: "my-viaduct-pier.ldr",
@@ -18520,17 +18556,51 @@ it("holds raised track on a user's own pier of official parts exactly like a gen
   const placed = placerNow(editor, backend)(mine, -8 * STUD, 0);
   editor.chooseItem(TRACK_ITEM_ID);
   editor.raiseTrack(PIER_PLATES);
-  await layRaised(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  await piersPrepared(editor, 2);
+  const laid = layAtOnce(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
   const imports = placedImports(editor);
 
   expect(imported).toBe(true);
   expect(placed).toMatchObject({ refusedClicks: 0 });
+  expect(laid).toEqual({
+    placing: false,
+    heights: [
+      [PIER_PLATES, 0],
+      [PIER_PLATES, 0],
+    ],
+    piers: 2,
+  });
   expect(imports.filter((pier) => pier.ref === mine)).toHaveLength(1);
   expect(imports.filter((pier) => pier.ref !== mine)).toHaveLength(1);
-  expect(laidHeights(editor)).toEqual([
-    [PIER_PLATES, 0],
-    [PIER_PLATES, 0],
-  ]);
+  expect(editor.snapshot().track?.unsupported).toBe(0);
+}, 180_000);
+
+it("prepares the pier for each raised drawing height as soon as the track is raised without listing or storing it, lays the first raised run on its prepared piers at once, and then lists and stores only the pier that run placed", async () => {
+  const repository = new MemoryRepository();
+  const { editor, backend } = await raisedEditor([], repository);
+  const higher = PIER_PLATES + 1;
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(PIER_PLATES);
+  await piersPrepared(editor, 1);
+  editor.raiseTrack(1);
+  await piersPrepared(editor, 2);
+  const listedBefore = pierLabels(editor);
+  const laid = layAtOnce(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  const placedPier = `track-pier-2x4-${higher}-plates.ldr`;
+  await vi.waitFor(async () => expect(await repository.importNumbers(placedPier)).toHaveLength(1));
+
+  expect(listedBefore).toEqual([]);
+  expect(laid).toEqual({
+    placing: false,
+    heights: [
+      [higher, 0],
+      [higher, 0],
+    ],
+    piers: 2,
+  });
+  expect(editor.snapshot().modelImport).toBeNull();
+  expect(pierLabels(editor)).toEqual([placedPier]);
+  expect(await repository.importNumbers(`track-pier-2x4-${PIER_PLATES}-plates.ldr`)).toEqual([]);
   expect(editor.snapshot().track?.unsupported).toBe(0);
 }, 180_000);
 

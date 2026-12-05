@@ -62,6 +62,7 @@ import {
 import { deriveLibraryParts, type DerivedLibraryParts } from "./catalog/library-parts.ts";
 import { bomCheck } from "./catalog/bom-check.ts";
 import { attachMovedFrom, readLibraryMoves } from "./catalog/moved-parts.ts";
+import { attachPierCourseColors, libraryProducedColors } from "./catalog/pier-course-colors.ts";
 import {
   attachPartCategories,
   paletteCategoryProblems,
@@ -1133,6 +1134,10 @@ async function compileLod(
     "--part-roles",
     partRolesPath,
   ]);
+  await attachPierCourseColors(
+    join(out, MANIFEST_FILE),
+    libraryProducedColors(shared.libraryParts.file, shared.crosswalk),
+  );
   await attachSectionVocabulary(out, join(repoRoot, BUNDLE_DATA_FILES.sectionVocabulary));
   await attachPartCategories(join(out, MANIFEST_FILE), shared.ldrawParts, shared.categories);
   await attachMovedFrom(
