@@ -30,6 +30,7 @@ pub struct State {
     pub(crate) out: Vec<u32>,
     pub(crate) lattices: crate::lattice::Lattices,
     pub(crate) sparse: crate::sparse::Sparse,
+    pub(crate) volumes: crate::volumes::VolumeWorlds,
     detail: u32,
     world: World,
     proposals: Proposals,
@@ -56,6 +57,7 @@ impl State {
             out: Vec::new(),
             lattices: crate::lattice::Lattices::default(),
             sparse: crate::sparse::Sparse::default(),
+            volumes: crate::volumes::VolumeWorlds::default(),
             detail: 0,
             world: World::default(),
             proposals: Proposals::default(),
@@ -858,6 +860,77 @@ mod tests {
             );
         }
         assert_eq!(state.sparse_load(finder, load(0, 0)), 0);
+    }
+
+    #[test]
+    fn refuses_volume_counts_whose_words_overflow_without_reserving_and_keeps_loading() {
+        let mut state = State::new(None);
+        let world = state.volumes_new() as u32;
+        state.words(1);
+        state.words[0] = 0;
+        let load = |cells, groups, entries| crate::volumes::LoadVolumes {
+            key: 3,
+            cells,
+            groups,
+            entries,
+            turn: 0,
+            sixteenths_up: 0,
+        };
+        for (cells, groups, entries) in [
+            (usize::MAX / 2 + 1, 0, 0),
+            (0, usize::MAX, 0),
+            (0, 0, usize::MAX / 2 + 1),
+            (1, usize::MAX - 5, 0),
+        ] {
+            let (status, bytes) =
+                bytes_allocated_by(|| state.volumes_load(world, load(cells, groups, entries)));
+            assert_eq!(
+                (status, bytes),
+                (crate::lattice::BAD_STAGING, 0),
+                "{cells} cells, {groups} groups, {entries} entries"
+            );
+        }
+        for (withheld, zones) in [(usize::MAX, 1), (0, usize::MAX / 2 + 1)] {
+            let (status, bytes) = bytes_allocated_by(|| state.volumes_exemptions(withheld, zones));
+            assert_eq!(
+                (status, bytes),
+                (crate::lattice::BAD_STAGING, 0),
+                "{withheld} withheld, {zones} zones"
+            );
+        }
+        assert_eq!(state.volumes_load(world, load(0, 0, 0)), 0);
+        assert_eq!(state.volumes_exemptions(1, 0), 0);
+    }
+
+    #[test]
+    fn names_the_first_cell_from_a_start_that_stands_on_the_table_and_none_past_the_last() {
+        let mut state = State::new(None);
+        let world = state.volumes_new() as u32;
+        let floor_and_plate_up = [0, 0, 0, 24, 0, 1, 0, 8, 24, 0, 0, 0];
+        state.words(floor_and_plate_up.len());
+        state.words[..floor_and_plate_up.len()].copy_from_slice(&floor_and_plate_up);
+        let load = crate::volumes::LoadVolumes {
+            key: 3,
+            cells: 2,
+            groups: 1,
+            entries: 0,
+            turn: 0,
+            sixteenths_up: 0,
+        };
+        assert_eq!(state.volumes_load(world, load), 0);
+        let mut standing_cell = |table_ldu: i32, from: usize| {
+            let held = crate::volumes::volume_pose(0, 0, 0, 0)
+                .map(|pose| crate::volumes::Held { key: 3, pose });
+            state.volumes_standing_cell(world, held, -1, table_ldu, from)
+        };
+        assert_eq!(standing_cell(0, 0), 0);
+        assert_eq!(standing_cell(0, 1), brick_layout::volume::NO_OVERLAP);
+        assert_eq!(standing_cell(8, 1), 1);
+        assert_eq!(standing_cell(8, 2), brick_layout::volume::NO_OVERLAP);
+        assert_eq!(
+            standing_cell(8, usize::MAX),
+            brick_layout::volume::NO_OVERLAP
+        );
     }
 
     #[test]

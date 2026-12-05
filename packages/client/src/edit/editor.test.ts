@@ -21865,7 +21865,7 @@ async function latticeSession(kernel: LayoutKernel | null, arrivesAfterBaseplate
     const placed = [];
     for (const [x, z] of KERNEL_PARITY_BASEPLATES) placed.push(await place(BASEPLATE, x, z));
     const installer = container.get(LAYOUT_KERNEL_INSTALLER);
-    const engineAtBaseplates = [installer.lattice, installer.sparse];
+    const engineAtBaseplates = [installer.lattice, installer.sparse, installer.volumes];
     arrival.resolve(kernel);
     await layoutSettled(editor);
     const hovers = [];
@@ -21890,6 +21890,7 @@ async function latticeSession(kernel: LayoutKernel | null, arrivesAfterBaseplate
       engineAtBaseplates,
       lattice: container.get(LAYOUT_KERNEL_INSTALLER).lattice,
       sparse: container.get(LAYOUT_KERNEL_INSTALLER).sparse,
+      volumes: container.get(LAYOUT_KERNEL_INSTALLER).volumes,
       placed,
       hovers,
       placements: editor.dump().placements,
@@ -21910,6 +21911,7 @@ describe("the editor on the brick-layout stud lattice and sparse finder", () => 
     );
     expect([oracle.lattice, kernel.lattice]).toEqual(["typescript", "rust"]);
     expect([oracle.sparse, kernel.sparse]).toEqual(["typescript", "rust"]);
+    expect([oracle.volumes, kernel.volumes]).toEqual(["typescript", "rust"]);
     expect(kernel.placed).toEqual(oracle.placed);
     expect(kernel.hovers).toEqual(oracle.hovers);
     expect(kernel.placements).toEqual(oracle.placements);
@@ -21925,8 +21927,9 @@ describe("the editor on the brick-layout stud lattice and sparse finder", () => 
       await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout"))),
       true,
     );
-    expect([late.engineAtBaseplates, late.lattice, late.sparse]).toEqual([
-      ["typescript", "typescript"],
+    expect([late.engineAtBaseplates, late.lattice, late.sparse, late.volumes]).toEqual([
+      ["typescript", "typescript", "typescript"],
+      "rust",
       "rust",
       "rust",
     ]);
