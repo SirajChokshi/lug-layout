@@ -62,7 +62,7 @@ it("keeps a world's standing storage warning on the World card beside a newer re
   expect(screen.getByRole("group", { name: "World" }).hasAttribute("open")).toBe(true);
 });
 
-it("opens the World card while a world opens and closes it again once the open is done, unless the builder opened it", () => {
+it("opens the World card while a world opens and closes it again once the open is done, and keeps it open through a later open when the builder opened it", () => {
   const services = worldMenuServices();
   const ready: EditorSnapshot = { ...services.editor.snapshot(), status: "ready" };
   const opening: EditorSnapshot = { ...ready, opening: { file: "club-loop.brr.zip", model: null } };
@@ -77,6 +77,8 @@ it("opens the World card while a world opens and closes it again once the open i
   const afterOpening = card.hasAttribute("open");
   card.setAttribute("open", "");
   fireEvent(card, new Event("toggle"));
+  rerender(menu(ready));
+  rerender(menu(opening));
   rerender(menu(ready));
   const openedByBuilder = card.hasAttribute("open");
 
