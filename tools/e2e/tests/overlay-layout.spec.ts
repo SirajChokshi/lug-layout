@@ -577,12 +577,12 @@ for (const pointer of POINTERS) {
       }) => {
         const editor = await EditorPage.open(page);
         for (const x of RAISED_RUN_PLATE_XS) await editor.placeAt(GREEN_BASEPLATE, { x, z: 0 });
+        await page.keyboard.press("p");
+        await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
         await editor.choose(TRACK_ITEM);
         for (let plate = 0; plate < RAISED_RUN_PLATES; plate++) await editor.press("PageUp");
         await editor.dragTrack({ x: -RAISED_RUN_END_LDU, z: 0 }, { x: RAISED_RUN_END_LDU, z: 0 });
         await expect.poll(async () => (await editor.laidTrack()).length).toBeGreaterThan(0);
-        await page.keyboard.press("p");
-        await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
         await expect(page.locator(".scale-bar")).toBeVisible();
         await expect(page.locator(".height-key")).toBeVisible();
         await expect(page.locator(".canvas-key li[data-cue='end-open']")).toBeVisible();
