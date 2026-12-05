@@ -335,6 +335,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly placementBatch = new Map<number, PlanBatch>();
   private readonly partBatch = new Map<number, PlanBatch>();
   private readonly dirty: PlanBatch[] = [];
+  private readonly overlays = new Group();
   private readonly markerGroup = new Group();
   private readonly markerLduPerPx = uniform(1);
   private readonly markerSurface = markerMaterial(this.markerLduPerPx);
@@ -367,8 +368,15 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.root.visible = false;
     this.markerGroup.matrixAutoUpdate = false;
     this.markerGroup.visible = false;
-    this.root.add(this.markerGroup);
-    this.root.add(this.held.group);
+    this.overlays.matrixAutoUpdate = false;
+    this.overlays.add(this.markerGroup, this.held.group);
+    this.root.add(this.overlays);
+  }
+
+  showOverlays(shown: boolean): void {
+    if (shown === this.overlays.visible) return;
+    this.overlays.visible = shown;
+    this.source.changed();
   }
 
   hold(sprite: number | null, sides: GhostSideMarks | null = null): void {

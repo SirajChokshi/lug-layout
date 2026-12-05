@@ -16,6 +16,7 @@ import type {
   RebaseEvent,
   TrackEndMarker,
 } from "@brr/render";
+import { RAY_NDC_X, RAY_NDC_Y } from "@brr/render";
 import { readFile } from "node:fs/promises";
 import type { ViewCamera } from "../camera/view-camera.ts";
 
@@ -178,6 +179,9 @@ export class HeadlessBackend implements ISceneBackend {
     out[3] = 0;
     out[4] = -1;
     out[5] = -this.aimSlope;
+  }
+  rayThroughNdc(ndc: Float64Array, out: Float64Array): void {
+    this.rayThrough(ndc[RAY_NDC_X] ?? 0, ndc[RAY_NDC_Y] ?? 0, out);
   }
   setView(): void {}
   resize(): void {}
