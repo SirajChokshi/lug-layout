@@ -357,6 +357,7 @@ export type {
   PlaySwitchView,
   PlayTrainView,
 } from "./play/train-play.ts";
+export { followTrain, followUntilFramed } from "./play/follow-camera.ts";
 export type {
   IStarterWorlds,
   StarterShelfStatus,
@@ -477,7 +478,6 @@ export {
   modelImportText,
   modelImportWarns,
   replaceOfferText,
-  replacedText,
   type INotices,
   type Notice,
   type NoticeTone,
@@ -529,7 +529,7 @@ export {
   type KeyInput,
   type KeyPlatform,
 } from "./commands/key-chord.ts";
-export { FOOTPRINT_FLOATS } from "./camera/editor-camera.ts";
+export { FOOTPRINT_FLOATS, boxInContext } from "./camera/editor-camera.ts";
 export type { IScaleBar, ScaleBarView } from "./camera/scale-bar.ts";
 export { overviewOf, type OverviewView } from "./camera/overview.ts";
 export {
@@ -546,7 +546,7 @@ export {
 export type {
   CameraSnapshot,
   IEditorCamera,
-  ScrollGesture,
+  ScrollChoice,
   ViewMode,
   WheelInput,
 } from "./camera/editor-camera.ts";
@@ -612,10 +612,12 @@ export type {
   IBomService,
   IBomSource,
   OwnVsBuyReport,
+  PartNames,
   LeftOutOfFile,
   ToBuyFolds,
   UnloadedLine,
 } from "./bom/bom-service.ts";
+export { UNCOUNTED_WHY_TEXT, colourLabel, partLabel } from "./bom/part-labels.ts";
 export { SHOPPING_SECTION_LABEL } from "./bom/shopping-list.ts";
 export type {
   ShoppingGroup,
@@ -629,6 +631,7 @@ export type {
   StickerFold,
   CatalogLine,
   OwnedParts,
+  OwnBuyLine,
   PlacementRegion,
   UnknownOwnedPart,
   UnmappedLine,
