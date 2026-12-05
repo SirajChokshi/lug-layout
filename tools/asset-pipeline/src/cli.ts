@@ -62,6 +62,7 @@ import {
   rewrittenLines,
   type ErrataInputs,
 } from "./catalog/native-omr-errata.ts";
+import { attachRealSets, realSets, type RealSets } from "./catalog/real-sets.ts";
 import { deriveLibraryParts, type DerivedLibraryParts } from "./catalog/library-parts.ts";
 import { bomCheck } from "./catalog/bom-check.ts";
 import { attachMovedFrom, readLibraryMoves } from "./catalog/moved-parts.ts";
@@ -91,6 +92,7 @@ import {
   readUserFiles,
   restoreFiles,
   unpinnedUserFileReferences,
+  type UserFile,
   verifyAuditInputs,
   verifyCatalogSources,
   verifyClosure,
@@ -102,6 +104,13 @@ import {
   type InputLock,
   type ModelRoots,
 } from "./fetch-ldraw.ts";
+import {
+  readE2eImports,
+  unpinnedLibraryPicks,
+  unpinnedWrittenNames,
+  writtenLibraryReferences,
+  type E2eImports,
+} from "./e2e-imports.ts";
 import { LdrawLibrary } from "./ldraw/library.ts";
 import {
   producedColors,
@@ -210,6 +219,7 @@ const omrRoot = join(repoRoot, ".cache", "omr");
 const omrLibraryRoot = join(repoRoot, ".cache", "omr-library");
 const catalogRoot = join(repoRoot, ".cache", "catalog");
 const modelRoots: ModelRoots = { omr: omrRoot, generated: fixturesRoot };
+const E2E_TESTS = join("tools", "e2e", "tests");
 const verifiedFactsRoot = join(repoRoot, "docs", "verified-facts");
 const bundleRoot = join(toolRoot, "dist", "bundle");
 const inferredConnectorsPath = join(toolRoot, "inferred-connectors.json");
@@ -268,6 +278,22 @@ async function restoreModels(palette: Palette): Promise<void> {
   );
 }
 
+async function libraryListing(
+  catalog: CatalogLock,
+  source: InputLock["source"],
+): Promise<ReadonlySet<string>> {
+  const listing = await readLibraryFiles(ldrawArchivePath(catalog, catalogRoot, source), source);
+  return new Set(listing.files);
+}
+
+async function pinnedUserFiles(e2e: E2eImports): Promise<UserFile[]> {
+  const files = new Map<string, UserFile>();
+  for (const file of [...(await readUserFiles(repoRoot, PINNED_USER_FILES)), ...e2e.files]) {
+    files.set(file.path, file);
+  }
+  return [...files.values()];
+}
+
 async function fetchCommand(): Promise<void> {
   const palette = await readPalette(palettePath);
   await restoreModels(palette);
@@ -289,6 +315,10 @@ async function fetchCommand(): Promise<void> {
     ),
   );
   const inferred = await inferredConnectors();
+  const e2e = await readE2eImports(repoRoot, E2E_TESTS);
+  if (e2e.refused.length > 0) throw new Error(e2e.refused.join("\n"));
+  const catalog = await fetchCatalogSources(palette.catalogSources, catalogRoot);
+  const library = await libraryListing(catalog, palette.source);
   const { closure, connectivity } = await fetchClosure(
     palette,
     ldrawRoot,
@@ -296,7 +326,11 @@ async function fetchCommand(): Promise<void> {
     modelSources,
     studPrimitives(await readPrimitiveTable(primitiveTablePath)),
     [inferred.cavityProbe, inferred.axleProbe],
-    await readUserFiles(repoRoot, PINNED_USER_FILES),
+    await pinnedUserFiles(e2e),
+    [
+      ...e2e.picks.map(({ part }) => `${part}.dat`),
+      ...writtenLibraryReferences(e2e.written, library),
+    ],
   );
   const audit = await fetchAuditInputs(
     palette,
@@ -304,7 +338,6 @@ async function fetchCommand(): Promise<void> {
     connectivityRoot,
     inferred.vocabularySnaps,
   );
-  const catalog = await fetchCatalogSources(palette.catalogSources, catalogRoot);
   const lock: InputLock = { ...closure, connectivity, audit, catalog };
   await writeFile(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
   await writeAttribution(lock, palette);
@@ -401,9 +434,17 @@ async function restoreCommand(): Promise<void> {
 async function verifyCommand(): Promise<void> {
   const palette = await readPalette(palettePath);
   const lock = await readLock();
+  const e2e = await readE2eImports(repoRoot, E2E_TESTS);
   const problems = [
     ...(await verifyClosure(lock, ldrawRoot)),
-    ...unpinnedUserFileReferences(lock, await readUserFiles(repoRoot, PINNED_USER_FILES)),
+    ...unpinnedUserFileReferences(lock, await pinnedUserFiles(e2e)),
+    ...e2e.refused,
+    ...unpinnedLibraryPicks(lock, e2e.picks),
+    ...unpinnedWrittenNames(
+      lock,
+      e2e.written,
+      await libraryListing(catalogLock(lock), lock.source),
+    ),
     ...(await verifyConnectivity(
       connectivityLock(lock),
       palette.connectivitySource,
@@ -498,7 +539,11 @@ async function inventoryErrataCommand(check: boolean): Promise<void> {
     partCategories: await readPartCategories(catalog, catalogRoot),
     relationships: elementsAndRelationships.relationships,
     existence,
-    ...(await readInventoryTables(catalog, catalogRoot)),
+    ...(await readInventoryTables(
+      catalog,
+      catalogRoot,
+      models.map((model) => model.set),
+    )),
   });
   const replacements = rewrittenLines(
     generated.drafts.map((draft) => ({ text: draft.from, ...draft.edit })),
@@ -1079,6 +1124,7 @@ interface SharedBuild {
   readonly libraryParts: DerivedLibraryParts;
   readonly libraryFiles: LibraryFilesFile;
   readonly elementExistence: DerivedElementExistence;
+  readonly realSets: RealSets;
   readonly omrSets: DerivedOmrSets;
   readonly outlines: ReadonlyMap<string, PlanOutline>;
 }
@@ -1152,6 +1198,7 @@ async function buildLod(
   );
   await addVerifiedFacts(out, palette);
   await attachModelTrackPieces(out, shared.ldrawParts);
+  await attachRealSets(out, shared.realSets);
   await attachCrosswalk(out, shared.crosswalk);
   await attachElementExistence(out, shared.elementExistence.file);
   if (offersSearchFiles) {
@@ -1275,11 +1322,25 @@ async function bundleCommand(): Promise<void> {
     catalogSources(catalog, LIBRARY_PART_SOURCES),
   );
   reportLibraryParts(libraryParts);
+  const elementsAndRelationships = await readElementsAndRelationships(catalog, catalogRoot);
   const elementExistence = deriveElementExistence(
-    { crosswalk, inventoryColors, ...(await readElementsAndRelationships(catalog, catalogRoot)) },
+    { crosswalk, inventoryColors, ...elementsAndRelationships },
     catalogSources(catalog, ["inventory-check"]),
   );
   reportElementExistence(elementExistence);
+  const paletteSets = new Map(
+    palette.models.flatMap((model) => {
+      const set = model.origin === "omr" ? omrModelSet(model.file) : null;
+      return set === null ? [] : [[model.name, set] as const];
+    }),
+  );
+  const realSetData = realSets({
+    crosswalk,
+    ldrawParts,
+    relationships: elementsAndRelationships.relationships,
+    tables: await readInventoryTables(catalog, catalogRoot, paletteSets.values()),
+    setOf: paletteSets,
+  });
   const omrSets = deriveOmrSets(
     {
       pin: await readOmrLibrary(),
@@ -1304,6 +1365,7 @@ async function bundleCommand(): Promise<void> {
     libraryParts,
     libraryFiles,
     elementExistence,
+    realSets: realSetData,
     omrSets,
     outlines,
   };
