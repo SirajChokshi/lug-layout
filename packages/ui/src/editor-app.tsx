@@ -501,6 +501,8 @@ export function EditorApp({
             armedType={snapshot.armedTable?.typeId ?? null}
             drawingAisles={snapshot.drawingAisles}
           />
+        </ShellSection>
+        <ShellSection mode={mode} modes={EDITING}>
           {snapshot.status === "ready" && (
             <BomPanel
               service={bomService}
@@ -509,6 +511,7 @@ export function EditorApp({
               selectionLabel={selectionLabel(snapshot.selection)}
               plans={plans}
               thumbnails={palette.thumbnails}
+              defaultOpen={mode === "plan"}
             />
           )}
         </ShellSection>
