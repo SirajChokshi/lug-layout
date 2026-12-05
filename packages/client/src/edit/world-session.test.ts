@@ -48,16 +48,19 @@ import {
   INDEXED_DB,
   PERSISTENT_STORAGE,
   WORLD_REPOSITORY,
+  WORLD_SAVES,
   contentSha256,
+  worldDatabaseName,
   type IAssetCache,
   type IWorldRepository,
+  type IWorldSaves,
   type LibraryImport,
   type PersistentStorage,
   type StoredImport,
   type StoredWorld,
   type WorldChange,
 } from "@brr/storage";
-import { IDBFactory } from "fake-indexeddb";
+import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
 import { Container } from "inversify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
@@ -69,12 +72,15 @@ import {
   EVENT_DETAILS,
   LAYER_SERVICE,
   OUTCOMES,
+  SHEET_SETS,
   WORLD_SESSION,
 } from "../tokens.ts";
+import type { IOutcomes } from "../outcomes/outcome-channel.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
 import type { BomInput } from "../bom/bom-service.ts";
 import type { FrameSource } from "./frame-variant.ts";
 import type { PlanSheetShapes } from "../plan/plan-sheet-service.ts";
+import type { ISheetSets } from "../sheets/sheet-sets.ts";
 import type {
   IEditedWorld,
   IWorldSession,
@@ -499,8 +505,18 @@ async function sessionWithFullStorage(
   session.placementsEdited(edited.place(0));
   await vi.waitFor(() => expect(repository.storageFullSaves).toBe(0));
   await vi.waitFor(() => expect(session.view().world?.save).not.toBe("saving"));
-  return { session, repository, assets, outcomes: container.get(OUTCOMES) };
+  return { session, repository, assets, edited, outcomes: container.get(OUTCOMES) };
 }
+
+function latestSaid(outcomes: IOutcomes) {
+  const latest = outcomes.latest();
+  if (!latest) return null;
+  const { headline, detail } = latest.text;
+  return { status: latest.outcome.status, headline, detail };
+}
+
+const SAVES_ITSELF =
+  "every change is saved in this browser as you go; Export .brr.zip makes a file to keep or share";
 
 describe("a save the browser refuses because the site's storage is full", () => {
   it("frees the cached part files, which download again, and saves the world on a second try", async () => {
@@ -512,6 +528,30 @@ describe("a save the browser refuses because the site's storage is full", () => 
       cleared: assets.cleared,
       fileError: session.view().fileError,
     }).toEqual({ save: "saved", stored: 1, cleared: 1, fileError: null });
+  });
+
+  it("says the world is saved once the next change stores the edits a full storage refused, in place of the refusal", async () => {
+    const { session, repository, edited, outcomes } = await sessionWithFullStorage(2);
+    const refused = latestSaid(outcomes);
+
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("saved"));
+
+    expect({
+      refused: refused?.status,
+      stored: repository.storedPlacements(),
+      unsavedEdits: session.view().unsavedEdits,
+      said: latestSaid(outcomes),
+    }).toEqual({
+      refused: "refused",
+      stored: 2,
+      unsavedEdits: false,
+      said: {
+        status: "applied",
+        headline: `Saved "${session.view().world?.name}" in this browser`,
+        detail: SAVES_ITSELF,
+      },
+    });
   });
 
   it("tries only once more, keeps the edits unsaved when the storage is still full, and reports the save refused with the full storage as its reason", async () => {
@@ -616,6 +656,437 @@ describe("unsaved edits after a failed save", () => {
 
     expect(await session.openWorld(other.id)).toBe(true);
     expect(session.view().world?.name).toBe("Other");
+  });
+});
+
+class HeldSheetSetRepository extends FailingSaveRepository {
+  failSheetSets = false;
+  private readonly held: Array<() => void> = [];
+
+  override putSheetSets(id: string, sets: unknown): Promise<void> {
+    return new Promise((resolve, reject) => {
+      this.held.push(() => {
+        if (this.failSheetSets)
+          reject(new DOMException("The quota has been exceeded.", "QuotaExceededError"));
+        else void super.putSheetSets(id, sets).then(resolve);
+      });
+    });
+  }
+
+  heldWrites(): number {
+    return this.held.length;
+  }
+
+  settle(): void {
+    for (const write of this.held.splice(0)) write();
+  }
+
+  holdSaves = false;
+  private readonly heldSaves: Array<() => void> = [];
+
+  override save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
+    if (!this.holdSaves) return super.save(id, change);
+    return new Promise((resolve, reject) => {
+      this.heldSaves.push(() => void super.save(id, change).then(resolve, reject));
+    });
+  }
+
+  heldSaveCount(): number {
+    return this.heldSaves.length;
+  }
+
+  landSaves(): void {
+    for (const save of this.heldSaves.splice(0)) save();
+  }
+}
+
+class RecordingWorldSaves implements IWorldSaves {
+  readonly announced: string[] = [];
+
+  announce(id: string): void {
+    this.announced.push(id);
+  }
+
+  listen(): () => void {
+    return () => undefined;
+  }
+}
+
+async function sessionWithHeldSheetSets() {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+  container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
+  container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
+  const repository = new HeldSheetSetRepository();
+  container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+  const saves = new RecordingWorldSaves();
+  container.rebind(WORLD_SAVES).toConstantValue(saves);
+  const assets = new CountingAssetCache();
+  container.rebind(ASSET_CACHE).toConstantValue(assets);
+  const session = container.get(WORLD_SESSION);
+  const edited = new BaseplateWorld();
+  await session.start(edited, "test");
+  expect(session.view().unsavedEdits).toBe(false);
+  return {
+    session,
+    repository,
+    saves,
+    assets,
+    edited,
+    sheetSets: container.get(SHEET_SETS),
+    outcomes: container.get(OUTCOMES),
+  };
+}
+
+function savedSince(outcomes: IOutcomes, serial: number): number {
+  return outcomes
+    .recent()
+    .filter(
+      (reported) =>
+        reported.serial > serial &&
+        reported.action.name === "Save" &&
+        reported.outcome.status === "applied",
+    ).length;
+}
+
+async function refusePrintSheets(
+  session: IWorldSession,
+  repository: HeldSheetSetRepository,
+  sheetSets: ISheetSets,
+): Promise<void> {
+  repository.failSheetSets = true;
+  sheetSets.add("plan-0");
+  repository.settle();
+  await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+  repository.settle();
+  await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+  repository.failSheetSets = false;
+}
+
+function refuseSheetSetWritesOnce(): void {
+  const put = IDBObjectStore.prototype.put;
+  let refusals = 1;
+  vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function fullOnce(
+    this: IDBObjectStore,
+    ...args: Parameters<typeof put>
+  ) {
+    if (this.name === "sheet-sets" && refusals > 0) {
+      refusals -= 1;
+      throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+    }
+    return put.apply(this, args);
+  });
+}
+
+describe("print sheet sets", () => {
+  it("count as unsaved work while a write is in flight and not once it settles, and tell other tabs of the stored write once", async () => {
+    const { session, repository, saves, sheetSets } = await sessionWithHeldSheetSets();
+
+    sheetSets.add("plan-0");
+    const whileWriting = { unsavedEdits: session.view().unsavedEdits, told: [...saves.announced] };
+    repository.settle();
+
+    expect(whileWriting).toEqual({ unsavedEdits: true, told: [] });
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    expect(session.view().world?.save).toBe("saved");
+    expect(saves.announced).toEqual(["world-1"]);
+  });
+
+  it("free the cached part files and are stored on a second try when the site's storage is full, telling other tabs once", async () => {
+    const { session, repository, saves, assets, sheetSets } = await sessionWithHeldSheetSets();
+    repository.failSheetSets = true;
+
+    sheetSets.add("plan-0");
+    repository.settle();
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    repository.failSheetSets = false;
+    repository.settle();
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+
+    expect({
+      save: session.view().world?.save,
+      fileError: session.view().fileError,
+      cleared: assets.cleared,
+      told: saves.announced,
+    }).toEqual({ save: "saved", fileError: null, cleared: 1, told: ["world-1"] });
+    expect(await repository.sheetSets("world-1")).toMatchObject({
+      plans: { "plan-0": sheetSets.sets("plan-0").map(() => expect.any(Object)) },
+    });
+  });
+
+  it("report a write the full storage refuses again after one retry in the plain words of a failed save, stay unsaved, tell no other tab, and are stored by Retry, which tells them once", async () => {
+    const { session, repository, saves, assets, sheetSets } = await sessionWithHeldSheetSets();
+    repository.failSheetSets = true;
+
+    sheetSets.add("plan-0");
+    repository.settle();
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    repository.settle();
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    const failed = session.view();
+    const clearedOnFailure = assets.cleared;
+    const toldOfTheFailure = [...saves.announced];
+    repository.failSheetSets = false;
+    const retrying = session.retrySave();
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    repository.settle();
+    await retrying;
+
+    expect({
+      fileError: failed.fileError,
+      unsavedEdits: failed.unsavedEdits,
+      clearedOnFailure,
+    }).toEqual({
+      fileError:
+        "saving the print sheets failed: this browser's storage for the site is full. They stay in this tab and are saved with the next change.",
+      unsavedEdits: true,
+      clearedOnFailure: 1,
+    });
+    expect(session.view()).toMatchObject({ fileError: null, unsavedEdits: false });
+    expect(session.view().world?.save).toBe("saved");
+    expect(await repository.sheetSets("world-1")).toMatchObject({
+      plans: { "plan-0": sheetSets.sets("plan-0").map(() => expect.any(Object)) },
+    });
+    expect({ toldOfTheFailure, toldAfterRetry: saves.announced }).toEqual({
+      toldOfTheFailure: [],
+      toldAfterRetry: ["world-1"],
+    });
+  });
+  it("say a write the full storage refuses again after one retry as a refused Save, and Ctrl+S stores them before it says the world is saved", async () => {
+    const { session, repository, sheetSets, outcomes } = await sessionWithHeldSheetSets();
+    const said = () => latestSaid(outcomes);
+    repository.failSheetSets = true;
+
+    sheetSets.add("plan-0");
+    repository.settle();
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    repository.settle();
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    const refused = said();
+    repository.failSheetSets = false;
+    const saving = session.saveWorld();
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    const beforeStored = said();
+    repository.settle();
+
+    expect({
+      refused,
+      beforeStored,
+      saved: await saving,
+      said: said(),
+      unsavedEdits: session.view().unsavedEdits,
+    }).toEqual({
+      refused: {
+        status: "refused",
+        headline: "Save",
+        detail:
+          "saving the print sheets failed: this browser's storage for the site is full. They stay in this tab and are saved with the next change.",
+      },
+      beforeStored: refused,
+      saved: true,
+      said: {
+        status: "applied",
+        headline: `Saved "${session.view().world?.name}" in this browser`,
+        detail: SAVES_ITSELF,
+      },
+      unsavedEdits: false,
+    });
+  });
+
+  it("say the world is saved once the next change stores print sheets a full storage refused, in place of the refusal", async () => {
+    const { session, repository, sheetSets, outcomes } = await sessionWithHeldSheetSets();
+    repository.failSheetSets = true;
+
+    sheetSets.add("plan-0");
+    repository.settle();
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    repository.settle();
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    const refused = latestSaid(outcomes);
+    repository.failSheetSets = false;
+    sheetSets.add("plan-0");
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    repository.settle();
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+
+    expect({
+      refused: refused?.status,
+      save: session.view().world?.save,
+      said: latestSaid(outcomes),
+    }).toEqual({
+      refused: "refused",
+      save: "saved",
+      said: {
+        status: "applied",
+        headline: `Saved "${session.view().world?.name}" in this browser`,
+        detail: SAVES_ITSELF,
+      },
+    });
+  });
+
+  it("say the world is saved only once a world save still running lands, when refused print sheets store before it", async () => {
+    const { session, repository, sheetSets, outcomes, edited } = await sessionWithHeldSheetSets();
+    await refusePrintSheets(session, repository, sheetSets);
+    const refusal = outcomes.latest()?.serial ?? 0;
+    repository.holdSaves = true;
+
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(repository.heldSaveCount()).toBe(1));
+    sheetSets.add("plan-0");
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    repository.settle();
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(0));
+    await vi.waitFor(async () =>
+      expect(await repository.sheetSets("world-1")).toMatchObject({
+        plans: { "plan-0": sheetSets.sets("plan-0").map(() => expect.any(Object)) },
+      }),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    const whileWorldSaving = {
+      saved: savedSince(outcomes, refusal),
+      stored: repository.storedPlacements(),
+    };
+    repository.holdSaves = false;
+    repository.landSaves();
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("saved"));
+
+    expect({
+      whileWorldSaving,
+      saved: savedSince(outcomes, refusal),
+      stored: repository.storedPlacements(),
+      save: session.view().world?.save,
+    }).toEqual({
+      whileWorldSaving: { saved: 0, stored: 0 },
+      saved: 1,
+      stored: 1,
+      save: "saved",
+    });
+  });
+
+  it("say the world is saved only once the print sheets still being written land, when the world save a full storage refused lands before them", async () => {
+    const { session, repository, sheetSets, outcomes, edited } = await sessionWithHeldSheetSets();
+    repository.storageFullSaves = 2;
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    const refusal = outcomes.latest()?.serial ?? 0;
+
+    sheetSets.add("plan-0");
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() => expect(repository.storedPlacements()).toBe(2));
+    await new Promise((resolve) => setImmediate(resolve));
+    const whileSheetsWriting = {
+      saved: savedSince(outcomes, refusal),
+      unsavedEdits: session.view().unsavedEdits,
+    };
+    repository.settle();
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+
+    expect({
+      refused: outcomes.recent().find((reported) => reported.serial === refusal)?.outcome.status,
+      whileSheetsWriting,
+      saved: savedSince(outcomes, refusal),
+    }).toEqual({
+      refused: "refused",
+      whileSheetsWriting: { saved: 0, unsavedEdits: true },
+      saved: 1,
+    });
+  });
+
+  it("finish writing before their world is removed when it's deleted while a write is still in flight", async () => {
+    const { session, repository, sheetSets } = await sessionWithHeldSheetSets();
+    const remove = repository.remove.bind(repository);
+    const writesHeldAtRemoval: number[] = [];
+    vi.spyOn(repository, "remove").mockImplementation((id) => {
+      writesHeldAtRemoval.push(repository.heldWrites());
+      return remove(id);
+    });
+
+    sheetSets.add("plan-0");
+    const deleting = session.deleteWorld("world-1");
+    await new Promise((resolve) => setImmediate(resolve));
+    repository.settle();
+
+    expect({ deleted: await deleting, writesHeldAtRemoval }).toEqual({
+      deleted: true,
+      writesHeldAtRemoval: [0],
+    });
+  });
+
+  it("leave no database or listing behind when their world is deleted while a write is still in flight", async () => {
+    const origin = new IDBFactory();
+    const { session, repository, container } = await sessionOnIndexedDb({ origin });
+    const id = session.view().world?.id ?? "";
+
+    container.get(SHEET_SETS).add("plan-0");
+    const deleted = await session.deleteWorld(id);
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const databases = (await origin.databases()).map((database) => database.name);
+    const listed = (await repository.list()).map((world) => world.id);
+
+    expect({
+      deleted,
+      database: databases.includes(worldDatabaseName(id)),
+      listed: listed.includes(id),
+    }).toEqual({ deleted: true, database: false, listed: false });
+  });
+
+  it("are stored in the order they change when the site's storage refuses an earlier write once, so a reload has the newest sets", async () => {
+    const origin = new IDBFactory();
+    const { session, container } = await sessionOnIndexedDb({ origin });
+    const sheetSets = container.get(SHEET_SETS);
+    refuseSheetSetWritesOnce();
+
+    const yard = sheetSets.add("plan-0");
+    sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const names = sheetSets.sets("plan-0").map((set) => set.name);
+    const reloaded = await sessionOnIndexedDb({ origin });
+    const reloadedSets = reloaded.container.get(SHEET_SETS);
+
+    expect({ names, fileError: session.view().fileError }).toEqual({
+      names: ["Main plan", "Table plan", "Yard sheet"],
+      fileError: null,
+    });
+    await vi.waitFor(() =>
+      expect(reloadedSets.sets("plan-0").map((set) => set.name)).toEqual(names),
+    );
+  });
+
+  it("are stored with a world a fresh profile opens from an archive in place of the untouched World 1, after freeing the cached part files when the site's storage refuses them once", async () => {
+    const origin = new IDBFactory();
+    const fresh = await sessionOnIndexedDb({ origin });
+    const archive = showArchive(fresh.repository, [PLATE], { ...SHOW, name: "World 1" });
+    expect(await fresh.session.importWorld(archive)).toBe(true);
+    const opened = fresh.session.view().world;
+    const sheetSets = fresh.container.get(SHEET_SETS);
+    const cleared = vi.spyOn(fresh.container.get(ASSET_CACHE), "clear");
+    refuseSheetSetWritesOnce();
+
+    sheetSets.add("plan-0");
+    await vi.waitFor(() => expect(fresh.session.view().unsavedEdits).toBe(false));
+    const names = sheetSets.sets("plan-0").map((set) => set.name);
+    const reloaded = await sessionOnIndexedDb({ origin });
+    const reloadedSets = reloaded.container.get(SHEET_SETS);
+
+    expect({
+      worlds: worldNames(fresh.session),
+      open: opened?.name,
+      save: fresh.session.view().world?.save,
+      fileError: fresh.session.view().fileError,
+      cleared: cleared.mock.calls.length,
+      reopened: reloaded.session.view().world?.id,
+    }).toEqual({
+      worlds: ["World 1"],
+      open: "World 1",
+      save: "saved",
+      fileError: null,
+      cleared: 1,
+      reopened: opened?.id,
+    });
+    await vi.waitFor(() =>
+      expect(reloadedSets.sets("plan-0").map((set) => set.name)).toEqual(names),
+    );
   });
 });
 
