@@ -73,6 +73,7 @@ import type { ITrackPiers } from "./edit/track-piers.ts";
 import type { IVehicleIds } from "./trains/vehicle-ids.ts";
 import type { IStarterFiles } from "./starters/starter-files.ts";
 import type { IStarterWorlds } from "./starters/starter-worlds.ts";
+import type { IShowcase } from "./showcase/showcase.ts";
 
 export const MODEL_SCENE: ServiceIdentifier<IModelScene> = Symbol.for("brr.client.ModelScene");
 export const TRACK_SCENE: ServiceIdentifier<ITrackScene> = Symbol.for("brr.client.TrackScene");
@@ -276,3 +277,4 @@ export const STARTER_FILES: ServiceIdentifier<IStarterFiles> =
 export const STARTER_WORLDS: ServiceIdentifier<IStarterWorlds> = Symbol.for(
   "brr.client.StarterWorlds",
 );
+export const SHOWCASE: ServiceIdentifier<IShowcase> = Symbol.for("brr.client.Showcase");
