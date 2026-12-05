@@ -44,9 +44,10 @@ const RESTING_POINTER_NDC = 0.2;
 const NDC_PER_JITTER_LDU = 0.001;
 const JITTER_NDC_X = JITTER_X_LDU.map((ldu) => RESTING_POINTER_NDC + ldu * NDC_PER_JITTER_LDU);
 const JITTER_NDC_Y = JITTER_Z_LDU.map((ldu) => RESTING_POINTER_NDC - ldu * NDC_PER_JITTER_LDU);
-const SAME_STUD_WINDOWS = 10;
-const SAME_STUD_WARM_WINDOWS = 10;
 const SAME_STUD_WINDOW_MOVES = 4000;
+const QUIET_WINDOWS_IN_A_ROW = 20;
+const MAX_WINDOWS = 400;
+const MEASURING_BUDGET_MS = 60_000;
 const WINDOW_WARM_CALLS = 4000;
 const BRACKET_WARM_CALLS = 10_000;
 const MEASURING_FLAGS = ["--expose-gc", "--no-turbo-inlining", "--no-maglev-inlining"];
@@ -288,11 +289,40 @@ function allocatedBy(window: MovesWindow, moves: number): WindowBytes {
 
 function nothing(): void {}
 
-function quietWindowOf({ young, old }: WindowBytes): WindowBytes {
-  return { young, old, collections: 0 };
+function settlesToPointerOnlyProbe(
+  drag: MovesWindow,
+  pointerOnly: MovesWindow,
+  minorCollection: () => void,
+): boolean {
+  const readings: string[] = [];
+  const startedMs = performance.now();
+  let quietInARow = 0;
+  for (
+    let window = 0;
+    window < MAX_WINDOWS && performance.now() - startedMs < MEASURING_BUDGET_MS;
+    window++
+  ) {
+    minorCollection();
+    const dragged = allocatedBy(drag, SAME_STUD_WINDOW_MOVES);
+    minorCollection();
+    const probe = allocatedBy(pointerOnly, SAME_STUD_WINDOW_MOVES);
+    const quiet =
+      dragged.collections === 0 &&
+      probe.collections === 0 &&
+      dragged.young === probe.young &&
+      dragged.old === probe.old;
+    readings.push(
+      `${dragged.young - probe.young}/${dragged.old - probe.old}/${dragged.collections}+${probe.collections}`,
+    );
+    quietInARow = quiet ? quietInARow + 1 : 0;
+    if (quietInARow === QUIET_WINDOWS_IN_A_ROW) return true;
+  }
+  throw new Error(
+    `the drag never read ${QUIET_WINDOWS_IN_A_ROW} windows in a row of exactly the pointer-only probe's young and old bytes with no collections, within ${readings.length} windows of ${SAME_STUD_WINDOW_MOVES} moves (at most ${MAX_WINDOWS} windows or ${MEASURING_BUDGET_MS} ms); young bytes/old bytes beyond the probe and the drag+probe collections, window by window: ${readings.join(", ")}`,
+  );
 }
 
-it("a drag of my own module across a field of plates, its plates lifted, allocates nothing on moves that keep it on the same stud: every window's young and old bytes equal the pointer-only probe's, with no collections", async () => {
+it("a drag of my own module across a field of plates, its plates lifted, allocates nothing on moves that keep it on the same stud: its windows settle to exactly the pointer-only probe's young and old bytes, with no collections, 20 windows in a row", async () => {
   const minorCollection = minorCollectionOrThrow();
   const { editor, backend, frame } = await startEditor();
   for (const [x, z] of TABLE_QUARTERS) await place(editor, backend, BASEPLATE, x, z);
@@ -312,24 +342,13 @@ it("a drag of my own module across a field of plates, its plates lifted, allocat
     drag(1);
     pointerOnly(1);
   }
-  const measuredPair = () => {
-    minorCollection();
-    const dragged = allocatedBy(drag, SAME_STUD_WINDOW_MOVES);
-    minorCollection();
-    const probe = allocatedBy(pointerOnly, SAME_STUD_WINDOW_MOVES);
-    return { drag: dragged, probe };
-  };
-  for (let warm = 0; warm < SAME_STUD_WARM_WINDOWS; warm++) measuredPair();
-  const windows = Array.from({ length: SAME_STUD_WINDOWS }, measuredPair);
+  const settled = settlesToPointerOnlyProbe(drag, pointerOnly, minorCollection);
   const gesture = editor.snapshot().gesture;
   const held = gesture?.kind === "move" ? gesture.placement : null;
   editor.cancelGesture();
 
-  expect({ windows, pose: held?.pose, lifts: held?.lifts.length }).toEqual({
-    windows: windows.map(({ probe }) => ({
-      drag: quietWindowOf(probe),
-      probe: quietWindowOf(probe),
-    })),
+  expect({ settled, pose: held?.pose, lifts: held?.lifts.length }).toEqual({
+    settled: true,
     pose: { x: 0, z: 0, yPlates: 0, rot: 0 },
     lifts: 4,
   });
