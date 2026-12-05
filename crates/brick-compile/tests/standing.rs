@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -8,14 +8,16 @@ use brick_compile::connect::{
     verified_patch_paths, ConnectorExtractor, FaceSection, InferredFeatures, PrimitiveConnectors,
     PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps, SnapShape, CAP_FAR, ROUND,
 };
+use brick_compile::cover::{CoverShard, ModelCells};
 use brick_compile::flatten::Flattener;
 use brick_compile::lattice::lattice_receptors;
 use brick_compile::lattice::{LatticeError, LatticeReceptor};
-use brick_compile::model::bake_model;
+use brick_compile::model::{bake_model, ModelInstance};
 use brick_compile::seat::Seating;
 use brick_compile::table::{table_footing, TableFooting};
 use brick_compile::{Library, Lod};
 use brick_math::exact::Exact;
+use brick_math::identify::sixteenths;
 
 struct Pinned(HashMap<String, String>);
 
@@ -63,6 +65,28 @@ fn under(root: &Path) -> Pinned {
 
 fn json(path: &str) -> serde_json::Value {
     serde_json::from_slice(&fs::read(repo(path)).expect("readable repo file")).expect("JSON")
+}
+
+const DOWNWARD_SLACK: f64 = 1e-9;
+const CELL_LDU: f64 = 20.0;
+
+struct StandingCells {
+    cells: ModelCells,
+    stands_on: BTreeSet<(usize, usize)>,
+}
+
+fn cell_under(cells: &ModelCells, at: [f64; 3]) -> usize {
+    let index = |axis: usize, origin: f64| {
+        let offset = at[axis] - origin - CELL_LDU / 2.0;
+        let step = sixteenths(offset).expect("a receptor on the sixteenth grid");
+        assert_eq!(
+            step % sixteenths(CELL_LDU).expect("a whole cell"),
+            0,
+            "a receptor at a cell centre"
+        );
+        (offset / CELL_LDU) as usize
+    };
+    index(2, cells.origin[1]) * cells.width + index(0, cells.origin[0])
 }
 
 struct Bench {
@@ -132,23 +156,24 @@ impl Bench {
         table_footing(&flattened, &receptors).unwrap_or_else(|e| panic!("{part} is exact: {e}"))
     }
 
-    fn seating_with(
-        &self,
-        text: &str,
-        receptors_of: impl Fn(Vec<LatticeReceptor>) -> Vec<LatticeReceptor>,
-    ) -> Seating {
-        let mut extractor = self.extractor();
-        let model = bake_model(text).expect("the model reads");
-        let mut baker = ModelBaker::new(
+    fn baker(&self) -> ModelBaker<'_, Pinned> {
+        ModelBaker::new(
             &self.library,
             stud_primitives_from_table(&self.table).expect("stud primitives"),
             Vec::new(),
             HashSet::new(),
             self.table_depth,
         )
-        .expect("the stud primitives compile");
-        let shapes: Vec<LatticeShape> = model
-            .instances
+        .expect("the stud primitives compile")
+    }
+
+    fn receptors(
+        &self,
+        baker: &mut ModelBaker<'_, Pinned>,
+        instances: &[ModelInstance],
+    ) -> Vec<Vec<LatticeReceptor>> {
+        let mut extractor = self.extractor();
+        instances
             .iter()
             .map(|instance| {
                 let path = baker
@@ -156,17 +181,88 @@ impl Bench {
                     .unwrap_or_else(|e| panic!("{} compiles: {e}", instance.part))
                     .path
                     .clone();
-                let receptors = receptors_of(lattice_receptors(&extractor.extract(&path)));
+                lattice_receptors(&extractor.extract(&path))
+            })
+            .collect()
+    }
+
+    fn shapes(
+        baker: &mut ModelBaker<'_, Pinned>,
+        instances: &[ModelInstance],
+        receptors: Vec<Vec<LatticeReceptor>>,
+    ) -> Vec<LatticeShape> {
+        instances
+            .iter()
+            .zip(receptors)
+            .map(|(instance, receptors)| {
                 baker
                     .lattice_shape(&instance.part)
                     .expect("shape")
                     .with_receptors(receptors)
             })
-            .collect();
+            .collect()
+    }
+
+    fn seating_with(
+        &self,
+        text: &str,
+        receptors_of: impl Fn(Vec<LatticeReceptor>) -> Vec<LatticeReceptor>,
+    ) -> Seating {
+        let model = bake_model(text).expect("the model reads");
+        let mut baker = self.baker();
+        let receptors = self.receptors(&mut baker, &model.instances);
+        let receptors = receptors.into_iter().map(&receptors_of).collect();
+        let shapes = Bench::shapes(&mut baker, &model.instances, receptors);
         let drawn: Vec<&LatticeShape> = shapes.iter().collect();
         baker
             .seating(&model.instances, &drawn)
             .expect("every part compiles")
+    }
+
+    fn standing_cells(&self, text: &str) -> StandingCells {
+        let model = bake_model(text).expect("the model reads");
+        let mut baker = self.baker();
+        let receptors = self.receptors(&mut baker, &model.instances);
+        let shapes = Bench::shapes(&mut baker, &model.instances, receptors.clone());
+        let drawn: Vec<&LatticeShape> = shapes.iter().collect();
+        let lattice = baker
+            .lattice(&model.instances, &drawn)
+            .expect("every part compiles");
+        let cells = baker
+            .cover(&model.instances, lattice.as_ref(), CoverShard::WHOLE)
+            .expect("the cover fits")
+            .cells
+            .expect("a lattice gives cells");
+        let underside = model
+            .instances
+            .iter()
+            .zip(&shapes)
+            .flat_map(|(instance, shape)| {
+                let [low, high] = shape.bounds;
+                (0..8).map(move |corner| {
+                    let pick = |axis: usize| {
+                        if corner >> axis & 1 == 0 {
+                            low[axis]
+                        } else {
+                            high[axis]
+                        }
+                    };
+                    instance.matrix.apply([pick(0), pick(1), pick(2)])[1]
+                })
+            })
+            .fold(f64::INFINITY, f64::min);
+        let mut stands_on = BTreeSet::new();
+        for (index, (instance, receptors)) in model.instances.iter().zip(&receptors).enumerate() {
+            for receptor in receptors {
+                let axis = instance.matrix.rotate(receptor.pose.axis);
+                let at = instance.matrix.apply(receptor.pose.origin);
+                if axis[1] > -1.0 + DOWNWARD_SLACK || sixteenths(at[1]) != sixteenths(underside) {
+                    continue;
+                }
+                stands_on.insert((index, cell_under(&cells, at)));
+            }
+        }
+        StandingCells { cells, stands_on }
     }
 
     fn lattice(&self, text: &str) -> Option<([u32; 2], f64)> {
@@ -422,5 +518,45 @@ fn a_receptor_frame_refused_by_a_part_drawn_into_the_studs_reports_each_stud_tha
     for intrusion in &refused.intrusions {
         assert_eq!(intrusion.instance, HINGE_INDEX, "{intrusion:?}");
         assert!(intrusion.depth > 0.0, "{intrusion:?}");
+    }
+}
+
+const MY_TWO_BRICK_PIER: &str = "0 My pier of two 1 x 2 x 5 bricks under a 2 x 2 plate
+0 Name: my-two-brick-pier.ldr
+0 Author: lug-layout tests
+1 4 0 0 -10 1 0 0 0 1 0 0 0 1 2454.dat
+1 4 0 0 10 1 0 0 0 1 0 0 0 1 2454.dat
+1 15 0 -8 0 1 0 0 0 1 0 0 0 1 3022.dat
+";
+
+#[test]
+fn tall_bricks_whose_anti_studs_open_through_their_studs_stand_on_every_anti_stud_and_nothing_else()
+{
+    let bench = Bench::new();
+    let models = ["2453.dat", "2453a.dat", "2454.dat", "3754.dat", "3755.dat"]
+        .map(|part| (part, one(part)))
+        .into_iter()
+        .chain([("my two-brick pier", MY_TWO_BRICK_PIER.to_string())]);
+    for (model, text) in models {
+        let StandingCells { cells, stands_on } = bench.standing_cells(&text);
+        assert!(
+            !stands_on.is_empty(),
+            "{model}: its anti-studs are at its underside"
+        );
+        let anti_studs: BTreeSet<usize> = stands_on.iter().map(|&(_, cell)| cell).collect();
+        let footprint: BTreeSet<usize> = cells.footprint.iter().copied().collect();
+        assert_eq!(footprint, anti_studs, "{model}: footprint");
+        let footing: BTreeSet<(usize, usize)> = cells
+            .footing
+            .instance
+            .iter()
+            .copied()
+            .zip(cells.footing.cell.iter().copied())
+            .collect();
+        assert_eq!(
+            footing, stands_on,
+            "{model}: each part stands on its own anti-studs"
+        );
+        assert!(cells.flat.is_empty(), "{model}: hollow undersides");
     }
 }
