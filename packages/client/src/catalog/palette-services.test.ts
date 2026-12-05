@@ -476,9 +476,22 @@ const ONE_CATALOG_INPUT_CHANGED: ReadonlyArray<OneCatalogInputChanged> = [
       ...snapshot,
       trackBrushes: snapshot.trackBrushes.filter(({ name }) => name !== "RC / Powered Up"),
     }),
-    shown: (catalog) => catalog.trackBrushes.map(({ name }) => name),
-    before: ["9V", "RC / Powered Up", "12V", "4.5V", "Fx Bricks"],
-    after: ["9V", "12V", "4.5V", "Fx Bricks"],
+    shown: (catalog) => catalog.trackBrushes.map(({ name, color }) => [name, color?.code ?? null]),
+    before: [
+      ["9V", 72],
+      ["9V", 8],
+      ["RC / Powered Up", 72],
+      ["12V", null],
+      ["4.5V", null],
+      ["Fx Bricks", 72],
+    ],
+    after: [
+      ["9V", 72],
+      ["9V", 8],
+      ["12V", null],
+      ["4.5V", null],
+      ["Fx Bricks", 72],
+    ],
   },
   {
     input: "thirdPartyCatalog",
@@ -552,8 +565,9 @@ describe("palette search over the editor's catalog", () => {
       rows: [],
       chosen: null,
     });
-    expect(unpicked.track?.brushes.map(({ name }) => name)).toEqual([
-      "9V",
+    expect(unpicked.track?.brushes.map(({ label }) => label)).toEqual([
+      "9V · Dark Bluish Grey",
+      "9V · Dark Grey",
       "RC / Powered Up",
       "12V",
       "4.5V",
@@ -1109,7 +1123,7 @@ describe("palette item labels", () => {
 
     expect(shortLabel(GREEN_BASEPLATE)).toBe("3811 32×32");
     expect(shortLabel(SET)).toBe("7936-1 Level Crossing");
-    expect(shortLabel(TRACK_ITEM_ID)).toBe("9V track");
+    expect(shortLabel(TRACK_ITEM_ID)).toBe("9V · Dark Bluish Grey track");
     expect(shortLabel(trackToolId("ldraw:53401"))).toBe("RC / Powered Up track");
     expect(shortLabel(`${TRACK_PIECE_PREFIX}ldraw:74746`)).toBe("Train Track 9V Straight");
     const pieces = catalog.filter((item) => item.id.startsWith(TRACK_PIECE_PREFIX));

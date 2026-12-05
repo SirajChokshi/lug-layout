@@ -48,8 +48,8 @@ function trackTerms(track: EditorSnapshot["track"]): ReadonlyArray<string> {
 function brushTerms({ catalog, trackBrushes }: EditorSnapshot): ReadonlyArray<PaletteTerms> {
   const terms = new Map(trackBrushes.map((brush) => [brush.brush, [brush.name, ...brush.aliases]]));
   return catalog.flatMap((item) => {
-    const found = item.trackBrush === undefined ? undefined : terms.get(item.trackBrush);
-    return found ? [{ entryKey: item.id, terms: found }] : [];
+    const found = (item.trackBrushes ?? []).flatMap((brush) => terms.get(brush) ?? []);
+    return found.length > 0 ? [{ entryKey: item.id, terms: [...new Set(found)] }] : [];
   });
 }
 

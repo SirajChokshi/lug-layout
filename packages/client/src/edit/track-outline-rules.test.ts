@@ -121,6 +121,7 @@ function piecesLaidIn(
       rise: 0,
       layer: 0,
       group: null,
+      color: null,
     })),
   };
   drawing.applyTrack(change);

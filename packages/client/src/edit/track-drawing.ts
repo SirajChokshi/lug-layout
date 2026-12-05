@@ -228,9 +228,27 @@ export interface TrackSystemView {
   readonly curve: KitPart | null;
 }
 
+const BRUSH_COLOR_MARK = "@";
+
+export function brushVariantKey(brush: string, color: number): string {
+  return `${brush}${BRUSH_COLOR_MARK}${color}`;
+}
+
+export function toolKeyOf({ key, id, system, color }: TrackBrushView): string | null {
+  if (system === null) return null;
+  return key === id || color === null ? system : `${system}${BRUSH_COLOR_MARK}${color}`;
+}
+
+export function systemOfTool(tool: string): string {
+  const mark = tool.indexOf(BRUSH_COLOR_MARK);
+  return mark < 0 ? tool : tool.slice(0, mark);
+}
+
 export interface TrackBrushView {
+  readonly key: string;
   readonly id: TrackBrushId;
   readonly name: string;
+  readonly variants: number;
   readonly aliases: ReadonlyArray<string>;
   readonly color: number | null;
   readonly system: string | null;
@@ -555,6 +573,7 @@ export interface LiftedPiece {
   readonly pose: Pose16;
   readonly yPlates: number;
   readonly rise: number;
+  readonly color: number | null;
 }
 
 export type SolidRects = (
@@ -1093,6 +1112,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   readonly closer: LoopCloser;
   private readonly systemKits = new Map<string, SystemKit>();
   private readonly brushList: ReadonlyArray<TrackBrushView>;
+  private activeKey: string | null;
   private active: SystemKit;
   private readonly byDef = new Map<string, KitPart>();
   private readonly byCatalogIndex = new Map<number, KitPart>();
@@ -1335,13 +1355,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       const built = this.systemKit(system);
       if (built) this.systemKits.set(system, built);
     }
-    this.brushList = trackBrushes.map((brush) => this.brushView(brush, catalog.pieces));
-    const drawable = this.brushList.find((brush) => brush.system !== null)?.system ?? null;
+    this.brushList = trackBrushes.flatMap((brush) => this.brushViews(brush, catalog.pieces));
+    const drawable = this.brushList.find((brush) => brush.system !== null) ?? null;
     const active =
-      (drawable === null ? undefined : this.systemKits.get(drawable)) ??
+      (drawable?.system ? this.systemKits.get(drawable.system) : undefined) ??
       [...this.systemKits.values()][0];
     if (!active) throw new Error("the track catalog has no system to draw: no straight and curve");
     this.active = active;
+    this.activeKey = drawable?.key ?? null;
     this.refusedColor = colors.indexOfCode(REFUSED_PIECE_LDRAW_COLOR);
     this.overhangColor = colors.indexOfCode(OVERHANG_PIECE_LDRAW_COLOR);
     const pieces: BandPieces = {
@@ -1392,28 +1413,33 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return [...this.systemKits.values()];
   }
 
-  private brushView(brush: TrackBrush, pieces: ReadonlyArray<TrackPiece>): TrackBrushView {
-    const [shown] = brush.colors;
-    const offered = new Set(brush.colors.flatMap((color) => color.pieces));
-    const indexes = pieces.flatMap((piece, index) => (offered.has(piece.id) ? [index] : []));
-    const draws = brush.systems.find((system) => {
-      const kit = this.systemKits.get(system);
-      return (
-        kit !== undefined &&
-        [kit.straight, kit.curve].every(
-          (part) => part === null || indexes.includes(part.catalogIndex),
-        )
-      );
+  private brushViews(brush: TrackBrush, pieces: ReadonlyArray<TrackPiece>): TrackBrushView[] {
+    const variants = brush.colors.length > 0 ? brush.colors : [null];
+    return variants.map((shown, variant) => {
+      const offered = new Set(shown?.pieces ?? []);
+      const indexes = pieces.flatMap((piece, index) => (offered.has(piece.id) ? [index] : []));
+      const draws = brush.systems.find((system) => {
+        const kit = this.systemKits.get(system);
+        return (
+          kit !== undefined &&
+          [kit.straight, kit.curve].every(
+            (part) => part === null || indexes.includes(part.catalogIndex),
+          )
+        );
+      });
+      const color = shown?.ldraw ?? null;
+      return {
+        key: variant === 0 || color === null ? brush.id : brushVariantKey(brush.id, color),
+        id: brush.id,
+        name: brush.name,
+        variants: variants.length,
+        aliases: brush.aliases,
+        color,
+        system: draws ?? null,
+        pieces: indexes,
+        thirdParty: brush.thirdParty ?? null,
+      };
     });
-    return {
-      id: brush.id,
-      name: brush.name,
-      aliases: brush.aliases,
-      color: shown?.ldraw ?? null,
-      system: draws ?? null,
-      pieces: indexes,
-      thirdParty: brush.thirdParty ?? null,
-    };
   }
 
   brushes(): ReadonlyArray<TrackBrushView> {
@@ -1421,21 +1447,50 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   get activeBrush(): TrackBrushView | null {
-    return this.brushList.find((brush) => brush.system === this.active.system) ?? null;
+    return this.brushList.find((brush) => brush.key === this.activeKey) ?? null;
   }
 
   brushOf(catalogIndex: number): TrackBrushView | null {
+    const active = this.activeBrush;
+    if (active?.pieces.includes(catalogIndex)) return active;
     return this.brushList.find((brush) => brush.pieces.includes(catalogIndex)) ?? null;
   }
 
-  useBrush(id: string): boolean {
-    const system = this.brushList.find((brush) => brush.id === id)?.system;
-    return system !== undefined && system !== null && this.useSystem(system);
+  get activeTool(): string {
+    const brush = this.activeBrush;
+    return (brush === null ? null : toolKeyOf(brush)) ?? this.active.system;
+  }
+
+  useTool(tool: string): boolean {
+    const brush = this.brushList.find((candidate) => toolKeyOf(candidate) === tool);
+    return brush ? this.useBrush(brush.key) : this.useSystem(tool);
+  }
+
+  useBrush(key: string): boolean {
+    const brush = this.brushList.find((candidate) => candidate.key === key);
+    if (!brush?.system || !this.useSystem(brush.system)) return false;
+    this.activeKey = brush.key;
+    return true;
+  }
+
+  private drawnColor(part: KitPart): number | null {
+    const brush = this.activeBrush;
+    if (brush === null || brush.color === null || !brush.pieces.includes(part.catalogIndex)) {
+      return null;
+    }
+    return brush.color === this.colors.codeAt(part.color) ? null : brush.color;
+  }
+
+  private colorIndexOf(part: KitPart, color: number | null): number {
+    return color === null ? part.color : this.colors.indexOfCode(color);
   }
 
   useSystem(system: string): boolean {
     const chosen = this.systemKits.get(system);
     if (!chosen) return false;
+    if (this.activeBrush?.system !== system) {
+      this.activeKey = this.brushList.find((brush) => brush.system === system)?.key ?? null;
+    }
     if (chosen === this.active) return true;
     this.cancelDrag();
     this.active = chosen;
@@ -1656,7 +1711,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
 
   countPiece(counter: PartSink, placement: number): void {
     const { part } = this.placedAt(placement);
-    counter.add(part.partIndex, this.colors.codeAt(part.color), 1);
+    counter.add(part.partIndex, this.layout.color(placement) ?? this.colors.codeAt(part.color), 1);
   }
 
   coincidentEndIssues(): number {
@@ -2632,10 +2687,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const colorIndex = new Uint16Array(count);
     const matrices = new Float32Array(count * INSTANCE_MATRIX_FLOATS);
     const lift = frame.yPlates * PLATE_LDU;
-    pieces.forEach(({ piece, pose, yPlates, rise }, slot) => {
+    pieces.forEach(({ piece, pose, yPlates, rise, color }, slot) => {
       const part = this.pieceByIndex(piece);
       partIndex[slot] = part.partIndex;
-      colorIndex[slot] = part.color;
+      colorIndex[slot] = this.colorIndexOf(part, color);
       const local = pieceRelativePose(pose, frame);
       const placed = { part, placement: local, yPlates, rise };
       const yLdu = part.yLdu + yPlates * PLATE_LDU - lift;
@@ -3387,7 +3442,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       const over = (verdict & OVERHANGS) !== 0;
       if (over) overhangs++;
       if ((verdict & CROSSES_SEAM) !== 0) seams++;
-      colorIndex[i] = !laying ? this.refusedColor : over ? this.overhangColor : part.color;
+      colorIndex[i] = !laying
+        ? this.refusedColor
+        : over
+          ? this.overhangColor
+          : this.colorIndexOf(part, this.drawnColor(part));
       marks[i] = !laying ? GHOST_PART_REFUSED : over ? GHOST_PART_WARNED : GHOST_PART_PLAIN;
       const yPlates = route.heights.yPlates[i] ?? GROUND_PLATES;
       const rise = route.heights.rise[i] ?? 0;
@@ -3533,6 +3592,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         rise: entry.rise,
         layer: BASE_LAYER_ID,
         group: null,
+        color: this.drawnColor(entry.part),
       })),
     };
   }
@@ -3549,6 +3609,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         laid.rise === at.rise &&
         this.layout.layer(at.index) === at.layer &&
         this.layout.group(at.index) === at.group &&
+        this.layout.color(at.index) === at.color &&
         pose16Equals(laid.placement, at.pose);
       if (!same) throw new Error(`laid track piece ${at.index} is not the piece the edit lifts`);
       touched.add(this.chunkOfPlaced(laid));
@@ -3566,6 +3627,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         WORLD_TRACK_FRAME,
         at.layer,
         at.group,
+        at.color,
       );
       this.placements.laid(at.index, contentOf(this.layout, at.index));
       touched.add(this.chunkOfPlaced({ part, placement: at.pose, yPlates: at.yPlates, rise: 0 }));
@@ -4160,7 +4222,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       const over = (verdict & OVERHANGS) !== 0;
       if (over) overhangs++;
       if ((verdict & CROSSES_SEAM) !== 0) seams++;
-      colorIndex[slot] = refused ? this.refusedColor : over ? this.overhangColor : part.color;
+      colorIndex[slot] = refused
+        ? this.refusedColor
+        : over
+          ? this.overhangColor
+          : this.colorIndexOf(part, this.drawnColor(part));
       marks[slot] = refused ? GHOST_PART_REFUSED : over ? GHOST_PART_WARNED : GHOST_PART_PLAIN;
       writeMatrix(matrices, slot, pose, part.piece.partFrame, yLdu, originX, originZ);
     });
@@ -4221,6 +4287,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         rise: 0,
         layer: BASE_LAYER_ID,
         group: null,
+        color: this.drawnColor(this.pieceByIndex(piece)),
       })),
     };
   }
@@ -4268,6 +4335,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       rise: placed.rise,
       layer: this.layout.layer(placement),
       group: this.layout.group(placement),
+      color: this.layout.color(placement),
     };
   }
 
@@ -5077,6 +5145,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       const placed = this.placedAt(index);
       const layer = this.layout.layer(index);
       const group = this.layout.group(index);
+      const color = this.layout.color(index);
       records.push({
         index,
         ref: placed.part.piece.id,
@@ -5086,6 +5155,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         ...(placed.rise === 0 ? {} : { rise: placed.rise }),
         ...(layer === BASE_LAYER_ID ? {} : { layer }),
         ...(group === null ? {} : { group }),
+        ...(color === null ? {} : { color }),
       });
     }
     return records;
@@ -5128,6 +5198,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
           message: `"${record.ref}" has ${ends} ends, so it can't ramp`,
         });
       }
+      const part = this.pieceByRef(record.ref);
+      if (record.color !== undefined && part && !this.madeIn(part, record.color)) {
+        issues.push({
+          path: `track ${record.index}`,
+          message: `"${record.ref}" isn't made in LDraw colour ${record.color}`,
+        });
+      }
     });
     if (issues.length > 0) return { ok: false, issues };
     const lay = records.flatMap((record, index) => {
@@ -5137,11 +5214,31 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       const rise = record.rise ?? 0;
       const layer = record.layer ?? BASE_LAYER_ID;
       const group = record.group ?? null;
+      const color =
+        record.color === undefined || record.color === this.colors.codeAt(part.color)
+          ? null
+          : record.color;
       return [
-        { index, piece: part.catalogIndex, pose, yPlates: record.yPlates, rise, layer, group },
+        {
+          index,
+          piece: part.catalogIndex,
+          pose,
+          yPlates: record.yPlates,
+          rise,
+          layer,
+          group,
+          color,
+        },
       ];
     });
     return { ok: true, value: lay };
+  }
+
+  private madeIn(part: KitPart, color: number): boolean {
+    if (this.brushList.length === 0) return this.colors.nameOfCode(color) !== null;
+    return this.brushList.some(
+      (brush) => brush.color === color && brush.pieces.includes(part.catalogIndex),
+    );
   }
 
   movedPieceId(ref: string): string | null {
@@ -5204,7 +5301,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     members.forEach((member, i) => {
       const piece = this.placedAt(member);
       partIndex[i] = piece.part.partIndex;
-      colorIndex[i] = piece.part.color;
+      colorIndex[i] = this.colorIndexOf(piece.part, this.layout.color(member));
       writeMatrix(
         matrices,
         i,
