@@ -51,6 +51,7 @@ import { NoticeService } from "./edit/notices.ts";
 import { solverFinders } from "./connect/finders.ts";
 import { PlacementSearch } from "./connect/placement-search.ts";
 import { StudClearance } from "./connect/stud-clearance.ts";
+import { ConnectorSnap } from "./connect/connector-snap.ts";
 import { ConnectorTables } from "./connect/connector-tables.ts";
 import { CreditsService } from "./credits/credits-service.ts";
 import { Editor } from "./edit/editor.ts";
@@ -102,6 +103,7 @@ import { TrackPiers } from "./edit/track-piers.ts";
 import { VehicleIds } from "./trains/vehicle-ids.ts";
 import { FetchedStarterFiles } from "./starters/starter-files.ts";
 import { StarterWorlds } from "./starters/starter-worlds.ts";
+import { Showcase } from "./showcase/showcase.ts";
 import {
   ANNOTATION_SERVICE,
   NOTE_EDIT_SESSION,
@@ -130,6 +132,7 @@ import {
   ENGINE_MODULE_FETCH,
   ENGINE_MODULE_SOURCES,
   ENGINE_MODULES,
+  CONNECTOR_SNAP,
   LAYOUT_KERNEL_INSTALLER,
   LAYOUT_KERNEL_LOADER,
   LDRAW_LIBRARY_BASE_URL,
@@ -192,6 +195,7 @@ import {
   STARTER_FILE_URLS,
   STARTER_FILES,
   STARTER_WORLDS,
+  SHOWCASE,
   WORLD_SESSION,
 } from "./tokens.ts";
 
@@ -258,6 +262,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(ENGINE_MODULES).to(EngineModules).inSingletonScope();
   bind(LAYOUT_KERNEL_LOADER).to(LayoutKernelLoader).inSingletonScope();
   bind(LAYOUT_KERNEL_INSTALLER).to(LayoutKernelInstaller).inSingletonScope();
+  bind(CONNECTOR_SNAP).to(ConnectorSnap).inSingletonScope();
   bind(VEHICLE_IDS).to(VehicleIds).inSingletonScope();
   bind(SNAP_SHAPES)
     .toDynamicValue(() => new SnapShapes())
@@ -314,6 +319,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(SMART_TRACK_STORE).to(LocalStorageSmartTrackStore).inSingletonScope();
   bind(STARTER_FILES).to(FetchedStarterFiles).inSingletonScope();
   bind(STARTER_WORLDS).to(StarterWorlds).inSingletonScope();
+  bind(SHOWCASE).to(Showcase).inSingletonScope();
 });
 
 export interface MainThreadConfig {

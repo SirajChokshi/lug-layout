@@ -3,7 +3,7 @@ import { OwnedPartsFile } from "@brr/schema/owned-parts";
 import { inject, injectable } from "inversify";
 import { openDatabase, requestResult, transactionDone } from "./indexed-db.ts";
 import type { PersistentStorage } from "./persistent-storage.ts";
-import { INDEXED_DB, PERSISTENT_STORAGE } from "./tokens.ts";
+import { INDEXED_DB, PERSISTENCE_REQUESTS } from "./tokens.ts";
 
 const OWNED_PARTS_DATABASE = "brr-owned-parts";
 const OWNED_PARTS_STORE = "files";
@@ -21,7 +21,10 @@ export class IndexedDbOwnedPartsRepository implements IOwnedPartsRepository {
 
   constructor(
     @inject(INDEXED_DB) private readonly factory: IDBFactory,
-    @inject(PERSISTENT_STORAGE) private readonly storage: PersistentStorage | null,
+    @inject(PERSISTENCE_REQUESTS) private readonly storage: Pick<
+      PersistentStorage,
+      "persist"
+    > | null,
   ) {}
 
   private async inStore<T>(

@@ -14,7 +14,9 @@ export const TRACK_ITEM = "track:ldraw:74746";
 const READY_TIMEOUT_MS = 150_000;
 const STATS_SETTLE_MS = 1_500;
 const SAMPLE_GRID = [-2, -1, 0, 1, 2] as const;
-const SAMPLE_STEP_PX = 140;
+const SAMPLE_STEPS_PX = [140, 70] as const;
+const MIN_SAMPLE_ROWS = 2;
+const MIN_ROW_SAMPLES = 2;
 const LOCAL_SAMPLES_PX = [-12, 0, 12] as const;
 const SEEK_ATTEMPTS = 4;
 const DRAG_STEPS = 10;
@@ -26,6 +28,12 @@ const GITHUB_RAW = "https://raw.githubusercontent.com/**";
 const PINNED_LDRAW = new URL("../../../.cache/ldraw/", import.meta.url);
 const HTTP_NOT_FOUND = 404;
 const PLACEABLE = "placeable";
+
+function samplesSpanRows(samples: ReadonlyArray<GroundSample>): boolean {
+  const rows = new Map<number, number>();
+  for (const { sy } of samples) rows.set(sy, (rows.get(sy) ?? 0) + 1);
+  return [...rows.values()].filter((count) => count >= MIN_ROW_SAMPLES).length >= MIN_SAMPLE_ROWS;
+}
 
 function pinnedLdrawPath(url: string): string | undefined {
   return LDRAW_PATH.exec(decodeURIComponent(new URL(url).pathname))?.groups?.["path"];
@@ -312,6 +320,21 @@ export async function chooseShellMode(page: Page, mode: ShellMode): Promise<void
   await expect(page.locator(".editor")).toHaveAttribute("data-shell-mode", mode);
 }
 
+export type DrawerToggle = "toggle-library" | "toggle-side-drawer";
+
+export async function showDrawer(page: Page, toggle: DrawerToggle): Promise<void> {
+  const button = page.locator(`.toolstrip [data-action="${toggle}"]`);
+  if ((await button.count()) === 0) return;
+  if ((await button.getAttribute("aria-expanded")) === "false") await button.click();
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+}
+
+export async function closeDrawers(page: Page): Promise<void> {
+  for (const open of await page.locator('.drawer-toggles [aria-expanded="true"]').all()) {
+    await open.click();
+  }
+}
+
 const Z_COEFFICIENT = 4;
 
 export function shiftedPosition(position: ReadonlyArray<string>, dx: number, dz: number): string[] {
@@ -358,6 +381,21 @@ export class EditorPage {
   }
 
   static async open(page: Page, query = "", api: GraphicsApi = "webgl2"): Promise<EditorPage> {
+    const editor = await EditorPage.load(page, query, api);
+    await startEmpty(page);
+    return editor;
+  }
+
+  static async openStarter(page: Page, starter: string): Promise<EditorPage> {
+    const editor = await EditorPage.load(page, "", "webgl2");
+    const welcome = page.locator(".welcome");
+    await welcome.locator(`[data-starter="${starter}"]`).click();
+    await expect(welcome).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
+    await editor.waitForFarTierAndMeshesSettled();
+    return editor;
+  }
+
+  private static async load(page: Page, query: string, api: GraphicsApi): Promise<EditorPage> {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const bake = await ServedBake.install(page.context());
@@ -370,7 +408,6 @@ export class EditorPage {
     expect(await editor.root.getAttribute("data-status"), [...shown, ...errors].join("\n")).toBe(
       "ready",
     );
-    await startEmpty(page);
     return editor;
   }
 
@@ -448,13 +485,42 @@ export class EditorPage {
   }
 
   async screenOfPoint(x: number, y: number, z: number): Promise<ScreenPoint> {
+    return (await this.projection())(x, y, z);
+  }
+
+  private async projection(): Promise<(x: number, y: number, z: number) => ScreenPoint> {
     const map = await this.groundMap();
     const view: CameraView = JSON.parse(this.mappedView);
     const eyeX = view.targetX + Math.cos(view.pitch) * Math.cos(view.yaw) * view.distance;
     const eyeY = view.targetY + Math.sin(view.pitch) * view.distance;
     const eyeZ = view.targetZ + Math.cos(view.pitch) * Math.sin(view.yaw) * view.distance;
-    const toGround = eyeY / (eyeY - y);
-    return map.screenOf(eyeX + (x - eyeX) * toGround, eyeZ + (z - eyeZ) * toGround);
+    return (x, y, z) => {
+      const toGround = eyeY / (eyeY - y);
+      return map.screenOf(eyeX + (x - eyeX) * toGround, eyeZ + (z - eyeZ) * toGround);
+    };
+  }
+
+  async placementsOffCanvas(): Promise<ReadonlyArray<string>> {
+    const project = await this.projection();
+    const footprints = await this.footprints();
+    if (footprints.length === 0) throw new Error("nothing is placed, so nothing can be off canvas");
+    const corners = footprints.flatMap(({ ref, box }) =>
+      [box.minX, box.maxX].flatMap((x) =>
+        [box.minY, box.maxY].flatMap((y) =>
+          [box.minZ, box.maxZ].map((z) => ({ ref, ...project(x, y, z) })),
+        ),
+      ),
+    );
+    return this.page.evaluate(
+      (points) => [
+        ...new Set(
+          points
+            .filter(({ sx, sy }) => !document.elementFromPoint(sx, sy)?.matches("canvas.scene"))
+            .map(({ ref }) => ref),
+        ),
+      ],
+      corners,
+    );
   }
 
   async hoverAt(point: ScreenPoint): Promise<LatticePoint | null> {
@@ -477,13 +543,13 @@ export class EditorPage {
     if (this.map && view === this.mappedView) return this.map;
     this.samples.length = 0;
     const centre = await this.canvasCentre();
-    for (const gx of SAMPLE_GRID) {
-      for (const gy of SAMPLE_GRID) {
-        await this.sample({
-          sx: centre.sx + gx * SAMPLE_STEP_PX,
-          sy: centre.sy + gy * SAMPLE_STEP_PX,
-        });
+    for (const step of SAMPLE_STEPS_PX) {
+      for (const gx of SAMPLE_GRID) {
+        for (const gy of SAMPLE_GRID) {
+          await this.sample({ sx: centre.sx + gx * step, sy: centre.sy + gy * step });
+        }
       }
+      if (samplesSpanRows(this.samples)) break;
     }
     if ((await this.viewAtRest()) !== view) {
       throw new Error("the camera moved while the harness sampled the ground under the cursor");
@@ -540,6 +606,7 @@ export class EditorPage {
   }
 
   async openStats(): Promise<Locator> {
+    await showDrawer(this.page, "toggle-side-drawer");
     const stats = this.page.locator(".editor-hud");
     if ((await stats.getAttribute("open")) === null) await stats.locator("> summary").click();
     await expect(stats).toHaveAttribute("open", "");
@@ -556,6 +623,7 @@ export class EditorPage {
     await this.page.getByLabel("Go to x (LDU)").fill(String(target.x));
     await this.page.getByLabel("Go to z (LDU)").fill(String(target.z));
     await this.page.getByRole("button", { name: "Go to x, z" }).click();
+    await closeDrawers(this.page);
     await this.settle();
   }
 
@@ -585,6 +653,7 @@ export class EditorPage {
   }
 
   async pick(item: string): Promise<void> {
+    await showDrawer(this.page, "toggle-library");
     const button = this.page.locator(`.palette [data-item="${item}"]`);
     await button.click();
     await expect(button).toHaveAttribute("aria-pressed", "true");
