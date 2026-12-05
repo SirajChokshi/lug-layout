@@ -13,6 +13,7 @@ export const HELD = 0;
 export const NOT_HELD = 1;
 export const CARRIED_TRACK_NOT_HELD = 2;
 export const SUPPORT_UNMEASURED = 3;
+export const HELD_BY_UNHELD = 4;
 export const BOX_READ = 0;
 export const BOX_Y_UNREADABLE = 1;
 export const BOX_PLAN_UNREADABLE = 2;
@@ -28,7 +29,7 @@ const SLOT_EMPTY = 0;
 const SLOT_LIVE = 1;
 
 export function notHeld(held: number): boolean {
-  return held === NOT_HELD || held === CARRIED_TRACK_NOT_HELD;
+  return held === NOT_HELD || held === CARRIED_TRACK_NOT_HELD || held === HELD_BY_UNHELD;
 }
 
 export function placementLabel(kind: number, base: string, a: number, b: number): string {

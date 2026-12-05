@@ -37,6 +37,7 @@ import {
   BOX_PLAN_UNREADABLE,
   CARRIED_TRACK_NOT_HELD,
   HELD,
+  HELD_BY_UNHELD,
   NOT_HELD,
   NO_ROW,
   PlanRows,
@@ -72,6 +73,7 @@ interface UnsupportedSources {
   readonly itself: ReadonlySet<number>;
   readonly carriedTrack: ReadonlySet<number>;
   readonly unmeasured: ReadonlySet<number>;
+  readonly heldByUnheld: ReadonlySet<number>;
 }
 
 function unmeasuredRow(rows: PlanRows, row: number): number {
@@ -320,6 +322,7 @@ function placementOf(
     label: rows.labelOf(row),
     unsupported: rows.unsupported[row] === NOT_HELD,
     carriedTrackUnsupported: rows.unsupported[row] === CARRIED_TRACK_NOT_HELD,
+    heldByUnheld: rows.unsupported[row] === HELD_BY_UNHELD,
     ...lowClearanceOf(rows, row),
     shape: rows.shapeOf(row),
     outline: rows.outline[row] ?? null,
@@ -650,12 +653,14 @@ export class PlanEvaluation {
     itself: ReadonlySet<number>,
     carriedTrack: ReadonlySet<number>,
     unmeasured: ReadonlySet<number>,
+    heldByUnheld: ReadonlySet<number> = NO_SOURCES,
   ): boolean {
     const known = this.unsupportedSources.get(segment);
     if (
       sameMembers(known?.itself ?? NO_SOURCES, itself) &&
       sameMembers(known?.carriedTrack ?? NO_SOURCES, carriedTrack) &&
-      sameMembers(known?.unmeasured ?? NO_SOURCES, unmeasured)
+      sameMembers(known?.unmeasured ?? NO_SOURCES, unmeasured) &&
+      sameMembers(known?.heldByUnheld ?? NO_SOURCES, heldByUnheld)
     ) {
       return false;
     }
@@ -663,6 +668,7 @@ export class PlanEvaluation {
       itself: new Set(itself),
       carriedTrack: new Set(carriedTrack),
       unmeasured: new Set(unmeasured),
+      heldByUnheld: new Set(heldByUnheld),
     });
     const rows = this.rows;
     const wanted = new Map<number, number>();
@@ -673,6 +679,10 @@ export class PlanEvaluation {
     for (const source of carriedTrack) {
       const row = rows.find(segment, source);
       if (row !== NO_ROW) wanted.set(row, CARRIED_TRACK_NOT_HELD);
+    }
+    for (const source of heldByUnheld) {
+      const row = rows.find(segment, source);
+      if (row !== NO_ROW) wanted.set(row, HELD_BY_UNHELD);
     }
     for (const source of itself) {
       const row = rows.find(segment, source);
@@ -738,6 +748,7 @@ export class PlanEvaluation {
     const sources = this.unsupportedSources.get(segment);
     if (!sources) return HELD;
     if (sources.itself.has(source)) return NOT_HELD;
+    if (sources.heldByUnheld.has(source)) return HELD_BY_UNHELD;
     if (sources.carriedTrack.has(source)) return CARRIED_TRACK_NOT_HELD;
     return sources.unmeasured.has(source) ? SUPPORT_UNMEASURED : HELD;
   }
