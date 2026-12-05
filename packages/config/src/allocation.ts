@@ -121,10 +121,10 @@ function spacesAt(spaces: ReadonlyArray<HeapSpaceStatistics>): SpaceBytes {
   return { young, old, code };
 }
 
-function minorCollection(): void {
+function collectGarbage(type: "minor" | "major"): void {
   const collect = globalThis.gc;
   if (!collect) throw new Error("run the allocation tests with --expose-gc");
-  collect({ type: "minor" });
+  collect({ type });
 }
 
 function bracketStart(): () => WindowReading {
@@ -221,7 +221,7 @@ function probeOverhead(
   const readings: string[] = [];
   let previous: HeapAllocation | null = null;
   for (let window = 0; window < maxWindows; window++) {
-    minorCollection();
+    collectGarbage("minor");
     const reading = empty();
     readings.push(describe(reading));
     withinBudget(budget, window + 1, maxWindows, "empty windows reading the probe's own bytes");
@@ -311,12 +311,12 @@ function beyondOverhead(
 }
 
 function measuredWindow(window: Window, calls: number, overhead: Generations): HeapAllocation {
-  minorCollection();
+  collectGarbage("minor");
   return beyondOverhead(allocatedBy(window, calls), overhead);
 }
 
 function measuredReading(window: Window, calls: number, overhead: Generations): WindowReading {
-  minorCollection();
+  collectGarbage("minor");
   const reading = allocatedBy(window, calls);
   return {
     ...beyondOverhead(reading, overhead),
@@ -443,6 +443,7 @@ export function allocationWindows(
   requireMeasuringFlags(inlining);
   requireHeapSpaces();
   requireWarmCalls(windowCalls, warmWindows);
+  collectGarbage("major");
   const window = warmedWindow(run, windowCalls, warmWindows, null);
   const overhead = probeOverhead(OVERHEAD_PROBE_WINDOWS, null, EMPTY_WINDOWS);
   settleAndConfirm(window, windowCalls, overhead, confirmCalls);
@@ -463,6 +464,7 @@ export function measureSteady(
   requireMeasuringFlags(inlining);
   requireHeapSpaces();
   requireWarmCalls(windowCalls, warmWindows);
+  collectGarbage("major");
   const budget = budgetFor("measureSteady", budgetMs);
   const window = warmedWindow(run, windowCalls, warmWindows, budget);
   const overhead = probeOverhead(maxWindows, budget, EMPTY_WINDOWS);
@@ -510,6 +512,7 @@ export function allocationSession(
 ): AllocationSession {
   requireMeasuringFlags(inlining);
   requireHeapSpaces();
+  collectGarbage("major");
   const budget = budgetFor("allocationSession", budgetMs);
   let calls = 0;
   let windows = 0;
@@ -569,7 +572,7 @@ export function allocationSession(
         );
       }
       withinBudget(budget, windows, null, "allocation windows");
-      minorCollection();
+      collectGarbage("minor");
       openWindow();
       return stopWindow;
     },
