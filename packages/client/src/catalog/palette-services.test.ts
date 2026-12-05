@@ -39,6 +39,7 @@ import { loadCatalogItem } from "./catalog-item.test-support.ts";
 import type { CatalogItemView } from "./placeable-catalog.ts";
 import type { OmrModelView, OmrSetView } from "./omr-set-index.ts";
 import {
+  COMMAND_CATALOG_SEARCH,
   COMMAND_PALETTE_SEARCH,
   CONNECTOR_TABLES,
   EDITOR,
@@ -56,6 +57,7 @@ import {
   PLACEABLE_CATALOG,
   THUMBNAIL_RENDERER,
 } from "../tokens.ts";
+import { CATALOG_SEARCH_DEBOUNCE_MS } from "./catalog-search.ts";
 import { LibraryFilters, type ILibraryFilterStore } from "./library-filters.ts";
 import { PaletteCatalog, type PaletteCatalogSnapshot } from "./palette-catalog.ts";
 import { EMPTY_PALETTE_MEMORY } from "./palette-memory.ts";
@@ -436,6 +438,23 @@ function shownItems(search: IPaletteSearch): ReadonlyArray<string> {
   return search.snapshot().hits.flatMap((hit) => hit.items.map((item) => item.id));
 }
 
+function untilNotified(
+  source: { subscribe(listener: () => void): () => void },
+  holds: () => boolean,
+): Promise<void> {
+  return new Promise((resolve) => {
+    if (holds()) {
+      resolve();
+      return;
+    }
+    const stop = source.subscribe(() => {
+      if (!holds()) return;
+      stop();
+      resolve();
+    });
+  });
+}
+
 function placedItems(editor: IEditor): ReadonlyArray<string> {
   const { refs, placements } = editor.dump();
   return placements.refId.map((refId) => refs[refId] ?? `unknown ref ${refId}`);
@@ -698,18 +717,22 @@ describe("palette search over the editor's catalog", () => {
     const { container } = await startEditor(withCatalogWorker);
     const library = container.get(PALETTE_SEARCH);
     const find = container.get(COMMAND_PALETTE_SEARCH);
+    const findWorker = container.get(COMMAND_CATALOG_SEARCH);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const query = `${BASEPLATE_32} -green`;
 
     library.setQuery(query);
     find.search(query);
-    await vi.waitFor(() => expect(library.snapshot().status).toBe("ready"));
-    await vi.waitFor(() => expect(foundItems(find, query)).toContain(CROSSROADS));
+    await vi.advanceTimersByTimeAsync(CATALOG_SEARCH_DEBOUNCE_MS);
+    await untilNotified(library, () => library.snapshot().status !== "searching");
+    await untilNotified(find, () => findWorker.view().status !== "searching");
 
+    expect([library.snapshot().status, findWorker.view().status]).toEqual(["ready", "ready"]);
     expect(asked).toEqual([BASEPLATE_32, BASEPLATE_32]);
     expect(shownItems(library)).toContain(CROSSROADS);
     expect(shownItems(library)).toContain("ldraw:3811@15");
     expect(shownItems(library)).not.toContain(GREEN_BASEPLATE);
+    expect(foundItems(find, query)).toContain(CROSSROADS);
     expect(foundItems(find, query)).not.toContain(GREEN_BASEPLATE);
   }, 120_000);
 
@@ -904,14 +927,17 @@ describe("find palette", () => {
     const { container } = await startEditor(withCatalogWorker);
     const library = container.get(PALETTE_SEARCH);
     const find = container.get(COMMAND_PALETTE_SEARCH);
+    const findWorker = container.get(COMMAND_CATALOG_SEARCH);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
     library.setQuery(BASEPLATE_32);
     find.search("crossroads");
     const local = foundItems(find, "crossroads");
-    await vi.waitFor(() => expect(library.snapshot().status).toBe("ready"));
-    await vi.waitFor(() => expect(foundItems(find, "crossroads")).toContain(GREEN_BASEPLATE));
+    await vi.advanceTimersByTimeAsync(CATALOG_SEARCH_DEBOUNCE_MS);
+    await untilNotified(library, () => library.snapshot().status !== "searching");
+    await untilNotified(find, () => findWorker.view().status !== "searching");
 
+    expect([library.snapshot().status, findWorker.view().status]).toEqual(["ready", "ready"]);
     expect(asked).toEqual([BASEPLATE_32, "crossroads"]);
     expect(local).toContain(CROSSROADS);
     expect(local).not.toContain(GREEN_BASEPLATE);
@@ -1055,6 +1081,71 @@ describe("palette thumbnails", () => {
       meshesIn: meshesIn(drawn?.detailedMeshes),
       differingPixels: pixels ? differingPixels(pixels, bundled) : null,
     }).toEqual({ drawings: 1, meshesIn: true, differingPixels: 0 });
+  }, 120_000);
+
+  it("draws every track piece the library lists, the Fx Bricks curves included once third-party track is on, from its own part in the colour it's laid in", async () => {
+    const { container, editor } = await startEditor();
+    const renderer = new RecordingThumbnailRenderer(editor);
+    container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
+    vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) =>
+      setTimeout(() => frame(performance.now()), 0),
+    );
+    editor.setAllowThirdParty(true);
+    const manifest = decodedOrThrow(
+      decode(
+        BundleIndex,
+        JSON.parse(await readFile(new URL("standard/manifest.json", bundleRoot), "utf8")),
+      ),
+      "manifest",
+    );
+    const laidColor = new Map(
+      manifest.catalogParts.map((part) => [part.id, part.displayColor?.ldraw]),
+    );
+    const pieces = editor
+      .snapshot()
+      .catalog.filter((item) => item.id.startsWith(TRACK_PIECE_PREFIX))
+      .map((item) => item.id);
+    const thumbnails = container.get(PALETTE_THUMBNAILS);
+    for (const piece of pieces) thumbnails.request(piece);
+    await vi.waitFor(() => expect(thumbnails.snapshot().size).toBe(pieces.length), {
+      timeout: 60_000,
+    });
+    const parts = container.get(PLACEABLE_CATALOG).parts();
+    const drawn = pieces.map((piece) => {
+      const url = thumbnails.snapshot().get(piece) ?? "";
+      const { scene, colors } = renderer.drawn[Number(url.replace("thumbnail-", "")) - 1]
+        ?.thumbnail ?? { scene: null, colors: [] };
+      const meshAt = scene?.mesh[0];
+      const pixels = scene ? renderThumbnail(scene, colors) : new Uint8Array(0);
+      const part = parts.find(({ mesh }) => meshAt !== undefined && mesh === scene?.meshes[meshAt]);
+      return {
+        piece,
+        part: part?.id,
+        color: scene?.color[0],
+        painted: pixels.some((value, k) => k % RGBA === RGBA - 1 && value > 0),
+      };
+    });
+
+    expect(pieces).toEqual(
+      expect.arrayContaining(
+        ["74746", "74747", "75541-f1", "75542-f1", "53401", "53400", "32087"]
+          .map((part) => `${TRACK_PIECE_PREFIX}ldraw:${part}`)
+          .concat(`${TRACK_PIECE_PREFIX}fxbricks:FxTrackR56`),
+      ),
+    );
+    expect(drawn).toEqual(
+      pieces.map((piece) => {
+        const own = manifest.trackCatalog.pieces.find(
+          ({ id }) => `${TRACK_PIECE_PREFIX}${id}` === piece,
+        );
+        return {
+          piece,
+          part: own?.part,
+          color: laidColor.get(own?.part ?? ""),
+          painted: true,
+        };
+      }),
+    );
   }, 120_000);
 
   it("draws a part in a colour no catalog item offers from that one part, in that colour, once its detailed meshes are in", async () => {
