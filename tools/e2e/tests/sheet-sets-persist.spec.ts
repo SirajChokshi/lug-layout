@@ -105,14 +105,17 @@ test("a read-only second tab on a world with a user's own model shows a sheet se
   await readerTab.close();
 });
 
-async function fillTheSheetSetStore(page: Page): Promise<void> {
+async function fillTheSheetSetStoreUntilRetry(page: Page): Promise<void> {
   await page.evaluate(() => {
     const put = IDBObjectStore.prototype.put;
-    Object.assign(window, {
-      freeTheSheetSetStore: () => {
-        IDBObjectStore.prototype.put = put;
-      },
-    });
+    const freeOnRetry = (event: MouseEvent): void => {
+      if (!(event.target instanceof Element) || event.target.closest(".world-retry") === null) {
+        return;
+      }
+      document.removeEventListener("click", freeOnRetry, true);
+      IDBObjectStore.prototype.put = put;
+    };
+    document.addEventListener("click", freeOnRetry, true);
     IDBObjectStore.prototype.put = function full(
       this: IDBObjectStore,
       ...args: Parameters<IDBObjectStore["put"]>
@@ -132,7 +135,7 @@ test("a sheet set added while the browser's storage is full says it wasn't saved
   await editor.chooseMode("plan");
   await editor.drawTable({ x: -640, z: -640 }, { x: 0, z: 640 });
   await editor.saved();
-  await fillTheSheetSetStore(page);
+  await fillTheSheetSetStoreUntilRetry(page);
   const sheets = page.getByRole("region", { name: "Print sheets" });
   await sheets.locator('[data-action="add-sheet"]').click();
   await sheets.locator('input[name="sheet-name"]').fill(YARD_SHEET);
@@ -143,8 +146,10 @@ test("a sheet set added while the browser's storage is full says it wasn't saved
   );
   await expect(page.locator(".editor")).toHaveAttribute("data-save", "failed");
   await expect(page.locator(".editor")).toHaveAttribute("data-unsaved", "1");
-  await page.evaluate(() => Reflect.get(window, "freeTheSheetSetStore")());
-  await world.locator(".world-retry").click();
+  await expect(world).toHaveJSProperty("open", true);
+  const retry = world.locator(".world-retry");
+  await expect(retry).toBeVisible();
+  await retry.click();
   await editor.saved();
   await expect(world.locator("p.error")).toHaveCount(0);
   await editor.reload();
