@@ -24,6 +24,9 @@ const MIN_HITS = 600;
 const MIN_DEFERRED = 300;
 const MIN_EXCUSED = 150;
 const MIN_RESTING = 100;
+const MIN_TURNED_BY_TRACK = 6;
+const COVER_STRIDE_LOW = 2;
+const BARE_TABLE = (): boolean => false;
 const TIMEOUT_MS = 300_000;
 const NO_PLACEMENT = -1;
 const NO_OVERLAP = -1;
@@ -266,6 +269,7 @@ describe("the brick-layout volume index against the TypeScript volume index", ()
       let deferred = 0;
       let excused = 0;
       let resting = 0;
+      let turnedByTrack = 0;
       for (const seed of SEEDS) {
         const random = seeded(seed);
         const models = Array.from({ length: MODELS }, () => boxesModel(random));
@@ -406,9 +410,24 @@ describe("the brick-layout volume index against the TypeScript volume index", ()
           const standing = placed.get(target);
           if (standing) {
             const table = between(random, -2, 6) * PLATE_LDU;
+            const stride = COVER_STRIDE_LOW + (step % 2);
+            const covered = (cellX: number, cellZ: number): boolean =>
+              Math.abs(cellX + 2 * cellZ + seed) % stride === 0;
             twins.query(
               "standsOnTable",
-              (index, held) => index.standsOnTable(held, target, table),
+              (index, held) => index.standsOnTable(held, target, table, BARE_TABLE),
+              standing.local,
+              standing.pose,
+            );
+            twins.query(
+              "standsOnTable over laid track",
+              (index, held) => {
+                const over = index.standsOnTable(held, target, table, covered);
+                if (!over && index.standsOnTable(held, target, table, BARE_TABLE)) {
+                  turnedByTrack += 1 / 2;
+                }
+                return over;
+              },
               standing.local,
               standing.pose,
             );
@@ -421,6 +440,7 @@ describe("the brick-layout volume index against the TypeScript volume index", ()
       expect(deferred).toBeGreaterThan(MIN_DEFERRED);
       expect(excused).toBeGreaterThan(MIN_EXCUSED);
       expect(resting).toBeGreaterThan(MIN_RESTING);
+      expect(turnedByTrack).toBeGreaterThan(MIN_TURNED_BY_TRACK);
     },
     TIMEOUT_MS,
   );

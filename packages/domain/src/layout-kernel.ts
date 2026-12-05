@@ -113,7 +113,7 @@ export interface LayoutExports {
   readonly brr_layout_volumes_exemptions: Call;
   readonly brr_layout_volumes_first_overlap: Call;
   readonly brr_layout_volumes_resting_on: Call;
-  readonly brr_layout_volumes_stands_on_table: Call;
+  readonly brr_layout_volumes_standing_cell: Call;
   readonly brr_layout_volumes_pairs: Call;
 }
 
@@ -174,7 +174,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_volumes_exemptions",
   "brr_layout_volumes_first_overlap",
   "brr_layout_volumes_resting_on",
-  "brr_layout_volumes_stands_on_table",
+  "brr_layout_volumes_standing_cell",
   "brr_layout_volumes_pairs",
 ];
 
@@ -886,28 +886,27 @@ export class LayoutKernel {
     );
   }
 
-  volumesStandsOnTable(
+  volumesStandingCell(
     world: number,
     key: number,
     pose: KernelPose,
     standing: number,
     tableLdu: number,
-  ): boolean {
-    return (
-      this.volumes(
-        this.exports.brr_layout_volumes_stands_on_table(
-          world,
-          lowHalf(key),
-          highHalf(key),
-          pose.x,
-          pose.z,
-          pose.yPlates,
-          pose.rot,
-          standing,
-          tableLdu,
-        ),
-      ) === 1
+    from: number,
+  ): number {
+    const at = this.exports.brr_layout_volumes_standing_cell(
+      world,
+      lowHalf(key),
+      highHalf(key),
+      pose.x,
+      pose.z,
+      pose.yPlates,
+      pose.rot,
+      standing,
+      tableLdu,
+      from,
     );
+    return at >= VOLUMES_NO_OVERLAP ? at : this.volumes(at);
   }
 
   volumesPairs(

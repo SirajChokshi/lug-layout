@@ -903,6 +903,37 @@ mod tests {
     }
 
     #[test]
+    fn names_the_first_cell_from_a_start_that_stands_on_the_table_and_none_past_the_last() {
+        let mut state = State::new(None);
+        let world = state.volumes_new() as u32;
+        let floor_and_plate_up = [0, 0, 0, 24, 0, 1, 0, 8, 24, 0, 0, 0];
+        state.words(floor_and_plate_up.len());
+        state.words[..floor_and_plate_up.len()].copy_from_slice(&floor_and_plate_up);
+        let load = crate::volumes::LoadVolumes {
+            key: 3,
+            cells: 2,
+            groups: 1,
+            entries: 0,
+            turn: 0,
+            sixteenths_up: 0,
+        };
+        assert_eq!(state.volumes_load(world, load), 0);
+        let mut standing_cell = |table_ldu: i32, from: usize| {
+            let held = crate::volumes::volume_pose(0, 0, 0, 0)
+                .map(|pose| crate::volumes::Held { key: 3, pose });
+            state.volumes_standing_cell(world, held, -1, table_ldu, from)
+        };
+        assert_eq!(standing_cell(0, 0), 0);
+        assert_eq!(standing_cell(0, 1), brick_layout::volume::NO_OVERLAP);
+        assert_eq!(standing_cell(8, 1), 1);
+        assert_eq!(standing_cell(8, 2), brick_layout::volume::NO_OVERLAP);
+        assert_eq!(
+            standing_cell(8, usize::MAX),
+            brick_layout::volume::NO_OVERLAP
+        );
+    }
+
+    #[test]
     fn refuses_a_stud_lattice_part_whose_class_ids_run_past_the_class_table_before_sizing_buckets()
     {
         let mut state = State::new(None);

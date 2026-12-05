@@ -69,7 +69,7 @@ export function layoutExportsOf(instance: WebAssembly.Instance): LayoutExports {
     brr_layout_volumes_exemptions: take("brr_layout_volumes_exemptions"),
     brr_layout_volumes_first_overlap: take("brr_layout_volumes_first_overlap"),
     brr_layout_volumes_resting_on: take("brr_layout_volumes_resting_on"),
-    brr_layout_volumes_stands_on_table: take("brr_layout_volumes_stands_on_table"),
+    brr_layout_volumes_standing_cell: take("brr_layout_volumes_standing_cell"),
     brr_layout_volumes_pairs: take("brr_layout_volumes_pairs"),
     brr_layout_sparse_new: take("brr_layout_sparse_new"),
     brr_layout_sparse_drop: take("brr_layout_sparse_drop"),

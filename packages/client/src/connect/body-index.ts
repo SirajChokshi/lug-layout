@@ -25,6 +25,8 @@ export interface HeldCells {
   readonly posed: CellVolumes;
 }
 
+export type TableCellCovered = (cellX: number, cellZ: number) => boolean;
+
 export interface ZoneCovers {
   covers(owner: number, cellX: number, cellZ: number): boolean;
   exempts(owner: number, cellX: number, cellZ: number, heldCell: number): boolean;
@@ -76,7 +78,12 @@ export interface IBodyIndex {
     out: OverlapHit,
   ): boolean;
   restingOn(held: HeldCells, moving: number): number[];
-  standsOnTable(held: HeldCells, standing: number, tableLdu: number): boolean;
+  standsOnTable(
+    held: HeldCells,
+    standing: number,
+    tableLdu: number,
+    covered: TableCellCovered,
+  ): boolean;
 }
 
 export class LazyHeld implements HeldCells {
@@ -322,7 +329,12 @@ export class TsBodyIndex implements IBodyIndex {
     return owners;
   }
 
-  standsOnTable(held: HeldCells, standing: number, tableLdu: number): boolean {
+  standsOnTable(
+    held: HeldCells,
+    standing: number,
+    tableLdu: number,
+    covered: TableCellCovered,
+  ): boolean {
     const world = held.posed;
     const isStanding = (owner: number): boolean => owner === standing;
     for (let c = 0; c < world.count; c++) {
@@ -330,6 +342,7 @@ export class TsBodyIndex implements IBodyIndex {
       if (bottom > tableLdu || (world.topLdu[c] ?? 0) <= bottom) continue;
       const x = world.cellX[c] ?? 0;
       const z = world.cellZ[c] ?? 0;
+      if (covered(x, z)) continue;
       const slab = this.slab.under(x, z, bottom);
       if (!this.volumes.firstOverlap(x, z, slab, 0, isStanding, this.standingHit)) return true;
     }
@@ -442,7 +455,12 @@ export class BodyIndex implements IBodyIndex {
     return this.inner.restingOn(held, moving);
   }
 
-  standsOnTable(held: HeldCells, standing: number, tableLdu: number): boolean {
-    return this.inner.standsOnTable(held, standing, tableLdu);
+  standsOnTable(
+    held: HeldCells,
+    standing: number,
+    tableLdu: number,
+    covered: TableCellCovered,
+  ): boolean {
+    return this.inner.standsOnTable(held, standing, tableLdu, covered);
   }
 }

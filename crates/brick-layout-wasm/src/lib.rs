@@ -681,7 +681,7 @@ pub extern "C" fn brr_layout_volumes_resting_on(
 
 #[allow(unsafe_code, clippy::too_many_arguments)]
 #[no_mangle]
-pub extern "C" fn brr_layout_volumes_stands_on_table(
+pub extern "C" fn brr_layout_volumes_standing_cell(
     handle: u32,
     key_low: u32,
     key_high: u32,
@@ -691,9 +691,12 @@ pub extern "C" fn brr_layout_volumes_stands_on_table(
     rot: u32,
     standing: i32,
     table_ldu: i32,
+    from: u32,
 ) -> i32 {
     let held = held_at(key_low, key_high, x, z, y_plates, rot);
-    STATE.with_borrow_mut(|state| state.volumes_stands_on_table(handle, held, standing, table_ldu))
+    STATE.with_borrow_mut(|state| {
+        state.volumes_standing_cell(handle, held, standing, table_ldu, from as usize)
+    })
 }
 
 #[allow(unsafe_code, clippy::too_many_arguments)]

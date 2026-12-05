@@ -395,12 +395,13 @@ impl State {
         owners.len() as i32
     }
 
-    pub fn volumes_stands_on_table(
+    pub fn volumes_standing_cell(
         &mut self,
         handle: u32,
         held: Option<Held>,
         standing: i32,
         table_ldu: i32,
+        from: usize,
     ) -> i32 {
         let Some(held) = held else {
             return BAD_POSE;
@@ -418,7 +419,7 @@ impl State {
         };
         let mut slab = PosedCells::default();
         let mut hit = OverlapHit::default();
-        for c in 0..posed.count() {
+        for c in from..posed.count() {
             let bottom = posed.bottom_ldu[c];
             if bottom > table_ldu || posed.top_ldu[c] <= bottom {
                 continue;
@@ -430,10 +431,10 @@ impl State {
                 .index
                 .first_overlap(x, z, &slab, 0, &mut ignore, &mut hit)
             {
-                return 1;
+                return c as i32;
             }
         }
-        0
+        NO_OVERLAP
     }
 
     pub fn volumes_pairs(

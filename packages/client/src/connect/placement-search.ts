@@ -31,6 +31,7 @@ import {
   type BodyExemptions,
   type HeldCells,
   type IBodyIndex,
+  type TableCellCovered,
 } from "./body-index.ts";
 import { TRACK_FAMILY } from "./finders.ts";
 import { MateZones, copyBlocker, type OwnerOrder, type PlacedParts } from "./mate-zones.ts";
@@ -185,8 +186,12 @@ export interface IPlacementSearch {
   connections(placement: number): number;
   keepsConnectionsMoved(placement: number, dxLdu: number, dzLdu: number): boolean;
   overlapOf(placement: number): number;
-  standsOnTable(placement: number, tableYPlates: number): boolean;
+  standsOnTable(placement: number, tableYPlates: number, covered: TableCellCovered): boolean;
 }
+
+export type { TableCellCovered };
+
+export const BARE_TABLE: TableCellCovered = () => false;
 
 interface Placed extends PlacedParts {
   readonly item: string;
@@ -1292,12 +1297,13 @@ export class PlacementSearch implements IPlacementSearch {
     }
   }
 
-  standsOnTable(placement: number, tableYPlates: number): boolean {
+  standsOnTable(placement: number, tableYPlates: number, covered: TableCellCovered): boolean {
     const placed = this.placedAt(placement);
     return this.bodies.standsOnTable(
       this.held(placed.volumes, placed.pose),
       placement,
       tableYPlates * PLATE_LDU,
+      covered,
     );
   }
 

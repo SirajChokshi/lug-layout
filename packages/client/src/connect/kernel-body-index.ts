@@ -11,7 +11,7 @@ import {
   type PairExcuse,
 } from "@brr/domain";
 import { SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
-import type { BodyExemptions, HeldCells, IBodyIndex } from "./body-index.ts";
+import type { BodyExemptions, HeldCells, IBodyIndex, TableCellCovered } from "./body-index.ts";
 
 const CELL_SIXTEENTHS = STUD_LDU * SIXTEENTHS_PER_LDU;
 const HIT_OWNER = 0;
@@ -201,14 +201,28 @@ export class KernelBodyIndex implements IBodyIndex {
     return Array.from(this.kernel.rows(count).subarray(0, count));
   }
 
-  standsOnTable(held: HeldCells, standing: number, tableLdu: number): boolean {
-    return this.kernel.volumesStandsOnTable(
-      this.world,
-      this.keyOf(held.local),
-      held.pose,
-      standing,
-      tableLdu,
-    );
+  standsOnTable(
+    held: HeldCells,
+    standing: number,
+    tableLdu: number,
+    covered: TableCellCovered,
+  ): boolean {
+    const posed = held.posed;
+    const key = this.keyOf(held.local);
+    let from = 0;
+    let next: number;
+    do {
+      next = this.kernel.volumesStandingCell(this.world, key, held.pose, standing, tableLdu, from);
+      const end = next === NO_OVERLAP ? posed.count : next + 1;
+      for (let c = from; c < end; c++) {
+        const bottom = posed.bottomLdu[c] ?? 0;
+        if (bottom > tableLdu || (posed.topLdu[c] ?? 0) <= bottom) continue;
+        const uncovered = !covered(posed.cellX[c] ?? 0, posed.cellZ[c] ?? 0);
+        if (uncovered && c === next) return true;
+      }
+      from = next + 1;
+    } while (next !== NO_OVERLAP);
+    return false;
   }
 
   private pairsAt(held: HeldCells, cellX: number, cellZ: number, heldCell: number): number {
