@@ -496,6 +496,7 @@ class HeadlessBackend implements ISceneBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -577,6 +578,7 @@ class HeadlessBackend implements ISceneBackend {
   setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void {
     this.trackEnds = markers;
   }
+  setShadows(): void {}
   ground: GroundSettings | null = null;
   setGround(ground: GroundSettings | null): void {
     this.ground = ground;
@@ -14147,6 +14149,7 @@ class StreamingBackend implements ISceneBackend, AimedBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -14240,6 +14243,7 @@ class StreamingBackend implements ISceneBackend, AimedBackend {
   setTrackEnds(...args: Parameters<ISceneBackend["setTrackEnds"]>): void {
     this.three.setTrackEnds(...args);
   }
+  setShadows(): void {}
   setGround(...args: Parameters<ISceneBackend["setGround"]>): void {
     this.three.setGround(...args);
   }

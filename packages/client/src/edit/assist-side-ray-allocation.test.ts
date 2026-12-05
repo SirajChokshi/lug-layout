@@ -90,6 +90,7 @@ async function heldBaseplateOnRealBackend() {
     activeApi: "webgl2",
     adapter: "none",
     backgroundSrgb: 0,
+    shadows: false,
     look: NO_LOOK,
   };
   backend.init = async () => headless;

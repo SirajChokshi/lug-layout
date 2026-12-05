@@ -19,6 +19,7 @@ import type { IPalette } from "./catalog/palette.ts";
 import type { IPaletteCatalog } from "./catalog/palette-catalog.ts";
 import type { IPaletteDrag } from "./catalog/palette-drag.ts";
 import type { IPaletteMemory, IPaletteMemoryStore } from "./catalog/palette-memory.ts";
+import type { IViewPreferencesStore } from "./view/view-preferences.ts";
 import type { ILibraryFilterStore } from "./catalog/library-filters.ts";
 import type { ITrackBrushStore } from "./edit/track-brush-store.ts";
 import type { IPalettePrefetch } from "./catalog/palette-prefetch.ts";
@@ -246,6 +247,9 @@ export const PANEL_LAYOUT_STORE: ServiceIdentifier<IPanelLayoutStore> = Symbol.f
   "brr.client.PanelLayoutStore",
 );
 export const PANEL_LAYOUT: ServiceIdentifier<IPanelLayout> = Symbol.for("brr.client.PanelLayout");
+export const VIEW_PREFERENCES_STORE: ServiceIdentifier<IViewPreferencesStore> = Symbol.for(
+  "brr.client.ViewPreferencesStore",
+);
 export const SMART_TRACK_STORE: ServiceIdentifier<ISmartTrackStore> = Symbol.for(
   "brr.client.SmartTrackStore",
 );

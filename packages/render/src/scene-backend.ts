@@ -11,7 +11,12 @@ export const LOOK_FEATURES = ["plastic", "gtao", "outlines", "bevel", "shadows",
 
 export type LookFeature = (typeof LOOK_FEATURES)[number];
 
-export const DEFAULT_LOOK_FEATURES: ReadonlyArray<LookFeature> = ["plastic", "outlines", "bevel"];
+export const DEFAULT_LOOK_FEATURES: ReadonlyArray<LookFeature> = [
+  "plastic",
+  "outlines",
+  "bevel",
+  "shadows",
+];
 
 export type LookSettings = Readonly<Record<LookFeature, boolean>>;
 
@@ -29,6 +34,7 @@ export interface BackendInfo {
   readonly adapter: string;
   readonly backgroundSrgb: number;
   readonly look: LookSettings;
+  readonly shadows: boolean;
   readonly webGpuFailure?: string;
 }
 
@@ -337,6 +343,7 @@ export interface ISceneBackend {
   setMarkers(markers: ReadonlyArray<EdgeMarker>): void;
   setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void;
   setGround(ground: GroundSettings | null): void;
+  setShadows(on: boolean): void;
   setPlanOverlays(overlays: ReadonlyArray<PlanOverlay>): void;
   setIssueBoxes(boxes: ReadonlyArray<WorldBox>): void;
   setGuides(segments: ReadonlyArray<GuideSegment>): void;
