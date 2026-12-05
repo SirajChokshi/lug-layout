@@ -29,6 +29,10 @@ const MEASURED_WINDOWS = 20;
 const QUIET_WINDOW = { young: 0, old: 0, collections: 0 };
 const TIMEOUT_MS = 60_000;
 
+function collectSetupGarbage(): void {
+  globalThis.gc?.();
+}
+
 function switchingHeldTrack(network: TrackNetworkIndex) {
   const random = new Seeded(SWITCH_SEED);
   const finder = new TrackEndFinder(network);
@@ -62,6 +66,7 @@ function switchingHeldTrack(network: TrackNetworkIndex) {
     rank(turn % 2 === 0 ? first : second);
     turn++;
   };
+  collectSetupGarbage();
   return {
     windows: allocationWindows(nextSwitch, {
       windowCalls: SWITCHES_PER_WINDOW,

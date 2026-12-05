@@ -29,6 +29,10 @@ const HOVER_CELLS = 24;
 const QUIET_WINDOW = { young: 0, old: 0, collections: 0 };
 const TIMEOUT_MS = 60_000;
 
+function collectSetupGarbage(): void {
+  globalThis.gc?.();
+}
+
 function hoveringHeldTrack(network: TrackNetworkIndex) {
   const random = new Seeded(HOVER_SEED);
   const finder = new TrackEndFinder(network);
@@ -71,6 +75,7 @@ function hoveringHeldTrack(network: TrackNetworkIndex) {
     moveTo((move % 40) * STUD_LDU, ((move * 7) % 40) * STUD_LDU);
     move++;
   };
+  collectSetupGarbage();
   return {
     windows: allocationWindows(nextMove, {
       windowCalls: MOVES_PER_WINDOW,
