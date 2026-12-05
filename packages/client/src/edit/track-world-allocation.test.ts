@@ -5,6 +5,7 @@ import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { chainedPoses } from "../connect/track-instances.test-support.ts";
+import { allocationWindows, quietWindows } from "../layout/allocation-windows.test-support.ts";
 import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
 import { PLACEABLE_CATALOG, TRACK_NETWORK, TRACK_WORLD } from "../tokens.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
@@ -22,6 +23,9 @@ const WARM_CALLS = 2_000;
 const WINDOWS = 5;
 const CALLS_PER_WINDOW = 500;
 const NO_PLACED = { models: () => [], version: 0 };
+const TENURED_WARM_WINDOWS = 20;
+const TENURED_WINDOWS = 8;
+const TENURED_CALLS_PER_WINDOW = 100;
 const MAX_TWIN_BYTES_PER_EXTRA_LAID_PIECE = 1;
 
 function requireAllocationFlags(): void {
@@ -35,7 +39,7 @@ function requireAllocationFlags(): void {
 
 function nothing(): void {}
 
-async function withdrawingWorld(laid: number, engine: "twin" | "module") {
+async function laidWorld(laid: number, engine: "twin" | "module") {
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -75,6 +79,15 @@ async function withdrawingWorld(laid: number, engine: "twin" | "module") {
     if (network.memberCount !== members - MOVING.size) withdrawnEveryCall = false;
   };
   const withdraw = (): void => world.withoutLaid(MOVING, during);
+  return {
+    members,
+    withdraw,
+    withdrawnEveryCall: () => withdrawnEveryCall && network.memberCount === members,
+  };
+}
+
+async function withdrawingWorld(laid: number, engine: "twin" | "module") {
+  const { members, withdraw, withdrawnEveryCall } = await laidWorld(laid, engine);
   const calls = (): void => {
     for (let call = 0; call < CALLS_PER_WINDOW; call++) withdraw();
   };
@@ -87,8 +100,20 @@ async function withdrawingWorld(laid: number, engine: "twin" | "module") {
   return {
     members,
     bytesPerCall: Math.max(Math.round(least / CALLS_PER_WINDOW), 0),
-    withdrawnEveryCall: withdrawnEveryCall && network.memberCount === members,
+    withdrawnEveryCall: withdrawnEveryCall(),
   };
+}
+
+async function tenuredWithdrawing(laid: number, engine: "twin" | "module") {
+  const { members, withdraw, withdrawnEveryCall } = await laidWorld(laid, engine);
+  const calls = (): void => {
+    for (let call = 0; call < TENURED_CALLS_PER_WINDOW; call++) withdraw();
+  };
+  const windows = allocationWindows(calls, {
+    warmUp: TENURED_WARM_WINDOWS,
+    measured: TENURED_WINDOWS,
+  });
+  return { members, windows, withdrawnEveryCall: withdrawnEveryCall() };
 }
 
 it("withdraws a held group's laid pieces from the track network and puts them back without allocating, however much track is laid, on the module, and flat on the twin", async () => {
@@ -112,3 +137,22 @@ it("withdraws a held group's laid pieces from the track network and puts them ba
     MAX_TWIN_BYTES_PER_EXTRA_LAID_PIECE,
   );
 });
+
+it("withdraws a held group's laid pieces from the track network and puts them back without allocating in old space once the network's own tables have survived collections, on the twin and the module", async () => {
+  const quiet = quietWindows(TENURED_WINDOWS);
+  const measured = [];
+  const expected = [];
+  for (const laid of LAID_SIZES) {
+    for (const engine of ["twin", "module"] as const) {
+      measured.push({ engine, ...(await tenuredWithdrawing(laid, engine)) });
+      expected.push({
+        engine,
+        members: laid,
+        windows: quiet,
+        withdrawnEveryCall: true,
+      });
+    }
+  }
+
+  expect(measured).toEqual(expected);
+}, 60_000);
