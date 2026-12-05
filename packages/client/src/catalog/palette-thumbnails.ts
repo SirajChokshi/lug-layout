@@ -89,13 +89,23 @@ export class PaletteThumbnails implements IPaletteThumbnails {
     try {
       for (let next = this.queue.shift(); next !== undefined; next = this.queue.shift()) {
         await this.quiet.settled();
-        const url = await this.renderer.renderThumbnail(next.source);
+        const url = await this.drawn(next.itemId, next.source);
+        if (url === null) continue;
         this.urls = new Map(this.urls).set(next.itemId, url);
         for (const listener of this.listeners) listener();
         await nextFrame();
       }
     } finally {
       this.draining = false;
+    }
+  }
+
+  private async drawn(itemId: string, source: ItemThumbnail): Promise<string | null> {
+    try {
+      return await this.renderer.renderThumbnail(source);
+    } catch {
+      this.asked.delete(itemId);
+      return null;
     }
   }
 }
