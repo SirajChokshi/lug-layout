@@ -74,6 +74,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "brick-outcome"
+version = "0.1.0"
+dependencies = [
+ "brick-plugin",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "brick-plugin"
 version = "0.1.0"
 

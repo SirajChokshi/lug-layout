@@ -14,12 +14,16 @@ import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import {
   EDITOR,
   EDITOR_CAMERA,
+  OUTCOMES,
   PLACEABLE_CATALOG,
   RAIL_YARD,
   RUNNING_GEAR,
   SIM_CLIENT,
   VEHICLE_IDS,
 } from "../tokens.ts";
+import { RUN_PLAY } from "../outcomes/actions.ts";
+import { reportRefused, type IOutcomes } from "../outcomes/outcome-channel.ts";
+import { REASON, type ReasonCode } from "../outcomes/outcome-codes.ts";
 import { playObstacles } from "./play-obstacles.ts";
 import { ConsistBodies } from "../trains/consist-bodies.ts";
 import { trainLabel, type IRailYard } from "../trains/rail-yard.ts";
@@ -100,6 +104,11 @@ export function playing(status: PlayStatus): boolean {
   return status === "loading" || status === "running";
 }
 
+const MISSING_REASON: Readonly<Record<PlayMissing, ReasonCode>> = {
+  track: REASON.noTrack,
+  train: REASON.noTrain,
+};
+
 const MAX_SPEED_LDU_PER_S = 400;
 const ACCELERATION_LDU_PER_S2 = 150;
 const BRAKING_LDU_PER_S2 = 300;
@@ -171,6 +180,7 @@ export class TrainPlay implements ITrainPlay {
     @inject(PLACEABLE_CATALOG) private readonly catalog: IPlaceableCatalog,
     @inject(EDITOR) private readonly editor: IEditor,
     @inject(EDITOR_CAMERA) private readonly editorCamera: IEditorCamera,
+    @inject(OUTCOMES) private readonly outcomes: IOutcomes,
   ) {}
 
   subscribe(listener: () => void): () => void {
@@ -227,6 +237,7 @@ export class TrainPlay implements ITrainPlay {
     const missing = playMissing(this.yard);
     if (missing !== null) {
       this.update({ status: "empty", missing });
+      reportRefused(this.outcomes, RUN_PLAY, { code: MISSING_REASON[missing], subjects: [] });
       return;
     }
     this.update({ status: "loading", error: null, notice: null });
@@ -240,9 +251,12 @@ export class TrainPlay implements ITrainPlay {
     } catch (error) {
       if (session !== this.session) return;
       this.clearTrains();
-      this.update({
-        status: "error",
-        error: error instanceof Error ? error.message : String(error),
+      const message = error instanceof Error ? error.message : String(error);
+      this.update({ status: "error", error: message });
+      reportRefused(this.outcomes, RUN_PLAY, {
+        code: REASON.explained,
+        subjects: [],
+        detail: message,
       });
     }
   }
