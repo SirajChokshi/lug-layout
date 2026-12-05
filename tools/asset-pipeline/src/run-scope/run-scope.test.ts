@@ -23,6 +23,11 @@ const actions: ReadonlyMap<string, string> = new Map(
     ]),
 );
 const packages = workspacePackages(repoRoot);
+const rootScripts: Readonly<Record<string, string>> = (
+  JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as {
+    readonly scripts: Readonly<Record<string, string>>;
+  }
+).scripts;
 const NOTHING: RunScope = {
   verify: false,
   verifyCode: false,
@@ -38,13 +43,27 @@ const CACHE_DIRECTORY = ".cache";
 const PINS_THAT_FILL_THE_CACHE = "tools/asset-pipeline/ldraw.lock.json";
 const IMPORT_PACKAGE = "@brr/import";
 const NEW_PACKAGE = { name: "@brr/geometry", directory: "packages/geometry", dependencies: [] };
+const NEW_RUST_CHECKER = {
+  name: "@brr/rust-format-check",
+  directory: "tools/rust-format-check",
+  dependencies: [],
+};
+const NEW_RUST_SCRIPT = "lint:rust-format";
+const RUST_LINT_STEP = "        run: pnpm lint:rust\n";
 
 function scopeOf(
   files: ReadonlyArray<string>,
   workflowBefore: string = workflow,
   workspace: ReadonlyArray<WorkspacePackage> = packages,
 ): RunScope {
-  return runScope({ files, workflowBefore, workflowAfter: workflow, actions, packages: workspace });
+  return runScope({
+    files,
+    workflowBefore,
+    workflowAfter: workflow,
+    actions,
+    packages: workspace,
+    rootScripts,
+  });
 }
 
 function withJobEdited(job: string): string {
@@ -135,6 +154,37 @@ describe("run scope", () => {
     },
   );
 
+  it.each(["tools/rust-comment-check/src/scan.ts", "tools/wasi-test-runner/src/cli.ts"])(
+    "runs the Rust checks for %s, a checker a Rust step of verify runs",
+    (file) => {
+      expect(scopeOf([file])).toMatchObject({ verifyRust: true });
+    },
+  );
+
+  it("counts as a Rust input the package a new Rust step of verify runs a script from", () => {
+    const at = workflow.indexOf(RUST_LINT_STEP);
+    if (at < 0) throw new Error("verify has no lint:rust step");
+    const withNewStep = `${workflow.slice(0, at + RUST_LINT_STEP.length)}      - if: \${{ needs.bundle.outputs.verify-rust != 'false' }}\n        run: pnpm ${NEW_RUST_SCRIPT}\n${workflow.slice(at + RUST_LINT_STEP.length)}`;
+    const scripts = {
+      ...rootScripts,
+      [NEW_RUST_SCRIPT]: "node tools/rust-format-check/src/cli.ts crates",
+    };
+    const scope = (workflowAfter: string) =>
+      runScope({
+        files: ["tools/rust-format-check/src/cli.ts"],
+        workflowBefore: workflowAfter,
+        workflowAfter,
+        actions,
+        packages: [...packages, NEW_RUST_CHECKER],
+        rootScripts: scripts,
+      }).verifyRust;
+
+    expect({ withNewStep: scope(withNewStep), without: scope(workflow) }).toEqual({
+      withNewStep: true,
+      without: false,
+    });
+  });
+
   it("runs the Rust checks for a change to clippy's settings alone", () => {
     expect(scopeOf(["clippy.toml"])).toMatchObject({ verifyRust: true });
   });
@@ -217,6 +267,7 @@ describe("run scope", () => {
         workflowAfter: workflow,
         actions,
         packages,
+        rootScripts,
       }),
     }).toEqual({
       top: EVERY_JOB,

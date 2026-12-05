@@ -24,6 +24,15 @@ function localActions(): ReadonlyMap<string, string> {
   );
 }
 
+interface RootManifest {
+  readonly scripts?: Readonly<Record<string, string>>;
+}
+
+function rootScripts(): Readonly<Record<string, string>> {
+  const manifest = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as RootManifest;
+  return manifest.scripts ?? {};
+}
+
 function scopeOf(files: string | undefined, workflowBefore: string | undefined): RunScope {
   if (files === undefined) return EVERY_JOB;
   return runScope({
@@ -34,6 +43,7 @@ function scopeOf(files: string | undefined, workflowBefore: string | undefined):
     workflowAfter: readFileSync(join(repoRoot, WORKFLOW_FILE), "utf8"),
     actions: localActions(),
     packages: workspacePackages(repoRoot),
+    rootScripts: rootScripts(),
   });
 }
 
