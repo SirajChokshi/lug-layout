@@ -986,6 +986,11 @@ export class WorldSession implements IWorldSession {
         if (id === null || this.state.storageError !== null) {
           throw new Error("this world isn't stored on this device, so it has no saved copy");
         }
+        if (this.copyLost) {
+          throw new Error(
+            "this browser cleared the world's saved copy, so there's no last save to go back to. Export a .brr.zip to keep it",
+          );
+        }
         await this.loadWorld(id);
         await this.refreshWorlds();
       },
@@ -1405,7 +1410,8 @@ export class WorldSession implements IWorldSession {
     }
     const reason = this.lastSaveError === null ? "" : ` (${this.lastSaveError})`;
     const attempted = UNSAVED_REFUSED_ACTIONS.get(action) ?? action;
-    return `Can't ${attempted} yet: "${this.current?.name ?? ""}" has edits that weren't saved${reason}. Retry the save, export the world, or discard the unsaved edits to go back to its last save.`;
+    const back = this.copyLost ? "" : ", or discard the unsaved edits to go back to its last save";
+    return `Can't ${attempted} yet: "${this.current?.name ?? ""}" has edits that weren't saved${reason}. Retry the save or export the world${back}.`;
   }
 
   private async fileAction(...action: Parameters<WorldSession["fileOutcome"]>): Promise<boolean> {
