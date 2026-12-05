@@ -280,7 +280,7 @@ struct Band {
     walls: Vec<DrawnWall>,
 }
 
-struct OpenWall {
+struct InwardWall {
     axis: usize,
     band: Band,
 }
@@ -305,13 +305,13 @@ enum Probed {
 struct Placed {
     surfaces: Vec<RoundSurface>,
     runs: Vec<Run>,
-    open_walls: Vec<OpenWall>,
+    inward_walls: Vec<InwardWall>,
 }
 
 struct Prepared {
     solid: Option<Solid>,
     runs: Vec<Run>,
-    open_walls: Vec<OpenWall>,
+    inward_walls: Vec<InwardWall>,
     issues: Vec<Issue>,
 }
 
@@ -550,14 +550,14 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 Prepared {
                     solid: None,
                     runs: Vec::new(),
-                    open_walls: Vec::new(),
+                    inward_walls: Vec::new(),
                     issues,
                 }
             }
             Ok(_) if malformed => Prepared {
                 solid: None,
                 runs: Vec::new(),
-                open_walls: Vec::new(),
+                inward_walls: Vec::new(),
                 issues,
             },
             Ok(flattened) => {
@@ -577,7 +577,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 Prepared {
                     solid: (!solid.is_empty()).then_some(solid),
                     runs: placed.runs,
-                    open_walls: placed.open_walls,
+                    inward_walls: placed.inward_walls,
                     issues,
                 }
             }
@@ -747,7 +747,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         let exact_reach = sixteenths(reach).map(|_| Exact::from_f64(reach));
         let candidates = self.candidates(solid, &prepared.runs, &mut Inference::default());
         let mut found = Vec::new();
-        for OpenWall { axis, band } in &prepared.open_walls {
+        for InwardWall { axis, band } in &prepared.inward_walls {
             let stud_sized = self
                 .vocabulary
                 .size(Gender::Female, SectionShape::Round, band.radius)
@@ -1030,11 +1030,11 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                     }],
                 });
         }
-        let (runs, open_walls) = runs(walls, issues);
+        let (runs, inward_walls) = runs(walls, issues);
         Placed {
             surfaces,
             runs,
-            open_walls,
+            inward_walls,
         }
     }
 
@@ -1740,9 +1740,12 @@ pub(super) fn by_key<K: Ord, V>(map: HashMap<K, V>) -> Vec<V> {
     entries.into_iter().map(|(_, value)| value).collect()
 }
 
-fn runs(walls: HashMap<WallKey, Vec<Band>>, issues: &mut Vec<Issue>) -> (Vec<Run>, Vec<OpenWall>) {
+fn runs(
+    walls: HashMap<WallKey, Vec<Band>>,
+    issues: &mut Vec<Issue>,
+) -> (Vec<Run>, Vec<InwardWall>) {
     let mut runs = Vec::new();
-    let mut open_walls = Vec::new();
+    let mut inward_walls = Vec::new();
     let mut walls: Vec<(WallKey, Vec<Band>)> = walls.into_iter().collect();
     walls.sort_by_key(|(key, _)| *key);
     for ((axis, _, _, _, facing), mut pieces) in walls {
@@ -1766,6 +1769,12 @@ fn runs(walls: HashMap<WallKey, Vec<Band>>, issues: &mut Vec<Issue>) -> (Vec<Run
         }
         let mut current: Option<Run> = None;
         for band in bands {
+            if facing < 0 {
+                inward_walls.push(InwardWall {
+                    axis,
+                    band: band.clone(),
+                });
+            }
             let covered = band.arcs.as_ref().is_some_and(|arcs| covers_exactly(arcs));
             let exact_center = band.exact_center.clone().filter(|_| covered);
             let Some(exact_center) = exact_center else {
@@ -1777,9 +1786,6 @@ fn runs(walls: HashMap<WallKey, Vec<Band>>, issues: &mut Vec<Issue>) -> (Vec<Run
                             radius: band.radius,
                         },
                     });
-                }
-                if facing < 0 {
-                    open_walls.push(OpenWall { axis, band });
                 }
                 continue;
             };
@@ -1812,7 +1818,7 @@ fn runs(walls: HashMap<WallKey, Vec<Band>>, issues: &mut Vec<Issue>) -> (Vec<Run
             .partial_cmp(&(b.axis, b.center, b.from, b.radius, b.facing))
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    (runs, open_walls)
+    (runs, inward_walls)
 }
 
 fn report_unanchored(slab: &Slab, inference: &mut Inference) {

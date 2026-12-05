@@ -293,3 +293,24 @@ fn the_survey_lists_every_part_with_a_drawn_receptor_no_tier_holds_until_it_is_p
     succeeds(&scenario.run());
     assert_eq!(surveyed(&scenario), ["70880"]);
 }
+
+#[test]
+fn a_drawn_receptor_patch_reads_back_as_its_own_receptors_when_its_part_places_a_patched_part() {
+    let scenario = Scenario::new("drawn-rock-on-patched-part");
+    let rock_and_hollow = format!("{MIRRORED_ROCK}1 16 0 0 200 1 0 0 0 1 0 0 0 1 hollow.dat\n");
+    scenario
+        .part("hollow", HOLLOW, MALE_UNDERSIDE)
+        .part("my-rock", &rock_and_hollow, "")
+        .manifest(
+            json!([gender_entry("hollow"), drawn_entry("my-rock")]),
+            json!([]),
+        );
+    succeeds(&scenario.run());
+    let snaps: Vec<String> = scenario
+        .written("parts/my-rock.dat")
+        .lines()
+        .filter(|line| line.starts_with("0 !LDCAD"))
+        .map(str::to_string)
+        .collect();
+    assert_eq!(snaps, [MIRRORED_ROCK_RECEPTOR]);
+}

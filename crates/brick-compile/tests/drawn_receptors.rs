@@ -263,3 +263,24 @@ fn circle_primitives_draw_one_stud_receptor_on_the_rock_that_no_tier_holds_until
         .missing_drawn_receptors(ROCK, &extraction)
         .is_empty());
 }
+
+#[test]
+fn a_full_stud_wall_drawn_by_circle_primitives_that_no_tier_holds_is_reported_too() {
+    let slope = "parts/41749.dat";
+    let upstream = Inputs::upstream();
+    let mut extractor = upstream.extractor();
+    let extraction = extractor.extract(slope);
+    let found: Vec<([f64; 3], bool)> = extractor
+        .missing_drawn_receptors(slope, &extraction)
+        .iter()
+        .map(|drawn| {
+            let m = &drawn.receptor.placement.m;
+            let full_circle = drawn
+                .walls
+                .iter()
+                .all(|wall| wall.primitive == "p/4-4cyli.dat");
+            ([m[3], m[7], m[11]], full_circle)
+        })
+        .collect();
+    assert_eq!(found, [([-30.0, 24.0, 0.0], true)]);
+}

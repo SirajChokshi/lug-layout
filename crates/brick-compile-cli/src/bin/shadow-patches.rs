@@ -6,8 +6,8 @@ use std::process::ExitCode;
 use brick_compile::bands::{end_faces, outward_round_bands, EndFace};
 use brick_compile::bore::{bore_sections, BoreAxis, BoreSection, BoreShape};
 use brick_compile::connect::{
-    mating_faces, parse_metas, Caps, Connector, ConnectorExtractor, DrawnReceptor, Gender,
-    IncludeRefusal, InferredFeatures, Meta, Openness, PrimitiveConnectors, PrimitiveTable,
+    mating_faces, parse_metas, same_connector, Caps, Connector, ConnectorExtractor, DrawnReceptor,
+    Gender, IncludeRefusal, InferredFeatures, Meta, Openness, PrimitiveConnectors, PrimitiveTable,
     SectionShape, SectionVocabulary, ShadowPatches, ShadowSnaps, Shape, Source, Status,
 };
 use brick_compile::ends::{cylinder_ends, read_end, Reading};
@@ -1018,16 +1018,21 @@ fn drawn_round_trip(
         InferredFeatures::new(library, inputs.vocabulary.clone(), inputs.probe)?,
     );
     let extraction = extractor.extract(&path);
-    let patched: Vec<&Connector> = extraction
-        .connectors
-        .iter()
-        .filter(|c| c.source == Source::Patch)
-        .collect();
+    let lines: Vec<String> = patch.text.lines().map(str::to_string).collect();
+    let own = extracted(library, &path, &lines);
+    let read_as_patches = own.iter().all(|connector| {
+        let patched = Connector {
+            source: Source::Patch,
+            status,
+            ..connector.clone()
+        };
+        extraction
+            .connectors
+            .iter()
+            .any(|kept| same_connector(kept, &patched))
+    });
     let left = extractor.missing_drawn_receptors(&path, &extraction);
-    if patched.len() != patch.receptors.len()
-        || patched.iter().any(|c| c.status != status)
-        || !left.is_empty()
-    {
+    if own.len() != patch.receptors.len() || !read_as_patches || !left.is_empty() {
         return Err(format!(
             "{path}: the patch doesn't read back as exactly its {} measured receptors",
             patch.receptors.len()
