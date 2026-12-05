@@ -13,12 +13,7 @@ import { INDEXED_DB } from "@brr/storage";
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
-import {
-  GCProfiler,
-  getHeapSpaceStatistics,
-  type GCProfilerResult,
-  type HeapSpaceStatistics,
-} from "node:v8";
+import { GCProfiler, getHeapSpaceStatistics, type HeapSpaceStatistics } from "node:v8";
 import { afterEach, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
@@ -28,17 +23,26 @@ import { Editor } from "./editor.ts";
 import { trackToolId } from "./track-edit-session.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
-const NO_INLINING: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
+const MEASURING_FLAGS: ReadonlyArray<string> = [
+  "--no-turbo-inlining",
+  "--no-maglev-inlining",
+  "--no-concurrent-recompilation",
+];
 const TRACK_ITEM = trackToolId("ldraw:74746");
 const STRAIGHT_LDU = 320;
 const STUD = 20;
 const NDC_SPAN_LDU = 4000;
 const RAY_HEIGHT_LDU = 10_000;
 const DRAG_STEP_LDU = 40;
-const WARMUP_CALLS = 20_000;
+const TURBOFAN_TIER_UP_CALLS = 3_000;
+const SINGLE_CALL_WARMUPS = 2 * TURBOFAN_TIER_UP_CALLS;
 const WINDOW_CALLS = 10_000;
+const WARMUP_WINDOWS = 3;
+const PROBE_WARMUPS = 2 * TURBOFAN_TIER_UP_CALLS;
 const WINDOWS = 5;
-const YOUNG_GENERATION: ReadonlySet<string> = new Set(["new_space", "new_large_object_space"]);
+const YOUNG_SPACES: ReadonlySet<string> = new Set(["new_space", "new_large_object_space"]);
+const UNCOUNTED_SPACES: ReadonlySet<string> = new Set(["read_only_space"]);
+const NOTHING_ALLOCATED: HeapAllocation = { young: 0, old: 0, collections: 0 };
 const NO_LOOK: LookSettings = {
   plastic: false,
   gtao: false,
@@ -50,6 +54,17 @@ const NO_LOOK: LookSettings = {
 const CC_BY_4 = "Licensed under CC BY 4.0 : see CAreadme.txt";
 
 type Ground = readonly [number, number];
+type Window = (calls: number) => void;
+type Collect = NonNullable<typeof globalThis.gc>;
+
+interface Generations {
+  readonly young: number;
+  readonly old: number;
+}
+
+interface HeapAllocation extends Generations {
+  readonly collections: number;
+}
 
 class BundleDirectoryFetcher implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {
@@ -208,59 +223,95 @@ function boxSelect(editor: Editor, backend: AimedBackend, corner: Ground, opposi
   editor.selectDragEnd(opposite[0] / NDC_SPAN_LDU, -opposite[1] / NDC_SPAN_LDU, 0);
 }
 
-function youngUsed(spaces: ReadonlyArray<HeapSpaceStatistics>): number {
-  let bytes = 0;
+function requireMeasuringFlags(): Collect {
+  const missing = [
+    ...(globalThis.gc ? [] : ["--expose-gc"]),
+    ...MEASURING_FLAGS.filter((flag) => !process.execArgv.includes(flag)),
+  ];
+  const collect = globalThis.gc;
+  if (!collect || missing.length > 0) {
+    throw new Error(`run the allocation tests with ${missing.join(" and ")}`);
+  }
+  return collect;
+}
+
+function generationsAt(spaces: ReadonlyArray<HeapSpaceStatistics>): Generations {
+  let young = 0;
+  let old = 0;
   for (const space of spaces) {
-    if (YOUNG_GENERATION.has(space.spaceName)) bytes += space.spaceUsedSize;
+    if (YOUNG_SPACES.has(space.spaceName)) young += space.spaceUsedSize;
+    else if (!UNCOUNTED_SPACES.has(space.spaceName)) old += space.spaceUsedSize;
   }
-  return bytes;
+  return { young, old };
 }
 
-function youngBytes(): number {
-  let bytes = 0;
+function liveGenerations(): Generations {
+  let young = 0;
+  let old = 0;
   for (const space of getHeapSpaceStatistics()) {
-    if (YOUNG_GENERATION.has(space.space_name)) bytes += space.space_used_size;
+    if (YOUNG_SPACES.has(space.space_name)) young += space.space_used_size;
+    else if (!UNCOUNTED_SPACES.has(space.space_name)) old += space.space_used_size;
   }
-  return bytes;
+  return { young, old };
 }
 
-function youngAllocatedBy(run: () => void): number {
+function allocatedBy(window: Window, calls: number): HeapAllocation {
   const profiler = new GCProfiler();
   profiler.start();
-  const before = youngBytes();
-  run();
-  const after = youngBytes();
-  const collections: GCProfilerResult["statistics"] = profiler.stop().statistics;
-  let bytes = 0;
+  const before = liveGenerations();
+  window(calls);
+  const after = liveGenerations();
+  const { statistics } = profiler.stop();
+  let young = 0;
+  let old = 0;
   let segmentStart = before;
-  for (const collection of collections) {
-    bytes += youngUsed(collection.beforeGC.heapSpaceStatistics) - segmentStart;
-    segmentStart = youngUsed(collection.afterGC.heapSpaceStatistics);
+  for (const collection of statistics) {
+    const atCollection = generationsAt(collection.beforeGC.heapSpaceStatistics);
+    young += atCollection.young - segmentStart.young;
+    old += atCollection.old - segmentStart.old;
+    segmentStart = generationsAt(collection.afterGC.heapSpaceStatistics);
   }
-  return bytes + after - segmentStart;
+  return {
+    young: young + after.young - segmentStart.young,
+    old: old + after.old - segmentStart.old,
+    collections: statistics.length,
+  };
 }
 
-function medianBytesPerCall(call: () => void, collect: () => void): number {
-  for (let i = 0; i < WARMUP_CALLS; i++) call();
-  const perCall: number[] = [];
-  for (let window = 0; window < WINDOWS; window++) {
-    collect();
-    const bytes = youngAllocatedBy(() => {
-      for (let i = 0; i < WINDOW_CALLS; i++) call();
-    });
-    perCall.push(Math.round(bytes / WINDOW_CALLS));
-  }
-  return perCall.toSorted((a, b) => a - b)[Math.floor(WINDOWS / 2)] ?? Number.NaN;
+function windowOf(call: () => void): Window {
+  return (calls) => {
+    for (let i = 0; i < calls; i++) call();
+  };
 }
 
-it("counts the joins a held user's own track model and a laid piece would open, with inlining off, allocating nothing per count", async () => {
-  const collect = globalThis.gc;
-  const missing = NO_INLINING.filter((flag) => !process.execArgv.includes(flag));
-  if (!collect || missing.length > 0) {
-    throw new Error(
-      `run the allocation tests with ${[...missing, ...(collect ? [] : ["--expose-gc"])].join(" and ")}`,
-    );
-  }
+function warmedWindow(call: () => void): Window {
+  const window = windowOf(call);
+  for (let i = 0; i < SINGLE_CALL_WARMUPS; i++) window(1);
+  for (let i = 0; i < WARMUP_WINDOWS; i++) window(WINDOW_CALLS);
+  for (let i = 0; i < PROBE_WARMUPS; i++) allocatedBy(window, 0);
+  return window;
+}
+
+function netOfEmptyBracket(window: Window, collect: Collect): HeapAllocation {
+  collect({ type: "minor" });
+  const empty = allocatedBy(window, 0);
+  const measured = allocatedBy(window, WINDOW_CALLS);
+  return {
+    young: measured.young - empty.young,
+    old: measured.old - empty.old,
+    collections: measured.collections - empty.collections,
+  };
+}
+
+function allocationWindows(call: () => void): ReadonlyArray<HeapAllocation> {
+  const collect = requireMeasuringFlags();
+  const window = warmedWindow(call);
+  collect();
+  return Array.from({ length: WINDOWS }, () => netOfEmptyBracket(window, collect));
+}
+
+it("counts the joins a held user's own track model and a laid piece would open, with inlining off, allocating nothing young or old and collecting nothing in any window of counts", async () => {
+  requireMeasuringFlags();
   const { editor, backend } = await startEditor();
   await importAndPlace(editor, backend, "my-9v-run.ldr");
   drawTrack(editor, backend, [STRAIGHT_LDU, 0], [3 * STRAIGHT_LDU, 0]);
@@ -281,14 +332,14 @@ it("counts the joins a held user's own track model and a laid piece would open, 
   const placement = held.placement;
   let opens = 0;
 
-  const bytesPerCall = medianBytesPerCall(() => {
+  const windows = allocationWindows(() => {
     opens = editor["opensJoins"](held, placement);
-  }, collect);
+  });
 
-  expect({ models: held.models.length, pieces: held.pieces.length, opens, bytesPerCall }).toEqual({
+  expect({ models: held.models.length, pieces: held.pieces.length, opens, windows }).toEqual({
     models: 1,
     pieces: 1,
     opens: 2,
-    bytesPerCall: 0,
+    windows: Array.from({ length: WINDOWS }, () => NOTHING_ALLOCATED),
   });
 }, 120_000);
