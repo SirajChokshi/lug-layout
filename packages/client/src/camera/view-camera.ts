@@ -33,6 +33,7 @@ const ZOOM_GLIDE_DONE = 1e-4;
 const GRAZING_RAY_Y = -1e-3;
 const MAX_GRAB_DISTANCE_FACTOR = 12;
 const ZOOM_ANCHOR_REACH_FACTOR = 3;
+const ZOOM_OUT_FIT_FACTOR = 4;
 const SCROLL_PAN_MAX_SHARE = 0.25;
 const FULL_TURN = Math.PI * 2;
 export const GROUND_Y_LDU = 0;
@@ -41,6 +42,7 @@ const CORNER_SIDES = [-1, -1, 1, -1, 1, 1, -1, 1] as const;
 const CORNER_FLOATS = CORNER_SIDES.length;
 export const FOOTPRINT_FLOATS = CORNER_FLOATS + 2;
 const FOOTPRINT_KEY_FLOATS = 13;
+const REACH_KEY_FLOATS = 9;
 const BOX_CORNERS = 8;
 export const ZOOM_REQUEST_NDC_X = 0;
 export const ZOOM_REQUEST_NDC_Y = 1;
@@ -111,6 +113,10 @@ export class ViewCamera {
   private readonly from = new Pose();
   private readonly to = new Pose();
   private readonly orbitAngles = new Pose();
+  private readonly reach = new Pose();
+  private readonly reachKey = new Float64Array(REACH_KEY_FLOATS).fill(Number.NaN);
+  private reachLayout: WorldBox | null = null;
+  private farthestLdu = MAX_DISTANCE_LDU;
   private mode: ViewMode = "orbit";
   private orthographic = false;
   private tweening = false;
@@ -285,13 +291,26 @@ export class ViewCamera {
   }
 
   zoomAboutRequest(anchor: Float64Array, request: Float64Array): void {
-    this.settle();
-    this.glideLog = 0;
     const zoom = this.zoom;
     zoom[ZOOM_ANCHOR_X] = anchor[0] ?? 0;
     zoom[ZOOM_ANCHOR_Y] = anchor[1] ?? 0;
     zoom[ZOOM_ANCHOR_Z] = anchor[2] ?? 0;
     zoom[ZOOM_LOG_SCALE] = request[ZOOM_REQUEST_LOG_SCALE] ?? 0;
+    this.zoomAboutGivenAnchor();
+  }
+
+  zoomByRatioAbout(anchor: Float64Array, scaleRatio: number): void {
+    const zoom = this.zoom;
+    zoom[ZOOM_ANCHOR_X] = anchor[0] ?? 0;
+    zoom[ZOOM_ANCHOR_Y] = anchor[1] ?? 0;
+    zoom[ZOOM_ANCHOR_Z] = anchor[2] ?? 0;
+    zoom[ZOOM_LOG_SCALE] = -Math.log(scaleRatio);
+    this.zoomAboutGivenAnchor();
+  }
+
+  private zoomAboutGivenAnchor(): void {
+    this.settle();
+    this.glideLog = 0;
     this.zoomAboutAnchor();
   }
 
@@ -301,6 +320,43 @@ export class ViewCamera {
     this.glideY = anchor[1] ?? 0;
     this.glideZ = anchor[2] ?? 0;
     this.glideLog += request[ZOOM_REQUEST_LOG_SCALE] ?? 0;
+  }
+
+  zoomAtTargetRequest(request: Float64Array): void {
+    this.zoom[ZOOM_LOG_SCALE] = request[ZOOM_REQUEST_LOG_SCALE] ?? 0;
+    this.zoomAtTargetLogScale();
+  }
+
+  zoomByRatioAtTarget(scaleRatio: number): void {
+    this.zoom[ZOOM_LOG_SCALE] = -Math.log(scaleRatio);
+    this.zoomAtTargetLogScale();
+  }
+
+  private zoomAtTargetLogScale(): void {
+    this.settle();
+    this.glideLog = 0;
+    const zoom = this.zoom;
+    const { pose } = this;
+    zoom[ZOOM_ANCHOR_X] = pose.targetX;
+    zoom[ZOOM_ANCHOR_Y] = pose.targetY;
+    zoom[ZOOM_ANCHOR_Z] = pose.targetZ;
+    this.zoomAboutAnchor();
+  }
+
+  glideZoomAtTargetRequest(request: Float64Array): void {
+    this.settle();
+    const { pose } = this;
+    this.glideX = pose.targetX;
+    this.glideY = pose.targetY;
+    this.glideZ = pose.targetZ;
+    this.glideLog += request[ZOOM_REQUEST_LOG_SCALE] ?? 0;
+  }
+
+  limitZoomOut(layout: WorldBox): void {
+    if (!this.reachMoved(layout)) return;
+    this.reach.copy(this.pose);
+    this.framePose(layout, this.mode, this.reach);
+    this.farthestLdu = Math.min(this.reach.distance * ZOOM_OUT_FIT_FACTOR, MAX_DISTANCE_LDU);
   }
 
   private anchorHit(ndc: Float64Array, out: Float64Array): boolean {
@@ -347,7 +403,7 @@ export class ViewCamera {
     const before = pose.distance;
     const after = Math.min(
       Math.max(before * Math.exp(zoom[ZOOM_LOG_SCALE] ?? 0), MIN_DISTANCE_LDU),
-      MAX_DISTANCE_LDU,
+      Math.max(before, this.farthestLdu),
     );
     const scale = after / before;
     pose.distance = after;
@@ -723,6 +779,37 @@ export class ViewCamera {
       this.lastFootprint[point] = out[point] ?? 0;
       this.lastFootprint[point + 1] = out[point + 1] ?? 0;
     }
+    return true;
+  }
+
+  private reachMoved(layout: WorldBox): boolean {
+    const key = this.reachKey;
+    const { pose } = this;
+    const plan = this.mode === "plan" ? 1 : 0;
+    if (
+      layout === this.reachLayout &&
+      key[0] === plan &&
+      key[1] === pose.yaw &&
+      key[2] === pose.pitch &&
+      key[3] === this.widthPx &&
+      key[4] === this.heightPx &&
+      key[5] === this.safeLeftPx &&
+      key[6] === this.safeTopPx &&
+      key[7] === this.safeRightPx &&
+      key[8] === this.safeBottomPx
+    ) {
+      return false;
+    }
+    this.reachLayout = layout;
+    key[0] = plan;
+    key[1] = pose.yaw;
+    key[2] = pose.pitch;
+    key[3] = this.widthPx;
+    key[4] = this.heightPx;
+    key[5] = this.safeLeftPx;
+    key[6] = this.safeTopPx;
+    key[7] = this.safeRightPx;
+    key[8] = this.safeBottomPx;
     return true;
   }
 

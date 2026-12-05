@@ -153,8 +153,8 @@ function cameraOverPlacedChunks() {
   };
   const pinches = (calls: number): void => {
     for (let call = 0; call < calls; call += 2) {
-      camera.pinch(PINCH_IN, PINCH_AT_NDC_X, PINCH_AT_NDC_Y);
-      camera.pinch(PINCH_OUT, PINCH_AT_NDC_X, PINCH_AT_NDC_Y);
+      camera.pinch(PINCH_IN, PINCH_AT_NDC_X, PINCH_AT_NDC_Y, null);
+      camera.pinch(PINCH_OUT, PINCH_AT_NDC_X, PINCH_AT_NDC_Y, null);
     }
   };
   let nowMs = 0;

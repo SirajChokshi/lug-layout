@@ -1,5 +1,5 @@
 import { roomRect, type LduRect } from "@brr/domain";
-import { CAMERA_FOV_DEGREES, SCENE_BACKEND, type ISceneBackend, type WorldBox } from "@brr/render";
+import { CAMERA_FOV_DEGREES, SCENE_BACKEND, type WorldBox } from "@brr/render";
 import type { SavedViewV1 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
 import type { IPlanService } from "../plan/plan-service.ts";
@@ -7,6 +7,7 @@ import { placementsBox } from "../plan/placements-box.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
 import {
   ViewCamera,
+  type CameraTarget,
   ZOOM_REQUEST_FLOATS,
   ZOOM_REQUEST_LOG_SCALE,
   ZOOM_REQUEST_NDC_X,
@@ -48,7 +49,7 @@ export interface IEditorCamera {
   panBy(dxPx: number, dyPx: number): void;
   groundDirection(rightPx: number, downPx: number): GroundDirection;
   wheel(input: WheelInput, anchor: Float64Array | null): void;
-  pinch(scaleRatio: number, ndcX: number, ndcY: number): void;
+  pinch(scaleRatio: number, ndcX: number, ndcY: number, anchor: Float64Array | null): void;
   zoomStep(steps: number): void;
   zoomBy(scaleRatio: number): void;
   setMode(mode: ViewMode): void;
@@ -102,6 +103,21 @@ function clamped(value: number, limit: number): number {
   return Math.min(Math.max(value, -limit), limit);
 }
 
+function atLeastHomeSized(box: WorldBox): WorldBox {
+  const centreX = (box.minX + box.maxX) / 2;
+  const centreZ = (box.minZ + box.maxZ) / 2;
+  const halfX = Math.max((box.maxX - box.minX) / 2, HOME_HALF_LDU);
+  const halfZ = Math.max((box.maxZ - box.minZ) / 2, HOME_HALF_LDU);
+  return {
+    minX: centreX - halfX,
+    minY: box.minY,
+    minZ: centreZ - halfZ,
+    maxX: centreX + halfX,
+    maxY: box.maxY,
+    maxZ: centreZ + halfZ,
+  };
+}
+
 function flatBox(rect: LduRect): WorldBox {
   return { minX: rect.minX, minY: 0, minZ: rect.minZ, maxX: rect.maxX, maxY: 0, maxZ: rect.maxZ };
 }
@@ -152,9 +168,12 @@ export class EditorCamera implements IEditorCamera {
   private readonly hit = new Float64Array(2);
   private state: CameraSnapshot = { mode: "orbit", scroll: "zoom" };
   private fitsPlan = false;
+  private zoomOutLayout: WorldBox = HOME_BOX;
+  private zoomOutPlansVersion = Number.NaN;
+  private zoomOutFitsPlan = false;
 
   constructor(
-    @inject(SCENE_BACKEND) private readonly backend: ISceneBackend,
+    @inject(SCENE_BACKEND) private readonly backend: CameraTarget,
     @inject(PLAN_SERVICE) private readonly plans: IPlanService,
   ) {}
 
@@ -240,29 +259,50 @@ export class EditorCamera implements IEditorCamera {
   }
 
   private zoomToward(anchor: Float64Array | null, glide: boolean): void {
+    this.limitZoomOut();
     const request = this.zoomRequest;
-    if (anchor && this.state.mode === "orbit") {
-      if (glide) this.view.glideZoomAboutRequest(anchor, request);
-      else this.view.zoomAboutRequest(anchor, request);
+    if (this.state.mode === "plan") {
+      if (glide) this.view.glideZoomAtRequest(request);
+      else this.view.zoomAtRequest(request);
       return;
     }
-    if (glide) this.view.glideZoomAtRequest(request);
-    else this.view.zoomAtRequest(request);
+    if (!anchor) {
+      if (glide) this.view.glideZoomAtTargetRequest(request);
+      else this.view.zoomAtTargetRequest(request);
+      return;
+    }
+    if (glide) this.view.glideZoomAboutRequest(anchor, request);
+    else this.view.zoomAboutRequest(anchor, request);
   }
 
-  pinch(scaleRatio: number, ndcX: number, ndcY: number): void {
+  private limitZoomOut(): void {
+    const plansVersion = this.plans.version();
+    if (plansVersion !== this.zoomOutPlansVersion || this.fitsPlan !== this.zoomOutFitsPlan) {
+      this.zoomOutLayout = atLeastHomeSized(fitAllBox(this.plans, this.fitsPlan));
+      this.zoomOutPlansVersion = plansVersion;
+      this.zoomOutFitsPlan = this.fitsPlan;
+    }
+    this.view.limitZoomOut(this.zoomOutLayout);
+  }
+
+  pinch(scaleRatio: number, ndcX: number, ndcY: number, anchor: Float64Array | null): void {
     if (!(scaleRatio > 0)) return;
-    this.view.zoomByRatioAt(ndcX, ndcY, scaleRatio);
+    this.limitZoomOut();
+    if (this.state.mode === "plan") this.view.zoomByRatioAt(ndcX, ndcY, scaleRatio);
+    else if (anchor) this.view.zoomByRatioAbout(anchor, scaleRatio);
+    else this.view.zoomByRatioAtTarget(scaleRatio);
     this.view.apply(this.backend);
   }
 
   zoomBy(scaleRatio: number): void {
     if (!(scaleRatio > 0)) return;
+    this.limitZoomOut();
     this.view.zoomAtSafeCentre(-Math.log(scaleRatio));
     this.view.apply(this.backend);
   }
 
   zoomStep(steps: number): void {
+    this.limitZoomOut();
     this.view.glideZoomAtSafeCentre(-steps * ZOOM_STEP_LOG);
   }
 

@@ -1,4 +1,3 @@
-import type { IEditorCamera } from "./editor-camera.ts";
 import type { ScreenRect } from "./safe-insets.ts";
 
 const NO_FINGER = -1;
@@ -8,7 +7,10 @@ const SECOND_X = 2;
 const SECOND_Y = 3;
 const FINGER_COORDINATES = 4;
 
-export type TwoFingerCamera = Pick<IEditorCamera, "pan" | "pinch">;
+export interface TwoFingerCamera {
+  pan(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void;
+  pinch(scaleRatio: number, ndcX: number, ndcY: number): void;
+}
 
 export interface PointerPosition {
   readonly pointerId: number;

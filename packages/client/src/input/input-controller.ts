@@ -1,7 +1,7 @@
 import { inject, injectable } from "inversify";
 import type { IEditorCamera, WheelInput } from "../camera/editor-camera.ts";
 import type { ScreenRect } from "../camera/safe-insets.ts";
-import { TwoFingerTouch } from "../camera/two-finger-touch.ts";
+import { TwoFingerTouch, type TwoFingerCamera } from "../camera/two-finger-touch.ts";
 import type { PlacementKey } from "@brr/domain";
 import {
   closesOverlay,
@@ -167,6 +167,8 @@ export class InputController implements IInputController {
   private readonly surface = new Float64Array(3);
   private readonly ignoredTouches = new Set<number>();
   private readonly twoFingers: TwoFingerTouch;
+  private readonly fingersSurface = new Float64Array(3);
+  private fingersOnSurface = false;
 
   constructor(
     @inject(EDITOR) private readonly editor: IEditor,
@@ -175,9 +177,9 @@ export class InputController implements IInputController {
     @inject(HOTBAR) private readonly hotbar: IHotbar,
     @inject(SHOWCASE) private readonly showcase: IShowcase,
   ) {
-    const view: Pick<IEditorCamera, "pan" | "pinch" | "orbit"> = {
+    const view: TwoFingerCamera & Pick<IEditorCamera, "orbit"> = {
       pan: (fromNdcX, fromNdcY, toNdcX, toNdcY) => this.panView(fromNdcX, fromNdcY, toNdcX, toNdcY),
-      pinch: (scaleRatio, ndcX, ndcY) => this.pinchView(scaleRatio, ndcX, ndcY),
+      pinch: (scaleRatio, ndcX, ndcY) => this.pinchFingers(scaleRatio, ndcX, ndcY),
       orbit: (dxPx, dyPx) => this.orbitView(dxPx, dyPx),
     };
     this.twoFingers = new TwoFingerTouch(view);
@@ -444,6 +446,11 @@ export class InputController implements IInputController {
       this.ignoredTouches.add(pointer.pointerId);
       return false;
     }
+    this.fingersOnSurface = this.editor.surfaceAt(
+      (first.lastNdcX + pointer.ndcX) / 2,
+      (first.lastNdcY + pointer.ndcY) / 2,
+      this.fingersSurface,
+    );
     this.twoFingers.begin(
       pointer.view,
       first.pointerId,
@@ -475,7 +482,13 @@ export class InputController implements IInputController {
   }
 
   private pinchView(scaleRatio: number, ndcX: number, ndcY: number): void {
-    this.camera.pinch(scaleRatio, ndcX, ndcY);
+    const anchored = this.editor.surfaceAt(ndcX, ndcY, this.surface);
+    this.camera.pinch(scaleRatio, ndcX, ndcY, anchored ? this.surface : null);
+  }
+
+  private pinchFingers(scaleRatio: number, ndcX: number, ndcY: number): void {
+    const surface = this.fingersOnSurface ? this.fingersSurface : null;
+    this.camera.pinch(scaleRatio, ndcX, ndcY, surface);
   }
 
   private orbitView(dxPx: number, dyPx: number): void {
