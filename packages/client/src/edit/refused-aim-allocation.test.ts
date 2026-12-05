@@ -1,3 +1,4 @@
+import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { NO_STUD_TOP } from "@brr/domain";
 import { expect, it } from "vitest";
 import { PlacementSearch } from "../connect/placement-search.ts";
@@ -5,15 +6,10 @@ import { CursorPick } from "./cursor-pick.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
 import {
-  allocatedBy,
   importUsersBricks,
-  minorCollectionOrThrow,
-  quietWindowOf,
   startAimedEditor,
-  warmBrackets,
   type AimedBackend,
-  type CallsWindow,
-} from "./fixed-window-allocation.test-support.ts";
+} from "./aimed-editor.test-support.ts";
 
 const MY_TWO_PLATES = "my-two-plate-stack.ldr";
 const MY_PINNED_BRICK = "my-pinned-technic-brick.ldr";
@@ -27,10 +23,8 @@ const AIM_X = [STACK_AT, PINNED_AT - OFF_THE_PINS_AXIS_LDU];
 const AIM_Z = [JUST_PAST_THE_FRONT_EDGE_LDU, BEHIND_THE_PINNED_BRICK_LDU];
 const STACK_TOP_PLATES = 2;
 const STUD_TOPS = [STACK_TOP_PLATES, NO_STUD_TOP];
-const WINDOW_CALLS = 4000;
-const WARM_WINDOWS = 20;
-const MEASURED_WINDOWS = 25;
-const WINDOW_WARM_CALLS = 1000;
+const WINDOWS = { windowCalls: 4000, warmWindows: 20, windows: 25 };
+const QUIET_WINDOW: HeapAllocation = { young: 0, old: 0, collections: 0 };
 const REFUSED_AIM_ALLOCATION_TIMEOUT_MS = 60_000;
 
 async function placeAt(editor: Editor, backend: AimedBackend, item: string, x: number, z: number) {
@@ -60,20 +54,16 @@ function sweepsOf(editor: Editor, windows: ReadonlyArray<CursorPick>) {
     );
   };
   let step = 0;
-  const sweeps: CallsWindow = (calls) => {
-    for (let call = 0; call < calls; call++, step++) sweepAt(step % windows.length);
+  const sweepsInTurn = (): void => {
+    sweepAt(step);
+    step = (step + 1) % windows.length;
   };
-  let probeStep = 0;
-  const emptyProbe: CallsWindow = (calls) => {
-    for (let call = 0; call < calls; call++) probeStep++;
-  };
-  return { sweepAt, sweeps, emptyProbe };
+  return { sweepAt, sweepsInTurn };
 }
 
 it(
-  "the stud-top sweep for an aim refused for an overlap allocates nothing: with the arguments the assist walk's begin passes, a user's held plate refused against a user's two-plate stack, where it finds the stack's top studs 2 plates up, and against a user's Technic brick's pin, where it finds none, reads exactly an empty probe's young and old bytes, with no collections, in every measured window",
+  "the stud-top sweep for an aim refused for an overlap allocates nothing: with the arguments the assist walk's begin passes, a user's held plate refused against a user's two-plate stack, where it finds the stack's top studs 2 plates up, and against a user's Technic brick's pin, where it finds none, allocates no young or old bytes beyond an empty probe's, with no collections, in every measured window once allocationWindows has settled and confirmed it",
   async () => {
-    const minorCollection = minorCollectionOrThrow();
     const { editor, backend } = await startAimedEditor();
     if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
     const stack = await importUsersBricks(editor, MY_TWO_PLATES, [
@@ -99,30 +89,14 @@ it(
       window.copy(editor["pick"]);
       return window;
     });
-    const { sweepAt, sweeps, emptyProbe } = sweepsOf(editor, windows);
+    const { sweepAt, sweepsInTurn } = sweepsOf(editor, windows);
     const found = windows.map((_, aim) => sweepAt(aim));
-    warmBrackets();
-    for (let call = 0; call < WINDOW_WARM_CALLS; call++) {
-      sweeps(1);
-      emptyProbe(1);
-    }
 
-    const measuredPair = () => {
-      minorCollection();
-      const sweepWindow = allocatedBy(sweeps, WINDOW_CALLS);
-      minorCollection();
-      const probe = allocatedBy(emptyProbe, WINDOW_CALLS);
-      return { sweeps: sweepWindow, probe };
-    };
-    for (let warm = 0; warm < WARM_WINDOWS; warm++) measuredPair();
-    const measured = Array.from({ length: MEASURED_WINDOWS }, measuredPair);
+    const measured = allocationWindows(sweepsInTurn, WINDOWS);
 
     expect({ found, measured }).toEqual({
       found: STUD_TOPS,
-      measured: measured.map(({ probe }) => ({
-        sweeps: quietWindowOf(probe),
-        probe: quietWindowOf(probe),
-      })),
+      measured: Array.from({ length: WINDOWS.windows }, () => QUIET_WINDOW),
     });
   },
   REFUSED_AIM_ALLOCATION_TIMEOUT_MS,
