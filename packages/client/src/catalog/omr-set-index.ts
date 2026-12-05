@@ -89,7 +89,6 @@ export class OmrSetIndex {
   private readonly nameText: ReadonlyArray<string>;
   private readonly tagText: ReadonlyArray<string>;
   private readonly nameWords: Uint16Array;
-  readonly modelled: number;
 
   constructor(file: OmrSetsFile) {
     const count = file.sets.number.length;
@@ -121,7 +120,6 @@ export class OmrSetIndex {
     this.numberText = numberText;
     this.nameText = nameText;
     this.tagText = tagText;
-    this.modelled = models.filter((own) => own.length > 0).length;
   }
 
   get size(): number {
