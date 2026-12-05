@@ -7850,6 +7850,42 @@ const HTTP_SERVER_ERROR = 500;
 const MY_TREE = "0 My tree\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3470.dat\n";
 const failingMirror: FetchFunction = async () => new Response(null, { status: HTTP_SERVER_ERROR });
 
+it("counts, while a builder's import runs, the library files it has resolved of those asked for so far, as they resolve", async () => {
+  const { editor, container } = await startImportingEditor();
+  const notices = container.get(NOTICES);
+  const shown: string[] = [];
+  const unsubscribe = notices.subscribe(() =>
+    shown.push(...notices.notices().map((notice) => notice.text)),
+  );
+
+  const imported = await editor.importModelFile({
+    name: "my-signal-box.ldr",
+    bytes: new TextEncoder().encode(
+      ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat", "1 1 0 -24 0 0 0 1 0 1 0 -1 0 0 3004.dat", ""].join(
+        "\n",
+      ),
+    ),
+  });
+  unsubscribe();
+  const counts = [...new Set(shown)].flatMap((text) => {
+    const counted = /^Importing my-signal-box\.ldr… (\d+) of (\d+) files$/u.exec(text);
+    return counted ? [{ resolved: Number(counted[1]), total: Number(counted[2]) }] : [];
+  });
+
+  expect({
+    imported,
+    counted: counts.length > 2,
+    neverBack: counts.every(
+      (count, index) =>
+        count.resolved <= count.total &&
+        (index === 0 ||
+          (count.resolved >= (counts[index - 1]?.resolved ?? 0) &&
+            count.total >= (counts[index - 1]?.total ?? 0))),
+    ),
+    last: counts.at(-1)?.resolved === counts.at(-1)?.total,
+  }).toEqual({ imported: true, counted: true, neverBack: true, last: true });
+}, 120_000);
+
 it("stops showing a builder's import as in progress once it fails, as when the parts mirror answers HTTP 500, so the failure is the only notice left", async () => {
   const { editor, container } = await startImportingEditor(undefined, [], failingMirror);
   const notices = container.get(NOTICES);

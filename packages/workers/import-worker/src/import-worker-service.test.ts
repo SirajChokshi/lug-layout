@@ -296,6 +296,80 @@ it("gives a bundle part the same connector table from the catalog loader as when
   expect(progress.shared).toBeGreaterThan(0);
 });
 
+it("counts the files a builder's import fetches from its first request, the library bake's index, before it asks the LDraw library for any file, and ends with every one counted", async () => {
+  const loader = await bundleLoader();
+  const context = await loader.importContext(LOD);
+  const { repo, commit, root } = context.source;
+  mirrorRoot = `${MIRROR_PREFIX}${[repo, commit, root].filter((segment) => segment !== "").join("/")}/`;
+  const timeline: string[] = [];
+  const counts: Array<readonly [number, number]> = [];
+  const logged: FetchFunction = (url) => {
+    timeline.push(
+      url.includes(MIRROR_PREFIX)
+        ? "LDraw file"
+        : url.includes("/library-bake/")
+          ? "library bake index"
+          : "other file",
+    );
+    return fetch(url);
+  };
+
+  await importWorker(undefined, logged).run(
+    {
+      kind: "import",
+      ticket: 1,
+      bundleBaseUrl: base,
+      connectorIndexes: context.connectorIndexes,
+      connectorVocabulary: context.sectionVocabulary.sha256,
+      ldrawLibraryUrl: new URL(MIRROR_PREFIX, base).href,
+      libraryBake: {
+        url: new URL("library-bake/", base).href,
+        pin: { file: "library-bake.json", sha256: "0".repeat(64) },
+      },
+      input: {
+        kind: "ldraw",
+        job: {
+          fileName: "my-signal-box.ldr",
+          text: [
+            "1 4 0 0 0 1 0 0 0 1 0 0 0 1 52031.dat",
+            "1 4 0 -80 0 1 0 0 0 1 0 0 0 1 3023b.dat",
+          ].join("\n"),
+          lod: LOD,
+          source: context.source,
+          studPrimitives: context.studPrimitiveNames,
+          unofficialAllowlist: context.unofficialAllowlist,
+          primitives: context.primitives,
+          sectionVocabulary: context.sectionVocabulary.vocabulary,
+          cavityProbe: context.cavityProbe,
+          bundlePartIds: context.partIds.filter((partId) => partId !== TECHNIC_PART),
+          ldconfigCodes: context.ldconfigCodes,
+          translucentColors: context.translucentCodes,
+          tableDepthLdu: context.tableDepthLdu,
+          vehicles: context.vehicles,
+          track: null,
+        },
+      },
+    },
+    undefined,
+    (resolved, total) => {
+      timeline.push("count");
+      counts.push([resolved, total]);
+    },
+  );
+  const firstCount = timeline.indexOf("count");
+  const [resolved, total] = counts.at(-1) ?? [0, 0];
+
+  expect({
+    shownBeforeTheIndexIsAskedFor: firstCount < timeline.indexOf("library bake index"),
+    shownBeforeAnyLdrawFile: firstCount < timeline.indexOf("LDraw file"),
+    allCounted: total > 0 && resolved === total,
+  }).toEqual({
+    shownBeforeTheIndexIsAskedFor: true,
+    shownBeforeAnyLdrawFile: true,
+    allCounted: true,
+  });
+});
+
 it("gives a part the bundle's connector packages don't list the record a pinned library publication lists for it, fetched beside the bundle's and kept in the asset cache for a later worker that can't reach the publication, and still reports a part neither lists", async () => {
   const loader = await bundleLoader();
   const context = await loader.importContext(LOD);

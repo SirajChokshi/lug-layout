@@ -2,7 +2,9 @@ import {
   layoutParts,
   transferablesOf,
   type ImportWorkerPlaced,
+  type ImportWorkerProgress,
   type ImportWorkerRequest,
+  type ImportProgressListener,
   type ImportWorkerResponse,
   type LayoutPartsRequest,
   type RollingDiagnosticsRequest,
@@ -24,6 +26,8 @@ import {
   IMPORT_PORT,
   IMPORT_WORKER_SERVICE,
 } from "./tokens.ts";
+
+const PROGRESS_POST_INTERVAL_MS = 100;
 
 type FailedReply = Extract<ImportWorkerResponse, { readonly kind: "failed" }>;
 
@@ -48,7 +52,7 @@ function failureOf(error: unknown): FailedReply {
 @injectable()
 export class ImportWorkerHost {
   private readonly endpoint: RpcEndpoint<
-    ImportWorkerResponse | ImportWorkerPlaced,
+    ImportWorkerResponse | ImportWorkerPlaced | ImportWorkerProgress,
     | ImportWorkerRequest
     | RollingDiagnosticsRequest
     | LayoutPartsRequest
@@ -67,13 +71,34 @@ export class ImportWorkerHost {
     this.endpoint = new RpcEndpoint(port, IMPORT_PROTOCOL);
   }
 
+  private progressPoster(ticket: number): ImportProgressListener {
+    let postedAt = Number.NEGATIVE_INFINITY;
+    let latest: { readonly resolved: number; readonly total: number } | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const post = (): void => {
+      timer = null;
+      if (latest === null) return;
+      postedAt = performance.now();
+      this.endpoint.post({ kind: "progress", ticket, ...latest });
+      latest = null;
+    };
+    return (resolved, total) => {
+      latest = { resolved, total };
+      const wait = PROGRESS_POST_INTERVAL_MS - (performance.now() - postedAt);
+      if (wait <= 0) post();
+      else timer ??= setTimeout(post, wait);
+    };
+  }
+
   serve(): void {
     this.endpoint.listen((message, id) => {
       switch (message.kind) {
         case "import":
           this.service
-            .run(message, (placed) =>
-              this.endpoint.post({ kind: "placed", ticket: message.ticket, placed }),
+            .run(
+              message,
+              (placed) => this.endpoint.post({ kind: "placed", ticket: message.ticket, placed }),
+              this.progressPoster(message.ticket),
             )
             .then(
               (model) =>

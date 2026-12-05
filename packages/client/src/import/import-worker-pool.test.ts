@@ -1,9 +1,11 @@
 import type {
   ImportResult,
   ImportWorkerPlaced,
+  ImportWorkerProgress,
   ImportWorkerRequest,
   ImportWorkerResponse,
   PlacedImport,
+  ThumbnailRequest,
   UseCompilerRequest,
 } from "@brr/import";
 import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
@@ -16,7 +18,9 @@ import type { ImportRun } from "./import-worker-pool.ts";
 
 const HELPERS = 2;
 
-type Sent = RpcEnvelope<ImportWorkerRequest | UseCompilerRequest | BakeHelperHandoff>;
+type Sent = RpcEnvelope<
+  ImportWorkerRequest | ThumbnailRequest | UseCompilerRequest | BakeHelperHandoff
+>;
 
 const EMPTY_MODULE = Uint8Array.of(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00);
 
@@ -40,8 +44,12 @@ class FakeWorker extends EventTarget {
     return this.received.filter((message) => message.body.kind === "import");
   }
 
-  answer(request: Sent, body: ImportWorkerResponse): void {
-    const reply: RpcEnvelope<ImportWorkerResponse> = {
+  thumbnails(): Sent[] {
+    return this.received.filter((message) => message.body.kind === "thumbnail");
+  }
+
+  answer(request: Sent, body: ImportWorkerResponse | ImportWorkerProgress): void {
+    const reply: RpcEnvelope<ImportWorkerResponse | ImportWorkerProgress> = {
       protocol: IMPORT_PROTOCOL.name,
       version: IMPORT_PROTOCOL.version,
       id: request.id + 1_000,
@@ -51,8 +59,8 @@ class FakeWorker extends EventTarget {
     this.dispatchEvent(new MessageEvent("message", { data: reply }));
   }
 
-  notify(body: ImportWorkerPlaced): void {
-    const notice: RpcEnvelope<ImportWorkerPlaced> = {
+  notify(body: ImportWorkerPlaced | ImportWorkerProgress): void {
+    const notice: RpcEnvelope<ImportWorkerPlaced | ImportWorkerProgress> = {
       protocol: IMPORT_PROTOCOL.name,
       version: IMPORT_PROTOCOL.version,
       id: 2_000,
@@ -216,6 +224,45 @@ it("rejects an import the worker failed because the part library didn't answer o
 function placement(name: string): PlacedImport {
   return { partIds: [name] } as unknown as PlacedImport;
 }
+
+it("hands each import only the progress its own worker request posted, and none after its result", async () => {
+  const { pool, primary } = poolOfFakes();
+  const heard: string[] = [];
+  const running = pool.run(run, [], undefined, (resolved, total) =>
+    heard.push(`${resolved} of ${total}`),
+  );
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  const [request] = primary().imports();
+  if (request?.body.kind !== "import") throw new Error("no import request");
+  const { ticket } = request.body;
+  primary().notify({ kind: "progress", ticket: ticket + 1, resolved: 9, total: 9 });
+  primary().notify({ kind: "progress", ticket, resolved: 3, total: 40 });
+  primary().notify({ kind: "progress", ticket, resolved: 12, total: 57 });
+  primary().answer(request, imported(0));
+  await running;
+  primary().notify({ kind: "progress", ticket, resolved: 57, total: 57 });
+
+  expect(heard).toEqual(["3 of 40", "12 of 57"]);
+});
+
+const thumbnailScene = { scene: {}, colors: [] } as unknown as Omit<ThumbnailRequest, "kind">;
+
+it("keeps a thumbnail waiting through an import's progress notices, and refuses progress sent as a thumbnail's reply", async () => {
+  const { pool, primary } = poolOfFakes();
+  const answered = pool.thumbnail(thumbnailScene, []);
+  const misanswered = pool.thumbnail(thumbnailScene, []).catch(described);
+  await vi.waitFor(() => expect(primary().thumbnails()).toHaveLength(2));
+  const [first, second] = primary().thumbnails();
+  if (!first || !second) throw new Error("no thumbnail requests");
+  primary().notify({ kind: "progress", ticket: 1, resolved: 3, total: 40 });
+  primary().answer(first, { kind: "thumbnail", url: "data:image/png;base64,AA==" });
+  primary().answer(second, { kind: "progress", ticket: 1, resolved: 4, total: 40 });
+
+  expect({ answered: await answered, misanswered: await misanswered }).toEqual({
+    answered: "data:image/png;base64,AA==",
+    misanswered: "other the import worker answered a thumbnail request with progress",
+  });
+});
 
 it("hands each import only the placement its own worker request announced, before its result, and none after it", async () => {
   const { pool, primary } = poolOfFakes();

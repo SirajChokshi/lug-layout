@@ -56,7 +56,9 @@ export function modelImportText(view: ModelImportView): string {
 function importStatusText(view: ModelImportView): string {
   switch (view.status) {
     case "importing":
-      return `Importing ${view.file}…`;
+      return view.progress === undefined
+        ? `Importing ${view.file}…`
+        : `Importing ${view.file}… ${view.progress.resolved} of ${view.progress.total} files`;
     case "checking":
       return `${addedText(view)}, checking studs`;
     case "placeable":

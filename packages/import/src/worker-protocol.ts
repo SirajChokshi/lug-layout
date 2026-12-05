@@ -111,6 +111,13 @@ export interface ImportWorkerPlaced {
   readonly placed: PlacedImport;
 }
 
+export interface ImportWorkerProgress {
+  readonly kind: "progress";
+  readonly ticket: number;
+  readonly resolved: number;
+  readonly total: number;
+}
+
 export function bakeTransferables(bake: ModelBake): Transferable[] {
   return [
     bake.studCover.visibleBits.buffer,

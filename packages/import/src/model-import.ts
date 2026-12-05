@@ -70,6 +70,7 @@ import {
   type TrackPartReport,
 } from "./import-track.ts";
 import type { RecordStats } from "./verified-files.ts";
+import { NO_PROBE_PROGRESS, type ProbeProgress } from "./import-progress.ts";
 
 export interface ImportJob {
   readonly fileName: string;
@@ -567,6 +568,7 @@ function libraryKey(source: MirrorSource): string {
 export class ModelImportEngine {
   private pool: { readonly key: string; readonly wheelsets: ReadonlyArray<PoolWheelset> } | null =
     null;
+  private partFiles: ProbeProgress = NO_PROBE_PROGRESS;
 
   constructor(
     private readonly compiler: BrickCompiler,
@@ -583,7 +585,9 @@ export class ModelImportEngine {
     job: ImportJob,
     onPlaced: PlacementListener = IGNORE_PLACEMENT,
     customFiles: ReadonlyArray<CustomSource> = [],
+    files: ProbeProgress = NO_PROBE_PROGRESS,
   ): Promise<ImportResult> {
+    this.partFiles = files;
     const started = this.now();
     const spent = new TimeSpent(this.now);
     const read = this.compiler.readModel(job.text);
@@ -793,7 +797,9 @@ export class ModelImportEngine {
     const shadowPaths = unknown.filter(isShadowLibraryPath);
     const ldrawPaths = unknown.filter((path) => !isShadowLibraryPath(path));
     const probes = await Promise.all([
-      spent.during("ldrawFetchMs", () => this.mirror.probe(ldrawPaths, FETCH_CONCURRENCY)),
+      spent.during("ldrawFetchMs", () =>
+        this.mirror.probe(ldrawPaths, FETCH_CONCURRENCY, this.partFiles),
+      ),
       shadowPaths.length === 0
         ? NOTHING_PROBED
         : spent.during("shadowFetchMs", () =>
