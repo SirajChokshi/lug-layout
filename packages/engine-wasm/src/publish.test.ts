@@ -1,35 +1,28 @@
-import { execFileSync, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { constants } from "node:fs";
 import { mkdir, mkdtemp, open, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { expect, it } from "vitest";
 
 const PUBLISH = fileURLToPath(new URL("./publish.ts", import.meta.url));
 const BUILD_OUTPUTS = Array.from({ length: 4 }, (_, build) => `build-${build}.wasm`);
 const PROC = "/proc";
+const OWN_THREADS = "/proc/self/task";
 const WAITING_FOR_A_FIFO_WRITER = "wait_for_partner";
+const UNREADABLE_WCHANS: ReadonlySet<string> = new Set(["", "0"]);
 const PROC_POLL_MS = 5;
-const PUBLISHER_STARTUP_WITHOUT_PROC_MS = 500;
+const PUBLISHER_STARTUP_WITHOUT_WCHAN_MS = 500;
 const MODULE = Uint8Array.from({ length: 1 << 20 }, (_, index) => index % 251);
 const OLDER_MODULE = Uint8Array.from({ length: 1 << 10 }, (_, index) => index % 7);
 
 interface Publisher {
+  readonly child: ChildProcess;
   readonly pid: number;
   readonly exited: Promise<number | null>;
 }
-
-let work = "";
-
-beforeEach(async () => {
-  work = await mkdtemp(join(tmpdir(), "engine-wasm-publish-"));
-});
-
-afterEach(async () => {
-  await rm(work, { recursive: true, force: true });
-});
 
 function publish(built: string, published: string): Publisher {
   const child = spawn(process.execPath, [PUBLISH, built, published], {
@@ -40,7 +33,17 @@ function publish(built: string, published: string): Publisher {
     child.once("error", reject);
     child.once("exit", (code) => resolve(code));
   });
-  return { pid: child.pid, exited };
+  return { child, pid: child.pid, exited };
+}
+
+async function wchan(path: string): Promise<string> {
+  return (await readFile(join(path, "wchan"), "utf8").catch(() => "")).trim();
+}
+
+async function wchanIsReadable(): Promise<boolean> {
+  const threads = await readdir(OWN_THREADS).catch(() => []);
+  const wchans = await Promise.all(threads.map((thread) => wchan(join(OWN_THREADS, thread))));
+  return wchans.some((name) => !UNREADABLE_WCHANS.has(name));
 }
 
 async function parentOf(pid: string): Promise<number | undefined> {
@@ -65,8 +68,7 @@ async function publishersWaitingForTheirBuild(publishers: ReadonlyArray<number>)
     pids.map(async (pid) => {
       const publisher = publisherOf(Number(pid));
       if (publisher === undefined) return undefined;
-      const wchan = await readFile(join(PROC, pid, "wchan"), "utf8").catch(() => "");
-      return wchan.trim() === WAITING_FOR_A_FIFO_WRITER ? publisher : undefined;
+      return (await wchan(join(PROC, pid))) === WAITING_FOR_A_FIFO_WRITER ? publisher : undefined;
     }),
   );
   return new Set(waiting.filter((publisher) => publisher !== undefined)).size;
@@ -74,13 +76,24 @@ async function publishersWaitingForTheirBuild(publishers: ReadonlyArray<number>)
 
 async function untilEveryPublisherWaitsForItsBuild(
   publishers: ReadonlyArray<Publisher>,
+  signal: AbortSignal,
 ): Promise<void> {
-  if (!existsSync(PROC)) {
-    await sleep(PUBLISHER_STARTUP_WITHOUT_PROC_MS);
+  if (!(await wchanIsReadable())) {
+    await sleep(PUBLISHER_STARTUP_WITHOUT_WCHAN_MS, undefined, { signal });
     return;
   }
   const pids = publishers.map(({ pid }) => pid);
-  while ((await publishersWaitingForTheirBuild(pids)) < pids.length) await sleep(PROC_POLL_MS);
+  while ((await publishersWaitingForTheirBuild(pids)) < pids.length) {
+    const gone = publishers.find(
+      ({ child }) => child.exitCode !== null || child.signalCode !== null,
+    );
+    if (gone !== undefined) {
+      throw new Error(
+        `publisher ${gone.pid} exited with ${gone.child.exitCode ?? gone.child.signalCode} before it waited for its build`,
+      );
+    }
+    await sleep(PROC_POLL_MS, undefined, { signal });
+  }
 }
 
 async function finishBuild(output: string): Promise<void> {
@@ -92,12 +105,26 @@ async function finishBuild(output: string): Promise<void> {
   }
 }
 
-it.each([
+async function releaseEveryPublisher(
+  outputs: ReadonlyArray<string>,
+  publishers: ReadonlyArray<Publisher>,
+): Promise<void> {
+  for (const output of outputs) {
+    const writer = await open(output, constants.O_WRONLY | constants.O_NONBLOCK).catch(
+      () => undefined,
+    );
+    await writer?.close();
+  }
+  for (const { child } of publishers) child.kill("SIGKILL");
+}
+
+it.for([
   ["a fresh dist", undefined],
   ["a dist holding an older module", OLDER_MODULE],
-])(
+] as const)(
   "builds that finish at the same instant each publish the whole module into %s",
-  async (_, older) => {
+  async ([, older], { signal, onTestFinished }) => {
+    const work = await mkdtemp(join(tmpdir(), "engine-wasm-publish-"));
     const dist = join(work, "dist");
     const published = join(dist, "brick-layout.wasm");
     if (older !== undefined) {
@@ -108,7 +135,11 @@ it.each([
     for (const output of outputs) execFileSync("mkfifo", [output]);
 
     const publishers = outputs.map((output) => publish(output, published));
-    await untilEveryPublisherWaitsForItsBuild(publishers);
+    onTestFinished(async () => {
+      await releaseEveryPublisher(outputs, publishers);
+      await rm(work, { recursive: true, force: true });
+    });
+    await untilEveryPublisherWaitsForItsBuild(publishers, signal);
     await Promise.allSettled(outputs.map(finishBuild));
 
     expect(await Promise.all(publishers.map(({ exited }) => exited))).toEqual(outputs.map(() => 0));
