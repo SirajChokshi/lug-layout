@@ -110,7 +110,7 @@ import {
   SHEET_SETS,
   TRADEMARK_DISCLAIMER,
 } from "../tokens.ts";
-import type { ISheetSets, SheetSetStore, StoredSheetSets } from "../sheets/sheet-sets.ts";
+import type { ISheetSets, SheetSetStore } from "../sheets/sheet-sets.ts";
 import { errorText, storageIsFull } from "./error-text.ts";
 import { idleSlices, idleTime } from "./idle-time.ts";
 import { exportFileName } from "./export-file-name.ts";
@@ -519,9 +519,10 @@ export class WorldSession implements IWorldSession {
   private lastSheetSetWrite: Promise<void> = Promise.resolve();
   private unstoredSheetSets: {
     readonly worldId: string;
-    readonly record: StoredSheetSets;
+    readonly record: unknown;
     readonly fileError: string;
   } | null = null;
+  private keptSheetSets: { readonly worldId: string; readonly record: unknown } | null = null;
   private readonly importedFiles = new Map<string, LibraryImport>();
 
   constructor(
@@ -927,6 +928,7 @@ export class WorldSession implements IWorldSession {
         shards: summary.shards,
       });
       this.update({ fileError: note });
+      if (!check.manifest) await this.storeKeptSheetSets(id);
       await this.refreshWorlds();
       this.syncUnsaved();
       return note;
@@ -1114,6 +1116,7 @@ export class WorldSession implements IWorldSession {
     this.lastSaveError = null;
     this.copyLost = false;
     this.unstoredSheetSets = null;
+    this.keptSheetSets = null;
     this.update({ fileError: null });
     this.syncUnsaved();
     this.watchStoredCopy();
@@ -1121,15 +1124,27 @@ export class WorldSession implements IWorldSession {
 
   private sheetSetStore(id: string): SheetSetStore {
     return {
-      load: () => this.repository.sheetSets(id),
+      load: async () => {
+        const record = await this.repository.sheetSets(id);
+        if (record !== undefined && this.current?.id === id) {
+          this.keptSheetSets = { worldId: id, record };
+        }
+        return record;
+      },
       save: (record) => {
         if (this.state.readOnly || this.current?.id !== id) return;
+        this.keptSheetSets = { worldId: id, record };
         void this.storeSheetSets(id, record);
       },
     };
   }
 
-  private async storeSheetSets(worldId: string, record: StoredSheetSets): Promise<void> {
+  private async storeKeptSheetSets(id: string): Promise<void> {
+    const kept = this.keptSheetSets;
+    if (kept?.worldId === id) await this.storeSheetSets(id, kept.record);
+  }
+
+  private async storeSheetSets(worldId: string, record: unknown): Promise<void> {
     const put = (): Promise<void> =>
       this.withRoomToStore(() => this.repository.putSheetSets(worldId, record));
     const write = this.sheetSetWritesInFlight === 0 ? put() : this.lastSheetSetWrite.then(put);
@@ -1148,7 +1163,7 @@ export class WorldSession implements IWorldSession {
     }
   }
 
-  private sheetSetsUnstored(worldId: string, record: StoredSheetSets, error: unknown): void {
+  private sheetSetsUnstored(worldId: string, record: unknown, error: unknown): void {
     const fileError = sheetSetSaveFailure(error);
     this.unstoredSheetSets = { worldId, record, fileError };
     if (this.current) this.setWorldView(this.current, { save: "failed" });
@@ -1310,7 +1325,14 @@ export class WorldSession implements IWorldSession {
     await this.repository.putImportedFiles(
       this.loadedImports(whole.shards, whole.consists).map((file) => this.libraryImport(file)),
     );
-    return this.repository.restore(id, this.header(current), whole.shards, whole.notes);
+    const summary = await this.repository.restore(
+      id,
+      this.header(current),
+      whole.shards,
+      whole.notes,
+    );
+    await this.storeKeptSheetSets(id);
+    return summary;
   }
 
   private async storeWholeWorld(current: OpenWorld, id: string) {

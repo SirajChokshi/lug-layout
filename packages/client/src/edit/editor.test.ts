@@ -3380,6 +3380,28 @@ describe("a world whose stored copy the browser clears", () => {
     240_000,
   );
 
+  it("stores the open world's print sheet sets again with it when the browser cleared its copy, so a reload finds the sheet the builder added", async () => {
+    const factory = new IDBFactory();
+    const club = await clubWorldWithItsModel(factory, false);
+    const sheetSets = club.container.get(SHEET_SETS);
+    const added = sheetSets.add("plan-0");
+    sheetSets.update("plan-0", added.id, { name: "Club table plan" });
+    const repository = club.container.get(WORLD_REPOSITORY);
+    await vi.waitFor(async () =>
+      expect(JSON.stringify(await repository.sheetSets(club.club))).toContain("Club table plan"),
+    );
+
+    await clearSiteData(factory);
+    await club.editor.keepStoredWorld();
+    const reloaded = await storingEditor(factory);
+    const stored = await reloaded.container.get(WORLD_REPOSITORY).sheetSets(club.club);
+
+    expect({
+      told: club.editor.snapshot().fileError,
+      stored: JSON.stringify(stored) ?? "nothing",
+    }).toEqual({ told: restored, stored: expect.stringContaining("Club table plan") });
+  }, 240_000);
+
   it("lets the builder leave the world once a save has written it again after a rewrite failed on a full disk, with nothing left waiting to save", async () => {
     const factory = new IDBFactory();
     const club = await clubWorldWithItsModel(factory, false, true);
