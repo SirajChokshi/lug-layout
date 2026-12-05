@@ -1573,6 +1573,7 @@ export class WorldSession implements IWorldSession {
     }
     const carried = new Map(imports.map((file) => [file.sha256, file]));
     await this.ensureImports({ shards, consists: [] }, async (sha256) => carried.get(sha256), true);
+    this.update({ fileError: null });
     const issues = await place();
     if (issues.length > 0) {
       const pinned =
@@ -1581,7 +1582,6 @@ export class WorldSession implements IWorldSession {
           : ` (saved with bundle ${bundleVersion}; this app has bundle ${this.bundleVersion})`;
       throw new Error(`${issueText(issues)}${pinned}`);
     }
-    this.update({ fileError: null });
     await this.storeOpenedImports(imports, opened);
   }
 
