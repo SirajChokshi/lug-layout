@@ -1,10 +1,13 @@
 import {
   AXIS_NEG_Y,
+  AXIS_POS_Y,
   ConnectorTable,
   GENDER_FEMALE,
+  GENDER_MALE,
   WORLD_TRACK_FRAME,
   type LatticePose,
   type PlacementFrame,
+  type SnapShapes,
   type TrackClearance,
 } from "@brr/domain";
 import {
@@ -33,6 +36,53 @@ const QUARTER_SIN = [0, 1, 0, -1] as const;
 const HALF_STEP_RADIANS = Math.PI / HALF_STEPS_PER_QUARTER_TURN / 2;
 const ORIGIN_FLOATS = 3;
 const ROW_SIXTEENTHS = STUD_SIXTEENTHS / 2;
+
+export const STUD_SECTION_FLOATS = 4;
+export const STUD_SECTION_CODE = 0;
+export const STUD_SECTION_SIZE = 1;
+export const STUD_SECTION_FROM = 2;
+export const STUD_SECTION_TO = 3;
+
+export interface TrackStuds {
+  readonly origins: Float64Array;
+  readonly shape: Int32Array;
+  readonly sectionStart: Int32Array;
+  readonly sections: Float64Array;
+}
+
+export function surfaceStudsOf(
+  table: ConnectorTable,
+  surfaceLdu: number,
+  shapes: SnapShapes,
+): TrackStuds {
+  const surface = surfaceLdu * SIXTEENTHS_PER_LDU;
+  const origins: number[] = [];
+  const shape: number[] = [];
+  const sectionStart: number[] = [0];
+  const sections: number[] = [];
+  for (let c = 0; c < table.count; c++) {
+    if (table.gender[c] !== GENDER_MALE || table.axis[c] !== AXIS_POS_Y) continue;
+    const at = c * ORIGIN_FLOATS;
+    if (table.origin[at + 1] !== surface) continue;
+    const snap = table.shape[c] ?? 0;
+    origins.push(table.origin[at] ?? 0, table.origin[at + 2] ?? 0);
+    shape.push(snap);
+    const first = shapes.firstSection(snap);
+    let along = 0;
+    for (let k = first; k < first + shapes.sectionCount(snap); k++) {
+      const span = shapes.span(k);
+      sections.push(shapes.internedCode(k), shapes.internedSize(k), along, along + span);
+      along += span;
+    }
+    sectionStart.push(sections.length / STUD_SECTION_FLOATS);
+  }
+  return {
+    origins: Float64Array.from(origins),
+    shape: Int32Array.from(shape),
+    sectionStart: Int32Array.from(sectionStart),
+    sections: Float64Array.from(sections),
+  };
+}
 
 export interface TrackUnderside {
   readonly seats: ConnectorTable;
@@ -164,6 +214,26 @@ function placedPartPose(frame: TrackPartFrame, placement: Pose16): PartPose {
 
 const NO_CELLS = new Int32Array(0);
 const NO_POINTS = new Float64Array(0);
+export const PLACED_STUD_FLOATS = 3;
+
+export function placedStudsInto(
+  frame: TrackPartFrame,
+  placement: Pose16,
+  runFrame: PlacementFrame,
+  origins: Float64Array,
+  out: Float64Array,
+): void {
+  const part = framedPartPose(frame, placement, runFrame);
+  for (let i = 0, o = 0; i < origins.length; i += 2, o += PLACED_STUD_FLOATS) {
+    const ox = origins[i] ?? 0;
+    const oz = origins[i + 1] ?? 0;
+    const x = part.x + part.cos * ox - part.sin * oz;
+    const z = part.z + part.sin * ox + part.cos * oz;
+    out[o] = x;
+    out[o + 1] = z;
+    out[o + 2] = part.exact && Number.isInteger(x) && Number.isInteger(z) ? 1 : 0;
+  }
+}
 
 export interface TrackEndAt {
   readonly xLdu: number;
@@ -214,7 +284,14 @@ function worldSeats(seats: ConnectorTable, part: PartPose, y16: number): Connect
 }
 
 export class TrackSupport {
-  constructor(private readonly undersides: ReadonlyMap<number, TrackUnderside>) {}
+  constructor(
+    private readonly undersides: ReadonlyMap<number, TrackUnderside>,
+    private readonly studs: ReadonlyMap<number, TrackStuds> = new Map(),
+  ) {}
+
+  surfaceStuds(catalogIndex: number): TrackStuds | null {
+    return this.studs.get(catalogIndex) ?? null;
+  }
 
   seatAt(
     catalogIndex: number,

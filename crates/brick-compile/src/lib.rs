@@ -37,6 +37,7 @@ pub mod round;
 pub mod seat;
 pub mod shortcut;
 pub mod stud_fit;
+pub mod stud_surface;
 pub mod studio;
 pub mod surface;
 pub mod table;
