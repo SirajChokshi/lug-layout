@@ -14,7 +14,7 @@ on:
         default: ""
 
 concurrency:
-  group: ci-${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/siraj/queue-tail-'))) && format('branch-{0}', github.head_ref || github.ref_name) || format('{0}-{1}', github.event_name, github.ref) }}
+  group: ci-${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && format('branch-{0}', github.head_ref || github.ref_name) || format('{0}-{1}', github.event_name, github.ref) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/siraj/queue-tail-')) }}
 
 env:
@@ -27,32 +27,47 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
-      actions: write
+      actions: read
+      pull-requests: read
     outputs:
       key: ${{ steps.bundle.outputs.key }}
+      run: ${{ steps.head.outputs.run }}
     steps:
-      - if: ${{ env.BRANCH_PUSH == 'true' }}
-        name: Re-run this head's pull request run if this push run's arrival cancelled it
+      - id: head
+        name: Skip this push run when its open pull request's run tests the same head
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          created=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" --jq .created_at) || { echo "::warning::This push run couldn't read its own creation time, so it didn't check for a pull request run it cancelled."; exit 0; }
-          cancelled=$(CREATED="$created" gh api "repos/${GITHUB_REPOSITORY}/actions/runs?event=pull_request&head_sha=${GITHUB_SHA}&per_page=50" --jq '
-            [.workflow_runs[] | select(.name == "CI")] as $runs
-            | if any($runs[]; .conclusion != "cancelled" or .created_at > env.CREATED) then empty
-              else [$runs[] | select(.updated_at >= env.CREATED)] | sort_by(.created_at) | last | .id // empty end') || { echo "::warning::This push run couldn't list the pull request runs for its head."; exit 0; }
-          [ -n "$cancelled" ] || exit 0
-          if gh run rerun "$cancelled" --repo "$GITHUB_REPOSITORY"; then
-            echo "::notice::This push run's arrival cancelled pull request run ${cancelled} for the same head, so that run was re-run, and it cancels this one."
-          else
-            echo "::warning::This push run's arrival cancelled pull request run ${cancelled} for the same head, and re-running it failed."
-          fi
-      - uses: actions/checkout@v4
-      - id: bundle
+          run_here() {
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            [ -z "$1" ] || echo "$1" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+          [ "$BRANCH_PUSH" = true ] || run_here ""
+          number=$(gh api "repos/${GITHUB_REPOSITORY}/pulls?state=open&head=${GITHUB_REPOSITORY_OWNER}:${GITHUB_REF_NAME}" --jq "[.[] | select(.head.sha == \"${GITHUB_SHA}\")][0].number // empty") \
+            || run_here "This push run couldn't list the open pull requests for its branch, so it tests the head itself."
+          [ -n "$number" ] || run_here "No open pull request has this head, so this push run tests it."
+          for _ in $(seq 12); do
+            mergeable=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${number}" --jq '.mergeable // "unknown"') \
+              || run_here "This push run couldn't read whether #${number} can be merged, so it tests the head itself."
+            if [ "$mergeable" = true ]; then
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              echo "#${number} has this head and a test merge commit, so its pull request run tests it, and this push run skips every job." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            [ "$mergeable" = false ] && run_here "#${number} has this head but conflicts with its base, so it gets no pull request run, and this push run tests the head."
+            sleep 5
+          done
+          run_here "GitHub hadn't worked out whether #${number} can be merged after a minute, so this push run tests the head itself."
+      - if: ${{ steps.head.outputs.run == 'true' }}
+        uses: actions/checkout@v4
+      - if: ${{ steps.head.outputs.run == 'true' }}
+        id: bundle
         uses: ./.github/actions/part-bundle-build
 
   verify:
     needs: bundle
+    if: ${{ needs.bundle.outputs.run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -96,6 +111,7 @@ jobs:
 
   e2e:
     needs: bundle
+    if: ${{ needs.bundle.outputs.run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -149,6 +165,7 @@ jobs:
 
   held-out:
     needs: bundle
+    if: ${{ needs.bundle.outputs.run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -196,7 +213,7 @@ jobs:
 
   library-connectors:
     needs: bundle
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.bundle.outputs.run != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -253,7 +270,7 @@ jobs:
 
   library-bake:
     needs: bundle
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.bundle.outputs.run != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -321,6 +338,7 @@ jobs:
         run: pnpm --filter @brr/e2e track-geometry-parity
 
   check:
+    name: ${{ (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/siraj/queue-tail-')) && 'check (branch push)' || 'check' }}
     if: ${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     needs: [bundle, verify, e2e, held-out, library-connectors, library-bake]
     runs-on: ubuntu-latest
