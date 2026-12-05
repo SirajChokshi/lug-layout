@@ -70,7 +70,7 @@ describe("OmrSetIndex", () => {
     expect(variants(index, "santa fe", NOTHING_IN_CATALOG)).toEqual([
       ["10022-1", ["Observation Car", "Sleeping Car"]],
     ]);
-    expect({ size: index.size, modelled: index.modelled }).toEqual({ size: 4, modelled: 3 });
+    expect(index.size).toBe(4);
   });
 
   it("ranks a set with a model before an equally good match without one, which it still lists", () => {

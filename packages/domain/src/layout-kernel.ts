@@ -1,17 +1,39 @@
-export const LAYOUT_PROTOCOL = 2;
+export const LAYOUT_PROTOCOL = 3;
+export const CONNECTOR_WORDS = 12;
+export const CANDIDATE_WORDS = 15;
+export const MAX_CANDIDATES = 16;
+export const NO_ANCHOR = -18;
+export const NO_TARGET = -19;
+export const CANDIDATE_HELD = 0;
+export const CANDIDATE_PLACEMENT = 1;
+export const CANDIDATE_TARGET = 2;
+export const CANDIDATE_JOINS = 3;
+export const CANDIDATE_GAP = 4;
+export const CANDIDATE_HEADING = 5;
+export const CANDIDATE_HEIGHT = 6;
+export const CANDIDATE_POSITION = 7;
+export const CONNECTOR_KIND = 0;
+export const CONNECTOR_GROUP = 1;
+export const CONNECTOR_HEADING = 2;
+export const CONNECTOR_HEIGHT = 3;
+export const CONNECTOR_POSITION = 4;
 const LOADED = 0;
 const UNKNOWN_PLUGIN = -1;
 const FORMAT_MISMATCH = -2;
 const REFUSED = -3;
 const BAD_ID = -4;
 const REGISTRY_BROKEN = -5;
-const WORDS_REFUSED = -7;
-const PART_PLACED = -8;
-const UNKNOWN_PART = -9;
-const PLACED_TWICE = -10;
+const UNKNOWN_KIND = -7;
+const PLACED = -8;
+const NOT_PLACED = -9;
+const UNKNOWN_LATTICE = -10;
 const UNKNOWN_PLACEMENT = -11;
 const BAD_POSE = -12;
 const POSE_OUT_OF_REACH = -13;
+const WORDS_REFUSED = -14;
+const PART_PLACED = -15;
+const UNKNOWN_PART = -16;
+const PLACED_TWICE = -17;
 const PROPOSAL_HEADER_WORDS = 2;
 const COMPLETION_WORDS = 18;
 const UNMET_WORDS = 4;
@@ -58,8 +80,8 @@ export interface LayoutExports {
   readonly brr_layout_out: Call;
   readonly brr_layout_part_load: Call;
   readonly brr_layout_part_unload: Call;
-  readonly brr_layout_place: Call;
-  readonly brr_layout_unplace: Call;
+  readonly brr_layout_place_part: Call;
+  readonly brr_layout_unplace_part: Call;
   readonly brr_layout_propose: Call;
   readonly brr_layout_propose_held: Call;
   readonly brr_layout_count_held: Call;
@@ -88,6 +110,15 @@ export interface LayoutExports {
   readonly brr_layout_network_open_ends: Call;
   readonly brr_layout_network_joins: Call;
   readonly brr_layout_network_members: Call;
+  readonly brr_layout_kind: Call;
+  readonly brr_layout_lattice: Call;
+  readonly brr_layout_place: Call;
+  readonly brr_layout_unplace: Call;
+  readonly brr_layout_clear: Call;
+  readonly brr_layout_hold: Call;
+  readonly brr_layout_release: Call;
+  readonly brr_layout_snap: Call;
+  readonly brr_layout_candidates: Call;
 }
 
 export type LayoutExportName = Exclude<keyof LayoutExports, "memory">;
@@ -105,8 +136,8 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_out",
   "brr_layout_part_load",
   "brr_layout_part_unload",
-  "brr_layout_place",
-  "brr_layout_unplace",
+  "brr_layout_place_part",
+  "brr_layout_unplace_part",
   "brr_layout_propose",
   "brr_layout_propose_held",
   "brr_layout_count_held",
@@ -135,6 +166,15 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_network_open_ends",
   "brr_layout_network_joins",
   "brr_layout_network_members",
+  "brr_layout_kind",
+  "brr_layout_lattice",
+  "brr_layout_place",
+  "brr_layout_unplace",
+  "brr_layout_clear",
+  "brr_layout_hold",
+  "brr_layout_release",
+  "brr_layout_snap",
+  "brr_layout_candidates",
 ];
 
 export interface LayoutPluginInfo {
@@ -231,10 +271,25 @@ export interface KernelProposals {
 const LOADED_RESULT: PluginLoad = { kind: "loaded" };
 const UNKNOWN_RESULT: PluginLoad = { kind: "unknown" };
 
+export interface SnapAim {
+  xSixteenths: number;
+  zSixteenths: number;
+  heightSixteenths: number;
+  heading: number;
+  anchor: number;
+  reachSixteenths: number;
+  behindSixteenths: number;
+  riseSixteenths: number;
+  targetPlacement: number;
+  target: number;
+}
+
 export class LayoutKernel {
   readonly plugins: ReadonlyArray<LayoutPluginInfo>;
   private words: Uint32Array;
   private ints: Int32Array;
+  private candidateView: Int32Array = new Int32Array(0);
+  private candidateBuffer: ArrayBuffer | null = null;
 
   constructor(private readonly exports: LayoutExports) {
     this.words = new Uint32Array(exports.memory.buffer);
@@ -301,8 +356,8 @@ export class LayoutKernel {
     throw this.failure(status);
   }
 
-  place(placement: number, part: number, pose: KernelPose): Placing {
-    const status = this.exports.brr_layout_place(
+  placePart(placement: number, part: number, pose: KernelPose): Placing {
+    const status = this.exports.brr_layout_place_part(
       placement,
       ...partHalves(part),
       pose.x,
@@ -316,8 +371,8 @@ export class LayoutKernel {
     throw this.failure(status);
   }
 
-  unplace(placement: number): boolean {
-    const status = this.exports.brr_layout_unplace(placement);
+  unplacePart(placement: number): boolean {
+    const status = this.exports.brr_layout_unplace_part(placement);
     if (status === LOADED) return true;
     if (status === UNKNOWN_PLACEMENT) return false;
     throw this.failure(status);
@@ -364,6 +419,70 @@ export class LayoutKernel {
       near.max[2],
     );
     if (count === UNKNOWN_PART) return "unknown-part";
+    if (count < 0) throw this.failure(count);
+    return count;
+  }
+
+  kind(name: string): number | null {
+    const status = this.exports.brr_layout_kind(this.stageText(name));
+    if (status === UNKNOWN_KIND) return null;
+    if (status < 0) throw this.failure(status);
+    return status;
+  }
+
+  lattice(name: string): number | null {
+    const status = this.exports.brr_layout_lattice(this.stageText(name));
+    if (status === UNKNOWN_LATTICE) return null;
+    if (status < 0) throw this.failure(status);
+    return status;
+  }
+
+  connectorWords(count: number): Int32Array {
+    const length = count * CONNECTOR_WORDS;
+    const at = this.exports.brr_layout_words(length) >>> 0;
+    return new Int32Array(this.exports.memory.buffer, at, length);
+  }
+
+  place(placement: number, count: number): void {
+    const status = this.exports.brr_layout_place(placement, count);
+    if (status !== LOADED) throw this.failure(status);
+  }
+
+  unplace(placement: number): boolean {
+    const status = this.exports.brr_layout_unplace(placement);
+    if (status === NOT_PLACED) return false;
+    if (status !== LOADED) throw this.failure(status);
+    return true;
+  }
+
+  clearConnectors(): void {
+    const status = this.exports.brr_layout_clear();
+    if (status !== LOADED) throw this.failure(status);
+  }
+
+  hold(lattice: number, count: number): void {
+    const status = this.exports.brr_layout_hold(lattice, count);
+    if (status !== LOADED) throw this.failure(status);
+  }
+
+  release(): void {
+    const status = this.exports.brr_layout_release();
+    if (status !== LOADED) throw this.failure(status);
+  }
+
+  snap(aim: SnapAim): number {
+    const count = this.exports.brr_layout_snap(
+      aim.xSixteenths,
+      aim.zSixteenths,
+      aim.heightSixteenths,
+      aim.heading,
+      aim.anchor,
+      aim.reachSixteenths,
+      aim.behindSixteenths,
+      aim.riseSixteenths,
+      aim.targetPlacement,
+      aim.target,
+    );
     if (count < 0) throw this.failure(count);
     return count;
   }
@@ -753,6 +872,16 @@ export class LayoutKernel {
     this.memoryWords().set(words, at);
   }
 
+  candidates(): Int32Array {
+    const buffer = this.exports.memory.buffer;
+    if (buffer !== this.candidateBuffer) {
+      const at = this.exports.brr_layout_candidates() >>> 0;
+      this.candidateView = new Int32Array(buffer, at, MAX_CANDIDATES * CANDIDATE_WORDS);
+      this.candidateBuffer = buffer;
+    }
+    return this.candidateView;
+  }
+
   private listPlugins(): ReadonlyArray<LayoutPluginInfo> {
     const count = this.exports.brr_layout_plugins();
     if (count < 0) throw this.failure(count);
@@ -771,10 +900,14 @@ export class LayoutKernel {
 
   private stageId(id: string): number {
     if (!PLUGIN_ID.test(id)) throw new RangeError(`"${id}" is not a layout plugin id`);
-    const at = this.exports.brr_layout_text(id.length) >>> 0;
-    const bytes = new Uint8Array(this.exports.memory.buffer, at, id.length);
-    for (let i = 0; i < id.length; i++) bytes[i] = id.charCodeAt(i);
-    return id.length;
+    return this.stageText(id);
+  }
+
+  private stageText(text: string): number {
+    const at = this.exports.brr_layout_text(text.length) >>> 0;
+    const bytes = new Uint8Array(this.exports.memory.buffer, at, text.length);
+    for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+    return text.length;
   }
 
   private failure(status: number): Error {
@@ -782,7 +915,7 @@ export class LayoutKernel {
       case BAD_ID:
         return new Error("the layout module could not read the staged plugin id or words");
       case REGISTRY_BROKEN:
-        return new Error("the layout module's plugin profile did not seal");
+        return new Error("the layout module's plugins did not seal into one engine");
       case BAD_POSE:
         return new RangeError("the layout module refused a pose that isn't a quarter turn");
       case POSE_OUT_OF_REACH:
@@ -803,6 +936,12 @@ export class LayoutKernel {
         return new Error("the layout module could not read the staged track network words");
       case NOTHING_HELD:
         return new Error("the track network was asked about a held model before one was held");
+      case UNKNOWN_KIND:
+        return new Error("the layout module was given a connector kind it doesn't register");
+      case UNKNOWN_LATTICE:
+        return new Error("the layout module was given a pose lattice it doesn't register");
+      case PLACED:
+        return new Error("the layout module already holds connectors for that placement");
       default:
         return new Error(`the layout module answered ${status}`);
     }

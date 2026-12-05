@@ -163,7 +163,7 @@ export interface CatalogEntry {
   readonly section: string;
 }
 
-interface CameraView {
+export interface CameraView {
   readonly targetX: number;
   readonly targetY: number;
   readonly targetZ: number;
@@ -381,6 +381,21 @@ export class EditorPage {
   }
 
   static async open(page: Page, query = "", api: GraphicsApi = "webgl2"): Promise<EditorPage> {
+    const editor = await EditorPage.load(page, query, api);
+    await startEmpty(page);
+    return editor;
+  }
+
+  static async openStarter(page: Page, starter: string): Promise<EditorPage> {
+    const editor = await EditorPage.load(page, "", "webgl2");
+    const welcome = page.locator(".welcome");
+    await welcome.locator(`[data-starter="${starter}"]`).click();
+    await expect(welcome).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
+    await editor.waitForFarTierAndMeshesSettled();
+    return editor;
+  }
+
+  private static async load(page: Page, query: string, api: GraphicsApi): Promise<EditorPage> {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const bake = await ServedBake.install(page.context());
@@ -393,7 +408,6 @@ export class EditorPage {
     expect(await editor.root.getAttribute("data-status"), [...shown, ...errors].join("\n")).toBe(
       "ready",
     );
-    await startEmpty(page);
     return editor;
   }
 
@@ -838,6 +852,10 @@ export class EditorPage {
 
   async restingView(): Promise<string> {
     return this.viewAtRest();
+  }
+
+  async restingCameraView(): Promise<CameraView> {
+    return JSON.parse(await this.restingView());
   }
 
   async selectionCount(): Promise<number> {
