@@ -1,4 +1,5 @@
 import { configDefaults, defineConfig } from "vitest/config";
+import { INLINED_PROJECT_MARKER } from "./src/allocation.ts";
 import { nodePreset } from "./src/vitest.preset.ts";
 
 const INLINED_TESTS = "src/**/*-inlined.test.ts";
@@ -20,6 +21,7 @@ export default defineConfig({
           name: "config-inlined",
           include: [INLINED_TESTS],
           execArgv: ["--expose-gc"],
+          env: { [INLINED_PROJECT_MARKER]: "on" },
         },
       },
     ],

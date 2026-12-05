@@ -97,6 +97,16 @@ it("counts the young-generation bytes of a fresh array each call, with none old"
   );
 });
 
+it("refuses a test's request for V8 inlining in a project that turns inlining off", () => {
+  const turnedOff =
+    'inlining: "on" asks for V8 inlining, but this project turns it off with --no-turbo-inlining and --no-maglev-inlining';
+
+  expect(() =>
+    allocationWindows(() => {}, { ...FIXED_WINDOWS, windows: 1, inlining: "on" }),
+  ).toThrow(turnedOff);
+  expect(() => measureSteady(() => {}, { ...STEADY_WINDOWS, inlining: "on" })).toThrow(turnedOff);
+});
+
 it("refuses a pre-warm of fewer than 4,000 calls through the window", () => {
   const short = { windowCalls: WINDOW_CALLS, warmWindows: 39 };
 

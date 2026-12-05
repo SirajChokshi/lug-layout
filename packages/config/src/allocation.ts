@@ -9,6 +9,7 @@ const DEFAULT_CONFIRM_WINDOWS = 4;
 const SETTLING_WINDOWS = 64;
 const SETTLED_REPEATS = 4;
 const INLINING_OFF: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
+export const INLINED_PROJECT_MARKER = "BRR_ALLOCATION_INLINING";
 
 export type Inlining = "off" | "on";
 
@@ -132,12 +133,22 @@ function probeOverhead(maxWindows: number): Generations {
 
 function requireMeasuringFlags(inlining: Inlining): void {
   if (!globalThis.gc) throw new Error("run the allocation tests with --expose-gc");
-  if (inlining === "on") return;
-  const missing = INLINING_OFF.filter((flag) => !process.execArgv.includes(flag));
-  if (missing.length === 0) return;
-  throw new Error(
-    `run the allocation tests with ${missing.join(" and ")}, or pass inlining: "on" to measure with V8 inlining`,
-  );
+  const present = INLINING_OFF.filter((flag) => process.execArgv.includes(flag));
+  if (inlining === "off") {
+    if (present.length === INLINING_OFF.length) return;
+    const missing = INLINING_OFF.filter((flag) => !present.includes(flag));
+    throw new Error(`run the allocation tests with ${missing.join(" and ")}`);
+  }
+  if (present.length > 0) {
+    throw new Error(
+      `inlining: "on" asks for V8 inlining, but this project turns it off with ${present.join(" and ")}`,
+    );
+  }
+  if (process.env[INLINED_PROJECT_MARKER] !== "on") {
+    throw new Error(
+      `inlining: "on" is only for a Vitest project that sets ${INLINED_PROJECT_MARKER}=on, as @brr/config's config-inlined does`,
+    );
+  }
 }
 
 function requireWarmCalls(windowCalls: number, warmWindows: number): void {
