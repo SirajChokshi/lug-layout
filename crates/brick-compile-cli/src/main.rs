@@ -1217,7 +1217,7 @@ fn run(args: &Args) -> Result<(), String> {
         "parts": indexes.connectors,
     });
     let rolling_diagnostics = json!({
-        "stepsPerLdu": brick_compile::identify::SIXTEENTHS_PER_LDU,
+        "stepsPerLdu": brick_math::identify::SIXTEENTHS_PER_LDU,
         "parts": diagnostics,
     });
     for (file, index) in [

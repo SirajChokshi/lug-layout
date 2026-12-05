@@ -1,0 +1,1125 @@
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fs;
+
+use brick_compile::bake::ModelBaker;
+use brick_compile::connect::{
+    published_faces, verified_patch_paths, ConnectorExtractor, Gender, InferredFeatures,
+    PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
+};
+use brick_compile::model::bake_model;
+use brick_compile::vehicle::PartFace;
+use brick_compile::{wire, Library};
+use serde_json::{json, Value};
+
+use super::harness::{
+    face_segments, repository_file, stud_primitives, table_depth, Compiler, Face, Records, Reply,
+};
+
+const CORPUS: &str = "packages/test-fixtures/compiler-wire";
+const PROTOCOL_PIN: &str = "protocol.json";
+const PROTOCOL_SOURCE: &str =
+    "protocol.version in packages/schema/src/compiler-wire/wire-constants.json";
+const REWRITE: &str = "pnpm wire-corpus";
+const LIBRARY_KEY: &str = "compiler-wire-corpus";
+const RECORDS_KEY: &str = "compiler-wire-corpus-records";
+const PRINT_WIDTH: usize = 100;
+const INDENT: usize = 2;
+const GLB_JSON_CHUNK_AT: usize = 12;
+const GLB_CHUNK_HEADER_BYTES: usize = 8;
+const TRANSLUCENT_COLORS: [u32; 2] = [36, 47];
+const OPAQUE_BUNDLE_INPUTS: [&str; 3] = [
+    "request.request.connectors.primitives",
+    "request.request.connectors.sectionVocabulary",
+    "request.request.connectors.shadowPatchManifest",
+];
+const KEYED_BY_DATA: [&str; 1] = ["reply.bricklinkIds"];
+
+const OFFICIAL: &str = "0 !LDRAW_ORG Part UPDATE 2026-01
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0 BFC CERTIFY CCW
+";
+const UNOFFICIAL: &str = "0 !LDRAW_ORG Unofficial_Part
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0 BFC CERTIFY CCW
+";
+
+const MY_WAGONS: &str =
+    include_str!("../../../../packages/import/test-data/my-container-and-tank-wagons.ldr");
+const SYNTHETIC_YARD: &[u8] =
+    include_bytes!("../../../../packages/test-fixtures/bluebrick/synthetic-yard.bbm");
+
+fn json_file(path: &str) -> Value {
+    let bytes = fs::read(repository_file(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+    serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+fn part(name: &str, header: &str, body: &str) -> String {
+    format!(
+        "0 Compiler wire corpus {name}\n0 Name: {name}\n0 Author: Brick Railroad\n{header}{body}"
+    )
+}
+
+#[derive(Default)]
+struct Files(HashMap<String, String>);
+
+impl Library for Files {
+    fn source(&self, path: &str) -> Option<&str> {
+        self.0.get(path).map(String::as_str)
+    }
+}
+
+impl Files {
+    fn under(root: &str, namespace: &str) -> Files {
+        let root = repository_file(root);
+        let mut files = HashMap::new();
+        let mut stack = vec![root.clone()];
+        while let Some(dir) = stack.pop() {
+            for entry in fs::read_dir(&dir).unwrap_or_else(|e| {
+                panic!(
+                    "{}: {e}; run `pnpm --filter @brr/asset-pipeline restore-ldraw`",
+                    dir.display()
+                )
+            }) {
+                let path = entry.expect("a readable entry").path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                let key = path
+                    .strip_prefix(&root)
+                    .expect("under its root")
+                    .to_string_lossy()
+                    .replace('\\', "/")
+                    .to_lowercase();
+                let bytes = fs::read(&path).expect("a readable file");
+                files.insert(
+                    format!("{namespace}{key}"),
+                    String::from_utf8_lossy(&bytes).into_owned(),
+                );
+            }
+        }
+        Files(files)
+    }
+
+    fn with(mut self, path: &str, text: &str) -> Files {
+        self.0.insert(path.to_string(), text.to_string());
+        self
+    }
+
+    fn within(&self, namespace: &str) -> Files {
+        Files(
+            self.0
+                .iter()
+                .filter_map(|(path, text)| {
+                    path.strip_prefix(namespace)
+                        .map(|path| (path.to_string(), text.clone()))
+                })
+                .collect(),
+        )
+    }
+}
+
+struct Inputs {
+    served: Files,
+    library: Files,
+    table: Value,
+    vocabulary: Value,
+    probe: String,
+    manifest: Value,
+    rails: Vec<Value>,
+    table_depth: f64,
+}
+
+impl Inputs {
+    fn load() -> Inputs {
+        let geometry = json_file("docs/verified-facts/geometry.json");
+        let vocabulary = json_file("tools/asset-pipeline/section-vocabulary.json");
+        let rails = geometry["rails"]
+            .as_array()
+            .expect("the geometry facts list the rails")
+            .iter()
+            .map(|rail| {
+                let head = rail["railHeads"]
+                    .as_array()
+                    .expect("a rail lists its heads")
+                    .iter()
+                    .find(|head| !head["from"].as_str().unwrap_or("-").starts_with('-'))
+                    .expect("a rail head beside the centre on the + side");
+                json!({
+                    "railPart": format!("ldraw:{}", rail["part"].as_str().expect("a rail part")),
+                    "inner": head["from"],
+                    "outer": head["to"],
+                })
+            })
+            .collect();
+        let mut served = custom_parts();
+        served
+            .0
+            .extend(Files::under(".cache/ldcad-shadow-bundle", wire::namespace::SHADOW).0);
+        served.0.extend(
+            Files::under(
+                "tools/asset-pipeline/shadow-patches",
+                wire::namespace::SHADOW_PATCH,
+            )
+            .0,
+        );
+        let mut library = Files::under(".cache/ldraw", "");
+        library.0.extend(
+            served
+                .0
+                .iter()
+                .map(|(path, text)| (path.clone(), text.clone())),
+        );
+        Inputs {
+            served,
+            library,
+            table: json_file("tools/asset-pipeline/primitive-connectors.json"),
+            vocabulary: json!({ "sizes": vocabulary["sizes"], "lengths": vocabulary["lengths"] }),
+            probe: json_file("tools/asset-pipeline/inferred-connectors.json")["cavityProbe"]
+                .as_str()
+                .expect("a cavity probe")
+                .to_string(),
+            manifest: json_file("tools/asset-pipeline/shadow-patches/manifest.json"),
+            rails,
+            table_depth: table_depth(),
+        }
+    }
+
+    fn compiler(&self) -> Compiler {
+        self.served
+            .0
+            .iter()
+            .fold(Compiler::new(LIBRARY_KEY), |compiler, (path, text)| {
+                compiler.with_file(path, text)
+            })
+    }
+
+    fn connectors(&self, infer: &[&str]) -> Value {
+        json!({
+            "primitives": self.table,
+            "sectionVocabulary": self.vocabulary,
+            "cavityProbe": self.probe,
+            "infer": infer,
+            "shadowPatchManifest": self.manifest,
+        })
+    }
+
+    fn vehicles(&self) -> Value {
+        json!({ "railHeads": self.rails })
+    }
+}
+
+fn custom_parts() -> Files {
+    let wide = "4 16 0 0 0 50000 0 0 50000 0 20 0 0 20\n";
+    let square = "4 16 0 0 0 231700 0 0 231700 0 231700 0 0 231700\n";
+    Files::default()
+        .with(
+            "parts/corpus-wide.dat",
+            &part("corpus-wide.dat", OFFICIAL, wide),
+        )
+        .with(
+            "parts/corpus-missing.dat",
+            &part(
+                "corpus-missing.dat",
+                OFFICIAL,
+                "1 16 0 0 0 1 0 0 0 1 0 0 0 1 corpus-nowhere.dat\n",
+            ),
+        )
+        .with(
+            "parts/corpus-unofficial.dat",
+            &part(
+                "corpus-unofficial.dat",
+                UNOFFICIAL,
+                "3 16 0 0 0 20 0 0 0 0 20\n",
+            ),
+        )
+        .with(
+            "parts/corpus-malformed.dat",
+            &part("corpus-malformed.dat", OFFICIAL, "3 16 0 0 0 20 0\n"),
+        )
+        .with(
+            "parts/corpus-square.dat",
+            &part("corpus-square.dat", OFFICIAL, square),
+        )
+        .with(
+            "parts/corpus-loop.dat",
+            &part(
+                "corpus-loop.dat",
+                OFFICIAL,
+                "1 16 0 0 0 1 0 0 0 1 0 0 0 1 corpus-loop.dat\n",
+            ),
+        )
+        .with(
+            "parts/corpus-wheel.dat",
+            &part(
+                "corpus-wheel.dat",
+                OFFICIAL,
+                "1 16 0 0 0 0 6 0 21 0 0 0 0 21 4-4cyli.dat\n1 16 6 0 0 0 2 0 29 0 0 0 0 29 4-4cyli.dat\n",
+            ),
+        )
+        .with(
+            "parts/corpus-axle.dat",
+            &part(
+                "corpus-axle.dat",
+                OFFICIAL,
+                "1 16 -44 0 0 0 88 0 2.5 0 0 0 0 2.5 4-4cyli.dat\n",
+            ),
+        )
+        .with(
+            "parts/corpus-wheelset.dat",
+            &part(
+                "corpus-wheelset.dat",
+                OFFICIAL,
+                "1 16 52 0 0 -1 0 0 0 1 0 0 0 -1 corpus-wheel.dat\n1 16 -52 0 0 1 0 0 0 1 0 0 0 1 corpus-wheel.dat\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 corpus-axle.dat\n",
+            ),
+        )
+}
+
+fn glb_extras(glb: &[u8]) -> Value {
+    let length = u32::from_le_bytes(
+        glb[GLB_JSON_CHUNK_AT..GLB_JSON_CHUNK_AT + 4]
+            .try_into()
+            .expect("a GLB chunk length"),
+    );
+    let start = GLB_JSON_CHUNK_AT + GLB_CHUNK_HEADER_BYTES;
+    let end = start + usize::try_from(length).expect("a chunk length");
+    let document: Value = serde_json::from_slice(&glb[start..end]).expect("a GLB JSON chunk");
+    document["extras"].clone()
+}
+
+fn face(published: &PartFace) -> Face {
+    Face {
+        origin: published.origin,
+        direction: published.direction,
+        gender: match published.gender {
+            Gender::Male => wire::gender::MALE,
+            Gender::Female => wire::gender::FEMALE,
+        },
+        caps: published.caps,
+        slide: u8::from(published.slide),
+        group: published.group.clone().unwrap_or_default(),
+        sections: published
+            .sections
+            .iter()
+            .map(|section| (section.code, section.size, section.length))
+            .collect(),
+    }
+}
+
+struct ModelFaces {
+    instance_parts: Vec<u32>,
+    parts: Vec<Vec<Face>>,
+}
+
+impl ModelFaces {
+    fn of(inputs: &Inputs, model: &str) -> ModelFaces {
+        let instances = bake_model(model).expect("the model reads").instances;
+        let shadow = inputs.library.within(wire::namespace::SHADOW);
+        let patches = inputs.library.within(wire::namespace::SHADOW_PATCH);
+        let verified = verified_patch_paths(&inputs.manifest);
+        let mut extractor = ConnectorExtractor::new(
+            ShadowSnaps::new(&inputs.library, &shadow).patched(ShadowPatches {
+                files: &patches,
+                verified: &verified,
+            }),
+            PrimitiveConnectors::new(
+                &inputs.library,
+                PrimitiveTable::from_json(&inputs.table).expect("the primitive table reads"),
+            ),
+            InferredFeatures::new(
+                &inputs.library,
+                SectionVocabulary::from_json(&inputs.vocabulary).expect("the vocabulary reads"),
+                &inputs.probe,
+            )
+            .expect("the cavity probe measures"),
+        );
+        let mut baker = ModelBaker::new(
+            &inputs.library,
+            stud_primitives(),
+            Vec::new(),
+            HashSet::new(),
+            inputs.table_depth,
+        )
+        .expect("the stud primitives compile");
+        let mut parts: Vec<Vec<Face>> = Vec::new();
+        let mut part_of: HashMap<String, u32> = HashMap::new();
+        let mut instance_parts = Vec::with_capacity(instances.len());
+        for instance in &instances {
+            let next = u32::try_from(parts.len()).expect("few parts");
+            let at = *part_of.entry(instance.part.clone()).or_insert(next);
+            if at == next {
+                let path = baker
+                    .standard_part(&instance.part)
+                    .unwrap_or_else(|e| panic!("{} compiles: {e}", instance.part))
+                    .path
+                    .clone();
+                parts.push(
+                    published_faces(&extractor.extract(&path))
+                        .iter()
+                        .filter_map(|published| PartFace::of(&published.face))
+                        .map(|published| face(&published))
+                        .collect(),
+                );
+            }
+            instance_parts.push(at);
+        }
+        ModelFaces {
+            instance_parts,
+            parts,
+        }
+    }
+
+    fn segments(&self) -> Vec<(&'static str, Vec<u8>)> {
+        face_segments(&self.instance_parts, &self.parts)
+    }
+}
+
+fn model_segments(model: &str) -> Vec<(&'static str, Vec<u8>)> {
+    let instances = bake_model(model).expect("the model reads").instances.len();
+    vec![
+        (wire::segment::SOURCE, model.as_bytes().to_vec()),
+        (wire::segment::DRAWN, vec![1; instances]),
+    ]
+}
+
+fn with_faces(model: &str, faces: &ModelFaces) -> Vec<(&'static str, Vec<u8>)> {
+    let mut segments = model_segments(model);
+    segments.extend(faces.segments());
+    segments
+}
+
+fn studio_archive(entries: &[(&str, &str)], flags: u16) -> Vec<u8> {
+    const STORED: u16 = 0;
+    const VERSION: [u8; 2] = [20, 0];
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, text) in entries {
+        let offset = u32::try_from(out.len()).expect("an offset");
+        let size = u32::try_from(text.len()).expect("a size");
+        let name_length = u16::try_from(name.len()).expect("a name length");
+        out.extend(0x0403_4b50u32.to_le_bytes());
+        out.extend(VERSION);
+        out.extend(flags.to_le_bytes());
+        out.extend(STORED.to_le_bytes());
+        out.extend([0; 8]);
+        out.extend(size.to_le_bytes());
+        out.extend(size.to_le_bytes());
+        out.extend(name_length.to_le_bytes());
+        out.extend([0, 0]);
+        out.extend(name.as_bytes());
+        out.extend(text.as_bytes());
+        central.extend(0x0201_4b50u32.to_le_bytes());
+        central.extend(VERSION);
+        central.extend(VERSION);
+        central.extend(flags.to_le_bytes());
+        central.extend(STORED.to_le_bytes());
+        central.extend([0; 8]);
+        central.extend(size.to_le_bytes());
+        central.extend(size.to_le_bytes());
+        central.extend(name_length.to_le_bytes());
+        central.extend([0; 12]);
+        central.extend(offset.to_le_bytes());
+        central.extend(name.as_bytes());
+    }
+    let directory_offset = u32::try_from(out.len()).expect("an offset");
+    let count = u16::try_from(entries.len()).expect("an entry count");
+    let directory_size = u32::try_from(central.len()).expect("a directory size");
+    out.extend(central);
+    out.extend(0x0605_4b50u32.to_le_bytes());
+    out.extend([0; 4]);
+    out.extend(count.to_le_bytes());
+    out.extend(count.to_le_bytes());
+    out.extend(directory_size.to_le_bytes());
+    out.extend(directory_offset.to_le_bytes());
+    out.extend([0, 0]);
+    out
+}
+
+fn greatest_common_divisor(a: i128, b: i128) -> i128 {
+    if b == 0 {
+        a.abs()
+    } else {
+        greatest_common_divisor(b, a % b)
+    }
+}
+
+fn rational(decimal: &str) -> Value {
+    let (whole, fraction) = decimal.split_once('.').unwrap_or((decimal, ""));
+    let digits = format!("{whole}{fraction}");
+    let numerator: i128 = digits.parse().expect("a decimal");
+    let denominator = 10i128.pow(u32::try_from(fraction.len()).expect("few digits"));
+    let divisor = greatest_common_divisor(numerator, denominator);
+    json!({
+        "numerator": (numerator / divisor).to_string(),
+        "denominator": (denominator / divisor).to_string(),
+    })
+}
+
+fn kind(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+fn wire_fields(value: &Value, path: &str, scope: &str, out: &mut BTreeSet<String>) {
+    if OPAQUE_BUNDLE_INPUTS.contains(&path) {
+        out.insert(format!("{scope} {path}: bundle data"));
+        return;
+    }
+    out.insert(format!("{scope} {path}: {}", kind(value)));
+    match value {
+        Value::Array(items) => {
+            for item in items {
+                wire_fields(item, &format!("{path}[]"), scope, out);
+            }
+        }
+        Value::Object(entries) if KEYED_BY_DATA.contains(&path) => {
+            for item in entries.values() {
+                wire_fields(item, &format!("{path}{{key}}"), scope, out);
+            }
+        }
+        Value::Object(entries) => {
+            for (key, item) in entries {
+                wire_fields(item, &format!("{path}.{key}"), scope, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[derive(Default)]
+struct Corpus {
+    exchanges: BTreeMap<String, String>,
+    fields: BTreeSet<String>,
+}
+
+impl Corpus {
+    fn record(&mut self, name: &str, compiler: &Compiler, reply: &Reply) {
+        let mut header = reply.header.clone();
+        if let Some(phases) = header.get_mut("phases").and_then(Value::as_object_mut) {
+            for timing in phases.values_mut() {
+                *timing = json!(0.0);
+            }
+        }
+        let op = compiler.last_envelope["request"]["op"]
+            .as_str()
+            .expect("every request names its op");
+        let status = header["status"].as_str().expect("every reply has a status");
+        wire_fields(&compiler.last_envelope, "request", op, &mut self.fields);
+        wire_fields(
+            &header,
+            "reply",
+            &format!("{op} {status}"),
+            &mut self.fields,
+        );
+        let exchange = json!({ "request": compiler.last_envelope, "reply": header });
+        let file = format!("{name}.json");
+        assert!(
+            self.exchanges
+                .insert(file.clone(), text(&exchange))
+                .is_none(),
+            "the corpus names {file} twice"
+        );
+    }
+
+    fn pin(&self) -> Value {
+        json!({ "protocol": wire::protocol::VERSION, "fields": self.fields })
+    }
+
+    fn files(&self) -> BTreeMap<String, String> {
+        let mut files = self.exchanges.clone();
+        files.insert(PROTOCOL_PIN.to_string(), text(&self.pin()));
+        files
+    }
+}
+
+fn text(value: &Value) -> String {
+    let mut out = String::new();
+    printed(value, 0, 0, &mut out);
+    out.push('\n');
+    out
+}
+
+fn printed(value: &Value, indent: usize, lead: usize, out: &mut String) {
+    let flat = serde_json::to_string(value).expect("JSON prints");
+    let fits = indent + lead + flat.len() <= PRINT_WIDTH;
+    match value {
+        Value::Array(items) if !items.is_empty() && !fits => {
+            out.push_str("[\n");
+            for (at, item) in items.iter().enumerate() {
+                out.push_str(&" ".repeat(indent + INDENT));
+                printed(item, indent + INDENT, 0, out);
+                out.push_str(if at + 1 < items.len() { ",\n" } else { "\n" });
+            }
+            out.push_str(&" ".repeat(indent));
+            out.push(']');
+        }
+        Value::Object(entries) if !entries.is_empty() && !fits => {
+            out.push_str("{\n");
+            for (at, (key, item)) in entries.iter().enumerate() {
+                let key = serde_json::to_string(key).expect("a key prints");
+                out.push_str(&" ".repeat(indent + INDENT));
+                out.push_str(&key);
+                out.push_str(": ");
+                printed(item, indent + INDENT, key.len() + 2, out);
+                out.push_str(if at + 1 < entries.len() { ",\n" } else { "\n" });
+            }
+            out.push_str(&" ".repeat(indent));
+            out.push('}');
+        }
+        _ => out.push_str(&flat),
+    }
+}
+
+fn read_model(corpus: &mut Corpus, inputs: &Inputs) {
+    let source = "0 FILE corpus.mpd
+0 Compiler wire corpus model
+0 Name: corpus.mpd
+0 Author: Brick Railroad
+1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 1 40.0003 -48 -20.25 0 0 1 0 1 0 -1 0 0 corpus-sub.ldr
+1 14 0 0 0 0.7071 0 0.7071 0 1 0 -0.7071 0 0.7071 3024.dat
+3 16 0 0 0 20 0 0 0 0 20
+0 FILE corpus-sub.ldr
+0 Corpus submodel
+1 2 0 0 0 1 0 0 0 1 0 0 0 1 3024.dat
+0 FILE 3024.dat
+0 Plate 1 x 1, drawn inline
+0 Name: 3024.dat
+3 16 -10 0 -10 10 0 -10 10 0 10
+";
+    let mut compiler = inputs.compiler();
+    let read = compiler.call(
+        &json!({ "op": "readModel", "omrAuthoringIdentification": true }),
+        &[(wire::segment::SOURCE, source.as_bytes().to_vec())],
+        None,
+    );
+    assert_eq!(read.status(), "read", "{}", read.header);
+    corpus.record("read-model", &compiler, &read);
+    let refused = compiler.call(&json!({ "op": "readModel" }), &[], None);
+    assert_eq!(refused.status(), "error", "{}", refused.header);
+    corpus.record("read-model-error", &compiler, &refused);
+}
+
+fn read_studio(corpus: &mut Corpus, inputs: &Inputs) {
+    let studio_model = "0 FILE m.io\n11 15 3 False 0 -597.7588 -94.99998 -262.0742 0 0 -1 0 1 0 1 0 0 3001.dat\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 my-custom.dat\n";
+    let archive = studio_archive(
+        &[
+            ("modelv2.ldr", studio_model),
+            ("model2.ldr", "0 FILE 3001.dat\n0 BL_Item_No 3001\n"),
+            (
+                "CustomParts/my-custom.dat",
+                "0 My custom part\n3 16 0 0 0 20 0 0 0 0 20\n",
+            ),
+        ],
+        0,
+    );
+    let read_studio = json!({ "op": "readStudio" });
+    let mut compiler = inputs.compiler();
+    let read = compiler.call(&read_studio, &[(wire::segment::IO, archive)], None);
+    assert_eq!(read.status(), "read", "{}", read.header);
+    corpus.record("read-studio", &compiler, &read);
+    let encrypted = studio_archive(&[("model.ldr", "0 x\n")], 1);
+    let refused = compiler.call(&read_studio, &[(wire::segment::IO, encrypted)], None);
+    assert_eq!(refused.status(), "rejected", "{}", refused.header);
+    corpus.record("read-studio-rejected", &compiler, &refused);
+}
+
+const BLUEBRICK_BLACK: &str = "<IsKnownColor>true</IsKnownColor><Name>Black</Name>";
+
+fn bluebrick_brick(id: u64, group: u64, links: &[(u64, Option<u64>)]) -> String {
+    let connections: String = links
+        .iter()
+        .map(|(id, linked)| {
+            let linked = linked.map(|id| id.to_string()).unwrap_or_default();
+            format!("<Connexion id=\"{id}\"><LinkedTo>{linked}</LinkedTo></Connexion>")
+        })
+        .collect();
+    format!(
+        "<Brick id=\"{id}\"><DisplayArea><X>0</X><Y>0</Y><Width>1</Width><Height>1</Height></DisplayArea>\
+         <MyGroup>{group}</MyGroup><PartNumber>3001.4</PartNumber><Orientation>0</Orientation>\
+         <ActiveConnectionPointIndex>0</ActiveConnectionPointIndex><Altitude>0</Altitude>\
+         <Connexions count=\"{}\">{connections}</Connexions></Brick>",
+        links.len()
+    )
+}
+
+fn bluebrick_group(id: u64, parent: Option<u64>) -> String {
+    let parent = parent.map(|id| id.to_string()).unwrap_or_default();
+    format!("<Group id=\"{id}\"><PartNumber /><MyGroup>{parent}</MyGroup></Group>")
+}
+
+fn bluebrick_with_broken_references() -> String {
+    let hull = format!(
+        "<HullProperties isVisible=\"false\"><hullColor>{BLUEBRICK_BLACK}</hullColor><hullThickness>1</hullThickness></HullProperties>"
+    );
+    let bricks = [
+        bluebrick_brick(10, 50, &[(100, Some(101)), (102, Some(999))]),
+        bluebrick_brick(11, 51, &[(101, Some(100)), (103, Some(100))]),
+        bluebrick_brick(12, 52, &[(104, Some(105)), (105, Some(104))]),
+        bluebrick_brick(13, 53, &[(105, None), (106, Some(106))]),
+    ]
+    .concat();
+    let groups = [
+        bluebrick_group(50, Some(51)),
+        bluebrick_group(51, Some(50)),
+        bluebrick_group(52, None),
+        bluebrick_group(52, Some(50)),
+    ]
+    .concat();
+    let track = format!(
+        "<Layer type=\"brick\" id=\"1\"><Name>b</Name><Visible>true</Visible><Transparency>100</Transparency>{hull}\
+         <DisplayBrickElevation>false</DisplayBrickElevation><Bricks>{bricks}</Bricks><Groups>{groups}</Groups></Layer>"
+    );
+    let measures = format!(
+        "<Layer type=\"ruler\" id=\"2\"><Name>r</Name><Visible>true</Visible><Transparency>100</Transparency>{hull}\
+         <RulerItems><CircularRuler><DisplayArea><X>0</X><Y>0</Y><Width>2</Width><Height>2</Height></DisplayArea><MyGroup />\
+         <Color>{BLUEBRICK_BLACK}</Color><LineThickness>1</LineThickness><DisplayDistance>true</DisplayDistance><DisplayUnit>true</DisplayUnit>\
+         <GuidelineColor>{BLUEBRICK_BLACK}</GuidelineColor><GuidelineThickness>1</GuidelineThickness><GuidelineDashPattern />\
+         <Unit>1</Unit><MeasureFont><FontFamily>Arial</FontFamily><Size>8</Size><Style>Regular</Style></MeasureFont>\
+         <MeasureFontColor>{BLUEBRICK_BLACK}</MeasureFontColor><Center><X>1</X><Y>1</Y></Center><Radius>1</Radius>\
+         <AttachedBrick>77</AttachedBrick></CircularRuler></RulerItems><Groups /></Layer>"
+    );
+    format!(
+        "<?xml version=\"1.0\"?><Map><Version>9</Version><Author>a</Author><LUG>l</LUG><Event>e</Event>\
+         <Date><Day>1</Day><Month>2</Month><Year>2003</Year></Date><Comment>c</Comment>\
+         <Layers><Layer type=\"flex\" id=\"9\" />{track}{measures}</Layers></Map>"
+    )
+}
+
+fn read_bluebrick(corpus: &mut Corpus, inputs: &Inputs) {
+    let read_bluebrick = json!({ "op": "readBlueBrick" });
+    let mut compiler = inputs.compiler();
+    let read = compiler.call(
+        &read_bluebrick,
+        &[(wire::segment::BBM, SYNTHETIC_YARD.to_vec())],
+        None,
+    );
+    assert_eq!(read.status(), "read", "{}", read.header);
+    corpus.record("read-bluebrick", &compiler, &read);
+    let broken = compiler.call(
+        &read_bluebrick,
+        &[(
+            wire::segment::BBM,
+            bluebrick_with_broken_references().into_bytes(),
+        )],
+        None,
+    );
+    assert!(broken.header["map"]["issues"]
+        .as_array()
+        .is_some_and(|issues| !issues.is_empty()));
+    corpus.record("read-bluebrick-issues", &compiler, &broken);
+    let refused = compiler.call(
+        &read_bluebrick,
+        &[(wire::segment::BBM, b"<NotABlueBrickMap/>".to_vec())],
+        None,
+    );
+    assert_eq!(refused.status(), "rejected", "{}", refused.header);
+    corpus.record("read-bluebrick-rejected", &compiler, &refused);
+}
+
+const INLINE_MODEL: &str = "0 FILE corpus-inline.mpd
+0 Compiler wire corpus inline parts
+0 Name: corpus-inline.mpd
+1 4 0 0 0 1 0 0 0 1 0 0 0 1 3024.dat
+1 4 20 0 0 1 0 0 0 1 0 0 0 1 corpus-ghost.dat
+0 FILE 3024.dat
+0 Plate 1 x 1, drawn inline
+0 Name: 3024.dat
+3 16 -10 0 -10 10 0 -10 10 0 10
+0 FILE corpus-ghost.dat
+0 A part drawn inline that the library does not have
+0 Name: corpus-ghost.dat
+3 16 -10 0 -10 10 0 -10 10 0 10
+0 FILE corpus-unofficial.dat
+0 An inline copy of a part the library holds only unofficially
+0 Name: corpus-unofficial.dat
+3 16 0 0 0 20 0 0 0 0 20
+0 FILE corpus-malformed.dat
+0 An inline copy of a part the library holds malformed
+0 Name: corpus-malformed.dat
+3 16 0 0 0 20 0 0 0 0 20
+";
+
+fn compile(corpus: &mut Corpus, inputs: &Inputs) -> BTreeMap<String, Vec<u8>> {
+    let request = json!({
+        "op": "compile",
+        "lod": "standard",
+        "studPrimitives": stud_primitives(),
+        "unofficialAllowlist": [],
+        "connectors": inputs.connectors(&["3001.dat"]),
+        "parts": [
+            "3001.dat",
+            "corpus-wide.dat",
+            "corpus-missing.dat",
+            "corpus-unofficial.dat",
+            "corpus-malformed.dat",
+            "corpus-square.dat",
+            "corpus-loop.dat",
+        ],
+        "inlineChecks": [
+            { "inline": "3024.dat", "official": "3024.dat" },
+            { "inline": "corpus-ghost.dat", "official": "corpus-ghost.dat" },
+            { "inline": "corpus-unofficial.dat", "official": "corpus-unofficial.dat" },
+            { "inline": "corpus-malformed.dat", "official": "corpus-malformed.dat" },
+        ],
+        "records": true,
+        "glyphs": { "translucentColors": TRANSLUCENT_COLORS },
+    });
+    let segments = [(wire::segment::SOURCE, INLINE_MODEL.as_bytes().to_vec())];
+    let mut compiler = inputs.compiler();
+    let needing = compiler.call(&request, &segments, None);
+    assert_eq!(
+        needing.header["parts"][0]["status"], "need",
+        "{}",
+        needing.header
+    );
+    corpus.record("compile-need", &compiler, &needing);
+    let compiled = compiler.served(&request, &segments, None);
+    assert_eq!(compiled.status(), "compiled", "{}", compiled.header);
+    corpus.record("compile", &compiler, &compiled);
+    compiled.header["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|outcome| outcome["record"].is_array())
+        .map(|outcome| {
+            (
+                outcome["reference"]
+                    .as_str()
+                    .expect("a reference")
+                    .to_string(),
+                compiled.range(&outcome["record"]).to_vec(),
+            )
+        })
+        .collect()
+}
+
+fn records(shelved: &BTreeMap<String, Vec<u8>>) -> Records<'_> {
+    Records {
+        key: RECORDS_KEY,
+        files: shelved
+            .iter()
+            .map(|(reference, bytes)| (reference.as_str(), bytes.as_slice()))
+            .collect(),
+        references: shelved.keys().map(String::as_str).collect(),
+    }
+}
+
+fn bake_request(inputs: &Inputs, vehicles: bool) -> Value {
+    json!({
+        "op": "bake",
+        "studPrimitives": stud_primitives(),
+        "unofficialAllowlist": [],
+        "translucentColors": TRANSLUCENT_COLORS,
+        "tableDepthLdu": inputs.table_depth,
+        "vehicles": if vehicles { inputs.vehicles() } else { Value::Null },
+    })
+}
+
+const BAKE_MODEL: &str = "0 Compiler wire corpus bake
+0 Name: corpus-bake.ldr
+0 Author: Brick Railroad
+1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 1 0 -48 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 14 10 -56 -10 1 0 0 0 1 0 0 0 1 3024.dat
+";
+
+fn bake(corpus: &mut Corpus, inputs: &Inputs, shelved: &BTreeMap<String, Vec<u8>>) {
+    let faces = ModelFaces::of(inputs, BAKE_MODEL);
+    let segments = with_faces(BAKE_MODEL, &faces);
+    let offered = records(shelved);
+
+    let needs = json!({
+        "op": "bakeNeeds",
+        "studPrimitives": stud_primitives(),
+        "vehicles": inputs.vehicles(),
+    });
+    let mut compiler = inputs.compiler();
+    let needing = compiler.call(&needs, &segments, Some(&offered));
+    assert_eq!(needing.status(), "need", "{}", needing.header);
+    corpus.record("bake-needs-need", &compiler, &needing);
+    let complete = compiler.served(&needs, &segments, Some(&offered));
+    assert_eq!(complete.status(), "complete", "{}", complete.header);
+    corpus.record("bake-needs-complete", &compiler, &complete);
+
+    let mut baking = bake_request(inputs, false);
+    baking["keepParts"] = json!(true);
+    baking["omrAuthoringIdentification"] = json!(true);
+    baking["glyph"] = json!(true);
+    let mut compiler = inputs.compiler();
+    let needing = compiler.call(&baking, &segments, Some(&offered));
+    assert_eq!(needing.status(), "need", "{}", needing.header);
+    corpus.record("bake-need", &compiler, &needing);
+    let baked = compiler.served(&baking, &segments, Some(&offered));
+    assert_eq!(baked.status(), "baked", "{}", baked.header);
+    corpus.record("bake", &compiler, &baked);
+
+    let mut visibility = bake_request(inputs, false);
+    visibility["shard"] = json!({ "from": 0, "to": 1, "of": 2, "visibilityOnly": true });
+    let shard = compiler.served(&visibility, &model_segments(BAKE_MODEL), None);
+    assert_eq!(shard.status(), "baked", "{}", shard.header);
+    corpus.record("bake-visibility-shard", &compiler, &shard);
+
+    let mut seated = bake_request(inputs, false);
+    seated["shard"] = json!({ "from": 0, "to": 1, "of": 2, "visibilityOnly": true });
+    seated["seatOffset"] = json!([-0.25, 0.0]);
+    let seated_shard = compiler.served(&seated, &model_segments(A_PLATE_A_QUARTER_LDU_OFF), None);
+    assert_eq!(seated_shard.status(), "baked", "{}", seated_shard.header);
+    corpus.record("bake-visibility-shard-seated", &compiler, &seated_shard);
+
+    let mut split = ModelFaces::of(inputs, BAKE_MODEL);
+    split.instance_parts[1] = split.instance_parts[2];
+    let refused = compiler.served(
+        &bake_request(inputs, false),
+        &with_faces(BAKE_MODEL, &split),
+        None,
+    );
+    assert_eq!(refused.status(), "failed", "{}", refused.header);
+    corpus.record("bake-failed", &compiler, &refused);
+}
+
+const JUMPER_ROW_BESIDE_A_LOCKING_HINGE: &str =
+    "0 Custom row of jumpers beside a locking hinge plate whose anti-studs share their frame
+1 4 -70 0 0 1 0 0 0 1 0 0 0 1 3794b.dat
+1 4 -30 0 0 1 0 0 0 1 0 0 0 1 3794b.dat
+1 4 10 0 0 1 0 0 0 1 0 0 0 1 3794b.dat
+1 4 50 0 0 1 0 0 0 1 0 0 0 1 3794b.dat
+1 4 90 0 0 1 0 0 0 1 0 0 0 1 3794b.dat
+1 7 10 0 -60 1 0 0 0 1 0 0 0 1 44568.dat
+";
+
+const PLATES_HALF_A_STUD_APART: &str = "0 Custom pair of 1 x 1 plates half a stud apart
+1 4 0 0 0 1 0 0 0 1 0 0 0 1 3024.dat
+1 4 30 0 0 1 0 0 0 1 0 0 0 1 3024.dat
+";
+
+const A_PLATE_A_QUARTER_LDU_OFF: &str = "0 Custom 1 x 1 plate a quarter LDU off whole LDU
+1 4 0.25 0 0 1 0 0 0 1 0 0 0 1 3024.dat
+";
+
+const A_PART_TOO_WIDE_FOR_A_GLYPH: &str = "0 Custom part wider than a plan glyph holds
+1 4 0 0 0 1 0 0 0 1 0 0 0 1 corpus-wide.dat
+";
+
+const A_WAGON_ON_ONE_BOGIE: &str = "0 Custom wagon on one bogie and a pair of fixed wheels
+1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat
+1 0 140 -63 0 1 0 0 0 1 0 0 0 1 4092a.dat
+1 0 80 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 200 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 -200 -71 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 -80 -71 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+";
+
+fn bake_outcome(corpus: &mut Corpus, inputs: &Inputs, name: &str, model: &str, vehicles: bool) {
+    let mut request = bake_request(inputs, vehicles);
+    request["glyph"] = json!(true);
+    let mut compiler = inputs.compiler();
+    let baked = compiler.served(
+        &request,
+        &with_faces(model, &ModelFaces::of(inputs, model)),
+        None,
+    );
+    assert_eq!(baked.status(), "baked", "{}", baked.header);
+    corpus.record(name, &compiler, &baked);
+}
+
+fn bake_outcomes(corpus: &mut Corpus, inputs: &Inputs) {
+    bake_outcome(corpus, inputs, "bake-vehicles", MY_WAGONS, true);
+    bake_outcome(
+        corpus,
+        inputs,
+        "bake-vehicle-issue",
+        A_WAGON_ON_ONE_BOGIE,
+        true,
+    );
+    bake_outcome(
+        corpus,
+        inputs,
+        "bake-seat-refused",
+        JUMPER_ROW_BESIDE_A_LOCKING_HINGE,
+        false,
+    );
+    bake_outcome(
+        corpus,
+        inputs,
+        "bake-lattice-issue",
+        PLATES_HALF_A_STUD_APART,
+        false,
+    );
+    bake_outcome(
+        corpus,
+        inputs,
+        "bake-seated",
+        A_PLATE_A_QUARTER_LDU_OFF,
+        false,
+    );
+    bake_outcome(
+        corpus,
+        inputs,
+        "bake-glyph-issue",
+        A_PART_TOO_WIDE_FOR_A_GLYPH,
+        false,
+    );
+}
+
+fn wheelset_rides(corpus: &mut Corpus, inputs: &Inputs) {
+    let mut compiler = inputs.compiler();
+    let compiled = compiler.served(
+        &json!({
+            "op": "compile",
+            "lod": "standard",
+            "studPrimitives": stud_primitives(),
+            "unofficialAllowlist": [],
+            "connectors": inputs.connectors(&[]),
+            "parts": ["corpus-wheelset.dat"],
+            "inlineChecks": [],
+        }),
+        &[(wire::segment::SOURCE, Vec::new())],
+        None,
+    );
+    let outcome = &compiled.header["parts"][0];
+    assert_eq!(outcome["status"], "compiled", "{}", compiled.header);
+    let surfaces = glb_extras(compiled.range(&outcome["glb"]))["rolling"]["surfaces"].clone();
+    let heads: Vec<Value> = inputs
+        .rails
+        .iter()
+        .take(1)
+        .map(|rail| {
+            json!({ "bands": [{
+                "inner": rational(rail["inner"].as_str().expect("a decimal")),
+                "outer": rational(rail["outer"].as_str().expect("a decimal")),
+            }] })
+        })
+        .collect();
+    let mut compiler = inputs.compiler();
+    let rides = compiler.call(
+        &json!({ "op": "wheelsetRides", "surfaces": surfaces, "heads": heads }),
+        &[],
+        None,
+    );
+    assert_eq!(rides.status(), "rides", "{}", rides.header);
+    corpus.record("wheelset-rides", &compiler, &rides);
+}
+
+fn track_geometry(corpus: &mut Corpus, inputs: &Inputs) {
+    let request = json!({
+        "op": "trackGeometry",
+        "query": { "op": "ends", "parts": ["53401"] },
+    });
+    let mut compiler = inputs.compiler();
+    let needing = compiler.call(&request, &[], None);
+    assert_eq!(needing.status(), "need", "{}", needing.header);
+    corpus.record("track-geometry-need", &compiler, &needing);
+    let geometry = compiler.served(&request, &[], None);
+    assert_eq!(geometry.status(), "geometry", "{}", geometry.header);
+    corpus.record("track-geometry", &compiler, &geometry);
+}
+
+fn generated() -> Corpus {
+    let inputs = Inputs::load();
+    let mut corpus = Corpus::default();
+    read_model(&mut corpus, &inputs);
+    read_studio(&mut corpus, &inputs);
+    read_bluebrick(&mut corpus, &inputs);
+    let shelved = compile(&mut corpus, &inputs);
+    bake(&mut corpus, &inputs, &shelved);
+    bake_outcomes(&mut corpus, &inputs);
+    wheelset_rides(&mut corpus, &inputs);
+    track_geometry(&mut corpus, &inputs);
+    corpus
+}
+
+fn committed() -> BTreeMap<String, String> {
+    let dir = repository_file(CORPUS);
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return BTreeMap::new();
+    };
+    entries
+        .map(|entry| entry.expect("a readable entry").path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "json")
+        })
+        .map(|path| {
+            let name = path
+                .file_name()
+                .expect("a file name")
+                .to_string_lossy()
+                .into_owned();
+            (name, fs::read_to_string(&path).expect("a readable golden"))
+        })
+        .collect()
+}
+
+fn reshaped_under_one_protocol(committed: &BTreeMap<String, String>, corpus: &Corpus) -> String {
+    let Some(pin) = committed.get(PROTOCOL_PIN) else {
+        return String::new();
+    };
+    let pin: Value = serde_json::from_str(pin).expect("the protocol pin is JSON");
+    if pin["protocol"] != json!(wire::protocol::VERSION) {
+        return String::new();
+    }
+    let pinned: BTreeSet<String> = pin["fields"]
+        .as_array()
+        .expect("the protocol pin lists the wire's fields")
+        .iter()
+        .map(|field| field.as_str().expect("a field").to_string())
+        .collect();
+    let added: Vec<&String> = corpus.fields.difference(&pinned).collect();
+    let removed: Vec<&String> = pinned.difference(&corpus.fields).collect();
+    if added.is_empty() && removed.is_empty() {
+        String::new()
+    } else {
+        format!("added {added:?}, removed {removed:?}")
+    }
+}
+
+fn refuse_a_reshape_without_a_new_protocol(committed: &BTreeMap<String, String>, corpus: &Corpus) {
+    let reshaped = reshaped_under_one_protocol(committed, corpus);
+    assert!(
+        reshaped.is_empty(),
+        "the wire's shape changed ({reshaped}), but the compiler protocol is still {}; bump {PROTOCOL_SOURCE}, then run `{REWRITE}`",
+        wire::protocol::VERSION
+    );
+}
+
+#[test]
+fn the_committed_compiler_wire_corpus_is_what_the_compiler_says() {
+    let corpus = generated();
+    let committed = committed();
+    refuse_a_reshape_without_a_new_protocol(&committed, &corpus);
+    let files = corpus.files();
+    let drifted: Vec<&String> = files
+        .iter()
+        .filter(|(name, text)| committed.get(*name) != Some(text))
+        .map(|(name, _)| name)
+        .chain(committed.keys().filter(|name| !files.contains_key(*name)))
+        .collect();
+    assert!(
+        drifted.is_empty(),
+        "{CORPUS} has drifted from the compiler in {drifted:?}; run `{REWRITE}` and commit the result with the change"
+    );
+}
+
+#[test]
+#[ignore = "rewrites packages/test-fixtures/compiler-wire; run it with `pnpm wire-corpus`"]
+fn rewrite_the_compiler_wire_corpus() {
+    let corpus = generated();
+    let committed = committed();
+    refuse_a_reshape_without_a_new_protocol(&committed, &corpus);
+    let files = corpus.files();
+    let dir = repository_file(CORPUS);
+    fs::create_dir_all(&dir).expect("the corpus directory");
+    for name in committed.keys().filter(|name| !files.contains_key(*name)) {
+        fs::remove_file(dir.join(name)).expect("a stale golden is removable");
+    }
+    for (name, text) in &files {
+        fs::write(dir.join(name), text).expect("a golden is writable");
+    }
+}
