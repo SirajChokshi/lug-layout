@@ -16,6 +16,7 @@ export interface ChangedRun {
   readonly workflowAfter: string;
   readonly actions: ReadonlyMap<string, string>;
   readonly packages: ReadonlyArray<WorkspacePackage>;
+  readonly rootScripts: Readonly<Record<string, string>>;
 }
 
 type ScopedJob = "verify" | "e2e" | "library-connectors" | "library-bake";
@@ -61,10 +62,14 @@ export const RUST_INPUTS = [
   "packages/import/test-data",
   "docs/verified-facts",
   "tools/asset-pipeline/shadow-patches",
-  "tools/rust-comment-check",
-  "tools/wasi-test-runner",
 ];
 const RUST_PIN_FILE = /^tools\/asset-pipeline\/[^/]+\.json$/;
+const RUST_STEP_GUARD = "outputs.verify-rust";
+const VERIFY_JOB = "verify";
+const STEP_START = /^ {6}- /;
+const RUN_COMMAND = /^\s*(?:- )?run:\s*(.+)$/;
+const PNPM_SCRIPT = /^pnpm\s+(?:run\s+)?([\w:-]+)\s*$/;
+const WORKSPACE_PATH = /(?:^|\s)((?:apps|packages|tools)\/[\w.@/-]+)/g;
 
 export const PIPELINE_PACKAGES = ["@brr/asset-pipeline", "@brr/import"];
 export const PIPELINE_OTHER_INPUTS = [
@@ -123,8 +128,8 @@ function isDocs(file: string): boolean {
   return underAny(file, DOCS_DIRECTORIES) && !underAny(file, NOT_DOCS_DIRECTORIES);
 }
 
-function isRustInput(file: string): boolean {
-  return underAny(file, RUST_INPUTS) || RUST_PIN_FILE.test(file);
+function isRustInput(file: string, rustTools: ReadonlyArray<string>): boolean {
+  return underAny(file, RUST_INPUTS) || underAny(file, rustTools) || RUST_PIN_FILE.test(file);
 }
 
 function isOutsideTheApp(file: string): boolean {
@@ -133,21 +138,30 @@ function isOutsideTheApp(file: string): boolean {
   return TESTS_AND_BENCHES.test(file) || RUST_TESTS_AND_BENCHES.test(file);
 }
 
-export function pipelineInputs(packages: ReadonlyArray<WorkspacePackage>): ReadonlyArray<string> {
+function dependencyClosure(
+  names: ReadonlyArray<string>,
+  packages: ReadonlyArray<WorkspacePackage>,
+): ReadonlyArray<string> {
   const byName = new Map(
     packages.map((workspacePackage) => [workspacePackage.name, workspacePackage]),
   );
   const reached = new Set<string>();
-  const pending = [...PIPELINE_PACKAGES];
+  const pending = [...names];
   for (let name = pending.pop(); name !== undefined; name = pending.pop()) {
     const found = byName.get(name);
     if (!found || reached.has(found.directory)) continue;
     reached.add(found.directory);
     pending.push(...found.dependencies);
   }
-  const missing = PIPELINE_PACKAGES.filter((name) => !byName.has(name));
+  return [...reached].toSorted();
+}
+
+export function pipelineInputs(packages: ReadonlyArray<WorkspacePackage>): ReadonlyArray<string> {
+  const missing = PIPELINE_PACKAGES.filter(
+    (name) => !packages.some((workspacePackage) => workspacePackage.name === name),
+  );
   if (missing.length > 0) throw new Error(`the workspace has no ${missing.join(" or ")}`);
-  return [...PIPELINE_OTHER_INPUTS, ...[...reached].toSorted()];
+  return [...PIPELINE_OTHER_INPUTS, ...dependencyClosure(PIPELINE_PACKAGES, packages)];
 }
 
 interface WorkflowParts {
@@ -173,6 +187,48 @@ function workflowParts(workflow: string): WorkflowParts {
     top: lines.slice(0, jobsAt).join("\n"),
     jobs: new Map([...jobs].map(([job, block]) => [job, block.join("\n").trimEnd()])),
   };
+}
+
+function stepsOf(job: string): ReadonlyArray<string> {
+  const steps: string[][] = [];
+  for (const line of job.split("\n")) {
+    if (STEP_START.test(line)) steps.push([]);
+    steps.at(-1)?.push(line);
+  }
+  return steps.map((step) => step.join("\n"));
+}
+
+function commandOf(step: string): string | undefined {
+  for (const line of step.split("\n")) {
+    const command = RUN_COMMAND.exec(line)?.[1];
+    if (command) return command;
+  }
+  return undefined;
+}
+
+export function rustToolInputs(
+  workflow: string,
+  rootScripts: Readonly<Record<string, string>>,
+  packages: ReadonlyArray<WorkspacePackage>,
+): ReadonlyArray<string> {
+  const commands = stepsOf(workflowParts(workflow).jobs.get(VERIFY_JOB) ?? "")
+    .filter((step) => step.includes(RUST_STEP_GUARD))
+    .flatMap((step) => {
+      const command = commandOf(step);
+      return command ? [command] : [];
+    });
+  const scripts = commands.map((command) => {
+    const script = PNPM_SCRIPT.exec(command)?.[1];
+    return script ? (rootScripts[script] ?? command) : command;
+  });
+  const owners = scripts.flatMap((script) =>
+    [...script.matchAll(WORKSPACE_PATH)].flatMap((match) => {
+      const path = match[1] ?? "";
+      const owner = packages.find((workspacePackage) => under(path, workspacePackage.directory));
+      return owner ? [owner.name] : [];
+    }),
+  );
+  return dependencyClosure(owners, packages);
 }
 
 function actionsUsedBy(text: string): ReadonlyArray<string> {
@@ -231,30 +287,36 @@ function workspaceDirectoryOf(
   return packages.find((workspacePackage) => under(file, workspacePackage.directory))?.directory;
 }
 
-function isKnownCode(file: string, packages: ReadonlyArray<WorkspacePackage>): boolean {
+function isKnownCode(
+  file: string,
+  packages: ReadonlyArray<WorkspacePackage>,
+  rustTools: ReadonlyArray<string>,
+): boolean {
   return (
     workspaceDirectoryOf(file, packages) !== undefined ||
-    isRustInput(file) ||
+    isRustInput(file, rustTools) ||
     under(file, "docs/verified-facts")
   );
 }
 
-function fileScope(
-  file: string,
-  packages: ReadonlyArray<WorkspacePackage>,
-  pipeline: ReadonlyArray<string>,
-): RunScope {
+interface Inputs {
+  readonly packages: ReadonlyArray<WorkspacePackage>;
+  readonly pipeline: ReadonlyArray<string>;
+  readonly rustTools: ReadonlyArray<string>;
+}
+
+function fileScope(file: string, { packages, pipeline, rustTools }: Inputs): RunScope {
   if (isDocs(file)) return NO_JOB;
   if (under(file, GITHUB_DIRECTORY)) return { ...NO_JOB, verify: true, verifyCode: true };
   if (underAny(file, EVERYTHING_INPUTS)) return EVERY_JOB;
   if (underAny(file, VERIFY_ONLY_INPUTS)) return { ...NO_JOB, verify: true };
   if (LINT_AND_FORMAT_INPUTS.includes(file)) return { ...NO_JOB, verify: true, verifyCode: true };
-  if (!isKnownCode(file, packages)) return EVERY_JOB;
+  if (!isKnownCode(file, packages, rustTools)) return EVERY_JOB;
   const library = underAny(file, pipeline);
   return {
     verify: true,
     verifyCode: true,
-    verifyRust: isRustInput(file),
+    verifyRust: isRustInput(file, rustTools),
     verifyPipeline: library || underAny(file, VERIFY_PIPELINE_EXTRA_INPUTS),
     e2e: !isOutsideTheApp(file),
     libraryConnectors: library,
@@ -290,11 +352,12 @@ function ciScope(jobs: ReadonlySet<ScopedJob>): RunScope {
 export function runScope(change: ChangedRun): RunScope {
   const ci = jobsTouchedByCi(change);
   if (ci === "every job") return EVERY_JOB;
-  const pipeline = pipelineInputs(change.packages);
-  return change.files.reduce(
-    (scope, file) => either(scope, fileScope(file, change.packages, pipeline)),
-    ciScope(ci),
-  );
+  const inputs: Inputs = {
+    packages: change.packages,
+    pipeline: pipelineInputs(change.packages),
+    rustTools: rustToolInputs(change.workflowAfter, change.rootScripts, change.packages),
+  };
+  return change.files.reduce((scope, file) => either(scope, fileScope(file, inputs)), ciScope(ci));
 }
 
 export function scopeOutputs(scope: RunScope): string {

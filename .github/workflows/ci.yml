@@ -108,7 +108,7 @@ jobs:
         run: pnpm --filter @brr/asset-pipeline section-vocabulary --check
       - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' }}
         run: pnpm --filter @brr/asset-pipeline inventory-errata --check
-      - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' }}
+      - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-code != 'false' }}
         run: pnpm --filter @brr/asset-pipeline shadow-library --check
       - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
         run: pnpm turbo run typecheck build
