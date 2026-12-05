@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::flatten::{resolve_reference, Library, Lod};
 use crate::ldraw::{self, Line};
+use crate::library::{resolve_reference, Library, Lod};
 
 pub const NO_PIECE: u16 = 0;
 const MAX_DEPTH: usize = 64;

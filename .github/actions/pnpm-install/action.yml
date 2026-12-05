@@ -1,5 +1,5 @@
 name: pnpm install
-description: Installs the workspace with pnpm's store restored from the Actions cache. Only runs that aren't pull requests save it.
+description: Installs the workspace with pnpm's store restored from the Actions cache. Only runs on main save it.
 inputs:
   filter:
     description: A pnpm --filter selector for a partial install; empty installs the whole workspace.
@@ -29,7 +29,7 @@ runs:
         else
           pnpm install --frozen-lockfile
         fi
-    - if: ${{ github.event_name != 'pull_request' && steps.restore.outputs.cache-hit != 'true' }}
+    - if: ${{ github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true' }}
       uses: actions/cache/save@v4
       with:
         path: ${{ steps.store.outputs.path }}
