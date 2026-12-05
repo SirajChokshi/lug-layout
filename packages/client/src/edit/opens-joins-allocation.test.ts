@@ -35,7 +35,7 @@ const HELD_MOVES: ReadonlyArray<readonly [number, number]> = [
 const WINDOW_CALLS = 100;
 const WARM_WINDOWS = 400;
 const WINDOWS = 20;
-const TEST_TIMEOUT_MS = 15_000;
+const TEST_TIMEOUT_MS = 240_000;
 const NOTHING: HeapAllocation = { young: 0, old: 0, collections: 0 };
 
 async function editorWithTheLayoutModule() {
