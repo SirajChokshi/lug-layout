@@ -8,12 +8,12 @@ use crate::exact_tree::{
     flat_polygons_of, rational_to_f64, ExactMatrix, FlatPolygon, PlacementTree, PlanPoint,
     TreeLibrary,
 };
-use crate::flatten::Library;
 use crate::interlock::{
     bands_identify, end_shape, interlock_classes, interlocking_system, published_ends, EndShape,
     FaceRefusal, FaceTriangle, InterlockClasses, PublishedEnd,
 };
 use crate::ldraw::header_of;
+use crate::library::Library;
 use crate::measured_curve::{measure_curve, CurveMeasurement};
 use crate::measured_piece::{
     build_measured_curve, measured_curve_faces, MeasuredEndResult, MeasuredOutcome, MeasuredPiece,

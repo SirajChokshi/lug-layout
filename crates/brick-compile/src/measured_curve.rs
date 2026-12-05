@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::f64::consts::PI;
 
 use crate::exact_tree::compose_floats;
-use crate::flatten::Library;
+use crate::library::Library;
 use brick_math::trig::{atan2, cos, sin};
 
 const LONG_EDGE_LDU: f64 = 8.0;
