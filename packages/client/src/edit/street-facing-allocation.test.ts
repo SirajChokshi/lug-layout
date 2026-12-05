@@ -30,7 +30,6 @@ const NDC_SPAN_LDU = 4000;
 const RAY_HEIGHT_LDU = 10_000;
 const AIM_LDU = 4000;
 const SETTLE_FRAMES = 10_000;
-const WARM_FRAMES = 4000;
 const WINDOW_FRAMES = 4000;
 const WARM_ROUNDS = 5;
 const CONFIRM_ROUNDS = 5;
@@ -134,6 +133,15 @@ function apart(shop: WindowReading, twin: WindowReading): WindowReading {
 
 function nothingApart({ young, old, collections }: WindowReading): boolean {
   return young === 0 && old === 0 && collections === 0;
+}
+
+function noQuietRun(rounds: ReadonlyArray<WindowReading>): Error {
+  const listed = rounds.map(
+    ({ young, old, collections }, round) => `${round}: ${young}/${old}/${collections}`,
+  );
+  return new Error(
+    `ran ${rounds.length} rounds of ${WINDOW_FRAMES} frames without ${CONFIRM_ROUNDS} quiet in a row after ${WARM_ROUNDS} warm-up rounds; the shop minus its twin, young/old/collections, by round: ${listed.join(", ")}`,
+  );
 }
 
 afterEach(() => {
@@ -250,7 +258,7 @@ async function imported(editor: IEditor, name: string, bytes: Uint8Array): Promi
   return item;
 }
 
-it("re-reads a held modular's street facing on every frame as the view orbits, building nothing in either generation beyond what its twin with no street side builds, in every window, and turns it over a half-turn orbit: a user's shop against its twin, a 1 px orbit before every frame through the frame loop's own step on a whole-number clock the test owns, with inlining off", async () => {
+it("re-reads a held modular's street facing on every frame as the view orbits, building nothing in either generation beyond what its twin with no street side builds, in back-to-back windows that leave no frame unread once each is held and settled, and turns it over a half-turn orbit: a user's shop against its twin, a 1 px orbit before every frame through the frame loop's own step on a whole-number clock the test owns, with inlining off", async () => {
   const minorCollection = minorCollectionOrThrow();
   const { editor, backend, camera, step } = await startEditor();
   const shop = await imported(editor, "my-modular-shop.ldr", MY_MODULAR_SHOP);
@@ -281,21 +289,24 @@ it("re-reads a held modular's street facing on every frame as the view orbits, b
     allocatedBy(nothingElse);
   }
   const oneWindow = (): void => orbitingFrames(WINDOW_FRAMES);
-  const windowHolding = async (item: string): Promise<WindowReading> => {
-    await held(item);
-    orbitingFrames(WARM_FRAMES);
+  const nextWindow = async (): Promise<WindowReading> => {
     await macrotask();
     minorCollection();
     return allocatedBy(oneWindow);
   };
+  await held(twin);
+  const twinWindows: WindowReading[] = [];
+  for (let round = 0; round < MAX_ROUNDS; round++) twinWindows.push(await nextWindow());
+  await held(shop);
   const rounds: WindowReading[] = [];
   let confirming = 0;
-  for (let round = 0; round < MAX_ROUNDS && confirming < CONFIRM_ROUNDS; round++) {
-    const twinWindow = await windowHolding(twin);
-    const shopApart = apart(await windowHolding(shop), twinWindow);
+  for (const twinWindow of twinWindows) {
+    const shopApart = apart(await nextWindow(), twinWindow);
     rounds.push(shopApart);
-    if (round >= WARM_ROUNDS) confirming = nothingApart(shopApart) ? confirming + 1 : 0;
+    if (rounds.length > WARM_ROUNDS) confirming = nothingApart(shopApart) ? confirming + 1 : 0;
+    if (confirming === CONFIRM_ROUNDS) break;
   }
+  if (confirming < CONFIRM_ROUNDS) throw noQuietRun(rounds);
   const shopApartFromTwin = rounds.slice(-CONFIRM_ROUNDS);
   await held(twin);
   const twinFacing = sides();
