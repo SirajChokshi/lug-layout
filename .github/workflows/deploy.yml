@@ -39,7 +39,7 @@ jobs:
         with:
           toolchain: 1.100.0
           components: clippy, rustfmt
-          targets: wasm32-wasip1, wasm32-unknown-unknown
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: npm install --global vercel@68.6.0
       - name: Pull the project's settings and environment variables
