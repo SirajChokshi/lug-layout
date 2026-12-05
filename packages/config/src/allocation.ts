@@ -403,6 +403,12 @@ function allocationBetweenNothing(
   return settledAtZero && unexplained && sameQuietWindow(before, after);
 }
 
+function allocationBetweenNothingError(calls: number, readings: ReadonlyArray<string>): Error {
+  return new Error(
+    `a window of ${calls} calls with no collection, and no compile that accounts for its bytes, broke a settled reading of 0 bytes that then came back, which is an allocation, not a change or a tier-up; ${windowBytes(readings)}`,
+  );
+}
+
 function settleAndConfirm(
   window: Window,
   calls: number,
@@ -416,9 +422,7 @@ function settleAndConfirm(
   for (let round = 0; round < CONFIRMATION_ROUNDS; round++) {
     const settled = settledReading(window, calls, overhead, readings);
     if (broken && spike && allocationBetweenNothing(broken, spike, settled)) {
-      throw new Error(
-        `a window of ${calls} calls with no collection, and no compile that accounts for its bytes, broke a settled reading of 0 bytes that then came back, which is an allocation, not a change or a tier-up; ${windowBytes(readings)}`,
-      );
+      throw allocationBetweenNothingError(calls, readings);
     }
     const differing = firstDiffering(window, calls, overhead, settled, confirmWindows, readings);
     if (!differing) return;
@@ -473,10 +477,11 @@ export function measureSteady(
   let previous: HeapAllocation | null = null;
   let settled: HeapAllocation | null = null;
   let steady: HeapAllocation | null = null;
+  let broken: HeapAllocation | null = null;
+  let spike: WindowReading | null = null;
   let confirmed = 0;
   for (let attempt = 0; attempt < maxWindows; attempt++) {
-    const reading = measuredWindow(window, windowCalls, overhead);
-    readings.push(describe(reading));
+    const reading = readWindow(window, windowCalls, overhead, readings);
     withinBudget(budget, attempt + 1, maxWindows, "measured windows", readings);
     if (steady) {
       if (sameQuietWindow(reading, steady)) {
@@ -484,6 +489,8 @@ export function measureSteady(
         if (confirmed >= confirmWindows) return perCall(steady, windowCalls);
         continue;
       }
+      broken = steady;
+      spike = reading;
       steady = null;
       settled = null;
       confirmed = 0;
@@ -499,6 +506,9 @@ export function measureSteady(
       continue;
     }
     if (confirmWindows === 0) return perCall(reading, windowCalls);
+    if (broken && spike && allocationBetweenNothing(broken, spike, reading)) {
+      throw allocationBetweenNothingError(windowCalls, readings);
+    }
     steady = reading;
   }
   throw new Error(

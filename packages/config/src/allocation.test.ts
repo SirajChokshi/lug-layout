@@ -133,12 +133,16 @@ function doublingAndCompilingAtEachGrowth(): () => void {
   };
 }
 
-function callingAFunctionFirstFrom(onsetCall: number): () => void {
+function firstCalledLateInMeasureSteady(sum: number, call: number): number {
+  return (sum + 2 * call) % FIRST_CALLED_LATE_MODULUS;
+}
+
+function callingAFunctionFirstFrom(onsetCall: number, late = firstCalledLate): () => void {
   let calls = 0;
   let sum = 0;
   return () => {
     calls++;
-    if (calls > onsetCall) sum = firstCalledLate(sum, calls);
+    if (calls > onsetCall) sum = late(sum, calls);
   };
 }
 
@@ -230,7 +234,7 @@ it("refuses to settle on a long-lived Map that deletes and sets a key each call,
   const churn = deletingAndSettingAKey(LIVE_KEYS_REHASHING_EVERY_SIX_WINDOWS);
 
   expect(() => measureSteady(churn, STEADY_WINDOWS)).toThrow(
-    /^no settled reading of 100 calls held for 60000 more calls \(600 windows\) within 1000 windows;/,
+    /^a window of 100 calls with no collection, and no compile that accounts for its bytes, broke a settled reading of 0 bytes that then came back/,
   );
 });
 
@@ -240,7 +244,7 @@ it("refuses to settle on churn rarer than six windows but within the calls its c
   expect(() =>
     measureSteady(churn, { ...STEADY_WINDOWS, maxWindows: 120, confirmCalls: 4_000 }),
   ).toThrow(
-    /no settled reading of 100 calls held for 4000 more calls \(40 windows\) within 120 windows/,
+    /^a window of 100 calls with no collection, and no compile that accounts for its bytes, broke a settled reading of 0 bytes that then came back/,
   );
 });
 
@@ -396,6 +400,27 @@ it(
     expect(() => allocationWindows(keepingOneObjectAt(DEEP_CHAIN_TIER_UP_CALLS), shape)).toThrow(
       /^a window of 100 calls with no collection, and no compile that accounts for its bytes, broke/,
     );
+  },
+  LONG_MEASUREMENT_TIMEOUT_MS,
+);
+
+it(
+  "refuses in measureSteady too one object kept 13,000 calls in, inside its confirmation, rather than re-settling past it, while a run that first calls a function there reads 0 bytes",
+  () => {
+    const shape = { ...STEADY_WINDOWS, warmWindows: 40 };
+
+    expect(() => measureSteady(keepingOneObjectAt(DEEP_CHAIN_TIER_UP_CALLS), shape)).toThrow(
+      /^a window of 100 calls with no collection, and no compile that accounts for its bytes, broke/,
+    );
+    expect(
+      measureSteady(
+        callingAFunctionFirstFrom(DEEP_CHAIN_TIER_UP_CALLS, firstCalledLateInMeasureSteady),
+        shape,
+      ),
+    ).toEqual({
+      young: 0,
+      old: 0,
+    });
   },
   LONG_MEASUREMENT_TIMEOUT_MS,
 );
