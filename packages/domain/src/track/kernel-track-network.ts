@@ -68,31 +68,42 @@ function fitsKernelWords(member: NetworkMember): boolean {
   if (!poseFitsNetworkWords(member.ownerFrame) || !poseFitsNetworkWords(member.placement)) {
     return false;
   }
-  return member.ends.every((end) => poseFitsNetworkWords(end.pose));
+  for (const end of member.ends) {
+    if (!poseFitsNetworkWords(end.pose)) return false;
+  }
+  return true;
 }
 
-function encodedMember(member: NetworkMember): EncodedMember | null {
+function encodedMember(member: NetworkMember, reused: EncodedMember | null): EncodedMember | null {
   if (!fitsKernelWords(member)) return null;
-  const ids = new Int32Array(ID_WORDS);
+  const length = 2 * POSE_WORDS + 1 + member.ends.length * PIECE_END_WORDS;
+  const ids = reused?.ids ?? new Int32Array(ID_WORDS);
   ids[ID_OWNER] = checkNetworkId(member.owner, "owner");
   ids[ID_PIECE] = checkNetworkId(member.piece, "piece");
   ids[ID_INSTANCE] = checkNetworkId(member.instance, "instance");
   ids[ID_FRAME] = checkNetworkId(member.frame, "frame");
   ids[ID_HEIGHT] = checkNetworkWord(member.yPlates, "height");
-  const words = new Uint32Array(2 * POSE_WORDS + 1 + member.ends.length * PIECE_END_WORDS);
+  const words =
+    reused !== null && reused.words.length === length ? reused.words : new Uint32Array(length);
   writePose(words, 0, member.ownerFrame);
   writePose(words, POSE_WORDS, member.placement);
   words[2 * POSE_WORDS] = member.ends.length;
-  member.ends.forEach((end, e) => {
+  for (let e = 0; e < member.ends.length; e++) {
+    const end = member.ends[e];
+    if (!end) continue;
     const at = 2 * POSE_WORDS + 1 + e * PIECE_END_WORDS;
     writePose(words, at, end.pose);
     words[at + POSE_WORDS] = checkNetworkWord(end.risePlates, "rise") >>> 0;
-  });
-  return { ids, words };
+  }
+  return reused !== null && reused.ids === ids && reused.words === words ? reused : { ids, words };
 }
 
 export class KernelTrackNetwork implements TrackNetworkIndex {
-  private readonly encoded = new WeakMap<NetworkMember, EncodedMember | null>();
+  private readonly encodingSlots = new IntKeyMap(MEMBER_KEY_INTS);
+  private readonly encodingKey = new Int32Array(MEMBER_KEY_INTS);
+  private readonly encodedMembers: Array<NetworkMember | null> = [];
+  private readonly encodings: Array<EncodedMember | null> = [];
+  private readonly encodingBuffers: Array<EncodedMember | null> = [];
   private readonly heldWords = new WeakMap<ReadonlyArray<NetworkHeldEnd>, Uint32Array>();
   private readonly registry = new IntKeyMap(MEMBER_KEY_INTS);
   private readonly registryKey = new Int32Array(MEMBER_KEY_INTS);
@@ -114,6 +125,7 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
     this.kernel.networkClear();
     this.registry.clear();
     this.registered.length = 0;
+    this.encodedMembers.fill(null);
   }
 
   accepts(member: NetworkMember): boolean {
@@ -152,11 +164,22 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
   }
 
   private encodedOf(member: NetworkMember): EncodedMember | null {
-    const known = this.encoded.get(member);
-    if (known !== undefined) return known;
-    const made = encodedMember(member);
-    this.encoded.set(member, made);
-    return made;
+    this.encodingKey[0] = member.owner | 0;
+    this.encodingKey[1] = member.piece | 0;
+    let slot = this.encodingSlots.get(this.encodingKey);
+    if (slot === MISSING) {
+      slot = this.encodedMembers.length;
+      this.encodingSlots.set(this.encodingKey, slot);
+      this.encodedMembers.push(null);
+      this.encodings.push(null);
+      this.encodingBuffers.push(null);
+    }
+    if (this.encodedMembers[slot] === member) return this.encodings[slot] ?? null;
+    const encoded = encodedMember(member, this.encodingBuffers[slot] ?? null);
+    this.encodedMembers[slot] = member;
+    this.encodings[slot] = encoded;
+    if (encoded !== null) this.encodingBuffers[slot] = encoded;
+    return encoded;
   }
 
   remove(owner: number, piece: number): void {
@@ -170,6 +193,9 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
   removeOwner(owner: number): number {
     for (let at = 0; at < this.registered.length; at++) {
       if (this.registered[at]?.owner === owner) this.registered[at] = null;
+    }
+    for (let slot = 0; slot < this.encodedMembers.length; slot++) {
+      if (this.encodedMembers[slot]?.owner === owner) this.encodedMembers[slot] = null;
     }
     return this.kernel.networkRemoveOwner(owner);
   }
