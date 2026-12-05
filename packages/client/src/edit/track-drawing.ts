@@ -181,6 +181,7 @@ import {
   type JoinWithheld,
   type NamedPieceCount,
   type PieceCount,
+  type RailMismatch,
   type SmartPieces,
   type SmartSkip,
   type SupportedPiece,
@@ -225,6 +226,8 @@ import {
 } from "./smart-run.ts";
 import { SolveSamples, type TrackSolveStats } from "./solve-samples.ts";
 import { CROSSES_SEAM, FITS_TABLES, OVERHANGS, TableFit } from "./table-fit.ts";
+import { railHeadWidths, railPartOf, type RailHeadSource } from "./rail-heads.ts";
+import { trackPieceName, trackSystemName } from "./track-names.ts";
 import { RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
 
 export type {
@@ -303,6 +306,7 @@ const ENDS_PER_RUN = 2;
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
 const NO_OWNERS: ReadonlySet<number> = new Set();
 const NO_LIFTS: ReadonlyArray<number> = [];
+const NO_MISMATCHES: ReadonlyArray<RailMismatch> = [];
 const PIECE_BOX_FLOATS = 6;
 const PLAN_POINT_FLOATS = 2;
 
@@ -631,6 +635,7 @@ export interface DragOutcome {
   readonly goal: Pose16 | null;
   readonly end: Pose16 | null;
   readonly smartSkip: SmartSkip | null;
+  readonly mismatched: ReadonlyArray<RailMismatch>;
   readonly refusal: DragRefusal | null;
   readonly blocked: TrackBlockView | null;
   readonly withheld: JoinWithheld | null;
@@ -642,6 +647,7 @@ const NOTHING_LAID: DragOutcome = {
   goal: null,
   end: null,
   smartSkip: null,
+  mismatched: NO_MISMATCHES,
   refusal: null,
   blocked: null,
   withheld: null,
@@ -1244,6 +1250,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private readonly outlines = new Map<number, Float64Array>();
   private readonly framedScratch = new Map<number, Float64Array>();
   readonly pieceSet: TrackPieceSet;
+  private readonly railHeadWidths: ReadonlyMap<string, string>;
+  private readonly systemNames = new Map<string, string>();
   private readonly layout: TrackLayout;
   private pieces: ReadonlyArray<TrackPiece>;
   private pieceSpecs: ReadonlyArray<TrackPieceSpec>;
@@ -1435,12 +1443,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     {
       trackCatalog: catalog,
       trackShapes,
+      compiler,
       trackBrushes = [],
-    }: Pick<PartBundle, "trackCatalog" | "trackShapes" | "trackBrushes">,
+    }: Pick<PartBundle, "trackCatalog" | "trackShapes" | "trackBrushes"> & RailHeadSource,
     private readonly parts: ReadonlyArray<PartShapeAsset>,
     private readonly colors: ColorTable,
   ) {
     this.pieces = catalog.pieces;
+    this.railHeadWidths = railHeadWidths(compiler?.vehicles?.railHeads ?? []);
     const shapes = new Map(trackShapes.map((shape) => [shape.piece, shape]));
     this.layout = new TrackLayout(catalog.pieces.map(pieceSpec));
     this.pieceSpecs = this.layout.pieces;
@@ -3474,7 +3484,46 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       inserted: partCounts(inserted),
       leads: kindCounts(leads),
       lifted: kindCounts(lifts.map((laid) => this.placedAt(laid).part.piece.kind)),
+      mismatched: this.railMismatches(moves, replaces),
     };
+  }
+
+  private railMismatches(
+    moves: ReadonlyArray<TrackMove>,
+    { pieces, partAt }: Replacements,
+  ): ReadonlyArray<RailMismatch> {
+    const found = new Map<string, RailMismatch>();
+    for (let i = 0; i < pieces.length; i++) {
+      const move = moves[partAt[i] ?? -1];
+      const laid = pieces[i];
+      if (!move || laid === undefined) continue;
+      const inserted = this.movePart(move);
+      const replaced = this.placedAt(laid).part;
+      const pieceRail = railPartOf(inserted.piece);
+      const runRail = railPartOf(replaced.piece);
+      if (pieceRail === null || runRail === null || pieceRail === runRail) continue;
+      const part = this.pieceSet.partNumber(inserted.catalogIndex);
+      found.set(`${part}|${pieceRail}|${runRail}`, {
+        piece: trackPieceName(this.pieceSet.element(inserted.catalogIndex).title),
+        part,
+        run: this.systemName(replaced.piece.system),
+        pieceRailsLdu: this.railHeadWidths.get(pieceRail) ?? null,
+        runRailsLdu: this.railHeadWidths.get(runRail) ?? null,
+      });
+    }
+    return [...found.values()];
+  }
+
+  private systemName(system: string): string {
+    const known = this.systemNames.get(system);
+    if (known !== undefined) return known;
+    const kit = this.systemKits.get(system);
+    const titles = kit
+      ? [kit.straight, kit.curve].flatMap((part) => (part ? [part.piece.title] : []))
+      : this.pieces.filter((piece) => piece.system === system).map((piece) => piece.title);
+    const name = trackSystemName(titles);
+    this.systemNames.set(system, name);
+    return name;
   }
 
   private runPlan(
@@ -3831,7 +3880,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const { change, end } = this.runChange(run.start, run.moves, run.heights, run.replaces);
     const whole = run.moves.length === route.moves.length;
     const goal = withheld === null && whole ? route.goal : null;
-    return { change, goal, end, refusal: null, blocked, withheld, noFit };
+    const mismatched =
+      run.lifts.length > 0 ? this.railMismatches(run.moves, run.replaces) : NO_MISMATCHES;
+    return { change, goal, end, mismatched, refusal: null, blocked, withheld, noFit };
   }
 
   extensionPlan(): ExtensionPlan | null {

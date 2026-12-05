@@ -72,10 +72,19 @@ export interface NamedPieceCount extends PieceCount {
   readonly part: string;
 }
 
+export interface RailMismatch {
+  readonly piece: string;
+  readonly part: string;
+  readonly run: string;
+  readonly pieceRailsLdu: string | null;
+  readonly runRailsLdu: string | null;
+}
+
 export interface SmartPieces {
   readonly inserted: ReadonlyArray<NamedPieceCount>;
   readonly leads: ReadonlyArray<PieceCount>;
   readonly lifted: ReadonlyArray<PieceCount>;
+  readonly mismatched: ReadonlyArray<RailMismatch>;
 }
 
 export function trackBlockText(block: TrackBlockView): string {
