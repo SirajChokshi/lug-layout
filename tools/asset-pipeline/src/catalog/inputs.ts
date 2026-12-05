@@ -7,6 +7,7 @@ import { ldconfigColors } from "../ldraw/ldconfig-colors.ts";
 import { normalizeReference } from "../ldraw/parse.ts";
 import { readGzipCsv, readGzipCsvWhere, type CsvRecord } from "./csv.ts";
 import { reachedInventories, type InventoryTables } from "./set-inventory.ts";
+import type { CompositionPins } from "./assembly-compositions.ts";
 import { readTarGz } from "./tar.ts";
 import { readInventoryColorCounts } from "./library-parts.ts";
 import { PART_CATEGORY_SOURCE, ldrawCategoryOf, readLdrawCategories } from "./part-categories.ts";
@@ -22,6 +23,10 @@ import type {
 const LDCONFIG = "LDConfig.ldr";
 const LDRAW_STICKER_CATEGORY = "Sticker";
 const LDRAW_ARCHIVE_SOURCE = "ldraw-library";
+const REBRICKABLE_DUMP_SOURCE = "rebrickable-dump";
+const PARTS_FILE = "parts.csv.gz";
+const REBRICKABLE_COLORS_SOURCE = "rebrickable-colors-api";
+const COLORS_FILE = "colors.json";
 const LDRAW_PART_FOLDER = "parts";
 const LDRAW_PART_EXTENSION = ".dat";
 const INVENTORY_SOURCE = "rebrickable-inventories";
@@ -74,12 +79,41 @@ export function inventoryPartsPath(lock: CatalogLock, catalogRoot: string): stri
   return sourceFile(lock, catalogRoot, INVENTORY_SOURCE, INVENTORY_PARTS_FILE);
 }
 
+export async function readRebrickableParts(
+  lock: CatalogLock,
+  catalogRoot: string,
+): Promise<ReadonlyArray<CsvRecord>> {
+  return readGzipCsv(sourceFile(lock, catalogRoot, REBRICKABLE_DUMP_SOURCE, PARTS_FILE));
+}
+
+function pinnedFile(lock: CatalogLock, name: string, file: string): string {
+  const sha256 = lock[name]?.files[file];
+  if (sha256 === undefined) throw new Error(`ldraw.lock.json catalog has no ${name}/${file}`);
+  return sha256;
+}
+
+export function compositionPins(lock: CatalogLock): CompositionPins {
+  const archive = lock[LDRAW_ARCHIVE_SOURCE];
+  const [archiveFile] = Object.keys(archive?.files ?? {});
+  if (archive === undefined || archiveFile === undefined) {
+    throw new Error(`catalog ${LDRAW_ARCHIVE_SOURCE} pins no file`);
+  }
+  return {
+    parts: pinnedFile(lock, REBRICKABLE_DUMP_SOURCE, PARTS_FILE),
+    colors: pinnedFile(lock, REBRICKABLE_COLORS_SOURCE, COLORS_FILE),
+    ldraw: {
+      commit: archive.source.commit,
+      archive: pinnedFile(lock, LDRAW_ARCHIVE_SOURCE, archiveFile),
+    },
+  };
+}
+
 export async function readPartCategories(
   lock: CatalogLock,
   catalogRoot: string,
 ): Promise<ReadonlyMap<string, string>> {
   const parts = await readGzipCsv(
-    sourceFile(lock, catalogRoot, "rebrickable-dump", "parts.csv.gz"),
+    sourceFile(lock, catalogRoot, REBRICKABLE_DUMP_SOURCE, PARTS_FILE),
   );
   return new Map((parts ?? []).map((part) => [part["part_num"] ?? "", part["part_cat_id"] ?? ""]));
 }
@@ -257,14 +291,11 @@ export async function readCrosswalkInputs(
   ) as ReadonlyArray<ApiPart>;
   const apiColors = (
     JSON.parse(
-      await readFile(
-        sourceFile(lock, catalogRoot, "rebrickable-colors-api", "colors.json"),
-        "utf8",
-      ),
+      await readFile(sourceFile(lock, catalogRoot, REBRICKABLE_COLORS_SOURCE, COLORS_FILE), "utf8"),
     ) as { readonly results: ReadonlyArray<ApiColor> }
   ).results;
   const parts = await readGzipCsv(
-    sourceFile(lock, catalogRoot, "rebrickable-dump", "parts.csv.gz"),
+    sourceFile(lock, catalogRoot, REBRICKABLE_DUMP_SOURCE, PARTS_FILE),
   );
   const ldrawParts = await ldrawPartFacts(archivePath, pin);
   const categories = await readLdrawCategories(

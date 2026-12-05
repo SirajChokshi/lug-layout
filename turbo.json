@@ -27,6 +27,7 @@
         "palette.json",
         "fixture-models.json",
         "omr-errata.json",
+        "assembly-compositions.json",
         "omr-library.json",
         "primitive-connectors.json",
         "inferred-connectors.json",
