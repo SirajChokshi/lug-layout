@@ -29,8 +29,13 @@ const HEADLESS: BackendInfo = {
   backgroundSrgb: 0,
   look: NO_LOOK,
 };
-const POINTER_NDC_X = 0.137;
-const POINTER_NDC_Y = -0.061;
+const OVER_THE_BASEPLATE_NDC_X = 0.137;
+const OVER_THE_BASEPLATE_NDC_Y = -0.061;
+const HOUSE_NDC_X = 0.21;
+const HOUSE_NDC_Y = 0.13;
+const OVER_THE_HOUSE_TOP_NDC_X = 0.187;
+const OVER_THE_HOUSE_TOP_NDC_Y = 0.19;
+const HOUSE_TOP_Y_PLATES = 9;
 const STILL_MOVE_WINDOWS = 5;
 const STILL_MOVE_WINDOW_MOVES = 1_000;
 const STILL_MOVE_WARM_WINDOWS = 4;
@@ -93,7 +98,7 @@ async function editorOnTheRealBackend(): Promise<IEditor> {
   return editor;
 }
 
-async function holdingUsersBrickOverTheirBaseplate(): Promise<IEditor> {
+async function withUsersBaseplate(): Promise<IEditor> {
   const editor = await editorOnTheRealBackend();
   const baseplate = await importUserFile(
     editor,
@@ -103,35 +108,78 @@ async function holdingUsersBrickOverTheirBaseplate(): Promise<IEditor> {
   await chosen(editor, baseplate);
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
+  return editor;
+}
+
+async function placingUsersHouse(editor: IEditor): Promise<void> {
+  const house = await importUserFile(
+    editor,
+    "my-house.ldr",
+    usersModel("my-house.ldr", [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 1 40 0 0 1 0 0 0 1 0 0 0 1 3003.dat",
+      "1 15 0 -48 0 1 0 0 0 1 0 0 0 1 3020.dat",
+    ]),
+  );
+  await chosen(editor, house);
+  editor.pointerMove(HOUSE_NDC_X, HOUSE_NDC_Y);
+  await vi.waitFor(() => expect(editor.snapshot().hover?.placement?.settled).toBe(true), {
+    timeout: 60_000,
+  });
+  editor.click(HOUSE_NDC_X, HOUSE_NDC_Y, 0);
+  await vi.waitFor(() => expect(editor.snapshot().queuedPlacement).toBe(null), {
+    timeout: 60_000,
+  });
+}
+
+async function holdingUsersBrick(editor: IEditor): Promise<void> {
   const brick = await importUserFile(
     editor,
     "my-brick.ldr",
     usersModel("my-brick.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
   );
   await chosen(editor, brick);
-  return editor;
 }
 
-function stillMovesIn(editor: IEditor, mode: PlacementMode) {
+function stillMovesIn(editor: IEditor, mode: PlacementMode, ndcX: number, ndcY: number) {
   editor.setPlacementMode(mode);
-  editor.pointerMove(POINTER_NDC_X, POINTER_NDC_Y);
-  const windows = allocationWindows(() => editor.pointerMove(POINTER_NDC_X, POINTER_NDC_Y), {
+  editor.pointerMove(ndcX, ndcY);
+  const windows = allocationWindows(() => editor.pointerMove(ndcX, ndcY), {
     windowCalls: STILL_MOVE_WINDOW_MOVES,
     warmWindows: STILL_MOVE_WARM_WINDOWS,
     windows: STILL_MOVE_WINDOWS,
   });
   const { hover, placements } = editor.snapshot();
-  return { restsOn: hover?.placement?.restsOn.length, placements, windows };
+  return {
+    yPlates: hover?.placement?.pose.yPlates,
+    restsOn: hover?.placement?.restsOn.length,
+    placements,
+    windows,
+  };
 }
 
 it("moves the pointer to where it already is, with a user's own brick held over their own baseplate, for no bytes in either generation and no collection, in assist and precise placement", async () => {
-  const editor = await holdingUsersBrickOverTheirBaseplate();
+  const editor = await withUsersBaseplate();
+  await holdingUsersBrick(editor);
+  const stillMovesAt = (mode: PlacementMode) =>
+    stillMovesIn(editor, mode, OVER_THE_BASEPLATE_NDC_X, OVER_THE_BASEPLATE_NDC_Y);
 
   expect({
-    assist: stillMovesIn(editor, "assist"),
-    precise: stillMovesIn(editor, "precise"),
+    assist: stillMovesAt("assist"),
+    precise: stillMovesAt("precise"),
   }).toEqual({
-    assist: { restsOn: 1, placements: 1, windows: NO_BYTES },
-    precise: { restsOn: 1, placements: 1, windows: NO_BYTES },
+    assist: { yPlates: 0, restsOn: 1, placements: 1, windows: NO_BYTES },
+    precise: { yPlates: 0, restsOn: 1, placements: 1, windows: NO_BYTES },
   });
+}, 240_000);
+
+it("moves the pointer to where it already is, with a user's own brick held over the top of their own house, which it aims at through the top face, for no bytes in either generation and no collection", async () => {
+  const editor = await withUsersBaseplate();
+  await placingUsersHouse(editor);
+  await holdingUsersBrick(editor);
+
+  expect(
+    stillMovesIn(editor, "assist", OVER_THE_HOUSE_TOP_NDC_X, OVER_THE_HOUSE_TOP_NDC_Y),
+  ).toEqual({ yPlates: HOUSE_TOP_Y_PLATES, restsOn: 1, placements: 2, windows: NO_BYTES });
 }, 240_000);
