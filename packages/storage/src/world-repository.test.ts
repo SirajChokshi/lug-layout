@@ -370,7 +370,7 @@ async function storedShardTexts(factory: IDBFactory, id: string): Promise<string
   return texts.map(String);
 }
 
-it("opens a world an earlier version saved as schema v1, and keeps saving it as v2 beside the shards it hasn't rewritten", async () => {
+it("opens a world an earlier version saved as schema v1, and keeps saving it as v3 beside the shards it hasn't rewritten", async () => {
   const factory = new IDBFactory();
   await seedV1World(factory, "saved-by-v1");
   const worlds = repositoryOn(factory);
@@ -394,7 +394,7 @@ it("opens a world an earlier version saved as schema v1, and keeps saving it as 
   expect(reopened.value.shards.map((shard) => shard.schemaVersion)).toEqual([2, 2, 2]);
   expect(
     (await storedShardTexts(factory, "saved-by-v1")).map((text) => JSON.parse(text).schemaVersion),
-  ).toEqual([1, 1, 2]);
+  ).toEqual([1, 1, 3]);
 });
 
 async function seedUnnumberedImport(factory: IDBFactory, file: ImportedFile): Promise<void> {
