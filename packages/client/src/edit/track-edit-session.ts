@@ -482,6 +482,10 @@ type HeldSource =
 
 type BlueprintSource = Extract<HeldSource, { readonly kind: "blueprint" }>;
 
+function toolOfRow(id: string, source: HeldSource | null): string | null {
+  return trackToolSystem(id) ?? (source?.kind === "blueprint" ? source.system : null);
+}
+
 interface HeldAim {
   readonly hitX: number;
   readonly hitZ: number;
@@ -804,7 +808,7 @@ export class TrackEditSession implements ITrackEditSession {
     const track = this.trackWorld.drawing();
     if (!track) return false;
     const source = this.sourceOf(track, id);
-    const tool = trackToolSystem(id) ?? (source?.kind === "blueprint" ? source.system : null);
+    const tool = toolOfRow(id, source);
     if (tool === null && source === null) return false;
     if (tool !== null) {
       if (!track.useTool(tool)) return false;
@@ -1656,10 +1660,7 @@ export class TrackEditSession implements ITrackEditSession {
         ? ((source && this.arrangementOf(track, source)?.pieces) ?? [])
         : track.toolPieces(tool);
     if (pieces.length === 0) return null;
-    return track.arrangedInstances(
-      pieces,
-      tool ?? (source?.kind === "blueprint" ? source.system : null),
-    );
+    return track.arrangedInstances(pieces, toolOfRow(id, source));
   }
 
   private sourceOf(track: TrackDrawing, id: string): HeldSource | null {
