@@ -5,8 +5,9 @@ use std::rc::Rc;
 use serde_json::{json, Value};
 
 use crate::circle::{covers_circle as covers_exactly, ArcSpan, Bearing, Direction};
-use crate::flatten::{resolve_reference, Flattener, Library, Lod};
+use crate::flatten::Flattener;
 use crate::ldraw::{self, ExactNumbers, Line};
+use crate::library::{resolve_reference, Library, Lod};
 use crate::pieces::{PieceMap, PieceNumbering, NO_PIECE};
 use crate::round::{aligned_axis, place, unit_round, PlacedRound, UnitRound, UnitShape, Unplaced};
 use brick_math::affine::{Affine, Vec3};
@@ -23,8 +24,8 @@ use super::{
 };
 use brick_math::identify::{
     decimal_sixteenths, identified, identifies, sixteenth, sixteenths, IDENTIFY_LDU,
-    SIXTEENTHS_PER_LDU,
 };
+use brick_math::units::SIXTEENTHS_PER_LDU;
 
 const MAX_DEPTH: usize = 64;
 const KEY_STEPS: f64 = 1.0 / IDENTIFY_LDU;

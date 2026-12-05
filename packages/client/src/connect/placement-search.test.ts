@@ -72,6 +72,7 @@ import { FrozenVolumes } from "./placeable-volumes.ts";
 import { MateZones, type PlacedParts } from "./mate-zones.ts";
 import { StudSolids } from "./stud-solids.ts";
 import {
+  BARE_TABLE,
   SETTLED_AT_ONCE,
   placementChoice,
   type IPlacementSearch,
@@ -797,7 +798,7 @@ describe("PlacementSearch", () => {
       [BASEPLATE, BRICK, PLATE, wall, BORED].map((placement) => [
         f.search.overlapOf(placement),
         f.search.holdingMates(placement),
-        f.search.standsOnTable(placement, TABLE_Y_PLATES),
+        f.search.standsOnTable(placement, TABLE_Y_PLATES, BARE_TABLE),
       ]);
     const idle = measure();
     const paused: Array<ReturnType<typeof measure>> = [];
@@ -1021,7 +1022,7 @@ describe("PlacementSearch", () => {
     );
     expect(
       [BASEPLATE, BRICK, PLATE, straddling, loose, raised, sunk].map((placement) =>
-        f.search.standsOnTable(placement, TABLE_Y_PLATES),
+        f.search.standsOnTable(placement, TABLE_Y_PLATES, BARE_TABLE),
       ),
     ).toEqual([true, false, false, true, true, false, true]);
   });
