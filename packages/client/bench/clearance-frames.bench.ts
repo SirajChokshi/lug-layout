@@ -63,6 +63,20 @@ const NO_LOOK: LookSettings = {
   oit: false,
 };
 
+const MEASURING_FLAGS: ReadonlyArray<string> = [
+  "--expose-gc",
+  "--no-turbo-inlining",
+  "--no-maglev-inlining",
+  "--no-concurrent-recompilation",
+];
+
+const missingFlags = MEASURING_FLAGS.filter((flag) => !process.execArgv.includes(flag));
+if (missingFlags.length > 0) {
+  throw new Error(
+    `the clearance bench needs ${missingFlags.join(" and ")}; run it with pnpm bench:clearance`,
+  );
+}
+
 class Fetcher implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {
     const buffer = await readFile(new URL(path, bundleRoot));
