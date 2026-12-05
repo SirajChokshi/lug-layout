@@ -6,10 +6,9 @@ use wasmparser::{CompositeInnerType, ExternalKind, FuncType, Parser, Payload, Ty
 
 use super::harness::repository_file;
 
-pub const COMPILER_TARGETS: [&str; 2] = ["wasm32-unknown-unknown", "wasm32-wasip1"];
+pub const COMPILER_TARGETS: [&str; 1] = ["wasm32-unknown-unknown"];
 const COMPILER_MODULE: &str = "brick_compile_wasm.wasm";
-const BUILD: &str =
-    "cargo build --release -p brick-compile-wasm --target wasm32-unknown-unknown --target wasm32-wasip1";
+const BUILD: &str = "cargo build --release -p brick-compile-wasm --target wasm32-unknown-unknown";
 const SIDES: [&str; 2] = ["imports", "exports"];
 
 #[derive(Default)]
@@ -157,14 +156,34 @@ fn entries(pin: &Value, target: &str, side: &str) -> BTreeSet<String> {
         .collect()
 }
 
-pub fn changes(pinned: &Value, built: &Value) -> Vec<String> {
-    let targets: BTreeSet<&String> = [pinned, built]
+fn targets(pin: &Value) -> BTreeSet<&str> {
+    pin["modules"]
+        .as_object()
         .into_iter()
-        .filter_map(|pin| pin["modules"].as_object())
         .flat_map(Map::keys)
-        .collect();
+        .map(String::as_str)
+        .collect()
+}
+
+fn unlisted_or_unbuilt(built: &Value, listed: &[&str]) -> Vec<String> {
+    let built = targets(built);
+    let listed: BTreeSet<&str> = listed.iter().copied().collect();
+    let mut problems = Vec::new();
+    if listed.is_empty() {
+        problems.push("COMPILER_TARGETS lists no target".to_string());
+    }
+    for target in listed.difference(&built) {
+        problems.push(format!("{target} is in COMPILER_TARGETS but wasn't built"));
+    }
+    for target in built.difference(&listed) {
+        problems.push(format!("{target} was built but isn't in COMPILER_TARGETS"));
+    }
+    problems
+}
+
+fn changes(pinned: &Value, built: &Value) -> Vec<String> {
     let mut changes = Vec::new();
-    for target in targets {
+    for target in targets(built) {
         for side in SIDES {
             let was = entries(pinned, target, side);
             let is = entries(built, target, side);
@@ -177,4 +196,131 @@ pub fn changes(pinned: &Value, built: &Value) -> Vec<String> {
         }
     }
     changes
+}
+
+pub fn refused(
+    pinned: Option<&Value>,
+    built: &Value,
+    listed: &[&str],
+    protocol: u32,
+) -> Vec<String> {
+    let mut refused = unlisted_or_unbuilt(built, listed);
+    if let Some(pinned) = pinned.filter(|pin| pin["protocol"] == json!(protocol)) {
+        refused.extend(
+            changes(pinned, built)
+                .into_iter()
+                .map(|change| format!("{change} under protocol {protocol}")),
+        );
+    }
+    refused
+}
+
+const PROTOCOL: u32 = 2;
+const SHIPPED: &str = "wasm32-unknown-unknown";
+const DROPPED: &str = "wasm32-wasip1";
+const ADDED: &str = "wasm32-wasip2";
+
+fn module(exports: &[&str]) -> Value {
+    let exports: Vec<Value> = exports
+        .iter()
+        .map(|name| json!({ "kind": "func", "name": name, "params": [], "results": ["i32"] }))
+        .collect();
+    json!({ "imports": [], "exports": exports })
+}
+
+fn pin(protocol: u32, modules: &[(&str, Value)]) -> Value {
+    let modules: Map<String, Value> = modules
+        .iter()
+        .map(|(target, module)| ((*target).to_string(), module.clone()))
+        .collect();
+    json!({ "protocol": protocol, "modules": modules })
+}
+
+fn committed() -> Value {
+    pin(
+        PROTOCOL,
+        &[
+            (SHIPPED, module(&["brr_call"])),
+            (DROPPED, module(&["_initialize", "brr_call"])),
+        ],
+    )
+}
+
+#[test]
+fn a_target_dropped_from_the_build_and_from_compiler_targets_needs_no_new_protocol() {
+    let built = pin(PROTOCOL, &[(SHIPPED, module(&["brr_call"]))]);
+
+    assert_eq!(
+        refused(Some(&committed()), &built, &[SHIPPED], PROTOCOL),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_target_still_in_compiler_targets_but_not_built_is_refused() {
+    let built = pin(PROTOCOL, &[(SHIPPED, module(&["brr_call"]))]);
+
+    assert_eq!(
+        refused(Some(&committed()), &built, &[SHIPPED, DROPPED], PROTOCOL),
+        vec![format!("{DROPPED} is in COMPILER_TARGETS but wasn't built")]
+    );
+}
+
+#[test]
+fn the_built_targets_must_be_exactly_compiler_targets_and_not_none() {
+    let extra = pin(
+        PROTOCOL,
+        &[
+            (SHIPPED, module(&["brr_call"])),
+            (ADDED, module(&["brr_call"])),
+        ],
+    );
+    let none = pin(PROTOCOL, &[]);
+
+    assert_eq!(
+        [
+            refused(None, &extra, &[SHIPPED], PROTOCOL),
+            refused(None, &none, &[], PROTOCOL),
+        ],
+        [
+            vec![format!("{ADDED} was built but isn't in COMPILER_TARGETS")],
+            vec!["COMPILER_TARGETS lists no target".to_string()],
+        ]
+    );
+}
+
+#[test]
+fn a_changed_export_on_a_built_target_needs_a_new_protocol() {
+    let built = pin(PROTOCOL, &[(SHIPPED, module(&["brr_call", "brr_extra"]))]);
+    let bumped = pin(
+        PROTOCOL + 1,
+        &[(SHIPPED, module(&["brr_call", "brr_extra"]))],
+    );
+
+    assert_eq!(
+        [
+            refused(Some(&committed()), &built, &[SHIPPED], PROTOCOL).len(),
+            refused(Some(&committed()), &bumped, &[SHIPPED], PROTOCOL + 1).len(),
+        ],
+        [1, 0]
+    );
+}
+
+#[test]
+fn a_new_target_needs_a_new_protocol() {
+    let built = pin(
+        PROTOCOL,
+        &[
+            (SHIPPED, module(&["brr_call"])),
+            (ADDED, module(&["brr_call"])),
+        ],
+    );
+
+    assert_eq!(
+        refused(Some(&committed()), &built, &[SHIPPED, ADDED], PROTOCOL),
+        vec![format!(
+            "{ADDED} exports added {} under protocol {PROTOCOL}",
+            json!({ "kind": "func", "name": "brr_call", "params": [], "results": ["i32"] })
+        )]
+    );
 }
