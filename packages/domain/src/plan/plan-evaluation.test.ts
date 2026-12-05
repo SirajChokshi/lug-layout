@@ -1,10 +1,10 @@
 import { expect, it } from "vitest";
+import { heapAllocatedBy } from "./heap-allocation.test-support.ts";
 import { PlanEvaluation } from "./plan-evaluation.ts";
 import type { PlanRegion } from "./plan-region.ts";
 import type { UnloadedPoint } from "./unloaded-placements.ts";
-import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 
-const PRE_WARM_READS = 200_000;
+const PRE_WARM_CALLS = 4_000;
 const WINDOW_READS = 1_000;
 const CALLS_PER_READ = 2;
 const MAX_WARM_UP_WINDOWS = 50;
@@ -35,6 +35,17 @@ const UNLOADED: ReadonlyArray<UnloadedPoint> = [
   { x: 20_000, z: 0, label: "3811 east of the room" },
 ];
 
+interface HeapBytes {
+  readonly young: number;
+  readonly old: number;
+}
+
+interface Window {
+  readonly probe: () => void;
+  readonly reads: () => void;
+  readonly collectYoung: () => void;
+}
+
 function readCounts(evaluation: PlanEvaluation, reads: number): number {
   let total = 0;
   for (let read = 0; read < reads; read++) {
@@ -43,43 +54,80 @@ function readCounts(evaluation: PlanEvaluation, reads: number): number {
   return total;
 }
 
-function collectionFreeBytesPerCall(evaluation: PlanEvaluation): number | null {
+function minorCollectionOrThrow(): () => void {
+  const collect = globalThis.gc;
+  if (!collect) throw new Error("run the domain tests with --expose-gc, as vitest.config.ts does");
+  return () => collect({ type: "minor" });
+}
+
+function bytesBeyondProbe({ probe, reads, collectYoung }: Window): HeapBytes | null {
   for (let attempt = 0; attempt < TRIES_PER_WINDOW; attempt++) {
-    const probe = youngAllocatedBy(() => readCounts(evaluation, 0));
-    const reads = youngAllocatedBy(() => readCounts(evaluation, WINDOW_READS));
-    if (probe.collections === 0 && reads.collections === 0) {
-      const perCall = Math.round((reads.bytes - probe.bytes) / (WINDOW_READS * CALLS_PER_READ));
-      return perCall === 0 ? 0 : perCall;
+    collectYoung();
+    const probed = heapAllocatedBy(probe);
+    const read = heapAllocatedBy(reads);
+    if (probed.collections === 0 && read.collections === 0) {
+      return { young: read.young - probed.young, old: read.old - probed.old };
     }
   }
   return null;
 }
 
-it("reads a region's issue and unloaded counts without allocating: once a warm-up window of reads allocates 0 young bytes beyond the probe's own, every measured window does too, with placements unloaded inside and outside the room", () => {
+function perCall(bytes: number): number {
+  const rounded = Math.round(bytes / (WINDOW_READS * CALLS_PER_READ));
+  return rounded === 0 ? 0 : rounded;
+}
+
+function bytesPerCall(bytes: HeapBytes | null): HeapBytes | null {
+  return bytes && { young: perCall(bytes.young), old: perCall(bytes.old) };
+}
+
+function sameBytes(bytes: HeapBytes | null, previous: HeapBytes | null | undefined): boolean {
+  return !!bytes && !!previous && bytes.young === previous.young && bytes.old === previous.old;
+}
+
+function described(bytes: HeapBytes | null): string {
+  return bytes ? `${bytes.young} young + ${bytes.old} old` : "collected";
+}
+
+function warmUntilSettled(window: Window): void {
+  const windows: Array<HeapBytes | null> = [bytesBeyondProbe(window)];
+  while (windows.length < MAX_WARM_UP_WINDOWS) {
+    const bytes = bytesBeyondProbe(window);
+    if (sameBytes(bytes, windows.at(-1))) return;
+    windows.push(bytes);
+  }
+  throw new Error(
+    `the reads never allocated the same young and old bytes beyond the probe's own in two warm-up windows running, in ${MAX_WARM_UP_WINDOWS} windows: ${windows.map(described).join(", ")}`,
+  );
+}
+
+it("reads a region's issue and unloaded counts without allocating: once two warm-up windows of reads running allocate the same young and old bytes beyond the probe's own, every measured window allocates 0 young and 0 old bytes per read, with placements unloaded inside and outside the room", () => {
+  const collectYoung = minorCollectionOrThrow();
   const evaluation = new PlanEvaluation();
   evaluation.addRegion(ROOM);
   const loadedIssues = evaluation.issueCount(0);
   evaluation.setUnloaded(UNLOADED);
+  const window: Window = {
+    probe: () => readCounts(evaluation, 0),
+    reads: () => readCounts(evaluation, WINDOW_READS),
+    collectYoung,
+  };
 
-  readCounts(evaluation, PRE_WARM_READS);
-  let warmUpWindows = 0;
-  let warm = false;
-  while (!warm && warmUpWindows < MAX_WARM_UP_WINDOWS) {
-    warmUpWindows++;
-    warm = collectionFreeBytesPerCall(evaluation) === 0;
+  for (let call = 0; call < PRE_WARM_CALLS; call++) {
+    heapAllocatedBy(window.reads);
+    heapAllocatedBy(window.probe);
   }
+  warmUntilSettled(window);
   const measured = Array.from({ length: MEASURED_WINDOWS }, () =>
-    collectionFreeBytesPerCall(evaluation),
+    bytesPerCall(bytesBeyondProbe(window)),
   );
 
   expect({
-    warm,
     measured,
     unloaded: evaluation.unloadedCount(0),
     addedIssues: evaluation.issueCount(0) - loadedIssues,
   }).toEqual({
-    warm: true,
-    measured: Array.from({ length: MEASURED_WINDOWS }, () => 0),
+    measured: Array.from({ length: MEASURED_WINDOWS }, () => ({ young: 0, old: 0 })),
     unloaded: 2,
     addedIssues: 2,
   });
