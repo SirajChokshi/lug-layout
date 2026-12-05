@@ -35,6 +35,7 @@ import {
   heldPieces,
   latticeFrame,
   modelTrackEnds,
+  type FramedTrackPiece,
   type TrackInstances,
 } from "../connect/model-track-ends.ts";
 import {
@@ -50,6 +51,7 @@ import {
 } from "./stroke-corpus.test-support.ts";
 import { GHOST_PART_LIFTED } from "@brr/render";
 import type { SupportBandAt } from "./track-bands.ts";
+import { carrierAtOrigin } from "./track-carrier.test-support.ts";
 import type { PieceCount } from "./track-drag.ts";
 import { TrackDrawing, type PreviewGhost, type SmartDragOptions } from "./track-drawing.ts";
 import { NO_TRACK_OBSTACLES, type TrackObstacles } from "./track-obstacles.ts";
@@ -60,6 +62,14 @@ const SMART_OFF_GOLDEN = new URL(
   import.meta.url,
 );
 const USERS_YARD = new URL("../../../import/test-data/my-twin-line-yard.ldr", import.meta.url);
+const USERS_YARD_FILE = "my-twin-line-yard.ldr";
+const USERS_SIDING_FILE = "my-six-wide-siding.ldr";
+const USERS_SIDING = [
+  "0 My six wide siding",
+  `0 Name: ${USERS_SIDING_FILE}`,
+  "0 Author: Brick Railroad tests, a user's own run of 6 Studs Wide straights",
+  ...[160, 480, 800, 1120].map((x) => `1 72 ${x} 0 0 1 0 0 0 1 0 0 0 1 53401.dat`),
+].join("\n");
 const USERS_MILS_CORNER = new URL(
   "../../../test-fixtures/mils/my-mils-corner.ldr",
   import.meta.url,
@@ -388,7 +398,7 @@ async function importedInstances(name: string, text: string): Promise<TrackInsta
 }
 
 async function usersYardInstances(): Promise<TrackInstances> {
-  return importedInstances("my-twin-line-yard.ldr", await readFile(USERS_YARD, "utf8"));
+  return importedInstances(USERS_YARD_FILE, await readFile(USERS_YARD, "utf8"));
 }
 
 function laidFrom(layout: TrackDrawing, instances: TrackInstances): ReadonlyArray<number> {
@@ -406,6 +416,33 @@ function laidFrom(layout: TrackDrawing, instances: TrackInstances): ReadonlyArra
     );
   }
   return pieces.map((piece) => piece.yPlates);
+}
+
+async function filePieces(name: string, text: string): Promise<ReadonlyArray<FramedTrackPiece>> {
+  const track = modelTrackEnds(
+    await importedInstances(name, text),
+    bundle.parts,
+    bundle.trackCatalog,
+  );
+  const frame = latticeFrame(0, 0, 0);
+  if (!frame) throw new Error("the origin is a lattice frame");
+  return heldPieces(track, frame, 0);
+}
+
+async function placedAsModel(layout: TrackDrawing, name: string, text: string): Promise<void> {
+  const pieces = await filePieces(name, text);
+  const carrier = carrierAtOrigin(pieces.length);
+  layout.syncHeld(pieces, [
+    { ...carrier, model: { ...carrier.model, placeable: { label: name } } },
+  ]);
+}
+
+async function laidAsTrack(layout: TrackDrawing, name: string, text: string): Promise<void> {
+  for (const piece of await filePieces(name, text)) {
+    layout.applyTrack(
+      layout.arrangementChange(layout.arrangementOfPiece(piece.catalogIndex), piece.placement, 0),
+    );
+  }
 }
 
 async function usersYardLaid(layout: TrackDrawing): Promise<number> {
@@ -694,6 +731,86 @@ it(
           released: { kind: "off" },
           locked: null,
           on: [null, null],
+        })),
+      ),
+    );
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "with Smart track on, names the model whose own track stops a stroke across or pressed on it, for a user's yard and a user's 6 Studs Wide siding each placed as a model, lifts none of it, says nothing with Smart track off, and crosses the same pieces once they are laid track",
+  async () => {
+    const files: ReadonlyArray<{
+      readonly name: string;
+      readonly text: string;
+      readonly across: ReadonlyArray<StudPoint>;
+      readonly pressed: ReadonlyArray<StudPoint>;
+    }> = [
+      {
+        name: USERS_YARD_FILE,
+        text: await readFile(USERS_YARD, "utf8"),
+        across: [
+          [40, 24],
+          [40.6, -8],
+          [40, -56],
+        ],
+        pressed: [
+          [40, 0.4],
+          [60, 14],
+          [90, 40],
+        ],
+      },
+      {
+        name: USERS_SIDING_FILE,
+        text: USERS_SIDING,
+        across: [
+          [24, -40],
+          [24, 40],
+        ],
+        pressed: [
+          [40, 0.5],
+          [60, 10],
+          [80, 30],
+        ],
+      },
+    ];
+    const observed = [];
+    for (const file of files) {
+      for (const [kind, points] of [
+        ["across", file.across],
+        ["pressed on", file.pressed],
+      ] as const) {
+        const drawn = async (smart: boolean, lay: typeof placedAsModel) => {
+          const layout = drawing(smart);
+          await lay(layout, file.name, file.text);
+          return stroke(layout, polyline(points));
+        };
+        const placed = await drawn(true, placedAsModel);
+        const off = await drawn(false, placedAsModel);
+        const laid = await drawn(true, laidAsTrack);
+        observed.push({
+          stroke: `${kind} ${file.name}`,
+          blocked: placed.view?.blocked,
+          shown: placed.view?.smartSkip,
+          released: placed.outcome.smartSkip,
+          lifted: placed.outcome.change.lift.length,
+          off: off.view?.smartSkip,
+          laid: { skip: laid.view?.smartSkip, lifts: laid.outcome.change.lift.length > 0 },
+        });
+      }
+    }
+
+    expect(observed).toEqual(
+      files.flatMap((file) =>
+        ["across", "pressed on"].map((kind) => ({
+          stroke: `${kind} ${file.name}`,
+          blocked: { kind: "track" },
+          shown: { kind: "model", label: file.name },
+          released: { kind: "model", label: file.name },
+          lifted: 0,
+          off: null,
+          laid: { skip: null, lifts: true },
         })),
       ),
     );

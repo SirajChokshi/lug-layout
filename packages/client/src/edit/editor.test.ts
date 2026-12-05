@@ -6925,6 +6925,56 @@ it('pressing S after a stroke stopped by a laid 6 Studs Wide run with Smart trac
   ]);
 }, 120_000);
 
+it("with Smart track on, names the user's own .ldr whose track, placed as a model, stops a stroke across or pressed on it, and with it off names neither the file nor Smart track", async () => {
+  const store = new MemorySmartTrackStore(true);
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound.rebind(SMART_TRACK_STORE).toConstantValue(store);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(
+        new InThreadModelImporter(
+          bound.get(PART_BUNDLE_LOADER),
+          servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+        ),
+      );
+  });
+  const yard = await importUserFile(editor, "my-twin-line-yard.ldr", await readFile(USERS_YARD));
+  editor.setPlacementMode("precise");
+  await placer(editor, backend)(yard, 0, 0);
+  const west = editor
+    .dump()
+    .trackEnds.filter((end) => end.heading === ZETA16_ORDER / 2)
+    .toSorted((a, b) => b.zLdu - a.zLdu)[0];
+  if (!west) throw new Error("the user's yard has no open end facing west");
+  editor.chooseItem(TRACK_ITEM_ID);
+  const crossing = [
+    [west.xLdu + 40 * STUD, west.zLdu - 24 * STUD],
+    [west.xLdu + 40 * STUD, west.zLdu + 24 * STUD],
+  ] as const;
+  const across = strokeHints(editor, backend, ...crossing);
+  editor.undo(0);
+  const pressed = strokeHints(
+    editor,
+    backend,
+    [west.xLdu + 40 * STUD, west.zLdu],
+    [west.xLdu + 60 * STUD, west.zLdu - 20 * STUD],
+  );
+  editor.setSmartTrack(false);
+  const off = strokeHints(editor, backend, ...crossing);
+  const named = /; this track is part of my-twin-line-yard\.ldr, so Smart track won't cut it$/u;
+
+  expect(across).toEqual({
+    during: expect.stringMatching(named),
+    released: expect.stringMatching(named),
+  });
+  expect(pressed.during).toMatch(named);
+  expect(off).toEqual({
+    during: expect.not.stringMatching(/my-twin-line-yard|Smart track/u),
+    released: expect.not.stringMatching(/my-twin-line-yard|Smart track/u),
+  });
+  expect(off.released).toContain("would cross the track laid there");
+}, 240_000);
+
 function refCounts(refs: ReadonlyArray<string>): ReadonlyMap<string, number> {
   const counts = new Map<string, number>();
   for (const ref of refs) counts.set(ref, (counts.get(ref) ?? 0) + 1);
