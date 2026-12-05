@@ -9747,6 +9747,10 @@ export class Editor implements IEditor, IEditedWorld {
     return this.session.retrySave();
   }
 
+  keepStoredWorld(): Promise<void> {
+    return this.session.keepStoredWorld();
+  }
+
   discardUnsavedEdits(): Promise<boolean> {
     return this.session.discardUnsavedEdits();
   }

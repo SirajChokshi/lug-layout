@@ -58,6 +58,7 @@ import {
   type PersistentStorage,
   type StoredImport,
   type StoredWorld,
+  type StoredWorldCheck,
   type WorldChange,
 } from "@brr/storage";
 import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
@@ -292,6 +293,8 @@ interface MemoryWorld {
   readonly notes: Map<string, NoteShardV2>;
 }
 
+const UNWATCHED = (): void => undefined;
+
 class FailingSaveRepository extends MemoryKits implements IWorldRepository {
   failSaves = false;
   storageFullSaves = 0;
@@ -332,6 +335,19 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
 
   async list(): Promise<ReadonlyArray<WorldIndexEntry>> {
     return [...this.worlds].map(([id, world]) => this.entry(id, world));
+  }
+
+  async checkStored(id: string, imports: Iterable<string>): Promise<StoredWorldCheck> {
+    const stored = this.worlds.has(id);
+    return {
+      listed: stored,
+      manifest: stored,
+      missingImports: [...imports].filter((sha256) => !this.imports.has(sha256)),
+    };
+  }
+
+  watchStored(): () => void {
+    return UNWATCHED;
   }
 
   async create(
@@ -854,7 +870,90 @@ describe("print sheet sets", () => {
       expect(reloadedSets.sets("plan-0").map((set) => set.name)).toEqual(names),
     );
   });
+
+  it("keeps the world's sheet sets when it stores a cleared copy again", async () => {
+    const origin = new IDBFactory();
+    const { session, container } = await sessionOnIndexedDb({ origin });
+    const id = session.view().world?.id;
+    const sheetSets = container.get(SHEET_SETS);
+    const yard = sheetSets.add("plan-0");
+    sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const names = sheetSets.sets("plan-0").map((set) => set.name);
+    await clearSiteData(origin);
+
+    await session.keepStoredWorld();
+    const kept = {
+      save: session.view().world?.save,
+      unsavedEdits: session.view().unsavedEdits,
+    };
+    const reloaded = await sessionOnIndexedDb({ origin });
+    const reloadedSets = reloaded.container.get(SHEET_SETS);
+
+    expect({ names, kept, reopened: reloaded.session.view().world?.id }).toEqual({
+      names: ["Main plan", "Table plan", "Yard sheet"],
+      kept: { save: "saved", unsavedEdits: false },
+      reopened: id,
+    });
+    await vi.waitFor(() =>
+      expect(reloadedSets.sets("plan-0").map((set) => set.name)).toEqual(names),
+    );
+  });
+
+  it("keeps the world's sheet sets when a save stores a cleared copy again", async () => {
+    const origin = new IDBFactory();
+    const { session, container, edited } = await sessionOnIndexedDb({
+      origin,
+      storage: watchingNothing,
+    });
+    const sheetSets = container.get(SHEET_SETS);
+    const yard = sheetSets.add("plan-0");
+    sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const names = sheetSets.sets("plan-0").map((set) => set.name);
+    await clearSiteData(origin);
+
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() =>
+      expect(session.view().fileError ?? "").toContain("cleared the saved copy"),
+    );
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const saved = session.view().world?.save;
+    const reloaded = await sessionOnIndexedDb({ origin });
+    const reloadedSets = reloaded.container.get(SHEET_SETS);
+
+    expect({ names, saved, placements: reloaded.edited.placements }).toEqual({
+      names: ["Main plan", "Table plan", "Yard sheet"],
+      saved: "saved",
+      placements: 2,
+    });
+    await vi.waitFor(() =>
+      expect(reloadedSets.sets("plan-0").map((set) => set.name)).toEqual(names),
+    );
+  });
 });
+
+function watchingNothing(stored: IWorldRepository): IWorldRepository {
+  return new Proxy(stored, {
+    get: (target, key, receiver) =>
+      key === "watchStored" ? () => () => undefined : Reflect.get(target, key, receiver),
+  });
+}
+
+async function clearSiteData(origin: IDBFactory): Promise<void> {
+  for (const { name } of await origin.databases()) {
+    if (name !== undefined && name !== "brr-assets") await deletedDatabase(origin, name);
+  }
+}
+
+function deletedDatabase(origin: IDBFactory, name: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const request = origin.deleteDatabase(name);
+    request.addEventListener("success", () => resolve());
+    request.addEventListener("error", () => reject(request.error));
+  });
+}
 
 describe("camera saving", () => {
   afterEach(() => {
