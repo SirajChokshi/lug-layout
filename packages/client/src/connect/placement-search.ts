@@ -31,7 +31,8 @@ import {
 } from "@brr/domain";
 import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU, isRot90, rot90Cos, rot90Sin } from "@brr/math";
 import { inject, injectable } from "inversify";
-import { CONNECTION_SOLVER, SNAP_MATING, STUD_CLEARANCE } from "../tokens.ts";
+import type { ITrackNetwork } from "../layout/track-network.ts";
+import { CONNECTION_SOLVER, SNAP_MATING, STUD_CLEARANCE, TRACK_NETWORK } from "../tokens.ts";
 import { TRACK_FAMILY } from "./finders.ts";
 import { MateZones, copyBlocker, type OwnerOrder, type PlacedParts } from "./mate-zones.ts";
 import { placementBefore } from "./placement-order.ts";
@@ -53,7 +54,6 @@ const RESTS_PRESSING_UP = 2;
 const NO_PLACEMENT = -1;
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
 const INITIAL_STRAND_CANDIDATES = 64;
-const LAID_TRACK_POSE: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
 const NO_CONNECTOR_TABLES: ReadonlyArray<ConnectorTable | null> = [];
 const NO_PART_INSTANCES: PartInstances = {
   count: 0,
@@ -134,7 +134,6 @@ export interface IPlacementSearch {
   ): void;
   remove(placement: number): void;
   trackModel(ends: ReadonlyArray<TrackEnd>): ModelConnectors;
-  setLaidTrack(ends: ReadonlyArray<TrackEnd>): void;
   rankTrackJoins(track: ModelConnectors, window: SnapWindow, out: CandidatePoses): void;
   clear(): void;
   search(
@@ -519,13 +518,17 @@ export class PlacementSearch implements IPlacementSearch {
   private lowestModel: ModelConnectors | null = null;
   private lowestY = Number.POSITIVE_INFINITY;
   private standing = NO_PLACEMENT;
-  private laidTrack: ModelConnectors | null = null;
 
   constructor(
     @inject(CONNECTION_SOLVER) private readonly solver: ConnectionSolver,
     @inject(SNAP_MATING) private readonly mating: SnapMating,
     @inject(STUD_CLEARANCE) private readonly studClearance: IStudClearance,
-  ) {}
+    @inject(TRACK_NETWORK) trackNetwork: Pick<ITrackNetwork, "onLaidChange">,
+  ) {
+    trackNetwork.onLaidChange(() => {
+      this.edits++;
+    });
+  }
 
   private readonly isStanding = (owner: number): boolean => owner === this.standing;
 
@@ -620,13 +623,6 @@ export class PlacementSearch implements IPlacementSearch {
     return ModelConnectors.fromParts(NO_CONNECTOR_TABLES, NO_PART_INSTANCES, this.mating, ends);
   }
 
-  setLaidTrack(ends: ReadonlyArray<TrackEnd>): void {
-    if (this.laidTrack) this.solver.remove(this.laidTrack, LAID_TRACK_POSE, NO_PARTNER);
-    this.laidTrack = ends.length === 0 ? null : this.trackModel(ends);
-    if (this.laidTrack) this.solver.insert(this.laidTrack, LAID_TRACK_POSE, NO_PARTNER);
-    this.edits++;
-  }
-
   rankTrackJoins(track: ModelConnectors, window: SnapWindow, out: CandidatePoses): void {
     this.solver.rank(track, window, out);
   }
@@ -644,13 +640,12 @@ export class PlacementSearch implements IPlacementSearch {
   }
 
   clear(): void {
-    if (this.placed.size > 0 || this.laidTrack) {
+    if (this.placed.size > 0) {
       this.volumes.clear();
       this.solver.clear();
       this.studClearance.clear();
       this.placed.clear();
       this.grids.clear();
-      this.laidTrack = null;
       this.edits++;
     }
     this.records.length = 0;

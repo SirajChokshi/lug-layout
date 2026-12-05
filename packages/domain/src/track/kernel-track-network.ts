@@ -1,0 +1,272 @@
+import { ZETA16_COEFFICIENT_COUNT, type Pose16 } from "@brr/math";
+import type { CandidatePoses, LatticePose } from "../connect/candidate-poses.ts";
+import { IntKeyMap, MISSING } from "../connect/int-key-map.ts";
+import type { LayoutKernel } from "../layout-kernel.ts";
+import {
+  checkNetworkId,
+  checkNetworkWord,
+  coefficientWord,
+  poseFitsNetworkWords,
+  type NetworkEndRef,
+  type NetworkHeldEnd,
+  type NetworkMates,
+  type NetworkMember,
+  type NetworkWindow,
+  type TrackNetworkIndex,
+  NO_EXCEPT,
+} from "./track-network.ts";
+
+const COEFFICIENTS = ZETA16_COEFFICIENT_COUNT;
+const POSE_WORDS = COEFFICIENTS + 1;
+const PIECE_END_WORDS = POSE_WORDS + 1;
+const HELD_END_WORDS = POSE_WORDS + 2;
+const POSE_OUT_WORDS = 4;
+const MATE_OUT_WORDS = 4;
+const END_OUT_WORDS = 3;
+const MEMBER_KEY_INTS = 2;
+
+function writePose(words: Uint32Array, at: number, pose: Pose16): void {
+  for (let k = 0; k < COEFFICIENTS; k++) {
+    words[at + k] = coefficientWord(pose.position[k] ?? 0n, "track coefficient") >>> 0;
+  }
+  words[at + COEFFICIENTS] = pose.heading;
+}
+
+function heldEndWords(ends: ReadonlyArray<NetworkHeldEnd>): Uint32Array {
+  const words = new Uint32Array(1 + ends.length * HELD_END_WORDS);
+  words[0] = ends.length;
+  ends.forEach((end, e) => {
+    const at = 1 + e * HELD_END_WORDS;
+    writePose(words, at, end.pose);
+    words[at + POSE_WORDS] = checkNetworkWord(end.yPlates, "height") >>> 0;
+    words[at + POSE_WORDS + 1] = checkNetworkId(end.instance, "instance");
+  });
+  return words;
+}
+
+function exceptOwner(except: number): number {
+  return except === NO_EXCEPT ? 0 : checkNetworkId(except, "owner");
+}
+
+function hasExcept(except: number): number {
+  return except === NO_EXCEPT ? 0 : 1;
+}
+
+const ID_OWNER = 0;
+const ID_PIECE = 1;
+const ID_INSTANCE = 2;
+const ID_FRAME = 3;
+const ID_HEIGHT = 4;
+const ID_WORDS = 5;
+
+interface EncodedMember {
+  readonly ids: Int32Array;
+  readonly words: Uint32Array;
+}
+
+function fitsKernelWords(member: NetworkMember): boolean {
+  if (!poseFitsNetworkWords(member.ownerFrame) || !poseFitsNetworkWords(member.placement)) {
+    return false;
+  }
+  for (const end of member.ends) {
+    if (!poseFitsNetworkWords(end.pose)) return false;
+  }
+  return true;
+}
+
+function encodedMember(member: NetworkMember, reused: EncodedMember | null): EncodedMember | null {
+  if (!fitsKernelWords(member)) return null;
+  const length = 2 * POSE_WORDS + 1 + member.ends.length * PIECE_END_WORDS;
+  const ids = reused?.ids ?? new Int32Array(ID_WORDS);
+  ids[ID_OWNER] = checkNetworkId(member.owner, "owner");
+  ids[ID_PIECE] = checkNetworkId(member.piece, "piece");
+  ids[ID_INSTANCE] = checkNetworkId(member.instance, "instance");
+  ids[ID_FRAME] = checkNetworkId(member.frame, "frame");
+  ids[ID_HEIGHT] = checkNetworkWord(member.yPlates, "height");
+  const words =
+    reused !== null && reused.words.length === length ? reused.words : new Uint32Array(length);
+  writePose(words, 0, member.ownerFrame);
+  writePose(words, POSE_WORDS, member.placement);
+  words[2 * POSE_WORDS] = member.ends.length;
+  for (let e = 0; e < member.ends.length; e++) {
+    const end = member.ends[e];
+    if (!end) continue;
+    const at = 2 * POSE_WORDS + 1 + e * PIECE_END_WORDS;
+    writePose(words, at, end.pose);
+    words[at + POSE_WORDS] = checkNetworkWord(end.risePlates, "rise") >>> 0;
+  }
+  return reused !== null && reused.ids === ids && reused.words === words ? reused : { ids, words };
+}
+
+export class KernelTrackNetwork implements TrackNetworkIndex {
+  private readonly encodingSlots = new IntKeyMap(MEMBER_KEY_INTS);
+  private readonly encodingKey = new Int32Array(MEMBER_KEY_INTS);
+  private readonly encodedMembers: Array<NetworkMember | null> = [];
+  private readonly encodings: Array<EncodedMember | null> = [];
+  private readonly encodingBuffers: Array<EncodedMember | null> = [];
+  private readonly heldWords = new WeakMap<ReadonlyArray<NetworkHeldEnd>, Uint32Array>();
+  private readonly registry = new IntKeyMap(MEMBER_KEY_INTS);
+  private readonly registryKey = new Int32Array(MEMBER_KEY_INTS);
+  private readonly registered: Array<NetworkMember | null> = [];
+
+  constructor(private readonly kernel: LayoutKernel) {
+    kernel.networkClear();
+  }
+
+  get current(): TrackNetworkIndex {
+    return this;
+  }
+
+  get memberCount(): number {
+    return this.kernel.networkMembers();
+  }
+
+  clear(): void {
+    this.kernel.networkClear();
+    this.registry.clear();
+    this.registered.length = 0;
+    this.encodedMembers.fill(null);
+  }
+
+  accepts(member: NetworkMember): boolean {
+    return this.encodedOf(member) !== null;
+  }
+
+  liveMembers(): ReadonlyArray<NetworkMember> {
+    return this.registered.filter((member): member is NetworkMember => member !== null);
+  }
+
+  insert(member: NetworkMember): void {
+    const encoded = this.encodedOf(member);
+    if (!encoded) {
+      throw new RangeError(
+        `track network member ${member.owner}:${member.piece} has a pose past the layout kernel's int32 words`,
+      );
+    }
+    const { ids, words } = encoded;
+    this.kernel.networkInsert(
+      ids[ID_OWNER] ?? 0,
+      ids[ID_PIECE] ?? 0,
+      ids[ID_INSTANCE] ?? 0,
+      ids[ID_FRAME] ?? 0,
+      ids[ID_HEIGHT] ?? 0,
+      words,
+    );
+    this.registryKey[0] = member.owner | 0;
+    this.registryKey[1] = member.piece | 0;
+    const at = this.registry.get(this.registryKey);
+    if (at !== MISSING) {
+      this.registered[at] = member;
+      return;
+    }
+    this.registry.set(this.registryKey, this.registered.length);
+    this.registered.push(member);
+  }
+
+  private encodedOf(member: NetworkMember): EncodedMember | null {
+    this.encodingKey[0] = member.owner | 0;
+    this.encodingKey[1] = member.piece | 0;
+    let slot = this.encodingSlots.get(this.encodingKey);
+    if (slot === MISSING) {
+      slot = this.encodedMembers.length;
+      this.encodingSlots.set(this.encodingKey, slot);
+      this.encodedMembers.push(null);
+      this.encodings.push(null);
+      this.encodingBuffers.push(null);
+    }
+    if (this.encodedMembers[slot] === member) return this.encodings[slot] ?? null;
+    const encoded = encodedMember(member, this.encodingBuffers[slot] ?? null);
+    this.encodedMembers[slot] = member;
+    this.encodings[slot] = encoded;
+    if (encoded !== null) this.encodingBuffers[slot] = encoded;
+    return encoded;
+  }
+
+  remove(owner: number, piece: number): void {
+    this.kernel.networkRemove(owner, piece);
+    this.registryKey[0] = owner | 0;
+    this.registryKey[1] = piece | 0;
+    const at = this.registry.get(this.registryKey);
+    if (at !== MISSING) this.registered[at] = null;
+  }
+
+  removeOwner(owner: number): number {
+    for (let at = 0; at < this.registered.length; at++) {
+      if (this.registered[at]?.owner === owner) this.registered[at] = null;
+    }
+    for (let slot = 0; slot < this.encodedMembers.length; slot++) {
+      if (this.encodedMembers[slot]?.owner === owner) this.encodedMembers[slot] = null;
+    }
+    return this.kernel.networkRemoveOwner(owner);
+  }
+
+  hold(ends: ReadonlyArray<NetworkHeldEnd>): void {
+    let words = this.heldWords.get(ends);
+    if (!words) {
+      words = heldEndWords(ends);
+      this.heldWords.set(ends, words);
+    }
+    this.kernel.networkHold(words);
+  }
+
+  propose(window: NetworkWindow, except: number, out: CandidatePoses): void {
+    const count = this.kernel.networkPropose(
+      window,
+      window.turns,
+      window.cells,
+      exceptOwner(except),
+      hasExcept(except),
+    );
+    const poses = this.kernel.outSignedWords();
+    const first = this.kernel.outAt();
+    for (let row = 0; row < count; row++) {
+      const at = first + row * POSE_OUT_WORDS;
+      out.add(poses[at] ?? 0, poses[at + 1] ?? 0, poses[at + 2] ?? 0, poses[at + 3] ?? 0);
+    }
+  }
+
+  count(pose: LatticePose, except: number): number {
+    return this.kernel.networkCount(pose, exceptOwner(except), hasExcept(except));
+  }
+
+  mates(pose: LatticePose, except: number, out: NetworkMates): void {
+    out.clear();
+    const count = this.kernel.networkMates(pose, exceptOwner(except), hasExcept(except));
+    const rows = this.kernel.outSignedWords();
+    const first = this.kernel.outAt();
+    for (let row = 0; row < count; row++) {
+      const at = first + row * MATE_OUT_WORDS;
+      out.push(rows[at] ?? 0, rows[at + 1] ?? 0, rows[at + 2] ?? 0, rows[at + 3] ?? 0);
+    }
+  }
+
+  joinsPart(
+    pose: LatticePose,
+    except: number,
+    instance: number,
+    partner: number,
+    partnerInstance: number,
+  ): boolean {
+    return this.kernel.networkJoinsPart(
+      pose,
+      exceptOwner(except),
+      hasExcept(except),
+      instance,
+      partner,
+      partnerInstance,
+    );
+  }
+
+  openEnds(): ReadonlyArray<NetworkEndRef> {
+    const rows = this.kernel.networkOpenEnds();
+    const open: NetworkEndRef[] = [];
+    for (let at = 0; at < rows.length; at += END_OUT_WORDS) {
+      open.push({ owner: rows[at] ?? 0, piece: rows[at + 1] ?? 0, end: rows[at + 2] ?? 0 });
+    }
+    return open;
+  }
+
+  joins(): number {
+    return this.kernel.networkJoins();
+  }
+}

@@ -119,6 +119,9 @@ import {
   type RunHeights,
   SYNCHRONOUS_CLEAR_CLOSURE,
   type ResumableClearClosure,
+  LAID_TRACK_OWNER,
+  NO_TRACK_INSTANCE,
+  type NetworkMember,
 } from "@brr/domain";
 import {
   CHUNK_LDU,
@@ -1234,8 +1237,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly solveSamples = new SolveSamples();
   private changes = 0;
   private openEndViews: ReadonlyArray<TrackEndView> | null = null;
-  private laidEndList: ReadonlyArray<TrackEnd> | null = null;
-  private laidEndsMoving: ReadonlySet<number> = NO_PLACEMENTS;
   private gapViews: ReadonlyArray<TrackGapView> | null = null;
   private gappedSet: ReadonlySet<number> | null = null;
   private leverViews: ReadonlyArray<SwitchLeverView> | null = null;
@@ -1645,6 +1646,29 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return this.layout.count;
   }
 
+  laidMembers(): ReadonlyArray<NetworkMember> {
+    const layout = this.layout;
+    const members: NetworkMember[] = [];
+    for (let p = 0; p < layout.count; p++) {
+      const yPlates = layout.yPlates(p);
+      const connectors = layout.pieces[layout.piece(p)]?.connectors ?? [];
+      members.push({
+        owner: LAID_TRACK_OWNER,
+        piece: p,
+        instance: NO_TRACK_INSTANCE,
+        frame: layout.frame(p).id,
+        yPlates,
+        ownerFrame: POSE16_IDENTITY,
+        placement: layout.pose(p),
+        ends: connectors.map((pose, c) => ({
+          pose,
+          risePlates: layout.endYPlates(p, c) - yPlates,
+        })),
+      });
+    }
+    return members;
+  }
+
   get trackGraph(): TrackGraph {
     return this.graph;
   }
@@ -1747,33 +1771,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       yPlates: end.yPlates,
       frame: WORLD_TRACK_FRAME,
     }));
-  }
-
-  laidEnds(moving: ReadonlySet<number> = NO_PLACEMENTS): ReadonlyArray<TrackEnd> {
-    if (!this.laidEndList || this.laidEndsMoving !== moving) {
-      this.laidEndList = this.unjoinedLaidEnds(moving);
-      this.laidEndsMoving = moving;
-    }
-    return this.laidEndList;
-  }
-
-  private unjoinedLaidEnds(moving: ReadonlySet<number>): ReadonlyArray<TrackEnd> {
-    const graph = this.graph;
-    const laid = this.layout.count;
-    const ends: TrackEnd[] = [];
-    for (let end = 0; end < graph.endCount; end++) {
-      const placement = graph.endPlacement[end] ?? laid;
-      if (placement >= laid || moving.has(placement)) continue;
-      const partner = graph.endPartner[end] ?? NO_END;
-      const partnerAt = partner === NO_END ? laid : (graph.endPlacement[partner] ?? laid);
-      if (partnerAt < laid && !moving.has(partnerAt)) continue;
-      ends.push({
-        pose: this.combined.connectorPose(placement, graph.endConnector[end] ?? 0),
-        yPlates: graph.endYPlates[end] ?? GROUND_PLATES,
-        frame: WORLD_TRACK_FRAME,
-      });
-    }
-    return ends;
   }
 
   gaps(): ReadonlyArray<TrackGapView> {
@@ -4536,7 +4533,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.gapList = endGaps(this.openList);
     this.changes++;
     this.openEndViews = null;
-    this.laidEndList = null;
     this.gapViews = null;
     this.gappedSet = null;
     this.leverViews = null;
