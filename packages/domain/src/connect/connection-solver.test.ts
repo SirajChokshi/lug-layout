@@ -1,3 +1,5 @@
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import {
   PLATE_LDU,
@@ -12,6 +14,7 @@ import {
   rotateZeta16,
   subtractZeta16,
   zeta16,
+  type Pose16,
 } from "@brr/math";
 import { WORLD_TRACK_FRAME, type TrackEnd } from "../track/end-gaps.ts";
 import { CandidatePoses, type LatticePose, type SnapWindow } from "./candidate-poses.ts";
@@ -49,7 +52,7 @@ import {
   NOT_ENGAGED,
 } from "./mate-report.ts";
 import { SnapMating } from "./mating.ts";
-import { ModelConnectors, NO_INSTANCE } from "./model-connectors.ts";
+import { ModelConnectors, NO_INSTANCE, WORLD_TRACK_RUN } from "./model-connectors.ts";
 import { ProposalProgress } from "./proposal-progress.ts";
 import { IDENTIFICATION_RESIDUAL_LDU, MODEL_ROOT } from "./submodel-frames.ts";
 import { SparseConnectorFinder } from "./sparse-connector-finder.ts";
@@ -2031,6 +2034,60 @@ function placedEnd(at: LatticePose, local: TrackEnd): TrackEnd {
     frame: WORLD_TRACK_FRAME,
   };
 }
+
+function alongX(studs: number, heading: number): Pose16 {
+  return pose16(zeta16([studs, 0, 0, 0, 0, 0, 0, 0].map(BigInt)), heading);
+}
+
+function twoStraightsModel(): ModelConnectors {
+  return ModelConnectors.fromParts(
+    [],
+    { count: 0, partIndex: [], matrices: new Float64Array(0) },
+    mating,
+    [end([0, 0, 0, 0, 0, 0, 0, 0], 8), end([32, 0, 0, 0, 0, 0, 0, 0], 0)],
+    [
+      { ends: [alongX(0, 8), alongX(16, 0)], yPlates: 0, run: WORLD_TRACK_RUN, instance: 0 },
+      { ends: [alongX(16, 8), alongX(32, 0)], yPlates: 0, run: WORLD_TRACK_RUN, instance: 1 },
+    ],
+  );
+}
+
+function placedAndDropped(finder: TrackEndFinder): ReadonlyArray<WeakRef<ModelConnectors>> {
+  const removed = twoStraightsModel();
+  const cleared = trackModel([end([0, 0, 0, 0, 0, 0, 0, 0], 8), end([16, 0, 0, 0, 0, 0, 0, 0], 0)]);
+  const first = pose(0, 0, 0);
+  const second = pose(40 * STUD_LDU, 0, 0);
+  finder.insert(removed, first, 1);
+  finder.insert(removed, second, 2);
+  finder.insert(cleared, pose(0, 40 * STUD_LDU, 0), 3);
+  finder.remove(removed, first, 1);
+  finder.insert(removed, first, 1);
+  finder.remove(removed, first, 1);
+  finder.remove(removed, second, 2);
+  finder.clear();
+  return [new WeakRef(removed), new WeakRef(cleared)];
+}
+
+describe("TrackEndFinder", () => {
+  it("keeps nothing of a placement once it's removed or the finder is cleared, so the models can be collected", async () => {
+    setFlagsFromString("--expose-gc");
+    const collect = runInNewContext("gc") as () => void;
+    const network = new TrackNetwork();
+    const finder = new TrackEndFinder(network);
+    const dropped = placedAndDropped(finder);
+    const emptied = network.memberCount;
+    await new Promise((settled) => setTimeout(settled, 0));
+    collect();
+    const kept = dropped.filter((reference) => reference.deref() !== undefined).length;
+    finder.insert(twoStraightsModel(), pose(0, 0, 0), 1);
+
+    expect({ emptied, kept, placedAgain: network.memberCount }).toEqual({
+      emptied: 0,
+      kept: 0,
+      placedAgain: 2,
+    });
+  });
+});
 
 describe("ConnectionSolver with track ends", () => {
   it("refuses a run-frame end as a model connector, so it can never join another model's track", () => {

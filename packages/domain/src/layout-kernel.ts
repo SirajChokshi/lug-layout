@@ -623,15 +623,16 @@ export class LayoutKernel {
     frame: number,
     yPlates: number,
     words: Uint32Array,
+    length = words.length,
   ): void {
-    this.stageWords(words);
+    this.stageWords(words, length);
     const status = this.exports.brr_layout_network_insert(
       owner,
       piece,
       instance,
       frame,
       yPlates,
-      words.length,
+      length,
     );
     if (status !== 0) throw this.failure(status);
   }
@@ -770,9 +771,11 @@ export class LayoutKernel {
     return new Float64Array(this.exports.memory.buffer, at, count);
   }
 
-  private stageWords(words: Uint32Array): void {
-    const at = this.exports.brr_layout_words(words.length) >>> WORD_SHIFT;
-    this.memoryWords().set(words, at);
+  private stageWords(words: Uint32Array, length = words.length): void {
+    const at = this.exports.brr_layout_words(length) >>> WORD_SHIFT;
+    const memory = this.memoryWords();
+    if (length === words.length) memory.set(words, at);
+    else for (let k = 0; k < length; k++) memory[at + k] = words[k] ?? 0;
   }
 
   private listPlugins(): ReadonlyArray<LayoutPluginInfo> {

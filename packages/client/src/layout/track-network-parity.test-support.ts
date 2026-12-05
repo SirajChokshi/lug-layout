@@ -4,6 +4,8 @@ import {
   ModelConnectors,
   NO_TRACK_INSTANCE,
   WORLD_TRACK_FRAME,
+  WORLD_TRACK_RUN,
+  type ModelTrackPiece,
   type NetworkMember,
   type SnapMating,
   type TrackEnd,
@@ -20,6 +22,7 @@ import type { TrackCatalog } from "@brr/schema/bundle";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { mainThreadModules } from "../client.module.ts";
+import { openTrackEnds } from "../connect/model-track-ends.ts";
 import { chainedPoses } from "../connect/track-instances.test-support.ts";
 import { SNAP_MATING } from "../tokens.ts";
 
@@ -106,9 +109,18 @@ export function modelOf(random: Seeded): ModelConnectors {
 }
 
 export function modelWithSomeDoubledEnds(random: Seeded): ModelConnectors {
-  const open = openEndsOf(random);
-  const doubled = random.below(5) === 0 ? open.slice(0, 2) : [];
-  return ModelConnectors.fromParts([], NO_INSTANCES, mating, [...open, ...doubled]);
+  const inRun = random.below(4) === 0;
+  const pieces: ModelTrackPiece[] = run(random, 1 + random.below(4)).map(
+    ([partId, placement], instance) => ({
+      ends: piece(partId).connectors.map((connector) => composePose16(placement, connector.pose)),
+      yPlates: 0,
+      run: inRun && instance > 0 ? 0 : WORLD_TRACK_RUN,
+      instance,
+    }),
+  );
+  const first = pieces[0];
+  const repeated = first && random.below(5) === 0 ? [...pieces, first] : pieces;
+  return ModelConnectors.fromParts([], NO_INSTANCES, mating, openTrackEnds(repeated), repeated);
 }
 
 function openEndsOf(random: Seeded): TrackEnd[] {
