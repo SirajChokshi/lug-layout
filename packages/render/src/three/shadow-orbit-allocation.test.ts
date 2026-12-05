@@ -1,6 +1,6 @@
 import { INHERIT_COLOR, type PartAsset } from "@brr/catalog";
+import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { CHUNK_LDU } from "@brr/math";
-import { GCProfiler, getHeapSpaceStatistics, type HeapSpaceStatistics } from "node:v8";
 import type { WebGPURenderer } from "three/webgpu";
 import { expect, it } from "vitest";
 import { plasticColors } from "../palette-colors.test-support.ts";
@@ -20,12 +20,6 @@ import {
 } from "../scene-backend.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
 
-const COUNTED_SPACES: ReadonlyArray<string> = [
-  "new_space",
-  "new_large_object_space",
-  "old_space",
-  "large_object_space",
-];
 const CANVAS_WIDTH_PX = 640;
 const CANVAS_HEIGHT_PX = 480;
 const PART_SIZE_LDU = 20;
@@ -39,61 +33,19 @@ const SHADOWS_ONLY = {
   shadows: true,
   oit: false,
 } as const;
-const HARDWARE = false;
+const SOFTWARE_RASTERIZER = false;
 const ORBIT_STEPS = 400;
-const ORBIT_TARGET = { x: 3_200.25, y: 0.5, z: 960.75 };
-const ORBIT_TARGET_DRIFT_LDU = 1_700.5;
-const NEAREST_EYE_LDU = 400.25;
-const FARTHEST_EYE_LDU = 1_300.75;
-const ORBIT_EYE_RISE = 0.6;
-const FRAMES_PER_WINDOW = 20_000;
+const EYE_CIRCLE_CENTRE = { x: 4.5 * CHUNK_LDU + 0.25, z: 1.5 * CHUNK_LDU - 0.75 };
+const EYE_CIRCLE_RADIUS_LDU = CHUNK_LDU / 4 + 0.5;
+const LOWEST_EYE_LDU = 400.25;
+const HIGHEST_EYE_LDU = 1_300.75;
+const TARGET_DRIFT_LDU = 1_700.5;
+const TARGET_HEIGHT_LDU = 0.5;
+const ORBITS_A_WINDOW = 10;
 const WARM_WINDOWS = 8;
 const MEASURED_WINDOWS = 5;
-const EMPTY_WINDOWS = 3;
-
-interface Allocation {
-  readonly bytes: number;
-  readonly collections: number;
-}
-
-function countedIn(spaces: ReadonlyArray<HeapSpaceStatistics>): number {
-  let bytes = 0;
-  for (const space of spaces) {
-    if (COUNTED_SPACES.includes(space.spaceName)) bytes += space.spaceUsedSize;
-  }
-  return bytes;
-}
-
-function countedNow(): number {
-  let bytes = 0;
-  for (const space of getHeapSpaceStatistics()) {
-    if (COUNTED_SPACES.includes(space.space_name)) bytes += space.space_used_size;
-  }
-  return bytes;
-}
-
-function allocatedBy(run: () => void): Allocation {
-  const collect = globalThis.gc;
-  if (!collect) throw new Error("the allocation project runs with --expose-gc");
-  collect({ type: "minor" });
-  const profiler = new GCProfiler();
-  profiler.start();
-  const before = countedNow();
-  run();
-  const after = countedNow();
-  const collections = profiler.stop().statistics;
-  let bytes = 0;
-  let segmentStart = before;
-  for (const collection of collections) {
-    bytes += countedIn(collection.beforeGC.heapSpaceStatistics) - segmentStart;
-    segmentStart = countedIn(collection.afterGC.heapSpaceStatistics);
-  }
-  return { bytes: bytes + after - segmentStart, collections: collections.length };
-}
-
-function median(values: ReadonlyArray<number>): number {
-  return values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
-}
+const NOTHING_ALLOCATED: HeapAllocation = { young: 0, old: 0, collections: 0 };
+const ORBIT_MEASUREMENT_TIMEOUT_MS = 120_000;
 
 function brick(): PartAsset {
   return {
@@ -150,7 +102,7 @@ function frameStats(): FrameStats {
   };
 }
 
-function shadowedTown(shadows: boolean): ThreeSceneBackend {
+function shadowedTown(): ThreeSceneBackend {
   const backend = new ThreeSceneBackend();
   backend.resize(CANVAS_WIDTH_PX, CANVAS_HEIGHT_PX);
   const palette: PartPalette = {
@@ -165,7 +117,7 @@ function shadowedTown(shadows: boolean): ThreeSceneBackend {
     render: () => undefined,
   } as unknown as WebGPURenderer;
   backend["renderer"] = renderer;
-  backend["light"](renderer, SHADOWS_ONLY, HARDWARE);
+  backend["light"](renderer, SHADOWS_ONLY, SOFTWARE_RASTERIZER);
   for (let across = 0; across < TOWN_CHUNKS_ACROSS; across++) {
     for (let deep = 0; deep < TOWN_CHUNKS_DEEP; deep++) {
       backend.setChunk(
@@ -174,7 +126,7 @@ function shadowedTown(shadows: boolean): ThreeSceneBackend {
       );
     }
   }
-  backend.setShadows(shadows);
+  backend.setShadows(true);
   return backend;
 }
 
@@ -183,62 +135,43 @@ function orbitViews(): Float64Array {
   for (let step = 0; step < ORBIT_STEPS; step++) {
     const turn = (2 * Math.PI * step) / ORBIT_STEPS;
     const zoom = (1 - Math.cos(turn)) / 2;
-    const distance = NEAREST_EYE_LDU + (FARTHEST_EYE_LDU - NEAREST_EYE_LDU) * zoom;
-    const atX = ORBIT_TARGET.x + ORBIT_TARGET_DRIFT_LDU * Math.sin(turn);
     const view = step * VIEW_FLOATS;
-    views[view + VIEW_EYE_X] = atX + distance * Math.cos(turn);
-    views[view + VIEW_EYE_Y] = ORBIT_TARGET.y + distance * ORBIT_EYE_RISE;
-    views[view + VIEW_EYE_Z] = ORBIT_TARGET.z + distance * Math.sin(turn);
-    views[view + VIEW_AT_X] = atX;
-    views[view + VIEW_AT_Y] = ORBIT_TARGET.y;
-    views[view + VIEW_AT_Z] = ORBIT_TARGET.z;
+    views[view + VIEW_EYE_X] = EYE_CIRCLE_CENTRE.x + EYE_CIRCLE_RADIUS_LDU * Math.cos(turn);
+    views[view + VIEW_EYE_Y] = LOWEST_EYE_LDU + (HIGHEST_EYE_LDU - LOWEST_EYE_LDU) * zoom;
+    views[view + VIEW_EYE_Z] = EYE_CIRCLE_CENTRE.z + EYE_CIRCLE_RADIUS_LDU * Math.sin(turn);
+    views[view + VIEW_AT_X] = EYE_CIRCLE_CENTRE.x + TARGET_DRIFT_LDU * Math.sin(turn);
+    views[view + VIEW_AT_Y] = TARGET_HEIGHT_LDU;
+    views[view + VIEW_AT_Z] = EYE_CIRCLE_CENTRE.z;
     views[view + VIEW_PLAN_HALF_HEIGHT] = PERSPECTIVE_VIEW;
   }
   return views;
 }
 
-function orbitWindows(shadows: boolean): ReadonlyArray<Allocation> {
-  const backend = shadowedTown(shadows);
+function orbitFrames(): () => void {
+  const backend = shadowedTown();
   const stats = frameStats();
   const views = orbitViews();
   const shown = new Float64Array(VIEW_FLOATS);
   let step = 0;
-  const orbitWindow = (): void => {
-    for (let frame = 0; frame < FRAMES_PER_WINDOW; frame++) {
-      const view = (step % ORBIT_STEPS) * VIEW_FLOATS;
-      for (let i = 0; i < VIEW_FLOATS; i++) shown[i] = views[view + i] ?? 0;
-      backend.setView(shown);
-      backend.renderFrame(stats);
-      step++;
-    }
+  return () => {
+    const view = step * VIEW_FLOATS;
+    for (let i = 0; i < VIEW_FLOATS; i++) shown[i] = views[view + i] ?? 0;
+    backend.setView(shown);
+    backend.renderFrame(stats);
+    step = step + 1 === ORBIT_STEPS ? 0 : step + 1;
   };
-  for (let window = 0; window < WARM_WINDOWS; window++) orbitWindow();
-  const windows: Allocation[] = [];
-  for (let window = 0; window < MEASURED_WINDOWS; window++) windows.push(allocatedBy(orbitWindow));
-  return windows;
 }
 
-function nothing(): void {}
+it(
+  "orbits, zooms and pans the 3D view with shadows on, its eye at fractional LDU inside the render origin's chunk, re-aiming the sun as the view leaves its shadow fit, without allocating a byte, young or old, in any window of frames, even when V8 inlines nothing",
+  () => {
+    const windows = allocationWindows(orbitFrames(), {
+      windowCalls: ORBIT_STEPS * ORBITS_A_WINDOW,
+      warmWindows: WARM_WINDOWS,
+      windows: MEASURED_WINDOWS,
+    });
 
-function probeOwnBytes(): number {
-  const bytes: number[] = [];
-  for (let window = 0; window < EMPTY_WINDOWS; window++) bytes.push(allocatedBy(nothing).bytes);
-  return median(bytes);
-}
-
-function collectionsIn(windows: ReadonlyArray<Allocation>): number {
-  return windows.reduce((sum, window) => sum + window.collections, 0);
-}
-
-it("orbits, zooms and pans the 3D view with shadows on, refitting the shadow map as the view leaves its fit, for no more bytes a frame than with shadows off, even when V8 inlines nothing", () => {
-  const probe = probeOwnBytes();
-  const off = orbitWindows(false);
-  const on = orbitWindows(true);
-  const perFrame = (windows: ReadonlyArray<Allocation>) =>
-    (median(windows.map((window) => window.bytes)) - probe) / FRAMES_PER_WINDOW;
-
-  expect({
-    bytesPerFrameOverShadowsOff: Math.abs(Math.round(perFrame(on) - perFrame(off))),
-    collections: collectionsIn(on) + collectionsIn(off),
-  }).toEqual({ bytesPerFrameOverShadowsOff: 0, collections: 0 });
-}, 300_000);
+    expect(windows).toEqual(Array.from({ length: MEASURED_WINDOWS }, () => NOTHING_ALLOCATED));
+  },
+  ORBIT_MEASUREMENT_TIMEOUT_MS,
+);

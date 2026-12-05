@@ -29,6 +29,7 @@ import {
   Scene,
   SRGBColorSpace,
   Vector3,
+  WebGLCoordinateSystem,
   WebGPURenderer,
   type AnimationClip,
   type BufferGeometry,
@@ -986,6 +987,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly shadowProjection = new Float64Array(MATRIX4_FLOATS);
   private readonly sunAim = new Float64Array(SUN_AIM_FLOATS);
   private sunAimed = false;
+  private sunPlacementDue = false;
   private readonly orthographic = new OrthographicCamera(
     -1,
     1,
@@ -1197,6 +1199,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private refreshShadows(): void {
     this.fitShadows();
+    this.placeSun();
     if (!this.shadowStale || !this.sun.castShadow) return;
     this.sun.shadow.needsUpdate = true;
     this.shadowStale = false;
@@ -1313,15 +1316,44 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     camera.top = top + widening;
     camera.near = Math.max(1, near - SHADOW_DEPTH_MARGIN_LDU);
     camera.far = far + SHADOW_DEPTH_MARGIN_LDU;
-    writeOrthographicProjection(camera, this.shadowProjection);
+    const doubleZoom = 2 * camera.zoom;
+    const halfWidth = (camera.right - camera.left) / doubleZoom;
+    const halfHeight = (camera.top - camera.bottom) / doubleZoom;
+    const centreX = (camera.right + camera.left) / 2;
+    const centreY = (camera.top + camera.bottom) / 2;
+    const projectedLeft = centreX - halfWidth;
+    const projectedRight = centreX + halfWidth;
+    const projectedTop = centreY + halfHeight;
+    const projectedBottom = centreY - halfHeight;
+    const depthRange = camera.far - camera.near;
+    const projection = this.shadowProjection;
+    projection.fill(0);
+    projection[0] = 2 / (projectedRight - projectedLeft);
+    projection[5] = 2 / (projectedTop - projectedBottom);
+    if (camera.reversedDepth) {
+      projection[10] = 1 / depthRange;
+      projection[14] = camera.far / depthRange;
+    } else if (camera.coordinateSystem === WebGLCoordinateSystem) {
+      projection[10] = -2 / depthRange;
+      projection[14] = -(camera.far + camera.near) / depthRange;
+    } else {
+      projection[10] = -1 / depthRange;
+      projection[14] = -camera.near / depthRange;
+    }
+    projection[12] = -(projectedRight + projectedLeft) / (projectedRight - projectedLeft);
+    projection[13] = -(projectedTop + projectedBottom) / (projectedTop - projectedBottom);
+    projection[15] = 1;
+    camera.projectionMatrix.fromArray(projection);
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
     const texelLdu = span / SHADOW_MAP_SIZE;
     shadow.normalBias = texelLdu * SHADOW_NORMAL_BIAS_TEXELS;
-    shadow.bias = -SHADOW_BIAS_LDU / (camera.far - camera.near);
-    this.placeSun();
+    shadow.bias = -SHADOW_BIAS_LDU / depthRange;
+    this.sunPlacementDue = true;
   }
 
   private placeSun(): void {
-    if (!this.sunAimed) return;
+    if (!this.sunPlacementDue || !this.sunAimed) return;
+    this.sunPlacementDue = false;
     const aim = this.sunAim;
     const sun = this.sun;
     const target = sun.target.position;
@@ -2731,6 +2763,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.guides.place(this.renderOriginX, this.renderOriginZ);
     this.noteShapes.place(this.renderOriginX, this.renderOriginZ);
     this.plan.place(this.renderOriginX, this.renderOriginZ);
+    this.sunPlacementDue = true;
     this.placeSun();
     if (this.rebases.length === REBASE_LOG_LIMIT) this.rebases.shift();
     this.rebaseCount++;
