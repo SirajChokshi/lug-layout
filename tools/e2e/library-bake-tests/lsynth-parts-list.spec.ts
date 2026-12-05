@@ -45,11 +45,14 @@ test("lists 4557-1's LSynth string and a user's own LSynth hose once each as hav
   }
   await editor.chooseMode("plan");
   const bom = page.getByRole("region", { name: "Parts list" });
-  await bom.getByRole("button", { name: "Build parts list" }).click();
+  await expect(bom).toHaveAttribute("data-parts-list", "current");
   await expect(bom.locator("dl")).toHaveCount(1);
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    bom.locator(".bom-downloads").first().getByRole("button", { name: "Plain CSV" }).click(),
+    bom
+      .getByRole("group", { name: "Whole list" })
+      .getByRole("button", { name: "Spreadsheet (.csv)" })
+      .click(),
   ]);
   const rows = (await readFile(await download.path(), "utf8")).split(CSV_ROW);
   const shown = async (selector: string): Promise<ReadonlyArray<string>> =>
@@ -59,7 +62,7 @@ test("lists 4557-1's LSynth string and a user's own LSynth hose once each as hav
     headings: await shown(".shopping-group h3"),
     myModels: (await shown(".shopping-line")).map((line) => line.split("\n")),
     partsAndLines: await bom
-      .locator("dl > div", { hasText: "Parts (lines)" })
+      .locator("dl > div", { hasText: "Parts placed" })
       .locator("dd")
       .innerText(),
     hosesAndStrings: await shown('[data-kind="lsynth"] li'),
@@ -72,7 +75,7 @@ test("lists 4557-1's LSynth string and a user's own LSynth hose once each as hav
       ["4557-1 Freight Loading Station (1999)", "251 parts each", "× 1"],
       ["my-fuel-pump.ldr", "5 parts each", "× 2"],
     ],
-    partsAndLines: "261 (109)",
+    partsAndLines: "261 in 109 part and colour lines",
     hosesAndStrings: [
       "1× Short Straight String Segment · Black · 4557-1 · 89 segments not counted",
       "2× HOSE_FLEXIBLE_8.5L · Black · my-fuel-pump.ldr · 100 segments not counted",
