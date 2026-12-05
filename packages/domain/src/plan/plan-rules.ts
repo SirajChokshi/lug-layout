@@ -127,6 +127,11 @@ export type KeepsConnections = (dxLdu: number, dzLdu: number) => boolean;
 
 export type ConnectionCheck = (key: PlacementKey, dxLdu: number, dzLdu: number) => boolean;
 
+export interface PlanItemRef {
+  readonly list: "rooms" | "tables" | "obstacles" | "aisles";
+  readonly id: string;
+}
+
 export interface IssueGroup {
   readonly id: string;
   readonly label: string;
@@ -138,6 +143,7 @@ export interface PlanIssue {
   readonly severity: IssueSeverity;
   readonly placements: ReadonlyArray<PlacementKey>;
   readonly message: string;
+  readonly item?: PlanItemRef;
   readonly group?: IssueGroup;
   readonly overhangMm: number;
   readonly nearestTableMm: number;
@@ -213,6 +219,10 @@ function rectProblem(rect: MmRect): string | null {
   return null;
 }
 
+function itemIssue(item: PlanItemRef, message: string): PlanIssue {
+  return { ...issue("footprint", [], message), item };
+}
+
 function footprintIssues(region: PlanRegion): PlanIssue[] {
   const { footprint } = region;
   const floor = floorRects(region);
@@ -234,57 +244,65 @@ function footprintIssues(region: PlanRegion): PlanIssue[] {
   }
   footprint.rooms.forEach((room) => {
     const problem = rectProblem(room.rect);
-    if (problem) issues.push(issue("footprint", [], `Room "${room.name}" ${problem}.`));
+    if (problem) {
+      issues.push(itemIssue({ list: "rooms", id: room.id }, `Room "${room.name}" ${problem}.`));
+    }
   });
   const datum = footprint.tables[0];
   footprint.tables.forEach((table, i) => {
+    const ofTable = { list: "tables", id: table.id } as const;
     const problem = rectProblem(table.rect);
-    if (problem) issues.push(issue("footprint", [], `Table "${table.name}" ${problem}.`));
+    if (problem) issues.push(itemIssue(ofTable, `Table "${table.name}" ${problem}.`));
     if (!isWholeMm(table.heightMm) || table.heightMm <= 0) {
-      issues.push(issue("footprint", [], `Table "${table.name}" needs a height in whole mm.`));
+      issues.push(itemIssue(ofTable, `Table "${table.name}" needs a height in whole mm.`));
     }
     const surface = mmRectInWorld(region, table.rect);
     if (!fitsExactly(surface, floor, 0)) {
-      issues.push(issue("footprint", [], `Table "${table.name}" is not inside the room.`));
+      issues.push(itemIssue(ofTable, `Table "${table.name}" is not inside the room.`));
     }
     if (datum && table.heightMm !== datum.heightMm) {
       issues.push(
-        issue(
-          "footprint",
-          [],
+        itemIssue(
+          ofTable,
           `Table "${table.name}" is ${table.heightMm} mm high, but "${datum.name}" sets the layout at ${datum.heightMm} mm; layouts are flat.`,
         ),
       );
     }
     footprint.tables.slice(i + 1).forEach((other) => {
       if (rectsOverlap(surface, mmRectInWorld(region, other.rect))) {
-        issues.push(issue("footprint", [], `Tables "${table.name}" and "${other.name}" overlap.`));
+        issues.push(itemIssue(ofTable, `Tables "${table.name}" and "${other.name}" overlap.`));
       }
     });
     blocking.forEach((obstacle) => {
       if (rectsOverlap(surface, mmRectInWorld(region, obstacle.rect))) {
         issues.push(
-          issue("footprint", [], `Table "${table.name}" overlaps obstacle "${obstacle.name}".`),
+          itemIssue(ofTable, `Table "${table.name}" overlaps obstacle "${obstacle.name}".`),
         );
       }
     });
     footprint.aisles.forEach((aisle) => {
       if (rectsOverlap(surface, mmRectInWorld(region, aisle.rect))) {
-        issues.push(
-          issue("footprint", [], `Table "${table.name}" stands in aisle "${aisle.name}".`),
-        );
+        issues.push(itemIssue(ofTable, `Table "${table.name}" stands in aisle "${aisle.name}".`));
       }
     });
   });
   footprint.obstacles.forEach((obstacle) => {
     const problem = rectProblem(obstacle.rect);
-    if (problem) issues.push(issue("footprint", [], `Obstacle "${obstacle.name}" ${problem}.`));
+    if (problem) {
+      issues.push(
+        itemIssue(
+          { list: "obstacles", id: obstacle.id },
+          `Obstacle "${obstacle.name}" ${problem}.`,
+        ),
+      );
+    }
   });
   footprint.aisles.forEach((aisle) => {
+    const ofAisle = { list: "aisles", id: aisle.id } as const;
     const problem = rectProblem(aisle.rect);
-    if (problem) issues.push(issue("footprint", [], `Aisle "${aisle.name}" ${problem}.`));
+    if (problem) issues.push(itemIssue(ofAisle, `Aisle "${aisle.name}" ${problem}.`));
     else if (!fitsExactly(mmRectInWorld(region, aisle.rect), floor, 0)) {
-      issues.push(issue("footprint", [], `Aisle "${aisle.name}" is not inside the room.`));
+      issues.push(itemIssue(ofAisle, `Aisle "${aisle.name}" is not inside the room.`));
     }
   });
   return issues;
