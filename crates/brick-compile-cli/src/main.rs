@@ -168,6 +168,7 @@ fn cover_json(cover: &ModelCover) -> Value {
             "bottomY": cells.bottom_y,
             "footprint": cells.footprint,
             "flat": cells.flat,
+            "unenclosed": cells.unenclosed,
             "columnBottom": cells.column_bottom,
             "columnTop": cells.column_top,
             "footing": { "instance": cells.footing.instance, "cell": cells.footing.cell },

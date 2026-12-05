@@ -495,6 +495,7 @@ export const ModelFileCells = v.pipe(
     bottomY: Finite,
     footprint: v.array(Count),
     flat: v.array(Count),
+    unenclosed: v.optional(v.array(Count), []),
     columnBottom: v.array(ColumnPlates),
     columnTop: v.array(ColumnPlates),
     footing: InstanceFooting,
@@ -503,6 +504,10 @@ export const ModelFileCells = v.pipe(
   v.check(
     ({ size, footprint, flat }) => [...footprint, ...flat].every((cell) => cell < cellCount(size)),
     "a footprint cell lies outside the cell grid",
+  ),
+  v.check(
+    ({ footprint, unenclosed }) => unenclosed.every((cell) => footprint.includes(cell)),
+    "an unenclosed cell is not a footprint cell",
   ),
   v.check(
     ({ size, columnBottom, columnTop }) =>

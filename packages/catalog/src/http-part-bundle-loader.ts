@@ -129,6 +129,7 @@ function modelCells(cells: ModelFile["cover"]["cells"], label: string): ModelCel
     restY: cells.bottomY,
     footprint: Uint32Array.from(cells.footprint),
     flat: Uint32Array.from(cells.flat),
+    unenclosed: Uint32Array.from(cells.unenclosed),
     columnBottom: Int16Array.from(cells.columnBottom),
     columnTop: Int16Array.from(cells.columnTop),
     footing: {

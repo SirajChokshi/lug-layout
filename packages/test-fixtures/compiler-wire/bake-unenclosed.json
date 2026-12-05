@@ -1,0 +1,68 @@
+{
+  "reply": {
+    "blobs": {
+      "columnBottom": [96,12],
+      "columnTop": [108,12],
+      "flat": [84,0],
+      "footingCell": [144,24],
+      "footingInstance": [120,24],
+      "footprint": [60,24],
+      "partBoxes": [264,288],
+      "partCell": [168,48],
+      "partInstance": [216,48],
+      "unenclosed": [84,12],
+      "visibleBits": [552,4]
+    },
+    "cover": {
+      "cells": {"bottomY":-120.0,"origin":[-60.0,-10.0],"size":[6,1]},
+      "coveredStuds": 6,
+      "keptOpenBelow": 0,
+      "studs": 12
+    },
+    "glyph": [0,60],
+    "instances": 2,
+    "lattice": {
+      "aabb": {"max":[60.0,8.0,10.0],"min":[-60.0,-120.0,-10.0]},
+      "phase": [10,0],
+      "phaseLayerAgreeing": 6,
+      "phaseLayerStuds": 6,
+      "phaseLayerY": 0.0
+    },
+    "phases": {"compileMs":0.0,"coverMs":0.0,"decodeMs":0.0,"latticeMs":0.0,"vehiclesMs":0.0},
+    "recordedParts": 0,
+    "resumedParts": 0,
+    "status": "baked"
+  },
+  "request": {
+    "library": {
+      "absent": ["parts/stud3.dat","stud3.dat"],
+      "files": [{"bytes":[1856,710],"path":"p/stud3.dat"}],
+      "key": "compiler-wire-corpus"
+    },
+    "request": {
+      "glyph": true,
+      "op": "bake",
+      "studPrimitives": ["stud.dat","stud2.dat","stud2a.dat","stud9.dat","stud10.dat","stud15.dat"],
+      "tableDepthLdu": 4.0,
+      "translucentColors": [36,47],
+      "unofficialAllowlist": [],
+      "vehicles": null
+    },
+    "segments": {
+      "drawn": [189,2],
+      "faceCaps": [785,41],
+      "faceDirections": [703,41],
+      "faceGenders": [744,41],
+      "faceGroups": [867,124],
+      "faceParts": [191,8],
+      "faceSectionCodes": [1159,41],
+      "faceSectionLengths": [1528,328],
+      "faceSectionSizes": [1200,328],
+      "faceSectionStarts": [991,168],
+      "faceSixteenths": [211,492],
+      "faceSlides": [826,41],
+      "faceStarts": [199,12],
+      "source": [0,189]
+    }
+  }
+}

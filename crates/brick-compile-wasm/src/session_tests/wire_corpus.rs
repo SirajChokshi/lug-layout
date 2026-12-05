@@ -907,6 +907,12 @@ const A_WAGON_ON_ONE_BOGIE: &str = "0 Custom wagon on one bogie and a pair of fi
 1 0 -80 -71 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
 ";
 
+const MY_WALL_ON_OPEN_STUDS: &str =
+    "0 Custom 1 x 6 x 5 wall turned half round, capped with a 1 x 6 plate, standing on its open studs' anti-studs
+1 4 0 0 0 -1 0 0 0 1 0 0 0 -1 3754.dat
+1 15 0 -8 0 -1 0 0 0 1 0 0 0 -1 3666.dat
+";
+
 fn bake_outcome(corpus: &mut Corpus, inputs: &Inputs, name: &str, model: &str, vehicles: bool) {
     let mut request = bake_request(inputs, vehicles);
     request["glyph"] = json!(true);
@@ -941,6 +947,13 @@ fn bake_outcomes(corpus: &mut Corpus, inputs: &Inputs) {
         inputs,
         "bake-lattice-issue",
         PLATES_HALF_A_STUD_APART,
+        false,
+    );
+    bake_outcome(
+        corpus,
+        inputs,
+        "bake-unenclosed",
+        MY_WALL_ON_OPEN_STUDS,
         false,
     );
     bake_outcome(

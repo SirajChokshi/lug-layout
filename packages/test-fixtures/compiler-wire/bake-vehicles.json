@@ -11,6 +11,7 @@
       "partBoxes": [16171,29712],
       "partCell": [6267,4952],
       "partInstance": [11219,4952],
+      "unenclosed": [4707,0],
       "vehicleBody": [45991,364],
       "visibleBits": [45883,108]
     },

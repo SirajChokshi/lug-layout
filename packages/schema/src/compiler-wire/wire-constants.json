@@ -1,5 +1,5 @@
 {
-  "protocol": { "version": 1 },
+  "protocol": { "version": 2 },
   "frame": { "headerLengthBytes": 4 },
   "gender": { "male": 0, "female": 1 },
   "source": { "shadow": 1, "primitive": 2, "inferred": 4, "patch": 8 },
@@ -43,6 +43,7 @@
     "visibleBits": "visibleBits",
     "footprint": "footprint",
     "flat": "flat",
+    "unenclosed": "unenclosed",
     "columnBottom": "columnBottom",
     "columnTop": "columnTop",
     "footingInstance": "footingInstance",

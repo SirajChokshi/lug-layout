@@ -899,6 +899,7 @@ fn put_cover(body: &mut Body, cover: &ModelCover) -> Result<(), String> {
     if let Some(cells) = &cover.cells {
         body.blob(wire::blob::FOOTPRINT, &u32_indices(&cells.footprint)?);
         body.blob(wire::blob::FLAT, &u32_indices(&cells.flat)?);
+        body.blob(wire::blob::UNENCLOSED, &u32_indices(&cells.unenclosed)?);
         body.blob(wire::blob::COLUMN_BOTTOM, &plates(&cells.column_bottom)?);
         body.blob(wire::blob::COLUMN_TOP, &plates(&cells.column_top)?);
         body.blob(

@@ -268,6 +268,13 @@ struct Enclosure {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Seat {
+    kind: CoverKind,
+    enclosed: bool,
+    instance: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AboveTheAxis {
     Closed,
     OpenNarrowerThanTheStud,
@@ -399,6 +406,7 @@ pub struct ModelCells {
     pub bottom_y: f64,
     pub footprint: Vec<usize>,
     pub flat: Vec<usize>,
+    pub unenclosed: Vec<usize>,
     pub column_bottom: Vec<i32>,
     pub column_top: Vec<i32>,
     pub footing: InstanceFooting,
@@ -781,7 +789,7 @@ impl Coverers<'_, '_> {
         stud: &StudFrame,
         probes: &[Vec3; 5],
         above: AboveTheAxis,
-    ) -> Option<CoverKind> {
+    ) -> Option<Enclosure> {
         let model = self.model;
         let placed = model.placed[instance].as_ref()?;
         if dot(stud.up, placed.up) < UPRIGHT_COSINE {
@@ -801,7 +809,7 @@ impl Coverers<'_, '_> {
                 return None;
             }
             if on_the_axis {
-                centre = Some(enclosure.kind);
+                centre = Some(enclosure);
             }
         }
         centre
@@ -813,22 +821,26 @@ impl Coverers<'_, '_> {
         self.model.index.containing(stud.base, &mut nearby);
         let found = nearby.iter().filter(|&&i| Some(i) != owner).find_map(|&i| {
             self.cover_by(i, &stud, &probes, AboveTheAxis::Closed)
-                .map(|kind| (kind, i))
+                .map(|centre| (centre.kind, i))
         });
         self.nearby = nearby;
         found
     }
 
-    fn seats(&mut self, stud: StudFrame, seated: &mut Vec<(CoverKind, usize)>) {
+    fn seats(&mut self, stud: StudFrame, seated: &mut Vec<Seat>) {
         seated.clear();
         let probes = stud.probes(self.stud);
         let mut nearby = std::mem::take(&mut self.nearby);
         self.model.index.containing(stud.base, &mut nearby);
         for &i in &nearby {
-            if let Some(kind) =
+            if let Some(centre) =
                 self.cover_by(i, &stud, &probes, AboveTheAxis::OpenNarrowerThanTheStud)
             {
-                seated.push((kind, i));
+                seated.push(Seat {
+                    kind: centre.kind,
+                    enclosed: centre.closed_above,
+                    instance: i,
+                });
             }
         }
         self.nearby = nearby;
@@ -1236,6 +1248,7 @@ fn model_cells(
         mut top,
         mut footprint,
         mut flat,
+        mut unenclosed,
     } = CellColumns::reserve(cell_span((first_x, last_x)), cell_span((first_z, last_z)))?;
     let origin = [
         phase_x - HALF_STUD_LDU + STUD_LDU * first_x as f64,
@@ -1250,15 +1263,16 @@ fn model_cells(
             let cell = j * width + i;
             let base = [centre(0, i), underside_y, centre(1, j)];
             coverers.seats(StudFrame::upright_at(base), &mut seated);
-            match seated.first() {
-                None => {}
-                Some((CoverKind::AntiStud, _)) => footprint.push(cell),
-                Some((CoverKind::Flat, _)) => {
-                    footprint.push(cell);
+            if let Some(first) = seated.first() {
+                footprint.push(cell);
+                if first.kind == CoverKind::Flat {
                     flat.push(cell);
                 }
+                if seated.iter().all(|seat| !seat.enclosed) {
+                    unenclosed.push(cell);
+                }
             }
-            seats.extend(seated.iter().map(|&(_, instance)| (instance, cell)));
+            seats.extend(seated.iter().map(|seat| (seat.instance, cell)));
         }
     }
     seats.sort_unstable();
@@ -1311,6 +1325,7 @@ fn model_cells(
         bottom_y,
         footprint,
         flat,
+        unenclosed,
         column_bottom: bottom,
         column_top: top,
         footing,
@@ -2109,25 +2124,26 @@ mod tests {
     ) {
         let identity = Affine::IDENTITY;
         let alone = [(0, OPAQUE, identity)];
-        let footprint = |half_opening: f64| {
-            cover_of(
+        let seated = |half_opening: f64| {
+            let cells = cover_of(
                 &[hollow_with_an_opening_above(half_opening)],
                 &alone,
                 &[],
                 Some(CellLattice::phased([0, 0], 0.0)),
             )
             .cells
-            .expect("a phase gives cells")
-            .footprint
+            .expect("a phase gives cells");
+            (cells.footprint, cells.unenclosed)
         };
-        assert_eq!(footprint(0.0), [0], "closed above");
+        assert_eq!(seated(0.0), (vec![0], vec![]), "closed above");
         assert_eq!(
-            footprint(4.0),
-            [0],
-            "an opening narrower than the rim probes, like an open stud's hole"
+            seated(4.0),
+            (vec![0], vec![0]),
+            "an opening narrower than the rim probes, like an open stud's hole, seats the stud but leaves the cell unenclosed"
         );
-        assert!(
-            footprint(8.0).is_empty(),
+        assert_eq!(
+            seated(8.0),
+            (vec![], vec![]),
             "an opening the rim probes see out of frees the stud"
         );
 

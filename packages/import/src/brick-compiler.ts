@@ -304,6 +304,7 @@ function bakedModel(header: CompilerBaked, body: Uint8Array): BakedModel {
             restY: cells.bottomY,
             footprint: new Uint32Array(bytesOf(body, blobs, BLOB.footprint)),
             flat: new Uint32Array(bytesOf(body, blobs, BLOB.flat)),
+            unenclosed: new Uint32Array(bytesOf(body, blobs, BLOB.unenclosed)),
             columnBottom: new Int16Array(bytesOf(body, blobs, BLOB.columnBottom)),
             columnTop: new Int16Array(bytesOf(body, blobs, BLOB.columnTop)),
             footing: {

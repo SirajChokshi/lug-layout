@@ -132,6 +132,7 @@ export interface ModelCells {
   readonly restY: number;
   readonly footprint: Uint32Array;
   readonly flat: Uint32Array;
+  readonly unenclosed: Uint32Array;
   readonly columnBottom: Int16Array;
   readonly columnTop: Int16Array;
   readonly footing: InstanceFooting;

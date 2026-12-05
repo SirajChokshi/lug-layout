@@ -105,6 +105,7 @@ export type PlacementModel = Omit<PartModel, "studCover"> & {
 export const FOOTPRINT_NONE = 0;
 export const FOOTPRINT_ANTI_STUD = 1;
 export const FOOTPRINT_FLAT = 2;
+export const FOOTPRINT_UNENCLOSED = 3;
 
 function instanceBoxes(
   instances: ChunkPartInstances,
@@ -257,6 +258,7 @@ function modelCells(cells: ModelCells, shift: Vec3, label: string): PlaceableCel
   const footprint = new Uint8Array(cells.width * cells.depth);
   for (const cell of cells.footprint) footprint[cell] = FOOTPRINT_ANTI_STUD;
   for (const cell of cells.flat) footprint[cell] = FOOTPRINT_FLAT;
+  for (const cell of cells.unenclosed) footprint[cell] = FOOTPRINT_UNENCLOSED;
   const columnBottom = new Int16Array(cells.columnBottom.length);
   const columnTop = new Int16Array(cells.columnTop.length);
   let heightPlates = 0;
@@ -323,13 +325,17 @@ interface PlanBounds {
   readonly maxZ: number;
 }
 
-function footprintBounds(cells: ModelCells): PlanBounds | null {
-  if (cells.footprint.length === 0) return null;
+function enclosedFootprintBounds(cells: ModelCells): PlanBounds | null {
   let minI = Number.POSITIVE_INFINITY;
   let maxI = Number.NEGATIVE_INFINITY;
   let minJ = Number.POSITIVE_INFINITY;
   let maxJ = Number.NEGATIVE_INFINITY;
+  let unenclosed = 0;
   for (const cell of cells.footprint) {
+    while (unenclosed < cells.unenclosed.length && (cells.unenclosed[unenclosed] ?? 0) < cell) {
+      unenclosed++;
+    }
+    if (cells.unenclosed[unenclosed] === cell) continue;
     const i = cell % cells.width;
     const j = Math.floor(cell / cells.width);
     minI = Math.min(minI, i);
@@ -337,6 +343,7 @@ function footprintBounds(cells: ModelCells): PlanBounds | null {
     minJ = Math.min(minJ, j);
     maxJ = Math.max(maxJ, j);
   }
+  if (minI > maxI) return null;
   return {
     minX: cells.originX + minI * STUD_LDU,
     maxX: cells.originX + (maxI + 1) * STUD_LDU,
@@ -611,7 +618,7 @@ export function modelFrameShift(
 ): Vec3 {
   const shiftX = phaseShift(lattice.phaseX);
   const shiftZ = phaseShift(lattice.phaseZ);
-  const plan = footprintBounds(cells) ?? {
+  const plan = enclosedFootprintBounds(cells) ?? {
     minX: lattice.aabbMin[0],
     maxX: lattice.aabbMax[0],
     minZ: lattice.aabbMin[2],

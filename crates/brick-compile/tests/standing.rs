@@ -521,6 +521,14 @@ fn a_receptor_frame_refused_by_a_part_drawn_into_the_studs_reports_each_stud_tha
     }
 }
 
+const MY_CAPPED_WALL_TURNED: &str =
+    "0 My 1 x 6 x 5 wall turned half round, capped with a 1 x 6 plate
+0 Name: my-capped-wall-turned.ldr
+0 Author: lug-layout tests
+1 4 0 0 0 -1 0 0 0 1 0 0 0 -1 3754.dat
+1 15 0 -8 0 -1 0 0 0 1 0 0 0 -1 3666.dat
+";
+
 const MY_TWO_BRICK_PIER: &str = "0 My pier of two 1 x 2 x 5 bricks under a 2 x 2 plate
 0 Name: my-two-brick-pier.ldr
 0 Author: lug-layout tests
@@ -530,14 +538,27 @@ const MY_TWO_BRICK_PIER: &str = "0 My pier of two 1 x 2 x 5 bricks under a 2 x 2
 ";
 
 #[test]
-fn tall_bricks_whose_anti_studs_open_through_their_studs_stand_on_every_anti_stud_and_nothing_else()
-{
+fn tall_bricks_whose_anti_studs_open_through_their_studs_stand_on_every_anti_stud_and_leave_those_under_open_studs_unenclosed(
+) {
     let bench = Bench::new();
-    let models = ["2453.dat", "2453a.dat", "2454.dat", "3754.dat", "3755.dat"]
-        .map(|part| (part, one(part)))
-        .into_iter()
-        .chain([("my two-brick pier", MY_TWO_BRICK_PIER.to_string())]);
-    for (model, text) in models {
+    let models = [
+        ("2453.dat", one("2453.dat"), vec![0]),
+        ("2453a.dat", one("2453a.dat"), vec![0]),
+        ("2454.dat", one("2454.dat"), vec![0, 1]),
+        ("3754.dat", one("3754.dat"), vec![1, 3, 5]),
+        ("3755.dat", one("3755.dat"), vec![0, 2]),
+        (
+            "my two-brick pier",
+            MY_TWO_BRICK_PIER.to_string(),
+            vec![0, 1, 2, 3],
+        ),
+        (
+            "my capped wall, turned",
+            MY_CAPPED_WALL_TURNED.to_string(),
+            vec![0, 2, 4],
+        ),
+    ];
+    for (model, text, under_open_studs) in models {
         let StandingCells { cells, stands_on } = bench.standing_cells(&text);
         assert!(
             !stands_on.is_empty(),
@@ -558,5 +579,9 @@ fn tall_bricks_whose_anti_studs_open_through_their_studs_stand_on_every_anti_stu
             "{model}: each part stands on its own anti-studs"
         );
         assert!(cells.flat.is_empty(), "{model}: hollow undersides");
+        assert_eq!(
+            cells.unenclosed, under_open_studs,
+            "{model}: no part encloses the cells under its open studs on every ray"
+        );
     }
 }
