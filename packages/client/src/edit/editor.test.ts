@@ -99,10 +99,12 @@ import type { Decoded } from "@brr/schema/decode";
 import type { PlanArchive } from "@brr/schema/plan";
 import {
   BASE_LAYER_ID,
+  CREDITS_FILE,
   noteShardEntry,
   noteShards,
   shardEntry,
   shardName,
+  worldArchiveFiles,
   worldHeader,
   worldManifest,
   type ConsistRecordV1,
@@ -116,6 +118,7 @@ import {
   type WorldManifestV2,
   type WorldShardV2,
 } from "@brr/schema/world";
+import { STARTER_SHELF_FILE, starterFilePath } from "@brr/schema/starters";
 import {
   WORLD_LOCKS,
   INDEXED_DB,
@@ -182,12 +185,16 @@ import {
   SMART_TRACK_STORE,
   SNAP_SHAPES,
   SPARSE_CONNECTOR_FINDER,
+  STARTER_FILES,
+  STARTER_WORLDS,
   TABLE_GROUND,
   TRACK_BRUSH_STORE,
   TRAIN_PLAY,
   WORLD_SESSION,
 } from "../tokens.ts";
 import type { GroundView, ITableGround } from "../ground/table-ground.ts";
+import type { IStarterFiles } from "../starters/starter-files.ts";
+import type { IStarterWorlds } from "../starters/starter-worlds.ts";
 import { MemoryOverrideStore } from "../running-gear/memory-override-store.test-support.ts";
 import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
 import {
@@ -18466,6 +18473,130 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
   expect(pdfPack.fileName).toBe("World-1.plan-1.sheets.pdf");
   expect(pdfPack.pages).toBe(separately.reduce((sum, count) => sum + count, 0));
 }, 120_000);
+
+function storedSheetsWith(name: string) {
+  return [{ name: "Main plan" }, { name: "Table plan" }, { name }];
+}
+
+const AWAY_STARTER = "away";
+
+class ShelvedStarterFiles implements IStarterFiles {
+  private files: ReadonlyMap<string, Uint8Array> = new Map();
+
+  shelve(world: string, files: ReadonlyArray<{ readonly name: string; readonly text: string }>) {
+    const encoder = new TextEncoder();
+    const shelf = { starters: [{ world, summary: "An empty world to leave a plan for." }] };
+    this.files = new Map([
+      [STARTER_SHELF_FILE, encoder.encode(JSON.stringify(shelf))],
+      ...files
+        .filter((file) => file.name !== CREDITS_FILE)
+        .map((file): [string, Uint8Array] => [
+          starterFilePath(world, file.name),
+          encoder.encode(file.text),
+        ]),
+    ]);
+  }
+
+  paths(): ReadonlyArray<string> {
+    return [...this.files.keys()];
+  }
+
+  async read(path: string): Promise<Uint8Array> {
+    const bytes = this.files.get(path);
+    if (!bytes) throw new Error(`no starter file ${path}`);
+    return bytes;
+  }
+}
+
+interface LeavingFrom {
+  readonly editor: IEditor;
+  readonly starters: IStarterWorlds;
+  readonly away: string;
+  readonly archive: Uint8Array;
+}
+
+const LEAVING_A_WORLD: ReadonlyArray<readonly [string, (from: LeavingFrom) => Promise<boolean>]> = [
+  ["New world", ({ editor }) => editor.newWorld("Other")],
+  ["Open", ({ editor, away }) => editor.openWorld(away)],
+  ["Import", ({ editor, archive }) => editor.importWorld(archive)],
+  [
+    "opening a starter",
+    async ({ starters }) => {
+      starters.show();
+      await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+      return starters.open(AWAY_STARTER);
+    },
+  ],
+];
+
+it.each(LEAVING_A_WORLD)(
+  "keeps a world's print sheet sets when the session leaves it by %s and opens it again, stored and shown",
+  async (_leaving, leave) => {
+    const starterFiles = new ShelvedStarterFiles();
+    const { editor, backend, container } = await startEditor(
+      [USER_BRICK],
+      new BundleDirectoryFetcher(),
+      [USER_BRICK],
+      (bound) => {
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+        bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+        bound.rebind(STARTER_FILES).toConstantValue(starterFiles);
+      },
+    );
+    const plans = container.get(PLAN_SERVICE);
+    const sheetSets = container.get(SHEET_SETS);
+    const session = container.get(WORLD_SESSION);
+    const repository = container.get(WORLD_REPOSITORY);
+    const stored = () => vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const away = editor.snapshot().world?.id ?? "";
+    const archive = (await editor.exportWorld()).bytes;
+    const awayFiles = await repository.readArchive(archive);
+    if (!awayFiles.ok) throw new Error(issueText(awayFiles.issues));
+    starterFiles.shelve(AWAY_STARTER, worldArchiveFiles(awayFiles.value));
+    expect(await editor.newWorld("Yard")).toBe(true);
+    const cottage = await importUserFile(
+      editor,
+      "my-cottage.ldr",
+      new TextEncoder().encode(MY_COTTAGE),
+    );
+    await placer(editor, backend)(cottage, 0, 0);
+    editor.chooseItem(null);
+    const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+    const yardSheet = sheetSets.add(planId);
+    sheetSets.update(planId, yardSheet.id, { name: "Yard sheet" });
+    await stored();
+    const yard = editor.snapshot().world?.id ?? "";
+    const placed = editor.snapshot().world?.placements;
+
+    const left = await leave({ editor, starters: container.get(STARTER_WORLDS), away, archive });
+    const leftTheYard = editor.snapshot().world?.id !== yard;
+    await stored();
+    const afterLeaving = await repository.sheetSets(yard);
+    const reopened = await editor.openWorld(yard);
+    await stored();
+    const afterReopening = await repository.sheetSets(yard);
+    const kept = { plans: { [planId]: storedSheetsWith("Yard sheet") } };
+
+    expect({ placed, left, leftTheYard, reopened, afterLeaving, afterReopening }).toMatchObject({
+      placed: 1,
+      left: true,
+      leftTheYard: true,
+      reopened: true,
+      afterLeaving: kept,
+      afterReopening: kept,
+    });
+    await vi.waitFor(() =>
+      expect(sheetSets.sets(planId).map((set) => set.name)).toEqual([
+        "Main plan",
+        "Table plan",
+        "Yard sheet",
+      ]),
+    );
+  },
+  120_000,
+);
 
 it("re-plans a track drag in flight against the new obstacles when a seat-level import's studs land, and shows it before the pointer moves again", async () => {
   const importer = new GatedModelImporter();
