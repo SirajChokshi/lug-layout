@@ -18536,12 +18536,17 @@ const YARD_SHEETS = ["Main plan", "Table plan", "Yard sheet"];
 
 class LeaseWatch implements IWorldLocks {
   readonly released = new Set<string>();
+  private readonly releaseCounts = new Map<string, number>();
   private next: (() => void) | null = null;
 
   constructor(private readonly locks: IWorldLocks) {}
 
   beforeNextHold(run: () => void): void {
     this.next = run;
+  }
+
+  releasesOf(id: string): number {
+    return this.releaseCounts.get(id) ?? 0;
   }
 
   async hold(id: string): Promise<WorldLease> {
@@ -18555,13 +18560,68 @@ class LeaseWatch implements IWorldLocks {
       whenExclusive: lease.whenExclusive,
       release: () => {
         this.released.add(id);
+        this.releaseCounts.set(id, this.releasesOf(id) + 1);
         lease.release();
       },
     };
   }
 }
 
-async function anotherTab(origin: IDBFactory) {
+class SharedWorldLocks implements IWorldLocks {
+  private readonly holders = new Set<string>();
+  private readonly waiting = new Map<string, Array<() => boolean>>();
+
+  async hold(id: string): Promise<WorldLease> {
+    if (!this.holders.has(id)) {
+      this.holders.add(id);
+      return this.exclusiveLease(id);
+    }
+    let state: "waiting" | "holding" | "gone" = "waiting";
+    let grant: (() => void) | null = null;
+    const whenExclusive = new Promise<void>((resolve) => {
+      grant = resolve;
+    });
+    const queue = this.waiting.get(id) ?? [];
+    queue.push(() => {
+      if (state !== "waiting") return false;
+      state = "holding";
+      grant?.();
+      return true;
+    });
+    this.waiting.set(id, queue);
+    return {
+      exclusive: false,
+      whenExclusive,
+      release: () => {
+        if (state === "holding") this.free(id);
+        state = "gone";
+      },
+    };
+  }
+
+  private exclusiveLease(id: string): WorldLease {
+    let held = true;
+    return {
+      exclusive: true,
+      whenExclusive: Promise.resolve(),
+      release: () => {
+        if (!held) return;
+        held = false;
+        this.free(id);
+      },
+    };
+  }
+
+  private free(id: string): void {
+    const queue = this.waiting.get(id) ?? [];
+    for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+      if (next()) return;
+    }
+    this.holders.delete(id);
+  }
+}
+
+async function anotherTab(origin: IDBFactory, locks: IWorldLocks) {
   const { editor, container } = await startEditor(
     [USER_BRICK],
     new BundleDirectoryFetcher(),
@@ -18571,6 +18631,7 @@ async function anotherTab(origin: IDBFactory) {
         .rebind(MODEL_IMPORTER)
         .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
       bound.rebind(INDEXED_DB).toConstantValue(origin);
+      bound.rebind(WORLD_LOCKS).toConstantValue(locks);
     },
   );
   return { editor, sheetSets: container.get(SHEET_SETS), session: container.get(WORLD_SESSION) };
@@ -18584,7 +18645,7 @@ function sheetNamed(sheetSets: ISheetSets, planId: string, name: string): Promis
   });
 }
 
-async function yardWorldToLeave() {
+async function yardWorldToLeave(shared: IWorldLocks | null = null) {
   const starterFiles = new ShelvedStarterFiles();
   const origin = new IDBFactory();
   const { editor, backend, container } = await startEditor(
@@ -18597,7 +18658,7 @@ async function yardWorldToLeave() {
         .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
       bound.rebind(INDEXED_DB).toConstantValue(origin);
       bound.rebind(STARTER_FILES).toConstantValue(starterFiles);
-      const locks = bound.get(WORLD_LOCKS);
+      const locks = shared ?? bound.get(WORLD_LOCKS);
       bound.rebind(WORLD_LOCKS).toConstantValue(new LeaseWatch(locks));
     },
   );
@@ -18628,8 +18689,10 @@ async function yardWorldToLeave() {
   const id = editor.snapshot().world?.id ?? "";
   return {
     id,
+    away,
     origin,
     editor,
+    backend,
     leases,
     repository,
     settled,
@@ -18643,6 +18706,24 @@ async function yardWorldToLeave() {
       const left = await how({ editor, starters: container.get(STARTER_WORLDS), away, archive });
       await settled();
       return { left, elsewhere: editor.snapshot().world?.id ?? "" };
+    },
+    openDamaged: async (whileOpening: () => Promise<void> | void = () => undefined) => {
+      const read = repository.read.bind(repository);
+      const damaged = vi.spyOn(repository, "read").mockImplementation(async (worldId) => {
+        if (worldId !== away) return read(worldId);
+        await whileOpening();
+        return {
+          ok: false,
+          issues: [{ path: "manifest.json", message: "the stored world is damaged" }],
+        };
+      });
+      try {
+        const opened = await editor.openWorld(away);
+        await settled();
+        return opened;
+      } finally {
+        damaged.mockRestore();
+      }
     },
     reopen: async () => {
       const reopened = await editor.openWorld(id);
@@ -18687,14 +18768,14 @@ it.each(LEAVING_A_WORLD)(
 const RENAMED_WHILE_LEAVING = "Renamed while leaving";
 
 it.each(LEAVING_A_WORLD)(
-  "stores a print sheet set edit made while the session leaves a world by %s, after it lets go of the world's lease and before it shows the next, neither to the world it leaves nor to the next",
+  "stores a print sheet set edit made while the session switches away from a world by %s, before the next world has loaded, to the world shown, whose lease it still holds, and never to the next",
   async (_leaving, leave) => {
     const yard = await yardWorldToLeave();
-    const windows: Array<{ released: boolean; shown: boolean; sheets: ReadonlyArray<string> }> = [];
+    const windows: Array<{ held: boolean; shown: boolean; sheets: ReadonlyArray<string> }> = [];
     yard.leases.beforeNextHold(() => {
       yard.sheetSets.update(yard.planId, yard.sheetId, { name: RENAMED_WHILE_LEAVING });
       windows.push({
-        released: yard.leases.released.has(yard.id),
+        held: !yard.leases.released.has(yard.id),
         shown: yard.editor.snapshot().world?.id === yard.id,
         sheets: yard.shown(),
       });
@@ -18705,6 +18786,7 @@ it.each(LEAVING_A_WORLD)(
     const next = await yard.stored(elsewhere);
     const reopened = await yard.reopen();
     const afterReopening = await yard.stored(yard.id);
+    const renamed = { plans: { [yard.planId]: storedSheetsWith(RENAMED_WHILE_LEAVING) } };
 
     expect({
       windows,
@@ -18716,161 +18798,155 @@ it.each(LEAVING_A_WORLD)(
     }).toMatchObject({
       windows: [
         {
-          released: true,
+          held: true,
           shown: true,
           sheets: ["Main plan", "Table plan", RENAMED_WHILE_LEAVING],
         },
       ],
       left: true,
-      afterLeaving: yard.kept,
+      afterLeaving: renamed,
       storedToTheNext: false,
       reopened: true,
-      afterReopening: yard.kept,
+      afterReopening: renamed,
     });
-    await vi.waitFor(() => expect(yard.shown()).toEqual(YARD_SHEETS));
+    await vi.waitFor(() =>
+      expect(yard.shown()).toEqual(["Main plan", "Table plan", RENAMED_WHILE_LEAVING]),
+    );
   },
   120_000,
 );
 
 const RENAMED_AFTER_A_FAILED_OPEN = "Renamed after a failed open";
 
-it("stores a print sheet set edit on the world still shown after opening another stored world fails, and keeps it when that world is opened again", async () => {
-  const yard = await yardWorldToLeave();
-  const read = yard.repository.read.bind(yard.repository);
-  let unreadable = "";
-  const damaged = vi
-    .spyOn(yard.repository, "read")
-    .mockImplementation(async (id) =>
-      id === unreadable
-        ? { ok: false, issues: [{ path: "manifest.json", message: "the stored world is damaged" }] }
-        : read(id),
+it.each([
+  ["once", 1],
+  ["twice in a row", 2],
+] as const)(
+  "keeps the world shown writable, with its lease, its models and its print sheet sets, when opening another stored world fails %s, and stores its next edit and opens again",
+  async (_times, failures) => {
+    const yard = await yardWorldToLeave();
+    const hut = await importUserFile(
+      yard.editor,
+      "my-yard-hut.ldr",
+      userRoadFile("my-yard-hut.ldr", [
+        "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 15 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 72 0 -48 0 1 0 0 0 1 0 0 0 1 3022.dat",
+      ]),
     );
+    await placer(yard.editor, yard.backend)(hut, 400, 400);
+    yard.editor.chooseItem(null);
+    await yard.settled();
+    const placed = yard.editor.snapshot().world?.placements;
+    const damagedReleasedBefore = yard.leases.releasesOf(yard.away);
 
-  const { left, elsewhere } = await yard.leave(({ editor, away }) => {
-    unreadable = away;
-    return editor.openWorld(away);
-  });
-  damaged.mockRestore();
-  const fileError = yard.editor.snapshot().fileError;
-  const holdsTheShownWorld = !yard.leases.released.has(yard.id);
-  const yardSheet = await sheetNamed(yard.sheetSets, yard.planId, "Yard sheet");
-  yard.sheetSets.update(yard.planId, yardSheet, { name: RENAMED_AFTER_A_FAILED_OPEN });
-  await yard.settled();
-  const afterEdit = await yard.stored(yard.id);
-  const leftAgain = await yard.editor.newWorld("Other");
-  const reopened = await yard.reopen();
-  const afterReopening = await yard.stored(yard.id);
-  const renamed = { plans: { [yard.planId]: storedSheetsWith(RENAMED_AFTER_A_FAILED_OPEN) } };
+    const opened: boolean[] = [];
+    for (let failure = 0; failure < failures; failure++) opened.push(await yard.openDamaged());
+    const afterFailing = {
+      opened,
+      shown: yard.editor.snapshot().world?.id === yard.id,
+      fileError: yard.editor.snapshot().fileError,
+      readOnly: yard.readOnly(),
+      placements: yard.editor.snapshot().world?.placements,
+      yardLeaseLetGo: yard.leases.releasesOf(yard.id),
+      damagedLeaseLetGo: yard.leases.releasesOf(yard.away) - damagedReleasedBefore,
+      sheets: yard.shown(),
+    };
+    yard.sheetSets.update(yard.planId, yard.sheetId, { name: RENAMED_AFTER_A_FAILED_OPEN });
+    await yard.settled();
+    const afterEdit = await yard.stored(yard.id);
+    const leftAgain = await yard.editor.newWorld("Other");
+    const reopened = await yard.reopen();
+    const afterReopening = await yard.stored(yard.id);
+    const renamed = { plans: { [yard.planId]: storedSheetsWith(RENAMED_AFTER_A_FAILED_OPEN) } };
 
-  expect({
-    left,
-    stillShown: elsewhere === yard.id,
-    fileError,
-    holdsTheShownWorld,
-    afterEdit,
-    leftAgain,
-    reopened,
-    afterReopening,
-  }).toMatchObject({
-    left: false,
-    stillShown: true,
-    fileError: expect.stringContaining("the stored world is damaged"),
-    holdsTheShownWorld: true,
-    afterEdit: renamed,
-    leftAgain: true,
-    reopened: true,
-    afterReopening: renamed,
-  });
-  await vi.waitFor(() =>
-    expect(yard.shown()).toEqual(["Main plan", "Table plan", RENAMED_AFTER_A_FAILED_OPEN]),
-  );
-}, 120_000);
+    expect({
+      placed,
+      afterFailing,
+      afterEdit,
+      leftAgain,
+      reopened,
+      placementsReopened: yard.editor.snapshot().world?.placements,
+      afterReopening,
+    }).toMatchObject({
+      placed: 2,
+      afterFailing: {
+        opened: Array.from({ length: failures }, () => false),
+        shown: true,
+        fileError: expect.stringContaining("the stored world is damaged"),
+        readOnly: false,
+        placements: 2,
+        yardLeaseLetGo: 0,
+        damagedLeaseLetGo: failures,
+        sheets: YARD_SHEETS,
+      },
+      afterEdit: renamed,
+      leftAgain: true,
+      reopened: true,
+      placementsReopened: 2,
+      afterReopening: renamed,
+    });
+    await vi.waitFor(() =>
+      expect(yard.shown()).toEqual(["Main plan", "Table plan", RENAMED_AFTER_A_FAILED_OPEN]),
+    );
+  },
+  120_000,
+);
 
-const SAVED_BY_ANOTHER_TAB = "Saved by another tab";
+const RENAMED_BY_ANOTHER_TAB = "Renamed by another tab";
 
-it("reloads the world still shown from storage after opening another world fails, so a save another tab made to it meanwhile is shown and not written over", async () => {
-  const yard = await yardWorldToLeave();
-  const read = yard.repository.read.bind(yard.repository);
-  let unreadable = "";
-  const theirs = { opened: false, stored: false, left: false };
-  const damaged = vi.spyOn(yard.repository, "read").mockImplementation(async (id) => {
-    if (id !== unreadable) return read(id);
-    const other = await anotherTab(yard.origin);
+it("keeps holding the world shown while opening another world runs, so another tab that opens it meanwhile is read-only and stores nothing over it, and after the open fails this tab stores its next edit", async () => {
+  const locks = new SharedWorldLocks();
+  const yard = await yardWorldToLeave(locks);
+  const theirs = { opened: false, readOnly: false };
+
+  const opened = await yard.openDamaged(async () => {
+    const other = await anotherTab(yard.origin, locks);
     theirs.opened = await other.editor.openWorld(yard.id);
     const sheet = await sheetNamed(other.sheetSets, yard.planId, "Yard sheet");
-    other.sheetSets.update(yard.planId, sheet, { name: SAVED_BY_ANOTHER_TAB });
+    other.sheetSets.update(yard.planId, sheet, { name: RENAMED_BY_ANOTHER_TAB });
+    theirs.readOnly = other.session.view().readOnly;
     await vi.waitFor(() => expect(other.session.view().unsavedEdits).toBe(false));
-    theirs.stored = true;
-    theirs.left = await other.editor.newWorld("Theirs");
-    return {
-      ok: false,
-      issues: [{ path: "manifest.json", message: "the stored world is damaged" }],
-    };
   });
-
-  const { left, elsewhere } = await yard.leave(({ editor, away }) => {
-    unreadable = away;
-    return editor.openWorld(away);
-  });
-  damaged.mockRestore();
-  await vi.waitFor(() =>
-    expect(yard.shown()).toEqual(["Main plan", "Table plan", SAVED_BY_ANOTHER_TAB]),
-  );
   const readOnly = yard.readOnly();
   yard.sheetSets.add(yard.planId);
   await yard.settled();
   const afterOwnEdit = await yard.stored(yard.id);
 
-  expect({ theirs, left, stillShown: elsewhere === yard.id, readOnly, afterOwnEdit }).toMatchObject(
-    {
-      theirs: { opened: true, stored: true, left: true },
-      left: false,
-      stillShown: true,
-      readOnly: false,
-      afterOwnEdit: {
-        plans: {
-          [yard.planId]: [
-            { name: "Main plan" },
-            { name: "Table plan" },
-            { name: SAVED_BY_ANOTHER_TAB },
-            { name: "Sheet 4" },
-          ],
-        },
+  expect({ theirs, opened, readOnly, afterOwnEdit }).toMatchObject({
+    theirs: { opened: true, readOnly: true },
+    opened: false,
+    readOnly: false,
+    afterOwnEdit: {
+      plans: {
+        [yard.planId]: [
+          { name: "Main plan" },
+          { name: "Table plan" },
+          { name: "Yard sheet" },
+          { name: "Sheet 4" },
+        ],
       },
     },
-  );
+  });
 }, 120_000);
 
 const RENAMED_DURING_A_FAILED_OPEN = "Renamed during a failed open";
 
-it("shows the world still shown as it's stored after opening another world fails, so a sheet set edit made while the open ran, which wasn't stored, is no longer shown", async () => {
+it("stores a print sheet set edit made while opening another stored world runs and then fails to the world still shown, whose lease it still holds, so what's shown is what's stored", async () => {
   const yard = await yardWorldToLeave();
-  const read = yard.repository.read.bind(yard.repository);
-  let unreadable = "";
   const duringOpen: Array<ReadonlyArray<string>> = [];
-  const damaged = vi.spyOn(yard.repository, "read").mockImplementation(async (id) => {
-    if (id !== unreadable) return read(id);
+
+  const opened = await yard.openDamaged(() => {
     yard.sheetSets.update(yard.planId, yard.sheetId, { name: RENAMED_DURING_A_FAILED_OPEN });
     duringOpen.push(yard.shown());
-    return {
-      ok: false,
-      issues: [{ path: "manifest.json", message: "the stored world is damaged" }],
-    };
   });
-
-  const { left, elsewhere } = await yard.leave(({ editor, away }) => {
-    unreadable = away;
-    return editor.openWorld(away);
-  });
-  damaged.mockRestore();
-  await vi.waitFor(() => expect(yard.shown()).toEqual(YARD_SHEETS));
   const stored = await yard.stored(yard.id);
 
-  expect({ duringOpen, left, stillShown: elsewhere === yard.id, stored }).toMatchObject({
+  expect({ duringOpen, opened, shown: yard.shown(), stored }).toMatchObject({
     duringOpen: [["Main plan", "Table plan", RENAMED_DURING_A_FAILED_OPEN]],
-    left: false,
-    stillShown: true,
-    stored: yard.kept,
+    opened: false,
+    shown: ["Main plan", "Table plan", RENAMED_DURING_A_FAILED_OPEN],
+    stored: { plans: { [yard.planId]: storedSheetsWith(RENAMED_DURING_A_FAILED_OPEN) } },
   });
 }, 120_000);
 
