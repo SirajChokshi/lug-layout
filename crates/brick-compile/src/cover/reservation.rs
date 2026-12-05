@@ -7,7 +7,7 @@ use brick_math::units::STUD_LDU;
 type Wasm32Usize = u32;
 
 const WASM32_BYTES_PER_CELL: i128 =
-    (2 * size_of::<f64>() + 2 * size_of::<i32>() + 3 * size_of::<Wasm32Usize>()) as i128;
+    (2 * size_of::<f64>() + 2 * size_of::<i32>() + 2 * size_of::<Wasm32Usize>()) as i128;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CellsCause {
@@ -76,7 +76,6 @@ pub(super) struct CellColumns {
     pub(super) top: Vec<i32>,
     pub(super) footprint: Vec<usize>,
     pub(super) flat: Vec<usize>,
-    pub(super) unenclosed: Vec<usize>,
 }
 
 impl CellColumns {
@@ -105,7 +104,6 @@ impl CellColumns {
             top: reserved(count, too_large)?,
             footprint: reserved(count, too_large)?,
             flat: reserved(count, too_large)?,
-            unenclosed: reserved(count, too_large)?,
         })
     }
 }

@@ -1807,6 +1807,7 @@ it.each([0, 2])(
         bottomY: bake.cells.restY,
         footprint: [...bake.cells.footprint],
         flat: [...bake.cells.flat],
+        unenclosed: [...bake.cells.unenclosed],
         columnBottom: [...bake.cells.columnBottom],
         columnTop: [...bake.cells.columnTop],
         footing: {

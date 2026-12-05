@@ -1248,7 +1248,6 @@ fn model_cells(
         mut top,
         mut footprint,
         mut flat,
-        mut unenclosed,
     } = CellColumns::reserve(cell_span((first_x, last_x)), cell_span((first_z, last_z)))?;
     let origin = [
         phase_x - HALF_STUD_LDU + STUD_LDU * first_x as f64,
@@ -1258,6 +1257,7 @@ fn model_cells(
 
     let mut seated = Vec::new();
     let mut seats = Vec::new();
+    let mut unenclosed = Vec::new();
     for j in 0..depth {
         for i in 0..width {
             let cell = j * width + i;
@@ -1269,6 +1269,11 @@ fn model_cells(
                     flat.push(cell);
                 }
                 if seated.iter().all(|seat| !seat.enclosed) {
+                    unenclosed.try_reserve(1).map_err(|_| CellsTooLarge {
+                        width: width as i128,
+                        depth: depth as i128,
+                        cause: CellsCause::MemoryUnavailable,
+                    })?;
                     unenclosed.push(cell);
                 }
             }
