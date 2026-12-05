@@ -370,6 +370,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       entry,
       model: { ...partModel(file), ...glyph },
       parts: file.shapes.map((shape) => shapeRecord(shape, names)),
+      identification: file.authoredIdentification ?? null,
     };
   }
 
@@ -472,6 +473,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       credits: manifest.credits,
       models: manifest.models,
       trackCatalog: manifest.trackCatalog,
+      trackBrushes: manifest.trackBrushes,
       trackShapes: manifest.trackShapes,
       tablePlane: manifest.tablePlane,
     };
@@ -634,6 +636,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       credits: [...manifest.credits, ...compiledCredits],
       models: manifest.models,
       trackCatalog: manifest.trackCatalog,
+      trackBrushes: manifest.trackBrushes,
       trackShapes: manifest.trackShapes,
       tablePlane: manifest.tablePlane,
     };
@@ -851,6 +854,7 @@ function partModel(file: ModelFile): PartModel {
       parent: Int32Array.from(file.submodels.parent),
       matrices: Float64Array.from(file.submodels.matrices),
       ofPart: Int32Array.from(file.submodels.ofPart),
+      names: file.submodels.names,
     },
     vehicles: file.vehicles.map((vehicle) => ({
       ...vehicle,

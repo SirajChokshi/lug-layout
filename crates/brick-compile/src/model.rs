@@ -16,11 +16,62 @@ const TRANSLATION_ENTRIES: [usize; 3] = [3, 7, 11];
 const ROTATION_ENTRIES: [usize; 9] = [0, 1, 2, 4, 5, 6, 8, 9, 10];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct BakeOptions {
+pub struct BakeOptions<'a> {
     pub omr_authoring_identification: bool,
+    pub recorded: Option<&'a RecordedIdentification>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub type RecordedKey = (AuthoredLineKind, usize, u8);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordedRow {
+    pub printed: String,
+    pub identified: Option<Rational>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecordedIdentification {
+    model: String,
+    rows: BTreeMap<RecordedKey, RecordedRow>,
+}
+
+impl RecordedIdentification {
+    pub fn new(
+        model: &str,
+        rows: impl IntoIterator<Item = (RecordedKey, RecordedRow)>,
+    ) -> Result<Self, String> {
+        let mut kept = BTreeMap::new();
+        for ((kind, line, axis), row) in rows {
+            if axis > 2 {
+                return Err(format!(
+                    "{model}'s recorded identification names axis {axis} of {} {line}",
+                    kind.name()
+                ));
+            }
+            if kept.insert((kind, line, axis), row).is_some() {
+                return Err(format!(
+                    "{model}'s recorded identification names {} {line}'s {} twice",
+                    kind.name(),
+                    axis_name(axis)
+                ));
+            }
+        }
+        Ok(RecordedIdentification {
+            model: model.to_string(),
+            rows: kept,
+        })
+    }
+}
+
+pub fn axis_name(axis: u8) -> &'static str {
+    match axis {
+        0 => "x",
+        1 => "y",
+        _ => "z",
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AuthoredLineKind {
     Instance,
     Placement,
@@ -160,6 +211,7 @@ pub struct ModelInstance {
 pub struct SubmodelInstance {
     pub parent: Option<usize>,
     pub matrix: Affine,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -189,8 +241,26 @@ pub struct InlinePart {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelError {
     Empty,
-    SubmodelLoop { files: Vec<String> },
-    SubmodelTooDeep { file: String },
+    SubmodelLoop {
+        files: Vec<String>,
+    },
+    SubmodelTooDeep {
+        file: String,
+    },
+    StaleIdentification {
+        model: String,
+        kind: AuthoredLineKind,
+        line: usize,
+        axis: u8,
+        recorded: String,
+        found: String,
+    },
+    UnreachedIdentification {
+        model: String,
+        kind: AuthoredLineKind,
+        line: usize,
+        axis: u8,
+    },
 }
 
 pub fn submodel_index(instance: Option<usize>) -> i64 {
@@ -208,6 +278,10 @@ impl BakedModel {
     pub fn submodel_matrices(&self) -> Vec<f64> {
         self.submodels.iter().flat_map(|s| s.matrix.m).collect()
     }
+
+    pub fn submodel_names(&self) -> Vec<String> {
+        self.submodels.iter().map(|s| s.name.clone()).collect()
+    }
 }
 
 impl std::fmt::Display for ModelError {
@@ -222,6 +296,30 @@ impl std::fmt::Display for ModelError {
             ModelError::SubmodelTooDeep { file } => write!(
                 f,
                 "submodels nest more than {MAX_SUBMODEL_DEPTH} deep at {file}"
+            ),
+            ModelError::StaleIdentification {
+                model,
+                kind,
+                line,
+                axis,
+                recorded,
+                found,
+            } => write!(
+                f,
+                "{model}'s recorded identification of {} {line}'s {} was made from {recorded}, but the file has {found} there",
+                kind.name(),
+                axis_name(*axis)
+            ),
+            ModelError::UnreachedIdentification {
+                model,
+                kind,
+                line,
+                axis,
+            } => write!(
+                f,
+                "{model}'s recorded identification names {} {line}'s {}, which the file doesn't reach",
+                kind.name(),
+                axis_name(*axis)
             ),
         }
     }
@@ -377,6 +475,7 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
         authored: options
             .omr_authoring_identification
             .then(AuthoredIdentification::default),
+        recorded: options.recorded,
         ..WalkOutput::default()
     };
     walk(
@@ -399,7 +498,19 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
         reached,
         loose,
         authored,
+        applied,
+        ..
     } = out;
+    if let Some(recorded) = options.recorded {
+        if let Some(&(kind, line, axis)) = recorded.rows.keys().find(|key| !applied.contains(key)) {
+            return Err(ModelError::UnreachedIdentification {
+                model: recorded.model.clone(),
+                kind,
+                line,
+                axis,
+            });
+        }
+    }
     for instance in &mut instances {
         instance.matrix = y_up(&instance.matrix);
     }
@@ -442,29 +553,34 @@ fn y_up(matrix: &Affine) -> Affine {
 }
 
 #[derive(Default)]
-struct WalkOutput {
+struct WalkOutput<'a> {
     instances: Vec<ModelInstance>,
     submodels: Vec<SubmodelInstance>,
     inline_parts: BTreeMap<String, String>,
     reached: BTreeSet<usize>,
     loose: BTreeMap<usize, usize>,
     authored: Option<AuthoredIdentification>,
+    recorded: Option<&'a RecordedIdentification>,
+    applied: BTreeSet<RecordedKey>,
 }
 
-impl WalkOutput {
+impl WalkOutput<'_> {
     fn identified_line(
         &mut self,
         line_matrix: &Affine,
         printed: &[Option<PrintedDecimal>; 3],
         kind: AuthoredLineKind,
         line: usize,
-    ) -> Affine {
+    ) -> Result<Affine, ModelError> {
+        if let Some(recorded) = self.recorded {
+            return self.recorded_line(recorded, line_matrix, printed, kind, line);
+        }
         let Some(authored) = self.authored.as_mut() else {
-            return *line_matrix;
+            return Ok(*line_matrix);
         };
         if !is_signed_permutation(ROTATION_ENTRIES.map(|entry| line_matrix.m[entry])) {
             authored.excluded_rotated.push((kind, line));
-            return *line_matrix;
+            return Ok(*line_matrix);
         }
         let mut identified = *line_matrix;
         for (axis, (&entry, &decimal)) in TRANSLATION_ENTRIES.iter().zip(printed).enumerate() {
@@ -486,9 +602,53 @@ impl WalkOutput {
                 });
             }
         }
-        identified
+        Ok(identified)
+    }
+
+    fn recorded_line(
+        &mut self,
+        recorded: &RecordedIdentification,
+        line_matrix: &Affine,
+        printed: &[Option<PrintedDecimal>; 3],
+        kind: AuthoredLineKind,
+        line: usize,
+    ) -> Result<Affine, ModelError> {
+        let rotated = !is_signed_permutation(ROTATION_ENTRIES.map(|entry| line_matrix.m[entry]));
+        let mut identified = *line_matrix;
+        for (axis, (&entry, &decimal)) in (0u8..).zip(TRANSLATION_ENTRIES.iter().zip(printed)) {
+            let Some(row) = recorded.rows.get(&(kind, line, axis)) else {
+                continue;
+            };
+            let found = if rotated {
+                ROTATED_LINE.to_string()
+            } else {
+                decimal
+                    .map_or(
+                        AuthoredPrinted::Float(line_matrix.m[entry]),
+                        AuthoredPrinted::Decimal,
+                    )
+                    .to_string()
+            };
+            if found != row.printed {
+                return Err(ModelError::StaleIdentification {
+                    model: recorded.model.clone(),
+                    kind,
+                    line,
+                    axis,
+                    recorded: row.printed.clone(),
+                    found,
+                });
+            }
+            if let Some(value) = row.identified {
+                identified.m[entry] = value.to_f64();
+            }
+            self.applied.insert((kind, line, axis));
+        }
+        Ok(identified)
     }
 }
+
+const ROTATED_LINE: &str = "a rotated line";
 
 struct Walk<'a> {
     sections: &'a [Section],
@@ -562,7 +722,8 @@ fn walk(
         } else {
             (AuthoredLineKind::Instance, out.instances.len())
         };
-        let line_matrix = out.identified_line(line_matrix, printed_translation, kind, line_index);
+        let line_matrix =
+            out.identified_line(line_matrix, printed_translation, kind, line_index)?;
         let child_matrix = matrix.then(&line_matrix);
         match model.index.get(reference.as_str()) {
             Some(&child) if model.sections[child].is_part() => {
@@ -582,6 +743,7 @@ fn walk(
                 out.submodels.push(SubmodelInstance {
                     parent: holder,
                     matrix: child_matrix,
+                    name: model.names[child].clone(),
                 });
                 let instance = Some(out.submodels.len() - 1);
                 walk(
@@ -826,6 +988,7 @@ mod tests {
 
     const OMR: BakeOptions = BakeOptions {
         omr_authoring_identification: true,
+        recorded: None,
     };
 
     fn part_line(x: &str, rotation: &str) -> String {
@@ -1046,6 +1209,19 @@ mod tests {
     }
 
     #[test]
+    fn each_submodel_instance_names_the_file_it_places_under_its_holder() {
+        let source = "0 FILE main.ldr\n0 !LDRAW_ORG Model\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 Station.ldr\n1 16 40 0 0 1 0 0 0 1 0 0 0 1 figure.ldr\n1 16 80 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n0 FILE Station.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 figure.ldr\n1 16 0 0 20 1 0 0 0 1 0 0 0 1 3003.dat\n0 FILE figure.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3626b.dat\n";
+        let baked = bake_model(source).unwrap_or_else(|e| panic!("bakes: {e}"));
+        assert_eq!(
+            baked.submodel_names(),
+            vec!["station.ldr", "figure.ldr", "figure.ldr"]
+        );
+        assert_eq!(baked.submodel_parents(), vec![MODEL_ROOT, 0, MODEL_ROOT]);
+        let holders: Vec<Option<usize>> = baked.instances.iter().map(|i| i.submodel).collect();
+        assert_eq!(holders, vec![Some(1), Some(0), Some(2), None]);
+    }
+
+    #[test]
     fn headerless_ldr_submodels_and_unofficial_models_are_walked_as_models() {
         let source = "0 FILE main.ldr\n0 !LDRAW_ORG Model\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 sub.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 draft.ldr\n0 FILE sub.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n0 FILE draft.ldr\n0 !LDRAW_ORG Unofficial_Model\n1 1 0 0 0 1 0 0 0 1 0 0 0 1 3003.dat\n";
         let baked = bake_model(source).unwrap_or_else(|e| panic!("bakes: {e}"));
@@ -1053,5 +1229,94 @@ mod tests {
         assert_eq!(parts, vec!["3001.dat", "3003.dat"]);
         assert!(baked.inline_parts.is_empty());
         assert!(baked.loose_geometry.is_empty());
+    }
+
+    fn recorded_from(baked: &BakedModel) -> RecordedIdentification {
+        let authored = baked
+            .authored_identification
+            .as_ref()
+            .unwrap_or_else(|| panic!("the option records provenance"));
+        RecordedIdentification::new(
+            "nested.mpd",
+            authored.rows.iter().map(|row| {
+                let identified = match row.outcome {
+                    Authored::Identified { value, .. } => Some(value),
+                    Authored::SixteenthStep(_) | Authored::Unidentified => None,
+                };
+                (
+                    (row.kind, row.line, row.axis),
+                    RecordedRow {
+                        printed: row.printed.to_string(),
+                        identified,
+                    },
+                )
+            }),
+        )
+        .unwrap_or_else(|e| panic!("records: {e}"))
+    }
+
+    const NESTED: &str = "0 FILE main.ldr\n0 !LDRAW_ORG Model\n\
+        1 16 10.02 0 -7.05 1 0 0 0 1 0 0 0 1 sub.ldr\n\
+        1 16 3.13 0 0.185 1 0 0 0 1 0 0 0 1 3001.dat\n\
+        0 FILE sub.ldr\n\
+        1 16 10.02 24.03 4.1 1 0 0 0 1 0 0 0 1 3001.dat\n";
+
+    #[test]
+    fn recorded_identification_moves_each_line_where_the_identifying_walk_does() {
+        let identified = bake_model_with(NESTED, OMR).unwrap_or_else(|e| panic!("bakes: {e}"));
+        let recorded = recorded_from(&identified);
+        let replayed = bake_model_with(
+            NESTED,
+            BakeOptions {
+                omr_authoring_identification: false,
+                recorded: Some(&recorded),
+            },
+        )
+        .unwrap_or_else(|e| panic!("replays: {e}"));
+        let plain = bake_model(NESTED).unwrap_or_else(|e| panic!("bakes plain: {e}"));
+        let matrices = |model: &BakedModel| -> Vec<[f64; 12]> {
+            model.instances.iter().map(|i| i.matrix.m).collect()
+        };
+        assert_eq!(matrices(&replayed), matrices(&identified));
+        assert_ne!(matrices(&plain), matrices(&identified));
+        assert_eq!(replayed.submodel_matrices(), identified.submodel_matrices());
+        assert!(replayed.authored_identification.is_none());
+    }
+
+    #[test]
+    fn recorded_identification_refuses_a_line_whose_authored_value_changed() {
+        let identified = bake_model_with(NESTED, OMR).unwrap_or_else(|e| panic!("bakes: {e}"));
+        let recorded = recorded_from(&identified);
+        let edited = NESTED.replace("1 16 3.13 0", "1 16 3.14 0");
+        let refused = bake_model_with(
+            &edited,
+            BakeOptions {
+                omr_authoring_identification: false,
+                recorded: Some(&recorded),
+            },
+        );
+        assert_eq!(
+            refused.map(|_| ()).map_err(|e| e.to_string()),
+            Err("nested.mpd's recorded identification of instance 1's x was made from 3.13, but the file has 3.14 there".to_string())
+        );
+    }
+
+    #[test]
+    fn recorded_identification_refuses_a_row_the_walk_never_reaches() {
+        let identified = bake_model_with(NESTED, OMR).unwrap_or_else(|e| panic!("bakes: {e}"));
+        let recorded = recorded_from(&identified);
+        let shorter = NESTED.replace("1 16 3.13 0 0.185 1 0 0 0 1 0 0 0 1 3001.dat\n", "");
+        let refused = bake_model_with(
+            &shorter,
+            BakeOptions {
+                omr_authoring_identification: false,
+                recorded: Some(&recorded),
+            },
+        );
+        assert!(
+            matches!(refused, Err(ModelError::UnreachedIdentification { .. })),
+            "{:?}",
+            refused.map(|model| model.instances.len())
+        );
     }
 }

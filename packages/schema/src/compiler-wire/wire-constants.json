@@ -1,5 +1,5 @@
 {
-  "protocol": { "version": 2 },
+  "protocol": { "version": 3 },
   "frame": { "headerLengthBytes": 4 },
   "gender": { "male": 0, "female": 1 },
   "source": { "shadow": 1, "primitive": 2, "inferred": 4, "patch": 8 },
@@ -18,7 +18,7 @@
   "sectionSize": { "fingerRadiusUnstated": 0.0 },
   "cap": { "root": 1, "far": 2 },
   "namespace": { "shadow": "shadow:", "shadowPatch": "shadow-patch:" },
-  "segment": { "source": "source", "io": "io", "bbm": "bbm", "drawn": "drawn" },
+  "segment": { "source": "source", "io": "io", "bbm": "bbm", "drawn": "drawn", "piece": "piece" },
   "faceSegment": {
     "instanceParts": "faceParts",
     "partStarts": "faceStarts",

@@ -11,9 +11,11 @@ import type {
 import type { TrackView } from "../edit/track-edit-session.ts";
 import type { TrackLowClearanceView, TrackUnsupportedView } from "../edit/track-world.ts";
 import { heldItem, type HeldItemView } from "../edit/held-item.ts";
+import type { LeftJoinView } from "../edit/placement-hover.ts";
 import type { TablePress } from "../edit/table-tool.ts";
 import {
   itemLabel,
+  leftJoins,
   lineText,
   placementFeedback,
   queuedText,
@@ -142,6 +144,11 @@ function joinsText(joins: number): string {
   return joins > 0 ? ` · joins ${trackEnds(joins)}` : "";
 }
 
+function leavesText(leaves: ReadonlyArray<LeftJoinView>): string {
+  const left = leftJoins(leaves);
+  return left === null ? "" : ` · unjoins from ${left.names}`;
+}
+
 function gestureView(drag: GestureView): HintView {
   switch (drag.kind) {
     case "box":
@@ -157,7 +164,7 @@ function gestureView(drag: GestureView): HintView {
         title: `Moving ${tallyText(drag)}`,
         detail:
           drag.refusal ??
-          `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs${joinsText(drag.trackJoins)}${opensText(drag.opensJoins)}`,
+          `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs${joinsText(drag.trackJoins)}${opensText(drag.opensJoins)}${leavesText(drag.leaves)}`,
         hints: [
           gesture("Release", drag.refusal === null ? "drop" : "leave it"),
           key("rotate", "rotate"),
@@ -486,11 +493,12 @@ function heldPieceView(track: TrackView): HintView | null {
         ? "attaches exactly"
         : null;
   const outOfStep = held.offJointStuds === null ? null : outOfStepText(held.offJointStuds);
+  const notes = [fit, outOfStep, held.otherBrush].filter((note) => note !== null);
   const shown = withTableFit(
     {
       tone: blocked ? "warn" : outOfStep !== null ? "caution" : "place",
       title: `Holding ${held.label}`,
-      detail: fit !== null && outOfStep !== null ? `${fit}; ${outOfStep}` : (outOfStep ?? fit),
+      detail: notes.length > 0 ? notes.join("; ") : null,
     },
     track,
   );
@@ -865,6 +873,18 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
           ],
         };
       }
+      if (snapshot.drawingAisles) {
+        return {
+          tone: "place",
+          title: "Drawing aisles",
+          detail: null,
+          hints: [
+            gesture("Drag", tablePressText(snapshot.tablePress)),
+            key("undo", "undo"),
+            key("cancel", "done"),
+          ],
+        };
+      }
       return {
         tone: "place",
         title: "Drawing tables",
@@ -886,6 +906,21 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
       const { selection } = snapshot;
       if (snapshot.gesture) return gestureView(snapshot.gesture);
       const primary = selection?.primary;
+      if (primary?.kind === "child") {
+        return {
+          tone: snapshot.selectionRefusal === null ? "select" : "warn",
+          title: primary.label,
+          detail: snapshot.selectionRefusal ?? `in ${primary.of}`,
+          hints: [
+            gesture("Click it again", `select all of ${primary.of}`),
+            gesture("Drag", `move all of ${primary.of}`),
+            key("rotate", "turn it all"),
+            key("delete", "delete this piece"),
+            key("focus", "frame"),
+            key("select-tool", "deselect"),
+          ],
+        };
+      }
       if (primary?.kind === "train") {
         return {
           tone: snapshot.selectionRefusal === null ? "select" : "warn",

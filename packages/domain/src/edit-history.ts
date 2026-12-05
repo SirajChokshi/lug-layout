@@ -17,6 +17,7 @@ const QUARTER_TURNS = 4;
 
 export type EditKind =
   | "place"
+  | "take-out"
   | "fill"
   | "replace"
   | "rotate"
@@ -71,7 +72,17 @@ export interface LeftOutChange {
 }
 
 export type EditSummary =
-  | { readonly kind: "place" | "rotate" | "move" | "remove" | "plan" | "note" | "event" }
+  | {
+      readonly kind:
+        | "place"
+        | "take-out"
+        | "rotate"
+        | "move"
+        | "remove"
+        | "plan"
+        | "note"
+        | "event";
+    }
   | { readonly kind: "throw-switch"; readonly switches: ReadonlyArray<number> }
   | { readonly kind: "fill" | "replace"; readonly placements: number }
   | { readonly kind: "lay-track"; readonly pieces: number; readonly lifted: number }
@@ -247,6 +258,7 @@ function checkTrackPieces(pieces: ReadonlyArray<TrackPieceAt>, role: keyof Track
 function summary(edit: Edit): EditSummary {
   switch (edit.kind) {
     case "place":
+    case "take-out":
     case "rotate":
     case "move":
     case "remove":

@@ -3,6 +3,7 @@ import { modelPartCells } from "@brr/catalog/model-part-cells";
 import type { BakeFaces } from "./bake-faces.ts";
 import {
   type AuthoredIdentification,
+  type RecordedIdentification,
   type CompilerCompile,
   type BakeShard,
   COMPILER_PROTOCOL,
@@ -60,11 +61,13 @@ export interface ModelRead {
   readonly instanceSubmodel: Int32Array;
   readonly submodelParent: Int32Array;
   readonly submodelMatrix: Float64Array;
+  readonly submodelNames: ReadonlyArray<string>;
   readonly authoredIdentification: AuthoredIdentification | null;
 }
 
 export interface ModelBakeOptions {
   readonly omrAuthoringIdentification?: boolean;
+  readonly recordedIdentification?: RecordedIdentification;
 }
 
 export interface LibraryFiles {
@@ -117,6 +120,7 @@ export interface CompileOutput {
 export interface BakeInputs {
   readonly source: string;
   readonly drawn: Uint8Array;
+  readonly piece?: Uint8Array;
   readonly studPrimitives: ReadonlyArray<string>;
   readonly unofficialAllowlist: ReadonlyArray<string>;
   readonly translucentColors: ReadonlyArray<number>;
@@ -124,6 +128,7 @@ export interface BakeInputs {
   readonly vehicles: CompilerVehicles | null;
   readonly keepParts?: boolean;
   readonly omrAuthoringIdentification?: boolean;
+  readonly recordedIdentification?: RecordedIdentification;
   readonly glyph?: boolean;
   readonly seatOffset?: readonly [number, number];
 }
@@ -433,7 +438,13 @@ export class BrickCompiler {
 
   readModel(source: string, options: ModelBakeOptions = {}): ModelRead {
     const { header, body } = this.call(
-      { op: "readModel", omrAuthoringIdentification: options.omrAuthoringIdentification ?? false },
+      {
+        op: "readModel",
+        omrAuthoringIdentification: options.omrAuthoringIdentification ?? false,
+        ...(options.recordedIdentification === undefined
+          ? {}
+          : { recordedIdentification: options.recordedIdentification }),
+      },
       { [SEGMENT.source]: utf8.encode(source) },
     );
     const read = decodedOrThrow(
@@ -451,6 +462,7 @@ export class BrickCompiler {
       instanceSubmodel: new Int32Array(bytesOf(body, read.blobs, BLOB.instanceSubmodel)),
       submodelParent: new Int32Array(bytesOf(body, read.blobs, BLOB.submodelParent)),
       submodelMatrix: new Float64Array(bytesOf(body, read.blobs, BLOB.submodelMatrix)),
+      submodelNames: read.submodelNames,
       authoredIdentification: read.authoredIdentification ?? null,
     };
   }
@@ -534,12 +546,13 @@ export class BrickCompiler {
     library: LibraryFiles,
     records: RecordFiles | null = null,
   ): BakeOutcome {
-    const { drawn, source, faces, ...rest } = request;
+    const { drawn, source, faces, piece, ...rest } = request;
     const { header, body } = this.call(
       { op: "bake", ...rest },
       {
         [SEGMENT.source]: utf8.encode(source),
         [SEGMENT.drawn]: drawn,
+        ...(piece === undefined ? {} : { [SEGMENT.piece]: piece }),
         ...(faces === undefined ? {} : faceSegments(faces)),
       },
       library,

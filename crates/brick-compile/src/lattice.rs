@@ -1,66 +1,15 @@
 use std::collections::BTreeMap;
 
-use crate::connect::SnapShape;
+use crate::connect::{published_faces, Extraction, Gender, SnapShape};
 use brick_math::affine::{Affine, Vec3};
+use brick_math::identify::identifies;
+use brick_math::identify::sixteenths;
 pub use brick_math::identify::IDENTIFY_LDU;
-use brick_math::identify::{identifies, sixteenths, SIXTEENTHS_PER_LDU};
+use brick_math::units::{self, SIXTEENTHS_PER_LDU};
 
-pub const STUD_LDU: f64 = 20.0;
+const STUD_LDU: f64 = units::STUD_LDU as f64;
 const ORIGIN_ON_CELL_CORNER: [u32; 2] = [STUD_LDU as u32 / 2; 2];
-pub const RESOLVABLE_LDU: f64 = IDENTIFY_LDU / f64::EPSILON;
 const LAYER_KEY_SCALE: f64 = 1_000.0;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Malformation {
-    NonFinite,
-    Unparsed,
-    Unresolvable,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MalformedGeometry {
-    pub file: String,
-    pub malformation: Malformation,
-}
-
-pub fn describe_malformed(findings: &[MalformedGeometry]) -> String {
-    let described: Vec<String> = findings
-        .iter()
-        .map(|finding| {
-            let what = match finding.malformation {
-                Malformation::NonFinite => "a non-finite number",
-                Malformation::Unparsed => "a line that does not parse",
-                Malformation::Unresolvable => "a position beyond the resolvable range",
-            };
-            format!("{what} in {}", finding.file)
-        })
-        .collect();
-    format!("malformed geometry: {}", described.join("; "))
-}
-
-pub fn non_finite(values: &[f64]) -> bool {
-    values.iter().any(|value| !value.is_finite())
-}
-
-pub fn unplaceable(values: &[f64]) -> Option<Malformation> {
-    if non_finite(values) {
-        Some(Malformation::NonFinite)
-    } else if values.iter().any(|value| value.abs() > RESOLVABLE_LDU) {
-        Some(Malformation::Unresolvable)
-    } else {
-        None
-    }
-}
-
-pub fn record(found: &mut Vec<MalformedGeometry>, file: &str, malformation: Malformation) {
-    let finding = MalformedGeometry {
-        file: file.to_string(),
-        malformation,
-    };
-    if !found.contains(&finding) {
-        found.push(finding);
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AxisPose {
@@ -380,6 +329,32 @@ fn corners(min: Vec3, max: Vec3) -> [Vec3; 8] {
     out
 }
 
+pub fn instances_aabb(instances: &[LatticeInstance]) -> [Vec3; 2] {
+    let mut aabb_min = [f64::INFINITY; 3];
+    let mut aabb_max = [f64::NEG_INFINITY; 3];
+    for instance in instances {
+        for corner in corners(instance.bounds_min, instance.bounds_max) {
+            let p = instance.matrix.apply(corner);
+            for axis in 0..3 {
+                aabb_min[axis] = aabb_min[axis].min(p[axis]);
+                aabb_max[axis] = aabb_max[axis].max(p[axis]);
+            }
+        }
+    }
+    [aabb_min, aabb_max]
+}
+
+impl ModelLattice {
+    pub fn around(&self, instances: &[LatticeInstance]) -> ModelLattice {
+        let [aabb_min, aabb_max] = instances_aabb(instances);
+        ModelLattice {
+            aabb_min: aabb_min.map(|v| v + 0.0),
+            aabb_max: aabb_max.map(|v| v + 0.0),
+            ..self.clone()
+        }
+    }
+}
+
 pub fn model_lattice(
     instances: &[LatticeInstance],
     collides: impl FnMut([u32; 2], f64) -> bool,
@@ -395,17 +370,9 @@ pub fn model_lattice_by(
     if instances.is_empty() {
         return Err(LatticeError::NoInstances);
     }
-    let mut aabb_min = [f64::INFINITY; 3];
-    let mut aabb_max = [f64::NEG_INFINITY; 3];
+    let [aabb_min, aabb_max] = instances_aabb(instances);
     let mut studs = PhaseLayers::new();
     for instance in instances {
-        for corner in corners(instance.bounds_min, instance.bounds_max) {
-            let p = instance.matrix.apply(corner);
-            for axis in 0..3 {
-                aabb_min[axis] = aabb_min[axis].min(p[axis]);
-                aabb_max[axis] = aabb_max[axis].max(p[axis]);
-            }
-        }
         count_vertical(&mut studs, instance.matrix, instance.studs, phases);
     }
     let lattice = |layer_y: f64, phase: LayerPhase| ModelLattice {
@@ -468,6 +435,20 @@ pub fn model_lattice_by(
         }
         _ => Ok(lattice(layer_y, stud)),
     }
+}
+
+pub fn lattice_receptors(extraction: &Extraction) -> Vec<LatticeReceptor> {
+    published_faces(extraction)
+        .iter()
+        .map(|published| &published.face)
+        .filter(|face| face.gender == Gender::Female)
+        .filter_map(|face| {
+            Some(LatticeReceptor {
+                pose: AxisPose::of_face(face.sixteenths?, face.direction?)?,
+                shape: SnapShape::of_face(face).ok()?,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

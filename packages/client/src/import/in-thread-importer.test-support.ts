@@ -10,15 +10,17 @@ import {
   NO_BYTE_CACHE,
   layoutParts,
   type FetchFunction,
+  type ImportJob,
   type ILibraryListing,
   type ImportResult,
   type ListedFiles,
   type LayoutPart,
+  type ModelPiece,
   type PartConnectorSource,
   type RollingDiagnosticsRows,
   type StudioSource,
 } from "@brr/import";
-import type { BundleLod } from "@brr/schema/bundle";
+import type { BundleLod, RecordedIdentification } from "@brr/schema/bundle";
 import { execFile } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -194,10 +196,28 @@ export class InThreadModelImporter implements IModelImporter {
     return listing;
   }
 
-  async importText(
+  importPiece(
+    fileName: string,
+    bytes: Uint8Array,
+    piece: ModelPiece,
+    lod: BundleLod = "standard",
+    recorded?: RecordedIdentification,
+  ): Promise<ImportResult> {
+    return this.imported(fileName, new TextDecoder().decode(bytes), lod, {
+      piece,
+      ...(recorded === undefined ? {} : { recordedIdentification: recorded }),
+    });
+  }
+
+  importText(fileName: string, text: string, lod: BundleLod = "standard"): Promise<ImportResult> {
+    return this.imported(fileName, text, lod, {});
+  }
+
+  private async imported(
     fileName: string,
     text: string,
-    lod: BundleLod = "standard",
+    lod: BundleLod,
+    piece: Pick<ImportJob, "piece" | "recordedIdentification">,
   ): Promise<ImportResult> {
     const context = await this.loader.importContext(lod);
     const engine = new ModelImportEngine(
@@ -225,6 +245,7 @@ export class InThreadModelImporter implements IModelImporter {
       tableDepthLdu: context.tableDepthLdu,
       vehicles: context.vehicles,
       track: context.track,
+      ...piece,
     });
   }
 

@@ -5,10 +5,12 @@ use std::process::ExitCode;
 
 use brick_compile::compile::stud_primitives_from_table;
 use brick_compile::connect::{
-    lattice_receptors, ConnectorExtractor, InferredFeatures, PrimitiveConnectors, PrimitiveTable,
-    ShadowPatches, ShadowSnaps,
+    ConnectorExtractor, InferredFeatures, PrimitiveConnectors, PrimitiveTable, ShadowPatches,
+    ShadowSnaps,
 };
-use brick_compile::flatten::{resolve_reference, Flattener};
+use brick_compile::flatten::Flattener;
+use brick_compile::lattice::lattice_receptors;
+use brick_compile::library::resolve_reference;
 use brick_compile::model::{bake_model_with, BakeOptions};
 use brick_compile::table::{table_depth, table_footing, TableFooting};
 use brick_compile::Lod;
@@ -92,6 +94,7 @@ fn model_parts(
                 &args.omr,
                 BakeOptions {
                     omr_authoring_identification: true,
+                    recorded: None,
                 },
             ),
             Some("generated") => (&args.fixtures, BakeOptions::default()),

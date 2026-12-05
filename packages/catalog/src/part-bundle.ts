@@ -9,6 +9,7 @@ import {
   BundleLod,
   type BundleIndex,
   type BundleManifest,
+  type AuthoredIdentification,
   type BundleModelEntry,
   type CatalogPart,
   type BundleSource,
@@ -91,6 +92,7 @@ export interface ModelRecord {
   readonly entry: BundleModelEntry;
   readonly model: PartModel;
   readonly parts: ReadonlyArray<PartShapeRecord>;
+  readonly identification: AuthoredIdentification | null;
 }
 
 export type FetchPriority = "high" | "low";
@@ -157,6 +159,7 @@ export interface PartModelSubmodels {
   readonly parent: Int32Array;
   readonly matrices: Float64Array;
   readonly ofPart: Int32Array;
+  readonly names: ReadonlyArray<string>;
 }
 
 export interface PartModel {
@@ -183,7 +186,14 @@ export type PartVehicle = Omit<ModelVehicle, "body" | "bogies"> & {
 
 export type PartBundle = Pick<
   BundleManifest,
-  "bundleVersion" | "colors" | "credits" | "models" | "trackCatalog" | "trackShapes" | "tablePlane"
+  | "bundleVersion"
+  | "colors"
+  | "credits"
+  | "models"
+  | "trackCatalog"
+  | "trackBrushes"
+  | "trackShapes"
+  | "tablePlane"
 > & {
   readonly parts: ReadonlyArray<PartAsset>;
   readonly studPrimitives: ReadonlyArray<StudPrimitiveAsset>;
@@ -259,6 +269,7 @@ export interface CatalogPartIds {
   readonly bricklinkFromKeywordOnly?: boolean;
   readonly components?: ReadonlyArray<CatalogPartComponent>;
   readonly stickerSheet?: boolean;
+  readonly notSoldAlone?: boolean;
 }
 
 export interface CatalogColorIds {

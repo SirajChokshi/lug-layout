@@ -26,6 +26,7 @@ const SELECTED: ModelSelectionView = {
   yPlates: 0,
   rot: 0,
   box: { minX: 0, minY: 0, minZ: 0, maxX: 640, maxY: 8, maxZ: 640 },
+  assembly: null,
 };
 
 function services(): { readonly editor: IEditor; readonly play: PlaySnapshot } {
@@ -176,6 +177,8 @@ it("offers the selection panel's position, rotation and grouping only when the a
           refusal: null,
           opensJoins: 0,
           trackJoins: 0,
+          placement: null,
+          leaves: [],
           models: 1,
           pieces: 0,
           trains: 0,
@@ -218,6 +221,8 @@ it("offers the selection panel's position, rotation and grouping only when the a
           refusal: null,
           opensJoins: 0,
           trackJoins: 0,
+          placement: null,
+          leaves: [],
           models: 2,
           pieces: 0,
           trains: 0,
