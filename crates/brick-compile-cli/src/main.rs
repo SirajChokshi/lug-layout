@@ -23,6 +23,7 @@ use brick_compile::ldraw::{parse as parse_ldraw, Header};
 use brick_compile::model::{
     bake_model_with, submodel_index, AuthoredColumns, BakeOptions, ModelInstance, RationalText,
 };
+use brick_compile::pier_course::{pier_course, PierCourse};
 use brick_compile::vehicle::{GuideKind, PartFace, Vehicle};
 use brick_compile::voxel::{greedy_mesh, CELL_LDU, CELL_MARGIN_LDU, VOXEL_NOTE};
 use brick_compile::{compile_part, CompileOptions, CompiledPart, Library, Lod, TechnicPrimitives};
@@ -270,6 +271,7 @@ struct Compiled {
     summary: Value,
     shape: LatticeShape,
     dominant_color: Option<u32>,
+    part: CompiledPart,
 }
 
 fn dominant_color(part: &CompiledPart) -> Option<u32> {
@@ -326,7 +328,58 @@ fn compile_entry(
         summary,
         shape: LatticeShape::of(&compiled),
         dominant_color: dominant_color(&compiled),
+        part: compiled,
     })
+}
+
+#[derive(Default)]
+struct PierCourses(Vec<(String, PierCourse)>);
+
+impl PierCourses {
+    fn note<L: Library, S: Library>(
+        &mut self,
+        extractor: &mut ConnectorExtractor<'_, L, S>,
+        extractions: &mut HashMap<String, Extraction>,
+        summary: &Value,
+        part: &CompiledPart,
+    ) -> Result<(), String> {
+        let (Some(id), Some(path)) = (summary["id"].as_str(), summary["path"].as_str()) else {
+            return Err(format!("part summary {summary} needs an id and a path"));
+        };
+        let records = PartRecords::of(extraction(extractor, extractions, path));
+        if let Some(course) = pier_course(&records, &part.mesh, &part.studs) {
+            self.0.push((id.to_string(), course));
+        }
+        Ok(())
+    }
+
+    fn json(mut self) -> Value {
+        self.0.sort_by(|(a, _), (b, _)| a.cmp(b));
+        let courses = &self.0;
+        let stacks: Vec<[usize; 2]> = (0..courses.len())
+            .flat_map(|lower| {
+                (0..courses.len())
+                    .filter(move |&upper| courses[upper].1.stacks_on(&courses[lower].1))
+                    .map(move |upper| [lower, upper])
+            })
+            .collect();
+        json!({
+            "courses": courses
+                .iter()
+                .map(|(part, course)| json!({
+                    "part": part,
+                    "plates": course.plates,
+                    "columns": course.columns,
+                    "rows": course.rows,
+                    "centreX": course.centre[0],
+                    "centreZ": course.centre[1],
+                    "topSixteenths": course.top,
+                    "bottomSixteenths": course.bottom,
+                }))
+                .collect::<Vec<_>>(),
+            "stacks": stacks,
+        })
+    }
 }
 
 fn vehicle_json(vehicle: &Vehicle) -> Value {
@@ -717,6 +770,7 @@ fn run(args: &Args) -> Result<(), String> {
     let mut parts = Vec::new();
     let mut shapes: Vec<LatticeShape> = Vec::new();
     let mut part_index: HashMap<String, usize> = HashMap::new();
+    let mut pier_courses = PierCourses::default();
     let palette_parts = palette["parts"]
         .as_array()
         .ok_or("palette.parts must be an array")?;
@@ -727,7 +781,10 @@ fn run(args: &Args) -> Result<(), String> {
         let reference = format!("{id}.dat");
         let role = palette_role(id, &roles, &derived_track)?;
         let Compiled {
-            mut summary, shape, ..
+            mut summary,
+            shape,
+            part,
+            ..
         } = compile_entry(
             &library,
             PartRef {
@@ -752,6 +809,7 @@ fn run(args: &Args) -> Result<(), String> {
             baker.part_glyph(&reference),
         )?;
         let shape = with_lattice_receptors(&mut extractor, &mut extractions, &summary, shape)?;
+        pier_courses.note(&mut extractor, &mut extractions, &summary, &part)?;
         part_index.insert(reference, parts.len());
         parts.push(summary);
         shapes.push(shape);
@@ -905,7 +963,12 @@ fn run(args: &Args) -> Result<(), String> {
             let index = match part_index.get(&instance.part) {
                 Some(&index) => index,
                 None => {
-                    let Compiled { summary, shape, .. } = compile_entry(
+                    let Compiled {
+                        summary,
+                        shape,
+                        part,
+                        ..
+                    } = compile_entry(
                         &library,
                         PartRef {
                             namespace: LDRAW_NAMESPACE,
@@ -920,6 +983,7 @@ fn run(args: &Args) -> Result<(), String> {
                     .map_err(|e| format!("{file}: {e}"))?;
                     let shape =
                         with_lattice_receptors(&mut extractor, &mut extractions, &summary, shape)?;
+                    pier_courses.note(&mut extractor, &mut extractions, &summary, &part)?;
                     part_index.insert(instance.part.clone(), parts.len());
                     parts.push(summary);
                     shapes.push(shape);
@@ -1137,6 +1201,7 @@ fn run(args: &Args) -> Result<(), String> {
             mut summary,
             shape,
             dominant_color,
+            part: compiled,
         } = compile_entry(
             &library,
             PartRef {
@@ -1162,6 +1227,7 @@ fn run(args: &Args) -> Result<(), String> {
             third_party_baker.part_glyph(&reference),
         )?;
         let shape = with_lattice_receptors(&mut extractor, &mut extractions, &summary, shape)?;
+        pier_courses.note(&mut extractor, &mut extractions, &summary, &compiled)?;
         let color = bake_color(&summary).ok_or(format!("{reference} has no display colour"))?;
         let cells = part_cells(&mut third_party_baker, |_| Some(&shape), &reference, color)?;
         if !cells.is_null() {
@@ -1228,6 +1294,7 @@ fn run(args: &Args) -> Result<(), String> {
         "connectors": { "file": CONNECTOR_INDEX_FILE },
         "connectivity": { "file": CONNECTIVITY_INDEX_FILE },
         "rollingDiagnostics": { "file": ROLLING_DIAGNOSTICS_FILE },
+        "pierCourses": pier_courses.json(),
     });
     let text = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
     fs::write(args.out.join("manifest.json"), text + "\n").map_err(|e| e.to_string())?;

@@ -289,6 +289,7 @@ export interface IWorldSession extends IWorldFiles {
   groupsEdited(change: AppliedGroupChange): void;
   pollCamera(): void;
   addModelFile(file: ModelFileInput, notice: ModelImportNotice): Promise<ModelFileOutcome>;
+  keepModelFile(item: string): void;
   prepareModelFile(file: ModelFileInput): Promise<void>;
   addFrameVariant(item: string, offsetSixteenths: ArrayLike<number>): Promise<ModelFileOutcome>;
   importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<boolean>;
@@ -299,7 +300,7 @@ export interface ModelFileInput {
   readonly bytes: Uint8Array;
 }
 
-export type ModelImportNotice = "announce" | "quiet";
+export type ModelImportNotice = "announce" | "quiet" | "offer";
 
 export type ModelFileOutcome =
   | { readonly kind: "added"; readonly item: string }
@@ -486,6 +487,7 @@ export class WorldSession implements IWorldSession {
   private lastSaveError: string | null = null;
   private actionFailure: { readonly key: string; readonly fileError: string } | null = null;
   private readonly importedFiles = new Map<string, LibraryImport>();
+  private readonly unstoredOffers = new Set<string>();
 
   constructor(
     @inject(WORLD_REPOSITORY) private readonly repository: IWorldRepository,
@@ -1671,14 +1673,8 @@ export class WorldSession implements IWorldSession {
         if (placed.kind === "added" && !known) {
           this.importedFiles.set(sha256, file);
           if (this.state.storageError === null && stored?.number === undefined) {
-            void this.fileAction(
-              "model import",
-              () => this.repository.putImportedFiles([file]),
-              true,
-              false,
-              (error) => importedFileStoreFailure(input.name, error),
-              failureKey,
-            );
+            if (notice === "offer") this.unstoredOffers.add(sha256);
+            else this.storeImportedFile(file);
           }
         }
         outcome = placed;
@@ -1689,6 +1685,24 @@ export class WorldSession implements IWorldSession {
       failureKey,
     );
     return outcome ?? { kind: "refused", reason: this.state.fileError ?? "the import failed" };
+  }
+
+  keepModelFile(item: string): void {
+    if (!item.startsWith(IMPORT_REF_PREFIX)) return;
+    const sha256 = item.slice(IMPORT_REF_PREFIX.length);
+    const file = this.importedFiles.get(sha256);
+    if (file && this.unstoredOffers.delete(sha256)) this.storeImportedFile(file);
+  }
+
+  private storeImportedFile(file: LibraryImport): void {
+    void this.fileAction(
+      "model import",
+      () => this.repository.putImportedFiles([file]),
+      true,
+      false,
+      (error) => importedFileStoreFailure(file.name, error),
+      modelImportFailureKey(file.name),
+    );
   }
 
   async addFrameVariant(
