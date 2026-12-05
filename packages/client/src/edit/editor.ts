@@ -249,6 +249,7 @@ import {
   liftWithheldText,
   mateCounts,
   refusalText,
+  type Unsupported,
 } from "./placement-hover-view.ts";
 import { ghostSettles, ghostVerdict, sameVerdict } from "./placement-feedback.ts";
 import { heldTrackVerdict } from "./track-ghost-verdict.ts";
@@ -4175,7 +4176,12 @@ export class Editor implements IEditor, IEditedWorld {
     this.search.check(model, volumes, boxes, technic, studs, pose, RESTS_ON_TABLE_Y_PLATES, choice);
     check.yPlates = pose.yPlates;
     if (!choice.accepted) {
-      check.refusal = refusalText(placeable.label, this.refusalHit(choice.overlap));
+      check.refusal = refusalText(
+        placeable.label,
+        this.refusalHit(choice.overlap),
+        null,
+        this.unsupportedOf(choice),
+      );
       return check;
     }
     check.trackBlock = this.modelTrackBlock(placeable, x, z, rot, check.yPlates, NO_TRACK_SKIP);
@@ -4346,6 +4352,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.search
           .restingOn(connected.volumes, pose, null)
           .flatMap((owner) => this.placedViewOf(owner) ?? []),
+      unsupported: (choice) => this.unsupportedOf(choice),
       trackJoins: (placeable, pose) => this.carriedTrackJoins(placeable, pose),
       trackJoinPose: (placeable, connected, cursor, yPlates, kept) =>
         this.trackJoinPose(placeable, connected, cursor, yPlates, kept),
@@ -4362,6 +4369,26 @@ export class Editor implements IEditor, IEditedWorld {
         this.targetHeldJoins(pose);
       },
     };
+  }
+
+  private unsupportedOf(choice: PlacementChoice): Unsupported | null {
+    switch (choice.footing) {
+      case "tips": {
+        const under = this.placedViewOf(choice.footedBy);
+        return { kind: "tips", off: under ? under.label || under.item : "what it touches" };
+      }
+      case "below-table":
+        return { kind: "below-table" };
+      case "mated":
+      case "table":
+      case "loose":
+      case "nothing":
+        return null;
+      default: {
+        const unhandled: never = choice.footing;
+        throw new Error(`unhandled footing ${String(unhandled)}`);
+      }
+    }
   }
 
   private targetHeldJoins(pose: LatticePose): void {

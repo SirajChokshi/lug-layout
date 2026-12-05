@@ -24,6 +24,7 @@ import type { IHotbar } from "./commands/hotbar.ts";
 import type { IConnectorTables } from "./connect/connector-tables.ts";
 import type { IPlacementSearch } from "./connect/placement-search.ts";
 import type { IStudClearance } from "./connect/stud-clearance.ts";
+import type { RestFaces } from "./connect/rest-faces.ts";
 import type { SparseFinder } from "./connect/sparse-finder.ts";
 import type { StudFinder } from "./connect/stud-finder.ts";
 import type { ICredits } from "./credits/credits-service.ts";
@@ -255,6 +256,7 @@ export const LATTICE_STUD_FINDER: ServiceIdentifier<StudFinder> = Symbol.for(
 export const SPARSE_CONNECTOR_FINDER: ServiceIdentifier<SparseFinder> = Symbol.for(
   "brr.client.SparseConnectorFinder",
 );
+export const REST_FACES: ServiceIdentifier<RestFaces> = Symbol.for("brr.client.RestFaces");
 export const TRACK_END_FINDER: ServiceIdentifier<TrackEndFinder> = Symbol.for(
   "brr.client.TrackEndFinder",
 );
