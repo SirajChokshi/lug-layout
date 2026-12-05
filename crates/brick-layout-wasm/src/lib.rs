@@ -6,8 +6,8 @@ use brick_layout::LayoutPlugins;
 use state::State;
 
 pub use state::{
-    BAD_ID, FORMAT_MISMATCH, LOADED, NO_SUCH_PLUGIN, PROTOCOL, REFUSED, REGISTRY_BROKEN,
-    UNKNOWN_PLUGIN,
+    BAD_ID, FORMAT_MISMATCH, HELD_END_WORDS, LOADED, NO_SUCH_PLUGIN, OPEN_END_WORDS, PROTOCOL,
+    REFUSED, REGISTRY_BROKEN, UNKNOWN_PLUGIN,
 };
 
 thread_local! {
@@ -73,4 +73,26 @@ pub extern "C" fn brr_layout_plugin_load(
 #[no_mangle]
 pub extern "C" fn brr_layout_plugin_unload(id_length: usize, part_low: u32, part_high: u32) -> i32 {
     STATE.with_borrow_mut(|state| state.plugin_unload(id_length, part_low, part_high))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_end_joins(
+    open_count: usize,
+    held_count: usize,
+    moving_count: usize,
+    x_ldu: i32,
+    z_ldu: i32,
+    rise_plates: i32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.end_joins(
+            open_count,
+            held_count,
+            moving_count,
+            x_ldu,
+            z_ldu,
+            rise_plates,
+        )
+    })
 }

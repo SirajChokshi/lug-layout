@@ -185,6 +185,7 @@ export {
   type CoincidentEndsIssue,
   type TrackGraphIssue,
 } from "./track/track-graph.ts";
+export { trackRuns } from "./track/track-runs.ts";
 export { pieceEnds, type PieceEnds, type PiecePlacement } from "./track/piece-ends.ts";
 export { TrackPaths } from "./track/track-paths.ts";
 export {
@@ -510,6 +511,7 @@ export {
   plainBomCsv,
   rebrickableCsv,
   type UncountedItem,
+  type UncountedWhy,
 } from "./bom/export-formats.ts";
 export {
   ownVsBuy,
@@ -612,9 +614,12 @@ export type { MateFinder } from "./connect/mate-finder.ts";
 export { NO_PROPOSAL_SLOT, ProposalProgress } from "./connect/proposal-progress.ts";
 export { LatticeStudFinder } from "./connect/lattice-stud-finder.ts";
 export {
+  HELD_END_WORDS,
   LAYOUT_EXPORT_NAMES,
   LAYOUT_PROTOCOL,
   LayoutKernel,
+  OPEN_END_WORDS,
+  type EndJoinWords,
   type LayoutExportName,
   type LayoutExports,
   type LayoutPluginInfo,
