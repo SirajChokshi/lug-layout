@@ -382,6 +382,15 @@ export const ICON_GLYPHS = {
     rect(4, 5, 6, 5, "accent"),
     rect(12, 4, 1, 7, "paper"),
   ],
+  chevron: [
+    poly("ink", [
+      [6, 4],
+      [11, 8],
+      [6, 12],
+    ]),
+  ],
+  minus: [rect(3, 7, 10, 2, "ink")],
+  plus: [rect(3, 7, 10, 2, "ink"), rect(7, 3, 2, 10, "ink")],
   stats: [
     rect(1, 14, 14, 1, "ink"),
     rect(2, 9, 3, 5, "tone"),
