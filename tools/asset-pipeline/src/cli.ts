@@ -89,6 +89,7 @@ import {
   renderTestDataAttribution,
   restoreFiles,
   unpinnedUserFileReferences,
+  type UserFile,
   verifyAuditInputs,
   verifyCatalogSources,
   verifyClosure,
@@ -100,6 +101,7 @@ import {
   type InputLock,
   type ModelRoots,
 } from "./fetch-ldraw.ts";
+import { readE2eImports, unpinnedLibraryPicks, type E2eImports } from "./e2e-imports.ts";
 import { LdrawLibrary } from "./ldraw/library.ts";
 import {
   producedColors,
@@ -206,6 +208,7 @@ const omrLibraryRoot = join(repoRoot, ".cache", "omr-library");
 const catalogRoot = join(repoRoot, ".cache", "catalog");
 const modelRoots: ModelRoots = { omr: omrRoot, generated: fixturesRoot };
 const PINNED_USER_FILES = join("packages", "test-fixtures", "user-files");
+const E2E_TESTS = join("tools", "e2e", "tests");
 const TEST_DATA_DIRECTORIES = [
   join("packages", "import", "test-data"),
   join("packages", "test-fixtures", "ldconfig"),
@@ -269,6 +272,14 @@ async function restoreModels(palette: Palette): Promise<void> {
   );
 }
 
+async function pinnedUserFiles(e2e: E2eImports): Promise<UserFile[]> {
+  const files = new Map<string, UserFile>();
+  for (const file of [...(await readUserFiles(repoRoot, PINNED_USER_FILES)), ...e2e.files]) {
+    files.set(file.path, file);
+  }
+  return [...files.values()];
+}
+
 async function fetchCommand(): Promise<void> {
   const palette = await readPalette(palettePath);
   await restoreModels(palette);
@@ -290,6 +301,7 @@ async function fetchCommand(): Promise<void> {
     ),
   );
   const inferred = await inferredConnectors();
+  const e2e = await readE2eImports(repoRoot, E2E_TESTS);
   const { closure, connectivity } = await fetchClosure(
     palette,
     ldrawRoot,
@@ -297,7 +309,8 @@ async function fetchCommand(): Promise<void> {
     modelSources,
     studPrimitives(await readPrimitiveTable(primitiveTablePath)),
     [inferred.cavityProbe, inferred.axleProbe],
-    await readUserFiles(repoRoot, PINNED_USER_FILES),
+    await pinnedUserFiles(e2e),
+    e2e.picks.map(({ part }) => `${part}.dat`),
   );
   const audit = await fetchAuditInputs(
     palette,
@@ -404,9 +417,11 @@ async function restoreCommand(): Promise<void> {
 async function verifyCommand(): Promise<void> {
   const palette = await readPalette(palettePath);
   const lock = await readLock();
+  const e2e = await readE2eImports(repoRoot, E2E_TESTS);
   const problems = [
     ...(await verifyClosure(lock, ldrawRoot)),
-    ...unpinnedUserFileReferences(lock, await readUserFiles(repoRoot, PINNED_USER_FILES)),
+    ...unpinnedUserFileReferences(lock, await pinnedUserFiles(e2e)),
+    ...unpinnedLibraryPicks(lock, e2e.picks),
     ...(await verifyConnectivity(
       connectivityLock(lock),
       palette.connectivitySource,
