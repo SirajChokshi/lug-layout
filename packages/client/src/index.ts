@@ -508,7 +508,7 @@ export {
   type KeyInput,
   type KeyPlatform,
 } from "./commands/key-chord.ts";
-export { FOOTPRINT_FLOATS } from "./camera/editor-camera.ts";
+export { FOOTPRINT_FLOATS, boxInContext } from "./camera/editor-camera.ts";
 export type { IScaleBar, ScaleBarView } from "./camera/scale-bar.ts";
 export { overviewOf, type OverviewView } from "./camera/overview.ts";
 export {
