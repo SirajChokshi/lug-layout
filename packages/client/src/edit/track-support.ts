@@ -2,10 +2,10 @@ import {
   AXIS_NEG_Y,
   ConnectorTable,
   GENDER_FEMALE,
+  TrackClearance,
   WORLD_TRACK_FRAME,
   type LatticePose,
   type PlacementFrame,
-  type TrackClearance,
 } from "@brr/domain";
 import {
   PLATE_LDU,
@@ -164,6 +164,7 @@ function placedPartPose(frame: TrackPartFrame, placement: Pose16): PartPose {
 
 const NO_CELLS = new Int32Array(0);
 const NO_POINTS = new Float64Array(0);
+const NO_FLAT_TOPS = new TrackClearance();
 
 export interface TrackEndAt {
   readonly xLdu: number;
@@ -302,6 +303,30 @@ export class TrackSupport {
     return Int32Array.from(cells);
   }
 
+  endRowPoints(
+    catalogIndex: number,
+    frame: TrackPartFrame,
+    placement: Pose16,
+    end: TrackEndAt,
+  ): Float64Array {
+    const origins = this.undersides.get(catalogIndex)?.origins;
+    if (!origins) return NO_POINTS;
+    const part = placedPartPose(frame, placement);
+    const nearest = nearestAlong(origins, part, end);
+    const points: number[] = [];
+    for (let i = 0; i < origins.length; i += 2) {
+      const ox = origins[i] ?? 0;
+      const oz = origins[i + 1] ?? 0;
+      if (part.exact && !onLattice(part, ox, oz)) continue;
+      if (alongEnd(part, ox, oz, end) >= nearest + ROW_SIXTEENTHS) continue;
+      points.push(
+        (part.x + part.cos * ox - part.sin * oz) / SIXTEENTHS_PER_LDU,
+        (part.z + part.sin * ox + part.cos * oz) / SIXTEENTHS_PER_LDU,
+      );
+    }
+    return Float64Array.from(points);
+  }
+
   endRests(
     catalogIndex: number,
     frame: TrackPartFrame,
@@ -311,6 +336,7 @@ export class TrackSupport {
     seats: StudSeats,
     studlessTops: TrackClearance,
     onTable: boolean,
+    flatTops: TrackClearance = NO_FLAT_TOPS,
   ): boolean {
     const origins = this.undersides.get(catalogIndex)?.origins;
     if (!origins) return false;
@@ -324,12 +350,7 @@ export class TrackSupport {
       const x = part.x + part.cos * ox - part.sin * oz;
       const z = part.z + part.sin * ox + part.cos * oz;
       if (part.exact && onStud(x, z, seats)) return true;
-      if (
-        onTable &&
-        overBareGround(x / SIXTEENTHS_PER_LDU, z / SIXTEENTHS_PER_LDU, seats, studlessTops)
-      ) {
-        return true;
-      }
+      if (restsAt(x, z, part.exact, seats, studlessTops, flatTops, onTable)) return true;
     }
     return false;
   }
@@ -342,6 +363,7 @@ export class TrackSupport {
     studlessTops: TrackClearance,
     runFrame: PlacementFrame = WORLD_TRACK_FRAME,
     onTable = true,
+    flatTops: TrackClearance = NO_FLAT_TOPS,
   ): boolean {
     const origins = this.undersides.get(catalogIndex)?.origins;
     if (!origins) return false;
@@ -352,15 +374,25 @@ export class TrackSupport {
       const x = part.x + part.cos * ox - part.sin * oz;
       const z = part.z + part.sin * ox + part.cos * oz;
       if (part.exact && onStud(x, z, seats)) return true;
-      if (
-        onTable &&
-        overBareGround(x / SIXTEENTHS_PER_LDU, z / SIXTEENTHS_PER_LDU, seats, studlessTops)
-      ) {
-        return true;
-      }
+      if (restsAt(x, z, part.exact, seats, studlessTops, flatTops, onTable)) return true;
     }
     return false;
   }
+}
+
+function restsAt(
+  x: number,
+  z: number,
+  onLatticePose: boolean,
+  seats: StudSeats,
+  studlessTops: TrackClearance,
+  flatTops: TrackClearance,
+  onTable: boolean,
+): boolean {
+  const xLdu = x / SIXTEENTHS_PER_LDU;
+  const zLdu = z / SIXTEENTHS_PER_LDU;
+  if (onTable) return overBareGround(xLdu, zLdu, seats, studlessTops);
+  return !onLatticePose && flatTops.covers(xLdu, zLdu);
 }
 
 function studCell(sixteenths: number): number {
