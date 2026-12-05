@@ -31,8 +31,19 @@ export interface INotices {
   dismiss(id: number): void;
 }
 
-function addedText({ file, numbered }: ModelImportView): string {
-  return numbered === undefined ? `${file} added` : `${file} added as ${numberedText(numbered)}`;
+const count = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+
+function skippedText({ report }: ModelImportView): string {
+  const skipped = report === null ? 0 : report.instanceCount - report.drawnInstanceCount;
+  if (skipped <= 0) return "";
+  return ` · ${count.format(skipped)} ${skipped === 1 ? "part" : "parts"} skipped`;
+}
+
+function addedText(view: ModelImportView): string {
+  const { file, numbered } = view;
+  const added =
+    numbered === undefined ? `${file} added` : `${file} added as ${numberedText(numbered)}`;
+  return `${added}${skippedText(view)}`;
 }
 
 function sameNameText({ numbered }: ModelImportView): string {

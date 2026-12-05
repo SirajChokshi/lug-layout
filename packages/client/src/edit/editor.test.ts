@@ -224,6 +224,7 @@ import { onePixelGlyph } from "./plan-scene.test-support.ts";
 import type { TrackEndView, TrackRouteView } from "./track-drawing.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
+import { modelImportText } from "./notices.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
 import { youngAllocatedBy } from "./young-allocation.test-support.ts";
@@ -7845,6 +7846,30 @@ it("tells a builder about their own model's import in one notice that follows it
     afterOne: [["error", expect.stringMatching(/ failed: /u)]],
   });
 }, 120_000);
+
+it.each([
+  ["missing-part.ldr", "a part the LDraw library doesn't have"],
+  ["odd-colours.ldr", "a brick in a colour LDConfig doesn't list"],
+])(
+  "says in the line that adds %s, which places %s, how many parts the import skipped",
+  async (name) => {
+    const { editor, container } = await startImportingEditor();
+    const notices = container.get(NOTICES);
+    const bytes = await readFile(new URL(`../../../import/test-data/${name}`, import.meta.url));
+
+    await importUserFile(editor, name, bytes);
+    const view = editor.snapshot().modelImport;
+
+    expect({
+      line: view && modelImportText(view),
+      notices: notices.notices().map((notice) => notice.text),
+    }).toEqual({
+      line: `${name} added · 1 part skipped`,
+      notices: [`${name} added · 1 part skipped`],
+    });
+  },
+  120_000,
+);
 
 const HTTP_SERVER_ERROR = 500;
 const MY_TREE = "0 My tree\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3470.dat\n";
