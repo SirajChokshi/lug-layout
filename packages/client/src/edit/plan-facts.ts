@@ -31,6 +31,7 @@ import {
   PLACEMENT_CELL_INTS,
   PLACEMENT_JOINED,
   PLACEMENT_MISMATCHED,
+  TRACK_SEGMENT,
   meetingStretches,
   sameMeetings,
   toCatalog,
@@ -43,7 +44,7 @@ import {
 import { IDENTIFICATION_ACCEPTED_DEVIATION_LDU, SIXTEENTHS_PER_LDU } from "@brr/math";
 import type { WorldBox } from "@brr/render";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
-import type { IPlacementSearch } from "../connect/placement-search.ts";
+import type { IPlacementSearch, TableCellCovered } from "../connect/placement-search.ts";
 import type { Placeable } from "./placeable.ts";
 import { placeableLines } from "./placeable-lines.ts";
 import type { PlacedChunks, PlacedModel } from "./placed-chunks.ts";
@@ -54,6 +55,41 @@ const NOT_MATED = 0;
 const PAIR_MATED = 1;
 const PAIR_HELD_BY = 2;
 const PAIR_HOLDS = 4;
+
+export type TrackOverlap =
+  | { readonly kind: "laid"; readonly piece: number }
+  | { readonly kind: "carried"; readonly carrier: PlacedModel };
+
+export interface PlanTrackFacts {
+  overlapOf(model: PlacedModel, mated: ReadonlySet<PlacedModel>): TrackOverlap | null;
+  tableCovered(model: PlacedModel): TableCellCovered;
+}
+
+function trackSegment(overlap: TrackOverlap): number {
+  switch (overlap.kind) {
+    case "laid":
+      return TRACK_SEGMENT;
+    case "carried":
+      return MODEL_SEGMENT;
+    default: {
+      const unhandled: never = overlap;
+      throw new Error(`unhandled track overlap ${String(unhandled)}`);
+    }
+  }
+}
+
+function trackSource(overlap: TrackOverlap): number {
+  switch (overlap.kind) {
+    case "laid":
+      return overlap.piece;
+    case "carried":
+      return overlap.carrier.id;
+    default: {
+      const unhandled: never = overlap;
+      throw new Error(`unhandled track overlap ${String(unhandled)}`);
+    }
+  }
+}
 
 export interface SearchedModels {
   idOf(model: PlacedModel): number | undefined;
@@ -121,6 +157,15 @@ export class PlanFacts {
   private readonly joinedIds = new Set<number>();
   private readonly heldIds = new Set<number>();
   private readonly pendingIds: number[] = [];
+  private readonly onTrack = new Set<PlacedModel>();
+  private readonly overTrack = new Set<PlacedModel>();
+  private coverage: TableCellCovered = () => false;
+  private coveredSeen = false;
+  private readonly seenCovered: TableCellCovered = (cellX, cellZ) => {
+    const covered = this.coverage(cellX, cellZ);
+    if (covered) this.coveredSeen = true;
+    return covered;
+  };
   private readonly near: PlacedModel[] = [];
   private readonly before = new Int32Array(FACT_STRIDE);
   private readonly standing = new Map<number, boolean>();
@@ -141,6 +186,7 @@ export class PlanFacts {
     private readonly searched: SearchedModels,
     private readonly catalog: IPlaceableCatalog,
     private readonly tableYPlates: number,
+    private readonly track: PlanTrackFacts,
     private readonly trackBridges: TrackBridges,
   ) {}
 
@@ -175,6 +221,8 @@ export class PlanFacts {
   }
 
   noteWorld(models: ReadonlyArray<PlacedModel>): void {
+    this.onTrack.clear();
+    this.overTrack.clear();
     this.dirty.clear();
     this.nearby.clear();
     this.meetingsStale.clear();
@@ -207,10 +255,20 @@ export class PlanFacts {
   noteRemoved(models: ReadonlyArray<PlacedModel>): void {
     for (const model of models) {
       this.unsupportedIds.delete(model.id);
+      this.onTrack.delete(model);
+      this.overTrack.delete(model);
       this.walked.delete(model.id);
       this.removedIds.add(model.id);
       this.forgetHolds(model.id);
       this.forgetPairs(model);
+      this.nearbyOf(model);
+    }
+  }
+
+  noteTrackChanged(): void {
+    for (const model of this.onTrack) this.dirty.add(model);
+    for (const model of this.overTrack) {
+      this.dirty.add(model);
       this.nearbyOf(model);
     }
   }
@@ -225,6 +283,8 @@ export class PlanFacts {
       this.forgetPairs(from);
       to.facts.set(from.facts);
       to.meetings = from.meetings;
+      if (this.onTrack.delete(from)) this.onTrack.add(to);
+      if (this.overTrack.delete(from)) this.overTrack.add(to);
     }
   }
 
@@ -338,7 +398,7 @@ export class PlanFacts {
 
   private meetingsOf(model: PlacedModel, id: number): Float64Array {
     const footing = model.shape?.footing;
-    if (!footing || footing.length === 0 || !this.stands(id)) return NO_MEETINGS;
+    if (!footing || footing.length === 0 || !this.stands(model, id)) return NO_MEETINGS;
     const met = this.met;
     const stretches = this.stretches;
     met.length = 0;
@@ -357,7 +417,9 @@ export class PlanFacts {
         stretches,
       );
       const otherId = this.placedIdOf(other);
-      if (stretches.length === 0 || otherId === NOT_PLACED || !this.stands(otherId)) continue;
+      if (stretches.length === 0 || otherId === NOT_PLACED || !this.stands(other, otherId)) {
+        continue;
+      }
       const joined = this.joined(model, id, other, otherId, this.near) ? 1 : 0;
       for (let k = 0; k < stretches.length; k += MEETING_FLOATS) {
         stretches[k + MEETING_JOINED] = joined;
@@ -429,10 +491,14 @@ export class PlanFacts {
     return this.partners.has(fromA ? bId : aId);
   }
 
-  private stands(id: number): boolean {
+  private stands(model: PlacedModel, id: number): boolean {
     const known = this.standing.get(id);
     if (known !== undefined) return known;
-    const stands = this.search.standsOnTable(id, this.tableYPlates);
+    this.coverage = this.track.tableCovered(model);
+    this.coveredSeen = false;
+    const stands = this.search.standsOnTable(id, this.tableYPlates, this.seenCovered);
+    if (this.coveredSeen) this.overTrack.add(model);
+    else this.overTrack.delete(model);
     this.standing.set(id, stands);
     return stands;
   }
@@ -447,8 +513,13 @@ export class PlanFacts {
   private writePartner(model: PlacedModel, id: number): boolean {
     const facts = model.facts;
     const partner = this.partnerOf(id);
-    const segment = partner === NOT_PLACED ? NO_OVERLAP_PARTNER : MODEL_SEGMENT;
-    const source = partner === NOT_PLACED ? NO_OVERLAP_PARTNER : partner;
+    const onTrack = partner === NOT_PLACED ? this.trackOverlapOf(model, id) : null;
+    if (onTrack === null) this.onTrack.delete(model);
+    else this.onTrack.add(model);
+    const segment =
+      partner !== NOT_PLACED ? MODEL_SEGMENT : onTrack ? trackSegment(onTrack) : NO_OVERLAP_PARTNER;
+    const source =
+      partner !== NOT_PLACED ? partner : onTrack ? trackSource(onTrack) : NO_OVERLAP_PARTNER;
     if (facts[FACT_OVERLAP_SEGMENT] === segment && facts[FACT_OVERLAP_SOURCE] === source) {
       return false;
     }
@@ -458,7 +529,7 @@ export class PlanFacts {
   }
 
   private writeHeld(model: PlacedModel, id: number): void {
-    const anchored = this.stands(id) || this.readHolders(model, id);
+    const anchored = this.stands(model, id) || this.readHolders(model, id);
     mark(this.anchored, model.id, anchored);
     this.holdsChanged.add(model.id);
   }
@@ -608,6 +679,8 @@ export class PlanFacts {
       facts[FACT_CONNECTIONS] = 0;
       this.unsupportedIds.delete(model.id);
       this.forgetHolds(model.id);
+      this.onTrack.delete(model);
+      this.overTrack.delete(model);
       this.meetingsCurrent.delete(model);
       meetingsChanged = model.meetings !== NO_MEETINGS;
       model.meetings = NO_MEETINGS;
@@ -627,6 +700,21 @@ export class PlanFacts {
     const partner = this.searched.modelAt(owner);
     if (!partner) throw new RangeError(`search owner ${owner} names no placed model`);
     return partner.id;
+  }
+
+  private trackOverlapOf(model: PlacedModel, id: number): TrackOverlap | null {
+    const mated = new Set<PlacedModel>();
+    let overlap = this.track.overlapOf(model, mated);
+    while (overlap?.kind === "carried" && this.matesWith(model, id, overlap.carrier)) {
+      mated.add(overlap.carrier);
+      overlap = this.track.overlapOf(model, mated);
+    }
+    return overlap;
+  }
+
+  private matesWith(model: PlacedModel, id: number, other: PlacedModel): boolean {
+    const otherId = this.placedIdOf(other);
+    return otherId !== NOT_PLACED && this.mated(model, id, other, otherId);
   }
 
   private measurableIdOf(model: PlacedModel): number {

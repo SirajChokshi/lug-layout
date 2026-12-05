@@ -16,11 +16,6 @@ export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
     owner: `${NOT_YET_ASSIGNED} (needs exact poses for run-frame track)`,
   },
   {
-    id: "modelTrackOverlap",
-    text: "Models overlapping laid track: refused while editing, not checked in a loaded world, where support is judged as if that track weren't there",
-    owner: NOT_YET_ASSIGNED,
-  },
-  {
     id: "roadSurfaces",
     text: "Road joins for models that aren't palette road plates",
     owner: "#150",
