@@ -216,10 +216,10 @@ export interface ITrackWorld extends PlanTrackSource {
   measureSupport(): void;
   unsupported(): UnsupportedTrack;
   unsupportedCount(): number | null;
-  unsupportedSince(firstPiece: number): TrackUnsupportedView | null;
+  unsupportedAmong(pieces: ReadonlySet<number>): TrackUnsupportedView | null;
   measureClearance(): LowClearanceRows | null;
   lowClearanceCount(): number | null;
-  lowClearanceSince(firstPiece: number): TrackLowClearanceView | null;
+  lowClearanceAmong(pieces: ReadonlySet<number>): TrackLowClearanceView | null;
   refreshCrossings(): void;
   crossings(): ReadonlyArray<SuggestedCrossing>;
   crossingViews(): ReadonlyArray<CrossingView>;
@@ -772,11 +772,8 @@ export class TrackWorld implements ITrackWorld {
     return this.unsupportedTrack?.length ?? null;
   }
 
-  unsupportedSince(firstPiece: number): TrackUnsupportedView | null {
-    const pieceCount = this.track?.pieceCount ?? 0;
-    const laid = (this.unsupportedTrack ?? []).filter(
-      ({ piece }) => piece >= firstPiece && piece < pieceCount,
-    );
+  unsupportedAmong(pieces: ReadonlySet<number>): TrackUnsupportedView | null {
+    const laid = (this.unsupportedTrack ?? []).filter(({ piece }) => pieces.has(piece));
     const flat = laid.find((piece) => !piece.tilted);
     const tilted = laid.filter((piece) => piece.tilted).length;
     return laid.length > 0 ? { pieces: laid.length, block: flat?.block ?? null, tilted } : null;
@@ -807,11 +804,8 @@ export class TrackWorld implements ITrackWorld {
     return this.lowTrack?.length ?? null;
   }
 
-  lowClearanceSince(firstPiece: number): TrackLowClearanceView | null {
-    const pieceCount = this.track?.pieceCount ?? 0;
-    const laid = (this.lowTrack ?? []).filter(
-      ({ piece }) => piece >= firstPiece && piece < pieceCount,
-    );
+  lowClearanceAmong(pieces: ReadonlySet<number>): TrackLowClearanceView | null {
+    const laid = (this.lowTrack ?? []).filter(({ piece }) => pieces.has(piece));
     const worst = laid.reduce<LowClearance | null>(
       (most, low) => (most === null || low.needPlates > most.needPlates ? low : most),
       null,
