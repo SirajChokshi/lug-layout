@@ -131,14 +131,24 @@ class HoverCell {
     pick: CursorPick,
     search: Pick<IPlacementSearch, "revision">,
   ): boolean {
+    return this.holdsAt(subject.placeable, withheldOf(subject), subject.mode, pick, search);
+  }
+
+  holdsAt(
+    placeable: Placeable,
+    withheld: ReadonlySet<number>,
+    mode: PlacementMode,
+    pick: CursorPick,
+    search: Pick<IPlacementSearch, "revision">,
+  ): boolean {
     return (
-      subject.placeable === this.placeable &&
-      withheldOf(subject) === this.withheld &&
+      placeable === this.placeable &&
+      withheld === this.withheld &&
       pick.x === this.x &&
       pick.z === this.z &&
       pick.yPlates === this.yPlates &&
       pick.rot === this.rot &&
-      subject.mode === this.mode &&
+      mode === this.mode &&
       pick.radiusLdu === this.radiusLdu &&
       search.revision() === this.revision
     );
@@ -259,13 +269,20 @@ export class PlacementQuery<Group> {
     return shown !== null && shown.turnSettled && shown.turnBlocksSnap ? this.snapRot : null;
   }
 
-  propose(subject: PlacementSubject, input: GestureInput): void {
+  holds(placeable: Placeable, pick: CursorPick, mode: PlacementMode): boolean {
+    return (
+      this.shown !== null &&
+      !this.shownShapesWait &&
+      this.cell.holdsAt(placeable, NOTHING_WITHHELD, mode, pick, this.search)
+    );
+  }
+
+  propose(subject: PlacementSubject, input: GestureInput, startedMs: number): void {
     const window = this.window;
     searchWindow(input, window);
     if (this.shown && !this.shownShapesWait && this.cell.holds(subject, window, this.search)) {
       return;
     }
-    const startedMs = performance.now();
     this.drop();
     this.pick.copy(window);
     this.subject = subject;

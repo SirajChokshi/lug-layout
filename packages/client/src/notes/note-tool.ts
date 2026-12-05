@@ -10,8 +10,8 @@ export const NOTE_TOOL_KINDS = ["zone", "text", "ruler"] as const;
 export type NoteToolKind = (typeof NOTE_TOOL_KINDS)[number];
 
 export function noteToolOf(mode: string): NoteToolKind | null {
-  for (let k = 0; k < NOTE_TOOL_KINDS.length; k++) {
-    const kind = NOTE_TOOL_KINDS[k];
+  for (let i = 0; i < NOTE_TOOL_KINDS.length; i++) {
+    const kind = NOTE_TOOL_KINDS[i];
     if (kind === mode) return kind;
   }
   return null;

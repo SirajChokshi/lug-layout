@@ -313,14 +313,12 @@ import {
   PlacementQuery,
   type Connected,
   type GroupVerdict,
-  type HeldItem,
   type KeptJoints,
   type LiftOffer,
   type MovedGroup,
   type PlacementHost,
   type QueryFrameOutcome,
 } from "../placement/placement-query.ts";
-import type { PointerInput } from "../placement/gesture-input.ts";
 import { BetweenFrames } from "./between-frames.ts";
 import { LiftCover } from "./lift-cover.ts";
 import {
@@ -2232,8 +2230,6 @@ export class Editor implements IEditor, IEditedWorld {
   private railWaiting: string | null = null;
   private queuedClick: QueuedClick | null = null;
   private readonly pick = new CursorPick();
-  private readonly pointerAim: PointerInput = { kind: "pointer", aim: this.pick };
-  private heldItem: HeldItem | null = null;
   private readonly surface = new Float64Array(3);
   private readonly aimedGround = new Float64Array(2);
   private readonly topFaceShift = new Float64Array(2);
@@ -4216,24 +4212,15 @@ export class Editor implements IEditor, IEditedWorld {
     this.aimPick(this.placeRot, HELD_TURN_ONLY, mode);
     const framed = mode === "assist" && this.catalog.baked(placeable)?.lattice?.framed === true;
     const refusal = framed ? this.followFrame(placeable, connected.model) : null;
-    this.query.propose(this.heldItemFor(placeable, connected, mode), this.pointerAim);
+    if (!this.query.holds(placeable, this.pick, mode)) {
+      this.query.propose(
+        { kind: "item", placeable, connected, mode },
+        { kind: "pointer", aim: this.pick },
+        performance.now(),
+      );
+    }
     if (this.query.searching) this.betweenFrames.continueIfSlow();
     this.showFrameRefusal(refusal);
-  }
-
-  private heldItemFor(placeable: Placeable, connected: Connected, mode: PlacementMode): HeldItem {
-    const held = this.heldItem;
-    if (
-      held !== null &&
-      held.placeable === placeable &&
-      held.connected === connected &&
-      held.mode === mode
-    ) {
-      return held;
-    }
-    const item: HeldItem = { kind: "item", placeable, connected, mode };
-    this.heldItem = item;
-    return item;
   }
 
   private showFrameRefusal(refusal: FrameRefusal | null): void {
@@ -5379,7 +5366,11 @@ export class Editor implements IEditor, IEditedWorld {
     this.pick.x = pose.x;
     this.pick.z = pose.z;
     this.pick.yPlates = pose.yPlates;
-    this.query.propose({ kind: "item", placeable, connected, mode: "assist" }, this.pointerAim);
+    this.query.propose(
+      { kind: "item", placeable, connected, mode: "assist" },
+      { kind: "pointer", aim: this.pick },
+      performance.now(),
+    );
   }
 
   private reusedRoadProbe(surface: RoadSurface, pose: LatticePose): RoadPlacement {
@@ -7995,15 +7986,19 @@ export class Editor implements IEditor, IEditedWorld {
     const reachLdu = subject.mode === "assist" ? this.assistLdu : PRECISE_RADIUS;
     const heightFixed = held.pieces.length > 0;
     const dyPlates = heightFixed ? 0 : this.aimedAt(held.exempt).yPlates - held.grabYPlates;
-    this.query.propose(subject, {
-      kind: "drag",
-      from: frame.pose,
-      dx: cursor.dx,
-      dz: cursor.dz,
-      dyPlates,
-      reachLdu,
-      heightFixed,
-    });
+    this.query.propose(
+      subject,
+      {
+        kind: "drag",
+        from: frame.pose,
+        dx: cursor.dx,
+        dz: cursor.dz,
+        dyPlates,
+        reachLdu,
+        heightFixed,
+      },
+      performance.now(),
+    );
     if (this.query.searching) this.betweenFrames.continueIfSlow();
     return (
       this.query.group ??
