@@ -31,6 +31,7 @@ import {
   type IScaleBar,
   type IShowcase,
   type IStarterWorlds,
+  type ISwitchRoutes,
   type ITrainPlay,
   tallyText,
   type SelectionView,
@@ -65,6 +66,7 @@ import { ShowcaseBar, runShowcaseCommand, useShowcaseSnapshot } from "./showcase
 import { SidePanel } from "./side-panel.tsx";
 import { Toasts } from "./toasts.tsx";
 import { SwitchLevers } from "./switch-levers.tsx";
+import { SwitchRoutes } from "./switch-routes.tsx";
 import {
   TrackBrushPanel,
   TrackExtendPanel,
@@ -113,6 +115,7 @@ interface EditorAppProps {
   readonly bomService: IBomService;
   readonly ownedParts: IOwnedParts;
   readonly play: ITrainPlay;
+  readonly switchRoutes: ISwitchRoutes;
   readonly palette: IPalette;
   readonly panels: IPanelLayout;
   readonly hotbar: IHotbar;
@@ -141,6 +144,7 @@ function editStateJson(editor: IEditor): string {
       held: heldItem(snapshot),
       hover: snapshot.hover,
       engine: snapshot.engine,
+      trainClearance: snapshot.trainClearance,
       placementMode: snapshot.placementMode,
       placementModeOverride: snapshot.placementModeOverride,
       latencies: snapshot.latencies,
@@ -251,6 +255,7 @@ export function EditorApp({
   bomService,
   ownedParts,
   play,
+  switchRoutes,
   palette,
   panels,
   hotbar,
@@ -406,6 +411,7 @@ export function EditorApp({
       </EditorCanvas>
       <NoteTexts notes={notes} />
       <SceneLabels editor={editor} snapshot={snapshot} />
+      <SwitchRoutes routes={switchRoutes} />
       <SwitchLevers play={play} />
       <ToolHud
         snapshot={snapshot}

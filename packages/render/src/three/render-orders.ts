@@ -11,6 +11,7 @@ export const GHOST_OUTLINE_RENDER_ORDER = 2;
 export const NOTE_FILL_RENDER_ORDER = 2;
 export const HELD_GLYPH_RENDER_ORDER = 2.5;
 export const GUIDE_RENDER_ORDER = 3;
+export const ENVELOPE_RENDER_ORDER = 2.25;
 export const NOTE_LINE_RENDER_ORDER = 3;
 export const GHOST_HIT_RENDER_ORDER = 3;
 export const HELD_HALO_RENDER_ORDER = 3.25;
