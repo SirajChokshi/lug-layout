@@ -22,6 +22,8 @@ pub mod inline;
 pub mod interlock;
 pub mod lattice;
 pub mod ldraw;
+pub mod library;
+pub mod malformed;
 pub mod measured_curve;
 pub mod measured_piece;
 pub mod mesh;
@@ -58,5 +60,5 @@ pub mod wire {
 pub mod zip;
 
 pub use compile::{compile_part, CompileError, CompileOptions, CompiledPart};
-pub use flatten::{Library, Lod};
+pub use library::{Library, Lod};
 pub use technic::TechnicPrimitives;
