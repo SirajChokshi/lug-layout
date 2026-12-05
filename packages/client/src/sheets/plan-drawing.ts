@@ -6,17 +6,22 @@ import type { PlanSheet, SheetPlacement } from "../plan/plan-sheet.ts";
 import { SHEET_TYPEFACE } from "../tokens.ts";
 import { DrawBounds } from "./draw-bounds.ts";
 import {
+  boxIntersection,
+  boxesOverlap,
   group,
+  insetBox,
   type Box,
   type DrawItem,
   type Paint,
   type Point,
   type Similarity,
+  type TextStyle,
 } from "./draw-list.ts";
 import {
   AISLE_PAINTS,
   OBSTACLE_PAINTS,
   PAINTS,
+  PAPER,
   SMALL_MM,
   TEXT_MM,
   textStyle,
@@ -67,6 +72,8 @@ export interface SheetDrawing {
   readonly layers: ReadonlyArray<SheetLayer>;
 }
 
+export type TileLabeller = (window: Box) => ReadonlyArray<DrawItem>;
+
 export interface IPlanDrawing {
   draw(
     sheet: PlanSheet,
@@ -74,7 +81,8 @@ export interface IPlanDrawing {
     layers: ReadonlySet<SheetLayerId>,
     heights?: TableHeights | null,
   ): SheetDrawing;
-  extent(sheet: PlanSheet, denominator: number, layers: ReadonlySet<SheetLayerId>): Box;
+  extents(sheet: PlanSheet, layers: ReadonlySet<SheetLayerId>): (denominator: number) => Box;
+  labeller(sheet: PlanSheet, denominator: number, layers: ReadonlySet<SheetLayerId>): TileLabeller;
   layersOf(sheet: PlanSheet): ReadonlyArray<SheetLayerId>;
 }
 
@@ -97,6 +105,7 @@ const BEFORE_FIRST: ReadonlyArray<EdgeSide> = ["before", "after"];
 const AFTER_FIRST: ReadonlyArray<EdgeSide> = ["after", "before"];
 const SMALL_MIDDLE_HALO = textStyle(SMALL_MM, { anchor: "middle", halo: true });
 const NUMBER_TEXT = textStyle(SMALL_MM, { anchor: "middle", bold: true });
+const NUMBER_FLAGGED_TEXT: TextStyle = { ...NUMBER_TEXT, color: PAPER };
 const TABLE_NUMBER_RADIUS_MM = 5;
 const TABLE_NUMBER_TEXT = textStyle(TEXT_MM, { anchor: "middle", bold: true });
 
@@ -318,7 +327,7 @@ interface NumberedPlacement {
   readonly centre: Point;
 }
 
-function numbered(
+function drawnFootprints(
   sheet: PlanSheet,
   frame: DrawingFrame,
   layers: ReadonlySet<SheetLayerId>,
@@ -333,6 +342,38 @@ function numbered(
     });
 }
 
+function markedFootprint(run: ReadonlyArray<NumberedPlacement>): NumberedPlacement | null {
+  const [first] = run;
+  if (first === undefined || run.length === 1) return first ?? null;
+  const middleX = run.reduce((sum, { centre }) => sum + centre[0], 0) / run.length;
+  const middleY = run.reduce((sum, { centre }) => sum + centre[1], 0) / run.length;
+  let marked = first;
+  let nearest = Number.POSITIVE_INFINITY;
+  for (const footprint of run) {
+    const distance = (footprint.centre[0] - middleX) ** 2 + (footprint.centre[1] - middleY) ** 2;
+    if (distance < nearest) {
+      marked = footprint;
+      nearest = distance;
+    }
+  }
+  const flagged = run.some(({ placement }) => placement.flagged);
+  return flagged === marked.placement.flagged
+    ? marked
+    : { ...marked, placement: { ...marked.placement, flagged } };
+}
+
+function markedOnce(
+  footprints: ReadonlyArray<NumberedPlacement>,
+): ReadonlyArray<NumberedPlacement> {
+  const runs = new Map<number, NumberedPlacement[]>();
+  for (const footprint of footprints) {
+    const run = runs.get(footprint.placement.number);
+    if (run) run.push(footprint);
+    else runs.set(footprint.placement.number, [footprint]);
+  }
+  return [...runs.values()].flatMap((run) => markedFootprint(run) ?? []);
+}
+
 const MARKER_SIDES: ReadonlyArray<Point> = [
   [1, 0],
   [-1, 0],
@@ -344,6 +385,7 @@ const MARKER_SIDES: ReadonlyArray<Point> = [
   [-1, 1],
 ];
 const MARKER_RINGS = 6;
+const APART_MARKER_RINGS = 24;
 const MARKER_DIRECTIONS = MARKER_SIDES.map((side) => {
   const length = Math.hypot(side[0], side[1]);
   return { side, ux: side[0] / length, uy: side[1] / length };
@@ -379,8 +421,10 @@ export class PlanDrawing implements IPlanDrawing {
     this.bounds = new DrawBounds(typeface);
   }
 
-  extent(sheet: PlanSheet, denominator: number, layers: ReadonlySet<SheetLayerId>): Box {
-    return new DrawingFrame(sheet, sheetBounds(sheet), denominator, bandFor(layers)).extent;
+  extents(sheet: PlanSheet, layers: ReadonlySet<SheetLayerId>): (denominator: number) => Box {
+    const bounds = sheetBounds(sheet);
+    const band = bandFor(layers);
+    return (denominator) => new DrawingFrame(sheet, bounds, denominator, band).extent;
   }
 
   layersOf(sheet: PlanSheet): ReadonlyArray<SheetLayerId> {
@@ -428,6 +472,18 @@ export class PlanDrawing implements IPlanDrawing {
       });
     }
     return { denominator, extent: frame.extent, layers: drawn };
+  }
+
+  labeller(sheet: PlanSheet, denominator: number, layers: ReadonlySet<SheetLayerId>): TileLabeller {
+    if (!layers.has("dimensions")) return () => [];
+    const frame = new DrawingFrame(sheet, sheetBounds(sheet), denominator, bandFor(layers));
+    const markers = layers.has("numbers") ? this.numberItems(sheet, frame, layers) : [];
+    const keptClear = this.keptClear(sheet, frame, layers, markers);
+    return (window) => {
+      const near = keptClear.filter((box) => boxesOverlap(box, window));
+      const items = this.dimensionItems(sheet, frame, near, window);
+      return items.length === 0 ? [] : [group("layer-dimensions", items)];
+    };
   }
 
   private layerItems(
@@ -485,7 +541,7 @@ export class PlanDrawing implements IPlanDrawing {
           .filter(drawableRings)
           .map((ramp) => path("ramp", PAINTS.ramp, frame.localRings(ramp)));
       case "dimensions":
-        return this.dimensionItems(sheet, frame, layers, markers);
+        return this.dimensionItems(sheet, frame, this.keptClear(sheet, frame, layers, markers));
       case "numbers":
         return [...markers];
       case "table-numbers":
@@ -516,27 +572,28 @@ export class PlanDrawing implements IPlanDrawing {
   private dimensionItems(
     sheet: PlanSheet,
     frame: DrawingFrame,
-    layers: ReadonlySet<SheetLayerId>,
-    markers: ReadonlyArray<DrawItem>,
+    keptClear: ReadonlyArray<Box>,
+    window: Box | null = null,
   ): DrawItem[] {
-    const placer = new LabelPlacer(
-      this.bounds,
-      frame.extent,
-      this.keptClear(sheet, frame, layers, markers),
-    );
+    const placer = new LabelPlacer(this.bounds, window ?? frame.extent, keptClear);
     const items: DrawItem[] = [];
     const add = (spots: ReadonlyArray<LabelSpot>): void => {
       items.push(...placer.place(spots));
     };
+    const shown = (box: Box): Box | null => (window === null ? box : boxIntersection(box, window));
     const tables = sheet.tables.filter((table) => isFiniteRect(table.surface));
-    for (const table of tables) add(this.tableSpots(sheet, table, frame));
+    for (const table of tables) {
+      const box = shown(frame.box(table.surface));
+      if (box !== null) add(this.tableSpots(sheet, table, box));
+    }
     for (const { rect, name, side } of sheet.aisles) {
-      if (!isFiniteRect(rect)) continue;
-      add(this.insideSpots(frame.box(rect), [`${name} · ${side}`], VENUE_TEXT_INSET_MM, TOP_FIRST));
+      const box = isFiniteRect(rect) ? shown(frame.box(rect)) : null;
+      if (box === null) continue;
+      add(this.insideSpots(box, [`${name} · ${side}`], VENUE_TEXT_INSET_MM, TOP_FIRST));
     }
     for (const { rect, name } of sheet.obstacles) {
-      if (!isFiniteRect(rect)) continue;
-      const box = frame.box(rect);
+      const box = isFiniteRect(rect) ? shown(frame.box(rect)) : null;
+      if (box === null) continue;
       add([
         ...this.insideSpots(box, [name], VENUE_TEXT_INSET_MM, TOP_FIRST),
         ...this.outsideSpots(box, name),
@@ -547,15 +604,15 @@ export class PlanDrawing implements IPlanDrawing {
       const box = frame.box(room);
       const across = `room ${lengthText(room.maxX - room.minX)}`;
       const down = `room ${lengthText(room.maxZ - room.minZ)}`;
-      add(this.dimensionSpots(TextFrame.flat(box), across, AFTER_FIRST));
-      add(this.dimensionSpots(TextFrame.turned(box), down, AFTER_FIRST));
+      add(this.dimensionSpots(TextFrame.flat(box), across, AFTER_FIRST, window));
+      add(this.dimensionSpots(TextFrame.turned(box), down, AFTER_FIRST, window));
     }
     for (const { surface } of tables) {
       const box = frame.box(surface);
       const across = lengthText(surface.maxX - surface.minX);
       const down = lengthText(surface.maxZ - surface.minZ);
-      add(this.dimensionSpots(TextFrame.flat(box), across, BEFORE_FIRST));
-      add(this.dimensionSpots(TextFrame.turned(box), down, BEFORE_FIRST));
+      add(this.dimensionSpots(TextFrame.flat(box), across, BEFORE_FIRST, window));
+      add(this.dimensionSpots(TextFrame.turned(box), down, BEFORE_FIRST, window));
     }
     return items;
   }
@@ -573,9 +630,8 @@ export class PlanDrawing implements IPlanDrawing {
     return badges.flatMap((item) => this.bounds.boxOf(item) ?? []);
   }
 
-  private tableSpots(sheet: PlanSheet, table: TableTop, frame: DrawingFrame): LabelSpot[] {
+  private tableSpots(sheet: PlanSheet, table: TableTop, box: Box): LabelSpot[] {
     const { surface, studs, name } = table;
-    const box = frame.box(surface);
     const details = `${name} · ${cmText(lduFromMm(table.heightMm))} cm high · ${studs.studsWide} × ${studs.studsDeep} studs on the lattice`;
     const walls = `from the left wall ${lengthText(surface.minX - sheet.room.minX)}, from the back wall ${lengthText(surface.minZ - sheet.room.minZ)}`;
     return [
@@ -618,19 +674,31 @@ export class PlanDrawing implements IPlanDrawing {
     edge: TextFrame,
     label: string,
     sides: ReadonlyArray<EdgeSide>,
+    window: Box | null,
   ): LabelSpot[] {
     const { above } = this.bounds.textExtent(SMALL_MIDDLE_HALO);
     const end = edge.length;
+    const visible =
+      window === null ? [0, end] : edge.visibleAlong(insetBox(window, PAINTS.dimension.strokeMm));
+    if (visible === null) return [];
+    const [from, to] = visible;
+    const ends = [0, end].filter((along) => along >= from && along <= to);
     return sides.map((side) => {
       const line = side === "before" ? -TICK_MM : edge.depth + TICK_MM;
       const baseline = side === "before" ? line - LABEL_LIFT_MM : line + LABEL_LIFT_MM + above;
       return {
         inside: null,
         items: [
-          edge.line("dimension", PAINTS.dimension, [0, line], [end, line]),
-          edge.line("dimension", PAINTS.dimension, [0, line - TICK_MM], [0, line + TICK_MM]),
-          edge.line("dimension", PAINTS.dimension, [end, line - TICK_MM], [end, line + TICK_MM]),
-          edge.text(end / 2, baseline, label, SMALL_MIDDLE_HALO),
+          edge.line("dimension", PAINTS.dimension, [from, line], [to, line]),
+          ...ends.map((along) =>
+            edge.line(
+              "dimension",
+              PAINTS.dimension,
+              [along, line - TICK_MM],
+              [along, line + TICK_MM],
+            ),
+          ),
+          edge.text((from + to) / 2, baseline, label, SMALL_MIDDLE_HALO),
         ],
       };
     });
@@ -666,24 +734,37 @@ export class PlanDrawing implements IPlanDrawing {
     frame: DrawingFrame,
     layers: ReadonlySet<SheetLayerId>,
   ): DrawItem[] {
-    const markers = numbered(sheet, frame, layers).map((entry) => ({
+    const footprints = drawnFootprints(sheet, frame, layers);
+    const markers = markedOnce(footprints).map((entry) => ({
       ...entry,
       fits: this.markerFits(entry),
     }));
     const placer = new LabelPlacer(
       this.bounds,
       frame.extent,
-      markers.filter((marker) => !marker.fits).map((marker) => marker.box),
+      footprints.filter((footprint) => !this.markerFits(footprint)).map(({ box }) => box),
     );
-    return [
+    const placed = [
       ...markers.filter((marker) => marker.fits),
       ...markers.filter((marker) => !marker.fits),
-    ].flatMap((marker) =>
-      placer.placeOrForce(this.markerSpots(marker, marker.fits, placer), {
-        inside: null,
-        items: this.markerAt(marker.placement, marker.centre),
-      }),
-    );
+    ].flatMap((marker) => {
+      const centred = { inside: null, items: this.markerAt(marker.placement, marker.centre) };
+      const apart = () =>
+        this.besideSpots(marker, APART_MARKER_RINGS, (circle) => placer.apart(circle));
+      return placer.placeOrForce(
+        this.markerSpots(marker, marker.fits, placer),
+        [
+          { spots: apart(), leaders: "clear" },
+          { spots: [centred], leaders: "clear" },
+          { spots: apart(), leaders: "may pass under" },
+        ],
+        centred,
+      );
+    });
+    return [
+      ...placed.filter((item) => item.role === "leader"),
+      ...placed.filter((item) => item.role !== "leader"),
+    ];
   }
 
   private markerAt(placement: SheetPlacement, centre: Point): DrawItem[] {
@@ -698,7 +779,7 @@ export class PlanDrawing implements IPlanDrawing {
       {
         kind: "text",
         role: "number",
-        style: NUMBER_TEXT,
+        style: placement.flagged ? NUMBER_FLAGGED_TEXT : NUMBER_TEXT,
         at: [centre[0], centre[1] + this.typeface.capHeightMm(SMALL_MM) / 2],
         text: String(placement.number),
         turn: "none",
@@ -713,23 +794,30 @@ export class PlanDrawing implements IPlanDrawing {
   }
 
   private *markerSpots(
-    { placement, box, centre }: NumberedPlacement,
+    numbered: NumberedPlacement,
     fits: boolean,
     placer: LabelPlacer,
   ): Generator<LabelSpot> {
-    const centred = this.markerAt(placement, centre);
-    if (fits) yield { inside: null, items: centred };
-    const [circle] = centred;
+    if (fits) yield { inside: null, items: this.markerAt(numbered.placement, numbered.centre) };
+    yield* this.besideSpots(numbered, MARKER_RINGS, (circle) => placer.free(circle, true));
+  }
+
+  private *besideSpots(
+    { placement, box, centre }: NumberedPlacement,
+    rings: number,
+    open: (circle: Box | null) => boolean,
+  ): Generator<LabelSpot> {
+    const [circle] = this.markerAt(placement, centre);
     const marker = circle === undefined ? null : this.bounds.boxOf(circle);
     const radius = marker === null ? NUMBER_RADIUS_MM : marker.width / 2;
     const paint = placement.flagged ? PAINTS.leaderFlagged : PAINTS.leader;
     const badge = placement.flagged ? PAINTS.numberFlagged : PAINTS.number;
-    for (let ring = 1; ring <= MARKER_RINGS; ring++) {
+    for (let ring = 1; ring <= rings; ring++) {
       const reach = (ring + 1) * radius;
       for (const { side, ux, uy } of MARKER_DIRECTIONS) {
         const [ax, ay] = sideAnchor(box, side);
         const at: Point = [ax + ux * reach, ay + uy * reach];
-        if (!placer.free(this.bounds.circleBox(at, NUMBER_RADIUS_MM, badge), true)) continue;
+        if (!open(this.bounds.circleBox(at, NUMBER_RADIUS_MM, badge))) continue;
         const beside = this.markerAt(placement, at);
         yield {
           inside: null,

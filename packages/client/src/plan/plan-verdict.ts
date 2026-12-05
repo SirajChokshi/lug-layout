@@ -16,18 +16,8 @@ export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
     owner: `${NOT_YET_ASSIGNED} (needs exact poses for run-frame track)`,
   },
   {
-    id: "modelTrackOverlap",
-    text: "Models overlapping laid track: refused while editing, not checked in a loaded world, where support is judged as if that track weren't there",
-    owner: NOT_YET_ASSIGNED,
-  },
-  {
     id: "supportChains",
     text: "Support through chains: models held only by each other's side connections, off the table, count as held",
-    owner: NOT_YET_ASSIGNED,
-  },
-  {
-    id: "trackSupportLoading",
-    text: "Laid track's support while its support parts or stud seats are still loading: counted as held until they load",
     owner: NOT_YET_ASSIGNED,
   },
   {
@@ -71,10 +61,10 @@ export function issueTallyText({ errors, warnings }: IssueTally): string {
 }
 
 function blocksBuilding(issue: PlanIssue): boolean {
-  return issue.rule !== "bomMapping";
+  return issue.severity === "error";
 }
 
-export function blockingIssueCount(plans: IPlanService, planId: string): number {
+export function blockingIssueCount(plans: Pick<IPlanService, "issues">, planId: string): number {
   return plans.issues(planId).filter(blocksBuilding).length;
 }
 

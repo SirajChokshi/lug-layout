@@ -8,6 +8,7 @@
   --ref-gray-300: #c6c6c6;
   --ref-gray-400: #a6a6a6;
   --ref-gray-500: #7d7d7d;
+  --ref-gray-550: #646464;
   --ref-gray-600: #5e5e5e;
   --ref-gray-800: #333333;
   --ref-gray-900: #1e1e1e;
@@ -30,6 +31,10 @@
   --ref-icon-green-500: #34a04f;
   --ref-icon-red-500: #d4453b;
   --ref-icon-yellow-400: #f0b400;
+  --ref-cue-green-500: #1fbf4a;
+  --ref-cue-amber-400: #ffb000;
+  --ref-cue-red-500: #e0202a;
+  --ref-cue-blue-400: #2f7fe0;
   --ref-sky: #d9e6f2;
 
   --surface-canvas: var(--ref-sky);
@@ -42,7 +47,7 @@
 
   --text-primary: var(--ref-gray-900);
   --text-secondary: var(--ref-gray-600);
-  --text-muted: var(--ref-gray-500);
+  --text-muted: var(--ref-gray-550);
   --text-disabled: var(--ref-gray-400);
   --text-on-accent: var(--ref-gray-0);
 
@@ -89,6 +94,19 @@
   --icon-warn: var(--ref-icon-yellow-400);
   --icon-gold: var(--favorite);
 
+  --cue-joined: var(--ref-cue-green-500);
+  --cue-open: var(--ref-cue-amber-400);
+  --cue-mismatch: var(--ref-cue-red-500);
+  --cue-flush: var(--ref-cue-blue-400);
+  --cue-ramp: var(--ref-violet-600);
+  --cue-end-open: var(--cue-open);
+  --cue-end-target: var(--cue-joined);
+  --cue-end-gap: var(--cue-mismatch);
+  --cue-end-joinable: var(--accent);
+  --cue-selection: var(--accent);
+  --cue-selection-halo: var(--ref-gray-0);
+  --cue-ink: var(--ref-gray-900);
+
   --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --text-caption: 10px;
@@ -122,10 +140,15 @@
   --control-height: 22px;
   --control-height-sm: 20px;
   --control-height-lg: 26px;
+  --control-min-size: auto;
+  --control-hit-size: 0px;
+  --target-min: 24px;
 
   --menubar-height: 28px;
   --toolstrip-height: 32px;
   --statusbar-height: 22px;
+  --layout-narrow-max-width: 700px;
+  --layout-narrow-max-height: 500px;
   --layer-hud: 5;
   --layer-chip: 6;
   --layer-menu: 10;
@@ -134,6 +157,17 @@
   --motion-fast: 80ms;
   --motion-base: 140ms;
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@media (pointer: coarse) {
+  :root {
+    --control-height: 28px;
+    --control-height-sm: 24px;
+    --control-height-lg: 32px;
+    --control-min-size: var(--target-min);
+    --control-hit-size: var(--target-min);
+    --statusbar-height: 28px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -3,6 +3,8 @@ import {
   commandEnabled,
   isPlayCommand,
   isShellCommand,
+  isShowcaseCommand,
+  pickPlacement,
   runEditorAction,
   runPlayAction,
   type CatalogItemView,
@@ -13,7 +15,10 @@ import {
   type IEditorCamera,
   type ITrainPlay,
   type PaletteResult,
+  type PlacedResult,
   type ShellCommandId,
+  type ShowcaseCommandId,
+  YOUR_MODELS,
 } from "@brr/client";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { IconName } from "./icons/glyphs.ts";
@@ -28,8 +33,10 @@ interface CommandPaletteProps {
   readonly play: ITrainPlay;
   readonly search: ICommandPaletteSearch;
   readonly snapshot: EditorSnapshot;
+  readonly showcaseOn: boolean;
   readonly onClose: () => void;
   readonly onShellCommand: (id: ShellCommandId) => void;
+  readonly onShowcaseCommand: (id: ShowcaseCommandId) => void;
 }
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -60,12 +67,35 @@ function displayName(text: string): string {
   return text.replaceAll("_", " ");
 }
 
+function kindLabel(item: CatalogItemView): string {
+  return item.shelf?.id === YOUR_MODELS.id ? YOUR_MODELS.label : KIND_LABELS[item.kind];
+}
+
 function resultKey(result: PaletteResult): string {
-  return result.kind === "item" ? `item:${result.item.id}` : `command:${result.spec.id}`;
+  switch (result.kind) {
+    case "item":
+      return `item:${result.item.id}`;
+    case "placed":
+      return `placed:${result.key.chunkKey}:${result.key.slot}`;
+    case "command":
+      return `command:${result.spec.id}`;
+    default: {
+      const unhandled: never = result;
+      throw new Error(`unhandled palette result ${String(unhandled)}`);
+    }
+  }
+}
+
+function ItemMeta({ item }: { readonly item: CatalogItemView }) {
+  const parts = `${integer.format(item.parts)} ${item.parts === 1 ? "part" : "parts"}`;
+  return (
+    <span className="cmdk-result-meta">
+      {kindLabel(item)} · {item.studsWide}×{item.studsDeep} studs · {parts}
+    </span>
+  );
 }
 
 function ItemRow({ item, recent }: { readonly item: CatalogItemView; readonly recent: boolean }) {
-  const parts = `${integer.format(item.parts)} ${item.parts === 1 ? "part" : "parts"}`;
   return (
     <>
       <span
@@ -77,24 +107,62 @@ function ItemRow({ item, recent }: { readonly item: CatalogItemView; readonly re
       </span>
       <span className="cmdk-result-text">
         <span className="cmdk-result-title">{displayName(item.label)}</span>
-        <span className="cmdk-result-meta">
-          {KIND_LABELS[item.kind]} · {item.studsWide}×{item.studsDeep} studs · {parts}
-        </span>
+        <ItemMeta item={item} />
       </span>
       <span className="cmdk-result-side">{recent && <span className="tag">Recent</span>}</span>
     </>
   );
 }
 
+function PlacedRow({ result }: { readonly result: PlacedResult }) {
+  return (
+    <>
+      <span className="cmdk-glyph" aria-hidden="true">
+        <Icon name="focus" />
+      </span>
+      <span className="cmdk-result-text">
+        <span className="cmdk-result-title">{displayName(result.label)}</span>
+        <ItemMeta item={result.item} />
+      </span>
+      <span className="cmdk-result-side" />
+    </>
+  );
+}
+
+function ResultRow({
+  result,
+  snapshot,
+  showcaseOn,
+}: {
+  readonly result: PaletteResult;
+  readonly snapshot: EditorSnapshot;
+  readonly showcaseOn: boolean;
+}) {
+  switch (result.kind) {
+    case "item":
+      return <ItemRow item={result.item} recent={result.recent} />;
+    case "placed":
+      return <PlacedRow result={result} />;
+    case "command":
+      return <CommandRow result={result} snapshot={snapshot} showcaseOn={showcaseOn} />;
+    default: {
+      const unhandled: never = result;
+      throw new Error(`unhandled palette result ${String(unhandled)}`);
+    }
+  }
+}
+
 function CommandRow({
   result,
   snapshot,
+  showcaseOn,
 }: {
   readonly result: Extract<PaletteResult, { kind: "command" }>;
   readonly snapshot: EditorSnapshot;
+  readonly showcaseOn: boolean;
 }) {
   const { spec, enabled } = result;
-  const on = commandActive(spec.id, snapshot);
+  const on = spec.id === "toggle-showcase" ? showcaseOn : commandActive(spec.id, snapshot);
   return (
     <>
       <span className="cmdk-glyph" aria-hidden="true">
@@ -121,8 +189,10 @@ export function CommandPalette({
   play,
   search,
   snapshot,
+  showcaseOn,
   onClose,
   onShellCommand,
+  onShowcaseCommand,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
@@ -130,8 +200,8 @@ export function CommandPalette({
   const playSnapshot = usePlaySnapshot(play);
   const { find } = useCommandPaletteSnapshot(search);
   const results = useMemo(
-    () => find(query, (id) => commandEnabled(id, snapshot, playSnapshot)),
-    [find, query, snapshot, playSnapshot],
+    () => find(query, (id) => commandEnabled(id, snapshot, playSnapshot, showcaseOn)),
+    [find, query, snapshot, playSnapshot, showcaseOn],
   );
   const active = Math.min(cursor, Math.max(results.length - 1, 0));
 
@@ -144,8 +214,14 @@ export function CommandPalette({
   const run = (result: PaletteResult | undefined, eventTimeMs: number): void => {
     if (!result) return;
     if (result.kind === "item") {
+      if (showcaseOn) onShowcaseCommand("leave-showcase");
       editor.chooseItem(result.item.id);
       onClose();
+      return;
+    }
+    if (result.kind === "placed") {
+      onClose();
+      pickPlacement(editor, camera, result.key);
       return;
     }
     if (!result.enabled) return;
@@ -155,7 +231,8 @@ export function CommandPalette({
       return;
     }
     onClose();
-    if (isPlayCommand(id)) runPlayAction(editor, play, id);
+    if (isShowcaseCommand(id)) onShowcaseCommand(id);
+    else if (isPlayCommand(id)) runPlayAction(play, id);
     else runEditorAction(editor, camera, id, eventTimeMs);
   };
 
@@ -222,11 +299,7 @@ export function CommandPalette({
               onPointerMove={() => index !== active && setCursor(index)}
               onClick={(event) => run(result, event.timeStamp)}
             >
-              {result.kind === "item" ? (
-                <ItemRow item={result.item} recent={result.recent} />
-              ) : (
-                <CommandRow result={result} snapshot={snapshot} />
-              )}
+              <ResultRow result={result} snapshot={snapshot} showcaseOn={showcaseOn} />
             </li>
           ))}
           {results.length === 0 && <li className="cmdk-empty">Nothing matches “{query}”.</li>}

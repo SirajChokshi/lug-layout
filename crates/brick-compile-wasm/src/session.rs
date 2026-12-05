@@ -14,12 +14,13 @@ use brick_compile::inline::compare_inline_part;
 use brick_compile::library::Library;
 use brick_compile::mesh::WELD_EPSILON_LDU;
 use brick_compile::model::{bake_model_with, submodel_index, BakeOptions, ModelInstance};
-use brick_compile::record::BakeRecord;
+use brick_compile::record::{BakeRecord, RecordError};
 use brick_compile::studio::read_io;
 use brick_compile::track_geometry::{reach_track_geometry, track_geometry};
 use brick_compile::vehicle::{
     measured_members, part_bounds, wheelset_rides_json, PartFace, RunningGear, Vehicle,
 };
+use brick_compile::wire;
 use brick_compile::{
     compile_part, CompileError, CompileOptions, CompiledPart, Lod, TechnicPrimitives,
 };
@@ -49,6 +50,7 @@ use crate::tracking::TrackingLibrary;
 pub struct Session {
     library: TrackingLibrary,
     records: RecordShelf,
+    other_format_records: HashSet<String>,
     records_key: String,
     records_offered: bool,
     decoded_since_bake: Duration,
@@ -143,20 +145,22 @@ impl Session {
             Operation::ReadModel {
                 omr_authoring_identification,
             } => read_model(
-                &request.text("source")?,
+                &request.text(wire::segment::SOURCE)?,
                 BakeOptions {
                     omr_authoring_identification: *omr_authoring_identification,
                 },
                 body,
             ),
-            Operation::ReadStudio => Ok(match read_io(request.segment("io")?) {
+            Operation::ReadStudio {} => Ok(match read_io(request.segment(wire::segment::IO)?) {
                 Ok(archive) => Reply::from(archive),
                 Err(error) => Reply::from(error),
             }),
-            Operation::ReadBlueBrick => Ok(match read_bbm(request.segment("bbm")?) {
-                Ok(map) => Reply::BlueBrickRead { map },
-                Err(error) => Reply::from(error),
-            }),
+            Operation::ReadBlueBrick {} => {
+                Ok(match read_bbm(request.segment(wire::segment::BBM)?) {
+                    Ok(map) => Reply::BlueBrickRead { map },
+                    Err(error) => Reply::from(error),
+                })
+            }
             Operation::WheelsetRides { surfaces, heads } => Ok(
                 match wheelset_rides_json(
                     serde_json::json!({ "surfaces": surfaces, "heads": heads }),
@@ -229,7 +233,7 @@ impl Session {
                     rolling_mode,
                 };
                 let inference = ConnectorInference::new(connectors)?;
-                let model = request.text("source")?;
+                let model = request.text(wire::segment::SOURCE)?;
                 compile(
                     &self.library,
                     &options,
@@ -250,8 +254,8 @@ impl Session {
                 vehicles,
             } => {
                 let drawn = drawn_instances(
-                    &request.text("source")?,
-                    request.segment("drawn")?,
+                    &request.text(wire::segment::SOURCE)?,
+                    request.segment(wire::segment::DRAWN)?,
                     BakeOptions::default(),
                 )?;
                 let faces = DrawnFaces::read(&request, drawn.len())?;
@@ -281,8 +285,8 @@ impl Session {
                 glyph,
             } => {
                 let drawn = drawn_instances(
-                    &request.text("source")?,
-                    request.segment("drawn")?,
+                    &request.text(wire::segment::SOURCE)?,
+                    request.segment(wire::segment::DRAWN)?,
                     BakeOptions {
                         omr_authoring_identification: *omr_authoring_identification,
                     },
@@ -352,24 +356,32 @@ impl Session {
         self.records_offered = true;
         if records.key != self.records_key {
             self.records.clear();
+            self.other_format_records.clear();
             self.records_key.clone_from(&records.key);
         }
         let decoding = Instant::now();
         for file in &records.files {
-            let record = BakeRecord::decode(request.range(file.bytes)?)
-                .map_err(|e| format!("bake record for {}: {e}", file.reference))?;
-            self.records
-                .insert(file.reference.clone(), Arc::new(record));
+            match BakeRecord::decode(request.range(file.bytes)?) {
+                Ok(record) => {
+                    self.records
+                        .insert(file.reference.clone(), Arc::new(record));
+                }
+                Err(RecordError::Magic) => {
+                    self.other_format_records.insert(file.reference.clone());
+                }
+                Err(error) => return Err(format!("bake record for {}: {error}", file.reference)),
+            }
         }
         self.decoded_since_bake += decoding.elapsed();
         let offered: HashSet<&str> = records.references.iter().map(String::as_str).collect();
         self.records
             .retain(|reference, _| offered.contains(reference.as_str()));
-        if let Some(missing) = records
-            .references
-            .iter()
-            .find(|reference| !self.records.contains_key(*reference))
-        {
+        self.other_format_records
+            .retain(|reference| offered.contains(reference.as_str()));
+        if let Some(missing) = records.references.iter().find(|reference| {
+            !self.records.contains_key(*reference)
+                && !self.other_format_records.contains(*reference)
+        }) {
             return Err(format!("the bake record for {missing} was never sent"));
         }
         Ok(())
@@ -421,12 +433,12 @@ fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Rep
         .into_iter()
         .map(wire_index)
         .collect::<Result<Vec<_>, _>>()?;
-    body.blob("instancePart", &parts);
-    body.blob("instanceColor", &colors);
-    body.blob("instanceTransform", &transforms);
-    body.blob("instanceSubmodel", &holders);
-    body.blob("submodelParent", &parents);
-    body.blob("submodelMatrix", &model.submodel_matrices());
+    body.blob(wire::blob::INSTANCE_PART, &parts);
+    body.blob(wire::blob::INSTANCE_COLOR, &colors);
+    body.blob(wire::blob::INSTANCE_TRANSFORM, &transforms);
+    body.blob(wire::blob::INSTANCE_SUBMODEL, &holders);
+    body.blob(wire::blob::SUBMODEL_PARENT, &parents);
+    body.blob(wire::blob::SUBMODEL_MATRIX, &model.submodel_matrices());
     Ok(Reply::ModelRead {
         sections: model.sections.iter().map(Section::from).collect(),
         parts: part_ids,
@@ -536,7 +548,11 @@ fn compile(
                     glyph_issue,
                     reference,
                     file: compiled.path.clone(),
-                    header: Section::from(&compiled.flattened_files[0].header),
+                    header: Section::from(
+                        &compiled.flattened_files[0]
+                            .header
+                            .with_shown_title(&compiled.path),
+                    ),
                     files: compiled.flattened_files.len(),
                     connectors,
                 }
@@ -860,8 +876,8 @@ fn vehicle_headers(body: &mut Body, vehicles: &[Vehicle]) -> Result<Vec<VehicleH
             .collect::<Result<Vec<_>, String>>()?;
         headers.push(VehicleHeader::new(vehicle, members_range, bogies));
     }
-    body.blob("vehicleBody", &members);
-    body.blob("bogieInstances", &bogie_instances);
+    body.blob(wire::blob::VEHICLE_BODY, &members);
+    body.blob(wire::blob::BOGIE_INSTANCES, &bogie_instances);
     Ok(headers)
 }
 
@@ -881,16 +897,19 @@ fn u32_indices(indices: &[usize]) -> Result<Vec<u32>, String> {
 
 fn put_cover(body: &mut Body, cover: &ModelCover) -> Result<(), String> {
     if let Some(cells) = &cover.cells {
-        body.blob("footprint", &u32_indices(&cells.footprint)?);
-        body.blob("flat", &u32_indices(&cells.flat)?);
-        body.blob("columnBottom", &plates(&cells.column_bottom)?);
-        body.blob("columnTop", &plates(&cells.column_top)?);
-        body.blob("footingInstance", &u32_indices(&cells.footing.instance)?);
-        body.blob("footingCell", &u32_indices(&cells.footing.cell)?);
-        body.blob("partCell", &cells.part_cells.cell);
-        body.blob("partInstance", &cells.part_cells.instance);
-        body.blob("partBoxes", &cells.part_cells.boxes);
+        body.blob(wire::blob::FOOTPRINT, &u32_indices(&cells.footprint)?);
+        body.blob(wire::blob::FLAT, &u32_indices(&cells.flat)?);
+        body.blob(wire::blob::COLUMN_BOTTOM, &plates(&cells.column_bottom)?);
+        body.blob(wire::blob::COLUMN_TOP, &plates(&cells.column_top)?);
+        body.blob(
+            wire::blob::FOOTING_INSTANCE,
+            &u32_indices(&cells.footing.instance)?,
+        );
+        body.blob(wire::blob::FOOTING_CELL, &u32_indices(&cells.footing.cell)?);
+        body.blob(wire::blob::PART_CELL, &cells.part_cells.cell);
+        body.blob(wire::blob::PART_INSTANCE, &cells.part_cells.instance);
+        body.blob(wire::blob::PART_BOXES, &cells.part_cells.boxes);
     }
-    body.blob("visibleBits", &cover.visible_bits());
+    body.blob(wire::blob::VISIBLE_BITS, &cover.visible_bits());
     Ok(())
 }

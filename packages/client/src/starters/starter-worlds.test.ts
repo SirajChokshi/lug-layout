@@ -157,6 +157,9 @@ class HeadlessBackend implements ISceneBackend {
   rayThrough(_ndcX: number, _ndcY: number, out: Float64Array): void {
     out.set([this.aimX, RAY_HEIGHT_LDU, this.aimZ, 0, -1, 0]);
   }
+  rayThroughNdc(_ndc: Float64Array, out: Float64Array): void {
+    this.rayThrough(0, 0, out);
+  }
   setVehicle(vehicle: number, model: ChunkInstances): void {
     this.vehicles.set(vehicle, { model, posed: false, yaw: 0, pitch: 0, roll: 0 });
   }
@@ -233,6 +236,16 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
   }
 
+  async restore(
+    id: string,
+    header: WorldHeader,
+    shards: ReadonlyArray<WorldShardV2>,
+    notes: ReadonlyArray<NoteShardV2>,
+  ): Promise<WorldIndexEntry> {
+    this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
+    return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
+  }
+
   async read(id: string): Promise<Decoded<StoredWorld>> {
     const world = this.worlds.get(id);
     if (!world) return { ok: false, issues: [{ path: id, message: "is not stored" }] };
@@ -285,7 +298,7 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     return this.archives.readPlanArchive(bytes);
   }
 
-  async putImportedFile(): Promise<void> {}
+  async putImportedFiles(): Promise<void> {}
 
   async importedFile(): Promise<ImportedFile | undefined> {
     return undefined;

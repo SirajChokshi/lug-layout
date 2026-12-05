@@ -32,7 +32,7 @@ import {
   type PlacementFacts,
 } from "./plan-facts.ts";
 import { ReachScratch, reachContext, reachFails, type ReachContext } from "./plan-reach.ts";
-import { HELD, type PlanRows } from "./plan-rows.ts";
+import { notHeld, type PlanRows } from "./plan-rows.ts";
 import { RECT_FLOATS, type PlanShape } from "./plan-shape.ts";
 import {
   ALONG_X,
@@ -72,6 +72,7 @@ export type PlanRuleId =
   | "overlap"
   | "roadJoin"
   | "bomMapping"
+  | "unloaded"
   | "unchecked"
   | "trackOpenEnd"
   | "trackJoin"
@@ -124,6 +125,11 @@ export type KeepsConnections = (dxLdu: number, dzLdu: number) => boolean;
 
 export type ConnectionCheck = (key: PlacementKey, dxLdu: number, dzLdu: number) => boolean;
 
+export interface PlanItemRef {
+  readonly list: "rooms" | "tables" | "obstacles" | "aisles";
+  readonly id: string;
+}
+
 export interface IssueGroup {
   readonly id: string;
   readonly label: string;
@@ -135,6 +141,7 @@ export interface PlanIssue {
   readonly severity: IssueSeverity;
   readonly placements: ReadonlyArray<PlacementKey>;
   readonly message: string;
+  readonly item?: PlanItemRef;
   readonly group?: IssueGroup;
   readonly overhangMm: number;
   readonly nearestTableMm: number;
@@ -209,6 +216,10 @@ function rectProblem(rect: MmRect): string | null {
   return null;
 }
 
+function itemIssue(item: PlanItemRef, message: string): PlanIssue {
+  return { ...issue("footprint", [], message), item };
+}
+
 function footprintIssues(region: PlanRegion): PlanIssue[] {
   const { footprint } = region;
   const floor = floorRects(region);
@@ -230,57 +241,65 @@ function footprintIssues(region: PlanRegion): PlanIssue[] {
   }
   footprint.rooms.forEach((room) => {
     const problem = rectProblem(room.rect);
-    if (problem) issues.push(issue("footprint", [], `Room "${room.name}" ${problem}.`));
+    if (problem) {
+      issues.push(itemIssue({ list: "rooms", id: room.id }, `Room "${room.name}" ${problem}.`));
+    }
   });
   const datum = footprint.tables[0];
   footprint.tables.forEach((table, i) => {
+    const ofTable = { list: "tables", id: table.id } as const;
     const problem = rectProblem(table.rect);
-    if (problem) issues.push(issue("footprint", [], `Table "${table.name}" ${problem}.`));
+    if (problem) issues.push(itemIssue(ofTable, `Table "${table.name}" ${problem}.`));
     if (!isWholeMm(table.heightMm) || table.heightMm <= 0) {
-      issues.push(issue("footprint", [], `Table "${table.name}" needs a height in whole mm.`));
+      issues.push(itemIssue(ofTable, `Table "${table.name}" needs a height in whole mm.`));
     }
     const surface = mmRectInWorld(region, table.rect);
     if (!fitsExactly(surface, floor, 0)) {
-      issues.push(issue("footprint", [], `Table "${table.name}" is not inside the room.`));
+      issues.push(itemIssue(ofTable, `Table "${table.name}" is not inside the room.`));
     }
     if (datum && table.heightMm !== datum.heightMm) {
       issues.push(
-        issue(
-          "footprint",
-          [],
+        itemIssue(
+          ofTable,
           `Table "${table.name}" is ${table.heightMm} mm high, but "${datum.name}" sets the layout at ${datum.heightMm} mm; layouts are flat.`,
         ),
       );
     }
     footprint.tables.slice(i + 1).forEach((other) => {
       if (rectsOverlap(surface, mmRectInWorld(region, other.rect))) {
-        issues.push(issue("footprint", [], `Tables "${table.name}" and "${other.name}" overlap.`));
+        issues.push(itemIssue(ofTable, `Tables "${table.name}" and "${other.name}" overlap.`));
       }
     });
     blocking.forEach((obstacle) => {
       if (rectsOverlap(surface, mmRectInWorld(region, obstacle.rect))) {
         issues.push(
-          issue("footprint", [], `Table "${table.name}" overlaps obstacle "${obstacle.name}".`),
+          itemIssue(ofTable, `Table "${table.name}" overlaps obstacle "${obstacle.name}".`),
         );
       }
     });
     footprint.aisles.forEach((aisle) => {
       if (rectsOverlap(surface, mmRectInWorld(region, aisle.rect))) {
-        issues.push(
-          issue("footprint", [], `Table "${table.name}" stands in aisle "${aisle.name}".`),
-        );
+        issues.push(itemIssue(ofTable, `Table "${table.name}" stands in aisle "${aisle.name}".`));
       }
     });
   });
   footprint.obstacles.forEach((obstacle) => {
     const problem = rectProblem(obstacle.rect);
-    if (problem) issues.push(issue("footprint", [], `Obstacle "${obstacle.name}" ${problem}.`));
+    if (problem) {
+      issues.push(
+        itemIssue(
+          { list: "obstacles", id: obstacle.id },
+          `Obstacle "${obstacle.name}" ${problem}.`,
+        ),
+      );
+    }
   });
   footprint.aisles.forEach((aisle) => {
+    const ofAisle = { list: "aisles", id: aisle.id } as const;
     const problem = rectProblem(aisle.rect);
-    if (problem) issues.push(issue("footprint", [], `Aisle "${aisle.name}" ${problem}.`));
+    if (problem) issues.push(itemIssue(ofAisle, `Aisle "${aisle.name}" ${problem}.`));
     else if (!fitsExactly(mmRectInWorld(region, aisle.rect), floor, 0)) {
-      issues.push(issue("footprint", [], `Aisle "${aisle.name}" is not inside the room.`));
+      issues.push(itemIssue(ofAisle, `Aisle "${aisle.name}" is not inside the room.`));
     }
   });
   return issues;
@@ -767,6 +786,33 @@ export function trackOffTables(
   );
 }
 
+export function trackCrossesSeam(
+  ctx: PlanRegionContext,
+  box: Float64Array,
+  offset: number,
+  outline: TrackOutline,
+): boolean {
+  return placementInside(ctx, box, offset) && outlineCrossesAnySeam(ctx.seams, outline);
+}
+
+export function boundsMeetSeam(seams: TableSeams, bounds: Float64Array, offset: number): boolean {
+  const edges = seams.edges;
+  const minX = bounds[offset + BOX_MIN_X] ?? Number.NaN;
+  const minZ = bounds[offset + BOX_MIN_Z] ?? Number.NaN;
+  const maxX = bounds[offset + BOX_MAX_X] ?? Number.NaN;
+  const maxZ = bounds[offset + BOX_MAX_Z] ?? Number.NaN;
+  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
+    const alongX = edges[seam + EDGE_AXIS] === ALONG_X;
+    const line = edges[seam + EDGE_LINE] ?? Number.NaN;
+    const from = Math.max(edges[seam + EDGE_FROM] ?? Number.NaN, alongX ? minX : minZ);
+    const to = Math.min(edges[seam + EDGE_TO] ?? Number.NaN, alongX ? maxX : maxZ);
+    const acrossMin = alongX ? minZ : minX;
+    const acrossMax = alongX ? maxZ : maxX;
+    if (from < to && acrossMin < line && line < acrossMax) return true;
+  }
+  return false;
+}
+
 function anyOutlineOffTable(
   coverage: CoverageContext,
   outlines: ReadonlyArray<TrackOutline>,
@@ -900,7 +946,7 @@ export function placementIssueCount(
   const minZ = box[offset + BOX_MIN_Z] ?? Number.NaN;
   const maxX = box[offset + BOX_MAX_X] ?? Number.NaN;
   const maxZ = box[offset + BOX_MAX_Z] ?? Number.NaN;
-  let count = rows.unsupported[row] === HELD ? 0 : 1;
+  let count = notHeld(rows.unsupported[row] ?? 0) ? 1 : 0;
   if ((rows.clearanceNeed[row] ?? 0) > 0) count++;
   if (!(minX >= room.minX && maxX <= room.maxX && minZ >= room.minZ && maxZ <= room.maxZ)) count++;
   const obstacles = ctx.obstacleEdges;

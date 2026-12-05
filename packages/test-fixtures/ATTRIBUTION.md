@@ -718,6 +718,10 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/wpin2.dat` | Wheel Holding Pin with 2 Fillets | Mark Kennedy [mkennedy] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/wpin2a.dat` | Wheel Holding Pin with 2 Fillets without Bottom Faces | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/wpinhole.dat` | Wheel Hole Notched Through | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/003672a.dat` | Sticker 1.7 x 1.7 with White "TV2" on Blue Background | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/003672b.dat` | Sticker 1 x 1 with White "TV2" on Blue Background | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/004283a.dat` | Sticker 2.3 x 3.9 with Red Pretzel on Yellow Background | Takeshi Takahashi [RainbowDolphin] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/004283b.dat` | Sticker 1.9 x 1.9 with Yellow Pretzel on Blue Background | Takeshi Takahashi [RainbowDolphin] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/10247.dat` | Plate 2 x 2 with Hole and Complete Underside Rib | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/10314.dat` | Brick 1 x 4 x 1.333 with Curved Top without Understuds | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/11090.dat` | Bar Tube with Clip | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -757,6 +761,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/20482.dat` | Tile 1 x 1 Round with Pin and Pin Hole | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/22463.dat` | Technic Flex-System Hose 19L (380LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/22667.dat` | Minifig Food Cherry | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/23186.dat` | Minifig Hair Swept Left Tousled | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2335.dat` | Flag 2 x 2 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2343.dat` | Minifig Goblet | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/23443.dat` | Bar Tube with Handle | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1580,6 +1585,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/99774.dat` | Minifig Ski 4L without Hinge | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/99780.dat` | Bracket 1 x 2 - 1 x 2 Up | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/99781.dat` | Bracket 1 x 2 - 1 x 2 Down | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/003672bs01.dat` | ~Sticker 1 x 1 with White "TV2" on Blue Background - Pattern | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/10314s01.dat` | ~Brick 1 x 4 x 1.333 with Curved Top without Understuds without Front Surface | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/11303s01.dat` | ~Minifig Cap with Short Arched Peak with Seams and Top Pin Hole Half | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/11477s01.dat` | ~Slope Brick Curved 2 x 1 without Top Surface | Owen Burgoyne [C3POwen] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -2058,9 +2064,11 @@ The bake applies these line errata from `tools/asset-pipeline/omr-errata.json` t
 | 10264-1 | 2936 | `1 84 104.143 -176 -24.143 0.707 0 0.707 0 1 0 -0.707 0 0.707 27263.dat` | `1 484 104.143 -176 -24.143 0.707 0 0.707 0 1 0 -0.707 0 0.707 27263.dat` | Set 10264-1's Rebrickable inventory 30387 (version 1) lists 27263 4 times in Dark Orange beyond what the file already has, and in no other colour, in inventory_parts row 30387,27263,484,4,False. The file has ldraw:27263 in Medium Nougat (LDraw 84, Rebrickable 84) ×4, which Rebrickable lists in no set or element, so this line takes LDraw 484. |
 | 10264-1 | 4226 | `1 84 316.273 -176 -236.273 0.707 0 -0.707 0 1 0 0.707 0 0.707 27263.dat` | `1 484 316.273 -176 -236.273 0.707 0 -0.707 0 1 0 0.707 0 0.707 27263.dat` | Set 10264-1's Rebrickable inventory 30387 (version 1) lists 27263 4 times in Dark Orange beyond what the file already has, and in no other colour, in inventory_parts row 30387,27263,484,4,False. The file has ldraw:27263 in Medium Nougat (LDraw 84, Rebrickable 84) ×4, which Rebrickable lists in no set or element, so this line takes LDraw 484. |
 | 10264-1 | 4227 | `1 84 104.143 -176 -24.143 0.707 0 0.707 0 1 0 -0.707 0 0.707 27263.dat` | `1 484 104.143 -176 -24.143 0.707 0 0.707 0 1 0 -0.707 0 0.707 27263.dat` | Set 10264-1's Rebrickable inventory 30387 (version 1) lists 27263 4 times in Dark Orange beyond what the file already has, and in no other colour, in inventory_parts row 30387,27263,484,4,False. The file has ldraw:27263 in Medium Nougat (LDraw 84, Rebrickable 84) ×4, which Rebrickable lists in no set or element, so this line takes LDraw 484. |
+| 10264-1 | 4335 | `1 128 0 -56 0 1 0 0 0 1 0 0 0 1 3069b.dat` | `1 484 0 -56 0 1 0 0 0 1 0 0 0 1 3069b.dat` | Set 10264-1's Rebrickable inventory 30387 (version 1) lists 3069b ×25 in Dark Orange, the one colour it lists it in that the file has none in and at least 2 of, in inventory_parts row 30387,3069b,484,25,False. The file has ldraw:3069b in Dark Nougat (LDraw 128, Rebrickable 1067) ×2, which Rebrickable lists in no set or element, so this line takes LDraw 484. |
 | 10264-1 | 4441 | `1 128 0 -56 20 0 0 -1 0 1 0 1 0 0 3020.dat` | `1 84 0 -56 20 0 0 -1 0 1 0 1 0 0 3020.dat` | Set 10264-1's Rebrickable inventory 30387 (version 1) lists 3020 1 times in Medium Nougat beyond what the file already has, and in no other colour, in inventory_parts row 30387,3020,84,1,False. The file has ldraw:3020 in Dark Nougat (LDraw 128, Rebrickable 1067) ×1, which Rebrickable lists in no set or element, so this line takes LDraw 84. |
 | 10264-1 | 4465 | `1 128 10 -8 0 1 0 0 0 1 0 0 0 1 98138p0a.dat` | `1 84 10 -8 0 1 0 0 0 1 0 0 0 1 98138p0a.dat` | Set 10264-1's Rebrickable inventory 30387 (version 1) lists 98138pr0018 2 times in Medium Nougat beyond what the file already has, and in no other colour, in inventory_parts row 30387,98138pr0018,84,2,False. The file has ldraw:98138p0a in Dark Nougat (LDraw 128, Rebrickable 1067) ×2, which Rebrickable lists in no set or element, so this line takes LDraw 84. |
 | 10264-1 | 4466 | `1 128 -10 -8 0 1 0 0 0 1 0 0 0 1 98138p0a.dat` | `1 84 -10 -8 0 1 0 0 0 1 0 0 0 1 98138p0a.dat` | Set 10264-1's Rebrickable inventory 30387 (version 1) lists 98138pr0018 2 times in Medium Nougat beyond what the file already has, and in no other colour, in inventory_parts row 30387,98138pr0018,84,2,False. The file has ldraw:98138p0a in Dark Nougat (LDraw 128, Rebrickable 1067) ×2, which Rebrickable lists in no set or element, so this line takes LDraw 84. |
+| 10264-1 | 3833 | `1 308 0 -56 0 1 0 0 0 1 0 0 0 1 64798.dat` | `1 308 0 -56 0 1 0 0 0 1 0 0 0 1 23186.dat` | Set 10264-1's Rebrickable inventory 30387 (version 1) lists 23186 1 times in Dark Brown beyond what the file already has, in inventory_parts row minifig fig-008328 ×1: 62691,23186,308,1,False, and no other part a file part of this colour could stand for. The file has ldraw:64798 in Dark Brown (LDraw 308, Rebrickable 308) ×1, which Rebrickable lists in no set or element. ldraw:23186 is its only counterpart in the same Rebrickable part category, so this line places ldraw:23186. |
 | 10264-1 | 4099 | `1 80 50 -84 -210 -0.707 0 -0.707 0 1 0 0.707 0 -0.707 4528.dat` | `1 179 50 -84 -210 -0.707 0 -0.707 0 1 0 0.707 0 -0.707 4528.dat` | Set 10264-1's Rebrickable inventory 30387 (version 1) lists 4528 1 times in Pearl Silver beyond what the file already has, and in no other colour, in inventory_parts row 30387,4528,179,1,False. The file has ldraw:4528 in Metallic Silver (LDraw 80, Rebrickable 80) ×1, which Rebrickable lists in no set or element, so this line takes LDraw 179. |
 | 10264-1 | 4126 | `1 80 50 -101 -290 0 0 1 0 1 0 -1 0 0 98369.dat` | `1 179 50 -101 -290 0 0 1 0 1 0 -1 0 0 98369.dat` | Set 10264-1's Rebrickable inventory 30387 (version 1) lists 98369 1 times in Pearl Silver beyond what the file already has, and in no other colour, in inventory_parts row 30387,98369,179,1,False. The file has ldraw:98369 in Metallic Silver (LDraw 80, Rebrickable 80) ×1, which Rebrickable lists in no set or element, so this line takes LDraw 179. |
 | 10264-1 | 4127 | `1 80 70 -102 -290 -1 0 0 0 1 0 0 0 -1 10264 - 34173.dat` | `1 179 70 -102 -290 -1 0 0 0 1 0 0 0 -1 10264 - 34173.dat` | Set 10264-1's Rebrickable inventory 30387 (version 1) lists 34173 1 times in Pearl Silver beyond what the file already has, and in no other colour, in inventory_parts row 30387,34173,179,1,False. The file has ldraw:34173 in Metallic Silver (LDraw 80, Rebrickable 80) ×1, which Rebrickable lists in no set or element, so this line takes LDraw 179. |
@@ -2121,12 +2129,66 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/my-log-train.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-odd-parts.ldr` | `` | Siraj Chokshi's exports pass (lug-layout) | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-old-minifig.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-twin-line-yard.ldr` | `` | Brick Railroad tests, a user's own 9V double line with a curved end, placed by hand | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-wagon-in-a-crane-yard.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/plates-and-a-brick-on-the-table.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/terrain-module.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/ldconfig/edge-cases.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-mils-corner.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-mils-straight.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-track-module-fixed.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-booth-with-extras.mpd` | `my-booth-with-extras.mpd` | lug-layout screening | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-booth-with-extras.mpd` | `my-chimney.dat` | lug-layout screening | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-sign.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
+
+## Hand-edited worlds
+
+World archives the round-2 product critic made by exporting this repository's own Train loop starter (`apps/web/starters/train-loop`) and editing its manifest and shards, to open worlds that name parts, track, trains or numbers this app's catalog lacks. They hold no third-party content and are under this repository's terms.
+
+| File | What was edited | SHA-256 |
+|---|---|---|
+| `packages/test-fixtures/hand-edited-worlds/club-moved-parts.brr.zip` | Train loop with its baseplates as `ldraw:262` and its 9V straights and curves as `ldraw:2865` and `ldraw:2867`, the older LDraw numbers | `905f188fea6f4cf9fe0e212ecd704881347454c7e7caafd0f910d2ec9b7dfbae` |
+| `packages/test-fixtures/hand-edited-worlds/club-unknown2.brr.zip` | Train loop with two baseplates made unloadable (colour 9999, part `ldraw:3811zz`) and two placements the catalog lacks (`ldraw:99999`, `omr:99999-1`) | `9b617c2c8427f563196df0fe49f607a9722e235432733dd739268cd75a8f723b` |
+| `packages/test-fixtures/hand-edited-worlds/club-unknown-loco-colour.brr.zip` | Train loop with its locomotive `omr:10133-1` in colour 9999 | `a17b3b665cc8471a60da406f5a17265c57e4413b6cef201290a3d7a0d91fb402` |
+| `packages/test-fixtures/hand-edited-worlds/club-unknown-track.brr.zip` | Train loop with one track piece replaced by `ldraw:2859c01x`, which no catalog has | `d42f0516315b9fdbbc6f8b5c659e0003562956eafebeeaddc106915f14d38f63` |
+## Compiler wire corpus
+
+The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-corpus`. Each exchange file holds the request and reply headers of one exchange that `crates/brick-compile-wasm/src/session_tests/wire_corpus.rs` drives through the compiler, and carries what the compiler read or measured from its inputs: LDraw part headers and library paths, connector records, rolling surfaces and track ends, modified from LDraw by measuring them; the section sizes and connectivity derived from the LDCad Shadow Library; and the project shadow patches. `protocol.json` and `host.json` hold no headers: they pin, under the compiler protocol, the field paths the headers carry and the imports and exports of the built compiler modules.
+
+| Input | Author | License |
+|---|---|---|
+| The LDraw files listed above | each file's author | each file's `!LICENSE` line |
+| LDCad Shadow Library, github.com/RolandMelkert/LDCadShadowLibrary at 9b1131fb1991f8c0bfc072325e4e12f6271aba35 | Roland Melkert and the LDCad Shadow Library contributors | CC BY-SA 4.0 |
+| Brick Railroad shadow patches, `tools/asset-pipeline/shadow-patches` | Brick Railroad | CC BY-SA 4.0 |
+| `packages/import/test-data/my-container-and-tank-wagons.ldr`, `packages/test-fixtures/bluebrick/synthetic-yard.bbm` and the parts, models and maps `wire_corpus.rs` writes | Brick Railroad | Licensed under CC BY 4.0 : see CAreadme.txt |
+
+| File |
+|---|
+| `packages/test-fixtures/compiler-wire/bake-failed.json` |
+| `packages/test-fixtures/compiler-wire/bake-glyph-issue.json` |
+| `packages/test-fixtures/compiler-wire/bake-lattice-issue.json` |
+| `packages/test-fixtures/compiler-wire/bake-need.json` |
+| `packages/test-fixtures/compiler-wire/bake-needs-complete.json` |
+| `packages/test-fixtures/compiler-wire/bake-needs-need.json` |
+| `packages/test-fixtures/compiler-wire/bake-seat-refused.json` |
+| `packages/test-fixtures/compiler-wire/bake-vehicle-issue.json` |
+| `packages/test-fixtures/compiler-wire/bake-vehicles.json` |
+| `packages/test-fixtures/compiler-wire/bake-visibility-shard.json` |
+| `packages/test-fixtures/compiler-wire/bake.json` |
+| `packages/test-fixtures/compiler-wire/compile-need.json` |
+| `packages/test-fixtures/compiler-wire/compile.json` |
+| `packages/test-fixtures/compiler-wire/host.json` |
+| `packages/test-fixtures/compiler-wire/protocol.json` |
+| `packages/test-fixtures/compiler-wire/read-bluebrick-issues.json` |
+| `packages/test-fixtures/compiler-wire/read-bluebrick-rejected.json` |
+| `packages/test-fixtures/compiler-wire/read-bluebrick.json` |
+| `packages/test-fixtures/compiler-wire/read-model-error.json` |
+| `packages/test-fixtures/compiler-wire/read-model.json` |
+| `packages/test-fixtures/compiler-wire/read-studio-rejected.json` |
+| `packages/test-fixtures/compiler-wire/read-studio.json` |
+| `packages/test-fixtures/compiler-wire/track-geometry-need.json` |
+| `packages/test-fixtures/compiler-wire/track-geometry.json` |
+| `packages/test-fixtures/compiler-wire/wheelset-rides.json` |
 
 ## BlueBrick maps
 

@@ -14,8 +14,12 @@ export interface SheetPage {
 
 export interface SheetDocument {
   readonly title: string;
+  readonly description?: string;
   readonly pages: ReadonlyArray<SheetPage>;
 }
+
+export const SHEET_CREDIT =
+  "Parts from the LDraw library (ldraw.org). Model credits are in the plan file.";
 
 export interface SheetFile {
   readonly fileName: string;
@@ -62,6 +66,7 @@ export function packedSheetFile(
   };
 }
 
+export const SHEET_LANGUAGE = "en";
 export const IMAGE_PIXELS_PER_MM = 4;
 export const MIN_PIXELS_PER_STUD = 1;
 export const MAX_PIXELS_PER_STUD = MM_PER_STUD * IMAGE_PIXELS_PER_MM;
