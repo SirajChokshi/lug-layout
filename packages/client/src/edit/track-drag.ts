@@ -224,9 +224,11 @@ export class DragField {
       const id = this.pieceOwner(placement);
       if (id !== NO_OBSTACLE) ids.push(id);
     }
-    this.solidRectOf.forEach((rect, k) => {
-      if (owners.has(this.obstacles.owners[rect] ?? NO_OBSTACLE)) ids.push(this.rectBase + k);
-    });
+    if (owners.size > 0) {
+      this.solidRectOf.forEach((rect, k) => {
+        if (owners.has(this.obstacles.owners[rect] ?? NO_OBSTACLE)) ids.push(this.rectBase + k);
+      });
+    }
     return Int32Array.from(ids);
   }
 
