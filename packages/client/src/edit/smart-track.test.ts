@@ -5,7 +5,7 @@ import {
   type IPartBundleLoader,
   type PartBundle,
 } from "@brr/catalog";
-import { NO_END, crossingOf, turnoutOf } from "@brr/domain";
+import { NO_END, PlanDelta, TRACK_SEGMENT, crossingOf, turnoutOf } from "@brr/domain";
 import {
   STUD_LDU,
   planeHypot,
@@ -19,6 +19,7 @@ import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { writeFullRebuild, writeTrackChange } from "../plan/plan-producer.ts";
 import {
   heldPieces,
   latticeFrame,
@@ -191,6 +192,26 @@ function lineToLine(apart: number) {
     ]),
   );
   return { drawn, layout, faults: endsJoinedOrOpen(layout, allPieces(layout)) };
+}
+
+function trackRows(delta: PlanDelta, rows = new Map<number, string>()): Map<number, string> {
+  for (let r = 0; r < delta.removalCount; r++) {
+    if (delta.removalSegment[r] === TRACK_SEGMENT) rows.delete(delta.removalSource[r] ?? -1);
+  }
+  for (let w = 0; w < delta.writeCount; w++) {
+    if (delta.writeSegment[w] !== TRACK_SEGMENT) continue;
+    rows.set(
+      delta.writeSource[w] ?? -1,
+      `${delta.ref[w]}|${delta.labelA[w]}|${delta.chunkKey[w]}|${delta.slot[w]}`,
+    );
+  }
+  return rows;
+}
+
+function allTrackRows(layout: TrackDrawing): Map<number, string> {
+  const delta = new PlanDelta();
+  writeFullRebuild(delta, [], layout);
+  return trackRows(delta);
 }
 
 function allPieces(layout: TrackDrawing): ReadonlyArray<number> {
@@ -803,6 +824,40 @@ it(
       expect(branched.outcome.change).toEqual({ lift: [], lay: [] });
       expect(layout.records()).toEqual(before);
     }
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a smart release and its undo rewrite only the plan rows of the pieces they replace and lay, and leave every row as a full rebuild would, on a user's own layout",
+  async () => {
+    const layout = drawing(true);
+    await usersYardLaid(layout);
+    const rows = allTrackRows(layout);
+    const crossed = stroke(
+      layout,
+      polyline([
+        [40, 24],
+        [40.6, -8],
+        [40, -56],
+      ]),
+    );
+    const { change } = crossed.outcome;
+    const released = new PlanDelta();
+    writeTrackChange(released, layout, change);
+    const afterRelease = trackRows(released, new Map(rows));
+    const rebuiltAfterRelease = allTrackRows(layout);
+    const undo = { lift: change.lay, lay: change.lift };
+    layout.applyTrack(undo);
+    const undone = new PlanDelta();
+    writeTrackChange(undone, layout, undo);
+    const afterUndo = trackRows(undone, new Map(afterRelease));
+
+    expect(change.lift).toHaveLength(2);
+    expect(afterRelease).toEqual(rebuiltAfterRelease);
+    expect(released.writeCount).toBe(change.lay.length);
+    expect(afterUndo).toEqual(rows);
+    expect(undone.writeCount).toBe(change.lift.length);
   },
   TIMEOUT_MS,
 );
