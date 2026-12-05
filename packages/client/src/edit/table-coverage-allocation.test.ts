@@ -1,9 +1,11 @@
 import { allocationWindows } from "@brr/config/allocation";
 import { afterEach, expect, it, vi } from "vitest";
-import { startAimedEditor, type AimedBackend, type Ground } from "./aimed-editor.test-support.ts";
+import { startAimedEditor, type AimedBackend } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
-import type { Editor } from "./editor.ts";
+import { Editor } from "./editor.ts";
 import type { PlacedModel } from "./placed-chunks.ts";
+
+type Ground = readonly [number, number];
 
 const CC_BY_4 = "Licensed under CC BY 4.0 : see CAreadme.txt";
 const SPUR_STRAIGHTS = 3;
@@ -15,6 +17,12 @@ const CELL_COUNT = CELLS_ALONG_THE_SPUR.length / 2;
 const WINDOW_CALLS = 1_000;
 const WARM_WINDOWS = 60;
 const WINDOWS = 30;
+
+async function concreteEditor(): Promise<{ editor: Editor; backend: AimedBackend }> {
+  const { editor, backend } = await startAimedEditor();
+  if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
+  return { editor, backend };
+}
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -58,14 +66,14 @@ async function placeUsersModel(
   const item = editor.snapshot().modelImport?.item;
   if (!item) throw new Error(`${name} didn't import`);
   await chosen(editor, item);
-  backend.aim(at);
+  backend.aim(...at);
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
   editor.chooseItem(null);
 }
 
 async function spurAndHut() {
-  const { editor, backend } = await startAimedEditor();
+  const { editor, backend } = await concreteEditor();
   await placeUsersModel(editor, backend, "my-spur.ldr", spurOfStraights(), SPUR_AT);
   await placeUsersModel(editor, backend, "my-hut.ldr", HUT_PARTS, HUT_AT);
   await vi.waitFor(() => expect(editor.dump().studChecks).toBe(0), { timeout: 60_000 });

@@ -1,11 +1,13 @@
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { zeta16, zeta16ToStuds } from "@brr/math";
 import { afterEach, expect, it, vi } from "vitest";
-import { startAimedEditor, type AimedBackend, type Ground } from "./aimed-editor.test-support.ts";
+import { startAimedEditor, type AimedBackend } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
-import type { Editor } from "./editor.ts";
+import { Editor } from "./editor.ts";
 import type { TrackBlueprint } from "./track-drawing.ts";
 import { TrackEditSession, blueprintId } from "./track-edit-session.ts";
+
+type Ground = readonly [number, number];
 
 const NINE_VOLT = "ldraw:74746";
 const STUD = 20;
@@ -26,6 +28,12 @@ const QUIET_WINDOWS: ReadonlyArray<HeapAllocation> = Array.from({ length: WINDOW
   collections: 0,
 }));
 const CC_BY_4 = "Licensed under CC BY 4.0 : see CAreadme.txt";
+
+async function concreteEditor(): Promise<{ editor: Editor; backend: AimedBackend }> {
+  const { editor, backend } = await startAimedEditor();
+  if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
+  return { editor, backend };
+}
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -53,14 +61,14 @@ function usersTable(name: string): Uint8Array {
 }
 
 async function onUsersTable() {
-  const { editor, backend } = await startAimedEditor();
+  const { editor, backend } = await concreteEditor();
   const name = "my-big-table.ldr";
   expect(await editor.importModelFile({ name, bytes: usersTable(name) })).toBe(true);
   await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
   const item = editor.snapshot().modelImport?.item;
   if (!item) throw new Error(`${name} didn't import`);
   await chosen(editor, item);
-  backend.aim([0, 0]);
+  backend.aim(0, 0);
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
   await vi.waitFor(() => {
@@ -77,7 +85,7 @@ async function onUsersTable() {
 
 function lay(editor: Editor, backend: AimedBackend, blueprint: TrackBlueprint, at: Ground): void {
   editor.chooseItem(blueprintId(blueprint, NINE_VOLT));
-  backend.aim(at);
+  backend.aim(...at);
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
 }
@@ -119,7 +127,7 @@ function sampled(
 ): ReadonlyArray<HeldSample> {
   const samples: HeldSample[] = [];
   for (const at of points) {
-    backend.aim(at);
+    backend.aim(...at);
     editor.pointerMove(0, 0);
     const sample = checkedPastTheCursor(session, wanted);
     if (sample && !samples.some((known) => known.snap.placement === sample.snap.placement)) {
