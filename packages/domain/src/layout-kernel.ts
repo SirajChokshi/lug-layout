@@ -1,11 +1,45 @@
-export const LAYOUT_PROTOCOL = 1;
+export const LAYOUT_PROTOCOL = 3;
+export const CONNECTOR_WORDS = 12;
+export const CANDIDATE_WORDS = 15;
+export const MAX_CANDIDATES = 16;
+export const NO_ANCHOR = -18;
+export const NO_TARGET = -19;
+export const CANDIDATE_HELD = 0;
+export const CANDIDATE_PLACEMENT = 1;
+export const CANDIDATE_TARGET = 2;
+export const CANDIDATE_JOINS = 3;
+export const CANDIDATE_GAP = 4;
+export const CANDIDATE_HEADING = 5;
+export const CANDIDATE_HEIGHT = 6;
+export const CANDIDATE_POSITION = 7;
+export const CONNECTOR_KIND = 0;
+export const CONNECTOR_GROUP = 1;
+export const CONNECTOR_HEADING = 2;
+export const CONNECTOR_HEIGHT = 3;
+export const CONNECTOR_POSITION = 4;
 const LOADED = 0;
 const UNKNOWN_PLUGIN = -1;
 const FORMAT_MISMATCH = -2;
 const REFUSED = -3;
 const BAD_ID = -4;
 const REGISTRY_BROKEN = -5;
+const UNKNOWN_KIND = -7;
+const PLACED = -8;
+const NOT_PLACED = -9;
+const UNKNOWN_LATTICE = -10;
+const UNKNOWN_PLACEMENT = -11;
+const BAD_POSE = -12;
+const POSE_OUT_OF_REACH = -13;
+const WORDS_REFUSED = -14;
+const PART_PLACED = -15;
+const UNKNOWN_PART = -16;
+const PLACED_TWICE = -17;
+const PROPOSAL_HEADER_WORDS = 2;
+const COMPLETION_WORDS = 18;
+const UNMET_WORDS = 4;
+const POSE_WORDS = 4;
 const HIGH_WORD = 2 ** 32;
+const WORD_SHIFT = 2;
 const PLUGIN_ID = /^[a-z][a-z0-9-]{0,31}$/u;
 
 type Call = (...args: number[]) => number;
@@ -21,6 +55,24 @@ export interface LayoutExports {
   readonly brr_layout_plugin_format: Call;
   readonly brr_layout_plugin_load: Call;
   readonly brr_layout_plugin_unload: Call;
+  readonly brr_layout_out: Call;
+  readonly brr_layout_part_load: Call;
+  readonly brr_layout_part_unload: Call;
+  readonly brr_layout_place_part: Call;
+  readonly brr_layout_unplace_part: Call;
+  readonly brr_layout_propose: Call;
+  readonly brr_layout_propose_held: Call;
+  readonly brr_layout_count_held: Call;
+  readonly brr_layout_count_held_poses: Call;
+  readonly brr_layout_kind: Call;
+  readonly brr_layout_lattice: Call;
+  readonly brr_layout_place: Call;
+  readonly brr_layout_unplace: Call;
+  readonly brr_layout_clear: Call;
+  readonly brr_layout_hold: Call;
+  readonly brr_layout_release: Call;
+  readonly brr_layout_snap: Call;
+  readonly brr_layout_candidates: Call;
 }
 
 export type LayoutExportName = Exclude<keyof LayoutExports, "memory">;
@@ -35,6 +87,24 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_plugin_format",
   "brr_layout_plugin_load",
   "brr_layout_plugin_unload",
+  "brr_layout_out",
+  "brr_layout_part_load",
+  "brr_layout_part_unload",
+  "brr_layout_place_part",
+  "brr_layout_unplace_part",
+  "brr_layout_propose",
+  "brr_layout_propose_held",
+  "brr_layout_count_held",
+  "brr_layout_count_held_poses",
+  "brr_layout_kind",
+  "brr_layout_lattice",
+  "brr_layout_place",
+  "brr_layout_unplace",
+  "brr_layout_clear",
+  "brr_layout_hold",
+  "brr_layout_release",
+  "brr_layout_snap",
+  "brr_layout_candidates",
 ];
 
 export interface LayoutPluginInfo {
@@ -46,15 +116,80 @@ export type PluginLoad =
   | { readonly kind: "loaded" }
   | { readonly kind: "unknown" }
   | { readonly kind: "format"; readonly speaks: number }
-  | { readonly kind: "refused"; readonly code: number };
+  | { readonly kind: "refused"; readonly code: number }
+  | { readonly kind: "words"; readonly code: number }
+  | { readonly kind: "placed" };
+
+export type PartLoad =
+  | { readonly kind: "loaded"; readonly faces: number }
+  | { readonly kind: "words"; readonly code: number }
+  | { readonly kind: "placed" };
+
+export type Placing = "placed" | "unknown-part" | "placed-twice";
+
+export interface KernelPose {
+  readonly x: number;
+  readonly z: number;
+  readonly yPlates: number;
+  readonly rot: number;
+}
+
+export interface KernelHeldPart {
+  readonly placement: number;
+  readonly part: number;
+}
+
+export interface KernelHeld extends KernelHeldPart {
+  readonly pose: KernelPose;
+}
+
+export interface KernelRegion {
+  readonly min: readonly [number, number, number];
+  readonly max: readonly [number, number, number];
+}
+
+export type KernelJoin = readonly [placement: number, connector: number];
+
+export interface KernelCompletion {
+  readonly part: number;
+  readonly pose: KernelPose;
+  readonly orientation: number;
+  readonly offset: readonly [number, number, number];
+  readonly joins: readonly [KernelJoin, KernelJoin];
+  readonly rank: readonly [number, number, number, number];
+}
+
+export interface KernelProposals {
+  readonly completions: ReadonlyArray<KernelCompletion>;
+  readonly unmet: ReadonlyArray<readonly [KernelJoin, KernelJoin]>;
+}
 
 const LOADED_RESULT: PluginLoad = { kind: "loaded" };
 const UNKNOWN_RESULT: PluginLoad = { kind: "unknown" };
 
+export interface SnapAim {
+  xSixteenths: number;
+  zSixteenths: number;
+  heightSixteenths: number;
+  heading: number;
+  anchor: number;
+  reachSixteenths: number;
+  behindSixteenths: number;
+  riseSixteenths: number;
+  targetPlacement: number;
+  target: number;
+}
+
 export class LayoutKernel {
   readonly plugins: ReadonlyArray<LayoutPluginInfo>;
+  private words: Uint32Array;
+  private ints: Int32Array;
+  private candidateView: Int32Array = new Int32Array(0);
+  private candidateBuffer: ArrayBuffer | null = null;
 
   constructor(private readonly exports: LayoutExports) {
+    this.words = new Uint32Array(exports.memory.buffer);
+    this.ints = new Int32Array(exports.memory.buffer);
     const protocol = exports.brr_layout_protocol();
     if (protocol !== LAYOUT_PROTOCOL) {
       throw new Error(
@@ -66,8 +201,7 @@ export class LayoutKernel {
 
   pluginLoad(id: string, part: number, words: Uint32Array, format: number): PluginLoad {
     const length = this.stageId(id);
-    const at = this.exports.brr_layout_words(words.length) >>> 0;
-    new Uint32Array(this.exports.memory.buffer, at, words.length).set(words);
+    this.stageWords(words);
     const status = this.exports.brr_layout_plugin_load(
       length,
       ...partHalves(part),
@@ -79,6 +213,10 @@ export class LayoutKernel {
         return LOADED_RESULT;
       case UNKNOWN_PLUGIN:
         return UNKNOWN_RESULT;
+      case WORDS_REFUSED:
+        return { kind: "words", code: this.exports.brr_layout_detail() >>> 0 };
+      case PART_PLACED:
+        return { kind: "placed" };
       case FORMAT_MISMATCH:
         return { kind: "format", speaks: this.exports.brr_layout_detail() >>> 0 };
       case REFUSED:
@@ -93,6 +231,248 @@ export class LayoutKernel {
     if (status === LOADED) return true;
     if (status === UNKNOWN_PLUGIN) return false;
     throw this.failure(status);
+  }
+
+  partLoad(part: number, words: Uint32Array): PartLoad {
+    this.stageWords(words);
+    const status = this.exports.brr_layout_part_load(...partHalves(part), words.length);
+    if (status >= 0) return { kind: "loaded", faces: status };
+    if (status === WORDS_REFUSED) {
+      return { kind: "words", code: this.exports.brr_layout_detail() >>> 0 };
+    }
+    if (status === PART_PLACED) return { kind: "placed" };
+    throw this.failure(status);
+  }
+
+  partUnload(part: number): "unloaded" | "placed" | "unknown" {
+    const status = this.exports.brr_layout_part_unload(...partHalves(part));
+    if (status === LOADED) return "unloaded";
+    if (status === PART_PLACED) return "placed";
+    if (status === UNKNOWN_PART) return "unknown";
+    throw this.failure(status);
+  }
+
+  placePart(placement: number, part: number, pose: KernelPose): Placing {
+    const status = this.exports.brr_layout_place_part(
+      placement,
+      ...partHalves(part),
+      pose.x,
+      pose.z,
+      pose.yPlates,
+      pose.rot,
+    );
+    if (status === LOADED) return "placed";
+    if (status === UNKNOWN_PART) return "unknown-part";
+    if (status === PLACED_TWICE) return "placed-twice";
+    throw this.failure(status);
+  }
+
+  unplacePart(placement: number): boolean {
+    const status = this.exports.brr_layout_unplace_part(placement);
+    if (status === LOADED) return true;
+    if (status === UNKNOWN_PLACEMENT) return false;
+    throw this.failure(status);
+  }
+
+  propose(near: KernelRegion): KernelProposals {
+    const completions = this.exports.brr_layout_propose(...near.min, ...near.max);
+    if (completions < 0) throw this.failure(completions);
+    return this.proposals(completions);
+  }
+
+  proposeHeld(held: KernelHeld, near: KernelRegion): KernelProposals | "unknown-part" {
+    const { pose } = held;
+    const completions = this.exports.brr_layout_propose_held(
+      held.placement,
+      ...partHalves(held.part),
+      pose.x,
+      pose.z,
+      pose.yPlates,
+      pose.rot,
+      ...near.min,
+      ...near.max,
+    );
+    if (completions === UNKNOWN_PART) return "unknown-part";
+    if (completions < 0) throw this.failure(completions);
+    return this.proposals(completions);
+  }
+
+  countHeld(held: KernelHeld, near: KernelRegion): number | "unknown-part" {
+    const { pose } = held;
+    const count = this.exports.brr_layout_count_held(
+      held.placement,
+      lowHalf(held.part),
+      highHalf(held.part),
+      pose.x,
+      pose.z,
+      pose.yPlates,
+      pose.rot,
+      near.min[0],
+      near.min[1],
+      near.min[2],
+      near.max[0],
+      near.max[1],
+      near.max[2],
+    );
+    if (count === UNKNOWN_PART) return "unknown-part";
+    if (count < 0) throw this.failure(count);
+    return count;
+  }
+
+  kind(name: string): number | null {
+    const status = this.exports.brr_layout_kind(this.stageText(name));
+    if (status === UNKNOWN_KIND) return null;
+    if (status < 0) throw this.failure(status);
+    return status;
+  }
+
+  lattice(name: string): number | null {
+    const status = this.exports.brr_layout_lattice(this.stageText(name));
+    if (status === UNKNOWN_LATTICE) return null;
+    if (status < 0) throw this.failure(status);
+    return status;
+  }
+
+  connectorWords(count: number): Int32Array {
+    const length = count * CONNECTOR_WORDS;
+    const at = this.exports.brr_layout_words(length) >>> 0;
+    return new Int32Array(this.exports.memory.buffer, at, length);
+  }
+
+  place(placement: number, count: number): void {
+    const status = this.exports.brr_layout_place(placement, count);
+    if (status !== LOADED) throw this.failure(status);
+  }
+
+  unplace(placement: number): boolean {
+    const status = this.exports.brr_layout_unplace(placement);
+    if (status === NOT_PLACED) return false;
+    if (status !== LOADED) throw this.failure(status);
+    return true;
+  }
+
+  clearConnectors(): void {
+    const status = this.exports.brr_layout_clear();
+    if (status !== LOADED) throw this.failure(status);
+  }
+
+  hold(lattice: number, count: number): void {
+    const status = this.exports.brr_layout_hold(lattice, count);
+    if (status !== LOADED) throw this.failure(status);
+  }
+
+  release(): void {
+    const status = this.exports.brr_layout_release();
+    if (status !== LOADED) throw this.failure(status);
+  }
+
+  snap(aim: SnapAim): number {
+    const count = this.exports.brr_layout_snap(
+      aim.xSixteenths,
+      aim.zSixteenths,
+      aim.heightSixteenths,
+      aim.heading,
+      aim.anchor,
+      aim.reachSixteenths,
+      aim.behindSixteenths,
+      aim.riseSixteenths,
+      aim.targetPlacement,
+      aim.target,
+    );
+    if (count < 0) throw this.failure(count);
+    return count;
+  }
+
+  countHeldPoses(
+    held: KernelHeldPart,
+    poses: Int32Array,
+    count: number,
+    near: KernelRegion,
+    out: Uint32Array,
+  ): Uint32Array | "unknown-part" {
+    const words = count * POSE_WORDS;
+    if (!Number.isInteger(count) || count < 0 || words > poses.length || count > out.length) {
+      throw new RangeError(
+        `${count} poses don't fit ${poses.length} pose words and ${out.length} counts`,
+      );
+    }
+    const staged = this.exports.brr_layout_words(words) >>> WORD_SHIFT;
+    const stage = this.memoryWords();
+    for (let w = 0; w < words; w++) stage[staged + w] = poses[w] ?? 0;
+    const counted = this.exports.brr_layout_count_held_poses(
+      held.placement,
+      lowHalf(held.part),
+      highHalf(held.part),
+      count,
+      near.min[0],
+      near.min[1],
+      near.min[2],
+      near.max[0],
+      near.max[1],
+      near.max[2],
+    );
+    if (counted === UNKNOWN_PART) return "unknown-part";
+    if (counted < 0) throw this.failure(counted);
+    if (counted !== count) {
+      throw new Error(`the layout module counted ${counted} of ${count} staged poses`);
+    }
+    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const memory = this.memoryWords();
+    for (let k = 0; k < count; k++) out[k] = memory[at + k] ?? 0;
+    return out;
+  }
+
+  private memoryWords(): Uint32Array {
+    const { buffer } = this.exports.memory;
+    if (this.words.buffer !== buffer) this.words = new Uint32Array(buffer);
+    return this.words;
+  }
+
+  private memoryInts(): Int32Array {
+    const { buffer } = this.exports.memory;
+    if (this.ints.buffer !== buffer) this.ints = new Int32Array(buffer);
+    return this.ints;
+  }
+
+  private proposals(completions: number): KernelProposals {
+    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const words = this.memoryInts();
+    const unmetCount = (words[at + 1] ?? 0) >>> 0;
+    const word = (index: number): number => words[at + index] ?? 0;
+    const join = (index: number): KernelJoin => [word(index) >>> 0, word(index + 1) >>> 0];
+    const found: KernelCompletion[] = [];
+    for (let c = 0; c < completions; c++) {
+      const k = PROPOSAL_HEADER_WORDS + c * COMPLETION_WORDS;
+      found.push({
+        part: (word(k) >>> 0) + (word(k + 1) >>> 0) * HIGH_WORD,
+        pose: { x: word(k + 2), z: word(k + 3), yPlates: word(k + 4), rot: word(k + 5) },
+        orientation: word(k + 6),
+        offset: [word(k + 7), word(k + 8), word(k + 9)],
+        joins: [join(k + 10), join(k + 12)],
+        rank: [word(k + 14), word(k + 15), word(k + 16), word(k + 17)],
+      });
+    }
+    const unmet: Array<readonly [KernelJoin, KernelJoin]> = [];
+    for (let u = 0; u < unmetCount; u++) {
+      const k = PROPOSAL_HEADER_WORDS + completions * COMPLETION_WORDS + u * UNMET_WORDS;
+      unmet.push([join(k), join(k + 2)]);
+    }
+    return { completions: found, unmet };
+  }
+
+  private stageWords(words: Uint32Array): void {
+    const at = this.exports.brr_layout_words(words.length) >>> 0;
+    new Uint32Array(this.exports.memory.buffer, at, words.length).set(words);
+  }
+
+  candidates(): Int32Array {
+    const buffer = this.exports.memory.buffer;
+    if (buffer !== this.candidateBuffer) {
+      const at = this.exports.brr_layout_candidates() >>> 0;
+      this.candidateView = new Int32Array(buffer, at, MAX_CANDIDATES * CANDIDATE_WORDS);
+      this.candidateBuffer = buffer;
+    }
+    return this.candidateView;
   }
 
   private listPlugins(): ReadonlyArray<LayoutPluginInfo> {
@@ -113,10 +493,14 @@ export class LayoutKernel {
 
   private stageId(id: string): number {
     if (!PLUGIN_ID.test(id)) throw new RangeError(`"${id}" is not a layout plugin id`);
-    const at = this.exports.brr_layout_text(id.length) >>> 0;
-    const bytes = new Uint8Array(this.exports.memory.buffer, at, id.length);
-    for (let i = 0; i < id.length; i++) bytes[i] = id.charCodeAt(i);
-    return id.length;
+    return this.stageText(id);
+  }
+
+  private stageText(text: string): number {
+    const at = this.exports.brr_layout_text(text.length) >>> 0;
+    const bytes = new Uint8Array(this.exports.memory.buffer, at, text.length);
+    for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+    return text.length;
   }
 
   private failure(status: number): Error {
@@ -124,16 +508,38 @@ export class LayoutKernel {
       case BAD_ID:
         return new Error("the layout module could not read the staged plugin id or words");
       case REGISTRY_BROKEN:
-        return new Error("the layout module registers two plugins under one id");
+        return new Error("the layout module's plugins did not seal into one engine");
+      case BAD_POSE:
+        return new RangeError("the layout module refused a pose that isn't a quarter turn");
+      case POSE_OUT_OF_REACH:
+        return new RangeError("the layout module refused a pose past its reach");
+      case UNKNOWN_KIND:
+        return new Error("the layout module was given a connector kind it doesn't register");
+      case UNKNOWN_LATTICE:
+        return new Error("the layout module was given a pose lattice it doesn't register");
+      case PLACED:
+        return new Error("the layout module already holds connectors for that placement");
       default:
         return new Error(`the layout module answered ${status}`);
     }
   }
 }
 
-function partHalves(part: number): [number, number] {
+function partKey(part: number): number {
   if (!Number.isSafeInteger(part) || part < 0) {
     throw new RangeError(`part key ${part} is not a whole number from 0 to 2^53 - 1`);
   }
-  return [part % HIGH_WORD, Math.floor(part / HIGH_WORD)];
+  return part;
+}
+
+function lowHalf(part: number): number {
+  return partKey(part) % HIGH_WORD;
+}
+
+function highHalf(part: number): number {
+  return Math.floor(partKey(part) / HIGH_WORD);
+}
+
+function partHalves(part: number): [number, number] {
+  return [lowHalf(part), highHalf(part)];
 }
