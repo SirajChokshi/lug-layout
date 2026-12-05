@@ -24,9 +24,9 @@ import { createHash } from "node:crypto";
 import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isDeepStrictEqual } from "node:util";
 import * as v from "valibot";
 import { renderBlueBrickAttribution } from "./bluebrick-attribution.ts";
+import { renderCompilerWireAttribution } from "./compiler-wire-attribution.ts";
 import { BUNDLE_DATA_DIRECTORIES, BUNDLE_DATA_FILES, FIXTURES_DIRECTORY } from "./bundle-data.ts";
 import { bundleInputKey, remoteManifestFile } from "./bundle-key.ts";
 import {
@@ -44,12 +44,12 @@ import {
 import {
   catalogSources,
   crosswalkSources,
-  inventoryPartsPath,
   ldrawArchivePath,
   readCrosswalkInputs,
   extractTopLevelParts,
   readElementsAndRelationships,
   readInventoryTables,
+  readPartCategories,
   readSetCatalog,
 } from "./catalog/inputs.ts";
 import { erratumOf, inventoryErrata, isInventoryErratum } from "./catalog/inventory-errata.ts";
@@ -59,11 +59,7 @@ import {
   rewrittenLines,
   type ErrataInputs,
 } from "./catalog/native-omr-errata.ts";
-import {
-  deriveLibraryParts,
-  readInventoryColorCounts,
-  type DerivedLibraryParts,
-} from "./catalog/library-parts.ts";
+import { deriveLibraryParts, type DerivedLibraryParts } from "./catalog/library-parts.ts";
 import { bomCheck } from "./catalog/bom-check.ts";
 import { attachMovedFrom, readLibraryMoves } from "./catalog/moved-parts.ts";
 import {
@@ -89,8 +85,10 @@ import {
   omrFiles,
   renderAttribution,
   renderModelAttribution,
+  readUserFiles,
   renderTestDataAttribution,
   restoreFiles,
+  unpinnedUserFileReferences,
   verifyAuditInputs,
   verifyCatalogSources,
   verifyClosure,
@@ -109,6 +107,12 @@ import {
   REBRICKABLE_EXPORT,
 } from "./catalog/produced-colors.ts";
 import { omrSetNumber, readSetExport, rebrickableSets } from "./catalog/rebrickable-sets.ts";
+import {
+  bundleTrackBrushes,
+  deriveTrackBrushes,
+  readTrackBrushInputs,
+  trackBrushSource,
+} from "./catalog/track-brushes.ts";
 import {
   deriveOmrSets,
   fetchOmrLibrary,
@@ -145,6 +149,7 @@ import {
   sectionVocabularyFile,
 } from "./section-vocabulary.ts";
 import { R2ObjectStore, sha256Hex } from "./r2.ts";
+import { writeOrCheckPin } from "./pin-file.ts";
 import { attachThumbnails, type RenderedThumbnail } from "./thumbnails/catalog-thumbnails.ts";
 import {
   isPartBundlePublished,
@@ -169,7 +174,7 @@ import {
 } from "./verify/facts.ts";
 import { runTrackGate } from "./track/track-gate.ts";
 import { DerivedTablePlane } from "./verify/geometry-report.ts";
-import type { TrackCatalogReport } from "./track/track-catalog.ts";
+import { ldrawPartOf, type TrackCatalogReport } from "./track/track-catalog.ts";
 import { auditBundleStuds, summarizeStudAudit } from "./verify/stud-audit-bundle.ts";
 import {
   measuredCurveSources,
@@ -200,10 +205,12 @@ const omrRoot = join(repoRoot, ".cache", "omr");
 const omrLibraryRoot = join(repoRoot, ".cache", "omr-library");
 const catalogRoot = join(repoRoot, ".cache", "catalog");
 const modelRoots: ModelRoots = { omr: omrRoot, generated: fixturesRoot };
+const PINNED_USER_FILES = join("packages", "test-fixtures", "user-files");
 const TEST_DATA_DIRECTORIES = [
   join("packages", "import", "test-data"),
   join("packages", "test-fixtures", "ldconfig"),
   join("packages", "test-fixtures", "mils"),
+  PINNED_USER_FILES,
 ];
 const verifiedFactsRoot = join(repoRoot, "docs", "verified-facts");
 const bundleRoot = join(toolRoot, "dist", "bundle");
@@ -290,6 +297,7 @@ async function fetchCommand(): Promise<void> {
     modelSources,
     studPrimitives(await readPrimitiveTable(primitiveTablePath)),
     [inferred.cavityProbe, inferred.axleProbe],
+    await readUserFiles(repoRoot, PINNED_USER_FILES),
   );
   const audit = await fetchAuditInputs(
     palette,
@@ -313,6 +321,7 @@ async function writeAttribution(lock: InputLock, palette: Palette): Promise<void
       await readOmrErrata(omrErrataPath),
     ),
     await renderTestDataAttribution(repoRoot, TEST_DATA_DIRECTORIES),
+    await renderCompilerWireAttribution(repoRoot, connectivityLock(lock)),
     await renderBlueBrickAttribution(repoRoot),
   ].join("\n");
   await writeFile(join(fixturesRoot, "ATTRIBUTION.md"), attribution);
@@ -397,6 +406,7 @@ async function verifyCommand(): Promise<void> {
   const lock = await readLock();
   const problems = [
     ...(await verifyClosure(lock, ldrawRoot)),
+    ...unpinnedUserFileReferences(lock, await readUserFiles(repoRoot, PINNED_USER_FILES)),
     ...(await verifyConnectivity(
       connectivityLock(lock),
       palette.connectivitySource,
@@ -448,7 +458,7 @@ async function inventoryErrataCommand(check: boolean): Promise<void> {
   const palette = await readPalette(palettePath);
   const crosswalkInputs = await readCrosswalkInputs(catalog, catalogRoot, lock.source, ldrawRoot);
   const crosswalk = deriveCrosswalk(crosswalkInputs, crosswalkSources(catalog));
-  const inventoryColors = await readInventoryColorCounts(inventoryPartsPath(catalog, catalogRoot));
+  const inventoryColors = crosswalkInputs.inventoryColors;
   const elementsAndRelationships = await readElementsAndRelationships(catalog, catalogRoot);
   const existence = new ElementExistence(
     deriveElementExistence({ crosswalk, inventoryColors, ...elementsAndRelationships }, {}).file,
@@ -488,6 +498,7 @@ async function inventoryErrataCommand(check: boolean): Promise<void> {
     sameComponents: native.sameComponents,
     crosswalk,
     ldrawParts: crosswalkInputs.ldrawParts,
+    partCategories: await readPartCategories(catalog, catalogRoot),
     relationships: elementsAndRelationships.relationships,
     existence,
     ...(await readInventoryTables(catalog, catalogRoot)),
@@ -558,23 +569,17 @@ async function sectionVocabularyCommand(check: boolean): Promise<void> {
   const derived = sectionVocabularyFile(archive, JSON.parse(await readFile(derivedPath, "utf8")));
   const committedPath = join(repoRoot, BUNDLE_DATA_FILES.sectionVocabulary);
   const summary = `${derived.sizes.length} sizes and ${derived.lengths.length} lengths from ${files} shadow files of ${archive.source.repo}@${archive.source.commit}`;
-  if (!check) {
-    await writeFile(committedPath, `${JSON.stringify(derived, null, 2)}\n`);
+  const outcome = await writeOrCheckPin(committedPath, SectionVocabularyFile, derived, check);
+  if (outcome === "written") {
     process.stdout.write(`wrote ${BUNDLE_DATA_FILES.sectionVocabulary}: ${summary}\n`);
-    return;
-  }
-  const committed = decodedOrThrow(
-    decode(SectionVocabularyFile, JSON.parse(await readFile(committedPath, "utf8"))),
-    committedPath,
-  );
-  if (!isDeepStrictEqual(committed, derived)) {
+  } else if (outcome === "differs") {
     process.stderr.write(
       `${BUNDLE_DATA_FILES.sectionVocabulary} differs from the vocabulary derived from the pinned shadow archive (${summary}); run section-vocabulary\n`,
     );
     process.exitCode = 1;
-    return;
+  } else {
+    process.stdout.write(`${BUNDLE_DATA_FILES.sectionVocabulary} matches: ${summary}\n`);
   }
-  process.stdout.write(`${BUNDLE_DATA_FILES.sectionVocabulary} matches: ${summary}\n`);
 }
 
 async function deriveRoadCells(): Promise<RoadCellsReport> {
@@ -850,6 +855,59 @@ async function setsCommand(
   process.stdout.write(`Rebrickable name, year and theme for ${sets.size} OMR sets\n`);
 }
 
+async function readTrackCatalog(): Promise<TrackCatalog> {
+  const catalogPath = join(repoRoot, BUNDLE_DATA_FILES.trackCatalog);
+  return decodedOrThrow(
+    decode(TrackCatalog, JSON.parse(await readFile(catalogPath, "utf8"))),
+    catalogPath,
+  );
+}
+
+async function trackBrushesCommand(
+  rebrickableDirectory: string | undefined,
+  check: boolean,
+): Promise<void> {
+  if (rebrickableDirectory === undefined) {
+    throw new Error(
+      "usage: cli.ts track-brushes <directory with the S13 Rebrickable export> [--check]",
+    );
+  }
+  const palette = await readPalette(palettePath);
+  const catalog = await readTrackCatalog();
+  const displayColors = new Map(
+    palette.parts.flatMap((part) =>
+      part.displayColor === undefined ? [] : [[part.id, part.displayColor.ldraw] as const],
+    ),
+  );
+  const pieces = catalog.pieces.flatMap((piece) =>
+    piece.thirdParty
+      ? []
+      : [{ id: piece.id, ldraw: ldrawPartOf(piece.part), kind: piece.kind, system: piece.system }],
+  );
+  const brushes = deriveTrackBrushes(
+    palette.trackBrushes ?? [],
+    await readTrackBrushInputs(rebrickableDirectory, ldrawRoot, pieces, displayColors),
+  );
+  const updated: Palette = {
+    ...palette,
+    trackBrushSource: trackBrushSource(),
+    trackBrushes: [...brushes],
+  };
+  if (check) {
+    if (JSON.stringify(updated) !== JSON.stringify(palette)) {
+      process.stderr.write("palette.json track brushes differ from the Rebrickable export\n");
+      process.exitCode = 1;
+    }
+    return;
+  }
+  await writeFile(palettePath, `${JSON.stringify(updated, null, 2)}\n`);
+  for (const brush of brushes) {
+    const systems = (brush.systems ?? []).map(({ system }) => system).join(", ") || "no systems";
+    const colors = (brush.colors ?? []).map(({ ldraw }) => ldraw).join(", ") || "no colours";
+    process.stdout.write(`track brush ${brush.name}: ${systems}; colours ${colors}\n`);
+  }
+}
+
 const COMPILER_TARGET = "wasm32-wasip1";
 const compilerWasm = join(
   repoRoot,
@@ -870,22 +928,29 @@ async function fileSha256(path: string): Promise<string> {
     .digest("hex");
 }
 
-async function addVerifiedFacts(directory: string): Promise<void> {
+async function addVerifiedFacts(directory: string, palettePathOfBuild: string): Promise<void> {
   const manifestPath = join(directory, MANIFEST_FILE);
   const manifest: Record<string, unknown> = JSON.parse(await readFile(manifestPath, "utf8"));
   const catalogPath = join(repoRoot, BUNDLE_DATA_FILES.trackCatalog);
   const catalog: Record<string, unknown> = JSON.parse(await readFile(catalogPath, "utf8"));
-  const bundled = new Set(
-    decodedOrThrow(decode(v.pick(BundleManifest, ["parts"]), manifest), manifestPath).parts.map(
-      (part) => part.id,
-    ),
-  );
-  const missing = decodedOrThrow(decode(TrackCatalog, catalog), catalogPath)
-    .pieces.filter((piece) => !bundled.has(piece.id))
+  const manifestParts = decodedOrThrow(
+    decode(v.pick(BundleManifest, ["parts"]), manifest),
+    manifestPath,
+  ).parts;
+  const bundled = new Set(manifestParts.map((part) => part.id));
+  const decodedCatalog = decodedOrThrow(decode(TrackCatalog, catalog), catalogPath);
+  const missing = decodedCatalog.pieces
+    .filter((piece) => !bundled.has(piece.id))
     .map((piece) => piece.id);
   if (missing.length > 0) {
     throw new Error(`track catalog pieces missing from the bundle: ${missing}`);
   }
+  const displayColors = new Map(manifestParts.map((part) => [part.id, part.displayColor?.ldraw]));
+  const trackBrushes = bundleTrackBrushes(
+    await readPalette(palettePathOfBuild),
+    decodedCatalog.pieces,
+    (part) => displayColors.get(part),
+  );
   const endFacesPath = join(repoRoot, BUNDLE_DATA_FILES.libraryEndFaces);
   const endFaces = decodedOrThrow(
     decode(LibraryEndFaces, JSON.parse(await readFile(endFacesPath, "utf8"))),
@@ -918,7 +983,7 @@ async function addVerifiedFacts(directory: string): Promise<void> {
   const levelCrossing = { systems: crossing.systems, ramps: crossing.ramps };
   await writeFile(
     manifestPath,
-    `${JSON.stringify({ ...manifest, trackCatalog: bundledCatalog, trackGate, tablePlane, levelCrossing }, null, 2)}\n`,
+    `${JSON.stringify({ ...manifest, trackCatalog: bundledCatalog, trackBrushes, trackGate, tablePlane, levelCrossing }, null, 2)}\n`,
   );
 }
 
@@ -1080,7 +1145,7 @@ async function compileLod(
     join(out, MANIFEST_FILE),
     await readLibraryMoves(join(repoRoot, BUNDLE_DATA_FILES.libraryMoves)),
   );
-  await addVerifiedFacts(out);
+  await addVerifiedFacts(out, palette);
   await attachModelTrackPieces(out, shared.ldrawParts);
   await attachCrosswalk(out, shared.crosswalk);
   await attachElementExistence(out, shared.elementExistence.file);
@@ -1196,7 +1261,7 @@ async function bundleCommand(): Promise<void> {
     lockSha256: await fileSha256(lockPath),
   };
   const ldrawParts = crosswalkInputs.ldrawParts;
-  const inventoryColors = await readInventoryColorCounts(inventoryPartsPath(catalog, catalogRoot));
+  const inventoryColors = crosswalkInputs.inventoryColors;
   const libraryParts = deriveLibraryParts(
     {
       ldrawParts,
@@ -1450,6 +1515,12 @@ switch (command) {
       process.argv.includes("--check"),
     );
     break;
+  case "track-brushes":
+    await trackBrushesCommand(
+      process.argv.slice(3).find((arg) => !arg.startsWith("--")),
+      process.argv.includes("--check"),
+    );
+    break;
   case "manifest-file":
     process.stdout.write(`${currentManifestFile()}\n`);
     break;
@@ -1467,7 +1538,7 @@ switch (command) {
     break;
   default:
     process.stderr.write(
-      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|facts|inventory-errata [--check]|colors [--check]|sets <dir> [--check]|stud-audit [--out <file>]|manifest-file|served|published|upload|await-served|bom-check <dir> --out <file>\n",
+      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|facts|inventory-errata [--check]|colors [--check]|sets <dir> [--check]|track-brushes <dir> [--check]|stud-audit [--out <file>]|manifest-file|served|published|upload|await-served|bom-check <dir> --out <file>\n",
     );
     process.exitCode = 2;
 }

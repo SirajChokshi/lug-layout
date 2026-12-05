@@ -1,6 +1,7 @@
 import { CHUNK_LDU, SIXTEENTHS_PER_LDU } from "@brr/math";
 import type { CandidatePoses, LatticePose, SnapWindow } from "./candidate-poses.ts";
 import {
+  AXIS_CODES,
   GENDER_MALE,
   VECTOR_FLOATS,
   axisDimension,
@@ -44,7 +45,6 @@ const CHUNK_SIXTEENTHS = CHUNK_LDU * SIXTEENTHS_PER_LDU;
 const REGIONS_PER_CHUNK = CHUNK_SIXTEENTHS / REGION_SIXTEENTHS;
 const WALK_MODEL = -1;
 const WALKS_PER_PROBE = 8;
-const AXIS_CODES = 6;
 const GATHER_MARGIN = 2 * STUD_SIXTEENTHS;
 const NO_SLOT = MISSING;
 const CELL_KEY_INTS = 3;
