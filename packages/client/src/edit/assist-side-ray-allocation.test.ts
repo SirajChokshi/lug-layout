@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { ASSET_FETCHER, type IAssetFetcher } from "@brr/catalog";
+import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { SCENE_BACKEND, type BackendInfo, type LookSettings } from "@brr/render";
 import { Container } from "inversify";
 import { afterAll, expect, it, vi } from "vitest";
@@ -7,7 +8,6 @@ import { mainThreadModules } from "../client.module.ts";
 import { EDITOR } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
-import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const BASEPLATE = "ldraw:3811@2";
@@ -33,14 +33,15 @@ class BundleDirectoryFetcher implements IAssetFetcher {
   }
 }
 
-function ghostMedian(bytes: ReadonlyArray<number>): number {
+function median(bytes: ReadonlyArray<number>): number {
   return bytes.toSorted((a, b) => a - b)[Math.floor(bytes.length / 2)] ?? 0;
 }
 
-function probeOnly(): number {
-  let counted = 0;
-  for (let m = 0; m < GHOST_WINDOW_MOVES; m++) counted++;
-  return counted;
+function medianPerMove(windows: ReadonlyArray<HeapAllocation>) {
+  return {
+    young: Math.round(median(windows.map(({ young }) => young)) / GHOST_WINDOW_MOVES),
+    old: Math.round(median(windows.map(({ old }) => old)) / GHOST_WINDOW_MOVES),
+  };
 }
 
 const CANVAS_PX_PUTTING_THE_ASSIST_SIDE_RAY_ON_NDC_ONE = 64;
@@ -48,26 +49,9 @@ const GHOST_WINDOWS = 5;
 const GHOST_WINDOW_MOVES = 4000;
 const GHOST_WARM_WINDOWS = 15;
 const SIDE_RAY_PX_A_TENTH_OF_NDC_ACROSS_THE_CANVAS = 32;
-const SIDE_RAY_WARM_UP_CASTS = 200_000;
+const SIDE_RAY_WARM_UP_WINDOWS = 2;
 const SIDE_RAY_WINDOW_CASTS = 100_000;
 const SIDE_RAY_WINDOWS = 5;
-const SETTLE_MS = 50;
-const NO_INLINING: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
-
-function collectOrThrow(): () => void {
-  const collect = globalThis.gc;
-  const missing = NO_INLINING.filter((flag) => !process.execArgv.includes(flag));
-  if (!collect || missing.length > 0) {
-    throw new Error(
-      `run the allocation tests with ${[...missing, ...(collect ? [] : ["--expose-gc"])].join(" and ")}`,
-    );
-  }
-  return collect;
-}
-
-function settle(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
-}
 
 afterAll(() => {
   vi.unstubAllGlobals();
@@ -107,62 +91,60 @@ async function heldBaseplateOnRealBackend() {
 
 it("casts the assist reach's side ray for a held part through the real backend at a fractional NDC for no more bytes than at a whole one, even when V8 inlines nothing", async () => {
   const { editor, canvas } = await heldBaseplateOnRealBackend();
-  const unchangedMoves = () => {
-    for (let m = 0; m < GHOST_WINDOW_MOVES; m++) editor.pointerMove(0, 0);
+  const unchangedMove = (): void => {
+    editor.pointerMove(0, 0);
   };
   const bytesPerMoveAt = (widthPx: number) => {
     Object.assign(canvas, { clientWidth: widthPx });
-    for (let w = 0; w < GHOST_WARM_WINDOWS; w++) unchangedMoves();
-    const moved: number[] = [];
-    const probed: number[] = [];
-    for (let w = 0; w < GHOST_WINDOWS; w++) {
-      probed.push(youngAllocatedBy(probeOnly).bytes);
-      moved.push(youngAllocatedBy(unchangedMoves).bytes);
-    }
-    return Math.round((ghostMedian(moved) - ghostMedian(probed)) / GHOST_WINDOW_MOVES);
+    return medianPerMove(
+      allocationWindows(unchangedMove, {
+        windowCalls: GHOST_WINDOW_MOVES,
+        warmWindows: GHOST_WARM_WINDOWS,
+        windows: GHOST_WINDOWS,
+      }),
+    );
   };
   const atNdcOne = bytesPerMoveAt(CANVAS_PX_PUTTING_THE_ASSIST_SIDE_RAY_ON_NDC_ONE);
   const atNdcATenth = bytesPerMoveAt(CANVAS_PX_PUTTING_THE_ASSIST_SIDE_RAY_ON_NDC_A_TENTH);
 
   expect({
     hovering: editor.snapshot().hover !== null,
-    sideRayBytesPerMove: atNdcATenth - atNdcOne,
+    sideRayBytesPerMove: {
+      young: atNdcATenth.young - atNdcOne.young,
+      old: atNdcATenth.old - atNdcOne.old,
+    },
   }).toEqual({
     hovering: true,
-    sideRayBytesPerMove: 0,
+    sideRayBytesPerMove: { young: 0, old: 0 },
   });
 }, 120_000);
 
-it("casts the editor's assist side ray for a held part through the real backend for no bytes at all, collected and settled before every window, even when V8 inlines nothing", async () => {
-  const collect = collectOrThrow();
+it("casts the editor's assist side ray for a held part through the real backend for no bytes at all in either generation, with a minor collection before every window, even when V8 inlines nothing", async () => {
   const { editor } = await heldBaseplateOnRealBackend();
   if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
   editor.pointerMove(0, 0);
-  const cast = (casts: number): boolean => {
-    let everyCast = true;
-    for (let c = 0; c < casts; c++) {
-      everyCast = editor["castSideRay"](SIDE_RAY_PX_A_TENTH_OF_NDC_ACROSS_THE_CANVAS) && everyCast;
-    }
-    return everyCast;
+  let everyCast = true;
+  const cast = (): void => {
+    everyCast = editor["castSideRay"](SIDE_RAY_PX_A_TENTH_OF_NDC_ACROSS_THE_CANVAS) && everyCast;
   };
-  const warmed = cast(SIDE_RAY_WARM_UP_CASTS);
-  const bytesPerCast: number[] = [];
-  for (let w = 0; w < SIDE_RAY_WINDOWS; w++) {
-    collect();
-    await settle();
-    const { bytes } = youngAllocatedBy(() => cast(SIDE_RAY_WINDOW_CASTS));
-    bytesPerCast.push(Math.round(bytes / SIDE_RAY_WINDOW_CASTS));
-  }
+  const bytesPerCast = allocationWindows(cast, {
+    windowCalls: SIDE_RAY_WINDOW_CASTS,
+    warmWindows: SIDE_RAY_WARM_UP_WINDOWS,
+    windows: SIDE_RAY_WINDOWS,
+  }).map(({ young, old }) => ({
+    young: Math.round(young / SIDE_RAY_WINDOW_CASTS),
+    old: Math.round(old / SIDE_RAY_WINDOW_CASTS),
+  }));
 
   expect({
     hovering: editor.snapshot().hover !== null,
-    warmed,
+    everyCast,
     sideRayDown: (editor["sideRay"][4] ?? 0) < 0,
     bytesPerCast,
   }).toEqual({
     hovering: true,
-    warmed: true,
+    everyCast: true,
     sideRayDown: true,
-    bytesPerCast: Array.from({ length: SIDE_RAY_WINDOWS }, () => 0),
+    bytesPerCast: Array.from({ length: SIDE_RAY_WINDOWS }, () => ({ young: 0, old: 0 })),
   });
 }, 120_000);

@@ -4,7 +4,7 @@ const YOUNG_SPACES: ReadonlySet<string> = new Set(["new_space", "new_large_objec
 const OLD_SPACES: ReadonlySet<string> = new Set(["old_space", "large_object_space"]);
 const OVERHEAD_PROBE_WINDOWS = 64;
 const MEASURING_WARM_BRACKETS = 4_000;
-const MIN_WARM_CALLS = 4_000;
+export const MIN_WARM_CALLS = 4_000;
 const DEFAULT_CONFIRM_WINDOWS = 4;
 const SETTLING_WINDOWS = 64;
 const SETTLED_REPEATS = 4;
@@ -31,6 +31,10 @@ export interface SteadyWindows {
   readonly warmWindows: number;
   readonly maxWindows: number;
   readonly confirmWindows?: number;
+  readonly inlining?: Inlining;
+}
+
+export interface WindowStart {
   readonly inlining?: Inlining;
 }
 
@@ -201,6 +205,16 @@ function settleTierUps(window: () => void, overhead: Generations): void {
     repeats = previous && sameQuietWindow(previous, reading) ? repeats + 1 : 0;
     previous = reading;
   }
+}
+
+export function startAllocationWindow({
+  inlining = "off",
+}: WindowStart = {}): () => HeapAllocation {
+  requireMeasuringFlags(inlining);
+  const overhead = probeOverhead(OVERHEAD_PROBE_WINDOWS);
+  minorCollection();
+  const stop = bracketStart();
+  return () => beyondOverhead(stop(), overhead);
 }
 
 export function allocationWindows(

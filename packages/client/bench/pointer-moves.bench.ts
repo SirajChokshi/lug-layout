@@ -1,5 +1,11 @@
 import { ASSET_FETCHER, type IAssetFetcher } from "@brr/catalog";
 import {
+  allocationWindows,
+  MIN_WARM_CALLS,
+  startAllocationWindow,
+  type HeapAllocation,
+} from "@brr/config/allocation";
+import {
   RAY_NDC_X,
   SCENE_BACKEND,
   type BackendInfo,
@@ -14,14 +20,8 @@ import { Container } from "inversify";
 import { readdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { GCProfiler } from "node:v8";
 import { mainThreadModules } from "../src/client.module.ts";
 import type { IEditor } from "../src/edit/editor.ts";
-import {
-  allocatedAcross,
-  youngAllocatedBy,
-  youngBytes,
-} from "../src/edit/young-allocation.test-support.ts";
 import type { IStarterFiles } from "../src/starters/starter-files.ts";
 import { EDITOR, PLAN_SERVICE, STARTER_FILES, STARTER_WORLDS } from "../src/tokens.ts";
 
@@ -637,24 +637,24 @@ async function moves(): Promise<(i: number) => void> {
 }
 
 interface Windows {
-  readonly bytesPerMove: number[];
+  readonly youngBytesPerMove: number[];
+  readonly oldBytesPerMove: number[];
   readonly collections: number;
 }
 
 function windowBytes(move: (i: number) => void, first: number): Windows {
-  const bytesPerMove: number[] = [];
-  let collections = 0;
   let i = first;
-  const runWindow = (): void => {
-    for (let m = 0; m < windowMoves; m++) move(i++);
+  const windows = allocationWindows(() => move(i++), {
+    windowCalls: windowMoves,
+    warmWindows: Math.ceil(MIN_WARM_CALLS / windowMoves),
+    windows: windowCount,
+    inlining: "on",
+  });
+  return {
+    youngBytesPerMove: windows.map(({ young }) => Math.round(young / windowMoves)),
+    oldBytesPerMove: windows.map(({ old }) => Math.round(old / windowMoves)),
+    collections: windows.reduce((sum, { collections }) => sum + collections, 0),
   };
-  for (let w = 0; w < windowCount; w++) {
-    gc();
-    const young = youngAllocatedBy(runWindow);
-    bytesPerMove.push(Math.round(young.bytes / windowMoves));
-    collections += young.collections;
-  }
-  return { bytesPerMove, collections };
 }
 
 function countTypedArrayBytes(run: () => void): number {
@@ -724,7 +724,7 @@ function measureWindows(move: (i: number) => void): void {
   const typedArrayBytes = countTypedArrayBytes(() => {
     for (let m = 0; m < counted; m++) move(i++);
   });
-  const perMove = windows.bytesPerMove;
+  const perMove = windows.youngBytesPerMove;
   report({
     mode,
     smart,
@@ -733,45 +733,46 @@ function measureWindows(move: (i: number) => void): void {
     warmupMoves,
     laidPieces,
     windowMoves,
-    bytesPerMove: median(perMove),
-    meanBytesPerMove: Math.round(perMove.reduce((sum, bytes) => sum + bytes, 0) / perMove.length),
-    harnessBytesPerMove: median(harness.bytesPerMove),
+    youngBytesPerMove: median(perMove),
+    oldBytesPerMove: median(windows.oldBytesPerMove),
+    meanYoungBytesPerMove: Math.round(
+      perMove.reduce((sum, bytes) => sum + bytes, 0) / perMove.length,
+    ),
+    harnessYoungBytesPerMove: median(harness.youngBytesPerMove),
+    harnessOldBytesPerMove: median(harness.oldBytesPerMove),
     collectionsInWindows: windows.collections,
     typedArrayBytesPerMove: Math.round(typedArrayBytes / counted),
     framesPerMove,
     ...times,
-    windows: perMove,
+    youngWindows: perMove,
+    oldWindows: windows.oldBytesPerMove,
   });
 }
 
 function measureLongSession(): void {
   let moved = 0;
-  let windowStart = 0;
-  let profiler: GCProfiler | null = null;
+  let stopWindow: (() => HeapAllocation) | null = null;
   for (let drag = 0; drag < SESSION_DRAGS; drag++) {
     dragFrom(320, 6400);
     for (let m = 0; m < SESSION_MOVES_PER_DRAG; m++) {
       if (moved % SESSION_REPORT_MOVES === SESSION_REPORT_MOVES - windowMoves) {
-        gc();
-        profiler = new GCProfiler();
-        profiler.start();
-        windowStart = youngBytes();
+        stopWindow = startAllocationWindow({ inlining: "on" });
       }
       aimAt(320 + (moved % 23) * 97.3, 6400 + (moved % 7) * 41.9);
       editor.dragMove(0, 0);
       moved++;
-      if (moved % SESSION_REPORT_MOVES === 0 && profiler) {
-        const windowEnd = youngBytes();
-        const young = allocatedAcross(windowStart, windowEnd, profiler.stop().statistics);
-        profiler = null;
+      if (moved % SESSION_REPORT_MOVES === 0 && stopWindow) {
+        const window = stopWindow();
+        stopWindow = null;
         gc();
         const retainedHeap = process.memoryUsage().heapUsed;
         const solve = editor.snapshot().track?.solve ?? null;
         report({
           mode,
           moves: moved,
-          bytesPerMove: Math.round(young.bytes / windowMoves),
-          collectionsInWindow: young.collections,
+          youngBytesPerMove: Math.round(window.young / windowMoves),
+          oldBytesPerMove: Math.round(window.old / windowMoves),
+          collectionsInWindow: window.collections,
           retainedHeap,
           solveSamples: solve?.samples ?? 0,
         });

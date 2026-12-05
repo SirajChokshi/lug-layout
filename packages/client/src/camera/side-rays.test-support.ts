@@ -8,9 +8,9 @@ import {
   VIEW_PLAN_HALF_HEIGHT,
   writePerspectiveView,
 } from "@brr/render";
+import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { Container } from "inversify";
 import { mainThreadModules } from "../client.module.ts";
-import { youngAllocatedBy, type YoungAllocation } from "../edit/young-allocation.test-support.ts";
 
 const CANVAS_WIDTH_PX = 640;
 const CANVAS_HEIGHT_PX = 480;
@@ -18,9 +18,10 @@ const SIDE_RAY_NDC = 0.1;
 const OTHER_SIDE_RAY_NDC = -0.1;
 const ABOVE_CENTRE_NDC = 0.05;
 const PLAN_HALF_HEIGHT_LDU = 2750.5;
-const WARM_UP_RAYS = 100_000;
+const WARM_UP_WINDOWS = 2;
 const MEASURED_RAYS = 100_000;
 const MEASURED_WINDOWS = 5;
+const RAYS_PER_CAST = 2;
 
 function ndcOf(ndcX: number, ndcY: number): Float64Array {
   const ndc = new Float64Array(RAY_NDC_FLOATS);
@@ -33,20 +34,25 @@ function median(values: ReadonlyArray<number>): number {
   return values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
 }
 
-function measured(cast: (rays: number) => void): YoungAllocation {
-  cast(WARM_UP_RAYS);
-  const windows: YoungAllocation[] = [];
-  for (let window = 0; window < MEASURED_WINDOWS; window++) {
-    windows.push(youngAllocatedBy(() => cast(MEASURED_RAYS)));
-  }
+function measured(castPair: () => void): HeapAllocation {
+  const windows = allocationWindows(castPair, {
+    windowCalls: MEASURED_RAYS / RAYS_PER_CAST,
+    warmWindows: WARM_UP_WINDOWS,
+    windows: MEASURED_WINDOWS,
+  });
   return {
-    bytes: median(windows.map(({ bytes }) => bytes)),
+    young: median(windows.map(({ young }) => young)),
+    old: median(windows.map(({ old }) => old)),
     collections: median(windows.map(({ collections }) => collections)),
   };
 }
 
-function perRay({ bytes, collections }: YoungAllocation) {
-  return { bytesPerRay: Math.round(bytes / MEASURED_RAYS), collections };
+function perRay({ young, old, collections }: HeapAllocation) {
+  return {
+    youngPerRay: Math.round(young / MEASURED_RAYS),
+    oldPerRay: Math.round(old / MEASURED_RAYS),
+    collections,
+  };
 }
 
 export function sideRaysAllocation() {
@@ -57,17 +63,13 @@ export function sideRaysAllocation() {
   const ray = new Float64Array(RAY_FLOATS);
   const sideNdc = ndcOf(SIDE_RAY_NDC, ABOVE_CENTRE_NDC);
   const otherSideNdc = ndcOf(OTHER_SIDE_RAY_NDC, ABOVE_CENTRE_NDC);
-  const castThroughNumbers = (rays: number): void => {
-    for (let cast = 0; cast < rays; cast += 2) {
-      backend.rayThrough(SIDE_RAY_NDC, ABOVE_CENTRE_NDC, ray);
-      backend.rayThrough(OTHER_SIDE_RAY_NDC, ABOVE_CENTRE_NDC, ray);
-    }
+  const castThroughNumbers = (): void => {
+    backend.rayThrough(SIDE_RAY_NDC, ABOVE_CENTRE_NDC, ray);
+    backend.rayThrough(OTHER_SIDE_RAY_NDC, ABOVE_CENTRE_NDC, ray);
   };
-  const castThroughNdcArrays = (rays: number): void => {
-    for (let cast = 0; cast < rays; cast += 2) {
-      backend.rayThroughNdc(sideNdc, ray);
-      backend.rayThroughNdc(otherSideNdc, ray);
-    }
+  const castThroughNdcArrays = (): void => {
+    backend.rayThroughNdc(sideNdc, ray);
+    backend.rayThroughNdc(otherSideNdc, ray);
   };
   const bothWays = () => ({
     numbers: perRay(measured(castThroughNumbers)),

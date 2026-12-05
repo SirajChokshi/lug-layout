@@ -1,3 +1,4 @@
+import { allocationWindows } from "@brr/config/allocation";
 import {
   OUTLINE_BOX_FLOATS,
   TrackClearance,
@@ -6,21 +7,13 @@ import {
   rotateOutline,
 } from "@brr/domain";
 import { planeHypot, planeHypotInto } from "@brr/math";
-import {
-  GCProfiler,
-  getHeapSpaceStatistics,
-  type GCProfilerResult,
-  type HeapSpaceStatistics,
-} from "node:v8";
 import { expect, it } from "vitest";
 import { BOX_FLOATS } from "./local-box.ts";
 import { writePosedPartBoxes } from "./placed-chunks.ts";
 
-const NO_INLINING: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
-const WARMUP_CALLS = 20_000;
+const WARMUP_WINDOWS = 2;
 const WINDOW_CALLS = 10_000;
 const WINDOWS = 5;
-const YOUNG_GENERATION: ReadonlySet<string> = new Set(["new_space", "new_large_object_space"]);
 
 const EIGHTH_TURN = 2;
 const SIXTEENTH_TURN = 1;
@@ -32,56 +25,21 @@ const POSE_Y_LDU = 24;
 const POSE_ROT = 1;
 const SWEEP_LDU = 37.5;
 
-function youngUsed(spaces: ReadonlyArray<HeapSpaceStatistics>): number {
-  let bytes = 0;
-  for (const space of spaces) {
-    if (YOUNG_GENERATION.has(space.spaceName)) bytes += space.spaceUsedSize;
-  }
-  return bytes;
+function median(values: ReadonlyArray<number>): number {
+  return values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)] ?? Number.NaN;
 }
 
-function youngBytes(): number {
-  let bytes = 0;
-  for (const space of getHeapSpaceStatistics()) {
-    if (YOUNG_GENERATION.has(space.space_name)) bytes += space.space_used_size;
-  }
-  return bytes;
-}
-
-function youngAllocatedBy(run: () => void): number {
-  const profiler = new GCProfiler();
-  profiler.start();
-  const before = youngBytes();
-  run();
-  const after = youngBytes();
-  const collections: GCProfilerResult["statistics"] = profiler.stop().statistics;
-  let bytes = 0;
-  let segmentStart = before;
-  for (const collection of collections) {
-    bytes += youngUsed(collection.beforeGC.heapSpaceStatistics) - segmentStart;
-    segmentStart = youngUsed(collection.afterGC.heapSpaceStatistics);
-  }
-  return bytes + after - segmentStart;
-}
-
-function medianBytesPerCall(call: () => void, inner = 1): number {
-  const collect = globalThis.gc;
-  const missing = NO_INLINING.filter((flag) => !process.execArgv.includes(flag));
-  if (!collect || missing.length > 0) {
-    throw new Error(
-      `run the allocation tests with ${[...missing, ...(collect ? [] : ["--expose-gc"])].join(" and ")}`,
-    );
-  }
-  for (let i = 0; i < WARMUP_CALLS; i++) call();
-  const perCall: number[] = [];
-  for (let window = 0; window < WINDOWS; window++) {
-    collect();
-    const bytes = youngAllocatedBy(() => {
-      for (let i = 0; i < WINDOW_CALLS; i++) call();
-    });
-    perCall.push(Math.round(bytes / (WINDOW_CALLS * inner)));
-  }
-  return perCall.toSorted((a, b) => a - b)[Math.floor(WINDOWS / 2)] ?? Number.NaN;
+function medianBytesPerCall(call: () => void, inner = 1) {
+  const windows = allocationWindows(call, {
+    windowCalls: WINDOW_CALLS,
+    warmWindows: WARMUP_WINDOWS,
+    windows: WINDOWS,
+  });
+  const perCall = (bytes: number) => Math.round(bytes / (WINDOW_CALLS * inner));
+  return {
+    young: median(windows.map(({ young }) => perCall(young))),
+    old: median(windows.map(({ old }) => perCall(old))),
+  };
 }
 
 function offLatticePairs(): Float64Array {
@@ -131,7 +89,7 @@ function meshPartBoxes(): Float32Array {
   return boxes;
 }
 
-it("measures the plane hypotenuse of off-lattice spans without allocating, with inlining off", () => {
+it("measures the plane hypotenuse of off-lattice spans without allocating in either generation, with inlining off", () => {
   const values = offLatticePairs();
   const out = new Float64Array(2);
   let pair = 0;
@@ -143,12 +101,12 @@ it("measures the plane hypotenuse of off-lattice spans without allocating, with 
   });
 
   expect({ bytesPerCall, longest: out[1] }).toEqual({
-    bytesPerCall: 0,
+    bytesPerCall: { young: 0, old: 0 },
     longest: planeHypot(PAIRS * SWEEP_LDU, Math.SQRT2),
   });
 });
 
-it("tests whether two turned outlines overlap without allocating, with inlining off", () => {
+it("tests whether two turned outlines overlap without allocating in either generation, with inlining off", () => {
   const held = turnedRectangle(80, 40, EIGHTH_TURN);
   const laid = turnedRectangle(160, 20, SIXTEENTH_TURN);
   const apart = 20 * SWEEP_LDU;
@@ -161,12 +119,12 @@ it("tests whether two turned outlines overlap without allocating, with inlining 
   });
 
   expect({ bytesPerCall, verdicts: [...seen].toSorted() }).toEqual({
-    bytesPerCall: 0,
+    bytesPerCall: { young: 0, old: 0 },
     verdicts: [false, true],
   });
 });
 
-it("asks whether a piece reaches outside the pieces it joins without allocating, with inlining off", () => {
+it("asks whether a piece reaches outside the pieces it joins without allocating in either generation, with inlining off", () => {
   const clearance = new TrackClearance();
   const joined = Int32Array.of(clearance.add(turnedRectangle(160, 20, SIXTEENTH_TURN)));
   const apart = 300;
@@ -183,12 +141,12 @@ it("asks whether a piece reaches outside the pieces it joins without allocating,
   });
 
   expect({ bytesPerCall, blockers: [...seen].toSorted() }).toEqual({
-    bytesPerCall: 0,
+    bytesPerCall: { young: 0, old: 0 },
     blockers: [-1, unjoined],
   });
 });
 
-it("poses a model's part boxes into the world without allocating, with inlining off", () => {
+it("poses a model's part boxes into the world without allocating in either generation, with inlining off", () => {
   const boxes = meshPartBoxes();
   const out = new Float64Array(boxes.length);
   let yLdu = POSE_Y_LDU;
@@ -200,7 +158,7 @@ it("poses a model's part boxes into the world without allocating, with inlining 
   const posed = writePosedPartBoxes(boxes, POSE_X, POSE_Z, POSE_Y_LDU, POSE_ROT, out);
 
   expect({ bytesPerCall, minX: posed[0], maxY: posed[4] }).toEqual({
-    bytesPerCall: 0,
+    bytesPerCall: { young: 0, old: 0 },
     minX: POSE_X - 19.200000762939453,
     maxY: POSE_Y_LDU + 24.799999237060547,
   });

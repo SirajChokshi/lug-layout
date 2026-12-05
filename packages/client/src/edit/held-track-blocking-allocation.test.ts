@@ -1,4 +1,5 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
+import { measureSteady } from "@brr/config/allocation";
 import {
   attachPose16,
   normalizeHeading16,
@@ -20,7 +21,6 @@ import { EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG, TRACK_WORLD } from "../token
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { BOX_FLOATS } from "./local-box.ts";
 import { writePosedPartBoxes } from "./placed-chunks.ts";
-import { measureSteady } from "./steady-allocation.test-support.ts";
 
 const TEST_DATA = new URL("../../../import/test-data/", import.meta.url);
 const STRAIGHT = "ldraw:74746";
@@ -28,8 +28,8 @@ const RUN_STRAIGHTS = 3;
 const QUARTER_TURN_STEPS = ZETA16_ORDER / 4;
 const SWEEP_STEPS = 24;
 const WINDOW_SWEEPS = 40;
+const WARM_WINDOWS = 60;
 const MAX_WINDOWS = 400;
-const INLINING_OFF: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
 const FAR_STUDS = 200;
 const NO_LOOK: LookSettings = {
   plastic: false,
@@ -49,16 +49,17 @@ function unseated(): boolean {
   return false;
 }
 
-function steadyBytesPerCheck(sweep: () => void, checksPerSweep: number): number {
-  return (
-    measureSteady(sweep, { windowCalls: WINDOW_SWEEPS, maxWindows: MAX_WINDOWS }) / checksPerSweep
-  );
+function steadyBytesPerCheck(check: () => void) {
+  return measureSteady(check, {
+    windowCalls: WINDOW_SWEEPS * (SWEEP_STEPS + 1),
+    warmWindows: WARM_WINDOWS,
+    maxWindows: MAX_WINDOWS,
+  });
 }
 
 it.each(USERS_YARDS)(
-  "checks a user's yard ($file, $rot quarter turns) held over a laid run it can join for blocking track, step after step, building nothing per check once its windows read steady, with inlining off",
+  "checks a user's yard ($file, $rot quarter turns) held over a laid run it can join for blocking track, step after step, building nothing in either generation per check once its windows read steady and hold, with inlining off",
   async ({ file, rot }) => {
-    expect(INLINING_OFF.filter((flag) => !process.execArgv.includes(flag))).toEqual([]);
     vi.stubGlobal("requestAnimationFrame", () => 0);
     const container = new Container();
     container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
@@ -128,8 +129,9 @@ it.each(USERS_YARDS)(
     };
     let blocked = 0;
     let clear = 0;
-    const sweepingFrom = (xStuds: number, zStuds: number) => () => {
-      for (let step = 0; step <= SWEEP_STEPS; step++) {
+    const sweepingFrom = (xStuds: number, zStuds: number) => {
+      let step = 0;
+      return () => {
         held.turn = trackWorld.heldTrackTurn(placeable, rot);
         held.xStuds = xStuds + (step % 5) - 2;
         held.zStuds = zStuds + (step % 3) - 1;
@@ -142,16 +144,21 @@ it.each(USERS_YARDS)(
         );
         if (block === null) clear++;
         else blocked++;
-      }
+        step = step === SWEEP_STEPS ? 0 : step + 1;
+      };
     };
-    const calls = SWEEP_STEPS + 1;
 
     expect({
-      overTheRun: steadyBytesPerCheck(sweepingFrom(0, 0), calls),
-      awayFromIt: steadyBytesPerCheck(sweepingFrom(FAR_STUDS, FAR_STUDS), calls),
+      overTheRun: steadyBytesPerCheck(sweepingFrom(0, 0)),
+      awayFromIt: steadyBytesPerCheck(sweepingFrom(FAR_STUDS, FAR_STUDS)),
       blockedSomewhere: blocked > 0,
       clearSomewhere: clear > 0,
-    }).toEqual({ overTheRun: 0, awayFromIt: 0, blockedSomewhere: true, clearSomewhere: true });
+    }).toEqual({
+      overTheRun: { young: 0, old: 0 },
+      awayFromIt: { young: 0, old: 0 },
+      blockedSomewhere: true,
+      clearSomewhere: true,
+    });
   },
   240_000,
 );
