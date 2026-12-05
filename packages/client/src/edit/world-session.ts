@@ -969,6 +969,7 @@ export class WorldSession implements IWorldSession {
     return this.inFileQueue(async () => {
       await this.saveNow();
       await this.storeUnstoredSheetSets();
+      if (!this.saveFailed && this.unstoredSheetSets === null) this.reportSaved();
     });
   }
 
@@ -994,15 +995,18 @@ export class WorldSession implements IWorldSession {
       if (this.saveFailed) return false;
       await this.storeUnstoredSheetSets();
       if (this.unstoredSheetSets !== null) return false;
-      const name = this.current?.name ?? "";
-      this.reportDone(
-        SAVE,
-        `${quotedName(name)} in this browser`,
-        [this.worldSubject()],
-        [reasonFor(REASON.savesItself)],
-      );
+      this.reportSaved();
       return true;
     });
+  }
+
+  private reportSaved(): void {
+    this.reportDone(
+      SAVE,
+      `${quotedName(this.current?.name ?? "")} in this browser`,
+      [this.worldSubject()],
+      [reasonFor(REASON.savesItself)],
+    );
   }
 
   private reportRestored(name: string): void {
