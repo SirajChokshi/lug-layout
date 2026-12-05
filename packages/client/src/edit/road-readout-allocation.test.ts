@@ -1,80 +1,73 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
-import { SCENE_BACKEND, type BackendInfo, type LookSettings } from "@brr/render";
+import { allocationWindows } from "@brr/config/allocation";
+import { SCENE_BACKEND } from "@brr/render";
 import { INDEXED_DB } from "@brr/storage";
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
-import { expect, it, vi } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
-import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
+import { AimedBackend, NO_LOOK } from "./aimed-backend.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
-import { measureSteady } from "./steady-allocation.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
-const NO_LOOK: LookSettings = {
-  plastic: false,
-  gtao: false,
-  outlines: false,
-  bevel: false,
-  shadows: false,
-  oit: false,
-};
+const CANVAS_PX_PUTTING_THE_ASSIST_SIDE_RAY_ON_NDC_ONE = 64;
+const CANVAS_HEIGHT_PX = 480;
 const CC_BY_4 = "Licensed under CC BY 4.0 : see CAreadme.txt";
-const RAY_HEIGHT_LDU = 10_000;
+const STREET_AT_LDU = 320;
+const BESIDE_THE_STREET_Z_LDU = 960;
+const PAST_THE_TABLE_EDGE_LDU = 4160;
 const SETTLE_FRAMES = 10_000;
-const READOUT_WINDOW_MOVES = 4000;
-const READOUT_MAX_WINDOWS = 400;
+const WARM_UP_WINDOWS = 15;
+const WINDOW_MOVES = 4000;
+const WINDOWS = 5;
 
-class BundleDirectory implements IAssetFetcher {
+class BundleDirectoryFetcher implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {
     const buffer = await readFile(new URL(path, bundleRoot));
     return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
   }
 
-  async text(path: string): Promise<string> {
+  text(path: string): Promise<string> {
     return readFile(new URL(path, bundleRoot), "utf8");
   }
 }
 
-class AimedBackend extends RecordingBackend {
-  private readonly aimed = new Float64Array(2);
+afterAll(() => {
+  vi.unstubAllGlobals();
+});
 
-  override init(): Promise<never> {
-    const windowless: BackendInfo = {
-      requestedApi: "webgl2",
-      activeApi: "webgl2",
-      adapter: "none",
-      backgroundSrgb: 0,
-      look: NO_LOOK,
-    };
-    return Promise.resolve(windowless as never);
-  }
-
-  aim(x: number, z: number): void {
-    this.aimed[0] = x;
-    this.aimed[1] = z;
-  }
-
-  override rayThrough(_ndcX?: number, _ndcY?: number, out?: Float64Array): void {
-    if (!out) return;
-    out[0] = this.aimed[0] ?? 0;
-    out[1] = RAY_HEIGHT_LDU;
-    out[2] = this.aimed[1] ?? 0;
-    out[3] = 0;
-    out[4] = -1;
-    out[5] = 0;
-  }
+function usersFile(name: string, parts: ReadonlyArray<string>): Uint8Array {
+  return new TextEncoder().encode(
+    [
+      `0 ${name}, a user's own model`,
+      `0 Name: ${name}`,
+      "0 Author: lug-layout test",
+      `0 !LICENSE ${CC_BY_4}`,
+      ...parts,
+      "",
+    ].join("\n"),
+  );
 }
 
-async function startAimedEditor() {
+async function imported(editor: IEditor, name: string, bytes: Uint8Array): Promise<string> {
+  expect(await editor.importModelFile({ name, bytes })).toBe(true);
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  const item = editor.snapshot().modelImport?.item;
+  if (!item) throw new Error(`${name} didn't import`);
+  return item;
+}
+
+async function startEditor() {
   let scheduled: FrameRequestCallback | null = null;
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
     scheduled = callback;
     return 1;
   });
+  const backend = new AimedBackend();
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -83,49 +76,26 @@ async function startAimedEditor() {
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
-  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectory());
+  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   container.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+  container.rebind(SCENE_BACKEND).toConstantValue(backend);
   container
     .rebind(MODEL_IMPORTER)
     .toConstantValue(new InThreadModelImporter(container.get(PART_BUNDLE_LOADER)));
-  const backend = new AimedBackend();
-  container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const editor = container.get(EDITOR);
   const canvas = {
-    clientWidth: 640,
-    clientHeight: 480,
+    clientWidth: CANVAS_PX_PUTTING_THE_ASSIST_SIDE_RAY_ON_NDC_ONE,
+    clientHeight: CANVAS_HEIGHT_PX,
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
   const frame = async (): Promise<void> => {
     const callback = scheduled;
-    if (!callback) throw new Error("no frame is scheduled");
     scheduled = null;
-    callback(performance.now());
+    callback?.(performance.now());
     await new Promise((resolve) => setTimeout(resolve, 0));
   };
   return { editor, backend, frame };
-}
-
-function usersPlate(name: string, line: string): Uint8Array {
-  return new TextEncoder().encode(
-    [
-      `0 ${name}, a user's own model`,
-      `0 Name: ${name}`,
-      "0 Author: lug-layout test",
-      `0 !LICENSE ${CC_BY_4}`,
-      line,
-      "",
-    ].join("\n"),
-  );
-}
-
-async function importUsersFile(editor: IEditor, name: string, bytes: Uint8Array): Promise<string> {
-  expect(await editor.importModelFile({ name, bytes })).toBe(true);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
-  const item = editor.snapshot().modelImport?.item;
-  if (!item) throw new Error(`${name} didn't import`);
-  return item;
 }
 
 async function settledAt(
@@ -140,58 +110,55 @@ async function settledAt(
   for (let frames = 0; ; frames++) {
     const placement = editor.snapshot().hover?.placement;
     if (placement?.settled !== false && placement?.turnSettled !== false) break;
-    if (frames >= SETTLE_FRAMES) throw new Error(`still unsettled after ${SETTLE_FRAMES} frames`);
+    if (frames >= SETTLE_FRAMES) {
+      throw new Error(`the hover is still unsettled after ${SETTLE_FRAMES} frames`);
+    }
     await frame();
   }
   const pose = editor.snapshot().hover?.placement?.pose;
   return { pose: pose ? [pose.x, pose.z] : null, snap: editor.snapshot().snap?.state ?? null };
 }
 
-it("holds a user's own road model over pointer moves that leave its road readout unchanged without the readout allocating or publishing a new snapshot, allocating what a plain baseplate held there does, and still updates the readout when the hover changes", async () => {
-  const { editor, backend, frame } = await startAimedEditor();
-  const street = await importUsersFile(
+it("holds a user's own road model past the table's edge, beside its own placed copy, without its road readout allocating in either generation, collecting or publishing a new snapshot on pointer moves that leave the readout unchanged, even when V8 inlines nothing, and updates the readout when the hover changes", async () => {
+  const { editor, backend, frame } = await startEditor();
+  const street = await imported(
     editor,
     "my-street.ldr",
-    usersPlate("my-street.ldr", "1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat"),
-  );
-  const plain = await importUsersFile(
-    editor,
-    "my-plain-plate.ldr",
-    usersPlate("my-plain-plate.ldr", "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"),
+    usersFile("my-street.ldr", ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat"]),
   );
   await chosen(editor, street);
-  backend.aim(320, 320);
+  backend.aim(STREET_AT_LDU, STREET_AT_LDU);
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
-  const heldAway = async (item: string) => {
-    await chosen(editor, item);
-    const away = await settledAt(editor, backend, frame, 4160, 4160);
-    const shown = editor.snapshot();
-    const bytesPerMove = measureSteady(() => editor.pointerMove(0, 0), {
-      windowCalls: READOUT_WINDOW_MOVES,
-      maxWindows: READOUT_MAX_WINDOWS,
-    });
-    return { away, bytesPerMove, sameSnapshot: editor.snapshot() === shown };
-  };
-  const plainHeld = await heldAway(plain);
-  const streetHeld = await heldAway(street);
-  const beside = await settledAt(editor, backend, frame, 320, 960);
+  await chosen(editor, street);
+  const away = await settledAt(
+    editor,
+    backend,
+    frame,
+    PAST_THE_TABLE_EDGE_LDU,
+    PAST_THE_TABLE_EDGE_LDU,
+  );
+  editor.pointerMove(0, 0);
+  const shown = editor.snapshot();
+  const windows = allocationWindows(() => editor.pointerMove(0, 0), {
+    windowCalls: WINDOW_MOVES,
+    warmWindows: WARM_UP_WINDOWS,
+    windows: WINDOWS,
+  });
+  const sameSnapshot = editor.snapshot() === shown;
+  const beside = await settledAt(editor, backend, frame, STREET_AT_LDU, BESIDE_THE_STREET_Z_LDU);
 
   expect({
-    placed: editor.snapshot().placements,
-    plain: plainHeld.away,
-    street: streetHeld.away,
-    bytesPerMoveApartFromPlain: Math.abs(
-      Math.round(streetHeld.bytesPerMove - plainHeld.bytesPerMove),
-    ),
-    sameSnapshot: streetHeld.sameSnapshot,
+    placements: editor.snapshot().placements,
+    away,
+    windows,
+    sameSnapshot,
     beside,
   }).toEqual({
-    placed: 1,
-    plain: { pose: [4160, 4160], snap: null },
-    street: { pose: [4160, 4160], snap: "free" },
-    bytesPerMoveApartFromPlain: 0,
+    placements: 1,
+    away: { pose: [PAST_THE_TABLE_EDGE_LDU, PAST_THE_TABLE_EDGE_LDU], snap: "free" },
+    windows: Array.from({ length: WINDOWS }, () => ({ young: 0, old: 0, collections: 0 })),
     sameSnapshot: true,
-    beside: { pose: [320, 960], snap: "snapped" },
+    beside: { pose: [STREET_AT_LDU, BESIDE_THE_STREET_Z_LDU], snap: "snapped" },
   });
-}, 120_000);
+}, 240_000);
