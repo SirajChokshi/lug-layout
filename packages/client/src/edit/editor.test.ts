@@ -11551,7 +11551,7 @@ const MY_LEDGE = "my-tile-and-plate-ledge.ldr";
 const MY_LEDGE_AT = 80;
 const MY_ONE_BY_ONE = "my-one-by-one-plate.ldr";
 
-it("ranks an unsupported aim from the level aimed at: a user's held 1 x 1 plate aimed onto the far cell of a user's 2 x 2 tile, where it overlaps nothing and nothing holds it, takes the stud mate on the tile's level 2 studs along, on the plate beside the tile, not a table mate a stud off the tile that's nearer in space", async () => {
+it("ranks an unsupported aim from the level aimed at: a user's held 1 x 1 plate aimed onto the far cell of a user's 2 x 2 tile, where it overlaps nothing and no stud holds it, rests loose on the tile's flat top in precise mode, and in assist takes the stud mate on the tile's level 2 studs along, on the plate beside the tile, not a table mate a stud off the tile that's nearer in space", async () => {
   const { editor, backend, frame } = await startMilsEditor();
   const ledge = await importUserFile(
     editor,
@@ -11581,7 +11581,7 @@ it("ranks an unsupported aim from the level aimed at: a user's held 1 x 1 plate 
   }).toEqual({
     preciseAtTheAim: {
       pose: { x: MY_LEDGE_AT - STUD_LDU, z: 0, yPlates: 1, rot: 0 },
-      accepted: false,
+      accepted: true,
       joints: 0,
       hits: false,
     },
