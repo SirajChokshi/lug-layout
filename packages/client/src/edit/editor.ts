@@ -8369,6 +8369,10 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.partlyPinnedHeld === held.models && this.partlyPinnedCount === loadedCount) {
       return loadedCount;
     }
+    return this.pinLoadedHeld(held, loadedCount);
+  }
+
+  private pinLoadedHeld(held: HeldGroup, loadedCount: number): number {
     const loaded = held.models.filter(({ placeable }) => this.connectorTables.loaded(placeable));
     this.search.pinModels(
       new Set(loaded.map(({ placeable }) => this.connectedOf(placeable).model)),
