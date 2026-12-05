@@ -610,10 +610,11 @@ export {
   NO_PARTNER,
   NO_SHAPE,
 } from "./connect/mate-report.ts";
-export type { MateFinder, PlacementNamingFinder } from "./connect/mate-finder.ts";
+export type { MateFinder, PartNamingFinder, PlacementNamingFinder } from "./connect/mate-finder.ts";
 export { NO_PROPOSAL_SLOT, ProposalProgress } from "./connect/proposal-progress.ts";
 export { LatticeStudFinder } from "./connect/lattice-stud-finder.ts";
 export { KernelLatticeStudFinder } from "./connect/kernel-lattice-stud-finder.ts";
+export { KernelSparseConnectorFinder } from "./connect/kernel-sparse-connector-finder.ts";
 export {
   LAYOUT_EXPORT_NAMES,
   LAYOUT_PROTOCOL,

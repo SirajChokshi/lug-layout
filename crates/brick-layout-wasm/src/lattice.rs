@@ -93,6 +93,31 @@ fn report(out: &mut Vec<u32>, error: StudLatticeError) -> i32 {
     code
 }
 
+pub(crate) fn class_table(
+    words: &[u32],
+    classes: usize,
+    pairs: usize,
+    ranges: usize,
+) -> Result<MateClassTable, i32> {
+    let Some(words) =
+        class_table_words(classes, pairs, ranges).and_then(|needed| words.get(..needed))
+    else {
+        return Err(BAD_STAGING);
+    };
+    let (pair_start, rest) = words.split_at(classes + 1);
+    let (pair_class, rest) = rest.split_at(pairs);
+    let (pair_range_start, rest) = rest.split_at(pairs + 1);
+    let (range_low, range_high) = rest.split_at(ranges);
+    MateClassTable::new(
+        pair_start.to_vec(),
+        pair_class.to_vec(),
+        pair_range_start.to_vec(),
+        range_low.iter().map(|&word| word as i32).collect(),
+        range_high.iter().map(|&word| word as i32).collect(),
+    )
+    .map_err(|_| BAD_TABLE)
+}
+
 fn class_table_words(classes: usize, pairs: usize, ranges: usize) -> Option<usize> {
     classes
         .checked_add(2)?
@@ -151,23 +176,9 @@ impl State {
         pairs: usize,
         ranges: usize,
     ) -> i32 {
-        let Some(words) =
-            class_table_words(classes, pairs, ranges).and_then(|needed| self.words.get(..needed))
-        else {
-            return BAD_STAGING;
-        };
-        let (pair_start, rest) = words.split_at(classes + 1);
-        let (pair_class, rest) = rest.split_at(pairs);
-        let (pair_range_start, rest) = rest.split_at(pairs + 1);
-        let (range_low, range_high) = rest.split_at(ranges);
-        let Ok(table) = MateClassTable::new(
-            pair_start.to_vec(),
-            pair_class.to_vec(),
-            pair_range_start.to_vec(),
-            range_low.iter().map(|&word| word as i32).collect(),
-            range_high.iter().map(|&word| word as i32).collect(),
-        ) else {
-            return BAD_TABLE;
+        let table = match class_table(&self.words, classes, pairs, ranges) {
+            Ok(table) => table,
+            Err(code) => return code,
         };
         match self.lattices.finder_mut(handle) {
             None => UNKNOWN_FINDER,
