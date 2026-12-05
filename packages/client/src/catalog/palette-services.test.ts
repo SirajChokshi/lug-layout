@@ -136,6 +136,22 @@ class OmrIndexFetcher extends BundleDirectoryFetcher {
   }
 }
 
+class RefusingFetcher extends BundleDirectoryFetcher {
+  constructor(private readonly refused: (path: string) => boolean) {
+    super();
+  }
+
+  override async bytes(path: string): Promise<ArrayBuffer> {
+    if (this.refused(path)) throw new TypeError(`Failed to fetch ${path}`);
+    return super.bytes(path);
+  }
+
+  override async text(path: string): Promise<string> {
+    if (this.refused(path)) throw new TypeError(`Failed to fetch ${path}`);
+    return super.text(path);
+  }
+}
+
 class PublishedBundleFetcher extends BundleDirectoryFetcher {
   override async text(path: string): Promise<string> {
     if (path === BUNDLE_POINTER_FILE) return JSON.stringify({ manifestFile: PUBLISHED_MANIFEST });
@@ -837,6 +853,34 @@ async function drawnThumbnail(item: string): Promise<RecordingThumbnailRenderer>
   return renderer;
 }
 
+async function thumbnailNotDrawn(item: string, refused: (path: string) => boolean) {
+  const unhandled: string[] = [];
+  const noteUnhandled = (reason: unknown): void => {
+    unhandled.push(String(reason));
+  };
+  process.on("unhandledRejection", noteUnhandled);
+  try {
+    const { container, editor } = await startEditor((bound) => {
+      bound.rebind(ASSET_FETCHER).toConstantValue(new RefusingFetcher(refused));
+    });
+    const renderer = new RecordingThumbnailRenderer(editor);
+    container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
+    const thumbnails = container.get(PALETTE_THUMBNAILS);
+    thumbnails.request(item);
+    await vi.waitFor(() => expect(thumbnails.snapshot().failed.has(item)).toBe(true), {
+      timeout: 30_000,
+    });
+    await new Promise((settle) => setTimeout(settle, 0));
+    return {
+      drawings: renderer.drawn.length,
+      failed: [...thumbnails.snapshot().failed],
+      unhandled,
+    };
+  } finally {
+    process.off("unhandledRejection", noteUnhandled);
+  }
+}
+
 describe("palette thumbnails", () => {
   it("draws a set from the set's own model once its detailed meshes are in, pixel for pixel as the thumbnail the bundle ships for it", async () => {
     const renderer = await drawnThumbnail(SET);
@@ -856,6 +900,16 @@ describe("palette thumbnails", () => {
       meshesIn: meshesIn(drawn?.detailedMeshes),
       differingPixels: pixels ? differingPixels(pixels, bundled) : null,
     }).toEqual({ drawings: 1, meshesIn: true, differingPixels: 0 });
+  }, 120_000);
+
+  it("marks a set as not drawn when its model record can't be fetched, instead of leaving its swatch blank for the session", async () => {
+    const drawn = await thumbnailNotDrawn(SET, (path) => path.startsWith("standard/model-7936-1."));
+    expect(drawn).toEqual({ drawings: 0, failed: [SET], unhandled: [] });
+  }, 120_000);
+
+  it("marks a set as not drawn when one of its part meshes can't be fetched, with no rejection left unhandled", async () => {
+    const drawn = await thumbnailNotDrawn(SET, (path) => path.startsWith("standard/53401."));
+    expect(drawn).toEqual({ drawings: 0, failed: [SET], unhandled: [] });
   }, 120_000);
 
   it("draws a part in a colour no catalog item offers from that one part, in that colour, once its detailed meshes are in", async () => {

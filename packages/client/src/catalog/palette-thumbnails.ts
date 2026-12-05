@@ -61,6 +61,7 @@ export class PaletteThumbnails implements IPaletteThumbnails {
   private readonly listeners = new Set<() => void>();
   private view: PaletteThumbnailsView = { urls: new Map(), failed: new Set() };
   private readonly asked = new Set<string>();
+  private readonly retried = new Set<string>();
   private readonly queue: Array<{ readonly itemId: string; readonly source: ItemThumbnail }> = [];
   private draining = false;
   private readonly quiet = new PointerQuiet();
@@ -80,13 +81,23 @@ export class PaletteThumbnails implements IPaletteThumbnails {
   }
 
   request(itemId: string): void {
-    if (this.asked.has(itemId)) return;
+    if (this.asked.has(itemId)) {
+      if (!this.view.failed.has(itemId) || this.retried.has(itemId)) return;
+      this.retried.add(itemId);
+    }
     this.asked.add(itemId);
-    void this.catalog.itemThumbnail(itemId).then((source) => {
+    void this.prepare(itemId);
+  }
+
+  private async prepare(itemId: string): Promise<void> {
+    try {
+      const source = await this.catalog.itemThumbnail(itemId);
       if (!source) return;
       this.queue.push({ itemId, source });
       void this.drain();
-    });
+    } catch (error) {
+      this.notDrawn(itemId, error);
+    }
   }
 
   private async drain(): Promise<void> {
@@ -97,7 +108,9 @@ export class PaletteThumbnails implements IPaletteThumbnails {
         await this.quiet.settled();
         const url = await this.drawn(next.itemId, next.source);
         if (url === null) continue;
-        this.changed({ ...this.view, urls: new Map(this.view.urls).set(next.itemId, url) });
+        const failed = new Set(this.view.failed);
+        failed.delete(next.itemId);
+        this.changed({ urls: new Map(this.view.urls).set(next.itemId, url), failed });
         await nextFrame();
       }
     } finally {
@@ -109,9 +122,15 @@ export class PaletteThumbnails implements IPaletteThumbnails {
     try {
       return await this.renderer.renderThumbnail(source);
     } catch (error) {
-      if (error instanceof ImportCancelled) this.asked.delete(itemId);
-      else this.changed({ ...this.view, failed: new Set(this.view.failed).add(itemId) });
+      this.notDrawn(itemId, error);
       return null;
+    }
+  }
+
+  private notDrawn(itemId: string, error: unknown): void {
+    if (error instanceof ImportCancelled) this.asked.delete(itemId);
+    else if (!this.view.failed.has(itemId)) {
+      this.changed({ ...this.view, failed: new Set(this.view.failed).add(itemId) });
     }
   }
 
