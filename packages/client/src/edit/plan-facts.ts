@@ -561,7 +561,9 @@ export class PlanFacts {
   }
 
   private held(model: PlacedModel, id: number): boolean {
-    return this.stands(model, id) || this.search.holdingMates(id) > 0;
+    return (
+      this.stands(model, id) || this.search.holdingMates(id) > 0 || this.search.restsOnStudTops(id)
+    );
   }
 
   private measurableIdOf(model: PlacedModel): number {

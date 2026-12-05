@@ -194,7 +194,9 @@ import {
   InThreadModelImporter,
   pinnedMirror,
   pinnedOmrModel,
+  declareOutsideParts,
   servedConnectors,
+  type OutsidePart,
   wholeLibraryImporter,
 } from "../import/in-thread-importer.test-support.ts";
 import { InThreadSim } from "../sim/in-thread-sim.test-support.ts";
@@ -1123,10 +1125,14 @@ it("on a bundle published before track brushes, offers no system picker and a tr
   });
 }, 120_000);
 
-const MY_WAGONS = new URL(
-  "../../../import/test-data/my-container-and-tank-wagons.ldr",
-  import.meta.url,
-);
+const MY_WAGONS_FILE = "my-container-and-tank-wagons.ldr";
+const MY_WAGONS_ROOF = "ldraw:3048a";
+const MY_WAGONS = new URL(`../../../import/test-data/${MY_WAGONS_FILE}`, import.meta.url);
+
+async function myWagons(): Promise<Uint8Array> {
+  declareOutsideParts(MY_WAGONS_FILE, [MY_WAGONS_ROOF]);
+  return readFile(MY_WAGONS);
+}
 
 function isCurve(route: TrackRouteView): boolean {
   return (route.to.heading - route.from.heading + ZETA16_ORDER) % ZETA16_ORDER !== ZETA16_ORDER / 2;
@@ -1404,7 +1410,7 @@ it("couples a user's own caboose behind a set's locomotive and a user's two wago
   const caboose = editor.snapshot().modelImport?.item ?? "";
   await editor.importModelFile({
     name: "my-container-and-tank-wagons.ldr",
-    bytes: await readFile(MY_WAGONS),
+    bytes: await myWagons(),
   });
   const wagons = editor.snapshot().modelImport?.item ?? "";
   const labels = () => editor.snapshot().trains.map((train) => train.label);
@@ -1558,6 +1564,30 @@ const HOPPER = "omr:10017-1";
 const FREIGHT_STATION = new URL("../../../import/test-data/4557-1.mpd", import.meta.url);
 const MY_ODD_PARTS = new URL("../../../import/test-data/my-odd-parts.ldr", import.meta.url);
 const MY_OLD_MINIFIG = new URL("../../../import/test-data/my-old-minifig.ldr", import.meta.url);
+const FREIGHT_STATION_COMPILED_OUTSIDE_PARTS = ["3828", "3829a"];
+const FREIGHT_STATION_UNPINNED_OUTSIDE_PARTS = [
+  "2348b",
+  "2349a",
+  "2435",
+  "30007",
+  "30259",
+  "30260p01",
+  "3127a",
+  "3639",
+  "3640",
+  "3707",
+  "3738",
+  "4597",
+  "6016",
+  "6157",
+  "6538b",
+];
+const CREDITED_OUTSIDE_PARTS: ReadonlyArray<OutsidePart> = [
+  ...[...FREIGHT_STATION_COMPILED_OUTSIDE_PARTS, ...FREIGHT_STATION_UNPINNED_OUTSIDE_PARTS].map(
+    (part) => ({ file: "4557-1.mpd", part: `ldraw:${part}` }),
+  ),
+  { file: "my-odd-parts.ldr", part: "ldraw:79759" },
+];
 
 const CREDITS_HEADINGS = new Set([
   "LDraw Official Model Repository models",
@@ -1594,7 +1624,7 @@ it("credits every imported file a world archive or plan file carries, with the l
           new InThreadModelImporter(
             bound.get(PART_BUNDLE_LOADER),
             servedConnectors(bound.get(PART_BUNDLE_LOADER)),
-          ),
+          ).declaringOutsideParts(CREDITED_OUTSIDE_PARTS),
         ),
   );
   const plans = container.get(PLAN_SERVICE);
@@ -1636,11 +1666,28 @@ it("credits every imported file a world archive or plan file carries, with the l
       "    Custom parts, compiled from this file and drawn only on the device that opens it:",
       "      4557 - ls60.dat: 4557 - LS60.dat, by Larry Pieniazek, Redistributable under CCAL version 2.0 : see CAreadme.txt",
       "    LDraw library parts compiled for this file, outside the bundle. Modified from LDraw: sub-files flattened, BFC winding resolved, studs extracted, converted to +Y up:",
+      "      parts/2348b.dat: Glass for Hinge Car Roof 4 x 4 Sunroof with Ridges, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/2349a.dat: Hinge Car Roof 4 x 4 Sunroof without Ledges, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/2435.dat: Plant Tree Pyramidal 3 x 3 x 4, by Ildefonso Zanette [izanette], Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt",
+      "      parts/30007.dat: =Panel 1 x 4 x 3 with Hollow Studs, by Steve Bliss [sbliss], Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/30259.dat: ~Roadsign Clip-on 2.2 x 2.667 Triangular (Obsolete), by John Van Zwieten [jvan], Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt",
+      "      parts/30260p01.dat: Roadsign Clip-on 2 x 2 Octagonal w/ Red Stop Sign Pattern, by Franklin W. Cain [fwcain], Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/3127a.dat: Plate 1 x 2 with Crane Hook Left, by Steve Bliss [sbliss], Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/3639.dat: Hinge Plate 2 x 4 with Articulated Joint - Male, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/3640.dat: Hinge Plate 2 x 4 with Articulated Joint - Female, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/3707.dat: Technic Axle 8, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/3738.dat: Technic Plate 2 x 8 with Holes, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
       "      parts/3828.dat: ~Car Steering Wheel, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
       "      parts/3829a.dat: ~Car Steering Wheel Stand, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/4597.dat: Cockpit 6 x 6, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/6016.dat: Bar 1 x 4 x 3 Window, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/6157.dat: Plate 2 x 2 with 2 Wheel Pins Extended without Wishbones, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/6538b.dat: Technic Axle Joiner Offset, by Steve Bliss [sbliss], Licensed under CC BY 4.0 : see CAreadme.txt",
       "  my-odd-parts.ldr (sha256 fb276ce1115c5511c309cb34368b280a759cdcef20402bdcba17a53f9c8e4fb8)",
       "    Authors: Siraj Chokshi's exports pass (lug-layout)",
       "    License: Licensed under CC BY 4.0 : see CAreadme.txt",
+      "    LDraw library parts compiled for this file, outside the bundle. Modified from LDraw: sub-files flattened, BFC winding resolved, studs extracted, converted to +Y up:",
+      "      parts/79759.dat: Baseplate 8 x 8 with Sharp Corners, by Magnus Forsberg [MagFors], Licensed under CC BY 4.0 : see CAreadme.txt",
     ],
   };
   expect(world.ok && credited(world.value.credits)).toEqual(expected);
@@ -1714,7 +1761,7 @@ it("names the train that holds another at a switch: the held train's readout and
   await loadCatalogItem(catalog, LOCOMOTIVE);
   await editor.importModelFile({
     name: "my-container-and-tank-wagons.ldr",
-    bytes: await readFile(MY_WAGONS),
+    bytes: await myWagons(),
   });
   const wagons = editor.snapshot().modelImport?.item ?? "";
   const place = placer(editor, backend);
@@ -1781,7 +1828,7 @@ it("runs every train on the rails, imported ones included, from exactly where ea
   const custom = editor.snapshot().modelImport?.item ?? "";
   const importedWagons = await editor.importModelFile({
     name: "my-container-and-tank-wagons.ldr",
-    bytes: await readFile(MY_WAGONS),
+    bytes: await myWagons(),
   });
   const wagons = editor.snapshot().modelImport?.item ?? "";
   const place = placer(editor, backend);
@@ -1875,7 +1922,9 @@ function userFileWithOwnPart(name: string, partLicense: string | null): Uint8Arr
 }
 
 async function importUserFile(editor: IEditor, name: string, bytes: Uint8Array): Promise<string> {
-  expect(await editor.importModelFile({ name, bytes })).toBe(true);
+  if (!(await editor.importModelFile({ name, bytes }))) {
+    throw new Error(`${name} wasn't imported: ${editor.snapshot().fileError}`);
+  }
   await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
   const item = editor.snapshot().modelImport?.item;
   if (!item) throw new Error(`${name} didn't import`);
@@ -2511,11 +2560,18 @@ function startImportingEditor(
     new MemoryRepository(archives),
   models: ReadonlyArray<string> = [],
   mirror?: FetchFunction,
+  outsideParts: ReadonlyArray<OutsidePart> = [],
 ) {
   return startEditor([...models], new BundleDirectoryFetcher(), [], (bound) => {
     bound
       .rebind(MODEL_IMPORTER)
-      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER), undefined, mirror));
+      .toConstantValue(
+        new InThreadModelImporter(
+          bound.get(PART_BUNDLE_LOADER),
+          undefined,
+          mirror,
+        ).declaringOutsideParts(outsideParts),
+      );
     const archives = bound.get(WORLD_REPOSITORY);
     bound.rebind(WORLD_REPOSITORY).toConstantValue(repository(archives));
   });
@@ -4483,11 +4539,7 @@ async function startTrainEditor(trains: ReadonlyArray<string>, halfStraightLdu =
   const { editor, backend, catalog } = started;
   drawOval(editor, backend, TRACK_ITEM_ID, halfStraightLdu);
   for (const item of trains) await loadCatalogItem(catalog, item);
-  const wagons = await importUserFile(
-    editor,
-    "my-container-and-tank-wagons.ldr",
-    await readFile(MY_WAGONS),
-  );
+  const wagons = await importUserFile(editor, "my-container-and-tank-wagons.ldr", await myWagons());
   return { ...started, wagons };
 }
 
@@ -4886,7 +4938,7 @@ it("asks BrickLink for one sticker sheet at its no-colour for a user's file of s
   );
   const stickers = await importUserFile(
     editor,
-    "my-tv-van-stickers.ldr",
+    declareOutsideParts("my-tv-van-stickers.ldr", ["ldraw:003672a"]),
     new TextEncoder().encode(MY_TV_VAN_STICKERS),
   );
   await placer(editor, backend)(stickers, 0, 0);
@@ -10491,21 +10543,34 @@ it.each([
   120_000,
 );
 
+const MILS_DECK_PLATE = "ldraw:91405";
 const MY_FIXED_TRACK_MODULE = "my-track-module-fixed.ldr";
 const MY_MILS_STRAIGHT = "my-mils-straight.ldr";
 const MY_MILS_CORNER = "my-mils-corner.ldr";
+const MILS_OUTSIDE_PARTS: Readonly<Record<string, ReadonlyArray<string>>> = {
+  [MY_MILS_STRAIGHT]: [MILS_DECK_PLATE],
+  [MY_MILS_CORNER]: [MILS_DECK_PLATE],
+};
 const milsRoot = new URL("../../../test-fixtures/mils/", import.meta.url);
 
 async function milsModule(editor: IEditor, file: string): Promise<string> {
-  return importUserFile(editor, file, await readFile(new URL(file, milsRoot)));
+  return importUserFile(
+    editor,
+    declareOutsideParts(file, MILS_OUTSIDE_PARTS[file] ?? []),
+    await readFile(new URL(file, milsRoot)),
+  );
 }
 
-function startMilsEditor() {
+function startMilsEditor(outsideParts: ReadonlyArray<OutsidePart> = []) {
   return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     const loader = bound.get(PART_BUNDLE_LOADER);
     bound
       .rebind(MODEL_IMPORTER)
-      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+      .toConstantValue(
+        new InThreadModelImporter(loader, servedConnectors(loader)).declaringOutsideParts(
+          outsideParts,
+        ),
+      );
   });
 }
 const CHAIN_ROW_Z = 320;
@@ -10728,7 +10793,11 @@ async function milsModuleWithoutTrack(editor: IEditor): Promise<string> {
     .split("\n")
     .filter((line) => !TRACK_PIECE_LINE.test(line))
     .join("\n");
-  return importUserFile(editor, MY_MILS_PLAIN, new TextEncoder().encode(plain));
+  return importUserFile(
+    editor,
+    declareOutsideParts(MY_MILS_PLAIN, [MILS_DECK_PLATE]),
+    new TextEncoder().encode(plain),
+  );
 }
 
 it("says how many of a held module's track ends join, from the same exact test laying them uses: my own MILS straight held flush beside a placed one joins 1 of its 2 ends, which laying it bears out, and pinned to my own MILS module without track joins none", async () => {
@@ -10837,7 +10906,9 @@ it("a 3857 16 x 32 baseplate held over a filled table's 3811, its underside cove
 }, 120_000);
 
 it("names a library part from outside the bundle by its own LDraw title: in the refusal of a baseplate held over my MILS straight module, and as a loose part in the parts list", async () => {
-  const { editor, backend, container, frame } = await startMilsEditor();
+  const { editor, backend, container, frame } = await startMilsEditor([
+    { file: "my-plate.ldr", part: MILS_DECK_PLATE },
+  ]);
   const module = await milsModule(editor, MY_MILS_STRAIGHT);
   const plate = await importUserFile(
     editor,
@@ -15373,6 +15444,316 @@ function trackDrawer(editor: IEditor, backend: AimedBackend, item: string = TRAC
   };
 }
 
+const MY_MILS_CORNER_FILE = new URL(
+  "../../../import/test-data/my-mils-corner.ldr",
+  import.meta.url,
+);
+const MY_MILS_PLAIN_FILE = new URL("../../../import/test-data/my-mils-plain.ldr", import.meta.url);
+const MY_SINGLE_BASEPLATE = new URL(
+  "../../../import/test-data/my-single-baseplate.ldr",
+  import.meta.url,
+);
+
+it("holds a user's own MILS corner's raised R40 curves, which lie on its 16 × 16 plates' studs as a laid curve lies on a baseplate's, and refuses a user's single-3811 file and a Green Grocer held over a user's module at 4 plates, since their flat undersides would only lie on its stud tops, while the Green Grocer held over that single 3811 on the table still lifts it", async () => {
+  const { editor, backend, container, catalog, frame } = await startEditor(
+    [GREEN_GROCER.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound.rebind(MODEL_IMPORTER).toConstantValue(
+        new InThreadModelImporter(
+          bound.get(PART_BUNDLE_LOADER),
+          servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+        ).declaringOutsideParts([
+          { file: "my-mils-corner.ldr", part: MILS_DECK_PLATE },
+          { file: "my-mils-plain.ldr", part: MILS_DECK_PLATE },
+        ]),
+      ),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 1920, maxZ: 640 });
+  const corner = await importUserFile(
+    editor,
+    "my-mils-corner.ldr",
+    await readFile(MY_MILS_CORNER_FILE),
+  );
+  const plain = await importUserFile(
+    editor,
+    "my-mils-plain.ldr",
+    await readFile(MY_MILS_PLAIN_FILE),
+  );
+  const single = await importUserFile(
+    editor,
+    "my-single-baseplate.ldr",
+    await readFile(MY_SINGLE_BASEPLATE),
+  );
+  await loadCatalogItem(catalog, GREEN_GROCER);
+  const place = placer(editor, backend);
+  await place(corner, 0, 0);
+  await place(plain, 1600, 0);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+  const notHeld = async () => {
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    return plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "unsupported")
+      .map((issue) => issue.message);
+  };
+  const restOnModule = async (item: string) => {
+    await chosen(editor, item);
+    backend.aim(1600, 0);
+    editor.pointerMove(0, 0);
+    const placement = (await settledHover(editor, frame))?.placement;
+    const before = posesOf(editor).length;
+    editor.click(0, 0, 0);
+    editor.chooseItem(null);
+    await supportChecked(editor);
+    const outcome = {
+      offered: { accepted: placement?.accepted, yPlates: placement?.pose.yPlates },
+      placed: posesOf(editor).filter((pose) => pose.startsWith(item)),
+      notHeld: await notHeld(),
+    };
+    if (posesOf(editor).length > before) editor.undo(0);
+    return outcome;
+  };
+
+  const modules = await notHeld();
+  const baseplate = await restOnModule(single);
+  const grocer = await restOnModule(GREEN_GROCER);
+  await place(single, -1600, 0);
+  await chosen(editor, GREEN_GROCER);
+  backend.aim(-1600, 0);
+  editor.pointerMove(0, 0);
+  const overPlate = (await settledHover(editor, frame))?.placement;
+  editor.click(0, 0, 0);
+  const lift = {
+    offered: {
+      accepted: overPlate?.accepted,
+      yPlates: overPlate?.pose.yPlates,
+      lifts: overPlate?.lifts.length,
+    },
+    placed: posesOf(editor).filter((pose) => pose.includes(" -1600,0 ")),
+  };
+
+  expect({ modules, baseplate, grocer, lift }).toEqual({
+    modules: [],
+    baseplate: {
+      offered: { accepted: false, yPlates: 4 },
+      placed: [],
+      notHeld: [],
+    },
+    grocer: {
+      offered: { accepted: false, yPlates: 4 },
+      placed: [],
+      notHeld: [],
+    },
+    lift: {
+      offered: { accepted: true, yPlates: 0, lifts: 1 },
+      placed: ["omr:10185-1 -1600,0 y0"],
+    },
+  });
+}, 240_000);
+
+const MY_STEPPED_PLATE = [
+  "0 My stepped plate",
+  "0 Name: my-stepped-plate.ldr",
+  "0 Author: Brick Railroad tests",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 4 0 0 0 1 0 0 0 1 0 0 0 1 91405.dat",
+  "1 1 -100 -8 -100 1 0 0 0 1 0 0 0 1 3020.dat",
+  "",
+].join("\n");
+const MY_BASEPLATE_WITH_A_BRICK = [
+  "0 My baseplate with a brick",
+  "0 Name: my-baseplate-with-a-brick.ldr",
+  "0 Author: Brick Railroad tests",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "",
+].join("\n");
+
+it("never counts the studs of a model a lift sets aside as support: a user's baseplate with a brick, held where a user's stepped plate's raised corner is in the way, is refused rather than lifting the plate and floating", async () => {
+  const { editor, backend, container, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ).declaringOutsideParts([{ file: "my-stepped-plate.ldr", part: MILS_DECK_PLATE }]),
+        ),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  const encoder = new TextEncoder();
+  const stepped = await importUserFile(
+    editor,
+    "my-stepped-plate.ldr",
+    encoder.encode(MY_STEPPED_PLATE),
+  );
+  const held = await importUserFile(
+    editor,
+    "my-baseplate-with-a-brick.ldr",
+    encoder.encode(MY_BASEPLATE_WITH_A_BRICK),
+  );
+  await placer(editor, backend)(stepped, 0, 0);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+  await chosen(editor, held);
+  backend.aim(-100, 100);
+  editor.pointerMove(0, 0);
+  const placement = (await settledHover(editor, frame))?.placement;
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+
+  expect({
+    offered: {
+      accepted: placement?.accepted,
+      yPlates: placement?.pose.yPlates,
+      lifts: placement?.lifts.length,
+    },
+    placed: posesOf(editor),
+    notHeld: plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "unsupported")
+      .map((issue) => issue.message),
+  }).toEqual({
+    offered: { accepted: false, yPlates: 2, lifts: 0 },
+    placed: [`${stepped} 0,0 y0`],
+    notHeld: [],
+  });
+}, 120_000);
+
+const MODULE_PLATE_TOP_PLATES = 4;
+const SECOND_MODULE_X = 1600;
+
+it("lays a 9V curve held over a user's own MILS module's studded plates on the click itself, as a straight does, rather than sending it down the pier path", async () => {
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) =>
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(
+        new InThreadModelImporter(
+          bound.get(PART_BUNDLE_LOADER),
+          servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+        ).declaringOutsideParts([{ file: "my-mils-plain.ldr", part: MILS_DECK_PLATE }]),
+      ),
+  );
+  const plain = await importUserFile(
+    editor,
+    "my-mils-plain.ldr",
+    await readFile(MY_MILS_PLAIN_FILE),
+  );
+  const place = placer(editor, backend);
+  await place(plain, 0, 0);
+  await place(plain, SECOND_MODULE_X, 0);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+  drawnAt(editor, MODULE_PLATE_TOP_PLATES);
+
+  const straight = holdAndClick(editor, backend, NINE_VOLT_STRAIGHT, [SECOND_MODULE_X, 0]);
+  const pieringAfterTheStraight = editor.snapshot().track?.placingPiers;
+  editor.dropTrackEnd();
+  const curve = holdAndClick(editor, backend, NINE_VOLT_CURVE, [0, 0]);
+  const pieringAfterTheCurve = editor.snapshot().track?.placingPiers;
+
+  expect({ straight, pieringAfterTheStraight, curve, pieringAfterTheCurve }).toEqual({
+    straight: { pieces: 1, refusedClicks: 0, reason: null },
+    pieringAfterTheStraight: false,
+    curve: { pieces: 2, refusedClicks: 0, reason: null },
+    pieringAfterTheCurve: false,
+  });
+}, 120_000);
+
+const BASEPLATE_OVERLAP = "my-single-baseplate.ldr overlaps my-single-baseplate.ldr";
+const MY_SIXTEEN_PLATE = [
+  "0 My sixteen plate",
+  "0 Name: my-sixteen-plate.ldr",
+  "0 Author: Brick Railroad tests",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 7 0 0 0 1 0 0 0 1 0 0 0 1 91405.dat",
+  "",
+].join("\n");
+
+it("offers a user's own 16 × 16 plate held over another one plate up, where its anti-studs seat on that plate's studs, and refuses a user's own baseplate held over another at the same height, where its flat underside would only lie on the stud tops, in assist and precise mode alike", async () => {
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ).declaringOutsideParts([{ file: "my-sixteen-plate.ldr", part: MILS_DECK_PLATE }]),
+        ),
+  );
+  const plate = await importUserFile(
+    editor,
+    "my-sixteen-plate.ldr",
+    new TextEncoder().encode(MY_SIXTEEN_PLATE),
+  );
+  const baseplate = await importUserFile(
+    editor,
+    "my-single-baseplate.ldr",
+    await readFile(MY_SINGLE_BASEPLATE),
+  );
+  const place = placer(editor, backend);
+  await place(plate, 0, 0);
+  await place(baseplate, 1280, 0);
+  editor.chooseItem(null);
+  const heldOver = async (item: string, x: number, mode: "assist" | "precise") => {
+    editor.setPlacementMode(mode);
+    await chosen(editor, item);
+    backend.aim(x, 0);
+    editor.pointerMove(0, 0);
+    const placement = (await settledHover(editor, frame))?.placement;
+    const before = posesOf(editor);
+    const refusedBefore = editor.snapshot().refusedClicks;
+    editor.click(0, 0, 0);
+    const after = posesOf(editor);
+    const refused = editor.snapshot().refusedClicks > refusedBefore;
+    if (after.length > before.length) editor.undo(0);
+    editor.chooseItem(null);
+    return {
+      offered: { accepted: placement?.accepted, yPlates: placement?.pose.yPlates },
+      placed: after.filter((pose) => !before.includes(pose)),
+      refused: refused ? (editor.snapshot().lastRefusal?.reason ?? null) : null,
+    };
+  };
+
+  expect({
+    plateOverPlate: await heldOver(plate, 0, "assist"),
+    baseplateOverBaseplate: await heldOver(baseplate, 1280, "assist"),
+    baseplateOverBaseplatePrecise: await heldOver(baseplate, 1280, "precise"),
+  }).toEqual({
+    plateOverPlate: {
+      offered: { accepted: true, yPlates: 1 },
+      placed: [`${plate} 0,0 y1`],
+      refused: null,
+    },
+    baseplateOverBaseplate: {
+      offered: { accepted: false, yPlates: 0 },
+      placed: [],
+      refused: BASEPLATE_OVERLAP,
+    },
+    baseplateOverBaseplatePrecise: {
+      offered: { accepted: false, yPlates: 0 },
+      placed: [],
+      refused: BASEPLATE_OVERLAP,
+    },
+  });
+}, 120_000);
+
 async function supportChecked(editor: IEditor): Promise<void> {
   await vi.waitFor(() => {
     expect(editor.dump().studChecks).toBe(0);
@@ -17656,11 +18037,7 @@ it("opens a world saved when the 9V straight a user's own train stands on had it
   );
   const repository = container.get(WORLD_REPOSITORY);
   trackDrawer(editor, backend)([-960, 0], [960, 0]);
-  const wagons = await importUserFile(
-    editor,
-    "my-container-and-tank-wagons.ldr",
-    await readFile(MY_WAGONS),
-  );
+  const wagons = await importUserFile(editor, "my-container-and-tank-wagons.ldr", await myWagons());
   await placer(editor, backend)(wagons, 0, 0);
   editor.chooseItem(null);
   const trains = trainsOf(editor);
@@ -21428,8 +21805,13 @@ function modelTrackState(editor: IEditor) {
   };
 }
 
-async function importedModelTrack(name: string, bytes: Uint8Array) {
-  const { editor, backend } = await startImportingEditor();
+async function importedModelTrack(name: string, bytes: Uint8Array, outsidePart?: string) {
+  const { editor, backend } = await startImportingEditor(
+    undefined,
+    [],
+    undefined,
+    outsidePart === undefined ? [] : [{ file: name, part: outsidePart }],
+  );
   const item = await importUserFile(editor, name, bytes);
   const report = editor.snapshot().modelImport?.report?.track ?? [];
   await placer(editor, backend)(item, ...MODEL_AT);
@@ -21471,6 +21853,7 @@ describe("track read from a part's own geometry at import", () => {
         LEAD_IN_STRAIGHT,
         "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74747c04.dat",
       ]),
+      "ldraw:74747c04",
     );
     const direct = await importedModelTrack(
       "my-four-curves.ldr",
@@ -21529,6 +21912,7 @@ describe("track read from a part's own geometry at import", () => {
         ],
         [{ name: "my-straight.dat", lines: nineVoltStraightBody() }],
       ),
+      "ldraw:2859c00",
     );
     const east = state.ends.filter((end) => end.heading === 0);
     for (const end of east) {
@@ -21553,6 +21937,7 @@ describe("track read from a part's own geometry at import", () => {
     const { report, state } = await importedModelTrack(
       "my-sleepers.ldr",
       userRoadFile("my-sleepers.ldr", ["1 16 0 0 0 1 0 0 0 1 0 0 0 1 2865a.dat"]),
+      "ldraw:2865a",
     );
 
     expect(report).toEqual([
@@ -21574,6 +21959,7 @@ describe("track read from a part's own geometry at import", () => {
     const imported = await importedModelTrack(
       "4555-1.mpd",
       new TextEncoder().encode(await pinnedOmrModel("4555-1.mpd")),
+      "ldraw:73435",
     );
 
     expect(palette).toMatchObject({ pieces: 2, derived: 0, offField: 0, openEnds: 2, joins: 1 });

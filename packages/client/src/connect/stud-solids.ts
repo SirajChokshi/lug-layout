@@ -335,6 +335,7 @@ export class StudSolids {
     readonly lineStart: Int32Array,
     readonly lineConnector: Int32Array,
     readonly cells: StudCells,
+    readonly latticeTops: StudCells,
   ) {}
 
   get lines(): ConnectorLines {
@@ -346,6 +347,7 @@ export class StudSolids {
     const { instances, parts, tables, primitiveBoxes, model } = sources;
     const byPart = new Map<number, PartStuds>();
     const list = new StudList();
+    const latticeTops = new StudList();
     const transform = new Float64Array(TRANSFORM_FLOATS);
     const local = new Float64Array(TRANSFORM_FLOATS);
     const solid = new Float64Array(SOLID_FLOATS);
@@ -360,7 +362,7 @@ export class StudSolids {
         studTransform(part.studMatrices, s, local);
         compose(instances.matrices, i * TRANSFORM_FLOATS, local, transform);
         const axis = identifyDirection(transform, 0, outwardOf(box), 0);
-        if (standsOnLattice(axis, transform, box, base)) continue;
+        const onLattice = standsOnLattice(axis, transform, box, base);
         let studs = byPart.get(partIndex);
         if (!studs) {
           studs = partStuds(part, tables[partIndex] ?? null, primitiveBoxes);
@@ -370,6 +372,10 @@ export class StudSolids {
         const mates = axis !== AXIS_FREE && male !== NO_CONNECTOR;
         if (mates && !exposes(model, exposedFrom(model, i, male), i, male)) continue;
         boundCorners(transform, box, solid);
+        if (onLattice) {
+          latticeTops.add(i, solid, axis);
+          continue;
+        }
         list.add(i, solid, axis);
         if (!mates) continue;
         for (let l = studs.lineStart[s] ?? 0; l < (studs.lineStart[s + 1] ?? 0); l++) {
@@ -381,10 +387,14 @@ export class StudSolids {
       }
     }
     list.lineStart.push(list.lineConnector.length);
-    return StudSolids.indexed(model, list);
+    return StudSolids.indexed(model, list, latticeTops);
   }
 
-  private static indexed(model: ModelConnectors, list: StudList): StudSolids {
+  private static indexed(
+    model: ModelConnectors,
+    list: StudList,
+    latticeTops: StudList,
+  ): StudSolids {
     const solid = Float64Array.from(list.solid);
     return new StudSolids(
       model,
@@ -395,6 +405,7 @@ export class StudSolids {
       Int32Array.from(list.lineStart),
       Int32Array.from(list.lineConnector),
       new ReachIndex(solid, list.count).frozen(),
+      new ReachIndex(Float64Array.from(latticeTops.solid), latticeTops.count).frozen(),
     );
   }
 }

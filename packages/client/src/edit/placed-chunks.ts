@@ -69,6 +69,7 @@ export interface PlacedModel {
   studCellZ(stud: number): number;
   studBaseLdu(stud: number): number;
   seatsStudAt(cellX: number, cellZ: number, baseLdu: number): boolean;
+  studTopAt(cellX: number, cellZ: number, baseLdu: number): boolean;
   readonly shape: PlanShape | null;
   readonly carried: CarriedTrack | null;
   readonly facts: Int32Array;
@@ -420,6 +421,24 @@ export function posedSeatsStudAt(
   );
 }
 
+export function posedStudTopAt(
+  placeable: Placeable,
+  x: number,
+  z: number,
+  rot: number,
+  yLdu: number,
+  cellX: number,
+  cellZ: number,
+  baseLdu: number,
+): boolean {
+  const pose = posingScratch.at(x, z, rot);
+  return placeable.studTops.has(
+    pose.localCellX(cellX, cellZ),
+    pose.localCellZ(cellX, cellZ),
+    baseLdu - yLdu,
+  );
+}
+
 export function posedPartBoxes(
   partBoxes: Float32Array,
   x: number,
@@ -687,6 +706,14 @@ class PlacedEntry implements PlacedModel {
 
   seatsStudAt(cellX: number, cellZ: number, baseLdu: number): boolean {
     return this.placeable.studLattice.seats.has(
+      this.pose.localCellX(cellX, cellZ),
+      this.pose.localCellZ(cellX, cellZ),
+      baseLdu - this.yLdu,
+    );
+  }
+
+  studTopAt(cellX: number, cellZ: number, baseLdu: number): boolean {
+    return this.placeable.studTops.has(
       this.pose.localCellX(cellX, cellZ),
       this.pose.localCellZ(cellX, cellZ),
       baseLdu - this.yLdu,

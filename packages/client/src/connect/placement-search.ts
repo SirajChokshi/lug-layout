@@ -139,7 +139,7 @@ export interface IPlacementSearch {
   clear(): void;
   search(
     model: ModelConnectors,
-    volumes: CellVolumes,
+    volumes: FrozenVolumes,
     boxes: PartBoxes,
     technic: TechnicSet,
     studs: StudSolids,
@@ -150,7 +150,7 @@ export interface IPlacementSearch {
   ): void;
   begin(
     model: ModelConnectors,
-    volumes: CellVolumes,
+    volumes: FrozenVolumes,
     boxes: PartBoxes,
     technic: TechnicSet,
     studs: StudSolids,
@@ -168,7 +168,7 @@ export interface IPlacementSearch {
   pinModels(models: ReadonlySet<ModelConnectors>): void;
   check(
     model: ModelConnectors,
-    volumes: CellVolumes,
+    volumes: FrozenVolumes,
     boxes: PartBoxes,
     technic: TechnicSet,
     studs: StudSolids,
@@ -186,6 +186,7 @@ export interface IPlacementSearch {
   keepsConnectionsMoved(placement: number, dxLdu: number, dzLdu: number): boolean;
   overlapOf(placement: number): number;
   standsOnTable(placement: number, tableYPlates: number, covered: TableCellCovered): boolean;
+  restsOnStudTops(placement: number): boolean;
 }
 
 export type TableCellCovered = (cellX: number, cellZ: number) => boolean;
@@ -423,7 +424,7 @@ class Flight implements PlacementWindow {
   radiusLdu = 0;
   firstTurn = 0;
   model: ModelConnectors | null = null;
-  volumes: CellVolumes | null = null;
+  volumes: FrozenVolumes | null = null;
   boxes: PartBoxes | null = null;
   technic: TechnicSet | null = null;
   studs: StudSolids | null = null;
@@ -658,7 +659,7 @@ export class PlacementSearch implements IPlacementSearch {
 
   search(
     model: ModelConnectors,
-    volumes: CellVolumes,
+    volumes: FrozenVolumes,
     boxes: PartBoxes,
     technic: TechnicSet,
     studs: StudSolids,
@@ -683,7 +684,7 @@ export class PlacementSearch implements IPlacementSearch {
 
   begin(
     model: ModelConnectors,
-    volumes: CellVolumes,
+    volumes: FrozenVolumes,
     boxes: PartBoxes,
     technic: TechnicSet,
     studs: StudSolids,
@@ -755,7 +756,7 @@ export class PlacementSearch implements IPlacementSearch {
 
   private atCursor(
     model: ModelConnectors,
-    volumes: CellVolumes,
+    volumes: FrozenVolumes,
     boxes: PartBoxes,
     technic: TechnicSet,
     studs: StudSolids,
@@ -1398,6 +1399,15 @@ export class PlacementSearch implements IPlacementSearch {
     }
   }
 
+  restsOnStudTops(placement: number): boolean {
+    const placed = this.placedAt(placement);
+    return this.studClearance.restsOnTops(
+      placed.volumes.underside,
+      placed.pose,
+      (owner) => owner === placement,
+    );
+  }
+
   private placedAt(placement: number): Placed {
     const placed = this.records[placement];
     if (!placed) throw new RangeError(`placement ${placement} is not placed`);
@@ -1406,7 +1416,7 @@ export class PlacementSearch implements IPlacementSearch {
 
   check(
     model: ModelConnectors,
-    volumes: CellVolumes,
+    volumes: FrozenVolumes,
     boxes: PartBoxes,
     technic: TechnicSet,
     studs: StudSolids,
