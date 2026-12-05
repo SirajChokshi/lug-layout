@@ -112,7 +112,12 @@ import {
   SHEET_SETS,
   TRADEMARK_DISCLAIMER,
 } from "../tokens.ts";
-import type { ISheetSets, SheetSetStore, StoredSheetSets } from "../sheets/sheet-sets.ts";
+import type {
+  ISheetSets,
+  SheetSetStore,
+  StoredSheetSets,
+  UnreadableSheetSets,
+} from "../sheets/sheet-sets.ts";
 import { errorText, storageIsFull } from "./error-text.ts";
 import { idleSlices, idleTime } from "./idle-time.ts";
 import { exportFileName } from "./export-file-name.ts";
@@ -124,6 +129,13 @@ const WORLD_ARCHIVE_EXTENSION = "brr.zip";
 
 function sheetSetSaveFailure(error: unknown): string {
   return `saving the print sheets failed: ${errorText(error)}. They stay in this tab and are saved with the next change.`;
+}
+function unreadableSheetSetsText({ version, newest }: UnreadableSheetSets): string {
+  const saved =
+    typeof version === "number" && version > newest
+      ? `saved by a newer version of the app (version ${version}, newer than version ${newest}, the newest this app reads)`
+      : `stored in a form this app can't read (version ${JSON.stringify(version) ?? "missing"})`;
+  return `These print sheets were ${saved}, so they can't be changed here: changes stay in this tab and aren't saved. Open the world in a newer version of the app to change them.`;
 }
 const PLAN_ARCHIVE_EXTENSION = "brrplan.zip";
 function restoredWorldText(name: string): string {
@@ -1014,6 +1026,10 @@ export class WorldSession implements IWorldSession {
       save: (record) => {
         if (this.state.readOnly || this.current?.id !== id) return;
         void this.storeSheetSets(id, record);
+      },
+      refused: (unreadable) => {
+        if (this.current?.id !== id) return;
+        this.update({ fileError: unreadableSheetSetsText(unreadable) });
       },
     };
   }
