@@ -23,6 +23,10 @@ struct Scenario {
 
 impl Scenario {
     fn new(name: &str) -> Self {
+        Scenario::linking(name, |_| true)
+    }
+
+    fn linking(name: &str, keep: impl Fn(&str) -> bool) -> Self {
         let root =
             std::env::temp_dir().join(format!("shadow-patches-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -34,7 +38,9 @@ impl Scenario {
             "pinned inputs are restored; run `pnpm --filter @brr/asset-pipeline restore-ldraw`",
         ) {
             let entry = entry.expect("readable entry");
-            symlink(entry.path(), parts.join(entry.file_name())).expect("link part");
+            if keep(&entry.file_name().to_string_lossy()) {
+                symlink(entry.path(), parts.join(entry.file_name())).expect("link part");
+            }
         }
         fs::create_dir_all(root.join("shadow/parts")).expect("scratch shadow folder");
         fs::create_dir_all(root.join("patches/parts")).expect("scratch patches folder");
@@ -62,6 +68,10 @@ impl Scenario {
     }
 
     fn run(&self) -> Output {
+        self.run_with(&[])
+    }
+
+    fn run_with(&self, extra: &[&str]) -> Output {
         let tool = repo().join("tools/asset-pipeline");
         Command::new(env!("CARGO_BIN_EXE_shadow-patches"))
             .arg("--ldraw")
@@ -76,6 +86,9 @@ impl Scenario {
             .arg(tool.join("section-vocabulary.json"))
             .arg("--inferred")
             .arg(tool.join("inferred-connectors.json"))
+            .arg("--primitives")
+            .arg(tool.join("primitive-connectors.json"))
+            .args(extra)
             .output()
             .expect("shadow-patches runs")
     }
@@ -89,6 +102,10 @@ impl Drop for Scenario {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.root);
     }
+}
+
+fn drawn_entry(part: &str) -> Value {
+    json!({ "added": "2026-12-04", "feature": "drawnReceptors", "part": part, "status": "unverified" })
 }
 
 fn gender_entry(part: &str) -> Value {
@@ -195,4 +212,84 @@ fn open_receptors_off_the_sixteenth_grid_are_neither_patched_nor_refused() {
         &off_grid,
         "don't identify on the 1/16-LDU grid",
     );
+}
+
+const MIRRORED_ROCK: &str =
+    "0 My Rock Mirrored\n0 BFC CERTIFY CCW\n1 16 0 0 0 -1 0 0 0 1 0 0 0 1 70880.dat\n";
+const BRICK: &str = "0 My Brick\n0 BFC CERTIFY CCW\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat\n";
+const MIRRORED_ROCK_RECEPTOR: &str =
+    "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 28] [pos=30 48 0] [ori=1 0 0 0 1 0 0 0 1]";
+
+fn succeeds(output: &Output) {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn a_drawn_receptor_the_mesh_intrudes_on_is_patched_where_a_users_own_part_puts_it() {
+    let scenario = Scenario::new("drawn-mirrored-rock");
+    scenario
+        .part("my-rock", MIRRORED_ROCK, "")
+        .manifest(json!([drawn_entry("my-rock")]), json!([]));
+    succeeds(&scenario.run());
+    let patch = scenario.written("parts/my-rock.dat");
+    let snaps: Vec<&str> = patch
+        .lines()
+        .filter(|line| line.starts_with("0 !LDCAD"))
+        .collect();
+    assert_eq!(snaps, [MIRRORED_ROCK_RECEPTOR]);
+    let manifest: Value =
+        serde_json::from_str(&scenario.written("manifest.json")).expect("manifest json");
+    let receptor = &manifest["patches"][0]["measured"]["receptors"][0];
+    assert_eq!(receptor["snap"], MIRRORED_ROCK_RECEPTOR);
+    assert!(receptor["intrusion"].as_f64().is_some_and(|i| i > 0.0));
+    let walls: Vec<&Value> = receptor["walls"]
+        .as_array()
+        .expect("walls")
+        .iter()
+        .map(|wall| &wall["primitive"])
+        .collect();
+    assert_eq!(walls, [&json!("p/1-4cyli.dat"), &json!("p/1-4cyli.dat")]);
+}
+
+#[test]
+fn a_part_whose_stud_receptors_a_tier_holds_takes_no_drawn_receptor_patch() {
+    let scenario = Scenario::new("drawn-brick");
+    scenario
+        .part("my-brick", BRICK, "")
+        .manifest(json!([drawn_entry("my-brick")]), json!([]));
+    assert!(failure(&scenario.run())
+        .contains("circle primitives draw no stud receptor that every tier leaves empty"));
+}
+
+fn surveyed(scenario: &Scenario) -> Vec<String> {
+    let out = scenario.root.join("survey.json");
+    succeeds(&scenario.run_with(&["--survey", &out.to_string_lossy()]));
+    let listed: Value =
+        serde_json::from_str(&fs::read_to_string(out).expect("survey written")).expect("json");
+    listed
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|row| row["part"].as_str().expect("a part").to_string())
+        .collect()
+}
+
+#[test]
+fn the_survey_lists_every_part_with_a_drawn_receptor_no_tier_holds_until_it_is_patched() {
+    let scenario = Scenario::linking("drawn-survey", |name| {
+        ["s", "70880.dat", "3005.dat"].contains(&name)
+    });
+    scenario
+        .part("my-rock", MIRRORED_ROCK, "")
+        .part("my-brick", BRICK, "")
+        .manifest(json!([]), json!([]));
+    assert_eq!(surveyed(&scenario), ["70880", "my-rock"]);
+
+    scenario.manifest(json!([drawn_entry("my-rock")]), json!([]));
+    succeeds(&scenario.run());
+    assert_eq!(surveyed(&scenario), ["70880"]);
 }

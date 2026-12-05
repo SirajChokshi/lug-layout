@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use serde_json::{json, Value};
 
-use crate::circle::{covers_circle as covers_exactly, ArcSpan, Bearing, Direction};
+use crate::circle::{covers_circle as covers_exactly, half_turned, ArcSpan, Bearing, Direction};
 use crate::flatten::Flattener;
 use crate::ldraw::{self, ExactNumbers, Line};
 use crate::library::{resolve_reference, Library, Lod};
@@ -232,12 +232,26 @@ impl SectionVocabulary {
 
 #[derive(Clone)]
 struct RoundRef {
+    primitive: Rc<str>,
     unit: Rc<UnitRound>,
     matrix: Affine,
     exact: Option<Rc<ExactAffine>>,
     inverted: bool,
     certified: bool,
     trail: Vec<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrawnWall {
+    pub primitive: String,
+    pub placement: Affine,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrawnReceptor {
+    pub receptor: Connector,
+    pub clearance: f64,
+    pub walls: Vec<DrawnWall>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -263,6 +277,12 @@ struct Band {
     exact_center: Option<Direction>,
     radius: f64,
     pieces: Vec<u16>,
+    walls: Vec<DrawnWall>,
+}
+
+struct OpenWall {
+    axis: usize,
+    band: Band,
 }
 
 type WallKey = (usize, i64, i64, i64, i8);
@@ -285,11 +305,13 @@ enum Probed {
 struct Placed {
     surfaces: Vec<RoundSurface>,
     runs: Vec<Run>,
+    open_walls: Vec<OpenWall>,
 }
 
 struct Prepared {
     solid: Option<Solid>,
     runs: Vec<Run>,
+    open_walls: Vec<OpenWall>,
     issues: Vec<Issue>,
 }
 
@@ -528,12 +550,14 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 Prepared {
                     solid: None,
                     runs: Vec::new(),
+                    open_walls: Vec::new(),
                     issues,
                 }
             }
             Ok(_) if malformed => Prepared {
                 solid: None,
                 runs: Vec::new(),
+                open_walls: Vec::new(),
                 issues,
             },
             Ok(flattened) => {
@@ -553,6 +577,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 Prepared {
                     solid: (!solid.is_empty()).then_some(solid),
                     runs: placed.runs,
+                    open_walls: placed.open_walls,
                     issues,
                 }
             }
@@ -712,6 +737,83 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         inference
     }
 
+    pub fn drawn_receptors(&mut self, path: &str) -> Vec<DrawnReceptor> {
+        let prepared = self.prepare(path);
+        let Some(solid) = &prepared.solid else {
+            return Vec::new();
+        };
+        let StudProbe { radius, reach } = self.probe;
+        let range = (IDENTIFY_LDU, reach - IDENTIFY_LDU);
+        let exact_reach = sixteenths(reach).map(|_| Exact::from_f64(reach));
+        let candidates = self.candidates(solid, &prepared.runs, &mut Inference::default());
+        let mut found = Vec::new();
+        for OpenWall { axis, band } in &prepared.open_walls {
+            let stud_sized = self
+                .vocabulary
+                .size(Gender::Female, SectionShape::Round, band.radius)
+                == Some(radius);
+            let Some(length) = self
+                .vocabulary
+                .length(SectionShape::Round, band.to - band.from)
+                .filter(|&length| stud_sized && length >= reach)
+            else {
+                continue;
+            };
+            if !band.arcs.as_deref().is_some_and(holds_half_circle) {
+                continue;
+            }
+            let (i, j) = plan_axes(*axis);
+            for (probe, (exact_center, exact_at)) in
+                candidates.probes.iter().zip(&candidates.centers)
+            {
+                let mouth = if probe.inward > 0.0 {
+                    band.from
+                } else {
+                    band.to
+                };
+                let at_mouth = probe.axis == *axis
+                    && probe.radius == radius
+                    && identifies(probe.entrance[i] - band.center[0])
+                    && identifies(probe.entrance[j] - band.center[1])
+                    && identifies(probe.entrance[*axis] - mouth);
+                if !at_mouth {
+                    continue;
+                }
+                let ends = reach_ends(probe, exact_at, &exact_reach);
+                let at = probe.entrance[probe.axis];
+                let slab = solid.slab(probe.axis, probe.inward, at, range, ends, outward_wall);
+                let accepted = matches!(
+                    self.probe(solid, &slab, probe, exact_center),
+                    Probed::Blind { .. } | Probed::Through
+                );
+                let clearance = solid.nearest(probe, range, plan_reach(radius));
+                if accepted || clearance >= radius || identifies(radius - clearance) {
+                    continue;
+                }
+                let anchor = exact_entrance(probe, exact_center, exact_at);
+                let [Some(x), Some(y), Some(z)] = [0, 1, 2]
+                    .map(|k| lattice_coordinate(probe.entrance[k], anchor.as_ref().map(|e| &e[k])))
+                else {
+                    continue;
+                };
+                found.push(DrawnReceptor {
+                    receptor: cylinder(
+                        Gender::Female,
+                        Caps::One,
+                        radius,
+                        length,
+                        ldraw_frame([x, y, z], unit_axis(probe.axis, -probe.inward)),
+                        false,
+                        &band.pieces,
+                    ),
+                    clearance,
+                    walls: band.walls.clone(),
+                });
+            }
+        }
+        found
+    }
+
     fn unit(&mut self, path: &str) -> Option<Rc<UnitRound>> {
         if let Some(found) = self.units.get(path) {
             return found.clone();
@@ -770,6 +872,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                     };
                     if let Some(unit) = self.unit(&child) {
                         out.push(RoundRef {
+                            primitive: Rc::from(child.as_str()),
                             unit,
                             matrix,
                             exact: exact_matrix,
@@ -781,6 +884,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                     }
                     for inner in self.round_refs(&child, depth + 1).iter() {
                         out.push(RoundRef {
+                            primitive: Rc::clone(&inner.primitive),
                             unit: Rc::clone(&inner.unit),
                             matrix: matrix.then(&inner.matrix),
                             exact: match (&exact_matrix, &inner.exact) {
@@ -920,11 +1024,17 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                     exact_center,
                     radius: rx,
                     pieces: vec![piece],
+                    walls: vec![DrawnWall {
+                        primitive: round.primitive.to_string(),
+                        placement: round.matrix,
+                    }],
                 });
         }
+        let (runs, open_walls) = runs(walls, issues);
         Placed {
             surfaces,
-            runs: runs(walls, issues),
+            runs,
+            open_walls,
         }
     }
 
@@ -1227,17 +1337,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
             candidates.iter().zip(&centers).zip(&merged)
         {
             let at = probe.entrance[probe.axis];
-            let ends = exact_at
-                .clone()
-                .zip(exact_reach.clone())
-                .map(|(near, reach)| {
-                    let far = if probe.inward > 0.0 {
-                        near.add(&reach)
-                    } else {
-                        near.sub(&reach)
-                    };
-                    (near, far)
-                });
+            let ends = reach_ends(probe, exact_at, &exact_reach);
             let slab = slabs
                 .entry((
                     probe.axis,
@@ -1640,8 +1740,9 @@ pub(super) fn by_key<K: Ord, V>(map: HashMap<K, V>) -> Vec<V> {
     entries.into_iter().map(|(_, value)| value).collect()
 }
 
-fn runs(walls: HashMap<WallKey, Vec<Band>>, issues: &mut Vec<Issue>) -> Vec<Run> {
+fn runs(walls: HashMap<WallKey, Vec<Band>>, issues: &mut Vec<Issue>) -> (Vec<Run>, Vec<OpenWall>) {
     let mut runs = Vec::new();
+    let mut open_walls = Vec::new();
     let mut walls: Vec<(WallKey, Vec<Band>)> = walls.into_iter().collect();
     walls.sort_by_key(|(key, _)| *key);
     for ((axis, _, _, _, facing), mut pieces) in walls {
@@ -1658,6 +1759,7 @@ fn runs(walls: HashMap<WallKey, Vec<Band>>, issues: &mut Vec<Issue>) -> Vec<Run>
                     }
                     band.ends = spanning(band.ends.take(), piece.ends);
                     band.pieces = joined_pieces(&band.pieces, &piece.pieces);
+                    band.walls.extend(piece.walls);
                 }
                 _ => bands.push(piece),
             }
@@ -1675,6 +1777,9 @@ fn runs(walls: HashMap<WallKey, Vec<Band>>, issues: &mut Vec<Issue>) -> Vec<Run>
                             radius: band.radius,
                         },
                     });
+                }
+                if facing < 0 {
+                    open_walls.push(OpenWall { axis, band });
                 }
                 continue;
             };
@@ -1707,7 +1812,7 @@ fn runs(walls: HashMap<WallKey, Vec<Band>>, issues: &mut Vec<Issue>) -> Vec<Run>
             .partial_cmp(&(b.axis, b.center, b.from, b.radius, b.facing))
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    runs
+    (runs, open_walls)
 }
 
 fn report_unanchored(slab: &Slab, inference: &mut Inference) {
@@ -1730,6 +1835,33 @@ fn exact_point_on(axis: usize, center: &Direction, along: &Exact) -> ExactPoint 
     point[i] = center[0].clone();
     point[j] = center[1].clone();
     point
+}
+
+fn reach_ends(
+    probe: &Probe,
+    exact_at: &Option<Exact>,
+    exact_reach: &Option<Exact>,
+) -> Option<(Exact, Exact)> {
+    exact_at
+        .clone()
+        .zip(exact_reach.clone())
+        .map(|(near, reach)| {
+            let far = if probe.inward > 0.0 {
+                near.add(&reach)
+            } else {
+                near.sub(&reach)
+            };
+            (near, far)
+        })
+}
+
+fn holds_half_circle(arcs: &[ArcSpan]) -> bool {
+    let both: Vec<ArcSpan> = arcs
+        .iter()
+        .cloned()
+        .chain(arcs.iter().map(half_turned))
+        .collect();
+    covers_exactly(&both)
 }
 
 fn exact_entrance(probe: &Probe, center: &Direction, at: &Option<Exact>) -> Option<ExactPoint> {

@@ -6,15 +6,19 @@ use std::process::ExitCode;
 use brick_compile::bands::{end_faces, outward_round_bands, EndFace};
 use brick_compile::bore::{bore_sections, BoreAxis, BoreSection, BoreShape};
 use brick_compile::connect::{
-    mating_faces, parse_metas, Caps, Connector, Gender, IncludeRefusal, InferredFeatures, Meta,
-    Openness, SectionShape, ShadowPatches, ShadowSnaps, Shape, Source, Status,
+    mating_faces, parse_metas, Caps, Connector, ConnectorExtractor, DrawnReceptor, Gender,
+    IncludeRefusal, InferredFeatures, Meta, Openness, PrimitiveConnectors, PrimitiveTable,
+    SectionShape, SectionVocabulary, ShadowPatches, ShadowSnaps, Shape, Source, Status,
 };
 use brick_compile::ends::{cylinder_ends, read_end, Reading};
 use brick_compile::flatten::{Flattener, Triangle};
 use brick_compile::ldraw::{parse, Line};
 use brick_compile::library::{resolve_reference, Library, Lod};
 use brick_compile::technic::is_circular_primitive;
-use brick_compile_cli::{patch_path, read_section_vocabulary, verified_patch_paths, LazyLibrary};
+use brick_compile_cli::{
+    library_parts, patch_path, read_section_vocabulary, verified_patch_paths, DirectoryLibrary,
+    LazyLibrary,
+};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::{identifies, sixteenth, IDENTIFY_LDU};
 use brick_math::units::SIXTEENTHS_PER_LDU;
@@ -25,7 +29,10 @@ const MEASURED_SECTIONS: &str = "measuredSections";
 const UNGROUPED_TWIN: &str = "ungroupedTwin";
 const MEASURED_CAPS: &str = "measuredCaps";
 const MEASURED_GENDER: &str = "measuredGender";
+const DRAWN_RECEPTORS: &str = "drawnReceptors";
 const REFUSALS: &str = "refusals";
+const PART_FOLDER: &str = "parts";
+const PART_EXTENSION: &str = ".dat";
 const MALE_GENDER_KEY: &str = "[gender=M]";
 const FEMALE_GENDER_KEY: &str = "[gender=F]";
 const CAPS_KEY: &str = "[caps=";
@@ -43,6 +50,15 @@ enum Feature {
     MeasuredSections { snap: usize, twin: bool },
     MeasuredCaps { snap: usize },
     MeasuredGender { snap: usize },
+    DrawnReceptors,
+}
+
+type Extractor<'a> = ConnectorExtractor<'a, LazyLibrary, LazyLibrary>;
+
+struct DrawnPatch {
+    title: String,
+    receptors: Vec<DrawnReceptor>,
+    text: String,
 }
 
 struct Entry {
@@ -152,6 +168,7 @@ fn entries(manifest: &Value) -> Result<Vec<Entry>, String> {
                         .and_then(|i| usize::try_from(i).ok())
                         .ok_or(format!("a {MEASURED_GENDER} entry needs a snap index"))?,
                 },
+                DRAWN_RECEPTORS => Feature::DrawnReceptors,
                 other => return Err(format!("unknown feature {other}")),
             };
             Ok(Entry {
@@ -885,6 +902,214 @@ fn gender_round_trip(
     Ok(())
 }
 
+fn decimal(v: f64) -> Value {
+    json!(number(v).parse::<f64>().unwrap_or(v))
+}
+
+fn receptor_radius(receptor: &Connector) -> Result<f64, String> {
+    match &receptor.shape {
+        Shape::Cylinder {
+            gender: Gender::Female,
+            sections,
+            center: false,
+            ..
+        } if sections.len() == 1 && sections[0].shape == SectionShape::Round => {
+            Ok(sections[0].radius)
+        }
+        _ => Err("a drawn receptor is a female SNAP_CYL with one round section".to_string()),
+    }
+}
+
+fn drawn_snap_line(receptor: &Connector) -> Result<String, String> {
+    receptor_radius(receptor)?;
+    let Shape::Cylinder { sections, caps, .. } = &receptor.shape else {
+        return Err("a drawn receptor is a SNAP_CYL".to_string());
+    };
+    let m = &receptor.placement.m;
+    let pos: Vec<String> = [m[3], m[7], m[11]]
+        .iter()
+        .map(|&c| written(c).map(number))
+        .collect::<Result<_, _>>()?;
+    Ok(format!(
+        "0 !LDCAD SNAP_CYL [gender=F] [caps={}] [secs=R {} {}] [pos={}] [ori={}]",
+        caps_word(*caps),
+        number(sections[0].radius),
+        number(sections[0].length),
+        pos.join(" "),
+        ori([0, 1, 2].map(|c| [m[c], m[4 + c], m[8 + c]])),
+    ))
+}
+
+fn drawn_receptor_json(drawn: &DrawnReceptor) -> Result<Value, String> {
+    let walls: Vec<Value> = drawn
+        .walls
+        .iter()
+        .map(|wall| {
+            let m = &wall.placement.m;
+            let matrix = [
+                m[3], m[7], m[11], m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10],
+            ];
+            json!({ "primitive": wall.primitive, "matrix": matrix.map(decimal) })
+        })
+        .collect();
+    Ok(json!({
+        "snap": drawn_snap_line(&drawn.receptor)?,
+        "clearance": decimal(drawn.clearance),
+        "intrusion": decimal(receptor_radius(&drawn.receptor)? - drawn.clearance),
+        "walls": walls,
+    }))
+}
+
+fn measure_drawn_receptors(
+    library: &LazyLibrary,
+    extractor: &mut Extractor,
+    entry: &Entry,
+    source: &Value,
+) -> Result<DrawnPatch, String> {
+    let path = patch_path(&entry.part);
+    let extraction = extractor.extract(&path);
+    let receptors = extractor.missing_drawn_receptors(&path, &extraction);
+    if receptors.is_empty() {
+        return Err(format!(
+            "{path}: circle primitives draw no stud receptor that every tier leaves empty"
+        ));
+    }
+    let title = title(library, &path)?;
+    let mut lines = header(&title, &entry.added, source);
+    for drawn in &receptors {
+        lines.push(drawn_snap_line(&drawn.receptor)?);
+    }
+    Ok(DrawnPatch {
+        title,
+        receptors,
+        text: lines.join("\n") + "\n",
+    })
+}
+
+struct ExtractionInputs<'a> {
+    table: &'a PrimitiveTable,
+    vocabulary: &'a SectionVocabulary,
+    probe: &'a str,
+}
+
+fn drawn_round_trip(
+    library: &LazyLibrary,
+    shadow: &LazyLibrary,
+    patches: &MemoryLibrary,
+    verified: &HashSet<String>,
+    inputs: &ExtractionInputs,
+    entry: &Entry,
+    patch: &DrawnPatch,
+) -> Result<(), String> {
+    let path = patch_path(&entry.part);
+    let status = if entry.status == VERIFIED {
+        Status::Verified
+    } else {
+        Status::Unverified
+    };
+    let upstream = ShadowFiles::Directory(shadow);
+    let generated = ShadowFiles::Generated(patches);
+    let mut extractor = ConnectorExtractor::new(
+        ShadowSnaps::new(library, &upstream).patched(ShadowPatches {
+            files: &generated,
+            verified,
+        }),
+        PrimitiveConnectors::new(library, inputs.table.clone()),
+        InferredFeatures::new(library, inputs.vocabulary.clone(), inputs.probe)?,
+    );
+    let extraction = extractor.extract(&path);
+    let patched: Vec<&Connector> = extraction
+        .connectors
+        .iter()
+        .filter(|c| c.source == Source::Patch)
+        .collect();
+    let left = extractor.missing_drawn_receptors(&path, &extraction);
+    if patched.len() != patch.receptors.len()
+        || patched.iter().any(|c| c.status != status)
+        || !left.is_empty()
+    {
+        return Err(format!(
+            "{path}: the patch doesn't read back as exactly its {} measured receptors",
+            patch.receptors.len()
+        ));
+    }
+    Ok(())
+}
+
+fn survey_shard(
+    roots: [&Path; 3],
+    verified: &HashSet<String>,
+    inputs: &ExtractionInputs,
+    parts: &[String],
+    (shard, shards): (usize, usize),
+) -> Result<Vec<(usize, Value)>, String> {
+    let [ldraw, shadow, patches] = roots.map(|root| LazyLibrary::new(root.to_path_buf()));
+    let mut extractor = ConnectorExtractor::new(
+        ShadowSnaps::new(&ldraw, &shadow).patched(ShadowPatches {
+            files: &patches,
+            verified,
+        }),
+        PrimitiveConnectors::new(&ldraw, inputs.table.clone()),
+        InferredFeatures::new(&ldraw, inputs.vocabulary.clone(), inputs.probe)?,
+    );
+    let mut found = Vec::new();
+    for (index, name) in parts.iter().enumerate().skip(shard).step_by(shards) {
+        let path = format!("{PART_FOLDER}/{name}");
+        let extraction = extractor.extract(&path);
+        let receptors = extractor.missing_drawn_receptors(&path, &extraction);
+        if receptors.is_empty() {
+            continue;
+        }
+        let rows = receptors
+            .iter()
+            .map(drawn_receptor_json)
+            .collect::<Result<Vec<_>, _>>()?;
+        found.push((
+            index,
+            json!({
+                "part": name.trim_end_matches(PART_EXTENSION),
+                "title": title(&ldraw, &path)?,
+                "receptors": rows,
+            }),
+        ));
+    }
+    Ok(found)
+}
+
+fn survey(
+    roots: [&Path; 3],
+    verified: &HashSet<String>,
+    inputs: &ExtractionInputs,
+    out: &str,
+) -> Result<usize, String> {
+    let parts = library_parts(&DirectoryLibrary::new(roots[0])?);
+    let shards = std::thread::available_parallelism().map_or(1, usize::from);
+    let mut rows: Vec<(usize, Value)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..shards)
+            .map(|shard| {
+                let parts = &parts;
+                scope.spawn(move || survey_shard(roots, verified, inputs, parts, (shard, shards)))
+            })
+            .collect();
+        workers
+            .into_iter()
+            .map(|worker| {
+                worker
+                    .join()
+                    .map_err(|_| "a survey shard panicked".to_string())?
+            })
+            .collect::<Result<Vec<_>, String>>()
+    })?
+    .into_iter()
+    .flatten()
+    .collect();
+    rows.sort_by_key(|(index, _)| *index);
+    let listed: Vec<Value> = rows.into_iter().map(|(_, row)| row).collect();
+    let pretty = serde_json::to_string_pretty(&listed).map_err(|e| e.to_string())? + "\n";
+    fs::write(out, pretty).map_err(|e| format!("{out}: {e}"))?;
+    Ok(listed.len())
+}
+
 fn y_up(v: Vec3) -> Vec3 {
     [v[0], -v[1], -v[2]].map(|c| c + 0.0)
 }
@@ -1108,18 +1333,59 @@ fn run() -> Result<bool, String> {
     let mut sections_checks = Vec::new();
     let mut caps_checks = Vec::new();
     let mut gender_checks = Vec::new();
-    let mut features = match (values.get("--vocabulary"), values.get("--inferred")) {
-        (Some(vocabulary), Some(inferred)) => {
-            let probe = read_json(Path::new(inferred))?["cavityProbe"]
+    let mut drawn_checks = Vec::new();
+    let vocabulary = values
+        .get("--vocabulary")
+        .map(|path| read_section_vocabulary(Path::new(path)))
+        .transpose()?;
+    let probe = values
+        .get("--inferred")
+        .map(|inferred| {
+            read_json(Path::new(inferred))?["cavityProbe"]
                 .as_str()
                 .map(str::to_string)
-                .ok_or(format!("{inferred}: cavityProbe must be a part path"))?;
-            Some(InferredFeatures::new(
-                &library,
-                read_section_vocabulary(Path::new(vocabulary))?,
-                &probe,
-            )?)
+                .ok_or(format!("{inferred}: cavityProbe must be a part path"))
+        })
+        .transpose()?;
+    let table = values
+        .get("--primitives")
+        .map(|path| PrimitiveTable::from_json(&read_json(Path::new(path))?))
+        .transpose()?;
+    let mut features = match (&vocabulary, &probe) {
+        (Some(vocabulary), Some(probe)) => {
+            Some(InferredFeatures::new(&library, vocabulary.clone(), probe)?)
         }
+        _ => None,
+    };
+    let inputs = match (&table, &vocabulary, &probe) {
+        (Some(table), Some(vocabulary), Some(probe)) => Some(ExtractionInputs {
+            table,
+            vocabulary,
+            probe,
+        }),
+        _ => None,
+    };
+    if let Some(out) = values.get("--survey") {
+        let (Some(inputs), Some(shadow_root)) = (inputs.as_ref(), values.get("--shadow")) else {
+            return Err(
+                "--survey needs --shadow, --primitives, --vocabulary and --inferred".to_string(),
+            );
+        };
+        let roots = [
+            ldraw_root.as_path(),
+            Path::new(shadow_root),
+            patches_root.as_path(),
+        ];
+        let count = survey(roots, &verified, inputs, out)?;
+        println!("shadow-patches: {count} parts have a drawn stud receptor that no tier holds; listed in {out}");
+        return Ok(true);
+    }
+    let mut drawn: Option<Extractor> = match (&inputs, shadow.as_ref()) {
+        (Some(inputs), Some(shadow)) => Some(ConnectorExtractor::new(
+            ShadowSnaps::new(&library, shadow),
+            PrimitiveConnectors::new(&library, inputs.table.clone()),
+            InferredFeatures::new(&library, inputs.vocabulary.clone(), inputs.probe)?,
+        )),
         _ => None,
     };
     for (entry, row) in list.iter().zip(&rows) {
@@ -1194,6 +1460,23 @@ fn run() -> Result<bool, String> {
                 ));
                 gender_checks.push((entry, upstream, *snap));
             }
+            Feature::DrawnReceptors => {
+                let extractor = drawn.as_mut().ok_or(format!(
+                    "a {DRAWN_RECEPTORS} entry needs --shadow, --primitives, --vocabulary and --inferred"
+                ))?;
+                let patch = measure_drawn_receptors(&library, extractor, entry, &source)?;
+                texts.insert(patch_path(&entry.part), patch.text.clone());
+                let receptors = patch
+                    .receptors
+                    .iter()
+                    .map(drawn_receptor_json)
+                    .collect::<Result<Vec<_>, _>>()?;
+                measured_rows.push((
+                    json!({ "title": patch.title, "receptors": receptors }),
+                    None,
+                ));
+                drawn_checks.push((entry, patch));
+            }
         }
     }
     let refusal_rows: Vec<Value> = manifest[REFUSALS].as_array().cloned().unwrap_or_default();
@@ -1258,6 +1541,19 @@ fn run() -> Result<bool, String> {
             *snap,
             patch,
         )?;
+    }
+    if let (Some(shadow_files), Some(inputs)) = (shadow.as_ref(), inputs.as_ref()) {
+        for (entry, patch) in &drawn_checks {
+            drawn_round_trip(
+                &library,
+                shadow_files,
+                &patch_library,
+                &verified,
+                inputs,
+                entry,
+                patch,
+            )?;
+        }
     }
     if let Some(shadow_files) = shadow.as_ref() {
         for (entry, upstream, snap) in &gender_checks {
