@@ -46,6 +46,8 @@ export interface IEditorCamera {
   resize(widthPx: number, heightPx: number): void;
   setSafeArea(leftPx: number, topPx: number, rightPx: number, bottomPx: number): void;
   frame(nowMs: number): void;
+  glideSettled(): boolean;
+  onGlideStart(listener: (() => void) | null): void;
   orbit(dxPx: number, dyPx: number): void;
   pan(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void;
   panBy(dxPx: number, dyPx: number): void;
@@ -202,6 +204,14 @@ export class EditorCamera implements IEditorCamera {
   frame(nowMs: number): void {
     this.view.step(nowMs);
     this.view.apply(this.backend);
+  }
+
+  glideSettled(): boolean {
+    return this.view.glideSettled();
+  }
+
+  onGlideStart(listener: (() => void) | null): void {
+    this.view.onGlideStart(listener);
   }
 
   orbit(dxPx: number, dyPx: number): void {
