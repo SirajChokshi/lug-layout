@@ -144,9 +144,11 @@ export class StudLevel {
       const slotRow = tileRow * this.tilesW;
       const r = row & TILE_ROW_MASK;
       const from = offset + j * words;
-      let current = this.word(slotRow, column + firstWord, r);
+      const firstSlot = this.slotIn(slotRow, column + firstWord);
+      let current = firstSlot === NO_TILE ? 0 : (this.bits[firstSlot * TILE_ROWS + r] ?? 0);
       for (let w = firstWord; w <= lastWord; w++) {
-        const next = this.word(slotRow, column + w + 1, r);
+        const nextSlot = this.slotIn(slotRow, column + w + 1);
+        const next = nextSlot === NO_TILE ? 0 : (this.bits[nextSlot * TILE_ROWS + r] ?? 0);
         const window = shift === 0 ? current : (current >>> shift) | (next << (WORD_BITS - shift));
         n += popcount32(window & (raster[from + w] ?? 0));
         current = next;
@@ -271,10 +273,9 @@ export class StudLevel {
     this.stackNext = next;
   }
 
-  private word(slotRow: number, column: number, row: number): number {
-    if (column < 0 || column >= this.tilesW) return 0;
-    const slot = this.slotOf[slotRow + column] ?? NO_TILE;
-    return slot === NO_TILE ? 0 : (this.bits[slot * TILE_ROWS + row] ?? 0);
+  private slotIn(slotRow: number, column: number): number {
+    if (column < 0 || column >= this.tilesW) return NO_TILE;
+    return this.slotOf[slotRow + column] ?? NO_TILE;
   }
 
   private slotAt(tileX: number, tileZ: number): number {
