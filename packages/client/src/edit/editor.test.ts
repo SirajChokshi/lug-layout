@@ -17707,6 +17707,126 @@ it("names a placement in a sheet's issue only where the issue names it, and only
   );
 }, 180_000);
 
+const MY_SHED = "my-shed.ldr";
+const MY_SHED_TEXT = [
+  "0 My shed",
+  `0 Name: ${MY_SHED}`,
+  "0 Author: lug-layout test (generated at test time)",
+  "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 4 0 -48 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "",
+].join("\n");
+const MY_SIDING = "my-siding.ldr";
+const MY_SIDING_FILE = moduleFile(MY_SIDING, [
+  "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+]);
+const MY_SIGNAL = "my-signal.ldr";
+const MY_SIGNAL_FILE = moduleFile(MY_SIGNAL, [
+  "1 0 10 -8 10 1 0 0 0 1 0 0 0 1 3024.dat",
+  "1 4 10 -32 10 1 0 0 0 1 0 0 0 1 3005.dat",
+]);
+const USERS_MODELS = [MY_SHED, MY_SIDING, MY_SIGNAL];
+const PLAN_ROWS_UNDER_TEST = new Set(["overlap", "unsupported"]);
+const SHED_BESIDE_TRACK_Z = 320;
+const SHED_RAISED_CLEAR_PLATES = 12;
+const SIDING_AT = { x: 0, z: 480, yPlates: 0 };
+const SIGNAL_ON_THE_TABLE = { x: 400, z: 320 };
+const SIGNAL_ON_A_SLEEPER_STUD_OF_THE_SIDING = { x: 20, z: 420, yPlates: 1 };
+const NOT_HELD =
+  "isn't held: none of its anti-studs sits on a stud, and it doesn't stand on the bare table.";
+
+async function usersModelRowsReopenedWithShedAt(z: number, yPlates: number) {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+      bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    },
+  );
+  const repository = container.get(WORLD_REPOSITORY);
+  const shed = await importUserFile(editor, MY_SHED, new TextEncoder().encode(MY_SHED_TEXT));
+  const siding = await importUserFile(editor, MY_SIDING, MY_SIDING_FILE);
+  const signal = await importUserFile(editor, MY_SIGNAL, MY_SIGNAL_FILE);
+  trackDrawer(editor, backend)([-480, 0], [480, 0]);
+  editor.chooseItem(null);
+  const place = placer(editor, backend);
+  await place(shed, 0, SHED_BESIDE_TRACK_Z);
+  await place(siding, SIDING_AT.x, SIDING_AT.z);
+  await place(signal, SIGNAL_ON_THE_TABLE.x, SIGNAL_ON_THE_TABLE.z);
+  editor.chooseItem(null);
+  const reopenedAt = new Map([
+    [shed, { x: 0, z, yPlates }],
+    [siding, SIDING_AT],
+    [signal, SIGNAL_ON_A_SLEEPER_STUD_OF_THE_SIDING],
+  ]);
+  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const shards = archive.value.shards.map((shard) => ({
+    ...shard,
+    placements: shard.placements.map((placement) => ({
+      ...placement,
+      ...reopenedAt.get(placement.ref),
+    })),
+  }));
+  const reopened = await editor.importWorld(repository.packArchive({ ...archive.value, shards }));
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  return {
+    reopened,
+    placed: editor.dump().placements.refId.length,
+    rows: plans
+      .issues(planId)
+      .filter(
+        (issue) =>
+          PLAN_ROWS_UNDER_TEST.has(issue.rule) &&
+          USERS_MODELS.some((name) => issue.message.startsWith(name)),
+      )
+      .map((issue) => [issue.rule, issue.severity, issue.message]),
+  };
+}
+
+it.each([
+  { where: "beside the track", z: SHED_BESIDE_TRACK_Z, yPlates: 0, rows: [] },
+  {
+    where: "on the track at the table top, which also leaves it standing on no bare table",
+    z: 0,
+    yPlates: 0,
+    rows: [
+      ["unsupported", "error", `${MY_SHED} at stud 0, 0 ${NOT_HELD}`],
+      [
+        "overlap",
+        "error",
+        expect.stringMatching(
+          /^my-shed\.ldr at stud 0, 0 overlaps Train Track 9V Straight #\d\.$/u,
+        ),
+      ],
+    ],
+  },
+  {
+    where: "raised clear above the track with nothing holding it",
+    z: 0,
+    yPlates: SHED_RAISED_CLEAR_PLATES,
+    rows: [["unsupported", "error", `${MY_SHED} at stud 0, 0 ${NOT_HELD}`]],
+  },
+])(
+  "checks a reopened world file in which a user's own shed stands $where against laid track, beside a user's signal seated on a sleeper stud of the user's own 9V siding, which mates with it and isn't listed",
+  async ({ z, yPlates, rows }) => {
+    expect(await usersModelRowsReopenedWithShedAt(z, yPlates)).toEqual({
+      reopened: true,
+      placed: USERS_MODELS.length,
+      rows,
+    });
+  },
+  120_000,
+);
+
 it("opens a world saved when the baseplate and the 9V straight had their older LDraw numbers, following the library's own ~Moved to exactly, and says so", async () => {
   const { editor, backend, container } = await startEditor(
     [],
@@ -18399,6 +18519,99 @@ it("marks each joined track run, and identical placements laid side by side, onc
     ],
     total: [String(bom.parts), "Total: 8 placements"],
     partsList: 8,
+  });
+}, 120_000);
+
+function setupSheetKey(svg: string): string {
+  const texts = sheetTexts(svg);
+  const from = texts.indexOf("Key: numbers on the plan, by table");
+  const to = texts.findIndex((text) => text.startsWith("Total:"));
+  return from < 0 || to < 0
+    ? ""
+    : texts
+        .slice(from + 1, to)
+        .filter((text) => !text.includes(" studs · "))
+        .join(" ")
+        .replaceAll(/\s+/gu, " ");
+}
+
+it("marks each joined track run and each set of identical placements laid side by side once on each table's own sheet, in one file of every table's setup sheets, each page titled and described by its own table", async () => {
+  const { editor, backend, container } = await startEditor([], new BundleDirectoryFetcher());
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 1920, maxZ: 640 });
+  plans.drawTable({ minX: -640, minZ: 1280, maxX: 1920, maxZ: 2560 });
+  const place = placer(editor, backend);
+  const draw = trackDrawer(editor, backend);
+  draw([-480, -320], [480, -320]);
+  draw([960, -320], [1600, -320]);
+  await place(BASEPLATE, -320, 2240);
+  await place(BASEPLATE, 320, 2240);
+  draw([-480, 1600], [480, 1600]);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const setup = container
+    .get(SHEET_SETS)
+    .sets(planId)
+    .find((set) => set.name === "Table setup sheets");
+  if (!setup) throw new Error("the plan has no table setup sheets");
+  const { layout, ...selection } = setup;
+
+  const file = written(
+    await container
+      .get(PLAN_SHEET_SERVICE)
+      .download(editor, planId, { selection, layout, format: "svg" }),
+  );
+  const zip = await readZip(file.bytes);
+  const pages = [...(zip.ok ? zip.value.values() : [])].map((bytes) => {
+    const svg = new TextDecoder().decode(bytes);
+    return {
+      table: /· (Table \d+) · [^·<]+<\/title>/u.exec(svg)?.[1] ?? "",
+      description: /<desc>([^<]*)<\/desc>/u.exec(svg)?.[1] ?? "",
+      marks: sheetMarks(svg),
+      key: setupSheetKey(svg),
+      total: sheetTexts(svg).find((text) => text.startsWith("Total:")) ?? null,
+    };
+  });
+  const sheets = ["Table 1", "Table 2"].map((table) => {
+    const own = pages.filter((page) => page.table === table);
+    const key = own.map((page) => page.key).join(" ");
+    return {
+      table,
+      pages: own.length > 0,
+      described: own.every((page) => page.description.startsWith(`${table} · `)),
+      marks: own.reduce((sum, page) => sum + page.marks, 0),
+      runs: key.match(/Track run, \d+ pieces: \d+ × Train Track 9V Straight/gu) ?? [],
+      sideBySide: key.match(/\d+ × 3811 Baseplate 32 x 32, Green · side by side/gu) ?? [],
+      totals: own.flatMap((page) => (page.total === null ? [] : [page.total])),
+    };
+  });
+
+  expect({ unclaimed: pages.filter((page) => page.table === "").length, sheets }).toEqual({
+    unclaimed: 0,
+    sheets: [
+      {
+        table: "Table 1",
+        pages: true,
+        described: true,
+        marks: 2,
+        runs: [
+          "Track run, 3 pieces: 3 × Train Track 9V Straight",
+          "Track run, 2 pieces: 2 × Train Track 9V Straight",
+        ],
+        sideBySide: [],
+        totals: ["Total: 5 placements"],
+      },
+      {
+        table: "Table 2",
+        pages: true,
+        described: true,
+        marks: 2,
+        runs: ["Track run, 3 pieces: 3 × Train Track 9V Straight"],
+        sideBySide: ["2 × 3811 Baseplate 32 x 32, Green · side by side"],
+        totals: ["Total: 5 placements"],
+      },
+    ],
   });
 }, 120_000);
 
