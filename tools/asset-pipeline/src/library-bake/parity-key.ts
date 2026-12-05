@@ -17,6 +17,7 @@ export const WASM_PARITY_INPUTS: ReadonlyArray<string> = [
   "package.json",
   "packages/catalog",
   "packages/domain",
+  "packages/engine-wasm",
   "packages/import",
   "packages/math",
   "packages/schema",

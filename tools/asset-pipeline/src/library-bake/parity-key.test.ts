@@ -11,6 +11,7 @@ const repoRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 const E2E_PACKAGE = "tools/e2e";
 const E2E_FILTER_COMMAND = "pnpm --filter @brr/e2e ";
 const CARGO_BUILD_COMMAND = "cargo build ";
+const ENGINE_BUILD_COMMAND = "pnpm --filter @brr/engine-wasm build";
 const PASS_OUTPUTS = "steps.wasm-parity-pass.outputs.";
 const PARITY_GATE =
   "${{ steps.inputs.outputs.changed == 'true' && (github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}";
@@ -20,7 +21,7 @@ const RECORD_CONDITION =
   "${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}";
 const CHECK_COMMANDS = ["pnpm ", "cargo "];
 const UNKNOWN_OPTION = "--only-load-modules";
-const BUILT_OR_PINNED_OUTPUTS = [".cache/", "target/"];
+const BUILT_OR_PINNED_OUTPUTS = [".cache/", "target/", "packages/engine-wasm/dist/"];
 const UNLISTED_FILE = "README.md";
 const CACHE_PATH_LINE = /^ +(?:path: )?\.cache\//mu;
 const CARGO_MANIFEST = "Cargo.toml";
@@ -161,6 +162,26 @@ function cargoBuildInputs(commands: ReadonlyArray<string>): ReadonlyArray<string
   return [...new Set([...workspaceFiles, ...crates.flatMap(crateDirsBuiltWith)])];
 }
 
+const ENGINE_PACKAGE = "packages/engine-wasm";
+
+function engineBuildInputs(commands: ReadonlyArray<string>): ReadonlyArray<string> {
+  if (!commands.includes(ENGINE_BUILD_COMMAND)) return [];
+  const manifest = JSON.parse(readRepoFile(`${ENGINE_PACKAGE}/package.json`));
+  const crates = String(manifest.scripts.build)
+    .split("&&")
+    .map((command) => command.trim())
+    .filter((command) => command.startsWith(CARGO_BUILD_COMMAND))
+    .flatMap((command) =>
+      [...command.matchAll(/ -p (?<crate>\S+)/gu)].map(
+        (match) => match.groups?.["crate"] ?? command,
+      ),
+    );
+  return [
+    ENGINE_PACKAGE,
+    ...cargoBuildInputs(crates.map((crate) => `${CARGO_BUILD_COMMAND}-p ${crate}`)),
+  ];
+}
+
 function notHashed(required: ReadonlyArray<string>): ReadonlyArray<string> {
   const hashed = new Set(wasmParityInputFiles(repoRoot));
   return required.filter((path) => {
@@ -293,7 +314,9 @@ describe("the WASM parity key", () => {
     expect(
       commands.filter(
         (command) =>
-          !command.startsWith(E2E_FILTER_COMMAND) && !command.startsWith(CARGO_BUILD_COMMAND),
+          !command.startsWith(E2E_FILTER_COMMAND) &&
+          !command.startsWith(CARGO_BUILD_COMMAND) &&
+          command !== ENGINE_BUILD_COMMAND,
       ),
     ).toEqual([]);
 
@@ -313,7 +336,7 @@ describe("the WASM parity key", () => {
   });
 
   it("hashes every file the gated cargo builds depend on and every file the gated job's .cache restores are keyed on", () => {
-    const cargo = cargoBuildInputs(gatedCommands());
+    const cargo = [...cargoBuildInputs(gatedCommands()), ...engineBuildInputs(gatedCommands())];
     const caches = cacheKeyInputs(gatedJobSteps());
     expect(cargo.length, "ci.yml gates cargo builds on the key").toBeGreaterThan(0);
     expect(
