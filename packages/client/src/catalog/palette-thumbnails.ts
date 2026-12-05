@@ -81,17 +81,18 @@ export class PaletteThumbnails implements IPaletteThumbnails {
   }
 
   request(itemId: string): void {
-    if (this.asked.has(itemId)) {
+    const retry = this.asked.has(itemId);
+    if (retry) {
       if (!this.view.failed.has(itemId) || this.retried.has(itemId)) return;
       this.retried.add(itemId);
     }
     this.asked.add(itemId);
-    void this.prepare(itemId);
+    void this.prepare(itemId, retry);
   }
 
-  private async prepare(itemId: string): Promise<void> {
+  private async prepare(itemId: string, retry: boolean): Promise<void> {
     try {
-      const source = await this.catalog.itemThumbnail(itemId);
+      const source = await this.catalog.itemThumbnail(itemId, retry);
       if (!source) return;
       this.queue.push({ itemId, source });
       void this.drain();
