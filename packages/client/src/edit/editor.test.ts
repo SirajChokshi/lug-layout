@@ -17211,7 +17211,7 @@ it("with Smart track on, a stroke across the run drawn off a user's own track fi
   }).toEqual({ crossings: 1, added: 3 });
   expect({ across: acrossTheSeam(), over: overhanging() }).toEqual({
     across: [
-      "Train Track 9V Crossing #8",
+      "Train Track 9V Crossing #3",
       "Train Track 9V Straight #9",
       "Train Track 9V Straight #10",
     ],
@@ -18983,6 +18983,213 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
   ]);
   expect(pdfPack.fileName).toBe("World-1.plan-1.sheets.pdf");
   expect(pdfPack.pages).toBe(separately.reduce((sum, count) => sum + count, 0));
+}, 120_000);
+
+const YARD_SHEETS_STORED = [{ name: "Main plan" }, { name: "Table plan" }, { name: "Yard sheet" }];
+
+class HeldRead {
+  private release: (() => void) | null = null;
+  readonly landed = new Promise<void>((resolve) => {
+    this.release = resolve;
+  });
+
+  land(): void {
+    this.release?.();
+  }
+}
+
+function heldSheetSetReads(origin: IDBFactory, landed: Promise<void>) {
+  return startEditor([USER_BRICK], new BundleDirectoryFetcher(), [USER_BRICK], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    bound.rebind(INDEXED_DB).toConstantValue(origin);
+    const repository = bound.get(WORLD_REPOSITORY);
+    const read = repository.sheetSets.bind(repository);
+    vi.spyOn(repository, "sheetSets").mockImplementation(async (id) => {
+      await landed;
+      return read(id);
+    });
+  });
+}
+
+it("keeps a world's stored print sheet sets when a sheet set edit is tried before they've loaded, and stores later edits on top of them", async () => {
+  const origin = new IDBFactory();
+  const first = await storingEditor(origin);
+  const cottage = await importUserFile(
+    first.editor,
+    "my-cottage.ldr",
+    new TextEncoder().encode(MY_COTTAGE),
+  );
+  await placer(first.editor, first.backend)(cottage, 0, 0);
+  first.editor.chooseItem(null);
+  const { planId } = first.container
+    .get(PLAN_SERVICE)
+    .drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  const firstSets = first.container.get(SHEET_SETS);
+  const yard = firstSets.add(planId);
+  firstSets.update(planId, yard.id, { name: "Yard sheet" });
+  const firstSession = first.container.get(WORLD_SESSION);
+  await vi.waitFor(() => expect(firstSession.view().unsavedEdits).toBe(false));
+  const world = first.editor.snapshot().world?.id ?? "";
+  const repository = first.container.get(WORLD_REPOSITORY);
+
+  const read = new HeldRead();
+  const second = await heldSheetSetReads(origin, read.landed);
+  const secondSets = second.container.get(SHEET_SETS);
+  const secondSession = second.container.get(WORLD_SESSION);
+  const opened = second.editor.snapshot().world?.id;
+  const offered = secondSets.sets(planId).map((set) => set.name);
+  let refused = false;
+  try {
+    secondSets.add(planId);
+  } catch {
+    refused = true;
+  }
+  await vi.waitFor(() => expect(secondSession.view().unsavedEdits).toBe(false));
+  const storedBeforeTheLoad = await repository.sheetSets(world);
+
+  expect({ opened, offered, refused, storedBeforeTheLoad }).toMatchObject({
+    opened: world,
+    offered: [],
+    refused: true,
+    storedBeforeTheLoad: { plans: { [planId]: YARD_SHEETS_STORED } },
+  });
+
+  read.land();
+  await vi.waitFor(() =>
+    expect(secondSets.sets(planId).map((set) => set.name)).toEqual([
+      "Main plan",
+      "Table plan",
+      "Yard sheet",
+    ]),
+  );
+  secondSets.add(planId);
+  await vi.waitFor(() => expect(secondSession.view().unsavedEdits).toBe(false));
+  const third = await storingEditor(origin);
+  const thirdSets = third.container.get(SHEET_SETS);
+  await vi.waitFor(() =>
+    expect(thirdSets.sets(planId).map((set) => set.name)).toEqual([
+      "Main plan",
+      "Table plan",
+      "Yard sheet",
+      "Sheet 4",
+    ]),
+  );
+}, 120_000);
+
+const PLAN_SHEETS = ["Station sheet", "Yard sheet", "Depot sheet"];
+
+function lastSheetOfEachPlan(
+  plans: IPlanService,
+  sheetSets: { sets(planId: string): ReadonlyArray<{ readonly name: string }> },
+) {
+  return plans.plans().map((plan) => sheetSets.sets(plan.id).at(-1)?.name ?? null);
+}
+
+it("puts a world's stored print sheet sets on their own plans when a plan is removed while they load, and undo brings the removed plan's sets back", async () => {
+  const origin = new IDBFactory();
+  const first = await storingEditor(origin);
+  const cottage = await importUserFile(
+    first.editor,
+    "my-cottage.ldr",
+    new TextEncoder().encode(MY_COTTAGE),
+  );
+  await placer(first.editor, first.backend)(cottage, 0, 0);
+  first.editor.chooseItem(null);
+  const firstPlans = first.container.get(PLAN_SERVICE);
+  const firstSets = first.container.get(SHEET_SETS);
+  const planIds = PLAN_SHEETS.map((name, i) => {
+    firstPlans.activatePlan(null);
+    const { planId } = firstPlans.drawTable({
+      minX: -640 + i * 1920,
+      minZ: -640,
+      maxX: 640 + i * 1920,
+      maxZ: 640,
+    });
+    const added = firstSets.add(planId);
+    firstSets.update(planId, added.id, { name });
+    return planId;
+  });
+  await vi.waitFor(() =>
+    expect(first.container.get(WORLD_SESSION).view().unsavedEdits).toBe(false),
+  );
+
+  const read = new HeldRead();
+  const second = await heldSheetSetReads(origin, read.landed);
+  const secondPlans = second.container.get(PLAN_SERVICE);
+  const secondSets = second.container.get(SHEET_SETS);
+  const secondSession = second.container.get(WORLD_SESSION);
+  secondPlans.removePlan(planIds[1] ?? "");
+  read.land();
+  await vi.waitFor(() => expect(secondSets.loading()).toBe(false));
+  const afterTheLoad = lastSheetOfEachPlan(secondPlans, secondSets);
+  second.editor.undo(0);
+  const afterUndo = lastSheetOfEachPlan(secondPlans, secondSets);
+  await vi.waitFor(() => expect(secondSession.view().unsavedEdits).toBe(false));
+  const third = await storingEditor(origin);
+  const thirdSets = third.container.get(SHEET_SETS);
+  await vi.waitFor(() => expect(thirdSets.loading()).toBe(false));
+  const reopened = lastSheetOfEachPlan(third.container.get(PLAN_SERVICE), thirdSets);
+
+  expect({ planIds, afterTheLoad, afterUndo, reopened }).toEqual({
+    planIds: ["plan-0", "plan-1", "plan-2"],
+    afterTheLoad: ["Station sheet", "Depot sheet"],
+    afterUndo: PLAN_SHEETS,
+    reopened: PLAN_SHEETS,
+  });
+}, 120_000);
+
+it("drops a removed plan's stored print sheet sets when every plan that had sets is removed while they load, so a plan drawn after takes none of them on reopening", async () => {
+  const origin = new IDBFactory();
+  const first = await storingEditor(origin);
+  const cottage = await importUserFile(
+    first.editor,
+    "my-cottage.ldr",
+    new TextEncoder().encode(MY_COTTAGE),
+  );
+  await placer(first.editor, first.backend)(cottage, 0, 0);
+  first.editor.chooseItem(null);
+  const { planId: removed } = first.container
+    .get(PLAN_SERVICE)
+    .drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  const firstSets = first.container.get(SHEET_SETS);
+  const yard = firstSets.add(removed);
+  firstSets.update(removed, yard.id, { name: "Yard sheet" });
+  await vi.waitFor(() =>
+    expect(first.container.get(WORLD_SESSION).view().unsavedEdits).toBe(false),
+  );
+
+  const read = new HeldRead();
+  const second = await heldSheetSetReads(origin, read.landed);
+  const secondPlans = second.container.get(PLAN_SERVICE);
+  const secondSets = second.container.get(SHEET_SETS);
+  secondPlans.removePlan(removed);
+  read.land();
+  await vi.waitFor(() => expect(secondSets.loading()).toBe(false));
+  secondPlans.activatePlan(null);
+  const { planId: drawn } = secondPlans.drawTable({
+    minX: 1280,
+    minZ: -640,
+    maxX: 2560,
+    maxZ: 640,
+  });
+  await vi.waitFor(() =>
+    expect(second.container.get(WORLD_SESSION).view().unsavedEdits).toBe(false),
+  );
+  const third = await storingEditor(origin);
+  const thirdSets = third.container.get(SHEET_SETS);
+  await vi.waitFor(() => expect(thirdSets.loading()).toBe(false));
+  const reopened = third.container
+    .get(PLAN_SERVICE)
+    .plans()
+    .map((plan) => thirdSets.sets(plan.id).map((set) => set.name));
+
+  expect({ removed, drawn, reopened }).toEqual({
+    removed: "plan-0",
+    drawn: "plan-0",
+    reopened: [["Main plan", "Table plan"]],
+  });
 }, 120_000);
 
 function storedSheetsWith(name: string) {
