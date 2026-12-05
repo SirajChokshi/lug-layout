@@ -5,11 +5,13 @@ edition.workspace = true
 publish.workspace = true
 
 [features]
-default = []
+default = ["pins"]
+pins = ["dep:brick-pins"]
 
 [dependencies]
 brick-layout.workspace = true
 brick-plugin.workspace = true
+brick-pins = { workspace = true, optional = true }
 
 [lints]
 workspace = true

@@ -14,9 +14,11 @@ import {
 import { CursorPick, RESTS_ON_TABLE_Y_PLATES } from "../edit/cursor-pick.ts";
 import type { Placeable } from "../edit/placeable.ts";
 import {
+  NO_BRIDGES,
   NO_CARRIED_TRACK_JOINS,
   type AssistNeighbourhood,
   type CarriedTrackJoins,
+  type HoverBridgeCount,
   type HoverMateCount,
   type HoverRefusalHit,
   type MagnetOffset,
@@ -71,6 +73,7 @@ export interface KeptJoints {
 
 export interface PlacementHost<Group> {
   mateCounts(report: MateReport): ReadonlyArray<HoverMateCount>;
+  bridgeCounts(connected: Connected, pose: LatticePose): ReadonlyArray<HoverBridgeCount>;
   refusalHit(overlap: OverlapHit): HoverRefusalHit | null;
   heldPoseRefusal(placeable: Placeable, pose: LatticePose): string | null;
   heldPoseWaits(): boolean;
@@ -131,14 +134,24 @@ class HoverCell {
     pick: CursorPick,
     search: Pick<IPlacementSearch, "revision">,
   ): boolean {
+    return this.holdsAt(subject.placeable, withheldOf(subject), subject.mode, pick, search);
+  }
+
+  holdsAt(
+    placeable: Placeable,
+    withheld: ReadonlySet<number>,
+    mode: PlacementMode,
+    pick: CursorPick,
+    search: Pick<IPlacementSearch, "revision">,
+  ): boolean {
     return (
-      subject.placeable === this.placeable &&
-      withheldOf(subject) === this.withheld &&
+      placeable === this.placeable &&
+      withheld === this.withheld &&
       pick.x === this.x &&
       pick.z === this.z &&
       pick.yPlates === this.yPlates &&
       pick.rot === this.rot &&
-      subject.mode === this.mode &&
+      mode === this.mode &&
       pick.radiusLdu === this.radiusLdu &&
       search.revision() === this.revision
     );
@@ -257,6 +270,14 @@ export class PlacementQuery<Group> {
   get snapTurn(): number | null {
     const shown = this.shown;
     return shown !== null && shown.turnSettled && shown.turnBlocksSnap ? this.snapRot : null;
+  }
+
+  holds(placeable: Placeable, pick: CursorPick, mode: PlacementMode): boolean {
+    return (
+      this.shown !== null &&
+      !this.shownShapesWait &&
+      this.cell.holdsAt(placeable, NOTHING_WITHHELD, mode, pick, this.search)
+    );
   }
 
   propose(subject: PlacementSubject, input: GestureInput, startedMs: number): void {
@@ -513,6 +534,7 @@ export class PlacementQuery<Group> {
       hit: joining || lifting ? null : hit,
       mates,
       joints,
+      bridges: this.host.bridgeCounts(connected, pose),
       lifted: pose.yPlates > RESTS_ON_TABLE_Y_PLATES,
       restsOn: this.host.restsOn(connected, pose),
       lifts,
@@ -565,6 +587,7 @@ export class PlacementQuery<Group> {
       hit: null,
       mates,
       joints,
+      bridges: NO_BRIDGES,
       lifted: pose.yPlates > RESTS_ON_TABLE_Y_PLATES,
       restsOn,
       lifts: NO_LIFTS,

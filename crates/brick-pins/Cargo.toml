@@ -1,0 +1,19 @@
+[package]
+name = "brick-pins"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+brick-compile.workspace = true
+brick-layout.workspace = true
+brick-math.workspace = true
+brick-plugin.workspace = true
+rustc-hash.workspace = true
+
+[dev-dependencies]
+brick-compile-cli = { path = "../brick-compile-cli" }
+serde_json.workspace = true
+
+[lints]
+workspace = true

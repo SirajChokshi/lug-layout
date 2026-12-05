@@ -1,8 +1,10 @@
 use super::{
-    FaceSection, MatingFace, AXLE, CAP_FAR, CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED,
-    FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
+    FaceSection, Gender, MatingFace, AXLE, CAP_FAR, CAP_ROOT, FEMALE_FINGER,
+    FINGER_RADIUS_UNSTATED, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
 };
 use brick_math::units::SIXTEENTHS_PER_LDU;
+
+const DIMENSIONS: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fit {
@@ -202,6 +204,60 @@ fn interleaves(male: u8, female: u8) -> bool {
 
 fn radii_agree(male: f64, female: f64) -> bool {
     male == FINGER_RADIUS_UNSTATED || female == FINGER_RADIUS_UNSTATED || male == female
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FacePose {
+    pub sixteenths: [i32; DIMENSIONS],
+    pub direction: u8,
+}
+
+impl FacePose {
+    fn dimension(self) -> Option<usize> {
+        let dimension = usize::from(self.direction >> 1);
+        (dimension < DIMENSIONS).then_some(dimension)
+    }
+
+    fn sign(self) -> i64 {
+        if self.direction & 1 == 0 {
+            1
+        } else {
+            -1
+        }
+    }
+}
+
+pub fn axial_offset(male: FacePose, female: FacePose) -> Option<i64> {
+    let dimension = male.dimension()?;
+    if female.direction != male.direction ^ 1 {
+        return None;
+    }
+    let coaxial = (0..DIMENSIONS)
+        .filter(|&k| k != dimension)
+        .all(|k| male.sixteenths[k] == female.sixteenths[k]);
+    coaxial.then(|| {
+        (i64::from(female.sixteenths[dimension]) - i64::from(male.sixteenths[dimension]))
+            * male.sign()
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PosedFace<'s> {
+    pub gender: Gender,
+    pub pose: FacePose,
+    pub shape: &'s SnapShape,
+}
+
+pub fn engaged_offset(a: PosedFace<'_>, b: PosedFace<'_>) -> Option<i64> {
+    let (male, female) = match (a.gender, b.gender) {
+        (Gender::Male, Gender::Female) => (a, b),
+        (Gender::Female, Gender::Male) => (b, a),
+        _ => return None,
+    };
+    let offset = axial_offset(male.pose, female.pose)?;
+    let engaged = i32::try_from(offset)
+        .is_ok_and(|at| Mate::new(male.shape, female.shape).offsets().contains(at));
+    engaged.then_some(offset)
 }
 
 pub struct Mate<'s> {

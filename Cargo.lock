@@ -40,7 +40,9 @@ version = "0.1.0"
 dependencies = [
  "brick-compile",
  "brick-layout",
+ "brick-layout-wasm",
  "brick-math",
+ "lug-engine",
  "serde_json",
 ]
 
@@ -80,6 +82,19 @@ dependencies = [
  "brick-tablegen",
  "libm",
  "num-bigint",
+]
+
+[[package]]
+name = "brick-pins"
+version = "0.1.0"
+dependencies = [
+ "brick-compile",
+ "brick-compile-cli",
+ "brick-layout",
+ "brick-math",
+ "brick-plugin",
+ "rustc-hash",
+ "serde_json",
 ]
 
 [[package]]
@@ -132,6 +147,7 @@ name = "lug-engine"
 version = "0.1.0"
 dependencies = [
  "brick-layout",
+ "brick-pins",
  "brick-plugin",
 ]
 

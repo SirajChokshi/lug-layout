@@ -8,6 +8,7 @@ import {
   type Vec3,
 } from "./assembly.ts";
 import type { ModulePair } from "./generator.ts";
+import type { HoleLine } from "./technic-frames.ts";
 
 const AXIS_NAMES = ["x", "y", "z"] as const;
 const SHIFTED_POSES = [
@@ -68,6 +69,34 @@ export interface SeamPrediction {
   readonly joints: number;
 }
 
+function onOneLine(a: HoleLine, b: HoleLine): boolean {
+  return a.axis === b.axis && a.at[0] === b.at[0] && a.at[1] === b.at[1];
+}
+
+function emptyHoles(assembly: Assembly, pins: ReadonlyArray<HoleLine>): ReadonlyArray<HoleLine> {
+  return assembly
+    .flatMap((part) => part.holes)
+    .filter(
+      (hole) =>
+        !pins.some((pin) => onOneLine(pin, hole) && pin.from < hole.to && hole.from < pin.to),
+    );
+}
+
+export function linedUpEmptyHoles(subject: Assembly, partner: Assembly): number {
+  const pins = [...subject, ...partner].flatMap((part) => (part.pin ? [part.pin] : []));
+  const partnerHoles = emptyHoles(partner, pins);
+  return emptyHoles(subject, pins).filter((hole) =>
+    partnerHoles.some(
+      (other) => onOneLine(hole, other) && (hole.to === other.from || other.to === hole.from),
+    ),
+  ).length;
+}
+
+function seamFit(out: boolean, joints: number, linedUp: number): SeamFit {
+  if (out) return "out";
+  return joints > 0 || linedUp > 0 ? "mated" : "free";
+}
+
 export function seamPredictions(pair: ModulePair, span: number): ReadonlyArray<SeamPrediction> {
   const predictions: SeamPrediction[] = [];
   for (let along = -span; along <= span; along++) {
@@ -77,7 +106,7 @@ export function seamPredictions(pair: ModulePair, span: number): ReadonlyArray<S
     const joints = outcomes.filter((outcome) => outcome.kind === "inHole").length;
     predictions.push({
       along: along + 0,
-      fit: out ? "out" : joints > 0 ? "mated" : "free",
+      fit: seamFit(out, joints, linedUpEmptyHoles(pair.subject.assembly, partner)),
       joints,
     });
   }

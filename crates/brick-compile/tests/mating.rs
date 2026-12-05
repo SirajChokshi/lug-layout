@@ -1,7 +1,9 @@
 use std::fs;
 use std::path::Path;
 
-use brick_compile::connect::{FaceSection, Mate, SnapShape};
+use brick_compile::connect::{
+    engaged_offset, FacePose, FaceSection, Gender, Mate, PosedFace, SnapShape, ROUND,
+};
 use serde_json::Value;
 
 fn vectors() -> Value {
@@ -61,4 +63,217 @@ fn the_bake_engages_every_shared_pair_over_exactly_the_offsets_e6_engages_it() {
             pair["name"]
         );
     }
+}
+
+fn sectioned(caps: u8, slide: bool, sections: &[(u8, f64, f64)]) -> SnapShape {
+    let sections: Vec<FaceSection> = sections
+        .iter()
+        .map(|&(code, size, length)| FaceSection { code, size, length })
+        .collect();
+    SnapShape::new(caps, slide, None, &sections).expect("the shape reads")
+}
+
+type Vector = [i32; 3];
+type Rotation = [[i32; 3]; 3];
+
+fn unit(direction: u8) -> Vector {
+    let mut unit = [0; 3];
+    unit[usize::from(direction >> 1)] = if direction & 1 == 0 { 1 } else { -1 };
+    unit
+}
+
+fn direction_of(unit: Vector) -> u8 {
+    let dimension = unit.iter().position(|&c| c != 0).expect("a unit vector");
+    2 * dimension as u8 + u8::from(unit[dimension] < 0)
+}
+
+fn rotate(rotation: &Rotation, v: Vector) -> Vector {
+    rotation.map(|row| row[0] * v[0] + row[1] * v[1] + row[2] * v[2])
+}
+
+fn determinant(m: &Rotation) -> i32 {
+    m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+        - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+}
+
+fn proper_rotations() -> Vec<Rotation> {
+    let permutations = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+    let mut rotations = Vec::new();
+    for permutation in permutations {
+        for signs in 0..8 {
+            let mut m = [[0; 3]; 3];
+            for (row, &column) in permutation.iter().enumerate() {
+                m[row][column] = if signs >> row & 1 == 0 { 1 } else { -1 };
+            }
+            if determinant(&m) == 1 {
+                rotations.push(m);
+            }
+        }
+    }
+    rotations
+}
+
+fn moved(pose: FacePose, rotation: &Rotation, by: Vector) -> FacePose {
+    let turned = rotate(rotation, pose.sixteenths);
+    FacePose {
+        sixteenths: [0, 1, 2].map(|k| turned[k] + by[k]),
+        direction: direction_of(rotate(rotation, unit(pose.direction))),
+    }
+}
+
+fn sampled_offsets(engaged: &[[i32; 2]]) -> Vec<i32> {
+    let mut offsets = vec![0, 1, 16];
+    for &[from, to] in engaged {
+        offsets.extend([from - 1, from, from + (to - from) / 2, to, to + 1]);
+    }
+    offsets
+}
+
+const ORIGINS: [Vector; 3] = [[0, 0, 0], [37, -5, 1290], [-160, 128, 3]];
+const TRANSLATIONS: [Vector; 2] = [[320, -128, 640], [-7, 13, 1]];
+
+fn posed_pairs(pair: &Value) -> Vec<(FacePose, FacePose, i32)> {
+    let mut posed = Vec::new();
+    for offset in sampled_offsets(&ranges(&pair["engaged"])) {
+        for origin in ORIGINS {
+            for direction in 0..6 {
+                let u = unit(direction);
+                posed.push((
+                    FacePose {
+                        sixteenths: origin,
+                        direction,
+                    },
+                    FacePose {
+                        sixteenths: [0, 1, 2].map(|k| origin[k] + offset * u[k]),
+                        direction: direction ^ 1,
+                    },
+                    offset,
+                ));
+            }
+        }
+    }
+    posed
+}
+
+#[test]
+fn posed_engagement_is_the_shapes_own_engagement_at_the_offset_along_the_shared_axis() {
+    for pair in vectors()["pairs"].as_array().expect("pairs") {
+        let (male, female) = (shape(&pair["male"]), shape(&pair["female"]));
+        let mate = Mate::new(&male, &female);
+        for (male_pose, female_pose, offset) in posed_pairs(pair) {
+            let expected = mate.offsets().contains(offset).then_some(i64::from(offset));
+            let found = engaged_offset(
+                PosedFace {
+                    gender: Gender::Male,
+                    pose: male_pose,
+                    shape: &male,
+                },
+                PosedFace {
+                    gender: Gender::Female,
+                    pose: female_pose,
+                    shape: &female,
+                },
+            );
+            assert_eq!(found, expected, "{} at {offset}", pair["name"]);
+        }
+    }
+}
+
+#[test]
+fn posed_engagement_does_not_depend_on_which_face_is_asked_first() {
+    for pair in vectors()["pairs"].as_array().expect("pairs") {
+        let (male, female) = (shape(&pair["male"]), shape(&pair["female"]));
+        for (male_pose, female_pose, _) in posed_pairs(pair) {
+            let a = PosedFace {
+                gender: Gender::Male,
+                pose: male_pose,
+                shape: &male,
+            };
+            let b = PosedFace {
+                gender: Gender::Female,
+                pose: female_pose,
+                shape: &female,
+            };
+            assert_eq!(
+                engaged_offset(a, b),
+                engaged_offset(b, a),
+                "{}",
+                pair["name"]
+            );
+        }
+    }
+}
+
+#[test]
+fn posed_engagement_survives_every_lattice_rotation_and_any_shared_move() {
+    let rotations = proper_rotations();
+    assert_eq!(rotations.len(), 24);
+    for pair in vectors()["pairs"].as_array().expect("pairs") {
+        let (male, female) = (shape(&pair["male"]), shape(&pair["female"]));
+        for (male_pose, female_pose, _) in posed_pairs(pair) {
+            let posed = |male_pose, female_pose| {
+                engaged_offset(
+                    PosedFace {
+                        gender: Gender::Male,
+                        pose: male_pose,
+                        shape: &male,
+                    },
+                    PosedFace {
+                        gender: Gender::Female,
+                        pose: female_pose,
+                        shape: &female,
+                    },
+                )
+            };
+            let before = posed(male_pose, female_pose);
+            for rotation in &rotations {
+                for by in TRANSLATIONS {
+                    assert_eq!(
+                        posed(
+                            moved(male_pose, rotation, by),
+                            moved(female_pose, rotation, by)
+                        ),
+                        before,
+                        "{}",
+                        pair["name"]
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn faces_off_the_shared_axis_or_not_facing_each_other_never_engage() {
+    let pin = sectioned(0, true, &[(ROUND, 6.0, 20.0)]);
+    let hole = sectioned(0, true, &[(ROUND, 6.0, 20.0)]);
+    let male = |sixteenths, direction| PosedFace {
+        gender: Gender::Male,
+        pose: FacePose {
+            sixteenths,
+            direction,
+        },
+        shape: &pin,
+    };
+    let female = |sixteenths, direction| PosedFace {
+        gender: Gender::Female,
+        pose: FacePose {
+            sixteenths,
+            direction,
+        },
+        shape: &hole,
+    };
+    assert!(engaged_offset(male([0, 0, 0], 0), female([0, 0, 0], 1)).is_some());
+    assert!(engaged_offset(male([0, 0, 0], 0), female([0, 1, 0], 1)).is_none());
+    assert!(engaged_offset(male([0, 0, 0], 0), female([0, 0, 0], 0)).is_none());
+    assert!(engaged_offset(male([0, 0, 0], 0), female([0, 0, 0], 3)).is_none());
+    assert!(engaged_offset(male([0, 0, 0], 0), male([0, 0, 0], 1)).is_none());
 }

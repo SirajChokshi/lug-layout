@@ -177,6 +177,8 @@ function unsettledFlags(flags: SettleFlags | null): ReadonlyArray<string> {
 }
 
 export class EditorPath {
+  private heldItem: string | null = null;
+
   constructor(
     readonly editor: IEditor,
     private readonly backend: AimedBackend,
@@ -235,6 +237,7 @@ export class EditorPath {
   }
 
   async hold(item: string, turns = 0): Promise<void> {
+    this.heldItem = item;
     this.editor.pointerLeave();
     this.editor.dropTrackEnd();
     this.editor.chooseItem(item);
@@ -274,7 +277,12 @@ export class EditorPath {
 
   private async settle(x: number, z: number): Promise<void> {
     for (let frames = 0; ; frames++) {
-      const unsettled = unsettledFlags(this.placementFlags());
+      const waiting =
+        this.editor.snapshot().hover?.placement?.bridges.some((bridge) => bridge.waiting) === true;
+      const unsettled = [
+        ...unsettledFlags(this.placementFlags()),
+        ...(waiting ? ["bridgesWaiting"] : []),
+      ];
       if (unsettled.length === 0) return;
       if (frames >= SETTLE_FRAME_LIMIT) {
         throw new Error(
@@ -334,6 +342,7 @@ export class EditorPath {
         refusal: null,
       };
     this.editor.click(0, 0, NO_TIME);
+    await this.clickSettled(x, z);
     const after = this.editor.snapshot();
     const refused = after.refusedClicks > before.refusedClicks;
     const committed = after.placements > before.placements ? this.lastPlacement() : null;
@@ -355,9 +364,26 @@ export class EditorPath {
     this.editor.undo(NO_TIME);
   }
 
+  private async clickSettled(x: number, z: number): Promise<void> {
+    for (let frames = 0; this.editor.snapshot().queuedPlacement !== null; frames++) {
+      if (frames >= SETTLE_FRAME_LIMIT) {
+        throw new Error(
+          `the click at (${x}, ${z}) is still queued after ${SETTLE_FRAME_LIMIT} frames`,
+        );
+      }
+      await this.frame();
+    }
+  }
+
   lastPlacement(): Pose {
-    const { placements } = this.editor.dump();
-    const last = placements.x.length - 1;
+    const { placements, refs } = this.editor.dump();
+    let last = placements.x.length - 1;
+    while (last >= 0 && refs[placements.refId[last] ?? -1] !== this.heldItem) last--;
+    if (last < 0) {
+      throw new Error(
+        `no placement in the world is of the held item ${this.heldItem ?? "(nothing held)"}`,
+      );
+    }
     return {
       x: placements.x[last] ?? 0,
       z: placements.z[last] ?? 0,
@@ -552,7 +578,7 @@ export function sweepOffsets(reachCells: number, full: boolean): ReadonlyArray<S
   return [...offsets.values()];
 }
 
-function cursorAt(seam: Seam, at: SweepOffset): Pose {
+export function cursorAt(seam: Seam, at: SweepOffset): Pose {
   return offset(offset(seam.flush, seam.along, at.along), seam.toward, at.across);
 }
 
@@ -759,10 +785,19 @@ async function matedPoses(
   );
 }
 
-interface PredictedMate {
+export interface PredictedMate {
   readonly along: number;
   readonly joints: number;
   readonly pose: Pose;
+}
+
+export function predictedMates(
+  predictions: ReadonlyArray<SeamPrediction>,
+  seam: Seam,
+): ReadonlyArray<PredictedMate> {
+  return predictions
+    .filter(({ fit }) => fit === "mated")
+    .map(({ along, joints }) => ({ along, joints, pose: offset(seam.flush, seam.along, along) }));
 }
 
 interface PredictedSnap {
@@ -771,7 +806,7 @@ interface PredictedSnap {
   readonly target: PredictedMate;
 }
 
-function nearestPredicted(
+export function nearestPredicted(
   at: SweepOffset,
   mates: ReadonlyArray<PredictedMate>,
   neighbourhood: AssistNeighbourhood,
@@ -789,7 +824,7 @@ function nearestPredicted(
   return ranked[0] ?? null;
 }
 
-function snapsToPredicted(step: Step, target: PredictedMate): boolean {
+export function snapsToPredicted(step: Step, target: PredictedMate): boolean {
   const { hover, cursor } = step;
   return (
     hover !== null &&
@@ -935,14 +970,12 @@ export async function pinnedPairChecks(
   const precisely = await seamPoses(log, seamSpan);
   const predictions = seamPredictions(pair, seamSpan);
   const assistPredictions = predictions.filter(({ along }) => Math.abs(along) <= assistSpan);
-  const predictedMates: ReadonlyArray<PredictedMate> = assistPredictions
-    .filter(({ fit }) => fit === "mated")
-    .map(({ along, joints }) => ({ along, joints, pose: offset(poses.flush, poses.along, along) }));
+  const mates = predictedMates(assistPredictions, poses);
   const snapped: PredictedSnap[] = [];
   const beyond: Compared[] = [];
   for (const at of sweepOffsets(neighbourhood.cells, full)) {
     const assist = await log.at("assist", at, false);
-    const target = nearestPredicted(at, predictedMates, neighbourhood);
+    const target = nearestPredicted(at, mates, neighbourhood);
     if (target) snapped.push({ at, step: assist, target });
     else beyond.push({ at, assist, precise: await log.at("precise", at, false) });
   }
