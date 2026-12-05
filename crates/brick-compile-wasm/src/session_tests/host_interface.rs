@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
+use std::env;
 use std::fs;
+use std::path::PathBuf;
 
 use serde_json::{json, Map, Value};
 use wasmparser::{CompositeInnerType, ExternalKind, FuncType, Parser, Payload, TypeRef, ValType};
@@ -134,15 +136,24 @@ fn declared(path: &str, bytes: &[u8]) -> Value {
     json!({ "imports": declared.imports, "exports": declared.exports })
 }
 
+fn target_dir() -> PathBuf {
+    match env::var_os("CARGO_TARGET_DIR").filter(|dir| !dir.is_empty()) {
+        Some(dir) => repository_file("").join(dir),
+        None => repository_file("target"),
+    }
+}
+
 pub fn built(protocol: u32) -> Value {
+    let target_dir = target_dir();
     let modules: Map<String, Value> = COMPILER_TARGETS
         .iter()
         .map(|target| {
-            let path = format!("target/{target}/release/{COMPILER_MODULE}");
-            let bytes = fs::read(repository_file(&path)).unwrap_or_else(|e| {
-                panic!("{path}: {e}; build it with `{BUILD}`, which `pnpm wire-corpus` and `pnpm wire-corpus:check` run first")
+            let path = target_dir.join(target).join("release").join(COMPILER_MODULE);
+            let shown = path.display().to_string();
+            let bytes = fs::read(&path).unwrap_or_else(|e| {
+                panic!("{shown}: {e}; build it with `{BUILD}`, which `pnpm wire-corpus` and `pnpm wire-corpus:check` run first")
             });
-            ((*target).to_string(), declared(&path, &bytes))
+            ((*target).to_string(), declared(&shown, &bytes))
         })
         .collect();
     json!({ "protocol": protocol, "modules": modules })
