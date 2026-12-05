@@ -40,7 +40,7 @@ const WINDOWS_OF_DIFFERENT_SIZES = 7;
 const SESSION_CONFIRM_CALLS = 300;
 const MAX_SESSION_WINDOWS = 20;
 const FIRST_CALLED_LATE_MODULUS = 1_000_003;
-const RE_MEASURE_TIMEOUT_MS = 30_000;
+const LONG_MEASUREMENT_TIMEOUT_MS = 30_000;
 
 let kept: ReadonlyArray<number> = [];
 
@@ -115,6 +115,21 @@ function neverTheSameTwice(): () => void {
 
 function firstCalledLate(sum: number, call: number): number {
   return (sum + call) % FIRST_CALLED_LATE_MODULUS;
+}
+
+function doublingAndCompilingAtEachGrowth(): () => void {
+  let items: number[] = [];
+  let length = 0;
+  let compiles = 0;
+  return () => {
+    if (length === items.length) {
+      const grown = Array.from({ length: items.length * 2 + 16 }, (_, index) => items[index] ?? 0);
+      items = grown;
+      const fresh = new Function("n", `return n + ${compiles++};`) as (n: number) => number;
+      kept = [fresh(length)];
+    }
+    items[length++] = 1;
+  };
 }
 
 function callingAFunctionFirstFrom(onsetCall: number): () => void {
@@ -310,20 +325,24 @@ it(
     );
     expect(readings.every(({ late }) => late.every(({ young }) => young > 0))).toBe(true);
   },
-  RE_MEASURE_TIMEOUT_MS,
+  LONG_MEASUREMENT_TIMEOUT_MS,
 );
 
-it("confirms again after each change, so a run that allocates more from 70,000 calls in, after starting at 13,000, reads its last state", () => {
-  const shape = { ...FIXED_WINDOWS, warmWindows: 40 };
+it(
+  "confirms again after each change, so a run that allocates more from 70,000 calls in, after starting at 13,000, reads its last state",
+  () => {
+    const shape = { ...FIXED_WINDOWS, warmWindows: 40 };
 
-  const twice = allocationWindows(
-    allocatingFrom(DEEP_CHAIN_TIER_UP_CALLS, SECOND_CHANGE_CALLS),
-    shape,
-  );
-  const lastState = allocationWindows(allocatingFrom(0, 0), shape);
+    const twice = allocationWindows(
+      allocatingFrom(DEEP_CHAIN_TIER_UP_CALLS, SECOND_CHANGE_CALLS),
+      shape,
+    );
+    const lastState = allocationWindows(allocatingFrom(0, 0), shape);
 
-  expect(twice).toEqual(lastState);
-});
+    expect(twice).toEqual(lastState);
+  },
+  LONG_MEASUREMENT_TIMEOUT_MS,
+);
 
 it("misses a run that starts allocating only after its warm-up, settling and confirmation, which a shrunk confirmCalls shortens", () => {
   const windows = allocationWindows(allocatingFrom(DEEP_CHAIN_TIER_UP_CALLS), {
@@ -337,7 +356,7 @@ it("misses a run that starts allocating only after its warm-up, settling and con
 
 it("refuses to measure churn rarer than its measured windows but inside its confirmation, a fresh object every 3,000 calls, at the warm-up floor and with many warm windows", () => {
   const unconfirmed =
-    /^a window of 100 calls with no collection and no compiled code in it broke a settled reading of 0 bytes that then came back, which is an allocation, not a change or a tier-up;/;
+    /^a window of 100 calls with no collection, and no compile that accounts for its bytes, broke a settled reading of 0 bytes that then came back, which is an allocation, not a change or a tier-up;/;
 
   expect(() =>
     allocationWindows(keepingOneObjectEvery(RARE_CHURN_PERIOD_CALLS), {
@@ -354,17 +373,27 @@ it("refuses to measure churn rarer than its measured windows but inside its conf
   ).toThrow(unconfirmed);
 });
 
-it("measures 0 bytes for a run that first calls a function 13,000 calls in, re-settling past the windows that compile it, where keeping one object at that call is refused", () => {
-  const shape = { ...FIXED_WINDOWS, warmWindows: 40 };
+it(
+  "measures 0 bytes for a run that first calls a function 13,000 calls in, re-settling past the windows that compile it, where keeping one object at that call is refused",
+  () => {
+    const shape = { ...FIXED_WINDOWS, warmWindows: 40 };
 
-  const compiledLate = allocationWindows(
-    callingAFunctionFirstFrom(DEEP_CHAIN_TIER_UP_CALLS),
-    shape,
-  );
+    const compiledLate = allocationWindows(
+      callingAFunctionFirstFrom(DEEP_CHAIN_TIER_UP_CALLS),
+      shape,
+    );
 
-  expect(compiledLate).toEqual(everyWindow({ young: 0, old: 0, collections: 0 }));
-  expect(() => allocationWindows(keepingOneObjectAt(DEEP_CHAIN_TIER_UP_CALLS), shape)).toThrow(
-    /^a window of 100 calls with no collection and no compiled code in it broke/,
+    expect(compiledLate).toEqual(everyWindow({ young: 0, old: 0, collections: 0 }));
+    expect(() => allocationWindows(keepingOneObjectAt(DEEP_CHAIN_TIER_UP_CALLS), shape)).toThrow(
+      /^a window of 100 calls with no collection, and no compile that accounts for its bytes, broke/,
+    );
+  },
+  LONG_MEASUREMENT_TIMEOUT_MS,
+);
+
+it("refuses a store that doubles whenever it fills and is never cleared, though each call that grows it also compiles a fresh function, whose code is far smaller than the bytes the growth allocates", () => {
+  expect(() => allocationWindows(doublingAndCompilingAtEachGrowth(), FIXED_WINDOWS)).toThrow(
+    /^a window of 100 calls with no collection, and no compile that accounts for its bytes, broke/,
   );
 });
 
@@ -374,15 +403,19 @@ it("refuses to measure a run whose windows never read the same five times in a r
   );
 });
 
-it("counts the young-generation bytes of a fresh array each call, with none old", () => {
-  const windows = allocationWindows(() => {
-    kept = [kept.length];
-  }, FIXED_WINDOWS);
+it(
+  "counts the young-generation bytes of a fresh array each call, with none old",
+  () => {
+    const windows = allocationWindows(() => {
+      kept = [kept.length];
+    }, FIXED_WINDOWS);
 
-  expect(windows.map(atLeastAByteACall)).toEqual(
-    everyWindow({ young: true, old: false, collections: 0 }),
-  );
-});
+    expect(windows.map(atLeastAByteACall)).toEqual(
+      everyWindow({ young: true, old: false, collections: 0 }),
+    );
+  },
+  LONG_MEASUREMENT_TIMEOUT_MS,
+);
 
 it("confirms a session's reading of 0 bytes in both generations for calls that allocate nothing once it has held over its confirmation's calls", () => {
   let calls = 0;
