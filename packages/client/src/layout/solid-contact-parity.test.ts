@@ -1,5 +1,6 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import {
+  PROBE_RAYS,
   SOLID_BOX_FLOATS,
   SOLID_MATRIX_FLOATS,
   SOLID_TRIANGLE_FLOATS,
@@ -44,7 +45,19 @@ const CUBOID_CORNERS: ReadonlyArray<readonly [number, number, number]> = [
   [3, 7, 5],
 ];
 const RIGID_SHIFT_LDU = 640;
+const ALONG_FIRST_RAY = 8;
+const RAY_AIMS_PER_PART = 6;
+const AIM_TRIANGLE: Face = [
+  [-0.125, -0.125, 0],
+  [0.25, -0.125, 0],
+  [-0.125, 0.25, 0],
+];
+const ASIDE_LO = -5;
+const ASIDE_HI = -4;
 const SEED = 0x5eed_0989;
+
+type Vec3 = readonly [number, number, number];
+type Face = readonly [Vec3, Vec3, Vec3];
 
 function seeded(seed: number): () => number {
   let state = seed >>> 0;
@@ -189,6 +202,145 @@ function soup(random: () => number, template: PartSolid): PartSolid {
   return bare(triangles, template);
 }
 
+function exactSum(base: number, offset: number): number {
+  const sum = base + offset;
+  const back = sum - base;
+  if (base - (sum - back) + (offset - back) !== 0) {
+    throw new Error(`${base} + ${offset} isn't exact in binary64`);
+  }
+  return sum;
+}
+
+function soupOf(faces: ReadonlyArray<Face>, template: PartSolid): PartSolid {
+  return bare(Float64Array.from(faces.flat(2)), template);
+}
+
+function rect(a: Vec3, b: Vec3, c: Vec3, d: Vec3): ReadonlyArray<Face> {
+  return [
+    [a, b, c],
+    [a, c, d],
+  ];
+}
+
+function cornered(corner: Vec3, next: Vec3, opposite: Vec3, previous: Vec3): ReadonlyArray<Face> {
+  return [
+    [corner, next, previous],
+    [opposite, previous, next],
+  ];
+}
+
+function boxFaces(
+  [x0, y0, z0]: Vec3,
+  [x1, y1, z1]: Vec3,
+  minY: ReadonlyArray<Face>,
+): ReadonlyArray<Face> {
+  return [
+    ...minY,
+    ...rect([x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]),
+    ...rect([x0, y0, z0], [x0, y1, z0], [x0, y1, z1], [x0, y0, z1]),
+    ...rect([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]),
+    ...rect([x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0]),
+    ...rect([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]),
+  ];
+}
+
+function cube(lo: number, hi: number): ReadonlyArray<Face> {
+  return boxFaces(
+    [lo, lo, lo],
+    [hi, hi, hi],
+    rect([lo, lo, lo], [hi, lo, lo], [hi, lo, hi], [lo, lo, hi]),
+  );
+}
+
+function rayPassings(): ReadonlyArray<{
+  readonly label: string;
+  readonly faces: ReadonlyArray<Face>;
+}> {
+  const [dx = 0, dy = 0, dz = 0, ex = 0, ey = 0, ez = 0] = PROBE_RAYS;
+  const v: Vec3 = [ALONG_FIRST_RAY * dx, ALONG_FIRST_RAY * dy, ALONG_FIRST_RAY * dz];
+  const at = (x: number, y: number, z: number): Vec3 => [
+    exactSum(v[0], x),
+    exactSum(v[1], y),
+    exactSum(v[2], z),
+  ];
+  const aside = cube(ASIDE_LO, ASIDE_HI);
+  const corner = [
+    ...cornered(v, at(0, -2, 0), at(0, -2, 1), at(0, 0, 1)),
+    ...cornered(v, at(1, 0, 0), at(1, 0, 1), at(0, 0, 1)),
+    ...cornered(v, at(1, 0, 0), at(1, -2, 0), at(0, -2, 0)),
+    ...rect(at(1, -2, 0), at(1, 0, 0), at(1, 0, 1), at(1, -2, 1)),
+    ...rect(at(0, -2, 0), at(1, -2, 0), at(1, -2, 1), at(0, -2, 1)),
+    ...rect(at(0, -2, 1), at(1, -2, 1), at(1, 0, 1), at(0, 0, 1)),
+  ];
+  const lo = at(-1, 0, -1);
+  const hi = at(1, 0.5, 1);
+  const fan = [-1, 1].flatMap((sx) =>
+    [-1, 1].flatMap((sz) => cornered(v, at(sx, 0, 0), at(sx, 0, sz), at(0, 0, sz))),
+  );
+  const below = at(0, 0, -1);
+  const above = at(0, 0, 1);
+  const halves: ReadonlyArray<Face> = [
+    [below, above, at(-1, 0, -1)],
+    [at(-1, 0, 1), at(-1, 0, -1), above],
+    [below, at(1, 0, -1), above],
+    [at(1, 0, 1), above, at(1, 0, -1)],
+  ];
+  const twice: Vec3 = [2 * v[0], 2 * v[1], 2 * v[2]];
+  const second: Vec3 = [ALONG_FIRST_RAY * ex, ALONG_FIRST_RAY * ey, ALONG_FIRST_RAY * ez];
+  const acrossSecond: Face = [
+    [second[0] - 2, second[1], second[2] - 2],
+    [second[0] + 2, second[1], second[2] - 2],
+    [second[0], second[1], second[2] + 2],
+  ];
+  return [
+    { label: "ray through a convex corner of three triangles", faces: [...corner, ...aside] },
+    {
+      label: "ray into a face through a vertex four triangles share",
+      faces: [...boxFaces(lo, hi, fan), ...aside],
+    },
+    {
+      label: "ray into a face through an edge two triangles share",
+      faces: [...boxFaces(lo, hi, halves), ...aside],
+    },
+    {
+      label: "ray through a lone triangle's edge",
+      faces: [[below, above, at(1, 0, -1)], ...aside],
+    },
+    { label: "ray along a fin's plane", faces: [[v, above, twice], acrossSecond, ...aside] },
+  ];
+}
+
+function rayAims(solid: PartSolid): ReadonlyArray<{ readonly kind: string; readonly at: Vec3 }> {
+  const [dx = 0, dy = 0, dz = 0] = PROBE_RAYS;
+  const box = solid.box;
+  const vertices: Vec3[] = [];
+  const midpoints: Vec3[] = [];
+  const inside = ([x, y, z]: Vec3): boolean =>
+    x - ALONG_FIRST_RAY * dx > (box[0] ?? 0) &&
+    y - ALONG_FIRST_RAY * dy > (box[1] ?? 0) &&
+    z - ALONG_FIRST_RAY * dz > (box[2] ?? 0);
+  for (let t = 0; t < solid.bodyTriangles; t++) {
+    const o = t * SOLID_TRIANGLE_FLOATS;
+    const a: Vec3 = [
+      solid.triangles[o] ?? 0,
+      solid.triangles[o + 1] ?? 0,
+      solid.triangles[o + 2] ?? 0,
+    ];
+    const b: Vec3 = [
+      solid.triangles[o + 3] ?? 0,
+      solid.triangles[o + 4] ?? 0,
+      solid.triangles[o + 5] ?? 0,
+    ];
+    const middle: Vec3 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
+    if (vertices.length < RAY_AIMS_PER_PART && inside(a)) vertices.push(a);
+    if (midpoints.length < RAY_AIMS_PER_PART && inside(middle)) midpoints.push(middle);
+  }
+  return [
+    ...vertices.map((at) => ({ kind: "vertex", at })),
+    ...midpoints.map((at) => ({ kind: "edge midpoint", at })),
+  ];
+}
+
 interface Case {
   readonly label: string;
   readonly a: number;
@@ -218,7 +370,7 @@ function judged(kernel: LayoutKernel, cases: ReadonlyArray<Case>) {
   return { mismatches, crossing, clear: cases.length - crossing };
 }
 
-it("judges real part solids against each other at lattice and turned poses, against themselves coincident and against small boxes in their studs and bounds, and boxes and triangle soups against each other, each pair again from its cache and moved rigidly together, exactly as the TypeScript test does", async () => {
+it("judges real part solids against each other at lattice and turned poses, against themselves coincident, against small boxes in their studs and bounds and along rays through their own vertices and edge midpoints, boxes and triangle soups against each other, and rays through a corner, a fan's vertex, shared and lone edges and along a fin's plane, each pair again from its cache and moved rigidly together, exactly as the TypeScript test does", async () => {
   const [{ solids, parts }, kernel] = await Promise.all([
     realSolids(),
     engineModuleBytes("layout").then((bytes) => layoutKernelOf(new WebAssembly.Module(bytes))),
@@ -328,6 +480,40 @@ it("judges real part solids against each other at lattice and turned poses, agai
       solidB,
       mb,
     });
+  }
+
+  const aim = soupOf([AIM_TRIANGLE], template);
+  for (const { label, faces } of rayPassings()) {
+    cases.push({
+      label,
+      a: synthetic++,
+      solidA: soupOf(faces, template),
+      ma: identity,
+      b: synthetic++,
+      solidB: aim,
+      mb: identity,
+    });
+  }
+  const [dx = 0, dy = 0, dz = 0] = PROBE_RAYS;
+  for (const a of parts) {
+    const solidA = solids.solid(a);
+    for (const { kind, at } of rayAims(solidA)) {
+      const mb = latticePose(
+        0,
+        at[0] - ALONG_FIRST_RAY * dx,
+        at[1] - ALONG_FIRST_RAY * dy,
+        at[2] - ALONG_FIRST_RAY * dz,
+      );
+      cases.push({
+        label: `ray at ${kind} of ${a}`,
+        a,
+        solidA,
+        ma: identity,
+        b: synthetic++,
+        solidB: aim,
+        mb,
+      });
+    }
   }
 
   const { mismatches, crossing, clear } = judged(kernel, cases);
