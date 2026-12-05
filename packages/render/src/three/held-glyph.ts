@@ -104,11 +104,12 @@ const SIDE_ATTRIBUTES = ["sideFrom", "sideTo"] as const;
 const SIDE_FROM = 0;
 const SIDE_TO = 1;
 
-const TONE_INK: Readonly<Record<GhostTone, number>> = {
-  fits: INK_SRGB,
-  mates: INK_SRGB,
-  warns: WARNED_INK_SRGB,
-  refused: REFUSED_SRGB,
+const UNTONED_INK = new Color(INK_SRGB);
+const TONE_INK: Readonly<Record<GhostTone, Color>> = {
+  fits: new Color(INK_SRGB),
+  mates: new Color(INK_SRGB),
+  warns: new Color(WARNED_INK_SRGB),
+  refused: new Color(REFUSED_SRGB),
 };
 
 function markColors(
@@ -437,7 +438,7 @@ export class HeldGlyph {
   }
 
   setTone(tone: GhostTone | null): void {
-    this.ink.value.setHex(tone === null ? INK_SRGB : TONE_INK[tone]);
+    this.ink.value.copy(tone === null ? UNTONED_INK : TONE_INK[tone]);
     this.lduPerPxAndTint.value.y = tone === "refused" ? REFUSED_GLYPH_TINT : 0;
   }
 
