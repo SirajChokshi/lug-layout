@@ -42,6 +42,8 @@ import {
   SCENE_BACKEND,
   INSTANCE_MATRIX_FLOATS,
   SIDE_MARK_PIN,
+  RAY_NDC_X,
+  RAY_NDC_Y,
   type BackendInfo,
   type BufferMemory,
   type ChunkInstances,
@@ -88,6 +90,7 @@ import {
   rot90Sin,
   zeta16,
   zeta16ToStuds,
+  ZETA16_ZERO,
 } from "@brr/math";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
@@ -97,10 +100,12 @@ import type { Decoded } from "@brr/schema/decode";
 import type { PlanArchive } from "@brr/schema/plan";
 import {
   BASE_LAYER_ID,
+  CREDITS_FILE,
   noteShardEntry,
   noteShards,
   shardEntry,
   shardName,
+  worldArchiveFiles,
   worldHeader,
   worldManifest,
   type ConsistRecordV1,
@@ -114,8 +119,10 @@ import {
   type WorldManifestV2,
   type WorldShardV2,
 } from "@brr/schema/world";
+import { STARTER_SHELF_FILE, starterFilePath } from "@brr/schema/starters";
 import {
   WORLD_LOCKS,
+  WORLD_SAVES,
   INDEXED_DB,
   WORLD_REPOSITORY,
   type IWorldLocks,
@@ -128,10 +135,11 @@ import {
 } from "@brr/storage";
 import { readZip } from "@brr/storage/zip";
 import { eventDraft } from "../event/event-details.ts";
-import { WHOLE_PLAN_SELECTION } from "../sheets/sheet-sets.ts";
+import { WHOLE_PLAN_SELECTION, type ISheetSets } from "../sheets/sheet-sets.ts";
 import { MAIN_PLAN_LAYERS } from "../sheets/sheet-sets.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { FOOTPRINT_FLOATS, FRAME_MARGIN } from "../camera/editor-camera.ts";
 import { mainThreadModules } from "../client.module.ts";
 import {
   commandEnabled,
@@ -142,12 +150,13 @@ import {
 } from "../commands/editor-commands.ts";
 import { toolHints } from "../commands/tool-hints.ts";
 import { HOTBAR_SLOTS } from "../commands/hotbar.ts";
-import { modelImportText, replaceOfferText } from "./notices.ts";
+import { modelImportText, modelImportWarns, replaceOfferText } from "./notices.ts";
 import { DEFAULT_NOTE_STYLE } from "../notes/note-edit-session.ts";
 import type {
   FetchFunction,
   ImportResult,
   LayoutPart,
+  PlacedImport,
   PlacementListener,
   RollingDiagnosticsRows,
   StudioSource,
@@ -180,12 +189,17 @@ import {
   SMART_TRACK_STORE,
   SNAP_SHAPES,
   SPARSE_CONNECTOR_FINDER,
+  STARTER_FILES,
+  STARTER_WORLDS,
+  SWITCH_ROUTES,
   TABLE_GROUND,
   TRACK_BRUSH_STORE,
   TRAIN_PLAY,
   WORLD_SESSION,
 } from "../tokens.ts";
 import type { GroundView, ITableGround } from "../ground/table-ground.ts";
+import type { IStarterFiles } from "../starters/starter-files.ts";
+import type { IStarterWorlds } from "../starters/starter-worlds.ts";
 import { MemoryOverrideStore } from "../running-gear/memory-override-store.test-support.ts";
 import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
 import {
@@ -224,7 +238,6 @@ import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
-import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
 import { lineText, placementFeedback } from "./placement-feedback.ts";
 import type { PlacementHover } from "./placement-hover.ts";
@@ -572,8 +585,11 @@ class HeadlessBackend implements ISceneBackend {
     this.markers = markers;
   }
   trackEnds: ReadonlyArray<TrackEndMarker> = [];
+  private heldTrackEnds: ReadonlyArray<TrackEndMarker> | null = null;
   setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void {
-    this.trackEnds = markers;
+    if (markers === this.heldTrackEnds) return;
+    this.heldTrackEnds = markers;
+    this.trackEnds = markers.map((marker) => ({ ...marker }));
   }
   ground: GroundSettings | null = null;
   setGround(ground: GroundSettings | null): void {
@@ -606,6 +622,21 @@ class HeadlessBackend implements ISceneBackend {
     this.aimSlope = slope;
   }
   camera: ViewCamera | null = null;
+  rayThroughNdc(ndc: Float64Array, out: Float64Array): void {
+    const ndcX = ndc[RAY_NDC_X] ?? 0;
+    const ndcY = ndc[RAY_NDC_Y] ?? 0;
+    if (this.camera) {
+      this.camera.rayThrough(ndcX, ndcY, out);
+      return;
+    }
+    const back = this.aimSlope * RAY_HEIGHT_LDU;
+    out[0] = this.aimX + ndcX * this.viewHalfWidthLdu;
+    out[1] = RAY_HEIGHT_LDU;
+    out[2] = this.aimZ - ndcY * NDC_SPAN_LDU + back;
+    out[3] = 0;
+    out[4] = -1;
+    out[5] = -this.aimSlope;
+  }
   rayThrough(ndcX: number, ndcY: number, out: Float64Array): void {
     if (this.camera) {
       this.camera.rayThrough(ndcX, ndcY, out);
@@ -647,6 +678,25 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+type FrameSlot = (callback: FrameRequestCallback) => void;
+
+const frameSlotOfCallback = new WeakMap<FrameRequestCallback, FrameSlot>();
+
+function layoutModuleSettled(editor: IEditor): Promise<void> {
+  return new Promise((resolve) => {
+    const settled = () => editor.snapshot().engine.layout.state !== "loading";
+    if (settled()) {
+      resolve();
+      return;
+    }
+    const unsubscribe = editor.subscribe(() => {
+      if (!settled()) return;
+      unsubscribe();
+      resolve();
+    });
+  });
+}
+
 async function startEditor(
   models: ReadonlyArray<string> | null = [PLACEABLE_SET, STUDLESS_SET],
   fetcher: IAssetFetcher = new BundleDirectoryFetcher(),
@@ -655,8 +705,13 @@ async function startEditor(
 ) {
   const backend = new HeadlessBackend();
   let scheduled: FrameRequestCallback | null = null;
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+  const ownSlot: FrameSlot = (callback) => {
     scheduled = callback;
+  };
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    const slot = frameSlotOfCallback.get(callback) ?? ownSlot;
+    frameSlotOfCallback.set(callback, slot);
+    slot(callback);
     return 1;
   });
   const container = new Container();
@@ -683,6 +738,8 @@ async function startEditor(
       );
   }
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
+  const shippedEngine = { layout: { bytes: await engineModuleBytes("layout") }, compiler: null };
+  container.rebind(ENGINE_MODULE_SOURCES).toConstantValue(shippedEngine);
   rebind(container);
   const editor = container.get(EDITOR);
   const canvas = {
@@ -692,6 +749,7 @@ async function startEditor(
   } as unknown as HTMLCanvasElement;
 
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+  if (container.get(ENGINE_MODULE_SOURCES) === shippedEngine) await layoutModuleSettled(editor);
   const frame = async (): Promise<void> => {
     const callback = scheduled;
     if (!callback) throw new Error("no frame is scheduled");
@@ -840,6 +898,26 @@ it("reaches ready while the layout module's fetch never answers, shows the modul
     expect.objectContaining({ state: "loaded", protocol: LAYOUT_PROTOCOL }),
   );
   expect(editor.snapshot().status).toBe("ready");
+}, 120_000);
+
+it("says track snapping is off while a track piece is held, when the layout module fails to load", async () => {
+  const notAModule = Uint8Array.of(0, 0x61, 0x73, 0x6d, 0xff, 0xff, 0xff, 0xff);
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) =>
+    bound
+      .rebind(ENGINE_MODULE_SOURCES)
+      .toConstantValue({ layout: { bytes: notAModule }, compiler: null }),
+  );
+  await layoutModuleSettled(editor);
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:74747`);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  const { tone, detail } = toolHints(editor.snapshot());
+
+  expect({ layout: editor.snapshot().engine.layout.state, tone, detail }).toEqual({
+    layout: "failed",
+    tone: "caution",
+    detail: "Track snapping is off: the layout engine didn't load",
+  });
 }, 120_000);
 
 it("a failure after the editor is ready says it stopped and to reload, not that it couldn't start", async () => {
@@ -1000,6 +1078,149 @@ it("a piece of another system is held and laid without changing the system the t
     tool: PLASTIC_TRACK,
   });
 }, 120_000);
+
+it("turns a held 9V switch onto a laid curve's 22.5 degree open end by whichever of its ends is nearest, R moves another of its ends onto that open end, it lets go out of reach, and a click lays it joined", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const bundle = await container
+    .get(PART_BUNDLE_LOADER)
+    .load("standard", (part) => part.role === "track");
+  const switchEnds =
+    bundle.trackCatalog.pieces.find((piece) => piece.id === "ldraw:75541-f1")?.connectors ?? [];
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:74747`);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const curveEnd = editor.dump().trackEnds.find((end) => end.heading === 1);
+  if (!curveEnd || switchEnds.length !== 3) throw new Error("no curve end at 22.5 degrees");
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:75541-f1`);
+  const heldWithEndBeside = (connector: number) => {
+    const local = zeta16ToStuds(switchEnds[connector]?.pose.position ?? ZETA16_ZERO);
+    backend.aim(
+      nearestStud(curveEnd.xLdu - local.x * STUD_LDU),
+      nearestStud(curveEnd.zLdu - local.z * STUD_LDU),
+    );
+    editor.pointerMove(0, 0);
+    return heldSnap(editor);
+  };
+
+  const byEnd = [0, 1, 2].map(heldWithEndBeside);
+  editor.rotate(0);
+  const turned = heldSnap(editor);
+  editor.rotate(0);
+  const turnedAgain = heldSnap(editor);
+  backend.aim(nearestStud(curveEnd.xLdu) - 1200, nearestStud(curveEnd.zLdu) - 1200);
+  editor.pointerMove(0, 0);
+  const away = heldSnap(editor);
+  heldWithEndBeside(2);
+  editor.click(0, 0, 1);
+  const laidSwitch = editor.dump().laidTrack.find((piece) => piece.ref === "ldraw:75541-f1");
+
+  expect({ byEnd, turned, turnedAgain, away }).toEqual({
+    byEnd: [
+      { snapped: true, connector: 0 },
+      { snapped: true, connector: 1 },
+      { snapped: true, connector: 2 },
+    ],
+    turned: { snapped: true, connector: 0 },
+    turnedAgain: { snapped: true, connector: 1 },
+    away: { snapped: false, connector: 0 },
+  });
+  expect({ heading: laidSwitch?.heading, joins: editor.snapshot().track?.joins }).toEqual({
+    heading: (curveEnd.heading + 8 - (switchEnds[2]?.pose.heading ?? 0) + 16) % 16,
+    joins: 1,
+  });
+}, 120_000);
+
+it("turns my own track module held a quarter turn off onto the laid 9V end one of its ends reaches, places it there joined, and leaves it turned at the cursor out of reach", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const module = await milsModule(editor, MY_FIXED_TRACK_MODULE);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [0, CHAIN_ROW_Z], [1280, CHAIN_ROW_Z]);
+  await chosen(editor, module);
+  editor.rotate(0);
+  const heldAt = async (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    const placement = (await settledHover(editor, frame))?.placement;
+    return {
+      at: [placement?.pose.x, placement?.pose.z],
+      rot: placement?.pose.rot,
+      trackJoins: placement?.trackJoins,
+      hint: toolHints(editor.snapshot()).detail,
+    };
+  };
+
+  const oneEndTwoStudsOff = await heldAt(1280, CHAIN_ROW_Z - 280);
+  const outOfReach = await heldAt(3840, CHAIN_ROW_Z - 280);
+  await heldAt(1280, CHAIN_ROW_Z - 280);
+  editor.click(0, 0, 1);
+  const { refs, placements } = editor.dump();
+  const placed = placements.refId.flatMap((ref, i) =>
+    refs[ref] === module ? [[placements.x[i], placements.z[i], placements.rot[i]]] : [],
+  );
+
+  expect({
+    oneEndTwoStudsOff,
+    outOfReach: {
+      rot: outOfReach.rot,
+      trackJoins: outOfReach.trackJoins,
+      hint: outOfReach.hint,
+    },
+    placed,
+  }).toEqual({
+    oneEndTwoStudsOff: {
+      at: [1600, CHAIN_ROW_Z],
+      rot: 0,
+      trackJoins: 1,
+      hint: expect.stringMatching(/^Magnetic · 0° · /u),
+    },
+    outOfReach: { rot: 1, trackJoins: 0, hint: expect.stringMatching(/^Magnetic · 90° · /u) },
+    placed: [[1600, CHAIN_ROW_Z, 0]],
+  });
+}, 120_000);
+
+it("keeps my own plastic run where it's held beside a laid 9V run when its only join would turn it half way round onto ground it doesn't cover, and places it there with all four ends open", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const run = await importUserFile(
+    editor,
+    MY_PLASTIC_RUN,
+    usersBricks(MY_PLASTIC_RUN, [
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+    ]),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [400, -160], [-240, -160]);
+  const west = editor.dump().trackEnds.find((end) => end.heading === 8);
+  if (!west) throw new Error("the laid run has no west end");
+  const cursor = [nearestStud(west.xLdu) + 240, nearestStud(west.zLdu) + 160] as const;
+  await chosen(editor, run);
+  backend.aim(...cursor);
+  editor.pointerMove(0, 0);
+  const placement = (await settledHover(editor, frame))?.placement;
+  const held = {
+    at: [placement?.pose.x, placement?.pose.z],
+    rot: placement?.pose.rot,
+    trackJoins: placement?.trackJoins,
+    hint: toolHints(editor.snapshot()).detail,
+  };
+  editor.click(0, 0, 1);
+
+  expect({ held, openEnds: editor.dump().trackEnds.length }).toEqual({
+    held: {
+      at: [...cursor],
+      rot: 0,
+      trackJoins: 0,
+      hint: expect.stringMatching(/^Magnetic · 0° · /u),
+    },
+    openEnds: 4,
+  });
+}, 120_000);
+
+function heldSnap(editor: IEditor): { readonly snapped: boolean; readonly connector: number } {
+  const held = editor.snapshot().track?.held;
+  return { snapped: held?.snapped ?? false, connector: held?.connector ?? -1 };
+}
 
 it("draws an oval of 6-wide plastic track with the RC / Powered Up brush picked on the track tool, every end joined exactly, with no unverified poses in the plan, and lays 9V again once the 9V brush is picked", async () => {
   const { editor, backend, container } = await startEditor([]);
@@ -1222,6 +1443,93 @@ function standingLeg(container: Container): string {
     play.pieces[play.layout.piece(placement)]?.routes[graph.edgeRoute[train.head.edge] ?? 0];
   return route?.segments.every((segment) => segment.kind === "straight") ? "straight" : "branching";
 }
+
+const SAME_SPOT_LDU = 1e-6;
+
+interface GroundSpot {
+  readonly xLdu: number;
+  readonly zLdu: number;
+}
+
+function legsMarked(
+  container: Container,
+  points: GroundSpot,
+  branch: GroundSpot,
+  straight: GroundSpot,
+) {
+  const rails = container.get(RAIL_YARD).rails();
+  if (!rails) throw new Error("no track to mark");
+  const xyz = rails.switchLegs().points;
+  const at = (point: GroundSpot, p: number): boolean =>
+    Math.abs((xyz[p * 3] ?? NaN) - point.xLdu) < SAME_SPOT_LDU &&
+    Math.abs((xyz[p * 3 + 2] ?? NaN) - point.zLdu) < SAME_SPOT_LDU;
+  return container
+    .get(SWITCH_ROUTES)
+    .view()
+    .legs.map((leg) => {
+      const last = leg.first + leg.count - 1;
+      return {
+        from: at(points, leg.first) ? "points" : "elsewhere",
+        to: at(branch, last) ? "branch" : at(straight, last) ? "straight" : "elsewhere",
+        set: leg.set,
+      };
+    })
+    .toSorted((a, b) => a.to.localeCompare(b.to));
+}
+
+it("marks a switch's legs along their own routes, from the points to each leg's far end, with the leg trains take set: as laid, after a Build throw, after a Play throw, and after Play again", async () => {
+  const sim = new InThreadSim();
+  const { editor, backend, container, catalog } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(SIM_CLIENT).toConstantValue(sim),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-48 * STUD, 0], [0, 0]);
+  editor.dropTrackEnd();
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await placer(editor, backend)(LOCOMOTIVE, -30 * STUD, 0);
+  editor.chooseItem(null);
+  const unsubscribe = container.get(SWITCH_ROUTES).subscribe(() => {});
+  const { points, branch, straight } = switchLegEnds(editor);
+  const marked = () => legsMarked(container, points, branch, straight);
+  const play = container.get(TRAIN_PLAY);
+
+  const asLaid = marked();
+  const lever = editor.snapshot().track?.switches[0];
+  if (!lever) throw new Error("the laid switch has no lever");
+  throwSwitchAt(editor, backend, lever.xLdu, lever.zLdu);
+  editor.chooseItem(null);
+  const thrownInBuild = marked();
+  await play.start();
+  play.throwSwitch(0);
+  await vi.waitFor(() => expect(play.snapshot().switches[0]?.diverging).toBe(false));
+  const thrownInPlay = marked();
+  play.stop();
+  const afterPlay = marked();
+  unsubscribe();
+
+  const straightSet = [
+    { from: "points", to: "branch", set: false },
+    { from: "points", to: "straight", set: true },
+  ];
+  const branchSet = [
+    { from: "points", to: "branch", set: true },
+    { from: "points", to: "straight", set: false },
+  ];
+  expect({ asLaid, thrownInBuild, thrownInPlay, afterPlay }).toEqual({
+    asLaid: straightSet,
+    thrownInBuild: branchSet,
+    thrownInPlay: straightSet,
+    afterPlay: branchSet,
+  });
+}, 120_000);
 
 it("sets a train held where both legs of a switch still reach under the cursor, as just past its points, on the leg its lever is set to, and elsewhere on the leg nearer the cursor", async () => {
   const { editor, backend, container, catalog } = await startEditor([LOCOMOTIVE.slice(4)]);
@@ -1658,8 +1966,9 @@ async function saveShiftedPivot(gear: IRunningGear, model: string): Promise<stri
 
 const SWITCH_IN_OVAL_X = 0;
 const HOLD_TICKS = 60 * 60;
+const LEAVING_DIRECTION = 1;
 
-it("names the train that holds another at a switch: the held train's readout and a lever under the hold each say which train", async () => {
+it("names the train that holds another at a switch: the held train's readout and a lever under the hold each say which train, and the lever stays marked refused until that train has left it", async () => {
   const sim = new InThreadSim();
   const { editor, backend, container, catalog } = await startEditor(
     [LOCOMOTIVE.slice(4)],
@@ -1709,9 +2018,20 @@ it("names the train that holds another at a switch: the held train's readout and
   play.throwSwitch(0);
   await vi.waitFor(() => expect(play.snapshot().notice).not.toBeNull());
   const { notice, switches } = play.snapshot();
+  const onTheSwitch = labels.indexOf("my-container-and-tank-wagons.ldr");
+  play.drive(0);
+  play.chooseDriven(onTheSwitch);
+  play.drive(LEAVING_DIRECTION * TRAIN_SPEED_LDU_PER_S);
+  sim.advance(HOLD_TICKS);
+  play.chooseDriven(onTheSwitch);
+  const left = play.snapshot().switches[0];
   play.stop();
 
   expect(labels.toSorted()).toEqual([LOCOMOTIVE_NAME, "my-container-and-tank-wagons.ldr"]);
+  expect([switches[0], left].map((view) => [view?.lockedBy, view?.refused])).toEqual([
+    ["my-container-and-tank-wagons.ldr", true],
+    [null, false],
+  ]);
   expect({
     readout: [held.speedLduPerS, held.targetLduPerS, held.heldBy],
     trains: held.trains.map((train) => [train.label, train.speedLduPerS, train.heldBy]),
@@ -3284,6 +3604,8 @@ describe("kits", () => {
 
 const MODULE_FILE = "my-module.ldr";
 const SHED_FILE = "my-shed.ldr";
+const PIN_FILE = "my-pin.ldr";
+const MY_RED_PIN = "1 4 0 0 0 1 0 0 0 1 0 0 0 1 2780.dat\n";
 const BRICK_SOUTH = "1 4 0 0 -20 1 0 0 0 1 0 0 0 1 3001.dat";
 const BRICK_NORTH = "1 4 0 0 20 1 0 0 0 1 0 0 0 1 3001.dat";
 const BRICK_ON_SOUTH = "1 14 0 -24 -20 1 0 0 0 1 0 0 0 1 3001.dat";
@@ -3307,13 +3629,15 @@ function startModuleEditor() {
     const loader = bound.get(PART_BUNDLE_LOADER);
     bound
       .rebind(MODEL_IMPORTER)
-      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+      .toConstantValue(
+        new CrashingImporter(new InThreadModelImporter(loader, servedConnectors(loader))),
+      );
     bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
   });
 }
 
 describe("replacing an updated module", () => {
-  it("offers to replace the placed copies of a newly imported file with the same name and author, never another author's file of that name, replaces each copy the new file can stand in at its pose as one undo step, keeps and names a copy whose rider it would leave floating or overlap, and says when no author is stated", async () => {
+  it("offers to replace the placed copies of a newly imported file with the same name and author, never another author's file of that name, replaces each copy the new file can stand in at its pose as one undo step, keeps and names a copy whose rider it would leave floating, even a rider bridging it to a copy it doesn't touch, or overlap, and says when no author is stated", async () => {
     const { editor, backend, catalog } = await startModuleEditor();
     await loadCatalogItem(catalog, HELD_BRICK);
     const old = await importUserFile(
@@ -3335,10 +3659,15 @@ describe("replacing an updated module", () => {
     await place(BASEPLATE, 0, 1280);
     for (const x of [0, 400, 800]) await place(old, x, 0);
     await place(old, 0, 1280);
+    editor.setPlacementMode("precise");
+    for (const x of [1600, 1680, 2400, 2520]) await place(old, x, 640);
+    editor.setPlacementMode("assist");
     await place(bobs, 1200, 0);
     await place(shed, 1600, 0);
     await place(HELD_BRICK, 400, -20);
     await place(HELD_BRICK, 800, 20);
+    await place(HELD_BRICK, 1640, 620);
+    await place(HELD_BRICK, 2460, 620);
     editor.chooseItem(null);
     const before = posesOf(editor);
     const depth = editor.snapshot().history.undoDepth;
@@ -3349,8 +3678,10 @@ describe("replacing an updated module", () => {
       membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_ON_SOUTH, PLATE_NORTH]),
     );
     const offered = editor.snapshot().modelImport?.replaces;
+    const heldBefore = editor.snapshot().activeItem;
     editor.replacePlacedCopies(updated, 0);
     const outcome = editor.snapshot().modelImport;
+    const heldAfter = editor.snapshot().activeItem;
     const replaced = posesOf(editor);
     const history = editor.snapshot().history;
     editor.undo(0);
@@ -3365,38 +3696,199 @@ describe("replacing an updated module", () => {
     const shedOffer = editor.snapshot().modelImport?.replaces;
 
     const swapped = (pose: string) =>
-      [`${old} 0,0 `, `${old} 0,1280 `].some((copy) => pose.startsWith(copy))
+      [`${old} 0,0 `, `${old} 0,1280 `, `${old} 1600,640 `, `${old} 2400,640 `].some((copy) =>
+        pose.startsWith(copy),
+      )
         ? pose.replace(old, updated)
         : pose;
-    expect(offered).toEqual({ name: MODULE_FILE, copies: 4, authorStated: true });
+    expect(offered).toEqual({ name: MODULE_FILE, copies: 8, authorStated: true });
     expect(outcome?.replaces).toBeUndefined();
+    const floating = expect.stringMatching(
+      /rests on it or connects through it, and the new .* wouldn't hold/u,
+    );
     expect(outcome?.replaced).toEqual({
       name: MODULE_FILE,
-      replaced: 2,
+      replaced: 4,
       kept: [
-        {
-          label: MODULE_FILE,
-          x: 400,
-          z: 0,
-          reason: expect.stringMatching(
-            /rests on it or connects through it, and the new .* wouldn't hold/u,
-          ),
-        },
+        { label: MODULE_FILE, x: 400, z: 0, reason: floating },
         { label: MODULE_FILE, x: 800, z: 0, reason: expect.stringContaining("overlap") },
+        { label: MODULE_FILE, x: 1680, z: 640, reason: floating },
+        { label: MODULE_FILE, x: 2520, z: 640, reason: floating },
       ],
     });
+    expect({ heldBefore, heldAfter }).toEqual({ heldBefore: updated, heldAfter: null });
     expect(outcome && modelImportText(outcome)).toContain(
-      `Replaced 2 placed copies of ${MODULE_FILE}. Left 2 as they were: ${MODULE_FILE} at x 400, z 0: `,
+      `Replaced 4 placed copies of ${MODULE_FILE} with the updated file, listed as ${MODULE_FILE} (3) · Alice Example. Left 4 as they were: ${MODULE_FILE} at x 400, z 0: `,
     );
     expect(replaced).toEqual(before.map(swapped).toSorted());
     expect({ label: history.undoLabel, depth: history.undoDepth }).toEqual({
-      label: "replace 2 placed copies",
+      label: "replace 4 placed copies",
       depth: depth + 1,
     });
     expect({ undone, redone }).toEqual({ undone: before, redone: replaced });
     expect(shedOffer && replaceOfferText(shedOffer)).toBe(
       `Replace 1 placed copy of ${SHED_FILE} (author not stated)`,
     );
+  }, 240_000);
+
+  it("never keeps a copy for the old version of a copy already replaced, which would lose its last mate only because the copy it hangs from is being replaced too", async () => {
+    const { editor, backend } = await startModuleEditor();
+    const pillars = await importUserFile(
+      editor,
+      "my-pillars.ldr",
+      usersBricks(
+        "my-pillars.ldr",
+        [-80, 80].flatMap((x) =>
+          [0, 1, 2, 3].map((level) => `1 4 ${x} ${-24 * level} 0 0 0 1 0 1 0 -1 0 0 3001.dat`),
+        ),
+      ),
+    );
+    const prop = await importUserFile(
+      editor,
+      "my-prop.ldr",
+      usersBricks(
+        "my-prop.ldr",
+        [0, 1, 2].map((level) => `1 4 0 ${-24 * level} 0 1 0 0 0 1 0 0 0 1 3001.dat`),
+      ),
+    );
+    const old = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+    );
+    const place = placer(editor, backend);
+    editor.setPlacementMode("precise");
+    await place(pillars, 1660, 640);
+    await place(prop, 1840, 640);
+    for (const x of [1820, 1760, 1600]) await place(old, x, 640);
+    editor.chooseItem(null);
+    selectAt(editor, backend, 1870, 640);
+    editor.deleteSelection(0);
+    const before = posesOf(editor);
+
+    const updated = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", ["1 4 -20 0 0 1 0 0 0 1 0 0 0 1 3003.dat"]),
+    );
+    editor.replacePlacedCopies(updated, 0);
+
+    expect(before).toEqual(
+      [
+        `${old} 1600,640 y12`,
+        `${old} 1760,640 y12`,
+        `${old} 1820,640 y9`,
+        `${pillars} 1660,640 y0`,
+      ].toSorted(),
+    );
+    expect(editor.snapshot().modelImport?.replaced).toEqual({
+      name: MODULE_FILE,
+      replaced: 3,
+      kept: [],
+    });
+    expect(posesOf(editor)).toEqual(
+      [
+        `${pillars} 1660,640 y0`,
+        `${updated} 1580,640 y12`,
+        `${updated} 1740,640 y12`,
+        `${updated} 1800,640 y9`,
+      ].toSorted(),
+    );
+  }, 240_000);
+
+  it("keeps the stud check's failure in the import's line when its placed copies were replaced while the studs were still being checked", async () => {
+    const { editor, backend, container } = await startModuleEditor();
+    const importer = container.get(MODEL_IMPORTER);
+    if (!(importer instanceof CrashingImporter))
+      throw new Error("the crashing importer isn't bound");
+    const old = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]),
+    );
+    const place = placer(editor, backend);
+    for (const x of [0, 400]) await place(old, x, 0);
+    importer.hangAfterPlacing();
+    expect(
+      await editor.importModelFile({
+        name: MODULE_FILE,
+        bytes: membersModule(MODULE_FILE, "Alice Example", [
+          BRICK_SOUTH,
+          BRICK_NORTH,
+          BRICK_ON_SOUTH,
+        ]),
+      }),
+    ).toBe(true);
+    const checking = editor.snapshot().modelImport;
+    editor.replacePlacedCopies(checking?.item ?? "", 0);
+    const accepted = editor.snapshot().modelImport;
+    importer.crash();
+    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+    const failed = editor.snapshot().modelImport;
+
+    const replacedLine = `Replaced 2 placed copies of ${MODULE_FILE} with the updated file, listed as ${MODULE_FILE} (2) · Alice Example.`;
+    expect({ status: checking?.status, offered: checking?.replaces?.copies }).toEqual({
+      status: "checking",
+      offered: 2,
+    });
+    expect(accepted?.replaced).toEqual({ name: MODULE_FILE, replaced: 2, kept: [] });
+    expect({
+      checking: accepted && modelImportText(accepted),
+      failed: failed && modelImportText(failed),
+      warns: failed && modelImportWarns(failed),
+    }).toEqual({
+      checking: `${MODULE_FILE} added, checking studs. ${replacedLine}`,
+      failed: `${MODULE_FILE} added, stud check failed: ${WORKER_CRASH}. ${replacedLine}`,
+      warns: true,
+    });
+  }, 240_000);
+
+  it("lets go of the imported file's seating copy, which the editor held in its place over a builder's own post, when its placed copies are replaced", async () => {
+    const { editor, backend } = await startModuleEditor();
+    const encoder = new TextEncoder();
+    const post = await importUserFile(
+      editor,
+      "my-technic-post.ldr",
+      encoder.encode(MY_TECHNIC_POST),
+    );
+    const pin = await importUserFile(editor, PIN_FILE, encoder.encode(MY_PIN));
+    const place = placer(editor, backend);
+    await place(post, 0, 0);
+    await place(pin, 800, 0);
+    selectAt(editor, backend, 0, 0);
+    const box = selectedBox(editor);
+
+    const updated = await importUserFile(editor, PIN_FILE, encoder.encode(MY_RED_PIN));
+    const offered = editor.snapshot().modelImport?.replaces;
+    await chosen(editor, updated);
+    for (
+      let press = 0;
+      press < QUARTER_TURN_STEPS && editor.snapshot().ghostRot !== HALF_TURN;
+      press++
+    ) {
+      editor.rotate(0, 1);
+    }
+    backend.aim(box.maxX, (box.minZ + box.maxZ) / 2);
+    editor.pointerMove(0, 0);
+    await vi.waitFor(() => expect(editor.snapshot().activeItem).not.toBe(updated), {
+      timeout: 60_000,
+    });
+    await settledChoice(editor);
+    const seatingCopy = editor.snapshot().activeItem;
+    editor.replacePlacedCopies(updated, 0);
+
+    expect(offered).toEqual({ name: PIN_FILE, copies: 1, authorStated: false });
+    expect(seatingCopy).toMatch(/^import:/u);
+    expect(seatingCopy).not.toBe(updated);
+    expect(editor.snapshot().modelImport?.replaced).toEqual({
+      name: PIN_FILE,
+      replaced: 1,
+      kept: [],
+    });
+    expect({
+      held: editor.snapshot().activeItem,
+      pending: editor.snapshot().pendingItem,
+    }).toEqual({ held: null, pending: null });
   }, 240_000);
 });
 
@@ -3527,9 +4019,6 @@ async function checkedPlan(plans: IPlanService) {
 
 const EMPTY_WORLD_STAGE = { minX: -CHUNK_LDU, minZ: -CHUNK_LDU, maxX: CHUNK_LDU, maxZ: CHUNK_LDU };
 const STAGE_BORDER_LDU = 8 * STUD;
-const STILL_HOVER_WINDOWS = 5;
-const STILL_HOVER_WINDOW_MOVES = 4000;
-const STILL_HOVER_WARM_MOVES = 4000;
 
 interface FlatRect {
   readonly minX: number;
@@ -3585,18 +4074,6 @@ async function editorWithUsersBaseplate(stageless = false) {
     userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
   );
   return { ...started, baseplate, plans: started.container.get(PLAN_SERVICE) };
-}
-
-async function editorHoldingUsersBrick(stageless: boolean) {
-  const started = await editorWithUsersBaseplate(stageless);
-  await placer(started.editor, started.backend)(started.baseplate, 0, 0);
-  const brick = await importUserFile(
-    started.editor,
-    "my-brick.ldr",
-    usersBricks("my-brick.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
-  );
-  await chosen(started.editor, brick);
-  return started;
 }
 
 async function reopenedHere(editor: IEditor): Promise<void> {
@@ -3670,43 +4147,6 @@ describe("display stage", () => {
     });
     expect(top.surface.minX).toBeLessThan(-480);
     expect(top.surface.maxZ).toBeGreaterThan(480);
-  }, 240_000);
-
-  it("adds no bytes to pointer moves that leave a held model's hover unchanged by reading the stage, on it or past its edge: a user's own brick held where the stage is, against the same hover with no stage to read", async () => {
-    const staged = await editorHoldingUsersBrick(false);
-    const stageless = await editorHoldingUsersBrick(true);
-    const heldStillAt = async (x: number, z: number) => {
-      const windowBytes = new Map([
-        [staged, [] as number[]],
-        [stageless, [] as number[]],
-      ]);
-      for (let w = 0; w < STILL_HOVER_WINDOWS; w++) {
-        for (const { editor, backend, frame } of [stageless, staged]) {
-          await settledAt(editor, backend, frame, x, z);
-          for (let m = 0; m < STILL_HOVER_WARM_MOVES; m++) editor.pointerMove(0, 0);
-          windowBytes.get(editor === staged.editor ? staged : stageless)?.push(
-            youngAllocatedBy(() => {
-              for (let m = 0; m < STILL_HOVER_WINDOW_MOVES; m++) editor.pointerMove(0, 0);
-            }).bytes,
-          );
-        }
-      }
-      const median = (held: typeof staged) =>
-        (windowBytes.get(held) ?? []).toSorted((a, b) => a - b)[
-          Math.floor(STILL_HOVER_WINDOWS / 2)
-        ] ?? 0;
-      return {
-        pastStage: staged.editor.snapshot().hover?.pastStage,
-        bytesPerMoveApart: Math.abs(
-          Math.round((median(staged) - median(stageless)) / STILL_HOVER_WINDOW_MOVES),
-        ),
-      };
-    };
-
-    expect({ onStage: await heldStillAt(400, 0), pastEdge: await heldStillAt(1400, 0) }).toEqual({
-      onStage: { pastStage: false, bytesPerMoveApart: 0 },
-      pastEdge: { pastStage: true, bytesPerMoveApart: 0 },
-    });
   }, 240_000);
 
   it("says a user's own model held past the stage's edge is past it in the placement chip and the tool HUD's spoken verdict, never in the HUD's detail line, while one held on the stage says nothing, and placing it there grows the stage to take it", async () => {
@@ -5055,8 +5495,8 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     return this.planArchives().readPlanArchive(bytes);
   }
 
-  async putImportedFile(file: LibraryImport): Promise<void> {
-    this.imports.set(file.sha256, file);
+  async putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void> {
+    for (const file of files) this.imports.set(file.sha256, file);
   }
 
   async importedFile(sha256: string): Promise<StoredImport | undefined> {
@@ -5069,7 +5509,7 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
 }
 
 class FileRefusingRepository extends MemoryRepository {
-  override async putImportedFile(): Promise<void> {
+  override async putImportedFiles(): Promise<void> {
     throw new DOMException("", "QuotaExceededError");
   }
 }
@@ -7051,21 +7491,146 @@ it("frames the active plan's room with the placements on Fit all in Plan mode, a
   });
   await placer(editor, backend)(BASEPLATE, 320, 320);
   editor.chooseItem(null);
-  const fitted = (fitsPlan: boolean) => {
+  const room = { minX: 0, minZ: 0, maxX: lduFromMm(9000), maxZ: lduFromMm(7000) };
+  const roomCorners: ReadonlyArray<readonly [number, number]> = [
+    [room.minX, room.minZ],
+    [room.maxX, room.minZ],
+    [room.maxX, room.maxZ],
+    [room.minX, room.maxZ],
+  ];
+  const baseplateCorners: ReadonlyArray<readonly [number, number]> = [
+    [0, 0],
+    [640, 0],
+    [640, 640],
+    [0, 640],
+  ];
+  const footprint = new Float64Array(FOOTPRINT_FLOATS);
+  const footprintCorners = FOOTPRINT_FLOATS / 2 - 1;
+  const inView = ([x, z]: readonly [number, number]): boolean => {
+    for (let i = 0; i < footprintCorners; i++) {
+      const ax = footprint[2 * i] ?? 0;
+      const az = footprint[2 * i + 1] ?? 0;
+      const bx = footprint[(2 * i + 2) % (2 * footprintCorners)] ?? 0;
+      const bz = footprint[(2 * i + 3) % (2 * footprintCorners)] ?? 0;
+      if ((bx - ax) * (z - az) - (bz - az) * (x - ax) >= 0) return false;
+    }
+    return true;
+  };
+  const viewExtent = (axis: 0 | 1): number => {
+    const along = Array.from({ length: footprintCorners }, (_, i) => footprint[2 * i + axis] ?? 0);
+    return Math.max(...along) - Math.min(...along);
+  };
+  const fitAll = (mode: "orbit" | "plan", fitsPlan: boolean) => {
+    camera.setMode(mode);
     camera.setFitsPlan(fitsPlan);
     camera.fitAll();
     camera.frame(0);
     camera.frame(1000);
-    return camera.target();
+    camera.viewFootprint(footprint);
   };
-  const room = { x: lduFromMm(9000) / 2, z: lduFromMm(7000) / 2 };
+  const fittedInBuild = () => {
+    fitAll("orbit", false);
+    return {
+      baseplateInView: baseplateCorners.every(inView),
+      roomCornersBeyondItInView: roomCorners.slice(1).filter(inView).length,
+    };
+  };
+  const build = fittedInBuild();
+  fitAll("orbit", true);
+  const planIn3d = { roomInView: roomCorners.every(inView) };
+  fitAll("plan", true);
+  const plan = {
+    target: camera.target(),
+    roomInView: roomCorners.every(inView),
+    fill: Math.max(
+      (room.maxX - room.minX) / viewExtent(0),
+      (room.maxZ - room.minZ) / viewExtent(1),
+    ),
+  };
+  const buildAgain = fittedInBuild();
 
-  expect({ build: fitted(false), plan: fitted(true), buildAgain: fitted(false) }).toEqual({
-    build: { x: 320, z: 320 },
-    plan: room,
-    buildAgain: { x: 320, z: 320 },
+  expect({
+    build,
+    planIn3d,
+    plan: { target: plan.target, roomInView: plan.roomInView },
+    buildAgain,
+  }).toEqual({
+    build: { baseplateInView: true, roomCornersBeyondItInView: 0 },
+    planIn3d: { roomInView: true },
+    plan: { target: { x: room.maxX / 2, z: room.maxZ / 2 }, roomInView: true },
+    buildAgain: { baseplateInView: true, roomCornersBeyondItInView: 0 },
   });
+  expect(plan.fill).toBeCloseTo(1 / FRAME_MARGIN, 9);
 }, 120_000);
+
+it("tells Follow the user took the view for Frame selection, Go to and View plan, but not for Fit all or when Follow itself moves the camera", async () => {
+  const { editor, container } = await startEditor([]);
+  const camera = container.get(EDITOR_CAMERA);
+  const hall = container.get(PLAN_SERVICE).createPlan({
+    name: "Hall",
+    roomWidthMm: 9000,
+    roomDepthMm: 7000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  let framings = 0;
+  camera.subscribeFraming(() => framings++);
+  const takesTheView = (move: () => void): boolean => {
+    const before = framings;
+    move();
+    return framings > before;
+  };
+
+  expect({
+    fitAll: takesTheView(() => camera.fitAll()),
+    frameSelection: takesTheView(() =>
+      camera.focus({ minX: 0, minY: 0, minZ: 0, maxX: 640, maxY: 8, maxZ: 640 }),
+    ),
+    goTo: takesTheView(() => editor.goTo(1200, 800)),
+    viewPlan: takesTheView(() => camera.viewPlan(hall)),
+    follow: takesTheView(() => camera.lookAt(400, 400, false)),
+  }).toEqual({
+    fitAll: false,
+    frameSelection: true,
+    goTo: true,
+    viewPlan: true,
+    follow: false,
+  });
+});
+
+it("leaves Play's snapshot alone when Follow is set to what it already is, so releasing it again on every minimap move doesn't re-render the editor", async () => {
+  const { container } = await startEditor([]);
+  const camera = container.get(EDITOR_CAMERA);
+  const play = container.get(TRAIN_PLAY);
+  let snapshots = 0;
+  play.subscribe(() => snapshots++);
+  const follower = (x: number, z: number): void => camera.lookAt(x, z, false);
+  const another = (x: number, z: number): void => camera.lookAt(x, z, false);
+  const newSnapshots = (step: () => void): { notified: number; replaced: boolean } => {
+    const before = { count: snapshots, snapshot: play.snapshot() };
+    step();
+    return { notified: snapshots - before.count, replaced: play.snapshot() !== before.snapshot };
+  };
+  const unchanged = { notified: 0, replaced: false };
+  const changed = { notified: 1, replaced: true };
+
+  expect({
+    releaseWhileReleased: newSnapshots(() => play.follow(null)),
+    follow: newSnapshots(() => play.follow(follower)),
+    followTheSameAgain: newSnapshots(() => play.follow(follower)),
+    followAnother: newSnapshots(() => play.follow(another)),
+    release: newSnapshots(() => play.follow(null)),
+    releaseAgain: newSnapshots(() => play.follow(null)),
+  }).toEqual({
+    releaseWhileReleased: unchanged,
+    follow: changed,
+    followTheSameAgain: unchanged,
+    followAnother: unchanged,
+    release: changed,
+    releaseAgain: unchanged,
+  });
+  expect(play.snapshot().following).toBe(false);
+});
 
 it("lays each piece added to an open end, and the join that closes the loop, as one undo step each", async () => {
   const { editor, backend, container } = await startEditor([]);
@@ -8072,6 +8637,272 @@ it("still lists a user's off-lattice parts in the Import report when the model's
   });
 }, 120_000);
 
+function startEditorImportingInThread() {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(
+        new InThreadModelImporter(
+          bound.get(PART_BUNDLE_LOADER),
+          servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+        ),
+      );
+  });
+}
+
+function offLatticeShown(editor: IEditor) {
+  return editor.snapshot().modelImport?.offLattice.map(({ part, at }) => ({
+    part,
+    at: at.map((ldu) => Number(ldu.toFixed(4))),
+  }));
+}
+
+const RAISED_AT = [
+  [-120, -20],
+  [-40, -20],
+  [40, -20],
+  [120, -20],
+  [-120, 20],
+  [-40, 20],
+  [40, 20],
+  [120, 20],
+] as const;
+const RAISED_Y = -30.6667;
+const BRICKS_OVER_A_PLATE_Y = -24.6667;
+
+it.each([
+  [
+    "my-track-container.ldr",
+    "1 7 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    RAISED_AT.map(([x, z]) => [x, RAISED_Y, z] as const),
+  ],
+  [
+    "my-plate-under-bricks.ldr",
+    "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat",
+    [
+      [0, BRICKS_OVER_A_PLATE_Y, 0],
+      [0, BRICKS_OVER_A_PLATE_Y, 40],
+    ] as const,
+  ],
+] as const)(
+  "rests a user's %s by the grid offset of what it stands on, though the bricks above it carry more studs at another offset",
+  async (name, footing, bricks) => {
+    const { editor, backend, frame } = await startEditorImportingInThread();
+    const item = await importUserFile(
+      editor,
+      name,
+      usersBricks(name, [
+        footing,
+        ...bricks.map(([x, y, z]) => `1 4 ${x} ${y} ${z} 1 0 0 0 1 0 0 0 1 3001.dat`),
+      ]),
+    );
+    await chosen(editor, item);
+    backend.aim(0, 0);
+    editor.pointerMove(0, 0);
+    const held = (await settledHover(editor, frame))?.placement;
+
+    expect({ offLattice: offLatticeShown(editor), trackEnds: held?.trackEnds }).toEqual({
+      offLattice: bricks.map((at) => ({ part: "3001.dat", at })),
+      trackEnds: footing.endsWith("74746.dat") ? 2 : 0,
+    });
+  },
+  180_000,
+);
+
+it("rests a user's file as the file puts it when what it stands on splits evenly between two offsets from the grid, and reports the tie", async () => {
+  const { editor } = await startEditorImportingInThread();
+  await importUserFile(
+    editor,
+    "my-tied-bricks.ldr",
+    usersBricks("my-tied-bricks.ldr", [
+      "1 4 0 0.6667 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 0 0.6707 40 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+
+  expect({
+    restTie: editor.snapshot().modelImport?.restTie,
+    offLattice: offLatticeShown(editor),
+  }).toEqual({
+    restTie: { voters: "footing", offsets: 2, studs: 8 },
+    offLattice: [{ part: "3001.dat", at: [0, 0.6667, 0] }],
+  });
+}, 120_000);
+
+it.each(["0.004", "0.04"])(
+  "still offers to replace the plate under a user's plates when one of them sits %s LDU low, as it does when all four are exact",
+  async (low) => {
+    const { editor, backend, frame } = await startEditorImportingInThread();
+    await placer(editor, backend)(BASEPLATE_32, 320, 320);
+    editor.chooseItem(null);
+    const plate = await importUserFile(
+      editor,
+      "my-plate.ldr",
+      usersBricks("my-plate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat"]),
+    );
+    await placer(editor, backend)(plate, 320, 300);
+    editor.chooseItem(null);
+    const plates = await importUserFile(
+      editor,
+      "my-four-plates.ldr",
+      usersBricks("my-four-plates.ldr", [
+        "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat",
+        "1 4 0 0 40 1 0 0 0 1 0 0 0 1 3020.dat",
+        "1 4 0 0 80 1 0 0 0 1 0 0 0 1 3020.dat",
+        `1 4 0 ${low} 120 1 0 0 0 1 0 0 0 1 3020.dat`,
+      ]),
+    );
+    editor.setPlacementMode("precise");
+    await chosen(editor, plates);
+    backend.aim(320, 340);
+    editor.pointerMove(0, 0);
+    const held = (await settledHover(editor, frame))?.placement;
+
+    expect({
+      yPlates: held?.pose.yPlates,
+      accepted: held?.accepted,
+      lifts: held?.lifts.map(({ label }) => label),
+    }).toEqual({ yPlates: 0, accepted: true, lifts: ["my-plate.ldr"] });
+  },
+  180_000,
+);
+
+it("keeps a user's rest tie in the Import report when the model's stud check fails", async () => {
+  const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(
+        new FailingStudCheckImporter(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+      );
+  });
+  await importUserFile(
+    editor,
+    "my-tied-bricks.ldr",
+    usersBricks("my-tied-bricks.ldr", [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 0 0.004 40 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+
+  const shown = editor.snapshot().modelImport;
+  expect({ status: shown?.status, restTie: shown?.restTie }).toEqual({
+    status: "check-failed",
+    restTie: { voters: "footing", offsets: 2, studs: 8 },
+  });
+}, 120_000);
+
+it("rests a user's bricks exactly on the offset most of them share, so bricks within the identification residual of it on either side stay on the lattice and each takes a brick on top", async () => {
+  const { editor, backend, frame } = await startEditorImportingInThread();
+  await placer(editor, backend)(BASEPLATE_32, 320, 320);
+  editor.chooseItem(null);
+  const bricks = await importUserFile(
+    editor,
+    "my-three-offsets.ldr",
+    usersBricks("my-three-offsets.ldr", [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 0 0 40 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 0 0.0004 80 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 0 -0.0004 120 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  const offLattice = offLatticeShown(editor);
+  await placer(editor, backend)(bricks, 320, 320);
+  editor.chooseItem(null);
+  const top = await importUserFile(
+    editor,
+    "my-top-brick.ldr",
+    usersBricks("my-top-brick.ldr", ["1 1 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  editor.setPlacementMode("precise");
+  const seated = [];
+  for (const z of [260, 300, 340, 380]) {
+    await chosen(editor, top);
+    backend.aim(320, z);
+    editor.pointerMove(0, 0);
+    const held = (await settledHover(editor, frame))?.placement;
+    seated.push({ yPlates: held?.pose.yPlates, accepted: held?.accepted });
+    editor.chooseItem(null);
+  }
+
+  expect({ offLattice, seated }).toEqual({
+    offLattice: [],
+    seated: Array.from({ length: 4 }, () => ({ yPlates: 3, accepted: true })),
+  });
+}, 180_000);
+
+it("rests a user's file on the underside most of what it stands on shares, though one brick stands 0.04 LDU lower, so its exact bricks join a baseplate and each takes a brick on top", async () => {
+  const { editor, backend, frame } = await startEditorImportingInThread();
+  await placer(editor, backend)(BASEPLATE_32, 320, 320);
+  editor.chooseItem(null);
+  const stepped = await importUserFile(
+    editor,
+    "my-step-0.04.ldr",
+    usersBricks("my-step-0.04.ldr", [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 0 0 40 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 0 0 80 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 0 0.04 120 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  const offLattice = offLatticeShown(editor);
+  await chosen(editor, stepped);
+  backend.aim(320, 320);
+  editor.pointerMove(0, 0);
+  const overBaseplate = (await settledHover(editor, frame))?.placement;
+  editor.chooseItem(null);
+  await placer(editor, backend)(stepped, 320, 320);
+  editor.chooseItem(null);
+  const top = await importUserFile(
+    editor,
+    "my-top-brick.ldr",
+    usersBricks("my-top-brick.ldr", ["1 1 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  editor.setPlacementMode("precise");
+  const seated = [];
+  for (const z of [300, 340, 380]) {
+    await chosen(editor, top);
+    backend.aim(320, z);
+    editor.pointerMove(0, 0);
+    const held = (await settledHover(editor, frame))?.placement;
+    seated.push({ yPlates: held?.pose.yPlates, accepted: held?.accepted, joints: held?.joints });
+    editor.chooseItem(null);
+  }
+
+  expect({
+    offLattice,
+    overBaseplate: { accepted: overBaseplate?.accepted, joints: overBaseplate?.joints },
+    seated,
+  }).toEqual({
+    offLattice: [{ part: "3001.dat", at: [0, 0.04, 120] }],
+    overBaseplate: { accepted: true, joints: 24 },
+    seated: Array.from({ length: 3 }, () => ({ yPlates: 3, accepted: true, joints: 8 })),
+  });
+}, 180_000);
+
+it("rests a user's file that seats on nothing by the grid offset most of its upright studs share, so only its turned plate is off the lattice", async () => {
+  const { editor } = await startEditorImportingInThread();
+  await importUserFile(
+    editor,
+    "my-tilted-foot.ldr",
+    usersBricks("my-tilted-foot.ldr", [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 0 0 40 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 0 0 80 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 7 0 12 160 1 0 0 0 0.866 -0.5 0 0.5 0.866 3020.dat",
+    ]),
+  );
+
+  expect({
+    restTie: editor.snapshot().modelImport?.restTie,
+    offLattice: offLatticeShown(editor),
+  }).toEqual({ restTie: null, offLattice: [{ part: "3020.dat", at: [0, 12, 160] }] });
+}, 120_000);
+
 const MY_SHED_FILE = "my-shed.mpd";
 const STUDIO_STYLE_COPY = "60581 - 3001.dat";
 
@@ -8133,8 +8964,22 @@ it("lists each off-lattice brick of a user's file by its own line's name for the
 
 const OUT_OF_ASSIST_REACH_LDU = 400;
 
+function placementOf(result: ImportResult): PlacedImport {
+  if (!result.bake) throw new Error("the import has no baked result to place");
+  const { bake, report, studio: _studio, ...shape } = result;
+  const { studCover: _studCover, ...placement } = bake;
+  return {
+    ...shape,
+    sections: report.sections,
+    fileInstanceCount: report.instanceCount,
+    refusedConnectorRecords: report.refusedConnectorRecords,
+    bake: placement,
+  };
+}
+
 class CrashingImporter implements IModelImporter {
   private hung = false;
+  private placesFirst = false;
   private readonly crashed = Promise.withResolvers<void>();
 
   constructor(private readonly inner: IModelImporter) {}
@@ -8143,6 +8988,11 @@ class CrashingImporter implements IModelImporter {
 
   hang(): void {
     this.hung = true;
+  }
+
+  hangAfterPlacing(): void {
+    this.hung = true;
+    this.placesFirst = true;
   }
 
   crash(): void {
@@ -8156,6 +9006,7 @@ class CrashingImporter implements IModelImporter {
     onPlaced?: PlacementListener,
   ): Promise<ImportResult> {
     if (!this.hung) return this.inner.importText(fileName, text, lod, onPlaced);
+    if (this.placesFirst) onPlaced?.(placementOf(await this.inner.importText(fileName, text, lod)));
     await this.crashed.promise;
     throw new Error(WORKER_CRASH);
   }
@@ -8346,15 +9197,7 @@ class GatedModelImporter implements IModelImporter {
   ): Promise<ImportResult> {
     const { result } = this;
     if (!result?.bake) throw new Error("the gated importer was given no baked result");
-    const { bake, report, studio: _studio, ...shape } = result;
-    const { studCover: _studCover, ...placement } = bake;
-    onPlaced?.({
-      ...shape,
-      sections: report.sections,
-      fileInstanceCount: report.instanceCount,
-      refusedConnectorRecords: report.refusedConnectorRecords,
-      bake: placement,
-    });
+    onPlaced?.(placementOf(result));
     await this.opened;
     return result;
   }
@@ -8738,7 +9581,7 @@ it("joins a user's own modules at a table seam through laid 9V track only where 
     const before = editor.dump().laidTrack.length;
     drawnAt(editor, plates);
     dragTrack(editor, backend, [from, z], [to, z]);
-    await vi.waitFor(() => expect(editor.dump().laidTrack.length).toBeGreaterThan(before));
+    await snapshotWhen(editor, (snapshot) => (snapshot.track?.pieces ?? 0) > before);
     editor.dropTrackEnd();
     await supportChecked(editor);
   };
@@ -9939,6 +10782,38 @@ it("my own module on its own baseplate, an .ldr of official parts, lifts the 4 b
   });
 }, 120_000);
 
+it("a hotbar switch from my own module to a baseplate, with the pointer resting over a field of plates, shows the baseplate's verdict there as a pointer move would, switching back shows the module's again, and a model still loading shows none of the last one's", async () => {
+  const { editor, frame, module, hintAtCentre } = await myModuleOverFourPlates();
+  const verdictHere = async () => {
+    const hover = await settledHover(editor, frame);
+    return {
+      hint: toolHints(editor.snapshot()).detail,
+      accepted: hover?.placement?.accepted ?? null,
+      refusal: hover?.refusal ?? null,
+    };
+  };
+  const moduleHint = await hintAtCentre();
+  editor.chooseItem(GREY_ROAD);
+  const loading = {
+    pending: editor.snapshot().pendingItem,
+    placement: editor.snapshot().hover?.placement ?? null,
+  };
+  await settledChoice(editor);
+  await chosen(editor, BASEPLATE);
+  const switched = await verdictHere();
+  editor.pointerMove(0, 0);
+  const moved = await verdictHere();
+  await chosen(editor, module);
+  const back = await verdictHere();
+
+  expect({ loading, switched, back: back.hint }).toEqual({
+    loading: { pending: GREY_ROAD, placement: null },
+    switched: moved,
+    back: moduleHint,
+  });
+  expect(moved).toMatchObject({ accepted: false, refusal: expect.stringContaining(PLATE_HIT) });
+}, 120_000);
+
 const PLATE_REFUSAL = `${MY_MODULE_FILE} ${PLATE_HIT}`;
 
 it.each([
@@ -10018,6 +10893,7 @@ it.each([
 );
 
 const MY_FIXED_TRACK_MODULE = "my-track-module-fixed.ldr";
+const MY_PLASTIC_RUN = "my-plastic-run.ldr";
 const MY_MILS_STRAIGHT = "my-mils-straight.ldr";
 const MY_MILS_CORNER = "my-mils-corner.ldr";
 const milsRoot = new URL("../../../test-fixtures/mils/", import.meta.url);
@@ -13714,6 +14590,10 @@ class StreamingBackend implements ISceneBackend, AimedBackend {
     out.set([this.aimX, RAY_HEIGHT_LDU, this.aimZ, 0, -1, 0]);
   }
 
+  rayThroughNdc(_ndc: Float64Array, out: Float64Array): void {
+    this.rayThrough(0, 0, out);
+  }
+
   renderFrame(): void {}
 
   needsFrame(): boolean {
@@ -14896,10 +15776,10 @@ function trackDrawer(editor: IEditor, backend: AimedBackend, item: string = TRAC
 }
 
 async function supportChecked(editor: IEditor): Promise<void> {
-  await vi.waitFor(() => {
-    expect(editor.dump().studChecks).toBe(0);
-    expect(editor.snapshot().track?.unsupported).not.toBeNull();
-  });
+  await snapshotWhen(
+    editor,
+    (snapshot) => snapshot.studChecks === 0 && snapshot.track?.unsupported !== null,
+  );
 }
 
 function holdAndClick(editor: IEditor, backend: AimedBackend, piece: string, at: PlanPoint) {
@@ -16215,7 +17095,7 @@ it("with Smart track on, a stroke across the run drawn off a user's own track fi
   }).toEqual({ crossings: 1, added: 3 });
   expect({ across: acrossTheSeam(), over: overhanging() }).toEqual({
     across: [
-      "Train Track 9V Crossing #8",
+      "Train Track 9V Crossing #3",
       "Train Track 9V Straight #9",
       "Train Track 9V Straight #10",
     ],
@@ -16983,6 +17863,126 @@ it("counts a plan's errors and warnings on its sheet as the plan panel does, wit
   );
 }, 120_000);
 
+const MY_SHED = "my-shed.ldr";
+const MY_SHED_TEXT = [
+  "0 My shed",
+  `0 Name: ${MY_SHED}`,
+  "0 Author: lug-layout test (generated at test time)",
+  "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 4 0 -48 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "",
+].join("\n");
+const MY_SIDING = "my-siding.ldr";
+const MY_SIDING_FILE = moduleFile(MY_SIDING, [
+  "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+]);
+const MY_SIGNAL = "my-signal.ldr";
+const MY_SIGNAL_FILE = moduleFile(MY_SIGNAL, [
+  "1 0 10 -8 10 1 0 0 0 1 0 0 0 1 3024.dat",
+  "1 4 10 -32 10 1 0 0 0 1 0 0 0 1 3005.dat",
+]);
+const USERS_MODELS = [MY_SHED, MY_SIDING, MY_SIGNAL];
+const PLAN_ROWS_UNDER_TEST = new Set(["overlap", "unsupported"]);
+const SHED_BESIDE_TRACK_Z = 320;
+const SHED_RAISED_CLEAR_PLATES = 12;
+const SIDING_AT = { x: 0, z: 480, yPlates: 0 };
+const SIGNAL_ON_THE_TABLE = { x: 400, z: 320 };
+const SIGNAL_ON_A_SLEEPER_STUD_OF_THE_SIDING = { x: 20, z: 420, yPlates: 1 };
+const NOT_HELD =
+  "isn't held: none of its anti-studs sits on a stud, and it doesn't stand on the bare table.";
+
+async function usersModelRowsReopenedWithShedAt(z: number, yPlates: number) {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+      bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    },
+  );
+  const repository = container.get(WORLD_REPOSITORY);
+  const shed = await importUserFile(editor, MY_SHED, new TextEncoder().encode(MY_SHED_TEXT));
+  const siding = await importUserFile(editor, MY_SIDING, MY_SIDING_FILE);
+  const signal = await importUserFile(editor, MY_SIGNAL, MY_SIGNAL_FILE);
+  trackDrawer(editor, backend)([-480, 0], [480, 0]);
+  editor.chooseItem(null);
+  const place = placer(editor, backend);
+  await place(shed, 0, SHED_BESIDE_TRACK_Z);
+  await place(siding, SIDING_AT.x, SIDING_AT.z);
+  await place(signal, SIGNAL_ON_THE_TABLE.x, SIGNAL_ON_THE_TABLE.z);
+  editor.chooseItem(null);
+  const reopenedAt = new Map([
+    [shed, { x: 0, z, yPlates }],
+    [siding, SIDING_AT],
+    [signal, SIGNAL_ON_A_SLEEPER_STUD_OF_THE_SIDING],
+  ]);
+  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const shards = archive.value.shards.map((shard) => ({
+    ...shard,
+    placements: shard.placements.map((placement) => ({
+      ...placement,
+      ...reopenedAt.get(placement.ref),
+    })),
+  }));
+  const reopened = await editor.importWorld(repository.packArchive({ ...archive.value, shards }));
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  return {
+    reopened,
+    placed: editor.dump().placements.refId.length,
+    rows: plans
+      .issues(planId)
+      .filter(
+        (issue) =>
+          PLAN_ROWS_UNDER_TEST.has(issue.rule) &&
+          USERS_MODELS.some((name) => issue.message.startsWith(name)),
+      )
+      .map((issue) => [issue.rule, issue.severity, issue.message]),
+  };
+}
+
+it.each([
+  { where: "beside the track", z: SHED_BESIDE_TRACK_Z, yPlates: 0, rows: [] },
+  {
+    where: "on the track at the table top, which also leaves it standing on no bare table",
+    z: 0,
+    yPlates: 0,
+    rows: [
+      ["unsupported", "error", `${MY_SHED} at stud 0, 0 ${NOT_HELD}`],
+      [
+        "overlap",
+        "error",
+        expect.stringMatching(
+          /^my-shed\.ldr at stud 0, 0 overlaps Train Track 9V Straight #\d\.$/u,
+        ),
+      ],
+    ],
+  },
+  {
+    where: "raised clear above the track with nothing holding it",
+    z: 0,
+    yPlates: SHED_RAISED_CLEAR_PLATES,
+    rows: [["unsupported", "error", `${MY_SHED} at stud 0, 0 ${NOT_HELD}`]],
+  },
+])(
+  "checks a reopened world file in which a user's own shed stands $where against laid track, beside a user's signal seated on a sleeper stud of the user's own 9V siding, which mates with it and isn't listed",
+  async ({ z, yPlates, rows }) => {
+    expect(await usersModelRowsReopenedWithShedAt(z, yPlates)).toEqual({
+      reopened: true,
+      placed: USERS_MODELS.length,
+      rows,
+    });
+  },
+  120_000,
+);
+
 it("opens a world saved when the baseplate and the 9V straight had their older LDraw numbers, following the library's own ~Moved to exactly, and says so", async () => {
   const { editor, backend, container } = await startEditor(
     [],
@@ -17027,7 +18027,7 @@ it("opens a world saved when the baseplate and the 9V straight had their older L
     reopened: true,
     placed: [`${BASEPLATE} 0,0 y0`],
     laid,
-    note: "262 is now 3811 (moved in the LDraw library); 2865 is now 74746 (moved in the LDraw library)",
+    note: "Updated from older part numbers (262 is now 3811, 2865 is now 74746).",
   });
 }, 120_000);
 
@@ -17113,7 +18113,7 @@ it("opens a world saved when the 9V straight a user's own train stands on had it
       reopened: true,
       trains,
       standsWhereItStood: true,
-      note: "2865 is now 74746 (moved in the LDraw library)",
+      note: "Updated from older part numbers (2865 is now 74746).",
     },
     exported: { anchors: ["ldraw:74746"], track: ["ldraw:74746"] },
     roundTripped: { reopened: true, trains, standsWhereItStood: true, note: null },
@@ -17194,6 +18194,293 @@ it("opens the rest of a world whose part or colour the catalog lacks, lists what
     placedAfterEdit: [`${BASEPLATE} 0,0 y0`, `${BASEPLATE} 0,640 y0`],
   });
 }, 120_000);
+
+const HAND_EDITED_WORLDS = new URL("../../../test-fixtures/hand-edited-worlds/", import.meta.url);
+
+async function handEditedWorld(name: string): Promise<Uint8Array> {
+  return new Uint8Array(await readFile(new URL(name, HAND_EDITED_WORLDS)));
+}
+
+function trainLoopEditor(
+  storage: IDBFactory,
+  wrap: (repository: IWorldRepository) => IWorldRepository = (repository) => repository,
+) {
+  return startEditor([LOCOMOTIVE.slice(4)], new BundleDirectoryFetcher(), [], (bound) => {
+    bound.rebind(INDEXED_DB).toConstantValue(storage);
+    const repository = bound.get(WORLD_REPOSITORY);
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(wrap(repository));
+  });
+}
+
+function countingSaves(repository: IWorldRepository, saves: { count: number }): IWorldRepository {
+  const save: IWorldRepository["save"] = (id, change) => {
+    saves.count += 1;
+    return repository.save(id, change);
+  };
+  return new Proxy(repository, {
+    get: (target, key, receiver) => (key === "save" ? save : Reflect.get(target, key, receiver)),
+  });
+}
+
+async function openedHandEdited(storage: IDBFactory, name: string) {
+  const started = await trainLoopEditor(storage);
+  const imported = await started.editor.importWorld(await handEditedWorld(name));
+  const repository = started.container.get(WORLD_REPOSITORY);
+  const source = await repository.readArchive(await handEditedWorld(name));
+  if (!source.ok) throw new Error(issueText(source.issues));
+  return { ...started, imported, repository, source: source.value };
+}
+
+function unknownTrackIn(shards: ReadonlyArray<WorldShardV2>) {
+  return shards
+    .flatMap((shard) => shard.track)
+    .filter((record) => record.ref === "ldraw:2859c01x")
+    .map(({ index: _index, ...record }) => record);
+}
+
+function unloadedOf(editor: IEditor) {
+  const { unloaded, labels } = editor.snapshot();
+  return {
+    listed: unloaded.map(({ id, label }) => [id, label]),
+    marked: labels.filter((label) => label.kind === "unloaded").map((label) => label.text),
+  };
+}
+
+describe("worlds the round-2 critic hand-edited", () => {
+  it("opens the world with a track piece no catalog has: lays the other 31, keeps the unknown one in the world file where it lay, lists and marks it, and says which piece", async () => {
+    const opened = await openedHandEdited(new IDBFactory(), "club-unknown-track.brr.zip");
+    const exported = await opened.repository.readArchive((await opened.editor.exportWorld()).bytes);
+    if (!exported.ok) throw new Error(issueText(exported.issues));
+
+    expect({
+      imported: opened.imported,
+      laid: opened.editor.dump().laidTrack.length,
+      trains: trainsOf(opened.editor),
+      note: opened.editor.snapshot().unloadedNote,
+      ...unloadedOf(opened.editor),
+      kept: unknownTrackIn(exported.value.shards),
+      indices: exported.value.shards
+        .flatMap((shard) => shard.track.map((record) => record.index))
+        .toSorted((a, b) => a - b),
+    }).toEqual({
+      imported: true,
+      laid: 31,
+      trains: [[LOCOMOTIVE, true]],
+      note: "1 track piece couldn't be loaded: 2859c01x. It's kept in the world file but not drawn or counted.",
+      listed: [["track 0", "track piece 2859c01x at stud 79, 36"]],
+      marked: ["Not loaded: track piece 2859c01x"],
+      kept: unknownTrackIn(opened.source.shards),
+      indices: Array.from({ length: 32 }, (_, i) => i),
+    });
+  }, 240_000);
+
+  it("opens the world whose locomotive is in a colour no catalog has, keeps the train in the world file off the rails, lists it, and names the colour rather than the set", async () => {
+    const opened = await openedHandEdited(new IDBFactory(), "club-unknown-loco-colour.brr.zip");
+    const exported = await opened.repository.readArchive((await opened.editor.exportWorld()).bytes);
+    if (!exported.ok) throw new Error(issueText(exported.issues));
+
+    expect({
+      imported: opened.imported,
+      laid: opened.editor.dump().laidTrack.length,
+      trains: trainsOf(opened.editor),
+      note: opened.editor.snapshot().unloadedNote,
+      ...unloadedOf(opened.editor),
+      kept: exported.value.manifest.consists,
+    }).toEqual({
+      imported: true,
+      laid: 32,
+      trains: [],
+      note: "1 train couldn't be loaded: 10133-1 in colour 9999. It's kept in the world file but not drawn or counted.",
+      listed: [["train 0", "train 10133-1 in colour 9999"]],
+      marked: [],
+      kept: opened.source.manifest.consists,
+    });
+  }, 240_000);
+
+  it("lists the placements the world couldn't load with where each stands, marks each there, and deletes one from the stored world while the rest stay listed after a reload", async () => {
+    const storage = new IDBFactory();
+    const opened = await openedHandEdited(storage, "club-unknown2.brr.zip");
+    const before = unloadedOf(opened.editor);
+    const plans = opened.container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: -1280, minZ: -1280, maxX: 1280, maxZ: 1280 });
+    const countedBefore = plans.unloadedCount(planId);
+    const id = opened.editor.snapshot().world?.id ?? "";
+    const storedUnknown = async () => {
+      const stored = await opened.repository.read(id);
+      return stored.ok
+        ? stored.value.shards
+            .flatMap((shard) => shard.placements)
+            .filter(
+              (placement) =>
+                placement.color === 9999 ||
+                placement.ref.includes("99999") ||
+                placement.ref === "ldraw:3811zz",
+            )
+            .map(({ ref, color, x, z }) => `${ref}@${color} ${x},${z}`)
+            .toSorted()
+        : [];
+    };
+    const storedBefore = await storedUnknown();
+
+    opened.editor.removeUnloaded("placement 0");
+    const countedAfter = plans.unloadedCount(planId);
+    await vi.waitFor(async () =>
+      expect(await storedUnknown()).toHaveLength(storedBefore.length - 1),
+    );
+    const after = unloadedOf(opened.editor);
+    const reloaded = await trainLoopEditor(storage);
+    await vi.waitFor(() => expect(reloaded.editor.snapshot().world?.id).toBe(id));
+
+    const afterDeleting = {
+      listed: [
+        ["placement 0", "99999 in Red at stud -30, 5"],
+        ["placement 1", "3811 in colour 9999 at stud 0, 0"],
+        ["placement 2", "3811zz in Green at stud 0, 32"],
+      ],
+      marked: [
+        "Not loaded: 99999 in Red",
+        "Not loaded: 3811 in colour 9999",
+        "Not loaded: 3811zz in Green",
+      ],
+    };
+    expect({
+      before,
+      storedBefore,
+      after,
+      counted: { before: countedBefore, after: countedAfter },
+      stored: await storedUnknown(),
+      reloaded: unloadedOf(reloaded.editor),
+    }).toEqual({
+      counted: { before: 4, after: 3 },
+      before: {
+        listed: [
+          ["placement 0", "99999-1 in Red at stud -32, 32"],
+          ["placement 1", "99999 in Red at stud -30, 5"],
+          ["placement 2", "3811 in colour 9999 at stud 0, 0"],
+          ["placement 3", "3811zz in Green at stud 0, 32"],
+        ],
+        marked: [
+          "Not loaded: 99999-1 in Red",
+          "Not loaded: 99999 in Red",
+          "Not loaded: 3811 in colour 9999",
+          "Not loaded: 3811zz in Green",
+        ],
+      },
+      storedBefore: [
+        "ldraw:3811@9999 0,0",
+        "ldraw:3811zz@2 0,640",
+        "ldraw:99999@4 -600,100",
+        "omr:99999-1@4 -640,640",
+      ],
+      after: afterDeleting,
+      stored: ["ldraw:3811@9999 0,0", "ldraw:3811zz@2 0,640", "ldraw:99999@4 -600,100"],
+      reloaded: afterDeleting,
+    });
+  }, 240_000);
+
+  it("updates the older number of a placement it couldn't load along with the rest, so a world updated once reopens with nothing to update and isn't saved again", async () => {
+    const storage = new IDBFactory();
+    const first = await trainLoopEditor(storage);
+    const repository = first.container.get(WORLD_REPOSITORY);
+    const archive = await repository.readArchive(await handEditedWorld("club-moved-parts.brr.zip"));
+    if (!archive.ok) throw new Error(issueText(archive.issues));
+    const shards = archive.value.shards.map((shard) =>
+      shard.superChunk[0] === 0 && shard.superChunk[1] === 0
+        ? {
+            ...shard,
+            placements: shard.placements.map((placement, i) =>
+              i === 0 ? { ...placement, color: 9999 } : placement,
+            ),
+          }
+        : shard,
+    );
+    const imported = await first.editor.importWorld(
+      repository.packArchive({ ...archive.value, shards }),
+    );
+    const opened = {
+      load: first.editor.snapshot().loadNote,
+      unloaded: first.editor.snapshot().unloadedNote,
+    };
+    const id = first.editor.snapshot().world?.id ?? "";
+    const stored = async () => {
+      const read = await repository.read(id);
+      if (!read.ok) return { kept: [], track: [] };
+      const all = read.value.shards;
+      return {
+        kept: all
+          .flatMap((shard) => shard.placements)
+          .filter((placement) => placement.color === 9999)
+          .map(({ ref, color }) => `${ref}@${color}`),
+        track: [...new Set(all.flatMap((shard) => shard.track.map(({ ref }) => ref)))].toSorted(),
+      };
+    };
+    await vi.waitFor(async () => expect((await stored()).track).not.toContain("ldraw:2865"));
+    const saves = { count: 0 };
+    const reopened = await trainLoopEditor(storage, (stores) => countingSaves(stores, saves));
+    await vi.waitFor(() => expect(reopened.editor.snapshot().world?.id).toBe(id));
+    await reopened.editor.exportWorld();
+
+    expect({
+      imported,
+      opened,
+      stored: await stored(),
+      reopened: {
+        load: reopened.editor.snapshot().loadNote,
+        unloaded: reopened.editor.snapshot().unloadedNote,
+        saves: saves.count,
+      },
+    }).toEqual({
+      imported: true,
+      opened: {
+        load: "Updated from older part numbers (262 is now 3811, 2865 is now 74746, 2867 is now 74747).",
+        unloaded:
+          "1 placement couldn't be loaded: 3811 in colour 9999. It's kept in the world file but not drawn or counted.",
+      },
+      stored: { kept: ["ldraw:3811@9999"], track: ["ldraw:74746", "ldraw:74747"] },
+      reopened: {
+        load: null,
+        unloaded:
+          "1 placement couldn't be loaded: 3811 in colour 9999. It's kept in the world file but not drawn or counted.",
+        saves: 0,
+      },
+    });
+  }, 240_000);
+
+  it("writes the current part numbers into the stored world when it opens one saved under older numbers, so the note that says so shows once", async () => {
+    const storage = new IDBFactory();
+    const opened = await openedHandEdited(storage, "club-moved-parts.brr.zip");
+    const note = opened.editor.snapshot().loadNote;
+    const id = opened.editor.snapshot().world?.id ?? "";
+    const storedRefs = async () => {
+      const stored = await opened.repository.read(id);
+      if (!stored.ok) return [];
+      const placed = stored.value.shards.flatMap((shard) => shard.placements.map(({ ref }) => ref));
+      const laid = stored.value.shards.flatMap((shard) => shard.track.map(({ ref }) => ref));
+      const anchors = (stored.value.manifest.consists ?? []).map((consist) => consist.track.ref);
+      return [...new Set([...placed, ...laid, ...anchors])].toSorted();
+    };
+    await vi.waitFor(async () => expect(await storedRefs()).not.toContain("ldraw:262"));
+    const reloaded = await trainLoopEditor(storage);
+    await vi.waitFor(() => expect(reloaded.editor.snapshot().world?.id).toBe(id));
+
+    expect({
+      imported: opened.imported,
+      note,
+      stored: await storedRefs(),
+      reloaded: {
+        note: reloaded.editor.snapshot().loadNote,
+        placed: posesOf(reloaded.editor).length,
+        laid: reloaded.editor.dump().laidTrack.length,
+        trains: trainsOf(reloaded.editor),
+      },
+    }).toEqual({
+      imported: true,
+      note: "Updated from older part numbers (262 is now 3811, 2865 is now 74746, 2867 is now 74747).",
+      stored: ["ldraw:3811", "ldraw:74746", "ldraw:74747"],
+      reloaded: { note: null, placed: 21, laid: 32, trains: [[LOCOMOTIVE, true]] },
+    });
+  }, 240_000);
+});
 
 it("counts placements a world couldn't load as a gap: the plan lists each as an error naming its part, colour and stud, and the parts list says they aren't in it while its totals and catalog files leave them out", async () => {
   const { editor, backend, container } = await startEditor(
@@ -17341,7 +18628,141 @@ it("opens a world whose kept placement resolves once the catalog gains its colou
   });
 }, 180_000);
 
-it("prints a plan of tables drawn on the canvas, a road plate with track laid across it and a user's own cottage: tables dimensioned in studs and cm, every placement numbered in plan order, track by its outline, and a key that totals the parts list", async () => {
+it("marks each joined track run, and identical placements laid side by side, once on a plan sheet, lists what each mark covers in the key, keeps a user's own model on its own mark, and still counts every piece in the key's total and the parts list", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 1920, maxZ: 640 });
+  const place = placer(editor, backend);
+  await place(BASEPLATE, -320, 320);
+  await place(BASEPLATE, 320, 320);
+  await editor.importModelFile({
+    name: "my-cottage.ldr",
+    bytes: new TextEncoder().encode(MY_COTTAGE),
+  });
+  await place(editor.snapshot().modelImport?.item ?? "", 1280, 320);
+  const draw = trackDrawer(editor, backend);
+  draw([-480, -320], [480, -320]);
+  draw([960, -320], [1600, -320]);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+
+  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId);
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+  const texts = sheetTexts(svg);
+  const key = texts.slice(texts.indexOf("Key: numbers on the plan") + 4);
+  const rows = Array.from({ length: 4 }, (_, i) => key.slice(i * 3 + 1, i * 3 + 3));
+
+  expect({
+    markers: [...svg.matchAll(/<circle class="number/gu)].length,
+    rows: rows.toSorted(([, a = ""], [, b = ""]) => a.localeCompare(b)),
+    total: key.slice(12, 14),
+    partsList: bom.placements,
+  }).toEqual({
+    markers: 4,
+    rows: [
+      ["2", expect.stringMatching(/^2 × 3811 Baseplate 32 x 32, Green · side by side\b/u)],
+      ["11", expect.stringMatching(/^my-cottage\.ldr.* at stud 64, 16\b/u)],
+      ["2", expect.stringMatching(/^Track run, 2 pieces: 2 × Train Track 9V Straight\b/u)],
+      ["3", expect.stringMatching(/^Track run, 3 pieces: 3 × Train Track 9V Straight\b/u)],
+    ],
+    total: [String(bom.parts), "Total: 8 placements"],
+    partsList: 8,
+  });
+}, 120_000);
+
+it("marks two copies of a user's own model laid edge to edge once on a plan sheet, as it does any identical placements side by side", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -1280, minZ: -1280, maxX: 1920, maxZ: 1280 });
+  const place = placer(editor, backend);
+  await editor.importModelFile({
+    name: "my-cottage.ldr",
+    bytes: new TextEncoder().encode(MY_COTTAGE),
+  });
+  const cottage = editor.snapshot().modelImport?.item ?? "";
+  await place(cottage, 0, 0);
+  const rows = plans.placements();
+  const first = rows.first();
+  await place(cottage, rows.maxX(first) - rows.minX(first), 0);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+
+  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId);
+  const texts = sheetTexts(svg);
+  const key = texts.slice(texts.indexOf("Key: numbers on the plan") + 4);
+
+  expect({
+    markers: [...svg.matchAll(/<circle class="number/gu)].length,
+    key: key.slice(0, 5),
+  }).toEqual({
+    markers: 1,
+    key: ["1", "22", "2 × my-cottage.ldr · side by side", "22", "Total: 2 placements"],
+  });
+}, 120_000);
+
+it("marks two laid strings as two track runs on a plan sheet when they join only through the track carried inside a user's own model between them, my-9v-halt.ldr's two 9V straights", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -1280, minZ: -640, maxX: 1280, maxZ: 640 });
+  const halt = await importUserFile(
+    editor,
+    "my-9v-halt.ldr",
+    userRoadFile("my-9v-halt.ldr", [
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -40 -120 1 0 0 0 1 0 0 0 1 3022.dat",
+    ]),
+  );
+  await placer(editor, backend)(halt, 0, 0);
+  const draw = trackDrawer(editor, backend);
+  draw([ONE_STRAIGHT_LDU, 0], [3 * ONE_STRAIGHT_LDU, 0]);
+  draw([-ONE_STRAIGHT_LDU, 0], [-3 * ONE_STRAIGHT_LDU, 0]);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+
+  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId);
+  const texts = sheetTexts(svg);
+  const key = texts.slice(texts.indexOf("Key: numbers on the plan") + 4);
+  const rows = Array.from({ length: 3 }, (_, i) => key.slice(i * 3 + 1, i * 3 + 3));
+
+  expect({
+    openEnds: editor
+      .dump()
+      .trackEnds.map((end) => end.xLdu)
+      .toSorted((a, b) => a - b),
+    markers: [...svg.matchAll(/<circle class="number/gu)].length,
+    rows: rows.toSorted(([, a = ""], [, b = ""]) => a.localeCompare(b)),
+    total: key.slice(9, 11),
+  }).toEqual({
+    openEnds: [-3 * ONE_STRAIGHT_LDU, 3 * ONE_STRAIGHT_LDU],
+    markers: 3,
+    rows: [
+      ["4", expect.stringMatching(/^my-9v-halt\.ldr\b/u)],
+      ["2", expect.stringMatching(/^Track run, 2 pieces: 2 × Train Track 9V Straight\b/u)],
+      ["2", expect.stringMatching(/^Track run, 2 pieces: 2 × Train Track 9V Straight\b/u)],
+    ],
+    total: ["8", "Total: 5 placements"],
+  });
+}, 120_000);
+
+it("prints a plan of tables drawn on the canvas, a road plate with track laid across it and a user's own cottage: tables dimensioned in studs and cm, each model and each joined track run numbered once in plan order, track by its outline, and a key that totals the parts list", async () => {
   const { editor, backend, container } = await startEditor(
     [],
     new BundleDirectoryFetcher(),
@@ -17371,7 +18792,7 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
   const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
   const texts = sheetTexts(svg);
   const key = texts.slice(texts.indexOf("Key: numbers on the plan") + 4);
-  const rows = Array.from({ length: 5 }, (_, i) => key.slice(i * 3, i * 3 + 3));
+  const rows = Array.from({ length: 3 }, (_, i) => key.slice(i * 3, i * 3 + 3));
 
   expect(texts).toEqual(
     expect.arrayContaining([
@@ -17387,11 +18808,9 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
   expect(rows).toEqual([
     ["1", "1", expect.stringMatching(/^44336p04 .* at stud 0, 0$/u)],
     ["2", "11", expect.stringMatching(/^my-cottage\.ldr.* at stud 48, 16$/u)],
-    ["3", "1", expect.stringMatching(/^Train Track 9V Straight #1/u)],
-    ["4", "1", expect.stringMatching(/^Train Track 9V Straight #2/u)],
-    ["5", "1", expect.stringMatching(/^Train Track 9V Straight #3/u)],
+    ["3", "3", expect.stringMatching(/^Track run, 3 pieces: 3 × Train Track 9V Straight\b/u)],
   ]);
-  expect(key.slice(15, 17)).toEqual(["15", "Total: 5 placements"]);
+  expect(key.slice(9, 11)).toEqual(["15", "Total: 5 placements"]);
   expect({ parts: bom.parts, placements: bom.placements, lines: bom.ldraw.length }).toEqual({
     parts: 15,
     placements: 5,
@@ -17448,6 +18867,801 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
   ]);
   expect(pdfPack.fileName).toBe("World-1.plan-1.sheets.pdf");
   expect(pdfPack.pages).toBe(separately.reduce((sum, count) => sum + count, 0));
+}, 120_000);
+
+const YARD_SHEETS_STORED = [{ name: "Main plan" }, { name: "Table plan" }, { name: "Yard sheet" }];
+
+class HeldRead {
+  private release: (() => void) | null = null;
+  readonly landed = new Promise<void>((resolve) => {
+    this.release = resolve;
+  });
+
+  land(): void {
+    this.release?.();
+  }
+}
+
+function heldSheetSetReads(origin: IDBFactory, landed: Promise<void>) {
+  return startEditor([USER_BRICK], new BundleDirectoryFetcher(), [USER_BRICK], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    bound.rebind(INDEXED_DB).toConstantValue(origin);
+    const repository = bound.get(WORLD_REPOSITORY);
+    const read = repository.sheetSets.bind(repository);
+    vi.spyOn(repository, "sheetSets").mockImplementation(async (id) => {
+      await landed;
+      return read(id);
+    });
+  });
+}
+
+it("keeps a world's stored print sheet sets when a sheet set edit is tried before they've loaded, and stores later edits on top of them", async () => {
+  const origin = new IDBFactory();
+  const first = await storingEditor(origin);
+  const cottage = await importUserFile(
+    first.editor,
+    "my-cottage.ldr",
+    new TextEncoder().encode(MY_COTTAGE),
+  );
+  await placer(first.editor, first.backend)(cottage, 0, 0);
+  first.editor.chooseItem(null);
+  const { planId } = first.container
+    .get(PLAN_SERVICE)
+    .drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  const firstSets = first.container.get(SHEET_SETS);
+  const yard = firstSets.add(planId);
+  firstSets.update(planId, yard.id, { name: "Yard sheet" });
+  const firstSession = first.container.get(WORLD_SESSION);
+  await vi.waitFor(() => expect(firstSession.view().unsavedEdits).toBe(false));
+  const world = first.editor.snapshot().world?.id ?? "";
+  const repository = first.container.get(WORLD_REPOSITORY);
+
+  const read = new HeldRead();
+  const second = await heldSheetSetReads(origin, read.landed);
+  const secondSets = second.container.get(SHEET_SETS);
+  const secondSession = second.container.get(WORLD_SESSION);
+  const opened = second.editor.snapshot().world?.id;
+  const offered = secondSets.sets(planId).map((set) => set.name);
+  let refused = false;
+  try {
+    secondSets.add(planId);
+  } catch {
+    refused = true;
+  }
+  await vi.waitFor(() => expect(secondSession.view().unsavedEdits).toBe(false));
+  const storedBeforeTheLoad = await repository.sheetSets(world);
+
+  expect({ opened, offered, refused, storedBeforeTheLoad }).toMatchObject({
+    opened: world,
+    offered: [],
+    refused: true,
+    storedBeforeTheLoad: { plans: { [planId]: YARD_SHEETS_STORED } },
+  });
+
+  read.land();
+  await vi.waitFor(() =>
+    expect(secondSets.sets(planId).map((set) => set.name)).toEqual([
+      "Main plan",
+      "Table plan",
+      "Yard sheet",
+    ]),
+  );
+  secondSets.add(planId);
+  await vi.waitFor(() => expect(secondSession.view().unsavedEdits).toBe(false));
+  const third = await storingEditor(origin);
+  const thirdSets = third.container.get(SHEET_SETS);
+  await vi.waitFor(() =>
+    expect(thirdSets.sets(planId).map((set) => set.name)).toEqual([
+      "Main plan",
+      "Table plan",
+      "Yard sheet",
+      "Sheet 4",
+    ]),
+  );
+}, 120_000);
+
+const PLAN_SHEETS = ["Station sheet", "Yard sheet", "Depot sheet"];
+
+function lastSheetOfEachPlan(
+  plans: IPlanService,
+  sheetSets: { sets(planId: string): ReadonlyArray<{ readonly name: string }> },
+) {
+  return plans.plans().map((plan) => sheetSets.sets(plan.id).at(-1)?.name ?? null);
+}
+
+it("puts a world's stored print sheet sets on their own plans when a plan is removed while they load, and undo brings the removed plan's sets back", async () => {
+  const origin = new IDBFactory();
+  const first = await storingEditor(origin);
+  const cottage = await importUserFile(
+    first.editor,
+    "my-cottage.ldr",
+    new TextEncoder().encode(MY_COTTAGE),
+  );
+  await placer(first.editor, first.backend)(cottage, 0, 0);
+  first.editor.chooseItem(null);
+  const firstPlans = first.container.get(PLAN_SERVICE);
+  const firstSets = first.container.get(SHEET_SETS);
+  const planIds = PLAN_SHEETS.map((name, i) => {
+    firstPlans.activatePlan(null);
+    const { planId } = firstPlans.drawTable({
+      minX: -640 + i * 1920,
+      minZ: -640,
+      maxX: 640 + i * 1920,
+      maxZ: 640,
+    });
+    const added = firstSets.add(planId);
+    firstSets.update(planId, added.id, { name });
+    return planId;
+  });
+  await vi.waitFor(() =>
+    expect(first.container.get(WORLD_SESSION).view().unsavedEdits).toBe(false),
+  );
+
+  const read = new HeldRead();
+  const second = await heldSheetSetReads(origin, read.landed);
+  const secondPlans = second.container.get(PLAN_SERVICE);
+  const secondSets = second.container.get(SHEET_SETS);
+  const secondSession = second.container.get(WORLD_SESSION);
+  secondPlans.removePlan(planIds[1] ?? "");
+  read.land();
+  await vi.waitFor(() => expect(secondSets.loading()).toBe(false));
+  const afterTheLoad = lastSheetOfEachPlan(secondPlans, secondSets);
+  second.editor.undo(0);
+  const afterUndo = lastSheetOfEachPlan(secondPlans, secondSets);
+  await vi.waitFor(() => expect(secondSession.view().unsavedEdits).toBe(false));
+  const third = await storingEditor(origin);
+  const thirdSets = third.container.get(SHEET_SETS);
+  await vi.waitFor(() => expect(thirdSets.loading()).toBe(false));
+  const reopened = lastSheetOfEachPlan(third.container.get(PLAN_SERVICE), thirdSets);
+
+  expect({ planIds, afterTheLoad, afterUndo, reopened }).toEqual({
+    planIds: ["plan-0", "plan-1", "plan-2"],
+    afterTheLoad: ["Station sheet", "Depot sheet"],
+    afterUndo: PLAN_SHEETS,
+    reopened: PLAN_SHEETS,
+  });
+}, 120_000);
+
+it("drops a removed plan's stored print sheet sets when every plan that had sets is removed while they load, so a plan drawn after takes none of them on reopening", async () => {
+  const origin = new IDBFactory();
+  const first = await storingEditor(origin);
+  const cottage = await importUserFile(
+    first.editor,
+    "my-cottage.ldr",
+    new TextEncoder().encode(MY_COTTAGE),
+  );
+  await placer(first.editor, first.backend)(cottage, 0, 0);
+  first.editor.chooseItem(null);
+  const { planId: removed } = first.container
+    .get(PLAN_SERVICE)
+    .drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  const firstSets = first.container.get(SHEET_SETS);
+  const yard = firstSets.add(removed);
+  firstSets.update(removed, yard.id, { name: "Yard sheet" });
+  await vi.waitFor(() =>
+    expect(first.container.get(WORLD_SESSION).view().unsavedEdits).toBe(false),
+  );
+
+  const read = new HeldRead();
+  const second = await heldSheetSetReads(origin, read.landed);
+  const secondPlans = second.container.get(PLAN_SERVICE);
+  const secondSets = second.container.get(SHEET_SETS);
+  secondPlans.removePlan(removed);
+  read.land();
+  await vi.waitFor(() => expect(secondSets.loading()).toBe(false));
+  secondPlans.activatePlan(null);
+  const { planId: drawn } = secondPlans.drawTable({
+    minX: 1280,
+    minZ: -640,
+    maxX: 2560,
+    maxZ: 640,
+  });
+  await vi.waitFor(() =>
+    expect(second.container.get(WORLD_SESSION).view().unsavedEdits).toBe(false),
+  );
+  const third = await storingEditor(origin);
+  const thirdSets = third.container.get(SHEET_SETS);
+  await vi.waitFor(() => expect(thirdSets.loading()).toBe(false));
+  const reopened = third.container
+    .get(PLAN_SERVICE)
+    .plans()
+    .map((plan) => thirdSets.sets(plan.id).map((set) => set.name));
+
+  expect({ removed, drawn, reopened }).toEqual({
+    removed: "plan-0",
+    drawn: "plan-0",
+    reopened: [["Main plan", "Table plan"]],
+  });
+}, 120_000);
+
+function storedSheetsWith(name: string) {
+  return [{ name: "Main plan" }, { name: "Table plan" }, { name }];
+}
+
+const AWAY_STARTER = "away";
+
+class ShelvedStarterFiles implements IStarterFiles {
+  private files: ReadonlyMap<string, Uint8Array> = new Map();
+
+  shelve(world: string, files: ReadonlyArray<{ readonly name: string; readonly text: string }>) {
+    const encoder = new TextEncoder();
+    const shelf = { starters: [{ world, summary: "An empty world to leave a plan for." }] };
+    this.files = new Map([
+      [STARTER_SHELF_FILE, encoder.encode(JSON.stringify(shelf))],
+      ...files
+        .filter((file) => file.name !== CREDITS_FILE)
+        .map((file): [string, Uint8Array] => [
+          starterFilePath(world, file.name),
+          encoder.encode(file.text),
+        ]),
+    ]);
+  }
+
+  paths(): ReadonlyArray<string> {
+    return [...this.files.keys()];
+  }
+
+  async read(path: string): Promise<Uint8Array> {
+    const bytes = this.files.get(path);
+    if (!bytes) throw new Error(`no starter file ${path}`);
+    return bytes;
+  }
+}
+
+interface LeavingFrom {
+  readonly editor: IEditor;
+  readonly starters: IStarterWorlds;
+  readonly away: string;
+  readonly archive: Uint8Array;
+}
+
+const LEAVING_A_WORLD: ReadonlyArray<readonly [string, (from: LeavingFrom) => Promise<boolean>]> = [
+  ["New world", ({ editor }) => editor.newWorld("Other")],
+  ["Open", ({ editor, away }) => editor.openWorld(away)],
+  ["Import", ({ editor, archive }) => editor.importWorld(archive)],
+  [
+    "opening a starter",
+    async ({ starters }) => {
+      starters.show();
+      await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+      return starters.open(AWAY_STARTER);
+    },
+  ],
+];
+
+const YARD_SHEETS = ["Main plan", "Table plan", "Yard sheet"];
+
+class LeaseWatch implements IWorldLocks {
+  readonly released = new Set<string>();
+  private readonly releaseCounts = new Map<string, number>();
+  private next: (() => void) | null = null;
+
+  constructor(private readonly locks: IWorldLocks) {}
+
+  beforeNextHold(run: () => void): void {
+    this.next = run;
+  }
+
+  releasesOf(id: string): number {
+    return this.releaseCounts.get(id) ?? 0;
+  }
+
+  async hold(id: string): Promise<WorldLease> {
+    const run = this.next;
+    this.next = null;
+    run?.();
+    const lease = await this.locks.hold(id);
+    this.released.delete(id);
+    return {
+      exclusive: lease.exclusive,
+      whenExclusive: lease.whenExclusive,
+      release: () => {
+        this.released.add(id);
+        this.releaseCounts.set(id, this.releasesOf(id) + 1);
+        lease.release();
+      },
+    };
+  }
+}
+
+class SharedWorldLocks implements IWorldLocks {
+  private readonly holders = new Set<string>();
+  private readonly waiting = new Map<string, Array<() => boolean>>();
+
+  async hold(id: string): Promise<WorldLease> {
+    if (!this.holders.has(id)) {
+      this.holders.add(id);
+      return this.exclusiveLease(id);
+    }
+    let state: "waiting" | "holding" | "gone" = "waiting";
+    let grant: (() => void) | null = null;
+    const whenExclusive = new Promise<void>((resolve) => {
+      grant = resolve;
+    });
+    const queue = this.waiting.get(id) ?? [];
+    queue.push(() => {
+      if (state !== "waiting") return false;
+      state = "holding";
+      grant?.();
+      return true;
+    });
+    this.waiting.set(id, queue);
+    return {
+      exclusive: false,
+      whenExclusive,
+      release: () => {
+        if (state === "holding") this.free(id);
+        state = "gone";
+      },
+    };
+  }
+
+  private exclusiveLease(id: string): WorldLease {
+    let held = true;
+    return {
+      exclusive: true,
+      whenExclusive: Promise.resolve(),
+      release: () => {
+        if (!held) return;
+        held = false;
+        this.free(id);
+      },
+    };
+  }
+
+  private free(id: string): void {
+    const queue = this.waiting.get(id) ?? [];
+    for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+      if (next()) return;
+    }
+    this.holders.delete(id);
+  }
+}
+
+async function anotherTab(origin: IDBFactory, locks: IWorldLocks) {
+  const { editor, container } = await startEditor(
+    [USER_BRICK],
+    new BundleDirectoryFetcher(),
+    [USER_BRICK],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      bound.rebind(INDEXED_DB).toConstantValue(origin);
+      bound.rebind(WORLD_LOCKS).toConstantValue(locks);
+    },
+  );
+  return {
+    editor,
+    plans: container.get(PLAN_SERVICE),
+    saves: container.get(WORLD_SAVES),
+    sheetSets: container.get(SHEET_SETS),
+    session: container.get(WORLD_SESSION),
+  };
+}
+
+function sheetNamed(sheetSets: ISheetSets, planId: string, name: string): Promise<string> {
+  return vi.waitFor(() => {
+    const set = sheetSets.sets(planId).find((candidate) => candidate.name === name);
+    if (!set) throw new Error(`no sheet set named ${name}`);
+    return set.id;
+  });
+}
+
+async function yardWorldToLeave(shared: IWorldLocks | null = null) {
+  const starterFiles = new ShelvedStarterFiles();
+  const origin = new IDBFactory();
+  const { editor, backend, container } = await startEditor(
+    [USER_BRICK],
+    new BundleDirectoryFetcher(),
+    [USER_BRICK],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      bound.rebind(INDEXED_DB).toConstantValue(origin);
+      bound.rebind(STARTER_FILES).toConstantValue(starterFiles);
+      const locks = shared ?? bound.get(WORLD_LOCKS);
+      bound.rebind(WORLD_LOCKS).toConstantValue(new LeaseWatch(locks));
+    },
+  );
+  const leases = container.get(WORLD_LOCKS);
+  if (!(leases instanceof LeaseWatch)) throw new Error("the world locks aren't watched");
+  const plans = container.get(PLAN_SERVICE);
+  const sheetSets = container.get(SHEET_SETS);
+  const session = container.get(WORLD_SESSION);
+  const repository = container.get(WORLD_REPOSITORY);
+  const settled = () => vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+  const away = editor.snapshot().world?.id ?? "";
+  const archive = (await editor.exportWorld()).bytes;
+  const awayFiles = await repository.readArchive(archive);
+  if (!awayFiles.ok) throw new Error(issueText(awayFiles.issues));
+  starterFiles.shelve(AWAY_STARTER, worldArchiveFiles(awayFiles.value));
+  expect(await editor.newWorld("Yard")).toBe(true);
+  const cottage = await importUserFile(
+    editor,
+    "my-cottage.ldr",
+    new TextEncoder().encode(MY_COTTAGE),
+  );
+  await placer(editor, backend)(cottage, 0, 0);
+  editor.chooseItem(null);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  const yardSheet = sheetSets.add(planId);
+  sheetSets.update(planId, yardSheet.id, { name: "Yard sheet" });
+  await settled();
+  const id = editor.snapshot().world?.id ?? "";
+  return {
+    id,
+    away,
+    origin,
+    editor,
+    backend,
+    leases,
+    repository,
+    saves: container.get(WORLD_SAVES),
+    settled,
+    readOnly: () => session.view().readOnly,
+    sheetSets,
+    planId,
+    sheetId: yardSheet.id,
+    placed: editor.snapshot().world?.placements,
+    kept: { plans: { [planId]: storedSheetsWith("Yard sheet") } },
+    leave: async (how: (from: LeavingFrom) => Promise<boolean>) => {
+      const left = await how({ editor, starters: container.get(STARTER_WORLDS), away, archive });
+      await settled();
+      return { left, elsewhere: editor.snapshot().world?.id ?? "" };
+    },
+    openDamaged: async (whileOpening: () => Promise<void> | void = () => undefined) => {
+      const read = repository.read.bind(repository);
+      const damaged = vi.spyOn(repository, "read").mockImplementation(async (worldId) => {
+        if (worldId !== away) return read(worldId);
+        await whileOpening();
+        return {
+          ok: false,
+          issues: [{ path: "manifest.json", message: "the stored world is damaged" }],
+        };
+      });
+      try {
+        const opened = await editor.openWorld(away);
+        await settled();
+        return opened;
+      } finally {
+        damaged.mockRestore();
+      }
+    },
+    reopen: async () => {
+      const reopened = await editor.openWorld(id);
+      await settled();
+      return reopened;
+    },
+    stored: (worldId: string) => repository.sheetSets(worldId),
+    shown: () => sheetSets.sets(planId).map((set) => set.name),
+    planIds: () => plans.plans().map((plan) => plan.id),
+  };
+}
+
+it.each(LEAVING_A_WORLD)(
+  "keeps a world's print sheet sets when the session leaves it by %s and opens it again, stored and shown",
+  async (_leaving, leave) => {
+    const yard = await yardWorldToLeave();
+
+    const { left, elsewhere } = await yard.leave(leave);
+    const afterLeaving = await yard.stored(yard.id);
+    const reopened = await yard.reopen();
+    const afterReopening = await yard.stored(yard.id);
+
+    expect({
+      placed: yard.placed,
+      left,
+      leftTheYard: elsewhere !== yard.id,
+      reopened,
+      afterLeaving,
+      afterReopening,
+    }).toMatchObject({
+      placed: 1,
+      left: true,
+      leftTheYard: true,
+      reopened: true,
+      afterLeaving: yard.kept,
+      afterReopening: yard.kept,
+    });
+    await vi.waitFor(() => expect(yard.shown()).toEqual(YARD_SHEETS));
+  },
+  120_000,
+);
+
+const RENAMED_WHILE_LEAVING = "Renamed while leaving";
+
+it.each(LEAVING_A_WORLD)(
+  "stores a print sheet set edit made while the session switches away from a world by %s, before the next world has loaded, to the world shown, whose lease it still holds, and never to the next",
+  async (_leaving, leave) => {
+    const yard = await yardWorldToLeave();
+    const windows: Array<{ held: boolean; shown: boolean; sheets: ReadonlyArray<string> }> = [];
+    yard.leases.beforeNextHold(() => {
+      yard.sheetSets.update(yard.planId, yard.sheetId, { name: RENAMED_WHILE_LEAVING });
+      windows.push({
+        held: !yard.leases.released.has(yard.id),
+        shown: yard.editor.snapshot().world?.id === yard.id,
+        sheets: yard.shown(),
+      });
+    });
+
+    const { left, elsewhere } = await yard.leave(leave);
+    const afterLeaving = await yard.stored(yard.id);
+    const next = await yard.stored(elsewhere);
+    const reopened = await yard.reopen();
+    const afterReopening = await yard.stored(yard.id);
+    const renamed = { plans: { [yard.planId]: storedSheetsWith(RENAMED_WHILE_LEAVING) } };
+
+    expect({
+      windows,
+      left,
+      afterLeaving,
+      storedToTheNext: JSON.stringify(next ?? null).includes(RENAMED_WHILE_LEAVING),
+      reopened,
+      afterReopening,
+    }).toMatchObject({
+      windows: [
+        {
+          held: true,
+          shown: true,
+          sheets: ["Main plan", "Table plan", RENAMED_WHILE_LEAVING],
+        },
+      ],
+      left: true,
+      afterLeaving: renamed,
+      storedToTheNext: false,
+      reopened: true,
+      afterReopening: renamed,
+    });
+    await vi.waitFor(() =>
+      expect(yard.shown()).toEqual(["Main plan", "Table plan", RENAMED_WHILE_LEAVING]),
+    );
+  },
+  120_000,
+);
+
+const RENAMED_AFTER_A_FAILED_OPEN = "Renamed after a failed open";
+
+it.each([
+  ["once", 1],
+  ["twice in a row", 2],
+] as const)(
+  "keeps the world shown writable, with its lease, its models and its print sheet sets, when opening another stored world fails %s, and stores its next edit and opens again",
+  async (_times, failures) => {
+    const yard = await yardWorldToLeave();
+    const hut = await importUserFile(
+      yard.editor,
+      "my-yard-hut.ldr",
+      userRoadFile("my-yard-hut.ldr", [
+        "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 15 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 72 0 -48 0 1 0 0 0 1 0 0 0 1 3022.dat",
+      ]),
+    );
+    await placer(yard.editor, yard.backend)(hut, 400, 400);
+    yard.editor.chooseItem(null);
+    await yard.settled();
+    const placed = yard.editor.snapshot().world?.placements;
+    const damagedReleasedBefore = yard.leases.releasesOf(yard.away);
+
+    const opened: boolean[] = [];
+    for (let failure = 0; failure < failures; failure++) opened.push(await yard.openDamaged());
+    const afterFailing = {
+      opened,
+      shown: yard.editor.snapshot().world?.id === yard.id,
+      fileError: yard.editor.snapshot().fileError,
+      readOnly: yard.readOnly(),
+      placements: yard.editor.snapshot().world?.placements,
+      yardLeaseLetGo: yard.leases.releasesOf(yard.id),
+      damagedLeaseLetGo: yard.leases.releasesOf(yard.away) - damagedReleasedBefore,
+      sheets: yard.shown(),
+    };
+    yard.sheetSets.update(yard.planId, yard.sheetId, { name: RENAMED_AFTER_A_FAILED_OPEN });
+    await yard.settled();
+    const afterEdit = await yard.stored(yard.id);
+    const leftAgain = await yard.editor.newWorld("Other");
+    const reopened = await yard.reopen();
+    const afterReopening = await yard.stored(yard.id);
+    const renamed = { plans: { [yard.planId]: storedSheetsWith(RENAMED_AFTER_A_FAILED_OPEN) } };
+
+    expect({
+      placed,
+      afterFailing,
+      afterEdit,
+      leftAgain,
+      reopened,
+      placementsReopened: yard.editor.snapshot().world?.placements,
+      afterReopening,
+    }).toMatchObject({
+      placed: 2,
+      afterFailing: {
+        opened: Array.from({ length: failures }, () => false),
+        shown: true,
+        fileError: expect.stringContaining("the stored world is damaged"),
+        readOnly: false,
+        placements: 2,
+        yardLeaseLetGo: 0,
+        damagedLeaseLetGo: failures,
+        sheets: YARD_SHEETS,
+      },
+      afterEdit: renamed,
+      leftAgain: true,
+      reopened: true,
+      placementsReopened: 2,
+      afterReopening: renamed,
+    });
+    await vi.waitFor(() =>
+      expect(yard.shown()).toEqual(["Main plan", "Table plan", RENAMED_AFTER_A_FAILED_OPEN]),
+    );
+  },
+  120_000,
+);
+
+const RENAMED_BY_ANOTHER_TAB = "Renamed by another tab";
+
+it("keeps holding the world shown while opening another world runs, so another tab that opens it meanwhile is read-only and stores nothing over it, and after the open fails this tab stores its next edit", async () => {
+  const locks = new SharedWorldLocks();
+  const yard = await yardWorldToLeave(locks);
+  const theirs = { opened: false, readOnly: false };
+
+  const opened = await yard.openDamaged(async () => {
+    const other = await anotherTab(yard.origin, locks);
+    theirs.opened = await other.editor.openWorld(yard.id);
+    const sheet = await sheetNamed(other.sheetSets, yard.planId, "Yard sheet");
+    other.sheetSets.update(yard.planId, sheet, { name: RENAMED_BY_ANOTHER_TAB });
+    theirs.readOnly = other.session.view().readOnly;
+    await vi.waitFor(() => expect(other.session.view().unsavedEdits).toBe(false));
+  });
+  const readOnly = yard.readOnly();
+  yard.sheetSets.add(yard.planId);
+  await yard.settled();
+  const afterOwnEdit = await yard.stored(yard.id);
+
+  expect({ theirs, opened, readOnly, afterOwnEdit }).toMatchObject({
+    theirs: { opened: true, readOnly: true },
+    opened: false,
+    readOnly: false,
+    afterOwnEdit: {
+      plans: {
+        [yard.planId]: [
+          { name: "Main plan" },
+          { name: "Table plan" },
+          { name: "Yard sheet" },
+          { name: "Sheet 4" },
+        ],
+      },
+    },
+  });
+}, 120_000);
+
+const SAVED_BY_THE_HOLDER = "Saved by the holder";
+
+it("follows the saves of another tab that holds the world being opened from when it takes that world's lease, so a save made while the world loads is shown, read-only, once it has opened", async () => {
+  const locks = new SharedWorldLocks();
+  const yard = await yardWorldToLeave(locks);
+  const holder = await anotherTab(yard.origin, locks);
+  const holding = await holder.editor.openWorld(yard.away);
+  const holderReadOnly = holder.session.view().readOnly;
+  let holderPlan = "";
+  const read = yard.repository.read.bind(yard.repository);
+  const whileLoading = vi.spyOn(yard.repository, "read").mockImplementation(async (id) => {
+    const snapshot = await read(id);
+    if (id !== yard.away) return snapshot;
+    const heard = new Promise<void>((resolve) => {
+      const stop = yard.saves.listen(yard.away, () => {
+        stop();
+        resolve();
+      });
+    });
+    holderPlan = holder.plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 }).planId;
+    const sheet = holder.sheetSets.add(holderPlan);
+    holder.sheetSets.update(holderPlan, sheet.id, { name: SAVED_BY_THE_HOLDER });
+    await vi.waitFor(() => expect(holder.session.view().unsavedEdits).toBe(false));
+    await heard;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return snapshot;
+  });
+
+  const opened = await yard.editor.openWorld(yard.away);
+  whileLoading.mockRestore();
+  await yard.settled();
+  const openedOn = {
+    shown: yard.editor.snapshot().world?.id === yard.away,
+    readOnly: yard.readOnly(),
+  };
+
+  expect({ holding, holderReadOnly, opened, openedOn }).toMatchObject({
+    holding: true,
+    holderReadOnly: false,
+    opened: true,
+    openedOn: { shown: true, readOnly: true },
+  });
+  await vi.waitFor(() =>
+    expect({
+      plans: yard.planIds(),
+      sheets: yard.sheetSets.sets(holderPlan).map((set) => set.name),
+    }).toEqual({
+      plans: [holderPlan],
+      sheets: ["Main plan", "Table plan", SAVED_BY_THE_HOLDER],
+    }),
+  );
+}, 120_000);
+
+it("follows the saves of another tab that holds the world a tab opens as it starts, so a save made while that world loads is shown, read-only, once the tab has started", async () => {
+  const locks = new SharedWorldLocks();
+  const origin = new IDBFactory();
+  const holder = await anotherTab(origin, locks);
+  const held = holder.editor.snapshot().world?.id ?? "";
+  let holderPlan = "";
+  const { editor, container } = await startEditor(
+    [USER_BRICK],
+    new BundleDirectoryFetcher(),
+    [USER_BRICK],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      bound.rebind(INDEXED_DB).toConstantValue(origin);
+      bound.rebind(WORLD_LOCKS).toConstantValue(locks);
+      const repository = bound.get(WORLD_REPOSITORY);
+      const read = repository.read.bind(repository);
+      vi.spyOn(repository, "read").mockImplementation(async (id) => {
+        const snapshot = await read(id);
+        if (id !== held || holderPlan !== "") return snapshot;
+        const heard = new Promise<void>((resolve) => {
+          const stop = holder.saves.listen(held, () => {
+            stop();
+            resolve();
+          });
+        });
+        holderPlan = holder.plans.drawTable({
+          minX: -640,
+          minZ: -640,
+          maxX: 640,
+          maxZ: 640,
+        }).planId;
+        await vi.waitFor(() => expect(holder.session.view().unsavedEdits).toBe(false));
+        await heard;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        return snapshot;
+      });
+    },
+  );
+  const session = container.get(WORLD_SESSION);
+  const plans = container.get(PLAN_SERVICE);
+
+  expect({
+    holderReadOnly: holder.session.view().readOnly,
+    started: editor.snapshot().world?.id === held,
+    readOnly: session.view().readOnly,
+    savedWhileStarting: holderPlan !== "",
+  }).toEqual({ holderReadOnly: false, started: true, readOnly: true, savedWhileStarting: true });
+  await vi.waitFor(() => expect(plans.plans().map((plan) => plan.id)).toEqual([holderPlan]), {
+    timeout: 10_000,
+  });
+}, 120_000);
+
+const RENAMED_DURING_A_FAILED_OPEN = "Renamed during a failed open";
+
+it("stores a print sheet set edit made while opening another stored world runs and then fails to the world still shown, whose lease it still holds, so what's shown is what's stored", async () => {
+  const yard = await yardWorldToLeave();
+  const duringOpen: Array<ReadonlyArray<string>> = [];
+
+  const opened = await yard.openDamaged(() => {
+    yard.sheetSets.update(yard.planId, yard.sheetId, { name: RENAMED_DURING_A_FAILED_OPEN });
+    duringOpen.push(yard.shown());
+  });
+  const stored = await yard.stored(yard.id);
+
+  expect({ duringOpen, opened, shown: yard.shown(), stored }).toMatchObject({
+    duringOpen: [["Main plan", "Table plan", RENAMED_DURING_A_FAILED_OPEN]],
+    opened: false,
+    shown: ["Main plan", "Table plan", RENAMED_DURING_A_FAILED_OPEN],
+    stored: { plans: { [yard.planId]: storedSheetsWith(RENAMED_DURING_A_FAILED_OPEN) } },
+  });
 }, 120_000);
 
 it("re-plans a track drag in flight against the new obstacles when a seat-level import's studs land, and shows it before the pointer moves again", async () => {
@@ -17597,7 +19811,15 @@ it("gives the track view after each kind of edit that a fresh editor gives on re
 }, 300_000);
 
 const FREE_SAMPLE: Ground = [0, -160 * STUD];
-const NEAR_MISS_LAY: Ground = [-3 * STUD, -158 * STUD];
+const NEAR_MISS_LAY: Ground = [3 * STUD, -159 * STUD];
+const AWAY_FROM_TRACK: Ground = [-200 * STUD, -200 * STUD];
+
+function turnedRoundAway(editor: IEditor, backend: AimedBackend): void {
+  backend.aim(...AWAY_FROM_TRACK);
+  editor.pointerMove(0, 0);
+  editor.rotate(0);
+  editor.rotate(0);
+}
 const END_OFFSET_LDU = 5 * STUD;
 
 function heldSamples(editor: IEditor): ReadonlyArray<Ground> {
@@ -17635,11 +19857,13 @@ it("snaps a held switch, and counts the ends it misses, as a fresh editor does a
   const piece = `${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`;
   const edits: ReadonlyArray<readonly [string, () => void]> = [
     [
-      "lay beside the free sample",
+      "lay turned round with its toe just past the free sample's toe",
       () => {
+        turnedRoundAway(editor, backend);
         backend.aim(...NEAR_MISS_LAY);
         editor.pointerMove(0, 0);
         editor.click(0, 0, 0);
+        turnedRoundAway(editor, backend);
       },
     ],
     ["undo the lay", () => editor.undo(0)],
@@ -20749,6 +22973,33 @@ it("names the same model in a stud refusal however the world was reached: a user
   };
   expect([asBuilt, await shown()]).toEqual([expected, expected]);
 }, 180_000);
+
+it("names the selection by the keys the plan's issues use, and follows a placement moved into another chunk", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const plans = container.get(PLAN_SERVICE);
+  const planId = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 4000,
+    roomDepthMm: 4000,
+    originChunkX: -2,
+    originChunkZ: -2,
+  });
+  await placer(editor, backend)(BASEPLATE, 320, 320);
+  editor.chooseItem(null);
+  const issued = () =>
+    plans.issues(planId).find((issue) => issue.placements.length === 1)?.placements ?? [];
+  const before = issued();
+  editor.selectPlacements(before);
+  const selectedBefore = editor.selectedPlacements();
+  editor.moveSelectionBy(CHUNK_LDU, 0, 0);
+  const after = issued();
+
+  expect({ before: selectedBefore, after: editor.selectedPlacements() }).toEqual({
+    before,
+    after,
+  });
+  expect(after[0]?.chunkKey).not.toBe(before[0]?.chunkKey);
+});
 
 const MY_PLAZA_MODULE = [
   "0 My plaza module",
