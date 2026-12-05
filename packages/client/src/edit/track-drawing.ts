@@ -1205,6 +1205,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private ends: Pose16[] = [];
   private endPlates: number[] = [];
   private endOwners: number[] = [];
+  private endJoinable: boolean[] = [];
   private openList: TrackEnd[] = [];
   private endReachLdu = END_PICK_FLOOR_LDU;
   private support: TrackSupport | null = null;
@@ -1999,7 +2000,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     let bestDistance = Number.POSITIVE_INFINITY;
     for (let slot = 0; slot + 1 < studs.length; slot += 2) {
       const index = slot >> 1;
-      if (index === except) continue;
+      if (index === except || !this.endJoinable[index]) continue;
       const dx = xLdu - (studs[slot] ?? 0) * STUD_LDU;
       const dz = zLdu - (studs[slot + 1] ?? 0) * STUD_LDU;
       const distance = planeHypot(dx, dz);
@@ -2624,7 +2625,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       for (let index = 0; index < this.ends.length; index++) {
         const open = this.ends[index];
         const placed = this.endOwners[index];
-        if (!open || this.endPlates[index] !== plates || !posesJoin16(open, end)) continue;
+        if (!open || this.endPlates[index] !== plates || !this.endJoinable[index]) continue;
+        if (!posesJoin16(open, end)) continue;
         if (placed !== undefined && moving.has(placed)) continue;
         const owner = field.pieceOwner(placed);
         if (!joined.includes(owner)) joined.push(owner);
@@ -3294,6 +3296,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const start = this.ends[from];
     const goal = this.ends[to];
     if (!start || !goal) throw new RangeError(`no open ends ${from} and ${to} to join`);
+    if (!this.endJoinable[from] || !this.endJoinable[to]) {
+      return { kind: "refused", refusal: "impossible", blocked: null };
+    }
     const startPlates = this.endHeight(from);
     const { field, pending } = this.bands.laying(startPlates, startPlates);
     if (pending) return { kind: "refused", refusal: "pending", blocked: null };
@@ -3358,7 +3363,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
 
   private openEndJoining(end: Pose16, plates: number): number | null {
     const joined = this.ends.findIndex(
-      (open, index) => this.endPlates[index] === plates && posesJoin16(end, open),
+      (open, index) =>
+        this.endPlates[index] === plates &&
+        this.endJoinable[index] === true &&
+        posesJoin16(end, open),
     );
     return joined < 0 ? null : joined;
   }
@@ -4145,11 +4153,21 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return this.buildSnap(arrangement, connector, end, 0, 0, 0, null);
   }
 
-  nearestEnds(xLdu: number, zLdu: number, into: Int32Array, distances: Float64Array): number {
+  endMayJoin(end: number): boolean {
+    return this.endJoinable[end] === true;
+  }
+
+  nearestJoinableEnds(
+    xLdu: number,
+    zLdu: number,
+    into: Int32Array,
+    distances: Float64Array,
+  ): number {
     const studs = this.endStuds();
     const most = Math.min(into.length, distances.length);
     let count = 0;
     for (let slot = 0; slot + 1 < studs.length; slot += 2) {
+      if (!this.endJoinable[slot >> 1]) continue;
       const distance = planeHypot(
         xLdu - (studs[slot] ?? 0) * STUD_LDU,
         zLdu - (studs[slot + 1] ?? 0) * STUD_LDU,
@@ -4212,6 +4230,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         if (
           open &&
           this.endPlates[index] === yPlates &&
+          this.endJoinable[index] === true &&
           sameStuds(endX, endZ, at.x, at.z) &&
           posesJoin16(open, pose)
         ) {
@@ -4286,7 +4305,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       const end = composePose16(placement, local);
       for (const index of this.openEndsAt(endKeyOf(end, yPlates))) {
         const open = this.ends[index];
-        if (!open || replaces.has(this.endOwners[index] ?? -1) || !posesJoin16(open, end)) continue;
+        if (!open || replaces.has(this.endOwners[index] ?? -1) || !this.endJoinable[index])
+          continue;
+        if (!posesJoin16(open, end)) continue;
         mated++;
         break;
       }
@@ -4809,6 +4830,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const world: TrackEnd[] = [];
     const inRunFrames: TrackEnd[] = [];
     const owners: number[] = [];
+    const joinable: boolean[] = [];
+    const crowded = new Set(this.graph.issues.flatMap((issue) => issue.ends));
     for (const end of this.graph.openEnds) {
       const placement = this.graph.endPlacement[end] ?? 0;
       const piece = ends[placement];
@@ -4820,11 +4843,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         continue;
       }
       owners.push(placement);
+      joinable.push(!crowded.has(end));
       world.push(open);
     }
     this.ends = world.map((end) => end.pose);
     this.endPlates = world.map((end) => end.yPlates);
     this.endOwners = owners;
+    this.endJoinable = joinable;
     this.openEndCoefficients = null;
     this.openList = [...world, ...inRunFrames];
     this.gapList = endGaps(this.openList);
