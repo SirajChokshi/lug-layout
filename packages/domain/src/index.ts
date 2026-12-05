@@ -676,6 +676,7 @@ export {
   type TechnicColumns,
   type TechnicSet,
 } from "./technic-fit.ts";
+export { NO_STUD_TOP, StudTopLift } from "./connect/stud-top-lift.ts";
 export {
   VolumeIndex,
   FootprintGrid,
