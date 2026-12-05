@@ -64,7 +64,7 @@ test("Build, Plan and Play each show their own panels and open in 3D, 2D and 3D;
     {
       mode: "build",
       view: "orbit",
-      shown: ["library", "layers", "minimap", "hotbar", "drawTrack", "find"],
+      shown: ["library", "layers", "minimap", "parts", "hotbar", "drawTrack", "find"],
     },
     {
       mode: "plan",
