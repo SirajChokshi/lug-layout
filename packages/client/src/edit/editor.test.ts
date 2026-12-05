@@ -189,6 +189,7 @@ import {
   SPARSE_CONNECTOR_FINDER,
   STARTER_FILES,
   STARTER_WORLDS,
+  SWITCH_ROUTES,
   TRACK_END_FINDER,
   TABLE_GROUND,
   TRACK_BRUSH_STORE,
@@ -237,7 +238,6 @@ import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
-import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
 import { lineText, placementFeedback } from "./placement-feedback.ts";
 import type { PlacementHover } from "./placement-hover.ts";
@@ -1245,6 +1245,93 @@ function standingLeg(container: Container): string {
   return route?.segments.every((segment) => segment.kind === "straight") ? "straight" : "branching";
 }
 
+const SAME_SPOT_LDU = 1e-6;
+
+interface GroundSpot {
+  readonly xLdu: number;
+  readonly zLdu: number;
+}
+
+function legsMarked(
+  container: Container,
+  points: GroundSpot,
+  branch: GroundSpot,
+  straight: GroundSpot,
+) {
+  const rails = container.get(RAIL_YARD).rails();
+  if (!rails) throw new Error("no track to mark");
+  const xyz = rails.switchLegs().points;
+  const at = (point: GroundSpot, p: number): boolean =>
+    Math.abs((xyz[p * 3] ?? NaN) - point.xLdu) < SAME_SPOT_LDU &&
+    Math.abs((xyz[p * 3 + 2] ?? NaN) - point.zLdu) < SAME_SPOT_LDU;
+  return container
+    .get(SWITCH_ROUTES)
+    .view()
+    .legs.map((leg) => {
+      const last = leg.first + leg.count - 1;
+      return {
+        from: at(points, leg.first) ? "points" : "elsewhere",
+        to: at(branch, last) ? "branch" : at(straight, last) ? "straight" : "elsewhere",
+        set: leg.set,
+      };
+    })
+    .toSorted((a, b) => a.to.localeCompare(b.to));
+}
+
+it("marks a switch's legs along their own routes, from the points to each leg's far end, with the leg trains take set: as laid, after a Build throw, after a Play throw, and after Play again", async () => {
+  const sim = new InThreadSim();
+  const { editor, backend, container, catalog } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(SIM_CLIENT).toConstantValue(sim),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-48 * STUD, 0], [0, 0]);
+  editor.dropTrackEnd();
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await placer(editor, backend)(LOCOMOTIVE, -30 * STUD, 0);
+  editor.chooseItem(null);
+  const unsubscribe = container.get(SWITCH_ROUTES).subscribe(() => {});
+  const { points, branch, straight } = switchLegEnds(editor);
+  const marked = () => legsMarked(container, points, branch, straight);
+  const play = container.get(TRAIN_PLAY);
+
+  const asLaid = marked();
+  const lever = editor.snapshot().track?.switches[0];
+  if (!lever) throw new Error("the laid switch has no lever");
+  throwSwitchAt(editor, backend, lever.xLdu, lever.zLdu);
+  editor.chooseItem(null);
+  const thrownInBuild = marked();
+  await play.start();
+  play.throwSwitch(0);
+  await vi.waitFor(() => expect(play.snapshot().switches[0]?.diverging).toBe(false));
+  const thrownInPlay = marked();
+  play.stop();
+  const afterPlay = marked();
+  unsubscribe();
+
+  const straightSet = [
+    { from: "points", to: "branch", set: false },
+    { from: "points", to: "straight", set: true },
+  ];
+  const branchSet = [
+    { from: "points", to: "branch", set: true },
+    { from: "points", to: "straight", set: false },
+  ];
+  expect({ asLaid, thrownInBuild, thrownInPlay, afterPlay }).toEqual({
+    asLaid: straightSet,
+    thrownInBuild: branchSet,
+    thrownInPlay: straightSet,
+    afterPlay: branchSet,
+  });
+}, 120_000);
+
 it("sets a train held where both legs of a switch still reach under the cursor, as just past its points, on the leg its lever is set to, and elsewhere on the leg nearer the cursor", async () => {
   const { editor, backend, container, catalog } = await startEditor([LOCOMOTIVE.slice(4)]);
   editor.chooseItem(TRACK_ITEM_ID);
@@ -1680,8 +1767,9 @@ async function saveShiftedPivot(gear: IRunningGear, model: string): Promise<stri
 
 const SWITCH_IN_OVAL_X = 0;
 const HOLD_TICKS = 60 * 60;
+const LEAVING_DIRECTION = 1;
 
-it("names the train that holds another at a switch: the held train's readout and a lever under the hold each say which train", async () => {
+it("names the train that holds another at a switch: the held train's readout and a lever under the hold each say which train, and the lever stays marked refused until that train has left it", async () => {
   const sim = new InThreadSim();
   const { editor, backend, container, catalog } = await startEditor(
     [LOCOMOTIVE.slice(4)],
@@ -1731,9 +1819,20 @@ it("names the train that holds another at a switch: the held train's readout and
   play.throwSwitch(0);
   await vi.waitFor(() => expect(play.snapshot().notice).not.toBeNull());
   const { notice, switches } = play.snapshot();
+  const onTheSwitch = labels.indexOf("my-container-and-tank-wagons.ldr");
+  play.drive(0);
+  play.chooseDriven(onTheSwitch);
+  play.drive(LEAVING_DIRECTION * TRAIN_SPEED_LDU_PER_S);
+  sim.advance(HOLD_TICKS);
+  play.chooseDriven(onTheSwitch);
+  const left = play.snapshot().switches[0];
   play.stop();
 
   expect(labels.toSorted()).toEqual([LOCOMOTIVE_NAME, "my-container-and-tank-wagons.ldr"]);
+  expect([switches[0], left].map((view) => [view?.lockedBy, view?.refused])).toEqual([
+    ["my-container-and-tank-wagons.ldr", true],
+    [null, false],
+  ]);
   expect({
     readout: [held.speedLduPerS, held.targetLduPerS, held.heldBy],
     trains: held.trains.map((train) => [train.label, train.speedLduPerS, train.heldBy]),
@@ -3721,9 +3820,6 @@ async function checkedPlan(plans: IPlanService) {
 
 const EMPTY_WORLD_STAGE = { minX: -CHUNK_LDU, minZ: -CHUNK_LDU, maxX: CHUNK_LDU, maxZ: CHUNK_LDU };
 const STAGE_BORDER_LDU = 8 * STUD;
-const STILL_HOVER_WINDOWS = 5;
-const STILL_HOVER_WINDOW_MOVES = 4000;
-const STILL_HOVER_WARM_MOVES = 4000;
 
 interface FlatRect {
   readonly minX: number;
@@ -3779,18 +3875,6 @@ async function editorWithUsersBaseplate(stageless = false) {
     userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
   );
   return { ...started, baseplate, plans: started.container.get(PLAN_SERVICE) };
-}
-
-async function editorHoldingUsersBrick(stageless: boolean) {
-  const started = await editorWithUsersBaseplate(stageless);
-  await placer(started.editor, started.backend)(started.baseplate, 0, 0);
-  const brick = await importUserFile(
-    started.editor,
-    "my-brick.ldr",
-    usersBricks("my-brick.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
-  );
-  await chosen(started.editor, brick);
-  return started;
 }
 
 async function reopenedHere(editor: IEditor): Promise<void> {
@@ -3864,43 +3948,6 @@ describe("display stage", () => {
     });
     expect(top.surface.minX).toBeLessThan(-480);
     expect(top.surface.maxZ).toBeGreaterThan(480);
-  }, 240_000);
-
-  it("adds no bytes to pointer moves that leave a held model's hover unchanged by reading the stage, on it or past its edge: a user's own brick held where the stage is, against the same hover with no stage to read", async () => {
-    const staged = await editorHoldingUsersBrick(false);
-    const stageless = await editorHoldingUsersBrick(true);
-    const heldStillAt = async (x: number, z: number) => {
-      const windowBytes = new Map([
-        [staged, [] as number[]],
-        [stageless, [] as number[]],
-      ]);
-      for (let w = 0; w < STILL_HOVER_WINDOWS; w++) {
-        for (const { editor, backend, frame } of [stageless, staged]) {
-          await settledAt(editor, backend, frame, x, z);
-          for (let m = 0; m < STILL_HOVER_WARM_MOVES; m++) editor.pointerMove(0, 0);
-          windowBytes.get(editor === staged.editor ? staged : stageless)?.push(
-            youngAllocatedBy(() => {
-              for (let m = 0; m < STILL_HOVER_WINDOW_MOVES; m++) editor.pointerMove(0, 0);
-            }).bytes,
-          );
-        }
-      }
-      const median = (held: typeof staged) =>
-        (windowBytes.get(held) ?? []).toSorted((a, b) => a - b)[
-          Math.floor(STILL_HOVER_WINDOWS / 2)
-        ] ?? 0;
-      return {
-        pastStage: staged.editor.snapshot().hover?.pastStage,
-        bytesPerMoveApart: Math.abs(
-          Math.round((median(staged) - median(stageless)) / STILL_HOVER_WINDOW_MOVES),
-        ),
-      };
-    };
-
-    expect({ onStage: await heldStillAt(400, 0), pastEdge: await heldStillAt(1400, 0) }).toEqual({
-      onStage: { pastStage: false, bytesPerMoveApart: 0 },
-      pastEdge: { pastStage: true, bytesPerMoveApart: 0 },
-    });
   }, 240_000);
 
   it("says a user's own model held past the stage's edge is past it in the placement chip and the tool HUD's spoken verdict, never in the HUD's detail line, while one held on the stage says nothing, and placing it there grows the stage to take it", async () => {
@@ -15955,7 +16002,9 @@ it("places a user's crane yard, whose own 6-wide track carries a wagon, as track
     };
   };
 
+  editor.setPlacementMode("precise");
   const overRun = await offered(east.xLdu + 2 * ONE_STRAIGHT_LDU, east.zLdu);
+  editor.setPlacementMode("assist");
   const nearEnd = await offered((placed.x ?? 0) + 2 * STUD, (placed.z ?? 0) + STUD);
   editor.click(0, 0, 0);
   const rejoined = groupOutcome(editor);

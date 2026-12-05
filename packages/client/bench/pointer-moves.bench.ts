@@ -1,4 +1,5 @@
 import { ASSET_FETCHER, type IAssetFetcher } from "@brr/catalog";
+import { allocationSession, MIN_WARM_CALLS, type SessionWindow } from "@brr/config/allocation";
 import {
   RAY_NDC_X,
   SCENE_BACKEND,
@@ -15,14 +16,8 @@ import { Container } from "inversify";
 import { readdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { GCProfiler } from "node:v8";
 import { mainThreadModules } from "../src/client.module.ts";
 import type { IEditor } from "../src/edit/editor.ts";
-import {
-  allocatedAcross,
-  generationsAllocatedBy,
-  youngBytes,
-} from "../src/edit/young-allocation.test-support.ts";
 import type { IStarterFiles } from "../src/starters/starter-files.ts";
 import { EDITOR, PLAN_SERVICE, STARTER_FILES, STARTER_WORLDS } from "../src/tokens.ts";
 
@@ -53,6 +48,8 @@ const DEGREES = 360;
 const SESSION_DRAGS = 100;
 const SESSION_MOVES_PER_DRAG = 200;
 const SESSION_REPORT_MOVES = 2_000;
+const SESSION_CONFIRM_WINDOWS = 3;
+const SESSION_BUDGET_MS = 600_000;
 const TABLE_EDGE_Z = 6400;
 const TABLE_BACK_Z = 4480;
 const DEEP_TABLE_EDGE_LDU = 120;
@@ -230,7 +227,6 @@ const windowCount = Number(flag("--windows") ?? 5);
 const collect = globalThis.gc;
 if (!collect) throw new Error("run with --expose-gc");
 const gc: () => void = collect;
-const minorGc = (): void => collect({ type: "minor", execution: "sync" });
 
 let scheduledFrame: FrameRequestCallback | null = null;
 Reflect.set(globalThis, "requestAnimationFrame", (callback: FrameRequestCallback) => {
@@ -666,27 +662,33 @@ async function moves(): Promise<(i: number) => void> {
 }
 
 interface Windows {
-  readonly bytesPerMove: number[];
+  readonly youngBytesPerMove: number[];
   readonly oldBytesPerMove: number[];
   readonly collections: number;
 }
 
+function movesThrough(session: { call(): void }, count: number): void {
+  for (let m = 0; m < count; m++) session.call();
+}
+
 function windowBytes(move: (i: number) => void, first: number): Windows {
-  const bytesPerMove: number[] = [];
-  const oldBytesPerMove: number[] = [];
-  let collections = 0;
   let i = first;
-  const runWindow = (): void => {
-    for (let m = 0; m < windowMoves; m++) move(i++);
+  const session = allocationSession(() => move(i++), {
+    windowCalls: windowMoves,
+    budgetMs: SESSION_BUDGET_MS,
+  });
+  for (let warm = 0; warm < MIN_WARM_CALLS; warm++) movesThrough(session, 1);
+  movesThrough(session, MIN_WARM_CALLS);
+  const windows = Array.from({ length: windowCount }, () => {
+    const stop = session.startAllocationWindow();
+    movesThrough(session, windowMoves);
+    return stop();
+  });
+  return {
+    youngBytesPerMove: windows.map(({ young }) => young / windowMoves),
+    oldBytesPerMove: windows.map(({ old }) => old / windowMoves),
+    collections: windows.reduce((sum, { collections }) => sum + collections, 0),
   };
-  for (let w = 0; w < windowCount; w++) {
-    minorGc();
-    const window = generationsAllocatedBy(runWindow);
-    bytesPerMove.push(Math.round(window.young / windowMoves));
-    oldBytesPerMove.push(Math.round(window.old / windowMoves));
-    collections += window.collections;
-  }
-  return { bytesPerMove, oldBytesPerMove, collections };
 }
 
 function countTypedArrayBytes(run: () => void): number {
@@ -756,7 +758,7 @@ function measureWindows(move: (i: number) => void): void {
   const typedArrayBytes = countTypedArrayBytes(() => {
     for (let m = 0; m < counted; m++) move(i++);
   });
-  const perMove = windows.bytesPerMove;
+  const perMove = windows.youngBytesPerMove;
   report({
     mode,
     smart,
@@ -765,47 +767,59 @@ function measureWindows(move: (i: number) => void): void {
     warmupMoves,
     laidPieces,
     windowMoves,
-    bytesPerMove: median(perMove),
-    meanBytesPerMove: Math.round(perMove.reduce((sum, bytes) => sum + bytes, 0) / perMove.length),
+    youngBytesPerMove: median(perMove),
     oldBytesPerMove: median(windows.oldBytesPerMove),
-    harnessBytesPerMove: median(harness.bytesPerMove),
+    meanYoungBytesPerMove: perMove.reduce((sum, bytes) => sum + bytes, 0) / perMove.length,
+    harnessYoungBytesPerMove: median(harness.youngBytesPerMove),
     harnessOldBytesPerMove: median(harness.oldBytesPerMove),
     collectionsInWindows: windows.collections,
     typedArrayBytesPerMove: Math.round(typedArrayBytes / counted),
     framesPerMove,
     ...times,
-    windows: perMove,
+    youngWindows: perMove,
+    oldWindows: windows.oldBytesPerMove,
   });
 }
 
 function measureLongSession(): void {
-  let moved = 0;
-  let windowStart = 0;
-  let profiler: GCProfiler | null = null;
+  const session = allocationSession(
+    () => {
+      const moved = session.calls;
+      aimAt(320 + (moved % 23) * 97.3, 6400 + (moved % 7) * 41.9);
+      editor.dragMove(0, 0);
+    },
+    {
+      windowCalls: windowMoves,
+      budgetMs: SESSION_BUDGET_MS,
+      confirmCalls: SESSION_CONFIRM_WINDOWS * windowMoves,
+    },
+  );
+  let stopWindow: (() => SessionWindow) | null = null;
   for (let drag = 0; drag < SESSION_DRAGS; drag++) {
     dragFrom(320, 6400);
     for (let m = 0; m < SESSION_MOVES_PER_DRAG; m++) {
-      if (moved % SESSION_REPORT_MOVES === SESSION_REPORT_MOVES - windowMoves) {
-        gc();
-        profiler = new GCProfiler();
-        profiler.start();
-        windowStart = youngBytes();
+      const windowOpens =
+        session.calls % SESSION_REPORT_MOVES === SESSION_REPORT_MOVES - windowMoves;
+      if (windowOpens && session.calls >= MIN_WARM_CALLS) {
+        stopWindow = session.startAllocationWindow();
       }
-      aimAt(320 + (moved % 23) * 97.3, 6400 + (moved % 7) * 41.9);
-      editor.dragMove(0, 0);
-      moved++;
-      if (moved % SESSION_REPORT_MOVES === 0 && profiler) {
-        const windowEnd = youngBytes();
-        const young = allocatedAcross(windowStart, windowEnd, profiler.stop().statistics);
-        profiler = null;
+      session.call();
+      if (session.calls % SESSION_REPORT_MOVES === 0 && stopWindow) {
+        const window = stopWindow();
+        stopWindow = null;
         gc();
         const retainedHeap = process.memoryUsage().heapUsed;
         const solve = editor.snapshot().track?.solve ?? null;
         report({
           mode,
-          moves: moved,
-          bytesPerMove: Math.round(young.bytes / windowMoves),
-          collectionsInWindow: young.collections,
+          moves: session.calls,
+          youngBytesInWindow: window.young,
+          oldBytesInWindow: window.old,
+          youngBytesPerMove: window.young / windowMoves,
+          oldBytesPerMove: window.old / windowMoves,
+          collectionsInWindow: window.collections,
+          heldMoves: window.heldCalls,
+          confirmed: window.confirmed,
           retainedHeap,
           solveSamples: solve?.samples ?? 0,
         });
