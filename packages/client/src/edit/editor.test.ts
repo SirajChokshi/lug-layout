@@ -131,7 +131,7 @@ import {
 import { readZip } from "@brr/storage/zip";
 import { eventDraft } from "../event/event-details.ts";
 import { WHOLE_PLAN_SELECTION } from "../sheets/sheet-sets.ts";
-import { MAIN_PLAN_LAYERS } from "../sheets/sheet-sets.ts";
+import { MAIN_PLAN_LAYERS, TABLE_PLAN_LAYERS, type StoredSheetSets } from "../sheets/sheet-sets.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
@@ -22647,7 +22647,102 @@ describe("notes on sheets", () => {
     expect(notes.map((text) => shown.includes(text))).toEqual([true, true, true]);
     expect(notes.map((text) => hidden.includes(text))).toEqual([false, false, false]);
   }, 240_000);
+
+  it("adds the notes layer to a user's own world's Main plan stored before the layer existed, so its note prints, and leaves a sheet whose layers the builder changed as it was", async () => {
+    const factory = new IDBFactory();
+    const { editor, backend, container } = await storingEditor(factory);
+    const cottage = await importUserFile(
+      editor,
+      "my-cottage.ldr",
+      new TextEncoder().encode(MY_COTTAGE),
+    );
+    await placer(editor, backend)(cottage, 0, 0);
+    editor.chooseItem(null);
+    const { planId } = container
+      .get(PLAN_SERVICE)
+      .drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+    const note = container.get(ANNOTATION_SERVICE).add({
+      kind: "text",
+      layer: NOTES_LAYER.id,
+      text: "Dev's yard",
+      x: 200,
+      z: 400,
+      rot: 0,
+      heightStuds: 4,
+      color: "#16222c",
+    });
+    await vi.waitFor(() =>
+      expect(editor.snapshot().world).toMatchObject({ save: "saved", placements: 1 }),
+    );
+    const id = editor.snapshot().world?.id ?? "";
+    expect(await editor.newWorld("Other")).toBe(true);
+    await container.get(WORLD_REPOSITORY).putSheetSets(id, storedBeforeTheNotesLayer(planId));
+    expect(await editor.openWorld(id)).toBe(true);
+    const sheetSets = container.get(SHEET_SETS);
+    await vi.waitFor(() =>
+      expect(sheetSets.sets(planId).map((set) => set.name)).toEqual([
+        "Main plan",
+        "Table plan",
+        "Yard sheet",
+      ]),
+    );
+    const [main, table, yard] = sheetSets.sets(planId);
+    if (!main) throw new Error("the Main plan didn't reload");
+    const printed = written(
+      await container
+        .get(PLAN_SHEET_SERVICE)
+        .download(editor, planId, { selection: main, layout: main.layout, format: "svg" }),
+    );
+
+    expect({
+      note: note.ok,
+      main: main.layers,
+      table: table?.layers,
+      yard: yard?.layers,
+      printed: sheetTexts(new TextDecoder().decode(printed.bytes)).includes("Dev's yard"),
+    }).toEqual({
+      note: true,
+      main: MAIN_PLAN_LAYERS,
+      table: TABLE_PLAN_LAYERS,
+      yard: YARD_LAYERS_BEFORE_NOTES,
+      printed: true,
+    });
+  }, 240_000);
 });
+
+const MAIN_LAYERS_BEFORE_NOTES = MAIN_PLAN_LAYERS.filter((layer) => layer !== "notes");
+const YARD_LAYERS_BEFORE_NOTES = MAIN_LAYERS_BEFORE_NOTES.filter((layer) => layer !== "dimensions");
+
+function storedBeforeTheNotesLayer(planId: string): StoredSheetSets {
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      startSimWorker: () => new MessageChannel().port1,
+    }),
+  );
+  const sheetSets = container.get(SHEET_SETS);
+  const kept: StoredSheetSets[] = [];
+  sheetSets.showWorld({
+    load: () => new Promise<unknown>(() => undefined),
+    save: (record) => {
+      kept.push(record);
+    },
+  });
+  const yard = sheetSets.add(planId);
+  sheetSets.update(planId, yard.id, { name: "Yard sheet", layers: YARD_LAYERS_BEFORE_NOTES });
+  const sets = kept.at(-1)?.plans[planId] ?? [];
+  return {
+    version: 1,
+    plans: {
+      [planId]: sets.map((set) => ({
+        ...set,
+        layers: set.layers.filter((layer) => layer !== "notes"),
+      })),
+    },
+  };
+}
 async function copiesOverTheOrigin(
   editor: IEditor,
   backend: AimedBackend,
