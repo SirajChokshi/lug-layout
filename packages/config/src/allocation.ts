@@ -1,9 +1,13 @@
 import { GCProfiler, getHeapSpaceStatistics, type HeapSpaceStatistics } from "node:v8";
 
 const YOUNG_SPACES: ReadonlySet<string> = new Set(["new_space", "new_large_object_space"]);
-const UNCHANGING_SPACES: ReadonlySet<string> = new Set(["read_only_space"]);
+const OLD_SPACES: ReadonlySet<string> = new Set(["old_space", "large_object_space"]);
 const OVERHEAD_PROBE_WINDOWS = 64;
-const MEASURING_WARM_BRACKETS = 2_000;
+const MEASURING_WARM_BRACKETS = 4_000;
+const MIN_WARM_CALLS = 4_000;
+const DEFAULT_CONFIRM_WINDOWS = 4;
+const SETTLING_WINDOWS = 64;
+const SETTLED_REPEATS = 4;
 
 export interface HeapAllocation {
   readonly young: number;
@@ -21,6 +25,7 @@ export interface SteadyWindows {
   readonly windowCalls: number;
   readonly warmWindows: number;
   readonly maxWindows: number;
+  readonly confirmWindows?: number;
 }
 
 export interface PerCallAllocation {
@@ -37,9 +42,8 @@ function liveGenerations(): Generations {
   let young = 0;
   let old = 0;
   for (const space of getHeapSpaceStatistics()) {
-    if (UNCHANGING_SPACES.has(space.space_name)) continue;
     if (YOUNG_SPACES.has(space.space_name)) young += space.space_used_size;
-    else old += space.space_used_size;
+    else if (OLD_SPACES.has(space.space_name)) old += space.space_used_size;
   }
   return { young, old };
 }
@@ -48,9 +52,8 @@ function generationsAt(spaces: ReadonlyArray<HeapSpaceStatistics>): Generations 
   let young = 0;
   let old = 0;
   for (const space of spaces) {
-    if (UNCHANGING_SPACES.has(space.spaceName)) continue;
     if (YOUNG_SPACES.has(space.spaceName)) young += space.spaceUsedSize;
-    else old += space.spaceUsedSize;
+    else if (OLD_SPACES.has(space.spaceName)) old += space.spaceUsedSize;
   }
   return { young, old };
 }
@@ -98,8 +101,13 @@ function describe({ young, old, collections }: HeapAllocation): string {
 
 function nothing(): void {}
 
+function nothingElse(): void {}
+
 function probeOverhead(maxWindows: number): Generations {
-  for (let bracket = 0; bracket < MEASURING_WARM_BRACKETS; bracket++) allocatedBy(nothing);
+  for (let bracket = 0; bracket < MEASURING_WARM_BRACKETS; bracket += 2) {
+    allocatedBy(nothing);
+    allocatedBy(nothingElse);
+  }
   const readings: string[] = [];
   let previous: HeapAllocation | null = null;
   for (let window = 0; window < maxWindows; window++) {
@@ -114,6 +122,13 @@ function probeOverhead(maxWindows: number): Generations {
   }
   throw new Error(
     `the probe's own allocation never read the same twice within ${maxWindows} empty windows: ${readings.join(", ")}`,
+  );
+}
+
+function requireWarmCalls(windowCalls: number, warmWindows: number): void {
+  if (warmWindows * windowCalls >= MIN_WARM_CALLS) return;
+  throw new Error(
+    `pre-warm at least ${MIN_WARM_CALLS} calls through the window, past TurboFan's tier-up; ${warmWindows} windows of ${windowCalls} calls is ${warmWindows * windowCalls}`,
   );
 }
 
@@ -135,51 +150,85 @@ function measuredWindow(window: () => void, overhead: Generations): HeapAllocati
   return beyondOverhead(allocatedBy(window), overhead);
 }
 
+function sameQuietWindow(a: HeapAllocation, b: HeapAllocation): boolean {
+  return a.collections === 0 && b.collections === 0 && a.young === b.young && a.old === b.old;
+}
+
+function perCall({ young, old }: HeapAllocation, windowCalls: number): PerCallAllocation {
+  return { young: young / windowCalls, old: old / windowCalls };
+}
+
+function agreesPerCall(a: HeapAllocation, b: HeapAllocation, windowCalls: number): boolean {
+  const first = perCall(a, windowCalls);
+  const second = perCall(b, windowCalls);
+  return (
+    Math.round(first.young) === Math.round(second.young) &&
+    Math.round(first.old) === Math.round(second.old)
+  );
+}
+
+function settleTierUps(window: () => void, overhead: Generations): void {
+  let previous: HeapAllocation | null = null;
+  let repeats = 0;
+  for (let attempt = 0; attempt < SETTLING_WINDOWS && repeats < SETTLED_REPEATS; attempt++) {
+    const reading = measuredWindow(window, overhead);
+    repeats = previous && sameQuietWindow(previous, reading) ? repeats + 1 : 0;
+    previous = reading;
+  }
+}
+
 export function allocationWindows(
   run: () => void,
   { windowCalls, warmWindows, windows }: AllocationWindows,
 ): ReadonlyArray<HeapAllocation> {
+  requireWarmCalls(windowCalls, warmWindows);
   const window = windowOf(run, windowCalls);
   const overhead = probeOverhead(OVERHEAD_PROBE_WINDOWS);
   for (let warm = 0; warm < warmWindows; warm++) window();
+  settleTierUps(window, overhead);
   return Array.from({ length: windows }, () => measuredWindow(window, overhead));
 }
 
 export function measureSteady(
   run: () => void,
-  { windowCalls, warmWindows, maxWindows }: SteadyWindows,
+  { windowCalls, warmWindows, maxWindows, confirmWindows = DEFAULT_CONFIRM_WINDOWS }: SteadyWindows,
 ): PerCallAllocation {
+  requireWarmCalls(windowCalls, warmWindows);
   const window = windowOf(run, windowCalls);
   const overhead = probeOverhead(maxWindows);
   for (let warm = 0; warm < warmWindows; warm++) window();
   const readings: string[] = [];
   let previous: HeapAllocation | null = null;
-  let settled: PerCallAllocation | null = null;
+  let settled: HeapAllocation | null = null;
+  let steady: HeapAllocation | null = null;
+  let confirmed = 0;
   for (let attempt = 0; attempt < maxWindows; attempt++) {
     const reading = measuredWindow(window, overhead);
     readings.push(describe(reading));
+    if (steady) {
+      if (sameQuietWindow(reading, steady)) {
+        confirmed++;
+        if (confirmed >= confirmWindows) return perCall(steady, windowCalls);
+        continue;
+      }
+      steady = null;
+      settled = null;
+      confirmed = 0;
+    }
     const quiet = reading.collections === 0 && reading.young >= 0 && reading.old >= 0;
-    const repeated =
-      quiet &&
-      previous !== null &&
-      reading.young === previous.young &&
-      reading.old === previous.old;
-    if (!repeated) {
+    if (!quiet || !previous || !sameQuietWindow(previous, reading)) {
       previous = quiet ? reading : null;
       continue;
     }
     previous = null;
-    const perCall = { young: reading.young / windowCalls, old: reading.old / windowCalls };
-    if (
-      settled !== null &&
-      Math.round(perCall.young) === Math.round(settled.young) &&
-      Math.round(perCall.old) === Math.round(settled.old)
-    ) {
-      return perCall;
+    if (!settled || !agreesPerCall(settled, reading, windowCalls)) {
+      settled = reading;
+      continue;
     }
-    settled = perCall;
+    if (confirmWindows === 0) return perCall(reading, windowCalls);
+    steady = reading;
   }
   throw new Error(
-    `no two settled readings of ${windowCalls} calls agreed within ${maxWindows} windows; bytes per window beyond the probe's own: ${readings.join(", ")}`,
+    `no settled reading of ${windowCalls} calls held for ${confirmWindows} more windows within ${maxWindows} windows; bytes per window beyond the probe's own: ${readings.join(", ")}`,
   );
 }
