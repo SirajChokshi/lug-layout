@@ -37,9 +37,8 @@ const SCENARIOS: ReadonlyArray<Scenario> = [
 
 const viewSum = new Float64Array(1);
 const target: CameraTarget = {
-  setView(eyeX, eyeY, eyeZ, atX, atY, atZ, orthoHalfHeightLdu) {
-    viewSum[0] =
-      (viewSum[0] ?? 0) + eyeX + eyeY + eyeZ + atX + atY + atZ + (orthoHalfHeightLdu ?? 0);
+  setView(view) {
+    for (let i = 0; i < view.length; i++) viewSum[0] = (viewSum[0] ?? 0) + (view[i] ?? 0);
   },
 };
 

@@ -9,18 +9,23 @@ interface Download {
 
 const DOWNLOADS: ReadonlyArray<Download> = [
   {
-    label: "Rebrickable CSV",
+    label: "BrickLink wanted list (.xml)",
+    suffix: "bricklink.xml",
+    type: "application/xml",
+    body: (files) => files.brickLinkXml,
+  },
+  {
+    label: "Rebrickable part list (.csv)",
     suffix: "rebrickable.csv",
     type: "text/csv",
     body: (files) => files.rebrickableCsv,
   },
   {
-    label: "BrickLink XML",
-    suffix: "bricklink.xml",
-    type: "application/xml",
-    body: (files) => files.brickLinkXml,
+    label: "Spreadsheet (.csv)",
+    suffix: "parts.csv",
+    type: "text/csv",
+    body: (files) => files.plainCsv,
   },
-  { label: "Plain CSV", suffix: "parts.csv", type: "text/csv", body: (files) => files.plainCsv },
 ];
 
 function save(files: BomFiles, stem: string, download: Download): void {
@@ -49,6 +54,10 @@ export function PartsListDownloads({
           {download.label}
         </button>
       ))}
+      <p className="bom-note">
+        Upload the wanted list to BrickLink as a wanted list, or import the part list into
+        Rebrickable. The spreadsheet has every line, with LDraw, Rebrickable and BrickLink ids.
+      </p>
     </div>
   );
 }
