@@ -27,9 +27,9 @@ const ROOMS = 12;
 const ROOM_MM = 2400;
 const ROOM_SPACING_CHUNKS = 6;
 const WINDOW_CALLS = 8_192;
-const WARM_UP_WINDOWS = 3;
-const SETTLED_WINDOWS = 5;
-const MAX_WINDOWS = 40;
+const HEAP_READ_WARM_UPS = 500;
+const WARM_UP_WINDOWS = 10;
+const MEASURED_WINDOWS = 20;
 
 interface Window {
   readonly young: number;
@@ -126,6 +126,13 @@ function usedIn(names: ReadonlyArray<string>): number {
   return bytes;
 }
 
+function warmHeapReads(): void {
+  for (let read = 0; read < HEAP_READ_WARM_UPS; read++) {
+    usedIn(YOUNG_SPACES);
+    usedIn(OLD_SPACES);
+  }
+}
+
 function bracket(collect: NodeJS.GCFunction, run: () => void): Window {
   collect({ type: "minor" });
   const profiler = new GCProfiler();
@@ -154,24 +161,9 @@ function windowOf(collect: NodeJS.GCFunction, window: () => void): Window {
   };
 }
 
-function sameWindow(a: Window, b: Window): boolean {
-  return a.young === b.young && a.old === b.old && a.collections === b.collections;
-}
-
-function settledWindows(collect: NodeJS.GCFunction, window: () => void): ReadonlyArray<Window> {
-  for (let warmUp = 0; warmUp < WARM_UP_WINDOWS; warmUp++) window();
-  const readings: string[] = [];
-  let run: Window[] = [];
-  for (let measured = 0; measured < MAX_WINDOWS; measured++) {
-    const reading = windowOf(collect, window);
-    readings.push(`${reading.young}/${reading.old}/${reading.collections}`);
-    const last = run.at(-1);
-    run = last && sameWindow(last, reading) ? [...run, reading] : [reading];
-    if (run.length === SETTLED_WINDOWS) return run;
-  }
-  throw new Error(
-    `no ${SETTLED_WINDOWS} windows of ${WINDOW_CALLS} calls in a row read the same young, old and collections within ${MAX_WINDOWS}: ${readings.join(", ")}`,
-  );
+function windowsOf(collect: NodeJS.GCFunction, window: () => void): ReadonlyArray<Window> {
+  for (let warmUp = 0; warmUp < WARM_UP_WINDOWS; warmUp++) windowOf(collect, window);
+  return Array.from({ length: MEASURED_WINDOWS }, () => windowOf(collect, window));
 }
 
 function zoomRig() {
@@ -217,8 +209,9 @@ function twoFingerMoves(move: (pointer: Finger) => void): () => void {
   };
 }
 
-it("zooms through the camera and the input controller without allocating once warm, with V8 inlining nothing: on a twelve-room layout, every settled window of wheel notches, each stepped through a camera frame, with or without a surface under the pointer, or of pinches allocates 0 young and 0 old bytes with no collection, and every window of two-finger moves through the input controller reads exactly what main's TwoFingerTouch.move reads on its own", () => {
+it("zooms through the camera and the input controller without allocating once warm, with V8 inlining nothing: on a twelve-room layout, after ten warm-up windows, each of twenty windows of wheel notches, each stepped through a camera frame, with or without a surface under the pointer, or of pinches allocates 0 young and 0 old bytes with no collection, and each of twenty windows of two-finger moves through the input controller reads exactly what main's TwoFingerTouch.move reads on its own", () => {
   const collect = collectOrThrow();
+  warmHeapReads();
   const { camera, input } = zoomRig();
   let nowMs = 0;
   const notch = (wheel: WheelInput, surface: Float64Array | null): void => {
@@ -230,19 +223,19 @@ it("zooms through the camera and the input controller without allocating once wa
   const unzoomed = camera.savedView().distance;
   notch(WHEEL_IN, null);
   const notchZooms = camera.savedView().distance < unzoomed;
-  const wheel = settledWindows(collect, () => {
+  const wheel = windowsOf(collect, () => {
     for (let call = 0; call < WINDOW_CALLS; call += 2) {
       notch(WHEEL_OUT, null);
       notch(WHEEL_IN, null);
     }
   });
-  const wheelAboutSurface = settledWindows(collect, () => {
+  const wheelAboutSurface = windowsOf(collect, () => {
     for (let call = 0; call < WINDOW_CALLS; call += 2) {
       notch(WHEEL_OUT, SURFACE);
       notch(WHEEL_IN, SURFACE);
     }
   });
-  const pinch = settledWindows(collect, () => {
+  const pinch = windowsOf(collect, () => {
     for (let call = 0; call < WINDOW_CALLS; call += 2) {
       camera.pinch(PINCH_OUT, 0, 0, null);
       camera.pinch(PINCH_IN, 0, 0, null);
@@ -250,7 +243,7 @@ it("zooms through the camera and the input controller without allocating once wa
   });
   input.pointerDown(FIRST_LANDED);
   input.pointerDown(SECOND_LANDED);
-  const throughController = settledWindows(
+  const throughController = windowsOf(
     collect,
     twoFingerMoves((pointer) => input.pointerMove(pointer)),
   );
@@ -264,12 +257,12 @@ it("zooms through the camera and the input controller without allocating once wa
     SECOND_LANDED.clientX,
     SECOND_LANDED.clientY,
   );
-  const mainBaseline = settledWindows(
+  const mainBaseline = windowsOf(
     collect,
     twoFingerMoves((pointer) => mainTouch.move(pointer)),
   );
 
-  const quietWindows = Array.from({ length: SETTLED_WINDOWS }, () => QUIET);
+  const quietWindows = Array.from({ length: MEASURED_WINDOWS }, () => QUIET);
   expect({
     notchZooms,
     pinching: input.snapshot().drag,
