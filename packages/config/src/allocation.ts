@@ -322,18 +322,28 @@ function settledReading(
   );
 }
 
-function holdsFor(
+function firstDiffering(
   window: Window,
   calls: number,
   overhead: Generations,
   settled: HeapAllocation,
   windows: number,
   readings: string[],
-): boolean {
+): HeapAllocation | null {
   for (let held = 0; held < windows; held++) {
-    if (!sameQuietWindow(readWindow(window, calls, overhead, readings), settled)) return false;
+    const reading = readWindow(window, calls, overhead, readings);
+    if (!sameQuietWindow(reading, settled)) return reading;
   }
-  return true;
+  return null;
+}
+
+function quietSpikeBetweenNothing(
+  before: HeapAllocation,
+  spike: HeapAllocation,
+  after: HeapAllocation,
+): boolean {
+  const settledAtZero = before.young === 0 && before.old === 0;
+  return settledAtZero && spike.collections === 0 && sameQuietWindow(before, after);
 }
 
 function settleAndConfirm(
@@ -344,9 +354,19 @@ function settleAndConfirm(
 ): void {
   const confirmWindows = Math.ceil(confirmCalls / calls);
   const readings: string[] = [];
+  let broken: HeapAllocation | null = null;
+  let spike: HeapAllocation | null = null;
   for (let round = 0; round < CONFIRMATION_ROUNDS; round++) {
     const settled = settledReading(window, calls, overhead, readings);
-    if (holdsFor(window, calls, overhead, settled, confirmWindows, readings)) return;
+    if (broken && spike && quietSpikeBetweenNothing(broken, spike, settled)) {
+      throw new Error(
+        `a window of ${calls} calls with no collection in it broke a settled reading of 0 bytes that then came back, which is an allocation, not a change; ${windowBytes(readings)}`,
+      );
+    }
+    const differing = firstDiffering(window, calls, overhead, settled, confirmWindows, readings);
+    if (!differing) return;
+    broken = settled;
+    spike = differing;
   }
   throw new Error(
     `no settled reading of ${calls} calls held for ${confirmCalls} more calls (${confirmWindows} windows) in ${CONFIRMATION_ROUNDS} rounds; ${windowBytes(readings)}`,

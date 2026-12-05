@@ -310,7 +310,7 @@ it("misses a run that starts allocating only after its warm-up, settling and con
 
 it("refuses to measure churn rarer than its measured windows but inside its confirmation, a fresh object every 3,000 calls, at the warm-up floor and with many warm windows", () => {
   const unconfirmed =
-    /^no settled reading of 100 calls held for 60000 more calls \(600 windows\) in \d+ rounds;/;
+    /^a window of 100 calls with no collection in it broke a settled reading of 0 bytes that then came back, which is an allocation, not a change;/;
 
   expect(() =>
     allocationWindows(keepingOneObjectEvery(RARE_CHURN_PERIOD_CALLS), {
