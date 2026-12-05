@@ -171,8 +171,8 @@ function shadowPatchesFlags(run: ShadowPatchesRun): ReadonlyArray<string> {
     case "survey":
       return ["--survey", run.out];
     default: {
-      const _exhaustive: never = run;
-      throw new Error(`unhandled ${String(_exhaustive)}`);
+      const unknown: never = run;
+      throw new Error(`unhandled shadow-patches run ${String(unknown)}`);
     }
   }
 }
