@@ -292,20 +292,34 @@ function agreesPerCall(a: HeapAllocation, b: HeapAllocation, windowCalls: number
   );
 }
 
+function readWindow(
+  window: Window,
+  calls: number,
+  overhead: Generations,
+  readings: string[],
+): HeapAllocation {
+  const reading = measuredWindow(window, calls, overhead);
+  readings.push(describe(reading));
+  return reading;
+}
+
 function settledReading(
   window: Window,
   calls: number,
   overhead: Generations,
-): HeapAllocation | null {
+  readings: string[],
+): HeapAllocation {
   let previous: HeapAllocation | null = null;
   let repeats = 0;
   for (let attempt = 0; attempt < SETTLING_WINDOWS; attempt++) {
-    const reading = measuredWindow(window, calls, overhead);
+    const reading = readWindow(window, calls, overhead, readings);
     repeats = previous && sameQuietWindow(previous, reading) ? repeats + 1 : 0;
     if (repeats >= SETTLED_REPEATS) return reading;
     previous = reading;
   }
-  return null;
+  throw new Error(
+    `no ${SETTLED_REPEATS + 1} windows of ${calls} calls in a row read the same within ${SETTLING_WINDOWS} windows; ${windowBytes(readings)}`,
+  );
 }
 
 function holdsFor(
@@ -314,9 +328,10 @@ function holdsFor(
   overhead: Generations,
   settled: HeapAllocation,
   windows: number,
+  readings: string[],
 ): boolean {
   for (let held = 0; held < windows; held++) {
-    if (!sameQuietWindow(measuredWindow(window, calls, overhead), settled)) return false;
+    if (!sameQuietWindow(readWindow(window, calls, overhead, readings), settled)) return false;
   }
   return true;
 }
@@ -328,10 +343,14 @@ function settleAndConfirm(
   confirmCalls: number,
 ): void {
   const confirmWindows = Math.ceil(confirmCalls / calls);
+  const readings: string[] = [];
   for (let round = 0; round < CONFIRMATION_ROUNDS; round++) {
-    const settled = settledReading(window, calls, overhead);
-    if (!settled || holdsFor(window, calls, overhead, settled, confirmWindows)) return;
+    const settled = settledReading(window, calls, overhead, readings);
+    if (holdsFor(window, calls, overhead, settled, confirmWindows, readings)) return;
   }
+  throw new Error(
+    `no settled reading of ${calls} calls held for ${confirmCalls} more calls (${confirmWindows} windows) in ${CONFIRMATION_ROUNDS} rounds; ${windowBytes(readings)}`,
+  );
 }
 
 export function allocationWindows(
