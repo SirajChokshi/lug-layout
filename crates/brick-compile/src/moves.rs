@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use crate::exact_tree::normalized_reference;
-use crate::flatten::Library;
 use crate::ldraw;
+use crate::library::Library;
 use crate::model::{bake_model, BakedModel};
 use brick_math::affine::Affine;
 
