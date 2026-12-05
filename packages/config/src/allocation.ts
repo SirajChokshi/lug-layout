@@ -3,13 +3,15 @@ import { GCProfiler, getHeapSpaceStatistics, type HeapSpaceStatistics } from "no
 const YOUNG_SPACES: ReadonlySet<string> = new Set(["new_space", "new_large_object_space"]);
 const OLD_SPACES: ReadonlySet<string> = new Set(["old_space", "large_object_space"]);
 const OVERHEAD_PROBE_WINDOWS = 64;
-const MEASURING_WARM_BRACKETS = 10_000;
+const MEASURING_WARM_BRACKETS = 4_000;
 const WINDOW_WARM_CALLS = 4_000;
 export const MIN_WARM_CALLS = 4_000;
 const DEFAULT_CONFIRM_CALLS = 60_000;
 const SETTLING_WINDOWS = 64;
 const SETTLED_REPEATS = 4;
+const CONFIRMATION_ROUNDS = 8;
 const INLINING_OFF: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
+const COMPILES_ON_THE_MAIN_THREAD = "--no-concurrent-recompilation";
 export const INLINED_PROJECT_MARKER = "BRR_ALLOCATION_INLINING";
 const NO_READINGS: ReadonlyArray<string> = [];
 const REPORTED_READINGS = 64;
@@ -26,6 +28,7 @@ export interface AllocationWindows {
   readonly windowCalls: number;
   readonly warmWindows: number;
   readonly windows: number;
+  readonly confirmCalls?: number;
   readonly inlining?: Inlining;
 }
 
@@ -210,11 +213,14 @@ function runsOutsideVitest(): boolean {
 function requireMeasuringFlags(inlining: Inlining): void {
   if (!globalThis.gc) throw new Error("run the allocation tests with --expose-gc");
   const present = INLINING_OFF.filter((flag) => process.execArgv.includes(flag));
-  if (inlining === "off") {
-    if (present.length === INLINING_OFF.length) return;
-    const missing = INLINING_OFF.filter((flag) => !present.includes(flag));
-    throw new Error(`run the allocation tests with ${missing.join(" and ")}`);
-  }
+  const missing = [
+    ...(inlining === "off" ? INLINING_OFF.filter((flag) => !present.includes(flag)) : []),
+    ...(process.execArgv.includes(COMPILES_ON_THE_MAIN_THREAD)
+      ? []
+      : [COMPILES_ON_THE_MAIN_THREAD]),
+  ];
+  if (missing.length > 0) throw new Error(`run the allocation tests with ${missing.join(" and ")}`);
+  if (inlining === "off") return;
   if (present.length > 0) {
     throw new Error(
       `inlining: "on" asks for V8 inlining, but this project turns it off with ${present.join(" and ")}`,
@@ -286,25 +292,63 @@ function agreesPerCall(a: HeapAllocation, b: HeapAllocation, windowCalls: number
   );
 }
 
-function settleTierUps(window: Window, calls: number, overhead: Generations): void {
+function settledReading(
+  window: Window,
+  calls: number,
+  overhead: Generations,
+): HeapAllocation | null {
   let previous: HeapAllocation | null = null;
   let repeats = 0;
-  for (let attempt = 0; attempt < SETTLING_WINDOWS && repeats < SETTLED_REPEATS; attempt++) {
+  for (let attempt = 0; attempt < SETTLING_WINDOWS; attempt++) {
     const reading = measuredWindow(window, calls, overhead);
     repeats = previous && sameQuietWindow(previous, reading) ? repeats + 1 : 0;
+    if (repeats >= SETTLED_REPEATS) return reading;
     previous = reading;
+  }
+  return null;
+}
+
+function holdsFor(
+  window: Window,
+  calls: number,
+  overhead: Generations,
+  settled: HeapAllocation,
+  windows: number,
+): boolean {
+  for (let held = 0; held < windows; held++) {
+    if (!sameQuietWindow(measuredWindow(window, calls, overhead), settled)) return false;
+  }
+  return true;
+}
+
+function settleAndConfirm(
+  window: Window,
+  calls: number,
+  overhead: Generations,
+  confirmCalls: number,
+): void {
+  const confirmWindows = Math.ceil(confirmCalls / calls);
+  for (let round = 0; round < CONFIRMATION_ROUNDS; round++) {
+    const settled = settledReading(window, calls, overhead);
+    if (!settled || holdsFor(window, calls, overhead, settled, confirmWindows)) return;
   }
 }
 
 export function allocationWindows(
   run: () => void,
-  { windowCalls, warmWindows, windows, inlining = "off" }: AllocationWindows,
+  {
+    windowCalls,
+    warmWindows,
+    windows,
+    confirmCalls = DEFAULT_CONFIRM_CALLS,
+    inlining = "off",
+  }: AllocationWindows,
 ): ReadonlyArray<HeapAllocation> {
   requireMeasuringFlags(inlining);
   requireWarmCalls(windowCalls, warmWindows);
   const window = warmedWindow(run, windowCalls, warmWindows, null);
   const overhead = probeOverhead(OVERHEAD_PROBE_WINDOWS, null, EMPTY_WINDOWS);
-  settleTierUps(window, windowCalls, overhead);
+  settleAndConfirm(window, windowCalls, overhead, confirmCalls);
   return Array.from({ length: windows }, () => measuredWindow(window, windowCalls, overhead));
 }
 
