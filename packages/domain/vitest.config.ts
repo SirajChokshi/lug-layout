@@ -1,9 +1,3 @@
-import { nodePreset } from "@brr/config/vitest-preset";
-import { defineConfig } from "vitest/config";
+import { nodeProjectsWithAllocation } from "@brr/config/vitest-preset";
 
-export default defineConfig({
-  test: {
-    ...nodePreset.test,
-    execArgv: ["--expose-gc"],
-  },
-});
+export default nodeProjectsWithAllocation("domain");
