@@ -1,5 +1,6 @@
 use brick_plugin::{Described, Descriptor, Refusal, Sealed};
 
+use crate::bridge::Bridge;
 use crate::ids::PartKey;
 use crate::mating::{MatingRule, PoseLattice};
 
@@ -9,6 +10,10 @@ pub struct PluginRefusal(pub u32);
 pub trait LayoutPlugin: Described {
     fn load(&mut self, part: PartKey, words: &[u32]) -> Result<(), PluginRefusal>;
     fn unload(&mut self, part: PartKey);
+
+    fn bridge(&self) -> Option<&dyn Bridge> {
+        None
+    }
 
     fn mating_rule(&self) -> Option<&dyn MatingRule> {
         None
@@ -60,6 +65,11 @@ impl LayoutPlugins {
 
     pub fn named(&self, id: &str) -> Option<&dyn LayoutPlugin> {
         self.0.named(id)
+    }
+
+    pub fn admits(&self, id: &str, format: u32) -> Result<(), PluginLoadError> {
+        self.0.admit(id, format)?;
+        Ok(())
     }
 
     pub fn load(
