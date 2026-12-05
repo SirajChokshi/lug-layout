@@ -6,6 +6,7 @@ mod layers;
 mod node;
 mod reader;
 mod references;
+pub mod relay;
 mod values;
 
 pub use document::*;
