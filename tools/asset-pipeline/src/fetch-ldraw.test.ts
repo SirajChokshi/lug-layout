@@ -137,7 +137,7 @@ function memoryFiles(entries: Readonly<Record<string, string>>): LdrawFiles {
 }
 
 describe("lockDrift", () => {
-  it("names each pin a fresh fetch from the current inputs would add, drop or change in every closure, keeping every pin a user's own file reaches, through the library parts inside its embedded part and never the part itself", async () => {
+  it("names each pin a fresh fetch from the current inputs would add, drop or change in every closure, keeping every pin a user's own file or a spec's pick reaches, through the library parts inside its embedded part and never the part itself", async () => {
     const library = {
       "LDConfig.ldr": "0 colours\n",
       "parts/3001.dat":
@@ -148,6 +148,7 @@ describe("lockDrift", () => {
       "parts/3005.dat": "0 a brick the shadow file includes\n",
       "parts/3010.dat": "0 a brick inside the user's own part\n",
       "parts/1751.dat": "0 a part nothing reaches any more\n",
+      "parts/2431.dat": "0 a tile only an end-to-end spec picks\n",
       "parts/4515.dat": "0 an audited slope\n",
     };
     const shadow = {
@@ -175,6 +176,7 @@ describe("lockDrift", () => {
           "p/stud.dat",
           "parts/3005.dat",
           "parts/1751.dat",
+          "parts/2431.dat",
         ]),
         "p/8/stud.dat": sha256("0 the stud before an upstream edit\n"),
       },
@@ -207,7 +209,14 @@ describe("lockDrift", () => {
       lock,
       sources,
       await bundleClosure(
-        bundleRoots(palette, [], [], [], [{ path: "user-files/my-booth.mpd", source: booth }]),
+        bundleRoots(
+          palette,
+          [],
+          [],
+          [],
+          [{ path: "user-files/my-booth.mpd", source: booth }],
+          ["2431.dat"],
+        ),
         memoryFiles(library),
         memoryFiles(shadow),
       ),
