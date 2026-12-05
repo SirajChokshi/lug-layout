@@ -1,12 +1,8 @@
+import { allocationWindows } from "@brr/config/allocation";
 import { afterEach, expect, it, vi } from "vitest";
 import { startAimedEditor, type AimedBackend, type Ground } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { Editor } from "./editor.ts";
-import {
-  quietWindows,
-  windowsBeyondEmpty,
-  type StrictWindows,
-} from "./heap-windows.test-support.ts";
 import type { PlacedModel } from "./placed-chunks.ts";
 
 const CC_BY_4 = "Licensed under CC BY 4.0 : see CAreadme.txt";
@@ -16,7 +12,9 @@ const SPUR_AT: Ground = [0, 0];
 const HUT_AT: Ground = [0, 400];
 const CELLS_ALONG_THE_SPUR = Int32Array.of(-20, 0, -10, 0, 0, 0, 10, 0, 20, 0);
 const CELL_COUNT = CELLS_ALONG_THE_SPUR.length / 2;
-const COVERAGE_WINDOWS: StrictWindows = { warmupCalls: 60_000, windows: 30, windowCalls: 1_000 };
+const WINDOW_CALLS = 1_000;
+const WARM_WINDOWS = 60;
+const WINDOWS = 30;
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -92,16 +90,19 @@ it("answers which table cells a user's own spur of 9V straights and a user's hut
   let next = 0;
   let covered = 0;
 
-  const windows = windowsBeyondEmpty(() => {
-    const model = turns[next] ?? hut;
-    next = 1 - next;
-    const coverage = editor["tableCoveredUnder"](model);
-    for (let cell = 0; cell < CELL_COUNT; cell++) {
-      const cellX = CELLS_ALONG_THE_SPUR[2 * cell] ?? 0;
-      const cellZ = CELLS_ALONG_THE_SPUR[2 * cell + 1] ?? 0;
-      if (coverage(cellX, cellZ)) covered++;
-    }
-  }, COVERAGE_WINDOWS);
+  const windows = allocationWindows(
+    () => {
+      const model = turns[next] ?? hut;
+      next = 1 - next;
+      const coverage = editor["tableCoveredUnder"](model);
+      for (let cell = 0; cell < CELL_COUNT; cell++) {
+        const cellX = CELLS_ALONG_THE_SPUR[2 * cell] ?? 0;
+        const cellZ = CELLS_ALONG_THE_SPUR[2 * cell + 1] ?? 0;
+        if (coverage(cellX, cellZ)) covered++;
+      }
+    },
+    { windowCalls: WINDOW_CALLS, warmWindows: WARM_WINDOWS, windows: WINDOWS },
+  );
 
   expect({
     placed: models.length,
@@ -117,6 +118,6 @@ it("answers which table cells a user's own spur of 9V straights and a user's hut
       spur: Array.from({ length: CELL_COUNT }, () => false),
     },
     covered: true,
-    windows: quietWindows(COVERAGE_WINDOWS),
+    windows: Array.from({ length: WINDOWS }, () => ({ young: 0, old: 0, collections: 0 })),
   });
 }, 240_000);
