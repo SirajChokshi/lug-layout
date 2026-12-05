@@ -75,6 +75,7 @@ import {
   SHEET_SETS,
   WORLD_SESSION,
 } from "../tokens.ts";
+import type { IOutcomes } from "../outcomes/outcome-channel.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
 import type { BomInput } from "../bom/bom-service.ts";
 import type { FrameSource } from "./frame-variant.ts";
@@ -503,8 +504,18 @@ async function sessionWithFullStorage(
   session.placementsEdited(edited.place(0));
   await vi.waitFor(() => expect(repository.storageFullSaves).toBe(0));
   await vi.waitFor(() => expect(session.view().world?.save).not.toBe("saving"));
-  return { session, repository, assets, outcomes: container.get(OUTCOMES) };
+  return { session, repository, assets, edited, outcomes: container.get(OUTCOMES) };
 }
+
+function latestSaid(outcomes: IOutcomes) {
+  const latest = outcomes.latest();
+  if (!latest) return null;
+  const { headline, detail } = latest.text;
+  return { status: latest.outcome.status, headline, detail };
+}
+
+const SAVES_ITSELF =
+  "every change is saved in this browser as you go; Export .brr.zip makes a file to keep or share";
 
 describe("a save the browser refuses because the site's storage is full", () => {
   it("frees the cached part files, which download again, and saves the world on a second try", async () => {
@@ -516,6 +527,30 @@ describe("a save the browser refuses because the site's storage is full", () => 
       cleared: assets.cleared,
       fileError: session.view().fileError,
     }).toEqual({ save: "saved", stored: 1, cleared: 1, fileError: null });
+  });
+
+  it("says the world is saved once the next change stores the edits a full storage refused, in place of the refusal", async () => {
+    const { session, repository, edited, outcomes } = await sessionWithFullStorage(2);
+    const refused = latestSaid(outcomes);
+
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("saved"));
+
+    expect({
+      refused: refused?.status,
+      stored: repository.storedPlacements(),
+      unsavedEdits: session.view().unsavedEdits,
+      said: latestSaid(outcomes),
+    }).toEqual({
+      refused: "refused",
+      stored: 2,
+      unsavedEdits: false,
+      said: {
+        status: "applied",
+        headline: `Saved "${session.view().world?.name}" in this browser`,
+        detail: SAVES_ITSELF,
+      },
+    });
   });
 
   it("tries only once more, keeps the edits unsaved when the storage is still full, and reports the save refused with the full storage as its reason", async () => {
@@ -773,12 +808,7 @@ describe("print sheet sets", () => {
   });
   it("say a write the full storage refuses again after one retry as a refused Save, and Ctrl+S stores them before it says the world is saved", async () => {
     const { session, repository, sheetSets, outcomes } = await sessionWithHeldSheetSets();
-    const said = () => {
-      const latest = outcomes.latest();
-      if (!latest) return null;
-      const { headline, detail } = latest.text;
-      return { status: latest.outcome.status, headline, detail };
-    };
+    const said = () => latestSaid(outcomes);
     repository.failSheetSets = true;
 
     sheetSets.add("plan-0");
@@ -811,10 +841,40 @@ describe("print sheet sets", () => {
       said: {
         status: "applied",
         headline: `Saved "${session.view().world?.name}" in this browser`,
-        detail:
-          "every change is saved in this browser as you go; Export .brr.zip makes a file to keep or share",
+        detail: SAVES_ITSELF,
       },
       unsavedEdits: false,
+    });
+  });
+
+  it("say the world is saved once the next change stores print sheets a full storage refused, in place of the refusal", async () => {
+    const { session, repository, sheetSets, outcomes } = await sessionWithHeldSheetSets();
+    repository.failSheetSets = true;
+
+    sheetSets.add("plan-0");
+    repository.settle();
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    repository.settle();
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    const refused = latestSaid(outcomes);
+    repository.failSheetSets = false;
+    sheetSets.add("plan-0");
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    repository.settle();
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+
+    expect({
+      refused: refused?.status,
+      save: session.view().world?.save,
+      said: latestSaid(outcomes),
+    }).toEqual({
+      refused: "refused",
+      save: "saved",
+      said: {
+        status: "applied",
+        headline: `Saved "${session.view().world?.name}" in this browser`,
+        detail: SAVES_ITSELF,
+      },
     });
   });
 
