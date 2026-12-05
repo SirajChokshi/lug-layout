@@ -78,6 +78,7 @@ import {
   type RoadPlacement,
 } from "@brr/domain";
 import { isCustomPartId, LevelCrossingFacts } from "@brr/schema/bundle";
+import { STARTER_SHELF_FILE, starterFilePath } from "@brr/schema/starters";
 import { decode, decodedOrThrow, issueText } from "@brr/schema/decode";
 import crossingJson from "../../../../docs/verified-facts/level-crossing.json" with { type: "json" };
 import {
@@ -99,10 +100,13 @@ import type { Decoded } from "@brr/schema/decode";
 import type { PlanArchive } from "@brr/schema/plan";
 import {
   BASE_LAYER_ID,
+  CREDITS_FILE,
+  importPath,
   noteShardEntry,
   noteShards,
   shardEntry,
   shardName,
+  worldArchiveFiles,
   worldHeader,
   worldManifest,
   type ConsistRecordV1,
@@ -126,6 +130,7 @@ import {
   type StoredImport,
   type WorldLease,
   type StoredWorld,
+  type StoredWorldCheck,
   type WorldChange,
 } from "@brr/storage";
 import { readZip } from "@brr/storage/zip";
@@ -182,11 +187,14 @@ import {
   SMART_TRACK_STORE,
   SNAP_SHAPES,
   SPARSE_CONNECTOR_FINDER,
+  STARTER_FILES,
+  STARTER_WORLDS,
   TABLE_GROUND,
   TRACK_BRUSH_STORE,
   TRAIN_PLAY,
   WORLD_SESSION,
 } from "../tokens.ts";
+import type { IStarterFiles } from "../starters/starter-files.ts";
 import type { GroundView, ITableGround } from "../ground/table-ground.ts";
 import { MemoryOverrideStore } from "../running-gear/memory-override-store.test-support.ts";
 import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
@@ -3177,6 +3185,306 @@ it("stores the whole world again from the open tab, with the user's own model it
   });
 }, 240_000);
 
+async function clearSiteData(factory: IDBFactory): Promise<void> {
+  for (const { name } of await factory.databases()) {
+    if (name !== undefined && name !== "brr-assets") await deleteDatabase(factory, name);
+  }
+}
+
+class MemoryStarterFiles implements IStarterFiles {
+  private files: ReadonlyMap<string, Uint8Array> = new Map();
+
+  serve(files: ReadonlyMap<string, Uint8Array>): void {
+    this.files = files;
+  }
+
+  paths(): ReadonlyArray<string> {
+    return [...this.files.keys()];
+  }
+
+  async read(path: string): Promise<Uint8Array> {
+    const bytes = this.files.get(path);
+    if (!bytes) throw new Error(`no starter file ${path}`);
+    return bytes;
+  }
+}
+
+const CLUB_STARTER = "club-layout";
+
+async function starterFilesOf(
+  repository: IWorldRepository,
+  bytes: Uint8Array,
+): Promise<ReadonlyMap<string, Uint8Array>> {
+  const archive = decodedOrThrow(await repository.readArchive(bytes), "the export can't be read");
+  const utf8 = new TextEncoder();
+  const shelf = { starters: [{ world: CLUB_STARTER, summary: "A club layout to start from" }] };
+  return new Map([
+    [STARTER_SHELF_FILE, utf8.encode(JSON.stringify(shelf))],
+    ...worldArchiveFiles(archive)
+      .filter((file) => file.name !== CREDITS_FILE)
+      .map((file) => [starterFilePath(CLUB_STARTER, file.name), utf8.encode(file.text)] as const),
+    ...archive.imports.map(
+      (file) => [starterFilePath(CLUB_STARTER, importPath(file)), file.bytes] as const,
+    ),
+  ]);
+}
+
+const unwatched = (): (() => void) => UNWATCHED;
+
+function clearingUnannounced(repository: IWorldRepository): IWorldRepository {
+  return new Proxy(repository, {
+    get: (target, key, receiver) =>
+      key === "watchStored" ? unwatched : Reflect.get(target, key, receiver),
+  });
+}
+
+function fullOnceWhenRestoring(repository: IWorldRepository): IWorldRepository {
+  let full = true;
+  const restore: IWorldRepository["restore"] = (...args) => {
+    if (!full) return repository.restore(...args);
+    full = false;
+    return Promise.reject(new Error("QuotaExceededError"));
+  };
+  return new Proxy(repository, {
+    get: (target, key, receiver) =>
+      key === "restore" ? restore : Reflect.get(target, key, receiver),
+  });
+}
+
+async function clubWorldWithItsModel(
+  factory: IDBFactory,
+  clearsAnnounced: boolean,
+  storageFullOnce = false,
+) {
+  const starterFiles = new MemoryStarterFiles();
+  const started = await startEditor(
+    [USER_BRICK],
+    new BundleDirectoryFetcher(),
+    [USER_BRICK],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      bound.rebind(INDEXED_DB).toConstantValue(factory);
+      bound.rebind(STARTER_FILES).toConstantValue(starterFiles);
+      const repository = bound.get(WORLD_REPOSITORY);
+      const filling = storageFullOnce ? fullOnceWhenRestoring(repository) : repository;
+      bound
+        .rebind(WORLD_REPOSITORY)
+        .toConstantValue(clearsAnnounced ? filling : clearingUnannounced(filling));
+    },
+  );
+  const { editor, backend, container } = started;
+  const spare = editor.snapshot().world?.id ?? "";
+  expect(await editor.newWorld("Club layout")).toBe(true);
+  const club = editor.snapshot().world?.id ?? "";
+  const pile = await importUserFile(editor, "custom-pile.ldr", await readFile(CUSTOM_PILE));
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 1280);
+  await place(pile, 0, 1280);
+  await vi.waitFor(() =>
+    expect(editor.snapshot().world).toMatchObject({ id: club, save: "saved", placements: 2 }),
+  );
+  const exported = (await editor.exportWorld()).bytes;
+  starterFiles.serve(await starterFilesOf(container.get(WORLD_REPOSITORY), exported));
+  const starters = container.get(STARTER_WORLDS);
+  starters.show();
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  return { ...started, spare, club, exported, poses: layeredPoses(editor) };
+}
+
+async function reloadedWorld(factory: IDBFactory, id: string) {
+  const { editor } = await storingEditor(factory);
+  const worlds = editor
+    .snapshot()
+    .worlds.map((world) => world.name)
+    .toSorted();
+  if (editor.snapshot().world?.id !== id && !(await editor.openWorld(id))) {
+    throw new Error(`the reloaded tab can't open the world: ${editor.snapshot().fileError}`);
+  }
+  await vi.waitFor(() => expect(editor.snapshot().placements).toBe(2), { timeout: 60_000 });
+  return { worlds, poses: layeredPoses(editor) };
+}
+
+function listedNames(editor: IEditor): ReadonlyArray<string> {
+  return editor
+    .snapshot()
+    .worlds.map((world) => world.name)
+    .toSorted();
+}
+
+type ClubWorld = Awaited<ReturnType<typeof clubWorldWithItsModel>>;
+
+describe("a world whose stored copy the browser clears", () => {
+  const restored = `This browser cleared the saved copy of Club layout. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.`;
+  const gone = `"World 1" is no longer in this browser. If you exported it, bring it back with Import .brr.zip.`;
+  const exitPaths = [
+    {
+      exit: "New world",
+      leave: (club: ClubWorld) => club.editor.newWorld("Next layout"),
+      left: true,
+      shown: restored,
+      worlds: ["Club layout", "Next layout"],
+    },
+    {
+      exit: "Open on a world the browser cleared too",
+      leave: (club: ClubWorld) => club.editor.openWorld(club.spare),
+      left: false,
+      shown: `${restored} ${gone}`,
+      worlds: ["Club layout"],
+    },
+    {
+      exit: "a starter",
+      leave: (club: ClubWorld) => club.container.get(STARTER_WORLDS).open(CLUB_STARTER),
+      left: true,
+      shown: restored,
+      worlds: ["Club layout", "Club layout (2)"],
+    },
+    {
+      exit: "Import .brr.zip",
+      leave: (club: ClubWorld) => club.editor.importWorld(club.exported),
+      left: true,
+      shown: restored,
+      worlds: ["Club layout", "Club layout (2)"],
+    },
+    {
+      exit: "hiding the page",
+      leave: async (club: ClubWorld) => {
+        await club.editor.keepStoredWorld();
+        return true;
+      },
+      left: true,
+      shown: restored,
+      worlds: ["Club layout"],
+    },
+  ];
+
+  it.each(exitPaths)(
+    "stores the open world again, with the user's own model it places, before $exit leaves it, when the browser cleared its copy without a word, says so, and stops listing worlds that are gone",
+    async ({ leave, left, shown, worlds }) => {
+      const factory = new IDBFactory();
+      const club = await clubWorldWithItsModel(factory, false);
+
+      await clearSiteData(factory);
+      const leaving = await leave(club);
+      const listed = listedNames(club.editor);
+      const reloaded = await reloadedWorld(factory, club.club);
+
+      expect({ leaving, told: club.editor.snapshot().fileError, listed, reloaded }).toEqual({
+        leaving: left,
+        told: shown,
+        listed: worlds,
+        reloaded: { worlds, poses: club.poses },
+      });
+    },
+    240_000,
+  );
+
+  it("lets the builder leave the world once a save has written it again after a rewrite failed on a full disk, with nothing left waiting to save", async () => {
+    const factory = new IDBFactory();
+    const club = await clubWorldWithItsModel(factory, false, true);
+
+    await clearSiteData(factory);
+    await club.editor.keepStoredWorld();
+    const failed = {
+      save: club.editor.snapshot().world?.save,
+      unsaved: club.editor.snapshot().unsavedEdits,
+    };
+    await placer(club.editor, club.backend)(BASEPLATE, 1280, 1280);
+    await vi.waitFor(() =>
+      expect(club.editor.snapshot().world).toMatchObject({ save: "saved", placements: 3 }),
+    );
+    const recovered = { unsaved: club.editor.snapshot().unsavedEdits };
+    const left = await club.editor.newWorld("Next layout");
+
+    expect({
+      failed,
+      recovered,
+      left,
+      told: club.editor.snapshot().fileError,
+      unsaved: club.editor.snapshot().unsavedEdits,
+    }).toEqual({
+      failed: { save: "failed", unsaved: true },
+      recovered: { unsaved: false },
+      left: true,
+      told: null,
+      unsaved: false,
+    });
+  }, 240_000);
+
+  it("writes an edit the builder made just before the tab noticed the cleared copy as part of the whole world, leaving nothing waiting to save", async () => {
+    const factory = new IDBFactory();
+    const club = await clubWorldWithItsModel(factory, false);
+    const repository = club.container.get(WORLD_REPOSITORY);
+
+    await clearSiteData(factory);
+    await placer(club.editor, club.backend)(BASEPLATE, 1280, 1280);
+    await club.editor.keepStoredWorld();
+    const kept = {
+      save: club.editor.snapshot().world?.save,
+      unsaved: club.editor.snapshot().unsavedEdits,
+    };
+    const stored = await repository.read(club.club);
+
+    expect({
+      kept,
+      stored: stored.ok && stored.value.shards.flatMap((shard) => shard.placements).length,
+    }).toEqual({ kept: { save: "saved", unsaved: false }, stored: 3 });
+  }, 240_000);
+
+  it("keeps the placements a world couldn't load when it writes the whole world again after the browser cleared it", async () => {
+    const factory = new IDBFactory();
+    const club = await clubWorldWithItsModel(factory, false);
+    const repository = club.container.get(WORLD_REPOSITORY);
+    const archive = await repository.readArchive(club.exported);
+    if (!archive.ok) throw new Error(issueText(archive.issues));
+    const shards = archive.value.shards.map((shard) => ({
+      ...shard,
+      placements: shard.placements.map((placement) =>
+        placement.ref === "ldraw:3811" ? { ...placement, ref: "ldraw:3811m" } : placement,
+      ),
+    }));
+    expect(
+      await club.editor.importWorld(repository.packArchive({ ...archive.value, shards })),
+    ).toBe(true);
+    const id = club.editor.snapshot().world?.id ?? "";
+    const storedUnknown = async () => {
+      const stored = await repository.read(id);
+      return stored.ok
+        ? stored.value.shards
+            .flatMap((shard) => shard.placements)
+            .filter((placement) => placement.ref === "ldraw:3811m")
+        : [];
+    };
+    const before = await storedUnknown();
+
+    await clearSiteData(factory);
+    await club.editor.keepStoredWorld();
+
+    expect({ before, after: await storedUnknown() }).toEqual({
+      before: [{ ref: "ldraw:3811m", color: 2, x: 0, z: 1280, yPlates: 0, rot: 0 }],
+      after: [{ ref: "ldraw:3811m", color: 2, x: 0, z: 1280, yPlates: 0, rot: 0 }],
+    });
+  }, 240_000);
+
+  it("stores the open world again, with the user's own model it places, as soon as the browser closes its copy, so the World panel's Saved is true, a reload finds the world, and the list drops worlds that are gone", async () => {
+    const factory = new IDBFactory();
+    const club = await clubWorldWithItsModel(factory, true);
+
+    await clearSiteData(factory);
+    await vi.waitFor(() => expect(club.editor.snapshot().fileError).toBe(restored));
+    const panel = club.editor.snapshot().world;
+    const listed = listedNames(club.editor);
+    const reloaded = await reloadedWorld(factory, club.club);
+
+    expect({ panel, listed, reloaded }).toEqual({
+      panel: expect.objectContaining({ name: "Club layout", save: "saved", placements: 2 }),
+      listed: ["Club layout"],
+      reloaded: { worlds: ["Club layout"], poses: club.poses },
+    });
+  }, 240_000);
+});
+
 function clickGround(editor: IEditor, backend: AimedBackend, x: number, z: number) {
   backend.aim(x, z);
   editor.pointerMove(0, 0);
@@ -5113,6 +5421,8 @@ interface MemoryWorld {
   readonly notes: Map<string, NoteShardV2>;
 }
 
+const UNWATCHED = (): void => undefined;
+
 class MemoryRepository extends MemoryKits implements IWorldRepository {
   private readonly worlds = new Map<string, MemoryWorld>();
   private readonly imports = new Map<string, LibraryImport>();
@@ -5165,6 +5475,19 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
 
   async list(): Promise<ReadonlyArray<WorldIndexEntry>> {
     return [...this.worlds].map(([id, world]) => this.entry(id, world));
+  }
+
+  async checkStored(id: string, imports: Iterable<string>): Promise<StoredWorldCheck> {
+    const stored = this.worlds.has(id);
+    return {
+      listed: stored,
+      manifest: stored,
+      missingImports: [...imports].filter((sha256) => !this.imports.has(sha256)),
+    };
+  }
+
+  watchStored(): () => void {
+    return UNWATCHED;
   }
 
   async create(
