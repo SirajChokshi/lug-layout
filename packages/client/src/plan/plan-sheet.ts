@@ -5,6 +5,7 @@ import type { IssueTally } from "./plan-verdict.ts";
 
 export interface SheetPlacement {
   readonly number: number;
+  readonly name: string;
   readonly label: string;
   readonly parts: number;
   readonly segment: PlanRowSegment;
