@@ -1,6 +1,7 @@
-import { posesJoin16, type Pose16 } from "@brr/math";
+import { POSE16_IDENTITY } from "@brr/math";
 import { pieceEnds, type PieceEnds } from "./piece-ends.ts";
 import type { TrackLayout } from "./track-layout.ts";
+import { NO_TRACK_INSTANCE, TrackNetwork, type TrackNetworkIndex } from "./track-network.ts";
 
 export const NO_END = -1;
 export const NO_EDGE = -1;
@@ -12,6 +13,20 @@ export interface CoincidentEndsIssue {
 }
 
 export type TrackGraphIssue = CoincidentEndsIssue;
+
+export interface GraphMember {
+  readonly owner: number;
+  readonly piece: number;
+}
+
+export interface GraphMembers {
+  readonly network: Pick<TrackNetworkIndex, "partner" | "pointHolders">;
+  member(placement: number): GraphMember;
+  placementOf(owner: number, piece: number): number;
+}
+
+const OWN_LAYOUT_OWNER = 0;
+const NOT_IN_LAYOUT = -1;
 
 export class TrackGraph {
   readonly placementCount: number;
@@ -38,29 +53,25 @@ export class TrackGraph {
   readonly issues: ReadonlyArray<TrackGraphIssue>;
 
   static of(layout: TrackLayout): TrackGraph {
-    return new TrackGraph(layout, layoutEnds(layout));
+    const ends = layoutEnds(layout);
+    return new TrackGraph(layout, ends, ownMembers(layout, ends));
   }
 
   static fromEnds(layout: TrackLayout, ends: ReadonlyArray<PieceEnds>): TrackGraph {
-    if (ends.length !== layout.count) {
-      throw new Error(
-        `ends were given for ${ends.length} placements of a ${layout.count}-piece layout`,
-      );
-    }
-    for (let p = 0; p < layout.count; p++) {
-      const given = ends[p];
-      if (
-        !given ||
-        given.spec !== layout.pieces[layout.piece(p)] ||
-        !layout.sameRow(p, given.placement)
-      ) {
-        throw new Error(`the ends given for placement ${p} weren't computed from its row`);
-      }
-    }
-    return new TrackGraph(layout, ends);
+    checkEnds(layout, ends);
+    return new TrackGraph(layout, ends, ownMembers(layout, ends));
   }
 
-  private constructor(layout: TrackLayout, ends: ReadonlyArray<PieceEnds>) {
+  static fromNetwork(
+    layout: TrackLayout,
+    ends: ReadonlyArray<PieceEnds>,
+    members: GraphMembers,
+  ): TrackGraph {
+    checkEnds(layout, ends);
+    return new TrackGraph(layout, ends, members);
+  }
+
+  private constructor(layout: TrackLayout, ends: ReadonlyArray<PieceEnds>, members: GraphMembers) {
     const placementCount = layout.count;
     const endStart = new Int32Array(placementCount + 1);
     let edgeTotal = 0;
@@ -78,8 +89,6 @@ export class TrackGraph {
     const endHeading = new Uint8Array(endTotal);
     const endYPlates = new Int16Array(endTotal);
     const endFrame = new Uint32Array(endTotal);
-    const poses: Pose16[] = [];
-    const byPosition = new Map<string, number[]>();
 
     for (let p = 0; p < placementCount; p++) {
       const piece = ends[p];
@@ -90,7 +99,6 @@ export class TrackGraph {
         const at = piece.ends[connector];
         if (!at) throw new Error(`placement ${p} has no end at connector ${connector}`);
         const end = first + connector;
-        poses.push(at.pose);
         endPlacement[end] = p;
         endConnector[end] = connector;
         endXLdu[end] = at.xLdu;
@@ -98,29 +106,29 @@ export class TrackGraph {
         endHeading[end] = at.pose.heading;
         endYPlates[end] = at.yPlates;
         endFrame[end] = frame;
-        const group = byPosition.get(at.key);
-        if (group) group.push(end);
-        else byPosition.set(at.key, [end]);
       }
     }
 
+    const endOf = (owner: number, piece: number, end: number): number => {
+      const placement = members.placementOf(owner, piece);
+      return placement === NOT_IN_LAYOUT ? NO_END : (endStart[placement] ?? 0) + end;
+    };
     const issues: TrackGraphIssue[] = [];
-    for (const group of byPosition.values()) {
-      if (group.length === 1) continue;
-      const [a, b] = group;
-      const poseA = a === undefined ? undefined : poses[a];
-      const poseB = b === undefined ? undefined : poses[b];
-      if (
-        group.length === 2 &&
-        a !== undefined &&
-        b !== undefined &&
-        poseA &&
-        poseB &&
-        posesJoin16(poseA, poseB)
-      ) {
-        endPartner[a] = b;
-        endPartner[b] = a;
-      } else {
+    for (let end = 0; end < endTotal; end++) {
+      const { owner, piece } = members.member(endPlacement[end] ?? 0);
+      const connector = endConnector[end] ?? 0;
+      const partner = members.network.partner(owner, piece, connector);
+      const across = partner ? endOf(partner.owner, partner.piece, partner.end) : NO_END;
+      if (across !== NO_END) {
+        endPartner[end] = across;
+        continue;
+      }
+      const group = members.network
+        .pointHolders(owner, piece, connector)
+        .map((holder) => endOf(holder.owner, holder.piece, holder.end))
+        .filter((at) => at !== NO_END)
+        .toSorted((a, b) => a - b);
+      if (group.length >= 2 && group[0] === end) {
         issues.push({ kind: "coincident-ends-not-joined", ends: group });
       }
     }
@@ -275,6 +283,49 @@ export class TrackGraph {
     }
     return reached;
   }
+}
+
+function checkEnds(layout: TrackLayout, ends: ReadonlyArray<PieceEnds>): void {
+  if (ends.length !== layout.count) {
+    throw new Error(
+      `ends were given for ${ends.length} placements of a ${layout.count}-piece layout`,
+    );
+  }
+  for (let p = 0; p < layout.count; p++) {
+    const given = ends[p];
+    if (
+      !given ||
+      given.spec !== layout.pieces[layout.piece(p)] ||
+      !layout.sameRow(p, given.placement)
+    ) {
+      throw new Error(`the ends given for placement ${p} weren't computed from its row`);
+    }
+  }
+}
+
+function ownMembers(layout: TrackLayout, ends: ReadonlyArray<PieceEnds>): GraphMembers {
+  const network = new TrackNetwork();
+  for (let p = 0; p < layout.count; p++) {
+    const piece = ends[p];
+    if (!piece) continue;
+    const yPlates = layout.yPlates(p);
+    network.insert({
+      owner: OWN_LAYOUT_OWNER,
+      piece: p,
+      instance: NO_TRACK_INSTANCE,
+      frame: piece.placement.frame.id,
+      yPlates,
+      ownerFrame: POSE16_IDENTITY,
+      placement: POSE16_IDENTITY,
+      ends: piece.ends.map((end) => ({ pose: end.pose, risePlates: end.yPlates - yPlates })),
+    });
+  }
+  return {
+    network,
+    member: (placement) => ({ owner: OWN_LAYOUT_OWNER, piece: placement }),
+    placementOf: (owner, piece) =>
+      owner === OWN_LAYOUT_OWNER && piece < layout.count ? piece : NOT_IN_LAYOUT,
+  };
 }
 
 function layoutEnds(layout: TrackLayout): ReadonlyArray<PieceEnds> {

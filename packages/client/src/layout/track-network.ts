@@ -12,6 +12,7 @@ import {
   type NetworkWindow,
   type TrackNetworkIndex,
 } from "@brr/domain";
+import { pose16Equals } from "@brr/math";
 import { injectable } from "inversify";
 
 export interface ITrackNetwork extends TrackNetworkIndex {
@@ -33,6 +34,27 @@ interface Journal {
   readonly words: number[];
 }
 
+function sameMember(a: NetworkMember, b: NetworkMember): boolean {
+  return (
+    a.owner === b.owner &&
+    a.piece === b.piece &&
+    a.instance === b.instance &&
+    a.frame === b.frame &&
+    a.yPlates === b.yPlates &&
+    a.ends.length === b.ends.length &&
+    pose16Equals(a.ownerFrame, b.ownerFrame) &&
+    pose16Equals(a.placement, b.placement) &&
+    a.ends.every((end, k) => {
+      const other = b.ends[k];
+      return (
+        other !== undefined &&
+        end.risePlates === other.risePlates &&
+        (end.pose === other.pose || pose16Equals(end.pose, other.pose))
+      );
+    })
+  );
+}
+
 @injectable()
 export class TrackNetworkService implements ITrackNetwork {
   private index: TrackNetworkIndex = new TrackNetwork();
@@ -41,6 +63,7 @@ export class TrackNetworkService implements ITrackNetwork {
   private held: ReadonlyArray<NetworkHeldEnd> = [];
   private laid = 0;
   private readonly laidListeners: Array<() => void> = [];
+  private laidSynced: ReadonlyArray<NetworkMember> = [];
 
   get current(): TrackNetworkIndex {
     return this.index;
@@ -97,19 +120,33 @@ export class TrackNetworkService implements ITrackNetwork {
   }
 
   syncLaid(members: ReadonlyArray<NetworkMember>): void {
-    this.removeOwner(LAID_TRACK_OWNER);
-    for (const member of members) {
+    members.forEach((member, k) => {
       if (member.owner !== LAID_TRACK_OWNER) {
         throw new RangeError(`laid track member ${member.owner}:${member.piece} isn't laid`);
       }
-      this.insert(member);
+      if (member.piece !== k) {
+        throw new RangeError(`laid track member ${member.piece} is listed at ${k}`);
+      }
+    });
+    const previous = this.laidSynced;
+    let changed = false;
+    for (let k = 0; k < Math.max(previous.length, members.length); k++) {
+      const was = previous[k];
+      const now = members[k];
+      if (was && now && sameMember(was, now)) continue;
+      if (was) this.remove(was.owner, was.piece);
+      if (now) this.insert(now);
+      changed = true;
     }
+    this.laidSynced = members;
+    if (!changed) return;
     this.laid++;
-    for (const changed of this.laidListeners) changed();
+    for (const listener of this.laidListeners) listener();
   }
 
   clear(): void {
     this.index.clear();
+    this.laidSynced = [];
     const journal = this.journal;
     if (!journal) return;
     journal.members.length = 0;
@@ -138,6 +175,7 @@ export class TrackNetworkService implements ITrackNetwork {
   }
 
   removeOwner(owner: number): number {
+    if (owner === LAID_TRACK_OWNER) this.laidSynced = [];
     const removed = this.index.removeOwner(owner);
     if (this.journal) this.journaled(JOURNAL_REMOVE_OWNER, null, owner, 0);
     return removed;

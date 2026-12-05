@@ -183,6 +183,8 @@ export {
   NO_SWITCH,
   TrackGraph,
   type CoincidentEndsIssue,
+  type GraphMember,
+  type GraphMembers,
   type TrackGraphIssue,
 } from "./track/track-graph.ts";
 export { trackRuns } from "./track/track-runs.ts";
