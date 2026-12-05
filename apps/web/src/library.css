@@ -991,8 +991,9 @@
 
 .palette-omr-unmodelled button {
   height: var(--control-height-sm);
+  margin-inline-start: calc(-1 * var(--space-2));
   padding: 0 var(--space-2);
-  border-color: transparent;
+  border: 0;
   background: none;
   color: var(--accent-ink);
   font-size: var(--text-small);
