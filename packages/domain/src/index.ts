@@ -17,6 +17,7 @@ export {
   type RoadSurface,
 } from "./road-joins.ts";
 export { RoadFit } from "./road-fit.ts";
+export { streetSides, type StreetSide } from "./street-sides.ts";
 export {
   NAMED_PARTNERS,
   NOTHING_BESIDE,

@@ -140,6 +140,7 @@ function hover(
         turnBlocksSnap: false,
         turnMates: [],
         turnJoints: distinctJoints(placement.turnMates ?? []),
+        turnRot: 0,
         mode: "assist",
         magnetised: false,
         magnet: { dxLdu: 0, dzLdu: 0, dyPlates: 0, distanceLdu: 0 },
@@ -221,10 +222,11 @@ it.each([
       accepted: false,
       hit: { ...HIT, partLabel: "" },
       turnBlocksSnap: true,
+      turnRot: 3,
       turnMates: [mate(TECHNIC_HOLE, [FRICTION_PIN], 2, [PINNED])],
     },
     tone: "refused",
-    lines: [`${HELD} overlaps ldraw:3700 in Market Street`, "Turn it to meet the pins"],
+    lines: [`${HELD} overlaps ldraw:3700 in Market Street`, "Turn it to 270° to meet the pins"],
   },
   {
     name: "a precise hover still carrying a magnet, a mate with no joints and a lift of no plates, none of which it claims",
@@ -307,10 +309,11 @@ it.each([
     name: "a turn whose mates name no single kind",
     placement: {
       turnBlocksSnap: true,
+      turnRot: 1,
       turnMates: [mate(TECHNIC_HOLE, [FRICTION_PIN, AXLE_END], 2, [PINNED])],
     },
     tone: "fits",
-    lines: ["Turn it to snap here"],
+    lines: ["Turn it to 90° to snap here"],
   },
   {
     name: "a wait on part shapes, naming what it waits for and nothing else",
@@ -521,4 +524,39 @@ it("leads with the distinct joint count when kinds overlap on the same joints, n
       "2 round sockets take 2 axles from custom-modular-pinned",
     ],
   });
+});
+
+it.each([
+  { sides: ["near"], plan: false, said: "Street side faces you" },
+  { sides: ["far"], plan: false, said: "Street side faces away from you" },
+  { sides: ["right"], plan: true, said: "Street side faces right" },
+  { sides: ["near"], plan: true, said: "Street side faces down" },
+  { sides: ["left", "near"], plan: false, said: "Street sides face left and you" },
+] as const)("says which way the held model's street side faces: $said", ({ sides, plan, said }) => {
+  const mating = hover({ mates: [mate(TECHNIC_HOLE, [FRICTION_PIN], 2, [PINNED])] }, {});
+  const facing = {
+    ...mating,
+    hover: mating.hover && { ...mating.hover, streetFacing: { sides, plan } },
+  };
+
+  expect(read(facing).lines).toEqual([
+    said,
+    "2 pin holes line up flush with custom-modular-pinned, 2 pins go in",
+  ]);
+});
+
+it("says the street side's facing while the held model is refused too, before the refusal", () => {
+  const refused = hover({ accepted: false, hit: HIT });
+  const facing = {
+    ...refused,
+    hover: refused.hover && {
+      ...refused.hover,
+      streetFacing: { sides: ["far"], plan: false } as const,
+    },
+  };
+
+  expect(read(facing).lines).toEqual([
+    "Street side faces away from you",
+    `${HELD} overlaps Technic Brick 1 x 2 with Hole in Market Street`,
+  ]);
 });
