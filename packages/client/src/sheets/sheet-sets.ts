@@ -165,7 +165,11 @@ interface DroppedSets {
   readonly customised: boolean;
 }
 
-const STORED_VERSION = 1;
+const STORED_VERSION = 2;
+const STORED_BEFORE_NOTES = 1;
+const MAIN_PLAN_LAYERS_BEFORE_NOTES: ReadonlyArray<SheetLayerId> = MAIN_PLAN_LAYERS.filter(
+  (id) => id !== "notes",
+);
 const PAPER_IDS: ReadonlySet<unknown> = new Set(PAPER_SIZES.map((paper) => paper.id));
 const ORIENTATIONS: ReadonlySet<unknown> = new Set(["portrait", "landscape", "auto"]);
 const CONTENTS: ReadonlySet<unknown> = new Set(["placements", "tables"]);
@@ -213,7 +217,22 @@ function storedChoices(value: unknown): SheetLayoutChoices | null {
   return { paper, orientation, denominator, overlapMm, pixelsPerStud };
 }
 
-function storedSet(value: unknown): Omit<SheetSet, "id"> | null {
+function isMainPlanListBeforeNotes(layers: ReadonlyArray<unknown>): boolean {
+  return (
+    layers.length === MAIN_PLAN_LAYERS_BEFORE_NOTES.length &&
+    layers.every((id, index) => id === MAIN_PLAN_LAYERS_BEFORE_NOTES[index])
+  );
+}
+
+function storedLayers(
+  layers: ReadonlyArray<unknown>,
+  version: unknown,
+): ReadonlyArray<SheetLayerId> {
+  if (version === STORED_BEFORE_NOTES && isMainPlanListBeforeNotes(layers)) return MAIN_PLAN_LAYERS;
+  return canonicalLayers(layers.filter(isLayer));
+}
+
+function storedSet(value: unknown, version: unknown): Omit<SheetSet, "id"> | null {
   const name = field(value, "name");
   const content = field(value, "content");
   const format = field(value, "format");
@@ -227,7 +246,7 @@ function storedSet(value: unknown): Omit<SheetSet, "id"> | null {
   return {
     name,
     content,
-    layers: canonicalLayers(layers.filter(isLayer)),
+    layers: storedLayers(layers, version),
     layout,
     choices,
     format,
@@ -300,14 +319,14 @@ export class SheetSets implements ISheetSets {
 
   private storedPlans(record: unknown): Map<string, ReadonlyArray<SheetSet>> {
     const plans = field(record, "plans");
-    if (field(record, "version") !== STORED_VERSION || typeof plans !== "object" || !plans) {
-      return new Map();
-    }
+    const version = field(record, "version");
+    const readable = version === STORED_VERSION || version === STORED_BEFORE_NOTES;
+    if (!readable || typeof plans !== "object" || !plans) return new Map();
     return new Map(
       Object.entries(plans).flatMap(([planId, stored]): Array<[string, SheetSet[]]> => {
         const sets = Array.isArray(stored)
           ? stored.flatMap((value) => {
-              const set = storedSet(value);
+              const set = storedSet(value, version);
               return set ? [this.created(set)] : [];
             })
           : [];
