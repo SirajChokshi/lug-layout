@@ -26,6 +26,7 @@ import {
   type SnapMating,
   type SnapWindow,
   type TechnicSet,
+  type ModelTrackPiece,
   type TrackEnd,
   type VolumeHit,
 } from "@brr/domain";
@@ -115,6 +116,7 @@ export interface IPlacementSearch {
     parts: ReadonlyArray<ConnectorTable | null>,
     instances: PartInstances,
     trackEnds: ReadonlyArray<TrackEnd>,
+    trackPieces?: ReadonlyArray<ModelTrackPiece>,
   ): ModelConnectors;
   add(
     placement: number,
@@ -565,8 +567,9 @@ export class PlacementSearch implements IPlacementSearch {
     parts: ReadonlyArray<ConnectorTable | null>,
     instances: PartInstances,
     trackEnds: ReadonlyArray<TrackEnd>,
+    trackPieces: ReadonlyArray<ModelTrackPiece> = [],
   ): ModelConnectors {
-    return ModelConnectors.fromParts(parts, instances, this.mating, trackEnds);
+    return ModelConnectors.fromParts(parts, instances, this.mating, trackEnds, trackPieces);
   }
 
   add(

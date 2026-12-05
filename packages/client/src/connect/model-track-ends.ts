@@ -2,7 +2,11 @@ import type { PartShapeAsset } from "@brr/catalog";
 import {
   NEAR_MISS_RADIUS_LDU,
   NO_INSTANCE,
+  TrackNetwork,
+  WORLD_NETWORK_FRAME,
   WORLD_TRACK_FRAME,
+  WORLD_TRACK_RUN,
+  type ModelTrackPiece,
   type TrackEnd,
   type TrackFrame,
 } from "@brr/domain";
@@ -10,6 +14,7 @@ import {
   HALF_TURN_16,
   IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
   PLATE_LDU,
+  POSE16_IDENTITY,
   STUD_LDU,
   UNROUNDED_TOLERANCE_LDU,
   ZETA16_COEFFICIENT_COUNT,
@@ -23,7 +28,6 @@ import {
   normalizeHeading16,
   pose16,
   pose16Equals,
-  posesJoin16,
   subtractZeta16,
   zeta16,
   zeta16Direction,
@@ -90,6 +94,7 @@ export interface TrackPartCount {
 export interface ModelTrackEnds {
   readonly pieces: ReadonlyArray<HeldTrackPiece>;
   readonly openEnds: ReadonlyArray<TrackEnd>;
+  readonly modelPieces: ReadonlyArray<ModelTrackPiece>;
   readonly runs: ReadonlyArray<TrackRun>;
   readonly uncertified: ReadonlyArray<UncertifiedPiece>;
   readonly unverified: ReadonlyArray<TrackPartCount>;
@@ -616,8 +621,28 @@ function runFrames(
   return { runs, contradicted };
 }
 
-function pointKey(end: TrackEnd): string {
-  return `${end.yPlates}:${end.pose.position.join(",")}`;
+export function openTrackEnds(pieces: ReadonlyArray<ModelTrackPiece>): ReadonlyArray<TrackEnd> {
+  const network = new TrackNetwork();
+  pieces.forEach((piece, k) => {
+    network.insert({
+      owner: 0,
+      piece: k,
+      instance: piece.instance >>> 0,
+      frame: piece.run === WORLD_TRACK_RUN ? WORLD_NETWORK_FRAME : piece.run + 1,
+      yPlates: piece.yPlates,
+      ownerFrame: POSE16_IDENTITY,
+      placement: POSE16_IDENTITY,
+      ends: piece.ends.map((pose) => ({ pose, risePlates: 0 })),
+    });
+  });
+  const open: TrackEnd[] = [];
+  for (const { piece, end } of network.openEnds()) {
+    const held = pieces[piece];
+    const pose = held?.ends[end];
+    if (!held || !pose || held.run !== WORLD_TRACK_RUN) continue;
+    open.push({ pose, yPlates: held.yPlates, instance: held.instance, frame: WORLD_TRACK_FRAME });
+  }
+  return open;
 }
 
 const AFFINE_ROWS = 3;
@@ -742,7 +767,7 @@ export function modelTrackEnds(
   const inRun = new Uint8Array(candidates.length);
   for (const run of runs) for (const i of run.members) inRun[i] = 1;
   const pieces: HeldTrackPiece[] = [];
-  const ends: TrackEnd[] = [];
+  const modelPieces: ModelTrackPiece[] = [];
   outcomes.forEach((placement, i) => {
     const candidate = candidates[i];
     if (!candidate || inRun[i]) return;
@@ -757,27 +782,27 @@ export function modelTrackEnds(
       yPlates: candidate.plates,
       instance: candidate.instance,
     });
-    for (const connector of candidate.piece.connectors) {
-      ends.push({
-        pose: composePose16(placement, connector),
-        yPlates: candidate.plates,
-        instance: candidate.instance,
-        frame: WORLD_TRACK_FRAME,
-      });
-    }
+    modelPieces.push({
+      ends: candidate.piece.connectors.map((connector) => composePose16(placement, connector)),
+      yPlates: candidate.plates,
+      run: WORLD_TRACK_RUN,
+      instance: candidate.instance,
+    });
   });
-  const atPoint = new Map<string, TrackEnd[]>();
-  for (const end of ends) {
-    const sharing = atPoint.get(pointKey(end));
-    if (sharing) sharing.push(end);
-    else atPoint.set(pointKey(end), [end]);
-  }
-  const openEnds = ends.filter(
-    (end) =>
-      !(atPoint.get(pointKey(end)) ?? []).some(
-        (other) => other !== end && posesJoin16(end.pose, other.pose),
-      ),
-  );
+  runs.forEach((run, r) => {
+    run.members.forEach((i, k) => {
+      const placement = run.relative[k] ?? pose16(latticePoint(0, 0), 0);
+      modelPieces.push({
+        ends: (candidates[i]?.piece.connectors ?? []).map((connector) =>
+          composePose16(placement, connector),
+        ),
+        yPlates: candidates[i]?.plates ?? 0,
+        run: r,
+        instance: candidates[i]?.instance ?? NO_INSTANCE,
+      });
+    });
+  });
+  const openEnds = openTrackEnds(modelPieces);
   const trackRuns = runs.map((run): TrackRun => ({
     originStuds: run.originStuds,
     pieces: run.members.map((i, k) => ({
@@ -790,6 +815,7 @@ export function modelTrackEnds(
   return {
     pieces,
     openEnds,
+    modelPieces,
     runs: trackRuns,
     uncertified,
     unverified: countedByPart(

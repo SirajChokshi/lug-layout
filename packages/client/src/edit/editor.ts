@@ -9289,10 +9289,12 @@ export class Editor implements IEditor, IEditedWorld {
       if (!tables) throw new Error(`${placeable.id} has no connector tables loaded yet`);
       const parts = this.catalog.parts();
       const boxes = partBoxes(placeable.partBoxes);
+      const track = this.trackWorld.modelTrack(placeable);
       const model = this.search.model(
         tables.tables,
         placeable.partTransforms,
-        this.trackWorld.modelTrack(placeable)?.openEnds ?? [],
+        track?.openEnds ?? [],
+        track?.modelPieces ?? [],
       );
       connected = {
         model,
