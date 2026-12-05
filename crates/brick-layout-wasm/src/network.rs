@@ -275,6 +275,31 @@ impl State {
         i32::try_from(network.ends.len()).unwrap_or(i32::MAX)
     }
 
+    pub fn network_partner(&mut self, owner: u32, piece: u32, end: u32) -> i32 {
+        self.out.clear();
+        match self.network.index.partner(Member { owner, piece }, end) {
+            Some(at) => {
+                self.out
+                    .extend_from_slice(&[at.member.owner, at.member.piece, at.end]);
+                1
+            }
+            None => 0,
+        }
+    }
+
+    pub fn network_point(&mut self, owner: u32, piece: u32, end: u32) -> i32 {
+        let network = &mut self.network;
+        network
+            .index
+            .point_holders(Member { owner, piece }, end, &mut network.ends);
+        self.out.clear();
+        for at in &network.ends {
+            self.out
+                .extend_from_slice(&[at.member.owner, at.member.piece, at.end]);
+        }
+        i32::try_from(network.ends.len()).unwrap_or(i32::MAX)
+    }
+
     pub fn network_joins(&self) -> i32 {
         i32::try_from(self.network.index.joins()).unwrap_or(i32::MAX)
     }

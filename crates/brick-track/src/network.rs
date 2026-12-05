@@ -100,6 +100,10 @@ impl Key {
             ..self
         }
     }
+
+    fn headed(self, heading: u8) -> Key {
+        Key { heading, ..self }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -114,6 +118,7 @@ struct Holder {
 pub struct HeldTrack {
     ends: Vec<HeldEnd>,
     turned: [Vec<Pose16>; 4],
+    crowded: Vec<bool>,
 }
 
 impl HeldTrack {
@@ -131,6 +136,12 @@ impl HeldTrack {
             turned.clear();
             turned.extend(ends.iter().map(|end| compose_pose16(&frame, &end.pose)));
         }
+        self.crowded.clear();
+        self.crowded.extend(ends.iter().enumerate().map(|(e, end)| {
+            ends.iter().enumerate().any(|(other, at)| {
+                other != e && at.y_plates == end.y_plates && at.pose.position == end.pose.position
+            })
+        }));
     }
 
     pub fn len(&self) -> usize {
@@ -284,24 +295,41 @@ impl TrackNetwork {
         self.members.contains_key(&member)
     }
 
-    pub fn partners(&self, member: Member, end: u32, out: &mut Vec<EndRef>) {
+    pub fn partner(&self, member: Member, end: u32) -> Option<EndRef> {
+        let slot = self.slot_of(member, end)?;
+        if !self.joined(slot, None) {
+            return None;
+        }
+        let across = *self.index.get(&self.slot_key[slot as usize].facing())?;
+        let at = self.slot_head[across as usize];
+        let holder = self.holders.get(at as usize)?;
+        Some(EndRef {
+            member: holder.member,
+            end: holder.end,
+        })
+    }
+
+    pub fn point_holders(&self, member: Member, end: u32, out: &mut Vec<EndRef>) {
         out.clear();
-        let Some(slots) = self.members.get(&member) else {
+        let Some(slot) = self.slot_of(member, end) else {
             return;
         };
-        let Some(&slot) = slots.get(end as usize) else {
-            return;
-        };
-        let facing = self.slot_key[slot as usize].facing();
-        let Some(&across) = self.index.get(&facing) else {
-            return;
-        };
-        self.each_holder(across, |holder| {
-            out.push(EndRef {
-                member: holder.member,
-                end: holder.end,
+        let key = self.slot_key[slot as usize];
+        for heading in 0..HEADINGS {
+            let Some(&at) = self.index.get(&key.headed(heading_index(heading as i64))) else {
+                continue;
+            };
+            self.each_holder(at, |holder| {
+                out.push(EndRef {
+                    member: holder.member,
+                    end: holder.end,
+                });
             });
-        });
+        }
+    }
+
+    fn slot_of(&self, member: Member, end: u32) -> Option<u32> {
+        self.members.get(&member)?.get(end as usize).copied()
     }
 
     pub fn open_ends(&self, out: &mut Vec<EndRef>) {
@@ -321,17 +349,13 @@ impl TrackNetwork {
     }
 
     pub fn joins(&self) -> usize {
-        let mut pairs = 0;
-        for (slot, key) in self.slot_key.iter().enumerate() {
-            let here = self.slot_count[slot] as usize;
-            if here == 0 || key.heading >= u8::try_from(HALF_TURN).unwrap_or(0) {
-                continue;
-            }
-            if let Some(&across) = self.index.get(&key.facing()) {
-                pairs += here * self.slot_count[across as usize] as usize;
-            }
-        }
-        pairs
+        let half = u8::try_from(HALF_TURN).unwrap_or(0);
+        (0..self.slot_key.len())
+            .filter(|&slot| {
+                let slot = u32::try_from(slot).unwrap_or(NONE);
+                self.slot_key[slot as usize].heading < half && self.joined(slot, None)
+            })
+            .count()
     }
 
     pub fn propose(
@@ -350,6 +374,9 @@ impl TrackNetwork {
             let turn = window.pose.turn.then(QuarterTurn::ALL[usize::from(t % 4)]);
             let turned = &held.turned[usize::from(turn.index())];
             for (end, at) in turned.iter().enumerate() {
+                if held.crowded[end] {
+                    continue;
+                }
                 let facing = heading_index(at.heading + HALF_TURN);
                 for &slot in &self.by_heading[usize::from(facing)] {
                     probes.slots_scanned += 1;
@@ -362,7 +389,7 @@ impl TrackNetwork {
                     };
                     let dx = x * STUD - wx;
                     let dz = z * STUD - wz;
-                    if dx * dx + dz * dz > reach_squared || !self.is_open(slot, except) {
+                    if dx * dx + dz * dz > reach_squared || self.point_live(&key, except) != 1 {
                         continue;
                     }
                     let (Ok(x), Ok(z)) = (i32::try_from(x * STUD), i32::try_from(z * STUD)) else {
@@ -448,12 +475,15 @@ impl TrackNetwork {
         pose: LatticePose,
         except: Option<u32>,
     ) -> Option<u32> {
+        if held.crowded[end] {
+            return None;
+        }
         let key = held.placed(end, pose)?;
-        if self.live_at(&key, except) > 0 {
+        if self.point_live(&key, except) != 1 {
             return None;
         }
         let across = *self.index.get(&key.facing())?;
-        (self.live_except(across, except) > 0).then_some(across)
+        (self.live_except(across, except) == 1).then_some(across)
     }
 
     fn live_except(&self, slot: u32, except: Option<u32>) -> u32 {
@@ -474,8 +504,21 @@ impl TrackNetwork {
             .map_or(0, |&slot| self.live_except(slot, except))
     }
 
+    fn point_live(&self, key: &Key, except: Option<u32>) -> u32 {
+        (0..HEADINGS)
+            .map(|heading| self.live_at(&key.headed(heading_index(heading as i64)), except))
+            .sum()
+    }
+
+    fn joined(&self, slot: u32, except: Option<u32>) -> bool {
+        let key = self.slot_key[slot as usize];
+        self.live_except(slot, except) == 1
+            && self.live_at(&key.facing(), except) == 1
+            && self.point_live(&key, except) == 2
+    }
+
     fn is_open(&self, slot: u32, except: Option<u32>) -> bool {
-        self.live_at(&self.slot_key[slot as usize].facing(), except) == 0
+        !self.joined(slot, except)
     }
 
     fn each_holder(&self, slot: u32, mut visit: impl FnMut(&Holder)) {
@@ -623,8 +666,7 @@ mod tests {
             .unwrap();
         let mut open = Vec::new();
         network.open_ends(&mut open);
-        let mut partners = Vec::new();
-        network.partners(Member { owner: 1, piece: 0 }, 1, &mut partners);
+        let partner = network.partner(Member { owner: 1, piece: 0 }, 1);
 
         assert!(poses_join16(&first[1].pose, &second[0].pose));
         assert_eq!(network.joins(), 1);
@@ -642,12 +684,96 @@ mod tests {
             ]
         );
         assert_eq!(
-            partners,
-            [EndRef {
+            partner,
+            Some(EndRef {
                 member: Member { owner: 1, piece: 1 },
                 end: 0
-            }]
+            })
         );
+    }
+
+    #[test]
+    fn a_held_model_whose_own_ends_crowd_a_point_joins_nothing_there() {
+        let mut network = TrackNetwork::new();
+        let first = laid(Pose16::IDENTITY, &STRAIGHT);
+        network
+            .insert(Member { owner: 1, piece: 0 }, 0, &first)
+            .unwrap();
+        let next = laid(after(&first, &STRAIGHT), &STRAIGHT);
+        let single = held_from(&next);
+        let doubled = held_from(&[next.as_slice(), next.as_slice()].concat());
+        let at = LatticePose::new(0, 0, 0, QuarterTurn::R0);
+        let window = Window {
+            pose: at,
+            cells: 40,
+            turns: 1,
+        };
+        let mut single_proposals = Vec::new();
+        let mut doubled_proposals = Vec::new();
+        network.propose(
+            &single,
+            window,
+            None,
+            &mut single_proposals,
+            &mut NetworkProbes::default(),
+        );
+        network.propose(
+            &doubled,
+            window,
+            None,
+            &mut doubled_proposals,
+            &mut NetworkProbes::default(),
+        );
+
+        assert_eq!(network.count(&single, at, None), 1);
+        assert_eq!(network.count(&doubled, at, None), 0);
+        assert!(single_proposals.contains(&at));
+        assert!(doubled_proposals.is_empty());
+    }
+
+    #[test]
+    fn three_ends_at_one_point_join_none_of_them_and_a_held_end_never_joins_a_crowded_point() {
+        let mut network = TrackNetwork::new();
+        let first = laid(Pose16::IDENTITY, &STRAIGHT);
+        let second = laid(after(&first, &STRAIGHT), &STRAIGHT);
+        let third = laid(after(&first, &STRAIGHT), &STRAIGHT);
+        for (piece, ends) in [&first, &second, &third].into_iter().enumerate() {
+            network
+                .insert(
+                    Member {
+                        owner: 1,
+                        piece: u32::try_from(piece).unwrap_or(0),
+                    },
+                    0,
+                    ends,
+                )
+                .unwrap();
+        }
+        let mut open = Vec::new();
+        network.open_ends(&mut open);
+        let mut crowd = Vec::new();
+        network.point_holders(Member { owner: 1, piece: 0 }, 1, &mut crowd);
+        let held = held_from(&laid(Pose16::IDENTITY, &STRAIGHT));
+        let mut proposals = Vec::new();
+        network.propose(
+            &held,
+            Window {
+                pose: LatticePose::new(0, 0, 0, QuarterTurn::R0),
+                cells: 40,
+                turns: 1,
+            },
+            None,
+            &mut proposals,
+            &mut NetworkProbes::default(),
+        );
+
+        assert_eq!(network.joins(), 0);
+        assert_eq!(network.partner(Member { owner: 1, piece: 0 }, 1), None);
+        assert_eq!(open.len(), 6);
+        assert_eq!(crowd.len(), 3);
+        assert!(proposals
+            .iter()
+            .all(|pose| network.count(&held, *pose, None) == 0 || !(pose.x == 320 && pose.z == 0)));
     }
 
     #[test]

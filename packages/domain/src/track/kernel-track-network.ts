@@ -243,4 +243,20 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
   joins(): number {
     return this.kernel.networkJoins();
   }
+
+  partner(owner: number, piece: number, end: number): NetworkEndRef | null {
+    const rows = this.kernel.networkPartner(owner >>> 0, piece >>> 0, end >>> 0);
+    return rows.length < END_OUT_WORDS
+      ? null
+      : { owner: rows[0] ?? 0, piece: rows[1] ?? 0, end: rows[2] ?? 0 };
+  }
+
+  pointHolders(owner: number, piece: number, end: number): ReadonlyArray<NetworkEndRef> {
+    const rows = this.kernel.networkPoint(owner >>> 0, piece >>> 0, end >>> 0);
+    const holders: NetworkEndRef[] = [];
+    for (let at = 0; at < rows.length; at += END_OUT_WORDS) {
+      holders.push({ owner: rows[at] ?? 0, piece: rows[at + 1] ?? 0, end: rows[at + 2] ?? 0 });
+    }
+    return holders;
+  }
 }

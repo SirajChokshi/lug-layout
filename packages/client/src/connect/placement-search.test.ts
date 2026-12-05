@@ -31,6 +31,7 @@ import {
   VolumeIndex,
   WORLD_TRACK_FRAME,
 } from "@brr/domain";
+import { TRACK_FAMILY } from "./finders.ts";
 import { ASSET_FETCHER, EMPTY_COLUMN, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import {
   PLATE_LDU,
@@ -2867,6 +2868,15 @@ class CanonicalHistory {
     return this.report;
   }
 
+  trackMatesOf(name: string): number {
+    const probe = this.recipe.probes.find((candidate) => candidate.name === name);
+    if (!probe) return -1;
+    const report = this.evaluate(probe);
+    let mates = 0;
+    for (let k = 0; k < report.count; k++) if (report.family[k] === TRACK_FAMILY) mates++;
+    return mates;
+  }
+
   hover(report: MateReport): string {
     return talliesJson(mateCounts(report, this.recipe.f.shapes, this.studShapes, this.view));
   }
@@ -3126,7 +3136,7 @@ describe("mateCounts' canonical join order", () => {
         witnessed("pin into two bored items at one pose", inOrder, edited) ||
         witnessed("pin into two bored items at one pose", inOrder, permuted),
       classIds: witnessed("stud under two receptor classes", inOrder, reinterned),
-      trackHolders: witnessed("track end on two holders", inOrder, reinterned),
+      crowdedTrackPointJoinsNone: inOrder.trackMatesOf("track end on two holders") === 0,
       secondInstanceFirst,
       shapeIdsDiffer: inOrder.recipe.f.stud !== reinterned.recipe.f.stud,
     }).toEqual({
@@ -3134,7 +3144,7 @@ describe("mateCounts' canonical join order", () => {
       gatherCache: true,
       chainRecency: true,
       classIds: true,
-      trackHolders: true,
+      crowdedTrackPointJoinsNone: true,
       secondInstanceFirst: true,
       shapeIdsDiffer: true,
     });

@@ -3158,11 +3158,11 @@ function seededPick(seed: number): (below: number) => number {
   };
 }
 
-function solverOfThreeFamilies(): ConnectionSolver {
+function solverOfThreeFamilies(track: TrackNetwork = new TrackNetwork()): ConnectionSolver {
   return new ConnectionSolver([
     new LatticeStudFinder(mating),
     new SparseConnectorFinder(mating),
-    new TrackEndFinder(new TrackNetwork()),
+    new TrackEndFinder(track),
   ]);
 }
 
@@ -3379,7 +3379,8 @@ function turnedAbout(at: LatticePose, pivot: LatticePose): LatticePose {
 }
 
 class CarryRun {
-  readonly subject = solverOfThreeFamilies();
+  readonly subjectTrack = new TrackNetwork();
+  readonly subject = solverOfThreeFamilies(this.subjectTrack);
   readonly oracle = solverOfThreeFamilies();
   readonly ops: Op[] = [];
   readonly subjectLog: string[] = [];
@@ -3392,6 +3393,7 @@ class CarryRun {
   halfStudLattice = 0;
   sideStudSparse = 0;
   stackedTrackHolders = 0;
+  crowdedTrackPoints = 0;
   chainWitnesses = 0;
   private nextOwner = CARRY_FIRST_OWNER;
 
@@ -3462,6 +3464,12 @@ class CarryRun {
   }
 
   survey(): void {
+    for (const [owner, placed] of this.world) {
+      const ends = this.kinds[placed.kind]?.model.trackEndCount ?? 0;
+      for (let e = 0; e < ends; e++) {
+        if (this.subjectTrack.pointHolders(owner, e, 0).length >= 2) this.crowdedTrackPoints++;
+      }
+    }
     const everyModel = [...this.world.values()].flatMap((placed) => [
       ...queriesAt(placed.pose, placed.kind, false),
       ...queriesAt(placed.pose, this.kinds[placed.kind]?.partner ?? 0, false),
@@ -3797,13 +3805,15 @@ describe("ConnectionSolver withdrawals", () => {
         halfStudLatticeMates: run.halfStudLattice > 0,
         sideStudMates: run.sideStudSparse > 0,
         trackHoldersTwoDeep: run.stackedTrackHolders > 0,
+        crowdedTrackPointsSeen: run.crowdedTrackPoints > 0,
         restoredOrderSeen: run.chainWitnesses > 0,
         skippedMoveOrderSeen: skipped,
       }).toEqual({
         families: [LATTICE_FAMILY, SPARSE_FAMILY, TRACK_FAMILY],
         halfStudLatticeMates: true,
         sideStudMates: true,
-        trackHoldersTwoDeep: true,
+        trackHoldersTwoDeep: false,
+        crowdedTrackPointsSeen: true,
         restoredOrderSeen: true,
         skippedMoveOrderSeen: true,
       });

@@ -177,4 +177,12 @@ export class TrackNetworkService implements ITrackNetwork {
   joins(): number {
     return this.index.joins();
   }
+
+  partner(owner: number, piece: number, end: number): NetworkEndRef | null {
+    return this.index.partner(owner, piece, end);
+  }
+
+  pointHolders(owner: number, piece: number, end: number): ReadonlyArray<NetworkEndRef> {
+    return this.index.pointHolders(owner, piece, end);
+  }
 }
