@@ -387,6 +387,7 @@ class RegionWindow implements SnapWindow {
 class Candidate {
   found = false;
   key = 0;
+  rise = 0;
   reach = 0;
   joints = 0;
   votes = 0;
@@ -395,20 +396,20 @@ class Candidate {
     this.found = false;
   }
 
-  consider(key: number, reach: number, joints: number, votes: number): void {
-    if (
-      this.found &&
-      (reach !== this.reach ||
-        joints < this.joints ||
-        (joints === this.joints && votes <= this.votes))
-    ) {
-      return;
-    }
+  consider(key: number, rise: number, reach: number, joints: number, votes: number): void {
+    if (this.found && !this.outrankedBy(rise, reach, joints, votes)) return;
     this.found = true;
     this.key = key;
+    this.rise = rise;
     this.reach = reach;
     this.joints = joints;
     this.votes = votes;
+  }
+
+  private outrankedBy(rise: number, reach: number, joints: number, votes: number): boolean {
+    if (rise !== this.rise) return rise < this.rise;
+    if (reach !== this.reach) return reach < this.reach;
+    return joints > this.joints || (joints === this.joints && votes > this.votes);
   }
 }
 
@@ -903,7 +904,7 @@ export class PlacementSearch implements IPlacementSearch {
       first = false;
       const key = this.keys[flight.nextKey++] ?? 0;
       const reach = this.decode(flight, key, pose);
-      if (flight.resting.found && reach > flight.resting.reach) {
+      if (flight.resting.found && flight.resting.rise === 0 && reach > flight.resting.reach) {
         flight.nextKey = flight.keyCount;
         return true;
       }
@@ -921,7 +922,8 @@ export class PlacementSearch implements IPlacementSearch {
       if (votes === 0) continue;
       out.walked++;
       if (this.support(model, pose, flight.tableYPlates) !== RESTS) continue;
-      flight.resting.consider(key, reach, this.tieReport.jointCount, votes);
+      const rise = Math.abs(pose.yPlates - flight.yPlates);
+      flight.resting.consider(key, rise, reach, this.tieReport.jointCount, votes);
     }
     return true;
   }

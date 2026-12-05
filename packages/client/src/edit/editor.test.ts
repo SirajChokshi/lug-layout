@@ -10493,6 +10493,11 @@ it.each([
 
 const MY_FIXED_TRACK_MODULE = "my-track-module-fixed.ldr";
 const MY_MILS_STRAIGHT = "my-mils-straight.ldr";
+const GENERATED_PINNED_MODULE = "mils-module-528882929.mpd";
+const GENERATED_HOLED_PARTNER = "mils-partner-528882929.mpd";
+const GENERATED_PARTNER_FLUSH_Z = -640;
+const GENERATED_SEAM_MATE = { x: STUD_LDU, z: GENERATED_PARTNER_FLUSH_Z, yPlates: 0, rot: 0 };
+const GENERATED_SEAM_MATE_JOINTS = 2;
 const MY_MILS_CORNER = "my-mils-corner.ldr";
 const milsRoot = new URL("../../../test-fixtures/mils/", import.meta.url);
 
@@ -10869,6 +10874,38 @@ it("names a library part from outside the bundle by its own LDraw title: in the 
 function cornerAcrossTheSeam(moves: string): string {
   return `Track carried by my-mils-corner.ldr at stud 80, 16 stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. ${moves}`;
 }
+
+it("snaps a held generated MILS partner, from 3 and from 4 studs along its pinned module's seam, to the nearest seam mate on the table, 1 stud along with 2 pins seated, never to the pose 3 plates up where 1 pin seats though it's nearer in space", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const pinned = await milsModule(editor, GENERATED_PINNED_MODULE);
+  const partner = await milsModule(editor, GENERATED_HOLED_PARTNER);
+  const placed = await placer(editor, backend)(pinned, 0, 0);
+  editor.setPlacementMode("assist");
+  await chosen(editor, partner);
+  const snapFrom = async (studsAlong: number) => {
+    backend.aim(studsAlong * STUD_LDU, GENERATED_PARTNER_FLUSH_Z);
+    editor.pointerMove(0, 0);
+    const placement = (await settledHover(editor, frame))?.placement;
+    return {
+      pose: placement?.pose,
+      accepted: placement?.accepted,
+      joints: placement?.joints,
+      reach: placement?.assistNeighbourhood.ldu,
+    };
+  };
+  const snapped = {
+    pose: GENERATED_SEAM_MATE,
+    accepted: true,
+    joints: GENERATED_SEAM_MATE_JOINTS,
+    reach: 3 * STUD_LDU,
+  };
+
+  expect({
+    placed: placed.refusedClicks,
+    threeAlong: await snapFrom(3),
+    fourAlong: await snapFrom(4),
+  }).toEqual({ placed: 0, threeAlong: snapped, fourAlong: snapped });
+}, 240_000);
 
 it("offers no seam move that would pull a pinned model's pins out: my MILS corner across a seam gets its move alone, none while my own module is pinned to it, and the move again once that module is lifted", async () => {
   const { editor, backend, container, frame } = await startMilsEditor();
