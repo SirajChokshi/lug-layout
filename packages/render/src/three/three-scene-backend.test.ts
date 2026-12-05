@@ -1857,7 +1857,7 @@ const TOWN_PARTS: ReadonlyArray<PlacedPart> = TOWN_CHUNKS.map(([originX, originZ
   originZ,
   part: 0,
 }));
-const TALL_COLUMN = { originX: 2 * CHUNK_LDU, originZ: 0, part: TALL_COLUMN_PART };
+const TALL_COLUMN = { originX: 4 * CHUNK_LDU, originZ: 0, part: TALL_COLUMN_PART };
 const ZOOM_LIMIT_CORNER_VIEW = [-636_000, 150_000, -636_500, -495_000, 0, -495_000] as const;
 const MOST_FRAMES_TO_REST = 8;
 
