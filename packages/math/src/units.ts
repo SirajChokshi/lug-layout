@@ -1,7 +1,9 @@
+import brickMath from "../../../crates/brick-math/constants.json" with { type: "json" };
+
 export const STUD_LDU = 20;
 export const PLATE_LDU = 8;
 export const BRICK_LDU = 24;
-export const SIXTEENTHS_PER_LDU = 16;
+export const SIXTEENTHS_PER_LDU = brickMath.units.sixteenthsPerLdu;
 export const STUD_SIXTEENTHS = STUD_LDU * SIXTEENTHS_PER_LDU;
 export const PLATE_SIXTEENTHS = PLATE_LDU * SIXTEENTHS_PER_LDU;
 export const CHUNK_STUDS = 32;
