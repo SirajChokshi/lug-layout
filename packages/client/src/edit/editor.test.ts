@@ -131,7 +131,12 @@ import {
 import { readZip } from "@brr/storage/zip";
 import { eventDraft } from "../event/event-details.ts";
 import { WHOLE_PLAN_SELECTION } from "../sheets/sheet-sets.ts";
-import { MAIN_PLAN_LAYERS, TABLE_PLAN_LAYERS, type StoredSheetSets } from "../sheets/sheet-sets.ts";
+import {
+  MAIN_PLAN_LAYERS,
+  TABLE_PLAN_LAYERS,
+  type SheetSetPatch,
+  type StoredSheetSets,
+} from "../sheets/sheet-sets.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
@@ -4268,7 +4273,8 @@ it("says a plan file is already in the world it was saved from, and still names 
 
   expect({ reopened, error: saving.editor.snapshot().fileError, after }).toEqual({
     reopened: false,
-    error: "opening the plan failed: Plan 1 is already in this world",
+    error:
+      "opening the plan failed: everything Plan 1 places is already placed in this world, at the same places, so opening it would place it twice. Open it in an empty world",
     after: before,
   });
   expect(before.poses.length + before.track.length).toBeGreaterThan(1);
@@ -4276,6 +4282,214 @@ it("says a plan file is already in the world it was saved from, and still names 
   expect(blocked.editor.snapshot().fileError).toMatch(
     /^opening the plan failed: Plan 1: my-cottage\.mpd overlaps .+ in my-shed\.mpd$/u,
   );
+}, 240_000);
+
+async function userWorldWithAPlan(factory: IDBFactory) {
+  const tab = await storingEditor(factory);
+  const cottage = await importUserFile(
+    tab.editor,
+    "my-cottage.ldr",
+    new TextEncoder().encode(MY_COTTAGE),
+  );
+  await placer(tab.editor, tab.backend)(cottage, 0, 0);
+  const { planId } = tab.container
+    .get(PLAN_SERVICE)
+    .drawTable({ minX: -1280, minZ: -1280, maxX: 1280, maxZ: 1280 });
+  await vi.waitFor(() =>
+    expect(tab.editor.snapshot().world).toMatchObject({ save: "saved", placements: 1 }),
+  );
+  return { ...tab, planId, id: tab.editor.snapshot().world?.id ?? "" };
+}
+
+async function keptRecordWithAddedSet(
+  planId: string,
+  patch: SheetSetPatch,
+): Promise<StoredSheetSets> {
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      startSimWorker: () => new MessageChannel().port1,
+    }),
+  );
+  const sheetSets = container.get(SHEET_SETS);
+  const kept: StoredSheetSets[] = [];
+  sheetSets.showWorld({
+    load: async () => undefined,
+    save: (record) => {
+      kept.push(record);
+    },
+    refused: () => undefined,
+  });
+  const added = sheetSets.add(planId);
+  sheetSets.update(planId, added.id, patch);
+  await vi.waitFor(() => expect(kept.length).toBeGreaterThan(0));
+  const record = kept.at(-1);
+  if (!record) throw new Error("the sheet sets weren't kept");
+  return record;
+}
+
+function sheetSetsKeptBeside(planId: string): Promise<StoredSheetSets> {
+  return keptRecordWithAddedSet(planId, {
+    name: "Yard sheet",
+    layers: ["tables", "notes", "models"],
+    format: "svg",
+  });
+}
+
+async function userWorldWithSheetsKeptBeside(factory: IDBFactory) {
+  const tab = await userWorldWithAPlan(factory);
+  expect(await tab.editor.newWorld("Other")).toBe(true);
+  await tab.container
+    .get(WORLD_REPOSITORY)
+    .putSheetSets(tab.id, await sheetSetsKeptBeside(tab.planId));
+  expect(await tab.editor.openWorld(tab.id)).toBe(true);
+  await vi.waitFor(() => expect(activePlanSheets(tab.container)).toEqual(YARD_SHEETS));
+  return tab;
+}
+
+function activePlanSheets(container: Container) {
+  const id = container.get(PLAN_SERVICE).activePlanId();
+  return id === null
+    ? []
+    : container
+        .get(SHEET_SETS)
+        .sets(id)
+        .map(({ name, layers, format }) => ({ name, layers, format }));
+}
+
+const YARD_SHEETS = [
+  { name: "Main plan", layers: MAIN_PLAN_LAYERS, format: "pdf" },
+  { name: "Table plan", layers: TABLE_PLAN_LAYERS, format: "pdf" },
+  { name: "Yard sheet", layers: ["tables", "models", "notes"], format: "svg" },
+];
+
+it("saves the event and the print sheets kept beside a user's own world in its plan file, and a fresh world opening it takes both, while a world with its own event keeps it", async () => {
+  const saving = await userWorldWithSheetsKeptBeside(new IDBFactory());
+  expect(
+    saving.container
+      .get(EVENT_DETAILS)
+      .edit({ ...eventDraft(null), title: "Winter Show", club: "Bay Area LUG" }),
+  ).toEqual({ kind: "recorded" });
+  const saved = await saving.editor.exportPlan(saving.planId);
+  if (!saved) throw new Error(`the plan wasn't saved: ${saving.editor.snapshot().fileError}`);
+
+  const fresh = await startImportingEditor();
+  const opened = await fresh.editor.openPlan(saved.bytes);
+  const keeping = await startImportingEditor();
+  keeping.container.get(EVENT_DETAILS).edit({ ...eventDraft(null), title: "Spring Show" });
+  await keeping.editor.openPlan(saved.bytes);
+
+  expect({
+    opened,
+    event: fresh.container.get(EVENT_DETAILS).event(),
+    sheets: activePlanSheets(fresh.container),
+    kept: keeping.container.get(EVENT_DETAILS).event(),
+  }).toEqual({
+    opened: true,
+    event: { title: "Winter Show", club: "Bay Area LUG" },
+    sheets: YARD_SHEETS,
+    kept: { title: "Spring Show" },
+  });
+}, 240_000);
+
+it("says why a plan file's print sheets aren't saved when it opens into a user's own world whose print sheets a newer version stored, leaves those untouched, and says so again after a reload", async () => {
+  const saving = await startImportingEditor();
+  const { planId: yardPlan } = saving.container
+    .get(PLAN_SERVICE)
+    .drawTable({ minX: 2560, minZ: 2560, maxX: 3840, maxZ: 3840 });
+  const savingSets = saving.container.get(SHEET_SETS);
+  const yard = savingSets.add(yardPlan);
+  savingSets.update(yardPlan, yard.id, { name: "Yard sheet" });
+  const saved = await saving.editor.exportPlan(yardPlan);
+  if (!saved) throw new Error(`the plan wasn't saved: ${saving.editor.snapshot().fileError}`);
+  const factory = new IDBFactory();
+  const tab = await userWorldWithAPlan(factory);
+  const repository = tab.container.get(WORLD_REPOSITORY);
+  const newer = {
+    version: 3,
+    plans: { [tab.planId]: [{ name: "Signal box", layers: ["track", "signals"], pages: 4 }] },
+  };
+  expect(await tab.editor.newWorld("Other")).toBe(true);
+  await repository.putSheetSets(tab.id, newer);
+  expect(await tab.editor.openWorld(tab.id)).toBe(true);
+  await vi.waitFor(() => expect(tab.editor.snapshot().fileError).toBe(NEWER_SHEET_SETS));
+
+  const opened = await tab.editor.openPlan(saved.bytes);
+  const openedPlan = tab.container.get(PLAN_SERVICE).activePlanId() ?? "";
+  const setNames = (container: Container) =>
+    container
+      .get(SHEET_SETS)
+      .sets(openedPlan)
+      .map((set) => set.name);
+  const inTab = setNames(tab.container);
+  const told = tab.editor.snapshot().fileError;
+  await vi.waitFor(() => expect(tab.editor.snapshot().unsavedEdits).toBe(false));
+  const reloaded = await storingEditor(factory);
+  await vi.waitFor(() => expect(reloaded.editor.snapshot().fileError).toBe(NEWER_SHEET_SETS));
+
+  expect({
+    opened,
+    inTab,
+    told,
+    stored: JSON.stringify(await repository.sheetSets(tab.id)),
+    reopened: reloaded.editor.snapshot().world?.id,
+    afterReload: setNames(reloaded.container),
+  }).toEqual({
+    opened: true,
+    inTab: ["Main plan", "Table plan", "Yard sheet"],
+    told: NEWER_SHEET_SETS,
+    stored: JSON.stringify(newer),
+    reopened: tab.id,
+    afterReload: ["Main plan", "Table plan"],
+  });
+}, 240_000);
+
+it("exports the print sheets kept beside a user's own world in its .brr.zip, and a fresh profile importing the file gets them", async () => {
+  const exporting = await userWorldWithSheetsKeptBeside(new IDBFactory());
+  const { bytes } = await exporting.editor.exportWorld();
+  const archive = await exporting.container.get(WORLD_REPOSITORY).readArchive(bytes);
+  const importing = await storingEditor(new IDBFactory());
+
+  expect(await importing.editor.importWorld(bytes)).toBe(true);
+  expect(
+    archive.ok
+      ? archive.value.manifest.sheets?.map(({ plan, sets }) => [plan, sets.map((set) => set.name)])
+      : archive.issues,
+  ).toEqual([[0, ["Main plan", "Table plan", "Yard sheet"]]]);
+  await vi.waitFor(() => expect(activePlanSheets(importing.container)).toEqual(YARD_SHEETS));
+}, 240_000);
+
+it("keeps the print sheets an imported .brr.zip carries beside the world it opens and out of its manifest, so a reload gives them back", async () => {
+  const exporting = await userWorldWithAPlan(new IDBFactory());
+  const sheetSets = exporting.container.get(SHEET_SETS);
+  const yard = sheetSets.add(exporting.planId);
+  sheetSets.update(exporting.planId, yard.id, {
+    name: "Yard sheet",
+    layers: ["tables", "notes", "models"],
+    format: "svg",
+  });
+  const { bytes } = await exporting.editor.exportWorld();
+  const factory = new IDBFactory();
+  const importing = await storingEditor(factory);
+
+  expect(await importing.editor.importWorld(bytes)).toBe(true);
+  const id = importing.editor.snapshot().world?.id ?? "";
+  const repository = importing.container.get(WORLD_REPOSITORY);
+  await vi.waitFor(async () =>
+    expect(await repository.sheetSets(id)).toMatchObject({
+      plans: { "plan-0": [{ name: "Main plan" }, { name: "Table plan" }, { name: "Yard sheet" }] },
+    }),
+  );
+  const stored = await repository.read(id);
+  const reloaded = await storingEditor(factory);
+
+  expect({
+    manifestSheets: stored.ok ? stored.value.manifest.sheets : stored.issues,
+    reopened: reloaded.editor.snapshot().world?.id,
+  }).toEqual({ manifestSheets: undefined, reopened: id });
+  await vi.waitFor(() => expect(activePlanSheets(reloaded.container)).toEqual(YARD_SHEETS));
 }, 240_000);
 
 it("saves a venue's room, aisle, door and power point in its plan file, and a fresh editor reopens them exactly", async () => {
@@ -22765,27 +22979,11 @@ const MAIN_LAYERS_BEFORE_NOTES = MAIN_PLAN_LAYERS.filter((layer) => layer !== "n
 const YARD_LAYERS_BEFORE_NOTES = MAIN_LAYERS_BEFORE_NOTES.filter((layer) => layer !== "dimensions");
 
 async function storedBeforeTheNotesLayer(planId: string): Promise<StoredSheetSets> {
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      startSimWorker: () => new MessageChannel().port1,
-    }),
-  );
-  const sheetSets = container.get(SHEET_SETS);
-  const kept: StoredSheetSets[] = [];
-  sheetSets.showWorld({
-    load: async () => undefined,
-    save: (record) => {
-      kept.push(record);
-    },
-    refused: () => undefined,
+  const kept = await keptRecordWithAddedSet(planId, {
+    name: "Yard sheet",
+    layers: YARD_LAYERS_BEFORE_NOTES,
   });
-  const yard = sheetSets.add(planId);
-  sheetSets.update(planId, yard.id, { name: "Yard sheet", layers: YARD_LAYERS_BEFORE_NOTES });
-  await vi.waitFor(() => expect(kept.length).toBeGreaterThan(0));
-  const sets = kept.at(-1)?.plans[planId] ?? [];
+  const sets = kept.plans[planId] ?? [];
   return {
     version: 1,
     plans: {

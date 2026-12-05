@@ -146,3 +146,55 @@ it("keeps each plan's sheets with it when an earlier plan is deleted, the delete
   });
   expect(shown().flatMap((plan) => plan.own)).toEqual([]);
 });
+
+it("saves a plan's changed sheets with it when an earlier plan is deleted, when it is deleted itself, and when each delete is undone, and saves none once a world's plans are opened", () => {
+  const services = container();
+  const plans = services.get(PLAN_SERVICE);
+  const sets = services.get(SHEET_SETS);
+  const changes: Array<PlanChange> = [];
+  plans.onEdit((change) => changes.push(change));
+  const ids = ["Yard", "Station", "Harbour"].map((name) => plans.createPlan({ name, ...NEW_PLAN }));
+  sets.add(ids[2] ?? "");
+  const saved = () =>
+    plans.plans().map((plan) => [plan.name, sets.records(plan.id)?.length ?? 0] as const);
+  const undoLast = () => {
+    const last = changes.at(-1);
+    if (last) plans.restore(last.before);
+  };
+
+  plans.removePlan(ids[1] ?? "");
+  const earlierDeleted = saved();
+  undoLast();
+  const earlierBack = saved();
+  plans.removePlan(ids[2] ?? "");
+  const itselfDeleted = saved();
+  undoLast();
+  const itselfBack = saved();
+  plans.open({ regions: plans.plans(), activePlanId: null, tableTypes: [] });
+
+  expect({ earlierDeleted, earlierBack, itselfDeleted, itselfBack, opened: saved() }).toEqual({
+    earlierDeleted: [
+      ["Yard", 0],
+      ["Harbour", 3],
+    ],
+    earlierBack: [
+      ["Yard", 0],
+      ["Station", 0],
+      ["Harbour", 3],
+    ],
+    itselfDeleted: [
+      ["Yard", 0],
+      ["Station", 0],
+    ],
+    itselfBack: [
+      ["Yard", 0],
+      ["Station", 0],
+      ["Harbour", 3],
+    ],
+    opened: [
+      ["Yard", 0],
+      ["Station", 0],
+      ["Harbour", 0],
+    ],
+  });
+});

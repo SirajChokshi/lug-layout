@@ -6,10 +6,13 @@ import {
   importRef,
   shardEntry,
   worldShardsV1,
+  type EventRecordV2,
   type PlacementRecordV1,
+  type SheetSetRecordV2,
   type TrackRecordV1,
 } from "../world/index.ts";
 import {
+  PLAN_SCHEMA_VERSION,
   PLAN_SHEET_FILE,
   planArchiveFiles,
   planManifest,
@@ -81,6 +84,41 @@ function planFiles(): Map<string, string> {
   );
 }
 
+const EVENT: EventRecordV2 = {
+  title: "Winter Show",
+  club: "Bay Area LUG",
+  startDate: "2027-01-16",
+};
+const SHEETS: ReadonlyArray<SheetSetRecordV2> = [
+  {
+    name: "Club table plan",
+    content: "placements",
+    layers: ["tables", "models", "notes"],
+    layout: { kind: "tiled", paper: "a4", orientation: "landscape", denominator: 2, overlapMm: 10 },
+    format: "svg",
+  },
+];
+
+function showPlanFiles(): Map<string, string> {
+  const shards = worldShardsV1(placements, track);
+  const manifest = planManifest(
+    {
+      bundleVersion: "1fd935a2278f8b65",
+      plan,
+      disclaimer: "disclaimer",
+      event: EVENT,
+      sheets: SHEETS,
+    },
+    shards.map(shardEntry),
+  );
+  return new Map(
+    planArchiveFiles({ manifest, shards, credits: "credits", outputs: OUTPUTS }).map((file) => [
+      file.name,
+      file.text,
+    ]),
+  );
+}
+
 function withManifest(files: Map<string, string>, patch: Record<string, unknown>) {
   const manifest: unknown = JSON.parse(files.get(MANIFEST_FILE) ?? "{}");
   return new Map([...files, [MANIFEST_FILE, canonicalJson({ ...Object(manifest), ...patch })]]);
@@ -96,6 +134,27 @@ describe("plan archive files", () => {
     expect(read.ok && read.value.shards.flatMap((shard) => shard.track)).toEqual(track);
     expect(read.ok && read.value.credits).toBe("credits");
     expect(read.ok && read.value.outputs).toEqual(OUTPUTS);
+  });
+
+  it("carry the event and the print sheets at plan schema 3, and read a schema 2 file as schema 3 with neither", () => {
+    const show = readPlanFiles(showPlanFiles());
+    const older = readPlanFiles(withManifest(planFiles(), { schemaVersion: 2 }));
+
+    expect({
+      show: show.ok && [
+        show.value.manifest.schemaVersion,
+        show.value.manifest.event,
+        show.value.manifest.sheets,
+      ],
+      older: older.ok && [
+        older.value.manifest.schemaVersion,
+        older.value.manifest.event,
+        older.value.manifest.sheets,
+      ],
+    }).toEqual({
+      show: [PLAN_SCHEMA_VERSION, EVENT, SHEETS],
+      older: [PLAN_SCHEMA_VERSION, undefined, undefined],
+    });
   });
 
   it("still read a plan file written at schema 1", () => {
@@ -133,12 +192,27 @@ describe("plan archive files", () => {
     ],
     [
       "a newer schema version",
-      (files: Map<string, string>) => withManifest(files, { schemaVersion: 3 }),
+      (files: Map<string, string>) => withManifest(files, { schemaVersion: 4 }),
       [
         {
           path: `${MANIFEST_FILE}.schemaVersion`,
           message:
-            "is 3, newer than plan schema 2, the newest this app reads; open it in a newer version of the app",
+            "is 4, newer than plan schema 3, the newest this app reads; open it in a newer version of the app",
+        },
+      ],
+    ],
+    [
+      "an event and print sheets in a file that says it's plan schema 2",
+      (files: Map<string, string>) =>
+        withManifest(files, { schemaVersion: 2, event: EVENT, sheets: SHEETS }),
+      [
+        {
+          path: `${MANIFEST_FILE}.event`,
+          message: "is new in plan schema 3, and this file says it's older",
+        },
+        {
+          path: `${MANIFEST_FILE}.sheets`,
+          message: "is new in plan schema 3, and this file says it's older",
         },
       ],
     ],

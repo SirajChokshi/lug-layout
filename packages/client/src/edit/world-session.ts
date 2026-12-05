@@ -50,6 +50,8 @@ import {
   type NoteShardV2,
   type PlacementRecordV1,
   type PlacementRecordV2,
+  type PlanSheetsV2,
+  type SheetSetRecordV2,
   type SavedViewV1,
   type TrackRecordV1,
   type TrackRecordV2,
@@ -93,7 +95,7 @@ import type {
   ImportedModelCredit,
 } from "../credits/credits-view.ts";
 import type { IBomService } from "../bom/bom-service.ts";
-import type { IEventDetails } from "../event/event-details.ts";
+import { eventDraft, type IEventDetails } from "../event/event-details.ts";
 import { NO_PLANS, planRecord, planStateOf, withPlanState } from "../plan/plan-document.ts";
 import { followedPlanId, type IPlanService } from "../plan/plan-service.ts";
 import type { IPlanSheetService, IPlanSheetSource } from "../plan/plan-sheet-service.ts";
@@ -215,6 +217,7 @@ export interface StoredContents {
   readonly shards: ReadonlyArray<WorldShardV2>;
   readonly consists: ReadonlyArray<ConsistRecordV1>;
   readonly models: ReadonlyArray<string>;
+  readonly sheets: ReadonlyArray<PlanSheetsV2>;
   readonly notes: ReadonlyArray<NoteRecordV2>;
   readonly document: WorldDocument;
   readonly plans: PlanState;
@@ -342,6 +345,7 @@ const NOTHING_STORED: StoredContents = {
   shards: [],
   consists: [],
   models: [],
+  sheets: [],
   notes: [],
   document: DEFAULT_WORLD_DOCUMENT,
   plans: NO_PLANS,
@@ -392,6 +396,7 @@ function storedContents(
       shards,
       consists: manifest.consists ?? [],
       models: manifest.models ?? [],
+      sheets: manifest.sheets ?? [],
       notes: worldNotes(notes),
       document: worldDocument(manifest),
       plans: plans.value,
@@ -526,9 +531,9 @@ export class WorldSession implements IWorldSession {
     @inject(TRADEMARK_DISCLAIMER) private readonly disclaimer: string,
     @inject(PLAN_SHEET_SERVICE) private readonly sheets: IPlanSheetService,
     @inject(BOM_SERVICE) private readonly boms: IBomService,
-    @inject(EVENT_DETAILS) private readonly events: Pick<IEventDetails, "event" | "restore">,
+    @inject(EVENT_DETAILS)
+    private readonly events: Pick<IEventDetails, "event" | "restore" | "edit">,
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "table" | "reset">,
-    @inject(SHEET_SETS) private readonly sheetSets: Pick<ISheetSets, "showWorld">,
     @inject(PERSISTENT_STORAGE) private readonly storage: PersistentStorage | null,
     @inject(PERSISTENCE_REQUESTS)
     private readonly persistence: Pick<IPersistenceRequests, "onSettled">,
@@ -537,6 +542,8 @@ export class WorldSession implements IWorldSession {
     @inject(PLAN_SERVICE) private readonly planService: Pick<IPlanService, "onRenamed" | "plans">,
     @inject(CONTRIBUTOR_ROSTER)
     private readonly roster: Pick<IContributorRoster, "contributors" | "restore" | "onEdit">,
+    @inject(SHEET_SETS)
+    private readonly sheetSets: Pick<ISheetSets, "showWorld" | "records" | "restore">,
   ) {
     roster.onEdit(() => this.documentEdited());
   }
@@ -638,6 +645,14 @@ export class WorldSession implements IWorldSession {
       ...(contributors.length > 0 ? { contributors: [...contributors] } : {}),
       ...(allowThirdParty ? { allowThirdParty: true } : {}),
     };
+  }
+
+  private exportedHeader(current: OpenWorld): WorldHeader {
+    const sheets = this.plans.regions.flatMap((region, plan) => {
+      const sets = this.sheetSets.records(region.id);
+      return sets ? [{ plan, sets: [...sets] }] : [];
+    });
+    return { ...this.header(current), ...(sheets.length > 0 ? { sheets } : {}) };
   }
 
   private inFileQueue<T>(task: () => Promise<T>): Promise<T> {
@@ -1370,7 +1385,7 @@ export class WorldSession implements IWorldSession {
     );
     const notes = noteShards(contents.notes);
     const manifest = worldManifest(
-      this.header(current),
+      this.exportedHeader(current),
       shards.map(shardEntry),
       notes.map(noteShardEntry),
     );
@@ -1469,11 +1484,15 @@ export class WorldSession implements IWorldSession {
     const credited = this.importedModelCredits([...imported, ...trainImports]);
     const credits = this.credits.exportText(creditsForExport(loadedCredits, placed, credited));
     const shards = worldShardsV1(placements, track);
+    const event = this.events.event();
+    const sheets = this.sheetSets.records(planId);
     const manifest = planManifest(
       {
         bundleVersion: this.bundleVersion,
         plan: planRecord(region),
         disclaimer: this.disclaimer,
+        ...(event === null ? {} : { event }),
+        ...(sheets === null ? {} : { sheets }),
       },
       shards.map(shardEntry),
     );
@@ -1506,11 +1525,14 @@ export class WorldSession implements IWorldSession {
             const opening = await this.editedWorld().addPlan({ plan: manifest.plan, shards });
             switch (opening.kind) {
               case "opened":
+                this.adoptPlanFile(manifest.event ?? null, manifest.sheets ?? []);
                 return [];
               case "refused":
                 return opening.issues;
               case "present":
-                throw new Error(`${manifest.plan.name} is already in this world`);
+                throw new Error(
+                  `everything ${manifest.plan.name} places is already placed in this world, at the same places, so opening it would place it twice. Open it in an empty world`,
+                );
               default: {
                 const unhandled: never = opening;
                 throw new Error(`unhandled plan opening ${String(unhandled)}`);
@@ -1521,6 +1543,22 @@ export class WorldSession implements IWorldSession {
       },
       true,
     );
+  }
+
+  private adoptWorldSheets(sheets: ReadonlyArray<PlanSheetsV2>): void {
+    for (const { plan, sets } of sheets) {
+      const region = this.plans.regions[plan];
+      if (region) this.sheetSets.restore(region.id, sets);
+    }
+  }
+
+  private adoptPlanFile(
+    event: EventRecordV2 | null,
+    sheets: ReadonlyArray<SheetSetRecordV2>,
+  ): void {
+    const planId = this.plans.activePlanId;
+    if (planId !== null && sheets.length > 0) this.sheetSets.restore(planId, sheets);
+    if (event !== null && this.events.event() === null) this.events.edit(eventDraft(event));
   }
 
   private async placeCarried(
@@ -1535,6 +1573,7 @@ export class WorldSession implements IWorldSession {
     }
     const carried = new Map(imports.map((file) => [file.sha256, file]));
     await this.ensureImports({ shards, consists: [] }, async (sha256) => carried.get(sha256), true);
+    this.update({ fileError: null });
     const issues = await place();
     if (issues.length > 0) {
       const pinned =
@@ -1543,7 +1582,6 @@ export class WorldSession implements IWorldSession {
           : ` (saved with bundle ${bundleVersion}; this app has bundle ${this.bundleVersion})`;
       throw new Error(`${issueText(issues)}${pinned}`);
     }
-    this.update({ fileError: null });
     await this.storeOpenedImports(imports, opened);
   }
 
@@ -1716,17 +1754,19 @@ export class WorldSession implements IWorldSession {
       if (issues.length > 0) throw new Error(issueText(issues));
       if (this.state.storageError !== null) {
         await this.loadShards(null, archive.value, stored, started, "opened");
+        this.adoptWorldSheets(stored.sheets);
         return;
       }
       const replaced = replacesUntouchedFirstWorld ? await this.untouchedFirstWorld() : null;
       const listed = await this.repository.list();
-      const header = worldHeader(manifest);
+      const { sheets: _keptBesideTheWorld, ...header } = worldHeader(manifest);
       const summary = await this.repository.create(
         { ...header, name: unusedWorldName(header.name, listed) },
         shards,
         notes,
       );
       await this.openStored(summary.id);
+      this.adoptWorldSheets(stored.sheets);
       if (replaced !== null) {
         const others = listed.filter((world) => world.id !== replaced);
         await this.replaceFirstWorld(replaced, unusedWorldName(header.name, others));
