@@ -6,7 +6,7 @@ const OVERHEAD_PROBE_WINDOWS = 64;
 const MEASURING_WARM_BRACKETS = 10_000;
 const WINDOW_WARM_CALLS = 4_000;
 const MIN_WARM_CALLS = 4_000;
-const DEFAULT_CONFIRM_WINDOWS = 4;
+const DEFAULT_CONFIRM_CALLS = 10_000;
 const SETTLING_WINDOWS = 64;
 const SETTLED_REPEATS = 4;
 const INLINING_OFF: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
@@ -31,8 +31,10 @@ export interface SteadyWindows {
   readonly windowCalls: number;
   readonly warmWindows: number;
   readonly maxWindows: number;
-  readonly confirmWindows?: number;
+  readonly budgetMs: number;
+  readonly confirmCalls?: number;
   readonly inlining?: Inlining;
+  readonly clock?: () => number;
 }
 
 export interface PerCallAllocation {
@@ -167,11 +169,34 @@ function windowOf(run: () => void): Window {
   };
 }
 
-function warmedWindow(run: () => void, windowCalls: number, warmWindows: number): Window {
+function warmedWindow(
+  run: () => void,
+  windowCalls: number,
+  warmWindows: number,
+  afterWarmWindow: (warmed: number) => void = () => {},
+): Window {
   const window = windowOf(run);
   for (let call = 0; call < WINDOW_WARM_CALLS; call++) window(1);
-  for (let warm = 0; warm < warmWindows; warm++) window(windowCalls);
+  for (let warm = 0; warm < warmWindows; warm++) {
+    window(windowCalls);
+    afterWarmWindow(warm + 1);
+  }
   return window;
+}
+
+interface Budget {
+  readonly clock: () => number;
+  readonly startedMs: number;
+  readonly budgetMs: number;
+  readonly warmWindows: number;
+}
+
+function withinBudget(budget: Budget, warmed: number, measured: number, readings: string): void {
+  const elapsedMs = budget.clock() - budget.startedMs;
+  if (elapsedMs <= budget.budgetMs) return;
+  throw new Error(
+    `measureSteady ran past its ${budget.budgetMs} ms budget in ${Math.round(elapsedMs)} ms, after ${warmed} of ${budget.warmWindows} pre-warm windows and ${measured} measured windows; bytes per window beyond the probe's own: ${readings}`,
+  );
 }
 
 function beyondOverhead(
@@ -231,14 +256,20 @@ export function measureSteady(
     windowCalls,
     warmWindows,
     maxWindows,
-    confirmWindows = DEFAULT_CONFIRM_WINDOWS,
+    budgetMs,
+    confirmCalls = DEFAULT_CONFIRM_CALLS,
     inlining = "off",
+    clock = () => performance.now(),
   }: SteadyWindows,
 ): PerCallAllocation {
   requireMeasuringFlags(inlining);
   requireWarmCalls(windowCalls, warmWindows);
-  const window = warmedWindow(run, windowCalls, warmWindows);
+  const budget: Budget = { clock, startedMs: clock(), budgetMs, warmWindows };
+  const window = warmedWindow(run, windowCalls, warmWindows, (warmed) =>
+    withinBudget(budget, warmed, 0, ""),
+  );
   const overhead = probeOverhead(maxWindows);
+  const confirmWindows = Math.ceil(confirmCalls / windowCalls);
   const readings: string[] = [];
   let previous: HeapAllocation | null = null;
   let settled: HeapAllocation | null = null;
@@ -247,6 +278,7 @@ export function measureSteady(
   for (let attempt = 0; attempt < maxWindows; attempt++) {
     const reading = measuredWindow(window, windowCalls, overhead);
     readings.push(describe(reading));
+    withinBudget(budget, warmWindows, attempt + 1, readings.join(", "));
     if (steady) {
       if (sameQuietWindow(reading, steady)) {
         confirmed++;
@@ -271,6 +303,6 @@ export function measureSteady(
     steady = reading;
   }
   throw new Error(
-    `no settled reading of ${windowCalls} calls held for ${confirmWindows} more windows within ${maxWindows} windows; bytes per window beyond the probe's own: ${readings.join(", ")}`,
+    `no settled reading of ${windowCalls} calls held for ${confirmCalls} more calls (${confirmWindows} windows) within ${maxWindows} windows; bytes per window beyond the probe's own: ${readings.join(", ")}`,
   );
 }

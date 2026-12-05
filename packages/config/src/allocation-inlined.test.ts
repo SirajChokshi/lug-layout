@@ -37,7 +37,9 @@ it("refuses to measure in a project that doesn't turn V8 inlining off, unless th
   const missing = "run the allocation tests with --no-turbo-inlining and --no-maglev-inlining";
 
   expect(() => allocationWindows(() => {}, { ...SHORT, windows: 1 })).toThrow(missing);
-  expect(() => measureSteady(() => {}, { ...SHORT, maxWindows: MAX_WINDOWS })).toThrow(missing);
+  expect(() =>
+    measureSteady(() => {}, { ...SHORT, maxWindows: MAX_WINDOWS, budgetMs: 60_000 }),
+  ).toThrow(missing);
 });
 
 it("refuses a test's request for V8 inlining outside a project whose config marks it as measuring with inlining", () => {
@@ -48,7 +50,12 @@ it("refuses a test's request for V8 inlining outside a project whose config mark
     unmarked,
   );
   expect(() =>
-    measureSteady(() => {}, { ...SHORT, maxWindows: MAX_WINDOWS, inlining: "on" }),
+    measureSteady(() => {}, {
+      ...SHORT,
+      maxWindows: MAX_WINDOWS,
+      budgetMs: 60_000,
+      inlining: "on",
+    }),
   ).toThrow(unmarked);
 });
 
