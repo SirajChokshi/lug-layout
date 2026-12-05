@@ -128,6 +128,7 @@ import {
   type GhostGlyphs,
   type GhostSprite,
   type GhostVerdict,
+  type GuideSegment,
   type GraphicsApi,
   type ChunkInstances,
   type IPlanSceneBackend,
@@ -369,6 +370,7 @@ import { groupGhost, type GhostMember } from "./group-ghost.ts";
 import {
   Selection,
   boxesOf,
+  sameMember,
   tallyOf,
   type SelectionMember,
   type SelectionTally,
@@ -377,6 +379,7 @@ import {
   type TrackSelectionView,
   type TrainSelectionView,
 } from "./selection.ts";
+import type { KeyboardStep, LatticeCell } from "../input/keyboard-aim.ts";
 import {
   ANY_SELECTION,
   beyondCut,
@@ -742,6 +745,7 @@ export interface EditorSnapshot
   readonly selection: SelectionView | null;
   readonly selectionRefusal: string | null;
   readonly selectionFilter: SelectionFilter;
+  readonly keyboardCursor: LatticeCell | null;
   readonly selectionNote: string | null;
   readonly gesture: GestureView | null;
   readonly clipboard: number;
@@ -886,6 +890,10 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   chooseTrackBrush(brush: string): void;
   pointerMove(ndcX: number, ndcY: number): void;
   pointerLeave(): void;
+  aimKeyboard(step: KeyboardStep): void;
+  commitKeyboard(eventTimeMs: number): void;
+  releaseKeyboard(): void;
+  selectNext(step: 1 | -1): void;
   click(ndcX: number, ndcY: number, eventTimeMs: number): void;
   toggleSelected(ndcX: number, ndcY: number): void;
   selectTrackPath(ndcX: number, ndcY: number, scope: TrackPathScope): boolean;
@@ -969,6 +977,9 @@ const ASSIST_BASIN_LDU = 3 * STUD_LDU;
 const LOOP_SCAN_FRAME_BUDGET_MS = 10;
 const EVERY_BOX = (): boolean => true;
 const CUT_GUIDE_REACH_LDU = 100_000;
+const DOWN_RAY_FROM_LDU = 100_000;
+const CURSOR_CELL_HALF_LDU = STUD_LDU / 2;
+const CURSOR_ARM_LDU = 3 * STUD_LDU;
 const CUT_GUIDE_LIFT_LDU = 1;
 const NDC_SPAN = 2;
 const NOTE_PLANE_Y_LDU = 0;
@@ -2099,6 +2110,7 @@ export class Editor implements IEditor, IEditedWorld {
     selection: null,
     selectionRefusal: null,
     selectionFilter: ANY_SELECTION,
+    keyboardCursor: null,
     selectionNote: null,
     gesture: null,
     clipboard: 0,
@@ -2228,6 +2240,7 @@ export class Editor implements IEditor, IEditedWorld {
   private copied: Copied | null = null;
   private readonly boxQuad = new Float64Array(QUAD_FLOATS);
   private readonly groundScratch = new Float64Array(2);
+  private readonly cellNdc = new Float64Array(2);
   private readonly heldStageBox = new Float64Array(BOX_FLOATS);
   private readonly boxedPlacements: number[] = [];
   private ghostRot = 0;
@@ -5377,6 +5390,117 @@ export class Editor implements IEditor, IEditedWorld {
 
   pointerMove(ndcX: number, ndcY: number): void {
     this.hovering = this.groundHit(ndcX, ndcY);
+    this.aimed();
+  }
+
+  aimKeyboard(step: KeyboardStep): void {
+    this.hovering = this.cellHit(step.cell.x, step.cell.z);
+    this.update({ keyboardCursor: step.cell });
+    this.aimed();
+    this.showGuides();
+  }
+
+  commitKeyboard(eventTimeMs: number): void {
+    const cell = this.state.keyboardCursor;
+    if (cell === null) return;
+    this.clickWith(
+      () => this.cellHit(cell.x, cell.z),
+      () => this.pickBelow(cell.x, cell.z),
+      eventTimeMs,
+    );
+  }
+
+  releaseKeyboard(): void {
+    if (this.state.keyboardCursor === null) return;
+    this.update({ keyboardCursor: null });
+    this.pointerLeave();
+    this.showGuides();
+  }
+
+  selectNext(step: 1 | -1): void {
+    if (this.state.mode !== "select" || this.gesture) return;
+    const members = this.selectableInOrder();
+    const count = members.length;
+    if (count === 0) return;
+    const current = this.selection.members.at(-1);
+    const at = current ? members.findIndex((member) => sameMember(member, current)) : -1;
+    const next = at < 0 ? (step > 0 ? 0 : count - 1) : (at + step + count) % count;
+    const chosen = members[next];
+    if (chosen) this.select([chosen]);
+  }
+
+  private selectableInOrder(): ReadonlyArray<SelectionMember> {
+    const layers = this.layers.table();
+    const filter = this.state.selectionFilter;
+    const members: SelectionMember[] = [];
+    const take = (member: SelectionMember): void => {
+      const layer = this.memberLayer(member) ?? BASE_LAYER_ID;
+      if (layers.isHidden(layer) || layers.isLocked(layer)) return;
+      if (filterTakes(filter, member.kind, layer)) members.push(member);
+    };
+    for (const model of this.placed.models()) take({ kind: "model", model });
+    const placements = this.boxedPlacements;
+    this.trackWorld.drawing()?.placementsWithin(EVERY_BOX, placements);
+    for (const placement of placements) take({ kind: "track", placement });
+    const centres = new Map(
+      members.map((member) => [member, boxesOf([member], this.views)[0] ?? null] as const),
+    );
+    return members.toSorted((a, b) => {
+      const boxA = centres.get(a);
+      const boxB = centres.get(b);
+      if (!boxA || !boxB) return 0;
+      const dz = boxA.minZ + boxA.maxZ - (boxB.minZ + boxB.maxZ);
+      return dz !== 0 ? dz : boxA.minX + boxA.maxX - (boxB.minX + boxB.maxX);
+    });
+  }
+
+  private cellHit(x: number, z: number): boolean {
+    const drawing = this.drawingTrack();
+    const planeY = drawing ? drawing.bandBottomLdu(drawing.drawingPlates) : 0;
+    this.backend.projectToNdc(x, planeY, z, this.cellNdc, 0);
+    this.pointerNdcX = this.cellNdc[0] ?? 0;
+    this.pointerNdcY = this.cellNdc[1] ?? 0;
+    this.downRay(x, z);
+    this.hitX = x;
+    this.hitZ = z;
+    this.hoverX = nearestStud(x);
+    this.hoverZ = nearestStud(z);
+    drawing?.setEndReach(this.screenReachLdu(TRACK_END_PICK_PX, planeY));
+    return true;
+  }
+
+  private downRay(x: number, z: number): void {
+    const ray = this.ray;
+    ray[0] = x;
+    ray[1] = DOWN_RAY_FROM_LDU;
+    ray[2] = z;
+    ray[3] = 0;
+    ray[4] = -1;
+    ray[5] = 0;
+  }
+
+  private cursorGuides(): ReadonlyArray<GuideSegment> {
+    const cell = this.state.keyboardCursor;
+    if (cell === null) return [];
+    const { x, z } = cell;
+    const half = CURSOR_CELL_HALF_LDU;
+    const arm = CURSOR_ARM_LDU;
+    const y = CUT_GUIDE_LIFT_LDU;
+    return [
+      { kind: "draft", ax: x - half, ay: y, az: z - half, bx: x + half, by: y, bz: z - half },
+      { kind: "draft", ax: x + half, ay: y, az: z - half, bx: x + half, by: y, bz: z + half },
+      { kind: "draft", ax: x + half, ay: y, az: z + half, bx: x - half, by: y, bz: z + half },
+      { kind: "draft", ax: x - half, ay: y, az: z + half, bx: x - half, by: y, bz: z - half },
+      { kind: "axis", ax: x - arm, ay: y, az: z, bx: x - half, by: y, bz: z },
+      { kind: "axis", ax: x + half, ay: y, az: z, bx: x + arm, by: y, bz: z },
+      { kind: "axis", ax: x, ay: y, az: z - arm, bx: x, by: y, bz: z - half },
+      { kind: "axis", ax: x, ay: y, az: z + half, bx: x, by: y, bz: z + arm },
+    ];
+  }
+
+  private aimed(): void {
+    const ndcX = this.pointerNdcX;
+    const ndcY = this.pointerNdcY;
     if (noteToolOf(this.state.mode) !== null) {
       this.notes.hover(this.hovering ? this.notePointer(ndcX, ndcY) : null);
     }
@@ -5556,12 +5680,24 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   click(ndcX: number, ndcY: number, eventTimeMs: number): void {
+    this.clickWith(
+      () => this.groundHit(ndcX, ndcY),
+      () => this.pickAt(ndcX, ndcY),
+      eventTimeMs,
+    );
+  }
+
+  private clickWith(
+    hit: () => boolean,
+    pick: () => SelectionMember | null,
+    eventTimeMs: number,
+  ): void {
     const mode = this.state.mode;
     if (mode === "measure" || mode === "table" || noteToolOf(mode) !== null) {
       return;
     }
     if (this.state.mode === "track") {
-      if (!this.tracks.holding() || this.state.readOnly || !this.groundHit(ndcX, ndcY)) return;
+      if (!this.tracks.holding() || this.state.readOnly || !hit()) return;
       this.hovering = true;
       this.showHeldPiece();
       this.placeHeldPiece(eventTimeMs);
@@ -5569,13 +5705,13 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const pendingItem = this.state.pendingItem;
     if (pendingItem !== null) {
-      if (this.state.readOnly || !this.groundHit(ndcX, ndcY)) return;
+      if (this.state.readOnly || !hit()) return;
       this.aimPick(this.ghostRot, HELD_TURN_ONLY, this.placementMode());
       this.queueClick(this.clickedPick(pendingItem, eventTimeMs));
       return;
     }
     if (this.active && !this.state.readOnly) {
-      if (!this.groundHit(ndcX, ndcY)) return;
+      if (!hit()) return;
       this.queueClick(null);
       this.hovering = true;
       this.clickHeld(this.active, eventTimeMs);
@@ -5583,7 +5719,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const gesture = this.gesture;
     if (gesture?.kind === "paste") {
-      if (this.state.readOnly || !this.groundHit(ndcX, ndcY)) return;
+      if (this.state.readOnly || !hit()) return;
       this.hovering = true;
       const refused = gesture.kitName === null ? PASTE_REFUSED : KIT_REFUSED;
       const aimed = this.aimHeld(gesture);
@@ -5596,7 +5732,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.commitGroup("place", gesture, placement, eventTimeMs, refused, null, gesture.kitName);
       return;
     }
-    const picked = this.pickAt(ndcX, ndcY);
+    const picked = pick();
     const refusal = picked ? this.selectionRefusal(picked) : null;
     if (refusal !== null) {
       this.select([]);
@@ -5757,6 +5893,15 @@ export class Editor implements IEditor, IEditedWorld {
 
   private pickAt(ndcX: number, ndcY: number): SelectionMember | null {
     this.backend.rayThrough(ndcX, ndcY, this.ray);
+    return this.pickOnRay();
+  }
+
+  private pickBelow(x: number, z: number): SelectionMember | null {
+    this.downRay(x, z);
+    return this.pickOnRay();
+  }
+
+  private pickOnRay(): SelectionMember | null {
     const layers = this.layers.table();
     const filter = this.state.selectionFilter;
     let best: PlacedModel | null = null;
@@ -6839,7 +6984,11 @@ export class Editor implements IEditor, IEditedWorld {
 
   private showGuides(): void {
     const tables = this.state.mode === "table" ? this.tables : null;
-    const guides = [...(this.measure?.guides() ?? []), ...(tables?.guides() ?? [])];
+    const guides = [
+      ...(this.measure?.guides() ?? []),
+      ...(tables?.guides() ?? []),
+      ...this.cursorGuides(),
+    ];
     this.fillTool?.guides(guides);
     this.backend.setGuides(guides);
     this.update({
@@ -7713,6 +7862,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.gesture) this.endGesture();
     this.cancelFill();
     this.queueClick(null);
+    this.releaseKeyboard();
   }
 
   private settledGroup(aimed: GroupPlacement | null): GroupPlacement | null {

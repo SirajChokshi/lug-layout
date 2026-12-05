@@ -11,6 +11,9 @@ import { carriesPaletteItem } from "./palette-drag.ts";
 import { carriesFiles, importModelFiles } from "./model-files.ts";
 import { LAYOUT_ID } from "./skip-links.tsx";
 
+const LAYOUT_LABEL =
+  "Layout. Arrow keys move the keyboard cursor, Shift moves it 8 studs, Enter places or selects at it, and ] and [ step through placements.";
+
 const TOUCH = "touch";
 
 interface ViewRect {
@@ -248,7 +251,15 @@ export function EditorCanvas({ editor, input, showcase, paletteDrag, options }: 
 
   return (
     <main aria-label="Layout">
-      <canvas ref={canvasRef} id={LAYOUT_ID} className="scene" tabIndex={-1} />
+      <canvas
+        ref={canvasRef}
+        id={LAYOUT_ID}
+        className="scene"
+        tabIndex={0}
+        role="application"
+        aria-roledescription="layout"
+        aria-label={LAYOUT_LABEL}
+      />
       <div ref={marqueeRef} className="marquee" hidden />
     </main>
   );

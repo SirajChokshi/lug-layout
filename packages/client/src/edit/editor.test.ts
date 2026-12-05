@@ -601,7 +601,10 @@ class HeadlessBackend implements ISceneBackend {
   setIssueBoxes(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
-  projectToNdc(): void {}
+  projectToNdc(x: number, _y: number, z: number, out: Float64Array, offset: number): void {
+    out[offset] = (x - this.aimX) / this.viewHalfWidthLdu;
+    out[offset + 1] = (this.aimZ + this.aimSlope * RAY_HEIGHT_LDU - z) / NDC_SPAN_LDU;
+  }
   private aimX = 0;
   private aimZ = 0;
   private aimSlope = 0;
@@ -3082,6 +3085,96 @@ describe("groups", () => {
       deleted: { poses: [], track: laid.slice(1) },
       restored: { poses: [`${baseplate} 0,1280 in 0`], track: groupedTrack },
       reselected: together,
+    });
+  }, 240_000);
+
+  it("places a user's own model and selects it from the keyboard alone: the arrows walk a cursor over the lattice that the ghost follows, Enter places at the cursor and selects what stands there, ] and [ step through placements, and Esc hides the cursor before it drops the part", async () => {
+    const { editor, backend, container, frame } = await startImportingEditor();
+    const input = container.get(INPUT_CONTROLLER);
+    const baseplate = await importUserFile(
+      editor,
+      "my-baseplate.ldr",
+      userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+    );
+    await placer(editor, backend)(baseplate, 0, 0);
+    const brick = await importUserFile(
+      editor,
+      "my-brick.ldr",
+      usersBricks("my-brick.ldr", ["1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+    );
+    await chosen(editor, brick);
+    const press = (key: string, shiftKey = false) =>
+      input.keyDown({
+        key,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey,
+        altKey: false,
+        repeat: false,
+        composing: false,
+        timeStampMs: 0,
+        focus: LAYOUT_FOCUS,
+      });
+    const cursor = () => editor.snapshot().keyboardCursor;
+    const walkTo = (x: number, z: number) => {
+      for (let guard = 0; guard < 100; guard++) {
+        const at = cursor();
+        if (!at || (at.x === x && at.z === z)) return;
+        if (at.x !== x) press(at.x < x ? "ArrowRight" : "ArrowLeft");
+        else press(at.z < z ? "ArrowDown" : "ArrowUp");
+      }
+    };
+
+    const firstPress = press("ArrowRight");
+    const shown = cursor();
+    if (!shown) throw new Error("the first arrow showed no cursor");
+    press("ArrowRight");
+    press("ArrowRight");
+    press("ArrowDown", true);
+    const moved = cursor();
+    const hover = await settledHover(editor, frame);
+    const enter = press("Enter");
+    await queueSettled(editor);
+    const placedBrick = editor
+      .dump()
+      .placements.refId.map((ref, i) => ({ ref, i }))
+      .filter(({ ref }) => editor.dump().refs[ref] === brick)
+      .map(({ i }) => [editor.dump().placements.x[i], editor.dump().placements.z[i]]);
+    press("Escape");
+    const afterFirstEscape = { cursor: cursor(), mode: editor.snapshot().mode };
+    press("Escape");
+    const afterSecondEscape = { cursor: cursor(), mode: editor.snapshot().mode };
+    press("ArrowUp");
+    walkTo(moved?.x ?? 0, moved?.z ?? 0);
+    press("Enter");
+    const selected = editor.snapshot().selection?.primary.item ?? null;
+    press("]");
+    const next = editor.snapshot().selection?.primary.item ?? null;
+    press("[");
+    const back = editor.snapshot().selection?.primary.item ?? null;
+
+    expect({
+      firstPress,
+      moved,
+      ghost: hover && [hover.x, hover.z],
+      enter,
+      placedBrick,
+      afterFirstEscape,
+      afterSecondEscape,
+      selected,
+      next,
+      back,
+    }).toEqual({
+      firstPress: "editor",
+      moved: { x: shown.x + 2 * STUD, z: shown.z + 8 * STUD },
+      ghost: [shown.x + 2 * STUD, shown.z + 8 * STUD],
+      enter: "editor",
+      placedBrick: [[shown.x + 2 * STUD, shown.z + 8 * STUD]],
+      afterFirstEscape: { cursor: null, mode: "place" },
+      afterSecondEscape: { cursor: null, mode: "select" },
+      selected: brick,
+      next: baseplate,
+      back: brick,
     });
   }, 240_000);
 

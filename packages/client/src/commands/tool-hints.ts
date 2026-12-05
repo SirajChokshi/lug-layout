@@ -742,12 +742,21 @@ function placeHints(snapshot: EditorSnapshot, feedback: PlacementFeedback | null
   const kept = MODE_NAMES[snapshot.placementMode].toLowerCase();
   if (snapshot.placementModeOverride) return [click, holdAlt(`${kept} again`, true)];
   const turning = feedback?.lines.some((placementLine) => !unturned(placementLine)) ?? false;
+  const rotate = key("rotate", turning ? "turn to snap" : "rotate");
+  if (snapshot.keyboardCursor !== null) {
+    return [
+      key("cursor-commit", feedback?.tone === "refused" ? "refused here" : "place here"),
+      key("cursor-forward", "move"),
+      rotate,
+      key("cancel", "hide the cursor"),
+    ];
+  }
   const other = MODE_NAMES[otherPlacementMode(snapshot.placementMode)].toLowerCase();
   return [
     click,
     gesture("Drag", "fill an area"),
     key("cycle-fill-grid", `${snapshot.fillGridStuds}-stud grid`),
-    key("rotate", turning ? "turn to snap" : "rotate"),
+    rotate,
     key("toggle-placement-mode", other),
     holdAlt(`${other} while held`, false),
     key("open-palette", "another part"),
@@ -757,6 +766,25 @@ function placeHints(snapshot: EditorSnapshot, feedback: PlacementFeedback | null
 
 function filledSpeech(filled: Omit<HintView, "hints">): ToolSpeech {
   return { verdict: [filled.title, filled.detail].filter(Boolean).join(". "), turn: null };
+}
+
+function cursorText(snapshot: EditorSnapshot): string | null {
+  const cell = snapshot.keyboardCursor;
+  if (cell === null) return null;
+  return `cursor at ${cell.x / STUD_LDU + 0}, ${cell.z / STUD_LDU + 0} studs`;
+}
+
+function selectDetail(snapshot: EditorSnapshot): string | null {
+  const parts = [selectionFilterText(snapshot.selectionFilter), cursorText(snapshot)].filter(
+    (part) => part !== null,
+  );
+  return parts.length === 0 ? null : parts.join(" · ");
+}
+
+function withCursor(snapshot: EditorSnapshot, verdict: string | null): string | null {
+  const cursor = cursorText(snapshot);
+  if (verdict === null || cursor === null) return verdict;
+  return `${cursor.charAt(0).toUpperCase()}${cursor.slice(1)}. ${verdict}`;
 }
 
 function placeView(snapshot: EditorSnapshot, name: string): HintView {
@@ -786,9 +814,12 @@ function placeView(snapshot: EditorSnapshot, name: string): HintView {
     busy: pending,
     waiting: lines.find(showsLate)?.text ?? null,
     speech: {
-      verdict: feedback
-        ? verdictSpeech(feedback, `${MODE_NAMES[mode]}, ${degrees}`)
-        : unhoveredSpeech(snapshot, title, `${MODE_NAMES[mode]}, ${degrees}`),
+      verdict: withCursor(
+        snapshot,
+        feedback
+          ? verdictSpeech(feedback, `${MODE_NAMES[mode]}, ${degrees}`)
+          : unhoveredSpeech(snapshot, title, `${MODE_NAMES[mode]}, ${degrees}`),
+      ),
       turn: turn ? lineText(turn) : null,
     },
   };
@@ -990,15 +1021,23 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
       return {
         tone: snapshot.selectionRefusal === null ? "idle" : "warn",
         title: "Select",
-        detail: snapshot.selectionRefusal ?? selectionFilterText(snapshot.selectionFilter),
-        hints: [
-          gesture("Click", "select"),
-          gesture("Drag", "box-select"),
-          key("paste", "paste"),
-          key("open-palette", "find a part"),
-          key("draw-track", "draw track"),
-          key("show-shortcuts", "all shortcuts"),
-        ],
+        detail: snapshot.selectionRefusal ?? selectDetail(snapshot),
+        hints:
+          snapshot.keyboardCursor === null
+            ? [
+                gesture("Click", "select"),
+                gesture("Drag", "box-select"),
+                key("paste", "paste"),
+                key("open-palette", "find a part"),
+                key("draw-track", "draw track"),
+                key("show-shortcuts", "all shortcuts"),
+              ]
+            : [
+                key("cursor-commit", "select here"),
+                key("cursor-forward", "move the cursor"),
+                key("select-next", "next"),
+                key("cancel", "hide the cursor"),
+              ],
       };
     }
     default: {
