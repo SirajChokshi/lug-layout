@@ -562,8 +562,9 @@ class HeadlessBackend implements ISceneBackend {
     this.ghostParts = model
       ? Array.from(model.partIndex.subarray(0, model.count), (part) => this.partIds[part] ?? "")
       : [];
-    this.ghostMarks =
-      model && glyphs?.parts ? Array.from(glyphs.parts.subarray(0, model.count)) : [];
+    this.ghostMarks = glyphs?.parts
+      ? Array.from(model ? glyphs.parts.subarray(0, model.count) : glyphs.parts)
+      : [];
     this.ghost = null;
   }
   placeGhost(x: number, yLdu: number, z: number, rot: number): void {
