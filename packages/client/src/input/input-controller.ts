@@ -178,8 +178,7 @@ export class InputController implements IInputController {
     @inject(SHOWCASE) private readonly showcase: IShowcase,
   ) {
     const view: TwoFingerCamera & Pick<IEditorCamera, "orbit"> = {
-      pan: (fromNdcX, fromNdcY, toNdcX, toNdcY) => this.panView(fromNdcX, fromNdcY, toNdcX, toNdcY),
-      pinch: (scaleRatio, ndcX, ndcY) => this.pinchFingers(scaleRatio, ndcX, ndcY),
+      twoFingerMove: (move) => this.moveFingers(move),
       orbit: (dxPx, dyPx) => this.orbitView(dxPx, dyPx),
     };
     this.twoFingers = new TwoFingerTouch(view);
@@ -486,9 +485,8 @@ export class InputController implements IInputController {
     this.camera.pinch(scaleRatio, ndcX, ndcY, anchored ? this.surface : null);
   }
 
-  private pinchFingers(scaleRatio: number, ndcX: number, ndcY: number): void {
-    const surface = this.fingersOnSurface ? this.fingersSurface : null;
-    this.camera.pinch(scaleRatio, ndcX, ndcY, surface);
+  private moveFingers(move: Float64Array): void {
+    this.camera.twoFingerMove(move, this.fingersOnSurface ? this.fingersSurface : null);
   }
 
   private orbitView(dxPx: number, dyPx: number): void {

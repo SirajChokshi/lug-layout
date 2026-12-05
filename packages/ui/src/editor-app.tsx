@@ -198,16 +198,30 @@ function CameraState({ camera }: { readonly camera: IEditorCamera }) {
     if (!element) return;
     const view = camera.savedView();
     element.textContent = JSON.stringify(view);
+    let glideSettled = camera.glideSettled();
+    element.dataset["glideSettled"] = glideSettled ? "true" : "false";
+    camera.onGlideStart(() => {
+      if (!glideSettled) return;
+      glideSettled = false;
+      element.dataset["glideSettled"] = "false";
+    });
     let frame = 0;
     const publish = (): void => {
       if (!camera.matchesView(view)) {
         camera.copyView(view);
         element.textContent = JSON.stringify(view);
       }
+      if (camera.glideSettled() !== glideSettled) {
+        glideSettled = !glideSettled;
+        element.dataset["glideSettled"] = glideSettled ? "true" : "false";
+      }
       frame = requestAnimationFrame(publish);
     };
     frame = requestAnimationFrame(publish);
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      camera.onGlideStart(null);
+    };
   }, [camera]);
   return <pre id="camera-state" ref={dump} />;
 }
@@ -391,7 +405,9 @@ export function EditorApp({
         showcase={showcase}
         paletteDrag={palette.drag}
         options={options}
-      />
+      >
+        <PlanScaleBar scaleBar={scaleBar} />
+      </EditorCanvas>
       <NoteTexts notes={notes} />
       <SceneLabels editor={editor} snapshot={snapshot} />
       <SwitchLevers play={play} />
@@ -405,15 +421,15 @@ export function EditorApp({
       <CanvasKey snapshot={snapshot} shellMode={mode} />
       <PlacementChip snapshot={snapshot} />
       <Toasts notices={notices} />
-      <div className="chrome">
-        <header className="menubar">
+      <header className="chrome">
+        <div className="menubar">
           <h1 className="brand">
             <Icon name="track" size={20} />
             Brick Railroad
           </h1>
           <ShellModeSwitch mode={mode} play={playSnapshot} onChoose={chooseMode} />
           <span className="menubar-title">{snapshot.world?.name}</span>
-        </header>
+        </div>
         <div className="toolstrip" onFocus={revealFocused}>
           {narrow && (
             <DrawerToggles open={shownDrawer} libraryShown={libraryShown} onToggle={toggleDrawer} />
@@ -434,7 +450,7 @@ export function EditorApp({
             onShowcaseCommand={runShowcase}
           />
         </div>
-      </div>
+      </header>
       <ShowcaseBar showcase={showcase} input={input} />
       <LibraryColumn
         panels={panels}
@@ -444,7 +460,6 @@ export function EditorApp({
         <PalettePanel editor={editor} snapshot={snapshot} palette={palette} />
         <KitLibrary editor={editor} snapshot={snapshot} />
       </LibraryColumn>
-      <PlanScaleBar scaleBar={scaleBar} />
       <SidePanel
         panels={panels}
         compact={layout !== "wide"}

@@ -73,7 +73,7 @@ function wheelOf(deltaY: number): WheelInput {
     deltaMode: 0,
     ctrlKey: false,
     altKey: false,
-    shiftKey: false,
+    eventTimeMs: 0,
     ndcX: 0,
     ndcY: 0,
   };
@@ -113,7 +113,7 @@ function services() {
       deltaMode: 0,
       ctrlKey: false,
       altKey: false,
-      shiftKey: false,
+      eventTimeMs: nowMs,
       ndcX,
       ndcY,
     };

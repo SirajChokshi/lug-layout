@@ -163,7 +163,7 @@ export interface CatalogEntry {
   readonly section: string;
 }
 
-interface CameraView {
+export interface CameraView {
   readonly targetX: number;
   readonly targetY: number;
   readonly targetZ: number;
@@ -865,6 +865,10 @@ export class EditorPage {
 
   async restingView(): Promise<string> {
     return this.viewAtRest();
+  }
+
+  async restingCameraView(): Promise<CameraView> {
+    return JSON.parse(await this.restingView());
   }
 
   async selectionCount(): Promise<number> {

@@ -3,7 +3,6 @@ import { Container } from "inversify";
 import { GCProfiler, getHeapSpaceStatistics } from "node:v8";
 import { expect, it } from "vitest";
 import { EditorCamera, type WheelInput } from "../camera/editor-camera.ts";
-import { TwoFingerTouch, type TwoFingerCamera } from "../camera/two-finger-touch.ts";
 import type { CameraTarget } from "../camera/view-camera.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { EDITOR, HOTBAR, PLAN_SERVICE, SHOWCASE, TRAIN_PLAY } from "../tokens.ts";
@@ -31,6 +30,7 @@ const ROOMS = 12;
 const ROOM_MM = 2400;
 const ROOM_SPACING_CHUNKS = 6;
 const WINDOW_CALLS = 8_192;
+const WHEEL_EVENT_TIME_MS = 1_000;
 const HEAP_READ_WARM_UPS = 500;
 const WARM_UP_WINDOWS = 10;
 const MEASURED_WINDOWS = 20;
@@ -61,11 +61,6 @@ interface Finger {
 
 class NoView implements CameraTarget {
   setView(): void {}
-}
-
-class StillCamera implements TwoFingerCamera {
-  pan(): void {}
-  pinch(): void {}
 }
 
 const VIEW = { left: 0, top: 0, right: WIDTH_PX, bottom: HEIGHT_PX };
@@ -102,7 +97,7 @@ function wheelOf(deltaY: number): WheelInput {
     deltaMode: 0,
     ctrlKey: false,
     altKey: false,
-    shiftKey: false,
+    eventTimeMs: WHEEL_EVENT_TIME_MS,
     ndcX: 0,
     ndcY: 0,
   };
@@ -213,7 +208,7 @@ function twoFingerMoves(move: (pointer: Finger) => void): () => void {
   };
 }
 
-it("zooms through the camera and the input controller without allocating once warm, with V8 inlining nothing and compiling on the main thread: on a twelve-room layout, after ten warm-up windows, each of twenty windows of wheel notches, each stepped through a camera frame, with or without a surface under the pointer, or of pinches allocates 0 young and 0 old bytes with no collection, and each of twenty windows of two-finger moves through the input controller reads exactly what main's TwoFingerTouch.move reads on its own", () => {
+it("zooms through the camera and the input controller without allocating once warm, with V8 inlining nothing and compiling on the main thread: on a twelve-room layout, after ten warm-up windows, each of twenty windows of wheel notches, each stepped through a camera frame, with or without a surface under the pointer, or of pinches allocates 0 young and 0 old bytes with no collection, or of two-finger moves through the input controller allocates 0 young and 0 old bytes with no collection", () => {
   const collect = collectOrThrow();
   warmHeapReads();
   const { camera, input } = zoomRig();
@@ -251,20 +246,6 @@ it("zooms through the camera and the input controller without allocating once wa
     collect,
     twoFingerMoves((pointer) => input.pointerMove(pointer)),
   );
-  const mainTouch = new TwoFingerTouch(new StillCamera());
-  mainTouch.begin(
-    VIEW,
-    FIRST_FINGER,
-    FIRST_LANDED.clientX,
-    FIRST_LANDED.clientY,
-    SECOND_FINGER,
-    SECOND_LANDED.clientX,
-    SECOND_LANDED.clientY,
-  );
-  const mainBaseline = windowsOf(
-    collect,
-    twoFingerMoves((pointer) => mainTouch.move(pointer)),
-  );
 
   const quietWindows = Array.from({ length: MEASURED_WINDOWS }, () => QUIET);
   expect({
@@ -280,6 +261,6 @@ it("zooms through the camera and the input controller without allocating once wa
     wheel: quietWindows,
     wheelAboutSurface: quietWindows,
     pinch: quietWindows,
-    twoFingerMove: mainBaseline,
+    twoFingerMove: quietWindows,
   });
 }, 300_000);

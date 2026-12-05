@@ -9,6 +9,7 @@ import { BOX_FLOATS, boxFloats, unionBox, type FitBox } from "./projected-fit.ts
 import {
   ViewCamera,
   type CameraTarget,
+  TWO_FINGER_SPREAD_RATIO,
   ZOOM_REQUEST_FLOATS,
   ZOOM_REQUEST_LOG_SCALE,
   ZOOM_REQUEST_NDC_X,
@@ -22,10 +23,11 @@ export { FOOTPRINT_FLOATS, FRAME_MARGIN } from "./view-camera.ts";
 
 export type { CapturedView, GroundDirection, ViewMode } from "./view-camera.ts";
 export type ScrollGesture = "zoom" | "pan";
+export type ScrollChoice = "auto" | ScrollGesture;
 
 export interface CameraSnapshot {
   readonly mode: ViewMode;
-  readonly scroll: ScrollGesture;
+  readonly scroll: ScrollChoice;
 }
 
 export interface WheelInput {
@@ -34,7 +36,7 @@ export interface WheelInput {
   readonly deltaMode: number;
   readonly ctrlKey: boolean;
   readonly altKey: boolean;
-  readonly shiftKey: boolean;
+  readonly eventTimeMs: number;
   readonly ndcX: number;
   readonly ndcY: number;
 }
@@ -46,16 +48,19 @@ export interface IEditorCamera {
   resize(widthPx: number, heightPx: number): void;
   setSafeArea(leftPx: number, topPx: number, rightPx: number, bottomPx: number): void;
   frame(nowMs: number): void;
+  glideSettled(): boolean;
+  onGlideStart(listener: (() => void) | null): void;
   orbit(dxPx: number, dyPx: number): void;
   pan(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void;
   panBy(dxPx: number, dyPx: number): void;
   groundDirection(rightPx: number, downPx: number): GroundDirection;
   wheel(input: WheelInput, anchor: Float64Array | null): void;
   pinch(scaleRatio: number, ndcX: number, ndcY: number, anchor: Float64Array | null): void;
+  twoFingerMove(move: Float64Array, anchor: Float64Array | null): void;
   zoomStep(steps: number): void;
   zoomBy(scaleRatio: number): void;
   setMode(mode: ViewMode): void;
-  setScroll(scroll: ScrollGesture): void;
+  setScroll(scroll: ScrollChoice): void;
   focus(box: WorldBox): void;
   fitAll(): void;
   setFitsPlan(fitsPlan: boolean): void;
@@ -77,10 +82,13 @@ export interface IEditorCamera {
   resumeView(view: CapturedView): void;
 }
 
+const DOM_DELTA_PIXEL = 0;
 const DOM_DELTA_LINE = 1;
 const DOM_DELTA_PAGE = 2;
 const LINE_PX = 16;
 const PAGE_PX = 800;
+const WHEEL_GESTURE_GAP_MS = 300;
+const WHEEL_GESTURE_GAP_FRAMES = 2;
 const WHEEL_ZOOM_PER_PX = 0.0015;
 const WHEEL_ORBIT_SCALE = 0.5;
 const WHEEL_ORBIT_MAX_PX = 60;
@@ -119,6 +127,14 @@ function homeAreaAround(box: FitBox): WorldBox {
     maxY: 0,
     maxZ: centreZ + HOME_HALF_LDU,
   };
+}
+
+function isDiagonal(input: WheelInput): boolean {
+  return input.deltaX !== 0 && input.deltaY !== 0;
+}
+
+function isNotchSized(input: WheelInput): boolean {
+  return Math.abs(input.deltaX) + Math.abs(input.deltaY) >= LINE_PX;
 }
 
 function flatBox(rect: LduRect): WorldBox {
@@ -170,11 +186,14 @@ export class EditorCamera implements IEditorCamera {
   private readonly view = new ViewCamera(CAMERA_FOV_DEGREES);
   private readonly zoomRequest = new Float64Array(ZOOM_REQUEST_FLOATS);
   private readonly hit = new Float64Array(2);
-  private state: CameraSnapshot = { mode: "orbit", scroll: "zoom" };
+  private state: CameraSnapshot = { mode: "orbit", scroll: "auto" };
   private fitsPlan = false;
   private zoomOutLayout: Float64Array = boxFloats(HOME_BOX);
   private zoomOutPlansVersion = Number.NaN;
   private zoomOutFitsPlan = false;
+  private wheelGesture: ScrollGesture = "pan";
+  private wheelGestureLastMs = Number.NEGATIVE_INFINITY;
+  private framesSinceWheel = Number.POSITIVE_INFINITY;
   private held = false;
 
   constructor(
@@ -214,8 +233,17 @@ export class EditorCamera implements IEditorCamera {
   }
 
   frame(nowMs: number): void {
+    this.framesSinceWheel += 1;
     this.view.step(nowMs);
     this.view.apply(this.backend);
+  }
+
+  glideSettled(): boolean {
+    return this.view.glideSettled();
+  }
+
+  onGlideStart(listener: (() => void) | null): void {
+    this.view.onGlideStart(listener);
   }
 
   orbit(dxPx: number, dyPx: number): void {
@@ -263,8 +291,7 @@ export class EditorCamera implements IEditorCamera {
       this.zoomToward(anchor, false);
       return;
     }
-    const zooms = this.state.scroll === "zoom" ? !input.shiftKey : input.deltaMode !== 0;
-    if (zooms) {
+    if (this.scrollGesture(input) === "zoom") {
       request[ZOOM_REQUEST_LOG_SCALE] = (dy === 0 ? dx : dy) * WHEEL_ZOOM_PER_PX;
       this.zoomToward(anchor, true);
       return;
@@ -308,12 +335,37 @@ export class EditorCamera implements IEditorCamera {
     return withHome;
   }
 
+  private scrollGesture(input: WheelInput): ScrollGesture {
+    if (input.deltaMode !== DOM_DELTA_PIXEL) return "zoom";
+    if (this.state.scroll !== "auto") return this.state.scroll;
+    const eventTimeMs = input.eventTimeMs > 0 ? input.eventTimeMs : performance.now();
+    const paused =
+      eventTimeMs - this.wheelGestureLastMs > WHEEL_GESTURE_GAP_MS &&
+      this.framesSinceWheel > WHEEL_GESTURE_GAP_FRAMES;
+    this.wheelGestureLastMs = eventTimeMs;
+    this.framesSinceWheel = 0;
+    if (isDiagonal(input)) this.wheelGesture = "pan";
+    else if (paused) this.wheelGesture = isNotchSized(input) ? "zoom" : "pan";
+    return this.wheelGesture;
+  }
+
   pinch(scaleRatio: number, ndcX: number, ndcY: number, anchor: Float64Array | null): void {
     if (!(scaleRatio > 0)) return;
     this.limitZoomOut();
     if (this.state.mode === "plan") this.view.zoomByRatioAt(ndcX, ndcY, scaleRatio);
     else if (anchor) this.view.zoomByRatioAbout(anchor, scaleRatio);
     else this.view.zoomByRatioAtTarget(scaleRatio);
+    this.view.apply(this.backend);
+  }
+
+  twoFingerMove(move: Float64Array, anchor: Float64Array | null): void {
+    this.view.grabPanMove(move);
+    this.view.apply(this.backend);
+    if (!((move[TWO_FINGER_SPREAD_RATIO] ?? 0) > 0)) return;
+    this.limitZoomOut();
+    if (this.state.mode === "plan") this.view.zoomByRatioAtMove(move);
+    else if (anchor) this.view.zoomByRatioAboutMove(anchor, move);
+    else this.view.zoomByRatioAtTargetMove(move);
     this.view.apply(this.backend);
   }
 
@@ -334,7 +386,7 @@ export class EditorCamera implements IEditorCamera {
     this.update({ mode });
   }
 
-  setScroll(scroll: ScrollGesture): void {
+  setScroll(scroll: ScrollChoice): void {
     this.update({ scroll });
   }
 
