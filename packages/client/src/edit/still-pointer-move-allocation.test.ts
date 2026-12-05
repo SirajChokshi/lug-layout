@@ -39,15 +39,36 @@ const HOUSE_TOP_Y_PLATES = 9;
 const STILL_MOVE_WINDOWS = 5;
 const STILL_MOVE_WINDOW_MOVES = 1_000;
 const STILL_MOVE_WARM_WINDOWS = 4;
+const SETTLE_FRAMES = 10_000;
 const NO_BYTES = Array.from({ length: STILL_MOVE_WINDOWS }, () => ({
   young: 0,
   old: 0,
   collections: 0,
 }));
 
+let scheduledFrame: FrameRequestCallback | null = null;
+
 afterAll(() => {
   vi.unstubAllGlobals();
 });
+
+async function frame(): Promise<void> {
+  const callback = scheduledFrame;
+  scheduledFrame = null;
+  callback?.(performance.now());
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+async function framesUntil(ready: () => boolean, waitingFor: string): Promise<void> {
+  for (let frames = 0; !ready(); frames++) {
+    if (frames >= SETTLE_FRAMES) throw new Error(`${waitingFor} after ${SETTLE_FRAMES} frames`);
+    await frame();
+  }
+}
+
+function hoverSettled(editor: IEditor): boolean {
+  return editor.snapshot().hover?.placement?.settled === true;
+}
 
 function usersModel(name: string, lines: ReadonlyArray<string>): Uint8Array {
   return new TextEncoder().encode(
@@ -71,7 +92,10 @@ async function importUserFile(editor: IEditor, name: string, bytes: Uint8Array):
 }
 
 async function editorOnTheRealBackend(): Promise<IEditor> {
-  vi.stubGlobal("requestAnimationFrame", () => 1);
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    scheduledFrame = callback;
+    return 1;
+  });
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -124,13 +148,12 @@ async function placingUsersHouse(editor: IEditor): Promise<void> {
   );
   await chosen(editor, house);
   editor.pointerMove(HOUSE_NDC_X, HOUSE_NDC_Y);
-  await vi.waitFor(() => expect(editor.snapshot().hover?.placement?.settled).toBe(true), {
-    timeout: 60_000,
-  });
+  await framesUntil(() => hoverSettled(editor), "the held house's hover is still unsettled");
   editor.click(HOUSE_NDC_X, HOUSE_NDC_Y, 0);
-  await vi.waitFor(() => expect(editor.snapshot().queuedPlacement).toBe(null), {
-    timeout: 60_000,
-  });
+  await framesUntil(
+    () => editor.snapshot().queuedPlacement === null,
+    "the house's queued placement is still waiting",
+  );
 }
 
 async function holdingUsersBrick(editor: IEditor): Promise<void> {
@@ -142,9 +165,10 @@ async function holdingUsersBrick(editor: IEditor): Promise<void> {
   await chosen(editor, brick);
 }
 
-function stillMovesIn(editor: IEditor, mode: PlacementMode, ndcX: number, ndcY: number) {
+async function stillMovesIn(editor: IEditor, mode: PlacementMode, ndcX: number, ndcY: number) {
   editor.setPlacementMode(mode);
   editor.pointerMove(ndcX, ndcY);
+  await framesUntil(() => hoverSettled(editor), "the held brick's hover is still unsettled");
   const windows = allocationWindows(() => editor.pointerMove(ndcX, ndcY), {
     windowCalls: STILL_MOVE_WINDOW_MOVES,
     warmWindows: STILL_MOVE_WARM_WINDOWS,
@@ -165,10 +189,10 @@ it("moves the pointer to where it already is, with a user's own brick held over 
   const stillMovesAt = (mode: PlacementMode) =>
     stillMovesIn(editor, mode, OVER_THE_BASEPLATE_NDC_X, OVER_THE_BASEPLATE_NDC_Y);
 
-  expect({
-    assist: stillMovesAt("assist"),
-    precise: stillMovesAt("precise"),
-  }).toEqual({
+  const assist = await stillMovesAt("assist");
+  const precise = await stillMovesAt("precise");
+
+  expect({ assist, precise }).toEqual({
     assist: { yPlates: 0, restsOn: 1, placements: 1, windows: NO_BYTES },
     precise: { yPlates: 0, restsOn: 1, placements: 1, windows: NO_BYTES },
   });
@@ -180,6 +204,6 @@ it("moves the pointer to where it already is, with a user's own brick held over 
   await holdingUsersBrick(editor);
 
   expect(
-    stillMovesIn(editor, "assist", OVER_THE_HOUSE_TOP_NDC_X, OVER_THE_HOUSE_TOP_NDC_Y),
+    await stillMovesIn(editor, "assist", OVER_THE_HOUSE_TOP_NDC_X, OVER_THE_HOUSE_TOP_NDC_Y),
   ).toEqual({ yPlates: HOUSE_TOP_Y_PLATES, restsOn: 1, placements: 2, windows: NO_BYTES });
 }, 240_000);
