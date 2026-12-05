@@ -20,12 +20,15 @@ import type { IPaletteCatalog } from "./catalog/palette-catalog.ts";
 import type { IPaletteDrag } from "./catalog/palette-drag.ts";
 import type { IPaletteMemory, IPaletteMemoryStore } from "./catalog/palette-memory.ts";
 import type { ILibraryFilterStore } from "./catalog/library-filters.ts";
+import type { ITrackBrushStore } from "./edit/track-brush-store.ts";
 import type { IPalettePrefetch } from "./catalog/palette-prefetch.ts";
 import type { IPaletteSearch } from "./catalog/palette-search.ts";
 import type { IPaletteThumbnails } from "./catalog/palette-thumbnails.ts";
+import type { IThumbnailRenderer } from "./catalog/worker-thumbnails.ts";
 import type { IPlaceableCatalog } from "./catalog/placeable-catalog.ts";
 import type { ICommandPaletteSearch } from "./commands/command-palette-search.ts";
 import type { IHotbar } from "./commands/hotbar.ts";
+import type { IConnectorSnap } from "./connect/connector-snap.ts";
 import type { IConnectorTables } from "./connect/connector-tables.ts";
 import type { IPlacementSearch } from "./connect/placement-search.ts";
 import type { IStudClearance } from "./connect/stud-clearance.ts";
@@ -69,12 +72,14 @@ import type { IModelScene } from "./scene/model-scene.ts";
 import type { ITrackScene } from "./scene/track-scene.ts";
 import type { ISimClient } from "./sim/sim-client.ts";
 import type { ITrainPlay } from "./play/train-play.ts";
+import type { ISwitchRoutes } from "./trains/switch-routes.ts";
 import type { IRailYard } from "./trains/rail-yard.ts";
 import type { ITallestTrain } from "./trains/tallest-train.ts";
 import type { ITrackPiers } from "./edit/track-piers.ts";
 import type { IVehicleIds } from "./trains/vehicle-ids.ts";
 import type { IStarterFiles } from "./starters/starter-files.ts";
 import type { IStarterWorlds } from "./starters/starter-worlds.ts";
+import type { IShowcase } from "./showcase/showcase.ts";
 
 export const MODEL_SCENE: ServiceIdentifier<IModelScene> = Symbol.for("brr.client.ModelScene");
 export const TRACK_SCENE: ServiceIdentifier<ITrackScene> = Symbol.for("brr.client.TrackScene");
@@ -154,6 +159,9 @@ export const LAYOUT_KERNEL_LOADER: ServiceIdentifier<ILayoutKernelLoader> = Symb
 export const LAYOUT_KERNEL_INSTALLER: ServiceIdentifier<ILayoutKernelInstaller> = Symbol.for(
   "brr.client.LayoutKernelInstaller",
 );
+export const CONNECTOR_SNAP: ServiceIdentifier<IConnectorSnap> = Symbol.for(
+  "brr.client.ConnectorSnap",
+);
 export const LDRAW_LIBRARY_BASE_URL: ServiceIdentifier<string | null> = Symbol.for(
   "brr.client.LdrawLibraryBaseUrl",
 );
@@ -214,6 +222,8 @@ export const BOM_SERVICE: ServiceIdentifier<IBomService> = Symbol.for("brr.clien
 export const OWNED_PARTS: ServiceIdentifier<IOwnedParts> = Symbol.for("brr.client.OwnedParts");
 export const TRAIN_PLAY: ServiceIdentifier<ITrainPlay> = Symbol.for("brr.client.TrainPlay");
 export const RAIL_YARD: ServiceIdentifier<IRailYard> = Symbol.for("brr.client.RailYard");
+export const SWITCH_ROUTES: ServiceIdentifier<ISwitchRoutes> =
+  Symbol.for("brr.client.SwitchRoutes");
 export const TALLEST_TRAIN: ServiceIdentifier<ITallestTrain> =
   Symbol.for("brr.client.TallestTrain");
 export const TRACK_PIERS: ServiceIdentifier<ITrackPiers> = Symbol.for("brr.client.TrackPiers");
@@ -227,10 +237,16 @@ export const PALETTE_MEMORY: ServiceIdentifier<IPaletteMemory> = Symbol.for(
 export const LIBRARY_FILTER_STORE: ServiceIdentifier<ILibraryFilterStore> = Symbol.for(
   "brr.client.LibraryFilterStore",
 );
+export const TRACK_BRUSH_STORE: ServiceIdentifier<ITrackBrushStore> = Symbol.for(
+  "brr.client.TrackBrushStore",
+);
 export const HOTBAR: ServiceIdentifier<IHotbar> = Symbol.for("brr.client.Hotbar");
 export const NOTICES: ServiceIdentifier<INotices> = Symbol.for("brr.client.Notices");
 export const PALETTE_THUMBNAILS: ServiceIdentifier<IPaletteThumbnails> = Symbol.for(
   "brr.client.PaletteThumbnails",
+);
+export const THUMBNAIL_RENDERER: ServiceIdentifier<IThumbnailRenderer> = Symbol.for(
+  "brr.client.ThumbnailRenderer",
 );
 export const PALETTE: ServiceIdentifier<IPalette> = Symbol.for("brr.client.Palette");
 export const PANEL_LAYOUT_STORE: ServiceIdentifier<IPanelLayoutStore> = Symbol.for(
@@ -271,3 +287,4 @@ export const STARTER_FILES: ServiceIdentifier<IStarterFiles> =
 export const STARTER_WORLDS: ServiceIdentifier<IStarterWorlds> = Symbol.for(
   "brr.client.StarterWorlds",
 );
+export const SHOWCASE: ServiceIdentifier<IShowcase> = Symbol.for("brr.client.Showcase");

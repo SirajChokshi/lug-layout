@@ -164,6 +164,9 @@ class HeadlessBackend implements ISceneBackend {
   rayThrough(_ndcX: number, _ndcY: number, out: Float64Array): void {
     out.set([this.aimX, RAY_HEIGHT_LDU, this.aimZ, 0, -1, 0]);
   }
+  rayThroughNdc(_ndc: Float64Array, out: Float64Array): void {
+    this.rayThrough(0, 0, out);
+  }
   setVehicle(vehicle: number, model: ChunkInstances): void {
     this.vehicles.set(vehicle, { model, posed: false, yaw: 0, pitch: 0, roll: 0 });
   }
@@ -302,7 +305,7 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     return this.archives.readPlanArchive(bytes);
   }
 
-  async putImportedFile(): Promise<void> {}
+  async putImportedFiles(): Promise<void> {}
 
   async importedFile(): Promise<ImportedFile | undefined> {
     return undefined;
@@ -472,7 +475,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("offers the shelf's starters on a fresh profile and opens one as a new world holding exactly the exported world, a synthetic brick model, drawn track and a train standing on it included", async () => {
+it("offers the shelf's starters on a fresh profile and opens one as a new world in place of the profile's untouched empty World 1, holding exactly the exported world, a synthetic brick model, drawn track and a train standing on it included", async () => {
   const { editor, repository, starters } = await startEditor(starterFiles);
   await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
   const offered = starters.view();
@@ -517,7 +520,7 @@ it("offers the shelf's starters on a fresh profile and opens one as a new world 
     opened: true,
     welcome: false,
     world: "Loop and brick",
-    stored: ["Loop and brick", "World 1"],
+    stored: ["Loop and brick"],
     placed: authored.placed,
     trackPieces: authored.trackPieces,
     openEnds: authored.openEnds,
@@ -542,11 +545,70 @@ it("opens a starter that places a part the bundle doesn't carry without that pla
     opened: true,
     welcome: false,
     world: "Loop and brick",
-    stored: ["Loop and brick", "World 1"],
+    stored: ["Loop and brick"],
     placed: authored.placed.filter((placement) => !placement.startsWith(`${GREEN_BASEPLATE} `)),
     note: "1 placement couldn't be loaded: 99999 in Green. It's kept in the world file but not drawn or counted.",
   });
 }, 120_000);
+
+type WorldOneEdit = (editor: IEditor, backend: HeadlessBackend) => Promise<void>;
+
+it.each<[string, WorldOneEdit, (stored: StoredWorld) => unknown, unknown]>([
+  [
+    "a baseplate placed on it",
+    async (editor, backend) => {
+      await chosen(editor, GREEN_BASEPLATE);
+      backend.aim(0, 0);
+      editor.pointerMove(0, 0);
+      editor.click(0, 0, 0);
+      await chosen(editor, null);
+    },
+    ({ manifest }) => manifest.placements,
+    1,
+  ],
+  [
+    "only third-party track turned on",
+    async (editor) => editor.setAllowThirdParty(true),
+    ({ manifest }) => manifest.allowThirdParty,
+    true,
+  ],
+])(
+  "keeps a fresh profile's World 1 with %s, stored as it was, when a starter opens from the shelf, and opens the starter as a world of its own",
+  async (_edit, edit, editOf, edited) => {
+    const { editor, backend, repository, starters } = await startEditor(starterFiles);
+    await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+    const first = editor.snapshot().world?.id ?? "";
+    await edit(editor, backend);
+    await vi.waitFor(() =>
+      expect(editor.snapshot()).toMatchObject({ unsavedEdits: false, world: { save: "saved" } }),
+    );
+    const before = await repository.read(first);
+    if (!before.ok) throw new Error("the edited World 1 isn't stored");
+
+    starters.show();
+    const opened = await starters.open(LOOP);
+    const after = await repository.read(first);
+
+    expect({
+      opened,
+      welcome: starters.view().open,
+      world: editor.snapshot().world?.name,
+      placed: placed(editor),
+      stored: (await repository.list()).map((entry) => entry.name).toSorted(),
+      worldOne: after.ok ? after.value : after.issues,
+      edit: after.ok ? editOf(after.value) : null,
+    }).toEqual({
+      opened: true,
+      welcome: false,
+      world: "Loop and brick",
+      placed: authored.placed,
+      stored: ["Loop and brick", "World 1"],
+      worldOne: before.value,
+      edit: edited,
+    });
+  },
+  120_000,
+);
 
 it("offers the starters for each world that opens empty, not again after Start empty or for a world with models, and whenever asked", async () => {
   const { editor, starters } = await startEditor(starterFiles);

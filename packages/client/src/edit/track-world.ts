@@ -23,6 +23,7 @@ import type { Issue } from "@brr/schema/decode";
 import type { TrackRecordV2 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
 import type { IConnectorTables } from "../connect/connector-tables.ts";
+import { HeldTrackTurns, type HeldTrackTurn } from "../connect/held-track-turn.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import {
   heldPieces,
@@ -120,7 +121,7 @@ export interface UnsupportedTrack {
 
 export type TrackBundle = Pick<
   BundleIndex,
-  "trackCatalog" | "trackShapes" | "levelCrossing" | "compiler"
+  "trackCatalog" | "trackShapes" | "trackBrushes" | "levelCrossing" | "compiler"
 >;
 
 interface CrossingInputs {
@@ -141,6 +142,7 @@ export interface ITrackWorld extends PlanTrackSource {
   showLayers(visibility: LayerVisibility): RebuildReport;
   syncModelTrack(): boolean;
   modelTrack(placeable: Placeable): ModelTrackEnds | null;
+  heldTrackTurn(placeable: Placeable, rot: number): HeldTrackTurn | null;
   carriedParts(placeable: Placeable): ReadonlySet<number>;
   carriedTrackAt(placeable: Placeable, handle: PlacementHandle): CarriedTrackParts | null;
   carriedModels(): ReadonlyArray<PlacedModel>;
@@ -154,10 +156,10 @@ export interface ITrackWorld extends PlanTrackSource {
   measureSupport(): void;
   unsupported(): UnsupportedTrack;
   unsupportedCount(): number | null;
-  unsupportedSince(firstPiece: number): TrackUnsupportedView | null;
+  unsupportedAmong(pieces: ReadonlySet<number>): TrackUnsupportedView | null;
   measureClearance(): LowClearanceRows | null;
   lowClearanceCount(): number | null;
-  lowClearanceSince(firstPiece: number): TrackLowClearanceView | null;
+  lowClearanceAmong(pieces: ReadonlySet<number>): TrackLowClearanceView | null;
   refreshCrossings(): void;
   crossings(): ReadonlyArray<SuggestedCrossing>;
   crossingViews(): ReadonlyArray<CrossingView>;
@@ -215,6 +217,7 @@ export class TrackWorld implements ITrackWorld {
   private libraryPlaced: ReadonlyArray<PlacedTrackSubPart> = [];
   private derivedCatalog: TrackCatalog | null = null;
   private readonly carriedPartSets = new WeakMap<ModelTrackEnds, ReadonlySet<number>>();
+  private readonly heldTurns = new WeakMap<ModelTrackEnds, HeldTrackTurns>();
   private readonly exactTrackParts = new Map<string, ReadonlySet<number>>();
   private heldTrackModels: ReadonlyArray<PlacedModel> = [];
   private readonly heldRanges = new Map<PlacedModel, readonly [number, number]>();
@@ -415,6 +418,17 @@ export class TrackWorld implements ITrackWorld {
     return track;
   }
 
+  heldTrackTurn(placeable: Placeable, rot: number): HeldTrackTurn | null {
+    const track = this.modelTrack(placeable);
+    if (!track || (track.pieces.length === 0 && track.runs.length === 0)) return null;
+    let turns = this.heldTurns.get(track);
+    if (!turns) {
+      turns = new HeldTrackTurns(track, WORLD_TRACK_FRAME.id + 1);
+      this.heldTurns.set(track, turns);
+    }
+    return turns.at(rot);
+  }
+
   private adoptDerived(pieces: ReadonlyArray<TrackPiece>): void {
     const fresh = pieces.filter(
       (piece) => !this.derived.some((known) => known.part === piece.part),
@@ -584,11 +598,8 @@ export class TrackWorld implements ITrackWorld {
     return this.unsupportedTrack?.length ?? null;
   }
 
-  unsupportedSince(firstPiece: number): TrackUnsupportedView | null {
-    const pieceCount = this.track?.pieceCount ?? 0;
-    const laid = (this.unsupportedTrack ?? []).filter(
-      ({ piece }) => piece >= firstPiece && piece < pieceCount,
-    );
+  unsupportedAmong(pieces: ReadonlySet<number>): TrackUnsupportedView | null {
+    const laid = (this.unsupportedTrack ?? []).filter(({ piece }) => pieces.has(piece));
     const flat = laid.find((piece) => !piece.tilted);
     const tilted = laid.filter((piece) => piece.tilted).length;
     return laid.length > 0 ? { pieces: laid.length, block: flat?.block ?? null, tilted } : null;
@@ -619,11 +630,8 @@ export class TrackWorld implements ITrackWorld {
     return this.lowTrack?.length ?? null;
   }
 
-  lowClearanceSince(firstPiece: number): TrackLowClearanceView | null {
-    const pieceCount = this.track?.pieceCount ?? 0;
-    const laid = (this.lowTrack ?? []).filter(
-      ({ piece }) => piece >= firstPiece && piece < pieceCount,
-    );
+  lowClearanceAmong(pieces: ReadonlySet<number>): TrackLowClearanceView | null {
+    const laid = (this.lowTrack ?? []).filter(({ piece }) => pieces.has(piece));
     const worst = laid.reduce<LowClearance | null>(
       (most, low) => (most === null || low.needPlates > most.needPlates ? low : most),
       null,
@@ -751,6 +759,7 @@ export class TrackWorld implements ITrackWorld {
   private newDrawing(bundle: TrackBundle): TrackDrawing {
     const drawing = new TrackDrawing(bundle, this.catalog.parts(), this.catalog.colors());
     drawing.adoptPieces(this.derived);
+    if (this.track) drawing.useSystem(this.track.activeSystem);
     return drawing;
   }
 

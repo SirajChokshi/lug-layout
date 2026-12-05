@@ -1,9 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::flatten::{resolve_reference, Library, Lod};
-use crate::lattice::{non_finite, record, unplaceable, Malformation, MalformedGeometry};
 use crate::ldraw::{self, Line};
+use crate::library::{resolve_reference, Library, Lod};
+use crate::malformed::{non_finite, record, unplaceable, Malformation, MalformedGeometry};
 use crate::pieces::PieceNumbering;
 use brick_math::affine::{Affine, Vec3};
 

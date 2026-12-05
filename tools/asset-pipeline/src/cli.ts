@@ -25,10 +25,12 @@ import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as v from "valibot";
-import { renderBlueBrickAttribution } from "./bluebrick-attribution.ts";
-import { renderCompilerWireAttribution } from "./compiler-wire-attribution.ts";
 import { BUNDLE_DATA_DIRECTORIES, BUNDLE_DATA_FILES, FIXTURES_DIRECTORY } from "./bundle-data.ts";
 import { bundleInputKey, remoteManifestFile } from "./bundle-key.ts";
+import {
+  PINNED_USER_FILES,
+  renderCommittedFixtureAttribution,
+} from "./committed-fixture-attribution.ts";
 import {
   bundleBuildKey,
   forgetBundleBuild,
@@ -59,6 +61,7 @@ import {
   rewrittenLines,
   type ErrataInputs,
 } from "./catalog/native-omr-errata.ts";
+import { attachRealSets, realSets, type RealSets } from "./catalog/real-sets.ts";
 import { deriveLibraryParts, type DerivedLibraryParts } from "./catalog/library-parts.ts";
 import { bomCheck } from "./catalog/bom-check.ts";
 import { attachMovedFrom, readLibraryMoves } from "./catalog/moved-parts.ts";
@@ -85,8 +88,10 @@ import {
   omrFiles,
   renderAttribution,
   renderModelAttribution,
-  renderTestDataAttribution,
+  readUserFiles,
   restoreFiles,
+  unpinnedUserFileReferences,
+  type UserFile,
   verifyAuditInputs,
   verifyCatalogSources,
   verifyClosure,
@@ -98,6 +103,13 @@ import {
   type InputLock,
   type ModelRoots,
 } from "./fetch-ldraw.ts";
+import {
+  readE2eImports,
+  unpinnedLibraryPicks,
+  unpinnedWrittenNames,
+  writtenLibraryReferences,
+  type E2eImports,
+} from "./e2e-imports.ts";
 import { LdrawLibrary } from "./ldraw/library.ts";
 import {
   producedColors,
@@ -105,6 +117,12 @@ import {
   REBRICKABLE_EXPORT,
 } from "./catalog/produced-colors.ts";
 import { omrSetNumber, readSetExport, rebrickableSets } from "./catalog/rebrickable-sets.ts";
+import {
+  bundleTrackBrushes,
+  deriveTrackBrushes,
+  readTrackBrushInputs,
+  trackBrushSource,
+} from "./catalog/track-brushes.ts";
 import {
   deriveOmrSets,
   fetchOmrLibrary,
@@ -166,7 +184,7 @@ import {
 } from "./verify/facts.ts";
 import { runTrackGate } from "./track/track-gate.ts";
 import { DerivedTablePlane } from "./verify/geometry-report.ts";
-import type { TrackCatalogReport } from "./track/track-catalog.ts";
+import { ldrawPartOf, type TrackCatalogReport } from "./track/track-catalog.ts";
 import { auditBundleStuds, summarizeStudAudit } from "./verify/stud-audit-bundle.ts";
 import {
   measuredCurveSources,
@@ -197,11 +215,7 @@ const omrRoot = join(repoRoot, ".cache", "omr");
 const omrLibraryRoot = join(repoRoot, ".cache", "omr-library");
 const catalogRoot = join(repoRoot, ".cache", "catalog");
 const modelRoots: ModelRoots = { omr: omrRoot, generated: fixturesRoot };
-const TEST_DATA_DIRECTORIES = [
-  join("packages", "import", "test-data"),
-  join("packages", "test-fixtures", "ldconfig"),
-  join("packages", "test-fixtures", "mils"),
-];
+const E2E_TESTS = join("tools", "e2e", "tests");
 const verifiedFactsRoot = join(repoRoot, "docs", "verified-facts");
 const bundleRoot = join(toolRoot, "dist", "bundle");
 const inferredConnectorsPath = join(toolRoot, "inferred-connectors.json");
@@ -259,6 +273,22 @@ async function restoreModels(palette: Palette): Promise<void> {
   );
 }
 
+async function libraryListing(
+  catalog: CatalogLock,
+  source: InputLock["source"],
+): Promise<ReadonlySet<string>> {
+  const listing = await readLibraryFiles(ldrawArchivePath(catalog, catalogRoot, source), source);
+  return new Set(listing.files);
+}
+
+async function pinnedUserFiles(e2e: E2eImports): Promise<UserFile[]> {
+  const files = new Map<string, UserFile>();
+  for (const file of [...(await readUserFiles(repoRoot, PINNED_USER_FILES)), ...e2e.files]) {
+    files.set(file.path, file);
+  }
+  return [...files.values()];
+}
+
 async function fetchCommand(): Promise<void> {
   const palette = await readPalette(palettePath);
   await restoreModels(palette);
@@ -280,6 +310,10 @@ async function fetchCommand(): Promise<void> {
     ),
   );
   const inferred = await inferredConnectors();
+  const e2e = await readE2eImports(repoRoot, E2E_TESTS);
+  if (e2e.refused.length > 0) throw new Error(e2e.refused.join("\n"));
+  const catalog = await fetchCatalogSources(palette.catalogSources, catalogRoot);
+  const library = await libraryListing(catalog, palette.source);
   const { closure, connectivity } = await fetchClosure(
     palette,
     ldrawRoot,
@@ -287,6 +321,11 @@ async function fetchCommand(): Promise<void> {
     modelSources,
     studPrimitives(await readPrimitiveTable(primitiveTablePath)),
     [inferred.cavityProbe, inferred.axleProbe],
+    await pinnedUserFiles(e2e),
+    [
+      ...e2e.picks.map(({ part }) => `${part}.dat`),
+      ...writtenLibraryReferences(e2e.written, library),
+    ],
   );
   const audit = await fetchAuditInputs(
     palette,
@@ -294,7 +333,6 @@ async function fetchCommand(): Promise<void> {
     connectivityRoot,
     inferred.vocabularySnaps,
   );
-  const catalog = await fetchCatalogSources(palette.catalogSources, catalogRoot);
   const lock: InputLock = { ...closure, connectivity, audit, catalog };
   await writeFile(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
   await writeAttribution(lock, palette);
@@ -309,9 +347,7 @@ async function writeAttribution(lock: InputLock, palette: Palette): Promise<void
       modelRoots,
       await readOmrErrata(omrErrataPath),
     ),
-    await renderTestDataAttribution(repoRoot, TEST_DATA_DIRECTORIES),
-    await renderCompilerWireAttribution(repoRoot, connectivityLock(lock)),
-    await renderBlueBrickAttribution(repoRoot),
+    ...(await renderCommittedFixtureAttribution(repoRoot, connectivityLock(lock))),
   ].join("\n");
   await writeFile(join(fixturesRoot, "ATTRIBUTION.md"), attribution);
 }
@@ -393,8 +429,17 @@ async function restoreCommand(): Promise<void> {
 async function verifyCommand(): Promise<void> {
   const palette = await readPalette(palettePath);
   const lock = await readLock();
+  const e2e = await readE2eImports(repoRoot, E2E_TESTS);
   const problems = [
     ...(await verifyClosure(lock, ldrawRoot)),
+    ...unpinnedUserFileReferences(lock, await pinnedUserFiles(e2e)),
+    ...e2e.refused,
+    ...unpinnedLibraryPicks(lock, e2e.picks),
+    ...unpinnedWrittenNames(
+      lock,
+      e2e.written,
+      await libraryListing(catalogLock(lock), lock.source),
+    ),
     ...(await verifyConnectivity(
       connectivityLock(lock),
       palette.connectivitySource,
@@ -489,7 +534,11 @@ async function inventoryErrataCommand(check: boolean): Promise<void> {
     partCategories: await readPartCategories(catalog, catalogRoot),
     relationships: elementsAndRelationships.relationships,
     existence,
-    ...(await readInventoryTables(catalog, catalogRoot)),
+    ...(await readInventoryTables(
+      catalog,
+      catalogRoot,
+      models.map((model) => model.set),
+    )),
   });
   const replacements = rewrittenLines(
     generated.drafts.map((draft) => ({ text: draft.from, ...draft.edit })),
@@ -843,6 +892,59 @@ async function setsCommand(
   process.stdout.write(`Rebrickable name, year and theme for ${sets.size} OMR sets\n`);
 }
 
+async function readTrackCatalog(): Promise<TrackCatalog> {
+  const catalogPath = join(repoRoot, BUNDLE_DATA_FILES.trackCatalog);
+  return decodedOrThrow(
+    decode(TrackCatalog, JSON.parse(await readFile(catalogPath, "utf8"))),
+    catalogPath,
+  );
+}
+
+async function trackBrushesCommand(
+  rebrickableDirectory: string | undefined,
+  check: boolean,
+): Promise<void> {
+  if (rebrickableDirectory === undefined) {
+    throw new Error(
+      "usage: cli.ts track-brushes <directory with the S13 Rebrickable export> [--check]",
+    );
+  }
+  const palette = await readPalette(palettePath);
+  const catalog = await readTrackCatalog();
+  const displayColors = new Map(
+    palette.parts.flatMap((part) =>
+      part.displayColor === undefined ? [] : [[part.id, part.displayColor.ldraw] as const],
+    ),
+  );
+  const pieces = catalog.pieces.flatMap((piece) =>
+    piece.thirdParty
+      ? []
+      : [{ id: piece.id, ldraw: ldrawPartOf(piece.part), kind: piece.kind, system: piece.system }],
+  );
+  const brushes = deriveTrackBrushes(
+    palette.trackBrushes ?? [],
+    await readTrackBrushInputs(rebrickableDirectory, ldrawRoot, pieces, displayColors),
+  );
+  const updated: Palette = {
+    ...palette,
+    trackBrushSource: trackBrushSource(),
+    trackBrushes: [...brushes],
+  };
+  if (check) {
+    if (JSON.stringify(updated) !== JSON.stringify(palette)) {
+      process.stderr.write("palette.json track brushes differ from the Rebrickable export\n");
+      process.exitCode = 1;
+    }
+    return;
+  }
+  await writeFile(palettePath, `${JSON.stringify(updated, null, 2)}\n`);
+  for (const brush of brushes) {
+    const systems = (brush.systems ?? []).map(({ system }) => system).join(", ") || "no systems";
+    const colors = (brush.colors ?? []).map(({ ldraw }) => ldraw).join(", ") || "no colours";
+    process.stdout.write(`track brush ${brush.name}: ${systems}; colours ${colors}\n`);
+  }
+}
+
 const COMPILER_TARGET = "wasm32-wasip1";
 const compilerWasm = join(
   repoRoot,
@@ -863,22 +965,29 @@ async function fileSha256(path: string): Promise<string> {
     .digest("hex");
 }
 
-async function addVerifiedFacts(directory: string): Promise<void> {
+async function addVerifiedFacts(directory: string, palettePathOfBuild: string): Promise<void> {
   const manifestPath = join(directory, MANIFEST_FILE);
   const manifest: Record<string, unknown> = JSON.parse(await readFile(manifestPath, "utf8"));
   const catalogPath = join(repoRoot, BUNDLE_DATA_FILES.trackCatalog);
   const catalog: Record<string, unknown> = JSON.parse(await readFile(catalogPath, "utf8"));
-  const bundled = new Set(
-    decodedOrThrow(decode(v.pick(BundleManifest, ["parts"]), manifest), manifestPath).parts.map(
-      (part) => part.id,
-    ),
-  );
-  const missing = decodedOrThrow(decode(TrackCatalog, catalog), catalogPath)
-    .pieces.filter((piece) => !bundled.has(piece.id))
+  const manifestParts = decodedOrThrow(
+    decode(v.pick(BundleManifest, ["parts"]), manifest),
+    manifestPath,
+  ).parts;
+  const bundled = new Set(manifestParts.map((part) => part.id));
+  const decodedCatalog = decodedOrThrow(decode(TrackCatalog, catalog), catalogPath);
+  const missing = decodedCatalog.pieces
+    .filter((piece) => !bundled.has(piece.id))
     .map((piece) => piece.id);
   if (missing.length > 0) {
     throw new Error(`track catalog pieces missing from the bundle: ${missing}`);
   }
+  const displayColors = new Map(manifestParts.map((part) => [part.id, part.displayColor?.ldraw]));
+  const trackBrushes = bundleTrackBrushes(
+    await readPalette(palettePathOfBuild),
+    decodedCatalog.pieces,
+    (part) => displayColors.get(part),
+  );
   const endFacesPath = join(repoRoot, BUNDLE_DATA_FILES.libraryEndFaces);
   const endFaces = decodedOrThrow(
     decode(LibraryEndFaces, JSON.parse(await readFile(endFacesPath, "utf8"))),
@@ -911,7 +1020,7 @@ async function addVerifiedFacts(directory: string): Promise<void> {
   const levelCrossing = { systems: crossing.systems, ramps: crossing.ramps };
   await writeFile(
     manifestPath,
-    `${JSON.stringify({ ...manifest, trackCatalog: bundledCatalog, trackGate, tablePlane, levelCrossing }, null, 2)}\n`,
+    `${JSON.stringify({ ...manifest, trackCatalog: bundledCatalog, trackBrushes, trackGate, tablePlane, levelCrossing }, null, 2)}\n`,
   );
 }
 
@@ -1010,6 +1119,7 @@ interface SharedBuild {
   readonly libraryParts: DerivedLibraryParts;
   readonly libraryFiles: LibraryFilesFile;
   readonly elementExistence: DerivedElementExistence;
+  readonly realSets: RealSets;
   readonly omrSets: DerivedOmrSets;
   readonly outlines: ReadonlyMap<string, PlanOutline>;
 }
@@ -1073,8 +1183,9 @@ async function compileLod(
     join(out, MANIFEST_FILE),
     await readLibraryMoves(join(repoRoot, BUNDLE_DATA_FILES.libraryMoves)),
   );
-  await addVerifiedFacts(out);
+  await addVerifiedFacts(out, palette);
   await attachModelTrackPieces(out, shared.ldrawParts);
+  await attachRealSets(out, shared.realSets);
   await attachCrosswalk(out, shared.crosswalk);
   await attachElementExistence(out, shared.elementExistence.file);
   if (offersSearchFiles) {
@@ -1201,11 +1312,25 @@ async function bundleCommand(): Promise<void> {
     catalogSources(catalog, LIBRARY_PART_SOURCES),
   );
   reportLibraryParts(libraryParts);
+  const elementsAndRelationships = await readElementsAndRelationships(catalog, catalogRoot);
   const elementExistence = deriveElementExistence(
-    { crosswalk, inventoryColors, ...(await readElementsAndRelationships(catalog, catalogRoot)) },
+    { crosswalk, inventoryColors, ...elementsAndRelationships },
     catalogSources(catalog, ["inventory-check"]),
   );
   reportElementExistence(elementExistence);
+  const paletteSets = new Map(
+    palette.models.flatMap((model) => {
+      const set = model.origin === "omr" ? omrModelSet(model.file) : null;
+      return set === null ? [] : [[model.name, set] as const];
+    }),
+  );
+  const realSetData = realSets({
+    crosswalk,
+    ldrawParts,
+    relationships: elementsAndRelationships.relationships,
+    tables: await readInventoryTables(catalog, catalogRoot, paletteSets.values()),
+    setOf: paletteSets,
+  });
   const omrSets = deriveOmrSets(
     {
       pin: await readOmrLibrary(),
@@ -1230,6 +1355,7 @@ async function bundleCommand(): Promise<void> {
     libraryParts,
     libraryFiles,
     elementExistence,
+    realSets: realSetData,
     omrSets,
     outlines,
   };
@@ -1443,6 +1569,12 @@ switch (command) {
       process.argv.includes("--check"),
     );
     break;
+  case "track-brushes":
+    await trackBrushesCommand(
+      process.argv.slice(3).find((arg) => !arg.startsWith("--")),
+      process.argv.includes("--check"),
+    );
+    break;
   case "manifest-file":
     process.stdout.write(`${currentManifestFile()}\n`);
     break;
@@ -1460,7 +1592,7 @@ switch (command) {
     break;
   default:
     process.stderr.write(
-      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|facts|inventory-errata [--check]|colors [--check]|sets <dir> [--check]|stud-audit [--out <file>]|manifest-file|served|published|upload|await-served|bom-check <dir> --out <file>\n",
+      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|facts|inventory-errata [--check]|colors [--check]|sets <dir> [--check]|track-brushes <dir> [--check]|stud-audit [--out <file>]|manifest-file|served|published|upload|await-served|bom-check <dir> --out <file>\n",
     );
     process.exitCode = 2;
 }

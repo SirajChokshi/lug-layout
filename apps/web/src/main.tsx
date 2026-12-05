@@ -18,9 +18,11 @@ import {
   PANEL_LAYOUT,
   RUNNING_GEAR,
   SCALE_BAR,
+  SHOWCASE,
   STARTER_WORLDS,
   TRACK_SCENE,
   TRAIN_PLAY,
+  SWITCH_ROUTES,
   type IBomSource,
   type IImportScene,
   PLAN_SERVICE,
@@ -171,12 +173,14 @@ function root(): ReactNode {
         bomService={container.get(BOM_SERVICE)}
         ownedParts={container.get(OWNED_PARTS)}
         play={container.get(TRAIN_PLAY)}
+        switchRoutes={container.get(SWITCH_ROUTES)}
         palette={container.get(PALETTE)}
         panels={container.get(PANEL_LAYOUT)}
         hotbar={container.get(HOTBAR)}
         notices={container.get(NOTICES)}
         runningGear={container.get(RUNNING_GEAR)}
         starters={container.get(STARTER_WORLDS)}
+        showcase={container.get(SHOWCASE)}
         options={{
           api: params.api,
           pixelRatio: scenePixelRatio(),

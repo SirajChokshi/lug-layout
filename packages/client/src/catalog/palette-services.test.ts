@@ -8,21 +8,20 @@ import { BundleIndex, OMR_SETS_FORMAT, Palette, type OmrSetsFile } from "@brr/sc
 import { BUNDLE_POINTER_FILE } from "@brr/schema/bundle-pointer";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { importRef } from "@brr/schema/world";
+import { renderThumbnail, THUMBNAIL_PX } from "@brr/catalog/thumbnail";
 import {
   SCENE_BACKEND,
-  THUMBNAIL_RENDERER,
   type BackendInfo,
   type BufferMemory,
   type ISceneBackend,
-  type IThumbnailRenderer,
   type LookSettings,
   type RebaseEvent,
-  type ThumbnailRequest,
 } from "@brr/render";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { Session } from "node:inspector/promises";
+import { inflateSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import type { IEditor } from "../edit/editor.ts";
@@ -39,6 +38,7 @@ import { loadCatalogItem } from "./catalog-item.test-support.ts";
 import type { CatalogItemView } from "./placeable-catalog.ts";
 import type { OmrModelView, OmrSetView } from "./omr-set-index.ts";
 import {
+  COMMAND_CATALOG_SEARCH,
   COMMAND_PALETTE_SEARCH,
   CONNECTOR_TABLES,
   EDITOR,
@@ -54,10 +54,14 @@ import {
   PALETTE_SEARCH,
   PALETTE_THUMBNAILS,
   PLACEABLE_CATALOG,
+  THUMBNAIL_RENDERER,
 } from "../tokens.ts";
+import { CATALOG_SEARCH_DEBOUNCE_MS } from "./catalog-search.ts";
 import { LibraryFilters, type ILibraryFilterStore } from "./library-filters.ts";
 import { EMPTY_PALETTE_MEMORY } from "./palette-memory.ts";
 import type { IPaletteSearch, PaletteSearchSnapshot, PaletteSection } from "./palette-search.ts";
+import type { ItemThumbnail } from "./thumbnail-scene.ts";
+import type { IThumbnailRenderer } from "./worker-thumbnails.ts";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import type { ICommandPaletteSearch } from "../commands/command-palette-search.ts";
@@ -186,6 +190,9 @@ class HeadlessBackend implements ISceneBackend {
     out[4] = -1;
     out[5] = 0;
   }
+  rayThroughNdc(_ndc: Float64Array, out: Float64Array): void {
+    this.rayThrough(0, 0, out);
+  }
   setVehicle(): void {}
   setVehiclePose(): void {}
   deleteVehicle(): void {}
@@ -207,17 +214,67 @@ class HeadlessBackend implements ISceneBackend {
 }
 
 class RecordingThumbnailRenderer implements IThumbnailRenderer {
-  readonly drawn: Array<{ readonly instances: number; readonly detailedMeshes: MeshCounts }> = [];
+  readonly drawn: Array<{
+    readonly thumbnail: ItemThumbnail;
+    readonly detailedMeshes: MeshCounts;
+  }> = [];
 
   constructor(private readonly editor: IEditor) {}
 
-  async renderThumbnail(request: ThumbnailRequest): Promise<string> {
+  async renderThumbnail(thumbnail: ItemThumbnail): Promise<string> {
     this.drawn.push({
-      instances: request.model.count,
+      thumbnail,
       detailedMeshes: this.editor.snapshot().meshes.detailedPartMeshes,
     });
     return `thumbnail-${this.drawn.length}`;
   }
+}
+
+const PNG_SIGNATURE_BYTES = 8;
+const PNG_CHUNK_OVERHEAD_BYTES = 12;
+const RGBA = 4;
+
+function paeth(left: number, up: number, upLeft: number): number {
+  const estimate = left + up - upLeft;
+  const [toLeft, toUp, toUpLeft] = [left, up, upLeft].map((value) => Math.abs(estimate - value));
+  if ((toLeft ?? 0) <= (toUp ?? 0) && (toLeft ?? 0) <= (toUpLeft ?? 0)) return left;
+  return (toUp ?? 0) <= (toUpLeft ?? 0) ? up : upLeft;
+}
+
+function decodedPng(png: Buffer): Uint8Array {
+  const idat: Buffer[] = [];
+  for (let at = PNG_SIGNATURE_BYTES; at < png.length;) {
+    const length = png.readUInt32BE(at);
+    if (png.toString("ascii", at + 4, at + 8) === "IDAT")
+      idat.push(png.subarray(at + 8, at + 8 + length));
+    at += length + PNG_CHUNK_OVERHEAD_BYTES;
+  }
+  const raw = inflateSync(Buffer.concat(idat));
+  const stride = THUMBNAIL_PX * RGBA;
+  const out = new Uint8Array(stride * THUMBNAIL_PX);
+  for (let y = 0; y < THUMBNAIL_PX; y++) {
+    const filter = raw[y * (stride + 1)] ?? 0;
+    for (let i = 0; i < stride; i++) {
+      const left = i >= RGBA ? (out[y * stride + i - RGBA] ?? 0) : 0;
+      const up = y > 0 ? (out[(y - 1) * stride + i] ?? 0) : 0;
+      const upLeft = y > 0 && i >= RGBA ? (out[(y - 1) * stride + i - RGBA] ?? 0) : 0;
+      const predictor = [0, left, up, Math.floor((left + up) / 2), paeth(left, up, upLeft)][filter];
+      out[y * stride + i] = ((raw[y * (stride + 1) + 1 + i] ?? 0) + (predictor ?? 0)) % 256;
+    }
+  }
+  return out;
+}
+
+function differingPixels(a: Uint8Array, b: Uint8Array): number {
+  let differing = 0;
+  for (let p = 0; p < a.length; p += RGBA) {
+    if (a.subarray(p, p + RGBA).some((value, k) => value !== b[p + k])) differing++;
+  }
+  return differing;
+}
+
+function meshesIn(meshes: MeshCounts | undefined): boolean {
+  return meshes !== undefined && meshes.wanted > 0 && meshes.loaded === meshes.wanted;
 }
 
 async function startEditor(configure: (container: Container) => void = () => {}) {
@@ -368,6 +425,23 @@ function shownItems(search: IPaletteSearch): ReadonlyArray<string> {
   return search.snapshot().hits.flatMap((hit) => hit.items.map((item) => item.id));
 }
 
+function untilNotified(
+  source: { subscribe(listener: () => void): () => void },
+  holds: () => boolean,
+): Promise<void> {
+  return new Promise((resolve) => {
+    if (holds()) {
+      resolve();
+      return;
+    }
+    const stop = source.subscribe(() => {
+      if (!holds()) return;
+      stop();
+      resolve();
+    });
+  });
+}
+
 function placedItems(editor: IEditor): ReadonlyArray<string> {
   const { refs, placements } = editor.dump();
   return placements.refId.map((refId) => refs[refId] ?? `unknown ref ${refId}`);
@@ -464,18 +538,22 @@ describe("palette search over the editor's catalog", () => {
     const { container } = await startEditor(withCatalogWorker);
     const library = container.get(PALETTE_SEARCH);
     const find = container.get(COMMAND_PALETTE_SEARCH);
+    const findWorker = container.get(COMMAND_CATALOG_SEARCH);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const query = `${BASEPLATE_32} -green`;
 
     library.setQuery(query);
     find.search(query);
-    await vi.waitFor(() => expect(library.snapshot().status).toBe("ready"));
-    await vi.waitFor(() => expect(foundItems(find, query)).toContain(CROSSROADS));
+    await vi.advanceTimersByTimeAsync(CATALOG_SEARCH_DEBOUNCE_MS);
+    await untilNotified(library, () => library.snapshot().status !== "searching");
+    await untilNotified(find, () => findWorker.view().status !== "searching");
 
+    expect([library.snapshot().status, findWorker.view().status]).toEqual(["ready", "ready"]);
     expect(asked).toEqual([BASEPLATE_32, BASEPLATE_32]);
     expect(shownItems(library)).toContain(CROSSROADS);
     expect(shownItems(library)).toContain("ldraw:3811@15");
     expect(shownItems(library)).not.toContain(GREEN_BASEPLATE);
+    expect(foundItems(find, query)).toContain(CROSSROADS);
     expect(foundItems(find, query)).not.toContain(GREEN_BASEPLATE);
   }, 120_000);
 
@@ -646,14 +724,17 @@ describe("find palette", () => {
     const { container } = await startEditor(withCatalogWorker);
     const library = container.get(PALETTE_SEARCH);
     const find = container.get(COMMAND_PALETTE_SEARCH);
+    const findWorker = container.get(COMMAND_CATALOG_SEARCH);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
     library.setQuery(BASEPLATE_32);
     find.search("crossroads");
     const local = foundItems(find, "crossroads");
-    await vi.waitFor(() => expect(library.snapshot().status).toBe("ready"));
-    await vi.waitFor(() => expect(foundItems(find, "crossroads")).toContain(GREEN_BASEPLATE));
+    await vi.advanceTimersByTimeAsync(CATALOG_SEARCH_DEBOUNCE_MS);
+    await untilNotified(library, () => library.snapshot().status !== "searching");
+    await untilNotified(find, () => findWorker.view().status !== "searching");
 
+    expect([library.snapshot().status, findWorker.view().status]).toEqual(["ready", "ready"]);
     expect(asked).toEqual([BASEPLATE_32, "crossroads"]);
     expect(local).toContain(CROSSROADS);
     expect(local).not.toContain(GREEN_BASEPLATE);
@@ -766,49 +847,117 @@ describe("palette prefetch", () => {
   }, 120_000);
 });
 
+async function drawnThumbnail(item: string): Promise<RecordingThumbnailRenderer> {
+  const { container, editor } = await startEditor();
+  const renderer = new RecordingThumbnailRenderer(editor);
+  container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
+  const thumbnails = container.get(PALETTE_THUMBNAILS);
+  thumbnails.request(item);
+  await vi.waitFor(() => expect(thumbnails.snapshot().get(item)).toBe("thumbnail-1"), {
+    timeout: 60_000,
+  });
+  return renderer;
+}
+
 describe("palette thumbnails", () => {
-  it.each([
-    {
-      drawn: "a set from the set's own model",
-      item: SET,
-      instances: (catalog: ReadonlyArray<CatalogItemView>) =>
-        catalog.find((item) => item.id === SET)?.parts,
-    },
-    {
-      drawn: "a part in a colour no catalog item offers from that one part",
-      item: `ldraw:${STRAIGHT_9V}@${WHITE}`,
-      instances: () => 1,
-    },
-  ])(
-    "draws $drawn once its detailed meshes are in",
-    async ({ item, instances }) => {
-      const { container, editor } = await startEditor();
-      const renderer = new RecordingThumbnailRenderer(editor);
-      container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
-      const thumbnails = container.get(PALETTE_THUMBNAILS);
+  it("draws a set from the set's own model once its detailed meshes are in, pixel for pixel as the thumbnail the bundle ships for it", async () => {
+    const renderer = await drawnThumbnail(SET);
+    const manifest = decodedOrThrow(
+      decode(
+        BundleIndex,
+        JSON.parse(await readFile(new URL("standard/manifest.json", bundleRoot), "utf8")),
+      ),
+      "manifest",
+    );
+    const file = manifest.thumbnails?.find((thumbnail) => thumbnail.item === SET)?.file ?? "";
+    const bundled = decodedPng(await readFile(new URL(`standard/${file}`, bundleRoot)));
+    const [drawn] = renderer.drawn;
+    const pixels = drawn ? renderThumbnail(drawn.thumbnail.scene, drawn.thumbnail.colors) : null;
+    expect({
+      drawings: renderer.drawn.length,
+      meshesIn: meshesIn(drawn?.detailedMeshes),
+      differingPixels: pixels ? differingPixels(pixels, bundled) : null,
+    }).toEqual({ drawings: 1, meshesIn: true, differingPixels: 0 });
+  }, 120_000);
 
-      thumbnails.request(item);
+  it("draws every track piece the library lists, the Fx Bricks curves included once third-party track is on, from its own part in the colour it's laid in", async () => {
+    const { container, editor } = await startEditor();
+    const renderer = new RecordingThumbnailRenderer(editor);
+    container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
+    vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) =>
+      setTimeout(() => frame(performance.now()), 0),
+    );
+    editor.setAllowThirdParty(true);
+    const manifest = decodedOrThrow(
+      decode(
+        BundleIndex,
+        JSON.parse(await readFile(new URL("standard/manifest.json", bundleRoot), "utf8")),
+      ),
+      "manifest",
+    );
+    const laidColor = new Map(
+      manifest.catalogParts.map((part) => [part.id, part.displayColor?.ldraw]),
+    );
+    const pieces = editor
+      .snapshot()
+      .catalog.filter((item) => item.id.startsWith(TRACK_PIECE_PREFIX))
+      .map((item) => item.id);
+    const thumbnails = container.get(PALETTE_THUMBNAILS);
+    for (const piece of pieces) thumbnails.request(piece);
+    await vi.waitFor(() => expect(thumbnails.snapshot().size).toBe(pieces.length), {
+      timeout: 60_000,
+    });
+    const parts = container.get(PLACEABLE_CATALOG).parts();
+    const drawn = pieces.map((piece) => {
+      const url = thumbnails.snapshot().get(piece) ?? "";
+      const { scene, colors } = renderer.drawn[Number(url.replace("thumbnail-", "")) - 1]
+        ?.thumbnail ?? { scene: null, colors: [] };
+      const meshAt = scene?.mesh[0];
+      const pixels = scene ? renderThumbnail(scene, colors) : new Uint8Array(0);
+      const part = parts.find(({ mesh }) => meshAt !== undefined && mesh === scene?.meshes[meshAt]);
+      return {
+        piece,
+        part: part?.id,
+        color: scene?.color[0],
+        painted: pixels.some((value, k) => k % RGBA === RGBA - 1 && value > 0),
+      };
+    });
 
-      await vi.waitFor(() => expect(thumbnails.snapshot().get(item)).toBe("thumbnail-1"), {
-        timeout: 60_000,
-      });
-      const meshes = renderer.drawn[0]?.detailedMeshes;
-      expect({
-        drawings: renderer.drawn.length,
-        instances: renderer.drawn[0]?.instances,
-        meshesIn: meshes !== undefined && meshes.wanted > 0 && meshes.loaded === meshes.wanted,
-      }).toEqual({
-        drawings: 1,
-        instances: instances(editor.snapshot().catalog),
-        meshesIn: true,
-      });
-    },
-    120_000,
-  );
+    expect(pieces).toEqual(
+      expect.arrayContaining(
+        ["74746", "74747", "75541-f1", "75542-f1", "53401", "53400", "32087"]
+          .map((part) => `${TRACK_PIECE_PREFIX}ldraw:${part}`)
+          .concat(`${TRACK_PIECE_PREFIX}fxbricks:FxTrackR56`),
+      ),
+    );
+    expect(drawn).toEqual(
+      pieces.map((piece) => {
+        const own = manifest.trackCatalog.pieces.find(
+          ({ id }) => `${TRACK_PIECE_PREFIX}${id}` === piece,
+        );
+        return {
+          piece,
+          part: own?.part,
+          color: laidColor.get(own?.part ?? ""),
+          painted: true,
+        };
+      }),
+    );
+  }, 120_000);
+
+  it("draws a part in a colour no catalog item offers from that one part, in that colour, once its detailed meshes are in", async () => {
+    const renderer = await drawnThumbnail(`ldraw:${STRAIGHT_9V}@${WHITE}`);
+    const [drawn] = renderer.drawn;
+    expect({
+      drawings: renderer.drawn.length,
+      meshesIn: meshesIn(drawn?.detailedMeshes),
+      partColour: drawn?.thumbnail.scene.color[0],
+    }).toEqual({ drawings: 1, meshesIn: true, partColour: WHITE });
+  }, 120_000);
 });
 
 describe("palette item capabilities", () => {
-  it("marks parts draggable and not toggleable, and each track tool and the pieces and blueprints listed under them toggleable and not draggable, with a piece whose system has no tool, the 32087 crossing, listed under none", async () => {
+  it("marks parts draggable and not toggleable, and each track tool and the pieces and blueprints listed under them toggleable and not draggable, the 32087 crossing, a system with no tool of its own, listed under its brush's 9V tool", async () => {
     const { editor } = await startEditor();
     const { catalog } = editor.snapshot();
     const item = (id: string): CatalogItemView => {
@@ -835,13 +984,12 @@ describe("palette item capabilities", () => {
     const blueprints = catalog.filter((candidate) =>
       candidate.id.startsWith(TRACK_BLUEPRINT_PREFIX),
     );
-    const crossing = item(`${TRACK_PIECE_PREFIX}ldraw:32087`);
-    expect(capabilities(crossing)).toEqual({
+    expect(capabilities(item(`${TRACK_PIECE_PREFIX}ldraw:32087`))).toEqual({
       draggable: false,
       toggleable: true,
-      listedUnder: null,
+      listedUnder: TRACK_ITEM_ID,
     });
-    const listed = [...pieces, ...blueprints].filter((candidate) => candidate !== crossing);
+    const listed = [...pieces, ...blueprints];
     expect(pieces.length).toBeGreaterThan(0);
     expect(blueprints.length).toBeGreaterThan(0);
     expect(
@@ -864,7 +1012,7 @@ describe("palette item labels", () => {
     expect(shortLabel(GREEN_BASEPLATE)).toBe("3811 32×32");
     expect(shortLabel(SET)).toBe("7936-1 Level Crossing");
     expect(shortLabel(TRACK_ITEM_ID)).toBe("9V track");
-    expect(shortLabel(trackToolId("ldraw:53401"))).toBe("6 Studs Wide track");
+    expect(shortLabel(trackToolId("ldraw:53401"))).toBe("RC / Powered Up track");
     expect(shortLabel(`${TRACK_PIECE_PREFIX}ldraw:74746`)).toBe("Train Track 9V Straight");
     const pieces = catalog.filter((item) => item.id.startsWith(TRACK_PIECE_PREFIX));
     expect(new Set(pieces.map((item) => item.shortLabel)).size).toBe(pieces.length);

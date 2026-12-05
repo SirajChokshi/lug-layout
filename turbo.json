@@ -63,6 +63,9 @@
         "$TURBO_ROOT$/packages/catalog/src/glb.ts",
         "$TURBO_ROOT$/packages/catalog/src/part-bundle.ts",
         "$TURBO_ROOT$/packages/catalog/src/crosswalk.ts",
+        "$TURBO_ROOT$/packages/domain/src/bom/catalog-ids.ts",
+        "$TURBO_ROOT$/packages/catalog/src/thumbnail/**",
+        "!$TURBO_ROOT$/packages/catalog/src/thumbnail/**/*.test.ts",
         "$TURBO_ROOT$/packages/domain/src/plan/degenerate-outline.ts",
         "$TURBO_ROOT$/packages/domain/src/track/heading-footprints.ts",
         "$TURBO_ROOT$/packages/domain/src/track/piece-outline.ts"
@@ -71,7 +74,13 @@
       "passThroughEnv": ["RUSTUP_HOME", "CARGO_HOME", "RUSTUP_TOOLCHAIN"]
     },
     "@brr/asset-pipeline#test": {
-      "dependsOn": ["^build", "@brr/asset-pipeline#build"]
+      "dependsOn": ["^build", "@brr/asset-pipeline#build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/test-fixtures/**",
+        "$TURBO_ROOT$/packages/import/test-data/**",
+        "$TURBO_ROOT$/apps/web/starters/**"
+      ]
     },
     "@brr/domain#test": {
       "dependsOn": ["^build", "@brr/asset-pipeline#build"]

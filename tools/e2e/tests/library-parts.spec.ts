@@ -9,14 +9,15 @@ import {
   type LatticePoint,
   type ScreenPoint,
 } from "./editor-page.ts";
+import { libraryPart } from "./library-part.ts";
 
 const BASEPLATE = "ldraw:3811@2";
-const BRICK_2_X_4 = "3001";
-const FENCE_SPINDLED_1_X_4_X_2 = "30055";
-const TILE_1_X_2 = "3069b";
-const JUMPER_1_X_2 = "15573";
-const TREE_OVAL_4_X_4_X_6 = "3470";
-const SIGNAL_MAST = "4168";
+const BRICK_2_X_4 = libraryPart("3001");
+const FENCE_SPINDLED_1_X_4_X_2 = libraryPart("30055");
+const TILE_1_X_2 = libraryPart("3069b");
+const JUMPER_1_X_2 = libraryPart("15573");
+const TREE_OVAL_4_X_4_X_6 = libraryPart("3470");
+const SIGNAL_MAST = libraryPart("4168");
 const JUMPER_AT: LatticePoint = { x: 80, z: 0 };
 const TREE_AT: LatticePoint = { x: -200, z: 160 };
 const MAST_AT: LatticePoint = { x: 0, z: -240 };
@@ -103,7 +104,7 @@ test("a 2 x 4 brick from the pinned library is found by its title, stacked on a 
   await editor.escape();
 
   await editor.searchPalette("brick 2 x 4");
-  expect((await editor.libraryParts())[0]).toBe(BRICK_2_X_4);
+  expect((await editor.libraryParts())[0]).toBe(BRICK_2_X_4.number);
   const red = await editor.pickLibraryPart(BRICK_2_X_4, RED);
   expect(red.status, red.text).toBe("placeable");
   expect(red.item).toMatch(IMPORT_REF);
@@ -164,14 +165,14 @@ test("a studless tile and a jumper from the pinned library seat on a baseplate b
   await editor.placeAt(BASEPLATE, ORIGIN);
   await editor.escape();
 
-  await editor.searchPalette(TILE_1_X_2);
+  await editor.searchPalette(TILE_1_X_2.number);
   const tile = await editor.pickLibraryPart(TILE_1_X_2, WHITE);
   expect(tile.status, tile.text).toBe("placeable");
   const tileHover = await settledHoverAt(editor, page, ORIGIN);
   await editor.clickAt(ORIGIN);
   await editor.escape();
 
-  await editor.searchPalette(JUMPER_1_X_2);
+  await editor.searchPalette(JUMPER_1_X_2.number);
   const jumper = await editor.pickLibraryPart(JUMPER_1_X_2, WHITE);
   expect(jumper.status, jumper.text).toBe("placeable");
   const jumperHover = await settledHoverAt(editor, page, JUMPER_AT);
@@ -215,14 +216,14 @@ test("a tree and a signal mast from the pinned library stand on studs by their o
   const onTheBricks: LatticePoint = { x: box.minX + 2 * STUD, z: middleZ };
   const onTheTiles: LatticePoint = { x: box.maxX - 2 * STUD, z: middleZ };
 
-  await editor.searchPalette(SIGNAL_MAST);
+  await editor.searchPalette(SIGNAL_MAST.number);
   const mast = await editor.pickLibraryPart(SIGNAL_MAST, LIGHT_GREY);
   expect(mast.status, mast.text).toBe("placeable");
   const mastOnTheBaseplate = standing(await hoverAt(editor, page, MAST_AT));
   await editor.clickAt(MAST_AT);
   await editor.escape();
 
-  await editor.searchPalette(TREE_OVAL_4_X_4_X_6);
+  await editor.searchPalette(TREE_OVAL_4_X_4_X_6.number);
   const tree = await editor.pickLibraryPart(TREE_OVAL_4_X_4_X_6, GREEN);
   expect(tree.status, tree.text).toBe("placeable");
   const offTheTiles = standing(await hoverAt(editor, page, onTheTiles));
