@@ -168,7 +168,10 @@ function shadowedTown(shadows: boolean): ThreeSceneBackend {
   backend["light"](renderer, SHADOWS_ONLY, HARDWARE);
   for (let across = 0; across < TOWN_CHUNKS_ACROSS; across++) {
     for (let deep = 0; deep < TOWN_CHUNKS_DEEP; deep++) {
-      backend.setChunk(across * TOWN_CHUNKS_DEEP + deep, chunkAt(across * CHUNK_LDU, deep * CHUNK_LDU));
+      backend.setChunk(
+        across * TOWN_CHUNKS_DEEP + deep,
+        chunkAt(across * CHUNK_LDU, deep * CHUNK_LDU),
+      );
     }
   }
   backend.setShadows(shadows);
@@ -215,11 +218,16 @@ function orbitWindows(shadows: boolean): ReadonlyArray<Allocation> {
   return windows;
 }
 
+function nothing(): void {}
+
 function probeOwnBytes(): number {
-  const empty = (): void => undefined;
   const bytes: number[] = [];
-  for (let window = 0; window < EMPTY_WINDOWS; window++) bytes.push(allocatedBy(empty).bytes);
+  for (let window = 0; window < EMPTY_WINDOWS; window++) bytes.push(allocatedBy(nothing).bytes);
   return median(bytes);
+}
+
+function collectionsIn(windows: ReadonlyArray<Allocation>): number {
+  return windows.reduce((sum, window) => sum + window.collections, 0);
 }
 
 it("orbits, zooms and pans the 3D view with shadows on, refitting the shadow map as the view leaves its fit, for no more bytes a frame than with shadows off, even when V8 inlines nothing", () => {
@@ -228,11 +236,9 @@ it("orbits, zooms and pans the 3D view with shadows on, refitting the shadow map
   const on = orbitWindows(true);
   const perFrame = (windows: ReadonlyArray<Allocation>) =>
     (median(windows.map((window) => window.bytes)) - probe) / FRAMES_PER_WINDOW;
-  const collections = (windows: ReadonlyArray<Allocation>) =>
-    windows.reduce((sum, window) => sum + window.collections, 0);
 
   expect({
     bytesPerFrameOverShadowsOff: Math.abs(Math.round(perFrame(on) - perFrame(off))),
-    collections: collections(on) + collections(off),
+    collections: collectionsIn(on) + collectionsIn(off),
   }).toEqual({ bytesPerFrameOverShadowsOff: 0, collections: 0 });
 }, 300_000);

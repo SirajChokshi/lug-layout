@@ -1903,6 +1903,10 @@ function viewOverRestingTarget(backend: ThreeSceneBackend, panX: number, rise: n
   showView(backend, atX, rise, RESTING_AT.z + rise, atX, 0, RESTING_AT.z);
 }
 
+function shown(ldu: number): number {
+  return Math.round(ldu * SHOWN_LDU_DIGITS) / SHOWN_LDU_DIGITS;
+}
+
 function restedShadowCamera(backend: ThreeSceneBackend) {
   const stats = frameStats();
   let frames = 0;
@@ -1915,7 +1919,6 @@ function restedShadowCamera(backend: ThreeSceneBackend) {
   const camera = sun.shadow.camera;
   const originX: number = backend["renderOriginX"];
   const originZ: number = backend["renderOriginZ"];
-  const shown = (ldu: number) => Math.round(ldu * SHOWN_LDU_DIGITS) / SHOWN_LDU_DIGITS;
   return {
     widthLdu: shown(camera.right - camera.left),
     heightLdu: shown(camera.top - camera.bottom),
