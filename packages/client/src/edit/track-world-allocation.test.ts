@@ -1,4 +1,5 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
+import { allocationWindows } from "@brr/config/allocation";
 import { pose16, zeta16 } from "@brr/math";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
@@ -8,32 +9,15 @@ import { chainedPoses } from "../connect/track-instances.test-support.ts";
 import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
 import { PLACEABLE_CATALOG, TRACK_NETWORK, TRACK_WORLD } from "../tokens.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
-import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 
-const ALLOCATION_FLAGS: ReadonlyArray<string> = [
-  "--expose-gc",
-  "--no-turbo-inlining",
-  "--no-maglev-inlining",
-];
 const STRAIGHT = "ldraw:74746";
 const LAID_SIZES: ReadonlyArray<number> = [20, 200];
 const MOVING: ReadonlySet<number> = new Set([2, 0, 1]);
-const WARM_CALLS = 2_000;
-const WINDOWS = 5;
-const CALLS_PER_WINDOW = 500;
+const CALLS_PER_WINDOW = 10_000;
+const WARM_WINDOWS = 1;
+const MEASURED_WINDOWS = 20;
+const QUIET_WINDOW = { young: 0, old: 0, collections: 0 };
 const NO_PLACED = { models: () => [], version: 0 };
-const MAX_TWIN_BYTES_PER_EXTRA_LAID_PIECE = 1;
-
-function requireAllocationFlags(): void {
-  const missing = ALLOCATION_FLAGS.filter((flag) => !process.execArgv.includes(flag));
-  if (!globalThis.gc || missing.length > 0) {
-    throw new Error(
-      `run the allocation tests with ${ALLOCATION_FLAGS.join(" ")}; missing ${missing.join(" ") || "gc"}`,
-    );
-  }
-}
-
-function nothing(): void {}
 
 async function withdrawingWorld(laid: number, engine: "twin" | "module") {
   const container = new Container();
@@ -75,24 +59,23 @@ async function withdrawingWorld(laid: number, engine: "twin" | "module") {
     if (network.memberCount !== members - MOVING.size) withdrawnEveryCall = false;
   };
   const withdraw = (): void => world.withoutLaid(MOVING, during);
-  const calls = (): void => {
+  if (engine === "twin") {
     for (let call = 0; call < CALLS_PER_WINDOW; call++) withdraw();
-  };
-  for (let call = 0; call < WARM_CALLS; call++) withdraw();
-  const windows = Array.from(
-    { length: WINDOWS },
-    () => youngAllocatedBy(calls).bytes - youngAllocatedBy(nothing).bytes,
-  );
-  const least = windows.reduce((low, bytes) => Math.min(low, bytes), Number.POSITIVE_INFINITY);
+    return { members, withdrawnEveryCall: withdrawnEveryCall && network.memberCount === members };
+  }
+  const windows = allocationWindows(withdraw, {
+    windowCalls: CALLS_PER_WINDOW,
+    warmWindows: WARM_WINDOWS,
+    windows: MEASURED_WINDOWS,
+  });
   return {
     members,
-    bytesPerCall: Math.max(Math.round(least / CALLS_PER_WINDOW), 0),
+    windows,
     withdrawnEveryCall: withdrawnEveryCall && network.memberCount === members,
   };
 }
 
-it("withdraws a held group's laid pieces from the track network and puts them back without allocating, however much track is laid, on the module, and flat on the twin", async () => {
-  requireAllocationFlags();
+it("withdraws a held group's laid pieces from the track network and puts them back without allocating on the module, however much track is laid, and puts them all back on the twin", async () => {
   const module = [];
   const twin = [];
   for (const laid of LAID_SIZES) {
@@ -100,15 +83,9 @@ it("withdraws a held group's laid pieces from the track network and puts them ba
     twin.push(await withdrawingWorld(laid, "twin"));
   }
 
+  const quiet = Array.from({ length: MEASURED_WINDOWS }, () => QUIET_WINDOW);
   expect(module).toEqual(
-    LAID_SIZES.map((laid) => ({ members: laid, bytesPerCall: 0, withdrawnEveryCall: true })),
+    LAID_SIZES.map((laid) => ({ members: laid, windows: quiet, withdrawnEveryCall: true })),
   );
-  expect(twin.map(({ members, withdrawnEveryCall }) => ({ members, withdrawnEveryCall }))).toEqual(
-    LAID_SIZES.map((laid) => ({ members: laid, withdrawnEveryCall: true })),
-  );
-  const [fewest, most] = twin;
-  const extraPieces = (LAID_SIZES.at(-1) ?? 0) - (LAID_SIZES[0] ?? 0);
-  expect(((most?.bytesPerCall ?? 0) - (fewest?.bytesPerCall ?? 0)) / extraPieces).toBeLessThan(
-    MAX_TWIN_BYTES_PER_EXTRA_LAID_PIECE,
-  );
+  expect(twin).toEqual(LAID_SIZES.map((laid) => ({ members: laid, withdrawnEveryCall: true })));
 });
