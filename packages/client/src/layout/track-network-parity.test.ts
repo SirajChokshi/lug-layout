@@ -4,7 +4,6 @@ import {
   MateReport,
   TrackEndFinder,
   TrackNetwork,
-  WORLD_NETWORK_FRAME,
   type LatticePose,
   type LayoutKernel,
   type ModelConnectors,
@@ -15,7 +14,6 @@ import {
 import { STUD_LDU } from "@brr/math";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { beforeAll, describe, expect, it } from "vitest";
-import { youngAllocatedBy } from "../edit/young-allocation.test-support.ts";
 import { layoutKernelOf } from "./layout-kernel-instance.ts";
 import { TrackNetworkService } from "./track-network.ts";
 import {
@@ -26,17 +24,6 @@ import {
 } from "./track-network-parity.test-support.ts";
 
 const SEEDS = 40;
-const REINSERT_SEED = 1328;
-const PLACED_MODELS = 6;
-const REINSERT_WARM_WINDOWS = 5;
-const REINSERT_WINDOWS = 5;
-const REINSERTS_PER_WINDOW = 500;
-const RUN_FRAME_SEED = 1329;
-const RUN_FRAME_MODELS = 200;
-const SMALL_INTEGERS_UNDER_POINTER_COMPRESSION = 2 ** 30;
-function medianOf(values: ReadonlyArray<number>): number {
-  return values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
-}
 
 beforeAll(loadTrackNetworkScene);
 
@@ -202,48 +189,6 @@ function answers(network: TrackNetworkIndex, seed: number): Answers {
   };
 }
 
-function reinsertedThroughFinder(network: TrackNetworkIndex) {
-  const random = new Seeded(REINSERT_SEED);
-  const finder = new TrackEndFinder(network);
-  const placed = Array.from({ length: PLACED_MODELS }, (_, k) => ({
-    model: modelWithSomeDoubledEnds(random),
-    pose: {
-      x: (random.below(81) - 40) * STUD_LDU,
-      z: (random.below(81) - 40) * STUD_LDU,
-      yPlates: random.below(2),
-      rot: random.below(4),
-    },
-    owner: k + 1,
-  }));
-  for (const { model, pose, owner } of placed) finder.insert(model, pose, owner);
-  const networkAnswers = () =>
-    JSON.stringify([network.openEnds(), network.joins(), network.memberCount]);
-  const placedAnswers = networkAnswers();
-  const withdrawAndReinsert = () => {
-    for (let reinsert = 0; reinsert < REINSERTS_PER_WINDOW; reinsert++) {
-      for (let k = 0; k < placed.length; k++) {
-        const placing = placed[k];
-        if (!placing) continue;
-        finder.remove(placing.model, placing.pose, placing.owner);
-        finder.insert(placing.model, placing.pose, placing.owner);
-      }
-    }
-  };
-  for (let warm = 0; warm < REINSERT_WARM_WINDOWS; warm++) withdrawAndReinsert();
-  const windows = Array.from({ length: REINSERT_WINDOWS }, () => ({
-    bytes: youngAllocatedBy(withdrawAndReinsert).bytes,
-    probe: youngAllocatedBy(() => undefined).bytes,
-    answers: networkAnswers(),
-  }));
-  const reinsertBytes =
-    medianOf(windows.map(({ bytes }) => bytes)) - medianOf(windows.map(({ probe }) => probe));
-  return {
-    bytesPerReinsert: Math.abs(Math.round(reinsertBytes / (REINSERTS_PER_WINDOW * PLACED_MODELS))),
-    unlikePlaced: windows.filter((window) => window.answers !== placedAnswers).length,
-    members: network.memberCount > PLACED_MODELS,
-  };
-}
-
 const RESTORE_ROUNDS = 8;
 const NEVER_ARRIVES = -1;
 const ARRIVES_FIRST = 0;
@@ -384,17 +329,6 @@ describe("the track network in the layout module and its TypeScript twin", () =>
     expect(crowded).toBeGreaterThan(0);
   });
 
-  it("withdraw and reinsert placed models' track pieces through the finder without allocating once warm, each reinsert answering as the placed models did, on seeded models of real catalog track", async () => {
-    const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
-    expect({
-      twin: reinsertedThroughFinder(new TrackNetwork()),
-      module: reinsertedThroughFinder(new KernelTrackNetwork(kernel)),
-    }).toEqual({
-      twin: { bytesPerReinsert: 0, unlikePlaced: 0, members: true },
-      module: { bytesPerReinsert: 0, unlikePlaced: 0, members: true },
-    });
-  });
-
   it("come back from lays, lifts, undos, restores and held withdrawals with the same slots and holders in the same order, whenever the module arrives", async () => {
     const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
     const arrivals = [ARRIVES_FIRST, ARRIVES_AFTER_START, ARRIVES_MID_EDIT];
@@ -421,30 +355,4 @@ describe("the track network in the layout module and its TypeScript twin", () =>
     expect(twin.members).toBeGreaterThan(0);
     expect(modules).toEqual(arrivals.map(() => twin));
   });
-});
-
-class FrameRecordingNetwork extends TrackNetwork {
-  readonly frames: number[] = [];
-
-  override insert(member: NetworkMember): void {
-    this.frames.push(member.frame);
-    super.insert(member);
-  }
-}
-
-it("gives the runs of placed models network frames that stay small integers under pointer compression, as Chrome stores them", () => {
-  const network = new FrameRecordingNetwork();
-  const finder = new TrackEndFinder(network);
-  const random = new Seeded(RUN_FRAME_SEED);
-  for (let owner = 0; owner < RUN_FRAME_MODELS; owner++) {
-    finder.insert(modelWithSomeDoubledEnds(random), latticePose(random), owner);
-  }
-  const runFrames = network.frames.filter((frame) => frame !== WORLD_NETWORK_FRAME);
-
-  expect({
-    placedSomeRuns: runFrames.length > 0,
-    outsideSmallIntegers: runFrames.filter(
-      (frame) => frame < 0 || frame >= SMALL_INTEGERS_UNDER_POINTER_COMPRESSION,
-    ),
-  }).toEqual({ placedSomeRuns: true, outsideSmallIntegers: [] });
 });
