@@ -1031,13 +1031,13 @@ export class PlacementSearch implements IPlacementSearch {
     const across = 2 * window.cells + 1;
     const levels = 2 * window.plates + 1;
     let rest = key;
-    const j = rest % across;
+    const j = (rest % across) | 0;
     rest = (rest - j) / across;
-    const i = rest % across;
+    const i = (rest % across) | 0;
     rest = (rest - i) / across;
-    const level = rest % levels;
+    const level = (rest % levels) | 0;
     rest = (rest - level) / levels;
-    const turnRank = rest % TURN_KEYS;
+    const turnRank = (rest % TURN_KEYS) | 0;
     out.x = window.x + (i - window.cells) * STUD_LDU;
     out.z = window.z + (j - window.cells) * STUD_LDU;
     out.yPlates = window.yPlates + level - window.plates;

@@ -130,6 +130,25 @@ describe("a pose relative to another", () => {
       }
     }
   });
+
+  it("keeps an offset across the whole int32 world exact, turns -0 into 0, and passes a fraction through for the pose checks to refuse", () => {
+    const acrossTheWorld = relativePose(
+      pose(2 ** 31 - 1, -(2 ** 31), 1, 3),
+      pose(-(2 ** 31), 2 ** 31 - 1, 0),
+    );
+    const halfTurnedAbove = relativePose(pose(5, -5, 0), pose(5, 0, 2));
+    const fractional = relativePose(pose(20.5, 0, 0), pose(0, 0, 0));
+
+    expect({
+      acrossTheWorld,
+      negativeZeroX: Object.is(halfTurnedAbove.x, -0),
+      fractionalX: fractional.x,
+    }).toEqual({
+      acrossTheWorld: pose(4_294_967_295, -4_294_967_295, 1, 3),
+      negativeZeroX: false,
+      fractionalX: 20.5,
+    });
+  });
 });
 
 function quad(corners: ReadonlyArray<readonly [number, number]>): Float64Array {
