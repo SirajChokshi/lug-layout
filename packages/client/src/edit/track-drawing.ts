@@ -226,6 +226,7 @@ import { SolveSamples, type TrackSolveStats } from "./solve-samples.ts";
 import { CROSSES_SEAM, FITS_TABLES, OVERHANGS, TableFit } from "./table-fit.ts";
 import { railHeadWidths, railPartOf, type RailHeadSource } from "./rail-heads.ts";
 import { trackPieceName, trackSystemName } from "./track-names.ts";
+import { RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
 
 export type {
   ClosureState,
@@ -5161,6 +5162,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     this.crossingCache = null;
     this.bands.changed();
     this.skipped.clear();
+    if (count > 0) this.keepTableField();
+  }
+
+  private keepTableField(): void {
+    this.bands.solid(RESTS_ON_TABLE_Y_PLATES, RESTS_ON_TABLE_Y_PLATES);
   }
 
   levelRaisedPieces(change: TrackChange): ReadonlyArray<RaisedPiece> {
