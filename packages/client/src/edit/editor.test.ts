@@ -10733,6 +10733,38 @@ it("my own module on its own baseplate, an .ldr of official parts, lifts the 4 b
   });
 }, 120_000);
 
+it("a hotbar switch from my own module to a baseplate, with the pointer resting over a field of plates, shows the baseplate's verdict there as a pointer move would, switching back shows the module's again, and a model still loading shows none of the last one's", async () => {
+  const { editor, frame, module, hintAtCentre } = await myModuleOverFourPlates();
+  const verdictHere = async () => {
+    const hover = await settledHover(editor, frame);
+    return {
+      hint: toolHints(editor.snapshot()).detail,
+      accepted: hover?.placement?.accepted ?? null,
+      refusal: hover?.refusal ?? null,
+    };
+  };
+  const moduleHint = await hintAtCentre();
+  editor.chooseItem(GREY_ROAD);
+  const loading = {
+    pending: editor.snapshot().pendingItem,
+    placement: editor.snapshot().hover?.placement ?? null,
+  };
+  await settledChoice(editor);
+  await chosen(editor, BASEPLATE);
+  const switched = await verdictHere();
+  editor.pointerMove(0, 0);
+  const moved = await verdictHere();
+  await chosen(editor, module);
+  const back = await verdictHere();
+
+  expect({ loading, switched, back: back.hint }).toEqual({
+    loading: { pending: GREY_ROAD, placement: null },
+    switched: moved,
+    back: moduleHint,
+  });
+  expect(moved).toMatchObject({ accepted: false, refusal: expect.stringContaining(PLATE_HIT) });
+}, 120_000);
+
 const PLATE_REFUSAL = `${MY_MODULE_FILE} ${PLATE_HIT}`;
 
 it.each([
