@@ -100,6 +100,7 @@ function holdAlt(text: string, held: boolean): ToolHint {
 }
 
 const MODE_NAMES = { assist: "Magnetic", precise: "Precise" } as const;
+const TRACK_SNAPPING_OFF = "Track snapping is off: the layout engine didn't load";
 
 function counted(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
@@ -481,7 +482,11 @@ function outOfStepText(offJointStuds: number): string {
   return `the other track is ${studs} ${studs === "1" ? "stud" : "studs"} out of step, so it can't join both`;
 }
 
-function heldPieceView(track: TrackView): HintView | null {
+function snappingOff(snapshot: EditorSnapshot): boolean {
+  return snapshot.engine.layout.state === "failed";
+}
+
+function heldPieceView(track: TrackView, unsnapped: boolean): HintView | null {
   const held = track.held;
   if (!held) return null;
   const { blocked } = held;
@@ -493,10 +498,12 @@ function heldPieceView(track: TrackView): HintView | null {
         ? "attaches exactly"
         : null;
   const outOfStep = held.offJointStuds === null ? null : outOfStepText(held.offJointStuds);
-  const notes = [fit, outOfStep, held.otherBrush].filter((note) => note !== null);
+  const notes = [unsnapped ? TRACK_SNAPPING_OFF : null, fit, outOfStep, held.otherBrush].filter(
+    (note) => note !== null,
+  );
   const shown = withTableFit(
     {
-      tone: blocked ? "warn" : outOfStep !== null ? "caution" : "place",
+      tone: blocked ? "warn" : outOfStep !== null || unsnapped ? "caution" : "place",
       title: `Holding ${held.label}`,
       detail: notes.length > 0 ? notes.join("; ") : null,
     },
@@ -765,15 +772,20 @@ function placeView(snapshot: EditorSnapshot, name: string): HintView {
   const mode =
     feedback?.mode ??
     effectivePlacementMode(snapshot.placementMode, snapshot.placementModeOverride);
-  const degrees = `${snapshot.ghostRot * DEGREES_PER_QUARTER_TURN}°`;
+  const shownRot = snapshot.hover?.placement?.pose.rot ?? snapshot.ghostRot;
+  const degrees = `${shownRot * DEGREES_PER_QUARTER_TURN}°`;
   const title = `Placing ${name}`;
   const lines = feedback?.lines ?? [];
   const said = lines.filter(shownInDetail).map(lineText);
   const turn = lines.find((placementLine) => !unturned(placementLine));
+  const unsnapped = snappingOff(snapshot) && (snapshot.hover?.placement?.seam.trackEnds ?? 0) > 0;
+  const placed = placeTone(feedback?.tone);
   return {
-    tone: placeTone(feedback?.tone),
+    tone: unsnapped && placed === "place" ? "caution" : placed,
     title,
-    detail: [MODE_NAMES[mode], degrees, ...said].join(" · "),
+    detail: [MODE_NAMES[mode], degrees, ...(unsnapped ? [TRACK_SNAPPING_OFF] : []), ...said].join(
+      " · ",
+    ),
     hints,
     busy: pending,
     waiting: lines.find(showsLate)?.text ?? null,
@@ -843,7 +855,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
       if (drag && track) {
         return { ...dragView(drag, track), hints: [key("select-tool", "stop drawing")] };
       }
-      const holding = track ? heldPieceView(track) : null;
+      const holding = track ? heldPieceView(track, snappingOff(snapshot)) : null;
       if (holding) return holding;
       const released = track ? releaseView(track) : null;
       if (track?.extend) return extendView(track.extend, released, track);
