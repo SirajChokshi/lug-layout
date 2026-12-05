@@ -18,10 +18,10 @@ import {
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
 import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
+import { measureSteady } from "./allocation.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
 import type { PlacementHover } from "./placement-hover.ts";
-import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const BASEPLATE = "ldraw:3811@2";
@@ -232,16 +232,22 @@ const MY_SIXTEEN_BY_SIXTEEN_PLATE = [
 const MY_ONE_BY_ONE_PLATE = ["1 71 0 0 0 1 0 0 0 1 0 0 0 1 3024.dat"];
 const STUDS_UNDER_A_SIXTEEN_BY_SIXTEEN_PLATE = 256;
 const STUDS_UNDER_A_ONE_BY_ONE_PLATE = 1;
-const SMALLEST_HEAP_OBJECT_BYTES = 16;
-const TALLY_WINDOWS = 5;
-const TALLY_WINDOW_MOVES = 200;
-const TALLY_WARM_MOVES = 200;
+const TALLY_WINDOW_MOVES = 10;
+const TALLY_WARM_WINDOWS = 400;
+const TALLY_MAX_WINDOWS = 1_000;
+const TALLY_BUDGET_MS = 90_000;
+const TALLY_CONFIRM_MOVES = 2_000;
 const TALLY_CELLS: ReadonlyArray<readonly [number, number]> = [
   [0, 0],
   [STUD, 0],
 ];
 
-it("tallies the 256 studs a user's own 16 x 16 plate takes on a 3811 without allocating a heap object for any of them on pointer moves that seat it afresh: over a user's own 1 x 1 plate on the same studs, each move's extra bytes come to less than the smallest heap object per extra stud", async () => {
+interface WindowBytes {
+  readonly young: number;
+  readonly old: number;
+}
+
+it("tallies the 256 studs a user's own 16 x 16 plate takes on a 3811 on pointer moves that seat it afresh for no more young or old bytes a window than a user's own 1 x 1 plate on the same studs, both measured after each has been held once, with inlining off", async () => {
   const { editor, backend, frame } = await startEditor();
   const big = await importUserFile(
     editor,
@@ -254,45 +260,45 @@ it("tallies the 256 studs a user's own 16 x 16 plate takes on a 3811 without all
     userRoadFile("my-1x1-plate.ldr", MY_ONE_BY_ONE_PLATE),
   );
   expect((await settledPlacer(editor, backend)(BASEPLATE, 0, 0)).reason).toBeNull();
-  const seatAfresh = (moves: number) => {
-    for (let m = 0; m < moves; m++) {
-      const [x, z] = TALLY_CELLS[m % TALLY_CELLS.length] ?? [0, 0];
-      backend.aim(x, z);
-      editor.pointerMove(0, 0);
-    }
+  let moves = 0;
+  const seatAfresh = () => {
+    const [x, z] = TALLY_CELLS[moves++ % TALLY_CELLS.length] ?? [0, 0];
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
   };
   const studsHeld = () => {
     let studs = 0;
     for (const mate of editor.snapshot().hover?.placement?.mates ?? []) studs += mate.connectors;
     return studs;
   };
-  const windowBytes = new Map<string, number[]>([
-    [small, []],
-    [big, []],
-  ]);
-  const held = new Map<string, number>();
-  for (let w = 0; w < TALLY_WINDOWS; w++) {
-    for (const item of [small, big]) {
-      await chosen(editor, item);
-      await settledAt(editor, backend, frame, 0, 0);
-      seatAfresh(TALLY_WARM_MOVES);
-      windowBytes.get(item)?.push(youngAllocatedBy(() => seatAfresh(TALLY_WINDOW_MOVES)).bytes);
-      held.set(item, studsHeld());
-    }
-  }
-  const median = (item: string) =>
-    (windowBytes.get(item) ?? []).toSorted((a, b) => a - b)[Math.floor(TALLY_WINDOWS / 2)] ?? 0;
-  const extraStuds = STUDS_UNDER_A_SIXTEEN_BY_SIXTEEN_PLATE - STUDS_UNDER_A_ONE_BY_ONE_PLATE;
-  const objectsPerExtraStud = Math.floor(
-    Math.max(0, median(big) - median(small)) /
-      TALLY_WINDOW_MOVES /
-      extraStuds /
-      SMALLEST_HEAP_OBJECT_BYTES,
-  );
+  const holding = async (item: string) => {
+    await chosen(editor, item);
+    await settledAt(editor, backend, frame, 0, 0);
+  };
+  const steadyWindow = async (item: string): Promise<WindowBytes> => {
+    await holding(item);
+    const perMove = measureSteady(seatAfresh, {
+      windowCalls: TALLY_WINDOW_MOVES,
+      warmWindows: TALLY_WARM_WINDOWS,
+      maxWindows: TALLY_MAX_WINDOWS,
+      budgetMs: TALLY_BUDGET_MS,
+      confirmCalls: TALLY_CONFIRM_MOVES,
+    });
+    return {
+      young: Math.round(perMove.young * TALLY_WINDOW_MOVES),
+      old: Math.round(perMove.old * TALLY_WINDOW_MOVES),
+    };
+  };
+  for (const item of [small, big]) await holding(item);
+  const smallWindow = await steadyWindow(small);
+  const smallStuds = studsHeld();
+  const bigWindow = await steadyWindow(big);
+  const bigStuds = studsHeld();
 
-  expect({ objectsPerExtraStud, big: held.get(big), small: held.get(small) }).toEqual({
-    objectsPerExtraStud: 0,
+  expect({ big: bigStuds, small: smallStuds }).toEqual({
     big: STUDS_UNDER_A_SIXTEEN_BY_SIXTEEN_PLATE,
     small: STUDS_UNDER_A_ONE_BY_ONE_PLATE,
   });
+  expect(bigWindow.young - smallWindow.young).toBeLessThanOrEqual(0);
+  expect(bigWindow.old - smallWindow.old).toBeLessThanOrEqual(0);
 }, 240_000);
