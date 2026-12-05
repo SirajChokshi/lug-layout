@@ -133,7 +133,7 @@ import {
 } from "@brr/storage";
 import { readZip } from "@brr/storage/zip";
 import { eventDraft } from "../event/event-details.ts";
-import { WHOLE_PLAN_SELECTION } from "../sheets/sheet-sets.ts";
+import { WHOLE_PLAN_SELECTION, type ISheetSets } from "../sheets/sheet-sets.ts";
 import { MAIN_PLAN_LAYERS } from "../sheets/sheet-sets.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -18558,8 +18558,32 @@ class LeaseWatch implements IWorldLocks {
   }
 }
 
+async function anotherTab(origin: IDBFactory) {
+  const { editor, container } = await startEditor(
+    [USER_BRICK],
+    new BundleDirectoryFetcher(),
+    [USER_BRICK],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      bound.rebind(INDEXED_DB).toConstantValue(origin);
+    },
+  );
+  return { editor, sheetSets: container.get(SHEET_SETS), session: container.get(WORLD_SESSION) };
+}
+
+function sheetNamed(sheetSets: ISheetSets, planId: string, name: string): Promise<string> {
+  return vi.waitFor(() => {
+    const set = sheetSets.sets(planId).find((candidate) => candidate.name === name);
+    if (!set) throw new Error(`no sheet set named ${name}`);
+    return set.id;
+  });
+}
+
 async function yardWorldToLeave() {
   const starterFiles = new ShelvedStarterFiles();
+  const origin = new IDBFactory();
   const { editor, backend, container } = await startEditor(
     [USER_BRICK],
     new BundleDirectoryFetcher(),
@@ -18568,7 +18592,7 @@ async function yardWorldToLeave() {
       bound
         .rebind(MODEL_IMPORTER)
         .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
-      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+      bound.rebind(INDEXED_DB).toConstantValue(origin);
       bound.rebind(STARTER_FILES).toConstantValue(starterFiles);
       const locks = bound.get(WORLD_LOCKS);
       bound.rebind(WORLD_LOCKS).toConstantValue(new LeaseWatch(locks));
@@ -18601,10 +18625,12 @@ async function yardWorldToLeave() {
   const id = editor.snapshot().world?.id ?? "";
   return {
     id,
+    origin,
     editor,
     leases,
     repository,
     settled,
+    readOnly: () => session.view().readOnly,
     sheetSets,
     planId,
     sheetId: yardSheet.id,
@@ -18724,7 +18750,8 @@ it("stores a print sheet set edit on the world still shown after opening another
   damaged.mockRestore();
   const fileError = yard.editor.snapshot().fileError;
   const holdsTheShownWorld = !yard.leases.released.has(yard.id);
-  yard.sheetSets.update(yard.planId, yard.sheetId, { name: RENAMED_AFTER_A_FAILED_OPEN });
+  const yardSheet = await sheetNamed(yard.sheetSets, yard.planId, "Yard sheet");
+  yard.sheetSets.update(yard.planId, yardSheet, { name: RENAMED_AFTER_A_FAILED_OPEN });
   await yard.settled();
   const afterEdit = await yard.stored(yard.id);
   const leftAgain = await yard.editor.newWorld("Other");
@@ -18754,6 +18781,94 @@ it("stores a print sheet set edit on the world still shown after opening another
   await vi.waitFor(() =>
     expect(yard.shown()).toEqual(["Main plan", "Table plan", RENAMED_AFTER_A_FAILED_OPEN]),
   );
+}, 120_000);
+
+const SAVED_BY_ANOTHER_TAB = "Saved by another tab";
+
+it("reloads the world still shown from storage after opening another world fails, so a save another tab made to it meanwhile is shown and not written over", async () => {
+  const yard = await yardWorldToLeave();
+  const read = yard.repository.read.bind(yard.repository);
+  let unreadable = "";
+  const theirs = { opened: false, stored: false, left: false };
+  const damaged = vi.spyOn(yard.repository, "read").mockImplementation(async (id) => {
+    if (id !== unreadable) return read(id);
+    const other = await anotherTab(yard.origin);
+    theirs.opened = await other.editor.openWorld(yard.id);
+    const sheet = await sheetNamed(other.sheetSets, yard.planId, "Yard sheet");
+    other.sheetSets.update(yard.planId, sheet, { name: SAVED_BY_ANOTHER_TAB });
+    await vi.waitFor(() => expect(other.session.view().unsavedEdits).toBe(false));
+    theirs.stored = true;
+    theirs.left = await other.editor.newWorld("Theirs");
+    return {
+      ok: false,
+      issues: [{ path: "manifest.json", message: "the stored world is damaged" }],
+    };
+  });
+
+  const { left, elsewhere } = await yard.leave(({ editor, away }) => {
+    unreadable = away;
+    return editor.openWorld(away);
+  });
+  damaged.mockRestore();
+  await vi.waitFor(() =>
+    expect(yard.shown()).toEqual(["Main plan", "Table plan", SAVED_BY_ANOTHER_TAB]),
+  );
+  const readOnly = yard.readOnly();
+  yard.sheetSets.add(yard.planId);
+  await yard.settled();
+  const afterOwnEdit = await yard.stored(yard.id);
+
+  expect({ theirs, left, stillShown: elsewhere === yard.id, readOnly, afterOwnEdit }).toMatchObject(
+    {
+      theirs: { opened: true, stored: true, left: true },
+      left: false,
+      stillShown: true,
+      readOnly: false,
+      afterOwnEdit: {
+        plans: {
+          [yard.planId]: [
+            { name: "Main plan" },
+            { name: "Table plan" },
+            { name: SAVED_BY_ANOTHER_TAB },
+            { name: "Sheet 4" },
+          ],
+        },
+      },
+    },
+  );
+}, 120_000);
+
+const RENAMED_DURING_A_FAILED_OPEN = "Renamed during a failed open";
+
+it("shows the world still shown as it's stored after opening another world fails, so a sheet set edit made while the open ran, which wasn't stored, is no longer shown", async () => {
+  const yard = await yardWorldToLeave();
+  const read = yard.repository.read.bind(yard.repository);
+  let unreadable = "";
+  const duringOpen: Array<ReadonlyArray<string>> = [];
+  const damaged = vi.spyOn(yard.repository, "read").mockImplementation(async (id) => {
+    if (id !== unreadable) return read(id);
+    yard.sheetSets.update(yard.planId, yard.sheetId, { name: RENAMED_DURING_A_FAILED_OPEN });
+    duringOpen.push(yard.shown());
+    return {
+      ok: false,
+      issues: [{ path: "manifest.json", message: "the stored world is damaged" }],
+    };
+  });
+
+  const { left, elsewhere } = await yard.leave(({ editor, away }) => {
+    unreadable = away;
+    return editor.openWorld(away);
+  });
+  damaged.mockRestore();
+  await vi.waitFor(() => expect(yard.shown()).toEqual(YARD_SHEETS));
+  const stored = await yard.stored(yard.id);
+
+  expect({ duringOpen, left, stillShown: elsewhere === yard.id, stored }).toMatchObject({
+    duringOpen: [["Main plan", "Table plan", RENAMED_DURING_A_FAILED_OPEN]],
+    left: false,
+    stillShown: true,
+    stored: yard.kept,
+  });
 }, 120_000);
 
 it("re-plans a track drag in flight against the new obstacles when a seat-level import's studs land, and shows it before the pointer moves again", async () => {
