@@ -22,7 +22,7 @@ function planSheetSvg(sheet: PlanSheet): string {
   const document = composer.compose(sheet, { kind: "whole" }, WHOLE_PLAN_SELECTION);
   const [page] = document.pages;
   if (!page || document.pages.length !== 1) throw new Error("a whole sheet is one page");
-  return writer.pageSvg(page, sheet.name);
+  return writer.pageSvg(page, { title: sheet.name });
 }
 
 const ORIGIN_X = -1280;
@@ -80,6 +80,7 @@ const SHEET: PlanSheet = {
   placements: [
     {
       number: 1,
+      name: "my-cottage.ldr at -1000, 900",
       label: "my-cottage.ldr at -1000, 900",
       parts: 13,
       segment: "model",
@@ -95,6 +96,7 @@ const SHEET: PlanSheet = {
     },
     {
       number: 2,
+      name: "Train Track 9V Curve #1",
       label: "Train Track 9V Curve #1",
       parts: 1,
       segment: "track",
@@ -350,6 +352,7 @@ describe("the whole plan sheet", () => {
       placements: [
         {
           number: 1,
+          name: "a stored model at an unreadable pose",
           label: "a stored model at an unreadable pose",
           parts: 4,
           segment: "model",
