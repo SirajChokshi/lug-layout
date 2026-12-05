@@ -36,7 +36,7 @@ const PAST_THE_STAGE_LDU = 300;
 const RAY_HEIGHT_LDU = 10_000;
 const WINDOW_CALLS = 10_000;
 const WARM_WINDOWS = 20;
-const WINDOWS = 5;
+const WINDOWS = 20;
 const NO_LOOK: LookSettings = {
   plastic: false,
   gtao: false,
