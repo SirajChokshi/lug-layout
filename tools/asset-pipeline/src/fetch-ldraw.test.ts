@@ -3,11 +3,16 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import type { OmrErratum, PaletteModel } from "@brr/schema/bundle";
-import { lockDrift, restoreFiles, verifyConnectivity, verifyOmrErrata } from "./fetch-ldraw.ts";
+import type { OmrErratum, Palette, PaletteModel } from "@brr/schema/bundle";
+import {
+  bundleRoots,
+  lockDrift,
+  restoreFiles,
+  verifyConnectivity,
+  verifyOmrErrata,
+} from "./fetch-ldraw.ts";
 import { DOWNLOAD_RETRY, type RetryingFetch } from "./fetch-retry.ts";
 import { auditClosure, bundleClosure, type LdrawFiles } from "./ldraw-closure.ts";
-import { libraryReferences } from "./ldraw/parse.ts";
 
 const SOURCE = {
   kind: "github-mirror",
@@ -131,7 +136,7 @@ function memoryFiles(entries: Readonly<Record<string, string>>): LdrawFiles {
 }
 
 describe("lockDrift", () => {
-  it("names each pin a fresh fetch from the current inputs would add, drop or change in every closure, reaching the library parts inside a user's own embedded part and never the part itself", async () => {
+  it("names each pin a fresh fetch from the current inputs would add, drop or change in every closure, keeping every pin a user's own file reaches, through the library parts inside its embedded part and never the part itself", async () => {
     const library = {
       "LDConfig.ldr": "0 colours\n",
       "parts/3001.dat":
@@ -187,12 +192,21 @@ describe("lockDrift", () => {
       catalog: {},
     };
     const sources = { source: SOURCE, connectivitySource: SOURCE, catalogSources: [] };
+    const palette: Palette = {
+      ...sources,
+      config: ["LDConfig.ldr"],
+      unofficialAllowlist: [],
+      parts: [],
+      omrSource: SOURCE,
+      models: [],
+      audit: [],
+    };
 
     const drift = lockDrift(
       lock,
       sources,
       await bundleClosure(
-        { config: ["LDConfig.ldr"], references: libraryReferences(booth) },
+        bundleRoots(palette, [], [], [], [{ path: "user-files/my-booth.mpd", source: booth }]),
         memoryFiles(library),
         memoryFiles(shadow),
       ),
