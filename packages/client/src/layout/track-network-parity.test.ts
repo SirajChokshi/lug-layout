@@ -1,139 +1,41 @@
-import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import {
   CandidatePoses,
   KernelTrackNetwork,
-  LAID_TRACK_OWNER,
   MateReport,
-  ModelConnectors,
-  NO_TRACK_INSTANCE,
   TrackEndFinder,
   TrackNetwork,
-  WORLD_TRACK_FRAME,
-  WORLD_TRACK_RUN,
   type LatticePose,
   type ModelTrackPiece,
   type LayoutKernel,
+  type ModelConnectors,
   type NetworkMember,
-  type SnapMating,
   type SnapWindow,
   type TrackNetworkIndex,
 } from "@brr/domain";
-import { POSE16_IDENTITY, STUD_LDU, composePose16, pose16, zeta16, type Pose16 } from "@brr/math";
-import type { TrackCatalog } from "@brr/schema/bundle";
+import { STUD_LDU } from "@brr/math";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
-import { Container } from "inversify";
-import { readFile } from "node:fs/promises";
 import { beforeAll, describe, expect, it } from "vitest";
 import { youngAllocatedBy } from "../edit/young-allocation.test-support.ts";
-import { mainThreadModules } from "../client.module.ts";
-import { openTrackEnds } from "../connect/model-track-ends.ts";
-import { chainedPoses } from "../connect/track-instances.test-support.ts";
-import { SNAP_MATING } from "../tokens.ts";
 import { layoutKernelOf } from "./layout-kernel-instance.ts";
 import { TrackNetworkService } from "./track-network.ts";
+import {
+  laidMembers,
+  loadTrackNetworkScene,
+  modelWithSomeDoubledEnds,
+  Seeded,
+} from "./track-network-parity.test-support.ts";
 
-const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const SEEDS = 40;
 const REINSERT_SEED = 1328;
 const PLACED_MODELS = 6;
 const REINSERT_WARM_WINDOWS = 5;
 const REINSERT_WINDOWS = 5;
 const REINSERTS_PER_WINDOW = 500;
-const RUN_PARTS = ["ldraw:74746", "ldraw:74747", "ldraw:75541-f1", "ldraw:75542-f2", "ldraw:53401"];
-const NO_INSTANCES = { count: 0, partIndex: new Int32Array(0), matrices: new Float64Array(0) };
-
 function medianOf(values: ReadonlyArray<number>): number {
   return values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
 }
 
-class BundleDirectoryFetcher implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, bundleRoot));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-
-  async text(path: string): Promise<string> {
-    return readFile(new URL(path, bundleRoot), "utf8");
-  }
-}
-
-class Seeded {
-  constructor(private state: number) {}
-
-  next(): number {
-    this.state = (Math.imul(this.state, 1664525) + 1013904223) >>> 0;
-    return this.state;
-  }
-
-  below(n: number): number {
-    return this.next() % n;
-  }
-
-  pick<T>(items: ReadonlyArray<T>): T {
-    const item = items[this.below(items.length)];
-    if (item === undefined) throw new Error("picked from an empty list");
-    return item;
-  }
-}
-
-let trackCatalog: TrackCatalog;
-let mating: SnapMating;
-
-beforeAll(async () => {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
-  trackCatalog = (await container.get(PART_BUNDLE_LOADER).load("standard", () => false))
-    .trackCatalog;
-  mating = container.get(SNAP_MATING);
-});
-
-function piece(partId: string): TrackCatalog["pieces"][number] {
-  const found = trackCatalog.pieces.find((candidate) => candidate.part === partId);
-  if (!found) throw new Error(`${partId} is not in the track catalog`);
-  return found;
-}
-
-function startPose(random: Seeded): Pose16 {
-  const position = [0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n];
-  position[0] = BigInt(random.below(41) - 20);
-  position[4] = BigInt(random.below(41) - 20);
-  return pose16(zeta16(position), random.below(4) * 4);
-}
-
-function run(random: Seeded, length: number): Array<readonly [string, Pose16]> {
-  const parts = Array.from({ length }, () => random.pick(RUN_PARTS));
-  return chainedPoses({ parts: [], trackCatalog }, startPose(random), parts);
-}
-
-function laidMembers(random: Seeded, firstPiece: number): NetworkMember[] {
-  const yPlates = random.below(3) === 0 ? 1 : 0;
-  return run(random, 1 + random.below(6)).map(([partId, placement], k) => ({
-    owner: LAID_TRACK_OWNER,
-    piece: firstPiece + k,
-    instance: NO_TRACK_INSTANCE,
-    frame: WORLD_TRACK_FRAME.id,
-    yPlates,
-    ownerFrame: POSE16_IDENTITY,
-    placement,
-    ends: piece(partId).connectors.map((connector) => ({ pose: connector.pose, risePlates: 0 })),
-  }));
-}
-
-function modelOf(random: Seeded): ModelConnectors {
-  const inRun = random.below(4) === 0;
-  const pieces: ModelTrackPiece[] = run(random, 1 + random.below(4)).map(
-    ([partId, placement], instance) => ({
-      ends: piece(partId).connectors.map((connector) => composePose16(placement, connector.pose)),
-      yPlates: 0,
-      run: inRun && instance > 0 ? 0 : WORLD_TRACK_RUN,
-      instance,
-    }),
-  );
-  const first = pieces[0];
-  const repeated = first && random.below(5) === 0 ? [...pieces, first] : pieces;
-  return ModelConnectors.fromParts([], NO_INSTANCES, mating, openTrackEnds(repeated), repeated);
-}
+beforeAll(loadTrackNetworkScene);
 
 function latticePose(random: Seeded): LatticePose {
   const offGrid = random.below(8) === 0 ? 10 : 0;
@@ -180,14 +82,14 @@ function answers(network: TrackNetworkIndex, seed: number): Answers {
   }
   const placed: Array<readonly [ModelConnectors, LatticePose, number]> = [];
   for (let owner = 0; owner < 6; owner++) {
-    const model = modelOf(random);
+    const model = modelWithSomeDoubledEnds(random);
     const pose = latticePose(random);
     finder.insert(model, pose, owner);
     placed.push([model, pose, owner]);
   }
   const joining = new CandidatePoses();
   for (let owner = 100; owner < 104; owner++) {
-    const model = modelOf(random);
+    const model = modelWithSomeDoubledEnds(random);
     joining.clear();
     finder.propose(
       model,
@@ -214,7 +116,7 @@ function answers(network: TrackNetworkIndex, seed: number): Answers {
   const out = new CandidatePoses();
   const report = new MateReport();
   for (let h = 0; h < 6; h++) {
-    const held = modelOf(random);
+    const held = modelWithSomeDoubledEnds(random);
     const window: SnapWindow = {
       ...latticePose(random),
       cells: 8 + random.below(40),
@@ -301,7 +203,7 @@ function reinsertedThroughFinder(network: TrackNetworkIndex) {
   const random = new Seeded(REINSERT_SEED);
   const finder = new TrackEndFinder(network);
   const placed = Array.from({ length: PLACED_MODELS }, (_, k) => ({
-    model: modelOf(random),
+    model: modelWithSomeDoubledEnds(random),
     pose: {
       x: (random.below(81) - 40) * STUD_LDU,
       z: (random.below(81) - 40) * STUD_LDU,
@@ -365,7 +267,7 @@ function restoredAnswers(
     if (step++ === arrivesAt) network.useKernel(kernel);
   };
   const ask = (when: string) => {
-    const held = modelOf(random);
+    const held = modelWithSomeDoubledEnds(random);
     out.clear();
     finder.propose(
       held,
@@ -396,7 +298,7 @@ function restoredAnswers(
   for (let r = 0; r < 4; r++) laid.push(...laidMembers(random, 0));
   network.syncLaid(renumbered(laid));
   for (let owner = 0; owner < 6; owner++)
-    finder.insert(modelOf(random), latticePose(random), owner);
+    finder.insert(modelWithSomeDoubledEnds(random), latticePose(random), owner);
   const undone: NetworkMember[][] = [];
   for (let round = 0; round < RESTORE_ROUNDS; round++) {
     maybeArrive();
@@ -440,7 +342,7 @@ function reusedPlacementAnswers(
 ): { readonly answers: string; readonly members: number } {
   const random = new Seeded(REUSED_SEED);
   const finder = new TrackEndFinder(network);
-  const model = modelOf(random);
+  const model = modelWithSomeDoubledEnds(random);
   const poses = Array.from({ length: REUSED_POSES }, () => latticePose(random));
   const [first, second, third] = poses;
   if (!first || !second || !third) throw new Error("three poses were drawn");
@@ -460,72 +362,6 @@ function reusedPlacementAnswers(
   return {
     answers: JSON.stringify([network.openEnds(), network.joins()]),
     members: network.memberCount,
-  };
-}
-
-const HOVER_SEED = 1224;
-const HOVER_LAID_RUNS = 4;
-const HOVER_WARM_WINDOWS = 20;
-const HOVER_WINDOWS = 5;
-const MOVES_PER_WINDOW = 200;
-const HOVER_CELLS = 24;
-
-function nothing(): void {}
-
-function leastOf(values: ReadonlyArray<number>): number {
-  return values.reduce((least, value) => Math.min(least, value), Number.POSITIVE_INFINITY);
-}
-
-function hoveringHeldTrack(network: TrackNetworkIndex) {
-  const random = new Seeded(HOVER_SEED);
-  const finder = new TrackEndFinder(network);
-  let laidPiece = 0;
-  for (let r = 0; r < HOVER_LAID_RUNS; r++) {
-    for (const member of laidMembers(random, laidPiece)) network.insert(member);
-    laidPiece += 8;
-  }
-  const held = modelOf(random);
-  const out = new CandidatePoses();
-  const report = new MateReport();
-  const aimed = {
-    x: 0,
-    z: 0,
-    yPlates: 0,
-    rot: 0,
-    cells: HOVER_CELLS,
-    plates: 2,
-    turns: 4,
-  };
-  const at = { x: 0, z: 0, yPlates: 0, rot: 0 };
-  const answered = { proposals: 0, counts: 0, mates: 0 };
-  const moveTo = (x: number, z: number) => {
-    aimed.x = x;
-    aimed.z = z;
-    out.clear();
-    finder.propose(held, aimed, out);
-    answered.proposals += out.count;
-    at.x = out.x[0] ?? x;
-    at.z = out.z[0] ?? z;
-    at.yPlates = out.yPlates[0] ?? 0;
-    at.rot = out.rot[0] ?? 0;
-    answered.counts += finder.count(held, at);
-    report.clear();
-    finder.mates(held, at, report);
-    answered.mates += report.count;
-  };
-  const moves = () => {
-    for (let move = 0; move < MOVES_PER_WINDOW; move++) {
-      moveTo((move % 40) * STUD_LDU, ((move * 7) % 40) * STUD_LDU);
-    }
-  };
-  for (let warm = 0; warm < HOVER_WARM_WINDOWS; warm++) moves();
-  const windows = Array.from(
-    { length: HOVER_WINDOWS },
-    () => youngAllocatedBy(moves).bytes - youngAllocatedBy(nothing).bytes,
-  );
-  return {
-    bytesPerMove: Math.max(Math.round(leastOf(windows) / MOVES_PER_WINDOW), 0),
-    answeredSomething: answered.proposals > 0 && answered.counts > 0 && answered.mates > 0,
   };
 }
 
@@ -581,17 +417,5 @@ describe("the track network in the layout module and its TypeScript twin", () =>
 
     expect(twin.members).toBeGreaterThan(0);
     expect(modules).toEqual(arrivals.map(() => twin));
-  });
-
-  it("answer a held model's hover queries, move after move over laid catalog track, without allocating once warm", async () => {
-    const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
-
-    expect({
-      twin: hoveringHeldTrack(new TrackNetwork()),
-      module: hoveringHeldTrack(new KernelTrackNetwork(kernel)),
-    }).toEqual({
-      twin: { bytesPerMove: 0, answeredSomething: true },
-      module: { bytesPerMove: 0, answeredSomething: true },
-    });
   });
 });

@@ -4,10 +4,13 @@ import {
   EditorPage,
   TRACK_ITEM,
   chooseShellMode,
+  closeDrawers,
   curveFarthestFrom,
   isCurve,
   nearestLattice,
   routeMiddle,
+  showDrawer,
+  type DrawerToggle,
 } from "./editor-page.ts";
 
 const MY_WAGONS = fileURLToPath(
@@ -27,6 +30,21 @@ const VIEWPORTS = [
   { width: 1280, height: 800 },
   { width: 1440, height: 900 },
 ] as const;
+
+const PHONE_VIEWPORTS = [
+  { width: 393, height: 852 },
+  { width: 852, height: 393 },
+  { width: 412, height: 915 },
+  { width: 915, height: 412 },
+] as const;
+
+interface PhoneDrawer {
+  readonly toggle: DrawerToggle;
+  readonly name: string;
+}
+
+const LIBRARY_DRAWER: PhoneDrawer = { toggle: "toggle-library", name: "the library drawer" };
+const SIDE_DRAWER: PhoneDrawer = { toggle: "toggle-side-drawer", name: "the side panel drawer" };
 
 const TARGETS = [
   "button",
@@ -86,30 +104,48 @@ function countTargets({
   return { total, small };
 }
 
-async function smallTargetsAtEveryViewport(page: Page, scope: string): Promise<string[]> {
+async function smallTargetsShown(page: Page, where: string): Promise<string[]> {
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  const { total, small } = await page.evaluate(countTargets, {
+    selector: TARGETS,
+    minPx: MIN_TARGET_PX,
+    probes: TAP_PROBES,
+  });
+  expect(total, `${where} shows targets`).toBeGreaterThan(0);
+  return small.map((target) => `${where}: ${target}`);
+}
+
+async function smallTargetsAtEveryViewport(
+  page: Page,
+  scope: string,
+  drawers: ReadonlyArray<PhoneDrawer>,
+): Promise<string[]> {
   const found: string[] = [];
+  for (const viewport of PHONE_VIEWPORTS) {
+    await page.setViewportSize(viewport);
+    await expect(page.locator(".editor")).toHaveAttribute("data-layout", "narrow");
+    const at = `${scope} at ${viewport.width}×${viewport.height}`;
+    found.push(...(await smallTargetsShown(page, at)));
+    for (const drawer of drawers) {
+      await showDrawer(page, drawer.toggle);
+      found.push(...(await smallTargetsShown(page, `${at} with ${drawer.name} open`)));
+      await closeDrawers(page);
+    }
+  }
   for (const viewport of VIEWPORTS) {
     await page.setViewportSize(viewport);
-    await page.evaluate(
-      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    found.push(
+      ...(await smallTargetsShown(page, `${scope} at ${viewport.width}×${viewport.height}`)),
     );
-    const { total, small } = await page.evaluate(countTargets, {
-      selector: TARGETS,
-      minPx: MIN_TARGET_PX,
-      probes: TAP_PROBES,
-    });
-    expect(total, `${scope} at ${viewport.width}×${viewport.height} shows targets`).toBeGreaterThan(
-      0,
-    );
-    for (const target of small)
-      found.push(`${scope} at ${viewport.width}×${viewport.height}: ${target}`);
   }
   return found;
 }
 
 test.use({ hasTouch: true });
 
-test("on a coarse pointer every tap target a tap can reach is at least 24 px across in Build, Plan and Play, with a user's own train and a switch lever on a hand-drawn oval", async ({
+test("on a coarse pointer every tap target a tap can reach is at least 24 px across in Build, Plan and Play, at desktop and phone sizes with each phone drawer open in turn, with a user's own train and a switch lever on a hand-drawn oval", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -138,17 +174,17 @@ test("on a coarse pointer every tap target a tap can reach is at least 24 px acr
   expect(await editor.trainsOnRails()).toBe(1);
   await expect(page.locator(".hotbar-pin")).not.toHaveCount(0);
 
-  const small = await smallTargetsAtEveryViewport(page, "Build");
+  const small = await smallTargetsAtEveryViewport(page, "Build", [LIBRARY_DRAWER, SIDE_DRAWER]);
 
   await chooseShellMode(page, "plan");
   await page.locator('[data-action="new-plan"]').click();
   await expect(page.locator(".plan-panel")).toHaveAttribute("data-active-plan", /.+/u);
-  small.push(...(await smallTargetsAtEveryViewport(page, "Plan")));
+  small.push(...(await smallTargetsAtEveryViewport(page, "Plan", [LIBRARY_DRAWER, SIDE_DRAWER])));
 
   await chooseShellMode(page, "play");
-  await editor.startPlay();
+  await expect(page.locator("section.play-panel")).toHaveAttribute("data-play-status", "running");
   await expect(page.locator(".switch-lever")).toHaveCount(1);
-  small.push(...(await smallTargetsAtEveryViewport(page, "Play")));
+  small.push(...(await smallTargetsAtEveryViewport(page, "Play", [SIDE_DRAWER])));
 
   expect(small).toEqual([]);
 });

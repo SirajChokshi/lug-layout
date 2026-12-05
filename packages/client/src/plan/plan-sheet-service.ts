@@ -12,6 +12,7 @@ import {
 import type { EventRecordV2 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
 import type { IBomSource } from "../bom/bom-service.ts";
+import type { NextTask } from "../sheets/next-task.ts";
 import { pdfPageProblems } from "../sheets/pdf-sheet-writer.ts";
 import { ringsBounds } from "../sheets/plan-drawing.ts";
 import type { ISheetComposer } from "../sheets/sheet-composer.ts";
@@ -23,6 +24,7 @@ import {
   type SheetDocument,
   type SheetFile,
   type SheetFormat,
+  type SheetPage,
   type SheetRequest,
 } from "../sheets/sheet-document.ts";
 import { WHOLE_PLAN_SELECTION } from "../sheets/sheet-sets.ts";
@@ -30,6 +32,7 @@ import type { ISvgSheetWriter } from "../sheets/svg-sheet-writer.ts";
 import type { IEventDetails } from "../event/event-details.ts";
 import {
   EVENT_DETAILS,
+  NEXT_TASK,
   PDF_SHEET_WRITER,
   PLAN_SERVICE,
   PNG_SHEET_WRITER,
@@ -44,6 +47,7 @@ import type {
   SheetPlacement,
   SheetVerdict,
 } from "./plan-sheet.ts";
+import { placementNumbers } from "./placement-numbers.ts";
 import type { IPlanService, PlanPlacementsView, PlanRowSegment } from "./plan-service.ts";
 import { buildableAsPlanned, issueTally, UNCHECKED_PLAN_RULES } from "./plan-verdict.ts";
 
@@ -51,6 +55,7 @@ export interface PlanSheetShapes {
   partsOf(segment: PlanRowSegment, source: number): number;
   roadwayOf(model: number): ReadonlyArray<LduRect>;
   trackOutlineOf(piece: number): ReadonlyArray<OutlineRing>;
+  trackRuns(pieces: ReadonlyArray<number>): Int32Array;
   readonly crossingRamps: ReadonlyArray<ReadonlyArray<OutlineRing>>;
 }
 
@@ -142,13 +147,22 @@ export class PlanSheetService implements IPlanSheetService {
     @inject(PDF_SHEET_WRITER) private readonly pdf: ISheetWriter,
     @inject(PNG_SHEET_WRITER) private readonly png: ISheetWriter,
     @inject(EVENT_DETAILS) private readonly events: IEventDetails,
+    @inject(NEXT_TASK) private readonly nextTask: NextTask,
   ) {}
 
   printable(source: IPlanSheetSource, planId: string): string {
     const sheet = this.sheetOf(source, planId);
-    const [page] = this.composer.compose(sheet, { kind: "whole" }, WHOLE_PLAN_SELECTION).pages;
+    const { pages, description } = this.composer.compose(
+      sheet,
+      { kind: "whole" },
+      WHOLE_PLAN_SELECTION,
+    );
+    const [page] = pages;
     if (!page) throw new Error("a whole sheet has one page");
-    return this.svg.pageSvg(page, sheet.name);
+    return this.svg.pageSvg(page, {
+      title: sheet.name,
+      ...(description === undefined ? {} : { description }),
+    });
   }
 
   async download(
@@ -157,10 +171,13 @@ export class PlanSheetService implements IPlanSheetService {
     request: SheetRequest,
   ): Promise<SheetDownload> {
     const sheet = this.sheetOf(source, planId);
+    await this.nextTask();
     const layout = this.composer.resolved(sheet, request.layout, request.selection);
+    await this.nextTask();
     const document = this.composer.compose(sheet, layout, request.selection);
     const refused = request.format === "pdf" ? pdfPageProblems(document.pages, null) : [];
     if (refused.length > 0) return { ok: false, refused };
+    await this.nextTask();
     const base = sheetFileBase(source.worldName(), sheet.name, request.selection.name, layout);
     return { ok: true, file: await this.writer(request.format).write(document, base) };
   }
@@ -172,10 +189,14 @@ export class PlanSheetService implements IPlanSheetService {
     format: SheetFormat,
   ): Promise<SheetDownload> {
     const sheet = this.sheetOf(source, planId);
-    const composed = requests.map((request) => ({
-      request,
-      pages: this.composer.compose(sheet, request.layout, request.selection).pages,
-    }));
+    const composed: { readonly request: SheetRequest; readonly pages: readonly SheetPage[] }[] = [];
+    for (const request of requests) {
+      await this.nextTask();
+      composed.push({
+        request,
+        pages: this.composer.compose(sheet, request.layout, request.selection).pages,
+      });
+    }
     const refused =
       format === "pdf"
         ? composed.flatMap(({ request, pages }) =>
@@ -183,6 +204,7 @@ export class PlanSheetService implements IPlanSheetService {
           )
         : [];
     if (refused.length > 0) return { ok: false, refused };
+    await this.nextTask();
     const document: SheetDocument = {
       title: sheet.name,
       pages: composed.flatMap(({ request, pages }) =>
@@ -226,12 +248,35 @@ export class PlanSheetService implements IPlanSheetService {
     const rows = plans.placements();
     const placements: SheetPlacement[] = [];
     const roadway: LduRect[] = [];
+    const listed: number[] = [];
     for (let row = rows.first(); row !== NO_ROW; row = rows.next(row)) {
-      if (!plans.contains(planId, row)) continue;
+      if (plans.contains(planId, row)) listed.push(row);
+    }
+    const listedTrack = listed.filter((row) => rows.segmentOf(row) === "track");
+    const runs = shapes.trackRuns(listedTrack.map((row) => rows.sourceOf(row)));
+    const runOfRow = new Map(listedTrack.map((row, i) => [row, runs[i] ?? i]));
+    const numbers = placementNumbers(
+      listed.map((row) => {
+        const segment = rows.segmentOf(row);
+        return {
+          segment,
+          name: rows.nameOf(row),
+          run: runOfRow.get(row) ?? NO_ROW,
+          box: {
+            minX: rows.minX(row),
+            minZ: rows.minZ(row),
+            maxX: rows.maxX(row),
+            maxZ: rows.maxZ(row),
+          },
+        };
+      }),
+    );
+    listed.forEach((row, i) => {
       const segment = rows.segmentOf(row);
       const id = rows.sourceOf(row);
       placements.push({
-        number: placements.length + 1,
+        number: numbers[i] ?? i + 1,
+        name: rows.nameOf(row),
         label: rows.labelOf(row),
         parts: shapes.partsOf(segment, id),
         segment,
@@ -239,7 +284,7 @@ export class PlanSheetService implements IPlanSheetService {
         flagged: flagged.has(placementKeyText(rows.keyOf(row))),
       });
       if (segment === "model") roadway.push(...shapes.roadwayOf(id));
-    }
+    });
     return {
       name: region.name,
       event: sheetEvent(this.events.event()),

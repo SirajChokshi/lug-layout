@@ -138,6 +138,9 @@ class Backend implements ISceneBackend {
     out[4] = -1;
     out[5] = 0;
   }
+  rayThroughNdc(_ndc: Float64Array, out: Float64Array): void {
+    this.rayThrough(0, 0, out);
+  }
   setView(): void {}
   resize(): void {}
   renderFrame(): void {}

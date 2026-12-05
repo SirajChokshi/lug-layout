@@ -60,6 +60,7 @@ export class TrackNetworkService implements ITrackNetwork {
   private index: TrackNetworkIndex = new TrackNetwork();
   private journal: Journal | null = { members: [], words: [] };
   private kernelled = false;
+  private held: ReadonlyArray<NetworkHeldEnd> = [];
   private laid = 0;
   private readonly laidListeners: Array<() => void> = [];
   private laidSynced: ReadonlyArray<NetworkMember> = [];
@@ -153,8 +154,19 @@ export class TrackNetworkService implements ITrackNetwork {
   }
 
   insert(member: NetworkMember): void {
+    const index = this.index;
+    if (index instanceof KernelTrackNetwork && !index.accepts(member)) this.leaveKernel(index);
     this.index.insert(member);
     if (this.journal) this.journaled(JOURNAL_INSERT, member, 0, 0);
+  }
+
+  private leaveKernel(kernel: KernelTrackNetwork): void {
+    const twin = new TrackNetwork();
+    for (const member of kernel.liveMembers()) twin.insert(member);
+    twin.hold(this.held);
+    kernel.clear();
+    this.index = twin;
+    this.kernelled = false;
   }
 
   remove(owner: number, piece: number): void {
@@ -170,6 +182,7 @@ export class TrackNetworkService implements ITrackNetwork {
   }
 
   hold(ends: ReadonlyArray<NetworkHeldEnd>): void {
+    this.held = ends;
     this.index.hold(ends);
   }
 

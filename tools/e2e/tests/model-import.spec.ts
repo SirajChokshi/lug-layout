@@ -1,9 +1,11 @@
 import { PLATE_LDU } from "@brr/math";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, byPosition } from "./editor-page.ts";
+import { EditorPage, byPosition, type LatticePoint } from "./editor-page.ts";
 
 const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
+const BASEPLATE = "ldraw:3811@2";
+const ORIGIN: LatticePoint = { x: 0, z: 0 };
 const APP_COMPILER = /^\/assets\/brick-compile-[\w-]+\.wasm$/u;
 const APP_WASM_MODULE = /^\/assets\/[\w-]+-[\w-]+\.wasm$/u;
 const BUNDLE_PATH = /^\/bundle\//u;
@@ -82,6 +84,48 @@ function farLayout(): string {
     `1 16 ${FAR_BASEPLATE_X + AUTHORING_DUST_LDU} 0 160 1 0 0 0 1 0 0 0 1 74746.dat`,
     "",
   ].join("\n");
+}
+
+function offLatticeFile(): string {
+  return [
+    "0 Bricks a hair off the lattice",
+    "0 Name: off-lattice.ldr",
+    "0 Author: lug-layout import pass (generated)",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 4 40.0004 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 4 80.003 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 4 0 -24.004 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    "",
+  ].join("\r\n");
+}
+
+function bricksFile(name: string, title: string, bricks: ReadonlyArray<string>): string {
+  return [
+    `0 ${title}`,
+    `0 Name: ${name}`,
+    "0 Author: lug-layout off-lattice probe (generated)",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    ...bricks.map((at) => `1 4 ${at} 1 0 0 0 1 0 0 0 1 3001.dat`),
+    "",
+  ].join("\r\n");
+}
+
+const EXACT_BRICKS = ["0 0 0", "40 0 0", "80 0 0"];
+const LOW_BRICK = "0 0.004 40";
+
+async function settledHoverOver(editor: EditorPage, item: string, at: LatticePoint) {
+  await editor.hoverPlacementAt(item, at);
+  const { yPlates, placement } = await editor.hoverIn("assist");
+  return { yPlates, accepted: placement?.accepted, joints: placement?.joints };
+}
+
+async function openImportReport(page: Page, file: string): Promise<Locator> {
+  const menu = page.locator(".world-menu");
+  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
+  const report = page.locator(`.model-import[data-file="${file}"] .model-import-report`);
+  await report.locator("> summary").click();
+  return report;
 }
 
 test("a custom model file imported through the UI says so in a toast that goes by itself without opening the World card, is placed, and comes back with the world after a reload", async ({
@@ -205,6 +249,35 @@ test("a custom model's Import report keeps what a builder reads, its authors, li
   await expect(stats).toContainText("custom-module.ldr");
 });
 
+test("a user's file with bricks 0.0004, 0.003 and 0.004 LDU off the lattice lists the two beyond the identification residual in its Import report once under their part, with the count, and their own coordinates behind it", async ({
+  page,
+}) => {
+  const file = test.info().outputPath("off-lattice.ldr");
+  await writeFile(file, offLatticeFile());
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+
+  const imported = await editor.importModel(file);
+  expect(imported.status, imported.text).toBe("placeable");
+  const menu = page.locator(".world-menu");
+  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
+  const report = page.locator('.model-import[data-file="off-lattice.ldr"] .model-import-report');
+  await report.locator("> summary").click();
+  const offLattice = report.locator('[data-kind="offLattice"]');
+  const brick = offLattice.locator("details");
+
+  await expect(offLattice.locator("dt")).toHaveText("Off the lattice");
+  await expect(offLattice.locator("dd")).toContainText("2 parts, left where the file puts them");
+  await expect(brick.locator("> summary")).toHaveText(["3001 × 2"]);
+  await expect(brick.locator("> div")).toHaveCount(2);
+  await expect(brick.locator("> div").first()).toBeHidden();
+  await brick.locator("> summary").click();
+  await expect(brick.locator("> div")).toHaveText(["80.003, 0, 0", "0, -24.004, 0"]);
+  await expect(report.locator("dt", { hasText: "Instances drawn" }).locator("+ dd")).toHaveText(
+    "4 of 4",
+  );
+});
+
 test("a custom model with a brick in a colour it was never produced in is still placed, and its Import report names that part and colour as never produced", async ({
   page,
 }) => {
@@ -230,6 +303,64 @@ test("a custom model with a brick in a colour it was never produced in is still 
       `[data-kind="neverProduced"][data-part="ldraw:3001"][data-color="${GLOW_IN_DARK_OPAQUE}"]`,
     ),
   ).toBeVisible();
+});
+
+test("a user's file whose lowest brick sits 0.004 LDU low rests by the grid offset most of what it stands on shares, so its three exact bricks join a baseplate as they do alone, and the low brick is reported off the lattice", async ({
+  page,
+}) => {
+  const alone = test.info().outputPath("exact-three.ldr");
+  const probe = test.info().outputPath("lowest-off.ldr");
+  await writeFile(alone, bricksFile("exact-three.ldr", "Three exact bricks", EXACT_BRICKS));
+  await writeFile(
+    probe,
+    bricksFile("lowest-off.ldr", "Lowest brick a hair low", [...EXACT_BRICKS, LOW_BRICK]),
+  );
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const exact = await editor.importModel(alone);
+  const lowest = await editor.importModel(probe);
+  expect([exact.status, lowest.status]).toEqual(["placeable", "placeable"]);
+  await editor.zoom(400);
+  await editor.placeAt(BASEPLATE, ORIGIN);
+  await editor.escape();
+
+  const exactAlone = await settledHoverOver(editor, exact.item, ORIGIN);
+  const withTheLowBrick = await settledHoverOver(editor, lowest.item, ORIGIN);
+  await editor.escape();
+  expect(exactAlone).toEqual({ yPlates: 0, accepted: true, joints: expect.any(Number) });
+  expect(exactAlone.joints).toBeGreaterThan(0);
+  expect(withTheLowBrick).toEqual(exactAlone);
+
+  const report = await openImportReport(page, "lowest-off.ldr");
+  const offLattice = report.locator('[data-kind="offLattice"] details');
+  await expect(report.locator('[data-kind="restTie"]')).toHaveCount(0);
+  await expect(offLattice.locator("> summary")).toHaveText(["3001 × 1"]);
+  await offLattice.locator("> summary").click();
+  await expect(offLattice.locator("> div")).toHaveText(["0, 0.004, 40"]);
+});
+
+test("a user's file whose footing splits evenly between two offsets from the 1/16 LDU grid rests as the file puts it, on its lowest brick, and says so in its Import report", async ({
+  page,
+}) => {
+  const file = test.info().outputPath("tied-bricks.ldr");
+  await writeFile(
+    file,
+    bricksFile("tied-bricks.ldr", "One exact brick, one a hair low", ["0 0 0", LOW_BRICK]),
+  );
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+
+  const imported = await editor.importModel(file);
+  expect(imported.status, imported.text).toBe("placeable");
+  const report = await openImportReport(page, "tied-bricks.ldr");
+  const offLattice = report.locator('[data-kind="offLattice"] details');
+
+  await expect(report.locator('[data-kind="restTie"] dd')).toHaveText(
+    "Tie: what it stands on splits between 2 offsets from the 1/16 LDU grid, 8 studs each; it rests where the file puts it",
+  );
+  await expect(offLattice.locator("> summary")).toHaveText(["3001 × 1"]);
+  await offLattice.locator("> summary").click();
+  await expect(offLattice.locator("> div")).toHaveText(["0, 0, 0"]);
 });
 
 test("a layout exported layer by layer, imported as a layout, is held as one placement per layer, lands where the file puts each layer, and leaves out a layer that draws nothing", async ({
