@@ -20,6 +20,10 @@ const QUIET_WINDOW = { young: 0, old: 0, collections: 0 };
 const TIMEOUT_MS = 60_000;
 const NO_PLACED = { models: () => [], version: 0 };
 
+function collectSetupGarbage(): void {
+  globalThis.gc?.();
+}
+
 async function withdrawingWorld(laid: number, engine: "twin" | "module") {
   const container = new Container();
   container.load(
@@ -64,6 +68,7 @@ async function withdrawingWorld(laid: number, engine: "twin" | "module") {
     for (let call = 0; call < CALLS_PER_WINDOW; call++) withdraw();
     return { members, withdrawnEveryCall: withdrawnEveryCall && network.memberCount === members };
   }
+  collectSetupGarbage();
   const windows = allocationWindows(withdraw, {
     windowCalls: CALLS_PER_WINDOW,
     warmWindows: WARM_WINDOWS,
