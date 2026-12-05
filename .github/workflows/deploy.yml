@@ -1,0 +1,51 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build the app here and deploy it to Vercel prebuilt
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ENVIRONMENT: ${{ github.ref == 'refs/heads/main' && 'production' || 'preview' }}
+    steps:
+      - name: Report a missing Vercel token
+        if: env.VERCEL_TOKEN == ''
+        run: |
+          echo "::error::Not deployed: the production environment has no VERCEL_TOKEN secret, and Vercel builds nothing from git. Add it and run this workflow again; see docs/part-bundle.md."
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: 1.100.0
+          targets: wasm32-wasip1, wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: npm install --global vercel@68.6.0
+      - name: Pull the project's settings and environment variables
+        run: vercel pull --yes --environment="$VERCEL_ENVIRONMENT" --project brick-railroad --scope siraj
+      - name: Build with them as Vercel would, running vercel-build.sh
+        run: vercel build --environment="$VERCEL_ENVIRONMENT"
+      - name: Upload the build output, so Vercel builds nothing
+        run: |
+          url=$(vercel deploy --prebuilt --environment="$VERCEL_ENVIRONMENT")
+          echo "Deployed $GITHUB_SHA to $VERCEL_ENVIRONMENT: $url" >> "$GITHUB_STEP_SUMMARY"
