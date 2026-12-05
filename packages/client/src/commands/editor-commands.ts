@@ -74,7 +74,18 @@ export type ShellCommandId = "show-shortcuts" | "open-palette" | "show-layers" |
 
 export type PlayCommandId = "play" | "throttle-up" | "throttle-down" | "stop-train" | "rerail";
 
-export type CommandId = EditorActionId | ShellCommandId | PlayCommandId | "pick-slot";
+export type ShowcaseCommandId =
+  | "toggle-showcase"
+  | "leave-showcase"
+  | "save-picture"
+  | "save-picture-2x";
+
+export type CommandId =
+  | EditorActionId
+  | ShellCommandId
+  | PlayCommandId
+  | ShowcaseCommandId
+  | "pick-slot";
 
 export type CommandGroup = "Tools" | "Edit" | "View" | "Play" | "Help";
 
@@ -517,6 +528,36 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keywords: "toggle grid ground table floor studs lines guides",
   },
   {
+    id: "toggle-showcase",
+    title: "Showcase view",
+    group: "View",
+    keys: [{ key: "h" }],
+    keywords:
+      "show off present display clean photo picture screenshot hide panels overlays interface full canvas",
+  },
+  {
+    id: "leave-showcase",
+    title: "Leave the showcase view",
+    group: "View",
+    keys: [{ key: "Escape" }],
+    keywords: "exit back editor panels showcase",
+  },
+  {
+    id: "save-picture",
+    title: "Save picture",
+    group: "View",
+    keys: [],
+    keywords: "screenshot photo image png export snapshot share forum camera render",
+  },
+  {
+    id: "save-picture-2x",
+    title: "Save picture at 2×",
+    group: "View",
+    keys: [],
+    keywords:
+      "screenshot photo image png export snapshot share forum camera render large high resolution double",
+  },
+  {
     id: "toggle-placement-mode",
     title: "Precise placement",
     group: "Edit",
@@ -674,6 +715,15 @@ export function isHotbarCommand(id: CommandId): id is "pick-slot" {
   return id === "pick-slot";
 }
 
+export function isShowcaseCommand(id: CommandId): id is ShowcaseCommandId {
+  return (
+    id === "toggle-showcase" ||
+    id === "leave-showcase" ||
+    id === "save-picture" ||
+    id === "save-picture-2x"
+  );
+}
+
 export function commandActive(id: CommandId, snapshot: EditorSnapshot): boolean {
   if (id === "select-tool") return snapshot.mode === "select";
   if (id === "draw-track") return snapshot.mode === "track";
@@ -722,8 +772,70 @@ const TOOL_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
 
 export function runsDuringPlay(id: CommandId): boolean {
   return (
-    isShellCommand(id) || isPlayCommand(id) || CAMERA_COMMANDS.has(id) || TOOL_COMMANDS.has(id)
+    isShellCommand(id) ||
+    isPlayCommand(id) ||
+    isShowcaseCommand(id) ||
+    CAMERA_COMMANDS.has(id) ||
+    TOOL_COMMANDS.has(id)
   );
+}
+
+const SHOWCASE_VIEW_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
+  "focus",
+  "fit-all",
+  "toggle-plan-view",
+  "cycle-tier",
+  "measure-frames",
+  "centre",
+  "pan-left",
+  "pan-right",
+  "pan-forward",
+  "pan-back",
+  "orbit-left",
+  "orbit-right",
+  "tilt-down",
+  "tilt-up",
+  "zoom-in",
+  "zoom-out",
+]);
+
+const CLOSES_OVERLAY: ReadonlySet<CommandId> = new Set<CommandId>([
+  "select-tool",
+  "cancel",
+  "leave-showcase",
+]);
+
+export function closesOverlay(id: CommandId): boolean {
+  return CLOSES_OVERLAY.has(id);
+}
+
+export function runsDuringShowcase(id: CommandId): boolean {
+  return (
+    isShowcaseCommand(id) ||
+    isShellCommand(id) ||
+    isPlayCommand(id) ||
+    SHOWCASE_VIEW_COMMANDS.has(id)
+  );
+}
+
+function showcaseCommandEnabled(
+  id: ShowcaseCommandId,
+  snapshot: EditorSnapshot,
+  showcase: boolean,
+): boolean {
+  switch (id) {
+    case "toggle-showcase":
+      return showcase || snapshot.status === "ready";
+    case "leave-showcase":
+      return showcase;
+    case "save-picture":
+    case "save-picture-2x":
+      return snapshot.status === "ready";
+    default: {
+      const unhandled: never = id;
+      throw new Error(`unhandled showcase command ${String(unhandled)}`);
+    }
+  }
 }
 
 export function playCommandEnabled(id: PlayCommandId, play: PlaySnapshot | undefined): boolean {
@@ -782,7 +894,10 @@ export function commandEnabled(
   id: CommandId,
   snapshot: EditorSnapshot,
   play?: PlaySnapshot,
+  showcase = false,
 ): boolean {
+  if (showcase && !runsDuringShowcase(id)) return false;
+  if (isShowcaseCommand(id)) return showcaseCommandEnabled(id, snapshot, showcase);
   if (isShellCommand(id)) {
     const mode = shellModeCommand(id);
     return mode === null || shellModeOffered(mode, play);
@@ -1076,7 +1191,7 @@ export function runEditorAction(
       return;
     case "centre": {
       const hover = editor.snapshot().hover;
-      if (hover) camera.lookAt(hover.x, hover.z, true);
+      if (hover) camera.goTo(hover.x, hover.z, true);
       return;
     }
     case "pan-left":

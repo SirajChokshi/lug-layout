@@ -3,6 +3,7 @@ import {
   commandEnabled,
   isPlayCommand,
   isShellCommand,
+  isShowcaseCommand,
   pickPlacement,
   runEditorAction,
   runPlayAction,
@@ -20,6 +21,7 @@ import {
   type ItemResult,
   type PlacedResult,
   type ShellCommandId,
+  type ShowcaseCommandId,
   YOUR_MODELS,
 } from "@brr/client";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
@@ -36,8 +38,10 @@ interface CommandPaletteProps {
   readonly search: ICommandPaletteSearch;
   readonly placer: ILibraryPartPlacer;
   readonly snapshot: EditorSnapshot;
+  readonly showcaseOn: boolean;
   readonly onClose: () => void;
   readonly onShellCommand: (id: ShellCommandId) => void;
+  readonly onShowcaseCommand: (id: ShowcaseCommandId) => void;
 }
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -161,9 +165,11 @@ function PlacedRow({ result }: { readonly result: PlacedResult }) {
 function ResultRow({
   result,
   snapshot,
+  showcaseOn,
 }: {
   readonly result: PaletteResult;
   readonly snapshot: EditorSnapshot;
+  readonly showcaseOn: boolean;
 }) {
   switch (result.kind) {
     case "item":
@@ -173,7 +179,7 @@ function ResultRow({
     case "placed":
       return <PlacedRow result={result} />;
     case "command":
-      return <CommandRow result={result} snapshot={snapshot} />;
+      return <CommandRow result={result} snapshot={snapshot} showcaseOn={showcaseOn} />;
     default: {
       const unhandled: never = result;
       throw new Error(`unhandled palette result ${String(unhandled)}`);
@@ -184,12 +190,14 @@ function ResultRow({
 function CommandRow({
   result,
   snapshot,
+  showcaseOn,
 }: {
   readonly result: Extract<PaletteResult, { kind: "command" }>;
   readonly snapshot: EditorSnapshot;
+  readonly showcaseOn: boolean;
 }) {
   const { spec, enabled } = result;
-  const on = commandActive(spec.id, snapshot);
+  const on = spec.id === "toggle-showcase" ? showcaseOn : commandActive(spec.id, snapshot);
   return (
     <>
       <span className="cmdk-glyph" aria-hidden="true">
@@ -217,8 +225,10 @@ export function CommandPalette({
   search,
   placer,
   snapshot,
+  showcaseOn,
   onClose,
   onShellCommand,
+  onShowcaseCommand,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
@@ -226,8 +236,8 @@ export function CommandPalette({
   const playSnapshot = usePlaySnapshot(play);
   const { find } = useCommandPaletteSnapshot(search);
   const results = useMemo(
-    () => find(query, (id) => commandEnabled(id, snapshot, playSnapshot)),
-    [find, query, snapshot, playSnapshot],
+    () => find(query, (id) => commandEnabled(id, snapshot, playSnapshot, showcaseOn)),
+    [find, query, snapshot, playSnapshot, showcaseOn],
   );
   const active = Math.min(cursor, Math.max(results.length - 1, 0));
 
@@ -240,6 +250,7 @@ export function CommandPalette({
   const run = (result: PaletteResult | undefined, eventTimeMs: number): void => {
     if (!result) return;
     if (result.kind === "item") {
+      if (showcaseOn) onShowcaseCommand("leave-showcase");
       editor.chooseItem(result.item.id);
       onClose();
       return;
@@ -263,7 +274,8 @@ export function CommandPalette({
       return;
     }
     onClose();
-    if (isPlayCommand(id)) runPlayAction(play, id);
+    if (isShowcaseCommand(id)) onShowcaseCommand(id);
+    else if (isPlayCommand(id)) runPlayAction(play, id);
     else runEditorAction(editor, camera, id, eventTimeMs);
   };
 
@@ -330,7 +342,7 @@ export function CommandPalette({
               onPointerMove={() => index !== active && setCursor(index)}
               onClick={(event) => run(result, event.timeStamp)}
             >
-              <ResultRow result={result} snapshot={snapshot} />
+              <ResultRow result={result} snapshot={snapshot} showcaseOn={showcaseOn} />
             </li>
           ))}
           {results.length === 0 && <li className="cmdk-empty">Nothing matches “{query}”.</li>}

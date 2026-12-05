@@ -31,8 +31,8 @@ function ImportOwnFile({
 }) {
   const input = useRef<HTMLInputElement>(null);
   return (
-    <p className="palette-hint" data-omr-unmodelled>
-      No LDraw model of this set yet.{" "}
+    <p className="palette-omr-unmodelled" data-omr-unmodelled>
+      No LDraw model yet
       <button type="button" disabled={disabled} onClick={() => input.current?.click()}>
         Import your own file
       </button>
