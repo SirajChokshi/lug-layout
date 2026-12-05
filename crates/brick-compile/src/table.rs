@@ -354,8 +354,9 @@ mod tests {
 
     use super::*;
     use crate::connect::{FaceSection, SnapShape, CAP_FAR, ROUND};
-    use crate::flatten::{Flattener, Library};
+    use crate::flatten::Flattener;
     use crate::lattice::AxisPose;
+    use crate::library::Library;
     use crate::Lod;
 
     struct Files(HashMap<String, String>);
