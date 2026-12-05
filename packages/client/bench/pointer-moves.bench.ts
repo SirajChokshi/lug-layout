@@ -10,6 +10,7 @@ import {
   type RebaseEvent,
 } from "@brr/render";
 import { INDEXED_DB } from "@brr/storage";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
 import { readdirSync } from "node:fs";
@@ -30,6 +31,10 @@ const TRACK_ITEM = "track:ldraw:74746";
 const ROAD_PLATE = "ldraw:44336p04@72";
 const ROAD_TILES = [2, 3, 4, 5];
 const SWITCH_PIECE = /^track-piece:ldraw:7554[12]-/u;
+const CURVE_PIECE = "track-piece:ldraw:74747";
+const CURVE_END_HEADING = 1;
+const SNAP_X = 9600;
+const SNAP_Z = 9600;
 const RAY_HEIGHT_LDU = 10_000;
 const TILE_LDU = 640;
 const RUN_SPACING_LDU = 640;
@@ -230,7 +235,13 @@ Reflect.set(globalThis, "requestAnimationFrame", (callback: FrameRequestCallback
 });
 const smart = flag("--smart") !== "off";
 const container = new Container();
-container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+container.load(
+  ...mainThreadModules({
+    bundleBaseUrl: "unused",
+    disclaimer: "unused",
+    engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null },
+  }),
+);
 container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
 if (fixture) {
   container.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
@@ -241,6 +252,10 @@ container.rebind(SCENE_BACKEND).toConstantValue(backend);
 const editor: IEditor = container.get(EDITOR);
 const canvas = { clientWidth: 640, clientHeight: 480, dataset: {} } as unknown as HTMLCanvasElement;
 await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+while (editor.snapshot().engine.layout.state === "loading") {
+  await new Promise((resolve) => setTimeout(resolve, LOAD_WAIT_MS));
+}
+if (editor.snapshot().engine.layout.state !== "loaded") throw new Error("no layout module");
 editor.setSmartTrack(smart);
 async function openStarter(id: string): Promise<void> {
   const starters = container.get(STARTER_WORLDS);
@@ -414,6 +429,19 @@ async function moves(): Promise<(i: number) => void> {
       editor.chooseItem(switchItem());
       return (i) => {
         aimAt(-2560 + (i % 17) * 23.7, -2560 + (i % 11) * 31.3);
+        editor.pointerMove(0, 0);
+      };
+    }
+    case "held-snap": {
+      editor.chooseItem(CURVE_PIECE);
+      aimAt(SNAP_X, SNAP_Z);
+      editor.pointerMove(0, 0);
+      editor.click(0, 0, 1);
+      const end = editor.dump().trackEnds.find((open) => open.heading === CURVE_END_HEADING);
+      if (!end) throw new Error("the laid curve has no 22.5 degree end");
+      editor.chooseItem(switchItem());
+      return (i) => {
+        aimAt(end.xLdu + ((i % 7) - 3) * 9.7, end.zLdu + ((i % 5) - 2) * 11.3);
         editor.pointerMove(0, 0);
       };
     }
@@ -648,7 +676,6 @@ function windowBytes(move: (i: number) => void, first: number): Windows {
   const session = allocationSession(() => move(i++), {
     windowCalls: windowMoves,
     budgetMs: SESSION_BUDGET_MS,
-    inlining: "on",
   });
   for (let warm = 0; warm < MIN_WARM_CALLS; warm++) movesThrough(session, 1);
   movesThrough(session, MIN_WARM_CALLS);
@@ -765,7 +792,6 @@ function measureLongSession(): void {
       windowCalls: windowMoves,
       budgetMs: SESSION_BUDGET_MS,
       confirmCalls: SESSION_CONFIRM_WINDOWS * windowMoves,
-      inlining: "on",
     },
   );
   let stopWindow: (() => SessionWindow) | null = null;
