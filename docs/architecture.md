@@ -576,6 +576,7 @@ Every page has the trademark disclaimer and, on the line below it, "Parts from t
   - A metadata-only "designate parts as bogie" tool is unscheduled. It would group parts and edit none.
 - **Roads (unscheduled; D6 freezes Play features).** Lanes are directed edges with turn connectors at intersections. Cars use IDM-lite car-following. Intersections start with first-come or stop-sign rules, with traffic lights later, plus ambient traffic.
 - **Derailment at open ends (in scope now, manual Play mode only).**
+  - **Buffer stops by default.** Play runs under the `brake` rule unless the operator ticks "Run off open ends": every open end then acts as a buffer stop, a driven train braking to a stand short of it, and the Play panel says the line ends ahead and which way pulls away. The panel counts the layout's open ends. The tick switches the rule while trains run (decided Dec 2, pending owner review).
   - **Rule.** A manually driven train under the opt-in `derail` open-end rule doesn't brake for an open end. It keeps running until the leading axle of its leading guide leaves the rail, taken from the imported running-gear geometry. Then it derails and skids to rest along the end's tangent. A train that stops with only its front overhanging stays on the rails. Rerail puts a derailed train back at the track end.
   - **What doesn't change.**
     - Routed and autopilot trains still stop where their route ends.
