@@ -15504,6 +15504,111 @@ it("pastes and drags a copy of a user's crane yard, whose own track ends 2 studs
   expect(precise.joins).toBeGreaterThan(laid.joins ?? 0);
 }, 120_000);
 
+it("drags a pasted copy of a user's coal siding and signal hut, grabbed by the hut that carries no track, onto a laid 9V run's open end in magnetic placement, joining the siding's own track exactly", async () => {
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+  });
+  const siding = await importUserFile(
+    editor,
+    "my-coal-siding.ldr",
+    userRoadFile("my-coal-siding.ldr", [
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 0 -200 -16 -130 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 0 -120 -16 -130 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 72 -160 -40 -130 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 19 -160 -64 -130 1 0 0 0 1 0 0 0 1 3022.dat",
+    ]),
+  );
+  const hut = await importUserFile(
+    editor,
+    "my-signal-hut.ldr",
+    userRoadFile("my-signal-hut.ldr", [
+      "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 1 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -48 0 1 0 0 0 1 0 0 0 1 3022.dat",
+    ]),
+  );
+  const sidingAt = { x: -24 * STUD, z: 0 };
+  const hutOffset = -16 * STUD;
+  await placer(editor, backend)(siding, sidingAt.x, sidingAt.z);
+  await placer(editor, backend)(hut, sidingAt.x, sidingAt.z + hutOffset);
+  const ends = editor.dump().trackEnds;
+  const east = ends.find((end) => end.heading === EAST_HEADING);
+  if (!east) throw new Error("my-coal-siding.ldr has no open end facing east");
+  const runWest = { x: 20 * STUD, z: 24 * STUD };
+  trackDrawer(editor, backend)(
+    [runWest.x, runWest.z],
+    [runWest.x + 2 * ONE_STRAIGHT_LDU, runWest.z],
+  );
+  editor.chooseItem(null);
+  const target = { x: sidingAt.x + runWest.x - east.xLdu, z: sidingAt.z + runWest.z - east.zLdu };
+  const originals = boxSelect(
+    editor,
+    backend,
+    [sidingAt.x - 24 * STUD, sidingAt.z + hutOffset - 8 * STUD],
+    [sidingAt.x + 20 * STUD, sidingAt.z + 8 * STUD],
+  );
+  editor.copySelection();
+  const sidingCopyAt = () => {
+    const { refs, placements } = editor.dump();
+    const at = placements.refId.findIndex(
+      (ref, i) =>
+        refs[ref] === siding && (placements.x[i] !== sidingAt.x || placements.z[i] !== sidingAt.z),
+    );
+    return at < 0 ? null : { x: placements.x[at], z: placements.z[at] };
+  };
+  editor.setPlacementMode("precise");
+  const probeAim = { x: target.x, z: target.z + 20 * STUD };
+  editor.pasteClipboard();
+  backend.aim(probeAim.x, probeAim.z);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const probe = sidingCopyAt();
+  editor.undo(0);
+  const aim = {
+    x: probeAim.x + target.x - (probe?.x ?? 0) - 2 * STUD,
+    z: probeAim.z + target.z - (probe?.z ?? 0) + STUD,
+  };
+  editor.pasteClipboard();
+  backend.aim(aim.x, aim.z);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const pasted = { copy: sidingCopyAt(), ...groupOutcome(editor) };
+  editor.setPlacementMode("assist");
+  const hutGrab = { x: pasted.copy?.x ?? 0, z: (pasted.copy?.z ?? 0) + hutOffset };
+  const grabbed = selectAt(editor, backend, hutGrab.x, hutGrab.z);
+  boxSelect(
+    editor,
+    backend,
+    [hutGrab.x - 24 * STUD, hutGrab.z - 8 * STUD],
+    [hutGrab.x + 20 * STUD, hutGrab.z - hutOffset + 8 * STUD],
+  );
+  const group = selectedItems(editor);
+  dragGroup(editor, backend, [hutGrab.x, hutGrab.z], [hutGrab.x + STUD, hutGrab.z]);
+  const dragged = { copy: sidingCopyAt(), ...groupOutcome(editor) };
+
+  expect({
+    originals: originals.selected.toSorted(),
+    pasted: pasted.copy,
+    grabbed: grabbed?.item,
+    group: group.toSorted(),
+    dragged: dragged.copy,
+    joined: (dragged.joins ?? 0) - (pasted.joins ?? 0),
+    closedEnds: (pasted.openEnds ?? 0) - (dragged.openEnds ?? 0),
+  }).toEqual({
+    originals: [hut, siding].toSorted(),
+    pasted: { x: target.x - 2 * STUD, z: target.z + STUD },
+    grabbed: hut,
+    group: [hut, siding].toSorted(),
+    dragged: target,
+    joined: 1,
+    closedEnds: 2,
+  });
+}, 120_000);
+
 it("keeps a laid straight joined to the run it came from when it's dragged a stud along its line in magnetic placement, and moves it the stud in precise placement", async () => {
   const { editor, backend } = await startEditor([]);
   editor.chooseItem(TRACK_ITEM_ID);
