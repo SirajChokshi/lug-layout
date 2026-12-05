@@ -14,9 +14,10 @@ use brick_compile::connect::{
     FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
 };
 use brick_compile::ends::{cylinder_ends, read_end, End, Reading};
-use brick_compile::flatten::{Flattener, Lod, Triangle};
-use brick_compile::lattice::Malformation;
+use brick_compile::flatten::{Flattener, Triangle};
 use brick_compile::ldraw::{parse, Line};
+use brick_compile::library::Lod;
+use brick_compile::malformed::Malformation;
 use brick_compile::pieces::PieceNumbering;
 use brick_compile::technic::is_circular_primitive;
 use brick_compile::Library;
@@ -3241,7 +3242,7 @@ fn file_at(library: &MemoryLibrary, part: &str, trail: &[u32]) -> Option<String>
                 _ => None,
             })
             .nth(ordinal as usize)?;
-        file = brick_compile::flatten::resolve_reference(library, Lod::Standard, &reference)?;
+        file = brick_compile::library::resolve_reference(library, Lod::Standard, &reference)?;
     }
     Some(file)
 }
@@ -3328,7 +3329,7 @@ fn reference_at(library: &MemoryLibrary, part: &str, trail: &[u32]) -> Option<(S
             })
             .nth(ordinal as usize)?;
         matrix = matrix.then(&step);
-        file = brick_compile::flatten::resolve_reference(library, Lod::Standard, &reference)?;
+        file = brick_compile::library::resolve_reference(library, Lod::Standard, &reference)?;
     }
     Some((file, matrix))
 }
