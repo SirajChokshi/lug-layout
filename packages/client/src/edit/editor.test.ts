@@ -121,6 +121,7 @@ import {
 import { STARTER_SHELF_FILE, starterFilePath } from "@brr/schema/starters";
 import {
   WORLD_LOCKS,
+  WORLD_SAVES,
   INDEXED_DB,
   WORLD_REPOSITORY,
   type IWorldLocks,
@@ -18634,7 +18635,12 @@ async function anotherTab(origin: IDBFactory, locks: IWorldLocks) {
       bound.rebind(WORLD_LOCKS).toConstantValue(locks);
     },
   );
-  return { editor, sheetSets: container.get(SHEET_SETS), session: container.get(WORLD_SESSION) };
+  return {
+    editor,
+    plans: container.get(PLAN_SERVICE),
+    sheetSets: container.get(SHEET_SETS),
+    session: container.get(WORLD_SESSION),
+  };
 }
 
 function sheetNamed(sheetSets: ISheetSets, planId: string, name: string): Promise<string> {
@@ -18695,6 +18701,7 @@ async function yardWorldToLeave(shared: IWorldLocks | null = null) {
     backend,
     leases,
     repository,
+    saves: container.get(WORLD_SAVES),
     settled,
     readOnly: () => session.view().readOnly,
     sheetSets,
@@ -18732,6 +18739,7 @@ async function yardWorldToLeave(shared: IWorldLocks | null = null) {
     },
     stored: (worldId: string) => repository.sheetSets(worldId),
     shown: () => sheetSets.sets(planId).map((set) => set.name),
+    planIds: () => plans.plans().map((plan) => plan.id),
   };
 }
 
@@ -18928,6 +18936,59 @@ it("keeps holding the world shown while opening another world runs, so another t
       },
     },
   });
+}, 120_000);
+
+const SAVED_BY_THE_HOLDER = "Saved by the holder";
+
+it("follows the saves of another tab that holds the world being opened from when it takes that world's lease, so a save made while the world loads is shown, read-only, once it has opened", async () => {
+  const locks = new SharedWorldLocks();
+  const yard = await yardWorldToLeave(locks);
+  const holder = await anotherTab(yard.origin, locks);
+  const holding = await holder.editor.openWorld(yard.away);
+  const holderReadOnly = holder.session.view().readOnly;
+  let holderPlan = "";
+  const read = yard.repository.read.bind(yard.repository);
+  const whileLoading = vi.spyOn(yard.repository, "read").mockImplementation(async (id) => {
+    const snapshot = await read(id);
+    if (id !== yard.away) return snapshot;
+    const heard = new Promise<void>((resolve) => {
+      const stop = yard.saves.listen(yard.away, () => {
+        stop();
+        resolve();
+      });
+    });
+    holderPlan = holder.plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 }).planId;
+    const sheet = holder.sheetSets.add(holderPlan);
+    holder.sheetSets.update(holderPlan, sheet.id, { name: SAVED_BY_THE_HOLDER });
+    await vi.waitFor(() => expect(holder.session.view().unsavedEdits).toBe(false));
+    await heard;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return snapshot;
+  });
+
+  const opened = await yard.editor.openWorld(yard.away);
+  whileLoading.mockRestore();
+  await yard.settled();
+  const openedOn = {
+    shown: yard.editor.snapshot().world?.id === yard.away,
+    readOnly: yard.readOnly(),
+  };
+
+  expect({ holding, holderReadOnly, opened, openedOn }).toMatchObject({
+    holding: true,
+    holderReadOnly: false,
+    opened: true,
+    openedOn: { shown: true, readOnly: true },
+  });
+  await vi.waitFor(() =>
+    expect({
+      plans: yard.planIds(),
+      sheets: yard.sheetSets.sets(holderPlan).map((set) => set.name),
+    }).toEqual({
+      plans: [holderPlan],
+      sheets: ["Main plan", "Table plan", SAVED_BY_THE_HOLDER],
+    }),
+  );
 }, 120_000);
 
 const RENAMED_DURING_A_FAILED_OPEN = "Renamed during a failed open";
