@@ -341,6 +341,10 @@ export class PlanRows {
     return this.strings.value(this.ref[row] ?? 0);
   }
 
+  nameOf(row: number): string {
+    return this.strings.value(this.labelBase[row] ?? 0);
+  }
+
   labelOf(row: number): string {
     return placementLabel(
       this.labelKind[row] ?? LABEL_AT,
