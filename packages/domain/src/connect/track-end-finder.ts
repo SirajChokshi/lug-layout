@@ -26,7 +26,7 @@ import { WORLD_TRACK_RUN, type ModelConnectors } from "./model-connectors.ts";
 
 const COEFFICIENTS = ZETA16_COEFFICIENT_COUNT;
 const AT_THE_END: ReadonlyArray<NetworkPieceEnd> = [{ pose: POSE16_IDENTITY, risePlates: 0 }];
-const FIRST_RUN_FRAME = 0x40000000;
+const FIRST_RUN_FRAME = 0x20000000;
 
 function pieceEnds(model: ModelConnectors, k: number): ReadonlyArray<NetworkPieceEnd> {
   const pieces = model.trackPieces;

@@ -4,6 +4,7 @@ import {
   MateReport,
   TrackEndFinder,
   TrackNetwork,
+  WORLD_NETWORK_FRAME,
   type LatticePose,
   type LayoutKernel,
   type ModelConnectors,
@@ -30,6 +31,9 @@ const PLACED_MODELS = 6;
 const REINSERT_WARM_WINDOWS = 5;
 const REINSERT_WINDOWS = 5;
 const REINSERTS_PER_WINDOW = 500;
+const RUN_FRAME_SEED = 1329;
+const RUN_FRAME_MODELS = 200;
+const SMALL_INTEGERS_UNDER_POINTER_COMPRESSION = 2 ** 30;
 function medianOf(values: ReadonlyArray<number>): number {
   return values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
 }
@@ -417,4 +421,30 @@ describe("the track network in the layout module and its TypeScript twin", () =>
     expect(twin.members).toBeGreaterThan(0);
     expect(modules).toEqual(arrivals.map(() => twin));
   });
+});
+
+class FrameRecordingNetwork extends TrackNetwork {
+  readonly frames: number[] = [];
+
+  override insert(member: NetworkMember): void {
+    this.frames.push(member.frame);
+    super.insert(member);
+  }
+}
+
+it("gives the runs of placed models network frames that stay small integers under pointer compression, as Chrome stores them", () => {
+  const network = new FrameRecordingNetwork();
+  const finder = new TrackEndFinder(network);
+  const random = new Seeded(RUN_FRAME_SEED);
+  for (let owner = 0; owner < RUN_FRAME_MODELS; owner++) {
+    finder.insert(modelWithSomeDoubledEnds(random), latticePose(random), owner);
+  }
+  const runFrames = network.frames.filter((frame) => frame !== WORLD_NETWORK_FRAME);
+
+  expect({
+    placedSomeRuns: runFrames.length > 0,
+    outsideSmallIntegers: runFrames.filter(
+      (frame) => frame < 0 || frame >= SMALL_INTEGERS_UNDER_POINTER_COMPRESSION,
+    ),
+  }).toEqual({ placedSomeRuns: true, outsideSmallIntegers: [] });
 });
