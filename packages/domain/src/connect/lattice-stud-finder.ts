@@ -250,6 +250,10 @@ export class LatticeStudFinder implements PlacementNamingFinder {
     this.stamp(model, pose, owner, false);
   }
 
+  withdraw(model: ModelConnectors, pose: LatticePose, owner: number): void {
+    this.remove(model, pose, owner);
+  }
+
   clear(): void {
     for (let bucket = 0; bucket < this.levelsOf.length; bucket++) {
       const levels = this.levelsOf[bucket];

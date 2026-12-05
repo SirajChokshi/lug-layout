@@ -207,7 +207,7 @@ export class ConnectionSolver {
         if (!entry) continue;
         const { model, pose } = entry[1];
         for (let f = 0; f < this.finders.length; f++)
-          this.finders[f]?.remove(model, pose, entry[0]);
+          this.finders[f]?.withdraw(model, pose, entry[0]);
       }
       withdrawal.record(placements);
     }

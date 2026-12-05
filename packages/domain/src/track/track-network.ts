@@ -114,6 +114,7 @@ export interface TrackNetworkIndex {
   insert(member: NetworkMember): void;
   remove(owner: number, piece: number): void;
   removeOwner(owner: number): number;
+  withdrawOwner(owner: number): number;
   hold(ends: ReadonlyArray<NetworkHeldEnd>): void;
   propose(window: NetworkWindow, except: number, out: CandidatePoses): void;
   count(pose: LatticePose, except: number): number;
@@ -326,6 +327,10 @@ export class TrackNetwork implements TrackNetworkIndex {
     const owned = [...pieces.keys()];
     for (const piece of owned) this.remove(owner, piece);
     return owned.length;
+  }
+
+  withdrawOwner(owner: number): number {
+    return this.removeOwner(owner);
   }
 
   private memberRecord(ends: number): number {
