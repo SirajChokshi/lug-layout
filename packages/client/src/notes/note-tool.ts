@@ -10,7 +10,11 @@ export const NOTE_TOOL_KINDS = ["zone", "text", "ruler"] as const;
 export type NoteToolKind = (typeof NOTE_TOOL_KINDS)[number];
 
 export function noteToolOf(mode: string): NoteToolKind | null {
-  return NOTE_TOOL_KINDS.find((kind) => kind === mode) ?? null;
+  for (let i = 0; i < NOTE_TOOL_KINDS.length; i++) {
+    const kind = NOTE_TOOL_KINDS[i];
+    if (kind === mode) return kind;
+  }
+  return null;
 }
 
 export type NoteDraftKind = "polygon" | "shape";
