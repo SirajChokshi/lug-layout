@@ -168,7 +168,7 @@ export function EditorCanvas({ editor, input, showcase, paletteDrag, options }: 
         deltaMode: event.deltaMode,
         ctrlKey: event.ctrlKey,
         altKey: event.altKey,
-        shiftKey: event.shiftKey,
+        eventTimeMs: event.timeStamp,
         ndcX: ndcX(view, event.clientX),
         ndcY: ndcY(view, event.clientY),
       });

@@ -116,6 +116,7 @@ export class ViewCamera {
   private tweenStartMs = Number.NaN;
   private lastStepMs = Number.NaN;
   private glideLog = 0;
+  private glideStarted: (() => void) | null = null;
   private glideX = 0;
   private glideY = 0;
   private glideZ = 0;
@@ -302,6 +303,7 @@ export class ViewCamera {
       this.glideZ = this.pose.targetZ;
     }
     this.glideLog += this.zoom[ZOOM_LOG_SCALE] ?? 0;
+    if (this.glideLog !== 0) this.glideStarted?.();
   }
 
   private zoomAboutAnchor(): boolean {
@@ -509,6 +511,7 @@ export class ViewCamera {
     this.to.yaw = this.from.yaw + shortestTurn(this.from.yaw, this.to.yaw);
     this.tweening = true;
     this.tweenStartMs = Number.NaN;
+    this.glideStarted?.();
   }
 
   private settle(): void {
@@ -526,6 +529,14 @@ export class ViewCamera {
     this.lastStepMs = nowMs;
     if (this.tweening) this.stepTween(nowMs);
     if (this.glideLog !== 0) this.stepGlide(dt);
+  }
+
+  glideSettled(): boolean {
+    return !this.tweening && this.glideLog === 0;
+  }
+
+  onGlideStart(listener: (() => void) | null): void {
+    this.glideStarted = listener;
   }
 
   private stepTween(nowMs: number): void {
