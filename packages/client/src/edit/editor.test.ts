@@ -16001,7 +16001,9 @@ it("places a user's crane yard, whose own 6-wide track carries a wagon, as track
     };
   };
 
+  editor.setPlacementMode("precise");
   const overRun = await offered(east.xLdu + 2 * ONE_STRAIGHT_LDU, east.zLdu);
+  editor.setPlacementMode("assist");
   const nearEnd = await offered((placed.x ?? 0) + 2 * STUD, (placed.z ?? 0) + STUD);
   editor.click(0, 0, 0);
   const rejoined = groupOutcome(editor);
