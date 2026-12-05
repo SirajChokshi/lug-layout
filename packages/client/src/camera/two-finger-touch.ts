@@ -1,3 +1,4 @@
+import type { IEditorCamera } from "./editor-camera.ts";
 import type { ScreenRect } from "./safe-insets.ts";
 import {
   TWO_FINGER_FLOATS,
@@ -15,9 +16,7 @@ const SECOND_X = 2;
 const SECOND_Y = 3;
 const FINGER_COORDINATES = 4;
 
-export interface TwoFingerCamera {
-  twoFingerMove(move: Float64Array): void;
-}
+export type TwoFingerCamera = Pick<IEditorCamera, "twoFingerMove">;
 
 export interface PointerPosition {
   readonly pointerId: number;

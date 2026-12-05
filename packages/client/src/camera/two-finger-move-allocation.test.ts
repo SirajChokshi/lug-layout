@@ -128,11 +128,7 @@ function twoFingerCamera(): IEditorCamera {
 it("moves the view with two fingers without allocating once warm, with V8 inlining nothing: every settled window of pinching and sliding moves through TwoFingerTouch and the editor camera allocates 0 young and 0 old bytes with no collection", () => {
   const collect = collectOrThrow();
   const camera = twoFingerCamera();
-  const start = camera.savedView();
-  const surfaceUnderFingers = Float64Array.of(start.targetX, start.targetY, start.targetZ);
-  const touch = new TwoFingerTouch({
-    twoFingerMove: (move) => camera.twoFingerMove(move, surfaceUnderFingers),
-  });
+  const touch = new TwoFingerTouch(camera);
   touch.begin(
     VIEW,
     FIRST_FINGER,

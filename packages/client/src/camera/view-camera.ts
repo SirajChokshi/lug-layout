@@ -362,11 +362,6 @@ export class ViewCamera {
     this.zoomAtTargetLogScale();
   }
 
-  zoomByRatioAtTargetMove(move: Float64Array): void {
-    this.zoom[ZOOM_LOG_SCALE] = -Math.log(move[TWO_FINGER_SPREAD_RATIO] ?? 1);
-    this.zoomAtTargetLogScale();
-  }
-
   private zoomAtTargetLogScale(): void {
     this.settle();
     this.glideLog = 0;

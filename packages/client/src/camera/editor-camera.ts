@@ -56,7 +56,8 @@ export interface IEditorCamera {
   groundDirection(rightPx: number, downPx: number): GroundDirection;
   wheel(input: WheelInput, anchor: Float64Array | null): void;
   pinch(scaleRatio: number, ndcX: number, ndcY: number, anchor: Float64Array | null): void;
-  twoFingerMove(move: Float64Array, anchor: Float64Array | null): void;
+  twoFingerMove(move: Float64Array): void;
+  twoFingerMoveAbout(move: Float64Array, anchor: Float64Array): void;
   zoomStep(steps: number): void;
   zoomBy(scaleRatio: number): void;
   setMode(mode: ViewMode): void;
@@ -358,15 +359,25 @@ export class EditorCamera implements IEditorCamera {
     this.view.apply(this.backend);
   }
 
-  twoFingerMove(move: Float64Array, anchor: Float64Array | null): void {
+  twoFingerMove(move: Float64Array): void {
+    if (!this.panWithFingers(move)) return;
+    this.view.zoomByRatioAtMove(move);
+    this.view.apply(this.backend);
+  }
+
+  twoFingerMoveAbout(move: Float64Array, anchor: Float64Array): void {
+    if (!this.panWithFingers(move)) return;
+    if (this.state.mode === "plan") this.view.zoomByRatioAtMove(move);
+    else this.view.zoomByRatioAboutMove(anchor, move);
+    this.view.apply(this.backend);
+  }
+
+  private panWithFingers(move: Float64Array): boolean {
     this.view.grabPanMove(move);
     this.view.apply(this.backend);
-    if (!((move[TWO_FINGER_SPREAD_RATIO] ?? 0) > 0)) return;
-    this.limitZoomOut();
-    if (this.state.mode === "plan") this.view.zoomByRatioAtMove(move);
-    else if (anchor) this.view.zoomByRatioAboutMove(anchor, move);
-    else this.view.zoomByRatioAtTargetMove(move);
-    this.view.apply(this.backend);
+    const spreads = (move[TWO_FINGER_SPREAD_RATIO] ?? 0) > 0;
+    if (spreads) this.limitZoomOut();
+    return spreads;
   }
 
   zoomBy(scaleRatio: number): void {

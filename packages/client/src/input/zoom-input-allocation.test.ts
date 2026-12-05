@@ -29,6 +29,7 @@ const WINDOWS = 20;
 const NOTCHES_PER_RUN = 2;
 const PINCHES_PER_RUN = 2;
 const FINGER_MOVES_PER_RUN = 4;
+const VIEW_DIGITS = 6;
 
 const ALLOCATES_NOTHING: ReadonlyArray<HeapAllocation> = Array.from({ length: WINDOWS }, () => ({
   young: 0,
@@ -136,11 +137,11 @@ function zoomRig() {
     container.get(HOTBAR),
     container.get(SHOWCASE),
   );
-  return { camera, input };
+  return { camera, input, editor: container.get(EDITOR) };
 }
 
-it("zooms through the camera and the input controller without allocating once warm, with V8 inlining nothing and compiling on the main thread: on a twelve-room layout, every one of twenty measured windows of wheel notches, each stepped through a camera frame, with or without a surface under the pointer, of pinches, and of two-finger moves through the input controller allocates 0 young and 0 old bytes with no collection", () => {
-  const { camera, input } = zoomRig();
+it("zooms through the camera and the input controller without allocating once warm, with V8 inlining nothing and compiling on the main thread: on a twelve-room layout, every one of twenty measured windows of wheel notches, each stepped through a camera frame, with or without a surface under the pointer, of pinches, and of two-finger moves through the input controller allocates 0 young and 0 old bytes with no collection, and those two-finger moves, spreading and closing again over nothing, leave the view where it was when the fingers landed", () => {
+  const { camera, input, editor } = zoomRig();
   let nowMs = 0;
   const notch = (wheel: WheelInput, surface: Float64Array | null): void => {
     camera.wheel(wheel, surface);
@@ -163,17 +164,29 @@ it("zooms through the camera and the input controller without allocating once wa
     camera.pinch(PINCH_OUT, 0, 0, null);
     camera.pinch(PINCH_IN, 0, 0, null);
   });
+  const fingersOverNothing = !editor.surfaceAt(
+    (FIRST_LANDED.ndcX + SECOND_LANDED.ndcX) / 2,
+    (FIRST_LANDED.ndcY + SECOND_LANDED.ndcY) / 2,
+    new Float64Array(3),
+  );
   input.pointerDown(FIRST_LANDED);
   input.pointerDown(SECOND_LANDED);
+  const landed = camera.savedView();
   const twoFingerMove = windowsOf(FINGER_MOVES_PER_RUN, () => {
     input.pointerMove(FIRST_SPREAD);
     input.pointerMove(SECOND_SPREAD);
     input.pointerMove(FIRST_LANDED);
     input.pointerMove(SECOND_LANDED);
   });
+  const afterFingers = camera.savedView();
+  const viewMovedLdu =
+    Math.hypot(afterFingers.targetX - landed.targetX, afterFingers.targetZ - landed.targetZ) +
+    Math.abs(afterFingers.distance - landed.distance);
 
+  expect(viewMovedLdu).toBeCloseTo(0, VIEW_DIGITS);
   expect({
     notchZooms,
+    fingersOverNothing,
     pinching: input.snapshot().drag,
     wheel,
     wheelAboutSurface,
@@ -181,6 +194,7 @@ it("zooms through the camera and the input controller without allocating once wa
     twoFingerMove,
   }).toEqual({
     notchZooms: true,
+    fingersOverNothing: true,
     pinching: "pinch",
     wheel: ALLOCATES_NOTHING,
     wheelAboutSurface: ALLOCATES_NOTHING,
