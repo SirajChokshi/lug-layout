@@ -228,12 +228,18 @@ import { chosen, settledChoice } from "./editor-choice.test-support.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
 import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
-import { lineText, placementFeedback } from "./placement-feedback.ts";
+import { lineText, placementFeedback, streetText } from "./placement-feedback.ts";
 import type { PlacementHover } from "./placement-hover.ts";
 import { placementModeSwitchEnabled } from "./placement-mode.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
 import { ViewCamera } from "../camera/view-camera.ts";
 import { MemoryKits } from "./memory-kits.test-support.ts";
+import {
+  MY_MODULAR_SHOP,
+  MY_WALK_THROUGH_SHOP,
+  TEST_AUTHOR,
+  moduleFile,
+} from "./user-module-files.test-support.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
 
 const TRACK_SYSTEM = "ldraw:74746";
@@ -9028,14 +9034,6 @@ it("draws an import held through its stud check in the 2D plan from the plan gly
   });
 }, 120_000);
 
-const TEST_AUTHOR = "lug-layout tests";
-
-function moduleFile(name: string, lines: ReadonlyArray<string>): Uint8Array {
-  return new TextEncoder().encode(
-    [`0 ${name}`, `0 Name: ${name}`, `0 Author: ${TEST_AUTHOR}`, ...lines, ""].join("\n"),
-  );
-}
-
 const MY_PINNED_MODULE = moduleFile("my-pinned-module.ldr", [
   "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
   "1 0 310 -24 -120 0 0 1 0 1 0 -1 0 0 3700.dat",
@@ -9088,6 +9086,204 @@ it("marks the held model's plan outline where its own exposed level connectors r
     inner: [],
   });
 }, 120_000);
+
+it("marks a held model's street side where its own ground-level walkway reaches its outline, and says which way it faces as the model turns: three official modulars and a user's own shop with a tiled roof over its wall", async () => {
+  const { editor, backend, frame } = await startConnectingEditor(["10185-1", "10190-1", "10218-1"]);
+  const shop = await importUserFile(editor, "my-modular-shop.ldr", MY_MODULAR_SHOP);
+  const held = async (item: string) => {
+    await chosen(editor, item);
+    const streets = backend.ghostSides?.streets ?? [];
+    await settledAt(editor, backend, frame, 4000, 4000);
+    const facing = editor.snapshot().hover?.streetFacing ?? null;
+    return {
+      outward: streets.map((street) => [street.outwardX, street.outwardZ]),
+      walkwayTop: streets.map((street) => street.yLdu),
+      facing: facing?.sides ?? [],
+    };
+  };
+  const turnedTo = async (item: string, rot: number) => {
+    await chosen(editor, item);
+    while (editor.snapshot().ghostRot !== rot) editor.rotate(0, 1);
+    await settledAt(editor, backend, frame, 4000, 4000);
+    return editor.snapshot().hover?.streetFacing?.sides ?? [];
+  };
+
+  expect({
+    grocer: await held("omr:10185-1"),
+    market: await held("omr:10190-1"),
+    petShop: await held("omr:10218-1"),
+    shop: await held(shop),
+    grocerAt270: await turnedTo("omr:10185-1", 3),
+    shopAt90: await turnedTo(shop, 1),
+  }).toEqual({
+    grocer: { outward: [[1, 0]], walkwayTop: [8], facing: ["right"] },
+    market: { outward: [[0, 1]], walkwayTop: [8], facing: ["near"] },
+    petShop: { outward: [[1, 0]], walkwayTop: [8], facing: ["right"] },
+    shop: { outward: [[1, 0]], walkwayTop: [8], facing: ["right"] },
+    grocerAt270: ["near"],
+    shopAt90: ["far"],
+  });
+}, 180_000);
+
+const FACING_WINDOWS = 5;
+const FACING_WINDOW_MOVES = 4000;
+const FACING_WARM_MOVES = 4000;
+const HALF_TURN_ORBIT_PX = 628;
+
+it("keeps a held modular's street facing without allocating on pointer moves that leave its hover unchanged, and turns it when the model or the view turns: a user's shop against its twin with a walkway on both sides, which has no street side", async () => {
+  const { editor, backend, frame, container } = await startConnectingEditor();
+  const shop = await importUserFile(editor, "my-modular-shop.ldr", MY_MODULAR_SHOP);
+  const twin = await importUserFile(editor, "my-walk-through-shop.ldr", MY_WALK_THROUGH_SHOP);
+  const sides = () => editor.snapshot().hover?.streetFacing?.sides ?? null;
+  const unchangedMoves = () => {
+    for (let m = 0; m < FACING_WINDOW_MOVES; m++) editor.pointerMove(0, 0);
+  };
+  const windowBytes = new Map<string, number[]>([
+    [shop, []],
+    [twin, []],
+  ]);
+  const facings = new Map<string, ReturnType<typeof sides>>();
+  for (let w = 0; w < FACING_WINDOWS; w++) {
+    for (const item of [twin, shop]) {
+      await chosen(editor, item);
+      await settledAt(editor, backend, frame, 4000, 4000);
+      for (let m = 0; m < FACING_WARM_MOVES; m++) editor.pointerMove(0, 0);
+      windowBytes.get(item)?.push(youngAllocatedBy(unchangedMoves).bytes);
+      facings.set(item, sides());
+    }
+  }
+  const median = (item: string) =>
+    (windowBytes.get(item) ?? []).toSorted((a, b) => a - b)[Math.floor(FACING_WINDOWS / 2)] ?? 0;
+  const bytesPerMoveApart = Math.abs(
+    Math.round((median(shop) - median(twin)) / FACING_WINDOW_MOVES),
+  );
+  editor.rotate(0, 1);
+  await settledAt(editor, backend, frame, 4000, 4000);
+  const turned = sides();
+  container.get(EDITOR_CAMERA).orbit(HALF_TURN_ORBIT_PX, 0);
+  editor.pointerMove(0, 0);
+  const orbited = sides();
+
+  expect({
+    bytesPerMoveApart,
+    shop: facings.get(shop),
+    twin: facings.get(twin),
+    turned,
+    orbited,
+  }).toEqual({
+    bytesPerMoveApart: 0,
+    shop: ["right"],
+    twin: null,
+    turned: ["far"],
+    orbited: ["near"],
+  });
+}, 240_000);
+
+const HALF_TURN_ORBIT_PRESSES = 12;
+
+it("turns a held modular's street facing as the view orbits from the keyboard with the pointer still: my own shop held, then the view orbited about half a turn with the orbit keys, says on the next frame that its street side faces the other way", async () => {
+  const { editor, backend, frame, container } = await startConnectingEditor();
+  const shop = await importUserFile(editor, "my-modular-shop.ldr", MY_MODULAR_SHOP);
+  await chosen(editor, shop);
+  await settledAt(editor, backend, frame, 4000, 4000);
+  const camera = container.get(EDITOR_CAMERA);
+  const read = () => {
+    const facing = editor.snapshot().hover?.streetFacing ?? null;
+    return {
+      sides: facing?.sides ?? null,
+      inDetail:
+        facing !== null && (toolHints(editor.snapshot()).detail ?? "").includes(streetText(facing)),
+    };
+  };
+  const held = read();
+  for (let press = 0; press < HALF_TURN_ORBIT_PRESSES; press++) {
+    runEditorAction(editor, camera, "orbit-right", 0);
+  }
+  await frame();
+
+  expect({ held, orbited: read() }).toEqual({
+    held: { sides: ["right"], inDetail: true },
+    orbited: { sides: ["left"], inDetail: true },
+  });
+}, 120_000);
+
+it("speaks a held modular's refusal first and its street side after it: my own shop held in precise placement over a placed copy says Refused and the overlap, then which way its street side faces", async () => {
+  const { editor, backend, frame } = await startConnectingEditor();
+  const shop = await importUserFile(editor, "my-modular-shop.ldr", MY_MODULAR_SHOP);
+  await placer(editor, backend)(shop, 320, 320);
+  editor.setPlacementMode("precise");
+  await chosen(editor, shop);
+  await settledAt(editor, backend, frame, 320, 320);
+  const hover = editor.snapshot().hover;
+  const facing = hover?.streetFacing ?? null;
+  if (!hover?.refusal || facing === null)
+    throw new Error("the shop held over its copy isn't refused with a street side");
+
+  expect(toolHints(editor.snapshot()).speech?.verdict).toBe(
+    `Precise, 0°. Refused: ${hover.refusal}. ${streetText(facing)}`,
+  );
+}, 120_000);
+
+it("turns a user's held module straight to the turn that takes a placed copy's pins on the first R, then a quarter turn a press through every facing at that spot, and offers the snap again at the next stud", async () => {
+  const { editor, backend, frame } = await startConnectingEditor();
+  const pinned = await importUserFile(editor, "my-pinned-module.ldr", MY_PINNED_MODULE);
+  await placer(editor, backend)(pinned, 320, 320);
+  await chosen(editor, pinned);
+  editor.rotate(0, 1);
+  const read = async (x: number) => {
+    const hover = await settledAt(editor, backend, frame, x, 320);
+    const shown = editor.snapshot().hover;
+    return {
+      rot: editor.snapshot().ghostRot,
+      pose: hover.pose,
+      turnOnR: shown?.turnOnR ?? false,
+      turnLine: shown?.turnOnR ? (shown.placement?.turnRot ?? null) : null,
+    };
+  };
+  const pressed = async (x: number) => {
+    editor.rotate(0, 1);
+    return read(x);
+  };
+  const flushAim = 1020;
+  const turnedAway = await read(flushAim);
+  const presses = [];
+  for (let press = 0; press < 5; press++) presses.push(await pressed(flushAim));
+  editor.rotate(0, 1);
+  const nextStud = await read(flushAim - 20);
+
+  expect({ turnedAway, presses: presses.map((step) => step.rot), nextStud }).toEqual({
+    turnedAway: { rot: 1, pose: expect.any(Array), turnOnR: true, turnLine: 0 },
+    presses: [0, 1, 2, 3, 0],
+    nextStud: expect.objectContaining({ rot: 1, turnOnR: true, turnLine: 0 }),
+  });
+  expect(presses[0]?.pose).toEqual([960, 320]);
+}, 180_000);
+
+it("turns a user's held modular beside its own copy through every facing in six presses of R with road snapping on, taking each snap turn R offers on the press after it's offered", async () => {
+  const { editor, backend, frame } = await startConnectingEditor();
+  const shop = await importUserFile(editor, "my-modular-shop.ldr", MY_MODULAR_SHOP);
+  await placer(editor, backend)(shop, 320, 320);
+  editor.setSnapRoads(true);
+  await chosen(editor, shop);
+  const read = async () => {
+    await settledAt(editor, backend, frame, 320, 960);
+    const { ghostRot, hover } = editor.snapshot();
+    return { rot: ghostRot, offered: hover?.turnOnR ? (hover.placement?.turnRot ?? null) : null };
+  };
+  const reads = [await read()];
+  for (let press = 0; press < 6; press++) {
+    editor.rotate(0, 1);
+    reads.push(await read());
+  }
+  const offers = reads.flatMap((before, k) =>
+    before.offered === null ? [] : [{ offered: before.offered, took: reads[k + 1]?.rot }],
+  );
+
+  expect({
+    facings: [...new Set(reads.map((step) => step.rot))].toSorted((a, b) => a - b),
+    offersTaken: offers.length > 0 && offers.every(({ offered, took }) => took === offered),
+  }).toEqual({ facings: [0, 1, 2, 3], offersTaken: true });
+}, 180_000);
 
 const MY_PINLESS_MODULE = moduleFile("my-pinless-module.ldr", [
   "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
@@ -10659,6 +10855,7 @@ it.each([
       await loadCatalogItem(catalog, GREEN_GROCER);
       return GREEN_GROCER;
     },
+    facing: "Street side faces right · ",
     meets: {
       beyondReach: ["Flush with 3811 32×32 along 58 studs, at a step"],
       offACell: ["Flush with 3811 32×32 along 122 studs, at a step"],
@@ -10668,12 +10865,13 @@ it.each([
   {
     name: "my own track module, an .ldr of a 3811 with track and Technic bricks on it,",
     hold: (editor: IEditor) => milsModule(editor, MY_FIXED_TRACK_MODULE),
+    facing: "",
     meets: { beyondReach: [], offACell: [] },
     track: " · track joins at 0 of 2 ends",
   },
 ])(
   "$name held a stud or two off a cell of filled 3811s takes the nearest pose whose lifted plates its own lowest layer covers, leaving no bare table, and held beyond magnetic reach of one lifts what lies under the cursor",
-  async ({ hold, meets, track }) => {
+  async ({ hold, facing, meets, track }) => {
     const { editor, backend, catalog, frame } = await startEditor(
       [GREEN_GROCER.slice("omr:".length)],
       new BundleDirectoryFetcher(),
@@ -10703,11 +10901,15 @@ it.each([
     expect({ beyondReach, offACell, clicked, poses: posesOf(editor) }).toEqual({
       beyondReach: {
         at: [100, 0],
-        hint: ["Magnetic · 0° · Click replaces 2 plates", ...meets.beyondReach].join(" · ") + track,
+        hint:
+          [`Magnetic · 0° · ${facing}Click replaces 2 plates`, ...meets.beyondReach].join(" · ") +
+          track,
       },
       offACell: {
         at: [0, 0],
-        hint: ["Magnetic · 0° · Click replaces 1 plate", ...meets.offACell].join(" · ") + track,
+        hint:
+          [`Magnetic · 0° · ${facing}Click replaces 1 plate`, ...meets.offACell].join(" · ") +
+          track,
       },
       clicked: { placements: FILLED_TABLE.length, refusedClicks: 0, reason: null },
       poses: [

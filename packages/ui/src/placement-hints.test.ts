@@ -31,7 +31,7 @@ const PENDING_CUE_MS = 150;
 const STEADY_SPEECH_MS = 400;
 const SWEEP_STEP_MS = 100;
 const FINDING_A_FIT = "Finding a fit…";
-const TURN_LINE = "Turn it to snap here";
+const TURN_LINE = "Turn it to 90° to snap here";
 
 const HELD = "custom-modular-holes.ldr";
 
@@ -69,6 +69,7 @@ const REFUSED: PlacementHover = {
   turnBlocksSnap: false,
   turnMates: [],
   turnJoints: 0,
+  turnRot: 1,
   mode: "assist",
   magnetised: false,
   magnet: { dxLdu: 0, dzLdu: 0, dyPlates: 0, distanceLdu: 0 },
@@ -117,6 +118,8 @@ function placing(
       waiting,
       pastStage: false,
       placement: hovered,
+      streetFacing: null,
+      turnOnR: hovered.turnBlocksSnap,
     },
   };
 }

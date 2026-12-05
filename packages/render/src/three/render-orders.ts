@@ -13,6 +13,7 @@ export const HELD_GLYPH_RENDER_ORDER = 2.5;
 export const GUIDE_RENDER_ORDER = 3;
 export const NOTE_LINE_RENDER_ORDER = 3;
 export const GHOST_HIT_RENDER_ORDER = 3;
+export const GHOST_STREET_RENDER_ORDER = 3;
 export const HELD_HALO_RENDER_ORDER = 3.25;
 export const HELD_INK_RENDER_ORDER = 3.5;
 export const HELD_SIDE_HALO_RENDER_ORDER = 3.625;

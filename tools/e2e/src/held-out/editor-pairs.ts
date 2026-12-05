@@ -24,7 +24,13 @@ import {
 const QUARTER_TURNS_AWAY = 2;
 const QUARTER_TURNS = 4;
 const MODEL_IDENTITY_KEYS = new Set(["item", "label"]);
-const MODE_DEPENDENT_KEYS = new Set(["mode", "turnBlocksSnap", "turnMates", "turnJoints"]);
+const MODE_DEPENDENT_KEYS = new Set([
+  "mode",
+  "turnBlocksSnap",
+  "turnMates",
+  "turnJoints",
+  "turnRot",
+]);
 const EVALUATION_SCOPED_KEYS = new Set(["jointIds"]);
 const LISTED_FAILURES = 4;
 const DISTANCE_RELATIVE_SLACK = 1e-12;

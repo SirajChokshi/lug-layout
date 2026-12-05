@@ -690,8 +690,20 @@ function verdictSpeech(feedback: PlacementFeedback, heading: string): string | n
   if (feedback.tone === "pending") return null;
   const said = feedback.lines.filter(unturned).map(lineText).join(" · ");
   if (feedback.tone === "waiting") return said || null;
-  if (feedback.tone === "refused") return `${heading}. Refused: ${said}`;
+  if (feedback.tone === "refused") return refusedSpeech(feedback.lines, heading);
   return `${heading}. ${said || "Fits here"}`;
+}
+
+function refusedSpeech(lines: ReadonlyArray<PlacementLine>, heading: string): string {
+  const reason = lines.filter(
+    (placementLine) => unturned(placementLine) && !streetLine(placementLine),
+  );
+  const street = lines.filter(streetLine).map(lineText);
+  return [`${heading}. Refused: ${reason.map(lineText).join(" · ")}`, ...street].join(". ");
+}
+
+function streetLine(placementLine: PlacementLine): boolean {
+  return placementLine.kind === "street";
 }
 
 function unhoveredSpeech(snapshot: EditorSnapshot, title: string, heading: string): string {
@@ -716,7 +728,9 @@ function placeHints(snapshot: EditorSnapshot, feedback: PlacementFeedback | null
   const click = gesture("Click", clickText(feedback?.tone));
   const kept = MODE_NAMES[snapshot.placementMode].toLowerCase();
   if (snapshot.placementModeOverride) return [click, holdAlt(`${kept} again`, true)];
-  const turning = feedback?.lines.some((placementLine) => !unturned(placementLine)) ?? false;
+  const turning =
+    (snapshot.hover?.turnOnR ?? false) &&
+    (feedback?.lines.some((placementLine) => !unturned(placementLine)) ?? false);
   const other = MODE_NAMES[otherPlacementMode(snapshot.placementMode)].toLowerCase();
   return [
     click,

@@ -20,6 +20,7 @@ import {
   type SectionProfile,
 } from "./placement-hover.ts";
 import { studsText } from "./size-labels.ts";
+import type { ScreenSide, StreetFacing } from "./street-facing.ts";
 
 export type PlacementTone = "fits" | "mates" | "warns" | "refused" | "pending" | "waiting";
 
@@ -43,6 +44,7 @@ export type PlacementLineKind =
   | "lifts"
   | "track"
   | "turn"
+  | "street"
   | "rails"
   | "leaves"
   | "stage"
@@ -65,6 +67,7 @@ export interface PlacementHoverInput {
   readonly refusal: string | null;
   readonly waiting?: string | null;
   readonly placement: PlacementHover | null;
+  readonly streetFacing?: StreetFacing | null;
   readonly pastStage?: boolean;
 }
 
@@ -246,6 +249,7 @@ const SQUARE_PEG = noun("square peg");
 const SQUARE_SOCKET = noun("square socket");
 const ROUND_PEG = noun("round peg");
 const ROUND_SOCKET = noun("round socket");
+const DEGREES_PER_QUARTER_TURN = 90;
 const NO_BADGES: ReadonlyArray<BadgeCount> = [];
 const NO_LINES: ReadonlyArray<PlacementLine> = [];
 const UNPLACEABLE = "Can't place here";
@@ -396,9 +400,31 @@ function snapText(move: MagnetMove, mates: ReadonlyArray<HoverMateCount>): strin
   return met ? `${snapped} to meet the ${met.many}` : `${snapped} to mate`;
 }
 
-function turnText(turnMates: ReadonlyArray<HoverMateCount>): string {
+function turnText(turnMates: ReadonlyArray<HoverMateCount>, turnRot: number): string {
   const met = sharedNoun(turnMates.flatMap((mate) => mate.partnerKinds));
-  return met ? `Turn it to meet the ${met.many}` : "Turn it to snap here";
+  const to = `Turn it to ${turnRot * DEGREES_PER_QUARTER_TURN}°`;
+  return met ? `${to} to meet the ${met.many}` : `${to} to snap here`;
+}
+
+const SCREEN_WORDS: Readonly<Record<ScreenSide, string>> = {
+  near: "you",
+  far: "away from you",
+  left: "left",
+  right: "right",
+};
+const PLAN_WORDS: Readonly<Record<ScreenSide, string>> = {
+  near: "down",
+  far: "up",
+  left: "left",
+  right: "right",
+};
+
+export function streetText({ sides, plan }: StreetFacing): string {
+  const words = plan ? PLAN_WORDS : SCREEN_WORDS;
+  const named = [...new Set(sides)].map((side) => words[side]);
+  const listed =
+    named.length < 2 ? (named[0] ?? "") : `${named.slice(0, -1).join(", ")} and ${named.at(-1)}`;
+  return sides.length < 2 ? `Street side faces ${listed}` : `Street sides face ${listed}`;
 }
 
 function badgesOf(mates: ReadonlyArray<HoverMateCount>): ReadonlyArray<BadgeCount> {
@@ -476,8 +502,8 @@ function placementLines(hover: PlacementHoverInput, placement: PlacementHover): 
     }
   }
   if (turnToSnap(placement)) {
-    const { turnMates } = placement;
-    lines.push({ kind: "turn", text: turnText(turnMates), badges: badgesOf(turnMates) });
+    const { turnMates, turnRot } = placement;
+    lines.push({ kind: "turn", text: turnText(turnMates, turnRot), badges: badgesOf(turnMates) });
   }
   return lines;
 }
@@ -602,11 +628,12 @@ function roadLines(view: PlacementView): PlacementLine[] {
 }
 
 function heldLines(hover: PlacementHoverInput, tone: PlacementTone): PlacementLine[] {
+  const facing = hover.streetFacing ? [line("street", streetText(hover.streetFacing))] : [];
   const { placement } = hover;
   if (hover.waiting) return [line("waiting", hover.waiting)];
-  if (tone === "pending") return [line("pending", FINDING_A_FIT)];
-  if (placement) return placementLines(hover, placement);
-  return hover.refusal === null ? [] : [line("refusal", hover.refusal)];
+  if (tone === "pending") return [...facing, line("pending", FINDING_A_FIT)];
+  if (placement) return [...facing, ...placementLines(hover, placement)];
+  return hover.refusal === null ? facing : [...facing, line("refusal", hover.refusal)];
 }
 
 function loadingFeedback(view: PlacementView, pendingItem: string): PlacementFeedback {

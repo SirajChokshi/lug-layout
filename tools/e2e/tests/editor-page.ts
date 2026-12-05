@@ -41,6 +41,20 @@ function pinnedLdrawPath(url: string): string | undefined {
 
 interface EditStateElement extends HTMLElement {
   json?: () => string;
+  longTasks?: () => string;
+}
+
+const CONSOLE_LINES_KEPT = 40;
+const CONSOLE_LINES_SHOWN = 12;
+const DIAGNOSTIC_READ_MS = 3_000;
+
+class SettleWatch {
+  lastSeen = "no state read returned";
+  readStartedMs: number | null = null;
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 export function editStateText(page: Page): Promise<string> {
@@ -369,6 +383,7 @@ export class EditorPage {
   private readonly stateDump: Locator;
   private readonly samples: GroundSample[] = [];
   private map: GroundMap | null = null;
+  private readonly consoleLines: string[] = [];
   private mappedView = "";
 
   private constructor(
@@ -378,6 +393,10 @@ export class EditorPage {
     this.root = page.locator(".editor");
     this.canvas = page.locator("canvas.scene");
     this.stateDump = page.locator("#edit-state");
+    page.on("console", (message) => {
+      this.consoleLines.push(`${message.type()}: ${message.text()}`);
+      if (this.consoleLines.length > CONSOLE_LINES_KEPT) this.consoleLines.shift();
+    });
   }
 
   static async open(page: Page, query = "", api: GraphicsApi = "webgl2"): Promise<EditorPage> {
@@ -1077,24 +1096,59 @@ export class EditorPage {
       })
       .toBe(mode);
     const aimed = await this.hoverState();
-    await expect
-      .poll(
-        async () => {
-          const placement = await this.hoverPlacement();
-          if (!placement) return "no placement hover";
-          return [
-            ...(placement.settled ? [] : ["settled"]),
-            ...(placement.turnSettled ? [] : ["turnSettled"]),
-          ].join(" and ");
-        },
-        {
-          message: `the ${mode} hover at cell (${aimed?.x}, ${aimed?.z}) settles; received names the flags still false`,
-        },
-      )
-      .toBe("");
+    const watch = new SettleWatch();
+    try {
+      await expect
+        .poll(
+          async () => {
+            watch.readStartedMs = Date.now();
+            const placement = await this.hoverPlacement();
+            watch.readStartedMs = null;
+            const unsettled = placement
+              ? [
+                  ...(placement.settled ? [] : ["settled"]),
+                  ...(placement.turnSettled ? [] : ["turnSettled"]),
+                ].join(" and ")
+              : "no placement hover";
+            watch.lastSeen = unsettled === "" ? "both flags true" : `still false: ${unsettled}`;
+            return unsettled;
+          },
+          {
+            message: `the ${mode} hover at cell (${aimed?.x}, ${aimed?.z}) settles; received names the flags still false`,
+          },
+        )
+        .toBe("");
+    } catch (error) {
+      throw new Error(`${messageOf(error)}\n${await this.settleDiagnostics(watch)}`, {
+        cause: error,
+      });
+    }
     const hover = await this.hoverState();
     if (!hover?.placement) throw new Error(`no placement hover in ${mode} mode`);
     return hover;
+  }
+
+  private async settleDiagnostics(watch: SettleWatch): Promise<string> {
+    const inFlight =
+      watch.readStartedMs === null
+        ? "no state read was in flight"
+        : `a state read had been in flight for ${Date.now() - watch.readStartedMs} ms`;
+    const longTasks = await Promise.race([
+      this.stateDump.evaluate((element: EditStateElement) => element.longTasks?.() ?? "[]"),
+      new Promise<string>((resolve) =>
+        setTimeout(
+          () => resolve(`unread: the page didn't answer within ${DIAGNOSTIC_READ_MS} ms`),
+          DIAGNOSTIC_READ_MS,
+        ),
+      ),
+    ]);
+    const lines = this.consoleLines.slice(-CONSOLE_LINES_SHOWN);
+    return [
+      `last state read: ${watch.lastSeen}`,
+      inFlight,
+      `page long tasks (start and duration in ms): ${longTasks}`,
+      `recent console: ${lines.length === 0 ? "none" : lines.join(" | ")}`,
+    ].join("\n");
   }
 
   placementSwitch(): Locator {
