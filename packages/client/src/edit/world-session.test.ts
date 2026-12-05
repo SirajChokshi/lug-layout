@@ -1125,6 +1125,53 @@ describe("camera saving", () => {
       afterRestoredView: afterOpen,
     });
   });
+
+  it("never saves a camera the pointer still holds, though a frame takes longer than the 500 ms save delay, and saves it 500 ms after it's let go", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const container = new Container();
+    container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+    container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
+    container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
+    const repository = new ViewRecordingRepository();
+    container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+    const session = container.get(WORLD_SESSION);
+    const camera = container.get(EDITOR_CAMERA);
+    await session.start(new BaseplateWorld(), "test");
+    const saves = (): number => repository.savedViews.length;
+    const afterStart = saves();
+
+    camera.setHeld(true);
+    camera.orbit(5, 0);
+    session.pollCamera();
+    await vi.advanceTimersByTimeAsync(600);
+    const afterSlowFrame = saves();
+    camera.orbit(5, 0);
+    session.pollCamera();
+    for (let i = 0; i < 10; i++) {
+      await vi.advanceTimersByTimeAsync(200);
+      session.pollCamera();
+    }
+    const heldAtRest = saves();
+    camera.setHeld(false);
+    session.pollCamera();
+    await vi.advanceTimersByTimeAsync(499);
+    const justBeforeSettled = saves();
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect({
+      afterSlowFrame,
+      heldAtRest,
+      justBeforeSettled,
+      settled: saves(),
+      settledView: repository.savedViews.at(-1),
+    }).toEqual({
+      afterSlowFrame: afterStart,
+      heldAtRest: afterStart,
+      justBeforeSettled: afterStart,
+      settled: afterStart + 1,
+      settledView: camera.savedView(),
+    });
+  });
 });
 
 function storeTheOldWay(factory: IDBFactory, file: LibraryImport): Promise<void> {
