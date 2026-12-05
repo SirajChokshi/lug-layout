@@ -1670,6 +1670,10 @@ function studdedTrack(f: Fixture, end: TrackEnd): Piece {
   };
 }
 
+function studdedStraight(f: Fixture, studs: number, heading: number): Piece {
+  return studdedTrack(f, straightEnd(studs, heading));
+}
+
 function connectorless(f: Fixture): Piece {
   return {
     connectors: f.connectors([null]),
@@ -1746,9 +1750,31 @@ interface Placing {
   place(placement: number, piece: Piece, pose: LatticePose): void;
 }
 
+type PieceMaker = <A extends ReadonlyArray<unknown>>(
+  kind: (f: Fixture, ...args: A) => Piece,
+  ...args: A
+) => Piece;
+
+function freshPieces(f: Fixture): PieceMaker {
+  return (kind, ...args) => kind(f, ...args);
+}
+
+function onePiecePerPlaceable(f: Fixture): PieceMaker {
+  const made = new Map<unknown, Map<string, Piece>>();
+  return (kind, ...args) => {
+    const ofKind = made.get(kind) ?? new Map<string, Piece>();
+    made.set(kind, ofKind);
+    const key = JSON.stringify(args);
+    const piece = ofKind.get(key) ?? kind(f, ...args);
+    ofKind.set(key, piece);
+    return piece;
+  };
+}
+
 interface Builder {
   readonly live: Placing;
   readonly f: Fixture;
+  readonly piece: PieceMaker;
   readonly joints: Joints;
   readonly next: () => number;
   readonly pick: (below: number) => number;
@@ -1760,7 +1786,7 @@ const RAISED_Y_PLATES = 4;
 
 const towers: Scenario = (b, site) => {
   const base = b.next();
-  b.live.place(base, studdedSlab(b.f, 4, 4), sited(site, 0, 0, 0));
+  b.live.place(base, b.piece(studdedSlab, 4, 4), sited(site, 0, 0, 0));
   const carriers = [base];
   for (let tower = 0; tower < 2; tower++) {
     let yPlates = 0;
@@ -1772,7 +1798,7 @@ const towers: Scenario = (b, site) => {
       const width = 1 + b.pick(2);
       b.live.place(
         id,
-        block(b.f, width, 1, tall ? BRICK_LDU : PLATE_LDU),
+        b.piece(block, width, 1, tall ? BRICK_LDU : PLATE_LDU),
         sited(site, cellX * STUD_LDU, cellZ * STUD_LDU, yPlates),
       );
       carriers.push(id);
@@ -1786,7 +1812,7 @@ const singleStudStack: Scenario = (b, site) => {
   const carriers: number[] = [];
   for (let level = 0; level < 2 + b.pick(2); level++) {
     const id = b.next();
-    b.live.place(id, block(b.f, 1, 1, BRICK_LDU), sited(site, 0, 0, 3 * level));
+    b.live.place(id, b.piece(block, 1, 1, BRICK_LDU), sited(site, 0, 0, 3 * level));
     carriers.push(id);
   }
   return { carriers };
@@ -1796,9 +1822,9 @@ const jumped: Scenario = (b, site) => {
   const below = b.next();
   const plate = b.next();
   const above = b.next();
-  b.live.place(below, block(b.f, 2, 1, BRICK_LDU), sited(site, 0, 0, 0));
-  b.live.place(plate, jumperPlate(b.f), sited(site, 0, 0, 3));
-  b.live.place(above, block(b.f, 1, 1, BRICK_LDU), sited(site, HALF, 0, 4));
+  b.live.place(below, b.piece(block, 2, 1, BRICK_LDU), sited(site, 0, 0, 0));
+  b.live.place(plate, b.piece(jumperPlate), sited(site, 0, 0, 3));
+  b.live.place(above, b.piece(block, 1, 1, BRICK_LDU), sited(site, HALF, 0, 4));
   return { carriers: [below, plate] };
 };
 
@@ -1806,11 +1832,11 @@ const snot: Scenario = (b, site) => {
   const below = b.next();
   const studded = b.next();
   const mounted = b.next();
-  b.live.place(below, block(b.f, 1, 1, BRICK_LDU), sited(site, 0, 0, 0));
-  b.live.place(studded, sideStudded(b.f), sited(site, 0, 0, 3));
+  b.live.place(below, b.piece(block, 1, 1, BRICK_LDU), sited(site, 0, 0, 0));
+  b.live.place(studded, b.piece(sideStudded), sited(site, 0, 0, 3));
   b.live.place(
     mounted,
-    singleConnector(b.f, [b.f.receptor(4), GENDER_FEMALE, 0, LINE_Y, HALF, AXIS_NEG_X], CELL),
+    b.piece(singleConnector, [b.f.receptor(4), GENDER_FEMALE, 0, LINE_Y, HALF, AXIS_NEG_X], CELL),
     sited(site, STUD_LDU, 0, 3),
   );
   return { carriers: [below, studded] };
@@ -1820,8 +1846,8 @@ const pinned: Scenario = (b, site) => {
   const bored = b.next();
   const holder = b.next();
   const yPlates = b.pick(2) === 0 ? 0 : RAISED_Y_PLATES;
-  b.live.place(bored, boredBlock(b.f), sited(site, 0, 0, yPlates));
-  b.live.place(holder, pinnedBlock(b.f, STUD_LDU), sited(site, 0, 0, yPlates));
+  b.live.place(bored, b.piece(boredBlock), sited(site, 0, 0, yPlates));
+  b.live.place(holder, b.piece(pinnedBlock, STUD_LDU), sited(site, 0, 0, yPlates));
   return { carriers: [holder, bored] };
 };
 
@@ -1831,11 +1857,15 @@ const axled: Scenario = (b, site) => {
   const axle = b.next();
   const hole: Spec = [b.joints.axleHole, GENDER_FEMALE, LINE_X, LINE_Y, 0, AXIS_NEG_Z];
   const beam: Box = [0, 0, 0, 2 * STUD_LDU, BRICK_LDU, STUD_LDU];
-  b.live.place(first, singleConnector(b.f, hole, beam), sited(site, 0, 0, RAISED_Y_PLATES));
-  b.live.place(second, singleConnector(b.f, hole, beam), sited(site, 0, STUD_LDU, RAISED_Y_PLATES));
+  b.live.place(first, b.piece(singleConnector, hole, beam), sited(site, 0, 0, RAISED_Y_PLATES));
+  b.live.place(
+    second,
+    b.piece(singleConnector, hole, beam),
+    sited(site, 0, STUD_LDU, RAISED_Y_PLATES),
+  );
   b.live.place(
     axle,
-    singleConnector(b.f, [b.joints.axle, GENDER_MALE, LINE_X, LINE_Y, 0, AXIS_POS_Z], CELL),
+    b.piece(singleConnector, [b.joints.axle, GENDER_MALE, LINE_X, LINE_Y, 0, AXIS_POS_Z], CELL),
     sited(site, 0, 0, RAISED_Y_PLATES),
   );
   return { carriers: [axle, first] };
@@ -1848,18 +1878,18 @@ const clipped: Scenario = (b, site) => {
   const pole = b.next();
   b.live.place(
     bar,
-    singleConnector(b.f, [b.joints.bar, GENDER_MALE, 0, LINE_Y, HALF, AXIS_POS_X], CELL),
+    b.piece(singleConnector, [b.joints.bar, GENDER_MALE, 0, LINE_Y, HALF, AXIS_POS_X], CELL),
     sited(site, 0, 0, RAISED_Y_PLATES),
   );
   b.live.place(
     clip,
-    singleConnector(b.f, [b.joints.clip, GENDER_FEMALE, 0, LINE_Y, HALF, AXIS_NEG_X], CELL),
+    b.piece(singleConnector, [b.joints.clip, GENDER_FEMALE, 0, LINE_Y, HALF, AXIS_NEG_X], CELL),
     sited(site, 0, 0, RAISED_Y_PLATES),
   );
   b.live.place(
     hollow,
-    singleConnector(
-      b.f,
+    b.piece(
+      singleConnector,
       [b.joints.hollowStud, GENDER_FEMALE, HALF, PLATE_LDU, HALF, AXIS_POS_Y],
       CELL,
     ),
@@ -1867,7 +1897,7 @@ const clipped: Scenario = (b, site) => {
   );
   b.live.place(
     pole,
-    singleConnector(b.f, [b.joints.bar, GENDER_MALE, HALF, 0, HALF, AXIS_NEG_Y], CELL),
+    b.piece(singleConnector, [b.joints.bar, GENDER_MALE, HALF, 0, HALF, AXIS_NEG_Y], CELL),
     sited(site, 3 * STUD_LDU, 0, 1),
   );
   return { carriers: [bar, hollow] };
@@ -1878,12 +1908,16 @@ const hinged: Scenario = (b, site) => {
   const flap = b.next();
   b.live.place(
     leaf,
-    singleConnector(b.f, [b.joints.maleFinger, GENDER_MALE, 0, LINE_Y, HALF, AXIS_POS_X], CELL),
+    b.piece(singleConnector, [b.joints.maleFinger, GENDER_MALE, 0, LINE_Y, HALF, AXIS_POS_X], CELL),
     sited(site, 0, 0, RAISED_Y_PLATES),
   );
   b.live.place(
     flap,
-    singleConnector(b.f, [b.joints.femaleFinger, GENDER_FEMALE, 0, LINE_Y, HALF, AXIS_NEG_X], CELL),
+    b.piece(
+      singleConnector,
+      [b.joints.femaleFinger, GENDER_FEMALE, 0, LINE_Y, HALF, AXIS_NEG_X],
+      CELL,
+    ),
     sited(site, 0, 0, RAISED_Y_PLATES),
   );
   return { carriers: [leaf] };
@@ -1894,12 +1928,12 @@ const turntable: Scenario = (b, site) => {
   const top = b.next();
   b.live.place(
     base,
-    singleConnector(b.f, [b.f.stud, GENDER_MALE, 0, PLATE_LDU, 0, AXIS_POS_Y], CELL),
+    b.piece(singleConnector, [b.f.stud, GENDER_MALE, 0, PLATE_LDU, 0, AXIS_POS_Y], CELL),
     sited(site, 0, 0, 0),
   );
   b.live.place(
     top,
-    singleConnector(b.f, [b.f.receptor(4), GENDER_FEMALE, 0, 0, 0, AXIS_NEG_Y], CELL),
+    b.piece(singleConnector, [b.f.receptor(4), GENDER_FEMALE, 0, 0, 0, AXIS_NEG_Y], CELL),
     sited(site, 0, 0, 1),
   );
   return { carriers: [base] };
@@ -1908,8 +1942,8 @@ const turntable: Scenario = (b, site) => {
 const tracked: Scenario = (b, site) => {
   const laid = b.next();
   const joined = b.next();
-  b.live.place(laid, studdedTrack(b.f, straightEnd(2, 0)), sited(site, 0, 0, 2));
-  b.live.place(joined, studdedTrack(b.f, straightEnd(0, 8)), sited(site, 2 * STUD_LDU, 0, 2));
+  b.live.place(laid, b.piece(studdedStraight, 2, 0), sited(site, 0, 0, 2));
+  b.live.place(joined, b.piece(studdedStraight, 0, 8), sited(site, 2 * STUD_LDU, 0, 2));
   return { carriers: [laid] };
 };
 
@@ -1917,9 +1951,9 @@ const loose: Scenario = (b, site) => {
   const standing = b.next();
   const floating = b.next();
   const lone = b.next();
-  b.live.place(standing, connectorless(b.f), sited(site, 0, 0, 0));
-  b.live.place(floating, connectorless(b.f), sited(site, 0, 3 * STUD_LDU, 2));
-  b.live.place(lone, block(b.f, 2, 2, BRICK_LDU), sited(site, 4 * STUD_LDU, 0, 0));
+  b.live.place(standing, b.piece(connectorless), sited(site, 0, 0, 0));
+  b.live.place(floating, b.piece(connectorless), sited(site, 0, 3 * STUD_LDU, 2));
+  b.live.place(lone, b.piece(block, 2, 2, BRICK_LDU), sited(site, 4 * STUD_LDU, 0, 0));
   return { carriers: [standing] };
 };
 
@@ -1927,13 +1961,13 @@ const BIG_STUDS = 48;
 
 const big: Scenario = (b, site) => {
   const base = b.next();
-  b.live.place(base, studdedSlab(b.f, BIG_STUDS, BIG_STUDS), sited(site, 0, 0, 0));
+  b.live.place(base, b.piece(studdedSlab, BIG_STUDS, BIG_STUDS), sited(site, 0, 0, 0));
   const carriers = [base];
   for (let k = 0; k < 4; k++) {
     const id = b.next();
     b.live.place(
       id,
-      block(b.f, 2, 2, BRICK_LDU),
+      b.piece(block, 2, 2, BRICK_LDU),
       sited(site, b.pick(BIG_STUDS - 2) * STUD_LDU, b.pick(BIG_STUDS - 2) * STUD_LDU, 0),
     );
     carriers.push(id);
@@ -1977,7 +2011,14 @@ function generatedWorld(seed: number): GeneratedWorld {
   const live = new LiveWorld(f.search);
   const pick = seeded(seed);
   let id = FIRST_GENERATED_ID;
-  const builder: Builder = { live, f, joints: joints(f), next: () => id++, pick };
+  const builder: Builder = {
+    live,
+    f,
+    piece: onePiecePerPlaceable(f),
+    joints: joints(f),
+    next: () => id++,
+    pick,
+  };
   const carriers = generatedSites(builder, SITES_PER_ROW * SITE_ROWS);
   return { live, solver: f.solver, carriers, placements: [...live.listed.keys()] };
 }
@@ -2861,7 +2902,10 @@ function canonicalRecipe(f: Fixture, seed: number): CanonicalRecipe {
   let id = FIRST_GENERATED_ID;
   const next = (): number => id++;
   const pick = seeded(seed);
-  generatedSites({ live: recorded, f, joints: joints(f), next, pick }, CANONICAL_SITES);
+  generatedSites(
+    { live: recorded, f, piece: freshPieces(f), joints: joints(f), next, pick },
+    CANONICAL_SITES,
+  );
   const probes: Probe[] = [];
   const duplicates = flat(WITNESS_X, 0);
   recorded.place(next(), boredBlock(f), duplicates);
