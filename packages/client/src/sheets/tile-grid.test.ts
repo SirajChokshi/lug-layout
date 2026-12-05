@@ -38,8 +38,24 @@ function inside(point: Point, box: Box, margin: number): boolean {
 const QUARTER_POINTS = [1 / 4, 3 / 4] as const;
 const NANOMETRES_PER_MM = 1e6;
 
-function pointKey(point: Point): string {
-  return `${Math.round(point[0] * NANOMETRES_PER_MM)},${Math.round(point[1] * NANOMETRES_PER_MM)}`;
+type PointIndex = Map<number, Set<number>>;
+
+function nanometres(mm: number): number {
+  return Math.round(mm * NANOMETRES_PER_MM);
+}
+
+function pointIndex(points: ReadonlyArray<Point>): PointIndex {
+  const index: PointIndex = new Map();
+  for (const [x, y] of points) {
+    const ys = index.get(nanometres(x)) ?? new Set<number>();
+    ys.add(nanometres(y));
+    index.set(nanometres(x), ys);
+  }
+  return index;
+}
+
+function indexed(index: PointIndex, [x, y]: Point): boolean {
+  return index.get(nanometres(x))?.has(nanometres(y)) ?? false;
 }
 
 function quarterPointsBetween(bounds: ReadonlyArray<number>): number[] {
@@ -172,15 +188,15 @@ describe("SheetTiler", () => {
         ...seamsY.flatMap((y) => quarterPointsBetween(edgeBoundsX).map((x): Point => [x, y])),
       ];
       const cornerMarks = seamsX.flatMap((x) => seamsY.map((y): Point => [x, y]));
-      const placed = new Set(marks.map(pointKey));
-      const expected = new Set([...edgeMarks, ...cornerMarks].map(pointKey));
+      const placed = pointIndex(marks);
+      const expected = pointIndex([...edgeMarks, ...cornerMarks]);
       expect({
         offTheSeams,
         wholeOnFewerThanTwoPages,
         edgesWithFewerThanTwoMarks,
-        edgeMarksMissing: edgeMarks.filter((mark) => !placed.has(pointKey(mark))),
-        cornerMarksMissing: cornerMarks.filter((mark) => !placed.has(pointKey(mark))),
-        marksAtNeitherPlace: marks.filter((mark) => !expected.has(pointKey(mark))),
+        edgeMarksMissing: edgeMarks.filter((mark) => !indexed(placed, mark)),
+        cornerMarksMissing: cornerMarks.filter((mark) => !indexed(placed, mark)),
+        marksAtNeitherPlace: marks.filter((mark) => !indexed(expected, mark)),
       }).toEqual({
         offTheSeams: [],
         wholeOnFewerThanTwoPages: [],
