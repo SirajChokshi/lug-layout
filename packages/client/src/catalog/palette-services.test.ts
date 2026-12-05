@@ -38,6 +38,7 @@ import { loadCatalogItem } from "./catalog-item.test-support.ts";
 import type { CatalogItemView } from "./placeable-catalog.ts";
 import type { OmrModelView, OmrSetView } from "./omr-set-index.ts";
 import {
+  COMMAND_CATALOG_SEARCH,
   COMMAND_PALETTE_SEARCH,
   CONNECTOR_TABLES,
   EDITOR,
@@ -55,6 +56,7 @@ import {
   PLACEABLE_CATALOG,
   THUMBNAIL_RENDERER,
 } from "../tokens.ts";
+import { CATALOG_SEARCH_DEBOUNCE_MS } from "./catalog-search.ts";
 import { LibraryFilters, type ILibraryFilterStore } from "./library-filters.ts";
 import { EMPTY_PALETTE_MEMORY } from "./palette-memory.ts";
 import type { IPaletteSearch, PaletteSearchSnapshot, PaletteSection } from "./palette-search.ts";
@@ -424,6 +426,23 @@ function shownItems(search: IPaletteSearch): ReadonlyArray<string> {
   return search.snapshot().hits.flatMap((hit) => hit.items.map((item) => item.id));
 }
 
+function untilNotified(
+  source: { subscribe(listener: () => void): () => void },
+  holds: () => boolean,
+): Promise<void> {
+  return new Promise((resolve) => {
+    if (holds()) {
+      resolve();
+      return;
+    }
+    const stop = source.subscribe(() => {
+      if (!holds()) return;
+      stop();
+      resolve();
+    });
+  });
+}
+
 function placedItems(editor: IEditor): ReadonlyArray<string> {
   const { refs, placements } = editor.dump();
   return placements.refId.map((refId) => refs[refId] ?? `unknown ref ${refId}`);
@@ -520,18 +539,22 @@ describe("palette search over the editor's catalog", () => {
     const { container } = await startEditor(withCatalogWorker);
     const library = container.get(PALETTE_SEARCH);
     const find = container.get(COMMAND_PALETTE_SEARCH);
+    const findWorker = container.get(COMMAND_CATALOG_SEARCH);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const query = `${BASEPLATE_32} -green`;
 
     library.setQuery(query);
     find.search(query);
-    await vi.waitFor(() => expect(library.snapshot().status).toBe("ready"));
-    await vi.waitFor(() => expect(foundItems(find, query)).toContain(CROSSROADS));
+    await vi.advanceTimersByTimeAsync(CATALOG_SEARCH_DEBOUNCE_MS);
+    await untilNotified(library, () => library.snapshot().status !== "searching");
+    await untilNotified(find, () => findWorker.view().status !== "searching");
 
+    expect([library.snapshot().status, findWorker.view().status]).toEqual(["ready", "ready"]);
     expect(asked).toEqual([BASEPLATE_32, BASEPLATE_32]);
     expect(shownItems(library)).toContain(CROSSROADS);
     expect(shownItems(library)).toContain("ldraw:3811@15");
     expect(shownItems(library)).not.toContain(GREEN_BASEPLATE);
+    expect(foundItems(find, query)).toContain(CROSSROADS);
     expect(foundItems(find, query)).not.toContain(GREEN_BASEPLATE);
   }, 120_000);
 
@@ -702,14 +725,17 @@ describe("find palette", () => {
     const { container } = await startEditor(withCatalogWorker);
     const library = container.get(PALETTE_SEARCH);
     const find = container.get(COMMAND_PALETTE_SEARCH);
+    const findWorker = container.get(COMMAND_CATALOG_SEARCH);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
     library.setQuery(BASEPLATE_32);
     find.search("crossroads");
     const local = foundItems(find, "crossroads");
-    await vi.waitFor(() => expect(library.snapshot().status).toBe("ready"));
-    await vi.waitFor(() => expect(foundItems(find, "crossroads")).toContain(GREEN_BASEPLATE));
+    await vi.advanceTimersByTimeAsync(CATALOG_SEARCH_DEBOUNCE_MS);
+    await untilNotified(library, () => library.snapshot().status !== "searching");
+    await untilNotified(find, () => findWorker.view().status !== "searching");
 
+    expect([library.snapshot().status, findWorker.view().status]).toEqual(["ready", "ready"]);
     expect(asked).toEqual([BASEPLATE_32, "crossroads"]);
     expect(local).toContain(CROSSROADS);
     expect(local).not.toContain(GREEN_BASEPLATE);

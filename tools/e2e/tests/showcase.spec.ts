@@ -196,6 +196,14 @@ test("the showcase view hides the editor and its overlays, keeps the camera and 
     selectionPixels: 0,
   });
   await expect(editor).toHaveAttribute("data-selection-count", selected ?? "");
+
+  await page.keyboard.press("p");
+  const scaleBar = page.locator(".scale-bar");
+  await expect(scaleBar).toBeVisible();
+  await page.keyboard.press("h");
+  await expect(editor).toHaveAttribute("data-showcase", "on");
+  await expect(scaleBar).toHaveCount(1);
+  await expect(scaleBar).toBeHidden();
 });
 
 test("Save picture saves the 3D view and the 2D plan at the canvas size, named after the world, with none of the editor's overlays, and twice the size on request", async ({
