@@ -2202,8 +2202,10 @@ The request and reply headers in `packages/test-fixtures/compiler-wire` are writ
 | `packages/test-fixtures/compiler-wire/bake-needs-complete.json` |
 | `packages/test-fixtures/compiler-wire/bake-needs-need.json` |
 | `packages/test-fixtures/compiler-wire/bake-seat-refused.json` |
+| `packages/test-fixtures/compiler-wire/bake-seated.json` |
 | `packages/test-fixtures/compiler-wire/bake-vehicle-issue.json` |
 | `packages/test-fixtures/compiler-wire/bake-vehicles.json` |
+| `packages/test-fixtures/compiler-wire/bake-visibility-shard-seated.json` |
 | `packages/test-fixtures/compiler-wire/bake-visibility-shard.json` |
 | `packages/test-fixtures/compiler-wire/bake.json` |
 | `packages/test-fixtures/compiler-wire/compile-need.json` |
