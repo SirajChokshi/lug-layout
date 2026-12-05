@@ -55,6 +55,7 @@ import {
   PLACEABLE_CATALOG,
   THUMBNAIL_RENDERER,
 } from "../tokens.ts";
+import { CATALOG_SEARCH_DEBOUNCE_MS } from "./catalog-search.ts";
 import { LibraryFilters, type ILibraryFilterStore } from "./library-filters.ts";
 import { EMPTY_PALETTE_MEMORY } from "./palette-memory.ts";
 import type { IPaletteSearch, PaletteSearchSnapshot, PaletteSection } from "./palette-search.ts";
@@ -320,6 +321,21 @@ function foundItems(search: ICommandPaletteSearch, query: string): ReadonlyArray
     .flatMap((result) => (result.kind === "item" ? [result.item.id] : []));
 }
 
+function settled(
+  source: { subscribe(listener: () => void): () => void },
+  done: () => boolean,
+): Promise<void> {
+  return new Promise((resolve) => {
+    const check = (): void => {
+      if (!done()) return;
+      unsubscribe();
+      resolve();
+    };
+    const unsubscribe = source.subscribe(check);
+    check();
+  });
+}
+
 function libraryIds(search: IPaletteSearch): ReadonlyArray<string> {
   return search.snapshot().library?.hits.map((hit) => hit.part.id) ?? [];
 }
@@ -524,8 +540,9 @@ describe("palette search over the editor's catalog", () => {
 
     library.setQuery(query);
     find.search(query);
-    await vi.waitFor(() => expect(library.snapshot().status).toBe("ready"));
-    await vi.waitFor(() => expect(foundItems(find, query)).toContain(CROSSROADS));
+    await vi.advanceTimersByTimeAsync(CATALOG_SEARCH_DEBOUNCE_MS);
+    await settled(library, () => library.snapshot().status === "ready");
+    await settled(find, () => foundItems(find, query).includes(CROSSROADS));
 
     expect(asked).toEqual([BASEPLATE_32, BASEPLATE_32]);
     expect(shownItems(library)).toContain(CROSSROADS);
@@ -706,8 +723,9 @@ describe("find palette", () => {
     library.setQuery(BASEPLATE_32);
     find.search("crossroads");
     const local = foundItems(find, "crossroads");
-    await vi.waitFor(() => expect(library.snapshot().status).toBe("ready"));
-    await vi.waitFor(() => expect(foundItems(find, "crossroads")).toContain(GREEN_BASEPLATE));
+    await vi.advanceTimersByTimeAsync(CATALOG_SEARCH_DEBOUNCE_MS);
+    await settled(library, () => library.snapshot().status === "ready");
+    await settled(find, () => foundItems(find, "crossroads").includes(GREEN_BASEPLATE));
 
     expect(asked).toEqual([BASEPLATE_32, "crossroads"]);
     expect(local).toContain(CROSSROADS);
@@ -995,7 +1013,8 @@ describe("parts library", () => {
 
     search.setQuery("brick 2 x 4");
     expect(search.snapshot().library?.status).toBe("loading");
-    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    await settled(search, () => search.snapshot().library?.status !== "loading");
+    expect(search.snapshot().library?.status).toBe("ready");
     const [first] = search.snapshot().library?.hits ?? [];
     expect(first?.part).toMatchObject({ id: BRICK_2_X_4, title: "Brick 2 x 4", category: "Brick" });
     expect(first?.colors.map((color) => color.code)).toContain(RED);
@@ -1019,7 +1038,8 @@ describe("parts library", () => {
     const search = container.get(PALETTE_SEARCH);
     const placer = container.get(LIBRARY_PART_PLACER);
     search.setQuery("brick 2 x 4");
-    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    await settled(search, () => search.snapshot().library?.status !== "loading");
+    expect(search.snapshot().library?.status).toBe("ready");
     const [hit] = search.snapshot().library?.hits ?? [];
     const red = hit?.colors.find((color) => color.code === RED);
     if (!hit || !red) throw new Error("the library offers no red 2 x 4 brick");
@@ -1047,7 +1067,8 @@ describe("parts library", () => {
     const search = container.get(PALETTE_SEARCH);
     const placer = container.get(LIBRARY_PART_PLACER);
     search.setQuery("brick 2 x 4");
-    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    await settled(search, () => search.snapshot().library?.status !== "loading");
+    expect(search.snapshot().library?.status).toBe("ready");
     const [hit] = search.snapshot().library?.hits ?? [];
     const red = hit?.colors.find((color) => color.code === RED);
     if (!hit || !red) throw new Error("the library offers no red 2 x 4 brick");
@@ -1077,7 +1098,8 @@ describe("on-demand sets", () => {
     if (modelled === undefined) throw new Error("the shipped bundle lists no set with a model");
 
     search.setQuery(modelled);
-    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).toBe("ready"));
+    await settled(search, () => search.snapshot().omrSets?.status !== "loading");
+    expect(search.snapshot().omrSets?.status).toBe("ready");
     expect(search.snapshot().omrSets?.hits[0]?.number).toBe(modelled);
     search.setTab("sets");
     expect(search.snapshot().omrSets?.hits[0]?.number).toBe(modelled);
@@ -1172,7 +1194,8 @@ describe("on-demand sets", () => {
     });
     const search = container.get(PALETTE_SEARCH);
     search.setQuery("9999-1");
-    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).toBe("ready"));
+    await settled(search, () => search.snapshot().omrSets?.status !== "loading");
+    expect(search.snapshot().omrSets?.status).toBe("ready");
     expect(search.snapshot().omrSets?.hits.map((set) => set.number)).toEqual(["9999-1"]);
 
     expect(await editor.importModelFile({ name: "my-container-and-tank-wagons.ldr", bytes })).toBe(
