@@ -81,13 +81,15 @@ it("rides out five reads of a bucket file that get no answer, as a throttling bu
   await vi.advanceTimersByTimeAsync(ALL_WAITS_MS);
   const bucketRead = { text: await (await reading).text(), calls: bucket.calls() };
   const library = answering(["network error", "network error", 200]);
-  const libraryRead = importFetch(PART_LIBRARY_FETCH)(MIRROR_FILE);
-  const refused = expect(libraryRead).rejects.toThrow("Failed to fetch");
+  const libraryRead = importFetch(PART_LIBRARY_FETCH)(MIRROR_FILE).then(
+    (response) => response.status,
+    (error: unknown) => (error instanceof Error ? error.message : String(error)),
+  );
   await vi.advanceTimersByTimeAsync(1_000);
-  await refused;
 
-  expect({ bucketRead, libraryCalls: library.calls() }).toEqual({
+  expect({ bucketRead, libraryRead: await libraryRead, libraryCalls: library.calls() }).toEqual({
     bucketRead: { text: "answered 200", calls: 6 },
+    libraryRead: "Failed to fetch",
     libraryCalls: 2,
   });
 });

@@ -768,9 +768,9 @@ it("imports with the compiler posted to the worker, the LDraw library the reques
   const requested: string[] = [];
   let clockReads = 0;
   const container = workerContainer();
-  const served = servedFrom(manifest, requested);
-  container.rebind(IMPORT_FETCH).toConstantValue(served);
-  container.rebind(PART_LIBRARY_FETCH).toConstantValue(served);
+  const servedFiles = servedFrom(manifest, requested);
+  container.rebind(IMPORT_FETCH).toConstantValue(servedFiles);
+  container.rebind(PART_LIBRARY_FETCH).toConstantValue(servedFiles);
   container.rebind(IMPORT_CLOCK).toConstantValue(() => {
     clockReads++;
     return 0;
