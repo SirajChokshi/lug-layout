@@ -82,7 +82,7 @@ export function modelImportText(view: ModelImportView): string {
   if (replaced === undefined) return importText(view);
   const replacedLine = replacedText(replaced, numbered);
   return STATUSES_SAID_WITH_REPLACED.has(view.status)
-    ? `${importText(unnumbered)}. ${replacedLine}`
+    ? `${statusText(unnumbered)}. ${replacedLine}`
     : replacedLine;
 }
 
@@ -112,7 +112,7 @@ function replacedText(
 
 export function modelImportWarns(view: ModelImportView): boolean {
   if ((view.replaced?.kept.length ?? 0) > 0) return true;
-  if (view.outcome !== undefined && settled(view)) {
+  if (view.replaced === undefined && view.outcome !== undefined && settled(view)) {
     const { tone } = view.outcome.text;
     return tone === "partial" || tone === "refused";
   }

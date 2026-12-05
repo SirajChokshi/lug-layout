@@ -2936,7 +2936,7 @@ export class Editor implements IEditor, IEditedWorld {
         report: null,
         studio: null,
         offLattice: NO_OFF_LATTICE_PARTS,
-        restTie: null,
+        restTie: pending?.restTie ?? null,
         ...(listed ? listedAs(listed) : {}),
         ...(pending ? this.replaceOffer(pending) : {}),
       },
@@ -2944,6 +2944,8 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private reportAlreadyImported(file: LibraryImport, item: string): void {
+    const refId = this.catalog.itemRefId(item);
+    const imported = refId === null ? null : this.catalog.placeables()[refId];
     const view = {
       file: file.name,
       item,
@@ -2951,7 +2953,7 @@ export class Editor implements IEditor, IEditedWorld {
       report: null,
       studio: null,
       offLattice: NO_OFF_LATTICE_PARTS,
-      restTie: null,
+      restTie: imported?.restTie ?? null,
     } as const;
     const told = reportUnchanged(
       this.outcomes,
