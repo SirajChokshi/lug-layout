@@ -9,6 +9,7 @@ members = [
   "crates/brick-math",
   "crates/brick-plugin",
   "crates/brick-tablegen",
+  "crates/brick-track",
   "crates/lug-engine",
 ]
 
@@ -24,6 +25,7 @@ brick-math = { path = "crates/brick-math" }
 brick-plugin = { path = "crates/brick-plugin" }
 brick-tablegen = { path = "crates/brick-tablegen" }
 brick-layout = { path = "crates/brick-layout" }
+brick-track = { path = "crates/brick-track" }
 lug-engine = { path = "crates/lug-engine" }
 miniz_oxide = "0.9.1"
 libm = "0.2.16"

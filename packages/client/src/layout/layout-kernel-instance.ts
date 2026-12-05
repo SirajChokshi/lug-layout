@@ -53,6 +53,18 @@ export function layoutExportsOf(instance: WebAssembly.Instance): LayoutExports {
     brr_layout_propose_held: take("brr_layout_propose_held"),
     brr_layout_count_held: take("brr_layout_count_held"),
     brr_layout_count_held_poses: take("brr_layout_count_held_poses"),
+    brr_layout_floats: take("brr_layout_floats"),
+    brr_layout_clearance_new: take("brr_layout_clearance_new"),
+    brr_layout_clearance_drop: take("brr_layout_clearance_drop"),
+    brr_layout_clearance_count: take("brr_layout_clearance_count"),
+    brr_layout_clearance_truncate: take("brr_layout_clearance_truncate"),
+    brr_layout_clearance_add: take("brr_layout_clearance_add"),
+    brr_layout_track_kit_new: take("brr_layout_track_kit_new"),
+    brr_layout_track_kit_drop: take("brr_layout_track_kit_drop"),
+    brr_layout_closure_begin: take("brr_layout_closure_begin"),
+    brr_layout_closure_advance: take("brr_layout_closure_advance"),
+    brr_layout_closure_answer: take("brr_layout_closure_answer"),
+    brr_layout_closure_drop: take("brr_layout_closure_drop"),
   };
   return exports;
 }

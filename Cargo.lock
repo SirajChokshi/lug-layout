@@ -70,6 +70,7 @@ version = "0.1.0"
 dependencies = [
  "brick-layout",
  "brick-plugin",
+ "brick-track",
  "lug-engine",
 ]
 
@@ -91,6 +92,13 @@ name = "brick-tablegen"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "brick-track"
+version = "0.1.0"
+dependencies = [
+ "rustc-hash",
 ]
 
 [[package]]

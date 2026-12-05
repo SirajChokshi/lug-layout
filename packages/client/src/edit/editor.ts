@@ -952,6 +952,7 @@ const TRACK_END_PICK_PX = 16;
 const ASSIST_FLOOR_LDU = STUD_LDU;
 const ASSIST_BASIN_LDU = 3 * STUD_LDU;
 const LOOP_SCAN_FRAME_BUDGET_MS = 10;
+const CLOSURE_FRAME_BUDGET_MS = 4;
 const NDC_SPAN = 2;
 const NOTE_PLANE_Y_LDU = 0;
 const NO_NOTE_MODELS: ReadonlyArray<NoteModelView> = [];
@@ -4282,8 +4283,15 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly frameWork = (startMs: number): void => {
     this.betweenFrames.frame(startMs);
     this.assistFrame(startMs);
+    this.closureFrame(startMs);
     this.loopScanFrame(startMs);
   };
+
+  private closureFrame(startMs: number): void {
+    if (this.state.mode !== "track") return;
+    const view = this.tracks.continueClosure(startMs + CLOSURE_FRAME_BUDGET_MS);
+    if (view) this.update(view);
+  }
 
   private loopScanFrame(startMs: number): void {
     if (this.state.mode !== "track") return;
