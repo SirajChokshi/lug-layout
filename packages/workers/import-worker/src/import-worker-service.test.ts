@@ -43,7 +43,13 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import type { IImportWorkerService } from "./import-worker-service.ts";
 import { importWorkerModules } from "./import-worker.module.ts";
 import { SharedProgress } from "./shared-progress.test-support.ts";
-import { COMPILER_LOADER, IMPORT_CLOCK, IMPORT_FETCH, IMPORT_WORKER_SERVICE } from "./tokens.ts";
+import {
+  COMPILER_LOADER,
+  IMPORT_CLOCK,
+  IMPORT_FETCH,
+  IMPORT_WORKER_SERVICE,
+  PART_LIBRARY_FETCH,
+} from "./tokens.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const pinnedLibrary = new URL("../../../../.cache/ldraw/", import.meta.url);
@@ -762,7 +768,9 @@ it("imports with the compiler posted to the worker, the LDraw library the reques
   const requested: string[] = [];
   let clockReads = 0;
   const container = workerContainer();
-  container.rebind(IMPORT_FETCH).toConstantValue(servedFrom(manifest, requested));
+  const served = servedFrom(manifest, requested);
+  container.rebind(IMPORT_FETCH).toConstantValue(served);
+  container.rebind(PART_LIBRARY_FETCH).toConstantValue(served);
   container.rebind(IMPORT_CLOCK).toConstantValue(() => {
     clockReads++;
     return 0;
