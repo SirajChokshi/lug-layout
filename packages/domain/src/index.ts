@@ -647,10 +647,20 @@ export {
   NO_TARGET,
   type LayoutExportName,
   type LayoutExports,
+  type KernelCompletion,
+  type KernelJoin,
+  type KernelPose,
+  type KernelHeld,
+  type KernelHeldPart,
+  type KernelProposals,
+  type KernelRegion,
   type LayoutPluginInfo,
+  type PartLoad,
+  type Placing,
   type PluginLoad,
   type SnapAim,
 } from "./layout-kernel.ts";
+export { CONNECTOR_WORDS_FORMAT, connectorWords, type FaceColumns } from "./connector-words.ts";
 export { SparseConnectorFinder } from "./connect/sparse-connector-finder.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export { ConnectionSolver } from "./connect/connection-solver.ts";
