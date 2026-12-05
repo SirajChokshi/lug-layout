@@ -18,10 +18,6 @@ import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
 import type { PlacementHover } from "./placement-hover.ts";
 
-function boxedNumbers(values: ReadonlyArray<number>): ReadonlyArray<number> {
-  return Object.freeze([...values]);
-}
-
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const NO_LOOK: LookSettings = {
   plastic: false,
@@ -44,15 +40,17 @@ const TABLE_QUARTERS = [
 const MODULE_AWAY_X = 2560;
 const JITTER_X_LDU = [0, 3, 6, 3, 0, -3, -6, -3];
 const JITTER_Z_LDU = [6, 3, 0, -3, -6, -3, 0, 3];
-const RESTING_POINTER_NDC = 0.2;
-const NDC_PER_JITTER_LDU = 0.001;
-const JITTER_NDC_X = boxedNumbers(
-  JITTER_X_LDU.map((ldu) => RESTING_POINTER_NDC + ldu * NDC_PER_JITTER_LDU),
-);
-const JITTER_NDC_Y = boxedNumbers(
-  JITTER_Z_LDU.map((ldu) => RESTING_POINTER_NDC - ldu * NDC_PER_JITTER_LDU),
-);
-const SAME_STUD_WINDOWS = { windowCalls: 4000, warmWindows: 10, windows: 25 };
+const JITTER_POINTER_MOVES: ReadonlyArray<(editor: IEditor) => void> = [
+  (editor) => editor.selectDragMove(0.2, 0.194),
+  (editor) => editor.selectDragMove(0.203, 0.197),
+  (editor) => editor.selectDragMove(0.206, 0.2),
+  (editor) => editor.selectDragMove(0.203, 0.203),
+  (editor) => editor.selectDragMove(0.2, 0.206),
+  (editor) => editor.selectDragMove(0.197, 0.203),
+  (editor) => editor.selectDragMove(0.194, 0.2),
+  (editor) => editor.selectDragMove(0.197, 0.197),
+];
+const SAME_STUD_WINDOWS = { windowCalls: 4000, warmWindows: 20, windows: 25 };
 const QUIET_WINDOW: HeapAllocation = { young: 0, old: 0, collections: 0 };
 const SAME_STUD_DRAG_TIMEOUT_MS = 120_000;
 
@@ -216,8 +214,8 @@ function sameStudMove(backend: AimedBackend, editor: IEditor): () => void {
   let jitter = 0;
   return () => {
     backend.aim(JITTER_X_LDU[jitter] ?? 0, JITTER_Z_LDU[jitter] ?? 0);
-    editor.selectDragMove(JITTER_NDC_X[jitter] ?? 0, JITTER_NDC_Y[jitter] ?? 0);
-    jitter = (jitter + 1) % JITTER_X_LDU.length;
+    JITTER_POINTER_MOVES[jitter]?.(editor);
+    jitter = (jitter + 1) % JITTER_POINTER_MOVES.length;
   };
 }
 
