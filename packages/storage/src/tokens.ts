@@ -2,6 +2,7 @@ import type { ServiceIdentifier } from "inversify";
 import type { IAssetCache } from "./asset-cache.ts";
 import type { IImportCompactor } from "./import-compaction.ts";
 import type { IOwnedPartsRepository } from "./owned-parts-repository.ts";
+import type { IPersistenceRequests } from "./persistence-requests.ts";
 import type { PersistentStorage } from "./persistent-storage.ts";
 import type { StorageEstimator } from "./storage-estimate.ts";
 import type { IWorldLocks } from "./world-locks.ts";
@@ -11,6 +12,9 @@ import type { IWorldSaves } from "./world-saves.ts";
 export const INDEXED_DB: ServiceIdentifier<IDBFactory> = Symbol.for("brr.storage.IndexedDb");
 export const PERSISTENT_STORAGE: ServiceIdentifier<PersistentStorage | null> = Symbol.for(
   "brr.storage.PersistentStorage",
+);
+export const PERSISTENCE_REQUESTS: ServiceIdentifier<IPersistenceRequests> = Symbol.for(
+  "brr.storage.PersistenceRequests",
 );
 export const WORLD_REPOSITORY: ServiceIdentifier<IWorldRepository> = Symbol.for(
   "brr.storage.WorldRepository",

@@ -8,7 +8,7 @@ use brick_compile::connect::{
     MatingFace, Meta, PrimitiveConnectors, PrimitiveTable, SectionShape, ShadowPatches,
     ShadowSnaps, Shape, AXLE, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND, SQUARE,
 };
-use brick_compile::flatten::{resolve_reference, Lod};
+use brick_compile::library::{resolve_reference, Lod};
 use brick_compile::model::{bake_model, official_reference};
 use brick_compile_cli::{read_section_vocabulary, LazyLibrary};
 use brick_math::affine::Vec3;
