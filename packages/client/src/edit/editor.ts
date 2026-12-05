@@ -233,7 +233,13 @@ import { FRAME_OFFSET_INTS, FrameSnap } from "../connect/frame-snap.ts";
 import { FrameVariants, type FrameRefusal } from "./frame-variants.ts";
 import { HeldSides } from "./held-sides.ts";
 import { HeldStreetFacing, type StreetFacing } from "./street-facing.ts";
-import { endsLeftOpen, endsSharingPoint, seamFit, type SeamPartner } from "./seam-fit.ts";
+import {
+  endsLeftOpen,
+  endsSharingPoint,
+  placedSeam,
+  seamFit,
+  type SeamPartner,
+} from "./seam-fit.ts";
 import type { FrameSource } from "./frame-variant.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
@@ -255,7 +261,12 @@ import {
   mateCounts,
   refusalText,
 } from "./placement-hover-view.ts";
-import { ghostSettles, ghostVerdict, sameVerdict } from "./placement-feedback.ts";
+import {
+  ghostSettles,
+  ghostVerdict,
+  sameVerdict,
+  type SelectionJoinsView,
+} from "./placement-feedback.ts";
 import { heldTrackVerdict } from "./track-ghost-verdict.ts";
 import { FrozenVolumes } from "../connect/placeable-volumes.ts";
 import { placementBefore } from "../connect/placement-order.ts";
@@ -285,6 +296,7 @@ import {
   type SupportAfter,
   type TrackBlockView,
   type MovedTrackPiece,
+  type OwnedTrackEnd,
   type TrackDrawing,
   type TrackRouteView,
 } from "./track-drawing.ts";
@@ -657,6 +669,13 @@ export interface HoverView {
   readonly pastStage: boolean;
 }
 
+interface OwnTrackEnds {
+  readonly count: number;
+  readonly ends: ReadonlyArray<TrackEnd>;
+}
+
+const NO_OWN_TRACK_ENDS: OwnTrackEnds = { count: 0, ends: [] };
+
 export interface PlaceableCoverView {
   readonly id: string;
   readonly studsDrawnPerPlacement: number;
@@ -737,6 +756,7 @@ export interface EditorSnapshot
   readonly selection: SelectionView | null;
   readonly selectionRefusal: string | null;
   readonly selectionNote: string | null;
+  readonly selectionJoins: SelectionJoinsView | null;
   readonly gesture: GestureView | null;
   readonly clipboard: number;
   readonly placements: number;
@@ -1258,7 +1278,6 @@ function markerBox(segment: RoadEdgeSegment): EdgeMarker["box"] {
 }
 const REFUSED_SEAT_LIFT_LDU = BRICK_LDU;
 const NO_LAID_ENDS: ReadonlyArray<TrackEnd> = [];
-const NO_HELD_TRACK_ENDS: ReadonlyArray<TrackEnd> = [];
 const NO_END_TARGETS: ReadonlyArray<number> = [];
 
 function sameNumbers(a: ReadonlyArray<number>, b: ReadonlyArray<number>): boolean {
@@ -2093,6 +2112,7 @@ export class Editor implements IEditor, IEditedWorld {
     selection: null,
     selectionRefusal: null,
     selectionNote: null,
+    selectionJoins: null,
     gesture: null,
     clipboard: 0,
     placements: 0,
@@ -2303,6 +2323,7 @@ export class Editor implements IEditor, IEditedWorld {
   private labelsPreview: ReadonlyArray<LabelView> = NO_LABELS;
   private lastLabels: ReadonlyArray<LabelView> = NO_LABELS;
   private readonly searchIds = new Map<number, number>();
+  private readonly selectionMates = new MateReport();
   private readonly searchModels = new Map<number, PlacedModel>();
   private readonly connected = new Map<string, Connected>();
   private studShapeFlags = new Uint8Array(0);
@@ -3139,10 +3160,10 @@ export class Editor implements IEditor, IEditedWorld {
     });
     const connected = this.connected.get(checked.id);
     if (connected) this.noteStudShapes(checked, connected.model);
-    if (swapped && !this.gesture) this.showSelection();
     this.facts.noteReplaced(view.removed, view.added);
     this.refreshRoads();
     const carriedTrackChanged = this.syncModelTrack();
+    if (swapped && !this.gesture) this.showSelection();
     if (carriedTrackChanged) {
       this.facts.noteTrackChanged();
       this.queueFactFlush();
@@ -4415,17 +4436,32 @@ export class Editor implements IEditor, IEditedWorld {
     pose: LatticePose,
     report: MateReport,
   ): SeamView {
-    const drawing = this.trackWorld.drawing();
-    const heldEnds = drawing === null ? NO_HELD_TRACK_ENDS : this.heldTrackEnds(placeable, pose);
+    const own = this.ownTrackEndsAt(placeable, pose);
     return seamFit({
       held: { sides: this.heldSides.connectorsOf(placeable, connected.model), pose },
       report,
       partner: (owner) => this.seamPartner(owner),
-      heldEnds,
-      heldEndCount: heldEnds.length,
-      openEnds: drawing?.openWorldEnds() ?? [],
+      heldEnds: own.ends,
+      heldEndCount: own.count,
+      openEnds: this.trackWorld.drawing()?.openWorldEnds() ?? [],
       carrier: (placement) => this.carrierView(placement),
     });
+  }
+
+  private ownTrackEndsAt(placeable: Placeable, pose: LatticePose): OwnTrackEnds {
+    const ends = this.trackWorld.modelTrack(placeable)?.pieceEnds ?? [];
+    const frame = latticeFrame(pose.x, pose.z, pose.rot);
+    if (this.trackWorld.drawing() === null || frame === null) return NO_OWN_TRACK_ENDS;
+    const open = endsLeftOpen(
+      ends
+        .filter((end) => end.frame.id === WORLD_TRACK_FRAME.id)
+        .map((end) => ({
+          pose: composePose16(frame, end.pose),
+          yPlates: end.yPlates + pose.yPlates,
+          frame: WORLD_TRACK_FRAME,
+        })),
+    );
+    return { count: open.length, ends: open };
   }
 
   private targetHeldJoins(pose: LatticePose): void {
@@ -5850,24 +5886,9 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
-  private heldTrackEnds(placeable: Placeable, pose: LatticePose): ReadonlyArray<TrackEnd> {
-    const ends = this.trackWorld.modelTrack(placeable)?.pieceEnds ?? [];
-    const frame = latticeFrame(pose.x, pose.z, pose.rot);
-    if (frame === null) return NO_HELD_TRACK_ENDS;
-    return endsLeftOpen(
-      ends
-        .filter((end) => end.frame.id === WORLD_TRACK_FRAME.id)
-        .map((end) => ({
-          pose: composePose16(frame, end.pose),
-          yPlates: end.yPlates + pose.yPlates,
-          frame: WORLD_TRACK_FRAME,
-        })),
-    );
-  }
-
   private carriedTrackJoins(placeable: Placeable, pose: LatticePose): CarriedTrackJoins {
     const drawing = this.trackWorld.drawing();
-    const ends = drawing === null ? NO_HELD_TRACK_ENDS : this.heldTrackEnds(placeable, pose);
+    const { ends } = this.ownTrackEndsAt(placeable, pose);
     if (drawing === null || ends.length === 0) return NO_CARRIED_TRACK_JOINS;
     let trackJoins = 0;
     for (const end of ends) {
@@ -6305,6 +6326,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.update({
       ...NO_SELECTION_NOTES,
+      selectionJoins: this.selectionJoinsView(),
       placements: this.world.size,
       hover: this.hoverView(),
       studs: this.placed.studTotals(),
@@ -7415,7 +7437,41 @@ export class Editor implements IEditor, IEditedWorld {
     const selection = this.selection.view(this.views);
     this.backend.setSelectionBoxes(selection?.members.map((member) => member.box) ?? []);
     this.judgeSelectionAsOneBody();
-    this.update({ selection, ...NO_SELECTION_NOTES });
+    this.update({ selection, ...NO_SELECTION_NOTES, selectionJoins: this.selectionJoinsView() });
+  }
+
+  private selectionJoinsView(): SelectionJoinsView | null {
+    const [only, second] = this.selection.members;
+    if (!only || second || only.kind !== "model") return null;
+    const { model } = only;
+    const owner = this.searchIds.get(model.id);
+    if (owner === undefined || !this.connectorTables.loaded(model.placeable)) return null;
+    const connected = this.connectedOf(model.placeable);
+    const { x, z, yPlates, rot } = model.handle;
+    const pose = { x, z, yPlates, rot };
+    const report = this.selectionMates;
+    this.search.withdrawn(new Set([owner]), () =>
+      this.search.evaluate(connected.model, pose, report),
+    );
+    const drawing = this.trackWorld.drawing();
+    const others = (owned: OwnedTrackEnd) => this.trackWorld.carrierOf(owned.placement) !== model;
+    const own = this.ownTrackEndsAt(model.placeable, pose);
+    return {
+      mates: mateCounts(report, this.shapes, this.studShapes, (partner) =>
+        this.placedViewOf(partner),
+      ),
+      joints: report.jointCount,
+      seam: placedSeam({
+        placed: { sides: this.heldSides.connectorsOf(model.placeable, connected.model), pose },
+        report,
+        partner: (partner) => this.seamPartner(partner),
+        ownEnds: own.ends,
+        ownEndCount: own.count,
+        pieceEnds: drawing?.worldPieceEnds().filter(others) ?? [],
+        openEnds: drawing?.openWorldEnds().filter(others) ?? [],
+        carrier: (placement) => this.carrierView(placement),
+      }),
+    };
   }
 
   private judgeSelectionAsOneBody(): void {
