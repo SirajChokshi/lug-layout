@@ -54,6 +54,7 @@ const AIM_TRIANGLE: Face = [
 ];
 const ASIDE_LO = -5;
 const ASIDE_HI = -4;
+const SHEET_HALF_LDU = 0.5;
 const SEED = 0x5eed_0989;
 
 type Vec3 = readonly [number, number, number];
@@ -252,6 +253,20 @@ function cube(lo: number, hi: number): ReadonlyArray<Face> {
   );
 }
 
+function sharedEdgeAcross(ray: number): ReadonlyArray<Face> {
+  const at = (x: number, z: number): Vec3 => [
+    exactSum(ALONG_FIRST_RAY * (PROBE_RAYS[ray * 3] ?? 0), x),
+    ALONG_FIRST_RAY * (PROBE_RAYS[ray * 3 + 1] ?? 0),
+    exactSum(ALONG_FIRST_RAY * (PROBE_RAYS[ray * 3 + 2] ?? 0), z),
+  ];
+  const below = at(0, -SHEET_HALF_LDU);
+  const above = at(0, SHEET_HALF_LDU);
+  return [
+    [below, above, at(SHEET_HALF_LDU, -SHEET_HALF_LDU)],
+    [below, at(-SHEET_HALF_LDU, -SHEET_HALF_LDU), above],
+  ];
+}
+
 function rayPassings(): ReadonlyArray<{
   readonly label: string;
   readonly faces: ReadonlyArray<Face>;
@@ -307,6 +322,10 @@ function rayPassings(): ReadonlyArray<{
       faces: [[below, above, at(1, 0, -1)], ...aside],
     },
     { label: "ray along a fin's plane", faces: [[v, above, twice], acrossSecond, ...aside] },
+    {
+      label: "every probe ray through an edge two triangles share",
+      faces: [0, 1, 2].flatMap((ray) => sharedEdgeAcross(ray)).concat(aside),
+    },
   ];
 }
 
