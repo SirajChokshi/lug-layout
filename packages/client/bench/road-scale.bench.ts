@@ -32,6 +32,8 @@ const SET_ITEM = "omr:10185-1";
 const GATE_WARMUP = 1000;
 const GATE_MOVES = 100;
 const GATE_WINDOWS = 5;
+const V8_UNUSED_MAP_RETAINED_COLLECTIONS = 2;
+const WARMUP_COLLECTIONS = V8_UNUSED_MAP_RETAINED_COLLECTIONS + 1;
 const SAMPLING_BYTES = 64;
 const COVERAGE_MOVES = 20;
 const PER_TILE_CHECK = "checkPlacement";
@@ -606,6 +608,8 @@ async function sampledFill({
     editor.dragMove(0, 0);
   };
   for (let i = 0; i < GATE_WARMUP; i++) flip(i);
+  for (let collection = 0; collection < WARMUP_COLLECTIONS; collection++) gc?.();
+  for (let i = 0; i < GATE_WARMUP; i++) flip(i);
   for (let window = 1; window <= GATE_WINDOWS; window++) {
     gates.push(await sampledWindow(name, window, atZero, flip));
   }
@@ -674,7 +678,7 @@ process.stdout.write(
         `| ${r.name} | ${r.calls} | ${r.medianUs.toFixed(0)} | ${r.p95Us.toFixed(0)} | ${r.meanUs.toFixed(0)} | ${Number.isNaN(r.bytesPerCall) ? "NaN" : Math.round(r.bytesPerCall)} | ${r.gcs} | ${r.note} |`,
     ),
     "",
-    `Allocation gate: heap sampled every ${SAMPLING_BYTES} bytes over each of ${GATE_WINDOWS} windows of ${GATE_MOVES} moves after ${GATE_WARMUP} warm-up moves, with node ${NODE_FLAGS.join(" ")}, so inlining is off and every optimizing compile runs on the main thread when its function is called, never as a background job finishing inside a window. Every window must read 0 gated bytes. Gated at 0: bytes charged to ${PER_TILE_CHECK} itself, where V8 charges inlined helpers, and to the road and track functions under it with their callees (${ROAD_AND_TRACK_FRAMES.join(", ")}), including the editor callbacks the track drawing calls back into (${TRACK_DRAWING_CALLBACKS.join(", ")}). Reported beside it: every other frame under ${PER_TILE_CHECK} (the placement solver and other base code), refusal text (${REFUSAL_TEXT.join(", ")}) and the rest of the track drawing's ${TRACK_DRAWING}. Placeables that carry track check their held track per tile (${HELD_TRACK.join(", ")}), so their row is reported, not gated; every other row is gated at 0, so held track built for a placeable that carries none fails it. Each row fails if precise coverage over ${COVERAGE_MOVES} further moves shows ${[PER_TILE_CHECK, ...GATED_CHECKS].join(", ")} or its own named functions never called.`,
+    `Allocation gate: heap sampled every ${SAMPLING_BYTES} bytes over each of ${GATE_WINDOWS} windows of ${GATE_MOVES} moves after ${GATE_WARMUP} warm-up moves, ${WARMUP_COLLECTIONS} full garbage collections and the same ${GATE_WARMUP} moves again, with node ${NODE_FLAGS.join(" ")}, so inlining is off and every optimizing compile runs on the main thread when its function is called, never as a background job finishing inside a window. The inspector ends every window with a full collection, and V8 keeps a map no object uses for ${V8_UNUSED_MAP_RETAINED_COLLECTIONS} collections before it frees the map and deoptimizes code that embeds it, so the warm-up's ${WARMUP_COLLECTIONS} collections free those maps and its second pass optimizes that code again before the first window. Every window must read 0 gated bytes. Gated at 0: bytes charged to ${PER_TILE_CHECK} itself, where V8 charges inlined helpers, and to the road and track functions under it with their callees (${ROAD_AND_TRACK_FRAMES.join(", ")}), including the editor callbacks the track drawing calls back into (${TRACK_DRAWING_CALLBACKS.join(", ")}). Reported beside it: every other frame under ${PER_TILE_CHECK} (the placement solver and other base code), refusal text (${REFUSAL_TEXT.join(", ")}) and the rest of the track drawing's ${TRACK_DRAWING}. Placeables that carry track check their held track per tile (${HELD_TRACK.join(", ")}), so their row is reported, not gated; every other row is gated at 0, so held track built for a placeable that carries none fails it. Each row fails if precise coverage over ${COVERAGE_MOVES} further moves shows ${[PER_TILE_CHECK, ...GATED_CHECKS].join(", ")} or its own named functions never called.`,
     "",
     `Gated bytes are each window's raw total over its ${GATE_MOVES} moves; the other columns are bytes per move.`,
     "",
