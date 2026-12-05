@@ -542,3 +542,4 @@ const report = [...header, "", ...table].join("\n");
 process.stdout.write(`${report}\n`);
 const out = process.env["LARGE_LAYOUT_REPORT"];
 if (out) await writeFile(out, `${report}\n`);
+process.exit(0);
