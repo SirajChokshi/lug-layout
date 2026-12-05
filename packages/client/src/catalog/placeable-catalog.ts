@@ -12,6 +12,7 @@ import {
   type PartShapeAsset,
   type PartShapeRecord,
 } from "@brr/catalog";
+import { BundlePartUnloaded } from "@brr/catalog/part-library-failures";
 import type { PlacementTarget } from "@brr/domain";
 import type {
   CompiledSource,
@@ -58,6 +59,7 @@ import {
   type DiagnosedPart,
   type RollingDiagnosticsView,
 } from "../inspect/rolling-diagnostics.ts";
+import { ImportCancelled } from "../import/import-cancelled.ts";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import { playModel, type PlayModel } from "../play/play-models.ts";
 import { studPrimitiveBoxes } from "../running-gear/instance-boxes.ts";
@@ -221,6 +223,33 @@ const PREPARED_IMPORTS_KEPT = 8;
 interface StartedImport {
   readonly placement: Promise<PlacedImport>;
   readonly imported: Promise<ImportResult>;
+}
+
+class AdoptionCancelled extends ImportCancelled {}
+
+class AdoptionCancel {
+  private cancelled = false;
+  private readonly signal = Promise.withResolvers<never>();
+
+  constructor() {
+    this.signal.promise.catch(() => undefined);
+  }
+
+  cancel(): void {
+    this.cancelled = true;
+    this.signal.reject(new AdoptionCancelled());
+  }
+
+  async until<T>(work: Promise<T>): Promise<T> {
+    this.check();
+    const done = await Promise.race([work, this.signal.promise]);
+    this.check();
+    return done;
+  }
+
+  check(): void {
+    if (this.cancelled) throw new AdoptionCancelled();
+  }
 }
 
 interface AddedPlaceable {
@@ -409,6 +438,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly importRecords = new Map<string, ReadonlyMap<string, PartConnectorRecord>>();
   private readonly broughtRecords = new Map<string, PartConnectors>();
   private readonly prepared = new Map<string, StartedImport>();
+  private readonly adoptionCancels = new Set<AdoptionCancel>();
+  private readonly finishedImports = new WeakSet<StartedImport>();
   private readonly importing = new Set<string>();
   private preparing: Promise<unknown> | null = null;
   private warmed = false;
@@ -765,6 +796,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   cancelImports(): void {
     this.nextPrepared = null;
     this.importer.cancelImports();
+    for (const adoption of this.adoptionCancels) adoption.cancel();
   }
 
   prepareImport(file: ImportedFile): void {
@@ -817,19 +849,66 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   async addImported(file: LibraryImport): Promise<ImportOutcome> {
     if (this.nextPrepared?.sha256 === file.sha256) this.nextPrepared = null;
-    const { placement, imported } = this.takePrepared(file);
+    const started = this.takePrepared(file);
+    started.imported.then(
+      () => this.finishedImports.add(started),
+      () => undefined,
+    );
+    try {
+      return await this.adoptImport(file, started);
+    } catch (error) {
+      if (this.resumable(started, error)) this.keepToResume(file, started);
+      throw error;
+    }
+  }
+
+  private resumable(started: StartedImport, error: unknown): boolean {
+    if (error instanceof BundlePartUnloaded) return true;
+    return error instanceof AdoptionCancelled && this.finishedImports.has(started);
+  }
+
+  private keepToResume(file: ImportedFile, started: StartedImport): void {
+    this.prepared.set(file.sha256, started);
+    started.imported.catch(() => {
+      if (this.prepared.get(file.sha256) === started) this.prepared.delete(file.sha256);
+    });
+  }
+
+  private async adoptImport(file: LibraryImport, started: StartedImport): Promise<ImportOutcome> {
+    const adoption = new AdoptionCancel();
+    this.adoptionCancels.add(adoption);
+    try {
+      return await this.adoptCancellably(file, started, adoption);
+    } finally {
+      this.adoptionCancels.delete(adoption);
+    }
+  }
+
+  private async adoptCancellably(
+    file: LibraryImport,
+    started: StartedImport,
+    adoption: AdoptionCancel,
+  ): Promise<ImportOutcome> {
+    const { placement, imported } = started;
     const naming = this.importNaming(file);
     this.importing.add(file.sha256);
     const settled = (): void => {
       this.importing.delete(file.sha256);
     };
     imported.then(settled, settled);
-    const first = await Promise.race([placement, imported.then(() => null)]);
+    const first = await adoption.until(Promise.race([placement, imported.then(() => null)]));
     if (first === null || first.bake.lattice === null || first.bake.cells === null) {
-      return this.completeImport(file, await imported, await naming);
+      const result = await adoption.until(imported);
+      return this.completeImport(file, result, await adoption.until(naming), adoption);
     }
     this.keepImportedRecords(file, first, first.refusedConnectorRecords);
-    const added = await this.addPlaceable(file, placedModel(first), first, await naming);
+    const added = await this.addPlaceable(
+      file,
+      placedModel(first),
+      first,
+      await adoption.until(naming),
+      adoption,
+    );
     this.noteVehicleIssue(added.placeable, first.bake);
     return {
       kind: "checking",
@@ -864,6 +943,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     file: LibraryImport,
     result: ImportResult,
     naming: ImportNaming,
+    adoption: AdoptionCancel,
   ): Promise<ImportOutcome> {
     this.keepImportedRecords(file, result, result.report.refusedConnectorRecords);
     const reports = {
@@ -879,7 +959,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     }
     const placed = { ...result, sections: result.report.sections, bake };
     const model: PartModel = withGlyph({ ...placedModel(placed), studCover: bake.studCover }, bake);
-    const added = await this.addPlaceable(file, model, result, naming);
+    const added = await this.addPlaceable(file, model, result, naming, adoption);
     this.noteVehicleIssue(added.placeable, bake);
     this.importedTracks.set(added.placeable, result.track);
     this.importPartsById.set(added.placeable.id, importPartCredits(result.report));
@@ -891,10 +971,14 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     model: PlacementModel,
     parts: Pick<ImportResult, "partIds" | "compiled">,
     naming: ImportNaming,
+    adoption: AdoptionCancel,
   ): Promise<AddedPlaceable> {
     return this.requests.adopt(
-      this.loader.loadPartSet(this.lod, parts.partIds, parts.compiled),
-      (set) => this.adoptPlaceable(file, model, parts, set, naming),
+      adoption.until(this.loader.loadPartSet(this.lod, parts.partIds, parts.compiled)),
+      (set) => {
+        adoption.check();
+        return this.adoptPlaceable(file, model, parts, set, naming);
+      },
     );
   }
 

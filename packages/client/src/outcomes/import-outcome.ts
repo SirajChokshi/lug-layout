@@ -142,6 +142,7 @@ export type ImportedFileResult =
       readonly kind: "refused";
       readonly file: string;
       readonly reason: string;
+      readonly cause?: Reason;
       readonly retry: boolean;
       readonly skips: ImportSkips;
     }
@@ -239,11 +240,12 @@ export function importOutcome(
         outcome.because({ code: REASON.alreadyImported, subjects: [file] });
         break;
       case "refused":
-        outcome.skipFile(file, {
-          code: REASON.importRefused,
-          subjects: scoped,
-          detail: result.reason,
-        });
+        outcome.skipFile(
+          file,
+          result.cause === undefined
+            ? { code: REASON.importRefused, subjects: scoped, detail: result.reason }
+            : { ...result.cause, subjects: [...scoped, ...result.cause.subjects] },
+        );
         outcome.addSkips(several ? inFile(result.skips, result.file) : result.skips);
         break;
       case "cancelled":

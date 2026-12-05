@@ -38,3 +38,22 @@ export class PartLibraryUnserved extends Error {
     return isBusy(this.status);
   }
 }
+
+const LDRAW_ID_PREFIX = "ldraw:";
+
+function partLabel(part: string, title: string): string {
+  const number = part.startsWith(LDRAW_ID_PREFIX) ? part.slice(LDRAW_ID_PREFIX.length) : part;
+  return title === "" ? number : `${number} ${title}`;
+}
+
+export class BundlePartUnloaded extends Error {
+  readonly part: string;
+  readonly label: string;
+
+  constructor(part: string, title: string, cause?: unknown) {
+    const label = partLabel(part, title);
+    super(`the part bundle didn't send the mesh of ${label}`, { cause });
+    this.part = part;
+    this.label = label;
+  }
+}

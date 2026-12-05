@@ -37,6 +37,7 @@ export const REASON = {
   partSubfileMissing: "lug:part-subfile-missing",
   partUnofficial: "lug:part-unofficial",
   partRefused: "lug:part-refused",
+  partMeshUnloaded: "lug:part-mesh-unloaded",
   unknownColour: "lug:unknown-colour",
   looseGeometry: "lug:loose-geometry",
   alreadyImported: "lug:already-imported",
