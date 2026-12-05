@@ -172,6 +172,9 @@ import {
   TRACK_WORLD,
   PLACEMENT_SEARCH,
   LAYER_SERVICE,
+  LATTICE_STUD_FINDER,
+  LAYOUT_KERNEL_INSTALLER,
+  LAYOUT_KERNEL_LOADER,
   PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
   SHEET_SETS,
@@ -199,7 +202,6 @@ import {
 } from "../import/in-thread-importer.test-support.ts";
 import { InThreadSim } from "../sim/in-thread-sim.test-support.ts";
 import { LAYOUT_PROTOCOL, TRACK_SEGMENT, WRITE_ADD, type PlanDelta } from "@brr/domain";
-import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import type { BomScope } from "../bom/bom-service.ts";
 import type { ShoppingGroup } from "../bom/shopping-list.ts";
 import type { IConnectorTables, PlaceableConnectorTables } from "../connect/connector-tables.ts";
@@ -234,6 +236,9 @@ import { placementModeSwitchEnabled } from "./placement-mode.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
 import { ViewCamera } from "../camera/view-camera.ts";
 import { MemoryKits } from "./memory-kits.test-support.ts";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
+import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
+import type { LayoutKernel } from "@brr/domain";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
 
 const TRACK_SYSTEM = "ldraw:74746";
@@ -21762,6 +21767,161 @@ it("names the same model in a stud refusal however the world was reached: a user
   };
   expect([asBuilt, await shown()]).toEqual([expected, expected]);
 }, 180_000);
+
+const KERNEL_PARITY_BASEPLATES = [
+  [320, 320],
+  [960, 320],
+  [320, 960],
+  [960, 960],
+] as const;
+const ON_BASEPLATES = [
+  [320, 320],
+  [330, 350],
+  [640, 640],
+  [700, 590],
+  [960, 330],
+  [1010, 990],
+  [250, 900],
+  [600, 1000],
+] as const;
+
+interface ParityStep {
+  readonly item: string;
+  readonly turns: number;
+  readonly cursors: ReadonlyArray<readonly [number, number]>;
+  readonly clicks: ReadonlySet<number>;
+}
+
+const KERNEL_PARITY_STEPS: ReadonlyArray<ParityStep> = [
+  { item: SET, turns: 0, cursors: ON_BASEPLATES, clicks: new Set([1, 4]) },
+  {
+    item: PLAIN_MODULE,
+    turns: 0,
+    cursors: [[1600, 320], [1610, 330], [1600, 960], ...ON_BASEPLATES],
+    clicks: new Set([0, 2]),
+  },
+  {
+    item: SET,
+    turns: 1,
+    cursors: [
+      [1600, 320],
+      [1620, 340],
+      [1590, 950],
+    ],
+    clicks: new Set([0]),
+  },
+  { item: RECESSED_ROAD_PLATE, turns: 2, cursors: ON_BASEPLATES, clicks: new Set([5]) },
+  {
+    item: BASEPLATE,
+    turns: 1,
+    cursors: [[1600, 960], [2240, 320], ...ON_BASEPLATES],
+    clicks: new Set([1]),
+  },
+];
+const KERNEL_PARITY_MIN_MATE_CALLS = 50;
+const KERNEL_PARITY_MIN_PLACEMENTS = 9;
+
+function layoutSettled(editor: IEditor): Promise<void> {
+  return new Promise((resolve) => {
+    const check = (): void => {
+      if (editor.snapshot().engine.layout.state === "loading") return;
+      unsubscribe();
+      resolve();
+    };
+    const unsubscribe = editor.subscribe(check);
+    check();
+  });
+}
+
+async function latticeSession(kernel: LayoutKernel | null, arrivesAfterBaseplates = false) {
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  const arrival = Promise.withResolvers<LayoutKernel | null>();
+  if (!arrivesAfterBaseplates) arrival.resolve(kernel);
+  try {
+    const { editor, backend, frame, catalog, container } = await startEditor(
+      [PLAIN_MODULE_MODEL, PLACEABLE_SET],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) =>
+        bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({ load: () => arrival.promise }),
+    );
+    await loadCatalogItem(catalog, PLAIN_MODULE);
+    await loadCatalogItem(catalog, SET);
+    const studs = container.get(LATTICE_STUD_FINDER);
+    const finderCalls = {
+      insert: vi.spyOn(studs, "insert"),
+      remove: vi.spyOn(studs, "remove"),
+      count: vi.spyOn(studs, "count"),
+      mates: vi.spyOn(studs, "mates"),
+      proposeOnLattice: vi.spyOn(studs, "proposeOnLattice"),
+    };
+    const place = settledPlacer(editor, backend);
+    const placed = [];
+    for (const [x, z] of KERNEL_PARITY_BASEPLATES) placed.push(await place(BASEPLATE, x, z));
+    const engineAtBaseplates = container.get(LAYOUT_KERNEL_INSTALLER).lattice;
+    arrival.resolve(kernel);
+    await layoutSettled(editor);
+    const hovers = [];
+    for (const { item, turns, cursors, clicks } of KERNEL_PARITY_STEPS) {
+      await chosen(editor, item);
+      for (let turn = 0; turn < turns; turn++) editor.rotate(0);
+      for (const [k, [x, z]] of cursors.entries()) {
+        backend.aim(x, z);
+        editor.pointerMove(0, 0);
+        const hover = await settledHover(editor, frame);
+        hovers.push({ item, hover, snap: editor.snapshot().snap?.state ?? null });
+        if (clicks.has(k)) {
+          editor.click(0, 0, 0);
+          await queueSettled(editor);
+        }
+      }
+    }
+    editor.undo(0);
+    editor.undo(0);
+    editor.redo(0);
+    return {
+      engineAtBaseplates,
+      lattice: container.get(LAYOUT_KERNEL_INSTALLER).lattice,
+      placed,
+      hovers,
+      placements: editor.dump().placements,
+      finderCalls: Object.fromEntries(
+        Object.entries(finderCalls).map(([name, spy]) => [name, spy.mock.calls.length]),
+      ),
+    };
+  } finally {
+    clock.mockRestore();
+  }
+}
+
+describe("the editor on the brick-layout stud lattice", () => {
+  it("offers, places, undoes and calls the lattice exactly as on the TypeScript lattice, for a set, a user's own module file, a road plate and baseplates", async () => {
+    const oracle = await latticeSession(null);
+    const kernel = await latticeSession(
+      await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout"))),
+    );
+    expect([oracle.lattice, kernel.lattice]).toEqual(["typescript", "rust"]);
+    expect(kernel.placed).toEqual(oracle.placed);
+    expect(kernel.hovers).toEqual(oracle.hovers);
+    expect(kernel.placements).toEqual(oracle.placements);
+    expect(kernel.finderCalls).toEqual(oracle.finderCalls);
+    expect(oracle.finderCalls["mates"]).toBeGreaterThan(KERNEL_PARITY_MIN_MATE_CALLS);
+    expect(oracle.placements.x.length).toBeGreaterThanOrEqual(KERNEL_PARITY_MIN_PLACEMENTS);
+  }, 600_000);
+
+  it("switches to the brick-layout lattice when the module arrives after baseplates are placed, and offers, places and calls the lattice as on the TypeScript lattice from then on", async () => {
+    const oracle = await latticeSession(null);
+    const late = await latticeSession(
+      await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout"))),
+      true,
+    );
+    expect([late.engineAtBaseplates, late.lattice]).toEqual(["typescript", "rust"]);
+    expect(late.placed).toEqual(oracle.placed);
+    expect(late.hovers).toEqual(oracle.hovers);
+    expect(late.placements).toEqual(oracle.placements);
+    expect(late.finderCalls).toEqual(oracle.finderCalls);
+  }, 600_000);
+});
 
 it("names the selection by the keys the plan's issues use, and follows a placement moved into another chunk", async () => {
   const { editor, backend, container } = await startEditor([]);

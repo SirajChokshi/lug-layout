@@ -11,7 +11,16 @@ const UNKNOWN_PART = -9;
 const PLACED_TWICE = -10;
 const UNKNOWN_PLACEMENT = -11;
 const BAD_POSE = -12;
+const LATTICE_NO_LEVEL = -26;
+const LATTICE_TOO_MANY_STACKED = -27;
+const LATTICE_NOTHING_TO_REMOVE = -28;
+const LATTICE_NOT_IN_TILE = -29;
+const LATTICE_NOT_IN_CELL = -30;
+const LATTICE_UNKNOWN_PLACEMENT = -22;
+const LATTICE_PLACED_TWICE = -23;
+const LATTICE_CLASS_OUT_OF_RANGE = -35;
 const POSE_OUT_OF_REACH = -13;
+const MOST_STACKED = 255;
 const PROPOSAL_HEADER_WORDS = 2;
 const COMPLETION_WORDS = 18;
 const UNMET_WORDS = 4;
@@ -42,6 +51,18 @@ export interface LayoutExports {
   readonly brr_layout_propose_held: Call;
   readonly brr_layout_count_held: Call;
   readonly brr_layout_count_held_poses: Call;
+  readonly brr_layout_lattice_new: Call;
+  readonly brr_layout_lattice_drop: Call;
+  readonly brr_layout_lattice_classes: Call;
+  readonly brr_layout_lattice_load: Call;
+  readonly brr_layout_lattice_unload: Call;
+  readonly brr_layout_lattice_pin: Call;
+  readonly brr_layout_lattice_insert: Call;
+  readonly brr_layout_lattice_remove: Call;
+  readonly brr_layout_lattice_clear: Call;
+  readonly brr_layout_lattice_count: Call;
+  readonly brr_layout_lattice_mates: Call;
+  readonly brr_layout_lattice_propose: Call;
 }
 
 export type LayoutExportName = Exclude<keyof LayoutExports, "memory">;
@@ -65,7 +86,27 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_propose_held",
   "brr_layout_count_held",
   "brr_layout_count_held_poses",
+  "brr_layout_lattice_new",
+  "brr_layout_lattice_drop",
+  "brr_layout_lattice_classes",
+  "brr_layout_lattice_load",
+  "brr_layout_lattice_unload",
+  "brr_layout_lattice_pin",
+  "brr_layout_lattice_insert",
+  "brr_layout_lattice_remove",
+  "brr_layout_lattice_clear",
+  "brr_layout_lattice_count",
+  "brr_layout_lattice_mates",
+  "brr_layout_lattice_propose",
 ];
+
+export interface MateClassTables {
+  readonly pairStart: Int32Array;
+  readonly pairClass: Int32Array;
+  readonly pairRangeStart: Int32Array;
+  readonly rangeLow: Int32Array;
+  readonly rangeHigh: Int32Array;
+}
 
 export interface LayoutPluginInfo {
   readonly id: string;
@@ -131,6 +172,9 @@ export class LayoutKernel {
   readonly plugins: ReadonlyArray<LayoutPluginInfo>;
   private words: Uint32Array;
   private ints: Int32Array;
+  private rowBuffer: ArrayBuffer | null = null;
+  private rowAt = -1;
+  private rowView = new Int32Array(0);
 
   constructor(private readonly exports: LayoutExports) {
     this.words = new Uint32Array(exports.memory.buffer);
@@ -339,6 +383,177 @@ export class LayoutKernel {
       unmet.push([join(k), join(k + 2)]);
     }
     return { completions: found, unmet };
+  }
+
+  latticeNew(provenances: number): number {
+    return this.lattice(this.exports.brr_layout_lattice_new(provenances));
+  }
+
+  latticeDrop(finder: number): void {
+    this.exports.brr_layout_lattice_drop(finder);
+  }
+
+  latticeClasses(finder: number, tables: MateClassTables): void {
+    const classes = tables.pairStart.length - 1;
+    const pairs = tables.pairClass.length;
+    const ranges = tables.rangeLow.length;
+    const words = new Uint32Array(classes + 1 + pairs + pairs + 1 + ranges + ranges);
+    let at = 0;
+    for (const column of [
+      tables.pairStart,
+      tables.pairClass,
+      tables.pairRangeStart.subarray(0, pairs + 1),
+      tables.rangeLow,
+      tables.rangeHigh,
+    ]) {
+      words.set(column, at);
+      at += column.length;
+    }
+    this.stageWords(words);
+    this.lattice(this.exports.brr_layout_lattice_classes(finder, classes, pairs, ranges));
+  }
+
+  latticeLoad(
+    finder: number,
+    part: number,
+    connectors: Uint32Array,
+    count: number,
+    transient: boolean,
+  ): void {
+    this.stageWords(connectors);
+    this.lattice(
+      this.exports.brr_layout_lattice_load(
+        finder,
+        lowHalf(part),
+        highHalf(part),
+        count,
+        transient ? 1 : 0,
+      ),
+    );
+  }
+
+  latticePin(finder: number, parts: ReadonlyArray<number>): void {
+    const words = new Uint32Array(parts.length * 2);
+    parts.forEach((part, i) => words.set(partHalves(part), i * 2));
+    this.stageWords(words);
+    this.lattice(this.exports.brr_layout_lattice_pin(finder, parts.length));
+  }
+
+  latticeUnload(finder: number, part: number): void {
+    this.lattice(this.exports.brr_layout_lattice_unload(finder, lowHalf(part), highHalf(part)));
+  }
+
+  latticeInsert(finder: number, placement: number, part: number, pose: KernelPose): void {
+    this.lattice(
+      this.exports.brr_layout_lattice_insert(
+        finder,
+        placement,
+        lowHalf(part),
+        highHalf(part),
+        pose.x,
+        pose.z,
+        pose.yPlates,
+        pose.rot,
+      ),
+    );
+  }
+
+  latticeRemove(finder: number, placement: number): void {
+    this.lattice(this.exports.brr_layout_lattice_remove(finder, placement));
+  }
+
+  latticeClear(finder: number): void {
+    this.lattice(this.exports.brr_layout_lattice_clear(finder));
+  }
+
+  latticeCount(finder: number, part: number, pose: KernelPose): number {
+    return this.lattice(
+      this.exports.brr_layout_lattice_count(
+        finder,
+        lowHalf(part),
+        highHalf(part),
+        pose.x,
+        pose.z,
+        pose.yPlates,
+        pose.rot,
+      ),
+    );
+  }
+
+  latticeMates(finder: number, part: number, pose: KernelPose): number {
+    return this.lattice(
+      this.exports.brr_layout_lattice_mates(
+        finder,
+        lowHalf(part),
+        highHalf(part),
+        pose.x,
+        pose.z,
+        pose.yPlates,
+        pose.rot,
+      ),
+    );
+  }
+
+  latticePropose(
+    finder: number,
+    part: number,
+    window: KernelPose,
+    turns: number,
+    plates: number,
+  ): number {
+    return this.lattice(
+      this.exports.brr_layout_lattice_propose(
+        finder,
+        lowHalf(part),
+        highHalf(part),
+        window.x,
+        window.z,
+        window.yPlates,
+        window.rot,
+        turns,
+        plates,
+      ),
+    );
+  }
+
+  rows(ints: number): Int32Array {
+    const at = this.exports.brr_layout_out() >>> 0;
+    const buffer = this.exports.memory.buffer;
+    if (buffer !== this.rowBuffer || at !== this.rowAt || this.rowView.length < ints) {
+      this.rowView = new Int32Array(buffer, at, ints);
+      this.rowBuffer = buffer;
+      this.rowAt = at;
+    }
+    return this.rowView;
+  }
+
+  private lattice(status: number): number {
+    if (status >= 0) return status;
+    const detail = this.rows(2);
+    const a = detail[0] ?? 0;
+    const b = detail[1] ?? 0;
+    switch (status) {
+      case LATTICE_NO_LEVEL:
+        throw new RangeError(`no placed connector to remove at cell ${a}, ${b}`);
+      case LATTICE_TOO_MANY_STACKED:
+        throw new RangeError(`more than ${MOST_STACKED} connectors share cell ${a}, ${b}`);
+      case LATTICE_NOTHING_TO_REMOVE:
+        throw new RangeError(`no connector to remove at cell ${a}, ${b}`);
+      case LATTICE_NOT_IN_TILE:
+        throw new RangeError(`placement ${a} has no connector in this tile`);
+      case LATTICE_NOT_IN_CELL:
+        throw new RangeError(`placement ${a} has no connector in this cell`);
+      case LATTICE_UNKNOWN_PLACEMENT:
+        throw new RangeError(`placement ${a} has no connectors in the stud lattice`);
+      case LATTICE_PLACED_TWICE:
+        throw new RangeError(`placement ${a} is already in the stud lattice`);
+      case POSE_OUT_OF_REACH:
+        throw new RangeError(`pose ${a}, ${b} or its height is past the stud lattice's reach`);
+      case LATTICE_CLASS_OUT_OF_RANGE:
+        throw new RangeError(`connector class ${a} is past the ${b} classes in the stud lattice`);
+      default:
+        throw new Error(`the layout module's stud lattice answered ${status}`);
+    }
   }
 
   private stageWords(words: Uint32Array): void {
