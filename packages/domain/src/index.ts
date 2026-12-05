@@ -189,6 +189,7 @@ export { trackRuns } from "./track/track-runs.ts";
 export { pieceEnds, type PieceEnds, type PiecePlacement } from "./track/piece-ends.ts";
 export { TrackPaths } from "./track/track-paths.ts";
 export {
+  prepareInsertions,
   trackInsertions,
   type InsertionEnds,
   type TrackInsertion,
@@ -393,7 +394,12 @@ export {
   type TrackMove,
   type TrackPieceDef,
 } from "./track/track-pose.ts";
-export { runMoves, type TrackRun, type TrackSegment } from "./track/track-solver.ts";
+export {
+  prepareTurnSequences,
+  runMoves,
+  type TrackRun,
+  type TrackSegment,
+} from "./track/track-solver.ts";
 export {
   CLOSURE_BUDGET,
   solveClosure,
@@ -669,6 +675,7 @@ export {
   type TechnicColumns,
   type TechnicSet,
 } from "./technic-fit.ts";
+export { NO_STUD_TOP, StudTopLift } from "./connect/stud-top-lift.ts";
 export {
   VolumeIndex,
   FootprintGrid,
