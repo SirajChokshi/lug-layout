@@ -1,7 +1,12 @@
 import { configDefaults, defineConfig } from "vitest/config";
 
 const ALLOCATION_TESTS = "src/**/*-allocation.test.ts";
-const ALLOCATION_EXEC_ARGV = ["--expose-gc", "--no-turbo-inlining", "--no-maglev-inlining"];
+const ALLOCATION_EXEC_ARGV = [
+  "--expose-gc",
+  "--no-turbo-inlining",
+  "--no-maglev-inlining",
+  "--no-concurrent-recompilation",
+];
 
 export const nodePreset = defineConfig({
   test: {
