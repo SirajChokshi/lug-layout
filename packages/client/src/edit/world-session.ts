@@ -493,6 +493,7 @@ export class WorldSession implements IWorldSession {
   private actionFailure: { readonly key: string; readonly fileError: string } | null = null;
   private sheetSetWritesInFlight = 0;
   private lastSheetSetWrite: Promise<void> = Promise.resolve();
+  private openSheetSets: SheetSetStore | null = null;
   private unstoredSheetSets: {
     readonly worldId: string;
     readonly record: StoredSheetSets;
@@ -906,8 +907,14 @@ export class WorldSession implements IWorldSession {
     this.update({ storageError: reason, worlds: [] });
   }
 
-  private async takeLease(id: string): Promise<void> {
+  private releaseLease(): void {
+    this.openSheetSets = null;
     this.lease?.release();
+    this.lease = null;
+  }
+
+  private async takeLease(id: string): Promise<void> {
+    this.releaseLease();
     this.stopFollowingSaves();
     this.stopFollowingSaves = NOT_FOLLOWING;
     const lease = await this.locks.hold(id);
@@ -925,8 +932,7 @@ export class WorldSession implements IWorldSession {
           this.update({ readOnly: false });
         } catch (error) {
           const name = this.current?.name ?? "";
-          lease.release();
-          this.lease = null;
+          this.releaseLease();
           this.update({ readOnly: false });
           await this.openLatestOrNew();
           this.update({
@@ -978,7 +984,8 @@ export class WorldSession implements IWorldSession {
     this.events.restore(event);
     this.current = current;
     this.plans = plans;
-    this.sheetSets.showWorld(current.id === null ? null : this.sheetSetStore(current.id));
+    this.openSheetSets = current.id === null ? null : this.sheetSetStore(current.id);
+    this.sheetSets.showWorld(this.openSheetSets);
     this.dirty.clear();
     this.savedNotes.reset(notes);
     this.cameraDirty = false;
@@ -994,13 +1001,14 @@ export class WorldSession implements IWorldSession {
   }
 
   private sheetSetStore(id: string): SheetSetStore {
-    return {
+    const store: SheetSetStore = {
       load: () => this.repository.sheetSets(id),
       save: (record) => {
-        if (this.state.readOnly || this.current?.id !== id) return;
+        if (this.state.readOnly || this.openSheetSets !== store) return;
         void this.storeSheetSets(id, record);
       },
     };
+    return store;
   }
 
   private async storeSheetSets(worldId: string, record: StoredSheetSets): Promise<void> {
@@ -1263,8 +1271,7 @@ export class WorldSession implements IWorldSession {
           const lease = this.lease;
           if (this.state.readOnly || !lease?.exclusive) throw new Error(OPEN_IN_ANOTHER_TAB);
           await this.repository.remove(id);
-          lease.release();
-          this.lease = null;
+          this.releaseLease();
           await this.openLatestOrNew();
         } else if (!(await this.removeUnopened(id))) {
           throw new Error(OPEN_IN_ANOTHER_TAB);
