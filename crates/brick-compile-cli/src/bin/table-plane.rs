@@ -5,11 +5,12 @@ use std::process::ExitCode;
 
 use brick_compile::compile::stud_primitives_from_table;
 use brick_compile::connect::{
-    lattice_receptors, ConnectorExtractor, InferredFeatures, PrimitiveConnectors, PrimitiveTable,
-    ShadowPatches, ShadowSnaps,
+    ConnectorExtractor, InferredFeatures, PrimitiveConnectors, PrimitiveTable, ShadowPatches,
+    ShadowSnaps,
 };
-use brick_compile::exact::Exact;
-use brick_compile::flatten::{resolve_reference, Flattener};
+use brick_compile::flatten::Flattener;
+use brick_compile::lattice::lattice_receptors;
+use brick_compile::library::resolve_reference;
 use brick_compile::model::{bake_model_with, BakeOptions};
 use brick_compile::table::{table_depth, table_footing, TableFooting};
 use brick_compile::Lod;
@@ -20,6 +21,7 @@ use brick_compile_cli::shipped::{
 use brick_compile_cli::{
     read_json, read_section_vocabulary, stem, verified_patch_paths, LazyLibrary,
 };
+use brick_math::exact::Exact;
 use serde_json::{json, Value};
 
 const LDRAW_NAMESPACE: &str = "ldraw";

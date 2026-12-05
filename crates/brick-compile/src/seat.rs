@@ -96,8 +96,8 @@ pub fn seat_by(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::affine::{Affine, Vec3};
     use crate::lattice::AxisPose;
+    use brick_math::affine::{Affine, Vec3};
 
     const DOWN: Vec3 = [0.0, -1.0, 0.0];
     const UP: Vec3 = [0.0, 1.0, 0.0];

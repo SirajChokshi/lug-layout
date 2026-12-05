@@ -72,6 +72,7 @@ import { FrozenVolumes } from "./placeable-volumes.ts";
 import { MateZones, type PlacedParts } from "./mate-zones.ts";
 import { StudSolids } from "./stud-solids.ts";
 import {
+  BARE_TABLE,
   SETTLED_AT_ONCE,
   placementChoice,
   type IPlacementSearch,
@@ -785,7 +786,7 @@ describe("PlacementSearch", () => {
       [BASEPLATE, BRICK, PLATE, wall, BORED].map((placement) => [
         f.search.overlapOf(placement),
         f.search.holdingMates(placement),
-        f.search.standsOnTable(placement, TABLE_Y_PLATES),
+        f.search.standsOnTable(placement, TABLE_Y_PLATES, BARE_TABLE),
       ]);
     const idle = measure();
     const paused: Array<ReturnType<typeof measure>> = [];
@@ -1008,7 +1009,7 @@ describe("PlacementSearch", () => {
     );
     expect(
       [BASEPLATE, BRICK, PLATE, straddling, loose, raised, sunk].map((placement) =>
-        f.search.standsOnTable(placement, TABLE_Y_PLATES),
+        f.search.standsOnTable(placement, TABLE_Y_PLATES, BARE_TABLE),
       ),
     ).toEqual([true, false, false, true, true, false, true]);
   });
@@ -1545,9 +1546,11 @@ class LiveWorld {
 
   everyModelChecked(removed: ReadonlySet<number>): unknown {
     const report = new MateReport();
+    const canStrand = (placement: number): boolean =>
+      !removed.has(placement) && !this.restsOnTable(placement);
     const mated: Array<readonly [number, Listed]> = [];
     for (const [placement, entry] of this.listed) {
-      if (removed.has(placement)) continue;
+      if (!canStrand(placement)) continue;
       this.search.evaluate(entry.piece.connectors, entry.pose, report);
       if (report.count > 0) mated.push([placement, entry]);
     }
@@ -1558,7 +1561,7 @@ class LiveWorld {
     return this.search.withdrawn(removed, () => {
       for (const [placement, entry] of lowestFirst) {
         this.search.evaluate(entry.piece.connectors, entry.pose, report);
-        if (report.count === 0 && !this.restsOnTable(placement)) return stranded(placement);
+        if (report.count === 0) return stranded(placement);
       }
       return { kind: "none" };
     });

@@ -23,17 +23,18 @@ pub use self::reservation::{part_cover_fits, AxisSpan, CellsCause, CellsTooLarge
 use self::round_facets::RoundFacets;
 pub use self::stud_field::{inscribed_radius, StudField};
 use self::triangle_tree::{TriangleHit, TriangleTree};
-use crate::affine::{Affine, Vec3};
 use crate::clip::{clip_to_box, polygon_area};
 use crate::flatten::INHERIT_COLOR;
-use crate::identify::sixteenth;
-use crate::lattice::STUD_LDU;
 use crate::mesh::{Mesh, WELD_EPSILON_LDU};
-use crate::record::{BakeRecord, RecordError};
 use crate::round::PlacedRound;
-use crate::trig::sincos;
+use crate::stud_fit::StudShape;
+use brick_math::affine::{Affine, Vec3};
+use brick_math::identify::sixteenth;
+use brick_math::trig::sincos;
+use brick_math::units;
 
-pub const PLATE_LDU: f64 = 8.0;
+const STUD_LDU: f64 = units::STUD_LDU as f64;
+const PLATE_LDU: f64 = units::PLATE_LDU as f64;
 pub const EMPTY_COLUMN: i32 = -1;
 const HALF_STUD_LDU: f64 = STUD_LDU / 2.0;
 const UPRIGHT_COSINE: f64 = 1.0 - 1e-9;
@@ -147,16 +148,13 @@ impl PartSolid {
         PartSolid::assemble(mesh, triangles, &colors, tree, &order)
     }
 
-    pub fn from_record(record: &BakeRecord) -> Result<Self, RecordError> {
-        let (triangles, colors) = mesh_triangles(&record.mesh);
-        if !is_permutation(&record.tree_order, triangles.len()) {
-            return Err(RecordError::Order);
+    pub fn from_ordered(mesh: &Mesh, tree_order: &[usize], rounds: &[PlacedRound]) -> Option<Self> {
+        let (triangles, colors) = mesh_triangles(mesh);
+        if !is_permutation(tree_order, triangles.len()) {
+            return None;
         }
-        let tree = TriangleTree::from_order(&triangles, &record.tree_order);
-        Ok(
-            PartSolid::assemble(&record.mesh, triangles, &colors, tree, &record.tree_order)
-                .with_rounds(&record.rounds),
-        )
+        let tree = TriangleTree::from_order(&triangles, tree_order);
+        Some(PartSolid::assemble(mesh, triangles, &colors, tree, tree_order).with_rounds(rounds))
     }
 
     pub fn with_rounds(self, rounds: &[PlacedRound]) -> Self {
@@ -279,13 +277,6 @@ fn enclosure_directions() -> Vec<Vec3> {
         }
     }
     directions
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct StudShape {
-    pub height: f64,
-    pub radius: f64,
-    pub inscribed_radius: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -1857,7 +1848,7 @@ mod tests {
             solid([-10.0, 0.0, -10.0], [10.0, 24.0, 10.0], false, true, 12.0),
             tessellated([-40.0, 0.0, -40.0], [40.0, 8.0, 40.0], 4),
         ];
-        let sixteenth = 1.0 / f64::from(crate::identify::SIXTEENTHS_PER_LDU);
+        let sixteenth = 1.0 / f64::from(brick_math::units::SIXTEENTHS_PER_LDU);
         let float_slack = 1e-9;
         let axes = [
             (BOX_X0, BOX_X1, 0),

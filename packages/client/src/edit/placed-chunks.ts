@@ -41,10 +41,12 @@ import { BOX_FLOATS, type LocalBox } from "./local-box.ts";
 import { partBoxGridOf } from "./part-box-grid.ts";
 import { PlanChunks } from "./plan-chunks.ts";
 import { PlanShapes } from "./plan-shapes.ts";
+import { PlaceableCopies } from "./placeable-copies.ts";
 import {
   FOOTPRINT_ANTI_STUD,
   FOOTPRINT_FLAT,
   FOOTPRINT_NONE,
+  restPlaneLdu,
   type Placeable,
 } from "./placeable.ts";
 
@@ -58,6 +60,7 @@ function identifiedEdge(ldu: number): number {
 
 export interface PlacedModel {
   readonly id: number;
+  readonly order: number;
   readonly placement: PlacementRef;
   readonly handle: PlacementHandle;
   readonly placeable: Placeable;
@@ -298,30 +301,12 @@ class LatticePose {
     out: Float64Array,
     to: number,
   ): void {
-    this.worldBoxOf(
-      local[from] ?? 0,
-      local[from + 1] ?? 0,
-      local[from + 2] ?? 0,
-      local[from + 3] ?? 0,
-      local[from + 4] ?? 0,
-      local[from + 5] ?? 0,
-      yLdu,
-      out,
-      to,
-    );
-  }
-
-  worldBoxOf(
-    loX: number,
-    loY: number,
-    loZ: number,
-    hiX: number,
-    hiY: number,
-    hiZ: number,
-    yLdu: number,
-    out: Float64Array,
-    to: number,
-  ): void {
+    const loX = local[from] ?? 0;
+    const loY = local[from + 1] ?? 0;
+    const loZ = local[from + 2] ?? 0;
+    const hiX = local[from + 3] ?? 0;
+    const hiY = local[from + 4] ?? 0;
+    const hiZ = local[from + 5] ?? 0;
     const ax = this.x + this.cos * loX + this.sin * loZ;
     const az = this.z - this.sin * loX + this.cos * loZ;
     const bx = this.x + this.cos * hiX + this.sin * hiZ;
@@ -335,18 +320,15 @@ class LatticePose {
   }
 
   boxOf(box: LocalBox, yLdu: number): WorldBox {
+    const local = localBoxScratch;
+    local[0] = box.min[0];
+    local[1] = box.min[1];
+    local[2] = box.min[2];
+    local[3] = box.max[0];
+    local[4] = box.max[1];
+    local[5] = box.max[2];
     const out = posedBoxScratch;
-    this.worldBoxOf(
-      box.min[0],
-      box.min[1],
-      box.min[2],
-      box.max[0],
-      box.max[1],
-      box.max[2],
-      yLdu,
-      out,
-      0,
-    );
+    this.worldBox(local, 0, yLdu, out, 0);
     const [minX = 0, minY = 0, minZ = 0, maxX = 0, maxY = 0, maxZ = 0] = out;
     return { minX, minY, minZ, maxX, maxY, maxZ };
   }
@@ -383,11 +365,30 @@ const CULLING_BORDER_CELLS = 1;
 const CULLING_WINDOW_CELLS = CHUNK_STUDS + 2 * CULLING_BORDER_CELLS;
 const localRange = new Int32Array(4);
 
+const localBoxScratch = new Float64Array(BOX_FLOATS);
 const posedBoxScratch = new Float64Array(BOX_FLOATS);
 const posingScratch = new LatticePose(0, 0, 0);
 
 export function posedBox(box: LocalBox, x: number, z: number, yLdu: number, rot: number): WorldBox {
   return new LatticePose(x, z, rot).boxOf(box, yLdu);
+}
+
+export function posedBoxInto(
+  box: LocalBox,
+  x: number,
+  z: number,
+  yLdu: number,
+  rot: number,
+  out: Float64Array,
+): void {
+  const local = localBoxScratch;
+  local[0] = box.min[0];
+  local[1] = box.min[1];
+  local[2] = box.min[2];
+  local[3] = box.max[0];
+  local[4] = box.max[1];
+  local[5] = box.max[2];
+  posingScratch.at(x, z, rot).worldBox(local, 0, yLdu, out, 0);
 }
 
 export function posedCell(
@@ -492,6 +493,7 @@ class PlacedEntry implements PlacedModel {
 
   constructor(
     readonly id: number,
+    readonly order: number,
     readonly placement: PlacementRef,
     readonly handle: PlacementHandle,
     readonly placeable: Placeable,
@@ -844,6 +846,10 @@ class PlacedEntry implements PlacedModel {
     return nearest;
   }
 
+  private restTop(ldu: number): number {
+    return restPlaneLdu(this.placeable.restDipLdu, ldu);
+  }
+
   aimedTop(ray: Float64Array, groundX: number, groundZ: number, out: Float64Array): boolean {
     const box = this.box;
     if (
@@ -875,7 +881,7 @@ class PlacedEntry implements PlacedModel {
         : rayTopFaceDistance(ray, minX, minZ, maxX, maxZ, top);
       if (t === Number.POSITIVE_INFINITY || (found && t >= (out[0] ?? 0))) continue;
       out[0] = t;
-      out[1] = top;
+      out[1] = this.yLdu + this.restTop(boxes[b + 4] ?? 0);
       const entersTop = !overGround || t === (top - (ray[1] ?? 0)) / (ray[4] ?? 0);
       out[2] = entersTop ? ON_TOP_FACE : THROUGH_SIDE;
       found = true;
@@ -912,7 +918,7 @@ class PlacedEntry implements PlacedModel {
             x <= Math.max(ax, bx) &&
             z >= Math.min(az, bz) &&
             z <= Math.max(az, bz);
-          if (over) top = Math.max(top, this.yLdu + (boxes[b + 4] ?? 0));
+          if (over) top = Math.max(top, this.yLdu + this.restTop(boxes[b + 4] ?? 0));
         }
       }
     }
@@ -1110,6 +1116,7 @@ export type PlacedModels = Pick<PlacedChunks, "models" | "version">;
 
 export class PlacedChunks {
   private readonly entries: PlacedEntry[] = [];
+  private readonly copies = new PlaceableCopies();
   private changes = 0;
   private readonly live = new Set<PlacedEntry>();
   private readonly byChunk = new Map<number, Set<PlacedEntry>>();
@@ -1121,6 +1128,8 @@ export class PlacedChunks {
   private readonly planShapes = new PlanShapes();
   private readonly chunkStuds = new Map<number, ChunkStuds>();
   private nextId = 0;
+  private nextOrder = 0;
+  private readonly orders = new WeakMap<PlacementRef, number>();
   private touchEpoch = 0;
   private readonly farModels = new Map<Placeable, number>();
   private readonly hasAntiStudCovers = (key: number): boolean =>
@@ -1205,6 +1214,10 @@ export class PlacedChunks {
     return this.entries;
   }
 
+  copiesOf(placeable: Placeable): number {
+    return this.copies.count(placeable);
+  }
+
   get version(): number {
     return this.changes;
   }
@@ -1241,6 +1254,7 @@ export class PlacedChunks {
       entry.addRebuildKeys(touched, this.hasAntiStudCovers);
       const replaced = new PlacedEntry(
         entry.id,
+        entry.order,
         entry.placement,
         entry.handle,
         next,
@@ -1250,6 +1264,8 @@ export class PlacedChunks {
       );
       replaced.drawn = entry.drawn;
       this.entries[index] = replaced;
+      this.copies.remove(previous);
+      this.copies.add(next);
       this.planChunks.remove(entry);
       if (replaced.drawn) this.planChunks.add(replaced);
       removed.push(entry);
@@ -1397,6 +1413,7 @@ export class PlacedChunks {
     this.chunkStuds.clear();
     this.planChunks.clear();
     this.entries.length = 0;
+    this.copies.clear();
     this.changes++;
     this.live.clear();
   }
@@ -1406,8 +1423,11 @@ export class PlacedChunks {
     handle: PlacementHandle,
     placeable: Placeable,
   ): PlacedEntry {
+    const order = this.orders.get(placement) ?? this.nextOrder++;
+    this.orders.set(placement, order);
     const entry = new PlacedEntry(
       this.nextId++,
+      order,
       placement,
       handle,
       placeable,
@@ -1417,6 +1437,7 @@ export class PlacedChunks {
     );
     entry.drawn = this.drawable(entry);
     this.entries.push(entry);
+    this.copies.add(placeable);
     this.changes++;
     if (entry.drawn && this.farModelOf(placeable) !== null) this.showFarModel(entry);
     this.index(entry);
@@ -1460,6 +1481,7 @@ export class PlacedChunks {
     const entry = this.entries[index];
     if (!entry) throw new Error("placement is not in this world view");
     this.entries.splice(index, 1);
+    this.copies.remove(entry.placeable);
     this.changes++;
     this.live.delete(entry);
     this.planChunks.remove(entry);

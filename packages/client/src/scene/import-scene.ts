@@ -9,9 +9,21 @@ import type { BundleCredit, BundleLod } from "@brr/schema/bundle";
 import { BASE_LAYER_ID } from "@brr/schema/world";
 import type { ImportResult } from "@brr/import";
 import { CHUNK_LDU, STUD_LDU, chunkKey, chunkOf } from "@brr/math";
-import { INSTANCE_MATRIX_FLOATS, SCENE_BACKEND, type ISceneBackend } from "@brr/render";
+import {
+  INSTANCE_MATRIX_FLOATS,
+  SCENE_BACKEND,
+  VIEW_FLOATS,
+  writePerspectiveView,
+  type ISceneBackend,
+} from "@brr/render";
 import { inject, injectable } from "inversify";
-import { sceneRegion, type BomInput, type BomScope, type IBomSource } from "../bom/bom-service.ts";
+import {
+  NO_PART_NAMES,
+  sceneRegion,
+  type BomInput,
+  type BomScope,
+  type IBomSource,
+} from "../bom/bom-service.ts";
 import type { UncountedItem } from "@brr/domain";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import { MODEL_IMPORTER } from "../tokens.ts";
@@ -131,6 +143,7 @@ function importUncounted(result: ImportResult, placements: number): UncountedIte
             item: part.reference,
             ldrawColor: null,
             quantity: part.instances * placements,
+            why: "partNotFound",
             reason: `import ${part.kind}`,
           },
         ],
@@ -140,6 +153,7 @@ function importUncounted(result: ImportResult, placements: number): UncountedIte
     item: geometry.section,
     ldrawColor: null,
     quantity: null,
+    why: "looseGeometry",
     reason: `loose geometry outside any part (${geometry.triangles} triangles, ${geometry.quads} quads)`,
   }));
   const colors = result.report.unknownColors.map((issue): UncountedItem => ({
@@ -147,6 +161,7 @@ function importUncounted(result: ImportResult, placements: number): UncountedIte
     item: "instances in an unknown colour",
     ldrawColor: issue.code,
     quantity: issue.instances * placements,
+    why: "unknownColour",
     reason: "colour not in LDConfig; the importer does not draw these instances",
   }));
   return [...parts, ...loose, ...colors];
@@ -154,6 +169,7 @@ function importUncounted(result: ImportResult, placements: number): UncountedIte
 
 @injectable()
 export class ImportScene implements IImportScene {
+  private readonly cameraView = new Float64Array(VIEW_FLOATS);
   private lod: BundleLod = "standard";
   private readonly world = new World();
   private readonly modules: PlacedModule[] = [];
@@ -163,6 +179,7 @@ export class ImportScene implements IImportScene {
   private readonly compiledCredits: BundleCredit[] = [];
   private base: PartBundle | undefined;
   private nextX = 0;
+  private revision = 0;
   private view = emptyBounds();
   private ldconfigCodes: ReadonlyArray<number> = [];
 
@@ -209,6 +226,7 @@ export class ImportScene implements IImportScene {
     const module = this.modules.length;
     this.world.add(module, NO_COLOR, x, z, GROUND_PLATES, NO_TURN, BASE_LAYER_ID, null);
     this.modules.push({ result, x, z, bounds });
+    this.revision++;
     this.nextX = x + bounds.maxX + MODULE_GAP_LDU;
     this.frame();
     const base = this.base ?? added;
@@ -241,6 +259,10 @@ export class ImportScene implements IImportScene {
     return out.toSorted((a, b) => a.module - b.module);
   }
 
+  bomRevision(): number {
+    return this.revision;
+  }
+
   bomInput(scope: BomScope): BomInput {
     const counter = new BomCounter(this.partIds, this.ldconfigCodes);
     const placedCounts = new Map<number, number>();
@@ -263,12 +285,14 @@ export class ImportScene implements IImportScene {
       name: IMPORTED_WORLD_NAME,
       lod: this.lod,
       placements,
+      vehicles: 0,
       counter,
       uncounted,
       unloaded: [],
       leftOut: [],
       shopping: null,
       tables: null,
+      names: NO_PART_NAMES,
     };
   }
 
@@ -352,7 +376,7 @@ export class ImportScene implements IImportScene {
   setCamera(t: number): void {
     if (this.modules.length === 0) {
       const eye = EMPTY_WORLD_EYE_LDU;
-      this.backend.setView(eye.x, eye.y, eye.z, 0, 0, 0);
+      this.backend.setView(writePerspectiveView(this.cameraView, eye.x, eye.y, eye.z, 0, 0, 0));
       return;
     }
     const { minX, maxX, minY, maxY, minZ, maxZ } = this.view;
@@ -366,12 +390,15 @@ export class ImportScene implements IImportScene {
     const angle = t * 2 * Math.PI;
     const distance = radius * ORBIT_DISTANCE_FACTOR;
     this.backend.setView(
-      centreX + distance * Math.cos(angle),
-      centreY + radius * ORBIT_ELEVATION_FACTOR,
-      centreZ + distance * Math.sin(angle),
-      centreX,
-      centreY,
-      centreZ,
+      writePerspectiveView(
+        this.cameraView,
+        centreX + distance * Math.cos(angle),
+        centreY + radius * ORBIT_ELEVATION_FACTOR,
+        centreZ + distance * Math.sin(angle),
+        centreX,
+        centreY,
+        centreZ,
+      ),
     );
   }
 }

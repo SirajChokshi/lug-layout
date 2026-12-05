@@ -1,14 +1,13 @@
 use rustc_hash::FxHashSet;
 use serde_json::{json, Value};
 
-use crate::affine::{Affine, Vec3};
 use crate::cover::{part_cover_fits, CellsTooLarge};
 use crate::flatten::{
-    ExactTriangle, FlattenError, Flattened, Flattener, Library, Lod, RoundReference, StudReference,
-    Triangle,
+    ExactTriangle, FlattenError, Flattened, Flattener, RoundReference, StudReference, Triangle,
 };
 use crate::glb;
-use crate::lattice::{describe_malformed, MalformedGeometry};
+use crate::library::{Library, Lod};
+use crate::malformed::{describe_malformed, MalformedGeometry};
 use crate::mesh::{self, Mesh};
 use crate::occlusion;
 use crate::rolling::{read_rolling, PartRolling, Roundness};
@@ -17,6 +16,7 @@ use crate::technic::{self, TechnicPart, TechnicPrimitives};
 use crate::top_surface::{ExactCorners, TopSurface};
 use crate::voxel::VOXEL_NOTE;
 use crate::wheelset::{wheelsets, WheelsetProfile};
+use brick_math::affine::{Affine, Vec3};
 
 pub const MODIFIED_NOTE: &str =
     "Modified from LDraw: sub-files flattened, BFC winding resolved, studs extracted, converted to +Y up";

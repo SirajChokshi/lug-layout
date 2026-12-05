@@ -21,7 +21,9 @@ import {
   type StudioSource,
 } from "@brr/import";
 import type { BundleLod, RecordedIdentification } from "@brr/schema/bundle";
+import { execFile } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import type { IModelImporter } from "./worker-model-importer.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -44,6 +46,39 @@ async function pinnedText(path: string): Promise<string | null> {
 export const pinnedMirror: FetchFunction = async (url) => {
   const path = LDRAW_PATH.exec(url)?.groups?.["path"];
   const text = path === undefined ? null : await pinnedText(path);
+  return text === null ? new Response(null, { status: HTTP_NOT_FOUND }) : new Response(text);
+};
+
+const pinnedArchive = fileURLToPath(
+  new URL("../../../../.cache/catalog/ldraw-library/ldraw-parts.tar.gz", import.meta.url),
+);
+const MIRRORED_FILE = /^\/[^/]+\/(?<repo>[^/]+)\/(?<commit>[0-9a-f]{40})\/(?<path>.+)$/u;
+const ARCHIVED_FILE_BYTES = 16 * 1024 * 1024;
+
+function archivedText(url: string): Promise<string | null> {
+  const file = MIRRORED_FILE.exec(new URL(url).pathname)?.groups;
+  const repo = file?.["repo"];
+  const commit = file?.["commit"];
+  const path = file?.["path"];
+  if (repo === undefined || commit === undefined || path === undefined) {
+    return Promise.resolve(null);
+  }
+  const inArchive = path.split("/").map(decodeURIComponent).join("/");
+  const member = `${decodeURIComponent(repo)}-${commit}/${inArchive}`;
+  return new Promise((resolve) => {
+    execFile(
+      "tar",
+      ["-xzOf", pinnedArchive, member],
+      { maxBuffer: ARCHIVED_FILE_BYTES },
+      (error, stdout) => resolve(error ? null : stdout),
+    );
+  });
+}
+
+const pinnedArchiveMirror: FetchFunction = async (url) => {
+  const pinned = await pinnedMirror(url);
+  if (pinned.ok) return pinned;
+  const text = await archivedText(url);
   return text === null ? new Response(null, { status: HTTP_NOT_FOUND }) : new Response(text);
 };
 
@@ -78,6 +113,11 @@ class PinnedLibraryListing implements ILibraryListing {
     };
   }
 }
+
+type LibraryScope = (listing: ILibraryListing) => ILibraryListing;
+
+const PINNED_CLOSURE: LibraryScope = (listing) => new PinnedLibraryListing(listing);
+const WHOLE_LIBRARY: LibraryScope = (listing) => listing;
 
 export function pinnedOmrModel(file: string): Promise<string> {
   return readFile(new URL(file, pinnedOmr), "utf8");
@@ -141,13 +181,14 @@ export class InThreadModelImporter implements IModelImporter {
     private readonly connectors: PartConnectorSource = NO_CONNECTOR_RECORDS,
     private readonly mirror: FetchFunction = pinnedMirror,
     private readonly listedFiles: FetchFunction = bundleFiles,
+    private readonly scope: LibraryScope = PINNED_CLOSURE,
   ) {}
 
   private listing({ libraryFiles }: ImportContext): ILibraryListing | null {
     if (libraryFiles === null) return null;
     let listing = this.listings.get(libraryFiles.sha256);
     if (listing === undefined) {
-      listing = new PinnedLibraryListing(
+      listing = this.scope(
         new LibraryListing(libraryFiles, BUNDLE_URL, this.listedFiles, NO_BYTE_CACHE),
       );
       this.listings.set(libraryFiles.sha256, listing);
@@ -227,4 +268,14 @@ export class InThreadModelImporter implements IModelImporter {
   private async compiler(): Promise<BrickCompiler> {
     return new BrickCompiler(await WebAssembly.compile(await engineModuleBytes("compiler")));
   }
+}
+
+export function wholeLibraryImporter(loader: IPartBundleLoader): InThreadModelImporter {
+  return new InThreadModelImporter(
+    loader,
+    NO_CONNECTOR_RECORDS,
+    pinnedArchiveMirror,
+    bundleFiles,
+    WHOLE_LIBRARY,
+  );
 }

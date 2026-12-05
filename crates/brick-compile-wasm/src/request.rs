@@ -62,8 +62,8 @@ pub enum Operation {
         #[serde(default)]
         recorded_identification: Option<RecordedIdentificationInput>,
     },
-    ReadStudio,
-    ReadBlueBrick,
+    ReadStudio {},
+    ReadBlueBrick {},
     Compile {
         lod: LodName,
         stud_primitives: Vec<String>,

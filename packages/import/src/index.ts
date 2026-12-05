@@ -126,6 +126,7 @@ export {
   type LayoutPartsRequest,
   type StudioSourceRequest,
   type PostedCompiler,
+  type ThumbnailRequest,
   type UseCompilerRequest,
   type LdrawTextInput,
   type LibraryBakeSource,
