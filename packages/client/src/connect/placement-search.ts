@@ -10,10 +10,12 @@ import {
   NO_PARTNER,
   NO_PART_INSTANCE,
   NO_SHAPE,
+  NO_STUD_TOP,
   ProposalProgress,
   REST_RESTS,
   REST_TIPS,
   REST_UNTOUCHED,
+  StudTopLift,
   VolumeIndex,
   axisDimension,
   firstOverlapFrom,
@@ -420,6 +422,7 @@ class RegionWindow implements SnapWindow {
 class Candidate {
   found = false;
   key = 0;
+  rise = 0;
   reach = 0;
   joints = 0;
   votes = 0;
@@ -428,24 +431,25 @@ class Candidate {
     this.found = false;
   }
 
-  consider(key: number, reach: number, joints: number, votes: number): void {
-    if (
-      this.found &&
-      (reach !== this.reach ||
-        joints < this.joints ||
-        (joints === this.joints && votes <= this.votes))
-    ) {
-      return;
-    }
+  consider(key: number, rise: number, reach: number, joints: number, votes: number): void {
+    if (this.found && !this.outrankedBy(rise, reach, joints, votes)) return;
     this.found = true;
     this.key = key;
+    this.rise = rise;
     this.reach = reach;
     this.joints = joints;
     this.votes = votes;
   }
+
+  private outrankedBy(rise: number, reach: number, joints: number, votes: number): boolean {
+    if (rise !== this.rise) return rise < this.rise;
+    if (reach !== this.reach) return reach < this.reach;
+    return joints > this.joints || (joints === this.joints && votes > this.votes);
+  }
 }
 
 class Flight implements PlacementWindow {
+  studTopYPlates = 0;
   x = 0;
   z = 0;
   yPlates = 0;
@@ -552,6 +556,7 @@ export class PlacementSearch implements IPlacementSearch {
   private readonly verticalBox = new VerticalBox();
   private readonly grids = new TurnedGrids<FrozenVolumes>();
   private moving = NO_PLACEMENT;
+  private cursorOverlaps = false;
   private withheld = NO_PLACEMENTS;
   private lowestModel: ModelConnectors | null = null;
   private lowestY = Number.POSITIVE_INFINITY;
@@ -569,6 +574,8 @@ export class PlacementSearch implements IPlacementSearch {
 
   private readonly isStanding = (owner: number): boolean => owner === this.standing;
 
+  private readonly studTops = new StudTopLift();
+  private readonly placedConnectors = (owner: number): Placed | undefined => this.placed.get(owner);
   private readonly exempt = (
     owner: number,
     cellX: number,
@@ -745,6 +752,17 @@ export class PlacementSearch implements IPlacementSearch {
     this.atCursor(model, volumes, boxes, technic, studs, window, tableYPlates, out);
     this.zones.clear();
     const matedAtCursor = out.accepted && out.votes > 0;
+    const studTopPlates =
+      this.cursorOverlaps && reachesBeyondCursor(window)
+        ? this.studTops.lowestPlates(
+            this.scratch.place(volumes, window),
+            this.volumes,
+            this.exempt,
+            this.placedConnectors,
+          )
+        : NO_STUD_TOP;
+    this.flight.studTopYPlates =
+      studTopPlates === NO_STUD_TOP ? window.yPlates : window.yPlates + studTopPlates;
     if (
       !reachesBeyondCursor(window) ||
       (matedAtCursor && this.support(model, this.pose, tableYPlates) !== HANGS)
@@ -821,12 +839,14 @@ export class PlacementSearch implements IPlacementSearch {
     this.chooseAt(out, pose, this.solver.votes(model, pose));
     out.walked++;
     out.accepted = false;
+    this.cursorOverlaps = false;
     if (pose.yPlates < tableYPlates) {
       out.footing = "below-table";
       return;
     }
     if (this.blocked(model, volumes, boxes, technic, studs, pose, out.votes > 0, false)) {
       copyHit(this.hit, out.overlap);
+      this.cursorOverlaps = true;
       return;
     }
     if (out.votes > 0) out.footing = "mated";
@@ -1018,7 +1038,7 @@ export class PlacementSearch implements IPlacementSearch {
       first = false;
       const key = this.keys[flight.nextKey++] ?? 0;
       const reach = this.decode(flight, key, pose);
-      if (flight.resting.found && reach > flight.resting.reach) {
+      if (flight.resting.found && flight.resting.rise === 0 && reach > flight.resting.reach) {
         flight.nextKey = flight.keyCount;
         return true;
       }
@@ -1036,10 +1056,14 @@ export class PlacementSearch implements IPlacementSearch {
       const votes = dense + this.proposalAt(model, pose, slot);
       if (votes === 0 && !restLevel) continue;
       out.walked++;
+      const rise = Math.min(
+        Math.abs(pose.yPlates - flight.yPlates),
+        Math.abs(pose.yPlates - flight.studTopYPlates),
+      );
       if (votes > 0 && this.carriedAt(model, volumes, pose, flight.tableYPlates)) {
-        flight.resting.consider(key, reach, this.tieReport.jointCount, votes);
+        flight.resting.consider(key, rise, reach, this.tieReport.jointCount, votes);
       } else if (votes === 0 && !flight.loose.found && this.restsLooseAt(volumes, pose)) {
-        flight.loose.consider(key, reach, 0, 0);
+        flight.loose.consider(key, rise, reach, 0, 0);
       }
     }
     return true;
