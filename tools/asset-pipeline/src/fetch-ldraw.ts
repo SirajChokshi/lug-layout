@@ -140,6 +140,7 @@ export async function fetchClosure(
   studPrimitives: ReadonlyArray<string>,
   probeParts: ReadonlyArray<string>,
   userFiles: ReadonlyArray<UserFile>,
+  libraryParts: ReadonlyArray<string>,
 ): Promise<PinnedClosure> {
   const files: Record<string, string> = {};
   const connectivity = new ConnectivityPins(palette.connectivitySource, connectivityDirectory);
@@ -154,6 +155,7 @@ export async function fetchClosure(
         return [...structure.parts, ...structure.inlinePartReferences];
       }),
       ...userFiles.flatMap(({ source }) => libraryReferences(source)),
+      ...libraryParts,
     ]),
   ];
   const seen = new Set<string>(queue);
@@ -627,15 +629,17 @@ export async function readUserFiles(repoRoot: string, directory: string): Promis
   );
 }
 
+export function pinsReference(lock: InputLock, reference: string): boolean {
+  return SEARCH_DIRECTORIES.some((directory) => `${directory}${reference}` in lock.files);
+}
+
 export function unpinnedUserFileReferences(
   lock: InputLock,
   userFiles: ReadonlyArray<UserFile>,
 ): string[] {
   return userFiles.flatMap(({ path, source }) =>
     libraryReferences(source)
-      .filter((reference) =>
-        SEARCH_DIRECTORIES.every((directory) => !(`${directory}${reference}` in lock.files)),
-      )
+      .filter((reference) => !pinsReference(lock, reference))
       .map(
         (reference) =>
           `${path} references ${reference}, which ldraw.lock.json doesn't pin; run fetch-ldraw`,
