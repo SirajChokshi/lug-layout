@@ -118,9 +118,7 @@ async function restingView(page: Page, camera: Locator): Promise<string> {
   return view;
 }
 
-async function trainLoop(
-  page: Page,
-): Promise<{ cab: Locator; follow: Locator; free: Locator }> {
+async function trainLoop(page: Page): Promise<{ cab: Locator; follow: Locator; free: Locator }> {
   await page.goto("/?api=webgl2&state=1");
   const editor = page.locator(".editor");
   await expect(editor).toHaveAttribute("data-status", "ready", { timeout: READY_TIMEOUT_MS });
