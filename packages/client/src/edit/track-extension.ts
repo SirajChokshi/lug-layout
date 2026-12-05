@@ -52,6 +52,7 @@ type TurnChoice = SingleChoice & { readonly kind: ExtensionTurn };
 export interface ExtensionSite {
   readonly kit: DrawingKit;
   endPoses(): ReadonlyArray<Pose16>;
+  endMayJoin(end: number): boolean;
   joinedEnd(from: number, move: TrackMove): number | null;
   closure(from: number, to: number): ExtensionJoin;
   crosses(from: number, move: TrackMove, joins: number | null): TrackBlockView | null;
@@ -416,7 +417,7 @@ export class TrackExtension {
 
   private endIndex(pose: Pose16): number | null {
     const index = this.site.endPoses().findIndex((end) => pose16Equals(end, pose));
-    return index < 0 ? null : index;
+    return index < 0 || !this.site.endMayJoin(index) ? null : index;
   }
 
   private suggested(choices: ReadonlyArray<ExtensionChoice>): number {

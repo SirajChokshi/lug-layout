@@ -832,7 +832,7 @@ export class TrackEditSession implements ITrackEditSession {
       this.verdictsBands = track.bandsVersion;
       this.verdictsLayers = layers;
     }
-    const count = track.nearestEnds(hitX, hitZ, this.nearestEnds, this.nearestDistances);
+    const count = track.nearestJoinableEnds(hitX, hitZ, this.nearestEnds, this.nearestDistances);
     for (let k = 0; k < count; k++) {
       const end = this.nearestEnds[k] ?? 0;
       if (this.verdicts[end] === VERDICT_UNKNOWN) {
