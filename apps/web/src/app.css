@@ -2166,7 +2166,6 @@ footer a {
 .world-row-name span,
 .minimap-legend,
 .play-throttle,
-.play-follow,
 .play-option,
 .own-vs-buy label,
 .bom-region label {
@@ -2748,6 +2747,26 @@ footer a {
   color: var(--status-warn);
 }
 
+.play-camera {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  color: var(--text-secondary);
+}
+
+.play-camera-modes {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--space-1);
+}
+
+.play-camera-modes button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: var(--weight-strong);
+}
+
 .play-open-ends {
   display: flex;
   flex-direction: column;
@@ -2833,7 +2852,6 @@ footer a {
   stroke-linecap: round;
 }
 
-.play-follow,
 .play-option {
   display: flex;
   align-items: center;

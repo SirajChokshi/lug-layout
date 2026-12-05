@@ -149,7 +149,7 @@ function play(patch: Partial<PlaySnapshot>): PlaySnapshot {
     switches: [],
     openEnds: 0,
     derailAtOpenEnds: false,
-    following: true,
+    camera: "follow",
     tick: 0,
     ...patch,
   };

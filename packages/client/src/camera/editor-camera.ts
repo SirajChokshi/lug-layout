@@ -44,6 +44,8 @@ export interface IEditorCamera {
   resize(widthPx: number, heightPx: number): void;
   setSafeArea(leftPx: number, topPx: number, rightPx: number, bottomPx: number): void;
   frame(nowMs: number): void;
+  glideSettled(): boolean;
+  onGlideStart(listener: (() => void) | null): void;
   orbit(dxPx: number, dyPx: number): void;
   pan(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void;
   panBy(dxPx: number, dyPx: number): void;
@@ -69,6 +71,8 @@ export interface IEditorCamera {
   restoreView(view: SavedViewV1 | null): void;
   captureView(): CapturedView;
   resumeView(view: CapturedView): void;
+  keepInView(x: number, y: number, z: number, share: number): void;
+  placeView(view: SavedViewV1): void;
 }
 
 const DOM_DELTA_LINE = 1;
@@ -186,6 +190,14 @@ export class EditorCamera implements IEditorCamera {
   frame(nowMs: number): void {
     this.view.step(nowMs);
     this.view.apply(this.backend);
+  }
+
+  glideSettled(): boolean {
+    return this.view.glideSettled();
+  }
+
+  onGlideStart(listener: (() => void) | null): void {
+    this.view.onGlideStart(listener);
   }
 
   orbit(dxPx: number, dyPx: number): void {
@@ -328,5 +340,14 @@ export class EditorCamera implements IEditorCamera {
   resumeView(view: CapturedView): void {
     this.view.resume(view);
     if (this.state.mode !== view.mode) this.update({ mode: view.mode });
+  }
+
+  keepInView(x: number, y: number, z: number, share: number): void {
+    this.view.keepInView(x, y, z, share);
+  }
+
+  placeView(view: SavedViewV1): void {
+    if (this.state.mode !== "orbit") return;
+    this.view.place(view);
   }
 }

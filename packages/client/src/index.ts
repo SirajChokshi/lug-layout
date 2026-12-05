@@ -341,6 +341,7 @@ export {
   STARTER_WORLDS,
 } from "./tokens.ts";
 export { playing } from "./play/train-play.ts";
+export { PLAY_CAMERA_MODES, type PlayCameraMode } from "./play/play-camera.ts";
 export type {
   ISwitchRoutes,
   SwitchRouteLegView,

@@ -7,6 +7,11 @@ const HEIGHT_PX = 720;
 const SETTLED_MS = 5_000;
 const LDU_TOLERANCE_DIGITS = 6;
 const SLOW_FRAME_MS = 1_000;
+const FRAME_MS = 16;
+const MAX_SETTLING_FRAMES = 1_000;
+const FOLLOW_START_MS = SETTLED_MS * 10;
+const FOLLOW_TICKS = 30;
+const FOLLOW_STEP_LDU = 8;
 
 function settledCamera(mode: ViewMode): ViewCamera {
   const camera = new ViewCamera(CAMERA_FOV_DEGREES);
@@ -30,6 +35,26 @@ function ground(camera: ViewCamera, ndcX: number, ndcY: number): readonly [numbe
 function unit(x: number, z: number): ReadonlyArray<number> {
   const length = Math.hypot(x, z);
   return [x / length, z / length];
+}
+
+function stepsUntilGlideSettled(camera: ViewCamera, startMs: number) {
+  const view = (): string => JSON.stringify(camera.savedView());
+  const start = view();
+  let ms = startMs;
+  let frames = 0;
+  while (!camera.glideSettled() && frames < MAX_SETTLING_FRAMES) {
+    ms += FRAME_MS;
+    camera.step(ms);
+    frames++;
+  }
+  const settled = view();
+  camera.step(ms + SETTLED_MS);
+  return {
+    severalFrames: frames > 1,
+    moved: settled !== start,
+    glideSettled: camera.glideSettled(),
+    stillAfterSettling: view() === settled,
+  };
 }
 
 function ray(camera: ViewCamera, ndcX: number, ndcY: number): ReadonlyArray<number> {
@@ -87,6 +112,71 @@ describe.each<ViewMode>(["orbit", "plan"])("in the %s view", (mode) => {
       }
     },
   );
+
+  it("is glide-settled except from the start of a wheel glide or a framing tween until its last move, tells its listener the moment each starts, and the view holds once it is glide-settled again", () => {
+    const camera = settledCamera(mode);
+    let starts = 0;
+    camera.onGlideStart(() => {
+      starts++;
+    });
+    const idle = camera.glideSettled();
+    camera.glideZoomAt(0.62, -0.35, 1.3);
+    const glide = {
+      gliding: !camera.glideSettled(),
+      told: starts,
+      ...stepsUntilGlideSettled(camera, SETTLED_MS),
+    };
+    camera.frame({ minX: 1_280, minY: 0, minZ: -6_400, maxX: 9_600, maxY: 480, maxZ: -2_560 });
+    const tween = {
+      gliding: !camera.glideSettled(),
+      told: starts,
+      ...stepsUntilGlideSettled(camera, SETTLED_MS * 4),
+    };
+
+    const movedUntilSettled = {
+      gliding: true,
+      severalFrames: true,
+      moved: true,
+      glideSettled: true,
+      stillAfterSettling: true,
+    };
+    expect({ idle, glide, tween, told: starts }).toEqual({
+      idle: true,
+      glide: { ...movedUntilSettled, told: 1 },
+      tween: { ...movedUntilSettled, told: 2 },
+      told: 2,
+    });
+  });
+
+  it("counts no follow tick as a glide: once a glide has landed, the target follows the train every frame while the camera stays glide-settled and its listener hears nothing more", () => {
+    const camera = settledCamera(mode);
+    let starts = 0;
+    camera.onGlideStart(() => {
+      starts++;
+    });
+    camera.glideZoomAt(0.62, -0.35, 1.3);
+    stepsUntilGlideSettled(camera, SETTLED_MS);
+    const landed = camera.savedView();
+    const glideSettledEachTick: boolean[] = [];
+    for (let tick = 1; tick <= FOLLOW_TICKS; tick++) {
+      camera.follow(landed.targetX + tick * FOLLOW_STEP_LDU, landed.targetZ);
+      camera.step(FOLLOW_START_MS + tick * FRAME_MS);
+      glideSettledEachTick.push(camera.glideSettled());
+    }
+    const followed = camera.savedView();
+
+    expect({
+      glideSettledEachTick,
+      targetMoved: followed.targetX !== landed.targetX,
+      distanceHeld: followed.distance === landed.distance,
+      told: starts,
+    }).toEqual({
+      glideSettledEachTick: Array.from({ length: FOLLOW_TICKS }, () => true),
+      targetMoved: true,
+      distanceHeld: true,
+      told: 1,
+    });
+  });
 
   it("a wheel glide has landed by its second frame when each frame takes a second", () => {
     const cursor = [0.62, -0.35] as const;
@@ -155,7 +245,7 @@ it("leaving the 2D plan returns to the 3D angle it was entered from", () => {
 });
 
 describe.each<ViewMode>(["orbit", "plan"])("a view captured in the %s view", (mode) => {
-  it("comes back exactly after zooming, panning, orbiting and a mode change, and the plan still leaves for the 3D angle it was entered from", () => {
+  it("comes back exactly, the very same pose, after zooming, panning, orbiting more than a turn and a mode change, and the plan still leaves for the 3D angle it was entered from", () => {
     const camera = settledCamera("orbit");
     camera.orbit(140, -60);
     const entered = ray(camera, 0, 0).slice(3);
@@ -170,18 +260,58 @@ describe.each<ViewMode>(["orbit", "plan"])("a view captured in the %s view", (mo
     camera.step(SETTLED_MS * 3);
     camera.zoomAt(0.3, 0.2, -1.1);
     camera.grabPan(0, 0, 0.4, -0.3);
-    camera.orbit(-300, 80);
+    camera.orbit(-1400, 80);
     camera.resume(captured);
     camera.step(SETTLED_MS * 3 + 1);
     camera.step(SETTLED_MS * 4);
     const after = [ray(camera, 0, 0), ray(camera, 0.6, -0.4)];
+    const resumedView = camera.savedView();
     camera.setMode("orbit");
     camera.step(SETTLED_MS * 4 + 1);
     camera.step(SETTLED_MS * 5);
     const left = ray(camera, 0, 0).slice(3);
 
+    expect(resumedView).toEqual(captured.pose);
     after.flat().forEach((value, i) => expect(value).toBeCloseTo(before.flat()[i] ?? NaN, 6));
     left.forEach((component, i) => expect(component).toBeCloseTo(entered[i] ?? NaN, 9));
+  });
+});
+
+describe.each<ViewMode>(["orbit", "plan"])("in the %s view, a point's screen position", (mode) => {
+  it.each([
+    [0, 0],
+    [0.7, -0.4],
+    [-0.55, 0.3],
+  ])("is where the ray through it lands, at %d, %d", (ndcX, ndcY) => {
+    const camera = settledCamera(mode);
+    camera.orbit(90, -30);
+    camera.step(SETTLED_MS * 2);
+    const [x, z] = ground(camera, ndcX, ndcY);
+    const out = new Float64Array(2);
+
+    expect(camera.ndcOf(x, 0, z, out)).toBe(true);
+    expect(out[0]).toBeCloseTo(ndcX, 9);
+    expect(out[1]).toBeCloseTo(ndcY, 9);
+  });
+
+  it("holds still while a point stays in the middle of the uncovered area, and centres it there once it leaves", () => {
+    const camera = settledCamera(mode);
+    camera.setSafeArea(0, 0, 320, 0);
+    const resting = camera.savedView();
+    const [insideX, insideZ] = ground(camera, -0.25, 0.1);
+    camera.keepInView(insideX, 0, insideZ, 0.6);
+    camera.step(SETTLED_MS * 2);
+    const held = camera.savedView();
+    const [outsideX, outsideZ] = ground(camera, -0.9, -0.85);
+    camera.keepInView(outsideX, 0, outsideZ, 0.6);
+    camera.step(SETTLED_MS * 2 + 1);
+    camera.step(SETTLED_MS * 3);
+    const out = new Float64Array(2);
+    camera.ndcOf(outsideX, 0, outsideZ, out);
+
+    expect(held).toEqual(resting);
+    expect(out[0]).toBeCloseTo(-320 / WIDTH_PX, 6);
+    expect(out[1]).toBeCloseTo(0, 6);
   });
 });
 

@@ -20,6 +20,12 @@ import {
   SIM_CLIENT,
   VEHICLE_IDS,
 } from "../tokens.ts";
+import {
+  FOLLOW_VIEW_SHARE,
+  RidingCamera,
+  TrainFraming,
+  type PlayCameraMode,
+} from "./play-camera.ts";
 import { playObstacles } from "./play-obstacles.ts";
 import { ConsistBodies } from "../trains/consist-bodies.ts";
 import { trainLabel, vehicleBoxes, type IRailYard } from "../trains/rail-yard.ts";
@@ -29,7 +35,6 @@ import type { IVehicleIds } from "../trains/vehicle-ids.ts";
 
 export type PlayStatus = "idle" | "waiting" | "loading" | "running" | "empty" | "error";
 export type PlayMissing = "track" | "train";
-export type FollowCamera = (x: number, z: number) => void;
 
 export interface PlaySwitchView {
   readonly index: number;
@@ -81,7 +86,7 @@ export interface PlaySnapshot {
   readonly switches: ReadonlyArray<PlaySwitchView>;
   readonly openEnds: number;
   readonly derailAtOpenEnds: boolean;
-  readonly following: boolean;
+  readonly camera: PlayCameraMode;
   readonly tick: number;
 }
 
@@ -94,7 +99,7 @@ export interface ITrainPlay {
   chooseDriven(train: number): void;
   throwSwitch(index: number): void;
   rerail(): void;
-  follow(camera: FollowCamera | null): void;
+  setCamera(mode: PlayCameraMode): void;
   setDerailAtOpenEnds(on: boolean): void;
   click(ndcX: number, ndcY: number): boolean;
   projectSwitches(out: Float64Array): void;
@@ -130,6 +135,10 @@ const POSE_FRONT_PIVOT = 3;
 const POSE_REAR_PIVOT = 6;
 const BOX_ACROSS_MIN = 2;
 const BOX_ACROSS_MAX = 5;
+const BOX_BOTTOM = 1;
+const BOX_TOP = 4;
+const FRAME_TRAIN_LENGTHS = 1.5;
+const MIN_FRAME_HALF_LDU = 640;
 
 function halfWidthOf(boxes: Float64Array, v: number): number {
   const o = v * BOX_FLOATS;
@@ -138,6 +147,12 @@ function halfWidthOf(boxes: Float64Array, v: number): number {
     Math.abs(boxes[o + BOX_ACROSS_MAX] ?? 0),
   );
   return Number.isFinite(across) ? across : 0;
+}
+
+function heightOf(boxes: Float64Array, v: number): number {
+  const o = v * BOX_FLOATS;
+  const height = (boxes[o + BOX_TOP] ?? 0) - (boxes[o + BOX_BOTTOM] ?? 0);
+  return Number.isFinite(height) ? height : 0;
 }
 
 function heldTrain(held: number | undefined): number | null {
@@ -172,6 +187,7 @@ interface RunningTrain {
   readonly lengthLdu: number;
   readonly vehicleLengths: Float64Array;
   readonly halfWidths: Float64Array;
+  readonly heights: Float64Array;
   targetLduPerS: number;
   blockedBy: number;
 }
@@ -197,7 +213,7 @@ const IDLE: PlaySnapshot = {
   switches: [],
   openEnds: 0,
   derailAtOpenEnds: false,
-  following: false,
+  camera: "follow",
   tick: 0,
 };
 
@@ -210,7 +226,10 @@ export class TrainPlay implements ITrainPlay {
   private rails: RailTrack | null = null;
   private looping = false;
   private lastStatusMs = 0;
-  private camera: FollowCamera | null = null;
+  private readonly riding = new RidingCamera();
+  private readonly framing = new TrainFraming();
+  private readonly headPoint = new Float64Array(2);
+  private frameWhenReady = false;
   private readonly ray = new Float64Array(RAY_FLOATS);
   private obstacleLabels: ReadonlyArray<string> = [];
   private session = 0;
@@ -294,7 +313,8 @@ export class TrainPlay implements ITrainPlay {
       this.looping = true;
       this.sim.run(true);
       this.update({ status: "running", targetLduPerS: 0 });
-      this.followTrain();
+      this.riding.reset();
+      this.frameWhenReady = this.state.camera === "follow";
       requestAnimationFrame(this.step);
     } catch (error) {
       if (session !== this.session) return;
@@ -316,6 +336,7 @@ export class TrainPlay implements ITrainPlay {
       const vehicles: ConsistVehicle[] = [];
       const vehicleModels: PlayModel[] = [];
       const halfWidths: number[] = [];
+      const heights: number[] = [];
       for (const { model, reversed } of train.members) {
         const gear = this.runningGear.effectiveVehicles(model.name);
         const memberVehicles = consistVehicles(
@@ -330,9 +351,10 @@ export class TrainPlay implements ITrainPlay {
           vehicles.push(vehicle);
           vehicleModels.push(model);
           halfWidths.push(halfWidthOf(boxes, v));
+          heights.push(heightOf(boxes, v));
         });
       }
-      return { train, vehicles, vehicleModels, halfWidths };
+      return { train, vehicles, vehicleModels, halfWidths, heights };
     });
     const loads: SimTrainLoad[] = consists.map(({ train, vehicles }) => ({
       spec: {
@@ -377,12 +399,13 @@ export class TrainPlay implements ITrainPlay {
     this.clearTrains();
     this.yard.park(true);
     let firstVehicle = 0;
-    this.running = consists.map(({ train, vehicles, vehicleModels, halfWidths }) => {
+    this.running = consists.map(({ train, vehicles, vehicleModels, halfWidths, heights }) => {
       const first = firstVehicle;
       firstVehicle += vehicles.length;
       return {
         vehicleLengths: Float64Array.from(vehicles, (vehicle) => vehicle.spec.lengthLdu),
         halfWidths: Float64Array.from(halfWidths),
+        heights: Float64Array.from(heights),
         label: trainLabel(train.members),
         bodies: new ConsistBodies(this.backend, this.vehicleIds, {
           vehicles,
@@ -421,8 +444,8 @@ export class TrainPlay implements ITrainPlay {
   }
 
   private kept(): PlaySnapshot {
-    const { following, derailAtOpenEnds } = this.state;
-    return { ...IDLE, following, derailAtOpenEnds };
+    const { camera, derailAtOpenEnds } = this.state;
+    return { ...IDLE, camera, derailAtOpenEnds };
   }
 
   setDerailAtOpenEnds(on: boolean): void {
@@ -451,7 +474,8 @@ export class TrainPlay implements ITrainPlay {
     if (this.state.status !== "running" || !chosen) return;
     this.update({ driven: train, targetLduPerS: chosen.targetLduPerS, notice: null });
     this.publishStatus();
-    this.followTrain();
+    this.riding.reset();
+    this.frameWhenReady = this.state.camera === "follow";
   }
 
   drive(signedSpeedLduPerS: number): void {
@@ -506,20 +530,88 @@ export class TrainPlay implements ITrainPlay {
     void this.sim.command({ kind: "rerail", train: this.state.driven });
   }
 
-  follow(camera: FollowCamera | null): void {
-    this.camera = camera;
-    this.update({ following: camera !== null });
-    this.followTrain();
+  setCamera(mode: PlayCameraMode): void {
+    if (mode === this.state.camera) return;
+    this.update({ camera: mode });
+    this.riding.reset();
+    this.frameWhenReady = mode === "follow";
   }
 
-  private followTrain(): void {
-    const camera = this.camera;
+  private frameDriven(): void {
     const train = this.running[this.state.driven];
-    if (!camera || !train) return;
     const frame = this.sim.latestFrame();
     const layout = this.layout;
-    if (!frame || !layout) return;
-    camera(this.trainX(frame.data, layout, train), this.trainZ(frame.data, layout, train));
+    const rails = this.rails;
+    if (!train || !frame || !layout || !rails) return;
+    this.frameWhenReady = false;
+    const x = this.trainX(frame.data, layout, train);
+    const z = this.trainZ(frame.data, layout, train);
+    const half = Math.max(train.lengthLdu * FRAME_TRAIN_LENGTHS, MIN_FRAME_HALF_LDU);
+    this.editorCamera.focus({
+      minX: x - half,
+      minY: rails.railTopY,
+      minZ: z - half,
+      maxX: x + half,
+      maxY: rails.railTopY,
+      maxZ: z + half,
+    });
+  }
+
+  private moveCamera(): void {
+    if (this.frameWhenReady) this.frameDriven();
+    const mode = this.state.camera;
+    if (mode === "free") return;
+    const train = this.running[this.state.driven];
+    const frame = this.sim.latestFrame();
+    const layout = this.layout;
+    const rails = this.rails;
+    if (!train || !frame || !layout || !rails) return;
+    if (mode === "follow" || this.editorCamera.snapshot().mode === "plan") {
+      this.editorCamera.keepInView(
+        this.trainX(frame.data, layout, train),
+        rails.railTopY,
+        this.trainZ(frame.data, layout, train),
+        FOLLOW_VIEW_SHARE,
+      );
+      return;
+    }
+    this.frameTrain(frame.data, layout, this.state.driven, train, rails);
+    this.editorCamera.placeView(
+      mode === "cab" ? this.riding.cab(this.framing) : this.riding.chase(this.framing),
+    );
+  }
+
+  private frameTrain(
+    data: Float64Array,
+    layout: SimFrameLayout,
+    t: number,
+    train: RunningTrain,
+    rails: RailTrack,
+  ): void {
+    const facing = (data[layout.trainFacingStart + t] ?? 1) > 0;
+    const lead = facing ? 0 : train.vehicleLengths.length - 1;
+    const at = layout.vehiclePoseStart + (train.firstVehicle + lead) * layout.vehiclePoseFloats;
+    const centreX = ((data[at + POSE_FRONT_PIVOT] ?? 0) + (data[at + POSE_REAR_PIVOT] ?? 0)) / 2;
+    const centreZ =
+      ((data[at + POSE_FRONT_PIVOT + 1] ?? 0) + (data[at + POSE_REAR_PIVOT + 1] ?? 0)) / 2;
+    rails.pointAt(
+      data[layout.trainEdgeStart + t] ?? 0,
+      data[layout.trainOffsetStart + t] ?? 0,
+      this.headPoint,
+    );
+    const noseX = this.headPoint[0] ?? centreX;
+    const noseZ = this.headPoint[1] ?? centreZ;
+    const reach = Math.hypot(noseX - centreX, noseZ - centreZ);
+    const f = this.framing;
+    if (reach > 0) {
+      f.headingX = (noseX - centreX) / reach;
+      f.headingZ = (noseZ - centreZ) / reach;
+    }
+    f.noseX = noseX;
+    f.noseY = rails.railTopY + rigidLift(data, at, BODY);
+    f.noseZ = noseZ;
+    f.leadLengthLdu = train.vehicleLengths[lead] ?? 0;
+    f.leadHeightLdu = train.heights[lead] ?? 0;
   }
 
   private trainX(data: Float64Array, layout: SimFrameLayout, train: RunningTrain): number {
@@ -637,7 +729,7 @@ export class TrainPlay implements ITrainPlay {
   private readonly step = (): void => {
     if (!this.looping) return;
     this.poseVehicles();
-    this.followTrain();
+    this.moveCamera();
     const now = performance.now();
     if (now - this.lastStatusMs >= STATUS_INTERVAL_MS) {
       this.lastStatusMs = now;

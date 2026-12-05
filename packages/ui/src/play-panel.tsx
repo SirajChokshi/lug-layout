@@ -1,17 +1,17 @@
 import {
+  PLAY_CAMERA_MODES,
   PLAY_THROTTLE_STEP_LDU_PER_S,
   STUD_LDU,
   type EditorSnapshot,
   type IEditor,
-  type IEditorCamera,
   type IRunningGear,
   type ITrainPlay,
+  type PlayCameraMode,
   type PlayMissing,
   type PlaySnapshot,
   type PlayTrainView,
   type ShellMode,
 } from "@brr/client";
-import { useEffect } from "react";
 import { shortcutText } from "./keys.tsx";
 import { RunningGearPanel } from "./running-gear-panel.tsx";
 import { trainName } from "./train-tags.tsx";
@@ -30,9 +30,19 @@ const MISSING_TEXT: Readonly<Record<PlayMissing, string>> = {
     "No train stands on the rails. In Build, pick a train from the Sets tab's Trains shelf or import your own, and set it on the track.",
 };
 
-function followWith(camera: IEditorCamera, play: ITrainPlay, on: boolean): void {
-  play.follow(on ? (x, z) => camera.follow(x, z) : null);
-}
+const CAMERA_NAMES: Readonly<Record<PlayCameraMode, string>> = {
+  free: "Free",
+  follow: "Follow",
+  chase: "Chase",
+  cab: "Cab",
+};
+
+const CAMERA_TITLES: Readonly<Record<PlayCameraMode, string>> = {
+  free: "Leave the camera where you put it",
+  follow: "Keep the train you drive in view, moving only as it nears the edge",
+  chase: "Ride behind the train you drive",
+  cab: "Look ahead from the front of the train you drive",
+};
 
 function studsPerSecond(lduPerS: number): string {
   return (Math.abs(lduPerS) / STUD_LDU).toFixed(1);
@@ -97,7 +107,6 @@ function waitingText(snapshot: PlaySnapshot, editor: EditorSnapshot): string {
 
 interface PlayPanelProps {
   readonly editor: IEditor;
-  readonly camera: IEditorCamera;
   readonly play: ITrainPlay;
   readonly runningGear: IRunningGear;
   readonly returnTo: ShellMode;
@@ -146,20 +155,9 @@ function TrainLists({ editor, running }: { readonly editor: IEditor; readonly ru
   );
 }
 
-export function PlayPanel({
-  editor,
-  camera,
-  play,
-  runningGear,
-  returnTo,
-  onLeave,
-}: PlayPanelProps) {
+export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: PlayPanelProps) {
   const snapshot = usePlaySnapshot(play);
   const editorSnapshot = useEditorSnapshot(editor);
-  useEffect(() => {
-    followWith(camera, play, true);
-    return () => play.follow(null);
-  }, [camera, play]);
   const running = snapshot.status === "running";
   const derailed = snapshot.derailSpeedLduPerS > 0;
   const moving = snapshot.targetLduPerS !== 0 || snapshot.speedLduPerS !== 0;
@@ -281,14 +279,23 @@ export function PlayPanel({
         {leaveText}
       </button>
       {running && (
-        <label className="play-follow">
-          <input
-            type="checkbox"
-            checked={snapshot.following}
-            onChange={(event) => followWith(camera, play, event.target.checked)}
-          />
-          Follow
-        </label>
+        <div className="play-camera" role="group" aria-label="Camera">
+          <span>Camera</span>
+          <div className="play-camera-modes">
+            {PLAY_CAMERA_MODES.map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                data-camera={mode}
+                aria-pressed={snapshot.camera === mode}
+                title={CAMERA_TITLES[mode]}
+                onClick={() => play.setCamera(mode)}
+              >
+                {CAMERA_NAMES[mode]}
+              </button>
+            ))}
+          </div>
+        </div>
       )}
       {running && openEndsText(snapshot) !== null && (
         <div className="play-open-ends">

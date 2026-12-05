@@ -78,13 +78,9 @@ test("trains set by hand on a hand-drawn oval, imported ones included, couple wh
     derailSpeed: 0,
   });
   const cab = page.locator("section.play-panel");
-  await cab.getByLabel("Follow").uncheck();
-  await page.keyboard.press("Shift+P");
-  await expect(cab).toHaveAttribute("data-play-status", "idle");
+  await cab.locator('[data-camera="free"]').click();
   await page.locator('[data-action="fit-all"]').click();
   await editor.restingView();
-  await editor.startPlay();
-  await expect(cab.getByLabel("Follow")).not.toBeChecked();
   const wagonsTag = page.locator('.train-tag[data-train="2"]');
   await expect(wagonsTag).toContainText(`3 · ${basename(MY_WAGONS)}`.slice(0, 20));
   await wagonsTag.locator("text").click();
