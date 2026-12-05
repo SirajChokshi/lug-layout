@@ -97,7 +97,7 @@ import {
   type PartMesh,
   type StudPrimitiveAsset,
 } from "@brr/catalog";
-import { CHUNK_LDU, chunkOf } from "@brr/math";
+import { CHUNK_LDU, chunkOfAt } from "@brr/math";
 import { CUE_HOVER_SRGB } from "../design-tokens.ts";
 import { type ChunkNeeds, ChunkNeedsBuilder } from "./chunk-needs.ts";
 import { GpuBufferTally } from "./gpu-buffer-tally.ts";
@@ -135,6 +135,7 @@ import {
 } from "./instance-page.ts";
 import { LookPipeline } from "./look-pipeline.ts";
 import { PlanSceneBackend } from "./plan-scene-backend.ts";
+import { PLAN_LDU_PER_PX, PLAN_SCALE_FLOATS, PLAN_STUD_PITCH_PX } from "./plan-scale.ts";
 import {
   GHOST_HIT_RENDER_ORDER,
   GHOST_OUTLINE_RENDER_ORDER,
@@ -979,6 +980,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private renderOriginX = 0;
   private renderOriginZ = 0;
   private readonly view = new Float64Array(BACKEND_VIEW_FLOATS);
+  private readonly planScale = new Float64Array(PLAN_SCALE_FLOATS);
   private readonly aimTarget = new Vector3();
   private readonly aimRotation = new Matrix4();
   private readonly planProjection = new Float64Array(MATRIX4_FLOATS);
@@ -2575,8 +2577,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   private followEye(): void {
-    const chunkX = Math.floor((this.view[VIEW_EYE_X] ?? 0) / CHUNK_LDU);
-    const chunkZ = Math.floor((this.view[VIEW_EYE_Z] ?? 0) / CHUNK_LDU);
+    const chunkX = chunkOfAt(this.view, VIEW_EYE_X);
+    const chunkZ = chunkOfAt(this.view, VIEW_EYE_Z);
     const originChunkX = this.renderOriginX / CHUNK_LDU;
     const originChunkZ = this.renderOriginZ / CHUNK_LDU;
     const far =
@@ -2635,8 +2637,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private eyeInOriginChunk(): boolean {
     return (
-      chunkOf(this.view[VIEW_EYE_X] ?? 0) === this.renderOriginX / CHUNK_LDU &&
-      chunkOf(this.view[VIEW_EYE_Z] ?? 0) === this.renderOriginZ / CHUNK_LDU
+      chunkOfAt(this.view, VIEW_EYE_X) === this.renderOriginX / CHUNK_LDU &&
+      chunkOfAt(this.view, VIEW_EYE_Z) === this.renderOriginZ / CHUNK_LDU
     );
   }
 
@@ -2672,10 +2674,6 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private get atZ(): number {
     return this.view[VIEW_AT_Z] ?? 0;
-  }
-
-  private get orthoHalfHeight(): number {
-    return this.view[VIEW_PLAN_HALF_HEIGHT] ?? 0;
   }
 
   private settleIfDue(): void {
@@ -2794,8 +2792,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.rebuildKeys.length = 0;
   }
 
-  private orthoLduPerPx(): number {
-    return (2 * this.orthoHalfHeight) / this.viewHeightPx;
+  private measurePlanScale(): void {
+    this.measurePlanStudPitch();
+    const view = this.view;
+    const scale = this.planScale;
+    scale[PLAN_STUD_PITCH_PX] = view[VIEW_PLAN_STUD_PITCH] ?? 0;
+    scale[PLAN_LDU_PER_PX] = (2 * (view[VIEW_PLAN_HALF_HEIGHT] ?? 0)) / this.viewHeightPx;
   }
 
   private measurePlanStudPitch(): void {
@@ -2887,8 +2889,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.edgeMarkers.group.visible = !flat;
     this.plan.root.visible = flat;
     if (flat) {
-      this.measurePlanStudPitch();
-      this.plan.prepare(this.view[VIEW_PLAN_STUD_PITCH] ?? 0, this.orthoLduPerPx());
+      this.measurePlanScale();
+      this.plan.prepare(this.planScale);
     }
     this.showGhostBody(!flat || !this.plan.drawsHeld());
     renderer.info.reset();

@@ -175,9 +175,8 @@ export class InputController implements IInputController {
     @inject(HOTBAR) private readonly hotbar: IHotbar,
     @inject(SHOWCASE) private readonly showcase: IShowcase,
   ) {
-    const view: Pick<IEditorCamera, "pan" | "pinch" | "orbit"> = {
-      pan: (fromNdcX, fromNdcY, toNdcX, toNdcY) => this.panView(fromNdcX, fromNdcY, toNdcX, toNdcY),
-      pinch: (scaleRatio, ndcX, ndcY) => this.pinchView(scaleRatio, ndcX, ndcY),
+    const view: Pick<IEditorCamera, "twoFingerMove" | "orbit"> = {
+      twoFingerMove: (move) => this.camera.twoFingerMove(move),
       orbit: (dxPx, dyPx) => this.orbitView(dxPx, dyPx),
     };
     this.twoFingers = new TwoFingerTouch(view);
