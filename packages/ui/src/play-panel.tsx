@@ -1,12 +1,16 @@
 import {
   PLAY_THROTTLE_STEP_LDU_PER_S,
   STUD_LDU,
-  startPlay,
+  followTrain,
+  followUntilFramed,
+  type EditorSnapshot,
   type IEditor,
   type IEditorCamera,
   type IRunningGear,
   type ITrainPlay,
+  type PlayMissing,
   type PlaySnapshot,
+  type ShellMode,
 } from "@brr/client";
 import { useEffect } from "react";
 import { shortcutText } from "./keys.tsx";
@@ -14,9 +18,17 @@ import { RunningGearPanel } from "./running-gear-panel.tsx";
 import { useEditorSnapshot } from "./use-editor.ts";
 import { usePlaySnapshot } from "./use-play.ts";
 
-function followWith(camera: IEditorCamera, play: ITrainPlay, on: boolean): void {
-  play.follow(on ? (x, z) => camera.follow(x, z) : null);
-}
+const MODE_NAMES: Readonly<Record<ShellMode, string>> = {
+  build: "Build",
+  plan: "Plan",
+  play: "Play",
+};
+
+const MISSING_TEXT: Readonly<Record<PlayMissing, string>> = {
+  track: "There's no track yet. Lay some in Build, then set a train on it.",
+  train:
+    "No train stands on the rails. In Build, pick a train from the Sets tab's Trains shelf or import your own, and set it on the track.",
+};
 
 function studsPerSecond(lduPerS: number): string {
   return (Math.abs(lduPerS) / STUD_LDU).toFixed(1);
@@ -31,19 +43,60 @@ function motionText(snapshot: PlaySnapshot): string {
   return `studs/s ${snapshot.direction < 0 ? "backward" : "forward"}`;
 }
 
+function waitingText(snapshot: PlaySnapshot, editor: EditorSnapshot): string {
+  if (snapshot.status === "loading") return "Setting the trains on the rails…";
+  return editor.studChecks > 0 ? "Checking studs before the trains run…" : "Opening the world…";
+}
+
 interface PlayPanelProps {
   readonly editor: IEditor;
   readonly camera: IEditorCamera;
   readonly play: ITrainPlay;
   readonly runningGear: IRunningGear;
-  readonly ready: boolean;
-  readonly checkingStuds: boolean;
+  readonly returnTo: ShellMode;
+  readonly onLeave: () => void;
 }
 
-function playButtonText(busy: boolean, checkingStuds: boolean, onRails: number): string {
-  if (busy) return "Starting…";
-  if (checkingStuds) return "Checking studs";
-  return `Run ${onRails > 1 ? `${onRails} trains` : "the train"} (${shortcutText("play")})`;
+function TrainLists({ editor, running }: { readonly editor: IEditor; readonly running: boolean }) {
+  const { trains, notRunning } = useEditorSnapshot(editor);
+  const listed = trains.flatMap((train, index) =>
+    running && train.onRails ? [] : [{ train, index }],
+  );
+  return (
+    <>
+      {listed.length > 0 && (
+        <ul className="play-trains" aria-label="Trains on the rails">
+          {listed.map(({ train, index }) => (
+            <li key={index} data-on-rails={train.onRails}>
+              {train.label}
+              {!train.onRails && (
+                <>
+                  <span className="play-error"> — off the rails</span>{" "}
+                  <button
+                    type="button"
+                    onClick={(event) => editor.removeTrain(index, event.timeStamp)}
+                  >
+                    Remove
+                  </button>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {notRunning.length > 0 && (
+        <ul className="play-trains" aria-label="Models that won't run">
+          {notRunning.map((model) => (
+            <li key={model.item} data-not-running={model.item}>
+              {model.label}
+              {model.placed > 1 ? ` ×${model.placed}` : ""}
+              <span className="play-error"> — won&apos;t run on the rails: {model.reason}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
 }
 
 export function PlayPanel({
@@ -51,27 +104,26 @@ export function PlayPanel({
   camera,
   play,
   runningGear,
-  ready,
-  checkingStuds,
+  returnTo,
+  onLeave,
 }: PlayPanelProps) {
   const snapshot = usePlaySnapshot(play);
-  const { trains, notRunning } = useEditorSnapshot(editor);
-  useEffect(() => {
-    followWith(camera, play, true);
-    return () => play.follow(null);
-  }, [camera, play]);
+  const editorSnapshot = useEditorSnapshot(editor);
+  useEffect(() => followUntilFramed(camera, play), [camera, play]);
   const running = snapshot.status === "running";
-  const onRails = trains.filter((train) => train.onRails).length;
-  const refusal = running ? null : play.refusal();
-  const busy = snapshot.status === "loading";
   const derailed = snapshot.derailSpeedLduPerS > 0;
   const moving = snapshot.targetLduPerS !== 0 || snapshot.speedLduPerS !== 0;
   const max = snapshot.maxSpeedLduPerS;
+  const onRails = editorSnapshot.trains.filter((train) => train.onRails).length;
+  const leaveText = running
+    ? `Leave play (${shortcutText("play")})`
+    : `Back to ${MODE_NAMES[returnTo]} (${shortcutText("play")})`;
   return (
     <section
       className="inspector play-panel"
       aria-label="Play"
       data-play-status={snapshot.status}
+      data-play-missing={snapshot.missing ?? ""}
       data-speed={snapshot.speedLduPerS.toFixed(1)}
       data-direction={snapshot.direction}
       data-derail-speed={snapshot.derailSpeedLduPerS}
@@ -84,57 +136,21 @@ export function PlayPanel({
       data-driven={snapshot.driven}
     >
       <h2>Play</h2>
-      {!running && (
-        <div className="play-start">
-          {trains.length > 0 ? (
-            <ul className="play-trains" aria-label="Trains on the rails">
-              {trains.map((train, index) => (
-                <li key={index} data-on-rails={train.onRails}>
-                  {train.label}
-                  {!train.onRails && (
-                    <>
-                      <span className="play-error"> — off the rails</span>{" "}
-                      <button
-                        type="button"
-                        onClick={(event) => editor.removeTrain(index, event.timeStamp)}
-                      >
-                        Remove
-                      </button>
-                    </>
-                  )}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="toolbar-hint">No trains on the rails</p>
-          )}
-          {notRunning.length > 0 && (
-            <ul className="play-trains" aria-label="Models that won't run">
-              {notRunning.map((model) => (
-                <li key={model.item} data-not-running={model.item}>
-                  {model.label}
-                  {model.placed > 1 ? ` ×${model.placed}` : ""}
-                  <span className="play-error"> — won&apos;t run on the rails: {model.reason}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          <button
-            type="button"
-            className="play-primary"
-            data-action="play"
-            disabled={!ready || busy || checkingStuds || refusal !== null}
-            onClick={() => startPlay(editor, play)}
-          >
-            {playButtonText(busy, checkingStuds, onRails)}
-          </button>
-          {refusal !== null && (
-            <p className="toolbar-hint" data-play-refusal="">
-              {refusal}
-            </p>
-          )}
-          {snapshot.error && <p className="play-error">{snapshot.error}</p>}
+      {(snapshot.status === "waiting" || snapshot.status === "loading") && (
+        <p className="toolbar-hint" aria-live="polite">
+          {waitingText(snapshot, editorSnapshot)}
+        </p>
+      )}
+      {snapshot.status === "empty" && snapshot.missing !== null && (
+        <div className="play-empty" role="status">
+          <p className="play-empty-title">Nothing to run yet</p>
+          <p>{MISSING_TEXT[snapshot.missing]}</p>
         </div>
+      )}
+      {snapshot.status === "error" && snapshot.error && (
+        <p className="play-error" role="alert">
+          The trains can&apos;t run: {snapshot.error}
+        </p>
       )}
       {running && (
         <div className="play-controls">
@@ -193,21 +209,30 @@ export function PlayPanel({
               Forward
             </button>
           </div>
-          <button type="button" data-action="stop-play" onClick={() => play.stop()}>
-            Leave play ({shortcutText("play")})
-          </button>
-          <label className="play-follow">
-            <input
-              type="checkbox"
-              checked={snapshot.following}
-              onChange={(event) => followWith(camera, play, event.target.checked)}
-            />
-            Follow
-          </label>
-          {snapshot.notice && <p className="play-error">{snapshot.notice}</p>}
-          <RunningGearPanel gear={runningGear} />
         </div>
       )}
+      <button
+        type="button"
+        className={running ? undefined : "play-primary"}
+        data-action="stop-play"
+        disabled={snapshot.status === "loading"}
+        onClick={onLeave}
+      >
+        {leaveText}
+      </button>
+      {running && (
+        <label className="play-follow">
+          <input
+            type="checkbox"
+            checked={snapshot.following}
+            onChange={(event) => followTrain(camera, play, event.target.checked)}
+          />
+          Follow
+        </label>
+      )}
+      {running && snapshot.notice && <p className="play-error">{snapshot.notice}</p>}
+      <TrainLists editor={editor} running={running} />
+      {running && <RunningGearPanel gear={runningGear} />}
     </section>
   );
 }

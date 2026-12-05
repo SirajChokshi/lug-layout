@@ -13,12 +13,12 @@ mod solid;
 
 use std::collections::{HashMap, HashSet};
 
-use crate::affine::{Affine, Vec3};
-use crate::flatten::Library;
-use crate::identify::{identifies, sixteenths};
-use crate::lattice::{non_finite, unplaceable, Malformation, MalformedGeometry};
+use crate::library::Library;
+use crate::malformed::{non_finite, unplaceable, Malformation, MalformedGeometry};
 use crate::pieces::NO_PIECE;
 use crate::wire;
+use brick_math::affine::{Affine, Vec3};
+use brick_math::identify::{identifies, sixteenths};
 
 pub use covered::CoveredFloor;
 pub use faces::{
@@ -32,8 +32,8 @@ pub use mating::{EngagedOffsets, Mate, ShapeError, SnapShape};
 pub use meta::{parse_metas, Meta, MetaError, ParsedMeta};
 pub use primitive::{PrimitiveConnectors, PrimitiveTable};
 pub use records::{
-    is_connectivity, lattice_receptors, published_faces, record_json, source_code, status_code,
-    PartRecords, PublishedFace, TierRecord, CONNECTIVITY_LICENSE,
+    is_connectivity, published_faces, record_json, source_code, status_code, PartRecords,
+    PublishedFace, TierRecord, CONNECTIVITY_LICENSE,
 };
 pub use shadow::{patch_path, verified_patch_paths, IncludeRefusal, ShadowPatches, ShadowSnaps};
 

@@ -1,5 +1,6 @@
 import {
   TOO_STEEP,
+  colorDisplayName,
   commandSpec,
   heightText,
   libraryPieceEndText,
@@ -12,6 +13,7 @@ import {
   type IEditor,
   type LoopClosureView,
   type TrackBlockView,
+  type TrackBrushChoice,
   type TrackChoiceView,
   type TrackDragView,
   type TrackExtendView,
@@ -177,13 +179,16 @@ function lowBridgesText(track: TrackView): string {
 
 function crossingText(crossing: CrossingView, index: number): string {
   const where = `Level crossing ${index + 1}: ${integer.format(crossing.tracks)} ${crossing.tracks === 1 ? "piece" : "pieces"} over ${integer.format(crossing.roadwayCells)} roadway studs`;
+  const placed = crossing.placed > 0 ? ` Ramps placed: ${integer.format(crossing.placed)}.` : "";
   if (crossing.ramps.length === 0) {
-    return `${where}. No ramp part seats flush here: a ramp must reach the rail top, sit against the track and grip at least one road stud.`;
+    return crossing.placed > 0
+      ? `${where}.${placed}`
+      : `${where}. No ramp part seats flush here: a ramp must reach the rail top, sit against the track and grip at least one road stud.`;
   }
   const ramps = crossing.ramps
     .map((ramp) => `${ramp.count} × ${ramp.part} ${ramp.title}`)
     .join(", ");
-  return `${where}. Suggested ramps: ${ramps}.`;
+  return `${where}.${placed} Suggested ramps: ${ramps}.`;
 }
 
 function commitText(track: TrackView): string {
@@ -377,6 +382,63 @@ function ExtendStrip({ editor, extend }: ExtendStripProps) {
         ))}
       </ol>
     </div>
+  );
+}
+
+function brushMeta(choice: TrackBrushChoice): string {
+  if (choice.pieces === 0) return "not in the catalog yet";
+  const pieces = piecesText(choice.pieces);
+  if (choice.tool === null) return `${pieces}, no straight to draw with`;
+  return pieces;
+}
+
+function brushTitle(choice: TrackBrushChoice): string {
+  const color = choice.color ? `, ${colorDisplayName(choice.color.name)}` : "";
+  const vendor =
+    choice.thirdPartyVendor === null ? "" : ` (third-party: ${choice.thirdPartyVendor})`;
+  return `${choice.name}${vendor}${color}: ${brushMeta(choice)}`;
+}
+
+export function TrackBrushPanel({
+  editor,
+  snapshot,
+}: {
+  readonly editor: IEditor;
+  readonly snapshot: EditorSnapshot;
+}) {
+  if (snapshot.mode !== "track" || snapshot.trackBrushes.length === 0) return null;
+  const active = snapshot.trackBrushes.find((choice) => choice.active);
+  return (
+    <section
+      className="inspector track-brush-panel"
+      aria-label="Track system"
+      data-track-brush={active?.brush ?? ""}
+    >
+      <h2>Track system</h2>
+      <div className="track-brushes" role="radiogroup" aria-label="Draw with">
+        {snapshot.trackBrushes.map((choice) => (
+          <button
+            key={choice.brush}
+            type="button"
+            role="radio"
+            className="track-brush"
+            data-brush={choice.brush}
+            aria-checked={choice.active}
+            disabled={choice.tool === null || snapshot.readOnly}
+            title={brushTitle(choice)}
+            onClick={() => editor.chooseTrackBrush(choice.brush)}
+          >
+            <span
+              className="track-brush-swatch"
+              aria-hidden="true"
+              style={{ background: choice.color?.rgb ?? "transparent" }}
+            />
+            <span className="track-brush-name">{choice.name}</span>
+            <span className="track-brush-meta">{brushMeta(choice)}</span>
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }
 

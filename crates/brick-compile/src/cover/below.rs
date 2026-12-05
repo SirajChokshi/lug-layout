@@ -3,11 +3,12 @@ use rustc_hash::FxHashMap;
 use super::ray::{cross, dot, sub, unit, Ray, HIT_EPSILON};
 use super::triangle_tree::TriangleTree;
 use super::{
-    broad_cell, ModelSolids, Segment, StudFrame, StudShape, BELOW_ELEVATION_STEPS,
+    broad_cell, ModelSolids, Segment, StudFrame, BELOW_ELEVATION_STEPS,
     BELOW_ELEVATION_STEP_DEGREES, BELOW_HEIGHT_STEPS, BELOW_REACH_LDU, BELOW_START_OUTSIDE,
 };
-use crate::affine::Vec3;
-use crate::trig::sincos;
+use crate::stud_fit::StudShape;
+use brick_math::affine::Vec3;
+use brick_math::trig::sincos;
 
 const FLOAT_ERROR_BOUND_LDU: f64 = 1e-6;
 const SAME_POSE_BOUND_LDU: f64 = 1e-9;
@@ -864,11 +865,12 @@ impl<'m, 'a> BelowCertifier<'m, 'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{CoverInstance, Coverers, Opacity, PartSolid, StudShape};
+    use super::super::{CoverInstance, Coverers, Opacity, PartSolid};
     use super::*;
-    use crate::affine::Affine;
     use crate::flatten::{Triangle, INHERIT_COLOR};
     use crate::mesh;
+    use crate::stud_fit::StudShape;
+    use brick_math::affine::Affine;
     use std::collections::HashMap;
 
     const STUD: StudShape = StudShape {
@@ -1302,7 +1304,7 @@ mod tests {
         let tilt = |y: f64| {
             let (rise, run) =
                 sincos((-BELOW_ELEVATION_STEP_DEGREES * (middle + 1) as f64).to_radians());
-            let turn = sincos(-(crate::trig::atan2(rise, run) + std::f64::consts::FRAC_PI_2));
+            let turn = sincos(-(brick_math::trig::atan2(rise, run) + std::f64::consts::FRAC_PI_2));
             Affine {
                 m: [
                     turn.1, -turn.0, 0.0, 0.0, turn.0, turn.1, 0.0, y, 0.0, 0.0, 1.0, 0.0,
@@ -1538,7 +1540,7 @@ mod tests {
 
     struct PinnedLibrary(HashMap<String, String>);
 
-    impl crate::flatten::Library for PinnedLibrary {
+    impl crate::library::Library for PinnedLibrary {
         fn source(&self, path: &str) -> Option<&str> {
             self.0.get(path).map(String::as_str)
         }
@@ -1574,7 +1576,7 @@ mod tests {
     fn a_custom_build_of_real_parts_hides_exactly_what_casting_every_ray_hides() {
         let library = pinned_library();
         let options = crate::compile::CompileOptions {
-            lod: crate::flatten::Lod::Standard,
+            lod: crate::library::Lod::Standard,
             stud_primitives: vec!["stud.dat".to_string(), "stud2.dat".to_string()],
             unofficial_allowlist: Vec::new(),
             technic: crate::technic::TechnicPrimitives::default(),

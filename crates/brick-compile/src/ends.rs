@@ -1,9 +1,11 @@
-use crate::affine::Vec3;
 use crate::connect::{column, Connector, Shape};
 use crate::flatten::Triangle;
-use crate::identify::IDENTIFY_LDU;
-use crate::lattice::STUD_LDU;
-use crate::trig::planar_length;
+use brick_math::affine::Vec3;
+use brick_math::identify::IDENTIFY_LDU;
+use brick_math::trig::planar_length;
+use brick_math::units;
+
+const STUD_LDU: f64 = units::STUD_LDU as f64;
 
 const FEMALE_REACH_LDU: f64 = STUD_LDU / 2.0;
 

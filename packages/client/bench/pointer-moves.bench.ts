@@ -1,5 +1,6 @@
 import { ASSET_FETCHER, type IAssetFetcher } from "@brr/catalog";
 import {
+  RAY_NDC_X,
   SCENE_BACKEND,
   type BackendInfo,
   type BufferMemory,
@@ -8,6 +9,7 @@ import {
   type RebaseEvent,
 } from "@brr/render";
 import { INDEXED_DB } from "@brr/storage";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
 import { readdirSync } from "node:fs";
@@ -18,7 +20,7 @@ import { mainThreadModules } from "../src/client.module.ts";
 import type { IEditor } from "../src/edit/editor.ts";
 import {
   allocatedAcross,
-  youngAllocatedBy,
+  generationsAllocatedBy,
   youngBytes,
 } from "../src/edit/young-allocation.test-support.ts";
 import type { IStarterFiles } from "../src/starters/starter-files.ts";
@@ -34,6 +36,10 @@ const TRACK_ITEM = "track:ldraw:74746";
 const ROAD_PLATE = "ldraw:44336p04@72";
 const ROAD_TILES = [2, 3, 4, 5];
 const SWITCH_PIECE = /^track-piece:ldraw:7554[12]-/u;
+const CURVE_PIECE = "track-piece:ldraw:74747";
+const CURVE_END_HEADING = 1;
+const SNAP_X = 9600;
+const SNAP_Z = 9600;
 const RAY_HEIGHT_LDU = 10_000;
 const TILE_LDU = 640;
 const RUN_SPACING_LDU = 640;
@@ -181,6 +187,14 @@ class AimedBackend implements ISceneBackend {
     out[4] = -1;
     out[5] = 0;
   }
+  rayThroughNdc(ndc: Float64Array, out: Float64Array): void {
+    out[0] = this.aimX + (ndc[RAY_NDC_X] ?? 0) * this.viewHalfWidthLdu;
+    out[1] = RAY_HEIGHT_LDU;
+    out[2] = this.aimZ;
+    out[3] = 0;
+    out[4] = -1;
+    out[5] = 0;
+  }
   setView(): void {}
   resize(): void {}
   renderFrame(): void {}
@@ -221,6 +235,7 @@ const windowCount = Number(flag("--windows") ?? 5);
 const collect = globalThis.gc;
 if (!collect) throw new Error("run with --expose-gc");
 const gc: () => void = collect;
+const minorGc = (): void => collect({ type: "minor", execution: "sync" });
 
 let scheduledFrame: FrameRequestCallback | null = null;
 Reflect.set(globalThis, "requestAnimationFrame", (callback: FrameRequestCallback) => {
@@ -229,7 +244,13 @@ Reflect.set(globalThis, "requestAnimationFrame", (callback: FrameRequestCallback
 });
 const smart = flag("--smart") !== "off";
 const container = new Container();
-container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+container.load(
+  ...mainThreadModules({
+    bundleBaseUrl: "unused",
+    disclaimer: "unused",
+    engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null },
+  }),
+);
 container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
 if (fixture) {
   container.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
@@ -240,6 +261,10 @@ container.rebind(SCENE_BACKEND).toConstantValue(backend);
 const editor: IEditor = container.get(EDITOR);
 const canvas = { clientWidth: 640, clientHeight: 480, dataset: {} } as unknown as HTMLCanvasElement;
 await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+while (editor.snapshot().engine.layout.state === "loading") {
+  await new Promise((resolve) => setTimeout(resolve, LOAD_WAIT_MS));
+}
+if (editor.snapshot().engine.layout.state !== "loaded") throw new Error("no layout module");
 editor.setSmartTrack(smart);
 async function openStarter(id: string): Promise<void> {
   const starters = container.get(STARTER_WORLDS);
@@ -413,6 +438,19 @@ async function moves(): Promise<(i: number) => void> {
       editor.chooseItem(switchItem());
       return (i) => {
         aimAt(-2560 + (i % 17) * 23.7, -2560 + (i % 11) * 31.3);
+        editor.pointerMove(0, 0);
+      };
+    }
+    case "held-snap": {
+      editor.chooseItem(CURVE_PIECE);
+      aimAt(SNAP_X, SNAP_Z);
+      editor.pointerMove(0, 0);
+      editor.click(0, 0, 1);
+      const end = editor.dump().trackEnds.find((open) => open.heading === CURVE_END_HEADING);
+      if (!end) throw new Error("the laid curve has no 22.5 degree end");
+      editor.chooseItem(switchItem());
+      return (i) => {
+        aimAt(end.xLdu + ((i % 7) - 3) * 9.7, end.zLdu + ((i % 5) - 2) * 11.3);
         editor.pointerMove(0, 0);
       };
     }
@@ -659,23 +697,26 @@ async function moves(): Promise<(i: number) => void> {
 
 interface Windows {
   readonly bytesPerMove: number[];
+  readonly oldBytesPerMove: number[];
   readonly collections: number;
 }
 
 function windowBytes(move: (i: number) => void, first: number): Windows {
   const bytesPerMove: number[] = [];
+  const oldBytesPerMove: number[] = [];
   let collections = 0;
   let i = first;
   const runWindow = (): void => {
     for (let m = 0; m < windowMoves; m++) move(i++);
   };
   for (let w = 0; w < windowCount; w++) {
-    gc();
-    const young = youngAllocatedBy(runWindow);
-    bytesPerMove.push(Math.round(young.bytes / windowMoves));
-    collections += young.collections;
+    minorGc();
+    const window = generationsAllocatedBy(runWindow);
+    bytesPerMove.push(Math.round(window.young / windowMoves));
+    oldBytesPerMove.push(Math.round(window.old / windowMoves));
+    collections += window.collections;
   }
-  return { bytesPerMove, collections };
+  return { bytesPerMove, oldBytesPerMove, collections };
 }
 
 function countTypedArrayBytes(run: () => void): number {
@@ -756,7 +797,9 @@ function measureWindows(move: (i: number) => void): void {
     windowMoves,
     bytesPerMove: median(perMove),
     meanBytesPerMove: Math.round(perMove.reduce((sum, bytes) => sum + bytes, 0) / perMove.length),
+    oldBytesPerMove: median(windows.oldBytesPerMove),
     harnessBytesPerMove: median(harness.bytesPerMove),
+    harnessOldBytesPerMove: median(harness.oldBytesPerMove),
     collectionsInWindows: windows.collections,
     typedArrayBytesPerMove: Math.round(typedArrayBytes / counted),
     framesPerMove,

@@ -3,20 +3,31 @@ import { STUD_LDU } from "@brr/math";
 import { PROJECTION_FLOATS, RAY_FLOATS, SCENE_BACKEND, type ISceneBackend } from "@brr/render";
 import type { SimFrameLayout, SimTrainLoad, TrainSpec } from "@brr/sim";
 import { inject, injectable } from "inversify";
+import type { CapturedView, IEditorCamera } from "../camera/editor-camera.ts";
+import type { IEditor } from "../edit/editor.ts";
 import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
 import type { PlayModel } from "./play-models.ts";
 import { consistVehicles, type ConsistVehicle } from "../sim/consist.ts";
 import type { ISimClient } from "../sim/sim-client.ts";
 import { routeLifts, routeSegments, simTopology } from "../sim/sim-track-input.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
-import { PLACEABLE_CATALOG, RAIL_YARD, RUNNING_GEAR, SIM_CLIENT, VEHICLE_IDS } from "../tokens.ts";
+import {
+  EDITOR,
+  EDITOR_CAMERA,
+  PLACEABLE_CATALOG,
+  RAIL_YARD,
+  RUNNING_GEAR,
+  SIM_CLIENT,
+  VEHICLE_IDS,
+} from "../tokens.ts";
 import { playObstacles } from "./play-obstacles.ts";
 import { ConsistBodies } from "../trains/consist-bodies.ts";
 import { trainLabel, type IRailYard } from "../trains/rail-yard.ts";
 import type { RailTrack } from "../trains/rail-track.ts";
 import type { IVehicleIds } from "../trains/vehicle-ids.ts";
 
-export type PlayStatus = "idle" | "loading" | "running" | "error";
+export type PlayStatus = "idle" | "waiting" | "loading" | "running" | "empty" | "error";
+export type PlayMissing = "track" | "train";
 export type FollowCamera = (x: number, z: number) => void;
 
 export interface PlaySwitchView {
@@ -45,6 +56,7 @@ export interface PlayTrainView {
 
 export interface PlaySnapshot {
   readonly status: PlayStatus;
+  readonly missing: PlayMissing | null;
   readonly error: string | null;
   readonly notice: string | null;
   readonly trains: ReadonlyArray<PlayTrainView>;
@@ -69,7 +81,6 @@ export interface ITrainPlay {
   subscribe(listener: () => void): () => void;
   snapshot(): PlaySnapshot;
   start(): Promise<void>;
-  refusal(): string | null;
   stop(): void;
   drive(signedSpeedLduPerS: number): void;
   chooseDriven(train: number): void;
@@ -80,16 +91,16 @@ export interface ITrainPlay {
   projectSwitches(out: Float64Array): void;
 }
 
-export const NO_TRACK_LAID = "No track laid";
-export const NO_TRAIN_PLACED = "No train on the rails";
+export function playMissing(yard: Pick<IRailYard, "rails" | "trains">): PlayMissing | null {
+  if (!yard.rails()) return "track";
+  return yard.trains().length === 0 ? "train" : null;
+}
 
-export function playRefusal(yard: Pick<IRailYard, "rails" | "trains">): string | null {
-  if (!yard.rails()) return NO_TRACK_LAID;
-  return yard.trains().length === 0 ? NO_TRAIN_PLACED : null;
+export function playing(status: PlayStatus): boolean {
+  return status === "loading" || status === "running";
 }
 
 const MAX_SPEED_LDU_PER_S = 400;
-const START_SPEED_LDU_PER_S = 10 * STUD_LDU;
 const ACCELERATION_LDU_PER_S2 = 150;
 const BRAKING_LDU_PER_S2 = 300;
 const SWITCH_PICK_RADIUS_LDU = 4 * STUD_LDU;
@@ -114,6 +125,7 @@ interface RunningTrain {
 
 const IDLE: PlaySnapshot = {
   status: "idle",
+  missing: null,
   error: null,
   notice: null,
   trains: [],
@@ -146,6 +158,9 @@ export class TrainPlay implements ITrainPlay {
   private camera: FollowCamera | null = null;
   private readonly ray = new Float64Array(RAY_FLOATS);
   private obstacleLabels: ReadonlyArray<string> = [];
+  private session = 0;
+  private enteredView: CapturedView | null = null;
+  private stopWaiting: (() => void) | null = null;
 
   constructor(
     @inject(SCENE_BACKEND) private readonly backend: ISceneBackend,
@@ -154,6 +169,8 @@ export class TrainPlay implements ITrainPlay {
     @inject(RAIL_YARD) private readonly yard: IRailYard,
     @inject(VEHICLE_IDS) private readonly vehicleIds: IVehicleIds,
     @inject(PLACEABLE_CATALOG) private readonly catalog: IPlaceableCatalog,
+    @inject(EDITOR) private readonly editor: IEditor,
+    @inject(EDITOR_CAMERA) private readonly editorCamera: IEditorCamera,
   ) {}
 
   subscribe(listener: () => void): () => void {
@@ -171,16 +188,57 @@ export class TrainPlay implements ITrainPlay {
   }
 
   async start(): Promise<void> {
-    if (this.state.status === "loading" || this.state.status === "running") return;
+    if (this.state.status !== "idle") return;
+    this.session++;
+    this.enteredView = this.editorCamera.captureView();
+    this.editor.chooseItem(null);
+    this.update({ ...IDLE, status: "waiting", following: this.state.following });
+    await this.startWhenReady(this.session);
+  }
+
+  private editorReady(): boolean {
+    const { status, studChecks } = this.editor.snapshot();
+    return status === "ready" && studChecks === 0;
+  }
+
+  private startWhenReady(session: number): Promise<void> {
+    if (this.editorReady()) return this.run(session);
+    return new Promise((resolve) => {
+      const unsubscribe = this.editor.subscribe(() => {
+        if (!this.editorReady()) return;
+        this.endWaiting();
+        void this.run(session).then(resolve);
+      });
+      this.stopWaiting = () => {
+        unsubscribe();
+        resolve();
+      };
+    });
+  }
+
+  private endWaiting(): void {
+    const stop = this.stopWaiting;
+    this.stopWaiting = null;
+    stop?.();
+  }
+
+  private async run(session: number): Promise<void> {
+    if (session !== this.session) return;
+    const missing = playMissing(this.yard);
+    if (missing !== null) {
+      this.update({ status: "empty", missing });
+      return;
+    }
     this.update({ status: "loading", error: null, notice: null });
     try {
-      await this.load();
+      if (!(await this.load(session))) return;
       this.looping = true;
       this.sim.run(true);
-      this.update({ status: "running", targetLduPerS: START_SPEED_LDU_PER_S });
+      this.update({ status: "running", targetLduPerS: 0 });
       this.followTrain();
       requestAnimationFrame(this.step);
     } catch (error) {
+      if (session !== this.session) return;
       this.clearTrains();
       this.update({
         status: "error",
@@ -189,15 +247,10 @@ export class TrainPlay implements ITrainPlay {
     }
   }
 
-  refusal(): string | null {
-    return playRefusal(this.yard);
-  }
-
-  private async load(): Promise<void> {
+  private async load(session: number): Promise<boolean> {
     const rails = this.yard.rails();
     const placed = this.yard.trains();
-    if (!rails) throw new Error(NO_TRACK_LAID);
-    if (placed.length === 0) throw new Error(NO_TRAIN_PLACED);
+    if (!rails || placed.length === 0) throw new Error("the rails changed while Play started");
     const models = new Set(placed.flatMap((train) => train.members.map(({ model }) => model)));
     await this.runningGear.setModels([...models].map((model) => model.gear));
     const consists = placed.map((train) => {
@@ -249,19 +302,13 @@ export class TrainPlay implements ITrainPlay {
       openEnds: "derail",
       ...(obstacles ? { obstacles: obstacles.obstacles } : {}),
     });
-    this.obstacleLabels = obstacles?.labels ?? [];
     for (let s = 0; s < rails.switchStates.length; s++) {
       if (rails.switchStates[s] === DIVERGING) {
         await this.sim.command({ kind: "switch", switchIndex: s, state: DIVERGING });
       }
     }
-    for (let t = 0; t < loads.length; t++) {
-      await this.sim.command({
-        kind: "drive",
-        train: t,
-        signedSpeedLduPerS: START_SPEED_LDU_PER_S,
-      });
-    }
+    if (session !== this.session) return false;
+    this.obstacleLabels = obstacles?.labels ?? [];
     this.layout = loaded.layout;
     this.rails = rails;
     this.clearTrains();
@@ -280,22 +327,33 @@ export class TrainPlay implements ITrainPlay {
         }),
         firstVehicle: first,
         lengthLdu: vehicles.reduce((sum, vehicle) => sum + vehicle.spec.lengthLdu, 0),
-        targetLduPerS: START_SPEED_LDU_PER_S,
+        targetLduPerS: 0,
         blockedBy: NOT_BLOCKED,
       };
     });
     this.update({ driven: 0, switches: this.switchViews(rails.switchStates) });
     this.poseVehicles();
     this.publishStatus();
+    return true;
   }
 
   stop(): void {
+    if (this.state.status === "idle") return;
+    this.session++;
+    this.endWaiting();
+    this.halt();
+    const view = this.enteredView;
+    this.enteredView = null;
+    if (view) this.editorCamera.resumeView(view);
+    this.update({ ...IDLE, following: this.state.following });
+  }
+
+  private halt(): void {
     this.looping = false;
     this.sim.run(false);
     this.clearTrains();
     this.layout = null;
     this.rails = null;
-    this.update({ ...IDLE, following: this.state.following });
   }
 
   private clearTrains(): void {
@@ -354,8 +412,10 @@ export class TrainPlay implements ITrainPlay {
   }
 
   follow(camera: FollowCamera | null): void {
+    if (camera === this.camera) return;
     this.camera = camera;
-    this.update({ following: camera !== null });
+    const following = camera !== null;
+    if (following !== this.state.following) this.update({ following });
     this.followTrain();
   }
 

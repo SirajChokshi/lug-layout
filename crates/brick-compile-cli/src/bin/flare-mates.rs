@@ -3,16 +3,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use brick_compile::affine::Vec3;
 use brick_compile::connect::{
     mating_faces, parse_metas, ConnectorExtractor, FaceSection, Gender, InferredFeatures,
     MatingFace, Meta, PrimitiveConnectors, PrimitiveTable, SectionShape, ShadowPatches,
     ShadowSnaps, Shape, AXLE, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND, SQUARE,
 };
-use brick_compile::flatten::{resolve_reference, Lod};
-use brick_compile::identify::{identifies, IDENTIFY_LDU};
+use brick_compile::library::{resolve_reference, Lod};
 use brick_compile::model::{bake_model, official_reference};
 use brick_compile_cli::{read_section_vocabulary, LazyLibrary};
+use brick_math::affine::Vec3;
+use brick_math::identify::{identifies, IDENTIFY_LDU};
 use serde_json::{json, Value};
 
 const COAXIAL_LDU: f64 = 0.01;

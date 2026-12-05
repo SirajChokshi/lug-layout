@@ -3,11 +3,12 @@ mod common;
 use std::fs;
 use std::path::Path;
 
-use brick_compile::affine::Affine;
 use brick_compile::cover::{
-    model_cover, CellLattice, CoverInstance, CoverShard, ModelCover, Opacity, PartSolid, StudShape,
+    model_cover, CellLattice, CoverInstance, CoverShard, ModelCover, Opacity, PartSolid,
 };
+use brick_compile::stud_fit::StudShape;
 use brick_compile::{compile_part, CompileOptions};
+use brick_math::affine::Affine;
 use common::fixture_library;
 
 const STUD: StudShape = StudShape {

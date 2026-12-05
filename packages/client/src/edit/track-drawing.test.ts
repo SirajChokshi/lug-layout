@@ -23,6 +23,7 @@ import {
 } from "@brr/domain";
 import {
   addZeta16,
+  attachPose16,
   lduFromMm,
   PLATE_LDU,
   pose16,
@@ -52,6 +53,7 @@ import { PLAN_SERVICE, SNAP_SHAPES } from "../tokens.ts";
 import { fixtureModel, fixtureModelChecks } from "./fixture-model.test-support.ts";
 import { partPlaceable, type Placeable } from "./placeable.ts";
 import { PlacedChunks, type PlacedModel } from "./placed-chunks.ts";
+import { NO_HELD_TRACK } from "../connect/held-track-turn.ts";
 import type { FramedTrackPiece } from "../connect/model-track-ends.ts";
 import {
   TrackDrawing,
@@ -62,6 +64,7 @@ import {
   type TrackDragView,
   type TrackEndView,
   type TrackFootprint,
+  type SnapJoint,
   type TrackRefusal,
   type TrackRouteView,
 } from "./track-drawing.ts";
@@ -141,6 +144,7 @@ class PlanOnlyBackend implements ISceneBackend {
   setNoteShapes(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
+  rayThroughNdc(): void {}
   setView(): void {}
   resize(): void {}
   renderFrame(): void {}
@@ -426,6 +430,36 @@ function offTableIssues(table: { x: number; z: number; width: number; depth: num
   return issues.filter((issue) => issue.rule === "trackOffTable").length;
 }
 
+it("indexes every colour a brush offers, so a piece offered only in its second colour belongs to that brush, which still shows its first colour", async () => {
+  const bundle = await container
+    .get(PART_BUNDLE_LOADER)
+    .load("standard", (part) => part.role === "track");
+  const brushes = bundle.trackBrushes ?? [];
+  const nineVolt = brushes.find((brush) => brush.systems.includes("ldraw:74746"));
+  const [first, second] = nineVolt?.colors ?? [];
+  if (!nineVolt || !first || !second) throw new Error("the 9V brush has fewer than two colours");
+  const drawn = ["ldraw:74746", "ldraw:74747"];
+  const split = {
+    ...nineVolt,
+    colors: [{ ...first, pieces: first.pieces.filter((piece) => drawn.includes(piece)) }, second],
+  };
+  const layout = new TrackDrawing(
+    { ...bundle, trackBrushes: brushes.map((brush) => (brush === nineVolt ? split : brush)) },
+    bundle.parts,
+    new ColorTable(bundle),
+  );
+  const onlyInSecond = second.pieces.find((piece) => !drawn.includes(piece));
+  const index = bundle.trackCatalog.pieces.findIndex((piece) => piece.id === onlyInSecond);
+  const brush = layout.brushOf(index);
+
+  expect(index).toBeGreaterThanOrEqual(0);
+  expect({ brush: brush?.id, color: brush?.color, system: brush?.system }).toEqual({
+    brush: nineVolt.id,
+    color: first.ldraw,
+    system: "ldraw:74746",
+  });
+});
+
 it("closes an oval drawn by hand in two strokes, every piece within half a straight of the stroke", () => {
   const halfStraight = Number(drawing.kit.straightStuds) / 2;
   expect(ovalStrokes.map((stroke) => stroke.commit.blocked)).toEqual([null, null]);
@@ -626,7 +660,6 @@ it(
       .get(PART_BUNDLE_LOADER)
       .load("standard", (part) => part.role === "track");
     const yard = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
-    const nowhere = 1e12;
     const seated = yard.pieceParts().filter((part) => part.piece.kind !== "curve");
     expect(new Set(seated.map((part) => part.piece.kind))).toEqual(
       new Set(["straight", "switch", "crossing"]),
@@ -642,8 +675,7 @@ it(
             const snap = yard.snapArrangement(
               yard.arrangementOfPiece(part.catalogIndex),
               held,
-              nowhere,
-              nowhere,
+              null,
               x * STUD_LDU,
               z * STUD_LDU,
               heading,
@@ -695,12 +727,11 @@ it("lays a passing siding from the real 9V switches that closes exactly and keep
   const left = siding.pieceSet.mirrored(right);
   const curve = index("ldraw:74747");
   if (left === null) throw new Error("the right switch has no mirror");
-  const snapAt = (piece: number, connector: number, end: { xLdu: number; zLdu: number }) => {
+  const snapAt = (piece: number, connector: number, end: TrackEndView) => {
     const snap = siding.snapArrangement(
       siding.arrangementOfPiece(piece),
       connector,
-      end.xLdu,
-      end.zLdu,
+      jointOnto(siding, piece, connector, end),
       0,
       0,
       0,
@@ -1370,13 +1401,31 @@ function placeableIndex(layout: TrackDrawing, id: string): number {
   return part.catalogIndex;
 }
 
+function jointOnto(
+  layout: TrackDrawing,
+  piece: number,
+  connector: number,
+  end: TrackEndView,
+): SnapJoint {
+  const index = layout.openEnds().indexOf(end);
+  const target = layout.endPoses()[index];
+  const local = layout.arrangementOfPiece(piece).ends[connector];
+  if (!target || !local) throw new Error(`no laid open end to attach connector ${connector} to`);
+  return {
+    end: index,
+    connector,
+    placement: attachPose16(local, target),
+    yPlates: end.yPlates,
+    atCursor: true,
+  };
+}
+
 function snapOnto(layout: TrackDrawing, id: string, connector: number, end: TrackEndView): void {
   const piece = placeableIndex(layout, id);
   const snap = layout.snapArrangement(
     layout.arrangementOfPiece(piece),
     connector,
-    end.xLdu,
-    end.zLdu,
+    jointOnto(layout, piece, connector, end),
     0,
     0,
     0,
@@ -2723,8 +2772,10 @@ it("refuses a model that reaches into raised track's own band and passes one tha
   layAt(layout, studPose(-halfLength, 0, 0), raised);
   const underside = layout.bandBottomLdu(raised);
 
-  expect(layout.modelBlocker(column(underside), [], new Set(), new Set())).toBeNull();
-  expect(layout.modelBlocker(column(underside + PLATE_LDU), [], new Set(), new Set())).toEqual({
+  expect(layout.modelBlocker(column(underside), NO_HELD_TRACK, new Set(), new Set())).toBeNull();
+  expect(
+    layout.modelBlocker(column(underside + PLATE_LDU), NO_HELD_TRACK, new Set(), new Set()),
+  ).toEqual({
     kind: "track",
   });
 });
@@ -2872,7 +2923,8 @@ function bandsReading(range: readonly [number, number], read: () => BandInputs) 
   const bands = new TrackBands(pieces, range, () => NOTHING_SUPPORTED);
   const source: SupportBandAt = (lowPlates, highPlates) => {
     const { models, carried, standing, edit } = read();
-    const { bottomLdu, topLdu } = bands.span(lowPlates, highPlates);
+    const bottomLdu = bands.bandBottomLdu(lowPlates);
+    const topLdu = bands.bandTopLdu(highPlates);
     return edit(supportBandOver(models, [bottomLdu, topLdu], () => carried, EVERY_MODEL, standing));
   };
   bands.setSource(source);
@@ -3663,7 +3715,7 @@ it(
             SAMPLE_POSES.map((pose) => layout.pieceBlock(straight, pose, yPlates)),
           ),
           modelBlocks: brickSamples.map((sample) =>
-            layout.modelBlocker(sample, [], new Set(), new Set()),
+            layout.modelBlocker(sample, NO_HELD_TRACK, new Set(), new Set()),
           ),
         });
         const now = observe(live);

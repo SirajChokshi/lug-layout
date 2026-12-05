@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use num_bigint::BigInt;
 
-use crate::exact::{Decimal, Exact, ExactRational};
-use crate::flatten::Library;
+use crate::library::Library;
+use brick_math::exact::{Decimal, Exact, ExactRational};
 
 pub type ExactPoint = [Exact; 3];
 pub type ExactMatrix = [Exact; 12];
