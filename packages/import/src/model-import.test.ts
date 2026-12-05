@@ -872,6 +872,99 @@ describe.each([
   }, 240_000);
 });
 
+const WAITING_FIGURE_PARTS = [
+  "1 1 0 -28 0 1 0 0 0 1 0 0 0 1 3816.dat",
+  "1 1 0 -28 0 1 0 0 0 1 0 0 0 1 3817.dat",
+  "1 1 0 -40 0 1 0 0 0 1 0 0 0 1 3815.dat",
+  "1 4 0 -72 0 1 0 0 0 1 0 0 0 1 973.dat",
+  "1 14 0 -96 0 1 0 0 0 1 0 0 0 1 3626b.dat",
+];
+
+const WAITING_FIGURE = [
+  "0 FILE my-waiting-figure.mpd",
+  "0 !LDRAW_ORG Model",
+  "1 7 0 0 0 1 0 0 0 1 0 0 0 1 stand.ldr",
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 figure.ldr",
+  "0 FILE stand.ldr",
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "0 FILE figure.ldr",
+  ...WAITING_FIGURE_PARTS,
+].join("\n");
+
+it("bakes a piece of a user's model on its own seat exactly as the same parts saved as a file of their own, while the set-frame piece keeps the model's frame", async () => {
+  const name = "my-waiting-figure.mpd";
+  const figure = [1, 2, 3, 4, 5];
+  const whole = await importWith(pinnedMirror, name, WAITING_FIGURE);
+  const own = await importWith(pinnedMirror, name, WAITING_FIGURE, {
+    piece: { instances: figure, drawn: 6, seat: "own" },
+  });
+  const set = await importWith(pinnedMirror, name, WAITING_FIGURE, {
+    piece: { instances: figure, drawn: 6 },
+  });
+  const alone = await importWith(pinnedMirror, "my-figure.ldr", WAITING_FIGURE_PARTS.join("\n"));
+
+  expect(frameOf(alone)).not.toEqual(frameOf(whole));
+  expect({
+    ownFrame: frameOf(own),
+    setFrame: frameOf(set),
+    ownRows: Array.from(own.partTransforms),
+    ownCover: own.bake?.studCover,
+    ownCells: own.bake?.cells,
+    counts: [own.instanceCount, set.instanceCount],
+  }).toEqual({
+    ownFrame: frameOf(alone),
+    setFrame: frameOf(whole),
+    ownRows: Array.from(alone.partTransforms),
+    ownCover: alone.bake?.studCover,
+    ownCells: alone.bake?.cells,
+    counts: [5, 5],
+  });
+}, 240_000);
+
+function submodelFile(mpd: string, name: string): string {
+  const lines = mpd.split(/\r?\n/u);
+  const start = lines.findIndex((line) => line.trim().toLowerCase() === `0 file ${name}`);
+  const end = lines.findIndex((line, at) => at > start && /^0 FILE /iu.test(line.trim()));
+  return lines.slice(start, end < 0 ? undefined : end).join("\n");
+}
+
+it("bakes a set's minifig on its own seat exactly as the same sub-model, where the set puts it, saved as a file of its own", async () => {
+  const mpd = await readFile(new URL("2150-1.mpd", omrRoot), "utf8");
+  const minifig = "2150 - minifig 2.ldr";
+  const whole = await importWith(pinnedMirror, "2150-1.mpd", mpd);
+  const submodel = whole.submodels.names.findIndex((name) => name.toLowerCase() === minifig);
+  const instances = Array.from(whole.submodels.ofPart).flatMap((holder, instance) =>
+    holder === submodel ? [instance] : [],
+  );
+  const own = await importWith(pinnedMirror, "2150-1.mpd", mpd, {
+    piece: { instances, drawn: whole.instanceCount, seat: "own" },
+  });
+  const alone = await importWith(
+    pinnedMirror,
+    "minifig-2-alone.mpd",
+    [
+      "0 FILE minifig-2-alone.mpd",
+      "0 !LDRAW_ORG Model",
+      `1 16 0 -48 -140 1 0 0 0 1 0 0 0 1 ${minifig}`,
+      submodelFile(mpd, minifig),
+    ].join("\n"),
+  );
+
+  expect(instances.length).toBeGreaterThan(0);
+  expect(frameOf(alone)).not.toEqual(frameOf(whole));
+  expect({
+    frame: frameOf(own),
+    rows: Array.from(own.partTransforms),
+    cover: own.bake?.studCover,
+    cells: own.bake?.cells,
+  }).toEqual({
+    frame: frameOf(alone),
+    rows: Array.from(alone.partTransforms),
+    cover: alone.bake?.studCover,
+    cells: alone.bake?.cells,
+  });
+}, 240_000);
+
 it("keeps a user model's authored positions, because the import never applies the OMR authoring identification", async () => {
   const text = [
     "0 FILE dusty.ldr",

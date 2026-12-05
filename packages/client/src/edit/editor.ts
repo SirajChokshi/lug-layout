@@ -5991,6 +5991,9 @@ export class Editor implements IEditor, IEditedWorld {
     node: number,
     action: PieceAction,
   ): Promise<PiecesOut | string> {
+    if (pieceSpecOf(model.placeable.id).seat === "own") {
+      return "it stands on its own seat, so its pieces only come out of a set placed whole";
+    }
     const file = await this.wholeFileOf(model.placeable);
     if (typeof file === "string") return file;
     const { whole, offset } = file;

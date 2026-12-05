@@ -51,6 +51,7 @@ import {
   type SectionVocabulary,
   type ShadowPatchManifest,
 } from "@brr/schema/bundle";
+import type { PieceSeat } from "@brr/schema/world";
 import { MODEL_ROOT, type SubmodelInstances } from "@brr/domain";
 import type { IPartRecords } from "./library-bake-store.ts";
 import type { LdrawMirror, MirrorSource, MirrorStats, Probe } from "./ldraw-mirror.ts";
@@ -101,6 +102,7 @@ function recordedOf({ recordedIdentification }: Pick<ImportJob, "recordedIdentif
 export interface ModelPiece {
   readonly instances: ReadonlyArray<number>;
   readonly drawn: number;
+  readonly seat?: PieceSeat;
 }
 
 interface Counted {
@@ -454,6 +456,35 @@ function pieceMask(job: ImportJob, drawn: number): Uint8Array | null {
   return mask;
 }
 
+interface PieceBake {
+  readonly mask: Uint8Array;
+  readonly piece: Uint8Array | null;
+  readonly instanceParts: Uint32Array;
+}
+
+function pieceBake(
+  job: ImportJob,
+  drawnMask: Uint8Array,
+  instanceParts: Uint32Array,
+  piece: Uint8Array | null,
+): PieceBake {
+  if (piece === null || job.piece?.seat !== "own") {
+    return { mask: drawnMask, piece, instanceParts };
+  }
+  const mask = new Uint8Array(drawnMask.length);
+  let drawn = 0;
+  drawnMask.forEach((isDrawn, instance) => {
+    if (isDrawn === 0) return;
+    if (piece[drawn] === 1) mask[instance] = 1;
+    drawn++;
+  });
+  return {
+    mask,
+    piece: null,
+    instanceParts: instanceParts.filter((_, instance) => piece[instance] === 1),
+  };
+}
+
 type InstanceArrays = Pick<
   ImportResult,
   "instanceCount" | "partIndex" | "ldrawColor" | "matrices" | "partTransforms" | "submodels"
@@ -691,14 +722,13 @@ export class ModelImportEngine {
     const custom = await this.compileCustom(job, library, resolved, customFiles, spent);
     const assembled = assemble(job, read, custom.parts, outcomes, custom);
     const piece = pieceMask(job, assembled.result.instanceCount);
+    const baking = pieceBake(job, assembled.drawn, assembled.result.partIndex, piece);
     const loading = Promise.all(
       assembled.result.partIds.map(
         (partId) => custom.compiled.get(partId)?.connectors ?? this.connectors.read(partId),
       ),
     );
-    const faces = loading.then((loads) =>
-      bakeFaces(assembled.result.partIndex, loadedConnectors(loads)),
-    );
+    const faces = loading.then((loads) => bakeFaces(baking.instanceParts, loadedConnectors(loads)));
     faces.catch(() => undefined);
     const recordFiles = await spent.during("recordFetchMs", () =>
       this.recordFiles(read, assembled.drawn, officialOf, pinned),
@@ -718,7 +748,7 @@ export class ModelImportEngine {
     const baked = await this.bakeDrawn(
       job,
       library,
-      { mask: assembled.drawn, piece, faces },
+      { mask: baking.mask, piece: baking.piece, faces },
       recordFiles,
       custom,
       spent,

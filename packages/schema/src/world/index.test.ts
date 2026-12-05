@@ -391,21 +391,29 @@ describe("world schema", () => {
     expect(referencedImports(loaded.shards, [])).toEqual(new Set());
   });
 
-  it("names a piece of an imported file, or of a palette set's take-out copy with the set it was copied from, with a ref the world saves, reads each ref back to the same piece of the same file, and refuses a copy that names no set", () => {
+  it("names a piece of an imported file in its set's frame or on its own seat, and of a palette set's take-out copy with the set it was copied from, with a ref the world saves, reads each ref back to the same piece of the same file and set, and refuses any other marker", () => {
     const sha256 = "c".repeat(64);
     const refs = [
       pieceRef(sha256, { keep: "s2", without: [] }),
       pieceRef(sha256, { keep: "w", without: ["s2", "s1"] }),
+      pieceRef(sha256, { keep: "s2", without: [], seat: "own" }),
+      pieceRef(sha256, { keep: "w", without: ["v0"], seat: "set" }),
       pieceRef(sha256, { keep: "s2", without: [] }, "10264-1"),
+      pieceRef(sha256, { keep: "s2", without: [], seat: "own" }, "10264-1"),
       setCopyRef(sha256, "2150-1"),
     ];
     const refused = [
       `piece:s2.mine.${sha256}`,
+      `piece:s2.own.own.${sha256}`,
+      `piece:.own.${sha256}`,
+      `piece:s2.own.${"z".repeat(64)}`,
+      `piece:s2+own.${sha256}`,
+      `piece:s2.own`,
       `piece:s2.of.${sha256}`,
       `piece:s2.of.10264-1.10264-1.${sha256}`,
       `piece:s2.of.10264+1.${sha256}`,
+      `piece:s2.own.of.10264-1.${sha256}`,
       `piece:.of.10264-1.${sha256}`,
-      `piece:s2.of.10264-1.${"z".repeat(64)}`,
       `piece:s2.of.10264-1`,
     ];
 
@@ -419,17 +427,23 @@ describe("world schema", () => {
       refs: [
         `piece:s2.${sha256}`,
         `piece:w-s1-s2.${sha256}`,
+        `piece:s2.own.${sha256}`,
+        `piece:w-v0.${sha256}`,
         `piece:s2.of.10264-1.${sha256}`,
+        `piece:s2.of.10264-1.own.${sha256}`,
         `piece:w.of.2150-1.${sha256}`,
       ],
       read: [
-        { sha256, keep: "s2", without: [], copyOf: null },
-        { sha256, keep: "w", without: ["s1", "s2"], copyOf: null },
-        { sha256, keep: "s2", without: [], copyOf: "10264-1" },
-        { sha256, keep: "w", without: [], copyOf: "2150-1" },
+        { sha256, keep: "s2", without: [], seat: "set", copyOf: null },
+        { sha256, keep: "w", without: ["s1", "s2"], seat: "set", copyOf: null },
+        { sha256, keep: "s2", without: [], seat: "own", copyOf: null },
+        { sha256, keep: "w", without: ["v0"], seat: "set", copyOf: null },
+        { sha256, keep: "s2", without: [], seat: "set", copyOf: "10264-1" },
+        { sha256, keep: "s2", without: [], seat: "own", copyOf: "10264-1" },
+        { sha256, keep: "w", without: [], seat: "set", copyOf: "2150-1" },
       ],
-      files: [sha256, sha256, sha256, sha256],
-      saved: [true, true, true, true],
+      files: refs.map(() => sha256),
+      saved: refs.map(() => true),
       refused: refused.map(() => null),
     });
   });

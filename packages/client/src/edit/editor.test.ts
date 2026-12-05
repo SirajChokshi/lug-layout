@@ -107,6 +107,8 @@ import {
   worldHeader,
   worldManifest,
   importedSha256,
+  type PieceSeat,
+  pieceOfRef,
   type ConsistRecordV1,
   type LayerRecordV2,
   type NoteRecordV2,
@@ -212,6 +214,7 @@ import { loadCatalogItem } from "../catalog/catalog-item.test-support.ts";
 import { chainedPoses, instancesAt } from "../connect/track-instances.test-support.ts";
 import { BOX_FLOATS } from "./local-box.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
+import { assemblyLabel } from "./assembly-labels.ts";
 import type { Placeable } from "./placeable.ts";
 import type { EditorSnapshot, IEditor } from "./editor.ts";
 import { TRACK_PIECE_PREFIX, blueprintId, trackToolId } from "./track-edit-session.ts";
@@ -3923,6 +3926,129 @@ describe("a piece taken out of a palette set carries the set's recorded errata a
     }
   }, 480_000);
 });
+
+const MY_BRICK_PLATFORM = "my-brick-platform.mpd";
+
+function myBrickPlatform(): Uint8Array {
+  return new TextEncoder().encode(
+    [
+      `0 FILE ${MY_BRICK_PLATFORM}`,
+      "0 !LDRAW_ORG Model",
+      "1 4 -40 0 -20 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 40 0 -20 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 -40 0 20 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 40 0 20 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 7 0 -8 0 1 0 0 0 1 0 0 0 1 3035.dat",
+      "",
+    ].join("\n"),
+  );
+}
+
+const MY_WAITING_FIGURES = "my-waiting-figures.mpd";
+
+function myWaitingFigures(): Uint8Array {
+  return new TextEncoder().encode(
+    [
+      `0 FILE ${MY_WAITING_FIGURES}`,
+      "0 !LDRAW_ORG Model",
+      "1 7 0 0 0 1 0 0 0 1 0 0 0 1 bench.ldr",
+      "1 16 0 -24 0 1 0 0 0 1 0 0 0 1 figure.ldr",
+      "1 16 40 -24 10 1 0 0 0 1 0 0 0 1 figure.ldr",
+      "0 FILE bench.ldr",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "0 FILE figure.ldr",
+      "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat",
+      "1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3062b.dat",
+      "",
+    ].join("\n"),
+  );
+}
+
+async function pieceItem(
+  catalog: IPlaceableCatalog,
+  item: string,
+  label: string,
+  seat: PieceSeat,
+): Promise<string> {
+  const whole = await catalog.load(catalog.itemRefId(item) ?? -1);
+  const assembly = catalog.assembly(whole);
+  const node = Array.from({ length: assembly.size }, (_, n) => n).find(
+    (n) => assemblyLabel(assembly, n, whole.label) === label,
+  );
+  if (node === undefined) throw new Error(`${whole.label} has no ${label}`);
+  const piece = await catalog.piece(whole, { keep: assembly.tokenOf(node), without: [], seat });
+  if (piece.kind !== "piece") throw new Error(`${label} of ${whole.label} isn't a piece`);
+  return piece.placeable.id;
+}
+
+it("stands a set's minifig and a user's figure, each picked as a piece seated by its own connectors, on a user's brick platform where the same pieces in their files' frames have nothing to rest on, and reopens with the same refs and poses", async () => {
+  const repository = new MemoryRepository();
+  const { editor, backend, container } = await startSeatingEditor(repository);
+  const catalog = container.get(PLACEABLE_CATALOG);
+  const station = await importUserFile(
+    editor,
+    "2150-1.mpd",
+    new Uint8Array(await readFile(new URL("2150-1.mpd", PINNED_OMR_FILES))),
+  );
+  const figures = await importUserFile(editor, MY_WAITING_FIGURES, myWaitingFigures());
+  const platform = await importUserFile(editor, MY_BRICK_PLATFORM, myBrickPlatform());
+  const [ownMinifig, setMinifig, ownFigure, setFigure] = await Promise.all([
+    pieceItem(catalog, station, "Minifig 2", "own"),
+    pieceItem(catalog, station, "Minifig 2", "set"),
+    pieceItem(catalog, figures, "Figure (1)", "own"),
+    pieceItem(catalog, figures, "Figure (1)", "set"),
+  ]);
+  const place = placer(editor, backend);
+  await place(platform, 0, 0);
+  editor.chooseItem(null);
+  clickGround(editor, backend, 0, 0);
+  const top = editor.snapshot().selection?.box;
+  if (!top) throw new Error(`${MY_BRICK_PLATFORM} wasn't placed`);
+  const middle = (top.minZ + top.maxZ) / 2;
+  const left = top.minX + 2 * STUD;
+  const right = top.maxX - 2 * STUD;
+  const inFileFrame = [];
+  for (const [item, x] of [
+    [setMinifig, left],
+    [setFigure, right],
+  ] as const) {
+    const { placements, reason } = await place(item, x, middle);
+    inFileFrame.push({ placements, reason });
+  }
+  const onOwnSeat = [
+    (await place(ownMinifig, left, middle)).placements,
+    (await place(ownFigure, right, middle)).placements,
+  ];
+  editor.chooseItem(null);
+  const standing = placedRefs(editor);
+  await vi.waitFor(() =>
+    expect(editor.snapshot().fileError ?? repository.storedPlacements()).toBe(3),
+  );
+  const reopened = await startSeatingEditor(repository);
+  await vi.waitFor(() => expect(placedRefs(reopened.editor)).toHaveLength(3), {
+    timeout: 120_000,
+  });
+
+  const platformTopPlates = 4;
+  expect({
+    inFileFrame,
+    onOwnSeat,
+    refs: [ownMinifig, ownFigure].map((ref) => pieceOfRef(ref)?.seat),
+    heights: [ownMinifig, ownFigure].map(
+      (ref) => standing.find((placed) => placed.ref === ref)?.yPlates,
+    ),
+    reopened: placedRefs(reopened.editor),
+  }).toEqual({
+    inFileFrame: [
+      { placements: 1, reason: "Minifig 2 (2150-1.mpd): nothing to rest on" },
+      { placements: 1, reason: `Figure (1) (${MY_WAITING_FIGURES}): nothing to rest on` },
+    ],
+    onOwnSeat: [2, 3],
+    refs: ["own", "own"],
+    heights: [platformTopPlates, platformTopPlates],
+    reopened: standing,
+  });
+}, 480_000);
 
 describe("a user's own import of a palette set's pinned file", () => {
   it("imports the identical bytes of 2150-1's pinned file as the user's own file without the set's recorded errata, so its 3020 at line 57 stays half a stud west of where the set's copy puts it", async () => {
