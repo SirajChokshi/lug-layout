@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main, "siraj/queue-tail-*"]
+    branches: ["**"]
   schedule:
     - cron: "17 5 * * *"
   workflow_dispatch:
@@ -15,7 +15,11 @@ on:
 
 concurrency:
   group: ci-${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && format('branch-{0}', github.head_ref || github.ref_name) || format('{0}-{1}', github.event_name, github.ref) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/siraj/queue-tail-')) }}
+
+env:
+  SAVE_CACHES: ${{ github.ref == 'refs/heads/main' }}
+  BRANCH_PUSH: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/siraj/queue-tail-') }}
 
 jobs:
   bundle:
@@ -24,15 +28,46 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     outputs:
       key: ${{ steps.bundle.outputs.key }}
+      run: ${{ steps.head.outputs.run }}
     steps:
-      - uses: actions/checkout@v4
-      - id: bundle
+      - id: head
+        name: Skip this push run when its open pull request's run tests the same head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_here() {
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            [ -z "$1" ] || echo "$1" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+          [ "$BRANCH_PUSH" = true ] || run_here ""
+          number=$(gh api "repos/${GITHUB_REPOSITORY}/pulls?state=open&head=${GITHUB_REPOSITORY_OWNER}:${GITHUB_REF_NAME}" --jq "[.[] | select(.head.sha == \"${GITHUB_SHA}\")][0].number // empty") \
+            || run_here "This push run couldn't list the open pull requests for its branch, so it tests the head itself."
+          [ -n "$number" ] || run_here "No open pull request has this head, so this push run tests it."
+          for _ in $(seq 12); do
+            mergeable=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${number}" --jq '.mergeable // "unknown"') \
+              || run_here "This push run couldn't read whether #${number} can be merged, so it tests the head itself."
+            if [ "$mergeable" = true ]; then
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              echo "#${number} has this head and a test merge commit, so its pull request run tests it, and this push run skips every job." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            [ "$mergeable" = false ] && run_here "#${number} has this head but conflicts with its base, so it gets no pull request run, and this push run tests the head."
+            sleep 5
+          done
+          run_here "GitHub hadn't worked out whether #${number} can be merged after a minute, so this push run tests the head itself."
+      - if: ${{ steps.head.outputs.run == 'true' }}
+        uses: actions/checkout@v4
+      - if: ${{ steps.head.outputs.run == 'true' }}
+        id: bundle
         uses: ./.github/actions/part-bundle-build
 
   verify:
     needs: bundle
+    if: ${{ needs.bundle.outputs.run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -44,7 +79,7 @@ jobs:
           targets: wasm32-wasip1, wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ env.SAVE_CACHES == 'true' }}
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.17.2
@@ -69,6 +104,7 @@ jobs:
       - run: pnpm --filter @brr/asset-pipeline inventory-errata --check
       - run: pnpm --filter @brr/asset-pipeline shadow-library --check
       - run: pnpm turbo run typecheck build
+      - run: pnpm --filter @brr/asset-pipeline connector-words-parity
       - run: cargo build --release -p brick-compile-cli --bin library-connectors
       - uses: ./.github/actions/library-connector-records
       - run: pnpm turbo run test --concurrency=1
@@ -77,6 +113,7 @@ jobs:
 
   e2e:
     needs: bundle
+    if: ${{ needs.bundle.outputs.run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -99,7 +136,7 @@ jobs:
           targets: wasm32-wasip1, wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ env.SAVE_CACHES == 'true' }}
       - uses: ./.github/actions/library-bake
       - run: pnpm --filter @brr/asset-pipeline shadow-library --check
       - uses: ./.github/actions/library-connector-records
@@ -130,6 +167,7 @@ jobs:
 
   held-out:
     needs: bundle
+    if: ${{ needs.bundle.outputs.run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -144,7 +182,7 @@ jobs:
           targets: wasm32-wasip1, wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ env.SAVE_CACHES == 'true' }}
       - uses: ./.github/actions/ldraw-inputs
       - uses: ./.github/actions/library-bake
       - uses: ./.github/actions/library-connector-records
@@ -161,7 +199,7 @@ jobs:
         env:
           HELD_OUT_SEED: ${{ inputs.seed }}
           HELD_OUT_SWEEP: ${{ github.event_name == 'schedule' && 'full' || '' }}
-      - if: ${{ github.event_name != 'pull_request' && steps.held-out-cache.outputs.cache-hit != 'true' }}
+      - if: ${{ env.SAVE_CACHES == 'true' && steps.held-out-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: |
@@ -176,6 +214,8 @@ jobs:
           retention-days: 90
 
   library-connectors:
+    needs: bundle
+    if: ${{ !cancelled() && needs.bundle.outputs.run != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -192,7 +232,7 @@ jobs:
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ env.SAVE_CACHES == 'true' }}
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: ./.github/actions/pnpm-install
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
@@ -206,20 +246,20 @@ jobs:
         run: pnpm --filter @brr/asset-pipeline ldraw-library shadow-patches --check
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         run: pnpm --filter @brr/asset-pipeline library-connectors --check
-      - if: ${{ steps.inputs.outputs.changed == 'true' && github.event_name != 'pull_request' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' }}
         id: records-cache
         uses: actions/cache/restore@v4
         with:
           path: tools/asset-pipeline/dist/library-connectors
           key: library-connector-records-${{ hashFiles('tools/asset-pipeline/library-connectors.json') }}
           lookup-only: true
-      - if: ${{ steps.inputs.outputs.changed == 'true' && github.event_name != 'pull_request' && steps.records-cache.outputs.cache-hit != 'true' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' && steps.records-cache.outputs.cache-hit != 'true' }}
         name: Save the checked records for the e2e shards and the held-out models to restore
         uses: actions/cache/save@v4
         with:
           path: tools/asset-pipeline/dist/library-connectors
           key: ${{ steps.records-cache.outputs.cache-primary-key }}
-      - if: ${{ steps.inputs.outputs.changed == 'true' && github.event_name != 'pull_request' && steps.catalog-cache.outputs.cache-hit != 'true' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' && steps.catalog-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: .cache/catalog
@@ -231,6 +271,8 @@ jobs:
         run: pnpm glyph-parity
 
   library-bake:
+    needs: bundle
+    if: ${{ !cancelled() && needs.bundle.outputs.run != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -247,7 +289,7 @@ jobs:
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ env.SAVE_CACHES == 'true' }}
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: ./.github/actions/pnpm-install
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
@@ -260,20 +302,20 @@ jobs:
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         name: Recompute every pinned part's bake record, standard GLB and plan glyph and check them against the pin
         run: pnpm --filter @brr/asset-pipeline library-bake --check
-      - if: ${{ steps.inputs.outputs.changed == 'true' && github.event_name != 'pull_request' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' }}
         id: bake-cache
         uses: actions/cache/restore@v4
         with:
           path: .cache/library-bake
           key: library-bake-pinned-${{ hashFiles('tools/asset-pipeline/library-bake.json') }}
           lookup-only: true
-      - if: ${{ steps.inputs.outputs.changed == 'true' && github.event_name != 'pull_request' && steps.bake-cache.outputs.cache-hit != 'true' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' && steps.bake-cache.outputs.cache-hit != 'true' }}
         name: Save the checked bake for the e2e shards and the held-out models to restore
         uses: actions/cache/save@v4
         with:
           path: .cache/library-bake
           key: ${{ steps.bake-cache.outputs.cache-primary-key }}
-      - if: ${{ steps.inputs.outputs.changed == 'true' && github.event_name != 'pull_request' && steps.catalog-cache.outputs.cache-hit != 'true' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' && steps.catalog-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: .cache/catalog
@@ -298,7 +340,8 @@ jobs:
         run: pnpm --filter @brr/e2e track-geometry-parity
 
   check:
-    if: ${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    name: ${{ (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/siraj/queue-tail-')) && 'check (branch push)' || 'check' }}
+    if: ${{ !cancelled() }}
     needs: [bundle, verify, e2e, held-out, library-connectors, library-bake]
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -312,4 +355,6 @@ jobs:
           LIBRARY_BAKE: ${{ needs.library-bake.result }}
         run: |
           echo "bundle: $BUNDLE, verify: $VERIFY, e2e: $E2E, held-out: $HELD_OUT, library connectors: $LIBRARY_CONNECTORS, library-bake: $LIBRARY_BAKE"
-          exit 1
+          case " $BUNDLE $VERIFY $E2E $HELD_OUT $LIBRARY_CONNECTORS $LIBRARY_BAKE " in
+            *" failure "* | *" cancelled "*) exit 1 ;;
+          esac

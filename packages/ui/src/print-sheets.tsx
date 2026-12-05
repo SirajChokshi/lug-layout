@@ -132,6 +132,14 @@ export function PrintSheets({
   const [chosenId, setChosenId] = useState<string | null>(null);
   const [saved, setSaved] = useState<ReadonlyArray<string>>([]);
   const [refused, setRefused] = useState<ReadonlyArray<string>>([]);
+  if (sheetSets.loading()) {
+    return (
+      <section className="print-sheets" aria-label="Print sheets">
+        <h3>Print sheets</h3>
+        <p className="plan-meta">Loading this world's sheets…</p>
+      </section>
+    );
+  }
   const sets = sheetSets.sets(plan.id);
   const chosen = sets.find((set) => set.id === chosenId) ?? sets[0] ?? null;
   const add = (): void => setChosenId(sheetSets.add(plan.id).id);
