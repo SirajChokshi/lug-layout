@@ -36,7 +36,14 @@ import {
   type WorldManifestV2,
 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
-import { deleteDatabase, openDatabase, requestResult, transactionDone } from "./indexed-db.ts";
+import {
+  deleteDatabase,
+  openDatabase,
+  openExistingDatabase,
+  requestResult,
+  transactionDone,
+  type StoreSpec,
+} from "./indexed-db.ts";
 import type { PersistentStorage } from "./persistent-storage.ts";
 import { INDEXED_DB, PERSISTENCE_REQUESTS } from "./tokens.ts";
 import { readZip, writeStoredZip } from "./zip.ts";
@@ -55,6 +62,14 @@ const WORLD_INDEX_STORE = "worlds";
 const MANIFEST_STORE = "manifest";
 const SHARD_STORE = "shards";
 const MANIFEST_KEY = "manifest";
+const SHEET_SET_STORE = "sheet-sets";
+const SHEET_SET_KEY = "plans";
+export const WORLD_DATABASE_VERSION = 2;
+const WORLD_STORES: ReadonlyArray<StoreSpec> = [
+  { name: MANIFEST_STORE },
+  { name: SHARD_STORE },
+  { name: SHEET_SET_STORE },
+];
 const NOTE_SHARD_KEY_PREFIX = "notes/";
 
 export interface ShardFile {
@@ -115,6 +130,8 @@ export interface IWorldRepository {
   readWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<Decoded<WorldFiles>>;
   packPlanArchive(archive: PlanArchive): Uint8Array;
   readPlanArchive(bytes: Uint8Array): Promise<Decoded<PlanArchive>>;
+  sheetSets(id: string): Promise<unknown>;
+  putSheetSets(id: string, sets: unknown): Promise<void>;
   putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void>;
   importedFile(sha256: string): Promise<StoredImport | undefined>;
   importNumbers(name: string): Promise<ReadonlyArray<number>>;
@@ -311,10 +328,43 @@ export class IndexedDbWorldRepository implements IWorldRepository {
   }
 
   private openWorld(id: string): Promise<IDBDatabase> {
-    return openDatabase(this.factory, worldDatabaseName(id), [
-      { name: MANIFEST_STORE },
-      { name: SHARD_STORE },
-    ]);
+    return openDatabase(this.factory, worldDatabaseName(id), WORLD_STORES, WORLD_DATABASE_VERSION);
+  }
+
+  async sheetSets(id: string): Promise<unknown> {
+    if (!(await this.listed(id))) return undefined;
+    return this.withExistingWorld(id, (db) =>
+      requestResult(
+        db.transaction(SHEET_SET_STORE).objectStore(SHEET_SET_STORE).get(SHEET_SET_KEY),
+      ),
+    );
+  }
+
+  async putSheetSets(id: string, sets: unknown): Promise<void> {
+    if (!(await this.listed(id))) return;
+    await this.withExistingWorld(id, async (db) => {
+      const transaction = db.transaction(SHEET_SET_STORE, "readwrite");
+      transaction.objectStore(SHEET_SET_STORE).put(sets, SHEET_SET_KEY);
+      await transactionDone(transaction);
+    });
+  }
+
+  private async withExistingWorld<T>(
+    id: string,
+    use: (db: IDBDatabase) => Promise<T>,
+  ): Promise<T | undefined> {
+    const db = await openExistingDatabase(
+      this.factory,
+      worldDatabaseName(id),
+      WORLD_STORES,
+      WORLD_DATABASE_VERSION,
+    );
+    if (db === null) return undefined;
+    try {
+      return await use(db);
+    } finally {
+      db.close();
+    }
   }
 
   private async withIndex<T>(use: (db: IDBDatabase) => Promise<T>): Promise<T> {
