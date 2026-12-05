@@ -3,7 +3,7 @@ import { Container } from "inversify";
 import { expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { EDITOR_CAMERA } from "../tokens.ts";
-import type { WheelInput } from "./editor-camera.ts";
+import { boxInContext, type WheelInput } from "./editor-camera.ts";
 import { ViewRecordingBackend } from "./view-recording-backend.test-support.ts";
 
 const WIDTH_PX = 1280;
@@ -99,4 +99,15 @@ it("zooms on mouse notches after a swipe when the browser hands them an event ti
   const notched = camera.savedView();
 
   expect(notched.distance).toBeGreaterThan(swiped.distance);
+});
+
+it("puts a box in context: three times its plan span, centred on it, at its own heights", () => {
+  expect(boxInContext({ minX: 100, minY: -8, minZ: 200, maxX: 740, maxY: 24, maxZ: 520 })).toEqual({
+    minX: -540,
+    minY: -8,
+    minZ: -120,
+    maxX: 1380,
+    maxY: 24,
+    maxZ: 840,
+  });
 });
