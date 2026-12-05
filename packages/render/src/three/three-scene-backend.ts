@@ -44,7 +44,6 @@ import { CSMShadowNode } from "three/addons/csm/CSMShadowNode.js";
 import {
   CAMERA_FOV_DEGREES,
   COLOR_CHANNELS,
-  GHOST_PART_REFUSED,
   PERSPECTIVE_VIEW,
   PROJECTED_IN_VIEW,
   PROJECTED_NDC_X,
@@ -113,6 +112,7 @@ import {
   GROUND_HALF_WIDTH,
 } from "./display-ground.ts";
 import { GuideLines } from "./guide-lines.ts";
+import { grownCapacity } from "./grown-capacity.ts";
 import { NoteShapeLayer } from "./note-shapes.ts";
 import { MirroredGeometries } from "./mirrored-geometry.ts";
 import {
@@ -174,12 +174,16 @@ import {
   PlasticMaterials,
   materialLookOf,
   pieceStageAmber,
-  showPieceStageAmber,
   type MaterialLook,
   UNTINTED,
   type MaterialTint,
   type StudLookups,
 } from "./plastic-materials.ts";
+import {
+  STAGE_AMBER_HIDDEN,
+  STAGE_AMBER_SHOWN,
+  writePieceStageAmber,
+} from "./piece-stage-amber.ts";
 import { writeLookRotation } from "./look-rotation.ts";
 import { writeOrthographicProjection } from "./orthographic-projection.ts";
 import { CameraWorld } from "./camera-world.ts";
@@ -252,8 +256,6 @@ const GHOST_TINTS: Readonly<Record<GhostTone, MaterialTint>> = {
   refused: { color: 0xff7070, emissive: 0xb8141e },
 };
 const PAST_STAGE_EMISSIVE = new Color(0xd97a00);
-const STAGE_AMBER_SHOWN = 1;
-const STAGE_AMBER_HIDDEN = 0;
 const GHOST_HIT_COLOR = 0xffc400;
 const GHOST_HIT_OPACITY = 0.9;
 const GHOST_PRECISE_COLOR = 0x00b8ff;
@@ -829,10 +831,6 @@ function addContainerGroup(parent: Object3D): Group {
 function sphereOf(mesh: InstancedMesh | StudMesh): Sphere {
   if (mesh instanceof StudMesh) return mesh.boundingSphere;
   return (mesh.boundingSphere ??= new Sphere());
-}
-
-function grownCapacity(capacity: number, needed: number): number {
-  return Math.max(needed, capacity * 2);
 }
 
 function writeNearEdgeIds(holder: Group, meshes: MeshPage, edgeSlot: number): void {
@@ -1617,40 +1615,6 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     return this.ghostMarks;
   }
 
-  private writePieceStageAmber(holder: Group, meshes: MeshPage): void {
-    const marks = this.ghostMarks;
-    const rows = this.ghostAmberRows;
-    for (let row = 0; row < meshes.kind.length; row++) {
-      const mesh = holder.children[row];
-      if (!(mesh instanceof ColorIndexedMesh) && !(mesh instanceof StudMesh)) {
-        throw new Error(`ghost mesh row ${row} has no per-instance stage amber to set`);
-      }
-      const start = meshes.start[row] ?? 0;
-      const count = Math.max(meshes.nearCount[row] ?? 0, meshes.shellCount[row] ?? 0);
-      let amber = rows[row];
-      if (!amber || amber.count < count) {
-        amber?.dispose();
-        amber = new InstancedBufferAttribute(
-          new Float32Array(grownCapacity(amber?.count ?? 0, count)),
-          1,
-        );
-        rows[row] = amber;
-      }
-      const values = amber.array;
-      let changed = false;
-      for (let i = 0; i < count; i++) {
-        const shown =
-          marks[start + i] === GHOST_PART_REFUSED ? STAGE_AMBER_HIDDEN : STAGE_AMBER_SHOWN;
-        if (values[i] !== shown) {
-          values[i] = shown;
-          changed = true;
-        }
-      }
-      if (changed) amber.needsUpdate = true;
-      showPieceStageAmber(mesh, amber);
-    }
-  }
-
   private showGhost(page: InstancePage | null): void {
     this.changed = true;
     if (this.ghost) {
@@ -1672,7 +1636,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     ghost.matrixAutoUpdate = false;
     ghost.visible = false;
     const ghostMeshes = this.addNearInstances(ghost, page, this.ghostMaterials);
-    this.writePieceStageAmber(ghost, ghostMeshes);
+    writePieceStageAmber(ghost, ghostMeshes, this.ghostMarks, this.ghostAmberRows);
     writeNearEdgeIds(ghost, ghostMeshes, GHOST_EDGE_SLOT);
     this.ghostBodyShown = true;
     this.outlineGhost(ghost, page);
