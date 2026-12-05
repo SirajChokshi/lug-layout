@@ -1,15 +1,7 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
+import { allocationWindows } from "@brr/config/allocation";
 import { GCProfiler, getHeapSpaceStatistics, type HeapSpaceStatistics } from "node:v8";
-import {
-  RAY_NDC_X,
-  RAY_NDC_Y,
-  SCENE_BACKEND,
-  type BackendInfo,
-  type BufferMemory,
-  type ISceneBackend,
-  type LookSettings,
-  type RebaseEvent,
-} from "@brr/render";
+import { SCENE_BACKEND } from "@brr/render";
 import { INDEXED_DB } from "@brr/storage";
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
@@ -17,17 +9,17 @@ import { afterEach, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { EDITOR, EDITOR_CAMERA, MODEL_IMPORTER } from "../tokens.ts";
+import { AimedBackend, NO_LOOK } from "./aimed-backend.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
-import type { IEditor } from "./editor.ts";
+import { Editor, type IEditor } from "./editor.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
+import type { StreetFacing } from "./street-facing.ts";
 import { MY_MODULAR_SHOP, MY_WALK_THROUGH_SHOP } from "./user-module-files.test-support.ts";
 
 const NO_INLINING: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
 const YOUNG_SPACES: ReadonlySet<string> = new Set(["new_space", "new_large_object_space"]);
 const OLD_SPACES: ReadonlySet<string> = new Set(["old_space", "large_object_space"]);
 const PROBE_WARM_BRACKETS = 4000;
-const NDC_SPAN_LDU = 4000;
-const RAY_HEIGHT_LDU = 10_000;
 const AIM_LDU = 4000;
 const SETTLE_FRAMES = 10_000;
 const WINDOW_FRAMES = 4000;
@@ -37,82 +29,9 @@ const MAX_ROUNDS = 25;
 const ORBIT_STEP_PX = 1;
 const FRAME_TICK_MS = 16;
 const HALF_TURN_ORBIT_PX = 628;
-const NO_LOOK: LookSettings = {
-  plastic: false,
-  gtao: false,
-  outlines: false,
-  bevel: false,
-  shadows: false,
-  oit: false,
-};
-
-class AimedBackend implements ISceneBackend {
-  private aimX = 0;
-  private aimZ = 0;
-  async init(): Promise<BackendInfo> {
-    return {
-      requestedApi: "webgl2",
-      activeApi: "webgl2",
-      adapter: "none",
-      backgroundSrgb: 0,
-      look: NO_LOOK,
-    };
-  }
-  setPalette(): void {}
-  addParts(): void {}
-  setPartMeshes(): void {}
-  setFarStuds(): void {}
-  setFarModelMesh(): void {}
-  setColors(): void {}
-  setChunk(): void {}
-  deleteChunk(): void {}
-  setNeededMeshListener(): void {}
-  setGhost(): void {}
-  placeGhost(): void {}
-  setGhostVerdict(): void {}
-  setSelectionBoxes(): void {}
-  setPlanOverlays(): void {}
-  setMarkers(): void {}
-  setTrackEnds(): void {}
-  setGround(): void {}
-  setVehicle(): void {}
-  setVehiclePose(): void {}
-  deleteVehicle(): void {}
-  setIssueBoxes(): void {}
-  setGuides(): void {}
-  setNoteShapes(): void {}
-  projectToNdc(): void {}
-  aim(x: number, z: number): void {
-    this.aimX = x;
-    this.aimZ = z;
-  }
-  rayThrough(ndcX: number, ndcY: number, out: Float64Array): void {
-    out[0] = this.aimX + ndcX * NDC_SPAN_LDU;
-    out[1] = RAY_HEIGHT_LDU;
-    out[2] = this.aimZ - ndcY * NDC_SPAN_LDU;
-    out[3] = 0;
-    out[4] = -1;
-    out[5] = 0;
-  }
-  rayThroughNdc(ndc: Float64Array, out: Float64Array): void {
-    this.rayThrough(ndc[RAY_NDC_X] ?? 0, ndc[RAY_NDC_Y] ?? 0, out);
-  }
-  setView(): void {}
-  resize(): void {}
-  renderFrame(): void {}
-  needsFrame(): boolean {
-    return true;
-  }
-  async waitForGpu(): Promise<void> {}
-  rebaseLog(): ReadonlyArray<RebaseEvent> {
-    return [];
-  }
-  bufferMemory(): BufferMemory {
-    return { vertexIndexBytes: 0, otherBytes: 0 };
-  }
-  forceTier(): void {}
-  setFarModel(): void {}
-}
+const FACING_READ_WINDOWS = 5;
+const FACING_READ_WINDOW_CALLS = 1000;
+const FACING_READ_WARM_WINDOWS = 4;
 
 interface Generations {
   readonly young: number;
@@ -247,7 +166,19 @@ async function startEditor() {
     tickMs += FRAME_TICK_MS;
     callback(tickMs);
   };
-  return { editor, backend, camera: container.get(EDITOR_CAMERA), step };
+  const held = async (item: string): Promise<void> => {
+    await chosen(editor, item);
+    backend.aim(AIM_LDU, AIM_LDU);
+    editor.pointerMove(0, 0);
+    for (let frame = 0; frame < SETTLE_FRAMES; frame++) {
+      const placement = editor.snapshot().hover?.placement;
+      if (placement?.settled && placement.turnSettled) return;
+      step();
+      await macrotask();
+    }
+    throw new Error(`the hover holding ${item} is still unsettled after ${SETTLE_FRAMES} frames`);
+  };
+  return { editor, camera: container.get(EDITOR_CAMERA), step, held };
 }
 
 async function imported(editor: IEditor, name: string, bytes: Uint8Array): Promise<string> {
@@ -260,7 +191,7 @@ async function imported(editor: IEditor, name: string, bytes: Uint8Array): Promi
 
 it("re-reads a held modular's street facing on every frame as the view orbits, building nothing in either generation beyond what its twin with no street side builds, in back-to-back windows that leave no frame unread once each is held and settled, and turns it over a half-turn orbit: a user's shop against its twin, a 1 px orbit before every frame through the frame loop's own step on a whole-number clock the test owns, with inlining off", async () => {
   const minorCollection = minorCollectionOrThrow();
-  const { editor, backend, camera, step } = await startEditor();
+  const { editor, camera, step, held } = await startEditor();
   const shop = await imported(editor, "my-modular-shop.ldr", MY_MODULAR_SHOP);
   const twin = await imported(editor, "my-walk-through-shop.ldr", MY_WALK_THROUGH_SHOP);
   const sides = () => editor.snapshot().hover?.streetFacing?.sides ?? null;
@@ -271,18 +202,6 @@ it("re-reads a held modular's street facing on every frame as the view orbits, b
       sign = -sign;
       step();
     }
-  };
-  const held = async (item: string): Promise<void> => {
-    await chosen(editor, item);
-    backend.aim(AIM_LDU, AIM_LDU);
-    editor.pointerMove(0, 0);
-    for (let frame = 0; frame < SETTLE_FRAMES; frame++) {
-      const placement = editor.snapshot().hover?.placement;
-      if (placement?.settled && placement.turnSettled) return;
-      step();
-      await macrotask();
-    }
-    throw new Error(`the hover holding ${item} is still unsettled after ${SETTLE_FRAMES} frames`);
   };
   for (let bracket = 0; bracket < PROBE_WARM_BRACKETS; bracket += 2) {
     allocatedBy(nothing);
@@ -326,5 +245,35 @@ it("re-reads a held modular's street facing on every frame as the view orbits, b
     twinFacing: null,
     before: ["right"],
     orbited: ["left"],
+  });
+}, 240_000);
+
+it("reads a held modular's street facing for no bytes in either generation while its sides, turn and view are unchanged, handing back the very facing the hover shows: a user's shop held, its facing read on its own through the shared probe", async () => {
+  const { editor, held } = await startEditor();
+  const shop = await imported(editor, "my-modular-shop.ldr", MY_MODULAR_SHOP);
+  await held(shop);
+  if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
+  const shown = editor.snapshot().hover?.streetFacing ?? null;
+  const rot = editor.snapshot().hover?.placement?.pose.rot ?? 0;
+  const last: { facing: StreetFacing | null } = { facing: null };
+  const windows = allocationWindows(
+    () => {
+      last.facing = editor["heldStreetFacing"](rot);
+    },
+    {
+      windowCalls: FACING_READ_WINDOW_CALLS,
+      warmWindows: FACING_READ_WARM_WINDOWS,
+      windows: FACING_READ_WINDOWS,
+    },
+  );
+
+  expect({ sides: shown?.sides, sameFacing: last.facing === shown, windows }).toEqual({
+    sides: ["right"],
+    sameFacing: true,
+    windows: Array.from({ length: FACING_READ_WINDOWS }, () => ({
+      young: 0,
+      old: 0,
+      collections: 0,
+    })),
   });
 }, 240_000);
