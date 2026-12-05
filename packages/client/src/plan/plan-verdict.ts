@@ -36,10 +36,6 @@ export function trackScope({ trackPieces, trackCarriers }: PlanContents): Covera
   return { count: trackPieces + trackCarriers, text: parts.join(" and ") };
 }
 
-function modelsBesideLaidTrack(contents: PlanContents): CoverageScope {
-  return contents.trackPieces > 0 ? modelScope(contents) : NOTHING_IN_SCOPE;
-}
-
 function tableScope(contents: PlanContents): CoverageScope {
   return scopeOf(contents.tables, "table", "tables");
 }
@@ -65,13 +61,6 @@ export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
     detail:
       "A model off the table held only by side connections to other models counts as held up.",
     scope: modelScope,
-  },
-  {
-    id: "modelTrackOverlap",
-    label: "Models over laid track in an opened world",
-    detail:
-      "Placing a model over laid track is refused while you edit, but an opened world isn't checked for it, and support there counts as if that track weren't there.",
-    scope: modelsBesideLaidTrack,
   },
   {
     id: "runFrameTrack",

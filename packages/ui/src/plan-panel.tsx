@@ -1,6 +1,7 @@
 import {
   AISLE_SIDES,
   DEFAULT_TABLE_HEIGHT_MM,
+  boxInContext,
   MM_PER_CM,
   MM_PER_STUD,
   OBSTACLE_KINDS,
@@ -64,6 +65,7 @@ import { useSettledText } from "./use-settled-text.ts";
 const DEFAULT_ROOM_MM = { width: 4000, depth: 3000 } as const;
 const DEFAULT_OBSTACLE: MmRect = { x: 0, z: 0, width: 400, depth: 400 };
 const FOLDED_PAST = 8;
+const ITEM_OPENING_FRAMES = 10;
 const VERDICT_HOLD_MS = 1000;
 
 function CommitInput<T>({
@@ -480,7 +482,13 @@ const TableRow = memo(function TableRow({
 }) {
   const headId = useId();
   return (
-    <div className="plan-item" data-table={table.id} role="group" aria-labelledby={headId}>
+    <div
+      className="plan-item"
+      data-table={table.id}
+      role="group"
+      aria-labelledby={headId}
+      tabIndex={-1}
+    >
       <div className="plan-item-head">
         <strong id={headId} data-table-number={table.number}>
           {type && <span className="table-swatch" style={{ background: type.color }} />}
@@ -836,6 +844,7 @@ function VenueSection<L extends VenueList, T extends string>({
             data-venue-item={item.id}
             role="group"
             aria-labelledby={`${ids}-${item.id}`}
+            tabIndex={-1}
           >
             <div className="plan-item-head">
               <strong id={`${ids}-${item.id}`}>{item.name}</strong>
@@ -953,6 +962,30 @@ function VenueEditors({
 
 export const PLAN_RULES_ID = "plan-rules";
 
+type PlanItem = NonNullable<PlanIssue["item"]>;
+
+function itemSelector({ list, id }: PlanItem): string {
+  const escaped = CSS.escape(id);
+  return list === "tables"
+    ? `[data-table="${escaped}"]`
+    : `[data-venue="${list}"][data-venue-item="${escaped}"]`;
+}
+
+function focusItem(from: HTMLElement, item: PlanItem): void {
+  const panel = from.closest("details.plan-panel");
+  const list = panel?.querySelector<HTMLDetailsElement>(
+    `details.plan-items[data-list="${item.list}"]`,
+  );
+  if (list && !list.open) list.open = true;
+  let frames = 0;
+  const attempt = (): void => {
+    const target = panel?.querySelector<HTMLElement>(itemSelector(item));
+    if (target) target.focus();
+    else if (frames++ < ITEM_OPENING_FRAMES) requestAnimationFrame(attempt);
+  };
+  attempt();
+}
+
 export type ShowPlacements = (placements: PlanIssue["placements"]) => void;
 type IssueGroup = NonNullable<PlanIssue["group"]>;
 
@@ -1035,6 +1068,7 @@ function IssueRow({
   readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
 }) {
+  const { item } = issue;
   const current = coversExactly(selected, issue.placements);
   const text = (
     <>
@@ -1043,9 +1077,7 @@ function IssueRow({
   );
   return (
     <li data-rule={issue.rule} data-severity={issue.severity}>
-      {issue.placements.length === 0 ? (
-        <span className="plan-issue">{text}</span>
-      ) : (
+      {issue.placements.length > 0 ? (
         <button
           type="button"
           className="plan-issue"
@@ -1053,6 +1085,16 @@ function IssueRow({
           aria-current={current ? "true" : undefined}
           ref={current ? currentRow : undefined}
           onClick={() => onShow(issue.placements)}
+        >
+          {text}
+        </button>
+      ) : item === undefined ? (
+        <span className="plan-issue">{text}</span>
+      ) : (
+        <button
+          type="button"
+          className="plan-issue"
+          onClick={(event) => focusItem(event.currentTarget, item)}
         >
           {text}
         </button>
@@ -1398,7 +1440,7 @@ function PlanChecks({
     hold();
     editor.selectPlacements(placements);
     const selection = editor.snapshot().selection;
-    if (selection) camera.focus(selection.box);
+    if (selection) camera.focus(boxInContext(selection.box));
   };
   return (
     <section className="plan-section" aria-label="Plan issues" id={PLAN_RULES_ID} ref={section}>
