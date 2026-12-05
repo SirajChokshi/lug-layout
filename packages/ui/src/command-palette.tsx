@@ -1,6 +1,7 @@
 import {
   commandActive,
   commandEnabled,
+  isFileCommand,
   isPlayCommand,
   isShellCommand,
   isShowcaseCommand,
@@ -10,6 +11,7 @@ import {
   type CatalogItemView,
   type CommandGroup,
   type EditorSnapshot,
+  type FileCommandId,
   type ICommandPaletteSearch,
   type IEditor,
   type IEditorCamera,
@@ -37,6 +39,7 @@ interface CommandPaletteProps {
   readonly onClose: () => void;
   readonly onShellCommand: (id: ShellCommandId) => void;
   readonly onShowcaseCommand: (id: ShowcaseCommandId) => void;
+  readonly onFileCommand: (id: FileCommandId) => void;
 }
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -56,6 +59,7 @@ const KIND_ICONS: Readonly<Record<CatalogItemView["kind"], IconName>> = {
 };
 
 const GROUP_ICONS: Readonly<Record<CommandGroup, IconName>> = {
+  File: "world",
   Tools: "select",
   Edit: "rotate",
   View: "view-3d",
@@ -193,6 +197,7 @@ export function CommandPalette({
   onClose,
   onShellCommand,
   onShowcaseCommand,
+  onFileCommand,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
@@ -232,6 +237,7 @@ export function CommandPalette({
     }
     onClose();
     if (isShowcaseCommand(id)) onShowcaseCommand(id);
+    else if (isFileCommand(id)) onFileCommand(id);
     else if (isPlayCommand(id)) runPlayAction(play, id);
     else runEditorAction(editor, camera, id, eventTimeMs);
   };

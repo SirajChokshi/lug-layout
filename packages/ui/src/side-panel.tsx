@@ -1,5 +1,5 @@
 import type { IPanelLayout } from "@brr/client";
-import { useEffect, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Icon } from "./icons/icon.tsx";
 import { SIDE_PANEL_ID } from "./skip-links.tsx";
 import { usePanelLayout } from "./use-panel-layout.ts";
@@ -18,22 +18,8 @@ export function SidePanel({
   readonly children: ReactNode;
 }) {
   const { side } = usePanelLayout(panels);
-  const [body, setBody] = useState<HTMLDivElement | null>(null);
   const foldable = compact && drawerOpen === null;
   const open = drawerOpen ?? (!foldable || side !== false);
-  useEffect(() => {
-    if (body === null || !foldable || open) return;
-    const unfoldFromHeading = (event: MouseEvent) => {
-      const heading = event.target instanceof Element ? event.target.closest("summary") : null;
-      const section = heading?.parentElement;
-      if (!(section instanceof HTMLDetailsElement)) return;
-      event.preventDefault();
-      section.open = true;
-      panels.setOpen("side", true);
-    };
-    body.addEventListener("click", unfoldFromHeading, true);
-    return () => body.removeEventListener("click", unfoldFromHeading, true);
-  }, [body, foldable, open, panels]);
   return (
     <aside
       id={SIDE_PANEL_ID}
@@ -61,7 +47,7 @@ export function SidePanel({
           </button>
         </header>
       )}
-      <div id={SIDE_PANEL_BODY_ID} ref={setBody} className="side-panel-body">
+      <div id={SIDE_PANEL_BODY_ID} className="side-panel-body">
         {children}
       </div>
     </aside>

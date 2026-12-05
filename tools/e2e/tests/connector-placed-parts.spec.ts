@@ -99,7 +99,7 @@ test("a Technic pin and a Technic axle from the pinned library, which have no st
     await editor.escape();
   }
   const placed = (await editor.poses()).toSorted(byItem);
-  await expect(page.locator(".world-name")).toHaveAttribute("data-save", "saved");
+  await expect(page.locator(".world-title")).toHaveAttribute("data-save", "saved");
   const reopened = await EditorPage.open(page);
 
   expect(placed.map((pose) => pose.item).toSorted()).toEqual(
@@ -155,7 +155,7 @@ test("a custom Studio .io whose only part is a custom peg, with no stud lattice,
   await page.mouse.click(atHole.sx, atHole.sy);
   await editor.escape();
   const placed = (await editor.poses()).toSorted(byItem);
-  await expect(page.locator(".world-name")).toHaveAttribute("data-save", "saved");
+  await expect(page.locator(".world-title")).toHaveAttribute("data-save", "saved");
   const reopened = await EditorPage.open(page);
 
   expect(placed.map((pose) => pose.item).toSorted()).toEqual(

@@ -68,7 +68,7 @@ test("a hand-made world laying Fx track without allowing third-party parts, or w
   page,
 }) => {
   const editor = await EditorPage.open(page);
-  const error = page.locator("details.world-menu p.error");
+  const error = page.locator('.toast[data-tone="error"] p');
   const root = page.locator(".editor");
   const before = (await root.getAttribute("data-world")) ?? "";
 

@@ -137,16 +137,16 @@ test("a sheet set added while the browser's storage is full says it wasn't saved
   await sheets.locator('[data-action="add-sheet"]').click();
   await sheets.locator('input[name="sheet-name"]').fill(YARD_SHEET);
 
-  const world = page.locator("details.world-menu");
-  await expect(world.locator("p.error")).toHaveText(
+  const error = page.locator('.toast[data-tone="error"] p');
+  await expect(error).toHaveText(
     "saving the print sheets failed: this browser's storage for the site is full. They stay in this tab and are saved with the next change.",
   );
   await expect(page.locator(".editor")).toHaveAttribute("data-save", "failed");
   await expect(page.locator(".editor")).toHaveAttribute("data-unsaved", "1");
   await page.evaluate(() => Reflect.get(window, "freeTheSheetSetStore")());
-  await world.locator(".world-retry").click();
+  await page.locator(".menubar .world-retry").click();
   await editor.saved();
-  await expect(world.locator("p.error")).toHaveCount(0);
+  await expect(error).toHaveCount(0);
   await editor.reload();
 
   expect((await yardSheet(page)).sets).toEqual(["Main plan", "Table plan", YARD_SHEET]);
