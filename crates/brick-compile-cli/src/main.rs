@@ -24,7 +24,7 @@ use brick_compile::ldraw::{parse as parse_ldraw, Header};
 use brick_compile::model::{
     bake_model_with, submodel_index, AuthoredColumns, BakeOptions, ModelInstance, RationalText,
 };
-use brick_compile::pier_course::{pier_course, PierCourse};
+use brick_compile::pier_course::{pier_cap, pier_course, PierCourse};
 use brick_compile::vehicle::{GuideKind, PartFace, Vehicle};
 use brick_compile::voxel::{greedy_mesh, CELL_LDU, CELL_MARGIN_LDU, VOXEL_NOTE};
 use brick_compile::{compile_part, CompileOptions, CompiledPart, Library, Lod, TechnicPrimitives};
@@ -334,7 +334,36 @@ fn compile_entry(
 }
 
 #[derive(Default)]
-struct PierCourses(Vec<(String, PierCourse)>);
+struct PierCourses {
+    courses: Vec<(String, PierCourse)>,
+    caps: Vec<(String, PierCourse)>,
+}
+
+fn pier_course_json((part, course): &(String, PierCourse)) -> Value {
+    json!({
+        "part": part,
+        "plates": course.plates,
+        "columns": course.columns,
+        "rows": course.rows,
+        "centreX": course.centre[0],
+        "centreZ": course.centre[1],
+        "topSixteenths": course.top,
+        "bottomSixteenths": course.bottom,
+    })
+}
+
+fn stacked_pairs(
+    lower: &[(String, PierCourse)],
+    upper: &[(String, PierCourse)],
+) -> Vec<[usize; 2]> {
+    (0..lower.len())
+        .flat_map(|l| {
+            (0..upper.len())
+                .filter(move |&u| upper[u].1.stacks_on(&lower[l].1))
+                .map(move |u| [l, u])
+        })
+        .collect()
+}
 
 impl PierCourses {
     fn note<L: Library, S: Library>(
@@ -349,36 +378,23 @@ impl PierCourses {
         };
         let records = PartRecords::of(extraction(extractor, extractions, path));
         if let Some(course) = pier_course(&records, &part.mesh, &part.studs) {
-            self.0.push((id.to_string(), course));
+            self.courses.push((id.to_string(), course));
+        } else if let Some(cap) =
+            pier_cap(&records, &part.mesh, &part.studs, part.top_surface.as_ref())
+        {
+            self.caps.push((id.to_string(), cap));
         }
         Ok(())
     }
 
     fn json(mut self) -> Value {
-        self.0.sort_by(|(a, _), (b, _)| a.cmp(b));
-        let courses = &self.0;
-        let stacks: Vec<[usize; 2]> = (0..courses.len())
-            .flat_map(|lower| {
-                (0..courses.len())
-                    .filter(move |&upper| courses[upper].1.stacks_on(&courses[lower].1))
-                    .map(move |upper| [lower, upper])
-            })
-            .collect();
+        self.courses.sort_by(|(a, _), (b, _)| a.cmp(b));
+        self.caps.sort_by(|(a, _), (b, _)| a.cmp(b));
         json!({
-            "courses": courses
-                .iter()
-                .map(|(part, course)| json!({
-                    "part": part,
-                    "plates": course.plates,
-                    "columns": course.columns,
-                    "rows": course.rows,
-                    "centreX": course.centre[0],
-                    "centreZ": course.centre[1],
-                    "topSixteenths": course.top,
-                    "bottomSixteenths": course.bottom,
-                }))
-                .collect::<Vec<_>>(),
-            "stacks": stacks,
+            "courses": self.courses.iter().map(pier_course_json).collect::<Vec<_>>(),
+            "stacks": stacked_pairs(&self.courses, &self.courses),
+            "caps": self.caps.iter().map(pier_course_json).collect::<Vec<_>>(),
+            "capStacks": stacked_pairs(&self.courses, &self.caps),
         })
     }
 }

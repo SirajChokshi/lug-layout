@@ -1366,15 +1366,27 @@ export const PierCourse = v.object({
 });
 export type PierCourse = v.InferOutput<typeof PierCourse>;
 
+function indexOf(count: number): (index: number) => boolean {
+  return (index) => index >= 0 && index < count;
+}
+
 export const PierCourses = v.pipe(
   v.object({
     courses: v.array(PierCourse),
     stacks: v.array(v.tuple([Integer, Integer])),
+    caps: v.array(PierCourse),
+    capStacks: v.array(v.tuple([Integer, Integer])),
   }),
   v.check(
-    ({ courses, stacks }) =>
-      stacks.every((pair) => pair.every((course) => course >= 0 && course < courses.length)),
+    ({ courses, stacks }) => stacks.every((pair) => pair.every(indexOf(courses.length))),
     "every stacked pair names two of the pier courses",
+  ),
+  v.check(
+    ({ courses, caps, capStacks }) =>
+      capStacks.every(
+        ([lower, cap]) => indexOf(courses.length)(lower) && indexOf(caps.length)(cap),
+      ),
+    "every capped pair names a pier course and a cap",
   ),
 );
 export type PierCourses = v.InferOutput<typeof PierCourses>;

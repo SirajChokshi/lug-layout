@@ -3,9 +3,12 @@ import type { CrosswalkFile, LibraryPartsFile } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import * as v from "valibot";
 
+const MeasuredPart = v.looseObject({ part: v.string() });
+
 const MeasuredCourses = v.looseObject({
   pierCourses: v.looseObject({
-    courses: v.array(v.looseObject({ part: v.string() })),
+    courses: v.array(MeasuredPart),
+    caps: v.array(MeasuredPart),
   }),
 });
 
@@ -44,12 +47,14 @@ export async function attachPierCourseColors(
     decode(MeasuredCourses, JSON.parse(await readFile(manifestPath, "utf8"))),
     manifestPath,
   );
-  const courses = manifest.pierCourses.courses.map((course) => ({
+  const withColors = (course: v.InferOutput<typeof MeasuredPart>) => ({
     ...course,
     producedColors: produced.get(course.part) ?? NOTHING_PRODUCED,
-  }));
-  await writeFile(
-    manifestPath,
-    `${JSON.stringify({ ...manifest, pierCourses: { ...manifest.pierCourses, courses } }, null, 2)}\n`,
-  );
+  });
+  const pierCourses = {
+    ...manifest.pierCourses,
+    courses: manifest.pierCourses.courses.map(withColors),
+    caps: manifest.pierCourses.caps.map(withColors),
+  };
+  await writeFile(manifestPath, `${JSON.stringify({ ...manifest, pierCourses }, null, 2)}\n`);
 }

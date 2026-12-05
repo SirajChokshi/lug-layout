@@ -14,7 +14,7 @@ function course(part: string) {
   return { part, plates: 1, columns: 2, rows: 4 };
 }
 
-it("gives each pier course the colours its part's Rebrickable element is produced in, in the library's order, through the crosswalk, and none to a part the crosswalk maps to no element", async () => {
+it("gives each pier course and cap the colours its part's Rebrickable element is produced in, in the library's order, through the crosswalk, and none to a part the crosswalk maps to no element", async () => {
   const produced = libraryProducedColors(
     { rebrickable: ["3001", "3020"], colorCount: [2, 3], colors: [72, 15, 71, 72, 0] },
     {
@@ -32,8 +32,10 @@ it("gives each pier course the colours its part's Rebrickable element is produce
     JSON.stringify({
       lod: "standard",
       pierCourses: {
-        courses: [course("ldraw:3001old"), course("ldraw:3020"), course("ldraw:my-custom")],
+        courses: [course("ldraw:3001old"), course("ldraw:my-custom")],
         stacks: [[0, 1]],
+        caps: [course("ldraw:3020")],
+        capStacks: [[0, 0]],
       },
     }),
   );
@@ -45,10 +47,11 @@ it("gives each pier course the colours its part's Rebrickable element is produce
     pierCourses: {
       courses: [
         { ...course("ldraw:3001old"), producedColors: [72, 15] },
-        { ...course("ldraw:3020"), producedColors: [71, 72, 0] },
         { ...course("ldraw:my-custom"), producedColors: [] },
       ],
       stacks: [[0, 1]],
+      caps: [{ ...course("ldraw:3020"), producedColors: [71, 72, 0] }],
+      capStacks: [[0, 0]],
     },
   });
 });

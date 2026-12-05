@@ -41,6 +41,8 @@ function stackingEveryWay(courses: ReadonlyArray<PierCourse>): PierCourses {
     stacks: courses.flatMap((_, lower) =>
       courses.map((__, upper): [number, number] => [lower, upper]),
     ),
+    caps: [],
+    capStacks: [],
   };
 }
 
@@ -138,7 +140,12 @@ describe("pier stacks", () => {
   });
 
   it("stacks only the pairs the bundle lists as stacking", () => {
-    const plateOnBrickOnly: PierCourses = { courses: plain, stacks: [[0, 1]] };
+    const plateOnBrickOnly: PierCourses = {
+      courses: plain,
+      stacks: [[0, 1]],
+      caps: [],
+      capStacks: [],
+    };
     expect(partsAt(plateOnBrickOnly, 4)).toEqual(["brick", "plate"]);
     expect(partsAt(plateOnBrickOnly, 5)).toBeUndefined();
   });
