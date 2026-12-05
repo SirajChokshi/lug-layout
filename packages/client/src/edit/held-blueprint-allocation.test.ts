@@ -1,16 +1,13 @@
+import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { zeta16, zeta16ToStuds } from "@brr/math";
 import { afterEach, expect, it, vi } from "vitest";
-import { startAimedEditor, type AimedBackend, type Ground } from "./aimed-editor.test-support.ts";
+import { startAimedEditor, type AimedBackend } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
-import type { Editor } from "./editor.ts";
-import {
-  quietWindows,
-  windowsBeyondEmpty,
-  type HeapWindow,
-  type StrictWindows,
-} from "./heap-windows.test-support.ts";
+import { Editor } from "./editor.ts";
 import type { TrackBlueprint } from "./track-drawing.ts";
 import { TrackEditSession, blueprintId } from "./track-edit-session.ts";
+
+type Ground = readonly [number, number];
 
 const NINE_VOLT = "ldraw:74746";
 const STUD = 20;
@@ -22,8 +19,21 @@ const FREE_SWEEP_STUDS = 10;
 const CROSSOVER_SWEEP_STUDS = 160;
 const CROSSOVER_SWEEP_STEP_STUDS = 4;
 const MIN_SNAPS = 2;
-const SNAP_WINDOWS: StrictWindows = { warmupCalls: 60_000, windows: 30, windowCalls: 1_000 };
+const WINDOW_CALLS = 1_000;
+const WARM_WINDOWS = 60;
+const WINDOWS = 30;
+const QUIET_WINDOWS: ReadonlyArray<HeapAllocation> = Array.from({ length: WINDOWS }, () => ({
+  young: 0,
+  old: 0,
+  collections: 0,
+}));
 const CC_BY_4 = "Licensed under CC BY 4.0 : see CAreadme.txt";
+
+async function concreteEditor(): Promise<{ editor: Editor; backend: AimedBackend }> {
+  const { editor, backend } = await startAimedEditor();
+  if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
+  return { editor, backend };
+}
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -51,14 +61,14 @@ function usersTable(name: string): Uint8Array {
 }
 
 async function onUsersTable() {
-  const { editor, backend } = await startAimedEditor();
+  const { editor, backend } = await concreteEditor();
   const name = "my-big-table.ldr";
   expect(await editor.importModelFile({ name, bytes: usersTable(name) })).toBe(true);
   await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
   const item = editor.snapshot().modelImport?.item;
   if (!item) throw new Error(`${name} didn't import`);
   await chosen(editor, item);
-  backend.aim([0, 0]);
+  backend.aim(0, 0);
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
   await vi.waitFor(() => {
@@ -75,7 +85,7 @@ async function onUsersTable() {
 
 function lay(editor: Editor, backend: AimedBackend, blueprint: TrackBlueprint, at: Ground): void {
   editor.chooseItem(blueprintId(blueprint, NINE_VOLT));
-  backend.aim(at);
+  backend.aim(...at);
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
 }
@@ -117,7 +127,7 @@ function sampled(
 ): ReadonlyArray<HeldSample> {
   const samples: HeldSample[] = [];
   for (const at of points) {
-    backend.aim(at);
+    backend.aim(...at);
     editor.pointerMove(0, 0);
     const sample = checkedPastTheCursor(session, wanted);
     if (sample && !samples.some((known) => known.snap.placement === sample.snap.placement)) {
@@ -144,16 +154,19 @@ function innerAndOuterSides(editor: Editor): { readonly inner: Ground; readonly 
 function windowsPerSnapChange(
   session: TrackEditSession,
   samples: ReadonlyArray<HeldSample>,
-): ReadonlyArray<HeapWindow> {
+): ReadonlyArray<HeapAllocation> {
   const track = session["trackWorld"].drawing();
   if (!track) throw new Error("there is no track drawing");
   let next = 0;
-  return windowsBeyondEmpty(() => {
-    const sample = samples[next];
-    if (!sample) throw new Error("no sample to check");
-    next = next + 1 === samples.length ? 0 : next + 1;
-    session["sitsOnLaid"](track, sample.held, sample.snap, sample.aim);
-  }, SNAP_WINDOWS);
+  return allocationWindows(
+    () => {
+      const sample = samples[next];
+      if (!sample) throw new Error("no sample to check");
+      next = next + 1 === samples.length ? 0 : next + 1;
+      session["sitsOnLaid"](track, sample.held, sample.snap, sample.aim);
+    },
+    { windowCalls: WINDOW_CALLS, warmWindows: WARM_WINDOWS, windows: WINDOWS },
+  );
 }
 
 function verdicts(session: TrackEditSession, samples: ReadonlyArray<HeldSample>): boolean[] {
@@ -197,7 +210,7 @@ it("checks a double oval just laid on a user's own table against what it laid wi
     snaps: samples.length >= MIN_SNAPS,
     onLaid: verdicts(session, samples),
     windows,
-  }).toEqual({ snaps: true, onLaid: [true], windows: quietWindows(SNAP_WINDOWS) });
+  }).toEqual({ snaps: true, onLaid: [true], windows: QUIET_WINDOWS });
 }, 240_000);
 
 it("checks a crossover dropped beside a crossover just laid into a user's double oval against what it laid without allocating, with inlining off, across the drops it snaps to", async () => {
@@ -210,7 +223,7 @@ it("checks a crossover dropped beside a crossover just laid into a user's double
     snaps: samples.length >= MIN_SNAPS,
     onLaid: verdicts(session, samples),
     windows,
-  }).toEqual({ snaps: true, onLaid: [true], windows: quietWindows(SNAP_WINDOWS) });
+  }).toEqual({ snaps: true, onLaid: [true], windows: QUIET_WINDOWS });
 }, 240_000);
 
 it("finds a crossover held free over a user's double oval blocked by the oval, not by the crossover just laid, without allocating, with inlining off, across the snaps it moves through", async () => {
@@ -223,5 +236,5 @@ it("finds a crossover held free over a user's double oval blocked by the oval, n
     snaps: samples.length >= MIN_SNAPS,
     onLaid: verdicts(session, samples),
     windows,
-  }).toEqual({ snaps: true, onLaid: [false], windows: quietWindows(SNAP_WINDOWS) });
+  }).toEqual({ snaps: true, onLaid: [false], windows: QUIET_WINDOWS });
 }, 240_000);

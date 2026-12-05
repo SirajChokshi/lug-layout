@@ -327,6 +327,7 @@ export {
   SIM_CLIENT,
   TRACK_SCENE,
   TRAIN_PLAY,
+  SWITCH_ROUTES,
   PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
   SHEET_SETS,
@@ -340,6 +341,11 @@ export {
   STARTER_WORLDS,
 } from "./tokens.ts";
 export { playing } from "./play/train-play.ts";
+export type {
+  ISwitchRoutes,
+  SwitchRouteLegView,
+  SwitchRoutesView,
+} from "./trains/switch-routes.ts";
 export type {
   IShowcase,
   PictureScale,
@@ -356,6 +362,7 @@ export type {
   PlaySwitchView,
   PlayTrainView,
 } from "./play/train-play.ts";
+export { followTrain, followUntilFramed } from "./play/follow-camera.ts";
 export type {
   IStarterWorlds,
   StarterShelfStatus,
@@ -526,7 +533,7 @@ export {
 export type {
   CameraSnapshot,
   IEditorCamera,
-  ScrollGesture,
+  ScrollChoice,
   ViewMode,
   WheelInput,
 } from "./camera/editor-camera.ts";
