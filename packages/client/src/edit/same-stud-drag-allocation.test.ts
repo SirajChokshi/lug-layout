@@ -333,4 +333,4 @@ it("a drag of my own module across a field of plates, its plates lifted, allocat
     pose: { x: 0, z: 0, yPlates: 0, rot: 0 },
     lifts: 4,
   });
-}, 240_000);
+}, 120_000);
