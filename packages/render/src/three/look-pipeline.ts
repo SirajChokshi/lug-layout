@@ -103,10 +103,6 @@ function isOverlay(gbuffer: GBuffer, uv: Node<"vec2">): Node<"bool"> {
   return covered.and(gbuffer.id.sample(uv).x.lessThan(NOT_A_PART + 0.5));
 }
 
-export function drawsGBuffer(look: LookSettings): boolean {
-  return look.gtao || look.outlines || look.bevel;
-}
-
 function flag(condition: Node<"bool">): Node<"float"> {
   return select(condition, float(1), float(0));
 }
@@ -135,7 +131,8 @@ export class LookPipeline {
       : pass(scene, camera, SINGLE_SAMPLE);
     let color: Node<"vec4"> = scenePass;
     let overlay: Node<"bool"> | undefined;
-    if (drawsGBuffer(look)) {
+    const needsGBuffer = look.gtao || look.outlines || look.bevel;
+    if (needsGBuffer) {
       const edgeId = uniform(0).onObjectUpdate(({ object }) =>
         object === null ? NOT_A_PART : edgeIdOf(object),
       );

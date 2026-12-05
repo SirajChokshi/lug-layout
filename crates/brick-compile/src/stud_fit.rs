@@ -1,10 +1,16 @@
 use std::collections::HashSet;
 
 use crate::connect::{FaceSection, Mate, ShapeError, SnapShape, CAP_ROOT, ROUND};
-use crate::cover::StudShape;
 use crate::lattice::{downward, AxisPose, LatticeInstance, LatticeReceptor};
 use brick_math::affine::Vec3;
 use brick_math::identify::sixteenths;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StudShape {
+    pub height: f64,
+    pub radius: f64,
+    pub inscribed_radius: f64,
+}
 
 const SEATED_OFFSET_SIXTEENTHS: i32 = 0;
 const ROOTED_ON_THE_FLOOR: u8 = CAP_ROOT;

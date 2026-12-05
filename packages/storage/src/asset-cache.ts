@@ -1,9 +1,11 @@
 import { inject, injectable } from "inversify";
 import { openDatabase, requestResult, transactionDone, type StoreSpec } from "./indexed-db.ts";
-import { ASSET_CACHE_BUDGET, INDEXED_DB } from "./tokens.ts";
+import type { StorageEstimator } from "./storage-estimate.ts";
+import { ASSET_CACHE_BUDGET, INDEXED_DB, STORAGE_ESTIMATE } from "./tokens.ts";
 
 const ASSET_CACHE_DATABASE = "brr-assets";
 export const DEFAULT_ASSET_CACHE_BUDGET_BYTES = 256 * 1024 * 1024;
+const QUOTA_SHARE = 0.1;
 const TOUCH_FLUSH_MS = 2000;
 const BYTES_STORE = "bytes";
 const ENTRY_STORE = "entries";
@@ -88,12 +90,14 @@ function evictOldest(
 @injectable()
 export class IndexedDbAssetCache implements IAssetCache {
   private connection: Promise<IDBDatabase | null> | undefined;
+  private quotaBudget: Promise<number> | undefined;
   private readonly touched = new Set<string>();
   private flushTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     @inject(INDEXED_DB) private readonly factory: IDBFactory,
     @inject(ASSET_CACHE_BUDGET) private readonly budget: number,
+    @inject(STORAGE_ESTIMATE) private readonly storage: StorageEstimator | null,
   ) {}
 
   async get(key: string): Promise<Uint8Array<ArrayBuffer> | undefined> {
@@ -106,11 +110,27 @@ export class IndexedDbAssetCache implements IAssetCache {
   }
 
   async put(key: string, bytes: Uint8Array): Promise<void> {
-    if (bytes.byteLength > this.budget) return;
     const stored = bytes.slice().buffer;
+    const budget = await this.cacheBudget();
+    if (stored.byteLength > budget) return;
     const db = await this.database();
     if (db === null) return;
-    await this.store(db, key, stored).catch(() => undefined);
+    await this.store(db, key, stored, budget).catch(() => undefined);
+  }
+
+  private cacheBudget(): Promise<number> {
+    this.quotaBudget ??= this.budgetWithinQuota();
+    return this.quotaBudget;
+  }
+
+  private async budgetWithinQuota(): Promise<number> {
+    const quota = await this.storage?.estimate().then(
+      (estimate) => estimate.quota,
+      () => undefined,
+    );
+    return quota === undefined
+      ? this.budget
+      : Math.min(this.budget, Math.floor(quota * QUOTA_SHARE));
   }
 
   async clear(): Promise<void> {
@@ -128,9 +148,14 @@ export class IndexedDbAssetCache implements IAssetCache {
     return requestResult(db.transaction(BYTES_STORE).objectStore(BYTES_STORE).get(key));
   }
 
-  private async store(db: IDBDatabase, key: string, stored: ArrayBuffer): Promise<void> {
+  private async store(
+    db: IDBDatabase,
+    key: string,
+    stored: ArrayBuffer,
+    budget: number,
+  ): Promise<void> {
     const transaction = db.transaction([BYTES_STORE, ENTRY_STORE, LEDGER_STORE], "readwrite");
-    await Promise.all([this.write(transaction, key, stored), transactionDone(transaction)]);
+    await Promise.all([this.write(transaction, key, stored, budget), transactionDone(transaction)]);
   }
 
   private database(): Promise<IDBDatabase | null> {
@@ -151,6 +176,7 @@ export class IndexedDbAssetCache implements IAssetCache {
     transaction: IDBTransaction,
     key: string,
     stored: ArrayBuffer,
+    budget: number,
   ): Promise<void> {
     const bytes = transaction.objectStore(BYTES_STORE);
     const entries = transaction.objectStore(ENTRY_STORE);
@@ -163,8 +189,7 @@ export class IndexedDbAssetCache implements IAssetCache {
     bytes.put(stored, key);
     entries.put({ key, bytes: stored.byteLength, usedAt: clock } satisfies AssetEntry);
     const total = ledger.total + stored.byteLength - (assetEntry(previous)?.bytes ?? 0);
-    const kept =
-      total > this.budget ? await evictOldest(bytes, entries, total, this.budget) : total;
+    const kept = total > budget ? await evictOldest(bytes, entries, total, budget) : total;
     ledgers.put({ total: kept, clock } satisfies Ledger, LEDGER_KEY);
   }
 
