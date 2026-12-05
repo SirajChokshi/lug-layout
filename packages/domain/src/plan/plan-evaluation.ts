@@ -53,12 +53,7 @@ import {
   type SeamTally,
 } from "./seam-meetings.ts";
 import { trackIssue, TrackIssueRows } from "./track-issue-rows.ts";
-import {
-  pointInRoom,
-  unloadedInRoom,
-  unloadedIssue,
-  type UnloadedPoint,
-} from "./unloaded-placements.ts";
+import { pointInRoom, unloadedIssuesInRoom, type UnloadedPoint } from "./unloaded-placements.ts";
 import type { TrackOutline } from "./track-outline.ts";
 
 type RunOf = (row: number) => ReadonlyArray<TrackOutline> | null;
@@ -199,9 +194,7 @@ class RegionState {
       this.rowIssuesCtx = this.ctx;
     }
     const issues = [...this.ctx.footprintIssues];
-    for (const point of unloadedInRoom(this.ctx.room, unloaded)) {
-      issues.push(unloadedIssue(point));
-    }
+    unloadedIssuesInRoom(this.ctx.room, unloaded, issues);
     bomMappingIssues(this.unmappedRebrickable, this.unmappedBrickLink, issues);
     this.staleSeamRows.clear();
     this.seamIssues.length = 0;
