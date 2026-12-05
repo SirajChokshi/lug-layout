@@ -724,20 +724,28 @@ export class WorldSession implements IWorldSession {
   }
 
   pollCamera(): void {
-    if (this.camera.matchesView(this.lastView)) return;
+    if (this.camera.matchesView(this.lastView)) {
+      if (this.cameraSaveTimer !== null && this.camera.isHeld()) this.postponeCameraSave();
+      return;
+    }
     this.camera.copyView(this.lastView);
     if (this.current !== null) this.cameraMoved();
   }
 
+  private postponeCameraSave(): void {
+    this.cameraSaveDueMs = performance.now() + CAMERA_SAVE_DELAY_MS;
+  }
+
   private cameraMoved(): void {
     this.cameraDirty = true;
-    this.cameraSaveDueMs = performance.now() + CAMERA_SAVE_DELAY_MS;
+    this.postponeCameraSave();
     if (this.cameraSaveTimer === null) {
       this.cameraSaveTimer = setTimeout(this.saveSettledCamera, CAMERA_SAVE_DELAY_MS);
     }
   }
 
   private readonly saveSettledCamera = (): void => {
+    if (this.camera.isHeld()) this.postponeCameraSave();
     const remainingMs = this.cameraSaveDueMs - performance.now();
     if (remainingMs > 0) {
       this.cameraSaveTimer = setTimeout(this.saveSettledCamera, remainingMs);
