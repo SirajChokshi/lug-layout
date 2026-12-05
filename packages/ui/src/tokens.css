@@ -82,6 +82,10 @@
   --tool-play: var(--ref-amber-600);
   --tool-warn: var(--ref-red-600);
 
+  --route-set: var(--ref-blue-600);
+  --route-closed: var(--ref-gray-600);
+  --route-halo: var(--ref-gray-0);
+
   --icon-ink: var(--ref-gray-800);
   --icon-tone: var(--ref-gray-400);
   --icon-paper: var(--ref-gray-0);

@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::Path;
 
-use brick_compile::flatten::Library;
 use brick_compile::ldraw::normalize_reference;
+use brick_compile::library::Library;
 use serde_json::Value;
 
 use crate::errata::{parse_omr_errata, OmrErratum};
