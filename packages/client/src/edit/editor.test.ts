@@ -18560,6 +18560,68 @@ it("keeps a world's stored print sheet sets when a sheet set edit is tried befor
   );
 }, 120_000);
 
+const PLAN_SHEETS = ["Station sheet", "Yard sheet", "Depot sheet"];
+
+function lastSheetOfEachPlan(
+  plans: IPlanService,
+  sheetSets: { sets(planId: string): ReadonlyArray<{ readonly name: string }> },
+) {
+  return plans.plans().map((plan) => sheetSets.sets(plan.id).at(-1)?.name ?? null);
+}
+
+it("puts a world's stored print sheet sets on their own plans when a plan is removed while they load, and undo brings the removed plan's sets back", async () => {
+  const origin = new IDBFactory();
+  const first = await storingEditor(origin);
+  const cottage = await importUserFile(
+    first.editor,
+    "my-cottage.ldr",
+    new TextEncoder().encode(MY_COTTAGE),
+  );
+  await placer(first.editor, first.backend)(cottage, 0, 0);
+  first.editor.chooseItem(null);
+  const firstPlans = first.container.get(PLAN_SERVICE);
+  const firstSets = first.container.get(SHEET_SETS);
+  const planIds = PLAN_SHEETS.map((name, i) => {
+    firstPlans.activatePlan(null);
+    const { planId } = firstPlans.drawTable({
+      minX: -640 + i * 1920,
+      minZ: -640,
+      maxX: 640 + i * 1920,
+      maxZ: 640,
+    });
+    const added = firstSets.add(planId);
+    firstSets.update(planId, added.id, { name });
+    return planId;
+  });
+  await vi.waitFor(() =>
+    expect(first.container.get(WORLD_SESSION).view().unsavedEdits).toBe(false),
+  );
+
+  const read = new HeldRead();
+  const second = await heldSheetSetReads(origin, read.landed);
+  const secondPlans = second.container.get(PLAN_SERVICE);
+  const secondSets = second.container.get(SHEET_SETS);
+  const secondSession = second.container.get(WORLD_SESSION);
+  secondPlans.removePlan(planIds[1] ?? "");
+  read.land();
+  await vi.waitFor(() => expect(secondSets.loading()).toBe(false));
+  const afterTheLoad = lastSheetOfEachPlan(secondPlans, secondSets);
+  second.editor.undo(0);
+  const afterUndo = lastSheetOfEachPlan(secondPlans, secondSets);
+  await vi.waitFor(() => expect(secondSession.view().unsavedEdits).toBe(false));
+  const third = await storingEditor(origin);
+  const thirdSets = third.container.get(SHEET_SETS);
+  await vi.waitFor(() => expect(thirdSets.loading()).toBe(false));
+  const reopened = lastSheetOfEachPlan(third.container.get(PLAN_SERVICE), thirdSets);
+
+  expect({ planIds, afterTheLoad, afterUndo, reopened }).toEqual({
+    planIds: ["plan-0", "plan-1", "plan-2"],
+    afterTheLoad: ["Station sheet", "Depot sheet"],
+    afterUndo: PLAN_SHEETS,
+    reopened: PLAN_SHEETS,
+  });
+}, 120_000);
+
 it("re-plans a track drag in flight against the new obstacles when a seat-level import's studs land, and shows it before the pointer moves again", async () => {
   const importer = new GatedModelImporter();
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) =>

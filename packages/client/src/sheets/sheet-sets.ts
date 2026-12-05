@@ -224,6 +224,7 @@ export class SheetSets implements ISheetSets {
   private readonly listeners = new Set<() => void>();
   private store: SheetSetStore | null = null;
   private unread: SheetSetStore | null = null;
+  private renamedWhileUnread: PlanRenames[] = [];
   private serial = 0;
   private revision = 0;
 
@@ -231,17 +232,27 @@ export class SheetSets implements ISheetSets {
     plans.onRenamed((renames) => this.follow(renames));
   }
 
-  private follow({ renamed, dropped, returned, opened }: PlanRenames): void {
-    if (opened) {
+  private follow(renames: PlanRenames): void {
+    if (renames.opened) {
       this.store = null;
       this.unread = null;
+      this.renamedWhileUnread = [];
       this.byPlan.clear();
       this.ofDroppedPlan = new WeakMap();
       this.told();
       return;
     }
+    if (this.unread !== null) this.renamedWhileUnread.push(renames);
+    this.byPlan = this.followed(this.byPlan, renames);
+    this.changed();
+  }
+
+  private followed(
+    byPlan: ReadonlyMap<string, ReadonlyArray<SheetSet>>,
+    { renamed, dropped, returned }: PlanRenames,
+  ): Map<string, ReadonlyArray<SheetSet>> {
     const moved = new Map<string, ReadonlyArray<SheetSet>>();
-    for (const [planId, sets] of this.byPlan) {
+    for (const [planId, sets] of byPlan) {
       const left = dropped.get(planId);
       if (left) this.ofDroppedPlan.set(left, sets);
       else moved.set(renamed.get(planId) ?? planId, sets);
@@ -250,13 +261,13 @@ export class SheetSets implements ISheetSets {
       const sets = this.ofDroppedPlan.get(region);
       if (sets) moved.set(planId, sets);
     }
-    this.byPlan = moved;
-    this.changed();
+    return moved;
   }
 
   showWorld(store: SheetSetStore | null): void {
     this.store = store;
     this.unread = store;
+    this.renamedWhileUnread = [];
     if (!store) return;
     this.told();
     store.load().then(
@@ -272,9 +283,19 @@ export class SheetSets implements ISheetSets {
   private landed(store: SheetSetStore, record: unknown): void {
     if (this.unread !== store) return;
     this.unread = null;
-    const stored = this.storedPlans(record);
-    if (stored.size > 0) this.byPlan = stored;
-    this.told();
+    const renames = this.renamedWhileUnread;
+    this.renamedWhileUnread = [];
+    const stored = renames.reduce(
+      (plans, rename) => this.followed(plans, rename),
+      this.storedPlans(record),
+    );
+    if (stored.size === 0) {
+      this.told();
+      return;
+    }
+    this.byPlan = stored;
+    if (renames.length > 0) this.changed();
+    else this.told();
   }
 
   private refuseWhileLoading(): void {
