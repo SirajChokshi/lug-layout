@@ -158,6 +158,9 @@ class HeadlessBackend implements ISceneBackend {
   rayThrough(_ndcX: number, _ndcY: number, out: Float64Array): void {
     out.set([this.aimX, RAY_HEIGHT_LDU, this.aimZ, 0, -1, 0]);
   }
+  rayThroughNdc(_ndc: Float64Array, out: Float64Array): void {
+    this.rayThrough(0, 0, out);
+  }
   setVehicle(vehicle: number, model: ChunkInstances): void {
     this.vehicles.set(vehicle, { model, posed: false, yaw: 0, pitch: 0, roll: 0 });
   }
@@ -463,8 +466,8 @@ afterEach(() => {
 });
 
 function unloadedWarning(editor: IEditor): string | null {
-  const { unloaded } = editor.snapshot();
-  return unloaded === null ? null : reasonText(unloaded);
+  const { unloadedParts } = editor.snapshot();
+  return unloadedParts === null ? null : reasonText(unloadedParts);
 }
 
 it("offers the shelf's starters on a fresh profile and opens one as a new world holding exactly the exported world, a synthetic brick model, drawn track and a train standing on it included", async () => {

@@ -89,11 +89,34 @@ function tallied(entries: ReadonlyArray<string>): string {
     .join(", ");
 }
 
-function unloadedText({ subjects, count }: Reason): string {
-  const entries = partsInColours(subjects);
-  const placements = count ?? entries.length;
-  const kept = placements === 1 ? "It's kept" : "They're kept";
-  return `${counted(placements, "placement", "placements")} couldn't be loaded: ${tallied(entries)}. ${kept} in the world file but not drawn or counted.`;
+function unloadedSentence(
+  entries: ReadonlyArray<string>,
+  one: string,
+  many: string,
+): string | null {
+  if (entries.length === 0) return null;
+  const kept = entries.length === 1 ? "It's kept" : "They're kept";
+  return `${counted(entries.length, one, many)} couldn't be loaded: ${tallied(entries)}. ${kept} in the world file but not drawn or counted.`;
+}
+
+function namesOfKind(subjects: ReadonlyArray<Subject>, kind: string): ReadonlyArray<string> {
+  return subjects
+    .filter((subject) => subject.kind === kind)
+    .map((subject) => subject.name ?? subject.id);
+}
+
+function unloadedText({ subjects }: Reason): string {
+  const placed = subjects.filter(
+    (subject) => subject.kind === SUBJECT.part || subject.kind === SUBJECT.colour,
+  );
+  const sentences = [
+    unloadedSentence(partsInColours(placed), "placement", "placements"),
+    unloadedSentence(namesOfKind(subjects, SUBJECT.trackPiece), "track piece", "track pieces"),
+    unloadedSentence(namesOfKind(subjects, SUBJECT.train), "train", "trains"),
+  ].filter((sentence) => sentence !== null);
+  return sentences.length === 0
+    ? "some placements couldn't be loaded; they're kept in the world file"
+    : sentences.join(" ");
 }
 
 function movedText(subjects: ReadonlyArray<Subject>): string {
@@ -102,14 +125,12 @@ function movedText(subjects: ReadonlyArray<Subject>): string {
     const older = subjects[at];
     const part = subjects[at + 1];
     if (older?.kind !== SUBJECT.oldPart || part?.kind !== SUBJECT.part) continue;
-    moves.push(
-      `${older.name ?? older.id} is now ${part.name ?? part.id} (moved in the LDraw library)`,
-    );
+    moves.push(`${older.name ?? older.id} is now ${part.name ?? part.id}`);
     at++;
   }
   return moves.length === 0
     ? "some of its parts have moved in the LDraw library"
-    : moves.join("; ");
+    : `Updated from older part numbers (${moves.join(", ")}).`;
 }
 
 function isAre(subjects: ReadonlyArray<Subject>): string {
@@ -155,6 +176,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.editorLoading]: "the editor is still loading",
   [REASON.readOnly]: "this world is open in another tab, so this tab can only look",
   [REASON.playing]: "leave Play first (Shift+P)",
+  [REASON.showcasing]: "leave the showcase view first (Esc)",
   [REASON.notPlaying]: "Play isn't running: press Shift+P to start it",
   [REASON.derailed]: "the train is off the rails: press E to put it back",
   [REASON.notDerailed]: "every train is on the rails",
