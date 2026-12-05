@@ -143,7 +143,7 @@ describe("SheetTiler", () => {
     }
   });
 
-  it("puts registration marks at the quarter points of every shared edge and at every four-page corner and nowhere else, on the seams where both neighbours print them whole, at least two on every shared edge", () => {
+  it("puts one registration mark at each quarter point of every shared edge and at every four-page corner and nowhere else, on the seams where both neighbours print them whole, at least two on every shared edge", () => {
     for (const { extent, window, overlapMm } of CASES) {
       const grid = tiler.tile(extent, window, overlapMm);
       const reach = overlapMm * REACH;
@@ -197,6 +197,7 @@ describe("SheetTiler", () => {
         edgeMarksMissing: edgeMarks.filter((mark) => !indexed(placed, mark)),
         cornerMarksMissing: cornerMarks.filter((mark) => !indexed(placed, mark)),
         marksAtNeitherPlace: marks.filter((mark) => !indexed(expected, mark)),
+        markCount: marks.length,
       }).toEqual({
         offTheSeams: [],
         wholeOnFewerThanTwoPages: [],
@@ -204,6 +205,7 @@ describe("SheetTiler", () => {
         edgeMarksMissing: [],
         cornerMarksMissing: [],
         marksAtNeitherPlace: [],
+        markCount: edgeMarks.length + cornerMarks.length,
       });
     }
   });
