@@ -77,6 +77,31 @@ impl MateClassTable {
         (first.min(last), first.max(last))
     }
 
+    pub fn ranges_of(&self, pair: usize) -> Range<usize> {
+        self.pair_range_start[pair] as usize..self.pair_range_start[pair + 1] as usize
+    }
+
+    pub fn range_low(&self, range: usize) -> i32 {
+        self.range_low[range]
+    }
+
+    pub fn range_high(&self, range: usize) -> i32 {
+        self.range_high[range]
+    }
+
+    pub fn reach(&self, pair: usize) -> (i32, i32) {
+        let ranges = self.ranges_of(pair);
+        (
+            self.range_low[ranges.start],
+            self.range_high[ranges.end - 1],
+        )
+    }
+
+    pub fn first_range_reaching(&self, pair: usize, offset: i32) -> usize {
+        let ranges = self.ranges_of(pair);
+        ranges.start + self.range_high[ranges.clone()].partition_point(|&reach| reach < offset)
+    }
+
     pub fn engages(&self, pair: usize, offset: i32) -> bool {
         let ranges = self.pair_range_start[pair] as usize..self.pair_range_start[pair + 1] as usize;
         let high = &self.range_high[ranges.clone()];
