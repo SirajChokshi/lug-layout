@@ -1244,6 +1244,7 @@ button.plan-issue:hover {
 
 .scale-bar {
   position: fixed;
+  z-index: var(--layer-hud);
   top: calc(var(--chrome-top) + var(--panel-gap));
   right: var(--centre-right);
   box-sizing: border-box;
@@ -1472,15 +1473,15 @@ button.plan-issue:hover {
     .chrome,
     .library,
     .side-panel,
-    .tool-hud,
     .canvas-key,
     .placement-chip,
     .toasts,
-    .scale-bar,
     .scene-labels,
     .switch-levers,
     .note-texts
-  ) {
+  ),
+.editor[data-showcase="on"] > main > .scale-bar,
+.editor[data-showcase="on"] > section > .tool-hud {
   display: none;
 }
 
@@ -1498,10 +1499,6 @@ button.plan-issue:hover {
   background: var(--surface-panel-solid);
   box-shadow: var(--elevation-2);
   font-size: var(--text-small);
-}
-
-.showcase-bar[hidden] {
-  display: none;
 }
 
 .showcase-bar button {
