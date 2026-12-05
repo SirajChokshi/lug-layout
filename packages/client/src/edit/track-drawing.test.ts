@@ -13,6 +13,9 @@ import {
   LayerTable,
   PlanDelta,
   NO_STUD,
+  TRACK_OPEN_END,
+  TRACK_SIDING_END,
+  TRACK_UNJOINED_ENDS,
   TrackGraph,
   WORLD_TRACK_FRAME,
   World,
@@ -3934,6 +3937,51 @@ it("shows the stroke unjoined while the layout module searches for its closure, 
   expect(outcome.goal).not.toBeNull();
   expect(released.endDrag()).toEqual(outcome);
   expect(framed.endDrag()).toEqual(outcome);
+});
+
+it("writes ends that meet at one point without joining as one unjoined-ends row each, never as open-end rows at that point, for three ends crowding a point and two ends facing the same way", async () => {
+  const bundle = await container
+    .get(PART_BUNDLE_LOADER)
+    .load("standard", (part) => part.role === "track");
+  const crowd = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const straight = crowd.pieceParts().find((part) => part.piece.id === "ldraw:74746");
+  if (!straight) throw new Error("the 9V straight is not placeable");
+  layPiece(crowd, straight.catalogIndex, latticePose(0, 0));
+  const east = crowd.openEnds().find((end) => end.xLdu > 0);
+  if (!east) throw new Error("the straight has no east end");
+  const next = crowd.snapArrangement(
+    crowd.arrangementOfPiece(straight.catalogIndex),
+    0,
+    east.xLdu,
+    east.zLdu,
+    0,
+    0,
+    0,
+  );
+  layPiece(crowd, straight.catalogIndex, next.placement);
+  layPiece(crowd, straight.catalogIndex, next.placement);
+  const delta = new PlanDelta();
+  crowd.writeIssues(delta);
+  const rows = delta.trackIssues;
+  const listed = Array.from({ length: rows.count }, (_, issue) => ({
+    kind: rows.kind[issue],
+    x: rows.x[issue],
+    z: rows.z[issue],
+    quantity: rows.quantity[issue],
+  }));
+  const unjoinedRows = listed.filter((row) => row.kind === TRACK_UNJOINED_ENDS);
+  const endRows = listed.filter(
+    (row) => row.kind === TRACK_OPEN_END || row.kind === TRACK_SIDING_END,
+  );
+
+  expect({
+    pieces: crowd.pieceCount,
+    unjoined: unjoinedRows.map((row) => row.quantity).toSorted(),
+    endRowsAtUnjoinedPoints: endRows.filter((row) =>
+      unjoinedRows.some((point) => point.x === row.x && point.z === row.z),
+    ).length,
+    endRows: endRows.length,
+  }).toEqual({ pieces: 3, unjoined: [2, 3], endRowsAtUnjoinedPoints: 0, endRows: 1 });
 });
 
 it("drops the layout module's pending closure job with a cancelled drag, so later frames ask the module nothing and the module refuses the job's handle", async () => {
