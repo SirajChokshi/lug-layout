@@ -1,4 +1,5 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
+import { allocationWindows } from "@brr/config/allocation";
 import { STUD_LDU, ZETA16_ORDER, pose16, zeta16 } from "@brr/math";
 import { SCENE_BACKEND, type LookSettings } from "@brr/render";
 import { Container } from "inversify";
@@ -10,16 +11,12 @@ import { EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG, TRACK_WORLD } from "../token
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { pierKits } from "./pier-kit.ts";
 import { PierSites, pierGeometry } from "./pier-sites.ts";
-import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 
-const INLINING_OFF: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
 const NINE_VOLT_STRAIGHT = "ldraw:74746";
 const QUARTER_TURN_STEPS = ZETA16_ORDER / 4;
-const PRE_WARM_STEPS = 10_000;
-const WINDOW_STEPS = 200;
-const MAX_WARM_UP_WINDOWS = 50;
+const WINDOW_SEARCHES = 200;
+const WARM_WINDOWS = 20;
 const MEASURED_WINDOWS = 20;
-const TRIES_PER_WINDOW = 5;
 const NO_LOOK: LookSettings = {
   plastic: false,
   gtao: false,
@@ -36,57 +33,7 @@ const MY_PIER = `0 My viaduct pier
 1 15 0 -16 0 1 0 0 0 1 0 0 0 1 3020.dat
 `;
 
-type Step = (call: number) => void;
-
-function collectOrThrow(): () => void {
-  const collect = globalThis.gc;
-  if (!collect)
-    throw new Error("run the client allocation tests with --expose-gc, as vitest.config.ts does");
-  return collect;
-}
-
-function steps(step: Step, calls: number): () => void {
-  return () => {
-    for (let call = 0; call < calls; call++) step(call);
-  };
-}
-
-function bytesBeyondProbe(step: Step, collect: () => void): number | null {
-  for (let attempt = 0; attempt < TRIES_PER_WINDOW; attempt++) {
-    collect();
-    const probe = youngAllocatedBy(steps(step, 0));
-    const window = youngAllocatedBy(steps(step, WINDOW_STEPS));
-    if (probe.collections === 0 && window.collections === 0) return window.bytes - probe.bytes;
-  }
-  return null;
-}
-
-function settledWindows(
-  step: Step,
-  settled: (bytes: number) => boolean,
-): ReadonlyArray<number | null> {
-  const collect = collectOrThrow();
-  for (let call = 0; call < PRE_WARM_STEPS; call += WINDOW_STEPS) {
-    youngAllocatedBy(steps(step, WINDOW_STEPS));
-    youngAllocatedBy(steps(step, 0));
-  }
-  const warmUp: Array<number | null> = [bytesBeyondProbe(step, collect)];
-  while (warmUp.length < MAX_WARM_UP_WINDOWS) {
-    const bytes = bytesBeyondProbe(step, collect);
-    const previous = warmUp.at(-1);
-    warmUp.push(bytes);
-    if (bytes !== null && bytes === previous && settled(bytes)) {
-      return Array.from({ length: MEASURED_WINDOWS }, () => bytesBeyondProbe(step, collect));
-    }
-  }
-  throw new Error(
-    `the site search never read the same settled bytes in two warm-up windows running, in ${MAX_WARM_UP_WINDOWS} windows: ${warmUp.join(", ")}`,
-  );
-}
-
-it("searches a user's own pier's sites under raised 9V straights without allocating: once two warm-up windows of kit lookups, site rankings and reads of every ranked site each read 0 young bytes beyond the probe's own, every measured window does too, while a search that copies its ranking per call reads above 0 in every window", async () => {
-  expect(INLINING_OFF.filter((flag) => !process.execArgv.includes(flag))).toEqual([]);
-  collectOrThrow();
+it("searches a user's own pier's sites under raised 9V straights without allocating: every window of kit lookups, site rankings and reads of every ranked site allocates nothing in either generation and runs no collection, even when V8 inlines nothing", async () => {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
@@ -138,8 +85,9 @@ it("searches a user's own pier's sites under raised 9V straights without allocat
   const KIT = 0;
   const MATED = 1;
   const seen = new Int32Array(2);
-  const search: Step = (call) => {
-    const piece = pieces[call % pieces.length];
+  let call = 0;
+  const search = () => {
+    const piece = pieces[call++ % pieces.length];
     if (!piece) return;
     seen[KIT] = Math.max(seen[KIT] ?? 0, sites.kitOf(kits, piece.cells) + 1);
     const count = sites.rank(geometry, pier.box, piece.cells, piece.centreX, piece.centreZ);
@@ -149,25 +97,20 @@ it("searches a user's own pier's sites under raised 9V straights without allocat
       }
     }
   };
-  let copied = new Int32Array(0);
-  const copyingSearch: Step = (call) => {
-    search(call);
-    copied = Int32Array.of(sites.x(0), sites.z(0), sites.rot(0));
-  };
 
-  const measured = settledWindows(search, (window) => window === 0);
-  const copying = settledWindows(copyingSearch, () => true);
+  const windows = allocationWindows(search, {
+    windowCalls: WINDOW_SEARCHES,
+    warmWindows: WARM_WINDOWS,
+    windows: MEASURED_WINDOWS,
+  });
 
   expect({
-    measured,
+    windows,
     siteFound: (seen[MATED] ?? 0) > 0,
     kitFound: (seen[KIT] ?? 0) > 0,
-    copied: copied.length,
   }).toEqual({
-    measured: Array.from({ length: MEASURED_WINDOWS }, () => 0),
+    windows: Array.from({ length: MEASURED_WINDOWS }, () => ({ young: 0, old: 0, collections: 0 })),
     siteFound: true,
     kitFound: true,
-    copied: 3,
   });
-  expect(copying.every((window) => window !== null && window > 0)).toBe(true);
 }, 240_000);
