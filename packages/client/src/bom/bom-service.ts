@@ -97,6 +97,7 @@ function leftOutItems(leftOut: ReadonlyArray<LeftOutLine>): ReadonlyArray<Uncoun
     item: line.name,
     ldrawColor: null,
     quantity: LEFT_OUT_QUANTITY,
+    why: "leftOut" as const,
     reason: `left out of its layout, so its parts aren't counted: ${line.reason}`,
   }));
 }
