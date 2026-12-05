@@ -133,6 +133,28 @@ export function headingOfTurn(rot: number): number {
   return (((-rot * STEPS_PER_TURN) % ZETA16_ORDER) + ZETA16_ORDER) % ZETA16_ORDER;
 }
 
+interface TurnedHeldEnds {
+  readonly position: Int32Array;
+  readonly heading: Uint8Array;
+}
+
+function turnedHeldEnds(ends: ReadonlyArray<NetworkHeldEnd>): TurnedHeldEnds {
+  const position = new Int32Array(QUARTER_TURNS * ends.length * COEFFICIENTS);
+  const heading = new Uint8Array(QUARTER_TURNS * ends.length);
+  for (let rot = 0; rot < QUARTER_TURNS; rot++) {
+    const frame = pose16(ZETA16_ZERO, headingOfTurn(rot));
+    ends.forEach((end, e) => {
+      const turned = composePose16(frame, end.pose);
+      const at = (rot * ends.length + e) * COEFFICIENTS;
+      for (let k = 0; k < COEFFICIENTS; k++) {
+        position[at + k] = coefficientWord(turned.position[k] ?? 0n, "held coefficient");
+      }
+      heading[rot * ends.length + e] = turned.heading;
+    });
+  }
+  return { position, heading };
+}
+
 export function latticeNetworkFrame(pose: LatticePose): Pose16 | null {
   if (pose.x % STUD_LDU !== 0 || pose.z % STUD_LDU !== 0) return null;
   const position = [...ZETA16_ZERO];
@@ -212,6 +234,7 @@ export class TrackNetwork implements TrackNetworkIndex {
   private heldEnds: ReadonlyArray<NetworkHeldEnd> = [];
   private heldTurned: Int32Array = new Int32Array(0);
   private heldHeading: Uint8Array = new Uint8Array(0);
+  private readonly turnedHeld = new WeakMap<ReadonlyArray<NetworkHeldEnd>, TurnedHeldEnds>();
   private slotTier = new Uint8Array(INITIAL_SLOTS);
   private slotWideAt = new Int32Array(INITIAL_SLOTS);
   private readonly wideIndex = new IntKeyMap(WIDE_KEY_INTS);
@@ -331,20 +354,14 @@ export class TrackNetwork implements TrackNetworkIndex {
   }
 
   hold(ends: ReadonlyArray<NetworkHeldEnd>): void {
-    this.heldEnds = ends;
-    this.heldTurned = new Int32Array(QUARTER_TURNS * ends.length * COEFFICIENTS);
-    this.heldHeading = new Uint8Array(QUARTER_TURNS * ends.length);
-    for (let rot = 0; rot < QUARTER_TURNS; rot++) {
-      const frame = pose16(ZETA16_ZERO, headingOfTurn(rot));
-      ends.forEach((end, e) => {
-        const turned = composePose16(frame, end.pose);
-        const at = (rot * ends.length + e) * COEFFICIENTS;
-        for (let k = 0; k < COEFFICIENTS; k++) {
-          this.heldTurned[at + k] = coefficientWord(turned.position[k] ?? 0n, "held coefficient");
-        }
-        this.heldHeading[rot * ends.length + e] = turned.heading;
-      });
+    let turned = this.turnedHeld.get(ends);
+    if (!turned) {
+      turned = turnedHeldEnds(ends);
+      this.turnedHeld.set(ends, turned);
     }
+    this.heldEnds = ends;
+    this.heldTurned = turned.position;
+    this.heldHeading = turned.heading;
   }
 
   propose(window: NetworkWindow, except: number, out: CandidatePoses): void {
