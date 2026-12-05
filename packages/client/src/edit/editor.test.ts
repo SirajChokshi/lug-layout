@@ -6259,6 +6259,12 @@ const USERS_COTTAGE = [
   "1 4 -40 -48 -60 1 0 0 0 1 0 0 0 1 3001.dat",
   "1 4 40 -48 -60 1 0 0 0 1 0 0 0 1 3001.dat",
 ];
+const CUSTOM_COTTAGE_FILE = "custom-cottage.ldr";
+const COTTAGE_COPIES = [
+  [0, 0],
+  [320, 0],
+  [0, 320],
+] as const;
 
 async function heldRoadAt(
   editor: IEditor,
@@ -13910,6 +13916,28 @@ describe("selection groups", () => {
         refusal: expect.stringMatching(/^Can't turn the group\. .*rests on it/u),
         undoDepth: 3,
       },
+    });
+  }, 120_000);
+
+  it("names a copy of a user's own model that a group turn hits by where that copy stands, in the builder name every other refusal gives the model", async () => {
+    const { editor, backend } = await startImportingEditor();
+    const cottage = await importUserFile(
+      editor,
+      CUSTOM_COTTAGE_FILE,
+      usersBricks(CUSTOM_COTTAGE_FILE, USERS_COTTAGE),
+    );
+    const place = placer(editor, backend);
+    for (const [x, z] of COTTAGE_COPIES) await place(cottage, x, z);
+    const laid = posesOf(editor);
+    const [first, second] = COTTAGE_COPIES;
+    selectAt(editor, backend, ...first);
+    toggleAt(editor, backend, second);
+    editor.rotate(0, 1);
+
+    expect(editOutcome(editor)).toEqual({
+      poses: laid,
+      refusal: "Can't turn the group. custom-cottage: overlaps custom-cottage at stud 0, 16",
+      undoDepth: 3,
     });
   }, 120_000);
 
