@@ -1479,7 +1479,7 @@ describe("schema v2 document data", () => {
     }).toEqual({
       manifestSheets: undefined,
       kept: {
-        version: expect.any(Number),
+        version: 2,
         plans: {
           "plan-0": [
             expect.objectContaining({ name: "Main plan" }),
