@@ -10,7 +10,8 @@ import { EDITOR, HOTBAR, PLAN_SERVICE, SHOWCASE, TRAIN_PLAY } from "../tokens.ts
 import { InputController } from "./input-controller.ts";
 
 const NO_INLINING = ["--no-turbo-inlining", "--no-maglev-inlining"];
-const GENERATIONS = ["new_space", "new_large_object_space", "old_space", "large_object_space"];
+const YOUNG_SPACES = ["new_space", "new_large_object_space"];
+const OLD_SPACES = ["old_space", "large_object_space"];
 const WIDTH_PX = 1280;
 const HEIGHT_PX = 720;
 const MOUSE_NOTCH_PX = 100;
@@ -23,14 +24,18 @@ const SPREAD_PX = 10;
 const ROOMS = 12;
 const ROOM_MM = 2400;
 const ROOM_SPACING_CHUNKS = 6;
-const WARM_UP_CALLS = 20_000;
-const WINDOW_CALLS = 10_000;
-const WINDOWS = 5;
+const WARM_UP_CALLS = 20_480;
+const WINDOW_CALLS = 8_192;
+const SETTLED_WINDOWS = 5;
+const MAX_WINDOWS = 40;
 
-interface Measured {
-  readonly bytes: number;
+interface Window {
+  readonly young: number;
+  readonly old: number;
   readonly collections: number;
 }
+
+const QUIET: Window = { young: 0, old: 0, collections: 0 };
 
 interface Finger {
   readonly pointerId: number;
@@ -109,52 +114,63 @@ function collectOrThrow(): NodeJS.GCFunction {
   return collect;
 }
 
-function inGenerations(
-  spaces: ReadonlyArray<{ spaceName: string; spaceUsedSize: number }>,
-): number {
-  let bytes = 0;
-  for (const space of spaces)
-    if (GENERATIONS.includes(space.spaceName)) bytes += space.spaceUsedSize;
-  return bytes;
-}
-
-function heapNow(): number {
+function usedIn(names: ReadonlyArray<string>): number {
   let bytes = 0;
   for (const space of getHeapSpaceStatistics()) {
-    if (GENERATIONS.includes(space.space_name)) bytes += space.space_used_size;
+    if (names.includes(space.space_name)) bytes += space.space_used_size;
   }
   return bytes;
 }
 
-function allocatedBy(collect: NodeJS.GCFunction, run: () => void): Measured {
+function bracket(collect: NodeJS.GCFunction, run: () => void): Window {
   collect({ type: "minor" });
   const profiler = new GCProfiler();
   profiler.start();
-  const before = heapNow();
+  const youngBefore = usedIn(YOUNG_SPACES);
+  const oldBefore = usedIn(OLD_SPACES);
   run();
-  const after = heapNow();
-  const { statistics } = profiler.stop();
-  let bytes = 0;
-  let segmentStart = before;
-  for (const collection of statistics) {
-    bytes += inGenerations(collection.beforeGC.heapSpaceStatistics) - segmentStart;
-    segmentStart = inGenerations(collection.afterGC.heapSpaceStatistics);
-  }
-  return { bytes: bytes + after - segmentStart, collections: statistics.length };
+  const oldAfter = usedIn(OLD_SPACES);
+  const youngAfter = usedIn(YOUNG_SPACES);
+  return {
+    young: youngAfter - youngBefore,
+    old: oldAfter - oldBefore,
+    collections: profiler.stop().statistics.length,
+  };
 }
 
 function nothing(): void {}
 
-function medianPerCall(collect: NodeJS.GCFunction, gesture: (calls: number) => void): number {
+function windowOf(collect: NodeJS.GCFunction, gesture: (calls: number) => void): Window {
+  const empty = bracket(collect, nothing);
+  const full = bracket(collect, () => gesture(WINDOW_CALLS));
+  return {
+    young: full.young - empty.young,
+    old: full.old - empty.old,
+    collections: full.collections + empty.collections,
+  };
+}
+
+function sameWindow(a: Window, b: Window): boolean {
+  return a.young === b.young && a.old === b.old && a.collections === b.collections;
+}
+
+function settledWindows(
+  collect: NodeJS.GCFunction,
+  gesture: (calls: number) => void,
+): ReadonlyArray<Window> {
   gesture(WARM_UP_CALLS);
-  const perCall: number[] = [];
-  for (let window = 0; window < WINDOWS; window++) {
-    const overhead = allocatedBy(collect, nothing).bytes;
-    perCall.push(
-      (allocatedBy(collect, () => gesture(WINDOW_CALLS)).bytes - overhead) / WINDOW_CALLS,
-    );
+  const readings: string[] = [];
+  let run: Window[] = [];
+  for (let window = 0; window < MAX_WINDOWS; window++) {
+    const reading = windowOf(collect, gesture);
+    readings.push(`${reading.young}/${reading.old}/${reading.collections}`);
+    const last = run.at(-1);
+    run = last && sameWindow(last, reading) ? [...run, reading] : [reading];
+    if (run.length === SETTLED_WINDOWS) return run;
   }
-  return perCall.toSorted((a, b) => a - b)[Math.floor(WINDOWS / 2)] ?? Number.NaN;
+  throw new Error(
+    `no ${SETTLED_WINDOWS} windows of ${WINDOW_CALLS} calls in a row read the same young, old and collections within ${MAX_WINDOWS}: ${readings.join(", ")}`,
+  );
 }
 
 function zoomRig() {
@@ -200,16 +216,16 @@ function twoFingerMoves(move: (pointer: Finger) => void): (calls: number) => voi
   };
 }
 
-it("zooms through the camera and the input controller without allocating once warm, with V8 inlining nothing: on a twelve-room layout a wheel notch and a pinch take 0 bytes, and a two-finger move takes exactly what main's TwoFingerTouch.move takes on its own", () => {
+it("zooms through the camera and the input controller without allocating once warm, with V8 inlining nothing: on a twelve-room layout, every settled window of wheel notches or pinches allocates 0 young and 0 old bytes with no collection, and every window of two-finger moves through the input controller reads exactly what main's TwoFingerTouch.move reads on its own", () => {
   const collect = collectOrThrow();
   const { camera, input } = zoomRig();
-  const wheel = medianPerCall(collect, (calls) => {
+  const wheel = settledWindows(collect, (calls) => {
     for (let call = 0; call < calls; call += 2) {
       camera.wheel(WHEEL_OUT, null);
       camera.wheel(WHEEL_IN, null);
     }
   });
-  const pinch = medianPerCall(collect, (calls) => {
+  const pinch = settledWindows(collect, (calls) => {
     for (let call = 0; call < calls; call += 2) {
       camera.pinch(PINCH_OUT, 0, 0, null);
       camera.pinch(PINCH_IN, 0, 0, null);
@@ -217,7 +233,7 @@ it("zooms through the camera and the input controller without allocating once wa
   });
   input.pointerDown(FIRST_LANDED);
   input.pointerDown(SECOND_LANDED);
-  const throughController = medianPerCall(
+  const throughController = settledWindows(
     collect,
     twoFingerMoves((pointer) => input.pointerMove(pointer)),
   );
@@ -231,20 +247,21 @@ it("zooms through the camera and the input controller without allocating once wa
     SECOND_LANDED.clientX,
     SECOND_LANDED.clientY,
   );
-  const mainBaseline = medianPerCall(
+  const mainBaseline = settledWindows(
     collect,
     twoFingerMoves((pointer) => mainTouch.move(pointer)),
   );
 
+  const quietWindows = Array.from({ length: SETTLED_WINDOWS }, () => QUIET);
   expect({
     pinching: input.snapshot().drag,
-    wheelBytesPerNotch: Math.round(wheel),
-    pinchBytesPerCall: Math.round(pinch),
-    twoFingerBytesPerMoveOverMain: Math.round(throughController - mainBaseline),
+    wheel,
+    pinch,
+    twoFingerMove: throughController,
   }).toEqual({
     pinching: "pinch",
-    wheelBytesPerNotch: 0,
-    pinchBytesPerCall: 0,
-    twoFingerBytesPerMoveOverMain: 0,
+    wheel: quietWindows,
+    pinch: quietWindows,
+    twoFingerMove: mainBaseline,
   });
 }, 300_000);
