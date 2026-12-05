@@ -31,6 +31,10 @@ const OVERRUN_SLACK_MS = 250;
 const NEVER_CONFIRMED_CALLS = 100_000_000;
 const UNREACHED_WINDOWS = 1_000_000;
 const SESSION_WARM_CALLS = 4_000;
+const DEEP_CHAIN_TIER_UP_CALLS = 13_000;
+const LATE_TIER_UP_CALLS = 50_000;
+const SHRUNK_CONFIRM_CALLS = 1_000;
+const SECOND_CHANGE_CALLS = 70_000;
 const SESSION_CONFIRM_CALLS = 300;
 const MAX_SESSION_WINDOWS = 20;
 
@@ -71,6 +75,15 @@ function clearedAndRefilled(table: Map<number, number>): () => void {
 }
 
 const SLEEPER = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+
+function allocatingFrom(onsetCall: number, moreFromCall = Number.POSITIVE_INFINITY): () => void {
+  let calls = 0;
+  return () => {
+    calls++;
+    if (calls > moreFromCall) kept = [calls, calls];
+    else if (calls > onsetCall) kept = [calls];
+  };
+}
 
 function slowCall(): void {
   Atomics.wait(SLEEPER, 0, 0, SLOW_CALL_MS);
@@ -194,7 +207,7 @@ it("throws within its time budget when every call is slow, during the window's s
     withinBudget: overrun.ms < SHORT_BUDGET_MS + OVERRUN_SLACK_MS,
   }).toEqual({
     message: expect.stringMatching(
-      /^Error: measureSteady ran past its 200 ms budget in \d+ ms, after \d+ of 4000 single warm-up calls through the window$/,
+      /^Error: measureSteady ran past its 200 ms budget in \d+ ms, after \d+ of \d+ single warm-up calls through the window$/,
     ),
     withinBudget: true,
   });
@@ -210,7 +223,7 @@ it("throws within its time budget while the probe warms its own bracket, when th
     withinBudget: overrun.ms < BRACKET_WARM_UP_BUDGET_MS + OVERRUN_SLACK_MS,
   }).toEqual({
     message: expect.stringMatching(
-      /^Error: measureSteady ran past its 20 ms budget in \d+ ms, after \d+ of 10000 warm-up brackets of the probe$/,
+      /^Error: measureSteady ran past its 20 ms budget in \d+ ms, after \d+ of \d+ warm-up brackets of the probe$/,
     ),
     withinBudget: true,
   });
@@ -235,6 +248,46 @@ it("throws within its time budget when a run that allocates nothing never confir
     ),
     withinBudget: true,
   });
+});
+
+it("re-measures a run that starts allocating after its warm-up, 13,000 calls in at the warm-up floor and 50,000 calls in with large or many warm windows, reading what it allocates from the start", () => {
+  const shapes = [
+    { onset: DEEP_CHAIN_TIER_UP_CALLS, windowCalls: 100, warmWindows: 40, windows: WINDOWS },
+    { onset: LATE_TIER_UP_CALLS, windowCalls: 1_000, warmWindows: 32, windows: WINDOWS },
+    { onset: LATE_TIER_UP_CALLS, windowCalls: 100, warmWindows: 400, windows: WINDOWS },
+  ];
+
+  const readings = shapes.map(({ onset, ...shape }) => ({
+    late: allocationWindows(allocatingFrom(onset), shape),
+    fromTheStart: allocationWindows(allocatingFrom(0), shape),
+  }));
+
+  expect(readings.map(({ late }) => late)).toEqual(
+    readings.map(({ fromTheStart }) => fromTheStart),
+  );
+  expect(readings.every(({ late }) => late.every(({ young }) => young > 0))).toBe(true);
+});
+
+it("confirms again after each change, so a run that allocates more from 70,000 calls in, after starting at 13,000, reads its last state", () => {
+  const shape = { ...FIXED_WINDOWS, warmWindows: 40 };
+
+  const twice = allocationWindows(
+    allocatingFrom(DEEP_CHAIN_TIER_UP_CALLS, SECOND_CHANGE_CALLS),
+    shape,
+  );
+  const lastState = allocationWindows(allocatingFrom(0, 0), shape);
+
+  expect(twice).toEqual(lastState);
+});
+
+it("misses a run that starts allocating only after its warm-up, settling and confirmation, which a shrunk confirmCalls shortens", () => {
+  const windows = allocationWindows(allocatingFrom(DEEP_CHAIN_TIER_UP_CALLS), {
+    ...FIXED_WINDOWS,
+    warmWindows: 40,
+    confirmCalls: SHRUNK_CONFIRM_CALLS,
+  });
+
+  expect(windows).toEqual(everyWindow({ young: 0, old: 0, collections: 0 }));
 });
 
 it("counts the young-generation bytes of a fresh array each call, with none old", () => {
