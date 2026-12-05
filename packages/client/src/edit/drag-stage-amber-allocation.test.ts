@@ -163,7 +163,7 @@ it("marks every stud of a track drag's preview with its own piece's mark, for a 
   const { editor, parts, dragTo } = await draggingTrackAtAUsersWall();
   const intoTheWall = dragTo(INTO_THE_WALL_X);
   const shortOfTheWall = dragTo(SHORT_OF_THE_WALL_X);
-  let marks = new Uint8Array(0);
+  let marks: Uint8Array = new Uint8Array(0);
   const marked = (preview: ShownPreview): ReadonlyArray<number> => {
     marks = studMarks(preview.model, parts, preview.partMarks, marks);
     return [...marks.subarray(0, preview.model.studs.count)];
