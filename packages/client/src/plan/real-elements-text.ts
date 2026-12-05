@@ -2,10 +2,11 @@ import type {
   MappedElement,
   RealElements,
   RealElementsDescription,
+  RealElementStandIns,
   UnverifiableElement,
   UnverifiableReason,
 } from "@brr/domain";
-import { isCustomPartId, type RealSetMatch } from "@brr/schema/bundle";
+import { isCustomPartId, type RealElementStandIn, type RealSetMatch } from "@brr/schema/bundle";
 
 const LDRAW_PREFIX = "ldraw:";
 const CUSTOM_PART_NAME_SEPARATOR = "/";
@@ -34,12 +35,9 @@ function pairText(element: MappedElement | UnverifiableElement, colorName: Color
   return `${partText(element.part)} in ${colorText(element.ldrawColor, colorName)} ×${element.quantity}`;
 }
 
-type SetLine = RealSetMatch["surplus"][number];
-
 interface SetGap {
   readonly element: MappedElement;
-  readonly set: string;
-  readonly line: SetLine;
+  readonly standIns: ReadonlyArray<RealElementStandIn>;
 }
 
 interface NeverProducedSplit {
@@ -53,43 +51,22 @@ export interface ElementCounts {
   readonly unverifiable: number;
 }
 
-function categoryOf(element: MappedElement, realSet: RealSetMatch): number | null {
-  const own = realSet.missing.find(
-    (line) => line.part === element.rebrickablePart && line.color === element.rebrickableColor,
-  );
-  return own?.category ?? null;
-}
-
-function setLineExplaining(element: MappedElement, realSet: RealSetMatch): SetLine | null {
-  const category = categoryOf(element, realSet);
-  if (category === null) return null;
-  const counterparts = realSet.surplus.filter(
-    (line) =>
-      line.ldraw === null &&
-      line.category === category &&
-      line.color === element.rebrickableColor &&
-      line.quantity === element.quantity,
-  );
-  const [only] = counterparts;
-  return counterparts.length === 1 && only ? only : null;
-}
-
 function splitNeverProduced(
   result: RealElements,
-  realSet: RealSetMatch | null,
+  standIns: RealElementStandIns,
 ): NeverProducedSplit {
   const unexplained: MappedElement[] = [];
   const explained: SetGap[] = [];
   for (const element of result.neverProduced) {
-    const line = realSet === null ? null : setLineExplaining(element, realSet);
-    if (realSet === null || line === null) unexplained.push(element);
-    else explained.push({ element, set: realSet.set, line });
+    const evidence = standIns.of(element);
+    if (evidence.length === 0) unexplained.push(element);
+    else explained.push({ element, standIns: evidence });
   }
   return { unexplained, explained };
 }
 
-export function elementCounts(result: RealElements, realSet: RealSetMatch | null): ElementCounts {
-  const { unexplained, explained } = splitNeverProduced(result, realSet);
+export function elementCounts(result: RealElements, standIns: RealElementStandIns): ElementCounts {
+  const { unexplained, explained } = splitNeverProduced(result, standIns);
   return {
     neverProduced: unexplained.length,
     explained: explained.length,
@@ -97,8 +74,31 @@ export function elementCounts(result: RealElements, realSet: RealSetMatch | null
   };
 }
 
-function gapText({ element, set, line }: SetGap, colorName: ColorName): string {
-  return `${pairText(element, colorName)} (set ${set} lists ${line.part} in ${colorText(element.ldrawColor, colorName)} ×${line.quantity}, which LDraw has no part for)`;
+interface ListedLine {
+  readonly part: string;
+  readonly quantity: number;
+  readonly sets: string[];
+}
+
+function setsListText(sets: ReadonlyArray<string>): string {
+  const last = sets.at(-1) ?? "";
+  if (sets.length === 1) return `set ${last} lists`;
+  return `sets ${sets.slice(0, -1).join(", ")} and ${last} list`;
+}
+
+function gapText({ element, standIns }: SetGap, colorName: ColorName): string {
+  const lines = new Map<string, ListedLine>();
+  for (const { set, line } of standIns) {
+    const key = `${line.part}\u0000${line.quantity}`;
+    const listed = lines.get(key) ?? { part: line.part, quantity: line.quantity, sets: [] };
+    listed.sets.push(set);
+    lines.set(key, listed);
+  }
+  const color = colorText(element.ldrawColor, colorName);
+  const listed = [...lines.values()].map(
+    ({ part, quantity, sets }) => `${setsListText(sets)} ${part} in ${color} ×${quantity}`,
+  );
+  return `${pairText(element, colorName)} (${listed.join(" and ")}, which LDraw has no part for)`;
 }
 
 export class PlaceableElementCounts {
@@ -108,8 +108,8 @@ export class PlaceableElementCounts {
     return this.counted.get(placeable);
   }
 
-  remember(placeable: object, result: RealElements, realSet: RealSetMatch | null): ElementCounts {
-    const counts = elementCounts(result, realSet);
+  remember(placeable: object, result: RealElements, standIns: RealElementStandIns): ElementCounts {
+    const counts = elementCounts(result, standIns);
     this.counted.set(placeable, counts);
     return counts;
   }
@@ -118,9 +118,9 @@ export class PlaceableElementCounts {
 export function describeRealElements(
   result: RealElements,
   colorName: ColorName,
-  realSet: RealSetMatch | null,
+  standIns: RealElementStandIns,
 ): RealElementsDescription {
-  const { unexplained, explained } = splitNeverProduced(result, realSet);
+  const { unexplained, explained } = splitNeverProduced(result, standIns);
   return {
     neverProduced: unexplained.map((element) => pairText(element, colorName)),
     explained: explained.map((gap) => gapText(gap, colorName)),

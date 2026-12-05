@@ -650,6 +650,14 @@ const SetMatchLine = v.strictObject({
   category: v.nullable(Integer),
 });
 
+export const RealElementStandIn = v.strictObject({
+  part: v.string(),
+  color: Integer,
+  set: v.string(),
+  line: SetMatchLine,
+});
+export type RealElementStandIn = v.InferOutput<typeof RealElementStandIn>;
+
 export const RealSetMatch = v.strictObject({
   set: v.string(),
   inventory: v.nullable(
@@ -1388,6 +1396,7 @@ export const BundleIndex = v.object({
   libraryParts: v.optional(FileRef),
   omrSets: v.optional(FileRef),
   realSetInputs: v.optional(FileRef),
+  realElementStandIns: v.optional(v.array(RealElementStandIn)),
   elementExistence: v.optional(HashedFileRef),
 });
 export type BundleIndex = v.InferOutput<typeof BundleIndex>;

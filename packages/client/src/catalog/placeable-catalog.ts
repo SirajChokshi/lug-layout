@@ -45,6 +45,7 @@ import { MergedParts } from "../edit/merged-parts.ts";
 import { NO_MESHES, type MeshCounts, type MeshProgress } from "../edit/mesh-progress.ts";
 import { PLAIN_NUMBER, numberedText, type NumberedName } from "../edit/numbered-name.ts";
 import { PartMeshStream } from "../edit/part-mesh-stream.ts";
+import { errorText } from "../edit/error-text.ts";
 import { placeableLines } from "../edit/placeable-lines.ts";
 import {
   IDENTITY_MATRIX,
@@ -134,16 +135,23 @@ export type CheckedStuds =
       readonly instanceReference: Uint32Array | null;
     };
 
+export interface RealSetUnread {
+  readonly set: string;
+  readonly reason: string;
+}
+
 export type ImportOutcome =
   | (ImportReports & {
       readonly kind: "placeable";
       readonly item: CatalogItemView;
       readonly credit: ModelCredit;
+      readonly realSetUnread: RealSetUnread | null;
     })
   | {
       readonly kind: "checking";
       readonly item: CatalogItemView;
       readonly credit: ModelCredit;
+      readonly realSetUnread: RealSetUnread | null;
       readonly pending: Placeable;
       readonly checked: Promise<CheckedStuds>;
     }
@@ -232,7 +240,14 @@ interface AddedPlaceable {
   readonly model: PlacementModel;
   readonly credit: ModelCredit;
   readonly slot: CatalogSlot;
+  readonly realSetUnread: RealSetUnread | null;
 }
+
+type RealSetLoad =
+  | { readonly kind: "loaded"; readonly inputs: RealSetInputs | null }
+  | { readonly kind: "unread"; readonly reason: string };
+
+const NO_REAL_SET_INPUTS: RealSetLoad = { kind: "loaded", inputs: null };
 
 type PlacedSource = Pick<
   PlacedImport,
@@ -833,6 +848,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       kind: "checking",
       item: added.slot.view,
       credit: added.credit,
+      realSetUnread: added.realSetUnread,
       pending: added.placeable,
       checked: imported.then(
         (result) => this.checkStuds(added.placeable, added.model, result),
@@ -883,7 +899,13 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.noteVehicleIssue(added.placeable, bake);
     this.importedTracks.set(added.placeable, result.track);
     this.importPartsById.set(added.placeable.id, importPartCredits(result.report));
-    return { ...reports, kind: "placeable", item: added.slot.view, credit: added.credit };
+    return {
+      ...reports,
+      kind: "placeable",
+      item: added.slot.view,
+      credit: added.credit,
+      realSetUnread: added.realSetUnread,
+    };
   }
 
   private addPlaceable(
@@ -901,16 +923,19 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     );
   }
 
-  private realSetInputsFor({ set }: ImportNaming): Promise<RealSetInputs | null> {
-    if (set === null) return Promise.resolve(null);
+  private realSetInputsFor({ set }: ImportNaming): Promise<RealSetLoad> {
+    if (set === null) return Promise.resolve(NO_REAL_SET_INPUTS);
     const loading = (this.realSetInputs ??= Promise.all([
       this.loader.loadRealSetInputs(OMR_SETS_LOD),
       this.loader.loadCrosswalk(this.lod),
     ]).then(([file, crosswalk]) => (file === null ? null : new RealSetInputs(file, crosswalk))));
-    return loading.catch(() => {
-      if (this.realSetInputs === loading) this.realSetInputs = null;
-      return null;
-    });
+    return loading.then(
+      (inputs): RealSetLoad => ({ kind: "loaded", inputs }),
+      (error: unknown): RealSetLoad => {
+        if (this.realSetInputs === loading) this.realSetInputs = null;
+        return { kind: "unread", reason: errorText(error) };
+      },
+    );
   }
 
   private adoptPlaceable(
@@ -919,7 +944,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     parts: Pick<ImportResult, "partIds" | "compiled">,
     set: PartBundle,
     { label, officialSet, set: officialSetNumber }: ImportNaming,
-    realSets: RealSetInputs | null,
+    realSets: RealSetLoad,
   ): AddedPlaceable {
     for (const { partId, source } of parts.compiled) this.compiledSources.set(partId, source);
     const palette = this.requirePalette();
@@ -957,13 +982,18 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       ...(numbered === null ? {} : { numbered }),
       ...(officialSet ? { officialSet } : {}),
     };
+    const inputs = realSets.kind === "loaded" ? realSets.inputs : null;
     const realSet =
-      realSets === null || officialSetNumber === null
+      inputs === null || officialSetNumber === null
         ? null
-        : realSets.match(officialSetNumber, placeableLines(placeable, this.parts(), this.colors()));
+        : inputs.match(officialSetNumber, placeableLines(placeable, this.parts(), this.colors()));
+    const realSetUnread =
+      realSets.kind === "unread" && officialSetNumber !== null
+        ? { set: officialSetNumber, reason: realSets.reason }
+        : null;
     const slot = { ...plain, view, realSet };
     this.slots.push(slot);
-    return { placeable, model: remapped, credit, slot };
+    return { placeable, model: remapped, credit, slot, realSetUnread };
   }
 
   private importedPlaceable(

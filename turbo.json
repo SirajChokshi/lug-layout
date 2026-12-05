@@ -65,6 +65,8 @@
         "$TURBO_ROOT$/packages/catalog/src/crosswalk.ts",
         "$TURBO_ROOT$/packages/domain/src/bom/catalog-ids.ts",
         "$TURBO_ROOT$/packages/domain/src/bom/set-match.ts",
+        "$TURBO_ROOT$/packages/domain/src/bom/real-elements.ts",
+        "$TURBO_ROOT$/packages/domain/src/bom/real-element-stand-ins.ts",
         "$TURBO_ROOT$/packages/catalog/src/thumbnail/**",
         "!$TURBO_ROOT$/packages/catalog/src/thumbnail/**/*.test.ts",
         "$TURBO_ROOT$/packages/domain/src/plan/degenerate-outline.ts",

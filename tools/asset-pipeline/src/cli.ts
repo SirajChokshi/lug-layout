@@ -1229,7 +1229,7 @@ async function compileLod(
   );
   await addVerifiedFacts(out, palette);
   await attachModelTrackPieces(out, shared.ldrawParts);
-  await attachRealSets(out, shared.realSets);
+  await attachRealSets(out, shared.realSets, new ElementExistence(shared.elementExistence.file));
   await attachCrosswalk(out, shared.crosswalk);
   await attachElementExistence(out, shared.elementExistence.file);
   if (offersSearchFiles) {

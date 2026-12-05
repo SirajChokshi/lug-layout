@@ -13,6 +13,7 @@ const MY_WAGONS = fileURLToPath(
 const NOT_THE_PINNED_FILE = "0 a file the index doesn't pin\n";
 const PALETTE_SET = "7936-1";
 const IMPORTED_TIMEOUT_MS = 180_000;
+const QUIET_AFTER_READY_MS = 5_000;
 const PALETTE_SET_FILE = new URL(`../../../.cache/omr/${PALETTE_SET}.mpd`, import.meta.url);
 const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
 
@@ -79,7 +80,7 @@ test("a set the palette doesn't carry is found by its number and refused unless 
   expect(wagons.item).toMatch(IMPORT_REF);
 });
 
-test("the editor fetches the real-set inputs only once a More sets pick imports an official set's pinned file, and never while it opens", async ({
+test("the editor fetches the real-set inputs only once a More sets pick has downloaded an official set's pinned file, never while it opens or sits ready", async ({
   page,
 }) => {
   const manifest = decodedOrThrow(
@@ -110,9 +111,12 @@ test("the editor fetches the real-set inputs only once a More sets pick imports 
       set: [...index.models.set, set],
     },
   };
-  const inputRequests: string[] = [];
+  let downloaded = false;
+  const inputRequests: Array<{ readonly afterDownload: boolean }> = [];
   page.on("request", (request) => {
-    if (request.url().endsWith(realSetInputs.file)) inputRequests.push(request.url());
+    if (request.url().endsWith(realSetInputs.file)) {
+      inputRequests.push({ afterDownload: downloaded });
+    }
   });
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
@@ -123,10 +127,11 @@ test("the editor fetches the real-set inputs only once a More sets pick imports 
       body: JSON.stringify(withPaletteSet),
     }),
   );
-  await page
-    .context()
-    .route(`${index.baseUrl}**`, (route) => route.fulfill({ status: 200, body: bytes }));
-  const atOpen = inputRequests.length;
+  await page.context().route(`${index.baseUrl}**`, async (route) => {
+    downloaded = true;
+    await route.fulfill({ status: 200, body: bytes });
+  });
+  await page.waitForTimeout(QUIET_AFTER_READY_MS);
 
   await editor.searchSets(PALETTE_SET);
   const refused = await editor.pickOmrModel(`${PALETTE_SET}.mpd`);
@@ -136,9 +141,8 @@ test("the editor fetches the real-set inputs only once a More sets pick imports 
     }),
   ).toBeVisible({ timeout: IMPORTED_TIMEOUT_MS });
 
-  expect({ atOpen, refused, afterPick: inputRequests.length }).toEqual({
-    atOpen: 0,
+  expect({ refused, inputRequests }).toEqual({
     refused: null,
-    afterPick: 1,
+    inputRequests: [{ afterDownload: true }],
   });
 });
