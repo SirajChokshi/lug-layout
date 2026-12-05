@@ -7,10 +7,10 @@ use super::{
 };
 use crate::colors::ColourTable;
 use crate::flatten::INHERIT_COLOR;
-use crate::lattice::STUD_LDU;
 use crate::mesh::Mesh;
 use brick_math::affine::Affine;
-use brick_math::identify::SIXTEENTHS_PER_LDU;
+use brick_math::units::SIXTEENTHS_PER_LDU;
+use brick_math::units::STUD_LDU;
 
 const STUD_SIXTEENTHS: i64 = STUD_LDU as i64 * SIXTEENTHS_PER_LDU as i64;
 const PIXEL_SIXTEENTHS: i64 = STUD_SIXTEENTHS / PIXELS_PER_STUD as i64;

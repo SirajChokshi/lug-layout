@@ -6,7 +6,8 @@ use std::collections::HashMap;
 
 use crate::colors::ColourTable;
 use crate::compile::{compile_part, CompileError, CompileOptions, RollingMode};
-use crate::flatten::{Library, Lod, StudReference, INHERIT_COLOR};
+use crate::flatten::{StudReference, INHERIT_COLOR};
+use crate::library::{Library, Lod};
 use crate::mesh::Mesh;
 use crate::technic::TechnicPrimitives;
 use brick_math::affine::Affine;

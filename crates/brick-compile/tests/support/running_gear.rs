@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use brick_compile::bake::ModelBaker;
+use brick_compile::bake::VehiclesError;
 use brick_compile::colors::ColourTable;
 use brick_compile::compile::stud_primitives_from_table;
 use brick_compile::connect::{
@@ -10,7 +11,7 @@ use brick_compile::connect::{
     PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
 use brick_compile::model::{bake_model, ModelInstance};
-use brick_compile::vehicle::{PartFace, RailHeadBand, Vehicle, VehicleError};
+use brick_compile::vehicle::{PartFace, RailHeadBand, Vehicle};
 use brick_compile::Library;
 use serde_json::Value;
 
@@ -175,7 +176,7 @@ impl Pipeline {
         .expect("the stud primitives compile")
     }
 
-    pub fn vehicles(&self, text: &str) -> Result<Vec<Vehicle>, VehicleError> {
+    pub fn vehicles(&self, text: &str) -> Result<Vec<Vehicle>, VehiclesError> {
         let instances = bake_model(text).expect("the model reads").instances;
         let faces = self.faces(&instances);
         let drawn: Vec<&[PartFace]> = faces.iter().map(Vec::as_slice).collect();

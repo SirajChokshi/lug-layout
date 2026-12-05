@@ -469,6 +469,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       credits: manifest.credits,
       models: manifest.models,
       trackCatalog: manifest.trackCatalog,
+      trackBrushes: manifest.trackBrushes,
       trackShapes: manifest.trackShapes,
       tablePlane: manifest.tablePlane,
     };
@@ -629,6 +630,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       credits: [...manifest.credits, ...compiledCredits],
       models: manifest.models,
       trackCatalog: manifest.trackCatalog,
+      trackBrushes: manifest.trackBrushes,
       trackShapes: manifest.trackShapes,
       tablePlane: manifest.tablePlane,
     };

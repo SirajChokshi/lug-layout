@@ -91,7 +91,7 @@ fn bake_part(
         .encode()
         .map_err(|e| format!("{reference}: {e}"))?;
     let rebuilt = BakeRecord::decode(&record)
-        .and_then(|decoded| PartSolid::from_record(&decoded))
+        .and_then(|decoded| decoded.part_solid())
         .map_err(|e| format!("{reference}: {e}"))?;
     if !rebuilt.same_bits(&PartSolid::from_mesh(&compiled.mesh).with_rounds(&compiled.rounds)) {
         return Err(format!(
