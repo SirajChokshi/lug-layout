@@ -274,6 +274,7 @@ const CREW_AISLE_COLOR = 0x27ae60;
 const AISLE_OPACITY = 0.4;
 const AISLE_THICKNESS_LDU = 2;
 const ISSUE_COLOR = 0xe0115f;
+const BLOCKER_COLOR = 0xe0202a;
 const FLOOR_THICKNESS_LDU = 10;
 const GRID_LIFT_LDU = 0.5;
 const NDC_DEPTH_LIMIT = 1;
@@ -844,6 +845,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly ghostGroup = addContainerGroup(this.overlayRoot);
   private readonly planOverlayGroup = addContainerGroup(this.scene);
   private readonly issueBoxGroup = addContainerGroup(this.overlayRoot);
+  private readonly blockerGroup = addContainerGroup(this.overlayRoot);
   private readonly ground = new DisplayGround(addContainerGroup(this.scene), CAMERA_FAR_LDU);
   private groundSettings: GroundSettings | null = null;
   private overlaysShown = true;
@@ -931,6 +933,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private trackEnds: ReadonlyArray<TrackEndMarker> = [];
   private planObjects: Anchored[] = [];
   private issueObjects: Anchored[] = [];
+  private blockerObjects: Anchored[] = [];
+  private readonly blockerEdges = new EdgesGeometry(new BoxGeometry(1, 1, 1));
+  private readonly blockerMaterial = new LineBasicNodeMaterial({
+    color: BLOCKER_COLOR,
+    depthTest: false,
+  });
   private readonly issueEdges = new EdgesGeometry(new BoxGeometry(1, 1, 1));
   private readonly issueMaterial = new LineBasicNodeMaterial({
     color: ISSUE_COLOR,
@@ -1660,6 +1668,14 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.positionAnchored(this.ghostHitAnchor);
     }
     this.showGhostHit();
+    this.blockerObjects = this.outlineBoxes(
+      this.blockerGroup,
+      this.blockerObjects,
+      verdict?.blockers ?? [],
+      this.blockerEdges,
+      this.blockerMaterial,
+      ISSUE_RENDER_ORDER,
+    );
   }
 
   private outlineGhost(ghost: Group, page: InstancePage): void {
@@ -2598,6 +2614,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.positionTrackEnds();
     for (const anchored of this.planObjects) this.positionAnchored(anchored);
     for (const anchored of this.issueObjects) this.positionAnchored(anchored);
+    for (const anchored of this.blockerObjects) this.positionAnchored(anchored);
     this.guides.place(this.renderOriginX, this.renderOriginZ);
     this.noteShapes.place(this.renderOriginX, this.renderOriginZ);
     this.plan.place(this.renderOriginX, this.renderOriginZ);

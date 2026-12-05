@@ -246,7 +246,8 @@ const COTTAGE_A: LatticePoint = { x: 0, z: 0 };
 const COTTAGE_B: LatticePoint = { x: 320, z: 0 };
 const COTTAGE_C: LatticePoint = { x: 0, z: 320 };
 const COTTAGE_NAME = "custom-cottage.ldr";
-const BASEPLATE_NAME = "3811 Baseplate 32 x 32, Green";
+const COTTAGE_BUILDER_NAME = "custom-cottage";
+const BASEPLATE_NAME = "3811 Baseplate 32 × 32, Green";
 const GROUP_TURN_REFUSED = "Can't turn the group.";
 
 async function threeCottages(page: Page): Promise<{ editor: EditorPage; cottage: string }> {
@@ -311,7 +312,7 @@ test("a refusal says which copy of a model it hit by where that copy stands", as
   await editor.press("r");
   await expect(page.locator(".tool-hud")).toContainText(GROUP_TURN_REFUSED);
   await expect(page.locator(".tool-hud")).toContainText(
-    `in ${COTTAGE_NAME} at stud ${COTTAGE_C.x / STUD}, ${COTTAGE_C.z / STUD}`,
+    `overlaps ${COTTAGE_BUILDER_NAME} at stud ${COTTAGE_C.x / STUD}, ${COTTAGE_C.z / STUD}`,
   );
 });
 
@@ -322,15 +323,11 @@ test("a refusal names a one-part model once, and by where it stands once there a
   await editor.zoom(400);
   await editor.placeAt(BASEPLATE, { x: 0, z: 0 });
   await editor.aim(BASEPLATE, { x: STUD, z: 0 });
-  await expect(page.locator(".tool-hud")).toContainText(
-    `${BASEPLATE_NAME} overlaps ${BASEPLATE_NAME}`,
-  );
+  await expect(page.locator(".tool-hud")).toContainText(`Overlaps another ${BASEPLATE_NAME}`);
   const alone = await editor.toolHint();
   await editor.placeAt(BASEPLATE, { x: 2 * BASEPLATE_HALF, z: 0 });
   await editor.aim(BASEPLATE, { x: STUD, z: 0 });
-  await expect(page.locator(".tool-hud")).toContainText(
-    `${BASEPLATE_NAME} overlaps ${BASEPLATE_NAME} at stud 0, 0`,
-  );
+  await expect(page.locator(".tool-hud")).toContainText(`Overlaps ${BASEPLATE_NAME} at stud 0, 0`);
 
   expect(alone).not.toContain(`${BASEPLATE_NAME} at stud`);
 });

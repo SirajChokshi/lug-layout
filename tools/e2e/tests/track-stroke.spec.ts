@@ -157,7 +157,7 @@ test("a stroke through an imported custom cottage stops before its walls and say
 
   expect(run.lastCommit).toBe("laid");
   expect(run.pieces).toBeGreaterThan(0);
-  expect(await editor.toolHint()).toContain(`run into ${COTTAGE_NAME}`);
+  expect(await editor.toolHint()).toContain(`runs into ${COTTAGE_NAME.replace(/\.ldr$/u, "")}`);
   const reached = Math.max(...(await editor.trackEnds()).map((end) => end.xLdu));
   expect(reached).toBeLessThanOrEqual(COTTAGE_AT.x - WALL_HALF_LDU);
 

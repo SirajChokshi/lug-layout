@@ -578,10 +578,10 @@ describe("a save the browser refuses because the site's storage is full", () => 
       reported: {
         surface: "document",
         status: "refused",
-        reasons: ["lug:failed"],
+        reasons: ["lug:storage-full"],
         headline: "Save",
         detail:
-          "saving failed: this browser's storage for the site is full. The edits stay in this tab and are saved with the next change.",
+          "this browser's storage for the site is full, even after freeing its cached part files; the edits stay in this tab and are saved with the next change",
       },
     });
   });

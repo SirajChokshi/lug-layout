@@ -457,4 +457,5 @@ test("a file whose submodels place each other in a loop is refused, naming the l
   await expect(page.locator(".world-menu .world-outcome span")).toContainText(
     "submodels refer to each other in a loop: left.ldr → right.ldr → left.ldr",
   );
+  expect(await editor.poses()).toEqual([]);
 });

@@ -56,7 +56,7 @@ import {
   type LowClearance,
   type PlacedTrackPiece,
   type PlayTrack,
-  type TrackBlockView,
+  type TrackBlock,
   type TrackCarrier,
   type TrackEndView,
   type TrackRouteView,
@@ -70,7 +70,7 @@ import { TrackSupport, undersideOf, type TrackUnderside } from "./track-support.
 
 export interface TrackUnsupportedView {
   readonly pieces: number;
-  readonly block: TrackBlockView | null;
+  readonly block: TrackBlock | null;
   readonly tilted: number;
 }
 

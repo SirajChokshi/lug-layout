@@ -1,11 +1,13 @@
 import type { Change, Outcome, Subject } from "@brr/schema/outcome";
 import { CHANGE, SUBJECT } from "./outcome-codes.ts";
+import { builderName } from "./builder-name.ts";
 import { reasonText } from "./reason-text.ts";
 
 export interface OutcomeAction {
   readonly name: string;
   readonly done: string;
   readonly object?: string;
+  readonly held?: string;
 }
 
 export type OutcomeTone = "done" | "partial" | "refused" | "unchanged";
@@ -26,6 +28,7 @@ const NOUNS: Readonly<Record<string, readonly [string, string]>> = {
   [SUBJECT.selection]: ["item", "items"],
   [SUBJECT.catalogItem]: ["model", "models"],
   [SUBJECT.colour]: ["part in an unknown colour", "parts in unknown colours"],
+  [SUBJECT.oldPart]: ["moved part", "moved parts"],
   [SUBJECT.modelSection]: ["loose shape", "loose shapes"],
   [SUBJECT.world]: ["world", "worlds"],
   [SUBJECT.file]: ["file", "files"],
@@ -147,7 +150,8 @@ export function actionLabel(action: OutcomeAction, outcome: Outcome): string {
 }
 
 export function outcomeText(action: OutcomeAction, outcome: Outcome): OutcomeText {
-  const reasons = outcome.reasons.map(reasonText);
+  const context = action.held === undefined ? {} : { held: builderName(action.held) };
+  const reasons = outcome.reasons.map((reason) => reasonText(reason, context));
   const detail = reasons.length === 0 ? null : reasons.join("; ");
   switch (outcome.status) {
     case "applied":

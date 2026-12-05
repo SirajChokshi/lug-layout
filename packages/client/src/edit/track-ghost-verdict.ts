@@ -1,8 +1,8 @@
 import type { GhostVerdict } from "@brr/render";
 import type { TrackView } from "./track-edit-session.ts";
 
-const REFUSED_PIECE: GhostVerdict = { tone: "refused", hit: null, precise: false };
-const WARNED_PIECE: GhostVerdict = { tone: "warns", hit: null, precise: false };
+const REFUSED_PIECE: GhostVerdict = { tone: "refused", hit: null, blockers: [], precise: false };
+const WARNED_PIECE: GhostVerdict = { tone: "warns", hit: null, blockers: [], precise: false };
 
 export function heldTrackVerdict(track: TrackView | null): GhostVerdict | null {
   const held = track?.held ?? null;

@@ -183,5 +183,7 @@ test("a user's raised halt held two studs off and refused where it would cross t
   expect(heldOff).toEqual({ accepted: false, ...held, joints: heldOff.joints });
   expect(atJoin).toMatchObject({ accepted: true, ...join });
   expect(atJoin.joints).toBeLessThan(heldOff.joints);
-  expect(await editor.toolHint()).toContain("my-raised-halt.ldr would cross the track laid there");
+  expect(await editor.toolHint()).toMatch(
+    /Placing my-raised-halt\.ldr.*Crosses the Train Track 6 Studs Wide Straight laid there/u,
+  );
 });
