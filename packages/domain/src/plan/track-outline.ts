@@ -381,6 +381,12 @@ function endSign(ends: PlacedEnds, e: number, axis: number, ldu: number): Sign {
   return axis === AT_X ? zeta16RealSign(difference) : zeta16ImaginarySign(difference);
 }
 
+function mayLieWithin(ends: PlacedEnds, at: number, low: number, high: number): boolean {
+  const value = ends.coordinates[at] ?? Number.NaN;
+  const error = (ends.errors[at] ?? Number.NaN) + ROUNDING * (Math.abs(low) + Math.abs(high));
+  return value + error >= low && value - error <= high;
+}
+
 function placedEnds(pose: Pose16, ends: ReadonlyArray<Pose16>): PlacedEnds {
   const composed = ends.map((end) => composePose16(pose, end));
   const placed: PlacedEnds = {
@@ -491,6 +497,33 @@ export class TrackOutline {
       if (behind) return facing;
     }
     return 0;
+  }
+
+  endFacingWithin(
+    alongX: boolean,
+    low: number,
+    high: number,
+    from: number,
+    to: number,
+    facing: Sign = 0,
+  ): boolean {
+    const across = alongX ? AT_Z : AT_X;
+    const along = alongX ? AT_X : AT_Z;
+    const ends = this.placedEnds();
+    for (let e = 0; e < ends.heading.length; e++) {
+      const heading = ends.heading[e] ?? -1;
+      if (!seamNormal(heading, alongX)) continue;
+      if (facing !== 0 && (heading === (alongX ? QUARTER_TURN_16 : 0) ? 1 : -1) !== facing) {
+        continue;
+      }
+      if (
+        mayLieWithin(ends, 2 * e + across, low, high) &&
+        mayLieWithin(ends, 2 * e + along, from, to)
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   squareEnds(seamAxis: number): SquareEnds {

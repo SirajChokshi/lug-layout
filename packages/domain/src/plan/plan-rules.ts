@@ -1,4 +1,4 @@
-import { STUD_LDU, lduFromMm } from "@brr/math";
+import { STUD_LDU, lduFromMm, type Sign } from "@brr/math";
 import {
   ExactFrame,
   exactArea,
@@ -116,8 +116,14 @@ export interface PlanPlacement {
   readonly meetings?: Float64Array;
 }
 
+export interface RunFrameTrack {
+  readonly outlines: ReadonlyArray<TrackOutline>;
+  readonly shift: LduRect;
+}
+
 export interface CarriedTrack {
   readonly outlines: ReadonlyArray<TrackOutline>;
+  readonly runs: ReadonlyArray<RunFrameTrack>;
   readonly bodyBox: Float64Array | null;
 }
 
@@ -747,18 +753,35 @@ function outlineOffTableExactly(coverage: CoverageContext, outline: TrackOutline
   return pieces.some((piece) => outline.meetsExactRect(piece, frame.shift));
 }
 
+function outlineUncoveredPieces(
+  coverage: CoverageContext,
+  outline: TrackOutline,
+  scratch: CoverageScratch,
+): number {
+  outlineBox[BOX_MIN_X] = outline.minX;
+  outlineBox[BOX_MIN_Z] = outline.minZ;
+  outlineBox[BOX_MAX_X] = outline.maxX;
+  outlineBox[BOX_MAX_Z] = outline.maxZ;
+  return uncoveredPieces(coverage, outlineBox, 0, scratch);
+}
+
 function outlineOffTable(
   coverage: CoverageContext,
   outline: TrackOutline,
   scratch: CoverageScratch,
 ): boolean {
-  outlineBox[BOX_MIN_X] = outline.minX;
-  outlineBox[BOX_MIN_Z] = outline.minZ;
-  outlineBox[BOX_MAX_X] = outline.maxX;
-  outlineBox[BOX_MAX_Z] = outline.maxZ;
-  const pieces = uncoveredPieces(coverage, outlineBox, 0, scratch);
+  const pieces = outlineUncoveredPieces(coverage, outline, scratch);
   if (pieces === 0) return false;
   clipTabs(coverage, outline);
+  return clippedPiecesMet(coverage, outline, pieces, scratch);
+}
+
+function clippedPiecesMet(
+  coverage: CoverageContext,
+  outline: TrackOutline,
+  pieces: number,
+  scratch: CoverageScratch,
+): boolean {
   if (pieces === UNDECIDED) return outlineOffTableExactly(coverage, outline);
   const rects = scratch.pieces;
   for (let p = 0; p < pieces; p++) {
@@ -825,29 +848,243 @@ function anyOutlineOffTable(
   return false;
 }
 
-function outlineCrossesSeam(seams: Float64Array, seam: number, outline: TrackOutline): boolean {
-  const alongX = seams[seam + EDGE_AXIS] === ALONG_X;
-  const line = seams[seam + EDGE_LINE] ?? Number.NaN;
-  const from = Math.max(
-    seams[seam + EDGE_FROM] ?? Number.NaN,
-    alongX ? outline.minX : outline.minZ,
-  );
-  const to = Math.min(seams[seam + EDGE_TO] ?? Number.NaN, alongX ? outline.maxX : outline.maxZ);
+function spansSides(
+  outline: TrackOutline,
+  alongX: boolean,
+  seamFrom: number,
+  seamTo: number,
+  below: number,
+  above: number,
+): boolean {
+  const from = Math.max(seamFrom, alongX ? outline.minX : outline.minZ);
+  const to = Math.min(seamTo, alongX ? outline.maxX : outline.maxZ);
   const acrossMin = alongX ? outline.minZ : outline.minX;
   const acrossMax = alongX ? outline.maxZ : outline.maxX;
-  if (!(from < to && acrossMin < line && line < acrossMax)) return false;
-  if (outline.jointOnSeam(seams, seam)) return false;
+  return from < to && acrossMin < below && above < acrossMax;
+}
+
+function meetsSides(
+  outline: TrackOutline,
+  alongX: boolean,
+  seamFrom: number,
+  seamTo: number,
+  below: number,
+  above: number,
+): boolean {
+  if (!spansSides(outline, alongX, seamFrom, seamTo, below, above)) return false;
+  const from = Math.max(seamFrom, alongX ? outline.minX : outline.minZ);
+  const to = Math.min(seamTo, alongX ? outline.maxX : outline.maxZ);
+  const acrossMin = alongX ? outline.minZ : outline.minX;
+  const acrossMax = alongX ? outline.maxZ : outline.maxX;
   const near = alongX ? 1 : 0;
   const far = 1 - near;
   seamSides[far] = from;
   seamSides[near] = acrossMin;
   seamSides[far + 2] = to;
-  seamSides[near + 2] = line;
+  seamSides[near + 2] = below;
   seamSides[RECT_STRIDE + far] = from;
-  seamSides[RECT_STRIDE + near] = line;
+  seamSides[RECT_STRIDE + near] = above;
   seamSides[RECT_STRIDE + far + 2] = to;
   seamSides[RECT_STRIDE + near + 2] = acrossMax;
   return outline.meetsOpenRect(seamSides, 0) && outline.meetsOpenRect(seamSides, RECT_STRIDE);
+}
+
+function outlineCrossesSeam(seams: Float64Array, seam: number, outline: TrackOutline): boolean {
+  const alongX = seams[seam + EDGE_AXIS] === ALONG_X;
+  const line = seams[seam + EDGE_LINE] ?? Number.NaN;
+  const from = seams[seam + EDGE_FROM] ?? Number.NaN;
+  const to = seams[seam + EDGE_TO] ?? Number.NaN;
+  if (!spansSides(outline, alongX, from, to, line, line)) return false;
+  if (outline.jointOnSeam(seams, seam)) return false;
+  return meetsSides(outline, alongX, from, to, line, line);
+}
+
+const RUN_CLEAR = 0;
+const RUN_ACROSS = 1;
+const RUN_UNDECIDED = 2;
+const NO_RUNS: ReadonlyArray<RunFrameTrack> = [];
+
+function runOutlineSeamVerdict(
+  seams: Float64Array,
+  seam: number,
+  outline: TrackOutline,
+  shift: LduRect,
+): number {
+  const alongX = seams[seam + EDGE_AXIS] === ALONG_X;
+  const line = seams[seam + EDGE_LINE] ?? Number.NaN;
+  const from = seams[seam + EDGE_FROM] ?? Number.NaN;
+  const to = seams[seam + EDGE_TO] ?? Number.NaN;
+  const alongLow = alongX ? shift.minX : shift.minZ;
+  const alongHigh = alongX ? shift.maxX : shift.maxZ;
+  const acrossLow = alongX ? shift.minZ : shift.minX;
+  const acrossHigh = alongX ? shift.maxZ : shift.maxX;
+  const reachFrom = from - alongHigh;
+  const reachTo = to - alongLow;
+  if (!meetsSides(outline, alongX, reachFrom, reachTo, line - acrossLow, line - acrossHigh)) {
+    return RUN_CLEAR;
+  }
+  if (outline.endFacingWithin(alongX, line - acrossHigh, line - acrossLow, reachFrom, reachTo)) {
+    return RUN_UNDECIDED;
+  }
+  const certain = meetsSides(
+    outline,
+    alongX,
+    from - alongLow,
+    to - alongHigh,
+    line - acrossHigh,
+    line - acrossLow,
+  );
+  return certain ? RUN_ACROSS : RUN_UNDECIDED;
+}
+
+function runsSeamVerdict(
+  seams: Float64Array,
+  seam: number,
+  runs: ReadonlyArray<RunFrameTrack>,
+): number {
+  let verdict = RUN_CLEAR;
+  for (let r = 0; r < runs.length; r++) {
+    const run = runs[r];
+    if (run === undefined) continue;
+    for (let k = 0; k < run.outlines.length; k++) {
+      const outline = run.outlines[k];
+      if (outline === undefined) continue;
+      const found = runOutlineSeamVerdict(seams, seam, outline, run.shift);
+      if (found === RUN_ACROSS) return RUN_ACROSS;
+      if (found === RUN_UNDECIDED) verdict = RUN_UNDECIDED;
+    }
+  }
+  return verdict;
+}
+
+const shiftedPiece = new Float64Array(RECT_STRIDE);
+
+function shiftedPieceMet(
+  rects: Float64Array,
+  pieces: number,
+  outline: TrackOutline,
+  shift: LduRect,
+): boolean {
+  for (let p = 0; p < pieces; p++) {
+    const at = p * RECT_STRIDE;
+    shiftedPiece[0] = (rects[at] ?? Number.NaN) - shift.maxX;
+    shiftedPiece[1] = (rects[at + 1] ?? Number.NaN) - shift.maxZ;
+    shiftedPiece[2] = (rects[at + 2] ?? Number.NaN) - shift.minX;
+    shiftedPiece[3] = (rects[at + 3] ?? Number.NaN) - shift.minZ;
+    if (outline.meetsOpenRect(shiftedPiece, 0)) return true;
+  }
+  return false;
+}
+
+function excuseRunTabs(
+  outline: TrackOutline,
+  alongX: boolean,
+  line: number,
+  low: number,
+  high: number,
+  from: number,
+  to: number,
+  outward: Sign,
+): void {
+  if (!outline.endFacingWithin(alongX, line - high, line - low, from, to, outward)) return;
+  const slot = alongX ? (outward > 0 ? TAB_MAX_Z : TAB_MIN_Z) : outward > 0 ? TAB_MAX_X : TAB_MIN_X;
+  const bound = tabClip[slot] ?? Number.NaN;
+  tabClip[slot] = outward > 0 ? Math.min(bound, line - high) : Math.max(bound, line - low);
+}
+
+function clipRunTabs(coverage: CoverageContext, outline: TrackOutline, shift: LduRect): void {
+  tabClip[TAB_MIN_X] = Number.NEGATIVE_INFINITY;
+  tabClip[TAB_MIN_Z] = Number.NEGATIVE_INFINITY;
+  tabClip[TAB_MAX_X] = Number.POSITIVE_INFINITY;
+  tabClip[TAB_MAX_Z] = Number.POSITIVE_INFINITY;
+  const tables = coverage.surfaceEdges;
+  for (let t = 0; t < tables.length; t += RECT_STRIDE) {
+    const minX = tables[t] ?? Number.NaN;
+    const minZ = tables[t + 1] ?? Number.NaN;
+    const maxX = tables[t + 2] ?? Number.NaN;
+    const maxZ = tables[t + 3] ?? Number.NaN;
+    const alongXFrom = minX - shift.maxX;
+    const alongXTo = maxX - shift.minX;
+    const alongZFrom = minZ - shift.maxZ;
+    const alongZTo = maxZ - shift.minZ;
+    excuseRunTabs(outline, true, minZ, shift.minZ, shift.maxZ, alongXFrom, alongXTo, -1);
+    excuseRunTabs(outline, true, maxZ, shift.minZ, shift.maxZ, alongXFrom, alongXTo, 1);
+    excuseRunTabs(outline, false, minX, shift.minX, shift.maxX, alongZFrom, alongZTo, -1);
+    excuseRunTabs(outline, false, maxX, shift.minX, shift.maxX, alongZFrom, alongZTo, 1);
+  }
+}
+
+function tablesShiftedBack(coverage: CoverageContext, shift: LduRect): CoverageContext {
+  return coverageContext(
+    coverage.surfaces.map((table) => ({
+      ...table,
+      minX: table.minX - shift.maxX,
+      minZ: table.minZ - shift.maxZ,
+      maxX: table.maxX - shift.minX,
+      maxZ: table.maxZ - shift.minZ,
+    })),
+    coverage.reachLdu,
+  );
+}
+
+function runOutlineOffTableVerdict(
+  coverage: CoverageContext,
+  outline: TrackOutline,
+  shift: LduRect,
+  scratch: CoverageScratch,
+): number {
+  outlineBox[BOX_MIN_X] = outline.minX + shift.minX;
+  outlineBox[BOX_MIN_Z] = outline.minZ + shift.minZ;
+  outlineBox[BOX_MAX_X] = outline.maxX + shift.maxX;
+  outlineBox[BOX_MAX_Z] = outline.maxZ + shift.maxZ;
+  const pieces = uncoveredPieces(coverage, outlineBox, 0, scratch);
+  if (pieces === 0) return RUN_CLEAR;
+  if (pieces !== UNDECIDED && !shiftedPieceMet(scratch.pieces, pieces, outline, shift)) {
+    return RUN_CLEAR;
+  }
+  return runOutlineCertainlyOff(coverage, outline, shift, scratch) ? RUN_ACROSS : RUN_UNDECIDED;
+}
+
+function runOutlineCertainlyOff(
+  coverage: CoverageContext,
+  outline: TrackOutline,
+  shift: LduRect,
+  scratch: CoverageScratch,
+): boolean {
+  const everyTranslation = tablesShiftedBack(coverage, shift);
+  const pieces = outlineUncoveredPieces(everyTranslation, outline, scratch);
+  if (pieces === 0) return false;
+  clipRunTabs(coverage, outline, shift);
+  return clippedPiecesMet(everyTranslation, outline, pieces, scratch);
+}
+
+function runsOffTableVerdict(
+  coverage: CoverageContext,
+  runs: ReadonlyArray<RunFrameTrack>,
+  scratch: CoverageScratch,
+): number {
+  let verdict = RUN_CLEAR;
+  for (let r = 0; r < runs.length; r++) {
+    const run = runs[r];
+    if (run === undefined) continue;
+    for (let k = 0; k < run.outlines.length; k++) {
+      const outline = run.outlines[k];
+      if (outline === undefined) continue;
+      const found = runOutlineOffTableVerdict(coverage, outline, run.shift, scratch);
+      if (found === RUN_ACROSS) return RUN_ACROSS;
+      if (found === RUN_UNDECIDED) verdict = RUN_UNDECIDED;
+    }
+  }
+  return verdict;
+}
+
+function carriedOffTableVerdict(
+  coverage: CoverageContext,
+  carried: CarriedTrack,
+  scratch: CoverageScratch,
+): number {
+  if (anyOutlineOffTable(coverage, carried.outlines, scratch)) return RUN_ACROSS;
+  return runsOffTableVerdict(coverage, carried.runs, scratch);
 }
 
 function outlineCrossesAnySeam(seams: TableSeams, outline: TrackOutline): boolean {
@@ -969,7 +1206,7 @@ export function placementIssueCount(
     if (carried.bodyBox !== null) {
       count += measuredFitIssueCount(ctx.coverage, carried.bodyBox, 0, scratch);
     }
-    if (anyOutlineOffTable(ctx.coverage, carried.outlines, scratch)) count++;
+    if (carriedOffTableVerdict(ctx.coverage, carried, scratch) !== RUN_CLEAR) count++;
   }
   const shape = rows.shapeOf(row);
   const seamed = ctx.seams.edges.length > 0;
@@ -980,9 +1217,7 @@ export function placementIssueCount(
       scratch.footing = placedRects(shape.footing, rows.labelA, rows.labelB, row, scratch.footing);
       if (crossesAnySeam(ctx.seams, scratch.footing, shape.footing.length / RECT_FLOATS)) count++;
     }
-    if (carried !== null && seamed && anyOutlineCrossesAnySeam(ctx.seams, carried.outlines)) {
-      count++;
-    }
+    if (carried !== null && seamed) count += carriedSeamIssueCount(ctx, carried);
   }
   const reach = ctx.reach;
   if (arm === FIT_MEASURED && reach !== null) {
@@ -1022,6 +1257,7 @@ const moveScratch = new CoverageScratch();
 
 interface MovingBody {
   readonly outlines: ReadonlyArray<TrackOutline>;
+  readonly runs: ReadonlyArray<RunFrameTrack>;
   readonly footing: Float64Array | null;
   readonly keepsConnections: KeepsConnections | null;
 }
@@ -1031,17 +1267,28 @@ function keepsConnectionsMoved(body: MovingBody, axis: number, move: number): bo
   return axis === ALONG_X ? body.keepsConnections(0, move) : body.keepsConnections(move, 0);
 }
 
-function clearedByMove(
+function runsKeptClearOfSeam(
   edges: Float64Array,
-  axis: number,
-  body: ReadonlyArray<TrackOutline>,
-  move: number,
+  seam: number,
+  moved: Float64Array,
+  runs: ReadonlyArray<RunFrameTrack>,
 ): boolean {
+  return runs.every((run) =>
+    run.outlines.every(
+      (outline) =>
+        runOutlineSeamVerdict(edges, seam, outline, run.shift) !== RUN_CLEAR ||
+        runOutlineSeamVerdict(moved, 0, outline, run.shift) === RUN_CLEAR,
+    ),
+  );
+}
+
+function clearedByMove(edges: Float64Array, axis: number, body: MovingBody, move: number): boolean {
   for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
     if (edges[seam + EDGE_AXIS] !== axis) continue;
     movedSeam.set(edges.subarray(seam, seam + SEAM_FLOATS));
     movedSeam[EDGE_LINE] = (edges[seam + EDGE_LINE] ?? Number.NaN) - move;
-    if (body.some((outline) => outlineCrossesSeam(movedSeam, 0, outline))) return false;
+    if (body.outlines.some((outline) => outlineCrossesSeam(movedSeam, 0, outline))) return false;
+    if (!runsKeptClearOfSeam(edges, seam, movedSeam, body.runs)) return false;
   }
   return true;
 }
@@ -1060,15 +1307,35 @@ function coverageMovedBack(coverage: CoverageContext, axis: number, move: number
 
 interface TablesNow {
   readonly outlines: ReadonlyArray<boolean>;
+  readonly runs: ReadonlyArray<ReadonlyArray<boolean>>;
   readonly footing: boolean;
+}
+
+function runOutlineOffTable(
+  coverage: CoverageContext,
+  outline: TrackOutline,
+  shift: LduRect,
+): boolean {
+  return runOutlineOffTableVerdict(coverage, outline, shift, moveScratch) !== RUN_CLEAR;
 }
 
 function offTablesNow(coverage: CoverageContext, body: MovingBody): TablesNow {
   return {
     outlines: body.outlines.map((outline) => outlineOffTable(coverage, outline, moveScratch)),
+    runs: body.runs.map((run) =>
+      run.outlines.map((outline) => runOutlineOffTable(coverage, outline, run.shift)),
+    ),
     footing:
       body.footing !== null && measuredFitIssueCount(coverage, body.footing, 0, moveScratch) > 0,
   };
+}
+
+function keptOnTables(
+  outlines: ReadonlyArray<TrackOutline>,
+  offNow: ReadonlyArray<boolean>,
+  offMoved: (outline: TrackOutline) => boolean,
+): boolean {
+  return outlines.every((outline, k) => offNow[k] === true || !offMoved(outline));
 }
 
 function staysOnTables(
@@ -1087,8 +1354,15 @@ function staysOnTables(
   ) {
     return false;
   }
-  return body.outlines.every(
-    (outline, k) => now.outlines[k] === true || !outlineOffTable(moved, outline, moveScratch),
+  return (
+    keptOnTables(body.outlines, now.outlines, (outline) =>
+      outlineOffTable(moved, outline, moveScratch),
+    ) &&
+    body.runs.every((run, r) =>
+      keptOnTables(run.outlines, now.runs[r] ?? [], (outline) =>
+        runOutlineOffTable(moved, outline, run.shift),
+      ),
+    )
   );
 }
 
@@ -1131,14 +1405,14 @@ function linesApartStuds(lines: ReadonlyArray<number>, pitchStuds: number): numb
 function seamLinesUnder(
   edges: Float64Array,
   axis: number,
-  body: ReadonlyArray<TrackOutline>,
+  body: MovingBody,
   withJoints: boolean,
 ): ReadonlyArray<number> {
   const lines: number[] = [];
   for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
     const line = edges[seam + EDGE_LINE] ?? Number.NaN;
     if (edges[seam + EDGE_AXIS] !== axis || lines.includes(line)) continue;
-    const reaches = body.some(
+    const reaches = body.outlines.some(
       (outline) =>
         outlineCrossesSeam(edges, seam, outline) ||
         (withJoints && outline.jointOnSeam(edges, seam)),
@@ -1173,7 +1447,7 @@ function nearestMoves(
       move < 0
         ? towardLow === Number.NEGATIVE_INFINITY
         : move > 0 && towardHigh === Number.POSITIVE_INFINITY;
-    if (!open || !clearedByMove(edges, axis, body.outlines, move)) continue;
+    if (!open || !clearedByMove(edges, axis, body, move)) continue;
     now ??= offTablesNow(ctx.coverage, body);
     if (!staysOnTables(ctx.coverage, axis, body, now, move)) {
       offTables = true;
@@ -1193,8 +1467,8 @@ function nearestMoves(
 function axisMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): AxisMoves {
   const edges = ctx.seams.edges;
   const outlines = body.outlines;
-  const lines = seamLinesUnder(edges, axis, outlines, false);
-  const under = seamLinesUnder(edges, axis, outlines, true).filter((line) => line % STUD_LDU === 0);
+  const lines = seamLinesUnder(edges, axis, body, false);
+  const under = seamLinesUnder(edges, axis, body, true).filter((line) => line % STUD_LDU === 0);
   let square = 0;
   const across: number[] = [];
   for (const outline of outlines) {
@@ -1224,7 +1498,7 @@ const knownMoves = new WeakMap<
 >();
 
 function bodyMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): AxisMoves {
-  if (body.keepsConnections !== null) return axisMoves(ctx, axis, body);
+  if (body.keepsConnections !== null || body.runs.length > 0) return axisMoves(ctx, axis, body);
   const edges = ctx.seams.edges;
   const bySeams = knownMoves.get(edges) ?? new WeakMap();
   knownMoves.set(edges, bySeams);
@@ -1306,30 +1580,72 @@ function sentence(clause: string): string {
   return `${clause.charAt(0).toUpperCase()}${clause.slice(1)}.`;
 }
 
+const RUN_FRAME_NO_MOVE = "no move · run frame has no exact position";
+
+interface SeamCrossing {
+  readonly pair: string;
+  readonly sides: SeamSides;
+  readonly seam: number;
+  readonly exactly: boolean;
+}
+
+interface SeamCrossings {
+  readonly across: ReadonlyArray<SeamCrossing>;
+  readonly undecided: ReadonlyArray<string>;
+}
+
+const NOTHING_ACROSS: SeamCrossings = { across: [], undecided: [] };
+
+function crossesPair(across: ReadonlyArray<SeamCrossing>, pair: string): boolean {
+  return across.some((crossing) => crossing.pair === pair);
+}
+
+function seamCrossings(
+  ctx: PlanRegionContext,
+  outlines: ReadonlyArray<TrackOutline>,
+  runs: ReadonlyArray<RunFrameTrack>,
+): SeamCrossings {
+  const { edges, pairs, sides } = ctx.seams;
+  const across: SeamCrossing[] = [];
+  const undecided: string[] = [];
+  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
+    const index = edges[seam + SEAM_PAIR] ?? -1;
+    const pair = pairs[index];
+    const side = sides[index];
+    if (pair === undefined || side === undefined || crossesPair(across, pair)) continue;
+    const exactly = outlines.some((outline) => outlineCrossesSeam(edges, seam, outline));
+    const run = exactly ? RUN_CLEAR : runsSeamVerdict(edges, seam, runs);
+    if (exactly || run === RUN_ACROSS) across.push({ pair, sides: side, seam, exactly });
+    else if (run === RUN_UNDECIDED && !undecided.includes(pair)) undecided.push(pair);
+  }
+  if (across.length === 0 && undecided.length === 0) return NOTHING_ACROSS;
+  return { across, undecided: undecided.filter((pair) => !crossesPair(across, pair)) };
+}
+
+function carriedSeamIssueCount(ctx: PlanRegionContext, carried: CarriedTrack): number {
+  if (carried.runs.length === 0) {
+    return anyOutlineCrossesAnySeam(ctx.seams, carried.outlines) ? 1 : 0;
+  }
+  const { across, undecided } = seamCrossings(ctx, carried.outlines, carried.runs);
+  return (across.length > 0 ? 1 : 0) + (undecided.length > 0 ? 1 : 0);
+}
+
 function outlineSeamIssue(
   ctx: PlanRegionContext,
   key: PlacementKey,
   subject: string,
-  outlines: ReadonlyArray<TrackOutline>,
+  across: ReadonlyArray<SeamCrossing>,
   body: MovingBody,
 ): PlanIssue | null {
-  const { edges, pairs, sides } = ctx.seams;
-  const crossed: string[] = [];
-  const clauses: string[] = [];
-  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
-    if (!outlines.some((outline) => outlineCrossesSeam(edges, seam, outline))) continue;
-    const index = edges[seam + SEAM_PAIR] ?? -1;
-    const pair = pairs[index];
-    const side = sides[index];
-    if (pair === undefined || side === undefined || crossed.includes(pair)) continue;
-    crossed.push(pair);
-    clauses.push(seamMoveClause(ctx, seam, body, side));
-  }
-  if (crossed.length === 0) return null;
+  if (across.length === 0) return null;
+  const clauses = across.map(({ seam, sides, exactly }) =>
+    exactly ? seamMoveClause(ctx, seam, body, sides) : RUN_FRAME_NO_MOVE,
+  );
   const moves =
     clauses.length === 1
       ? sentence(clauses[0] ?? "")
-      : clauses.map((clause, i) => `Between ${crossed[i] ?? ""}, ${clause}.`).join(" ");
+      : clauses.map((clause, i) => `Between ${across[i]?.pair ?? ""}, ${clause}.`).join(" ");
+  const crossed = across.map(({ pair }) => pair);
   return issue(
     "trackSeam",
     [key],
@@ -1337,20 +1653,37 @@ function outlineSeamIssue(
   );
 }
 
-function outlineOffTableIssue(
+function undecidedIssue(
+  rule: PlanRuleId,
+  key: PlacementKey,
+  subject: string,
+  near: string,
+  whether: string,
+): PlanIssue {
+  return issue(
+    rule,
+    [key],
+    `${subject} is within its run frame's identification residual of ${near}; whether it ${whether} can't be decided.`,
+  );
+}
+
+function undecidedSeamIssue(
+  key: PlacementKey,
+  subject: string,
+  undecided: ReadonlyArray<string>,
+): PlanIssue | null {
+  if (undecided.length === 0) return null;
+  const near = `the seam between tables ${undecided.join("; ")}`;
+  return undecidedIssue("trackSeam", key, subject, near, "crosses");
+}
+
+function overhangIssue(
   ctx: PlanRegionContext,
   key: PlacementKey,
   subject: string,
-  outlines: ReadonlyArray<TrackOutline>,
-): PlanIssue | null {
-  const { coverage, region } = ctx;
-  if (!anyOutlineOffTable(coverage, outlines, listScratch)) return null;
-  const entirelyOffTables = !coverage.surfaces.some((table) =>
-    outlines.some((outline) =>
-      outline.meetsOpenRect(Float64Array.of(table.minX, table.minZ, table.maxX, table.maxZ), 0),
-    ),
-  );
-  const limit = `${region.maxOverhangMm} mm`;
+  entirelyOffTables: boolean,
+): PlanIssue {
+  const limit = `${ctx.region.maxOverhangMm} mm`;
   const reach = `${subject} overhangs the tables: part of its outline is more than ${limit} past the edge of every table.`;
   return issue(
     "trackOffTable",
@@ -1358,6 +1691,56 @@ function outlineOffTableIssue(
     entirelyOffTables ? `${reach} It is entirely off the tables.` : reach,
     { ...ON_TABLE, entirelyOffTables },
   );
+}
+
+function meetsAnyTable(
+  coverage: CoverageContext,
+  outlines: ReadonlyArray<TrackOutline>,
+  shift: LduRect,
+): boolean {
+  return coverage.surfaces.some((table) =>
+    outlines.some((outline) =>
+      outline.meetsOpenRect(
+        Float64Array.of(
+          table.minX - shift.maxX,
+          table.minZ - shift.maxZ,
+          table.maxX - shift.minX,
+          table.maxZ - shift.minZ,
+        ),
+        0,
+      ),
+    ),
+  );
+}
+
+const NO_SHIFT: LduRect = { minX: 0, minZ: 0, maxX: 0, maxZ: 0 };
+
+function outlineOffTableIssue(
+  ctx: PlanRegionContext,
+  key: PlacementKey,
+  subject: string,
+  outlines: ReadonlyArray<TrackOutline>,
+): PlanIssue | null {
+  if (!anyOutlineOffTable(ctx.coverage, outlines, listScratch)) return null;
+  return overhangIssue(ctx, key, subject, !meetsAnyTable(ctx.coverage, outlines, NO_SHIFT));
+}
+
+function carriedOffTableIssue(
+  ctx: PlanRegionContext,
+  key: PlacementKey,
+  subject: string,
+  carried: CarriedTrack,
+): PlanIssue | null {
+  const { coverage } = ctx;
+  const verdict = carriedOffTableVerdict(coverage, carried, listScratch);
+  if (verdict === RUN_CLEAR) return null;
+  if (verdict === RUN_UNDECIDED) {
+    return undecidedIssue("trackOffTable", key, subject, "a table edge", "overhangs");
+  }
+  const onAnyTable =
+    meetsAnyTable(coverage, carried.outlines, NO_SHIFT) ||
+    carried.runs.some((run) => meetsAnyTable(coverage, run.outlines, run.shift));
+  return overhangIssue(ctx, key, subject, !onAnyTable);
 }
 
 function carriedTrackSubject(label: string): string {
@@ -1411,11 +1794,32 @@ export function laidTrackSeamIssue(
   placement: PlanPlacement,
   outline: TrackOutline,
 ): PlanIssue | null {
-  return outlineSeamIssue(ctx, placement.key, placement.label, [outline], {
+  const { across } = seamCrossings(ctx, [outline], NO_RUNS);
+  return outlineSeamIssue(ctx, placement.key, placement.label, across, {
     outlines: placement.run ?? [outline],
+    runs: NO_RUNS,
     footing: null,
     keepsConnections: null,
   });
+}
+
+function carriedTrackSeamIssues(
+  ctx: PlanRegionContext,
+  placement: PlanPlacement,
+  carried: CarriedTrack,
+  out: PlanIssue[],
+): void {
+  const subject = carriedTrackSubject(placement.label);
+  const { across, undecided } = seamCrossings(ctx, carried.outlines, carried.runs);
+  const crossing = outlineSeamIssue(ctx, placement.key, subject, across, {
+    outlines: carried.outlines,
+    runs: carried.runs,
+    footing: carried.bodyBox,
+    keepsConnections: placement.keepsConnections ?? null,
+  });
+  if (crossing) out.push(crossing);
+  const uncertain = undecidedSeamIssue(placement.key, subject, undecided);
+  if (uncertain) out.push(uncertain);
 }
 
 export function placementIssues(
@@ -1488,7 +1892,7 @@ export function placementIssues(
                     coverage.surfaces,
                     region.maxOverhangMm,
                   ),
-              outlineOffTableIssue(ctx, key, carriedTrackSubject(label), carried.outlines),
+              carriedOffTableIssue(ctx, key, carriedTrackSubject(label), carried),
             ];
     for (const offTable of offTables) if (offTable) out.push(offTable);
   }
@@ -1512,14 +1916,7 @@ export function placementIssues(
         );
       }
     }
-    if (carried !== null) {
-      const crossing = outlineSeamIssue(ctx, key, carriedTrackSubject(label), carried.outlines, {
-        outlines: carried.outlines,
-        footing: carried.bodyBox,
-        keepsConnections: placement.keepsConnections ?? null,
-      });
-      if (crossing) out.push(crossing);
-    }
+    if (carried !== null) carriedTrackSeamIssues(ctx, placement, carried, out);
   }
   const reach = ctx.reach;
   if (measured && reach !== null) {

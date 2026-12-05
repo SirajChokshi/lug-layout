@@ -950,7 +950,7 @@ function carriedRun({ drawing, catalog }: LoadedTrack): BenchModel {
     handle: { chunkKey: chunkKey(0, 0), slot: 0, x: 0, z: 0 },
     placeable: { id: "user:carried-run.ldr", label: "carried-run.ldr" },
     shape: null,
-    carried: { outlines, bodyBox: null },
+    carried: { outlines, runs: [], bodyBox: null },
     facts: emptyFacts(),
     meetings: NO_MEETINGS,
     box: {

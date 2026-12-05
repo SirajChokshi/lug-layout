@@ -3,6 +3,7 @@ import {
   NEAR_MISS_RADIUS_LDU,
   NO_INSTANCE,
   WORLD_TRACK_FRAME,
+  type LduRect,
   type TrackEnd,
   type TrackFrame,
 } from "@brr/domain";
@@ -70,9 +71,17 @@ export interface FramedTrackPiece extends HeldTrackPiece {
   readonly frame: TrackFrame;
 }
 
+export interface StudInterval {
+  readonly lowX: number;
+  readonly highX: number;
+  readonly lowZ: number;
+  readonly highZ: number;
+}
+
 export interface TrackRun {
   readonly pieces: ReadonlyArray<HeldTrackPiece>;
   readonly originStuds: PlaneStuds;
+  readonly translationStuds: StudInterval;
 }
 
 export type UncertifiedReason = "notFlat" | "noAnchor" | "overLimit" | "contradiction";
@@ -106,6 +115,7 @@ interface RunFrame {
   readonly members: ReadonlyArray<number>;
   readonly relative: ReadonlyArray<Pose16>;
   readonly originStuds: PlaneStuds;
+  readonly translationStuds: StudInterval;
 }
 
 interface PieceOfPart {
@@ -611,6 +621,7 @@ function runFrames(
       members,
       relative: members.map((i) => relative[i] ?? pose16(latticePoint(0, 0), 0)),
       originStuds: { x: (box.lowX + box.highX) / 2, z: (box.lowZ + box.highZ) / 2 },
+      translationStuds: box,
     });
   });
   return { runs, contradicted };
@@ -780,6 +791,7 @@ export function modelTrackEnds(
   );
   const trackRuns = runs.map((run): TrackRun => ({
     originStuds: run.originStuds,
+    translationStuds: run.translationStuds,
     pieces: run.members.map((i, k) => ({
       catalogIndex: candidates[i]?.piece.catalogIndex ?? 0,
       placement: run.relative[k] ?? pose16(latticePoint(0, 0), 0),
@@ -858,6 +870,19 @@ export function heldRuns(
       frame: runFrame,
     }));
   });
+}
+
+export function runTranslationLdu(run: TrackRun, frame: Pose16): LduRect {
+  const facing = zeta16Direction(frame.heading);
+  const { lowX, highX, lowZ, highZ } = run.translationStuds;
+  const xs = [lowX, highX].flatMap((x) => [lowZ, highZ].map((z) => facing.x * x - facing.z * z));
+  const zs = [lowX, highX].flatMap((x) => [lowZ, highZ].map((z) => facing.z * x + facing.x * z));
+  return {
+    minX: Math.min(...xs) * STUD_LDU,
+    minZ: Math.min(...zs) * STUD_LDU,
+    maxX: Math.max(...xs) * STUD_LDU,
+    maxZ: Math.max(...zs) * STUD_LDU,
+  };
 }
 
 export function latticeFrame(xLdu: number, zLdu: number, rot: number): Pose16 | null {
