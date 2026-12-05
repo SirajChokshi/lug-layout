@@ -1,3 +1,4 @@
+import { allocationWindows } from "@brr/config/allocation";
 import {
   BoxGeometry,
   InstancedMesh,
@@ -7,7 +8,6 @@ import {
 } from "three/webgpu";
 import { expect, it } from "vitest";
 import { COLOR_CHANNELS } from "../scene-backend.ts";
-import { allocationWindows } from "./allocation-windows.test-support.ts";
 import { MATRIX4_FLOATS } from "./instance-page.ts";
 import { TransparentInstanceOrder } from "./transparent-instance-order.ts";
 
