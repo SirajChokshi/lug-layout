@@ -9326,6 +9326,7 @@ it("places an import while its studs are checked, offers none of them to the sta
 }, 120_000);
 
 const CHECKING_FILE = "checking.mpd";
+const UNBUYABLE_PART_OF_SET = "3820";
 
 async function checkingImport(
   fetcher: IAssetFetcher = new BundleDirectoryFetcher(),
@@ -10038,19 +10039,19 @@ it("keeps the plan equal to today's recompute when the checked studs land, with 
 
 it("resolves clicks queued while the held item's tables load, over an import whose studs are being checked, exactly as clicks made once they have loaded, refusal included", async () => {
   const outcome = async (queued: boolean) => {
-    const gate = heldPartConnectivity("44336p01");
-    const { editor, backend } = await checkingImport(gate);
+    const gate = heldPartConnectivity(UNBUYABLE_PART_OF_SET);
+    const { editor, backend } = await checkingImport(gate, PLACEABLE_SET, [PLACEABLE_SET]);
     const item = await importChecking(editor);
-    await placer(editor, backend)(item, 0, 0);
+    await settledPlacer(editor, backend)(item, 0, 0);
     let atClick: EditorSnapshot["queuedPlacement"] = null;
     if (queued) {
-      placerNow(editor, backend)(ROAD_PLATE, 0, 0);
+      placerNow(editor, backend)(SET, 0, 0);
       atClick = editor.snapshot().queuedPlacement;
       gate.open();
       await settledChoice(editor);
     } else {
       gate.open();
-      await placer(editor, backend)(ROAD_PLATE, 0, 0);
+      await placer(editor, backend)(SET, 0, 0);
     }
     await placer(editor, backend)(BASEPLATE, OPEN_TABLE_X, 0);
     const { placements, refusedClicks, lastRefusal, studChecks, queuedPlacement } =
@@ -10071,7 +10072,7 @@ it("resolves clicks queued while the held item's tables load, over an import who
   const [queued, direct] = [await outcome(true), await outcome(false)];
 
   expect(queued).toEqual({
-    atClick: expect.objectContaining({ item: ROAD_PLATE }),
+    atClick: expect.objectContaining({ item: SET }),
     settled: direct.settled,
   });
   expect(queued.settled).toMatchObject({
@@ -10158,12 +10159,12 @@ it("decides assist over an import whose studs are being checked from its connect
 }, 120_000);
 
 it("keeps a click queued while the held item's tables load through another import's studs landing, then places it", async () => {
-  const gate = heldPartConnectivity("3811");
-  const { editor, backend, importer } = await checkingImport(gate);
+  const gate = heldPartConnectivity(UNBUYABLE_PART_OF_SET);
+  const { editor, backend, importer } = await checkingImport(gate, PLACEABLE_SET, [PLACEABLE_SET]);
   const item = await importChecking(editor);
-  await placer(editor, backend)(item, 0, 0);
+  await settledPlacer(editor, backend)(item, 0, 0);
 
-  placerNow(editor, backend)(BASEPLATE, 2_560, 0);
+  placerNow(editor, backend)(SET, 2_560, 0);
   importer.release();
   await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
   const afterLanding = editor.snapshot().queuedPlacement;
@@ -10171,8 +10172,8 @@ it("keeps a click queued while the held item's tables load through another impor
   await settledChoice(editor);
 
   expect({ afterLanding, placed: posesOf(editor) }).toEqual({
-    afterLanding: { item: BASEPLATE, x: 2_560, z: 0, rot: 0 },
-    placed: expect.arrayContaining([`${BASEPLATE} 2560,0 y0`]),
+    afterLanding: { item: SET, x: 2_560, z: 0, rot: 0 },
+    placed: expect.arrayContaining([`${SET} 2560,0 y0`]),
   });
   expect(editor.snapshot().placements).toBe(2);
 }, 120_000);
