@@ -2153,6 +2153,7 @@ export class Editor implements IEditor, IEditedWorld {
     worlds: [],
     kits: [],
     fileError: null,
+    fileNote: null,
     storageError: null,
     readOnly: false,
     unsavedEdits: false,
@@ -8848,6 +8849,7 @@ export class Editor implements IEditor, IEditedWorld {
         placed: [...records.placed, ...creditsOf(vehicles)],
         imported: imported.value,
         trainImports: trainImports.value,
+        trainsLeft: this.trainsInPlan(planId).map(({ pose }) => this.trainLabelOf(pose)),
       },
     };
   }
@@ -8915,7 +8917,40 @@ export class Editor implements IEditor, IEditedWorld {
     if (unheld) return { ok: false, issues: [unheld] };
     const imported = this.importCredits(placeablesOf(models), "save the kit");
     if (!imported.ok) return imported;
-    return { ok: true, value: { ...this.memberRecords(models, pieces), imported: imported.value } };
+    return {
+      ok: true,
+      value: {
+        ...this.memberRecords(models, pieces),
+        imported: imported.value,
+        trainsLeft: this.trainsOnTrackOf(models, pieces).map(({ pose }) => this.trainLabelOf(pose)),
+      },
+    };
+  }
+
+  trainLabels(
+    consists: ReadonlyArray<ConsistRecordV1>,
+    imports: ReadonlyArray<ImportedFile>,
+  ): ReadonlyArray<string> {
+    const items = new Map(this.catalogItems.map((item) => [item.group, item.label]));
+    const files = new Map(imports.map((file) => [importRef(file.sha256), file.name]));
+    const label = (ref: string): string => items.get(ref) ?? files.get(ref) ?? ref;
+    return consists.map((consist) =>
+      consistLabel([consist, ...(consist.coupled ?? [])].map((vehicle) => label(vehicle.ref))),
+    );
+  }
+
+  private trainsOnTrackOf(
+    models: ReadonlyArray<PlacedModel>,
+    pieces: ReadonlyArray<number>,
+  ): ConsistHandle[] {
+    const laid = this.trackWorld.pieceCount;
+    const placements = [...pieces];
+    for (const model of models) {
+      const range = this.trackWorld.carriedRange(model);
+      if (range) for (let p = laid + range[0]; p < laid + range[1]; p++) placements.push(p);
+    }
+    const standing = placements.flatMap((placement) => this.railYard.standingOn(placement) ?? []);
+    return [...new Set(standing)];
   }
 
   private unheldInKit(models: ReadonlyArray<PlacedModel>): Issue | null {
@@ -9743,8 +9778,8 @@ export class Editor implements IEditor, IEditedWorld {
     return this.session.exportPlan(planId);
   }
 
-  openPlan(bytes: Uint8Array): Promise<boolean> {
-    return this.session.openPlan(bytes);
+  openPlan(file: ModelFileInput): Promise<boolean> {
+    return this.session.openPlan(file);
   }
 
   saveKit(name: string, library: KitLibrary): Promise<ExportedWorld | null> {

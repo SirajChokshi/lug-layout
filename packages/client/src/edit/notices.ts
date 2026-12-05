@@ -19,7 +19,14 @@ export interface Notice {
   readonly text: string;
 }
 
-type NoticeSource = "model-import" | "catalog" | "file" | "frame" | "load" | "unloaded";
+type NoticeSource =
+  | "model-import"
+  | "catalog"
+  | "file"
+  | "file-note"
+  | "frame"
+  | "load"
+  | "unloaded";
 
 interface SourcedNotice extends Notice {
   readonly source: NoticeSource;
@@ -120,6 +127,7 @@ export class NoticeService implements INotices {
   private modelImport: ModelImportView | null = null;
   private catalogError: string | null = null;
   private fileError: string | null = null;
+  private fileNote: string | null = null;
   private frameRefusal: string | null = null;
   private loadNote: string | null = null;
   private unloadedNote: string | null = null;
@@ -147,6 +155,7 @@ export class NoticeService implements INotices {
     modelImport,
     catalogError,
     fileError,
+    fileNote,
     frameRefusal,
     loadNote,
     unloadedNote,
@@ -166,6 +175,10 @@ export class NoticeService implements INotices {
     if (fileError !== this.fileError) {
       this.fileError = fileError;
       this.show("file", fileError === null ? null : { tone: "error", text: fileError });
+    }
+    if (fileNote !== this.fileNote) {
+      this.fileNote = fileNote;
+      this.show("file-note", fileNote === null ? null : { tone: "note", text: fileNote });
     }
     if (frameRefusal !== this.frameRefusal) {
       this.frameRefusal = frameRefusal;

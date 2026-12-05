@@ -69,7 +69,39 @@
         "$TURBO_ROOT$/packages/domain/src/track/heading-footprints.ts",
         "$TURBO_ROOT$/packages/domain/src/track/piece-outline.ts"
       ],
-      "outputs": ["dist/**", "fixture-bundle/**"],
+      "outputs": ["dist/bundle/**", "dist/cover-cache/**", "fixture-bundle/**"],
+      "passThroughEnv": ["RUSTUP_HOME", "CARGO_HOME", "RUSTUP_TOOLCHAIN"]
+    },
+    "@brr/asset-pipeline#library-connectors:records": {
+      "inputs": [
+        "package.json",
+        "src/**",
+        "!src/**/*.test.ts",
+        "ldraw.lock.json",
+        "shadow-patches/**",
+        "primitive-connectors.json",
+        "inferred-connectors.json",
+        "section-vocabulary.json",
+        "library-connectors.json",
+        "library-end-faces.json",
+        "library-moves.json",
+        "$TURBO_ROOT$/docs/verified-facts/track-catalog.json",
+        "$TURBO_ROOT$/crates/**",
+        "$TURBO_ROOT$/Cargo.toml",
+        "$TURBO_ROOT$/Cargo.lock",
+        "$TURBO_ROOT$/rust-toolchain.toml",
+        "$TURBO_ROOT$/packages/schema/src/bundle/**",
+        "!$TURBO_ROOT$/packages/schema/src/bundle/**/*.test.ts",
+        "$TURBO_ROOT$/packages/schema/src/bundle-pointer/**",
+        "!$TURBO_ROOT$/packages/schema/src/bundle-pointer/**/*.test.ts",
+        "$TURBO_ROOT$/packages/schema/src/decode/**",
+        "!$TURBO_ROOT$/packages/schema/src/decode/**/*.test.ts",
+        "$TURBO_ROOT$/packages/math/src/**",
+        "!$TURBO_ROOT$/packages/math/src/**/*.test.ts",
+        "$TURBO_ROOT$/packages/catalog/src/connector-license.ts",
+        "$TURBO_ROOT$/packages/domain/src/plan/degenerate-outline.ts"
+      ],
+      "outputs": ["dist/library-connectors/**"],
       "passThroughEnv": ["RUSTUP_HOME", "CARGO_HOME", "RUSTUP_TOOLCHAIN"]
     },
     "@brr/asset-pipeline#test": {
@@ -85,7 +117,11 @@
       "dependsOn": ["^build", "@brr/asset-pipeline#build"]
     },
     "@brr/client#test": {
-      "dependsOn": ["^build", "@brr/asset-pipeline#build"]
+      "dependsOn": [
+        "^build",
+        "@brr/asset-pipeline#build",
+        "@brr/asset-pipeline#library-connectors:records"
+      ]
     },
     "@brr/web#build": {
       "dependsOn": ["^build", "@brr/asset-pipeline#build"],
@@ -99,12 +135,12 @@
       "dependsOn": ["^build", "@brr/asset-pipeline#build"]
     },
     "@brr/e2e#e2e": {
-      "dependsOn": ["@brr/web#build"],
+      "dependsOn": ["@brr/web#build", "@brr/asset-pipeline#library-connectors:records"],
       "cache": false,
       "passThroughEnv": ["CI", "CHROME", "HELD_OUT_SEED"]
     },
     "@brr/e2e#e2e:library-bake": {
-      "dependsOn": ["@brr/web#build"],
+      "dependsOn": ["@brr/web#build", "@brr/asset-pipeline#library-connectors:records"],
       "cache": false,
       "passThroughEnv": ["CI", "CHROME"]
     }
