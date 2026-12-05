@@ -35,7 +35,7 @@ export async function renderCompilerWireAttribution(
   return [
     "## Compiler wire corpus",
     "",
-    `The request and reply headers in \`${COMPILER_WIRE_DIRECTORY}\` are written by \`pnpm wire-corpus\` from the exchanges \`crates/brick-compile-wasm/src/session_tests/wire_corpus.rs\` drives through the compiler. They carry what the compiler read or measured from its inputs: LDraw part headers and library paths, connector records, rolling surfaces and track ends, modified from LDraw by measuring them; the section sizes and connectivity derived from the LDCad Shadow Library; and the project shadow patches.`,
+    `The files in \`${COMPILER_WIRE_DIRECTORY}\` are written by \`pnpm wire-corpus\`. Each exchange file holds the request and reply headers of one exchange that \`crates/brick-compile-wasm/src/session_tests/wire_corpus.rs\` drives through the compiler, and carries what the compiler read or measured from its inputs: LDraw part headers and library paths, connector records, rolling surfaces and track ends, modified from LDraw by measuring them; the section sizes and connectivity derived from the LDCad Shadow Library; and the project shadow patches. \`protocol.json\` and \`host.json\` hold no headers: they pin, under the compiler protocol, the field paths the headers carry and the imports and exports of the built compiler modules.`,
     "",
     "| Input | Author | License |",
     "|---|---|---|",

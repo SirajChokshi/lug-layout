@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 
 const CORPUS = new URL("../../test-fixtures/compiler-wire/", import.meta.url);
 const PROTOCOL_PIN = "protocol.json";
+const HOST_PIN = "host.json";
 const UNKNOWN_FIELD = "fieldTypeScriptDoesNotKnow";
 const ERROR_STATUS = "error";
 const GEOMETRY_STATUS = "geometry";
@@ -232,7 +233,7 @@ function readings(exchange: Exchange): ReadonlyArray<Reading> {
 }
 
 const corpus: ReadonlyArray<Exchange> = readdirSync(CORPUS)
-  .filter((file) => file.endsWith(".json") && file !== PROTOCOL_PIN)
+  .filter((file) => file.endsWith(".json") && file !== PROTOCOL_PIN && file !== HOST_PIN)
   .toSorted()
   .map((name) => {
     const exchange: unknown = JSON.parse(readFileSync(new URL(name, CORPUS), "utf8"));
