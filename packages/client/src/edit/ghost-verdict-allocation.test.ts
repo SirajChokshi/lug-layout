@@ -250,7 +250,10 @@ it("rebuilds the held ghost from a user's six-brick wall to a user's three-brick
   const wall = await importedItem(editor, WALL, USERS_WALL);
   const shortWall = await importedItem(editor, SHORT_WALL, USERS_SHORT_WALL);
   aim.x = PAST_THE_STAGE_LDU;
-  const held = [await heldGhostOf(editor, backend, wall), await heldGhostOf(editor, backend, shortWall)];
+  const held = [
+    await heldGhostOf(editor, backend, wall),
+    await heldGhostOf(editor, backend, shortWall),
+  ];
 
   expect({
     parts: held.map(({ instances }) => instances.count),
