@@ -18252,6 +18252,106 @@ it.each([
   120_000,
 );
 
+const MY_GANTRY_SIDING = "my-gantry-siding.ldr";
+const MY_GANTRY_SIDING_FILE = moduleFile(MY_GANTRY_SIDING, [
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 4 160 -8 90 0 0 1 0 1 0 -1 0 0 3021.dat",
+  "1 4 -190 -24 50 1 0 0 0 1 0 0 0 1 3004.dat",
+]);
+const MY_PLAIN_SIDING = "my-plain-siding.ldr";
+const MY_PLAIN_SIDING_FILE = moduleFile(MY_PLAIN_SIDING, [
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 4 160 -8 90 0 0 1 0 1 0 -1 0 0 3021.dat",
+]);
+const JOINED_SIDINGS = [MY_GANTRY_SIDING, MY_PLAIN_SIDING];
+const GANTRY_JOINING_THE_EAST_END = { x: 640, z: 0, yPlates: 0 };
+const PLAIN_JOINING_THE_WEST_END = { x: -640, z: 0, yPlates: 0 };
+const SIDINGS_PARKED_Z = 640;
+
+async function joinedSidingsHeldAndReopened() {
+  const { editor, backend, frame, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+      bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    },
+  );
+  const repository = container.get(WORLD_REPOSITORY);
+  const gantry = await importUserFile(editor, MY_GANTRY_SIDING, MY_GANTRY_SIDING_FILE);
+  const plain = await importUserFile(editor, MY_PLAIN_SIDING, MY_PLAIN_SIDING_FILE);
+  trackDrawer(editor, backend)([-480, 0], [480, 0]);
+  editor.setPlacementMode("precise");
+  const heldRefusal = async (
+    item: string,
+    { x, z }: { readonly x: number; readonly z: number },
+  ) => {
+    await chosen(editor, item);
+    await settledAt(editor, backend, frame, x, z);
+    return editor.snapshot().hover?.refusal ?? null;
+  };
+  const held = {
+    gantry: await heldRefusal(gantry, GANTRY_JOINING_THE_EAST_END),
+    plain: await heldRefusal(plain, PLAIN_JOINING_THE_WEST_END),
+  };
+  const place = placer(editor, backend);
+  await place(gantry, GANTRY_JOINING_THE_EAST_END.x, SIDINGS_PARKED_Z);
+  await place(plain, PLAIN_JOINING_THE_WEST_END.x, SIDINGS_PARKED_Z);
+  editor.chooseItem(null);
+  const reopenedAt = new Map([
+    [gantry, GANTRY_JOINING_THE_EAST_END],
+    [plain, PLAIN_JOINING_THE_WEST_END],
+  ]);
+  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const shards = archive.value.shards.map((shard) => ({
+    ...shard,
+    placements: shard.placements.map((placement) => ({
+      ...placement,
+      ...reopenedAt.get(placement.ref),
+    })),
+  }));
+  const reopened = await editor.importWorld(repository.packArchive({ ...archive.value, shards }));
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  return {
+    held,
+    reopened,
+    placed: editor.dump().placements.refId.length,
+    overlaps: plans
+      .issues(planId)
+      .filter(
+        (issue) =>
+          issue.rule === "overlap" && JOINED_SIDINGS.some((name) => issue.message.startsWith(name)),
+      )
+      .map((issue) => [issue.severity, issue.message]),
+  };
+}
+
+it("judges a user's siding joined to laid track by its parts' real solids the same way held and placed: with a brick standing on the laid straight it's refused when held and listed under No overlaps when a reopened world places it there, and without the brick it's neither", async () => {
+  expect(await joinedSidingsHeldAndReopened()).toEqual({
+    held: {
+      gantry: `${MY_GANTRY_SIDING} would cross the track laid there`,
+      plain: null,
+    },
+    reopened: true,
+    placed: JOINED_SIDINGS.length,
+    overlaps: [
+      [
+        "error",
+        expect.stringMatching(
+          /^my-gantry-siding\.ldr at stud 32, 0 overlaps Train Track 9V Straight #\d\.$/u,
+        ),
+      ],
+    ],
+  });
+}, 180_000);
+
 it("opens a world saved when the baseplate and the 9V straight had their older LDraw numbers, following the library's own ~Moved to exactly, and says so", async () => {
   const { editor, backend, container } = await startEditor(
     [],

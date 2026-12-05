@@ -2855,8 +2855,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     held: Readonly<HeldTrackPose>,
     moving: ReadonlySet<number>,
     seated: StudSeatProbe,
+    meets: HeldMeets | null = null,
   ): number {
-    const block = this.firstModelBlock(rectsIn, held, moving, NO_OWNERS, seated, true, null);
+    const block = this.firstModelBlock(rectsIn, held, moving, NO_OWNERS, seated, true, meets);
     return block.field?.placementOf(block.id) ?? NO_OBSTACLE;
   }
 

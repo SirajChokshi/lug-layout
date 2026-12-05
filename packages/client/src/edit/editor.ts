@@ -5935,11 +5935,14 @@ export class Editor implements IEditor, IEditedWorld {
     const { x, z, rot, yPlates } = model.handle;
     const held = this.probedTrack(drawing, model.placeable, x, z, rot, yPlates);
     if (held === null) return null;
+    this.trackShapes.kind = "clear";
+    this.trackShapes.part = NO_CLASH_PART;
     const placement = drawing.modelTrackPlacement(
       this.solidRectsIn,
       held,
       this.carriedBy(drawing, [model, ...mated]),
       this.probeSeatsStud,
+      this.probeMeetsTrack,
     );
     if (placement === NO_OBSTACLE) return null;
     if (placement < drawing.pieceCount) return { kind: "laid", piece: placement };
@@ -9344,6 +9347,8 @@ export class Editor implements IEditor, IEditedWorld {
   private trackSolidsArrived(): void {
     if (!this.trackWorld.solidsAwaited()) return;
     this.trackWorld.solidsArrived();
+    this.facts.noteTrackChanged();
+    this.queueFactFlush();
     this.rehover();
     this.refreshTrackPreview();
     this.replayShapesWaits();
