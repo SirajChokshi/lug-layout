@@ -1,14 +1,16 @@
 import {
   tableCursor,
   TwoFingerTouch,
+  showcaseDrag,
   type EditorOptions,
   type IEditor,
   type IEditorCamera,
   type IPaletteDrag,
+  type IShowcase,
   type ITrainPlay,
   type TablePress,
 } from "@brr/client";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { controlTakesKey, isTyping } from "./use-editor-keys.ts";
 import { carriesPaletteItem } from "./palette-drag.ts";
 import { carriesFiles, importModelFiles } from "./model-files.ts";
@@ -77,18 +79,22 @@ interface EditorCanvasProps {
   readonly editor: IEditor;
   readonly camera: IEditorCamera;
   readonly play: ITrainPlay;
+  readonly showcase: IShowcase;
   readonly paletteDrag: IPaletteDrag;
   readonly options: EditorOptions;
   readonly tablePress?: TablePress | null;
+  readonly children?: ReactNode;
 }
 
 export function EditorCanvas({
   editor,
   camera,
   play,
+  showcase,
   paletteDrag,
   options,
   tablePress,
+  children,
 }: EditorCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const marqueeRef = useRef<HTMLDivElement>(null);
@@ -119,6 +125,7 @@ export function EditorCanvas({
     const settleTouch = (active: Drag): void => {
       active.pending = false;
       if (active.kind !== "click" || play.snapshot().status === "running") return;
+      if (showcase.snapshot().on) return;
       if (editor.dragStart(active.startNdcX, active.startNdcY)) setKind(active, "tool");
     };
     const touchDown = (event: PointerEvent): boolean => {
@@ -152,6 +159,10 @@ export function EditorCanvas({
       canvas.releasePointerCapture(event.pointerId);
     };
     const startDragging = (active: Drag, event: PointerEvent, x: number, y: number): void => {
+      if (showcase.snapshot().on) {
+        setKind(active, showcaseDrag(active.kind === "extend", camera.snapshot().mode === "plan"));
+        return;
+      }
       if (active.kind === "extend") {
         setKind(active, "pan");
         camera.pan(active.startNdcX, active.startNdcY, x, y);
@@ -177,9 +188,13 @@ export function EditorCanvas({
       const kind = dragKind(event, camera, pointer.current.spaceHeld);
       const [x, y] = ndc(canvas, event);
       const playing = play.snapshot().status === "running";
+      const viewing = showcase.snapshot().on;
       const pending = event.pointerType === TOUCH;
       drag = {
-        kind: kind === "click" && !playing && !pending && editor.dragStart(x, y) ? "tool" : kind,
+        kind:
+          kind === "click" && !playing && !viewing && !pending && editor.dragStart(x, y)
+            ? "tool"
+            : kind,
         pending,
         pointerId: event.pointerId,
         pointerType: event.pointerType,
@@ -259,6 +274,7 @@ export function EditorCanvas({
           play.click(x, y);
           return;
         }
+        if (showcase.snapshot().on) return;
         if (finished.kind === "extend") editor.toggleSelected(x, y);
         else editor.click(x, y, event.timeStamp);
       }
@@ -272,7 +288,7 @@ export function EditorCanvas({
         deltaMode: event.deltaMode,
         ctrlKey: event.ctrlKey,
         altKey: event.altKey,
-        shiftKey: event.shiftKey,
+        eventTimeMs: event.timeStamp,
         ndcX: x,
         ndcY: y,
       });
@@ -294,7 +310,9 @@ export function EditorCanvas({
     const onDoubleClick = (event: MouseEvent): void => {
       const [x, y] = ndc(canvas, event);
       const scope = event.shiftKey ? "network" : "run";
-      if (play.snapshot().status !== "running") editor.selectTrackPath(x, y, scope);
+      if (play.snapshot().status !== "running" && !showcase.snapshot().on) {
+        editor.selectTrackPath(x, y, scope);
+      }
     };
     const onContextMenu = (event: Event): void => event.preventDefault();
     const onLeave = (): void => editor.pointerLeave();
@@ -315,6 +333,7 @@ export function EditorCanvas({
     const onDrop = (event: DragEvent): void => {
       if (carriesFiles(event)) {
         event.preventDefault();
+        showcase.setOn(false);
         const [x, y] = ndc(canvas, event);
         void importModelFiles(editor, event.dataTransfer?.files ?? []).then((imported) => {
           if (!imported) return;
@@ -325,6 +344,7 @@ export function EditorCanvas({
       }
       if (!carriesPaletteItem(event)) return;
       event.preventDefault();
+      showcase.setOn(false);
       const [x, y] = ndc(canvas, event);
       paletteDrag.drop(x, y, event.timeStamp);
     };
@@ -356,7 +376,7 @@ export function EditorCanvas({
       canvas.removeEventListener("dragleave", onLeave);
       canvas.removeEventListener("drop", onDrop);
     };
-  }, [editor, camera, play, paletteDrag]);
+  }, [editor, camera, play, showcase, paletteDrag]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -394,6 +414,7 @@ export function EditorCanvas({
         data-table-cursor={tablePress ? tableCursor(tablePress, camera) : undefined}
       />
       <div ref={marqueeRef} className="marquee" hidden />
+      {children}
     </main>
   );
 }

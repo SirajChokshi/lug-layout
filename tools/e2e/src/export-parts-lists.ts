@@ -6,7 +6,11 @@ import { chromium, type Browser, type Page } from "playwright-core";
 const VIEWPORT = { width: 1920, height: 1080 } as const;
 const LOAD_TIMEOUT_MS = 600_000;
 const DEFAULT_CHROME = "/usr/local/bin/google-chrome";
-const DOWNLOAD_BUTTONS = ["Rebrickable CSV", "BrickLink XML", "Plain CSV"] as const;
+const DOWNLOAD_BUTTONS = [
+  "Rebrickable part list (.csv)",
+  "BrickLink wanted list (.xml)",
+  "Spreadsheet (.csv)",
+] as const;
 const REGION_HALF_WIDTH_LDU = 10;
 const EDITOR_SETS = ["10264-1", "7936-1"] as const;
 const EDITOR_CLICKS = [
