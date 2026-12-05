@@ -1,5 +1,6 @@
 import {
   commandEnabled,
+  commandSpec,
   newWorldName,
   type EditorSnapshot,
   type FileCommandId,
@@ -195,33 +196,33 @@ export function FileMenu({
   readonly onFileCommand: (id: FileCommandId) => void;
   readonly onShowcaseCommand: (id: ShowcaseCommandId) => void;
 }) {
-  const file = (id: FileCommandId, label: string, separatorBefore = false): MenuItem => ({
+  const item = (
+    id: FileCommandId | ShowcaseCommandId,
+    run: () => void,
+    separatorBefore = false,
+  ): MenuItem => ({
     action: id,
-    label,
+    label: commandSpec(id).title,
     separatorBefore,
     disabled: !commandEnabled(id, snapshot, play),
-    onSelect: () => onFileCommand(id),
+    onSelect: run,
   });
-  const picture = (id: ShowcaseCommandId, label: string, separatorBefore = false): MenuItem => ({
-    action: id,
-    label,
-    separatorBefore,
-    disabled: !commandEnabled(id, snapshot, play),
-    onSelect: () => onShowcaseCommand(id),
-  });
+  const file = (id: FileCommandId, separatorBefore = false): MenuItem =>
+    item(id, () => onFileCommand(id), separatorBefore);
+  const picture = (id: ShowcaseCommandId): MenuItem => item(id, () => onShowcaseCommand(id));
   return (
     <Menu
       label="File"
       items={[
-        file("new-world", "New world…"),
-        file("open-world", "Open…"),
-        file("show-starters", "Starter worlds…"),
-        file("import-model", "Import model…", true),
-        file("import-layout", "Import as layout…"),
-        file("import-world", "Import world (.brr.zip)…"),
-        file("export-world", "Export world (.brr.zip)", true),
-        picture("save-picture", "Save picture"),
-        picture("save-picture-2x", "Save picture at 2×"),
+        file("new-world"),
+        file("open-world"),
+        file("show-starters"),
+        file("import-model", true),
+        file("import-layout"),
+        file("import-world"),
+        file("export-world", true),
+        picture("save-picture"),
+        picture("save-picture-2x"),
       ]}
     />
   );
@@ -291,8 +292,12 @@ function WorldsDialog({
   const stored = ready && snapshot.storageError === null;
   const issue = editor.worldNameIssue(name);
   useEffect(() => {
+    const opener = document.activeElement;
     if (focus === "new") nameField.current?.focus();
     else dialog.current?.focus();
+    return () => {
+      if (opener instanceof HTMLElement) opener.focus();
+    };
   }, [focus]);
   const onCreate = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();

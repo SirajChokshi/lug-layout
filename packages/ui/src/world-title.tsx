@@ -1,5 +1,7 @@
 import type { EditorSnapshot, IEditor, IShowcase, WorldFileView } from "@brr/client";
+import { useId, useRef } from "react";
 import { exportWorldFile } from "./file-menu.tsx";
+import { Icon } from "./icons/icon.tsx";
 import { pictureStatusText, useShowcaseSnapshot } from "./showcase-bar.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -40,14 +42,59 @@ function saveGlance(save: WorldFileView["save"]): string {
   }
 }
 
+function BackupFlag({ editor, narrow }: { readonly editor: IEditor; readonly narrow: boolean }) {
+  const note = useRef<HTMLDivElement>(null);
+  const noteId = useId();
+  return (
+    <>
+      <button
+        type="button"
+        className="world-flag world-not-kept"
+        data-storage="best-effort"
+        aria-label="Not backed up, download a copy"
+        popoverTarget={noteId}
+      >
+        <Icon name="alert" />
+        <span className={narrow ? "visually-hidden" : undefined}>Not backed up</span>
+      </button>
+      <div
+        ref={note}
+        id={noteId}
+        className="world-backup-note"
+        popover="auto"
+        role="dialog"
+        aria-label="Not backed up"
+      >
+        <p>
+          This browser can clear saved worlds when it runs low on space. Download a .brr.zip copy to
+          keep this one.
+        </p>
+        <button
+          type="button"
+          className="button-primary"
+          data-action="download-backup"
+          onClick={() => {
+            exportWorldFile(editor);
+            note.current?.hidePopover();
+          }}
+        >
+          Download a copy
+        </button>
+      </div>
+    </>
+  );
+}
+
 export function WorldTitle({
   editor,
   snapshot,
   showcase,
+  narrow,
 }: {
   readonly editor: IEditor;
   readonly snapshot: EditorSnapshot;
   readonly showcase: IShowcase;
+  readonly narrow: boolean;
 }) {
   const { picture } = useShowcaseSnapshot(showcase);
   const pictureStatus = pictureStatusText(picture);
@@ -56,7 +103,11 @@ export function WorldTitle({
   return (
     <div className="world-title" data-world-id={world.id ?? ""} data-save={world.save}>
       <span className="world-title-name">{world.name}</span>
-      <span className="world-save" data-save={world.save} title={contentsText(world)}>
+      <span
+        className={narrow && world.save === "saved" ? "world-save visually-hidden" : "world-save"}
+        data-save={world.save}
+        title={contentsText(world)}
+      >
         {saveGlance(world.save)}
       </span>
       {world.save === "failed" && (
@@ -64,17 +115,7 @@ export function WorldTitle({
           Retry
         </button>
       )}
-      {mayBeCleared(snapshot) && (
-        <button
-          type="button"
-          className="world-flag world-not-kept"
-          data-storage="best-effort"
-          title="This browser can clear saved worlds when it runs low on space. Export a .brr.zip to keep a copy."
-          onClick={() => exportWorldFile(editor)}
-        >
-          Not backed up
-        </button>
-      )}
+      {mayBeCleared(snapshot) && <BackupFlag editor={editor} narrow={narrow} />}
       {readOnly && (
         <span className="world-flag" data-read-only="1">
           Read-only: open in another tab

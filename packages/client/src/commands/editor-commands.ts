@@ -168,14 +168,14 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   },
   {
     id: "import-world",
-    title: "Import a world…",
+    title: "Import a world (.brr.zip)…",
     group: "File",
     keys: [],
     keywords: "brr zip archive restore backup open file",
   },
   {
     id: "export-world",
-    title: "Export the world",
+    title: "Export the world (.brr.zip)",
     group: "File",
     keys: [],
     keywords: "brr zip archive download backup share save copy file",

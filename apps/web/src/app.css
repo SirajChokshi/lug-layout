@@ -154,7 +154,7 @@ footer {
 }
 
 .menu-button {
-  height: 22px;
+  height: var(--control-height);
   padding: 0 var(--space-4);
   border-color: transparent;
   background: transparent;
@@ -260,8 +260,36 @@ footer {
 }
 
 button.world-flag {
-  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--control-height-sm);
   border: 0;
+}
+
+.world-not-kept {
+  anchor-name: --world-backup;
+}
+
+.world-backup-note {
+  position-anchor: --world-backup;
+  position-try-fallbacks: flip-inline;
+  inset: auto;
+  top: anchor(bottom);
+  left: anchor(left);
+  box-sizing: border-box;
+  width: min(280px, calc(100vw - 2 * var(--space-4)));
+  margin: var(--space-2) 0 0;
+  padding: var(--space-6);
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--surface-panel-solid);
+  color: var(--text-primary);
+  box-shadow: var(--elevation-2);
+}
+
+.world-backup-note p {
+  margin: 0 0 var(--space-4);
 }
 
 .world-picture {

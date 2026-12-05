@@ -1,0 +1,69 @@
+import { expect, test, type Page } from "@playwright/test";
+import { EditorPage, chooseFromFileMenu } from "./editor-page.ts";
+
+const BASEPLATE = "ldraw:3811@2";
+const PHONE = { width: 393, height: 852 } as const;
+
+function storageNotPersisted(): void {
+  Object.defineProperty(navigator.storage, "persisted", { value: () => Promise.resolve(false) });
+  Object.defineProperty(navigator.storage, "persist", { value: () => Promise.resolve(false) });
+}
+
+async function closeWorlds(page: Page, how: "Escape" | "Close"): Promise<void> {
+  const worlds = page.getByRole("dialog", { name: "Worlds" });
+  await expect(worlds).toBeVisible();
+  if (how === "Escape") await page.keyboard.press("Escape");
+  else await worlds.getByRole("button", { name: /^Close/u }).click();
+  await expect(worlds).toHaveCount(0);
+}
+
+test("the Worlds dialog gives focus back to the File menu when Esc or Close closes it, whether New world or Open opened it", async ({
+  page,
+}) => {
+  await EditorPage.open(page);
+  const file = page.locator(".menubar .menu-button", { hasText: "File" });
+
+  await chooseFromFileMenu(page, "new-world");
+  await expect(page.getByRole("dialog", { name: "Worlds" }).getByLabel("New world")).toBeFocused();
+  await closeWorlds(page, "Escape");
+  await expect(file).toBeFocused();
+
+  await chooseFromFileMenu(page, "open-world");
+  await closeWorlds(page, "Close");
+  await expect(file).toBeFocused();
+});
+
+test.describe("on a phone", () => {
+  test.use({ viewport: PHONE, hasTouch: true, isMobile: true });
+
+  test("with the world not backed up, the menubar shows the world's whole name and an icon named for what it does, and a tap explains and downloads a copy", async ({
+    page,
+  }) => {
+    await page.addInitScript(storageNotPersisted);
+    const editor = await EditorPage.open(page);
+    await editor.placeAt(BASEPLATE, { x: 320, z: 320 });
+    await editor.escape();
+    await editor.saved();
+    const flag = page.getByRole("button", { name: "Not backed up, download a copy" });
+    await expect(flag).toBeVisible();
+    const name = page.locator(".menubar .world-title-name");
+    await page.screenshot({ path: test.info().outputPath("phone-menubar.png") });
+
+    expect(await name.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    expect(
+      await flag.evaluate((element) => element.getBoundingClientRect().right),
+    ).toBeLessThanOrEqual(PHONE.width);
+
+    await flag.tap();
+    const note = page.getByRole("dialog", { name: "Not backed up" });
+    await expect(note).toBeVisible();
+    await expect(note).toContainText("This browser can clear saved worlds");
+    const box = await note.boundingBox();
+    expect(box && box.x >= 0 && box.x + box.width <= PHONE.width).toBe(true);
+    await page.screenshot({ path: test.info().outputPath("phone-backup-note.png") });
+    const download = page.waitForEvent("download");
+    await note.getByRole("button", { name: "Download a copy" }).tap();
+    expect((await download).suggestedFilename()).toMatch(/\.brr\.zip$/u);
+    await expect(note).toBeHidden();
+  });
+});

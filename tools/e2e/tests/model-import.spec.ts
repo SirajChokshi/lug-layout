@@ -171,9 +171,7 @@ function selfPlacing(): string {
   ].join("\n");
 }
 
-test("a model import that fails names its file in the World menu and in its notice", async ({
-  page,
-}) => {
+test("a model import that fails names its file in an error notice", async ({ page }) => {
   const failing = test.info().outputPath(SELF_PLACING);
   await writeFile(failing, selfPlacing());
   const editor = await EditorPage.open(page);
@@ -182,7 +180,7 @@ test("a model import that fails names its file in the World menu and in its noti
 
   await page.locator("input.model-file-import").setInputFiles(failing);
 
-  await expect(page.locator(".toast", { hasText: failed })).toHaveCount(1);
+  await expect(page.locator('.toast[data-tone="error"]', { hasText: failed })).toHaveCount(1);
 });
 
 test("a custom model imports with the compiler built into the app, and no wasm comes from the part bundle, whatever compiler the bundle names", async ({

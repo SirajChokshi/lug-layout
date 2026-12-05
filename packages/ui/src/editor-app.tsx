@@ -420,7 +420,7 @@ export function EditorApp({
             onShowcaseCommand={runShowcase}
           />
           <ShellModeSwitch mode={mode} play={playSnapshot} onChoose={chooseMode} />
-          <WorldTitle editor={editor} snapshot={snapshot} showcase={showcase} />
+          <WorldTitle editor={editor} snapshot={snapshot} showcase={showcase} narrow={narrow} />
         </header>
         <div className="toolstrip" onFocus={revealFocused}>
           {narrow && (
