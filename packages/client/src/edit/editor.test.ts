@@ -3471,6 +3471,46 @@ describe("groups", () => {
     expect(after.targetZ).toBeCloseTo(topZ + (before.targetZ - topZ) * scale, 6);
   }, 240_000);
 
+  it("centres on the surface under the pointer with C, as a framing the user asked for: over a user's own tower of bricks, the view's target moves to the tower's top under the pointer and Follow is told the user took the view", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const tower = await importUserFile(
+      editor,
+      "my-tower.ldr",
+      userRoadFile(
+        "my-tower.ldr",
+        [0, 1, 2].map((course) => `1 4 0 ${-24 * course} 0 1 0 0 0 1 0 0 0 1 3001.dat`),
+      ),
+    );
+    await placer(editor, backend)(tower, 0, 640);
+    editor.chooseItem(null);
+    const camera = container.get(EDITOR_CAMERA);
+    const input = container.get(INPUT_CONTROLLER);
+    backend.aim(0, 640);
+    editor.pointerMove(0, 0);
+    const top = new Float64Array(3);
+    const found = editor.surfaceAt(0, 0, top);
+    let framings = 0;
+    camera.subscribeFraming(() => framings++);
+    camera.frame(0);
+    input.run("centre", 0);
+    for (let frame = 1; frame <= GLIDE_FRAMES; frame++) camera.frame(frame * GLIDE_FRAME_MS);
+    const target = camera.target();
+
+    expect({
+      found,
+      raised: (top[1] ?? 0) > 3 * PLATE_LDU,
+      framings,
+      targetX: target.x,
+      targetZ: target.z,
+    }).toEqual({
+      found: true,
+      raised: true,
+      framings: 1,
+      targetX: top[0],
+      targetZ: top[2],
+    });
+  }, 240_000);
+
   it("outlines what a click would select under the pointer in Select, nothing over bare table or on a locked layer, and drops the outline once a part is held, and finds the surface under the pointer for the camera to zoom toward", async () => {
     const { editor, backend, container } = await startImportingEditor();
     const layers = container.get(LAYER_SERVICE);

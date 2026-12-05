@@ -1480,7 +1480,7 @@ export function runEditorAction(
       return;
     case "centre": {
       if (editor.surfaceAtPointer(POINTER_SURFACE)) {
-        camera.lookAt(POINTER_SURFACE[0] ?? 0, POINTER_SURFACE[2] ?? 0, true);
+        camera.goTo(POINTER_SURFACE[0] ?? 0, POINTER_SURFACE[2] ?? 0, true);
         return;
       }
       const hover = editor.snapshot().hover;
