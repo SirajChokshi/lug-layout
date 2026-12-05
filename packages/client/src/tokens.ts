@@ -71,6 +71,7 @@ import type { IModelScene } from "./scene/model-scene.ts";
 import type { ITrackScene } from "./scene/track-scene.ts";
 import type { ISimClient } from "./sim/sim-client.ts";
 import type { ITrainPlay } from "./play/train-play.ts";
+import type { ISwitchRoutes } from "./trains/switch-routes.ts";
 import type { IRailYard } from "./trains/rail-yard.ts";
 import type { ITallestTrain } from "./trains/tallest-train.ts";
 import type { ITrackPiers } from "./edit/track-piers.ts";
@@ -217,6 +218,8 @@ export const BOM_SERVICE: ServiceIdentifier<IBomService> = Symbol.for("brr.clien
 export const OWNED_PARTS: ServiceIdentifier<IOwnedParts> = Symbol.for("brr.client.OwnedParts");
 export const TRAIN_PLAY: ServiceIdentifier<ITrainPlay> = Symbol.for("brr.client.TrainPlay");
 export const RAIL_YARD: ServiceIdentifier<IRailYard> = Symbol.for("brr.client.RailYard");
+export const SWITCH_ROUTES: ServiceIdentifier<ISwitchRoutes> =
+  Symbol.for("brr.client.SwitchRoutes");
 export const TALLEST_TRAIN: ServiceIdentifier<ITallestTrain> =
   Symbol.for("brr.client.TallestTrain");
 export const TRACK_PIERS: ServiceIdentifier<ITrackPiers> = Symbol.for("brr.client.TrackPiers");

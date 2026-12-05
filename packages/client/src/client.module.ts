@@ -96,6 +96,7 @@ import { RunningGearEditor } from "./running-gear/running-gear-editor.ts";
 import { TrackScene } from "./scene/track-scene.ts";
 import { SimWorkerProxy } from "./sim/sim-client.ts";
 import { TrainPlay } from "./play/train-play.ts";
+import { SwitchRoutes } from "./trains/switch-routes.ts";
 import { RailYard } from "./trains/rail-yard.ts";
 import { TallestTrainMeter } from "./trains/tallest-train.ts";
 import { TrackPiers } from "./edit/track-piers.ts";
@@ -167,6 +168,7 @@ import {
   TRACK_SCENE,
   TRAIN_PLAY,
   RAIL_YARD,
+  SWITCH_ROUTES,
   TALLEST_TRAIN,
   TRACK_PIERS,
   VEHICLE_IDS,
@@ -248,6 +250,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(OWNED_PARTS).to(OwnedPartsService).inSingletonScope();
   bind(TRAIN_PLAY).to(TrainPlay).inSingletonScope();
   bind(RAIL_YARD).to(RailYard).inSingletonScope();
+  bind(SWITCH_ROUTES).to(SwitchRoutes).inSingletonScope();
   bind(TALLEST_TRAIN).to(TallestTrainMeter).inSingletonScope();
   bind(TRACK_PIERS).to(TrackPiers).inSingletonScope();
   bind(ENGINE_MODULE_FETCH)
