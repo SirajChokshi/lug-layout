@@ -1,5 +1,5 @@
 use crate::compile::CompiledPart;
-use crate::cover::tree_order;
+use crate::cover::{tree_order, PartSolid};
 use crate::flatten::StudReference;
 use crate::mesh::{ColorGroup, Mesh};
 use crate::rolling::RollingSurface;
@@ -157,6 +157,11 @@ fn put_indices(
 }
 
 impl BakeRecord {
+    pub fn part_solid(&self) -> Result<PartSolid, RecordError> {
+        PartSolid::from_ordered(&self.mesh, &self.tree_order, &self.rounds)
+            .ok_or(RecordError::Order)
+    }
+
     pub fn of(part: &CompiledPart, whole_bounds: [Vec3; 2]) -> Self {
         let mesh = Mesh {
             positions: part.mesh.positions.clone(),
