@@ -2,7 +2,13 @@ import { readFile, writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { readWorldArchive, worldArchiveFiles } from "@brr/schema/world";
 import { readZip, writeStoredZip } from "@brr/storage/zip";
-import { EditorPage, TRACK_ITEM, type LatticePoint, type PlanRow } from "./editor-page.ts";
+import {
+  EditorPage,
+  TRACK_ITEM,
+  chooseFromFileMenu,
+  type LatticePoint,
+  type PlanRow,
+} from "./editor-page.ts";
 
 const STRAIGHT_PIECE = "track-piece:ldraw:74746";
 const STRAIGHT_LDU = 320;
@@ -155,13 +161,10 @@ const YARD_FROM: LatticePoint = { x: 0, z: 0 };
 const YARD_TO: LatticePoint = { x: 1280, z: 640 };
 
 async function exportedWorld(page: Page): Promise<ReadonlyMap<string, Uint8Array>> {
-  const menu = page.locator(".world-menu > summary");
-  await menu.click();
   const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export .brr.zip" }).click();
+  await chooseFromFileMenu(page, "export-world");
   const exported = test.info().outputPath("exported.brr.zip");
   await (await download).saveAs(exported);
-  await menu.click();
   const zip = await readZip(new Uint8Array(await readFile(exported)));
   if (!zip.ok) throw new Error("the exported world isn't a zip");
   return zip.value;

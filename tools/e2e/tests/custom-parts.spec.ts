@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
 import { writeStoredZip } from "@brr/storage/zip";
-import { EditorPage, byPosition, type LatticePoint } from "./editor-page.ts";
+import { EditorPage, byPosition, openWorldSection, type LatticePoint } from "./editor-page.ts";
 
 const CC_BY_4 = "Licensed under CC BY 4.0 : see CAreadme.txt";
 const NON_CA = "Not redistributable : see NonCAreadme.txt";
@@ -80,8 +80,7 @@ async function studioArchive(): Promise<Uint8Array> {
 }
 
 async function openReport(page: Page, file: string) {
-  const menu = page.locator(".world-menu");
-  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
+  await openWorldSection(page);
   const status = page.locator(`.model-import[data-file="${file}"]`);
   await status.locator(".model-import-report summary").click();
   return status;

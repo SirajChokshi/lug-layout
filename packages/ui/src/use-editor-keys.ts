@@ -4,12 +4,14 @@ import {
   commandForKey,
   commandSpec,
   holdPlacementModeOverride,
+  isFileCommand,
   isPlayCommand,
   isShellCommand,
   isShowcaseCommand,
   runEditorAction,
   runPlayAction,
   type CommandId,
+  type FileCommandId,
   type IEditor,
   type IEditorCamera,
   type IHotbar,
@@ -85,6 +87,7 @@ export interface EditorKeyHandlers {
   readonly hotbar: IHotbar;
   readonly onShellCommand: (id: ShellCommandId) => void;
   readonly onShowcaseCommand: (id: ShowcaseCommandId) => void;
+  readonly onFileCommand: (id: FileCommandId) => void;
   readonly overlayOpen: boolean;
   readonly closeOverlay: () => void;
 }
@@ -94,8 +97,16 @@ export function useEditorKeys(
   camera: IEditorCamera,
   handlers: EditorKeyHandlers,
 ): void {
-  const { play, showcase, hotbar, onShellCommand, onShowcaseCommand, overlayOpen, closeOverlay } =
-    handlers;
+  const {
+    play,
+    showcase,
+    hotbar,
+    onShellCommand,
+    onShowcaseCommand,
+    onFileCommand,
+    overlayOpen,
+    closeOverlay,
+  } = handlers;
   useEffect(() => {
     const enabled = (candidate: CommandId): boolean =>
       commandEnabled(candidate, editor.snapshot(), play.snapshot(), showcase.snapshot().on);
@@ -133,6 +144,7 @@ export function useEditorKeys(
       event.preventDefault();
       if (match.id === "pick-slot") hotbar.pick(match.slot);
       else if (isShowcaseCommand(match.id)) onShowcaseCommand(match.id);
+      else if (isFileCommand(match.id)) onFileCommand(match.id);
       else if (isPlayCommand(match.id)) runPlayAction(play, match.id);
       else runEditorAction(editor, camera, match.id, event.timeStamp);
     };
@@ -150,6 +162,7 @@ export function useEditorKeys(
     hotbar,
     onShellCommand,
     onShowcaseCommand,
+    onFileCommand,
     overlayOpen,
     closeOverlay,
   ]);

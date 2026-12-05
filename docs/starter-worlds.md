@@ -1,6 +1,6 @@
 # Starter worlds
 
-When a world opens empty (a fresh profile's first world, or a new one), the editor shows a welcome card with a few starter worlds and a "Start with an empty table" button. The world menu's **Starter worlds** button shows the card at any time. Picking a starter opens it as a new world of the user's own; the world that was open stays in the list, unless it's a fresh profile's untouched first world (the only world, open and writable in this tab, and saving exactly what a fresh "World 1" saves, its camera aside), which the starter takes the place of, as opening a `.brr.zip` does. If another tab has that world open, or removing it fails, it stays in the list, the starter still opens, and a notice says why the first world is still listed.
+When a world opens empty (a fresh profile's first world, or a new one), the editor shows a welcome card with a few starter worlds and a "Start with an empty table" button. **File > Starter worlds…** shows the card at any time. Picking a starter opens it as a new world of the user's own; the world that was open stays in the list, unless it's a fresh profile's untouched first world (the only world, open and writable in this tab, and saving exactly what a fresh "World 1" saves, its camera aside), which the starter takes the place of, as opening a `.brr.zip` does. If another tab has that world open, or removing it fails, it stays in the list, the starter still opens, and a notice says why the first world is still listed.
 
 ## Starters are data
 
@@ -17,13 +17,13 @@ apps/web/starters/
 
 `CREDITS.txt` is left out because it's generated: Export writes the credits of the bundle it runs against, about 175 KB stamped with that bundle's versions, and writes them again for every export. A world archive must carry it; a world's files don't. `readWorldArchive` is `readWorldFiles` plus that one required file, so nothing in the format changes.
 
-The card's title and counts come from each starter's `manifest.json`; only the summary lives in `starters.json`. The app bundles every file in the directory as an asset, and opening a starter hands its files to the same reader and the same import path as the world menu's **Import .brr.zip**, so a starter is checked and loaded exactly like a file a user imports. No code knows what any starter contains: there are no set numbers, categories, titles or per-starter branches, and a starter may place anything a world can, imported models included.
+The card's title and counts come from each starter's `manifest.json`; only the summary lives in `starters.json`. The app bundles every file in the directory as an asset, and opening a starter hands its files to the same reader and the same import path as the File menu's **Import a world (.brr.zip)…**, so a starter is checked and loaded exactly like a file a user imports. No code knows what any starter contains: there are no set numbers, categories, titles or per-starter branches, and a starter may place anything a world can, imported models included.
 
 ## Editing or adding a starter
 
-1. Start from an empty world named as the card should show it, or reopen a starter: pick it on the welcome card (the world menu's **Starter worlds** button shows the card).
+1. Start from an empty world named as the card should show it, or reopen a starter: pick it on the welcome card (**File > Starter worlds…** shows the card).
 2. Build it with the editor like any layout. Placement rules apply as usual. Set any train on the rails by holding it over laid track, so it's saved as a consist in the manifest and Play can run it as soon as the starter opens; a train placed off the track is only a model.
-3. Turn the view to the angle the starter should open at, then **Export .brr.zip**. A starter opens framed at that angle the way Fit all frames it, on any screen.
+3. Turn the view to the angle the starter should open at, then **File > Export the world (.brr.zip)**. A starter opens framed at that angle the way Fit all frames it, on any screen.
 4. Unzip the export into `apps/web/starters/<name>/` without `CREDITS.txt` (`unzip -o <file>.brr.zip -x CREDITS.txt -d apps/web/starters/<name>`), replacing the old files, run `pnpm format` so each record sits on its own line for review (any JSON layout reads the same), and add or update its entry in `starters.json`.
 
 Keep starters small: everything a starter places is fetched the first time it opens.

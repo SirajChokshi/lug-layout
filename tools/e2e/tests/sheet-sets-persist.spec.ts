@@ -187,17 +187,16 @@ test("a sheet set added and named while the browser's storage is full says it wa
     holdTheRenameWhileItMakesRoom: false,
   });
 
-  const world = page.locator("details.world-menu");
-  await expect(world.locator("p.error")).toHaveText(STORAGE_FULL_ERROR);
+  const error = page.locator('.toast[data-tone="error"] p');
+  await expect(error).toHaveText(STORAGE_FULL_ERROR);
   await expect.poll(() => refusedRenames(page)).toBe(TRIES_OF_A_REFUSED_WRITE);
   await expect(page.locator(".editor")).toHaveAttribute("data-save", "failed");
   await expect(page.locator(".editor")).toHaveAttribute("data-unsaved", "1");
-  await expect(world).toHaveJSProperty("open", true);
-  const retry = world.locator(".world-retry");
+  const retry = page.locator(".menubar .world-retry");
   await expect(retry).toBeVisible();
   await retry.click();
   await editor.saved();
-  await expect(world.locator("p.error")).toHaveCount(0);
+  await expect(error).toHaveCount(0);
   await editor.reload();
 
   expect((await yardSheet(page)).sets).toEqual(["Main plan", "Table plan", YARD_SHEET]);
@@ -211,14 +210,14 @@ test("a sheet set renamed while the browser's storage is full keeps its newest n
     holdTheRenameWhileItMakesRoom: true,
   });
 
-  const world = page.locator("details.world-menu");
-  await expect(world.locator("p.error")).toHaveText(STORAGE_FULL_ERROR);
+  const error = page.locator('.toast[data-tone="error"] p');
+  await expect(error).toHaveText(STORAGE_FULL_ERROR);
   await expect.poll(() => refusedRenames(page)).toBe(1);
-  const retry = world.locator(".world-retry");
+  const retry = page.locator(".menubar .world-retry");
   await expect(retry).toBeVisible();
   await retry.click();
   await editor.saved();
-  await expect(world.locator("p.error")).toHaveCount(0);
+  await expect(error).toHaveCount(0);
   await editor.reload();
 
   expect((await yardSheet(page)).sets).toEqual(["Main plan", "Table plan", YARD_SHEET]);

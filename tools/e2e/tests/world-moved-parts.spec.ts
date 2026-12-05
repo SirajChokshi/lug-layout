@@ -2,7 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { readWorldArchive, worldArchiveFiles } from "@brr/schema/world";
 import { readZip, writeStoredZip } from "@brr/storage/zip";
-import { EditorPage, TRACK_ITEM } from "./editor-page.ts";
+import { EditorPage, TRACK_ITEM, chooseFromFileMenu } from "./editor-page.ts";
 
 const BASEPLATE = "ldraw:3811@2";
 const IMPORTS = "imports/";
@@ -16,13 +16,10 @@ function older(ref: string): string {
 }
 
 async function exportedWorld(page: Page): Promise<ReadonlyMap<string, Uint8Array>> {
-  const menu = page.locator(".world-menu > summary");
-  await menu.click();
   const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export .brr.zip" }).click();
+  await chooseFromFileMenu(page, "export-world");
   const exported = test.info().outputPath("exported.brr.zip");
   await (await download).saveAs(exported);
-  await menu.click();
   const zip = await readZip(new Uint8Array(await readFile(exported)));
   if (!zip.ok) throw new Error("the exported world isn't a zip");
   return zip.value;

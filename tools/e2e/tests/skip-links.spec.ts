@@ -22,13 +22,13 @@ async function fromTheTop(page: Page): Promise<void> {
   await expect(page.locator(".welcome")).toHaveCount(0);
 }
 
-test("skip links lead the Tab order, hidden until focused, and reach the side panel's World within a handful of keys", async ({
+test("skip links lead the Tab order, hidden until focused, and reach the side panel's first section within a handful of keys", async ({
   page,
 }) => {
   await savedWorld(page);
   const links = page.getByRole("navigation", { name: "Skip links" }).getByRole("link");
   const toPanel = page.getByRole("link", { name: "Skip to the side panel" });
-  const world = page.locator("details.world-menu > summary");
+  const firstSection = page.locator("details.layers-panel > summary");
   const hiddenWidths = await links.evaluateAll((all) =>
     all.map((link) => Math.round(link.getBoundingClientRect().width)),
   );
@@ -44,7 +44,7 @@ test("skip links lead the Tab order, hidden until focused, and reach the side pa
   await expect(page.getByRole("complementary", { name: "Side panel" })).toBeFocused();
   await page.keyboard.press("Tab");
 
-  await expect(world).toBeFocused();
+  await expect(firstSection).toBeFocused();
   expect(hiddenWidths).toEqual([1, 1, 1]);
 });
 
@@ -130,7 +130,7 @@ async function foldEverySection(page: Page): Promise<void> {
   expect((column?.y ?? midHeight) + (column?.height ?? 0)).toBeLessThan(midHeight);
 }
 
-test("with every section folded, the skip lands on the folded column and Tab reaches its World heading", async ({
+test("with every section folded, the skip lands on the folded column and Tab reaches its first heading", async ({
   page,
 }) => {
   await EditorPage.open(page);
@@ -139,14 +139,14 @@ test("with every section folded, the skip lands on the folded column and Tab rea
   await skipToTheSidePanel(page);
   await page.keyboard.press("Tab");
 
-  await expect(page.locator("details.world-menu > summary")).toBeFocused();
-  await expect(page.locator("details.world-menu > summary")).toBeVisible();
+  await expect(page.locator("details.layers-panel > summary")).toBeFocused();
+  await expect(page.locator("details.layers-panel > summary")).toBeVisible();
 });
 
 test.describe("in the compact layout", () => {
   test.use({ viewport: COMPACT });
 
-  test("with the column collapsed to its dock, the skip lands on the dock, Tab reaches the dock button and then the World heading, and Enter on the heading opens the column", async ({
+  test("with the column collapsed to its dock, the skip lands on the dock, Tab reaches the dock button, and Enter on it opens the column", async ({
     page,
   }) => {
     await EditorPage.open(page);
@@ -157,11 +157,9 @@ test.describe("in the compact layout", () => {
     await skipToTheSidePanel(page);
     await page.keyboard.press("Tab");
     await expect(dock).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(page.locator("details.world-menu > summary")).toBeFocused();
     await page.keyboard.press("Enter");
 
     await expect(page.locator(".side-panel")).toHaveAttribute("data-open", "true");
-    await expect(page.locator("details.world-menu")).toHaveJSProperty("open", true);
+    await expect(page.locator("details.layers-panel > summary")).toBeVisible();
   });
 });

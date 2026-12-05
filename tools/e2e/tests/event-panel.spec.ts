@@ -97,7 +97,7 @@ test("the event panel measures a user's overhanging module beside a baseplate fr
   }
   await panel.getByRole("button", { name: "Apply" }).click();
   await expect(panel.locator(".event-glance")).toHaveText(DETAILS.title);
-  await expect(page.locator(".world-name")).toHaveAttribute("data-save", "saved");
+  await expect(page.locator(".world-title")).toHaveAttribute("data-save", "saved");
   await panel.screenshot({ path: test.info().outputPath("event-panel-applied.png") });
   await page.screenshot({ path: test.info().outputPath("event-panel-layout.png") });
 

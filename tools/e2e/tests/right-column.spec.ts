@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { EditorPage, startEmpty } from "./editor-page.ts";
 
 const COMPACT = { width: 1024, height: 768 } as const;
-const FOLDING_SECTIONS = [".world-menu", ".minimap"] as const;
+const FOLDING_SECTIONS = [".layers-panel", ".minimap"] as const;
 
 interface CanvasSpan {
   readonly left: number;
@@ -53,7 +53,7 @@ test.describe("in the compact layout", () => {
     page,
   }) => {
     const editor = await EditorPage.open(page);
-    await setSectionOpen(page, ".world-menu", true);
+    await setSectionOpen(page, ".layers-panel", true);
     const open = await canvasAtMidHeight(page);
     expect(open.right).toBeLessThan(COMPACT.width);
 
@@ -70,15 +70,16 @@ test.describe("in the compact layout", () => {
 
     await dock.click();
     await expect(dock).toHaveAttribute("aria-expanded", "true");
-    await setSectionOpen(page, ".world-menu", true);
+    await setSectionOpen(page, ".layers-panel", true);
     expect(await canvasAtMidHeight(page)).toEqual(open);
   });
 
-  test("with the right column folded, by its sections or by its dock button, the world's name stays in view, and opening World from it unfolds the column", async ({
+  test("with the right column folded, by its sections or by its dock button, the world's name and save state stay in view in the menubar", async ({
     page,
   }) => {
     await EditorPage.open(page);
-    const worldName = page.locator(".world-glance strong");
+    const worldName = page.locator(".menubar .world-title-name");
+    const saved = page.locator(".menubar .world-save");
     const dock = page.locator('[data-action="toggle-side-panel"]');
     for (const section of FOLDING_SECTIONS) await setSectionOpen(page, section, false);
     await expect(worldName).toBeVisible();
@@ -88,10 +89,7 @@ test.describe("in the compact layout", () => {
     await expect(dock).toHaveAttribute("aria-expanded", "false");
     await expect(worldName).toBeVisible();
     await expect(worldName).not.toBeEmpty();
-
-    await page.locator(".side-panel .world-menu > summary").click();
-    await expect(dock).toHaveAttribute("aria-expanded", "true");
-    await expect(page.locator(".side-panel .world-menu")).toHaveJSProperty("open", true);
+    await expect(saved).toHaveText("Saved");
   });
 
   test("the column takes its open or folded width in the same task a section opens or folds, before any other script or frame runs", async ({
@@ -100,16 +98,16 @@ test.describe("in the compact layout", () => {
     await EditorPage.open(page);
     for (const section of FOLDING_SECTIONS) await setSectionOpen(page, section, false);
 
-    const opened = await page.evaluate(clickWorldAndMeasureCanvas);
-    const folded = await page.evaluate(clickWorldAndMeasureCanvas);
+    const opened = await page.evaluate(clickLayersAndMeasureCanvas);
+    const folded = await page.evaluate(clickLayersAndMeasureCanvas);
 
     expect(opened).toBeLessThan(COMPACT.width);
     expect(folded).toBe(COMPACT.width);
   });
 });
 
-function clickWorldAndMeasureCanvas(): number {
-  document.querySelector<HTMLElement>(".side-panel .world-menu > summary")?.click();
+function clickLayersAndMeasureCanvas(): number {
+  document.querySelector<HTMLElement>(".side-panel .layers-panel > summary")?.click();
   const y = window.innerHeight / 2;
   const rect = document.querySelector(".side-panel")?.getBoundingClientRect();
   return rect && rect.height > 0 && rect.top <= y && rect.bottom >= y

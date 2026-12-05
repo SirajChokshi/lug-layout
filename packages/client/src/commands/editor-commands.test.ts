@@ -186,8 +186,15 @@ describe("play commands", () => {
     expect(PLAY_COMMANDS.filter((id) => playCommandEnabled(id, snapshot))).toEqual(enabled);
   });
 
-  it("leaves only camera, play, showcase, shell and tool commands live while a train runs", () => {
+  it("leaves only camera, play, showcase, shell and tool commands live while a train runs, so no world or file is opened under it", () => {
     expect(COMMANDS.map((spec) => spec.id).filter((id) => !runsDuringPlay(id))).toEqual([
+      "new-world",
+      "open-world",
+      "show-starters",
+      "import-model",
+      "import-layout",
+      "import-world",
+      "export-world",
       "cancel",
       "pick-slot",
       "cycle-fill-grid",
