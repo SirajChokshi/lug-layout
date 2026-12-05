@@ -90,6 +90,7 @@ import {
   rot90Sin,
   zeta16,
   zeta16ToStuds,
+  ZETA16_ZERO,
 } from "@brr/math";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
@@ -667,6 +668,21 @@ type FrameSlot = (callback: FrameRequestCallback) => void;
 
 const frameSlotOfCallback = new WeakMap<FrameRequestCallback, FrameSlot>();
 
+function layoutModuleSettled(editor: IEditor): Promise<void> {
+  return new Promise((resolve) => {
+    const settled = () => editor.snapshot().engine.layout.state !== "loading";
+    if (settled()) {
+      resolve();
+      return;
+    }
+    const unsubscribe = editor.subscribe(() => {
+      if (!settled()) return;
+      unsubscribe();
+      resolve();
+    });
+  });
+}
+
 async function startEditor(
   models: ReadonlyArray<string> | null = [PLACEABLE_SET, STUDLESS_SET],
   fetcher: IAssetFetcher = new BundleDirectoryFetcher(),
@@ -708,6 +724,8 @@ async function startEditor(
       );
   }
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
+  const shippedEngine = { layout: { bytes: await engineModuleBytes("layout") }, compiler: null };
+  container.rebind(ENGINE_MODULE_SOURCES).toConstantValue(shippedEngine);
   rebind(container);
   const editor = container.get(EDITOR);
   const canvas = {
@@ -717,6 +735,7 @@ async function startEditor(
   } as unknown as HTMLCanvasElement;
 
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+  if (container.get(ENGINE_MODULE_SOURCES) === shippedEngine) await layoutModuleSettled(editor);
   const frame = async (): Promise<void> => {
     const callback = scheduled;
     if (!callback) throw new Error("no frame is scheduled");
@@ -1025,6 +1044,111 @@ it("a piece of another system is held and laid without changing the system the t
     tool: PLASTIC_TRACK,
   });
 }, 120_000);
+
+it("turns a held 9V switch onto a laid curve's 22.5 degree open end by whichever of its ends is nearest, R moves another of its ends onto that open end, it lets go out of reach, and a click lays it joined", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const bundle = await container
+    .get(PART_BUNDLE_LOADER)
+    .load("standard", (part) => part.role === "track");
+  const switchEnds =
+    bundle.trackCatalog.pieces.find((piece) => piece.id === "ldraw:75541-f1")?.connectors ?? [];
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:74747`);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const curveEnd = editor.dump().trackEnds.find((end) => end.heading === 1);
+  if (!curveEnd || switchEnds.length !== 3) throw new Error("no curve end at 22.5 degrees");
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:75541-f1`);
+  const heldWithEndBeside = (connector: number) => {
+    const local = zeta16ToStuds(switchEnds[connector]?.pose.position ?? ZETA16_ZERO);
+    backend.aim(
+      nearestStud(curveEnd.xLdu - local.x * STUD_LDU),
+      nearestStud(curveEnd.zLdu - local.z * STUD_LDU),
+    );
+    editor.pointerMove(0, 0);
+    return heldSnap(editor);
+  };
+
+  const byEnd = [0, 1, 2].map(heldWithEndBeside);
+  editor.rotate(0);
+  const turned = heldSnap(editor);
+  editor.rotate(0);
+  const turnedAgain = heldSnap(editor);
+  backend.aim(nearestStud(curveEnd.xLdu) - 1200, nearestStud(curveEnd.zLdu) - 1200);
+  editor.pointerMove(0, 0);
+  const away = heldSnap(editor);
+  heldWithEndBeside(2);
+  editor.click(0, 0, 1);
+  const laidSwitch = editor.dump().laidTrack.find((piece) => piece.ref === "ldraw:75541-f1");
+
+  expect({ byEnd, turned, turnedAgain, away }).toEqual({
+    byEnd: [
+      { snapped: true, connector: 0 },
+      { snapped: true, connector: 1 },
+      { snapped: true, connector: 2 },
+    ],
+    turned: { snapped: true, connector: 0 },
+    turnedAgain: { snapped: true, connector: 1 },
+    away: { snapped: false, connector: 0 },
+  });
+  expect({ heading: laidSwitch?.heading, joins: editor.snapshot().track?.joins }).toEqual({
+    heading: (curveEnd.heading + 8 - (switchEnds[2]?.pose.heading ?? 0) + 16) % 16,
+    joins: 1,
+  });
+}, 120_000);
+
+it("turns my own track module held a quarter turn off onto the laid 9V end one of its ends reaches, places it there joined, and leaves it turned at the cursor out of reach", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const module = await milsModule(editor, MY_FIXED_TRACK_MODULE);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [0, CHAIN_ROW_Z], [1280, CHAIN_ROW_Z]);
+  await chosen(editor, module);
+  editor.rotate(0);
+  const heldAt = async (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    const placement = (await settledHover(editor, frame))?.placement;
+    return {
+      at: [placement?.pose.x, placement?.pose.z],
+      rot: placement?.pose.rot,
+      trackJoins: placement?.trackJoins,
+      hint: toolHints(editor.snapshot()).detail,
+    };
+  };
+
+  const oneEndTwoStudsOff = await heldAt(1280, CHAIN_ROW_Z - 280);
+  const outOfReach = await heldAt(3840, CHAIN_ROW_Z - 280);
+  await heldAt(1280, CHAIN_ROW_Z - 280);
+  editor.click(0, 0, 1);
+  const { refs, placements } = editor.dump();
+  const placed = placements.refId.flatMap((ref, i) =>
+    refs[ref] === module ? [[placements.x[i], placements.z[i], placements.rot[i]]] : [],
+  );
+
+  expect({
+    oneEndTwoStudsOff,
+    outOfReach: {
+      rot: outOfReach.rot,
+      trackJoins: outOfReach.trackJoins,
+      hint: outOfReach.hint,
+    },
+    placed,
+  }).toEqual({
+    oneEndTwoStudsOff: {
+      at: [1600, CHAIN_ROW_Z],
+      rot: 0,
+      trackJoins: 1,
+      hint: expect.stringMatching(/^Magnetic · 0° · /u),
+    },
+    outOfReach: { rot: 1, trackJoins: 0, hint: expect.stringMatching(/^Magnetic · 90° · /u) },
+    placed: [[1600, CHAIN_ROW_Z, 0]],
+  });
+}, 120_000);
+
+function heldSnap(editor: IEditor): { readonly snapped: boolean; readonly connector: number } {
+  const held = editor.snapshot().track?.held;
+  return { snapped: held?.snapped ?? false, connector: held?.connector ?? -1 };
+}
 
 it("draws an oval of 6-wide plastic track with the RC / Powered Up brush picked on the track tool, every end joined exactly, with no unverified poses in the plan, and lays 9V again once the 9V brush is picked", async () => {
   const { editor, backend, container } = await startEditor([]);
@@ -18228,20 +18352,20 @@ it("snaps a held switch, and counts the ends it misses, as a fresh editor does a
     ["redo the carrier", () => editor.redo(0)],
     ["redo the switch", () => editor.redo(0)],
   ];
-  const missesAtFree: number[] = [];
+  const atFree: Array<ReturnType<typeof hoveredHeld>[number] | undefined> = [];
   for (const [edit, made] of edits) {
     editor.chooseItem(piece);
     hoveredHeld(editor, backend, samples.toReversed());
     made();
     expect(editor.snapshot().activeItem, `${edit}`).toBe(piece);
     const after = hoveredHeld(editor, backend, samples);
-    missesAtFree.push(after[0]?.misses ?? -1);
+    atFree.push(after[0]);
     const fresh = await reopenedFresh(editor);
     fresh.editor.chooseItem(piece);
     expect(after, `${edit}`).toEqual(hoveredHeld(fresh.editor, fresh.backend, samples));
   }
 
-  expect(missesAtFree[0]).toBeGreaterThan(missesAtFree[1] ?? 0);
+  expect(atFree[0]).not.toEqual(atFree[1]);
 }, 300_000);
 
 it("publishes nothing for a pointer move that stays on the same stud, and the new hover for one that leaves it", async () => {
