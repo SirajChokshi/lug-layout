@@ -142,6 +142,8 @@ import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FOOTPRINT_FLOATS, FRAME_MARGIN } from "../camera/editor-camera.ts";
 import { mainThreadModules } from "../client.module.ts";
+import { NO_ENGINE_MODULES } from "../engine/engine-modules.ts";
+import type { IConnectorSnap } from "../connect/connector-snap.ts";
 import {
   commandEnabled,
   commandForKey,
@@ -167,6 +169,7 @@ import {
   BOM_SERVICE,
   EVENT_DETAILS,
   CONNECTION_SOLVER,
+  CONNECTOR_SNAP,
   NOTE_EDIT_SESSION,
   CONNECTOR_TABLES,
   EDITOR,
@@ -20738,11 +20741,9 @@ async function clearanceEditor(
       .rebind(MODEL_IMPORTER)
       .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
     bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
-    if (layout) {
-      bound
-        .rebind(ENGINE_MODULE_SOURCES)
-        .toConstantValue({ layout: { bytes: layout }, compiler: null });
-    }
+    bound
+      .rebind(ENGINE_MODULE_SOURCES)
+      .toConstantValue(layout ? { layout: { bytes: layout }, compiler: null } : NO_ENGINE_MODULES);
     if (kernel) bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({ load: async () => kernel });
   });
   await vi.waitFor(
@@ -23854,6 +23855,11 @@ function layoutSettled(editor: IEditor): Promise<void> {
   });
 }
 
+const NO_CONNECTOR_SNAP: IConnectorSnap = {
+  aim: () => 0,
+  candidates: () => new Int32Array(0),
+};
+
 async function latticeSession(kernel: LayoutKernel | null, arrivesAfterBaseplates = false) {
   const clock = vi.spyOn(performance, "now").mockReturnValue(0);
   const arrival = Promise.withResolvers<LayoutKernel | null>();
@@ -23863,8 +23869,11 @@ async function latticeSession(kernel: LayoutKernel | null, arrivesAfterBaseplate
       [PLAIN_MODULE_MODEL, PLACEABLE_SET],
       new BundleDirectoryFetcher(),
       [],
-      (bound) =>
-        bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({ load: () => arrival.promise }),
+      (bound) => {
+        bound.rebind(ENGINE_MODULE_SOURCES).toConstantValue(NO_ENGINE_MODULES);
+        bound.rebind(CONNECTOR_SNAP).toConstantValue(NO_CONNECTOR_SNAP);
+        bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({ load: () => arrival.promise });
+      },
     );
     await loadCatalogItem(catalog, PLAIN_MODULE);
     await loadCatalogItem(catalog, SET);
@@ -23887,6 +23896,7 @@ async function latticeSession(kernel: LayoutKernel | null, arrivesAfterBaseplate
     for (const [x, z] of KERNEL_PARITY_BASEPLATES) placed.push(await place(BASEPLATE, x, z));
     const installer = container.get(LAYOUT_KERNEL_INSTALLER);
     const engineAtBaseplates = [installer.lattice, installer.sparse];
+    editor.pointerLeave();
     arrival.resolve(kernel);
     await layoutSettled(editor);
     const hovers = [];
