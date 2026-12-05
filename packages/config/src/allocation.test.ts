@@ -1,23 +1,38 @@
 import { expect, it } from "vitest";
-import { allocationWindows, measureSteady, type HeapAllocation } from "./allocation.ts";
+import {
+  allocationSession,
+  allocationWindows,
+  measureSteady,
+  type AllocationSession,
+  type HeapAllocation,
+  type SessionWindow,
+} from "./allocation.ts";
 
 const WINDOW_CALLS = 100;
 const WINDOWS = 5;
-const MAX_WINDOWS = 64;
+const MAX_WINDOWS = 1_000;
 const WARM_WINDOWS = 64;
+const BUDGET_MS = 4_000;
 const FIXED_WINDOWS = { windowCalls: WINDOW_CALLS, warmWindows: WARM_WINDOWS, windows: WINDOWS };
 const STEADY_WINDOWS = {
   windowCalls: WINDOW_CALLS,
   warmWindows: WARM_WINDOWS,
-  maxWindows: 256,
-  budgetMs: 30_000,
+  maxWindows: MAX_WINDOWS,
+  budgetMs: BUDGET_MS,
 };
-const STEADY_TIMEOUT_MS = 60_000;
 const LIVE_KEYS_REHASHING_EVERY_SIX_WINDOWS = 400;
 const LIVE_KEYS_REHASHING_EVERY_THIRTY_WINDOWS = 1_100;
-const BUDGET_MS = 100_000;
-const CLOCK_STEP_MS = 1_000;
-const NEVER_CONFIRMED_CALLS = 10_000_000;
+const LIVE_KEYS_REHASHING_EVERY_TWO_HUNDRED_WINDOWS = 12_000;
+const SHORT_CONFIRM_CALLS = 10_000;
+const SLOW_CALL_MS = 1;
+const SHORT_BUDGET_MS = 200;
+const BRACKET_WARM_UP_BUDGET_MS = 20;
+const OVERRUN_SLACK_MS = 250;
+const NEVER_CONFIRMED_CALLS = 100_000_000;
+const UNREACHED_WINDOWS = 1_000_000;
+const SESSION_WARM_CALLS = 4_000;
+const SESSION_CONFIRM_CALLS = 300;
+const MAX_SESSION_WINDOWS = 20;
 
 let kept: ReadonlyArray<number> = [];
 
@@ -55,6 +70,50 @@ function clearedAndRefilled(table: Map<number, number>): () => void {
   };
 }
 
+const SLEEPER = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+
+function slowCall(): void {
+  Atomics.wait(SLEEPER, 0, 0, SLOW_CALL_MS);
+}
+
+function settledOrRefused(measure: () => unknown): unknown {
+  try {
+    return measure();
+  } catch {
+    return "refused";
+  }
+}
+
+function thrownWithin(measure: () => void): { readonly message: string; readonly ms: number } {
+  const started = performance.now();
+  try {
+    measure();
+  } catch (error) {
+    return { message: String(error), ms: performance.now() - started };
+  }
+  throw new Error("expected the measurement to throw");
+}
+
+function callsThrough(session: AllocationSession, calls: number): void {
+  for (let call = 0; call < calls; call++) session.call();
+}
+
+function sessionWindow(session: AllocationSession, calls: number): SessionWindow {
+  const stop = session.startAllocationWindow();
+  callsThrough(session, calls);
+  return stop();
+}
+
+function warmedSession(run: () => void): AllocationSession {
+  const session = allocationSession(run, {
+    windowCalls: WINDOW_CALLS,
+    budgetMs: BUDGET_MS,
+    confirmCalls: SESSION_CONFIRM_CALLS,
+  });
+  for (let call = 0; call < SESSION_WARM_CALLS; call++) callsThrough(session, 1);
+  return session;
+}
+
 it("reads 0 bytes in both generations in every window of a run that allocates nothing, measured twice in one file", () => {
   let calls = 0;
   const countCall = (): void => {
@@ -81,62 +140,101 @@ it("counts the old-generation bytes a long-lived Map allocates each time it's cl
   );
 });
 
-it(
-  "settles on the old-generation bytes per clear of a long-lived Map, with none young",
-  () => {
-    const table = promoted(new Map<number, number>([[0, 0]]));
+it("settles on the old-generation bytes per clear of a long-lived Map, with none young", () => {
+  const table = promoted(new Map<number, number>([[0, 0]]));
 
-    const steady = measureSteady(clearedAndRefilled(table), STEADY_WINDOWS);
+  const steady = measureSteady(clearedAndRefilled(table), STEADY_WINDOWS);
 
-    expect({ young: steady.young, old: steady.old >= 1 }).toEqual({ young: 0, old: true });
-  },
-  STEADY_TIMEOUT_MS,
-);
+  expect({ young: steady.young, old: steady.old >= 1 }).toEqual({ young: 0, old: true });
+});
 
-it(
-  "refuses to settle on a long-lived Map that deletes and sets a key each call, whose table it rebuilds only every six windows or so, though most windows read 0",
-  () => {
-    const churn = deletingAndSettingAKey(LIVE_KEYS_REHASHING_EVERY_SIX_WINDOWS);
+it("refuses to settle on a long-lived Map that deletes and sets a key each call, whose table it rebuilds only every six windows or so, though most windows read 0", () => {
+  const churn = deletingAndSettingAKey(LIVE_KEYS_REHASHING_EVERY_SIX_WINDOWS);
 
-    expect(() => measureSteady(churn, STEADY_WINDOWS)).toThrow(
-      /no settled reading of 100 calls held for 10000 more calls \(100 windows\)/,
-    );
-  },
-  STEADY_TIMEOUT_MS,
-);
+  expect(() => measureSteady(churn, STEADY_WINDOWS)).toThrow(
+    /^no settled reading of 100 calls held for 60000 more calls \(600 windows\) within 1000 windows;/,
+  );
+});
 
-it(
-  "refuses to settle on churn rarer than six windows but within the calls its confirmation spans: a long-lived Map rebuilding its table every 30 windows or so, against 4,000 calls",
-  () => {
-    const churn = deletingAndSettingAKey(LIVE_KEYS_REHASHING_EVERY_THIRTY_WINDOWS);
-
-    expect(() =>
-      measureSteady(churn, { ...STEADY_WINDOWS, maxWindows: 120, confirmCalls: 4_000 }),
-    ).toThrow(
-      /no settled reading of 100 calls held for 4000 more calls \(40 windows\) within 120 windows/,
-    );
-  },
-  STEADY_TIMEOUT_MS,
-);
-
-it("throws once its time budget runs out, naming how many windows ran, rather than running every window it may", () => {
-  let nowMs = 0;
-  const clock = (): number => {
-    nowMs += CLOCK_STEP_MS;
-    return nowMs;
-  };
+it("refuses to settle on churn rarer than six windows but within the calls its confirmation spans: a long-lived Map rebuilding its table every 30 windows or so, against 4,000 calls", () => {
+  const churn = deletingAndSettingAKey(LIVE_KEYS_REHASHING_EVERY_THIRTY_WINDOWS);
 
   expect(() =>
+    measureSteady(churn, { ...STEADY_WINDOWS, maxWindows: 120, confirmCalls: 4_000 }),
+  ).toThrow(
+    /no settled reading of 100 calls held for 4000 more calls \(40 windows\) within 120 windows/,
+  );
+});
+
+it("refuses, at its default confirmation, to settle on a long-lived Map that rebuilds its table every 200 windows or so, which 10,000 calls of confirmation settle on as 0", () => {
+  const confirmedOverShortSpan = measureSteady(
+    deletingAndSettingAKey(LIVE_KEYS_REHASHING_EVERY_TWO_HUNDRED_WINDOWS),
+    { ...STEADY_WINDOWS, confirmCalls: SHORT_CONFIRM_CALLS },
+  );
+  const confirmedAtDefault = settledOrRefused(() =>
+    measureSteady(
+      deletingAndSettingAKey(LIVE_KEYS_REHASHING_EVERY_TWO_HUNDRED_WINDOWS),
+      STEADY_WINDOWS,
+    ),
+  );
+
+  expect({ confirmedOverShortSpan, confirmedAtDefault }).toEqual({
+    confirmedOverShortSpan: { young: 0, old: 0 },
+    confirmedAtDefault: "refused",
+  });
+});
+
+it("throws within its time budget when every call is slow, during the window's single warm-up calls, naming how far it got", () => {
+  const overrun = thrownWithin(() =>
+    measureSteady(slowCall, { ...STEADY_WINDOWS, budgetMs: SHORT_BUDGET_MS }),
+  );
+
+  expect({
+    message: overrun.message,
+    withinBudget: overrun.ms < SHORT_BUDGET_MS + OVERRUN_SLACK_MS,
+  }).toEqual({
+    message: expect.stringMatching(
+      /^Error: measureSteady ran past its 200 ms budget in \d+ ms, after \d+ of 4000 single warm-up calls through the window$/,
+    ),
+    withinBudget: true,
+  });
+});
+
+it("throws within its time budget while the probe warms its own bracket, when the budget is shorter than that warm-up", () => {
+  const overrun = thrownWithin(() =>
+    measureSteady(() => {}, { ...STEADY_WINDOWS, budgetMs: BRACKET_WARM_UP_BUDGET_MS }),
+  );
+
+  expect({
+    message: overrun.message,
+    withinBudget: overrun.ms < BRACKET_WARM_UP_BUDGET_MS + OVERRUN_SLACK_MS,
+  }).toEqual({
+    message: expect.stringMatching(
+      /^Error: measureSteady ran past its 20 ms budget in \d+ ms, after \d+ of 10000 warm-up brackets of the probe$/,
+    ),
+    withinBudget: true,
+  });
+});
+
+it("throws within its time budget when a run that allocates nothing never confirms, naming how many windows it measured and what they read", () => {
+  const overrun = thrownWithin(() =>
     measureSteady(() => {}, {
       ...STEADY_WINDOWS,
-      maxWindows: 1_000,
-      budgetMs: BUDGET_MS,
+      maxWindows: UNREACHED_WINDOWS,
+      budgetMs: BUDGET_MS / 4,
       confirmCalls: NEVER_CONFIRMED_CALLS,
-      clock,
     }),
-  ).toThrow(
-    "measureSteady ran past its 100000 ms budget in 101000 ms, after 64 of 64 pre-warm windows and 37 measured windows",
   );
+
+  expect({
+    message: overrun.message,
+    withinBudget: overrun.ms < BUDGET_MS / 4 + OVERRUN_SLACK_MS,
+  }).toEqual({
+    message: expect.stringMatching(
+      /^Error: measureSteady ran past its 1000 ms budget in \d+ ms, after \d+ of 1000000 measured windows; bytes per window beyond the probe's own, the last 64 of \d+: (0 young \+ 0 old, ){63}0 young \+ 0 old$/,
+    ),
+    withinBudget: true,
+  });
 });
 
 it("counts the young-generation bytes of a fresh array each call, with none old", () => {
@@ -149,6 +247,85 @@ it("counts the young-generation bytes of a fresh array each call, with none old"
   );
 });
 
+it("confirms a session's reading of 0 bytes in both generations for calls that allocate nothing once it has held over its confirmation's calls", () => {
+  let calls = 0;
+  const session = warmedSession(() => {
+    calls++;
+  });
+  const windows: SessionWindow[] = [];
+  do windows.push(sessionWindow(session, WINDOW_CALLS));
+  while (!windows.at(-1)?.confirmed && windows.length < MAX_SESSION_WINDOWS);
+
+  expect({ confirmed: windows.at(-1), calls: session.calls === calls }).toEqual({
+    confirmed: {
+      young: 0,
+      old: 0,
+      collections: 0,
+      heldCalls: WINDOW_CALLS + SESSION_CONFIRM_CALLS,
+      confirmed: true,
+    },
+    calls: true,
+  });
+});
+
+it("restarts a session's confirmation at a window that reads other bytes than the windows before it", () => {
+  let allocating = false;
+  const session = warmedSession(() => {
+    if (allocating) kept = [kept.length];
+  });
+
+  const quiet = sessionWindow(session, WINDOW_CALLS);
+  allocating = true;
+  const churning = sessionWindow(session, WINDOW_CALLS);
+  allocating = false;
+  const quietAgain = sessionWindow(session, WINDOW_CALLS);
+
+  expect(
+    [quiet, churning, quietAgain].map(({ young, heldCalls }) => ({
+      allocates: young >= WINDOW_CALLS,
+      heldCalls,
+    })),
+  ).toEqual([
+    { allocates: false, heldCalls: 100 },
+    { allocates: true, heldCalls: 100 },
+    { allocates: false, heldCalls: 100 },
+  ]);
+});
+
+it("refuses a session's first allocation window before 4,000 calls have run through it, and a window that doesn't hold its stated calls", () => {
+  const session = allocationSession(() => {}, {
+    windowCalls: WINDOW_CALLS,
+    budgetMs: BUDGET_MS,
+  });
+  callsThrough(session, SESSION_WARM_CALLS - 1);
+  const cold = thrownWithin(() => session.startAllocationWindow());
+  session.call();
+  const short = thrownWithin(() => sessionWindow(session, WINDOW_CALLS - 1));
+
+  expect([cold.message, short.message]).toEqual([
+    "Error: run at least 4000 calls through the session before its first allocation window, past TurboFan's tier-up; it has run 3999",
+    "Error: an allocation window of this session holds exactly 100 calls through it; this one held 99",
+  ]);
+});
+
+it("throws within its time budget when a session's calls are slow, naming how many have run", () => {
+  const session = allocationSession(slowCall, {
+    windowCalls: WINDOW_CALLS,
+    budgetMs: BUDGET_MS / 4,
+  });
+  const overrun = thrownWithin(() => callsThrough(session, SESSION_WARM_CALLS));
+
+  expect({
+    message: overrun.message,
+    withinBudget: overrun.ms < BUDGET_MS / 4 + OVERRUN_SLACK_MS,
+  }).toEqual({
+    message: expect.stringMatching(
+      /^Error: allocationSession ran past its 1000 ms budget in \d+ ms, after \d+ calls through the session$/,
+    ),
+    withinBudget: true,
+  });
+});
+
 it("refuses a test's request for V8 inlining in a project that turns inlining off", () => {
   const turnedOff =
     'inlining: "on" asks for V8 inlining, but this project turns it off with --no-turbo-inlining and --no-maglev-inlining';
@@ -157,6 +334,9 @@ it("refuses a test's request for V8 inlining in a project that turns inlining of
     allocationWindows(() => {}, { ...FIXED_WINDOWS, windows: 1, inlining: "on" }),
   ).toThrow(turnedOff);
   expect(() => measureSteady(() => {}, { ...STEADY_WINDOWS, inlining: "on" })).toThrow(turnedOff);
+  expect(() =>
+    allocationSession(() => {}, { windowCalls: WINDOW_CALLS, budgetMs: BUDGET_MS, inlining: "on" }),
+  ).toThrow(turnedOff);
 });
 
 it("refuses a pre-warm of fewer than 4,000 calls through the window", () => {
@@ -166,7 +346,7 @@ it("refuses a pre-warm of fewer than 4,000 calls through the window", () => {
     "pre-warm at least 4000 calls through the window, past TurboFan's tier-up; 39 windows of 100 calls is 3900",
   );
   expect(() =>
-    measureSteady(() => {}, { ...short, maxWindows: MAX_WINDOWS, budgetMs: 60_000 }),
+    measureSteady(() => {}, { ...short, maxWindows: MAX_WINDOWS, budgetMs: BUDGET_MS }),
   ).toThrow(
     "pre-warm at least 4000 calls through the window, past TurboFan's tier-up; 39 windows of 100 calls is 3900",
   );
