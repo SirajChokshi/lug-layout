@@ -1501,10 +1501,6 @@ button.plan-issue:hover {
   font-size: var(--text-small);
 }
 
-.showcase-bar[hidden] {
-  display: none;
-}
-
 .showcase-bar button {
   display: inline-flex;
   align-items: center;
