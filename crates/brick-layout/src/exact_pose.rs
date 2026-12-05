@@ -1,3 +1,5 @@
+use brick_math::zeta16;
+
 use crate::pose::LatticePose;
 use crate::turn::QuarterTurn;
 use crate::units::{PLATE_SIXTEENTHS, SIXTEENTHS_PER_LDU};
@@ -15,20 +17,13 @@ pub struct Pose {
     height: i64,
 }
 
-fn turned(position: [i64; COEFFICIENTS], heading: u8) -> [i64; COEFFICIENTS] {
-    let mut out = [0; COEFFICIENTS];
-    for (power, coefficient) in position.into_iter().enumerate() {
-        let at = (power + usize::from(heading)) % usize::from(HEADINGS);
-        if at < COEFFICIENTS {
-            out[at] += coefficient;
-        } else {
-            out[at - COEFFICIENTS] -= coefficient;
-        }
-    }
-    out
-}
-
 impl Pose {
+    pub const IDENTITY: Pose = Pose {
+        heading: 0,
+        position: [0; COEFFICIENTS],
+        height: 0,
+    };
+
     pub fn new(position: [i64; COEFFICIENTS], heading: i64, height: i64) -> Self {
         let heading = heading.rem_euclid(i64::from(HEADINGS));
         Self {
@@ -51,12 +46,11 @@ impl Pose {
     }
 
     pub fn then(self, local: Pose) -> Pose {
-        let mut position = turned(local.position, self.heading);
-        for (sum, frame) in position.iter_mut().zip(self.position) {
-            *sum += frame;
-        }
         Pose::new(
-            position,
+            zeta16::add(
+                &self.position,
+                &zeta16::rotate(&local.position, i64::from(self.heading)),
+            ),
             i64::from(self.heading) + i64::from(local.heading),
             self.height + local.height,
         )
@@ -120,7 +114,9 @@ mod tests {
         for turn in QuarterTurn::ALL {
             let lattice = LatticePose::new(40, -20, 3, turn);
             let placed = Pose::from(lattice).then(point);
-            let (x, y, z) = lattice.place((16 * 7, 5, -16 * 3));
+            let (x, y, z) = lattice
+                .place((16 * 7, 5, -16 * 3))
+                .expect("a part-local point near the origin is in reach");
             let mut expected = [0; COEFFICIENTS];
             expected[REAL] = i64::from(x);
             expected[IMAGINARY] = i64::from(z);

@@ -1,4 +1,5 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
+import { allocationWindows, measureSteady, type HeapAllocation } from "@brr/config/allocation";
 import type { PlanRegionContext } from "@brr/domain";
 import {
   SCENE_BACKEND,
@@ -18,17 +19,18 @@ import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
 import type { HeldPlanHint } from "./held-plan-hint.ts";
 import type { Placeable } from "./placeable.ts";
-import { measureAgreed } from "./steady-allocation.test-support.ts";
 
-const ALLOCATION_FLAGS: ReadonlyArray<string> = [
-  "--expose-gc",
-  "--no-turbo-inlining",
-  "--no-maglev-inlining",
-];
 const WINDOW_MOVES = 10_000;
+const WARM_WINDOWS = 20;
+const WINDOWS = 5;
 const MAX_WINDOWS = 60;
-const AGREEING_READINGS = 4;
-const MAX_READINGS = 40;
+const MEASURING_BUDGET_MS = 120_000;
+const ALLOCATES_NOTHING: ReadonlyArray<HeapAllocation> = Array.from({ length: WINDOWS }, () => ({
+  young: 0,
+  old: 0,
+  collections: 0,
+}));
+const NOTHING_PER_MOVE = { young: 0, old: 0 };
 const MY_COTTAGE = [
   "0 Custom cottage built from official parts",
   "0 Name: my-cottage.ldr",
@@ -97,7 +99,6 @@ interface Started {
 }
 
 async function started(): Promise<Started> {
-  expect(ALLOCATION_FLAGS.filter((flag) => !process.execArgv.includes(flag))).toEqual([]);
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
@@ -141,7 +142,7 @@ interface Spot {
   readonly z: number;
 }
 
-function addedPerMove(
+function allocationPerMove(
   check: HeldPlanCheck,
   placeable: Placeable,
   spots: readonly [Spot, Spot],
@@ -153,16 +154,19 @@ function addedPerMove(
     const spot = spots[move & 1] ?? spots[0];
     check.hintsFor(placeable, spot.x, spot.z, 0, 0, planned);
   };
-  const perMove = (planned: ReadonlyArray<PlanRegionContext>) =>
-    measureAgreed(moving(planned), {
+  return {
+    withoutAPlan: measureSteady(moving(NO_REGIONS), {
       windowCalls: WINDOW_MOVES,
+      warmWindows: WARM_WINDOWS,
       maxWindows: MAX_WINDOWS,
-      agreeing: AGREEING_READINGS,
-      maxReadings: MAX_READINGS,
-    });
-  const off = perMove(NO_REGIONS);
-  const on = perMove(regions);
-  return { off, added: on - off };
+      budgetMs: MEASURING_BUDGET_MS,
+    }),
+    withThePlan: allocationWindows(moving(regions), {
+      windowCalls: WINDOW_MOVES,
+      warmWindows: WARM_WINDOWS,
+      windows: WINDOWS,
+    }),
+  };
 }
 
 function along(xs: readonly [number, number]): readonly [Spot, Spot] {
@@ -178,7 +182,7 @@ function model(models: ReadonlyMap<string, Placeable>, name: string): Placeable 
   return placeable;
 }
 
-it("checks a user's own cottage held across a table's edge and in its middle, move after move, allocating nothing beyond the same moves with no plan to check, with inlining off", async () => {
+it("checks a user's own cottage held across a table's edge and in its middle, move after move, allocating nothing in any window, as the same moves allocate nothing with no plan to check, with inlining off", async () => {
   const { check, plans, models } = await started();
   const cottage = model(models, "my-cottage.ldr");
   const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
@@ -186,17 +190,17 @@ it("checks a user's own cottage held across a table's edge and in its middle, mo
   const regions = plans.tableRegions();
   const hintsAt = (x: number) => check.hintsFor(cottage, x, 0, 0, 0, regions);
 
-  const middle = addedPerMove(check, cottage, along(IN_THE_MIDDLE), regions);
-  const edge = addedPerMove(check, cottage, along(ACROSS_THE_EDGE), regions);
+  const middle = allocationPerMove(check, cottage, along(IN_THE_MIDDLE), regions);
+  const edge = allocationPerMove(check, cottage, along(ACROSS_THE_EDGE), regions);
 
   expect({
-    off: { middle: middle.off, edge: edge.off },
-    added: { middle: middle.added, edge: edge.added },
+    withoutAPlan: { middle: middle.withoutAPlan, edge: edge.withoutAPlan },
+    withThePlan: { middle: middle.withThePlan, edge: edge.withThePlan },
     overTheEdge: hintsAt(500),
     inTheMiddle: hintsAt(40),
   }).toEqual({
-    off: { middle: 0, edge: 0 },
-    added: { middle: 0, edge: 0 },
+    withoutAPlan: { middle: NOTHING_PER_MOVE, edge: NOTHING_PER_MOVE },
+    withThePlan: { middle: ALLOCATES_NOTHING, edge: ALLOCATES_NOTHING },
     overTheEdge: [{ kind: "overhang", mm: 8 }],
     inTheMiddle: [],
   });
@@ -303,7 +307,7 @@ function spotsAcrossTheFrontEdge(region: PlanRegionContext): readonly [Spot, Spo
 }
 
 it.each(LAYOUTS)(
-  "checks $model held across the front edge of $layout, move after move, allocating nothing beyond the same moves with no plan to check, with inlining off",
+  "checks $model held across the front edge of $layout, move after move, allocating nothing in any window, as the same moves allocate nothing with no plan to check, with inlining off",
   async ({ model: name, tables, maxReachMm, hints }) => {
     const { check, plans, models } = await started();
     const placeable = model(models, name);
@@ -323,12 +327,12 @@ it.each(LAYOUTS)(
     if (region === undefined) throw new Error("the plan has no table region");
     const spots = spotsAcrossTheFrontEdge(region);
 
-    const measured = addedPerMove(check, placeable, spots, regions);
+    const measured = allocationPerMove(check, placeable, spots, regions);
 
     expect({
       ...measured,
       hints: spots.map((spot) => check.hintsFor(placeable, spot.x, spot.z, 0, 0, regions)),
-    }).toEqual({ off: 0, added: 0, hints });
+    }).toEqual({ withoutAPlan: NOTHING_PER_MOVE, withThePlan: ALLOCATES_NOTHING, hints });
   },
   240_000,
 );
