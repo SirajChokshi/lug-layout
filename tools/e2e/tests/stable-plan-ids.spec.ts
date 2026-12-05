@@ -178,9 +178,13 @@ test("with three plans and a user's own model selected across the third plan's s
   await editor.saved();
   await editor.reload();
   await editor.chooseMode("plan");
+  const sheetSets = page.getByRole("region", { name: "Print sheets" }).locator("select");
+  await expect(sheetSets.getByRole("option", { name: YARD_SHEET })).toHaveCount(1);
+  const reloadedYard = await shownPlan(page);
   const reloaded = {
-    active: (await shownPlan(page)).active,
-    yard: (await shownPlan(page)).issues,
+    active: reloadedYard.active,
+    yard: reloadedYard.issues,
+    yardSheets: reloadedYard.sheets,
     second: (await viewPlan(page, "Plan 2")).issues,
   };
 
@@ -211,6 +215,11 @@ test("with three plans and a user's own model selected across the third plan's s
     deleted: { active: "Plan 2 · plan-0", selection: model.item, yard: yardShifted, second },
     undone: { active: "Plan 1 · plan-0", selection: model.item, hall: made.hall, yard },
     redone: { active: "Plan 2 · plan-0", selection: model.item, yard: yardShifted },
-    reloaded: { active: "Plan 3 · plan-1", yard: yard.issues, second: [] },
+    reloaded: {
+      active: "Plan 3 · plan-1",
+      yard: yard.issues,
+      yardSheets: yard.sheets,
+      second: [],
+    },
   });
 });
