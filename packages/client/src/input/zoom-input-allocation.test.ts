@@ -15,6 +15,8 @@ const OLD_SPACES = ["old_space", "large_object_space"];
 const WIDTH_PX = 1280;
 const HEIGHT_PX = 720;
 const MOUSE_NOTCH_PX = 100;
+const FRAME_MS = 16;
+const SURFACE_HEIGHT_LDU = 24;
 const PINCH_IN = 1.01;
 const PINCH_OUT = 1 / PINCH_IN;
 const FIRST_FINGER = 7;
@@ -24,8 +26,8 @@ const SPREAD_PX = 10;
 const ROOMS = 12;
 const ROOM_MM = 2400;
 const ROOM_SPACING_CHUNKS = 6;
-const WARM_UP_CALLS = 20_480;
 const WINDOW_CALLS = 8_192;
+const WARM_UP_WINDOWS = 3;
 const SETTLED_WINDOWS = 5;
 const MAX_WINDOWS = 40;
 
@@ -63,6 +65,8 @@ class StillCamera implements TwoFingerCamera {
 }
 
 const VIEW = { left: 0, top: 0, right: WIDTH_PX, bottom: HEIGHT_PX };
+const LAYOUT_MIDDLE_X = (ROOMS * ROOM_SPACING_CHUNKS * CHUNK_LDU) / 2;
+const SURFACE = Float64Array.of(LAYOUT_MIDDLE_X, SURFACE_HEIGHT_LDU, 0);
 
 function finger(pointerId: number, clientX: number): Finger {
   return {
@@ -140,9 +144,9 @@ function bracket(collect: NodeJS.GCFunction, run: () => void): Window {
 
 function nothing(): void {}
 
-function windowOf(collect: NodeJS.GCFunction, gesture: (calls: number) => void): Window {
+function windowOf(collect: NodeJS.GCFunction, window: () => void): Window {
   const empty = bracket(collect, nothing);
-  const full = bracket(collect, () => gesture(WINDOW_CALLS));
+  const full = bracket(collect, window);
   return {
     young: full.young - empty.young,
     old: full.old - empty.old,
@@ -154,15 +158,12 @@ function sameWindow(a: Window, b: Window): boolean {
   return a.young === b.young && a.old === b.old && a.collections === b.collections;
 }
 
-function settledWindows(
-  collect: NodeJS.GCFunction,
-  gesture: (calls: number) => void,
-): ReadonlyArray<Window> {
-  gesture(WARM_UP_CALLS);
+function settledWindows(collect: NodeJS.GCFunction, window: () => void): ReadonlyArray<Window> {
+  for (let warmUp = 0; warmUp < WARM_UP_WINDOWS; warmUp++) window();
   const readings: string[] = [];
   let run: Window[] = [];
-  for (let window = 0; window < MAX_WINDOWS; window++) {
-    const reading = windowOf(collect, gesture);
+  for (let measured = 0; measured < MAX_WINDOWS; measured++) {
+    const reading = windowOf(collect, window);
     readings.push(`${reading.young}/${reading.old}/${reading.collections}`);
     const last = run.at(-1);
     run = last && sameWindow(last, reading) ? [...run, reading] : [reading];
@@ -194,7 +195,7 @@ function zoomRig() {
   }
   const camera = new EditorCamera(new NoView(), plans);
   camera.resize(WIDTH_PX, HEIGHT_PX);
-  camera.lookAt((ROOMS * ROOM_SPACING_CHUNKS * CHUNK_LDU) / 2, 0, false);
+  camera.lookAt(LAYOUT_MIDDLE_X, 0, false);
   const input = new InputController(
     container.get(EDITOR),
     camera,
@@ -205,9 +206,9 @@ function zoomRig() {
   return { camera, input };
 }
 
-function twoFingerMoves(move: (pointer: Finger) => void): (calls: number) => void {
-  return (calls) => {
-    for (let call = 0; call < calls; call += 4) {
+function twoFingerMoves(move: (pointer: Finger) => void): () => void {
+  return () => {
+    for (let call = 0; call < WINDOW_CALLS; call += 4) {
       move(FIRST_SPREAD);
       move(SECOND_SPREAD);
       move(FIRST_LANDED);
@@ -216,17 +217,33 @@ function twoFingerMoves(move: (pointer: Finger) => void): (calls: number) => voi
   };
 }
 
-it("zooms through the camera and the input controller without allocating once warm, with V8 inlining nothing: on a twelve-room layout, every settled window of wheel notches or pinches allocates 0 young and 0 old bytes with no collection, and every window of two-finger moves through the input controller reads exactly what main's TwoFingerTouch.move reads on its own", () => {
+it("zooms through the camera and the input controller without allocating once warm, with V8 inlining nothing: on a twelve-room layout, every settled window of wheel notches, each stepped through a camera frame, with or without a surface under the pointer, or of pinches allocates 0 young and 0 old bytes with no collection, and every window of two-finger moves through the input controller reads exactly what main's TwoFingerTouch.move reads on its own", () => {
   const collect = collectOrThrow();
   const { camera, input } = zoomRig();
-  const wheel = settledWindows(collect, (calls) => {
-    for (let call = 0; call < calls; call += 2) {
-      camera.wheel(WHEEL_OUT, null);
-      camera.wheel(WHEEL_IN, null);
+  let nowMs = 0;
+  const notch = (wheel: WheelInput, surface: Float64Array | null): void => {
+    camera.wheel(wheel, surface);
+    nowMs += FRAME_MS;
+    camera.frame(nowMs);
+  };
+  camera.frame(nowMs);
+  const unzoomed = camera.savedView().distance;
+  notch(WHEEL_IN, null);
+  const notchZooms = camera.savedView().distance < unzoomed;
+  const wheel = settledWindows(collect, () => {
+    for (let call = 0; call < WINDOW_CALLS; call += 2) {
+      notch(WHEEL_OUT, null);
+      notch(WHEEL_IN, null);
     }
   });
-  const pinch = settledWindows(collect, (calls) => {
-    for (let call = 0; call < calls; call += 2) {
+  const wheelAboutSurface = settledWindows(collect, () => {
+    for (let call = 0; call < WINDOW_CALLS; call += 2) {
+      notch(WHEEL_OUT, SURFACE);
+      notch(WHEEL_IN, SURFACE);
+    }
+  });
+  const pinch = settledWindows(collect, () => {
+    for (let call = 0; call < WINDOW_CALLS; call += 2) {
       camera.pinch(PINCH_OUT, 0, 0, null);
       camera.pinch(PINCH_IN, 0, 0, null);
     }
@@ -254,13 +271,17 @@ it("zooms through the camera and the input controller without allocating once wa
 
   const quietWindows = Array.from({ length: SETTLED_WINDOWS }, () => QUIET);
   expect({
+    notchZooms,
     pinching: input.snapshot().drag,
     wheel,
+    wheelAboutSurface,
     pinch,
     twoFingerMove: throughController,
   }).toEqual({
+    notchZooms: true,
     pinching: "pinch",
     wheel: quietWindows,
+    wheelAboutSurface: quietWindows,
     pinch: quietWindows,
     twoFingerMove: mainBaseline,
   });
