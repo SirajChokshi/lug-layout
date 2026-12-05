@@ -950,6 +950,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly ghostMeshRows = new PooledMeshRows();
   private readonly ghostPartRows: GhostPartRow[] = [];
   private readonly ghostStudRows: GhostStudRow[] = [];
+  private readonly ghostRowOrder: Array<InstancedMesh | StudMesh> = [];
   private readonly planOverlayGroup = addContainerGroup(this.scene);
   private readonly issueBoxGroup = addContainerGroup(this.overlayRoot);
   private readonly ground = new DisplayGround(addContainerGroup(this.scene), CAMERA_FAR_LDU);
@@ -1710,6 +1711,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.fillGhostRows(holder, page);
     this.ghostBodyShown = true;
     this.outlineGhost(holder, page);
+    this.orderGhostChildren(holder);
     this.ghost = holder;
     if (held && needsSameNearParts(held, page)) {
       this.ghostNeeds = held;
@@ -1734,7 +1736,29 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
         meshes.kind[row] === MESH_KIND_STUD
           ? this.fillGhostStudRow(holder, page, meshes, row, start, count)
           : this.fillGhostPartRow(holder, page, meshes, row, start, count);
+      this.ghostRowOrder[row] = mesh;
       if (count > 0) writeEdgeId(mesh, ordinal++, GHOST_EDGE_SLOT);
+    }
+  }
+
+  private orderGhostChildren(holder: Group): void {
+    const children = holder.children;
+    let at = 0;
+    for (let row = 0; row < this.ghostMeshRows.rows; row++) {
+      const mesh = this.ghostRowOrder[row];
+      if (mesh) children[at++] = mesh;
+    }
+    for (let i = 0; i < this.ghostPartRows.length; i++) {
+      const row = this.ghostPartRows[i];
+      if (row && !row.active) children[at++] = row.mesh;
+    }
+    for (let i = 0; i < this.ghostStudRows.length; i++) {
+      const row = this.ghostStudRows[i];
+      if (row && !row.active) children[at++] = row.mesh;
+    }
+    if (this.ghostOutline.parent === holder) children[at++] = this.ghostOutline;
+    if (at !== children.length) {
+      throw new Error(`the ghost holds ${children.length} children but ordered ${at}`);
     }
   }
 

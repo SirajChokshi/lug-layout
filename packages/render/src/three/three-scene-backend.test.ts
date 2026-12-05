@@ -2036,7 +2036,23 @@ function drawnGhost(backend: ThreeSceneBackend): string[] {
       drawn.push(`${count} studs at ${translations.join(",")} bases ${bases.join(",")}`);
     }
   }
-  return drawn.toSorted();
+  return drawn;
+}
+
+const PART_SPACING_LDU = 40;
+
+function partsAlong(parts: ReadonlyArray<number>): ChunkInstances {
+  return {
+    originX: 0,
+    originZ: 0,
+    count: parts.length,
+    partIndex: Uint16Array.from(parts),
+    colorIndex: new Uint16Array(parts.length),
+    matrices: Float32Array.from(
+      parts.flatMap((_, i) => [1, 0, 0, i * PART_SPACING_LDU, 0, 1, 0, 0, 0, 0, 1, 0]),
+    ),
+    studs: NO_STUDS,
+  };
 }
 
 function studsAlong(xs: ReadonlyArray<number>): ChunkInstances {
@@ -2056,8 +2072,10 @@ function studsAlong(xs: ReadonlyArray<number>): ChunkInstances {
   };
 }
 
-it("draws a ghost rebuilt through models of more and fewer rows exactly as a fresh ghost of each model draws", () => {
+it("draws a ghost rebuilt through models of more and fewer rows exactly as a fresh ghost of each model draws, its rows in the same order", () => {
   const models = [
+    partsAlong([4]),
+    partsAlong([0, 4]),
     MIXED,
     chunkWith([{ part: 1, tilted: true }]),
     chunkWith([{ part: 0 }, { part: 0 }, { part: 0, tilted: true }, { part: 4 }, { part: 4 }]),
