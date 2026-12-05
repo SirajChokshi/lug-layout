@@ -13,7 +13,7 @@ import {
   type HeldItemView,
   type IPlanService,
 } from "@brr/client";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -437,6 +437,50 @@ it("names the plan picker that appears once there are two plans", () => {
   ).toEqual(plans.plans().map((plan) => plan.name));
 });
 
+it("turns an issue about a table, room, obstacle or aisle into a button that focuses that item's group, and leaves an issue about the plan's own fields as text", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  plans.addVenueItem(planId, "aisles", {
+    name: "Crew",
+    rect: { x: 0, z: 0, width: 400, depth: 400 },
+    side: "crew",
+  });
+  const flat = { x: 0, z: 0, width: 0, depth: 400 };
+  plans.addVenueItem(planId, "obstacles", {
+    name: "Pillar",
+    rect: flat,
+    kind: UNSTATED_OBSTACLE_KIND,
+  });
+  plans.addVenueItem(planId, "rooms", { name: "Annex", rect: flat });
+  plans.updatePlan(planId, { roomWidthMm: 100, maxReachMm: 0.5 });
+  renderPanel(container);
+  const checks = screen.getByRole("region", { name: "Plan issues" });
+  const focusedBy = (message: string) => {
+    fireEvent.click(within(checks).getByRole("button", { name: message }));
+    return document.activeElement?.getAttribute("aria-labelledby")
+      ? document.getElementById(document.activeElement.getAttribute("aria-labelledby") ?? "")
+          ?.textContent
+      : null;
+  };
+
+  expect({
+    table: focusedBy('Error Table "Table 1" is not inside the room.'),
+    aisle: focusedBy('Error Aisle "Crew" is not inside the room.'),
+    obstacle: focusedBy('Error Obstacle "Pillar" has no area.'),
+    room: focusedBy('Error Room "Annex" has no area.'),
+    reachLimit: within(checks).queryByRole("button", {
+      name: "Error The reach limit must be zero or more whole mm.",
+    }),
+  }).toEqual({
+    table: "1 · Table 1",
+    aisle: "Crew",
+    obstacle: "Pillar",
+    room: "Annex",
+    reachLimit: null,
+  });
+});
+
 it("folds a plan list of more than 8 behind its count, keeps a list of up to 8 open, and opens a folded one on demand", () => {
   const container = clientContainer();
   const plans = container.get(PLAN_SERVICE);
@@ -462,6 +506,35 @@ it("folds a plan list of more than 8 behind its count, keeps a list of up to 8 o
     folded: { widths: 0, aisles: 8 },
     opened: 9,
   });
+});
+
+it("opens a folded list of tables to focus the one an issue names", async () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  for (let i = 0; i < 8; i += 1) {
+    plans.addTable(planId, {
+      name: `Table ${i + 2}`,
+      rect: { x: 0, z: 0, width: 400, depth: 400 },
+      heightMm: 750,
+    });
+  }
+  plans.updatePlan(planId, { roomWidthMm: 100 });
+  renderPanel(container);
+  const folded = shownFields("spinbutton", "Width in studs");
+  fireEvent.click(
+    within(screen.getByRole("region", { name: "Plan issues" })).getByRole("button", {
+      name: 'Error Table "Table 9" is not inside the room.',
+    }),
+  );
+
+  await waitFor(() => expect(document.activeElement?.getAttribute("data-table")).not.toBeNull());
+  expect({
+    folded,
+    focused: document.getElementById(document.activeElement?.getAttribute("aria-labelledby") ?? "")
+      ?.textContent,
+    opened: shownFields("spinbutton", "Width in studs"),
+  }).toEqual({ folded: 0, focused: "9 · Table 9", opened: 9 });
 });
 
 it("repeats a changed verdict line as polite status once it has held for a second, and not before", () => {

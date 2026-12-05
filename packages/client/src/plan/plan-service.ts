@@ -94,6 +94,7 @@ export interface PlanPlacementsView {
   segmentOf(row: number): PlanRowSegment;
   sourceOf(row: number): number;
   refOf(row: number): string;
+  nameOf(row: number): string;
   labelOf(row: number): string;
   keyOf(row: number): PlacementKey;
   minX(row: number): number;
@@ -415,6 +416,7 @@ export class PlanService implements IPlanService {
       segmentOf: (row) => segmentName(rows.segment[row] ?? -1),
       sourceOf: (row) => rows.source[row] ?? -1,
       refOf: (row) => rows.refOf(row),
+      nameOf: (row) => rows.nameOf(row),
       labelOf: (row) => rows.labelOf(row),
       keyOf: (row) => rows.keyOf(row),
       minX: (row) => this.edge(row, BOX_MIN_X, "minX"),
