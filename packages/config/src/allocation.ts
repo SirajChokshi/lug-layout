@@ -2,15 +2,26 @@ import { GCProfiler, getHeapSpaceStatistics, type HeapSpaceStatistics } from "no
 
 const YOUNG_SPACES: ReadonlySet<string> = new Set(["new_space", "new_large_object_space"]);
 const OLD_SPACES: ReadonlySet<string> = new Set(["old_space", "large_object_space"]);
+const COMPILED_CODE_SPACES: ReadonlySet<string> = new Set([
+  "code_space",
+  "code_large_object_space",
+  "trusted_space",
+  "trusted_large_object_space",
+]);
 const OVERHEAD_PROBE_WINDOWS = 64;
-const MEASURING_WARM_BRACKETS = 10_000;
+const MEASURING_WARM_BRACKETS = 4_000;
 const WINDOW_WARM_CALLS = 4_000;
-const MIN_WARM_CALLS = 4_000;
-const DEFAULT_CONFIRM_CALLS = 10_000;
+export const MIN_WARM_CALLS = 4_000;
+const DEFAULT_CONFIRM_CALLS = 60_000;
 const SETTLING_WINDOWS = 64;
 const SETTLED_REPEATS = 4;
+const CONFIRMATION_ROUNDS = 8;
 const INLINING_OFF: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
+const COMPILES_ON_THE_MAIN_THREAD = "--no-concurrent-recompilation";
 export const INLINED_PROJECT_MARKER = "BRR_ALLOCATION_INLINING";
+const NO_READINGS: ReadonlyArray<string> = [];
+const REPORTED_READINGS = 64;
+const NO_OVERHEAD = { young: 0, old: 0 };
 
 export type Inlining = "off" | "on";
 
@@ -24,6 +35,7 @@ export interface AllocationWindows {
   readonly windowCalls: number;
   readonly warmWindows: number;
   readonly windows: number;
+  readonly confirmCalls?: number;
   readonly inlining?: Inlining;
 }
 
@@ -34,7 +46,6 @@ export interface SteadyWindows {
   readonly budgetMs: number;
   readonly confirmCalls?: number;
   readonly inlining?: Inlining;
-  readonly clock?: () => number;
 }
 
 export interface PerCallAllocation {
@@ -42,29 +53,65 @@ export interface PerCallAllocation {
   readonly old: number;
 }
 
+export interface SessionWindows {
+  readonly windowCalls: number;
+  readonly budgetMs: number;
+  readonly confirmCalls?: number;
+  readonly inlining?: Inlining;
+}
+
+export interface SessionWindow extends HeapAllocation {
+  readonly heldCalls: number;
+  readonly confirmed: boolean;
+}
+
+export interface AllocationSession {
+  readonly calls: number;
+  call(): void;
+  startAllocationWindow(): () => SessionWindow;
+}
+
 interface Generations {
   readonly young: number;
   readonly old: number;
 }
 
-function liveGenerations(): Generations {
+interface SpaceBytes extends Generations {
+  readonly code: number;
+}
+
+interface WindowReading extends HeapAllocation {
+  readonly compiled: boolean;
+}
+
+interface Budget {
+  readonly measurement: string;
+  readonly budgetMs: number;
+  readonly startedMs: number;
+}
+
+function liveSpaces(): SpaceBytes {
   let young = 0;
   let old = 0;
+  let code = 0;
   for (const space of getHeapSpaceStatistics()) {
     if (YOUNG_SPACES.has(space.space_name)) young += space.space_used_size;
     else if (OLD_SPACES.has(space.space_name)) old += space.space_used_size;
+    else if (COMPILED_CODE_SPACES.has(space.space_name)) code += space.space_used_size;
   }
-  return { young, old };
+  return { young, old, code };
 }
 
-function generationsAt(spaces: ReadonlyArray<HeapSpaceStatistics>): Generations {
+function spacesAt(spaces: ReadonlyArray<HeapSpaceStatistics>): SpaceBytes {
   let young = 0;
   let old = 0;
+  let code = 0;
   for (const space of spaces) {
     if (YOUNG_SPACES.has(space.spaceName)) young += space.spaceUsedSize;
     else if (OLD_SPACES.has(space.spaceName)) old += space.spaceUsedSize;
+    else if (COMPILED_CODE_SPACES.has(space.spaceName)) code += space.spaceUsedSize;
   }
-  return { young, old };
+  return { young, old, code };
 }
 
 function minorCollection(): void {
@@ -73,33 +120,36 @@ function minorCollection(): void {
   collect({ type: "minor" });
 }
 
-function bracketStart(): () => HeapAllocation {
+function bracketStart(): () => WindowReading {
   const profiler = new GCProfiler();
   profiler.start();
-  const before = liveGenerations();
+  const before = liveSpaces();
   return () => {
-    const after = liveGenerations();
+    const after = liveSpaces();
     const { statistics } = profiler.stop();
     let young = 0;
     let old = 0;
+    let code = 0;
     let segmentStart = before;
     for (const collection of statistics) {
-      const atCollection = generationsAt(collection.beforeGC.heapSpaceStatistics);
+      const atCollection = spacesAt(collection.beforeGC.heapSpaceStatistics);
       young += atCollection.young - segmentStart.young;
       old += atCollection.old - segmentStart.old;
-      segmentStart = generationsAt(collection.afterGC.heapSpaceStatistics);
+      code += atCollection.code - segmentStart.code;
+      segmentStart = spacesAt(collection.afterGC.heapSpaceStatistics);
     }
     return {
       young: young + after.young - segmentStart.young,
       old: old + after.old - segmentStart.old,
       collections: statistics.length,
+      compiled: code + after.code - segmentStart.code > 0,
     };
   };
 }
 
 type Window = (calls: number) => void;
 
-function allocatedBy(window: Window, calls: number): HeapAllocation {
+function allocatedBy(window: Window, calls: number): WindowReading {
   const stop = bracketStart();
   window(calls);
   return stop();
@@ -110,21 +160,63 @@ function describe({ young, old, collections }: HeapAllocation): string {
   return collections === 0 ? bytes : `${bytes} (${collections} collections)`;
 }
 
+function windowBytes(readings: ReadonlyArray<string>): string {
+  const reported =
+    readings.length <= REPORTED_READINGS
+      ? ""
+      : `, the last ${REPORTED_READINGS} of ${readings.length}`;
+  return `bytes per window beyond the probe's own${reported}: ${readings.slice(-REPORTED_READINGS).join(", ")}`;
+}
+
+function budgetFor(measurement: string, budgetMs: number): Budget {
+  return { measurement, budgetMs, startedMs: performance.now() };
+}
+
+function withinBudget(
+  budget: Budget | null,
+  done: number,
+  of: number | null,
+  stage: string,
+  readings: ReadonlyArray<string> = NO_READINGS,
+): void {
+  if (!budget) return;
+  const elapsedMs = performance.now() - budget.startedMs;
+  if (elapsedMs <= budget.budgetMs) return;
+  const progress = of === null ? `${done} ${stage}` : `${done} of ${of} ${stage}`;
+  const bytes = readings.length === 0 ? "" : `; ${windowBytes(readings)}`;
+  throw new Error(
+    `${budget.measurement} ran past its ${budget.budgetMs} ms budget in ${Math.round(elapsedMs)} ms, after ${progress}${bytes}`,
+  );
+}
+
 function nothing(): void {}
 
 function nothingElse(): void {}
 
-function probeOverhead(maxWindows: number): Generations {
+type EmptyBracket = () => HeapAllocation;
+
+const EMPTY_WINDOWS: readonly [EmptyBracket, EmptyBracket] = [
+  () => allocatedBy(nothing, 0),
+  () => allocatedBy(nothingElse, 0),
+];
+
+function probeOverhead(
+  maxWindows: number,
+  budget: Budget | null,
+  [empty, otherEmpty]: readonly [EmptyBracket, EmptyBracket],
+): Generations {
   for (let bracket = 0; bracket < MEASURING_WARM_BRACKETS; bracket += 2) {
-    allocatedBy(nothing, 0);
-    allocatedBy(nothingElse, 0);
+    empty();
+    otherEmpty();
+    withinBudget(budget, bracket + 2, MEASURING_WARM_BRACKETS, "warm-up brackets of the probe");
   }
   const readings: string[] = [];
   let previous: HeapAllocation | null = null;
   for (let window = 0; window < maxWindows; window++) {
     minorCollection();
-    const reading = allocatedBy(nothing, 0);
+    const reading = empty();
     readings.push(describe(reading));
+    withinBudget(budget, window + 1, maxWindows, "empty windows reading the probe's own bytes");
     const quiet = reading.collections === 0;
     if (quiet && previous && reading.young === previous.young && reading.old === previous.old) {
       return { young: reading.young, old: reading.old };
@@ -136,24 +228,30 @@ function probeOverhead(maxWindows: number): Generations {
   );
 }
 
+function runsOutsideVitest(): boolean {
+  return process.env["VITEST"] === undefined;
+}
+
 function requireMeasuringFlags(inlining: Inlining): void {
   if (!globalThis.gc) throw new Error("run the allocation tests with --expose-gc");
   const present = INLINING_OFF.filter((flag) => process.execArgv.includes(flag));
-  if (inlining === "off") {
-    if (present.length === INLINING_OFF.length) return;
-    const missing = INLINING_OFF.filter((flag) => !present.includes(flag));
-    throw new Error(`run the allocation tests with ${missing.join(" and ")}`);
-  }
+  const missing = [
+    ...(inlining === "off" ? INLINING_OFF.filter((flag) => !present.includes(flag)) : []),
+    ...(process.execArgv.includes(COMPILES_ON_THE_MAIN_THREAD)
+      ? []
+      : [COMPILES_ON_THE_MAIN_THREAD]),
+  ];
+  if (missing.length > 0) throw new Error(`run the allocation tests with ${missing.join(" and ")}`);
+  if (inlining === "off") return;
   if (present.length > 0) {
     throw new Error(
       `inlining: "on" asks for V8 inlining, but this project turns it off with ${present.join(" and ")}`,
     );
   }
-  if (process.env[INLINED_PROJECT_MARKER] !== "on") {
-    throw new Error(
-      `inlining: "on" is only for a Vitest project that sets ${INLINED_PROJECT_MARKER}=on, as @brr/config's config-inlined does`,
-    );
-  }
+  if (runsOutsideVitest() || process.env[INLINED_PROJECT_MARKER] === "on") return;
+  throw new Error(
+    `inlining: "on" is only for a bench run by node outside Vitest, or a Vitest project that sets ${INLINED_PROJECT_MARKER}=on, as @brr/config's config-inlined does`,
+  );
 }
 
 function requireWarmCalls(windowCalls: number, warmWindows: number): void {
@@ -173,30 +271,18 @@ function warmedWindow(
   run: () => void,
   windowCalls: number,
   warmWindows: number,
-  afterWarmWindow: (warmed: number) => void = () => {},
+  budget: Budget | null,
 ): Window {
   const window = windowOf(run);
-  for (let call = 0; call < WINDOW_WARM_CALLS; call++) window(1);
+  for (let call = 0; call < WINDOW_WARM_CALLS; call++) {
+    window(1);
+    withinBudget(budget, call + 1, WINDOW_WARM_CALLS, "single warm-up calls through the window");
+  }
   for (let warm = 0; warm < warmWindows; warm++) {
     window(windowCalls);
-    afterWarmWindow(warm + 1);
+    withinBudget(budget, warm + 1, warmWindows, "pre-warm windows");
   }
   return window;
-}
-
-interface Budget {
-  readonly clock: () => number;
-  readonly startedMs: number;
-  readonly budgetMs: number;
-  readonly warmWindows: number;
-}
-
-function withinBudget(budget: Budget, warmed: number, measured: number, readings: string): void {
-  const elapsedMs = budget.clock() - budget.startedMs;
-  if (elapsedMs <= budget.budgetMs) return;
-  throw new Error(
-    `measureSteady ran past its ${budget.budgetMs} ms budget in ${Math.round(elapsedMs)} ms, after ${warmed} of ${budget.warmWindows} pre-warm windows and ${measured} measured windows; bytes per window beyond the probe's own: ${readings}`,
-  );
 }
 
 function beyondOverhead(
@@ -209,6 +295,16 @@ function beyondOverhead(
 function measuredWindow(window: Window, calls: number, overhead: Generations): HeapAllocation {
   minorCollection();
   return beyondOverhead(allocatedBy(window, calls), overhead);
+}
+
+function measuredReading(window: Window, calls: number, overhead: Generations): WindowReading {
+  minorCollection();
+  const reading = allocatedBy(window, calls);
+  return { ...beyondOverhead(reading, overhead), compiled: reading.compiled };
+}
+
+function describeReading(reading: WindowReading): string {
+  return reading.compiled ? `${describe(reading)} (code compiled)` : describe(reading);
 }
 
 function sameQuietWindow(a: HeapAllocation, b: HeapAllocation): boolean {
@@ -228,25 +324,103 @@ function agreesPerCall(a: HeapAllocation, b: HeapAllocation, windowCalls: number
   );
 }
 
-function settleTierUps(window: Window, calls: number, overhead: Generations): void {
+function readWindow(
+  window: Window,
+  calls: number,
+  overhead: Generations,
+  readings: string[],
+): WindowReading {
+  const reading = measuredReading(window, calls, overhead);
+  readings.push(describeReading(reading));
+  return reading;
+}
+
+function settledReading(
+  window: Window,
+  calls: number,
+  overhead: Generations,
+  readings: string[],
+): HeapAllocation {
   let previous: HeapAllocation | null = null;
   let repeats = 0;
-  for (let attempt = 0; attempt < SETTLING_WINDOWS && repeats < SETTLED_REPEATS; attempt++) {
-    const reading = measuredWindow(window, calls, overhead);
+  for (let attempt = 0; attempt < SETTLING_WINDOWS; attempt++) {
+    const reading = readWindow(window, calls, overhead, readings);
     repeats = previous && sameQuietWindow(previous, reading) ? repeats + 1 : 0;
+    if (repeats >= SETTLED_REPEATS) return reading;
     previous = reading;
   }
+  throw new Error(
+    `no ${SETTLED_REPEATS + 1} windows of ${calls} calls in a row read the same within ${SETTLING_WINDOWS} windows; ${windowBytes(readings)}`,
+  );
+}
+
+function firstDiffering(
+  window: Window,
+  calls: number,
+  overhead: Generations,
+  settled: HeapAllocation,
+  windows: number,
+  readings: string[],
+): WindowReading | null {
+  for (let held = 0; held < windows; held++) {
+    const reading = readWindow(window, calls, overhead, readings);
+    if (!sameQuietWindow(reading, settled)) return reading;
+  }
+  return null;
+}
+
+function allocationBetweenNothing(
+  before: HeapAllocation,
+  spike: WindowReading,
+  after: HeapAllocation,
+): boolean {
+  const settledAtZero = before.young === 0 && before.old === 0;
+  const neitherCollectedNorCompiled = spike.collections === 0 && !spike.compiled;
+  return settledAtZero && neitherCollectedNorCompiled && sameQuietWindow(before, after);
+}
+
+function settleAndConfirm(
+  window: Window,
+  calls: number,
+  overhead: Generations,
+  confirmCalls: number,
+): void {
+  const confirmWindows = Math.ceil(confirmCalls / calls);
+  const readings: string[] = [];
+  let broken: HeapAllocation | null = null;
+  let spike: WindowReading | null = null;
+  for (let round = 0; round < CONFIRMATION_ROUNDS; round++) {
+    const settled = settledReading(window, calls, overhead, readings);
+    if (broken && spike && allocationBetweenNothing(broken, spike, settled)) {
+      throw new Error(
+        `a window of ${calls} calls with no collection and no compiled code in it broke a settled reading of 0 bytes that then came back, which is an allocation, not a change or a tier-up; ${windowBytes(readings)}`,
+      );
+    }
+    const differing = firstDiffering(window, calls, overhead, settled, confirmWindows, readings);
+    if (!differing) return;
+    broken = settled;
+    spike = differing;
+  }
+  throw new Error(
+    `no settled reading of ${calls} calls held for ${confirmCalls} more calls (${confirmWindows} windows) in ${CONFIRMATION_ROUNDS} rounds; ${windowBytes(readings)}`,
+  );
 }
 
 export function allocationWindows(
   run: () => void,
-  { windowCalls, warmWindows, windows, inlining = "off" }: AllocationWindows,
+  {
+    windowCalls,
+    warmWindows,
+    windows,
+    confirmCalls = DEFAULT_CONFIRM_CALLS,
+    inlining = "off",
+  }: AllocationWindows,
 ): ReadonlyArray<HeapAllocation> {
   requireMeasuringFlags(inlining);
   requireWarmCalls(windowCalls, warmWindows);
-  const window = warmedWindow(run, windowCalls, warmWindows);
-  const overhead = probeOverhead(OVERHEAD_PROBE_WINDOWS);
-  settleTierUps(window, windowCalls, overhead);
+  const window = warmedWindow(run, windowCalls, warmWindows, null);
+  const overhead = probeOverhead(OVERHEAD_PROBE_WINDOWS, null, EMPTY_WINDOWS);
+  settleAndConfirm(window, windowCalls, overhead, confirmCalls);
   return Array.from({ length: windows }, () => measuredWindow(window, windowCalls, overhead));
 }
 
@@ -259,16 +433,13 @@ export function measureSteady(
     budgetMs,
     confirmCalls = DEFAULT_CONFIRM_CALLS,
     inlining = "off",
-    clock = () => performance.now(),
   }: SteadyWindows,
 ): PerCallAllocation {
   requireMeasuringFlags(inlining);
   requireWarmCalls(windowCalls, warmWindows);
-  const budget: Budget = { clock, startedMs: clock(), budgetMs, warmWindows };
-  const window = warmedWindow(run, windowCalls, warmWindows, (warmed) =>
-    withinBudget(budget, warmed, 0, ""),
-  );
-  const overhead = probeOverhead(maxWindows);
+  const budget = budgetFor("measureSteady", budgetMs);
+  const window = warmedWindow(run, windowCalls, warmWindows, budget);
+  const overhead = probeOverhead(maxWindows, budget, EMPTY_WINDOWS);
   const confirmWindows = Math.ceil(confirmCalls / windowCalls);
   const readings: string[] = [];
   let previous: HeapAllocation | null = null;
@@ -278,7 +449,7 @@ export function measureSteady(
   for (let attempt = 0; attempt < maxWindows; attempt++) {
     const reading = measuredWindow(window, windowCalls, overhead);
     readings.push(describe(reading));
-    withinBudget(budget, warmWindows, attempt + 1, readings.join(", "));
+    withinBudget(budget, attempt + 1, maxWindows, "measured windows", readings);
     if (steady) {
       if (sameQuietWindow(reading, steady)) {
         confirmed++;
@@ -303,6 +474,77 @@ export function measureSteady(
     steady = reading;
   }
   throw new Error(
-    `no settled reading of ${windowCalls} calls held for ${confirmCalls} more calls (${confirmWindows} windows) within ${maxWindows} windows; bytes per window beyond the probe's own: ${readings.join(", ")}`,
+    `no settled reading of ${windowCalls} calls held for ${confirmCalls} more calls (${confirmWindows} windows) within ${maxWindows} windows; ${windowBytes(readings)}`,
   );
+}
+
+export function allocationSession(
+  run: () => void,
+  { windowCalls, budgetMs, confirmCalls = DEFAULT_CONFIRM_CALLS, inlining = "off" }: SessionWindows,
+): AllocationSession {
+  requireMeasuringFlags(inlining);
+  const budget = budgetFor("allocationSession", budgetMs);
+  let calls = 0;
+  let windows = 0;
+  let openBracket: (() => HeapAllocation) | null = null;
+  let openedAtCall = 0;
+  let overhead: Generations | null = null;
+  let held: HeapAllocation | null = null;
+  let heldCalls = 0;
+  const recorded = (reading: HeapAllocation, measuredCalls: number): SessionWindow => {
+    windows++;
+    if (measuredCalls !== windowCalls) {
+      throw new Error(
+        `an allocation window of this session holds exactly ${windowCalls} calls through it; this one held ${measuredCalls}`,
+      );
+    }
+    withinBudget(budget, windows, null, "allocation windows");
+    const quiet = reading.collections === 0;
+    if (quiet && held && sameQuietWindow(held, reading)) {
+      heldCalls += windowCalls;
+    } else {
+      held = quiet ? reading : null;
+      heldCalls = quiet ? windowCalls : 0;
+    }
+    return { ...reading, heldCalls, confirmed: heldCalls >= windowCalls + confirmCalls };
+  };
+  const openWindow = (): void => {
+    openedAtCall = calls;
+    openBracket = bracketStart();
+  };
+  const stopWindow = (): SessionWindow => {
+    const stop = openBracket;
+    if (!stop) throw new Error("this session has no open allocation window to stop");
+    const bytes = stop();
+    openBracket = null;
+    if (!overhead) return { ...beyondOverhead(bytes, NO_OVERHEAD), heldCalls: 0, confirmed: false };
+    return recorded(beyondOverhead(bytes, overhead), calls - openedAtCall);
+  };
+  const emptyWindow = (): HeapAllocation => {
+    openWindow();
+    return stopWindow();
+  };
+  overhead = probeOverhead(OVERHEAD_PROBE_WINDOWS, budget, [emptyWindow, emptyWindow]);
+  return {
+    get calls() {
+      return calls;
+    },
+    call() {
+      run();
+      calls++;
+      if (!openBracket) withinBudget(budget, calls, null, "calls through the session");
+    },
+    startAllocationWindow() {
+      if (openBracket) throw new Error("stop this session's open allocation window first");
+      if (calls < MIN_WARM_CALLS) {
+        throw new Error(
+          `run at least ${MIN_WARM_CALLS} calls through the session before its first allocation window, past TurboFan's tier-up; it has run ${calls}`,
+        );
+      }
+      withinBudget(budget, windows, null, "allocation windows");
+      minorCollection();
+      openWindow();
+      return stopWindow;
+    },
+  };
 }
