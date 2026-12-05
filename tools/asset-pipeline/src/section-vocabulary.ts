@@ -15,6 +15,8 @@ import type { CatalogLock } from "./fetch-ldraw.ts";
 
 export const CONNECTOR_SOURCE_USE: CatalogSourceUse = "connectors";
 const SHADOW_EXTENSION = ".dat";
+const APPLE_DOUBLE_PREFIX = "._";
+const MAC_METADATA_DIRECTORY = "__MACOSX";
 export const SHADOW_AUTHORS = "Roland Melkert and the LDCad Shadow Library contributors";
 
 export interface PinnedShadowArchive {
@@ -45,6 +47,17 @@ async function fileSha256(path: string): Promise<string> {
   return hash.digest("hex");
 }
 
+function macMetadata(entryPath: string): boolean {
+  return (
+    basename(entryPath).startsWith(APPLE_DOUBLE_PREFIX) ||
+    entryPath.split("/").includes(MAC_METADATA_DIRECTORY)
+  );
+}
+
+function shadowFile(entryPath: string): boolean {
+  return extname(entryPath).toLowerCase() === SHADOW_EXTENSION && !macMetadata(entryPath);
+}
+
 function repositoryPath(entryPath: string): string | undefined {
   const slash = entryPath.indexOf("/");
   return slash < 0 ? undefined : entryPath.slice(slash + 1);
@@ -69,18 +82,14 @@ async function extractTree(archivePath: string, tree: string): Promise<void> {
   const staging = await mkdtemp(`${tree}.extracting-`);
   try {
     let files = 0;
-    await readTarGz(
-      archivePath,
-      (entryPath) => extname(entryPath).toLowerCase() === SHADOW_EXTENSION,
-      (entryPath, bytes) => {
-        const path = repositoryPath(entryPath);
-        if (path === undefined) return;
-        const target = join(staging, path);
-        mkdirSync(dirname(target), { recursive: true });
-        writeFileSync(target, bytes);
-        files++;
-      },
-    );
+    await readTarGz(archivePath, shadowFile, (entryPath, bytes) => {
+      const path = repositoryPath(entryPath);
+      if (path === undefined) return;
+      const target = join(staging, path);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, bytes);
+      files++;
+    });
     if (files === 0) throw new Error(`${archivePath} holds no shadow files`);
     await rename(staging, tree);
   } catch (error) {
