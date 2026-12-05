@@ -24,7 +24,7 @@ import {
   Vector3,
   WebGLCoordinateSystem,
   WebGPUCoordinateSystem,
-  type BufferGeometry,
+  BufferGeometry,
   type PerspectiveCamera,
   type Camera,
   type LineSegments,
@@ -2098,4 +2098,43 @@ it("draws a studded ghost rebuilt through models of more and fewer studs exactly
   });
 
   expect(rebuilt).toEqual(fresh);
+});
+
+it("disposes no geometry that shares a buffer with a chunk's meshes while the ghost outgrows its stud rows", () => {
+  const backend = edgeBackend();
+  backend.forceTier("near");
+  backend.setChunk(MIDDLE_CHUNK_KEY, partsAndStudAt(0, 0));
+  const chunks: Map<number, { readonly group: Object3D }> = backend["chunks"];
+  const chunkGroup = chunks.get(MIDDLE_CHUNK_KEY)?.group;
+  if (!chunkGroup) throw new Error("the chunk wasn't drawn");
+  const chunkBuffers = new Set<unknown>(
+    renderablesUnder(chunkGroup).flatMap(({ geometry }) => [
+      geometry.index,
+      ...Object.values(geometry.attributes),
+    ]),
+  );
+  const disposed: BufferGeometry[] = [];
+  const dispose = vi
+    .spyOn(BufferGeometry.prototype, "dispose")
+    .mockImplementation(function recorded(this: BufferGeometry) {
+      disposed.push(this);
+    });
+
+  for (const model of [
+    partsAndStudAt(0, 0),
+    studsAlong([0, 20, 40]),
+    studsAlong([0, 20, 40, 60, 80, 100, 120]),
+    partsAndStudAt(0, 0),
+  ]) {
+    backend.setGhost(model);
+  }
+  dispose.mockRestore();
+
+  expect(
+    disposed.filter(
+      (geometry) =>
+        chunkBuffers.has(geometry.index) ||
+        Object.values(geometry.attributes).some((attribute) => chunkBuffers.has(attribute)),
+    ),
+  ).toEqual([]);
 });

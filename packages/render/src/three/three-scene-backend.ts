@@ -1761,7 +1761,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     }
     for (const row of this.ghostStudRows) {
       holder.remove(row.mesh);
-      row.mesh.geometry.dispose();
+      row.mesh.dispose();
     }
     this.ghostPartRows.length = 0;
     this.ghostStudRows.length = 0;
@@ -1983,7 +1983,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     );
     if (old) {
       holder.remove(old.mesh);
-      old.mesh.geometry.dispose();
+      old.mesh.dispose();
       pool[outgrown] = made;
     } else {
       pool.push(made);
