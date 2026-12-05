@@ -25,10 +25,12 @@ import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as v from "valibot";
-import { renderBlueBrickAttribution } from "./bluebrick-attribution.ts";
-import { renderCompilerWireAttribution } from "./compiler-wire-attribution.ts";
 import { BUNDLE_DATA_DIRECTORIES, BUNDLE_DATA_FILES, FIXTURES_DIRECTORY } from "./bundle-data.ts";
 import { bundleInputKey, remoteManifestFile } from "./bundle-key.ts";
+import {
+  PINNED_USER_FILES,
+  renderCommittedFixtureAttribution,
+} from "./committed-fixture-attribution.ts";
 import {
   bundleBuildKey,
   forgetBundleBuild,
@@ -85,8 +87,9 @@ import {
   omrFiles,
   renderAttribution,
   renderModelAttribution,
-  renderTestDataAttribution,
+  readUserFiles,
   restoreFiles,
+  unpinnedUserFileReferences,
   verifyAuditInputs,
   verifyCatalogSources,
   verifyClosure,
@@ -203,11 +206,6 @@ const omrRoot = join(repoRoot, ".cache", "omr");
 const omrLibraryRoot = join(repoRoot, ".cache", "omr-library");
 const catalogRoot = join(repoRoot, ".cache", "catalog");
 const modelRoots: ModelRoots = { omr: omrRoot, generated: fixturesRoot };
-const TEST_DATA_DIRECTORIES = [
-  join("packages", "import", "test-data"),
-  join("packages", "test-fixtures", "ldconfig"),
-  join("packages", "test-fixtures", "mils"),
-];
 const verifiedFactsRoot = join(repoRoot, "docs", "verified-facts");
 const bundleRoot = join(toolRoot, "dist", "bundle");
 const inferredConnectorsPath = join(toolRoot, "inferred-connectors.json");
@@ -293,6 +291,7 @@ async function fetchCommand(): Promise<void> {
     modelSources,
     studPrimitives(await readPrimitiveTable(primitiveTablePath)),
     [inferred.cavityProbe, inferred.axleProbe],
+    await readUserFiles(repoRoot, PINNED_USER_FILES),
   );
   const audit = await fetchAuditInputs(
     palette,
@@ -315,9 +314,7 @@ async function writeAttribution(lock: InputLock, palette: Palette): Promise<void
       modelRoots,
       await readOmrErrata(omrErrataPath),
     ),
-    await renderTestDataAttribution(repoRoot, TEST_DATA_DIRECTORIES),
-    await renderCompilerWireAttribution(repoRoot, connectivityLock(lock)),
-    await renderBlueBrickAttribution(repoRoot),
+    ...(await renderCommittedFixtureAttribution(repoRoot, connectivityLock(lock))),
   ].join("\n");
   await writeFile(join(fixturesRoot, "ATTRIBUTION.md"), attribution);
 }
@@ -401,6 +398,7 @@ async function verifyCommand(): Promise<void> {
   const lock = await readLock();
   const problems = [
     ...(await verifyClosure(lock, ldrawRoot)),
+    ...unpinnedUserFileReferences(lock, await readUserFiles(repoRoot, PINNED_USER_FILES)),
     ...(await verifyConnectivity(
       connectivityLock(lock),
       palette.connectivitySource,

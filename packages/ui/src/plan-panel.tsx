@@ -1,6 +1,7 @@
 import {
   AISLE_SIDES,
   DEFAULT_TABLE_HEIGHT_MM,
+  boxInContext,
   MM_PER_CM,
   MM_PER_STUD,
   OBSTACLE_KINDS,
@@ -11,6 +12,7 @@ import {
   issueTallyText,
   lduFromMm,
   placedTableCounts,
+  placementKeyText,
   roomOriginCentredOn,
   studsText,
   type HeldItemView,
@@ -25,6 +27,7 @@ import {
   type PlanIssue,
   type PlanRegion,
   type PlanRuleId,
+  type PlacementKey,
   type PlanTable,
   type SeamTally,
   type TableTop,
@@ -34,7 +37,17 @@ import {
   type VenueItems,
   type VenueList,
 } from "@brr/client";
-import { memo, useEffect, useId, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import {
+  memo,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { downloadBlob } from "./download.ts";
 import { PrintSheets } from "./print-sheets.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
@@ -43,6 +56,7 @@ import { useSettledText } from "./use-settled-text.ts";
 const DEFAULT_ROOM_MM = { width: 4000, depth: 3000 } as const;
 const DEFAULT_OBSTACLE: MmRect = { x: 0, z: 0, width: 400, depth: 400 };
 const FOLDED_PAST = 8;
+const ITEM_OPENING_FRAMES = 10;
 const VERDICT_HOLD_MS = 1000;
 
 function CommitInput<T>({
@@ -459,7 +473,13 @@ const TableRow = memo(function TableRow({
 }) {
   const headId = useId();
   return (
-    <div className="plan-item" data-table={table.id} role="group" aria-labelledby={headId}>
+    <div
+      className="plan-item"
+      data-table={table.id}
+      role="group"
+      aria-labelledby={headId}
+      tabIndex={-1}
+    >
       <div className="plan-item-head">
         <strong id={headId} data-table-number={table.number}>
           {type && <span className="table-swatch" style={{ background: type.color }} />}
@@ -815,6 +835,7 @@ function VenueSection<L extends VenueList, T extends string>({
             data-venue-item={item.id}
             role="group"
             aria-labelledby={`${ids}-${item.id}`}
+            tabIndex={-1}
           >
             <div className="plan-item-head">
               <strong id={`${ids}-${item.id}`}>{item.name}</strong>
@@ -1005,6 +1026,30 @@ function verdictText(plans: IPlanService, planId: string, tally: IssueTally): st
   return issueTallyText(tally);
 }
 
+type PlanItem = NonNullable<PlanIssue["item"]>;
+
+function itemSelector({ list, id }: PlanItem): string {
+  const escaped = CSS.escape(id);
+  return list === "tables"
+    ? `[data-table="${escaped}"]`
+    : `[data-venue="${list}"][data-venue-item="${escaped}"]`;
+}
+
+function focusItem(from: HTMLElement, item: PlanItem): void {
+  const panel = from.closest("details.plan-panel");
+  const list = panel?.querySelector<HTMLDetailsElement>(
+    `details.plan-items[data-list="${item.list}"]`,
+  );
+  if (list && !list.open) list.open = true;
+  let frames = 0;
+  const attempt = (): void => {
+    const target = panel?.querySelector<HTMLElement>(itemSelector(item));
+    if (target) target.focus();
+    else if (frames++ < ITEM_OPENING_FRAMES) requestAnimationFrame(attempt);
+  };
+  attempt();
+}
+
 type ShowPlacements = (placements: PlanIssue["placements"]) => void;
 type IssueGroup = NonNullable<PlanIssue["group"]>;
 
@@ -1078,11 +1123,17 @@ function worstSeverity(issues: ReadonlyArray<PlanIssue>): IssueSeverity {
 
 function IssueRow({
   issue,
+  selected,
+  currentRow,
   onShow,
 }: {
   readonly issue: PlanIssue;
+  readonly selected: ReadonlySet<string>;
+  readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
 }) {
+  const { item } = issue;
+  const current = coversExactly(selected, issue.placements);
   const text = (
     <>
       <SeverityTag severity={issue.severity} /> {issue.message}
@@ -1090,14 +1141,24 @@ function IssueRow({
   );
   return (
     <li data-rule={issue.rule} data-severity={issue.severity}>
-      {issue.placements.length === 0 ? (
+      {issue.placements.length > 0 ? (
+        <button
+          type="button"
+          className="plan-issue"
+          title="Select and frame"
+          aria-current={current ? "true" : undefined}
+          ref={current ? currentRow : undefined}
+          onClick={() => onShow(issue.placements)}
+        >
+          {text}
+        </button>
+      ) : item === undefined ? (
         <span className="plan-issue">{text}</span>
       ) : (
         <button
           type="button"
           className="plan-issue"
-          title="Select and frame"
-          onClick={() => onShow(issue.placements)}
+          onClick={(event) => focusItem(event.currentTarget, item)}
         >
           {text}
         </button>
@@ -1109,14 +1170,20 @@ function IssueRow({
 function IssueGroupRow({
   group,
   issues,
+  selected,
+  currentRow,
   onShow,
 }: {
   readonly group: IssueGroup;
   readonly issues: ReadonlyArray<PlanIssue>;
+  readonly selected: ReadonlySet<string>;
+  readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
 }) {
   const [open, setOpen] = useState(false);
   const [first] = issues;
+  const all = issues.flatMap((issue) => issue.placements);
+  const current = coversExactly(selected, all);
   const severity = worstSeverity(issues);
   return (
     <li
@@ -1134,13 +1201,21 @@ function IssueGroupRow({
             <button
               type="button"
               className="plan-issue"
-              onClick={() => onShow(issues.flatMap((issue) => issue.placements))}
+              aria-current={current ? "true" : undefined}
+              ref={current ? currentRow : undefined}
+              onClick={() => onShow(all)}
             >
               Select and frame all {issues.length}
             </button>
             <ul className="plan-issues">
               {issues.map((issue, i) => (
-                <IssueRow key={i} issue={issue} onShow={onShow} />
+                <IssueRow
+                  key={i}
+                  issue={issue}
+                  selected={selected}
+                  currentRow={currentRow}
+                  onShow={onShow}
+                />
               ))}
             </ul>
           </>
@@ -1150,11 +1225,23 @@ function IssueGroupRow({
   );
 }
 
+function coversExactly(selected: ReadonlySet<string>, placements: ReadonlyArray<PlacementKey>) {
+  return (
+    placements.length > 0 &&
+    placements.length === selected.size &&
+    placements.every((key) => selected.has(placementKeyText(key)))
+  );
+}
+
 function IssueRows({
   issues,
+  selected,
+  currentRow,
   onShow,
 }: {
   readonly issues: ReadonlyArray<PlanIssue>;
+  readonly selected: ReadonlySet<string>;
+  readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
 }) {
   if (issues.length === 0) return null;
@@ -1162,13 +1249,61 @@ function IssueRows({
     <ul className="plan-issues">
       {issueEntries(issues).map((entry, i) =>
         entry.kind === "single" ? (
-          <IssueRow key={i} issue={entry.issue} onShow={onShow} />
+          <IssueRow
+            key={i}
+            issue={entry.issue}
+            selected={selected}
+            currentRow={currentRow}
+            onShow={onShow}
+          />
         ) : (
-          <IssueGroupRow key={i} group={entry.group} issues={entry.issues} onShow={onShow} />
+          <IssueGroupRow
+            key={i}
+            group={entry.group}
+            issues={entry.issues}
+            selected={selected}
+            currentRow={currentRow}
+            onShow={onShow}
+          />
         ),
       )}
     </ul>
   );
+}
+
+function useFocusKeptOnCurrentRow(
+  section: RefObject<HTMLElement | null>,
+  currentRow: RefObject<HTMLButtonElement | null>,
+): () => void {
+  const holding = useRef(false);
+  useEffect(() => {
+    const letGo = (event: Event): void => {
+      if (!(event.target instanceof Node) || !section.current?.contains(event.target)) {
+        holding.current = false;
+      }
+    };
+    document.addEventListener("pointerdown", letGo, true);
+    document.addEventListener("focusin", letGo, true);
+    return () => {
+      document.removeEventListener("pointerdown", letGo, true);
+      document.removeEventListener("focusin", letGo, true);
+    };
+  }, [section]);
+  useLayoutEffect(() => {
+    const row = currentRow.current;
+    if (!holding.current || row === null) return;
+    const focused = document.activeElement;
+    const strayed =
+      focused === null ||
+      focused === document.body ||
+      (focused !== row &&
+        focused.classList.contains("plan-issue") &&
+        section.current?.contains(focused));
+    if (strayed) row.focus();
+  });
+  return () => {
+    holding.current = true;
+  };
 }
 
 function SeamsMet({ tally }: { readonly tally: SeamTally }) {
@@ -1200,15 +1335,20 @@ function PlanChecks({
   const unmeasured = plans.unmeasuredCount(planId);
   const customParts = plans.customParts(planId);
   const byRule: IssuesByRule = Map.groupBy(issues, (issue) => issue.rule);
+  const selected = new Set(editor.selectedPlacements().map(placementKeyText));
+  const section = useRef<HTMLElement>(null);
+  const currentRow = useRef<HTMLButtonElement>(null);
+  const hold = useFocusKeptOnCurrentRow(section, currentRow);
   const verdict = verdictText(plans, planId, tally);
   const announced = useSettledText(`Plan rules: ${verdict}`, VERDICT_HOLD_MS, planId);
   const show: ShowPlacements = (placements) => {
+    hold();
     editor.selectPlacements(placements);
     const selection = editor.snapshot().selection;
-    if (selection) camera.focus(selection.box);
+    if (selection) camera.focus(boxInContext(selection.box));
   };
   return (
-    <section className="plan-section" aria-label="Plan issues">
+    <section className="plan-section" aria-label="Plan issues" ref={section}>
       <h3>
         Plan rules:{" "}
         <span
@@ -1222,7 +1362,12 @@ function PlanChecks({
       <p className="visually-hidden" role="status" aria-atomic="true">
         {announced}
       </p>
-      <IssueRows issues={byRule.get("unchecked") ?? NO_ISSUES} onShow={show} />
+      <IssueRows
+        issues={byRule.get("unchecked") ?? NO_ISSUES}
+        selected={selected}
+        currentRow={currentRow}
+        onShow={show}
+      />
       <ul className="plan-checks">
         {checkRows(byRule).map(({ rule, issues: ruleIssues, tally: counts, words }) => (
           <li
@@ -1233,7 +1378,12 @@ function PlanChecks({
           >
             <span className={tallyClass(counts)}>{issueTallyText(counts)}</span> {words}
             {rule === "seam" && <SeamsMet tally={plans.seamTally(planId)} />}
-            <IssueRows issues={ruleIssues} onShow={show} />
+            <IssueRows
+              issues={ruleIssues}
+              selected={selected}
+              currentRow={currentRow}
+              onShow={show}
+            />
           </li>
         ))}
         {customParts > 0 && (

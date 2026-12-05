@@ -1,5 +1,8 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import { STUD_LDU } from "@brr/math";
 import {
+  RAY_NDC_X,
+  RAY_NDC_Y,
   SCENE_BACKEND,
   type BackendInfo,
   type BufferMemory,
@@ -26,7 +29,6 @@ const NO_INLINING: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const CRANE_YARD = "my-wagon-in-a-crane-yard.ldr";
 const CRANE_YARD_FILE = new URL(`../../../import/test-data/${CRANE_YARD}`, import.meta.url);
-const STUD_LDU = 20;
 const BASEPLATE_LDU = 640;
 const NDC_SPAN_LDU = 4000;
 const RAY_HEIGHT_LDU = 10_000;
@@ -102,6 +104,9 @@ class AimedBackend implements ISceneBackend {
     out[3] = 0;
     out[4] = -1;
     out[5] = 0;
+  }
+  rayThroughNdc(ndc: Float64Array, out: Float64Array): void {
+    this.rayThrough(ndc[RAY_NDC_X] ?? 0, ndc[RAY_NDC_Y] ?? 0, out);
   }
   setView(): void {}
   resize(): void {}
