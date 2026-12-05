@@ -19805,7 +19805,12 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
   expect(pdfPack.pages).toBe(separately.reduce((sum, count) => sum + count, 0));
 }, 120_000);
 
-const YARD_SHEETS_STORED = [{ name: "Main plan" }, { name: "Table plan" }, { name: "Yard sheet" }];
+const YARD_SHEETS_STORED = [
+  { name: "Main plan" },
+  { name: "Table setup sheets" },
+  { name: "Table plan" },
+  { name: "Yard sheet" },
+];
 
 class HeldRead {
   private release: (() => void) | null = null;
@@ -19880,6 +19885,7 @@ it("keeps a world's stored print sheet sets when a sheet set edit is tried befor
   await vi.waitFor(() =>
     expect(secondSets.sets(planId).map((set) => set.name)).toEqual([
       "Main plan",
+      "Table setup sheets",
       "Table plan",
       "Yard sheet",
     ]),
@@ -19891,9 +19897,10 @@ it("keeps a world's stored print sheet sets when a sheet set edit is tried befor
   await vi.waitFor(() =>
     expect(thirdSets.sets(planId).map((set) => set.name)).toEqual([
       "Main plan",
+      "Table setup sheets",
       "Table plan",
       "Yard sheet",
-      "Sheet 4",
+      "Sheet 5",
     ]),
   );
 }, 120_000);
@@ -20008,12 +20015,12 @@ it("drops a removed plan's stored print sheet sets when every plan that had sets
   expect({ removed, drawn, reopened }).toEqual({
     removed: "plan-0",
     drawn: "plan-0",
-    reopened: [["Main plan", "Table plan"]],
+    reopened: [["Main plan", "Table setup sheets", "Table plan"]],
   });
 }, 120_000);
 
 function storedSheetsWith(name: string) {
-  return [{ name: "Main plan" }, { name: "Table plan" }, { name }];
+  return [{ name: "Main plan" }, { name: "Table setup sheets" }, { name: "Table plan" }, { name }];
 }
 
 const AWAY_STARTER = "away";
@@ -20067,7 +20074,7 @@ const LEAVING_A_WORLD: ReadonlyArray<readonly [string, (from: LeavingFrom) => Pr
   ],
 ];
 
-const YARD_SHEETS = ["Main plan", "Table plan", "Yard sheet"];
+const YARD_SHEETS = ["Main plan", "Table setup sheets", "Table plan", "Yard sheet"];
 
 class LeaseWatch implements IWorldLocks {
   readonly released = new Set<string>();
@@ -20343,7 +20350,7 @@ it.each(LEAVING_A_WORLD)(
         {
           held: true,
           shown: true,
-          sheets: ["Main plan", "Table plan", RENAMED_WHILE_LEAVING],
+          sheets: ["Main plan", "Table setup sheets", "Table plan", RENAMED_WHILE_LEAVING],
         },
       ],
       left: true,
@@ -20353,7 +20360,12 @@ it.each(LEAVING_A_WORLD)(
       afterReopening: renamed,
     });
     await vi.waitFor(() =>
-      expect(yard.shown()).toEqual(["Main plan", "Table plan", RENAMED_WHILE_LEAVING]),
+      expect(yard.shown()).toEqual([
+        "Main plan",
+        "Table setup sheets",
+        "Table plan",
+        RENAMED_WHILE_LEAVING,
+      ]),
     );
   },
   120_000,
@@ -20430,7 +20442,12 @@ it.each([
       afterReopening: renamed,
     });
     await vi.waitFor(() =>
-      expect(yard.shown()).toEqual(["Main plan", "Table plan", RENAMED_AFTER_A_FAILED_OPEN]),
+      expect(yard.shown()).toEqual([
+        "Main plan",
+        "Table setup sheets",
+        "Table plan",
+        RENAMED_AFTER_A_FAILED_OPEN,
+      ]),
     );
   },
   120_000,
@@ -20464,9 +20481,10 @@ it("keeps holding the world shown while opening another world runs, so another t
       plans: {
         [yard.planId]: [
           { name: "Main plan" },
+          { name: "Table setup sheets" },
           { name: "Table plan" },
           { name: "Yard sheet" },
-          { name: "Sheet 4" },
+          { name: "Sheet 5" },
         ],
       },
     },
@@ -20521,7 +20539,7 @@ it("follows the saves of another tab that holds the world being opened from when
       sheets: yard.sheetSets.sets(holderPlan).map((set) => set.name),
     }).toEqual({
       plans: [holderPlan],
-      sheets: ["Main plan", "Table plan", SAVED_BY_THE_HOLDER],
+      sheets: ["Main plan", "Table setup sheets", "Table plan", SAVED_BY_THE_HOLDER],
     }),
   );
 }, 120_000);
@@ -20593,9 +20611,9 @@ it("stores a print sheet set edit made while opening another stored world runs a
   const stored = await yard.stored(yard.id);
 
   expect({ duringOpen, opened, shown: yard.shown(), stored }).toMatchObject({
-    duringOpen: [["Main plan", "Table plan", RENAMED_DURING_A_FAILED_OPEN]],
+    duringOpen: [["Main plan", "Table setup sheets", "Table plan", RENAMED_DURING_A_FAILED_OPEN]],
     opened: false,
-    shown: ["Main plan", "Table plan", RENAMED_DURING_A_FAILED_OPEN],
+    shown: ["Main plan", "Table setup sheets", "Table plan", RENAMED_DURING_A_FAILED_OPEN],
     stored: { plans: { [yard.planId]: storedSheetsWith(RENAMED_DURING_A_FAILED_OPEN) } },
   });
 }, 120_000);

@@ -213,6 +213,21 @@ function storedChoices(value: unknown): SheetLayoutChoices | null {
   return { paper, orientation, denominator, overlapMm, pixelsPerStud };
 }
 
+const UNSTATED_AREA: Readonly<Record<SheetContent, SheetArea>> = {
+  placements: MAIN_PLAN.area,
+  tables: TABLE_PLAN.area,
+};
+
+function storedArea(value: unknown, content: SheetContent): SheetArea | null {
+  if (value === undefined) return UNSTATED_AREA[content];
+  const kind = field(value, "kind");
+  const tableId = field(value, "tableId");
+  if (kind === "room") return ROOM_AREA;
+  if (kind === "tables") return TABLES_AREA;
+  if (kind === "each-table") return EACH_TABLE_AREA;
+  return kind === "table" && typeof tableId === "string" ? { kind, tableId } : null;
+}
+
 function storedSet(value: unknown): Omit<SheetSet, "id"> | null {
   const name = field(value, "name");
   const content = field(value, "content");
@@ -221,12 +236,14 @@ function storedSet(value: unknown): Omit<SheetSet, "id"> | null {
   const kind = field(field(value, "layout"), "kind");
   const choices = storedChoices(field(value, "choices"));
   if (typeof name !== "string" || !isContent(content) || !isFormat(format)) return null;
-  if (!Array.isArray(layers) || !isLayoutKind(kind) || !choices) return null;
+  const area = storedArea(field(value, "area"), content);
+  if (!area || !Array.isArray(layers) || !isLayoutKind(kind) || !choices) return null;
   const layout = layoutIn(kind, choices);
   if (sheetLayoutProblems(layout).length > 0) return null;
   return {
     name,
     content,
+    area,
     layers: canonicalLayers(layers.filter(isLayer)),
     layout,
     choices,
