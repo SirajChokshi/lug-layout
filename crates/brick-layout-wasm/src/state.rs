@@ -5,7 +5,7 @@ use brick_layout::{
     QuarterTurn, Region, SnapQuery, World, WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 6;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
