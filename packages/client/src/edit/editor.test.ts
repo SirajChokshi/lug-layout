@@ -6735,8 +6735,6 @@ it('pressing S after a stroke stopped by a laid 6 Studs Wide run with Smart trac
   ]);
 }, 120_000);
 
-const LIFTED_GHOST_CODE = 26;
-
 function refCounts(refs: ReadonlyArray<string>): ReadonlyMap<string, number> {
   const counts = new Map<string, number>();
   for (const ref of refs) counts.set(ref, (counts.get(ref) ?? 0) + 1);
@@ -16930,6 +16928,7 @@ const TABLE_BASEPLATE_PITCH_LDU = 640;
 const DOUBLE_OVAL_SIZE_STEPS = 4;
 const SIDING_SHORTER_STEPS = 2;
 const FITTING_GHOST_CODE = 10;
+const LIFTED_GHOST_CODE = 26;
 
 function baseplateTable(
   name: string,
