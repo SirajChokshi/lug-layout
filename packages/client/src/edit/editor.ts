@@ -120,6 +120,9 @@ import {
   PLAN_SCENE_BACKEND,
   PROJECTION_FLOATS,
   RAY_FLOATS,
+  RAY_NDC_FLOATS,
+  RAY_NDC_X,
+  RAY_NDC_Y,
   SCENE_BACKEND,
   type BackendInfo,
   type EdgeMarker,
@@ -160,6 +163,7 @@ import {
   type BomInput,
   type BomScope,
   type IBomSource,
+  type PartNames,
 } from "../bom/bom-service.ts";
 import { ShoppingListBuilder, type ShoppingList } from "../bom/shopping-list.ts";
 import type { IPlanSheetSource, PlanSheetShapes } from "../plan/plan-sheet-service.ts";
@@ -1143,6 +1147,10 @@ function creditsOf(placeables: ReadonlyArray<Placeable>): ModelCredit[] {
   return placeables.flatMap(({ credit }) => (credit ? [credit] : []));
 }
 
+function plansTouch(a: WorldBox, b: WorldBox): boolean {
+  return a.minX <= b.maxX && b.minX <= a.maxX && a.minZ <= b.maxZ && b.minZ <= a.maxZ;
+}
+
 function boxesTouch(a: WorldBox, b: WorldBox): boolean {
   return (
     a.minX <= b.maxX &&
@@ -1599,6 +1607,7 @@ class RoadSnapQuery {
 const WHOLE_GROUP_COMPONENT = 0;
 const NO_PIECES: ReadonlyArray<PieceMember> = [];
 const NO_LIFTED: ReadonlyArray<PlacedModel> = [];
+const NO_SWAPPING: ReadonlySet<number> = new Set();
 const NO_PLACED_VIEWS: ReadonlyArray<PlacedModelView> = [];
 const NO_LEFT_JOINS: ReadonlyArray<LeftJoinView> = [];
 const TRACK_KEPT: SupportAfter = { kind: "kept" };
@@ -2228,6 +2237,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly surface = new Float64Array(3);
   private readonly topFaceShift = new Float64Array(2);
   private readonly sideRay = new Float64Array(6);
+  private readonly sideRayNdc = new Float64Array(RAY_NDC_FLOATS);
   private readonly tilePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
   private readonly tileChoice = placementChoice();
   private readonly groupChoice = placementChoice();
@@ -2896,7 +2906,8 @@ export class Editor implements IEditor, IEditedWorld {
     const refId = this.catalog.itemRefId(item);
     const fresh = refId === null ? null : this.catalog.placeables()[refId];
     if (this.state.readOnly || refId === null || !fresh || fresh.credit === null) return;
-    this.cancelGesture();
+    if (this.holdsVersionOf(item)) this.chooseItem(null);
+    else this.cancelGesture();
     this.select([]);
     const { replaced, kept } = this.replacements(this.olderCopies(fresh), fresh, refId);
     if (replaced.length > 0) {
@@ -2911,6 +2922,12 @@ export class Editor implements IEditor, IEditedWorld {
     const { replaces: _offered, ...report } = current;
     const outcome = { name: fresh.credit.name, replaced: replaced.length, kept };
     this.update({ modelImport: { ...report, replaced: outcome } });
+  }
+
+  private holdsVersionOf(item: string): boolean {
+    return [this.state.activeItem, this.state.pendingItem].some(
+      (held) => held !== null && this.frameVariants.sourceOf(held) === item,
+    );
   }
 
   private replacements(
@@ -2934,7 +2951,8 @@ export class Editor implements IEditor, IEditedWorld {
           );
           continue;
         }
-        const refusal = this.replacementRefusal(copy, fresh, pose, replaced);
+        const around = this.acceptedAround(copy, fresh, pose, replaced);
+        const refusal = this.replacementRefusal(copy, fresh, pose, around);
         if (refusal !== null) {
           keep(refusal);
           continue;
@@ -2952,7 +2970,10 @@ export class Editor implements IEditor, IEditedWorld {
           fresh.id,
         );
         trial.push(id);
-        const stranding = this.strandedBy(new Set([...replaced, copy]));
+        const stranding = this.strandedBy(
+          new Set([...around, copy]),
+          new Set([...this.searchIdsOf(new Set(replaced)), ...trial]),
+        );
         if (stranding.kind === "stranded") {
           this.search.remove(id);
           trial.pop();
@@ -2968,6 +2989,25 @@ export class Editor implements IEditor, IEditedWorld {
       for (const id of trial) this.search.remove(id);
     }
     return { replaced, kept };
+  }
+
+  private acceptedAround(
+    copy: PlacedModel,
+    fresh: Placeable,
+    pose: TaggedPose,
+    replaced: ReadonlyArray<PlacedModel>,
+  ): ReadonlyArray<PlacedModel> {
+    if (replaced.length === 0) return replaced;
+    const region = [
+      copy.box,
+      posedBox(fresh.box, pose.x, pose.z, pose.yPlates * PLATE_LDU, pose.rot),
+    ];
+    const touching = this.placed
+      .models()
+      .flatMap(({ box }) => (region.some((near) => plansTouch(box, near)) ? [box] : []));
+    return replaced.filter(({ box }) =>
+      [...region, ...touching].some((near) => plansTouch(box, near)),
+    );
   }
 
   private replacementRefusal(
@@ -4765,17 +4805,24 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private screenReachLdu(px: number, planeY: number): number {
-    const widthPx = this.canvas?.clientWidth ?? 0;
-    if (widthPx <= 0) return 0;
-    const sideNdcX = this.pointerNdcX + (NDC_SPAN * px) / widthPx;
+    if (!this.castSideRay(px)) return 0;
     const side = this.sideRay;
-    this.backend.rayThrough(sideNdcX, this.pointerNdcY, side);
     const directionY = side[4] ?? 0;
     if (directionY >= 0) return Number.POSITIVE_INFINITY;
     const t = (planeY - (side[1] ?? 0)) / directionY;
     const dx = (side[0] ?? 0) + (side[3] ?? 0) * t - this.hitX;
     const dz = (side[2] ?? 0) + (side[5] ?? 0) * t - this.hitZ;
     return planeHypot(dx, dz);
+  }
+
+  private castSideRay(px: number): boolean {
+    const widthPx = this.canvas?.clientWidth ?? 0;
+    if (widthPx <= 0) return false;
+    const sideNdc = this.sideRayNdc;
+    sideNdc[RAY_NDC_X] = this.pointerNdcX + (NDC_SPAN * px) / widthPx;
+    sideNdc[RAY_NDC_Y] = this.pointerNdcY;
+    this.backend.rayThroughNdc(sideNdc, this.sideRay);
+    return true;
   }
 
   private aimPick(rot: number, turns: number, mode: PlacementMode): void {
@@ -7067,6 +7114,24 @@ export class Editor implements IEditor, IEditedWorld {
       }),
       unloaded: this.unloadedLines(scope),
       shopping: this.shoppingList(colors, placedCounts, stockCounts, pieceCounts),
+      names: this.partNames(colors),
+    };
+  }
+
+  private partNames(colors: ReadonlyArray<BundleColor>): PartNames {
+    const parts = this.catalog.parts();
+    let titles: ReadonlyMap<string, string> | null = null;
+    let colorNames: ReadonlyMap<number, string> | null = null;
+    return {
+      part: (partId) => {
+        titles ??= new Map(parts.map((part) => [part.id, part.title]));
+        const title = titles.get(partId)?.replaceAll(/\s+/gu, " ").trim() ?? "";
+        return title === "" ? null : title;
+      },
+      color: (ldrawColor) => {
+        colorNames ??= new Map(colors.map((color) => [color.code, colorDisplayName(color.name)]));
+        return colorNames.get(ldrawColor) ?? null;
+      },
     };
   }
 
@@ -8563,7 +8628,7 @@ export class Editor implements IEditor, IEditedWorld {
   ): RefusedClick | null {
     const [only, second] = chosen;
     if (!only) return null;
-    const stranding = this.strandedBy(new Set(chosen));
+    const stranding = this.strandedBy(new Set(chosen), NO_SWAPPING);
     const verb = ACTION_VERBS[action];
     if (stranding.kind === "none") return null;
     const stranded = stranding.model;
@@ -9150,14 +9215,18 @@ export class Editor implements IEditor, IEditedWorld {
     if (queued && this.active && queued.item === this.active.id) this.replayQueued(queued);
   }
 
-  private strandedBy(removed: ReadonlySet<PlacedModel>): ModelStranding {
+  private strandedBy(
+    removed: ReadonlySet<PlacedModel>,
+    swapping: ReadonlySet<number>,
+  ): ModelStranding {
     const ids = this.searchIdsOf(removed);
     if (ids.size === 0) return NOT_STRANDED;
     const stranding = this.search.strandedByRemoval(
       ids,
       (other) =>
+        swapping.has(other) ||
         (this.searchModels.get(other)?.handle.yPlates ?? RESTS_ON_TABLE_Y_PLATES) <=
-        RESTS_ON_TABLE_Y_PLATES,
+          RESTS_ON_TABLE_Y_PLATES,
     );
     switch (stranding.kind) {
       case "none":
