@@ -148,7 +148,11 @@ function SlotButton({ slot, keyLabel, pressed, disabled, onPick }: SlotButtonPro
       disabled={disabled}
       onClick={onPick}
     >
-      <span className="hotbar-shape" style={shapeStyle(slot)} />
+      {slot.sketch === null ? (
+        <span className="hotbar-shape" style={shapeStyle(slot)} />
+      ) : (
+        <img className="hotbar-sketch" src={slot.sketch} alt="" />
+      )}
       <span className="hotbar-size" aria-hidden="true">
         {footprint ? `${footprint.studsWide}×${footprint.studsDeep}` : ""}
       </span>

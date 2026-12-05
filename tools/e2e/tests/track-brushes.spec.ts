@@ -138,3 +138,40 @@ test("the 9V · Dark Grey system lays 9V track in Dark Grey, and the colour is s
   expect(laid).toEqual(laid.map(() => ({ ref: "ldraw:74746", color: DARK_GREY })));
   expect(reopened).toEqual(laid);
 });
+
+const LIBRARY_VIEWPORTS = [
+  { width: 1280, height: 800 },
+  { width: 1440, height: 900 },
+];
+const STUDS_META = /^\d+×\d+ studs$/u;
+const SVG_SKETCH = /^data:image\/svg\+xml,/u;
+
+for (const viewport of LIBRARY_VIEWPORTS) {
+  test(`at ${viewport.width}×${viewport.height} the library lists a picked system's blueprints under a Blueprints heading above its single pieces, each with a plan sketch and its size in studs, all in view without scrolling`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    const editor = await EditorPage.open(page);
+    const palette = page.locator(".palette");
+    await palette.locator('[role="tab"][data-filter="track"]').click();
+    await editor.chooseTrackSystem(NINE_VOLT);
+    const group = palette.locator('section[aria-label="Track blueprints"]');
+    const blueprints = group.locator('[data-item^="track-blueprint:"]');
+    const pieces = palette.locator('section[aria-label="Single track pieces"]');
+
+    await expect(group.locator(".palette-shelf-title")).toContainText("Blueprints");
+    expect(await blueprints.count()).toBeGreaterThan(0);
+    const tiles = await blueprints.evaluateAll((buttons) =>
+      buttons.map((button) => ({
+        sketch: button.querySelector("img.palette-thumb")?.getAttribute("src") ?? "",
+        size: button.querySelector(".catalog-meta")?.textContent?.trim() ?? "",
+      })),
+    );
+    expect(tiles.filter(({ sketch }) => !SVG_SKETCH.test(sketch))).toEqual([]);
+    expect(tiles.filter(({ size }) => !STUDS_META.test(size))).toEqual([]);
+    for (const tile of await blueprints.all()) await expect(tile).toBeInViewport({ ratio: 1 });
+    const groupBox = await group.boundingBox();
+    const piecesBox = await pieces.boundingBox();
+    expect(groupBox && piecesBox && groupBox.y + groupBox.height <= piecesBox.y).toBe(true);
+  });
+}
