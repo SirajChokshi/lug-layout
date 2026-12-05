@@ -184,8 +184,12 @@ export interface IPlacementSearch {
   connections(placement: number): number;
   keepsConnectionsMoved(placement: number, dxLdu: number, dzLdu: number): boolean;
   overlapOf(placement: number): number;
-  standsOnTable(placement: number, tableYPlates: number): boolean;
+  standsOnTable(placement: number, tableYPlates: number, covered: TableCellCovered): boolean;
 }
+
+export type TableCellCovered = (cellX: number, cellZ: number) => boolean;
+
+export const BARE_TABLE: TableCellCovered = () => false;
 
 interface Placed extends PlacedParts {
   readonly item: string;
@@ -1368,7 +1372,7 @@ export class PlacementSearch implements IPlacementSearch {
     }
   }
 
-  standsOnTable(placement: number, tableYPlates: number): boolean {
+  standsOnTable(placement: number, tableYPlates: number, covered: TableCellCovered): boolean {
     const placed = this.placedAt(placement);
     const world = this.scratch.place(placed.volumes, placed.pose);
     const table = tableYPlates * PLATE_LDU;
@@ -1379,6 +1383,7 @@ export class PlacementSearch implements IPlacementSearch {
         if (bottom > table || (world.topLdu[c] ?? 0) <= bottom) continue;
         const x = world.cellX[c] ?? 0;
         const z = world.cellZ[c] ?? 0;
+        if (covered(x, z)) continue;
         const slab = this.slab.under(x, z, bottom);
         if (!this.volumes.firstOverlap(x, z, slab, 0, this.isStanding, this.hit)) return true;
       }
