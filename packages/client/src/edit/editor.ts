@@ -1175,6 +1175,10 @@ function creditsOf(placeables: ReadonlyArray<Placeable>): ModelCredit[] {
   return placeables.flatMap(({ credit }) => (credit ? [credit] : []));
 }
 
+function plansTouch(a: WorldBox, b: WorldBox): boolean {
+  return a.minX <= b.maxX && b.minX <= a.maxX && a.minZ <= b.maxZ && b.minZ <= a.maxZ;
+}
+
 function boxesTouch(a: WorldBox, b: WorldBox): boolean {
   return (
     a.minX <= b.maxX &&
@@ -1631,6 +1635,7 @@ class RoadSnapQuery {
 const WHOLE_GROUP_COMPONENT = 0;
 const NO_PIECES: ReadonlyArray<PieceMember> = [];
 const NO_LIFTED: ReadonlyArray<PlacedModel> = [];
+const NO_SWAPPING: ReadonlySet<number> = new Set();
 const NO_PLACED_VIEWS: ReadonlyArray<PlacedModelView> = [];
 const NO_LEFT_JOINS: ReadonlyArray<LeftJoinView> = [];
 const TRACK_KEPT: SupportAfter = { kind: "kept" };
@@ -3076,7 +3081,8 @@ export class Editor implements IEditor, IEditedWorld {
     const refId = this.catalog.itemRefId(item);
     const fresh = refId === null ? null : this.catalog.placeables()[refId];
     if (this.state.readOnly || refId === null || !fresh || fresh.credit === null) return;
-    this.cancelGesture();
+    if (this.holdsVersionOf(item)) this.chooseItem(null);
+    else this.cancelGesture();
     this.select([]);
     const { replaced, kept } = this.replacements(this.olderCopies(fresh), fresh, refId);
     const extra = keptSkips(kept);
@@ -3094,6 +3100,12 @@ export class Editor implements IEditor, IEditedWorld {
     const { replaces: _offered, ...report } = current;
     const outcome = { name: fresh.credit.name, replaced: replaced.length, kept };
     this.update({ modelImport: { ...report, replaced: outcome } });
+  }
+
+  private holdsVersionOf(item: string): boolean {
+    return [this.state.activeItem, this.state.pendingItem].some(
+      (held) => held !== null && this.frameVariants.sourceOf(held) === item,
+    );
   }
 
   private replacements(
@@ -3117,7 +3129,8 @@ export class Editor implements IEditor, IEditedWorld {
           );
           continue;
         }
-        const refusal = this.replacementRefusal(copy, fresh, pose, replaced);
+        const around = this.acceptedAround(copy, fresh, pose, replaced);
+        const refusal = this.replacementRefusal(copy, fresh, pose, around);
         if (refusal !== null) {
           keep(refusal);
           continue;
@@ -3135,7 +3148,10 @@ export class Editor implements IEditor, IEditedWorld {
           fresh.id,
         );
         trial.push(id);
-        const stranding = this.strandedBy(new Set([...replaced, copy]));
+        const stranding = this.strandedBy(
+          new Set([...around, copy]),
+          new Set([...this.searchIdsOf(new Set(replaced)), ...trial]),
+        );
         if (stranding.kind === "stranded") {
           this.search.remove(id);
           trial.pop();
@@ -3151,6 +3167,25 @@ export class Editor implements IEditor, IEditedWorld {
       for (const id of trial) this.search.remove(id);
     }
     return { replaced, kept };
+  }
+
+  private acceptedAround(
+    copy: PlacedModel,
+    fresh: Placeable,
+    pose: TaggedPose,
+    replaced: ReadonlyArray<PlacedModel>,
+  ): ReadonlyArray<PlacedModel> {
+    if (replaced.length === 0) return replaced;
+    const region = [
+      copy.box,
+      posedBox(fresh.box, pose.x, pose.z, pose.yPlates * PLATE_LDU, pose.rot),
+    ];
+    const touching = this.placed
+      .models()
+      .flatMap(({ box }) => (region.some((near) => plansTouch(box, near)) ? [box] : []));
+    return replaced.filter(({ box }) =>
+      [...region, ...touching].some((near) => plansTouch(box, near)),
+    );
   }
 
   private replacementRefusal(
@@ -8798,7 +8833,7 @@ export class Editor implements IEditor, IEditedWorld {
   ): RefusedClick | null {
     const [only, second] = chosen;
     if (!only) return null;
-    const stranding = this.strandedBy(new Set(chosen));
+    const stranding = this.strandedBy(new Set(chosen), NO_SWAPPING);
     const verb = ACTION_VERBS[action];
     if (stranding.kind === "none") return null;
     const stranded = stranding.model;
@@ -9414,14 +9449,18 @@ export class Editor implements IEditor, IEditedWorld {
     if (queued && this.active && queued.item === this.active.id) this.replayQueued(queued);
   }
 
-  private strandedBy(removed: ReadonlySet<PlacedModel>): ModelStranding {
+  private strandedBy(
+    removed: ReadonlySet<PlacedModel>,
+    swapping: ReadonlySet<number>,
+  ): ModelStranding {
     const ids = this.searchIdsOf(removed);
     if (ids.size === 0) return NOT_STRANDED;
     const stranding = this.search.strandedByRemoval(
       ids,
       (other) =>
+        swapping.has(other) ||
         (this.searchModels.get(other)?.handle.yPlates ?? RESTS_ON_TABLE_Y_PLATES) <=
-        RESTS_ON_TABLE_Y_PLATES,
+          RESTS_ON_TABLE_Y_PLATES,
     );
     switch (stranding.kind) {
       case "none":

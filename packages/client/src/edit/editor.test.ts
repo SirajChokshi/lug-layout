@@ -144,12 +144,13 @@ import {
   type CommandId,
 } from "../commands/editor-commands.ts";
 import { toolHints } from "../commands/tool-hints.ts";
-import { modelImportText, replaceOfferText } from "./notices.ts";
+import { modelImportText, modelImportWarns, replaceOfferText } from "./notices.ts";
 import { DEFAULT_NOTE_STYLE } from "../notes/note-edit-session.ts";
 import type {
   FetchFunction,
   ImportResult,
   LayoutPart,
+  PlacedImport,
   PlacementListener,
   RollingDiagnosticsRows,
   StudioSource,
@@ -3320,6 +3321,8 @@ describe("kits", () => {
 
 const MODULE_FILE = "my-module.ldr";
 const SHED_FILE = "my-shed.ldr";
+const PIN_FILE = "my-pin.ldr";
+const MY_RED_PIN = "1 4 0 0 0 1 0 0 0 1 0 0 0 1 2780.dat\n";
 const BRICK_SOUTH = "1 4 0 0 -20 1 0 0 0 1 0 0 0 1 3001.dat";
 const BRICK_NORTH = "1 4 0 0 20 1 0 0 0 1 0 0 0 1 3001.dat";
 const BRICK_ON_SOUTH = "1 14 0 -24 -20 1 0 0 0 1 0 0 0 1 3001.dat";
@@ -3343,13 +3346,15 @@ function startModuleEditor() {
     const loader = bound.get(PART_BUNDLE_LOADER);
     bound
       .rebind(MODEL_IMPORTER)
-      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+      .toConstantValue(
+        new CrashingImporter(new InThreadModelImporter(loader, servedConnectors(loader))),
+      );
     bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
   });
 }
 
 describe("replacing an updated module", () => {
-  it("offers to replace the placed copies of a newly imported file with the same name and author, never another author's file of that name, replaces each copy the new file can stand in at its pose as one undo step, keeps and names a copy whose rider it would leave floating or overlap, and says when no author is stated", async () => {
+  it("offers to replace the placed copies of a newly imported file with the same name and author, never another author's file of that name, replaces each copy the new file can stand in at its pose as one undo step, keeps and names a copy whose rider it would leave floating, even a rider bridging it to a copy it doesn't touch, or overlap, and says when no author is stated", async () => {
     const { editor, backend, catalog } = await startModuleEditor();
     await loadCatalogItem(catalog, HELD_BRICK);
     const old = await importUserFile(
@@ -3371,10 +3376,15 @@ describe("replacing an updated module", () => {
     await place(BASEPLATE, 0, 1280);
     for (const x of [0, 400, 800]) await place(old, x, 0);
     await place(old, 0, 1280);
+    editor.setPlacementMode("precise");
+    for (const x of [1600, 1680, 2400, 2520]) await place(old, x, 640);
+    editor.setPlacementMode("assist");
     await place(bobs, 1200, 0);
     await place(shed, 1600, 0);
     await place(HELD_BRICK, 400, -20);
     await place(HELD_BRICK, 800, 20);
+    await place(HELD_BRICK, 1640, 620);
+    await place(HELD_BRICK, 2460, 620);
     editor.chooseItem(null);
     const before = posesOf(editor);
     const depth = editor.snapshot().history.undoDepth;
@@ -3385,8 +3395,10 @@ describe("replacing an updated module", () => {
       membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_ON_SOUTH, PLATE_NORTH]),
     );
     const offered = editor.snapshot().modelImport?.replaces;
+    const heldBefore = editor.snapshot().activeItem;
     editor.replacePlacedCopies(updated, 0);
     const outcome = editor.snapshot().modelImport;
+    const heldAfter = editor.snapshot().activeItem;
     const replaced = posesOf(editor);
     const history = editor.snapshot().history;
     editor.undo(0);
@@ -3401,38 +3413,199 @@ describe("replacing an updated module", () => {
     const shedOffer = editor.snapshot().modelImport?.replaces;
 
     const swapped = (pose: string) =>
-      [`${old} 0,0 `, `${old} 0,1280 `].some((copy) => pose.startsWith(copy))
+      [`${old} 0,0 `, `${old} 0,1280 `, `${old} 1600,640 `, `${old} 2400,640 `].some((copy) =>
+        pose.startsWith(copy),
+      )
         ? pose.replace(old, updated)
         : pose;
-    expect(offered).toEqual({ name: MODULE_FILE, copies: 4, authorStated: true });
+    expect(offered).toEqual({ name: MODULE_FILE, copies: 8, authorStated: true });
     expect(outcome?.replaces).toBeUndefined();
+    const floating = expect.stringMatching(
+      /rests on it or connects through it, and the new .* wouldn't hold/u,
+    );
     expect(outcome?.replaced).toEqual({
       name: MODULE_FILE,
-      replaced: 2,
+      replaced: 4,
       kept: [
-        {
-          label: MODULE_FILE,
-          x: 400,
-          z: 0,
-          reason: expect.stringMatching(
-            /rests on it or connects through it, and the new .* wouldn't hold/u,
-          ),
-        },
+        { label: MODULE_FILE, x: 400, z: 0, reason: floating },
         { label: MODULE_FILE, x: 800, z: 0, reason: expect.stringContaining("overlap") },
+        { label: MODULE_FILE, x: 1680, z: 640, reason: floating },
+        { label: MODULE_FILE, x: 2520, z: 640, reason: floating },
       ],
     });
+    expect({ heldBefore, heldAfter }).toEqual({ heldBefore: updated, heldAfter: null });
     expect(outcome && modelImportText(outcome)).toContain(
-      `Replaced 2 placed copies of ${MODULE_FILE}. Left 2 as they were: ${MODULE_FILE} at x 400, z 0: `,
+      `Replaced 4 placed copies of ${MODULE_FILE} with the updated file, listed as ${MODULE_FILE} (3) · Alice Example. Left 4 as they were: ${MODULE_FILE} at x 400, z 0: `,
     );
     expect(replaced).toEqual(before.map(swapped).toSorted());
     expect({ label: history.undoLabel, depth: history.undoDepth }).toEqual({
-      label: "replace 2 placed copies",
+      label: "replace 4 placed copies",
       depth: depth + 1,
     });
     expect({ undone, redone }).toEqual({ undone: before, redone: replaced });
     expect(shedOffer && replaceOfferText(shedOffer)).toBe(
       `Replace 1 placed copy of ${SHED_FILE} (author not stated)`,
     );
+  }, 240_000);
+
+  it("never keeps a copy for the old version of a copy already replaced, which would lose its last mate only because the copy it hangs from is being replaced too", async () => {
+    const { editor, backend } = await startModuleEditor();
+    const pillars = await importUserFile(
+      editor,
+      "my-pillars.ldr",
+      usersBricks(
+        "my-pillars.ldr",
+        [-80, 80].flatMap((x) =>
+          [0, 1, 2, 3].map((level) => `1 4 ${x} ${-24 * level} 0 0 0 1 0 1 0 -1 0 0 3001.dat`),
+        ),
+      ),
+    );
+    const prop = await importUserFile(
+      editor,
+      "my-prop.ldr",
+      usersBricks(
+        "my-prop.ldr",
+        [0, 1, 2].map((level) => `1 4 0 ${-24 * level} 0 1 0 0 0 1 0 0 0 1 3001.dat`),
+      ),
+    );
+    const old = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+    );
+    const place = placer(editor, backend);
+    editor.setPlacementMode("precise");
+    await place(pillars, 1660, 640);
+    await place(prop, 1840, 640);
+    for (const x of [1820, 1760, 1600]) await place(old, x, 640);
+    editor.chooseItem(null);
+    selectAt(editor, backend, 1870, 640);
+    editor.deleteSelection(0);
+    const before = posesOf(editor);
+
+    const updated = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", ["1 4 -20 0 0 1 0 0 0 1 0 0 0 1 3003.dat"]),
+    );
+    editor.replacePlacedCopies(updated, 0);
+
+    expect(before).toEqual(
+      [
+        `${old} 1600,640 y12`,
+        `${old} 1760,640 y12`,
+        `${old} 1820,640 y9`,
+        `${pillars} 1660,640 y0`,
+      ].toSorted(),
+    );
+    expect(editor.snapshot().modelImport?.replaced).toEqual({
+      name: MODULE_FILE,
+      replaced: 3,
+      kept: [],
+    });
+    expect(posesOf(editor)).toEqual(
+      [
+        `${pillars} 1660,640 y0`,
+        `${updated} 1580,640 y12`,
+        `${updated} 1740,640 y12`,
+        `${updated} 1800,640 y9`,
+      ].toSorted(),
+    );
+  }, 240_000);
+
+  it("keeps the stud check's failure in the import's line when its placed copies were replaced while the studs were still being checked", async () => {
+    const { editor, backend, container } = await startModuleEditor();
+    const importer = container.get(MODEL_IMPORTER);
+    if (!(importer instanceof CrashingImporter))
+      throw new Error("the crashing importer isn't bound");
+    const old = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]),
+    );
+    const place = placer(editor, backend);
+    for (const x of [0, 400]) await place(old, x, 0);
+    importer.hangAfterPlacing();
+    expect(
+      await editor.importModelFile({
+        name: MODULE_FILE,
+        bytes: membersModule(MODULE_FILE, "Alice Example", [
+          BRICK_SOUTH,
+          BRICK_NORTH,
+          BRICK_ON_SOUTH,
+        ]),
+      }),
+    ).toBe(true);
+    const checking = editor.snapshot().modelImport;
+    editor.replacePlacedCopies(checking?.item ?? "", 0);
+    const accepted = editor.snapshot().modelImport;
+    importer.crash();
+    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+    const failed = editor.snapshot().modelImport;
+
+    const replacedLine = `Replaced 2 placed copies of ${MODULE_FILE} with the updated file, listed as ${MODULE_FILE} (2) · Alice Example.`;
+    expect({ status: checking?.status, offered: checking?.replaces?.copies }).toEqual({
+      status: "checking",
+      offered: 2,
+    });
+    expect(accepted?.replaced).toEqual({ name: MODULE_FILE, replaced: 2, kept: [] });
+    expect({
+      checking: accepted && modelImportText(accepted),
+      failed: failed && modelImportText(failed),
+      warns: failed && modelImportWarns(failed),
+    }).toEqual({
+      checking: `${MODULE_FILE} added, checking studs. ${replacedLine}`,
+      failed: `${MODULE_FILE} added, stud check failed: ${WORKER_CRASH}. ${replacedLine}`,
+      warns: true,
+    });
+  }, 240_000);
+
+  it("lets go of the imported file's seating copy, which the editor held in its place over a builder's own post, when its placed copies are replaced", async () => {
+    const { editor, backend } = await startModuleEditor();
+    const encoder = new TextEncoder();
+    const post = await importUserFile(
+      editor,
+      "my-technic-post.ldr",
+      encoder.encode(MY_TECHNIC_POST),
+    );
+    const pin = await importUserFile(editor, PIN_FILE, encoder.encode(MY_PIN));
+    const place = placer(editor, backend);
+    await place(post, 0, 0);
+    await place(pin, 800, 0);
+    selectAt(editor, backend, 0, 0);
+    const box = selectedBox(editor);
+
+    const updated = await importUserFile(editor, PIN_FILE, encoder.encode(MY_RED_PIN));
+    const offered = editor.snapshot().modelImport?.replaces;
+    await chosen(editor, updated);
+    for (
+      let press = 0;
+      press < QUARTER_TURN_STEPS && editor.snapshot().ghostRot !== HALF_TURN;
+      press++
+    ) {
+      editor.rotate(0, 1);
+    }
+    backend.aim(box.maxX, (box.minZ + box.maxZ) / 2);
+    editor.pointerMove(0, 0);
+    await vi.waitFor(() => expect(editor.snapshot().activeItem).not.toBe(updated), {
+      timeout: 60_000,
+    });
+    await settledChoice(editor);
+    const seatingCopy = editor.snapshot().activeItem;
+    editor.replacePlacedCopies(updated, 0);
+
+    expect(offered).toEqual({ name: PIN_FILE, copies: 1, authorStated: false });
+    expect(seatingCopy).toMatch(/^import:/u);
+    expect(seatingCopy).not.toBe(updated);
+    expect(editor.snapshot().modelImport?.replaced).toEqual({
+      name: PIN_FILE,
+      replaced: 1,
+      kept: [],
+    });
+    expect({
+      held: editor.snapshot().activeItem,
+      pending: editor.snapshot().pendingItem,
+    }).toEqual({ held: null, pending: null });
   }, 240_000);
 });
 
@@ -8701,8 +8874,21 @@ it("lists each off-lattice brick of a user's file by its own line's name for the
 
 const OUT_OF_ASSIST_REACH_LDU = 400;
 
+function placementOf(result: ImportResult): PlacedImport {
+  if (!result.bake) throw new Error("the import has no baked result to place");
+  const { bake, report, studio: _studio, ...shape } = result;
+  const { studCover: _studCover, ...placement } = bake;
+  return {
+    ...shape,
+    sections: report.sections,
+    refusedConnectorRecords: report.refusedConnectorRecords,
+    bake: placement,
+  };
+}
+
 class CrashingImporter implements IModelImporter {
   private hung = false;
+  private placesFirst = false;
   private readonly crashed = Promise.withResolvers<void>();
 
   constructor(private readonly inner: IModelImporter) {}
@@ -8711,6 +8897,11 @@ class CrashingImporter implements IModelImporter {
 
   hang(): void {
     this.hung = true;
+  }
+
+  hangAfterPlacing(): void {
+    this.hung = true;
+    this.placesFirst = true;
   }
 
   crash(): void {
@@ -8724,6 +8915,7 @@ class CrashingImporter implements IModelImporter {
     onPlaced?: PlacementListener,
   ): Promise<ImportResult> {
     if (!this.hung) return this.inner.importText(fileName, text, lod, onPlaced);
+    if (this.placesFirst) onPlaced?.(placementOf(await this.inner.importText(fileName, text, lod)));
     await this.crashed.promise;
     throw new Error(WORKER_CRASH);
   }
@@ -8914,14 +9106,7 @@ class GatedModelImporter implements IModelImporter {
   ): Promise<ImportResult> {
     const { result } = this;
     if (!result?.bake) throw new Error("the gated importer was given no baked result");
-    const { bake, report, studio: _studio, ...shape } = result;
-    const { studCover: _studCover, ...placement } = bake;
-    onPlaced?.({
-      ...shape,
-      sections: report.sections,
-      refusedConnectorRecords: report.refusedConnectorRecords,
-      bake: placement,
-    });
+    onPlaced?.(placementOf(result));
     await this.opened;
     return result;
   }

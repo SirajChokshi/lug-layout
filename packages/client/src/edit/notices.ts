@@ -7,11 +7,12 @@ import { EDITOR, OUTCOMES } from "../tokens.ts";
 import type {
   EditorSnapshot,
   IEditor,
+  ModelImportStatus,
   ModelImportView,
   ReplacedCopiesView,
   ReplaceOfferView,
 } from "./editor.ts";
-import { numberedText } from "./numbered-name.ts";
+import { numberedText, type NumberedName } from "./numbered-name.ts";
 
 export type NoticeTone = "progress" | "note" | "warn" | "error";
 
@@ -71,9 +72,18 @@ function importText(view: ModelImportView): string {
   return statusText(view);
 }
 
+const STATUSES_SAID_WITH_REPLACED: ReadonlySet<ModelImportStatus> = new Set([
+  "checking",
+  "check-failed",
+]);
+
 export function modelImportText(view: ModelImportView): string {
-  const status = importText(view);
-  return view.replaced === undefined ? status : `${status}. ${replacedText(view.replaced)}`;
+  const { replaced, numbered, ...unnumbered } = view;
+  if (replaced === undefined) return importText(view);
+  const replacedLine = replacedText(replaced, numbered);
+  return STATUSES_SAID_WITH_REPLACED.has(view.status)
+    ? `${importText(unnumbered)}. ${replacedLine}`
+    : replacedLine;
 }
 
 function placedCopies(count: number): string {
@@ -84,8 +94,17 @@ export function replaceOfferText({ name, copies, authorStated }: ReplaceOfferVie
   return `Replace ${placedCopies(copies)} of ${name}${authorStated ? "" : " (author not stated)"}`;
 }
 
-export function replacedText({ name, replaced, kept }: ReplacedCopiesView): string {
-  const done = `Replaced ${placedCopies(replaced)} of ${name}.`;
+function updatedFileText(numbered: NumberedName | undefined): string {
+  return numbered === undefined
+    ? "the updated file"
+    : `the updated file, listed as ${numberedText(numbered)}`;
+}
+
+function replacedText(
+  { name, replaced, kept }: ReplacedCopiesView,
+  numbered: NumberedName | undefined,
+): string {
+  const done = `Replaced ${placedCopies(replaced)} of ${name} with ${updatedFileText(numbered)}.`;
   if (kept.length === 0) return done;
   const left = kept.map(({ label, x, z, reason }) => `${label} at x ${x}, z ${z}: ${reason}`);
   return `${done} Left ${kept.length} as ${kept.length === 1 ? "it was" : "they were"}: ${left.join("; ")}.`;
