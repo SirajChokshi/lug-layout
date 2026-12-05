@@ -2715,6 +2715,20 @@ function startImportingEditor(
   });
 }
 
+async function startImportingEditorWithLayout() {
+  const layout = { bytes: await engineModuleBytes("layout") };
+  const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    const archives = bound.get(WORLD_REPOSITORY);
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository(archives));
+    bound.rebind(ENGINE_MODULE_SOURCES).toConstantValue({ layout, compiler: null });
+  });
+  await vi.waitFor(() => expect(started.editor.snapshot().engine.layout.state).toBe("loaded"));
+  return started;
+}
+
 function layeredPoses(editor: IEditor): ReadonlyArray<string> {
   const { refs, placements } = editor.dump();
   return placements.refId
@@ -14005,7 +14019,7 @@ describe("selection groups with laid track", () => {
   }, 120_000);
 
   it("says how many joins with unselected track a held move or turn of a user's own track model and a laid piece would open, still moves them and undoes it, and counts nothing for a held piece that joins the run again elsewhere", async () => {
-    const { editor, backend } = await startImportingEditor();
+    const { editor, backend } = await startImportingEditorWithLayout();
     const file = await importUserFile(
       editor,
       "my-9v-run.ldr",

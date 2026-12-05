@@ -1,5 +1,6 @@
 pub mod axis;
 pub mod connector;
+pub mod end_joins;
 pub mod exact_pose;
 pub mod ids;
 pub mod layout;
@@ -13,6 +14,7 @@ pub mod units;
 
 pub use axis::Axis;
 pub use connector::{Connector, ConnectorKind, Turns};
+pub use end_joins::{faces, joined_ends, OpenEnd};
 pub use exact_pose::Pose;
 pub use ids::{PartKey, PlacementId};
 pub use layout::{HoldError, LatticeId, Layout, LayoutError};
