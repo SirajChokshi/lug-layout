@@ -11,6 +11,7 @@ export default defineConfig({
           ...nodePreset.test,
           name: "client",
           exclude: [...configDefaults.exclude, ALLOCATION_TESTS],
+          globalSetup: ["./vitest.global-setup.ts"],
         },
       },
       {
