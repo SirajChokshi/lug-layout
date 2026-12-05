@@ -6,37 +6,20 @@ import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
 import { afterEach, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import type { GroundView, ITableGround } from "../ground/table-ground.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
-import { EDITOR, MODEL_IMPORTER, TABLE_GROUND } from "../tokens.ts";
+import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import { AimedBackend, NO_LOOK } from "./aimed-backend.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
-import type { IEditor } from "./editor.ts";
+import { Editor, type IEditor } from "./editor.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 
 const LICENSE = "Licensed under CC BY 4.0 : see CAreadme.txt";
 const SETTLE_FRAMES = 10_000;
-const STILL_HOVER_WINDOWS = 5;
-const STILL_HOVER_WINDOW_MOVES = 4000;
-const STILL_HOVER_WARM_WINDOWS = 1;
+const STAGE_READ_WINDOWS = 5;
+const STAGE_READ_WINDOW_CALLS = 1_000;
+const STAGE_READ_WARM_WINDOWS = 4;
 const ON_THE_STAGE_X = 400;
 const PAST_ITS_EDGE_X = 1400;
-
-class StagelessGround implements ITableGround {
-  view(): GroundView {
-    return STAGELESS_VIEW;
-  }
-  subscribe(): () => void {
-    return () => {};
-  }
-  lay(): void {}
-  setShowGrid(): void {}
-  stage(): null {
-    return null;
-  }
-}
-
-const STAGELESS_VIEW: GroundView = { showGrid: true };
 
 interface HeldEditor {
   readonly editor: IEditor;
@@ -69,7 +52,7 @@ async function importUserFile(editor: IEditor, name: string, bytes: Uint8Array):
   return item;
 }
 
-async function startEditor(stageless: boolean): Promise<HeldEditor> {
+async function startEditor(): Promise<HeldEditor> {
   let scheduled: FrameRequestCallback | null = null;
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
     scheduled = callback;
@@ -90,7 +73,6 @@ async function startEditor(stageless: boolean): Promise<HeldEditor> {
     .rebind(MODEL_IMPORTER)
     .toConstantValue(new InThreadModelImporter(container.get(PART_BUNDLE_LOADER)));
   container.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
-  if (stageless) container.rebind(TABLE_GROUND).toConstantValue(new StagelessGround());
   const editor = container.get(EDITOR);
   const canvas = {
     clientWidth: 640,
@@ -108,8 +90,8 @@ async function startEditor(stageless: boolean): Promise<HeldEditor> {
   return { editor, backend, frame };
 }
 
-async function holdingUsersBrickOverTheirBaseplate(stageless: boolean): Promise<HeldEditor> {
-  const held = await startEditor(stageless);
+async function holdingUsersBrickOverTheirBaseplate(): Promise<HeldEditor> {
+  const held = await startEditor();
   const { editor, backend } = held;
   const baseplate = await importUserFile(
     editor,
@@ -135,11 +117,7 @@ function unsettled(editor: IEditor): boolean {
   return placement?.settled === false || placement?.turnSettled === false;
 }
 
-function median(bytes: ReadonlyArray<number>): number {
-  return bytes.toSorted((a, b) => a - b)[Math.floor(STILL_HOVER_WINDOWS / 2)] ?? 0;
-}
-
-async function heldStillAt({ editor, backend, frame }: HeldEditor, x: number) {
+async function stageReadAt({ editor, backend, frame }: HeldEditor, x: number) {
   backend.aim(x, 0);
   editor.pointerMove(0, 0);
   for (let frames = 0; unsettled(editor); frames++) {
@@ -148,43 +126,35 @@ async function heldStillAt({ editor, backend, frame }: HeldEditor, x: number) {
     }
     await frame();
   }
-  const windows = allocationWindows(() => editor.pointerMove(0, 0), {
-    windowCalls: STILL_HOVER_WINDOW_MOVES,
-    warmWindows: STILL_HOVER_WARM_WINDOWS,
-    windows: STILL_HOVER_WINDOWS,
-  });
-  return {
-    pastStage: editor.snapshot().hover?.pastStage,
-    young: median(windows.map(({ young }) => young)),
-    old: median(windows.map(({ old }) => old)),
-  };
+  if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
+  const { placement, yPlates } = editor["query"];
+  let pastStage: boolean | null = null;
+  const windows = allocationWindows(
+    () => {
+      pastStage = editor["heldPastStage"](placement, yPlates);
+    },
+    {
+      windowCalls: STAGE_READ_WINDOW_CALLS,
+      warmWindows: STAGE_READ_WARM_WINDOWS,
+      windows: STAGE_READ_WINDOWS,
+    },
+  );
+  return { pastStage, shown: editor.snapshot().hover?.pastStage, windows };
 }
 
-it("adds no bytes in either generation to pointer moves that leave a held model's hover unchanged by reading the stage, on it or past its edge: a user's own brick held where the stage is, against the same hover with no stage to read", async () => {
-  const staged = await holdingUsersBrickOverTheirBaseplate(false);
-  const stagedOn = await heldStillAt(staged, ON_THE_STAGE_X);
-  const stagedPast = await heldStillAt(staged, PAST_ITS_EDGE_X);
-  const stageless = await holdingUsersBrickOverTheirBaseplate(true);
-  const stagelessOn = await heldStillAt(stageless, ON_THE_STAGE_X);
-  const stagelessPast = await heldStillAt(stageless, PAST_ITS_EDGE_X);
+const NO_BYTES = Array.from({ length: STAGE_READ_WINDOWS }, () => ({
+  young: 0,
+  old: 0,
+  collections: 0,
+}));
 
-  expect({
-    onStage: {
-      pastStage: stagedOn.pastStage,
-      bytesPerWindowApart: {
-        young: stagedOn.young - stagelessOn.young,
-        old: stagedOn.old - stagelessOn.old,
-      },
-    },
-    pastEdge: {
-      pastStage: stagedPast.pastStage,
-      bytesPerWindowApart: {
-        young: stagedPast.young - stagelessPast.young,
-        old: stagedPast.old - stagelessPast.old,
-      },
-    },
-  }).toEqual({
-    onStage: { pastStage: false, bytesPerWindowApart: { young: 0, old: 0 } },
-    pastEdge: { pastStage: true, bytesPerWindowApart: { young: 0, old: 0 } },
+it("reads a held model's stage for no bytes in either generation, on it or past its edge: a user's own brick held over their own baseplate", async () => {
+  const held = await holdingUsersBrickOverTheirBaseplate();
+  const onStage = await stageReadAt(held, ON_THE_STAGE_X);
+  const pastEdge = await stageReadAt(held, PAST_ITS_EDGE_X);
+
+  expect({ onStage, pastEdge }).toEqual({
+    onStage: { pastStage: false, shown: false, windows: NO_BYTES },
+    pastEdge: { pastStage: true, shown: true, windows: NO_BYTES },
   });
 }, 240_000);

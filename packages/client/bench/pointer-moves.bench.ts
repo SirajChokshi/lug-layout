@@ -1,10 +1,5 @@
 import { ASSET_FETCHER, type IAssetFetcher } from "@brr/catalog";
-import {
-  allocationSession,
-  allocationWindows,
-  MIN_WARM_CALLS,
-  type SessionWindow,
-} from "@brr/config/allocation";
+import { allocationSession, MIN_WARM_CALLS, type SessionWindow } from "@brr/config/allocation";
 import {
   RAY_NDC_X,
   SCENE_BACKEND,
@@ -644,13 +639,23 @@ interface Windows {
   readonly collections: number;
 }
 
+function movesThrough(session: { call(): void }, count: number): void {
+  for (let m = 0; m < count; m++) session.call();
+}
+
 function windowBytes(move: (i: number) => void, first: number): Windows {
   let i = first;
-  const windows = allocationWindows(() => move(i++), {
+  const session = allocationSession(() => move(i++), {
     windowCalls: windowMoves,
-    warmWindows: Math.ceil(MIN_WARM_CALLS / windowMoves),
-    windows: windowCount,
+    budgetMs: SESSION_BUDGET_MS,
     inlining: "on",
+  });
+  for (let warm = 0; warm < MIN_WARM_CALLS; warm++) movesThrough(session, 1);
+  movesThrough(session, MIN_WARM_CALLS);
+  const windows = Array.from({ length: windowCount }, () => {
+    const stop = session.startAllocationWindow();
+    movesThrough(session, windowMoves);
+    return stop();
   });
   return {
     youngBytesPerMove: windows.map(({ young }) => young / windowMoves),

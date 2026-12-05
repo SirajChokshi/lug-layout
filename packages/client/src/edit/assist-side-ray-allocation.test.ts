@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { ASSET_FETCHER, type IAssetFetcher } from "@brr/catalog";
-import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
+import { allocationWindows } from "@brr/config/allocation";
 import { SCENE_BACKEND, type BackendInfo, type LookSettings } from "@brr/render";
 import { Container } from "inversify";
 import { afterAll, expect, it, vi } from "vitest";
@@ -33,21 +33,7 @@ class BundleDirectoryFetcher implements IAssetFetcher {
   }
 }
 
-function median(bytes: ReadonlyArray<number>): number {
-  return bytes.toSorted((a, b) => a - b)[Math.floor(bytes.length / 2)] ?? 0;
-}
-
-function medianWindow(windows: ReadonlyArray<HeapAllocation>) {
-  return {
-    young: median(windows.map(({ young }) => young)),
-    old: median(windows.map(({ old }) => old)),
-  };
-}
-
 const CANVAS_PX_PUTTING_THE_ASSIST_SIDE_RAY_ON_NDC_ONE = 64;
-const GHOST_WINDOWS = 5;
-const GHOST_WINDOW_MOVES = 4000;
-const GHOST_WARM_WINDOWS = 15;
 const SIDE_RAY_PX_A_TENTH_OF_NDC_ACROSS_THE_CANVAS = 32;
 const SIDE_RAY_WARM_UP_WINDOWS = 2;
 const SIDE_RAY_WINDOW_CASTS = 100_000;
@@ -89,34 +75,36 @@ async function heldBaseplateOnRealBackend() {
   return { editor, canvas };
 }
 
-it("casts the assist reach's side ray for a held part through the real backend at a fractional NDC for no more bytes than at a whole one, even when V8 inlines nothing", async () => {
+it("casts the assist reach's side ray for a held part through the real backend at a fractional NDC for no more bytes than at a whole one, none in either generation, even when V8 inlines nothing", async () => {
   const { editor, canvas } = await heldBaseplateOnRealBackend();
-  const unchangedMove = (): void => {
-    editor.pointerMove(0, 0);
-  };
-  const bytesPerWindowAt = (widthPx: number) => {
+  if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
+  editor.pointerMove(0, 0);
+  const castsAcross = (widthPx: number) => {
     Object.assign(canvas, { clientWidth: widthPx });
-    return medianWindow(
-      allocationWindows(unchangedMove, {
-        windowCalls: GHOST_WINDOW_MOVES,
-        warmWindows: GHOST_WARM_WINDOWS,
-        windows: GHOST_WINDOWS,
-      }),
+    let everyCast = true;
+    const windows = allocationWindows(
+      () => {
+        everyCast =
+          editor["castSideRay"](SIDE_RAY_PX_A_TENTH_OF_NDC_ACROSS_THE_CANVAS) && everyCast;
+      },
+      {
+        windowCalls: SIDE_RAY_WINDOW_CASTS,
+        warmWindows: SIDE_RAY_WARM_UP_WINDOWS,
+        windows: SIDE_RAY_WINDOWS,
+      },
     );
+    return { everyCast, windows };
   };
-  const atNdcOne = bytesPerWindowAt(CANVAS_PX_PUTTING_THE_ASSIST_SIDE_RAY_ON_NDC_ONE);
-  const atNdcATenth = bytesPerWindowAt(CANVAS_PX_PUTTING_THE_ASSIST_SIDE_RAY_ON_NDC_A_TENTH);
+  const noBytes = {
+    everyCast: true,
+    windows: Array.from({ length: SIDE_RAY_WINDOWS }, () => ({ young: 0, old: 0, collections: 0 })),
+  };
 
   expect({
     hovering: editor.snapshot().hover !== null,
-    sideRayBytesPerWindow: {
-      young: atNdcATenth.young - atNdcOne.young,
-      old: atNdcATenth.old - atNdcOne.old,
-    },
-  }).toEqual({
-    hovering: true,
-    sideRayBytesPerWindow: { young: 0, old: 0 },
-  });
+    atNdcOne: castsAcross(CANVAS_PX_PUTTING_THE_ASSIST_SIDE_RAY_ON_NDC_ONE),
+    atNdcATenth: castsAcross(CANVAS_PX_PUTTING_THE_ASSIST_SIDE_RAY_ON_NDC_A_TENTH),
+  }).toEqual({ hovering: true, atNdcOne: noBytes, atNdcATenth: noBytes });
 }, 120_000);
 
 it("casts the editor's assist side ray for a held part through the real backend for no bytes at all in either generation, with a minor collection before every window, even when V8 inlines nothing", async () => {
