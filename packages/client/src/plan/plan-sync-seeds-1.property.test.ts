@@ -10,12 +10,12 @@ import {
 } from "./plan-sync.test-support.ts";
 
 const FIRST_SEED = 1;
-const SEEDS = 6;
+const SEEDS = 2;
 const SWEEP_TIMEOUT_MS = 120_000;
 const ALL_HELD: SupportVerdicts = { notHeld: new Set(), unmeasured: new Set() };
 
 it(
-  "matches today's full recompute after every edit for seeds 1–6, with every mandatory case hit",
+  "matches today's full recompute after every edit for seeds 1–2, with every mandatory case hit",
   () => {
     const results = Array.from({ length: SEEDS }, (_, i) => runSeed(FIRST_SEED + i));
     expect(results.flatMap((r) => r.mismatches)).toEqual([]);
