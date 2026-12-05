@@ -22,6 +22,7 @@ import {
   type TrackPieceView,
   type TrackView,
 } from "@brr/client";
+import { useId } from "react";
 import { Icon } from "./icons/icon.tsx";
 import { InspectorSection } from "./inspector-section.tsx";
 import { shortcutText } from "./keys.tsx";
@@ -397,9 +398,16 @@ function brushTitle(choice: TrackBrushChoice): string {
   return `${choice.name}${vendor}${color}: ${brushMeta(choice)}`;
 }
 
-function notDrawableTitle(choices: ReadonlyArray<TrackBrushChoice>): string | undefined {
-  if (choices.length === 0) return undefined;
-  return `Not drawable yet: ${choices.map((choice) => `${choice.name} (${brushMeta(choice)})`).join("; ")}`;
+function notDrawableText(choices: ReadonlyArray<TrackBrushChoice>): string {
+  const byReason = new Map<string, TrackBrushChoice[]>();
+  for (const choice of choices) {
+    const reason = brushMeta(choice);
+    byReason.set(reason, [...(byReason.get(reason) ?? []), choice]);
+  }
+  const groups = [...byReason].map(
+    ([reason, named]) => `${named.map((choice) => choice.name).join(", ")} (${reason})`,
+  );
+  return `Not drawable: ${groups.join("; ")}`;
 }
 
 function TrackBrushRow({
@@ -409,16 +417,20 @@ function TrackBrushRow({
   readonly editor: IEditor;
   readonly snapshot: EditorSnapshot;
 }) {
+  const noteId = useId();
   const drawable = snapshot.trackBrushes.filter((choice) => choice.tool !== null);
   if (drawable.length === 0) return null;
   const active = snapshot.trackBrushes.find((choice) => choice.active);
   const undrawable = snapshot.trackBrushes.filter((choice) => choice.tool === null);
   return (
     <div className="property-row track-brush-panel" data-track-brush={active?.brush ?? ""}>
-      <span className="property-label" title={notDrawableTitle(undrawable)}>
-        System
-      </span>
-      <div className="segmented track-brushes" role="radiogroup" aria-label="Draw with">
+      <span className="property-label">System</span>
+      <div
+        className="segmented track-brushes"
+        role="radiogroup"
+        aria-label="Draw with"
+        aria-describedby={undrawable.length > 0 ? noteId : undefined}
+      >
         {drawable.map((choice) => (
           <button
             key={choice.brush}
@@ -440,6 +452,11 @@ function TrackBrushRow({
           </button>
         ))}
       </div>
+      {undrawable.length > 0 && (
+        <p id={noteId} className="property-note">
+          {notDrawableText(undrawable)}
+        </p>
+      )}
     </div>
   );
 }

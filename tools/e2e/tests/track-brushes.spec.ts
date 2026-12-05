@@ -58,3 +58,16 @@ test("the track tool draws with the system picked on it, a run of either system 
   await page.locator('[data-action="draw-track"]').click();
   await expect(page.locator(".track-brush-panel")).toHaveAttribute("data-track-brush", PLASTIC);
 });
+
+test("the systems the track tool can't draw with are named in visible text under its system choice, and that text is the choice's description", async ({
+  page,
+}) => {
+  await EditorPage.open(page);
+  await page.locator('[data-action="draw-track"]').click();
+  const choice = page.getByRole("radiogroup", { name: "Draw with" });
+  const note = page.locator(".track-brush-panel .property-note");
+
+  await expect(note).toBeVisible();
+  await expect(note).toHaveText(/^Not drawable: .+\(.+\)$/u);
+  await expect(choice).toHaveAccessibleDescription((await note.textContent()) ?? "");
+});
