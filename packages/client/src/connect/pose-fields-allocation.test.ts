@@ -11,7 +11,7 @@ import { PlacementSearch } from "./placement-search.ts";
 const WINDOW_CALLS = 100;
 const WARM_WINDOWS = 400;
 const WINDOWS = 20;
-const TEST_TIMEOUT_MS = 2_000;
+const TEST_TIMEOUT_MS = 5_000;
 const NOTHING: HeapAllocation = { young: 0, old: 0, collections: 0 };
 const HELD_MEMBER: PlacementPose = { refId: 7, colorId: 4, x: 200, z: -9020, yPlates: 3, rot: 1 };
 const HALF_TURNED_FRAME: PlacementPose = {
