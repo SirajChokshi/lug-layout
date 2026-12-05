@@ -185,6 +185,7 @@ export {
   type CoincidentEndsIssue,
   type TrackGraphIssue,
 } from "./track/track-graph.ts";
+export { trackRuns } from "./track/track-runs.ts";
 export {
   endYPlatesOf,
   pieceEnds,
@@ -515,6 +516,7 @@ export {
   plainBomCsv,
   rebrickableCsv,
   type UncountedItem,
+  type UncountedWhy,
 } from "./bom/export-formats.ts";
 export {
   ownVsBuy,
