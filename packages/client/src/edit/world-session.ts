@@ -548,7 +548,10 @@ export class WorldSession implements IWorldSession {
     @inject(CONTRIBUTOR_ROSTER)
     private readonly roster: Pick<IContributorRoster, "contributors" | "restore" | "onEdit">,
     @inject(SHEET_SETS)
-    private readonly sheetSets: Pick<ISheetSets, "showWorld" | "records" | "restore">,
+    private readonly sheetSets: Pick<
+      ISheetSets,
+      "showWorld" | "loading" | "subscribe" | "records" | "restore"
+    >,
   ) {
     roster.onEdit(() => this.documentEdited());
   }
@@ -650,6 +653,17 @@ export class WorldSession implements IWorldSession {
       ...(contributors.length > 0 ? { contributors: [...contributors] } : {}),
       ...(allowThirdParty ? { allowThirdParty: true } : {}),
     };
+  }
+
+  private sheetSetsLoaded(): Promise<void> {
+    if (!this.sheetSets.loading()) return Promise.resolve();
+    return new Promise((resolve) => {
+      const stop = this.sheetSets.subscribe(() => {
+        if (this.sheetSets.loading()) return;
+        stop();
+        resolve();
+      });
+    });
   }
 
   private exportedHeader(current: OpenWorld): WorldHeader {
@@ -1418,6 +1432,7 @@ export class WorldSession implements IWorldSession {
       const credits = this.credits.exportText(
         creditsForExport(await this.loadCredits(), edited.placedCredits(), imported),
       );
+      await this.sheetSetsLoaded();
       const { contents, shards, notes, manifest } = this.persisted(current);
       return {
         fileName: exportFileName(current.name, [], WORLD_ARCHIVE_EXTENSION),
@@ -1543,6 +1558,7 @@ export class WorldSession implements IWorldSession {
     const credits = this.credits.exportText(creditsForExport(loadedCredits, placed, credited));
     const shards = worldShardsV1(placements, track);
     const event = this.events.event();
+    await this.sheetSetsLoaded();
     const sheets = this.sheetSets.records(planId);
     const manifest = planManifest(
       {
@@ -1838,6 +1854,7 @@ export class WorldSession implements IWorldSession {
     if (!current?.id || this.state.readOnly) return null;
     const stored = await this.repository.list();
     if (stored.length !== 1 || stored[0]?.id !== current.id) return null;
+    await this.sheetSetsLoaded();
     const fresh = worldManifest(this.newWorldHeader(FIRST_WORLD_NAME), []);
     const untouched =
       persistedApartFromCamera(this.persisted(current).manifest) ===
