@@ -3,6 +3,7 @@ import {
   EDITOR_CAMERA,
   HOTBAR,
   mainThreadModules,
+  OUTCOMES,
   PALETTE,
   PANEL_LAYOUT,
   PLAN_SERVICE,
@@ -45,6 +46,7 @@ function services() {
     play: container.get(TRAIN_PLAY),
     showcase: container.get(SHOWCASE),
     hotbar: container.get(HOTBAR),
+    outcomes: container.get(OUTCOMES),
     paletteDrag: container.get(PALETTE).drag,
     panels: container.get(PANEL_LAYOUT),
     plans: container.get(PLAN_SERVICE),
@@ -77,13 +79,15 @@ function StatsWithKeys({
 }: {
   readonly onShellCommand?: (id: ShellCommandId) => void;
 }) {
-  const { editor, camera, play, showcase, hotbar, paletteDrag, panels, plans } = services();
+  const { editor, camera, play, showcase, hotbar, outcomes, paletteDrag, panels, plans } =
+    services();
   function Panel() {
     const snapshot = useEditorSnapshot(editor);
     useEditorKeys(editor, camera, {
       play,
       showcase,
       hotbar,
+      outcomes,
       onShellCommand,
       onShowcaseCommand: () => {},
       overlayOpen: false,
@@ -151,12 +155,13 @@ describe("editor keys and focused controls", () => {
 });
 
 function KeysOnly() {
-  const { editor, camera, play, showcase, hotbar } = services();
+  const { editor, camera, play, showcase, hotbar, outcomes } = services();
   function Keys() {
     useEditorKeys(editor, camera, {
       play,
       showcase,
       hotbar,
+      outcomes,
       onShellCommand: () => {},
       onShowcaseCommand: () => {},
       overlayOpen: false,
@@ -166,7 +171,7 @@ function KeysOnly() {
       "data-override": String(editor.snapshot().placementModeOverride),
     });
   }
-  return { editor, keys: createElement(Keys) };
+  return { editor, outcomes, keys: createElement(Keys) };
 }
 
 function send(type: string, init: KeyboardEventInit): void {

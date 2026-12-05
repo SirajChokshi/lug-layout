@@ -145,8 +145,10 @@ import {
   commandEnabled,
   commandForKey,
   pickPlacement,
+  runCommand,
   runEditorAction,
   type CommandId,
+  type ShowcaseCommandId,
 } from "../commands/editor-commands.ts";
 import { toolHints } from "../commands/tool-hints.ts";
 import { modelImportText, modelImportWarns, replaceOfferText } from "./notices.ts";
@@ -161,6 +163,7 @@ import type {
   StudioSource,
 } from "@brr/import";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
+import type { IOutcomes } from "../outcomes/outcome-channel.ts";
 import {
   ANNOTATION_SERVICE,
   BOM_SERVICE,
@@ -174,6 +177,7 @@ import {
   HOTBAR,
   MODEL_IMPORTER,
   NOTICES,
+  OUTCOMES,
   PLACEABLE_CATALOG,
   TRACK_WORLD,
   PLACEMENT_SEARCH,
@@ -184,6 +188,7 @@ import {
   RAIL_YARD,
   RUNNING_GEAR,
   RUNNING_GEAR_OVERRIDES,
+  SHOWCASE,
   SIM_CLIENT,
   SMART_TRACK_STORE,
   SNAP_SHAPES,
@@ -4724,6 +4729,159 @@ it("keeps the trains on the rails in the one undo history and in the saved world
   });
   expect(trainsOf(editor)).toEqual([[LOCOMOTIVE, true]]);
   expect(backend.vehicles.size).toBeGreaterThan(0);
+}, 120_000);
+
+function saidLast(outcomes: IOutcomes) {
+  const latest = outcomes.latest();
+  if (!latest) return null;
+  const { headline, detail } = latest.text;
+  return { status: latest.outcome.status, headline, detail };
+}
+
+it("says what each edit, undo and redo did, names the step the Undo button takes back, and says why when there's nothing to undo", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const outcomes = container.get(OUTCOMES);
+  editor.undo(0);
+  const nothingToUndo = saidLast(outcomes);
+  await placer(editor, backend)(BASEPLATE, 0, 0);
+  const placed = saidLast(outcomes);
+  const label = selectAt(editor, backend, 0, 0)?.label ?? "";
+  editor.deleteSelection(0);
+  const deleted = saidLast(outcomes);
+  const undoTitle = editor.snapshot().history.undoTitle;
+  editor.undo(0);
+  const undone = saidLast(outcomes);
+  const redoTitle = editor.snapshot().history.redoTitle;
+  editor.redo(0);
+  const redone = saidLast(outcomes);
+
+  expect(label).not.toBe("");
+  expect({ nothingToUndo, placed, deleted, undoTitle, undone, redoTitle, redone }).toEqual({
+    nothingToUndo: { status: "no-change", headline: "Undo", detail: "there's nothing to undo" },
+    placed: { status: "applied", headline: `Placed ${label}`, detail: null },
+    deleted: { status: "applied", headline: `Deleted ${label}`, detail: null },
+    undoTitle: `delete ${label}`,
+    undone: { status: "applied", headline: `Undid delete ${label}`, detail: null },
+    redoTitle: `delete ${label}`,
+    redone: { status: "applied", headline: `Redid delete ${label}`, detail: null },
+  });
+}, 120_000);
+
+it("says why a key does nothing: PageUp on a placed model, O outside Draw track, Ctrl+D on a mixed selection, Delete in the showcase view and Shift+P with no train, and stays quiet for keys that fall back or pan", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const outcomes = container.get(OUTCOMES);
+  const play = container.get(TRAIN_PLAY);
+  const services = {
+    editor,
+    camera: container.get(EDITOR_CAMERA),
+    play,
+    hotbar: container.get(HOTBAR),
+    outcomes,
+    showcase: { on: false, run: () => {} },
+  };
+  const showcasing = { ...services, showcase: { on: true, run: () => {} } };
+  const press = (
+    key: string,
+    held: { readonly shift?: boolean; readonly mod?: boolean } = {},
+    using = services,
+  ) => {
+    const before = outcomes.latest()?.serial ?? 0;
+    const input = {
+      key,
+      ctrlKey: held.mod ?? false,
+      metaKey: false,
+      shiftKey: held.shift ?? false,
+      altKey: false,
+    };
+    const match = commandForKey(input, false, (id) =>
+      commandEnabled(id, editor.snapshot(), play.snapshot()),
+    );
+    if (match) runCommand(using, match, 0);
+    const latest = outcomes.latest();
+    return latest && latest.serial !== before ? saidLast(outcomes) : null;
+  };
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  await place(ROAD_PLATE, 1280, 0);
+  editor.chooseItem(null);
+  const posesBefore = posesOf(editor);
+  const quietWithNothingSelected = { arrow: press("ArrowLeft"), space: press(" ") };
+  selectAt(editor, backend, 0, 0);
+  const pageUp = press("PageUp");
+  const gap = press("o");
+  toggleAt(editor, backend, [1280, 0]);
+  const placeMore = press("d", { mod: true });
+  const deleteInShowcase = press("Delete", {}, showcasing);
+  editor.chooseItem(null);
+  const run = press("P", { shift: true });
+  await vi.waitFor(() => expect(play.snapshot().status).toBe("empty"));
+
+  expect(posesOf(editor)).toEqual(posesBefore);
+  expect({ quietWithNothingSelected, pageUp, gap, placeMore, deleteInShowcase, run }).toEqual({
+    quietWithNothingSelected: { arrow: null, space: null },
+    pageUp: {
+      status: "refused",
+      headline: "Raise track a plate",
+      detail:
+        "PageUp and PageDown set the height of track you're drawing (press T); placed track and models keep their height for now",
+    },
+    gap: {
+      status: "refused",
+      headline: "Close nearest gap",
+      detail: "it works while drawing track: press T first",
+    },
+    placeMore: {
+      status: "refused",
+      headline: "Place more like the selection",
+      detail: "the selection mixes different items: copy and paste instead",
+    },
+    deleteInShowcase: {
+      status: "refused",
+      headline: "Delete the selection",
+      detail: "leave the showcase view first (Esc)",
+    },
+    run: { status: "refused", headline: "Run Play", detail: "no track is laid" },
+  });
+}, 120_000);
+
+it("drops the refusals made in the showcase view from the outcome line when Esc leaves the view, and keeps them in the outcome history", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const outcomes = container.get(OUTCOMES);
+  const showcase = container.get(SHOWCASE);
+  const play = container.get(TRAIN_PLAY);
+  const camera = container.get(EDITOR_CAMERA);
+  const hotbar = container.get(HOTBAR);
+  const run = (id: ShowcaseCommandId) => showcase.setOn(id === "toggle-showcase");
+  const press = (key: string) => {
+    const on = showcase.snapshot().on;
+    const input = { key, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false };
+    const match = commandForKey(input, false, (id) =>
+      commandEnabled(id, editor.snapshot(), play.snapshot(), on),
+    );
+    if (match)
+      runCommand({ editor, camera, play, hotbar, outcomes, showcase: { on, run } }, match, 0);
+  };
+  await placer(editor, backend)(BASEPLATE, 0, 0);
+  editor.chooseItem(null);
+  selectAt(editor, backend, 0, 0);
+  press("h");
+  press("Delete");
+  const shownInShowcase = outcomes.shown().at(-1)?.text.detail ?? null;
+  press("Escape");
+
+  expect({
+    showcase: showcase.snapshot().on,
+    placed: posesOf(editor).length,
+    shownInShowcase,
+    shownAfterLeaving: outcomes.shown(),
+    kept: outcomes.latest()?.outcome.reasons.map(({ code }) => code),
+  }).toEqual({
+    showcase: false,
+    placed: 1,
+    shownInShowcase: "leave the showcase view first (Esc)",
+    shownAfterLeaving: [],
+    kept: ["lug:showcasing"],
+  });
 }, 120_000);
 
 function drawnPartCentres(
@@ -15618,8 +15776,8 @@ it("fills a dragged row with a user's model at its own size rounded up to the 8-
   });
 }, 120_000);
 
-it("skips and reports the tiles a click would refuse, counts the tiles already holding that plate as already there, places the rest, and one undo takes the whole fill back", async () => {
-  const { editor, backend, catalog } = await startEditor([]);
+it("skips and reports the tiles a click would refuse, counts the tiles already holding that plate as already there, places the rest, says it skipped them, and one undo takes the whole fill back", async () => {
+  const { editor, backend, catalog, container } = await startEditor([]);
   const refId = catalog.itemRefId(BASEPLATE) ?? -1;
   const place = placer(editor, backend);
   editor.setPlacementMode("precise");
@@ -15642,6 +15800,7 @@ it("skips and reports the tiles a click would refuse, counts the tiles already h
 
   dragFill(editor, backend, [0, 0], [1900, 10]);
   const filled = seen();
+  const said = saidLast(container.get(OUTCOMES));
   editor.undo(0);
   const undone = seen();
   editor.redo(0);
@@ -15653,6 +15812,13 @@ it("skips and reports the tiles a click would refuse, counts the tiles already h
     alreadyThere: 1,
     overlap: true,
     undo: "fill (1 placement)",
+  });
+  expect(said).toEqual({
+    status: "partly-applied",
+    headline: expect.stringMatching(/^Filled 3811 Baseplate 32 x 32.*, skipped 2 items$/u),
+    detail: expect.stringMatching(
+      /overlaps 3811 Baseplate 32 x 32, Green at stud -?\d+, -?\d+; the same part is already there$/u,
+    ),
   });
   expect(undone).toEqual({
     placements: 2,
