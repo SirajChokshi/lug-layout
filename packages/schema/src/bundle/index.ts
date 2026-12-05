@@ -12,7 +12,7 @@ import {
 import * as v from "valibot";
 import { COMPILER_WIRE } from "../compiler-wire/index.ts";
 import { NO_ELEMENT_FAMILY } from "./element-existence.ts";
-import { LevelCrossingFacts, PlanOutline } from "./level-crossing.ts";
+import { LevelCrossingFacts, PlanOutline, PlanRing } from "./level-crossing.ts";
 
 const MATRIX_FLOATS = 12;
 const STUD_PHASES = 20;
@@ -1014,6 +1014,12 @@ export const PART_FOOTPRINT_FLOATS = 4;
 
 const TRACK_HULL_MIN_FLOATS = 6;
 
+export const TrackStudSurface = v.object({
+  y: Finite,
+  above: v.array(PlanRing),
+});
+export type TrackStudSurface = v.InferOutput<typeof TrackStudSurface>;
+
 export const TrackShape = v.object({
   piece: v.string(),
   footprints: v.pipe(v.array(Finite), v.length(ZETA16_ORDER * PART_FOOTPRINT_FLOATS)),
@@ -1025,6 +1031,7 @@ export const TrackShape = v.object({
   minY: Finite,
   maxY: Finite,
   outline: PlanOutline,
+  studSurface: v.optional(TrackStudSurface),
 });
 export type TrackShape = v.InferOutput<typeof TrackShape>;
 

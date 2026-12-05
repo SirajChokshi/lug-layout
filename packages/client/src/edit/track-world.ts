@@ -8,6 +8,7 @@ import {
   type PlateHeights,
   type PlacedOutline,
   type RoadPlacement,
+  type SnapShapes,
   type TrackChange,
 } from "@brr/domain";
 import { PLATE_LDU } from "@brr/math";
@@ -38,7 +39,7 @@ import {
 } from "../connect/model-track-ends.ts";
 import type { PlanTrackSource } from "../plan/plan-producer.ts";
 import type { SupportVerdicts } from "../plan/plan-service.ts";
-import { CONNECTOR_TABLES, PLACEABLE_CATALOG, RAIL_YARD } from "../tokens.ts";
+import { CONNECTOR_TABLES, PLACEABLE_CATALOG, RAIL_YARD, SNAP_SHAPES } from "../tokens.ts";
 import type { RailCarrier } from "../trains/rail-track.ts";
 import type { IRailYard } from "../trains/rail-yard.ts";
 import { CrossingRamps, type RampPartFacts, type SuggestedCrossing } from "./crossing-ramps.ts";
@@ -66,7 +67,13 @@ import { ModelBands } from "./model-bands.ts";
 import { planPartGlyph, planPartLines } from "./plan-part-lines.ts";
 import type { SupportBand } from "./track-bands.ts";
 import { OBSTACLE_RECT_FLOATS, solidRectsIn, withStanding } from "./track-obstacles.ts";
-import { TrackSupport, undersideOf, type TrackUnderside } from "./track-support.ts";
+import {
+  TrackSupport,
+  surfaceStudsOf,
+  undersideOf,
+  type TrackStuds,
+  type TrackUnderside,
+} from "./track-support.ts";
 
 export interface TrackUnsupportedView {
   readonly pieces: number;
@@ -250,6 +257,7 @@ export class TrackWorld implements ITrackWorld {
     @inject(RAIL_YARD) private readonly railYard: Pick<IRailYard, "standingFootprints">,
     @inject(PLAN_SCENE_BACKEND)
     private readonly plan: Pick<IPlanSceneBackend, "setPartLines" | "setPartGlyph">,
+    @inject(SNAP_SHAPES) private readonly shapes: SnapShapes,
   ) {}
 
   start(bundle: TrackBundle, placed: PlacedModels): void {
@@ -290,13 +298,19 @@ export class TrackWorld implements ITrackWorld {
       (loaded) => {
         const parts = this.catalog.parts();
         const undersides = new Map<number, TrackUnderside>();
+        const studs = new Map<number, TrackStuds>();
         for (const { catalogIndex, partIndex } of kit) {
           const table = loaded.tables[partIndex];
           const part = parts[partIndex];
-          if (table && part) undersides.set(catalogIndex, undersideOf(table, part.boundsMin[1]));
+          if (!table || !part) continue;
+          undersides.set(catalogIndex, undersideOf(table, part.boundsMin[1]));
+          const surface = this.studSurfaceY(catalogIndex);
+          if (surface !== null) {
+            studs.set(catalogIndex, surfaceStudsOf(table, surface, this.shapes));
+          }
         }
         this.supportLoading = false;
-        this.trackSupport = new TrackSupport(undersides);
+        this.trackSupport = new TrackSupport(undersides, studs);
         this.track?.setSupport(this.trackSupport);
       },
       (error: unknown) => {
@@ -304,6 +318,12 @@ export class TrackWorld implements ITrackWorld {
         throw error;
       },
     );
+  }
+
+  private studSurfaceY(catalogIndex: number): number | null {
+    const piece = this.bundle?.trackCatalog.pieces[catalogIndex];
+    const shape = this.bundle?.trackShapes.find((candidate) => candidate.piece === piece?.id);
+    return shape?.studSurface?.y ?? null;
   }
 
   support(): TrackSupport | null {
