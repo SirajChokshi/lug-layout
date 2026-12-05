@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative } from "node:path";
 import {
+  libraryReferences,
   modelStructure,
   parseLdraw,
   snapIncludeReferences,
@@ -127,6 +128,11 @@ export interface PinnedClosure {
   readonly connectivity: ConnectivityLock;
 }
 
+export interface UserFile {
+  readonly path: string;
+  readonly source: string;
+}
+
 export async function fetchClosure(
   palette: Palette,
   outDirectory: string,
@@ -134,6 +140,7 @@ export async function fetchClosure(
   modelSources: ReadonlyArray<string>,
   studPrimitives: ReadonlyArray<string>,
   probeParts: ReadonlyArray<string>,
+  userFiles: ReadonlyArray<UserFile>,
 ): Promise<PinnedClosure> {
   const files: Record<string, string> = {};
   const connectivity = new ConnectivityPins(palette.connectivitySource, connectivityDirectory);
@@ -147,6 +154,7 @@ export async function fetchClosure(
         const structure = modelStructure(source);
         return [...structure.parts, ...structure.inlinePartReferences];
       }),
+      ...userFiles.flatMap(({ source }) => libraryReferences(source)),
     ]),
   ];
   const seen = new Set<string>(queue);
@@ -594,15 +602,43 @@ export async function renderAttribution(lock: InputLock, directory: string): Pro
 const HISTORY_META = "!HISTORY";
 const TEST_DATA_EXTENSIONS = [".mpd", ".ldr"];
 
+function isTestData(name: string): boolean {
+  return TEST_DATA_EXTENSIONS.some((extension) => name.endsWith(extension));
+}
+
+export async function readUserFiles(repoRoot: string, directory: string): Promise<UserFile[]> {
+  const names = (await readdir(join(repoRoot, directory))).filter(isTestData).toSorted();
+  return Promise.all(
+    names.map(async (name) => {
+      const path = join(directory, name);
+      return { path, source: await readFile(join(repoRoot, path), "utf8") };
+    }),
+  );
+}
+
+export function unpinnedUserFileReferences(
+  lock: InputLock,
+  userFiles: ReadonlyArray<UserFile>,
+): string[] {
+  return userFiles.flatMap(({ path, source }) =>
+    libraryReferences(source)
+      .filter((reference) =>
+        SEARCH_DIRECTORIES.every((directory) => !(`${directory}${reference}` in lock.files)),
+      )
+      .map(
+        (reference) =>
+          `${path} references ${reference}, which ldraw.lock.json doesn't pin; run fetch-ldraw`,
+      ),
+  );
+}
+
 export async function renderTestDataAttribution(
   repoRoot: string,
   directories: ReadonlyArray<string>,
 ): Promise<string> {
   const rows: string[] = [];
   for (const directory of directories) {
-    const names = (await readdir(join(repoRoot, directory))).filter((name) =>
-      TEST_DATA_EXTENSIONS.some((extension) => name.endsWith(extension)),
-    );
+    const names = (await readdir(join(repoRoot, directory))).filter(isTestData);
     for (const name of names.toSorted()) {
       const path = join(directory, name);
       for (const section of splitMultiPart(await readFile(join(repoRoot, path), "utf8"))) {
