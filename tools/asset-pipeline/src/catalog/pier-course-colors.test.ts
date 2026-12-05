@@ -10,6 +10,10 @@ const ids = (rebrickable: string | null) => ({
   via: { rebrickable: null, bricklink: null },
 });
 
+function course(part: string) {
+  return { part, plates: 1, columns: 2, rows: 4 };
+}
+
 it("gives each pier course the colours its part's Rebrickable element is produced in, in the library's order, through the crosswalk, and none to a part the crosswalk maps to no element", async () => {
   const produced = libraryProducedColors(
     { rebrickable: ["3001", "3020"], colorCount: [2, 3], colors: [72, 15, 71, 72, 0] },
@@ -23,7 +27,6 @@ it("gives each pier course the colours its part's Rebrickable element is produce
     },
   );
   const manifestPath = join(await mkdtemp(join(tmpdir(), "pier-colours-")), "manifest.json");
-  const course = (part: string) => ({ part, plates: 1, columns: 2, rows: 4 });
   await writeFile(
     manifestPath,
     JSON.stringify({
