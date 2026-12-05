@@ -857,7 +857,7 @@ export class EditorPage {
   }
 
   async trackChoice(): Promise<TrackChoice | null> {
-    const strip = this.page.locator("section.track-extend-panel .track-extend");
+    const strip = this.page.locator(".track-extend-panel .track-extend");
     if ((await strip.count()) === 0) return null;
     return {
       kind: (await strip.getAttribute("data-choice")) ?? "",
@@ -867,7 +867,7 @@ export class EditorPage {
   }
 
   private loopsPanel(): Locator {
-    return this.page.locator("section.track-loops-panel");
+    return this.page.locator(".track-loops-panel");
   }
 
   async loopOffers(): Promise<ReadonlyArray<LoopOffer>> {

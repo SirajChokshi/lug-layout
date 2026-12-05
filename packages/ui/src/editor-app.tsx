@@ -65,12 +65,7 @@ import { ShowcaseBar, runShowcaseCommand, useShowcaseSnapshot } from "./showcase
 import { SidePanel } from "./side-panel.tsx";
 import { Toasts } from "./toasts.tsx";
 import { SwitchLevers } from "./switch-levers.tsx";
-import {
-  TrackBrushPanel,
-  TrackExtendPanel,
-  TrackHeightPanel,
-  TrackLoopsPanel,
-} from "./track-panel.tsx";
+import { TrackToolSection } from "./track-panel.tsx";
 import { usePlaySnapshot } from "./use-play.ts";
 import { ShortcutSheet } from "./shortcut-sheet.tsx";
 import { ToolHud } from "./tool-hud.tsx";
@@ -456,10 +451,7 @@ export function EditorApp({
             revealed={layersRevealed}
           />
           <NotePanel editor={editor} notes={notes} snapshot={snapshot} />
-          <TrackBrushPanel editor={editor} snapshot={snapshot} />
-          <TrackHeightPanel editor={editor} snapshot={snapshot} />
-          <TrackExtendPanel editor={editor} snapshot={snapshot} />
-          <TrackLoopsPanel editor={editor} snapshot={snapshot} />
+          <TrackToolSection editor={editor} snapshot={snapshot} />
           <SelectionPanel
             editor={editor}
             snapshot={snapshot}

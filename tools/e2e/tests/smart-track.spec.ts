@@ -15,7 +15,7 @@ const USERS_YARD = new URL(
 
 async function smartSwitch(editor: EditorPage): Promise<string | null> {
   return editor.page
-    .locator('section.track-height-panel [data-action="toggle-smart-track"]')
+    .locator('.track-tool-section [data-action="toggle-smart-track"]')
     .getAttribute("aria-pressed");
 }
 

@@ -17,10 +17,13 @@ import {
   type TrackDragView,
   type TrackExtendView,
   type TrackGapView,
+  type TrackHeightView,
   type TrackLoopsView,
   type TrackPieceView,
   type TrackView,
 } from "@brr/client";
+import { Icon } from "./icons/icon.tsx";
+import { InspectorSection } from "./inspector-section.tsx";
 import { shortcutText } from "./keys.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -394,24 +397,29 @@ function brushTitle(choice: TrackBrushChoice): string {
   return `${choice.name}${vendor}${color}: ${brushMeta(choice)}`;
 }
 
-export function TrackBrushPanel({
+function notDrawableTitle(choices: ReadonlyArray<TrackBrushChoice>): string | undefined {
+  if (choices.length === 0) return undefined;
+  return `Not drawable yet: ${choices.map((choice) => `${choice.name} (${brushMeta(choice)})`).join("; ")}`;
+}
+
+function TrackBrushRow({
   editor,
   snapshot,
 }: {
   readonly editor: IEditor;
   readonly snapshot: EditorSnapshot;
 }) {
-  if (snapshot.mode !== "track" || snapshot.trackBrushes.length === 0) return null;
+  const drawable = snapshot.trackBrushes.filter((choice) => choice.tool !== null);
+  if (drawable.length === 0) return null;
   const active = snapshot.trackBrushes.find((choice) => choice.active);
+  const undrawable = snapshot.trackBrushes.filter((choice) => choice.tool === null);
   return (
-    <section
-      className="inspector track-brush-panel"
-      aria-label="Track system"
-      data-track-brush={active?.brush ?? ""}
-    >
-      <h2>Track system</h2>
-      <div className="track-brushes" role="radiogroup" aria-label="Draw with">
-        {snapshot.trackBrushes.map((choice) => (
+    <div className="property-row track-brush-panel" data-track-brush={active?.brush ?? ""}>
+      <span className="property-label" title={notDrawableTitle(undrawable)}>
+        System
+      </span>
+      <div className="segmented track-brushes" role="radiogroup" aria-label="Draw with">
+        {drawable.map((choice) => (
           <button
             key={choice.brush}
             type="button"
@@ -419,7 +427,7 @@ export function TrackBrushPanel({
             className="track-brush"
             data-brush={choice.brush}
             aria-checked={choice.active}
-            disabled={choice.tool === null || snapshot.readOnly}
+            disabled={snapshot.readOnly}
             title={brushTitle(choice)}
             onClick={() => editor.chooseTrackBrush(choice.brush)}
           >
@@ -428,97 +436,93 @@ export function TrackBrushPanel({
               aria-hidden="true"
               style={{ background: choice.color?.rgb ?? "transparent" }}
             />
-            <span className="track-brush-name">{choice.name}</span>
-            <span className="track-brush-meta">{brushMeta(choice)}</span>
+            {choice.name}
           </button>
         ))}
       </div>
-    </section>
+    </div>
   );
 }
 
-export function TrackHeightPanel({
+function TrackHeightRows({
   editor,
   snapshot,
+  height,
 }: {
   readonly editor: IEditor;
   readonly snapshot: EditorSnapshot;
+  readonly height: TrackHeightView;
 }) {
-  const height = snapshot.track?.height ?? null;
-  if (snapshot.mode !== "track" || !height) return null;
   const { drawingPlates, rampPlates } = height;
-  return (
-    <section
-      className="inspector track-height-panel"
-      aria-label="Track height"
-      data-drawing-plates={drawingPlates}
-      data-ramp-plates={rampPlates}
-      data-tallest-train-ldu={height.tallestTrain?.heightLdu ?? ""}
-      data-placing-piers={snapshot.track?.placingPiers ? "true" : "false"}
-    >
-      <h2>Track height</h2>
-      <div className="track-height-row">
-        <button
-          type="button"
-          aria-label="Draw one plate lower"
-          disabled={drawingPlates === 0 || snapshot.readOnly}
-          onClick={() => editor.raiseTrack(-1)}
-        >
-          −
-        </button>
-        <output aria-label="Drawing height">{heightText(height.drawingLdu)}</output>
-        <button
-          type="button"
-          aria-label="Draw one plate higher"
-          disabled={snapshot.readOnly}
-          onClick={() => editor.raiseTrack(1)}
-        >
-          +
-        </button>
-      </div>
-      <div className="track-height-row" role="group" aria-label="Ramp rise per piece">
-        <span>Ramp</span>
-        {height.rampRates.map((rate) => (
-          <button
-            key={rate}
-            type="button"
-            aria-pressed={rate === rampPlates}
-            disabled={snapshot.readOnly}
-            onClick={() => editor.setTrackRampPlates(rate)}
-          >
-            {`${rate} ${rate === 1 ? "plate" : "plates"} a piece`}
-          </button>
-        ))}
-      </div>
-      <SmartTrackToggle editor={editor} snapshot={snapshot} />
-      {snapshot.track?.placingPiers && <p role="status">Building piers…</p>}
-    </section>
-  );
-}
-
-function SmartTrackToggle({
-  editor,
-  snapshot,
-}: {
-  readonly editor: IEditor;
-  readonly snapshot: EditorSnapshot;
-}) {
   const smart = snapshot.track?.smart === true;
   const { title, keys } = commandSpec("toggle-smart-track");
   return (
-    <div className="track-height-row">
-      <button
-        type="button"
-        aria-pressed={smart}
-        aria-keyshortcuts={keys[0]?.key}
-        data-action="toggle-smart-track"
-        disabled={snapshot.readOnly}
-        title={`${title} (${shortcutText("toggle-smart-track")})`}
-        onClick={() => editor.setSmartTrack(!smart)}
+    <>
+      <div
+        className="property-row track-height-panel"
+        data-drawing-plates={drawingPlates}
+        data-ramp-plates={rampPlates}
+        data-tallest-train-ldu={height.tallestTrain?.heightLdu ?? ""}
+        data-placing-piers={snapshot.track?.placingPiers ? "true" : "false"}
       >
-        {title}
-      </button>
-    </div>
+        <span className="property-label">Height</span>
+        <div className="stepper">
+          <button
+            type="button"
+            aria-label="Draw one plate lower"
+            title={`Draw one plate lower (${shortcutText("lower-track")})`}
+            disabled={drawingPlates === 0 || snapshot.readOnly}
+            onClick={() => editor.raiseTrack(-1)}
+          >
+            <Icon name="minus" />
+          </button>
+          <output aria-label="Drawing height">{heightText(height.drawingLdu)}</output>
+          <button
+            type="button"
+            aria-label="Draw one plate higher"
+            title={`Draw one plate higher (${shortcutText("raise-track")})`}
+            disabled={snapshot.readOnly}
+            onClick={() => editor.raiseTrack(1)}
+          >
+            <Icon name="plus" />
+          </button>
+        </div>
+      </div>
+      <div className="property-row" role="group" aria-label="Ramp rise per piece">
+        <span className="property-label">Ramp</span>
+        <div className="segmented">
+          {height.rampRates.map((rate) => (
+            <button
+              key={rate}
+              type="button"
+              aria-pressed={rate === rampPlates}
+              aria-label={`${rate} ${rate === 1 ? "plate" : "plates"} a piece`}
+              disabled={snapshot.readOnly}
+              onClick={() => editor.setTrackRampPlates(rate)}
+            >
+              {`${rate} ${rate === 1 ? "plate" : "plates"}`}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="property-row">
+        <span className="property-label">Smart track</span>
+        <button
+          type="button"
+          className="switch-button"
+          aria-pressed={smart}
+          aria-label={title}
+          aria-keyshortcuts={keys[0]?.key}
+          data-action="toggle-smart-track"
+          disabled={snapshot.readOnly}
+          title={`${title} (${shortcutText("toggle-smart-track")})`}
+          onClick={() => editor.setSmartTrack(!smart)}
+        >
+          <span className="switch-knob" aria-hidden="true" />
+        </button>
+      </div>
+      {snapshot.track?.placingPiers && <p role="status">Building piers…</p>}
+    </>
   );
 }
 
@@ -536,29 +540,22 @@ function checkingText(loops: TrackLoopsView): string {
   return loops.pairs === null ? "Checking…" : `Checking ${loops.checked} of ${loops.pairs}…`;
 }
 
-export function TrackLoopsPanel({
-  editor,
-  snapshot,
-}: {
-  readonly editor: IEditor;
-  readonly snapshot: EditorSnapshot;
-}) {
-  const track = snapshot.track;
-  if (snapshot.mode !== "track" || snapshot.readOnly || !track || track.openEnds < 2) return null;
+function TrackLoops({ editor, track }: { readonly editor: IEditor; readonly track: TrackView }) {
   const { loops } = track;
   const scanning = loops.pairs === null || loops.checked < loops.pairs;
   const closable = track.held === null && track.drag === null;
   const unlisted = loops.closures.length - LISTED_LOOPS;
   return (
-    <section
-      className="inspector track-loops-panel"
+    <div
+      className="property-block track-loops-panel"
+      role="group"
       aria-label="Close gaps"
       data-closures={loops.closures.length}
       data-scanning={scanning ? "true" : "false"}
       data-waiting={loops.waiting}
       data-previewed={loops.previewed ?? ""}
     >
-      <h2>Close gaps</h2>
+      <h3 className="property-block-title">Close gaps</h3>
       {loops.closures.length > 0 && (
         <ol aria-label="Gaps that close exactly">
           {loops.closures.slice(0, LISTED_LOOPS).map((closure) => (
@@ -589,23 +586,33 @@ export function TrackLoopsPanel({
         <p role="status">{`${integer.format(loops.waiting)} waiting on studs`}</p>
       )}
       {!scanning && loops.waiting === 0 && loops.closures.length === 0 && <p>No exact closes</p>}
-    </section>
+    </div>
   );
 }
 
-export function TrackExtendPanel({
+export function TrackToolSection({
   editor,
   snapshot,
 }: {
   readonly editor: IEditor;
   readonly snapshot: EditorSnapshot;
 }) {
-  const extend = snapshot.track?.extend ?? null;
-  if (snapshot.mode !== "track" || !extend) return null;
+  if (snapshot.mode !== "track") return null;
+  const { track } = snapshot;
+  const active = snapshot.trackBrushes.find((choice) => choice.active);
+  const extend = track?.extend ?? null;
+  const closing = track !== null && !snapshot.readOnly && track.openEnds >= 2;
   return (
-    <section className="inspector track-extend-panel" aria-label="Next piece">
-      <h2>Next piece</h2>
-      <ExtendStrip editor={editor} extend={extend} />
-    </section>
+    <InspectorSection className="track-tool-section" title="Draw track" glance={active?.name}>
+      <TrackBrushRow editor={editor} snapshot={snapshot} />
+      {track && <TrackHeightRows editor={editor} snapshot={snapshot} height={track.height} />}
+      {extend && (
+        <div className="property-block track-extend-panel" role="group" aria-label="Next piece">
+          <h3 className="property-block-title">Next piece</h3>
+          <ExtendStrip editor={editor} extend={extend} />
+        </div>
+      )}
+      {closing && <TrackLoops editor={editor} track={track} />}
+    </InspectorSection>
   );
 }

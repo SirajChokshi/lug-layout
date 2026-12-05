@@ -33,7 +33,7 @@ test("the track tool draws with the system picked on it, a run of either system 
   await editor.escape();
 
   await page.locator('[data-action="draw-track"]').click();
-  const panel = page.locator("section.track-brush-panel");
+  const panel = page.locator(".track-brush-panel");
   await expect(panel).toHaveAttribute("data-track-brush", NINE_VOLT);
   await panel.locator(`[data-brush="${PLASTIC}"]`).click();
   await expect(panel).toHaveAttribute("data-track-brush", PLASTIC);
@@ -56,8 +56,5 @@ test("the track tool draws with the system picked on it, a run of either system 
   await panel.locator(`[data-brush="${PLASTIC}"]`).click();
   await editor.reload();
   await page.locator('[data-action="draw-track"]').click();
-  await expect(page.locator("section.track-brush-panel")).toHaveAttribute(
-    "data-track-brush",
-    PLASTIC,
-  );
+  await expect(page.locator(".track-brush-panel")).toHaveAttribute("data-track-brush", PLASTIC);
 });
