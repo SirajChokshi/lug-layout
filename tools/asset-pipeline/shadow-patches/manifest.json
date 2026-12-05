@@ -444,6 +444,58 @@
           "root": ""
         }
       }
+    },
+    {
+      "added": "2026-12-04",
+      "feature": "drawnReceptors",
+      "measured": {
+        "receptors": [
+          {
+            "clearance": 5.8954,
+            "intrusion": 0.1046,
+            "snap": "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 28] [pos=-30 48 0] [ori=1 0 0 0 1 0 0 0 1]",
+            "walls": [
+              {
+                "matrix": [
+                  -30.0,
+                  48.0,
+                  0.0,
+                  -6.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  -28.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  6.0
+                ],
+                "primitive": "p/1-4cyli.dat"
+              },
+              {
+                "matrix": [
+                  -30.0,
+                  48.0,
+                  0.0,
+                  -6.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  -28.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  -6.0
+                ],
+                "primitive": "p/1-4cyli.dat"
+              }
+            ]
+          }
+        ],
+        "title": "Rock Rounded  1 x  4 with  2 Studs on Ends"
+      },
+      "part": "70880",
+      "status": "unverified"
     }
   ],
   "refusals": [
