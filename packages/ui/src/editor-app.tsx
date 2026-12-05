@@ -29,12 +29,14 @@ import {
   type ISheetSets,
   type IRunningGear,
   type IScaleBar,
+  type IShowcase,
   type IStarterWorlds,
   type ITrainPlay,
   tallyText,
   type SelectionView,
   type ShellCommandId,
   type ShellMode,
+  type ShowcaseCommandId,
 } from "@brr/client";
 import { useCallback, useEffect, useRef, useState, type FocusEvent } from "react";
 import { BomPanel } from "./bom-panel.tsx";
@@ -59,6 +61,7 @@ import { PlanScaleBar } from "./plan-scale-bar.tsx";
 import { SceneLabels } from "./scene-labels.tsx";
 import { PlayPanel } from "./play-panel.tsx";
 import { ShellModeSwitch, ShellSection } from "./shell-mode.tsx";
+import { ShowcaseBar, runShowcaseCommand, useShowcaseSnapshot } from "./showcase-bar.tsx";
 import { SidePanel } from "./side-panel.tsx";
 import { Toasts } from "./toasts.tsx";
 import { SwitchLevers } from "./switch-levers.tsx";
@@ -116,6 +119,7 @@ interface EditorAppProps {
   readonly notices: INotices;
   readonly runningGear: IRunningGear;
   readonly starters: IStarterWorlds;
+  readonly showcase: IShowcase;
   readonly options: EditorOptions;
   readonly disclaimer: string;
   readonly showState: boolean;
@@ -240,6 +244,7 @@ export function EditorApp({
   notices,
   runningGear,
   starters,
+  showcase,
   options,
   disclaimer,
   showState,
@@ -247,6 +252,7 @@ export function EditorApp({
 }: EditorAppProps) {
   const snapshot = useEditorSnapshot(editor);
   const playSnapshot = usePlaySnapshot(play);
+  const showcaseOn = useShowcaseSnapshot(showcase).on;
   const welcome = useWelcome(starters);
   const [overlay, setOverlay] = useState<ShellCommandId | null>(null);
   const [chosenMode, setChosenMode] = useState<ShellMode>("build");
@@ -287,6 +293,7 @@ export function EditorApp({
     (id: ShellCommandId) => {
       if (id === "show-layers") {
         setOverlay(null);
+        showcase.setOn(false);
         if (mode === "play") chooseMode("build");
         panels.setOpen("side", true);
         if (narrow) setDrawer("side");
@@ -302,15 +309,21 @@ export function EditorApp({
       setOverlay(null);
       chooseMode(next);
     },
-    [chooseMode, mode, narrow, panels],
+    [chooseMode, mode, narrow, panels, showcase],
   );
   const runAction = useCallback(
     (id: EditorActionId, eventTimeMs: number) => runEditorAction(editor, camera, id, eventTimeMs),
     [editor, camera],
   );
+  const runShowcase = useCallback(
+    (id: ShowcaseCommandId) => runShowcaseCommand(showcase, id),
+    [showcase],
+  );
   useEditorKeys(editor, camera, {
     play,
+    showcase,
     onShellCommand: runShellCommand,
+    onShowcaseCommand: runShowcase,
     hotbar,
     overlayOpen: overlay !== null || welcome.open,
     closeOverlay: closeTopOverlay,
@@ -360,16 +373,18 @@ export function EditorApp({
       data-road-pieces={snapshot.roads.placements}
       data-mode={snapshot.mode}
       data-shell-mode={mode}
+      data-showcase={showcaseOn ? "on" : "off"}
       data-latency-samples={snapshot.latencies.length}
     >
       <SkipLinks
-        libraryShown={libraryShown && (!narrow || shownDrawer === "library")}
-        sidePanelShown={!narrow || shownDrawer === "side"}
+        libraryShown={libraryShown && !showcaseOn && (!narrow || shownDrawer === "library")}
+        sidePanelShown={!showcaseOn && (!narrow || shownDrawer === "side")}
       />
       <EditorCanvas
         editor={editor}
         camera={camera}
         play={play}
+        showcase={showcase}
         paletteDrag={palette.drag}
         options={options}
         tablePress={snapshot.mode === "table" ? snapshot.tablePress : null}
@@ -408,9 +423,16 @@ export function EditorApp({
             onEditorAction={runAction}
             onShellCommand={runShellCommand}
           />
-          <ViewControls camera={camera} snapshot={snapshot} compact={layout !== "wide"} />
+          <ViewControls
+            camera={camera}
+            snapshot={snapshot}
+            compact={layout !== "wide"}
+            showcaseOn={showcaseOn}
+            onShowcaseCommand={runShowcase}
+          />
         </div>
       </div>
+      <ShowcaseBar showcase={showcase} />
       <LibraryColumn
         panels={panels}
         hidden={!libraryShown}
@@ -426,7 +448,7 @@ export function EditorApp({
         drawerOpen={narrow ? shownDrawer === "side" : null}
       >
         <ShellSection mode={mode} modes={EDITING}>
-          <WorldMenu editor={editor} snapshot={snapshot} starters={starters} />
+          <WorldMenu editor={editor} snapshot={snapshot} starters={starters} showcase={showcase} />
           <LayersPanel
             layers={layers}
             readOnly={snapshot.readOnly}
@@ -480,6 +502,8 @@ export function EditorApp({
             armedType={snapshot.armedTable?.typeId ?? null}
             drawingAisles={snapshot.drawingAisles}
           />
+        </ShellSection>
+        <ShellSection mode={mode} modes={EDITING}>
           {snapshot.status === "ready" && (
             <BomPanel
               service={bomService}
@@ -488,6 +512,7 @@ export function EditorApp({
               selectionLabel={selectionLabel(snapshot.selection)}
               plans={plans}
               thumbnails={palette.thumbnails}
+              defaultOpen={mode === "plan"}
             />
           )}
         </ShellSection>
@@ -511,8 +536,10 @@ export function EditorApp({
           play={play}
           search={palette.commandSearch}
           snapshot={snapshot}
+          showcaseOn={showcaseOn}
           onClose={closeOverlay}
           onShellCommand={runShellCommand}
+          onShowcaseCommand={runShowcase}
         />
       )}
     </div>

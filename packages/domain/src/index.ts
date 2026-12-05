@@ -525,6 +525,7 @@ export {
   plainBomCsv,
   rebrickableCsv,
   type UncountedItem,
+  type UncountedWhy,
 } from "./bom/export-formats.ts";
 export {
   ownVsBuy,

@@ -48,6 +48,7 @@ class ViewRecordingBackend implements ISceneBackend {
   setEnvelope(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
+  rayThroughNdc(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
   deleteVehicle(): void {}

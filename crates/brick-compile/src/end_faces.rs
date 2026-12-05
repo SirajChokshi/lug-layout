@@ -12,8 +12,9 @@ use crate::rail_scan::{
 };
 use brick_math::exact::{Exact, ExactRational};
 use brick_math::trig::atan2;
+use brick_math::units;
 
-const STUD_LDU: i64 = 20;
+const STUD_LDU: i64 = units::STUD_LDU as i64;
 const PAIR_HEADS: usize = 2;
 const TRANSLATION: usize = 9;
 const X_ROW: usize = 0;
