@@ -338,7 +338,6 @@ jobs:
         run: pnpm --filter @brr/e2e track-geometry-parity
 
   check:
-    name: ${{ (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/siraj/queue-tail-')) && 'check (branch push)' || 'check' }}
     if: ${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     needs: [bundle, verify, e2e, held-out, library-connectors, library-bake]
     runs-on: ubuntu-latest
