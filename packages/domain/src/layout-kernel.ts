@@ -1,4 +1,4 @@
-export const LAYOUT_PROTOCOL = 3;
+export const LAYOUT_PROTOCOL = 5;
 export const CONNECTOR_WORDS = 12;
 export const CANDIDATE_WORDS = 15;
 export const MAX_CANDIDATES = 16;
