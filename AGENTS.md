@@ -31,12 +31,12 @@ packages/
   sim import            L3 (planned)
   client                L4: OOP services (Inversify), no React
   ui  workers/*         L5 (planned)
-  engine-wasm           the one package of shipped Rust modules, no TypeScript: builds crates/brick-compile-wasm into dist/brick-compile.wasm and crates/brick-layout-wasm into dist/brick-layout.wasm (git-ignored), shipped with the app. Only apps/web, tools/e2e and test-fixtures import it
+  engine-wasm           the one package of shipped Rust modules: builds crates/brick-compile-wasm into dist/brick-compile.wasm and crates/brick-layout-wasm into dist/brick-layout.wasm (git-ignored), shipped with the app. Its only TypeScript is the build's publish step (src/publish.ts, Node built-ins), which renames each module into dist so builds running at once never collide. Only apps/web, tools/e2e and test-fixtures import it
   test-fixtures         test data, and engineModuleBytes() for tests and Node roots that load an engine module
 crates/                 brick-compile (lib), brick-compile-cli; -wasm (planned)
                         brick-layout (lib): the layout engine core, generic LEGO lattice math with no app rules
                         brick-layout-wasm: the layout module (wasm32-unknown-unknown) and its numeric exports
-                        brick-math (lib): exact numbers the engine is built on: sixteenth identification, exact decimals, ℤ[ζ₁₆], LDraw matrices, libm trig; its `constants.json` holds the units and the identification limit `@brr/schema` reads
+                        brick-math (lib): exact numbers the engine is built on: sixteenth identification, exact decimals, ℤ[ζ₁₆], LDraw matrices, libm trig; its `constants.json` holds the units and the identification limit `@brr/schema` and `@brr/math` read
                         brick-connect (lib): the connector model (LDCad SNAP shapes, faces) and its one exact mating rule; its `constants.json` holds the connector codes `@brr/schema` reads
                         brick-plugin (lib): plugin ids, descriptors and the sealed registries every extension point uses
                         brick-tablegen (lib): the build helper that types a crate's shared constants table (the JSON `@brr/schema` reads from that crate) into Rust
