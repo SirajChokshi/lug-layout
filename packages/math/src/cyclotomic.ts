@@ -1,9 +1,10 @@
+import brickMath from "../../../crates/brick-math/constants.json" with { type: "json" };
 import { ZETA16_ORDER, zeta16, zeta16ToStuds, type Zeta16 } from "./zeta16.ts";
 import { STUD_LDU } from "./units.ts";
 
 export const ZETA16_STEP_RADIANS = (2 * Math.PI) / ZETA16_ORDER;
 export const COEFFICIENT_BOUND = 64;
-export const CERTIFIED_RESIDUAL_LIMIT_LDU = 0.0005;
+export const CERTIFIED_RESIDUAL_LIMIT_LDU = brickMath.identify.limitLdu;
 export const UNROUNDED_TOLERANCE_LDU = 1e-6;
 export const IDENTIFICATION_REPRESENTATION_GUARD_LDU = 1e-9;
 export const IDENTIFICATION_ACCEPTED_DEVIATION_LDU =

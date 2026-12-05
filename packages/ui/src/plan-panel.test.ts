@@ -535,45 +535,56 @@ function PrintRequests({ children }: { readonly children: ReactNode }) {
   );
 }
 
-it("takes the plan heading's Print sheets button to the Print sheets section, scrolled into view with its sheet picker focused", () => {
-  const container = clientContainer();
-  container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
-  const scrolled: Element[] = [];
-  const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (
-    this: Element,
-  ) {
-    scrolled.push(this);
-  });
-  render(
-    createElement(
-      PrintRequests,
-      null,
-      createElement(PlanPanel, {
-        camera: container.get(EDITOR_CAMERA),
-        editor: container.get(EDITOR),
-        drawing: false,
-        drawingAisles: false,
-        held: null,
-        fillGridStuds: 8,
-        plans: container.get(PLAN_SERVICE),
-        sheets: container.get(PLAN_SHEET_SERVICE),
-        sheetSets: container.get(SHEET_SETS),
-        ready: true,
-        readOnly: false,
-        armedType: null,
-      }),
-    ),
-  );
-  const before = scrolled.length;
-  fireEvent.click(screen.getByRole("button", { name: "Print sheets" }));
-  scrollIntoView.mockRestore();
+it.each([
+  { state: "with its sheet picker focused", loading: false, focused: "sheet-set" },
+  { state: "while the world's stored sheets are still loading", loading: true, focused: null },
+])(
+  "takes the plan heading's Print sheets button to the Print sheets section, scrolled into view $state",
+  ({ loading, focused }) => {
+    const container = clientContainer();
+    container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+    if (loading) {
+      container
+        .get(SHEET_SETS)
+        .showWorld({ load: () => new Promise<unknown>(() => undefined), save: () => undefined });
+    }
+    const scrolled: Element[] = [];
+    const scrollIntoView = vi
+      .spyOn(Element.prototype, "scrollIntoView")
+      .mockImplementation(function (this: Element) {
+        scrolled.push(this);
+      });
+    render(
+      createElement(
+        PrintRequests,
+        null,
+        createElement(PlanPanel, {
+          camera: container.get(EDITOR_CAMERA),
+          editor: container.get(EDITOR),
+          drawing: false,
+          drawingAisles: false,
+          held: null,
+          fillGridStuds: 8,
+          plans: container.get(PLAN_SERVICE),
+          sheets: container.get(PLAN_SHEET_SERVICE),
+          sheetSets: container.get(SHEET_SETS),
+          ready: true,
+          readOnly: false,
+          armedType: null,
+        }),
+      ),
+    );
+    const before = scrolled.length;
+    fireEvent.click(screen.getByRole("button", { name: "Print sheets" }));
+    scrollIntoView.mockRestore();
 
-  expect({
-    before,
-    scrolled: scrolled.map((element) => element.getAttribute("aria-label")),
-    focused: document.activeElement?.getAttribute("name"),
-  }).toEqual({ before: 0, scrolled: ["Print sheets"], focused: "sheet-set" });
-});
+    expect({
+      before,
+      scrolled: scrolled.map((element) => element.getAttribute("aria-label")),
+      focused: document.activeElement?.getAttribute("name"),
+    }).toEqual({ before: 0, scrolled: ["Print sheets"], focused });
+  },
+);
 
 it("counts a table type the club owns too few of among the plan's warnings in the panel's glance and its Plan rules, as the plan's sheet counts it", () => {
   const container = clientContainer();

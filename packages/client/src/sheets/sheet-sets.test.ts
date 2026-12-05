@@ -1,9 +1,11 @@
 import { Container } from "inversify";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { tableIdOf } from "../plan/plan-document.ts";
 import { PLAN_SERVICE, SHEET_SETS } from "../tokens.ts";
 import type { PlanChange } from "@brr/domain";
 import { DEFAULT_OVERLAP_MM } from "./sheet-document.ts";
+import type { StoredSheetSets } from "./sheet-sets.ts";
 
 function container(): Container {
   const services = new Container();
@@ -126,6 +128,47 @@ it("adds, renames, re-layers and removes a plan's sheets without touching anothe
   expect(() => sets.update("plan-1", "no-such-sheet", { name: "x" })).toThrow(
     "no sheet set no-such-sheet",
   );
+});
+
+it("brings a world's stored sheet sets back with the area each one prints, and gives a set stored before sheets had areas the area its kind of sheet starts with", async () => {
+  const saved: StoredSheetSets[] = [];
+  const first = sheetSets();
+  first.showWorld({ load: () => Promise.resolve(null), save: (record) => saved.push(record) });
+  await vi.waitFor(() => expect(first.loading()).toBe(false));
+  const [, perTable] = first.sets("plan-0");
+  if (!perTable) throw new Error("the defaults are there");
+  first.update("plan-0", perTable.id, { name: "Crew sheets" });
+  const yard = first.add("plan-0");
+  first.update("plan-0", yard.id, {
+    name: "Yard table",
+    area: { kind: "table", tableId: tableIdOf("plan-0", 2) },
+  });
+  const stored = saved.at(-1);
+  if (!stored) throw new Error("the edits were stored");
+  const storedBeforeAreas = (stored.plans["plan-0"] ?? [])
+    .filter((set) => set.name === "Main plan" || set.name === "Table plan")
+    .map(({ area: _area, ...set }) => set);
+  const second = sheetSets();
+  second.showWorld({
+    load: () =>
+      Promise.resolve({ ...stored, plans: { ...stored.plans, "plan-1": storedBeforeAreas } }),
+    save: () => undefined,
+  });
+  await vi.waitFor(() => expect(second.loading()).toBe(false));
+  const areas = (planId: string) => second.sets(planId).map(({ name, area }) => ({ name, area }));
+
+  expect({ "plan-0": areas("plan-0"), "plan-1": areas("plan-1") }).toEqual({
+    "plan-0": [
+      { name: "Main plan", area: { kind: "tables" } },
+      { name: "Crew sheets", area: { kind: "each-table" } },
+      { name: "Table plan", area: { kind: "room" } },
+      { name: "Yard table", area: { kind: "table", tableId: "plan-0-table-2" } },
+    ],
+    "plan-1": [
+      { name: "Main plan", area: { kind: "tables" } },
+      { name: "Table plan", area: { kind: "room" } },
+    ],
+  });
 });
 
 it("keeps each plan's sheets with it when an earlier plan is deleted, the delete undone and redone, and opens a world's plans with fresh sheets", () => {
