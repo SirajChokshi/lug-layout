@@ -145,7 +145,11 @@ export type ImportOutcome =
       readonly pending: Placeable;
       readonly checked: Promise<CheckedStuds>;
     }
-  | (ImportReports & { readonly kind: "refused"; readonly refusal: string });
+  | (ImportReports & {
+      readonly kind: "refused";
+      readonly refusal: string;
+      readonly lattice: boolean;
+    });
 
 export type PartConnectorRecord =
   | { readonly kind: "record"; readonly connectors: PartConnectors }
@@ -859,9 +863,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     };
     const { bake } = result;
     if (!bake || bake.lattice === null || bake.cells === null) {
-      const refusal =
-        result.report.bakeIssue ?? bake?.latticeIssue ?? noLatticeReason(result.report);
-      return { ...reports, kind: "refused", refusal };
+      const { bakeIssue } = result.report;
+      if (bakeIssue !== null)
+        return { ...reports, kind: "refused", refusal: bakeIssue, lattice: false };
+      const refusal = bake?.latticeIssue ?? noLatticeReason(result.report);
+      return { ...reports, kind: "refused", refusal, lattice: true };
     }
     const placed = { ...result, sections: result.report.sections, bake };
     const model: PartModel = withGlyph({ ...placedModel(placed), studCover: bake.studCover }, bake);

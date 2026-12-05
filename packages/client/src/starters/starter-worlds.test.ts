@@ -22,6 +22,7 @@ import type { PlanArchive } from "@brr/schema/plan";
 import { STARTER_SHELF_FILE, StarterShelfV1, starterFilePath } from "@brr/schema/starters";
 import {
   CREDITS_FILE,
+  MANIFEST_FILE,
   WorldShardV2,
   canonicalJson,
   readWorldFiles,
@@ -42,6 +43,7 @@ import {
   WORLD_REPOSITORY,
   type IWorldRepository,
   type StoredWorld,
+  type StoredWorldCheck,
   type WorldChange,
 } from "@brr/storage";
 import { Container } from "inversify";
@@ -202,7 +204,10 @@ interface MemoryWorld {
   readonly notes: Map<string, NoteShardV2>;
 }
 
+const UNWATCHED = (): void => undefined;
+
 class MemoryRepository extends MemoryKits implements IWorldRepository {
+  failSaves = false;
   private readonly worlds = new Map<string, MemoryWorld>();
   private nextId = 1;
 
@@ -224,6 +229,15 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
 
   async list(): Promise<ReadonlyArray<WorldIndexEntry>> {
     return [...this.worlds].map(([id, world]) => this.entry(id, world));
+  }
+
+  async checkStored(id: string, _imports: Iterable<string>): Promise<StoredWorldCheck> {
+    const stored = this.worlds.has(id);
+    return { listed: stored, manifest: stored, missingImports: [] };
+  }
+
+  watchStored(): () => void {
+    return UNWATCHED;
   }
 
   async create(
@@ -256,6 +270,7 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
   }
 
   async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
+    if (this.failSaves) throw new DOMException("", "QuotaExceededError");
     const world = this.worlds.get(id) ?? {
       header: change.header,
       shards: new Map(),
@@ -310,20 +325,27 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
 }
 
 class MemoryStarterFiles implements IStarterFiles {
-  constructor(private readonly files: ReadonlyMap<string, Uint8Array>) {}
+  constructor(
+    private readonly files: ReadonlyMap<string, Uint8Array>,
+    private readonly undownloadable: ReadonlySet<string>,
+  ) {}
 
   paths(): ReadonlyArray<string> {
     return [...this.files.keys()];
   }
 
   async read(path: string): Promise<Uint8Array> {
+    if (this.undownloadable.has(path)) throw new TypeError("Failed to fetch");
     const bytes = this.files.get(path);
     if (!bytes) throw new Error(`no starter file ${path}`);
     return bytes;
   }
 }
 
-async function startEditor(starterFiles: ReadonlyMap<string, Uint8Array>) {
+async function startEditor(
+  starterFiles: ReadonlyMap<string, Uint8Array>,
+  undownloadable: ReadonlySet<string> = new Set(),
+) {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const backend = new HeadlessBackend();
   const container = new Container();
@@ -336,7 +358,9 @@ async function startEditor(starterFiles: ReadonlyMap<string, Uint8Array>) {
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const repository = new MemoryRepository(container.get(WORLD_REPOSITORY));
   container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
-  container.rebind(STARTER_FILES).toConstantValue(new MemoryStarterFiles(starterFiles));
+  container
+    .rebind(STARTER_FILES)
+    .toConstantValue(new MemoryStarterFiles(starterFiles, undownloadable));
   const starters = container.get(STARTER_WORLDS);
   const editor = container.get(EDITOR);
   const canvas = {
@@ -565,6 +589,56 @@ it("offers the starters for each world that opens empty, not again after Start e
     ["world with models", false],
     ["asked", true],
   ]);
+}, 120_000);
+
+it("offers to discard unsaved edits and open only for a starter the unsaved edits refuse, not for one that fails to download", async () => {
+  const downloadFails = "download-fails";
+  const [shard] = [...authored.files.keys()].filter((name) => name !== MANIFEST_FILE);
+  const files = shelfFiles(
+    {
+      starters: [
+        {
+          world: LOOP,
+          summary: "A train on a run of track beside a baseplate with a brick on it.",
+        },
+        { world: downloadFails, summary: "The same world, but a file of it can't be downloaded." },
+      ],
+    },
+    new Map([
+      [LOOP, authored.files],
+      [downloadFails, authored.files],
+    ]),
+  );
+  const { editor, backend, repository, starters } = await startEditor(
+    files,
+    new Set([starterFilePath(downloadFails, shard ?? "")]),
+  );
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  repository.failSaves = true;
+  await chosen(editor, GREEN_BASEPLATE);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("failed"));
+
+  const downloaded = await starters.open(downloadFails);
+  const afterDownload = starters.view();
+  const opened = await starters.open(LOOP);
+  const afterRefusal = starters.view();
+
+  expect({
+    downloaded,
+    error: afterDownload.error,
+    discard: afterDownload.blockedByUnsaved,
+  }).toEqual({ downloaded: false, error: "Failed to fetch", discard: null });
+  expect({ opened, discard: afterRefusal.blockedByUnsaved }).toEqual({
+    opened: false,
+    discard: { starter: LOOP, world: "World 1" },
+  });
+  expect({ unsaved: editor.snapshot().unsavedEdits, placed: placed(editor) }).toEqual({
+    unsaved: true,
+    placed: [`${GREEN_BASEPLATE} 0,0 y0 r0`],
+  });
 }, 120_000);
 
 const AXES = 3;
