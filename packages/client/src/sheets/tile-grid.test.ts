@@ -58,7 +58,7 @@ const CASES = Array.from({ length: 300 }, () => {
   };
 });
 
-describe("SheetTiler", () => {
+describe("SheetTiler (probe)", () => {
   it("covers the drawing with the fewest pages, centred, each overlapping its neighbour by exactly the overlap", () => {
     for (const { extent, window, overlapMm } of CASES) {
       const grid = tiler.tile(extent, window, overlapMm);
