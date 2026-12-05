@@ -21,58 +21,15 @@ jobs:
   bundle:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
     outputs:
-      key: ${{ steps.bundle-key.outputs.key }}
+      key: ${{ steps.bundle.outputs.key }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - id: bundle-key
-        run: |
-          input_key=$(node tools/asset-pipeline/src/input-key-cli.ts)
-          echo "key=part-bundle-${input_key}-${{ hashFiles('pnpm-lock.yaml') }}" >> "$GITHUB_OUTPUT"
-      - id: bundle-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            tools/asset-pipeline/dist/bundle
-            tools/asset-pipeline/fixture-bundle
-          key: ${{ steps.bundle-key.outputs.key }}
-          lookup-only: true
-      - if: ${{ steps.bundle-cache.outputs.cache-hit != 'true' }}
-        uses: pnpm/action-setup@v4
-      - if: ${{ steps.bundle-cache.outputs.cache-hit != 'true' }}
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.100.0
-          targets: wasm32-wasip1
-      - if: ${{ steps.bundle-cache.outputs.cache-hit != 'true' }}
-        uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.event_name != 'pull_request' }}
-      - if: ${{ steps.bundle-cache.outputs.cache-hit != 'true' }}
-        run: pnpm install --frozen-lockfile --filter "@brr/asset-pipeline..."
-      - if: ${{ steps.bundle-cache.outputs.cache-hit != 'true' }}
-        uses: ./.github/actions/ldraw-inputs
-      - if: ${{ steps.bundle-cache.outputs.cache-hit != 'true' }}
-        run: pnpm --filter @brr/asset-pipeline build
-      - if: ${{ steps.bundle-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            tools/asset-pipeline/dist/bundle
-            tools/asset-pipeline/fixture-bundle
-          key: ${{ steps.bundle-key.outputs.key }}
-      - if: ${{ steps.bundle-cache.outputs.cache-hit != 'true' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: part-bundle
-          path: |
-            tools/asset-pipeline/dist/bundle
-            tools/asset-pipeline/fixture-bundle
-          if-no-files-found: error
-          retention-days: 1
+      - id: bundle
+        uses: ./.github/actions/part-bundle-build
 
   verify:
     needs: bundle
@@ -116,6 +73,7 @@ jobs:
       - run: cargo build --release -p brick-compile-cli --bin library-connectors
       - run: pnpm turbo run test --concurrency=1
       - run: pnpm --filter @brr/import test:bundle-models
+      - run: pnpm --filter @brr/client bench:plan-sync probe
 
   e2e:
     needs: bundle
@@ -145,6 +103,8 @@ jobs:
       - uses: ./.github/actions/library-bake
       - run: pnpm --filter @brr/asset-pipeline shadow-library --check
       - uses: ./.github/actions/library-connector-records
+      - name: Install Mesa's lavapipe Vulkan driver, so Chrome presents WebGPU without a GPU
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mesa-vulkan-drivers
       - id: e2e
         run: pnpm turbo run e2e -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - uses: actions/upload-artifact@v4
@@ -228,6 +188,7 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
+          targets: wasm32-wasip1
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: Swatinem/rust-cache@v2
         with:
@@ -263,6 +224,11 @@ jobs:
         with:
           path: .cache/catalog
           key: ${{ steps.catalog-cache.outputs.cache-primary-key }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        uses: ./.github/actions/ldraw-inputs
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        name: Bake twenty models' plan glyphs natively, then again in the shipped WASM compiler, and compare bytes
+        run: pnpm glyph-parity
 
   library-bake:
     runs-on: ubuntu-latest
@@ -331,35 +297,9 @@ jobs:
         name: Find every library part's track ends natively, then compare each face-end part's ends, gate candidates and rail profile, every part's survey row and import reading, and the track catalog, with the shipped WASM compiler
         run: pnpm --filter @brr/e2e track-geometry-parity
 
-  glyph-parity:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-      - id: inputs
-        uses: ./.github/actions/pipeline-inputs
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.100.0
-          targets: wasm32-wasip1
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
-        uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.event_name != 'pull_request' }}
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
-        uses: ./.github/actions/pnpm-install
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
-        uses: ./.github/actions/ldraw-inputs
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
-        name: Bake twenty models' plan glyphs natively, then again in the shipped WASM compiler, and compare bytes
-        run: pnpm glyph-parity
-
   check:
-    if: ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
-    needs: [bundle, verify, e2e, held-out, library-connectors, library-bake, glyph-parity]
+    if: ${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    needs: [bundle, verify, e2e, held-out, library-connectors, library-bake]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -370,7 +310,6 @@ jobs:
           HELD_OUT: ${{ needs.held-out.result }}
           LIBRARY_CONNECTORS: ${{ needs.library-connectors.result }}
           LIBRARY_BAKE: ${{ needs.library-bake.result }}
-          GLYPH_PARITY: ${{ needs.glyph-parity.result }}
         run: |
-          echo "bundle: $BUNDLE, verify: $VERIFY, e2e: $E2E, held-out: $HELD_OUT, library connectors: $LIBRARY_CONNECTORS, library-bake: $LIBRARY_BAKE, glyph-parity: $GLYPH_PARITY"
+          echo "bundle: $BUNDLE, verify: $VERIFY, e2e: $E2E, held-out: $HELD_OUT, library connectors: $LIBRARY_CONNECTORS, library-bake: $LIBRARY_BAKE"
           exit 1

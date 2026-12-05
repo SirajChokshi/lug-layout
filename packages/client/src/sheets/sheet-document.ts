@@ -14,8 +14,12 @@ export interface SheetPage {
 
 export interface SheetDocument {
   readonly title: string;
+  readonly description?: string;
   readonly pages: ReadonlyArray<SheetPage>;
 }
+
+export const SHEET_CREDIT =
+  "Parts from the LDraw library (ldraw.org). Model credits are in the plan file.";
 
 export interface SheetFile {
   readonly fileName: string;

@@ -33,8 +33,23 @@ const inputs: CrosswalkInputs = {
     { r: "2454a", b: ["2454"], l: ["2454a"] },
     { r: "2454b", b: ["2454"], l: ["2454b"] },
   ],
-  apiColors: [],
-  rebrickableParts: new Set(["3001", "4032a", "4032b", "74746", "2889", "37364c04pr0001", "3816"]),
+  apiColors: [
+    {
+      id: 9999,
+      name: "[No Color/Any Color]",
+      external_ids: { BrickLink: { ext_ids: [0] } },
+    },
+  ],
+  rebrickableParts: new Set([
+    "3001",
+    "4032a",
+    "4032b",
+    "74746",
+    "2889",
+    "37364c04pr0001",
+    "43822",
+    "3816",
+  ]),
   ldrawParts: new Map([
     ["3001", facts("Brick  2 x  4")],
     ["72841", facts("=Brick  2 x  4 with Bottom Tubes", "BrickLink 3001")],
@@ -55,6 +70,13 @@ const inputs: CrosswalkInputs = {
     ["4032a", facts("Plate  2 x  2 Round with Axlehole", "BrickLink 4032")],
     ["4032b", facts("Plate  2 x  2 Round with Reduced Axlehole", "BrickLink 4032")],
     ["973p8o", facts("Minifig Torso with Safety Vest Pattern", "Bricklink 973pb0278")],
+    [
+      "4174735a",
+      facts("Sticker  2.8 x  2.8 Round Train Fan", "Bricklink 10020stk01", "Rebrickable 43822"),
+    ],
+    ["4125165i", facts("Sticker  1 x  4 Shell Logo", "Bricklink 2431pb044")],
+    ["4188571a", facts("Sticker  1.9 x  1.9 with Santa Fe Super Chief Logo")],
+    ["4188571z", facts("Plate  1 x  1 with Sticker Holder")],
     ["2495", facts("Minifig Hand Truck")],
     ["2496", facts("Minifig Hand Truck Wheel")],
     ["2495c01", shortcut("Minifig Hand Truck (Complete)", ["2495", 16], ["2496", 0])],
@@ -96,6 +118,17 @@ const inputs: CrosswalkInputs = {
     ["25893", facts("~Tile Special (Obsolete)")],
     ["25893a", facts("Tile Special with Groove", "BrickLink 25893")],
   ]),
+  stickers: new Set(["4174735a", "4125165i", "4188571a"]),
+  inventoryColors: new Map([
+    [
+      "43822",
+      new Map([
+        [9999, 3],
+        [15, 1],
+      ]),
+    ],
+    ["3001", new Map([[4, 9]])],
+  ]),
   ldrawColors: [],
 };
 
@@ -118,6 +151,31 @@ describe("crosswalk derivation", () => {
       bricklink: "973pb0278",
       via: { rebrickable: "bricklink-keyword" },
     });
+  });
+
+  it("marks a sticker whose own keywords give both catalogs' ids as naming its whole sheet, and nothing else", () => {
+    const sheets = Object.entries(crosswalk.parts)
+      .filter(([, part]) => part.stickerSheet === true)
+      .map(([id, part]) => [id, part.rebrickable, part.bricklink]);
+    expect(sheets).toEqual([["ldraw:4174735a", "43822", "10020stk01"]]);
+  });
+
+  it("marks a sticker that neither catalog has an id for as not sold alone, and no other part", () => {
+    const unsold = Object.entries(crosswalk.parts)
+      .filter(([, part]) => part.notSoldAlone === true)
+      .map(([id, part]) => [id, part.rebrickable, part.bricklink]);
+    expect(unsold).toEqual([["ldraw:4188571a", null, null]]);
+    expect(crosswalk.parts["ldraw:4188571z"]).toBeUndefined();
+  });
+
+  it("records the colour Rebrickable's inventories list the marked sheets in, and BrickLink's id for that colour, as the sheets' own colour", () => {
+    expect(crosswalk.stickerSheetColor).toEqual({ rebrickable: 9999, bricklink: 0 });
+  });
+
+  it("refuses to derive a crosswalk that marks sticker sheets the pinned inventories give no colour for", () => {
+    expect(() => deriveCrosswalk({ ...inputs, inventoryColors: new Map() }, {})).toThrow(
+      "1 parts are marked as sticker sheets, but the pinned inventories give no sheet colour for either catalog",
+    );
   });
 
   it("expands an unmapped shortcut into the parts its own file names", () => {

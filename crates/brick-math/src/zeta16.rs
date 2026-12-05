@@ -3,17 +3,12 @@ use std::collections::HashMap;
 use std::f64::consts::{FRAC_1_SQRT_2, PI};
 use std::rc::Rc;
 
-use crate::constants;
 use crate::trig::{cos, sin};
 
 pub const ORDER: i64 = 16;
 pub const COEFFICIENTS: usize = 8;
 pub const HALF_TURN: i64 = ORDER / 2;
 pub const COEFFICIENT_BOUND: i64 = 64;
-pub const CERTIFIED_RESIDUAL_LIMIT_LDU: f64 = constants::identify::LIMIT_LDU;
-pub const IDENTIFICATION_REPRESENTATION_GUARD_LDU: f64 = 1e-9;
-pub const IDENTIFICATION_ACCEPTED_DEVIATION_LDU: f64 =
-    CERTIFIED_RESIDUAL_LIMIT_LDU + IDENTIFICATION_REPRESENTATION_GUARD_LDU;
 const PAIR_WINDOW_SLACK: f64 = 1e-9;
 
 pub type Zeta16 = [i64; COEFFICIENTS];
@@ -418,7 +413,7 @@ mod tests {
 
     const GENERATED_POINTS: u64 = 12;
     const STUD_SPAN: f64 = 24.0;
-    const TOLERANCES_STUDS: [f64; 4] = [1e-6 / 20.0, 2e-6, 2e-5, 1e-4];
+    const TOLERANCES_STUDS: [f64; 4] = [1e-6 / crate::units::STUD_LDU as f64, 2e-6, 2e-5, 1e-4];
 
     fn every_pair(x: f64, y: f64, tolerance: f64) -> Option<(Zeta16, u64)> {
         let step = step_radians();
