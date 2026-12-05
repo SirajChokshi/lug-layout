@@ -39,6 +39,21 @@ function baseline(row: number): number {
   return (row + 1) * KEY_ROW_MM - 1;
 }
 
+interface KeyEntry {
+  readonly number: number;
+  readonly placements: ReadonlyArray<SheetPlacement>;
+}
+
+function keyEntries(placements: ReadonlyArray<SheetPlacement>): ReadonlyArray<KeyEntry> {
+  const byNumber = new Map<number, SheetPlacement[]>();
+  for (const placement of placements) {
+    const listed = byNumber.get(placement.number);
+    if (listed) listed.push(placement);
+    else byNumber.set(placement.number, [placement]);
+  }
+  return [...byNumber].map(([number, listed]) => ({ number, placements: listed }));
+}
+
 function placementLine(placement: SheetPlacement): string {
   const notes = [placement.label];
   if (placement.flagged) notes.push("plan issue");
@@ -46,12 +61,46 @@ function placementLine(placement: SheetPlacement): string {
   return notes.join(" · ");
 }
 
+function sideBySideLine(placements: ReadonlyArray<SheetPlacement>): string {
+  const [first] = placements;
+  const notes = [
+    `${placements.length.toLocaleString("en-US")} × ${first?.name ?? ""} · side by side`,
+  ];
+  if (placements.some((placement) => placement.flagged)) notes.push("plan issue");
+  return notes.join(" · ");
+}
+
+function runLine(pieces: ReadonlyArray<SheetPlacement>): string {
+  const counts = new Map<string, number>();
+  for (const piece of pieces) counts.set(piece.name, (counts.get(piece.name) ?? 0) + 1);
+  const listed = [...counts]
+    .toSorted(([a, aCount], [b, bCount]) => bCount - aCount || a.localeCompare(b))
+    .map(([name, count]) => `${count.toLocaleString("en-US")} × ${name}`)
+    .join(", ");
+  const notes = [`Track run, ${plural(pieces.length, "piece", "pieces")}: ${listed}`];
+  if (pieces.some((piece) => piece.flagged)) notes.push("plan issue");
+  const undrawn = pieces.filter((piece) => !drawableRings(piece.rings)).length;
+  if (undrawn > 0)
+    notes.push(`${plural(undrawn, "piece", "pieces")} not drawn: no finite footprint`);
+  return notes.join(" · ");
+}
+
+function entryLine({ placements }: KeyEntry): string {
+  const [only] = placements;
+  if (placements.length === 1 && only !== undefined) return placementLine(only);
+  return only?.segment === "track" ? runLine(placements) : sideBySideLine(placements);
+}
+
+function entryParts({ placements }: KeyEntry): number {
+  return placements.reduce((sum, placement) => sum + placement.parts, 0);
+}
+
 const NOT_CHECKED_TITLE = "Not checked yet:";
 
 type PlacementRow =
   | { readonly kind: "title" }
   | { readonly kind: "header" }
-  | { readonly kind: "placement"; readonly placement: SheetPlacement; readonly label: string }
+  | { readonly kind: "placement"; readonly entry: KeyEntry; readonly label: string }
   | { readonly kind: "continuation"; readonly text: string }
   | { readonly kind: "total" }
   | { readonly kind: "gap" }
@@ -72,6 +121,7 @@ const KEPT_WITH_PREVIOUS: ReadonlySet<PlacementRow["kind"]> = new Set([
 
 export class PlacementKey implements KeyTable {
   readonly widthMm: number;
+  private readonly entries: ReadonlyArray<KeyEntry>;
   private readonly rows: ReadonlyArray<PlacementRow>;
 
   constructor(
@@ -79,9 +129,10 @@ export class PlacementKey implements KeyTable {
     private readonly sheet: PlanSheet,
     maxWidthMm: number,
   ) {
+    this.entries = keyEntries(sheet.placements);
     let width = typeface.widthMm(PLACEMENT_TITLE, TEXT_MM);
-    for (const placement of sheet.placements) {
-      width = Math.max(width, KEY_LABEL_MM + typeface.widthMm(placementLine(placement), SMALL_MM));
+    for (const entry of this.entries) {
+      width = Math.max(width, KEY_LABEL_MM + typeface.widthMm(entryLine(entry), SMALL_MM));
     }
     this.widthMm = Math.min(width, maxWidthMm);
     this.rows = this.rowsAt(this.widthMm);
@@ -119,14 +170,14 @@ export class PlacementKey implements KeyTable {
 
   private rowsAt(widthMm: number): ReadonlyArray<PlacementRow> {
     const rows: PlacementRow[] = [{ kind: "title" }, { kind: "header" }];
-    for (const placement of this.sheet.placements) {
+    for (const entry of this.entries) {
       const [label = "", ...more] = this.typeface.wrapped(
-        placementLine(placement),
+        entryLine(entry),
         SMALL_MM,
         widthMm - KEY_LABEL_MM,
       );
       rows.push(
-        { kind: "placement", placement, label },
+        { kind: "placement", entry, label },
         ...more.map((line): PlacementRow => ({ kind: "continuation", text: line })),
       );
     }
@@ -160,8 +211,8 @@ export class PlacementKey implements KeyTable {
         ];
       case "placement":
         return [
-          text([0, y], String(row.placement.number), SMALL_BOLD),
-          text([KEY_PARTS_MM, y], row.placement.parts.toLocaleString("en-US"), SMALL_END),
+          text([0, y], String(row.entry.number), SMALL_BOLD),
+          text([KEY_PARTS_MM, y], entryParts(row.entry).toLocaleString("en-US"), SMALL_END),
           text([KEY_LABEL_MM, y], row.label, SMALL),
         ];
       case "continuation":
