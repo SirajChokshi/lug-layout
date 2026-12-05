@@ -3,7 +3,8 @@ import { GCProfiler, getHeapSpaceStatistics, type HeapSpaceStatistics } from "no
 const YOUNG_SPACES: ReadonlySet<string> = new Set(["new_space", "new_large_object_space"]);
 const OLD_SPACES: ReadonlySet<string> = new Set(["old_space", "large_object_space"]);
 const OVERHEAD_PROBE_WINDOWS = 64;
-const MEASURING_WARM_BRACKETS = 4_000;
+const MEASURING_WARM_BRACKETS = 10_000;
+const WINDOW_WARM_CALLS = 4_000;
 const MIN_WARM_CALLS = 4_000;
 const DEFAULT_CONFIRM_WINDOWS = 4;
 const SETTLING_WINDOWS = 64;
@@ -94,9 +95,11 @@ function bracketStart(): () => HeapAllocation {
   };
 }
 
-function allocatedBy(run: () => void): HeapAllocation {
+type Window = (calls: number) => void;
+
+function allocatedBy(window: Window, calls: number): HeapAllocation {
   const stop = bracketStart();
-  run();
+  window(calls);
   return stop();
 }
 
@@ -111,14 +114,14 @@ function nothingElse(): void {}
 
 function probeOverhead(maxWindows: number): Generations {
   for (let bracket = 0; bracket < MEASURING_WARM_BRACKETS; bracket += 2) {
-    allocatedBy(nothing);
-    allocatedBy(nothingElse);
+    allocatedBy(nothing, 0);
+    allocatedBy(nothingElse, 0);
   }
   const readings: string[] = [];
   let previous: HeapAllocation | null = null;
   for (let window = 0; window < maxWindows; window++) {
     minorCollection();
-    const reading = allocatedBy(nothing);
+    const reading = allocatedBy(nothing, 0);
     readings.push(describe(reading));
     const quiet = reading.collections === 0;
     if (quiet && previous && reading.young === previous.young && reading.old === previous.old) {
@@ -158,10 +161,17 @@ function requireWarmCalls(windowCalls: number, warmWindows: number): void {
   );
 }
 
-function windowOf(run: () => void, windowCalls: number): () => void {
-  return () => {
-    for (let call = 0; call < windowCalls; call++) run();
+function windowOf(run: () => void): Window {
+  return (calls) => {
+    for (let call = 0; call < calls; call++) run();
   };
+}
+
+function warmedWindow(run: () => void, windowCalls: number, warmWindows: number): Window {
+  const window = windowOf(run);
+  for (let call = 0; call < WINDOW_WARM_CALLS; call++) window(1);
+  for (let warm = 0; warm < warmWindows; warm++) window(windowCalls);
+  return window;
 }
 
 function beyondOverhead(
@@ -171,9 +181,9 @@ function beyondOverhead(
   return { young: young - overhead.young, old: old - overhead.old, collections };
 }
 
-function measuredWindow(window: () => void, overhead: Generations): HeapAllocation {
+function measuredWindow(window: Window, calls: number, overhead: Generations): HeapAllocation {
   minorCollection();
-  return beyondOverhead(allocatedBy(window), overhead);
+  return beyondOverhead(allocatedBy(window, calls), overhead);
 }
 
 function sameQuietWindow(a: HeapAllocation, b: HeapAllocation): boolean {
@@ -193,11 +203,11 @@ function agreesPerCall(a: HeapAllocation, b: HeapAllocation, windowCalls: number
   );
 }
 
-function settleTierUps(window: () => void, overhead: Generations): void {
+function settleTierUps(window: Window, calls: number, overhead: Generations): void {
   let previous: HeapAllocation | null = null;
   let repeats = 0;
   for (let attempt = 0; attempt < SETTLING_WINDOWS && repeats < SETTLED_REPEATS; attempt++) {
-    const reading = measuredWindow(window, overhead);
+    const reading = measuredWindow(window, calls, overhead);
     repeats = previous && sameQuietWindow(previous, reading) ? repeats + 1 : 0;
     previous = reading;
   }
@@ -209,11 +219,10 @@ export function allocationWindows(
 ): ReadonlyArray<HeapAllocation> {
   requireMeasuringFlags(inlining);
   requireWarmCalls(windowCalls, warmWindows);
-  const window = windowOf(run, windowCalls);
+  const window = warmedWindow(run, windowCalls, warmWindows);
   const overhead = probeOverhead(OVERHEAD_PROBE_WINDOWS);
-  for (let warm = 0; warm < warmWindows; warm++) window();
-  settleTierUps(window, overhead);
-  return Array.from({ length: windows }, () => measuredWindow(window, overhead));
+  settleTierUps(window, windowCalls, overhead);
+  return Array.from({ length: windows }, () => measuredWindow(window, windowCalls, overhead));
 }
 
 export function measureSteady(
@@ -228,16 +237,15 @@ export function measureSteady(
 ): PerCallAllocation {
   requireMeasuringFlags(inlining);
   requireWarmCalls(windowCalls, warmWindows);
-  const window = windowOf(run, windowCalls);
+  const window = warmedWindow(run, windowCalls, warmWindows);
   const overhead = probeOverhead(maxWindows);
-  for (let warm = 0; warm < warmWindows; warm++) window();
   const readings: string[] = [];
   let previous: HeapAllocation | null = null;
   let settled: HeapAllocation | null = null;
   let steady: HeapAllocation | null = null;
   let confirmed = 0;
   for (let attempt = 0; attempt < maxWindows; attempt++) {
-    const reading = measuredWindow(window, overhead);
+    const reading = measuredWindow(window, windowCalls, overhead);
     readings.push(describe(reading));
     if (steady) {
       if (sameQuietWindow(reading, steady)) {
