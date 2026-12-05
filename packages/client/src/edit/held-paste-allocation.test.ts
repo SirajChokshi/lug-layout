@@ -39,6 +39,8 @@ const RAY_HEIGHT_LDU = 10_000;
 const MOVES_PER_SWEEP = 25;
 const WARM_SWEEPS = 20;
 const STEADY_WINDOWS = { windowCalls: 1000, maxWindows: 60 };
+const STUD_CHECKS_TIMEOUT_MS = 60_000;
+const TIMEOUT_MS = 240_000;
 const NO_LOOK: LookSettings = {
   plastic: false,
   gtao: false,
@@ -169,7 +171,9 @@ async function startEditor() {
 
 async function imported(editor: Editor, name: string, bytes: Uint8Array): Promise<string> {
   expect(await editor.importModelFile({ name, bytes })).toBe(true);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), {
+    timeout: STUD_CHECKS_TIMEOUT_MS,
+  });
   const item = editor.snapshot().modelImport?.item;
   if (!item) throw new Error(`${name} didn't import`);
   return item;
@@ -251,27 +255,31 @@ function warmBytesPerCall(sweep: () => void, call: () => void): number {
   return measureSteady(call, STEADY_WINDOWS);
 }
 
-it("asks whether a held paste of a user's crane yard beside a laid run it joins is refused, apart from its members' own checks, without allocating, before any assist move and after assist moves on the same editor, with inlining off", async () => {
-  refuseWithoutAllocationFlags();
-  const preciseFirst = await holdingThePastedYardBesideARun();
-  preciseFirst.editor.setPlacementMode("precise");
-  const beforeAnyAssist = warmBytesPerCall(
-    preciseFirst.sweep,
-    groupRefusalWithoutMembers(preciseFirst.editor),
-  );
-  const assistFirst = await holdingThePastedYardBesideARun();
-  assistFirst.editor.setPlacementMode("assist");
-  const pasteJoinsTheRun = assistFirst.joinsAddedByAPlacedPaste() > 0;
-  for (let warm = 0; warm < WARM_SWEEPS; warm++) assistFirst.sweep();
-  assistFirst.editor.setPlacementMode("precise");
-  const afterAssist = warmBytesPerCall(
-    assistFirst.sweep,
-    groupRefusalWithoutMembers(assistFirst.editor),
-  );
+it(
+  "asks whether a held paste of a user's crane yard beside a laid run it joins is refused, apart from its members' own checks, without allocating, before any assist move and after assist moves on the same editor, with inlining off",
+  async () => {
+    refuseWithoutAllocationFlags();
+    const preciseFirst = await holdingThePastedYardBesideARun();
+    preciseFirst.editor.setPlacementMode("precise");
+    const beforeAnyAssist = warmBytesPerCall(
+      preciseFirst.sweep,
+      groupRefusalWithoutMembers(preciseFirst.editor),
+    );
+    const assistFirst = await holdingThePastedYardBesideARun();
+    assistFirst.editor.setPlacementMode("assist");
+    const pasteJoinsTheRun = assistFirst.joinsAddedByAPlacedPaste() > 0;
+    for (let warm = 0; warm < WARM_SWEEPS; warm++) assistFirst.sweep();
+    assistFirst.editor.setPlacementMode("precise");
+    const afterAssist = warmBytesPerCall(
+      assistFirst.sweep,
+      groupRefusalWithoutMembers(assistFirst.editor),
+    );
 
-  expect({ pasteJoinsTheRun, beforeAnyAssist, afterAssist }).toEqual({
-    pasteJoinsTheRun: true,
-    beforeAnyAssist: 0,
-    afterAssist: 0,
-  });
-}, 240_000);
+    expect({ pasteJoinsTheRun, beforeAnyAssist, afterAssist }).toEqual({
+      pasteJoinsTheRun: true,
+      beforeAnyAssist: 0,
+      afterAssist: 0,
+    });
+  },
+  TIMEOUT_MS,
+);
