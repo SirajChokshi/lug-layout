@@ -2,6 +2,15 @@ import type { KitIndexEntry } from "@brr/schema/world";
 
 export class MemoryKits {
   private readonly stored = new Map<string, { kit: KitIndexEntry; archive: Uint8Array }>();
+  private readonly sets = new Map<string, unknown>();
+
+  async sheetSets(id: string): Promise<unknown> {
+    return this.sets.get(id);
+  }
+
+  async putSheetSets(id: string, sets: unknown): Promise<void> {
+    this.sets.set(id, sets);
+  }
 
   async kits(): Promise<ReadonlyArray<KitIndexEntry>> {
     return [...this.stored.values()].map(({ kit }) => kit);

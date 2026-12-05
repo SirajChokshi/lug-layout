@@ -2,10 +2,11 @@ import type { PlanRegion } from "@brr/domain";
 import { inject, injectable } from "inversify";
 import type { IPlanService, PlanRenames } from "../plan/plan-service.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
-import type { OrientationChoice, PaperId } from "./paper.ts";
+import { PAPER_SIZES, type OrientationChoice, type PaperId } from "./paper.ts";
 import { PLAN_LAYERS, SHEET_LAYER_IDS, type SheetLayerId } from "./plan-drawing.ts";
 import {
   DEFAULT_OVERLAP_MM,
+  sheetLayoutProblems,
   type PixelsPerStudChoice,
   type SheetContent,
   type SheetFormat,
@@ -36,7 +37,19 @@ export interface SheetSetPatch {
   readonly format?: SheetFormat;
 }
 
+export interface SheetSetStore {
+  load(): Promise<unknown>;
+  save(record: StoredSheetSets): void;
+}
+
+export interface StoredSheetSets {
+  readonly version: number;
+  readonly plans: Readonly<Record<string, ReadonlyArray<Omit<SheetSet, "id">>>>;
+}
+
 export interface ISheetSets {
+  showWorld(store: SheetSetStore | null): void;
+  storeAgain(): void;
   sets(planId: string): ReadonlyArray<SheetSet>;
   add(planId: string): SheetSet;
   update(planId: string, setId: string, patch: SheetSetPatch): void;
@@ -134,11 +147,81 @@ function canonicalLayers(layers: ReadonlyArray<SheetLayerId>): ReadonlyArray<She
   return SHEET_LAYER_IDS.filter((id) => chosen.has(id));
 }
 
+const STORED_VERSION = 1;
+const PAPER_IDS: ReadonlySet<unknown> = new Set(PAPER_SIZES.map((paper) => paper.id));
+const ORIENTATIONS: ReadonlySet<unknown> = new Set(["portrait", "landscape", "auto"]);
+const CONTENTS: ReadonlySet<unknown> = new Set(["placements", "tables"]);
+const FORMATS: ReadonlySet<unknown> = new Set(["svg", "pdf", "png"]);
+const LAYOUT_KINDS: ReadonlySet<unknown> = new Set(["whole", "fit", "tiled", "image"]);
+const LAYER_IDS: ReadonlySet<unknown> = new Set(SHEET_LAYER_IDS);
+
+function field(value: unknown, key: string): unknown {
+  return typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
+}
+
+function isPaper(value: unknown): value is PaperId {
+  return PAPER_IDS.has(value);
+}
+
+function isOrientation(value: unknown): value is OrientationChoice {
+  return ORIENTATIONS.has(value);
+}
+
+function isContent(value: unknown): value is SheetContent {
+  return CONTENTS.has(value);
+}
+
+function isFormat(value: unknown): value is SheetFormat {
+  return FORMATS.has(value);
+}
+
+function isLayoutKind(value: unknown): value is SheetLayout["kind"] {
+  return LAYOUT_KINDS.has(value);
+}
+
+function isLayer(value: unknown): value is SheetLayerId {
+  return LAYER_IDS.has(value);
+}
+
+function storedChoices(value: unknown): SheetLayoutChoices | null {
+  const paper = field(value, "paper");
+  const orientation = field(value, "orientation");
+  const denominator = field(value, "denominator");
+  const overlapMm = field(value, "overlapMm");
+  const pixelsPerStud = field(value, "pixelsPerStud");
+  if (!isPaper(paper) || !isOrientation(orientation)) return null;
+  if (typeof denominator !== "number" || typeof overlapMm !== "number") return null;
+  if (typeof pixelsPerStud !== "number" && pixelsPerStud !== "auto") return null;
+  return { paper, orientation, denominator, overlapMm, pixelsPerStud };
+}
+
+function storedSet(value: unknown): Omit<SheetSet, "id"> | null {
+  const name = field(value, "name");
+  const content = field(value, "content");
+  const format = field(value, "format");
+  const layers = field(value, "layers");
+  const kind = field(field(value, "layout"), "kind");
+  const choices = storedChoices(field(value, "choices"));
+  if (typeof name !== "string" || !isContent(content) || !isFormat(format)) return null;
+  if (!Array.isArray(layers) || !isLayoutKind(kind) || !choices) return null;
+  const layout = layoutIn(kind, choices);
+  if (sheetLayoutProblems(layout).length > 0) return null;
+  return {
+    name,
+    content,
+    layers: canonicalLayers(layers.filter(isLayer)),
+    layout,
+    choices,
+    format,
+  };
+}
+
 @injectable()
 export class SheetSets implements ISheetSets {
   private byPlan = new Map<string, ReadonlyArray<SheetSet>>();
   private ofDroppedPlan = new WeakMap<PlanRegion, ReadonlyArray<SheetSet>>();
   private readonly listeners = new Set<() => void>();
+  private store: SheetSetStore | null = null;
   private serial = 0;
   private revision = 0;
 
@@ -148,22 +231,71 @@ export class SheetSets implements ISheetSets {
 
   private follow({ renamed, dropped, returned, opened }: PlanRenames): void {
     if (opened) {
+      this.store = null;
       this.byPlan.clear();
       this.ofDroppedPlan = new WeakMap();
-    } else {
-      const moved = new Map<string, ReadonlyArray<SheetSet>>();
-      for (const [planId, sets] of this.byPlan) {
-        const left = dropped.get(planId);
-        if (left) this.ofDroppedPlan.set(left, sets);
-        else moved.set(renamed.get(planId) ?? planId, sets);
-      }
-      for (const [planId, region] of returned) {
-        const sets = this.ofDroppedPlan.get(region);
-        if (sets) moved.set(planId, sets);
-      }
-      this.byPlan = moved;
+      this.told();
+      return;
     }
+    const moved = new Map<string, ReadonlyArray<SheetSet>>();
+    for (const [planId, sets] of this.byPlan) {
+      const left = dropped.get(planId);
+      if (left) this.ofDroppedPlan.set(left, sets);
+      else moved.set(renamed.get(planId) ?? planId, sets);
+    }
+    for (const [planId, region] of returned) {
+      const sets = this.ofDroppedPlan.get(region);
+      if (sets) moved.set(planId, sets);
+    }
+    this.byPlan = moved;
     this.changed();
+  }
+
+  showWorld(store: SheetSetStore | null): void {
+    this.store = store;
+    if (!store) return;
+    const shown = this.revision;
+    store
+      .load()
+      .then((record) => {
+        if (this.store !== store || this.revision !== shown) return;
+        const stored = this.storedPlans(record);
+        if (stored.size === 0) return;
+        this.byPlan = stored;
+        this.told();
+      })
+      .catch(() => undefined);
+  }
+
+  storeAgain(): void {
+    this.store?.save(this.record());
+  }
+
+  private storedPlans(record: unknown): Map<string, ReadonlyArray<SheetSet>> {
+    const plans = field(record, "plans");
+    if (field(record, "version") !== STORED_VERSION || typeof plans !== "object" || !plans) {
+      return new Map();
+    }
+    return new Map(
+      Object.entries(plans).flatMap(([planId, stored]): Array<[string, SheetSet[]]> => {
+        const sets = Array.isArray(stored)
+          ? stored.flatMap((value) => {
+              const set = storedSet(value);
+              return set ? [this.created(set)] : [];
+            })
+          : [];
+        return sets.length > 0 ? [[planId, sets]] : [];
+      }),
+    );
+  }
+
+  private record(): StoredSheetSets {
+    return {
+      version: STORED_VERSION,
+      plans: Object.fromEntries(
+        [...this.byPlan].map(([planId, sets]) => [planId, sets.map(({ id: _id, ...set }) => set)]),
+      ),
+    };
   }
 
   sets(planId: string): ReadonlyArray<SheetSet> {
@@ -228,6 +360,11 @@ export class SheetSets implements ISheetSets {
   }
 
   private changed(): void {
+    this.told();
+    this.store?.save(this.record());
+  }
+
+  private told(): void {
     this.revision += 1;
     for (const listener of this.listeners) listener();
   }
