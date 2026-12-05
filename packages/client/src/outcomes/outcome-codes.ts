@@ -94,6 +94,8 @@ export const REASON = {
   heldOfImported: "lug:held-of-imported",
   importRunning: "lug:import-running",
   importCancelled: "lug:import-cancelled",
+  replaceOtherAuthor: "lug:replace-other-author",
+  replaceOtherName: "lug:replace-other-name",
   studioLineNotRead: "lug:studio-line-not-read",
   partsMoved: "lug:parts-moved",
   otherTabLetGo: "lug:other-tab-let-go",

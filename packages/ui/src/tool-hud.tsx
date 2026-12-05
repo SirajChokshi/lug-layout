@@ -3,9 +3,11 @@ import {
   commandSpec,
   hotbarView,
   PINNED_SLOTS,
+  replaceOfferText,
   toolHints,
   type EditorSnapshot,
   type HotbarSlotView,
+  type IEditor,
   type IHotbar,
   type IOutcomes,
   type PlaySnapshot,
@@ -23,6 +25,7 @@ import { OutcomeLine } from "./outcome-line.tsx";
 import { useHotbarSnapshot } from "./use-hotbar.ts";
 
 interface ToolHudProps {
+  readonly editor: IEditor;
   readonly snapshot: EditorSnapshot;
   readonly play: PlaySnapshot;
   readonly hotbar: IHotbar;
@@ -212,6 +215,30 @@ function HotbarSlots({ snapshot, hotbar, slots }: HotbarSlotsProps) {
   );
 }
 
+function HeldReplaceOffer({
+  editor,
+  snapshot,
+}: {
+  readonly editor: IEditor;
+  readonly snapshot: EditorSnapshot;
+}) {
+  const { modelImport, activeItem, mode, readOnly } = snapshot;
+  const item = modelImport?.item ?? null;
+  const offer = modelImport?.replaces;
+  if (mode !== "place" || item === null || item !== activeItem || offer === undefined) return null;
+  return (
+    <button
+      type="button"
+      className="tool-replace"
+      data-action="replace-placed-copies"
+      disabled={readOnly}
+      onClick={(event) => editor.replacePlacedCopies(item, event.timeStamp)}
+    >
+      {replaceOfferText(offer)}
+    </button>
+  );
+}
+
 function UnreachableBundle({
   error,
   onTryAgain,
@@ -234,7 +261,15 @@ function UnreachableBundle({
   );
 }
 
-export function ToolHud({ snapshot, play, hotbar, outcomes, shellMode, onTryAgain }: ToolHudProps) {
+export function ToolHud({
+  editor,
+  snapshot,
+  play,
+  hotbar,
+  outcomes,
+  shellMode,
+  onTryAgain,
+}: ToolHudProps) {
   const view = toolHints(snapshot, play, shellMode);
   const hotbarSnapshot = useHotbarSnapshot(hotbar);
   const slots = useMemo(
@@ -251,6 +286,7 @@ export function ToolHud({ snapshot, play, hotbar, outcomes, shellMode, onTryAgai
         {shellMode !== "play" && slots.length > 0 && (
           <HotbarSlots snapshot={snapshot} hotbar={hotbar} slots={slots} />
         )}
+        <HeldReplaceOffer editor={editor} snapshot={snapshot} />
         <div
           className="tool-status"
           role="status"

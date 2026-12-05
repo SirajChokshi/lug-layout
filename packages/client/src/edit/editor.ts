@@ -454,6 +454,7 @@ import { exportFileStem } from "./export-file-name.ts";
 import { boxLabel, type LabelView } from "./size-labels.ts";
 import { MeasureTool } from "./measure-tool.ts";
 import { numberedText, type NumberedName } from "./numbered-name.ts";
+import { studsAt } from "./stud-text.ts";
 import { guideGridAround, TableTool, type ArmedTable, type TablePress } from "./table-tool.ts";
 import {
   FillTool,
@@ -624,6 +625,7 @@ export interface RefusedClick {
   readonly mismatchedCells: number;
   readonly overlappingCells: number;
   readonly reason: string;
+  readonly overlapped?: PlacedModelView;
 }
 
 export interface FillResult {
@@ -729,6 +731,13 @@ export interface ReplacedCopiesView {
   readonly kept: ReadonlyArray<KeptCopyView>;
 }
 
+export interface NoReplaceView {
+  readonly item: string;
+  readonly label: string;
+  readonly why: "author" | "name";
+  readonly placedAuthor: string;
+}
+
 export interface ModelImportView {
   readonly file: string;
   readonly status: ModelImportStatus;
@@ -741,6 +750,7 @@ export interface ModelImportView {
   readonly numbered?: NumberedName;
   readonly replaces?: ReplaceOfferView;
   readonly replaced?: ReplacedCopiesView;
+  readonly noReplace?: NoReplaceView;
   readonly realElements?: RealElementsView;
   readonly outcome?: ReportedOutcome;
 }
@@ -982,6 +992,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   projectLabels(out: Float64Array): void;
   rollingDiagnostics(item: string): Promise<RollingDiagnosticsPanel | null>;
   replacePlacedCopies(item: string, eventTimeMs: number): void;
+  replaceCopiesWith(from: string, to: string, eventTimeMs: number): void;
   removeUnloaded(id: string): void;
   dump(): EditorDump;
 }
@@ -1009,6 +1020,17 @@ function mainAuthor(credit: ModelCredit): string {
 
 function sameFile(a: ModelCredit, b: ModelCredit): boolean {
   return a.name === b.name && mainAuthor(a) === mainAuthor(b);
+}
+
+function mainTitle(credit: ModelCredit): string {
+  const main = credit.sections.find((section) => section.name === credit.name);
+  return (main ?? credit.sections[0])?.title.trim() ?? "";
+}
+
+function lookAlike(placed: ModelCredit, fresh: ModelCredit): NoReplaceView["why"] | null {
+  if (placed.name === fresh.name) return mainAuthor(placed) === mainAuthor(fresh) ? null : "author";
+  const title = mainTitle(fresh);
+  return title !== "" && mainTitle(placed) === title ? "name" : null;
 }
 
 function replacementPose(copy: PlacedModel, fresh: Placeable, refId: number): TaggedPose | null {
@@ -2014,7 +2036,7 @@ function fillSkips({ refused, alreadyThere, reason: refusal }: FillResult): Edit
 function keptSkips(kept: ReadonlyArray<KeptCopyView>): EditExtra {
   return {
     reasons: kept.map(({ label, x, z, reason }) =>
-      explained(`${label} at x ${x}, z ${z}: ${reason}`),
+      explained(`${label} at ${studsAt(x, z)}: ${reason}`),
     ),
     skipped: kept.map((_, index) => ({
       kind: "skipped",
@@ -2248,6 +2270,8 @@ export class Editor implements IEditor, IEditedWorld {
     mode: "select",
     activeItem: null,
     importRetry: null,
+    opening: null,
+    worldRetry: null,
     ghostRot: 0,
     hover: null,
     selection: null,
@@ -3129,13 +3153,29 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private replaceOffer(fresh: Placeable): Pick<ModelImportView, "replaces"> {
+  private replaceOffer(fresh: Placeable): Pick<ModelImportView, "replaces" | "noReplace"> {
+    const credit = fresh.credit;
+    if (credit === null || importedSha256(fresh.id) === null) return {};
     const copies = this.olderCopies(fresh);
-    if (copies.length === 0 || fresh.credit === null) return {};
-    const { name } = fresh.credit;
-    return {
-      replaces: { name, copies: copies.length, authorStated: mainAuthor(fresh.credit) !== "" },
-    };
+    if (copies.length > 0) {
+      const authorStated = mainAuthor(credit) !== "";
+      return { replaces: { name: credit.name, copies: copies.length, authorStated } };
+    }
+    const noReplace = this.lookAlikeCopy(fresh, credit);
+    return noReplace === null ? {} : { noReplace };
+  }
+
+  private lookAlikeCopy(fresh: Placeable, credit: ModelCredit): NoReplaceView | null {
+    for (const { placeable } of this.placed.models()) {
+      const placed = placeable.credit;
+      if (placeable.id === fresh.id || placed === null || importedSha256(placeable.id) === null) {
+        continue;
+      }
+      const why = lookAlike(placed, credit);
+      if (why === null) continue;
+      return { item: placeable.id, label: placeable.label, why, placedAuthor: mainAuthor(placed) };
+    }
+    return null;
   }
 
   private olderCopies(fresh: Placeable): ReadonlyArray<PlacedModel> {
@@ -3154,13 +3194,44 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   replacePlacedCopies(item: string, eventTimeMs: number): void {
+    const fresh = this.importedPlaceable(item);
+    if (fresh === null || fresh.credit === null) return;
+    const done = this.replaceCopies(this.olderCopies(fresh), fresh, eventTimeMs);
+    const current = this.state.modelImport;
+    if (done === null || current?.item !== item) return;
+    const { replaces: _offered, ...report } = current;
+    const replaced = { name: fresh.credit.name, ...done };
+    this.update({ modelImport: { ...report, ...this.replaceOffer(fresh), replaced } });
+  }
+
+  replaceCopiesWith(from: string, to: string, eventTimeMs: number): void {
+    const fresh = this.importedPlaceable(to);
+    if (fresh === null || from === to || importedSha256(from) === null) return;
+    const copies = this.placed
+      .models()
+      .filter(({ placeable }) => placeable.id === from)
+      .toSorted((a, b) => a.handle.yPlates - b.handle.yPlates);
+    this.replaceCopies(copies, fresh, eventTimeMs);
+  }
+
+  private importedPlaceable(item: string): Placeable | null {
     const refId = this.catalog.itemRefId(item);
     const fresh = refId === null ? null : this.catalog.placeables()[refId];
-    if (this.state.readOnly || refId === null || !fresh || fresh.credit === null) return;
-    if (this.holdsVersionOf(item)) this.chooseItem(null);
+    if (this.state.readOnly || !fresh || importedSha256(fresh.id) === null) return null;
+    return fresh;
+  }
+
+  private replaceCopies(
+    copies: ReadonlyArray<PlacedModel>,
+    fresh: Placeable,
+    eventTimeMs: number,
+  ): Pick<ReplacedCopiesView, "replaced" | "kept"> | null {
+    const refId = this.catalog.itemRefId(fresh.id);
+    if (refId === null) return null;
+    if (this.holdsVersionOf(fresh.id)) this.chooseItem(null);
     else this.cancelGesture();
     this.select([]);
-    const { replaced, kept } = this.replacements(this.olderCopies(fresh), fresh, refId);
+    const { replaced, kept } = this.replacements(copies, fresh, refId);
     const extra = keptSkips(kept);
     if (replaced.length > 0) {
       const requests = replaced.flatMap((copy) => {
@@ -3171,11 +3242,7 @@ export class Editor implements IEditor, IEditedWorld {
     } else if (kept.length > 0) {
       this.outcomes.report(REPLACE, settleOutcome(extra.skipped, extra.reasons, "refused"));
     }
-    const current = this.state.modelImport;
-    if (current?.item !== item) return;
-    const { replaces: _offered, ...report } = current;
-    const outcome = { name: fresh.credit.name, replaced: replaced.length, kept };
-    this.update({ modelImport: { ...report, replaced: outcome } });
+    return { replaced: replaced.length, kept };
   }
 
   private holdsVersionOf(item: string): boolean {
@@ -3284,7 +3351,12 @@ export class Editor implements IEditor, IEditedWorld {
       block: this.trainBlock([copy], NO_PIECES, "replace"),
       trackSkip: this.trackSkip(NO_PIECES, exempt),
     };
-    return this.groupRefusal(edit, { modelPoses: [pose], piecePoses: [] })?.reason ?? null;
+    const refused = this.groupRefusal(edit, { modelPoses: [pose], piecePoses: [] });
+    if (refused === null) return null;
+    const { overlapped } = refused;
+    if (overlapped === undefined) return refused.reason;
+    const { x, z } = overlapped.pose;
+    return `the new ${fresh.label} would overlap the ${overlapped.label} at ${studsAt(x, z)}`;
   }
 
   private async reportRealElements(placeable: Placeable): Promise<void> {
@@ -3652,6 +3724,7 @@ export class Editor implements IEditor, IEditedWorld {
     const imported = await this.importModelFiles([
       { name: file.name, read: () => Promise.resolve(file.bytes) },
     ]);
+    if (imported.offered === 0) await imported.reported;
     return imported.offered > 0;
   }
 
@@ -3771,7 +3844,14 @@ export class Editor implements IEditor, IEditedWorld {
       return { chosen, offered: true, result: Promise.resolve(result) };
     }
     const numbered = this.state.catalog.find((item) => item.id === added.item)?.numbered;
-    const listed = { kind: "added", file: file.name, item: added.item } as const;
+    const view = this.state.modelImport;
+    const noReplace = view?.item === added.item ? view.noReplace : undefined;
+    const listed = {
+      kind: "added",
+      file: file.name,
+      item: added.item,
+      ...(noReplace === undefined ? {} : { noReplace }),
+    } as const;
     const listedName = numbered === undefined ? null : numberedText(numbered);
     return {
       chosen,
@@ -8995,7 +9075,10 @@ export class Editor implements IEditor, IEditedWorld {
         choice,
       );
       const hit = choice.accepted ? null : this.refusalHit(choice.overlap);
-      if (hit) return refusedAt(placeable.id, pose, refusalText(placeable.label, hit));
+      if (hit) {
+        const refused = refusedAt(placeable.id, pose, refusalText(placeable.label, hit));
+        return { ...refused, overlapped: hit.placed };
+      }
       if (choice.accepted) supported.add(component);
       const low = lowest.get(component);
       if (low === undefined || yPlates < (poses[low]?.yPlates ?? yPlates)) {
@@ -10177,8 +10260,12 @@ export class Editor implements IEditor, IEditedWorld {
     return this.session.exportWorld();
   }
 
-  importWorld(bytes: Uint8Array): Promise<boolean> {
-    return this.session.importWorld(bytes);
+  importWorld(bytes: Uint8Array, fileName?: string): Promise<boolean> {
+    return this.session.importWorld(bytes, fileName);
+  }
+
+  retryWorldImport(): Promise<boolean> {
+    return this.session.retryWorldImport();
   }
 
   exportPlan(planId: string): Promise<ExportedWorld | null> {

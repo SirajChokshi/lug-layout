@@ -138,6 +138,7 @@ function hintScene(
       Fragment,
       null,
       createElement(ToolHud, {
+        editor,
         snapshot,
         play,
         hotbar,

@@ -9,6 +9,7 @@ import {
 } from "@brr/schema/outcome";
 import { REASON, SUBJECT, type ReasonCode } from "./outcome-codes.ts";
 import type { OutcomeAction } from "./outcome-text.ts";
+import type { NoReplaceView } from "../edit/editor.ts";
 
 export interface ImportSkips {
   readonly skipped: ReadonlyArray<Change>;
@@ -134,6 +135,7 @@ export type ImportedFileResult =
       readonly item: string;
       readonly listedAs: string | null;
       readonly skips: ImportSkips;
+      readonly noReplace?: NoReplaceView;
     }
   | { readonly kind: "already"; readonly file: string; readonly item: string }
   | {
@@ -181,6 +183,16 @@ export function importAction(results: ReadonlyArray<ImportedFileResult>): Outcom
     : { name: `Import ${plural(results.length, "file", "files")}`, done: "Imported" };
 }
 
+function noReplaceReason(
+  { item, label, why, placedAuthor }: NoReplaceView,
+  scoped: ReadonlyArray<Subject>,
+): Reason {
+  const placed: Subject = { kind: SUBJECT.catalogItem, id: item, name: label };
+  return why === "author"
+    ? { code: REASON.replaceOtherAuthor, subjects: [...scoped, placed], detail: placedAuthor }
+    : { code: REASON.replaceOtherName, subjects: [...scoped, placed] };
+}
+
 class ImportOutcomeBuilder {
   readonly changes: Change[] = [];
   readonly reasons: Reason[] = [];
@@ -220,6 +232,9 @@ export function importOutcome(
           outcome.because({ code: REASON.numberedName, subjects: [file], detail: result.listedAs });
         }
         outcome.addSkips(several ? inFile(result.skips, result.file) : result.skips);
+        if (result.noReplace !== undefined) {
+          outcome.because(noReplaceReason(result.noReplace, scoped));
+        }
         break;
       case "already":
         outcome.because({ code: REASON.alreadyImported, subjects: [file] });

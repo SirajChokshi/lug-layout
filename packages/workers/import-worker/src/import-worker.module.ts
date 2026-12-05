@@ -25,6 +25,8 @@ import {
   MODEL_IMPORT_ENGINE_FACTORY,
 } from "./tokens.ts";
 
+const PART_LIBRARY_NETWORK_RETRIES = 1;
+
 function importWorkerModule(port: RpcPort): ContainerModule {
   return new ContainerModule(({ bind }) => {
     bind(IMPORT_PORT).toConstantValue(port);
@@ -33,6 +35,7 @@ function importWorkerModule(port: RpcPort): ContainerModule {
       .toDynamicValue((context) =>
         retryingFetch(
           watchedFetch((url, signal) => fetch(url, { signal }), context.get(LINK_PROGRESS)),
+          PART_LIBRARY_NETWORK_RETRIES,
         ),
       )
       .inSingletonScope();
