@@ -1739,7 +1739,7 @@ const HARDWARE = false;
 const SOFTWARE = true;
 const TALL_COLUMN_LDU = 1_200;
 
-function column(id: string, width: number, height: number): PartAsset {
+function standing(id: string, width: number, height: number): PartAsset {
   return {
     ...part(id, width),
     boundsMax: [width, height, 0],
@@ -1747,9 +1747,12 @@ function column(id: string, width: number, height: number): PartAsset {
   };
 }
 
-const SHADOWED_PARTS = [...PARTS, column("tall", 20, TALL_COLUMN_LDU)];
+const SHADOWED_PARTS = [...PARTS, standing("tall", 20, TALL_COLUMN_LDU)];
 const TALL_COLUMN_PART = PARTS.length;
-const SHADOWED_PART_SIZES = SHADOWED_PARTS.map(({ boundsMax }) => [boundsMax[0], boundsMax[1]]);
+const SHADOWED_PART_SIZES = SHADOWED_PARTS.map(({ boundsMax }) => ({
+  width: boundsMax[0] ?? 0,
+  height: boundsMax[1] ?? 0,
+}));
 
 function frameStats(): FrameStats {
   return {
@@ -1849,15 +1852,24 @@ it("redraws the shadow map only when what casts, a tier or the fitted area chang
 interface PlacedPart {
   readonly originX: number;
   readonly originZ: number;
-  readonly part: number;
+  readonly partIndex: number;
+}
+
+type ViewPose = readonly [number, number, number, number, number, number];
+
+interface ShadowedScene {
+  readonly scene: string;
+  readonly opened: ReadonlyArray<PlacedPart>;
+  readonly view: ViewPose;
+  readonly placedAfter: ReadonlyArray<PlacedPart>;
 }
 
 const TOWN_PARTS: ReadonlyArray<PlacedPart> = TOWN_CHUNKS.map(([originX, originZ]) => ({
   originX,
   originZ,
-  part: 0,
+  partIndex: 0,
 }));
-const TALL_COLUMN = { originX: 4 * CHUNK_LDU, originZ: 0, part: TALL_COLUMN_PART };
+const TALL_COLUMN = { originX: 4 * CHUNK_LDU, originZ: 0, partIndex: TALL_COLUMN_PART };
 const ZOOM_LIMIT_CORNER_VIEW = [-636_000, 150_000, -636_500, -495_000, 0, -495_000] as const;
 const MOST_FRAMES_TO_REST = 8;
 
@@ -1875,8 +1887,8 @@ function placeParts(
   placed: ReadonlyArray<PlacedPart>,
   firstKey: number,
 ): void {
-  placed.forEach(({ originX, originZ, part }, index) =>
-    backend.setChunk(firstKey + index, { ...chunkOf(part), originX, originZ }),
+  placed.forEach(({ originX, originZ, partIndex }, index) =>
+    backend.setChunk(firstKey + index, { ...chunkOf(partIndex), originX, originZ }),
   );
 }
 
@@ -1890,8 +1902,8 @@ function partsOutsideShadowCamera(
   const renderOriginZ: number = backend["renderOriginZ"];
   const corner = new Vector3();
   const outside: string[] = [];
-  for (const { originX, originZ, part } of placed) {
-    const [width, height] = SHADOWED_PART_SIZES[part] ?? [0, 0];
+  for (const { originX, originZ, partIndex } of placed) {
+    const { width, height } = SHADOWED_PART_SIZES[partIndex] ?? { width: 0, height: 0 };
     for (const y of [0, height]) {
       for (const x of [originX, originX + width]) {
         corner.set(x - renderOriginX, y, originZ - renderOriginZ).project(camera);
@@ -1904,7 +1916,7 @@ function partsOutsideShadowCamera(
   return outside;
 }
 
-it.each([
+it.each<ShadowedScene>([
   { scene: "every chunk in view", opened: TOWN_PARTS, view: TOWN_VIEW, placedAfter: [] },
   {
     scene: "a model placed inside the kept fit that stands taller than the rest of the scene",
@@ -1914,7 +1926,7 @@ it.each([
   },
   {
     scene: "a single part in the corner of the view's reach, seen from the zoom limit",
-    opened: [{ originX: 0, originZ: 0, part: 0 }],
+    opened: [{ originX: 0, originZ: 0, partIndex: 0 }],
     view: ZOOM_LIMIT_CORNER_VIEW,
     placedAfter: [],
   },
