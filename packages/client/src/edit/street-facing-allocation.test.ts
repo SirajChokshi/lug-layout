@@ -146,7 +146,7 @@ async function imported(editor: IEditor, name: string, bytes: Uint8Array): Promi
   return item;
 }
 
-it("re-reads a held modular's street facing on every frame as the view orbits for no bytes in either generation, builds nothing through the frame loop's own step beyond its twin with no street side, window by window, and turns it over a half-turn orbit: a user's shop against its twin, through the shared allocation probe on a whole-number clock the test owns, with inlining off", async () => {
+it("re-reads a held modular's street facing on every frame as the view orbits for no bytes in either generation, builds nothing through the frame loop's own step or on pointer moves that leave its hover unchanged beyond its twin with no street side, window by window, and turns it over a half-turn orbit: a user's shop against its twin, through the shared allocation probe on a whole-number clock the test owns, with inlining off", async () => {
   const { editor, camera, step, held } = await startEditor();
   const shop = await imported(editor, "my-modular-shop.ldr", MY_MODULAR_SHOP);
   const twin = await imported(editor, "my-walk-through-shop.ldr", MY_WALK_THROUGH_SHOP);
@@ -164,6 +164,13 @@ it("re-reads a held modular's street facing on every frame as the view orbits fo
       warmWindows: FRAME_WARM_WINDOWS,
       windows: FRAME_WINDOWS,
     });
+  const moveWindows = () =>
+    allocationWindows(
+      () => {
+        editor.pointerMove(0, 0);
+      },
+      { windowCalls: WINDOW_FRAMES, warmWindows: FRAME_WARM_WINDOWS, windows: FRAME_WINDOWS },
+    );
   const reread: { facing: StreetFacing | null } = { facing: null };
   const rereadWindows = () => {
     const placeable = editor["active"];
@@ -188,11 +195,13 @@ it("re-reads a held modular's street facing on every frame as the view orbits fo
   const twinRereads = rereadWindows();
   const twinReread = reread.facing;
   const twinFrames = frameWindows();
+  const twinMoves = moveWindows();
   const twinFacing = sides();
   await held(shop);
   const shopRereads = rereadWindows();
   const shopReread = reread.facing?.sides ?? null;
   const shopFrames = frameWindows();
+  const shopMoves = moveWindows();
   const before = sides();
   for (let frame = 0; frame < HALF_TURN_ORBIT_PX; frame++) {
     camera.orbit(ORBIT_STEP_PX, 0);
@@ -203,6 +212,7 @@ it("re-reads a held modular's street facing on every frame as the view orbits fo
     twinRereads,
     shopRereads,
     shopApartFromTwin: windowByWindow(shopFrames, twinFrames),
+    shopMovesApartFromTwin: windowByWindow(shopMoves, twinMoves),
     twinReread,
     shopReread,
     twinFacing,
@@ -212,6 +222,7 @@ it("re-reads a held modular's street facing on every frame as the view orbits fo
     twinRereads: noBytesIn(REREAD_WINDOWS),
     shopRereads: noBytesIn(REREAD_WINDOWS),
     shopApartFromTwin: noBytesIn(FRAME_WINDOWS),
+    shopMovesApartFromTwin: noBytesIn(FRAME_WINDOWS),
     twinReread: null,
     shopReread: ["right"],
     twinFacing: null,
