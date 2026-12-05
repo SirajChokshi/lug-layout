@@ -127,6 +127,7 @@ class StubSceneBackend implements ISceneBackend {
   setNoteShapes(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
+  rayThroughNdc(): void {}
   setView(): void {}
   resize(): void {}
   renderFrame(): void {}
@@ -216,6 +217,10 @@ class BaseplateWorld implements IEditedWorld {
   validate({ shards }: StoredContents): ReadonlyArray<Issue> {
     const handles = addShards(new World(), shards, baseplateTarget);
     return handles.ok ? [] : handles.issues;
+  }
+
+  openedWithOlderNumbers(): boolean {
+    return false;
   }
 
   async load({ shards, groups }: StoredContents): Promise<ReadonlyArray<Issue>> {
