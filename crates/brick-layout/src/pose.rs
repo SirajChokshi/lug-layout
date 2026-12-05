@@ -1,7 +1,7 @@
 use crate::turn::QuarterTurn;
-use crate::units::{sixteenths, PLATE_SIXTEENTHS};
+use crate::units::{sixteenths_within_reach, PLATE_SIXTEENTHS, SIXTEENTHS_PER_LDU};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LatticePose {
     pub x: i32,
     pub z: i32,
@@ -19,19 +19,19 @@ impl LatticePose {
         }
     }
 
-    pub const fn origin_sixteenths(self) -> (i32, i32, i32) {
-        (
-            sixteenths(self.x),
-            self.y_plates * PLATE_SIXTEENTHS,
-            sixteenths(self.z),
-        )
+    pub fn origin_sixteenths(self) -> Option<(i32, i32, i32)> {
+        Some((
+            sixteenths_within_reach(self.x, SIXTEENTHS_PER_LDU)?,
+            sixteenths_within_reach(self.y_plates, PLATE_SIXTEENTHS)?,
+            sixteenths_within_reach(self.z, SIXTEENTHS_PER_LDU)?,
+        ))
     }
 
-    pub const fn place(self, local: (i32, i32, i32)) -> (i32, i32, i32) {
+    pub fn place(self, local: (i32, i32, i32)) -> Option<(i32, i32, i32)> {
         let (x, y, z) = local;
         let (tx, tz) = self.turn.rotate(x, z);
-        let (ox, oy, oz) = self.origin_sixteenths();
-        (ox + tx, oy + y, oz + tz)
+        let (ox, oy, oz) = self.origin_sixteenths()?;
+        Some((ox.checked_add(tx)?, oy.checked_add(y)?, oz.checked_add(tz)?))
     }
 }
 
@@ -46,7 +46,7 @@ mod tests {
         assert_eq!(pose.place((0, 0, 0)), pose.origin_sixteenths());
         assert_eq!(
             pose.place((STUD_SIXTEENTHS, 0, 0)),
-            (40 * 16, 3 * PLATE_LDU * 16, -20 * 16 - STUD_SIXTEENTHS)
+            Some((40 * 16, 3 * PLATE_LDU * 16, -20 * 16 - STUD_SIXTEENTHS))
         );
     }
 
@@ -56,9 +56,12 @@ mod tests {
         for first in QuarterTurn::ALL {
             for second in QuarterTurn::ALL {
                 let turned = LatticePose::new(0, 0, 0, first.then(second)).place(local);
-                let (x, y, z) = LatticePose::new(0, 0, 0, first).place(local);
-                let (tx, tz) = second.rotate(x, z);
-                assert_eq!(turned, (tx, y, tz));
+                let placed = LatticePose::new(0, 0, 0, first).place(local);
+                let rotated = placed.map(|(x, y, z)| {
+                    let (tx, tz) = second.rotate(x, z);
+                    (tx, y, tz)
+                });
+                assert_eq!(turned, rotated);
             }
         }
     }

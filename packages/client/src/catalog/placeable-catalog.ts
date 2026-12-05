@@ -69,6 +69,7 @@ import { PartSolids, type IPartSolids } from "./part-solids.ts";
 import { YOUR_MODELS, bundleShelving, type LibraryShelf } from "./library-shelves.ts";
 import { modelLabel, withoutYear } from "./model-label.ts";
 import { OMR_SETS_LOD, omrModelLabel, pinnedOmrModel } from "./omr-set-index.ts";
+import { TRACK_PIECE_PREFIX } from "../edit/track-edit-session.ts";
 import { RequestOrder } from "./request-order.ts";
 import { itemThumbnail, studPrimitiveMeshes, type ItemThumbnail } from "./thumbnail-scene.ts";
 import { thumbnailUrls } from "./thumbnail-urls.ts";
@@ -372,6 +373,22 @@ function lazySlot(
   };
 }
 
+type ItemPart = NonNullable<ReturnType<typeof partOfItem>>;
+
+function trackPieceParts({
+  catalogParts,
+  trackCatalog,
+}: Pick<BundleIndex, "catalogParts" | "trackCatalog">): ReadonlyMap<string, ItemPart> {
+  const laidColor = new Map(catalogParts.map((part) => [part.id, part.displayColor?.ldraw]));
+  return new Map(
+    trackCatalog.pieces.flatMap((piece) => {
+      const ldrawColor = laidColor.get(piece.part);
+      if (ldrawColor === undefined) return [];
+      return [[`${TRACK_PIECE_PREFIX}${piece.id}`, { partId: piece.part, ldrawColor }]];
+    }),
+  );
+}
+
 @injectable()
 export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly listeners = new Set<() => void>();
@@ -390,6 +407,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   };
   private slots: CatalogSlot[] = [];
   private movedRefs: ReadonlyMap<string, string> = new Map();
+  private trackPieceParts: ReadonlyMap<string, ItemPart> = new Map();
   private studBoxes: ReadonlyArray<Float64Array> = [];
   private studMeshes: ReadonlyArray<PartMesh> = [];
   private trainRefIds: ReadonlyArray<number> = [];
@@ -434,6 +452,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     ]);
     const palette = new MergedParts(shapes.map(undrawnPart));
     this.palette = palette;
+    this.trackPieceParts = trackPieceParts(index);
     this.studBoxes = studPrimitiveBoxes(studPrimitives);
     this.studMeshes = studPrimitiveMeshes(studPrimitives);
     this.meshes = new PartMeshStream(this.loader, this.backend, palette, index.lod, (progress) => {
@@ -667,7 +686,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   }
 
   private async partThumbnail(itemId: string): Promise<ItemThumbnail | null> {
-    const item = partOfItem(itemId);
+    const item = partOfItem(itemId) ?? this.trackPieceParts.get(itemId) ?? null;
     const palette = this.requirePalette();
     const partIndex = item ? palette.indexOf(item.partId) : -1;
     const part = palette.parts[partIndex];
