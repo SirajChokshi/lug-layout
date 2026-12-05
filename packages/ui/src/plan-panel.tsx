@@ -960,6 +960,8 @@ function VenueEditors({
   );
 }
 
+export const PLAN_RULES_ID = "plan-rules";
+
 type PlanItem = NonNullable<PlanIssue["item"]>;
 
 function itemSelector({ list, id }: PlanItem): string {
@@ -984,7 +986,7 @@ function focusItem(from: HTMLElement, item: PlanItem): void {
   attempt();
 }
 
-type ShowPlacements = (placements: PlanIssue["placements"]) => void;
+export type ShowPlacements = (placements: PlanIssue["placements"]) => void;
 type IssueGroup = NonNullable<PlanIssue["group"]>;
 
 type IssueEntry =
@@ -1167,7 +1169,7 @@ function coversExactly(selected: ReadonlySet<string>, placements: ReadonlyArray<
   );
 }
 
-function IssueRows({
+export function IssueRows({
   issues,
   selected,
   currentRow,
@@ -1441,7 +1443,7 @@ function PlanChecks({
     if (selection) camera.focus(boxInContext(selection.box));
   };
   return (
-    <section className="plan-section" aria-label="Plan issues" ref={section}>
+    <section className="plan-section" aria-label="Plan issues" id={PLAN_RULES_ID} ref={section}>
       <h3>
         Plan rules:{" "}
         <span
@@ -1770,8 +1772,11 @@ export function PlanPanel({
               disabled={!ready || plans.placementCount() === 0}
               onClick={() => editor.checkLayout()}
             >
-              Table under layout
+              Check this layout
             </button>
+            <p className="plan-note">
+              Draws a table under everything you've laid and checks it against the plan rules.
+            </p>
             <DrawTablesButton editor={editor} drawing={drawing} label="Draw a table (B)" />
             <TableLibrary editor={editor} plans={plans} planId={null} armedType={armedType} />
           </PlanEdits>

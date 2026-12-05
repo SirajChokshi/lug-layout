@@ -55,7 +55,8 @@ import { PalettePanel } from "./palette-panel.tsx";
 import { PlacementChip } from "./placement-chip.tsx";
 import { NotePanel } from "./note-panel.tsx";
 import { NoteTexts } from "./note-texts.tsx";
-import { PlanPanel } from "./plan-panel.tsx";
+import { LayoutChecks } from "./layout-checks.tsx";
+import { PLAN_RULES_ID, PlanPanel } from "./plan-panel.tsx";
 import { RoadsPanel } from "./roads-panel.tsx";
 import { PlanScaleBar } from "./plan-scale-bar.tsx";
 import { SceneLabels } from "./scene-labels.tsx";
@@ -283,6 +284,21 @@ export function EditorApp({
     },
     [editor, camera, play],
   );
+  const showPlan = useCallback(
+    (planId: string) => {
+      plans.activatePlan(planId);
+      chooseMode("plan");
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          const rules = document.getElementById(PLAN_RULES_ID);
+          const panel = rules?.closest("details");
+          if (panel) panel.open = true;
+          rules?.scrollIntoView({ block: "start" });
+        }),
+      );
+    },
+    [plans, chooseMode],
+  );
   const layout = useEditorLayout();
   const narrow = layout === "narrow";
   const [drawer, setDrawer] = useState<Drawer | null>(null);
@@ -467,6 +483,17 @@ export function EditorApp({
             onEditorAction={runAction}
           />
           <RoadsPanel editor={editor} camera={camera} snapshot={snapshot} />
+        </ShellSection>
+        <ShellSection mode={mode} modes={EDITING}>
+          <LayoutChecks
+            editor={editor}
+            camera={camera}
+            plans={plans}
+            ready={snapshot.status === "ready"}
+            readOnly={snapshot.readOnly}
+            compact={layout !== "wide"}
+            onShowPlan={showPlan}
+          />
         </ShellSection>
         <ShellSection mode={mode} modes={IN_3D}>
           <Minimap editor={editor} camera={camera} plans={plans} snapshot={snapshot} />

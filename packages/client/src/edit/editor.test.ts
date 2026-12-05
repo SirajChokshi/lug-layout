@@ -198,7 +198,13 @@ import {
   wholeLibraryImporter,
 } from "../import/in-thread-importer.test-support.ts";
 import { InThreadSim } from "../sim/in-thread-sim.test-support.ts";
-import { LAYOUT_PROTOCOL, TRACK_SEGMENT, WRITE_ADD, type PlanDelta } from "@brr/domain";
+import {
+  LAYOUT_PROTOCOL,
+  TRACK_SEGMENT,
+  WRITE_ADD,
+  type PlanDelta,
+  type PlanIssue,
+} from "@brr/domain";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import type { BomScope } from "../bom/bom-service.ts";
 import type { ShoppingGroup } from "../bom/shopping-list.ts";
@@ -17443,6 +17449,68 @@ async function myYardWithDeadEndSidings(): Promise<Uint8Array> {
       .replaceAll("Oval Passing Siding 9V", "My yard with dead-end sidings"),
   );
 }
+
+function openEndRows(issues: ReadonlyArray<PlanIssue>): ReadonlyArray<ReadonlyArray<string>> {
+  return issues
+    .filter((issue) => issue.rule === "trackOpenEnd")
+    .map((issue) => [issue.severity, issue.message.replace(/ at \(-?\d+ mm, -?\d+ mm\)/u, "")])
+    .toSorted();
+}
+
+it("lists a user's own yard's dead ends and a laid run's open ends as warnings while they stand outside any plan, and as the plan's own rows once a table is drawn under them", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+  );
+  await editor.importModelFile({
+    name: "my-yard-with-dead-end-sidings.ldr",
+    bytes: await myYardWithDeadEndSidings(),
+  });
+  await placer(editor, backend)(editor.snapshot().modelImport?.item ?? "", 0, 0);
+  boxSelect(editor, backend, [-6400, -6400], [6400, 6400]);
+  const box = editor.snapshot().selection?.box;
+  if (!box) throw new Error("the yard wasn't placed");
+  const middle = [nearestStud((box.minX + box.maxX) / 2), nearestStud((box.minZ + box.maxZ) / 2)];
+  trackDrawer(editor, backend)(
+    [(middle[0] ?? 0) - 320, middle[1] ?? 0],
+    [(middle[0] ?? 0) + 320, middle[1] ?? 0],
+  );
+  editor.chooseItem(null);
+  await supportChecked(editor);
+  const plans = container.get(PLAN_SERVICE);
+  const outside = openEndRows(plans.sandboxIssues());
+  const { planId } = plans.drawTable({
+    minX: Math.floor(box.minX / STUD_LDU) * STUD_LDU,
+    minZ: Math.floor(box.minZ / STUD_LDU) * STUD_LDU,
+    maxX: Math.ceil(box.maxX / STUD_LDU) * STUD_LDU,
+    maxZ: Math.ceil(box.maxZ / STUD_LDU) * STUD_LDU,
+  });
+
+  expect({
+    outside,
+    outsideAfter: openEndRows(plans.sandboxIssues()),
+    inPlan: openEndRows(plans.issues(planId)),
+  }).toEqual({
+    outside: [
+      ["warning", "Dead-end siding on my-yard-with-dead-end-sidings.ldr at stud 0, 0"],
+      ["warning", "Dead-end siding on my-yard-with-dead-end-sidings.ldr at stud 0, 0"],
+      ["warning", "Open end on Train Track 9V Straight #1"],
+      ["warning", "Open end on Train Track 9V Straight #2"],
+    ],
+    outsideAfter: [],
+    inPlan: [
+      ["error", "Open end on Train Track 9V Straight #1"],
+      ["error", "Open end on Train Track 9V Straight #2"],
+      ["warning", "Dead-end siding on my-yard-with-dead-end-sidings.ldr at stud 0, 0"],
+      ["warning", "Dead-end siding on my-yard-with-dead-end-sidings.ldr at stud 0, 0"],
+    ],
+  });
+}, 120_000);
 
 it("counts a plan's errors and warnings on its sheet as the plan panel does, with a user's own yard whose sidings end in dead ends and a run drawn with open ends", async () => {
   const { editor, backend, container } = await startEditor(

@@ -499,6 +499,7 @@ footer {
 }
 
 .plan-glance,
+.checks-glance,
 .road-joins-summary,
 .minimap-legend {
   min-width: 0;
@@ -800,7 +801,8 @@ footer {
   color: var(--text-secondary);
 }
 
-.plan-glance {
+.plan-glance,
+.checks-glance {
   margin-left: auto;
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
@@ -993,6 +995,30 @@ footer {
 
 .plan-not-made {
   margin: 0 0 var(--space-2);
+}
+
+.layout-checks-plans {
+  margin: 0 0 var(--space-2);
+  padding: 0;
+  list-style: none;
+}
+
+.layout-checks-plans li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: var(--space-1);
+}
+
+.layout-checks-start p,
+.layout-checks-outside p {
+  margin: var(--space-1) 0 var(--space-2);
+}
+
+.layout-checks-outside > summary {
+  cursor: pointer;
 }
 
 .plan-not-made > summary {

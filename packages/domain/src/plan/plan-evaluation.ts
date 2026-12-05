@@ -52,6 +52,7 @@ import {
   tallySeamMeetings,
   type SeamTally,
 } from "./seam-meetings.ts";
+import { LAYOUT_RULES, SANDBOX_REGION, WORLD_ORIGIN_REGION } from "./sandbox-region.ts";
 import { trackIssue, TrackIssueRows } from "./track-issue-rows.ts";
 import {
   pointInRoom,
@@ -78,6 +79,22 @@ export interface PlanContents {
 }
 
 const BOM_SUMS = 2;
+const SANDBOX = regionContext(SANDBOX_REGION);
+const NO_ISSUES: ReadonlyArray<PlanIssue> = [];
+
+function asWarning(issue: PlanIssue): PlanIssue {
+  return issue.severity === "warning" ? issue : { ...issue, severity: "warning" };
+}
+
+function sandboxFlagged(rows: PlanRows, row: number): boolean {
+  const at = row * FACT_STRIDE;
+  return (
+    rows.unsupported[row] !== HELD ||
+    (rows.clearanceNeed[row] ?? 0) > 0 ||
+    (rows.facts[at + FACT_OVERLAP_SEGMENT] ?? -1) >= 0 ||
+    (rows.facts[at + FACT_ROAD_MISMATCHED] ?? 0) > 0
+  );
+}
 const NO_RUN = -1;
 const NO_RUNS = new Int32Array(0);
 const NO_SOURCES: ReadonlySet<number> = new Set();
@@ -435,6 +452,8 @@ export class PlanEvaluation {
   private readonly soleRuns = new WeakMap<TrackOutline, ReadonlyArray<TrackOutline>>();
   private rowWrites = new Uint32Array(0);
   private connections: ConnectionCheck | null = null;
+  private sandbox: ReadonlyArray<PlanIssue> = NO_ISSUES;
+  private sandboxAt = -1;
   private unloaded: ReadonlyArray<UnloadedPoint> = [];
 
   constructor() {
@@ -531,6 +550,25 @@ export class PlanEvaluation {
     this.unloaded = points;
     for (const state of this.regions) state.issueVersion++;
     this.version++;
+  }
+
+  sandboxIssues(): ReadonlyArray<PlanIssue> {
+    if (this.sandboxAt === this.version) return this.sandbox;
+    const rows = this.rows;
+    const found: PlanIssue[] = [];
+    for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
+      if (rows.boxState[row] === BOX_PLAN_UNREADABLE || (this.regionsIn[row] ?? 0) > 0) continue;
+      if (!sandboxFlagged(rows, row)) continue;
+      placementIssues(SANDBOX, placementOf(rows, row, null, null), found);
+    }
+    const track = this.trackIssues;
+    for (let i = 0; i < track.count; i++) {
+      if (!this.trackIssueInRegions(i)) found.push(trackIssue(WORLD_ORIGIN_REGION, track, i));
+    }
+    const kept = found.filter((issue) => LAYOUT_RULES.has(issue.rule)).map(asWarning);
+    this.sandbox = kept.length === 0 ? NO_ISSUES : kept;
+    this.sandboxAt = this.version;
+    return this.sandbox;
   }
 
   private readonly runOf: RunOf = (row) => {
