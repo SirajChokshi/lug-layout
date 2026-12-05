@@ -27,6 +27,7 @@ const ORBIT_STEPS = 360;
 const WARM_CALLS = 40_000;
 const WARM_WINDOWS = 16;
 const SESSION: SessionWindows = { windowCalls: 1_000, budgetMs: 60_000, confirmCalls: 60_000 };
+const FRAME_WINDOWS_TIMEOUT_MS = 2_000;
 const CLOCK_READ_BYTES = 16;
 const BOXING_CLOCK_STEP_MS = 1 / 16;
 const BOXING_CLOCK_ORIGIN_MS = 1000 + BOXING_CLOCK_STEP_MS / 2;
@@ -183,21 +184,30 @@ it.each<Zoom>(["zooming every frame", "at a fixed zoom"])(
       everyWindowReading(windows.length, NOTHING_ALLOCATED),
     );
   },
+  FRAME_WINDOWS_TIMEOUT_MS,
 );
 
-it("orbits the 3D view with shadows off, its eye at fractional LDU inside the render origin's chunk, without allocating a byte, young or old, in any window of frames until the reading is confirmed, even when V8 inlines nothing", () => {
-  const windows = windowsUntilConfirmed(orbitFrames(INSIDE_THE_ORIGIN_CHUNK));
+it(
+  "orbits the 3D view with shadows off, its eye at fractional LDU inside the render origin's chunk, without allocating a byte, young or old, in any window of frames until the reading is confirmed, even when V8 inlines nothing",
+  () => {
+    const windows = windowsUntilConfirmed(orbitFrames(INSIDE_THE_ORIGIN_CHUNK));
 
-  expect(everyWindowAndConfirmation(windows)).toEqual(
-    everyWindowReading(windows.length, NOTHING_ALLOCATED),
-  );
-});
+    expect(everyWindowAndConfirmation(windows)).toEqual(
+      everyWindowReading(windows.length, NOTHING_ALLOCATED),
+    );
+  },
+  FRAME_WINDOWS_TIMEOUT_MS,
+);
 
-it("orbits the 3D view with shadows off, its eye outside the render origin's chunk, building only the 16 B of each frame's one clock read stamping the eye's move (performance.now()'s double return, boxed with inlining off), in every window until the reading is confirmed", () => {
-  useBoxingClock();
-  const windows = windowsUntilConfirmed(orbitFrames(OUTSIDE_THE_ORIGIN_CHUNK));
+it(
+  "orbits the 3D view with shadows off, its eye outside the render origin's chunk, building only the 16 B of each frame's one clock read stamping the eye's move (performance.now()'s double return, boxed with inlining off), in every window until the reading is confirmed",
+  () => {
+    useBoxingClock();
+    const windows = windowsUntilConfirmed(orbitFrames(OUTSIDE_THE_ORIGIN_CHUNK));
 
-  expect(everyWindowAndConfirmation(windows)).toEqual(
-    everyWindowReading(windows.length, ONE_CLOCK_READ_A_FRAME),
-  );
-});
+    expect(everyWindowAndConfirmation(windows)).toEqual(
+      everyWindowReading(windows.length, ONE_CLOCK_READ_A_FRAME),
+    );
+  },
+  FRAME_WINDOWS_TIMEOUT_MS,
+);
