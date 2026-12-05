@@ -1,8 +1,5 @@
-pub const SIXTEENTHS_PER_LDU: i32 = 16;
-pub const STUD_LDU: i32 = 20;
-pub const PLATE_LDU: i32 = 8;
-pub const BRICK_LDU: i32 = 24;
-pub const CHUNK_LDU: i32 = 640;
+pub use brick_math::units::{BRICK_LDU, CHUNK_LDU, PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU};
+
 pub const STUD_SIXTEENTHS: i32 = STUD_LDU * SIXTEENTHS_PER_LDU;
 pub const PLATE_SIXTEENTHS: i32 = PLATE_LDU * SIXTEENTHS_PER_LDU;
 
