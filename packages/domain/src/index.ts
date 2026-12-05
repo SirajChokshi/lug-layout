@@ -185,6 +185,7 @@ export {
   type CoincidentEndsIssue,
   type TrackGraphIssue,
 } from "./track/track-graph.ts";
+export { trackRuns } from "./track/track-runs.ts";
 export { pieceEnds, type PieceEnds, type PiecePlacement } from "./track/piece-ends.ts";
 export { TrackPaths } from "./track/track-paths.ts";
 export {
@@ -449,6 +450,8 @@ export {
   placedOutlineInto,
   poseLdu,
   rotateOutline,
+  rotateOutlineInto,
+  rotateOutlineOffsetInto,
   studlessTopBlocker,
   studlessTopOf,
   type PlacementFrame,
@@ -480,8 +483,10 @@ export {
   type BomLine,
   type PartSink,
 } from "./bom/bom-counter.ts";
+export { ChunkQueryCache } from "./chunk-query-cache.ts";
 export {
   countPlacements,
+  PlacedCounts,
   regionHolds,
   type PlacementContents,
   type PlacementRegion,
@@ -492,6 +497,7 @@ export {
   resolveLines,
   toCatalog,
   type CatalogBom,
+  type StickerFold,
   type CatalogLine,
   type CatalogSystem,
   type ColorCrosswalkEntry,
@@ -517,6 +523,7 @@ export {
   plainBomCsv,
   rebrickableCsv,
   type UncountedItem,
+  type UncountedWhy,
 } from "./bom/export-formats.ts";
 export {
   ownVsBuy,
