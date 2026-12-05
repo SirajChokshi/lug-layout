@@ -142,6 +142,7 @@ import {
   runCommand,
   runEditorAction,
   type CommandId,
+  type ShowcaseCommandId,
 } from "../commands/editor-commands.ts";
 import { toolHints } from "../commands/tool-hints.ts";
 import { modelImportText, replaceOfferText } from "./notices.ts";
@@ -180,6 +181,7 @@ import {
   RAIL_YARD,
   RUNNING_GEAR,
   RUNNING_GEAR_OVERRIDES,
+  SHOWCASE,
   SIM_CLIENT,
   SMART_TRACK_STORE,
   SNAP_SHAPES,
@@ -4372,6 +4374,46 @@ it("says why a key does nothing: PageUp on a placed model, O outside Draw track,
       detail: "leave the showcase view first (Esc)",
     },
     run: { status: "refused", headline: "Run Play", detail: "no track is laid" },
+  });
+}, 120_000);
+
+it("drops the refusals made in the showcase view from the outcome line when Esc leaves the view, and keeps them in the outcome history", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const outcomes = container.get(OUTCOMES);
+  const showcase = container.get(SHOWCASE);
+  const play = container.get(TRAIN_PLAY);
+  const camera = container.get(EDITOR_CAMERA);
+  const hotbar = container.get(HOTBAR);
+  const run = (id: ShowcaseCommandId) => showcase.setOn(id === "toggle-showcase");
+  const press = (key: string) => {
+    const on = showcase.snapshot().on;
+    const input = { key, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false };
+    const match = commandForKey(input, false, (id) =>
+      commandEnabled(id, editor.snapshot(), play.snapshot(), on),
+    );
+    if (match)
+      runCommand({ editor, camera, play, hotbar, outcomes, showcase: { on, run } }, match, 0);
+  };
+  await placer(editor, backend)(BASEPLATE, 0, 0);
+  editor.chooseItem(null);
+  selectAt(editor, backend, 0, 0);
+  press("h");
+  press("Delete");
+  const shownInShowcase = outcomes.shown().at(-1)?.text.detail ?? null;
+  press("Escape");
+
+  expect({
+    showcase: showcase.snapshot().on,
+    placed: posesOf(editor).length,
+    shownInShowcase,
+    shownAfterLeaving: outcomes.shown(),
+    kept: outcomes.latest()?.outcome.reasons.map(({ code }) => code),
+  }).toEqual({
+    showcase: false,
+    placed: 1,
+    shownInShowcase: "leave the showcase view first (Esc)",
+    shownAfterLeaving: [],
+    kept: ["lug:showcasing"],
   });
 }, 120_000);
 

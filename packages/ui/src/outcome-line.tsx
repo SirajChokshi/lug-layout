@@ -4,15 +4,16 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 export const OUTCOME_SHOWN_MS = 8000;
 const RESERVED_ROW = "\u00a0";
 
-export function useLatestOutcome(outcomes: IOutcomes): ReportedOutcome | null {
-  return useSyncExternalStore(
+export function useShownOutcome(outcomes: IOutcomes): ReportedOutcome | null {
+  const shown = useSyncExternalStore(
     (listener) => outcomes.subscribe(listener),
-    () => outcomes.latest(),
+    () => outcomes.shown(),
   );
+  return shown.at(-1) ?? null;
 }
 
 export function OutcomeLine({ outcomes }: { readonly outcomes: IOutcomes }) {
-  const latest = useLatestOutcome(outcomes);
+  const latest = useShownOutcome(outcomes);
   const [expired, setExpired] = useState(0);
   useEffect(() => {
     if (latest === null) return undefined;
