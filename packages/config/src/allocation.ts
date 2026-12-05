@@ -22,6 +22,12 @@ export const INLINED_PROJECT_MARKER = "BRR_ALLOCATION_INLINING";
 const NO_READINGS: ReadonlyArray<string> = [];
 const REPORTED_READINGS = 64;
 const NO_OVERHEAD = { young: 0, old: 0 };
+const HEAP_BYTES_PER_COMPILED_BYTE = 4;
+const MEASURED_SPACES: ReadonlyArray<string> = [
+  ...YOUNG_SPACES,
+  ...OLD_SPACES,
+  ...COMPILED_CODE_SPACES,
+];
 
 export type Inlining = "off" | "on";
 
@@ -82,6 +88,7 @@ interface SpaceBytes extends Generations {
 
 interface WindowReading extends HeapAllocation {
   readonly compiled: boolean;
+  readonly codeBytes: number;
 }
 
 interface Budget {
@@ -143,6 +150,7 @@ function bracketStart(): () => WindowReading {
       old: old + after.old - segmentStart.old,
       collections: statistics.length,
       compiled: code + after.code - segmentStart.code > 0,
+      codeBytes: code + after.code - segmentStart.code,
     };
   };
 }
@@ -232,6 +240,16 @@ function runsOutsideVitest(): boolean {
   return process.env["VITEST"] === undefined;
 }
 
+function requireHeapSpaces(): void {
+  const present = new Set(getHeapSpaceStatistics().map((space) => space.space_name));
+  const missing = MEASURED_SPACES.filter((name) => !present.has(name));
+  if (missing.length > 0) {
+    throw new Error(
+      `this V8 has no heap space named ${missing.join(" or ")}, so its bytes would read as 0`,
+    );
+  }
+}
+
 function requireMeasuringFlags(inlining: Inlining): void {
   if (!globalThis.gc) throw new Error("run the allocation tests with --expose-gc");
   const present = INLINING_OFF.filter((flag) => process.execArgv.includes(flag));
@@ -300,7 +318,11 @@ function measuredWindow(window: Window, calls: number, overhead: Generations): H
 function measuredReading(window: Window, calls: number, overhead: Generations): WindowReading {
   minorCollection();
   const reading = allocatedBy(window, calls);
-  return { ...beyondOverhead(reading, overhead), compiled: reading.compiled };
+  return {
+    ...beyondOverhead(reading, overhead),
+    compiled: reading.compiled,
+    codeBytes: reading.codeBytes,
+  };
 }
 
 function describeReading(reading: WindowReading): string {
@@ -375,8 +397,10 @@ function allocationBetweenNothing(
   after: HeapAllocation,
 ): boolean {
   const settledAtZero = before.young === 0 && before.old === 0;
-  const neitherCollectedNorCompiled = spike.collections === 0 && !spike.compiled;
-  return settledAtZero && neitherCollectedNorCompiled && sameQuietWindow(before, after);
+  const compileExplainsIt =
+    spike.compiled && spike.young + spike.old <= HEAP_BYTES_PER_COMPILED_BYTE * spike.codeBytes;
+  const unexplained = spike.collections === 0 && !compileExplainsIt;
+  return settledAtZero && unexplained && sameQuietWindow(before, after);
 }
 
 function settleAndConfirm(
@@ -393,7 +417,7 @@ function settleAndConfirm(
     const settled = settledReading(window, calls, overhead, readings);
     if (broken && spike && allocationBetweenNothing(broken, spike, settled)) {
       throw new Error(
-        `a window of ${calls} calls with no collection and no compiled code in it broke a settled reading of 0 bytes that then came back, which is an allocation, not a change or a tier-up; ${windowBytes(readings)}`,
+        `a window of ${calls} calls with no collection, and no compile that accounts for its bytes, broke a settled reading of 0 bytes that then came back, which is an allocation, not a change or a tier-up; ${windowBytes(readings)}`,
       );
     }
     const differing = firstDiffering(window, calls, overhead, settled, confirmWindows, readings);
@@ -417,6 +441,7 @@ export function allocationWindows(
   }: AllocationWindows,
 ): ReadonlyArray<HeapAllocation> {
   requireMeasuringFlags(inlining);
+  requireHeapSpaces();
   requireWarmCalls(windowCalls, warmWindows);
   const window = warmedWindow(run, windowCalls, warmWindows, null);
   const overhead = probeOverhead(OVERHEAD_PROBE_WINDOWS, null, EMPTY_WINDOWS);
@@ -436,6 +461,7 @@ export function measureSteady(
   }: SteadyWindows,
 ): PerCallAllocation {
   requireMeasuringFlags(inlining);
+  requireHeapSpaces();
   requireWarmCalls(windowCalls, warmWindows);
   const budget = budgetFor("measureSteady", budgetMs);
   const window = warmedWindow(run, windowCalls, warmWindows, budget);
@@ -483,6 +509,7 @@ export function allocationSession(
   { windowCalls, budgetMs, confirmCalls = DEFAULT_CONFIRM_CALLS, inlining = "off" }: SessionWindows,
 ): AllocationSession {
   requireMeasuringFlags(inlining);
+  requireHeapSpaces();
   const budget = budgetFor("allocationSession", budgetMs);
   let calls = 0;
   let windows = 0;
