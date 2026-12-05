@@ -4,7 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import type { OmrErratum, PaletteModel } from "@brr/schema/bundle";
-import { restoreFiles, verifyConnectivity, verifyOmrErrata } from "./fetch-ldraw.ts";
+import {
+  restoreFiles,
+  unpinnedUserFileReferences,
+  verifyConnectivity,
+  verifyOmrErrata,
+} from "./fetch-ldraw.ts";
 import { DOWNLOAD_RETRY, type RetryingFetch } from "./fetch-retry.ts";
 
 const SOURCE = {
@@ -115,6 +120,46 @@ function serving(answers: Readonly<Record<string, ReadonlyArray<number | string>
   };
   return { network, requested, sleeps };
 }
+
+describe("unpinnedUserFileReferences", () => {
+  it("names each library part a user's own file uses that the lock pins in neither parts/ nor p/, including parts inside the file's own embedded part, and never a part the file defines itself", () => {
+    const booth = [
+      "0 FILE my-booth.mpd",
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 16 0 -24 0 1 0 0 0 1 0 0 0 1 my-chimney.dat",
+      "1 15 40 -24 40 1 0 0 0 1 0 0 0 1 003672a.dat",
+      "0 NOFILE",
+      "0 FILE my-chimney.dat",
+      "0 !LDRAW_ORG Unofficial_Part",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 S\\3005s01.dat",
+      "0 NOFILE",
+    ].join("\n");
+    const sign = [
+      "1 15 0 0 0 1 0 0 0 1 0 0 0 1 2431.dat",
+      "1 15 0 -8 0 1 0 0 0 1 0 0 0 1 stud.dat",
+    ].join("\n");
+    const lock = {
+      source: SOURCE,
+      files: {
+        "parts/3001.dat": sha256("3001"),
+        "parts/2431.dat": sha256("2431"),
+        "parts/s/3005s01.dat": sha256("3005s01"),
+        "p/stud.dat": sha256("stud"),
+      },
+    };
+
+    expect(
+      unpinnedUserFileReferences(lock, [
+        { path: "user-files/my-booth.mpd", source: booth },
+        { path: "user-files/my-sign.ldr", source: sign },
+      ]),
+    ).toEqual([
+      "user-files/my-booth.mpd references 003672a.dat, which ldraw.lock.json doesn't pin; run fetch-ldraw",
+      "user-files/my-booth.mpd references 3005.dat, which ldraw.lock.json doesn't pin; run fetch-ldraw",
+    ]);
+  });
+});
 
 describe("restoreFiles", () => {
   const restored: string[] = [];

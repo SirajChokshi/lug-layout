@@ -7,6 +7,7 @@ import {
   type PartBundle,
   type PartAsset,
   type PartConnectors,
+  type PartMesh,
   type PartModel,
   type PartShapeAsset,
   type PartShapeRecord,
@@ -33,7 +34,7 @@ import type {
   StudioReport,
 } from "@brr/import";
 import { STUD_LDU } from "@brr/math";
-import { SCENE_BACKEND, type ChunkInstances, type ISceneBackend, type WorldBox } from "@brr/render";
+import { SCENE_BACKEND, type ISceneBackend } from "@brr/render";
 import {
   isCustomPartId,
   recordedIdentification,
@@ -91,6 +92,7 @@ import { modelLabel, withoutYear } from "./model-label.ts";
 import { OMR_SETS_LOD, omrModelLabel, pinnedOmrModel } from "./omr-set-index.ts";
 import { RequestOrder } from "./request-order.ts";
 import { withRecordedErrata, type RecordedCorrections } from "./recorded-corrections.ts";
+import { itemThumbnail, studPrimitiveMeshes, type ItemThumbnail } from "./thumbnail-scene.ts";
 import { thumbnailUrls } from "./thumbnail-urls.ts";
 
 export interface CatalogColorView {
@@ -128,11 +130,6 @@ export interface CatalogItemView {
 export interface SkippedCatalogModel {
   readonly item: CatalogItemView;
   readonly reason: string;
-}
-
-export interface CatalogItemModel {
-  readonly model: ChunkInstances;
-  readonly box: WorldBox;
 }
 
 export interface StartedCatalog {
@@ -222,7 +219,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   resolveRef(ref: string, color: number): PlacementTarget | null;
   movedRef(ref: string): string | null;
   load(refId: number): Promise<Placeable>;
-  itemModel(itemId: string): Promise<CatalogItemModel | null>;
+  itemThumbnail(itemId: string): Promise<ItemThumbnail | null>;
   warmImports(): void;
   prepareImport(file: ImportedFile): void;
   addImported(file: LibraryImport): Promise<ImportOutcome>;
@@ -369,10 +366,6 @@ export function colorOf(colors: ReadonlyArray<BundleColor>, code: number): Bundl
   return color;
 }
 
-function worldBox(min: Vec3, max: Vec3): WorldBox {
-  return { minX: min[0], minY: min[1], minZ: min[2], maxX: max[0], maxY: max[1], maxZ: max[2] };
-}
-
 function footprintArea(part: PartShapeAsset): number {
   return (part.boundsMax[0] - part.boundsMin[0]) * (part.boundsMax[2] - part.boundsMin[2]);
 }
@@ -491,6 +484,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private slots: CatalogSlot[] = [];
   private movedRefs: ReadonlyMap<string, string> = new Map();
   private studBoxes: ReadonlyArray<Float64Array> = [];
+  private studMeshes: ReadonlyArray<PartMesh> = [];
   private trainRefIds: ReadonlyArray<number> = [];
   private placeablesByRefId: Array<Placeable | null> = [];
   private readonly loads = new Map<number, Promise<Placeable>>();
@@ -539,6 +533,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const palette = new MergedParts(shapes.map(undrawnPart));
     this.palette = palette;
     this.studBoxes = studPrimitiveBoxes(studPrimitives);
+    this.studMeshes = studPrimitiveMeshes(studPrimitives);
     this.meshes = new PartMeshStream(this.loader, this.backend, palette, index.lod, (progress) => {
       this.progress = { ...progress, farModelMeshes: this.progress.farModelMeshes };
       this.notify();
@@ -760,19 +755,22 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.backend.setColors(colors.toPaletteColors());
   }
 
-  async itemModel(itemId: string): Promise<CatalogItemModel | null> {
+  async itemThumbnail(itemId: string): Promise<ItemThumbnail | null> {
     const refId = this.itemRefId(itemId);
-    if (refId === null) return this.partModel(itemId);
+    if (refId === null) return this.partThumbnail(itemId);
     const placeable = await this.load(refId).catch(() => null);
     if (!placeable) return null;
     await this.meshes?.whenLoaded(new Set(placeable.parts.partIndex));
-    return {
-      model: { ...placeable.parts, studs: placeable.studs },
-      box: worldBox(placeable.box.min, placeable.box.max),
-    };
+    return itemThumbnail(
+      { ...placeable.parts, studs: placeable.studs },
+      this.requirePalette().parts,
+      this.studMeshes,
+      this.colors(),
+      placeable.box,
+    );
   }
 
-  private async partModel(itemId: string): Promise<CatalogItemModel | null> {
+  private async partThumbnail(itemId: string): Promise<ItemThumbnail | null> {
     const item = partOfItem(itemId);
     const palette = this.requirePalette();
     const partIndex = item ? palette.indexOf(item.partId) : -1;
@@ -788,10 +786,13 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       colorIndex: Uint16Array.of(colors.indexOfCode(item.ldrawColor)),
       matrices: IDENTITY_MATRIX,
     };
-    return {
-      model: withStuds(instance, palette.parts, colors),
-      box: worldBox(part.boundsMin, part.boundsMax),
-    };
+    return itemThumbnail(
+      withStuds(instance, palette.parts, colors),
+      palette.parts,
+      this.studMeshes,
+      colors,
+      { min: part.boundsMin, max: part.boundsMax },
+    );
   }
 
   private async importedResult(

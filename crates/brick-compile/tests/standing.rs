@@ -11,12 +11,15 @@ use brick_compile::connect::{
 };
 use brick_compile::cover::CoverShard;
 use brick_compile::flatten::Flattener;
-use brick_compile::lattice::{LatticeError, LatticeReceptor, ModelLattice, STUD_LDU};
+use brick_compile::lattice::{LatticeError, LatticeReceptor, ModelLattice};
 use brick_compile::model::{bake_model, bake_model_with, BakeOptions};
 use brick_compile::seat::Seating;
 use brick_compile::table::{table_footing, TableFooting};
 use brick_compile::{Library, Lod};
 use brick_math::exact::Exact;
+use brick_math::units;
+
+const STUD_LDU: f64 = units::STUD_LDU as f64;
 
 struct Pinned(HashMap<String, String>);
 

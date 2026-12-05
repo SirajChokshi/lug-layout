@@ -82,7 +82,8 @@ footer {
   --left-column: 272px;
   --side-column: 320px;
   --chrome-top: calc(var(--menubar-height) + var(--toolstrip-height));
-  --footer-clearance: calc(var(--statusbar-height) + var(--panel-gap));
+  --statusbar-reach: var(--statusbar-height);
+  --footer-clearance: calc(var(--statusbar-reach) + var(--panel-gap));
   --library-reach: var(--left-column);
   --centre-left: calc(var(--library-reach) + var(--panel-gap));
   --centre-right: calc(var(--side-column) + var(--panel-gap));
@@ -96,6 +97,11 @@ footer {
 .editor[data-layout="compact"] {
   --left-column: 248px;
   --side-column: 296px;
+}
+
+.editor[data-layout="narrow"] {
+  --library-reach: 0px;
+  --side-column: 0px;
 }
 
 .editor:has(> .library:is([data-open="false"], [hidden])) {
@@ -132,6 +138,7 @@ footer {
 }
 
 .menubar-title {
+  min-width: 0;
   overflow: hidden;
   color: var(--text-secondary);
   text-overflow: ellipsis;
@@ -256,18 +263,17 @@ footer {
   }
 }
 
-.editor[data-layout="compact"] .tool-label,
-.editor[data-layout="compact"] .placement-mode-state {
+.editor:is([data-layout="compact"], [data-layout="narrow"]) .tool-label,
+.editor:is([data-layout="compact"], [data-layout="narrow"]) .placement-mode-state {
   display: none;
 }
 
 .editor-footer {
   bottom: 0;
-  height: var(--statusbar-height);
+  min-height: var(--statusbar-height);
   border-top: 1px solid var(--border-chrome);
   color: var(--text-secondary);
   font-size: var(--text-caption);
-  white-space: nowrap;
 }
 
 .status-legal {
@@ -372,11 +378,49 @@ footer {
   color: var(--status-warn);
 }
 
+.side-panel[hidden] {
+  display: none;
+}
+
+.editor[data-layout="narrow"] .side-panel {
+  left: 0;
+  bottom: var(--statusbar-reach);
+  width: auto;
+  max-width: none;
+  border-bottom: 0;
+  border-left: 0;
+}
+
+.editor[data-layout="narrow"][data-drawer] .tool-hud,
+.editor[data-layout="narrow"][data-drawer] .scale-bar,
+.editor[data-layout="narrow"][data-drawer] .canvas-key {
+  display: none;
+}
+
+.editor[data-layout="narrow"] .brand {
+  width: auto;
+}
+
+.drawer-toggles {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.drawer-toggles [aria-expanded="true"] .tool-tip {
+  display: none;
+}
+
+.drawer-toggle-side .icon {
+  transform: scaleX(-1);
+}
+
 .side-panel {
   position: fixed;
   top: var(--chrome-top);
   right: 0;
-  bottom: var(--statusbar-height);
+  bottom: var(--statusbar-reach);
   box-sizing: border-box;
   width: var(--side-column);
   display: flex;
@@ -1503,6 +1547,55 @@ button.plan-issue:hover {
   pointer-events: auto;
 }
 
+.editor[data-showcase="on"]
+  > :is(
+    .chrome,
+    .library,
+    .side-panel,
+    .tool-hud,
+    .canvas-key,
+    .placement-chip,
+    .toasts,
+    .scale-bar,
+    .scene-labels,
+    .switch-levers,
+    .note-texts
+  ) {
+  display: none;
+}
+
+.showcase-bar {
+  position: fixed;
+  top: var(--panel-gap);
+  right: var(--panel-gap);
+  z-index: var(--layer-menu);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--border-chrome);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel-solid);
+  box-shadow: var(--elevation-2);
+  font-size: var(--text-small);
+}
+
+.showcase-bar[hidden] {
+  display: none;
+}
+
+.showcase-bar button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.showcase-status {
+  margin: 0 var(--space-2);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
 .scene-labels,
 .switch-levers {
   position: fixed;
@@ -1545,6 +1638,10 @@ button.plan-issue:hover {
 
 .scene-label[data-kind="note"] .scene-label-pill {
   fill: var(--text-secondary);
+}
+
+.scene-label[data-kind="unloaded"] .scene-label-pill {
+  fill: var(--status-danger);
 }
 
 .note-texts {
@@ -1878,6 +1975,56 @@ footer a {
   text-align: center;
 }
 
+.track-brushes {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+}
+
+.track-brush {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--control-height-sm);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--surface-panel-solid);
+  text-align: left;
+}
+
+.track-brush[aria-checked="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.track-brush:disabled {
+  background: var(--surface-sunken);
+  color: var(--text-muted);
+}
+
+.track-brush-swatch {
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+}
+
+.track-brush:disabled .track-brush-swatch {
+  border-style: dashed;
+}
+
+.track-brush-name {
+  font-weight: var(--weight-medium);
+}
+
+.track-brush-meta {
+  color: var(--text-muted);
+  font-size: var(--text-caption);
+}
+
 .gear-panel select {
   width: 100%;
   margin-bottom: var(--space-3);
@@ -2013,6 +2160,19 @@ footer a {
   margin-bottom: var(--space-1);
 }
 
+.module-report dl > div[data-kind="offLattice"] {
+  display: block;
+}
+
+.module-report dl > div[data-kind="offLattice"] dd {
+  text-align: left;
+}
+
+.module-report dl > div[data-kind="offLattice"] details > div {
+  padding-left: var(--space-5);
+  font-variant-numeric: tabular-nums;
+}
+
 .module-report .custom-heading {
   color: var(--accent-ink);
 }
@@ -2088,6 +2248,26 @@ footer a {
   flex-shrink: 0;
 }
 
+.world-unloaded summary {
+  color: var(--status-danger);
+  font-weight: var(--weight-strong);
+}
+
+.world-unloaded ul {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.world-unloaded li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
 .world-status[data-save="failed"],
 .world-status[data-save="off"],
 .world-name-issue,
@@ -2153,6 +2333,12 @@ footer a {
   border-radius: var(--radius-sm);
   background: var(--status-warn-soft);
   color: var(--status-warn);
+}
+
+.world-not-kept {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
 }
 
 .world-list {
@@ -2313,6 +2499,12 @@ footer a {
 .bom ul {
   margin: var(--space-2) 0 0;
   padding-left: var(--space-7);
+}
+
+.bom-note {
+  margin: 0 0 var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--text-small);
 }
 
 .own-vs-buy h3,
