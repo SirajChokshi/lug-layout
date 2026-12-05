@@ -27,7 +27,7 @@ import type {
   StudioReport,
 } from "@brr/import";
 import { STUD_LDU } from "@brr/math";
-import { SCENE_BACKEND, type ISceneBackend } from "@brr/render";
+import { SCENE_BACKEND, type ChunkInstances, type ISceneBackend } from "@brr/render";
 import {
   isCustomPartId,
   type BundleColor,
@@ -60,7 +60,7 @@ import {
 } from "../inspect/rolling-diagnostics.ts";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import { playModel, type PlayModel } from "../play/play-models.ts";
-import { studPrimitiveBoxes } from "../running-gear/instance-boxes.ts";
+import { boxOfInstances, studPrimitiveBoxes } from "../running-gear/instance-boxes.ts";
 import { withStuds } from "../scene/stud-stream.ts";
 import { ColorTable, ldrawColors, type ModelCredit } from "../scene/viewer-scene.ts";
 import { MODEL_IMPORTER } from "../tokens.ts";
@@ -172,6 +172,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   movedRef(ref: string): string | null;
   load(refId: number): Promise<Placeable>;
   itemThumbnail(itemId: string): Promise<ItemThumbnail | null>;
+  instancesThumbnail(model: ChunkInstances): Promise<ItemThumbnail>;
   warmImports(): void;
   prepareImport(file: ImportedFile): void;
   addImported(file: LibraryImport): Promise<ImportOutcome>;
@@ -664,6 +665,18 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       this.studMeshes,
       this.colors(),
       placeable.box,
+    );
+  }
+
+  async instancesThumbnail(model: ChunkInstances): Promise<ItemThumbnail> {
+    const { parts } = this.requirePalette();
+    await this.meshes?.whenLoaded(new Set(model.partIndex.subarray(0, model.count)));
+    return itemThumbnail(
+      model,
+      parts,
+      this.studMeshes,
+      this.colors(),
+      boxOfInstances(model, parts),
     );
   }
 

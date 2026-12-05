@@ -9,7 +9,12 @@ import {
   zeta16ToStuds,
   type Pose16,
 } from "@brr/math";
-import { SCENE_BACKEND, type ISceneBackend, type TrackEndMarker } from "@brr/render";
+import {
+  SCENE_BACKEND,
+  type ChunkInstances,
+  type ISceneBackend,
+  type TrackEndMarker,
+} from "@brr/render";
 import { inject, injectable } from "inversify";
 import type {
   CatalogColorView,
@@ -244,6 +249,7 @@ export interface ITrackEditSession {
   view(): TrackEditView;
   chooseBrush(id: string): boolean;
   pick(id: string): boolean;
+  itemInstances(id: string): ChunkInstances | null;
   drop(): void;
   holding(): boolean;
   dragging(): boolean;
@@ -764,25 +770,14 @@ export class TrackEditSession implements ITrackEditSession {
   pick(id: string): boolean {
     const track = this.trackWorld.drawing();
     if (!track) return false;
-    const pieceIndex = this.trackPieceIndex(track, id);
-    const blueprint = blueprintOf(track, id);
+    const source = this.sourceOf(track, id);
     const tool = trackToolSystem(id);
-    if (tool === null && blueprint === null && pieceIndex === null) return false;
+    if (tool === null && source === null) return false;
     if (tool !== null) {
       if (!track.useTool(tool)) return false;
       const brush = track.activeBrush;
       if (brush !== null) this.chooseCategory(brush.key);
     }
-    const source: HeldSource | null = blueprint
-      ? {
-          kind: "blueprint",
-          ...blueprint,
-          size: BLUEPRINT_SIZES[blueprint.blueprint] ?? 0,
-          hand: 0,
-        }
-      : pieceIndex === null
-        ? null
-        : { kind: "piece", catalogIndex: pieceIndex };
     const arrangement = source === null ? null : this.arrangementOf(track, source);
     if (source !== null && arrangement === null) return false;
     track.cancelDrag();
@@ -1447,6 +1442,36 @@ export class TrackEditSession implements ITrackEditSession {
     if (!arrangement) return false;
     this.held = { ...held, source, arrangement, snap: null, blocked: null };
     return true;
+  }
+
+  itemInstances(id: string): ChunkInstances | null {
+    const track = this.trackWorld.drawing();
+    if (!track) return null;
+    const tool = trackToolSystem(id);
+    const source = this.sourceOf(track, id);
+    const pieces =
+      tool === null
+        ? ((source && this.arrangementOf(track, source)?.pieces) ?? [])
+        : track.toolPieces(tool);
+    if (pieces.length === 0) return null;
+    return track.arrangedInstances(
+      pieces,
+      tool ?? (source?.kind === "blueprint" ? source.system : null),
+    );
+  }
+
+  private sourceOf(track: TrackDrawing, id: string): HeldSource | null {
+    const blueprint = blueprintOf(track, id);
+    if (blueprint) {
+      return {
+        kind: "blueprint",
+        ...blueprint,
+        size: BLUEPRINT_SIZES[blueprint.blueprint] ?? 0,
+        hand: 0,
+      };
+    }
+    const pieceIndex = this.trackPieceIndex(track, id);
+    return pieceIndex === null ? null : { kind: "piece", catalogIndex: pieceIndex };
   }
 
   private arrangementOf(track: TrackDrawing, source: HeldSource): TrackArrangement | null {
