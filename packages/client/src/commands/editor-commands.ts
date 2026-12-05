@@ -1258,7 +1258,7 @@ export function runEditorAction(
       return;
     case "centre": {
       const hover = editor.snapshot().hover;
-      if (hover) camera.lookAt(hover.x, hover.z, true);
+      if (hover) camera.goTo(hover.x, hover.z, true);
       return;
     }
     case "pan-left":
