@@ -1,5 +1,6 @@
 import { AssetResponseError } from "./asset-response-error.ts";
 import { retryAfterMs } from "./asset-retry.ts";
+import { BundlePartUnloaded } from "./part-library-failures.ts";
 import {
   ConnectorRecords,
   type ConnectorIndexPaths,
@@ -444,8 +445,11 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     const key = `${lod}/${part.file}`;
     const cached = this.partAssets.get(key);
     if (cached) return cached;
-    const loading = this.bytes(key, "high").then((bytes) =>
-      toPartAsset(part, bytes, studPrimitiveNames),
+    const loading = this.bytes(key, "high").then(
+      (bytes) => toPartAsset(part, bytes, studPrimitiveNames),
+      (cause: unknown) => {
+        throw new BundlePartUnloaded(part.id, part.title, cause);
+      },
     );
     this.partAssets.set(key, loading);
     loading.catch(() => this.partAssets.delete(key));

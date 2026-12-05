@@ -157,6 +157,7 @@ import type {
   RollingDiagnosticsRows,
   StudioSource,
 } from "@brr/import";
+import { ImportCancelled } from "../import/import-cancelled.ts";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import type { IOutcomes } from "../outcomes/outcome-channel.ts";
 import { spokenText } from "../outcomes/outcome-text.ts";
@@ -8294,6 +8295,322 @@ it("cancels an import the part library never answers, with the rest of the files
   expect({ offered: retried.offered, said: saidLast(outcomes)?.headline }).toEqual({
     offered: 2,
     said: "Imported 2 models",
+  });
+}, 120_000);
+
+const MY_PLATE_HUT = [
+  "0 My plate hut",
+  "0 Name: my-plate-hut.ldr",
+  "0 Author: Siraj Example",
+  "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 15 0 -24 0 1 0 0 0 1 0 0 0 1 3020.dat",
+  "",
+].join("\n");
+const PLATE_MESH = /^standard\/3020\.[0-9a-f]+\.glb$/u;
+const PLATE_UNSENT = "the part bundle didn't send the mesh of 3020 Plate 2 x 4. Try again";
+
+class PlateMeshFetcher extends BundleDirectoryFetcher {
+  refusing = true;
+  held: PromiseWithResolvers<void> | null = null;
+  plateFetches = 0;
+  readonly heldElsewhere = Promise.withResolvers<void>();
+  holdingElsewhere: RegExp | null = null;
+  heldHits = 0;
+
+  override async text(path: string): Promise<string> {
+    await this.holdIfAsked(path);
+    return super.text(path);
+  }
+
+  override async bytes(path: string): Promise<ArrayBuffer> {
+    await this.holdIfAsked(path);
+    if (PLATE_MESH.test(path)) {
+      this.plateFetches++;
+      await this.held?.promise;
+      if (this.refusing) throw new TypeError("Failed to fetch");
+    }
+    return super.bytes(path);
+  }
+
+  private async holdIfAsked(path: string): Promise<void> {
+    if (!this.holdingElsewhere?.test(path)) return;
+    this.heldHits++;
+    await this.heldElsewhere.promise;
+  }
+}
+
+class WorkerLikeImporter extends InThreadModelImporter {
+  imports = 0;
+  placements = 0;
+  placesFirst = true;
+  finishing: PromiseWithResolvers<void> | null = null;
+  cancelsLate: PromiseWithResolvers<void> | null = null;
+  private readonly unfinished = new Set<(error: Error) => void>();
+
+  override async importText(
+    fileName: string,
+    text: string,
+    lod?: BundleLod,
+    onPlaced?: PlacementListener,
+  ): Promise<ImportResult> {
+    this.imports++;
+    const cancelled = Promise.withResolvers<never>();
+    this.unfinished.add(cancelled.reject);
+    try {
+      const result = await Promise.race([super.importText(fileName, text, lod), cancelled.promise]);
+      if (this.placesFirst) {
+        this.placements++;
+        onPlaced?.(placementOf(result));
+      }
+      if (this.finishing !== null) await Promise.race([this.finishing.promise, cancelled.promise]);
+      return result;
+    } finally {
+      this.unfinished.delete(cancelled.reject);
+    }
+  }
+
+  override cancelImports(): void {
+    const doomed = [...this.unfinished];
+    const reject = (): void => {
+      for (const cancel of doomed) cancel(new ImportCancelled());
+    };
+    if (this.cancelsLate === null) reject();
+    else void this.cancelsLate.promise.then(reject);
+  }
+}
+
+async function startPlateHutEditor(fetcher: PlateMeshFetcher) {
+  const started = await startEditor([], fetcher, [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new WorkerLikeImporter(bound.get(PART_BUNDLE_LOADER)));
+    const archives = bound.get(WORLD_REPOSITORY);
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository(archives));
+  });
+  const importer = started.container.get(MODEL_IMPORTER);
+  if (!(importer instanceof WorkerLikeImporter)) {
+    throw new Error("the worker-like importer isn't bound");
+  }
+  return { ...started, importer };
+}
+
+function plateHut() {
+  return [pickedFile("my-plate-hut.ldr", MY_PLATE_HUT)];
+}
+
+function causeOf(outcomes: IOutcomes) {
+  const reason = outcomes.latest()?.outcome.reasons[0];
+  return reason && { code: reason.code, subjects: reason.subjects };
+}
+
+it("names the part whose mesh the part bundle doesn't send while a builder's own model imports, offers Try again, says so again when Try again fails, and once the mesh is served Try again finishes the import without importing the file again", async () => {
+  const fetcher = new PlateMeshFetcher();
+  const { editor, container, importer } = await startPlateHutEditor(fetcher);
+  const outcomes = container.get(OUTCOMES);
+  const notices = container.get(NOTICES);
+
+  await (
+    await editor.importModelFiles(plateHut())
+  ).reported;
+  const refused = {
+    said: saidLast(outcomes),
+    cause: causeOf(outcomes),
+    toast: notices.notices().map((notice) => [notice.tone, notice.text]),
+    retry: editor.snapshot().importRetry,
+  };
+  await (
+    await editor.retryImport()
+  ).reported;
+  const refusedAgain = { said: saidLast(outcomes), retry: editor.snapshot().importRetry };
+  fetcher.refusing = false;
+  const served = await editor.retryImport();
+  await served.reported;
+
+  const unsent = { status: "refused", headline: "Import my-plate-hut.ldr", detail: PLATE_UNSENT };
+  expect({ refused, refusedAgain }).toEqual({
+    refused: {
+      said: unsent,
+      cause: {
+        code: "lug:part-mesh-unloaded",
+        subjects: [{ kind: "core:part", id: "ldraw:3020", name: "3020 Plate 2 x 4" }],
+      },
+      toast: [["warn", `Import my-plate-hut.ldr: ${PLATE_UNSENT}`]],
+      retry: ["my-plate-hut.ldr"],
+    },
+    refusedAgain: { said: unsent, retry: ["my-plate-hut.ldr"] },
+  });
+  expect({
+    offered: served.offered,
+    said: saidLast(outcomes),
+    retry: editor.snapshot().importRetry,
+    plateFetches: fetcher.plateFetches,
+    imports: importer.imports,
+  }).toEqual({
+    offered: 1,
+    said: { status: "applied", headline: "my-plate-hut.ldr added", detail: null },
+    retry: null,
+    plateFetches: 3,
+    imports: 1,
+  });
+}, 120_000);
+
+it("cancels an import still waiting on a part mesh from the part bundle once its file is imported, says so with Try again, and Try again finishes it from the mesh that arrived since, without importing the file again", async () => {
+  const fetcher = new PlateMeshFetcher();
+  fetcher.refusing = false;
+  fetcher.held = Promise.withResolvers<void>();
+  const { editor, container, importer } = await startPlateHutEditor(fetcher);
+  importer.placesFirst = false;
+  const outcomes = container.get(OUTCOMES);
+
+  const importing = editor.importModelFiles(plateHut());
+  await vi.waitFor(() => expect(fetcher.plateFetches).toBe(1));
+  const cancelled = editor.cancelImport();
+  await (
+    await importing
+  ).reported;
+  const afterCancel = { said: saidLast(outcomes), retry: editor.snapshot().importRetry };
+  fetcher.held.resolve();
+  const resumed = await editor.retryImport();
+  await resumed.reported;
+
+  expect({
+    cancelled,
+    afterCancel,
+    offered: resumed.offered,
+    said: saidLast(outcomes),
+    plateFetches: fetcher.plateFetches,
+    imports: importer.imports,
+  }).toEqual({
+    cancelled: true,
+    afterCancel: {
+      said: {
+        status: "no-change",
+        headline: "Import my-plate-hut.ldr",
+        detail: "you cancelled the import",
+      },
+      retry: ["my-plate-hut.ldr"],
+    },
+    offered: 1,
+    said: { status: "applied", headline: "my-plate-hut.ldr added", detail: null },
+    plateFetches: 1,
+    imports: 1,
+  });
+}, 120_000);
+
+it("imports the file again on Try again after a Cancel that stopped its import before it finished, while a part mesh it was placed with first was still loading, and the stud check of the fresh import passes", async () => {
+  const fetcher = new PlateMeshFetcher();
+  fetcher.refusing = false;
+  fetcher.held = Promise.withResolvers<void>();
+  const { editor, container, importer } = await startPlateHutEditor(fetcher);
+  importer.finishing = Promise.withResolvers<void>();
+  const outcomes = container.get(OUTCOMES);
+
+  const importing = editor.importModelFiles(plateHut());
+  await vi.waitFor(() => expect(fetcher.plateFetches).toBe(1));
+  const cancelled = editor.cancelImport();
+  await (
+    await importing
+  ).reported;
+  const afterCancel = { said: saidLast(outcomes)?.detail, retry: editor.snapshot().importRetry };
+  importer.finishing = null;
+  fetcher.held.resolve();
+  const retried = await editor.retryImport();
+  await retried.reported;
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+
+  expect({
+    cancelled,
+    afterCancel,
+    said: saidLast(outcomes),
+    status: editor.snapshot().modelImport?.status,
+    imports: importer.imports,
+  }).toEqual({
+    cancelled: true,
+    afterCancel: { said: "you cancelled the import", retry: ["my-plate-hut.ldr"] },
+    said: { status: "applied", headline: "my-plate-hut.ldr added", detail: null },
+    status: "placeable",
+    imports: 2,
+  });
+}, 120_000);
+
+it("cancels an import placed first whose model is still waiting for its name to be looked up among the official sets, and Try again imports it again instead of leaving it added with a failed stud check", async () => {
+  const fetcher = new PlateMeshFetcher();
+  fetcher.refusing = false;
+  fetcher.holdingElsewhere = /^standard\/omr-sets\./u;
+  const { editor, container, importer } = await startPlateHutEditor(fetcher);
+  importer.finishing = Promise.withResolvers<void>();
+  const outcomes = container.get(OUTCOMES);
+
+  const importing = editor.importModelFiles(plateHut());
+  await vi.waitFor(() =>
+    expect({ named: fetcher.heldHits, placed: importer.placements }).toEqual({
+      named: 1,
+      placed: 1,
+    }),
+  );
+  const cancelled = editor.cancelImport();
+  fetcher.heldElsewhere.resolve();
+  await (
+    await importing
+  ).reported;
+  const afterCancel = {
+    said: saidLast(outcomes)?.detail,
+    listed: editor.snapshot().catalog.some((item) => item.label === "my-plate-hut.ldr"),
+  };
+  importer.finishing = null;
+  const retried = await editor.retryImport();
+  await retried.reported;
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+
+  expect({
+    cancelled,
+    afterCancel,
+    said: saidLast(outcomes),
+    status: editor.snapshot().modelImport?.status,
+    imports: importer.imports,
+  }).toEqual({
+    cancelled: true,
+    afterCancel: { said: "you cancelled the import", listed: false },
+    said: { status: "applied", headline: "my-plate-hut.ldr added", detail: null },
+    status: "placeable",
+    imports: 2,
+  });
+}, 120_000);
+
+it("starts a fresh import on a Try again pressed before a cancelled import has stopped, instead of resuming the doomed one", async () => {
+  const fetcher = new PlateMeshFetcher();
+  fetcher.refusing = false;
+  fetcher.held = Promise.withResolvers<void>();
+  const { editor, container, importer } = await startPlateHutEditor(fetcher);
+  importer.finishing = Promise.withResolvers<void>();
+  const cancelsLate = Promise.withResolvers<void>();
+  importer.cancelsLate = cancelsLate;
+  const outcomes = container.get(OUTCOMES);
+
+  const importing = editor.importModelFiles(plateHut());
+  await vi.waitFor(() => expect(fetcher.plateFetches).toBe(1));
+  const cancelled = editor.cancelImport();
+  await (
+    await importing
+  ).reported;
+  importer.finishing = null;
+  importer.cancelsLate = null;
+  fetcher.held.resolve();
+  const retried = await editor.retryImport();
+  await retried.reported;
+  cancelsLate.resolve();
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+
+  expect({
+    cancelled,
+    said: saidLast(outcomes),
+    status: editor.snapshot().modelImport?.status,
+    imports: importer.imports,
+  }).toEqual({
+    cancelled: true,
+    said: { status: "applied", headline: "my-plate-hut.ldr added", detail: null },
+    status: "placeable",
+    imports: 2,
   });
 }, 120_000);
 

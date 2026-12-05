@@ -11,7 +11,11 @@ import {
   type TrackPieceAt,
   type World,
 } from "@brr/domain";
-import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
+import {
+  BundlePartUnloaded,
+  PartLibraryUnanswered,
+  PartLibraryUnserved,
+} from "@brr/catalog/part-library-failures";
 import { ImportCancelled } from "../import/import-cancelled.ts";
 import { CAMERA_FOV_DEGREES } from "@brr/render";
 import { decode, issueText, type Decoded, type Issue } from "@brr/schema/decode";
@@ -337,6 +341,7 @@ export type ModelFileOutcome =
       readonly kind: "refused";
       readonly reason: string;
       readonly retry?: ImportRetry;
+      readonly cause?: Reason;
       readonly skips?: ImportSkips;
     };
 
@@ -344,13 +349,21 @@ export type ImportRetry = "network" | "cancelled";
 
 function importRetry(error: unknown): { readonly retry?: ImportRetry } {
   if (error instanceof ImportCancelled) return { retry: "cancelled" };
-  return error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved
-    ? { retry: "network" }
-    : {};
+  return partSourceFailed(error) ? { retry: "network" } : {};
+}
+
+function importCause(error: unknown): { readonly cause?: Reason } {
+  if (!(error instanceof BundlePartUnloaded)) return {};
+  const part = { kind: SUBJECT.part, id: error.part, name: error.label };
+  return { cause: { code: REASON.partMeshUnloaded, subjects: [part] } };
 }
 
 function partLibraryFailed(error: unknown): error is PartLibraryUnanswered | PartLibraryUnserved {
   return error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved;
+}
+
+function partSourceFailed(error: unknown): boolean {
+  return partLibraryFailed(error) || error instanceof BundlePartUnloaded;
 }
 
 export function modelImportFailure(error: unknown): string {
@@ -358,12 +371,12 @@ export function modelImportFailure(error: unknown): string {
   if (error instanceof PartLibraryUnserved && error.busy) {
     return `${error.message}. Try again in a minute`;
   }
-  return partLibraryFailed(error) ? `${error.message}. Try again` : errorText(error);
+  return partSourceFailed(error) ? `${errorText(error)}. Try again` : errorText(error);
 }
 
 function retryText(error: unknown): string {
   if (error instanceof PartLibraryUnserved && error.busy) return " Try again in a minute.";
-  return partLibraryFailed(error) ? " Try again." : "";
+  return partSourceFailed(error) ? " Try again." : "";
 }
 
 export function modelImportFailureSentence(file: string, error: unknown): string {
@@ -2149,7 +2162,12 @@ export class WorldSession implements IWorldSession {
           outcome = await this.addModelBytes(input, notice, failureKey);
         } catch (error) {
           if (notice === "quiet") throw error;
-          outcome = { kind: "refused", reason: modelImportFailure(error), ...importRetry(error) };
+          outcome = {
+            kind: "refused",
+            reason: modelImportFailure(error),
+            ...importRetry(error),
+            ...importCause(error),
+          };
         }
       },
       true,

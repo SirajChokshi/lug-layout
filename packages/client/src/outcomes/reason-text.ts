@@ -118,6 +118,9 @@ const PHRASES: Readonly<Record<ReasonCode, Phrase>> = {
   [REASON.holdingPiece]: "put the held piece down first: press Esc",
   [REASON.alreadyThere]: "the same part is already there",
   [REASON.importRefused]: inFile(({ detail }) => detail ?? "it can't be imported"),
+  [REASON.partMeshUnloaded]: inFile(
+    ({ subjects }) => `the part bundle didn't send the mesh of ${namesOf(subjects)}. Try again`,
+  ),
   [REASON.notAModelFile]: ({ subjects }) =>
     `${itOrNames(subjects)} isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files`,
   [REASON.worldFile]: ({ subjects }) =>

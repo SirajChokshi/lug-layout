@@ -3757,6 +3757,7 @@ export class Editor implements IEditor, IEditedWorld {
               kind: "refused",
               file: file.name,
               reason: added.reason,
+              ...(added.cause === undefined ? {} : { cause: added.cause }),
               retry: added.retry === "network",
               skips,
             };
