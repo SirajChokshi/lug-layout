@@ -84,7 +84,9 @@ import { usePlanVersion } from "./use-plan-version.ts";
 import { useWelcome } from "./use-welcome.ts";
 import { ViewControls } from "./view-controls.tsx";
 import { WelcomeCard } from "./welcome-card.tsx";
-import { WorldMenu } from "./world-menu.tsx";
+import { FileMenu, useFileCommands } from "./file-menu.tsx";
+import { WorldSection } from "./world-section.tsx";
+import { WorldTitle } from "./world-title.tsx";
 import { SkipLinks } from "./skip-links.tsx";
 
 const EDITING: ReadonlyArray<ShellMode> = ["build", "plan"];
@@ -271,11 +273,14 @@ export function EditorApp({
     return () => window.removeEventListener("online", retry);
   }, [editor]);
   useEffect(() => camera.setFitsPlan(mode === "plan"), [camera, mode]);
+  const files = useFileCommands(editor, snapshot, starters);
+  const { dialogOpen: filesDialogOpen, closeDialog: closeFilesDialog } = files;
   const closeOverlay = useCallback(() => setOverlay(null), []);
   const closeTopOverlay = useCallback(() => {
     if (overlay !== null) setOverlay(null);
+    else if (filesDialogOpen) closeFilesDialog();
     else starters.dismiss();
-  }, [overlay, starters]);
+  }, [overlay, filesDialogOpen, closeFilesDialog, starters]);
   const chooseMode = useCallback(
     (next: ShellMode) => {
       enterShellMode(next, editor, camera, play);
@@ -323,8 +328,9 @@ export function EditorApp({
     showcase,
     onShellCommand: runShellCommand,
     onShowcaseCommand: runShowcase,
+    onFileCommand: files.run,
     hotbar,
-    overlayOpen: overlay !== null || welcome.open,
+    overlayOpen: overlay !== null || welcome.open || filesDialogOpen,
     closeOverlay: closeTopOverlay,
   });
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
@@ -405,10 +411,16 @@ export function EditorApp({
         <header className="menubar">
           <h1 className="brand">
             <Icon name="track" size={20} />
-            Brick Railroad
+            <span className={narrow ? "visually-hidden" : undefined}>Brick Railroad</span>
           </h1>
+          <FileMenu
+            snapshot={snapshot}
+            play={playSnapshot}
+            onFileCommand={files.run}
+            onShowcaseCommand={runShowcase}
+          />
           <ShellModeSwitch mode={mode} play={playSnapshot} onChoose={chooseMode} />
-          <span className="menubar-title">{snapshot.world?.name}</span>
+          <WorldTitle editor={editor} snapshot={snapshot} showcase={showcase} />
         </header>
         <div className="toolstrip" onFocus={revealFocused}>
           {narrow && (
@@ -447,7 +459,7 @@ export function EditorApp({
         drawerOpen={narrow ? shownDrawer === "side" : null}
       >
         <ShellSection mode={mode} modes={EDITING}>
-          <WorldMenu editor={editor} snapshot={snapshot} starters={starters} showcase={showcase} />
+          <WorldSection editor={editor} snapshot={snapshot} />
           <LayersPanel
             layers={layers}
             readOnly={snapshot.readOnly}
@@ -523,6 +535,7 @@ export function EditorApp({
       {showState && <NoteState annotations={annotations} />}
       {showState && <CameraState camera={camera} />}
       <EditorFooter disclaimer={disclaimer} />
+      {files.elements}
       {welcome.open && <WelcomeCard starters={starters} view={welcome} />}
       {overlay === "show-shortcuts" && <ShortcutSheet onClose={closeOverlay} />}
       {overlay === "open-palette" && (
@@ -536,6 +549,7 @@ export function EditorApp({
           onClose={closeOverlay}
           onShellCommand={runShellCommand}
           onShowcaseCommand={runShowcase}
+          onFileCommand={files.run}
         />
       )}
     </div>

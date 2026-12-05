@@ -86,6 +86,7 @@ function StatsWithKeys({
       hotbar,
       onShellCommand,
       onShowcaseCommand: () => {},
+      onFileCommand: () => {},
       overlayOpen: false,
       closeOverlay: () => {},
     });
@@ -159,6 +160,7 @@ function KeysOnly() {
       hotbar,
       onShellCommand: () => {},
       onShowcaseCommand: () => {},
+      onFileCommand: () => {},
       overlayOpen: false,
       closeOverlay: () => {},
     });

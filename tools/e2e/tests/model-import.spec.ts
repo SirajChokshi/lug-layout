@@ -1,7 +1,7 @@
 import { PLATE_LDU } from "@brr/math";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, byPosition, type LatticePoint } from "./editor-page.ts";
+import { EditorPage, byPosition, openWorldSection, type LatticePoint } from "./editor-page.ts";
 
 const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
 const BASEPLATE = "ldraw:3811@2";
@@ -121,8 +121,7 @@ async function settledHoverOver(editor: EditorPage, item: string, at: LatticePoi
 }
 
 async function openImportReport(page: Page, file: string): Promise<Locator> {
-  const menu = page.locator(".world-menu");
-  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
+  await openWorldSection(page);
   const report = page.locator(`.model-import[data-file="${file}"] .model-import-report`);
   await report.locator("> summary").click();
   return report;
@@ -139,7 +138,7 @@ test("a custom model file imported through the UI says so in a toast that goes b
   const imported = await editor.importModel(file);
   expect(imported.status, imported.text).toBe("placeable");
   await expect(page.locator(".toast")).toHaveText(/^custom-module\.ldr added/u);
-  expect(await page.locator(".world-menu").getAttribute("open")).toBeNull();
+  expect(await page.locator(".world-section").getAttribute("open")).toBeNull();
   await editor.zoom(400);
   await editor.placeAt(imported.item, { x: 0, z: 0 });
   const placed = await editor.poses();
@@ -149,7 +148,7 @@ test("a custom model file imported through the UI says so in a toast that goes b
   await editor.escape();
   await expect(page.locator(".toast")).toHaveCount(0);
   await page.screenshot({ path: test.info().outputPath("custom-module-placed.png") });
-  await expect(page.locator(".world-name")).toHaveAttribute("data-save", "saved");
+  await expect(page.locator(".world-title")).toHaveAttribute("data-save", "saved");
 
   const reopened = await EditorPage.open(page);
   await expect
@@ -183,7 +182,6 @@ test("a model import that fails names its file in the World menu and in its noti
 
   await page.locator("input.model-file-import").setInputFiles(failing);
 
-  await expect(page.locator(".world-menu p.error")).toContainText(failed);
   await expect(page.locator(".toast", { hasText: failed })).toHaveCount(1);
 });
 
@@ -227,8 +225,7 @@ test("a custom model's Import report keeps what a builder reads, its authors, li
 
   const imported = await editor.importModel(file);
   expect(imported.status, imported.text).toBe("placeable");
-  const menu = page.locator(".world-menu");
-  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
+  await openWorldSection(page);
   const report = page.locator('.model-import[data-file="custom-module.ldr"] .model-import-report');
   await report.locator("summary").click();
   const stats = page.locator('.editor-hud [aria-label="Last import"]');
@@ -259,8 +256,7 @@ test("a user's file with bricks 0.0004, 0.003 and 0.004 LDU off the lattice list
 
   const imported = await editor.importModel(file);
   expect(imported.status, imported.text).toBe("placeable");
-  const menu = page.locator(".world-menu");
-  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
+  await openWorldSection(page);
   const report = page.locator('.model-import[data-file="off-lattice.ldr"] .model-import-report');
   await report.locator("> summary").click();
   const offLattice = report.locator('[data-kind="offLattice"]');
@@ -288,8 +284,7 @@ test("a custom model with a brick in a colour it was never produced in is still 
 
   const imported = await editor.importModel(file);
   expect(imported.status, imported.text).toBe("placeable");
-  const menu = page.locator(".world-menu");
-  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
+  await openWorldSection(page);
   const report = page.locator(
     '.model-import[data-file="my-glowing-wall.ldr"] .model-import-report',
   );
@@ -452,7 +447,9 @@ test("a file whose submodels place each other in a loop is refused, naming the l
   await writeFile(file, loopingModel());
   await page.locator("input.model-file-import").setInputFiles(file);
 
-  await expect(page.locator(".world-menu p.error")).toContainText(
-    "submodels refer to each other in a loop: left.ldr → right.ldr → left.ldr",
-  );
+  await expect(
+    page.locator(".toast", {
+      hasText: "submodels refer to each other in a loop: left.ldr → right.ldr → left.ldr",
+    }),
+  ).toHaveCount(1);
 });

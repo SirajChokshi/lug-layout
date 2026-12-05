@@ -1,7 +1,13 @@
 import { CHUNK_LDU, lduFromMm } from "@brr/math";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, STUD, startEmpty, type PlanRegion } from "./editor-page.ts";
+import {
+  EditorPage,
+  STUD,
+  chooseFromFileMenu,
+  startEmpty,
+  type PlanRegion,
+} from "./editor-page.ts";
 
 const BASEPLATE = "ldraw:3811@2";
 const COTTAGE_FILE = "my-cottage.ldr";
@@ -63,12 +69,6 @@ async function planOf(editor: EditorPage) {
   };
 }
 
-async function worldMenu(page: Page) {
-  const menu = page.locator(".world-menu");
-  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
-  return menu;
-}
-
 test("Table under layout plans what's laid, a user's own model over a baseplate edge and a straight beside it, on one table round it all on the 8-stud grid, and the plan stays with its world", async ({
   page,
 }) => {
@@ -113,21 +113,22 @@ test("Table under layout plans what's laid, a user's own model over a baseplate 
     `${laid.length} placements in this plan · 0 in the sandbox`,
   );
 
-  const worldOne = await page.locator(".world-name").getAttribute("data-world-id");
-  const menu = await worldMenu(page);
-  await menu.getByLabel("New world name").fill("Elsewhere");
-  await menu.getByRole("button", { name: "New", exact: true }).click();
-  await expect(page.locator(".world-glance strong")).toHaveText("Elsewhere");
+  const worldOne = await page.locator(".world-title").getAttribute("data-world-id");
+  await chooseFromFileMenu(page, "new-world");
+  const worlds = page.getByRole("dialog", { name: "Worlds" });
+  await worlds.getByLabel("New world").fill("Elsewhere");
+  await worlds.getByRole("button", { name: "Create" }).click();
+  await expect(page.locator(".world-title-name")).toHaveText("Elsewhere");
   await startEmpty(page);
   await expect(page.locator(".plan-glance")).toHaveText("No plan yet");
   expect(await editor.plans()).toEqual([]);
 
-  await (
-    await worldMenu(page)
-  )
+  await chooseFromFileMenu(page, "open-world");
+  await page
+    .getByRole("dialog", { name: "Worlds" })
     .locator(`[data-world-row="${worldOne}"]`)
     .getByRole("button", { name: "Open" })
     .click();
-  await expect(page.locator(".world-glance strong")).not.toHaveText("Elsewhere");
+  await expect(page.locator(".world-title-name")).not.toHaveText("Elsewhere");
   await expect.poll(() => planOf(editor)).toEqual(checked);
 });

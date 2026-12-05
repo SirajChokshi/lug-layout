@@ -12,7 +12,7 @@ const WAGONS_AT = { x: 0, z: 0 };
 
 const SECTIONS = {
   library: ".library",
-  world: ".world-menu",
+  layers: ".layers-panel",
   minimap: ".minimap",
   play: "section.play-panel",
   event: ".event-panel",
@@ -64,12 +64,12 @@ test("Build, Plan and Play each show their own panels and open in 3D, 2D and 3D;
     {
       mode: "build",
       view: "orbit",
-      shown: ["library", "world", "minimap", "hotbar", "drawTrack", "find"],
+      shown: ["library", "layers", "minimap", "hotbar", "drawTrack", "find"],
     },
     {
       mode: "plan",
       view: "plan",
-      shown: ["library", "world", "event", "plan", "parts", "hotbar", "drawTrack", "find"],
+      shown: ["library", "layers", "event", "plan", "parts", "hotbar", "drawTrack", "find"],
     },
     { mode: "play", view: "orbit", shown: ["minimap", "play", "find"] },
   ]);

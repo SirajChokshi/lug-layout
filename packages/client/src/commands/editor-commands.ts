@@ -74,6 +74,15 @@ export type ShellCommandId = "show-shortcuts" | "open-palette" | "show-layers" |
 
 export type PlayCommandId = "play" | "throttle-up" | "throttle-down" | "stop-train" | "rerail";
 
+export type FileCommandId =
+  | "new-world"
+  | "open-world"
+  | "show-starters"
+  | "import-model"
+  | "import-layout"
+  | "import-world"
+  | "export-world";
+
 export type ShowcaseCommandId =
   | "toggle-showcase"
   | "leave-showcase"
@@ -85,9 +94,10 @@ export type CommandId =
   | ShellCommandId
   | PlayCommandId
   | ShowcaseCommandId
+  | FileCommandId
   | "pick-slot";
 
-export type CommandGroup = "Tools" | "Edit" | "View" | "Play" | "Help";
+export type CommandGroup = "File" | "Tools" | "Edit" | "View" | "Play" | "Help";
 
 export interface CommandSpec {
   readonly id: CommandId;
@@ -109,6 +119,7 @@ export interface PointerGesture {
 }
 
 export const COMMAND_GROUPS: ReadonlyArray<CommandGroup> = [
+  "File",
   "Tools",
   "Edit",
   "View",
@@ -120,6 +131,55 @@ export const PLAY_THROTTLE_STEP_LDU_PER_S = 40;
 const PLATES_PER_BRICK = BRICK_LDU / PLATE_LDU;
 
 export const COMMANDS: ReadonlyArray<CommandSpec> = [
+  {
+    id: "new-world",
+    title: "New world…",
+    group: "File",
+    keys: [],
+    keywords: "create start blank empty layout table name",
+  },
+  {
+    id: "open-world",
+    title: "Open a world…",
+    group: "File",
+    keys: [],
+    keywords: "switch load saved worlds list delete recent browse",
+  },
+  {
+    id: "show-starters",
+    title: "Starter worlds…",
+    group: "File",
+    keys: [],
+    keywords: "example sample template welcome begin town station loop",
+  },
+  {
+    id: "import-model",
+    title: "Import a model…",
+    group: "File",
+    keys: [],
+    keywords: "ldr mpd io studio ldraw file custom moc upload add",
+  },
+  {
+    id: "import-layout",
+    title: "Import a file as a layout…",
+    group: "File",
+    keys: [],
+    keywords: "ldr mpd submodels split pieces layout file",
+  },
+  {
+    id: "import-world",
+    title: "Import a world…",
+    group: "File",
+    keys: [],
+    keywords: "brr zip archive restore backup open file",
+  },
+  {
+    id: "export-world",
+    title: "Export the world",
+    group: "File",
+    keys: [],
+    keywords: "brr zip archive download backup share save copy file",
+  },
   {
     id: "cancel",
     title: "Cancel",
@@ -545,14 +605,14 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "save-picture",
     title: "Save picture",
-    group: "View",
+    group: "File",
     keys: [],
     keywords: "screenshot photo image png export snapshot share forum camera render",
   },
   {
     id: "save-picture-2x",
     title: "Save picture at 2×",
-    group: "View",
+    group: "File",
     keys: [],
     keywords:
       "screenshot photo image png export snapshot share forum camera render large high resolution double",
@@ -709,6 +769,40 @@ export function isPlayCommand(id: CommandId): id is PlayCommandId {
     id === "stop-train" ||
     id === "rerail"
   );
+}
+
+const FILE_COMMANDS: ReadonlySet<CommandId> = new Set<FileCommandId>([
+  "new-world",
+  "open-world",
+  "show-starters",
+  "import-model",
+  "import-layout",
+  "import-world",
+  "export-world",
+]);
+
+export function isFileCommand(id: CommandId): id is FileCommandId {
+  return FILE_COMMANDS.has(id);
+}
+
+export function fileCommandEnabled(id: FileCommandId, snapshot: EditorSnapshot): boolean {
+  if (snapshot.status !== "ready" || snapshot.world === null) return false;
+  switch (id) {
+    case "new-world":
+    case "open-world":
+      return snapshot.storageError === null;
+    case "import-model":
+    case "import-layout":
+      return !snapshot.readOnly && snapshot.modelImport?.status !== "importing";
+    case "show-starters":
+    case "import-world":
+    case "export-world":
+      return true;
+    default: {
+      const unhandled: never = id;
+      throw new Error(`unhandled file command ${String(unhandled)}`);
+    }
+  }
 }
 
 export function isHotbarCommand(id: CommandId): id is "pick-slot" {
@@ -905,6 +999,7 @@ export function commandEnabled(
   if (snapshot.status !== "ready") return false;
   if (isPlayCommand(id)) return playCommandEnabled(id, play);
   if (play !== undefined && playing(play.status) && !runsDuringPlay(id)) return false;
+  if (isFileCommand(id)) return fileCommandEnabled(id, snapshot);
   switch (id) {
     case "cancel":
       return (
