@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use num_bigint::BigInt;
 
-use crate::flatten::Library;
+use crate::library::Library;
 use brick_math::exact::{Decimal, Exact, ExactRational};
 
 pub type ExactPoint = [Exact; 3];
