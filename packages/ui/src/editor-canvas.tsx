@@ -6,7 +6,7 @@ import type {
   IShowcase,
   ScreenRect,
 } from "@brr/client";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { carriesPaletteItem } from "./palette-drag.ts";
 import { carriesFiles, importModelFiles } from "./model-files.ts";
 import { LAYOUT_ID } from "./skip-links.tsx";
@@ -103,9 +103,17 @@ interface EditorCanvasProps {
   readonly showcase: IShowcase;
   readonly paletteDrag: IPaletteDrag;
   readonly options: EditorOptions;
+  readonly children?: ReactNode;
 }
 
-export function EditorCanvas({ editor, input, showcase, paletteDrag, options }: EditorCanvasProps) {
+export function EditorCanvas({
+  editor,
+  input,
+  showcase,
+  paletteDrag,
+  options,
+  children,
+}: EditorCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const marqueeRef = useRef<HTMLDivElement>(null);
   const started = useRef(false);
@@ -261,6 +269,7 @@ export function EditorCanvas({ editor, input, showcase, paletteDrag, options }: 
         aria-label={LAYOUT_LABEL}
       />
       <div ref={marqueeRef} className="marquee" hidden />
+      {children}
     </main>
   );
 }
