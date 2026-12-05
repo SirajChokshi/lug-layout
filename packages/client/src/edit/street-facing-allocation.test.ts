@@ -1,11 +1,12 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
-import { allocationWindows } from "@brr/config/allocation";
-import { GCProfiler, getHeapSpaceStatistics, type HeapSpaceStatistics } from "node:v8";
+import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
+import { streetSides } from "@brr/domain";
 import { SCENE_BACKEND } from "@brr/render";
 import { INDEXED_DB } from "@brr/storage";
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
 import { afterEach, expect, it, vi } from "vitest";
+import type { CameraSnapshot } from "../camera/editor-camera.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { EDITOR, EDITOR_CAMERA, MODEL_IMPORTER } from "../tokens.ts";
@@ -13,118 +14,74 @@ import { AimedBackend, NO_LOOK } from "./aimed-backend.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor, type IEditor } from "./editor.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
-import type { StreetFacing } from "./street-facing.ts";
+import { HeldStreetFacing, type FacingCamera, type StreetFacing } from "./street-facing.ts";
 import { MY_MODULAR_SHOP, MY_WALK_THROUGH_SHOP } from "./user-module-files.test-support.ts";
 
-const NO_INLINING: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
-const YOUNG_SPACES: ReadonlySet<string> = new Set(["new_space", "new_large_object_space"]);
-const OLD_SPACES: ReadonlySet<string> = new Set(["old_space", "large_object_space"]);
-const PROBE_WARM_BRACKETS = 4000;
 const AIM_LDU = 4000;
 const SETTLE_FRAMES = 10_000;
 const WINDOW_FRAMES = 4000;
-const WARM_ROUNDS = 5;
-const CONFIRM_ROUNDS = 5;
-const MAX_ROUNDS = 25;
+const FRAME_WARM_WINDOWS = 1;
+const FRAME_WINDOWS = 5;
+const REREAD_WINDOW_CALLS = 1000;
+const REREAD_WARM_WINDOWS = 4;
+const REREAD_WINDOWS = 5;
+const TURN_RADIANS = 0.01;
+const TURN_COS = Math.cos(TURN_RADIANS);
+const TURN_SIN = Math.sin(TURN_RADIANS);
 const ORBIT_STEP_PX = 1;
 const FRAME_TICK_MS = 16;
 const HALF_TURN_ORBIT_PX = 628;
 const FACING_READ_WINDOWS = 5;
 const FACING_READ_WINDOW_CALLS = 1000;
 const FACING_READ_WARM_WINDOWS = 4;
+const NO_BYTES: HeapAllocation = { young: 0, old: 0, collections: 0 };
 
-interface Generations {
-  readonly young: number;
-  readonly old: number;
+function noBytesIn(windows: number): ReadonlyArray<HeapAllocation> {
+  return Array.from({ length: windows }, () => NO_BYTES);
 }
 
-interface WindowReading extends Generations {
-  readonly collections: number;
+function windowByWindow(
+  shop: ReadonlyArray<HeapAllocation>,
+  twin: ReadonlyArray<HeapAllocation>,
+): ReadonlyArray<HeapAllocation> {
+  return shop.map((window, k) => {
+    const other = twin[k];
+    if (!other) throw new Error(`the twin has no window ${k} to set the shop's against`);
+    return {
+      young: window.young - other.young,
+      old: window.old - other.old,
+      collections: window.collections + other.collections,
+    };
+  });
 }
 
-function apart(shop: WindowReading, twin: WindowReading): WindowReading {
-  return {
-    young: shop.young - twin.young,
-    old: shop.old - twin.old,
-    collections: shop.collections + twin.collections,
-  };
-}
+class TurningCamera implements FacingCamera {
+  private turned = false;
 
-function nothingApart({ young, old, collections }: WindowReading): boolean {
-  return young === 0 && old === 0 && collections === 0;
-}
+  constructor(private readonly view: FacingCamera) {}
 
-function noQuietRun(rounds: ReadonlyArray<WindowReading>): Error {
-  const listed = rounds.map(
-    ({ young, old, collections }, round) => `${round}: ${young}/${old}/${collections}`,
-  );
-  return new Error(
-    `ran ${rounds.length} rounds of ${WINDOW_FRAMES} frames without ${CONFIRM_ROUNDS} quiet in a row after ${WARM_ROUNDS} warm-up rounds; the shop minus its twin, young/old/collections, by round: ${listed.join(", ")}`,
-  );
+  turn(): void {
+    this.turned = !this.turned;
+  }
+
+  groundDirectionInto(rightPx: number, downPx: number, out: Float64Array, at: number): void {
+    this.view.groundDirectionInto(rightPx, downPx, out, at);
+    if (!this.turned) return;
+    const x = out[at] ?? 0;
+    const z = out[at + 1] ?? 0;
+    out[at] = TURN_COS * x - TURN_SIN * z;
+    out[at + 1] = TURN_SIN * x + TURN_COS * z;
+  }
+
+  snapshot(): CameraSnapshot {
+    return this.view.snapshot();
+  }
 }
 
 afterEach(() => {
   vi.unstubAllGlobals();
   Reflect.deleteProperty(performance, "now");
 });
-
-function minorCollectionOrThrow(): () => void {
-  const collect = globalThis.gc;
-  const missing = NO_INLINING.filter((flag) => !process.execArgv.includes(flag));
-  if (!collect || missing.length > 0) {
-    throw new Error(
-      `run the allocation tests with ${[...missing, ...(collect ? [] : ["--expose-gc"])].join(" and ")}`,
-    );
-  }
-  return () => collect({ type: "minor" });
-}
-
-function liveGenerations(): Generations {
-  let young = 0;
-  let old = 0;
-  for (const space of getHeapSpaceStatistics()) {
-    if (YOUNG_SPACES.has(space.space_name)) young += space.space_used_size;
-    else if (OLD_SPACES.has(space.space_name)) old += space.space_used_size;
-  }
-  return { young, old };
-}
-
-function generationsAt(spaces: ReadonlyArray<HeapSpaceStatistics>): Generations {
-  let young = 0;
-  let old = 0;
-  for (const space of spaces) {
-    if (YOUNG_SPACES.has(space.spaceName)) young += space.spaceUsedSize;
-    else if (OLD_SPACES.has(space.spaceName)) old += space.spaceUsedSize;
-  }
-  return { young, old };
-}
-
-function allocatedBy(run: () => void): WindowReading {
-  const profiler = new GCProfiler();
-  profiler.start();
-  const before = liveGenerations();
-  run();
-  const after = liveGenerations();
-  const { statistics } = profiler.stop();
-  let young = 0;
-  let old = 0;
-  let segmentStart = before;
-  for (const collection of statistics) {
-    const atCollection = generationsAt(collection.beforeGC.heapSpaceStatistics);
-    young += atCollection.young - segmentStart.young;
-    old += atCollection.old - segmentStart.old;
-    segmentStart = generationsAt(collection.afterGC.heapSpaceStatistics);
-  }
-  return {
-    young: young + after.young - segmentStart.young,
-    old: old + after.old - segmentStart.old,
-    collections: statistics.length,
-  };
-}
-
-function nothing(): void {}
-
-function nothingElse(): void {}
 
 function macrotask(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
@@ -189,59 +146,74 @@ async function imported(editor: IEditor, name: string, bytes: Uint8Array): Promi
   return item;
 }
 
-it("re-reads a held modular's street facing on every frame as the view orbits, building nothing in either generation beyond what its twin with no street side builds, in back-to-back windows that leave no frame unread once each is held and settled, and turns it over a half-turn orbit: a user's shop against its twin, a 1 px orbit before every frame through the frame loop's own step on a whole-number clock the test owns, with inlining off", async () => {
-  const minorCollection = minorCollectionOrThrow();
+it("re-reads a held modular's street facing on every frame as the view orbits for no bytes in either generation, builds nothing through the frame loop's own step beyond its twin with no street side, window by window, and turns it over a half-turn orbit: a user's shop against its twin, through the shared allocation probe on a whole-number clock the test owns, with inlining off", async () => {
   const { editor, camera, step, held } = await startEditor();
   const shop = await imported(editor, "my-modular-shop.ldr", MY_MODULAR_SHOP);
   const twin = await imported(editor, "my-walk-through-shop.ldr", MY_WALK_THROUGH_SHOP);
+  if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
   const sides = () => editor.snapshot().hover?.streetFacing?.sides ?? null;
   let sign = 1;
-  const orbitingFrames = (frames: number): void => {
-    for (let frame = 0; frame < frames; frame++) {
-      camera.orbit(sign * ORBIT_STEP_PX, 0);
-      sign = -sign;
-      step();
-    }
+  const oneFrame = (): void => {
+    camera.orbit(sign * ORBIT_STEP_PX, 0);
+    sign = -sign;
+    step();
   };
-  for (let bracket = 0; bracket < PROBE_WARM_BRACKETS; bracket += 2) {
-    allocatedBy(nothing);
-    allocatedBy(nothingElse);
-  }
-  const oneWindow = (): void => orbitingFrames(WINDOW_FRAMES);
-  const nextWindow = async (): Promise<WindowReading> => {
-    await macrotask();
-    minorCollection();
-    return allocatedBy(oneWindow);
+  const frameWindows = () =>
+    allocationWindows(oneFrame, {
+      windowCalls: WINDOW_FRAMES,
+      warmWindows: FRAME_WARM_WINDOWS,
+      windows: FRAME_WINDOWS,
+    });
+  const reread: { facing: StreetFacing | null } = { facing: null };
+  const rereadWindows = () => {
+    const placeable = editor["active"];
+    if (placeable === null) throw new Error("nothing is held");
+    const streets = streetSides(placeable.road);
+    const rot = editor.snapshot().hover?.placement?.pose.rot ?? 0;
+    const facings = new HeldStreetFacing();
+    const turning = new TurningCamera(camera);
+    return allocationWindows(
+      () => {
+        turning.turn();
+        reread.facing = facings.of(streets, rot, turning);
+      },
+      {
+        windowCalls: REREAD_WINDOW_CALLS,
+        warmWindows: REREAD_WARM_WINDOWS,
+        windows: REREAD_WINDOWS,
+      },
+    );
   };
   await held(twin);
-  const twinWindows: WindowReading[] = [];
-  for (let round = 0; round < MAX_ROUNDS; round++) twinWindows.push(await nextWindow());
-  await held(shop);
-  const rounds: WindowReading[] = [];
-  let confirming = 0;
-  for (const twinWindow of twinWindows) {
-    const shopApart = apart(await nextWindow(), twinWindow);
-    rounds.push(shopApart);
-    if (rounds.length > WARM_ROUNDS) confirming = nothingApart(shopApart) ? confirming + 1 : 0;
-    if (confirming === CONFIRM_ROUNDS) break;
-  }
-  if (confirming < CONFIRM_ROUNDS) throw noQuietRun(rounds);
-  const shopApartFromTwin = rounds.slice(-CONFIRM_ROUNDS);
-  await held(twin);
+  const twinRereads = rereadWindows();
+  const twinReread = reread.facing;
+  const twinFrames = frameWindows();
   const twinFacing = sides();
   await held(shop);
+  const shopRereads = rereadWindows();
+  const shopReread = reread.facing?.sides ?? null;
+  const shopFrames = frameWindows();
   const before = sides();
   for (let frame = 0; frame < HALF_TURN_ORBIT_PX; frame++) {
     camera.orbit(ORBIT_STEP_PX, 0);
     step();
   }
 
-  expect({ shopApartFromTwin, twinFacing, before, orbited: sides() }).toEqual({
-    shopApartFromTwin: Array.from({ length: CONFIRM_ROUNDS }, () => ({
-      young: 0,
-      old: 0,
-      collections: 0,
-    })),
+  expect({
+    twinRereads,
+    shopRereads,
+    shopApartFromTwin: windowByWindow(shopFrames, twinFrames),
+    twinReread,
+    shopReread,
+    twinFacing,
+    before,
+    orbited: sides(),
+  }).toEqual({
+    twinRereads: noBytesIn(REREAD_WINDOWS),
+    shopRereads: noBytesIn(REREAD_WINDOWS),
+    shopApartFromTwin: noBytesIn(FRAME_WINDOWS),
+    twinReread: null,
+    shopReread: ["right"],
     twinFacing: null,
     before: ["right"],
     orbited: ["left"],
@@ -270,10 +242,6 @@ it("reads a held modular's street facing for no bytes in either generation while
   expect({ sides: shown?.sides, sameFacing: last.facing === shown, windows }).toEqual({
     sides: ["right"],
     sameFacing: true,
-    windows: Array.from({ length: FACING_READ_WINDOWS }, () => ({
-      young: 0,
-      old: 0,
-      collections: 0,
-    })),
+    windows: noBytesIn(FACING_READ_WINDOWS),
   });
 }, 240_000);
