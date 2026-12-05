@@ -1,4 +1,5 @@
 import { COLOR_CHANNELS, INSTANCE_MATRIX_FLOATS, type ChunkInstances } from "../scene-backend.ts";
+import { grownCapacity } from "./grown-capacity.ts";
 import type { StudBasisTable } from "./stud-basis-table.ts";
 
 export const MATRIX4_FLOATS = 16;
@@ -96,52 +97,32 @@ function sameHandedness(a: number, b: number): boolean {
   return (a & CLASS_MIRRORED) === (b & CLASS_MIRRORED);
 }
 
-function determinant3(
-  xx: number,
-  xy: number,
-  xz: number,
-  yx: number,
-  yy: number,
-  yz: number,
-  zx: number,
-  zy: number,
-  zz: number,
-): number {
-  return xx * (yy * zz - yz * zy) - xy * (yx * zz - yz * zx) + xz * (yx * zy - yy * zx);
-}
-
 function isMirroredMatrix4(matrices: Float32Array, i: number): boolean {
   const o = i * MATRIX4_FLOATS;
-  return (
-    determinant3(
-      matrices[o] ?? 0,
-      matrices[o + 4] ?? 0,
-      matrices[o + 8] ?? 0,
-      matrices[o + 1] ?? 0,
-      matrices[o + 5] ?? 0,
-      matrices[o + 9] ?? 0,
-      matrices[o + 2] ?? 0,
-      matrices[o + 6] ?? 0,
-      matrices[o + 10] ?? 0,
-    ) < 0
-  );
+  const xx = matrices[o] ?? 0;
+  const xy = matrices[o + 4] ?? 0;
+  const xz = matrices[o + 8] ?? 0;
+  const yx = matrices[o + 1] ?? 0;
+  const yy = matrices[o + 5] ?? 0;
+  const yz = matrices[o + 9] ?? 0;
+  const zx = matrices[o + 2] ?? 0;
+  const zy = matrices[o + 6] ?? 0;
+  const zz = matrices[o + 10] ?? 0;
+  return xx * (yy * zz - yz * zy) - xy * (yx * zz - yz * zx) + xz * (yx * zy - yy * zx) < 0;
 }
 
 function isMirroredRows(matrices: Float32Array, i: number): boolean {
   const o = i * INSTANCE_MATRIX_FLOATS;
-  return (
-    determinant3(
-      matrices[o] ?? 0,
-      matrices[o + 1] ?? 0,
-      matrices[o + 2] ?? 0,
-      matrices[o + 4] ?? 0,
-      matrices[o + 5] ?? 0,
-      matrices[o + 6] ?? 0,
-      matrices[o + 8] ?? 0,
-      matrices[o + 9] ?? 0,
-      matrices[o + 10] ?? 0,
-    ) < 0
-  );
+  const xx = matrices[o] ?? 0;
+  const xy = matrices[o + 1] ?? 0;
+  const xz = matrices[o + 2] ?? 0;
+  const yx = matrices[o + 4] ?? 0;
+  const yy = matrices[o + 5] ?? 0;
+  const yz = matrices[o + 6] ?? 0;
+  const zx = matrices[o + 8] ?? 0;
+  const zy = matrices[o + 9] ?? 0;
+  const zz = matrices[o + 10] ?? 0;
+  return xx * (yy * zz - yz * zy) - xy * (yx * zz - yz * zx) + xz * (yx * zy - yy * zx) < 0;
 }
 
 export function studBasisIndexOf(basisAndColorIndex: number): number {
@@ -163,50 +144,105 @@ function isUpright(matrices: Float32Array, i: number): boolean {
   );
 }
 
-function partClassesOf(parts: PartSource): Uint8Array {
-  const classes = new Uint8Array(parts.count);
+function writePartClasses(parts: PartSource, classes: Uint8Array): void {
   for (let i = 0; i < parts.count; i++) {
     const voxelized = (parts.voxelized[i] ?? 0) !== 0 ? CLASS_VOXELIZED : 0;
     const mirrored = isMirroredMatrix4(parts.matrices, i) ? CLASS_MIRRORED : 0;
     classes[i] = voxelized | mirrored | (isUpright(parts.matrices, i) ? 0 : CLASS_NOT_UPRIGHT);
   }
-  return classes;
 }
 
-function studClassesOf(studs: StudSource): Uint8Array {
-  const classes = new Uint8Array(studs.count);
+function writeStudClasses(studs: StudSource, classes: Uint8Array): void {
   for (let i = 0; i < studs.count; i++) {
     classes[i] = (studs.mirrored[i] ?? 0) !== 0 ? CLASS_MIRRORED : 0;
   }
-  return classes;
 }
 
-function partSlotsOf(parts: PartSource, colorLookSlot: Uint8Array): Uint8Array {
-  const slots = new Uint8Array(parts.count);
+function writePartSlots(parts: PartSource, colorLookSlot: Uint8Array, slots: Uint8Array): void {
   for (let i = 0; i < parts.count; i++) slots[i] = colorLookSlot[parts.colorIndex[i] ?? 0] ?? 0;
-  return slots;
 }
 
-function studSlotsOf(studs: StudSource, colorLookSlot: Uint8Array): Uint8Array {
-  const slots = new Uint8Array(studs.count);
+function writeStudSlots(studs: StudSource, colorLookSlot: Uint8Array, slots: Uint8Array): void {
   for (let i = 0; i < studs.count; i++) {
     slots[i] = colorLookSlot[studColorIndexOf(studs.basisAndColorIndex[i] ?? 0)] ?? 0;
   }
-  return slots;
 }
 
-function pageOrder(keys: RunKeys, slots: Uint8Array, classes: Uint8Array): Uint32Array {
-  const order = new Uint32Array(keys.count);
-  for (let i = 0; i < keys.count; i++) order[i] = i;
+const SLOT_KEY_SPAN = 256;
+const SHAPE_KEY_SPAN = SLOT_KEY_SPAN * SLOT_KEY_SPAN;
+
+interface OrderScratch {
+  readonly keys: Float64Array;
+  readonly sorted: Uint32Array;
+  readonly groupStart: Uint32Array;
+  readonly firstIndex: Uint32Array;
+  readonly groups: Uint32Array;
+}
+
+function orderScratch(count: number): OrderScratch {
+  return {
+    keys: new Float64Array(count),
+    sorted: new Uint32Array(count),
+    groupStart: new Uint32Array(count + 1),
+    firstIndex: new Uint32Array(count),
+    groups: new Uint32Array(count),
+  };
+}
+
+function sortByKey(
+  indices: Uint32Array,
+  count: number,
+  keys: ArrayLike<number>,
+  scratch: Uint32Array,
+): void {
+  let source = indices;
+  let target = scratch;
+  for (let width = 1; width < count; width *= 2) {
+    for (let low = 0; low < count; low += 2 * width) {
+      const middle = Math.min(low + width, count);
+      const high = Math.min(low + 2 * width, count);
+      let left = low;
+      let right = middle;
+      let out = low;
+      while (left < middle && right < high) {
+        const a = source[left] ?? 0;
+        const b = source[right] ?? 0;
+        if (((keys[a] ?? 0) - (keys[b] ?? 0) || a - b) < 0) {
+          target[out++] = a;
+          left++;
+        } else {
+          target[out++] = b;
+          right++;
+        }
+      }
+      while (left < middle) target[out++] = source[left++] ?? 0;
+      while (right < high) target[out++] = source[right++] ?? 0;
+    }
+    const swapped = source;
+    source = target;
+    target = swapped;
+  }
+  if (source !== indices) {
+    for (let i = 0; i < count; i++) indices[i] = source[i] ?? 0;
+  }
+}
+
+function writePageOrder(
+  keys: RunKeys,
+  slots: Uint8Array,
+  classes: Uint8Array,
+  order: Uint32Array,
+  scratch: OrderScratch,
+): void {
   const { shape } = keys;
-  order.sort(
-    (a, b) =>
-      (shape[a] ?? 0) - (shape[b] ?? 0) ||
-      (slots[a] ?? 0) - (slots[b] ?? 0) ||
-      (classes[a] ?? 0) - (classes[b] ?? 0) ||
-      a - b,
-  );
-  return orderGroupsByFirstIndex(order, keys, slots, classes);
+  const sortKeys = scratch.keys;
+  for (let i = 0; i < keys.count; i++) {
+    order[i] = i;
+    sortKeys[i] =
+      (shape[i] ?? 0) * SHAPE_KEY_SPAN + (slots[i] ?? 0) * SLOT_KEY_SPAN + (classes[i] ?? 0);
+  }
+  sortByKey(order, keys.count, sortKeys, scratch.sorted);
+  orderGroupsByFirstIndex(order, keys, slots, classes, scratch);
 }
 
 function sameGroup(
@@ -228,37 +264,32 @@ function orderGroupsByFirstIndex(
   keys: RunKeys,
   slots: Uint8Array,
   classes: Uint8Array,
-): Uint32Array {
+  scratch: OrderScratch,
+): void {
+  const { groupStart, firstIndex, groups, sorted } = scratch;
+  const count = keys.count;
   let groupCount = 0;
-  for (let n = 0; n < order.length; n++) {
-    if (n === 0 || !sameGroup(keys, slots, classes, order[n] ?? 0, order[n - 1] ?? 0)) {
-      groupCount++;
-    }
-  }
-  const groupStart = new Uint32Array(groupCount + 1);
-  const firstIndex = new Uint32Array(groupCount);
-  let group = -1;
-  for (let n = 0; n < order.length; n++) {
+  for (let n = 0; n < count; n++) {
     const i = order[n] ?? 0;
     if (n === 0 || !sameGroup(keys, slots, classes, i, order[n - 1] ?? 0)) {
-      group++;
-      groupStart[group] = n;
-      firstIndex[group] = i;
-    } else if (i < (firstIndex[group] ?? 0)) {
-      firstIndex[group] = i;
+      groupStart[groupCount] = n;
+      firstIndex[groupCount] = i;
+      groupCount++;
+    } else if (i < (firstIndex[groupCount - 1] ?? 0)) {
+      firstIndex[groupCount - 1] = i;
     }
   }
-  groupStart[groupCount] = order.length;
-  const groupsInFirstIndexOrder = new Uint32Array(groupCount);
-  for (let g = 0; g < groupCount; g++) groupsInFirstIndexOrder[g] = g;
-  groupsInFirstIndexOrder.sort((a, b) => (firstIndex[a] ?? 0) - (firstIndex[b] ?? 0));
-  const ordered = new Uint32Array(order.length);
+  groupStart[groupCount] = count;
+  for (let g = 0; g < groupCount; g++) groups[g] = g;
+  sortByKey(groups, groupCount, firstIndex, sorted);
   let to = 0;
-  for (const g of groupsInFirstIndexOrder) {
-    for (let n = groupStart[g] ?? 0; n < (groupStart[g + 1] ?? 0); n++)
-      ordered[to++] = order[n] ?? 0;
+  for (let k = 0; k < groupCount; k++) {
+    const g = groups[k] ?? 0;
+    for (let n = groupStart[g] ?? 0; n < (groupStart[g + 1] ?? 0); n++) {
+      sorted[to++] = order[n] ?? 0;
+    }
   }
-  return ordered;
+  for (let n = 0; n < count; n++) order[n] = sorted[n] ?? 0;
 }
 
 function sameRun(
@@ -271,26 +302,39 @@ function sameRun(
   return keys.shape[a] === keys.shape[b] && slots[a] === slots[b] && classes[a] === classes[b];
 }
 
-function runsOf(
+function runCountOf(
   keys: RunKeys,
   order: Uint32Array,
   slots: Uint8Array,
   classes: Uint8Array,
-  pageOffset: number,
-): InstanceRuns {
+): number {
   let count = 0;
-  for (let n = 0; n < order.length; n++) {
+  for (let n = 0; n < keys.count; n++) {
     if (n === 0 || !sameRun(keys, slots, classes, order[n] ?? 0, order[n - 1] ?? 0)) count++;
   }
-  const runs: InstanceRuns = {
+  return count;
+}
+
+function emptyRuns(count: number): InstanceRuns {
+  return {
     shape: new Uint16Array(count),
     lookSlot: new Uint8Array(count),
     instanceClass: new Uint8Array(count),
     start: new Uint32Array(count),
     end: new Uint32Array(count),
   };
+}
+
+function writeRuns(
+  keys: RunKeys,
+  order: Uint32Array,
+  slots: Uint8Array,
+  classes: Uint8Array,
+  pageOffset: number,
+  runs: InstanceRuns,
+): void {
   let run = -1;
-  for (let n = 0; n < order.length; n++) {
+  for (let n = 0; n < keys.count; n++) {
     const i = order[n] ?? 0;
     if (n === 0 || !sameRun(keys, slots, classes, i, order[n - 1] ?? 0)) {
       run++;
@@ -301,7 +345,6 @@ function runsOf(
     }
     runs.end[run] = pageOffset + n + 1;
   }
-  return runs;
 }
 
 function copyParts(
@@ -310,7 +353,7 @@ function copyParts(
   linearColors: Float32Array,
   page: InstancePage,
 ): void {
-  for (let n = 0; n < order.length; n++) {
+  for (let n = 0; n < parts.count; n++) {
     const i = order[n] ?? 0;
     for (let f = 0; f < MATRIX4_FLOATS; f++) {
       page.matrices[n * MATRIX4_FLOATS + f] = parts.matrices[i * MATRIX4_FLOATS + f] ?? 0;
@@ -327,7 +370,7 @@ function copyParts(
 }
 
 function copyStuds(studs: StudSource, order: Uint32Array, page: InstancePage): void {
-  for (let n = 0; n < order.length; n++) {
+  for (let n = 0; n < studs.count; n++) {
     const i = order[n] ?? 0;
     for (let axis = 0; axis < TRANSLATION_FLOATS; axis++) {
       page.studTranslations[n * TRANSLATION_FLOATS + axis] =
@@ -347,12 +390,23 @@ function build(
   linearColors: Float32Array,
   colorLookSlot: Uint8Array,
 ): InstancePage {
-  const partSlots = partSlotsOf(parts, colorLookSlot);
-  const partClasses = partClassesOf(parts);
-  const partOrder = pageOrder(parts, partSlots, partClasses);
-  const studSlots = studSlotsOf(studs, colorLookSlot);
-  const studClasses = studClassesOf(studs);
-  const studOrder = pageOrder(studs, studSlots, studClasses);
+  const scratch = orderScratch(Math.max(parts.count, studs.count));
+  const partSlots = new Uint8Array(parts.count);
+  const partClasses = new Uint8Array(parts.count);
+  const partOrder = new Uint32Array(parts.count);
+  writePartSlots(parts, colorLookSlot, partSlots);
+  writePartClasses(parts, partClasses);
+  writePageOrder(parts, partSlots, partClasses, partOrder, scratch);
+  const studSlots = new Uint8Array(studs.count);
+  const studClasses = new Uint8Array(studs.count);
+  const studOrder = new Uint32Array(studs.count);
+  writeStudSlots(studs, colorLookSlot, studSlots);
+  writeStudClasses(studs, studClasses);
+  writePageOrder(studs, studSlots, studClasses, studOrder, scratch);
+  const partRuns = emptyRuns(runCountOf(parts, partOrder, partSlots, partClasses));
+  const studRuns = emptyRuns(runCountOf(studs, studOrder, studSlots, studClasses));
+  writeRuns(parts, partOrder, partSlots, partClasses, 0, partRuns);
+  writeRuns(studs, studOrder, studSlots, studClasses, parts.count, studRuns);
   const page: InstancePage = {
     originX,
     originZ,
@@ -366,25 +420,26 @@ function build(
     studTranslations: new Float32Array(studs.count * TRANSLATION_FLOATS),
     studBasisAndColorIndex: new Uint32Array(studs.count),
     studMirrored: new Uint8Array(studs.count),
-    partRuns: runsOf(parts, partOrder, partSlots, partClasses, 0),
-    studRuns: runsOf(studs, studOrder, studSlots, studClasses, parts.count),
+    partRuns,
+    studRuns,
   };
   copyParts(parts, partOrder, linearColors, page);
   copyStuds(studs, studOrder, page);
   return page;
 }
 
-function matrix4Of(source: Float32Array, count: number): Float32Array {
-  const matrices = new Float32Array(count * MATRIX4_FLOATS);
-  for (let i = 0; i < count; i++) writeMatrix4(source, i, matrices, i);
-  return matrices;
+function writeMatrices4(source: Float32Array, count: number, target: Float32Array): void {
+  for (let i = 0; i < count; i++) writeMatrix4(source, i, target, i);
 }
 
-function studSourceOf(instances: ChunkInstances, studBases: StudBasisTable): StudSource {
+function writeStudSource(
+  instances: ChunkInstances,
+  studBases: StudBasisTable,
+  translations: Float32Array,
+  basisAndColorIndex: Uint32Array,
+  mirrored: Uint8Array,
+): void {
   const { studs } = instances;
-  const translations = new Float32Array(studs.count * TRANSLATION_FLOATS);
-  const basisAndColorIndex = new Uint32Array(studs.count);
-  const mirrored = new Uint8Array(studs.count);
   for (let i = 0; i < studs.count; i++) {
     const s = i * INSTANCE_MATRIX_FLOATS;
     translations[i * TRANSLATION_FLOATS] = studs.matrices[s + 3] ?? 0;
@@ -395,6 +450,14 @@ function studSourceOf(instances: ChunkInstances, studBases: StudBasisTable): Stu
       ((color << STUD_COLOR_INDEX_SHIFT) | studBases.indexOf(studs.matrices, i)) >>> 0;
     mirrored[i] = isMirroredRows(studs.matrices, i) ? 1 : 0;
   }
+}
+
+function studSourceOf(instances: ChunkInstances, studBases: StudBasisTable): StudSource {
+  const { studs } = instances;
+  const translations = new Float32Array(studs.count * TRANSLATION_FLOATS);
+  const basisAndColorIndex = new Uint32Array(studs.count);
+  const mirrored = new Uint8Array(studs.count);
+  writeStudSource(instances, studBases, translations, basisAndColorIndex, mirrored);
   return {
     count: studs.count,
     shape: studs.primitiveIndex,
@@ -410,12 +473,14 @@ export function pageOf(
   colorLookSlot: Uint8Array,
   studBases: StudBasisTable,
 ): InstancePage {
+  const matrices = new Float32Array(instances.count * MATRIX4_FLOATS);
+  writeMatrices4(instances.matrices, instances.count, matrices);
   return build(
     instances.originX,
     instances.originZ,
     {
       count: instances.count,
-      matrices: matrix4Of(instances.matrices, instances.count),
+      matrices,
       shape: instances.partIndex,
       colorIndex: instances.colorIndex,
       voxelized: instances.voxelized ?? new Uint8Array(instances.count),
@@ -424,6 +489,257 @@ export function pageOf(
     linearColors,
     colorLookSlot,
   );
+}
+
+type PooledArray = Uint8Array | Uint16Array | Uint32Array | Float32Array | Float64Array;
+
+const VIEW_CACHE_LIMIT = 64;
+
+class GrownArray<T extends PooledArray> {
+  private array: T;
+  private readonly views = new Map<number, T>();
+
+  constructor(
+    private readonly make: (length: number) => T,
+    private readonly view: (array: T, length: number) => T,
+  ) {
+    this.array = make(0);
+  }
+
+  atLeast(length: number): T {
+    if (length > this.array.length) this.grow(length);
+    return this.array;
+  }
+
+  exactly(length: number): T {
+    if (length > this.array.length) this.grow(length);
+    let view = this.views.get(length);
+    if (view === undefined) {
+      if (this.views.size >= VIEW_CACHE_LIMIT) this.views.clear();
+      view = this.view(this.array, length);
+      this.views.set(length, view);
+    }
+    return view;
+  }
+
+  private grow(length: number): void {
+    this.array = this.make(grownCapacity(this.array.length, length));
+    this.views.clear();
+  }
+}
+
+function grownUint8(): GrownArray<Uint8Array<ArrayBuffer>> {
+  return new GrownArray(
+    (length) => new Uint8Array(length),
+    (array, length) => array.subarray(0, length),
+  );
+}
+
+function grownUint16(): GrownArray<Uint16Array<ArrayBuffer>> {
+  return new GrownArray(
+    (length) => new Uint16Array(length),
+    (array, length) => array.subarray(0, length),
+  );
+}
+
+function grownUint32(): GrownArray<Uint32Array<ArrayBuffer>> {
+  return new GrownArray(
+    (length) => new Uint32Array(length),
+    (array, length) => array.subarray(0, length),
+  );
+}
+
+function grownFloat32(): GrownArray<Float32Array<ArrayBuffer>> {
+  return new GrownArray(
+    (length) => new Float32Array(length),
+    (array, length) => array.subarray(0, length),
+  );
+}
+
+class GrownRuns {
+  private capacity = 0;
+  private shape = new Uint16Array(0);
+  private lookSlot = new Uint8Array(0);
+  private instanceClass = new Uint8Array(0);
+  private start = new Uint32Array(0);
+  private end = new Uint32Array(0);
+  private readonly views = new Map<number, InstanceRuns>();
+
+  exactly(count: number): InstanceRuns {
+    if (count > this.capacity) this.grow(count);
+    let runs = this.views.get(count);
+    if (runs === undefined) {
+      if (this.views.size >= VIEW_CACHE_LIMIT) this.views.clear();
+      runs = {
+        shape: this.shape.subarray(0, count),
+        lookSlot: this.lookSlot.subarray(0, count),
+        instanceClass: this.instanceClass.subarray(0, count),
+        start: this.start.subarray(0, count),
+        end: this.end.subarray(0, count),
+      };
+      this.views.set(count, runs);
+    }
+    return runs;
+  }
+
+  private grow(count: number): void {
+    this.capacity = grownCapacity(this.capacity, count);
+    this.shape = new Uint16Array(this.capacity);
+    this.lookSlot = new Uint8Array(this.capacity);
+    this.instanceClass = new Uint8Array(this.capacity);
+    this.start = new Uint32Array(this.capacity);
+    this.end = new Uint32Array(this.capacity);
+    this.views.clear();
+  }
+}
+
+const NO_RUNS: InstanceRuns = emptyRuns(0);
+
+class PooledPartSource implements PartSource {
+  count = 0;
+  matrices = new Float32Array(0);
+  shape: ArrayLike<number> = NO_RUNS.shape;
+  colorIndex: ArrayLike<number> = NO_RUNS.shape;
+  voxelized: ArrayLike<number> = NO_RUNS.lookSlot;
+}
+
+class PooledStudSource implements StudSource {
+  count = 0;
+  shape: ArrayLike<number> = NO_RUNS.shape;
+  translations = new Float32Array(0);
+  basisAndColorIndex = new Uint32Array(0);
+  mirrored = new Uint8Array(0);
+}
+
+class PooledPage implements InstancePage {
+  originX = 0;
+  originZ = 0;
+  partCount = 0;
+  instanceCount = 0;
+  matrices = new Float32Array(0);
+  linearColors = new Float32Array(0);
+  colorIndex = new Uint32Array(0);
+  voxelized = new Uint8Array(0);
+  shape = new Uint16Array(0);
+  studTranslations = new Float32Array(0);
+  studBasisAndColorIndex = new Uint32Array(0);
+  studMirrored = new Uint8Array(0);
+  partRuns = NO_RUNS;
+  studRuns = NO_RUNS;
+}
+
+export class PooledInstancePage {
+  private readonly page = new PooledPage();
+  private readonly parts = new PooledPartSource();
+  private readonly studs = new PooledStudSource();
+  private readonly sourceMatrices = grownFloat32();
+  private readonly sourceVoxelized = grownUint8();
+  private readonly sourceTranslations = grownFloat32();
+  private readonly sourceBasisAndColorIndex = grownUint32();
+  private readonly sourceMirrored = grownUint8();
+  private readonly partSlots = grownUint8();
+  private readonly partClasses = grownUint8();
+  private readonly partOrder = grownUint32();
+  private readonly studSlots = grownUint8();
+  private readonly studClasses = grownUint8();
+  private readonly studOrder = grownUint32();
+  private scratchCapacity = 0;
+  private scratch = orderScratch(0);
+  private readonly matrices = grownFloat32();
+  private readonly linearColors = grownFloat32();
+  private readonly colorIndex = grownUint32();
+  private readonly voxelized = grownUint8();
+  private readonly shape = grownUint16();
+  private readonly studTranslations = grownFloat32();
+  private readonly studBasisAndColorIndex = grownUint32();
+  private readonly studMirrored = grownUint8();
+  private readonly partRuns = new GrownRuns();
+  private readonly studRuns = new GrownRuns();
+
+  write(
+    instances: ChunkInstances,
+    linearColors: Float32Array,
+    colorLookSlot: Uint8Array,
+    studBases: StudBasisTable,
+  ): InstancePage {
+    const parts = this.readParts(instances);
+    const studs = this.readStuds(instances, studBases);
+    const scratch = this.orderScratchFor(Math.max(parts.count, studs.count));
+    const partSlots = this.partSlots.atLeast(parts.count);
+    const partClasses = this.partClasses.atLeast(parts.count);
+    const partOrder = this.partOrder.atLeast(parts.count);
+    writePartSlots(parts, colorLookSlot, partSlots);
+    writePartClasses(parts, partClasses);
+    writePageOrder(parts, partSlots, partClasses, partOrder, scratch);
+    const studSlots = this.studSlots.atLeast(studs.count);
+    const studClasses = this.studClasses.atLeast(studs.count);
+    const studOrder = this.studOrder.atLeast(studs.count);
+    writeStudSlots(studs, colorLookSlot, studSlots);
+    writeStudClasses(studs, studClasses);
+    writePageOrder(studs, studSlots, studClasses, studOrder, scratch);
+    const page = this.page;
+    page.originX = instances.originX;
+    page.originZ = instances.originZ;
+    page.partCount = parts.count;
+    page.instanceCount = parts.count + studs.count;
+    page.matrices = this.matrices.exactly(parts.count * MATRIX4_FLOATS);
+    page.linearColors = this.linearColors.exactly(parts.count * COLOR_CHANNELS);
+    page.colorIndex = this.colorIndex.exactly(parts.count);
+    page.voxelized = this.voxelized.exactly(parts.count);
+    page.shape = this.shape.exactly(parts.count + studs.count);
+    page.studTranslations = this.studTranslations.exactly(studs.count * TRANSLATION_FLOATS);
+    page.studBasisAndColorIndex = this.studBasisAndColorIndex.exactly(studs.count);
+    page.studMirrored = this.studMirrored.exactly(studs.count);
+    page.partRuns = this.partRuns.exactly(runCountOf(parts, partOrder, partSlots, partClasses));
+    page.studRuns = this.studRuns.exactly(runCountOf(studs, studOrder, studSlots, studClasses));
+    writeRuns(parts, partOrder, partSlots, partClasses, 0, page.partRuns);
+    writeRuns(studs, studOrder, studSlots, studClasses, parts.count, page.studRuns);
+    copyParts(parts, partOrder, linearColors, page);
+    copyStuds(studs, studOrder, page);
+    return page;
+  }
+
+  private readParts(instances: ChunkInstances): PartSource {
+    const parts = this.parts;
+    const count = instances.count;
+    const matrices = this.sourceMatrices.atLeast(count * MATRIX4_FLOATS);
+    writeMatrices4(instances.matrices, count, matrices);
+    parts.count = count;
+    parts.matrices = matrices;
+    parts.shape = instances.partIndex;
+    parts.colorIndex = instances.colorIndex;
+    parts.voxelized = instances.voxelized ?? this.noVoxels(count);
+    return parts;
+  }
+
+  private noVoxels(count: number): Uint8Array {
+    const voxels = this.sourceVoxelized.atLeast(count);
+    voxels.fill(0, 0, count);
+    return voxels;
+  }
+
+  private readStuds(instances: ChunkInstances, studBases: StudBasisTable): StudSource {
+    const studs = this.studs;
+    const count = instances.studs.count;
+    const translations = this.sourceTranslations.atLeast(count * TRANSLATION_FLOATS);
+    const basisAndColorIndex = this.sourceBasisAndColorIndex.atLeast(count);
+    const mirrored = this.sourceMirrored.atLeast(count);
+    writeStudSource(instances, studBases, translations, basisAndColorIndex, mirrored);
+    studs.count = count;
+    studs.shape = instances.studs.primitiveIndex;
+    studs.translations = translations;
+    studs.basisAndColorIndex = basisAndColorIndex;
+    studs.mirrored = mirrored;
+    return studs;
+  }
+
+  private orderScratchFor(count: number): OrderScratch {
+    if (count > this.scratchCapacity) {
+      this.scratchCapacity = grownCapacity(this.scratchCapacity, count);
+      this.scratch = orderScratch(this.scratchCapacity);
+    }
+    return this.scratch;
+  }
 }
 
 const LOOK_SLOT_LIMIT = 256;

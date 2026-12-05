@@ -439,8 +439,11 @@ it("keeps the ghost it shows, asking for no frame, when sent the same model agai
   expect(listener.take()).toEqual([]);
   expect(backend.needsFrame()).toBe(false);
 
-  backend.setGhost(chunkOf(0));
-  expect(backend["ghost"]).not.toBe(before);
+  backend.setGhost(chunkOf(1));
+  expect(listener.take()).toEqual([
+    hold({ detailed: [1], far: [] }),
+    release({ detailed: [0], far: [] }),
+  ]);
   expect(backend.needsFrame()).toBe(true);
 });
 
@@ -2013,4 +2016,86 @@ it("projects the 2D plan, matrix and inverse, exactly as three's OrthographicCam
   }
 
   expect(mismatches).toEqual([]);
+});
+
+function drawnGhost(backend: ThreeSceneBackend): string[] {
+  const ghost: Object3D | undefined = backend["ghost"];
+  const drawn: string[] = [];
+  for (const child of ghost?.children ?? []) {
+    if (!child.visible) continue;
+    if (child instanceof InstancedMesh) {
+      const matrices = Array.from(child.instanceMatrix.array.slice(0, child.count * 16));
+      const colors = child.instanceColor
+        ? Array.from(child.instanceColor.array.slice(0, child.count * 3))
+        : "fixed";
+      drawn.push(`${child.count} parts at ${matrices.join(",")} coloured ${String(colors)}`);
+    } else if (child instanceof StudMesh) {
+      const count = child.geometry.instanceCount;
+      const translations = Array.from(child.studTranslations.array.slice(0, count * 3));
+      const bases = Array.from(child.studBasisAndColorIndex.array.slice(0, count));
+      drawn.push(`${count} studs at ${translations.join(",")} bases ${bases.join(",")}`);
+    }
+  }
+  return drawn.toSorted();
+}
+
+function studsAlong(xs: ReadonlyArray<number>): ChunkInstances {
+  return {
+    originX: 0,
+    originZ: 0,
+    count: 1,
+    partIndex: Uint16Array.of(0),
+    colorIndex: Uint16Array.of(1),
+    matrices: Float32Array.from(IDENTITY),
+    studs: {
+      count: xs.length,
+      primitiveIndex: new Uint8Array(xs.length),
+      colorIndex: Uint16Array.from(xs, (_, i) => i % 2),
+      matrices: Float32Array.from(xs.flatMap((x) => [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0])),
+    },
+  };
+}
+
+it("draws a ghost rebuilt through models of more and fewer rows exactly as a fresh ghost of each model draws", () => {
+  const models = [
+    MIXED,
+    chunkWith([{ part: 1, tilted: true }]),
+    chunkWith([{ part: 0 }, { part: 0 }, { part: 0, tilted: true }, { part: 4 }, { part: 4 }]),
+    chunkWith([{ part: 2, voxelized: true }]),
+  ];
+  const { backend } = tieredBackend();
+
+  const rebuilt = models.map((model) => {
+    backend.setGhost(model);
+    return drawnGhost(backend);
+  });
+  const fresh = models.map((model) => {
+    const { backend: other } = tieredBackend();
+    other.setGhost(model);
+    return drawnGhost(other);
+  });
+
+  expect(rebuilt).toEqual(fresh);
+});
+
+it("draws a studded ghost rebuilt through models of more and fewer studs exactly as a fresh ghost of each model draws", () => {
+  const models = [
+    partsAndStudAt(0, 0),
+    studsAlong([0, 20, 40]),
+    studsAlong([60]),
+    partsAndStudAt(0, 0),
+  ];
+  const backend = edgeBackend();
+
+  const rebuilt = models.map((model) => {
+    backend.setGhost(model);
+    return drawnGhost(backend);
+  });
+  const fresh = models.map((model) => {
+    const other = edgeBackend();
+    other.setGhost(model);
+    return drawnGhost(other);
+  });
+
+  expect(rebuilt).toEqual(fresh);
 });
