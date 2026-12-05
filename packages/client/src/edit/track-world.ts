@@ -170,6 +170,7 @@ export interface ITrackWorld extends PlanTrackSource {
   records(): TrackRecordV2[];
   routes(): ReadonlyArray<TrackRouteView>;
   openEnds(): ReadonlyArray<TrackEndView>;
+  closedCircuits(): number;
 }
 
 export const NOTHING_REBUILT: RebuildReport = { chunks: 0, instances: 0, studs: 0 };
@@ -748,6 +749,10 @@ export class TrackWorld implements ITrackWorld {
 
   openEnds(): ReadonlyArray<TrackEndView> {
     return this.track?.openEnds() ?? [];
+  }
+
+  closedCircuits(): number {
+    return this.track?.closedCircuits() ?? 0;
   }
 
   get pieceCount(): number {
