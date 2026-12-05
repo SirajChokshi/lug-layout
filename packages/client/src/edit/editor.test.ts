@@ -15949,6 +15949,72 @@ it("extends the open ends of a user's file of 9V straights by the parts' real so
   expect(dragged).toBe(3);
 }, 120_000);
 
+const MY_CRANE_YARD = new URL(
+  "../../../import/test-data/my-wagon-in-a-crane-yard.ldr",
+  import.meta.url,
+);
+
+it("places a user's crane yard, whose own 6-wide track carries a wagon, as track and not as a train: over a laid 9V run it's refused for crossing that track, and held 2 studs off the run's open end it snaps back onto the end and joins it", async () => {
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    },
+  );
+  const file = await importUserFile(
+    editor,
+    "my-wagon-in-a-crane-yard.ldr",
+    new Uint8Array(await readFile(MY_CRANE_YARD)),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const placedAt = editor.dump().placements;
+  const placed = {
+    x: placedAt.x[0],
+    z: placedAt.z[0],
+    yPlates: placedAt.yPlates[0],
+    rot: placedAt.rot[0],
+  };
+  const east = editor.dump().trackEnds.find((end) => end.heading === EAST_HEADING);
+  if (!east) throw new Error("my-wagon-in-a-crane-yard.ldr has no open end facing east");
+  trackDrawer(editor, backend)(
+    [east.xLdu, east.zLdu],
+    [east.xLdu + 3 * ONE_STRAIGHT_LDU, east.zLdu],
+  );
+  editor.chooseItem(null);
+  const joined = groupOutcome(editor);
+  expect(selectAt(editor, backend, placed.x ?? 0, placed.z ?? 0)?.item).toBe(file);
+  editor.deleteSelection(0);
+  await chosen(editor, file);
+  const offered = async (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    const hover = await settledHover(editor, frame);
+    return {
+      pose: hover?.placement?.pose,
+      accepted: hover?.placement?.accepted,
+      joints: hover?.placement?.joints,
+      onRails: hover?.onRails ?? false,
+    };
+  };
+
+  const overRun = await offered(east.xLdu + 2 * ONE_STRAIGHT_LDU, east.zLdu);
+  const nearEnd = await offered((placed.x ?? 0) + 2 * STUD, (placed.z ?? 0) + STUD);
+  editor.click(0, 0, 0);
+  const rejoined = groupOutcome(editor);
+
+  expect(overRun).toMatchObject({ accepted: false, onRails: false });
+  expect(nearEnd).toEqual({ pose: placed, accepted: true, joints: 1, onRails: false });
+  expect({ ...rejoined, undo: null, undoDepth: 0 }).toEqual({
+    ...joined,
+    undo: null,
+    undoDepth: 0,
+  });
+}, 120_000);
+
 const HOVER_SWEEP_STEPS = 24;
 
 it("snaps a held model's own track onto the open end of laid track, shows that end as its target and joins it exactly when placed, for a user's own file of 9V straights beside a brick hut, and offers no join once turned off the end's heading", async () => {
