@@ -6,6 +6,7 @@ import {
   PALETTE,
   PANEL_LAYOUT,
   PLAN_SERVICE,
+  SHOWCASE,
   TRAIN_PLAY,
   type EditorOptions,
 } from "@brr/client";
@@ -42,6 +43,7 @@ function services() {
     editor: container.get(EDITOR),
     camera: container.get(EDITOR_CAMERA),
     play: container.get(TRAIN_PLAY),
+    showcase: container.get(SHOWCASE),
     hotbar: container.get(HOTBAR),
     paletteDrag: container.get(PALETTE).drag,
     panels: container.get(PANEL_LAYOUT),
@@ -75,20 +77,29 @@ function StatsWithKeys({
 }: {
   readonly onShellCommand?: (id: ShellCommandId) => void;
 }) {
-  const { editor, camera, play, hotbar, paletteDrag, panels, plans } = services();
+  const { editor, camera, play, showcase, hotbar, paletteDrag, panels, plans } = services();
   function Panel() {
     const snapshot = useEditorSnapshot(editor);
     useEditorKeys(editor, camera, {
       play,
+      showcase,
       hotbar,
       onShellCommand,
+      onShowcaseCommand: () => {},
       overlayOpen: false,
       closeOverlay: () => {},
     });
     return createElement(
       "div",
       null,
-      createElement(EditorCanvas, { editor, camera, play, paletteDrag, options: CANVAS_OPTIONS }),
+      createElement(EditorCanvas, {
+        editor,
+        camera,
+        play,
+        showcase,
+        paletteDrag,
+        options: CANVAS_OPTIONS,
+      }),
       createElement(EditorHud, { editor, snapshot, panels, plans }),
     );
   }
@@ -140,12 +151,14 @@ describe("editor keys and focused controls", () => {
 });
 
 function KeysOnly() {
-  const { editor, camera, play, hotbar } = services();
+  const { editor, camera, play, showcase, hotbar } = services();
   function Keys() {
     useEditorKeys(editor, camera, {
       play,
+      showcase,
       hotbar,
       onShellCommand: () => {},
+      onShowcaseCommand: () => {},
       overlayOpen: false,
       closeOverlay: () => {},
     });
