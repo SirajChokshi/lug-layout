@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 
 use crate::connect::SnapShape;
 use brick_math::affine::{Affine, Vec3};
+use brick_math::identify::identifies;
 use brick_math::identify::sixteenths;
 pub use brick_math::identify::IDENTIFY_LDU;
-use brick_math::identify::identifies;
 use brick_math::units::{self, SIXTEENTHS_PER_LDU};
 
 const STUD_LDU: f64 = units::STUD_LDU as f64;
