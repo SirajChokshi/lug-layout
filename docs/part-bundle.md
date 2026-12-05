@@ -290,7 +290,7 @@ Every record is little-endian, versioned by its magic `BRRBAKE3`, and lossless. 
 
 **Round faces** are the part's round primitives, placed in the part's y-up frame: every reference whose own geometry is a unit cylinder wall or a flat unit annulus or disc (`round::unit_round`, the same recognition the inferred connector tier uses), under a circular, axis-aligned placement (`round::place`). The stud-field seat test reads a facet lying on one of them at its ideal circle where that is farther from the stud (*Seat test* in `docs/architecture.md` §M1 S5). `BRRBAKE2` had no round faces, so `BRRBAKE3` records replaced them; a reader refuses the old magic.
 
-**Tree order** is the permutation `TriangleTree::build` produces for the part's triangles, taken in group order. `PartSolid::from_record` rebuilds the identical tree from it, without sorting, through `TriangleTree::from_order`:
+**Tree order** is the permutation `TriangleTree::build` produces for the part's triangles, taken in group order. `BakeRecord::part_solid` (through `PartSolid::from_ordered`) rebuilds the identical tree from it, without sorting, through `TriangleTree::from_order`:
 - **Speed:** 105 ms instead of 1,160 ms over the distinct parts of 89 inputs.
 - **Size cost:** 19% of the library's compressed record bytes, and 181 KB extra for 10185-1.
 - **Builder invariants** that `BRRBAKE3` depends on:
