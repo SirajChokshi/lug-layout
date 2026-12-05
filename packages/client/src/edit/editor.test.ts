@@ -9212,7 +9212,7 @@ it("joins a user's own modules at a table seam through laid 9V track only where 
     const before = editor.dump().laidTrack.length;
     drawnAt(editor, plates);
     dragTrack(editor, backend, [from, z], [to, z]);
-    await vi.waitFor(() => expect(editor.dump().laidTrack.length).toBeGreaterThan(before));
+    await snapshotWhen(editor, (snapshot) => (snapshot.track?.pieces ?? 0) > before);
     editor.dropTrackEnd();
     await supportChecked(editor);
   };
@@ -15374,10 +15374,10 @@ function trackDrawer(editor: IEditor, backend: AimedBackend, item: string = TRAC
 }
 
 async function supportChecked(editor: IEditor): Promise<void> {
-  await vi.waitFor(() => {
-    expect(editor.dump().studChecks).toBe(0);
-    expect(editor.snapshot().track?.unsupported).not.toBeNull();
-  });
+  await snapshotWhen(
+    editor,
+    (snapshot) => snapshot.studChecks === 0 && snapshot.track?.unsupported !== null,
+  );
 }
 
 function holdAndClick(editor: IEditor, backend: AimedBackend, piece: string, at: PlanPoint) {
