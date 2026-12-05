@@ -9,7 +9,7 @@ import {
 import { STUD_LDU } from "@brr/math";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { beforeAll, describe, expect, it } from "vitest";
-import { youngAllocatedBy } from "../edit/young-allocation.test-support.ts";
+import { allocationWindows, quietWindows } from "./allocation-windows.test-support.ts";
 import { layoutKernelOf } from "./layout-kernel-instance.ts";
 import {
   laidMembers,
@@ -22,16 +22,10 @@ beforeAll(loadTrackNetworkScene);
 
 const HOVER_SEED = 1224;
 const HOVER_LAID_RUNS = 4;
-const HOVER_WARM_WINDOWS = 20;
-const HOVER_WINDOWS = 5;
+const HOVER_WARM_WINDOWS = 60;
+const HOVER_WINDOWS = 20;
 const MOVES_PER_WINDOW = 200;
 const HOVER_CELLS = 24;
-
-function nothing(): void {}
-
-function leastOf(values: ReadonlyArray<number>): number {
-  return values.reduce((least, value) => Math.min(least, value), Number.POSITIVE_INFINITY);
-}
 
 function hoveringHeldTrack(network: TrackNetworkIndex) {
   const random = new Seeded(HOVER_SEED);
@@ -75,13 +69,8 @@ function hoveringHeldTrack(network: TrackNetworkIndex) {
       moveTo((move % 40) * STUD_LDU, ((move * 7) % 40) * STUD_LDU);
     }
   };
-  for (let warm = 0; warm < HOVER_WARM_WINDOWS; warm++) moves();
-  const windows = Array.from(
-    { length: HOVER_WINDOWS },
-    () => youngAllocatedBy(moves).bytes - youngAllocatedBy(nothing).bytes,
-  );
   return {
-    bytesPerMove: Math.max(Math.round(leastOf(windows) / MOVES_PER_WINDOW), 0),
+    windows: allocationWindows(moves, { warmUp: HOVER_WARM_WINDOWS, measured: HOVER_WINDOWS }),
     answeredSomething: answered.proposals > 0 && answered.counts > 0 && answered.mates > 0,
   };
 }
@@ -89,13 +78,14 @@ function hoveringHeldTrack(network: TrackNetworkIndex) {
 describe("the track network in the layout module and its TypeScript twin", () => {
   it("answer a held model's hover queries, move after move over laid catalog track, without allocating once warm", async () => {
     const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
+    const quiet = quietWindows(HOVER_WINDOWS);
 
     expect({
       twin: hoveringHeldTrack(new TrackNetwork()),
       module: hoveringHeldTrack(new KernelTrackNetwork(kernel)),
     }).toEqual({
-      twin: { bytesPerMove: 0, answeredSomething: true },
-      module: { bytesPerMove: 0, answeredSomething: true },
+      twin: { windows: quiet, answeredSomething: true },
+      module: { windows: quiet, answeredSomething: true },
     });
   });
 });

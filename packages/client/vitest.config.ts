@@ -20,7 +20,12 @@ export default defineConfig({
           include: [ALLOCATION_TESTS],
           fileParallelism: false,
           sequence: { groupOrder: 1 },
-          execArgv: ["--expose-gc", "--no-turbo-inlining", "--no-maglev-inlining"],
+          execArgv: [
+            "--expose-gc",
+            "--no-turbo-inlining",
+            "--no-maglev-inlining",
+            "--no-concurrent-recompilation",
+          ],
         },
       },
     ],
