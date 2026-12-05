@@ -6,8 +6,7 @@ use std::process::ExitCode;
 use brick_compile::bands::{end_faces, outward_round_bands, EndFace};
 use brick_compile::bore::{bore_sections, BoreAxis, BoreSection, BoreShape};
 use brick_compile::connect::{
-    mating_faces, parse_metas, Caps, Connector, Gender, IncludeRefusal, InferredFeatures, Meta,
-    Openness, SectionShape, ShadowPatches, ShadowSnaps, Shape, Source, Status,
+    parse_metas, IncludeRefusal, InferredFeatures, Meta, Openness, ShadowPatches, ShadowSnaps,
 };
 use brick_compile::ends::{cylinder_ends, read_end, Reading};
 use brick_compile::flatten::{Flattener, Triangle};
@@ -15,6 +14,7 @@ use brick_compile::ldraw::{parse, Line};
 use brick_compile::library::{resolve_reference, Library, Lod};
 use brick_compile::technic::is_circular_primitive;
 use brick_compile_cli::{patch_path, read_section_vocabulary, verified_patch_paths, LazyLibrary};
+use brick_connect::{mating_faces, Caps, Connector, Gender, SectionShape, Shape, Source, Status};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::{identifies, sixteenth, IDENTIFY_LDU};
 use brick_math::units::SIXTEENTHS_PER_LDU;

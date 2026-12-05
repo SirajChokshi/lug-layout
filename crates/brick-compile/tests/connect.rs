@@ -6,12 +6,9 @@ use brick_compile::bands::{end_faces, outward_round_bands};
 use brick_compile::bore::{bore_sections, BoreAxis, BoreSection, BoreShape};
 use brick_compile::compile::stud_primitives_from_table;
 use brick_compile::connect::{
-    mating_faces, Caps, Connector, ConnectorExtractor, CoveredFloor, EntranceClosure, FaceSection,
-    Gender, Grid, IncludeRefusal, InferredFeatures, Issue, MatingFace, MetaError, Openness,
-    PartRecords, PrimitiveConnectors, PrimitiveTable, Section, SectionShape, SectionVocabulary,
-    ShadowPatches, ShadowSnaps, Shape, Source, Status, Uninferred, Unreadable, Withholding,
-    CAP_FAR, CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED, FLARE_JOINS_NEXT,
-    FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
+    ConnectorExtractor, CoveredFloor, EntranceClosure, IncludeRefusal, InferredFeatures, Issue,
+    MetaError, Openness, PartRecords, PrimitiveConnectors, PrimitiveTable, SectionVocabulary,
+    ShadowPatches, ShadowSnaps, Uninferred, Withholding,
 };
 use brick_compile::ends::{cylinder_ends, read_end, End, Reading};
 use brick_compile::flatten::{Flattener, Triangle};
@@ -21,6 +18,11 @@ use brick_compile::malformed::Malformation;
 use brick_compile::pieces::PieceNumbering;
 use brick_compile::technic::is_circular_primitive;
 use brick_compile::Library;
+use brick_connect::{
+    mating_faces, Caps, Connector, FaceSection, Gender, Grid, MatingFace, Section, SectionShape,
+    Shape, Source, Status, Unreadable, CAP_FAR, CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED,
+    FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
+};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::trig::planar_length;
 use brick_math::units;
