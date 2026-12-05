@@ -32,6 +32,8 @@ const SET_ITEM = "omr:10185-1";
 const GATE_WARMUP = 1000;
 const GATE_MOVES = 100;
 const GATE_WINDOWS = 5;
+const V8_UNUSED_MAP_RETAINED_COLLECTIONS = 2;
+const WARMUP_COLLECTIONS = V8_UNUSED_MAP_RETAINED_COLLECTIONS + 1;
 const SAMPLING_BYTES = 64;
 const COVERAGE_MOVES = 20;
 const PER_TILE_CHECK = "checkPlacement";
@@ -65,7 +67,7 @@ const TRACK_DRAWING_CALLBACKS: ReadonlyArray<string> = [
   "solidRectsAt",
   "carriedParts",
 ];
-const HELD_TRACK: ReadonlyArray<string> = ["latticeFrame", "heldPieces", "heldRuns"];
+const HELD_TRACK: ReadonlyArray<string> = ["heldTrackTurn", "heldOutlineInto", "addHeldJoins"];
 const CARRIED_TRACK_ITEM = "omr:7936-1";
 const RECESSED_ITEM = "ldraw:69958@72";
 const TRACK_PIECES_LDU = 4 * 320;
@@ -79,6 +81,19 @@ const NO_LOOK: LookSettings = {
   oit: false,
 };
 const YOUNG: ReadonlyArray<string> = ["new_space", "new_large_object_space"];
+const NODE_FLAGS: ReadonlyArray<string> = [
+  "--expose-gc",
+  "--no-turbo-inlining",
+  "--no-maglev-inlining",
+  "--no-concurrent-recompilation",
+];
+
+const missingFlags = NODE_FLAGS.filter((flag) => !process.execArgv.includes(flag));
+if (missingFlags.length > 0) {
+  throw new Error(
+    `the allocation gate measures with inlining off and every optimizing compile on the main thread, so it needs node ${missingFlags.join(" ")}; run it through pnpm --filter @brr/client bench:road`,
+  );
+}
 
 class Fetcher implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {
@@ -482,8 +497,9 @@ function charges(node: ProfileNode, parent: Charge, out: Map<number, Charge>): v
 
 interface Gate {
   readonly name: string;
+  readonly window: number;
   readonly atZero: boolean;
-  readonly gated: number;
+  readonly gatedBytes: number;
   readonly other: number;
   readonly refusal: number;
   readonly track: number;
@@ -500,6 +516,7 @@ for (const frame of [PER_TILE_CHECK, ...GATED_CHECKS]) {
 
 async function sampledWindow(
   name: string,
+  window: number,
   atZero: boolean,
   flip: (i: number) => void,
 ): Promise<Gate> {
@@ -534,8 +551,9 @@ async function sampledWindow(
   for (const charge of Object.values(bytes)) whole += charge;
   return {
     name,
+    window,
     atZero,
-    gated: (bytes.tile + bytes.gated) / GATE_MOVES,
+    gatedBytes: bytes.tile + bytes.gated,
     other: bytes.other / GATE_MOVES,
     refusal: bytes.refusal / GATE_MOVES,
     track: bytes.track / GATE_MOVES,
@@ -590,24 +608,17 @@ async function sampledFill({
     editor.dragMove(0, 0);
   };
   for (let i = 0; i < GATE_WARMUP; i++) flip(i);
-  let cleanest: Gate | null = null;
-  for (let window = 0; window < GATE_WINDOWS; window++) {
-    const sampled = await sampledWindow(name, atZero, flip);
-    if (!cleanest || sampled.gated < cleanest.gated) cleanest = sampled;
+  for (let collection = 0; collection < WARMUP_COLLECTIONS; collection++) gc?.();
+  for (let i = 0; i < GATE_WARMUP; i++) flip(i);
+  for (let window = 1; window <= GATE_WINDOWS; window++) {
+    gates.push(await sampledWindow(name, window, atZero, flip));
   }
   const ran = await calledIn(flip);
   editor.cancelGesture();
-  if (!cleanest) throw new Error(`${name}: no window was sampled`);
   const missing = [PER_TILE_CHECK, ...GATED_CHECKS, ...mustRun].filter((frame) => !ran.has(frame));
   if (missing.length > 0) {
     throw new Error(`${name}: ${missing.join(", ")} never ran, so the gate wouldn't watch them`);
   }
-  if (atZero && cleanest.gated > 0) {
-    throw new Error(
-      `${name}: the per-tile check and its road and track functions allocate ${cleanest.gated} bytes per move; the gate is 0`,
-    );
-  }
-  gates.push(cleanest);
 }
 
 const emptyGround = { pressX: minX - TILE / 2 - 9 * TILE, pressZ: minZ - TILE / 2 + half * TILE };
@@ -667,15 +678,23 @@ process.stdout.write(
         `| ${r.name} | ${r.calls} | ${r.medianUs.toFixed(0)} | ${r.p95Us.toFixed(0)} | ${r.meanUs.toFixed(0)} | ${Number.isNaN(r.bytesPerCall) ? "NaN" : Math.round(r.bytesPerCall)} | ${r.gcs} | ${r.note} |`,
     ),
     "",
-    `Allocation gate: heap sampled every ${SAMPLING_BYTES} bytes over ${GATE_MOVES} moves after ${GATE_WARMUP} warm-up moves, the cleanest of ${GATE_WINDOWS} windows. Gated at 0: bytes charged to ${PER_TILE_CHECK} itself, where V8 charges inlined helpers, and to the road and track functions under it with their callees (${ROAD_AND_TRACK_FRAMES.join(", ")}), including the editor callbacks the track drawing calls back into (${TRACK_DRAWING_CALLBACKS.join(", ")}). Reported beside it: every other frame under ${PER_TILE_CHECK} (the placement solver and other base code), refusal text (${REFUSAL_TEXT.join(", ")}) and the rest of the track drawing's ${TRACK_DRAWING}. Placeables that carry track build their held track per tile (${HELD_TRACK.join(", ")}), so their row is reported, not gated; every other row is gated at 0, so held track built for a placeable that carries none fails it. Each row fails if precise coverage over ${COVERAGE_MOVES} further moves shows ${[PER_TILE_CHECK, ...GATED_CHECKS].join(", ")} or its own named functions never called.`,
+    `Allocation gate: heap sampled every ${SAMPLING_BYTES} bytes over each of ${GATE_WINDOWS} windows of ${GATE_MOVES} moves after ${GATE_WARMUP} warm-up moves, ${WARMUP_COLLECTIONS} full garbage collections and the same ${GATE_WARMUP} moves again, with node ${NODE_FLAGS.join(" ")}, so inlining is off and every optimizing compile runs on the main thread when its function is called, never as a background job finishing inside a window. The inspector ends every window with a full collection, and V8 keeps a map no object uses for ${V8_UNUSED_MAP_RETAINED_COLLECTIONS} collections before it frees the map and deoptimizes code that embeds it, so the warm-up's ${WARMUP_COLLECTIONS} collections free those maps and its second pass optimizes that code again before the first window. Every window must read 0 gated bytes. Gated at 0: bytes charged to ${PER_TILE_CHECK} itself, where V8 charges inlined helpers, and to the road and track functions under it with their callees (${ROAD_AND_TRACK_FRAMES.join(", ")}), including the editor callbacks the track drawing calls back into (${TRACK_DRAWING_CALLBACKS.join(", ")}). Reported beside it: every other frame under ${PER_TILE_CHECK} (the placement solver and other base code), refusal text (${REFUSAL_TEXT.join(", ")}) and the rest of the track drawing's ${TRACK_DRAWING}. Placeables that carry track check their held track per tile (${HELD_TRACK.join(", ")}), so their row is reported, not gated; every other row is gated at 0, so held track built for a placeable that carries none fails it. Each row fails if precise coverage over ${COVERAGE_MOVES} further moves shows ${[PER_TILE_CHECK, ...GATED_CHECKS].join(", ")} or its own named functions never called.`,
     "",
-    "| Row | Gated | Solver and other base code | Refusal text | Track drawing | Whole move |",
-    "|---|---:|---:|---:|---:|---:|",
+    `Gated bytes are each window's raw total over its ${GATE_MOVES} moves; the other columns are bytes per move.`,
+    "",
+    "| Row | Window | Gated bytes | Solver and other base code | Refusal text | Track drawing | Whole move |",
+    "|---|---:|---:|---:|---:|---:|---:|",
     ...gates.map(
       (g) =>
-        `| ${g.name} | ${Math.round(g.gated)}${g.atZero ? " (gate 0)" : " (reported)"} | ${Math.round(g.other)} | ${Math.round(g.refusal)} | ${Math.round(g.track)} | ${Math.round(g.wholeMove)} |`,
+        `| ${g.name} | ${g.window} of ${GATE_WINDOWS} | ${g.gatedBytes}${g.atZero ? " (gate 0)" : " (reported)"} | ${Math.round(g.other)} | ${Math.round(g.refusal)} | ${Math.round(g.track)} | ${Math.round(g.wholeMove)} |`,
     ),
     "",
   ].join("\n"),
 );
+const allocating = gates.filter((g) => g.atZero && g.gatedBytes > 0);
+if (allocating.length > 0) {
+  throw new Error(
+    `the per-tile check and its road and track functions allocate in ${allocating.length} gated windows (${allocating.map((g) => `${g.name}, window ${g.window}: ${g.gatedBytes} bytes`).join("; ")}); the gate is 0 bytes in every window`,
+  );
+}
 process.exit(0);
