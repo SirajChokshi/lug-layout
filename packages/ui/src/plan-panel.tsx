@@ -964,6 +964,10 @@ const PLAN_CHECKS = {
   fit: { passing: "On the tables", failing: "Not on the tables" },
   unsupported: { passing: "Supported", failing: "Unsupported" },
   clearance: { passing: "Bridge clearance", failing: "Too little bridge clearance" },
+  trainClearance: {
+    passing: "Trains clear the models",
+    failing: "Trains that don't clear the models",
+  },
   seam: { passing: "Clear of seams", failing: "Across table seams" },
   reach: { passing: "Within reach", failing: "Out of reach" },
   overlap: { passing: "No overlaps", failing: "Overlaps" },

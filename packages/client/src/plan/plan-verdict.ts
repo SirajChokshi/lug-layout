@@ -25,7 +25,6 @@ export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
     text: "Road joins for models that aren't palette road plates",
     owner: "#150",
   },
-  { id: "clearance", text: "Clearance envelopes along the track", owner: "M6" },
   { id: "realElements", text: "Real-element badges L1 and L2", owner: NOT_YET_ASSIGNED },
   {
     id: "mixedTrack",

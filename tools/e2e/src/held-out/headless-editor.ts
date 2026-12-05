@@ -125,6 +125,7 @@ export class AimedBackend implements ISceneBackend {
   setGround(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
+  setEnvelope(): void {}
   projectToNdc(): void {}
   setPlanOverlays(): void {}
   setMarkers(): void {}
@@ -310,6 +311,12 @@ class MemoryWorldRepository implements IWorldRepository {
   }
 
   async removeKit(): Promise<void> {}
+
+  async sheetSets(): Promise<unknown> {
+    return undefined;
+  }
+
+  async putSheetSets(): Promise<void> {}
 }
 
 class InProcessImportPool implements IImportWorkerPool {

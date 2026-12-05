@@ -1,10 +1,11 @@
 import { STUD_LDU } from "@brr/math";
+import { IdTable } from "../id-table.ts";
 import { FACT_STRIDE, clearFacts } from "./plan-facts.ts";
 import { BOX_STRIDE, type PlacementKey } from "./plan-rules.ts";
 import { NO_PLAN_SHAPE, ShapeTable, type PlanShape } from "./plan-shape.ts";
 import { NO_MEETINGS } from "./seam-meetings.ts";
 import type { TrackOutline } from "./track-outline.ts";
-import type { CarriedTrack } from "./plan-rules.ts";
+import type { CarriedTrack, TrainBlock } from "./plan-rules.ts";
 
 export const MODEL_SEGMENT = 0;
 export const TRACK_SEGMENT = 1;
@@ -22,10 +23,6 @@ export const LABEL_NUMBERED = 1;
 const SEGMENTS = 2;
 const INITIAL_ROWS = 64;
 const INITIAL_SLOTS = 128;
-const HASH_MULTIPLIER = 0x9e3779b1;
-const LIVE_LIMIT = 0.5;
-const SLOT_EMPTY = 0;
-const SLOT_LIVE = 1;
 
 export function notHeld(held: number): boolean {
   return held === NOT_HELD || held === CARRIED_TRACK_NOT_HELD;
@@ -79,97 +76,6 @@ class StringTable {
 
   value(id: number): string {
     return this.values[id] ?? "";
-  }
-}
-
-class IdTable {
-  private keys: Int32Array;
-  private rows: Int32Array;
-  private state: Uint8Array;
-  private live = 0;
-
-  constructor(slots: number) {
-    this.keys = new Int32Array(slots);
-    this.rows = new Int32Array(slots);
-    this.state = new Uint8Array(slots);
-  }
-
-  private home(key: number, slots: number): number {
-    return (Math.imul(key, HASH_MULTIPLIER) >>> 0) & (slots - 1);
-  }
-
-  private slotOf(key: number): number {
-    const slots = this.state.length;
-    for (let i = this.home(key, slots), probes = 0; probes < slots; probes++) {
-      if (this.state[i] === SLOT_EMPTY) return NO_ROW;
-      if (this.keys[i] === key) return i;
-      i = (i + 1) & (slots - 1);
-    }
-    return NO_ROW;
-  }
-
-  get(key: number): number {
-    const slot = this.slotOf(key);
-    return slot === NO_ROW ? NO_ROW : (this.rows[slot] ?? NO_ROW);
-  }
-
-  set(key: number, row: number): void {
-    if (this.live + 1 > this.state.length * LIVE_LIMIT) this.resize(this.state.length * 2);
-    this.insert(key, row);
-  }
-
-  delete(key: number): void {
-    let hole = this.slotOf(key);
-    if (hole === NO_ROW) return;
-    const slots = this.state.length;
-    const mask = slots - 1;
-    for (let next = (hole + 1) & mask; this.state[next] === SLOT_LIVE; next = (next + 1) & mask) {
-      const nextKey = this.keys[next] ?? 0;
-      const fromHome = (next - this.home(nextKey, slots)) & mask;
-      if (fromHome < ((next - hole) & mask)) continue;
-      this.keys[hole] = nextKey;
-      this.rows[hole] = this.rows[next] ?? NO_ROW;
-      hole = next;
-    }
-    this.state[hole] = SLOT_EMPTY;
-    this.live--;
-  }
-
-  clear(): void {
-    this.state.fill(SLOT_EMPTY);
-    this.live = 0;
-  }
-
-  private insert(key: number, row: number): void {
-    const slots = this.state.length;
-    for (let i = this.home(key, slots), probes = 0; probes < slots; probes++) {
-      if (this.state[i] === SLOT_EMPTY) {
-        this.keys[i] = key;
-        this.rows[i] = row;
-        this.state[i] = SLOT_LIVE;
-        this.live++;
-        return;
-      }
-      if (this.keys[i] === key) {
-        this.rows[i] = row;
-        return;
-      }
-      i = (i + 1) & (slots - 1);
-    }
-    throw new Error("plan row id table is full");
-  }
-
-  private resize(slots: number): void {
-    const keys = this.keys;
-    const rows = this.rows;
-    const state = this.state;
-    this.keys = new Int32Array(slots);
-    this.rows = new Int32Array(slots);
-    this.state = new Uint8Array(slots);
-    this.live = 0;
-    for (let i = 0; i < state.length; i++) {
-      if (state[i] === SLOT_LIVE) this.insert(keys[i] ?? 0, rows[i] ?? NO_ROW);
-    }
   }
 }
 
@@ -259,6 +165,7 @@ export class PlanRows {
   facts = new Int32Array(INITIAL_ROWS * FACT_STRIDE);
   readonly outline: Array<TrackOutline | null> = Array.from({ length: INITIAL_ROWS }, () => null);
   readonly carried: Array<CarriedTrack | null> = Array.from({ length: INITIAL_ROWS }, () => null);
+  readonly trainBlock: Array<TrainBlock | null> = Array.from({ length: INITIAL_ROWS }, () => null);
   readonly meetings: Float64Array[] = Array.from({ length: INITIAL_ROWS }, () => NO_MEETINGS);
   readonly shapes = new ShapeTable();
   readonly order = new RowList(INITIAL_ROWS);
@@ -280,6 +187,7 @@ export class PlanRows {
     this.shape[row] = NO_PLAN_SHAPE;
     this.outline[row] = null;
     this.carried[row] = null;
+    this.trainBlock[row] = null;
     this.meetings[row] = NO_MEETINGS;
     clearFacts(this.facts, row * FACT_STRIDE);
     if (segment === TRACK_SEGMENT) this.setTrackRow(source, row);
@@ -296,6 +204,7 @@ export class PlanRows {
     else this.models.delete(source);
     this.outline[row] = null;
     this.carried[row] = null;
+    this.trainBlock[row] = null;
     this.meetings[row] = NO_MEETINGS;
     this.free[this.freeCount++] = row;
     this.count--;
@@ -307,6 +216,7 @@ export class PlanRows {
     this.trackRows.fill(NO_ROW);
     this.outline.fill(null);
     this.carried.fill(null);
+    this.trainBlock.fill(null);
     this.meetings.fill(NO_MEETINGS);
     this.freeCount = 0;
     this.allocated = 0;
@@ -384,6 +294,7 @@ export class PlanRows {
     this.facts = grownInt32(this.facts, capacity * FACT_STRIDE);
     for (let row = this.outline.length; row < capacity; row++) this.outline.push(null);
     for (let row = this.carried.length; row < capacity; row++) this.carried.push(null);
+    for (let row = this.trainBlock.length; row < capacity; row++) this.trainBlock.push(null);
     for (let row = this.meetings.length; row < capacity; row++) this.meetings.push(NO_MEETINGS);
     this.free = grownInt32(this.free, capacity);
     this.order.grow(capacity);

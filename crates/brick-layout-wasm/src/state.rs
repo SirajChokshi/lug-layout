@@ -1,3 +1,4 @@
+use crate::envelope::Envelopes;
 use crate::track::Tracks;
 use brick_layout::{
     Held, HeldPart, LatticePose, LayoutPlugins, PartKey, PlacementId, PluginLoadError, Probes,
@@ -31,6 +32,10 @@ pub struct State {
     text: Vec<u8>,
     pub(crate) out: Vec<u32>,
     pub(crate) tracks: Tracks,
+    pub(crate) envelopes: Envelopes,
+    pub(crate) lattices: crate::lattice::Lattices,
+    pub(crate) sparse: crate::sparse::Sparse,
+    pub(crate) rests: crate::rest::Rests,
     detail: u32,
     world: World,
     proposals: Proposals,
@@ -57,6 +62,10 @@ impl State {
             text: Vec::new(),
             out: Vec::new(),
             tracks: Tracks::default(),
+            envelopes: Envelopes::default(),
+            lattices: crate::lattice::Lattices::default(),
+            sparse: crate::sparse::Sparse::default(),
+            rests: crate::rest::Rests::default(),
             detail: 0,
             world: World::default(),
             proposals: Proposals::default(),
@@ -406,6 +415,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::envelope::{BAD_ENVELOPE_STAGING, ROUTE_WORDS};
     use crate::track::{
         Begin, BAD_TRACK_STAGING, ENDS_FLOATS, FRAME_FLOATS, FRAME_NOT_IN_KIT, KIT_HEADER_FLOATS,
         NO_RUN, ODD_OUTLINE,
@@ -821,6 +831,105 @@ mod tests {
         );
     }
 
+    #[test]
+    fn refuses_stud_lattice_class_counts_whose_words_overflow_without_reserving_and_keeps_a_table_that_fits(
+    ) {
+        let mut state = State::new(None);
+        let finder = state.lattice_new(4) as u32;
+        state.words(3);
+        state.words[..3].copy_from_slice(&[0, 0, 0]);
+        for (classes, pairs, ranges) in [
+            (usize::MAX - 1, 1, 0),
+            (0, usize::MAX / 2 + 1, 0),
+            (0, 0, usize::MAX / 2 + 1),
+            (usize::MAX, 0, 0),
+        ] {
+            let (status, bytes) =
+                bytes_allocated_by(|| state.lattice_classes(finder, classes, pairs, ranges));
+            assert_eq!(
+                (status, bytes),
+                (crate::lattice::BAD_STAGING, 0),
+                "{classes} classes, {pairs} pairs, {ranges} ranges"
+            );
+        }
+        assert_eq!(state.lattice_classes(finder, 1, 0, 0), 0);
+    }
+
+    #[test]
+    fn refuses_sparse_load_counts_whose_words_overflow_without_reserving_and_keeps_loading() {
+        let mut state = State::new(None);
+        let finder = state.sparse_new() as u32;
+        state.words(1);
+        state.words[0] = 0;
+        let load = |count, instances| crate::sparse::Load {
+            part: part_key(3, 0),
+            count,
+            instances,
+            transient: false,
+        };
+        for (count, instances) in [
+            (usize::MAX / 2 + 1, 0),
+            (0, usize::MAX),
+            (1, usize::MAX - 1),
+        ] {
+            let (status, bytes) =
+                bytes_allocated_by(|| state.sparse_load(finder, load(count, instances)));
+            assert_eq!(
+                (status, bytes),
+                (crate::lattice::BAD_STAGING, 0),
+                "{count} connectors, {instances} instances"
+            );
+        }
+        assert_eq!(state.sparse_load(finder, load(0, 0)), 0);
+    }
+
+    #[test]
+    fn refuses_a_rest_pose_past_the_reach_with_the_shared_pose_out_of_reach_code() {
+        let mut state = State::new(None);
+        let index = state.rest_new() as u32;
+        let part = part_key(5, 0);
+        let plate = [0, 0, 128, 0, 0, 0, 0, 320, 320, 0, 128];
+        state.words(plate.len());
+        state.words[..plate.len()].copy_from_slice(&plate);
+        assert_eq!(state.rest_load(index, part, 1, 1), 0);
+        let far = 1 << 30;
+        let at = |x, y_plates| crate::lattice::At::of(part, x, 0, y_plates, 0);
+        assert_eq!(state.rest_insert(index, 1, at(far, 0)), POSE_OUT_OF_REACH);
+        assert_eq!(state.rest_insert(index, 1, at(0, 0)), 0);
+        assert_eq!(state.rest_query(index, at(far, 1), -1), POSE_OUT_OF_REACH);
+        assert_eq!(
+            state.rest_levels(index, at(far, 1), 1, 4, -1),
+            POSE_OUT_OF_REACH
+        );
+        assert_eq!(state.rest_query(index, at(0, 1), -1), 1);
+    }
+
+    #[test]
+    fn refuses_a_stud_lattice_part_whose_class_ids_run_past_the_class_table_before_sizing_buckets()
+    {
+        let mut state = State::new(None);
+        let finder = state.lattice_new(1) as u32;
+        state.words(3);
+        state.words[..3].copy_from_slice(&[0, 0, 0]);
+        assert_eq!(state.lattice_classes(finder, 1, 0, 0), 0);
+        let past_the_table = 0x0fff_ffff;
+        let stud = [0, 128, 0, u32::from(Axis::PosY.code()), 0, past_the_table];
+        state.words(stud.len());
+        state.words[..stud.len()].copy_from_slice(&stud);
+        let part = part_key(9, 0);
+        assert_eq!(
+            (state.lattice_load(finder, part, 1, false), &state.out[..2]),
+            (crate::lattice::CLASS_OUT_OF_RANGE, &[past_the_table, 1][..])
+        );
+        let at = crate::lattice::At::of(part, 0, 0, 0, 0);
+        let (inserted, bytes) = bytes_allocated_by(|| state.lattice_insert(finder, 1, at));
+        assert_eq!(inserted, crate::lattice::UNKNOWN_PART);
+        assert!(bytes < 1024, "{bytes} bytes allocated");
+        state.words[5] = 0;
+        assert_eq!(state.lattice_load(finder, part, 1, false), 0);
+        assert_eq!(state.lattice_insert(finder, 1, at), 0);
+    }
+
     const REPEATED_JOINS: u32 = 40;
 
     struct Repeats(&'static str);
@@ -954,6 +1063,49 @@ mod tests {
         let no_runs = [NO_RUN, 0];
         state.words[..no_runs.len()].copy_from_slice(&no_runs);
         assert!(state.closure_begin(begin_on(kit, clearance, studless_tops, no_runs.len())) >= 0);
+    }
+
+    const MORE_THAN_STAGED: u32 = 1_000_000;
+    const STAGED_ENVELOPE_ITEMS: usize = 64;
+    const BODY_BOXES_WORD: usize = 5;
+
+    fn refused_without_reserving_per_item(what: &str, (status, bytes): (i32, usize)) {
+        assert!(
+            status == BAD_ENVELOPE_STAGING && bytes < MORE_THAN_STAGED as usize,
+            "{what}: status {status} after allocating {bytes} bytes"
+        );
+    }
+
+    #[test]
+    fn refuses_envelope_staging_counting_more_routes_segments_trains_or_boxes_than_it_holds_without_reserving_for_them(
+    ) {
+        let mut state = State::new(None);
+        state.words(STAGED_ENVELOPE_ITEMS);
+        state.floats(STAGED_ENVELOPE_ITEMS);
+        let many = MORE_THAN_STAGED as usize;
+        refused_without_reserving_per_item(
+            "routes past the words",
+            bytes_allocated_by(|| state.guideway_new(many, 0)),
+        );
+        state.words[ROUTE_WORDS - 1] = MORE_THAN_STAGED;
+        refused_without_reserving_per_item(
+            "segments past the floats",
+            bytes_allocated_by(|| state.guideway_new(1, 0)),
+        );
+        state.words[..ROUTE_WORDS].fill(0);
+        let guideway = state.guideway_new(0, 0);
+        assert!(guideway >= 0);
+        refused_without_reserving_per_item(
+            "trains past the words",
+            bytes_allocated_by(|| state.envelope_new(guideway as u32, many)),
+        );
+        state.words[BODY_BOXES_WORD] = MORE_THAN_STAGED;
+        refused_without_reserving_per_item(
+            "boxes past the floats",
+            bytes_allocated_by(|| state.envelope_new(guideway as u32, 1)),
+        );
+        state.words[BODY_BOXES_WORD] = 0;
+        assert!(state.envelope_new(guideway as u32, 0) >= 0);
     }
 
     const KIT_FRAMES: usize = 1;

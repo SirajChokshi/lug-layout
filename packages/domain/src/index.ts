@@ -306,10 +306,13 @@ export {
   type CarriedTrack,
   type ConnectionCheck,
   type PlateClearance,
+  type TrainBlock,
+  type TrainClearanceGap,
   type PlanRegionContext,
   type PlanRuleId,
   type TableTop,
 } from "./plan/plan-rules.ts";
+export { IdTable, NO_ID } from "./id-table.ts";
 export {
   BOX_PLAN_UNREADABLE,
   BOX_READ,
@@ -622,13 +625,35 @@ export {
   NO_PARTNER,
   NO_SHAPE,
 } from "./connect/mate-report.ts";
-export type { MateFinder } from "./connect/mate-finder.ts";
+export type { MateFinder, PartNamingFinder, PlacementNamingFinder } from "./connect/mate-finder.ts";
 export { NO_PROPOSAL_SLOT, ProposalProgress } from "./connect/proposal-progress.ts";
 export { LatticeStudFinder } from "./connect/lattice-stud-finder.ts";
+export { KernelLatticeStudFinder } from "./connect/kernel-lattice-stud-finder.ts";
 export {
+  KernelRestFaces,
+  REST_RESTS,
+  REST_TIPS,
+  REST_UNTOUCHED,
+  restWords,
+  type RestAnswer,
+  type RestModel,
+  type RestVerdict,
+} from "./connect/kernel-rest-faces.ts";
+export { KernelSparseConnectorFinder } from "./connect/kernel-sparse-connector-finder.ts";
+export {
+  ENVELOPE_BOX_FLOATS,
+  ENVELOPE_SEGMENT_FLOATS,
   LAYOUT_EXPORT_NAMES,
   LAYOUT_PROTOCOL,
   LayoutKernel,
+  type KernelBogie,
+  type KernelClearance,
+  type KernelGuide,
+  type KernelGuideway,
+  type KernelRoute,
+  type KernelSegment,
+  type KernelTrackPose,
+  type KernelTrainSection,
   type LayoutExportName,
   type LayoutExports,
   type KernelCompletion,
@@ -643,6 +668,7 @@ export {
   type KernelProposals,
   type KernelRegion,
   type LayoutPluginInfo,
+  type MateClassTables,
   type PartLoad,
   type Placing,
   type PluginLoad,

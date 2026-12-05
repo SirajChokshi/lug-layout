@@ -325,12 +325,31 @@ function hoverCounts(tallies: ReadonlyMap<number, MateTally>): ReadonlyArray<Hov
   }));
 }
 
+export type Unsupported =
+  | { readonly kind: "tips"; readonly off: string }
+  | { readonly kind: "below-table" };
+
+function unsupportedText(heldLabel: string, unsupported: Unsupported | null): string {
+  if (unsupported === null) return `${heldLabel}: nothing to rest on`;
+  switch (unsupported.kind) {
+    case "tips":
+      return `${heldLabel}: would tip off ${unsupported.off}, its weight isn't over what it stands on`;
+    case "below-table":
+      return `${heldLabel}: would go into the table`;
+    default: {
+      const unhandled: never = unsupported;
+      throw new Error(`unhandled support ${String(unhandled)}`);
+    }
+  }
+}
+
 export function refusalText(
   heldLabel: string,
   hit: HoverRefusalHit | null,
   liftWithheld: string | null = null,
+  unsupported: Unsupported | null = null,
 ): string {
-  if (!hit) return `${heldLabel}: nothing to rest on`;
+  if (!hit) return unsupportedText(heldLabel, unsupported);
   const model = overlappedModelName(hit);
   const overlapped = hit.wholeModel ? model : `${hit.partLabel || hit.part} in ${model}`;
   const overlap = `${heldLabel} overlaps ${overlapped}`;

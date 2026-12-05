@@ -14,14 +14,7 @@ import {
 } from "@brr/catalog";
 import { retryingFetch } from "@brr/catalog/asset-retry";
 import { watchedFetch } from "@brr/catalog/link-progress";
-import {
-  ConnectionSolver,
-  LatticeStudFinder,
-  SnapMating,
-  SnapShapes,
-  SparseConnectorFinder,
-  TrackEndFinder,
-} from "@brr/domain";
+import { ConnectionSolver, SnapMating, SnapShapes, TrackEndFinder } from "@brr/domain";
 import { renderModule } from "@brr/render";
 import { openLinkProgressBroadcast, type RpcPort } from "@brr/rpc";
 import { storageModule } from "@brr/storage";
@@ -49,6 +42,9 @@ import { CommandPaletteSearch } from "./commands/command-palette-search.ts";
 import { HotbarService } from "./commands/hotbar.ts";
 import { NoticeService } from "./edit/notices.ts";
 import { solverFinders } from "./connect/finders.ts";
+import { RestFaces } from "./connect/rest-faces.ts";
+import { SparseFinder } from "./connect/sparse-finder.ts";
+import { StudFinder } from "./connect/stud-finder.ts";
 import { PlacementSearch } from "./connect/placement-search.ts";
 import { StudClearance } from "./connect/stud-clearance.ts";
 import { ConnectorTables } from "./connect/connector-tables.ts";
@@ -119,6 +115,7 @@ import {
   SNAP_MATING,
   SNAP_SHAPES,
   SPARSE_CONNECTOR_FINDER,
+  REST_FACES,
   TRACK_END_FINDER,
   CREDITS,
   EDITOR,
@@ -268,10 +265,13 @@ const clientModule = new ContainerModule(({ bind }) => {
     .toDynamicValue((context) => new SnapMating(context.get(SNAP_SHAPES)))
     .inSingletonScope();
   bind(LATTICE_STUD_FINDER)
-    .toDynamicValue((context) => new LatticeStudFinder(context.get(SNAP_MATING)))
+    .toDynamicValue((context) => new StudFinder(context.get(SNAP_MATING)))
     .inSingletonScope();
   bind(SPARSE_CONNECTOR_FINDER)
-    .toDynamicValue((context) => new SparseConnectorFinder(context.get(SNAP_MATING)))
+    .toDynamicValue((context) => new SparseFinder(context.get(SNAP_MATING)))
+    .inSingletonScope();
+  bind(REST_FACES)
+    .toDynamicValue(() => new RestFaces())
     .inSingletonScope();
   bind(TRACK_END_FINDER)
     .toDynamicValue(() => new TrackEndFinder())

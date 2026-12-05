@@ -158,6 +158,7 @@ export interface IRailYard {
   ): string | null;
   standingOn(placement: number): ConsistHandle | null;
   trains(): ReadonlyArray<RailTrain>;
+  trainsVersion(): number;
   park(hidden: boolean): void;
 }
 
@@ -338,6 +339,7 @@ export class RailYard implements IRailYard {
   private readonly modelKeys = new WeakMap<PlayModel, number>();
   private nextModelKey = 0;
   private readonly parked: Parked[] = [];
+  private changes = 0;
   private hidden = false;
   private gearModels = "";
   private watched: ObstacleModels | null = null;
@@ -557,6 +559,7 @@ export class RailYard implements IRailYard {
   add(handle: ConsistHandle, members: ReadonlyArray<TrainMember>): void {
     const parked: Parked = { handle, members, seat: null, bodies: null, remainders: [] };
     this.parked.push(parked);
+    this.changes++;
     this.registerGear();
     this.restand(parked);
   }
@@ -568,6 +571,7 @@ export class RailYard implements IRailYard {
     parked.bodies?.dispose();
     for (const remainder of parked.remainders) remainder.dispose();
     this.parked.splice(index, 1);
+    this.changes++;
     this.registerGear();
   }
 
@@ -577,6 +581,7 @@ export class RailYard implements IRailYard {
       for (const remainder of parked.remainders) remainder.dispose();
     }
     this.parked.length = 0;
+    this.changes++;
     this.registerGear();
   }
 
@@ -720,6 +725,10 @@ export class RailYard implements IRailYard {
     );
   }
 
+  trainsVersion(): number {
+    return this.changes;
+  }
+
   park(hidden: boolean): void {
     if (hidden === this.hidden) return;
     this.hidden = hidden;
@@ -727,6 +736,7 @@ export class RailYard implements IRailYard {
   }
 
   private restand(parked: Parked): void {
+    this.changes++;
     parked.bodies?.dispose();
     parked.bodies = null;
     for (const remainder of parked.remainders) remainder.dispose();

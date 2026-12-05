@@ -17,6 +17,7 @@ export default defineConfig({
         "bench/fill-tool.bench.ts",
         "bench/pointer-moves.bench.ts",
         "bench/road-scale.bench.ts",
+        "bench/clearance-frames.bench.ts",
       ],
     },
   },

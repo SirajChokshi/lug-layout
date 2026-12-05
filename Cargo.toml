@@ -8,6 +8,7 @@ members = [
   "crates/brick-layout-wasm",
   "crates/brick-math",
   "crates/brick-plugin",
+  "crates/brick-rolling",
   "crates/brick-tablegen",
   "crates/brick-track",
   "crates/lug-engine",
@@ -23,6 +24,7 @@ serde_json = "1.0.133"
 brick-compile = { path = "crates/brick-compile" }
 brick-math = { path = "crates/brick-math" }
 brick-plugin = { path = "crates/brick-plugin" }
+brick-rolling = { path = "crates/brick-rolling" }
 brick-tablegen = { path = "crates/brick-tablegen" }
 brick-layout = { path = "crates/brick-layout" }
 brick-track = { path = "crates/brick-track" }

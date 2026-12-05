@@ -40,6 +40,8 @@ import {
   type PlanVenue,
   type PlateHeights,
   type SeamTally,
+  type TrainBlock,
+  type TrainClearanceGap,
   type TableTop,
   type TableType,
   type UnloadedPoint,
@@ -166,6 +168,7 @@ export interface IPlanService {
     models: ReadonlyMap<number, PlateHeights>,
     train: string,
   ): void;
+  setTrainClearance(models: ReadonlyMap<number, TrainBlock>, gap: TrainClearanceGap | null): void;
   checkConnectionsWith(connections: ConnectionCheck | null): void;
   createPlan(plan: NewPlan): string;
   updatePlan(planId: string, patch: PlanPatch): void;
@@ -667,6 +670,14 @@ export class PlanService implements IPlanService {
     const trackChanged = evaluation.setLowClearance(TRACK_SEGMENT, track, train);
     const modelsChanged = evaluation.setLowClearance(MODEL_SEGMENT, models, train);
     if (trackChanged || modelsChanged) this.afterChange(false);
+  }
+
+  setTrainClearance(models: ReadonlyMap<number, TrainBlock>, gap: TrainClearanceGap | null): void {
+    const evaluation = this.evaluation;
+    evaluation.resetChanges();
+    const blocksChanged = evaluation.setTrainClearance(MODEL_SEGMENT, models);
+    const gapChanged = evaluation.setTrainClearanceGap(gap);
+    if (blocksChanged || gapChanged) this.afterChange(false);
   }
 
   checkConnectionsWith(connections: ConnectionCheck | null): void {

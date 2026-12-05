@@ -2,7 +2,12 @@ import { lduFromMm } from "@brr/math";
 import { describe, expect, it } from "vitest";
 import type { PlacementFacts } from "./plan-facts.ts";
 import type { LduRect, PlanFootprint, PlanObstacle, PlanRegion, PlanTable } from "./plan-region.ts";
-import { checkPlan, type PlanIssue, type PlanPlacement } from "./plan-rules.ts";
+import {
+  checkPlan,
+  type PlanIssue,
+  type PlanPlacement,
+  type TrainClearanceGap,
+} from "./plan-rules.ts";
 
 const BRICK_FOOTING = [-40, -20, 40, 20];
 
@@ -329,6 +334,56 @@ describe("measured facts on a placement", () => {
         "unsupported",
         "error",
         "brick 1 carries track that isn't held: none of that track's anti-studs sits on a stud, and it doesn't stand on the bare table.",
+      ],
+    ]);
+  });
+});
+
+describe("trains clear the models", () => {
+  it("lists a model a train sweeps into as an error naming the train and the track, one that couldn't be proved clear as a warning, and a clearance check that couldn't run or is still running before them", () => {
+    const plan = region([table("A", 0, 0, 1000, 1000)]);
+    const platform = {
+      ...placed(0, 200, 200),
+      trainBlock: { train: "10133-1 Locomotive", piece: "a curve", proved: true },
+    };
+    const signal = {
+      ...placed(1, 600, 600),
+      trainBlock: { train: "my-log-train.ldr", piece: null, proved: false },
+    };
+    const clear = placed(2, 400, 400);
+    const listed = (gap: TrainClearanceGap) =>
+      checkPlan(plan, [platform, signal, clear], gap).issues.map((i) => [
+        i.rule,
+        i.severity,
+        i.placements.map((key) => key.slot),
+        i.message,
+      ]);
+    expect(listed({ kind: "checking" })[0]).toEqual([
+      "trainClearance",
+      "warning",
+      [],
+      "Checking the trains against the models…",
+    ]);
+    expect(
+      listed({ kind: "unchecked", reason: "the layout engine didn't load in this browser" }),
+    ).toEqual([
+      [
+        "trainClearance",
+        "warning",
+        [],
+        "Trains weren't checked against the models: the layout engine didn't load in this browser",
+      ],
+      [
+        "trainClearance",
+        "error",
+        [0],
+        "brick 0 is in the way of 10133-1 Locomotive: the train sweeps into it as it runs past on a curve.",
+      ],
+      [
+        "trainClearance",
+        "warning",
+        [1],
+        "brick 1 couldn't be proved clear of where my-log-train.ldr runs: a part only touches the space the train sweeps.",
       ],
     ]);
   });

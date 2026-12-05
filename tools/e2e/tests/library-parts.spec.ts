@@ -26,6 +26,7 @@ const GREEN = 2;
 const LIGHT_GREY = 7;
 const WHITE = 15;
 const PLATES_PER_BRICK = 3;
+const PLATES_PER_TILE = 1;
 const TREE_ANTI_STUDS = 4;
 const MAST_ANTI_STUDS = 16;
 const WALL_BRICKS = 3;
@@ -195,7 +196,7 @@ test("a studless tile and a jumper from the pinned library seat on a baseplate b
   );
 });
 
-test("a tree and a signal mast from the pinned library stand on studs by their own anti-studs: on a baseplate and on an imported planter's bricks, never on its tiles", async ({
+test("a tree and a signal mast from the pinned library stand on studs by their own anti-studs: on a baseplate and on an imported planter's bricks, and only stand loose on its tiles, clipped to nothing", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -256,11 +257,11 @@ test("a tree and a signal mast from the pinned library stand on studs by their o
       hits: null,
     },
     offTheTiles: {
-      accepted: false,
-      pose: { ...onTheTiles, yPlates: PLATES_PER_BRICK, rot: 0 },
+      accepted: true,
+      pose: { ...onTheTiles, yPlates: PLATES_PER_BRICK + PLATES_PER_TILE, rot: 0 },
       joints: 0,
       restsOn: [planter.item],
-      hits: "Tile 2 x 2 with Groove",
+      hits: null,
     },
   });
   expect(await editor.poses()).toEqual(
