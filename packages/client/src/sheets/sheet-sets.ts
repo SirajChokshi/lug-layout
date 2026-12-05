@@ -40,6 +40,12 @@ export interface SheetSetPatch {
 export interface SheetSetStore {
   load(): Promise<unknown>;
   save(record: StoredSheetSets): void;
+  refused(unreadable: UnreadableSheetSets): void;
+}
+
+export interface UnreadableSheetSets {
+  readonly version: unknown;
+  readonly newest: number;
 }
 
 export interface StoredSheetSets {
@@ -146,7 +152,11 @@ function canonicalLayers(layers: ReadonlyArray<SheetLayerId>): ReadonlyArray<She
   return SHEET_LAYER_IDS.filter((id) => chosen.has(id));
 }
 
-const STORED_VERSION = 1;
+const STORED_VERSION = 2;
+const STORED_BEFORE_NOTES = 1;
+const MAIN_PLAN_LAYERS_BEFORE_NOTES: ReadonlyArray<SheetLayerId> = MAIN_PLAN_LAYERS.filter(
+  (id) => id !== "notes",
+);
 const PAPER_IDS: ReadonlySet<unknown> = new Set(PAPER_SIZES.map((paper) => paper.id));
 const ORIENTATIONS: ReadonlySet<unknown> = new Set(["portrait", "landscape", "auto"]);
 const CONTENTS: ReadonlySet<unknown> = new Set(["placements", "tables"]);
@@ -194,7 +204,36 @@ function storedChoices(value: unknown): SheetLayoutChoices | null {
   return { paper, orientation, denominator, overlapMm, pixelsPerStud };
 }
 
-function storedSet(value: unknown): Omit<SheetSet, "id"> | null {
+function unreadableRecord(record: unknown): UnreadableSheetSets | null {
+  if (record === undefined || record === null) return null;
+  const version = field(record, "version");
+  if (version === STORED_VERSION || version === STORED_BEFORE_NOTES) return null;
+  return { version, newest: STORED_VERSION };
+}
+
+type StoreState =
+  | { readonly kind: "loading"; readonly savePending: boolean }
+  | { readonly kind: "writable" }
+  | { readonly kind: "refused"; readonly unreadable: UnreadableSheetSets };
+
+const WRITABLE: StoreState = { kind: "writable" };
+
+function isMainPlanListBeforeNotes(layers: ReadonlyArray<unknown>): boolean {
+  return (
+    layers.length === MAIN_PLAN_LAYERS_BEFORE_NOTES.length &&
+    layers.every((id, index) => id === MAIN_PLAN_LAYERS_BEFORE_NOTES[index])
+  );
+}
+
+function storedLayers(
+  layers: ReadonlyArray<unknown>,
+  version: unknown,
+): ReadonlyArray<SheetLayerId> {
+  if (version === STORED_BEFORE_NOTES && isMainPlanListBeforeNotes(layers)) return MAIN_PLAN_LAYERS;
+  return canonicalLayers(layers.filter(isLayer));
+}
+
+function storedSet(value: unknown, version: unknown): Omit<SheetSet, "id"> | null {
   const name = field(value, "name");
   const content = field(value, "content");
   const format = field(value, "format");
@@ -208,7 +247,7 @@ function storedSet(value: unknown): Omit<SheetSet, "id"> | null {
   return {
     name,
     content,
-    layers: canonicalLayers(layers.filter(isLayer)),
+    layers: storedLayers(layers, version),
     layout,
     choices,
     format,
@@ -221,6 +260,7 @@ export class SheetSets implements ISheetSets {
   private ofDroppedPlan = new WeakMap<PlanRegion, ReadonlyArray<SheetSet>>();
   private readonly listeners = new Set<() => void>();
   private store: SheetSetStore | null = null;
+  private storeState: StoreState = WRITABLE;
   private serial = 0;
   private revision = 0;
 
@@ -231,6 +271,7 @@ export class SheetSets implements ISheetSets {
   private follow({ renamed, dropped, returned, opened }: PlanRenames): void {
     if (opened) {
       this.store = null;
+      this.storeState = WRITABLE;
       this.byPlan.clear();
       this.ofDroppedPlan = new WeakMap();
       this.told();
@@ -252,30 +293,49 @@ export class SheetSets implements ISheetSets {
 
   showWorld(store: SheetSetStore | null): void {
     this.store = store;
+    this.storeState = store ? { kind: "loading", savePending: false } : WRITABLE;
     if (!store) return;
     const shown = this.revision;
     store
       .load()
       .then((record) => {
-        if (this.store !== store || this.revision !== shown) return;
-        const stored = this.storedPlans(record);
-        if (stored.size === 0) return;
-        this.byPlan = stored;
-        this.told();
+        if (this.store !== store) return;
+        const unreadable = unreadableRecord(record);
+        if (unreadable) {
+          this.storeState = { kind: "refused", unreadable };
+          store.refused(unreadable);
+          return;
+        }
+        if (this.revision === shown) {
+          const stored = this.storedPlans(record);
+          if (stored.size > 0) {
+            this.byPlan = stored;
+            this.told();
+          }
+        }
+        this.becomeWritable(store);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (this.store === store) this.becomeWritable(store);
+      });
+  }
+
+  private becomeWritable(store: SheetSetStore): void {
+    const pending = this.storeState.kind === "loading" && this.storeState.savePending;
+    this.storeState = WRITABLE;
+    if (pending) store.save(this.record());
   }
 
   private storedPlans(record: unknown): Map<string, ReadonlyArray<SheetSet>> {
     const plans = field(record, "plans");
-    if (field(record, "version") !== STORED_VERSION || typeof plans !== "object" || !plans) {
-      return new Map();
-    }
+    const version = field(record, "version");
+    const readable = version === STORED_VERSION || version === STORED_BEFORE_NOTES;
+    if (!readable || typeof plans !== "object" || !plans) return new Map();
     return new Map(
       Object.entries(plans).flatMap(([planId, stored]): Array<[string, SheetSet[]]> => {
         const sets = Array.isArray(stored)
           ? stored.flatMap((value) => {
-              const set = storedSet(value);
+              const set = storedSet(value, version);
               return set ? [this.created(set)] : [];
             })
           : [];
@@ -356,7 +416,28 @@ export class SheetSets implements ISheetSets {
 
   private changed(): void {
     this.told();
-    this.store?.save(this.record());
+    this.persist();
+  }
+
+  private persist(): void {
+    const store = this.store;
+    if (!store) return;
+    const state = this.storeState;
+    switch (state.kind) {
+      case "writable":
+        store.save(this.record());
+        return;
+      case "loading":
+        this.storeState = { kind: "loading", savePending: true };
+        return;
+      case "refused":
+        store.refused(state.unreadable);
+        return;
+      default: {
+        const unhandled: never = state;
+        throw new Error(`unhandled sheet-set store state ${String(unhandled)}`);
+      }
+    }
   }
 
   private told(): void {

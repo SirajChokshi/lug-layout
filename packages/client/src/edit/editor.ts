@@ -92,6 +92,7 @@ import {
   NO_OBSTACLE,
   CandidatePoses,
   type ModelConnectors,
+  rulerSpan,
   type TrackEnd,
   type UnloadedPoint,
   BOX_MAX_X,
@@ -390,6 +391,7 @@ import {
 } from "./selection.ts";
 import {
   ANNOTATION_SERVICE,
+  CONTRIBUTOR_ROSTER,
   EDITOR_CAMERA,
   LAYER_SERVICE,
   NOTE_EDIT_SESSION,
@@ -397,6 +399,8 @@ import {
   TABLE_GROUND,
 } from "../tokens.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
+import type { IContributorRoster } from "../contributors/contributor-roster.ts";
+import type { SheetNote } from "../plan/plan-sheet.ts";
 import { GroupSelection } from "./group-selection.ts";
 import type { GroundView, ITableGround } from "../ground/table-ground.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
@@ -431,7 +435,7 @@ import { colorDisplayName } from "../catalog/palette-index.ts";
 import { errorText } from "./error-text.ts";
 import { exportFileStem } from "./export-file-name.ts";
 import { boxLabel, type LabelView } from "./size-labels.ts";
-import { MeasureTool } from "./measure-tool.ts";
+import { MeasureTool, rulerText } from "./measure-tool.ts";
 import type { NumberedName } from "./numbered-name.ts";
 import { guideGridAround, TableTool, type ArmedTable, type TablePress } from "./table-tool.ts";
 import {
@@ -2489,6 +2493,8 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(SNAP_MATING) mating: SnapMating,
     @inject(LINK_PROGRESS) private readonly link: ILinkProgress,
     @inject(LAYOUT_KERNEL_INSTALLER) private readonly layoutKernel: ILayoutKernelInstaller,
+    @inject(CONTRIBUTOR_ROSTER)
+    private readonly roster: Pick<IContributorRoster, "contributor">,
   ) {
     this.frameSnap = new FrameSnap(mating);
     this.heldSides = new HeldSides(mating);
@@ -4262,7 +4268,6 @@ export class Editor implements IEditor, IEditedWorld {
       this.showFrameRefusal(null);
       return;
     }
-    const startedMs = performance.now();
     this.betweenFrames.cancel();
     if (this.placeOnRails(placeable)) {
       this.releaseHeldJoins();
@@ -4275,11 +4280,13 @@ export class Editor implements IEditor, IEditedWorld {
     this.aimPick(this.placeRot, HELD_TURN_ONLY, mode);
     const framed = mode === "assist" && this.catalog.baked(placeable)?.lattice?.framed === true;
     const refusal = framed ? this.followFrame(placeable, connected.model) : null;
-    this.query.propose(
-      { kind: "item", placeable, connected, mode },
-      { kind: "pointer", aim: this.pick },
-      startedMs,
-    );
+    if (!this.query.holds(placeable, this.pick, mode)) {
+      this.query.propose(
+        { kind: "item", placeable, connected, mode },
+        { kind: "pointer", aim: this.pick },
+        performance.now(),
+      );
+    }
     if (this.query.searching) this.betweenFrames.continueIfSlow();
     this.showFrameRefusal(refusal);
   }
@@ -7049,6 +7056,58 @@ export class Editor implements IEditor, IEditedWorld {
 
   worldName(): string {
     return this.state.world?.name ?? "";
+  }
+
+  planSheetNotes(): ReadonlyArray<SheetNote> {
+    const layers = this.layers.table();
+    return this.annotations.records().flatMap((note): SheetNote[] => {
+      if (layers.isHidden(note.layer)) return [];
+      switch (note.kind) {
+        case "zone":
+          return [
+            {
+              kind: "zone",
+              name: note.name,
+              owner:
+                note.owner === undefined
+                  ? null
+                  : (this.roster.contributor(note.owner)?.name ?? null),
+              color: note.color,
+              outline: note.outline,
+            },
+          ];
+        case "text":
+          return [
+            {
+              kind: "text",
+              text: note.text,
+              color: note.color,
+              x: note.x,
+              z: note.z,
+              rot: note.rot,
+              heightLdu: note.heightStuds * STUD_LDU,
+            },
+          ];
+        case "ruler": {
+          const span = rulerSpan(note);
+          return [
+            {
+              kind: "ruler",
+              color: note.color,
+              from: [span.ax, span.az],
+              to: [span.bx, span.bz],
+              length: rulerText(span),
+            },
+          ];
+        }
+        case "legend":
+          return [];
+        default: {
+          const unhandled: never = note;
+          throw new Error(`unhandled note ${String(unhandled)}`);
+        }
+      }
+    });
   }
 
   planSheetShapes(): PlanSheetShapes {

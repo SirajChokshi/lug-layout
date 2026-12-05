@@ -2,7 +2,7 @@ import { isMarker, type LduRect, type OutlineRing, type TableTop } from "@brr/do
 import { lduFromMm, mmFromLdu } from "@brr/math";
 import { inject, injectable } from "inversify";
 import { cmText, lengthText } from "../edit/size-labels.ts";
-import type { PlanSheet, SheetPlacement } from "../plan/plan-sheet.ts";
+import type { PlanSheet, SheetNote, SheetPlacement } from "../plan/plan-sheet.ts";
 import { SHEET_TYPEFACE } from "../tokens.ts";
 import { DrawBounds } from "./draw-bounds.ts";
 import {
@@ -10,6 +10,7 @@ import {
   boxesOverlap,
   group,
   insetBox,
+  rgb,
   type Box,
   type DrawItem,
   type Paint,
@@ -39,6 +40,7 @@ export const SHEET_LAYER_IDS = [
   "models",
   "track",
   "ramps",
+  "notes",
   "dimensions",
   "numbers",
   "table-numbers",
@@ -107,6 +109,31 @@ const SMALL_MIDDLE_HALO = textStyle(SMALL_MM, { anchor: "middle", halo: true });
 const NUMBER_TEXT = textStyle(SMALL_MM, { anchor: "middle", bold: true });
 const NUMBER_FLAGGED_TEXT: TextStyle = { ...NUMBER_TEXT, color: PAPER };
 const TABLE_NUMBER_RADIUS_MM = 5;
+const ZONE_FILL_OPACITY = 0.18;
+const ZONE_STROKE_MM = 0.4;
+const RULER_STROKE_MM = 0.35;
+const QUARTER_TURNS_UPRIGHT = 2;
+
+function notePaint(color: string, filled: boolean): Paint {
+  const ink = rgb(color);
+  return {
+    fill: filled ? ink : null,
+    fillOpacity: filled ? ZONE_FILL_OPACITY : 1,
+    stroke: ink,
+    strokeMm: filled ? ZONE_STROKE_MM : RULER_STROKE_MM,
+    dashMm: [],
+  };
+}
+
+export const NOTE_PAINT: Paint = notePaint("#d9822b", true);
+
+function outlineMiddle(
+  outline: ReadonlyArray<readonly [number, number]>,
+): readonly [number, number] {
+  const xs = outline.map(([x]) => x);
+  const zs = outline.map(([, z]) => z);
+  return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...zs) + Math.max(...zs)) / 2];
+}
 const TABLE_NUMBER_TEXT = textStyle(TEXT_MM, { anchor: "middle", bold: true });
 
 function isFiniteRect(rect: LduRect): boolean {
@@ -445,6 +472,7 @@ export class PlanDrawing implements IPlanDrawing {
         sheet.tables.some((table) => isFiniteRect(table.surface)) ||
         obstacles ||
         aisles,
+      notes: sheet.notes.length > 0,
       numbers: placed.length > 0,
       "table-numbers": sheet.tables.some((table) => isFiniteRect(table.surface)),
     };
@@ -540,6 +568,8 @@ export class PlanDrawing implements IPlanDrawing {
         return sheet.ramps
           .filter(drawableRings)
           .map((ramp) => path("ramp", PAINTS.ramp, frame.localRings(ramp)));
+      case "notes":
+        return this.noteItems(sheet.notes, frame);
       case "dimensions":
         return this.dimensionItems(sheet, frame, this.keptClear(sheet, frame, layers, markers));
       case "numbers":
@@ -567,6 +597,71 @@ export class PlanDrawing implements IPlanDrawing {
           frame.localRings(placement.rings),
         ),
       );
+  }
+
+  private noteItems(notes: ReadonlyArray<SheetNote>, frame: DrawingFrame): DrawItem[] {
+    const shapes: DrawItem[] = [];
+    const texts: DrawItem[] = [];
+    for (const note of notes) {
+      switch (note.kind) {
+        case "zone": {
+          shapes.push(
+            path("note zone", notePaint(note.color, true), frame.localRings([note.outline])),
+          );
+          const [x, z] = outlineMiddle(note.outline);
+          const name = note.owner === null ? note.name : `${note.name} · ${note.owner}`;
+          texts.push({
+            kind: "text",
+            role: "note zone-name",
+            style: SMALL_MIDDLE_HALO,
+            at: [frame.x(x), frame.z(z)],
+            text: name,
+            turn: "none",
+          });
+          break;
+        }
+        case "text": {
+          const sizeMm = Math.max(SMALL_MM, note.heightLdu * frame.mmPerLdu);
+          texts.push({
+            kind: "text",
+            role: "note label",
+            style: { ...textStyle(sizeMm, { halo: true }), color: rgb(note.color) },
+            at: [frame.x(note.x), frame.z(note.z) + sizeMm],
+            text: note.text,
+            turn: note.rot % QUARTER_TURNS_UPRIGHT === 1 ? "counterclockwise" : "none",
+          });
+          break;
+        }
+        case "ruler": {
+          const [from, to] = frame.localRings([[note.from, note.to]])[0] ?? [];
+          if (!from || !to) break;
+          shapes.push({
+            kind: "line",
+            role: "note ruler",
+            paint: notePaint(note.color, false),
+            from,
+            to,
+          });
+          texts.push({
+            kind: "text",
+            role: "note ruler-length",
+            style: SMALL_MIDDLE_HALO,
+            at: [
+              frame.x((note.from[0] + note.to[0]) / 2),
+              frame.z((note.from[1] + note.to[1]) / 2) - LABEL_LIFT_MM,
+            ],
+            text: note.length,
+            turn: "none",
+          });
+          break;
+        }
+        default: {
+          const unhandled: never = note;
+          throw new Error(`unhandled sheet note ${String(unhandled)}`);
+        }
+      }
+    }
+    return [group("note-shapes", shapes, frame.lduTransform), ...texts];
   }
 
   private dimensionItems(

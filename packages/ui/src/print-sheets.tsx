@@ -65,6 +65,7 @@ const LAYER_LABELS: Readonly<Record<SheetLayerId, string>> = {
   models: "Models",
   track: "Track",
   ramps: "Suggested ramps",
+  notes: "Zones, labels and rulers",
   dimensions: "Dimensions",
   numbers: "Placement numbers",
   "table-numbers": "Table numbers",

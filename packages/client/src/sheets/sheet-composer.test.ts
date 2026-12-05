@@ -128,6 +128,7 @@ function sheetWith(placements: ReadonlyArray<SheetPlacement>): PlanSheet {
     roadway: [],
     ramps: [],
     placements,
+    notes: [],
     partsList: { placements: placements.length, parts: placements.length, lines: 1, uncounted: 0 },
     verdict: {
       buildable: true,

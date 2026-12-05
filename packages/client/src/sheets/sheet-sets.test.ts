@@ -47,6 +47,7 @@ it("starts every plan with a main plan and a table plan, both fitted to one A3 p
         "models",
         "track",
         "ramps",
+        "notes",
         "dimensions",
         "numbers",
       ],

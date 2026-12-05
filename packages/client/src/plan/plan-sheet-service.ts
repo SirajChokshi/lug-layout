@@ -44,6 +44,7 @@ import type {
   PlanSheet,
   SheetEvent,
   SheetPartsList,
+  SheetNote,
   SheetPlacement,
   SheetVerdict,
 } from "./plan-sheet.ts";
@@ -61,6 +62,7 @@ export interface PlanSheetShapes {
 
 export interface IPlanSheetSource extends IBomSource {
   planSheetShapes(): PlanSheetShapes;
+  planSheetNotes(): ReadonlyArray<SheetNote>;
   worldName(): string;
 }
 
@@ -305,6 +307,7 @@ export class PlanSheetService implements IPlanSheetService {
       roadway,
       ramps: shapes.crossingRamps.filter((ramp) => rectsOverlap(ringsBounds(ramp), view.room)),
       placements,
+      notes: source.planSheetNotes(),
       partsList: unchecked === null ? partsListOf(source, planId) : null,
       verdict: this.verdictOf(planId, unchecked),
       disclaimer: this.disclaimer,
