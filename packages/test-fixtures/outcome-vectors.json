@@ -101,6 +101,27 @@
       }
     },
     {
+      "name": "a refusal naming a copy of a model by where it stands",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [
+          {
+            "code": "core:collides",
+            "subjects": [
+              {
+                "kind": "core:placement",
+                "id": "7",
+                "name": "custom-cottage.ldr",
+                "at": { "x": 0, "y": 0, "z": 5120 }
+              }
+            ],
+            "at": { "x": 2720, "y": 384, "z": 2720 }
+          }
+        ]
+      }
+    },
+    {
       "name": "a refusal counting what it meets, and a remedy naming what to clear first",
       "outcome": {
         "status": "refused",
@@ -327,6 +348,21 @@
         "status": "refused",
         "changes": [],
         "reasons": [{ "code": "brick-roads:overlap", "subjects": [], "count": -1 }]
+      }
+    },
+    {
+      "name": "a subject standing at half a sixteenth",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [
+          {
+            "code": "core:collides",
+            "subjects": [
+              { "kind": "core:placement", "id": "7", "at": { "x": 0.5, "y": 0, "z": 5120 } }
+            ]
+          }
+        ]
       }
     }
   ]

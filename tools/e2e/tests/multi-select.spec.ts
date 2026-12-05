@@ -246,6 +246,7 @@ const COTTAGE_A: LatticePoint = { x: 0, z: 0 };
 const COTTAGE_B: LatticePoint = { x: 320, z: 0 };
 const COTTAGE_C: LatticePoint = { x: 0, z: 320 };
 const COTTAGE_NAME = "custom-cottage.ldr";
+const COTTAGE_BUILDER_NAME = "custom-cottage";
 const BASEPLATE_NAME = "3811 Baseplate 32 × 32, Green";
 const GROUP_TURN_REFUSED = "Can't turn the group.";
 
@@ -311,7 +312,7 @@ test("a refusal says which copy of a model it hit by where that copy stands", as
   await editor.press("r");
   await expect(page.locator(".tool-hud")).toContainText(GROUP_TURN_REFUSED);
   await expect(page.locator(".tool-hud")).toContainText(
-    `overlaps ${COTTAGE_NAME} at stud ${COTTAGE_C.x / STUD}, ${COTTAGE_C.z / STUD}`,
+    `overlaps ${COTTAGE_BUILDER_NAME} at stud ${COTTAGE_C.x / STUD}, ${COTTAGE_C.z / STUD}`,
   );
 });
 

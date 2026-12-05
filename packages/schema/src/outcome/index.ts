@@ -33,17 +33,18 @@ export const Code = v.pipe(
   v.transform((text) => text as CodeText),
 );
 
-export const Subject = v.strictObject({
-  kind: Code,
-  id: v.pipe(v.string(), v.minLength(1), v.maxLength(MAX_SUBJECT_ID_LENGTH)),
-  name: v.optional(v.string()),
-});
-export type Subject = v.InferOutput<typeof Subject>;
-
 const Sixteenths = v.pipe(v.number(), v.safeInteger());
 
 export const Place = v.strictObject({ x: Sixteenths, y: Sixteenths, z: Sixteenths });
 export type Place = v.InferOutput<typeof Place>;
+
+export const Subject = v.strictObject({
+  kind: Code,
+  id: v.pipe(v.string(), v.minLength(1), v.maxLength(MAX_SUBJECT_ID_LENGTH)),
+  name: v.optional(v.string()),
+  at: v.optional(Place),
+});
+export type Subject = v.InferOutput<typeof Subject>;
 
 const Count = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(0xffff_ffff));
 

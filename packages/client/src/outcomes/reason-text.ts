@@ -1,3 +1,5 @@
+import { LABEL_AT, placementLabel } from "@brr/domain";
+import { SIXTEENTHS_PER_LDU } from "@brr/math";
 import {
   CORE_REASON,
   CORE_REMEDY,
@@ -31,7 +33,11 @@ function counted(count: number, one: string, many: string): string {
 }
 
 function nameOf(subject: Subject | undefined, fallback = SOMETHING): string {
-  return subject?.name === undefined ? fallback : builderName(subject.name);
+  if (subject?.name === undefined) return fallback;
+  const name = builderName(subject.name);
+  if (subject.at === undefined) return name;
+  const { x, z } = subject.at;
+  return placementLabel(LABEL_AT, name, x / SIXTEENTHS_PER_LDU, z / SIXTEENTHS_PER_LDU);
 }
 
 function otherName(subject: Subject | undefined, context: ReasonContext): string {

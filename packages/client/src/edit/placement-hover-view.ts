@@ -1,6 +1,5 @@
 import {
   GENDER_MALE,
-  LABEL_AT,
   NO_PARTNER,
   NO_SHAPE,
   SECTION_AXLE,
@@ -11,15 +10,16 @@ import {
   SECTION_ROUND,
   SECTION_SQUARE,
   SOURCE_INFERRED,
-  placementLabel,
+  type LatticePose,
   type MateReport,
   type SnapShapes,
 } from "@brr/domain";
-import { SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
+import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
 import {
   CORE_REASON,
   PLACEMENT_SUBJECT,
   reasonFor,
+  type Place,
   type Reason,
   type Subject,
 } from "@brr/schema/outcome";
@@ -339,7 +339,7 @@ export function hitReason(hit: HoverRefusalHit | null): Reason {
   if (!hit) return reasonFor(CORE_REASON.noSupport);
   return {
     code: CORE_REASON.collides,
-    subjects: [{ kind: PLACEMENT_SUBJECT, id: hit.placed.id, name: overlappedModelName(hit) }],
+    subjects: [overlappedModel(hit)],
     at: {
       x: (hit.cellX * STUD_LDU + HALF_STUD_LDU) * SIXTEENTHS_PER_LDU,
       y: Math.max(hit.placedBottomLdu, hit.heldBottomLdu) * SIXTEENTHS_PER_LDU,
@@ -348,9 +348,17 @@ export function hitReason(hit: HoverRefusalHit | null): Reason {
   };
 }
 
-function overlappedModelName({ placed, hasCopies }: HoverRefusalHit): string {
-  const label = placed.label || placed.item;
-  return hasCopies ? placementLabel(LABEL_AT, label, placed.pose.x, placed.pose.z) : label;
+function overlappedModel({ placed, hasCopies }: HoverRefusalHit): Subject {
+  const model = { kind: PLACEMENT_SUBJECT, id: placed.id, name: placed.label || placed.item };
+  return hasCopies ? { ...model, at: placeOf(placed.pose) } : model;
+}
+
+function placeOf({ x, yPlates, z }: LatticePose): Place {
+  return {
+    x: x * SIXTEENTHS_PER_LDU,
+    y: yPlates * PLATE_LDU * SIXTEENTHS_PER_LDU,
+    z: z * SIXTEENTHS_PER_LDU,
+  };
 }
 
 export function liftStrandsReason(stranded: Subject): Reason {
