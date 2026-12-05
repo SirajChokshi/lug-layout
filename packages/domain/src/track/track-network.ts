@@ -208,7 +208,7 @@ function turnedCoefficient(position: Zeta16, turns: number, power: number): numb
   const source = power - turns;
   if (source >= 0) return Number(position[source] ?? 0n);
   const wrapped = source + COEFFICIENTS;
-  if (wrapped >= 0) return -Number(position[wrapped] ?? 0n);
+  if (wrapped >= 0) return 0 - Number(position[wrapped] ?? 0n);
   return Number(position[wrapped + COEFFICIENTS] ?? 0n);
 }
 
