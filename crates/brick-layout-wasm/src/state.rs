@@ -1,6 +1,10 @@
-use brick_layout::{LayoutPlugins, PartKey, PluginLoadError};
+use brick_layout::exact_pose::COEFFICIENTS;
+use brick_layout::{
+    Candidate, Connector, ConnectorKind, HoldError, LatticeId, Layout, LayoutPlugins, PartKey,
+    PlaceError, PlacementId, PluginLoadError, Pose, SnapQuery, CANDIDATES,
+};
 
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -8,26 +12,73 @@ pub const REFUSED: i32 = -3;
 pub const BAD_ID: i32 = -4;
 pub const REGISTRY_BROKEN: i32 = -5;
 pub const NO_SUCH_PLUGIN: i32 = -6;
+pub const UNKNOWN_KIND: i32 = -7;
+pub const PLACED: i32 = -8;
+pub const NOT_PLACED: i32 = -9;
+pub const UNKNOWN_LATTICE: i32 = -10;
+pub const NO_ANCHOR: i32 = -1;
+pub const NO_TARGET: i32 = -1;
+pub const CONNECTOR_WORDS: usize = 4 + COEFFICIENTS;
+pub const CANDIDATE_WORDS: usize = 7 + COEFFICIENTS;
 
 pub struct State {
-    plugins: Option<LayoutPlugins>,
+    layout: Option<Layout>,
     words: Vec<u32>,
     text: Vec<u8>,
     detail: u32,
+    connectors: Vec<Connector>,
+    candidates: Vec<i32>,
 }
 
 fn part_key(low: u32, high: u32) -> PartKey {
     PartKey(u64::from(high) << 32 | u64::from(low))
 }
 
+fn signed(word: u32) -> i64 {
+    i64::from(word as i32)
+}
+
+fn connector_of(words: &[u32; CONNECTOR_WORDS]) -> Option<Connector> {
+    let kind = u16::try_from(words[0]).ok()?;
+    let mut position = [0; COEFFICIENTS];
+    for (coefficient, &word) in position.iter_mut().zip(&words[4..]) {
+        *coefficient = signed(word);
+    }
+    Some(Connector {
+        kind: ConnectorKind(kind),
+        group: words[1],
+        frame: Pose::new(position, signed(words[2]), signed(words[3])),
+    })
+}
+
+fn write_candidate(candidate: &Candidate, out: &mut [i32]) -> Option<()> {
+    out[0] = i32::try_from(candidate.held).ok()?;
+    out[1] = i32::try_from(candidate.placement.0).ok()?;
+    out[2] = i32::try_from(candidate.target).ok()?;
+    out[3] = i32::try_from(candidate.joins).ok()?;
+    out[4] = i32::try_from(candidate.gap.round() as i64).ok()?;
+    out[5] = i32::from(candidate.pose.heading());
+    out[6] = i32::try_from(candidate.pose.height()).ok()?;
+    for (word, coefficient) in out[7..].iter_mut().zip(candidate.pose.position()) {
+        *word = i32::try_from(coefficient).ok()?;
+    }
+    Some(())
+}
+
 impl State {
-    pub fn new(plugins: Option<LayoutPlugins>) -> Self {
+    pub fn new(layout: Option<Layout>) -> Self {
         Self {
-            plugins,
+            layout,
             words: Vec::new(),
             text: Vec::new(),
             detail: 0,
+            connectors: Vec::new(),
+            candidates: vec![0; CANDIDATES * CANDIDATE_WORDS],
         }
+    }
+
+    pub fn from_plugins(plugins: Option<LayoutPlugins>) -> Self {
+        Self::new(plugins.and_then(|plugins| Layout::new(plugins).ok()))
     }
 
     pub fn words(&mut self, length: usize) -> usize {
@@ -49,16 +100,16 @@ impl State {
     }
 
     pub fn plugins(&self) -> i32 {
-        self.plugins
+        self.layout
             .as_ref()
-            .map_or(REGISTRY_BROKEN, |plugins| plugins.len() as i32)
+            .map_or(REGISTRY_BROKEN, |layout| layout.plugins().len() as i32)
     }
 
     pub fn plugin_id(&mut self, index: u32) -> i32 {
-        let Some(plugins) = &self.plugins else {
+        let Some(layout) = &self.layout else {
             return REGISTRY_BROKEN;
         };
-        let Some(descriptor) = plugins.descriptor(index as usize) else {
+        let Some(descriptor) = layout.plugins().descriptor(index as usize) else {
             return NO_SUCH_PLUGIN;
         };
         let id = descriptor.id.as_str().as_bytes();
@@ -68,10 +119,11 @@ impl State {
     }
 
     pub fn plugin_format(&self, index: u32) -> i32 {
-        let Some(plugins) = &self.plugins else {
+        let Some(layout) = &self.layout else {
             return REGISTRY_BROKEN;
         };
-        plugins
+        layout
+            .plugins()
             .descriptor(index as usize)
             .map_or(NO_SUCH_PLUGIN, |descriptor| descriptor.format as i32)
     }
@@ -84,7 +136,7 @@ impl State {
         words: usize,
         format: u32,
     ) -> i32 {
-        let Some(plugins) = &mut self.plugins else {
+        let Some(layout) = &mut self.layout else {
             return REGISTRY_BROKEN;
         };
         let Some(id) = self
@@ -97,7 +149,10 @@ impl State {
         let Some(words) = self.words.get(..words) else {
             return BAD_ID;
         };
-        match plugins.load(id, format, part_key(part_low, part_high), words) {
+        match layout
+            .plugins_mut()
+            .load(id, format, part_key(part_low, part_high), words)
+        {
             Ok(()) => LOADED,
             Err(PluginLoadError::Unknown) => UNKNOWN_PLUGIN,
             Err(PluginLoadError::Format { speaks }) => {
@@ -112,7 +167,7 @@ impl State {
     }
 
     pub fn plugin_unload(&mut self, id_length: usize, part_low: u32, part_high: u32) -> i32 {
-        let Some(plugins) = &mut self.plugins else {
+        let Some(layout) = &mut self.layout else {
             return REGISTRY_BROKEN;
         };
         let Some(id) = self
@@ -122,11 +177,172 @@ impl State {
         else {
             return BAD_ID;
         };
-        match plugins.unload(id, part_key(part_low, part_high)) {
+        match layout
+            .plugins_mut()
+            .unload(id, part_key(part_low, part_high))
+        {
             Ok(()) => LOADED,
             Err(_) => UNKNOWN_PLUGIN,
         }
     }
+
+    pub fn kind(&self, name_length: usize) -> i32 {
+        let Some(layout) = &self.layout else {
+            return REGISTRY_BROKEN;
+        };
+        let Some(name) = self.staged_text(name_length) else {
+            return BAD_ID;
+        };
+        layout
+            .kind(name)
+            .map_or(UNKNOWN_KIND, |kind| i32::from(kind.0))
+    }
+
+    pub fn lattice(&self, name_length: usize) -> i32 {
+        let Some(layout) = &self.layout else {
+            return REGISTRY_BROKEN;
+        };
+        let Some(name) = self.staged_text(name_length) else {
+            return BAD_ID;
+        };
+        layout
+            .lattice(name)
+            .map_or(UNKNOWN_LATTICE, |lattice| i32::from(lattice.0))
+    }
+
+    pub fn place(&mut self, placement: u32, count: usize) -> i32 {
+        if !self.stage_connectors(count) {
+            return BAD_ID;
+        }
+        let Some(layout) = &mut self.layout else {
+            return REGISTRY_BROKEN;
+        };
+        match layout.place(PlacementId(placement), &self.connectors) {
+            Ok(()) => LOADED,
+            Err(PlaceError::Placed(_)) => PLACED,
+            Err(PlaceError::UnknownKind(kind)) => {
+                self.detail = u32::from(kind);
+                UNKNOWN_KIND
+            }
+        }
+    }
+
+    pub fn unplace(&mut self, placement: u32) -> i32 {
+        let Some(layout) = &mut self.layout else {
+            return REGISTRY_BROKEN;
+        };
+        if layout.unplace(PlacementId(placement)) {
+            LOADED
+        } else {
+            NOT_PLACED
+        }
+    }
+
+    pub fn clear(&mut self) -> i32 {
+        let Some(layout) = &mut self.layout else {
+            return REGISTRY_BROKEN;
+        };
+        layout.clear();
+        LOADED
+    }
+
+    pub fn hold(&mut self, lattice: u32, count: usize) -> i32 {
+        if !self.stage_connectors(count) {
+            return BAD_ID;
+        }
+        let Some(layout) = &mut self.layout else {
+            return REGISTRY_BROKEN;
+        };
+        let Ok(lattice) = u16::try_from(lattice) else {
+            return UNKNOWN_LATTICE;
+        };
+        match layout.hold(LatticeId(lattice), &self.connectors) {
+            Ok(()) => LOADED,
+            Err(HoldError::UnknownLattice(_)) => UNKNOWN_LATTICE,
+            Err(HoldError::UnknownKind(kind)) => {
+                self.detail = u32::from(kind);
+                UNKNOWN_KIND
+            }
+        }
+    }
+
+    pub fn release(&mut self) -> i32 {
+        let Some(layout) = &mut self.layout else {
+            return REGISTRY_BROKEN;
+        };
+        layout.release();
+        LOADED
+    }
+
+    pub fn snap(&mut self, aim: &Aim) -> i32 {
+        let Some(layout) = &mut self.layout else {
+            return REGISTRY_BROKEN;
+        };
+        let mut position = [0; COEFFICIENTS];
+        position[0] = i64::from(aim.x);
+        position[COEFFICIENTS / 2] = i64::from(aim.z);
+        let query = SnapQuery {
+            cursor: Pose::new(position, i64::from(aim.heading), i64::from(aim.height)),
+            anchor: usize::try_from(aim.anchor).ok(),
+            reach: aim.reach,
+            reach_behind: aim.reach_behind,
+            rise: i64::from(aim.rise),
+            target: u32::try_from(aim.target_placement)
+                .ok()
+                .zip(u32::try_from(aim.target).ok())
+                .map(|(placement, target)| (PlacementId(placement), target)),
+        };
+        let mut written = 0;
+        for candidate in layout.snap(&query) {
+            let at = written * CANDIDATE_WORDS;
+            if write_candidate(candidate, &mut self.candidates[at..at + CANDIDATE_WORDS]).is_some()
+            {
+                written += 1;
+            }
+        }
+        written as i32
+    }
+
+    pub fn candidates(&mut self) -> usize {
+        self.candidates.as_mut_ptr() as usize
+    }
+
+    fn staged_text(&self, length: usize) -> Option<&str> {
+        self.text
+            .get(..length)
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+    }
+
+    fn stage_connectors(&mut self, count: usize) -> bool {
+        let Some(words) = count
+            .checked_mul(CONNECTOR_WORDS)
+            .and_then(|length| self.words.get(..length))
+        else {
+            return false;
+        };
+        self.connectors.clear();
+        for connector in words.as_chunks::<CONNECTOR_WORDS>().0 {
+            let Some(connector) = connector_of(connector) else {
+                return false;
+            };
+            self.connectors.push(connector);
+        }
+        true
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Aim {
+    pub x: i32,
+    pub z: i32,
+    pub height: i32,
+    pub heading: i32,
+    pub anchor: i32,
+    pub reach: f64,
+    pub reach_behind: f64,
+    pub rise: i32,
+    pub target_placement: i32,
+    pub target: i32,
 }
 
 #[cfg(test)]
@@ -160,7 +376,7 @@ mod tests {
     fn keeping() -> State {
         let mut registry: Registry<dyn LayoutPlugin> = Registry::new();
         registry.add(Box::new(Keeps(Vec::new()))).unwrap();
-        State::new(Some(LayoutPlugins::new(registry.seal().unwrap())))
+        State::from_plugins(Some(LayoutPlugins::new(registry.seal().unwrap())))
     }
 
     fn stage(state: &mut State, id: &str, words: &[u32]) {
@@ -203,5 +419,67 @@ mod tests {
     #[test]
     fn seals_the_lug_layout_profile_for_the_layout_module() {
         assert!(lug_engine::layout_plugins().is_ok());
+    }
+
+    fn stage_text(state: &mut State, text: &str) -> usize {
+        state.text(text.len());
+        state.text[..text.len()].copy_from_slice(text.as_bytes());
+        text.len()
+    }
+
+    fn stage_connectors(state: &mut State, connectors: &[[i32; CONNECTOR_WORDS]]) -> usize {
+        let words: Vec<u32> = connectors.iter().flatten().map(|&w| w as u32).collect();
+        state.words(words.len());
+        state.words[..words.len()].copy_from_slice(&words);
+        connectors.len()
+    }
+
+    #[test]
+    fn places_holds_and_snaps_through_staged_words_and_writes_each_candidate_in_its_word_layout() {
+        let mut state =
+            State::from_plugins(lug_engine::layout_plugins().ok().map(LayoutPlugins::new));
+        let end = stage_text(&mut state, "track.end");
+        let kind = state.kind(end);
+        assert!(kind >= 0);
+        let missing = stage_text(&mut state, "track.rail");
+        assert_eq!(state.kind(missing), UNKNOWN_KIND);
+        let track = stage_text(&mut state, "track");
+        let lattice = state.lattice(track);
+        assert!(lattice >= 0);
+        let stud = 320;
+        let laid = [kind, 0, 1, 0, 0, 0, 0, 0, 40 * stud, -40 * stud, 0, 0];
+        let count = stage_connectors(&mut state, &[laid]);
+        assert_eq!(state.place(3, count), LOADED);
+        assert_eq!(state.place(3, count), PLACED);
+        let held = [kind, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let count = stage_connectors(&mut state, &[held]);
+        assert_eq!(state.hold(lattice as u32, count), LOADED);
+        assert_eq!(state.hold(999, count), UNKNOWN_LATTICE);
+        assert_eq!(state.hold(lattice as u32, count), LOADED);
+
+        let aim = Aim {
+            x: 0,
+            z: 0,
+            height: 0,
+            heading: 0,
+            anchor: 0,
+            reach: 1e9,
+            reach_behind: 1e9,
+            rise: i32::MAX,
+            target_placement: NO_TARGET,
+            target: NO_TARGET,
+        };
+        assert_eq!(state.snap(&aim), 1);
+        let words = &state.candidates[..CANDIDATE_WORDS];
+        assert_eq!(&words[..4], [0, 3, 0, 1]);
+        assert_eq!(&words[5..7], [1, 0]);
+        assert_eq!(&words[7..], [0, 0, 0, 0, 40 * stud, -40 * stud, 0, 0]);
+
+        assert_eq!(state.unplace(3), LOADED);
+        assert_eq!(state.unplace(3), NOT_PLACED);
+        assert_eq!(state.snap(&aim), 0);
+        assert_eq!(state.release(), LOADED);
+        assert_eq!(state.clear(), LOADED);
+        assert_eq!(state.place(1, 2), BAD_ID);
     }
 }
