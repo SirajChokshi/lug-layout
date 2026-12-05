@@ -11,6 +11,7 @@ import {
   type ObjectReader,
 } from "./ldraw-library.ts";
 import { tarGz } from "../catalog/tar-gz.test-support.ts";
+import { raceDrivers } from "../concurrent-publish.test-support.ts";
 
 const CA_LICENSE = "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt";
 const NON_CA_LICENSE = "0 !LICENSE Not redistributable : see NonCAreadme.txt";
@@ -22,6 +23,10 @@ const SOURCE = {
 };
 const TOP = "library-c0ffee";
 const ARCHIVE_FILE = "library.tar.gz";
+const RACE_PARTS = 4000;
+const RACE_DIRECTORIES = ["parts", "parts/s", "p", "p/48"];
+const RACERS = 4;
+const RACE_TIMEOUT_MS = 60_000;
 
 function ldrawFile(name: string, license = CA_LICENSE, org = "Part"): string {
   return [
@@ -97,6 +102,13 @@ class MemoryStore implements ObjectStore {
 
   readonly read: ObjectReader = async (key) => this.objects.get(key)?.body;
 }
+
+const RACE_LIBRARY = Object.fromEntries(
+  Array.from({ length: RACE_PARTS }, (_, index) => [
+    `${RACE_DIRECTORIES[index % RACE_DIRECTORIES.length]}/${index}.dat`,
+    ldrawFile(`${index}.dat`),
+  ]),
+);
 
 const directories: string[] = [];
 
@@ -226,6 +238,27 @@ describe("LDraw library publishing", () => {
     ]);
     await expect(readdir(out)).rejects.toThrow("ENOENT");
   });
+
+  it.each([
+    ["a fresh directory", false],
+    ["the library a previous run extracted", true],
+  ])(
+    "never shows a reader a missing or partial library while processes released together extract it into %s",
+    async (_, extractedBefore) => {
+      const archive = archiveOf(RACE_LIBRARY);
+      const lock = lockFor(archive, {});
+      const { archivePath, out } = await workspace(archive);
+      if (extractedBefore) await extractLibrary(archivePath, lock, out);
+
+      const exits = await raceDrivers({ kind: "library", target: out, archivePath, lock }, RACERS);
+
+      expect({ exits, workspace: (await readdir(join(out, ".."))).toSorted() }).toEqual({
+        exits: Array.from({ length: RACERS }, () => ({ code: 0, stderr: "" })),
+        workspace: ["extracted", ARCHIVE_FILE].toSorted(),
+      });
+    },
+    RACE_TIMEOUT_MS,
+  );
 
   it("reports served objects that differ from the index, and an unpublished library", async () => {
     const { store, lock } = await published(LIBRARY, { "parts/3001.dat": BRICK });

@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -93,6 +94,7 @@ describe("verifyConnectivity", () => {
   });
 });
 
+const OWNER_ID = "00000000-0000-4000-8000-000000000001";
 const PRESENT = "parts/3001.dat";
 const PRESENT_TEXT = "0 Brick 2 x 4\n";
 const MISSING = "parts/3003.dat";
@@ -130,6 +132,12 @@ function serving(answers: Readonly<Record<string, ReadonlyArray<number | string>
     log: () => {},
   };
   return { network, requested, sleeps };
+}
+
+function exitedPid(): number {
+  const { pid } = spawnSync(process.execPath, ["-e", ""]);
+  if (pid === undefined) throw new Error("could not start node");
+  return pid;
 }
 
 describe("unpinnedUserFileReferences", () => {
@@ -206,6 +214,25 @@ describe("restoreFiles", () => {
       sleeps: [1000],
       restored: MISSING_TEXT,
       unpinnedKept: false,
+    });
+  });
+
+  it("prunes the staged download an exited restore left, and keeps a running restore's", async () => {
+    const cache = cacheDirectory();
+    const exited = `.3003.dat.${exitedPid()}.${OWNER_ID}.staging`;
+    const running = `.3003.dat.${process.pid}.${OWNER_ID}.staging`;
+    for (const name of [exited, running]) writeFileSync(join(cache, "parts", name), "partial");
+
+    const result = await restoreFiles(
+      SOURCE,
+      LOCK,
+      cache,
+      serving({ [rawUrl(MISSING)]: [MISSING_TEXT] }).network,
+    );
+
+    expect({ result, parts: readdirSync(join(cache, "parts")).toSorted() }).toEqual({
+      result: { present: 1, downloaded: 1, pruned: 2 },
+      parts: [running, "3001.dat", "3003.dat"].toSorted(),
     });
   });
 
