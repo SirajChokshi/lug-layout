@@ -167,14 +167,17 @@ export class DragField {
       supported: (frame, pose) => supported(frame, pose, studlessTops),
     };
     this.pieceIds = new Int32Array(outlines.length).fill(NO_OBSTACLE);
-    const placementOf: number[] = [];
+    const placementOfId: number[] = [];
     outlines.forEach((outline, placement) => {
       if (!outline) return;
-      this.pieceIds[placement] = this.clearance.add(outline);
-      placementOf.push(placement);
+      const id = this.clearance.add(outline);
+      this.pieceIds[placement] = id;
+      placementOfId[id] = placement;
     });
-    this.placementOfId = Int32Array.from(placementOf);
     this.rectBase = this.clearance.count;
+    this.placementOfId = Int32Array.from({ length: this.rectBase }, (_, id) => {
+      return placementOfId[id] ?? NO_OBSTACLE;
+    });
     const { rects, unseated } = obstacles;
     const solid: number[] = [];
     const studless: number[] = [];
