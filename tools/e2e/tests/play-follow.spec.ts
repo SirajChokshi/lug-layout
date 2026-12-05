@@ -5,6 +5,7 @@ const ZOOM_IN_PRESSES = 4;
 const THROTTLE_PRESSES = 3;
 const SAMPLE_MS = 100;
 const LAP_RETURN_SHARE = 1 / 4;
+const STILL_FRAMES = 3;
 
 interface CameraView {
   readonly targetX: number;
@@ -24,6 +25,30 @@ async function cameraView(page: Page): Promise<CameraView> {
 async function glideSettledView(page: Page): Promise<CameraView> {
   await expect(page.locator("#camera-state")).toHaveAttribute("data-glide-settled", "true");
   return cameraView(page);
+}
+
+async function glideSettledDistance(page: Page): Promise<number> {
+  return (await glideSettledView(page)).distance;
+}
+
+async function distanceStill(page: Page): Promise<number> {
+  return page.evaluate(
+    (stillFrames) =>
+      new Promise<number>((resolve) => {
+        const readout = document.querySelector("#camera-state");
+        let last = Number.NaN;
+        let still = 0;
+        const sample = (): void => {
+          const view: { readonly distance: number } = JSON.parse(readout?.textContent ?? "{}");
+          still = view.distance === last ? still + 1 : 0;
+          last = view.distance;
+          if (still >= stillFrames) resolve(view.distance);
+          else requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+      }),
+    STILL_FRAMES,
+  );
 }
 
 async function drivenTrainAt(page: Page): Promise<GroundPoint> {
@@ -53,13 +78,16 @@ async function recentredWithinALap(
   }
 }
 
-async function zoomInThenFitAll(page: Page): Promise<{ close: number; framed: number }> {
+async function zoomInThenFitAll(
+  page: Page,
+  rested: (page: Page) => Promise<number>,
+): Promise<{ close: number; framed: number }> {
   for (let press = 0; press < ZOOM_IN_PRESSES; press++) {
     await page.getByRole("button", { name: "Zoom in" }).click();
   }
-  const close = (await glideSettledView(page)).distance;
+  const close = await rested(page);
   await page.locator('[data-action="fit-all"]').click();
-  return { close, framed: (await glideSettledView(page)).distance };
+  return { close, framed: await rested(page) };
 }
 
 test("Fit all in Play zooms out to the distance that frames the layout, with Follow on as with it off, and the camera keeps following the train", async ({
@@ -83,18 +111,18 @@ test("Fit all in Play zooms out to the distance that frames the layout, with Fol
 
   await free.click();
   await expect(free).toHaveAttribute("aria-pressed", "true");
-  const unfollowed = await zoomInThenFitAll(page);
+  const unfollowed = await zoomInThenFitAll(page, glideSettledDistance);
 
   await follow.click();
   await expect(follow).toHaveAttribute("aria-pressed", "true");
-  const followed = await zoomInThenFitAll(page);
+  const followed = await zoomInThenFitAll(page, distanceStill);
   const distancesWhileFollowing = new Set<number>();
   const recentred = await recentredWithinALap(
     page,
     await cameraView(page),
     distancesWhileFollowing,
   );
-  distancesWhileFollowing.add((await glideSettledView(page)).distance);
+  distancesWhileFollowing.add(await distanceStill(page));
 
   expect({
     zoomedOutUnfollowed: unfollowed.framed > unfollowed.close,
