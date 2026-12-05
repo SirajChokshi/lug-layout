@@ -17,9 +17,11 @@ test("the favourites tab appears once something is starred, named and counted li
   const star = page.locator(".palette-results .palette-star").first();
   await star.hover();
   await star.click();
-  await expect(favourites.locator(".palette-tab-count")).toHaveText("1");
-  await expect(favourites).toHaveAccessibleName("Favourites 1");
-  await expect(tabs.getByRole("tab", { name: /^Track \d+$/u })).toHaveCount(1);
+  await expect(favourites.locator(".palette-tab-dot")).toBeVisible();
+  await expect(favourites).toHaveAccessibleName("Favourites, 1 match");
+  await expect(
+    tabs.getByRole("tab", { name: /^Track, (?:no matches|[\d,]+ match(?:es)?)$/u }),
+  ).toHaveCount(1);
 
   await search.fill("");
   await expect(favourites).toHaveAccessibleName("Favourites");

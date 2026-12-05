@@ -2,6 +2,8 @@ import { expect, test, type Locator } from "@playwright/test";
 import { EditorPage, TRACK_ITEM } from "./editor-page.ts";
 
 const GREEN_BASEPLATE = "ldraw:3811@2";
+const TAN_BASEPLATE = "ldraw:3811@19";
+const TAN = 19;
 const CROSSROADS = "ldraw:44343p03@72";
 const PALETTE_SET = "omr:7936-1";
 const PALETTE_SET_NUMBER = "7936";
@@ -112,17 +114,21 @@ test("a search the open tab lists nothing for says so at the top of the list and
         offer: button.getAttribute("data-show-tab"),
         chip: button.getAttribute("data-filter"),
         open: button.getAttribute("aria-selected") === "true",
-        count: button.querySelector(".palette-tab-count")?.textContent ?? "",
+        dot: button.querySelector(".palette-tab-dot") !== null,
+        offered: button.querySelector(".palette-tab-count")?.getAttribute("data-count") ?? "",
+        named: /, (?<count>[\d,]+) match/u
+          .exec(button.getAttribute("title") ?? "")
+          ?.groups?.["count"]?.replaceAll(",", ""),
       })),
     );
     return {
       offers: buttons
         .filter((button) => button.offer !== null)
-        .map((button) => [button.offer, button.count])
+        .map((button) => [button.offer, button.offered])
         .toSorted(),
       chips: buttons
-        .filter((button) => button.chip !== null && !button.open && button.count !== "0")
-        .map((button) => [button.chip, button.count])
+        .filter((button) => button.chip !== null && !button.open && button.dot)
+        .map((button) => [button.chip, button.named])
         .toSorted(),
     };
   };
@@ -135,13 +141,18 @@ test("a search the open tab lists nothing for says so at the top of the list and
   await expect(results).toHaveCount(0);
   const moreSetsMatched = (await moreSets.getAttribute("data-omr-total")) ?? "";
   expect(Number(moreSetsMatched)).toBeGreaterThan(0);
-  await expect(tab("sets").locator(".palette-tab-count")).toHaveText(moreSetsMatched);
+  await expect(tab("sets").locator(".palette-tab-count")).toHaveAttribute(
+    "data-count",
+    moreSetsMatched,
+  );
   await expect(nothing).toHaveCount(0);
   await expect(alsoOn).toBeInViewport();
   await expect(alsoOn.locator('[data-show-tab="road"]')).toBeVisible();
   const alsoOnTabs = await offersAndChips();
   expect(alsoOnTabs.offers).toEqual(alsoOnTabs.chips);
-  const roadMatches = await tab("road").locator(".palette-tab-count").textContent();
+  const roadMatches = await alsoOn
+    .locator('[data-show-tab="road"] .palette-tab-count')
+    .getAttribute("data-count");
   await alsoOn.locator('[data-show-tab="road"]').click();
   await expect(tab("road")).toHaveAttribute("aria-selected", "true");
   await expect(search).toHaveValue("road");
@@ -161,7 +172,7 @@ test("a search the open tab lists nothing for says so at the top of the list and
   await search.fill(MORE_SETS_ONLY);
   await expect(moreSets.locator("[data-omr-set]").first()).toBeVisible();
   await expect(results).toHaveCount(0);
-  await expect(tab("sets").locator(".palette-tab-count")).not.toHaveText("0");
+  await expect(tab("sets").locator(".palette-tab-dot")).toBeVisible();
   await expect(alsoOn).toHaveCount(0);
 
   await tab("road").click();
@@ -170,4 +181,23 @@ test("a search the open tab lists nothing for says so at the top of the list and
   await nothing.locator('[data-show-tab="sets"]').click();
   await expect(tab("sets")).toHaveAttribute("aria-selected", "true");
   await expect(palette.locator(`.palette-results [data-group="${PALETTE_SET}"]`)).toHaveCount(1);
+});
+
+test("the library's tab, search and colour come back after a reload", async ({ page }) => {
+  const editor = await EditorPage.open(page);
+  const palette = page.locator(".palette");
+  const search = palette.locator(".palette-search");
+  const baseplates = palette.locator('[role="tab"][data-filter="baseplates"]');
+  const tanSwatch = palette.locator(`.palette-results [data-item="${TAN_BASEPLATE}"]`);
+  const baseplateSearch = '"32 x 32"';
+
+  await baseplates.click();
+  await palette.locator(`[data-section="baseplates"] .palette-color[data-color="${TAN}"]`).click();
+  await search.fill(baseplateSearch);
+  await expect(tanSwatch).toHaveAttribute("data-current-color", "true");
+
+  await editor.reload();
+  await expect(baseplates).toHaveAttribute("aria-selected", "true");
+  await expect(search).toHaveValue(baseplateSearch);
+  await expect(tanSwatch).toHaveAttribute("data-current-color", "true");
 });

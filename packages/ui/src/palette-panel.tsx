@@ -46,6 +46,7 @@ import { usePaletteSearchSnapshot } from "./use-palette-search.ts";
 const PALETTE_LIST_ID = "palette-list";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 
 const PALETTE_FIELDS = [
   "catalog",
@@ -661,6 +662,20 @@ interface ElsewhereProps {
   readonly onShow: (tab: PaletteTab) => void;
 }
 
+function matchesText(count: number): string {
+  if (count === 0) return "no matches";
+  return `${integer.format(count)} ${count === 1 ? "match" : "matches"}`;
+}
+
+function TabCount({ count }: { readonly count: number }) {
+  if (count === 0) return null;
+  return (
+    <span className="palette-tab-count" data-count={count} aria-hidden="true">
+      {compact.format(count)}
+    </span>
+  );
+}
+
 function ShowTabButtons({ elsewhere, counts, onShow }: ElsewhereProps) {
   return elsewhere.map((option) => (
     <button
@@ -673,7 +688,8 @@ function ShowTabButtons({ elsewhere, counts, onShow }: ElsewhereProps) {
     >
       <Icon name={TAB_ICONS[option]} />
       {tabName(option)}
-      <span className="palette-tab-count">{counts.get(option) ?? 0}</span>
+      <span className="visually-hidden">, {matchesText(counts.get(option) ?? 0)}</span>
+      <TabCount count={counts.get(option) ?? 0} />
     </button>
   ));
 }
@@ -867,24 +883,32 @@ export const PalettePanel = memo(function PalettePanel({
               )}
             </div>
             <div className="palette-tabs" role="tablist" aria-label="Categories">
-              {tabs.map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  role="tab"
-                  className="palette-tab"
-                  data-filter={option}
-                  aria-selected={tab === option}
-                  title={tabName(option)}
-                  onClick={() => showTab(option)}
-                >
-                  <Icon name={TAB_ICONS[option]} />
-                  <span className="visually-hidden">{tabName(option)}</span>
-                  {searching && (
-                    <span className="palette-tab-count">{counts.get(option) ?? 0}</span>
-                  )}
-                </button>
-              ))}
+              {tabs.map((option) => {
+                const count = counts.get(option) ?? 0;
+                const selected = tab === option;
+                const name = searching
+                  ? `${tabName(option)}, ${matchesText(count)}`
+                  : tabName(option);
+                return (
+                  <button
+                    key={option}
+                    type="button"
+                    role="tab"
+                    className="palette-tab"
+                    data-filter={option}
+                    aria-selected={selected}
+                    title={name}
+                    onClick={() => showTab(option)}
+                  >
+                    <Icon name={TAB_ICONS[option]} />
+                    <span className="visually-hidden">{name}</span>
+                    {searching && selected && <TabCount count={count} />}
+                    {searching && !selected && count > 0 && (
+                      <span className="palette-tab-dot" aria-hidden="true" />
+                    )}
+                  </button>
+                );
+              })}
             </div>
             <RecentStrip
               {...props}
