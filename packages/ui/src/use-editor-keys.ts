@@ -1,17 +1,22 @@
 import {
+  closesOverlay,
   commandEnabled,
   commandForKey,
   commandSpec,
   holdPlacementModeOverride,
   isPlayCommand,
   isShellCommand,
+  isShowcaseCommand,
   runEditorAction,
   runPlayAction,
+  type CommandId,
   type IEditor,
   type IEditorCamera,
   type IHotbar,
+  type IShowcase,
   type ITrainPlay,
   type ShellCommandId,
+  type ShowcaseCommandId,
 } from "@brr/client";
 import { useEffect } from "react";
 
@@ -76,8 +81,10 @@ export function isTyping(target: EventTarget | null): boolean {
 
 export interface EditorKeyHandlers {
   readonly play: ITrainPlay;
+  readonly showcase: IShowcase;
   readonly hotbar: IHotbar;
   readonly onShellCommand: (id: ShellCommandId) => void;
+  readonly onShowcaseCommand: (id: ShowcaseCommandId) => void;
   readonly overlayOpen: boolean;
   readonly closeOverlay: () => void;
 }
@@ -87,8 +94,11 @@ export function useEditorKeys(
   camera: IEditorCamera,
   handlers: EditorKeyHandlers,
 ): void {
-  const { play, hotbar, onShellCommand, overlayOpen, closeOverlay } = handlers;
+  const { play, showcase, hotbar, onShellCommand, onShowcaseCommand, overlayOpen, closeOverlay } =
+    handlers;
   useEffect(() => {
+    const enabled = (candidate: CommandId): boolean =>
+      commandEnabled(candidate, editor.snapshot(), play.snapshot(), showcase.snapshot().on);
     let pointerFocus: EventTarget | null = null;
     const onFocusIn = (event: FocusEvent): void => {
       pointerFocus = focusedByPointer(event.target);
@@ -103,9 +113,7 @@ export function useEditorKeys(
       );
       if (stopWins) event.preventDefault();
       else if (controlTakesKey(event.target, event.key)) return;
-      const match = commandForKey(event, isTyping(event.target), (candidate) =>
-        commandEnabled(candidate, editor.snapshot(), play.snapshot()),
-      );
+      const match = commandForKey(event, isTyping(event.target), enabled);
       if (match === null) return;
       if (event.repeat && commandSpec(match.id).repeats !== true) {
         event.preventDefault();
@@ -118,12 +126,13 @@ export function useEditorKeys(
       }
       if (overlayOpen) {
         event.preventDefault();
-        if (match.id === "select-tool" || match.id === "cancel") closeOverlay();
+        if (closesOverlay(match.id)) closeOverlay();
         return;
       }
-      if (!commandEnabled(match.id, editor.snapshot(), play.snapshot())) return;
+      if (!enabled(match.id)) return;
       event.preventDefault();
       if (match.id === "pick-slot") hotbar.pick(match.slot);
+      else if (isShowcaseCommand(match.id)) onShowcaseCommand(match.id);
       else if (isPlayCommand(match.id)) runPlayAction(play, match.id);
       else runEditorAction(editor, camera, match.id, event.timeStamp);
     };
@@ -133,7 +142,17 @@ export function useEditorKeys(
       window.removeEventListener("focusin", onFocusIn);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [editor, camera, play, hotbar, onShellCommand, overlayOpen, closeOverlay]);
+  }, [
+    editor,
+    camera,
+    play,
+    showcase,
+    hotbar,
+    onShellCommand,
+    onShowcaseCommand,
+    overlayOpen,
+    closeOverlay,
+  ]);
   useAltHold(editor, play);
 }
 
