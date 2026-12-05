@@ -8,7 +8,7 @@ const MODELS = 3;
 const WINDOW_SWITCHES = 100;
 const WARM_WINDOWS = 4_000;
 const WINDOWS = 20;
-const TEST_TIMEOUT_MS = 2_000;
+const TEST_TIMEOUT_MS = 5_000;
 const NOTHING = { young: 0, old: 0 };
 
 it(

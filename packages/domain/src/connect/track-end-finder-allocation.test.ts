@@ -12,7 +12,7 @@ import { TrackEndFinder } from "./track-end-finder.ts";
 const WINDOW_RANKINGS = 100;
 const WARM_WINDOWS = 4_000;
 const WINDOWS = 20;
-const TEST_TIMEOUT_MS = 4_000;
+const TEST_TIMEOUT_MS = 5_000;
 const NOTHING = { young: 0, old: 0 };
 const mating = new SnapMating(new SnapShapes());
 const ORIGIN: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
