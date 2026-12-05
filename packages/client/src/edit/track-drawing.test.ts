@@ -36,6 +36,7 @@ import {
 import {
   HALF_TURN_16,
   addZeta16,
+  attachPose16,
   lduFromMm,
   PLATE_LDU,
   pose16,
@@ -87,6 +88,7 @@ import {
   type TrackDragView,
   type TrackEndView,
   type TrackFootprint,
+  type SnapJoint,
   type TrackRefusal,
   type TrackRouteView,
 } from "./track-drawing.ts";
@@ -683,7 +685,6 @@ it(
       .get(PART_BUNDLE_LOADER)
       .load("standard", (part) => part.role === "track");
     const yard = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
-    const nowhere = 1e12;
     const seated = yard.pieceParts().filter((part) => part.piece.kind !== "curve");
     expect(new Set(seated.map((part) => part.piece.kind))).toEqual(
       new Set(["straight", "switch", "crossing"]),
@@ -699,8 +700,7 @@ it(
             const snap = yard.snapArrangement(
               yard.arrangementOfPiece(part.catalogIndex),
               held,
-              nowhere,
-              nowhere,
+              null,
               x * STUD_LDU,
               z * STUD_LDU,
               heading,
@@ -752,12 +752,11 @@ it("lays a passing siding from the real 9V switches that closes exactly and keep
   const left = siding.pieceSet.mirrored(right);
   const curve = index("ldraw:74747");
   if (left === null) throw new Error("the right switch has no mirror");
-  const snapAt = (piece: number, connector: number, end: { xLdu: number; zLdu: number }) => {
+  const snapAt = (piece: number, connector: number, end: TrackEndView) => {
     const snap = siding.snapArrangement(
       siding.arrangementOfPiece(piece),
       connector,
-      end.xLdu,
-      end.zLdu,
+      jointOnto(siding, piece, connector, end),
       0,
       0,
       0,
@@ -1427,13 +1426,31 @@ function placeableIndex(layout: TrackDrawing, id: string): number {
   return part.catalogIndex;
 }
 
+function jointOnto(
+  layout: TrackDrawing,
+  piece: number,
+  connector: number,
+  end: TrackEndView,
+): SnapJoint {
+  const index = layout.openEnds().indexOf(end);
+  const target = layout.endPoses()[index];
+  const local = layout.arrangementOfPiece(piece).ends[connector];
+  if (!target || !local) throw new Error(`no laid open end to attach connector ${connector} to`);
+  return {
+    end: index,
+    connector,
+    placement: attachPose16(local, target),
+    yPlates: end.yPlates,
+    atCursor: true,
+  };
+}
+
 function snapOnto(layout: TrackDrawing, id: string, connector: number, end: TrackEndView): void {
   const piece = placeableIndex(layout, id);
   const snap = layout.snapArrangement(
     layout.arrangementOfPiece(piece),
     connector,
-    end.xLdu,
-    end.zLdu,
+    jointOnto(layout, piece, connector, end),
     0,
     0,
     0,
@@ -2931,7 +2948,8 @@ function bandsReading(range: readonly [number, number], read: () => BandInputs) 
   const bands = new TrackBands(pieces, range, () => NOTHING_SUPPORTED);
   const source: SupportBandAt = (lowPlates, highPlates) => {
     const { models, carried, standing, edit } = read();
-    const { bottomLdu, topLdu } = bands.span(lowPlates, highPlates);
+    const bottomLdu = bands.bandBottomLdu(lowPlates);
+    const topLdu = bands.bandTopLdu(highPlates);
     return edit(supportBandOver(models, [bottomLdu, topLdu], () => carried, EVERY_MODEL, standing));
   };
   bands.setSource(source);
@@ -3966,8 +3984,7 @@ it("writes ends that meet at one point without joining as one unjoined-ends row 
   const next = crowd.snapArrangement(
     crowd.arrangementOfPiece(straight.catalogIndex),
     0,
-    east.xLdu,
-    east.zLdu,
+    jointOnto(crowd, straight.catalogIndex, 0, east),
     0,
     0,
     0,
@@ -4059,12 +4076,6 @@ function carriedAt(layout: TrackDrawing, track: ModelTrackEnds, westEndAt: Pose1
   layout.syncHeld(pieces, [carrierAtOrigin(pieces.length)]);
 }
 
-function offeredAt(layout: TrackDrawing, xLdu: number, zLdu: number): ReadonlyArray<number> {
-  const nearest = new Int32Array(layout.endCount);
-  const count = layout.nearestJoinableEnds(xLdu, zLdu, nearest, new Float64Array(layout.endCount));
-  return Array.from(nearest.subarray(0, count));
-}
-
 function extendsFrom(layout: TrackDrawing, end: Pose16 | undefined): boolean {
   layout.extension.continueFrom(end ?? null);
   layout.extension.focusOn(null);
@@ -4114,7 +4125,7 @@ it("lays a piece toward a user's file that repeats one 9V straight, whose coinci
       fits: toward.pieceFit(from, toward.kit.straight).joins !== null,
       closes: beyond >= 0 && toward.closure(from, beyond).kind === "exact",
       picked: far ? toward.endNear(far.xLdu, far.zLdu, null) !== null : false,
-      offered: far ? offeredAt(toward, far.xLdu, far.zLdu).includes(beyond) : false,
+      offered: far ? toward.endMayJoin(beyond) : false,
       extendsFrom: extendsFrom(toward, toward.endPoses()[beyond]),
     };
   };
@@ -4125,11 +4136,9 @@ it("lays a piece toward a user's file that repeats one 9V straight, whose coinci
       .flatMap((pose, index) =>
         pose.position.every((coefficient, k) => coefficient === east.position[k]) ? [index] : [],
       );
-    const at = against.openEnds()[crowd[0] ?? -1];
-    const offered = at ? offeredAt(against, at.xLdu, at.zLdu) : [];
     return {
       ends: crowd.length,
-      offered: crowd.filter((index) => offered.includes(index)).length,
+      offered: crowd.filter((index) => against.endMayJoin(index)).length,
       extendedFrom: crowd.filter((index) => extendsFrom(against, against.endPoses()[index])).length,
     };
   };

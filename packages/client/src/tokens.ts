@@ -28,6 +28,7 @@ import type { IThumbnailRenderer } from "./catalog/worker-thumbnails.ts";
 import type { IPlaceableCatalog } from "./catalog/placeable-catalog.ts";
 import type { ICommandPaletteSearch } from "./commands/command-palette-search.ts";
 import type { IHotbar } from "./commands/hotbar.ts";
+import type { IConnectorSnap } from "./connect/connector-snap.ts";
 import type { IConnectorTables } from "./connect/connector-tables.ts";
 import type { IPlacementSearch } from "./connect/placement-search.ts";
 import type { IStudClearance } from "./connect/stud-clearance.ts";
@@ -72,6 +73,7 @@ import type { IModelScene } from "./scene/model-scene.ts";
 import type { ITrackScene } from "./scene/track-scene.ts";
 import type { ISimClient } from "./sim/sim-client.ts";
 import type { ITrainPlay } from "./play/train-play.ts";
+import type { ISwitchRoutes } from "./trains/switch-routes.ts";
 import type { IRailYard } from "./trains/rail-yard.ts";
 import type { ITallestTrain } from "./trains/tallest-train.ts";
 import type { ITrackPiers } from "./edit/track-piers.ts";
@@ -160,6 +162,9 @@ export const LAYOUT_KERNEL_INSTALLER: ServiceIdentifier<ILayoutKernelInstaller> 
 );
 export const TRACK_NETWORK: ServiceIdentifier<ITrackNetwork> =
   Symbol.for("brr.client.TrackNetwork");
+export const CONNECTOR_SNAP: ServiceIdentifier<IConnectorSnap> = Symbol.for(
+  "brr.client.ConnectorSnap",
+);
 export const LDRAW_LIBRARY_BASE_URL: ServiceIdentifier<string | null> = Symbol.for(
   "brr.client.LdrawLibraryBaseUrl",
 );
@@ -220,6 +225,8 @@ export const BOM_SERVICE: ServiceIdentifier<IBomService> = Symbol.for("brr.clien
 export const OWNED_PARTS: ServiceIdentifier<IOwnedParts> = Symbol.for("brr.client.OwnedParts");
 export const TRAIN_PLAY: ServiceIdentifier<ITrainPlay> = Symbol.for("brr.client.TrainPlay");
 export const RAIL_YARD: ServiceIdentifier<IRailYard> = Symbol.for("brr.client.RailYard");
+export const SWITCH_ROUTES: ServiceIdentifier<ISwitchRoutes> =
+  Symbol.for("brr.client.SwitchRoutes");
 export const TALLEST_TRAIN: ServiceIdentifier<ITallestTrain> =
   Symbol.for("brr.client.TallestTrain");
 export const TRACK_PIERS: ServiceIdentifier<ITrackPiers> = Symbol.for("brr.client.TrackPiers");

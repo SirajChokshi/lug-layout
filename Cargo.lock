@@ -102,7 +102,9 @@ version = "0.1.0"
 dependencies = [
  "brick-layout",
  "brick-math",
+ "brick-plugin",
  "rustc-hash",
+ "serde_json",
 ]
 
 [[package]]
@@ -145,6 +147,7 @@ version = "0.1.0"
 dependencies = [
  "brick-layout",
  "brick-plugin",
+ "brick-track",
 ]
 
 [[package]]

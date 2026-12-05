@@ -133,7 +133,9 @@ function encodedMember(member: NetworkMember): EncodedMember {
 }
 
 export class KernelTrackNetwork implements TrackNetworkIndex {
-  private readonly encoded = new WeakMap<NetworkMember, EncodedMember>();
+  private readonly encodingSlots = new IntKeyMap(MEMBER_KEY_INTS);
+  private readonly encodingKey = new Int32Array(MEMBER_KEY_INTS);
+  private readonly encodings: Array<EncodedMember | null> = [];
   private readonly heldWords = new WeakMap<ReadonlyArray<NetworkHeldEnd>, Uint32Array>();
   private readonly registry = new IntKeyMap(MEMBER_KEY_INTS);
   private readonly registryKey = new Int32Array(MEMBER_KEY_INTS);
@@ -155,6 +157,7 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
     this.kernel.networkClear();
     this.registry.clear();
     this.registered.length = 0;
+    this.encodings.fill(null);
   }
 
   accepts(member: NetworkMember): boolean {
@@ -193,10 +196,18 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
   }
 
   private encodedOf(member: NetworkMember): EncodedMember {
-    const known = this.encoded.get(member);
+    this.encodingKey[0] = member.owner | 0;
+    this.encodingKey[1] = member.piece | 0;
+    let slot = this.encodingSlots.get(this.encodingKey);
+    if (slot === MISSING) {
+      slot = this.encodings.length;
+      this.encodingSlots.set(this.encodingKey, slot);
+      this.encodings.push(null);
+    }
+    const known = this.encodings[slot];
     if (!known || known.words.length !== memberWordCount(member)) {
       const made = encodedMember(member);
-      this.encoded.set(member, made);
+      this.encodings[slot] = made;
       return made;
     }
     if (
@@ -225,6 +236,9 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
   removeOwner(owner: number): number {
     for (let at = 0; at < this.registered.length; at++) {
       if (this.registered[at]?.owner === owner) this.registered[at] = null;
+    }
+    for (let slot = 0; slot < this.encodings.length; slot++) {
+      if (this.encodings[slot]?.ids[ID_OWNER] === (owner | 0)) this.encodings[slot] = null;
     }
     return this.kernel.networkRemoveOwner(owner);
   }
