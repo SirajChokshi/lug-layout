@@ -950,7 +950,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly ghostMeshRows = new PooledMeshRows();
   private readonly ghostPartRows: GhostPartRow[] = [];
   private readonly ghostStudRows: GhostStudRow[] = [];
-  private readonly ghostRowOrder: Array<InstancedMesh | StudMesh> = [];
+  private readonly ghostRowOrder: Array<InstancedMesh | StudMesh | undefined> = [];
   private readonly planOverlayGroup = addContainerGroup(this.scene);
   private readonly issueBoxGroup = addContainerGroup(this.overlayRoot);
   private readonly ground = new DisplayGround(addContainerGroup(this.scene), CAMERA_FAR_LDU);
@@ -1739,6 +1739,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.ghostRowOrder[row] = mesh;
       if (count > 0) writeEdgeId(mesh, ordinal++, GHOST_EDGE_SLOT);
     }
+    const order = this.ghostRowOrder;
+    for (let row = rows.rows; row < order.length; row++) order[row] = undefined;
   }
 
   private orderGhostChildren(holder: Group): void {
@@ -1789,6 +1791,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     }
     this.ghostPartRows.length = 0;
     this.ghostStudRows.length = 0;
+    this.ghostRowOrder.length = 0;
   }
 
   private fillGhostPartRow(

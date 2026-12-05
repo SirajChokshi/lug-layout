@@ -2256,3 +2256,63 @@ it("draws a held ghost whose part turns from an opaque fixed colour to a translu
 
   expect(drawnGhost(backend, before)).toEqual(drawnGhost(fresh));
 });
+
+function lookBackend(alpha: number): ThreeSceneBackend {
+  const backend = new ThreeSceneBackend();
+  backend.setPalette({
+    detailed: { parts: [part("a", 20)], studPrimitives: [stud()] },
+    colors: plasticColors(TWO_COLOURS_SRGB, Uint8Array.of(OPAQUE, alpha)),
+    ldrawColors: new Map([[RED, { srgb: 0xc80000, alpha: OPAQUE }]]),
+  });
+  backend.setFarStuds([stud()]);
+  return backend;
+}
+
+it("draws a held ghost whose colour changes look in place exactly as a fresh ghost draws", () => {
+  const model: ChunkInstances = {
+    originX: 0,
+    originZ: 0,
+    count: 1,
+    partIndex: Uint16Array.of(0),
+    colorIndex: Uint16Array.of(1),
+    matrices: Float32Array.from(IDENTITY),
+    studs: {
+      count: 1,
+      primitiveIndex: Uint8Array.of(0),
+      colorIndex: Uint16Array.of(1),
+      matrices: Float32Array.from(IDENTITY),
+    },
+  };
+  const backend = lookBackend(TRANSLUCENT);
+  backend.forceTier("near");
+  backend.setGhost(model);
+  const before = attributeVersions(backend);
+  backend.setColors(plasticColors(TWO_COLOURS_SRGB, Uint8Array.of(OPAQUE, 64)));
+  const fresh = lookBackend(64);
+  fresh.forceTier("near");
+  fresh.setGhost(model);
+
+  expect(drawnGhost(backend, before)).toEqual(drawnGhost(fresh));
+});
+
+it("keeps in its row order only the meshes the shown ghost draws, after a ghost of fewer rows and after a palette change", () => {
+  const { backend } = tieredBackend();
+  const rowOrder = (): ReadonlyArray<Object3D | undefined> => backend["ghostRowOrder"];
+  const notShown = (): ReadonlyArray<Object3D> =>
+    rowOrder().filter(
+      (mesh): mesh is Object3D =>
+        mesh !== undefined && !(mesh.visible && mesh.parent === backend["ghost"]),
+    );
+
+  backend.setGhost(MIXED);
+  const shownForMixed = rowOrder().filter((mesh) => mesh !== undefined).length;
+  backend.setGhost(chunkWith([{ part: 1, tilted: true }]));
+  const afterFewerRows = notShown();
+  backend.setPalette(palette(PARTS));
+
+  expect({
+    shownForMixed,
+    afterFewerRows,
+    afterPaletteChange: rowOrder().length,
+  }).toEqual({ shownForMixed: 4, afterFewerRows: [], afterPaletteChange: 0 });
+});
