@@ -49,7 +49,11 @@ impl PierCourse {
                 self.bottom,
                 self.centre[1] - half_depth,
             ],
-            max: [self.centre[0] + half_width, self.top, self.centre[1] + half_depth],
+            max: [
+                self.centre[0] + half_width,
+                self.top,
+                self.centre[1] + half_depth,
+            ],
         }
     }
 }

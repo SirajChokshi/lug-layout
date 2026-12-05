@@ -285,7 +285,11 @@ mod tests {
     #[test]
     fn finds_a_brick_s_four_walls_closed_over_its_whole_height_however_each_wall_is_cut() {
         let fanned_front = vec![
-            [[-40.0, -24.0, 20.0], [40.0, -24.0, 20.0], [0.0, -12.0, 20.0]],
+            [
+                [-40.0, -24.0, 20.0],
+                [40.0, -24.0, 20.0],
+                [0.0, -12.0, 20.0],
+            ],
             [[40.0, -24.0, 20.0], [40.0, 0.0, 20.0], [0.0, -12.0, 20.0]],
             [[40.0, 0.0, 20.0], [-40.0, 0.0, 20.0], [0.0, -12.0, 20.0]],
             [[-40.0, 0.0, 20.0], [-40.0, -24.0, 20.0], [0.0, -12.0, 20.0]],
@@ -302,11 +306,16 @@ mod tests {
     }
 
     #[test]
-    fn finds_the_walls_open_where_one_is_missing_short_pierced_slit_set_back_or_off_the_sixteenths(
-    ) {
+    fn finds_the_walls_open_where_one_is_missing_short_pierced_slit_set_back_or_off_the_sixteenths()
+    {
         let open = [
             mesh(&[left(), right(), back()]),
-            mesh(&[left(), right(), back(), wall_z(20.0, -40.0, 40.0, -16.0, 0.0)]),
+            mesh(&[
+                left(),
+                right(),
+                back(),
+                wall_z(20.0, -40.0, 40.0, -16.0, 0.0),
+            ]),
             mesh(&[
                 left(),
                 right(),
@@ -322,12 +331,26 @@ mod tests {
                 back(),
                 vec![
                     [[-40.0, -24.0, 20.0], [40.0, -24.0, 20.0], [40.0, 0.0, 20.0]],
-                    [[-40.0, -24.0, 20.0], [39.9375, 0.0, 20.0], [-40.0, 0.0, 20.0]],
+                    [
+                        [-40.0, -24.0, 20.0],
+                        [39.9375, 0.0, 20.0],
+                        [-40.0, 0.0, 20.0],
+                    ],
                 ],
                 wall_z(20.0, -10.0, 30.0, -20.0, -4.0),
             ]),
-            mesh(&[left(), right(), back(), wall_z(19.0, -40.0, 40.0, -24.0, 0.0)]),
-            mesh(&[left(), right(), back(), wall_z(20.0, -40.0, 40.0, -24.0, 0.1)]),
+            mesh(&[
+                left(),
+                right(),
+                back(),
+                wall_z(19.0, -40.0, 40.0, -24.0, 0.0),
+            ]),
+            mesh(&[
+                left(),
+                right(),
+                back(),
+                wall_z(20.0, -40.0, 40.0, -24.0, 0.1),
+            ]),
         ];
         for walls in open {
             assert!(!sides_closed(&walls, &BRICK));
