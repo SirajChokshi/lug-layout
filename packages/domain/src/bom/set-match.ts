@@ -1,7 +1,21 @@
-import { resolveLines, type Crosswalk } from "@brr/domain/catalog-ids";
 import { isCustomPartId, type RealSetMatch } from "@brr/schema/bundle";
-import type { AssemblyComponent } from "./assembly-compositions.ts";
-import type { SetInventory } from "./set-inventory.ts";
+import { resolveLines, type Crosswalk } from "./catalog-ids.ts";
+
+export interface SetInventoryCount {
+  readonly quantity: number;
+}
+
+export interface SetInventory {
+  readonly id: string;
+  readonly version: number;
+  readonly parts: ReadonlyMap<string, ReadonlyMap<number, SetInventoryCount>>;
+}
+
+export interface AssemblyComponent {
+  readonly part: string;
+  readonly color: number | null;
+  readonly quantity: number;
+}
 
 export interface ModelLine {
   readonly part: string;

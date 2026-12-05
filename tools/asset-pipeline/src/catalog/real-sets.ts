@@ -2,6 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { crosswalkMaps } from "@brr/catalog/crosswalk";
 import type { Crosswalk } from "@brr/domain/catalog-ids";
+import { setMatch, type ModelLine } from "@brr/domain/set-match";
 import type { CrosswalkFile } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import * as v from "valibot";
@@ -16,7 +17,6 @@ import type { LdrawPartFacts } from "./crosswalk.ts";
 import { RelaxedFamilies } from "./element-existence.ts";
 import { ldrawPartOf } from "./inventory-errata.ts";
 import { SetInventories, type InventoryTables } from "./set-inventory.ts";
-import { setMatch, type ModelLine } from "./set-match.ts";
 
 const ModelEntries = v.object({
   models: v.array(v.looseObject({ name: v.string(), file: v.string() })),

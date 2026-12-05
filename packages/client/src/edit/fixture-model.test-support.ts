@@ -28,6 +28,7 @@ import type {
   ElementExistenceFile,
   LibraryPartsFile,
   OmrSetsFile,
+  RealSetInputsFile,
   RollingDiagnosticsFile,
 } from "@brr/schema/bundle";
 import { Container } from "inversify";
@@ -212,6 +213,10 @@ export class WithFixtureModels implements IPartBundleLoader {
 
   loadOmrSets(lod: BundleLod): Promise<OmrSetsFile | null> {
     return this.shipped.loadOmrSets(lod);
+  }
+
+  loadRealSetInputs(lod: BundleLod): Promise<RealSetInputsFile | null> {
+    return this.shipped.loadRealSetInputs(lod);
   }
 
   loadElementExistence(lod: BundleLod): Promise<ElementExistenceFile | null> {

@@ -12,7 +12,7 @@ import {
   type PartShapeAsset,
   type PartShapeRecord,
 } from "@brr/catalog";
-import type { PlacementTarget } from "@brr/domain";
+import { RealSetInputs, type PlacementTarget } from "@brr/domain";
 import type {
   CompiledSource,
   ImportedTrack,
@@ -45,6 +45,7 @@ import { MergedParts } from "../edit/merged-parts.ts";
 import { NO_MESHES, type MeshCounts, type MeshProgress } from "../edit/mesh-progress.ts";
 import { PLAIN_NUMBER, numberedText, type NumberedName } from "../edit/numbered-name.ts";
 import { PartMeshStream } from "../edit/part-mesh-stream.ts";
+import { placeableLines } from "../edit/placeable-lines.ts";
 import {
   IDENTITY_MATRIX,
   modelPlaceable,
@@ -204,6 +205,7 @@ interface CatalogSlot {
 interface ImportNaming {
   readonly label: string;
   readonly officialSet: boolean;
+  readonly set: string | null;
 }
 
 interface SkippedModel extends SkippedCatalogModel {
@@ -394,6 +396,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     undrawnParts: [],
   };
   private slots: CatalogSlot[] = [];
+  private realSetInputs: Promise<RealSetInputs | null> | null = null;
   private movedRefs: ReadonlyMap<string, string> = new Map();
   private studBoxes: ReadonlyArray<Float64Array> = [];
   private studMeshes: ReadonlyArray<PartMesh> = [];
@@ -845,11 +848,13 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   }
 
   private importNaming(file: ImportedFile): Promise<ImportNaming> {
-    const asFile = { label: file.name, officialSet: false };
+    const asFile = { label: file.name, officialSet: false, set: null };
     return this.loader.loadOmrSets(OMR_SETS_LOD).then(
       (sets) => {
         const pinned = sets === null ? null : pinnedOmrModel(sets, file.sha256);
-        return pinned === null ? asFile : { label: omrModelLabel(pinned), officialSet: true };
+        return pinned === null
+          ? asFile
+          : { label: omrModelLabel(pinned), officialSet: true, set: pinned.set.number };
       },
       () => asFile,
     );
@@ -888,9 +893,24 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     naming: ImportNaming,
   ): Promise<AddedPlaceable> {
     return this.requests.adopt(
-      this.loader.loadPartSet(this.lod, parts.partIds, parts.compiled),
-      (set) => this.adoptPlaceable(file, model, parts, set, naming),
+      Promise.all([
+        this.loader.loadPartSet(this.lod, parts.partIds, parts.compiled),
+        this.realSetInputsFor(naming),
+      ]),
+      ([set, realSets]) => this.adoptPlaceable(file, model, parts, set, naming, realSets),
     );
+  }
+
+  private realSetInputsFor({ set }: ImportNaming): Promise<RealSetInputs | null> {
+    if (set === null) return Promise.resolve(null);
+    const loading = (this.realSetInputs ??= Promise.all([
+      this.loader.loadRealSetInputs(OMR_SETS_LOD),
+      this.loader.loadCrosswalk(this.lod),
+    ]).then(([file, crosswalk]) => (file === null ? null : new RealSetInputs(file, crosswalk))));
+    return loading.catch(() => {
+      if (this.realSetInputs === loading) this.realSetInputs = null;
+      return null;
+    });
   }
 
   private adoptPlaceable(
@@ -898,7 +918,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     model: PlacementModel,
     parts: Pick<ImportResult, "partIds" | "compiled">,
     set: PartBundle,
-    { label, officialSet }: ImportNaming,
+    { label, officialSet, set: officialSetNumber }: ImportNaming,
+    realSets: RealSetInputs | null,
   ): AddedPlaceable {
     for (const { partId, source } of parts.compiled) this.compiledSources.set(partId, source);
     const palette = this.requirePalette();
@@ -936,7 +957,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       ...(numbered === null ? {} : { numbered }),
       ...(officialSet ? { officialSet } : {}),
     };
-    const slot = { ...plain, view };
+    const realSet =
+      realSets === null || officialSetNumber === null
+        ? null
+        : realSets.match(officialSetNumber, placeableLines(placeable, this.parts(), this.colors()));
+    const slot = { ...plain, view, realSet };
     this.slots.push(slot);
     return { placeable, model: remapped, credit, slot };
   }

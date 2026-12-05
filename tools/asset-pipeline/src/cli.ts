@@ -16,6 +16,7 @@ import {
   type LibraryFilesFile,
   type Palette,
   type PaletteModel,
+  type RealSetInputsFile,
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { readLibraryFiles } from "./library-files.ts";
@@ -71,6 +72,7 @@ import {
   type ErrataInputs,
 } from "./catalog/native-omr-errata.ts";
 import { attachRealSets, realSets, type RealSets } from "./catalog/real-sets.ts";
+import { deriveRealSetInputs } from "./catalog/real-set-inputs.ts";
 import { SetInventories } from "./catalog/set-inventory.ts";
 import { deriveLibraryParts, type DerivedLibraryParts } from "./catalog/library-parts.ts";
 import { bomCheck } from "./catalog/bom-check.ts";
@@ -149,6 +151,7 @@ import {
   attachElementExistence,
   attachLibraryParts,
   attachOmrSets,
+  attachRealSetInputs,
   attachRollingDiagnostics,
   attachSectionVocabulary,
   MANIFEST_FILE,
@@ -569,18 +572,26 @@ function paletteSets(palette: Palette): ReadonlyMap<string, string> {
   );
 }
 
+function pinnedOmrSets(pin: OmrLibraryPin): ReadonlyArray<string> {
+  return Object.keys(pin.files).flatMap((file) => {
+    const set = omrModelSet(file);
+    return set === null ? [] : [set];
+  });
+}
+
 async function assemblyCompositionsCommand(check: boolean): Promise<void> {
   await restoreCommand();
   const lock = await readLock();
   const catalog = catalogLock(lock);
-  const sets = paletteSets(await readPalette(palettePath));
+  const sets = new Set([
+    ...paletteSets(await readPalette(palettePath)).values(),
+    ...pinnedOmrSets(await readOmrLibrary()),
+  ]);
   const crosswalkInputs = await readCrosswalkInputs(catalog, catalogRoot, lock.source, ldrawRoot);
   const crosswalk = deriveCrosswalk(crosswalkInputs, crosswalkSources(catalog));
-  const inventories = new SetInventories(
-    await readInventoryTables(catalog, catalogRoot, sets.values()),
-  );
+  const inventories = new SetInventories(await readInventoryTables(catalog, catalogRoot, sets));
   const generated = deriveAssemblyCompositions({
-    assemblies: [...sets.values()].flatMap((set) => [
+    assemblies: [...sets].flatMap((set) => [
       ...(inventories.setInventory(set)?.parts.keys() ?? []),
     ]),
     crosswalk,
@@ -1153,6 +1164,7 @@ interface SharedBuild {
   readonly elementExistence: DerivedElementExistence;
   readonly realSets: RealSets;
   readonly omrSets: DerivedOmrSets;
+  readonly realSetInputs: RealSetInputsFile;
   readonly outlines: ReadonlyMap<string, PlanOutline>;
 }
 
@@ -1223,6 +1235,7 @@ async function compileLod(
   if (offersSearchFiles) {
     await attachLibraryParts(out, shared.libraryParts.file);
     await attachOmrSets(out, shared.omrSets.file);
+    await attachRealSetInputs(out, shared.realSetInputs);
   }
   await attachRecords(out, shared.outlines);
   await attachLibraryBake(out, join(repoRoot, BUNDLE_DATA_FILES.libraryBakePin));
@@ -1351,14 +1364,17 @@ async function bundleCommand(): Promise<void> {
   );
   reportElementExistence(elementExistence);
   const setOf = paletteSets(palette);
-  const realSetData = realSets({
+  const realSetInputs = {
     crosswalk,
     ldrawParts,
     partCategories: await readPartCategories(catalog, catalogRoot),
     relationships: elementsAndRelationships.relationships,
+    compositions: await readAssemblyCompositions(assemblyCompositionsPath),
+  };
+  const realSetData = realSets({
+    ...realSetInputs,
     tables: await readInventoryTables(catalog, catalogRoot, setOf.values()),
     setOf,
-    compositions: await readAssemblyCompositions(assemblyCompositionsPath),
   });
   const omrSets = deriveOmrSets(
     {
@@ -1369,6 +1385,28 @@ async function bundleCommand(): Promise<void> {
     catalogSources(catalog, ["sets"]),
   );
   reportOmrSets(omrSets);
+  const matchedSets = [
+    ...setOf.values(),
+    ...omrSets.file.models.set.flatMap((set) => {
+      const number = omrSets.file.sets.number[set];
+      return number === undefined ? [] : [number];
+    }),
+  ];
+  const importSets = deriveRealSetInputs({
+    sets: matchedSets,
+    realSets: realSets({
+      ...realSetInputs,
+      tables: await readInventoryTables(catalog, catalogRoot, matchedSets),
+      setOf: new Map(),
+    }),
+    crosswalk,
+    compositions: realSetInputs.compositions,
+    compositionsSha256: await fileSha256(assemblyCompositionsPath),
+    sources: catalogSources(catalog, ["crosswalk", "inventory-check"]),
+  });
+  process.stdout.write(
+    `real-set inputs: ${importSets.sets.number.length} sets, ${importSets.lines.part.length} inventory lines, ${importSets.parts.rebrickable.length} parts, ${importSets.assemblies.part.length} assemblies\n`,
+  );
   const libraryFiles = await readLibraryFiles(
     ldrawArchivePath(catalog, catalogRoot, lock.source),
     lock.source,
@@ -1386,6 +1424,7 @@ async function bundleCommand(): Promise<void> {
     elementExistence,
     realSets: realSetData,
     omrSets,
+    realSetInputs: importSets,
     outlines,
   };
   for (const build of builds) await compileLod(build, shared);

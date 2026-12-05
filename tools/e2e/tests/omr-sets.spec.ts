@@ -1,6 +1,7 @@
 import { BundleIndex, OmrSetsFile } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { expect, test } from "@playwright/test";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { EditorPage } from "./editor-page.ts";
@@ -10,6 +11,9 @@ const MY_WAGONS = fileURLToPath(
   new URL("../../../packages/import/test-data/my-container-and-tank-wagons.ldr", import.meta.url),
 );
 const NOT_THE_PINNED_FILE = "0 a file the index doesn't pin\n";
+const PALETTE_SET = "7936-1";
+const IMPORTED_TIMEOUT_MS = 180_000;
+const PALETTE_SET_FILE = new URL(`../../../.cache/omr/${PALETTE_SET}.mpd`, import.meta.url);
 const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
 
 interface ShippedSets {
@@ -73,4 +77,68 @@ test("a set the palette doesn't carry is found by its number and refused unless 
   const wagons = await editor.importOwnFileOfSet(sets.unmodelled, MY_WAGONS);
   expect(wagons.status, wagons.text).toBe("placeable");
   expect(wagons.item).toMatch(IMPORT_REF);
+});
+
+test("the editor fetches the real-set inputs only once a More sets pick imports an official set's pinned file, and never while it opens", async ({
+  page,
+}) => {
+  const manifest = decodedOrThrow(
+    decode(BundleIndex, await bundleJson("manifest.json")),
+    "manifest",
+  );
+  const { omrSets, realSetInputs } = manifest;
+  if (omrSets === undefined || realSetInputs === undefined) {
+    throw new Error("the shipped bundle has no OMR set index or real-set inputs");
+  }
+  const index = decodedOrThrow(decode(OmrSetsFile, await bundleJson(omrSets.file)), omrSets.file);
+  const bytes = await readFile(PALETTE_SET_FILE);
+  const set = index.sets.number.length;
+  const withPaletteSet: OmrSetsFile = {
+    ...index,
+    sets: {
+      number: [...index.sets.number, PALETTE_SET],
+      name: [...index.sets.name, "Level Crossing"],
+      year: [...index.sets.year, 2010],
+      theme: [...index.sets.theme, 0],
+      parts: [...index.sets.parts, 1],
+    },
+    models: {
+      file: [...index.models.file, `${PALETTE_SET}.mpd`],
+      variant: [...index.models.variant, ""],
+      sha256: [...index.models.sha256, createHash("sha256").update(bytes).digest("hex")],
+      bytes: [...index.models.bytes, bytes.length],
+      set: [...index.models.set, set],
+    },
+  };
+  const inputRequests: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith(realSetInputs.file)) inputRequests.push(request.url());
+  });
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await page.context().route(`**/${omrSets.file}`, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(withPaletteSet),
+    }),
+  );
+  await page
+    .context()
+    .route(`${index.baseUrl}**`, (route) => route.fulfill({ status: 200, body: bytes }));
+  const atOpen = inputRequests.length;
+
+  await editor.searchSets(PALETTE_SET);
+  const refused = await editor.pickOmrModel(`${PALETTE_SET}.mpd`);
+  await expect(
+    page.locator('.palette-result[data-group^="import:"]', {
+      hasText: `${PALETTE_SET} Level Crossing (2010)`,
+    }),
+  ).toBeVisible({ timeout: IMPORTED_TIMEOUT_MS });
+
+  expect({ atOpen, refused, afterPick: inputRequests.length }).toEqual({
+    atOpen: 0,
+    refused: null,
+    afterPick: 1,
+  });
 });

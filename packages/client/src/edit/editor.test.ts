@@ -32,6 +32,7 @@ import type {
   ElementExistenceFile,
   LibraryPartsFile,
   OmrSetsFile,
+  RealSetInputsFile,
   RollingDiagnosticsFile,
 } from "@brr/schema/bundle";
 import {
@@ -155,6 +156,7 @@ import type {
   StudioSource,
 } from "@brr/import";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
+import { pinnedOmrModel as pinnedOmrIndexEntry } from "../catalog/omr-set-index.ts";
 import {
   ANNOTATION_SERVICE,
   BOM_SERVICE,
@@ -168,6 +170,7 @@ import {
   HOTBAR,
   MODEL_IMPORTER,
   NOTICES,
+  OMR_SET_PLACER,
   PLACEABLE_CATALOG,
   TRACK_WORLD,
   PLACEMENT_SEARCH,
@@ -481,6 +484,10 @@ class ModelSubsetLoader implements IPartBundleLoader {
 
   loadOmrSets(lod: BundleLod): Promise<OmrSetsFile | null> {
     return this.loader.loadOmrSets(lod);
+  }
+
+  loadRealSetInputs(lod: BundleLod): Promise<RealSetInputsFile | null> {
+    return this.loader.loadRealSetInputs(lod);
   }
 
   loadElementExistence(lod: BundleLod): Promise<ElementExistenceFile | null> {
@@ -5220,6 +5227,29 @@ it("lists an official set whose file the More sets index pins, imported as that 
     asParts: shoppedParts(bom.shopping?.asParts),
   }).toEqual({ asSets: bom.parts, asParts: bom.parts });
 }, 180_000);
+
+it("gives an official set's file the Real set match the bundle gives its model when it's imported, with its minifigures' assemblies counted as their parts: the file imported under the builder's own name, and the same set picked from More sets", async () => {
+  const official = await pinnedOmrModel(`${PLACEABLE_SET}.mpd`);
+  const bytes = new TextEncoder().encode(official);
+  const asFile = await moreSetsEditor(PLACEABLE_SET, bytes.length);
+  const file = await importUserFile(asFile.editor, "my-copy-of-the-level-crossing.mpd", bytes);
+  const picked = await moreSetsEditor(PLACEABLE_SET, bytes.length);
+  const sets = await picked.container.get(PART_BUNDLE_LOADER).loadOmrSets("standard");
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const pin = sets === null ? null : pinnedOmrIndexEntry(sets, sha256);
+  if (pin === null) throw new Error(`the More sets index doesn't pin ${PLACEABLE_SET}.mpd`);
+  vi.stubGlobal("fetch", async () => new Response(bytes));
+  const placed = await picked.container.get(OMR_SET_PLACER).place(pin.set, pin.model);
+  await vi.waitFor(() => expect(picked.editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  const bundled = asFile.manifest.models.find((model) => model.name === PLACEABLE_SET)?.realSet;
+
+  expect({
+    placed,
+    file: asFile.catalog.realSetOf(file),
+    picked: picked.catalog.realSetOf(pin.model.item),
+    verdict: bundled?.verdict,
+  }).toEqual({ placed: true, file: bundled, picked: bundled, verdict: "buildable" });
+}, 240_000);
 
 it("offers every baseplate and road plate in exactly the produced colours the bundle lists, placed as the kind its derived role names", async () => {
   const { editor, manifest } = await startEditor();

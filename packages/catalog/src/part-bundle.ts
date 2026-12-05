@@ -19,6 +19,7 @@ import {
   type LibraryFilesRef,
   type LibraryPartsFile,
   type OmrSetsFile,
+  type RealSetInputsFile,
   type ShadowLibraryIndexRef,
   type ManifestPart,
   type ModelSection,
@@ -309,6 +310,7 @@ export interface IPartBundleLoader {
   loadRollingDiagnostics(lod: BundleLod): Promise<RollingDiagnosticsFile | null>;
   loadLibraryParts(lod: BundleLod): Promise<LibraryPartsFile | null>;
   loadOmrSets(lod: BundleLod): Promise<OmrSetsFile | null>;
+  loadRealSetInputs(lod: BundleLod): Promise<RealSetInputsFile | null>;
   loadElementExistence(lod: BundleLod): Promise<ElementExistenceFile | null>;
 }
 
