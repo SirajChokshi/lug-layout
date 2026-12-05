@@ -53,7 +53,6 @@ const RESTS_PRESSING_UP = 2;
 const NO_PLACEMENT = -1;
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
 const INITIAL_STRAND_CANDIDATES = 64;
-const LAID_TRACK_POSE: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
 const NO_CONNECTOR_TABLES: ReadonlyArray<ConnectorTable | null> = [];
 const NO_PART_INSTANCES: PartInstances = {
   count: 0,
@@ -133,8 +132,9 @@ export interface IPlacementSearch {
     item: string,
   ): void;
   remove(placement: number): void;
+  insertFixed(owner: number, model: ModelConnectors): void;
+  removeFixed(owner: number): void;
   trackModel(ends: ReadonlyArray<TrackEnd>): ModelConnectors;
-  setLaidTrack(ends: ReadonlyArray<TrackEnd>): void;
   rankTrackJoins(track: ModelConnectors, window: SnapWindow, out: CandidatePoses): void;
   clear(): void;
   search(
@@ -179,6 +179,7 @@ export interface IPlacementSearch {
   revision(): number;
   has(placement: number): boolean;
   holdingMates(placement: number): number;
+  matedPartners(placement: number, out: Set<number>): void;
   partnersReaching(placement: number, region: Float64Array, out: Set<number>): void;
   partnersOfConnectors(model: ModelConnectors, pose: LatticePose, out: Set<number>): void;
   connectorCount(placement: number): number;
@@ -204,6 +205,16 @@ interface Placed extends PlacedParts {
   readonly verticalZ0: number;
   readonly verticalX1: number;
   readonly verticalZ1: number;
+}
+
+interface PosedConnectors {
+  readonly model: ModelConnectors;
+  readonly pose: LatticePose;
+}
+
+interface RemovedSupport extends PosedConnectors {
+  readonly owner: number;
+  readonly fixed: boolean;
 }
 
 function verticalBoxesMeet(a: Placed, b: Placed): boolean {
@@ -477,10 +488,13 @@ function quarterTurnsBetween(a: number, b: number): number {
   return Math.min(turns, TURNS - turns);
 }
 
+const FIXED_POSE: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
+
 @injectable()
 export class PlacementSearch implements IPlacementSearch {
   private readonly volumes = new VolumeIndex();
   private readonly placed = new Map<number, Placed>();
+  private readonly fixed = new Map<number, ModelConnectors>();
   private readonly records: Array<Placed | undefined> = [];
   private readonly report = new MateReport();
   private readonly tieReport = new MateReport();
@@ -519,7 +533,6 @@ export class PlacementSearch implements IPlacementSearch {
   private lowestModel: ModelConnectors | null = null;
   private lowestY = Number.POSITIVE_INFINITY;
   private standing = NO_PLACEMENT;
-  private laidTrack: ModelConnectors | null = null;
 
   constructor(
     @inject(CONNECTION_SOLVER) private readonly solver: ConnectionSolver,
@@ -616,15 +629,23 @@ export class PlacementSearch implements IPlacementSearch {
     this.records[placement] = placed;
   }
 
-  trackModel(ends: ReadonlyArray<TrackEnd>): ModelConnectors {
-    return ModelConnectors.fromParts(NO_CONNECTOR_TABLES, NO_PART_INSTANCES, this.mating, ends);
+  insertFixed(owner: number, model: ModelConnectors): void {
+    if (this.fixed.has(owner)) throw new RangeError(`fixed connectors ${owner} are already in`);
+    this.solver.insert(model, FIXED_POSE, owner);
+    this.fixed.set(owner, model);
+    this.edits++;
   }
 
-  setLaidTrack(ends: ReadonlyArray<TrackEnd>): void {
-    if (this.laidTrack) this.solver.remove(this.laidTrack, LAID_TRACK_POSE, NO_PARTNER);
-    this.laidTrack = ends.length === 0 ? null : this.trackModel(ends);
-    if (this.laidTrack) this.solver.insert(this.laidTrack, LAID_TRACK_POSE, NO_PARTNER);
+  removeFixed(owner: number): void {
+    const model = this.fixed.get(owner);
+    if (!model) throw new RangeError(`fixed connectors ${owner} aren't in`);
+    this.solver.remove(model, FIXED_POSE, owner);
+    this.fixed.delete(owner);
     this.edits++;
+  }
+
+  trackModel(ends: ReadonlyArray<TrackEnd>): ModelConnectors {
+    return ModelConnectors.fromParts(NO_CONNECTOR_TABLES, NO_PART_INSTANCES, this.mating, ends);
   }
 
   rankTrackJoins(track: ModelConnectors, window: SnapWindow, out: CandidatePoses): void {
@@ -644,13 +665,13 @@ export class PlacementSearch implements IPlacementSearch {
   }
 
   clear(): void {
-    if (this.placed.size > 0 || this.laidTrack) {
+    if (this.placed.size > 0 || this.fixed.size > 0) {
       this.volumes.clear();
       this.solver.clear();
       this.studClearance.clear();
       this.placed.clear();
+      this.fixed.clear();
       this.grids.clear();
-      this.laidTrack = null;
       this.edits++;
     }
     this.records.length = 0;
@@ -1213,13 +1234,21 @@ export class PlacementSearch implements IPlacementSearch {
 
   strandedByRemoval(placements: ReadonlySet<number>, restsOnTable: RestsOnTable): Stranding {
     const removed: Array<readonly [number, Placed]> = [];
+    const supports: RemovedSupport[] = [];
     for (const placement of placements) {
       const placed = this.placed.get(placement);
-      if (!placed) throw new RangeError(`placement ${placement} is not placed`);
-      removed.push([placement, placed]);
+      const fixed = this.fixed.get(placement);
+      if (placed) {
+        removed.push([placement, placed]);
+        supports.push({ owner: placement, model: placed.model, pose: placed.pose, fixed: false });
+      } else if (fixed) {
+        supports.push({ owner: placement, model: fixed, pose: FIXED_POSE, fixed: true });
+      } else {
+        throw new RangeError(`placement ${placement} is not placed`);
+      }
     }
     if (this.withheld.size > 0) throw new Error("placements are already withdrawn");
-    const partners = this.partnersOf(removed);
+    const partners = this.partnersOf(supports);
     let candidates = 0;
     for (const [other, placed] of this.placed) {
       if (placements.has(other)) continue;
@@ -1233,9 +1262,7 @@ export class PlacementSearch implements IPlacementSearch {
       }
       this.strandCandidates[candidates++] = other;
     }
-    for (const [placement, placed] of removed) {
-      this.solver.remove(placed.model, placed.pose, placement);
-    }
+    for (const { owner, model, pose } of supports) this.solver.remove(model, pose, owner);
     let stranded: number | null = null;
     let strandedPlaced: Placed | undefined;
     for (let c = 0; c < candidates; c++) {
@@ -1249,16 +1276,15 @@ export class PlacementSearch implements IPlacementSearch {
         strandedPlaced = placed;
       }
     }
-    for (const [placement, placed] of removed) {
-      this.solver.insert(placed.model, placed.pose, placement);
-    }
+    for (const { owner, model, pose } of supports) this.solver.insert(model, pose, owner);
     return stranded === null ? NOT_STRANDED : { kind: "stranded", placement: stranded };
   }
 
-  private partnersOf(removed: ReadonlyArray<readonly [number, Placed]>): ReadonlySet<number> {
+  private partnersOf(removed: ReadonlyArray<RemovedSupport>): ReadonlySet<number> {
     const partners = new Set<number>();
-    for (const [, placed] of removed) {
-      this.solver.partMates(placed.model, placed.pose, this.report);
+    for (const { model, pose, fixed } of removed) {
+      if (fixed) this.solver.evaluate(model, pose, this.report);
+      else this.solver.partMates(model, pose, this.report);
       for (let k = 0; k < this.report.count; k++) {
         partners.add(this.report.partner[k] ?? NO_PARTNER);
       }
@@ -1272,10 +1298,12 @@ export class PlacementSearch implements IPlacementSearch {
 
   withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T {
     if (this.withheld.size > 0) throw new Error("placements are already withdrawn");
-    const removed: Array<readonly [number, Placed]> = [];
+    const removed: Array<readonly [number, PosedConnectors]> = [];
     for (const placement of placements) {
       const placed = this.placed.get(placement);
+      const fixed = this.fixed.get(placement);
       if (placed) removed.push([placement, placed]);
+      else if (fixed) removed.push([placement, { model: fixed, pose: FIXED_POSE }]);
     }
     this.withheld = placements;
     try {
@@ -1299,6 +1327,12 @@ export class PlacementSearch implements IPlacementSearch {
       if (model.axis[report.connector[k] ?? 0] !== AXIS_POS_Y) holding++;
     }
     return holding;
+  }
+
+  matedPartners(placement: number, out: Set<number>): void {
+    const { model, pose } = this.placedAt(placement);
+    this.solver.evaluate(model, pose, this.report);
+    for (let k = 0; k < this.report.count; k++) out.add(this.report.partner[k] ?? NO_PARTNER);
   }
 
   partnersReaching(placement: number, region: Float64Array, out: Set<number>): void {
