@@ -364,6 +364,7 @@ export type {
   PlaySwitchView,
   PlayTrainView,
 } from "./play/train-play.ts";
+export { followTrain, followUntilFramed } from "./play/follow-camera.ts";
 export type {
   IStarterWorlds,
   StarterShelfStatus,

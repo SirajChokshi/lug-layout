@@ -7,6 +7,7 @@ import {
   type LookSettings,
   type RebaseEvent,
 } from "@brr/render";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
@@ -38,6 +39,7 @@ const TRACK_RUNS = 5;
 const TRACK_RUN_TILES = 2;
 const RAY_HEIGHT_LDU = 10_000;
 const GC_SETTLE_MS = 50;
+const LOAD_WAIT_MS = 10;
 const HOVER_CALLS = 2_000;
 const HOVER_WARMUP_CALLS = 200;
 const CLICK_CYCLES = 60;
@@ -275,7 +277,13 @@ async function startEditor(): Promise<{
   const backend = new HeadlessBackend();
   Object.assign(globalThis, { requestAnimationFrame: () => 0 });
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null },
+    }),
+  );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const editor = container.get(EDITOR);
@@ -287,6 +295,10 @@ async function startEditor(): Promise<{
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
   const { status, error } = editor.snapshot();
   if (status !== "ready") throw new Error(`editor did not start: ${error ?? status}`);
+  while (editor.snapshot().engine.layout.state === "loading") {
+    await new Promise((resolve) => setTimeout(resolve, LOAD_WAIT_MS));
+  }
+  if (editor.snapshot().engine.layout.state !== "loaded") throw new Error("no layout module");
   return { editor, backend, catalog: container.get(PLACEABLE_CATALOG) };
 }
 
@@ -531,3 +543,4 @@ const report = [...header, "", ...table].join("\n");
 process.stdout.write(`${report}\n`);
 const out = process.env["LARGE_LAYOUT_REPORT"];
 if (out) await writeFile(out, `${report}\n`);
+process.exit(0);
