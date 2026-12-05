@@ -7,6 +7,9 @@
     "./degenerate-outline": "./src/plan/degenerate-outline.ts",
     "./heading-footprints": "./src/track/heading-footprints.ts",
     "./catalog-ids": "./src/bom/catalog-ids.ts",
+    "./set-match": "./src/bom/set-match.ts",
+    "./real-elements": "./src/bom/real-elements.ts",
+    "./real-element-stand-ins": "./src/bom/real-element-stand-ins.ts",
     "./piece-outline": "./src/track/piece-outline.ts"
   },
   "scripts": {

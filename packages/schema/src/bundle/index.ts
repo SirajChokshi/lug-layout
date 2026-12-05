@@ -650,6 +650,14 @@ const SetMatchLine = v.strictObject({
   category: v.nullable(Integer),
 });
 
+export const RealElementStandIn = v.strictObject({
+  part: v.string(),
+  color: Integer,
+  set: v.string(),
+  line: SetMatchLine,
+});
+export type RealElementStandIn = v.InferOutput<typeof RealElementStandIn>;
+
 export const RealSetMatch = v.strictObject({
   set: v.string(),
   inventory: v.nullable(
@@ -1387,6 +1395,8 @@ export const BundleIndex = v.object({
   rollingDiagnostics: v.optional(RollingDiagnosticsRef),
   libraryParts: v.optional(FileRef),
   omrSets: v.optional(FileRef),
+  realSetInputs: v.optional(FileRef),
+  realElementStandIns: v.optional(v.array(RealElementStandIn)),
   elementExistence: v.optional(HashedFileRef),
 });
 export type BundleIndex = v.InferOutput<typeof BundleIndex>;
@@ -1618,6 +1628,71 @@ export const OmrSetsFile = v.pipe(
   }, "OMR set columns are inconsistent"),
 );
 export type OmrSetsFile = v.InferOutput<typeof OmrSetsFile>;
+
+export const REAL_SET_INPUTS_FORMAT = 1;
+
+function indicesBelow(values: ReadonlyArray<number>, count: number): boolean {
+  return values.every((value) => value < count);
+}
+
+export const RealSetInputsFile = v.pipe(
+  v.strictObject({
+    format: v.literal(REAL_SET_INPUTS_FORMAT),
+    sources: v.record(v.string(), CrosswalkSourcePin),
+    compositions: Sha256Hex,
+    parts: v.strictObject({
+      rebrickable: v.array(v.string()),
+      family: v.array(Count),
+      category: v.array(v.nullable(Integer)),
+      ldraw: v.array(v.nullable(v.string())),
+    }),
+    sets: v.strictObject({
+      number: v.array(v.string()),
+      inventory: v.array(v.string()),
+      version: v.array(Integer),
+      lines: v.array(Count),
+    }),
+    lines: v.strictObject({
+      part: v.array(Count),
+      color: v.array(Integer),
+      quantity: v.array(v.pipe(Count, v.minValue(1))),
+    }),
+    assemblies: v.strictObject({
+      part: v.array(Count),
+      components: v.array(v.pipe(Count, v.minValue(1))),
+    }),
+    components: v.strictObject({
+      part: v.array(Count),
+      color: v.array(v.nullable(Integer)),
+      quantity: v.array(v.pipe(Count, v.minValue(1))),
+    }),
+  }),
+  v.check(({ parts, sets, lines, assemblies, components }) => {
+    const count = parts.rebrickable.length;
+    return (
+      parts.family.length === count &&
+      parts.category.length === count &&
+      parts.ldraw.length === count &&
+      indicesBelow(parts.family, count) &&
+      strictlyAscending(parts.rebrickable) &&
+      strictlyAscending(sets.number) &&
+      sets.inventory.length === sets.number.length &&
+      sets.version.length === sets.number.length &&
+      sets.lines.length === sets.number.length &&
+      summed(sets.lines) === lines.part.length &&
+      lines.color.length === lines.part.length &&
+      lines.quantity.length === lines.part.length &&
+      indicesBelow(lines.part, count) &&
+      assemblies.components.length === assemblies.part.length &&
+      indicesBelow(assemblies.part, count) &&
+      summed(assemblies.components) === components.part.length &&
+      components.color.length === components.part.length &&
+      components.quantity.length === components.part.length &&
+      indicesBelow(components.part, count)
+    );
+  }, "real-set input columns are inconsistent"),
+);
+export type RealSetInputsFile = v.InferOutput<typeof RealSetInputsFile>;
 
 export const VehicleGuideKind = v.picklist(["bogiePivot", "fixedAxle"]);
 export type VehicleGuideKind = v.InferOutput<typeof VehicleGuideKind>;

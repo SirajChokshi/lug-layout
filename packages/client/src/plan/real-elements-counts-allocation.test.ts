@@ -1,5 +1,4 @@
-import type { MappedElement, RealElements } from "@brr/domain";
-import type { RealSetMatch } from "@brr/schema/bundle";
+import { RealElementStandIns, type MappedElement, type RealElements } from "@brr/domain";
 import { GCProfiler, getHeapSpaceStatistics, type HeapSpaceStatistics } from "node:v8";
 import { expect, it } from "vitest";
 import { elementCounts, PlaceableElementCounts } from "./real-elements-text.ts";
@@ -49,15 +48,14 @@ const usersStation: RealElements = {
   ],
 };
 
-const setListingTheSign: RealSetMatch = {
-  set: "9020-1",
-  inventory: { id: "1", version: 1 },
-  verdict: "fails",
-  matched: 0,
-  missing: [{ part: "3897", color: WHITE, quantity: 2, category: ROAD_SIGNS }],
-  surplus: [{ part: "upn0270", color: WHITE, quantity: 2, category: ROAD_SIGNS, ldraw: null }],
-  unmapped: [],
-};
+const signStandIn = new RealElementStandIns([
+  {
+    part: "3897",
+    color: WHITE,
+    set: "9020-1",
+    line: { part: "upn0270", color: WHITE, quantity: 2, category: ROAD_SIGNS },
+  },
+]);
 
 function liveGenerations(): Generations {
   let young = 0;
@@ -134,8 +132,8 @@ it("counts a placeable's real elements once, and reads them on every later fact 
   const counts = new PlaceableElementCounts();
   const placeable = {};
   expect(counts.known(placeable)).toBeUndefined();
-  expect(counts.remember(placeable, usersStation, setListingTheSign)).toEqual(
-    elementCounts(usersStation, setListingTheSign),
+  expect(counts.remember(placeable, usersStation, signStandIn)).toEqual(
+    elementCounts(usersStation, signStandIn),
   );
   const windows = bytesBeyondControl((reads) => {
     for (let read = 0; read < reads; read++) counts.known(placeable);

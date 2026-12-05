@@ -39,6 +39,12 @@ function sameNameText({ numbered }: ModelImportView): string {
   return numbered === undefined ? "" : `; the library already has a different ${numbered.name}`;
 }
 
+function realSetUnreadText({ realSetUnread }: ModelImportView): string {
+  if (realSetUnread === undefined) return "";
+  const { set, reason } = realSetUnread;
+  return `. Its Real set check can't read set ${set}'s inventory (${reason}), so it shows no Real set match; the next official set you import tries again`;
+}
+
 const STATUSES_SAID_WITH_REPLACED: ReadonlySet<ModelImportStatus> = new Set([
   "checking",
   "check-failed",
@@ -58,11 +64,11 @@ function importStatusText(view: ModelImportView): string {
     case "importing":
       return `Importing ${view.file}…`;
     case "checking":
-      return `${addedText(view)}, checking studs`;
+      return `${addedText(view)}, checking studs${realSetUnreadText(view)}`;
     case "placeable":
-      return `${addedText(view)}${sameNameText(view)}`;
+      return `${addedText(view)}${sameNameText(view)}${realSetUnreadText(view)}`;
     case "check-failed":
-      return `${addedText(view)}, ${view.reason ?? "stud check failed"}${sameNameText(view)}`;
+      return `${addedText(view)}, ${view.reason ?? "stud check failed"}${sameNameText(view)}${realSetUnreadText(view)}`;
     case "refused":
       return `Can't place ${view.file}: ${view.reason ?? NO_LATTICE_REASON}`;
     case "held":
@@ -101,6 +107,7 @@ function replacedText(
 export function modelImportWarns(view: ModelImportView): boolean {
   return (
     (view.replaced?.kept.length ?? 0) > 0 ||
+    view.realSetUnread !== undefined ||
     view.status === "refused" ||
     view.status === "check-failed" ||
     (view.status === "held" && view.reason !== null)

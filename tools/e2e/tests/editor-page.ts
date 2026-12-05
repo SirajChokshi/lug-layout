@@ -1043,7 +1043,7 @@ export class EditorPage {
   async pickOmrModel(file: string): Promise<string | null> {
     const model = this.page.locator(`.palette-more-sets [data-omr-model="${file}"]`);
     await model.click();
-    await expect(model).not.toHaveAttribute("aria-busy", "true", {
+    await expect(model.and(this.page.locator('[aria-busy="true"]'))).toHaveCount(0, {
       timeout: MODEL_IMPORT_TIMEOUT_MS,
     });
     const refused = this.page.locator(`.palette-more-sets [data-omr-refused="${file}"]`);

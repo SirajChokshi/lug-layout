@@ -32,6 +32,7 @@ import type {
   ElementExistenceFile,
   LibraryPartsFile,
   OmrSetsFile,
+  RealSetInputsFile,
   RollingDiagnosticsFile,
 } from "@brr/schema/bundle";
 import {
@@ -74,6 +75,7 @@ import {
   type CrossingTrack,
   type RoadSurroundings,
   type LduRect,
+  type PlanIssue,
   type RampPart,
   type RoadPlacement,
 } from "@brr/domain";
@@ -155,6 +157,7 @@ import type {
   StudioSource,
 } from "@brr/import";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
+import { pinnedOmrModel as pinnedOmrIndexEntry } from "../catalog/omr-set-index.ts";
 import {
   ANNOTATION_SERVICE,
   BOM_SERVICE,
@@ -168,6 +171,7 @@ import {
   HOTBAR,
   MODEL_IMPORTER,
   NOTICES,
+  OMR_SET_PLACER,
   PLACEABLE_CATALOG,
   TRACK_WORLD,
   PLACEMENT_SEARCH,
@@ -481,6 +485,10 @@ class ModelSubsetLoader implements IPartBundleLoader {
 
   loadOmrSets(lod: BundleLod): Promise<OmrSetsFile | null> {
     return this.loader.loadOmrSets(lod);
+  }
+
+  loadRealSetInputs(lod: BundleLod): Promise<RealSetInputsFile | null> {
+    return this.loader.loadRealSetInputs(lod);
   }
 
   loadElementExistence(lod: BundleLod): Promise<ElementExistenceFile | null> {
@@ -2048,7 +2056,7 @@ it("checks real elements of a user's own models placed in a plan: a brick in a c
   });
 }, 120_000);
 
-it("warns without blocking when a palette set's own inventory explains a never-produced pair with a part LDraw lacks in the pair's Rebrickable category, even beside an unrelated line of its colour and count, giving each model's Real set verdict beside the issues", async () => {
+it("warns without blocking when the pinned sets' inventories show a never-produced pair stands in for a part LDraw lacks in the pair's Rebrickable category, even beside an unrelated line of its colour and count, naming every set that lists it and giving each model's Real set verdict beside the issues", async () => {
   const explained = "2150-1";
   const besideABriefcase = "4554-1";
   const { editor, backend, catalog, container } = await startEditor([explained, besideABriefcase]);
@@ -2093,12 +2101,12 @@ it("warns without blocking when a palette set's own inventory explains a never-p
       [
         "warning",
         false,
-        "2150-1 Train Station (1996) at stud 200, 100 uses 1 part and colour pair that was never produced: 3897 in White ×2 (set 2150-1 lists upn0270 in White ×2, which LDraw has no part for).",
+        "2150-1 Train Station (1996) at stud 200, 100 uses 1 part and colour pair that was never produced: 3897 in White ×2 (sets 2150-1 and 4554-1 list upn0270 in White ×2, which LDraw has no part for).",
       ],
       [
         "warning",
         false,
-        "4554-1 Metro Station (1991) at stud 200, 300 uses 1 part and colour pair that was never produced: 3897 in White ×2 (set 4554-1 lists upn0270 in White ×2, which LDraw has no part for).",
+        "4554-1 Metro Station (1991) at stud 200, 300 uses 1 part and colour pair that was never produced: 3897 in White ×2 (sets 2150-1 and 4554-1 list upn0270 in White ×2, which LDraw has no part for).",
       ],
     ],
     realSet:
@@ -5220,6 +5228,146 @@ it("lists an official set whose file the More sets index pins, imported as that 
     asParts: shoppedParts(bom.shopping?.asParts),
   }).toEqual({ asSets: bom.parts, asParts: bom.parts });
 }, 180_000);
+
+it("gives an official set's file the Real set match the bundle gives its model when it's imported, with its minifigures' assemblies counted as their parts: the file imported under the builder's own name, and the same set picked from More sets", async () => {
+  const official = await pinnedOmrModel(`${PLACEABLE_SET}.mpd`);
+  const bytes = new TextEncoder().encode(official);
+  const asFile = await moreSetsEditor(PLACEABLE_SET, bytes.length);
+  const file = await importUserFile(asFile.editor, "my-copy-of-the-level-crossing.mpd", bytes);
+  const picked = await moreSetsEditor(PLACEABLE_SET, bytes.length);
+  const sets = await picked.container.get(PART_BUNDLE_LOADER).loadOmrSets("standard");
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const pin = sets === null ? null : pinnedOmrIndexEntry(sets, sha256);
+  if (pin === null) throw new Error(`the More sets index doesn't pin ${PLACEABLE_SET}.mpd`);
+  vi.stubGlobal("fetch", async () => new Response(bytes));
+  const placed = await picked.container.get(OMR_SET_PLACER).place(pin.set, pin.model);
+  await vi.waitFor(() => expect(picked.editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  const bundled = asFile.manifest.models.find((model) => model.name === PLACEABLE_SET)?.realSet;
+
+  expect({
+    placed,
+    file: asFile.catalog.realSetOf(file),
+    picked: picked.catalog.realSetOf(pin.model.item),
+    verdict: bundled?.verdict,
+  }).toEqual({ placed: true, file: bundled, picked: bundled, verdict: "buildable" });
+}, 240_000);
+
+function ruleFiveIssuesOf(issues: ReadonlyArray<PlanIssue>, label: string) {
+  return issues
+    .filter(
+      (issue) =>
+        (issue.rule === "realElements" || issue.rule === "realElementsUnverifiable") &&
+        issue.message.startsWith(`${label} at stud `),
+    )
+    .map((issue) => [
+      issue.rule,
+      issue.severity,
+      blocksBuilding(issue),
+      issue.message.replace(/^.+? at stud -?\d+, -?\d+ /u, ""),
+    ]);
+}
+
+it("gives a builder's copy of a pinned set's file, one byte different, the same never-produced issues as the pinned file: the set's inventory shows LDraw's stand-in is produced whichever file uses it, and only the pinned file is named in the Real set row", async () => {
+  const station = "2150-1";
+  const official = await pinnedOmrModel(`${station}.mpd`);
+  const copy = official.replace("\n0 main", "\n0 maim");
+  const bytes = new TextEncoder().encode(official);
+  const { editor, backend, container } = await moreSetsEditor(station, bytes.length);
+  const plans = container.get(PLAN_SERVICE);
+  const planId = plans.createPlan({
+    name: "Stations",
+    roomWidthMm: 4000,
+    roomDepthMm: 4000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addTable(planId, {
+    name: "Board",
+    rect: { x: 0, z: 0, width: 4000, depth: 4000 },
+    heightMm: 750,
+  });
+  const pinned = await importUserFile(editor, `${station}.mpd`, bytes);
+  const own = await importUserFile(editor, "my-train-station.mpd", new TextEncoder().encode(copy));
+  const place = placer(editor, backend);
+  await place(pinned, 4000, 2000);
+  await place(own, 4000, 6000);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const issues = plans.issues(planId);
+  const sameIssues = [
+    [
+      "realElements",
+      "error",
+      true,
+      "uses 2 part and colour pairs that were never produced: 3855b in Black ×1; 73435 in White ×1.",
+    ],
+    [
+      "realElements",
+      "warning",
+      false,
+      "uses 1 part and colour pair that was never produced: 3897 in White ×2 (sets 2150-1 and 4554-1 list upn0270 in White ×2, which LDraw has no part for).",
+    ],
+    [
+      "realElementsUnverifiable",
+      "warning",
+      false,
+      "has 8 part and colour pairs that can't be checked against real elements: 168265a in White ×2 (no Rebrickable part); 2454 in Red ×3 (no Rebrickable part); 3660 in Red ×2 (no Rebrickable part); 4343 in White ×1 (no Rebrickable part); 4344 in Trans Very Light Blue ×1 (no Rebrickable part); 4521703u in Trans Clear ×1 (no Rebrickable part); 973p73 in Green ×1 (no Rebrickable part); 973p83 in Yellow ×1 (no Rebrickable part).",
+    ],
+  ];
+
+  expect({
+    differingBytes: [...copy].filter((char, i) => char !== official[i]).length,
+    pinned: ruleFiveIssuesOf(issues, "2150-1 Train Station (1996)"),
+    own: ruleFiveIssuesOf(issues, "my-train-station.mpd"),
+    realSets: realSetsText(plans.realSets(planId)),
+  }).toEqual({
+    differingBytes: 1,
+    pinned: sameIssues,
+    own: sameIssues,
+    realSets: "2150-1 Train Station (1996) at stud 200, 100: 36 pieces aren't in set 2150-1",
+  });
+}, 240_000);
+
+class UnreadableRealSetsLoader extends MoreSetsLoader {
+  override loadRealSetInputs(): Promise<RealSetInputsFile | null> {
+    return Promise.reject(new Error("real-set inputs: network down"));
+  }
+}
+
+it("says so when an official set's import can't read the real-set inputs, naming the set and why it has no Real set match, and that the next official set imported tries again", async () => {
+  const official = await pinnedOmrModel(`${PLACEABLE_SET}.mpd`);
+  const bytes = new TextEncoder().encode(official);
+  const { editor, catalog, container } = await startEditor(
+    [PLACEABLE_SET],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = new UnreadableRealSetsLoader(
+        bound.get(PART_BUNDLE_LOADER),
+        PLACEABLE_SET,
+        bytes.length,
+      );
+      bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
+      bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader));
+    },
+  );
+  const notices = container.get(NOTICES);
+  const item = await importUserFile(editor, "official-7936.mpd", bytes);
+
+  expect({
+    label: editor.snapshot().catalog.find((entry) => entry.id === item)?.label,
+    realSet: catalog.realSetOf(item),
+    notices: notices.notices().map(({ tone, text }) => [tone, text]),
+  }).toEqual({
+    label: "7936-1 Level Crossing (2010)",
+    realSet: null,
+    notices: [
+      [
+        "warn",
+        "official-7936.mpd added. Its Real set check can't read set 7936-1's inventory (real-set inputs: network down), so it shows no Real set match; the next official set you import tries again",
+      ],
+    ],
+  });
+}, 240_000);
 
 it("offers every baseplate and road plate in exactly the produced colours the bundle lists, placed as the kind its derived role names", async () => {
   const { editor, manifest } = await startEditor();

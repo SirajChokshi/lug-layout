@@ -217,6 +217,7 @@ import {
   type CatalogItemView,
   type CheckedStuds,
   type IPlaceableCatalog,
+  type RealSetUnread,
   type SkippedCatalogModel,
 } from "../catalog/placeable-catalog.ts";
 import type { HeldTrackPose } from "../connect/held-track-turn.ts";
@@ -712,6 +713,7 @@ export interface ModelImportView {
   readonly replaces?: ReplaceOfferView;
   readonly replaced?: ReplacedCopiesView;
   readonly realElements?: RealElementsView;
+  readonly realSetUnread?: RealSetUnread;
 }
 
 export interface EngineView {
@@ -965,6 +967,10 @@ const RAY_DIRECTION = 3;
 
 function listedAs(item: CatalogItemView): Pick<ModelImportView, "numbered"> {
   return item.numbered ? { numbered: item.numbered } : {};
+}
+
+function unreadRealSet(unread: RealSetUnread | null): Pick<ModelImportView, "realSetUnread"> {
+  return unread === null ? {} : { realSetUnread: unread };
 }
 
 function mainAuthor(credit: ModelCredit): string {
@@ -2829,6 +2835,7 @@ export class Editor implements IEditor, IEditedWorld {
           studio: outcome.studio,
           offLattice: this.offLatticeOf(imported, outcome),
           restTie: imported?.restTie ?? null,
+          ...unreadRealSet(outcome.realSetUnread),
         };
         this.addImportedItem(
           outcome.item,
@@ -2853,6 +2860,7 @@ export class Editor implements IEditor, IEditedWorld {
                 status: "checking",
                 item: outcome.item.id,
                 restTie: outcome.pending.restTie,
+                ...unreadRealSet(outcome.realSetUnread),
               }
             : null,
         );
@@ -6881,10 +6889,7 @@ export class Editor implements IEditor, IEditedWorld {
     const known = this.elementCounts.known(placeable);
     if (known) return known;
     const result = this.realElements.checked(placeable);
-    return (
-      result &&
-      this.elementCounts.remember(placeable, result, this.catalog.realSetOf(placeable.group))
-    );
+    return result && this.elementCounts.remember(placeable, result, this.realElements.standIns());
   }
 
   private describeElements(ref: string): RealElementsDescription | null {
@@ -6894,7 +6899,7 @@ export class Editor implements IEditor, IEditedWorld {
     return describeRealElements(
       result,
       (code) => this.realElements.colorName(code),
-      this.catalog.realSetOf(ref),
+      this.realElements.standIns(),
     );
   }
 
