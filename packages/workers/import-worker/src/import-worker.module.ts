@@ -23,7 +23,10 @@ import {
   IMPORT_WORKER_SERVICE,
   LDRAW_MIRROR_FACTORY,
   MODEL_IMPORT_ENGINE_FACTORY,
+  PART_LIBRARY_FETCH,
 } from "./tokens.ts";
+
+const PART_LIBRARY_NETWORK_RETRIES = 1;
 
 function importWorkerModule(port: RpcPort): ContainerModule {
   return new ContainerModule(({ bind }) => {
@@ -36,11 +39,19 @@ function importWorkerModule(port: RpcPort): ContainerModule {
         ),
       )
       .inSingletonScope();
+    bind(PART_LIBRARY_FETCH)
+      .toDynamicValue((context) =>
+        retryingFetch(
+          watchedFetch((url, signal) => fetch(url, { signal }), context.get(LINK_PROGRESS)),
+          PART_LIBRARY_NETWORK_RETRIES,
+        ),
+      )
+      .inSingletonScope();
     bind(IMPORT_CLOCK).toConstantValue(() => performance.now());
     bind(COMPILER_LOADER).to(CompilerLoader).inSingletonScope();
     bind(LDRAW_MIRROR_FACTORY)
       .toDynamicValue((context) => {
-        const fetchUrl = context.get(IMPORT_FETCH);
+        const fetchUrl = context.get(PART_LIBRARY_FETCH);
         return (source, baseUrl, listing) => new LdrawMirror(source, fetchUrl, baseUrl, listing);
       })
       .inSingletonScope();

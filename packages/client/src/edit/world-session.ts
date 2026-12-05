@@ -171,6 +171,16 @@ export interface ExportedWorld {
   readonly bytes: Uint8Array;
 }
 
+export interface WorldOpeningView {
+  readonly file: string;
+  readonly model: string | null;
+}
+
+export interface WorldRetryView {
+  readonly file: string;
+  readonly outcome: number | null;
+}
+
 export type StorageKept = "persisted" | "best-effort" | "unknown";
 export type ImportCompactionView =
   | { readonly status: "waiting" | "running" }
@@ -186,6 +196,8 @@ export interface WorldSessionView {
   readonly storageWarnings: ReadonlyArray<string>;
   readonly readOnly: boolean;
   readonly unsavedEdits: boolean;
+  readonly opening: WorldOpeningView | null;
+  readonly worldRetry: WorldRetryView | null;
   readonly storageKept: StorageKept;
   readonly importCompaction: ImportCompactionView;
 }
@@ -287,7 +299,8 @@ export interface IWorldFiles {
   retrySave(): Promise<void>;
   saveWorld(): Promise<boolean>;
   exportWorld(): Promise<ExportedWorld>;
-  importWorld(bytes: Uint8Array): Promise<boolean>;
+  importWorld(bytes: Uint8Array, fileName?: string): Promise<boolean>;
+  retryWorldImport(): Promise<boolean>;
   exportPlan(planId: string): Promise<ExportedWorld | null>;
   openPlan(bytes: Uint8Array): Promise<boolean>;
   saveKit(name: string, library: KitLibrary): Promise<ExportedWorld | null>;
@@ -342,15 +355,53 @@ export type ModelFileOutcome =
 
 export type ImportRetry = "network" | "cancelled";
 
-function importRetry(error: unknown): { readonly retry?: ImportRetry } {
-  if (error instanceof ImportCancelled) return { retry: "cancelled" };
-  return error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved
-    ? { retry: "network" }
-    : {};
+function libraryFailure(error: unknown): error is PartLibraryUnanswered | PartLibraryUnserved {
+  return error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved;
 }
 
-function partLibraryFailed(error: unknown): error is PartLibraryUnanswered | PartLibraryUnserved {
-  return error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved;
+function importRetry(error: unknown): { readonly retry?: ImportRetry } {
+  if (error instanceof ImportCancelled) return { retry: "cancelled" };
+  return libraryFailure(error) ? { retry: "network" } : {};
+}
+
+class ImportedModelFailure extends Error {
+  constructor(
+    readonly model: string,
+    cause: unknown,
+  ) {
+    super(`${model}: ${errorText(cause)}`, { cause });
+  }
+}
+
+function libraryFailureOf(error: unknown): ImportedModelFailure | null {
+  return error instanceof ImportedModelFailure && libraryFailure(error.cause) ? error : null;
+}
+
+const WORLD_FILE = "the world file";
+
+function worldImportAction(file: string): OutcomeAction {
+  return file === WORLD_FILE
+    ? FILE_ACTIONS.import
+    : { name: `Import ${file}`, done: "Imported world" };
+}
+
+function worldImportDetail(error: unknown): string | null {
+  const failure = libraryFailureOf(error);
+  return failure === null ? null : `${failure.model}: ${modelImportFailure(failure.cause)}`;
+}
+
+function worldImportFailure(file: string): (error: unknown) => string {
+  return (error) => {
+    const detail = worldImportDetail(error);
+    return detail === null ? `import failed: ${errorText(error)}` : `Import ${file}: ${detail}`;
+  };
+}
+
+function worldImportReason(error: unknown): Reason {
+  const detail = worldImportDetail(error);
+  return detail === null
+    ? failedBecause(`import failed: ${errorText(error)}`)
+    : { code: REASON.importRefused, subjects: [], detail };
 }
 
 export function modelImportFailure(error: unknown): string {
@@ -358,12 +409,12 @@ export function modelImportFailure(error: unknown): string {
   if (error instanceof PartLibraryUnserved && error.busy) {
     return `${error.message}. Try again in a minute`;
   }
-  return partLibraryFailed(error) ? `${error.message}. Try again` : errorText(error);
+  return libraryFailure(error) ? `${error.message}. Try again` : errorText(error);
 }
 
 function retryText(error: unknown): string {
   if (error instanceof PartLibraryUnserved && error.busy) return " Try again in a minute.";
-  return partLibraryFailed(error) ? " Try again." : "";
+  return libraryFailure(error) ? " Try again." : "";
 }
 
 export function modelImportFailureSentence(file: string, error: unknown): string {
@@ -565,10 +616,13 @@ export class WorldSession implements IWorldSession {
     storageWarnings: [],
     readOnly: false,
     unsavedEdits: false,
+    opening: null,
+    worldRetry: null,
     storageKept: "unknown",
     importCompaction: { status: "waiting" },
   };
   private edited: IEditedWorld | null = null;
+  private retryOpening: (() => Promise<boolean>) | null = null;
   private bundleVersion = "";
   private readonly dirty = new DirtyShards();
   private readonly savedNotes = new SavedNoteShards();
@@ -1394,7 +1448,14 @@ export class WorldSession implements IWorldSession {
         throw new Error(`it places an imported file (sha256 ${sha256}) that isn't stored here`);
       }
       const file = await this.numberedImport(found);
-      if ((await this.editedWorld().addImportedModel(file, "quiet")).kind === "refused") {
+      const opening = this.state.opening;
+      if (opening !== null) this.update({ opening: { ...opening, model: file.name } });
+      const added = await this.editedWorld()
+        .addImportedModel(file, "quiet")
+        .catch((error: unknown) => {
+          throw new ImportedModelFailure(file.name, error);
+        });
+      if (added.kind === "refused") {
         throw new Error(`the imported file ${file.name} can't be placed any more`);
       }
       this.importedFiles.set(sha256, file);
@@ -1468,7 +1529,7 @@ export class WorldSession implements IWorldSession {
     failureText: (error: unknown) => string = (error) => `${action} failed: ${errorText(error)}`,
     failureKey: string = action,
     outcomeAction: OutcomeAction = FILE_ACTIONS[action],
-    outcomeDetail: (error: unknown) => string = failureText,
+    outcomeReason: (error: unknown) => Reason = (error) => failedBecause(failureText(error)),
   ): Promise<boolean> {
     return this.inFileQueue(async () => {
       if (savesFirst) await this.saveNow();
@@ -1491,12 +1552,7 @@ export class WorldSession implements IWorldSession {
         const fileError = failureText(error);
         this.actionFailure = { key: failureKey, fileError };
         this.update({ fileError });
-        reportRefused(
-          this.outcomes,
-          outcomeAction,
-          failedBecause(outcomeDetail(error)),
-          "document",
-        );
+        reportRefused(this.outcomes, outcomeAction, outcomeReason(error), "document");
         return false;
       }
     });
@@ -1669,15 +1725,28 @@ export class WorldSession implements IWorldSession {
     }));
   }
 
-  importWorld(bytes: Uint8Array): Promise<boolean> {
+  importWorld(bytes: Uint8Array, fileName: string = WORLD_FILE): Promise<boolean> {
     return this.importArchive(
       () => this.repository.readArchive(bytes),
+      fileName,
       REPLACES_UNTOUCHED_FIRST_WORLD,
     );
   }
 
   importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<boolean> {
-    return this.importArchive(() => this.repository.readWorldFiles(files), KEEPS_OPEN_WORLD);
+    return this.importArchive(
+      () => this.repository.readWorldFiles(files),
+      WORLD_FILE,
+      KEEPS_OPEN_WORLD,
+    );
+  }
+
+  retryWorldImport(): Promise<boolean> {
+    const retry = this.retryOpening;
+    if (retry === null) return Promise.resolve(false);
+    this.retryOpening = null;
+    this.update({ worldRetry: null });
+    return retry();
   }
 
   async exportPlan(planId: string): Promise<ExportedWorld | null> {
@@ -2034,59 +2103,88 @@ export class WorldSession implements IWorldSession {
     return this.creditsView;
   }
 
-  private importArchive(
+  private async importArchive(
     read: () => Promise<Decoded<WorldFiles>>,
+    file: string,
     replacesUntouchedFirstWorld: boolean,
   ): Promise<boolean> {
-    return this.fileAction("import", async () => {
-      const started = performance.now();
-      const archive = await read();
-      if (!archive.ok) throw new Error(issueText(archive.issues));
-      const { manifest, shards, notes, imports } = archive.value;
-      const decoded = storedContents(manifest, shards, notes);
-      if (!decoded.ok) throw new Error(issueText(decoded.issues));
-      const stored = decoded.value;
-      const unkept = unkeptTagIssues(shards);
-      if (unkept.length > 0) throw new Error(issueText(unkept));
-      const carried = new Map(imports.map((file) => [file.sha256, file]));
-      await this.ensureImports(stored, async (sha256) => carried.get(sha256));
-      if (this.state.storageError === null) {
-        await this.repository.putImportedFiles(imports.map((file) => this.libraryImport(file)));
-      }
-      const issues = this.editedWorld().validate(stored);
-      if (issues.length > 0) throw new Error(issueText(issues));
-      if (this.state.storageError !== null) {
-        await this.loadShards(null, archive.value, stored, started, "opened");
-        this.reportOpened(FILE_ACTIONS.import, quotedName(manifest.name), [
-          reasonFor(REASON.historyPerWorld),
-        ]);
-        return;
-      }
-      const replaced = replacesUntouchedFirstWorld ? await this.untouchedFirstWorld() : null;
-      const listed = await this.repository.list();
-      const header = worldHeader(manifest);
-      const summary = await this.repository.create(
-        { ...header, name: unusedWorldName(header.name, listed) },
-        shards,
-        notes,
-      );
-      await this.openStored(summary.id);
-      let firstWorldNote: string | null = null;
-      if (replaced !== null) {
-        const others = listed.filter((world) => world.id !== replaced);
-        firstWorldNote = await this.replaceFirstWorld(
-          replaced,
-          unusedWorldName(header.name, others),
-        );
-      }
-      await this.refreshWorlds();
-      this.reportOpened(FILE_ACTIONS.import, quotedName(this.current?.name ?? summary.name), [
+    this.retryOpening = null;
+    const imported = await this.fileAction(
+      "import",
+      async () => {
+        this.update({ opening: { file, model: null }, worldRetry: null });
+        try {
+          await this.importArchiveNow(read, replacesUntouchedFirstWorld);
+        } catch (error) {
+          if (libraryFailureOf(error) !== null) {
+            this.retryOpening = () => this.importArchive(read, file, replacesUntouchedFirstWorld);
+          }
+          throw error;
+        } finally {
+          this.update({ opening: null });
+        }
+      },
+      false,
+      true,
+      worldImportFailure(file),
+      "import",
+      worldImportAction(file),
+      worldImportReason,
+    );
+    if (!imported && this.retryOpening !== null) {
+      this.update({ worldRetry: { file, outcome: this.outcomes.latest()?.serial ?? null } });
+    }
+    return imported;
+  }
+
+  private async importArchiveNow(
+    read: () => Promise<Decoded<WorldFiles>>,
+    replacesUntouchedFirstWorld: boolean,
+  ): Promise<void> {
+    const started = performance.now();
+    const archive = await read();
+    if (!archive.ok) throw new Error(issueText(archive.issues));
+    const { manifest, shards, notes, imports } = archive.value;
+    const decoded = storedContents(manifest, shards, notes);
+    if (!decoded.ok) throw new Error(issueText(decoded.issues));
+    const stored = decoded.value;
+    const unkept = unkeptTagIssues(shards);
+    if (unkept.length > 0) throw new Error(issueText(unkept));
+    const carried = new Map(imports.map((file) => [file.sha256, file]));
+    await this.ensureImports(stored, async (sha256) => carried.get(sha256));
+    if (this.state.storageError === null) {
+      await this.repository.putImportedFiles(imports.map((file) => this.libraryImport(file)));
+    }
+    const issues = this.editedWorld().validate(stored);
+    if (issues.length > 0) throw new Error(issueText(issues));
+    if (this.state.storageError !== null) {
+      await this.loadShards(null, archive.value, stored, started, "opened");
+      this.reportOpened(FILE_ACTIONS.import, quotedName(manifest.name), [
         reasonFor(REASON.historyPerWorld),
-        ...(firstWorldNote === null
-          ? []
-          : [{ code: REASON.explained, subjects: [], detail: firstWorldNote }]),
       ]);
-    });
+      return;
+    }
+    const replaced = replacesUntouchedFirstWorld ? await this.untouchedFirstWorld() : null;
+    const listed = await this.repository.list();
+    const header = worldHeader(manifest);
+    const summary = await this.repository.create(
+      { ...header, name: unusedWorldName(header.name, listed) },
+      shards,
+      notes,
+    );
+    await this.openStored(summary.id);
+    let firstWorldNote: string | null = null;
+    if (replaced !== null) {
+      const others = listed.filter((world) => world.id !== replaced);
+      firstWorldNote = await this.replaceFirstWorld(replaced, unusedWorldName(header.name, others));
+    }
+    await this.refreshWorlds();
+    this.reportOpened(FILE_ACTIONS.import, quotedName(this.current?.name ?? summary.name), [
+      reasonFor(REASON.historyPerWorld),
+      ...(firstWorldNote === null
+        ? []
+        : [{ code: REASON.explained, subjects: [], detail: firstWorldNote }]),
+    ]);
   }
 
   private async untouchedFirstWorld(): Promise<string | null> {
@@ -2157,7 +2255,7 @@ export class WorldSession implements IWorldSession {
       (error) => modelImportFailureSentence(input.name, error),
       failureKey,
       fileImportAction(input.name),
-      modelImportFailure,
+      (error) => failedBecause(modelImportFailure(error)),
     );
     return outcome ?? { kind: "refused", reason: this.state.fileError ?? "the import failed" };
   }

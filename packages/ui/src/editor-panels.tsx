@@ -7,6 +7,7 @@ import {
   commandEnabled,
   commandSpec,
   placementModeSwitchEnabled,
+  replaceChoices,
   tallyText,
   type CommandId,
   type EditorActionId,
@@ -714,6 +715,53 @@ function KitSaver({ editor, disabled }: { readonly editor: IEditor; readonly dis
   );
 }
 
+function ReplaceWith({
+  editor,
+  snapshot,
+  item,
+}: {
+  readonly editor: IEditor;
+  readonly snapshot: EditorSnapshot;
+  readonly item: string;
+}) {
+  const [to, setTo] = useState("");
+  const choices = replaceChoices(snapshot.catalog, item);
+  if (choices.length === 0) return null;
+  const chosen = choices.some((choice) => choice.id === to) ? to : "";
+  const onReplace = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    if (chosen !== "") editor.replaceCopiesWith(item, chosen, event.timeStamp);
+  };
+  return (
+    <form
+      className="selection-actions selection-replace"
+      aria-label="Replace with another model"
+      onSubmit={onReplace}
+    >
+      <select
+        aria-label="Replace every placed copy with"
+        value={chosen}
+        disabled={snapshot.readOnly}
+        onChange={(event) => setTo(event.currentTarget.value)}
+      >
+        <option value="">Replace with…</option>
+        {choices.map((choice) => (
+          <option key={choice.id} value={choice.id}>
+            {choice.label}
+          </option>
+        ))}
+      </select>
+      <button
+        type="submit"
+        data-action="replace-with"
+        disabled={snapshot.readOnly || chosen === ""}
+      >
+        Replace every copy
+      </button>
+    </form>
+  );
+}
+
 export function SelectionPanel({
   editor,
   snapshot,
@@ -831,6 +879,9 @@ export function SelectionPanel({
             Ungroup <kbd>{shortcutText("ungroup")}</kbd>
           </button>
         </div>
+      )}
+      {single && primary.kind === "model" && (
+        <ReplaceWith editor={editor} snapshot={snapshot} item={primary.item} />
       )}
       {movable && (
         <KitSaver

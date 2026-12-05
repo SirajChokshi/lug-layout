@@ -43,7 +43,13 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import type { IImportWorkerService } from "./import-worker-service.ts";
 import { importWorkerModules } from "./import-worker.module.ts";
 import { SharedProgress } from "./shared-progress.test-support.ts";
-import { COMPILER_LOADER, IMPORT_CLOCK, IMPORT_FETCH, IMPORT_WORKER_SERVICE } from "./tokens.ts";
+import {
+  COMPILER_LOADER,
+  IMPORT_CLOCK,
+  IMPORT_FETCH,
+  IMPORT_WORKER_SERVICE,
+  PART_LIBRARY_FETCH,
+} from "./tokens.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const pinnedLibrary = new URL("../../../../.cache/ldraw/", import.meta.url);
@@ -759,10 +765,12 @@ it("imports with the compiler posted to the worker, the LDraw library the reques
     decode(SectionVocabularyFile, JSON.parse(await readFile(standardVocabularyFile, "utf8"))),
     standardVocabularyFile.pathname,
   );
-  const requested: string[] = [];
+  const bucketReads: string[] = [];
+  const libraryReads: string[] = [];
   let clockReads = 0;
   const container = workerContainer();
-  container.rebind(IMPORT_FETCH).toConstantValue(servedFrom(manifest, requested));
+  container.rebind(IMPORT_FETCH).toConstantValue(servedFrom(manifest, bucketReads));
+  container.rebind(PART_LIBRARY_FETCH).toConstantValue(servedFrom(manifest, libraryReads));
   container.rebind(IMPORT_CLOCK).toConstantValue(() => {
     clockReads++;
     return 0;
@@ -806,10 +814,24 @@ it("imports with the compiler posted to the worker, the LDraw library the reques
   const first = await service.run(request(text));
   await service.run(request(text));
 
+  const libraryRoot = `${LIBRARY_URL}/${manifest.source.repo}/${manifest.source.commit}/${manifest.source.root}/`;
+  const libraryFolders = libraryReads
+    .filter((url) => url.startsWith(libraryRoot))
+    .map((url) => url.slice(libraryRoot.length).split("/")[0]);
+
   expect(clockReads).toBeGreaterThan(0);
   expect(first.report.fetched.found).toBeGreaterThan(0);
-  expect(
-    requested.filter((url) => !url.startsWith(`${LIBRARY_URL}/`) && !url.startsWith(BUNDLE_URL)),
-  ).toEqual([]);
-  expect(requested.filter((url) => url.endsWith(".wasm"))).toEqual([]);
+  expect({
+    libraryFolders: [...new Set(libraryFolders)].toSorted(),
+    libraryReadsElsewhere: libraryReads.filter((url) => !url.startsWith(libraryRoot)),
+    bucketReadsOfTheLibrary: bucketReads.filter((url) => url.startsWith(`${LIBRARY_URL}/`)),
+    bucketReadsElsewhere: bucketReads.filter((url) => !url.startsWith(BUNDLE_URL)),
+    compilerReads: [...bucketReads, ...libraryReads].filter((url) => url.endsWith(".wasm")),
+  }).toEqual({
+    libraryFolders: expect.arrayContaining(["p", "parts"]),
+    libraryReadsElsewhere: [],
+    bucketReadsOfTheLibrary: [],
+    bucketReadsElsewhere: [],
+    compilerReads: [],
+  });
 });
