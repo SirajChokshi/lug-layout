@@ -85,8 +85,10 @@ import {
   omrFiles,
   renderAttribution,
   renderModelAttribution,
+  readUserFiles,
   renderTestDataAttribution,
   restoreFiles,
+  unpinnedUserFileReferences,
   verifyAuditInputs,
   verifyCatalogSources,
   verifyClosure,
@@ -203,10 +205,12 @@ const omrRoot = join(repoRoot, ".cache", "omr");
 const omrLibraryRoot = join(repoRoot, ".cache", "omr-library");
 const catalogRoot = join(repoRoot, ".cache", "catalog");
 const modelRoots: ModelRoots = { omr: omrRoot, generated: fixturesRoot };
+const PINNED_USER_FILES = join("packages", "test-fixtures", "user-files");
 const TEST_DATA_DIRECTORIES = [
   join("packages", "import", "test-data"),
   join("packages", "test-fixtures", "ldconfig"),
   join("packages", "test-fixtures", "mils"),
+  PINNED_USER_FILES,
 ];
 const verifiedFactsRoot = join(repoRoot, "docs", "verified-facts");
 const bundleRoot = join(toolRoot, "dist", "bundle");
@@ -293,6 +297,7 @@ async function fetchCommand(): Promise<void> {
     modelSources,
     studPrimitives(await readPrimitiveTable(primitiveTablePath)),
     [inferred.cavityProbe, inferred.axleProbe],
+    await readUserFiles(repoRoot, PINNED_USER_FILES),
   );
   const audit = await fetchAuditInputs(
     palette,
@@ -401,6 +406,7 @@ async function verifyCommand(): Promise<void> {
   const lock = await readLock();
   const problems = [
     ...(await verifyClosure(lock, ldrawRoot)),
+    ...unpinnedUserFileReferences(lock, await readUserFiles(repoRoot, PINNED_USER_FILES)),
     ...(await verifyConnectivity(
       connectivityLock(lock),
       palette.connectivitySource,
