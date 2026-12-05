@@ -278,6 +278,7 @@ mod tests {
     use crate::plugin::{LayoutPlugin, PluginRefusal};
     use crate::shapes::{Section, Shape};
     use crate::turn::QuarterTurn;
+    use crate::units::{SIXTEENTHS_PER_LDU, STUD_LDU};
     use brick_plugin::{Described, Descriptor, PluginId, Registry};
 
     struct FacingHoles {
@@ -609,7 +610,7 @@ mod tests {
                 (-3..2).flat_map(move |z| {
                     QuarterTurn::ALL
                         .into_iter()
-                        .map(move |turn| LatticePose::new(x * 20, z * 20, 0, turn))
+                        .map(move |turn| LatticePose::new(x * STUD_LDU, z * STUD_LDU, 0, turn))
                 })
             })
             .collect();
@@ -784,8 +785,8 @@ mod tests {
             pose: LatticePose::new(x, 0, 0, QuarterTurn::R0),
         };
         let near_x = |x: i32| Region {
-            min: [x * 16 - 2000, -2000, -2000],
-            max: [x * 16 + 2000, 2000, 2000],
+            min: [x * SIXTEENTHS_PER_LDU - 2000, -2000, -2000],
+            max: [x * SIXTEENTHS_PER_LDU + 2000, 2000, 2000],
         };
         let joins = |world: &World, x: i32| {
             let mut proposals = Proposals::default();

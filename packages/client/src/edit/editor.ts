@@ -89,6 +89,8 @@ import {
   NO_OBSTACLE,
   CandidatePoses,
   type ModelConnectors,
+  type PartInstances,
+  type TrackEndFinder,
   type TrackEnd,
   type UnloadedPoint,
   BOX_MAX_X,
@@ -107,7 +109,6 @@ import {
   isRot90,
   composePose16,
   pose16Equals,
-  posesJoin16,
   rot90Cos,
   rot90Sin,
   zeta16FloorStuds,
@@ -178,6 +179,7 @@ import {
   PLACEABLE_CATALOG,
   LAYOUT_KERNEL_INSTALLER,
   TRACK_NETWORK,
+  TRACK_END_FINDER,
   PLACEMENT_SEARCH,
   RAIL_YARD,
   TALLEST_TRAIN,
@@ -1310,6 +1312,21 @@ interface GroupPlacement extends GroupTargets {
   readonly refusal: RefusedClick | null;
 }
 
+interface GroupTrack {
+  readonly drawing: TrackDrawing | null;
+  readonly models: ReadonlyArray<ModelMember>;
+  readonly pieces: ReadonlyArray<PieceMember>;
+  readonly ends: ReadonlyArray<TrackEnd>;
+  readonly connectors: ModelConnectors | null;
+}
+
+const NO_PART_INSTANCES: PartInstances = {
+  count: 0,
+  partIndex: new Int32Array(0),
+  matrices: new Float64Array(0),
+};
+const TRIED_TRACK_JOIN_SHIFTS = 2;
+
 type GroupAction = "turn" | "move" | "delete" | "replace";
 
 const GROUP_EDITS: ReadonlySet<EditKind> = new Set<EditKind>(["place", "rotate", "move", "remove"]);
@@ -1343,14 +1360,6 @@ interface TrackSkip {
 }
 
 const NO_TRACK_SKIP: TrackSkip = { moving: new Set(), owners: new Set() };
-const GROUP_JOIN_TRIES = 2;
-
-interface HeldGroupTrack {
-  readonly models: ReadonlyArray<ModelMember>;
-  readonly pieces: ReadonlyArray<PieceMember>;
-  readonly ends: ReadonlyArray<TrackEnd>;
-  readonly connectors: ModelConnectors | null;
-}
 
 interface GroupShift {
   readonly dx: number;
@@ -1379,25 +1388,6 @@ function groupRise(edit: GroupEdit, placement: GroupTargets): number {
   const model = edit.models[0];
   const to = placement.modelPoses[0];
   return model && to ? to.yPlates - model.pose.yPlates : 0;
-}
-
-function trackEndKey(end: TrackEnd): string {
-  return `${end.yPlates}@${end.pose.position.join(",")}`;
-}
-
-function unjoinedEnds(ends: ReadonlyArray<TrackEnd>): ReadonlyArray<TrackEnd> {
-  const atPoint = new Map<string, TrackEnd[]>();
-  for (const end of ends) {
-    const sharing = atPoint.get(trackEndKey(end));
-    if (sharing) sharing.push(end);
-    else atPoint.set(trackEndKey(end), [end]);
-  }
-  return ends.filter(
-    (end) =>
-      !(atPoint.get(trackEndKey(end)) ?? []).some(
-        (other) => other !== end && posesJoin16(other.pose, end.pose),
-      ),
-  );
 }
 
 interface HeldGroup extends GroupEdit {
@@ -2297,6 +2287,36 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly searchIds = new Map<number, number>();
   private readonly searchModels = new Map<number, PlacedModel>();
   private readonly connected = new Map<string, Connected>();
+  private groupTrack: GroupTrack | null = null;
+  private readonly groupJoinPoses = new CandidatePoses();
+  private readonly joinShiftDx = new Int32Array(TRIED_TRACK_JOIN_SHIFTS);
+  private readonly joinShiftDz = new Int32Array(TRIED_TRACK_JOIN_SHIFTS);
+  private readonly joinShiftJoins = new Int32Array(TRIED_TRACK_JOIN_SHIFTS);
+  private readonly joinShiftDistance = new Float64Array(TRIED_TRACK_JOIN_SHIFTS);
+  private joinShiftCount = 0;
+  private joinedDx = 0;
+  private joinedDz = 0;
+  private readonly joinWindow = { x: 0, z: 0, yPlates: 0, rot: 0, cells: 0, plates: 0, turns: 1 };
+  private readonly joinAt = { x: 0, z: 0, yPlates: 0, rot: 0 };
+  private joinConnectors: ModelConnectors | null = null;
+  private readonly joinMoving = new Set<number>();
+  private joinMovingFor: ReadonlyArray<PieceMember> | null = null;
+  private readonly joinExempt = new Set<number>();
+  private joinExemptFor: ReadonlySet<PlacedModel> | null = null;
+  private readonly fillJoinShifts = (): void => {
+    this.trackJoinShifts();
+  };
+  private readonly fillJoinShiftsWithoutLaid = (): void => {
+    this.trackWorld.withoutLaid(this.joinMoving, this.fillJoinShifts);
+  };
+  private joinedCount = 0;
+  private readonly countJoins = (): void => {
+    const connectors = this.joinConnectors;
+    this.joinedCount = connectors ? this.trackEnds.count(connectors, this.joinAt) : 0;
+  };
+  private readonly countJoinsWithoutLaid = (): void => {
+    this.trackWorld.withoutLaid(this.joinMoving, this.countJoins);
+  };
   private studShapeFlags = new Uint8Array(0);
   private readonly studShapes: Pick<ReadonlySet<number>, "has"> = {
     has: (shape) => this.studShapeFlags[shape] === 1,
@@ -2425,9 +2445,6 @@ export class Editor implements IEditor, IEditedWorld {
     readonly ids: ReadonlySet<number>;
   } | null = null;
   private heldJoinTargets: ReadonlyArray<number> = NO_END_TARGETS;
-  private heldTrack: HeldGroupTrack | null = null;
-  private readonly groupJoinPoses = new CandidatePoses();
-  private readonly groupJoinMates = new MateReport();
 
   constructor(
     @inject(PART_BUNDLE_LOADER) private readonly loader: IPartBundleLoader,
@@ -2456,6 +2473,7 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(LINK_PROGRESS) private readonly link: ILinkProgress,
     @inject(LAYOUT_KERNEL_INSTALLER) private readonly layoutKernel: ILayoutKernelInstaller,
     @inject(TRACK_NETWORK) private readonly trackNetwork: ITrackNetwork,
+    @inject(TRACK_END_FINDER) private readonly trackEnds: TrackEndFinder,
   ) {
     this.frameSnap = new FrameSnap(mating);
     this.heldSides = new HeldSides(mating);
@@ -7794,7 +7812,6 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.search.pinModels(NO_PINNED_MODELS);
     this.pinnedHeld = null;
-    this.heldTrack = null;
     this.releaseHeldJoins();
     if (held) this.backend.setGhost(null);
     this.update({ gesture: null });
@@ -7890,11 +7907,7 @@ export class Editor implements IEditor, IEditedWorld {
   private aimHeld(held: HeldGroup): GroupPlacement {
     this.pinHeldModels(held);
     const cursor = this.cursorShift(held);
-    const track = this.heldGroupTrack(held);
-    const joined =
-      track && this.placementMode() === "assist"
-        ? this.joinedGroup(held, track, cursor.dx, cursor.dz)
-        : null;
+    const joined = this.placementMode() === "assist" ? this.trackJoined(held, cursor) : null;
     if (joined) this.leaveGroupQuery();
     const subject = joined ? null : this.queriedGroupOf(held);
     const placement =
@@ -7928,10 +7941,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.backend.placeGhost(target.x, y, target.z, target.rot);
     }
     this.backend.setSelectionBoxes(this.placedBoxes(held.pieces, placement));
-    const track = this.heldGroupTrack(held);
-    const trackJoins = track
-      ? this.groupTrackJoins(held, track, shift, groupRise(held, placement))
-      : 0;
+    const trackJoins = this.groupTrackJoins(held, shift, groupRise(held, placement));
     this.update({ gesture: this.heldGroupView(held, placement, cursor, trackJoins) });
   }
 
@@ -8032,80 +8042,134 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  private heldGroupTrack(held: HeldGroup): ModelConnectors | null {
-    const known = this.heldTrack;
-    if (known?.models === held.models && known.pieces === held.pieces) return known.connectors;
-    const drawing = this.trackWorld.drawing();
-    const ends: TrackEnd[] = [];
-    for (const { placeable, pose } of held.models) {
-      const carried = this.trackWorld.modelTrack(placeable);
-      const frame = carried?.openEnds.length ? latticeFrame(pose.x, pose.z, pose.rot) : null;
-      if (carried && frame) ends.push(...heldOpenEnds(carried, frame, pose.yPlates));
-    }
-    for (const { piece, pose, yPlates, rise } of drawing ? held.pieces : NO_PIECES) {
-      ends.push(...(drawing?.pieceEndsAt(piece, pose, yPlates, rise) ?? NO_LAID_ENDS));
-    }
-    const open = unjoinedEnds(ends);
-    const connectors = open.length === 0 ? null : this.search.trackModel(open);
-    this.heldTrack = { models: held.models, pieces: held.pieces, ends: open, connectors };
-    return connectors;
-  }
-
-  private joinedGroup(
-    held: HeldGroup,
-    track: ModelConnectors,
-    dx: number,
-    dz: number,
-  ): GroupPlacement | null {
-    const window = {
-      x: dx,
-      z: dz,
-      yPlates: 0,
-      rot: 0,
-      cells: cellsWithin(this.assistLdu),
-      plates: 0,
-      turns: 1,
-    };
-    const poses = this.groupJoinPoses;
-    this.trackWorld.withoutLaid(held.trackSkip.moving, () =>
-      this.search.withdrawn(this.heldSearchIds(held.exempt), () =>
-        this.search.rankTrackJoins(track, window, poses),
-      ),
-    );
-    let tried = 0;
-    for (let i = 0; i < poses.count && tried < GROUP_JOIN_TRIES; i++) {
-      if ((poses.votes[i] ?? 0) === 0) return null;
-      if (poses.yPlates[i] !== 0 || poses.rot[i] !== 0) continue;
-      tried++;
-      const targets = shiftedTargets(held, poses.x[i] ?? dx, poses.z[i] ?? dz);
-      if (this.groupRefusal(held, targets) === null) return { ...targets, refusal: null };
+  private trackJoined(held: HeldGroup, cursor: GroupShift): GroupPlacement | null {
+    const connectors = this.groupTrackConnectors(held);
+    if (!connectors) return null;
+    this.joinConnectors = connectors;
+    this.joinWindow.x = cursor.dx;
+    this.joinWindow.z = cursor.dz;
+    this.rememberJoinMoving(held.pieces);
+    this.search.withdrawn(this.joinExemptIds(held.exempt), this.fillJoinShiftsWithoutLaid);
+    for (let k = 0; k < this.joinShiftCount; k++) {
+      const dx = this.joinShiftDx[k] ?? 0;
+      const dz = this.joinShiftDz[k] ?? 0;
+      const placement = this.placeGroup(held, shiftedTargets(held, dx, dz), false);
+      if (placement.refusal === null) {
+        this.joinedDx = dx;
+        this.joinedDz = dz;
+        return placement;
+      }
     }
     return null;
   }
 
-  private groupTrackJoins(
-    held: HeldGroup,
-    track: ModelConnectors,
-    shift: { readonly dx: number; readonly dz: number },
-    rise: number,
-  ): number {
+  private rememberJoinMoving(pieces: ReadonlyArray<PieceMember>): void {
+    if (this.joinMovingFor === pieces) return;
+    this.joinMoving.clear();
+    for (const piece of pieces) if (piece.index !== null) this.joinMoving.add(piece.index);
+    this.joinMovingFor = pieces;
+  }
+
+  private joinExemptIds(models: ReadonlySet<PlacedModel>): ReadonlySet<number> {
+    if (this.joinExemptFor === models) return this.joinExempt;
+    this.joinExempt.clear();
+    for (const model of models) {
+      const id = this.searchIds.get(model.id);
+      if (id !== undefined) this.joinExempt.add(id);
+    }
+    this.joinExemptFor = models;
+    return this.joinExempt;
+  }
+
+  private groupTrackConnectors(held: HeldGroup): ModelConnectors | null {
+    const drawing = this.trackWorld.drawing();
+    const known = this.groupTrack;
+    if (
+      known &&
+      known.drawing === drawing &&
+      known.models === held.models &&
+      known.pieces === held.pieces
+    ) {
+      return known.connectors;
+    }
+    const ends = this.trackWorld.groupTrackEnds(
+      held.models.map((member) => ({ placeable: member.placeable, pose: member.pose })),
+      held.pieces,
+    );
+    const connectors = ends.length === 0 ? null : this.search.model([], NO_PART_INSTANCES, ends);
+    this.groupTrack = { drawing, models: held.models, pieces: held.pieces, ends, connectors };
+    return connectors;
+  }
+
+  private trackJoinShifts(): void {
+    const connectors = this.joinConnectors;
+    this.joinShiftCount = 0;
+    if (!connectors) return;
+    const reach = this.assistReachLdu();
+    const cursorDx = this.joinWindow.x;
+    const cursorDz = this.joinWindow.z;
+    const poses = this.groupJoinPoses;
+    poses.clear();
+    this.joinWindow.cells = Math.ceil(reach / STUD_LDU);
+    this.trackEnds.propose(connectors, this.joinWindow, poses);
+    this.joinAt.yPlates = 0;
+    for (let k = 0; k < poses.count; k++) {
+      if (poses.yPlates[k] !== 0 || poses.rot[k] !== 0) continue;
+      const dx = poses.x[k] ?? 0;
+      const dz = poses.z[k] ?? 0;
+      const distance = planeHypot(dx - cursorDx, dz - cursorDz);
+      if (distance > reach) continue;
+      this.joinAt.x = dx;
+      this.joinAt.z = dz;
+      const joins = this.trackEnds.count(connectors, this.joinAt);
+      if (joins > 0) this.keepJoinShift(dx, dz, joins, distance);
+    }
+  }
+
+  private keepJoinShift(dx: number, dz: number, joins: number, distance: number): void {
+    let at = this.joinShiftCount;
+    while (at > 0) {
+      const above = at - 1;
+      const theirJoins = this.joinShiftJoins[above] ?? 0;
+      const theirDistance = this.joinShiftDistance[above] ?? 0;
+      const better = joins > theirJoins || (joins === theirJoins && distance < theirDistance);
+      if (!better) break;
+      if (at < TRIED_TRACK_JOIN_SHIFTS) {
+        this.joinShiftDx[at] = this.joinShiftDx[above] ?? 0;
+        this.joinShiftDz[at] = this.joinShiftDz[above] ?? 0;
+        this.joinShiftJoins[at] = theirJoins;
+        this.joinShiftDistance[at] = theirDistance;
+      }
+      at = above;
+    }
+    if (at >= TRIED_TRACK_JOIN_SHIFTS) return;
+    this.joinShiftDx[at] = dx;
+    this.joinShiftDz[at] = dz;
+    this.joinShiftJoins[at] = joins;
+    this.joinShiftDistance[at] = distance;
+    this.joinShiftCount = Math.min(this.joinShiftCount + 1, TRIED_TRACK_JOIN_SHIFTS);
+  }
+
+  private groupTrackJoins(held: HeldGroup, shift: GroupShift, rise: number): number {
+    const connectors = this.groupTrackConnectors(held);
+    if (!connectors) return 0;
     const drawing = this.trackWorld.drawing();
     const frame = latticeFrame(shift.dx, shift.dz, 0);
     if (drawing && frame) {
-      const ends = (this.heldTrack?.ends ?? NO_LAID_ENDS).map((end) => ({
+      const ends = (this.groupTrack?.ends ?? NO_LAID_ENDS).map((end) => ({
         ...end,
         pose: composePose16(frame, end.pose),
         yPlates: end.yPlates + rise,
       }));
       this.showJoinTargets(drawing.openEndsJoining(ends, held.trackSkip.moving));
     }
-    const pose = { x: shift.dx, z: shift.dz, yPlates: rise, rot: 0 };
-    return this.trackWorld.withoutLaid(held.trackSkip.moving, () =>
-      this.search.withdrawn(this.heldSearchIds(held.exempt), () => {
-        this.search.evaluate(track, pose, this.groupJoinMates);
-        return this.groupJoinMates.count;
-      }),
-    );
+    this.joinConnectors = connectors;
+    this.joinAt.x = shift.dx;
+    this.joinAt.z = shift.dz;
+    this.joinAt.yPlates = rise;
+    this.rememberJoinMoving(held.pieces);
+    this.search.withdrawn(this.joinExemptIds(held.exempt), this.countJoinsWithoutLaid);
+    return this.joinedCount;
   }
 
   private pinHeldModels(held: HeldGroup): void {

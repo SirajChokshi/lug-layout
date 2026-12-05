@@ -7,7 +7,9 @@ import {
   TrackClearance,
   WORLD_TRACK_FRAME,
   SYNCHRONOUS_CLEAR_CLOSURE,
+  trackEndsJoin,
   type LayoutKernel,
+  type LatticePose,
   type LevelCrossing,
   type NetworkMember,
   type PlacementHandle,
@@ -17,9 +19,10 @@ import {
   type ResumableClearClosure,
   type RoadPlacement,
   type TrackChange,
+  type TrackEnd,
   posedBoxBounds,
 } from "@brr/domain";
-import { PLATE_LDU } from "@brr/math";
+import { PLATE_LDU, composePose16, type Pose16 } from "@brr/math";
 import {
   PLAN_SCENE_BACKEND,
   SCENE_BACKEND,
@@ -94,6 +97,18 @@ export interface TrackUnsupportedView {
   readonly tilted: number;
 }
 
+export interface GroupModelTrack {
+  readonly placeable: Placeable;
+  readonly pose: LatticePose;
+}
+
+export interface GroupPieceTrack {
+  readonly piece: number;
+  readonly pose: Pose16;
+  readonly yPlates: number;
+  readonly rise: number;
+}
+
 export interface TrackLowClearanceView {
   readonly pieces: number;
   readonly needPlates: number;
@@ -164,6 +179,10 @@ export interface ITrackWorld extends PlanTrackSource {
   solidsAwaited(): boolean;
   solidsArrived(): void;
   modelTrack(placeable: Placeable): ModelTrackEnds | null;
+  groupTrackEnds(
+    models: ReadonlyArray<GroupModelTrack>,
+    pieces: ReadonlyArray<GroupPieceTrack>,
+  ): ReadonlyArray<TrackEnd>;
   withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T;
   heldTrackTurn(placeable: Placeable, rot: number): HeldTrackTurn | null;
   carriedParts(placeable: Placeable): ReadonlySet<number>;
@@ -481,6 +500,33 @@ export class TrackWorld implements ITrackWorld {
     }
     drawing.syncHeld(held, carriers);
     return true;
+  }
+
+  groupTrackEnds(
+    models: ReadonlyArray<GroupModelTrack>,
+    pieces: ReadonlyArray<GroupPieceTrack>,
+  ): ReadonlyArray<TrackEnd> {
+    const ends: TrackEnd[] = [];
+    for (const { placeable, pose } of models) {
+      const track = this.modelTrack(placeable);
+      const frame = track ? latticeFrame(pose.x, pose.z, pose.rot) : null;
+      if (!track || !frame) continue;
+      for (const end of track.openEnds) {
+        if (end.frame.id !== WORLD_TRACK_FRAME.id) continue;
+        ends.push({
+          pose: composePose16(frame, end.pose),
+          yPlates: pose.yPlates + end.yPlates,
+          frame: WORLD_TRACK_FRAME,
+        });
+      }
+    }
+    const drawing = this.track;
+    if (drawing) {
+      for (const { piece, pose, yPlates, rise } of pieces) {
+        ends.push(...drawing.pieceEndsAt(piece, pose, yPlates, rise));
+      }
+    }
+    return ends.filter((end) => !ends.some((other) => other !== end && trackEndsJoin(end, other)));
   }
 
   withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T {

@@ -416,6 +416,7 @@ mod tests {
     };
     use brick_layout::connector_words::{encode, WordsError, CONNECTOR_WORDS_FORMAT};
     use brick_layout::face::RecordFace;
+    use brick_layout::units::STUD_LDU;
     use brick_layout::{
         Axis, Bridge, Completion, ConnectorId, Gender, LayoutPlugin, Orientation, PluginRefusal,
         Section, Shape, WorldView,
@@ -892,7 +893,8 @@ mod tests {
         let pose = lattice_pose(40, -20, 3, 1);
         let proposed = state.propose_held(9, part, pose, near);
         assert_eq!(proposed, 3 * REPEATED_JOINS as i32);
-        let poses: Vec<u32> = (0..8u32).flat_map(|k| [20 * k, 0, k, k % 4]).collect();
+        let stud = STUD_LDU.unsigned_abs();
+        let poses: Vec<u32> = (0..8u32).flat_map(|k| [stud * k, 0, k, k % 4]).collect();
         stage(&mut state, "repeats", &poses);
         let batch = poses.len() / POSE_WORDS;
         assert_eq!(state.count_held(9, part, pose, near), proposed);
