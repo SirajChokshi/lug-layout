@@ -98,6 +98,7 @@ import { NO_PLANS, planRecord, planStateOf, withPlanState } from "../plan/plan-d
 import { followedPlanId, type IPlanService } from "../plan/plan-service.ts";
 import type { IPlanSheetService, IPlanSheetSource } from "../plan/plan-sheet-service.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
+import { fileImportAction, type ImportSkips } from "../outcomes/import-outcome.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
 import {
   BOM_SERVICE,
@@ -115,7 +116,6 @@ import { reasonFor, settleOutcome, type Change, type Reason } from "@brr/schema/
 import { reportRefused, type IOutcomes } from "../outcomes/outcome-channel.ts";
 import { CHANGE, REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
 import type { OutcomeAction } from "../outcomes/outcome-text.ts";
-import { importAction } from "../outcomes/import-outcome.ts";
 import type { ISheetSets, SheetSetStore, StoredSheetSets } from "../sheets/sheet-sets.ts";
 import { errorText, storageIsFull } from "./error-text.ts";
 import { idleSlices, idleTime } from "./idle-time.ts";
@@ -144,23 +144,8 @@ function keptFirstWorldText(opened: string, reason: string): string {
   return `"${opened}" opened as a world of its own. ${keptFirstWorldNote(reason)}.`;
 }
 
-function modelImportFailure(file: string, error: unknown): string {
-  const retry =
-    error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved
-      ? " Try again."
-      : "";
-  return `Couldn't import ${file}: ${errorText(error)}.${retry}`;
-}
-
 function importedFileStoreFailure(file: string, error: unknown): string {
   return `${file} was added, but it couldn't be stored on this device (${errorText(error)}), so this world can't reopen with it after a reload. Export the world while this tab holds it.`;
-}
-
-function modelImportDetail(error: unknown): string {
-  if (error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved) {
-    return `${error.message}. Try again.`;
-  }
-  return errorText(error);
 }
 
 function modelImportFailureKey(fileName: string): string {
@@ -340,8 +325,27 @@ export interface ModelFileInput {
 export type ModelImportNotice = "announce" | "quiet";
 
 export type ModelFileOutcome =
-  | { readonly kind: "added"; readonly item: string }
-  | { readonly kind: "refused"; readonly reason: string };
+  | {
+      readonly kind: "added";
+      readonly item: string;
+      readonly already?: boolean;
+      readonly joined?: boolean;
+      readonly skips?: Promise<ImportSkips>;
+    }
+  | { readonly kind: "refused"; readonly reason: string; readonly skips?: ImportSkips };
+
+function partLibraryFailed(error: unknown): error is PartLibraryUnanswered | PartLibraryUnserved {
+  return error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved;
+}
+
+export function modelImportFailure(error: unknown): string {
+  return partLibraryFailed(error) ? `${error.message}. Try again` : errorText(error);
+}
+
+export function modelImportFailureSentence(file: string, error: unknown): string {
+  const retry = partLibraryFailed(error) ? " Try again." : "";
+  return `Couldn't import ${file}: ${errorText(error)}.${retry}`;
+}
 
 const FILE_ACTIONS = {
   reopen: { name: "Reopen the world", done: "Reopened" },
@@ -2118,43 +2122,56 @@ export class WorldSession implements IWorldSession {
     await this.fileAction(
       "model import",
       async () => {
-        const sha256 = await contentSha256(input.bytes);
-        const known = this.importedFiles.get(sha256);
-        const stored =
-          known === undefined && this.state.storageError === null
-            ? await this.repository.importedFile(sha256)
-            : undefined;
-        const file =
-          known ??
-          (await this.numberedImport(
-            stored ?? { sha256, name: input.name, bytes: input.bytes.slice() },
-          ));
-        const chosen = known === undefined ? file : { ...known, name: input.name };
-        const placed = await this.editedWorld().addImportedModel(chosen, notice);
-        if (placed.kind === "added" && !known) {
-          this.importedFiles.set(sha256, file);
-          if (this.state.storageError === null && stored?.number === undefined) {
-            void this.fileAction(
-              "model import",
-              () => this.storeImportedFile(file, input.name),
-              true,
-              false,
-              (error) => importedFileStoreFailure(input.name, error),
-              failureKey,
-              SAVE,
-            );
-          }
+        try {
+          outcome = await this.addModelBytes(input, notice, failureKey);
+        } catch (error) {
+          if (notice === "quiet") throw error;
+          outcome = { kind: "refused", reason: modelImportFailure(error) };
         }
-        outcome = placed;
       },
       true,
       false,
-      (error) => modelImportFailure(input.name, error),
+      (error) => modelImportFailureSentence(input.name, error),
       failureKey,
-      importAction(input.name, null),
-      modelImportDetail,
+      fileImportAction(input.name),
+      modelImportFailure,
     );
     return outcome ?? { kind: "refused", reason: this.state.fileError ?? "the import failed" };
+  }
+
+  private async addModelBytes(
+    input: ModelFileInput,
+    notice: ModelImportNotice,
+    failureKey: string,
+  ): Promise<ModelFileOutcome> {
+    const sha256 = await contentSha256(input.bytes);
+    const known = this.importedFiles.get(sha256);
+    const stored =
+      known === undefined && this.state.storageError === null
+        ? await this.repository.importedFile(sha256)
+        : undefined;
+    const file =
+      known ??
+      (await this.numberedImport(
+        stored ?? { sha256, name: input.name, bytes: input.bytes.slice() },
+      ));
+    const chosen = known === undefined ? file : { ...known, name: input.name };
+    const placed = await this.editedWorld().addImportedModel(chosen, notice);
+    if (placed.kind === "added" && !known) {
+      this.importedFiles.set(sha256, file);
+      if (this.state.storageError === null && stored?.number === undefined) {
+        void this.fileAction(
+          "model import",
+          () => this.storeImportedFile(file, input.name),
+          true,
+          false,
+          (error) => importedFileStoreFailure(input.name, error),
+          failureKey,
+          SAVE,
+        );
+      }
+    }
+    return placed;
   }
 
   private async storeImportedFile(file: LibraryImport, name: string): Promise<void> {

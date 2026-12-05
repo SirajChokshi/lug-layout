@@ -1,5 +1,6 @@
-import type { ImportReport, PartResolution } from "@brr/import";
+import type { ImportReport, PartResolution, StudioReport } from "@brr/import";
 import {
+  MAX_SUBJECT_ID_LENGTH,
   settleOutcome,
   type Change,
   type Outcome,
@@ -14,7 +15,7 @@ export interface ImportSkips {
   readonly reasons: ReadonlyArray<Reason>;
 }
 
-const NO_SKIPS: ImportSkips = { skipped: [], reasons: [] };
+export const NO_SKIPS: ImportSkips = { skipped: [], reasons: [] };
 
 function partSubject(part: PartResolution): Subject {
   return { kind: SUBJECT.part, id: part.reference };
@@ -86,9 +87,18 @@ class SkipList {
   }
 }
 
-export function importSkips(report: ImportReport | null): ImportSkips {
+export function importSkips(
+  report: ImportReport | null,
+  studio: StudioReport | null = null,
+): ImportSkips {
   if (report === null) return NO_SKIPS;
   const list = new SkipList();
+  for (const line of studio?.unconvertedLines ?? []) {
+    list.share(REASON.studioLineNotRead, {
+      subject: { kind: SUBJECT.studioLine, id: `line ${line}`, name: `line ${line}` },
+      count: 1,
+    });
+  }
   for (const part of report.parts) {
     const why = partReason(part);
     if (why === null || part.instances === 0) continue;
@@ -113,30 +123,133 @@ export function importSkips(report: ImportReport | null): ImportSkips {
   return list.finish();
 }
 
-export function importAction(file: string, listedAs: string | null): OutcomeAction {
+export function withReason(skips: ImportSkips, reason: Reason): ImportSkips {
+  return { skipped: skips.skipped, reasons: [...skips.reasons, reason] };
+}
+
+export type ImportedFileResult =
+  | {
+      readonly kind: "added";
+      readonly file: string;
+      readonly item: string;
+      readonly listedAs: string | null;
+      readonly skips: ImportSkips;
+    }
+  | { readonly kind: "already"; readonly file: string; readonly item: string }
+  | {
+      readonly kind: "refused";
+      readonly file: string;
+      readonly reason: string;
+      readonly skips: ImportSkips;
+    }
+  | { readonly kind: "not-a-model"; readonly file: string; readonly world: boolean };
+
+function plural(count: number, one: string, many: string): string {
+  return `${count.toLocaleString("en")} ${count === 1 ? one : many}`;
+}
+
+function namedFile(file: string): Subject {
+  return { kind: SUBJECT.file, id: file.slice(0, MAX_SUBJECT_ID_LENGTH), name: file };
+}
+
+function fileSubject(result: ImportedFileResult): Subject {
+  if (result.kind === "added" || result.kind === "already") {
+    return { kind: SUBJECT.catalogItem, id: result.item, name: result.file };
+  }
+  return namedFile(result.file);
+}
+
+function inFile({ skipped, reasons }: ImportSkips, file: string): ImportSkips {
+  const scope = namedFile(file);
   return {
-    name: `Import ${file}`,
-    done: listedAs === null ? `${file} added` : `${file} added as ${listedAs}`,
-    object: "",
-  };
-}
-
-export function importedOutcome(item: string, file: string, skips: ImportSkips): Outcome {
-  const added: Change = {
-    kind: "added",
-    subject: { kind: SUBJECT.catalogItem, id: item, name: file },
-  };
-  return settleOutcome([added, ...skips.skipped], skips.reasons, "refused");
-}
-
-export function refusedImportOutcome(refusal: string, skips: ImportSkips): Outcome {
-  const offset = 1;
-  const skipped = skips.skipped.map((change) =>
-    change.kind === "skipped" ? { ...change, reason: change.reason + offset } : change,
-  );
-  return settleOutcome(
     skipped,
-    [{ code: REASON.explained, subjects: [], detail: refusal }, ...skips.reasons],
-    "refused",
-  );
+    reasons: reasons.map((reason) => ({ ...reason, subjects: [scope, ...reason.subjects] })),
+  };
+}
+
+export function fileImportAction(file: string): OutcomeAction {
+  return { name: `Import ${file}`, done: `${file} added`, object: "" };
+}
+
+export function importAction(results: ReadonlyArray<ImportedFileResult>): OutcomeAction {
+  const [only] = results;
+  return results.length === 1 && only !== undefined
+    ? fileImportAction(only.file)
+    : { name: `Import ${plural(results.length, "file", "files")}`, done: "Imported" };
+}
+
+class ImportOutcomeBuilder {
+  readonly changes: Change[] = [];
+  readonly reasons: Reason[] = [];
+
+  because(reason: Reason): number {
+    return this.reasons.push(reason) - 1;
+  }
+
+  skipFile(file: Subject, reason: Reason): void {
+    this.changes.push({ kind: "skipped", subject: file, count: 1, reason: this.because(reason) });
+  }
+
+  addSkips({ skipped, reasons }: ImportSkips): void {
+    const offset = this.reasons.length;
+    this.reasons.push(...reasons);
+    for (const change of skipped) {
+      this.changes.push(
+        change.kind === "skipped" ? { ...change, reason: change.reason + offset } : change,
+      );
+    }
+  }
+}
+
+export function importOutcome(
+  results: ReadonlyArray<ImportedFileResult>,
+  held: string | null,
+): Outcome {
+  const outcome = new ImportOutcomeBuilder();
+  const several = results.length > 1;
+  for (const result of results) {
+    const file = fileSubject(result);
+    const scoped = several ? [file] : [];
+    switch (result.kind) {
+      case "added":
+        outcome.changes.push({ kind: "added", subject: file });
+        if (result.listedAs !== null) {
+          outcome.because({ code: REASON.numberedName, subjects: [file], detail: result.listedAs });
+        }
+        outcome.addSkips(several ? inFile(result.skips, result.file) : result.skips);
+        break;
+      case "already":
+        outcome.because({ code: REASON.alreadyImported, subjects: [file] });
+        break;
+      case "refused":
+        outcome.skipFile(file, {
+          code: REASON.importRefused,
+          subjects: scoped,
+          detail: result.reason,
+        });
+        outcome.addSkips(several ? inFile(result.skips, result.file) : result.skips);
+        break;
+      case "not-a-model":
+        outcome.skipFile(file, {
+          code: result.world ? REASON.worldFile : REASON.notAModelFile,
+          subjects: scoped,
+        });
+        break;
+      default: {
+        const unhandled: never = result;
+        throw new Error(`unhandled import result ${JSON.stringify(unhandled)}`);
+      }
+    }
+  }
+  const offered = results.filter((result) => result.kind === "added" || result.kind === "already");
+  const heldFile = offered.find((result) => result.item === held);
+  if (heldFile !== undefined && offered.length > 1) {
+    const others = offered.filter((result) => result !== heldFile);
+    outcome.because({
+      code: REASON.heldOfImported,
+      subjects: [heldFile, ...others].map(fileSubject),
+    });
+  }
+  const unchanged = results.every((result) => result.kind === "already");
+  return settleOutcome(outcome.changes, outcome.reasons, unchanged ? "no-change" : "refused");
 }

@@ -132,6 +132,14 @@ export {
   type SaveState,
   type WorldFileView,
 } from "./edit/world-session.ts";
+export {
+  chosenFileKind,
+  LAYOUT_FILE_ACCEPT,
+  MODEL_FILE_ACCEPT,
+  type ChosenFile,
+  type ChosenFileKind,
+  type ImportedFiles,
+} from "./edit/chosen-files.ts";
 export type { IModelImporter } from "./import/worker-model-importer.ts";
 export type {
   IImportWorkerPool,
@@ -425,6 +433,7 @@ export {
   commandSpec,
   isHotbarCommand,
   isPlayCommand,
+  isImportCommand,
   isShellCommand,
   isShowcaseCommand,
   playCommandEnabled,

@@ -157,6 +157,18 @@ test("a custom model file imported through the UI says so in a toast that goes b
     .toEqual(placed);
 });
 
+function smallWall(name: string, color: number): string {
+  return [
+    `0 ${name}`,
+    `0 Name: ${name}`,
+    "0 Author: lug-layout e2e (generated at test time)",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    `1 ${color} 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    `1 ${color} 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    "",
+  ].join("\n");
+}
+
 const SELF_PLACING = "my-self-placing.ldr";
 
 function selfPlacing(): string {
@@ -171,6 +183,133 @@ function selfPlacing(): string {
     "",
   ].join("\n");
 }
+
+async function dropFiles(
+  page: Page,
+  files: ReadonlyArray<{ readonly name: string; readonly text: string }>,
+  events: ReadonlyArray<"dragover" | "drop">,
+): Promise<void> {
+  await page.evaluate(
+    ({ files: dropped, events: fired }) => {
+      const canvas = document.querySelector("canvas.scene");
+      if (!canvas) throw new Error("no canvas");
+      const box = canvas.getBoundingClientRect();
+      const transfer = new DataTransfer();
+      for (const { name, text } of dropped) transfer.items.add(new File([text], name));
+      for (const type of fired) {
+        canvas.dispatchEvent(
+          new DragEvent(type, {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: transfer,
+            clientX: box.left + box.width / 2,
+            clientY: box.top + box.height / 2,
+          }),
+        );
+      }
+    },
+    { files, events },
+  );
+}
+
+test("several files a builder picks at once are each reported by name in one outcome, in the toast and on the World card: the model added, the empty file refused with its reason, and the shopping list not a model file", async ({
+  page,
+}) => {
+  const wall = test.info().outputPath("my-red-wall.ldr");
+  const empty = test.info().outputPath("empty.ldr");
+  const notes = test.info().outputPath("shopping-list.txt");
+  await writeFile(wall, smallWall("my-red-wall.ldr", 4));
+  await writeFile(empty, "");
+  await writeFile(notes, "2 baseplates\n4 straights\n");
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+
+  await page.locator("input.model-file-import").setInputFiles([wall, empty, notes]);
+  const outcome = page.locator('.toast[data-tone="warn"]');
+
+  await expect(outcome).toHaveText(/^Imported my-red-wall\.ldr, skipped 2 files: /u, {
+    timeout: 120_000,
+  });
+  await expect(outcome).toContainText("empty.ldr: brick-compile: model has no content");
+  await expect(outcome).toContainText(
+    "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
+  );
+  await expect(page.locator(".toast")).toHaveCount(1);
+  const menu = page.locator(".world-menu");
+  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
+  const card = menu.locator(".world-outcome");
+  await expect(card).toHaveCount(1);
+  await expect(card.locator("strong")).toHaveText("Imported my-red-wall.ldr, skipped 2 files");
+  await expect(card.locator("span")).toContainText(
+    "empty.ldr: brick-compile: model has no content",
+  );
+  await expect(card.locator("span")).toContainText(
+    "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
+  );
+  await page.screenshot({ path: test.info().outputPath("several-files-outcome.png") });
+
+  await page.locator("input.model-file-import").setInputFiles([notes]);
+  await expect(page.locator('.toast[data-tone="warn"]')).toHaveText(
+    /^Import shopping-list\.txt: it isn't a model file: import LDraw \(\.ldr, \.mpd\) or Studio \(\.io\) files×?$/u,
+  );
+  await expect(card).toHaveCount(1);
+  await expect(card.locator("strong")).toHaveText("Import shopping-list.txt");
+  await expect(card.locator("span")).toHaveText(
+    "it isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
+  );
+});
+
+test("two model files dropped on the table both come in, neither is dropped where the pointer is, and the outcome says which one is held and that the other is in Your models", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const files = [
+    { name: "my-red-wall.ldr", text: smallWall("my-red-wall.ldr", 4) },
+    { name: "my-blue-wall.ldr", text: smallWall("my-blue-wall.ldr", 1) },
+  ];
+
+  await dropFiles(page, files, ["dragover"]);
+  await expect(page.locator(".file-drop-hint")).toHaveText(
+    "Drop to import LDraw (.ldr, .mpd) or Studio (.io) files",
+  );
+  await dropFiles(page, files, ["drop"]);
+  const outcome = page.locator('.toast[data-tone="note"]');
+
+  await expect(outcome).toHaveText(/^Imported 2 models: /u, { timeout: 120_000 });
+  await expect(outcome).toContainText(
+    "my-blue-wall.ldr is held; my-red-wall.ldr is in Your models",
+  );
+  await expect(page.locator(".file-drop-hint")).toHaveCount(0);
+  expect(await editor.poses()).toEqual([]);
+});
+
+test("a builder who doesn't know where import lives finds it on the welcome card and in Find, and each opens the file picker", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  const menu = page.locator(".world-menu");
+  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
+  await menu.locator('[data-action="show-starters"]').click();
+  const welcome = page.locator(".welcome");
+  await expect(welcome).toContainText("Bring in an LDraw (.ldr, .mpd) or Studio (.io) file");
+
+  const [fromWelcome] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    welcome.locator('[data-action="import-model"]').click(),
+  ]);
+  expect(fromWelcome.isMultiple()).toBe(true);
+  await expect(welcome).toHaveCount(0);
+
+  await editor.press("Control+K");
+  await page.locator(".cmdk input").fill("import");
+  await expect(page.locator(".cmdk [data-index]").first()).toContainText("Import a model file…");
+  const [fromFind] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    page.locator(".cmdk input").press("Enter"),
+  ]);
+  expect(fromFind.isMultiple()).toBe(true);
+});
 
 test("a model import that fails names its file in the World menu and in its notice", async ({
   page,

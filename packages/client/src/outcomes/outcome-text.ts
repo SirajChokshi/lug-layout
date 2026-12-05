@@ -32,6 +32,7 @@ const NOUNS: Readonly<Record<string, readonly [string, string]>> = {
   [SUBJECT.kit]: ["kit", "kits"],
   [SUBJECT.eventDetails]: ["event details", "event details"],
   [SUBJECT.tableType]: ["table type", "table types"],
+  [SUBJECT.studioLine]: ["Studio part line", "Studio part lines"],
 };
 
 const OTHER_NOUN: readonly [string, string] = ["item", "items"];

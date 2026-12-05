@@ -398,6 +398,15 @@ import {
   TABLE_GROUND,
 } from "../tokens.ts";
 import { PLACE_MORE, REDO, UNDO } from "../outcomes/actions.ts";
+import {
+  importAction,
+  importOutcome,
+  importSkips,
+  NO_SKIPS,
+  withReason,
+  type ImportedFileResult,
+  type ImportSkips,
+} from "../outcomes/import-outcome.ts";
 import { editAction, editChanges, type EditSubjectNames } from "../outcomes/edit-outcome.ts";
 import {
   reportRefused,
@@ -405,13 +414,6 @@ import {
   type IOutcomes,
   type ReportedOutcome,
 } from "../outcomes/outcome-channel.ts";
-import {
-  importAction,
-  importedOutcome,
-  importSkips,
-  refusedImportOutcome,
-  type ImportSkips,
-} from "../outcomes/import-outcome.ts";
 import { CHANGE, REASON, SUBJECT, type ReasonCode } from "../outcomes/outcome-codes.ts";
 import { emptyUndoReason, type HistoryBegan } from "../outcomes/history-reasons.ts";
 import { actionLabel, type OutcomeAction } from "../outcomes/outcome-text.ts";
@@ -480,6 +482,8 @@ import type {
   WorldContents,
   WorldSessionView,
 } from "./world-session.ts";
+import { modelImportFailureSentence } from "./world-session.ts";
+import { chosenFileKind, type ChosenFile, type ImportedFiles } from "./chosen-files.ts";
 import {
   rollingDiagnosticsPanel,
   type RollingDiagnosticsPanel,
@@ -954,6 +958,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   setPlacementModeOverride(held: boolean): void;
   goTo(x: number, z: number): void;
   importModelFile(file: ModelFileInput): Promise<boolean>;
+  importModelFiles(files: ReadonlyArray<ChosenFile>): Promise<ImportedFiles>;
   prepareModelFile(file: ModelFileInput): void;
   warmModelImports(): void;
   importLayoutFile(file: ModelFileInput): Promise<boolean>;
@@ -1661,6 +1666,36 @@ const SEATS_KEPT: SeatsAfter = { kind: "kept" };
 const SEATS_UNKNOWN: SeatsAfter = { kind: "pending" };
 const NO_MEMBERS: ReadonlyArray<SelectionMember> = [];
 const NOTHING_DRAWN = "nothing in the file is drawn";
+
+interface PendingCheck {
+  readonly announced: boolean;
+  readonly skips: Promise<ImportSkips>;
+}
+
+interface StartedImport {
+  readonly chosen: string | null;
+  readonly offered: boolean;
+  readonly result: Promise<ImportedFileResult | null>;
+}
+
+interface UnreadFile {
+  readonly unread: string;
+}
+
+async function readChosen(file: ChosenFile): Promise<Uint8Array | UnreadFile> {
+  try {
+    return await file.read();
+  } catch (error) {
+    return { unread: `the file couldn't be read: ${errorText(error)}` };
+  }
+}
+
+function checkedSkips(checked: CheckedStuds): ImportSkips {
+  const skips = importSkips(checked.report, checked.studio);
+  return checked.kind === "failed"
+    ? withReason(skips, explained(`stud check failed: ${checked.failure}`))
+    : skips;
+}
 const WORLD_FRAME: PlacementPose = { refId: -1, colorId: -1, x: 0, z: 0, yPlates: 0, rot: 0 };
 const PASTE_REFUSED = "Can't paste here.";
 const KIT_REFUSED = "Can't place the kit here.";
@@ -2174,6 +2209,11 @@ function labelsNeedUpdate(previous: EditorSnapshot, next: EditorSnapshot): boole
   );
 }
 
+function isImportLineOf(result: ImportedFileResult, line: ModelImportView): boolean {
+  if (line.item === null) return result.file === line.file;
+  return (result.kind === "added" || result.kind === "already") && result.item === line.item;
+}
+
 @injectable()
 export class Editor implements IEditor, IEditedWorld {
   private readonly listeners = new Set<() => void>();
@@ -2324,7 +2364,6 @@ export class Editor implements IEditor, IEditedWorld {
   };
   private gesture: BoxDrag | HeldGroup | HeldTrain | null = null;
   private copied: Copied | null = null;
-  private readonly announcedImports = new Map<string, string>();
   private stepTitles = new Map<number, string>();
   private historyBegan: HistoryBegan = "new";
   private worldsLoaded = 0;
@@ -2433,6 +2472,8 @@ export class Editor implements IEditor, IEditedWorld {
   private replayReachLdu: number | null = null;
   private readonly studChecks = new Set<Placeable>();
   private readonly studsLanding = new Map<string, Promise<void>>();
+  private readonly rejoinedNames = new Map<string, string>();
+  private readonly pendingChecks = new Map<string, PendingCheck>();
   private nextSearchId = 1;
   private readonly facts: PlanFacts;
   private readonly trackBridges: TrackBridges;
@@ -2909,9 +2950,15 @@ export class Editor implements IEditor, IEditedWorld {
     const id = importRef(file.sha256);
     const announced = notice === "announce";
     if (this.catalog.itemRefId(id) !== null) {
-      if (announced && this.studsLanding.has(id)) this.rejoinCheckingImport(file, id);
-      else if (announced) this.reportAlreadyImported(file, id);
-      return { kind: "added", item: id };
+      const pending = this.pendingChecks.get(id);
+      if (announced && pending !== undefined) {
+        this.rejoinCheckingImport(file, id, pending.announced);
+        return pending.announced
+          ? { kind: "added", item: id, joined: true }
+          : { kind: "added", item: id, skips: pending.skips };
+      }
+      if (announced) this.showAlreadyImported(file, id);
+      return { kind: "added", item: id, already: true };
     }
     const importing = {
       file: file.name,
@@ -2927,13 +2974,21 @@ export class Editor implements IEditor, IEditedWorld {
     try {
       return await this.adoptImport(file, importing, announced);
     } catch (error) {
-      if (this.state.modelImport === importing) this.update({ modelImport: null });
+      if (this.state.modelImport === importing) {
+        this.update({
+          modelImport: {
+            ...importing,
+            status: "refused",
+            reason: modelImportFailureSentence(file.name, error),
+          },
+        });
+      }
       throw error;
     }
   }
 
-  private rejoinCheckingImport(file: LibraryImport, item: string): void {
-    this.announcedImports.set(item, file.name);
+  private rejoinCheckingImport(file: LibraryImport, item: string, reportedByOwner: boolean): void {
+    if (reportedByOwner) this.rejoinedNames.set(item, file.name);
     const refId = this.catalog.itemRefId(item);
     const pending = refId === null ? null : this.catalog.placeables()[refId];
     const listed = this.state.catalog.find((entry) => entry.id === item);
@@ -2953,7 +3008,7 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
-  private reportAlreadyImported(file: LibraryImport, item: string): void {
+  private showAlreadyImported(file: LibraryImport, item: string): void {
     const refId = this.catalog.itemRefId(item);
     const imported = refId === null ? null : this.catalog.placeables()[refId];
     const view = {
@@ -2965,13 +3020,7 @@ export class Editor implements IEditor, IEditedWorld {
       offLattice: NO_OFF_LATTICE_PARTS,
       restTie: imported?.restTie ?? null,
     } as const;
-    const told = reportUnchanged(
-      this.outcomes,
-      importAction(file.name, null),
-      reasonFor(REASON.alreadyImported, [{ kind: SUBJECT.catalogItem, id: item, name: file.name }]),
-      "document",
-    );
-    this.update({ modelImport: { ...view, status: "placeable", outcome: told } });
+    this.update({ modelImport: { ...view, status: "placeable" } });
   }
 
   private async adoptImport(
@@ -2984,15 +3033,13 @@ export class Editor implements IEditor, IEditedWorld {
       case "refused": {
         const reported = { ...importing, report: outcome.report, studio: outcome.studio };
         if (announced) {
-          const told = this.reportImport(
-            reported,
-            refusedImportOutcome(outcome.refusal, importSkips(outcome.report)),
-          );
-          this.update({
-            modelImport: { ...reported, status: "refused", reason: outcome.refusal, outcome: told },
-          });
+          this.update({ modelImport: { ...reported, status: "refused", reason: outcome.refusal } });
         }
-        return { kind: "refused", reason: outcome.refusal };
+        return {
+          kind: "refused",
+          reason: outcome.refusal,
+          skips: importSkips(outcome.report, outcome.studio),
+        };
       }
       case "placeable": {
         const refId = this.catalog.itemRefId(outcome.item.id);
@@ -3008,26 +3055,17 @@ export class Editor implements IEditor, IEditedWorld {
           offLattice: this.offLatticeOf(imported, outcome),
           restTie: imported?.restTie ?? null,
         };
-        const told = announced
-          ? this.reportImport(
-              reported,
-              importedOutcome(outcome.item.id, file.name, importSkips(outcome.report)),
-            )
-          : undefined;
         this.addImportedItem(
           outcome.item,
           outcome.credit,
-          announced
-            ? {
-                ...reported,
-                status: "placeable",
-                item: outcome.item.id,
-                ...(told ? { outcome: told } : {}),
-              }
-            : null,
+          announced ? { ...reported, status: "placeable", item: outcome.item.id } : null,
         );
         if (announced && imported) void this.reportRealElements(imported);
-        return { kind: "added", item: outcome.item.id };
+        return {
+          kind: "added",
+          item: outcome.item.id,
+          skips: Promise.resolve(importSkips(outcome.report, outcome.studio)),
+        };
       }
       case "checking": {
         await this.connectorTables.load(outcome.pending);
@@ -3047,16 +3085,18 @@ export class Editor implements IEditor, IEditedWorld {
               }
             : null,
         );
-        if (announced) {
-          this.announcedImports.set(outcome.item.id, file.name);
-          void this.reportRealElements(outcome.pending);
-        }
+        if (announced) void this.reportRealElements(outcome.pending);
         const landed = outcome.checked.then((checked) =>
           this.studsChecked(outcome.pending, checked),
         );
+        const skips = outcome.checked.then(checkedSkips);
         this.studsLanding.set(outcome.item.id, landed);
-        void landed.finally(() => this.studsLanding.delete(outcome.item.id));
-        return { kind: "added", item: outcome.item.id };
+        this.pendingChecks.set(outcome.item.id, { announced, skips });
+        void landed.finally(() => {
+          this.studsLanding.delete(outcome.item.id);
+          this.pendingChecks.delete(outcome.item.id);
+        });
+        return { kind: "added", item: outcome.item.id, skips };
       }
       default: {
         const unhandled: never = outcome;
@@ -3254,8 +3294,6 @@ export class Editor implements IEditor, IEditedWorld {
     this.studChecks.delete(pending);
     const current = this.state.modelImport;
     const ours = current !== null && current.item === pending.id;
-    const told = this.reportCheckedImport(pending.id, checked, current);
-    const outcome = told ? { outcome: told } : {};
     switch (checked.kind) {
       case "checked": {
         this.studsLanded(pending, checked.placeable);
@@ -3264,15 +3302,7 @@ export class Editor implements IEditor, IEditedWorld {
           const offLattice = this.offLatticeOf(checked.placeable, checked);
           const { restTie } = checked.placeable;
           this.update({
-            modelImport: {
-              ...current,
-              status: "placeable",
-              report,
-              studio,
-              offLattice,
-              restTie,
-              ...outcome,
-            },
+            modelImport: { ...current, status: "placeable", report, studio, offLattice, restTie },
           });
         }
         break;
@@ -3295,7 +3325,6 @@ export class Editor implements IEditor, IEditedWorld {
               studio,
               offLattice,
               restTie,
-              ...outcome,
             },
           });
         }
@@ -3311,45 +3340,6 @@ export class Editor implements IEditor, IEditedWorld {
       studs: this.placed.studTotals(),
       hover: this.hoverView(),
     });
-  }
-
-  private reportImport(
-    view: Pick<ModelImportView, "file" | "numbered">,
-    outcome: Outcome,
-  ): ReportedOutcome {
-    const { numbered } = view;
-    if (!numbered || !outcome.changes.some((change) => change.kind === "added")) {
-      return this.outcomes.report(importAction(view.file, null), outcome, "document");
-    }
-    const sameName = { code: REASON.numberedName, subjects: [], detail: numbered.name };
-    return this.outcomes.report(
-      importAction(view.file, numberedText(numbered)),
-      settleOutcome(outcome.changes, [...outcome.reasons, sameName], "refused"),
-      "document",
-    );
-  }
-
-  private reportCheckedImport(
-    item: string,
-    checked: CheckedStuds,
-    current: ModelImportView | null,
-  ): ReportedOutcome | undefined {
-    const file = this.announcedImports.get(item);
-    if (file === undefined) return undefined;
-    this.announcedImports.delete(item);
-    const skips = importSkips(checked.report);
-    const failed: ImportSkips =
-      checked.kind === "failed"
-        ? {
-            ...skips,
-            reasons: [...skips.reasons, explained(`stud check failed: ${checked.failure}`)],
-          }
-        : skips;
-    const numbered = current?.item === item ? current.numbered : undefined;
-    return this.reportImport(
-      { file, ...(numbered ? { numbered } : {}) },
-      importedOutcome(item, file, failed),
-    );
   }
 
   private offLatticeOf(
@@ -3635,14 +3625,88 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   async importModelFile(file: ModelFileInput): Promise<boolean> {
-    const added = await this.session.addModelFile(file, "announce");
-    if (this.state.readOnly) return added.kind === "added";
-    if (added.kind === "refused") {
-      this.chooseItem(null);
-      return false;
+    const imported = await this.importModelFiles([
+      { name: file.name, read: () => Promise.resolve(file.bytes) },
+    ]);
+    return imported.offered > 0;
+  }
+
+  async importModelFiles(files: ReadonlyArray<ChosenFile>): Promise<ImportedFiles> {
+    const started: StartedImport[] = [];
+    for (const file of files) started.push(await this.importChosen(file));
+    const offered = started.filter((start) => start.offered).length;
+    if (offered === 0 && files.length > 0 && !this.state.readOnly) this.chooseItem(null);
+    const chosen = started.findLast((start) => start.chosen !== null)?.chosen ?? null;
+    const held = chosen !== null && this.state.activeItem === chosen ? chosen : null;
+    const reported = Promise.all(started.map((start) => start.result)).then((results) => {
+      const told = results.flatMap((result) =>
+        result === null ? [] : [this.namedAsChosen(result)],
+      );
+      if (told.length > 0) this.reportImports(told, held);
+    });
+    return { held, offered, reported };
+  }
+
+  private namedAsChosen(result: ImportedFileResult): ImportedFileResult {
+    if (result.kind !== "added") return result;
+    const name = this.rejoinedNames.get(result.item);
+    if (name === undefined) return result;
+    this.rejoinedNames.delete(result.item);
+    return { ...result, file: name };
+  }
+
+  private reportImports(results: ReadonlyArray<ImportedFileResult>, held: string | null): void {
+    const told = this.outcomes.report(
+      importAction(results),
+      importOutcome(results, held),
+      "document",
+    );
+    const current = this.state.modelImport;
+    if (current === null || !results.some((result) => isImportLineOf(result, current))) return;
+    if (current.status === "importing" || current.status === "checking") return;
+    this.update({ modelImport: { ...current, outcome: told } });
+  }
+
+  private async importChosen(file: ChosenFile): Promise<StartedImport> {
+    const kind = chosenFileKind(file.name);
+    if (kind !== "model") {
+      const result = { kind: "not-a-model", file: file.name, world: kind === "world" } as const;
+      return { chosen: null, offered: false, result: Promise.resolve(result) };
     }
-    this.chooseItem(added.item);
-    return true;
+    const bytes = await readChosen(file);
+    if (!(bytes instanceof Uint8Array)) {
+      const result = {
+        kind: "refused",
+        file: file.name,
+        reason: bytes.unread,
+        skips: NO_SKIPS,
+      } as const;
+      return { chosen: null, offered: false, result: Promise.resolve(result) };
+    }
+    const added = await this.session.addModelFile({ name: file.name, bytes }, "announce");
+    if (added.kind === "refused") {
+      const skips = added.skips ?? NO_SKIPS;
+      const result = { kind: "refused", file: file.name, reason: added.reason, skips } as const;
+      return { chosen: null, offered: false, result: Promise.resolve(result) };
+    }
+    const chosen = this.state.readOnly ? null : added.item;
+    if (chosen !== null) this.chooseItem(chosen);
+    if (added.joined === true) return { chosen, offered: true, result: Promise.resolve(null) };
+    if (added.already === true) {
+      const result = { kind: "already", file: file.name, item: added.item } as const;
+      return { chosen, offered: true, result: Promise.resolve(result) };
+    }
+    const numbered = this.state.catalog.find((item) => item.id === added.item)?.numbered;
+    const listed = { kind: "added", file: file.name, item: added.item } as const;
+    const listedName = numbered === undefined ? null : numberedText(numbered);
+    return {
+      chosen,
+      offered: true,
+      result: (added.skips ?? Promise.resolve(NO_SKIPS)).then(
+        (skips) => ({ ...listed, listedAs: listedName, skips }),
+        () => ({ ...listed, listedAs: listedName, skips: NO_SKIPS }),
+      ),
+    };
   }
 
   prepareModelFile(file: ModelFileInput): void {
