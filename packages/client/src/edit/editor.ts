@@ -114,6 +114,7 @@ import {
   zeta16ToStuds,
   type Pose16,
   planeHypot,
+  planeHypotInto,
 } from "@brr/math";
 import {
   GHOST_PART_PLAIN,
@@ -312,12 +313,14 @@ import {
   PlacementQuery,
   type Connected,
   type GroupVerdict,
+  type HeldItem,
   type KeptJoints,
   type LiftOffer,
   type MovedGroup,
   type PlacementHost,
   type QueryFrameOutcome,
 } from "../placement/placement-query.ts";
+import type { PointerInput } from "../placement/gesture-input.ts";
 import { BetweenFrames } from "./between-frames.ts";
 import { LiftCover } from "./lift-cover.ts";
 import {
@@ -360,6 +363,7 @@ import {
   footprintInside,
   latticeCentre,
   nearestStud,
+  nearestStudAt,
   pieceTranslated,
   pieceTurnedAbout,
   relativePose,
@@ -949,6 +953,10 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
 const EDITOR_LOD: BundleLod = "standard";
 const ASSIST_TOLERANCE_PX = 32;
 const TRACK_END_PICK_PX = 16;
+const SCREEN_REACH_DX = 0;
+const SCREEN_REACH_DZ = 1;
+const SCREEN_REACH_LDU = 2;
+const SCREEN_REACH_FLOATS = 3;
 const ASSIST_FLOOR_LDU = STUD_LDU;
 const ASSIST_BASIN_LDU = 3 * STUD_LDU;
 const LOOP_SCAN_FRAME_BUDGET_MS = 10;
@@ -2224,8 +2232,12 @@ export class Editor implements IEditor, IEditedWorld {
   private railWaiting: string | null = null;
   private queuedClick: QueuedClick | null = null;
   private readonly pick = new CursorPick();
+  private readonly pointerAim: PointerInput = { kind: "pointer", aim: this.pick };
+  private heldItem: HeldItem | null = null;
   private readonly surface = new Float64Array(3);
+  private readonly aimedGround = new Float64Array(2);
   private readonly topFaceShift = new Float64Array(2);
+  private readonly screenReach = new Float64Array(SCREEN_REACH_FLOATS);
   private readonly sideRay = new Float64Array(6);
   private readonly sideRayNdc = new Float64Array(RAY_NDC_FLOATS);
   private readonly tilePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
@@ -3527,12 +3539,8 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private trackPreviewView(): TrackEditView | null {
-    return this.tracks.refreshPreview(
-      this.state.mode === "track",
-      this.hovering,
-      this.hitX,
-      this.hitZ,
-    );
+    if (this.state.mode !== "track") return null;
+    return this.tracks.refreshPreview(true, this.hovering, this.hitX, this.hitZ);
   }
 
   private repaintTrackPreview(): void {
@@ -4142,9 +4150,12 @@ export class Editor implements IEditor, IEditedWorld {
     if (!this.groundPoint(ndcX, ndcY, this.groundScratch, 0, planeY)) return false;
     this.hitX = this.groundScratch[0] ?? 0;
     this.hitZ = this.groundScratch[1] ?? 0;
-    this.hoverX = nearestStud(this.hitX);
-    this.hoverZ = nearestStud(this.hitZ);
-    drawing?.setEndReach(this.screenReachLdu(TRACK_END_PICK_PX, planeY));
+    this.hoverX = nearestStudAt(this.groundScratch, 0);
+    this.hoverZ = nearestStudAt(this.groundScratch, 1);
+    if (drawing) {
+      this.screenReachInto(TRACK_END_PICK_PX, planeY);
+      drawing.setEndReach(this.screenReach[SCREEN_REACH_LDU] ?? 0);
+    }
     return true;
   }
 
@@ -4193,7 +4204,6 @@ export class Editor implements IEditor, IEditedWorld {
       this.showFrameRefusal(null);
       return;
     }
-    const startedMs = performance.now();
     this.betweenFrames.cancel();
     if (this.placeOnRails(placeable)) {
       this.releaseHeldJoins();
@@ -4206,13 +4216,24 @@ export class Editor implements IEditor, IEditedWorld {
     this.aimPick(this.placeRot, HELD_TURN_ONLY, mode);
     const framed = mode === "assist" && this.catalog.baked(placeable)?.lattice?.framed === true;
     const refusal = framed ? this.followFrame(placeable, connected.model) : null;
-    this.query.propose(
-      { kind: "item", placeable, connected, mode },
-      { kind: "pointer", aim: this.pick },
-      startedMs,
-    );
+    this.query.propose(this.heldItemFor(placeable, connected, mode), this.pointerAim);
     if (this.query.searching) this.betweenFrames.continueIfSlow();
     this.showFrameRefusal(refusal);
+  }
+
+  private heldItemFor(placeable: Placeable, connected: Connected, mode: PlacementMode): HeldItem {
+    const held = this.heldItem;
+    if (
+      held !== null &&
+      held.placeable === placeable &&
+      held.connected === connected &&
+      held.mode === mode
+    ) {
+      return held;
+    }
+    const item: HeldItem = { kind: "item", placeable, connected, mode };
+    this.heldItem = item;
+    return item;
   }
 
   private showFrameRefusal(refusal: FrameRefusal | null): void {
@@ -4708,23 +4729,31 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private assistReachLdu(): number {
+    this.screenReachInto(ASSIST_TOLERANCE_PX, 0);
     return farthestLatticeReachLdu(
       Math.min(
-        Math.max(this.screenReachLdu(ASSIST_TOLERANCE_PX, 0), ASSIST_FLOOR_LDU),
+        Math.max(this.screenReach[SCREEN_REACH_LDU] ?? 0, ASSIST_FLOOR_LDU),
         ASSIST_BASIN_LDU,
       ),
     );
   }
 
-  private screenReachLdu(px: number, planeY: number): number {
-    if (!this.castSideRay(px)) return 0;
+  private screenReachInto(px: number, planeY: number): void {
+    const reach = this.screenReach;
+    if (!this.castSideRay(px)) {
+      reach[SCREEN_REACH_LDU] = 0;
+      return;
+    }
     const side = this.sideRay;
     const directionY = side[4] ?? 0;
-    if (directionY >= 0) return Number.POSITIVE_INFINITY;
+    if (directionY >= 0) {
+      reach[SCREEN_REACH_LDU] = Number.POSITIVE_INFINITY;
+      return;
+    }
     const t = (planeY - (side[1] ?? 0)) / directionY;
-    const dx = (side[0] ?? 0) + (side[3] ?? 0) * t - this.hitX;
-    const dz = (side[2] ?? 0) + (side[5] ?? 0) * t - this.hitZ;
-    return planeHypot(dx, dz);
+    reach[SCREEN_REACH_DX] = (side[0] ?? 0) + (side[3] ?? 0) * t - this.hitX;
+    reach[SCREEN_REACH_DZ] = (side[2] ?? 0) + (side[5] ?? 0) * t - this.hitZ;
+    planeHypotInto(reach, SCREEN_REACH_DX, reach, SCREEN_REACH_LDU);
   }
 
   private castSideRay(px: number): boolean {
@@ -4749,30 +4778,31 @@ export class Editor implements IEditor, IEditedWorld {
     pick.radiusLdu = reach;
     pick.cells = cellsWithin(reach);
     pick.plates = platesWithin(reach);
-    pick.yPlates = this.aimedYPlates(this.ray, this.hitX, this.hitZ);
+    pick.yPlates = this.aimedYPlates();
     pick.x = this.onTopFaceX(this.hoverX);
     pick.z = this.onTopFaceZ(this.hoverZ);
   }
 
   private onTopFaceX(cellX: number): number {
-    return cellX + nearestStud(this.topFaceShift[0] ?? 0);
+    return cellX + nearestStudAt(this.topFaceShift, 0);
   }
 
   private onTopFaceZ(cellZ: number): number {
-    return cellZ + nearestStud(this.topFaceShift[1] ?? 0);
+    return cellZ + nearestStudAt(this.topFaceShift, 1);
   }
 
-  private aimedYPlates(
-    ray: Float64Array,
-    groundX: number,
-    groundZ: number,
-    skip: ReadonlySet<PlacedModel> = NO_MODELS,
-  ): number {
+  private aimedYPlates(skip: ReadonlySet<PlacedModel> = NO_MODELS): number {
+    const ray = this.ray;
+    const groundX = this.hitX;
+    const groundZ = this.hitZ;
+    const ground = this.aimedGround;
+    ground[0] = groundX;
+    ground[1] = groundZ;
     let nearest = Number.POSITIVE_INFINITY;
     let top = Number.NaN;
     let onTopFace = false;
     for (const model of this.placed.models()) {
-      if (skip.has(model) || !model.aimedTop(ray, groundX, groundZ, this.surface)) continue;
+      if (skip.has(model) || !model.aimedTop(ray, ground, this.surface)) continue;
       const t = this.surface[0] ?? Number.POSITIVE_INFINITY;
       if (t >= nearest) continue;
       nearest = t;
@@ -5349,11 +5379,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.pick.x = pose.x;
     this.pick.z = pose.z;
     this.pick.yPlates = pose.yPlates;
-    this.query.propose(
-      { kind: "item", placeable, connected, mode: "assist" },
-      { kind: "pointer", aim: this.pick },
-      performance.now(),
-    );
+    this.query.propose({ kind: "item", placeable, connected, mode: "assist" }, this.pointerAim);
   }
 
   private reusedRoadProbe(surface: RoadSurface, pose: LatticePose): RoadPlacement {
@@ -7848,7 +7874,7 @@ export class Editor implements IEditor, IEditedWorld {
     readonly z: number;
     readonly yPlates: number;
   } {
-    const yPlates = this.aimedYPlates(this.ray, this.hitX, this.hitZ, skip);
+    const yPlates = this.aimedYPlates(skip);
     return {
       x: this.hitX + (this.topFaceShift[0] ?? 0),
       z: this.hitZ + (this.topFaceShift[1] ?? 0),
@@ -7861,7 +7887,7 @@ export class Editor implements IEditor, IEditedWorld {
     readonly z: number;
     readonly yPlates: number;
   } {
-    const yPlates = this.aimedYPlates(this.ray, this.hitX, this.hitZ, skip);
+    const yPlates = this.aimedYPlates(skip);
     return {
       x: this.onTopFaceX(nearestStud(this.hitX)),
       z: this.onTopFaceZ(nearestStud(this.hitZ)),
@@ -7969,19 +7995,15 @@ export class Editor implements IEditor, IEditedWorld {
     const reachLdu = subject.mode === "assist" ? this.assistLdu : PRECISE_RADIUS;
     const heightFixed = held.pieces.length > 0;
     const dyPlates = heightFixed ? 0 : this.aimedAt(held.exempt).yPlates - held.grabYPlates;
-    this.query.propose(
-      subject,
-      {
-        kind: "drag",
-        from: frame.pose,
-        dx: cursor.dx,
-        dz: cursor.dz,
-        dyPlates,
-        reachLdu,
-        heightFixed,
-      },
-      performance.now(),
-    );
+    this.query.propose(subject, {
+      kind: "drag",
+      from: frame.pose,
+      dx: cursor.dx,
+      dz: cursor.dz,
+      dyPlates,
+      reachLdu,
+      heightFixed,
+    });
     if (this.query.searching) this.betweenFrames.continueIfSlow();
     return (
       this.query.group ??

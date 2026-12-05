@@ -259,12 +259,13 @@ export class PlacementQuery<Group> {
     return shown !== null && shown.turnSettled && shown.turnBlocksSnap ? this.snapRot : null;
   }
 
-  propose(subject: PlacementSubject, input: GestureInput, startedMs: number): void {
+  propose(subject: PlacementSubject, input: GestureInput): void {
     const window = this.window;
     searchWindow(input, window);
     if (this.shown && !this.shownShapesWait && this.cell.holds(subject, window, this.search)) {
       return;
     }
+    const startedMs = performance.now();
     this.drop();
     this.pick.copy(window);
     this.subject = subject;
