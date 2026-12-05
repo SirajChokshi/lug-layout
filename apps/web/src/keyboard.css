@@ -223,7 +223,7 @@
   --tone: var(--tool-idle);
   position: fixed;
   right: var(--side-column);
-  bottom: var(--statusbar-height);
+  bottom: var(--statusbar-reach);
   left: var(--library-reach);
   z-index: var(--layer-hud);
   box-sizing: border-box;
