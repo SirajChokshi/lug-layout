@@ -152,6 +152,10 @@ class RefusingFetcher extends BundleDirectoryFetcher {
   }
 }
 
+function isSetPartMesh(path: string): boolean {
+  return path.startsWith("standard/53401.") && path.endsWith(".glb");
+}
+
 class PublishedBundleFetcher extends BundleDirectoryFetcher {
   override async text(path: string): Promise<string> {
     if (path === BUNDLE_POINTER_FILE) return JSON.stringify({ manifestFile: PUBLISHED_MANIFEST });
@@ -908,8 +912,45 @@ describe("palette thumbnails", () => {
   }, 120_000);
 
   it("marks a set as not drawn when one of its part meshes can't be fetched, with no rejection left unhandled", async () => {
-    const drawn = await thumbnailNotDrawn(SET, (path) => path.startsWith("standard/53401."));
+    const drawn = await thumbnailNotDrawn(SET, isSetPartMesh);
     expect(drawn).toEqual({ drawings: 0, failed: [SET], unhandled: [] });
+  }, 120_000);
+
+  it("fetches a part mesh that couldn't be fetched again on the set's one retry, draws the set once it's served, and no longer lists the set or the part as not drawn", async () => {
+    let refusing = true;
+    let meshFetches = 0;
+    const { container, editor } = await startEditor((bound) => {
+      bound.rebind(ASSET_FETCHER).toConstantValue(
+        new RefusingFetcher((path) => {
+          if (!isSetPartMesh(path)) return false;
+          meshFetches++;
+          return refusing;
+        }),
+      );
+    });
+    const renderer = new RecordingThumbnailRenderer(editor);
+    container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
+    const thumbnails = container.get(PALETTE_THUMBNAILS);
+    thumbnails.request(SET);
+    await vi.waitFor(() => expect(thumbnails.snapshot().failed.has(SET)).toBe(true), {
+      timeout: 30_000,
+    });
+    expect({ meshFetches, undrawnParts: editor.snapshot().meshes.undrawnParts }).toEqual({
+      meshFetches: 1,
+      undrawnParts: [{ part: "ldraw:53401", reason: "failed" }],
+    });
+    refusing = false;
+    thumbnails.request(SET);
+    await vi.waitFor(
+      () =>
+        expect({
+          meshFetches,
+          drawn: thumbnails.snapshot().urls.get(SET),
+          failed: [...thumbnails.snapshot().failed],
+          undrawnParts: editor.snapshot().meshes.undrawnParts,
+        }).toEqual({ meshFetches: 2, drawn: "thumbnail-1", failed: [], undrawnParts: [] }),
+      { timeout: 30_000 },
+    );
   }, 120_000);
 
   it("draws a part in a colour no catalog item offers from that one part, in that colour, once its detailed meshes are in", async () => {
