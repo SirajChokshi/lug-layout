@@ -1,5 +1,5 @@
 {
-  "protocol": { "version": 2 },
+  "protocol": { "version": 3 },
   "frame": { "headerLengthBytes": 4 },
   "gender": { "male": 0, "female": 1 },
   "source": { "shadow": 1, "primitive": 2, "inferred": 4, "patch": 8 },
