@@ -19169,6 +19169,109 @@ it.each([
   180_000,
 );
 
+it("says before the release that track drawn at grade across a road plate would be laid unsupported on it, and lays it exactly as the preview said", async () => {
+  const { editor, backend } = await raisedEditor([]);
+  await placer(editor, backend)(ROAD_STRAIGHT, 64 * STUD, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  backend.aim(40 * STUD, 0);
+  editor.pointerMove(0, 0);
+  editor.dragStart(0, 0);
+  backend.aim(88 * STUD, 0);
+  editor.dragMove(0, 0);
+  const before = toolHints(editor.snapshot());
+  editor.dragEnd(0, 0, 0);
+  const laid = editor.snapshot().track?.lastUnsupported?.pieces ?? 0;
+
+  expect(before).toMatchObject({
+    tone: "caution",
+    detail: expect.stringMatching(/would lay \d+ pieces? unsupported on 44336p04 /u),
+  });
+  expect(before.detail).toContain(`would lay ${laid === 1 ? "1 piece" : `${laid} pieces`}`);
+}, 180_000);
+
+const MY_ROAD_AND_GRASS = `0 My road and grass
+0 Name: my-road-and-grass.ldr
+0 Author: A Builder
+1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat
+1 2 640 0 0 1 0 0 0 1 0 0 0 1 3811.dat
+`;
+const MY_ROAD_AND_GRASS_CENTRE_STUDS = 80;
+
+async function rampDownOntoMyRoadAndGrass(lowEndStuds: number) {
+  const { editor, backend } = await raisedEditor([]);
+  await editor.importModelFile({
+    name: "my-road-and-grass.ldr",
+    bytes: new TextEncoder().encode(MY_ROAD_AND_GRASS),
+  });
+  const street = editor.snapshot().modelImport?.item ?? "";
+  editor.setPlacementMode("precise");
+  await chosen(editor, street);
+  const placed = placerNow(editor, backend)(street, MY_ROAD_AND_GRASS_CENTRE_STUDS * STUD, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(STEEP_RAMP_PLATES);
+  await layRaised(editor, backend, [(lowEndStuds - 32) * STUD, 0], [(lowEndStuds - 16) * STUD, 0]);
+  editor.setTrackRampPlates(STEEP_RAMP_PLATES);
+  editor.raiseTrack(-STEEP_RAMP_PLATES);
+  backend.aim((lowEndStuds - 16) * STUD, 0);
+  editor.pointerMove(0, 0);
+  const before = toolHints(editor.snapshot()).detail ?? "";
+  editor.extendTrack("straight", 0);
+  await piersPlaced(editor);
+  return {
+    placed: placed.refusedClicks,
+    warned: before.match(/would lay (\d+) pieces? unsupported/u)?.[1] ?? null,
+    ramp: laidHeights(editor).at(-1),
+    laidUnsupported: editor.snapshot().track?.lastUnsupported?.pieces ?? 0,
+  };
+}
+
+it("warns before the click that a ramp whose low end lands on the roadway of a user's own road-and-grass file would be laid unsupported, as the lay then says, and gives no warning for one that lands on that file's grass baseplate", async () => {
+  const onRoadway = await rampDownOntoMyRoadAndGrass(64);
+  const onGrass = await rampDownOntoMyRoadAndGrass(96);
+
+  expect(onRoadway).toEqual({
+    placed: 0,
+    warned: "1",
+    ramp: [STEEP_RAMP_PLATES, -STEEP_RAMP_PLATES],
+    laidUnsupported: 1,
+  });
+  expect(onGrass).toEqual({
+    placed: 0,
+    warned: null,
+    ramp: [STEEP_RAMP_PLATES, -STEEP_RAMP_PLATES],
+    laidUnsupported: 0,
+  });
+}, 300_000);
+
+it("says before the click how many raised pieces it will build piers under, says how many it built, and builds none when the builder turns piers off", async () => {
+  const { editor, backend } = await raisedEditor([]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(CURVE_PLATES);
+  backend.aim(-48 * STUD, 0);
+  editor.pointerMove(0, 0);
+  editor.dragStart(0, 0);
+  backend.aim(-16 * STUD, 0);
+  editor.dragMove(0, 0);
+  const previewed = toolHints(editor.snapshot()).detail;
+  editor.dragEnd(0, 0, 0);
+  await piersPlaced(editor);
+  const built = { said: editor.snapshot().track?.lastPiers, placed: placedImports(editor).length };
+  editor.setTrackBuildPiers(false);
+  farEnd(editor, backend);
+  const offPreview = toolHints(editor.snapshot());
+  editor.extendTrack("straight", 0);
+  await piersPlaced(editor);
+
+  expect(previewed).toContain("builds piers under 2 pieces");
+  expect(built).toEqual({ said: 2, placed: 2 });
+  expect(offPreview).toMatchObject({
+    tone: "caution",
+    detail: expect.stringContaining("leaves 1 piece for your own piers"),
+  });
+  expect(placedImports(editor)).toHaveLength(2);
+  expect(editor.snapshot().track?.unsupported).toBe(1);
+}, 180_000);
+
 const CURVE_PLATES = 4;
 const FLAT_PIER = /^track-pier-\d+x\d+-\d+-plates-flat\.ldr$/u;
 

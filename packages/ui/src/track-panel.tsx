@@ -491,9 +491,35 @@ export function TrackHeightPanel({
         ))}
       </div>
       <SmartTrackToggle editor={editor} snapshot={snapshot} />
-      {snapshot.track?.placingPiers && <p role="status">Building piers…</p>}
+      <label className="track-height-row">
+        <input
+          type="checkbox"
+          checked={height.buildPiers}
+          disabled={snapshot.readOnly}
+          onChange={(event) => editor.setTrackBuildPiers(event.currentTarget.checked)}
+        />
+        Build piers under raised track
+      </label>
+      {drawingPlates > 0 && <p>{rampPlanText(drawingPlates, rampPlates, height.straightStuds)}</p>}
+      {snapshot.track?.placingPiers ? (
+        <p role="status">Building piers…</p>
+      ) : (
+        (snapshot.track?.lastPiers ?? 0) > 0 && (
+          <p role="status">{builtPiersText(snapshot.track?.lastPiers ?? 0)}</p>
+        )
+      )}
     </section>
   );
+}
+
+function rampPlanText(drawingPlates: number, rampPlates: number, straightStuds: number): string {
+  const pieceCount = Math.ceil(drawingPlates / rampPlates);
+  const plates = `${drawingPlates} ${drawingPlates === 1 ? "plate" : "plates"}`;
+  return `A new run starts at ${plates}. Climbing to it from the table takes ${piecesText(pieceCount)} (${integer.format(pieceCount * straightStuds)} studs of straights) at this ramp.`;
+}
+
+function builtPiersText(count: number): string {
+  return `Built ${integer.format(count)} ${count === 1 ? "pier" : "piers"} under the last run.`;
 }
 
 function SmartTrackToggle({
