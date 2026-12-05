@@ -125,6 +125,7 @@ export function bundleRoots(
   studPrimitives: ReadonlyArray<string>,
   probeParts: ReadonlyArray<string>,
   userFiles: ReadonlyArray<UserFile>,
+  libraryParts: ReadonlyArray<string>,
 ): BundleClosureRoots {
   return {
     config: palette.config,
@@ -138,6 +139,7 @@ export function bundleRoots(
           return [...structure.parts, ...structure.inlinePartReferences];
         }),
         ...userFiles.flatMap(({ source }) => libraryReferences(source)),
+        ...libraryParts,
       ]),
     ],
   };
@@ -568,6 +570,10 @@ export async function readUserFiles(repoRoot: string, directory: string): Promis
       return { path, source: await readFile(join(repoRoot, path), "utf8") };
     }),
   );
+}
+
+export function pinsReference(lock: InputLock, reference: string): boolean {
+  return SEARCH_DIRECTORIES.some((directory) => `${directory}${reference}` in lock.files);
 }
 
 function unreachablePin(name: string, path: string): string {

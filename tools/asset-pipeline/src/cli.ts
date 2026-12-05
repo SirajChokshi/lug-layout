@@ -114,6 +114,13 @@ import {
   RestoredFiles,
   type BundleClosureRoots,
 } from "./ldraw-closure.ts";
+import {
+  readE2eImports,
+  unpinnedLibraryPicks,
+  unpinnedWrittenNames,
+  writtenLibraryReferences,
+  type E2eImports,
+} from "./e2e-imports.ts";
 import { LdrawLibrary } from "./ldraw/library.ts";
 import {
   producedColors,
@@ -220,6 +227,7 @@ const omrLibraryRoot = join(repoRoot, ".cache", "omr-library");
 const catalogRoot = join(repoRoot, ".cache", "catalog");
 const modelRoots: ModelRoots = { omr: omrRoot, generated: fixturesRoot };
 const PINNED_USER_FILES = [USER_FILES, MILS_FIXTURES];
+const E2E_TESTS = join("tools", "e2e", "tests");
 const verifiedFactsRoot = join(repoRoot, "docs", "verified-facts");
 const bundleRoot = join(toolRoot, "dist", "bundle");
 const inferredConnectorsPath = join(toolRoot, "inferred-connectors.json");
@@ -282,14 +290,30 @@ interface ClosureRoots {
   readonly vocabularySnaps: ReadonlyArray<string>;
 }
 
-async function pinnedUserFiles(): Promise<UserFile[]> {
+async function libraryListing(
+  catalog: CatalogLock,
+  source: InputLock["source"],
+): Promise<ReadonlySet<string>> {
+  const listing = await readLibraryFiles(ldrawArchivePath(catalog, catalogRoot, source), source);
+  return new Set(listing.files);
+}
+
+async function pinnedUserFiles(e2e: E2eImports): Promise<UserFile[]> {
   const directories = await Promise.all(
     PINNED_USER_FILES.map((directory) => readUserFiles(repoRoot, directory)),
   );
-  return directories.flat();
+  const files = new Map<string, UserFile>();
+  for (const file of [...directories.flat(), ...e2e.files]) {
+    files.set(file.path, file);
+  }
+  return [...files.values()];
 }
 
-async function closureRoots(palette: Palette): Promise<ClosureRoots> {
+async function closureRoots(
+  palette: Palette,
+  e2e: E2eImports,
+  library: ReadonlySet<string>,
+): Promise<ClosureRoots> {
   const models = await paletteAndFixtureModels(palette);
   const modelProblems = await verifyModels(models, modelRoots);
   if (modelProblems.length > 0) throw new Error(modelProblems.join("\n"));
@@ -314,7 +338,11 @@ async function closureRoots(palette: Palette): Promise<ClosureRoots> {
       modelSources,
       studPrimitives(await readPrimitiveTable(primitiveTablePath)),
       [inferred.cavityProbe, inferred.axleProbe],
-      await pinnedUserFiles(),
+      await pinnedUserFiles(e2e),
+      [
+        ...e2e.picks.map(({ part }) => `${part}.dat`),
+        ...writtenLibraryReferences(e2e.written, library),
+      ],
     ),
     vocabularySnaps: inferred.vocabularySnaps,
   };
@@ -324,7 +352,10 @@ async function fetchCommand(): Promise<void> {
   const palette = await readPalette(palettePath);
   const previous = await readLock();
   await restoreModels(palette);
-  const roots = await closureRoots(palette);
+  const e2e = await readE2eImports(repoRoot, E2E_TESTS);
+  if (e2e.refused.length > 0) throw new Error(e2e.refused.join("\n"));
+  const catalog = await fetchCatalogSources(palette.catalogSources, catalogRoot);
+  const roots = await closureRoots(palette, e2e, await libraryListing(catalog, palette.source));
   const { closure, connectivity } = await fetchClosure(
     palette,
     roots.bundle,
@@ -332,7 +363,6 @@ async function fetchCommand(): Promise<void> {
     bundleConnectivityRoot,
   );
   const audit = await fetchAuditInputs(palette, auditRoot, connectivityRoot, roots.vocabularySnaps);
-  const catalog = await fetchCatalogSources(palette.catalogSources, catalogRoot);
   const lock: InputLock = { ...closure, connectivity, audit, catalog };
   const dropped = droppedPins(previous, lock);
   if (dropped.length > 0) process.stderr.write(`${dropped.join("\n")}\n`);
@@ -351,7 +381,7 @@ function restoredArchive(lock: InputLock, mirror: Palette["source"]): string | u
   return undefined;
 }
 
-async function offlineDrift(palette: Palette, lock: InputLock): Promise<string[]> {
+async function offlineDrift(palette: Palette, lock: InputLock, e2e: E2eImports): Promise<string[]> {
   const libraryArchive = restoredArchive(lock, palette.source);
   const shadowArchive = restoredArchive(lock, palette.connectivitySource);
   if (libraryArchive === undefined || shadowArchive === undefined) {
@@ -362,7 +392,11 @@ async function offlineDrift(palette: Palette, lock: InputLock): Promise<string[]
           `no restored archive of ${mirror.repo}@${mirror.commit} to check ldraw.lock.json against offline; pin it under catalogSources`,
       );
   }
-  const roots = await closureRoots(palette);
+  const roots = await closureRoots(
+    palette,
+    e2e,
+    await libraryListing(catalogLock(lock), lock.source),
+  );
   const library = new RestoredFiles(libraryArchive, palette.source.root, [
     ...pinnedDirectory(ldrawRoot, lock.files),
     ...pinnedDirectory(auditRoot, lock.audit?.files),
@@ -469,8 +503,16 @@ async function restoreCommand(): Promise<void> {
 async function verifyCommand(): Promise<void> {
   const palette = await readPalette(palettePath);
   const lock = await readLock();
+  const e2e = await readE2eImports(repoRoot, E2E_TESTS);
   const problems = [
     ...(await verifyClosure(lock, ldrawRoot)),
+    ...e2e.refused,
+    ...unpinnedLibraryPicks(lock, e2e.picks),
+    ...unpinnedWrittenNames(
+      lock,
+      e2e.written,
+      await libraryListing(catalogLock(lock), lock.source),
+    ),
     ...(await verifyConnectivity(
       connectivityLock(lock),
       palette.connectivitySource,
@@ -491,7 +533,7 @@ async function verifyCommand(): Promise<void> {
     ),
     ...(await verifyAllThirdParty(await readThirdPartyTrack(thirdPartyTrackPath), thirdPartyRoot)),
   ];
-  if (problems.length === 0) problems.push(...(await offlineDrift(palette, lock)));
+  if (problems.length === 0) problems.push(...(await offlineDrift(palette, lock, e2e)));
   if (problems.length > 0) {
     process.stderr.write(`${problems.join("\n")}\n`);
     process.exitCode = 1;
