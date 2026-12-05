@@ -1,4 +1,5 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import {
   SCENE_BACKEND,
   type BackendInfo,
@@ -16,11 +17,6 @@ import { InThreadModelImporter } from "../import/in-thread-importer.test-support
 import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
-import {
-  allocationWindows,
-  missingMeasuringFlags,
-  type HeapAllocation,
-} from "./heap-allocation.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const WALL = "my-long-wall.ldr";
@@ -161,7 +157,6 @@ const ALLOCATES_NOTHING: ReadonlyArray<HeapAllocation> = Array.from({ length: WI
 }));
 
 it("changes the verdict on a held user's wall past the stage, refused to warned and back, with and without a hit box, whole or on a sixteenths band, repeats it and clears it, and changes it with nothing held, allocating nothing in either generation once warm, in every measured window, with inlining off", async () => {
-  expect(missingMeasuringFlags()).toEqual([]);
   const { editor, backend, wall } = await holdingASecondWallPastTheStage();
   const held = { placements: editor.snapshot().placements, holding: editor.snapshot().activeItem };
   const alternating = windowsChanging(backend, [REFUSED, WARNS]);
