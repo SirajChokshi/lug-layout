@@ -52,6 +52,7 @@ import {
   type IAssetCache,
   type IWorldRepository,
   type LibraryImport,
+  type PersistentStorage,
   type StoredImport,
   type StoredWorld,
   type WorldChange,
@@ -115,6 +116,7 @@ class StubSceneBackend implements ISceneBackend {
   setNoteShapes(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
+  rayThroughNdc(): void {}
   setView(): void {}
   resize(): void {}
   renderFrame(): void {}
@@ -204,6 +206,10 @@ class BaseplateWorld implements IEditedWorld {
   validate({ shards }: StoredContents): ReadonlyArray<Issue> {
     const handles = addShards(new World(), shards, baseplateTarget);
     return handles.ok ? [] : handles.issues;
+  }
+
+  openedWithOlderNumbers(): boolean {
+    return false;
   }
 
   async load({ shards, groups }: StoredContents): Promise<ReadonlyArray<Issue>> {
@@ -704,6 +710,92 @@ it("compacts the user's model files stored as whole archives in idle time after 
     },
     stored: [bytes.byteLength, "0 My shed\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"],
   });
+});
+
+class AskedStorage implements PersistentStorage {
+  persistRequests = 0;
+
+  constructor(private readonly grants: boolean) {}
+
+  async persist(): Promise<boolean> {
+    this.persistRequests++;
+    return this.grants;
+  }
+
+  async persisted(): Promise<boolean> {
+    return this.grants && this.persistRequests > 0;
+  }
+}
+
+function sessionAsking(storage: PersistentStorage) {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+  container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
+  container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
+  container.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+  container.rebind(PERSISTENT_STORAGE).toConstantValue(storage);
+  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
+  return { session: container.get(WORLD_SESSION), repository: container.get(WORLD_REPOSITORY) };
+}
+
+it.each([
+  ["refuses", false, "best-effort"],
+  ["grants", true, "persisted"],
+] as const)(
+  "says whether this browser keeps the saved worlds when it %s persistent storage on the first save",
+  async (_answer, grants, afterSave) => {
+    const storage = new AskedStorage(grants);
+    const { session } = sessionAsking(storage);
+    const edited = new BaseplateWorld();
+    await session.start(edited, "test");
+    await vi.waitFor(() => expect(session.view().storageKept).not.toBe("unknown"));
+    const atOpen = session.view().storageKept;
+
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(storage.persistRequests).toBe(1));
+    await vi.waitFor(() => expect(session.view().storageKept).toBe(afterSave));
+
+    expect(atOpen).toBe("best-effort");
+  },
+);
+
+class PromptedStorage implements PersistentStorage {
+  asked = false;
+  private granted = false;
+  private readonly answer = Promise.withResolvers<boolean>();
+
+  persist(): Promise<boolean> {
+    this.asked = true;
+    return this.answer.promise;
+  }
+
+  async persisted(): Promise<boolean> {
+    return this.granted;
+  }
+
+  allow(): void {
+    this.granted = true;
+    this.answer.resolve(true);
+  }
+}
+
+it("stops saying this browser can clear saved worlds once it grants persistent storage after the save that asked, without another save", async () => {
+  const storage = new PromptedStorage();
+  const { session, repository } = sessionAsking(storage);
+  const edited = new BaseplateWorld();
+  await session.start(edited, "test");
+  session.placementsEdited(edited.place(0));
+  await vi.waitFor(() => expect(storage.asked).toBe(true));
+  await vi.waitFor(() =>
+    expect(session.view().world).toMatchObject({ placements: 1, save: "saved" }),
+  );
+  await vi.waitFor(() => expect(session.view().storageKept).toBe("best-effort"));
+  const saves = vi.spyOn(repository, "save");
+
+  storage.allow();
+
+  await vi.waitFor(() => expect(session.view().storageKept).toBe("persisted"));
+  expect(saves).not.toHaveBeenCalled();
 });
 
 interface IndexedDbTab {
