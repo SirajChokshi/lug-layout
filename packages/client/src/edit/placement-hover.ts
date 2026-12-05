@@ -62,6 +62,32 @@ export interface AssistNeighbourhood {
   readonly plates: number;
 }
 
+export interface SeamFace {
+  readonly partner: PlacedModelView;
+  readonly mated: number;
+  readonly possible: number;
+}
+
+export interface SeamTrackJoin {
+  readonly partner: PlacedModelView | null;
+  readonly ends: number;
+}
+
+export interface SeamTrackMiss {
+  readonly partner: PlacedModelView | null;
+  readonly gapLdu: number;
+  readonly plates: number;
+}
+
+export interface SeamView {
+  readonly faces: ReadonlyArray<SeamFace>;
+  readonly trackEnds: number;
+  readonly trackJoins: ReadonlyArray<SeamTrackJoin>;
+  readonly trackMisses: ReadonlyArray<SeamTrackMiss>;
+}
+
+export const NO_SEAM: SeamView = { faces: [], trackEnds: 0, trackJoins: [], trackMisses: [] };
+
 export interface PlacementHover {
   readonly pose: LatticePose;
   readonly accepted: boolean;
@@ -75,12 +101,16 @@ export interface PlacementHover {
   readonly turnMates: ReadonlyArray<HoverMateCount>;
   readonly turnJoints: number;
   readonly turnRot: number;
+  readonly seam: SeamView;
   readonly mode: PlacementMode;
   readonly magnetised: boolean;
   readonly magnet: MagnetOffset;
   readonly assistNeighbourhood: AssistNeighbourhood;
   readonly settled: boolean;
   readonly turnSettled: boolean;
+}
+
+export interface CarriedTrackJoins {
   readonly trackEnds: number;
   readonly trackJoins: number;
 }
@@ -89,8 +119,6 @@ export interface LeftJoinView {
   readonly placed: PlacedModelView;
   readonly joints: number;
 }
-
-export type CarriedTrackJoins = Pick<PlacementHover, "trackEnds" | "trackJoins">;
 
 export const NO_CARRIED_TRACK_JOINS: CarriedTrackJoins = { trackEnds: 0, trackJoins: 0 };
 

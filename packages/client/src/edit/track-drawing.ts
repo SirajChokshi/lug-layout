@@ -106,6 +106,7 @@ import {
   type TrackPieceSpec,
   WORLD_TRACK_FRAME,
   boxesOverlap,
+  endsAtPointJoin,
   outlinesOverlap,
   rampRises,
   runMoves,
@@ -719,6 +720,11 @@ export interface TrackEndView {
   readonly headingRadians: number;
 }
 
+export interface OwnedTrackEnd {
+  readonly end: TrackEnd;
+  readonly placement: number;
+}
+
 export interface TrackRouteView {
   readonly from: TrackEndView;
   readonly to: TrackEndView;
@@ -1217,6 +1223,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private readonly solveSamples = new SolveSamples();
   private changes = 0;
   private openEndViews: ReadonlyArray<TrackEndView> | null = null;
+  private ownedEndList: ReadonlyArray<OwnedTrackEnd> | null = null;
   private laidEndList: ReadonlyArray<TrackEnd> | null = null;
   private laidEndsMoving: ReadonlySet<number> = NO_PLACEMENTS;
   private gapViews: ReadonlyArray<TrackGapView> | null = null;
@@ -1705,6 +1712,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return this.openEndViews;
   }
 
+  openWorldEnds(): ReadonlyArray<OwnedTrackEnd> {
+    this.ownedEndList ??= this.ends.map((pose, index) => ({
+      end: { pose, yPlates: this.endPlates[index] ?? 0, frame: WORLD_TRACK_FRAME },
+      placement: this.endOwners[index] ?? 0,
+    }));
+    return this.ownedEndList;
+  }
+
   openEndsJoining(
     ends: ReadonlyArray<TrackEnd>,
     moving: ReadonlySet<number> = NO_PLACEMENTS,
@@ -1852,11 +1867,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     );
   }
 
-  meetsOpenEnd(end: Pose16, yPlates: number): boolean {
-    return this.openEndsAt(endKeyOf(end, yPlates)).some((index) => {
-      const open = this.ends[index];
-      return open !== undefined && posesJoin16(open, end);
-    });
+  meetsOpenEnd(end: Pose16, yPlates: number, heldAtPoint: number): boolean {
+    const open = this.openEndsAt(endKeyOf(end, yPlates));
+    const first = open[0];
+    const joined = first === undefined ? undefined : this.ends[first];
+    return endsAtPointJoin(open.length + heldAtPoint, end, joined);
   }
 
   private openEndsAt(key: string): ReadonlyArray<number> {
@@ -4475,6 +4490,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     this.gapList = endGaps(this.openList);
     this.changes++;
     this.openEndViews = null;
+    this.ownedEndList = null;
     this.laidEndList = null;
     this.gapViews = null;
     this.gappedSet = null;

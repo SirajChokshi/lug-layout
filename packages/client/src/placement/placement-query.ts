@@ -14,7 +14,7 @@ import {
 import { CursorPick, RESTS_ON_TABLE_Y_PLATES } from "../edit/cursor-pick.ts";
 import type { Placeable } from "../edit/placeable.ts";
 import {
-  NO_CARRIED_TRACK_JOINS,
+  NO_SEAM,
   type AssistNeighbourhood,
   type CarriedTrackJoins,
   type HoverMateCount,
@@ -23,6 +23,7 @@ import {
   type PlacedModelView,
   type PlacementHover,
   type PlacementMode,
+  type SeamView,
 } from "../edit/placement-hover.ts";
 import { refusalText } from "../edit/placement-hover-view.ts";
 import { searchWindow, type GestureInput } from "./gesture-input.ts";
@@ -91,6 +92,12 @@ export interface PlacementHost<Group> {
   ): LiftOffer;
   groupAt(pose: LatticePose): GroupVerdict<Group>;
   neighbourhood(): AssistNeighbourhood;
+  seamFit(
+    placeable: Placeable,
+    connected: Connected,
+    pose: LatticePose,
+    report: MateReport,
+  ): SeamView;
   showGhost(pose: LatticePose): void;
 }
 
@@ -522,13 +529,13 @@ export class PlacementQuery<Group> {
       lifts,
       turnBlocksSnap: false,
       ...NO_TURN_MATES,
+      seam: this.host.seamFit(placeable, connected, pose, this.mates),
       mode,
       magnetised: magnet.distanceLdu > 0,
       magnet,
       assistNeighbourhood: this.host.neighbourhood(),
       settled: stage !== "provisional" && !shapesWait,
       turnSettled: stage === "final" && !shapesWait,
-      ...(joining ? this.host.trackJoins(placeable, pose) : offeredTrack),
     };
     this.shown = shown;
     this.shownRefusal =
@@ -580,7 +587,7 @@ export class PlacementQuery<Group> {
       assistNeighbourhood: this.host.neighbourhood(),
       settled,
       turnSettled: settled,
-      ...NO_CARRIED_TRACK_JOINS,
+      seam: NO_SEAM,
     };
     this.shownRefusal = verdict.refusal;
     this.host.showGhost(pose);
