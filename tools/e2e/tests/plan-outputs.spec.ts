@@ -140,7 +140,8 @@ test("the hall's Main plan sheet states, in one title line, the errors and warni
   const texts = await mainSheetTexts(page);
   const notMadeYet = texts.filter((text) => text.startsWith("· ")).length;
   expect([errors > 0, notMadeYet > 0]).toEqual([true, true]);
-  expect(texts).toContain(`${shown} · ${counted(notMadeYet, "check", "checks")} not made yet`);
+  expect(shown.endsWith(` · ${counted(notMadeYet, "check", "checks")} not made yet`)).toBe(true);
+  expect(texts).toContain(shown);
 });
 
 for (const pointer of [

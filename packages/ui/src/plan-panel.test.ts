@@ -8,8 +8,10 @@ import {
   PLAN_SHEET_SERVICE,
   roomOriginCentredOn,
   SHEET_SETS,
+  UNCHECKED_PLAN_RULES,
   UNSTATED_OBSTACLE_KIND,
   type HeldItemView,
+  type IPlanService,
 } from "@brr/client";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Container } from "inversify";
@@ -204,6 +206,69 @@ it("New plan here puts the middle of the view at the middle of its room, to the 
     [true, true, 4000, 3000],
     [true, true, 1800, 6000],
   ]);
+});
+
+it("reads a plan with only a table as nothing to fix but waiting on each check not made yet, and says its rules have nothing to check rather than ok", () => {
+  const container = clientContainer();
+  container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  renderPanel(container);
+
+  const rules = Array.from(document.querySelectorAll(".plan-checks > li[data-check]"));
+  const ruleKinds = (kind: string) =>
+    rules
+      .filter((row) => row.getAttribute("data-coverage") === kind)
+      .map((row) => row.getAttribute("data-check"));
+  const notMade = document.querySelector("details.plan-not-made");
+  if (!(notMade instanceof HTMLDetailsElement)) throw new Error("no list of checks not made yet");
+  const notMadeRows = Array.from(notMade.querySelectorAll("li[data-not-made-check]"));
+  expect({
+    verdict: document.querySelector("[data-plan-verdict]")?.textContent,
+    ok: ruleKinds("ok"),
+    nothingToCheck: ruleKinds("nothingToCheck").length,
+    listed: { open: notMade.open, rows: notMadeRows.length },
+    applying: notMadeRows
+      .filter((row) => row.getAttribute("data-applies") === "true")
+      .map((row) => row.textContent),
+  }).toEqual({
+    verdict: `Nothing to fix · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+    ok: ["footprint"],
+    nothingToCheck: rules.length - 1,
+    listed: { open: true, rows: UNCHECKED_PLAN_RULES.length },
+    applying: [
+      "not checked Aisle width · 1 tableOpen floor of any width beside a table counts as somewhere to stand: no minimum aisle width is set.",
+    ],
+  });
+});
+
+function withPlacementsLeftToMeasure(plans: IPlanService, unmeasured: number): IPlanService {
+  return new Proxy(plans, {
+    get: (target, key) =>
+      key === "unmeasuredCount" ? () => unmeasured : Reflect.get(target, key, target),
+  });
+}
+
+function rulesNotRunYet(plans: IPlanService): IPlanService {
+  return new Proxy(plans, {
+    get: (target, key) => (key === "contents" ? () => null : Reflect.get(target, key, target)),
+  });
+}
+
+it("counts no check not made yet as applying while the plan's rules haven't run, so an empty plan just opened lists them without saying any apply", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  container.rebind(PLAN_SERVICE).toConstantValue(rulesNotRunYet(plans));
+  renderPanel(container);
+
+  const notMade = document.querySelector("details.plan-not-made");
+  if (!(notMade instanceof HTMLDetailsElement)) throw new Error("no list of checks not made yet");
+  expect({
+    summary: notMade.querySelector(":scope > summary")?.textContent,
+    applying: notMade.querySelectorAll('li[data-applies="true"]').length,
+  }).toEqual({
+    summary: `${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+    applying: 0,
+  });
 });
 
 it("says what to hold on Fill tables while it is greyed out for want of a held item, and nothing once one is held", () => {
@@ -490,12 +555,13 @@ it("repeats a changed verdict line as polite status once it has held for a secon
   const held = heard();
   vi.useRealTimers();
 
+  const notMade = `${UNCHECKED_PLAN_RULES.length} checks not made yet`;
   expect({ opened, shown, atOnce, justBefore, held }).toEqual({
-    opened: "Plan rules: No errors yet",
-    shown: "Plan rules: 1 error",
-    atOnce: "Plan rules: No errors yet",
-    justBefore: "Plan rules: No errors yet",
-    held: "Plan rules: 1 error",
+    opened: `Plan rules: Nothing to fix · ${notMade}`,
+    shown: `Plan rules: 1 error · ${notMade}`,
+    atOnce: `Plan rules: Nothing to fix · ${notMade}`,
+    justBefore: `Plan rules: Nothing to fix · ${notMade}`,
+    held: `Plan rules: 1 error · ${notMade}`,
   });
 });
 
@@ -524,6 +590,20 @@ it("puts the plan's checks right after its name, room fields and actions, ahead 
   ]);
 });
 
+it("keeps a plan's verdict amber while placements are still to be measured, so waiting on a measurement never reads as a pass", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  container.rebind(PLAN_SERVICE).toConstantValue(withPlacementsLeftToMeasure(plans, 2));
+  renderPanel(container);
+
+  const verdict = document.querySelector("[data-plan-verdict]");
+  expect({ text: verdict?.textContent, tone: verdict?.className }).toEqual({
+    text: `2 placements not measured yet \u00b7 ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+    tone: "plan-warnings",
+  });
+});
+
 it("announces the active plan's verdict as soon as the plan changes, without the hold a change within one plan waits out", () => {
   vi.useFakeTimers();
   const container = clientContainer();
@@ -546,7 +626,10 @@ it("announces the active plan's verdict as soon as the plan changes, without the
 
   expect({ onAnnex, switched }).toEqual({
     onAnnex: { shown: onAnnex.shown, heard: onAnnex.shown },
-    switched: { shown: "Plan rules: 1 error", heard: "Plan rules: 1 error" },
+    switched: {
+      shown: `Plan rules: 1 error · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+      heard: `Plan rules: 1 error · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+    },
   });
   expect(onAnnex.shown).not.toBe(switched.shown);
 });

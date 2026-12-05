@@ -30,6 +30,7 @@ import {
   type PlacementKey,
   type PlanChange,
   type PlanCheck,
+  type PlanContents,
   type PlanDelta,
   type PlanIssue,
   type PlanRegion,
@@ -144,6 +145,7 @@ export interface IPlanService {
   joinedRoadCells(planId: string): number;
   unmeasuredCount(planId: string): number;
   customParts(planId: string): number;
+  contents(planId: string): PlanContents | null;
   unloadedCount(planId: string): number;
   setUnloaded(points: ReadonlyArray<UnloadedPoint>): void;
   seamTally(planId: string): SeamTally;
@@ -166,6 +168,7 @@ export interface IPlanService {
     models: ReadonlyMap<number, PlateHeights>,
     train: string,
   ): void;
+  setRaisedTrack(track: ReadonlyMap<number, number>, models: ReadonlyMap<number, number>): void;
   checkConnectionsWith(connections: ConnectionCheck | null): void;
   createPlan(plan: NewPlan): string;
   updatePlan(planId: string, patch: PlanPatch): void;
@@ -498,6 +501,11 @@ export class PlanService implements IPlanService {
     return this.evaluation.unchecked() ? 0 : this.evaluation.customParts(index);
   }
 
+  contents(planId: string): PlanContents | null {
+    const index = this.indexOf(planId);
+    return this.evaluation.unchecked() ? null : this.evaluation.contents(index);
+  }
+
   unloadedCount(planId: string): number {
     return this.evaluation.unloadedCount(this.indexOf(planId));
   }
@@ -666,6 +674,14 @@ export class PlanService implements IPlanService {
     evaluation.resetChanges();
     const trackChanged = evaluation.setLowClearance(TRACK_SEGMENT, track, train);
     const modelsChanged = evaluation.setLowClearance(MODEL_SEGMENT, models, train);
+    if (trackChanged || modelsChanged) this.afterChange(false);
+  }
+
+  setRaisedTrack(track: ReadonlyMap<number, number>, models: ReadonlyMap<number, number>): void {
+    const evaluation = this.evaluation;
+    evaluation.resetChanges();
+    const trackChanged = evaluation.setRaisedTrack(TRACK_SEGMENT, track);
+    const modelsChanged = evaluation.setRaisedTrack(MODEL_SEGMENT, models);
     if (trackChanged || modelsChanged) this.afterChange(false);
   }
 

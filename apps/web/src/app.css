@@ -972,6 +972,49 @@ footer {
   color: var(--status-warn);
 }
 
+.plan-unchecked {
+  color: var(--status-warn);
+  font-style: italic;
+}
+
+.plan-idle {
+  color: var(--text-muted);
+}
+
+.plan-verdict-reason,
+.plan-coverage-note {
+  margin: 0 0 var(--space-1);
+}
+
+.plan-coverage-note {
+  margin-left: var(--space-5);
+  font-size: var(--text-small);
+}
+
+.plan-not-made {
+  margin: 0 0 var(--space-2);
+}
+
+.plan-not-made > summary {
+  cursor: pointer;
+  color: var(--status-warn);
+}
+
+.plan-not-made > ul {
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan-not-made-check > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.plan-not-made-check > summary::-webkit-details-marker {
+  display: none;
+}
+
 .plan-issues {
   margin: var(--space-1) 0 var(--space-2) var(--space-5);
   padding: 0;

@@ -331,7 +331,7 @@ export {
   unloadedIssue,
   type UnloadedPoint,
 } from "./plan/unloaded-placements.ts";
-export { PlanEvaluation, type PlateHeights } from "./plan/plan-evaluation.ts";
+export { PlanEvaluation, type PlanContents, type PlateHeights } from "./plan/plan-evaluation.ts";
 export { RECT_FLOATS, type PlanShape } from "./plan/plan-shape.ts";
 export { ALONG_X, ALONG_Z } from "./plan/plan-table-edges.ts";
 export {
