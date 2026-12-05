@@ -189,6 +189,7 @@ export { trackRuns } from "./track/track-runs.ts";
 export { pieceEnds, type PieceEnds, type PiecePlacement } from "./track/piece-ends.ts";
 export { TrackPaths } from "./track/track-paths.ts";
 export {
+  prepareInsertions,
   trackInsertions,
   type InsertionEnds,
   type TrackInsertion,
@@ -393,7 +394,12 @@ export {
   type TrackMove,
   type TrackPieceDef,
 } from "./track/track-pose.ts";
-export { runMoves, type TrackRun, type TrackSegment } from "./track/track-solver.ts";
+export {
+  prepareTurnSequences,
+  runMoves,
+  type TrackRun,
+  type TrackSegment,
+} from "./track/track-solver.ts";
 export {
   CLOSURE_BUDGET,
   solveClosure,
@@ -614,6 +620,16 @@ export type { MateFinder, PartNamingFinder, PlacementNamingFinder } from "./conn
 export { NO_PROPOSAL_SLOT, ProposalProgress } from "./connect/proposal-progress.ts";
 export { LatticeStudFinder } from "./connect/lattice-stud-finder.ts";
 export { KernelLatticeStudFinder } from "./connect/kernel-lattice-stud-finder.ts";
+export {
+  KernelRestFaces,
+  REST_RESTS,
+  REST_TIPS,
+  REST_UNTOUCHED,
+  restWords,
+  type RestAnswer,
+  type RestModel,
+  type RestVerdict,
+} from "./connect/kernel-rest-faces.ts";
 export { KernelSparseConnectorFinder } from "./connect/kernel-sparse-connector-finder.ts";
 export {
   CANDIDATE_GAP,
@@ -672,6 +688,7 @@ export {
   type TechnicColumns,
   type TechnicSet,
 } from "./technic-fit.ts";
+export { NO_STUD_TOP, StudTopLift } from "./connect/stud-top-lift.ts";
 export {
   VolumeIndex,
   FootprintGrid,

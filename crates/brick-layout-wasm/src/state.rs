@@ -5,7 +5,7 @@ use brick_layout::{
     QuarterTurn, Region, SnapQuery, World, WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 8;
+pub const PROTOCOL: u32 = 11;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -40,6 +40,7 @@ pub struct State {
     pub(crate) out: Vec<u32>,
     pub(crate) lattices: crate::lattice::Lattices,
     pub(crate) sparse: crate::sparse::Sparse,
+    pub(crate) rests: crate::rest::Rests,
     detail: u32,
     world: World,
     proposals: Proposals,
@@ -99,6 +100,7 @@ impl State {
             out: Vec::new(),
             lattices: crate::lattice::Lattices::default(),
             sparse: crate::sparse::Sparse::default(),
+            rests: crate::rest::Rests::default(),
             detail: 0,
             world: World::default(),
             proposals: Proposals::default(),
@@ -1069,6 +1071,27 @@ mod tests {
             );
         }
         assert_eq!(state.sparse_load(finder, load(0, 0)), 0);
+    }
+
+    #[test]
+    fn refuses_a_rest_pose_past_the_reach_with_the_shared_pose_out_of_reach_code() {
+        let mut state = State::new(None);
+        let index = state.rest_new() as u32;
+        let part = part_key(5, 0);
+        let plate = [0, 0, 128, 0, 0, 0, 0, 320, 320, 0, 128];
+        state.words(plate.len());
+        state.words[..plate.len()].copy_from_slice(&plate);
+        assert_eq!(state.rest_load(index, part, 1, 1), 0);
+        let far = 1 << 30;
+        let at = |x, y_plates| crate::lattice::At::of(part, x, 0, y_plates, 0);
+        assert_eq!(state.rest_insert(index, 1, at(far, 0)), POSE_OUT_OF_REACH);
+        assert_eq!(state.rest_insert(index, 1, at(0, 0)), 0);
+        assert_eq!(state.rest_query(index, at(far, 1), -1), POSE_OUT_OF_REACH);
+        assert_eq!(
+            state.rest_levels(index, at(far, 1), 1, 4, -1),
+            POSE_OUT_OF_REACH
+        );
+        assert_eq!(state.rest_query(index, at(0, 1), -1), 1);
     }
 
     #[test]

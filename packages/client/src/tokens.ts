@@ -25,6 +25,7 @@ import type { IConnectorSnap } from "./connect/connector-snap.ts";
 import type { IConnectorTables } from "./connect/connector-tables.ts";
 import type { IPlacementSearch } from "./connect/placement-search.ts";
 import type { IStudClearance } from "./connect/stud-clearance.ts";
+import type { RestFaces } from "./connect/rest-faces.ts";
 import type { SparseFinder } from "./connect/sparse-finder.ts";
 import type { StudFinder } from "./connect/stud-finder.ts";
 import type { ICredits } from "./credits/credits-service.ts";
@@ -67,6 +68,7 @@ import type { IModelScene } from "./scene/model-scene.ts";
 import type { ITrackScene } from "./scene/track-scene.ts";
 import type { ISimClient } from "./sim/sim-client.ts";
 import type { ITrainPlay } from "./play/train-play.ts";
+import type { ISwitchRoutes } from "./trains/switch-routes.ts";
 import type { IRailYard } from "./trains/rail-yard.ts";
 import type { ITallestTrain } from "./trains/tallest-train.ts";
 import type { ITrackPiers } from "./edit/track-piers.ts";
@@ -216,6 +218,8 @@ export const BOM_SERVICE: ServiceIdentifier<IBomService> = Symbol.for("brr.clien
 export const OWNED_PARTS: ServiceIdentifier<IOwnedParts> = Symbol.for("brr.client.OwnedParts");
 export const TRAIN_PLAY: ServiceIdentifier<ITrainPlay> = Symbol.for("brr.client.TrainPlay");
 export const RAIL_YARD: ServiceIdentifier<IRailYard> = Symbol.for("brr.client.RailYard");
+export const SWITCH_ROUTES: ServiceIdentifier<ISwitchRoutes> =
+  Symbol.for("brr.client.SwitchRoutes");
 export const TALLEST_TRAIN: ServiceIdentifier<ITallestTrain> =
   Symbol.for("brr.client.TallestTrain");
 export const TRACK_PIERS: ServiceIdentifier<ITrackPiers> = Symbol.for("brr.client.TrackPiers");
@@ -259,6 +263,7 @@ export const LATTICE_STUD_FINDER: ServiceIdentifier<StudFinder> = Symbol.for(
 export const SPARSE_CONNECTOR_FINDER: ServiceIdentifier<SparseFinder> = Symbol.for(
   "brr.client.SparseConnectorFinder",
 );
+export const REST_FACES: ServiceIdentifier<RestFaces> = Symbol.for("brr.client.RestFaces");
 export const TRACK_END_FINDER: ServiceIdentifier<TrackEndFinder> = Symbol.for(
   "brr.client.TrackEndFinder",
 );

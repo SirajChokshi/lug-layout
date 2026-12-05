@@ -40,6 +40,14 @@ impl At {
             pose: LatticePose::new(x, z, y_plates, turn),
         })
     }
+
+    pub fn part(self) -> PartKey {
+        self.part
+    }
+
+    pub fn pose(self) -> LatticePose {
+        self.pose
+    }
 }
 
 #[derive(Default)]
