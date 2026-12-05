@@ -338,7 +338,8 @@ jobs:
         run: pnpm --filter @brr/e2e track-geometry-parity
 
   check:
-    if: ${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    name: ${{ (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/siraj/queue-tail-')) && 'check (branch push)' || 'check' }}
+    if: ${{ !cancelled() }}
     needs: [bundle, verify, e2e, held-out, library-connectors, library-bake]
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -352,4 +353,6 @@ jobs:
           LIBRARY_BAKE: ${{ needs.library-bake.result }}
         run: |
           echo "bundle: $BUNDLE, verify: $VERIFY, e2e: $E2E, held-out: $HELD_OUT, library connectors: $LIBRARY_CONNECTORS, library-bake: $LIBRARY_BAKE"
-          exit 1
+          case " $BUNDLE $VERIFY $E2E $HELD_OUT $LIBRARY_CONNECTORS $LIBRARY_BAKE " in
+            *" failure "* | *" cancelled "*) exit 1 ;;
+          esac
