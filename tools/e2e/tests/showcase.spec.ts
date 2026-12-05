@@ -5,10 +5,7 @@ import { EditorPage, TRACK_ITEM, chooseShellMode } from "./editor-page.ts";
 const READY_TIMEOUT_MS = 150_000;
 const SELECTION_RGB = [0x1d, 0x63, 0xc9] as const;
 const SELECTION_TOLERANCE = 10;
-const LOOP_MIDDLE = { x: 800, y: 470 } as const;
-const LOOP_MIDDLE_GROUND = { x: 140, z: 160 } as const;
-const GROUND_PROBE_PX = 24;
-const GROUND_SEEK_STEPS = 4;
+const LOOP_MIDDLE = { x: 0, z: 0 } as const;
 const BASEPLATE = "ldraw:3811@2";
 const RUN_FROM = { x: -200, z: -200 } as const;
 const RUN_TO = { x: 200, z: -200 } as const;
@@ -94,49 +91,6 @@ async function openTrainLoop(page: Page): Promise<void> {
   await expect(page.locator(".welcome")).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
   await expect(editor).toHaveAttribute("data-meshes", "settled", { timeout: READY_TIMEOUT_MS });
   await expect(editor).not.toHaveAttribute("data-far-tier", "loading");
-}
-
-async function groundUnder(page: Page, x: number, y: number): Promise<{ x: number; z: number }> {
-  await page.mouse.move(x, y);
-  const hover = (await page.locator(".editor").getAttribute("data-hover")) ?? "";
-  const [groundX, groundZ] = hover.split(",").map(Number);
-  if (groundX === undefined || groundZ === undefined || Number.isNaN(groundX + groundZ)) {
-    throw new Error(`no ground is under the cursor at ${x}, ${y}`);
-  }
-  return { x: groundX, z: groundZ };
-}
-
-async function screenOverLoopMiddle(page: Page): Promise<{ x: number; y: number }> {
-  const box = await page.locator("canvas.scene").boundingBox();
-  if (!box) throw new Error("the editor canvas is not laid out");
-  let x = box.x + LOOP_MIDDLE.x;
-  let y = box.y + LOOP_MIDDLE.y;
-  for (let step = 0; step < GROUND_SEEK_STEPS; step++) {
-    const here = await groundUnder(page, x, y);
-    const right = await groundUnder(page, x + GROUND_PROBE_PX, y);
-    const below = await groundUnder(page, x, y + GROUND_PROBE_PX);
-    const xPerPx = {
-      x: (right.x - here.x) / GROUND_PROBE_PX,
-      z: (right.z - here.z) / GROUND_PROBE_PX,
-    };
-    const yPerPx = {
-      x: (below.x - here.x) / GROUND_PROBE_PX,
-      z: (below.z - here.z) / GROUND_PROBE_PX,
-    };
-    const missing = { x: LOOP_MIDDLE_GROUND.x - here.x, z: LOOP_MIDDLE_GROUND.z - here.z };
-    const det = xPerPx.x * yPerPx.z - yPerPx.x * xPerPx.z;
-    x += (missing.x * yPerPx.z - yPerPx.x * missing.z) / det;
-    y += (xPerPx.x * missing.z - xPerPx.z * missing.x) / det;
-  }
-  return { x, y };
-}
-
-async function selectInLoop(page: Page): Promise<string | null> {
-  const editor = page.locator(".editor");
-  const { x, y } = await screenOverLoopMiddle(page);
-  await page.mouse.click(x, y);
-  await expect(editor).not.toHaveAttribute("data-selection-count", "0");
-  return editor.getAttribute("data-selection-count");
 }
 
 async function settled(page: Page): Promise<void> {
@@ -249,8 +203,8 @@ test("the showcase view hides the editor and its overlays, keeps the camera and 
 test("Save picture saves the 3D view and the 2D plan at the canvas size, named after the world, with none of the editor's overlays, and twice the size on request", async ({
   page,
 }) => {
-  await openTrainLoop(page);
-  await selectInLoop(page);
+  const built = await EditorPage.openStarter(page, "train-loop");
+  expect(await built.select(LOOP_MIDDLE)).toBe(BASEPLATE);
   const menu = page.locator(".world-menu");
   await menu.locator("> summary").click();
   const canvas = await canvasSize(page);

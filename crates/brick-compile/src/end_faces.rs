@@ -5,7 +5,7 @@ use crate::exact_tree::{
     apply, compose, exact_identity, flat_polygons_of, plan_point, rational_to_f64, ExactMatrix,
     ExactPoint, FlatPolygon, PlacementTree, PlanPoint, TreeError, TreeLibrary,
 };
-use crate::flatten::Library;
+use crate::library::Library;
 use crate::rail_scan::{
     crosses_scan, level_scans_from_top, merged_intervals, scan_line_along, top_rail_pair, Interval,
     ScanLine,
