@@ -2,32 +2,12 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import {
-  ACTIONS_DIRECTORY,
-  EVERY_JOB,
-  RUST_INPUTS,
-  WORKFLOW_FILE,
-  runScope,
-  type RunScope,
-} from "./run-scope.ts";
-import { workspacePackages, type WorkspacePackage } from "./workspace.ts";
+import { repositoryInputs } from "./repository.ts";
+import { EVERY_JOB, RUST_INPUTS, WORKFLOW_FILE, runScope, type RunScope } from "./run-scope.ts";
+import type { WorkspacePackage } from "./workspace.ts";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
-const workflow = readFileSync(join(repoRoot, WORKFLOW_FILE), "utf8");
-const actions: ReadonlyMap<string, string> = new Map(
-  readdirSync(join(repoRoot, ACTIONS_DIRECTORY), { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => [
-      entry.name,
-      readFileSync(join(repoRoot, ACTIONS_DIRECTORY, entry.name, "action.yml"), "utf8"),
-    ]),
-);
-const packages = workspacePackages(repoRoot);
-const rootScripts: Readonly<Record<string, string>> = (
-  JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as {
-    readonly scripts: Readonly<Record<string, string>>;
-  }
-).scripts;
+const { workflowAfter: workflow, actions, packages, rootScripts } = repositoryInputs(repoRoot);
 const NOTHING: RunScope = {
   verify: false,
   verifyCode: false,
