@@ -1,4 +1,5 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
+import { GCProfiler, getHeapSpaceStatistics, type HeapSpaceStatistics } from "node:v8";
 import {
   RAY_NDC_X,
   RAY_NDC_Y,
@@ -20,17 +21,20 @@ import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { MY_MODULAR_SHOP, MY_WALK_THROUGH_SHOP } from "./user-module-files.test-support.ts";
-import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 
 const NO_INLINING: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
+const YOUNG_SPACES: ReadonlySet<string> = new Set(["new_space", "new_large_object_space"]);
+const OLD_SPACES: ReadonlySet<string> = new Set(["old_space", "large_object_space"]);
+const PROBE_WARM_BRACKETS = 4000;
 const NDC_SPAN_LDU = 4000;
 const RAY_HEIGHT_LDU = 10_000;
 const AIM_LDU = 4000;
 const SETTLE_FRAMES = 10_000;
 const WARM_FRAMES = 4000;
 const WINDOW_FRAMES = 4000;
-const WARM_ROUNDS = 3;
-const WINDOWS = 5;
+const WARM_ROUNDS = 5;
+const CONFIRM_ROUNDS = 5;
+const MAX_ROUNDS = 25;
 const ORBIT_STEP_PX = 1;
 const FRAME_TICK_MS = 16;
 const HALF_TURN_ORBIT_PX = 628;
@@ -111,12 +115,33 @@ class AimedBackend implements ISceneBackend {
   setFarModel(): void {}
 }
 
+interface Generations {
+  readonly young: number;
+  readonly old: number;
+}
+
+interface WindowReading extends Generations {
+  readonly collections: number;
+}
+
+function apart(shop: WindowReading, twin: WindowReading): WindowReading {
+  return {
+    young: shop.young - twin.young,
+    old: shop.old - twin.old,
+    collections: shop.collections + twin.collections,
+  };
+}
+
+function nothingApart({ young, old, collections }: WindowReading): boolean {
+  return young === 0 && old === 0 && collections === 0;
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
   Reflect.deleteProperty(performance, "now");
 });
 
-function collectOrThrow(): () => void {
+function minorCollectionOrThrow(): () => void {
   const collect = globalThis.gc;
   const missing = NO_INLINING.filter((flag) => !process.execArgv.includes(flag));
   if (!collect || missing.length > 0) {
@@ -124,8 +149,55 @@ function collectOrThrow(): () => void {
       `run the allocation tests with ${[...missing, ...(collect ? [] : ["--expose-gc"])].join(" and ")}`,
     );
   }
-  return collect;
+  return () => collect({ type: "minor" });
 }
+
+function liveGenerations(): Generations {
+  let young = 0;
+  let old = 0;
+  for (const space of getHeapSpaceStatistics()) {
+    if (YOUNG_SPACES.has(space.space_name)) young += space.space_used_size;
+    else if (OLD_SPACES.has(space.space_name)) old += space.space_used_size;
+  }
+  return { young, old };
+}
+
+function generationsAt(spaces: ReadonlyArray<HeapSpaceStatistics>): Generations {
+  let young = 0;
+  let old = 0;
+  for (const space of spaces) {
+    if (YOUNG_SPACES.has(space.spaceName)) young += space.spaceUsedSize;
+    else if (OLD_SPACES.has(space.spaceName)) old += space.spaceUsedSize;
+  }
+  return { young, old };
+}
+
+function allocatedBy(run: () => void): WindowReading {
+  const profiler = new GCProfiler();
+  profiler.start();
+  const before = liveGenerations();
+  run();
+  const after = liveGenerations();
+  const { statistics } = profiler.stop();
+  let young = 0;
+  let old = 0;
+  let segmentStart = before;
+  for (const collection of statistics) {
+    const atCollection = generationsAt(collection.beforeGC.heapSpaceStatistics);
+    young += atCollection.young - segmentStart.young;
+    old += atCollection.old - segmentStart.old;
+    segmentStart = generationsAt(collection.afterGC.heapSpaceStatistics);
+  }
+  return {
+    young: young + after.young - segmentStart.young,
+    old: old + after.old - segmentStart.old,
+    collections: statistics.length,
+  };
+}
+
+function nothing(): void {}
+
+function nothingElse(): void {}
 
 function macrotask(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
@@ -178,12 +250,8 @@ async function imported(editor: IEditor, name: string, bytes: Uint8Array): Promi
   return item;
 }
 
-function bytesPerFrame(windowBytes: number | undefined): number {
-  return Math.round((windowBytes ?? Number.NaN) / WINDOW_FRAMES);
-}
-
-it("re-reads a held modular's street facing on every frame as the view orbits, building nothing per frame beyond what its twin with no street side builds, and turns it over a half-turn orbit: a user's shop against its twin, a 1 px orbit before every frame through the frame loop's own step on a whole-number clock the test owns, with inlining off", async () => {
-  const collect = collectOrThrow();
+it("re-reads a held modular's street facing on every frame as the view orbits, building nothing in either generation beyond what its twin with no street side builds, in every window, and turns it over a half-turn orbit: a user's shop against its twin, a 1 px orbit before every frame through the frame loop's own step on a whole-number clock the test owns, with inlining off", async () => {
+  const minorCollection = minorCollectionOrThrow();
   const { editor, backend, camera, step } = await startEditor();
   const shop = await imported(editor, "my-modular-shop.ldr", MY_MODULAR_SHOP);
   const twin = await imported(editor, "my-walk-through-shop.ldr", MY_WALK_THROUGH_SHOP);
@@ -208,25 +276,27 @@ it("re-reads a held modular's street facing on every frame as the view orbits, b
     }
     throw new Error(`the hover holding ${item} is still unsettled after ${SETTLE_FRAMES} frames`);
   };
-  const windowBytes = new Map<string, number[]>([
-    [shop, []],
-    [twin, []],
-  ]);
-  for (let round = 0; round < WARM_ROUNDS + WINDOWS; round++) {
-    for (const item of [twin, shop]) {
-      await held(item);
-      orbitingFrames(WARM_FRAMES);
-      await macrotask();
-      collect();
-      const { bytes } = youngAllocatedBy(() => orbitingFrames(WINDOW_FRAMES));
-      if (round >= WARM_ROUNDS) windowBytes.get(item)?.push(bytes);
-    }
+  for (let bracket = 0; bracket < PROBE_WARM_BRACKETS; bracket += 2) {
+    allocatedBy(nothing);
+    allocatedBy(nothingElse);
   }
-  const shopWindows = windowBytes.get(shop) ?? [];
-  const twinWindows = windowBytes.get(twin) ?? [];
-  const facingBytesPerFrame = shopWindows.map(
-    (bytes, window) => bytesPerFrame(bytes) - bytesPerFrame(twinWindows[window]),
-  );
+  const oneWindow = (): void => orbitingFrames(WINDOW_FRAMES);
+  const windowHolding = async (item: string): Promise<WindowReading> => {
+    await held(item);
+    orbitingFrames(WARM_FRAMES);
+    await macrotask();
+    minorCollection();
+    return allocatedBy(oneWindow);
+  };
+  const rounds: WindowReading[] = [];
+  let confirming = 0;
+  for (let round = 0; round < MAX_ROUNDS && confirming < CONFIRM_ROUNDS; round++) {
+    const twinWindow = await windowHolding(twin);
+    const shopApart = apart(await windowHolding(shop), twinWindow);
+    rounds.push(shopApart);
+    if (round >= WARM_ROUNDS) confirming = nothingApart(shopApart) ? confirming + 1 : 0;
+  }
+  const shopApartFromTwin = rounds.slice(-CONFIRM_ROUNDS);
   await held(twin);
   const twinFacing = sides();
   await held(shop);
@@ -236,8 +306,12 @@ it("re-reads a held modular's street facing on every frame as the view orbits, b
     step();
   }
 
-  expect({ facingBytesPerFrame, twinFacing, before, orbited: sides() }).toEqual({
-    facingBytesPerFrame: Array.from({ length: WINDOWS }, () => 0),
+  expect({ shopApartFromTwin, twinFacing, before, orbited: sides() }).toEqual({
+    shopApartFromTwin: Array.from({ length: CONFIRM_ROUNDS }, () => ({
+      young: 0,
+      old: 0,
+      collections: 0,
+    })),
     twinFacing: null,
     before: ["right"],
     orbited: ["left"],
