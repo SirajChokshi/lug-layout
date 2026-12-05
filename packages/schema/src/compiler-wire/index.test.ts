@@ -7,4 +7,8 @@ describe("the compiler wire constants table", () => {
     expect(COMPILER_WIRE.units.sixteenthsPerLdu).toBe(SIXTEENTHS_PER_LDU);
     expect(COMPILER_WIRE.identify.limitLdu).toBe(CERTIFIED_RESIDUAL_LIMIT_LDU);
   });
+
+  it("pads the region a held part's faces are probed in by one LDU, in sixteenths", () => {
+    expect(COMPILER_WIRE.units.nearMarginSixteenths).toBe(SIXTEENTHS_PER_LDU);
+  });
 });

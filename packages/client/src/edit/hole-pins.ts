@@ -19,8 +19,9 @@ import {
   type LayoutKernel,
   type SnapShapes,
 } from "@brr/domain";
-import { PLATE_LDU, SIXTEENTHS_PER_LDU, rot90Cos, rot90Sin, type Rot90 } from "@brr/math";
+import { PLATE_SIXTEENTHS, SIXTEENTHS_PER_LDU, rot90Cos, rot90Sin, type Rot90 } from "@brr/math";
 import type { BundleLod } from "@brr/schema/bundle";
+import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import { inject, injectable } from "inversify";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { ILayoutKernelLoader } from "../layout/layout-kernel-loader.ts";
@@ -37,8 +38,6 @@ const LDRAW_PART_PREFIX = "ldraw:";
 const VECTOR_INTS = 3;
 const SMALL_INTEGER_LIMIT = 2 ** 30;
 const HELD_PLACEMENT = SMALL_INTEGER_LIMIT - 1;
-const NEAR_MARGIN_SIXTEENTHS = SIXTEENTHS_PER_LDU;
-const PLATE_SIXTEENTHS = PLATE_LDU * SIXTEENTHS_PER_LDU;
 const POSE_WORDS = 4;
 const POOL_SLICE_MS = 8;
 const BOX_ENDS = 2;
@@ -219,6 +218,7 @@ function widenAround(
   const turn = rot as Rot90;
   const cos = rot90Cos(turn);
   const sin = rot90Sin(turn);
+  const margin = COMPILER_WIRE.units.nearMarginSixteenths;
   const dx = x * SIXTEENTHS_PER_LDU;
   const dz = z * SIXTEENTHS_PER_LDU;
   const dy = yPlates * PLATE_SIXTEENTHS;
@@ -228,14 +228,14 @@ function widenAround(
       const along = j === 0 ? box.min[2] : box.max[2];
       const worldX = cos * across + sin * along + dx;
       const worldZ = cos * along - sin * across + dz;
-      region.min[0] = Math.min(region.min[0], worldX - NEAR_MARGIN_SIXTEENTHS);
-      region.max[0] = Math.max(region.max[0], worldX + NEAR_MARGIN_SIXTEENTHS);
-      region.min[2] = Math.min(region.min[2], worldZ - NEAR_MARGIN_SIXTEENTHS);
-      region.max[2] = Math.max(region.max[2], worldZ + NEAR_MARGIN_SIXTEENTHS);
+      region.min[0] = Math.min(region.min[0], worldX - margin);
+      region.max[0] = Math.max(region.max[0], worldX + margin);
+      region.min[2] = Math.min(region.min[2], worldZ - margin);
+      region.max[2] = Math.max(region.max[2], worldZ + margin);
     }
   }
-  region.min[1] = Math.min(region.min[1], box.min[1] + dy - NEAR_MARGIN_SIXTEENTHS);
-  region.max[1] = Math.max(region.max[1], box.max[1] + dy + NEAR_MARGIN_SIXTEENTHS);
+  region.min[1] = Math.min(region.min[1], box.min[1] + dy - margin);
+  region.max[1] = Math.max(region.max[1], box.max[1] + dy + margin);
 }
 
 function regionAround(box: LocalBox, pose: LatticePose): KernelRegion {
