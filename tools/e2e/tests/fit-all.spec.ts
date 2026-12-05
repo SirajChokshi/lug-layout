@@ -146,7 +146,7 @@ async function run(cab: Locator, page: Page): Promise<void> {
   await expect.poll(async () => Number(await cab.getAttribute("data-speed"))).toBeGreaterThan(0);
 }
 
-test("Fit all while a train runs leaves Follow as it was: on stays on, and off stays off with the whole layout framed as the train goes round, until ticking Follow follows again", async ({
+test("Fit all while a train runs leaves Follow as it was: on stays on, and off stays off with the whole layout framed as the train goes round, until pressing Follow follows again", async ({
   page,
 }) => {
   const { cab, follow, free } = await trainLoopInPlay(page);
