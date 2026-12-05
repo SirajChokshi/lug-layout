@@ -84,6 +84,7 @@ import {
   outlinesOverlap,
   GENDER_MALE,
   NO_SHAPE,
+  NO_OBSTACLE,
   CandidatePoses,
   type ModelConnectors,
   type TrackEnd,
@@ -279,10 +280,12 @@ import {
   clashOut,
 } from "../trains/part-clash.ts";
 import {
+  BARE_TABLE,
   placementChoice,
   type IPlacementSearch,
   type PlacementChoice,
   type PlacementWindow,
+  type TableCellCovered,
 } from "../connect/placement-search.ts";
 import {
   NO_SEAT_PIECES,
@@ -341,7 +344,7 @@ import {
   cellsWithin,
   platesWithin,
 } from "./cursor-pick.ts";
-import { PlanFacts } from "./plan-facts.ts";
+import { PlanFacts, type PlanTrackFacts, type TrackOverlap } from "./plan-facts.ts";
 import { RealElementsCheck, type RealElementsView } from "./real-elements-check.ts";
 import {
   OBSTACLE_RECT_FLOATS,
@@ -2538,6 +2541,10 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly tileModels: PlacedModel[] = [];
   private readonly restingTop = new Float64Array(1);
   private readonly solidProbe: SolidProbe = { placeable: null, x: 0, z: 0, rot: 0, yPlates: 0 };
+  private readonly planTrack: PlanTrackFacts = {
+    overlapOf: (model, mated) => this.trackOverlapOf(model, mated),
+    tableCovered: (model) => this.tableCoveredUnder(model),
+  };
   private readonly heldTrackPose: HeldTrackPose = { turn: null, xStuds: 0, zStuds: 0, yPlates: 0 };
   private readonly probeSeatsStud = (cellX: number, cellZ: number, baseLdu: number): boolean => {
     const { placeable, x, z, rot, yPlates } = this.solidProbe;
@@ -2669,6 +2676,7 @@ export class Editor implements IEditor, IEditedWorld {
       },
       catalog,
       RESTS_ON_TABLE_Y_PLATES,
+      this.planTrack,
       this.trackBridges,
     );
     this.realElements = new RealElementsCheck(loader, catalog, EDITOR_LOD);
@@ -3454,6 +3462,10 @@ export class Editor implements IEditor, IEditedWorld {
     this.facts.noteReplaced(view.removed, view.added);
     this.refreshRoads();
     const carriedTrackChanged = this.syncModelTrack();
+    if (carriedTrackChanged) {
+      this.facts.noteTrackChanged();
+      this.queueFactFlush();
+    }
     this.refreshTrains();
     if (this.active === pending) this.holdChecked(checked);
     this.placeGhost();
@@ -6250,6 +6262,26 @@ export class Editor implements IEditor, IEditedWorld {
   ): TrackBlock | null {
     const drawing = this.trackWorld.drawing();
     if (!drawing) return null;
+    const held = this.probedTrack(drawing, placeable, x, z, rot, yPlates);
+    if (held === null) return null;
+    this.trackWorld.ensureObstacles();
+    return drawing.modelBlocker(
+      this.solidRectsIn,
+      held,
+      skip.moving,
+      skip.owners,
+      this.probeSeatsStud,
+    );
+  }
+
+  private probedTrack(
+    drawing: TrackDrawing,
+    placeable: Placeable,
+    x: number,
+    z: number,
+    rot: number,
+    yPlates: number,
+  ): Readonly<HeldTrackPose> | null {
     const held = this.heldTrackPose;
     held.xStuds = x / STUD_LDU;
     held.zStuds = z / STUD_LDU;
@@ -6262,20 +6294,60 @@ export class Editor implements IEditor, IEditedWorld {
     if (heldPieceCount === 0 && drawing.pieceCount + this.trackWorld.carriedModels().length === 0) {
       return null;
     }
-    this.trackWorld.ensureObstacles();
     const probe = this.solidProbe;
     probe.placeable = placeable;
     probe.x = x;
     probe.z = z;
     probe.rot = rot;
     probe.yPlates = yPlates;
-    return drawing.modelBlocker(
+    return held;
+  }
+
+  private trackOverlapOf(model: PlacedModel, mated: ReadonlySet<PlacedModel>): TrackOverlap | null {
+    const drawing = this.trackWorld.drawing();
+    if (!drawing) return null;
+    const { x, z, rot, yPlates } = model.handle;
+    const held = this.probedTrack(drawing, model.placeable, x, z, rot, yPlates);
+    if (held === null) return null;
+    const placement = drawing.modelTrackPlacement(
       this.solidRectsIn,
       held,
-      skip.moving,
-      skip.owners,
+      this.carriedBy(drawing, [model, ...mated]),
       this.probeSeatsStud,
     );
+    if (placement === NO_OBSTACLE) return null;
+    if (placement < drawing.pieceCount) return { kind: "laid", piece: placement };
+    const carrier = this.carrierOf(placement - drawing.pieceCount);
+    return carrier === null ? null : { kind: "carried", carrier };
+  }
+
+  private tableCoveredUnder(model: PlacedModel): TableCellCovered {
+    const drawing = this.trackWorld.drawing();
+    if (!drawing || drawing.pieceCount + this.trackWorld.carriedModels().length === 0) {
+      return BARE_TABLE;
+    }
+    const own = this.carriedBy(drawing, [model]);
+    return (cellX, cellZ) => drawing.coversTableCell(cellX, cellZ, RESTS_ON_TABLE_Y_PLATES, own);
+  }
+
+  private carriedBy(
+    drawing: TrackDrawing,
+    models: ReadonlyArray<PlacedModel>,
+  ): ReadonlySet<number> {
+    const pieces = new Set<number>();
+    for (const model of models) {
+      const [first, last] = this.trackWorld.carriedRange(model) ?? [0, 0];
+      for (let carried = first; carried < last; carried++) pieces.add(drawing.pieceCount + carried);
+    }
+    return pieces;
+  }
+
+  private carrierOf(carried: number): PlacedModel | null {
+    for (const model of this.trackWorld.carriedModels()) {
+      const [first, last] = this.trackWorld.carriedRange(model) ?? [0, 0];
+      if (carried >= first && carried < last) return model;
+    }
+    return null;
   }
 
   private trackSkip(
@@ -6622,12 +6694,15 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const hasTrack = this.trackWorld.drawing() !== null;
     const trackRows = trackChanged && hasTrack;
+    if (trackChanged || carriedTrackChanged) this.facts.noteTrackChanged();
     if (worldChanged || trackRows) {
       const delta = this.planDelta;
       delta.reset();
       if (worldChanged) this.appendModelView(delta, view);
       if (trackRows) appendTrackChange(delta, this.trackWorld, edit.track);
       else if (carriedTrackChanged) this.trackWorld.writeIssues(delta);
+      if (!worldChanged)
+        writeModelUpdates(delta, this.factUpdates, this.facts.flush(this.factUpdates));
       this.plans.apply(delta);
     }
     if (view.added.length + view.removed.length > 0) this.trackWorld.invalidateObstacles();
