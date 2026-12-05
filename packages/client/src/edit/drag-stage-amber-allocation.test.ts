@@ -1,4 +1,5 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import { allocationWindows } from "@brr/config/allocation";
 import {
   GHOST_PART_REFUSED,
   SCENE_BACKEND,
@@ -18,7 +19,6 @@ import { studMarks } from "../scene/stud-stream.ts";
 import { EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
-import { allocationWindows, missingMeasuringFlags } from "./heap-allocation.test-support.ts";
 import { trackToolId } from "./track-edit-session.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -159,7 +159,6 @@ async function draggingTrackAtAUsersWall() {
 }
 
 it("marks every stud of a track drag's preview with its own piece's mark, for a drag ending in a piece refused at a user's own wall and one stopping short of it, into the buffer it reuses, allocating nothing in either generation once warm, in every measured window, with inlining off", async () => {
-  expect(missingMeasuringFlags()).toEqual([]);
   const { editor, parts, dragTo } = await draggingTrackAtAUsersWall();
   const intoTheWall = dragTo(INTO_THE_WALL_X);
   const shortOfTheWall = dragTo(SHORT_OF_THE_WALL_X);

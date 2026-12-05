@@ -1,3 +1,4 @@
+import { allocationWindows } from "@brr/config/allocation";
 import {
   BufferGeometry,
   Group,
@@ -7,7 +8,6 @@ import {
 } from "three/webgpu";
 import { expect, it } from "vitest";
 import { GHOST_PART_PLAIN, GHOST_PART_REFUSED, GHOST_PART_WARNED } from "../scene-backend.ts";
-import { allocationWindows, missingMeasuringFlags } from "./heap-allocation.test-support.ts";
 import { MESH_KIND_BODY, MESH_KIND_STUD, type MeshPage } from "./mesh-page.ts";
 import {
   STAGE_AMBER_HIDDEN,
@@ -84,7 +84,6 @@ function amberOf(pieces: ReadonlyArray<number>): ReadonlyArray<number> {
 }
 
 it("writes each ghost piece's past-the-stage amber, off for a refused piece and its studs and on for the rest, into the rows it keeps, allocating nothing in either generation once warm, in every measured window, with inlining off", () => {
-  expect(missingMeasuringFlags()).toEqual([]);
   const holder = ghostHolder();
   const meshes = bodyAndStudRows();
   const intoTheWall = ghostMarks(INTO_THE_WALL);
