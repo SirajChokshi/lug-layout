@@ -221,6 +221,9 @@ function PaintedRow({
         >
           <span className="palette-size">{entry.size}</span>
           <span className="palette-title">{entry.title}</span>
+          {chosen?.color && (
+            <span className="visually-hidden">, {colorDisplayName(chosen.color.name)}</span>
+          )}
           {showsColors && entry.items.length > 1 && (
             <span className="palette-row-colors">{`${entry.items.length} colours`}</span>
           )}

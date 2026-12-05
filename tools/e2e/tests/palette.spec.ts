@@ -83,6 +83,23 @@ test("picking the track tool or a track piece again puts it down, and picking a 
   );
 });
 
+test("a baseplate row's name says the colour it places, on Any and with a colour chosen", async ({
+  page,
+}) => {
+  await EditorPage.open(page);
+  const palette = page.locator(".palette");
+  const shelf = palette.locator('[data-section="baseplates"]');
+  const row = shelf.locator('.palette-row[data-group="ldraw:3811"] .palette-row-label');
+  await palette.locator('[role="tab"][data-filter="baseplates"]').click();
+
+  await expect(row).toHaveAttribute("data-item", GREEN_BASEPLATE);
+  await expect(row).toHaveAccessibleName(/3811 Baseplate 32 x 32\s*, Green\b/u);
+
+  await shelf.locator('.palette-color[data-color="19"]').click();
+  await expect(row).toHaveAttribute("data-item", TAN_BASEPLATE);
+  await expect(row).toHaveAccessibleName(/3811 Baseplate 32 x 32\s*, Tan\b/u);
+});
+
 test("mirroring a held switch shows only the mirrored switch as picked", async ({ page }) => {
   await EditorPage.open(page);
   const pieces = page.locator(".palette .palette-pieces [data-item]");
