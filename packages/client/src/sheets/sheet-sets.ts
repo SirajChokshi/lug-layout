@@ -285,15 +285,12 @@ export class SheetSets implements ISheetSets {
     this.unread = null;
     const renames = this.renamedWhileUnread;
     this.renamedWhileUnread = [];
-    const stored = renames.reduce(
-      (plans, rename) => this.followed(plans, rename),
-      this.storedPlans(record),
-    );
-    if (stored.size === 0) {
+    const loaded = this.storedPlans(record);
+    if (loaded.size === 0) {
       this.told();
       return;
     }
-    this.byPlan = stored;
+    this.byPlan = renames.reduce((plans, rename) => this.followed(plans, rename), loaded);
     if (renames.length > 0) this.changed();
     else this.told();
   }

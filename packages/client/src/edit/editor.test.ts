@@ -18622,6 +18622,58 @@ it("puts a world's stored print sheet sets on their own plans when a plan is rem
   });
 }, 120_000);
 
+it("drops a removed plan's stored print sheet sets when every plan that had sets is removed while they load, so a plan drawn after takes none of them on reopening", async () => {
+  const origin = new IDBFactory();
+  const first = await storingEditor(origin);
+  const cottage = await importUserFile(
+    first.editor,
+    "my-cottage.ldr",
+    new TextEncoder().encode(MY_COTTAGE),
+  );
+  await placer(first.editor, first.backend)(cottage, 0, 0);
+  first.editor.chooseItem(null);
+  const { planId: removed } = first.container
+    .get(PLAN_SERVICE)
+    .drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  const firstSets = first.container.get(SHEET_SETS);
+  const yard = firstSets.add(removed);
+  firstSets.update(removed, yard.id, { name: "Yard sheet" });
+  await vi.waitFor(() =>
+    expect(first.container.get(WORLD_SESSION).view().unsavedEdits).toBe(false),
+  );
+
+  const read = new HeldRead();
+  const second = await heldSheetSetReads(origin, read.landed);
+  const secondPlans = second.container.get(PLAN_SERVICE);
+  const secondSets = second.container.get(SHEET_SETS);
+  secondPlans.removePlan(removed);
+  read.land();
+  await vi.waitFor(() => expect(secondSets.loading()).toBe(false));
+  secondPlans.activatePlan(null);
+  const { planId: drawn } = secondPlans.drawTable({
+    minX: 1280,
+    minZ: -640,
+    maxX: 2560,
+    maxZ: 640,
+  });
+  await vi.waitFor(() =>
+    expect(second.container.get(WORLD_SESSION).view().unsavedEdits).toBe(false),
+  );
+  const third = await storingEditor(origin);
+  const thirdSets = third.container.get(SHEET_SETS);
+  await vi.waitFor(() => expect(thirdSets.loading()).toBe(false));
+  const reopened = third.container
+    .get(PLAN_SERVICE)
+    .plans()
+    .map((plan) => thirdSets.sets(plan.id).map((set) => set.name));
+
+  expect({ removed, drawn, reopened }).toEqual({
+    removed: "plan-0",
+    drawn: "plan-0",
+    reopened: [["Main plan", "Table plan"]],
+  });
+}, 120_000);
+
 it("re-plans a track drag in flight against the new obstacles when a seat-level import's studs land, and shows it before the pointer moves again", async () => {
   const importer = new GatedModelImporter();
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) =>
