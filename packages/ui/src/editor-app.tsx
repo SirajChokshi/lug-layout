@@ -31,6 +31,7 @@ import {
   type IScaleBar,
   type IShowcase,
   type IStarterWorlds,
+  type ISwitchRoutes,
   type ITrainPlay,
   tallyText,
   type SelectionView,
@@ -65,6 +66,7 @@ import { ShowcaseBar, runShowcaseCommand, useShowcaseSnapshot } from "./showcase
 import { SidePanel } from "./side-panel.tsx";
 import { Toasts } from "./toasts.tsx";
 import { SwitchLevers } from "./switch-levers.tsx";
+import { SwitchRoutes } from "./switch-routes.tsx";
 import {
   TrackBrushPanel,
   TrackExtendPanel,
@@ -113,6 +115,7 @@ interface EditorAppProps {
   readonly bomService: IBomService;
   readonly ownedParts: IOwnedParts;
   readonly play: ITrainPlay;
+  readonly switchRoutes: ISwitchRoutes;
   readonly palette: IPalette;
   readonly panels: IPanelLayout;
   readonly hotbar: IHotbar;
@@ -251,6 +254,7 @@ export function EditorApp({
   bomService,
   ownedParts,
   play,
+  switchRoutes,
   palette,
   panels,
   hotbar,
@@ -401,9 +405,12 @@ export function EditorApp({
         paletteDrag={palette.drag}
         options={options}
         tablePress={snapshot.mode === "table" ? snapshot.tablePress : null}
-      />
+      >
+        <PlanScaleBar scaleBar={scaleBar} />
+      </EditorCanvas>
       <NoteTexts notes={notes} />
       <SceneLabels editor={editor} snapshot={snapshot} />
+      <SwitchRoutes routes={switchRoutes} />
       <SwitchLevers play={play} />
       <ToolHud
         snapshot={snapshot}
@@ -415,15 +422,15 @@ export function EditorApp({
       <CanvasKey snapshot={snapshot} shellMode={mode} />
       <PlacementChip snapshot={snapshot} />
       <Toasts notices={notices} />
-      <div className="chrome">
-        <header className="menubar">
+      <header className="chrome">
+        <div className="menubar">
           <h1 className="brand">
             <Icon name="track" size={20} />
             Brick Railroad
           </h1>
           <ShellModeSwitch mode={mode} play={playSnapshot} onChoose={chooseMode} />
           <span className="menubar-title">{snapshot.world?.name}</span>
-        </header>
+        </div>
         <div className="toolstrip" onFocus={revealFocused}>
           {narrow && (
             <DrawerToggles open={shownDrawer} libraryShown={libraryShown} onToggle={toggleDrawer} />
@@ -444,7 +451,7 @@ export function EditorApp({
             onShowcaseCommand={runShowcase}
           />
         </div>
-      </div>
+      </header>
       <ShowcaseBar showcase={showcase} />
       <LibraryColumn
         panels={panels}
@@ -454,7 +461,6 @@ export function EditorApp({
         <PalettePanel editor={editor} snapshot={snapshot} palette={palette} />
         <KitLibrary editor={editor} snapshot={snapshot} />
       </LibraryColumn>
-      <PlanScaleBar scaleBar={scaleBar} />
       <SidePanel
         panels={panels}
         compact={layout !== "wide"}
