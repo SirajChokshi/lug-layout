@@ -638,7 +638,7 @@ describe("unsaved edits after a failed save", () => {
     const disk = { full: false };
     const { session, edited } = await sessionOnIndexedDb({
       origin,
-      storage: (stored) => worldWritesOnFullDisk(stored, disk),
+      storage: (stored) => worldWritesOnFullDisk(stored, disk, ["save", "restore"]),
     });
     session.placementsEdited(edited.place(0));
     await vi.waitFor(() => expect(session.view().world?.save).toBe("saved"));
@@ -672,19 +672,61 @@ describe("unsaved edits after a failed save", () => {
         "discarding the unsaved edits failed: this browser cleared the world's saved copy, so there's no last save to go back to. Export a .brr.zip to keep it",
     });
   });
+
+  it("refuses to discard when a save found the copy cleared and couldn't store it again", async () => {
+    const origin = new IDBFactory();
+    const disk = { full: false };
+    const { session, edited } = await sessionOnIndexedDb({
+      origin,
+      storage: (stored) => watchingNothing(worldWritesOnFullDisk(stored, disk, ["restore"])),
+    });
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() =>
+      expect(session.view().world).toMatchObject({ save: "saved", placements: 1 }),
+    );
+    await clearSiteData(origin);
+    disk.full = true;
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+
+    const discarded = await session.discardUnsavedEdits();
+    const error = session.view().fileError;
+    const leftForNew = await session.newWorld("Other");
+    const view = session.view();
+
+    expect({
+      discarded,
+      error,
+      leftForNew,
+      refusal: view.fileError,
+      world: view.world?.name,
+      kept: edited.placements,
+      unsaved: view.unsavedEdits,
+    }).toEqual({
+      discarded: false,
+      error:
+        "discarding the unsaved edits failed: this browser cleared the world's saved copy, so there's no last save to go back to. Export a .brr.zip to keep it",
+      leftForNew: false,
+      refusal: `Can't start a new world yet: "World 1" has edits that weren't saved (this browser's storage for the site is full). Retry the save or export the world.`,
+      world: "World 1",
+      kept: 2,
+      unsaved: true,
+    });
+  });
 });
 
 function worldWritesOnFullDisk(
   stored: IWorldRepository,
   disk: { readonly full: boolean },
+  writes: ReadonlyArray<"save" | "restore">,
 ): IWorldRepository {
+  const failing = new Set<PropertyKey>(writes);
   return new Proxy(stored, {
     get: (target, key, receiver) => {
       const value: unknown = Reflect.get(target, key, receiver);
       if (typeof value !== "function") return value;
-      const writes = key === "save" || key === "restore";
       return (...args: unknown[]): unknown => {
-        if (writes && disk.full) {
+        if (failing.has(key) && disk.full) {
           throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
         }
         return Reflect.apply(value, target, args);
