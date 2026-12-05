@@ -179,6 +179,8 @@ export function writeTrackChange(
   appendTrackChange(delta, track, change);
 }
 
+const NEW_ROW = -1;
+
 export function appendTrackChange(
   delta: PlanDelta,
   track: PlanTrackSource,
@@ -196,8 +198,38 @@ export function appendTrackChange(
     appendTrackThrow(delta, track, laid.index);
     return;
   }
-  const first = Math.min(lifted?.index ?? before, laid?.index ?? before);
-  for (let p = first; p < before; p++) delta.remove(TRACK_SEGMENT, p);
-  for (let p = first; p < track.pieceCount; p++) track.writeFootprint(p, delta, WRITE_ADD);
+  const { removed, added } = rowsChanged(
+    before,
+    lift.map((at) => at.index),
+    lay.map((at) => at.index),
+  );
+  for (const p of removed) delta.remove(TRACK_SEGMENT, p);
+  for (const p of added) track.writeFootprint(p, delta, WRITE_ADD);
   track.writeIssues(delta);
+}
+
+interface ChangedRows {
+  readonly removed: ReadonlyArray<number>;
+  readonly added: ReadonlyArray<number>;
+}
+
+function rowsChanged(
+  before: number,
+  lifted: ReadonlyArray<number>,
+  laid: ReadonlyArray<number>,
+): ChangedRows {
+  const kept = Array.from({ length: before }, (_, p) => p);
+  for (let i = lifted.length - 1; i >= 0; i--) kept.splice(lifted[i] ?? 0, 1);
+  for (const at of laid) kept.splice(at, 0, NEW_ROW);
+  const removed = new Set(lifted);
+  const added = new Set(laid);
+  kept.forEach((was, now) => {
+    if (was === NEW_ROW || was === now) return;
+    removed.add(was);
+    added.add(now);
+  });
+  return {
+    removed: [...removed].toSorted((a, b) => a - b),
+    added: [...added].toSorted((a, b) => a - b),
+  };
 }
