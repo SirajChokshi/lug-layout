@@ -245,7 +245,7 @@ export function ToolHud({ snapshot, play, hotbar, outcomes, shellMode, onTryAgai
   const detail = shownDetail(view, cued);
   const title = detail === null ? view.title : `${view.title} · ${detail}`;
   return (
-    <>
+    <section aria-label="Tool">
       <OutcomeLine outcomes={outcomes} />
       <div className="tool-hud" data-tone={view.tone}>
         {shellMode !== "play" && slots.length > 0 && (
@@ -276,6 +276,6 @@ export function ToolHud({ snapshot, play, hotbar, outcomes, shellMode, onTryAgai
         </div>
       </div>
       <PlacementSpeech speech={view.speech} busy={view.busy} />
-    </>
+    </section>
   );
 }

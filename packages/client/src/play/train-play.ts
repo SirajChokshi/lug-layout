@@ -38,6 +38,9 @@ export interface PlaySwitchView {
   readonly index: number;
   readonly label: string;
   readonly diverging: boolean;
+  readonly lockedBy: string | null;
+  readonly refused: boolean;
+  readonly setByTrain: boolean;
   readonly x: number;
   readonly y: number;
   readonly z: number;
@@ -118,6 +121,8 @@ const DIVERGING = 1;
 const NOT_BLOCKED = 0;
 const NOT_HELD = 0;
 const STRAIGHT = 0;
+const NO_SWITCH = -1;
+const NOT_THROWN = -1;
 const OFF_TRACK_YAW_RADIANS = 0.12;
 const OFF_TRACK_ROLL_RADIANS = 0.22;
 const FRONT_BOGIE = 1;
@@ -168,6 +173,10 @@ export class TrainPlay implements ITrainPlay {
   private readonly ray = new Float64Array(RAY_FLOATS);
   private obstacleLabels: ReadonlyArray<string> = [];
   private session = 0;
+  private thrownTo: Int8Array = new Int8Array(0);
+  private setByTrain: Uint8Array = new Uint8Array(0);
+  private refusedSwitch = NO_SWITCH;
+  private lockNotice: string | null = null;
   private enteredView: CapturedView | null = null;
   private stopWaiting: (() => void) | null = null;
 
@@ -345,7 +354,10 @@ export class TrainPlay implements ITrainPlay {
         blockedBy: NOT_BLOCKED,
       };
     });
-    this.update({ driven: 0, switches: this.switchViews(rails.switchStates) });
+    this.thrownTo = new Int8Array(rails.switchStates.length).fill(NOT_THROWN);
+    this.setByTrain = new Uint8Array(rails.switchStates.length);
+    this.refusedSwitch = NO_SWITCH;
+    this.update({ driven: 0, switches: this.switchViews(rails.switchStates, null) });
     this.poseVehicles();
     this.publishStatus();
     return true;
@@ -399,8 +411,19 @@ export class TrainPlay implements ITrainPlay {
     const current = this.state.switches[index];
     if (!current) return;
     const state = current.diverging ? STRAIGHT : DIVERGING;
+    this.thrownTo[index] = state;
     void this.sim.command({ kind: "switch", switchIndex: index, state }).then((accepted) => {
-      this.update({ notice: accepted ? null : this.lockedNotice(index, current.label) });
+      if (accepted) {
+        this.refusedSwitch = NO_SWITCH;
+        this.update({ notice: null });
+        this.publishStatus();
+        return;
+      }
+      this.thrownTo[index] = NOT_THROWN;
+      this.refusedSwitch = index;
+      this.lockNotice = this.lockedNotice(index, current.label);
+      this.update({ notice: this.lockNotice });
+      this.publishStatus();
     });
   }
 
@@ -426,8 +449,10 @@ export class TrainPlay implements ITrainPlay {
   }
 
   follow(camera: FollowCamera | null): void {
+    if (camera === this.camera) return;
     this.camera = camera;
-    this.update({ following: camera !== null });
+    const following = camera !== null;
+    if (following !== this.state.following) this.update({ following });
     this.followTrain();
   }
 
@@ -535,13 +560,14 @@ export class TrainPlay implements ITrainPlay {
       };
     });
     const states = data.subarray(layout.switchStart, layout.switchStart + layout.switches);
-    const switches = this.state.switches.some(
-      (view, s) => view.diverging !== ((states[s] ?? 0) === DIVERGING),
-    )
-      ? this.switchViews(states)
+    const held = data.subarray(layout.switchHeldStart, layout.switchHeldStart + layout.switches);
+    const released = this.lockReleased(held);
+    const switches = this.switchesChanged(states, held)
+      ? this.switchViews(states, held)
       : this.state.switches;
     const driven = trains[this.state.driven];
     this.update({
+      ...(released && this.state.notice === this.lockNotice ? { notice: null } : {}),
       ...(notice === null ? {} : { notice, targetLduPerS: 0 }),
       trains,
       vehicles: driven?.vehicles ?? 0,
@@ -575,11 +601,43 @@ export class TrainPlay implements ITrainPlay {
     return notice;
   }
 
-  private switchViews(states: ArrayLike<number>): PlaySwitchView[] {
+  private lockReleased(held: ArrayLike<number>): boolean {
+    const refused = this.refusedSwitch;
+    if (refused === NO_SWITCH || (held[refused] ?? NOT_HELD) !== NOT_HELD) return false;
+    this.refusedSwitch = NO_SWITCH;
+    return true;
+  }
+
+  private switchesChanged(states: ArrayLike<number>, held: ArrayLike<number>): boolean {
+    let changed = false;
+    for (let s = 0; s < this.state.switches.length; s++) {
+      const view = this.state.switches[s];
+      if (!view) continue;
+      const state = states[s] ?? STRAIGHT;
+      if (view.diverging !== (state === DIVERGING)) {
+        this.setByTrain[s] = this.thrownTo[s] === state ? 0 : 1;
+        this.thrownTo[s] = NOT_THROWN;
+        changed = true;
+      }
+      if (
+        view.lockedBy !== this.heldByLabel(held[s]) ||
+        view.refused !== (s === this.refusedSwitch) ||
+        view.setByTrain !== (this.setByTrain[s] === 1)
+      ) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  private switchViews(states: ArrayLike<number>, held: ArrayLike<number> | null): PlaySwitchView[] {
     return (this.rails?.sites ?? []).map((site, index) => ({
       index,
       label: site.label,
-      diverging: (states[index] ?? 0) === DIVERGING,
+      diverging: (states[index] ?? STRAIGHT) === DIVERGING,
+      lockedBy: held === null ? null : this.heldByLabel(held[index]),
+      refused: index === this.refusedSwitch,
+      setByTrain: this.setByTrain[index] === 1,
       x: site.x,
       y: site.y,
       z: site.z,
