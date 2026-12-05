@@ -33,7 +33,7 @@ L0 math
 | apps/web | ui, client, inversify, workers (only as `new Worker(new URL(..., import.meta.url), { type: "module" })`), engine-wasm (only as `new URL("@brr/engine-wasm/<file>.wasm", import.meta.url)`, passed to `mainThreadModules({ engine })`); `import type` from schema |
 | tools/asset-pipeline | math, schema, domain, catalog, valibot, brick-compile CLI. Nothing imports it. |
 | tools/e2e | math, schema, catalog, import, client, render, storage, test-fixtures, engine-wasm, inversify, valibot, Playwright, Vitest. A test-tooling composition root like apps/web: builds a `Container` from `mainThreadModules` with only boundary tokens rebound, and passes engine modules as `{ bytes }` from `engineModuleBytes`. Nothing imports it. |
-| engine-wasm | nothing: cargo builds it, and it holds no TypeScript. It sits below every layer, and an access rule keeps it out of the rest: only apps/web, tools/e2e and test-fixtures import it (dependency-cruiser `engine-wasm-only-from-roots-and-fixtures`). |
+| engine-wasm | nothing: cargo builds it, and its only TypeScript is the build's publish step, on Node built-ins (`@brr/config` as dev tooling). It sits below every layer, and an access rule keeps it out of the rest: only apps/web, tools/e2e and test-fixtures import it (dependency-cruiser `engine-wasm-only-from-roots-and-fixtures`). |
 | test-fixtures | engine-wasm and Node built-ins. Imported only by tests (as a devDependency) and tools/e2e. |
 | apps/catalog-api | schema and valibot only (`@brr/config`, wrangler and `@cloudflare/workers-types` as dev tooling). Nothing imports it. |
 | tools/oxlint-plugin | `@oxlint/plugins` only. Loaded by `.oxlintrc.json`, never imported by code. |

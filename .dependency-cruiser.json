@@ -59,6 +59,17 @@
       }
     },
     {
+      "name": "engine-wasm-depends-on-nothing",
+      "severity": "error",
+      "from": {
+        "path": "^packages/engine-wasm/"
+      },
+      "to": {
+        "pathNot": "^packages/engine-wasm/",
+        "dependencyTypesNot": ["core"]
+      }
+    },
+    {
       "name": "schema-depends-on-math",
       "severity": "error",
       "from": {
