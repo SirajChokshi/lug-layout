@@ -3,9 +3,10 @@ use rustc_hash::FxHashMap;
 use super::ray::{cross, dot, sub, unit, Ray, HIT_EPSILON};
 use super::triangle_tree::TriangleTree;
 use super::{
-    broad_cell, ModelSolids, Segment, StudFrame, StudShape, BELOW_ELEVATION_STEPS,
+    broad_cell, ModelSolids, Segment, StudFrame, BELOW_ELEVATION_STEPS,
     BELOW_ELEVATION_STEP_DEGREES, BELOW_HEIGHT_STEPS, BELOW_REACH_LDU, BELOW_START_OUTSIDE,
 };
+use crate::stud_fit::StudShape;
 use brick_math::affine::Vec3;
 use brick_math::trig::sincos;
 
@@ -864,10 +865,11 @@ impl<'m, 'a> BelowCertifier<'m, 'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{CoverInstance, Coverers, Opacity, PartSolid, StudShape};
+    use super::super::{CoverInstance, Coverers, Opacity, PartSolid};
     use super::*;
     use crate::flatten::{Triangle, INHERIT_COLOR};
     use crate::mesh;
+    use crate::stud_fit::StudShape;
     use brick_math::affine::Affine;
     use std::collections::HashMap;
 
@@ -1538,7 +1540,7 @@ mod tests {
 
     struct PinnedLibrary(HashMap<String, String>);
 
-    impl crate::flatten::Library for PinnedLibrary {
+    impl crate::library::Library for PinnedLibrary {
         fn source(&self, path: &str) -> Option<&str> {
             self.0.get(path).map(String::as_str)
         }
@@ -1574,7 +1576,7 @@ mod tests {
     fn a_custom_build_of_real_parts_hides_exactly_what_casting_every_ray_hides() {
         let library = pinned_library();
         let options = crate::compile::CompileOptions {
-            lod: crate::flatten::Lod::Standard,
+            lod: crate::library::Lod::Standard,
             stud_primitives: vec!["stud.dat".to_string(), "stud2.dat".to_string()],
             unofficial_allowlist: Vec::new(),
             technic: crate::technic::TechnicPrimitives::default(),
