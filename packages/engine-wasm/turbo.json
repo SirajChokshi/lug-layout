@@ -4,6 +4,8 @@
   "tasks": {
     "build": {
       "inputs": [
+        "src/**",
+        "!src/**/*.test.ts",
         "$TURBO_ROOT$/crates/**",
         "$TURBO_ROOT$/Cargo.toml",
         "$TURBO_ROOT$/Cargo.lock",
