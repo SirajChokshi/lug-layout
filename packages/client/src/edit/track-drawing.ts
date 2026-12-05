@@ -117,6 +117,8 @@ import {
   rampShear as shearOfRamp,
   type RampShear,
   type RunHeights,
+  SYNCHRONOUS_CLEAR_CLOSURE,
+  type ResumableClearClosure,
 } from "@brr/domain";
 import {
   CHUNK_LDU,
@@ -1299,6 +1301,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     }: Pick<PartBundle, "trackCatalog" | "trackShapes" | "trackBrushes">,
     private readonly parts: ReadonlyArray<PartShapeAsset>,
     private readonly colors: ColorTable,
+    private readonly closureEngine: () => ResumableClearClosure = () => SYNCHRONOUS_CLEAR_CLOSURE,
   ) {
     this.pieces = catalog.pieces;
     const shapes = new Map(trackShapes.map((shape) => [shape.piece, shape]));
@@ -1397,7 +1400,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       kit: result.kit,
       outlines,
       router: new StrokeRouter(outlines),
-      closures: new FieldClosures(result.kit, outlines),
+      closures: new FieldClosures(result.kit, outlines, this.closureEngine),
       railTopLdu: straight.yLdu + straightPart.boundsMax[1],
     };
   }
@@ -3081,7 +3084,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const startPlates = this.endHeight(from);
     const { field, pending } = this.bands.laying(startPlates, startPlates);
     if (pending) return { kind: "refused", refusal: "pending", blocked: null };
-    const result = this.active.closures.closeWhole(
+    const result = this.active.closures.solveWhole(
       start,
       goal,
       field,
@@ -3492,9 +3495,32 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   cancelDrag(): void {
     this.drag = null;
+    this.active.closures.cancel();
+  }
+
+  dragSearching(): boolean {
+    return this.drag?.searching ?? false;
+  }
+
+  continueDragClosure(deadlineMs: number): boolean {
+    const drag = this.drag;
+    if (!drag) return false;
+    const { closures } = this.active;
+    if (!drag.searching) {
+      closures.prepare(drag.currentField, deadlineMs);
+      return false;
+    }
+    if (!closures.continueUntil(deadlineMs)) return false;
+    drag.reroute();
+    return true;
   }
 
   endDrag(): DragOutcome {
+    const searching = this.drag;
+    if (searching?.searching) {
+      this.active.closures.finish();
+      searching.reroute();
+    }
     const run = this.dragRun();
     const route = this.drag?.route();
     this.drag = null;

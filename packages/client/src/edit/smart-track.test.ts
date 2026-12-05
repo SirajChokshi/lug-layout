@@ -5,7 +5,14 @@ import {
   type IPartBundleLoader,
   type PartBundle,
 } from "@brr/catalog";
-import { NO_END, PlanDelta, TRACK_SEGMENT, crossingOf, turnoutOf } from "@brr/domain";
+import {
+  NO_END,
+  PlanDelta,
+  TRACK_SEGMENT,
+  crossingOf,
+  turnoutOf,
+  type ResumableClearClosure,
+} from "@brr/domain";
 import {
   STUD_LDU,
   planeHypot,
@@ -17,6 +24,7 @@ import {
 } from "@brr/math";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
 import { beforeAll, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { writeFullRebuild, writeTrackChange } from "../plan/plan-producer.ts";
@@ -31,6 +39,7 @@ import {
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
+import { searchingClosures } from "./closure-search.test-support.ts";
 import {
   CORPUS_LAYOUTS,
   CORPUS_STROKES,
@@ -51,6 +60,13 @@ const STRAIGHT = "ldraw:74746";
 const LINE_STRAIGHTS = 8;
 const PROPERTY_STROKES = 64;
 const PROPERTY_SEED = 0x51de_c0de;
+const PENDING_STROKES = 24;
+const PENDING_SEED = 0x5ea_4c4e;
+const DIFFERENCES_SHOWN = 5;
+const SETTLING_FRAMES = 8;
+const OPEN_GROUND_LINE = 3;
+const OPEN_GROUND_TURN = 48;
+const OPEN_GROUND_GOAL: StudPoint = [112, 16];
 const FIELD_STUDS = 200;
 const POINT_SPACING_STUDS = 1;
 const TIMEOUT_MS = 300_000;
@@ -91,8 +107,8 @@ function pieceIndex(id: string): number {
   return index;
 }
 
-function drawing(smart: boolean): TrackDrawing {
-  const made = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+function drawing(smart: boolean, closures?: () => ResumableClearClosure): TrackDrawing {
+  const made = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), closures);
   made.setSmart(smart);
   return made;
 }
@@ -960,6 +976,113 @@ it(
     expect(crossings).toBeGreaterThan(0);
     expect(switches).toBeGreaterThan(0);
     expect(faults).toEqual([]);
+  },
+  TIMEOUT_MS,
+);
+
+function shownDrag(layout: TrackDrawing) {
+  const view = layout.dragView();
+  return {
+    view: view ? { ...view, solveMs: 0 } : null,
+    target: layout.dragTarget(),
+    ghost: layout.ghost(),
+  };
+}
+
+interface PendingTally {
+  readonly differences: string[];
+  composedMoves: number;
+  searchedMoves: number;
+}
+
+function compareSliced(
+  label: string,
+  oracle: TrackDrawing,
+  sliced: TrackDrawing,
+  points: ReadonlyArray<StudPoint>,
+  tally: PendingTally,
+): void {
+  const { differences } = tally;
+  const [first, ...rest] = points;
+  if (!first) throw new Error("a stroke has at least one point");
+  for (const layout of [oracle, sliced]) {
+    layout.beginDrag(
+      first[0] * STUD_LDU,
+      first[1] * STUD_LDU,
+      Math.round(first[0]) * STUD_LDU,
+      Math.round(first[1]) * STUD_LDU,
+    );
+  }
+  for (const [move, [x, z]] of rest.entries()) {
+    oracle.moveDrag(x * STUD_LDU, z * STUD_LDU);
+    sliced.moveDrag(x * STUD_LDU, z * STUD_LDU);
+    const expected = shownDrag(oracle);
+    const at = `${label}, move ${move}`;
+    if ((expected.view?.replaces ?? 0) > 0) {
+      tally.composedMoves++;
+      if (sliced.dragSearching()) differences.push(`${at}: waited on a composed route`);
+      else if (!isDeepStrictEqual(shownDrag(sliced), expected)) {
+        differences.push(`${at}: showed another composed route`);
+      }
+    }
+    if (sliced.dragSearching()) {
+      tally.searchedMoves++;
+      const view = sliced.dragView();
+      if (view?.closure !== null || view.replaces !== 0 || sliced.dragTarget()?.joins) {
+        differences.push(`${at}: showed ${JSON.stringify(view)} while searching`);
+      }
+      for (let frame = 0; sliced.dragSearching() && frame < SETTLING_FRAMES; frame++) {
+        sliced.continueDragClosure(Number.POSITIVE_INFINITY);
+      }
+      if (sliced.dragSearching()) differences.push(`${at}: never settled`);
+    }
+    if (!isDeepStrictEqual(shownDrag(sliced), expected)) differences.push(`${at}: settled apart`);
+  }
+  const outcome = oracle.endDrag();
+  if (!isDeepStrictEqual(sliced.endDrag(), outcome)) differences.push(`${label}: laid apart`);
+}
+
+it(
+  "while the layout module searches closures frame by frame, a route smart track composes across laid track shows on the move what the TypeScript search shows, a stroke it leaves to the plain join shows its run unjoined until the search settles, and every stroke lays what it lays with the TypeScript search",
+  async () => {
+    const searching = await searchingClosures();
+    const random = seeded(PENDING_SEED);
+    const coordinate = (): number => Math.round((random() * 2 - 0.5) * FIELD_STUDS) / 2;
+    const layouts = [
+      ...CORPUS_LAYOUTS.map((corpus) => (layout: TrackDrawing) => {
+        corpus.lay(layout, bundle);
+        return Promise.resolve();
+      }),
+      async (layout: TrackDrawing) => {
+        await usersYardLaid(layout);
+      },
+    ];
+    const tally: PendingTally = { differences: [], composedMoves: 0, searchedMoves: 0 };
+    for (let i = 0; i < PENDING_STROKES; i++) {
+      const oracle = drawing(true);
+      const sliced = drawing(true, () => searching);
+      await layouts[i % layouts.length]?.(oracle);
+      await layouts[i % layouts.length]?.(sliced);
+      const corners = Array.from({ length: 2 + Math.floor(random() * 3) }, (): StudPoint => [
+        coordinate(),
+        coordinate(),
+      ]);
+      const onTrack = onLaidPiece(oracle, random());
+      if (i % 3 === 1) corners[0] = onTrack;
+      if (i % 3 === 2) corners[corners.length - 1] = onTrack;
+      compareSliced(`stroke ${i}`, oracle, sliced, polyline(corners), tally);
+    }
+    const [oracle, sliced] = [drawing(true), drawing(true, () => searching)];
+    for (const layout of [oracle, sliced]) {
+      layLine(layout, [-48, 0], 0, OPEN_GROUND_LINE);
+      layLine(layout, OPEN_GROUND_GOAL, 0, OPEN_GROUND_LINE);
+    }
+    const toGoal = polyline([[0, 0], [OPEN_GROUND_TURN, 0], OPEN_GROUND_GOAL]);
+    compareSliced("open ground", oracle, sliced, toGoal, tally);
+
+    expect(tally.differences.slice(0, DIFFERENCES_SHOWN)).toEqual([]);
+    expect(tally.composedMoves).toBeGreaterThan(0);
+    expect(tally.searchedMoves).toBeGreaterThan(0);
   },
   TIMEOUT_MS,
 );

@@ -1,12 +1,16 @@
 import {
+  KernelClearClosure,
   LayerTable,
   TrackClearance,
   WORLD_TRACK_FRAME,
+  SYNCHRONOUS_CLEAR_CLOSURE,
+  type LayoutKernel,
   type LevelCrossing,
   type PlacementHandle,
   type PlanDelta,
   type PlateHeights,
   type PlacedOutline,
+  type ResumableClearClosure,
   type RoadPlacement,
   type TrackChange,
 } from "@brr/domain";
@@ -37,8 +41,14 @@ import {
   type ModelTrackEnds,
 } from "../connect/model-track-ends.ts";
 import type { PlanTrackSource } from "../plan/plan-producer.ts";
+import type { ILayoutKernelInstaller } from "../layout/layout-kernel-installer.ts";
 import type { SupportVerdicts } from "../plan/plan-service.ts";
-import { CONNECTOR_TABLES, PLACEABLE_CATALOG, RAIL_YARD } from "../tokens.ts";
+import {
+  CONNECTOR_TABLES,
+  LAYOUT_KERNEL_INSTALLER,
+  PLACEABLE_CATALOG,
+  RAIL_YARD,
+} from "../tokens.ts";
 import type { RailCarrier } from "../trains/rail-track.ts";
 import type { IRailYard } from "../trains/rail-yard.ts";
 import { CrossingRamps, type RampPartFacts, type SuggestedCrossing } from "./crossing-ramps.ts";
@@ -250,7 +260,23 @@ export class TrackWorld implements ITrackWorld {
     @inject(RAIL_YARD) private readonly railYard: Pick<IRailYard, "standingFootprints">,
     @inject(PLAN_SCENE_BACKEND)
     private readonly plan: Pick<IPlanSceneBackend, "setPartLines" | "setPartGlyph">,
+    @inject(LAYOUT_KERNEL_INSTALLER)
+    private readonly layoutKernel?: Pick<ILayoutKernelInstaller, "kernel">,
   ) {}
+
+  private kernelClosures: {
+    readonly kernel: LayoutKernel;
+    readonly engine: ResumableClearClosure;
+  } | null = null;
+
+  private readonly closureEngine = (): ResumableClearClosure => {
+    const kernel = this.layoutKernel?.kernel ?? null;
+    if (kernel === null) return SYNCHRONOUS_CLEAR_CLOSURE;
+    if (this.kernelClosures?.kernel !== kernel) {
+      this.kernelClosures = { kernel, engine: new KernelClearClosure(kernel) };
+    }
+    return this.kernelClosures.engine;
+  };
 
   start(bundle: TrackBundle, placed: PlacedModels): void {
     this.modelBands.clear();
@@ -757,7 +783,12 @@ export class TrackWorld implements ITrackWorld {
   }
 
   private newDrawing(bundle: TrackBundle): TrackDrawing {
-    const drawing = new TrackDrawing(bundle, this.catalog.parts(), this.catalog.colors());
+    const drawing = new TrackDrawing(
+      bundle,
+      this.catalog.parts(),
+      this.catalog.colors(),
+      this.closureEngine,
+    );
     drawing.adoptPieces(this.derived);
     if (this.track) drawing.useSystem(this.track.activeSystem);
     return drawing;

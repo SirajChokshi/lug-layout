@@ -402,12 +402,24 @@ export {
 } from "./track/track-solver.ts";
 export {
   CLOSURE_BUDGET,
+  SYNCHRONOUS_CLEAR_CLOSURE,
+  beginClosure,
+  type ClearClosureJob,
+  type ClosureJob,
+  type ResumableClearClosure,
   solveClosure,
   UNLIMITED_BUDGET,
   type ClosureResult,
   type SearchBudget,
 } from "./track/closure.ts";
-export { shortClearClosure, type ClosureSite, type SupportSite } from "./track/clear-closure.ts";
+export {
+  clearClosure,
+  shortClearClosure,
+  type ClearClosureResult,
+  type ClosureSite,
+  type SupportSite,
+} from "./track/clear-closure.ts";
+export { KernelClearClosure } from "./track/kernel-clear-closure.ts";
 export { KitOutlines, type MoveFrame } from "./track/kit-outlines.ts";
 export {
   PROJECTED_ARC,
@@ -647,7 +659,11 @@ export {
   type KernelJoin,
   type KernelPose,
   type KernelHeld,
+  type KernelClosureBegin,
+  type KernelClosureStatus,
   type KernelHeldPart,
+  type KernelKit,
+  type KernelKitFrame,
   type KernelProposals,
   type KernelRegion,
   type LayoutPluginInfo,

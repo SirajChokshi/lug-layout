@@ -71,6 +71,7 @@ version = "0.1.0"
 dependencies = [
  "brick-layout",
  "brick-plugin",
+ "brick-track",
  "lug-engine",
 ]
 
@@ -100,6 +101,7 @@ version = "0.1.0"
 dependencies = [
  "brick-layout",
  "brick-plugin",
+ "rustc-hash",
  "serde_json",
 ]
 
