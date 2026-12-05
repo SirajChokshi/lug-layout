@@ -648,12 +648,6 @@ export class ViewCamera {
     out[5] = dirZ / length;
   }
 
-  groundHit(ndcX: number, ndcY: number, out: Float64Array): boolean {
-    this.ndc[0] = ndcX;
-    this.ndc[1] = ndcY;
-    return this.castGround(this.ndc, 0, out);
-  }
-
   private castGround(ndc: Float64Array, index: number, out: Float64Array): boolean {
     const ray = this.ray;
     this.castRay(ndc, index, ray);

@@ -22,9 +22,8 @@ const ROOMS = 12;
 const ROOM_MM = 2400;
 const ROOM_SPACING_CHUNKS = 6;
 const WINDOW_MOVES = 8_192;
-const WARM_UP_WINDOWS = 3;
-const SETTLED_WINDOWS = 5;
-const MAX_WINDOWS = 40;
+const WARM_UP_WINDOWS = 10;
+const MEASURED_WINDOWS = 20;
 
 interface Window {
   readonly young: number;
@@ -102,24 +101,9 @@ function windowOf(collect: NodeJS.GCFunction, window: () => void): Window {
   };
 }
 
-function sameWindow(a: Window, b: Window): boolean {
-  return a.young === b.young && a.old === b.old && a.collections === b.collections;
-}
-
-function settledWindows(collect: NodeJS.GCFunction, window: () => void): ReadonlyArray<Window> {
-  for (let warmUp = 0; warmUp < WARM_UP_WINDOWS; warmUp++) window();
-  const readings: string[] = [];
-  let run: Window[] = [];
-  for (let measured = 0; measured < MAX_WINDOWS; measured++) {
-    const reading = windowOf(collect, window);
-    readings.push(`${reading.young}/${reading.old}/${reading.collections}`);
-    const last = run.at(-1);
-    run = last && sameWindow(last, reading) ? [...run, reading] : [reading];
-    if (run.length === SETTLED_WINDOWS) return run;
-  }
-  throw new Error(
-    `no ${SETTLED_WINDOWS} windows of ${WINDOW_MOVES} moves in a row read the same young, old and collections within ${MAX_WINDOWS}: ${readings.join(", ")}`,
-  );
+function windowsOf(collect: NodeJS.GCFunction, window: () => void): ReadonlyArray<Window> {
+  for (let warmUp = 0; warmUp < WARM_UP_WINDOWS; warmUp++) windowOf(collect, window);
+  return Array.from({ length: MEASURED_WINDOWS }, () => windowOf(collect, window));
 }
 
 function twoFingerCamera(): IEditorCamera {
@@ -158,7 +142,7 @@ it("moves the view with two fingers without allocating once warm, with V8 inlini
   touch.move(FIRST_SPREAD);
   touch.move(SECOND_SPREAD);
   const spread = camera.savedView();
-  const windows = settledWindows(collect, () => {
+  const windows = windowsOf(collect, () => {
     for (let move = 0; move < WINDOW_MOVES; move += 4) {
       touch.move(FIRST_LANDED);
       touch.move(SECOND_LANDED);
@@ -174,6 +158,6 @@ it("moves the view with two fingers without allocating once warm, with V8 inlini
   }).toEqual({
     zoomedIn: true,
     panned: true,
-    windows: Array.from({ length: SETTLED_WINDOWS }, () => QUIET),
+    windows: Array.from({ length: MEASURED_WINDOWS }, () => QUIET),
   });
 }, 300_000);
