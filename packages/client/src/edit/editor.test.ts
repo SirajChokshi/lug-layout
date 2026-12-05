@@ -162,6 +162,7 @@ import {
   CONNECTION_SOLVER,
   NOTE_EDIT_SESSION,
   CONNECTOR_TABLES,
+  CONTRIBUTOR_ROSTER,
   EDITOR,
   ENGINE_MODULE_SOURCES,
   EDITOR_CAMERA,
@@ -18314,6 +18315,71 @@ it("marks two copies of a user's own model laid edge to edge once on a plan shee
   });
 }, 120_000);
 
+it("marks two different user models that share a name and are laid edge to edge twice on a plan sheet, while two copies of one model with that name still share a mark", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -1280, minZ: -1280, maxX: 1920, maxZ: 1280 });
+  const place = placer(editor, backend);
+  await editor.importModelFile({
+    name: "my-cottage.ldr",
+    bytes: new TextEncoder().encode(MY_COTTAGE),
+  });
+  const cottage = editor.snapshot().modelImport?.item ?? "";
+  await editor.importModelFile({
+    name: "my-blue-cottage.ldr",
+    bytes: new TextEncoder().encode(
+      MY_COTTAGE.replace("0 Name: my-cottage.ldr", "0 Name: my-blue-cottage.ldr").replaceAll(
+        "\n1 4 ",
+        "\n1 1 ",
+      ),
+    ),
+  });
+  const blueCottage = editor.snapshot().modelImport?.item ?? "";
+  await place(cottage, 0, -640);
+  const rows = plans.placements();
+  const first = rows.first();
+  const width = rows.maxX(first) - rows.minX(first);
+  await place(blueCottage, width, -640);
+  await place(cottage, 0, 640);
+  await place(cottage, width, 640);
+  editor.chooseItem(null);
+  for (const [x, z] of [
+    [0, -640],
+    [width, -640],
+    [0, 640],
+    [width, 640],
+  ] as const) {
+    selectAt(editor, backend, x, z);
+    editor.labelSelection({ name: "Club shed" }, 0);
+  }
+  editor.chooseItem(null);
+  await supportChecked(editor);
+
+  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId);
+  const texts = sheetTexts(svg);
+  const key = texts.slice(texts.indexOf("Key: numbers on the plan") + 4);
+
+  expect({
+    refs: new Set([cottage, blueCottage]).size,
+    markers: [...svg.matchAll(/<circle class="number/gu)].length,
+    labels: Array.from({ length: 3 }, (_, i) => key[i * 3 + 2]).toSorted(),
+    total: key[3 * 3 + 1],
+  }).toEqual({
+    refs: 2,
+    markers: 3,
+    labels: ["2 × Club shed · side by side", "Club shed", "Club shed"],
+    total: "Total: 4 placements",
+  });
+}, 120_000);
+
 it("marks two laid strings as two track runs on a plan sheet when they join only through the track carried inside a user's own model between them, my-9v-halt.ldr's two 9V straights", async () => {
   const { editor, backend, container } = await startImportingEditor();
   const plans = container.get(PLAN_SERVICE);
@@ -21994,6 +22060,134 @@ it("seats a user's own minifig torso with arms and hands on the user's own hips 
   }).toEqual({ refusal: null, accepted: true, yPlates: HIPS_TOP_PLATES, joints: HIP_PEGS });
 }, 180_000);
 
+describe("names and owners", () => {
+  it("names a user's imported model and gives it an owner from the roster, keeps both when it moves, undoes each as one step, names and owns a group, and saves all of it", async () => {
+    const repository = new MemoryRepository();
+    const { editor, backend, container } = await startImportingEditor(() => repository);
+    const roster = container.get(CONTRIBUTOR_ROSTER);
+    const cottage = await importUserFile(
+      editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    const place = placer(editor, backend);
+    await place(cottage, 0, 0);
+    await place(cottage, 400, 0);
+    const maria = roster.add("Maria");
+    if (!maria.ok) throw new Error("Maria wasn't added");
+    const labels = () => {
+      const selection = editor.snapshot().selection;
+      return { labels: selection?.labels, label: selection?.primary.label };
+    };
+
+    selectAt(editor, backend, 0, 0);
+    const unnamed = labels();
+    editor.labelSelection({ name: "  Maria's cottage " }, 0);
+    editor.labelSelection({ owner: maria.value }, 0);
+    const named = { ...labels(), undo: editor.snapshot().history.undoLabel };
+    editor.moveSelectionBy(200, 0, 0);
+    const moved = labels();
+    editor.undo(0);
+    editor.undo(0);
+    const ownerUndone = labels();
+    editor.redo(0);
+    editor.redo(0);
+    boxSelect(editor, backend, [-400, -400], [800, 400]);
+    editor.groupSelection(0);
+    const grouped = labels().labels;
+    editor.labelSelection({ name: "Maria's street", owner: maria.value }, 0);
+    const groupLabelled = {
+      labels: labels().labels,
+      undo: editor.snapshot().history.undoLabel,
+      groups: editor.dump().groups,
+    };
+    const stored = async () => {
+      const [entry] = await repository.list();
+      const read = entry ? await repository.read(entry.id) : null;
+      if (!read?.ok) return null;
+      return {
+        contributors: read.value.manifest.contributors,
+        groups: read.value.manifest.groups,
+        placements: read.value.shards
+          .flatMap((shard) => shard.placements)
+          .filter((placement) => placement.ref === cottage)
+          .map(({ x, name, owner }) => ({ x, name, owner })),
+      };
+    };
+    const saved = {
+      contributors: [{ id: maria.value, name: "Maria", color: "#1f77b4" }],
+      groups: [{ id: 0, name: "Maria's street", owner: maria.value }],
+      placements: [
+        { x: 200, name: "Maria's cottage", owner: maria.value },
+        { x: 400, name: undefined, owner: undefined },
+      ],
+    };
+    await vi.waitFor(async () => expect(await stored()).toEqual(saved));
+
+    const cottageLabel = unnamed.label;
+    expect({ unnamed, named, moved, ownerUndone, grouped, groupLabelled }).toEqual({
+      unnamed: {
+        labels: {
+          target: "model",
+          name: null,
+          unnamed: cottageLabel,
+          owner: null,
+          mixedOwners: false,
+        },
+        label: cottageLabel,
+      },
+      named: {
+        labels: {
+          target: "model",
+          name: "Maria's cottage",
+          unnamed: cottageLabel,
+          owner: maria.value,
+          mixedOwners: false,
+        },
+        label: "Maria's cottage",
+        undo: "name and owner",
+      },
+      moved: {
+        labels: {
+          target: "model",
+          name: "Maria's cottage",
+          unnamed: cottageLabel,
+          owner: maria.value,
+          mixedOwners: false,
+        },
+        label: "Maria's cottage",
+      },
+      ownerUndone: {
+        labels: {
+          target: "model",
+          name: "Maria's cottage",
+          unnamed: cottageLabel,
+          owner: null,
+          mixedOwners: false,
+        },
+        label: "Maria's cottage",
+      },
+      grouped: {
+        target: "group",
+        name: "Group 1",
+        unnamed: "Group 1",
+        owner: null,
+        mixedOwners: false,
+      },
+      groupLabelled: {
+        labels: {
+          target: "group",
+          name: "Maria's street",
+          unnamed: "Maria's street",
+          owner: maria.value,
+          mixedOwners: false,
+        },
+        undo: 'name and owner of group "Maria\'s street"',
+        groups: [{ id: 0, name: "Maria's street", owner: maria.value }],
+      },
+    });
+  }, 240_000);
+});
 async function copiesOverTheOrigin(
   editor: IEditor,
   backend: AimedBackend,

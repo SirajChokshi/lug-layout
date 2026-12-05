@@ -105,6 +105,8 @@ export {
   WorldDocument,
   WorldDocumentEntries,
   WorldDocumentIndex,
+  documentOwners,
+  ownersListed,
   tableFitsType,
   worldDocument,
   type AisleSide,
@@ -139,6 +141,8 @@ export {
   type NoteKind,
 } from "./notes.ts";
 export {
+  ConsistListV2,
+  ConsistRecordV2,
   PlacementRecordV2,
   TrackRecordV2,
   WorldHeader,

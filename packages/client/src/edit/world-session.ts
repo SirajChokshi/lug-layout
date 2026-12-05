@@ -98,9 +98,11 @@ import { NO_PLANS, planRecord, planStateOf, withPlanState } from "../plan/plan-d
 import { followedPlanId, type IPlanService } from "../plan/plan-service.ts";
 import type { IPlanSheetService, IPlanSheetSource } from "../plan/plan-sheet-service.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
+import type { IContributorRoster } from "../contributors/contributor-roster.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
 import {
   BOM_SERVICE,
+  CONTRIBUTOR_ROSTER,
   CREDITS,
   EDITOR_CAMERA,
   EVENT_DETAILS,
@@ -327,7 +329,7 @@ const NOTHING_STORED: StoredContents = {
   plans: NO_PLANS,
   groups: GroupTable.empty,
 };
-const UNKEPT_TAGS = "is owned by a contributor, which this editor can't keep yet";
+const UNKEPT_TAGS = "is laid track owned by a contributor, which this editor can't keep yet";
 
 function unusedWorldName(
   name: string,
@@ -413,14 +415,9 @@ function openedLayers(document: WorldDocument): LayerTable {
 function unkeptTagIssues(shards: ReadonlyArray<WorldShardV2>): Issue[] {
   return shards.flatMap((shard) => {
     const path = `shard ${shardName(shard.superChunk)}`;
-    return [
-      ...shard.placements.flatMap((placement, i) =>
-        owned(placement) ? [{ path: `${path}.placements.${i}`, message: UNKEPT_TAGS }] : [],
-      ),
-      ...shard.track.flatMap((piece, i) =>
-        owned(piece) ? [{ path: `${path}.track.${i}`, message: UNKEPT_TAGS }] : [],
-      ),
-    ];
+    return shard.track.flatMap((piece, i) =>
+      owned(piece) ? [{ path: `${path}.track.${i}`, message: UNKEPT_TAGS }] : [],
+    );
   });
 }
 
@@ -518,7 +515,11 @@ export class WorldSession implements IWorldSession {
     @inject(ASSET_CACHE) private readonly assets: Pick<IAssetCache, "clear">,
     @inject(IMPORT_COMPACTOR) private readonly compactor: IImportCompactor,
     @inject(PLAN_SERVICE) private readonly planService: Pick<IPlanService, "onRenamed" | "plans">,
-  ) {}
+    @inject(CONTRIBUTOR_ROSTER)
+    private readonly roster: Pick<IContributorRoster, "contributors" | "restore" | "onEdit">,
+  ) {
+    roster.onEdit(() => this.documentEdited());
+  }
 
   view(): WorldSessionView {
     return this.state;
@@ -599,8 +600,10 @@ export class WorldSession implements IWorldSession {
     const {
       groups: _opened,
       allowThirdParty: _stored,
+      contributors: _listed,
       ...document
     } = worldDocument(current.document);
+    const contributors = this.roster.contributors();
     return {
       name: current.name,
       bundleVersion: this.bundleVersion,
@@ -610,6 +613,7 @@ export class WorldSession implements IWorldSession {
       ...withPlanState({ ...document, layers: [...this.layers.table().layers] }, this.plans),
       ...(event === null ? {} : { event }),
       ...(groups.groups.length > 0 ? { groups: [...groups.groups] } : {}),
+      ...(contributors.length > 0 ? { contributors: [...contributors] } : {}),
       ...(allowThirdParty ? { allowThirdParty: true } : {}),
     };
   }
@@ -1071,6 +1075,7 @@ export class WorldSession implements IWorldSession {
       throw new Error(`world "${name}" can't be opened: ${issueText(issues)}`);
     }
     this.layers.reset(openedLayers(stored.document));
+    this.roster.restore(stored.document.contributors ?? []);
   }
 
   private async loadShards(

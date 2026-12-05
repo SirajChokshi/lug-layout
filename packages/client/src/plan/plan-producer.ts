@@ -10,6 +10,7 @@ import {
   BOX_Y_UNREADABLE,
   FACT_STRIDE,
   LABEL_AT,
+  LABEL_NAMED,
   MODEL_SEGMENT,
   TRACK_SEGMENT,
   WRITE_ADD,
@@ -29,6 +30,7 @@ export interface PlanModelSource {
     readonly slot: number;
     readonly x: number;
     readonly z: number;
+    readonly name: string | null;
   };
   readonly placeable: { readonly id: string; readonly label: string };
   readonly box: WorldBox;
@@ -75,15 +77,17 @@ function readHeights(delta: PlanDelta, at: number, box: WorldBox): unknown {
 
 export function writeModelRow(delta: PlanDelta, kind: number, model: PlanModelSource): void {
   const { handle, placeable, box } = model;
+  const named = handle.name;
   const entry = delta.write(
     kind,
     MODEL_SEGMENT,
     model.id,
     handle.slot,
     placeable.id,
-    LABEL_AT,
+    named === null ? LABEL_AT : LABEL_NAMED,
     placeable.label,
   );
+  if (named !== null) delta.labelBase[entry] = named;
   delta.writeRank[entry] = model.order;
   delta.chunkKey[entry] = handle.chunkKey;
   delta.labelA[entry] = handle.x;

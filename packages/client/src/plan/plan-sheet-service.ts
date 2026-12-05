@@ -260,7 +260,7 @@ export class PlanSheetService implements IPlanSheetService {
         const segment = rows.segmentOf(row);
         return {
           segment,
-          name: rows.nameOf(row),
+          name: `${rows.refOf(row)}\u0000${rows.nameOf(row)}`,
           run: runOfRow.get(row) ?? NO_ROW,
           box: {
             minX: rows.minX(row),

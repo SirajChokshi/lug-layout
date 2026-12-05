@@ -67,6 +67,7 @@ import { mainThreadModules } from "../client.module.ts";
 import { eventDraft } from "../event/event-details.ts";
 import { NO_PLANS } from "../plan/plan-document.ts";
 import {
+  CONTRIBUTOR_ROSTER,
   EDITOR,
   EDITOR_CAMERA,
   EVENT_DETAILS,
@@ -1498,15 +1499,55 @@ describe("schema v2 document data", () => {
     });
   });
 
-  it("refuses a world whose placements carry an owner, rather than dropping it on the next save", async () => {
-    const { session, repository } = await sessionOnIndexedDb();
-    const before = await repository.list();
+  it("keeps each placement's owner and name and the roster through the saves of its edits, and still refuses laid track that carries an owner", async () => {
+    const { session, repository, edited, container } = await sessionOnIndexedDb();
+    const roster = container.get(CONTRIBUTOR_ROSTER);
+    const owned = { ...PLATE, owner: 3, name: "Ada's corner" };
+    expect(await session.importWorld(showArchive(repository, [owned]))).toBe(true);
+    const id = session.view().world?.id ?? "";
+    const opened = roster.contributors();
+    const added = roster.add("Grace");
 
-    expect(await session.importWorld(showArchive(repository, [{ ...PLATE, owner: 3 }]))).toBe(
-      false,
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() => expect(session.view().world?.placements).toBe(2));
+    const stored = await repository.read(id);
+    if (!stored.ok) throw new Error("the edited world didn't reopen");
+    const before = await repository.list();
+    const shards = worldShards(
+      [PLATE],
+      [
+        {
+          index: 0,
+          ref: "ldraw:53401",
+          heading: 0,
+          position: ["0", "0", "0", "0", "0", "0", "0", "0"],
+          yPlates: 0,
+          owner: 3,
+        },
+      ],
     );
+    const ownedTrack = repository.packArchive({
+      manifest: worldManifest(SHOW, shards.map(shardEntry)),
+      shards,
+      notes: [],
+      credits: "credits",
+      imports: [],
+    });
+
+    expect({
+      opened,
+      added: added.ok && added.value,
+      contributors: stored.value.manifest.contributors,
+      placements: stored.value.shards.flatMap((shard) => shard.placements),
+    }).toEqual({
+      opened: SHOW.contributors,
+      added: 0,
+      contributors: [...(SHOW.contributors ?? []), { id: 0, name: "Grace", color: "#d62728" }],
+      placements: [owned, { ...PLATE, x: BASEPLATE_LDU }],
+    });
+    expect(await session.importWorld(ownedTrack)).toBe(false);
     expect(session.view().fileError).toBe(
-      "import failed: shard 0_0.placements.0: is owned by a contributor, which this editor can't keep yet",
+      "import failed: shard 0_0.track.0: is laid track owned by a contributor, which this editor can't keep yet",
     );
     expect(await repository.list()).toEqual(before);
   });
