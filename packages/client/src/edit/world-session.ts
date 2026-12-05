@@ -902,7 +902,7 @@ export class WorldSession implements IWorldSession {
     };
     await this.loadEditedWorld(current.name, NOTHING_STORED, "opened");
     this.restoreView(null);
-    this.finishOpen(current, [], null, NOTHING_STORED.plans);
+    this.finishOpen(current, [], null, NOTHING_STORED.plans, null);
     this.setWorldView(current, { placements: 0, shards: 0, save: "off" });
     this.update({ storageError: reason, worlds: [] });
   }
@@ -913,37 +913,13 @@ export class WorldSession implements IWorldSession {
     this.lease = null;
   }
 
-  private async holdShownWorldIfOpenFails(open: () => Promise<void>): Promise<void> {
-    const shown = this.current;
-    const store = this.openSheetSets;
-    try {
-      await open();
-    } catch (error) {
-      const letGo = this.current === shown && this.openSheetSets !== store;
-      if (letGo && shown !== null && shown.id !== null) await this.holdAndReload(shown.id);
-      throw error;
-    }
-  }
-
-  private async holdAndReload(id: string): Promise<void> {
-    this.update({ readOnly: true });
-    const lease = await this.holdLease(id);
-    await this.loadWorld(id, "reloaded");
-    this.update({ readOnly: !lease.exclusive });
-  }
-
-  private async takeLease(id: string): Promise<void> {
-    const lease = await this.holdLease(id);
-    this.update({ readOnly: !lease.exclusive });
-  }
-
-  private async holdLease(id: string): Promise<WorldLease> {
+  private holdOpen(id: string, lease: WorldLease): void {
     this.releaseLease();
     this.stopFollowingSaves();
     this.stopFollowingSaves = NOT_FOLLOWING;
-    const lease = await this.locks.hold(id);
     this.lease = lease;
-    if (lease.exclusive) return lease;
+    this.update({ readOnly: !lease.exclusive });
+    if (lease.exclusive) return;
     this.stopFollowingSaves = this.saves.listen(id, () => this.otherTabSaved(id, lease));
     void lease.whenExclusive.then(() =>
       this.fileAction("reopen", async () => {
@@ -965,7 +941,16 @@ export class WorldSession implements IWorldSession {
         await this.refreshWorlds();
       }),
     );
-    return lease;
+  }
+
+  private async openHolding(id: string, open: (lease: WorldLease) => Promise<void>): Promise<void> {
+    const lease = await this.locks.hold(id);
+    try {
+      await open(lease);
+    } catch (error) {
+      if (this.lease !== lease) lease.release();
+      throw error;
+    }
   }
 
   private otherTabSaved(id: string, lease: WorldLease): void {
@@ -989,9 +974,8 @@ export class WorldSession implements IWorldSession {
     else await this.createWorld(FIRST_WORLD_NAME);
   }
 
-  private async openStored(id: string): Promise<void> {
-    await this.takeLease(id);
-    await this.loadWorld(id);
+  private openStored(id: string): Promise<void> {
+    return this.openHolding(id, (lease) => this.loadWorld(id, "opened", lease));
   }
 
   private restoreView(savedView: SavedViewV1 | null): void {
@@ -1004,10 +988,12 @@ export class WorldSession implements IWorldSession {
     notes: ReadonlyArray<NoteShardV2>,
     event: EventRecordV2 | null,
     plans: PlanState,
+    held: WorldLease | null,
   ): void {
     this.events.restore(event);
     this.current = current;
     this.plans = plans;
+    if (held !== null && current.id !== null) this.holdOpen(current.id, held);
     this.openSheetSets = current.id === null ? null : this.sheetSetStore(current.id);
     this.sheetSets.showWorld(this.openSheetSets);
     this.dirty.clear();
@@ -1076,18 +1062,19 @@ export class WorldSession implements IWorldSession {
   private async createWorld(name: string): Promise<void> {
     const started = performance.now();
     const summary = await this.repository.create(this.newWorldHeader(name), [], []);
-    await this.takeLease(summary.id);
-    const current: OpenWorld = {
-      id: summary.id,
-      name,
-      pinnedBundleVersion: this.bundleVersion,
-      openMs: performance.now() - started,
-      document: DEFAULT_WORLD_DOCUMENT,
-    };
-    await this.loadEditedWorld(name, NOTHING_STORED, "opened");
-    this.restoreView(null);
-    this.finishOpen(current, [], null, NOTHING_STORED.plans);
-    this.setWorldView(current, { placements: 0, shards: 0, save: "saved" });
+    await this.openHolding(summary.id, async (lease) => {
+      const current: OpenWorld = {
+        id: summary.id,
+        name,
+        pinnedBundleVersion: this.bundleVersion,
+        openMs: performance.now() - started,
+        document: DEFAULT_WORLD_DOCUMENT,
+      };
+      await this.loadEditedWorld(name, NOTHING_STORED, "opened");
+      this.restoreView(null);
+      this.finishOpen(current, [], null, NOTHING_STORED.plans, lease);
+      this.setWorldView(current, { placements: 0, shards: 0, save: "saved" });
+    });
   }
 
   private async loadEditedWorld(
@@ -1111,6 +1098,7 @@ export class WorldSession implements IWorldSession {
     contents: StoredContents,
     started: number,
     opening: WorldOpening,
+    held: WorldLease | null,
   ): Promise<void> {
     const { manifest, notes } = stored;
     await this.loadEditedWorld(manifest.name, contents, opening);
@@ -1122,7 +1110,7 @@ export class WorldSession implements IWorldSession {
       document: documentTables(worldDocument(manifest)),
     };
     if (opening === "opened") this.restoreView(manifest.view);
-    this.finishOpen(opened, notes, manifest.event ?? null, contents.plans);
+    this.finishOpen(opened, notes, manifest.event ?? null, contents.plans, held);
     this.setWorldView(opened, {
       placements: manifest.placements,
       track: manifest.track,
@@ -1136,7 +1124,11 @@ export class WorldSession implements IWorldSession {
     }
   }
 
-  private async loadWorld(id: string, opening: WorldOpening = "opened"): Promise<void> {
+  private async loadWorld(
+    id: string,
+    opening: WorldOpening = "opened",
+    held: WorldLease | null = null,
+  ): Promise<void> {
     const started = performance.now();
     const stored = await this.repository.read(id);
     if (!stored.ok) throw new Error(`world ${id} can't be read: ${issueText(stored.issues)}`);
@@ -1145,7 +1137,7 @@ export class WorldSession implements IWorldSession {
     const numbered = await this.ensureImports(contents, (sha256) =>
       this.repository.importedFile(sha256),
     );
-    await this.loadShards(id, stored.value, contents, started, opening);
+    await this.loadShards(id, stored.value, contents, started, opening, held);
     if (opening === "opened") await this.storeNumbers(numbered, manifest.name);
   }
 
@@ -1272,8 +1264,7 @@ export class WorldSession implements IWorldSession {
       if (this.state.storageError !== null) throw new Error("storage is unavailable");
       const issue = this.worldNameIssue(name);
       if (issue !== null) throw new Error(`the name ${issue}`);
-      const named = newWorldName(name, await this.repository.list());
-      await this.holdShownWorldIfOpenFails(() => this.createWorld(named));
+      await this.createWorld(newWorldName(name, await this.repository.list()));
       await this.refreshWorlds();
     });
   }
@@ -1281,7 +1272,7 @@ export class WorldSession implements IWorldSession {
   openWorld(id: string): Promise<boolean> {
     return this.fileAction("open", async () => {
       if (this.state.storageError !== null || this.current?.id === id) return;
-      await this.holdShownWorldIfOpenFails(() => this.openStored(id));
+      await this.openStored(id);
       await this.refreshWorlds();
     });
   }
@@ -1684,7 +1675,7 @@ export class WorldSession implements IWorldSession {
       const issues = this.editedWorld().validate(stored);
       if (issues.length > 0) throw new Error(issueText(issues));
       if (this.state.storageError !== null) {
-        await this.loadShards(null, archive.value, stored, started, "opened");
+        await this.loadShards(null, archive.value, stored, started, "opened", null);
         return;
       }
       const replaced = replacesUntouchedFirstWorld ? await this.untouchedFirstWorld() : null;
@@ -1695,7 +1686,7 @@ export class WorldSession implements IWorldSession {
         shards,
         notes,
       );
-      await this.holdShownWorldIfOpenFails(() => this.openStored(summary.id));
+      await this.openStored(summary.id);
       if (replaced !== null) {
         const others = listed.filter((world) => world.id !== replaced);
         await this.replaceFirstWorld(replaced, unusedWorldName(header.name, others));
