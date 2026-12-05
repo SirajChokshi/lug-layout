@@ -596,10 +596,12 @@ export type {
   IBomSource,
   LeftOutLine,
   OwnVsBuyReport,
+  PartNames,
   LeftOutOfFile,
   ToBuyFolds,
   UnloadedLine,
 } from "./bom/bom-service.ts";
+export { UNCOUNTED_WHY_TEXT, colourLabel, partLabel } from "./bom/part-labels.ts";
 export { SHOPPING_SECTION_LABEL } from "./bom/shopping-list.ts";
 export type {
   ShoppingGroup,
@@ -613,6 +615,7 @@ export type {
   StickerFold,
   CatalogLine,
   OwnedParts,
+  OwnBuyLine,
   PlacementRegion,
   UnknownOwnedPart,
   UnmappedLine,

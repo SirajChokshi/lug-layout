@@ -18,6 +18,7 @@ import {
   type StickerFold,
   type TableNeeds,
   type UncountedItem,
+  type UncountedWhy,
   type UnknownOwnedPart,
 } from "@brr/domain";
 import { inject, injectable } from "inversify";
@@ -70,6 +71,7 @@ export interface BomInput {
   readonly leftOut: ReadonlyArray<LeftOutLine>;
   readonly shopping: ShoppingList | null;
   readonly tables: TableNeeds | null;
+  readonly names: PartNames;
 }
 
 const UNLOADED_SOURCE = "world file";
@@ -82,6 +84,7 @@ function unloadedItems(unloaded: ReadonlyArray<UnloadedLine>): ReadonlyArray<Unc
     item: line.ref,
     ldrawColor: line.ldrawColor,
     quantity: line.quantity,
+    why: "notLoaded" as const,
     reason: UNLOADED_REASON,
   }));
 }
@@ -113,6 +116,18 @@ function countedColors(
   }
 }
 
+const NOT_DRAWN_WHY: Readonly<Record<NotDrawnSection["kind"], UncountedWhy>> = {
+  customPart: "drawnInFile",
+  looseGeometry: "looseGeometry",
+};
+
+export interface PartNames {
+  part(partId: string): string | null;
+  color(ldrawColor: number): string | null;
+}
+
+export const NO_PART_NAMES: PartNames = { part: () => null, color: () => null };
+
 export function notDrawnItems(
   source: string,
   sections: ReadonlyArray<NotDrawnSection>,
@@ -121,15 +136,17 @@ export function notDrawnItems(
   if (placements === 0) return [];
   return sections.flatMap((section): UncountedItem[] => {
     const reason = `${section.kind}: ${section.reason}`;
+    const why = NOT_DRAWN_WHY[section.kind];
     const colors = countedColors(section);
     if (colors.length === 0) {
-      return [{ source, item: section.section, ldrawColor: null, quantity: null, reason }];
+      return [{ source, item: section.section, ldrawColor: null, quantity: null, why, reason }];
     }
     return colors.map(({ color, instances }) => ({
       source,
       item: section.section,
       ldrawColor: color,
       quantity: instances * placements,
+      why,
       reason,
     }));
   });
@@ -164,6 +181,7 @@ export interface BillOfMaterials {
   readonly files: BomFiles;
   readonly shopping: ShoppingList | null;
   readonly tables: TableNeeds | null;
+  readonly names: PartNames;
 }
 
 export interface ToBuyCounts {
@@ -287,6 +305,7 @@ export class BomService implements IBomService {
       leftOut: input.leftOut,
       shopping: input.shopping,
       tables: input.tables,
+      names: input.names,
       ...catalogViews(
         resolved,
         [...input.uncounted, ...unloadedItems(input.unloaded), ...leftOutItems(input.leftOut)],
