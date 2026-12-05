@@ -6,13 +6,13 @@ import { readFile } from "node:fs/promises";
 import { beforeAll, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
-import { medianBytesPerCall } from "../connect/young-bytes.test-support.ts";
 import {
   InThreadModelImporter,
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
 import { TestLayoutKernelLoader } from "../layout/layout-module.test-support.ts";
 import { HOLE_PINS, LAYOUT_KERNEL_LOADER, SNAP_SHAPES } from "../tokens.ts";
+import { measureSteady } from "./allocation.test-support.ts";
 import type { IHolePins } from "./hole-pins.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -41,6 +41,16 @@ const SLIDES_ALONG_ITS_COPY_STUDS: ReadonlyArray<number> = [
 ];
 const POSES = SLIDES_ALONG_ITS_COPY_STUDS.length;
 const CONSTRUCTION_CALLS = 1_000;
+const WINDOW_CALLS = 2_000;
+const WARM_WINDOWS = 2;
+const MAX_WINDOWS = 64;
+const BUDGET_MS = 3_000;
+const STEADY = {
+  windowCalls: WINDOW_CALLS,
+  warmWindows: WARM_WINDOWS,
+  maxWindows: MAX_WINDOWS,
+  budgetMs: BUDGET_MS,
+};
 const PLACED_COPY = 1;
 const AT_ORIGIN: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
 const BESIDE_ITS_COPY: LatticePose = { x: CHUNK_LDU, z: 0, yPlates: 0, rot: 0 };
@@ -118,13 +128,13 @@ it("counts what my own module's empty Technic holes join beside a placed copy, o
     joined = holes.count(model, BESIDE_ITS_COPY, null);
   };
 
-  const bytesPerCall = medianBytesPerCall(count);
+  const perCall = measureSteady(count, STEADY);
   const constructed = await typedArraysConstructedDuring(() => {
     for (let i = 0; i < CONSTRUCTION_CALLS; i++) count();
   });
 
-  expect({ bytesPerCall, constructed, joins: joined > 0 }).toEqual({
-    bytesPerCall: 0,
+  expect({ perCall, constructed, joins: joined > 0 }).toEqual({
+    perCall: { young: 0, old: 0 },
     constructed: 0,
     joins: true,
   });
@@ -137,15 +147,15 @@ it("counts what my own module's empty Technic holes join at a batch of poses alo
     holes.countPoses(model, poses, POSES, null);
   };
 
-  const bytesPerCall = medianBytesPerCall(count);
+  const perCall = measureSteady(count, STEADY);
   const constructed = await typedArraysConstructedDuring(() => {
     for (let i = 0; i < CONSTRUCTION_CALLS; i++) count();
   });
   const counts = holes.countPoses(model, poses, POSES, null);
   const joinedSomewhere = counts !== null && counts.some((joins) => joins > 0);
 
-  expect({ bytesPerCall, constructed, joinedSomewhere }).toEqual({
-    bytesPerCall: 0,
+  expect({ perCall, constructed, joinedSomewhere }).toEqual({
+    perCall: { young: 0, old: 0 },
     constructed: 0,
     joinedSomewhere: true,
   });
