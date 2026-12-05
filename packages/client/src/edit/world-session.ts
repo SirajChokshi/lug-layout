@@ -645,6 +645,9 @@ export class WorldSession implements IWorldSession {
   private saveFailed = false;
   private lastSaveError: string | null = null;
   private actionFailure: { readonly key: string; readonly fileError: string } | null = null;
+  private savePending = false;
+  private worldSavesInFlight = 0;
+  private savedReports = 0;
   private sheetSetWritesInFlight = 0;
   private lastSheetSetWrite: Promise<void> = Promise.resolve();
   private unstoredSheetSets: {
@@ -983,6 +986,8 @@ export class WorldSession implements IWorldSession {
     this.documentDirty = false;
     this.plansDirty = false;
     this.setWorldView(current, { save: "saving" });
+    let landed: "stored" | "restored" | null = null;
+    this.worldSavesInFlight += 1;
     try {
       let restored = false;
       const { id } = current;
@@ -1023,7 +1028,7 @@ export class WorldSession implements IWorldSession {
       this.saveFailed = false;
       this.lastSaveError = null;
       this.syncUnsaved();
-      if (restored) this.reportRestored(current.name);
+      landed = restored ? "restored" : "stored";
     } catch (error) {
       this.dirty.restore(change);
       this.cameraDirty ||= cameraWasDirty;
@@ -1037,8 +1042,12 @@ export class WorldSession implements IWorldSession {
       this.setWorldView(current, { save: "failed" });
       const fileError = `saving failed: ${errorText(error)}. The edits stay in this tab and are saved with the next change.`;
       this.update({ fileError });
-      reportRefused(this.outcomes, SAVE, failedBecause(fileError), "document");
+      this.reportSavePending(fileError);
+    } finally {
+      this.worldSavesInFlight -= 1;
     }
+    if (landed === "restored") this.reportRestored(current.name);
+    else if (landed === "stored") this.reportSavedOnceStored();
   }
 
   private syncUnsaved(): void {
@@ -1048,10 +1057,21 @@ export class WorldSession implements IWorldSession {
 
   retrySave(): Promise<void> {
     return this.inFileQueue(async () => {
+      const reported = this.savedReports;
       await this.saveNow();
       await this.storeUnstoredSheetSets();
-      if (!this.saveFailed && this.unstoredSheetSets === null) this.reportSaved();
+      if (this.allStored() && this.savedReports === reported) this.reportSaved();
     });
+  }
+
+  private allStored(): boolean {
+    return (
+      !this.saveFailed &&
+      this.worldSavesInFlight === 0 &&
+      !this.unsavedContent() &&
+      this.unstoredSheetSets === null &&
+      this.sheetSetWritesInFlight === 0
+    );
   }
 
   private async storeUnstoredSheetSets(): Promise<void> {
@@ -1072,16 +1092,28 @@ export class WorldSession implements IWorldSession {
         reportRefused(this.outcomes, SAVE, reasonFor(REASON.readOnly), "document");
         return false;
       }
+      const reported = this.savedReports;
       await this.saveNow();
       if (this.saveFailed) return false;
       await this.storeUnstoredSheetSets();
       if (this.unstoredSheetSets !== null) return false;
-      this.reportSaved();
+      if (this.savedReports === reported) this.reportSaved();
       return true;
     });
   }
 
+  private reportSavePending(fileError: string): void {
+    this.savePending = true;
+    reportRefused(this.outcomes, SAVE, failedBecause(fileError), "document");
+  }
+
+  private reportSavedOnceStored(): void {
+    if (this.savePending && this.allStored()) this.reportSaved();
+  }
+
   private reportSaved(): void {
+    this.savePending = false;
+    this.savedReports += 1;
     this.reportDone(
       SAVE,
       `${quotedName(this.current?.name ?? "")} in this browser`,
@@ -1091,6 +1123,7 @@ export class WorldSession implements IWorldSession {
   }
 
   private reportRestored(name: string): void {
+    this.savePending = false;
     this.reportDone(
       SAVE,
       `${quotedName(name)} in this browser again`,
@@ -1268,6 +1301,7 @@ export class WorldSession implements IWorldSession {
     this.saveFailed = false;
     this.lastSaveError = null;
     this.unstoredSheetSets = null;
+    this.savePending = false;
     this.update({ fileError: null, storageWarnings: [] });
     this.syncUnsaved();
   }
@@ -1303,6 +1337,7 @@ export class WorldSession implements IWorldSession {
     } finally {
       this.sheetSetWritesInFlight -= 1;
       this.syncUnsaved();
+      this.reportSavedOnceStored();
     }
   }
 
@@ -1311,7 +1346,7 @@ export class WorldSession implements IWorldSession {
     this.unstoredSheetSets = { worldId, record, fileError };
     if (this.current) this.setWorldView(this.current, { save: "failed" });
     this.update({ fileError });
-    reportRefused(this.outcomes, SAVE, failedBecause(fileError), "document");
+    this.reportSavePending(fileError);
   }
 
   private sheetSetsStored(unstored: { readonly fileError: string }): void {
