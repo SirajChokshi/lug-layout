@@ -111,8 +111,9 @@ The specs in `tools/e2e/tests` take parts from the LDraw library in three more w
 - **Committed files:** every committed `packages/…` `.ldr` or `.mpd` file a spec imports by a literal path.
 - **LDraw the spec writes:** every `.dat` name in a spec's string and template text, which is how specs build `.ldr`, `.mpd` and `.io` files in code. A name counts as a library part when the pinned LDraw library has it. `verify-ldraw` lists the library from the pinned archive that `restore-ldraw` restores (`ldraw-parts.tar.gz`), and `fetch-ldraw` from the one it fetches. A name the library doesn't have is the user's own part, and a section the same text defines with `0 FILE` belongs to that file.
 
-Two things can't be read, so they aren't checked:
-- **Names built at run time,** where a `${…}` runs into the name. Today only `reversing-loop.spec.ts` builds one, from the palette's catalog track ids, which the palette's own closure pins.
+Three things can't be read, so they aren't checked:
+- **Any `.dat` name not written whole in one literal,** meaning one string or template literal. That covers a name a `${…}` runs into and a name joined with `+` or `.join`. Today only `reversing-loop.spec.ts` builds one, from the palette's catalog track ids, which the palette's own closure pins.
+- **Committed `.io` imports:** of the committed files a spec imports by path, only `.ldr` and `.mpd` files are read, never `.io` files. No spec imports a committed `.io` today. The `.io` files specs build in code are covered by the written-name check.
 - **Committed files read through a path built at run time,** such as the scenes `imported-track.spec.ts` reads from `docs/verified-facts/scenes`. Those are built from palette parts.
 
 `verify-ldraw` fails when a pick, a reference in an imported file or a written library name isn't pinned, and names the spec, the line and the part. Nothing in them is compiled into any bundle. The specs in `tools/e2e/library-bake-tests` take their parts from the library bake, which holds every pinned library part, so the lock isn't their source. Other committed test inputs, in `packages/import/test-data` and the rest, are attributed but not pinned, because some unit tests depend on parts a file names that the lock leaves out.
