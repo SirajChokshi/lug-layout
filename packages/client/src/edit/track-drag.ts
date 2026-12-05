@@ -4,7 +4,9 @@ import {
   StrokePath,
   TrackClearance,
   studlessTopOf,
+  type ClearedBlock,
   type ClosureResult,
+  type ObstacleSkips,
   type ClosureSite,
   type FollowedRun,
   type MoveFrame,
@@ -131,6 +133,7 @@ const QUARTER_TURN_RADIANS = Math.PI / 2;
 const MIN_START_DRAG_LDU = STUD_LDU;
 const STROKE_SPACING_LDU = STUD_LDU / 2;
 const NO_MOVES: ReadonlyArray<TrackMove> = [];
+const NO_CLEARING = (): ClearedBlock | null => null;
 const LOOP_BACK_PIECES = 4;
 
 export type SupportedPiece = (
@@ -214,6 +217,20 @@ export class DragField {
       if (owners.has(this.obstacles.owners[rect] ?? NO_OBSTACLE)) ids.push(this.rectBase + k);
     });
     return Int32Array.from(ids);
+  }
+
+  pushOwnerIds(owner: number, into: ObstacleSkips): void {
+    const owners = this.obstacles.owners;
+    for (let k = 0; k < this.solidRectOf.length; k++) {
+      if ((owners[this.solidRectOf[k] ?? -1] ?? NO_OBSTACLE) === owner)
+        into.push(this.rectBase + k);
+    }
+  }
+
+  solidOwner(blocker: number): number {
+    const rect = blocker - this.rectBase;
+    if (blocker < 0 || rect < 0 || rect >= this.solidRectOf.length) return NO_OBSTACLE;
+    return this.obstacles.owners[this.solidRectOf[rect] ?? -1] ?? NO_OBSTACLE;
   }
 
   isTrack(blocker: number): boolean {
@@ -301,6 +318,7 @@ export class TrackDrag {
     field: DragField,
     seatsPending: boolean,
     private readonly smart: SmartRun | null = null,
+    private readonly clearedIn: (field: DragField) => ClearedBlock | null = NO_CLEARING,
   ) {
     this.stroke = new StrokePath(press.hitX, press.hitZ, STROKE_SPACING_LDU);
     this.hitX = press.hitX;
@@ -321,11 +339,12 @@ export class TrackDrag {
 
   private siteOf(field: DragField): StrokeSite {
     const start = this.fromEnd === null ? undefined : this.ends.placement(this.fromEnd);
-    return {
-      clearance: field.clearance,
-      support: field.support,
-      startOwner: field.pieceOwner(start),
-    };
+    const { clearance, support } = field;
+    const startOwner = field.pieceOwner(start);
+    const cleared = this.clearedIn(field);
+    return cleared
+      ? { clearance, support, startOwner, cleared }
+      : { clearance, support, startOwner };
   }
 
   private owner(end: number): number {
