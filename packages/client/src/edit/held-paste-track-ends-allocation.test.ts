@@ -1,4 +1,5 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import { allocationWindows } from "@brr/config/allocation";
 import {
   RAY_NDC_X,
   RAY_NDC_Y,
@@ -23,9 +24,7 @@ import type { IEditor } from "./editor.ts";
 import type { TrackDrawing } from "./track-drawing.ts";
 import { trackToolId } from "./track-edit-session.ts";
 import type { ITrackWorld } from "./track-world.ts";
-import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 
-const NO_INLINING: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const CRANE_YARD = "my-wagon-in-a-crane-yard.ldr";
 const CRANE_YARD_FILE = new URL(`../../../import/test-data/${CRANE_YARD}`, import.meta.url);
@@ -144,12 +143,7 @@ afterEach(() => {
 
 function collectOrThrow(): () => void {
   const collect = globalThis.gc;
-  const missing = NO_INLINING.filter((flag) => !process.execArgv.includes(flag));
-  if (!collect || missing.length > 0) {
-    throw new Error(
-      `run the allocation tests with ${[...missing, ...(collect ? [] : ["--expose-gc"])].join(" and ")}`,
-    );
-  }
+  if (!collect) throw new Error("run the allocation tests with --expose-gc");
   return collect;
 }
 
@@ -250,31 +244,23 @@ async function pasteHeldOnLaidRunsEnd() {
   };
 }
 
-function bytesPerFlip(flips: (count: number) => void): number {
-  return Math.round(youngAllocatedBy(() => flips(WINDOW_FLIPS)).bytes / WINDOW_FLIPS);
-}
-
-it("shows and hides a held paste's join target on a laid run's open end, flip after flip, from a new but equal list of targets each time as the editor hands them, without allocating once warm, however much track is laid, with inlining off", async () => {
-  const collect = collectOrThrow();
+it("shows and hides a held paste's join target on a laid run's open end, flip after flip, from a new but equal list of targets each time as the editor hands them, without allocating in either generation in any window once warm, however much track is laid, with inlining off", async () => {
   const { editor, backend, tracks, laid, openEnds, runEnd } = await pasteHeldOnLaidRunsEnd();
   const heldGesture = editor.snapshot().gesture?.kind ?? null;
   const shownWhileHeld = markedAs(backend.trackEnds, "target");
   const targetsThisMove = [runEnd];
   const targetsNextMove = [runEnd];
-  const flips = (count: number): void => {
-    for (let flip = 0; flip < count; flip++) {
-      if (flip % 2 === 1) tracks.clearEnds();
-      else tracks.targetEnds(flip % 4 === 0 ? targetsThisMove : targetsNextMove);
-    }
+  let flip = 0;
+  const flipOnce = (): void => {
+    if (flip % 2 === 1) tracks.clearEnds();
+    else tracks.targetEnds(flip % 4 === 0 ? targetsThisMove : targetsNextMove);
+    flip++;
   };
-  flips(WARM_UP_FLIPS);
-  collect();
-  const lastWarmUp = bytesPerFlip(flips);
-  const measured: number[] = [];
-  for (let window = 0; window < WINDOWS; window++) {
-    collect();
-    measured.push(bytesPerFlip(flips));
-  }
+  const measured = allocationWindows(flipOnce, {
+    windowCalls: WINDOW_FLIPS,
+    warmWindows: WARM_UP_FLIPS / WINDOW_FLIPS,
+    windows: WINDOWS,
+  });
   tracks.targetEnds(targetsThisMove);
   const targeted = markedAs(backend.trackEnds, "target");
   const markedWhenTargeted = backend.trackEnds.length;
@@ -288,8 +274,7 @@ it("shows and hides a held paste's join target on a laid run's open end, flip af
     targeted,
     markedWhenTargeted,
     cleared,
-    lastWarmUpBytesPerFlip: lastWarmUp,
-    measuredBytesPerFlip: measured,
+    measured,
   }).toEqual({
     heldGesture: "paste",
     laidOver200: true,
@@ -297,8 +282,7 @@ it("shows and hides a held paste's join target on a laid run's open end, flip af
     targeted: [runEnd],
     markedWhenTargeted: openEnds,
     cleared: [],
-    lastWarmUpBytesPerFlip: 0,
-    measuredBytesPerFlip: Array.from({ length: WINDOWS }, () => 0),
+    measured: Array.from({ length: WINDOWS }, () => ({ young: 0, old: 0, collections: 0 })),
   });
 }, 240_000);
 
