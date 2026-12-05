@@ -1,14 +1,6 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
-import {
-  RAY_NDC_X,
-  RAY_NDC_Y,
-  SCENE_BACKEND,
-  type BackendInfo,
-  type BufferMemory,
-  type ISceneBackend,
-  type LookSettings,
-  type RebaseEvent,
-} from "@brr/render";
+import { allocationWindows } from "@brr/config/allocation";
+import { SCENE_BACKEND } from "@brr/render";
 import { INDEXED_DB } from "@brr/storage";
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
@@ -17,14 +9,11 @@ import { afterAll, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
+import { AimedBackend, NO_LOOK } from "./aimed-backend.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
-import { measureSteady } from "./steady-allocation.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
-const NO_INLINING: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
-const NDC_SPAN_LDU = 4000;
-const RAY_HEIGHT_LDU = 10_000;
 const CANVAS_PX_PUTTING_THE_ASSIST_SIDE_RAY_ON_NDC_ONE = 64;
 const CANVAS_HEIGHT_PX = 480;
 const CC_BY_4 = "Licensed under CC BY 4.0 : see CAreadme.txt";
@@ -33,15 +22,7 @@ const PAST_THE_TABLE_EDGE_LDU = 4160;
 const SETTLE_FRAMES = 10_000;
 const WARM_UP_WINDOWS = 15;
 const WINDOW_MOVES = 4000;
-const MAX_WINDOWS = 400;
-const NO_LOOK: LookSettings = {
-  plastic: false,
-  gtao: false,
-  outlines: false,
-  bevel: false,
-  shadows: false,
-  oit: false,
-};
+const WINDOWS = 5;
 
 class BundleDirectoryFetcher implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {
@@ -54,89 +35,9 @@ class BundleDirectoryFetcher implements IAssetFetcher {
   }
 }
 
-class AimedBackend implements ISceneBackend {
-  private aimX = 0;
-  private aimZ = 0;
-  async init(): Promise<BackendInfo> {
-    return {
-      requestedApi: "webgl2",
-      activeApi: "webgl2",
-      adapter: "none",
-      backgroundSrgb: 0,
-      look: NO_LOOK,
-    };
-  }
-  setPalette(): void {}
-  addParts(): void {}
-  setPartMeshes(): void {}
-  setFarStuds(): void {}
-  setFarModelMesh(): void {}
-  setColors(): void {}
-  setChunk(): void {}
-  deleteChunk(): void {}
-  setNeededMeshListener(): void {}
-  setGhost(): void {}
-  placeGhost(): void {}
-  setGhostVerdict(): void {}
-  setSelectionBoxes(): void {}
-  setPlanOverlays(): void {}
-  setMarkers(): void {}
-  setTrackEnds(): void {}
-  setGround(): void {}
-  setVehicle(): void {}
-  setVehiclePose(): void {}
-  deleteVehicle(): void {}
-  setIssueBoxes(): void {}
-  setGuides(): void {}
-  setNoteShapes(): void {}
-  setEnvelope(): void {}
-  projectToNdc(): void {}
-  aim(x: number, z: number): void {
-    this.aimX = x;
-    this.aimZ = z;
-  }
-  rayThrough(ndcX: number, ndcY: number, out: Float64Array): void {
-    out[0] = this.aimX + ndcX * NDC_SPAN_LDU;
-    out[1] = RAY_HEIGHT_LDU;
-    out[2] = this.aimZ - ndcY * NDC_SPAN_LDU;
-    out[3] = 0;
-    out[4] = -1;
-    out[5] = 0;
-  }
-  rayThroughNdc(ndc: Float64Array, out: Float64Array): void {
-    this.rayThrough(ndc[RAY_NDC_X] ?? 0, ndc[RAY_NDC_Y] ?? 0, out);
-  }
-  setView(): void {}
-  resize(): void {}
-  renderFrame(): void {}
-  needsFrame(): boolean {
-    return true;
-  }
-  async waitForGpu(): Promise<void> {}
-  rebaseLog(): ReadonlyArray<RebaseEvent> {
-    return [];
-  }
-  bufferMemory(): BufferMemory {
-    return { vertexIndexBytes: 0, otherBytes: 0 };
-  }
-  forceTier(): void {}
-  setFarModel(): void {}
-}
-
 afterAll(() => {
   vi.unstubAllGlobals();
 });
-
-function collectOrThrow(): () => void {
-  const collect = globalThis.gc;
-  const missing = NO_INLINING.filter((flag) => !process.execArgv.includes(flag));
-  if (!collect || missing.length > 0) {
-    throw new Error(
-      `run the allocation tests with ${[...missing, ...(collect ? [] : ["--expose-gc"])].join(" and ")}`,
-    );
-  }
-  return collect;
-}
 
 function usersFile(name: string, parts: ReadonlyArray<string>): Uint8Array {
   return new TextEncoder().encode(
@@ -217,8 +118,7 @@ async function settledAt(
   return { pose: pose ? [pose.x, pose.z] : null, snap: editor.snapshot().snap?.state ?? null };
 }
 
-it("holds a user's own model still past the table's edge, beside a user's own placed plate, without the held ghost allocating on pointer moves that leave its hover unchanged, even when V8 inlines nothing", async () => {
-  const collect = collectOrThrow();
+it("holds a user's own model still past the table's edge, beside a user's own placed plate, without the held ghost allocating in either generation or collecting on pointer moves that leave its hover unchanged, even when V8 inlines nothing", async () => {
   const { editor, backend, frame } = await startEditor();
   const plate = await imported(
     editor,
@@ -245,26 +145,23 @@ it("holds a user's own model still past the table's edge, beside a user's own pl
     PAST_THE_TABLE_EDGE_LDU,
     PAST_THE_TABLE_EDGE_LDU,
   );
-  const unchangedMoves = () => {
-    for (let move = 0; move < WINDOW_MOVES; move++) editor.pointerMove(0, 0);
-  };
-  for (let window = 0; window < WARM_UP_WINDOWS; window++) unchangedMoves();
+  editor.pointerMove(0, 0);
   const shown = editor.snapshot();
-  collect();
-  const bytesPerMove = measureSteady(() => editor.pointerMove(0, 0), {
+  const windows = allocationWindows(() => editor.pointerMove(0, 0), {
     windowCalls: WINDOW_MOVES,
-    maxWindows: MAX_WINDOWS,
+    warmWindows: WARM_UP_WINDOWS,
+    windows: WINDOWS,
   });
 
   expect({
     placements: editor.snapshot().placements,
     at,
-    bytesPerMove,
+    windows,
     sameSnapshot: editor.snapshot() === shown,
   }).toEqual({
     placements: 1,
     at: { pose: [PAST_THE_TABLE_EDGE_LDU, PAST_THE_TABLE_EDGE_LDU], snap: null },
-    bytesPerMove: 0,
+    windows: Array.from({ length: WINDOWS }, () => ({ young: 0, old: 0, collections: 0 })),
     sameSnapshot: true,
   });
 }, 240_000);

@@ -734,6 +734,35 @@ describe("print sheet sets", () => {
       toldAfterRetry: ["world-1"],
     });
   });
+
+  it("are stored by Retry as they are now, not as the refused write left them, when a newer write still in flight is stored first, so the newest name is the one kept", async () => {
+    const { session, repository, sheetSets } = await sessionWithHeldSheetSets();
+    repository.failSheetSets = true;
+
+    const yard = sheetSets.add("plan-0");
+    sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
+    repository.settle();
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    repository.settle();
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    repository.failSheetSets = false;
+    const retrying = session.retrySave();
+    await new Promise((resolve) => setImmediate(resolve));
+    repository.settle();
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    repository.settle();
+    await retrying;
+
+    expect(session.view()).toMatchObject({ fileError: null, unsavedEdits: false });
+    expect(session.view().world?.save).toBe("saved");
+    expect(await repository.sheetSets("world-1")).toMatchObject({
+      plans: {
+        "plan-0": [{ name: "Main plan" }, { name: "Table plan" }, { name: "Yard sheet" }],
+      },
+    });
+  });
+
   it("finish writing before their world is removed when it's deleted while a write is still in flight", async () => {
     const { session, repository, sheetSets } = await sessionWithHeldSheetSets();
     const remove = repository.remove.bind(repository);
@@ -896,6 +925,53 @@ describe("camera saving", () => {
       settled: afterStart + 1,
       settledView: cameraWhenSettled,
       afterRestoredView: afterOpen,
+    });
+  });
+
+  it("never saves a camera the pointer still holds, though a frame takes longer than the 500 ms save delay, and saves it 500 ms after it's let go", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const container = new Container();
+    container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+    container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
+    container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
+    const repository = new ViewRecordingRepository();
+    container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+    const session = container.get(WORLD_SESSION);
+    const camera = container.get(EDITOR_CAMERA);
+    await session.start(new BaseplateWorld(), "test");
+    const saves = (): number => repository.savedViews.length;
+    const afterStart = saves();
+
+    camera.setHeld(true);
+    camera.orbit(5, 0);
+    session.pollCamera();
+    await vi.advanceTimersByTimeAsync(600);
+    const afterSlowFrame = saves();
+    camera.orbit(5, 0);
+    session.pollCamera();
+    for (let i = 0; i < 10; i++) {
+      await vi.advanceTimersByTimeAsync(200);
+      session.pollCamera();
+    }
+    const heldAtRest = saves();
+    camera.setHeld(false);
+    session.pollCamera();
+    await vi.advanceTimersByTimeAsync(499);
+    const justBeforeSettled = saves();
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect({
+      afterSlowFrame,
+      heldAtRest,
+      justBeforeSettled,
+      settled: saves(),
+      settledView: repository.savedViews.at(-1),
+    }).toEqual({
+      afterSlowFrame: afterStart,
+      heldAtRest: afterStart,
+      justBeforeSettled: afterStart,
+      settled: afterStart + 1,
+      settledView: camera.savedView(),
     });
   });
 });

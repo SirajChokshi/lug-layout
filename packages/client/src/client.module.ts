@@ -47,6 +47,7 @@ import { SparseFinder } from "./connect/sparse-finder.ts";
 import { StudFinder } from "./connect/stud-finder.ts";
 import { PlacementSearch } from "./connect/placement-search.ts";
 import { StudClearance } from "./connect/stud-clearance.ts";
+import { ConnectorSnap } from "./connect/connector-snap.ts";
 import { ConnectorTables } from "./connect/connector-tables.ts";
 import { CreditsService } from "./credits/credits-service.ts";
 import { Editor } from "./edit/editor.ts";
@@ -92,6 +93,7 @@ import { RunningGearEditor } from "./running-gear/running-gear-editor.ts";
 import { TrackScene } from "./scene/track-scene.ts";
 import { SimWorkerProxy } from "./sim/sim-client.ts";
 import { TrainPlay } from "./play/train-play.ts";
+import { SwitchRoutes } from "./trains/switch-routes.ts";
 import { RailYard } from "./trains/rail-yard.ts";
 import { TallestTrainMeter } from "./trains/tallest-train.ts";
 import { TrackPiers } from "./edit/track-piers.ts";
@@ -128,6 +130,7 @@ import {
   ENGINE_MODULE_FETCH,
   ENGINE_MODULE_SOURCES,
   ENGINE_MODULES,
+  CONNECTOR_SNAP,
   LAYOUT_KERNEL_INSTALLER,
   LAYOUT_KERNEL_LOADER,
   LDRAW_LIBRARY_BASE_URL,
@@ -164,6 +167,7 @@ import {
   TRACK_SCENE,
   TRAIN_PLAY,
   RAIL_YARD,
+  SWITCH_ROUTES,
   TALLEST_TRAIN,
   TRACK_PIERS,
   VEHICLE_IDS,
@@ -245,6 +249,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(OWNED_PARTS).to(OwnedPartsService).inSingletonScope();
   bind(TRAIN_PLAY).to(TrainPlay).inSingletonScope();
   bind(RAIL_YARD).to(RailYard).inSingletonScope();
+  bind(SWITCH_ROUTES).to(SwitchRoutes).inSingletonScope();
   bind(TALLEST_TRAIN).to(TallestTrainMeter).inSingletonScope();
   bind(TRACK_PIERS).to(TrackPiers).inSingletonScope();
   bind(ENGINE_MODULE_FETCH)
@@ -257,6 +262,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(ENGINE_MODULES).to(EngineModules).inSingletonScope();
   bind(LAYOUT_KERNEL_LOADER).to(LayoutKernelLoader).inSingletonScope();
   bind(LAYOUT_KERNEL_INSTALLER).to(LayoutKernelInstaller).inSingletonScope();
+  bind(CONNECTOR_SNAP).to(ConnectorSnap).inSingletonScope();
   bind(VEHICLE_IDS).to(VehicleIds).inSingletonScope();
   bind(SNAP_SHAPES)
     .toDynamicValue(() => new SnapShapes())

@@ -4,10 +4,19 @@ version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
 
+[features]
+default = ["layout"]
+layout = ["dep:brick-layout", "dep:brick-plugin"]
+
 [dependencies]
 brick-rolling.workspace = true
 libm.workspace = true
+brick-layout = { workspace = true, optional = true }
+brick-plugin = { workspace = true, optional = true }
 rustc-hash.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true
