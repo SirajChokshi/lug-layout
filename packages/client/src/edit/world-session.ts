@@ -1314,7 +1314,15 @@ export class WorldSession implements IWorldSession {
     await this.repository.putImportedFiles(
       this.loadedImports(whole.shards, whole.consists).map((file) => this.libraryImport(file)),
     );
-    return this.repository.restore(id, this.header(current), whole.shards, whole.notes);
+    const summary = await this.repository.restore(
+      id,
+      this.header(current),
+      whole.shards,
+      whole.notes,
+    );
+    this.sheetSets.storeAgain();
+    await this.lastSheetSetWrite;
+    return summary;
   }
 
   private async storeWholeWorld(current: OpenWorld, id: string) {
