@@ -18315,6 +18315,71 @@ it("marks two copies of a user's own model laid edge to edge once on a plan shee
   });
 }, 120_000);
 
+it("marks two different user models that share a name and are laid edge to edge twice on a plan sheet, while two copies of one model with that name still share a mark", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -1280, minZ: -1280, maxX: 1920, maxZ: 1280 });
+  const place = placer(editor, backend);
+  await editor.importModelFile({
+    name: "my-cottage.ldr",
+    bytes: new TextEncoder().encode(MY_COTTAGE),
+  });
+  const cottage = editor.snapshot().modelImport?.item ?? "";
+  await editor.importModelFile({
+    name: "my-blue-cottage.ldr",
+    bytes: new TextEncoder().encode(
+      MY_COTTAGE.replace("0 Name: my-cottage.ldr", "0 Name: my-blue-cottage.ldr").replaceAll(
+        "\n1 4 ",
+        "\n1 1 ",
+      ),
+    ),
+  });
+  const blueCottage = editor.snapshot().modelImport?.item ?? "";
+  await place(cottage, 0, -640);
+  const rows = plans.placements();
+  const first = rows.first();
+  const width = rows.maxX(first) - rows.minX(first);
+  await place(blueCottage, width, -640);
+  await place(cottage, 0, 640);
+  await place(cottage, width, 640);
+  editor.chooseItem(null);
+  for (const [x, z] of [
+    [0, -640],
+    [width, -640],
+    [0, 640],
+    [width, 640],
+  ] as const) {
+    selectAt(editor, backend, x, z);
+    editor.labelSelection({ name: "Club shed" }, 0);
+  }
+  editor.chooseItem(null);
+  await supportChecked(editor);
+
+  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId);
+  const texts = sheetTexts(svg);
+  const key = texts.slice(texts.indexOf("Key: numbers on the plan") + 4);
+
+  expect({
+    refs: new Set([cottage, blueCottage]).size,
+    markers: [...svg.matchAll(/<circle class="number/gu)].length,
+    labels: Array.from({ length: 3 }, (_, i) => key[i * 3 + 2]).toSorted(),
+    total: key[3 * 3 + 1],
+  }).toEqual({
+    refs: 2,
+    markers: 3,
+    labels: ["2 × Club shed · side by side", "Club shed", "Club shed"],
+    total: "Total: 4 placements",
+  });
+}, 120_000);
+
 it("marks two laid strings as two track runs on a plan sheet when they join only through the track carried inside a user's own model between them, my-9v-halt.ldr's two 9V straights", async () => {
   const { editor, backend, container } = await startImportingEditor();
   const plans = container.get(PLAN_SERVICE);
