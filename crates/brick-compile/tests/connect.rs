@@ -583,7 +583,7 @@ fn a_shadow_grid_steps_along_the_snaps_own_axes_after_its_orientation() {
 #[test]
 fn plate_two_by_four_bakes_studs_up_and_receptors_up_into_the_body() {
     let library = pinned("ldraw");
-    let shadow = pinned("ldcad-shadow");
+    let shadow = pinned("ldcad-shadow-bundle");
     let extraction = ShadowSnaps::new(&library, &shadow).snaps("parts/3020.dat");
     assert!(extraction.curated);
     assert!(extraction.issues.is_empty(), "{:?}", extraction.issues);
@@ -834,7 +834,7 @@ fn faces_of(connectors: &[Connector]) -> Vec<MatingFace> {
 #[test]
 fn a_stud_is_attached_only_at_its_root_so_a_deep_blind_receptor_takes_it() {
     let library = pinned("ldraw");
-    let shadow = pinned("ldcad-shadow");
+    let shadow = pinned("ldcad-shadow-bundle");
     let mut snaps = ShadowSnaps::new(&library, &shadow);
     let plate = faces_of(&snaps.snaps("parts/3020.dat").connectors);
     let brick = faces_of(&snaps.snaps("parts/3003.dat").connectors);
