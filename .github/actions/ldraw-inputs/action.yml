@@ -1,5 +1,5 @@
 name: LDraw inputs
-description: Restores the pinned LDraw inputs from the pin-keyed Actions cache, falling back to the newest entry for other pins, and runs restore-ldraw, which downloads only the files whose hash is missing or wrong and prunes the rest. Only runs on main save the cache.
+description: Restores the pinned LDraw inputs from the pin-keyed Actions cache, falling back to the newest entry for other pins, and runs restore-ldraw, which downloads only the files whose hash is missing or wrong and prunes the rest. Only runs on main save the cache, the runs where ci.yml's SAVE_CACHES is true.
 runs:
   using: composite
   steps:
@@ -18,7 +18,7 @@ runs:
         restore-keys: ldraw-inputs-v4-
     - shell: bash
       run: pnpm --filter @brr/asset-pipeline restore-ldraw
-    - if: ${{ github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true' }}
+    - if: ${{ env.SAVE_CACHES == 'true' && steps.restore.outputs.cache-hit != 'true' }}
       uses: actions/cache/save@v4
       with:
         path: |
