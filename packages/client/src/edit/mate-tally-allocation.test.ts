@@ -9,6 +9,7 @@ import {
   type LookSettings,
   type RebaseEvent,
 } from "@brr/render";
+import { measureSteady } from "@brr/config/allocation";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
@@ -18,7 +19,6 @@ import {
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
 import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
-import { measureSteady } from "./allocation.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
 import type { PlacementHover } from "./placement-hover.ts";
@@ -234,9 +234,8 @@ const STUDS_UNDER_A_SIXTEEN_BY_SIXTEEN_PLATE = 256;
 const STUDS_UNDER_A_ONE_BY_ONE_PLATE = 1;
 const TALLY_WINDOW_MOVES = 10;
 const TALLY_WARM_WINDOWS = 400;
-const TALLY_MAX_WINDOWS = 1_000;
-const TALLY_BUDGET_MS = 90_000;
-const TALLY_CONFIRM_MOVES = 2_000;
+const TALLY_MAX_WINDOWS = 60_000;
+const TALLY_BUDGET_MS = 240_000;
 const TALLY_CELLS: ReadonlyArray<readonly [number, number]> = [
   [0, 0],
   [STUD, 0],
@@ -247,7 +246,7 @@ interface WindowBytes {
   readonly old: number;
 }
 
-it("tallies the 256 studs a user's own 16 x 16 plate takes on a 3811 on pointer moves that seat it afresh for no more young or old bytes a window than a user's own 1 x 1 plate on the same studs, both measured after each has been held once, with inlining off", async () => {
+it("tallies the 256 studs a user's own 16 x 16 plate takes on a 3811 on pointer moves that seat it afresh for exactly the young and old bytes a window of a user's own 1 x 1 plate on the same studs, each fully settled after both have been held once, with inlining off", async () => {
   const { editor, backend, frame } = await startEditor();
   const big = await importUserFile(
     editor,
@@ -282,7 +281,6 @@ it("tallies the 256 studs a user's own 16 x 16 plate takes on a 3811 on pointer 
       warmWindows: TALLY_WARM_WINDOWS,
       maxWindows: TALLY_MAX_WINDOWS,
       budgetMs: TALLY_BUDGET_MS,
-      confirmCalls: TALLY_CONFIRM_MOVES,
     });
     return {
       young: Math.round(perMove.young * TALLY_WINDOW_MOVES),
@@ -299,6 +297,5 @@ it("tallies the 256 studs a user's own 16 x 16 plate takes on a 3811 on pointer 
     big: STUDS_UNDER_A_SIXTEEN_BY_SIXTEEN_PLATE,
     small: STUDS_UNDER_A_ONE_BY_ONE_PLATE,
   });
-  expect(bigWindow.young - smallWindow.young).toBeLessThanOrEqual(0);
-  expect(bigWindow.old - smallWindow.old).toBeLessThanOrEqual(0);
-}, 240_000);
+  expect(bigWindow).toEqual(smallWindow);
+}, 600_000);
