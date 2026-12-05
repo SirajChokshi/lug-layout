@@ -18529,71 +18529,174 @@ const LEAVING_A_WORLD: ReadonlyArray<readonly [string, (from: LeavingFrom) => Pr
   ],
 ];
 
+const YARD_SHEETS = ["Main plan", "Table plan", "Yard sheet"];
+
+class LeaseWatch implements IWorldLocks {
+  readonly released = new Set<string>();
+  private next: (() => void) | null = null;
+
+  constructor(private readonly locks: IWorldLocks) {}
+
+  beforeNextHold(run: () => void): void {
+    this.next = run;
+  }
+
+  async hold(id: string): Promise<WorldLease> {
+    const run = this.next;
+    this.next = null;
+    run?.();
+    const lease = await this.locks.hold(id);
+    this.released.delete(id);
+    return {
+      exclusive: lease.exclusive,
+      whenExclusive: lease.whenExclusive,
+      release: () => {
+        this.released.add(id);
+        lease.release();
+      },
+    };
+  }
+}
+
+async function yardWorldToLeave() {
+  const starterFiles = new ShelvedStarterFiles();
+  const { editor, backend, container } = await startEditor(
+    [USER_BRICK],
+    new BundleDirectoryFetcher(),
+    [USER_BRICK],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+      bound.rebind(STARTER_FILES).toConstantValue(starterFiles);
+      const locks = bound.get(WORLD_LOCKS);
+      bound.rebind(WORLD_LOCKS).toConstantValue(new LeaseWatch(locks));
+    },
+  );
+  const leases = container.get(WORLD_LOCKS);
+  if (!(leases instanceof LeaseWatch)) throw new Error("the world locks aren't watched");
+  const plans = container.get(PLAN_SERVICE);
+  const sheetSets = container.get(SHEET_SETS);
+  const session = container.get(WORLD_SESSION);
+  const repository = container.get(WORLD_REPOSITORY);
+  const settled = () => vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+  const away = editor.snapshot().world?.id ?? "";
+  const archive = (await editor.exportWorld()).bytes;
+  const awayFiles = await repository.readArchive(archive);
+  if (!awayFiles.ok) throw new Error(issueText(awayFiles.issues));
+  starterFiles.shelve(AWAY_STARTER, worldArchiveFiles(awayFiles.value));
+  expect(await editor.newWorld("Yard")).toBe(true);
+  const cottage = await importUserFile(
+    editor,
+    "my-cottage.ldr",
+    new TextEncoder().encode(MY_COTTAGE),
+  );
+  await placer(editor, backend)(cottage, 0, 0);
+  editor.chooseItem(null);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  const yardSheet = sheetSets.add(planId);
+  sheetSets.update(planId, yardSheet.id, { name: "Yard sheet" });
+  await settled();
+  const id = editor.snapshot().world?.id ?? "";
+  return {
+    id,
+    editor,
+    leases,
+    sheetSets,
+    planId,
+    sheetId: yardSheet.id,
+    placed: editor.snapshot().world?.placements,
+    kept: { plans: { [planId]: storedSheetsWith("Yard sheet") } },
+    leave: async (how: (from: LeavingFrom) => Promise<boolean>) => {
+      const left = await how({ editor, starters: container.get(STARTER_WORLDS), away, archive });
+      await settled();
+      return { left, elsewhere: editor.snapshot().world?.id ?? "" };
+    },
+    reopen: async () => {
+      const reopened = await editor.openWorld(id);
+      await settled();
+      return reopened;
+    },
+    stored: (worldId: string) => repository.sheetSets(worldId),
+    shown: () => sheetSets.sets(planId).map((set) => set.name),
+  };
+}
+
 it.each(LEAVING_A_WORLD)(
   "keeps a world's print sheet sets when the session leaves it by %s and opens it again, stored and shown",
   async (_leaving, leave) => {
-    const starterFiles = new ShelvedStarterFiles();
-    const { editor, backend, container } = await startEditor(
-      [USER_BRICK],
-      new BundleDirectoryFetcher(),
-      [USER_BRICK],
-      (bound) => {
-        bound
-          .rebind(MODEL_IMPORTER)
-          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
-        bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
-        bound.rebind(STARTER_FILES).toConstantValue(starterFiles);
-      },
-    );
-    const plans = container.get(PLAN_SERVICE);
-    const sheetSets = container.get(SHEET_SETS);
-    const session = container.get(WORLD_SESSION);
-    const repository = container.get(WORLD_REPOSITORY);
-    const stored = () => vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
-    const away = editor.snapshot().world?.id ?? "";
-    const archive = (await editor.exportWorld()).bytes;
-    const awayFiles = await repository.readArchive(archive);
-    if (!awayFiles.ok) throw new Error(issueText(awayFiles.issues));
-    starterFiles.shelve(AWAY_STARTER, worldArchiveFiles(awayFiles.value));
-    expect(await editor.newWorld("Yard")).toBe(true);
-    const cottage = await importUserFile(
-      editor,
-      "my-cottage.ldr",
-      new TextEncoder().encode(MY_COTTAGE),
-    );
-    await placer(editor, backend)(cottage, 0, 0);
-    editor.chooseItem(null);
-    const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
-    const yardSheet = sheetSets.add(planId);
-    sheetSets.update(planId, yardSheet.id, { name: "Yard sheet" });
-    await stored();
-    const yard = editor.snapshot().world?.id ?? "";
-    const placed = editor.snapshot().world?.placements;
+    const yard = await yardWorldToLeave();
 
-    const left = await leave({ editor, starters: container.get(STARTER_WORLDS), away, archive });
-    const leftTheYard = editor.snapshot().world?.id !== yard;
-    await stored();
-    const afterLeaving = await repository.sheetSets(yard);
-    const reopened = await editor.openWorld(yard);
-    await stored();
-    const afterReopening = await repository.sheetSets(yard);
-    const kept = { plans: { [planId]: storedSheetsWith("Yard sheet") } };
+    const { left, elsewhere } = await yard.leave(leave);
+    const afterLeaving = await yard.stored(yard.id);
+    const reopened = await yard.reopen();
+    const afterReopening = await yard.stored(yard.id);
 
-    expect({ placed, left, leftTheYard, reopened, afterLeaving, afterReopening }).toMatchObject({
+    expect({
+      placed: yard.placed,
+      left,
+      leftTheYard: elsewhere !== yard.id,
+      reopened,
+      afterLeaving,
+      afterReopening,
+    }).toMatchObject({
       placed: 1,
       left: true,
       leftTheYard: true,
       reopened: true,
-      afterLeaving: kept,
-      afterReopening: kept,
+      afterLeaving: yard.kept,
+      afterReopening: yard.kept,
     });
-    await vi.waitFor(() =>
-      expect(sheetSets.sets(planId).map((set) => set.name)).toEqual([
-        "Main plan",
-        "Table plan",
-        "Yard sheet",
-      ]),
-    );
+    await vi.waitFor(() => expect(yard.shown()).toEqual(YARD_SHEETS));
+  },
+  120_000,
+);
+
+const RENAMED_WHILE_LEAVING = "Renamed while leaving";
+
+it.each(LEAVING_A_WORLD)(
+  "stores a print sheet set edit made while the session leaves a world by %s, after it lets go of the world's lease and before it shows the next, neither to the world it leaves nor to the next",
+  async (_leaving, leave) => {
+    const yard = await yardWorldToLeave();
+    const windows: Array<{ released: boolean; shown: boolean; sheets: ReadonlyArray<string> }> = [];
+    yard.leases.beforeNextHold(() => {
+      yard.sheetSets.update(yard.planId, yard.sheetId, { name: RENAMED_WHILE_LEAVING });
+      windows.push({
+        released: yard.leases.released.has(yard.id),
+        shown: yard.editor.snapshot().world?.id === yard.id,
+        sheets: yard.shown(),
+      });
+    });
+
+    const { left, elsewhere } = await yard.leave(leave);
+    const afterLeaving = await yard.stored(yard.id);
+    const next = await yard.stored(elsewhere);
+    const reopened = await yard.reopen();
+    const afterReopening = await yard.stored(yard.id);
+
+    expect({
+      windows,
+      left,
+      afterLeaving,
+      storedToTheNext: JSON.stringify(next ?? null).includes(RENAMED_WHILE_LEAVING),
+      reopened,
+      afterReopening,
+    }).toMatchObject({
+      windows: [
+        {
+          released: true,
+          shown: true,
+          sheets: ["Main plan", "Table plan", RENAMED_WHILE_LEAVING],
+        },
+      ],
+      left: true,
+      afterLeaving: yard.kept,
+      storedToTheNext: false,
+      reopened: true,
+      afterReopening: yard.kept,
+    });
+    await vi.waitFor(() => expect(yard.shown()).toEqual(YARD_SHEETS));
   },
   120_000,
 );
