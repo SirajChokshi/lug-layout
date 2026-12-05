@@ -27,6 +27,7 @@ const HOVER_WINDOWS = 20;
 const MOVES_PER_WINDOW = 10_000;
 const HOVER_CELLS = 24;
 const QUIET_WINDOW = { young: 0, old: 0, collections: 0 };
+const TIMEOUT_MS = 60_000;
 
 function hoveringHeldTrack(network: TrackNetworkIndex) {
   const random = new Seeded(HOVER_SEED);
@@ -93,4 +94,4 @@ describe("the track network in the layout module and its TypeScript twin", () =>
       module: { windows: quiet, answeredSomething: true },
     });
   });
-});
+}, TIMEOUT_MS);

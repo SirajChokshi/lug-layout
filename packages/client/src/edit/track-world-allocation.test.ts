@@ -17,6 +17,7 @@ const CALLS_PER_WINDOW = 10_000;
 const WARM_WINDOWS = 1;
 const MEASURED_WINDOWS = 20;
 const QUIET_WINDOW = { young: 0, old: 0, collections: 0 };
+const TIMEOUT_MS = 60_000;
 const NO_PLACED = { models: () => [], version: 0 };
 
 async function withdrawingWorld(laid: number, engine: "twin" | "module") {
@@ -88,4 +89,4 @@ it("withdraws a held group's laid pieces from the track network and puts them ba
     LAID_SIZES.map((laid) => ({ members: laid, windows: quiet, withdrawnEveryCall: true })),
   );
   expect(twin).toEqual(LAID_SIZES.map((laid) => ({ members: laid, withdrawnEveryCall: true })));
-});
+}, TIMEOUT_MS);

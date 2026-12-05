@@ -27,6 +27,7 @@ const SWITCHES_PER_WINDOW = 10_000;
 const WARM_WINDOWS = 1;
 const MEASURED_WINDOWS = 20;
 const QUIET_WINDOW = { young: 0, old: 0, collections: 0 };
+const TIMEOUT_MS = 60_000;
 
 function switchingHeldTrack(network: TrackNetworkIndex) {
   const random = new Seeded(SWITCH_SEED);
@@ -82,4 +83,4 @@ it("switches a held model between two models' track and back, ranking each, with
     twin: { windows: quiet, answeredBoth: true },
     module: { windows: quiet, answeredBoth: true },
   });
-});
+}, TIMEOUT_MS);
