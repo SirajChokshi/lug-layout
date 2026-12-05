@@ -801,3 +801,39 @@ export function sameVerdict(a: GhostVerdict | null, b: GhostVerdict | null): boo
   if (a === null || b === null) return a === b;
   return a.tone === b.tone && a.precise === b.precise && sameBox(a.hit, b.hit);
 }
+
+export interface SelectionJoinsView {
+  readonly mates: ReadonlyArray<HoverMateCount>;
+  readonly joints: number;
+  readonly seam: SeamView;
+}
+
+export type JoinsTone = "mates" | "partial" | "none";
+
+export interface JoinsFeedback {
+  readonly tone: JoinsTone;
+  readonly lines: ReadonlyArray<PlacementLine>;
+}
+
+const NOT_JOINED: JoinsFeedback = {
+  tone: "none",
+  lines: [line("joints", "Not joined to anything beside it")],
+};
+
+function joinsTone(seam: SeamView, joinedAny: boolean): JoinsTone {
+  if (partlyJoined(seam)) return "partial";
+  return joinedAny ? "mates" : "none";
+}
+
+export function joinsFeedback({ mates, joints, seam }: SelectionJoinsView): JoinsFeedback {
+  const kindLines = mateLines(joined(mates));
+  const track = trackLine(seam);
+  const detail = [...(track ? [track] : []), ...seamLines(seam)];
+  const joinedAny = kindLines.length > 0 || trackJoinCount(seam) > 0;
+  const tone = joinsTone(seam, joinedAny);
+  if (!joinedAny) {
+    return detail.length === 0 ? NOT_JOINED : { tone, lines: [...NOT_JOINED.lines, ...detail] };
+  }
+  const lead = kindLines.length > 1 ? [line("joints", jointsText(joints))] : [];
+  return { tone, lines: [...lead, ...kindLines, ...detail] };
+}

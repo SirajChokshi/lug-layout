@@ -6,6 +6,8 @@ import {
   commandActive,
   commandEnabled,
   commandSpec,
+  joinsFeedback,
+  lineText,
   placementModeSwitchEnabled,
   tallyText,
   type CommandId,
@@ -20,6 +22,7 @@ import {
   type PlaySnapshot,
   type RoadIssueView,
   type SelectionItemView,
+  type SelectionJoinsView,
   type SelectionView,
   type ShellCommandId,
   type RollingDiagnosticsPanel,
@@ -702,6 +705,22 @@ function KitSaver({ editor, disabled }: { readonly editor: IEditor; readonly dis
   );
 }
 
+function SelectionJoins({ joins }: { readonly joins: SelectionJoinsView }) {
+  const { tone, lines } = joinsFeedback(joins);
+  return (
+    <div className="selection-joins" data-tone={tone}>
+      <h3 className="selection-field-label">Joins</h3>
+      <ul>
+        {lines.map((line, position) => (
+          <li key={`${position} ${line.kind}`} data-line={line.kind}>
+            {lineText(line)}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export function SelectionPanel({
   editor,
   snapshot,
@@ -737,6 +756,7 @@ export function SelectionPanel({
           <p className="selection-name">{single ? items : tallyText(tally)}</p>
           {grouping !== null && <p className="selection-group">{grouping}</p>}
           <p className="selection-meta">{selectionMeta(selection, size, items)}</p>
+          {snapshot.selectionJoins !== null && <SelectionJoins joins={snapshot.selectionJoins} />}
         </>
       )}
       {movable && pivotStuds && (

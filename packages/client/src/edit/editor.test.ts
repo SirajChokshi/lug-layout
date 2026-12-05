@@ -228,7 +228,13 @@ import { chosen, settledChoice } from "./editor-choice.test-support.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
 import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
-import { ghostVerdict, lineText, placementFeedback, streetText } from "./placement-feedback.ts";
+import {
+  ghostVerdict,
+  joinsFeedback,
+  lineText,
+  placementFeedback,
+  streetText,
+} from "./placement-feedback.ts";
 import type { PlacementHover } from "./placement-hover.ts";
 import { placementModeSwitchEnabled } from "./placement-mode.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
@@ -10841,6 +10847,181 @@ it("grades my MILS modules held beside a placed straight by what meets at the se
   });
 }, 120_000);
 
+class StudCheckHeldImporter implements IModelImporter {
+  private open: () => void = () => undefined;
+  private readonly opened = new Promise<void>((resolve) => {
+    this.open = resolve;
+  });
+
+  constructor(private readonly inner: IModelImporter) {}
+
+  release(): void {
+    this.open();
+  }
+
+  warmCompiler(): Promise<void> {
+    return this.inner.warmCompiler();
+  }
+
+  async importText(
+    fileName: string,
+    text: string,
+    lod?: BundleLod,
+    onPlaced?: PlacementListener,
+  ): Promise<ImportResult> {
+    const result = await this.inner.importText(fileName, text, lod);
+    if (!result.bake) return result;
+    onPlaced?.(placementOf(result));
+    await this.opened;
+    return result;
+  }
+
+  importStudio(
+    fileName: string,
+    bytes: Uint8Array,
+    lod?: BundleLod,
+    onPlaced?: PlacementListener,
+  ): Promise<ImportResult> {
+    return this.inner.importStudio(fileName, bytes, lod, onPlaced);
+  }
+
+  rollingDiagnostics(
+    partIds: ReadonlyArray<string>,
+    lod?: BundleLod,
+  ): Promise<RollingDiagnosticsRows> {
+    return this.inner.rollingDiagnostics(partIds, lod);
+  }
+
+  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
+    return this.inner.layoutParts(fileName, text);
+  }
+
+  studioSource(fileName: string, bytes: Uint8Array, lod?: BundleLod): Promise<StudioSource> {
+    return this.inner.studioSource(fileName, bytes, lod);
+  }
+}
+
+it("keeps a selected copy's joins when its model's stud check lands: my own MILS straight placed twice flush, with the second copy selected while the stud check runs, still reads its pin and track joins to the first once the check lands", async () => {
+  const held: { importer: StudCheckHeldImporter | null } = { importer: null };
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    held.importer = new StudCheckHeldImporter(
+      new InThreadModelImporter(loader, servedConnectors(loader)),
+    );
+    bound.rebind(MODEL_IMPORTER).toConstantValue(held.importer);
+  });
+  await editor.importModelFile({
+    name: MY_MILS_STRAIGHT,
+    bytes: await readFile(new URL(MY_MILS_STRAIGHT, milsRoot)),
+  });
+  const item = editor.snapshot().modelImport?.item ?? "";
+  const place = placer(editor, backend);
+  await place(item, 320, 320);
+  await place(item, 960, 320);
+  selectAt(editor, backend, 960, 320);
+  const checking = { studChecks: editor.snapshot().studChecks, joins: selectedJoins(editor) };
+  held.importer?.release();
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  const joined = [
+    `2 pin holes line up flush with ${MY_MILS_STRAIGHT}, 2 pins go in`,
+    `track joins at 1 of 2 ends · ${MY_MILS_STRAIGHT}`,
+  ];
+
+  expect({ checking, landed: selectedJoins(editor) }).toEqual({
+    checking: { studChecks: 1, joins: joined },
+    landed: joined,
+  });
+}, 180_000);
+
+function selectedJoins(editor: IEditor): ReadonlyArray<string> {
+  return selectedJoinsBlock(editor).lines;
+}
+
+function selectedJoinsBlock(editor: IEditor) {
+  const joins = editor.snapshot().selectionJoins;
+  const feedback = joins ? joinsFeedback(joins) : null;
+  return { tone: feedback?.tone ?? null, lines: feedback?.lines.map(lineText) ?? [] };
+}
+
+it("says what a selected model is joined to, from the same mates the ghost reads, its block amber for every seam warning: Market Street alone and then pinned to the Corner Garage, my MILS straight copy flush with its track joined, my two-line track module pinned with its track missing, and a straight copy placed 4 studs short whose only issue is its track missing", async () => {
+  const { editor, backend } = await startEditor(
+    ["10190-1", "10264-1"],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    },
+  );
+  const place = placer(editor, backend);
+  await place("omr:10190-1", 320, 320);
+  selectAt(editor, backend, 320, 320);
+  const marketAlone = selectedJoinsBlock(editor);
+  await place("omr:10264-1", 960, 320);
+  selectAt(editor, backend, 320, 320);
+  const marketPinned = selectedJoinsBlock(editor);
+  const straight = await milsModule(editor, MY_MILS_STRAIGHT);
+  const trackModule = await milsModule(editor, MY_FIXED_TRACK_MODULE);
+  await place(straight, 320, 1600);
+  await place(straight, 960, 1600);
+  await place(trackModule, -320, 1640);
+  selectAt(editor, backend, 960, 1600);
+  const copy = selectedJoinsBlock(editor);
+  selectAt(editor, backend, -320, 1640);
+  const pinnedTrackModule = selectedJoinsBlock(editor);
+  await place(straight, 1600, 1600);
+  selectAt(editor, backend, 960, 1600);
+  const copyBetweenTwo = selectedJoins(editor).filter((said) => said.startsWith("track joins"));
+  await place(straight, 320, 2880);
+  await place(straight, 1040, 2880);
+  selectAt(editor, backend, 1040, 2880);
+  const shortCopy = selectedJoinsBlock(editor);
+
+  expect({
+    marketAlone,
+    marketPinned,
+    copy,
+    pinnedTrackModule,
+    copyBetweenTwo,
+    shortCopy,
+    poses: posesOf(editor).filter((pose) => pose.endsWith(",2880 y0")),
+  }).toEqual({
+    marketAlone: { tone: "none", lines: ["Not joined to anything beside it"] },
+    marketPinned: {
+      tone: "mates",
+      lines: ["2 pin holes on 10264-1 Corner Garage (2019) line up flush, 2 pins go in"],
+    },
+    copy: {
+      tone: "mates",
+      lines: [
+        `2 pin holes line up flush with ${MY_MILS_STRAIGHT}, 2 pins go in`,
+        `track joins at 1 of 2 ends · ${MY_MILS_STRAIGHT}`,
+      ],
+    },
+    pinnedTrackModule: {
+      tone: "partial",
+      lines: [
+        `1 pin hole on ${MY_MILS_STRAIGHT} lines up flush, 1 pin goes in`,
+        "track joins at 0 of 2 ends",
+        `Joins at 1 of 2 places along ${MY_MILS_STRAIGHT}`,
+        `Track misses ${MY_MILS_STRAIGHT}'s track by 6 studs, 4 plates below it`,
+      ],
+    },
+    copyBetweenTwo: [`track joins at 2 of 2 ends · ${MY_MILS_STRAIGHT}`],
+    shortCopy: {
+      tone: "partial",
+      lines: [
+        "Not joined to anything beside it",
+        "track joins at 0 of 2 ends",
+        `Track misses ${MY_MILS_STRAIGHT}'s track by 4 studs`,
+      ],
+    },
+    poses: [`${straight} 1040,2880 y0`, `${straight} 320,2880 y0`],
+  });
+}, 180_000);
+
 it("counts my MILS straight modules joined at the seam their pins cross, and butted at the seam along their pinless side", async () => {
   const { editor, backend, container } = await startMilsEditor();
   const plans = container.get(PLAN_SERVICE);
@@ -11063,7 +11244,7 @@ async function milsModuleRepeatingItsEastStraight(editor: IEditor): Promise<stri
   return importUserFile(editor, MY_MILS_REPEATED_STRAIGHT, new TextEncoder().encode(repeated));
 }
 
-it("leaves out of a held module's track joins and misses a seam point where three ends meet, as the track network judges it: my own MILS straight held flush east of my own module carrying its east straight twice joins none of its 2 ends there, where laying it leaves all three open, and joins the lone end on the west seam", async () => {
+it("leaves out of a held or selected module's track joins and misses a seam point where three ends meet, as the track network judges it: my own MILS straight held flush east of my own module carrying its east straight twice joins none of its 2 ends there, where laying it leaves all three open, and joins the lone end on the west seam, and each copy placed there says the same when selected", async () => {
   const { editor, backend, frame } = await startMilsEditor();
   const module = await milsModule(editor, MY_MILS_STRAIGHT);
   const repeated = await milsModuleRepeatingItsEastStraight(editor);
@@ -11079,12 +11260,19 @@ it("leaves out of a held module's track joins and misses a seam point where thre
   const endsAtEastSeam = () =>
     editor.dump().trackEnds.filter((end) => end.xLdu === MODULE_LDU / 2).length;
 
+  const selectedTrack = (x: number) => {
+    selectAt(editor, backend, x, 0);
+    return selectedJoins(editor).filter((said) => /^(track joins|Track misses)/u.test(said));
+  };
+
   const east = await heldAt(MODULE_LDU);
   const west = await heldAt(-MODULE_LDU);
   const beforeLaying = endsAtEastSeam();
   await place(module, MODULE_LDU, 0);
+  await place(module, -MODULE_LDU, 0);
+  const selected = { east: selectedTrack(MODULE_LDU), west: selectedTrack(-MODULE_LDU) };
 
-  expect({ east, west, endsAtEastSeam: [beforeLaying, endsAtEastSeam()] }).toEqual({
+  expect({ east, west, endsAtEastSeam: [beforeLaying, endsAtEastSeam()], selected }).toEqual({
     east: {
       at: [MODULE_LDU, 0],
       hint: expect.stringMatching(/2 pins go in · track joins at 0 of 2 ends$/u),
@@ -11096,6 +11284,10 @@ it("leaves out of a held module's track joins and misses a seam point where thre
       ),
     },
     endsAtEastSeam: [2, 3],
+    selected: {
+      east: ["track joins at 0 of 2 ends"],
+      west: [`track joins at 1 of 2 ends · ${MY_MILS_REPEATED_STRAIGHT}`],
+    },
   });
 }, 120_000);
 
@@ -11174,7 +11366,7 @@ async function milsModuleWithATJunction(editor: IEditor): Promise<string> {
   return importUserFile(editor, MY_MILS_T_JUNCTION, new TextEncoder().encode(junction));
 }
 
-it("counts a held module's own track ends as the track network does where three of them meet inside it: my own MILS straight with a third straight butting into the joint between its two reads 6 ends, as placing it leaves 6 open", async () => {
+it("counts a held or selected module's own track ends as the track network does where three of them meet inside it: my own MILS straight with a third straight butting into the joint between its two reads 6 ends held and selected, as placing it leaves 6 open", async () => {
   const { editor, backend, frame } = await startMilsEditor();
   const junction = await milsModuleWithATJunction(editor);
   await chosen(editor, junction);
@@ -11183,9 +11375,12 @@ it("counts a held module's own track ends as the track network does where three 
   await settledHover(editor, frame);
   const held = toolHints(editor.snapshot()).detail;
   await placer(editor, backend)(junction, 0, 0);
+  selectAt(editor, backend, 0, 0);
+  const selected = selectedJoins(editor).filter((said) => said.startsWith("track joins"));
 
-  expect({ held, openWhenPlaced: editor.dump().trackEnds.length }).toEqual({
+  expect({ held, selected, openWhenPlaced: editor.dump().trackEnds.length }).toEqual({
     held: expect.stringMatching(/track joins at 0 of 6 ends$/u),
+    selected: ["track joins at 0 of 6 ends"],
     openWhenPlaced: 6,
   });
 }, 120_000);
