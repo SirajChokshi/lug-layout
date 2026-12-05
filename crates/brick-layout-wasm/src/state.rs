@@ -26,17 +26,17 @@ pub struct State {
     joined: Vec<u32>,
 }
 
-fn signed(word: u32) -> i32 {
+fn signed_word(word: u32) -> i32 {
     i32::from_ne_bytes(word.to_ne_bytes())
 }
 
 fn end_pose(words: &[u32]) -> Pose {
     let mut position = [0; COEFFICIENTS];
     for (coefficient, &word) in position.iter_mut().zip(words) {
-        *coefficient = i64::from(signed(word)) * i64::from(STUD_SIXTEENTHS);
+        *coefficient = i64::from(signed_word(word)) * i64::from(STUD_SIXTEENTHS);
     }
-    let heading = words.get(COEFFICIENTS).copied().map_or(0, signed);
-    let plates = words.get(COEFFICIENTS + 1).copied().map_or(0, signed);
+    let heading = words.get(COEFFICIENTS).copied().map_or(0, signed_word);
+    let plates = words.get(COEFFICIENTS + 1).copied().map_or(0, signed_word);
     Pose::new(
         position,
         i64::from(heading),
@@ -174,7 +174,7 @@ impl State {
                 .iter()
                 .map(|end| OpenEnd {
                     pose: end_pose(end),
-                    owner: signed(end[HELD_END_WORDS]),
+                    owner: signed_word(end[HELD_END_WORDS]),
                 }),
         );
         self.held_ends.clear();
@@ -185,7 +185,7 @@ impl State {
                 .map(|end| end_pose(end)),
         );
         self.moving.clear();
-        self.moving.extend(moving.iter().copied().map(signed));
+        self.moving.extend(moving.iter().copied().map(signed_word));
         joined_ends(
             &self.open_ends,
             &self.held_ends,
