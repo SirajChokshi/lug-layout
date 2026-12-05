@@ -1085,6 +1085,7 @@ fn refuse_a_new_host_interface_without_a_new_protocol(host: &Value) {
         pin.as_ref(),
         host,
         &host_interface::COMPILER_TARGETS,
+        &host_interface::scripted(),
         wire::protocol::VERSION,
     );
     assert!(
