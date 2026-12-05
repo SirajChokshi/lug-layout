@@ -920,22 +920,30 @@ export class WorldSession implements IWorldSession {
       await open();
     } catch (error) {
       const letGo = this.current === shown && this.openSheetSets !== store;
-      if (letGo && shown !== null && shown.id !== null) {
-        await this.takeLease(shown.id);
-        this.openSheetSets = store;
-      }
+      if (letGo && shown !== null && shown.id !== null) await this.holdAndReload(shown.id);
       throw error;
     }
   }
 
+  private async holdAndReload(id: string): Promise<void> {
+    this.update({ readOnly: true });
+    const lease = await this.holdLease(id);
+    await this.loadWorld(id, "reloaded");
+    this.update({ readOnly: !lease.exclusive });
+  }
+
   private async takeLease(id: string): Promise<void> {
+    const lease = await this.holdLease(id);
+    this.update({ readOnly: !lease.exclusive });
+  }
+
+  private async holdLease(id: string): Promise<WorldLease> {
     this.releaseLease();
     this.stopFollowingSaves();
     this.stopFollowingSaves = NOT_FOLLOWING;
     const lease = await this.locks.hold(id);
     this.lease = lease;
-    this.update({ readOnly: !lease.exclusive });
-    if (lease.exclusive) return;
+    if (lease.exclusive) return lease;
     this.stopFollowingSaves = this.saves.listen(id, () => this.otherTabSaved(id, lease));
     void lease.whenExclusive.then(() =>
       this.fileAction("reopen", async () => {
@@ -957,6 +965,7 @@ export class WorldSession implements IWorldSession {
         await this.refreshWorlds();
       }),
     );
+    return lease;
   }
 
   private otherTabSaved(id: string, lease: WorldLease): void {
