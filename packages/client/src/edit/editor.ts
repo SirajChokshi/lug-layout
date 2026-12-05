@@ -4850,7 +4850,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private partClashes(): PartClash {
-    this.partClash ??= new PartClash(this.catalog.partSolids());
+    this.partClash ??= new PartClash(this.catalog.partSolids(), this.layoutKernel);
     return this.partClash;
   }
 

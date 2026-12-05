@@ -4,6 +4,7 @@ pub mod ids;
 pub mod orientation;
 pub mod plugin;
 pub mod pose;
+pub mod solid_contact;
 pub mod turn;
 pub mod units;
 
@@ -13,4 +14,5 @@ pub use ids::{PartKey, PlacementId};
 pub use orientation::Orientation;
 pub use plugin::{LayoutPlugin, LayoutPlugins, PluginLoadError, PluginRefusal};
 pub use pose::LatticePose;
+pub use solid_contact::{PartSolid, SolidTable, StudSolid};
 pub use turn::QuarterTurn;
