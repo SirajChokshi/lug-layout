@@ -731,6 +731,11 @@ function clickText(tone: PlacementTone | undefined): string {
   return tone === "waiting" ? "place when ready" : "place";
 }
 
+function placeTone(tone: PlacementTone | undefined): ToolTone {
+  if (tone === "refused") return "warn";
+  return tone === "partial" || tone === "warns" ? "caution" : "place";
+}
+
 function placeHints(snapshot: EditorSnapshot, feedback: PlacementFeedback | null): ToolHint[] {
   const click = gesture("Click", clickText(feedback?.tone));
   const kept = MODE_NAMES[snapshot.placementMode].toLowerCase();
@@ -773,15 +778,10 @@ function placeView(snapshot: EditorSnapshot, name: string): HintView {
   const lines = feedback?.lines ?? [];
   const said = lines.filter(shownInDetail).map(lineText);
   const turn = lines.find((placementLine) => !unturned(placementLine));
-  const unsnapped = snappingOff(snapshot) && (snapshot.hover?.placement?.trackEnds ?? 0) > 0;
-  const tone =
-    feedback?.tone === "refused"
-      ? "warn"
-      : feedback?.tone === "warns" || unsnapped
-        ? "caution"
-        : "place";
+  const unsnapped = snappingOff(snapshot) && (snapshot.hover?.placement?.seam.trackEnds ?? 0) > 0;
+  const placed = placeTone(feedback?.tone);
   return {
-    tone,
+    tone: unsnapped && placed === "place" ? "caution" : placed,
     title,
     detail: [MODE_NAMES[mode], degrees, ...(unsnapped ? [TRACK_SNAPPING_OFF] : []), ...said].join(
       " · ",

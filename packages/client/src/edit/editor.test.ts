@@ -238,7 +238,8 @@ import { meshesSettled } from "./mesh-progress.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
-import { lineText, placementFeedback, streetText } from "./placement-feedback.ts";
+import { trackJoinCount } from "./seam-fit.ts";
+import { ghostVerdict, lineText, placementFeedback, streetText } from "./placement-feedback.ts";
 import type { PlacementHover, PlacementMode } from "./placement-hover.ts";
 import { placementModeSwitchEnabled } from "./placement-mode.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
@@ -1150,7 +1151,7 @@ it("turns my own track module held a quarter turn off onto the laid 9V end one o
     return {
       at: [placement?.pose.x, placement?.pose.z],
       rot: placement?.pose.rot,
-      trackJoins: placement?.trackJoins,
+      trackJoins: placement && trackJoinCount(placement.seam),
       hint: toolHints(editor.snapshot()).detail,
     };
   };
@@ -1206,7 +1207,7 @@ it("keeps my own plastic run where it's held beside a laid 9V run when its only 
   const held = {
     at: [placement?.pose.x, placement?.pose.z],
     rot: placement?.pose.rot,
-    trackJoins: placement?.trackJoins,
+    trackJoins: placement && trackJoinCount(placement.seam),
     hint: toolHints(editor.snapshot()).detail,
   };
   editor.click(0, 0, 1);
@@ -8705,7 +8706,7 @@ it.each([
     editor.pointerMove(0, 0);
     const held = (await settledHover(editor, frame))?.placement;
 
-    expect({ offLattice: offLatticeShown(editor), trackEnds: held?.trackEnds }).toEqual({
+    expect({ offLattice: offLatticeShown(editor), trackEnds: held?.seam.trackEnds }).toEqual({
       offLattice: bricks.map((at) => ({ part: "3001.dat", at })),
       trackEnds: footing.endsWith("74746.dat") ? 2 : 0,
     });
@@ -11121,7 +11122,7 @@ it("my own track module chained from a laid 9V end on a row of table plates, a s
   }).toEqual({
     first: {
       at: [1600, CHAIN_ROW_Z],
-      hint: "Magnetic · 0° · Click replaces 1 plate · track joins at 1 of 2 ends",
+      hint: "Magnetic · 0° · Click replaces 1 plate · track joins at 1 of 2 ends · the laid track",
     },
     firstPlaced: { placements: CHAIN_PLATE_XS.length, refusedClicks: 0, reason: null },
     second: {
@@ -11140,6 +11141,85 @@ it("my own track module chained from a laid 9V end on a row of table plates, a s
       `${module} 1600,${CHAIN_ROW_Z} y0`,
       `${module} 2240,${CHAIN_ROW_Z} y0`,
     ].toSorted(),
+  });
+}, 120_000);
+
+it("grades my MILS modules held beside a placed straight by what meets at the seam, in caution, HUD and ghost alike, for every seam warning where the module still places and refused only where it can't go: a straight copy flush mates with its track joined, a copy held 4 studs short whose only issue is its track missing the straight's, my two-line track module pinned there joining at 1 of its 2 places with its track missing the straight's, a copy held between two straights joining both ends, named once, and my track module held over the straight", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const straight = await milsModule(editor, MY_MILS_STRAIGHT);
+  const trackModule = await milsModule(editor, MY_FIXED_TRACK_MODULE);
+  await placer(editor, backend)(straight, 320, 320);
+  const graded = async (item: string, x: number, z: number) => {
+    await chosen(editor, item);
+    await settledAt(editor, backend, frame, x, z);
+    const snapshot = editor.snapshot();
+    const feedback = placementFeedback(snapshot);
+    const lines = feedback?.lines.map(lineText) ?? [];
+    return {
+      pose: snapshot.hover?.placement?.pose,
+      tone: feedback?.tone,
+      hud: toolHints(snapshot).tone,
+      ghost: ghostVerdict(snapshot)?.tone ?? null,
+      seamLines: lines.filter((said) => /^(Joins at|Track misses|track joins at)/u.test(said)),
+    };
+  };
+
+  const flushCopy = await graded(straight, 960, 320);
+  const shortCopy = await graded(straight, 1040, 320);
+  const pinnedTrackModule = await graded(trackModule, 960, 360);
+  const overTheStraight = await graded(trackModule, 320, 360);
+  await placer(editor, backend)(straight, 1600, 320);
+  const betweenTwo = await graded(straight, 960, 320);
+
+  expect({
+    flushCopy,
+    shortCopy,
+    trackModule: pinnedTrackModule,
+    overTheStraight,
+    betweenTwo,
+  }).toEqual({
+    flushCopy: {
+      pose: { x: 960, z: 320, yPlates: 0, rot: 0 },
+      tone: "mates",
+      hud: "place",
+      ghost: "mates",
+      seamLines: [`track joins at 1 of 2 ends · ${MY_MILS_STRAIGHT}`],
+    },
+    shortCopy: {
+      pose: { x: 1040, z: 320, yPlates: 0, rot: 0 },
+      tone: "partial",
+      hud: "caution",
+      ghost: "warns",
+      seamLines: [
+        "track joins at 0 of 2 ends",
+        `Track misses ${MY_MILS_STRAIGHT}'s track by 4 studs`,
+      ],
+    },
+    trackModule: {
+      pose: { x: 960, z: 360, yPlates: 0, rot: 0 },
+      tone: "partial",
+      hud: "caution",
+      ghost: "warns",
+      seamLines: [
+        "track joins at 0 of 2 ends",
+        `Joins at 1 of 2 places along ${MY_MILS_STRAIGHT}`,
+        `Track misses ${MY_MILS_STRAIGHT}'s track by 6 studs, 4 plates below it`,
+      ],
+    },
+    overTheStraight: {
+      pose: { x: 320, z: 360, yPlates: 4, rot: 0 },
+      tone: "refused",
+      hud: "warn",
+      ghost: "refused",
+      seamLines: [],
+    },
+    betweenTwo: {
+      pose: { x: 960, z: 320, yPlates: 0, rot: 0 },
+      tone: "mates",
+      hud: "place",
+      ghost: "mates",
+      seamLines: [`track joins at 2 of 2 ends · ${MY_MILS_STRAIGHT}`],
+    },
   });
 }, 120_000);
 
@@ -11341,13 +11421,154 @@ it("says how many of a held module's track ends join, from the same exact test l
   expect({ flush, besidePlain, ends: [endsAlone, endsJoined] }).toEqual({
     flush: {
       at: [MODULE_LDU, 0],
-      hint: expect.stringMatching(/2 pins go in · track joins at 1 of 2 ends$/u),
+      hint: expect.stringMatching(
+        /2 pins go in · track joins at 1 of 2 ends · my-mils-straight\.ldr$/u,
+      ),
     },
     besidePlain: {
       at: [MODULE_LDU, 2 * MODULE_LDU],
       hint: expect.stringMatching(/2 pins go in · track joins at 0 of 2 ends$/u),
     },
     ends: [2, 2],
+  });
+}, 120_000);
+
+const MY_MILS_REPEATED_STRAIGHT = "my-mils-repeated-straight.ldr";
+const EAST_STRAIGHT_LINE = /^1 16 160 -40 -160 .*74746\.dat\s*$/u;
+
+async function milsModuleRepeatingItsEastStraight(editor: IEditor): Promise<string> {
+  const straight = await readFile(new URL(MY_MILS_STRAIGHT, milsRoot), "utf8");
+  const repeated = straight
+    .split("\n")
+    .flatMap((line) => (EAST_STRAIGHT_LINE.test(line) ? [line, line] : [line]))
+    .join("\n");
+  return importUserFile(editor, MY_MILS_REPEATED_STRAIGHT, new TextEncoder().encode(repeated));
+}
+
+it("leaves out of a held module's track joins and misses a seam point where three ends meet, as the track network judges it: my own MILS straight held flush east of my own module carrying its east straight twice joins none of its 2 ends there, where laying it leaves all three open, and joins the lone end on the west seam", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const module = await milsModule(editor, MY_MILS_STRAIGHT);
+  const repeated = await milsModuleRepeatingItsEastStraight(editor);
+  const place = placer(editor, backend);
+  await place(repeated, 0, 0);
+  const heldAt = async (x: number) => {
+    await chosen(editor, module);
+    backend.aim(x, 0);
+    editor.pointerMove(0, 0);
+    const pose = (await settledHover(editor, frame))?.placement?.pose;
+    return { at: [pose?.x, pose?.z], hint: toolHints(editor.snapshot()).detail };
+  };
+  const endsAtEastSeam = () =>
+    editor.dump().trackEnds.filter((end) => end.xLdu === MODULE_LDU / 2).length;
+
+  const east = await heldAt(MODULE_LDU);
+  const west = await heldAt(-MODULE_LDU);
+  const beforeLaying = endsAtEastSeam();
+  await place(module, MODULE_LDU, 0);
+
+  expect({ east, west, endsAtEastSeam: [beforeLaying, endsAtEastSeam()] }).toEqual({
+    east: {
+      at: [MODULE_LDU, 0],
+      hint: expect.stringMatching(/2 pins go in · track joins at 0 of 2 ends$/u),
+    },
+    west: {
+      at: [-MODULE_LDU, 0],
+      hint: expect.stringMatching(
+        /2 pins go in · track joins at 1 of 2 ends · my-mils-repeated-straight\.ldr$/u,
+      ),
+    },
+    endsAtEastSeam: [2, 3],
+  });
+}, 120_000);
+
+const MY_RAISED_HALT = "my-raised-halt.ldr";
+const MY_DOUBLED_HALT = "my-raised-halt-doubled-east.ldr";
+const RAISED_HALT_BRICKS = [-300, -100, 100, 300].map(
+  (x) => `1 4 ${x} 0 0 0 0 1 0 1 0 -1 0 0 3001.dat`,
+);
+const RAISED_HALT_WEST_STRAIGHT = "1 72 -160 -8 0 1 0 0 0 1 0 0 0 1 53401.dat";
+const RAISED_HALT_EAST_STRAIGHT = "1 72 160 -8 0 1 0 0 0 1 0 0 0 1 53401.dat";
+const RAISED_HALT_LDU = 32 * STUD;
+const TWO_STUDS_LDU = 2 * STUD;
+const HALT_BASEPLATE_XS = [-1280, -640, 0, 640, 1280] as const;
+
+it("draws a held model standing on studs onto a track join only where its track joins by the track network's rule: my own raised halt on a row of baseplates, held two studs off my own halt carrying its east straight twice, is drawn flush onto that halt's lone west end, and held off its doubled east end, where three ends would meet, stays at the cursor on its stud mates, its hover reading no join there", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const halt = await importUserFile(
+    editor,
+    MY_RAISED_HALT,
+    userRoadFile(MY_RAISED_HALT, [
+      ...RAISED_HALT_BRICKS,
+      RAISED_HALT_WEST_STRAIGHT,
+      RAISED_HALT_EAST_STRAIGHT,
+    ]),
+  );
+  const doubled = await importUserFile(
+    editor,
+    MY_DOUBLED_HALT,
+    userRoadFile(MY_DOUBLED_HALT, [
+      ...RAISED_HALT_BRICKS,
+      RAISED_HALT_WEST_STRAIGHT,
+      RAISED_HALT_EAST_STRAIGHT,
+      RAISED_HALT_EAST_STRAIGHT,
+    ]),
+  );
+  const place = placer(editor, backend);
+  for (const x of HALT_BASEPLATE_XS) await place(BASEPLATE, x, 0);
+  await place(doubled, 0, 0);
+  const heldAt = async (x: number) => {
+    await chosen(editor, halt);
+    backend.aim(x, 0);
+    editor.pointerMove(0, 0);
+    const placement = (await settledHover(editor, frame))?.placement;
+    return {
+      at: [placement?.pose.x, placement?.pose.z],
+      magnetised: placement?.magnetised,
+      hint: toolHints(editor.snapshot()).detail,
+    };
+  };
+
+  expect({
+    lone: await heldAt(-RAISED_HALT_LDU - TWO_STUDS_LDU),
+    crowded: await heldAt(RAISED_HALT_LDU + TWO_STUDS_LDU),
+  }).toEqual({
+    lone: {
+      at: [-RAISED_HALT_LDU, 0],
+      magnetised: true,
+      hint: expect.stringMatching(
+        /track joins at 1 of 2 ends · my-raised-halt-doubled-east\.ldr$/u,
+      ),
+    },
+    crowded: {
+      at: [RAISED_HALT_LDU + TWO_STUDS_LDU, 0],
+      magnetised: false,
+      hint: expect.stringMatching(/track joins at 0 of 2 ends$/u),
+    },
+  });
+}, 120_000);
+
+const MY_MILS_T_JUNCTION = "my-mils-t-junction.ldr";
+const STRAIGHT_INTO_THE_JOINT = "1 16 0 -40 0 0 0 1 0 1 0 -1 0 0 74746.dat";
+
+async function milsModuleWithATJunction(editor: IEditor): Promise<string> {
+  const straight = await readFile(new URL(MY_MILS_STRAIGHT, milsRoot), "utf8");
+  const junction = `${straight.trimEnd()}\n${STRAIGHT_INTO_THE_JOINT}\n`;
+  return importUserFile(editor, MY_MILS_T_JUNCTION, new TextEncoder().encode(junction));
+}
+
+it("counts a held module's own track ends as the track network does where three of them meet inside it: my own MILS straight with a third straight butting into the joint between its two reads 6 ends, as placing it leaves 6 open", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const junction = await milsModuleWithATJunction(editor);
+  await chosen(editor, junction);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  const held = toolHints(editor.snapshot()).detail;
+  await placer(editor, backend)(junction, 0, 0);
+
+  expect({ held, openWhenPlaced: editor.dump().trackEnds.length }).toEqual({
+    held: expect.stringMatching(/track joins at 0 of 6 ends$/u),
+    openWhenPlaced: 6,
   });
 }, 120_000);
 
@@ -12039,13 +12260,13 @@ it("offers no seam move that would pull a pinned model's pins out: my MILS corne
     alone: [move],
     pinned: [
       {
-        held: "Magnetic · 0° · 2 pin holes on my-mils-corner.ldr line up flush, 2 pins go in · track joins at 1 of 2 ends",
+        held: "Magnetic · 0° · 2 pin holes on my-mils-corner.ldr line up flush, 2 pins go in · track joins at 1 of 2 ends · my-mils-corner.ldr",
         placed: 2,
         moves: [none],
       },
       { lifted: 1, moves: [move] },
       {
-        held: "Magnetic · 0° · Snapped 1 stud to meet the pin holes · 1 pin hole on my-mils-corner.ldr lines up flush, 1 pin goes in · track joins at 0 of 2 ends",
+        held: "Magnetic · 0° · Snapped 1 stud to meet the pin holes · 1 pin hole on my-mils-corner.ldr lines up flush, 1 pin goes in · track joins at 0 of 2 ends · Joins at 1 of 2 places along my-mils-corner.ldr · Track misses my-mils-corner.ldr's track by 9 studs, 4 plates below it",
         placed: 2,
         moves: [none],
       },
