@@ -80,9 +80,11 @@ it(
   "withdraws a held group's laid pieces from the track network and puts them back without allocating on the module, however much track is laid, and puts them all back on the twin",
   async () => {
     const module = [];
-    const twin = [];
     for (const laid of LAID_SIZES) {
       module.push(await withdrawingWorld(laid, "module"));
+    }
+    const twin = [];
+    for (const laid of LAID_SIZES) {
       twin.push(await withdrawingWorld(laid, "twin"));
     }
 
