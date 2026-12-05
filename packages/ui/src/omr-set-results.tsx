@@ -51,8 +51,8 @@ function ImportOwnFile({
 }) {
   const input = useRef<HTMLInputElement>(null);
   return (
-    <p className="palette-hint" data-omr-unmodelled>
-      No LDraw model of this set yet.{" "}
+    <p className="palette-omr-unmodelled" data-omr-unmodelled>
+      No LDraw model yet
       <button type="button" disabled={disabled} onClick={() => input.current?.click()}>
         Import your own file
       </button>
@@ -187,24 +187,18 @@ export function OmrSetResults({
         <p className="palette-hint">No set matches “{sets.query}”.</p>
       )}
       {sets.hits.length > 0 && (
-        <>
-          <p className="palette-hint">
-            {integer.format(sets.modelled)} more sets have an LDraw model in the Official Model
-            Repository, downloaded when you pick one.
-          </p>
-          <ul className="palette-results library-results" aria-label="Sets">
-            {sets.hits.map((set) => (
-              <OmrSetRow
-                key={set.number}
-                set={set}
-                placer={placer}
-                placement={placement}
-                editor={editor}
-                readOnly={readOnly}
-              />
-            ))}
-          </ul>
-        </>
+        <ul className="palette-results library-results" aria-label="Sets">
+          {sets.hits.map((set) => (
+            <OmrSetRow
+              key={set.number}
+              set={set}
+              placer={placer}
+              placement={placement}
+              editor={editor}
+              readOnly={readOnly}
+            />
+          ))}
+        </ul>
       )}
     </section>
   );

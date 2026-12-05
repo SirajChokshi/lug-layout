@@ -42,7 +42,7 @@ function isRelaxed(type: string): type is RelaxedRelation {
   return RELAXED_RELATIONS.some((relation) => relation === type);
 }
 
-class RelaxedFamilies {
+export class RelaxedFamilies {
   private readonly parent = new Map<string, string>();
   private readonly nodes = new Set<string>();
 
