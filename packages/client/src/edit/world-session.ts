@@ -312,7 +312,6 @@ const NOT_FOLLOWING = (): void => undefined;
 const UNSEEN = Number.NaN;
 const FIRST_WORLD_NAME = "World 1";
 const REPLACES_UNTOUCHED_FIRST_WORLD = true;
-const KEEPS_OPEN_WORLD = false;
 const NOTHING_STORED: StoredContents = {
   shards: [],
   consists: [],
@@ -1292,7 +1291,10 @@ export class WorldSession implements IWorldSession {
   }
 
   importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<boolean> {
-    return this.importArchive(() => this.repository.readWorldFiles(files), KEEPS_OPEN_WORLD);
+    return this.importArchive(
+      () => this.repository.readWorldFiles(files),
+      REPLACES_UNTOUCHED_FIRST_WORLD,
+    );
   }
 
   async exportPlan(planId: string): Promise<ExportedWorld | null> {
