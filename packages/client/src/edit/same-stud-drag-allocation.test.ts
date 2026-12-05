@@ -1,4 +1,5 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import {
   SCENE_BACKEND,
   type BackendInfo,
@@ -9,7 +10,6 @@ import {
 } from "@brr/render";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
-import { GCProfiler, getHeapSpaceStatistics, type HeapSpaceStatistics } from "node:v8";
 import { expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
@@ -17,6 +17,10 @@ import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
 import type { PlacementHover } from "./placement-hover.ts";
+
+function boxedNumbers(values: ReadonlyArray<number>): ReadonlyArray<number> {
+  return Object.freeze([...values]);
+}
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const NO_LOOK: LookSettings = {
@@ -42,32 +46,15 @@ const JITTER_X_LDU = [0, 3, 6, 3, 0, -3, -6, -3];
 const JITTER_Z_LDU = [6, 3, 0, -3, -6, -3, 0, 3];
 const RESTING_POINTER_NDC = 0.2;
 const NDC_PER_JITTER_LDU = 0.001;
-const JITTER_NDC_X = JITTER_X_LDU.map((ldu) => RESTING_POINTER_NDC + ldu * NDC_PER_JITTER_LDU);
-const JITTER_NDC_Y = JITTER_Z_LDU.map((ldu) => RESTING_POINTER_NDC - ldu * NDC_PER_JITTER_LDU);
-const SAME_STUD_WARM_WINDOWS = 10;
-const SAME_STUD_WINDOWS = 14;
-const SAME_STUD_WINDOW_MOVES = 4000;
-const WINDOW_WARM_CALLS = 4000;
-const BRACKET_WARM_CALLS = 10_000;
-const MEASURING_FLAGS = [
-  "--expose-gc",
-  "--no-turbo-inlining",
-  "--no-maglev-inlining",
-  "--no-concurrent-recompilation",
-];
-const YOUNG_SPACES: ReadonlySet<string> = new Set(["new_space", "new_large_object_space"]);
-const OLD_SPACES: ReadonlySet<string> = new Set(["old_space", "large_object_space"]);
-
-interface Generations {
-  readonly young: number;
-  readonly old: number;
-}
-
-interface WindowBytes extends Generations {
-  readonly collections: number;
-}
-
-type MovesWindow = (moves: number) => void;
+const JITTER_NDC_X = boxedNumbers(
+  JITTER_X_LDU.map((ldu) => RESTING_POINTER_NDC + ldu * NDC_PER_JITTER_LDU),
+);
+const JITTER_NDC_Y = boxedNumbers(
+  JITTER_Z_LDU.map((ldu) => RESTING_POINTER_NDC - ldu * NDC_PER_JITTER_LDU),
+);
+const SAME_STUD_WINDOWS = { windowCalls: 4000, warmWindows: 10, windows: 25 };
+const QUIET_WINDOW: HeapAllocation = { young: 0, old: 0, collections: 0 };
+const SAME_STUD_DRAG_TIMEOUT_MS = 120_000;
 
 class BundleDirectoryFetcher implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {
@@ -225,117 +212,40 @@ async function settledGesture(editor: IEditor, frame: () => Promise<void>) {
   }
 }
 
-type DragTarget = Pick<IEditor, "selectDragMove">;
-const NO_EDITOR: DragTarget = { selectDragMove: () => {} };
-
-function sameStudMoves(backend: AimedBackend, target: DragTarget): MovesWindow {
-  let step = 0;
-  return (moves) => {
-    for (let move = 0; move < moves; move++, step++) {
-      const jitter = step % JITTER_X_LDU.length;
-      backend.aim(JITTER_X_LDU[jitter] ?? 0, JITTER_Z_LDU[jitter] ?? 0);
-      target.selectDragMove(JITTER_NDC_X[jitter] ?? 0, JITTER_NDC_Y[jitter] ?? 0);
-    }
+function sameStudMove(backend: AimedBackend, editor: IEditor): () => void {
+  let jitter = 0;
+  return () => {
+    backend.aim(JITTER_X_LDU[jitter] ?? 0, JITTER_Z_LDU[jitter] ?? 0);
+    editor.selectDragMove(JITTER_NDC_X[jitter] ?? 0, JITTER_NDC_Y[jitter] ?? 0);
+    jitter = (jitter + 1) % JITTER_X_LDU.length;
   };
 }
 
-function minorCollectionOrThrow(): () => void {
-  const collect = globalThis.gc;
-  const missing = MEASURING_FLAGS.filter((flag) => !process.execArgv.includes(flag));
-  if (!collect || missing.length > 0) {
-    throw new Error(`run the allocation tests with ${missing.join(" and ")}`);
-  }
-  return () => collect({ type: "minor" });
-}
+it(
+  "a drag of my own module across a field of plates, its plates lifted, allocates nothing on moves that keep it on the same stud: every measured window allocates no young or old bytes beyond the empty probe's, with no collections, once allocationWindows has settled and confirmed it",
+  async () => {
+    const { editor, backend, frame } = await startEditor();
+    for (const [x, z] of TABLE_QUARTERS) await place(editor, backend, BASEPLATE, x, z);
+    const module = await importUserFile(editor, MY_MODULE_FILE, myModuleOnItsOwnBaseplate());
+    await place(editor, backend, module, MODULE_AWAY_X, 0);
+    editor.chooseItem(null);
+    backend.aim(MODULE_AWAY_X, 0);
+    editor.click(0, 0, 0);
+    editor.selectDragStart(0, 0, false);
+    backend.aim(0, 0);
+    editor.selectDragMove(0, 0);
+    await settledGesture(editor, frame);
 
-function liveGenerations(): Generations {
-  let young = 0;
-  let old = 0;
-  for (const space of getHeapSpaceStatistics()) {
-    if (YOUNG_SPACES.has(space.space_name)) young += space.space_used_size;
-    else if (OLD_SPACES.has(space.space_name)) old += space.space_used_size;
-  }
-  return { young, old };
-}
+    const windows = allocationWindows(sameStudMove(backend, editor), SAME_STUD_WINDOWS);
+    const gesture = editor.snapshot().gesture;
+    const held = gesture?.kind === "move" ? gesture.placement : null;
+    editor.cancelGesture();
 
-function generationsAt(spaces: ReadonlyArray<HeapSpaceStatistics>): Generations {
-  let young = 0;
-  let old = 0;
-  for (const space of spaces) {
-    if (YOUNG_SPACES.has(space.spaceName)) young += space.spaceUsedSize;
-    else if (OLD_SPACES.has(space.spaceName)) old += space.spaceUsedSize;
-  }
-  return { young, old };
-}
-
-function allocatedBy(window: MovesWindow, moves: number): WindowBytes {
-  const profiler = new GCProfiler();
-  profiler.start();
-  const before = liveGenerations();
-  window(moves);
-  const after = liveGenerations();
-  const { statistics } = profiler.stop();
-  let young = 0;
-  let old = 0;
-  let segmentStart = before;
-  for (const collection of statistics) {
-    const atCollection = generationsAt(collection.beforeGC.heapSpaceStatistics);
-    young += atCollection.young - segmentStart.young;
-    old += atCollection.old - segmentStart.old;
-    segmentStart = generationsAt(collection.afterGC.heapSpaceStatistics);
-  }
-  return {
-    young: young + after.young - segmentStart.young,
-    old: old + after.old - segmentStart.old,
-    collections: statistics.length,
-  };
-}
-
-function nothing(): void {}
-
-function quietWindowOf({ young, old }: WindowBytes): WindowBytes {
-  return { young, old, collections: 0 };
-}
-
-it("a drag of my own module across a field of plates, its plates lifted, allocates nothing on moves that keep it on the same stud: every measured window's young and old bytes equal the pointer-only probe's, with no collections", async () => {
-  const minorCollection = minorCollectionOrThrow();
-  const { editor, backend, frame } = await startEditor();
-  for (const [x, z] of TABLE_QUARTERS) await place(editor, backend, BASEPLATE, x, z);
-  const module = await importUserFile(editor, MY_MODULE_FILE, myModuleOnItsOwnBaseplate());
-  await place(editor, backend, module, MODULE_AWAY_X, 0);
-  editor.chooseItem(null);
-  backend.aim(MODULE_AWAY_X, 0);
-  editor.click(0, 0, 0);
-  editor.selectDragStart(0, 0, false);
-  backend.aim(0, 0);
-  editor.selectDragMove(0, 0);
-  await settledGesture(editor, frame);
-  const drag = sameStudMoves(backend, editor);
-  const pointerOnly = sameStudMoves(backend, NO_EDITOR);
-  for (let bracket = 0; bracket < BRACKET_WARM_CALLS; bracket++) allocatedBy(nothing, 0);
-  for (let call = 0; call < WINDOW_WARM_CALLS; call++) {
-    drag(1);
-    pointerOnly(1);
-  }
-  const measuredPair = () => {
-    minorCollection();
-    const dragged = allocatedBy(drag, SAME_STUD_WINDOW_MOVES);
-    minorCollection();
-    const probe = allocatedBy(pointerOnly, SAME_STUD_WINDOW_MOVES);
-    return { drag: dragged, probe };
-  };
-  for (let warm = 0; warm < SAME_STUD_WARM_WINDOWS; warm++) measuredPair();
-  const windows = Array.from({ length: SAME_STUD_WINDOWS }, measuredPair);
-  const gesture = editor.snapshot().gesture;
-  const held = gesture?.kind === "move" ? gesture.placement : null;
-  editor.cancelGesture();
-
-  expect({ windows, pose: held?.pose, lifts: held?.lifts.length }).toEqual({
-    windows: windows.map(({ probe }) => ({
-      drag: quietWindowOf(probe),
-      probe: quietWindowOf(probe),
-    })),
-    pose: { x: 0, z: 0, yPlates: 0, rot: 0 },
-    lifts: 4,
-  });
-}, 120_000);
+    expect({ windows, pose: held?.pose, lifts: held?.lifts.length }).toEqual({
+      windows: Array.from({ length: SAME_STUD_WINDOWS.windows }, () => QUIET_WINDOW),
+      pose: { x: 0, z: 0, yPlates: 0, rot: 0 },
+      lifts: 4,
+    });
+  },
+  SAME_STUD_DRAG_TIMEOUT_MS,
+);
