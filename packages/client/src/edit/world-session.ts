@@ -318,7 +318,6 @@ const NOT_FOLLOWING = (): void => undefined;
 const UNSEEN = Number.NaN;
 const FIRST_WORLD_NAME = "World 1";
 const REPLACES_UNTOUCHED_FIRST_WORLD = true;
-const KEEPS_OPEN_WORLD = false;
 const NOTHING_STORED: StoredContents = {
   shards: [],
   consists: [],
@@ -700,20 +699,28 @@ export class WorldSession implements IWorldSession {
   }
 
   pollCamera(): void {
-    if (this.camera.matchesView(this.lastView)) return;
+    if (this.camera.matchesView(this.lastView)) {
+      if (this.cameraSaveTimer !== null && this.camera.isHeld()) this.postponeCameraSave();
+      return;
+    }
     this.camera.copyView(this.lastView);
     if (this.current !== null) this.cameraMoved();
   }
 
+  private postponeCameraSave(): void {
+    this.cameraSaveDueMs = performance.now() + CAMERA_SAVE_DELAY_MS;
+  }
+
   private cameraMoved(): void {
     this.cameraDirty = true;
-    this.cameraSaveDueMs = performance.now() + CAMERA_SAVE_DELAY_MS;
+    this.postponeCameraSave();
     if (this.cameraSaveTimer === null) {
       this.cameraSaveTimer = setTimeout(this.saveSettledCamera, CAMERA_SAVE_DELAY_MS);
     }
   }
 
   private readonly saveSettledCamera = (): void => {
+    if (this.camera.isHeld()) this.postponeCameraSave();
     const remainingMs = this.cameraSaveDueMs - performance.now();
     if (remainingMs > 0) {
       this.cameraSaveTimer = setTimeout(this.saveSettledCamera, remainingMs);
@@ -1363,7 +1370,10 @@ export class WorldSession implements IWorldSession {
   }
 
   importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<boolean> {
-    return this.importArchive(() => this.repository.readWorldFiles(files), KEEPS_OPEN_WORLD);
+    return this.importArchive(
+      () => this.repository.readWorldFiles(files),
+      REPLACES_UNTOUCHED_FIRST_WORLD,
+    );
   }
 
   async exportPlan(planId: string): Promise<ExportedWorld | null> {

@@ -861,6 +861,71 @@ describe("palette thumbnails", () => {
     }).toEqual({ drawings: 1, meshesIn: true, differingPixels: 0 });
   }, 120_000);
 
+  it("draws every track piece the library lists, the Fx Bricks curves included once third-party track is on, from its own part in the colour it's laid in", async () => {
+    const { container, editor } = await startEditor();
+    const renderer = new RecordingThumbnailRenderer(editor);
+    container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
+    vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) =>
+      setTimeout(() => frame(performance.now()), 0),
+    );
+    editor.setAllowThirdParty(true);
+    const manifest = decodedOrThrow(
+      decode(
+        BundleIndex,
+        JSON.parse(await readFile(new URL("standard/manifest.json", bundleRoot), "utf8")),
+      ),
+      "manifest",
+    );
+    const laidColor = new Map(
+      manifest.catalogParts.map((part) => [part.id, part.displayColor?.ldraw]),
+    );
+    const pieces = editor
+      .snapshot()
+      .catalog.filter((item) => item.id.startsWith(TRACK_PIECE_PREFIX))
+      .map((item) => item.id);
+    const thumbnails = container.get(PALETTE_THUMBNAILS);
+    for (const piece of pieces) thumbnails.request(piece);
+    await vi.waitFor(() => expect(thumbnails.snapshot().size).toBe(pieces.length), {
+      timeout: 60_000,
+    });
+    const parts = container.get(PLACEABLE_CATALOG).parts();
+    const drawn = pieces.map((piece) => {
+      const url = thumbnails.snapshot().get(piece) ?? "";
+      const { scene, colors } = renderer.drawn[Number(url.replace("thumbnail-", "")) - 1]
+        ?.thumbnail ?? { scene: null, colors: [] };
+      const meshAt = scene?.mesh[0];
+      const pixels = scene ? renderThumbnail(scene, colors) : new Uint8Array(0);
+      const part = parts.find(({ mesh }) => meshAt !== undefined && mesh === scene?.meshes[meshAt]);
+      return {
+        piece,
+        part: part?.id,
+        color: scene?.color[0],
+        painted: pixels.some((value, k) => k % RGBA === RGBA - 1 && value > 0),
+      };
+    });
+
+    expect(pieces).toEqual(
+      expect.arrayContaining(
+        ["74746", "74747", "75541-f1", "75542-f1", "53401", "53400", "32087"]
+          .map((part) => `${TRACK_PIECE_PREFIX}ldraw:${part}`)
+          .concat(`${TRACK_PIECE_PREFIX}fxbricks:FxTrackR56`),
+      ),
+    );
+    expect(drawn).toEqual(
+      pieces.map((piece) => {
+        const own = manifest.trackCatalog.pieces.find(
+          ({ id }) => `${TRACK_PIECE_PREFIX}${id}` === piece,
+        );
+        return {
+          piece,
+          part: own?.part,
+          color: laidColor.get(own?.part ?? ""),
+          painted: true,
+        };
+      }),
+    );
+  }, 120_000);
+
   it("draws a part in a colour no catalog item offers from that one part, in that colour, once its detailed meshes are in", async () => {
     const renderer = await drawnThumbnail(`ldraw:${STRAIGHT_9V}@${WHITE}`);
     const [drawn] = renderer.drawn;
