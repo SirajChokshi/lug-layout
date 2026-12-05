@@ -38,6 +38,7 @@ crates/                 brick-compile (lib), brick-compile-cli; -wasm (planned)
                         brick-layout-wasm: the layout module (wasm32-unknown-unknown) and its numeric exports
                         brick-math (lib): exact numbers the engine is built on: sixteenth identification, exact decimals, ℤ[ζ₁₆], LDraw matrices, libm trig; its `constants.json` holds the units and the identification limit `@brr/schema` reads
                         brick-plugin (lib): plugin ids, descriptors and the sealed registries every extension point uses
+                        brick-outcome (lib): the typed outcome every command returns (status, changes, reasons), mirrored in @brr/schema/outcome
                         brick-tablegen (lib): the build helper that types a crate's shared constants table (the JSON `@brr/schema` reads from that crate) into Rust
                         lug-engine (lib): the lug-layout profile, the one list of plugins the composition roots register
 tools/oxlint-plugin     repo-specific oxlint rules (brr/no-comments)

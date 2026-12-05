@@ -91,6 +91,7 @@ footer {
   --hud-hint-row: 18px;
   --hud-hotbar-share: 50%;
   --scale-bar-block: 36px;
+  --tool-hud-block: 0px;
   --target-floor: 24px;
 }
 
@@ -398,6 +399,7 @@ footer {
 }
 
 .editor[data-layout="narrow"][data-drawer] .tool-hud,
+.editor[data-layout="narrow"][data-drawer] .tool-outcome-overlay,
 .editor[data-layout="narrow"][data-drawer] .scale-bar,
 .editor[data-layout="narrow"][data-drawer] .canvas-key {
   display: none;
@@ -1479,6 +1481,7 @@ button.plan-issue:hover {
     .library,
     .side-panel,
     .tool-hud,
+    .tool-outcome-overlay,
     .canvas-key,
     .placement-chip,
     .toasts,

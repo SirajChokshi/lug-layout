@@ -4,15 +4,13 @@ import {
   commandForKey,
   commandSpec,
   holdPlacementModeOverride,
-  isPlayCommand,
   isShellCommand,
-  isShowcaseCommand,
-  runEditorAction,
-  runPlayAction,
+  runCommand,
   type CommandId,
   type IEditor,
   type IEditorCamera,
   type IHotbar,
+  type IOutcomes,
   type IShowcase,
   type ITrainPlay,
   type ShellCommandId,
@@ -83,6 +81,7 @@ export interface EditorKeyHandlers {
   readonly play: ITrainPlay;
   readonly showcase: IShowcase;
   readonly hotbar: IHotbar;
+  readonly outcomes: IOutcomes;
   readonly onShellCommand: (id: ShellCommandId) => void;
   readonly onShowcaseCommand: (id: ShowcaseCommandId) => void;
   readonly overlayOpen: boolean;
@@ -94,8 +93,16 @@ export function useEditorKeys(
   camera: IEditorCamera,
   handlers: EditorKeyHandlers,
 ): void {
-  const { play, showcase, hotbar, onShellCommand, onShowcaseCommand, overlayOpen, closeOverlay } =
-    handlers;
+  const {
+    play,
+    showcase,
+    hotbar,
+    outcomes,
+    onShellCommand,
+    onShowcaseCommand,
+    overlayOpen,
+    closeOverlay,
+  } = handlers;
   useEffect(() => {
     const enabled = (candidate: CommandId): boolean =>
       commandEnabled(candidate, editor.snapshot(), play.snapshot(), showcase.snapshot().on);
@@ -129,12 +136,15 @@ export function useEditorKeys(
         if (closesOverlay(match.id)) closeOverlay();
         return;
       }
-      if (!enabled(match.id)) return;
-      event.preventDefault();
-      if (match.id === "pick-slot") hotbar.pick(match.slot);
-      else if (isShowcaseCommand(match.id)) onShowcaseCommand(match.id);
-      else if (isPlayCommand(match.id)) runPlayAction(play, match.id);
-      else runEditorAction(editor, camera, match.id, event.timeStamp);
+      const services = {
+        editor,
+        camera,
+        play,
+        hotbar,
+        outcomes,
+        showcase: { on: showcase.snapshot().on, run: onShowcaseCommand },
+      };
+      if (runCommand(services, match, event.timeStamp, event.repeat)) event.preventDefault();
     };
     window.addEventListener("focusin", onFocusIn);
     window.addEventListener("keydown", onKeyDown);
@@ -148,6 +158,7 @@ export function useEditorKeys(
     play,
     showcase,
     hotbar,
+    outcomes,
     onShellCommand,
     onShowcaseCommand,
     overlayOpen,
