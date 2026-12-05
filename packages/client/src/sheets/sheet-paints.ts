@@ -1,10 +1,18 @@
 import type { AisleSide, ObstacleKind } from "@brr/schema/world";
 import { rgb, type Paint, type Rgb, type TextAnchor, type TextStyle } from "./draw-list.ts";
+import type { SheetColour } from "./glyph-colours.ts";
 
 export const INK = rgb("#1b1f23");
 export const PAPER = rgb("#ffffff");
 const ISSUE = rgb("#c62828");
 const ISSUE_DASH_MM = [1.6, 0.8];
+const WARNING = rgb("#b45309");
+const WARNING_DOT_MM = [0.4, 0.7];
+const MODEL_COLOUR_STRENGTH = 0.5;
+const OPAQUE_ALPHA = 255;
+const BYTE = 0xff;
+const RED_SHIFT = 16;
+const GREEN_SHIFT = 8;
 
 function outline(stroke: Rgb, strokeMm: number, dashMm: ReadonlyArray<number> = []): Paint {
   return { fill: null, fillOpacity: 1, stroke, strokeMm, dashMm };
@@ -39,21 +47,38 @@ export const PAINTS = {
   roadway: filled(rgb("#9aa3a8")),
   model: outline(rgb("#1b4f72"), 0.5),
   modelFlagged: outline(ISSUE, 0.8, ISSUE_DASH_MM),
+  modelWarned: outline(WARNING, 0.8, WARNING_DOT_MM),
   track: filled(rgb("#4a4a4a"), rgb("#111111"), 0.2, 0.85),
   trackFlagged: filled(rgb("#4a4a4a"), ISSUE, 0.8, 0.85, ISSUE_DASH_MM),
+  trackWarned: filled(rgb("#4a4a4a"), WARNING, 0.8, 0.85, WARNING_DOT_MM),
   ramp: outline(rgb("#6b4f1d"), 0.4, [1.6, 1.2]),
   dimension: outline(rgb("#444444"), 0.25),
   rule: outline(rgb("#444444"), 0.25),
   number: filled(PAPER, rgb("#1b4f72"), 0.4),
   numberFlagged: filled(ISSUE, ISSUE, 0.6),
+  numberWarned: filled(PAPER, WARNING, 0.8, 1, WARNING_DOT_MM),
   leader: outline(rgb("#1b4f72"), 0.25),
   leaderFlagged: outline(ISSUE, 0.25),
+  leaderWarned: outline(WARNING, 0.25),
   tableNumber: filled(PAPER, rgb("#8a6d3b"), 0.6),
   frame: outline(rgb("#9e9e9e"), 0.2),
   seam: outline(rgb("#616161"), 0.2, [2, 1.5]),
   registration: outline(rgb("#000000"), 0.15),
   tileCell: outline(rgb("#1565c0"), 0.3, [1.5, 1]),
 } as const satisfies Record<string, Paint>;
+
+function towardPaper(channel: number, paper: number, strength: number): number {
+  return Math.round(paper + (channel - paper) * strength);
+}
+
+export function modelColourPaint(colour: SheetColour): Paint {
+  const strength = (MODEL_COLOUR_STRENGTH * colour.alpha) / OPAQUE_ALPHA;
+  return filled({
+    r: towardPaper((colour.srgb >> RED_SHIFT) & BYTE, PAPER.r, strength),
+    g: towardPaper((colour.srgb >> GREEN_SHIFT) & BYTE, PAPER.g, strength),
+    b: towardPaper(colour.srgb & BYTE, PAPER.b, strength),
+  });
+}
 
 export const HALO_MM = 0.8;
 export const TITLE_MM = 8;

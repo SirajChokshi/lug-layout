@@ -10,11 +10,16 @@ import {
   cmText,
   issueTally,
   issueTallyText,
+  planTally,
   lduFromMm,
+  lowestFreePlanName,
   placedTableCounts,
   placementKeyText,
   roomOriginCentredOn,
   studsText,
+  shortTableTypes,
+  tableNeeds,
+  tableShortText,
   type HeldItemView,
   type IEditor,
   type IEditorCamera,
@@ -51,6 +56,7 @@ import {
 import { downloadBlob } from "./download.ts";
 import { PrintSheets } from "./print-sheets.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
+import { usePrintRequest } from "./print-request.ts";
 import { useSettledText } from "./use-settled-text.ts";
 
 const DEFAULT_ROOM_MM = { width: 4000, depth: 3000 } as const;
@@ -380,7 +386,7 @@ function tallyClass({ errors, warnings }: IssueTally): string {
 
 function planGlance(active: PlanRegion | null, plans: IPlanService): string {
   if (!active) return "No plan yet";
-  return `${active.name} · ${verdictText(plans, active.id, issueTally(plans.issues(active.id)))}`;
+  return `${active.name} · ${verdictText(plans, active.id, planTally(plans, active.id))}`;
 }
 
 function NewPlanForm({
@@ -404,7 +410,7 @@ function NewPlanForm({
         onClick={() => {
           const target = camera.target();
           const id = plans.createPlan({
-            name: `Plan ${plans.plans().length + 1}`,
+            name: lowestFreePlanName(plans.plans()),
             roomWidthMm: width,
             roomDepthMm: depth,
             ...roomOriginCentredOn(target.x, target.z, width, depth),
@@ -999,13 +1005,16 @@ interface CheckRow {
   readonly words: string;
 }
 
+function checkWords({ passing, failing }: CheckWords, issueCount: number): string {
+  return issueCount === 0 ? passing : failing;
+}
+
 function checkRow(rule: CheckedRule, issues: ReadonlyArray<PlanIssue>): CheckRow {
-  const { passing, failing } = PLAN_CHECKS[rule];
   return {
     rule,
     issues,
     tally: issueTally(issues),
-    words: issues.length === 0 ? passing : failing,
+    words: checkWords(PLAN_CHECKS[rule], issues.length),
   };
 }
 
@@ -1271,6 +1280,34 @@ function IssueRows({
   );
 }
 
+const TABLES_OWNED: CheckWords = { passing: "Tables owned", failing: "Tables to get" };
+
+function TablesOwned({ plans, planId }: { readonly plans: IPlanService; readonly planId: string }) {
+  const region = plans.plans().find((plan) => plan.id === planId);
+  if (!region) return null;
+  const types = plans.tableTypes();
+  if (tableNeeds(region, types).types.length === 0) return null;
+  const short = shortTableTypes(region, types);
+  const counts = { errors: 0, warnings: short.length };
+  return (
+    <li data-check="tablesOwned" data-check-errors={0} data-check-warnings={short.length}>
+      <span className={tallyClass(counts)}>{issueTallyText(counts)}</span>{" "}
+      {checkWords(TABLES_OWNED, short.length)}
+      {short.length > 0 && (
+        <ul className="plan-issues">
+          {short.map((need) => (
+            <li key={need.typeId} data-rule="tablesOwned" data-severity="warning">
+              <span className="plan-issue">
+                <SeverityTag severity="warning" /> {tableShortText(need)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
 function useFocusKeptOnCurrentRow(
   section: RefObject<HTMLElement | null>,
   currentRow: RefObject<HTMLButtonElement | null>,
@@ -1331,7 +1368,7 @@ function PlanChecks({
   readonly planId: string;
 }) {
   const issues = plans.issues(planId);
-  const tally = issueTally(issues);
+  const tally = planTally(plans, planId);
   const unmeasured = plans.unmeasuredCount(planId);
   const customParts = plans.customParts(planId);
   const byRule: IssuesByRule = Map.groupBy(issues, (issue) => issue.rule);
@@ -1386,6 +1423,7 @@ function PlanChecks({
             />
           </li>
         ))}
+        <TablesOwned plans={plans} planId={planId} />
         {customParts > 0 && (
           <li className="plan-note" data-custom-parts={customParts}>
             {customParts} custom {customParts === 1 ? "part" : "parts"}, not buyable
@@ -1442,6 +1480,7 @@ function ActivePlan({
   readonly readOnly: boolean;
   readonly armedType: number | null;
 }) {
+  const printRequest = usePrintRequest();
   return (
     <>
       <PlanEdits readOnly={readOnly}>
@@ -1496,6 +1535,9 @@ function ActivePlan({
       <div className="plan-actions">
         <button type="button" data-action="view-plan" onClick={() => camera.viewPlan(plan.id)}>
           View from above
+        </button>
+        <button type="button" data-action="print-sheets" onClick={printRequest.request}>
+          Print sheets
         </button>
         <button type="button" disabled={readOnly} onClick={() => plans.removePlan(plan.id)}>
           Delete plan
@@ -1626,6 +1668,12 @@ export function PlanPanel({
   if (activeId !== openedFor) {
     setOpenedFor(activeId);
     if (activeId !== null) setOpen(true);
+  }
+  const printRequests = usePrintRequest().count;
+  const [openedForPrint, setOpenedForPrint] = useState(printRequests);
+  if (printRequests !== openedForPrint) {
+    setOpenedForPrint(printRequests);
+    setOpen(true);
   }
   return (
     <details

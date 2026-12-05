@@ -13,9 +13,10 @@ import {
 } from "@brr/client";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Container } from "inversify";
-import { createElement } from "react";
+import { createElement, useState, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PlanPanel } from "./plan-panel.tsx";
+import { PrintRequestContext } from "./print-request.ts";
 
 afterEach(cleanup);
 
@@ -511,6 +512,7 @@ it("puts the plan's checks right after its name, room fields and actions, ahead 
     ),
   ).toEqual([
     "View from above",
+    "Print sheets",
     "Delete plan",
     "Plan rules",
     "Table library",
@@ -522,6 +524,172 @@ it("puts the plan's checks right after its name, room fields and actions, ahead 
     "Save plan file",
     "Open plan file",
   ]);
+});
+
+function PrintRequests({ children }: { readonly children: ReactNode }) {
+  const [count, setCount] = useState(0);
+  return createElement(
+    PrintRequestContext.Provider,
+    { value: { count, request: () => setCount((n) => n + 1) } },
+    children,
+  );
+}
+
+it("takes the plan heading's Print sheets button to the Print sheets section, scrolled into view with its sheet picker focused", () => {
+  const container = clientContainer();
+  container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  const scrolled: Element[] = [];
+  const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (
+    this: Element,
+  ) {
+    scrolled.push(this);
+  });
+  render(
+    createElement(
+      PrintRequests,
+      null,
+      createElement(PlanPanel, {
+        camera: container.get(EDITOR_CAMERA),
+        editor: container.get(EDITOR),
+        drawing: false,
+        drawingAisles: false,
+        held: null,
+        fillGridStuds: 8,
+        plans: container.get(PLAN_SERVICE),
+        sheets: container.get(PLAN_SHEET_SERVICE),
+        sheetSets: container.get(SHEET_SETS),
+        ready: true,
+        readOnly: false,
+        armedType: null,
+      }),
+    ),
+  );
+  const before = scrolled.length;
+  fireEvent.click(screen.getByRole("button", { name: "Print sheets" }));
+  scrollIntoView.mockRestore();
+
+  expect({
+    before,
+    scrolled: scrolled.map((element) => element.getAttribute("aria-label")),
+    focused: document.activeElement?.getAttribute("name"),
+  }).toEqual({ before: 0, scrolled: ["Print sheets"], focused: "sheet-set" });
+});
+
+it("counts a table type the club owns too few of among the plan's warnings in the panel's glance and its Plan rules, as the plan's sheet counts it", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const added = plans.addTableType({
+    name: "My club's trestle",
+    widthMm: 1830,
+    depthMm: 610,
+    heightMm: 720,
+    color: "#8b5a2b",
+    owned: 1,
+  });
+  if (!added.ok) throw new Error("the table type was refused");
+  plans.drawTable({ minX: 0, minZ: 0, maxX: 4575, maxZ: 1525 }, added.value);
+  plans.drawTable({ minX: 4800, minZ: 0, maxX: 9375, maxZ: 1525 }, added.value);
+  renderPanel(container);
+
+  expect({
+    glance: document.querySelector(".plan-glance")?.textContent?.split(" · ")[1],
+    planRules: document.querySelector("[data-plan-warnings]")?.getAttribute("data-plan-warnings"),
+  }).toEqual({ glance: "1 warning", planRules: "1" });
+});
+
+function FindsPrintSheets({ children }: { readonly children: ReactNode }) {
+  const [count, setCount] = useState(0);
+  const request = () => setCount((n) => n + 1);
+  return createElement(
+    PrintRequestContext.Provider,
+    { value: { count, request } },
+    createElement("button", { type: "button", onClick: request }, "Find: Print sheets"),
+    children,
+  );
+}
+
+it("opens the folded Plan section when Print sheets is chosen in Find, scrolled to Print sheets with its sheet picker focused", () => {
+  const container = clientContainer();
+  container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  const scrolled: Element[] = [];
+  const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (
+    this: Element,
+  ) {
+    scrolled.push(this);
+  });
+  render(
+    createElement(
+      FindsPrintSheets,
+      null,
+      createElement(PlanPanel, {
+        camera: container.get(EDITOR_CAMERA),
+        editor: container.get(EDITOR),
+        drawing: false,
+        drawingAisles: false,
+        held: null,
+        fillGridStuds: 8,
+        plans: container.get(PLAN_SERVICE),
+        sheets: container.get(PLAN_SHEET_SERVICE),
+        sheetSets: container.get(SHEET_SETS),
+        ready: true,
+        readOnly: false,
+        armedType: null,
+      }),
+    ),
+  );
+  const plan = document.querySelector("details.plan-panel");
+  if (!(plan instanceof HTMLDetailsElement)) throw new Error("no Plan section");
+  act(() => {
+    plan.open = false;
+    plan.dispatchEvent(new Event("toggle"));
+  });
+  const folded = plan.open;
+  fireEvent.click(screen.getByRole("button", { name: "Find: Print sheets" }));
+  scrollIntoView.mockRestore();
+
+  expect({
+    folded,
+    open: plan.open,
+    scrolled: scrolled.map((element) => element.getAttribute("aria-label")),
+    focused: document.activeElement?.getAttribute("name"),
+  }).toEqual({ folded: false, open: true, scrolled: ["Print sheets"], focused: "sheet-set" });
+});
+
+function tablesOwnedRow(): Element | null {
+  return document.querySelector('[data-check="tablesOwned"]');
+}
+
+it("warns under Tables to get for a library table placed more often than the club owns it, and reads ok under Tables owned once it owns enough", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const added = plans.addTableType({
+    name: "Show table",
+    widthMm: 1800,
+    depthMm: 760,
+    heightMm: 750,
+    color: "#a0522d",
+    owned: 2,
+  });
+  if (!added.ok) throw new Error("the table type was refused");
+  for (const x of [0, 4800, 9600]) {
+    plans.drawTable({ minX: x, minZ: 0, maxX: x + 4500, maxZ: 1900 }, added.value);
+  }
+  renderPanel(container);
+  const over = {
+    warnings: tablesOwnedRow()?.getAttribute("data-check-warnings"),
+    text: tablesOwnedRow()?.textContent,
+  };
+  act(() => {
+    plans.updateTableType(added.value, { owned: 3 });
+  });
+
+  expect({ over, enough: tablesOwnedRow()?.textContent }).toEqual({
+    over: {
+      warnings: "1",
+      text: "1 warning Tables to getWarning Show table: 3 placed, 2 owned, 1 to get",
+    },
+    enough: "ok Tables owned",
+  });
 });
 
 it("announces the active plan's verdict as soon as the plan changes, without the hold a change within one plan waits out", () => {

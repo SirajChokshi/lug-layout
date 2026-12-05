@@ -2,6 +2,7 @@ import { isMarker, type LduRect, type OutlineRing, type TableTop } from "@brr/do
 import { lduFromMm, mmFromLdu } from "@brr/math";
 import { inject, injectable } from "inversify";
 import { cmText, lengthText } from "../edit/size-labels.ts";
+import { mergedIssue, type PlacementIssue } from "../plan/issue-labels.ts";
 import type { PlanSheet, SheetPlacement } from "../plan/plan-sheet.ts";
 import { SHEET_TYPEFACE } from "../tokens.ts";
 import { DrawBounds } from "./draw-bounds.ts";
@@ -16,7 +17,15 @@ import {
   type Point,
   type Similarity,
 } from "./draw-list.ts";
-import { AISLE_PAINTS, FINE_MM, OBSTACLE_PAINTS, PAINTS, PAPER, SMALL_MM } from "./sheet-paints.ts";
+import {
+  AISLE_PAINTS,
+  FINE_MM,
+  modelColourPaint,
+  OBSTACLE_PAINTS,
+  PAINTS,
+  PAPER,
+  SMALL_MM,
+} from "./sheet-paints.ts";
 import { LabelPlacer, TextFrame, type LabelSpot } from "./sheet-labels.ts";
 import { wrappedName } from "./sheet-names.ts";
 import { SheetType } from "./sheet-type.ts";
@@ -348,12 +357,17 @@ function path(role: string, paint: Paint, rings: ReadonlyArray<ReadonlyArray<Poi
   return { kind: "path", role, paint, rings, closed: true };
 }
 
+function byIssue<T>(placement: SheetPlacement, plain: T, error: T, warning: T): T {
+  if (placement.issue === null) return plain;
+  return placement.issue.severity === "error" ? error : warning;
+}
+
 function placementPaint(placement: SheetPlacement): Paint {
   switch (placement.segment) {
     case "model":
-      return placement.flagged ? PAINTS.modelFlagged : PAINTS.model;
+      return byIssue(placement, PAINTS.model, PAINTS.modelFlagged, PAINTS.modelWarned);
     case "track":
-      return placement.flagged ? PAINTS.trackFlagged : PAINTS.track;
+      return byIssue(placement, PAINTS.track, PAINTS.trackFlagged, PAINTS.trackWarned);
     default: {
       const unhandled: never = placement.segment;
       throw new Error(`unhandled plan segment ${String(unhandled)}`);
@@ -409,10 +423,13 @@ function markedFootprint(run: ReadonlyArray<NumberedPlacement>): NumberedPlaceme
       nearest = distance;
     }
   }
-  const flagged = run.some(({ placement }) => placement.flagged);
-  return flagged === marked.placement.flagged
+  const issue = run.reduce<PlacementIssue | null>(
+    (all, { placement }) => mergedIssue(all, placement.issue),
+    null,
+  );
+  return issue === marked.placement.issue
     ? marked
-    : { ...marked, placement: { ...marked.placement, flagged } };
+    : { ...marked, placement: { ...marked.placement, issue } };
 }
 
 function markedOnce(
@@ -462,8 +479,12 @@ function sideAnchor(box: Box, [dx, dy]: Point): Point {
   return [edgeAlong(box.x, box.width, dx), edgeAlong(box.y, box.height, dy)];
 }
 
+function issueRole(placement: SheetPlacement): string {
+  return byIssue(placement, "", " flagged", " warned");
+}
+
 function placementRole(placement: SheetPlacement): string {
-  return placement.flagged ? `${placement.segment} flagged` : placement.segment;
+  return `${placement.segment}${issueRole(placement)}`;
 }
 
 @injectable()
@@ -596,7 +617,7 @@ export class PlanDrawing implements IPlanDrawing {
           .filter(isFiniteRect)
           .map((run) => rectItem("roadway", PAINTS.roadway, frame.localBox(run)));
       case "models":
-        return this.placementItems(sheet, frame, "model");
+        return this.modelItems(sheet, frame);
       case "track":
         return this.placementItems(sheet, frame, "track");
       case "ramps":
@@ -614,6 +635,22 @@ export class PlanDrawing implements IPlanDrawing {
         throw new Error(`unhandled sheet layer ${String(unhandled)}`);
       }
     }
+  }
+
+  private modelItems(sheet: PlanSheet, frame: DrawingFrame): DrawItem[] {
+    return sheet.placements
+      .filter((placement) => placement.segment === "model" && drawableRings(placement.rings))
+      .toSorted((a, b) => a.top - b.top)
+      .flatMap((placement) => [
+        ...placement.colours.map((patch) =>
+          path("colour", modelColourPaint(patch), frame.localRings(patch.rings)),
+        ),
+        path(
+          placementRole(placement),
+          placementPaint(placement),
+          frame.localRings(placement.rings),
+        ),
+      ]);
   }
 
   private placementItems(
@@ -778,7 +815,7 @@ export class PlanDrawing implements IPlanDrawing {
 
   private tableNumberItems(sheet: PlanSheet, frame: DrawingFrame): DrawItem[] {
     const sizeMm = frame.type.mm(TABLE_NUMBER_TEXT_MM);
-    return sheet.tables.flatMap((table, i): DrawItem[] => {
+    return sheet.tables.flatMap((table): DrawItem[] => {
       if (!frame.shows(table.surface)) return [];
       const cx = frame.x((table.surface.minX + table.surface.maxX) / 2);
       const cz = frame.z((table.surface.minZ + table.surface.maxZ) / 2);
@@ -795,7 +832,7 @@ export class PlanDrawing implements IPlanDrawing {
           role: "table-number",
           style: frame.type.style(TABLE_NUMBER_TEXT_MM, { anchor: "middle", bold: true }),
           at: [cx, cz + this.typeface.capHeightMm(sizeMm) / 2],
-          text: String(i + 1),
+          text: String(table.number),
           turn: "none",
         },
       ];
@@ -908,7 +945,7 @@ export class PlanDrawing implements IPlanDrawing {
         inside: box,
         items: lines.map((line, i) => ({
           ...along.text(along.length / 2, first + i * pitch, line, style),
-          role: placement.flagged ? "name flagged" : "name",
+          role: `name${issueRole(placement)}`,
         })),
       },
     ];
@@ -920,15 +957,15 @@ export class PlanDrawing implements IPlanDrawing {
     return [
       {
         kind: "circle",
-        role: placement.flagged ? "number flagged" : "number",
-        paint: placement.flagged ? PAINTS.numberFlagged : PAINTS.number,
+        role: `number${issueRole(placement)}`,
+        paint: byIssue(placement, PAINTS.number, PAINTS.numberFlagged, PAINTS.numberWarned),
         center: centre,
         radius: frame.type.mm(NUMBER_RADIUS_MM),
       },
       {
         kind: "text",
         role: "number",
-        style: placement.flagged ? { ...numeral, color: PAPER } : numeral,
+        style: placement.issue?.severity === "error" ? { ...numeral, color: PAPER } : numeral,
         at: [centre[0], centre[1] + this.typeface.capHeightMm(sizeMm) / 2],
         text: String(placement.number),
         turn: "none",
@@ -970,8 +1007,8 @@ export class PlanDrawing implements IPlanDrawing {
     const marker = circle === undefined ? null : this.bounds.boxOf(circle);
     const markerRadius = frame.type.mm(NUMBER_RADIUS_MM);
     const radius = marker === null ? markerRadius : marker.width / 2;
-    const paint = placement.flagged ? PAINTS.leaderFlagged : PAINTS.leader;
-    const badge = placement.flagged ? PAINTS.numberFlagged : PAINTS.number;
+    const paint = byIssue(placement, PAINTS.leader, PAINTS.leaderFlagged, PAINTS.leaderWarned);
+    const badge = byIssue(placement, PAINTS.number, PAINTS.numberFlagged, PAINTS.numberWarned);
     for (let ring = 1; ring <= rings; ring++) {
       const reach = (ring + 1) * radius;
       for (const { side, ux, uy } of MARKER_DIRECTIONS) {

@@ -219,6 +219,8 @@ import {
   UNCHECKED_PLAN_RULES,
   blockingIssueCount,
   buildableAsPlanned,
+  issueTallyText,
+  planTally,
 } from "../plan/plan-verdict.ts";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
 import { onePixelGlyph } from "./plan-scene.test-support.ts";
@@ -17362,11 +17364,94 @@ function sheetMarks(svg: string): number {
   return circled + named;
 }
 
+function sheetColourFills(svg: string): string[] {
+  return [...svg.matchAll(/<g fill="(#[0-9a-f]{6})" stroke="none">\n<path class="colour" /gu)].map(
+    (match) => match[1] ?? "",
+  );
+}
+
 function sheetPaths(svg: string, kind: string): string[] {
   return [...svg.matchAll(/<path class="([^"]*)" d="([^"]*)"\/>/gu)]
     .filter((match) => (match[1] ?? "").split(" ")[0] === kind)
     .map((match) => match[2] ?? "");
 }
+
+it("lists a library table placed more often than the club owns it as a warning after a plan sheet's key, counts it with the plan's warnings as the panel does and closes the table plan's schedule with it, and leaves out of all three a library table placed no more often than it's owned, with a user's own module on a table and a table drawn by hand beside them", async () => {
+  const { editor, backend, container } = await startMilsEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const added = plans.addTableType({
+    name: "Show table",
+    widthMm: 1800,
+    depthMm: 760,
+    heightMm: 750,
+    color: "#a0522d",
+    owned: 1,
+  });
+  if (!added.ok) throw new Error("the table type was refused");
+  const ownedEnough = plans.addTableType({
+    name: "Club board",
+    widthMm: 1600,
+    depthMm: 800,
+    heightMm: 750,
+    color: "#c8a165",
+    owned: 2,
+  });
+  if (!ownedEnough.ok) throw new Error("the owned-enough table type was refused");
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 4500, maxZ: 1900 }, added.value);
+  plans.drawTable({ minX: 4800, minZ: 0, maxX: 9300, maxZ: 1900 }, added.value);
+  plans.drawTable({ minX: 9600, minZ: 0, maxX: 12685, maxZ: 1420 });
+  plans.drawTable({ minX: 0, minZ: 2400, maxX: 4000, maxZ: 4400 }, ownedEnough.value);
+  await placer(editor, backend)(await milsModule(editor, MY_MILS_STRAIGHT), 1280, 960);
+  editor.chooseItem(null);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const sheets = container.get(PLAN_SHEET_SERVICE);
+  const texts = sheetTexts(sheets.printable(editor, planId));
+  const issues = texts.slice(texts.indexOf("Plan issues") + 1, texts.indexOf("Not checked yet"));
+  const tablePlan = container
+    .get(SHEET_SETS)
+    .sets(planId)
+    .find((set) => set.name === "Table plan");
+  if (!tablePlan) throw new Error("a plan has a table plan sheet set");
+  const { layout, ...selection } = tablePlan;
+  const scheduled = written(
+    await sheets.download(editor, planId, { selection, layout, format: "svg" }),
+  );
+  const zip = await readZip(scheduled.bytes);
+  const schedule = (zip.ok ? [...zip.value.values()] : [scheduled.bytes]).flatMap((bytes) =>
+    sheetTexts(new TextDecoder().decode(bytes)),
+  );
+
+  const panel = planTally(plans, planId);
+  const partsList = await container
+    .get(BOM_SERVICE)
+    .billOfMaterials(editor, { kind: "plan", planId });
+
+  expect({
+    placedTypes: (partsList.tables?.types ?? []).map(({ name, placed, owned, toGet }) => [
+      name,
+      placed,
+      owned,
+      toGet,
+    ]),
+    tablesOwned: issues
+      .join(" ")
+      .replaceAll(/\s+/gu, " ")
+      .split(" · ")
+      .filter((line) => line.startsWith("Warning: Tables owned")),
+    panel,
+    verdict: texts.find((text) => text.endsWith("checks not made yet")),
+    schedule: schedule.filter((text) => text.startsWith("Tables owned")),
+  }).toEqual({
+    placedTypes: [
+      ["Show table", 2, 1, 1],
+      ["Club board", 1, 2, 0],
+    ],
+    tablesOwned: ["Warning: Tables owned: Show table: 2 placed, 1 owned, 1 to get"],
+    panel: { errors: 2, warnings: 3 },
+    verdict: `${issueTallyText(panel)} · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+    schedule: ["Tables owned: Show table: 2 placed, 1 owned, 1 to get"],
+  });
+}, 120_000);
 
 it("prints the event's title, dates, club, venue, author and notes in a plan sheet's title block once they're set, and the title block as before while they aren't", async () => {
   const { editor, container } = await startEditor([], new BundleDirectoryFetcher());
@@ -18701,6 +18786,45 @@ it("marks two copies of a user's own model laid edge to edge once on a plan shee
   });
 }, 120_000);
 
+it("prints a user's own baseplate and the user's shop built on it in their own colours from their plan glyphs, lightened toward the paper, the shop over the baseplate and each boxed by its footprint", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  const place = placer(editor, backend);
+  const baseplate = await importUserFile(
+    editor,
+    "my-baseplate.ldr",
+    userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+  );
+  await place(baseplate, 0, 0);
+  const shop = await importUserFile(
+    editor,
+    "my-shop.ldr",
+    membersModule("my-shop.ldr", "lug-layout test", [
+      "1 15 0 0 -20 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 0 20 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 0 -24 -20 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  await place(shop, 100, 100);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+
+  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId);
+
+  expect({
+    colours: sheetColourFills(svg),
+    footprints: sheetPaths(svg, "model").length,
+    roadway: svg.includes('class="roadway"'),
+    legend: sheetTexts(svg).filter((text) => text.startsWith("Model ")),
+  }).toEqual({
+    colours: ["#80c295", "#da8080", "#fafafa"],
+    footprints: 2,
+    roadway: false,
+    legend: ["Model in its own colours, lightened"],
+  });
+}, 120_000);
+
 it("marks two laid strings as two track runs on a plan sheet when they join only through the track carried inside a user's own model between them, my-9v-halt.ldr's two 9V straights", async () => {
   const { editor, backend, container } = await startImportingEditor();
   const plans = container.get(PLAN_SERVICE);
@@ -18811,7 +18935,7 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
 
   expect(sheetPaths(svg, "model")).toHaveLength(2);
   expect(sheetPaths(svg, "track").map((d) => d.split("M").length - 1)).toEqual([8, 8, 8]);
-  expect(svg).toContain('class="roadway"');
+  expect(svg).not.toContain('class="roadway"');
   expect(sheetPaths(svg, "ramp")).toHaveLength(4);
 
   const tiled = written(

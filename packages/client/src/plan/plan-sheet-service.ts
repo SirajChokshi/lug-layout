@@ -11,8 +11,11 @@ import {
   type PlanRuleId,
 } from "@brr/domain";
 import type { EventRecordV2 } from "@brr/schema/world";
+import { placementIssues } from "./issue-labels.ts";
+import { shortTableTypes, tableShortText } from "./table-owned.ts";
 import { inject, injectable } from "inversify";
 import type { IBomSource } from "../bom/bom-service.ts";
+import type { SheetColourPatch } from "../sheets/glyph-colours.ts";
 import type { NextTask } from "../sheets/next-task.ts";
 import { pdfPageProblems } from "../sheets/pdf-sheet-writer.ts";
 import { ringsBounds } from "../sheets/plan-drawing.ts";
@@ -51,11 +54,12 @@ import type {
 } from "./plan-sheet.ts";
 import { placementNumbers } from "./placement-numbers.ts";
 import type { IPlanService, PlanPlacementsView, PlanRowSegment } from "./plan-service.ts";
-import { buildableAsPlanned, issueTally, UNCHECKED_PLAN_RULES } from "./plan-verdict.ts";
+import { buildableAsPlanned, planTally, UNCHECKED_PLAN_RULES } from "./plan-verdict.ts";
 
 export interface PlanSheetShapes {
   partsOf(segment: PlanRowSegment, source: number): number;
   roadwayOf(model: number): ReadonlyArray<LduRect>;
+  coloursOf(model: number): ReadonlyArray<SheetColourPatch>;
   trackOutlineOf(piece: number): ReadonlyArray<OutlineRing>;
   trackRuns(pieces: ReadonlyArray<number>): Int32Array;
   readonly crossingRamps: ReadonlyArray<ReadonlyArray<OutlineRing>>;
@@ -85,11 +89,11 @@ const SEAM_RULES: ReadonlySet<PlanRuleId> = new Set<PlanRuleId>(["seam", "trackS
 
 function flaggedKeys(
   issues: ReadonlyArray<PlanIssue>,
-  rules?: ReadonlySet<PlanRuleId>,
+  rules: ReadonlySet<PlanRuleId>,
 ): ReadonlySet<string> {
   const flagged = new Set<string>();
   for (const issue of issues) {
-    if (rules !== undefined && !rules.has(issue.rule)) continue;
+    if (!rules.has(issue.rule)) continue;
     for (const key of issue.placements) flagged.add(placementKeyText(key));
   }
   return flagged;
@@ -166,6 +170,14 @@ function sheetProblems(
         ...new Set(issue.placements.flatMap((key) => numberOf.get(placementKeyText(key)) ?? [])),
       ],
     }));
+}
+
+function shortfallProblems(shortfalls: ReadonlyArray<string>): ReadonlyArray<SheetProblem> {
+  return shortfalls.map((shortfall) => ({
+    severity: "warning",
+    message: `Tables owned: ${shortfall}`,
+    numbers: [],
+  }));
 }
 
 function partsListOf(source: IBomSource, planId: string): SheetPartsList {
@@ -303,7 +315,7 @@ export class PlanSheetService implements IPlanSheetService {
     const shapes = source.planSheetShapes();
     const issues = plans.issues(planId);
     const unchecked = issues.find((issue) => issue.rule === "unchecked")?.message ?? null;
-    const flagged = flaggedKeys(issues);
+    const marked = placementIssues(issues, placementKeyText);
     const straddling = flaggedKeys(issues, SEAM_RULES);
     const rows = plans.placements();
     const placements: SheetPlacement[] = [];
@@ -342,6 +354,7 @@ export class PlanSheetService implements IPlanSheetService {
         label: rows.labelOf(row),
         onSheet: `${number} · ${rows.nameOf(row)}`,
       });
+      const colours = segment === "model" ? shapes.coloursOf(id) : [];
       placements.push({
         number,
         name: rows.nameOf(row),
@@ -349,11 +362,14 @@ export class PlanSheetService implements IPlanSheetService {
         parts: shapes.partsOf(segment, id),
         segment,
         rings: ringsOf(shapes, rows, row),
-        flagged: flagged.has(placementKeyText(rows.keyOf(row))),
+        top: rows.maxY(row),
+        colours,
+        issue: marked.get(placementKeyText(rows.keyOf(row))) ?? null,
         ...(straddling.has(placementKeyText(rows.keyOf(row))) ? { straddles: true } : {}),
       });
-      if (segment === "model") roadway.push(...shapes.roadwayOf(id));
+      if (segment === "model" && colours.length === 0) roadway.push(...shapes.roadwayOf(id));
     });
+    const shortfalls = shortTableTypes(region, plans.tableTypes()).map(tableShortText);
     return {
       name: region.name,
       event: sheetEvent(this.events.event()),
@@ -375,7 +391,11 @@ export class PlanSheetService implements IPlanSheetService {
       ramps: shapes.crossingRamps.filter((ramp) => rectsOverlap(ringsBounds(ramp), view.room)),
       placements,
       partsList: unchecked === null ? partsListOf(source, planId) : null,
-      verdict: this.verdictOf(planId, unchecked, sheetProblems(issues, numberOf, sheetNameOf)),
+      verdict: this.verdictOf(planId, unchecked, [
+        ...sheetProblems(issues, numberOf, sheetNameOf),
+        ...shortfallProblems(shortfalls),
+      ]),
+      tableShortfalls: shortfalls,
       disclaimer: this.disclaimer,
     };
   }
@@ -388,7 +408,7 @@ export class PlanSheetService implements IPlanSheetService {
     const plans = this.plans;
     return {
       buildable: buildableAsPlanned(plans, planId),
-      issues: issueTally(plans.issues(planId)),
+      issues: planTally(plans, planId),
       unmeasured: plans.unmeasuredCount(planId),
       notChecked: UNCHECKED_PLAN_RULES.map((rule) => rule.text),
       unchecked,

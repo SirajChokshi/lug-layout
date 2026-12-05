@@ -1,4 +1,5 @@
 import {
+  lowestFreePlanName,
   BOX_MAX_X,
   BOX_MAX_Y,
   BOX_MAX_Z,
@@ -1046,7 +1047,7 @@ export class PlanService implements IPlanService {
     const active = this.active;
     if (active === null) {
       const region = this.newRegion({
-        name: `Plan ${this.regions.length + 1}`,
+        name: lowestFreePlanName(this.regions),
         roomWidthMm: 0,
         roomDepthMm: 0,
         originChunkX: chunkOf(rect.minX),

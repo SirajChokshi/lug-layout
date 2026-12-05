@@ -258,6 +258,7 @@ export {
 } from "./plan/plan-region.ts";
 export {
   freeTableName,
+  lowestFreePlanName,
   lowestFreeTableNumber,
   placedTableCounts,
   retypedRegion,
