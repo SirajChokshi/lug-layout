@@ -195,12 +195,13 @@ function colorName(choices: ReadonlyArray<PaletteColorChoice>, code: number): st
   return option ? colorDisplayName(option.color.name) : `LDraw colour ${code}`;
 }
 
-function SwatchRow({
+function PaintedRow({
   row,
-  current,
-  ...props
-}: PaletteProps & { readonly row: PaletteRow; readonly current: number | null }) {
-  const { editor, snapshot, drag } = props;
+  showsColors,
+  editor,
+  snapshot,
+  drag,
+}: PaletteProps & { readonly row: PaletteRow; readonly showsColors: boolean }) {
   const { entry, chosen } = row;
   const shown = row.items.find((item) => item.id === snapshot.activeItem) ?? row.preview;
   return (
@@ -210,18 +211,22 @@ function SwatchRow({
         <button
           type="button"
           className="palette-row-label"
-          disabled={!chosen}
+          data-item={chosen?.id}
+          disabled={!chosen || snapshot.readOnly}
           aria-pressed={chosen !== undefined && snapshot.activeItem === chosen.id}
+          aria-busy={chosen !== undefined && snapshot.pendingItem === chosen.id}
           title={chosen ? `Place ${chosen.label}` : undefined}
           onClick={() => chosen && choosePaletteItem(editor, snapshot, chosen)}
           {...(chosen ? paletteDragProps(drag, chosen) : {})}
         >
           <span className="palette-size">{entry.size}</span>
           <span className="palette-title">{entry.title}</span>
+          {showsColors && entry.items.length > 1 && (
+            <span className="palette-row-colors">{`${entry.items.length} colours`}</span>
+          )}
         </button>
         <FavoriteStar entryKey={entry.key} title={entry.title} />
       </div>
-      <Swatches {...props} entry={entry} items={row.items} current={current} />
     </li>
   );
 }
@@ -264,11 +269,11 @@ function ColorPicker({
           />
         ))}
       </div>
-      <p className="palette-color-name" data-color-name={current ? current.color.code : ""}>
-        {current
-          ? `${colorDisplayName(current.color.name)}: ${current.parts} ${noun}`
-          : `${choices.length} colours`}
-      </p>
+      {current && (
+        <p className="palette-color-name" data-color-name={current.color.code}>
+          {`${colorDisplayName(current.color.name)}: ${current.parts} ${noun}`}
+        </p>
+      )}
     </div>
   );
 }
@@ -345,9 +350,8 @@ function UnplaceableItem({ model: { item, reason } }: { readonly model: SkippedC
   );
 }
 
-function colorCount(entries: ReadonlyArray<PaletteEntry>): string {
-  const items = entries.reduce((sum, entry) => sum + entry.items.length, 0);
-  return `${entries.length} ${entries.length === 1 ? "part" : "parts"}, ${items} colours`;
+function partsCount(count: number): string {
+  return `${count} ${count === 1 ? "part" : "parts"}`;
 }
 
 function TrackSection({
@@ -479,13 +483,18 @@ function PaintedSection({
   const { category, colors, rows, unmade } = section;
   const noun = category === "road" ? "road plates" : "baseplates";
   const row = (shown: PaletteRow) => (
-    <SwatchRow key={shown.entry.key} {...props} row={shown} current={colors.current} />
+    <PaintedRow
+      key={shown.entry.key}
+      {...props}
+      row={shown}
+      showsColors={colors.current === null}
+    />
   );
   return (
     <Section
       id={category}
       title={CATEGORY_LABEL[category]}
-      count={colorCount([...rows, ...unmade].map((shown) => shown.entry))}
+      count={partsCount(rows.length + unmade.length)}
     >
       <ColorPicker colors={colors} noun={noun} onChoose={onChooseColor} />
       {colors.current === null && color !== null && (
