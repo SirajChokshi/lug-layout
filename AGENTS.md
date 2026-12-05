@@ -36,7 +36,7 @@ packages/
 crates/                 brick-compile (lib), brick-compile-cli; -wasm (planned)
                         brick-layout (lib): the layout engine core, generic LEGO lattice math with no app rules
                         brick-layout-wasm: the layout module (wasm32-unknown-unknown) and its numeric exports
-                        brick-math (lib): exact numbers the engine is built on: sixteenth identification, exact decimals, ℤ[ζ₁₆], LDraw matrices, libm trig; its `constants.json` holds the units and the identification limit `@brr/schema` reads
+                        brick-math (lib): exact numbers the engine is built on: sixteenth identification, exact decimals, ℤ[ζ₁₆], LDraw matrices, libm trig; its `constants.json` holds the units and the identification limit `@brr/schema` and `@brr/math` read
                         brick-plugin (lib): plugin ids, descriptors and the sealed registries every extension point uses
                         brick-tablegen (lib): the build helper that types a crate's shared constants table (the JSON `@brr/schema` reads from that crate) into Rust
                         lug-engine (lib): the lug-layout profile, the one list of plugins the composition roots register

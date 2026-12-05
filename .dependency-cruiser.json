@@ -9,10 +9,10 @@
       }
     },
     {
-      "name": "only-schema-reads-crate-tables",
+      "name": "only-schema-and-math-read-crate-tables",
       "severity": "error",
       "from": {
-        "pathNot": "^packages/schema/"
+        "pathNot": "^packages/(schema|math)/"
       },
       "to": {
         "path": "^crates/"
@@ -55,7 +55,7 @@
         "path": "^packages/math/"
       },
       "to": {
-        "pathNot": "^packages/math/"
+        "pathNot": ["^packages/math/", "^crates/brick-math/constants\\.json$"]
       }
     },
     {
