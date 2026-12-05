@@ -1,6 +1,7 @@
 import {
   ASSET_FETCHER,
   CATALOG_API_BASE_URL,
+  DEFAULT_BUNDLE_MANIFEST_FILE,
   PART_BUNDLE_LOADER,
   type IAssetFetcher,
 } from "@brr/catalog";
@@ -24,7 +25,7 @@ import { Session } from "node:inspector/promises";
 import { inflateSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import type { IEditor } from "../edit/editor.ts";
+import type { EditorSnapshot, IEditor } from "../edit/editor.ts";
 import {
   TRACK_BLUEPRINT_GROUP,
   TRACK_BLUEPRINT_PREFIX,
@@ -56,6 +57,7 @@ import {
   THUMBNAIL_RENDERER,
 } from "../tokens.ts";
 import { LibraryFilters, type ILibraryFilterStore } from "./library-filters.ts";
+import { PaletteCatalog, type PaletteCatalogSnapshot } from "./palette-catalog.ts";
 import { EMPTY_PALETTE_MEMORY } from "./palette-memory.ts";
 import type { IPaletteSearch, PaletteSearchSnapshot, PaletteSection } from "./palette-search.ts";
 import type { ItemThumbnail } from "./thumbnail-scene.ts";
@@ -140,6 +142,17 @@ class PublishedBundleFetcher extends BundleDirectoryFetcher {
   override async text(path: string): Promise<string> {
     if (path === BUNDLE_POINTER_FILE) return JSON.stringify({ manifestFile: PUBLISHED_MANIFEST });
     return super.text(path.replace(PUBLISHED_MANIFEST, "manifest.json"));
+  }
+}
+
+class PublishedBeforeTrackBrushes extends BundleDirectoryFetcher {
+  override async text(path: string): Promise<string> {
+    const text = await super.text(path);
+    if (!path.endsWith(`/${DEFAULT_BUNDLE_MANIFEST_FILE}`)) return text;
+    const manifest: Record<string, unknown> = JSON.parse(text);
+    return JSON.stringify(
+      Object.fromEntries(Object.entries(manifest).filter(([key]) => key !== "trackBrushes")),
+    );
   }
 }
 
@@ -428,6 +441,64 @@ function placedItems(editor: IEditor): ReadonlyArray<string> {
   return placements.refId.map((refId) => refs[refId] ?? `unknown ref ${refId}`);
 }
 
+class EditorSnapshots implements Pick<IEditor, "snapshot" | "subscribe"> {
+  private readonly listeners = new Set<() => void>();
+
+  constructor(private shown: EditorSnapshot) {}
+
+  snapshot(): EditorSnapshot {
+    return this.shown;
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  show(next: EditorSnapshot): void {
+    this.shown = next;
+    for (const listener of this.listeners) listener();
+  }
+}
+
+interface OneCatalogInputChanged {
+  readonly input: keyof EditorSnapshot;
+  readonly change: (snapshot: EditorSnapshot) => EditorSnapshot;
+  readonly shown: (catalog: PaletteCatalogSnapshot) => unknown;
+  readonly before: unknown;
+  readonly after: unknown;
+}
+
+const ONE_CATALOG_INPUT_CHANGED: ReadonlyArray<OneCatalogInputChanged> = [
+  {
+    input: "trackBrushes",
+    change: (snapshot) => ({
+      ...snapshot,
+      trackBrushes: snapshot.trackBrushes.filter(({ name }) => name !== "RC / Powered Up"),
+    }),
+    shown: (catalog) => catalog.trackBrushes.map(({ name }) => name),
+    before: ["9V", "RC / Powered Up", "12V", "4.5V", "Fx Bricks"],
+    after: ["9V", "12V", "4.5V", "Fx Bricks"],
+  },
+  {
+    input: "thirdPartyCatalog",
+    change: (snapshot) => ({ ...snapshot, thirdPartyCatalog: [] }),
+    shown: (catalog) => catalog.thirdParty.entries("track").map(({ key }) => key),
+    before: [
+      `${TRACK_PIECE_PREFIX}fxbricks:FxTrackR56`,
+      `${TRACK_PIECE_PREFIX}fxbricks:FxTrackR72`,
+    ],
+    after: [],
+  },
+  {
+    input: "allowThirdParty",
+    change: (snapshot) => ({ ...snapshot, allowThirdParty: true }),
+    shown: (catalog) => catalog.allowThirdParty,
+    before: false,
+    after: true,
+  },
+];
+
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -457,6 +528,100 @@ describe("palette search over the editor's catalog", () => {
 
     search.setQuery("  ");
     expect(search.snapshot().hits).toEqual([]);
+  }, 120_000);
+
+  it("lists no track until a track system is picked, then only that system's tools, pieces and blueprints, while a search finds every system's pieces, each tagged with its system, and picking one holds it without changing the picked system", async () => {
+    const { container, editor } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    search.setTab("track");
+    const unpicked = sectionOf(search, "track");
+    editor.chooseTrackBrush("rebrickable-theme:66");
+    const plastic = sectionOf(search, "track");
+    editor.chooseTrackBrush("rebrickable-theme:234");
+    const twelveVolt = sectionOf(search, "track");
+    search.setQuery("powered up");
+    const byBrushName = search.snapshot().hits.map((hit) => [hit.entry.key, hit.trackBrush]);
+    search.setQuery("curved");
+    const curves = search.snapshot().hits.map((hit) => [hit.entry.key, hit.trackBrush]);
+    editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:74747`);
+    const held = editor.snapshot().track?.held?.item;
+    search.setQuery("");
+    const afterPick = sectionOf(search, "track");
+
+    expect({ rows: unpicked.rows, chosen: unpicked.track?.chosen ?? null }).toEqual({
+      rows: [],
+      chosen: null,
+    });
+    expect(unpicked.track?.brushes.map(({ name }) => name)).toEqual([
+      "9V",
+      "RC / Powered Up",
+      "12V",
+      "4.5V",
+      "Fx Bricks",
+    ]);
+    expect(rowKeys(plastic.rows)).toEqual([
+      trackToolId("ldraw:53401"),
+      `${TRACK_PIECE_PREFIX}ldraw:53401`,
+      `${TRACK_PIECE_PREFIX}ldraw:53400`,
+      `${TRACK_BLUEPRINT_PREFIX}oval:ldraw:53401`,
+    ]);
+    expect({ rows: twelveVolt.rows, chosen: twelveVolt.track?.chosen?.name }).toEqual({
+      rows: [],
+      chosen: "12V",
+    });
+    expect(byBrushName).toEqual(
+      expect.arrayContaining([
+        [`${TRACK_PIECE_PREFIX}ldraw:53401`, "RC / Powered Up"],
+        [`${TRACK_PIECE_PREFIX}ldraw:53400`, "RC / Powered Up"],
+      ]),
+    );
+    expect(byBrushName.every(([, brush]) => brush === "RC / Powered Up")).toBe(true);
+    expect(curves).toEqual(
+      expect.arrayContaining([
+        [`${TRACK_PIECE_PREFIX}ldraw:74747`, "9V"],
+        [`${TRACK_PIECE_PREFIX}ldraw:53400`, "RC / Powered Up"],
+      ]),
+    );
+    expect(held).toBe("ldraw:74747");
+    expect({ chosen: afterPick.track?.chosen?.name, rows: afterPick.rows }).toEqual({
+      chosen: "12V",
+      rows: [],
+    });
+  }, 120_000);
+
+  it("on a bundle published before track brushes, the Track tab asks for no system first and lists every system's track tool and every track piece", async () => {
+    const { container } = await startEditor((loading) => {
+      loading.rebind(ASSET_FETCHER).toConstantValue(new PublishedBeforeTrackBrushes());
+    });
+    const search = container.get(PALETTE_SEARCH);
+    search.setTab("track");
+    const { track, rows } = sectionOf(search, "track");
+
+    expect(track).toBe(null);
+    expect(rowKeys(rows)).toEqual(
+      expect.arrayContaining([
+        trackToolId("ldraw:74746"),
+        trackToolId("ldraw:53401"),
+        ...["74746", "74747", "75541-f1", "75542-f1", "53401", "53400", "32087"].map(
+          (part) => `${TRACK_PIECE_PREFIX}ldraw:${part}`,
+        ),
+      ]),
+    );
+  }, 120_000);
+
+  it("counts the third-party pieces a search matches while the world leaves third-party track off, and lists them, tagged with their vendor's system, once it's on", async () => {
+    const { container, editor } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    search.setQuery("R56");
+    const off = { hits: hitKeys(search.snapshot()), hidden: search.snapshot().hiddenThirdParty };
+    editor.setAllowThirdParty(true);
+    const on = search.snapshot();
+
+    expect(off).toEqual({ hits: [], hidden: { count: 1, vendors: ["Fx Bricks"] } });
+    expect(on.hiddenThirdParty).toBe(null);
+    expect(on.hits.map((hit) => [hit.entry.key, hit.trackBrush])).toEqual([
+      [`${TRACK_PIECE_PREFIX}fxbricks:FxTrackR56`, "Fx Bricks"],
+    ]);
   }, 120_000);
 
   it("searches each tab with its own words and colour when searching per tab, counts each tab under its own search, and brings them back after a restart", async () => {
@@ -624,6 +789,30 @@ describe("palette search over the editor's catalog", () => {
     search.setQuery(BASEPLATE_32);
     expect(hitKeys(search.snapshot())).not.toContain(TRACK_ITEM_ID);
   }, 120_000);
+});
+
+describe("palette catalog", () => {
+  it.each(ONE_CATALOG_INPUT_CHANGED)(
+    "re-indexes on an editor update that changes only its $input, rather than skipping it as an update that leaves its inputs alone",
+    async ({ change, shown, before, after }) => {
+      const { editor } = await startEditor();
+      const snapshots = new EditorSnapshots(editor.snapshot());
+      const catalog = new PaletteCatalog(snapshots);
+      const indexed = shown(catalog.snapshot());
+      let updates = 0;
+      catalog.subscribe(() => {
+        updates += 1;
+      });
+      snapshots.show(change(snapshots.snapshot()));
+
+      expect({ indexed, updates, reindexed: shown(catalog.snapshot()) }).toEqual({
+        indexed: before,
+        updates: 1,
+        reindexed: after,
+      });
+    },
+    120_000,
+  );
 });
 
 describe("find palette", () => {

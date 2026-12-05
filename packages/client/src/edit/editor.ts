@@ -744,6 +744,7 @@ export interface EditorSnapshot
   readonly snapRoads: boolean;
   readonly allowThirdParty: boolean;
   readonly thirdPartyVendors: ReadonlyArray<string>;
+  readonly thirdPartyCatalog: ReadonlyArray<CatalogItemView>;
   readonly thirdPartyRefusal: string | null;
   readonly placementMode: PlacementMode;
   readonly placementModeOverride: boolean;
@@ -2074,6 +2075,7 @@ export class Editor implements IEditor, IEditedWorld {
     trackNotDrawable: [],
     trackTools: [],
     trackBrushes: [],
+    trackCategory: null,
     mode: "select",
     activeItem: null,
     ghostRot: 0,
@@ -2113,6 +2115,7 @@ export class Editor implements IEditor, IEditedWorld {
     showJoins: true,
     allowThirdParty: false,
     thirdPartyVendors: [],
+    thirdPartyCatalog: [],
     thirdPartyRefusal: null,
     showGrid: true,
     snapRoads: true,
@@ -2679,6 +2682,7 @@ export class Editor implements IEditor, IEditedWorld {
         thirdPartyVendors: [
           ...new Set(this.thirdPartyItems.flatMap((item) => item.thirdPartyVendor ?? [])),
         ],
+        thirdPartyCatalog: this.thirdPartyItems,
       });
       const loadMs = performance.now() - started;
       await this.session.start(this, index.bundleVersion);
@@ -3847,12 +3851,12 @@ export class Editor implements IEditor, IEditedWorld {
 
   chooseTrackBrush(brush: string): void {
     const choice = this.state.trackBrushes.find((candidate) => candidate.brush === brush);
-    if (!choice || choice.tool === null) return;
-    if (this.state.mode === "track") {
+    if (!choice) return;
+    if (this.state.mode === "track" && choice.tool !== null) {
       this.chooseItem(choice.tool);
       return;
     }
-    if (this.tracks.useBrush(brush)) this.update(this.tracks.view());
+    if (this.tracks.chooseBrush(brush)) this.update(this.tracks.view());
   }
 
   chooseItem(id: string | null): void {
@@ -5395,7 +5399,8 @@ export class Editor implements IEditor, IEditedWorld {
         (trackView.track === state.track &&
           trackView.trackNotDrawable === state.trackNotDrawable &&
           trackView.trackTools === state.trackTools &&
-          trackView.trackBrushes === state.trackBrushes)) &&
+          trackView.trackBrushes === state.trackBrushes &&
+          trackView.trackCategory === state.trackCategory)) &&
       hover === state.hover &&
       snap === state.snap &&
       ghostRot === state.ghostRot
