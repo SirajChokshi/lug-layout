@@ -5,7 +5,6 @@ import {
   TrackEndFinder,
   TrackNetwork,
   type LatticePose,
-  type ModelTrackPiece,
   type LayoutKernel,
   type ModelConnectors,
   type NetworkMember,
