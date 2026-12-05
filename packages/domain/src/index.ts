@@ -625,6 +625,7 @@ export {
 export { SparseConnectorFinder } from "./connect/sparse-connector-finder.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export { ConnectionSolver } from "./connect/connection-solver.ts";
+export { IntKeyMap, MISSING as INT_KEY_MISSING } from "./connect/int-key-map.ts";
 export {
   NO_TECHNIC_ITEM,
   TECHNIC_BOX_FLOATS,
