@@ -3944,7 +3944,10 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.active = placeable;
     this.activeRefId = placeable && refId !== null ? refId : -1;
-    this.activeTrain = placeable ? this.catalog.playModel(placeable) : null;
+    this.activeTrain =
+      placeable && this.trackWorld.carriedParts(placeable).size === 0
+        ? this.catalog.playModel(placeable)
+        : null;
     this.trainAim = null;
     this.ghostOnRails = false;
     if (placeable) this.showHeldGhost(placeable);
