@@ -22,7 +22,7 @@ apps/web                Vite + React; main-thread composition root
   starters              starter worlds the welcome card offers: unpacked world archives, data only (docs/starter-worlds.md)
 apps/catalog-api        Cloudflare Worker: catalog search over D1, release files in R2. Imports no @brr/* package.
 packages/
-  config                shared tsconfig presets, the Vitest preset, and the allocation probe every allocation test shares (`@brr/config/allocation`: young plus old generation inside GCProfiler's bracket, a minor GC before each window)
+  config                shared tsconfig presets, the Vitest preset, and the shared allocation probe (`@brr/config/allocation`: young plus old generation inside GCProfiler's bracket, a minor GC before each window)
   math                  L0: units, Rot90, lattice check, chunk key
   schema                L1: valibot schemas for every wire and file format; types inferred, subpath exports
   domain                L2: World, a sparse map of struct-of-arrays chunks

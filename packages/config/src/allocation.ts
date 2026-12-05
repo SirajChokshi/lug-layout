@@ -8,6 +8,9 @@ const MIN_WARM_CALLS = 4_000;
 const DEFAULT_CONFIRM_WINDOWS = 4;
 const SETTLING_WINDOWS = 64;
 const SETTLED_REPEATS = 4;
+const INLINING_OFF: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
+
+export type Inlining = "off" | "on";
 
 export interface HeapAllocation {
   readonly young: number;
@@ -19,6 +22,7 @@ export interface AllocationWindows {
   readonly windowCalls: number;
   readonly warmWindows: number;
   readonly windows: number;
+  readonly inlining?: Inlining;
 }
 
 export interface SteadyWindows {
@@ -26,6 +30,7 @@ export interface SteadyWindows {
   readonly warmWindows: number;
   readonly maxWindows: number;
   readonly confirmWindows?: number;
+  readonly inlining?: Inlining;
 }
 
 export interface PerCallAllocation {
@@ -125,6 +130,16 @@ function probeOverhead(maxWindows: number): Generations {
   );
 }
 
+function requireMeasuringFlags(inlining: Inlining): void {
+  if (!globalThis.gc) throw new Error("run the allocation tests with --expose-gc");
+  if (inlining === "on") return;
+  const missing = INLINING_OFF.filter((flag) => !process.execArgv.includes(flag));
+  if (missing.length === 0) return;
+  throw new Error(
+    `run the allocation tests with ${missing.join(" and ")}, or pass inlining: "on" to measure with V8 inlining`,
+  );
+}
+
 function requireWarmCalls(windowCalls: number, warmWindows: number): void {
   if (warmWindows * windowCalls >= MIN_WARM_CALLS) return;
   throw new Error(
@@ -179,8 +194,9 @@ function settleTierUps(window: () => void, overhead: Generations): void {
 
 export function allocationWindows(
   run: () => void,
-  { windowCalls, warmWindows, windows }: AllocationWindows,
+  { windowCalls, warmWindows, windows, inlining = "off" }: AllocationWindows,
 ): ReadonlyArray<HeapAllocation> {
+  requireMeasuringFlags(inlining);
   requireWarmCalls(windowCalls, warmWindows);
   const window = windowOf(run, windowCalls);
   const overhead = probeOverhead(OVERHEAD_PROBE_WINDOWS);
@@ -191,8 +207,15 @@ export function allocationWindows(
 
 export function measureSteady(
   run: () => void,
-  { windowCalls, warmWindows, maxWindows, confirmWindows = DEFAULT_CONFIRM_WINDOWS }: SteadyWindows,
+  {
+    windowCalls,
+    warmWindows,
+    maxWindows,
+    confirmWindows = DEFAULT_CONFIRM_WINDOWS,
+    inlining = "off",
+  }: SteadyWindows,
 ): PerCallAllocation {
+  requireMeasuringFlags(inlining);
   requireWarmCalls(windowCalls, warmWindows);
   const window = windowOf(run, windowCalls);
   const overhead = probeOverhead(maxWindows);
