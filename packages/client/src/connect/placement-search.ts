@@ -414,6 +414,7 @@ class Candidate {
 }
 
 class Flight implements PlacementWindow {
+  risesFirst = false;
   x = 0;
   z = 0;
   yPlates = 0;
@@ -699,6 +700,7 @@ export class PlacementSearch implements IPlacementSearch {
     this.atCursor(model, volumes, boxes, technic, studs, window, tableYPlates, out);
     this.zones.clear();
     const matedAtCursor = out.accepted && out.votes > 0;
+    this.flight.risesFirst = out.accepted;
     if (
       !reachesBeyondCursor(window) ||
       (matedAtCursor && this.support(model, this.pose, tableYPlates) !== HANGS)
@@ -922,7 +924,7 @@ export class PlacementSearch implements IPlacementSearch {
       if (votes === 0) continue;
       out.walked++;
       if (this.support(model, pose, flight.tableYPlates) !== RESTS) continue;
-      const rise = Math.abs(pose.yPlates - flight.yPlates);
+      const rise = flight.risesFirst ? Math.abs(pose.yPlates - flight.yPlates) : 0;
       flight.resting.consider(key, rise, reach, this.tieReport.jointCount, votes);
     }
     return true;

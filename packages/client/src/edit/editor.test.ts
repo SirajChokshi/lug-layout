@@ -229,7 +229,7 @@ import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-suppo
 import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
 import { lineText, placementFeedback } from "./placement-feedback.ts";
-import type { PlacementHover } from "./placement-hover.ts";
+import type { PlacementHover, PlacementMode } from "./placement-hover.ts";
 import { placementModeSwitchEnabled } from "./placement-mode.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
 import { ViewCamera } from "../camera/view-camera.ts";
@@ -10905,6 +10905,60 @@ it("snaps a held generated MILS partner, from 3 and from 4 studs along its pinne
     threeAlong: await snapFrom(3),
     fourAlong: await snapFrom(4),
   }).toEqual({ placed: 0, threeAlong: snapped, fourAlong: snapped });
+}, 240_000);
+
+const MY_PLATE = "my-plate.ldr";
+const MY_PLATE_AT = 80;
+const JUST_PAST_MY_PLATES_FRONT_LDU = 2;
+
+it("stacks a user's held plate on the copy its aim is refused against: aimed just past the placed copy's front edge, at the table, it would overlap that copy, so assist takes the real mate nearest in space, one plate up over the aim, not a table mate a stud away", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const plate = await importUserFile(
+    editor,
+    MY_PLATE,
+    usersBricks(MY_PLATE, ["1 15 0 -8 0 1 0 0 0 1 0 0 0 1 3023.dat"]),
+  );
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  await place(plate, MY_PLATE_AT, 0);
+  await chosen(editor, plate);
+  const hoverIn = async (mode: PlacementMode, z: number) => {
+    editor.setPlacementMode(mode);
+    backend.aim(MY_PLATE_AT, z);
+    editor.pointerMove(0, 0);
+    const placement = (await settledHover(editor, frame))?.placement;
+    return {
+      pose: placement?.pose,
+      accepted: placement?.accepted,
+      joints: placement?.joints,
+      hits: placement?.hit !== null,
+    };
+  };
+
+  expect({
+    preciseAtTheAim: await hoverIn("precise", JUST_PAST_MY_PLATES_FRONT_LDU),
+    preciseOneStudInFront: await hoverIn("precise", STUD_LDU),
+    assistAtTheAim: await hoverIn("assist", JUST_PAST_MY_PLATES_FRONT_LDU),
+  }).toEqual({
+    preciseAtTheAim: {
+      pose: { x: MY_PLATE_AT, z: 0, yPlates: 0, rot: 0 },
+      accepted: false,
+      joints: 2,
+      hits: true,
+    },
+    preciseOneStudInFront: {
+      pose: { x: MY_PLATE_AT, z: STUD_LDU, yPlates: 0, rot: 0 },
+      accepted: true,
+      joints: 2,
+      hits: false,
+    },
+    assistAtTheAim: {
+      pose: { x: MY_PLATE_AT, z: 0, yPlates: 1, rot: 0 },
+      accepted: true,
+      joints: 2,
+      hits: false,
+    },
+  });
 }, 240_000);
 
 it("offers no seam move that would pull a pinned model's pins out: my MILS corner across a seam gets its move alone, none while my own module is pinned to it, and the move again once that module is lifted", async () => {
