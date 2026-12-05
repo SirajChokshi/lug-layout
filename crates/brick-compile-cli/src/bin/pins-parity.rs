@@ -4,14 +4,12 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use brick_compile::connect::MatingFace;
-use brick_compile_cli::layout_inputs::{
-    model_faces, model_parts, part_faces, record_words, NEAR_MARGIN_SIXTEENTHS,
-};
+use brick_compile_cli::layout_inputs::{model_faces, model_parts, part_faces, record_words};
 use brick_layout::{
     Held, HeldPart, LatticePose, LayoutPlugins, PartKey, PlacementId, Probes, Proposals,
     QuarterTurn, Region, World,
 };
-use brick_math::units::STUD_LDU;
+use brick_math::units::{NEAR_MARGIN_SIXTEENTHS, STUD_LDU};
 use serde_json::{json, Value};
 
 const CUSTOM: &str = "packages/import/test-data/technic-bricks-and-loose-pins.ldr";

@@ -13,6 +13,7 @@ use brick_layout::{
     LayoutPlugin, LayoutPlugins, PartKey, PlacedFace, PlacementId, Probes, Proposals, Region,
     Shape, World, WorldView,
 };
+use brick_math::units::NEAR_MARGIN_SIXTEENTHS;
 use brick_pins::Pins;
 use brick_plugin::Registry;
 
@@ -123,8 +124,8 @@ impl Scene {
                 .place((face.origin[0], face.origin[1], face.origin[2]))
                 .expect("a held face is within reach");
             for (k, at) in [x, y, z].into_iter().enumerate() {
-                min[k] = min[k].min(at - layout_inputs::NEAR_MARGIN_SIXTEENTHS);
-                max[k] = max[k].max(at + layout_inputs::NEAR_MARGIN_SIXTEENTHS);
+                min[k] = min[k].min(at - NEAR_MARGIN_SIXTEENTHS);
+                max[k] = max[k].max(at + NEAR_MARGIN_SIXTEENTHS);
             }
         }
         Region { min, max }

@@ -1,6 +1,6 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import { ConnectorTable, ModelConnectors, SnapMating, type LatticePose } from "@brr/domain";
-import { STUD_LDU } from "@brr/math";
+import { CHUNK_LDU, STUD_LDU } from "@brr/math";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, expect, it } from "vitest";
@@ -28,7 +28,6 @@ const PIN_HOLE_MODULE_TEXT = [
   "1 0 -310 -24 240 0 0 1 0 1 0 -1 0 0 3701.dat",
   "",
 ].join("\n");
-const MODULE_LDU = 640;
 const POSE_WORDS = 4;
 const CLEAR_OF_ITS_COPY_STUDS = -8;
 const BESIDE_WITH_NO_HOLE_LINED_UP_STUDS = -3;
@@ -44,7 +43,7 @@ const POSES = SLIDES_ALONG_ITS_COPY_STUDS.length;
 const CONSTRUCTION_CALLS = 1_000;
 const PLACED_COPY = 1;
 const AT_ORIGIN: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
-const BESIDE_ITS_COPY: LatticePose = { x: MODULE_LDU, z: 0, yPlates: 0, rot: 0 };
+const BESIDE_ITS_COPY: LatticePose = { x: CHUNK_LDU, z: 0, yPlates: 0, rot: 0 };
 
 interface BesideAPlacedCopy {
   readonly holes: IHolePins;
@@ -106,7 +105,7 @@ beforeAll(async () => {
 function posesAlongItsCopy(): Int32Array {
   const poses = new Int32Array(POSES * POSE_WORDS);
   SLIDES_ALONG_ITS_COPY_STUDS.forEach((slide, k) => {
-    poses[k * POSE_WORDS] = MODULE_LDU;
+    poses[k * POSE_WORDS] = CHUNK_LDU;
     poses[k * POSE_WORDS + 1] = slide * STUD_LDU;
   });
   return poses;
