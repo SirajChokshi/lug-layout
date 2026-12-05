@@ -1827,8 +1827,17 @@ export function authoredLinesFit(
   );
 }
 
+export const CompilerColor = v.strictObject({
+  code: Count,
+  rgb: v.pipe(v.string(), v.regex(/^#[0-9A-F]{6}$/iu)),
+  alpha: v.pipe(Integer, v.minValue(0), v.maxValue(ALPHA_OPAQUE)),
+});
+export type CompilerColor = v.InferOutput<typeof CompilerColor>;
+
+export const CompilerColors = v.pipe(v.array(CompilerColor), v.readonly());
+
 export const CompilerGlyphInputs = v.strictObject({
-  translucentColors: v.pipe(v.array(Count), v.readonly()),
+  colors: CompilerColors,
 });
 export type CompilerGlyphInputs = v.InferOutput<typeof CompilerGlyphInputs>;
 
@@ -1877,7 +1886,7 @@ export const CompilerRequest = v.variant("op", [
     op: v.literal("bake"),
     studPrimitives: StringList,
     unofficialAllowlist: StringList,
-    translucentColors: v.pipe(v.array(Count), v.readonly()),
+    colors: CompilerColors,
     tableDepthLdu: v.pipe(Finite, v.gtValue(0)),
     vehicles: v.nullable(CompilerVehicleInputs),
     shard: v.exactOptional(BakeShard),
@@ -2489,7 +2498,7 @@ export const LibraryBakeOptions = v.strictObject({
   studPrimitives: StringList,
   unofficialAllowlist: StringList,
   primitives: PrimitiveConnectorTable,
-  translucentColors: v.optional(v.array(Count)),
+  colors: v.optional(CompilerColors),
 });
 export type LibraryBakeOptions = v.InferOutput<typeof LibraryBakeOptions>;
 

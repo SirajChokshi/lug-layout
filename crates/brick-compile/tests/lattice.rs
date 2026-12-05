@@ -1,10 +1,10 @@
 mod common;
 
-use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
 use brick_compile::bake::{LatticeShape, ModelBaker};
+use brick_compile::colors::ColourTable;
 use brick_compile::model::bake_model;
 use common::fixture_library;
 
@@ -38,7 +38,7 @@ fn a_custom_wagon_takes_its_lattice_from_its_lowest_upright_studs_never_its_whee
         &library,
         vec!["stud.dat".to_string(), "stud2.dat".to_string()],
         Vec::new(),
-        HashSet::new(),
+        ColourTable::default(),
         table_depth(),
     )
     .expect("the stud primitives compile");

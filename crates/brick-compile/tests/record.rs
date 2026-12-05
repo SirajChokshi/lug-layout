@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use brick_compile::bake::{BakeError, LatticeShape, ModelBaker, RecordShelf};
+use brick_compile::colors::ColourTable;
 use brick_compile::compile::{rolling_mode_from_studs, stud_primitives_from_table};
 use brick_compile::cover::{tree_order, CoverShard, PartSolid};
 use brick_compile::model::bake_model;
@@ -12,7 +13,7 @@ use brick_compile::record::{BakeRecord, RecordError};
 use brick_compile::vehicle::{part_bounds, RailHeadBand};
 use brick_compile::{compile_part, CompileOptions, Lod};
 use serde_json::Value;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 
 const PART_FOLDER: &str = "parts/";
 const PART_EXTENSION: &str = ".dat";
@@ -233,7 +234,7 @@ fn a_model_baked_from_records_equals_the_model_baked_from_compiled_parts() {
             &library,
             stud_primitives.clone(),
             allowlist.clone(),
-            HashSet::new(),
+            ColourTable::default(),
             table_depth(),
         )
         .expect("baker");

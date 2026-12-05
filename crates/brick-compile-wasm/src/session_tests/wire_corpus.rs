@@ -1,7 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 
 use brick_compile::bake::ModelBaker;
+use brick_compile::colors::{parse_ldconfig, ColourTable};
 use brick_compile::connect::{
     published_faces, verified_patch_paths, ConnectorExtractor, Gender, InferredFeatures,
     PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
@@ -28,7 +29,8 @@ const PRINT_WIDTH: usize = 100;
 const INDENT: usize = 2;
 const GLB_JSON_CHUNK_AT: usize = 12;
 const GLB_CHUNK_HEADER_BYTES: usize = 8;
-const TRANSLUCENT_COLORS: [u32; 2] = [36, 47];
+const CORPUS_COLOR_CODES: [u32; 2] = [36, 47];
+const LDCONFIG: &str = ".cache/ldraw/LDConfig.ldr";
 const OPAQUE_BUNDLE_INPUTS: [&str; 3] = [
     "request.request.connectors.primitives",
     "request.request.connectors.sectionVocabulary",
@@ -53,6 +55,21 @@ const SYNTHETIC_YARD: &[u8] =
 fn json_file(path: &str) -> Value {
     let bytes = fs::read(repository_file(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
     serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+fn corpus_colors() -> Value {
+    let path = repository_file(LDCONFIG);
+    let ldconfig = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{LDCONFIG}: {e}"));
+    let table = ColourTable::from_ldconfig(&parse_ldconfig(&ldconfig));
+    CORPUS_COLOR_CODES
+        .iter()
+        .map(|&code| {
+            let value = table
+                .value(code)
+                .unwrap_or_else(|| panic!("{LDCONFIG} defines colour {code}"));
+            json!({ "code": code, "rgb": value.hex(), "alpha": value.alpha })
+        })
+        .collect()
 }
 
 fn part(name: &str, header: &str, body: &str) -> String {
@@ -339,7 +356,7 @@ impl ModelFaces {
             &inputs.library,
             stud_primitives(),
             Vec::new(),
-            HashSet::new(),
+            ColourTable::default(),
             inputs.table_depth,
         )
         .expect("the stud primitives compile");
@@ -771,7 +788,7 @@ fn compile(corpus: &mut Corpus, inputs: &Inputs) -> BTreeMap<String, Vec<u8>> {
             { "inline": "corpus-malformed.dat", "official": "corpus-malformed.dat" },
         ],
         "records": true,
-        "glyphs": { "translucentColors": TRANSLUCENT_COLORS },
+        "glyphs": { "colors": corpus_colors() },
     });
     let segments = [(wire::segment::SOURCE, INLINE_MODEL.as_bytes().to_vec())];
     let mut compiler = inputs.compiler();
@@ -818,7 +835,7 @@ fn bake_request(inputs: &Inputs, vehicles: bool) -> Value {
         "op": "bake",
         "studPrimitives": stud_primitives(),
         "unofficialAllowlist": [],
-        "translucentColors": TRANSLUCENT_COLORS,
+        "colors": corpus_colors(),
         "tableDepthLdu": inputs.table_depth,
         "vehicles": if vehicles { inputs.vehicles() } else { Value::Null },
     })

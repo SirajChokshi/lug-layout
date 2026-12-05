@@ -1,10 +1,12 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 
 use super::outline::{trace, SampleMask};
 use super::{
     resolve_color, Glyph, GlyphError, MAX_COLORS, MAX_PIXELS, MAX_SIDE_PIXELS, PIXELS_PER_STUD,
     SAMPLES_PER_PIXEL_SIDE,
 };
+use crate::colors::ColourTable;
+use crate::flatten::INHERIT_COLOR;
 use crate::mesh::Mesh;
 use brick_math::affine::Affine;
 use brick_math::units::SIXTEENTHS_PER_LDU;
@@ -41,7 +43,7 @@ struct PlanTriangle {
 }
 
 pub(super) struct PlanTriangles<'a> {
-    translucent: &'a HashSet<u32>,
+    colours: &'a ColourTable,
     triangles: Vec<PlanTriangle>,
 }
 
@@ -61,9 +63,9 @@ fn faces_up([a, b, c]: &[Point; 3]) -> bool {
 }
 
 impl<'a> PlanTriangles<'a> {
-    pub(super) fn new(translucent: &'a HashSet<u32>) -> Self {
+    pub(super) fn new(colours: &'a ColourTable) -> Self {
         PlanTriangles {
-            translucent,
+            colours,
             triangles: Vec::new(),
         }
     }
@@ -90,7 +92,7 @@ impl<'a> PlanTriangles<'a> {
             .collect::<Result<Vec<Point>, GlyphError>>()?;
         for group in &mesh.groups {
             let color = resolve_color(group.color, inherited);
-            let layer = if self.translucent.contains(&color) {
+            let layer = if self.colours.translucent(color) {
                 Layer::Clear
             } else {
                 Layer::Opaque
@@ -260,6 +262,11 @@ impl Top {
         }
     }
 
+    fn above(&self, at: usize, other: &Top) -> bool {
+        self.height[at] * i128::from(other.scale[at])
+            > other.height[at] * i128::from(self.scale[at])
+    }
+
     fn offer(&mut self, at: usize, height: i128, scale: i64, color: u32) {
         if self.filled[at] {
             let mine = height * i128::from(self.scale[at]);
@@ -344,15 +351,27 @@ impl Tile {
         }
     }
 
-    fn sample(&self, x: i64, z: i64) -> Option<(Layer, u32)> {
+    fn sample(&self, x: i64, z: i64, colours: &ColourTable) -> Option<(Layer, u32)> {
         let at = Tile::index(&self.rect, x, z);
-        if self.opaque.filled[at] {
-            Some((Layer::Opaque, self.opaque.color[at]))
-        } else if self.clear.filled[at] {
-            Some((Layer::Clear, self.clear.color[at]))
-        } else {
-            None
+        match (self.opaque.filled[at], self.clear.filled[at]) {
+            (true, true) if self.clear.above(at, &self.opaque) => Some((
+                Layer::Opaque,
+                clear_over_opaque(self.clear.color[at], self.opaque.color[at], colours),
+            )),
+            (true, _) => Some((Layer::Opaque, self.opaque.color[at])),
+            (false, true) => Some((Layer::Clear, self.clear.color[at])),
+            (false, false) => None,
         }
+    }
+}
+
+fn clear_over_opaque(clear: u32, opaque: u32, colours: &ColourTable) -> u32 {
+    if clear == INHERIT_COLOR || opaque == INHERIT_COLOR {
+        return opaque;
+    }
+    match (colours.value(clear), colours.value(opaque)) {
+        (Some(top), Some(below)) => top.over(below),
+        _ => opaque,
     }
 }
 
@@ -398,7 +417,7 @@ impl Pixels {
         }
     }
 
-    fn resolve(&mut self, tile: &Tile, mask: &mut SampleMask) {
+    fn resolve(&mut self, tile: &Tile, mask: &mut SampleMask, colours: &ColourTable) {
         let rect = &tile.rect;
         let mut opaque = Tally::default();
         let mut clear = Tally::default();
@@ -409,7 +428,7 @@ impl Pixels {
                 clear.clear();
                 for sz in pz * SAMPLES..(pz + 1) * SAMPLES {
                     for sx in px * SAMPLES..(px + 1) * SAMPLES {
-                        let Some((layer, color)) = tile.sample(sx, sz) else {
+                        let Some((layer, color)) = tile.sample(sx, sz, colours) else {
                             continue;
                         };
                         covered += 1;
@@ -452,6 +471,7 @@ impl Pixels {
 }
 
 pub(super) fn rasterize(plan: PlanTriangles) -> Result<Glyph, GlyphError> {
+    let colours = plan.colours;
     let mut triangles = plan.triangles;
     if triangles.is_empty() {
         return Ok(Glyph::empty());
@@ -492,7 +512,7 @@ pub(super) fn rasterize(plan: PlanTriangles) -> Result<Glyph, GlyphError> {
             for &index in bin {
                 tile.draw(&triangles[index as usize]);
             }
-            pixels.resolve(&tile, &mut mask);
+            pixels.resolve(&tile, &mut mask, colours);
         }
     }
     match pixels.covered_bounds() {

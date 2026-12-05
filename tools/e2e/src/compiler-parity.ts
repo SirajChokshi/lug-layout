@@ -38,7 +38,11 @@ interface Manifest {
   readonly models: ReadonlyArray<ManifestFile & { readonly name: string }>;
   readonly partTable: ManifestFile;
   readonly studPrimitives: ReadonlyArray<ManifestFile & { readonly name: string }>;
-  readonly colors: ReadonlyArray<{ readonly code: number; readonly alpha: number }>;
+  readonly colors: ReadonlyArray<{
+    readonly code: number;
+    readonly rgb: string;
+    readonly alpha: number;
+  }>;
   readonly compiler: ManifestFile & {
     readonly unofficialAllowlist: ReadonlyArray<string>;
     readonly vehicles?: NonNullable<BakeRequest["vehicles"]>;
@@ -54,7 +58,6 @@ const MATRIX_FLOATS = 12;
 const CHUNK_HEADER_BYTES = 8;
 const LIBRARY_PREFIXES = ["parts/", "p/"] as const;
 const LIBRARY_KEY = "parity";
-const OPAQUE_ALPHA = 255;
 const ALL_LODS: ReadonlyArray<CompileLod> = ["standard", "low", "far"];
 
 const { values } = parseArgs({
@@ -331,9 +334,7 @@ const connectorRecords = new ConnectorRecords(
   },
   null,
 );
-const translucentColors = standardManifest.colors
-  .filter((color) => color.alpha < OPAQUE_ALPHA)
-  .map((color) => color.code);
+const colors = standardManifest.colors.map(({ code, rgb, alpha }) => ({ code, rgb, alpha }));
 let bakesIdentical = 0;
 for (const model of standardManifest.models) {
   const bundled = JSON.parse(await readFile(join(standard, model.file), "utf8")) as ModelFile;
@@ -395,7 +396,7 @@ for (const model of standardManifest.models) {
     faces: bakeFaces(instanceFaceParts, faceParts),
     studPrimitives: standardManifest.studPrimitives.map((primitive) => primitive.name),
     unofficialAllowlist: standardManifest.compiler.unofficialAllowlist,
-    translucentColors,
+    colors,
     tableDepthLdu: standardManifest.tablePlane.depthBelowTopLdu,
     vehicles: standardManifest.compiler.vehicles ?? null,
     omrAuthoringIdentification,
