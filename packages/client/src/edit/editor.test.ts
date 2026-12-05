@@ -99,10 +99,12 @@ import type { Decoded } from "@brr/schema/decode";
 import type { PlanArchive } from "@brr/schema/plan";
 import {
   BASE_LAYER_ID,
+  CREDITS_FILE,
   noteShardEntry,
   noteShards,
   shardEntry,
   shardName,
+  worldArchiveFiles,
   worldHeader,
   worldManifest,
   type ConsistRecordV1,
@@ -116,6 +118,7 @@ import {
   type WorldManifestV2,
   type WorldShardV2,
 } from "@brr/schema/world";
+import { STARTER_SHELF_FILE, starterFilePath } from "@brr/schema/starters";
 import {
   WORLD_LOCKS,
   INDEXED_DB,
@@ -134,6 +137,7 @@ import { WHOLE_PLAN_SELECTION } from "../sheets/sheet-sets.ts";
 import { MAIN_PLAN_LAYERS } from "../sheets/sheet-sets.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { FOOTPRINT_FLOATS, FRAME_MARGIN } from "../camera/editor-camera.ts";
 import { mainThreadModules } from "../client.module.ts";
 import {
   commandEnabled,
@@ -182,12 +186,16 @@ import {
   SMART_TRACK_STORE,
   SNAP_SHAPES,
   SPARSE_CONNECTOR_FINDER,
+  STARTER_FILES,
+  STARTER_WORLDS,
   TABLE_GROUND,
   TRACK_BRUSH_STORE,
   TRAIN_PLAY,
   WORLD_SESSION,
 } from "../tokens.ts";
 import type { GroundView, ITableGround } from "../ground/table-ground.ts";
+import type { IStarterFiles } from "../starters/starter-files.ts";
+import type { IStarterWorlds } from "../starters/starter-worlds.ts";
 import { MemoryOverrideStore } from "../running-gear/memory-override-store.test-support.ts";
 import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
 import {
@@ -574,8 +582,11 @@ class HeadlessBackend implements ISceneBackend {
     this.markers = markers;
   }
   trackEnds: ReadonlyArray<TrackEndMarker> = [];
+  private heldTrackEnds: ReadonlyArray<TrackEndMarker> | null = null;
   setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void {
-    this.trackEnds = markers;
+    if (markers === this.heldTrackEnds) return;
+    this.heldTrackEnds = markers;
+    this.trackEnds = markers.map((marker) => ({ ...marker }));
   }
   ground: GroundSettings | null = null;
   setGround(ground: GroundSettings | null): void {
@@ -7249,21 +7260,146 @@ it("frames the active plan's room with the placements on Fit all in Plan mode, a
   });
   await placer(editor, backend)(BASEPLATE, 320, 320);
   editor.chooseItem(null);
-  const fitted = (fitsPlan: boolean) => {
+  const room = { minX: 0, minZ: 0, maxX: lduFromMm(9000), maxZ: lduFromMm(7000) };
+  const roomCorners: ReadonlyArray<readonly [number, number]> = [
+    [room.minX, room.minZ],
+    [room.maxX, room.minZ],
+    [room.maxX, room.maxZ],
+    [room.minX, room.maxZ],
+  ];
+  const baseplateCorners: ReadonlyArray<readonly [number, number]> = [
+    [0, 0],
+    [640, 0],
+    [640, 640],
+    [0, 640],
+  ];
+  const footprint = new Float64Array(FOOTPRINT_FLOATS);
+  const footprintCorners = FOOTPRINT_FLOATS / 2 - 1;
+  const inView = ([x, z]: readonly [number, number]): boolean => {
+    for (let i = 0; i < footprintCorners; i++) {
+      const ax = footprint[2 * i] ?? 0;
+      const az = footprint[2 * i + 1] ?? 0;
+      const bx = footprint[(2 * i + 2) % (2 * footprintCorners)] ?? 0;
+      const bz = footprint[(2 * i + 3) % (2 * footprintCorners)] ?? 0;
+      if ((bx - ax) * (z - az) - (bz - az) * (x - ax) >= 0) return false;
+    }
+    return true;
+  };
+  const viewExtent = (axis: 0 | 1): number => {
+    const along = Array.from({ length: footprintCorners }, (_, i) => footprint[2 * i + axis] ?? 0);
+    return Math.max(...along) - Math.min(...along);
+  };
+  const fitAll = (mode: "orbit" | "plan", fitsPlan: boolean) => {
+    camera.setMode(mode);
     camera.setFitsPlan(fitsPlan);
     camera.fitAll();
     camera.frame(0);
     camera.frame(1000);
-    return camera.target();
+    camera.viewFootprint(footprint);
   };
-  const room = { x: lduFromMm(9000) / 2, z: lduFromMm(7000) / 2 };
+  const fittedInBuild = () => {
+    fitAll("orbit", false);
+    return {
+      baseplateInView: baseplateCorners.every(inView),
+      roomCornersBeyondItInView: roomCorners.slice(1).filter(inView).length,
+    };
+  };
+  const build = fittedInBuild();
+  fitAll("orbit", true);
+  const planIn3d = { roomInView: roomCorners.every(inView) };
+  fitAll("plan", true);
+  const plan = {
+    target: camera.target(),
+    roomInView: roomCorners.every(inView),
+    fill: Math.max(
+      (room.maxX - room.minX) / viewExtent(0),
+      (room.maxZ - room.minZ) / viewExtent(1),
+    ),
+  };
+  const buildAgain = fittedInBuild();
 
-  expect({ build: fitted(false), plan: fitted(true), buildAgain: fitted(false) }).toEqual({
-    build: { x: 320, z: 320 },
-    plan: room,
-    buildAgain: { x: 320, z: 320 },
+  expect({
+    build,
+    planIn3d,
+    plan: { target: plan.target, roomInView: plan.roomInView },
+    buildAgain,
+  }).toEqual({
+    build: { baseplateInView: true, roomCornersBeyondItInView: 0 },
+    planIn3d: { roomInView: true },
+    plan: { target: { x: room.maxX / 2, z: room.maxZ / 2 }, roomInView: true },
+    buildAgain: { baseplateInView: true, roomCornersBeyondItInView: 0 },
   });
+  expect(plan.fill).toBeCloseTo(1 / FRAME_MARGIN, 9);
 }, 120_000);
+
+it("tells Follow the user took the view for Frame selection, Go to and View plan, but not for Fit all or when Follow itself moves the camera", async () => {
+  const { editor, container } = await startEditor([]);
+  const camera = container.get(EDITOR_CAMERA);
+  const hall = container.get(PLAN_SERVICE).createPlan({
+    name: "Hall",
+    roomWidthMm: 9000,
+    roomDepthMm: 7000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  let framings = 0;
+  camera.subscribeFraming(() => framings++);
+  const takesTheView = (move: () => void): boolean => {
+    const before = framings;
+    move();
+    return framings > before;
+  };
+
+  expect({
+    fitAll: takesTheView(() => camera.fitAll()),
+    frameSelection: takesTheView(() =>
+      camera.focus({ minX: 0, minY: 0, minZ: 0, maxX: 640, maxY: 8, maxZ: 640 }),
+    ),
+    goTo: takesTheView(() => editor.goTo(1200, 800)),
+    viewPlan: takesTheView(() => camera.viewPlan(hall)),
+    follow: takesTheView(() => camera.lookAt(400, 400, false)),
+  }).toEqual({
+    fitAll: false,
+    frameSelection: true,
+    goTo: true,
+    viewPlan: true,
+    follow: false,
+  });
+});
+
+it("leaves Play's snapshot alone when Follow is set to what it already is, so releasing it again on every minimap move doesn't re-render the editor", async () => {
+  const { container } = await startEditor([]);
+  const camera = container.get(EDITOR_CAMERA);
+  const play = container.get(TRAIN_PLAY);
+  let snapshots = 0;
+  play.subscribe(() => snapshots++);
+  const follower = (x: number, z: number): void => camera.lookAt(x, z, false);
+  const another = (x: number, z: number): void => camera.lookAt(x, z, false);
+  const newSnapshots = (step: () => void): { notified: number; replaced: boolean } => {
+    const before = { count: snapshots, snapshot: play.snapshot() };
+    step();
+    return { notified: snapshots - before.count, replaced: play.snapshot() !== before.snapshot };
+  };
+  const unchanged = { notified: 0, replaced: false };
+  const changed = { notified: 1, replaced: true };
+
+  expect({
+    releaseWhileReleased: newSnapshots(() => play.follow(null)),
+    follow: newSnapshots(() => play.follow(follower)),
+    followTheSameAgain: newSnapshots(() => play.follow(follower)),
+    followAnother: newSnapshots(() => play.follow(another)),
+    release: newSnapshots(() => play.follow(null)),
+    releaseAgain: newSnapshots(() => play.follow(null)),
+  }).toEqual({
+    releaseWhileReleased: unchanged,
+    follow: changed,
+    followTheSameAgain: unchanged,
+    followAnother: unchanged,
+    release: changed,
+    releaseAgain: unchanged,
+  });
+  expect(play.snapshot().following).toBe(false);
+});
 
 it("lays each piece added to an open end, and the join that closes the loop, as one undo step each", async () => {
   const { editor, backend, container } = await startEditor([]);
@@ -9212,7 +9348,7 @@ it("joins a user's own modules at a table seam through laid 9V track only where 
     const before = editor.dump().laidTrack.length;
     drawnAt(editor, plates);
     dragTrack(editor, backend, [from, z], [to, z]);
-    await vi.waitFor(() => expect(editor.dump().laidTrack.length).toBeGreaterThan(before));
+    await snapshotWhen(editor, (snapshot) => (snapshot.track?.pieces ?? 0) > before);
     editor.dropTrackEnd();
     await supportChecked(editor);
   };
@@ -15374,10 +15510,10 @@ function trackDrawer(editor: IEditor, backend: AimedBackend, item: string = TRAC
 }
 
 async function supportChecked(editor: IEditor): Promise<void> {
-  await vi.waitFor(() => {
-    expect(editor.dump().studChecks).toBe(0);
-    expect(editor.snapshot().track?.unsupported).not.toBeNull();
-  });
+  await snapshotWhen(
+    editor,
+    (snapshot) => snapshot.studChecks === 0 && snapshot.track?.unsupported !== null,
+  );
 }
 
 function holdAndClick(editor: IEditor, backend: AimedBackend, piece: string, at: PlanPoint) {
@@ -18673,6 +18809,130 @@ it("drops a removed plan's stored print sheet sets when every plan that had sets
     reopened: [["Main plan", "Table plan"]],
   });
 }, 120_000);
+
+function storedSheetsWith(name: string) {
+  return [{ name: "Main plan" }, { name: "Table plan" }, { name }];
+}
+
+const AWAY_STARTER = "away";
+
+class ShelvedStarterFiles implements IStarterFiles {
+  private files: ReadonlyMap<string, Uint8Array> = new Map();
+
+  shelve(world: string, files: ReadonlyArray<{ readonly name: string; readonly text: string }>) {
+    const encoder = new TextEncoder();
+    const shelf = { starters: [{ world, summary: "An empty world to leave a plan for." }] };
+    this.files = new Map([
+      [STARTER_SHELF_FILE, encoder.encode(JSON.stringify(shelf))],
+      ...files
+        .filter((file) => file.name !== CREDITS_FILE)
+        .map((file): [string, Uint8Array] => [
+          starterFilePath(world, file.name),
+          encoder.encode(file.text),
+        ]),
+    ]);
+  }
+
+  paths(): ReadonlyArray<string> {
+    return [...this.files.keys()];
+  }
+
+  async read(path: string): Promise<Uint8Array> {
+    const bytes = this.files.get(path);
+    if (!bytes) throw new Error(`no starter file ${path}`);
+    return bytes;
+  }
+}
+
+interface LeavingFrom {
+  readonly editor: IEditor;
+  readonly starters: IStarterWorlds;
+  readonly away: string;
+  readonly archive: Uint8Array;
+}
+
+const LEAVING_A_WORLD: ReadonlyArray<readonly [string, (from: LeavingFrom) => Promise<boolean>]> = [
+  ["New world", ({ editor }) => editor.newWorld("Other")],
+  ["Open", ({ editor, away }) => editor.openWorld(away)],
+  ["Import", ({ editor, archive }) => editor.importWorld(archive)],
+  [
+    "opening a starter",
+    async ({ starters }) => {
+      starters.show();
+      await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+      return starters.open(AWAY_STARTER);
+    },
+  ],
+];
+
+it.each(LEAVING_A_WORLD)(
+  "keeps a world's print sheet sets when the session leaves it by %s and opens it again, stored and shown",
+  async (_leaving, leave) => {
+    const starterFiles = new ShelvedStarterFiles();
+    const { editor, backend, container } = await startEditor(
+      [USER_BRICK],
+      new BundleDirectoryFetcher(),
+      [USER_BRICK],
+      (bound) => {
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+        bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+        bound.rebind(STARTER_FILES).toConstantValue(starterFiles);
+      },
+    );
+    const plans = container.get(PLAN_SERVICE);
+    const sheetSets = container.get(SHEET_SETS);
+    const session = container.get(WORLD_SESSION);
+    const repository = container.get(WORLD_REPOSITORY);
+    const stored = () => vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const away = editor.snapshot().world?.id ?? "";
+    const archive = (await editor.exportWorld()).bytes;
+    const awayFiles = await repository.readArchive(archive);
+    if (!awayFiles.ok) throw new Error(issueText(awayFiles.issues));
+    starterFiles.shelve(AWAY_STARTER, worldArchiveFiles(awayFiles.value));
+    expect(await editor.newWorld("Yard")).toBe(true);
+    const cottage = await importUserFile(
+      editor,
+      "my-cottage.ldr",
+      new TextEncoder().encode(MY_COTTAGE),
+    );
+    await placer(editor, backend)(cottage, 0, 0);
+    editor.chooseItem(null);
+    const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+    const yardSheet = sheetSets.add(planId);
+    sheetSets.update(planId, yardSheet.id, { name: "Yard sheet" });
+    await stored();
+    const yard = editor.snapshot().world?.id ?? "";
+    const placed = editor.snapshot().world?.placements;
+
+    const left = await leave({ editor, starters: container.get(STARTER_WORLDS), away, archive });
+    const leftTheYard = editor.snapshot().world?.id !== yard;
+    await stored();
+    const afterLeaving = await repository.sheetSets(yard);
+    const reopened = await editor.openWorld(yard);
+    await stored();
+    const afterReopening = await repository.sheetSets(yard);
+    const kept = { plans: { [planId]: storedSheetsWith("Yard sheet") } };
+
+    expect({ placed, left, leftTheYard, reopened, afterLeaving, afterReopening }).toMatchObject({
+      placed: 1,
+      left: true,
+      leftTheYard: true,
+      reopened: true,
+      afterLeaving: kept,
+      afterReopening: kept,
+    });
+    await vi.waitFor(() =>
+      expect(sheetSets.sets(planId).map((set) => set.name)).toEqual([
+        "Main plan",
+        "Table plan",
+        "Yard sheet",
+      ]),
+    );
+  },
+  120_000,
+);
 
 it("re-plans a track drag in flight against the new obstacles when a seat-level import's studs land, and shows it before the pointer moves again", async () => {
   const importer = new GatedModelImporter();

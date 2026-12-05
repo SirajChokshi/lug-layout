@@ -2259,7 +2259,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     }
     const bands = new Map<number, LayingBand>();
     for (const [yPlates, reach] of reachAt) {
-      const { bottomLdu, topLdu } = this.bands.span(yPlates, yPlates);
+      const bottomLdu = this.bands.bandBottomLdu(yPlates);
+      const topLdu = this.bands.bandTopLdu(yPlates);
       bands.set(
         yPlates,
         this.bands.detached(bandFor([bottomLdu, topLdu], Float64Array.from(reach))),
@@ -4631,7 +4632,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   bandBottomLdu(yPlates: number): number {
-    return this.bands.span(yPlates, yPlates).bottomLdu;
+    return this.bands.bandBottomLdu(yPlates);
   }
 
   heightLabels(): ReadonlyArray<LabelView> {
