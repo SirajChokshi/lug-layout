@@ -34,6 +34,11 @@ function readsLikeShown(reading: ShownRoadReadout): boolean {
   return readsAlike(SHOWN, reading.state, fit, reading.overlappingCells, reading.partners);
 }
 
+it("has a row changing each field of the shown road readout, so a field added to the readout without a row fails", () => {
+  const changed = ONE_CHANGED.flatMap(([, change]) => Object.keys(change));
+  expect(changed.toSorted()).toEqual(Object.keys(SHOWN).toSorted());
+});
+
 it("keeps the shown road readout when its state and every count read the same", () => {
   expect(readsLikeShown(SHOWN)).toBe(true);
 });
