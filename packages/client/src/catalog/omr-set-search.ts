@@ -11,7 +11,6 @@ export interface OmrSetSearchView {
   readonly hits: ReadonlyArray<OmrSetHit>;
   readonly total: number;
   readonly sets: number;
-  readonly modelled: number;
   readonly error: string | null;
 }
 
@@ -39,7 +38,6 @@ export class OmrSetSearch implements IOmrSetSearch {
     hits: [],
     total: 0,
     sets: 0,
-    modelled: 0,
     error: null,
   };
 
@@ -99,7 +97,7 @@ export class OmrSetSearch implements IOmrSetSearch {
   private searched(): OmrSetSearchView {
     const { text } = this.query;
     const { index } = this;
-    const sizes = { sets: index?.size ?? 0, modelled: index?.modelled ?? 0 };
+    const sizes = { sets: index?.size ?? 0 };
     if (index === null || text.length < MIN_QUERY_LENGTH) {
       return { query: text, status: "idle", hits: [], total: 0, ...sizes, error: null };
     }
