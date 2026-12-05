@@ -221,6 +221,9 @@ import {
   heldOpenEnds,
   heldPieces,
   latticeFrame,
+  LATTICE_X_POWER,
+  LATTICE_Z_POWER,
+  type ModelTrackEnds,
   latticeFrameJoining,
 } from "../connect/model-track-ends.ts";
 import { partBoxes } from "../connect/part-boxes.ts";
@@ -274,6 +277,7 @@ import {
   type SolidRects,
   type SupportAfter,
   type TrackBlockView,
+  HeldEndWords,
   type MovedTrackPiece,
   type TrackDrawing,
   type TrackRouteView,
@@ -1338,6 +1342,17 @@ interface HeldGroupTrack {
   readonly pieces: ReadonlyArray<PieceMember>;
   readonly ends: ReadonlyArray<TrackEnd>;
   readonly connectors: ModelConnectors | null;
+}
+
+interface StagedHeldEnds {
+  readonly models: ReadonlyArray<ModelMember>;
+  readonly pieces: ReadonlyArray<PieceMember>;
+  readonly track: TrackDrawing;
+  readonly carried: ReadonlyArray<ModelTrackEnds | null>;
+}
+
+function latticeShiftLdu(from: Pose16, to: Pose16, power: number): number {
+  return (Number(to.position[power] ?? 0n) - Number(from.position[power] ?? 0n)) * STUD_LDU;
 }
 
 interface GroupShift {
@@ -2410,6 +2425,8 @@ export class Editor implements IEditor, IEditedWorld {
   private searchedLaidEnds: ReadonlyArray<TrackEnd> | null = null;
   private heldJoinTargets: ReadonlyArray<number> = NO_END_TARGETS;
   private heldTrack: HeldGroupTrack | null = null;
+  private stagedEnds: StagedHeldEnds | null = null;
+  private readonly heldEndWords = new HeldEndWords();
   private readonly groupJoinPoses = new CandidatePoses();
   private readonly groupJoinMates = new MateReport();
 
@@ -8045,26 +8062,65 @@ export class Editor implements IEditor, IEditedWorld {
 
   private opensJoins(held: HeldGroup, placement: GroupPlacement): number {
     const track = this.trackWorld.drawing();
-    if (!track || placement.refusal !== null) return 0;
+    const kernel = this.layoutKernel.kernel;
+    if (!track || !kernel || placement.refusal !== null) return 0;
+    const ends = this.heldEndsOf(held, track);
+    const moving = held.trackSkip.moving;
+    const model = held.models[0];
+    const to = placement.modelPoses[0];
+    if (model && to) {
+      const { x, z, yPlates } = model.pose;
+      return track.opensJoins(moving, ends, to.x - x, to.z - z, to.yPlates - yPlates, kernel);
+    }
+    const piece = held.pieces[0];
+    const toPiece = placement.piecePoses[0];
+    if (!piece || !toPiece) return 0;
+    const dx = latticeShiftLdu(piece.pose, toPiece, LATTICE_X_POWER);
+    const dz = latticeShiftLdu(piece.pose, toPiece, LATTICE_Z_POWER);
+    return track.opensJoins(moving, ends, dx, dz, 0, kernel);
+  }
+
+  private heldEndsOf(held: HeldGroup, track: TrackDrawing): HeldEndWords {
+    const staged = this.stagedEnds;
+    if (
+      staged?.models === held.models &&
+      staged.pieces === held.pieces &&
+      staged.track === track &&
+      this.carriesTheSameTrack(staged)
+    ) {
+      return this.heldEndWords;
+    }
+    this.stagedEnds = this.stageHeldEnds(held, track);
+    return this.heldEndWords;
+  }
+
+  private stageHeldEnds(held: HeldGroup, track: TrackDrawing): StagedHeldEnds {
     const moved: MovedTrackPiece[] = [];
-    held.pieces.forEach(({ index, piece, yPlates, rise }, member) => {
-      const pose = placement.piecePoses[member];
-      if (index !== null && pose) moved.push({ catalogIndex: piece, pose, yPlates, rise });
-    });
-    held.models.forEach(({ model, placeable }, member) => {
-      const target = placement.modelPoses[member];
-      const carried = model === null ? null : this.trackWorld.modelTrack(placeable);
-      const frame = target && carried ? latticeFrame(target.x, target.z, target.rot) : null;
-      if (!target || !carried || !frame) return;
-      for (const { catalogIndex, placement: pose, yPlates } of heldPieces(
-        carried,
-        frame,
-        target.yPlates,
-      )) {
-        moved.push({ catalogIndex, pose, yPlates, rise: 0 });
+    for (const { index, piece, pose, yPlates, rise } of held.pieces) {
+      if (index !== null) moved.push({ catalogIndex: piece, pose, yPlates, rise });
+    }
+    const carried = held.models.map(({ model, placeable }) =>
+      model === null ? null : this.trackWorld.modelTrack(placeable),
+    );
+    held.models.forEach(({ pose }, member) => {
+      const own = carried[member];
+      const frame = own ? latticeFrame(pose.x, pose.z, pose.rot) : null;
+      if (!own || !frame) return;
+      for (const { catalogIndex, placement, yPlates } of heldPieces(own, frame, pose.yPlates)) {
+        moved.push({ catalogIndex, pose: placement, yPlates, rise: 0 });
       }
     });
-    return track.opensJoins(held.trackSkip.moving, moved);
+    track.stageHeldEnds(moved, this.heldEndWords);
+    return { models: held.models, pieces: held.pieces, track, carried };
+  }
+
+  private carriesTheSameTrack(staged: StagedHeldEnds): boolean {
+    for (let member = 0; member < staged.models.length; member++) {
+      const held = staged.models[member];
+      const now = held && held.model !== null ? this.trackWorld.modelTrack(held.placeable) : null;
+      if (now !== (staged.carried[member] ?? null)) return false;
+    }
+    return true;
   }
 
   private moves(held: HeldGroup, placement: GroupPlacement): boolean {

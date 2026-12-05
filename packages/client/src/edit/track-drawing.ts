@@ -114,6 +114,10 @@ import {
   rampShear as shearOfRamp,
   type RampShear,
   type RunHeights,
+  HELD_END_WORDS,
+  OPEN_END_WORDS,
+  type EndJoinWords,
+  type LayoutKernel,
 } from "@brr/domain";
 import {
   CHUNK_LDU,
@@ -145,6 +149,7 @@ import {
   planeHypot,
   rotateZeta16,
   subtractZeta16,
+  LATTICE_LIMITS,
 } from "@brr/math";
 import {
   GHOST_PART_PLAIN,
@@ -851,7 +856,49 @@ interface MovingBoundary {
   readonly graph: TrackGraph;
   readonly moving: ReadonlySet<number>;
   readonly joins: number;
-  readonly openAfter: ReadonlyMap<string, ReadonlyArray<Pose16>>;
+  readonly open: Int32Array;
+  readonly openCount: number;
+  readonly joined: Int32Array;
+}
+
+export class HeldEndWords {
+  words = new Int32Array(0);
+  count = 0;
+}
+
+interface AloneEnd {
+  readonly pose: Pose16;
+  readonly yPlates: number;
+  readonly owner: number;
+}
+
+const NO_END_WORDS = new Int32Array(0);
+
+function layoutModuleWord(value: number): number {
+  if (
+    !Number.isInteger(value) ||
+    value < LATTICE_LIMITS.INT32_MIN ||
+    value > LATTICE_LIMITS.INT32_MAX
+  ) {
+    throw new RangeError(`${value} doesn't fit a layout module word`);
+  }
+  return value;
+}
+
+function writeEndWords(words: Int32Array, at: number, pose: Pose16, yPlates: number): void {
+  for (let power = 0; power < ZETA16_COEFFICIENT_COUNT; power++) {
+    words[at + power] = layoutModuleWord(Number(pose.position[power] ?? 0n));
+  }
+  words[at + ZETA16_COEFFICIENT_COUNT] = pose.heading;
+  words[at + ZETA16_COEFFICIENT_COUNT + 1] = layoutModuleWord(yPlates);
+}
+
+function aloneAtTheirKey<End extends { readonly key: string }>(
+  ends: ReadonlyArray<End>,
+): ReadonlyArray<End> {
+  const atKey = new Map<string, number>();
+  for (const end of ends) atKey.set(end.key, (atKey.get(end.key) ?? 0) + 1);
+  return ends.filter((end) => atKey.get(end.key) === 1);
 }
 
 function sameStuds(ax: number, az: number, bx: number, bz: number): boolean {
@@ -1144,6 +1191,15 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private readonly skipped = new Map<DragField, SkippedIds>();
   private freed: FreedEnds | null = null;
   private boundary: MovingBoundary | null = null;
+  private readonly endJoinStage: EndJoinWords = {
+    open: NO_END_WORDS,
+    openCount: 0,
+    held: NO_END_WORDS,
+    heldCount: 0,
+    moving: NO_END_WORDS,
+    movingCount: 0,
+    joined: NO_END_WORDS,
+  };
   private readonly pieceArrangements = new Map<number, TrackArrangement>();
   private readonly blueprintArrangements = new Map<string, TrackArrangement | null>();
   private readonly bands: TrackBands;
@@ -2491,37 +2547,56 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return joined;
   }
 
-  opensJoins(moving: ReadonlySet<number>, moved: ReadonlyArray<MovedTrackPiece>): number {
-    if (moving.size === 0) return 0;
-    const { joins, openAfter } = this.movingBoundary(moving);
-    if (joins === 0) return 0;
-    const landed = new Map<string, Pose16[]>();
-    for (const { catalogIndex, pose, yPlates, rise } of moved) {
+  stageHeldEnds(moved: ReadonlyArray<MovedTrackPiece>, out: HeldEndWords): void {
+    const ends = moved.flatMap(({ catalogIndex, pose, yPlates, rise }) => {
       const spec = this.combined.pieces[catalogIndex];
-      if (!spec) continue;
+      if (!spec) return [];
       const placement = { piece: catalogIndex, pose, yPlates, rise, frame: WORLD_TRACK_FRAME };
-      for (const end of pieceEnds(spec, placement).ends) {
-        const here = landed.get(end.key);
-        if (here) here.push(end.pose);
-        else landed.set(end.key, [end.pose]);
-      }
+      return pieceEnds(spec, placement).ends;
+    });
+    const alone = aloneAtTheirKey(ends);
+    if (out.words.length < alone.length * HELD_END_WORDS) {
+      out.words = new Int32Array(alone.length * HELD_END_WORDS);
     }
-    let kept = 0;
-    for (const [key, [mine, ...others] = []] of landed) {
-      const [theirs, ...more] = openAfter.get(key) ?? [];
-      if (mine && theirs && others.length === 0 && more.length === 0 && posesJoin16(mine, theirs)) {
-        kept++;
-      }
-    }
-    return Math.max(0, joins - kept);
+    alone.forEach((end, index) =>
+      writeEndWords(out.words, index * HELD_END_WORDS, end.pose, end.yPlates),
+    );
+    out.count = alone.length;
+  }
+
+  opensJoins(
+    moving: ReadonlySet<number>,
+    held: HeldEndWords,
+    dxLdu: number,
+    dzLdu: number,
+    risePlates: number,
+    kernel: LayoutKernel,
+  ): number {
+    if (moving.size === 0) return 0;
+    const boundary = this.movingBoundary(moving);
+    if (boundary.joins === 0) return 0;
+    if (boundary.openCount === 0 || held.count === 0) return boundary.joins;
+    const stage = this.endJoinStage;
+    stage.open = boundary.open;
+    stage.openCount = boundary.openCount;
+    stage.held = held.words;
+    stage.heldCount = held.count;
+    stage.joined = boundary.joined;
+    const kept = kernel.endJoins(stage, dxLdu, dzLdu, risePlates);
+    return Math.max(0, boundary.joins - kept);
   }
 
   private movingBoundary(moving: ReadonlySet<number>): MovingBoundary {
-    const graph = this.graph;
     const cached = this.boundary;
-    if (cached?.graph === graph && cached.moving === moving) return cached;
+    if (cached?.graph === this.graph && cached.moving === moving) return cached;
+    this.boundary = this.boundaryOf(moving);
+    return this.boundary;
+  }
+
+  private boundaryOf(moving: ReadonlySet<number>): MovingBoundary {
+    const graph = this.graph;
     let joins = 0;
-    const openAfter = new Map<string, Pose16[]>();
+    const openAfter: Array<AloneEnd & { readonly key: string }> = [];
     for (let end = 0; end < graph.endPartner.length; end++) {
       const owner = graph.endPlacement[end] ?? 0;
       const partner = graph.endPartner[end] ?? NO_END;
@@ -2536,12 +2611,22 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         graph.endConnector[end] ?? 0
       ];
       if (!at) continue;
-      const here = openAfter.get(at.key);
-      if (here) here.push(at.pose);
-      else openAfter.set(at.key, [at.pose]);
+      openAfter.push({ pose: at.pose, yPlates: at.yPlates, owner, key: at.key });
     }
-    this.boundary = { graph, moving, joins, openAfter };
-    return this.boundary;
+    const alone = aloneAtTheirKey(openAfter);
+    const open = new Int32Array(alone.length * OPEN_END_WORDS);
+    alone.forEach((end, index) => {
+      writeEndWords(open, index * OPEN_END_WORDS, end.pose, end.yPlates);
+      open[index * OPEN_END_WORDS + HELD_END_WORDS] = end.owner;
+    });
+    return {
+      graph,
+      moving,
+      joins,
+      open,
+      openCount: alone.length,
+      joined: new Int32Array(alone.length),
+    };
   }
 
   private freedEnds(moving: ReadonlySet<number>): FreedEnds {
