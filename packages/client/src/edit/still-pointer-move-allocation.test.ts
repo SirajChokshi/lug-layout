@@ -38,7 +38,7 @@ const OVER_THE_HOUSE_TOP_NDC_Y = 0.19;
 const HOUSE_TOP_Y_PLATES = 9;
 const STILL_MOVE_WINDOWS = 5;
 const STILL_MOVE_WINDOW_MOVES = 1_000;
-const STILL_MOVE_WARM_WINDOWS = 30;
+const STILL_MOVE_WARM_WINDOWS = 4;
 const NO_BYTES = Array.from({ length: STILL_MOVE_WINDOWS }, () => ({
   young: 0,
   old: 0,
