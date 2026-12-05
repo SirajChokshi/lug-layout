@@ -4301,7 +4301,10 @@ async function userWorldWithAPlan(factory: IDBFactory) {
   return { ...tab, planId, id: tab.editor.snapshot().world?.id ?? "" };
 }
 
-function keptRecordWithAddedSet(planId: string, patch: SheetSetPatch): StoredSheetSets {
+async function keptRecordWithAddedSet(
+  planId: string,
+  patch: SheetSetPatch,
+): Promise<StoredSheetSets> {
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -4313,19 +4316,21 @@ function keptRecordWithAddedSet(planId: string, patch: SheetSetPatch): StoredShe
   const sheetSets = container.get(SHEET_SETS);
   const kept: StoredSheetSets[] = [];
   sheetSets.showWorld({
-    load: () => new Promise<unknown>(() => undefined),
+    load: async () => undefined,
     save: (record) => {
       kept.push(record);
     },
+    refused: () => undefined,
   });
   const added = sheetSets.add(planId);
   sheetSets.update(planId, added.id, patch);
+  await vi.waitFor(() => expect(kept.length).toBeGreaterThan(0));
   const record = kept.at(-1);
   if (!record) throw new Error("the sheet sets weren't kept");
   return record;
 }
 
-function sheetSetsKeptBeside(planId: string): StoredSheetSets {
+function sheetSetsKeptBeside(planId: string): Promise<StoredSheetSets> {
   return keptRecordWithAddedSet(planId, {
     name: "Yard sheet",
     layers: ["tables", "notes", "models"],
@@ -4336,7 +4341,9 @@ function sheetSetsKeptBeside(planId: string): StoredSheetSets {
 async function userWorldWithSheetsKeptBeside(factory: IDBFactory) {
   const tab = await userWorldWithAPlan(factory);
   expect(await tab.editor.newWorld("Other")).toBe(true);
-  await tab.container.get(WORLD_REPOSITORY).putSheetSets(tab.id, sheetSetsKeptBeside(tab.planId));
+  await tab.container
+    .get(WORLD_REPOSITORY)
+    .putSheetSets(tab.id, await sheetSetsKeptBeside(tab.planId));
   expect(await tab.editor.openWorld(tab.id)).toBe(true);
   await vi.waitFor(() => expect(activePlanSheets(tab.container)).toEqual(YARD_SHEETS));
   return tab;
@@ -22831,7 +22838,7 @@ describe("notes on sheets", () => {
     );
     const id = editor.snapshot().world?.id ?? "";
     expect(await editor.newWorld("Other")).toBe(true);
-    await container.get(WORLD_REPOSITORY).putSheetSets(id, storedBeforeTheNotesLayer(planId));
+    await container.get(WORLD_REPOSITORY).putSheetSets(id, await storedBeforeTheNotesLayer(planId));
     expect(await editor.openWorld(id)).toBe(true);
     const sheetSets = container.get(SHEET_SETS);
     await vi.waitFor(() =>
@@ -22863,13 +22870,64 @@ describe("notes on sheets", () => {
       printed: true,
     });
   }, 240_000);
+
+  it("never saves over the print sheets a newer version of the app stored for a user's own world, keeps a change in the tab and says why it isn't saved", async () => {
+    const factory = new IDBFactory();
+    const { editor, backend, container } = await storingEditor(factory);
+    const cottage = await importUserFile(
+      editor,
+      "my-cottage.ldr",
+      new TextEncoder().encode(MY_COTTAGE),
+    );
+    await placer(editor, backend)(cottage, 0, 0);
+    editor.chooseItem(null);
+    const { planId } = container
+      .get(PLAN_SERVICE)
+      .drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+    await vi.waitFor(() =>
+      expect(editor.snapshot().world).toMatchObject({ save: "saved", placements: 1 }),
+    );
+    const id = editor.snapshot().world?.id ?? "";
+    const repository = container.get(WORLD_REPOSITORY);
+    const newer = {
+      version: 3,
+      plans: { [planId]: [{ name: "Signal box", layers: ["track", "signals"], pages: 4 }] },
+    };
+    expect(await editor.newWorld("Other")).toBe(true);
+    await repository.putSheetSets(id, newer);
+    expect(await editor.openWorld(id)).toBe(true);
+    const sheetSets = container.get(SHEET_SETS);
+    const kept = async () => ({
+      stored: JSON.stringify(await repository.sheetSets(id)),
+      told: editor.snapshot().fileError,
+      unsavedEdits: editor.snapshot().unsavedEdits,
+    });
+    const untouched = {
+      stored: JSON.stringify(newer),
+      told: NEWER_SHEET_SETS,
+      unsavedEdits: false,
+    };
+
+    const added = sheetSets.add(planId);
+    await vi.waitFor(async () => expect(await kept()).toEqual(untouched));
+    sheetSets.update(planId, added.id, { name: "Yard sheet" });
+    await vi.waitFor(() => expect(editor.snapshot().unsavedEdits).toBe(false));
+
+    expect({
+      ...(await kept()),
+      inTab: sheetSets.sets(planId).map((set) => set.name),
+    }).toEqual({ ...untouched, inTab: ["Main plan", "Table plan", "Yard sheet"] });
+  }, 240_000);
 });
+
+const NEWER_SHEET_SETS =
+  "These print sheets were saved by a newer version of the app (version 3, newer than version 2, the newest this app reads), so they can't be changed here: changes stay in this tab and aren't saved. Open the world in a newer version of the app to change them.";
 
 const MAIN_LAYERS_BEFORE_NOTES = MAIN_PLAN_LAYERS.filter((layer) => layer !== "notes");
 const YARD_LAYERS_BEFORE_NOTES = MAIN_LAYERS_BEFORE_NOTES.filter((layer) => layer !== "dimensions");
 
-function storedBeforeTheNotesLayer(planId: string): StoredSheetSets {
-  const kept = keptRecordWithAddedSet(planId, {
+async function storedBeforeTheNotesLayer(planId: string): Promise<StoredSheetSets> {
+  const kept = await keptRecordWithAddedSet(planId, {
     name: "Yard sheet",
     layers: YARD_LAYERS_BEFORE_NOTES,
   });
