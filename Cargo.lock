@@ -41,6 +41,7 @@ version = "0.1.0"
 dependencies = [
  "brick-compile",
  "brick-connect",
+ "brick-layout",
  "brick-math",
  "serde_json",
 ]
@@ -72,6 +73,7 @@ version = "0.1.0"
 dependencies = [
  "brick-math",
  "brick-plugin",
+ "rustc-hash",
  "serde_json",
 ]
 
