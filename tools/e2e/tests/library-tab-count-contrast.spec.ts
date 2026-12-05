@@ -57,9 +57,11 @@ async function tabCounts(page: Page): Promise<ReadonlyArray<TabCount>> {
   );
 }
 
-test("every library tab's count reads at AA contrast, selected or not", async ({ page }) => {
+test("every library tab's search count reads at AA contrast, selected or not", async ({ page }) => {
   const editor = await EditorPage.open(page);
   await editor.escape();
+  await page.locator(".palette-search").fill("baseplate");
+  await expect(page.locator(".palette-tabs .palette-tab-count").first()).toBeVisible();
   const unselected = await tabCounts(page);
   await page.locator('.palette-tab[data-filter="track"]').click();
   const selected = await tabCounts(page);

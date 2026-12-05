@@ -24,8 +24,6 @@ import {
   type IPaletteDrag,
   type IPaletteMemory,
   type IPalettePrefetch,
-  type IPaletteSearch,
-  type LibraryFilterScope,
   type PaletteColorChoice,
   type PaletteColors,
   type PaletteEntry,
@@ -583,11 +581,13 @@ function ResultRow({
   row,
   highlighted,
   color,
+  showsCategory,
   ...props
 }: PaletteProps & {
   readonly row: PaletteRow;
   readonly highlighted: boolean;
   readonly color: number | null;
+  readonly showsCategory: boolean;
 }) {
   const { editor, snapshot, drag, prefetch } = props;
   const rowRef = useRef<HTMLLIElement>(null);
@@ -619,7 +619,7 @@ function ResultRow({
           {entry.partNumber ? entry.title.replace(`${entry.partNumber} `, "") : entry.title}
         </span>
         <span className="palette-result-meta">
-          <span className="palette-tag">{CATEGORY_LABEL[entry.category]}</span>
+          {showsCategory && <span className="palette-tag">{CATEGORY_LABEL[entry.category]}</span>}
           {chosen?.aliases.map((alias) => (
             <span key={alias} className="palette-alias" title="Rebrickable part number">
               {alias}
@@ -634,6 +634,8 @@ function ResultRow({
     </li>
   );
 }
+
+const BROWSED_TABS = PALETTE_TABS.filter((option) => option !== "favorites");
 
 const TAB_ICONS: Readonly<Record<PaletteTab, IconName>> = {
   all: "all",
@@ -650,12 +652,8 @@ function tabName(tab: PaletteTab): string {
   return CATEGORY_LABEL[tab];
 }
 
-const SHARED_PLACEHOLDER = "Search parts and sets";
+const SEARCH_PLACEHOLDER = "Search parts and sets";
 const SEARCH_SYNTAX = '"phrase", -exclude, #number, colour';
-
-function searchPlaceholder(scope: LibraryFilterScope, tab: PaletteTab): string {
-  return scope === "per-tab" ? `Search ${tabName(tab)}` : SHARED_PLACEHOLDER;
-}
 
 interface ElsewhereProps {
   readonly elsewhere: ReadonlyArray<PaletteTab>;
@@ -708,28 +706,6 @@ function AlsoOn(props: ElsewhereProps) {
   );
 }
 
-function ScopeToggle({
-  search,
-  scope,
-}: {
-  readonly search: IPaletteSearch;
-  readonly scope: LibraryFilterScope;
-}) {
-  const perTab = scope === "per-tab";
-  return (
-    <button
-      type="button"
-      className="palette-scope"
-      data-action="search-per-tab"
-      aria-pressed={perTab}
-      title="Keep a separate search on each tab"
-      onClick={() => search.setScope(perTab ? "shared" : "per-tab")}
-    >
-      Search per tab
-    </button>
-  );
-}
-
 function usePaletteMemory(memory: IPaletteMemory) {
   return useSyncExternalStore(
     (listener) => memory.subscribe(listener),
@@ -764,8 +740,13 @@ function RecentStrip({
           <NumberedCaption {...itemCaption(item)} />
         </button>
       ))}
-      <button type="button" className="palette-recents-clear" onClick={onForget}>
-        clear
+      <button
+        type="button"
+        className="palette-recents-clear"
+        title="Forget the recently placed items"
+        onClick={onForget}
+      >
+        Clear
       </button>
     </div>
   );
@@ -787,8 +768,6 @@ export const PalettePanel = memo(function PalettePanel({
     query,
     searching,
     tab,
-    scope,
-    filteredTabs,
     color,
     sections,
     hits,
@@ -813,6 +792,7 @@ export const PalettePanel = memo(function PalettePanel({
     [remembered.favorites, memory],
   );
   const listing = searching || tab === "favorites";
+  const tabs = favorites.keys.size > 0 || tab === "favorites" ? PALETTE_TABS : BROWSED_TABS;
   const shownHighlight = Math.min(highlight, Math.max(hits.length - 1, 0));
 
   const showFromTop = (): void => {
@@ -858,10 +838,7 @@ export const PalettePanel = memo(function PalettePanel({
       <ThumbnailsContext value={snapshot.status === "ready" ? thumbnails : null}>
         <nav className="palette" aria-label="Parts and sets">
           <div className="palette-head">
-            <div className="palette-title-row">
-              <h2>Library</h2>
-              <ScopeToggle search={search} scope={scope} />
-            </div>
+            <h2>Library</h2>
             <div className="palette-search-field">
               <span className="palette-search-icon">
                 <Icon name="find" />
@@ -869,7 +846,7 @@ export const PalettePanel = memo(function PalettePanel({
               <input
                 type="search"
                 className="palette-search"
-                placeholder={searchPlaceholder(scope, tab)}
+                placeholder={SEARCH_PLACEHOLDER}
                 title={SEARCH_SYNTAX}
                 aria-label="Search parts and sets"
                 aria-controls={PALETTE_LIST_ID}
@@ -890,25 +867,22 @@ export const PalettePanel = memo(function PalettePanel({
               )}
             </div>
             <div className="palette-tabs" role="tablist" aria-label="Categories">
-              {PALETTE_TABS.map((option) => (
+              {tabs.map((option) => (
                 <button
                   key={option}
                   type="button"
                   role="tab"
                   className="palette-tab"
                   data-filter={option}
-                  data-filtered={filteredTabs.has(option)}
                   aria-selected={tab === option}
+                  title={tabName(option)}
                   onClick={() => showTab(option)}
                 >
                   <Icon name={TAB_ICONS[option]} />
-                  {option === "favorites" ? (
-                    <span className="visually-hidden">{tabName(option)}</span>
-                  ) : (
-                    tabName(option)
+                  <span className="visually-hidden">{tabName(option)}</span>
+                  {searching && (
+                    <span className="palette-tab-count">{counts.get(option) ?? 0}</span>
                   )}
-                  <span className="palette-tab-count">{counts.get(option) ?? 0}</span>
-                  {filteredTabs.has(option) && <span className="visually-hidden">, filtered</span>}
                 </button>
               ))}
             </div>
@@ -945,6 +919,7 @@ export const PalettePanel = memo(function PalettePanel({
                       {...props}
                       row={row}
                       color={color}
+                      showsCategory={tab === "all" || tab === "favorites"}
                       highlighted={searching && i === shownHighlight}
                     />
                   ))}
