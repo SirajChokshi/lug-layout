@@ -1250,6 +1250,7 @@ button.plan-issue:hover {
 
 .scale-bar {
   position: fixed;
+  z-index: var(--layer-hud);
   top: calc(var(--chrome-top) + var(--panel-gap));
   right: var(--centre-right);
   box-sizing: border-box;
@@ -1478,15 +1479,15 @@ button.plan-issue:hover {
     .chrome,
     .library,
     .side-panel,
-    .tool-hud,
     .canvas-key,
     .placement-chip,
     .toasts,
-    .scale-bar,
     .scene-labels,
     .switch-levers,
     .note-texts
-  ) {
+  ),
+.editor[data-showcase="on"] > main > .scale-bar,
+.editor[data-showcase="on"] > section > .tool-hud {
   display: none;
 }
 
@@ -1506,10 +1507,6 @@ button.plan-issue:hover {
   font-size: var(--text-small);
 }
 
-.showcase-bar[hidden] {
-  display: none;
-}
-
 .showcase-bar button {
   display: inline-flex;
   align-items: center;
@@ -1523,6 +1520,7 @@ button.plan-issue:hover {
 }
 
 .scene-labels,
+.switch-routes,
 .switch-levers {
   position: fixed;
   inset: 0;
@@ -2651,6 +2649,104 @@ footer a {
 
 .switch-lever:focus-visible .switch-lever-base {
   stroke: var(--focus-visible);
+}
+
+.switch-lever-hit {
+  fill: transparent;
+}
+
+.switch-lever:hover .switch-lever-base {
+  stroke: var(--route-set);
+  stroke-width: 3;
+}
+
+.switch-lever-lock {
+  fill: none;
+  stroke: var(--status-danger);
+  stroke-width: 2.5;
+  stroke-dasharray: 4 3;
+}
+
+.switch-lever-callout {
+  fill: var(--status-danger);
+  font-size: var(--text-body);
+  font-weight: var(--weight-strong);
+  dominant-baseline: middle;
+  paint-order: stroke;
+  stroke: var(--route-halo);
+  stroke-width: 4;
+  stroke-linejoin: round;
+}
+
+.switch-lever-pulse {
+  fill: none;
+  stroke: var(--route-set);
+  stroke-width: 3;
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: switch-lever-pulse 1.2s var(--ease-out) 2;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch-lever-pulse {
+    animation: none;
+    opacity: 1;
+  }
+}
+
+@keyframes switch-lever-pulse {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  to {
+    opacity: 0;
+    transform: scale(1.9);
+  }
+}
+
+.switch-route-halo,
+.switch-route-line {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.switch-route-halo {
+  stroke: var(--route-halo);
+  stroke-width: 8;
+  opacity: 0.85;
+}
+
+.switch-route[data-set="true"] .switch-route-line {
+  stroke: var(--route-set);
+  stroke-width: 4;
+}
+
+.switch-route[data-set="false"] .switch-route-halo {
+  stroke-width: 5;
+  opacity: 0.6;
+}
+
+.switch-route[data-set="false"] .switch-route-line {
+  stroke: var(--route-closed);
+  stroke-width: 2;
+  stroke-dasharray: 5 5;
+}
+
+.switch-route-end path {
+  fill: var(--route-set);
+  stroke: var(--route-halo);
+  stroke-width: 2;
+  paint-order: stroke;
+}
+
+.switch-route-end line {
+  stroke: var(--route-closed);
+  stroke-width: 3;
+  stroke-linecap: round;
 }
 
 .play-follow {

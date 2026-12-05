@@ -77,6 +77,8 @@ pub fn profile() -> Result<Profile, ProfileError> {
     Profile::new(vec![
         #[cfg(feature = "pins")]
         brick_pins::DESCRIPTOR,
+        #[cfg(feature = "track")]
+        brick_track::DESCRIPTOR,
     ])
 }
 

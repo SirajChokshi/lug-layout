@@ -494,12 +494,12 @@ export class HolePins implements IHolePins {
       const shown = this.mirrored.get(placement);
       if (wanted === shown) continue;
       if (shown) {
-        kernel.unplace(placement);
+        kernel.unplacePart(placement);
         this.mirrored.delete(placement);
       }
       if (!wanted) continue;
       const key = this.keyOf(kernel, wanted.model);
-      if (key !== null && kernel.place(placement, key, wanted.pose) === "placed") {
+      if (key !== null && kernel.placePart(placement, key, wanted.pose) === "placed") {
         this.mirrored.set(placement, wanted);
       }
     }

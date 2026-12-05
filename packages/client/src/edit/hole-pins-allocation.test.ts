@@ -1,4 +1,5 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import { measureSteady } from "@brr/config/allocation";
 import { ConnectorTable, ModelConnectors, SnapMating, type LatticePose } from "@brr/domain";
 import { CHUNK_LDU, STUD_LDU } from "@brr/math";
 import { Container } from "inversify";
@@ -12,7 +13,6 @@ import {
 } from "../import/in-thread-importer.test-support.ts";
 import { TestLayoutKernelLoader } from "../layout/layout-module.test-support.ts";
 import { HOLE_PINS, LAYOUT_KERNEL_LOADER, SNAP_SHAPES } from "../tokens.ts";
-import { measureSteady } from "./allocation.test-support.ts";
 import type { IHolePins } from "./hole-pins.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
