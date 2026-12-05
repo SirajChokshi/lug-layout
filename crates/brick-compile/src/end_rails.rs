@@ -43,11 +43,11 @@ pub struct EndRail {
 }
 
 pub fn residual_limit() -> ExactRational {
-    ExactRational::new(
-        BigInt::from(IDENTIFY_TEN_THOUSANDTHS),
-        BigInt::from(TEN_THOUSANDTHS_PER_LDU),
+    ExactRational::ratio(
+        IDENTIFY_TEN_THOUSANDTHS as i64,
+        TEN_THOUSANDTHS_PER_LDU as i64,
     )
-    .expect("ten-thousandths per LDU is never zero")
+    .expect("the residual limit is a ratio of ten-thousandths")
 }
 
 pub fn rational_from_f64(value: f64) -> ExactRational {

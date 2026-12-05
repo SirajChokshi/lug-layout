@@ -172,6 +172,7 @@ export class KitOutlines {
     exceptA: number,
     exceptB: number,
     skipped?: ArrayLike<number>,
+    skippedCount?: number,
   ): number {
     return clearance.blocker(
       this.outline(frame, heading),
@@ -182,6 +183,7 @@ export class KitOutlines {
       exceptA,
       exceptB,
       skipped,
+      skippedCount,
     );
   }
 

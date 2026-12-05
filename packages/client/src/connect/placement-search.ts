@@ -171,12 +171,17 @@ export interface IPlacementSearch {
   has(placement: number): boolean;
   holdingMates(placement: number): number;
   partnersReaching(placement: number, region: Float64Array, out: Set<number>): void;
+  partnersOfConnectors(model: ModelConnectors, pose: LatticePose, out: Set<number>): void;
   connectorCount(placement: number): number;
   connections(placement: number): number;
   keepsConnectionsMoved(placement: number, dxLdu: number, dzLdu: number): boolean;
   overlapOf(placement: number): number;
-  standsOnTable(placement: number, tableYPlates: number): boolean;
+  standsOnTable(placement: number, tableYPlates: number, covered: TableCellCovered): boolean;
 }
+
+export type TableCellCovered = (cellX: number, cellZ: number) => boolean;
+
+export const BARE_TABLE: TableCellCovered = () => false;
 
 interface Placed extends PlacedParts {
   readonly item: string;
@@ -1290,6 +1295,16 @@ export class PlacementSearch implements IPlacementSearch {
     }
   }
 
+  partnersOfConnectors(model: ModelConnectors, pose: LatticePose, out: Set<number>): void {
+    out.clear();
+    const report = this.report;
+    this.solver.evaluate(model, pose, report);
+    for (let k = 0; k < report.count; k++) {
+      const partner = report.partner[k] ?? NO_PARTNER;
+      if (partner !== NO_PARTNER) out.add(partner);
+    }
+  }
+
   connectorCount(placement: number): number {
     const { model } = this.placedAt(placement);
     return model.count + model.trackEndCount;
@@ -1343,7 +1358,7 @@ export class PlacementSearch implements IPlacementSearch {
     }
   }
 
-  standsOnTable(placement: number, tableYPlates: number): boolean {
+  standsOnTable(placement: number, tableYPlates: number, covered: TableCellCovered): boolean {
     const placed = this.placedAt(placement);
     const world = this.scratch.place(placed.volumes, placed.pose);
     const table = tableYPlates * PLATE_LDU;
@@ -1354,6 +1369,7 @@ export class PlacementSearch implements IPlacementSearch {
         if (bottom > table || (world.topLdu[c] ?? 0) <= bottom) continue;
         const x = world.cellX[c] ?? 0;
         const z = world.cellZ[c] ?? 0;
+        if (covered(x, z)) continue;
         const slab = this.slab.under(x, z, bottom);
         if (!this.volumes.firstOverlap(x, z, slab, 0, this.isStanding, this.hit)) return true;
       }
