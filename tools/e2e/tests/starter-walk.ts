@@ -54,7 +54,7 @@ async function shippedStarters(): Promise<ReadonlyArray<ShippedStarter>> {
   );
 }
 
-async function showStarters(page: Page): Promise<void> {
+export async function showStarters(page: Page): Promise<void> {
   await chooseFromFileMenu(page, "show-starters");
 }
 
