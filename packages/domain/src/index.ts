@@ -189,14 +189,19 @@ export { trackRuns } from "./track/track-runs.ts";
 export { pieceEnds, type PieceEnds, type PiecePlacement } from "./track/piece-ends.ts";
 export { TrackPaths } from "./track/track-paths.ts";
 export {
+  prepareInsertions,
+  straightThrough,
   trackInsertions,
   type InsertionEnds,
+  type StraightThrough,
   type TrackInsertion,
 } from "./track/track-insertion.ts";
 export {
   arranged,
+  arrangementSpan,
   pieceArrangement,
   type ArrangedPiece,
+  type ArrangementSpan,
   type TrackArrangement,
 } from "./track/track-arrangement.ts";
 export {
@@ -393,7 +398,12 @@ export {
   type TrackMove,
   type TrackPieceDef,
 } from "./track/track-pose.ts";
-export { runMoves, type TrackRun, type TrackSegment } from "./track/track-solver.ts";
+export {
+  prepareTurnSequences,
+  runMoves,
+  type TrackRun,
+  type TrackSegment,
+} from "./track/track-solver.ts";
 export {
   CLOSURE_BUDGET,
   solveClosure,
