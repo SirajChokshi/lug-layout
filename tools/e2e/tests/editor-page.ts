@@ -166,7 +166,7 @@ export interface CatalogEntry {
   readonly section: string;
 }
 
-interface CameraView {
+export interface CameraView {
   readonly targetX: number;
   readonly targetY: number;
   readonly targetZ: number;
@@ -384,6 +384,21 @@ export class EditorPage {
   }
 
   static async open(page: Page, query = "", api: GraphicsApi = "webgl2"): Promise<EditorPage> {
+    const editor = await EditorPage.load(page, query, api);
+    await startEmpty(page);
+    return editor;
+  }
+
+  static async openStarter(page: Page, starter: string): Promise<EditorPage> {
+    const editor = await EditorPage.load(page, "", "webgl2");
+    const welcome = page.locator(".welcome");
+    await welcome.locator(`[data-starter="${starter}"]`).click();
+    await expect(welcome).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
+    await editor.waitForFarTierAndMeshesSettled();
+    return editor;
+  }
+
+  private static async load(page: Page, query: string, api: GraphicsApi): Promise<EditorPage> {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const bake = await ServedBake.install(page.context());
@@ -396,7 +411,6 @@ export class EditorPage {
     expect(await editor.root.getAttribute("data-status"), [...shown, ...errors].join("\n")).toBe(
       "ready",
     );
-    await startEmpty(page);
     return editor;
   }
 
@@ -474,13 +488,42 @@ export class EditorPage {
   }
 
   async screenOfPoint(x: number, y: number, z: number): Promise<ScreenPoint> {
+    return (await this.projection())(x, y, z);
+  }
+
+  private async projection(): Promise<(x: number, y: number, z: number) => ScreenPoint> {
     const map = await this.groundMap();
     const view: CameraView = JSON.parse(this.mappedView);
     const eyeX = view.targetX + Math.cos(view.pitch) * Math.cos(view.yaw) * view.distance;
     const eyeY = view.targetY + Math.sin(view.pitch) * view.distance;
     const eyeZ = view.targetZ + Math.cos(view.pitch) * Math.sin(view.yaw) * view.distance;
-    const toGround = eyeY / (eyeY - y);
-    return map.screenOf(eyeX + (x - eyeX) * toGround, eyeZ + (z - eyeZ) * toGround);
+    return (x, y, z) => {
+      const toGround = eyeY / (eyeY - y);
+      return map.screenOf(eyeX + (x - eyeX) * toGround, eyeZ + (z - eyeZ) * toGround);
+    };
+  }
+
+  async placementsOffCanvas(): Promise<ReadonlyArray<string>> {
+    const project = await this.projection();
+    const footprints = await this.footprints();
+    if (footprints.length === 0) throw new Error("nothing is placed, so nothing can be off canvas");
+    const corners = footprints.flatMap(({ ref, box }) =>
+      [box.minX, box.maxX].flatMap((x) =>
+        [box.minY, box.maxY].flatMap((y) =>
+          [box.minZ, box.maxZ].map((z) => ({ ref, ...project(x, y, z) })),
+        ),
+      ),
+    );
+    return this.page.evaluate(
+      (points) => [
+        ...new Set(
+          points
+            .filter(({ sx, sy }) => !document.elementFromPoint(sx, sy)?.matches("canvas.scene"))
+            .map(({ ref }) => ref),
+        ),
+      ],
+      corners,
+    );
   }
 
   async hoverAt(point: ScreenPoint): Promise<LatticePoint | null> {
@@ -834,6 +877,10 @@ export class EditorPage {
 
   async restingView(): Promise<string> {
     return this.viewAtRest();
+  }
+
+  async restingCameraView(): Promise<CameraView> {
+    return JSON.parse(await this.restingView());
   }
 
   async selectionCount(): Promise<number> {
