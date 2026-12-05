@@ -14,7 +14,9 @@ export const TRACK_ITEM = "track:ldraw:74746";
 const READY_TIMEOUT_MS = 150_000;
 const STATS_SETTLE_MS = 1_500;
 const SAMPLE_GRID = [-2, -1, 0, 1, 2] as const;
-const SAMPLE_STEP_PX = 140;
+const SAMPLE_STEPS_PX = [140, 70] as const;
+const MIN_SAMPLE_ROWS = 2;
+const MIN_ROW_SAMPLES = 2;
 const LOCAL_SAMPLES_PX = [-12, 0, 12] as const;
 const SEEK_ATTEMPTS = 4;
 const DRAG_STEPS = 10;
@@ -26,6 +28,12 @@ const GITHUB_RAW = "https://raw.githubusercontent.com/**";
 const PINNED_LDRAW = new URL("../../../.cache/ldraw/", import.meta.url);
 const HTTP_NOT_FOUND = 404;
 const PLACEABLE = "placeable";
+
+function samplesSpanRows(samples: ReadonlyArray<GroundSample>): boolean {
+  const rows = new Map<number, number>();
+  for (const { sy } of samples) rows.set(sy, (rows.get(sy) ?? 0) + 1);
+  return [...rows.values()].filter((count) => count >= MIN_ROW_SAMPLES).length >= MIN_SAMPLE_ROWS;
+}
 
 function pinnedLdrawPath(url: string): string | undefined {
   return LDRAW_PATH.exec(decodeURIComponent(new URL(url).pathname))?.groups?.["path"];
@@ -312,6 +320,21 @@ export async function chooseShellMode(page: Page, mode: ShellMode): Promise<void
   await expect(page.locator(".editor")).toHaveAttribute("data-shell-mode", mode);
 }
 
+export type DrawerToggle = "toggle-library" | "toggle-side-drawer";
+
+export async function showDrawer(page: Page, toggle: DrawerToggle): Promise<void> {
+  const button = page.locator(`.toolstrip [data-action="${toggle}"]`);
+  if ((await button.count()) === 0) return;
+  if ((await button.getAttribute("aria-expanded")) === "false") await button.click();
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+}
+
+export async function closeDrawers(page: Page): Promise<void> {
+  for (const open of await page.locator('.drawer-toggles [aria-expanded="true"]').all()) {
+    await open.click();
+  }
+}
+
 const Z_COEFFICIENT = 4;
 
 export function shiftedPosition(position: ReadonlyArray<string>, dx: number, dz: number): string[] {
@@ -346,6 +369,7 @@ export class EditorPage {
   private readonly stateDump: Locator;
   private readonly samples: GroundSample[] = [];
   private map: GroundMap | null = null;
+  private mappedView = "";
 
   private constructor(
     readonly page: Page,
@@ -447,17 +471,13 @@ export class EditorPage {
   }
 
   async screenOfPoint(x: number, y: number, z: number): Promise<ScreenPoint> {
-    const view: CameraView = JSON.parse(
-      (await this.page.locator("#camera-state").textContent()) ?? "",
-    );
+    const map = await this.groundMap();
+    const view: CameraView = JSON.parse(this.mappedView);
     const eyeX = view.targetX + Math.cos(view.pitch) * Math.cos(view.yaw) * view.distance;
     const eyeY = view.targetY + Math.sin(view.pitch) * view.distance;
     const eyeZ = view.targetZ + Math.cos(view.pitch) * Math.sin(view.yaw) * view.distance;
     const toGround = eyeY / (eyeY - y);
-    return (await this.groundMap()).screenOf(
-      eyeX + (x - eyeX) * toGround,
-      eyeZ + (z - eyeZ) * toGround,
-    );
+    return map.screenOf(eyeX + (x - eyeX) * toGround, eyeZ + (z - eyeZ) * toGround);
   }
 
   async hoverAt(point: ScreenPoint): Promise<LatticePoint | null> {
@@ -476,18 +496,25 @@ export class EditorPage {
   }
 
   private async groundMap(): Promise<GroundMap> {
-    if (this.map) return this.map;
+    const view = await this.viewAtRest();
+    if (this.map && view === this.mappedView) return this.map;
+    this.samples.length = 0;
     const centre = await this.canvasCentre();
-    for (const gx of SAMPLE_GRID) {
-      for (const gy of SAMPLE_GRID) {
-        await this.sample({
-          sx: centre.sx + gx * SAMPLE_STEP_PX,
-          sy: centre.sy + gy * SAMPLE_STEP_PX,
-        });
+    for (const step of SAMPLE_STEPS_PX) {
+      for (const gx of SAMPLE_GRID) {
+        for (const gy of SAMPLE_GRID) {
+          await this.sample({ sx: centre.sx + gx * step, sy: centre.sy + gy * step });
+        }
       }
+      if (samplesSpanRows(this.samples)) break;
     }
-    this.map = fitGroundMap(this.samples);
-    return this.map;
+    if ((await this.viewAtRest()) !== view) {
+      throw new Error("the camera moved while the harness sampled the ground under the cursor");
+    }
+    const map = fitGroundMap(this.samples);
+    this.map = map;
+    this.mappedView = view;
+    return map;
   }
 
   async screenOf(target: LatticePoint): Promise<ScreenPoint> {
@@ -508,35 +535,35 @@ export class EditorPage {
     throw new Error(`no screen point reads ${target.x}, ${target.z} LDU`);
   }
 
-  private forgetView(): void {
-    this.map = null;
-    this.samples.length = 0;
-  }
-
-  private async viewAtRest(): Promise<void> {
+  private async viewAtRest(): Promise<string> {
+    let resting = "";
     await expect
       .poll(
-        () =>
-          this.page.evaluate(
+        async () => {
+          resting = await this.page.evaluate(
             () =>
-              new Promise<boolean>((resolve) => {
+              new Promise<string>((resolve) => {
                 const dump = document.getElementById("camera-state");
                 const before = dump?.textContent ?? "";
                 requestAnimationFrame(() =>
                   requestAnimationFrame(() =>
                     requestAnimationFrame(() =>
-                      resolve(before !== "" && dump?.textContent === before),
+                      resolve(dump?.textContent === before ? before : ""),
                     ),
                   ),
                 );
               }),
-          ),
+          );
+          return resting !== "";
+        },
         { message: "the camera's view holds still across consecutive frames" },
       )
       .toBe(true);
+    return resting;
   }
 
   async openStats(): Promise<Locator> {
+    await showDrawer(this.page, "toggle-side-drawer");
     const stats = this.page.locator(".editor-hud");
     if ((await stats.getAttribute("open")) === null) await stats.locator("> summary").click();
     await expect(stats).toHaveAttribute("open", "");
@@ -546,7 +573,6 @@ export class EditorPage {
   async chooseMode(mode: ShellMode): Promise<void> {
     await chooseShellMode(this.page, mode);
     await this.viewAtRest();
-    this.forgetView();
   }
 
   async goTo(target: LatticePoint): Promise<void> {
@@ -554,8 +580,8 @@ export class EditorPage {
     await this.page.getByLabel("Go to x (LDU)").fill(String(target.x));
     await this.page.getByLabel("Go to z (LDU)").fill(String(target.z));
     await this.page.getByRole("button", { name: "Go to x, z" }).click();
+    await closeDrawers(this.page);
     await this.settle();
-    this.forgetView();
   }
 
   async zoomAt(target: LatticePoint, wheelDelta: number): Promise<void> {
@@ -563,7 +589,6 @@ export class EditorPage {
     await this.page.mouse.move(point.sx, point.sy);
     await this.page.mouse.wheel(0, wheelDelta);
     await this.viewAtRest();
-    this.forgetView();
   }
 
   async zoom(wheelDelta: number): Promise<void> {
@@ -571,7 +596,6 @@ export class EditorPage {
     await this.page.mouse.move(centre.sx, centre.sy);
     await this.page.mouse.wheel(0, wheelDelta);
     await this.viewAtRest();
-    this.forgetView();
   }
 
   async catalog(): Promise<ReadonlyArray<CatalogEntry>> {
@@ -586,6 +610,7 @@ export class EditorPage {
   }
 
   async pick(item: string): Promise<void> {
+    await showDrawer(this.page, "toggle-library");
     const button = this.page.locator(`.palette [data-item="${item}"]`);
     await button.click();
     await expect(button).toHaveAttribute("aria-pressed", "true");
@@ -771,13 +796,11 @@ export class EditorPage {
 
   async doubleClickAt(target: LatticePoint, modifier: "Shift" | null = null): Promise<void> {
     const point = await this.screenOf(target);
-    const view = await this.cameraView();
     if (modifier) await this.page.keyboard.down(modifier);
     await this.page.mouse.dblclick(point.sx, point.sy);
     if (modifier) await this.page.keyboard.up(modifier);
     await this.settle();
     await this.viewAtRest();
-    if ((await this.cameraView()) !== view) this.forgetView();
   }
 
   async cameraView(): Promise<string> {
@@ -785,9 +808,7 @@ export class EditorPage {
   }
 
   async restingView(): Promise<string> {
-    await this.viewAtRest();
-    this.forgetView();
-    return this.cameraView();
+    return this.viewAtRest();
   }
 
   async selectionCount(): Promise<number> {
@@ -1159,7 +1180,6 @@ export class EditorPage {
       .click();
     await this.settle();
     await this.viewAtRest();
-    this.forgetView();
   }
 
   async addVenueItem(list: VenueList, rect: Partial<PlanRect>, choice?: string): Promise<void> {

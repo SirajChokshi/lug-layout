@@ -68,12 +68,29 @@ export interface ThirdPartyLine extends ResolvedLine {
   readonly vendor: string;
 }
 
+export interface StickerFold {
+  readonly stickers: number;
+  readonly sheets: number;
+}
+
 export interface CatalogBom {
   readonly system: CatalogSystem;
   readonly lines: ReadonlyArray<CatalogLine>;
   readonly unmapped: ReadonlyArray<UnmappedLine>;
   readonly custom: ReadonlyArray<ResolvedLine>;
   readonly thirdParty: ReadonlyArray<ThirdPartyLine>;
+  readonly folded: StickerFold;
+}
+
+function foldOf(merged: ReadonlyMap<string, CatalogLine>, merging: ReadonlyMap<string, number>) {
+  let stickers = 0;
+  let sheets = 0;
+  for (const [key, line] of merged) {
+    if (!line.stickerSheet) continue;
+    stickers += merging.get(key) ?? 0;
+    sheets += line.quantity;
+  }
+  return { stickers, sheets };
 }
 
 function missingMapping(part: string | null): MissingMapping {
@@ -137,6 +154,7 @@ export function catalogOf(
   system: CatalogSystem,
 ): CatalogBom {
   const merged = new Map<string, CatalogLine>();
+  const merging = new Map<string, number>();
   const unmapped: UnmappedLine[] = [];
   const custom: ResolvedLine[] = [];
   const thirdParty: ThirdPartyLine[] = [];
@@ -163,6 +181,7 @@ export function catalogOf(
       continue;
     }
     const key = `${part}\u0000${color}`;
+    merging.set(key, (merging.get(key) ?? 0) + line.quantity);
     const existing = merged.get(key);
     const fromKeywordOnly = system === "bricklink" && entry?.bricklinkFromKeywordOnly === true;
     const stickerSheet = (existing?.stickerSheet ?? false) || entry?.stickerSheet === true;
@@ -177,5 +196,5 @@ export function catalogOf(
   const sorted = [...merged.values()].toSorted((a, b) =>
     a.part === b.part ? a.color - b.color : a.part < b.part ? -1 : 1,
   );
-  return { system, lines: sorted, unmapped, custom, thirdParty };
+  return { system, lines: sorted, unmapped, custom, thirdParty, folded: foldOf(merged, merging) };
 }
