@@ -67,16 +67,28 @@ export function tableLabel(table: TableTop): string {
   return table.name === numbered ? numbered : `${numbered} · ${table.name}`;
 }
 
-function onTable(sheet: PlanSheet, table: TableTop): ReadonlyArray<SheetPlacement> {
-  return sheet.placements.filter(
-    (placement) =>
-      drawableRings(placement.rings) &&
-      overlapArea(ringsBounds(placement.rings), table.surface) > 0,
-  );
+function standsOn(
+  placement: SheetPlacement,
+  table: TableTop,
+  tables: ReadonlyArray<TableTop>,
+): boolean {
+  if (!drawableRings(placement.rings)) return false;
+  const box = ringsBounds(placement.rings);
+  return placement.straddles === true
+    ? overlapArea(box, table.surface) > 0
+    : homeTable(box, tables)?.id === table.id;
 }
 
-function tableView(sheet: PlanSheet, table: TableTop): AreaView {
-  const placements = onTable(sheet, table);
+function onTable(
+  sheet: PlanSheet,
+  table: TableTop,
+  tables: ReadonlyArray<TableTop>,
+): ReadonlyArray<SheetPlacement> {
+  return sheet.placements.filter((placement) => standsOn(placement, table, tables));
+}
+
+function tableView(sheet: PlanSheet, table: TableTop, tables: ReadonlyArray<TableTop>): AreaView {
+  const placements = onTable(sheet, table, tables);
   const placed = placementsBox(placements);
   const numbers = new Set(placements.map((placement) => placement.number));
   return {
@@ -110,10 +122,10 @@ export function areaViews(sheet: PlanSheet, area: SheetArea): ReadonlyArray<Area
     case "tables":
       return tables.length === 0 ? [whole] : [tablesView(sheet)];
     case "each-table":
-      return tables.length === 0 ? [whole] : tables.map((table) => tableView(sheet, table));
+      return tables.length === 0 ? [whole] : tables.map((table) => tableView(sheet, table, tables));
     case "table": {
       const table = tables.find((candidate) => candidate.id === area.tableId);
-      if (table) return [tableView(sheet, table)];
+      if (table) return [tableView(sheet, table, tables)];
       return tables.length === 0 ? [whole] : [tablesView(sheet)];
     }
     default: {

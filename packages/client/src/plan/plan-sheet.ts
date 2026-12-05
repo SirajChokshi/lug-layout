@@ -11,6 +11,7 @@ export interface SheetPlacement {
   readonly segment: PlanRowSegment;
   readonly rings: ReadonlyArray<OutlineRing>;
   readonly flagged: boolean;
+  readonly straddles?: boolean;
 }
 
 export interface SheetObstacle {
