@@ -1,12 +1,18 @@
 import { inject, injectable } from "inversify";
+import { ImportCancelled } from "../import/import-cancelled.ts";
 import { PLACEABLE_CATALOG, THUMBNAIL_RENDERER } from "../tokens.ts";
 import type { IPlaceableCatalog } from "./placeable-catalog.ts";
 import type { ItemThumbnail } from "./thumbnail-scene.ts";
 import type { IThumbnailRenderer } from "./worker-thumbnails.ts";
 
+export interface PaletteThumbnailsView {
+  readonly urls: ReadonlyMap<string, string>;
+  readonly failed: ReadonlySet<string>;
+}
+
 export interface IPaletteThumbnails {
   subscribe(listener: () => void): () => void;
-  snapshot(): ReadonlyMap<string, string>;
+  snapshot(): PaletteThumbnailsView;
   request(itemId: string): void;
 }
 
@@ -53,7 +59,7 @@ class PointerQuiet {
 @injectable()
 export class PaletteThumbnails implements IPaletteThumbnails {
   private readonly listeners = new Set<() => void>();
-  private urls: ReadonlyMap<string, string> = new Map();
+  private view: PaletteThumbnailsView = { urls: new Map(), failed: new Set() };
   private readonly asked = new Set<string>();
   private readonly queue: Array<{ readonly itemId: string; readonly source: ItemThumbnail }> = [];
   private draining = false;
@@ -69,8 +75,8 @@ export class PaletteThumbnails implements IPaletteThumbnails {
     return () => this.listeners.delete(listener);
   }
 
-  snapshot(): ReadonlyMap<string, string> {
-    return this.urls;
+  snapshot(): PaletteThumbnailsView {
+    return this.view;
   }
 
   request(itemId: string): void {
@@ -91,8 +97,7 @@ export class PaletteThumbnails implements IPaletteThumbnails {
         await this.quiet.settled();
         const url = await this.drawn(next.itemId, next.source);
         if (url === null) continue;
-        this.urls = new Map(this.urls).set(next.itemId, url);
-        for (const listener of this.listeners) listener();
+        this.changed({ ...this.view, urls: new Map(this.view.urls).set(next.itemId, url) });
         await nextFrame();
       }
     } finally {
@@ -103,9 +108,15 @@ export class PaletteThumbnails implements IPaletteThumbnails {
   private async drawn(itemId: string, source: ItemThumbnail): Promise<string | null> {
     try {
       return await this.renderer.renderThumbnail(source);
-    } catch {
-      this.asked.delete(itemId);
+    } catch (error) {
+      if (error instanceof ImportCancelled) this.asked.delete(itemId);
+      else this.changed({ ...this.view, failed: new Set(this.view.failed).add(itemId) });
       return null;
     }
+  }
+
+  private changed(view: PaletteThumbnailsView): void {
+    this.view = view;
+    for (const listener of this.listeners) listener();
   }
 }

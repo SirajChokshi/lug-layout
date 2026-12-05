@@ -831,7 +831,7 @@ async function drawnThumbnail(item: string): Promise<RecordingThumbnailRenderer>
   container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
   const thumbnails = container.get(PALETTE_THUMBNAILS);
   thumbnails.request(item);
-  await vi.waitFor(() => expect(thumbnails.snapshot().get(item)).toBe("thumbnail-1"), {
+  await vi.waitFor(() => expect(thumbnails.snapshot().urls.get(item)).toBe("thumbnail-1"), {
     timeout: 60_000,
   });
   return renderer;
