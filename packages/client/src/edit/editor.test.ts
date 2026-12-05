@@ -764,7 +764,10 @@ async function startEditor(
   } as unknown as HTMLCanvasElement;
 
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  if (container.get(ENGINE_MODULE_SOURCES) === shippedEngine) await layoutModuleSettled(editor);
+  if (container.get(ENGINE_MODULE_SOURCES) === shippedEngine) {
+    await layoutModuleSettled(editor);
+    if (!(fetcher instanceof HeldText)) await container.get(HOLE_PINS).start();
+  }
   const frame = async (): Promise<void> => {
     const callback = scheduled;
     if (!callback) throw new Error("no frame is scheduled");
