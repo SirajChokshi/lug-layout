@@ -11,7 +11,6 @@ import {
   CONNECTOR_POSITION,
   CONNECTOR_WORDS,
   NO_TARGET,
-  type LatticePose,
   type LayoutKernel,
   type SnapAim,
 } from "@brr/domain";
@@ -47,6 +46,13 @@ export class HeldConnectors {
     readonly lattice: SnapLattice,
     readonly ends: ReadonlyArray<SnapEnd>,
   ) {}
+}
+
+export interface LatticeSpot {
+  x: number;
+  z: number;
+  yPlates: number;
+  rot: number;
 }
 
 export interface ConnectorAim {
@@ -98,7 +104,11 @@ export function candidatePose16(words: Int32Array, index: number): Pose16 | null
   return pose16(zeta16(studs), words[at + CANDIDATE_HEADING] ?? 0);
 }
 
-export function candidateLatticePose(words: Int32Array, index: number): LatticePose | null {
+export function writeCandidateLatticePose(
+  words: Int32Array,
+  index: number,
+  out: LatticeSpot,
+): boolean {
   const at = index * CANDIDATE_WORDS;
   const heading = words[at + CANDIDATE_HEADING] ?? 0;
   const height = words[at + CANDIDATE_HEIGHT] ?? 0;
@@ -110,19 +120,18 @@ export function candidateLatticePose(words: Int32Array, index: number): LatticeP
     x % SIXTEENTHS_PER_LDU !== 0 ||
     z % SIXTEENTHS_PER_LDU !== 0
   ) {
-    return null;
+    return false;
   }
   for (let k = 0; k < ZETA16_COEFFICIENT_COUNT; k++) {
     if (k !== LATTICE_X && k !== LATTICE_Z && (words[at + CANDIDATE_POSITION + k] ?? 0) !== 0) {
-      return null;
+      return false;
     }
   }
-  return {
-    x: x / SIXTEENTHS_PER_LDU,
-    z: z / SIXTEENTHS_PER_LDU,
-    yPlates: height / PLATE_SIXTEENTHS,
-    rot: ((ZETA16_ORDER - heading) / QUARTER_TURN_HEADINGS) % 4,
-  };
+  out.x = x / SIXTEENTHS_PER_LDU;
+  out.z = z / SIXTEENTHS_PER_LDU;
+  out.yPlates = height / PLATE_SIXTEENTHS;
+  out.rot = ((ZETA16_ORDER - heading) / QUARTER_TURN_HEADINGS) % 4;
+  return true;
 }
 
 export function sameCandidate(

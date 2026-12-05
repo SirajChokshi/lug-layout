@@ -887,6 +887,26 @@ it("reaches ready while the layout module's fetch never answers, shows the modul
   expect(editor.snapshot().status).toBe("ready");
 }, 120_000);
 
+it("says track snapping is off while a track piece is held, when the layout module fails to load", async () => {
+  const notAModule = Uint8Array.of(0, 0x61, 0x73, 0x6d, 0xff, 0xff, 0xff, 0xff);
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) =>
+    bound
+      .rebind(ENGINE_MODULE_SOURCES)
+      .toConstantValue({ layout: { bytes: notAModule }, compiler: null }),
+  );
+  await layoutModuleSettled(editor);
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:74747`);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  const { tone, detail } = toolHints(editor.snapshot());
+
+  expect({ layout: editor.snapshot().engine.layout.state, tone, detail }).toEqual({
+    layout: "failed",
+    tone: "caution",
+    detail: "Track snapping is off: the layout engine didn't load",
+  });
+}, 120_000);
+
 it("a failure after the editor is ready says it stopped and to reload, not that it couldn't start", async () => {
   const { editor, backend, frame } = await startEditor([PLACEABLE_SET]);
   expect(editor.snapshot().status).toBe("ready");
@@ -18738,7 +18758,15 @@ it("gives the track view after each kind of edit that a fresh editor gives on re
 }, 300_000);
 
 const FREE_SAMPLE: Ground = [0, -160 * STUD];
-const NEAR_MISS_LAY: Ground = [-3 * STUD, -158 * STUD];
+const NEAR_MISS_LAY: Ground = [3 * STUD, -159 * STUD];
+const AWAY_FROM_TRACK: Ground = [-200 * STUD, -200 * STUD];
+
+function turnedRoundAway(editor: IEditor, backend: AimedBackend): void {
+  backend.aim(...AWAY_FROM_TRACK);
+  editor.pointerMove(0, 0);
+  editor.rotate(0);
+  editor.rotate(0);
+}
 const END_OFFSET_LDU = 5 * STUD;
 
 function heldSamples(editor: IEditor): ReadonlyArray<Ground> {
@@ -18776,11 +18804,13 @@ it("snaps a held switch, and counts the ends it misses, as a fresh editor does a
   const piece = `${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`;
   const edits: ReadonlyArray<readonly [string, () => void]> = [
     [
-      "lay beside the free sample",
+      "lay turned round with its toe just past the free sample's toe",
       () => {
+        turnedRoundAway(editor, backend);
         backend.aim(...NEAR_MISS_LAY);
         editor.pointerMove(0, 0);
         editor.click(0, 0, 0);
+        turnedRoundAway(editor, backend);
       },
     ],
     ["undo the lay", () => editor.undo(0)],
@@ -18789,20 +18819,20 @@ it("snaps a held switch, and counts the ends it misses, as a fresh editor does a
     ["redo the carrier", () => editor.redo(0)],
     ["redo the switch", () => editor.redo(0)],
   ];
-  const atFree: Array<ReturnType<typeof hoveredHeld>[number] | undefined> = [];
+  const missesAtFree: number[] = [];
   for (const [edit, made] of edits) {
     editor.chooseItem(piece);
     hoveredHeld(editor, backend, samples.toReversed());
     made();
     expect(editor.snapshot().activeItem, `${edit}`).toBe(piece);
     const after = hoveredHeld(editor, backend, samples);
-    atFree.push(after[0]);
+    missesAtFree.push(after[0]?.misses ?? -1);
     const fresh = await reopenedFresh(editor);
     fresh.editor.chooseItem(piece);
     expect(after, `${edit}`).toEqual(hoveredHeld(fresh.editor, fresh.backend, samples));
   }
 
-  expect(atFree[0]).not.toEqual(atFree[1]);
+  expect(missesAtFree[0]).toBeGreaterThan(missesAtFree[1] ?? 0);
 }, 300_000);
 
 it("publishes nothing for a pointer move that stays on the same stud, and the new hover for one that leaves it", async () => {

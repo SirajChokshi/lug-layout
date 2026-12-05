@@ -233,9 +233,10 @@ import {
 } from "../connect/model-track-ends.ts";
 import {
   HeldConnectors,
-  candidateLatticePose,
+  writeCandidateLatticePose,
   type ConnectorAim,
   type IConnectorSnap,
+  type LatticeSpot,
 } from "../connect/connector-snap.ts";
 import { partBoxes } from "../connect/part-boxes.ts";
 import { FRAME_OFFSET_INTS, FrameSnap } from "../connect/frame-snap.ts";
@@ -2420,6 +2421,8 @@ export class Editor implements IEditor, IEditedWorld {
     targetPlacement: NO_TARGET,
     target: NO_TARGET,
   };
+  private readonly carriedSpot: LatticeSpot = { x: 0, z: 0, yPlates: 0, rot: 0 };
+  private carriedJoin: LatticePose | null = null;
   private notRunningAt = -1;
   private readonly frameVariants = new FrameVariants({
     build: (source, offset) => this.session.addFrameVariant(source, offset),
@@ -5327,11 +5330,28 @@ export class Editor implements IEditor, IEditedWorld {
     aim.behindLdu = END_PICK_FLOOR_LDU;
     const count = this.connectorSnap.aim(drawing, this.carriedConnectorsOf(carried), aim);
     const words = this.connectorSnap.candidates();
+    const spot = this.carriedSpot;
     for (let i = 0; i < count; i++) {
-      const pose = candidateLatticePose(words, i);
-      if (pose && this.trackJoinAccepted(placeable, connected, pose, kept)) return pose;
+      if (!writeCandidateLatticePose(words, i, spot)) continue;
+      if (this.trackJoinAccepted(placeable, connected, spot, kept)) return this.carriedJoinAt(spot);
     }
     return null;
+  }
+
+  private carriedJoinAt(spot: LatticeSpot): LatticePose {
+    const kept = this.carriedJoin;
+    if (
+      kept &&
+      kept.x === spot.x &&
+      kept.z === spot.z &&
+      kept.yPlates === spot.yPlates &&
+      kept.rot === spot.rot
+    ) {
+      return kept;
+    }
+    const pose = { x: spot.x, z: spot.z, yPlates: spot.yPlates, rot: spot.rot };
+    this.carriedJoin = pose;
+    return pose;
   }
 
   private carriedConnectorsOf(carried: ModelTrackEnds): HeldConnectors {
