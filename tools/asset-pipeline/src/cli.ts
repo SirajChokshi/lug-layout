@@ -211,6 +211,7 @@ const TEST_DATA_DIRECTORIES = [
   join("packages", "test-fixtures", "ldconfig"),
   join("packages", "test-fixtures", "mils"),
   PINNED_USER_FILES,
+  join("packages", "test-fixtures", "user-models"),
 ];
 const verifiedFactsRoot = join(repoRoot, "docs", "verified-facts");
 const bundleRoot = join(toolRoot, "dist", "bundle");

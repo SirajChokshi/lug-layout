@@ -138,7 +138,9 @@ import {
   GHOST_HIT_RENDER_ORDER,
   GHOST_OUTLINE_RENDER_ORDER,
   ISSUE_RENDER_ORDER,
+  PART_RENDER_ORDER,
   PLAN_TABLE_TOP_RENDER_ORDER,
+  PLAN_VEHICLE_RENDER_ORDER,
   ROOM_FLOOR_RENDER_ORDER,
   SELECTION_RENDER_ORDER,
   STAGE_EXTENT_RENDER_ORDER,
@@ -147,6 +149,7 @@ import { KeyOrderedChildren, opaqueSort, transparentSort } from "./tie-order.ts"
 import { TRACK_END_ARROW_LENGTH_LDU, TrackEndArrows } from "./track-end-arrows.ts";
 import { EdgeMarkers } from "./edge-markers.ts";
 import { BoxStrokes, type StrokeStyle } from "./box-strokes.ts";
+import { PlanSelection } from "./plan-selection.ts";
 import { CUE_SELECTION_HALO_SRGB, CUE_SELECTION_SRGB } from "../design-tokens.ts";
 import { GHOST_EDGE_SLOT, chunkEdgeSlot, vehicleEdgeSlot, writeEdgeId } from "./edge-ids.ts";
 import {
@@ -865,6 +868,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private uploadedStudBases = 0;
   private materials = new PlasticMaterials(false, 1, this.studLookups);
   private shellMaterials = new PlasticMaterials(false, 1, this.studLookups);
+  private vehicleMaterials = new PlasticMaterials(false, 1, this.studLookups);
+  private vehicleShellMaterials = new PlasticMaterials(false, 1, this.studLookups);
+  private vehiclesInPlan = false;
   private readonly ghostEmissive = (own: Node<"vec3">): Node<"vec3"> =>
     mix(
       own,
@@ -905,6 +911,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private ghostZ = 0;
   private selectionObjects: Anchored[] = [];
   private readonly selectionStrokes = new BoxStrokes(SELECTION_STROKE, SELECTION_RENDER_ORDER);
+  private readonly planSelection = new PlanSelection();
   private readonly ghostHit = new Mesh(
     new BoxGeometry(1, 1, 1),
     new MeshBasicNodeMaterial({
@@ -918,7 +925,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private ghostHitShown = false;
   private readonly ghostOutline = new LineSegments(
     new EdgesGeometry(new BoxGeometry(1, 1, 1)),
-    new LineBasicNodeMaterial({ color: GHOST_PRECISE_COLOR, depthTest: false }),
+    new LineBasicNodeMaterial({ color: GHOST_PRECISE_COLOR, depthTest: false, transparent: true }),
   );
   private readonly ghostBox = new Float64Array(BOUNDS_FLOATS);
   private ghostPrecise = false;
@@ -935,6 +942,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly issueMaterial = new LineBasicNodeMaterial({
     color: ISSUE_COLOR,
     depthTest: false,
+    transparent: true,
   });
   private readonly rayPoint = new Vector3();
   private readonly projected = new Vector3();
@@ -1017,6 +1025,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.look = config.look;
     this.materials = new PlasticMaterials(config.look.plastic, 1, this.studLookups);
     this.shellMaterials = new PlasticMaterials(config.look.plastic, 1, this.studLookups);
+    this.vehicleMaterials = new PlasticMaterials(config.look.plastic, 1, this.studLookups);
+    this.vehicleShellMaterials = new PlasticMaterials(config.look.plastic, 1, this.studLookups);
     const ghostTint = this.ghostMaterials.tint;
     this.ghostMaterials = new PlasticMaterials(
       config.look.plastic,
@@ -1037,18 +1047,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
         config.pixelRatio,
       );
     }
-    this.ghostHit.visible = false;
-    this.ghostHit.matrixAutoUpdate = false;
-    this.ghostHit.renderOrder = GHOST_HIT_RENDER_ORDER;
-    this.overlayRoot.add(
-      this.ghostHit,
-      this.edgeMarkers.group,
-      this.trackEndArrows.group,
-      this.guides.lines,
-      this.noteShapes.fills,
-      this.noteShapes.lines,
-    );
-    this.scene.add(this.plan.root);
+    this.stageOverlays();
     this.resize(config.canvas.clientWidth, config.canvas.clientHeight);
     return {
       requestedApi: config.api,
@@ -1069,7 +1068,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       const environment = skyEnvironment(renderer);
       this.scene.environment = environment;
       this.scene.environmentIntensity = ENVIRONMENT_INTENSITY;
-      for (const materials of [this.materials, this.shellMaterials, this.ghostMaterials]) {
+      for (const materials of [
+        this.materials,
+        this.shellMaterials,
+        this.vehicleMaterials,
+        this.vehicleShellMaterials,
+        this.ghostMaterials,
+      ]) {
         materials.setEnvironment(environment, ENVIRONMENT_INTENSITY);
       }
       this.scene.add(new HemisphereLight(FILL_SKY_COLOR, FILL_GROUND_COLOR, FILL_INTENSITY));
@@ -1430,6 +1435,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       needs,
       vehicleEdgeSlot(vehicle),
       replaced?.rowSpheres,
+      this.vehicleMaterials,
+      this.vehicleShellMaterials,
     );
     body.applyTier(TIER_NEAR);
     this.inheritHolds(body, replaced);
@@ -1439,6 +1446,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const record = new VehicleRecord(group, body);
     this.vehicles.set(vehicle, record);
     this.vehicleHolders.add(group, vehicle);
+    this.orderVehicle(record);
     this.placeVehicle(record);
   }
 
@@ -1700,6 +1708,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.selectionObjects = this.fitBoxes(this.selectionGroup, this.selectionObjects, boxes, () =>
       this.selectionStrokes.box(),
     );
+    this.planSelection.set(boxes);
   }
 
   setMarkers(markers: ReadonlyArray<EdgeMarker>): void {
@@ -2070,6 +2079,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     needs: ChunkNeeds,
     edgeSlot: number,
     replacedSpheres: RowSpheres | undefined,
+    materials: PlasticMaterials = this.materials,
+    shellMaterials: PlasticMaterials = this.shellMaterials,
   ): ChunkRecord {
     const group = new Group();
     group.matrixAutoUpdate = false;
@@ -2081,16 +2092,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       replaced: replacedSpheres,
       built: new RowSpheres(page, meshes.kind.length),
     };
-    this.addInstances(
-      group,
-      page,
-      meshes,
-      this.materials,
-      this.shellMaterials,
-      swaps,
-      shadowCasters,
-      reuse,
-    );
+    this.addInstances(group, page, meshes, materials, shellMaterials, swaps, shadowCasters, reuse);
     const meshCount = group.children.length;
     if (!swaps) writeNearEdgeIds(group, meshes, edgeSlot);
     if (shadowCasters) group.add(shadowCasters);
@@ -2592,6 +2594,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       ghost.updateMatrixWorld(true);
     }
     for (const anchored of this.selectionObjects) this.positionAnchored(anchored);
+    this.planSelection.rebase(this.renderOriginX, this.renderOriginZ);
     this.positionAnchored(this.ghostHitAnchor);
     for (const record of this.vehicles.values()) this.placeVehicle(record);
     this.edgeMarkers.place(this.renderOriginX, this.renderOriginZ);
@@ -2860,21 +2863,59 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private draw(renderer: WebGPURenderer): void {
     this.showFarModels();
-    const flat = this.camera === this.orthographic;
-    this.chunkHolders.show(!flat);
-    this.farModelHolders.show(!flat);
-    this.edgeMarkers.group.visible = !flat;
-    this.plan.root.visible = flat;
-    if (flat) {
-      this.measurePlanStudPitch();
-      this.plan.prepare(this.view[VIEW_PLAN_STUD_PITCH] ?? 0, this.orthoLduPerPx());
-    }
-    this.showGhostBody(!flat || !this.plan.drawsHeld());
+    this.showLayersFor(this.camera === this.orthographic);
     renderer.info.reset();
     const lookPipeline = this.camera === this.perspective ? this.pipeline : undefined;
     this.noteShapes.showFills(lookPipeline === undefined);
     if (lookPipeline) lookPipeline.render();
     else renderer.render(this.scene, this.camera);
+  }
+
+  private stageOverlays(): void {
+    this.ghostHit.visible = false;
+    this.ghostHit.matrixAutoUpdate = false;
+    this.ghostHit.renderOrder = GHOST_HIT_RENDER_ORDER;
+    this.overlayRoot.add(
+      this.ghostHit,
+      this.edgeMarkers.group,
+      this.planSelection.group,
+      this.trackEndArrows.group,
+      this.guides.lines,
+      this.noteShapes.fills,
+      this.noteShapes.lines,
+    );
+    this.scene.add(this.plan.root);
+  }
+
+  private showLayersFor(flat: boolean): void {
+    this.chunkHolders.show(!flat);
+    this.farModelHolders.show(!flat);
+    this.edgeMarkers.group.visible = !flat;
+    this.selectionGroup.visible = !flat;
+    this.planSelection.show(flat);
+    this.plan.root.visible = flat;
+    if (flat) this.planSelection.setScale(this.orthoLduPerPx());
+    if (flat) {
+      this.measurePlanStudPitch();
+      this.plan.prepare(this.view[VIEW_PLAN_STUD_PITCH] ?? 0, this.orthoLduPerPx());
+    }
+    this.showGhostBody(!flat || !this.plan.drawsHeld());
+    this.showVehiclesFor(flat);
+  }
+
+  private showVehiclesFor(flat: boolean): void {
+    if (flat === this.vehiclesInPlan) return;
+    this.vehiclesInPlan = flat;
+    this.vehicleMaterials.drawInTransparentPass(flat);
+    this.vehicleShellMaterials.drawInTransparentPass(flat);
+    for (const record of this.vehicles.values()) this.orderVehicle(record);
+  }
+
+  private orderVehicle(record: VehicleRecord): void {
+    const order = this.vehiclesInPlan ? PLAN_VEHICLE_RENDER_ORDER : PART_RENDER_ORDER;
+    record.group.traverse((object) => {
+      if (object instanceof Mesh) object.renderOrder = order;
+    });
   }
 
   needsFrame(): boolean {
