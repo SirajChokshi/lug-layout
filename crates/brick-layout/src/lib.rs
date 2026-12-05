@@ -1,16 +1,24 @@
 pub mod axis;
+pub mod connector;
 pub mod exact_pose;
 pub mod ids;
+pub mod layout;
+pub mod mating;
 pub mod orientation;
 pub mod plugin;
 pub mod pose;
+pub mod snap;
 pub mod turn;
 pub mod units;
 
 pub use axis::Axis;
+pub use connector::{Connector, ConnectorKind, Turns};
 pub use exact_pose::Pose;
 pub use ids::{PartKey, PlacementId};
+pub use layout::{HoldError, LatticeId, Layout, LayoutError};
+pub use mating::{MatingError, MatingRule, PoseLattice, QuarterTurnLattice};
 pub use orientation::Orientation;
 pub use plugin::{LayoutPlugin, LayoutPlugins, PluginLoadError, PluginRefusal};
 pub use pose::LatticePose;
+pub use snap::{Candidate, PlaceError, SnapQuery, CANDIDATES};
 pub use turn::QuarterTurn;
