@@ -7,6 +7,11 @@ const HEIGHT_PX = 720;
 const SETTLED_MS = 5_000;
 const LDU_TOLERANCE_DIGITS = 6;
 const SLOW_FRAME_MS = 1_000;
+const FRAME_MS = 16;
+const MAX_SETTLING_FRAMES = 1_000;
+const FOLLOW_START_MS = SETTLED_MS * 10;
+const FOLLOW_TICKS = 30;
+const FOLLOW_STEP_LDU = 8;
 
 function settledCamera(mode: ViewMode): ViewCamera {
   const camera = new ViewCamera(CAMERA_FOV_DEGREES);
@@ -30,6 +35,26 @@ function ground(camera: ViewCamera, ndcX: number, ndcY: number): readonly [numbe
 function unit(x: number, z: number): ReadonlyArray<number> {
   const length = Math.hypot(x, z);
   return [x / length, z / length];
+}
+
+function stepsUntilGlideSettled(camera: ViewCamera, startMs: number) {
+  const view = (): string => JSON.stringify(camera.savedView());
+  const start = view();
+  let ms = startMs;
+  let frames = 0;
+  while (!camera.glideSettled() && frames < MAX_SETTLING_FRAMES) {
+    ms += FRAME_MS;
+    camera.step(ms);
+    frames++;
+  }
+  const settled = view();
+  camera.step(ms + SETTLED_MS);
+  return {
+    severalFrames: frames > 1,
+    moved: settled !== start,
+    glideSettled: camera.glideSettled(),
+    stillAfterSettling: view() === settled,
+  };
 }
 
 function ray(camera: ViewCamera, ndcX: number, ndcY: number): ReadonlyArray<number> {
@@ -87,6 +112,71 @@ describe.each<ViewMode>(["orbit", "plan"])("in the %s view", (mode) => {
       }
     },
   );
+
+  it("is glide-settled except from the start of a wheel glide or a framing tween until its last move, tells its listener the moment each starts, and the view holds once it is glide-settled again", () => {
+    const camera = settledCamera(mode);
+    let starts = 0;
+    camera.onGlideStart(() => {
+      starts++;
+    });
+    const idle = camera.glideSettled();
+    camera.glideZoomAt(0.62, -0.35, 1.3);
+    const glide = {
+      gliding: !camera.glideSettled(),
+      told: starts,
+      ...stepsUntilGlideSettled(camera, SETTLED_MS),
+    };
+    camera.frame({ minX: 1_280, minY: 0, minZ: -6_400, maxX: 9_600, maxY: 480, maxZ: -2_560 });
+    const tween = {
+      gliding: !camera.glideSettled(),
+      told: starts,
+      ...stepsUntilGlideSettled(camera, SETTLED_MS * 4),
+    };
+
+    const movedUntilSettled = {
+      gliding: true,
+      severalFrames: true,
+      moved: true,
+      glideSettled: true,
+      stillAfterSettling: true,
+    };
+    expect({ idle, glide, tween, told: starts }).toEqual({
+      idle: true,
+      glide: { ...movedUntilSettled, told: 1 },
+      tween: { ...movedUntilSettled, told: 2 },
+      told: 2,
+    });
+  });
+
+  it("counts no follow tick as a glide: once a glide has landed, the target follows the train every frame while the camera stays glide-settled and its listener hears nothing more", () => {
+    const camera = settledCamera(mode);
+    let starts = 0;
+    camera.onGlideStart(() => {
+      starts++;
+    });
+    camera.glideZoomAt(0.62, -0.35, 1.3);
+    stepsUntilGlideSettled(camera, SETTLED_MS);
+    const landed = camera.savedView();
+    const glideSettledEachTick: boolean[] = [];
+    for (let tick = 1; tick <= FOLLOW_TICKS; tick++) {
+      camera.follow(landed.targetX + tick * FOLLOW_STEP_LDU, landed.targetZ);
+      camera.step(FOLLOW_START_MS + tick * FRAME_MS);
+      glideSettledEachTick.push(camera.glideSettled());
+    }
+    const followed = camera.savedView();
+
+    expect({
+      glideSettledEachTick,
+      targetMoved: followed.targetX !== landed.targetX,
+      distanceHeld: followed.distance === landed.distance,
+      told: starts,
+    }).toEqual({
+      glideSettledEachTick: Array.from({ length: FOLLOW_TICKS }, () => true),
+      targetMoved: true,
+      distanceHeld: true,
+      told: 1,
+    });
+  });
 
   it("a wheel glide has landed by its second frame when each frame takes a second", () => {
     const cursor = [0.62, -0.35] as const;
