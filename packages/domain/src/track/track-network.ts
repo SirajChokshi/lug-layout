@@ -566,9 +566,9 @@ export class TrackNetwork implements TrackNetworkIndex {
   }
 
   private slotOf(owner: number, piece: number, end: number): number {
-    const record = this.members.get(owner)?.get(piece);
-    if (record === undefined || end < 0 || end >= (this.memberSlots[record] ?? 0)) return NONE;
-    return this.memberSlots[record + MEMBER_HEADER + end] ?? NONE;
+    const entry = this.members.get(owner | 0)?.get(piece);
+    if (!entry?.linked || end < 0 || end >= (this.memberSlots[entry.record] ?? 0)) return NONE;
+    return this.memberSlots[entry.record + MEMBER_HEADER + end] ?? NONE;
   }
 
   private joinable(e: number, pose: LatticePose, except: number): number {
