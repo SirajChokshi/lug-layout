@@ -220,7 +220,7 @@ impl World {
         };
         scratch.clear();
         let mut counted = 0u32;
-        for bridge in plugins.iter().filter_map(|plugin| plugin.bridge()) {
+        for bridge in plugins.iter().filter_map(|(_, plugin)| plugin.bridge()) {
             match bridge.count(&view, near, probes) {
                 Some(count) => counted = counted.saturating_add(count),
                 None => bridge.propose(&view, near, scratch, probes),
@@ -246,7 +246,7 @@ impl World {
             collide: &Unchecked,
             support: &Unchecked,
         };
-        for plugin in plugins.iter() {
+        for (_, plugin) in plugins.iter() {
             if let Some(bridge) = plugin.bridge() {
                 bridge.propose(&view, near, out, probes);
             }

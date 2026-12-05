@@ -25,7 +25,7 @@ brick-math = { path = "crates/brick-math" }
 brick-plugin = { path = "crates/brick-plugin" }
 brick-tablegen = { path = "crates/brick-tablegen" }
 brick-layout = { path = "crates/brick-layout" }
-brick-track = { path = "crates/brick-track" }
+brick-track = { path = "crates/brick-track", default-features = false }
 lug-engine = { path = "crates/lug-engine" }
 miniz_oxide = "0.9.1"
 libm = "0.2.16"

@@ -47,8 +47,8 @@ export function layoutExportsOf(instance: WebAssembly.Instance): LayoutExports {
     brr_layout_out: take("brr_layout_out"),
     brr_layout_part_load: take("brr_layout_part_load"),
     brr_layout_part_unload: take("brr_layout_part_unload"),
-    brr_layout_place: take("brr_layout_place"),
-    brr_layout_unplace: take("brr_layout_unplace"),
+    brr_layout_place_part: take("brr_layout_place_part"),
+    brr_layout_unplace_part: take("brr_layout_unplace_part"),
     brr_layout_propose: take("brr_layout_propose"),
     brr_layout_propose_held: take("brr_layout_propose_held"),
     brr_layout_count_held: take("brr_layout_count_held"),
@@ -77,6 +77,15 @@ export function layoutExportsOf(instance: WebAssembly.Instance): LayoutExports {
     brr_layout_network_open_ends: take("brr_layout_network_open_ends"),
     brr_layout_network_joins: take("brr_layout_network_joins"),
     brr_layout_network_members: take("brr_layout_network_members"),
+    brr_layout_kind: take("brr_layout_kind"),
+    brr_layout_lattice: take("brr_layout_lattice"),
+    brr_layout_place: take("brr_layout_place"),
+    brr_layout_unplace: take("brr_layout_unplace"),
+    brr_layout_clear: take("brr_layout_clear"),
+    brr_layout_hold: take("brr_layout_hold"),
+    brr_layout_release: take("brr_layout_release"),
+    brr_layout_snap: take("brr_layout_snap"),
+    brr_layout_candidates: take("brr_layout_candidates"),
   };
   return exports;
 }
