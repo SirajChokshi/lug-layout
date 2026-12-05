@@ -12,6 +12,7 @@ import {
   type World,
 } from "@brr/domain";
 import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
+import { ImportCancelled } from "../import/import-cancelled.ts";
 import { CAMERA_FOV_DEGREES } from "@brr/render";
 import { decode, issueText, type Decoded, type Issue } from "@brr/schema/decode";
 import {
@@ -332,19 +333,41 @@ export type ModelFileOutcome =
       readonly joined?: boolean;
       readonly skips?: Promise<ImportSkips>;
     }
-  | { readonly kind: "refused"; readonly reason: string; readonly skips?: ImportSkips };
+  | {
+      readonly kind: "refused";
+      readonly reason: string;
+      readonly retry?: ImportRetry;
+      readonly skips?: ImportSkips;
+    };
+
+export type ImportRetry = "network" | "cancelled";
+
+function importRetry(error: unknown): { readonly retry?: ImportRetry } {
+  if (error instanceof ImportCancelled) return { retry: "cancelled" };
+  return error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved
+    ? { retry: "network" }
+    : {};
+}
 
 function partLibraryFailed(error: unknown): error is PartLibraryUnanswered | PartLibraryUnserved {
   return error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved;
 }
 
 export function modelImportFailure(error: unknown): string {
+  if (error instanceof ImportCancelled) return "you cancelled the import";
+  if (error instanceof PartLibraryUnserved && error.busy) {
+    return `${error.message}. Try again in a minute`;
+  }
   return partLibraryFailed(error) ? `${error.message}. Try again` : errorText(error);
 }
 
+function retryText(error: unknown): string {
+  if (error instanceof PartLibraryUnserved && error.busy) return " Try again in a minute.";
+  return partLibraryFailed(error) ? " Try again." : "";
+}
+
 export function modelImportFailureSentence(file: string, error: unknown): string {
-  const retry = partLibraryFailed(error) ? " Try again." : "";
-  return `Couldn't import ${file}: ${errorText(error)}.${retry}`;
+  return `Couldn't import ${file}: ${errorText(error)}.${retryText(error)}`;
 }
 
 const FILE_ACTIONS = {
@@ -2126,7 +2149,7 @@ export class WorldSession implements IWorldSession {
           outcome = await this.addModelBytes(input, notice, failureKey);
         } catch (error) {
           if (notice === "quiet") throw error;
-          outcome = { kind: "refused", reason: modelImportFailure(error) };
+          outcome = { kind: "refused", reason: modelImportFailure(error), ...importRetry(error) };
         }
       },
       true,

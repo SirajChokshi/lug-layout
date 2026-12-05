@@ -76,7 +76,8 @@ export class LdrawMirror {
       return undefined;
     }
     if (!response.ok) {
-      throw new PartLibraryUnserved(path, new Error(`GET ${url} failed with ${response.status}`));
+      const failure = new Error(`GET ${url} failed with ${response.status}`);
+      throw new PartLibraryUnserved(path, failure, response.status);
     }
     const text = await response.text();
     this.found++;

@@ -7915,6 +7915,8 @@ function refusedBake(fileName: string): ImportResult {
 }
 
 class RefusingModelImporter implements IModelImporter {
+  cancelImports(): void {}
+
   async warmCompiler(): Promise<void> {}
 
   constructor(private readonly refused: (fileName: string) => ImportResult) {}
@@ -8208,6 +8210,121 @@ it("reports a builder's import the parts mirror fails, as on HTTP 500, as refuse
       detail: expect.stringMatching(UNSERVED_TRY_AGAIN),
     },
   });
+}, 120_000);
+
+const TOO_MANY_REQUESTS = 429;
+const SIGNAL_BOX = "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n";
+
+it("says the part library is busy when it answers too many requests, names the part instead of its URL, and offers Try again, which imports the same file once the library answers", async () => {
+  let busy = true;
+  const mirror: FetchFunction = async (url) =>
+    busy && url.endsWith("/3001.dat")
+      ? new Response(null, { status: TOO_MANY_REQUESTS })
+      : pinnedMirror(url);
+  const { editor, container } = await startImportingEditor(undefined, [], mirror);
+  const outcomes = container.get(OUTCOMES);
+
+  await (
+    await editor.importModelFiles([pickedFile("my-signal-box.ldr", SIGNAL_BOX)])
+  ).reported;
+  const whileBusy = { said: saidLast(outcomes), retry: editor.snapshot().importRetry };
+  busy = false;
+  const retried = await editor.retryImport();
+  await retried.reported;
+
+  expect(whileBusy).toEqual({
+    said: {
+      status: "refused",
+      headline: "Import my-signal-box.ldr",
+      detail: "the part library is busy and didn't send 3001.dat. Try again in a minute",
+    },
+    retry: ["my-signal-box.ldr"],
+  });
+  expect({
+    offered: retried.offered,
+    said: saidLast(outcomes),
+    retry: editor.snapshot().importRetry,
+  }).toEqual({
+    offered: 1,
+    said: { status: "applied", headline: "my-signal-box.ldr added", detail: null },
+    retry: null,
+  });
+}, 120_000);
+
+it("cancels an import the part library never answers, with the rest of the files picked with it, and Try again imports them all once it answers", async () => {
+  let reachable = false;
+  const mirror: FetchFunction = async (url) => {
+    if (!reachable && url.endsWith("/3001.dat")) await new Promise<never>(() => undefined);
+    return pinnedMirror(url);
+  };
+  const { editor, container } = await startImportingEditor(undefined, [], mirror);
+  const outcomes = container.get(OUTCOMES);
+
+  const importing = editor.importModelFiles([
+    pickedFile("my-signal-box.ldr", SIGNAL_BOX),
+    pickedFile("my-wall.ldr", "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n"),
+  ]);
+  await vi.waitFor(() => expect(editor.snapshot().modelImport?.status).toBe("importing"));
+  const cancelled = editor.cancelImport();
+  await (
+    await importing
+  ).reported;
+  const afterCancel = {
+    said: saidLast(outcomes),
+    modelImport: editor.snapshot().modelImport,
+    retry: editor.snapshot().importRetry,
+  };
+  reachable = true;
+  const retried = await editor.retryImport();
+  await retried.reported;
+
+  expect({ cancelled, afterCancel }).toEqual({
+    cancelled: true,
+    afterCancel: {
+      said: {
+        status: "no-change",
+        headline: "Import 2 files",
+        detail:
+          "my-signal-box.ldr: you cancelled its import; my-wall.ldr: you cancelled its import",
+      },
+      modelImport: null,
+      retry: ["my-signal-box.ldr", "my-wall.ldr"],
+    },
+  });
+  expect({ offered: retried.offered, said: saidLast(outcomes)?.headline }).toEqual({
+    offered: 2,
+    said: "Imported 2 models",
+  });
+}, 120_000);
+
+const signalBoxStalls: FetchFunction = async (url) => {
+  if (url.endsWith("/3001.dat")) await new Promise<never>(() => undefined);
+  return pinnedMirror(url);
+};
+
+it("cancels every import running or waiting when Cancel is pressed: the second of two parts picked while the first stalls, and a file dropped meanwhile, never import", async () => {
+  const { editor } = await startImportingEditor(undefined, [], signalBoxStalls);
+
+  const picked = editor.importModelFiles([
+    pickedFile("my-signal-box.ldr", SIGNAL_BOX),
+    pickedFile("my-wall.ldr", "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n"),
+  ]);
+  await vi.waitFor(() => expect(editor.snapshot().modelImport?.status).toBe("importing"));
+  const dropped = editor.importModelFiles([
+    pickedFile("my-gate.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n"),
+  ]);
+  const cancelled = editor.cancelImport();
+  const batches = await Promise.all([picked, dropped]);
+  await Promise.all(batches.map((batch) => batch.reported));
+
+  expect({
+    cancelled,
+    offered: batches.map((batch) => batch.offered),
+    imported: editor
+      .snapshot()
+      .catalog.filter((item) => item.label.startsWith("my-"))
+      .map((item) => item.label),
+  }).toEqual({ cancelled: true, offered: [0, 0], imported: [] });
 }, 120_000);
 
 it("refuses a builder's import, storing nothing, when the part library doesn't serve a part its listing has, says which, and imports the same file once it does, still skipping and reporting a part the library doesn't have", async () => {
@@ -8783,6 +8900,8 @@ const MY_STRAY_BRICK_FILE = "my-stray-brick.ldr";
 class FailingStudCheckImporter implements IModelImporter {
   constructor(private readonly inner: IModelImporter) {}
 
+  cancelImports(): void {}
+
   async warmCompiler(): Promise<void> {}
 
   async importText(
@@ -9203,6 +9322,8 @@ function placementOf(result: ImportResult): PlacedImport {
 }
 
 class CrashingImporter implements IModelImporter {
+  cancelImports(): void {}
+
   private hung = false;
   private placesFirst = false;
   private readonly crashed = Promise.withResolvers<void>();
@@ -9401,6 +9522,8 @@ function importedRecord(
 }
 
 class GatedModelImporter implements IModelImporter {
+  cancelImports(): void {}
+
   async warmCompiler(): Promise<void> {}
 
   private result: ImportResult | null = null;
@@ -10474,6 +10597,8 @@ it("keeps a click queued while the held item's tables load through another impor
 }, 120_000);
 
 class BakedRecordImporter implements IModelImporter {
+  cancelImports(): void {}
+
   async warmCompiler(): Promise<void> {}
 
   constructor(private readonly record: ModelRecord) {}
@@ -15748,6 +15873,8 @@ it("lists an import's own parts without records, with the import's reasons, whil
 }, 120_000);
 
 class ImporterBringing implements IModelImporter {
+  cancelImports(): void {}
+
   async warmCompiler(): Promise<void> {}
 
   constructor(
@@ -19861,6 +19988,8 @@ it("builds a raised 6-wide plastic run's piers from 1 x 2 courses, the block its
 }, 180_000);
 
 class StudsLandLaterImporter implements IModelImporter {
+  cancelImports(): void {}
+
   async warmCompiler(): Promise<void> {}
 
   private readonly gate = Promise.withResolvers<void>();

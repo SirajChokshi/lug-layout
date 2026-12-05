@@ -475,6 +475,7 @@ export {
   replaceOfferText,
   type INotices,
   type Notice,
+  type NoticeAction,
   type NoticeTone,
 } from "./edit/notices.ts";
 export { numberedText, type NumberedName } from "./edit/numbered-name.ts";
@@ -666,6 +667,6 @@ export type {
 export type { OmrModelView, OmrSetView } from "./catalog/omr-set-index.ts";
 export type { OmrSetSearchView } from "./catalog/omr-set-search.ts";
 export type { IOmrSetPlacer, OmrPlacementView } from "./catalog/omr-set-placer.ts";
-export type { IPaletteThumbnails } from "./catalog/palette-thumbnails.ts";
+export type { IPaletteThumbnails, PaletteThumbnailsView } from "./catalog/palette-thumbnails.ts";
 export type { IPalette } from "./catalog/palette.ts";
 export type { IPanelLayout, PanelId } from "./panels/panel-layout.ts";

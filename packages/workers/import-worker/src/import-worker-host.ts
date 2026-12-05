@@ -36,10 +36,11 @@ function failureOf(error: unknown): FailedReply {
     };
   }
   if (error instanceof PartLibraryUnserved) {
+    const status = error.status === null ? {} : { status: error.status };
     return {
       kind: "failed",
       message: error.message,
-      libraryFailure: { kind: "unserved", part: error.part },
+      libraryFailure: { kind: "unserved", part: error.part, ...status },
     };
   }
   return { kind: "failed", message: error instanceof Error ? error.message : String(error) };

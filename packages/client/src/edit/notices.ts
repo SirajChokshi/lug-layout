@@ -17,10 +17,16 @@ import { numberedText, type NumberedName } from "./numbered-name.ts";
 
 export type NoticeTone = "progress" | "note" | "warn" | "error";
 
+export interface NoticeAction {
+  readonly label: string;
+  run(): void;
+}
+
 export interface Notice {
   readonly id: number;
   readonly tone: NoticeTone;
   readonly text: string;
+  readonly action?: NoticeAction;
 }
 
 type NoticeSource = "model-import" | "outcome" | "catalog" | "frame";
@@ -167,10 +173,13 @@ export class NoticeService implements INotices {
   private toldOutcome = 0;
   private errorBeforeImport = false;
 
+  private readonly cancelImport: NoticeAction;
+
   constructor(
     @inject(EDITOR) editor: IEditor,
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
   ) {
+    this.cancelImport = { label: "Cancel", run: () => editor.cancelImport() };
     editor.subscribe(() => this.notice(editor.snapshot()));
     outcomes.subscribe(() => this.outcomeReported());
   }
@@ -224,13 +233,20 @@ export class NoticeService implements INotices {
         (this.modelImport?.status !== "importing" || this.modelImport.file !== modelImport.file);
       this.modelImport = modelImport;
       const progress = modelImport !== null && !settled(modelImport);
+      const cancellable = modelImport?.status === "importing";
       if (started) {
         this.errorBeforeImport = false;
         this.show("outcome", null);
       }
       this.show(
         "model-import",
-        progress ? { tone: "progress", text: modelImportText(modelImport) } : null,
+        progress
+          ? {
+              tone: "progress",
+              text: modelImportText(modelImport),
+              ...(cancellable ? { action: this.cancelImport } : {}),
+            }
+          : null,
       );
     }
     if (catalogError !== this.catalogError) {

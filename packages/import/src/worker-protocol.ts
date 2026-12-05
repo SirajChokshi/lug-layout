@@ -103,6 +103,7 @@ export type ImportWorkerResponse =
 export interface PartLibraryFailure {
   readonly kind: "unanswered" | "unserved";
   readonly part: string;
+  readonly status?: number;
 }
 
 export interface ImportWorkerPlaced {

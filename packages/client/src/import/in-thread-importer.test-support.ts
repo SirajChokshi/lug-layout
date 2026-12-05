@@ -22,6 +22,7 @@ import type { BundleLod } from "@brr/schema/bundle";
 import { execFile } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { ImportCancelled } from "./import-cancelled.ts";
 import type { IModelImporter } from "./worker-model-importer.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -170,9 +171,22 @@ export function servedConnectors(
 }
 
 export class InThreadModelImporter implements IModelImporter {
+  private readonly cancels = new Set<(reason: ImportCancelled) => void>();
+
   async warmCompiler(): Promise<void> {}
 
   private readonly listings = new Map<string, ILibraryListing>();
+
+  cancelImports(): void {
+    for (const cancel of this.cancels) cancel(new ImportCancelled());
+    this.cancels.clear();
+  }
+
+  private cancellable<T>(work: Promise<T>): Promise<T> {
+    const { promise: cancelled, reject } = Promise.withResolvers<never>();
+    this.cancels.add(reject);
+    return Promise.race([work, cancelled]).finally(() => this.cancels.delete(reject));
+  }
 
   constructor(
     private readonly loader: IPartBundleLoader,
@@ -194,10 +208,14 @@ export class InThreadModelImporter implements IModelImporter {
     return listing;
   }
 
-  async importText(
+  importText(fileName: string, text: string, lod: BundleLod = "standard"): Promise<ImportResult> {
+    return this.cancellable(this.importTextNow(fileName, text, lod));
+  }
+
+  private async importTextNow(
     fileName: string,
     text: string,
-    lod: BundleLod = "standard",
+    lod: BundleLod,
   ): Promise<ImportResult> {
     const context = await this.loader.importContext(lod);
     const engine = new ModelImportEngine(

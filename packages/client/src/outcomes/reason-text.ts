@@ -123,6 +123,10 @@ const PHRASES: Readonly<Record<ReasonCode, Phrase>> = {
   [REASON.worldFile]: ({ subjects }) =>
     `${subjects.length === 0 ? "it's" : `${namesOf(subjects)} is`} a world file: open it with World, Import .brr.zip`,
   [REASON.importRunning]: "an import is still running",
+  [REASON.importCancelled]: ({ subjects }) =>
+    subjects.length === 0
+      ? "you cancelled the import"
+      : `${namesOf(subjects)}: you cancelled ${subjects.length === 1 ? "its" : "their"} import`,
   [REASON.studioLineNotRead]: inFile(
     ({ subjects }) =>
       `${namesOf(subjects)} of the Studio file ${subjects.length === 1 ? "is a part line" : "are part lines"} without the fields a part line needs, so ${subjects.length === 1 ? "that part isn't" : "those parts aren't"} in the model`,

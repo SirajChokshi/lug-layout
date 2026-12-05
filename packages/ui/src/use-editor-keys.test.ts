@@ -48,6 +48,7 @@ function services() {
     hotbar: container.get(HOTBAR),
     outcomes: container.get(OUTCOMES),
     paletteDrag: container.get(PALETTE).drag,
+    thumbnails: container.get(PALETTE).thumbnails,
     panels: container.get(PANEL_LAYOUT),
     plans: container.get(PLAN_SERVICE),
   };
@@ -79,8 +80,18 @@ function StatsWithKeys({
 }: {
   readonly onShellCommand?: (id: ShellCommandId) => void;
 }) {
-  const { editor, camera, play, showcase, hotbar, outcomes, paletteDrag, panels, plans } =
-    services();
+  const {
+    editor,
+    camera,
+    play,
+    showcase,
+    hotbar,
+    outcomes,
+    paletteDrag,
+    thumbnails,
+    panels,
+    plans,
+  } = services();
   function Panel() {
     const snapshot = useEditorSnapshot(editor);
     useEditorKeys(editor, camera, {
@@ -104,7 +115,7 @@ function StatsWithKeys({
         paletteDrag,
         options: CANVAS_OPTIONS,
       }),
-      createElement(EditorHud, { editor, snapshot, panels, plans }),
+      createElement(EditorHud, { editor, snapshot, panels, plans, thumbnails }),
     );
   }
   return createElement(Panel);

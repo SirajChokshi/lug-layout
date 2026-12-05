@@ -29,6 +29,7 @@ import {
   IMPORT_BAKE_HELPERS,
   IMPORT_WORKER_FACTORY,
 } from "../tokens.ts";
+import { ImportCancelled } from "./import-cancelled.ts";
 
 export type ImportWorkerFactory = () => Worker;
 
@@ -40,7 +41,7 @@ function failureFrom({ message, libraryFailure }: FailedReply): Error {
     case "unanswered":
       return new PartLibraryUnanswered(libraryFailure.part);
     case "unserved":
-      return new PartLibraryUnserved(libraryFailure.part);
+      return new PartLibraryUnserved(libraryFailure.part, undefined, libraryFailure.status ?? null);
     default: {
       const unhandled: never = libraryFailure.kind;
       throw new Error(`unhandled part library failure ${String(unhandled)}`);
@@ -64,6 +65,7 @@ export interface IImportWorkerPool {
   studioSource(request: Omit<StudioSourceRequest, "kind">): Promise<StudioSource>;
   thumbnail(request: Omit<ThumbnailRequest, "kind">, transfer: Transferable[]): Promise<string>;
   warmCompiler(): void;
+  cancelImports(): void;
 }
 
 interface Primary {
@@ -78,9 +80,17 @@ interface Primary {
     | BakeHelperHandoff,
     ImportWorkerResponse | ImportWorkerPlaced
   >;
-  readonly crashed: Promise<never>;
+  readonly lost: Promise<never>;
+  lose(reason: Error): void;
   compilerKey: string | null;
 }
+
+type PrimaryRequest =
+  | ImportWorkerRequest
+  | RollingDiagnosticsRequest
+  | LayoutPartsRequest
+  | StudioSourceRequest
+  | ThumbnailRequest;
 
 interface Listening {
   readonly ticket: number;
@@ -106,6 +116,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
   private idleRelease: ReturnType<typeof setTimeout> | null = null;
   private nextTicket = 1;
   private listening: Listening | null = null;
+  private generation = 0;
   private compiler: Promise<PostedCompiler> | null = null;
 
   constructor(
@@ -120,9 +131,36 @@ export class ImportWorkerPool implements IImportWorkerPool {
     transfer: Transferable[],
     onPlaced?: PlacementListener,
   ): Promise<ImportResult> {
-    const result = this.queue.then(() => this.runAlone(request, transfer, onPlaced));
+    const generation = this.generation;
+    const result = this.queue.then(() =>
+      generation === this.generation
+        ? this.runAlone(request, transfer, onPlaced)
+        : Promise.reject(new ImportCancelled()),
+    );
     this.queue = result.catch(() => undefined);
     return result;
+  }
+
+  cancelImports(): void {
+    this.generation += 1;
+    const primary = this.primary;
+    if (primary === null || this.listening === null) return;
+    this.retire(primary, new ImportCancelled());
+  }
+
+  private retire(primary: Primary, reason: Error): void {
+    if (this.primary === primary) this.primary = null;
+    primary.worker.terminate();
+    this.releaseHelpers();
+    primary.lose(reason);
+  }
+
+  private ask(
+    primary: Primary,
+    request: PrimaryRequest,
+    transfer: Transferable[],
+  ): Promise<ImportWorkerResponse | ImportWorkerPlaced> {
+    return Promise.race([primary.endpoint.request(request, transfer), primary.lost]);
   }
 
   private async runAlone(
@@ -137,10 +175,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
     const ticket = this.nextTicket++;
     this.listening = { ticket, onPlaced };
     try {
-      const response = await Promise.race([
-        primary.endpoint.request({ ...request, kind: "import", ticket }, transfer),
-        primary.crashed,
-      ]);
+      const response = await this.ask(primary, { ...request, kind: "import", ticket }, transfer);
       switch (response.kind) {
         case "imported":
           if (response.model.report.bakeHelpersFailed > 0) this.releaseHelpers();
@@ -170,10 +205,11 @@ export class ImportWorkerPool implements IImportWorkerPool {
     partIds: ReadonlyArray<string>,
   ): Promise<RollingDiagnosticsRows> {
     const primary = this.primary ?? this.startPrimary();
-    const response = await Promise.race([
-      primary.endpoint.request({ kind: "rollingDiagnostics", libraryBake, partIds }, []),
-      primary.crashed,
-    ]);
+    const response = await this.ask(
+      primary,
+      { kind: "rollingDiagnostics", libraryBake, partIds },
+      [],
+    );
     switch (response.kind) {
       case "rollingDiagnostics":
         return response.rows;
@@ -196,10 +232,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
 
   async layoutParts(request: Omit<LayoutPartsRequest, "kind">): Promise<ReadonlyArray<LayoutPart>> {
     const { primary } = await this.withCompiler();
-    const response = await Promise.race([
-      primary.endpoint.request({ ...request, kind: "layoutParts" }, []),
-      primary.crashed,
-    ]);
+    const response = await this.ask(primary, { ...request, kind: "layoutParts" }, []);
     switch (response.kind) {
       case "layoutParts":
         return response.parts;
@@ -220,10 +253,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
 
   async studioSource(request: Omit<StudioSourceRequest, "kind">): Promise<StudioSource> {
     const { primary } = await this.withCompiler();
-    const response = await Promise.race([
-      primary.endpoint.request({ ...request, kind: "studioSource" }, []),
-      primary.crashed,
-    ]);
+    const response = await this.ask(primary, { ...request, kind: "studioSource" }, []);
     switch (response.kind) {
       case "studioSource":
         return response.source;
@@ -247,10 +277,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
     transfer: Transferable[],
   ): Promise<string> {
     const primary = this.primary ?? this.startPrimary();
-    const response = await Promise.race([
-      primary.endpoint.request({ ...request, kind: "thumbnail" }, transfer),
-      primary.crashed,
-    ]);
+    const response = await this.ask(primary, { ...request, kind: "thumbnail" }, transfer);
     switch (response.kind) {
       case "thumbnail":
         return response.url;
@@ -274,7 +301,9 @@ export class ImportWorkerPool implements IImportWorkerPool {
   }
 
   private async withCompiler(): Promise<{ primary: Primary; compiler: PostedCompiler }> {
+    const generation = this.generation;
     const compiler = await this.postedCompiler();
+    if (generation !== this.generation) throw new ImportCancelled();
     const primary = this.primary ?? this.startPrimary();
     if (primary.compilerKey !== compiler.key) {
       primary.endpoint.post({ kind: "useCompiler", ...compiler }, []);
@@ -311,22 +340,18 @@ export class ImportWorkerPool implements IImportWorkerPool {
 
   private startPrimary(): Primary {
     const worker = this.createWorker();
-    const crashed = new Promise<never>((_, reject) =>
-      worker.addEventListener("error", (event) => {
-        if (this.primary?.worker !== worker) return;
-        worker.terminate();
-        this.primary = null;
-        this.releaseHelpers();
-        reject(new Error(event.message));
-      }),
-    );
-    crashed.catch(() => undefined);
+    const { promise: lost, reject: lose } = Promise.withResolvers<never>();
+    lost.catch(() => undefined);
     const primary: Primary = {
       worker,
       endpoint: new RpcEndpoint(worker, IMPORT_PROTOCOL),
-      crashed,
+      lost,
+      lose,
       compilerKey: null,
     };
+    worker.addEventListener("error", (event) => {
+      if (this.primary === primary) this.retire(primary, new Error(event.message));
+    });
     primary.endpoint.listen((message) => this.placed(message));
     this.primary = primary;
     return primary;
