@@ -113,7 +113,13 @@
       "passThroughEnv": ["RUSTUP_HOME", "CARGO_HOME", "RUSTUP_TOOLCHAIN"]
     },
     "@brr/asset-pipeline#test": {
-      "dependsOn": ["^build", "@brr/asset-pipeline#build"]
+      "dependsOn": ["^build", "@brr/asset-pipeline#build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/test-fixtures/**",
+        "$TURBO_ROOT$/packages/import/test-data/**",
+        "$TURBO_ROOT$/apps/web/starters/**"
+      ]
     },
     "@brr/domain#test": {
       "dependsOn": ["^build", "@brr/asset-pipeline#build"]

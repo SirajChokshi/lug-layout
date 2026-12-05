@@ -401,7 +401,9 @@ export function EditorApp({
         paletteDrag={palette.drag}
         options={options}
         tablePress={snapshot.mode === "table" ? snapshot.tablePress : null}
-      />
+      >
+        <PlanScaleBar scaleBar={scaleBar} />
+      </EditorCanvas>
       <NoteTexts notes={notes} />
       <SceneLabels editor={editor} snapshot={snapshot} />
       <SwitchLevers play={play} />
@@ -415,15 +417,15 @@ export function EditorApp({
       <CanvasKey snapshot={snapshot} shellMode={mode} />
       <PlacementChip snapshot={snapshot} />
       <Toasts notices={notices} />
-      <div className="chrome">
-        <header className="menubar">
+      <header className="chrome">
+        <div className="menubar">
           <h1 className="brand">
             <Icon name="track" size={20} />
             Brick Railroad
           </h1>
           <ShellModeSwitch mode={mode} play={playSnapshot} onChoose={chooseMode} />
           <span className="menubar-title">{snapshot.world?.name}</span>
-        </header>
+        </div>
         <div className="toolstrip" onFocus={revealFocused}>
           {narrow && (
             <DrawerToggles open={shownDrawer} libraryShown={libraryShown} onToggle={toggleDrawer} />
@@ -444,7 +446,7 @@ export function EditorApp({
             onShowcaseCommand={runShowcase}
           />
         </div>
-      </div>
+      </header>
       <ShowcaseBar showcase={showcase} />
       <LibraryColumn
         panels={panels}
@@ -454,7 +456,6 @@ export function EditorApp({
         <PalettePanel editor={editor} snapshot={snapshot} palette={palette} />
         <KitLibrary editor={editor} snapshot={snapshot} />
       </LibraryColumn>
-      <PlanScaleBar scaleBar={scaleBar} />
       <SidePanel
         panels={panels}
         compact={layout !== "wide"}

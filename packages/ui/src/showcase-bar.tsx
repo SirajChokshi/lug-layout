@@ -65,31 +65,33 @@ export function ShowcaseBar({ showcase }: { readonly showcase: IShowcase }) {
   const { on, picture } = useShowcaseSnapshot(showcase);
   const status = pictureStatusText(picture);
   return (
-    <div className="showcase-bar" role="toolbar" aria-label="Showcase view" hidden={!on}>
-      {status !== null && (
-        <p className="showcase-status" role="status" data-picture={picture.kind}>
-          {status}
-        </p>
-      )}
-      <button
-        type="button"
-        data-action="save-picture"
-        disabled={picture.kind === "saving"}
-        title="Save this view as a PNG picture"
-        onClick={() => runShowcaseCommand(showcase, "save-picture")}
-      >
-        <Icon name="camera" />
-        Save picture
-      </button>
-      <button
-        type="button"
-        data-action="leave-showcase"
-        title="Back to the editor"
-        onClick={() => runShowcaseCommand(showcase, "leave-showcase")}
-      >
-        Leave
-        <FirstChord id="leave-showcase" />
-      </button>
-    </div>
+    <section aria-label="Showcase" hidden={!on}>
+      <div className="showcase-bar" role="toolbar" aria-label="Showcase view">
+        {status !== null && (
+          <p className="showcase-status" role="status" data-picture={picture.kind}>
+            {status}
+          </p>
+        )}
+        <button
+          type="button"
+          data-action="save-picture"
+          disabled={picture.kind === "saving"}
+          title="Save this view as a PNG picture"
+          onClick={() => runShowcaseCommand(showcase, "save-picture")}
+        >
+          <Icon name="camera" />
+          Save picture
+        </button>
+        <button
+          type="button"
+          data-action="leave-showcase"
+          title="Back to the editor"
+          onClick={() => runShowcaseCommand(showcase, "leave-showcase")}
+        >
+          Leave
+          <FirstChord id="leave-showcase" />
+        </button>
+      </div>
+    </section>
   );
 }
