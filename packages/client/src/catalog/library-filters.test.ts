@@ -9,70 +9,63 @@ import {
 const TAN = 19;
 const WHITE = 15;
 
-function perTabSearches(): LibraryFilters {
-  return LibraryFilters.DEFAULT.withScope("per-tab")
-    .withTab("baseplates")
-    .withQuery('"32 x 32"')
-    .withColor(TAN)
-    .withTab("track")
-    .withQuery("9v");
+function baseplateSearch(): LibraryFilters {
+  return LibraryFilters.DEFAULT.withTab("baseplates").withQuery('"32 x 32"').withColor(TAN);
 }
 
-describe("library filters", () => {
-  it("gives each tab its own search and colour when searching per tab, and one search for every tab otherwise", () => {
-    const perTab = perTabSearches();
-    expect(perTab.current()).toEqual({ query: "9v", color: null });
-    expect(perTab.filterOf("baseplates")).toEqual({ query: '"32 x 32"', color: TAN });
-    expect(perTab.filterOf("road")).toEqual(NO_FILTER);
-    expect(perTab.withTab("baseplates").current()).toEqual({ query: '"32 x 32"', color: TAN });
+const V1_RECORD = {
+  version: 1,
+  tab: "track",
+  shared: { query: "tan", color: WHITE },
+  tabs: { baseplates: { query: '"32 x 32"', color: TAN }, track: { query: "9v", color: null } },
+};
 
-    const shared = LibraryFilters.DEFAULT.withTab("baseplates").withQuery("tan").withColor(WHITE);
-    expect(shared.withTab("road").current()).toEqual({ query: "tan", color: WHITE });
-    expect(shared.withTab("road").withQuery("").filterOf("baseplates")).toEqual({
+describe("library filters", () => {
+  it("keeps one search and colour for every tab", () => {
+    const filters = LibraryFilters.DEFAULT.withTab("baseplates").withQuery("tan").withColor(WHITE);
+    expect(filters.withTab("road").current()).toEqual({ query: "tan", color: WHITE });
+    expect(filters.withTab("road").withQuery("").withTab("baseplates").current()).toEqual({
       query: "",
       color: WHITE,
     });
   });
 
-  it("keeps what the current tab shows when switching between one search and per-tab searches, and gives each tab its own search back", () => {
-    const shared = perTabSearches().withScope("shared");
-    expect(shared.current()).toEqual({ query: "9v", color: null });
-    expect(shared.withTab("baseplates").current()).toEqual({ query: "9v", color: null });
-
-    const again = shared.withTab("road").withQuery("crossroads").withScope("per-tab");
-    expect(again.current()).toEqual({ query: "crossroads", color: null });
-    expect(again.filterOf("baseplates")).toEqual({ query: '"32 x 32"', color: TAN });
-    expect(again.filterOf("track")).toEqual({ query: "9v", color: null });
-  });
-
-  it("marks only the tabs whose own search or colour narrows them", () => {
-    const filters = perTabSearches().withTab("road").withColor(WHITE).withColor(null);
-    const tabs = ["all", "track", "baseplates", "road"] as const;
-    expect(tabs.map((tab) => filters.filtered(tab))).toEqual([false, true, true, false]);
-  });
-
-  it("reads back what it saved, ignores tabs it doesn't know, and starts from the defaults on anything it can't trust", () => {
-    const saved = perTabSearches();
+  it("reads back what it saved, ignores a tab it doesn't know, and starts from the defaults on anything it can't trust", () => {
+    const saved = baseplateSearch();
     expect(readLibraryFilters(JSON.stringify(saved.toRecord()))).toEqual(saved);
 
-    const record = {
-      ...saved.toRecord(),
-      tab: "club",
-      tabs: { club: { query: "x", color: null } },
-    };
-    const unknownTabs = readLibraryFilters(JSON.stringify(record));
-    expect(unknownTabs.tab).toBe("all");
-    expect(unknownTabs.toRecord().tabs).toEqual({});
+    const unknownTab = readLibraryFilters(JSON.stringify({ ...saved.toRecord(), tab: "club" }));
+    expect(unknownTab.tab).toBe("all");
+    expect(unknownTab.current()).toEqual(saved.current());
 
     for (const raw of [
       null,
       "{not json",
-      JSON.stringify({ ...saved.toRecord(), version: 2 }),
-      JSON.stringify({ ...saved.toRecord(), scope: "everywhere" }),
-      JSON.stringify({ ...saved.toRecord(), shared: { query: "", color: 1.5 } }),
+      JSON.stringify({ ...saved.toRecord(), version: 3 }),
+      JSON.stringify({ ...saved.toRecord(), filter: { query: "", color: 1.5 } }),
+      JSON.stringify({ ...V1_RECORD, scope: "everywhere" }),
     ]) {
       expect(readLibraryFilters(raw)).toBe(LibraryFilters.DEFAULT);
     }
+  });
+
+  it("keeps the search the open tab showed from a record saved when each tab could search on its own", () => {
+    const perTab = readLibraryFilters(JSON.stringify({ ...V1_RECORD, scope: "per-tab" }));
+    expect({ tab: perTab.tab, ...perTab.current() }).toEqual({
+      tab: "track",
+      query: "9v",
+      color: null,
+    });
+    const shared = readLibraryFilters(JSON.stringify({ ...V1_RECORD, scope: "shared" }));
+    expect({ tab: shared.tab, ...shared.current() }).toEqual({
+      tab: "track",
+      query: "tan",
+      color: WHITE,
+    });
+    const unsearched = readLibraryFilters(
+      JSON.stringify({ ...V1_RECORD, scope: "per-tab", tab: "road" }),
+    );
+    expect(unsearched.current()).toEqual(NO_FILTER);
   });
 });
 
@@ -90,8 +83,8 @@ describe("library filter store", () => {
         setItem: (key: string, value: string) => stored.set(key, value),
       },
     });
-    new LocalStorageLibraryFilterStore().save(perTabSearches());
-    expect(new LocalStorageLibraryFilterStore().load()).toEqual(perTabSearches());
+    new LocalStorageLibraryFilterStore().save(baseplateSearch());
+    expect(new LocalStorageLibraryFilterStore().load()).toEqual(baseplateSearch());
   });
 
   it("starts from the defaults and keeps working when the browser blocks site data or refuses a save", () => {
@@ -111,6 +104,6 @@ describe("library filter store", () => {
         },
       },
     });
-    expect(() => new LocalStorageLibraryFilterStore().save(perTabSearches())).not.toThrow();
+    expect(() => new LocalStorageLibraryFilterStore().save(baseplateSearch())).not.toThrow();
   });
 });

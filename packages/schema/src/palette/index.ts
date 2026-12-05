@@ -25,11 +25,8 @@ export type PaletteMemoryV1 = v.InferOutput<typeof PaletteMemoryV1>;
 export const StoredPaletteMemory = v.variant("version", [PaletteMemory, PaletteMemoryV1]);
 export type StoredPaletteMemory = v.InferOutput<typeof StoredPaletteMemory>;
 
-export const LIBRARY_FILTERS_VERSION = 1;
-export const LIBRARY_FILTER_SCOPES = ["shared", "per-tab"] as const;
-
-export const LibraryFilterScope = v.picklist(LIBRARY_FILTER_SCOPES);
-export type LibraryFilterScope = v.InferOutput<typeof LibraryFilterScope>;
+export const LIBRARY_FILTERS_VERSION = 2;
+export const LEGACY_LIBRARY_FILTERS_VERSION = 1;
 
 export const LibraryFilter = v.strictObject({
   query: v.string(),
@@ -39,9 +36,24 @@ export type LibraryFilter = v.InferOutput<typeof LibraryFilter>;
 
 export const LibraryFilters = v.strictObject({
   version: v.literal(LIBRARY_FILTERS_VERSION),
-  scope: LibraryFilterScope,
   tab: v.string(),
-  shared: LibraryFilter,
-  tabs: v.record(v.string(), LibraryFilter),
+  filter: LibraryFilter,
 });
 export type LibraryFilters = v.InferOutput<typeof LibraryFilters>;
+
+export const LibraryFiltersV1 = v.pipe(
+  v.strictObject({
+    version: v.literal(LEGACY_LIBRARY_FILTERS_VERSION),
+    scope: v.picklist(["shared", "per-tab"]),
+    tab: v.string(),
+    shared: LibraryFilter,
+    tabs: v.record(v.string(), LibraryFilter),
+  }),
+  v.description(
+    "library filters from when each tab could keep its own search; the search the open tab showed is the one kept",
+  ),
+);
+export type LibraryFiltersV1 = v.InferOutput<typeof LibraryFiltersV1>;
+
+export const StoredLibraryFilters = v.variant("version", [LibraryFilters, LibraryFiltersV1]);
+export type StoredLibraryFilters = v.InferOutput<typeof StoredLibraryFilters>;
