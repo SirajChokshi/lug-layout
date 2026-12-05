@@ -1,14 +1,9 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
-import { STUD_LDU } from "@brr/math";
+import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import type { LatticePose } from "@brr/domain";
+import { STUD_LDU } from "@brr/math";
 import { Container } from "inversify";
-import {
-  GCProfiler,
-  getHeapSpaceStatistics,
-  type GCProfilerResult,
-  type HeapSpaceStatistics,
-} from "node:v8";
-import { expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { fixtureBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import { CONNECTOR_TABLES, PLACEABLE_CATALOG, PLACEMENT_SEARCH } from "../tokens.ts";
@@ -18,18 +13,14 @@ import { FrozenVolumes } from "./placeable-volumes.ts";
 import { placementChoice, type IPlacementSearch } from "./placement-search.ts";
 import { StudSolids } from "./stud-solids.ts";
 
-const NO_INLINING: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
-const COUNTED_SPACES: ReadonlySet<string> = new Set([
-  "new_space",
-  "new_large_object_space",
-  "old_space",
-  "large_object_space",
-]);
-const WARMUP_CALLS = 20_000;
 const WINDOW_CALLS = 2_000;
-const MAX_WINDOWS = 40;
-const SETTLE_WINDOWS = 2;
-const CHURN_ENTRIES = 16;
+const WARM_WINDOWS = 20;
+const WINDOWS = 7;
+const CONFIRM_CALLS = 200_000;
+const LEAK_EVERY = 100;
+const SCENE_TIMEOUT_MS = 120_000;
+const WINDOWS_TIMEOUT_MS = 240_000;
+const QUIET: HeapAllocation = { young: 0, old: 0, collections: 0 };
 const BASEPLATE = 100;
 const SEATED = [101, 102, 103];
 const STACKED = 104;
@@ -39,83 +30,15 @@ const OFFICIAL_BASEPLATE = "generated:baseplate-3811";
 const OFFICIAL_BRICK = "generated:brick-2x4";
 const NO_INSTANCES = { count: 0, partIndex: [], matrices: new Float64Array(0) };
 
-interface Settled {
-  readonly settled: boolean;
-  readonly readings: ReadonlyArray<string>;
-}
+type LiftScene = Awaited<ReturnType<typeof liftScene>>;
 
-function counted(spaces: ReadonlyArray<HeapSpaceStatistics>): number {
-  let bytes = 0;
-  for (const space of spaces) {
-    if (COUNTED_SPACES.has(space.spaceName)) bytes += space.spaceUsedSize;
-  }
-  return bytes;
-}
-
-function countedNow(): number {
-  let bytes = 0;
-  for (const space of getHeapSpaceStatistics()) {
-    if (COUNTED_SPACES.has(space.space_name)) bytes += space.space_used_size;
-  }
-  return bytes;
-}
-
-function allocatedBy(run: () => void): { readonly bytes: number; readonly collections: number } {
-  const profiler = new GCProfiler();
-  profiler.start();
-  const before = countedNow();
-  run();
-  const after = countedNow();
-  const collections: GCProfilerResult["statistics"] = profiler.stop().statistics;
-  let bytes = 0;
-  let segmentStart = before;
-  for (const collection of collections) {
-    bytes += counted(collection.beforeGC.heapSpaceStatistics) - segmentStart;
-    segmentStart = counted(collection.afterGC.heapSpaceStatistics);
-  }
-  return { bytes: bytes + after - segmentStart, collections: collections.length };
-}
-
-function minorCollection(): void {
-  const collect = globalThis.gc;
-  const missing = NO_INLINING.filter((flag) => !process.execArgv.includes(flag));
-  if (!collect || missing.length > 0) {
-    throw new Error(
-      `run the allocation tests with ${[...missing, ...(collect ? [] : ["--expose-gc"])].join(" and ")}`,
-    );
-  }
-  collect({ type: "minor", execution: "sync" });
-}
-
-function nothing(): void {}
-
-function probeOverhead(): number {
-  let previous = Number.NaN;
-  for (let window = 0; window < MAX_WINDOWS; window++) {
-    minorCollection();
-    const { bytes, collections } = allocatedBy(nothing);
-    if (collections === 0 && bytes === previous) return bytes;
-    previous = collections === 0 ? bytes : Number.NaN;
-  }
-  throw new Error(`the probe's own allocation never read the same twice in ${MAX_WINDOWS} windows`);
-}
-
-function settlesAtZero(call: () => void): Settled {
-  for (let c = 0; c < WARMUP_CALLS; c++) call();
-  const overhead = probeOverhead();
-  const readings: string[] = [];
-  let zeros = 0;
-  for (let window = 0; window < MAX_WINDOWS; window++) {
-    minorCollection();
-    const { bytes, collections } = allocatedBy(() => {
-      for (let c = 0; c < WINDOW_CALLS; c++) call();
-    });
-    const allocated = bytes - overhead;
-    readings.push(collections === 0 ? `${allocated}` : `${allocated} (${collections} collections)`);
-    zeros = collections === 0 && allocated === 0 ? zeros + 1 : 0;
-    if (zeros === SETTLE_WINDOWS) return { settled: true, readings };
-  }
-  return { settled: false, readings };
+function windowsOf(run: () => void): ReadonlyArray<HeapAllocation> {
+  return allocationWindows(run, {
+    windowCalls: WINDOW_CALLS,
+    warmWindows: WARM_WINDOWS,
+    windows: WINDOWS,
+    confirmCalls: CONFIRM_CALLS,
+  });
 }
 
 async function liftScene() {
@@ -198,24 +121,51 @@ function liftChecks(search: IPlacementSearch, restsOnTable: (owner: number) => b
   };
 }
 
-it("checks what lifting covered bricks off an official 3811 would strand without allocating in the young or old generation once warm, with inlining off, while the probe reads a map's clear-and-refill churn", async () => {
-  const { search, restsOnTable } = await liftScene();
-  const answers = [
-    search.strandedByRemoval(new Set([SEATED[1] ?? 0]), restsOnTable),
-    search.strandedByRemoval(new Set([SEATED[0] ?? 0]), restsOnTable),
-    search.strandedByRemoval(new Set([SEATED[0] ?? 0, STACKED]), restsOnTable),
-  ];
-  const churned = new Map<number, number>();
-  const churn = settlesAtZero(() => {
-    churned.clear();
-    for (let k = 0; k < CHURN_ENTRIES; k++) churned.set(k, k);
-  });
+describe("PlacementSearch stranding checks on the lift path", () => {
+  let scene: LiftScene;
 
-  const check = settlesAtZero(liftChecks(search, restsOnTable));
+  beforeAll(async () => {
+    scene = await liftScene();
+  }, SCENE_TIMEOUT_MS);
 
-  expect({ answers, churnSettled: churn.settled, check }).toEqual({
-    answers: [{ kind: "none" }, { kind: "stranded", placement: STACKED }, { kind: "none" }],
-    churnSettled: false,
-    check: { settled: true, readings: check.readings },
-  });
-}, 120_000);
+  it(
+    "checks what lifting covered bricks off an official 3811 would strand for 0 young and 0 old bytes in every window once warm and confirmed",
+    () => {
+      const { search, restsOnTable } = scene;
+      const answers = [
+        search.strandedByRemoval(new Set([SEATED[1] ?? 0]), restsOnTable),
+        search.strandedByRemoval(new Set([SEATED[0] ?? 0]), restsOnTable),
+        search.strandedByRemoval(new Set([SEATED[0] ?? 0, STACKED]), restsOnTable),
+      ];
+
+      const lifting = windowsOf(liftChecks(search, restsOnTable));
+
+      expect({ answers, lifting }).toEqual({
+        answers: [{ kind: "none" }, { kind: "stranded", placement: STACKED }, { kind: "none" }],
+        lifting: Array.from({ length: WINDOWS }, () => QUIET),
+      });
+    },
+    WINDOWS_TIMEOUT_MS,
+  );
+
+  it(
+    "reads a sparse leak of one small object every 100th lift check in every window",
+    () => {
+      const { search, restsOnTable } = scene;
+      const check = liftChecks(search, restsOnTable);
+      const kept: object[] = [];
+      let calls = 0;
+
+      const leaking = windowsOf(() => {
+        check();
+        calls++;
+        if (calls % LEAK_EVERY === 0) kept[0] = { calls, leak: true };
+      });
+
+      expect(leaking.map(({ young, collections }) => young > 0 && collections === 0)).toEqual(
+        Array.from({ length: WINDOWS }, () => true),
+      );
+    },
+    WINDOWS_TIMEOUT_MS,
+  );
+});
