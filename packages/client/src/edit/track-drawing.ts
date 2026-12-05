@@ -287,6 +287,16 @@ function endFaceWidths(interlock: TrackInterlock | undefined): ReadonlyMap<strin
   }
   return widths;
 }
+
+function connectorFaceWidths(piece: TrackPiece): ReadonlyArray<number | null> {
+  return piece.connectors.map(({ endFace }) =>
+    endFace === undefined
+      ? null
+      : exactRationalToFloat64(
+          subtractExactRational(parseExactRational(endFace.to), parseExactRational(endFace.from)),
+        ),
+  );
+}
 const END_PICK_FLOOR_LDU = 3 * STUD_LDU;
 const NAMED_UNALLOWED_PIECES = 3;
 const HEADING_COS = Float64Array.from({ length: ZETA16_ORDER }, (_, heading) =>
@@ -456,6 +466,11 @@ const NO_SEAT_CARRIERS: ReadonlyArray<TrackOwner> = [];
 const NOT_SEATED = -1;
 
 const NO_JOINS: ReadonlyArray<number> = [];
+
+interface ModelBlock {
+  field: DragField | null;
+  id: number;
+}
 const NO_POSES: ReadonlyArray<Pose16> = [];
 const RECT_OUTLINE_FLOATS = 8;
 
@@ -1217,6 +1232,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private readonly collisionBox = new Float64Array(OUTLINE_BOX_FLOATS);
   private readonly chunkSquareScratch = new Float64Array(OUTLINE_BOX_FLOATS);
   private readonly rectOutline = new Float64Array(RECT_OUTLINE_FLOATS);
+  private readonly tableCell = new Float64Array(OBSTACLE_RECT_FLOATS);
+  private readonly modelBlock: ModelBlock = { field: null, id: NO_OBSTACLE };
   private gapList: ReadonlyArray<EndGap> = [];
   private readonly refusedColor: number;
   private readonly overhangColor: number;
@@ -1252,6 +1269,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private openEndViews: ReadonlyArray<TrackEndView> | null = null;
   private openEndWidthList: ReadonlyArray<number | null> = [];
   private readonly endWidths: ReadonlyMap<string, number>;
+  private faceWidths: ReadonlyArray<ReadonlyArray<number | null>>;
   private laidEndList: ReadonlyArray<TrackEnd> | null = null;
   private laidEndsMoving: ReadonlySet<number> = NO_PLACEMENTS;
   private gapViews: ReadonlyArray<TrackGapView> | null = null;
@@ -1322,6 +1340,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   ) {
     this.pieces = catalog.pieces;
     this.endWidths = endFaceWidths(catalog.interlock);
+    this.faceWidths = catalog.pieces.map(connectorFaceWidths);
     const shapes = new Map(trackShapes.map((shape) => [shape.piece, shape]));
     this.layout = new TrackLayout(catalog.pieces.map(pieceSpec));
     this.pieceSpecs = this.layout.pieces;
@@ -1744,8 +1763,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return this.openEndWidthList;
   }
 
-  private trackWidthAt(placement: number): number | null {
-    const system = this.pieces[this.combined.piece(placement)]?.system;
+  private trackWidthAt(placement: number, connector: number): number | null {
+    const index = this.combined.piece(placement);
+    const ownFace = this.faceWidths[index]?.[connector] ?? null;
+    if (ownFace !== null) return ownFace;
+    const system = this.pieces[index]?.system;
     return system === undefined ? null : (this.endWidths.get(system) ?? null);
   }
 
@@ -1854,6 +1876,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     if (pieces.length === 0) return;
     this.pieces = [...this.pieces, ...pieces];
     this.pieceSpecs = [...this.pieceSpecs, ...pieces.map(pieceSpec)];
+    this.faceWidths = [...this.faceWidths, ...pieces.map(connectorFaceWidths)];
   }
 
   syncHeld(held: ReadonlyArray<FramedTrackPiece>, carriers: ReadonlyArray<TrackCarrier>): void {
@@ -2758,6 +2781,51 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     movingOwners: ReadonlySet<number>,
     seated: StudSeatProbe | null = null,
   ): TrackBlockView | null {
+    const block = this.firstModelBlock(rectsIn, held, moving, movingOwners, seated, false);
+    return block.field === null ? null : block.field.describe(block.id);
+  }
+
+  modelTrackPlacement(
+    rectsIn: SolidRects,
+    held: Readonly<HeldTrackPose>,
+    moving: ReadonlySet<number>,
+    seated: StudSeatProbe,
+  ): number {
+    const block = this.firstModelBlock(rectsIn, held, moving, NO_OWNERS, seated, true);
+    return block.field?.placementOf(block.id) ?? NO_OBSTACLE;
+  }
+
+  coversTableCell(
+    cellX: number,
+    cellZ: number,
+    tablePlates: number,
+    moving: ReadonlySet<number>,
+  ): boolean {
+    const field = this.bands.solid(tablePlates, tablePlates);
+    const rect = this.rectOutline;
+    const box = this.collisionBox;
+    const cell = this.tableCell;
+    cell[0] = cellX * STUD_LDU;
+    cell[1] = cellZ * STUD_LDU;
+    cell[2] = (cellX + 1) * STUD_LDU;
+    cell[3] = (cellZ + 1) * STUD_LDU;
+    writeRectOutline(rect, cell, 0);
+    outlineBox(rect, box, 0);
+    const skipped = this.skippedIds(field, moving, NO_OWNERS);
+    return field.isTrack(field.clearance.blockerExcept(rect, box, 0, 0, NO_JOINS, skipped));
+  }
+
+  private firstModelBlock(
+    rectsIn: SolidRects,
+    held: Readonly<HeldTrackPose>,
+    moving: ReadonlySet<number>,
+    movingOwners: ReadonlySet<number>,
+    seated: StudSeatProbe | null,
+    trackOnly: boolean,
+  ): ModelBlock {
+    const block = this.modelBlock;
+    block.field = null;
+    block.id = NO_OBSTACLE;
     const turn = held.turn;
     const box = this.collisionBox;
     const rect = this.rectOutline;
@@ -2779,10 +2847,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         writeRectOutline(rect, rects, r);
         outlineBox(rect, box, 0);
         const hit = field.clearance.blockerExcept(rect, box, 0, 0, joined.ids, skipped);
-        if (field.isTrack(hit)) return field.describe(hit);
+        if (field.isTrack(hit)) return this.blockAt(field, hit);
       }
     }
-    if (turn === null) return null;
+    if (turn === null) return block;
     for (let p = 0; p < turn.pieces; p++) {
       const pieceOutline = this.outlines.get(turn.catalogIndex[p] ?? NO_PIECE);
       if (!pieceOutline) continue;
@@ -2794,9 +2862,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         this.framedScratchFor(pieceOutline.length),
       );
       outlineBox(outline, box, 0);
-      const squares = writeChunkSquares(box, this.chunkSquareScratch);
       const yPlates = held.yPlates + (turn.yPlates[p] ?? 0);
-      const { field } = this.bands.reaching(yPlates, yPlates, squares);
+      const field = trackOnly
+        ? this.bands.solid(yPlates, yPlates)
+        : this.bands.reaching(yPlates, yPlates, writeChunkSquares(box, this.chunkSquareScratch))
+            .field;
       const skipped = this.skippedIds(field, moving, movingOwners);
       let joined: ArrayLike<number> = NO_JOINS;
       if (turn.frameId[p] === WORLD_TRACK_FRAME.id) {
@@ -2806,9 +2876,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         joined = owners.ids;
       }
       const hit = field.clearance.blockerExcept(outline, box, 0, 0, joined, skipped);
-      if (hit !== NO_OBSTACLE) return field.describe(hit);
+      if (hit !== NO_OBSTACLE) return this.blockAt(field, hit);
     }
-    return null;
+    return block;
+  }
+
+  private blockAt(field: DragField, id: number): ModelBlock {
+    const block = this.modelBlock;
+    block.field = field;
+    block.id = id;
+    return block;
   }
 
   private heldOutlineInto(
@@ -4448,18 +4525,19 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const inRunFrameWidths: Array<number | null> = [];
     for (const end of this.graph.openEnds) {
       const placement = this.graph.endPlacement[end] ?? 0;
+      const connector = this.graph.endConnector[end] ?? 0;
       const piece = ends[placement];
-      const at = piece?.ends[this.graph.endConnector[end] ?? 0];
+      const at = piece?.ends[connector];
       if (!piece || !at) throw new Error(`open end ${end} has no cached end on its piece`);
       const open: TrackEnd = { pose: at.pose, yPlates: at.yPlates, frame: piece.placement.frame };
       if (open.frame.id !== WORLD_TRACK_FRAME.id) {
         inRunFrames.push(open);
-        inRunFrameWidths.push(this.trackWidthAt(placement));
+        inRunFrameWidths.push(this.trackWidthAt(placement, connector));
         continue;
       }
       owners.push(placement);
       world.push(open);
-      worldWidths.push(this.trackWidthAt(placement));
+      worldWidths.push(this.trackWidthAt(placement, connector));
     }
     this.ends = world.map((end) => end.pose);
     this.endPlates = world.map((end) => end.yPlates);
