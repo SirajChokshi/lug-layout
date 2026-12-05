@@ -7,28 +7,45 @@ import type { IThumbnailRenderer } from "./worker-thumbnails.ts";
 const WALL = "my-wall.ldr";
 const GATE = "my-gate.ldr";
 const SHED = "my-shed.ldr";
+const SHOWN_AFTER_EACH_REMOUNT = ["my-depot.ldr", "my-signal-box.ldr", "my-water-tower.ldr"];
+const WORKER_CRASH = "the import worker crashed: out of memory";
 
-class FirstDrawingCancelled implements IThumbnailRenderer {
-  private drawings = 0;
+type DrawingFailure = (item: string, drawing: number) => Error | null;
 
-  constructor(private readonly items: ReadonlyMap<ItemThumbnail, string>) {}
+class FailingRenderer implements IThumbnailRenderer {
+  drawings = 0;
+
+  constructor(
+    private readonly items: ReadonlyMap<ItemThumbnail, string>,
+    private readonly failure: DrawingFailure,
+  ) {}
 
   async renderThumbnail(thumbnail: ItemThumbnail): Promise<string> {
     this.drawings++;
-    if (this.drawings === 1) throw new ImportCancelled();
-    return `thumbnail of ${this.items.get(thumbnail)}`;
+    const item = this.items.get(thumbnail) ?? "";
+    const failed = this.failure(item, this.drawings);
+    if (failed !== null) throw failed;
+    return `thumbnail of ${item}`;
   }
 }
 
-function paletteOf(items: ReadonlyArray<string>): PaletteThumbnails {
+function paletteOf(items: ReadonlyArray<string>, failure: DrawingFailure) {
   const sources = new Map(
     items.map((item) => [item, { scene: {} as ItemThumbnail["scene"], colors: [] }]),
   );
-  const itemOf = new Map([...sources].map(([item, source]) => [source, item]));
-  return new PaletteThumbnails(
-    { itemThumbnail: async (item) => sources.get(item) ?? null },
-    new FirstDrawingCancelled(itemOf),
+  const renderer = new FailingRenderer(
+    new Map([...sources].map(([item, source]) => [source, item])),
+    failure,
   );
+  const thumbnails = new PaletteThumbnails(
+    { itemThumbnail: async (item) => sources.get(item) ?? null },
+    renderer,
+  );
+  return { thumbnails, renderer };
+}
+
+function settled(): Promise<void> {
+  return new Promise((settle) => setTimeout(settle, 0));
 }
 
 const unhandled: string[] = [];
@@ -51,22 +68,61 @@ afterEach(() => {
 });
 
 it("draws the rest of the palette when a thumbnail is cancelled with an import, draws the cancelled one when it's asked for again, and leaves no rejection unhandled", async () => {
-  const thumbnails = paletteOf([WALL, GATE, SHED]);
+  const { thumbnails } = paletteOf([WALL, GATE, SHED], (_item, drawing) =>
+    drawing === 1 ? new ImportCancelled() : null,
+  );
   for (const item of [WALL, GATE, SHED]) thumbnails.request(item);
-  await vi.waitFor(() => expect(thumbnails.snapshot().size).toBe(2));
-  const afterCancel = Object.fromEntries(thumbnails.snapshot());
+  await vi.waitFor(() => expect(thumbnails.snapshot().urls.size).toBe(2));
+  const afterCancel = Object.fromEntries(thumbnails.snapshot().urls);
 
   thumbnails.request(WALL);
-  await vi.waitFor(() => expect(thumbnails.snapshot().size).toBe(3));
-  await new Promise((settle) => setTimeout(settle, 0));
+  await vi.waitFor(() => expect(thumbnails.snapshot().urls.size).toBe(3));
+  await settled();
 
-  expect({ afterCancel, asked: Object.fromEntries(thumbnails.snapshot()), unhandled }).toEqual({
+  expect({
+    afterCancel,
+    asked: Object.fromEntries(thumbnails.snapshot().urls),
+    failed: [...thumbnails.snapshot().failed],
+    unhandled,
+  }).toEqual({
     afterCancel: { [GATE]: `thumbnail of ${GATE}`, [SHED]: `thumbnail of ${SHED}` },
     asked: {
       [WALL]: `thumbnail of ${WALL}`,
       [GATE]: `thumbnail of ${GATE}`,
       [SHED]: `thumbnail of ${SHED}`,
     },
+    failed: [],
+    unhandled: [],
+  });
+});
+
+it("marks a thumbnail whose drawing crashes the import worker as not drawn, draws the rest of the palette, and never draws it again when it's asked for again, so a model whose preview crashes the worker can't crash it at every remount", async () => {
+  const { thumbnails, renderer } = paletteOf(
+    [WALL, GATE, SHED, ...SHOWN_AFTER_EACH_REMOUNT],
+    (item) => (item === WALL ? new Error(WORKER_CRASH) : null),
+  );
+  for (const item of [WALL, GATE, SHED]) thumbnails.request(item);
+  await vi.waitFor(() => expect(thumbnails.snapshot().urls.size).toBe(2));
+  const failedFirst = [...thumbnails.snapshot().failed];
+
+  for (const shownAfter of SHOWN_AFTER_EACH_REMOUNT) {
+    thumbnails.request(WALL);
+    thumbnails.request(shownAfter);
+    await vi.waitFor(() => expect(thumbnails.snapshot().urls.has(shownAfter)).toBe(true));
+  }
+  await settled();
+
+  expect({
+    failedFirst,
+    drawn: [...thumbnails.snapshot().urls.keys()],
+    failed: [...thumbnails.snapshot().failed],
+    drawings: renderer.drawings,
+    unhandled,
+  }).toEqual({
+    failedFirst: [WALL],
+    drawn: [GATE, SHED, ...SHOWN_AFTER_EACH_REMOUNT],
+    failed: [WALL],
+    drawings: 6,
     unhandled: [],
   });
 });

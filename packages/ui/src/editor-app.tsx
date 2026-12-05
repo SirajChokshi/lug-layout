@@ -572,7 +572,13 @@ export function EditorApp({
         </ShellSection>
         {devReadouts && (
           <ShellSection mode={mode} modes={SHELL_MODES}>
-            <EditorHud editor={editor} snapshot={snapshot} panels={panels} plans={plans} />
+            <EditorHud
+              editor={editor}
+              snapshot={snapshot}
+              panels={panels}
+              plans={plans}
+              thumbnails={palette.thumbnails}
+            />
           </ShellSection>
         )}
       </SidePanel>
