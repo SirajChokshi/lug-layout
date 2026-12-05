@@ -92,6 +92,7 @@ footer {
   --hud-hotbar-share: 50%;
   --scale-bar-block: 36px;
   --tool-hud-block: 0px;
+  --toast-reach: 0px;
   --target-floor: 24px;
 }
 
@@ -396,6 +397,10 @@ footer {
   max-width: none;
   border-bottom: 0;
   border-left: 0;
+}
+
+.editor[data-layout="narrow"][data-drawer] :is(.library, .side-panel) {
+  top: max(var(--chrome-top), calc(var(--toast-reach) + var(--panel-gap)));
 }
 
 .editor[data-layout="narrow"][data-drawer] .tool-hud,
@@ -2233,6 +2238,39 @@ footer a {
 
 .model-import {
   margin-top: var(--space-4);
+}
+
+.world-outcome {
+  --outcome-tone: var(--status-ok);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: var(--space-4) 0 0;
+  padding: var(--space-3) var(--space-4);
+  border-left: 3px solid var(--outcome-tone);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  overflow-wrap: anywhere;
+}
+
+.world-outcome strong {
+  color: var(--outcome-tone);
+}
+
+.world-outcome span {
+  color: var(--text-secondary);
+}
+
+.world-outcome[data-tone="partial"] {
+  --outcome-tone: var(--status-warn);
+}
+
+.world-outcome[data-tone="refused"] {
+  --outcome-tone: var(--status-danger);
+}
+
+.world-outcome[data-tone="unchanged"] {
+  --outcome-tone: var(--text-primary);
 }
 
 .model-import-report .module-report {
