@@ -1,5 +1,4 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
-import { measureSteady } from "@brr/config/allocation";
 import { attachPose16 } from "@brr/math";
 import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
@@ -7,6 +6,7 @@ import { expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { catalogPieceOf, chainedPoses } from "../connect/track-instances.test-support.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
+import { allocationWindows, quietWindows } from "../layout/allocation-windows.test-support.ts";
 import { EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG, TRACK_WORLD } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
@@ -20,10 +20,8 @@ const STRAIGHT = "ldraw:74746";
 const RUN_STRAIGHTS = 3;
 const EAST_HEADING = 0;
 const WINDOW_CHECKS = 100;
-const WARM_WINDOWS = 40;
-const MAX_WINDOWS = 2_000;
-const PLATE_BUDGET_MS = 120_000;
-const BRICK_BUDGET_MS = 60_000;
+const WARM_WINDOWS = 1_200;
+const MEASURED_WINDOWS = 100;
 const CANVAS = { clientWidth: 640, clientHeight: 480, dataset: {} } as unknown as HTMLCanvasElement;
 const GANTRY_SIDING = new TextEncoder().encode(
   [
@@ -40,16 +38,12 @@ const PLATE_BESIDE_THE_JOINED_STRAIGHT = { x: 0, z: 0, rot: 0 };
 const TURNED_ABOUT_WITH_ITS_BRICK_ON_THE_JOINED_STRAIGHT = { x: 0, z: 0, rot: 2 };
 const NO_SKIP = { moving: new Set<number>(), owners: new Set<number>() };
 
-function steadyBytesPerCheck(check: () => boolean, budgetMs: number) {
-  return measureSteady(check, {
-    windowCalls: WINDOW_CHECKS,
-    warmWindows: WARM_WINDOWS,
-    maxWindows: MAX_WINDOWS,
-    budgetMs,
-  });
+function checkWindows(check: () => boolean) {
+  const window = () => {
+    for (let call = 0; call < WINDOW_CHECKS; call++) check();
+  };
+  return allocationWindows(window, { warmUp: WARM_WINDOWS, measured: MEASURED_WINDOWS });
 }
-
-const NOTHING_PER_CHECK = { young: 0, old: 0 };
 
 it("judges a held user's siding of official parts (one straight, a plate, a brick) by its parts' real solids against the laid straight it joins, clear with its plate beside the rails and refused, turned about, with its brick on them, through the editor's held-track check without allocating per check, with inlining off", async () => {
   vi.stubGlobal("requestAnimationFrame", () => 1);
@@ -125,16 +119,17 @@ it("judges a held user's siding of official parts (one straight, a plate, a bric
 
   heldAt(PLATE_BESIDE_THE_JOINED_STRAIGHT);
   const plateBesideTheRails = heldCheck();
-  const plateBytes = steadyBytesPerCheck(heldCheck, PLATE_BUDGET_MS);
+  const plateWindows = checkWindows(heldCheck);
   heldAt(TURNED_ABOUT_WITH_ITS_BRICK_ON_THE_JOINED_STRAIGHT);
   const brickOnTheRails = heldCheck();
-  const brickBytes = steadyBytesPerCheck(heldCheck, BRICK_BUDGET_MS);
+  const brickWindows = checkWindows(heldCheck);
 
+  const quiet = quietWindows(MEASURED_WINDOWS);
   expect({
-    plateBesideTheRails: { clear: plateBesideTheRails, bytesPerCheck: plateBytes },
-    brickOnTheRails: { clear: brickOnTheRails, bytesPerCheck: brickBytes },
+    plateBesideTheRails: { clear: plateBesideTheRails, windows: plateWindows },
+    brickOnTheRails: { clear: brickOnTheRails, windows: brickWindows },
   }).toEqual({
-    plateBesideTheRails: { clear: true, bytesPerCheck: NOTHING_PER_CHECK },
-    brickOnTheRails: { clear: false, bytesPerCheck: NOTHING_PER_CHECK },
+    plateBesideTheRails: { clear: true, windows: quiet },
+    brickOnTheRails: { clear: false, windows: quiet },
   });
 }, 240_000);
