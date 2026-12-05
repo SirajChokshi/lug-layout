@@ -124,6 +124,22 @@ function placedStuds(
   return placed;
 }
 
+export function hasStuddedBody(
+  part: PartAsset,
+  studPrimitives: ReadonlyArray<MeshArrays>,
+): boolean {
+  if (part.mesh.groups.some((g) => g.ldrawColor === INHERIT_COLOR)) return true;
+  for (let s = 0; s < part.studPrimitiveIndex.length; s++) {
+    if (
+      studPrimitives[part.studPrimitiveIndex[s] ?? 0] &&
+      (part.studColors[s] ?? INHERIT_COLOR) === INHERIT_COLOR
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function studdedBodyGeometry(
   part: PartAsset,
   studPrimitives: ReadonlyArray<MeshArrays>,

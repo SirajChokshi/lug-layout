@@ -165,6 +165,7 @@ import {
   fixedColorGeometries,
   inheritBodyGeometry,
   primitiveGeometry,
+  hasStuddedBody,
   studdedBodyGeometry,
   type FixedColorGeometry,
 } from "./part-geometry.ts";
@@ -407,11 +408,31 @@ function webGl2Context(backend: unknown): WebGL2RenderingContext | undefined {
     : undefined;
 }
 
-interface PartGeometries {
-  readonly source: PartAsset;
-  readonly body: BufferGeometry | undefined;
-  readonly studdedBody: BufferGeometry | undefined;
-  readonly fixed: ReadonlyArray<FixedColorGeometry>;
+class PartGeometries {
+  private studded: BufferGeometry | undefined;
+  private studdedBuilt = false;
+
+  constructor(
+    readonly source: PartAsset,
+    readonly body: BufferGeometry | undefined,
+    readonly hasBodyRow: boolean,
+    readonly fixed: ReadonlyArray<FixedColorGeometry>,
+    private readonly studMeshes: ReadonlyArray<MeshArrays>,
+  ) {}
+
+  studdedBody(): BufferGeometry | undefined {
+    if (!this.studdedBuilt) {
+      this.studded = studdedBodyGeometry(this.source, this.studMeshes);
+      this.studdedBuilt = true;
+    }
+    return this.studded;
+  }
+
+  dispose(): void {
+    this.body?.dispose();
+    this.studded?.dispose();
+    for (const fixed of this.fixed) fixed.geometry.dispose();
+  }
 }
 
 interface LevelGeometries {
@@ -425,9 +446,15 @@ function emptyLevel(): LevelGeometries {
 }
 
 function disposePart(part: PartGeometries | undefined): void {
-  part?.body?.dispose();
-  part?.studdedBody?.dispose();
-  for (const fixed of part?.fixed ?? []) fixed.geometry.dispose();
+  part?.dispose();
+}
+
+function studlessBody(part: PartAsset, studMeshes: ReadonlyArray<MeshArrays>): BufferGeometry {
+  const studded = studdedBodyGeometry(part, studMeshes);
+  if (!studded) throw new Error("a part with a body row has a studded body");
+  const empty = emptyGeometryLike(studded);
+  studded.dispose();
+  return empty;
 }
 
 function disposeLevel(level: LevelGeometries): void {
@@ -637,7 +664,7 @@ function levelCountsOf(level: LevelGeometries): LevelGeometryCounts {
   level.parts.forEach((part, p) => {
     if (!part) return;
     present[p] = 1;
-    bodyCount[p] = part.studdedBody ? 1 : 0;
+    bodyCount[p] = part.hasBodyRow ? 1 : 0;
     fixedCount[p] = part.fixed.length;
   });
   return {
@@ -1192,17 +1219,19 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly alphaOf = (code: number): number => this.ldrawColor(code).alpha;
 
   private partGeometries(part: PartAsset, studMeshes: ReadonlyArray<MeshArrays>): PartGeometries {
-    const studdedBody = studdedBodyGeometry(part, studMeshes);
-    const body = inheritBodyGeometry(part) ?? (studdedBody && emptyGeometryLike(studdedBody));
-    return {
-      source: part,
+    const hasBodyRow = hasStuddedBody(part, studMeshes);
+    const body =
+      inheritBodyGeometry(part) ?? (hasBodyRow ? studlessBody(part, studMeshes) : undefined);
+    return new PartGeometries(
+      part,
       body,
-      studdedBody,
-      fixed: fixedColorGeometries(part.mesh, this.linearColor, this.alphaOf, {
+      hasBodyRow,
+      fixedColorGeometries(part.mesh, this.linearColor, this.alphaOf, {
         studs: part,
         primitives: studMeshes,
       }),
-    };
+      studMeshes,
+    );
   }
 
   private level(set: GeometrySet): LevelGeometries {
@@ -2271,7 +2300,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     part: PartGeometries | undefined,
     lookSlot: number,
   ): BufferGeometry | undefined {
-    return this.lookBlends(lookSlot) ? part?.studdedBody : part?.body;
+    return this.lookBlends(lookSlot) ? part?.studdedBody() : part?.body;
   }
 
   private lookBlends(lookSlot: number): boolean {
