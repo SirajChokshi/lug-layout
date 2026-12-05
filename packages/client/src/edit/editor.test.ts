@@ -174,6 +174,7 @@ import {
   HOTBAR,
   MODEL_IMPORTER,
   NOTICES,
+  PALETTE_SEARCH,
   PLACEABLE_CATALOG,
   TRACK_WORLD,
   PLACEMENT_SEARCH,
@@ -1118,6 +1119,28 @@ it("lays 9V in Dark Grey with the 9V · Dark Grey brush: the parts list buys tho
     brush: activeBrush(reopened.editor),
     held: reopened.editor.snapshot().track?.held?.item,
   }).toEqual({ brush: DARK_GREY_9V_BRUSH, held: "ldraw:32087" });
+}, 120_000);
+
+it("a searched blueprint row of the other 9V colour, picked while 9V · Dark Bluish Grey draws, switches to 9V · Dark Grey and lays every piece in Dark Grey", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const search = container.get(PALETTE_SEARCH);
+  editor.chooseItem(TRACK_ITEM_ID);
+  const drawing = activeBrush(editor);
+  search.setQuery("9V");
+  const darkGreyOval = blueprintId("oval", `${TRACK_SYSTEM}@${DARK_GREY}`);
+  const found = search.snapshot().hits.some((hit) => hit.entry.key === darkGreyOval);
+  editor.chooseItem(darkGreyOval);
+  heldDetail(editor, backend, OPEN_GROUND);
+  editor.click(0, 0, 0);
+  const laid = editor.dump().laidTrack;
+
+  expect({ drawing, found, brush: activeBrush(editor) }).toEqual({
+    drawing: NINE_VOLT_BRUSH,
+    found: true,
+    brush: DARK_GREY_9V_BRUSH,
+  });
+  expect(laid.length).toBeGreaterThan(0);
+  expect(laid.map(({ color }) => color)).toEqual(laid.map(() => DARK_GREY));
 }, 120_000);
 
 it("turns a held 9V switch onto a laid curve's 22.5 degree open end by whichever of its ends is nearest, R moves another of its ends onto that open end, it lets go out of reach, and a click lays it joined", async () => {

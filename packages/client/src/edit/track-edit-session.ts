@@ -804,8 +804,8 @@ export class TrackEditSession implements ITrackEditSession {
     if (!track) return false;
     const pieceIndex = this.trackPieceIndex(track, id);
     const blueprint = blueprintOf(track, id);
-    const tool = trackToolSystem(id);
-    if (tool === null && blueprint === null && pieceIndex === null) return false;
+    const tool = trackToolSystem(id) ?? blueprint?.system ?? null;
+    if (tool === null && pieceIndex === null) return false;
     if (tool !== null) {
       if (!track.useTool(tool)) return false;
       const brush = track.activeBrush;
