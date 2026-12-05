@@ -3,6 +3,7 @@ import {
   type AllocationWindows,
   type HeapAllocation,
 } from "@brr/config/allocation";
+import { CHUNK_LDU } from "@brr/math";
 import type { WebGPURenderer } from "three/webgpu";
 import { expect, it } from "vitest";
 import {
@@ -19,10 +20,10 @@ const CANVAS_WIDTH_PX = 640;
 const CANVAS_HEIGHT_PX = 480;
 const NEARER_HALF_HEIGHT_LDU = 2750.5;
 const FARTHER_HALF_HEIGHT_LDU = 2810.25;
-const TARGET_X_LDU = 1234.5;
-const TARGET_Z_LDU = -987.25;
+const TARGET_X_LDU = 1.5 * CHUNK_LDU + 0.25;
+const TARGET_Z_LDU = -1.5 * CHUNK_LDU - 0.75;
 const EYE_HEIGHT_LDU = 900;
-const ORBIT_RADIUS_LDU = 2000;
+const ORBIT_RADIUS_LDU = CHUNK_LDU / 4 + 0.5;
 const ORBIT_STEPS = 360;
 const NOTHING_ALLOCATED: HeapAllocation = { young: 0, old: 0, collections: 0 };
 const WINDOWS: AllocationWindows = { windowCalls: 1_000, warmWindows: 32, windows: 5 };
@@ -109,10 +110,6 @@ function orbitFrames(): () => void {
   };
 }
 
-function clockRead(): void {
-  performance.now();
-}
-
 it.each<Zoom>(["zooming every frame", "at a fixed zoom"])(
   "draws the 2D plan without allocating a byte, young or old, in any window of frames %s, even when V8 inlines nothing",
   (zoom) => {
@@ -122,9 +119,8 @@ it.each<Zoom>(["zooming every frame", "at a fixed zoom"])(
   },
 );
 
-it("orbits the 3D view with shadows off, its eye outside the render origin's chunk, building nothing in any window beyond the one clock read a frame takes to stamp the eye's move, even when V8 inlines nothing", () => {
-  const clock = allocationWindows(clockRead, WINDOWS);
-  const orbit = allocationWindows(orbitFrames(), WINDOWS);
+it("orbits the 3D view with shadows off, its eye at fractional LDU inside the render origin's chunk, without allocating a byte, young or old, in any window of frames, even when V8 inlines nothing", () => {
+  const windows = allocationWindows(orbitFrames(), WINDOWS);
 
-  expect(orbit).toEqual(clock);
+  expect(windows).toEqual(Array.from({ length: WINDOWS.windows }, () => NOTHING_ALLOCATED));
 });
