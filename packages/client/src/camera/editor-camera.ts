@@ -8,6 +8,7 @@ import { PLAN_SERVICE } from "../tokens.ts";
 import { BOX_FLOATS, boxFloats } from "./projected-fit.ts";
 import {
   ViewCamera,
+  TWO_FINGER_SPREAD_RATIO,
   ZOOM_REQUEST_FLOATS,
   ZOOM_REQUEST_LOG_SCALE,
   ZOOM_REQUEST_NDC_X,
@@ -54,6 +55,7 @@ export interface IEditorCamera {
   groundDirection(rightPx: number, downPx: number): GroundDirection;
   wheel(input: WheelInput): void;
   pinch(scaleRatio: number, ndcX: number, ndcY: number): void;
+  twoFingerMove(move: Float64Array): void;
   zoomStep(steps: number): void;
   zoomBy(scaleRatio: number): void;
   setMode(mode: ViewMode): void;
@@ -283,6 +285,14 @@ export class EditorCamera implements IEditorCamera {
   pinch(scaleRatio: number, ndcX: number, ndcY: number): void {
     if (!(scaleRatio > 0)) return;
     this.view.zoomByRatioAt(ndcX, ndcY, scaleRatio);
+    this.view.apply(this.backend);
+  }
+
+  twoFingerMove(move: Float64Array): void {
+    this.view.grabPanMove(move);
+    this.view.apply(this.backend);
+    if (!((move[TWO_FINGER_SPREAD_RATIO] ?? 0) > 0)) return;
+    this.view.zoomByRatioAtMove(move);
     this.view.apply(this.backend);
   }
 
