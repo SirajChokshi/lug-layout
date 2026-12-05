@@ -5,13 +5,12 @@ use std::path::Path;
 use brick_compile::bake::{LatticeShape, ModelBaker};
 use brick_compile::compile::stud_primitives_from_table;
 use brick_compile::connect::{
-    lattice_receptors, verified_patch_paths, ConnectorExtractor, FaceSection, InferredFeatures,
-    PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps, SnapShape,
-    CAP_FAR, ROUND,
+    verified_patch_paths, ConnectorExtractor, FaceSection, InferredFeatures, PrimitiveConnectors,
+    PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps, SnapShape, CAP_FAR, ROUND,
 };
 use brick_compile::cover::CoverShard;
 use brick_compile::flatten::Flattener;
-use brick_compile::lattice::{LatticeError, LatticeReceptor, ModelLattice};
+use brick_compile::lattice::{lattice_receptors, LatticeError, LatticeReceptor, ModelLattice};
 use brick_compile::model::{bake_model, bake_model_with, BakeOptions};
 use brick_compile::seat::Seating;
 use brick_compile::table::{table_footing, TableFooting};

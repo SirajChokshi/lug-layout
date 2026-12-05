@@ -2,8 +2,9 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
 
-use crate::lattice::{non_finite, record, unplaceable, Malformation, MalformedGeometry};
 use crate::ldraw::{self, ExactNumbers, LdrawFile, Line, Winding};
+use crate::library::{resolve_reference, Library, Lod};
+use crate::malformed::{non_finite, record, unplaceable, Malformation, MalformedGeometry};
 use crate::pieces::{PieceMap, NO_PIECE};
 use crate::round::{unit_round, UnitShape};
 use brick_math::affine::{Affine, Vec3};
@@ -11,22 +12,6 @@ use brick_math::exact::{Decimal, ExactAffine, ExactVec3};
 
 pub const INHERIT_COLOR: u32 = 16;
 const MAX_DEPTH: usize = 64;
-
-pub trait Library {
-    fn source(&self, path: &str) -> Option<&str>;
-
-    fn parsed(&self, path: &str) -> Option<Rc<LdrawFile>> {
-        self.source(path).map(|text| Rc::new(ldraw::parse(text)))
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Lod {
-    #[default]
-    Standard,
-    Low,
-    Far,
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Triangle {
@@ -115,25 +100,6 @@ impl Flattened {
 pub enum FlattenError {
     Unresolved { reference: String, from: String },
     TooDeep { path: String },
-}
-
-pub fn resolve_reference<L: Library + ?Sized>(
-    library: &L,
-    lod: Lod,
-    reference: &str,
-) -> Option<String> {
-    let reference = ldraw::normalize_reference(reference);
-    let low = format!("p/8/{reference}");
-    let candidates = [
-        (lod != Lod::Standard).then_some(low),
-        Some(format!("parts/{reference}")),
-        Some(format!("p/{reference}")),
-        Some(reference.clone()),
-    ];
-    candidates
-        .into_iter()
-        .flatten()
-        .find(|path| library.source(path).is_some())
 }
 
 pub struct Flattener<'a, L: Library> {
