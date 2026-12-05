@@ -817,6 +817,7 @@ export class WorldSession implements IWorldSession {
         async (error: unknown) => {
           if (!(error instanceof WorldNotStored)) throw error;
           restored = true;
+          this.copyLost = true;
           return this.restoreClearedWorld(current, id);
         },
       );
