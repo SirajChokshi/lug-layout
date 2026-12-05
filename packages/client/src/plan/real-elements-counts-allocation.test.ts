@@ -130,11 +130,7 @@ function bytesBeyondControl(readWindow: (reads: number) => void): ReadonlyArray<
   });
 }
 
-function median(values: ReadonlyArray<number>): number {
-  return values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)] ?? Number.NaN;
-}
-
-it("counts a placeable's real elements once, and reads them on every later fact measure without allocating in the young or old generation", () => {
+it("counts a placeable's real elements once, and reads them on every later fact measure without allocating in the young or old generation in any window", () => {
   const counts = new PlaceableElementCounts();
   const placeable = {};
   expect(counts.known(placeable)).toBeUndefined();
@@ -144,16 +140,8 @@ it("counts a placeable's real elements once, and reads them on every later fact 
   const windows = bytesBeyondControl((reads) => {
     for (let read = 0; read < reads; read++) counts.known(placeable);
   });
-  expect({
-    counts: counts.known(placeable),
-    bytesBeyondControl: {
-      young: median(windows.map((window) => window.young)),
-      old: median(windows.map((window) => window.old)),
-    },
-    windows,
-  }).toEqual({
+  expect({ counts: counts.known(placeable), windows }).toEqual({
     counts: { neverProduced: 0, explained: 1, unverifiable: 1 },
-    bytesBeyondControl: { young: 0, old: 0 },
-    windows: expect.any(Array),
+    windows: Array.from({ length: ROUNDS }, () => ({ young: 0, old: 0, collections: 0 })),
   });
 });
