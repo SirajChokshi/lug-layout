@@ -96,7 +96,7 @@ it("draws the rest of the palette when a thumbnail is cancelled with an import, 
   });
 });
 
-it("marks a thumbnail whose drawing crashes the import worker as not drawn, draws the rest of the palette, and never draws it again when it's asked for again, so a model whose preview crashes the worker can't crash it at every remount", async () => {
+it("marks a thumbnail whose drawing crashes the import worker as not drawn, draws the rest of the palette, tries it once more on the next request, and after a second failure keeps it not drawn without asking again, so a model whose preview crashes the worker can't crash it at every remount", async () => {
   const { thumbnails, renderer } = paletteOf(
     [WALL, GATE, SHED, ...SHOWN_AFTER_EACH_REMOUNT],
     (item) => (item === WALL ? new Error(WORKER_CRASH) : null),
@@ -104,11 +104,13 @@ it("marks a thumbnail whose drawing crashes the import worker as not drawn, draw
   for (const item of [WALL, GATE, SHED]) thumbnails.request(item);
   await vi.waitFor(() => expect(thumbnails.snapshot().urls.size).toBe(2));
   const failedFirst = [...thumbnails.snapshot().failed];
+  const drawingsAfterRemount: number[] = [];
 
   for (const shownAfter of SHOWN_AFTER_EACH_REMOUNT) {
     thumbnails.request(WALL);
     thumbnails.request(shownAfter);
     await vi.waitFor(() => expect(thumbnails.snapshot().urls.has(shownAfter)).toBe(true));
+    drawingsAfterRemount.push(renderer.drawings);
   }
   await settled();
 
@@ -116,13 +118,41 @@ it("marks a thumbnail whose drawing crashes the import worker as not drawn, draw
     failedFirst,
     drawn: [...thumbnails.snapshot().urls.keys()],
     failed: [...thumbnails.snapshot().failed],
-    drawings: renderer.drawings,
+    drawingsAfterRemount,
     unhandled,
   }).toEqual({
     failedFirst: [WALL],
     drawn: [GATE, SHED, ...SHOWN_AFTER_EACH_REMOUNT],
     failed: [WALL],
-    drawings: 6,
+    drawingsAfterRemount: [5, 6, 7],
+    unhandled: [],
+  });
+});
+
+it("draws a thumbnail whose first drawing crashed the import worker when it's asked for again, and no longer marks it not drawn", async () => {
+  const { thumbnails, renderer } = paletteOf([WALL, GATE], (item, drawing) =>
+    item === WALL && drawing === 1 ? new Error(WORKER_CRASH) : null,
+  );
+  for (const item of [WALL, GATE]) thumbnails.request(item);
+  await vi.waitFor(() => expect(thumbnails.snapshot().urls.has(GATE)).toBe(true));
+  const failedFirst = [...thumbnails.snapshot().failed];
+
+  thumbnails.request(WALL);
+  await vi.waitFor(() => expect(thumbnails.snapshot().urls.has(WALL)).toBe(true));
+  thumbnails.request(WALL);
+  await settled();
+
+  expect({
+    failedFirst,
+    drawn: Object.fromEntries(thumbnails.snapshot().urls),
+    failed: [...thumbnails.snapshot().failed],
+    drawings: renderer.drawings,
+    unhandled,
+  }).toEqual({
+    failedFirst: [WALL],
+    drawn: { [GATE]: `thumbnail of ${GATE}`, [WALL]: `thumbnail of ${WALL}` },
+    failed: [],
+    drawings: 3,
     unhandled: [],
   });
 });

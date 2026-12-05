@@ -655,8 +655,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   async itemThumbnail(itemId: string): Promise<ItemThumbnail | null> {
     const refId = this.itemRefId(itemId);
     if (refId === null) return this.partThumbnail(itemId);
-    const placeable = await this.load(refId).catch(() => null);
-    if (!placeable) return null;
+    const placeable = await this.load(refId);
     await this.meshes?.whenLoaded(new Set(placeable.parts.partIndex));
     return itemThumbnail(
       { ...placeable.parts, studs: placeable.studs },
