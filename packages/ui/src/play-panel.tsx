@@ -1,6 +1,8 @@
 import {
   PLAY_THROTTLE_STEP_LDU_PER_S,
   STUD_LDU,
+  followTrain,
+  followUntilFramed,
   type EditorSnapshot,
   type IEditor,
   type IEditorCamera,
@@ -27,10 +29,6 @@ const MISSING_TEXT: Readonly<Record<PlayMissing, string>> = {
   train:
     "No train stands on the rails. In Build, pick a train from the Sets tab's Trains shelf or import your own, and set it on the track.",
 };
-
-function followWith(camera: IEditorCamera, play: ITrainPlay, on: boolean): void {
-  play.follow(on ? (x, z) => camera.follow(x, z) : null);
-}
 
 function studsPerSecond(lduPerS: number): string {
   return (Math.abs(lduPerS) / STUD_LDU).toFixed(1);
@@ -111,10 +109,7 @@ export function PlayPanel({
 }: PlayPanelProps) {
   const snapshot = usePlaySnapshot(play);
   const editorSnapshot = useEditorSnapshot(editor);
-  useEffect(() => {
-    followWith(camera, play, true);
-    return () => play.follow(null);
-  }, [camera, play]);
+  useEffect(() => followUntilFramed(camera, play), [camera, play]);
   const running = snapshot.status === "running";
   const derailed = snapshot.derailSpeedLduPerS > 0;
   const moving = snapshot.targetLduPerS !== 0 || snapshot.speedLduPerS !== 0;
@@ -230,7 +225,7 @@ export function PlayPanel({
           <input
             type="checkbox"
             checked={snapshot.following}
-            onChange={(event) => followWith(camera, play, event.target.checked)}
+            onChange={(event) => followTrain(camera, play, event.target.checked)}
           />
           Follow
         </label>
