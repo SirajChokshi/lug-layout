@@ -1,4 +1,16 @@
-import type { ISceneBackend, WorldBox } from "@brr/render";
+import {
+  PERSPECTIVE_VIEW,
+  VIEW_AT_X,
+  VIEW_AT_Y,
+  VIEW_AT_Z,
+  VIEW_EYE_X,
+  VIEW_EYE_Y,
+  VIEW_EYE_Z,
+  VIEW_FLOATS,
+  VIEW_PLAN_HALF_HEIGHT,
+  type ISceneBackend,
+  type WorldBox,
+} from "@brr/render";
 import type { SavedViewV1 } from "@brr/schema/world";
 
 export type ViewMode = "orbit" | "plan";
@@ -27,8 +39,16 @@ const CORNER_SIDES = [-1, -1, 1, -1, 1, 1, -1, 1] as const;
 const CORNER_FLOATS = CORNER_SIDES.length;
 export const FOOTPRINT_FLOATS = CORNER_FLOATS + 2;
 const FOOTPRINT_KEY_FLOATS = 13;
-const SENT_VIEW_FLOATS = 8;
 const BOX_CORNERS = 8;
+export const ZOOM_REQUEST_NDC_X = 0;
+export const ZOOM_REQUEST_NDC_Y = 1;
+export const ZOOM_REQUEST_LOG_SCALE = 2;
+export const ZOOM_REQUEST_FLOATS = 3;
+const ZOOM_ANCHOR_X = 0;
+const ZOOM_ANCHOR_Y = 1;
+const ZOOM_ANCHOR_Z = 2;
+const ZOOM_LOG_SCALE = 3;
+const ZOOM_FLOATS = 4;
 
 export type CameraTarget = Pick<ISceneBackend, "setView">;
 
@@ -70,6 +90,13 @@ export interface GroundDirection {
   readonly z: number;
 }
 
+export interface CapturedView {
+  readonly mode: ViewMode;
+  readonly pose: SavedViewV1;
+  readonly orbitYaw: number;
+  readonly orbitPitch: number;
+}
+
 function requireFiniteTarget(x: number, z: number): void {
   if (!Number.isFinite(x) || !Number.isFinite(z)) {
     throw new RangeError(`the view can't centre on ${x}, ${z}: it isn't a point on the ground`);
@@ -103,9 +130,10 @@ export class ViewCamera {
   private readonly grabbed = new Float64Array(2);
   private readonly footprintKey = new Float64Array(FOOTPRINT_KEY_FLOATS).fill(Number.NaN);
   private readonly lastFootprint = new Float64Array(FOOTPRINT_FLOATS);
-  private readonly sentView = new Float64Array(SENT_VIEW_FLOATS).fill(Number.NaN);
+  private readonly sentView = new Float64Array(VIEW_FLOATS).fill(Number.NaN);
   private readonly footprintNdc = new Float64Array(FOOTPRINT_FLOATS);
   private readonly ndc = new Float64Array(2);
+  private readonly zoom = new Float64Array(ZOOM_FLOATS);
 
   constructor(fovYDegrees: number) {
     this.tanHalfFov = Math.tan((fovYDegrees * Math.PI) / 360);
@@ -196,13 +224,41 @@ export class ViewCamera {
   }
 
   zoomAt(ndcX: number, ndcY: number, logScale: number): void {
+    const ndc = this.ndc;
+    ndc[0] = ndcX;
+    ndc[1] = ndcY;
+    this.zoom[ZOOM_LOG_SCALE] = logScale;
+    this.zoomAtLogScale(ndc);
+  }
+
+  zoomByRatioAt(ndcX: number, ndcY: number, scaleRatio: number): void {
+    const ndc = this.ndc;
+    ndc[0] = ndcX;
+    ndc[1] = ndcY;
+    this.zoom[ZOOM_LOG_SCALE] = -Math.log(scaleRatio);
+    this.zoomAtLogScale(ndc);
+  }
+
+  zoomAtRequest(request: Float64Array): void {
+    this.zoom[ZOOM_LOG_SCALE] = request[ZOOM_REQUEST_LOG_SCALE] ?? 0;
+    this.zoomAtLogScale(request);
+  }
+
+  private zoomAtLogScale(ndc: Float64Array): void {
     this.settle();
     this.glideLog = 0;
-    if (this.groundHit(ndcX, ndcY, this.hit)) {
-      this.zoomAbout(this.hit[0] ?? 0, GROUND_Y_LDU, this.hit[1] ?? 0, logScale);
+    const zoom = this.zoom;
+    const { pose } = this;
+    if (this.castGround(ndc, ZOOM_REQUEST_NDC_X, this.hit)) {
+      zoom[ZOOM_ANCHOR_X] = this.hit[0] ?? 0;
+      zoom[ZOOM_ANCHOR_Y] = GROUND_Y_LDU;
+      zoom[ZOOM_ANCHOR_Z] = this.hit[1] ?? 0;
     } else {
-      this.zoomAbout(this.pose.targetX, this.pose.targetY, this.pose.targetZ, logScale);
+      zoom[ZOOM_ANCHOR_X] = pose.targetX;
+      zoom[ZOOM_ANCHOR_Y] = pose.targetY;
+      zoom[ZOOM_ANCHOR_Z] = pose.targetZ;
     }
+    this.zoomAboutAnchor();
   }
 
   private get safeCentreNdcX(): number {
@@ -222,8 +278,21 @@ export class ViewCamera {
   }
 
   glideZoomAt(ndcX: number, ndcY: number, logScale: number): void {
+    const ndc = this.ndc;
+    ndc[0] = ndcX;
+    ndc[1] = ndcY;
+    this.zoom[ZOOM_LOG_SCALE] = logScale;
+    this.glideZoomAtLogScale(ndc);
+  }
+
+  glideZoomAtRequest(request: Float64Array): void {
+    this.zoom[ZOOM_LOG_SCALE] = request[ZOOM_REQUEST_LOG_SCALE] ?? 0;
+    this.glideZoomAtLogScale(request);
+  }
+
+  private glideZoomAtLogScale(ndc: Float64Array): void {
     this.settle();
-    if (this.groundHit(ndcX, ndcY, this.hit)) {
+    if (this.castGround(ndc, ZOOM_REQUEST_NDC_X, this.hit)) {
       this.glideX = this.hit[0] ?? 0;
       this.glideY = GROUND_Y_LDU;
       this.glideZ = this.hit[1] ?? 0;
@@ -232,17 +301,25 @@ export class ViewCamera {
       this.glideY = this.pose.targetY;
       this.glideZ = this.pose.targetZ;
     }
-    this.glideLog += logScale;
+    this.glideLog += this.zoom[ZOOM_LOG_SCALE] ?? 0;
   }
 
-  private zoomAbout(anchorX: number, anchorY: number, anchorZ: number, logScale: number): boolean {
-    const before = this.pose.distance;
-    const after = clamp(before * Math.exp(logScale), MIN_DISTANCE_LDU, MAX_DISTANCE_LDU);
+  private zoomAboutAnchor(): boolean {
+    const zoom = this.zoom;
+    const anchorX = zoom[ZOOM_ANCHOR_X] ?? 0;
+    const anchorY = zoom[ZOOM_ANCHOR_Y] ?? 0;
+    const anchorZ = zoom[ZOOM_ANCHOR_Z] ?? 0;
+    const { pose } = this;
+    const before = pose.distance;
+    const after = Math.min(
+      Math.max(before * Math.exp(zoom[ZOOM_LOG_SCALE] ?? 0), MIN_DISTANCE_LDU),
+      MAX_DISTANCE_LDU,
+    );
     const scale = after / before;
-    this.pose.distance = after;
-    this.pose.targetX = anchorX + (this.pose.targetX - anchorX) * scale;
-    this.pose.targetY = anchorY + (this.pose.targetY - anchorY) * scale;
-    this.pose.targetZ = anchorZ + (this.pose.targetZ - anchorZ) * scale;
+    pose.distance = after;
+    pose.targetX = anchorX + (pose.targetX - anchorX) * scale;
+    pose.targetY = anchorY + (pose.targetY - anchorY) * scale;
+    pose.targetZ = anchorZ + (pose.targetZ - anchorZ) * scale;
     return after !== before;
   }
 
@@ -273,6 +350,34 @@ export class ViewCamera {
     out.pitch = pose.pitch;
   }
 
+  capture(): CapturedView {
+    const settled = this.tweening ? this.to : this.pose;
+    const { targetX, targetY, targetZ, distance, yaw, pitch } = settled;
+    const orbit = this.mode === "plan" ? this.orbitAngles : settled;
+    return {
+      mode: this.mode,
+      pose: { targetX, targetY, targetZ, distance, yaw, pitch },
+      orbitYaw: orbit.yaw,
+      orbitPitch: orbit.pitch,
+    };
+  }
+
+  resume(view: CapturedView): void {
+    this.settle();
+    const { pose } = view;
+    this.to.targetX = pose.targetX;
+    this.to.targetY = pose.targetY;
+    this.to.targetZ = pose.targetZ;
+    this.to.distance = pose.distance;
+    this.to.yaw = pose.yaw;
+    this.to.pitch = pose.pitch;
+    this.orbitAngles.yaw = view.orbitYaw;
+    this.orbitAngles.pitch = view.orbitPitch;
+    if (view.mode === "orbit") this.orthographic = false;
+    this.mode = view.mode;
+    this.startTween();
+  }
+
   restore(view: SavedViewV1 | null): void {
     this.tweening = false;
     this.tweenStartMs = Number.NaN;
@@ -296,6 +401,14 @@ export class ViewCamera {
     this.pose.targetY = GROUND_Y_LDU;
     this.pose.targetZ = z;
     this.offsetToSafeCentre(this.pose);
+  }
+
+  follow(x: number, z: number): void {
+    const pose = this.tweening ? this.to : this.pose;
+    pose.targetX = x;
+    pose.targetY = GROUND_Y_LDU;
+    pose.targetZ = z;
+    this.offsetToSafeCentre(pose);
   }
 
   frame(box: WorldBox): void {
@@ -444,7 +557,12 @@ export class ViewCamera {
     const share = 1 - Math.exp(-dtMs / ZOOM_GLIDE_TIME_CONSTANT_MS);
     let part = this.glideLog * share;
     if (Math.abs(this.glideLog - part) < ZOOM_GLIDE_DONE) part = this.glideLog;
-    const moved = this.zoomAbout(this.glideX, this.glideY, this.glideZ, part);
+    const zoom = this.zoom;
+    zoom[ZOOM_ANCHOR_X] = this.glideX;
+    zoom[ZOOM_ANCHOR_Y] = this.glideY;
+    zoom[ZOOM_ANCHOR_Z] = this.glideZ;
+    zoom[ZOOM_LOG_SCALE] = part;
+    const moved = this.zoomAboutAnchor();
     this.glideLog = moved ? this.glideLog - part : 0;
   }
 
@@ -470,13 +588,13 @@ export class ViewCamera {
     const upX = -sinPitch * cosYaw;
     const upY = cosPitch;
     const upZ = -sinPitch * sinYaw;
-    const eyeDistance = this.eyeDistance();
-    const eyeX = pose.targetX - forwardX * eyeDistance;
-    const eyeY = pose.targetY - forwardY * eyeDistance;
-    const eyeZ = pose.targetZ - forwardZ * eyeDistance;
     if (this.orthographic) {
-      const across = ndcX * this.halfHeight * this.aspect;
-      const along = ndcY * this.halfHeight;
+      const eyeX = pose.targetX - forwardX * PLAN_EYE_HEIGHT_LDU;
+      const eyeY = pose.targetY - forwardY * PLAN_EYE_HEIGHT_LDU;
+      const eyeZ = pose.targetZ - forwardZ * PLAN_EYE_HEIGHT_LDU;
+      const halfHeight = pose.distance * this.tanHalfFov;
+      const across = ndcX * halfHeight * (this.widthPx / this.heightPx);
+      const along = ndcY * halfHeight;
       out[0] = eyeX + rightX * across + upX * along;
       out[1] = eyeY + upY * along;
       out[2] = eyeZ + rightZ * across + upZ * along;
@@ -485,7 +603,10 @@ export class ViewCamera {
       out[5] = forwardZ;
       return;
     }
-    const across = ndcX * this.tanHalfFov * this.aspect;
+    const eyeX = pose.targetX - forwardX * pose.distance;
+    const eyeY = pose.targetY - forwardY * pose.distance;
+    const eyeZ = pose.targetZ - forwardZ * pose.distance;
+    const across = ndcX * this.tanHalfFov * (this.widthPx / this.heightPx);
     const along = ndcY * this.tanHalfFov;
     const dirX = forwardX + rightX * across + upX * along;
     const dirY = forwardY + upY * along;
@@ -580,44 +701,41 @@ export class ViewCamera {
     out[1] = (ray[2] ?? 0) + dirZ * reach;
   }
 
-  private eyeDistance(): number {
-    return this.orthographic ? PLAN_EYE_HEIGHT_LDU : this.pose.distance;
-  }
-
   apply(backend: CameraTarget): void {
     const { pose } = this;
-    const eyeDistance = this.eyeDistance();
-    const horizontal = eyeDistance * Math.cos(pose.pitch);
+    const cosPitch = Math.cos(pose.pitch);
+    const sinPitch = Math.sin(pose.pitch);
+    const horizontal = this.orthographic
+      ? PLAN_EYE_HEIGHT_LDU * cosPitch
+      : pose.distance * cosPitch;
+    const rise = this.orthographic ? PLAN_EYE_HEIGHT_LDU * sinPitch : pose.distance * sinPitch;
     const eyeX = pose.targetX + horizontal * Math.cos(pose.yaw);
-    const eyeY = pose.targetY + eyeDistance * Math.sin(pose.pitch);
+    const eyeY = pose.targetY + rise;
     const eyeZ = pose.targetZ + horizontal * Math.sin(pose.yaw);
     const sent = this.sentView;
-    const projection = this.orthographic ? 1 : 0;
-    const halfHeight = this.orthographic ? this.halfHeight : 0;
+    const plan = this.orthographic;
+    const planHalfHeight = pose.distance * this.tanHalfFov;
     if (
-      sent[0] === eyeX &&
-      sent[1] === eyeY &&
-      sent[2] === eyeZ &&
-      sent[3] === pose.targetX &&
-      sent[4] === pose.targetY &&
-      sent[5] === pose.targetZ &&
-      sent[6] === projection &&
-      sent[7] === halfHeight
+      sent[VIEW_EYE_X] === eyeX &&
+      sent[VIEW_EYE_Y] === eyeY &&
+      sent[VIEW_EYE_Z] === eyeZ &&
+      sent[VIEW_AT_X] === pose.targetX &&
+      sent[VIEW_AT_Y] === pose.targetY &&
+      sent[VIEW_AT_Z] === pose.targetZ &&
+      (plan
+        ? sent[VIEW_PLAN_HALF_HEIGHT] === planHalfHeight
+        : sent[VIEW_PLAN_HALF_HEIGHT] === PERSPECTIVE_VIEW)
     ) {
       return;
     }
-    sent[0] = eyeX;
-    sent[1] = eyeY;
-    sent[2] = eyeZ;
-    sent[3] = pose.targetX;
-    sent[4] = pose.targetY;
-    sent[5] = pose.targetZ;
-    sent[6] = projection;
-    sent[7] = halfHeight;
-    if (this.orthographic) {
-      backend.setView(eyeX, eyeY, eyeZ, pose.targetX, pose.targetY, pose.targetZ, halfHeight);
-      return;
-    }
-    backend.setView(eyeX, eyeY, eyeZ, pose.targetX, pose.targetY, pose.targetZ);
+    sent[VIEW_EYE_X] = eyeX;
+    sent[VIEW_EYE_Y] = eyeY;
+    sent[VIEW_EYE_Z] = eyeZ;
+    sent[VIEW_AT_X] = pose.targetX;
+    sent[VIEW_AT_Y] = pose.targetY;
+    sent[VIEW_AT_Z] = pose.targetZ;
+    if (plan) sent[VIEW_PLAN_HALF_HEIGHT] = planHalfHeight;
+    else sent[VIEW_PLAN_HALF_HEIGHT] = PERSPECTIVE_VIEW;
+    backend.setView(sent);
   }
 }

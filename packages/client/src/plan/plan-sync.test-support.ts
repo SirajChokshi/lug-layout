@@ -55,7 +55,14 @@ import {
 } from "@brr/math";
 import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
 import { OBSTACLE_KINDS } from "@brr/schema/world";
-import type { BufferMemory, ISceneBackend, PlanOverlay, RebaseEvent, WorldBox } from "@brr/render";
+import type {
+  BackendInfo,
+  BufferMemory,
+  ISceneBackend,
+  PlanOverlay,
+  RebaseEvent,
+  WorldBox,
+} from "@brr/render";
 import { fitAllBox } from "../camera/editor-camera.ts";
 import { overviewOf } from "../camera/overview.ts";
 import { GUIDE_GRID_LDU } from "../edit/table-tool.ts";
@@ -207,8 +214,21 @@ interface Recorder {
 export class RecordingBackend implements ISceneBackend, Recorder {
   overlays: ReadonlyArray<PlanOverlay> = [];
   boxes: ReadonlyArray<WorldBox> = [];
-  async init(): Promise<never> {
-    throw new Error("not used");
+  async init(): Promise<BackendInfo> {
+    return {
+      requestedApi: "webgl2",
+      activeApi: "webgl2",
+      adapter: "none",
+      backgroundSrgb: 0,
+      look: {
+        plastic: false,
+        gtao: false,
+        outlines: false,
+        bevel: false,
+        shadows: false,
+        oit: false,
+      },
+    };
   }
   setPalette(): void {}
   addParts(): void {}
@@ -239,6 +259,7 @@ export class RecordingBackend implements ISceneBackend, Recorder {
   setNoteShapes(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
+  rayThroughNdc(): void {}
   setView(): void {}
   resize(): void {}
   renderFrame(): void {}
@@ -982,6 +1003,7 @@ export class Pair {
     const z = anchor(() => box.minZ);
     const source: PlanModelSource = {
       id,
+      order: id,
       handle: {
         chunkKey: chunkKey(Math.floor(x / CHUNK), Math.floor(z / CHUNK)),
         slot: this.nextSlot++,
@@ -1038,7 +1060,8 @@ export class Pair {
   }
 
   renumbered(model: TestModel): TestModel {
-    return { ...model, id: this.nextModel++ };
+    const id = this.nextModel++;
+    return { ...model, id, order: id };
   }
 
   unreadableModel(field: BoxField): TestModel {
@@ -1129,8 +1152,10 @@ export class Pair {
   }
 
   copyInPlace(model: TestModel): TestModel {
+    const id = this.nextModel++;
     const source: PlanModelSource = {
-      id: this.nextModel++,
+      id,
+      order: id,
       handle: model.handle,
       placeable: { ...model.placeable },
       box: this.throwing.has(model.box) ? model.box : { ...model.box },

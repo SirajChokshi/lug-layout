@@ -1,5 +1,5 @@
 import { writeFile } from "node:fs/promises";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { EditorPage, TRACK_ITEM, type LatticePoint } from "./editor-page.ts";
 
 const STRAIGHT_PIECE = "track-piece:ldraw:74746";
@@ -14,6 +14,14 @@ const SHED_AT: LatticePoint = { x: -1120, z: -480 };
 const BEHIND_THE_VIEW: LatticePoint = { x: 0, z: -8000 };
 const ZOOM_IN = 2400;
 const SHED = "my-shed.ldr";
+const PLASTIC_RUN = "my-plastic-run.ldr";
+const PLASTIC_RUN_AT: LatticePoint = { x: 0, z: 160 };
+const SHORT_RUN_STRAIGHTS = 2;
+const SHORT_RUN_START: LatticePoint = { x: RUN_START.x, z: -160 };
+const SHORT_RUN_END: LatticePoint = {
+  x: SHORT_RUN_START.x - SHORT_RUN_STRAIGHTS * STRAIGHT_LDU,
+  z: SHORT_RUN_START.z,
+};
 const FAILING = 0;
 const WARNED = 1;
 const PASSING = 2;
@@ -36,6 +44,40 @@ function shed(): string {
   ].join("\n");
 }
 
+function plasticRun(): string {
+  return [
+    "0 My plastic run",
+    `0 Name: ${PLASTIC_RUN}`,
+    "0 Author: lug-layout e2e (a user's track container written at test time from official parts)",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+    "1 16 160 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+    "",
+  ].join("\n");
+}
+
+interface CheckLine {
+  readonly rule: string;
+  readonly tally: string;
+  readonly words: string;
+  readonly rows: number;
+}
+
+async function checkLines(page: Page): Promise<ReadonlyArray<CheckLine>> {
+  return page.locator(".plan-checks > li[data-check]").evaluateAll((items) =>
+    items.map((item) => {
+      const tally = item.firstElementChild?.textContent ?? "";
+      const line = item instanceof HTMLElement ? (item.innerText.split("\n")[0] ?? "") : "";
+      return {
+        rule: item.getAttribute("data-check") ?? "",
+        tally,
+        words: line.slice(tally.length).trim(),
+        rows: item.querySelectorAll(":scope > .plan-issues > li").length,
+      };
+    }),
+  );
+}
+
 function rankOf({ errors, warnings }: { readonly errors: number; readonly warnings: number }) {
   if (errors > 0) return FAILING;
   return warnings > 0 ? WARNED : PASSING;
@@ -52,9 +94,7 @@ async function shown(editor: EditorPage, centre: LatticePoint) {
   };
 }
 
-test("each plan issue is a row under its rule, failing rules first, and clicking it selects the parts it names and frames them: a user's own model off the table and the open end of a run that runs off it", async ({
-  page,
-}) => {
+async function shedOffTheTableBesideARun(page: Page) {
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
   await editor.zoom(900);
@@ -69,6 +109,13 @@ test("each plan issue is a row under its rule, failing rules first, and clicking
   const laid = await editor.dragTrack(RUN_START, RUN_END);
   await editor.escape();
   await editor.escape();
+  return { editor, imported, laid };
+}
+
+test("each plan issue is a row under its rule, failing rules first, and clicking it selects the parts it names and frames them: a user's own model off the table and the open end of a run that runs off it", async ({
+  page,
+}) => {
+  const { editor, imported, laid } = await shedOffTheTableBesideARun(page);
   const ranks = (
     await page.locator(".plan-checks > li[data-check]").evaluateAll((rows) =>
       rows.map((row) => ({
@@ -95,6 +142,91 @@ test("each plan issue is a row under its rule, failing rules first, and clicking
   expect(before).toEqual({ item: "", count: 0, framed: false });
   expect(shedRow).toEqual({ item: imported.item, count: 1, framed: true });
   expect(openEndRow).toEqual({ item: STRAIGHT_PIECE, count: 1, framed: true });
+});
+
+async function nextFrames(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+  );
+}
+
+test("the issue row naming the selection is marked current, and keeps the keyboard focus while nudges move what it names", async ({
+  page,
+}) => {
+  await shedOffTheTableBesideARun(page);
+  const rows = page.locator(".plan-checks button.plan-issue");
+  const shedRow = rows.filter({ hasText: SHED }).first();
+  await page.keyboard.press("Shift");
+  await shedRow.focus();
+  await page.keyboard.press("Enter");
+  const heldBy = async () =>
+    page.evaluate((shedName) => {
+      const focused = document.activeElement;
+      const severity = focused?.querySelector(".plan-severity")?.textContent ?? "";
+      return {
+        focusedCurrent: focused?.getAttribute("aria-current") ?? null,
+        namesShed: focused?.textContent?.startsWith(`${severity} ${shedName}`) ?? false,
+        current: document.querySelectorAll('.plan-checks button.plan-issue[aria-current="true"]')
+          .length,
+      };
+    }, SHED);
+  await expect(rows.and(page.locator('[aria-current="true"]'))).toHaveCount(1);
+  const selected = await heldBy();
+  const nudged = [];
+  for (let press = 0; press < 3; press += 1) {
+    await page.keyboard.press("ArrowUp");
+    await nextFrames(page);
+    nudged.push(await heldBy());
+  }
+  const held = { focusedCurrent: "true", namesShed: true, current: 1 };
+
+  expect({ selected, nudged }).toEqual({ selected: held, nudged: [held, held, held] });
+});
+
+test("a plan check reads its passing words only while it has no issue rows, whichever run or model the rows name: a laid run with two open ends on the table and a user's own plastic run with two more", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(900);
+  await editor.drawTable(TABLE_FROM, TABLE_TO);
+  const empty = await checkLines(page);
+  const passingWords = new Map(empty.map((line) => [line.rule, line.words]));
+  await editor.choose(TRACK_ITEM);
+  const laid = await editor.dragTrack(SHORT_RUN_START, SHORT_RUN_END);
+  await editor.escape();
+  await editor.escape();
+  const file = test.info().outputPath(PLASTIC_RUN);
+  await writeFile(file, plasticRun());
+  const imported = await editor.importModel(file);
+  expect(imported.status, imported.text).toBe("placeable");
+  await editor.placeAt(imported.item, PLASTIC_RUN_AT);
+  await editor.escape();
+  const lines = await checkLines(page);
+  const openEnds = page.locator('.plan-checks > li[data-check="trackOpenEnd"]');
+  await openEnds.scrollIntoViewIfNeeded();
+  await page
+    .locator('section[aria-label="Plan issues"]')
+    .screenshot({ path: test.info().outputPath("open-ends-check.png") });
+  const openEndRows = await openEnds.locator(":scope > .plan-issues .plan-issue").allInnerTexts();
+
+  expect(laid.pieces).toBe(SHORT_RUN_STRAIGHTS);
+  expect(empty.filter((line) => line.rows > 0)).toEqual([]);
+  expect({
+    line: lines.find((line) => line.rule === "trackOpenEnd"),
+    plasticRunEnds: openEndRows.filter((row) => row.includes(`on ${PLASTIC_RUN}`)).length,
+    laidRunEnds: openEndRows.filter((row) => row.includes("on Train Track 9V Straight")).length,
+  }).toEqual({
+    line: { rule: "trackOpenEnd", tally: "4 errors", words: "Open track ends", rows: 4 },
+    plasticRunEnds: 2,
+    laidRunEnds: 2,
+  });
+  expect(
+    lines.filter((line) => (line.rows === 0) !== (line.words === passingWords.get(line.rule))),
+  ).toEqual([]);
 });
 
 test("a rule that holds both warnings and errors says which row is which in words, not by colour alone: a Passing siding's dead ends and the open ends of a separate run", async ({

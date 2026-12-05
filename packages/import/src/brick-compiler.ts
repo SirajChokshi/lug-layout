@@ -3,16 +3,13 @@ import { modelPartCells } from "@brr/catalog/model-part-cells";
 import type { BakeFaces } from "./bake-faces.ts";
 import {
   type AuthoredIdentification,
-  CompilerBake,
-  CompilerBakeNeeds,
-  CompilerCompile,
+  type CompilerCompile,
   type BakeShard,
   COMPILER_PROTOCOL,
   CompilerError,
-  CompilerModelRead,
-  CompilerTrackGeometry,
-  CompilerWheelsetRides,
-  StudioRead,
+  type CompilerTrackGeometry,
+  type CompilerWheelsetRides,
+  type StudioRead,
   type CompilerBaked,
   type CompilerBakePhases,
   type CompilerBlobs,
@@ -30,7 +27,9 @@ import {
   type SeatRefusal,
   type TrackGeometryQuery,
 } from "@brr/schema/bundle";
-import { BlueBrickRead } from "@brr/schema/bluebrick";
+import type { BlueBrickRead } from "@brr/schema/bluebrick";
+import { CompilerReplies } from "@brr/schema/compiler-replies";
+import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { WasiReactor } from "./wasi-reactor.ts";
 
@@ -195,23 +194,26 @@ function valueBytes(values: Uint32Array | Int32Array | Float64Array): Uint8Array
 }
 
 function faceSegments(faces: BakeFaces): Segments {
+  const segment = COMPILER_WIRE.faceSegment;
   return {
-    faceParts: valueBytes(faces.instanceParts),
-    faceStarts: valueBytes(faces.partStarts),
-    faceSixteenths: valueBytes(faces.sixteenths),
-    faceDirections: faces.directions,
-    faceGenders: faces.genders,
-    faceCaps: faces.caps,
-    faceSlides: faces.slides,
-    faceGroups: utf8.encode(JSON.stringify(faces.groups)),
-    faceSectionStarts: valueBytes(faces.sectionStarts),
-    faceSectionCodes: faces.sectionCodes,
-    faceSectionSizes: valueBytes(faces.sectionSizes),
-    faceSectionLengths: valueBytes(faces.sectionLengths),
+    [segment.instanceParts]: valueBytes(faces.instanceParts),
+    [segment.partStarts]: valueBytes(faces.partStarts),
+    [segment.sixteenths]: valueBytes(faces.sixteenths),
+    [segment.directions]: faces.directions,
+    [segment.genders]: faces.genders,
+    [segment.caps]: faces.caps,
+    [segment.slides]: faces.slides,
+    [segment.groups]: utf8.encode(JSON.stringify(faces.groups)),
+    [segment.sectionStarts]: valueBytes(faces.sectionStarts),
+    [segment.sectionCodes]: faces.sectionCodes,
+    [segment.sectionSizes]: valueBytes(faces.sectionSizes),
+    [segment.sectionLengths]: valueBytes(faces.sectionLengths),
   };
 }
 
-const HEADER_LENGTH_BYTES = 4;
+const HEADER_LENGTH_BYTES = COMPILER_WIRE.frame.headerLengthBytes;
+const SEGMENT = COMPILER_WIRE.segment;
+const BLOB = COMPILER_WIRE.blob;
 const utf8 = new TextEncoder();
 
 class RequestPayload {
@@ -268,8 +270,8 @@ function vehicleOf(
 function bakedVehicles(header: CompilerBaked, body: Uint8Array): ReadonlyArray<PartVehicle> {
   const { vehicles, blobs } = header;
   if (vehicles === undefined) return [];
-  const vehicleBody = new Uint32Array(bytesOf(body, blobs, "vehicleBody"));
-  const bogieInstances = new Uint32Array(bytesOf(body, blobs, "bogieInstances"));
+  const vehicleBody = new Uint32Array(bytesOf(body, blobs, BLOB.vehicleBody));
+  const bogieInstances = new Uint32Array(bytesOf(body, blobs, BLOB.bogieInstances));
   return vehicles.map((vehicle) => vehicleOf(vehicle, vehicleBody, bogieInstances));
 }
 
@@ -296,7 +298,7 @@ function bakedModel(header: CompilerBaked, body: Uint8Array): BakedModel {
     studCover: {
       studs: cover.studs,
       covered: cover.coveredStuds,
-      visibleBits: new Uint32Array(bytesOf(body, blobs, "visibleBits")),
+      visibleBits: new Uint32Array(bytesOf(body, blobs, BLOB.visibleBits)),
     },
     cells:
       cells === null
@@ -307,18 +309,18 @@ function bakedModel(header: CompilerBaked, body: Uint8Array): BakedModel {
             width: cells.size[0],
             depth: cells.size[1],
             restY: cells.bottomY,
-            footprint: new Uint32Array(bytesOf(body, blobs, "footprint")),
-            flat: new Uint32Array(bytesOf(body, blobs, "flat")),
-            columnBottom: new Int16Array(bytesOf(body, blobs, "columnBottom")),
-            columnTop: new Int16Array(bytesOf(body, blobs, "columnTop")),
+            footprint: new Uint32Array(bytesOf(body, blobs, BLOB.footprint)),
+            flat: new Uint32Array(bytesOf(body, blobs, BLOB.flat)),
+            columnBottom: new Int16Array(bytesOf(body, blobs, BLOB.columnBottom)),
+            columnTop: new Int16Array(bytesOf(body, blobs, BLOB.columnTop)),
             footing: {
-              instance: new Uint32Array(bytesOf(body, blobs, "footingInstance")),
-              cell: new Uint32Array(bytesOf(body, blobs, "footingCell")),
+              instance: new Uint32Array(bytesOf(body, blobs, BLOB.footingInstance)),
+              cell: new Uint32Array(bytesOf(body, blobs, BLOB.footingCell)),
             },
             partCells: modelPartCells(
-              new Uint32Array(bytesOf(body, blobs, "partCell")),
-              new Uint32Array(bytesOf(body, blobs, "partInstance")),
-              new Int32Array(bytesOf(body, blobs, "partBoxes")),
+              new Uint32Array(bytesOf(body, blobs, BLOB.partCell)),
+              new Uint32Array(bytesOf(body, blobs, BLOB.partInstance)),
+              new Int32Array(bytesOf(body, blobs, BLOB.partBoxes)),
               cells.size[0] * cells.size[1],
               "the imported model",
             ),
@@ -436,32 +438,35 @@ export class BrickCompiler {
   readModel(source: string, options: ModelBakeOptions = {}): ModelRead {
     const { header, body } = this.call(
       { op: "readModel", omrAuthoringIdentification: options.omrAuthoringIdentification ?? false },
-      { source: utf8.encode(source) },
+      { [SEGMENT.source]: utf8.encode(source) },
     );
-    const read = decodedOrThrow(decode(CompilerModelRead, header), "brick-compile readModel");
+    const read = decodedOrThrow(
+      decode(CompilerReplies.readModel, header),
+      "brick-compile readModel",
+    );
     return {
       sections: read.sections,
       parts: read.parts,
       inlineParts: read.inlineParts,
       looseGeometry: read.looseGeometry,
-      instancePart: new Uint32Array(bytesOf(body, read.blobs, "instancePart")),
-      instanceColor: new Uint32Array(bytesOf(body, read.blobs, "instanceColor")),
-      instanceTransform: new Float64Array(bytesOf(body, read.blobs, "instanceTransform")),
-      instanceSubmodel: new Int32Array(bytesOf(body, read.blobs, "instanceSubmodel")),
-      submodelParent: new Int32Array(bytesOf(body, read.blobs, "submodelParent")),
-      submodelMatrix: new Float64Array(bytesOf(body, read.blobs, "submodelMatrix")),
+      instancePart: new Uint32Array(bytesOf(body, read.blobs, BLOB.instancePart)),
+      instanceColor: new Uint32Array(bytesOf(body, read.blobs, BLOB.instanceColor)),
+      instanceTransform: new Float64Array(bytesOf(body, read.blobs, BLOB.instanceTransform)),
+      instanceSubmodel: new Int32Array(bytesOf(body, read.blobs, BLOB.instanceSubmodel)),
+      submodelParent: new Int32Array(bytesOf(body, read.blobs, BLOB.submodelParent)),
+      submodelMatrix: new Float64Array(bytesOf(body, read.blobs, BLOB.submodelMatrix)),
       lsynth: {
         labels: read.lsynth.map((group) => group.label),
         colors: read.lsynth.map((group) => group.color),
-        instanceElement: new Int32Array(bytesOf(body, read.blobs, "instanceLsynth")),
+        instanceElement: new Int32Array(bytesOf(body, read.blobs, BLOB.instanceLsynth)),
       },
       authoredIdentification: read.authoredIdentification ?? null,
     };
   }
 
   readStudio(io: Uint8Array): StudioRead {
-    const { header } = this.call({ op: "readStudio" }, { io });
-    return decodedOrThrow(decode(StudioRead, header), "brick-compile readStudio");
+    const { header } = this.call({ op: "readStudio" }, { [SEGMENT.io]: io });
+    return decodedOrThrow(decode(CompilerReplies.readStudio, header), "brick-compile readStudio");
   }
 
   wheelsetRides(
@@ -469,28 +474,36 @@ export class BrickCompiler {
     heads: ReadonlyArray<RidesHead>,
   ): CompilerWheelsetRides["wheelsets"] {
     const { header } = this.call({ op: "wheelsetRides", surfaces, heads }, {});
-    return decodedOrThrow(decode(CompilerWheelsetRides, header), "brick-compile wheelsetRides")
-      .wheelsets;
+    return decodedOrThrow(
+      decode(CompilerReplies.wheelsetRides, header),
+      "brick-compile wheelsetRides",
+    ).wheelsets;
   }
 
   trackGeometry(query: TrackGeometryQuery, library: LibraryFiles): CompilerTrackGeometry {
     const { header } = this.call({ op: "trackGeometry", query }, {}, library);
-    return decodedOrThrow(decode(CompilerTrackGeometry, header), "brick-compile trackGeometry");
+    return decodedOrThrow(
+      decode(CompilerReplies.trackGeometry, header),
+      "brick-compile trackGeometry",
+    );
   }
 
   readBlueBrick(bbm: Uint8Array): BlueBrickRead {
-    const { header } = this.call({ op: "readBlueBrick" }, { bbm });
-    return decodedOrThrow(decode(BlueBrickRead, header), "brick-compile readBlueBrick");
+    const { header } = this.call({ op: "readBlueBrick" }, { [SEGMENT.bbm]: bbm });
+    return decodedOrThrow(
+      decode(CompilerReplies.readBlueBrick, header),
+      "brick-compile readBlueBrick",
+    );
   }
 
   compile(request: CompileRequest, library: LibraryFiles): CompileOutput {
     const { model, ...rest } = request;
     const { header, body } = this.call(
       { op: "compile", ...rest },
-      { source: utf8.encode(model) },
+      { [SEGMENT.source]: utf8.encode(model) },
       library,
     );
-    const output = decodedOrThrow(decode(CompilerCompile, header), "brick-compile compile");
+    const output = decodedOrThrow(decode(CompilerReplies.compile, header), "brick-compile compile");
     const slice = ([offset, length]: Range): Uint8Array => body.slice(offset, offset + length);
     return {
       weldEpsilonLdu: output.weldEpsilonLdu,
@@ -515,14 +528,14 @@ export class BrickCompiler {
     const { header } = this.call(
       { op: "bakeNeeds", studPrimitives: request.studPrimitives, vehicles: request.vehicles },
       {
-        source: utf8.encode(request.source),
-        drawn: request.drawn,
+        [SEGMENT.source]: utf8.encode(request.source),
+        [SEGMENT.drawn]: request.drawn,
         ...(request.faces === undefined ? {} : faceSegments(request.faces)),
       },
       library,
       records,
     );
-    return decodedOrThrow(decode(CompilerBakeNeeds, header), "brick-compile bakeNeeds");
+    return decodedOrThrow(decode(CompilerReplies.bakeNeeds, header), "brick-compile bakeNeeds");
   }
 
   bake(
@@ -534,14 +547,14 @@ export class BrickCompiler {
     const { header, body } = this.call(
       { op: "bake", ...rest },
       {
-        source: utf8.encode(source),
-        drawn,
+        [SEGMENT.source]: utf8.encode(source),
+        [SEGMENT.drawn]: drawn,
         ...(faces === undefined ? {} : faceSegments(faces)),
       },
       library,
       records,
     );
-    const outcome = decodedOrThrow(decode(CompilerBake, header), "brick-compile bake");
+    const outcome = decodedOrThrow(decode(CompilerReplies.bake, header), "brick-compile bake");
     return outcome.status === "baked" ? bakedModel(outcome, body) : outcome;
   }
 }
