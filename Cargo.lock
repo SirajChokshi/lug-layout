@@ -39,6 +39,7 @@ name = "brick-compile-cli"
 version = "0.1.0"
 dependencies = [
  "brick-compile",
+ "brick-layout",
  "brick-math",
  "serde_json",
 ]
@@ -60,6 +61,7 @@ version = "0.1.0"
 dependencies = [
  "brick-math",
  "brick-plugin",
+ "rustc-hash",
  "serde_json",
 ]
 
