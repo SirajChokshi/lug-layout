@@ -9,7 +9,11 @@ import { mainThreadModules } from "../client.module.ts";
 import { EDITOR, HOTBAR, PLAN_SERVICE, SHOWCASE, TRAIN_PLAY } from "../tokens.ts";
 import { InputController } from "./input-controller.ts";
 
-const NO_INLINING = ["--no-turbo-inlining", "--no-maglev-inlining"];
+const MEASURING_FLAGS = [
+  "--no-turbo-inlining",
+  "--no-maglev-inlining",
+  "--no-concurrent-recompilation",
+];
 const YOUNG_SPACES = ["new_space", "new_large_object_space"];
 const OLD_SPACES = ["old_space", "large_object_space"];
 const WIDTH_PX = 1280;
@@ -109,7 +113,7 @@ const WHEEL_IN = wheelOf(-MOUSE_NOTCH_PX);
 
 function collectOrThrow(): NodeJS.GCFunction {
   const collect = globalThis.gc;
-  const missing = NO_INLINING.filter((flag) => !process.execArgv.includes(flag));
+  const missing = MEASURING_FLAGS.filter((flag) => !process.execArgv.includes(flag));
   if (!collect || missing.length > 0) {
     throw new Error(
       `run the allocation tests with ${[...missing, ...(collect ? [] : ["--expose-gc"])].join(" and ")}`,
@@ -209,7 +213,7 @@ function twoFingerMoves(move: (pointer: Finger) => void): () => void {
   };
 }
 
-it("zooms through the camera and the input controller without allocating once warm, with V8 inlining nothing: on a twelve-room layout, after ten warm-up windows, each of twenty windows of wheel notches, each stepped through a camera frame, with or without a surface under the pointer, or of pinches allocates 0 young and 0 old bytes with no collection, and each of twenty windows of two-finger moves through the input controller reads exactly what main's TwoFingerTouch.move reads on its own", () => {
+it("zooms through the camera and the input controller without allocating once warm, with V8 inlining nothing and compiling on the main thread: on a twelve-room layout, after ten warm-up windows, each of twenty windows of wheel notches, each stepped through a camera frame, with or without a surface under the pointer, or of pinches allocates 0 young and 0 old bytes with no collection, and each of twenty windows of two-finger moves through the input controller reads exactly what main's TwoFingerTouch.move reads on its own", () => {
   const collect = collectOrThrow();
   warmHeapReads();
   const { camera, input } = zoomRig();
