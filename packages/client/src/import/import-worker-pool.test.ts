@@ -252,6 +252,7 @@ it("settles the pool's other requests in flight when an import is cancelled, as 
     pool.rollingDiagnostics({ baseUrl: "unused", index: "unused" } as never, ["3001"]),
     pool.layoutParts({ fileName: "my-yard.ldr", text: "" } as never),
     pool.studioSource({ fileName: "my-yard.io", bytes: new Uint8Array() } as never),
+    pool.thumbnail({ meshes: [] } as never, []),
   ].map((request) =>
     request.then(
       () => "answered",
@@ -263,6 +264,7 @@ it("settles the pool's other requests in flight when an import is cancelled, as 
 
   await expect(hung).rejects.toThrow("the import was cancelled");
   expect(await Promise.all(unanswered)).toEqual([
+    expect.stringContaining("the import was cancelled"),
     expect.stringContaining("the import was cancelled"),
     expect.stringContaining("the import was cancelled"),
     expect.stringContaining("the import was cancelled"),

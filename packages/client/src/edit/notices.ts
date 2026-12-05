@@ -1,18 +1,20 @@
+import type { Outcome, Subject } from "@brr/schema/outcome";
 import { inject, injectable } from "inversify";
 import { NO_LATTICE_REASON } from "../catalog/placeable-catalog.ts";
 import type { IOutcomes, ReportedOutcome } from "../outcomes/outcome-channel.ts";
-import { REASON } from "../outcomes/outcome-codes.ts";
+import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
 import { spokenText } from "../outcomes/outcome-text.ts";
 import { EDITOR, OUTCOMES } from "../tokens.ts";
 import type {
   EditorSnapshot,
   IEditor,
+  ModelImportStatus,
   ModelImportView,
   ReplacedCopiesView,
   ReplaceOfferView,
 } from "./editor.ts";
 import type { WorldOpeningView } from "./world-session.ts";
-import { numberedText } from "./numbered-name.ts";
+import { numberedText, type NumberedName } from "./numbered-name.ts";
 import { studsAt } from "./stud-text.ts";
 
 export type NoticeTone = "progress" | "note" | "warn" | "error";
@@ -105,9 +107,18 @@ function importText(view: ModelImportView): string {
   return statusText(view);
 }
 
+const STATUSES_SAID_WITH_REPLACED: ReadonlySet<ModelImportStatus> = new Set([
+  "checking",
+  "check-failed",
+]);
+
 export function modelImportText(view: ModelImportView): string {
-  const status = importText(view);
-  return view.replaced === undefined ? status : `${status}. ${replacedText(view.replaced)}`;
+  const { replaced, numbered, ...unnumbered } = view;
+  if (replaced === undefined) return importText(view);
+  const replacedLine = replacedText(replaced, numbered);
+  return STATUSES_SAID_WITH_REPLACED.has(view.status)
+    ? `${statusText(unnumbered)}. ${replacedLine}`
+    : replacedLine;
 }
 
 function placedCopies(count: number): string {
@@ -118,8 +129,17 @@ export function replaceOfferText({ name, copies, authorStated }: ReplaceOfferVie
   return `Replace ${placedCopies(copies)} of ${name}${authorStated ? "" : " (author not stated)"}`;
 }
 
-export function replacedText({ name, replaced, kept }: ReplacedCopiesView): string {
-  const done = `Replaced ${placedCopies(replaced)} of ${name}.`;
+function updatedFileText(numbered: NumberedName | undefined): string {
+  return numbered === undefined
+    ? "the updated file"
+    : `the updated file, listed as ${numberedText(numbered)}`;
+}
+
+function replacedText(
+  { name, replaced, kept }: ReplacedCopiesView,
+  numbered: NumberedName | undefined,
+): string {
+  const done = `Replaced ${placedCopies(replaced)} of ${name} with ${updatedFileText(numbered)}.`;
   if (kept.length === 0) return done;
   const left = kept.map(({ x, z, reason }) => `the copy at ${studsAt(x, z)}: ${reason}`);
   const them = kept.length === 1 ? "it" : "them";
@@ -128,7 +148,7 @@ export function replacedText({ name, replaced, kept }: ReplacedCopiesView): stri
 
 export function modelImportWarns(view: ModelImportView): boolean {
   if ((view.replaced?.kept.length ?? 0) > 0) return true;
-  if (view.outcome !== undefined && settled(view)) {
+  if (view.replaced === undefined && view.outcome !== undefined && settled(view)) {
     const { tone } = view.outcome.text;
     return tone === "partial" || tone === "refused";
   }
@@ -136,6 +156,22 @@ export function modelImportWarns(view: ModelImportView): boolean {
     view.status === "refused" ||
     view.status === "check-failed" ||
     (view.status === "held" && view.reason !== null)
+  );
+}
+
+function subjectsOf({ changes, reasons }: Outcome): ReadonlyArray<Subject> {
+  const changed = changes.flatMap((change) => {
+    if ("subjects" in change) return change.subjects;
+    return change.subject === undefined ? [] : [change.subject];
+  });
+  return [...changed, ...reasons.flatMap((reason) => reason.subjects)];
+}
+
+function reportsImport(outcome: Outcome, view: ModelImportView): boolean {
+  return subjectsOf(outcome).some((subject) =>
+    view.item === null
+      ? subject.name === view.file
+      : subject.kind === SUBJECT.catalogItem && subject.id === view.item,
   );
 }
 
@@ -167,7 +203,7 @@ export class NoticeService implements INotices {
   private toldOutcome = 0;
   private shownOutcome = 0;
   private outcomeOffer: OutcomeOffer | null = null;
-  private errorBeforeImportOutcome = false;
+  private errorBeforeImport = false;
 
   private readonly cancelImport: NoticeAction;
 
@@ -192,7 +228,7 @@ export class NoticeService implements INotices {
   dismiss(id: number): void {
     const dismissed = this.shown.find((notice) => notice.id === id);
     if (dismissed === undefined) return;
-    if (dismissed.source === "outcome") this.errorBeforeImportOutcome = false;
+    if (dismissed.source === "outcome") this.errorBeforeImport = false;
     this.shown = this.shown.filter((notice) => notice.id !== id);
     this.changed();
   }
@@ -204,11 +240,11 @@ export class NoticeService implements INotices {
     }
     this.toldOutcome = latest.serial;
     const tone = outcomeTone(latest);
-    if (this.errorBeforeImportOutcome && tone !== "error") {
-      this.errorBeforeImportOutcome = false;
+    if (this.errorBeforeImport && tone !== "error" && this.reportsCurrentImport(latest.outcome)) {
+      this.errorBeforeImport = false;
       return;
     }
-    this.errorBeforeImportOutcome = tone === "error" && this.importUnreported();
+    this.errorBeforeImport = tone === "error" && this.importUnreported();
     this.shownOutcome = latest.serial;
     this.outcomeOffer = outcomeOffer(this.editor.snapshot(), latest.serial);
     this.show("outcome", { tone, text: spokenText(latest.text), ...this.offeredAction() });
@@ -254,6 +290,10 @@ export class NoticeService implements INotices {
     });
   }
 
+  private reportsCurrentImport(outcome: Outcome): boolean {
+    return this.modelImport !== null && reportsImport(outcome, this.modelImport);
+  }
+
   private notice(snapshot: EditorSnapshot): void {
     const { modelImport, opening, catalogError, frameRefusal } = snapshot;
     const before = this.shown;
@@ -272,7 +312,7 @@ export class NoticeService implements INotices {
       const progress = modelImport !== null && !settled(modelImport);
       const cancellable = modelImport?.status === "importing";
       if (started) {
-        this.errorBeforeImportOutcome = false;
+        this.errorBeforeImport = false;
         this.show("outcome", null);
       }
       this.show(

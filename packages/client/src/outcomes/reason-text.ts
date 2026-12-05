@@ -76,6 +76,7 @@ const PHRASES: Readonly<Record<ReasonCode, Phrase>> = {
   [REASON.editorLoading]: "the editor is still loading",
   [REASON.readOnly]: "this world is open in another tab, so this tab can only look",
   [REASON.playing]: "leave Play first (Shift+P)",
+  [REASON.showcasing]: "leave the showcase view first (Esc)",
   [REASON.notPlaying]: "Play isn't running: press Shift+P to start it",
   [REASON.derailed]: "the train is off the rails: press E to put it back",
   [REASON.notDerailed]: "every train is on the rails",
@@ -140,7 +141,7 @@ const PHRASES: Readonly<Record<ReasonCode, Phrase>> = {
   ),
   [REASON.heldOfImported]: ({ subjects }) => {
     const others = subjects.slice(1);
-    return `${namesOf(subjects.slice(0, 1))} is held; ${namesOf(others)} ${isAre(others)} in your hotbar and Your models`;
+    return `${namesOf(subjects.slice(0, 1))} is held; ${namesOf(others)} ${isAre(others)} in Your models`;
   },
   [REASON.otherTabLetGo]: "the other tab let it go, so this tab can edit it now",
   [REASON.partsMoved]: ({ detail }) =>

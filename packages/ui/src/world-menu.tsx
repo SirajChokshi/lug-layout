@@ -7,9 +7,11 @@ import {
   type EditorSnapshot,
   type IEditor,
   type IOutcomes,
+  type IShowcase,
   type IStarterWorlds,
   type ModelImportView,
   type ReportedOutcome,
+  type UnloadedView,
   type WorldFileView,
   type WorldOpeningView,
 } from "@brr/client";
@@ -20,6 +22,7 @@ import { ImportReportDetails } from "./import-report.tsx";
 import { RealElementsRow } from "./real-elements-row.tsx";
 import type { ModelFilePicker } from "./model-file-picker.tsx";
 import { useLatestOutcome } from "./outcome-line.tsx";
+import { pictureStatusText, savePictureFile, useShowcaseSnapshot } from "./showcase-bar.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
@@ -29,6 +32,7 @@ interface WorldMenuProps {
   readonly starters: IStarterWorlds;
   readonly outcomes: IOutcomes;
   readonly picker: ModelFilePicker;
+  readonly showcase: IShowcase;
 }
 
 function plural(count: number, one: string, many: string): string {
@@ -121,6 +125,41 @@ function ImportLine({ view }: { readonly view: ModelImportView }) {
   );
 }
 
+function UnloadedList({
+  editor,
+  unloaded,
+  readOnly,
+}: {
+  readonly editor: IEditor;
+  readonly unloaded: ReadonlyArray<UnloadedView>;
+  readonly readOnly: boolean;
+}) {
+  if (unloaded.length === 0) return null;
+  const onDelete = (item: UnloadedView): void => {
+    if (window.confirm(`Delete ${item.label} from this world? This can't be undone.`)) {
+      editor.removeUnloaded(item.id);
+    }
+  };
+  return (
+    <details className="world-unloaded">
+      <summary>{integer.format(unloaded.length)} not loaded</summary>
+      <p className="world-note">
+        Kept in the world file but not drawn or counted. They're marked where they stand.
+      </p>
+      <ul>
+        {unloaded.map((item) => (
+          <li key={item.id} data-unloaded={item.id}>
+            <span>{item.label}</span>
+            <button type="button" disabled={readOnly} onClick={() => onDelete(item)}>
+              Delete
+            </button>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function ModelImportStatus({
   editor,
   view,
@@ -175,6 +214,7 @@ function ModelImportStatus({
             report={view.report}
             studio={view.studio}
             offLattice={view.offLattice}
+            restTie={view.restTie}
             refused={view.status === "refused"}
           >
             <RealElementsRow view={view.realElements} />
@@ -230,7 +270,16 @@ function useUnloadGuard(unsavedEdits: boolean): void {
   }, [unsavedEdits]);
 }
 
-export function WorldMenu({ editor, snapshot, starters, outcomes, picker }: WorldMenuProps) {
+export function WorldMenu({
+  editor,
+  snapshot,
+  starters,
+  outcomes,
+  picker,
+  showcase,
+}: WorldMenuProps) {
+  const { picture } = useShowcaseSnapshot(showcase);
+  const pictureStatus = pictureStatusText(picture);
   const [newName, setNewName] = useState("");
   const [open, setOpen] = useState(false);
   const importInput = useRef<HTMLInputElement>(null);
@@ -317,6 +366,7 @@ export function WorldMenu({ editor, snapshot, starters, outcomes, picker }: Worl
           )}
         </p>
       )}
+      <UnloadedList editor={editor} unloaded={snapshot.unloaded} readOnly={readOnly} />
       {storageError !== null && (
         <p className="world-warning" data-storage="unavailable" title={storageError}>
           Storage unavailable
@@ -327,6 +377,17 @@ export function WorldMenu({ editor, snapshot, starters, outcomes, picker }: Worl
           {warning}
         </p>
       ))}
+      {stored && snapshot.storageKept === "best-effort" && snapshot.placements > 0 && (
+        <p className="world-warning world-not-kept" data-storage="best-effort">
+          <span>
+            This browser can clear saved worlds when it runs low on space. Export a .brr.zip to keep
+            a copy.
+          </span>
+          <button type="button" onClick={onExport}>
+            Export this world before the browser clears it
+          </button>
+        </p>
+      )}
       {readOnly && (
         <p className="world-warning" data-read-only="1">
           Read-only: open in another tab
@@ -373,6 +434,24 @@ export function WorldMenu({ editor, snapshot, starters, outcomes, picker }: Worl
         <button type="button" disabled={!ready} onClick={onExport}>
           Export .brr.zip
         </button>
+        <button
+          type="button"
+          data-action="save-picture"
+          disabled={!ready || picture.kind === "saving"}
+          title="Save the 3D view or 2D plan as a PNG picture at the canvas size, without the editor's panels and overlays"
+          onClick={() => savePictureFile(showcase, 1)}
+        >
+          Save picture
+        </button>
+        <button
+          type="button"
+          data-action="save-picture-2x"
+          disabled={!ready || picture.kind === "saving"}
+          title="Save the 3D view or 2D plan as a PNG picture at twice the canvas size"
+          onClick={() => savePictureFile(showcase, 2)}
+        >
+          Save picture at 2×
+        </button>
         <button type="button" disabled={!ready} onClick={() => importInput.current?.click()}>
           Import .brr.zip
         </button>
@@ -399,6 +478,15 @@ export function WorldMenu({ editor, snapshot, starters, outcomes, picker }: Worl
           Import as layout
         </button>
       </div>
+      {pictureStatus !== null && (
+        <p
+          className={picture.kind === "failed" ? "world-warning" : "world-note"}
+          role="status"
+          data-picture={picture.kind}
+        >
+          {pictureStatus}
+        </p>
+      )}
       {modelImport && importCurrent && (
         <ModelImportStatus
           editor={editor}

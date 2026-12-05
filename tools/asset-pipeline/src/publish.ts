@@ -28,6 +28,7 @@ import {
   SectionVocabularyFile,
   type SectionVocabularyRef,
 } from "@brr/schema/bundle";
+import { THUMBNAIL_PX } from "@brr/catalog/thumbnail";
 import { decode, decodedOrThrow, issueText } from "@brr/schema/decode";
 import { createHash } from "node:crypto";
 import { readFile, readdir, rename, writeFile } from "node:fs/promises";
@@ -36,7 +37,6 @@ import * as v from "valibot";
 import { connectorPackageIssues, sectionVocabularyIssues } from "./connector-license.ts";
 import { CONTENT_HASH_HEX_DIGITS } from "./content-hash.ts";
 import { readPngHeader } from "./thumbnails/png.ts";
-import { THUMBNAIL_PX } from "./thumbnails/rasterizer.ts";
 
 export const MANIFEST_FILE = "manifest.json";
 export const CROSSWALK_FILE = "crosswalk.json";
