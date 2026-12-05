@@ -7,10 +7,9 @@ use brick_compile::end_faces::end_faces_of;
 use brick_compile::end_rails::{
     identify_end_rail, measured_rails, midpoint_of, rational_from_f64, EndFaceLine, RailReason,
 };
-use brick_compile::exact::ExactRational;
 use brick_compile::exact_tree::{flat_polygons_of, PlanPoint, TreeLibrary};
-use brick_compile::flatten::Library;
 use brick_compile::interlock::{end_shape, interlock_classes, EndShape};
+use brick_compile::library::Library;
 use brick_compile::rail_profile::measure_rail_profile;
 use brick_compile::rail_scan::{on_rail_head, rail_heads_at_end, rail_section, RailHeads};
 use brick_compile::rolling::RollingSurface;
@@ -18,6 +17,7 @@ use brick_compile::track_ends::{relative_to_entry, EndPose};
 use brick_compile::track_geometry::track_geometry;
 use brick_compile::track_paths::{fit_route_path, FittedPath, FloatPoint, RoutePose};
 use brick_compile::track_piece::{no_path_message, scan_line_for};
+use brick_math::exact::ExactRational;
 use serde_json::{json, Value};
 use wheel_profiles::{mirrored, TRAIN_WHEELSET};
 
@@ -575,6 +575,40 @@ fn placed_matrices(row: &Value) -> Vec<(String, Vec<String>)> {
 
 fn row_matrix(entries: [&str; 12]) -> Vec<String> {
     entries.iter().map(|entry| (*entry).to_string()).collect()
+}
+
+fn named_only_fixtures() -> MemoryLibrary {
+    let mut library = import_fixtures();
+    library.files.insert(
+        "parts/my-named-straight.dat".to_string(),
+        std::iter::once("0 Name: my-named-straight.dat".to_string())
+            .chain(clip_straight(NINE_VOLT_INNER, NINE_VOLT_OUTER, CLIP_NOTCH))
+            .collect::<Vec<_>>()
+            .join("\r\n"),
+    );
+    library
+}
+
+#[test]
+fn a_user_made_straight_whose_header_has_only_a_name_line_is_titled_by_that_name() {
+    let library = named_only_fixtures();
+    let catalog = track_geometry(
+        &json!({ "op": "catalog", "parts": ["rail-straight", "my-named-straight"] }),
+        &library,
+        &no_vendor_sources,
+    )
+    .expect("the catalog builds");
+    let imported = imported_rows(&library, &["my-named-straight"]);
+    assert_eq!(
+        [
+            catalog["pieces"][1]["title"].clone(),
+            imported[0]["piece"]["title"].clone()
+        ],
+        [
+            json!("my-named-straight.dat"),
+            json!("my-named-straight.dat")
+        ]
+    );
 }
 
 #[test]

@@ -20,7 +20,7 @@ import v1ShardWest from "../../test-fixtures/world-schema/v1/shards/-1_0.json" w
 import v1Shard from "../../test-fixtures/world-schema/v1/shards/0_0.json" with { type: "json" };
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { PersistentStorage } from "./persistent-storage.ts";
 import { storageModule } from "./storage.module.ts";
 import { INDEXED_DB, PERSISTENT_STORAGE, WORLD_REPOSITORY } from "./tokens.ts";
@@ -29,10 +29,11 @@ import {
   WORLD_INDEX_DATABASE,
   contentSha256,
   IndexedDbWorldRepository,
+  WORLD_DATABASE_VERSION,
   WorldNotStored,
   worldDatabaseName,
 } from "./world-repository.ts";
-import { openDatabase, requestResult, transactionDone } from "./indexed-db.ts";
+import { deleteDatabase, openDatabase, requestResult, transactionDone } from "./indexed-db.ts";
 
 const utf8 = new TextEncoder();
 
@@ -136,7 +137,10 @@ it("stores each model file a world archive carries in bytes of its own, not in t
   );
   if (!read.ok) throw new Error(`the archive didn't read: ${JSON.stringify(read.issues)}`);
 
-  for (const file of read.value.imports) await worlds.putImportedFile({ ...file, number: 1 });
+  const carried = read.value.imports
+    .map((file) => [file.name, file.bytes.buffer.byteLength] as const)
+    .toSorted(([a], [b]) => a.localeCompare(b));
+  await worlds.putImportedFiles(read.value.imports.map((file) => ({ ...file, number: 1 })));
   const stored = await Promise.all(
     [road, modular].map(async (file) => {
       const kept = await worlds.importedFile(file.sha256);
@@ -144,10 +148,11 @@ it("stores each model file a world archive carries in bytes of its own, not in t
     }),
   );
 
-  expect(stored).toEqual([
+  const ownSizes = [
     [road.name, road.bytes.byteLength],
     [modular.name, modular.bytes.byteLength],
-  ]);
+  ];
+  expect({ carried, stored }).toEqual({ carried: ownSizes, stored: ownSizes });
 });
 
 function planPlacing(
@@ -215,6 +220,10 @@ class RecordingStorage implements PersistentStorage {
     this.persistRequests++;
     return true;
   }
+
+  async persisted(): Promise<boolean> {
+    return this.persistRequests > 0;
+  }
 }
 
 it("asks for persistent storage once, on the first save that changes a world's content", async () => {
@@ -277,6 +286,56 @@ it("refuses a change to a world whose stored copy is gone, writing nothing, and 
   expect(kept.ok ? kept.value.shards.length : kept.issues).toBe(2);
 });
 
+function deletion(factory: IDBFactory, name: string): Promise<"blocked" | "deleted"> {
+  return new Promise((resolve, reject) => {
+    const request = factory.deleteDatabase(name);
+    request.addEventListener("blocked", () => resolve("blocked"));
+    request.addEventListener("success", () => resolve("deleted"));
+    request.addEventListener("error", () => reject(request.error));
+  });
+}
+
+it("takes a removed world off the list at once while another tab still has its database open, and deletes the database once that tab lets go", async () => {
+  const factory = new IDBFactory();
+  const worlds = repositoryOn(factory);
+  const { id } = await worlds.create(HEADER, [], []);
+  const otherTab = await openDatabase(
+    factory,
+    worldDatabaseName(id),
+    [{ name: "manifest" }, { name: "shards" }, { name: "sheet-sets" }],
+    WORLD_DATABASE_VERSION,
+  );
+  const databases = async () => (await factory.databases()).map(({ name }) => name);
+
+  await worlds.remove(id);
+  const whileOpen = { listed: await worlds.list(), databases: await databases() };
+  otherTab.close();
+
+  await vi.waitFor(async () => expect(await databases()).not.toContain(worldDatabaseName(id)));
+  expect(whileOpen).toEqual({
+    listed: [],
+    databases: expect.arrayContaining([worldDatabaseName(id)]),
+  });
+});
+
+it("refuses to update the model file database while a tab of an older version has it open, rather than waiting, and updates it once that tab lets go, leaving no connection behind", async () => {
+  const factory = new IDBFactory();
+  const olderTab = await openDatabase(factory, IMPORT_DATABASE, [
+    { name: "files", keyPath: "sha256" },
+  ]);
+  const imports = repositoryOn(factory);
+  const file = await modelFile("my-station.ldr", "0 Station");
+
+  await expect(imports.importedFile(file.sha256)).rejects.toThrow(
+    `another tab of the editor still has ${IMPORT_DATABASE} open from an older version, so this one can't update it. Close the editor's other tabs and reload`,
+  );
+  olderTab.close();
+  await imports.putImportedFiles([{ ...file, number: 1 }]);
+
+  expect(await imports.importedFile(file.sha256)).toEqual({ ...file, number: 1 });
+  expect(await deletion(factory, IMPORT_DATABASE)).toBe("deleted");
+});
+
 async function seedV1World(factory: IDBFactory, id: string): Promise<void> {
   const index = await openDatabase(factory, WORLD_INDEX_DATABASE, [
     { name: "worlds", keyPath: "id" },
@@ -300,10 +359,12 @@ async function seedV1World(factory: IDBFactory, id: string): Promise<void> {
 }
 
 async function storedShardTexts(factory: IDBFactory, id: string): Promise<string[]> {
-  const world = await openDatabase(factory, worldDatabaseName(id), [
-    { name: "manifest" },
-    { name: "shards" },
-  ]);
+  const world = await openDatabase(
+    factory,
+    worldDatabaseName(id),
+    [{ name: "manifest" }, { name: "shards" }],
+    WORLD_DATABASE_VERSION,
+  );
   const texts = await requestResult(world.transaction("shards").objectStore("shards").getAll());
   world.close();
   return texts.map(String);
@@ -365,9 +426,11 @@ it("keeps the number each model file is listed under with its stored file, finds
     earlier: await imports.importedFile(earlier.sha256),
     numbers: await imports.importNumbers(name),
   };
-  await imports.putImportedFile({ ...edited, number: 2 });
-  await imports.putImportedFile({ ...other, name: "my-station.ldr", number: 1 });
-  await imports.putImportedFile({ ...earlier, number: 1 });
+  await imports.putImportedFiles([
+    { ...edited, number: 2 },
+    { ...other, name: "my-station.ldr", number: 1 },
+    { ...earlier, number: 1 },
+  ]);
 
   expect({
     before,
@@ -480,4 +543,109 @@ it("keeps each kit's archive apart from its index entry, lists kits by name, ref
     kits: [station],
     archive: undefined,
   });
+});
+
+it("keeps a world's sheet sets beside it, deletes them with the world, and writes none for a world it doesn't list", async () => {
+  const factory = new IDBFactory();
+  const worlds = repositoryOn(factory);
+  const sets = { version: 1, plans: { "plan-0": [{ name: "Yard sheet" }] } };
+  const { id } = await worlds.create(HEADER, [], []);
+  await worlds.putSheetSets(id, sets);
+  const kept = await worlds.sheetSets(id);
+  await worlds.remove(id);
+  const afterRemove = await worlds.sheetSets(id);
+  await worlds.putSheetSets(id, sets);
+  const databases = (await factory.databases()).map((database) => database.name);
+
+  expect(kept).toEqual(sets);
+  expect(afterRemove).toBeUndefined();
+  expect(databases).not.toContain(worldDatabaseName(id));
+});
+
+it("writes no sheet sets, and creates no database, for a listed world whose database is gone", async () => {
+  const factory = new IDBFactory();
+  const worlds = repositoryOn(factory);
+  const { id } = await worlds.create(HEADER, [], []);
+  await deleteDatabase(factory, worldDatabaseName(id));
+
+  await worlds.putSheetSets(id, { version: 1, plans: {} });
+  const read = await worlds.sheetSets(id);
+  const databases = (await factory.databases()).map((database) => database.name);
+
+  expect({ read, database: databases.includes(worldDatabaseName(id)) }).toEqual({
+    read: undefined,
+    database: false,
+  });
+});
+
+async function olderWorldDatabase(factory: IDBFactory, id: string): Promise<IDBDatabase> {
+  await deleteDatabase(factory, worldDatabaseName(id));
+  return openDatabase(factory, worldDatabaseName(id), [{ name: "manifest" }, { name: "shards" }]);
+}
+
+it("upgrades a world database an older version left without the sheet-set store, and stores the sheet sets in it", async () => {
+  const factory = new IDBFactory();
+  const worlds = repositoryOn(factory);
+  const sets = { version: 1, plans: { "plan-0": [{ name: "Yard sheet" }] } };
+  const { id } = await worlds.create(HEADER, [], []);
+  (await olderWorldDatabase(factory, id)).close();
+
+  await worlds.putSheetSets(id, sets);
+  const databases = await factory.databases();
+
+  expect({
+    read: await worlds.sheetSets(id),
+    version: databases.find((database) => database.name === worldDatabaseName(id))?.version,
+  }).toEqual({ read: sets, version: WORLD_DATABASE_VERSION });
+});
+
+it("refuses to store sheet sets in a world database a tab of an older version still holds open, with the message that tab's upgrade gives", async () => {
+  const factory = new IDBFactory();
+  const worlds = repositoryOn(factory);
+  const { id } = await worlds.create(HEADER, [], []);
+  const olderTab = await olderWorldDatabase(factory, id);
+
+  await expect(worlds.putSheetSets(id, { version: 1, plans: {} })).rejects.toThrow(
+    `another tab of the editor still has ${worldDatabaseName(id)} open from an older version, so this one can't update it. Close the editor's other tabs and reload`,
+  );
+  olderTab.close();
+});
+
+function removingAtFirstOpen(factory: IDBFactory, name: string, remove: () => Promise<void>) {
+  let removal: Promise<void> | null = null;
+  const removing: IDBFactory = {
+    open: (opened: string, version?: number) => {
+      const request = version === undefined ? factory.open(opened) : factory.open(opened, version);
+      if (opened === name && removal === null) {
+        request.addEventListener("success", () => {
+          removal = remove();
+        });
+      }
+      return request;
+    },
+    deleteDatabase: (deleted: string) => factory.deleteDatabase(deleted),
+    cmp: (first: unknown, second: unknown) => factory.cmp(first, second),
+    databases: () => factory.databases(),
+  };
+  return { removing, removal: () => removal };
+}
+
+it("leaves no database behind when the world is removed while a sheet-set write is opening its older database", async () => {
+  const factory = new IDBFactory();
+  const worlds = repositoryOn(factory);
+  const { id } = await worlds.create(HEADER, [], []);
+  (await olderWorldDatabase(factory, id)).close();
+  const { removing, removal } = removingAtFirstOpen(factory, worldDatabaseName(id), () =>
+    worlds.remove(id),
+  );
+
+  await repositoryOn(removing).putSheetSets(id, { version: 1, plans: {} });
+  await removal();
+
+  await vi.waitFor(async () =>
+    expect({
+      database: (await factory.databases()).some(({ name }) => name === worldDatabaseName(id)),
+      listed: (await worlds.list()).some((world) => world.id === id),
+    }).toEqual({ database: false, listed: false }),
+  );
 });

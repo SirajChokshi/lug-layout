@@ -1,3 +1,4 @@
+import { plasticColors } from "../palette-colors.test-support.ts";
 import {
   INHERIT_COLOR,
   type PartAsset,
@@ -8,6 +9,7 @@ import { CHUNK_LDU } from "@brr/math";
 import { Session } from "node:inspector/promises";
 import {
   Box3,
+  Color,
   DirectionalLight,
   InstancedBufferGeometry,
   InstancedMesh,
@@ -17,10 +19,17 @@ import {
   Matrix4,
   Mesh,
   Object3D,
+  OrthographicCamera,
+  SRGBColorSpace,
   Vector3,
+  WebGLCoordinateSystem,
+  WebGPUCoordinateSystem,
   type BufferGeometry,
+  type PerspectiveCamera,
   type Camera,
+  type LineSegments,
   type MeshStandardNodeMaterial,
+  type Node,
   type WebGPURenderer,
 } from "three/webgpu";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -38,14 +47,46 @@ import type {
   TrackEndMarker,
   WorldBox,
 } from "../scene-backend.ts";
+import {
+  PERSPECTIVE_VIEW,
+  RAY_FLOATS,
+  RAY_NDC_FLOATS,
+  RAY_NDC_X,
+  RAY_NDC_Y,
+  VIEW_FLOATS,
+  VIEW_PLAN_HALF_HEIGHT,
+  writePerspectiveView,
+} from "../scene-backend.ts";
+import { DisposeWatch, drawState, renderablesUnder } from "./dispose-watch.test-support.ts";
 import { CUE_OPEN_SRGB, CUE_SELECTION_HALO_SRGB, CUE_SELECTION_SRGB } from "../design-tokens.ts";
+import { finishIndexOf } from "../scene-backend.ts";
 import { edgeIdOf } from "./edge-ids.ts";
+import { FINISH_LOOKS } from "./finish-looks.ts";
 import { studBasisIndexOf } from "./instance-page.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
 import { StudMesh } from "./stud-mesh.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
 
+const LOOKED = new Float64Array(VIEW_FLOATS);
+
+function showView(
+  backend: ThreeSceneBackend,
+  eyeX: number,
+  eyeY: number,
+  eyeZ: number,
+  atX: number,
+  atY: number,
+  atZ: number,
+  planHalfHeight: number = PERSPECTIVE_VIEW,
+): void {
+  writePerspectiveView(LOOKED, eyeX, eyeY, eyeZ, atX, atY, atZ);
+  LOOKED[VIEW_PLAN_HALF_HEIGHT] = planHalfHeight;
+  backend.setView(LOOKED);
+}
+
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+const CYCLES = 5;
+const HALO_AND_CORE_STROKES = 2;
 const TILTED = [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0];
 const CLOSE_EYE_LDU = 20;
 const DISTANT_EYE_LDU = 10_000_000;
@@ -102,9 +143,7 @@ function chunkOf(partIndex: number): ChunkInstances {
 function palette(parts: ReadonlyArray<PartAsset>): PartPalette {
   return {
     detailed: { parts, studPrimitives: [] },
-    colorsSrgb: Uint8Array.of(200, 0, 0),
-    colorsAlpha: Uint8Array.of(255),
-    colorsEdgeSrgb: new Uint8Array(3),
+    colors: plasticColors(Uint8Array.of(200, 0, 0), Uint8Array.of(255)),
     ldrawColors: new Map([[RED, { srgb: 0xc80000, alpha: 255 }]]),
   };
 }
@@ -203,13 +242,13 @@ it("has each chunk hold the part meshes its tier draws, claiming the new lists b
 it("takes a chunk's tier from the view when it is set and when the eye moves", () => {
   const { backend, listener } = tieredBackend();
   backend.resize(640, 480);
-  backend.setView(0, CLOSE_EYE_LDU, 0, 0, 0, 1);
+  showView(backend, 0, CLOSE_EYE_LDU, 0, 0, 0, 1);
 
   backend.setChunk(1, MIXED);
   expect(listener.take()).toEqual([hold(MIXED_NEAR)]);
-  backend.setView(0, DISTANT_EYE_LDU, 0, 0, 0, 1);
+  showView(backend, 0, DISTANT_EYE_LDU, 0, 0, 0, 1);
   expect(listener.take()).toEqual([hold(MIXED_FAR), release(MIXED_NEAR)]);
-  backend.setView(0, DISTANT_EYE_LDU, 0, 0, 0, 1);
+  showView(backend, 0, DISTANT_EYE_LDU, 0, 0, 0, 1);
   expect(listener.take()).toEqual([]);
   backend.setChunk(2, MIXED);
   expect(listener.take()).toEqual([hold(MIXED_FAR)]);
@@ -370,12 +409,12 @@ it("draws a track end's arrow at its own size up close, and no shorter than 16 p
   };
 
   const tablePlan = arrowPx(() =>
-    backend.setView(0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1, TABLE_PLAN_HALF_HEIGHT_LDU),
+    showView(backend, 0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1, TABLE_PLAN_HALF_HEIGHT_LDU),
   );
   const closePlan = arrowPx(() =>
-    backend.setView(0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1, CLOSE_PLAN_HALF_HEIGHT_LDU),
+    showView(backend, 0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1, CLOSE_PLAN_HALF_HEIGHT_LDU),
   );
-  const far3d = arrowPx(() => backend.setView(0, FAR_EYE_HEIGHT_LDU, 0, 0, 0, 1));
+  const far3d = arrowPx(() => showView(backend, 0, FAR_EYE_HEIGHT_LDU, 0, 0, 0, 1));
 
   expect({ tablePlan, closePlan }).toEqual({ tablePlan: 16, closePlan: 30 });
   expect(far3d).toBeGreaterThanOrEqual(16);
@@ -447,10 +486,10 @@ it("draws the edge markers from the render origin, moving them when the eye reba
   const chunkZ = -13;
   const originX = chunkX * CHUNK_LDU;
   const originZ = chunkZ * CHUNK_LDU;
-  backend.setView(0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1);
+  showView(backend, 0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1);
   backend.setMarkers([edgeMarker(originX + 10, originZ + 30)]);
 
-  backend.setView(originX + 10, VIEW_EYE_HEIGHT_LDU, originZ + 30, originX + 10, 0, originZ + 31);
+  showView(backend, originX + 10, VIEW_EYE_HEIGHT_LDU, originZ + 30, originX + 10, 0, originZ + 31);
   const rebased = drawnEdgeMarkers(backend);
   backend.setMarkers([edgeMarker(originX + 50, originZ + 70)]);
 
@@ -470,7 +509,7 @@ function drawnTrackEnds(backend: ThreeSceneBackend): string[] {
 }
 
 function viewDownOn(backend: ThreeSceneBackend, x: number): void {
-  backend.setView(x, VIEW_EYE_HEIGHT_LDU, 0, x, 0, 1);
+  showView(backend, x, VIEW_EYE_HEIGHT_LDU, 0, x, 0, 1);
 }
 
 it("draws the same track-end arrows, asking for no frame, when sent the same markers again, and the new ones for others", () => {
@@ -504,10 +543,10 @@ it("draws the track-end arrows from the render origin, moving them when the eye 
   const originX = chunkX * CHUNK_LDU;
   const originZ = chunkZ * CHUNK_LDU;
   backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX);
-  backend.setView(0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1);
+  showView(backend, 0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1);
   backend.setTrackEnds([trackEnd(originX + 10, originZ + 30)]);
 
-  backend.setView(originX + 10, VIEW_EYE_HEIGHT_LDU, originZ + 30, originX + 10, 0, originZ + 31);
+  showView(backend, originX + 10, VIEW_EYE_HEIGHT_LDU, originZ + 30, originX + 10, 0, originZ + 31);
   const rebased = drawnTrackEnds(backend);
   backend.setTrackEnds([trackEnd(originX + 50, originZ + 70)]);
 
@@ -530,10 +569,10 @@ it("draws the guides from the render origin, moving them when the eye rebases it
   const { backend } = tieredBackend();
   const originX = 20 * CHUNK_LDU;
   const originZ = -13 * CHUNK_LDU;
-  backend.setView(0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1);
+  showView(backend, 0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1);
   backend.setGuides([ruler(originX + 10, originZ + 30)]);
 
-  backend.setView(originX + 10, VIEW_EYE_HEIGHT_LDU, originZ + 30, originX + 10, 0, originZ + 31);
+  showView(backend, originX + 10, VIEW_EYE_HEIGHT_LDU, originZ + 30, originX + 10, 0, originZ + 31);
   const rebased = drawnGuideOffset(backend);
   backend.setGuides([ruler(originX + 50, originZ + 70)]);
 
@@ -547,33 +586,124 @@ function tableAt(x: number, z: number) {
   return { minX: x, minZ: z, maxX: x + 240, maxZ: z + 160 };
 }
 
-function drawnTable(backend: ThreeSceneBackend): string {
-  const table: Mesh = backend["ground"]["table"];
-  if (!table.visible) return "none";
-  const world = table.matrixWorld.elements;
-  return `at x ${world[12]}, z ${world[14]}, ${world[0]} by ${world[10]}, down to y ${world[13] - world[5] / 2}`;
+function drawnRect(object: Mesh | LineSegments): string {
+  if (!object.visible) return "none";
+  const world = object.matrixWorld.elements;
+  return `at x ${world[12]}, z ${world[14]}, ${world[0]} by ${world[10]}`;
 }
 
-it("draws the display table from the render origin, moving it when the eye rebases it, placing a new one from it, and none without one", () => {
+function drawnStage(backend: ThreeSceneBackend) {
+  const table: Mesh = backend["ground"]["table"];
+  const extent: LineSegments = backend["ground"]["extent"];
+  const world = table.matrixWorld.elements;
+  return {
+    table: drawnRect(table),
+    skirtDownTo: table.visible ? world[13] - world[5] / 2 : null,
+    extent: drawnRect(extent),
+  };
+}
+
+it("draws the display stage, and its extent while something is held, from the render origin, moving them when the eye rebases it, placing new ones from it, and none without a stage", () => {
   const { backend } = tieredBackend();
   const originX = 20 * CHUNK_LDU;
   const originZ = -13 * CHUNK_LDU;
   const ground = { topYLdu: -4, floorYLdu: -1879, grid: true };
-  backend.setView(0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1);
+  showView(backend, 0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1);
   backend.setGround({ ...ground, table: tableAt(originX - 100, originZ - 60) });
 
-  backend.setView(originX + 10, VIEW_EYE_HEIGHT_LDU, originZ + 30, originX + 10, 0, originZ + 31);
-  const rebased = drawnTable(backend);
+  showView(backend, originX + 10, VIEW_EYE_HEIGHT_LDU, originZ + 30, originX + 10, 0, originZ + 31);
+  const rebased = drawnStage(backend);
+  backend.setGhost(chunkOf(0));
+  const held = drawnStage(backend);
   backend.setGround({ ...ground, table: tableAt(originX + 200, originZ + 40) });
-  const placedAfter = drawnTable(backend);
+  const placedAfter = drawnStage(backend);
+  backend.setGhost(null);
+  const released = drawnStage(backend);
   backend.setGround({ ...ground, table: null });
 
-  expect({ rebased, placedAfter, without: drawnTable(backend) }).toEqual({
-    rebased: "at x 20, z 20, 240 by 160, down to y -1831",
-    placedAfter: "at x 320, z 120, 240 by 160, down to y -1831",
-    without: "none",
+  expect({ rebased, held, placedAfter, released, without: drawnStage(backend) }).toEqual({
+    rebased: { table: "at x 20, z 20, 240 by 160", skirtDownTo: -388, extent: "none" },
+    held: {
+      table: "at x 20, z 20, 240 by 160",
+      skirtDownTo: -388,
+      extent: "at x 20, z 20, 240 by 160",
+    },
+    placedAfter: {
+      table: "at x 320, z 120, 240 by 160",
+      skirtDownTo: -388,
+      extent: "at x 320, z 120, 240 by 160",
+    },
+    released: { table: "at x 320, z 120, 240 by 160", skirtDownTo: -388, extent: "none" },
+    without: { table: "none", skirtDownTo: null, extent: "none" },
   });
 });
+
+type ViewKind = "3D view" | "2D plan";
+
+function laidOut(view: ViewKind): ThreeSceneBackend {
+  const { backend } = tieredBackend();
+  backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX);
+  if (view === "2D plan") {
+    showView(backend, 0, FAR_EYE_HEIGHT_LDU, 0, 0, 0, 1, CLOSE_PLAN_HALF_HEIGHT_LDU);
+  } else viewDownOn(backend, 0);
+  backend.setChunk(1, chunkOf(0));
+  backend.setGround({ topYLdu: -8, floorYLdu: -1879, grid: true, table: tableAt(-100, -60) });
+  return backend;
+}
+
+function markedUp(backend: ThreeSceneBackend): void {
+  const box = worldBox(0, 0, 40);
+  backend.setGhost(chunkOf(1));
+  backend.placeGhost(40, 0, 0, 0);
+  backend.setGhostVerdict({ tone: "refused", hit: box, precise: true });
+  backend.setSelectionBoxes([box]);
+  backend.setIssueBoxes([worldBox(80, 0, 20)]);
+  backend.setMarkers([edgeMarker(0)]);
+  backend.setTrackEnds([trackEnd(0)]);
+  backend.setGuides([ruler(0, 0)]);
+  backend.setNoteShapes({
+    y: 8,
+    areas: [{ outline: Float64Array.of(0, 0, 40, 0, 40, 40), rgb: 0x3366cc }],
+    paths: [{ points: Float64Array.of(0, 0, 60, 60), closed: false, rgb: 0x3366cc }],
+  });
+}
+
+function drawnScene(backend: ThreeSceneBackend): string[] {
+  let drawnFrom: Object3D | undefined;
+  backend["renderer"] = {
+    shadowMap: { enabled: false },
+    info: { reset: () => undefined, render: { drawCalls: 0, triangles: 0 } },
+    render: (scene: Object3D) => {
+      drawnFrom = scene;
+    },
+  } as unknown as WebGPURenderer;
+  backend.renderFrame(frameStats());
+  const drawn: string[] = [];
+  drawnFrom?.traverseVisible((object) => {
+    if ("geometry" in object) drawn.push(`${object.type} order ${object.renderOrder}`);
+  });
+  return drawn.toSorted();
+}
+
+it.each<ViewKind>(["3D view", "2D plan"])(
+  "with its overlays hidden the %s draws exactly what a layout on its display table without a ghost, selection, issues, road joins, track ends, guides or notes draws, and shows them all again after",
+  (view) => {
+    const plain = drawnScene(laidOut(view));
+    const backend = laidOut(view);
+    markedUp(backend);
+
+    const marked = drawnScene(backend);
+    backend.setOverlaysShown(false);
+    const hidden = drawnScene(backend);
+    backend.setOverlaysShown(true);
+
+    expect({ hidden, markedDrawsMore: marked.length > plain.length }).toEqual({
+      hidden: plain,
+      markedDrawsMore: true,
+    });
+    expect(drawnScene(backend)).toEqual(marked);
+  },
+);
 
 it("leaves a placed ghost where it is, asking for no frame, when placed at the same pose, and moves it for another", () => {
   const { backend } = tieredBackend();
@@ -609,9 +739,7 @@ function edgeBackend(): ThreeSceneBackend {
   const backend = new ThreeSceneBackend();
   backend.setPalette({
     detailed: { parts: [part("a", 20)], studPrimitives: [stud()] },
-    colorsSrgb: TWO_COLOURS_SRGB,
-    colorsAlpha: Uint8Array.of(OPAQUE, OPAQUE),
-    colorsEdgeSrgb: new Uint8Array(TWO_COLOURS_SRGB.length),
+    colors: plasticColors(TWO_COLOURS_SRGB, Uint8Array.of(OPAQUE, OPAQUE)),
     ldrawColors: new Map([[RED, { srgb: 0xc80000, alpha: OPAQUE }]]),
   });
   backend.setFarStuds([stud()]);
@@ -796,24 +924,21 @@ it.each<ChunkTier>(["near", "mid"])(
   },
 );
 
-it("keeps edge ids when colours are appended, and refuses colours that change which colours share an alpha slot", () => {
+it("keeps edge ids when colours are appended, and refuses colours that change which colours share an look slot", () => {
   const backend = edgeBackend();
   backend.forceTier("near");
   backend.setChunk(1, partsAndStudAt(0, 0));
   backend.setColors(
-    Uint8Array.of(...TWO_COLOURS_SRGB, 0, 200, 0),
-    Uint8Array.of(OPAQUE, OPAQUE, TRANSLUCENT),
-    new Uint8Array(TWO_COLOURS_SRGB.length + 3),
+    plasticColors(
+      Uint8Array.of(...TWO_COLOURS_SRGB, 0, 200, 0),
+      Uint8Array.of(OPAQUE, OPAQUE, TRANSLUCENT),
+    ),
   );
   const meshes = drawnMeshes(backend).map((mesh) => mesh.id);
 
   expect(drawnEdgeIds(backend)).toEqual([2048, 4096]);
   expect(() =>
-    backend.setColors(
-      TWO_COLOURS_SRGB,
-      Uint8Array.of(OPAQUE, TRANSLUCENT),
-      new Uint8Array(TWO_COLOURS_SRGB.length),
-    ),
+    backend.setColors(plasticColors(TWO_COLOURS_SRGB, Uint8Array.of(OPAQUE, TRANSLUCENT))),
   ).toThrow("setColors may only append colours");
   expect(drawnMeshes(backend).map((mesh) => mesh.id)).toEqual(meshes);
 });
@@ -833,6 +958,125 @@ function chunkKeysInSceneOrder(backend: ThreeSceneBackend): number[] {
   });
   return keys;
 }
+
+const PLASTIC_RED = 0;
+const CHROME_SILVER = 1;
+const GLOW = 2;
+const SPECKLE_COPPER = 3;
+const FINISHED_SRGB = Uint8Array.of(0xb4, 0, 0, 0xce, 0xce, 0xce, 0xe0, 0xff, 0xb0, 0, 0, 0);
+const COPPER_GRAIN_SRGB = [0xab, 0x60, 0x38] as const;
+const COPPER_GRAIN_FRACTION = 0.4;
+const GLOW_LUMINANCE = 15;
+
+function finishedPaletteBackend(): ThreeSceneBackend {
+  const colors = plasticColors(FINISHED_SRGB, Uint8Array.of(OPAQUE, OPAQUE, OPAQUE, OPAQUE));
+  colors.finish[CHROME_SILVER] = finishIndexOf("chrome");
+  colors.luminance[GLOW] = GLOW_LUMINANCE;
+  colors.grainSrgb.set(COPPER_GRAIN_SRGB, SPECKLE_COPPER * COPPER_GRAIN_SRGB.length);
+  colors.grainFraction[SPECKLE_COPPER] = COPPER_GRAIN_FRACTION;
+  const backend = new ThreeSceneBackend();
+  backend.setPalette({
+    detailed: { parts: [part("a", 20)], studPrimitives: [stud()] },
+    colors,
+    ldrawColors: new Map([[RED, { srgb: 0xb40000, alpha: OPAQUE }]]),
+  });
+  backend.forceTier("near");
+  return backend;
+}
+
+function coloured(colorIndex: Uint16Array): ChunkInstances {
+  return {
+    originX: 0,
+    originZ: 0,
+    count: colorIndex.length,
+    partIndex: new Uint16Array(colorIndex.length),
+    colorIndex,
+    matrices: Float32Array.from(Array.from(colorIndex, () => IDENTITY).flat()),
+    studs: NO_STUDS,
+  };
+}
+
+function finishedBackend(): ThreeSceneBackend {
+  const backend = finishedPaletteBackend();
+  backend.setChunk(1, coloured(Uint16Array.of(PLASTIC_RED, CHROME_SILVER, GLOW, SPECKLE_COPPER)));
+  return backend;
+}
+
+function linearOf(srgb: ReadonlyArray<number>): ReadonlyArray<number> {
+  const color = new Color().setRGB(
+    (srgb[0] ?? 0) / 255,
+    (srgb[1] ?? 0) / 255,
+    (srgb[2] ?? 0) / 255,
+    SRGBColorSpace,
+  );
+  return [color.r, color.g, color.b];
+}
+
+it("draws each finish apart from plastic of the same alpha, in its look, glows a colour with luminance and mixes a speckle's grain into its colour", () => {
+  const bodies = drawnMeshes(finishedBackend()).filter(
+    (mesh): mesh is InstancedMesh => mesh instanceof InstancedMesh && mesh.instanceColor !== null,
+  );
+  const drawn = bodies.flatMap((mesh) => {
+    const material = mesh.material as MeshStandardNodeMaterial;
+    const colors = mesh.instanceColor?.array ?? [];
+    return Array.from({ length: mesh.count }, (_, i) => ({
+      color: Array.from(colors.slice(i * 3, i * 3 + 3), (c) => +c.toFixed(6)),
+      metalness: material.metalness,
+      roughness: material.roughness,
+      glows: material.emissiveNode !== null,
+      material: material.id,
+    }));
+  });
+  const chrome = drawn.find(({ metalness }) => metalness === FINISH_LOOKS.chrome.metalness);
+  const speckle = linearOf(COPPER_GRAIN_SRGB).map((c) => +(c * COPPER_GRAIN_FRACTION).toFixed(6));
+
+  expect({
+    instances: drawn.length,
+    chrome: chrome && { metalness: chrome.metalness, roughness: chrome.roughness },
+    plasticMetalness: drawn.filter(({ metalness }) => metalness === 0).length,
+    glowing: drawn.filter(({ glows }) => glows).length,
+    chromeShares: drawn.filter(({ material }) => material === chrome?.material).length,
+    speckle: drawn.some(({ color }) => color.join() === speckle.join()),
+  }).toEqual({
+    instances: 4,
+    chrome: { metalness: FINISH_LOOKS.chrome.metalness, roughness: FINISH_LOOKS.chrome.roughness },
+    plasticMetalness: 3,
+    glowing: 1,
+    chromeShares: 1,
+    speckle: true,
+  });
+});
+
+function ghostEmissiveTerms(backend: ThreeSceneBackend): string[] {
+  const ghost: Object3D | undefined = backend["ghost"];
+  const glowTexture = backend["studLookups"].linearGlowTexture.value;
+  const stageShown = backend["ground"]["tableShown"];
+  const terms = new Set<string>();
+  ghost?.traverse((object) => {
+    if (!(object instanceof Mesh)) return;
+    const materials: ReadonlyArray<MeshStandardNodeMaterial> = [object.material].flat();
+    for (const material of materials) {
+      const nodes: Node[] = [];
+      material.emissiveNode?.traverse((node) => nodes.push(node));
+      const glows = nodes.some((node) => "value" in node && node.value === glowTexture);
+      const tints = nodes.includes(stageShown);
+      terms.add(
+        `${glows ? "glows" : "no glow"}, ${tints ? "amber past the stage" : "no stage tint"}`,
+      );
+    }
+  });
+  return [...terms].toSorted();
+}
+
+it("keeps a held glow-in-the-dark part's glow in the ghost's emissive term and mixes the past-the-stage amber over it, as it does over a plain part", () => {
+  const backend = finishedPaletteBackend();
+  backend.setGhost(coloured(Uint16Array.of(PLASTIC_RED, GLOW)));
+
+  expect(ghostEmissiveTerms(backend)).toEqual([
+    "glows, amber past the stage",
+    "no glow, amber past the stage",
+  ]);
+});
 
 it("keeps chunk groups in chunk-key order whatever order they were built and rebuilt in", () => {
   const rebuiltOnArrival = edgeBackend();
@@ -890,17 +1134,22 @@ function containerContents(backend: ThreeSceneBackend): Array<Array<number | str
   const ghost: Object3D | undefined = backend["ghost"];
   const floor: Object3D = backend["ground"]["floor"];
   const table: Object3D = backend["ground"]["table"];
+  const extent: Object3D = backend["ground"]["extent"];
   const labels = new Map<Object3D, number | string>([
     [floor, "floor"],
     [table, "table"],
+    [extent, "extent"],
   ]);
   for (const [key, record] of chunks) labels.set(record.group, key);
   for (const [id, node] of farModels) labels.set(node.group, `far model ${id}`);
   for (const [id, record] of vehicles) labels.set(record.group, `vehicle ${id}`);
   if (ghost) labels.set(ghost, "ghost");
-  return scene.children.map((container) =>
-    container.children.map((child) => labels.get(child) ?? `at x ${child.position.x}`),
-  );
+  const overlayRoot: Object3D = backend["overlayRoot"];
+  return scene.children
+    .flatMap((child) => (child === overlayRoot ? overlayRoot.children : [child]))
+    .map((container) =>
+      container.children.map((child) => labels.get(child) ?? `at x ${child.position.x}`),
+    );
 }
 
 it("outlines every selected box with a wide white halo under a narrower selection-blue core, never in the open-join amber", () => {
@@ -954,22 +1203,67 @@ it("keeps every holder under its own container, and the scene's direct children 
       ["far model 7", "far model 9"],
       ["vehicle 0", "vehicle 3"],
       ["ghost"],
-      ["at x 1280", "at x 0"],
       ["at x 210", "at x 10"],
-      ["floor", "table"],
       ["at x 410", "at x 510"],
+      ["at x 1280", "at x 0"],
+      ["floor", "table", "extent"],
     ],
     [
       [],
       [],
       [],
       [],
-      ["at x 1280", "at x 0"],
       ["at x 210", "at x 10"],
-      ["floor", "table"],
       ["at x 410", "at x 510"],
+      ["at x 1280", "at x 0"],
+      ["floor", "table", "extent"],
     ],
   ]);
+});
+
+it("lets the renderer release both strokes of every selection box, and every issue box and far model mesh, it drops, over repeatedly selecting three models then one and moving, and leaves the ones still shown, and what they share, drawing", () => {
+  const backend = edgeBackend();
+  backend.setFarModelMesh(0, {
+    ...triangle(80),
+    groups: [{ ldrawColor: RED, indices: Uint32Array.of(0, 1, 2) }],
+  });
+  const threeModels = [worldBox(0, 0, 20), worldBox(40, 0, 20), worldBox(80, 0, 20)];
+  const oneModel = threeModels.slice(0, 1);
+  backend.setFarModel(9, FAR_MODEL);
+  backend.setSelectionBoxes(oneModel);
+  backend.setIssueBoxes([worldBox(100, 0, 20)]);
+  const scene: Object3D = backend["scene"];
+  const stillShown = renderablesUnder(scene);
+  const stillDrawn = drawState(stillShown);
+  const watch = new DisposeWatch();
+  watch.watch(stillShown);
+
+  for (let cycle = 0; cycle < CYCLES; cycle++) {
+    backend.setSelectionBoxes(threeModels);
+    backend.setIssueBoxes([worldBox(100, 0, 20), worldBox(140, 0, 20)]);
+    backend.setFarModel(7, { ...FAR_MODEL, originX: cycle * CHUNK_LDU });
+    watch.watch(renderablesUnder(scene));
+    backend.setSelectionBoxes(oneModel);
+    backend.setIssueBoxes([worldBox(100, 0, 20)]);
+  }
+  backend.setFarModel(7, null);
+  const dropped = watch.dropped(renderablesUnder(scene));
+
+  expect({
+    droppedUndisposed: dropped.kept,
+    droppedDisposed: dropped.disposedByType,
+    stillShown: drawState(stillShown),
+    stillShownDisposed: watch.disposedAmong(stillShown),
+  }).toEqual({
+    droppedUndisposed: 0,
+    droppedDisposed: {
+      LineSegments2: CYCLES * (threeModels.length - oneModel.length) * HALO_AND_CORE_STROKES,
+      LineSegments: CYCLES,
+      Mesh: CYCLES,
+    },
+    stillShown: stillDrawn,
+    stillShownDisposed: [],
+  });
 });
 
 function settlingBackend() {
@@ -977,7 +1271,7 @@ function settlingBackend() {
   const backend = new ThreeSceneBackend();
   backend.resize(640, 480);
   const z = CHUNK_LDU / 2;
-  const viewFrom = (x: number): void => backend.setView(x, VIEW_EYE_HEIGHT_LDU, z, x, 0, z + 1);
+  const viewFrom = (x: number): void => showView(backend, x, VIEW_EYE_HEIGHT_LDU, z, x, 0, z + 1);
   const rebasedChunks = (): ReadonlyArray<readonly [number, number]> =>
     backend.rebaseLog().map(({ chunkX, chunkZ }) => [chunkX, chunkZ] as const);
   return { backend, viewFrom, rebasedChunks };
@@ -1248,9 +1542,7 @@ function untieredBackend(): ThreeSceneBackend {
   const backend = new ThreeSceneBackend();
   backend.setPalette({
     detailed: { parts: [part("a", 20)], studPrimitives: [stud()] },
-    colorsSrgb: TWO_COLOURS_SRGB,
-    colorsAlpha: Uint8Array.of(OPAQUE, OPAQUE),
-    colorsEdgeSrgb: new Uint8Array(TWO_COLOURS_SRGB.length),
+    colors: plasticColors(TWO_COLOURS_SRGB, Uint8Array.of(OPAQUE, OPAQUE)),
     ldrawColors: new Map([[RED, { srgb: 0xc80000, alpha: OPAQUE }]]),
   });
   return backend;
@@ -1457,7 +1749,7 @@ function setChunks(
 function viewedAlong(backend: ThreeSceneBackend, eyeHeights: ReadonlyArray<number>): void {
   const stats = frameStats();
   for (const eyeY of eyeHeights) {
-    backend.setView(0, eyeY, 0, 0, 0, 1);
+    showView(backend, 0, eyeY, 0, 0, 0, 1);
     backend.renderFrame(stats);
   }
 }
@@ -1582,7 +1874,8 @@ function bytesIn(node: AllocationNode): number {
 function orbit(backend: ThreeSceneBackend, views: number): void {
   for (let view = 0; view < views; view++) {
     const step = view % ORBIT_STEPS;
-    backend.setView(
+    showView(
+      backend,
       ORBIT_EYE.x + step,
       VIEW_EYE_HEIGHT_LDU + (step >> 1),
       ORBIT_EYE.z - 2 * step,
@@ -1613,4 +1906,111 @@ it("moves the camera over placed chunks allocating under 256 bytes a view once w
   session.disconnect();
 
   expect(bytesIn(profile.head) / MEASURED_VIEWS).toBeLessThan(MOST_BYTES_PER_VIEW);
+});
+
+const RAY_NDC_XS = [-1, -0.37, 0, 0.1, 0.83];
+const RAY_NDC_YS = [-0.6, 0, 0.05, 1];
+
+function threeRay(backend: ThreeSceneBackend, ndcX: number, ndcY: number): ReadonlyArray<number> {
+  const viewed: PerspectiveCamera | OrthographicCamera = backend["camera"];
+  const camera = viewed.clone();
+  const originX: number = backend["renderOriginX"];
+  const originZ: number = backend["renderOriginZ"];
+  const point = new Vector3();
+  if (camera instanceof OrthographicCamera) {
+    point.set(ndcX, ndcY, -1).unproject(camera);
+    const direction = camera.getWorldDirection(new Vector3());
+    return [point.x + originX, point.y, point.z + originZ, direction.x, direction.y, direction.z];
+  }
+  point.set(ndcX, ndcY, 0.5).unproject(camera).sub(camera.position).normalize();
+  const eye = camera.position;
+  return [eye.x + originX, eye.y, eye.z + originZ, point.x, point.y, point.z];
+}
+
+function raysUnlikeThree(backend: ThreeSceneBackend): ReadonlyArray<string> {
+  const ray = new Float64Array(RAY_FLOATS);
+  const ndc = new Float64Array(RAY_NDC_FLOATS);
+  const sameAs = (expected: ReadonlyArray<number>) =>
+    [...ray].every((value, index) => Object.is(value, expected[index]));
+  const mismatches: string[] = [];
+  for (const ndcX of RAY_NDC_XS) {
+    for (const ndcY of RAY_NDC_YS) {
+      const expected = threeRay(backend, ndcX, ndcY);
+      backend.rayThrough(ndcX, ndcY, ray);
+      if (!sameAs(expected)) mismatches.push(`rayThrough ${ndcX},${ndcY}`);
+      ndc[RAY_NDC_X] = ndcX;
+      ndc[RAY_NDC_Y] = ndcY;
+      ray.fill(Number.NaN);
+      backend.rayThroughNdc(ndc, ray);
+      if (!sameAs(expected)) mismatches.push(`rayThroughNdc ${ndcX},${ndcY}`);
+    }
+  }
+  return mismatches;
+}
+
+it("casts through a point on the screen, given as two numbers or as an NDC array, the ray three's unproject and camera direction give, bit for bit, away from the render origin and in the 2D plan", () => {
+  const backend = new ThreeSceneBackend();
+  backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX);
+  showView(backend, 70_000.25, 1800.5, -33_000.75, 69_500.5, 0, -32_400.25);
+  const perspective = raysUnlikeThree(backend);
+  showView(backend, 1234.5, 40_000, -987.25, 1234.5, 0, -986.25, 2750.5);
+  const plan = raysUnlikeThree(backend);
+
+  expect({ perspective, plan }).toEqual({ perspective: [], plan: [] });
+});
+
+const PLAN_HALF_HEIGHTS_LDU = [0.5, 20, 333.25, 2750.5, 100_000];
+const PLAN_CANVASES: ReadonlyArray<readonly [number, number]> = [
+  [640, 480],
+  [1600, 900],
+  [390, 844],
+  [1, 1],
+  [2560, 1080],
+];
+const PLAN_ZOOMS = [1, 0.25, 2.5];
+const DEPTH_CONVENTIONS = [
+  { coordinateSystem: WebGLCoordinateSystem, reversedDepth: false },
+  { coordinateSystem: WebGLCoordinateSystem, reversedDepth: true },
+  { coordinateSystem: WebGPUCoordinateSystem, reversedDepth: false },
+  { coordinateSystem: WebGPUCoordinateSystem, reversedDepth: true },
+] as const;
+
+function bitwiseSame(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
+  return a.length === b.length && Array.from(a).every((value, index) => Object.is(value, b[index]));
+}
+
+function projectedUnlikeThree(camera: OrthographicCamera): boolean {
+  const expected = camera.clone();
+  Reflect.set(expected, "_reversedDepth", camera.reversedDepth);
+  expected.updateProjectionMatrix();
+  return (
+    !bitwiseSame(camera.projectionMatrix.elements, expected.projectionMatrix.elements) ||
+    !bitwiseSame(camera.projectionMatrixInverse.elements, expected.projectionMatrixInverse.elements)
+  );
+}
+
+it("projects the 2D plan, matrix and inverse, exactly as three's OrthographicCamera.updateProjectionMatrix does over zooms, aspects, frustum sizes and depth conventions", () => {
+  const backend = new ThreeSceneBackend();
+  const plan: OrthographicCamera = backend["orthographic"];
+  const mismatches: string[] = [];
+  for (const { coordinateSystem, reversedDepth } of DEPTH_CONVENTIONS) {
+    plan.coordinateSystem = coordinateSystem;
+    Reflect.set(plan, "_reversedDepth", reversedDepth);
+    for (const zoom of PLAN_ZOOMS) {
+      plan.zoom = zoom;
+      for (const [width, height] of PLAN_CANVASES) {
+        backend.resize(width, height);
+        for (const halfHeight of PLAN_HALF_HEIGHTS_LDU) {
+          showView(backend, 0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1, halfHeight);
+          if (projectedUnlikeThree(plan)) {
+            mismatches.push(
+              `${coordinateSystem} ${reversedDepth} ${zoom} ${width}x${height} ${halfHeight}`,
+            );
+          }
+        }
+      }
+    }
+  }
+
+  expect(mismatches).toEqual([]);
 });
