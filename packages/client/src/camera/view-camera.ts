@@ -12,6 +12,7 @@ import {
   type WorldBox,
 } from "@brr/render";
 import type { SavedViewV1 } from "@brr/schema/world";
+import { BOX_FLOATS, boxFloats, fitBoxes, unionBox } from "./projected-fit.ts";
 
 export type ViewMode = "orbit" | "plan";
 
@@ -26,7 +27,7 @@ const PLAN_EYE_HEIGHT_LDU = 40_000;
 const INITIAL_DISTANCE_LDU = 2_600;
 const INITIAL_YAW = NORTH_UP_YAW;
 const INITIAL_PITCH = 0.75;
-const FRAME_MARGIN = 1.12;
+export const FRAME_MARGIN = 1.12;
 const TWEEN_MS = 420;
 const ZOOM_GLIDE_TIME_CONSTANT_MS = 70;
 const ZOOM_GLIDE_DONE = 1e-4;
@@ -39,7 +40,6 @@ const CORNER_SIDES = [-1, -1, 1, -1, 1, 1, -1, 1] as const;
 const CORNER_FLOATS = CORNER_SIDES.length;
 export const FOOTPRINT_FLOATS = CORNER_FLOATS + 2;
 const FOOTPRINT_KEY_FLOATS = 13;
-const BOX_CORNERS = 8;
 export const ZOOM_REQUEST_NDC_X = 0;
 export const ZOOM_REQUEST_NDC_Y = 1;
 export const ZOOM_REQUEST_LOG_SCALE = 2;
@@ -112,7 +112,7 @@ export class ViewCamera {
   private mode: ViewMode = "orbit";
   private orthographic = false;
   private tweening = false;
-  private framing: WorldBox | null = null;
+  private framing: Float64Array | null = null;
   private tweenStartMs = Number.NaN;
   private landingYaw = Number.NaN;
   private lastStepMs = Number.NaN;
@@ -159,7 +159,7 @@ export class ViewCamera {
     this.safeTopPx = Math.max(topPx, 0);
     this.safeRightPx = Math.max(rightPx, 0);
     this.safeBottomPx = Math.max(bottomPx, 0);
-    if (this.tweening && this.framing) this.framePose(this.framing, this.mode, this.to);
+    if (this.tweening && this.framing) this.aimAt(this.framing, this.to);
   }
 
   private get safeWidthShare(): number {
@@ -468,10 +468,15 @@ export class ViewCamera {
   }
 
   frame(box: WorldBox): void {
+    this.frameBoxes(boxFloats(box));
+  }
+
+  frameBoxes(boxes: Float64Array): void {
+    if (boxes.length < BOX_FLOATS) return;
     if (!this.tweening) this.to.copy(this.pose);
-    this.framePose(box, this.mode, this.to);
+    this.aimAt(boxes, this.to);
     this.startTween();
-    this.framing = box;
+    this.framing = boxes;
   }
 
   centreOn(x: number, z: number): void {
@@ -498,60 +503,47 @@ export class ViewCamera {
       this.to.pitch = this.orbitAngles.pitch;
     }
     this.mode = mode;
-    if (box) this.framePose(box, mode, this.to);
+    const boxes = box ? boxFloats(box) : null;
+    if (boxes) this.aimAt(boxes, this.to);
     this.startTween();
-    this.framing = box;
+    this.framing = boxes;
   }
 
-  private framePose(box: WorldBox, mode: ViewMode, out: Pose): void {
+  private aimAt(boxes: Float64Array, out: Pose): void {
+    if (this.mode === "plan") this.framePlan(unionBox(boxes), out);
+    else this.fitProjected(boxes, out);
+  }
+
+  private framePlan(box: WorldBox, out: Pose): void {
     const width = box.maxX - box.minX;
-    const height = box.maxY - box.minY;
     const depth = box.maxZ - box.minZ;
     out.targetX = (box.minX + box.maxX) / 2;
+    out.targetY = 0;
     out.targetZ = (box.minZ + box.maxZ) / 2;
-    if (mode === "plan") {
-      out.targetY = 0;
-      const halfHeight =
-        Math.max(depth / 2 / this.safeHeightShare, width / 2 / this.aspect / this.safeWidthShare) *
-        FRAME_MARGIN;
-      out.distance = clamp(halfHeight / this.tanHalfFov, MIN_DISTANCE_LDU, MAX_DISTANCE_LDU);
-    } else {
-      out.targetY = (box.minY + box.maxY) / 2;
-      out.distance = clamp(
-        this.projectedFitDistance(width, height, depth, out),
-        MIN_DISTANCE_LDU,
-        MAX_DISTANCE_LDU,
-      );
-    }
+    const halfHeight =
+      Math.max(depth / 2 / this.safeHeightShare, width / 2 / this.aspect / this.safeWidthShare) *
+      FRAME_MARGIN;
+    out.distance = clamp(halfHeight / this.tanHalfFov, MIN_DISTANCE_LDU, MAX_DISTANCE_LDU);
     this.offsetToSafeCentre(out);
   }
 
-  private projectedFitDistance(width: number, height: number, depth: number, pose: Pose): number {
-    const tanX = this.tanHalfFov * this.aspect;
-    const tanY = this.tanHalfFov;
-    const centreX = (this.safeLeftPx - this.safeRightPx) / this.widthPx;
-    const centreY = (this.safeBottomPx - this.safeTopPx) / this.heightPx;
-    const reachX = (this.safeWidthShare / FRAME_MARGIN) * tanX;
-    const reachY = (this.safeHeightShare / FRAME_MARGIN) * tanY;
-    const cosPitch = Math.cos(pose.pitch);
-    const sinPitch = Math.sin(pose.pitch);
-    const cosYaw = Math.cos(pose.yaw);
-    const sinYaw = Math.sin(pose.yaw);
-    let distance = 0;
-    for (let corner = 0; corner < BOX_CORNERS; corner++) {
-      const qx = (corner & 1 ? width : -width) / 2;
-      const qy = (corner & 2 ? height : -height) / 2;
-      const qz = (corner & 4 ? depth : -depth) / 2;
-      const across = qx * sinYaw - qz * cosYaw;
-      const along = -qx * sinPitch * cosYaw + qy * cosPitch - qz * sinPitch * sinYaw;
-      const ahead = -qx * cosPitch * cosYaw - qy * sinPitch - qz * cosPitch * sinYaw;
-      distance = Math.max(
-        distance,
-        Math.abs(across - centreX * tanX * ahead) / reachX - ahead,
-        Math.abs(along - centreY * tanY * ahead) / reachY - ahead,
-      );
-    }
-    return distance;
+  private fitProjected(boxes: Float64Array, out: Pose): void {
+    fitBoxes(
+      boxes,
+      {
+        yaw: out.yaw,
+        pitch: out.pitch,
+        tanX: this.tanHalfFov * this.aspect,
+        tanY: this.tanHalfFov,
+        centreNdcX: this.safeCentreNdcX,
+        centreNdcY: this.safeCentreNdcY,
+        reachNdcX: this.safeWidthShare / FRAME_MARGIN,
+        reachNdcY: this.safeHeightShare / FRAME_MARGIN,
+        minDistance: MIN_DISTANCE_LDU,
+        maxDistance: MAX_DISTANCE_LDU,
+      },
+      out,
+    );
   }
 
   private offsetToSafeCentre(out: Pose): void {

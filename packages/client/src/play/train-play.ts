@@ -249,7 +249,9 @@ export class TrainPlay implements ITrainPlay {
     @inject(PLACEABLE_CATALOG) private readonly catalog: IPlaceableCatalog,
     @inject(EDITOR) private readonly editor: IEditor,
     @inject(EDITOR_CAMERA) private readonly editorCamera: IEditorCamera,
-  ) {}
+  ) {
+    this.editorCamera.subscribeFraming(() => this.setCamera("free"));
+  }
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -547,7 +549,7 @@ export class TrainPlay implements ITrainPlay {
     const x = this.trainX(frame.data, layout, train);
     const z = this.trainZ(frame.data, layout, train);
     const half = Math.max(train.lengthLdu * FRAME_TRAIN_LENGTHS, MIN_FRAME_HALF_LDU);
-    this.editorCamera.focus({
+    this.editorCamera.frameFollowed({
       minX: x - half,
       minY: rails.railTopY,
       minZ: z - half,

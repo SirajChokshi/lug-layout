@@ -531,6 +531,70 @@ it("3D Fit all fits the box as projected, inside the uncovered area and nearly f
   expect(fill).toBeGreaterThan(0.8);
 });
 
+const STREET_ROW = { minX: -980, minY: 0, minZ: -320, maxX: 980, maxY: 840, maxZ: 320 };
+const ROAD_IN_FRONT = { minX: -960, minY: 0, minZ: 320, maxX: 960, maxY: 8, maxZ: 960 };
+const PARK_ASIDE = { minX: 1_400, minY: 0, minZ: 1_600, maxX: 2_040, maxY: 160, maxZ: 2_240 };
+const FIT_REACH = 1 / 1.12;
+const NDC_DIGITS = 6;
+
+function boxes(...each: ReadonlyArray<typeof STREET_ROW>): Float64Array {
+  return Float64Array.from(
+    each.flatMap((box) => [box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ]),
+  );
+}
+
+it.each([
+  { name: "a tall street row behind a flat road", layout: [STREET_ROW, ROAD_IN_FRONT], turn: 0 },
+  {
+    name: "an L of a street and a park off to one side, turned",
+    layout: [STREET_ROW, ROAD_IN_FRONT, PARK_ASIDE],
+    turn: -230,
+  },
+])(
+  "3D Fit all centres $name in the uncovered area and fills it as drawn, not as its bounding box, at the angle the view had",
+  ({ layout, turn }) => {
+    const camera = settledCamera("orbit");
+    const [left, top, right, bottom] = [280, 68, 328, 82];
+    camera.setSafeArea(left, top, right, bottom);
+    camera.orbit(turn, 40);
+    const angle = camera.savedView();
+
+    camera.frameBoxes(boxes(...layout));
+    camera.step(SETTLED_MS + 1);
+    camera.step(SETTLED_MS * 2);
+
+    const project = projector(camera);
+    const safe = {
+      left: -1 + (2 * left) / WIDTH_PX,
+      right: 1 - (2 * right) / WIDTH_PX,
+      bottom: -1 + (2 * bottom) / HEIGHT_PX,
+      top: 1 - (2 * top) / HEIGHT_PX,
+    };
+    const drawn = { left: Infinity, right: -Infinity, bottom: Infinity, top: -Infinity };
+    for (const box of layout) {
+      for (const x of [box.minX, box.maxX]) {
+        for (const y of [box.minY, box.maxY]) {
+          for (const z of [box.minZ, box.maxZ]) {
+            const [ndcX, ndcY] = project(x, y, z);
+            drawn.left = Math.min(drawn.left, ndcX);
+            drawn.right = Math.max(drawn.right, ndcX);
+            drawn.bottom = Math.min(drawn.bottom, ndcY);
+            drawn.top = Math.max(drawn.top, ndcY);
+          }
+        }
+      }
+    }
+    const view = camera.savedView();
+    const across = (drawn.right - drawn.left) / (safe.right - safe.left);
+    const upDown = (drawn.top - drawn.bottom) / (safe.top - safe.bottom);
+
+    expect([view.yaw, view.pitch]).toEqual([angle.yaw, angle.pitch]);
+    expect(drawn.left - safe.left).toBeCloseTo(safe.right - drawn.right, NDC_DIGITS);
+    expect(drawn.bottom - safe.bottom).toBeCloseTo(safe.top - drawn.top, NDC_DIGITS);
+    expect(Math.max(across, upDown)).toBeCloseTo(FIT_REACH, NDC_DIGITS);
+  },
+);
+
 it("starts north up in 3D: up the screen is -z on the ground, right is +x", () => {
   const camera = settledCamera("orbit");
 
