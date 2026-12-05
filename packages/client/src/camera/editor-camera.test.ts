@@ -3,7 +3,7 @@ import { Container } from "inversify";
 import { describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { EDITOR_CAMERA } from "../tokens.ts";
-import type { WheelInput } from "./editor-camera.ts";
+import { boxInContext, type WheelInput } from "./editor-camera.ts";
 
 const WIDTH_PX = 1280;
 const HEIGHT_PX = 720;
@@ -122,5 +122,16 @@ describe("the editor camera's wheel", () => {
     const before = camera.savedView().distance;
     camera.wheel(wheel({ deltaY: -MOUSE_NOTCH_PX, ctrlKey: true }), null);
     expect(camera.savedView().distance / before).toBeCloseTo(ONE_ZOOM_STEP, 9);
+  });
+});
+
+it("puts a box in context: three times its plan span, centred on it, at its own heights", () => {
+  expect(boxInContext({ minX: 100, minY: -8, minZ: 200, maxX: 740, maxY: 24, maxZ: 520 })).toEqual({
+    minX: -540,
+    minY: -8,
+    minZ: -120,
+    maxX: 1380,
+    maxY: 24,
+    maxZ: 840,
   });
 });
