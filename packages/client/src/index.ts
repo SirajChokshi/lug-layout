@@ -526,7 +526,7 @@ export {
 export type {
   CameraSnapshot,
   IEditorCamera,
-  ScrollGesture,
+  ScrollChoice,
   ViewMode,
   WheelInput,
 } from "./camera/editor-camera.ts";

@@ -3,6 +3,7 @@ import type {
   EditorSnapshot,
   IEditor,
   IEditorCamera,
+  ScrollChoice,
   ShowcaseCommandId,
 } from "@brr/client";
 import { useSyncExternalStore } from "react";
@@ -15,6 +16,8 @@ export function useCameraSnapshot(camera: IEditorCamera): CameraSnapshot {
     () => camera.snapshot(),
   );
 }
+
+const SCROLL_CHOICES: ReadonlyArray<ScrollChoice> = ["auto", "zoom", "pan"];
 
 interface ViewControlsProps {
   readonly editor: IEditor;
@@ -121,12 +124,19 @@ export function ViewControls({
           <Icon name="zoom-in" />
         </button>
       </div>
-      <label className="view-scroll" title="Wheel and two-finger scroll">
+      <label
+        className="view-scroll"
+        title="Wheel and two-finger scroll. Auto zooms on a mouse wheel and pans on a trackpad"
+      >
         <span className={compact ? "visually-hidden" : undefined}>Scroll</span>
         <select
           value={view.scroll}
-          onChange={(event) => camera.setScroll(event.target.value === "pan" ? "pan" : "zoom")}
+          onChange={(event) => {
+            const choice = SCROLL_CHOICES.find((value) => value === event.target.value);
+            if (choice) camera.setScroll(choice);
+          }}
         >
+          <option value="auto">Auto</option>
           <option value="zoom">Zoom</option>
           <option value="pan">Pan</option>
         </select>
