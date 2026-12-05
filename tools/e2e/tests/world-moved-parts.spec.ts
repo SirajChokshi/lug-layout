@@ -75,7 +75,7 @@ test("a world file saved when the baseplate and the 9V straight had their older 
   await page.locator('input[aria-label="Import a .brr.zip world"]').setInputFiles(file);
 
   await expect(page.locator(".toast p")).toHaveText(
-    "262 is now 3811 (moved in the LDraw library); 2865 is now 74746 (moved in the LDraw library)",
+    "Updated from older part numbers (262 is now 3811, 2865 is now 74746).",
   );
   await expect(root).not.toHaveAttribute("data-world", open);
   expect(await editor.poses()).toEqual(placed);

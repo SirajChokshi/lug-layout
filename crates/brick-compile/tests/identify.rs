@@ -6,12 +6,14 @@ use brick_compile::rolling::RollingSurface;
 use brick_compile::{compile_part, CompileOptions, Library, Lod, TechnicPrimitives};
 use brick_math::identify::{decimal_sixteenths, identifies, sixteenths, BeyondExactRange};
 use brick_math::trig::{cos, sin};
+use brick_math::units::SIXTEENTHS_PER_LDU;
 
 const STANDARD_FACETS: usize = 16;
 const LOW_FACETS: usize = 8;
 const LIMIT_TEN_MILLIONTHS: i128 = 5_000;
 const BEYOND_TEN_MILLIONTHS: i128 = 5_020;
-const SIXTEENTH_TEN_MILLIONTHS: i128 = 625_000;
+const SIXTEENTH_TEN_MILLIONTHS: i128 =
+    10_i128.pow(TEN_MILLIONTHS_SCALE) / SIXTEENTHS_PER_LDU as i128;
 const TEN_MILLIONTHS_SCALE: u32 = 7;
 
 struct MemoryLibrary(HashMap<String, String>);
