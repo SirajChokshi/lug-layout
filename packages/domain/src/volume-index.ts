@@ -149,6 +149,10 @@ export type OwnerFilter = (
   heldCell: number,
 ) => boolean;
 
+export interface PartOverlaps {
+  add(owner: number, heldInstance: number, placedInstance: number): void;
+}
+
 export interface PairExcuse {
   excuses(
     owner: number,
@@ -243,6 +247,41 @@ export class VolumeIndex {
       return true;
     }
     return false;
+  }
+
+  overlappingParts(
+    cellX: number,
+    cellZ: number,
+    held: CellVolumes,
+    heldCell: number,
+    ignore: OwnerFilter,
+    out: PartOverlaps,
+  ): void {
+    const chunk = this.chunkAt(cellX, cellZ);
+    if (!chunk) return;
+    const bottomLdu = held.bottomLdu[heldCell] ?? 0;
+    const topLdu = held.topLdu[heldCell] ?? 0;
+    const nodes = chunk.nodes;
+    for (
+      let n = chunk.heads[bucketOf(cellX, cellZ)] ?? NONE;
+      n !== NONE;
+      n = nodes[n + NEXT] ?? NONE
+    ) {
+      const row = nodes[n + ROW] ?? 0;
+      const k = this.cellOf(row, cellX, cellZ);
+      if (k === NONE) continue;
+      const grid = this.grids[row];
+      if (!grid) continue;
+      const gridBottom = grid.bottomLdu[k] ?? 0;
+      const gridTop = grid.topLdu[k] ?? 0;
+      if (gridTop <= gridBottom) continue;
+      const y = this.yLdu[row] ?? 0;
+      if (Math.max(gridBottom + y, bottomLdu) >= Math.min(gridTop + y, topLdu)) continue;
+      const owner = this.owners[row] ?? 0;
+      if (ignore(owner, cellX, cellZ, heldCell)) continue;
+      const placedUp = grid.sixteenthsUp + y * SIXTEENTHS_PER_LDU;
+      addPartOverlaps(held, heldCell, grid, k, placedUp, owner, out);
+    }
   }
 
   firstUnexcusedOverlap(
@@ -563,6 +602,38 @@ function firstPartOverlap(
     }
   }
   return false;
+}
+
+function addPartOverlaps(
+  held: CellVolumes,
+  heldCell: number,
+  grid: FootprintGrid,
+  k: number,
+  placedUp: number,
+  owner: number,
+  out: PartOverlaps,
+): void {
+  const heldAt = held.partsAt[heldCell] ?? NO_PARTS;
+  const placedAt = grid.partsAt[k] ?? NO_PARTS;
+  const heldParts = held.parts;
+  const placedParts = grid.parts;
+  for (let h = partRange(heldParts, heldAt); h < partEnd(heldParts, heldAt); h++) {
+    const heldBottom = (heldParts.heightBox[h * HEIGHT_BOX_INTS + BOTTOM] ?? 0) + held.sixteenthsUp;
+    const heldTop = (heldParts.heightBox[h * HEIGHT_BOX_INTS + TOP] ?? 0) + held.sixteenthsUp;
+    turnedCellBox(heldParts.cellBox, h, held.turn, heldBox);
+    for (let p = partRange(placedParts, placedAt); p < partEnd(placedParts, placedAt); p++) {
+      const placedBottom = (placedParts.heightBox[p * HEIGHT_BOX_INTS + BOTTOM] ?? 0) + placedUp;
+      const placedTop = (placedParts.heightBox[p * HEIGHT_BOX_INTS + TOP] ?? 0) + placedUp;
+      if (Math.max(heldBottom, placedBottom) >= Math.min(heldTop, placedTop)) continue;
+      turnedCellBox(placedParts.cellBox, p, grid.turn, placedBox);
+      if (!acrossOverlap(heldBox, placedBox)) continue;
+      out.add(
+        owner,
+        heldParts.instance[h] ?? NO_PART_INSTANCE,
+        placedParts.instance[p] ?? NO_PART_INSTANCE,
+      );
+    }
+  }
 }
 
 function firstPartContact(
