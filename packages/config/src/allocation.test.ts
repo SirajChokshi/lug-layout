@@ -1,3 +1,4 @@
+import { GCProfiler } from "node:v8";
 import { expect, it } from "vitest";
 import {
   allocationSession,
@@ -139,6 +140,14 @@ function callingAFunctionFirstFrom(onsetCall: number): () => void {
     calls++;
     if (calls > onsetCall) sum = firstCalledLate(sum, calls);
   };
+}
+
+function collectionsDuring(measure: () => unknown): ReadonlyArray<string> {
+  globalThis.gc?.({ type: "minor" });
+  const profiler = new GCProfiler();
+  profiler.start();
+  measure();
+  return profiler.stop().statistics.map(({ gcType }) => gcType);
 }
 
 function slowCall(): void {
@@ -396,6 +405,26 @@ it("refuses a store that doubles whenever it fills and is never cleared, though 
     /^a window of 100 calls with no collection, and no compile that accounts for its bytes, broke/,
   );
 });
+
+it(
+  "collects the whole heap first in every measurement, before its pre-warm, so a major collection that setup left in progress can't finish inside a measured window",
+  () => {
+    const firstCollections = [
+      collectionsDuring(() => allocationWindows(() => {}, FIXED_WINDOWS)),
+      collectionsDuring(() => measureSteady(() => {}, STEADY_WINDOWS)),
+      collectionsDuring(() =>
+        allocationSession(() => {}, {
+          windowCalls: WINDOW_CALLS,
+          budgetMs: BUDGET_MS,
+          confirmCalls: SESSION_CONFIRM_CALLS,
+        }),
+      ),
+    ].map((collections) => collections[0]);
+
+    expect(firstCollections).toEqual(["MarkSweepCompact", "MarkSweepCompact", "MarkSweepCompact"]);
+  },
+  LONG_MEASUREMENT_TIMEOUT_MS,
+);
 
 it("refuses to measure a run whose windows never read the same five times in a row", () => {
   expect(() => allocationWindows(neverTheSameTwice(), FIXED_WINDOWS)).toThrow(
