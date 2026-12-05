@@ -152,7 +152,7 @@ import { BoxStrokes, type StrokeStyle } from "./box-strokes.ts";
 import { CUE_SELECTION_HALO_SRGB, CUE_SELECTION_SRGB } from "../design-tokens.ts";
 import { GHOST_EDGE_SLOT, chunkEdgeSlot, vehicleEdgeSlot, writeEdgeId } from "./edge-ids.ts";
 import { grownCapacity } from "./grown-capacity.ts";
-import { fitInstancedSphere, fitStudSphere } from "./instance-spheres.ts";
+import { fitInstancedSphere } from "./instance-spheres.ts";
 import {
   MESH_KIND_BODY,
   MESH_KIND_STUD,
@@ -1956,7 +1956,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     );
     copyRange(page.studBasisAndColorIndex, studStart, count, found.basisAndColorIndex);
     mesh.geometry.instanceCount = count;
-    fitStudSphere(mesh, this.studBases.columns);
+    mesh.computeBoundingSphere();
     mesh.visible = true;
     found.active = true;
     return mesh;

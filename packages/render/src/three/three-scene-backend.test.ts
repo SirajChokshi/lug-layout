@@ -31,6 +31,9 @@ import {
   type MeshStandardNodeMaterial,
   type Node,
   type WebGPURenderer,
+  type BufferAttribute,
+  type Material,
+  type Sphere,
 } from "three/webgpu";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -64,6 +67,7 @@ import { edgeIdOf } from "./edge-ids.ts";
 import { FINISH_LOOKS } from "./finish-looks.ts";
 import { studBasisIndexOf } from "./instance-page.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
+import { ColorIndexedMesh } from "./plastic-materials.ts";
 import { StudMesh } from "./stud-mesh.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
 
@@ -2018,25 +2022,87 @@ it("projects the 2D plan, matrix and inverse, exactly as three's OrthographicCam
   expect(mismatches).toEqual([]);
 });
 
-function drawnGhost(backend: ThreeSceneBackend): string[] {
+function writtenAttributes(row: Object3D): ReadonlyArray<BufferAttribute> {
+  if (row instanceof StudMesh) return [row.studTranslations, row.studBasisAndColorIndex];
+  if (row instanceof ColorIndexedMesh) {
+    return [
+      row.instanceMatrix,
+      row.instanceColorIndex,
+      ...(row.instanceColor ? [row.instanceColor] : []),
+    ];
+  }
+  return [];
+}
+
+function ghostRows(backend: ThreeSceneBackend): ReadonlyArray<Object3D> {
   const ghost: Object3D | undefined = backend["ghost"];
+  return ghost?.children ?? [];
+}
+
+function attributeVersions(backend: ThreeSceneBackend): ReadonlyMap<BufferAttribute, number> {
+  return new Map(
+    ghostRows(backend).flatMap((row) =>
+      writtenAttributes(row).map((attribute) => [attribute, attribute.version] as const),
+    ),
+  );
+}
+
+function sphereText(sphere: Sphere | null): string {
+  return sphere
+    ? `sphere at ${sphere.center.x},${sphere.center.y},${sphere.center.z} radius ${sphere.radius}`
+    : "no sphere";
+}
+
+function materialText(material: Material | ReadonlyArray<Material>): string {
+  return (Array.isArray(material) ? material : [material])
+    .map((one) => `${one.type} opacity ${one.opacity}`)
+    .join(", ");
+}
+
+function uploadText(row: Object3D, before: ReadonlyMap<BufferAttribute, number>): string {
+  const stale = writtenAttributes(row).filter((attribute) => {
+    const version = before.get(attribute);
+    return version !== undefined && attribute.version <= version;
+  });
+  return stale.length === 0 ? "uploaded" : `${stale.length} attributes not uploaded`;
+}
+
+function drawnGhost(
+  backend: ThreeSceneBackend,
+  before: ReadonlyMap<BufferAttribute, number> = new Map(),
+): string[] {
   const drawn: string[] = [];
-  for (const child of ghost?.children ?? []) {
-    if (!child.visible) continue;
-    if (child instanceof InstancedMesh) {
-      const matrices = Array.from(child.instanceMatrix.array.slice(0, child.count * 16));
-      const colors = child.instanceColor
-        ? Array.from(child.instanceColor.array.slice(0, child.count * 3))
+  for (const row of ghostRows(backend)) {
+    if (!row.visible) continue;
+    if (row instanceof InstancedMesh) {
+      const matrices = Array.from(row.instanceMatrix.array.slice(0, row.count * 16));
+      const colors = row.instanceColor
+        ? Array.from(row.instanceColor.array.slice(0, row.count * 3))
         : "fixed";
-      drawn.push(`${child.count} parts at ${matrices.join(",")} coloured ${String(colors)}`);
-    } else if (child instanceof StudMesh) {
-      const count = child.geometry.instanceCount;
-      const translations = Array.from(child.studTranslations.array.slice(0, count * 3));
-      const bases = Array.from(child.studBasisAndColorIndex.array.slice(0, count));
-      drawn.push(`${count} studs at ${translations.join(",")} bases ${bases.join(",")}`);
+      drawn.push(
+        `${row.count} parts at ${matrices.join(",")} coloured ${String(colors)}, ${sphereText(row.boundingSphere)}, ${materialText(row.material)}, ${uploadText(row, before)}`,
+      );
+    } else if (row instanceof StudMesh) {
+      const count = row.geometry.instanceCount;
+      const translations = Array.from(row.studTranslations.array.slice(0, count * 3));
+      const bases = Array.from(row.studBasisAndColorIndex.array.slice(0, count));
+      drawn.push(
+        `${count} studs at ${translations.join(",")} bases ${bases.join(",")}, ${sphereText(row.boundingSphere)}, ${materialText(row.material)}, ${uploadText(row, before)}`,
+      );
     }
   }
   return drawn;
+}
+
+function rebuiltThrough(
+  backend: ThreeSceneBackend,
+  models: ReadonlyArray<ChunkInstances>,
+): ReadonlyArray<ReadonlyArray<string>> {
+  return models.map((model) => {
+    const before = attributeVersions(backend);
+    backend.setGhost(model);
+    return drawnGhost(backend, before);
+  });
 }
 
 const PART_SPACING_LDU = 40;
@@ -2083,10 +2149,7 @@ it("draws a ghost rebuilt through models of more and fewer rows exactly as a fre
   ];
   const { backend } = tieredBackend();
 
-  const rebuilt = models.map((model) => {
-    backend.setGhost(model);
-    return drawnGhost(backend);
-  });
+  const rebuilt = rebuiltThrough(backend, models);
   const fresh = models.map((model) => {
     const { backend: other } = tieredBackend();
     other.setGhost(model);
@@ -2105,10 +2168,7 @@ it("draws a studded ghost rebuilt through models of more and fewer studs exactly
   ];
   const backend = edgeBackend();
 
-  const rebuilt = models.map((model) => {
-    backend.setGhost(model);
-    return drawnGhost(backend);
-  });
+  const rebuilt = rebuiltThrough(backend, models);
   const fresh = models.map((model) => {
     const other = edgeBackend();
     other.setGhost(model);
@@ -2155,4 +2215,44 @@ it("disposes no geometry that shares a buffer with a chunk's meshes while the gh
         Object.values(geometry.attributes).some((attribute) => chunkBuffers.has(attribute)),
     ),
   ).toEqual([]);
+});
+
+const TRANS_RED = 36;
+const TRANSLUCENT_ALPHA = 128;
+
+function fixedColourPart(ldrawColor: number): PartAsset {
+  return {
+    ...part("a", 20),
+    mesh: {
+      positions: Float32Array.of(0, 0, 0, 20, 0, 0, 0, 20, 0),
+      normals: Float32Array.of(0, 0, 1, 0, 0, 1, 0, 0, 1),
+      groups: [{ ldrawColor, indices: Uint32Array.of(0, 1, 2) }],
+    },
+  };
+}
+
+function fixedColourBackend(ldrawColor: number): ThreeSceneBackend {
+  const backend = new ThreeSceneBackend();
+  backend.setPalette({
+    detailed: { parts: [fixedColourPart(ldrawColor)], studPrimitives: [] },
+    colors: plasticColors(Uint8Array.of(200, 0, 0), Uint8Array.of(OPAQUE)),
+    ldrawColors: new Map([
+      [RED, { srgb: 0xc80000, alpha: OPAQUE }],
+      [TRANS_RED, { srgb: 0xc80000, alpha: TRANSLUCENT_ALPHA }],
+    ]),
+  });
+  return backend;
+}
+
+it("draws a held ghost whose part turns from an opaque fixed colour to a translucent one exactly as a fresh ghost of the translucent part draws", () => {
+  const model = partsAlong([0, 0]);
+  const backend = fixedColourBackend(RED);
+  backend.setGhost(model);
+  const before = attributeVersions(backend);
+
+  backend.setPartMeshes([{ index: 0, level: "detailed", part: fixedColourPart(TRANS_RED) }]);
+  const fresh = fixedColourBackend(TRANS_RED);
+  fresh.setGhost(model);
+
+  expect(drawnGhost(backend, before)).toEqual(drawnGhost(fresh));
 });
