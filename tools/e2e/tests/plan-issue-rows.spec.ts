@@ -321,6 +321,7 @@ test("a plan check reads its passing words only while it has no issue rows, whic
   await writeFile(file, plasticRun());
   const imported = await editor.importModel(file);
   expect(imported.status, imported.text).toBe("placeable");
+  await editor.placementSwitch().click();
   await editor.placeAt(imported.item, PLASTIC_RUN_AT);
   await editor.escape();
   const lines = await checkLines(page);
