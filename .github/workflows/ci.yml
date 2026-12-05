@@ -250,6 +250,20 @@ jobs:
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: ./.github/actions/pnpm-install
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        id: wasm-parity
+        name: Hash every input of the WASM parity steps
+        run: echo "key=wasm-parity-pass-v1-$(node tools/asset-pipeline/src/library-bake/parity-key-cli.ts)" >> "$GITHUB_OUTPUT"
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        id: wasm-parity-pass
+        name: Look for main's pass of the WASM parity steps on byte-identical inputs
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/wasm-parity-pass
+          key: ${{ steps.wasm-parity.outputs.key }}
+      - if: ${{ github.event_name == 'pull_request' && steps.wasm-parity-pass.outputs.cache-hit == 'true' }}
+        name: Reuse main's pass of the WASM parity steps, whose inputs are byte-identical to this run's
+        run: cat .cache/wasm-parity-pass/pass.txt
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
         id: catalog-cache
         uses: actions/cache/restore@v4
         with:
@@ -277,24 +291,37 @@ jobs:
         with:
           path: .cache/catalog
           key: ${{ steps.catalog-cache.outputs.cache-primary-key }}
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && (github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Build the shipped WASM compiler
         run: cargo build --release --target wasm32-wasip1 -p brick-compile-wasm
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && (github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Compile every pinned part in the shipped WASM compiler and compare bytes
         run: pnpm --filter @brr/e2e library-bake-parity
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && (github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Build the native wheelset rides command
         run: cargo build --release -p brick-compile-cli --bin wheelset-rides
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && (github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Ride every library wheelset natively and in the shipped WASM compiler, on decimal and rational rails, and compare
         run: pnpm --filter @brr/e2e wheelset-rides-parity
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && (github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Build the native track geometry command
         run: cargo build --release -p brick-compile-cli --bin track-geometry
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && (github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Find every library part's track ends natively, then compare each face-end part's ends, gate candidates and rail profile, every part's survey row and import reading, and the track catalog, with the shipped WASM compiler
         run: pnpm --filter @brr/e2e track-geometry-parity
+      - if: ${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
+        name: Record main's pass of the WASM parity steps for these inputs
+        env:
+          KEY: ${{ steps.wasm-parity.outputs.key }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          mkdir -p .cache/wasm-parity-pass
+          echo "main ${GITHUB_SHA} passed all three WASM parity sweeps in full on ${KEY} (${RUN_URL})" > .cache/wasm-parity-pass/pass.txt
+      - if: ${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/wasm-parity-pass
+          key: ${{ steps.wasm-parity.outputs.key }}
 
   check:
     if: ${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
