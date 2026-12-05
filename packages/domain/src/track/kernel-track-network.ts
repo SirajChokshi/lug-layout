@@ -32,6 +32,18 @@ function writePose(words: Uint32Array, at: number, pose: Pose16): void {
   words[at + COEFFICIENTS] = pose.heading;
 }
 
+function heldEndWords(ends: ReadonlyArray<NetworkHeldEnd>): Uint32Array {
+  const words = new Uint32Array(1 + ends.length * HELD_END_WORDS);
+  words[0] = ends.length;
+  ends.forEach((end, e) => {
+    const at = 1 + e * HELD_END_WORDS;
+    writePose(words, at, end.pose);
+    words[at + POSE_WORDS] = checkNetworkWord(end.yPlates, "height") >>> 0;
+    words[at + POSE_WORDS + 1] = checkNetworkId(end.instance, "instance");
+  });
+  return words;
+}
+
 function exceptOwner(except: number): number {
   return except === NO_EXCEPT ? 0 : checkNetworkId(except, "owner");
 }
@@ -81,6 +93,7 @@ function encodedMember(member: NetworkMember): EncodedMember | null {
 
 export class KernelTrackNetwork implements TrackNetworkIndex {
   private readonly encoded = new WeakMap<NetworkMember, EncodedMember | null>();
+  private readonly heldWords = new WeakMap<ReadonlyArray<NetworkHeldEnd>, Uint32Array>();
   private readonly registry = new IntKeyMap(MEMBER_KEY_INTS);
   private readonly registryKey = new Int32Array(MEMBER_KEY_INTS);
   private readonly registered: Array<NetworkMember | null> = [];
@@ -162,14 +175,11 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
   }
 
   hold(ends: ReadonlyArray<NetworkHeldEnd>): void {
-    const words = new Uint32Array(1 + ends.length * HELD_END_WORDS);
-    words[0] = ends.length;
-    ends.forEach((end, e) => {
-      const at = 1 + e * HELD_END_WORDS;
-      writePose(words, at, end.pose);
-      words[at + POSE_WORDS] = checkNetworkWord(end.yPlates, "height") >>> 0;
-      words[at + POSE_WORDS + 1] = checkNetworkId(end.instance, "instance");
-    });
+    let words = this.heldWords.get(ends);
+    if (!words) {
+      words = heldEndWords(ends);
+      this.heldWords.set(ends, words);
+    }
     this.kernel.networkHold(words);
   }
 
