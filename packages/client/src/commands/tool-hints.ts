@@ -690,8 +690,20 @@ function verdictSpeech(feedback: PlacementFeedback, heading: string): string | n
   if (feedback.tone === "pending") return null;
   const said = feedback.lines.filter(unturned).map(lineText).join(" · ");
   if (feedback.tone === "waiting") return said || null;
-  if (feedback.tone === "refused") return `${heading}. Refused: ${said}`;
+  if (feedback.tone === "refused") return refusedSpeech(feedback.lines, heading);
   return `${heading}. ${said || "Fits here"}`;
+}
+
+function refusedSpeech(lines: ReadonlyArray<PlacementLine>, heading: string): string {
+  const reason = lines.filter(
+    (placementLine) => unturned(placementLine) && !streetLine(placementLine),
+  );
+  const street = lines.filter(streetLine).map(lineText);
+  return [`${heading}. Refused: ${reason.map(lineText).join(" · ")}`, ...street].join(". ");
+}
+
+function streetLine(placementLine: PlacementLine): boolean {
+  return placementLine.kind === "street";
 }
 
 function unhoveredSpeech(snapshot: EditorSnapshot, title: string, heading: string): string {
