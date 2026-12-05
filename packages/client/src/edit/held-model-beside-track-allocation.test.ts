@@ -20,7 +20,8 @@ const STRAIGHT = "ldraw:74746";
 const RUN_STRAIGHTS = 3;
 const EAST_HEADING = 0;
 const WINDOW_CHECKS = 100;
-const WARM_WINDOWS = 1_200;
+const PLATE_WARM_WINDOWS = 900;
+const BRICK_WARM_WINDOWS = 1_100;
 const MEASURED_WINDOWS = 100;
 const CANVAS = { clientWidth: 640, clientHeight: 480, dataset: {} } as unknown as HTMLCanvasElement;
 const GANTRY_SIDING = new TextEncoder().encode(
@@ -38,11 +39,11 @@ const PLATE_BESIDE_THE_JOINED_STRAIGHT = { x: 0, z: 0, rot: 0 };
 const TURNED_ABOUT_WITH_ITS_BRICK_ON_THE_JOINED_STRAIGHT = { x: 0, z: 0, rot: 2 };
 const NO_SKIP = { moving: new Set<number>(), owners: new Set<number>() };
 
-function checkWindows(check: () => boolean) {
+function checkWindows(check: () => boolean, warmUp: number) {
   const window = () => {
     for (let call = 0; call < WINDOW_CHECKS; call++) check();
   };
-  return allocationWindows(window, { warmUp: WARM_WINDOWS, measured: MEASURED_WINDOWS });
+  return allocationWindows(window, { warmUp, measured: MEASURED_WINDOWS });
 }
 
 it("judges a held user's siding of official parts (one straight, a plate, a brick) by its parts' real solids against the laid straight it joins, clear with its plate beside the rails and refused, turned about, with its brick on them, through the editor's held-track check without allocating per check, with inlining off", async () => {
@@ -119,10 +120,10 @@ it("judges a held user's siding of official parts (one straight, a plate, a bric
 
   heldAt(PLATE_BESIDE_THE_JOINED_STRAIGHT);
   const plateBesideTheRails = heldCheck();
-  const plateWindows = checkWindows(heldCheck);
+  const plateWindows = checkWindows(heldCheck, PLATE_WARM_WINDOWS);
   heldAt(TURNED_ABOUT_WITH_ITS_BRICK_ON_THE_JOINED_STRAIGHT);
   const brickOnTheRails = heldCheck();
-  const brickWindows = checkWindows(heldCheck);
+  const brickWindows = checkWindows(heldCheck, BRICK_WARM_WINDOWS);
 
   const quiet = quietWindows(MEASURED_WINDOWS);
   expect({
