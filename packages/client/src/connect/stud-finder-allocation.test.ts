@@ -1,4 +1,5 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { LatticeStudFinder, MateReport, type LatticePose, type ModelConnectors } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import { Container } from "inversify";
@@ -7,7 +8,6 @@ import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { PLAIN_NUMBER } from "../edit/numbered-name.ts";
-import { youngAllocatedBy } from "../edit/young-allocation.test-support.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import {
   CONNECTOR_TABLES,
@@ -27,11 +27,15 @@ const STUDS_UNDER_A_SIXTEEN_BY_SIXTEEN_PLATE = 256;
 const ON_THE_ORIGIN: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
 const HELD_POSES: ReadonlyArray<LatticePose> = [ON_THE_ORIGIN, { ...ON_THE_ORIGIN, x: STUD_LDU }];
 const MATE_REPORTS_PER_HELD_MOVE = 2;
-const WARM_MOVES = 4000;
-const WINDOW_MOVES = 2000;
+const WINDOW_CALLS = 2000;
+const WARM_WINDOWS = 2;
 const WINDOWS = 5;
 const BASEPLATE_OWNER = 0;
-const NO_INLINING: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
+const ALLOCATES_NOTHING: ReadonlyArray<HeapAllocation> = Array.from({ length: WINDOWS }, () => ({
+  young: 0,
+  old: 0,
+  collections: 0,
+}));
 
 const fetcher: IAssetFetcher = {
   async bytes(path) {
@@ -52,18 +56,7 @@ function usersFile(name: string, lines: ReadonlyArray<string>) {
   };
 }
 
-function median(values: ReadonlyArray<number>): number {
-  return values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
-}
-
-it("finds the 256 studs a user's own 16 x 16 plate, two 8 x 16 plates side by side, takes on a 3811 without allocating on held moves, with inlining off: a held move's stud count and mate reports allocate 0 bytes", async () => {
-  const collect = globalThis.gc;
-  const missing = NO_INLINING.filter((flag) => !process.execArgv.includes(flag));
-  if (!collect || missing.length > 0) {
-    throw new Error(
-      `run the allocation tests with ${[...missing, ...(collect ? [] : ["--expose-gc"])].join(" and ")}`,
-    );
-  }
+it("finds the 256 studs a user's own 16 x 16 plate, two 8 x 16 plates side by side, takes on a 3811, allocating nothing in either generation on held moves once warm, in every measured window, with inlining off", async () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
   container.rebind(ASSET_FETCHER).toConstantValue(fetcher);
@@ -93,9 +86,11 @@ it("finds the 256 studs a user's own 16 x 16 plate, two 8 x 16 plates side by si
   finder.insert(await connectors(BASEPLATE), ON_THE_ORIGIN, BASEPLATE_OWNER);
   const report = new MateReport();
   let studs = 0;
+  let held = 0;
   const heldMoves = (moves: number) => {
     for (let m = 0; m < moves; m++) {
-      const pose = HELD_POSES[m % HELD_POSES.length] ?? ON_THE_ORIGIN;
+      const pose = HELD_POSES[held] ?? ON_THE_ORIGIN;
+      held = (held + 1) % HELD_POSES.length;
       studs = finder.count(plate, pose);
       for (let r = 0; r < MATE_REPORTS_PER_HELD_MOVE; r++) {
         report.clear();
@@ -103,19 +98,15 @@ it("finds the 256 studs a user's own 16 x 16 plate, two 8 x 16 plates side by si
       }
     }
   };
-  heldMoves(WARM_MOVES);
-  const moved: number[] = [];
-  const idle: number[] = [];
-  for (let w = 0; w < WINDOWS; w++) {
-    collect();
-    moved.push(youngAllocatedBy(() => heldMoves(WINDOW_MOVES)).bytes);
-    collect();
-    idle.push(youngAllocatedBy(() => heldMoves(0)).bytes);
-  }
-  const bytesPerHeldMove = Math.round((median(moved) - median(idle)) / WINDOW_MOVES);
 
-  expect({ bytesPerHeldMove, studs, mates: report.count }).toEqual({
-    bytesPerHeldMove: 0,
+  const windows = allocationWindows(() => heldMoves(1), {
+    windowCalls: WINDOW_CALLS,
+    warmWindows: WARM_WINDOWS,
+    windows: WINDOWS,
+  });
+
+  expect({ windows, studs, mates: report.count }).toEqual({
+    windows: ALLOCATES_NOTHING,
     studs: STUDS_UNDER_A_SIXTEEN_BY_SIXTEEN_PLATE,
     mates: STUDS_UNDER_A_SIXTEEN_BY_SIXTEEN_PLATE,
   });
