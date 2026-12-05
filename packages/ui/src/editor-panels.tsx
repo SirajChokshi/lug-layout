@@ -16,6 +16,7 @@ import {
   type IPanelLayout,
   type IPlanService,
   type LatencySample,
+  type Lever,
   type MeshCounts,
   type MeshProgress,
   type PlaySnapshot,
@@ -753,6 +754,17 @@ function LabelFields({ editor, roster, labels, disabled }: LabelFieldsProps) {
   );
 }
 
+function setLeversText(levers: ReadonlyArray<Lever>): string {
+  const branching = levers.filter((lever) => lever === "branching").length;
+  if (levers.length === 1) return `Set ${levers[0] ?? "straight"}`;
+  return `${levers.length - branching} set straight, ${branching} set branching`;
+}
+
+function throwText(levers: ReadonlyArray<Lever>): string {
+  if (levers.length !== 1) return "Throw";
+  return levers[0] === "branching" ? "Throw to straight" : "Throw to branching";
+}
+
 export function SelectionPanel({
   editor,
   snapshot,
@@ -780,6 +792,9 @@ export function SelectionPanel({
     ? `${primary.item} ${members.length} ${pivotStuds.x} ${pivotStuds.z}`
     : primary.item;
   const grouping = groupingText(selection);
+  const levers = members.flatMap((member) =>
+    member.kind === "track" && member.lever !== null ? [member.lever] : [],
+  );
   return (
     <section className="inspector selection-panel" aria-label="Selection">
       <h2>Selection</h2>
@@ -790,6 +805,11 @@ export function SelectionPanel({
           <p className="selection-name">{single ? items : tallyText(tally)}</p>
           {grouping !== null && <p className="selection-group">{grouping}</p>}
           <p className="selection-meta">{selectionMeta(selection, size, items)}</p>
+          {levers.length > 0 && (
+            <p className="selection-switch" data-lever={levers.join(" ")}>
+              {setLeversText(levers)}
+            </p>
+          )}
         </>
       )}
       {selection.labels && (
@@ -863,9 +883,9 @@ export function SelectionPanel({
         <button type="button" {...action("focus")}>
           Frame <kbd>{shortcutText("focus")}</kbd>
         </button>
-        {members.some((member) => member.kind === "track" && member.lever !== null) && (
+        {levers.length > 0 && (
           <button type="button" data-action="throw-switch" {...action("throw-switch")}>
-            Throw
+            {throwText(levers)}
           </button>
         )}
         <button type="button" className="selection-delete" {...action("delete")}>
