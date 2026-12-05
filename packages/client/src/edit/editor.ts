@@ -2538,6 +2538,8 @@ export class Editor implements IEditor, IEditedWorld {
     catalog.subscribe(() => {
       this.update({ meshes: catalog.meshProgress() });
       if (this.solidsAwaited) void Promise.resolve().then(() => this.solidsArrived());
+      if (this.trackWorld.solidsAwaited())
+        void Promise.resolve().then(() => this.trackSolidsArrived());
     });
     plans.subscribe(() => this.plansChanged());
     plans.onEdit((change) => this.planEdited(change));
@@ -9266,6 +9268,13 @@ export class Editor implements IEditor, IEditedWorld {
     this.search.remove(id);
     this.searchIds.delete(model.id);
     this.searchModels.delete(id);
+  }
+
+  private trackSolidsArrived(): void {
+    if (!this.trackWorld.solidsAwaited()) return;
+    this.trackWorld.solidsArrived();
+    this.rehover();
+    this.refreshTrackPreview();
   }
 
   private solidsArrived(): void {

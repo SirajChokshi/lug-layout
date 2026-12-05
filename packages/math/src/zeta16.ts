@@ -100,6 +100,26 @@ export function zeta16ToStuds(value: Zeta16): PlaneStuds {
   };
 }
 
+export function coefficientStudsInto(
+  coefficients: ArrayLike<number>,
+  from: number,
+  out: Float64Array,
+  at: number,
+): void {
+  const c0 = coefficients[from] ?? 0;
+  const c1 = coefficients[from + 1] ?? 0;
+  const c2 = coefficients[from + 2] ?? 0;
+  const c3 = coefficients[from + 3] ?? 0;
+  const c4 = coefficients[from + 4] ?? 0;
+  const c5 = coefficients[from + 5] ?? 0;
+  const c6 = coefficients[from + 6] ?? 0;
+  const c7 = coefficients[from + 7] ?? 0;
+  out[at] =
+    c0 + (c1 - c7) * COS_EIGHTH_TURN + (c2 - c6) * Math.SQRT1_2 + (c3 - c5) * SIN_EIGHTH_TURN;
+  out[at + 1] =
+    c4 + (c3 + c5) * COS_EIGHTH_TURN + (c2 + c6) * Math.SQRT1_2 + (c1 + c7) * SIN_EIGHTH_TURN;
+}
+
 export const ZETA16_EXACT_NUMBER_BOUND = 2 ** 52;
 const EXACT_NUMBER_BOUND = BigInt(ZETA16_EXACT_NUMBER_BOUND);
 
@@ -112,6 +132,37 @@ export function writeZeta16Numbers(value: Zeta16, out: Float64Array, at: number)
     out[at + power] = Number(coefficientAt(value, power));
   }
   return true;
+}
+
+function shiftedWithinBound(coefficients: Float64Array, shift: ArrayLike<number> | null): boolean {
+  if (shift === null) return true;
+  for (let power = 0; power < ZETA16_COEFFICIENT_COUNT; power++) {
+    const coefficient = (coefficients[power] ?? 0) + (shift[power] ?? 0);
+    if (coefficient > ZETA16_EXACT_NUMBER_BOUND || coefficient < -ZETA16_EXACT_NUMBER_BOUND) {
+      return false;
+    }
+    coefficients[power] = coefficient;
+  }
+  return true;
+}
+
+export function zeta16StudsInto(
+  value: Zeta16,
+  shift: ArrayLike<number> | null,
+  scratch: Float64Array,
+  out: Float64Array,
+): void {
+  if (writeZeta16Numbers(value, scratch, 0) && shiftedWithinBound(scratch, shift)) {
+    coefficientStudsInto(scratch, 0, out, 0);
+    return;
+  }
+  const exact =
+    shift === null
+      ? value
+      : fromPowers((power) => coefficientAt(value, power) + BigInt(shift[power] ?? 0));
+  const studs = zeta16ToStuds(exact);
+  out[0] = studs.x;
+  out[1] = studs.z;
 }
 
 export function writeZeta16NumberStuds(

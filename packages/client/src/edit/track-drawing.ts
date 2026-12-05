@@ -121,7 +121,9 @@ import {
   type ResumableClearClosure,
   LAID_TRACK_OWNER,
   NO_TRACK_INSTANCE,
+  ObstacleSkips,
   type NetworkMember,
+  type ClearedBlock,
 } from "@brr/domain";
 import {
   CHUNK_LDU,
@@ -144,6 +146,7 @@ import {
   pose16,
   pose16Equals,
   zeta16,
+  zeta16StudsInto,
   zeta16Equals,
   zeta16Direction,
   zeta16ToStuds,
@@ -569,6 +572,15 @@ export interface LiftedPiece {
   readonly yPlates: number;
   readonly rise: number;
 }
+
+export type ModelMeets = (
+  owner: number,
+  part: KitPart,
+  xStuds: number,
+  zStuds: number,
+  heading: number,
+  yPlates: number,
+) => boolean;
 
 export type SolidRects = (
   bottomLdu: number,
@@ -1023,6 +1035,32 @@ function writeMatrix(
   out[o + 11] = z - originZ;
 }
 
+export function writePieceSolidMatrix(
+  out: Float64Array,
+  part: KitPart,
+  xStuds: number,
+  zStuds: number,
+  heading: number,
+  yPlates: number,
+): void {
+  const frame = part.piece.partFrame;
+  const { x: cosTheta, z: sinTheta } = zeta16Direction(heading);
+  const offset = frame.headingHalfSteps * HALF_STEP_RADIANS;
+  const cosHalf = Math.cos(offset);
+  const sinHalf = Math.sin(offset);
+  const c = cosTheta * cosHalf - sinTheta * sinHalf;
+  const s = sinTheta * cosHalf + cosTheta * sinHalf;
+  out.fill(0);
+  out[0] = c;
+  out[2] = -s;
+  out[3] = xStuds * STUD_LDU + cosTheta * frame.xLdu - sinTheta * frame.zLdu;
+  out[5] = 1;
+  out[7] = part.yLdu + yPlates * PLATE_LDU;
+  out[8] = s;
+  out[10] = c;
+  out[11] = zStuds * STUD_LDU + sinTheta * frame.xLdu + cosTheta * frame.zLdu;
+}
+
 function partCentre(placed: Placed): { readonly x: number; readonly z: number } {
   const { x, z } = partTransform(placed.placement, placed.part.piece.partFrame);
   return { x, z };
@@ -1286,6 +1324,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private lastPreviewLabels: ReadonlyArray<LabelView> = [];
   private loopsViewAt = -1;
   private loopsView: TrackLoopsView | null = null;
+  private modelMeets: ModelMeets | null = null;
+  private readonly clearedFor = new WeakMap<DragField, ClearedBlock>();
+  private readonly blockSkips = new ObstacleSkips();
+  private readonly pieceCoefficients = new Float64Array(ZETA16_COEFFICIENT_COUNT);
+  private readonly pieceStuds = new Float64Array(2);
   private smartOn = false;
   private smartPartList: ReadonlyArray<SmartPart> | null = null;
   private readonly smartFits = new Map<string, ReadonlyArray<SmartFit>>();
@@ -1518,6 +1561,15 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       throw new RangeError(`a ramp can't rise ${plates} plates a piece`);
     if (plates === this.risePerPiece) return;
     this.risePerPiece = plates;
+    this.endsChanged();
+  }
+
+  setModelMeets(meets: ModelMeets | null): void {
+    this.modelMeets = meets;
+    this.endsChanged();
+  }
+
+  modelSolidsChanged(): void {
     this.endsChanged();
   }
 
@@ -1992,7 +2044,51 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       band.field,
       band.pending,
       this.smartOn && level ? this.smartRun(smart) : null,
+      (field) => this.clearedBlock(field),
     );
+  }
+
+  private clearedBlock(field: DragField): ClearedBlock | null {
+    if (!this.modelMeets) return null;
+    const known = this.clearedFor.get(field);
+    if (known) return known;
+    const cleared: ClearedBlock = (blocker, move, placementStuds, heading, skips) =>
+      this.clearsModel(
+        field,
+        blocker,
+        this.movePart(move),
+        placementStuds[0] ?? 0,
+        placementStuds[1] ?? 0,
+        heading,
+        this.dragPlates,
+        skips,
+      );
+    this.clearedFor.set(field, cleared);
+    return cleared;
+  }
+
+  private clearsModel(
+    field: DragField,
+    blocker: number,
+    part: KitPart,
+    xStuds: number,
+    zStuds: number,
+    heading: number,
+    yPlates: number,
+    skips: ObstacleSkips,
+  ): boolean {
+    const owner = field.solidOwner(blocker);
+    const meets = this.modelMeets;
+    if (owner === NO_OBSTACLE || !meets || meets(owner, part, xStuds, zStuds, heading, yPlates)) {
+      return false;
+    }
+    field.pushOwnerIds(owner, skips);
+    return true;
+  }
+
+  private placementStuds(placement: Pose16): Float64Array {
+    zeta16StudsInto(placement.position, null, this.pieceCoefficients, this.pieceStuds);
+    return this.pieceStuds;
   }
 
   private smartRun({ canLift, thirdParty }: SmartDragOptions): SmartRun {
@@ -2472,15 +2568,32 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const part = this.pieceByIndex(catalogIndex);
     const joined = this.joinedAt(field, part.def.connectors, placement, yPlates, rise, moving);
     const { outline, box } = this.headingOutline(part, placement.heading);
-    const at = zeta16ToStuds(placement.position);
-    const blocker = field.clearance.blockerExcept(
-      outline,
-      box,
-      at.x * STUD_LDU,
-      at.z * STUD_LDU,
-      joined,
-      this.skippedIds(field, moving, movingOwners),
-    );
+    const studs = this.placementStuds(placement);
+    const xStuds = studs[0] ?? 0;
+    const zStuds = studs[1] ?? 0;
+    const skipping = this.skippedIds(field, moving, movingOwners);
+    const blocker =
+      rise === 0
+        ? this.meetingBlocker(
+            field,
+            part,
+            xStuds,
+            zStuds,
+            placement.heading,
+            yPlates,
+            outline,
+            box,
+            joined,
+            skipping,
+          )
+        : field.clearance.blockerExcept(
+            outline,
+            box,
+            xStuds * STUD_LDU,
+            zStuds * STUD_LDU,
+            joined,
+            skipping,
+          );
     return field.describe(blocker);
   }
 
@@ -3163,13 +3276,61 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const raised = this.raisedBlock(start, startPlates, [move], heights);
     if (raised) return raised.block;
     const { field } = this.bands.laying(startPlates, startPlates);
-    const blocker = field.clearance.pieceBlocker(
-      this.movePart(move).outline,
-      placed.placement,
-      field.pieceOwner(this.endOwners[from]),
-      joins === null ? NO_OBSTACLE : field.pieceOwner(this.endOwners[joins]),
-    );
-    return field.describe(blocker);
+    const part = this.movePart(move);
+    const exceptA = field.pieceOwner(this.endOwners[from]);
+    const exceptB = joins === null ? NO_OBSTACLE : field.pieceOwner(this.endOwners[joins]);
+    const studs = this.placementStuds(placed.placement);
+    const xStuds = studs[0] ?? 0;
+    const zStuds = studs[1] ?? 0;
+    const skips = this.blockSkips;
+    skips.clear();
+    for (;;) {
+      const blocker = field.clearance.pieceBlocker(
+        part.outline,
+        placed.placement,
+        exceptA,
+        exceptB,
+        skips.ids,
+        skips.length,
+      );
+      const heading = placed.placement.heading;
+      if (!this.clearsModel(field, blocker, part, xStuds, zStuds, heading, startPlates, skips)) {
+        return field.describe(blocker);
+      }
+    }
+  }
+
+  private meetingBlocker(
+    field: DragField,
+    part: KitPart,
+    xStuds: number,
+    zStuds: number,
+    heading: number,
+    yPlates: number,
+    outline: Float64Array,
+    box: Float64Array,
+    joined: ArrayLike<number>,
+    skipping: ArrayLike<number>,
+  ): number {
+    const skips = this.blockSkips;
+    skips.clear();
+    skips.pushAll(skipping);
+    const x = xStuds * STUD_LDU;
+    const z = zStuds * STUD_LDU;
+    for (;;) {
+      const blocker = field.clearance.blockerExcept(
+        outline,
+        box,
+        x,
+        z,
+        joined,
+        skips.ids,
+        skips.length,
+      );
+      if (!this.clearsModel(field, blocker, part, xStuds, zStuds, heading, yPlates, skips)) {
+        return blocker;
+      }
+    }
   }
 
   moveDrag(hitX: number, hitZ: number): void {

@@ -1,5 +1,7 @@
 import {
   KernelClearClosure,
+  SOLID_BOX_FLOATS,
+  SOLID_MATRIX_FLOATS,
   LAID_TRACK_OWNER,
   LayerTable,
   TrackClearance,
@@ -15,6 +17,7 @@ import {
   type ResumableClearClosure,
   type RoadPlacement,
   type TrackChange,
+  posedBoxBounds,
 } from "@brr/domain";
 import { PLATE_LDU } from "@brr/math";
 import {
@@ -53,6 +56,7 @@ import {
   RAIL_YARD,
   TRACK_NETWORK,
 } from "../tokens.ts";
+import { NO_SKIP, PartClash, PosedPlaceable, clashOut } from "../trains/part-clash.ts";
 import type { RailCarrier } from "../trains/rail-track.ts";
 import type { IRailYard } from "../trains/rail-yard.ts";
 import { CrossingRamps, type RampPartFacts, type SuggestedCrossing } from "./crossing-ramps.ts";
@@ -67,6 +71,8 @@ import type {
 } from "./placed-chunks.ts";
 import {
   TrackDrawing,
+  writePieceSolidMatrix,
+  type ModelMeets,
   type LowClearance,
   type PlacedTrackPiece,
   type PlayTrack,
@@ -155,6 +161,8 @@ export interface ITrackWorld extends PlanTrackSource {
   apply(change: TrackChange): RebuildReport;
   showLayers(visibility: LayerVisibility): RebuildReport;
   syncModelTrack(): boolean;
+  solidsAwaited(): boolean;
+  solidsArrived(): void;
   modelTrack(placeable: Placeable): ModelTrackEnds | null;
   withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T;
   heldTrackTurn(placeable: Placeable, rot: number): HeldTrackTurn | null;
@@ -253,6 +261,17 @@ export class TrackWorld implements ITrackWorld {
   private countedVersion = -1;
   private counts: ModelTrackCounts | null = null;
   private readonly modelBands = new ModelBands((model) => this.carriedParts(model.placeable));
+  private readonly posedPiece = {
+    count: 1,
+    partIndex: new Int32Array(1),
+    matrices: new Float64Array(SOLID_MATRIX_FLOATS),
+    boxes: new Float64Array(SOLID_BOX_FLOATS),
+    bounds: new Float64Array(SOLID_BOX_FLOATS),
+  };
+  private readonly posedModel = new PosedPlaceable();
+  private readonly clashed = clashOut();
+  private clash: PartClash | null = null;
+  private awaitingSolids = false;
   private visibility: LayerVisibility = LayerTable.base;
   private laidMembers: ReadonlyArray<NetworkMember> = NO_LAID_MEMBERS;
   private withdrawn = new Int32Array(WITHDRAWN_CAPACITY);
@@ -265,7 +284,7 @@ export class TrackWorld implements ITrackWorld {
     @inject(PLACEABLE_CATALOG)
     private readonly catalog: Pick<
       IPlaceableCatalog,
-      "parts" | "colors" | "requestMeshes" | "importedTrack"
+      "parts" | "colors" | "requestMeshes" | "importedTrack" | "partSolids"
     >,
     @inject(CONNECTOR_TABLES) private readonly connectorTables: Pick<IConnectorTables, "load">,
     @inject(RAIL_YARD) private readonly railYard: Pick<IRailYard, "standingFootprints">,
@@ -851,8 +870,44 @@ export class TrackWorld implements ITrackWorld {
       this.closureEngine,
     );
     drawing.adoptPieces(this.derived);
+    drawing.setModelMeets(this.meetsModel);
     if (this.track) drawing.useSystem(this.track.activeSystem);
     return drawing;
+  }
+
+  private readonly meetsModel: ModelMeets = (owner, part, xStuds, zStuds, heading, yPlates) => {
+    const model = this.placed.models()[owner];
+    if (!model) return true;
+    const solids = this.catalog.partSolids();
+    const piece = this.posedPiece;
+    writePieceSolidMatrix(piece.matrices, part, xStuds, zStuds, heading, yPlates);
+    piece.partIndex[0] = part.partIndex;
+    posedBoxBounds(piece.matrices, 0, solids.box(part.partIndex), 0, piece.boxes, 0);
+    piece.bounds.set(piece.boxes);
+    const { x, z, yPlates: plates, rot } = model.handle;
+    this.posedModel.place(model.placeable, x, z, plates * PLATE_LDU, rot, solids);
+    this.clash ??= new PartClash(solids);
+    this.clash.first(
+      piece,
+      NO_SKIP,
+      this.posedModel,
+      this.carriedParts(model.placeable),
+      this.clashed,
+    );
+    if (this.clashed.kind === "waiting") {
+      this.awaitingSolids = true;
+      this.catalog.requestMeshes([part.partIndex]);
+    }
+    return this.clashed.kind !== "clear";
+  };
+
+  solidsAwaited(): boolean {
+    return this.awaitingSolids;
+  }
+
+  solidsArrived(): void {
+    this.awaitingSolids = false;
+    this.track?.modelSolidsChanged();
   }
 
   private supportBand(
