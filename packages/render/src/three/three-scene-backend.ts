@@ -311,6 +311,12 @@ interface Anchored {
   readonly z: number;
 }
 
+interface MovableAnchor {
+  readonly object: Mesh;
+  x: number;
+  z: number;
+}
+
 function lineSegments(positions: number[], color: number): LineSegments {
   const geometry = new LineGeometry();
   geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
@@ -1005,7 +1011,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       opacity: GHOST_HIT_OPACITY,
     }),
   );
-  private ghostHitAnchor: Anchored = { object: this.ghostHit, x: 0, z: 0 };
+  private readonly ghostHitAnchor: MovableAnchor = { object: this.ghostHit, x: 0, z: 0 };
   private ghostHitShown = false;
   private readonly ghostOutline = new LineSegments(
     new EdgesGeometry(new BoxGeometry(1, 1, 1)),
@@ -1903,13 +1909,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const box = verdict?.hit ?? null;
     this.ghostHitShown = box !== null;
     if (box) {
-      this.ghostHit.scale.set(box.maxX - box.minX, box.maxY - box.minY, box.maxZ - box.minZ);
+      const { scale } = this.ghostHit;
+      scale.x = box.maxX - box.minX;
+      scale.y = box.maxY - box.minY;
+      scale.z = box.maxZ - box.minZ;
       this.ghostHit.position.y = (box.minY + box.maxY) / 2;
-      this.ghostHitAnchor = {
-        object: this.ghostHit,
-        x: (box.minX + box.maxX) / 2,
-        z: (box.minZ + box.maxZ) / 2,
-      };
+      this.ghostHitAnchor.x = (box.minX + box.maxX) / 2;
+      this.ghostHitAnchor.z = (box.minZ + box.maxZ) / 2;
       this.positionAnchored(this.ghostHitAnchor);
     }
     this.showGhostHit();
@@ -2227,11 +2233,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private positionAnchored(anchored: Anchored): void {
     const { object } = anchored;
-    object.position.set(
-      anchored.x - this.renderOriginX,
-      object.position.y,
-      anchored.z - this.renderOriginZ,
-    );
+    object.position.x = anchored.x - this.renderOriginX;
+    object.position.z = anchored.z - this.renderOriginZ;
     object.updateMatrix();
     object.updateMatrixWorld(true);
   }
