@@ -8,6 +8,10 @@ import { PLAN_SERVICE } from "../tokens.ts";
 import {
   ViewCamera,
   type CameraTarget,
+  ZOOM_REQUEST_FLOATS,
+  ZOOM_REQUEST_LOG_SCALE,
+  ZOOM_REQUEST_NDC_X,
+  ZOOM_REQUEST_NDC_Y,
   type CapturedView,
   type GroundDirection,
   type ViewMode,
@@ -146,6 +150,7 @@ function union(boxes: ReadonlyArray<WorldBox>): WorldBox | null {
 export class EditorCamera implements IEditorCamera {
   private readonly listeners = new Set<() => void>();
   private readonly view = new ViewCamera(CAMERA_FOV_DEGREES);
+  private readonly zoomRequest = new Float64Array(ZOOM_REQUEST_FLOATS);
   private readonly hit = new Float64Array(2);
   private state: CameraSnapshot = { mode: "orbit", scroll: "zoom" };
   private fitsPlan = false;
@@ -219,43 +224,41 @@ export class EditorCamera implements IEditorCamera {
       );
       return;
     }
+    const request = this.zoomRequest;
+    request[ZOOM_REQUEST_NDC_X] = input.ndcX;
+    request[ZOOM_REQUEST_NDC_Y] = input.ndcY;
     if (input.ctrlKey) {
-      const logScale = clamped(dy * PINCH_ZOOM_PER_PX, ZOOM_STEP_LOG);
-      this.zoomToward(input.ndcX, input.ndcY, anchor, logScale, false);
+      request[ZOOM_REQUEST_LOG_SCALE] = Math.min(
+        Math.max(dy * PINCH_ZOOM_PER_PX, -ZOOM_STEP_LOG),
+        ZOOM_STEP_LOG,
+      );
+      this.zoomToward(anchor, false);
       return;
     }
     const zooms = this.state.scroll === "zoom" ? !input.shiftKey : input.deltaMode !== 0;
     if (zooms) {
-      const logScale = (dy === 0 ? dx : dy) * WHEEL_ZOOM_PER_PX;
-      this.zoomToward(input.ndcX, input.ndcY, anchor, logScale, true);
+      request[ZOOM_REQUEST_LOG_SCALE] = (dy === 0 ? dx : dy) * WHEEL_ZOOM_PER_PX;
+      this.zoomToward(anchor, true);
       return;
     }
     this.view.scrollPan(dx, dy);
   }
 
-  private zoomToward(
-    ndcX: number,
-    ndcY: number,
-    anchor: Float64Array | null,
-    logScale: number,
-    glide: boolean,
-  ): void {
+  private zoomToward(anchor: Float64Array | null, glide: boolean): void {
     this.limitZoomOut();
+    const request = this.zoomRequest;
     if (this.state.mode === "plan") {
-      if (glide) this.view.glideZoomAt(ndcX, ndcY, logScale);
-      else this.view.zoomAt(ndcX, ndcY, logScale);
+      if (glide) this.view.glideZoomAtRequest(request);
+      else this.view.zoomAtRequest(request);
       return;
     }
     if (!anchor) {
-      if (glide) this.view.glideZoomAtTarget(logScale);
-      else this.view.zoomAtTarget(logScale);
+      if (glide) this.view.glideZoomAtTargetRequest(request);
+      else this.view.zoomAtTargetRequest(request);
       return;
     }
-    const x = anchor[0] ?? 0;
-    const y = anchor[1] ?? 0;
-    const z = anchor[2] ?? 0;
-    if (glide) this.view.glideZoomAbout(x, y, z, logScale);
-    else this.view.zoomAboutPoint(x, y, z, logScale);
+    if (glide) this.view.glideZoomAboutRequest(anchor, request);
+    else this.view.zoomAboutRequest(anchor, request);
   }
 
   private limitZoomOut(): void {
