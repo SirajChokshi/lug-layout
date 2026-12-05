@@ -83,6 +83,7 @@ import {
   type SnapMating,
   type SnapShapes,
   roadwayCells,
+  trackRuns,
   PartTally,
   type PartSink,
   outlinesOverlap,
@@ -7144,6 +7145,8 @@ export class Editor implements IEditor, IEditedWorld {
         return surface ? roadwayCells(roadPlacementOf(id, model, surface)) : [];
       },
       trackOutlineOf: (piece) => trackOf().laidOutline(piece).lduRings(),
+      trackRuns: (pieces) =>
+        track ? trackRuns(track.trackGraph, pieces) : Int32Array.from(pieces, (_, i) => i),
       crossingRamps: ramps.map((outline) => outline.lduRings()),
     };
   }

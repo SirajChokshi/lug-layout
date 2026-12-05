@@ -143,6 +143,7 @@ function sheetWith(placements: ReadonlyArray<SheetPlacement>): PlanSheet {
 
 const COTTAGE: SheetPlacement = {
   number: 1,
+  name: "my-cottage.ldr at 6800, 3400",
   label: "my-cottage.ldr at 6800, 3400",
   parts: 13,
   segment: "model",
@@ -172,6 +173,35 @@ function walk(
 
 function onPage(point: Point, transform: Similarity): Point {
   return [point[0] * transform.scale + transform.dx, point[1] * transform.scale + transform.dy];
+}
+
+interface MarkerRing {
+  readonly centre: Point;
+  readonly outer: number;
+}
+
+function markerRings(items: ReadonlyArray<Drawn>): MarkerRing[] {
+  return items.flatMap(({ item, transform }) =>
+    item.kind === "circle" && item.role.startsWith("number")
+      ? [
+          {
+            centre: onPage(item.center, transform),
+            outer: (item.radius + item.paint.strokeMm / 2) * transform.scale,
+          },
+        ]
+      : [],
+  );
+}
+
+function ringContacts(rings: ReadonlyArray<MarkerRing>): number {
+  let contacts = 0;
+  rings.forEach((a, i) => {
+    for (const b of rings.slice(i + 1)) {
+      const apart = Math.hypot(a.centre[0] - b.centre[0], a.centre[1] - b.centre[1]);
+      if (apart <= a.outer + b.outer) contacts++;
+    }
+  });
+  return contacts;
 }
 
 function frameOf(page: SheetPage): Box {
@@ -513,6 +543,7 @@ describe("every page", () => {
     const longKey = sheetWith(
       Array.from({ length: 150 }, (_, i): SheetPlacement => ({
         number: i + 1,
+        name: `Train Track 9V Straight #${i + 1}`,
         label: `Train Track 9V Straight #${i + 1}`,
         parts: 1,
         segment: "track",
@@ -607,6 +638,7 @@ describe("a sheet fitted to one page", () => {
   it("turns the page whichever way keeps the key on it when the drawing fits both ways at the same scale", () => {
     const placements = Array.from({ length: 30 }, (_, i): SheetPlacement => ({
       number: i + 1,
+      name: `3811 Baseplate 32 x 32, Green at stud ${i * 32}, 0`,
       label: `3811 Baseplate 32 x 32, Green at stud ${i * 32}, 0`,
       parts: 1,
       segment: "model",
@@ -643,6 +675,7 @@ describe("a sheet fitted to one page", () => {
   it("continues a key in its next column at a whole row, with the column header only over placements", () => {
     const placements = Array.from({ length: 24 }, (_, i): SheetPlacement => ({
       number: i + 1,
+      name: `Train Track 9V Straight #${i + 1}`,
       label: `Train Track 9V Straight #${i + 1}`,
       parts: 1,
       segment: "track",
@@ -687,6 +720,7 @@ describe("a sheet fitted to one page", () => {
   it("flows a long key onto continuation pages, listing every placement once and in order", () => {
     const many = Array.from({ length: 150 }, (_, i): SheetPlacement => ({
       number: i + 1,
+      name: `Train Track 9V Straight #${i + 1}`,
       label: `Train Track 9V Straight #${i + 1}`,
       parts: 1,
       segment: "track",
@@ -780,6 +814,7 @@ describe("a table's notes on the plan", () => {
     const { surface } = front;
     const cottage: SheetPlacement = {
       number: 1,
+      name: "my-cottage.ldr at stud 20, 30",
       label: "my-cottage.ldr at stud 20, 30",
       parts: 21,
       segment: "model",
@@ -815,6 +850,7 @@ describe("placement markers on the plan", () => {
   const placements: ReadonlyArray<SheetPlacement> = [
     {
       number: 1,
+      name: "module.mpd",
       label: "module.mpd",
       parts: 120,
       segment: "model",
@@ -823,6 +859,7 @@ describe("placement markers on the plan", () => {
     },
     {
       number: 2,
+      name: "module.mpd (2)",
       label: "module.mpd (2)",
       parts: 96,
       segment: "model",
@@ -831,6 +868,7 @@ describe("placement markers on the plan", () => {
     },
     {
       number: 3,
+      name: "2150-1 Train Station",
       label: "2150-1 Train Station",
       parts: 400,
       segment: "model",
@@ -839,6 +877,7 @@ describe("placement markers on the plan", () => {
     },
     {
       number: 4,
+      name: "Train Track 9V Straight",
       label: "Train Track 9V Straight",
       parts: 1,
       segment: "track",
@@ -888,10 +927,11 @@ describe("placement markers on the plan", () => {
     };
   }
 
-  it("puts a marker with no free spot back at its own footprint's centre, with no leader, on a table tiled with footprints smaller than it", () => {
+  it("never drops a marker on a table tiled with footprints smaller than it, and draws every marker that leaves its own centre on a leader", () => {
     const side = 640;
     const tiles = Array.from({ length: 16 }, (_, i): SheetPlacement => ({
       number: i + 1,
+      name: `plate ${i + 1}`,
       label: `plate ${i + 1}`,
       parts: 1,
       segment: "model",
@@ -917,16 +957,36 @@ describe("placement markers on the plan", () => {
         ];
       }),
     );
-    const markers = items.flatMap(({ item, transform }) => {
-      if (item.kind !== "circle" || !item.role.startsWith("number")) return [];
-      const [x, y] = onPage(item.center, transform);
-      return [`${x},${y}`];
-    });
+    const markers = markerRings(items).map(({ centre: [x, y] }) => `${x},${y}`);
+    const leaders = items.filter(({ item }) => item.kind === "line" && item.role === "leader");
     expect({
       markers: markers.length,
-      offTheirCentres: markers.filter((centre) => !centres.has(centre)),
-      leaders: items.filter(({ item }) => item.kind === "line" && item.role === "leader").length,
-    }).toEqual({ markers: 16, offTheirCentres: [], leaders: 0 });
+      offTheirCentres: markers.filter((centre) => !centres.has(centre)).length,
+    }).toEqual({ markers: 16, offTheirCentres: leaders.length });
+  });
+
+  it("keeps the markers of a dense cluster of footprints smaller than a marker from touching, issue markers among them, by moving a marker whose own centre would touch another onto a leader", () => {
+    const side = 320;
+    const cluster = Array.from({ length: 16 }, (_, i): SheetPlacement => ({
+      number: i + 1,
+      name: `module ${i + 1}`,
+      label: `module ${i + 1}`,
+      parts: 1,
+      segment: "model",
+      rings: square(1500 + (i % 4) * side, 600 + Math.floor(i / 4) * side, side),
+      flagged: i % 2 === 0,
+    }));
+    const sheet = sheetWith(cluster);
+    const items = walk(
+      drawings
+        .draw(sheet, 100, new Set(drawings.layersOf(sheet)))
+        .layers.flatMap((layer) => layer.items),
+    );
+    const rings = markerRings(items);
+    expect({ markers: rings.length, contacts: ringContacts(rings) }).toEqual({
+      markers: 16,
+      contacts: 0,
+    });
   });
 
   it("draws a marker beside a footprint smaller than it, so no marker covers a small footprint or another marker, and never drops one, at 1:50 and 1:100", () => {
@@ -1051,6 +1111,7 @@ const SHOW: PlanRegion = {
 
 const TRACK_PIECE: SheetPlacement = {
   number: 2,
+  name: "Train Track 9V Straight #1",
   label: "Train Track 9V Straight #1",
   parts: 1,
   segment: "track",
@@ -1385,6 +1446,7 @@ function modelAt(
   const [right, bottom] = [x + lduFromMm(widthMm), z + lduFromMm(depthMm)];
   return {
     number,
+    name: label,
     label,
     parts: 1,
     segment: "model",
