@@ -130,6 +130,7 @@ type FooterKind =
 
 interface PageDraft {
   readonly name: string;
+  readonly summary?: string;
   readonly size: PageSize;
   readonly items: DrawItem[];
   readonly footer: FooterKind;
@@ -310,6 +311,7 @@ export class SheetComposer implements ISheetComposer {
     const sideLeft = WHOLE_MARGIN_MM + drawing.extent.width + GAP_MM;
     const page: PageDraft = {
       name: "sheet",
+      summary: titleContent.summary,
       size: this.wholeSize(drawing.extent, side, title),
       items: [],
       footer: { kind: "disclaimer" },
@@ -467,18 +469,17 @@ export class SheetComposer implements ISheetComposer {
   ): BodyPage {
     const area = this.bodyArea(page, legend, title);
     const { content } = page;
+    const titleContent = title(drawing.denominator);
     const draft: PageDraft = {
       name,
+      summary: titleContent.summary,
       size: page.size,
       items: [],
       footer: { kind: "page", label: name },
     };
     const legendLeft = content.x + content.width - legend.width;
     draft.items.push(
-      placed("title-block", this.blocks.title(title(drawing.denominator), content.width), [
-        content.x,
-        content.y,
-      ]),
+      placed("title-block", this.blocks.title(titleContent, content.width), [content.x, content.y]),
       placedDrawing(drawing, [area.x, area.y], view.origin, view.overlay),
       placed("legend", legend, [legendLeft, area.y]),
     );
@@ -688,15 +689,14 @@ export class SheetComposer implements ISheetComposer {
       ? `Room ${areaText(room.maxX - room.minX, room.maxZ - room.minZ)}`
       : "No room drawn";
     const event = eventText(sheet);
+    const summary = `${roomText} · ${plural(sheet.tables.length, "table", "tables")} · ${scaleLine}${printNote ? `, ${PRINT_AT_100}` : ""}`;
     return {
       name: job.title,
+      summary,
       denominator,
       lines: [
         ...(event === null ? [] : [{ text: event, bold: false }]),
-        {
-          text: `${roomText} · ${plural(sheet.tables.length, "table", "tables")} · ${scaleLine}${printNote ? `, ${PRINT_AT_100}` : ""}`,
-          bold: false,
-        },
+        { text: summary, bold: false },
         ...extra,
         { text: verdictText(sheet), bold: true },
         { text: partsListText(sheet), bold: false },
@@ -719,7 +719,8 @@ export class SheetComposer implements ISheetComposer {
         ...this.footer(job, draft, i + 1, drafts.length),
       ],
     }));
-    return { title: job.title, pages };
+    const summary = drafts.find((draft) => draft.summary !== undefined)?.summary;
+    return { title: job.title, ...(summary === undefined ? {} : { description: summary }), pages };
   }
 
   private footer(job: SheetJob, draft: PageDraft, number: number, total: number): DrawItem[] {
