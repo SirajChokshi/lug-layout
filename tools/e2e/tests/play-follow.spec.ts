@@ -55,28 +55,27 @@ test("Fit all in Play zooms out to the distance that frames the layout, with Fol
   await expect(follow).toHaveAttribute("aria-pressed", "true");
   const followed = await zoomInThenFitAll(page);
   const before = await cameraView(page);
-  const glideSettledWhileFollowing = new Set<string | null>();
+  const distancesWhileFollowing = new Set<number>();
   await expect
     .poll(async () => {
-      glideSettledWhileFollowing.add(
-        await page.locator("#camera-state").getAttribute("data-glide-settled"),
-      );
       const now = await cameraView(page);
+      distancesWhileFollowing.add(now.distance);
       return now.targetX !== before.targetX || now.targetZ !== before.targetZ;
     })
     .toBe(true);
+  distancesWhileFollowing.add((await glideSettledView(page)).distance);
 
   expect({
     zoomedOutUnfollowed: unfollowed.framed > unfollowed.close,
     zoomedOutFollowed: followed.framed > followed.close,
     framedAlike: followed.framed === unfollowed.framed,
     following: (await follow.getAttribute("aria-pressed")) === "true",
-    glideSettledWhileFollowing: [...glideSettledWhileFollowing],
+    distancesWhileFollowing: [...distancesWhileFollowing],
   }).toEqual({
     zoomedOutUnfollowed: true,
     zoomedOutFollowed: true,
     framedAlike: true,
     following: true,
-    glideSettledWhileFollowing: ["true"],
+    distancesWhileFollowing: [followed.framed],
   });
 });
