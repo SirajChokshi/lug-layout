@@ -1884,6 +1884,66 @@ it.each([
   expect(backend.needsFrame()).toBe(false);
 });
 
+const RESTING_ROW = [
+  [0, 0],
+  [CHUNK_LDU, 0],
+  [2 * CHUNK_LDU, 0],
+  [3 * CHUNK_LDU, 0],
+  [4 * CHUNK_LDU, 0],
+] as const;
+const RESTING_AT = { x: 1_700, z: 100 };
+const RESTING_EYE_RISE = 300;
+const PANNED_AWAY_LDU = 200;
+const ZOOMED_OUT_RISE = 1.3 * RESTING_EYE_RISE;
+const MOST_FRAMES_TO_REST = 8;
+const SHOWN_LDU_DIGITS = 1_000;
+
+function viewOverRestingTarget(backend: ThreeSceneBackend, panX: number, rise: number): void {
+  const atX = RESTING_AT.x + panX;
+  showView(backend, atX, rise, RESTING_AT.z + rise, atX, 0, RESTING_AT.z);
+}
+
+function restedShadowCamera(backend: ThreeSceneBackend) {
+  const stats = frameStats();
+  let frames = 0;
+  do {
+    backend.renderFrame(stats);
+    frames++;
+  } while (backend.needsFrame() && frames < MOST_FRAMES_TO_REST);
+  const sun: DirectionalLight = backend["sun"];
+  sun.shadow.updateMatrices(sun);
+  const camera = sun.shadow.camera;
+  const originX: number = backend["renderOriginX"];
+  const originZ: number = backend["renderOriginZ"];
+  const shown = (ldu: number) => Math.round(ldu * SHOWN_LDU_DIGITS) / SHOWN_LDU_DIGITS;
+  return {
+    widthLdu: shown(camera.right - camera.left),
+    heightLdu: shown(camera.top - camera.bottom),
+    farLdu: shown(camera.far),
+    sunTargetX: shown(sun.target.position.x + originX),
+    sunTargetZ: shown(sun.target.position.z + originZ),
+    stillAsking: backend.needsFrame(),
+  };
+}
+
+it("rests at the shadow camera the settled view and the live chunks alone decide, whether the view was opened there, panned back to it or zoomed in to it", () => {
+  const opened = shadowedBackend(RESTING_ROW).backend;
+  viewOverRestingTarget(opened, 0, RESTING_EYE_RISE);
+  const openedThere = restedShadowCamera(opened);
+  const panned = shadowedBackend(RESTING_ROW).backend;
+  viewOverRestingTarget(panned, PANNED_AWAY_LDU, RESTING_EYE_RISE);
+  restedShadowCamera(panned);
+  viewOverRestingTarget(panned, 0, RESTING_EYE_RISE);
+  const pannedBack = restedShadowCamera(panned);
+  const zoomed = shadowedBackend(RESTING_ROW).backend;
+  viewOverRestingTarget(zoomed, 0, ZOOMED_OUT_RISE);
+  restedShadowCamera(zoomed);
+  viewOverRestingTarget(zoomed, 0, RESTING_EYE_RISE);
+  const zoomedIn = restedShadowCamera(zoomed);
+
+  expect({ pannedBack, zoomedIn }).toEqual({ pannedBack: openedThere, zoomedIn: openedThere });
+});
+
 const ORBIT_STEPS = 400;
 const ORBIT_EYE = { x: -1_200, z: 900 };
 const ORBIT_TARGET = { x: 100.25, y: 0.5, z: -40.75 };

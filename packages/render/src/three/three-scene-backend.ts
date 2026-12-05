@@ -180,7 +180,16 @@ import { writeOrthographicProjection } from "./orthographic-projection.ts";
 import { CameraWorld } from "./camera-world.ts";
 import { NO_MATCH, RowSpheres, type SphereReuse } from "./row-spheres.ts";
 import { SceneBounds } from "./scene-bounds.ts";
-import { ShadowFit } from "./shadow-fit.ts";
+import {
+  FIT_CENTRE_X,
+  FIT_CENTRE_Z,
+  FIT_REACH,
+  FIT_SCENE_MAX_X,
+  FIT_SCENE_MAX_Z,
+  FIT_SCENE_MIN_X,
+  FIT_SCENE_MIN_Z,
+  ShadowFit,
+} from "./shadow-fit.ts";
 import { StudBasisTable } from "./stud-basis-table.ts";
 import { STUD_FLAT_PITCH_PX, STUD_PITCH_LDU } from "./stud-detail.ts";
 import { isInstanced, StudMesh, studGeometry } from "./stud-mesh.ts";
@@ -215,7 +224,11 @@ const SHADOW_NORMAL_BIAS_TEXELS = 1.5;
 const SHADOW_VIEW_REACH = 2;
 const SHADOW_DEPTH_MARGIN_LDU = 100;
 const SHADOW_LEAST_TOP_LDU = 480;
+const SHADOW_EDGE_GUARD_LDU = 1e-6;
 const SHADOW_UP = new Vector3(0, 1, 0);
+const SUN_TOWARD = SUN_DIRECTION.clone().normalize();
+const SUN_ACROSS = new Vector3().crossVectors(SHADOW_UP, SUN_TOWARD).normalize();
+const SUN_UP = new Vector3().crossVectors(SUN_TOWARD, SUN_ACROSS);
 const NEAR_MIN_STUD_PITCH_PX = 12;
 const MID_MIN_STUD_PITCH_PX = 2.3;
 const TIER_NEAR = 0;
@@ -947,10 +960,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly shadowFit = new ShadowFit();
   private shadowStale = true;
   private shadowFitStale = true;
-  private readonly sunAxisX = new Vector3();
-  private readonly sunAxisY = new Vector3();
-  private readonly sunAxisZ = new Vector3();
-  private readonly sunCorner = new Vector3();
+  private shadowFitSettled = false;
+  private viewMoved = false;
+  private readonly shadowProjection = new Float64Array(MATRIX4_FLOATS);
   private readonly orthographic = new OrthographicCamera(
     -1,
     1,
@@ -1167,7 +1179,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   private fitShadows(): void {
-    if (!this.shadowFitStale || !this.sun.castShadow || this.chunkList.length === 0) return;
+    if (!this.sun.castShadow || this.chunkList.length === 0) return;
+    const settling = !this.viewMoved && !this.shadowFitSettled;
+    if (!this.shadowFitStale && !settling) return;
     this.shadowFitStale = false;
     const bounds = this.sceneBounds;
     bounds.refresh(this.chunkList);
@@ -1177,13 +1191,42 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const eyeOffsetX = (view[VIEW_EYE_X] ?? 0) - atX;
     const eyeOffsetY = (view[VIEW_EYE_Y] ?? 0) - (view[VIEW_AT_Y] ?? 0);
     const eyeOffsetZ = (view[VIEW_EYE_Z] ?? 0) - atZ;
-    const reach =
+    const fit = this.shadowFit;
+    const wanted = fit.wanted;
+    wanted[FIT_SCENE_MIN_X] = bounds.minX;
+    wanted[FIT_SCENE_MAX_X] = bounds.maxX;
+    wanted[FIT_SCENE_MIN_Z] = bounds.minZ;
+    wanted[FIT_SCENE_MAX_Z] = bounds.maxZ;
+    wanted[FIT_CENTRE_X] = atX;
+    wanted[FIT_CENTRE_Z] = atZ;
+    wanted[FIT_REACH] =
       SHADOW_VIEW_REACH *
       Math.sqrt(eyeOffsetX * eyeOffsetX + eyeOffsetY * eyeOffsetY + eyeOffsetZ * eyeOffsetZ);
-    const fit = this.shadowFit;
-    if (fit.fit(bounds.minX, bounds.maxX, bounds.minZ, bounds.maxZ, atX, atZ, reach)) {
-      this.aimSun();
-    }
+    const hadFit = fit.hasFit;
+    const keptMinX = fit.minX;
+    const keptMaxX = fit.maxX;
+    const keptMinZ = fit.minZ;
+    const keptMaxZ = fit.maxZ;
+    if (settling) fit.clear();
+    const refitted = fit.fit();
+    this.shadowFitSettled = settling || refitted;
+    if (!refitted) return;
+    const unmoved =
+      hadFit &&
+      fit.minX === keptMinX &&
+      fit.maxX === keptMaxX &&
+      fit.minZ === keptMinZ &&
+      fit.maxZ === keptMaxZ;
+    if (!unmoved) this.aimSun();
+  }
+
+  private shadowsAtRest(): boolean {
+    return (
+      this.shadowFitSettled ||
+      !this.sun.castShadow ||
+      this.chunkList.length === 0 ||
+      this.camera === this.orthographic
+    );
   }
 
   private aimSun(): void {
@@ -1192,20 +1235,26 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const bounds = this.sceneBounds;
     const minY = Math.min(bounds.minY, 0);
     const maxY = Math.max(bounds.maxY, SHADOW_LEAST_TOP_LDU);
-    const centreX = (fit.minX + fit.maxX) / 2 - this.renderOriginX;
-    const centreY = (minY + maxY) / 2;
-    const centreZ = (fit.minZ + fit.maxZ) / 2 - this.renderOriginZ;
+    const minX = fit.minX - this.renderOriginX;
+    const maxX = fit.maxX - this.renderOriginX;
+    const minZ = fit.minZ - this.renderOriginZ;
+    const maxZ = fit.maxZ - this.renderOriginZ;
+    const spanX = fit.maxX - fit.minX;
+    const spanY = maxY - minY;
+    const spanZ = fit.maxZ - fit.minZ;
     const reach =
-      Math.hypot(fit.maxX - fit.minX, maxY - minY, fit.maxZ - fit.minZ) / 2 +
-      SHADOW_DEPTH_MARGIN_LDU;
+      Math.sqrt(spanX * spanX + spanY * spanY + spanZ * spanZ) / 2 + SHADOW_DEPTH_MARGIN_LDU;
     const sun = this.sun;
-    const towardSun = this.sunAxisZ.copy(SUN_DIRECTION).normalize();
-    sun.target.position.set(centreX, centreY, centreZ);
-    sun.position.copy(towardSun).multiplyScalar(reach).add(sun.target.position);
+    const target = sun.target.position;
+    target.x = (fit.minX + fit.maxX) / 2 - this.renderOriginX;
+    target.y = (minY + maxY) / 2;
+    target.z = (fit.minZ + fit.maxZ) / 2 - this.renderOriginZ;
+    const position = sun.position;
+    position.x = SUN_TOWARD.x * reach + target.x;
+    position.y = SUN_TOWARD.y * reach + target.y;
+    position.z = SUN_TOWARD.z * reach + target.z;
     sun.updateMatrixWorld();
     sun.target.updateMatrixWorld();
-    const across = this.sunAxisX.crossVectors(SHADOW_UP, towardSun).normalize();
-    const up = this.sunAxisY.crossVectors(towardSun, across);
     let left = Number.POSITIVE_INFINITY;
     let right = Number.NEGATIVE_INFINITY;
     let bottom = Number.POSITIVE_INFINITY;
@@ -1213,16 +1262,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     let near = Number.POSITIVE_INFINITY;
     let far = Number.NEGATIVE_INFINITY;
     for (let corner = 0; corner < 8; corner++) {
-      const offset = this.sunCorner
-        .set(
-          (corner & 1 ? fit.maxX : fit.minX) - this.renderOriginX,
-          corner & 2 ? maxY : minY,
-          (corner & 4 ? fit.maxZ : fit.minZ) - this.renderOriginZ,
-        )
-        .sub(sun.position);
-      const x = offset.dot(across);
-      const y = offset.dot(up);
-      const depth = -offset.dot(towardSun);
+      const offsetX = (corner & 1 ? maxX : minX) - position.x;
+      const offsetY = (corner & 2 ? maxY : minY) - position.y;
+      const offsetZ = (corner & 4 ? maxZ : minZ) - position.z;
+      const x = offsetX * SUN_ACROSS.x + offsetY * SUN_ACROSS.y + offsetZ * SUN_ACROSS.z;
+      const y = offsetX * SUN_UP.x + offsetY * SUN_UP.y + offsetZ * SUN_UP.z;
+      const depth = -(offsetX * SUN_TOWARD.x + offsetY * SUN_TOWARD.y + offsetZ * SUN_TOWARD.z);
       left = Math.min(left, x);
       right = Math.max(right, x);
       bottom = Math.min(bottom, y);
@@ -1232,13 +1277,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     }
     const shadow = sun.shadow;
     const camera = shadow.camera;
-    camera.left = left;
-    camera.right = right;
-    camera.bottom = bottom;
-    camera.top = top;
+    camera.left = left - SHADOW_EDGE_GUARD_LDU;
+    camera.right = right + SHADOW_EDGE_GUARD_LDU;
+    camera.bottom = bottom - SHADOW_EDGE_GUARD_LDU;
+    camera.top = top + SHADOW_EDGE_GUARD_LDU;
     camera.near = Math.max(1, near - SHADOW_DEPTH_MARGIN_LDU);
     camera.far = far + SHADOW_DEPTH_MARGIN_LDU;
-    camera.updateProjectionMatrix();
+    writeOrthographicProjection(camera, this.shadowProjection);
     const texelLdu = Math.max(right - left, top - bottom) / SHADOW_MAP_SIZE;
     shadow.normalBias = texelLdu * SHADOW_NORMAL_BIAS_TEXELS;
     shadow.bias = -SHADOW_BIAS_LDU / (camera.far - camera.near);
@@ -2553,6 +2598,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (viewChanged) {
       this.changed = true;
       this.shadowFitStale = true;
+      this.viewMoved = true;
     }
     for (let i = VIEW_EYE_X; i <= VIEW_AT_Z; i++) view[i] = next[i] ?? 0;
     const rebases = this.rebaseCount;
@@ -2905,7 +2951,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     out.renderOriginChunkZ = this.renderOriginZ / CHUNK_LDU;
     out.rebaseCount = this.rebaseCount;
     this.frame++;
-    this.changed = false;
+    this.viewMoved = false;
+    this.changed = !this.shadowsAtRest();
   }
 
   private draw(renderer: WebGPURenderer): void {

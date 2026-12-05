@@ -1,7 +1,16 @@
 import { cpus } from "node:os";
 import { PerformanceObserver, performance } from "node:perf_hooks";
 import { type SceneExtent, SceneBounds } from "../src/three/scene-bounds.ts";
-import { ShadowFit } from "../src/three/shadow-fit.ts";
+import {
+  FIT_CENTRE_X,
+  FIT_CENTRE_Z,
+  FIT_REACH,
+  FIT_SCENE_MAX_X,
+  FIT_SCENE_MAX_Z,
+  FIT_SCENE_MIN_X,
+  FIT_SCENE_MIN_Z,
+  ShadowFit,
+} from "../src/three/shadow-fit.ts";
 
 const FRAME_CALLS = 1_000_000;
 const REFRESH_CALLS = 20_000;
@@ -42,17 +51,15 @@ const scenarios: ReadonlyArray<{ name: string; calls: number; frame: (call: numb
     name: "a panning frame's shadow fit check (`ShadowFit.fit`)",
     calls: FRAME_CALLS,
     frame: (call) => {
-      refits[0] = fit.fit(
-        bounds.minX,
-        bounds.maxX,
-        bounds.minZ,
-        bounds.maxZ,
-        viewX(call),
-        viewX(call),
-        VIEW_REACH_LDU,
-      )
-        ? 1
-        : 0;
+      const wanted = fit.wanted;
+      wanted[FIT_SCENE_MIN_X] = bounds.minX;
+      wanted[FIT_SCENE_MAX_X] = bounds.maxX;
+      wanted[FIT_SCENE_MIN_Z] = bounds.minZ;
+      wanted[FIT_SCENE_MAX_Z] = bounds.maxZ;
+      wanted[FIT_CENTRE_X] = viewX(call);
+      wanted[FIT_CENTRE_Z] = viewX(call);
+      wanted[FIT_REACH] = VIEW_REACH_LDU;
+      refits[0] = fit.fit() ? 1 : 0;
     },
   },
   {
