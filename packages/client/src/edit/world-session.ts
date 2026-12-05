@@ -913,6 +913,21 @@ export class WorldSession implements IWorldSession {
     this.lease = null;
   }
 
+  private async holdShownWorldIfOpenFails(open: () => Promise<void>): Promise<void> {
+    const shown = this.current;
+    const store = this.openSheetSets;
+    try {
+      await open();
+    } catch (error) {
+      const letGo = this.current === shown && this.openSheetSets !== store;
+      if (letGo && shown !== null && shown.id !== null) {
+        await this.takeLease(shown.id);
+        this.openSheetSets = store;
+      }
+      throw error;
+    }
+  }
+
   private async takeLease(id: string): Promise<void> {
     this.releaseLease();
     this.stopFollowingSaves();
@@ -1248,7 +1263,8 @@ export class WorldSession implements IWorldSession {
       if (this.state.storageError !== null) throw new Error("storage is unavailable");
       const issue = this.worldNameIssue(name);
       if (issue !== null) throw new Error(`the name ${issue}`);
-      await this.createWorld(newWorldName(name, await this.repository.list()));
+      const named = newWorldName(name, await this.repository.list());
+      await this.holdShownWorldIfOpenFails(() => this.createWorld(named));
       await this.refreshWorlds();
     });
   }
@@ -1256,7 +1272,7 @@ export class WorldSession implements IWorldSession {
   openWorld(id: string): Promise<boolean> {
     return this.fileAction("open", async () => {
       if (this.state.storageError !== null || this.current?.id === id) return;
-      await this.openStored(id);
+      await this.holdShownWorldIfOpenFails(() => this.openStored(id));
       await this.refreshWorlds();
     });
   }
@@ -1670,7 +1686,7 @@ export class WorldSession implements IWorldSession {
         shards,
         notes,
       );
-      await this.openStored(summary.id);
+      await this.holdShownWorldIfOpenFails(() => this.openStored(summary.id));
       if (replaced !== null) {
         const others = listed.filter((world) => world.id !== replaced);
         await this.replaceFirstWorld(replaced, unusedWorldName(header.name, others));

@@ -18606,6 +18606,8 @@ async function yardWorldToLeave() {
     id,
     editor,
     leases,
+    repository,
+    settled,
     sheetSets,
     planId,
     sheetId: yardSheet.id,
@@ -18703,6 +18705,59 @@ it.each(LEAVING_A_WORLD)(
   },
   120_000,
 );
+
+const RENAMED_AFTER_A_FAILED_OPEN = "Renamed after a failed open";
+
+it("stores a print sheet set edit on the world still shown after opening another stored world fails, and keeps it when that world is opened again", async () => {
+  const yard = await yardWorldToLeave();
+  const read = yard.repository.read.bind(yard.repository);
+  let unreadable = "";
+  const damaged = vi
+    .spyOn(yard.repository, "read")
+    .mockImplementation(async (id) =>
+      id === unreadable
+        ? { ok: false, issues: [{ path: "manifest.json", message: "the stored world is damaged" }] }
+        : read(id),
+    );
+
+  const { left, elsewhere } = await yard.leave(({ editor, away }) => {
+    unreadable = away;
+    return editor.openWorld(away);
+  });
+  damaged.mockRestore();
+  const fileError = yard.editor.snapshot().fileError;
+  const holdsTheShownWorld = !yard.leases.released.has(yard.id);
+  yard.sheetSets.update(yard.planId, yard.sheetId, { name: RENAMED_AFTER_A_FAILED_OPEN });
+  await yard.settled();
+  const afterEdit = await yard.stored(yard.id);
+  const leftAgain = await yard.editor.newWorld("Other");
+  const reopened = await yard.reopen();
+  const afterReopening = await yard.stored(yard.id);
+  const renamed = { plans: { [yard.planId]: storedSheetsWith(RENAMED_AFTER_A_FAILED_OPEN) } };
+
+  expect({
+    left,
+    stillShown: elsewhere === yard.id,
+    fileError,
+    holdsTheShownWorld,
+    afterEdit,
+    leftAgain,
+    reopened,
+    afterReopening,
+  }).toMatchObject({
+    left: false,
+    stillShown: true,
+    fileError: expect.stringContaining("the stored world is damaged"),
+    holdsTheShownWorld: true,
+    afterEdit: renamed,
+    leftAgain: true,
+    reopened: true,
+    afterReopening: renamed,
+  });
+  await vi.waitFor(() =>
+    expect(yard.shown()).toEqual(["Main plan", "Table plan", RENAMED_AFTER_A_FAILED_OPEN]),
+  );
+}, 120_000);
 
 it("re-plans a track drag in flight against the new obstacles when a seat-level import's studs land, and shows it before the pointer moves again", async () => {
   const importer = new GatedModelImporter();
