@@ -65,7 +65,7 @@ const TRACK_DRAWING_CALLBACKS: ReadonlyArray<string> = [
   "solidRectsAt",
   "carriedParts",
 ];
-const HELD_TRACK: ReadonlyArray<string> = ["latticeFrame", "heldPieces", "heldRuns"];
+const HELD_TRACK: ReadonlyArray<string> = ["heldTrackTurn", "heldOutlineInto", "addHeldJoins"];
 const CARRIED_TRACK_ITEM = "omr:7936-1";
 const RECESSED_ITEM = "ldraw:69958@72";
 const TRACK_PIECES_LDU = 4 * 320;
@@ -674,7 +674,7 @@ process.stdout.write(
         `| ${r.name} | ${r.calls} | ${r.medianUs.toFixed(0)} | ${r.p95Us.toFixed(0)} | ${r.meanUs.toFixed(0)} | ${Number.isNaN(r.bytesPerCall) ? "NaN" : Math.round(r.bytesPerCall)} | ${r.gcs} | ${r.note} |`,
     ),
     "",
-    `Allocation gate: heap sampled every ${SAMPLING_BYTES} bytes over each of ${GATE_WINDOWS} windows of ${GATE_MOVES} moves after ${GATE_WARMUP} warm-up moves, with node ${NODE_FLAGS.join(" ")}, so inlining is off and every optimizing compile runs on the main thread when its function is called, never as a background job finishing inside a window. Every window must read 0 gated bytes. Gated at 0: bytes charged to ${PER_TILE_CHECK} itself, where V8 charges inlined helpers, and to the road and track functions under it with their callees (${ROAD_AND_TRACK_FRAMES.join(", ")}), including the editor callbacks the track drawing calls back into (${TRACK_DRAWING_CALLBACKS.join(", ")}). Reported beside it: every other frame under ${PER_TILE_CHECK} (the placement solver and other base code), refusal text (${REFUSAL_TEXT.join(", ")}) and the rest of the track drawing's ${TRACK_DRAWING}. Placeables that carry track build their held track per tile (${HELD_TRACK.join(", ")}), so their row is reported, not gated; every other row is gated at 0, so held track built for a placeable that carries none fails it. Each row fails if precise coverage over ${COVERAGE_MOVES} further moves shows ${[PER_TILE_CHECK, ...GATED_CHECKS].join(", ")} or its own named functions never called.`,
+    `Allocation gate: heap sampled every ${SAMPLING_BYTES} bytes over each of ${GATE_WINDOWS} windows of ${GATE_MOVES} moves after ${GATE_WARMUP} warm-up moves, with node ${NODE_FLAGS.join(" ")}, so inlining is off and every optimizing compile runs on the main thread when its function is called, never as a background job finishing inside a window. Every window must read 0 gated bytes. Gated at 0: bytes charged to ${PER_TILE_CHECK} itself, where V8 charges inlined helpers, and to the road and track functions under it with their callees (${ROAD_AND_TRACK_FRAMES.join(", ")}), including the editor callbacks the track drawing calls back into (${TRACK_DRAWING_CALLBACKS.join(", ")}). Reported beside it: every other frame under ${PER_TILE_CHECK} (the placement solver and other base code), refusal text (${REFUSAL_TEXT.join(", ")}) and the rest of the track drawing's ${TRACK_DRAWING}. Placeables that carry track check their held track per tile (${HELD_TRACK.join(", ")}), so their row is reported, not gated; every other row is gated at 0, so held track built for a placeable that carries none fails it. Each row fails if precise coverage over ${COVERAGE_MOVES} further moves shows ${[PER_TILE_CHECK, ...GATED_CHECKS].join(", ")} or its own named functions never called.`,
     "",
     `Gated bytes are each window's raw total over its ${GATE_MOVES} moves; the other columns are bytes per move.`,
     "",
