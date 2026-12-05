@@ -1,10 +1,24 @@
-export const LAYOUT_PROTOCOL = 1;
+import {
+  PROBE_RAYS,
+  SOLID_BOX_FLOATS,
+  SOLID_MATRIX_FLOATS,
+  SOLID_TRIANGLE_FLOATS,
+  type PartSolid,
+  type StudSolid,
+} from "./solid-contact.ts";
+
+export const LAYOUT_PROTOCOL = 2;
 const LOADED = 0;
 const UNKNOWN_PLUGIN = -1;
 const FORMAT_MISMATCH = -2;
 const REFUSED = -3;
 const BAD_ID = -4;
 const REGISTRY_BROKEN = -5;
+const NOT_LOADED = -7;
+const CLEAR = 0;
+const CROSSES = 1;
+const SOLID_PAIR_FLOATS = 2 * SOLID_MATRIX_FLOATS;
+const LOADS_PER_PAIR = 2;
 const HIGH_WORD = 2 ** 32;
 const PLUGIN_ID = /^[a-z][a-z0-9-]{0,31}$/u;
 
@@ -15,12 +29,16 @@ export interface LayoutExports {
   readonly brr_layout_protocol: Call;
   readonly brr_layout_words: Call;
   readonly brr_layout_text: Call;
+  readonly brr_layout_floats: Call;
   readonly brr_layout_detail: Call;
   readonly brr_layout_plugins: Call;
   readonly brr_layout_plugin_id: Call;
   readonly brr_layout_plugin_format: Call;
   readonly brr_layout_plugin_load: Call;
   readonly brr_layout_plugin_unload: Call;
+  readonly brr_layout_solids_reset: Call;
+  readonly brr_layout_part_solid: Call;
+  readonly brr_layout_solids_cross: Call;
 }
 
 export type LayoutExportName = Exclude<keyof LayoutExports, "memory">;
@@ -29,12 +47,16 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_protocol",
   "brr_layout_words",
   "brr_layout_text",
+  "brr_layout_floats",
   "brr_layout_detail",
   "brr_layout_plugins",
   "brr_layout_plugin_id",
   "brr_layout_plugin_format",
   "brr_layout_plugin_load",
   "brr_layout_plugin_unload",
+  "brr_layout_solids_reset",
+  "brr_layout_part_solid",
+  "brr_layout_solids_cross",
 ];
 
 export interface LayoutPluginInfo {
@@ -53,6 +75,9 @@ const UNKNOWN_RESULT: PluginLoad = { kind: "unknown" };
 
 export class LayoutKernel {
   readonly plugins: ReadonlyArray<LayoutPluginInfo>;
+  private floatView = new Float64Array(0);
+  private wordView = new Uint32Array(0);
+  private solidPrimitives: ReadonlyArray<StudSolid> | null = null;
 
   constructor(private readonly exports: LayoutExports) {
     const protocol = exports.brr_layout_protocol();
@@ -95,6 +120,89 @@ export class LayoutKernel {
     throw this.failure(status);
   }
 
+  solidsCross(
+    a: number,
+    solidA: PartSolid,
+    ma: ArrayLike<number>,
+    maAt: number,
+    b: number,
+    solidB: PartSolid,
+    mb: ArrayLike<number>,
+    mbAt: number,
+  ): boolean {
+    if (solidA.primitives !== this.solidPrimitives) this.resetSolids(solidA.primitives);
+    for (let loads = 0; ; loads++) {
+      const at = this.stageFloats(SOLID_PAIR_FLOATS);
+      const floats = this.floatView;
+      for (let i = 0; i < SOLID_MATRIX_FLOATS; i++) {
+        floats[at + i] = ma[maAt + i] ?? 0;
+        floats[at + SOLID_MATRIX_FLOATS + i] = mb[mbAt + i] ?? 0;
+      }
+      const status = this.exports.brr_layout_solids_cross(a, b);
+      if (status === CROSSES) return true;
+      if (status === CLEAR) return false;
+      if (status !== NOT_LOADED || loads === LOADS_PER_PAIR) throw this.failure(status);
+      const missing = this.exports.brr_layout_detail() >>> 0;
+      this.loadSolid(missing, missing === a ? solidA : solidB);
+    }
+  }
+
+  private resetSolids(primitives: ReadonlyArray<StudSolid>): void {
+    let length = PROBE_RAYS.length;
+    for (const primitive of primitives) length += SOLID_BOX_FLOATS + primitive.triangles.length;
+    const wordsAt = this.stageWords(primitives.length);
+    let at = this.stageFloats(length);
+    this.floatView.set(PROBE_RAYS, at);
+    at += PROBE_RAYS.length;
+    primitives.forEach((primitive, p) => {
+      this.wordView[wordsAt + p] = primitive.triangles.length / SOLID_TRIANGLE_FLOATS;
+      this.floatView.set(primitive.box, at);
+      this.floatView.set(primitive.triangles, at + SOLID_BOX_FLOATS);
+      at += SOLID_BOX_FLOATS + primitive.triangles.length;
+    });
+    const status = this.exports.brr_layout_solids_reset(primitives.length);
+    if (status !== LOADED) throw this.failure(status);
+    this.solidPrimitives = primitives;
+  }
+
+  private loadSolid(part: number, solid: PartSolid): void {
+    const studs = solid.studPrimitive.length;
+    const wordsAt = this.stageWords(studs);
+    const at = this.stageFloats(
+      SOLID_BOX_FLOATS + solid.triangles.length + studs * SOLID_MATRIX_FLOATS,
+    );
+    this.floatView.set(solid.box, at);
+    this.floatView.set(solid.triangles, at + SOLID_BOX_FLOATS);
+    this.floatView.set(solid.studFrames, at + SOLID_BOX_FLOATS + solid.triangles.length);
+    this.wordView.set(solid.studPrimitive, wordsAt);
+    const status = this.exports.brr_layout_part_solid(
+      part,
+      solid.triangles.length / SOLID_TRIANGLE_FLOATS,
+      solid.bodyTriangles,
+      studs,
+    );
+    if (status !== LOADED) throw this.failure(status);
+  }
+
+  private stageFloats(length: number): number {
+    const at = this.exports.brr_layout_floats(length) >>> 0;
+    this.viewMemory();
+    return at / Float64Array.BYTES_PER_ELEMENT;
+  }
+
+  private stageWords(length: number): number {
+    const at = this.exports.brr_layout_words(length) >>> 0;
+    this.viewMemory();
+    return at / Uint32Array.BYTES_PER_ELEMENT;
+  }
+
+  private viewMemory(): void {
+    const buffer = this.exports.memory.buffer;
+    if (this.floatView.buffer === buffer) return;
+    this.floatView = new Float64Array(buffer);
+    this.wordView = new Uint32Array(buffer);
+  }
+
   private listPlugins(): ReadonlyArray<LayoutPluginInfo> {
     const count = this.exports.brr_layout_plugins();
     if (count < 0) throw this.failure(count);
@@ -122,9 +230,11 @@ export class LayoutKernel {
   private failure(status: number): Error {
     switch (status) {
       case BAD_ID:
-        return new Error("the layout module could not read the staged plugin id or words");
+        return new Error("the layout module could not read the id, words or floats staged for it");
       case REGISTRY_BROKEN:
         return new Error("the layout module registers two plugins under one id");
+      case NOT_LOADED:
+        return new Error("the layout module holds no solid for a part it was just given");
       default:
         return new Error(`the layout module answered ${status}`);
     }
