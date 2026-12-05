@@ -349,7 +349,11 @@ export function hitReason(hit: HoverRefusalHit | null): Reason {
 }
 
 function overlappedModel({ placed, hasCopies }: HoverRefusalHit): Subject {
-  const model = { kind: PLACEMENT_SUBJECT, id: placed.id, name: placed.label || placed.item };
+  const model: Subject = {
+    kind: PLACEMENT_SUBJECT,
+    id: placed.id,
+    name: placed.label || placed.item,
+  };
   return hasCopies ? { ...model, at: placeOf(placed.pose) } : model;
 }
 
