@@ -196,6 +196,7 @@ test("a minimap drag stops following when it's pressed, then pans the view with 
   await expect(cab).toHaveAttribute("data-play-status", "idle");
   await expect(editor).toHaveAttribute("data-meshes", "settled", { timeout: READY_TIMEOUT_MS });
   await expect(editor).not.toHaveAttribute("data-far-tier", "loading");
+  await expect(page.locator(".toasts .toast")).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
   const box = await minimap.boundingBox();
   if (!box) throw new Error("the minimap is not laid out");
   const from = { x: box.x + box.width / 3, y: box.y + box.height / 2 };
