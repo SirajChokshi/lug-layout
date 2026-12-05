@@ -18437,6 +18437,99 @@ it("marks each joined track run, and identical placements laid side by side, onc
   });
 }, 120_000);
 
+function setupSheetKey(svg: string): string {
+  const texts = sheetTexts(svg);
+  const from = texts.indexOf("Key: numbers on the plan, by table");
+  const to = texts.findIndex((text) => text.startsWith("Total:"));
+  return from < 0 || to < 0
+    ? ""
+    : texts
+        .slice(from + 1, to)
+        .filter((text) => !text.includes(" studs · "))
+        .join(" ")
+        .replaceAll(/\s+/gu, " ");
+}
+
+it("marks each joined track run and each set of identical placements laid side by side once on each table's own sheet, in one file of every table's setup sheets, each page titled and described by its own table", async () => {
+  const { editor, backend, container } = await startEditor([], new BundleDirectoryFetcher());
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 1920, maxZ: 640 });
+  plans.drawTable({ minX: -640, minZ: 1280, maxX: 1920, maxZ: 2560 });
+  const place = placer(editor, backend);
+  const draw = trackDrawer(editor, backend);
+  draw([-480, -320], [480, -320]);
+  draw([960, -320], [1600, -320]);
+  await place(BASEPLATE, -320, 2240);
+  await place(BASEPLATE, 320, 2240);
+  draw([-480, 1600], [480, 1600]);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const setup = container
+    .get(SHEET_SETS)
+    .sets(planId)
+    .find((set) => set.name === "Table setup sheets");
+  if (!setup) throw new Error("the plan has no table setup sheets");
+  const { layout, ...selection } = setup;
+
+  const file = written(
+    await container
+      .get(PLAN_SHEET_SERVICE)
+      .download(editor, planId, { selection, layout, format: "svg" }),
+  );
+  const zip = await readZip(file.bytes);
+  const pages = [...(zip.ok ? zip.value.values() : [])].map((bytes) => {
+    const svg = new TextDecoder().decode(bytes);
+    return {
+      table: /· (Table \d+) · [^·<]+<\/title>/u.exec(svg)?.[1] ?? "",
+      description: /<desc>([^<]*)<\/desc>/u.exec(svg)?.[1] ?? "",
+      marks: sheetMarks(svg),
+      key: setupSheetKey(svg),
+      total: sheetTexts(svg).find((text) => text.startsWith("Total:")) ?? null,
+    };
+  });
+  const sheets = ["Table 1", "Table 2"].map((table) => {
+    const own = pages.filter((page) => page.table === table);
+    const key = own.map((page) => page.key).join(" ");
+    return {
+      table,
+      pages: own.length > 0,
+      described: own.every((page) => page.description.startsWith(`${table} · `)),
+      marks: own.reduce((sum, page) => sum + page.marks, 0),
+      runs: key.match(/Track run, \d+ pieces: \d+ × Train Track 9V Straight/gu) ?? [],
+      sideBySide: key.match(/\d+ × 3811 Baseplate 32 x 32, Green · side by side/gu) ?? [],
+      totals: own.flatMap((page) => (page.total === null ? [] : [page.total])),
+    };
+  });
+
+  expect({ unclaimed: pages.filter((page) => page.table === "").length, sheets }).toEqual({
+    unclaimed: 0,
+    sheets: [
+      {
+        table: "Table 1",
+        pages: true,
+        described: true,
+        marks: 2,
+        runs: [
+          "Track run, 3 pieces: 3 × Train Track 9V Straight",
+          "Track run, 2 pieces: 2 × Train Track 9V Straight",
+        ],
+        sideBySide: [],
+        totals: ["Total: 5 placements"],
+      },
+      {
+        table: "Table 2",
+        pages: true,
+        described: true,
+        marks: 2,
+        runs: ["Track run, 3 pieces: 3 × Train Track 9V Straight"],
+        sideBySide: ["2 × 3811 Baseplate 32 x 32, Green · side by side"],
+        totals: ["Total: 5 placements"],
+      },
+    ],
+  });
+}, 120_000);
+
 it("marks two copies of a user's own model laid edge to edge once on a plan sheet, as it does any identical placements side by side", async () => {
   const { editor, backend, container } = await startEditor(
     [],
