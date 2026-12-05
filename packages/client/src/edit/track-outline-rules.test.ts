@@ -388,9 +388,19 @@ interface UserRun {
   readonly track: ReadonlyArray<string>;
 }
 
+interface RunFrameRun extends UserRun {
+  readonly shift: {
+    readonly minX: number;
+    readonly minZ: number;
+    readonly maxX: number;
+    readonly maxZ: number;
+  };
+}
+
 interface UserModel extends UserRun {
   readonly label: string;
   readonly beside?: UserRun;
+  readonly runFrame?: RunFrameRun;
   readonly body?: LduTable;
   readonly footing?: LduTable;
 }
@@ -411,8 +421,21 @@ function carriedIn(
       drawing.outlineAt(bundle.trackCatalog.pieces.indexOf(catalogPieceOf(bundle, partId)), pose),
     ),
   );
-  const { body, footing } = model;
-  const rects = [...outlines, ...(body ? [body] : [])];
+  const { body, footing, runFrame } = model;
+  const runs = runFrame
+    ? [
+        {
+          outlines: chainedPoses(bundle, runFrame.start, runFrame.track).map(([partId, pose]) =>
+            drawing.outlineAt(
+              bundle.trackCatalog.pieces.indexOf(catalogPieceOf(bundle, partId)),
+              pose,
+            ),
+          ),
+          shift: runFrame.shift,
+        },
+      ]
+    : [];
+  const rects = [...outlines, ...runs.flatMap((run) => run.outlines), ...(body ? [body] : [])];
   const source: PlanModelSource = {
     id: 1,
     order: 1,
@@ -434,6 +457,7 @@ function carriedIn(
       : null,
     carried: {
       outlines,
+      runs,
       bodyBox: body
         ? Float64Array.of(body.minX, 0, body.minZ, body.maxX, BRICK_HEIGHT_LDU, body.maxZ)
         : null,
@@ -578,5 +602,122 @@ describe("a model's own track, judged by its exact outlines like laid track", ()
     const [straight] = plan.outlines;
     expect([(straight?.maxX ?? 0) > 1000, (straight?.maxZ ?? 0) > 1000]).toEqual([true, true]);
     expect(outlineRows(plan)).toEqual([carriedAcross(NO_END_FACES_ACROSS)]);
+  });
+});
+
+function runFrameRows(
+  table: ReadonlyArray<LduTable>,
+  start: Pose16,
+  shift: RunFrameRun["shift"],
+): ReadonlyArray<string> {
+  return outlineRows(
+    carriedIn(table, {
+      label: "my-turned-run.ldr",
+      start,
+      track: [],
+      runFrame: { start, track: [STRAIGHT, STRAIGHT], shift },
+    }),
+  );
+}
+
+function shiftAlongX(minX: number, maxX: number): RunFrameRun["shift"] {
+  return { minX, minZ: -RESIDUAL_LDU, maxX, maxZ: RESIDUAL_LDU };
+}
+
+const RESIDUAL_LDU = 0.0005;
+const STRADDLING = shiftAlongX(-RESIDUAL_LDU, RESIDUAL_LDU);
+const SHORT_OF_IT = shiftAlongX(-2 * RESIDUAL_LDU, -RESIDUAL_LDU / 4);
+const PAST_IT = shiftAlongX(RESIDUAL_LDU / 4, 2 * RESIDUAL_LDU);
+const CARRIED_RUN = "Track carried by my-turned-run.ldr at stud 0, 0";
+
+describe("a model's own track in a run frame, judged over every translation its identification allows", () => {
+  it("a run whose joint could lie on the seam is undecided; one whose joint is certainly short of it or past it stands across it, with no move, since a run frame has no exact position", () => {
+    const start = onTheSeam([STRAIGHT, STRAIGHT]);
+    expect([
+      runFrameRows(ABUTTING, start, STRADDLING),
+      runFrameRows(ABUTTING, start, SHORT_OF_IT),
+      runFrameRows(ABUTTING, start, PAST_IT),
+    ]).toEqual([
+      [
+        `trackSeam: ${CARRIED_RUN} is within its run frame's identification residual of the seam between tables "A" and "B"; whether it crosses can't be decided.`,
+      ],
+      [across(CARRIED_RUN, "No move · run frame has no exact position.")],
+      [across(CARRIED_RUN, "No move · run frame has no exact position.")],
+    ]);
+  });
+
+  it("a run wholly on one table, or spanning the seam with its body, is decided whatever translation the box allows", () => {
+    expect([
+      runFrameRows(ABUTTING, studPose(SEAM_STUDS - 64n, 50n, EAST), STRADDLING),
+      runFrameRows(ABUTTING, studPose(SEAM_STUDS - 24n, 50n, EAST), STRADDLING),
+    ]).toEqual([[], [across(CARRIED_RUN, "No move · run frame has no exact position.")]]);
+  });
+
+  it("a run whose end could sit on the table's outer edge is undecided; a stud inside it stands on the table and a stud out it overhangs", () => {
+    expect([
+      runFrameRows([EDGE_TABLE], studPose(EDGE_STUDS - 33n, 50n, EAST), STRADDLING),
+      runFrameRows([EDGE_TABLE], studPose(EDGE_STUDS - 32n, 50n, EAST), STRADDLING),
+      runFrameRows([EDGE_TABLE], studPose(EDGE_STUDS - 31n, 50n, EAST), STRADDLING),
+    ]).toEqual([
+      [],
+      [
+        `trackOffTable: ${CARRIED_RUN} is within its run frame's identification residual of a table edge; whether it overhangs can't be decided.`,
+      ],
+      [
+        `trackOffTable: ${CARRIED_RUN} overhangs the tables: part of its outline is more than 0 mm past the edge of every table.`,
+      ],
+    ]);
+  });
+
+  it("a seam move for the model's exact track keeps each run-frame piece that stands on the tables on them, as it keeps each exact piece, though another piece of that run already overhangs", () => {
+    const tables = [WEST_TABLE, { ...EAST_TABLE, maxX: SEAM_LDU + 400 }];
+    const model = {
+      label: "my-run.ldr",
+      start: studPose(SEAM_STUDS - 24n, 50n, EAST),
+      track: [STRAIGHT, STRAIGHT],
+    };
+    const overTheWestEdge = { start: studPose(-12n, 20n, EAST), track: [STRAIGHT, STRAIGHT] };
+    const rows = [
+      "trackOffTable: Track carried by my-run.ldr at stud 0, 0 overhangs the tables: part of its outline is more than 0 mm past the edge of every table.",
+      carriedAcross('Move 8 studs toward "B".'),
+    ];
+    expect([
+      outlineRows(carriedIn(tables, { ...model, beside: overTheWestEdge })),
+      outlineRows(
+        carriedIn(tables, { ...model, runFrame: { ...overTheWestEdge, shift: STRADDLING } }),
+      ),
+    ]).toEqual([rows, rows]);
+  });
+
+  it("the model's exact track across a seam is offered its own moves though a run-frame run of the model crosses the same seam: the run is left to its own clause, as a piece over a table edge now is", () => {
+    const model = {
+      label: "my-run.ldr",
+      start: studPose(SEAM_STUDS - 24n, 50n, EAST),
+      track: [STRAIGHT, STRAIGHT],
+    };
+    const acrossTheSeam = { start: studPose(SEAM_STUDS - 6n, 20n, EAST), track: [STRAIGHT] };
+    expect([
+      outlineRows(carriedIn(ABUTTING, model)),
+      outlineRows(
+        carriedIn(ABUTTING, { ...model, runFrame: { ...acrossTheSeam, shift: STRADDLING } }),
+      ),
+    ]).toEqual([[carriedAcross(EIGHT_EITHER_WAY)], [carriedAcross(EIGHT_EITHER_WAY)]]);
+  });
+
+  it("a run-frame straight whose west end could sit on the table's west edge, joiner tabs past it, but which certainly overhangs the east edge, overhangs", () => {
+    const narrow: LduTable = { name: "Table", minX: 0, minZ: 0, maxX: 200, maxZ: 2000 };
+    const start = studPose(0n, 50n, EAST);
+    expect(
+      outlineRows(
+        carriedIn([narrow], {
+          label: "my-turned-run.ldr",
+          start,
+          track: [],
+          runFrame: { start, track: [STRAIGHT], shift: STRADDLING },
+        }),
+      ),
+    ).toEqual([
+      `trackOffTable: ${CARRIED_RUN} overhangs the tables: part of its outline is more than 0 mm past the edge of every table.`,
+    ]);
   });
 });
