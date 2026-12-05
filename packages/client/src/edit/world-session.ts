@@ -1411,8 +1411,10 @@ export class WorldSession implements IWorldSession {
     }
     const reason = this.lastSaveError === null ? "" : ` (${this.lastSaveError})`;
     const attempted = UNSAVED_REFUSED_ACTIONS.get(action) ?? action;
-    const back = this.copyLost ? "" : ", or discard the unsaved edits to go back to its last save";
-    return `Can't ${attempted} yet: "${this.current?.name ?? ""}" has edits that weren't saved${reason}. Retry the save or export the world${back}.`;
+    const waysOut = this.copyLost
+      ? "Retry the save or export the world"
+      : "Retry the save, export the world, or discard the unsaved edits to go back to its last save";
+    return `Can't ${attempted} yet: "${this.current?.name ?? ""}" has edits that weren't saved${reason}. ${waysOut}.`;
   }
 
   private async fileAction(...action: Parameters<WorldSession["fileOutcome"]>): Promise<boolean> {
