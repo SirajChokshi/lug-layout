@@ -152,9 +152,11 @@ class RefusingFetcher extends BundleDirectoryFetcher {
   }
 }
 
-function isSetPartMesh(path: string): boolean {
-  return path.startsWith("standard/53401.") && path.endsWith(".glb");
+function isPartMesh(part: string): (path: string) => boolean {
+  return (path) => path.startsWith(`standard/${part}.`) && path.endsWith(".glb");
 }
+
+const isSetPartMesh = isPartMesh("53401");
 
 class PublishedBundleFetcher extends BundleDirectoryFetcher {
   override async text(path: string): Promise<string> {
@@ -916,14 +918,16 @@ describe("palette thumbnails", () => {
     expect(drawn).toEqual({ drawings: 0, failed: [SET], unhandled: [] });
   }, 120_000);
 
-  it("fetches a part mesh that couldn't be fetched again on the set's one retry, draws the set once it's served, and no longer lists the set or the part as not drawn", async () => {
+  it("fetches a part mesh that couldn't be fetched again on the set's one retry, draws the set once it's served, and no longer lists the set or the part as not drawn, leaving another item's failed mesh unfetched and listed until that item's own retry", async () => {
     let refusing = true;
-    let meshFetches = 0;
+    const fetches = { set: 0, baseplate: 0 };
+    const isBaseplateMesh = isPartMesh(BASEPLATE_32);
     const { container, editor } = await startEditor((bound) => {
       bound.rebind(ASSET_FETCHER).toConstantValue(
         new RefusingFetcher((path) => {
-          if (!isSetPartMesh(path)) return false;
-          meshFetches++;
+          if (isSetPartMesh(path)) fetches.set++;
+          else if (isBaseplateMesh(path)) fetches.baseplate++;
+          else return false;
           return refusing;
         }),
       );
@@ -931,24 +935,40 @@ describe("palette thumbnails", () => {
     const renderer = new RecordingThumbnailRenderer(editor);
     container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
     const thumbnails = container.get(PALETTE_THUMBNAILS);
+    const previews = () => {
+      const { urls, failed } = thumbnails.snapshot();
+      const { undrawnParts, detailedPartMeshes } = editor.snapshot().meshes;
+      return {
+        fetches: { ...fetches },
+        drawn: Object.fromEntries(urls),
+        failed: [...failed].toSorted(),
+        undrawnParts: undrawnParts.map(({ part, reason }) => `${part} ${reason}`).toSorted(),
+        failedMeshes: detailedPartMeshes.failed,
+      };
+    };
     thumbnails.request(SET);
-    await vi.waitFor(() => expect(thumbnails.snapshot().failed.has(SET)).toBe(true), {
+    thumbnails.request(GREEN_BASEPLATE);
+    await vi.waitFor(() => expect(thumbnails.snapshot().failed.size).toBe(2), {
       timeout: 30_000,
     });
-    expect({ meshFetches, undrawnParts: editor.snapshot().meshes.undrawnParts }).toEqual({
-      meshFetches: 1,
-      undrawnParts: [{ part: "ldraw:53401", reason: "failed" }],
+    expect(previews()).toEqual({
+      fetches: { set: 1, baseplate: 1 },
+      drawn: {},
+      failed: [GREEN_BASEPLATE, SET].toSorted(),
+      undrawnParts: [`ldraw:${BASEPLATE_32} failed`, "ldraw:53401 failed"],
+      failedMeshes: 2,
     });
     refusing = false;
     thumbnails.request(SET);
     await vi.waitFor(
       () =>
-        expect({
-          meshFetches,
-          drawn: thumbnails.snapshot().urls.get(SET),
-          failed: [...thumbnails.snapshot().failed],
-          undrawnParts: editor.snapshot().meshes.undrawnParts,
-        }).toEqual({ meshFetches: 2, drawn: "thumbnail-1", failed: [], undrawnParts: [] }),
+        expect(previews()).toEqual({
+          fetches: { set: 2, baseplate: 1 },
+          drawn: { [SET]: "thumbnail-1" },
+          failed: [GREEN_BASEPLATE],
+          undrawnParts: [`ldraw:${BASEPLATE_32} failed`],
+          failedMeshes: 1,
+        }),
       { timeout: 30_000 },
     );
   }, 120_000);
