@@ -1,10 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { EditorPage, STUD, type LatticePoint } from "./editor-page.ts";
+import { libraryPart } from "./library-part.ts";
 
 const BASEPLATE = "ldraw:3811@2";
-const HIPS_AND_LEGS = "73200bp05";
-const TORSO_WITH_ARMS = "76382puh";
+const HIPS_AND_LEGS = libraryPart("73200bp05");
+const TORSO_WITH_ARMS = libraryPart("76382puh");
 const RED = 4;
 const BLUE = 1;
 const LEGS_AT: LatticePoint = { x: 0, z: 0 };
@@ -71,14 +72,14 @@ test("a library torso with arms seats on both hip pegs of library hips and legs 
   for (let tilt = 0; tilt < TILTS_TOWARD_TOP_DOWN; tilt++) await editor.press("Shift+ArrowUp");
   await editor.placeAt(BASEPLATE, LEGS_AT);
   await editor.escape();
-  await editor.searchPalette(HIPS_AND_LEGS);
+  await editor.searchPalette(HIPS_AND_LEGS.number);
   const legs = await editor.pickLibraryPart(HIPS_AND_LEGS, RED);
   expect(legs.status, legs.text).toBe("placeable");
   await editor.clickAt(LEGS_AT);
   await editor.escape();
   await frameTheFigure(editor, LEGS_AT);
 
-  await editor.searchPalette(TORSO_WITH_ARMS);
+  await editor.searchPalette(TORSO_WITH_ARMS.number);
   const torso = await editor.pickLibraryPart(TORSO_WITH_ARMS, BLUE);
   expect(torso.status, torso.text).toBe("placeable");
   const straight = await seatOn(editor, page, LEGS_AT);
