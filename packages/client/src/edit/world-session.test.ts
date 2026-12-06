@@ -728,6 +728,39 @@ describe("unsaved edits after a failed save", () => {
     });
   });
 
+  it("refuses to discard, saying the world was deleted, when another tab deleted the open world, and keeps the tab's world and edits without storing the world again", async () => {
+    vi.stubGlobal("navigator", {});
+    const origin = new IDBFactory();
+    const deleting = await sessionOnIndexedDb({ origin });
+    deleting.session.placementsEdited(deleting.edited.place(0));
+    await vi.waitFor(() => expect(deleting.session.view().unsavedEdits).toBe(false));
+    const id = deleting.session.view().world?.id ?? "";
+    const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
+    await deleting.session.deleteWorld(id);
+    holding.session.placementsEdited(holding.edited.place(1));
+    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+    const placementsBefore = holding.edited.placements;
+
+    const discarded = await holding.session.discardUnsavedEdits();
+    const view = holding.session.view();
+    const reloaded = await sessionOnIndexedDb({ origin });
+    const listed = (await reloaded.repository.list()).map((world) => world.id);
+
+    expect({
+      discarded,
+      error: view.fileError,
+      world: view.world?.id,
+      kept: holding.edited.placements,
+      listed: listed.includes(id),
+    }).toEqual({
+      discarded: false,
+      error: DELETED_WORLD_TOLD,
+      world: id,
+      kept: placementsBefore,
+      listed: false,
+    });
+  });
+
   it("aren't saved back into their world by Retry once it was deleted and the next world failed to open, so it stays deleted and isn't reported saved or announced to other tabs", async () => {
     const origin = new IDBFactory();
     const { session, repository, container, edited } = await sessionOnIndexedDb({ origin });

@@ -1024,9 +1024,11 @@ export class WorldSession implements IWorldSession {
   }
 
   discardUnsavedEdits(): Promise<boolean> {
+    const action = "discarding the unsaved edits";
     return this.fileAction(
-      "discarding the unsaved edits",
+      action,
       async () => {
+        if (this.openWorldDeleted()) throw new WorldDeleted(this.current?.name ?? "");
         const id = this.current?.id ?? null;
         if (id === null || this.state.storageError !== null) {
           throw new Error("this world isn't stored on this device, so it has no saved copy");
@@ -1041,6 +1043,8 @@ export class WorldSession implements IWorldSession {
       },
       true,
       false,
+      (error) =>
+        error instanceof WorldDeleted ? error.message : `${action} failed: ${errorText(error)}`,
     );
   }
 
