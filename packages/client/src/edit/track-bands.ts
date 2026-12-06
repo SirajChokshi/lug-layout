@@ -137,7 +137,7 @@ export class TrackBands {
 
   setSource(source: SupportBandAt): void {
     this.source = source;
-    this.changed();
+    this.supportChanged();
   }
 
   get version(): number {
@@ -145,10 +145,14 @@ export class TrackBands {
   }
 
   changed(): void {
-    this.changes++;
-    this.reachedBands.clear();
+    this.supportChanged();
     this.solidBands.clear();
     this.layerBands.clear();
+  }
+
+  private supportChanged(): void {
+    this.changes++;
+    this.reachedBands.clear();
   }
 
   clear(): void {

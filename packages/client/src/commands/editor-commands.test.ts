@@ -156,6 +156,8 @@ function play(patch: Partial<PlaySnapshot>): PlaySnapshot {
     trainXLdu: 0,
     trainZLdu: 0,
     switches: [],
+    openEnds: 0,
+    derailAtOpenEnds: false,
     following: true,
     tick: 0,
     ...patch,

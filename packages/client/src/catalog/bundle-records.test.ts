@@ -24,6 +24,7 @@ import { readFile } from "node:fs/promises";
 import { beforeAll, describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { finishIndexOf } from "@brr/render";
+import { TRACK_PARTS } from "../scene/track-scene.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -501,5 +502,47 @@ describe("the fixture bundle's records", () => {
         degenerateProblems(outline).map((problem) => `${where}: ${problem}`),
       ),
     ).toEqual([]);
+  });
+});
+
+const STANDARD_MANIFEST = "standard/manifest.json";
+
+interface ServedManifest {
+  readonly compiler: Readonly<Record<string, unknown>>;
+  readonly partTable: { readonly file: string };
+}
+
+interface ListedParts {
+  readonly parts: ReadonlyArray<{ readonly id: string; readonly role: string }>;
+}
+
+function withoutCompilerFile(text: string): ServedManifest {
+  const manifest: ServedManifest = JSON.parse(text);
+  const compiler = Object.fromEntries(
+    Object.entries(manifest.compiler).filter(([field]) => field !== "file"),
+  );
+  return { ...manifest, compiler };
+}
+
+describe("a part bundle whose manifest names no compiler file, as bundles after the contract step won't", () => {
+  it("decodes as a bundle index, and the app opens it and loads its track parts", async () => {
+    const served = withoutCompilerFile(await fetcher.text(STANDARD_MANIFEST));
+    const container = new Container();
+    container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+    container.rebind(ASSET_FETCHER).toConstantValue({
+      bytes: (path: string) => fetcher.bytes(path),
+      text: async (path: string) =>
+        path === STANDARD_MANIFEST ? JSON.stringify(served) : fetcher.text(path),
+    });
+    const listed: ListedParts = JSON.parse(await fetcher.text(`standard/${served.partTable.file}`));
+    const listedTrack = listed.parts.filter(TRACK_PARTS).map((part) => part.id);
+
+    const decoded = decode(BundleIndex, served);
+    const bundle = await container.get(PART_BUNDLE_LOADER).load("standard", TRACK_PARTS);
+
+    expect(decoded.ok ? "decoded" : decoded.issues).toBe("decoded");
+    expect(listedTrack.length).toBeGreaterThan(0);
+    expect(bundle.parts.map((part) => part.id).toSorted()).toEqual(listedTrack.toSorted());
+    expect(bundle.parts.filter((part) => part.mesh.positions.length === 0)).toEqual([]);
   });
 });
