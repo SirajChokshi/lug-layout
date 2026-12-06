@@ -1519,7 +1519,9 @@ describe("a world the user deleted", () => {
       left: false,
       onTheReopenedWorld: true,
       unsavedEdits: true,
-      told: expect.stringContaining('new world refused: "World 1" has unsaved edits'),
+      told: expect.stringContaining(
+        `Can't start a new world yet: "World 1" has edits that weren't saved`,
+      ),
     });
   });
 
