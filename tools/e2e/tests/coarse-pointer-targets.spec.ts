@@ -173,6 +173,9 @@ for (const pointer of POINTERS) {
       const small = await smallTargetsAtEveryViewport(page, "Build with a fresh library", [
         LIBRARY_DRAWER,
       ]);
+      await editor.press("t");
+      small.push(...(await smallTargetsAtEveryViewport(page, "Draw track", [SIDE_DRAWER])));
+      await editor.escape();
       await page.setViewportSize(opened);
       await editor.zoom(700);
       await editor.choose(TRACK_ITEM);
