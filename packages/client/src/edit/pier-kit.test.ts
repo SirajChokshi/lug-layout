@@ -7,6 +7,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { SNAP_MATING, SNAP_SHAPES } from "../tokens.ts";
 import {
+  flatPierStack,
+  pierCap,
   pierColors,
   pierCourse,
   pierFile,
@@ -34,6 +36,7 @@ class BundleDirectoryFetcher implements IAssetFetcher {
 }
 
 let measure: (part: string) => Promise<PierCourse | null>;
+let measureCap: (part: string) => Promise<PierCourse | null>;
 let mating: SnapMating;
 
 beforeAll(async () => {
@@ -53,6 +56,15 @@ beforeAll(async () => {
     if (!measured) return null;
     const [asset] = (await loader.loadPartSet(LOD, [part], [])).parts;
     return asset && solidCourse(measured, asset) ? measured : null;
+  };
+  measureCap = async (part) => {
+    const loaded = await loader.readPartConnectors(LOD, part);
+    const shipped = parts.find((candidate) => candidate.id === part);
+    if (loaded.kind !== "loaded" || !shipped) throw new Error(`${part} has no record to measure`);
+    const table = ConnectorTable.fromColumns(loaded.connectors, shapes, part);
+    const [asset] = (await loader.loadPartSet(LOD, [part], [])).parts;
+    const measured = asset ? pierCap(part, table, shipped.bounds, asset.topSurface) : null;
+    return measured && asset && solidCourse(measured, asset) ? measured : null;
   };
 });
 
@@ -106,6 +118,27 @@ describe("pier courses", () => {
   });
 });
 
+describe("pier caps", () => {
+  it("takes a tile as a flat cap: a top surface flat over its whole plan with no stud on it, a full anti-stud grid under it, whole plates, and closed walls", async () => {
+    expect(await measureCap("ldraw:3068a")).toMatchObject({
+      plates: 1,
+      columns: 2,
+      rows: 2,
+      studShapes: [],
+    });
+  });
+
+  it.each([
+    ["ldraw:87079", "a groove along the foot of its walls"],
+    ["ldraw:3020", "studs on its top"],
+    ["ldraw:2412b", "a grille open through its top"],
+    ["ldraw:3039", "a slope"],
+    ["ldraw:3794a", "a centred stud"],
+  ])("refuses %s as a flat cap: %s", async (part) => {
+    expect(await measureCap(part)).toBeNull();
+  });
+});
+
 describe("pier footprint", () => {
   const plates = [
     [4, 2],
@@ -146,6 +179,17 @@ describe("pier stacks", () => {
     expect(partsAt(5)).toEqual(["brick", "plate", "plate"]);
     expect(partsAt(18)).toEqual(["tall-brick", "brick"]);
     expect(partsAt(2)).toEqual(["plate", "plate"]);
+  });
+
+  it("tops a flat pier with its footprint's cap over the fewest courses that make up the rest of its height, and has none for a footprint without a cap", () => {
+    const [kit] = pierKits(plain, mating, [course("tile", 2, 1, 1)]);
+    const [uncapped] = pierKits(plain, mating);
+    const flatAt = (plates: number) =>
+      kit && flatPierStack(kit, plates, mating)?.map(({ part }) => part);
+
+    expect(flatAt(5)).toEqual(["brick", "plate", "tile"]);
+    expect(flatAt(1)).toEqual(["tile"]);
+    expect(uncapped && flatPierStack(uncapped, 5, mating)).toBeNull();
   });
 });
 
@@ -188,6 +232,7 @@ describe("pier files", () => {
       footprint: { narrow: 2, wide: 4 },
       courses: [tall, short],
       stacking: new Uint8Array(4),
+      caps: [],
     };
     const file = pierFile(kit, [tall, short, short], [72, 72, 72]);
     const lines = file?.text.split("\n").filter((line) => line.startsWith("1 ")) ?? [];
