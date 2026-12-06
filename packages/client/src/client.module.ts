@@ -51,6 +51,7 @@ import { CommandPaletteSearch } from "./commands/command-palette-search.ts";
 import { HotbarService } from "./commands/hotbar.ts";
 import { InputController } from "./input/input-controller.ts";
 import { NoticeService } from "./edit/notices.ts";
+import { OutcomeChannel } from "./outcomes/outcome-channel.ts";
 import { solverFinders } from "./connect/finders.ts";
 import { PlacementSearch } from "./connect/placement-search.ts";
 import { StudClearance } from "./connect/stud-clearance.ts";
@@ -159,6 +160,7 @@ import {
   HOTBAR,
   INPUT_CONTROLLER,
   NOTICES,
+  OUTCOMES,
   PALETTE_MEMORY,
   PALETTE_MEMORY_STORE,
   LIBRARY_FILTER_STORE,
@@ -316,6 +318,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(HOTBAR).to(HotbarService).inSingletonScope();
   bind(INPUT_CONTROLLER).to(InputController).inSingletonScope();
   bind(NOTICES).to(NoticeService).inSingletonScope();
+  bind(OUTCOMES).to(OutcomeChannel).inSingletonScope();
   bind(PALETTE_THUMBNAILS).to(PaletteThumbnails).inSingletonScope();
   bind(THUMBNAIL_RENDERER).to(WorkerThumbnails).inSingletonScope();
   bind(LIBRARY_PART_INDEX_SOURCE).to(LibraryPartIndexSource).inSingletonScope();

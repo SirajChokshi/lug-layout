@@ -10,6 +10,7 @@ import {
   INPUT_CONTROLLER,
   LAYER_SERVICE,
   NOTICES,
+  OUTCOMES,
   IMPORT_SCENE,
   CONTRIBUTOR_ROSTER,
   LAYOUT_SIZE,
@@ -182,6 +183,7 @@ function root(): ReactNode {
         hotbar={container.get(HOTBAR)}
         input={container.get(INPUT_CONTROLLER)}
         notices={container.get(NOTICES)}
+        outcomes={container.get(OUTCOMES)}
         runningGear={container.get(RUNNING_GEAR)}
         starters={container.get(STARTER_WORLDS)}
         showcase={container.get(SHOWCASE)}
