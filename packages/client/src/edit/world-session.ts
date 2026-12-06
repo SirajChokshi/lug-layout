@@ -315,6 +315,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   contents(): WorldContents;
   placedCredits(): ReadonlyArray<ModelCredit>;
   importedCredits(): ReadonlyArray<WorldImportCredit>;
+  placedImports(): ReadonlyArray<string>;
   validate(stored: StoredContents): ReadonlyArray<Issue>;
   load(stored: StoredContents, worldName: string): Promise<ReadonlyArray<Issue>>;
   openedWithOlderNumbers(): boolean;
@@ -589,6 +590,8 @@ export class WorldSession implements IWorldSession {
   private saveFailed = false;
   private lastSaveError: string | null = null;
   private copyLost = false;
+  private unstoredModels: ReadonlyArray<string> = [];
+  private readonly exportedModels = new Map<string, Set<string>>();
   private unwatchStoredCopy: () => void = NOT_WATCHING;
   private actionFailure: { readonly key: string; readonly fileError: string } | null = null;
   private sheetSetWritesInFlight = 0;
@@ -1029,12 +1032,14 @@ export class WorldSession implements IWorldSession {
 
   private async keepStoredCopy(watched = false): Promise<string | null> {
     if (!watched) this.watchedChecksLeft = WATCHED_CHECKS;
+    this.unstoredModels = [];
     const current = this.current;
     if (!current || current.id === null || !this.canSave()) return null;
     const { id } = current;
     let failureText = unconfirmedWorldText;
+    let unstoredModels: ReadonlyArray<string> = [];
     try {
-      const check = await this.repository.checkStored(id, this.importedFiles.keys());
+      const check = await this.repository.checkStored(id, this.ownModels());
       const cleared = !check.listed || !check.manifest;
       if (cleared && (await this.deletedWorld(id))) {
         this.stopWatchingStoredCopy();
@@ -1053,10 +1058,12 @@ export class WorldSession implements IWorldSession {
       this.copyLost = true;
       this.syncUnsaved();
       this.setWorldView(current, { save: "saving" });
+      if (!cleared) unstoredModels = check.missingImports;
       for (const sha256 of check.missingImports) {
         const file = this.importedFiles.get(sha256);
         if (file) await this.repository.putImportedFiles([file]);
       }
+      unstoredModels = [];
       const summary = check.manifest
         ? await this.repository.save(id, {
             header: this.header(current),
@@ -1090,6 +1097,7 @@ export class WorldSession implements IWorldSession {
       return note;
     } catch (error) {
       this.copyLost = true;
+      this.unstoredModels = unstoredModels;
       this.saveFailed = true;
       this.lastSaveError = errorText(error);
       this.syncUnsaved();
@@ -1100,14 +1108,27 @@ export class WorldSession implements IWorldSession {
     }
   }
 
+  private ownModels(): ReadonlySet<string> {
+    return new Set([...this.keptModels, ...this.editedWorld().placedImports()]);
+  }
+
   private async keepOpenWorld(): Promise<string | null> {
     const kept = await this.keepStoredCopy();
-    if (this.copyLost) {
+    if (this.copyLost && !this.unstoredModelsExported()) {
       throw new Error(
         `"${this.current?.name ?? ""}" isn't saved in this browser any more, and leaving it would lose it. Export a .brr.zip first`,
       );
     }
     return kept;
+  }
+
+  private unstoredModelsExported(): boolean {
+    const exported = this.exportedModels.get(this.current?.id ?? "");
+    return (
+      exported !== undefined &&
+      this.unstoredModels.length > 0 &&
+      this.unstoredModels.every((sha256) => exported.has(sha256))
+    );
   }
 
   private noteKept(kept: string | null): void {
@@ -1860,17 +1881,17 @@ export class WorldSession implements IWorldSession {
       );
       await this.sheetSetsLoaded();
       const { contents, shards, notes, manifest } = this.persisted(current);
-      return {
-        fileName: exportFileName(current.name, [], WORLD_ARCHIVE_EXTENSION),
-        bytes: this.repository.packArchive({
-          manifest,
-          shards,
-          notes,
-          credits,
-          imports: this.loadedImports(shards, contents.consists, manifest.models ?? []),
-        }),
-      };
+      const imports = this.loadedImports(shards, contents.consists, manifest.models ?? []);
+      const bytes = this.repository.packArchive({ manifest, shards, notes, credits, imports });
+      if (current.id !== null) this.modelsExported(current.id, imports);
+      return { fileName: exportFileName(current.name, [], WORLD_ARCHIVE_EXTENSION), bytes };
     });
+  }
+
+  private modelsExported(worldId: string, imports: ReadonlyArray<ImportedFile>): void {
+    const exported = this.exportedModels.get(worldId) ?? new Set<string>();
+    for (const { sha256 } of imports) exported.add(sha256);
+    this.exportedModels.set(worldId, exported);
   }
 
   private persisted(current: OpenWorld) {

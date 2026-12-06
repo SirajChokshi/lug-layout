@@ -10208,6 +10208,13 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
+  placedImports(): ReadonlyArray<string> {
+    return this.worldPlaceables().flatMap((placeable) => {
+      const sha256 = importedSha256(placeable.id);
+      return sha256 === null ? [] : [sha256];
+    });
+  }
+
   private worldPlaceables(): Placeable[] {
     return uniquePlaceables([
       ...this.placed.models().map(({ placeable }) => placeable),

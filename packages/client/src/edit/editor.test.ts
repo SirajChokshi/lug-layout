@@ -4081,6 +4081,91 @@ async function starterFilesOf(
   ]);
 }
 
+const REFUSED_LEAVING_WORLD_1 = `new world failed: "World 1" isn't saved in this browser any more, and leaving it would lose it. Export a .brr.zip first`;
+
+const refuseModelFiles: IWorldRepository["putImportedFiles"] = () =>
+  Promise.reject(new DOMException("", "QuotaExceededError"));
+
+function storingNoModelFiles(
+  repository: IWorldRepository,
+  archiveFails: () => boolean,
+): IWorldRepository {
+  const packArchive: IWorldRepository["packArchive"] = (archive) => {
+    if (archiveFails()) throw new RangeError("Array buffer allocation failed");
+    return repository.packArchive(archive);
+  };
+  return new Proxy(repository, {
+    get: (target, key, receiver) =>
+      key === "putImportedFiles"
+        ? refuseModelFiles
+        : key === "packArchive"
+          ? packArchive
+          : Reflect.get(target, key, receiver),
+  });
+}
+
+it("lets the builder leave a world whose model file this browser can't store once an export holding that file has been made, not after an export that failed, and doesn't hold the next world back for it", async () => {
+  let archiveFails = false;
+  const { editor, backend, container } = await startEditor(
+    [USER_BRICK],
+    new BundleDirectoryFetcher(),
+    [USER_BRICK],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+      const repository = storingNoModelFiles(bound.get(WORLD_REPOSITORY), () => archiveFails);
+      bound.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+    },
+  );
+  const pile = await importUserFile(editor, "custom-pile.ldr", await readFile(CUSTOM_PILE));
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 1280);
+  await place(pile, 0, 1280);
+  await vi.waitFor(() =>
+    expect(editor.snapshot().world).toMatchObject({ name: "World 1", placements: 2 }),
+  );
+
+  const leftBeforeExporting = await editor.newWorld("Fresh");
+  archiveFails = true;
+  const failedExport = await editor.exportWorld().then(
+    () => "exported",
+    (error: unknown) => String(error),
+  );
+  archiveFails = false;
+  const leftAfterTheFailedExport = await editor.newWorld("Fresh");
+  const toldAfterTheFailedExport = editor.snapshot().fileError;
+  const { bytes } = await editor.exportWorld();
+  const exported = decodedOrThrow(
+    await container.get(WORLD_REPOSITORY).readArchive(bytes),
+    "the export can't be read",
+  );
+  const left = await editor.newWorld("Fresh");
+  const opened = editor.snapshot().world?.name;
+  const leftTheNextWorld = await editor.newWorld("Third");
+
+  expect({
+    leftBeforeExporting,
+    failedExport,
+    leftAfterTheFailedExport,
+    toldAfterTheFailedExport,
+    exportedModels: exported.imports.map((file) => file.name),
+    left,
+    opened,
+    leftTheNextWorld,
+  }).toEqual({
+    leftBeforeExporting: false,
+    failedExport: "RangeError: Array buffer allocation failed",
+    leftAfterTheFailedExport: false,
+    toldAfterTheFailedExport: REFUSED_LEAVING_WORLD_1,
+    exportedModels: ["custom-pile.ldr"],
+    left: true,
+    opened: "Fresh",
+    leftTheNextWorld: true,
+  });
+}, 240_000);
+
 const unwatched = (): (() => void) => UNWATCHED;
 
 function clearingUnannounced(repository: IWorldRepository): IWorldRepository {
