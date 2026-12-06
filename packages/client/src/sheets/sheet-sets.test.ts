@@ -219,3 +219,107 @@ it("keeps each plan's sheets with it when an earlier plan is deleted, the delete
   });
   expect(shown().flatMap((plan) => plan.own)).toEqual([]);
 });
+
+it("saves a plan's changed sheets with it when an earlier plan is deleted, when it is deleted itself, and when each delete is undone, and saves none once a world's plans are opened", () => {
+  const services = container();
+  const plans = services.get(PLAN_SERVICE);
+  const sets = services.get(SHEET_SETS);
+  const changes: Array<PlanChange> = [];
+  plans.onEdit((change) => changes.push(change));
+  const ids = ["Yard", "Station", "Harbour"].map((name) => plans.createPlan({ name, ...NEW_PLAN }));
+  sets.add(ids[2] ?? "");
+  const saved = () =>
+    plans.plans().map((plan) => [plan.name, sets.records(plan.id)?.length ?? 0] as const);
+  const undoLast = () => {
+    const last = changes.at(-1);
+    if (last) plans.restore(last.before);
+  };
+
+  plans.removePlan(ids[1] ?? "");
+  const earlierDeleted = saved();
+  undoLast();
+  const earlierBack = saved();
+  plans.removePlan(ids[2] ?? "");
+  const itselfDeleted = saved();
+  undoLast();
+  const itselfBack = saved();
+  plans.open({ regions: plans.plans(), activePlanId: null, tableTypes: [] });
+
+  expect({ earlierDeleted, earlierBack, itselfDeleted, itselfBack, opened: saved() }).toEqual({
+    earlierDeleted: [
+      ["Yard", 0],
+      ["Harbour", 4],
+    ],
+    earlierBack: [
+      ["Yard", 0],
+      ["Station", 0],
+      ["Harbour", 4],
+    ],
+    itselfDeleted: [
+      ["Yard", 0],
+      ["Station", 0],
+    ],
+    itselfBack: [
+      ["Yard", 0],
+      ["Station", 0],
+      ["Harbour", 4],
+    ],
+    opened: [
+      ["Yard", 0],
+      ["Station", 0],
+      ["Harbour", 0],
+    ],
+  });
+});
+
+it("writes each sheet's area into its plan's record, the room left out and one table by its place in the plan's list, and gives a plan restored from the record the same areas on its own tables", () => {
+  const services = container();
+  const plans = services.get(PLAN_SERVICE);
+  const sets = services.get(SHEET_SETS);
+  const threeTables = (name: string) => {
+    const planId = plans.createPlan({ name, ...NEW_PLAN });
+    const tables = [0, 1, 2].map((i) =>
+      plans.addTable(planId, {
+        name: `Table ${i + 1}`,
+        rect: { x: i * 300, z: 0, width: 300, depth: 300 },
+        heightMm: 750,
+      }),
+    );
+    return { planId, tables };
+  };
+  const hall = threeTables("Hall");
+  const reopened = threeTables("Reopened hall");
+  const [room, tables, each, second] = [0, 1, 2, 3].map(() => sets.add(hall.planId));
+  if (!room || !tables || !each || !second) throw new Error("the sheets were added");
+  sets.update(hall.planId, room.id, { name: "Room", area: { kind: "room" } });
+  sets.update(hall.planId, tables.id, { name: "Tables", area: { kind: "tables" } });
+  sets.update(hall.planId, each.id, { name: "Each table", area: { kind: "each-table" } });
+  sets.update(hall.planId, second.id, {
+    name: "Second table",
+    area: { kind: "table", tableId: hall.tables[1] ?? "" },
+  });
+
+  const records = (sets.records(hall.planId) ?? []).slice(-4);
+  sets.restore(reopened.planId, records);
+
+  expect({
+    written: records.map((record) => [record.name, record.area]),
+    restored: sets
+      .sets(reopened.planId)
+      .map(({ name, area }) => [name, area])
+      .slice(-4),
+  }).toEqual({
+    written: [
+      ["Room", undefined],
+      ["Tables", { kind: "tables" }],
+      ["Each table", { kind: "each-table" }],
+      ["Second table", { kind: "table", table: 2 }],
+    ],
+    restored: [
+      ["Room", { kind: "room" }],
+      ["Tables", { kind: "tables" }],
+      ["Each table", { kind: "each-table" }],
+      ["Second table", { kind: "table", tableId: reopened.tables[1] }],
+    ],
+  });
+});
