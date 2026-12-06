@@ -393,10 +393,11 @@ function brushMeta(choice: TrackBrushChoice): string {
 }
 
 function brushTitle(choice: TrackBrushChoice): string {
-  const color = choice.color ? `, ${colorDisplayName(choice.color.name)}` : "";
+  const labelNamesColor = choice.label !== choice.name;
+  const color = choice.color && !labelNamesColor ? `, ${colorDisplayName(choice.color.name)}` : "";
   const vendor =
     choice.thirdPartyVendor === null ? "" : ` (third-party: ${choice.thirdPartyVendor})`;
-  return `${choice.name}${vendor}${color}: ${brushMeta(choice)}`;
+  return `${choice.label}${vendor}${color}: ${brushMeta(choice)}`;
 }
 
 export function TrackBrushPanel({
@@ -433,7 +434,7 @@ export function TrackBrushPanel({
               aria-hidden="true"
               style={{ background: choice.color?.rgb ?? "transparent" }}
             />
-            <span className="track-brush-name">{choice.name}</span>
+            <span className="track-brush-name">{choice.label}</span>
             <span className="track-brush-meta">{brushMeta(choice)}</span>
           </button>
         ))}

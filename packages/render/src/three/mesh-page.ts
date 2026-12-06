@@ -1,4 +1,5 @@
 import type { ChunkTier } from "../scene-backend.ts";
+import { grownCapacity } from "./grown-capacity.ts";
 import {
   groupRunEnd,
   isMirrored,
@@ -87,7 +88,12 @@ function shellFromDetailed(instanceClass: number, part: number, far: LevelGeomet
 class RowWriter {
   row = 0;
 
-  constructor(private readonly out: MeshPage | undefined) {}
+  constructor(private out: MeshPage | undefined) {}
+
+  reset(out: MeshPage | undefined): void {
+    this.out = out;
+    this.row = 0;
+  }
 
   write(
     kind: number,
@@ -226,4 +232,27 @@ export function meshPageOf(
   const result = emptyMeshPage(writeRows(page, detailed, far, blendingLooks, undefined));
   writeRows(page, detailed, far, blendingLooks, result);
   return result;
+}
+
+export class PooledMeshRows {
+  rows = 0;
+  meshes = emptyMeshPage(0);
+  private capacity = 0;
+  private readonly writer = new RowWriter(undefined);
+
+  fill(page: InstancePage, detailed: LevelGeometryCounts, blendingLooks: Uint8Array): void {
+    const writer = this.writer;
+    writer.reset(undefined);
+    writePartRows(page, detailed, undefined, writer);
+    writeStudRows(page, detailed, undefined, blendingLooks, writer);
+    const rows = writer.row;
+    if (rows > this.capacity) {
+      this.capacity = grownCapacity(this.capacity, rows);
+      this.meshes = emptyMeshPage(this.capacity);
+    }
+    writer.reset(this.meshes);
+    writePartRows(page, detailed, undefined, writer);
+    writeStudRows(page, detailed, undefined, blendingLooks, writer);
+    this.rows = rows;
+  }
 }

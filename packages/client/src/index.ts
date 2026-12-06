@@ -665,9 +665,14 @@ export type {
 } from "@brr/domain";
 export type { IPaletteMemory } from "./catalog/palette-memory.ts";
 export { catalogItemOf, catalogView } from "./catalog/catalog-listing.ts";
-export type { CatalogListing } from "./catalog/catalog-listing.ts";
+export type { CatalogKind, CatalogListing } from "./catalog/catalog-listing.ts";
+export type { CatalogRow } from "./catalog/catalog-results.ts";
 export { libraryPartItem } from "./catalog/library-part-placer.ts";
-export type { LibraryPartHit, LibraryPartView } from "./catalog/library-part-index.ts";
+export type {
+  LibraryPartHit,
+  LibraryPartShelf,
+  LibraryPartView,
+} from "./catalog/library-part-index.ts";
 export type {
   ILibraryPartSearch,
   LibrarySearchStatus,
@@ -681,6 +686,7 @@ export type {
 } from "./catalog/library-part-placer.ts";
 export type { OmrModelView, OmrSetView } from "./catalog/omr-set-index.ts";
 export type { OmrSetSearchView } from "./catalog/omr-set-search.ts";
+export type { OmrSetFilter, OmrThemeChoice } from "./catalog/omr-set-index.ts";
 export type { IOmrSetPlacer, OmrPlacementView } from "./catalog/omr-set-placer.ts";
 export type { IPaletteThumbnails } from "./catalog/palette-thumbnails.ts";
 export type { IPalette } from "./catalog/palette.ts";
