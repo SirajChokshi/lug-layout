@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
-use brick_compile::lattice::{AxisPose, LatticeReceptor};
 use brick_compile::vehicle::PartFace;
+use brick_solid::lattice::{AxisPose, LatticeReceptor};
 
 use crate::frame::Request;
 use crate::wire;
