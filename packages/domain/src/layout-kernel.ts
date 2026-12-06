@@ -182,6 +182,7 @@ export interface LayoutExports {
   readonly brr_layout_volumes_pairs: Call;
   readonly brr_layout_volumes_overlapping_parts: Call;
   readonly brr_layout_volumes_placed_parts: Call;
+  readonly brr_layout_volumes_footprints_meeting: Call;
   readonly brr_layout_kind: Call;
   readonly brr_layout_lattice: Call;
   readonly brr_layout_place: Call;
@@ -269,6 +270,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_volumes_pairs",
   "brr_layout_volumes_overlapping_parts",
   "brr_layout_volumes_placed_parts",
+  "brr_layout_volumes_footprints_meeting",
   "brr_layout_kind",
   "brr_layout_lattice",
   "brr_layout_place",
@@ -1182,6 +1184,18 @@ export class LayoutKernel {
 
   volumesPlacedParts(world: number, cellX: number, cellZ: number): number {
     return this.volumes(this.exports.brr_layout_volumes_placed_parts(world, cellX, cellZ));
+  }
+
+  volumesFootprintsMeeting(
+    world: number,
+    cellX0: number,
+    cellZ0: number,
+    cellX1: number,
+    cellZ1: number,
+  ): number {
+    return this.volumes(
+      this.exports.brr_layout_volumes_footprints_meeting(world, cellX0, cellZ0, cellX1, cellZ1),
+    );
   }
 
   rows(ints: number): Int32Array {

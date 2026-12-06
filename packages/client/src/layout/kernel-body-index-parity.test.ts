@@ -1,4 +1,10 @@
-import type { CellVolumes, LatticePose, OverlapHit, PairExcuse } from "@brr/domain";
+import {
+  NearFootprints,
+  type CellVolumes,
+  type LatticePose,
+  type OverlapHit,
+  type PairExcuse,
+} from "@brr/domain";
 import { PLATE_LDU } from "@brr/math";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { describe, expect, it } from "vitest";
@@ -27,6 +33,7 @@ const MIN_RESTING = 100;
 const MIN_TURNED_BY_TRACK = 6;
 const MIN_PART_PAIRS = 90;
 const MIN_PLACED_PARTS = 300;
+const MIN_NEAR_FOOTPRINTS = 2000;
 const COVER_STRIDE_LOW = 2;
 const BARE_TABLE = (): boolean => false;
 const TIMEOUT_MS = 300_000;
@@ -211,7 +218,7 @@ function randomRects(random: Random, owners: ReadonlyArray<number>): Int32Array 
 
 describe("the brick-layout volume index against the TypeScript volume index", () => {
   it(
-    "finds the same first overlaps, deferrals, collected owners, excused pairs, overlapping and placed parts, resting owners and standing verdicts over random worlds of boxed models",
+    "finds the same first overlaps, deferrals, collected owners, excused pairs, overlapping and placed parts, footprints near a window, resting owners and standing verdicts over random worlds of boxed models",
     async () => {
       const kernel = await layoutKernelOf(
         new WebAssembly.Module(await engineModuleBytes("layout")),
@@ -224,6 +231,7 @@ describe("the brick-layout volume index against the TypeScript volume index", ()
       let turnedByTrack = 0;
       let partPairs = 0;
       let placedParts = 0;
+      let nearFootprints = 0;
       for (const seed of SEEDS) {
         const random = seeded(seed);
         const models = Array.from({ length: MODELS }, () => boxesModel(random));
@@ -378,6 +386,33 @@ describe("the brick-layout volume index against the TypeScript volume index", ()
             local,
             pose,
           );
+          const windowX0 = between(random, -14, 10);
+          const windowZ0 = between(random, -14, 10);
+          const windowX1 = windowX0 + between(random, -1, 12);
+          const windowZ1 = windowZ0 + between(random, -1, 12);
+          twins.query(
+            "footprintsMeeting",
+            (index) => {
+              const near = new NearFootprints();
+              index.footprintsMeeting(
+                windowX0,
+                windowZ0,
+                windowX1,
+                windowZ1,
+                (owner) => owner === moving || withheld.has(owner),
+                near,
+              );
+              nearFootprints += near.count / 2;
+              return [
+                near.cellX0.subarray(0, near.count),
+                near.cellZ0.subarray(0, near.count),
+                near.cellX1.subarray(0, near.count),
+                near.cellZ1.subarray(0, near.count),
+              ].map((column) => Array.from(column));
+            },
+            local,
+            pose,
+          );
           twins.query(
             "restingOn",
             (index, held) => {
@@ -424,6 +459,7 @@ describe("the brick-layout volume index against the TypeScript volume index", ()
       expect(turnedByTrack).toBeGreaterThan(MIN_TURNED_BY_TRACK);
       expect(partPairs).toBeGreaterThan(MIN_PART_PAIRS);
       expect(placedParts).toBeGreaterThan(MIN_PLACED_PARTS);
+      expect(nearFootprints).toBeGreaterThan(MIN_NEAR_FOOTPRINTS);
     },
     TIMEOUT_MS,
   );

@@ -7,7 +7,9 @@ import {
   type LatticePose,
   type LayoutKernel,
   type OverlapHit,
+  type NearFootprints,
   type OwnerFilter,
+  type OwnerSkip,
   type PairExcuse,
   type PartOverlaps,
   type PlacedPartVisitor,
@@ -40,6 +42,12 @@ const PART_ROW_OWNER = 0;
 const PART_ROW_COUNT = 1;
 const PART_ROW_HEADER = 2;
 const PART_PAIR_WORDS = 2;
+const FOOTPRINT_WORDS = 5;
+const FOOTPRINT_OWNER = 0;
+const FOOTPRINT_X0 = 1;
+const FOOTPRINT_Z0 = 2;
+const FOOTPRINT_X1 = 3;
+const FOOTPRINT_Z1 = 4;
 const REGION_X0 = 0;
 const REGION_Y0 = 1;
 const REGION_Z0 = 2;
@@ -276,6 +284,29 @@ export class KernelBodyIndex implements IBodyIndex {
       at = first + (rows[at + PART_ROW_COUNT] ?? 0);
       if (ignore(owner, cellX, cellZ, heldCell)) continue;
       for (let part = first; part < at; part++) out.part(owner, rows[part] ?? 0);
+    }
+  }
+
+  footprintsMeeting(
+    cellX0: number,
+    cellZ0: number,
+    cellX1: number,
+    cellZ1: number,
+    skip: OwnerSkip,
+    out: NearFootprints,
+  ): void {
+    out.clear();
+    if (cellX1 < cellX0 || cellZ1 < cellZ0) return;
+    const count = this.kernel.volumesFootprintsMeeting(this.world, cellX0, cellZ0, cellX1, cellZ1);
+    const rows = this.kernel.rows(count * FOOTPRINT_WORDS);
+    for (let at = 0; at < count * FOOTPRINT_WORDS; at += FOOTPRINT_WORDS) {
+      if (skip(rows[at + FOOTPRINT_OWNER] ?? 0)) continue;
+      out.add(
+        rows[at + FOOTPRINT_X0] ?? 0,
+        rows[at + FOOTPRINT_Z0] ?? 0,
+        rows[at + FOOTPRINT_X1] ?? 0,
+        rows[at + FOOTPRINT_Z1] ?? 0,
+      );
     }
   }
 

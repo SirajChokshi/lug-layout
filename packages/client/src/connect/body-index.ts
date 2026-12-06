@@ -10,7 +10,9 @@ import {
   type FootprintGrid,
   type LatticePose,
   type OverlapHit,
+  type NearFootprints,
   type OwnerFilter,
+  type OwnerSkip,
   type PairExcuse,
   type PartOverlaps,
   type PlacedPartIndex,
@@ -102,6 +104,14 @@ export interface IBodyIndex {
     ignore: OwnerFilter,
     out: PlacedPartVisitor,
   ): void;
+  footprintsMeeting(
+    cellX0: number,
+    cellZ0: number,
+    cellX1: number,
+    cellZ1: number,
+    skip: OwnerSkip,
+    out: NearFootprints,
+  ): void;
 }
 
 export class HeldPartIndex implements PlacedPartIndex {
@@ -160,6 +170,28 @@ export class LazyHeld implements HeldCells {
     this.at.yPlates = pose.yPlates;
     this.at.rot = pose.rot;
     this.fresh = false;
+    return this;
+  }
+}
+
+export class PartlyPosedHeld implements HeldCells {
+  local: CellVolumes;
+  private readonly at = { x: 0, z: 0, yPlates: 0, rot: 0 };
+
+  constructor(readonly posed: PosedCells) {
+    this.local = posed;
+  }
+
+  get pose(): LatticePose {
+    return this.at;
+  }
+
+  as(local: CellVolumes, pose: LatticePose): this {
+    this.local = local;
+    this.at.x = pose.x;
+    this.at.z = pose.z;
+    this.at.yPlates = pose.yPlates;
+    this.at.rot = pose.rot;
     return this;
   }
 }
@@ -384,6 +416,17 @@ export class TsBodyIndex implements IBodyIndex {
     this.volumes.placedPartsAt(cellX, cellZ, heldCell, ignore, out);
   }
 
+  footprintsMeeting(
+    cellX0: number,
+    cellZ0: number,
+    cellX1: number,
+    cellZ1: number,
+    skip: OwnerSkip,
+    out: NearFootprints,
+  ): void {
+    this.volumes.footprintsMeeting(cellX0, cellZ0, cellX1, cellZ1, skip, out);
+  }
+
   restingOn(held: HeldCells, moving: number): number[] {
     const placed = held.posed;
     const owners: number[] = [];
@@ -550,6 +593,17 @@ export class BodyIndex implements IBodyIndex {
     out: PlacedPartVisitor,
   ): void {
     this.inner.placedPartsAt(cellX, cellZ, heldCell, ignore, out);
+  }
+
+  footprintsMeeting(
+    cellX0: number,
+    cellZ0: number,
+    cellX1: number,
+    cellZ1: number,
+    skip: OwnerSkip,
+    out: NearFootprints,
+  ): void {
+    this.inner.footprintsMeeting(cellX0, cellZ0, cellX1, cellZ1, skip, out);
   }
 
   standsOnTable(

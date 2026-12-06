@@ -826,6 +826,20 @@ pub extern "C" fn brr_layout_volumes_placed_parts(handle: u32, cell_x: i32, cell
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_volumes_footprints_meeting(
+    handle: u32,
+    cell_x0: i32,
+    cell_z0: i32,
+    cell_x1: i32,
+    cell_z1: i32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.volumes_footprints_meeting(handle, [cell_x0, cell_z0, cell_x1, cell_z1])
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_candidates() -> usize {
     STATE.with_borrow_mut(State::candidates)
 }

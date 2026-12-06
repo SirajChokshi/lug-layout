@@ -19,6 +19,7 @@ pub const VOLUMES_BAD_PARTS: i32 = -66;
 const CELL_WORDS: usize = 5;
 const ZONE_WORDS: usize = 5;
 const PAIR_WORDS: usize = 20;
+const FOOTPRINT_WORDS: usize = 5;
 const NO_MOVING: i32 = i32::MIN;
 const UNWRITTEN: i32 = i32::MIN;
 
@@ -555,6 +556,29 @@ impl State {
             write_part_visit(out, &mut row_at, visit)
         });
         out.len() as i32
+    }
+
+    pub fn volumes_footprints_meeting(&mut self, handle: u32, window: [i32; 4]) -> i32 {
+        let Some(world) = self
+            .volumes
+            .worlds
+            .get_mut(handle as usize)
+            .and_then(Option::as_mut)
+        else {
+            return UNKNOWN_VOLUMES_WORLD;
+        };
+        let out = &mut self.out;
+        out.clear();
+        world.index.footprints_meeting(
+            window[0],
+            window[1],
+            window[2],
+            window[3],
+            |owner, rect| {
+                out.extend([owner, rect[0], rect[1], rect[2], rect[3]].map(|value| value as u32));
+            },
+        );
+        (out.len() / FOOTPRINT_WORDS) as i32
     }
 }
 

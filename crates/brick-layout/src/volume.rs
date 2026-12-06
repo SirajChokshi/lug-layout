@@ -551,6 +551,8 @@ pub struct VolumeIndex {
     rows: Vec<Row>,
     used: usize,
     free_rows: Vec<u32>,
+    near_stamps: Vec<u32>,
+    near_stamp: u32,
 }
 
 impl VolumeIndex {
@@ -816,6 +818,72 @@ impl VolumeIndex {
             });
             if stop {
                 return;
+            }
+        }
+    }
+
+    pub fn footprints_meeting(
+        &mut self,
+        cell_x0: i32,
+        cell_z0: i32,
+        cell_x1: i32,
+        cell_z1: i32,
+        mut visit: impl FnMut(i32, [i32; 4]),
+    ) {
+        if cell_x1 < cell_x0 || cell_z1 < cell_z0 {
+            return;
+        }
+        let VolumeIndex {
+            chunks,
+            rows,
+            near_stamps,
+            near_stamp,
+            ..
+        } = self;
+        if near_stamps.len() < rows.len() {
+            *near_stamps = vec![0; rows.len().max(near_stamps.len() * 2)];
+            *near_stamp = 0;
+        } else if *near_stamp == u32::MAX {
+            near_stamps.fill(0);
+            *near_stamp = 0;
+        }
+        *near_stamp += 1;
+        let stamp = *near_stamp;
+        for chunk_x in chunk_of_cell(cell_x0)..=chunk_of_cell(cell_x1) {
+            let left = chunk_x * CHUNK_STUDS;
+            let bx0 = (cell_x0.max(left) - left) / BUCKET_CELLS;
+            let bx1 = (cell_x1.min(left + CHUNK_STUDS - 1) - left) / BUCKET_CELLS;
+            for chunk_z in chunk_of_cell(cell_z0)..=chunk_of_cell(cell_z1) {
+                let Some(chunk) = chunks.get(&(chunk_x, chunk_z)) else {
+                    continue;
+                };
+                let top = chunk_z * CHUNK_STUDS;
+                let bz0 = (cell_z0.max(top) - top) / BUCKET_CELLS;
+                let bz1 = (cell_z1.min(top + CHUNK_STUDS - 1) - top) / BUCKET_CELLS;
+                for bz in bz0..=bz1 {
+                    for bx in bx0..=bx1 {
+                        let mut n = chunk.heads[(bz * BUCKETS_PER_SIDE + bx) as usize];
+                        while n != NONE {
+                            let [row, next] = chunk.nodes[n as usize];
+                            n = next;
+                            let row = row as usize;
+                            if near_stamps[row] == stamp {
+                                continue;
+                            }
+                            near_stamps[row] = stamp;
+                            let here = &rows[row];
+                            let Some(grid) = here.grid.as_deref() else {
+                                continue;
+                            };
+                            let (x0, z0) = (here.cell_x0, here.cell_z0);
+                            let (x1, z1) = (x0 + grid.width - 1, z0 + grid.depth - 1);
+                            if x1 < cell_x0 || x0 > cell_x1 || z1 < cell_z0 || z0 > cell_z1 {
+                                continue;
+                            }
+                            visit(here.owner, [x0, z0, x1, z1]);
+                        }
+                    }
+                }
             }
         }
     }
@@ -1225,5 +1293,44 @@ mod tests {
             by_owner(&after),
             vec![(7, vec![PartVisit::Part(4)]), (9, vec![PartVisit::Part(5)])]
         );
+    }
+
+    #[test]
+    fn footprints_meeting_names_each_footprint_crossing_a_window_once_even_across_chunks() {
+        let mut world = world();
+        world.add(7, BRICK, at(0, 0, 0)).unwrap();
+        world
+            .add(8, BRICK, at(31 * STUD_LDU, 30 * STUD_LDU, 0))
+            .unwrap();
+        world
+            .add(9, BRICK, at(10 * STUD_LDU, 10 * STUD_LDU, 2))
+            .unwrap();
+        let mut met = Vec::new();
+        world
+            .index
+            .footprints_meeting(-4, -4, 40, 40, |owner, rect| met.push((owner, rect)));
+        met.sort();
+        assert_eq!(
+            met,
+            vec![
+                (7, [0, 0, 1, 3]),
+                (8, [31, 30, 32, 33]),
+                (9, [10, 10, 11, 13]),
+            ]
+        );
+        let mut corner = Vec::new();
+        world
+            .index
+            .footprints_meeting(32, 33, 32, 33, |owner, rect| corner.push((owner, rect)));
+        assert_eq!(corner, vec![(8, [31, 30, 32, 33])]);
+        let mut empty = Vec::new();
+        world
+            .index
+            .footprints_meeting(2, 0, 9, 9, |owner, rect| empty.push((owner, rect)));
+        assert_eq!(empty, vec![]);
+        world
+            .index
+            .footprints_meeting(5, 5, 4, 4, |owner, rect| empty.push((owner, rect)));
+        assert_eq!(empty, vec![]);
     }
 }

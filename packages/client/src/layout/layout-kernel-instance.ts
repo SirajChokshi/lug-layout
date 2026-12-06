@@ -85,6 +85,7 @@ export function layoutExportsOf(instance: WebAssembly.Instance): LayoutExports {
     brr_layout_volumes_pairs: take("brr_layout_volumes_pairs"),
     brr_layout_volumes_overlapping_parts: take("brr_layout_volumes_overlapping_parts"),
     brr_layout_volumes_placed_parts: take("brr_layout_volumes_placed_parts"),
+    brr_layout_volumes_footprints_meeting: take("brr_layout_volumes_footprints_meeting"),
     brr_layout_sparse_new: take("brr_layout_sparse_new"),
     brr_layout_sparse_drop: take("brr_layout_sparse_drop"),
     brr_layout_sparse_classes: take("brr_layout_sparse_classes"),
