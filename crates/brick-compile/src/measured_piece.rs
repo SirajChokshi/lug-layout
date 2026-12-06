@@ -1,7 +1,6 @@
 use std::f64::consts::PI;
 
 use crate::end_rails::{identify_end_rail, rational_from_f64, EndFaceLine, EndRail, MeasuredRail};
-use crate::exact_tree::{FlatPolygon, PlanPoint};
 use crate::measured_curve::{CurveMeasurement, MeasuredEnd};
 use crate::rail_scan::{rail_heads_at_end, rail_section, RailSection};
 use crate::track_ends::{normalize_angle, EndPose, LDU_PER_STUD};
@@ -10,6 +9,7 @@ use crate::track_piece::{
     entry_frame, no_path_message, part_frame_in_bundle, pose_in_entry_frame, scan_line_for,
     signed_turn, to_part_frame, unit, EntryFrame, PartFrame,
 };
+use brick_ldraw::exact_tree::{FlatPolygon, PlanPoint};
 use brick_math::identify::IDENTIFY_ACCEPTED_LDU;
 use brick_math::trig::{atan2, cos, sin};
 use brick_math::zeta16::{
@@ -252,7 +252,7 @@ pub fn build_measured_curve(
             ..start_pose
         },
         pose_in_entry_frame(&exit_position, exit_heading),
-        crate::exact_tree::rational_to_f64(&entry_section.rail_half_spacing),
+        brick_ldraw::exact_tree::rational_to_f64(&entry_section.rail_half_spacing),
     )
     .map_err(|failure| no_path_message(&format!("{label} route 0→1"), &failure))?;
     let [entry_rail, exit_rail] = rails_at;

@@ -867,9 +867,9 @@ impl<'m, 'a> BelowCertifier<'m, 'a> {
 mod tests {
     use super::super::{CoverInstance, Coverers, Opacity, PartSolid};
     use super::*;
-    use crate::flatten::{Triangle, INHERIT_COLOR};
     use crate::mesh;
     use crate::stud_fit::StudShape;
+    use brick_ldraw::flatten::{Triangle, INHERIT_COLOR};
     use brick_math::affine::Affine;
     use std::collections::HashMap;
 
@@ -1540,7 +1540,7 @@ mod tests {
 
     struct PinnedLibrary(HashMap<String, String>);
 
-    impl crate::library::Library for PinnedLibrary {
+    impl brick_ldraw::library::Library for PinnedLibrary {
         fn source(&self, path: &str) -> Option<&str> {
             self.0.get(path).map(String::as_str)
         }
@@ -1576,7 +1576,7 @@ mod tests {
     fn a_custom_build_of_real_parts_hides_exactly_what_casting_every_ray_hides() {
         let library = pinned_library();
         let options = crate::compile::CompileOptions {
-            lod: crate::library::Lod::Standard,
+            lod: brick_ldraw::library::Lod::Standard,
             stud_primitives: vec!["stud.dat".to_string(), "stud2.dat".to_string()],
             unofficial_allowlist: Vec::new(),
             technic: crate::technic::TechnicPrimitives::default(),

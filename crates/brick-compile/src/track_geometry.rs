@@ -4,16 +4,10 @@ use crate::end_faces::{end_faces_of, find_end_faces, FaceEnd};
 use crate::end_rails::{
     end_face_bands, measured_rails, midpoint_of, EndFaceLine, EndRail, MeasuredRail, RailReason,
 };
-use crate::exact_tree::{
-    flat_polygons_of, rational_to_f64, ExactMatrix, FlatPolygon, PlacementTree, PlanPoint,
-    TreeLibrary,
-};
 use crate::interlock::{
     bands_identify, end_shape, interlock_classes, interlocking_system, published_ends, EndShape,
     FaceRefusal, FaceTriangle, InterlockClasses, PublishedEnd,
 };
-use crate::ldraw::header_of;
-use crate::library::Library;
 use crate::measured_curve::{measure_curve, CurveMeasurement};
 use crate::measured_piece::{
     build_measured_curve, measured_curve_faces, MeasuredOutcome, MeasuredReason,
@@ -27,6 +21,12 @@ use crate::track_gate::{outward_heads, HeadBand};
 use crate::track_paths::{FittedPath, Segment};
 use crate::track_piece::{build_track_piece, mirror_segment, BuiltPiece, Derivation, PieceKind};
 use crate::vehicle::{surfaces_from_json, wheelset_rides};
+use brick_ldraw::exact_tree::{
+    flat_polygons_of, rational_to_f64, ExactMatrix, FlatPolygon, PlacementTree, PlanPoint,
+    TreeLibrary,
+};
+use brick_ldraw::ldraw::header_of;
+use brick_ldraw::library::Library;
 use brick_math::exact::ExactRational;
 use brick_math::zeta16::{conjugate, encode, normalize_heading};
 
