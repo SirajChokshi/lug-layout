@@ -1,6 +1,6 @@
 import type { LduRect, TableTop } from "@brr/domain";
 import type { PlanSheet, SheetPlacement } from "../plan/plan-sheet.ts";
-import { drawableRings, ringsBounds } from "./plan-drawing.ts";
+import { drawableRings, noteBounds, rectsMeet, ringsBounds } from "./plan-drawing.ts";
 
 export type SheetArea =
   | { readonly kind: "room" }
@@ -87,14 +87,22 @@ function onTable(
   return sheet.placements.filter((placement) => standsOn(placement, table, tables));
 }
 
+function notesReaching(sheet: PlanSheet, crop: LduRect | null): PlanSheet["notes"] {
+  return crop === null
+    ? sheet.notes
+    : sheet.notes.filter((note) => rectsMeet(crop, noteBounds(note)));
+}
+
 function tableView(sheet: PlanSheet, table: TableTop, tables: ReadonlyArray<TableTop>): AreaView {
   const placements = onTable(sheet, table, tables);
   const placed = placementsBox(placements);
   const numbers = new Set(placements.map((placement) => placement.number));
+  const crop = union([table.surface, ...(placed ? [placed] : [])]);
   return {
     sheet: {
       ...sheet,
       placements,
+      notes: notesReaching(sheet, crop),
       verdict: {
         ...sheet.verdict,
         problems: sheet.verdict.problems.filter((problem) =>
@@ -102,7 +110,7 @@ function tableView(sheet: PlanSheet, table: TableTop, tables: ReadonlyArray<Tabl
         ),
       },
     },
-    crop: union([table.surface, ...(placed ? [placed] : [])]),
+    crop,
     table,
   };
 }
@@ -110,7 +118,7 @@ function tableView(sheet: PlanSheet, table: TableTop, tables: ReadonlyArray<Tabl
 function tablesView(sheet: PlanSheet): AreaView {
   const placed = placementsBox(sheet.placements);
   const crop = union([...sheet.tables.map((table) => table.surface), ...(placed ? [placed] : [])]);
-  return { sheet, crop, table: null };
+  return { sheet: { ...sheet, notes: notesReaching(sheet, crop) }, crop, table: null };
 }
 
 export function areaViews(sheet: PlanSheet, area: SheetArea): ReadonlyArray<AreaView> {

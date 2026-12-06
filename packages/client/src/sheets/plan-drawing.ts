@@ -6,6 +6,7 @@ import type { PlanSheet, SheetNote, SheetPlacement } from "../plan/plan-sheet.ts
 import { SHEET_TYPEFACE } from "../tokens.ts";
 import { DrawBounds } from "./draw-bounds.ts";
 import {
+  IDENTITY,
   boxIntersection,
   boxesOverlap,
   group,
@@ -260,6 +261,25 @@ function rectInside(outer: LduRect, inner: LduRect): boolean {
   );
 }
 
+export function rectsMeet(a: LduRect, b: LduRect): boolean {
+  return a.minX <= b.maxX && b.minX <= a.maxX && a.minZ <= b.maxZ && b.minZ <= a.maxZ;
+}
+
+export function noteBounds(note: SheetNote): LduRect {
+  switch (note.kind) {
+    case "zone":
+      return ringsBounds([note.outline]);
+    case "text":
+      return ringsBounds([[[note.x, note.z]]]);
+    case "ruler":
+      return ringsBounds([[note.from, note.to]]);
+    default: {
+      const unhandled: never = note;
+      throw new Error(`unhandled sheet note ${String(unhandled)}`);
+    }
+  }
+}
+
 interface Framing {
   readonly bounds: LduRect;
   readonly crop: LduRect | null;
@@ -299,8 +319,16 @@ class DrawingFrame {
     return isFiniteRect(rect) && (this.crop === null || rectInside(this.crop, rect));
   }
 
+  reaches(rect: LduRect): boolean {
+    return isFiniteRect(rect) && (this.crop === null || rectsMeet(this.crop, rect));
+  }
+
   get localClip(): Box | null {
     return this.crop === null ? null : this.localBox(this.crop);
+  }
+
+  get clip(): Box | null {
+    return this.crop === null ? null : this.box(this.crop);
   }
 
   get extent(): Box {
@@ -674,11 +702,15 @@ export class PlanDrawing implements IPlanDrawing {
     const shapes: DrawItem[] = [];
     const texts: DrawItem[] = [];
     for (const note of notes) {
+      const bounds = noteBounds(note);
+      if (!frame.reaches(bounds)) continue;
+      const labelled = frame.shows(bounds);
       switch (note.kind) {
         case "zone": {
           shapes.push(
             path("note zone", notePaint(note.color, true), frame.localRings([note.outline])),
           );
+          if (!labelled) break;
           const [x, z] = outlineMiddle(note.outline);
           const name = note.owner === null ? note.name : `${note.name} · ${note.owner}`;
           texts.push({
@@ -713,6 +745,7 @@ export class PlanDrawing implements IPlanDrawing {
             from,
             to,
           });
+          if (!labelled) break;
           texts.push({
             kind: "text",
             role: "note ruler-length",
@@ -732,7 +765,12 @@ export class PlanDrawing implements IPlanDrawing {
         }
       }
     }
-    return [group("note-shapes", shapes, frame.lduTransform), ...texts];
+    return [
+      ...(shapes.length > 0
+        ? [group("note-shapes", shapes, frame.lduTransform, frame.localClip)]
+        : []),
+      ...(texts.length > 0 ? [group("note-texts", texts, IDENTITY, frame.clip)] : []),
+    ];
   }
 
   private dimensionItems(
