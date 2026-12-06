@@ -46,6 +46,17 @@ function overlap(a: WorldBox, b: WorldBox): boolean {
   return a.minX < b.maxX && b.minX < a.maxX && a.minZ < b.maxZ && b.minZ < a.maxZ;
 }
 
+function overlappingPairs(boxes: ReadonlyArray<WorldBox>): Array<readonly [number, number]> {
+  const pairs: Array<readonly [number, number]> = [];
+  boxes.forEach((a, i) => {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const b = boxes[j];
+      if (b && overlap(a, b)) pairs.push([i, j]);
+    }
+  });
+  return pairs;
+}
+
 function contains(outer: LduRect, inner: WorldBox): boolean {
   return (
     inner.minX >= outer.minX &&
@@ -117,9 +128,7 @@ describe("dragging a fill", () => {
               expect(step).toBeGreaterThanOrEqual(extent);
               expect(step - gridLdu).toBeLessThan(extent);
             }
-            boxes.forEach((a, i) =>
-              boxes.slice(i + 1).forEach((b) => expect(overlap(a, b)).toBe(false)),
-            );
+            expect(overlappingPairs(boxes)).toEqual([]);
           }
         }
       }
@@ -225,12 +234,10 @@ describe("filling tables", () => {
           const boxes = boxesAt(fill, footprint, rot);
 
           expect(fill.laid).toBe(fill.wanted);
-          for (const placed of boxes) {
-            expect(tables.some((table) => contains(table, placed))).toBe(true);
-          }
-          boxes.forEach((a, i) =>
-            boxes.slice(i + 1).forEach((b) => expect(overlap(a, b)).toBe(false)),
-          );
+          expect(
+            boxes.filter((placed) => !tables.some((table) => contains(table, placed))),
+          ).toEqual([]);
+          expect(overlappingPairs(boxes)).toEqual([]);
         }
       }
       expect(overflowing.filter((tried) => !tried.overLimit || tried.requests.length > 0)).toEqual(
