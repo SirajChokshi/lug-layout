@@ -57,6 +57,7 @@ export interface SmartFit {
   readonly outline: Float64Array;
   readonly centreX: number;
   readonly centreZ: number;
+  readonly onOneTable: boolean;
 }
 
 export interface SmartParts {
@@ -195,6 +196,22 @@ function flipped(pose: Pose16): Pose16 {
 function angleBetween(a: number, b: number): number {
   const d = a - b;
   return Math.abs(Math.atan2(Math.sin(d), Math.cos(d)));
+}
+
+interface ScoredFit {
+  readonly fit: SmartFit;
+  readonly distance: number;
+  readonly cost: number;
+}
+
+function tableRanks(scored: ReadonlyArray<ScoredFit>): (entry: ScoredFit) => number {
+  let bestStraddling: ScoredFit | null = null;
+  for (const entry of scored) {
+    if (entry.fit.onOneTable) continue;
+    if (bestStraddling === null || entry.cost < bestStraddling.cost) bestStraddling = entry;
+  }
+  const reach = bestStraddling?.distance ?? Number.POSITIVE_INFINITY;
+  return ({ fit, distance }) => (fit.onOneTable && distance <= reach ? 0 : 1);
 }
 
 function throughOf(
@@ -670,16 +687,18 @@ export class SmartRun {
       near = crossing ? this.parts.crossingsNear(blocked) : this.parts.turnoutsNear(blocked);
       this.fitsNear.set(nearKey, near);
     }
-    const scored = near.map((fit) => {
+    const scored = near.map((fit): ScoredFit => {
       this.project(stroke, fit.centreX, fit.centreZ, window);
       const tangent = this.projection[PROJECTED_TANGENT] ?? Number.NaN;
       const distance = this.projection[PROJECTED_DISTANCE] ?? Number.POSITIVE_INFINITY;
       const local = fit.piece.connectors[fit.carries[1]];
       const outward = (fit.placement.heading + (local?.heading ?? 0)) * HEADING_RADIANS;
-      return { fit, cost: distance + this.headingWeightLdu * headingError(kind, outward, tangent) };
+      const cost = distance + this.headingWeightLdu * headingError(kind, outward, tangent);
+      return { fit, distance, cost };
     });
+    const tableRank = tableRanks(scored);
     return scored
-      .toSorted((a, b) => a.cost - b.cost)
+      .toSorted((a, b) => tableRank(a) - tableRank(b) || a.cost - b.cost)
       .slice(0, FITS_TRIED)
       .map(({ fit }) => fit);
   }

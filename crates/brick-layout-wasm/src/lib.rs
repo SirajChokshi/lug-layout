@@ -7,9 +7,9 @@ use brick_layout::Region;
 use state::{lattice_pose, part_key, Aim, State};
 
 pub use state::{
-    BAD_ID, CANDIDATE_WORDS, CONNECTOR_WORDS, FORMAT_MISMATCH, LOADED, NOT_PLACED, NO_ANCHOR,
-    NO_SUCH_PLUGIN, NO_TARGET, PLACED, PROTOCOL, REFUSED, REGISTRY_BROKEN, UNKNOWN_KIND,
-    UNKNOWN_LATTICE, UNKNOWN_PLUGIN,
+    BAD_ID, CANDIDATE_WORDS, CLEAR, CONNECTOR_WORDS, CROSSES, FORMAT_MISMATCH, LOADED, NOT_LOADED,
+    NOT_PLACED, NO_ANCHOR, NO_SUCH_PLUGIN, NO_TARGET, PLACED, PROTOCOL, REFUSED, REGISTRY_BROKEN,
+    UNKNOWN_KIND, UNKNOWN_LATTICE, UNKNOWN_PLUGIN,
 };
 
 thread_local! {
@@ -33,6 +33,12 @@ pub extern "C" fn brr_layout_words(length: usize) -> usize {
 #[no_mangle]
 pub extern "C" fn brr_layout_text(length: usize) -> usize {
     STATE.with_borrow_mut(|state| state.text(length))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_floats(length: usize) -> usize {
+    STATE.with_borrow_mut(|state| state.floats(length))
 }
 
 #[allow(unsafe_code)]
@@ -302,4 +308,27 @@ pub extern "C" fn brr_layout_snap(
 #[no_mangle]
 pub extern "C" fn brr_layout_candidates() -> usize {
     STATE.with_borrow_mut(State::candidates)
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_solids_reset(primitives: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.solids_reset(primitives))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_part_solid(
+    part: u32,
+    triangles: usize,
+    body_triangles: usize,
+    studs: usize,
+) -> i32 {
+    STATE.with_borrow_mut(|state| state.part_solid(part, triangles, body_triangles, studs))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_solids_cross(a: u32, b: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.solids_cross(a, b))
 }

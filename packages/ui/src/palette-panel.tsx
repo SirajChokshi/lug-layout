@@ -15,6 +15,8 @@ import {
   PALETTE_TABS,
   TRACK_BLUEPRINT_GROUP,
   TRACK_PIECE_GROUP,
+  catalogItemOf,
+  catalogView,
   colorDisplayName,
   itemCaption,
   type CatalogItemView,
@@ -739,12 +741,19 @@ function usePaletteMemory(memory: IPaletteMemory) {
 
 function RecentStrip({
   recents,
+  held,
   onForget,
   editor,
   snapshot,
   drag,
-}: PaletteProps & { readonly recents: ReadonlyArray<string>; readonly onForget: () => void }) {
-  const items = recents.flatMap((id) => snapshot.catalog.find((item) => item.id === id) ?? []);
+}: PaletteProps & {
+  readonly recents: ReadonlyArray<string>;
+  readonly held: string | null;
+  readonly onForget: () => void;
+}) {
+  const items = recents.flatMap(
+    (id) => catalogView(snapshot.catalog, id, snapshot.activeItem) ?? [],
+  );
   if (items.length === 0) return null;
   return (
     <div className="palette-recents" aria-label="Recently placed">
@@ -755,7 +764,7 @@ function RecentStrip({
           type="button"
           className="palette-recent"
           data-recent={item.id}
-          aria-pressed={snapshot.activeItem === item.id}
+          aria-pressed={held === catalogItemOf(item)}
           title={item.label}
           onClick={() => choosePaletteItem(editor, snapshot, item)}
           {...paletteDragProps(drag, item)}
@@ -813,6 +822,11 @@ export const PalettePanel = memo(function PalettePanel({
     [remembered.favorites, memory],
   );
   const listing = searching || tab === "favorites";
+  const heldView =
+    snapshot.activeItem === null
+      ? undefined
+      : snapshot.catalog.find((item) => item.id === snapshot.activeItem);
+  const held = heldView === undefined ? null : catalogItemOf(heldView);
   const shownHighlight = Math.min(highlight, Math.max(hits.length - 1, 0));
 
   const showFromTop = (): void => {
@@ -915,6 +929,7 @@ export const PalettePanel = memo(function PalettePanel({
             <RecentStrip
               {...props}
               recents={remembered.recents}
+              held={held}
               onForget={() => memory.forgetRecents()}
             />
           </div>
@@ -980,6 +995,7 @@ export const PalettePanel = memo(function PalettePanel({
               <LibraryPartResults
                 library={library}
                 placer={libraryPlacer}
+                held={held}
                 preferredColor={color}
                 readOnly={snapshot.readOnly}
               />
