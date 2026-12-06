@@ -550,6 +550,7 @@ export class PlacementSearch implements IPlacementSearch {
   private leader: Placed | null = null;
   private readonly restingPlaced: Array<Placed | undefined> = [];
   private strandCandidates = new Int32Array(INITIAL_STRAND_CANDIDATES);
+  private readonly strandPartners = new Set<number>();
 
   private readonly ahead: OwnerOrder = (owner, than) => {
     const placed = this.placedAt(owner);
@@ -1280,7 +1281,8 @@ export class PlacementSearch implements IPlacementSearch {
   }
 
   private partnersOf(removed: ReadonlyArray<readonly [number, Placed]>): ReadonlySet<number> {
-    const partners = new Set<number>();
+    const partners = this.strandPartners;
+    partners.clear();
     for (const [, placed] of removed) {
       this.solver.partMates(placed.model, placed.pose, this.report);
       for (let k = 0; k < this.report.count; k++) {
