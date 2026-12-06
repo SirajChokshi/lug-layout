@@ -149,6 +149,7 @@ import {
   type CommandId,
 } from "../commands/editor-commands.ts";
 import { toolHints } from "../commands/tool-hints.ts";
+import { HOTBAR_SLOTS } from "../commands/hotbar.ts";
 import { modelImportText, modelImportWarns, replaceOfferText } from "./notices.ts";
 import { DEFAULT_NOTE_STYLE } from "../notes/note-edit-session.ts";
 import type {
@@ -1964,6 +1965,7 @@ async function saveShiftedPivot(gear: IRunningGear, model: string): Promise<stri
   return gear.snapshot().error;
 }
 
+const AWAY_FROM_THE_RAILS_LDU = 400;
 const SWITCH_IN_OVAL_X = 0;
 const HOLD_TICKS = 60 * 60;
 const LEAVING_DIRECTION = 1;
@@ -2046,7 +2048,7 @@ it("names the train that holds another at a switch: the held train's readout and
   });
 }, 240_000);
 
-it("runs every train on the rails, imported ones included, from exactly where each stands on its saved running gear, two cars of one file as one coupled consist, each standing still until its throttle opens and then setting off forward at 10 studs/s, and stands them back there when Play stops", async () => {
+it("runs every train on the rails, imported ones included, from exactly where each stands on its saved running gear, two cars of one file as one coupled consist, each standing still until its throttle opens and then setting off forward at 10 studs/s, takes the throttle to whichever train is clicked on the table, and stands them back there when Play stops", async () => {
   const sim = new InThreadSim();
   const overrides = new MemoryOverrideStore();
   const { editor, backend, container, catalog } = await startEditor(
@@ -2116,6 +2118,12 @@ it("runs every train on the rails, imported ones included, from exactly where ea
   const runningAt = play
     .snapshot()
     .trains.map((train) => ({ speed: train.speedLduPerS, direction: train.direction }));
+  const caboose = play.snapshot().trains[1];
+  if (!caboose) throw new Error("the caboose isn't running");
+  backend.aim(caboose.xLdu, caboose.zLdu);
+  const clickedTrain = [play.click(0, 0), play.snapshot().driven];
+  backend.aim(caboose.xLdu + AWAY_FROM_THE_RAILS_LDU, caboose.zLdu + AWAY_FROM_THE_RAILS_LDU);
+  const clickedGround = [play.click(0, 0), play.snapshot().driven];
   play.stop();
 
   expect(saveError).toBeNull();
@@ -2139,6 +2147,10 @@ it("runs every train on the rails, imported ones included, from exactly where ea
   ).toBe(true);
   const forwardAtTenStuds = { speed: TRAIN_SPEED_LDU_PER_S, direction: 1 };
   expect(runningAt).toEqual([forwardAtTenStuds, forwardAtTenStuds, forwardAtTenStuds]);
+  expect({ clickedTrain, clickedGround }).toEqual({
+    clickedTrain: [true, 1],
+    clickedGround: [false, 1],
+  });
   expect(sameStanding(standingPoses(backend), parked)).toBe(true);
 }, 240_000);
 
@@ -6134,6 +6146,61 @@ it("joins road plates to a user's street of a road plate, a grass baseplate and 
   });
 }, 120_000);
 
+it("reads a user's own street's road counts in precise mode, where no road snap is kept, and changes them when the held street moves from past the table's edge to beside its own placed copy", async () => {
+  const { editor, backend, frame } = await startImportingEditor();
+  const street = await importUserFile(
+    editor,
+    "my-street.ldr",
+    userRoadFile("my-street.ldr", ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat"]),
+  );
+  await placer(editor, backend)(street, 320, 320);
+  editor.setPlacementMode("precise");
+  const readoutAt = async (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    const pose = (await settledHover(editor, frame))?.placement?.pose;
+    const snap = editor.snapshot().snap;
+    return {
+      pose: pose ? [pose.x, pose.z] : null,
+      readout: snap && {
+        state: snap.state,
+        metCells: snap.metCells,
+        joinedCells: snap.joinedCells,
+        joinedRoadCells: snap.joinedRoadCells,
+        mismatchedCells: snap.mismatchedCells,
+        overlappingCells: snap.overlappingCells,
+      },
+    };
+  };
+  const away = await readoutAt(4160, 4160);
+  const beside = await readoutAt(320, 960);
+
+  expect({ away, beside }).toEqual({
+    away: {
+      pose: [4160, 4160],
+      readout: {
+        state: "free",
+        metCells: 0,
+        joinedCells: 0,
+        joinedRoadCells: 0,
+        mismatchedCells: 0,
+        overlappingCells: 0,
+      },
+    },
+    beside: {
+      pose: [320, 960],
+      readout: {
+        state: "free",
+        metCells: 32,
+        joinedCells: 32,
+        joinedRoadCells: 20,
+        mismatchedCells: 0,
+        overlappingCells: 0,
+      },
+    },
+  });
+}, 120_000);
+
 const USERS_SIDEWALK = [
   "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
   ...[-280, -200, -120, -40, 40, 120, 200, 280].map(
@@ -6497,9 +6564,7 @@ it.each([
 
     const filling = await withBaseplate();
     await chosen(filling.editor, held);
-    filling.editor.cycleFillGrid();
-    filling.editor.cycleFillGrid();
-    dragFill(filling.editor, filling.backend, [160, 160], [480, 480]);
+    dragFill(filling.editor, filling.backend, [320, 320], [340, 340]);
 
     const moving = await withBaseplate();
     await placer(moving.editor, moving.backend)(held, 1600, 320);
@@ -8572,6 +8637,7 @@ class FailingStudCheckImporter implements IModelImporter {
     onPlaced?.({
       ...shape,
       sections: report.sections,
+      fileInstanceCount: report.instanceCount,
       refusedConnectorRecords: report.refusedConnectorRecords,
       bake: placement,
     });
@@ -8970,6 +9036,7 @@ function placementOf(result: ImportResult): PlacedImport {
   return {
     ...shape,
     sections: report.sections,
+    fileInstanceCount: report.instanceCount,
     refusedConnectorRecords: report.refusedConnectorRecords,
     bake: placement,
   };
@@ -9071,7 +9138,7 @@ it("warns that a builder's own pin can't be copied to seat in their own post's h
   const letGo = editor.snapshot().frameRefusal;
 
   const warning = expect.stringMatching(
-    /^my-pin\.ldr can't seat where its connectors meet that partner: .*the import worker crashed/u,
+    /^2780 Technic Pin with Friction and Slots, Black can't seat where its connectors meet that partner: .*the import worker crashed/u,
   );
   expect({ letGoBeforeItFailed, overTheHole, offTheHole, backOverTheHole, letGo }).toEqual({
     letGoBeforeItFailed: null,
@@ -10756,6 +10823,159 @@ async function myModuleOverFourPlates() {
 
 type ModuleTable = Awaited<ReturnType<typeof myModuleOverFourPlates>>;
 
+it("my own module on its own baseplate replaces the 4 plates it would sit in alike when placed from the library, pasted or dragged there: one pose, the same plates, one undo step each, and undoing the drag leaves only my module selected", async () => {
+  const { editor, backend, frame, module, place } = await myModuleOverFourPlates();
+  await place(module, MODULE_AWAY_X, 0);
+  const table = posesOf(editor);
+  const landed = [`${module} 0,0 y0`, `${module} ${MODULE_AWAY_X},0 y0`].toSorted();
+  const outcome = (offered: PlacementHover | null | undefined) => {
+    const result = {
+      offered: offered ? { pose: offered.pose, lifts: offered.lifts.length } : null,
+      poses: posesOf(editor),
+      undoDepth: editor.snapshot().history.undoDepth,
+    };
+    editor.undo(0);
+    return { ...result, undone: posesOf(editor) };
+  };
+  const heldAt = async (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    editor.selectDragMove(0, 0);
+    const gesture = await settledGesture(editor, frame);
+    return gesture?.kind === "move" || gesture?.kind === "paste" ? gesture.placement : null;
+  };
+  const depth = editor.snapshot().history.undoDepth;
+
+  await chosen(editor, module);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  const pickOffer = (await settledHover(editor, frame))?.placement;
+  editor.click(0, 0, 0);
+  const picked = outcome(pickOffer);
+  selectAt(editor, backend, MODULE_AWAY_X, 0);
+  editor.copySelection();
+  editor.pasteClipboard();
+  const pasteOffer = await heldAt(0, 0);
+  editor.click(0, 0, 0);
+  const pasted = outcome(pasteOffer);
+  selectAt(editor, backend, MODULE_AWAY_X, 0);
+  backend.aim(MODULE_AWAY_X, 0);
+  editor.selectDragStart(0, 0, false);
+  const dragOffer = await heldAt(0, 0);
+  editor.selectDragEnd(0, 0, 0);
+  const dragged = outcome(dragOffer);
+  const selectedAfterUndo = editor.snapshot().selection?.members.map((member) => member.item);
+
+  const replaced = {
+    offered: { pose: { x: 0, z: 0, yPlates: 0, rot: 0 }, lifts: 4 },
+    poses: landed,
+    undoDepth: depth + 1,
+    undone: table,
+  };
+  expect({ picked, pasted }).toEqual({ picked: replaced, pasted: replaced });
+  expect(dragged).toEqual({ ...replaced, poses: [`${module} 0,0 y0`] });
+  expect(selectedAfterUndo).toEqual([module]);
+}, 120_000);
+
+function constructionsDuring(run: () => void): Readonly<Record<"Set" | "Map", number>> {
+  const counts = { Set: 0, Map: 0 };
+  const originals = { Set, Map };
+  for (const name of ["Set", "Map"] as const) {
+    const counting = new Proxy(originals[name], {
+      construct(target, args, newTarget) {
+        counts[name]++;
+        return Reflect.construct(target, args, newTarget);
+      },
+    });
+    Object.defineProperty(globalThis, name, {
+      value: counting,
+      writable: true,
+      configurable: true,
+    });
+  }
+  try {
+    run();
+  } finally {
+    for (const name of ["Set", "Map"] as const) {
+      Object.defineProperty(globalThis, name, {
+        value: originals[name],
+        writable: true,
+        configurable: true,
+      });
+    }
+  }
+  return counts;
+}
+
+it("dragging my own module across a field of plates, every move lifting the plates under it, builds no Set or Map once the drag is under way", async () => {
+  const { editor, backend, frame, module, place } = await myModuleOverFourPlates();
+  await place(module, MODULE_AWAY_X, 0);
+  selectAt(editor, backend, MODULE_AWAY_X, 0);
+  backend.aim(MODULE_AWAY_X, 0);
+  editor.selectDragStart(0, 0, false);
+  const studsAcross = [0, 1, 2, 3, 2, 1];
+  const move = (step: number) => {
+    backend.aim((studsAcross[step % studsAcross.length] ?? 0) * STUD_LDU, (step % 3) * STUD_LDU);
+    editor.selectDragMove(0, 0);
+  };
+  for (let step = 0; step < WARM_DRAG_MOVES; step++) {
+    move(step);
+    await frame();
+  }
+  const built = constructionsDuring(() => {
+    for (let step = 0; step < COUNTED_DRAG_MOVES; step++) move(WARM_DRAG_MOVES + step);
+  });
+  const gesture = editor.snapshot().gesture;
+  editor.cancelGesture();
+
+  expect({
+    built,
+    lifts: gesture?.kind === "move" ? gesture.placement?.lifts.length : null,
+  }).toEqual({ built: { Set: 0, Map: 0 }, lifts: 4 });
+}, 120_000);
+
+it("a drag of my own module across a field of plates, its plates lifted, publishes nothing new on moves that keep it on the same stud", async () => {
+  const { editor, backend, frame, module, place } = await myModuleOverFourPlates();
+  await place(module, MODULE_AWAY_X, 0);
+  selectAt(editor, backend, MODULE_AWAY_X, 0);
+  backend.aim(MODULE_AWAY_X, 0);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(0, 0);
+  editor.selectDragMove(0, 0);
+  await settledGesture(editor, frame);
+  const shown = editor.snapshot();
+  for (const [x, z] of SAME_STUD_JITTER_LDU) {
+    backend.aim(x, z);
+    editor.selectDragMove(0, 0);
+  }
+  const kept = editor.snapshot();
+  const gesture = kept.gesture;
+  const held = gesture?.kind === "move" ? gesture.placement : null;
+  editor.cancelGesture();
+
+  expect({
+    sameSnapshot: kept === shown,
+    pose: held?.pose,
+    lifts: held?.lifts.length,
+  }).toEqual({ sameSnapshot: true, pose: { x: 0, z: 0, yPlates: 0, rot: 0 }, lifts: 4 });
+}, 120_000);
+
+const SAME_STUD_JITTER_LDU: ReadonlyArray<readonly [number, number]> = [
+  [3, 6],
+  [6, 3],
+  [3, 0],
+  [0, -3],
+  [-3, -6],
+  [-6, -3],
+  [-3, 0],
+  [0, 3],
+];
+
+const WARM_DRAG_MOVES = 30;
+const COUNTED_DRAG_MOVES = 30;
+
+const MODULE_AWAY_X = 2560;
+
 it("my own module on its own baseplate, an .ldr of official parts, lifts the 4 bare plates it would sit in as one undo step, and a plate held over it is refused", async () => {
   const { editor, module, place, hintAtCentre } = await myModuleOverFourPlates();
   const table = posesOf(editor);
@@ -10855,6 +11075,32 @@ it.each([
   },
   120_000,
 );
+
+it("my own module dragged onto the plates while a brick stands only on one of them, outside the module's footprint, is refused naming the brick the lift would strand, as placing it there is", async () => {
+  const { editor, backend, frame, module, place } = await myModuleOverFourPlates();
+  await place(HELD_BRICK, 480, 320);
+  await place(module, MODULE_AWAY_X, 0);
+  const before = layoutState(editor);
+  selectAt(editor, backend, MODULE_AWAY_X, 0);
+  backend.aim(MODULE_AWAY_X, 0);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.selectDragMove(0, 0);
+  const gesture = await settledGesture(editor, frame);
+  const held = gesture?.kind === "move" ? gesture.refusal : null;
+  editor.selectDragEnd(0, 0, 0);
+
+  expect({
+    held,
+    refusal: editor.snapshot().lastRefusal?.reason,
+    after: layoutState(editor),
+  }).toEqual({
+    held: `${PLATE_REFUSAL} · lift strands Brick 2 x 4 in brick-2x4`,
+    refusal: expect.stringContaining(`${PLATE_REFUSAL} · lift strands Brick 2 x 4 in brick-2x4`),
+    after: before,
+  });
+}, 120_000);
 
 it.each([
   {
@@ -14692,6 +14938,67 @@ describe("selection groups with laid track", () => {
     });
   }, 120_000);
 
+  it("says after an R with nothing held or an arrow-key nudge how many joins with unselected track it opened for a user's own track model, keeps the edit and undoes it, and says nothing when an edit opens none", async () => {
+    const { editor, backend } = await startImportingEditor();
+    const file = await importUserFile(
+      editor,
+      "my-9v-run.ldr",
+      userRoadFile("my-9v-run.ldr", [
+        "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+        "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      ]),
+    );
+    await placer(editor, backend)(file, 0, 0);
+    trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [3 * ONE_STRAIGHT_LDU, 0]);
+    trackDrawer(editor, backend)([-ONE_STRAIGHT_LDU, 0], [-3 * ONE_STRAIGHT_LDU, 0]);
+    editor.chooseItem(null);
+    const laid = groupOutcome(editor);
+    const shown = () => toolHints(editor.snapshot()).detail;
+    const counts = () => {
+      const { joins, openEnds, poses } = groupOutcome(editor);
+      return { joins, openEnds, poses };
+    };
+
+    expect(selectAt(editor, backend, 0, 0)?.item).toBe(file);
+    editor.rotate(0, 1);
+    const turned = { hint: shown(), ...counts() };
+    editor.undo(0);
+    const turnUndone = counts();
+
+    boxSelect(
+      editor,
+      backend,
+      [-ONE_STRAIGHT_LDU - STUD, -5 * STUD],
+      [3 * ONE_STRAIGHT_LDU + STUD, 5 * STUD],
+    );
+    const selected = selectedItems(editor);
+    editor.moveSelectionBy(STUD, 0, 0);
+    const nudged = { hint: shown(), ...counts() };
+    editor.moveSelectionBy(STUD, 0, 0);
+    const nudgedAgain = shown();
+    editor.undo(0);
+    editor.undo(0);
+    const nudgeUndone = { hint: shown(), ...counts() };
+
+    expect(turned).toMatchObject({
+      hint: "90° · opens 2 joins",
+      joins: (laid.joins ?? 0) - 2,
+      openEnds: (laid.openEnds ?? 0) + 4,
+    });
+    expect(selected).toEqual([file, STRAIGHT_PIECE, STRAIGHT_PIECE].toSorted());
+    expect(nudged).toMatchObject({
+      hint: "opens 1 join",
+      joins: (laid.joins ?? 0) - 1,
+      openEnds: (laid.openEnds ?? 0) + 2,
+    });
+    expect(nudgedAgain).toBeNull();
+    const restored = { joins: laid.joins, openEnds: laid.openEnds, poses: laid.poses };
+    expect({ turnUndone, nudgeUndone }).toEqual({
+      turnUndone: restored,
+      nudgeUndone: { hint: null, ...restored },
+    });
+  }, 120_000);
+
   it("drags a lone laid piece along its line until it joins the open end exactly, nudges it off that join and back by undo, and pastes a copy of it on the cursor in one undo step", async () => {
     const { editor, backend } = await startEditor([]);
     editor.chooseItem(TRACK_ITEM_ID);
@@ -16067,7 +16374,7 @@ function placedPoses(editor: IEditor, refId: number) {
     .toSorted((a, b) => a[1] - b[1] || a[0] - b[0]);
 }
 
-it("fills a dragged row with a user's model at its own size rounded up to the 8-, 16- or 32-stud grid, each tile resting where a click there would put it", async () => {
+it("fills a dragged row with a user's model at its own size, or rounded up to the 8-, 16- or 32-stud grid, from the pose a click at the press would take, each tile resting where a click there would put it", async () => {
   const userModel = "brick-2x4";
   const { editor, backend, catalog } = await startEditor([], new BundleDirectoryFetcher(), [
     userModel,
@@ -16077,7 +16384,7 @@ it("fills a dragged row with a user's model at its own size rounded up to the 8-
   const refId = catalog.itemRefId(brick) ?? -1;
   await chosen(editor, brick);
   const steps: number[][] = [];
-  for (const _ of [8, 16, 32]) {
+  for (const _ of ["own size", 8, 16, 32]) {
     dragFill(editor, backend, [0, 0], [1300, 10]);
     const xs = placedPoses(editor, refId).map(([x]) => x);
     steps.push(xs.slice(1).map((x, i) => x - (xs[i] ?? 0)));
@@ -16093,7 +16400,13 @@ it("fills a dragged row with a user's model at its own size rounded up to the 8-
   editor.click(0, 0, 0);
   dragFill(editor, backend, [0, 0], [1300, 10]);
 
-  expect(steps).toEqual([Array(8).fill(160), Array(4).fill(320), Array(2).fill(640)]);
+  expect(steps).toEqual([
+    Array(16).fill(80),
+    Array(8).fill(160),
+    Array(4).fill(320),
+    Array(2).fill(640),
+  ]);
+  expect(row[0]).toEqual([0, 0, 0]);
   expect(placedPoses(editor, refId).filter(([, , y]) => y > 0)).toEqual([[under[0], under[1], 3]]);
   expect(editor.snapshot().lastFill).toEqual({
     item: brick,
@@ -16104,6 +16417,210 @@ it("fills a dragged row with a user's model at its own size rounded up to the 8-
   });
 }, 120_000);
 
+it("a fill begun where the ghost sits flush beside a field of a user's own baseplates continues it flush, and a fill pressed on one of its plates continues their lattice, counting the plates already there and placing only the new ones", async () => {
+  const userModel = "baseplate-3811";
+  const { editor, backend, catalog, frame } = await startEditor([], new BundleDirectoryFetcher(), [
+    userModel,
+  ]);
+  const plate = `omr:${userModel}`;
+  await loadCatalogItem(catalog, plate);
+  const refId = catalog.itemRefId(plate) ?? -1;
+  await chosen(editor, plate);
+  dragFill(editor, backend, [0, 0], [900, 900]);
+  const field = placedPoses(editor, refId);
+  backend.aim(1280, 0);
+  editor.pointerMove(0, 0);
+  const beside = (await settledHover(editor, frame))?.placement?.pose ?? null;
+  dragFill(editor, backend, [1280, 0], [1280, 900]);
+  const continued = placedPoses(editor, refId);
+  dragFill(editor, backend, [130, 170], [2200, 900]);
+  const grown = { poses: placedPoses(editor, refId), lastFill: editor.snapshot().lastFill };
+
+  expect(field).toEqual([
+    [0, 0, 0],
+    [640, 0, 0],
+    [0, 640, 0],
+    [640, 640, 0],
+  ]);
+  expect(beside).toEqual({ x: 1280, z: 0, yPlates: 0, rot: 0 });
+  expect(continued).toEqual([
+    [0, 0, 0],
+    [640, 0, 0],
+    [1280, 0, 0],
+    [0, 640, 0],
+    [640, 640, 0],
+    [1280, 640, 0],
+  ]);
+  expect(grown).toEqual({
+    poses: [
+      [0, 0, 0],
+      [640, 0, 0],
+      [1280, 0, 0],
+      [1920, 0, 0],
+      [0, 640, 0],
+      [640, 640, 0],
+      [1280, 640, 0],
+      [1920, 640, 0],
+    ],
+    lastFill: { item: plate, placed: 2, refused: 0, alreadyThere: 6, reason: null },
+  });
+}, 120_000);
+
+it.each([
+  {
+    file: "my-patio.ldr",
+    parts: ["1 72 -40 0 0 1 0 0 0 1 0 0 0 1 3031.dat", "1 72 40 0 0 1 0 0 0 1 0 0 0 1 3031.dat"],
+    pitch: [160, 80],
+    centre: [160, 80],
+    offCentre: [30, 20],
+    pastTheField: [1080, 250],
+  },
+  {
+    file: "my-brick-pair.ldr",
+    parts: ["1 4 -40 0 0 1 0 0 0 1 0 0 0 1 3001.dat", "1 4 40 0 0 1 0 0 0 1 0 0 0 1 3001.dat"],
+    pitch: [160, 40],
+    centre: [160, 40],
+    offCentre: [30, 10],
+    pastTheField: [1080, 130],
+  },
+] as const)(
+  "a fill pressed on a laid tile of a user's own $file, at its centre or off it, and dragged past the field continues that tile's lattice at its own height, counting the field's tiles already there and stacking none on them",
+  async ({ file, parts, pitch, centre, offCentre, pastTheField }) => {
+    const { editor, backend, catalog } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        const loader = bound.get(PART_BUNDLE_LOADER);
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+        bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+      },
+    );
+    const tile = await importUserFile(editor, file, usersBricks(file, parts));
+    const refId = catalog.itemRefId(tile) ?? -1;
+    await chosen(editor, tile);
+    dragFill(editor, backend, [0, 0], [2 * pitch[0], 2 * pitch[1]]);
+    const field = placedPoses(editor, refId);
+    const fillAgain = (press: readonly [number, number]) => {
+      dragFill(editor, backend, press, pastTheField);
+      const poses = placedPoses(editor, refId);
+      const lastFill = editor.snapshot().lastFill;
+      editor.undo(0);
+      return {
+        placed: lastFill?.placed,
+        alreadyThere: lastFill?.alreadyThere,
+        refused: lastFill?.refused,
+        tiles: poses.length,
+        stackedOnTheField: poses.filter(([, , yPlates]) => yPlates !== 0).length,
+        offTheFieldLattice: poses.filter(([x, z]) => x % pitch[0] !== 0 || z % pitch[1] !== 0)
+          .length,
+        fieldAfterUndo: placedPoses(editor, refId).length,
+      };
+    };
+
+    expect({
+      field,
+      centre: fillAgain(centre),
+      offCentre: fillAgain(offCentre),
+    }).toEqual({
+      field: [0, 1, 2].flatMap((row) =>
+        [0, 1, 2].map((column) => [column * pitch[0], row * pitch[1], 0]),
+      ),
+      centre: {
+        placed: 17,
+        alreadyThere: 4,
+        refused: 0,
+        tiles: 26,
+        stackedOnTheField: 0,
+        offTheFieldLattice: 0,
+        fieldAfterUndo: 9,
+      },
+      offCentre: {
+        placed: 23,
+        alreadyThere: 9,
+        refused: 0,
+        tiles: 32,
+        stackedOnTheField: 0,
+        offTheFieldLattice: 0,
+        fieldAfterUndo: 9,
+      },
+    });
+  },
+  120_000,
+);
+
+it("a fill of a user's own 3811 held at 0° and pressed on the same plate laid at 90° starts where a click at the press would, not on the turned plate's lattice, as the turned plate isn't counted as already there", async () => {
+  const userModel = "baseplate-3811";
+  const { editor, backend, catalog, frame } = await startEditor([], new BundleDirectoryFetcher(), [
+    userModel,
+  ]);
+  const plate = `omr:${userModel}`;
+  await loadCatalogItem(catalog, plate);
+  const refId = catalog.itemRefId(plate) ?? -1;
+  editor.setPlacementMode("precise");
+  await chosen(editor, plate);
+  editor.rotate(0);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+  editor.rotate(0, -1);
+  const turns = { laid: editor.dump().placements.rot[0], held: editor.snapshot().ghostRot };
+  dragFill(editor, backend, [200, 100], [900, 100]);
+
+  expect({ turns, poses: placedPoses(editor, refId) }).toEqual({
+    turns: { laid: 1, held: 0 },
+    poses: [
+      [0, 0, 0],
+      [840, 100, 0],
+    ],
+  });
+}, 120_000);
+
+it("a fill of a user's brick pressed where a 45° camera's ray reaches the table under the same brick raised on a stack starts on the table where a click at the press would, not on the raised brick's lattice", async () => {
+  const userModel = "brick-2x4";
+  const { editor, backend, catalog, frame } = await startEditor([], new BundleDirectoryFetcher(), [
+    userModel,
+  ]);
+  const brick = `omr:${userModel}`;
+  await loadCatalogItem(catalog, brick);
+  const refId = catalog.itemRefId(brick) ?? -1;
+  editor.setPlacementMode("precise");
+  await chosen(editor, brick);
+  const clickAt = async (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    await settledHover(editor, frame);
+    editor.click(0, 0, 0);
+  };
+  await clickAt(0, -20);
+  await clickAt(0, -5);
+  const stacked = placedPoses(editor, refId);
+  const cameraAt45Degrees = 1;
+  const tableUnderTheOverhang = 10;
+  backend.aim(0, tableUnderTheOverhang, cameraAt45Degrees);
+  editor.pointerMove(0, 0);
+  editor.dragStart(0, 0);
+  backend.aim(300, tableUnderTheOverhang, cameraAt45Degrees);
+  editor.pointerMove(0, 0);
+  editor.dragMove(0, 0);
+  editor.dragEnd(0, 0, 0);
+  const filled = placedPoses(editor, refId).filter(
+    (pose) => !stacked.some((laid) => laid.join() === pose.join()),
+  );
+
+  expect({ stacked, filledRows: [...new Set(filled.map(([, z]) => z))] }).toEqual({
+    stacked: [
+      [0, -20, 0],
+      [0, 0, 3],
+    ],
+    filledRows: [20],
+  });
+  expect(filled.length).toBeGreaterThan(1);
+}, 120_000);
+
 it("skips and reports the tiles a click would refuse, counts the tiles already holding that plate as already there, places the rest, and one undo takes the whole fill back", async () => {
   const { editor, backend, catalog } = await startEditor([]);
   const refId = catalog.itemRefId(BASEPLATE) ?? -1;
@@ -16112,8 +16629,6 @@ it("skips and reports the tiles a click would refuse, counts the tiles already h
   expect((await place(BASEPLATE, 960, 320)).placements).toBe(1);
   expect((await place(BASEPLATE, 1640, 320)).placements).toBe(2);
   editor.setPlacementMode("assist");
-  editor.cycleFillGrid();
-  editor.cycleFillGrid();
   const seen = () => {
     const { placements, lastFill, history } = editor.snapshot();
     return {
@@ -16126,7 +16641,7 @@ it("skips and reports the tiles a click would refuse, counts the tiles already h
     };
   };
 
-  dragFill(editor, backend, [0, 0], [1900, 10]);
+  dragFill(editor, backend, [320, 320], [1900, 330]);
   const filled = seen();
   editor.undo(0);
   const undone = seen();
@@ -16174,7 +16689,7 @@ it("fills the active plan's tables with a user's model, inside the tables, and t
   };
   editor.undo(0);
 
-  expect(filled).toEqual({ placements: 40, inside: 40, issues: 0 });
+  expect(filled).toEqual({ placements: 320, inside: 320, issues: 0 });
   expect({ placements: editor.snapshot().placements, inside: plans.insideCount(planId) }).toEqual({
     placements: 0,
     inside: 0,
@@ -16188,10 +16703,8 @@ it.each([{ snapRoads: true }, { snapRoads: false }] as const)(
     await placer(editor, backend)(DUAL_CARRIAGEWAY, 320, -320);
     editor.setSnapRoads(snapRoads);
     await chosen(editor, ROAD_STRAIGHT);
-    editor.cycleFillGrid();
-    editor.cycleFillGrid();
 
-    dragFill(editor, backend, [0, 0], [1900, 1900]);
+    dragFill(editor, backend, [320, 320], [1620, 1620]);
     const { lastFill, roads, placements } = editor.snapshot();
 
     expect({
@@ -16272,7 +16785,7 @@ it("cancels a fill mid-drag with the part kept in hand, so its release places no
     cancellable: false,
   });
   expect(editor.snapshot().lastFill?.placed).toBe(editor.snapshot().placements);
-  expect(editor.snapshot().placements).toBe(2);
+  expect(editor.snapshot().placements).toBe(3);
 }, 120_000);
 
 const RAISED_ROAD = "ldraw:69958@72";
@@ -18203,7 +18716,7 @@ it("fills a user's track container across a road plate's roadway as track the pl
   };
 
   await chosen(editor, carrier);
-  dragFill(editor, backend, [-1140, 0], [1420, 10]);
+  dragFill(editor, backend, [-460, 0], [1420, 10]);
   await supportChecked(editor);
   const acrossRoadway = outcome();
   editor.undo(0);
@@ -20564,7 +21077,7 @@ it("lays raised runs on generated brick piers of real parts without announcing t
 
   expect(closed).toBe("joined");
   expect(announced).toBeNull();
-  expect(catalogLabel(editor, pierRef)).toBe(`track-pier-2x4-${PIER_PLATES}-plates.ldr`);
+  expect(catalogLabel(editor, pierRef)).toBe(`Track pier 2 x 4, ${PIER_PLATES} plates`);
   expect(courses).toEqual(
     [1, 1, 3].map((plates) => ({
       studs: NINE_VOLT_BLOCK_STUDS,
@@ -20589,14 +21102,20 @@ it.each([
   { end: "on the ground, laid at once", plates: 0 },
   { end: "raised on piers, laid once its piers are built", plates: PIER_PLATES },
 ])(
-  "counts laying a switch from its hotbar slot onto an open end $end as using it, so a model imported after it takes the least recently used slot and the switch keeps its own",
+  "counts laying a switch from its hotbar slot onto an open end $end as using it, so a model imported once every slot is taken takes the least recently used slot and the switch keeps its own",
   async ({ plates }) => {
     const { editor, backend, container } = await raisedEditor([]);
     const hotbar = container.get(HOTBAR);
     const slots = () => hotbar.snapshot().slots.map((slot) => slot.item);
     const rightSwitch = `${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`;
+    const otherPlates = editor
+      .snapshot()
+      .catalog.filter((item) => item.kind === "baseplate" && item.id !== BASEPLATE)
+      .slice(0, HOTBAR_SLOTS - 4)
+      .map((item) => item.id);
     editor.chooseItem(rightSwitch);
     editor.chooseItem(BASEPLATE);
+    for (const plate of otherPlates) editor.chooseItem(plate);
     editor.chooseItem(ROAD_STRAIGHT);
     editor.chooseItem(TRACK_ITEM_ID);
     editor.raiseTrack(plates);
@@ -20611,12 +21130,12 @@ it.each([
     const imported = await importUserFile(
       editor,
       "my-signal-box.ldr",
-      new TextEncoder().encode("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
+      new TextEncoder().encode("0 My signal box\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
     );
 
-    expect(before).toEqual([BASEPLATE, rightSwitch, ROAD_STRAIGHT, TRACK_ITEM_ID]);
+    expect(before).toEqual([BASEPLATE, rightSwitch, ...otherPlates, ROAD_STRAIGHT, TRACK_ITEM_ID]);
     expect({ piering, laid, held }).toEqual({ piering: plates > 0, laid: 1, held: TRACK_ITEM_ID });
-    expect(slots()).toEqual([imported, rightSwitch, ROAD_STRAIGHT, TRACK_ITEM_ID]);
+    expect(slots()).toEqual([imported, rightSwitch, ...otherPlates, ROAD_STRAIGHT, TRACK_ITEM_ID]);
   },
   180_000,
 );
@@ -20853,10 +21372,10 @@ it("ramps down from a user's hand-built deck on generated piers whose courses ar
     [1, -1],
   ]);
   expect(piers.map((pier) => [pier.x, catalogLabel(editor, pier.ref)])).toEqual([
-    [-16 * STUD, "track-pier-2x4-4-plates.ldr"],
-    [0, "track-pier-2x4-3-plates.ldr"],
-    [16 * STUD, "track-pier-2x4-2-plates.ldr"],
-    [32 * STUD, "track-pier-2x4-1-plates.ldr"],
+    [-16 * STUD, "Track pier 2 x 4, 4 plates"],
+    [0, "Track pier 2 x 4, 3 plates"],
+    [16 * STUD, "Track pier 2 x 4, 2 plates"],
+    [32 * STUD, "Track pier 2 x 4, 1 plates"],
   ]);
   expect(piers.map((pier) => pierCourseShapes(catalog, pier.ref))).toEqual([
     stack([1, 3]),
@@ -21015,7 +21534,7 @@ it("says before the click how many raised pieces it will build piers under, says
 }, 180_000);
 
 const CURVE_PLATES = 4;
-const FLAT_PIER = /^track-pier-\d+x\d+-\d+-plates-flat\.ldr$/u;
+const FLAT_PIER = /^Track pier \d+ x \d+, \d+ plates, flat top$/u;
 
 function laidJointHeights(editor: IEditor) {
   return laidHeights(editor).map(([yPlates = 0, rise = 0]) =>
@@ -21169,7 +21688,7 @@ const MY_PLATFORM_RING = `0 My platform ring
 function pierImportLabels(editor: IEditor): ReadonlyArray<string> {
   return editor
     .snapshot()
-    .catalog.filter((item) => item.label.startsWith("track-pier-"))
+    .catalog.filter((item) => item.label.startsWith("Track pier "))
     .map((item) => item.label);
 }
 
@@ -21192,7 +21711,7 @@ it("builds and imports no flat-topped pier under a raised straight whose stud-pi
   editor.chooseItem(TRACK_ITEM_ID);
   editor.raiseTrack(PIER_PLATES);
   await layRaised(editor, backend, [-16 * STUD, 0], [0, 0]);
-  const studPierLabel = `track-pier-2x4-${PIER_PLATES}-plates.ldr`;
+  const studPierLabel = `Track pier 2 x 4, ${PIER_PLATES} plates`;
 
   expect(catalogLabel(bare.editor, studPier?.ref ?? "")).toBe(studPierLabel);
   expect(bare.editor.snapshot().track?.unsupported).toBe(0);
@@ -21228,7 +21747,7 @@ async function myTiledPierUnderSecondRampDown(
   const generated = flatPiers(editor).find(
     (pier) =>
       !before.has(`${pier.x},${pier.z}`) &&
-      catalogLabel(editor, pier.ref) === `track-pier-2x2-${endPlates}-plates-flat.ldr`,
+      catalogLabel(editor, pier.ref) === `Track pier 2 x 2, ${endPlates} plates, flat top`,
   );
   editor.undo(0);
   await editor.importModelFile({
@@ -21312,7 +21831,7 @@ it("builds a raised 6-wide plastic run's piers from 1 x 2 courses, the block its
     [PIER_PLATES, 0],
   ]);
   expect(piers.map((pier) => catalogLabel(editor, pier.ref))).toEqual(
-    piers.map(() => `track-pier-1x2-${PIER_PLATES}-plates.ldr`),
+    piers.map(() => `Track pier 1 x 2, ${PIER_PLATES} plates`),
   );
   expect(piers.map((pier) => pierCourseShapes(catalog, pier.ref))).toEqual(
     piers.map(() =>
@@ -21346,6 +21865,7 @@ class StudsLandLaterImporter implements IModelImporter {
     onPlaced?.({
       ...shape,
       sections: report.sections,
+      fileInstanceCount: report.instanceCount,
       refusedConnectorRecords: report.refusedConnectorRecords,
       bake: placement,
     });
@@ -22743,10 +23263,7 @@ it("places a level crossing's suggested ramps as real ramp parts in one undoable
     before: { placements: 2, suggested: before.suggested, placed: 0, outlined: 4 * placed },
     placed: before.suggested,
     after: { placements: 2 + placed, suggested: 0, placed, outlined: 0 },
-    ramps: Array.from(
-      { length: placed },
-      () => "4515 Slope Brick 10 6 x 8 in Dark Bluish Grey.ldr",
-    ),
+    ramps: Array.from({ length: placed }, () => "4515 Slope Brick 10 6 x 8, Dark Bluish Grey"),
     undone: before,
   });
 }, 180_000);
