@@ -127,7 +127,7 @@ export type {
   TrackUnsupportedView,
 } from "./edit/track-world.ts";
 export { heldItem, type HeldItemView, type HeldTables } from "./edit/held-item.ts";
-export type { FillView } from "./edit/fill-tool.ts";
+export { fillGridText, type FillView } from "./edit/fill-tool.ts";
 export {
   newWorldName,
   type ExportedWorld,
