@@ -202,6 +202,7 @@ import {
 import { writeLookRotation } from "./look-rotation.ts";
 import { writeOrthographicProjection } from "./orthographic-projection.ts";
 import { CameraWorld } from "./camera-world.ts";
+import { setQuarterTurns } from "./quarter-turn.ts";
 import { NO_MATCH, RowSpheres, type SphereReuse } from "./row-spheres.ts";
 import { SceneBounds } from "./scene-bounds.ts";
 import {
@@ -307,7 +308,6 @@ const SELECTION_STROKE: StrokeStyle = {
   haloPx: 5,
   corePx: 2.5,
 };
-const QUARTER_TURN_RADIANS = Math.PI / 2;
 const TRACK_END_LEAST_ARROW_PX = 16;
 const HALF_FOV_TANGENT = Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360);
 const FLOOR_COLOR = 0xd8d2c8;
@@ -2518,7 +2518,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.ghostX = x;
     this.ghostZ = z;
     ghost.position.set(x - this.renderOriginX, yLdu, z - this.renderOriginZ);
-    ghost.rotation.set(0, rot * QUARTER_TURN_RADIANS, 0);
+    setQuarterTurns(ghost, rot);
     ghost.updateMatrix();
     ghost.updateMatrixWorld(true);
     ghost.visible = true;

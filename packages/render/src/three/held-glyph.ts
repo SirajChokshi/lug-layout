@@ -38,6 +38,7 @@ import {
 } from "../scene-backend.ts";
 import type { AtlasPage, AtlasSlot } from "./glyph-atlas.ts";
 import { PLAN_LDU_PER_PX } from "./plan-scale.ts";
+import { QUARTER_TURN_RADIANS, setQuarterTurns } from "./quarter-turn.ts";
 import {
   HELD_GLYPH_RENDER_ORDER,
   HELD_HALO_RENDER_ORDER,
@@ -90,7 +91,6 @@ const REFUSED_GLYPH_TINT = 0.45;
 const WARNED_GLYPH_TINT = 0.6;
 const LIFTED_GLYPH_TINT = 0.55;
 const ALPHA_FLOOR = 1 / 255;
-const QUARTER_TURN = Math.PI / 2;
 const QUAD_INDEX = [0, 1, 2, 0, 2, 3];
 const QUAD_CORNERS = [0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1];
 const VERTEX_FLOATS = 3;
@@ -160,8 +160,8 @@ export function quarterTurnAffine(
   out: Float32Array,
   at: number,
 ): void {
-  const c = Math.round(Math.cos(rot * QUARTER_TURN));
-  const s = Math.round(Math.sin(rot * QUARTER_TURN));
+  const c = Math.round(Math.cos(rot * QUARTER_TURN_RADIANS));
+  const s = Math.round(Math.sin(rot * QUARTER_TURN_RADIANS));
   out[at + AFFINE_XX] = c;
   out[at + AFFINE_XZ] = s;
   out[at + AFFINE_ZX] = -s;
@@ -647,7 +647,7 @@ export class HeldGlyph {
       pose[1] ?? 0,
       (pose[2] ?? 0) - this.originZ,
     );
-    this.group.rotation.set(0, (pose[3] ?? 0) * QUARTER_TURN, 0);
+    setQuarterTurns(this.group, pose[3] ?? 0);
     this.group.updateMatrix();
     this.group.updateMatrixWorld(true);
   }
