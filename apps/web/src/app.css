@@ -11,6 +11,11 @@
   touch-action: none;
 }
 
+.scene:focus-visible {
+  outline: var(--focus-visible-outline);
+  outline-offset: var(--focus-visible-inset-offset);
+}
+
 .hud,
 .import-panel {
   position: fixed;
@@ -1036,6 +1041,39 @@ button.plan-issue:hover {
   font-variant-numeric: tabular-nums;
 }
 
+.plan-end-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding: 0 var(--space-2) var(--space-1);
+}
+
+.plan-end-actions button {
+  font-size: var(--text-small);
+}
+
+.plan-marked-ends p {
+  margin: var(--space-1) 0;
+}
+
+.plan-marked-list,
+.plan-joint-list {
+  margin: 0 0 var(--space-2) var(--space-5);
+  padding: 0;
+  list-style: none;
+  color: var(--text-secondary);
+}
+
+.plan-joints h4 {
+  margin: var(--space-2) 0 var(--space-1);
+}
+
+.plan-reach-toggle {
+  display: block;
+  margin: var(--space-2) 0;
+  color: var(--text-secondary);
+}
+
 .inspector p {
   margin: 0;
 }
@@ -1048,6 +1086,24 @@ button.plan-issue:hover {
 
 .selection-panel h2 {
   margin: 0;
+}
+
+.select-filter-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.select-filter-legend {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--text-caption);
+  text-overflow: ellipsis;
+}
+
+.inspector .select-filter-hint {
+  color: var(--text-muted);
+  font-size: var(--text-caption);
 }
 
 .selection-panel .selection-name {
