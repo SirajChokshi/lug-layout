@@ -1,0 +1,37 @@
+{
+  "kernel": [
+    "brick-math",
+    "brick-geom",
+    "brick-connect",
+    "brick-ldraw",
+    "brick-extract",
+    "brick-solid"
+  ],
+  "other": [
+    "brick-compile",
+    "brick-compile-cli",
+    "brick-compile-wasm",
+    "brick-layout",
+    "brick-layout-wasm",
+    "brick-outcome",
+    "brick-plugin",
+    "brick-rolling",
+    "brick-tablegen",
+    "brick-track",
+    "lug-engine"
+  ],
+  "allowed": [
+    "brick-tablegen",
+    "autocfg",
+    "itoa",
+    "libm",
+    "memchr",
+    "num-bigint",
+    "num-integer",
+    "num-traits",
+    "rustc-hash",
+    "serde_core",
+    "serde_json",
+    "zmij"
+  ]
+}

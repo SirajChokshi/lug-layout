@@ -153,7 +153,12 @@ import {
 import { readZip } from "@brr/storage/zip";
 import { eventDraft } from "../event/event-details.ts";
 import { WHOLE_PLAN_SELECTION, type ISheetSets } from "../sheets/sheet-sets.ts";
-import { MAIN_PLAN_LAYERS, TABLE_PLAN_LAYERS, type StoredSheetSets } from "../sheets/sheet-sets.ts";
+import {
+  MAIN_PLAN_LAYERS,
+  TABLE_PLAN_LAYERS,
+  type SheetSetPatch,
+  type StoredSheetSets,
+} from "../sheets/sheet-sets.ts";
 import { ROOM_AREA } from "../sheets/sheet-areas.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -257,7 +262,12 @@ import { BOX_FLOATS } from "./local-box.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { EditorSnapshot, IEditor } from "./editor.ts";
 import { ANY_SELECTION, type SelectionFilter } from "./selection-filter.ts";
-import { TRACK_PIECE_PREFIX, blueprintId, trackToolId } from "./track-edit-session.ts";
+import {
+  TRACK_BLUEPRINT_PREFIX,
+  TRACK_PIECE_PREFIX,
+  blueprintId,
+  trackToolId,
+} from "./track-edit-session.ts";
 import type { ITrackBrushStore } from "./track-brush-store.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
 import { DEFAULT_TABLE_HEIGHT_MM, type IPlanService } from "../plan/plan-service.ts";
@@ -281,7 +291,7 @@ import {
   typedArraysConstructedDuring,
 } from "../connect/typed-arrays.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
-import { lineText, placementFeedback } from "./placement-feedback.ts";
+import { lineText, placementFeedback, placementVerdict } from "./placement-feedback.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
 import type { PlacementHover, PlacementMode } from "./placement-hover.ts";
 import { placementModeSwitchEnabled } from "./placement-mode.ts";
@@ -5528,7 +5538,8 @@ it("says a plan file is already in the world it was saved from, and still names 
 
   expect({ reopened, error: saving.editor.snapshot().fileError, after }).toEqual({
     reopened: false,
-    error: "opening the plan failed: Plan 1 is already in this world",
+    error:
+      "opening the plan failed: everything Plan 1 places is already placed in this world, at the same places, so opening it would place it twice. Open it in an empty world",
     after: before,
   });
   expect(before.poses.length + before.track.length).toBeGreaterThan(1);
@@ -5536,6 +5547,295 @@ it("says a plan file is already in the world it was saved from, and still names 
   expect(blocked.editor.snapshot().fileError).toMatch(
     /^opening the plan failed: Plan 1: my-cottage\.mpd overlaps .+ in my-shed\.mpd$/u,
   );
+}, 240_000);
+
+async function userWorldWithAPlan(factory: IDBFactory) {
+  const tab = await storingEditor(factory);
+  const cottage = await importUserFile(
+    tab.editor,
+    "my-cottage.ldr",
+    new TextEncoder().encode(MY_COTTAGE),
+  );
+  await placer(tab.editor, tab.backend)(cottage, 0, 0);
+  const { planId } = tab.container
+    .get(PLAN_SERVICE)
+    .drawTable({ minX: -1280, minZ: -1280, maxX: 1280, maxZ: 1280 });
+  await vi.waitFor(() =>
+    expect(tab.editor.snapshot().world).toMatchObject({ save: "saved", placements: 1 }),
+  );
+  return { ...tab, planId, id: tab.editor.snapshot().world?.id ?? "" };
+}
+
+async function keptRecordWithAddedSet(
+  planId: string,
+  patch: SheetSetPatch,
+): Promise<StoredSheetSets> {
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      startSimWorker: () => new MessageChannel().port1,
+    }),
+  );
+  const sheetSets = container.get(SHEET_SETS);
+  const kept: StoredSheetSets[] = [];
+  sheetSets.showWorld({
+    load: async () => undefined,
+    save: (record) => {
+      kept.push(record);
+    },
+    refused: () => undefined,
+  });
+  await vi.waitFor(() => expect(sheetSets.loading()).toBe(false));
+  const added = sheetSets.add(planId);
+  sheetSets.update(planId, added.id, patch);
+  await vi.waitFor(() => expect(kept.length).toBeGreaterThan(0));
+  const record = kept.at(-1);
+  if (!record) throw new Error("the sheet sets weren't kept");
+  return record;
+}
+
+function sheetSetsKeptBeside(planId: string): Promise<StoredSheetSets> {
+  return keptRecordWithAddedSet(planId, {
+    name: "Yard sheet",
+    layers: ["tables", "notes", "models"],
+    format: "svg",
+  });
+}
+
+async function userWorldWithSheetsKeptBeside(factory: IDBFactory) {
+  const tab = await userWorldWithAPlan(factory);
+  expect(await tab.editor.newWorld("Other")).toBe(true);
+  await tab.container
+    .get(WORLD_REPOSITORY)
+    .putSheetSets(tab.id, await sheetSetsKeptBeside(tab.planId));
+  expect(await tab.editor.openWorld(tab.id)).toBe(true);
+  await vi.waitFor(() => expect(activePlanSheets(tab.container)).toEqual(YARD_SHEET_SETS));
+  return tab;
+}
+
+function activePlanSheets(container: Container) {
+  const id = container.get(PLAN_SERVICE).activePlanId();
+  return id === null
+    ? []
+    : container
+        .get(SHEET_SETS)
+        .sets(id)
+        .map(({ name, layers, format }) => ({ name, layers, format }));
+}
+
+const YARD_SHEET_SETS = [
+  { name: "Main plan", layers: MAIN_PLAN_LAYERS, format: "pdf" },
+  { name: "Table setup sheets", layers: MAIN_PLAN_LAYERS, format: "pdf" },
+  { name: "Table plan", layers: TABLE_PLAN_LAYERS, format: "pdf" },
+  { name: "Yard sheet", layers: ["tables", "models", "notes"], format: "svg" },
+];
+
+it("saves the event and the print sheets kept beside a user's own world in its plan file, and a fresh world opening it takes both, while a world with its own event keeps it", async () => {
+  const saving = await userWorldWithSheetsKeptBeside(new IDBFactory());
+  expect(
+    saving.container
+      .get(EVENT_DETAILS)
+      .edit({ ...eventDraft(null), title: "Winter Show", club: "Bay Area LUG" }),
+  ).toEqual({ kind: "recorded" });
+  const saved = await saving.editor.exportPlan(saving.planId);
+  if (!saved) throw new Error(`the plan wasn't saved: ${saving.editor.snapshot().fileError}`);
+
+  const fresh = await startImportingEditor();
+  const opened = await fresh.editor.openPlan(saved.bytes);
+  const keeping = await startImportingEditor();
+  keeping.container.get(EVENT_DETAILS).edit({ ...eventDraft(null), title: "Spring Show" });
+  await keeping.editor.openPlan(saved.bytes);
+
+  expect({
+    opened,
+    event: fresh.container.get(EVENT_DETAILS).event(),
+    sheets: activePlanSheets(fresh.container),
+    kept: keeping.container.get(EVENT_DETAILS).event(),
+  }).toEqual({
+    opened: true,
+    event: { title: "Winter Show", club: "Bay Area LUG" },
+    sheets: YARD_SHEET_SETS,
+    kept: { title: "Spring Show" },
+  });
+}, 240_000);
+
+it("says why a plan file's print sheets aren't saved when it opens into a user's own world whose print sheets a newer version stored, leaves those untouched, and says so again after a reload", async () => {
+  const saving = await startImportingEditor();
+  const { planId: yardPlan } = saving.container
+    .get(PLAN_SERVICE)
+    .drawTable({ minX: 2560, minZ: 2560, maxX: 3840, maxZ: 3840 });
+  const savingSets = saving.container.get(SHEET_SETS);
+  const yard = savingSets.add(yardPlan);
+  savingSets.update(yardPlan, yard.id, { name: "Yard sheet" });
+  const saved = await saving.editor.exportPlan(yardPlan);
+  if (!saved) throw new Error(`the plan wasn't saved: ${saving.editor.snapshot().fileError}`);
+  const factory = new IDBFactory();
+  const tab = await userWorldWithAPlan(factory);
+  const repository = tab.container.get(WORLD_REPOSITORY);
+  const newer = {
+    version: 3,
+    plans: { [tab.planId]: [{ name: "Signal box", layers: ["track", "signals"], pages: 4 }] },
+  };
+  expect(await tab.editor.newWorld("Other")).toBe(true);
+  await repository.putSheetSets(tab.id, newer);
+  expect(await tab.editor.openWorld(tab.id)).toBe(true);
+  await vi.waitFor(() => expect(tab.editor.snapshot().fileError).toBe(NEWER_SHEET_SETS));
+
+  const opened = await tab.editor.openPlan(saved.bytes);
+  const openedPlan = tab.container.get(PLAN_SERVICE).activePlanId() ?? "";
+  const setNames = (container: Container) =>
+    container
+      .get(SHEET_SETS)
+      .sets(openedPlan)
+      .map((set) => set.name);
+  const inTab = setNames(tab.container);
+  const told = tab.editor.snapshot().fileError;
+  await vi.waitFor(() => expect(tab.editor.snapshot().unsavedEdits).toBe(false));
+  const reloaded = await storingEditor(factory);
+  await vi.waitFor(() => expect(reloaded.editor.snapshot().fileError).toBe(NEWER_SHEET_SETS));
+
+  expect({
+    opened,
+    inTab,
+    told,
+    stored: JSON.stringify(await repository.sheetSets(tab.id)),
+    reopened: reloaded.editor.snapshot().world?.id,
+    afterReload: setNames(reloaded.container),
+  }).toEqual({
+    opened: true,
+    inTab: ["Main plan", "Table setup sheets", "Table plan", "Yard sheet"],
+    told: NEWER_SHEET_SETS,
+    stored: JSON.stringify(newer),
+    reopened: tab.id,
+    afterReload: ["Main plan", "Table setup sheets", "Table plan"],
+  });
+}, 240_000);
+
+const SLOW_SHEET_SET_READ_MS = 300;
+
+it("waits for the print sheets kept beside a user's own world to load before writing them into its plan file and its .brr.zip, when the read is slow", async () => {
+  const tab = await userWorldWithAPlan(new IDBFactory());
+  const repository = tab.container.get(WORLD_REPOSITORY);
+  expect(await tab.editor.newWorld("Other")).toBe(true);
+  await repository.putSheetSets(tab.id, await sheetSetsKeptBeside(tab.planId));
+  const read = repository.sheetSets.bind(repository);
+  vi.spyOn(repository, "sheetSets").mockImplementation(async (id) => {
+    await new Promise((resolve) => setTimeout(resolve, SLOW_SHEET_SET_READ_MS));
+    return read(id);
+  });
+  expect(await tab.editor.openWorld(tab.id)).toBe(true);
+  const loadingAtExport = tab.container.get(SHEET_SETS).loading();
+
+  const [savedPlan, savedWorld] = await Promise.all([
+    tab.editor.exportPlan(tab.planId),
+    tab.editor.exportWorld(),
+  ]);
+  const planFile = savedPlan ? await repository.readPlanArchive(savedPlan.bytes) : null;
+  const worldFile = await repository.readArchive(savedWorld.bytes);
+
+  expect({
+    loadingAtExport,
+    plan: planFile?.ok ? planFile.value.manifest.sheets?.map((set) => set.name) : planFile,
+    world: worldFile.ok
+      ? worldFile.value.manifest.sheets?.map(({ plan, sets }) => [
+          plan,
+          sets.map((set) => set.name),
+        ])
+      : worldFile.issues,
+  }).toEqual({
+    loadingAtExport: true,
+    plan: ["Main plan", "Table setup sheets", "Table plan", "Yard sheet"],
+    world: [[0, ["Main plan", "Table setup sheets", "Table plan", "Yard sheet"]]],
+  });
+}, 240_000);
+
+it("exports the print sheets kept beside a user's own world in its .brr.zip, and a fresh profile importing the file gets them", async () => {
+  const exporting = await userWorldWithSheetsKeptBeside(new IDBFactory());
+  const { bytes } = await exporting.editor.exportWorld();
+  const archive = await exporting.container.get(WORLD_REPOSITORY).readArchive(bytes);
+  const importing = await storingEditor(new IDBFactory());
+
+  expect(await importing.editor.importWorld(bytes)).toBe(true);
+  expect(
+    archive.ok
+      ? archive.value.manifest.sheets?.map(({ plan, sets }) => [plan, sets.map((set) => set.name)])
+      : archive.issues,
+  ).toEqual([[0, ["Main plan", "Table setup sheets", "Table plan", "Yard sheet"]]]);
+  await vi.waitFor(() => expect(activePlanSheets(importing.container)).toEqual(YARD_SHEET_SETS));
+}, 240_000);
+
+it("exports a print sheet whose table was deleted as the plan's tables, the way it prints, so a fresh profile importing a user's own world's .brr.zip gets it back as the tables", async () => {
+  const exporting = await userWorldWithAPlan(new IDBFactory());
+  const plans = exporting.container.get(PLAN_SERVICE);
+  plans.drawTable({ minX: 1920, minZ: -640, maxX: 3200, maxZ: 640 });
+  const tables = plans.plans().find((plan) => plan.id === exporting.planId)?.footprint.tables;
+  const second = tables?.[1]?.id;
+  if (tables?.length !== 2 || second === undefined) throw new Error("the plan has two tables");
+  const sheetSets = exporting.container.get(SHEET_SETS);
+  const set = sheetSets.add(exporting.planId);
+  sheetSets.update(exporting.planId, set.id, {
+    name: "Second table",
+    area: { kind: "table", tableId: second },
+  });
+  plans.removeTable(exporting.planId, second);
+  await vi.waitFor(() => expect(exporting.editor.snapshot().unsavedEdits).toBe(false));
+  const { bytes } = await exporting.editor.exportWorld();
+  const archive = await exporting.container.get(WORLD_REPOSITORY).readArchive(bytes);
+  const importing = await storingEditor(new IDBFactory());
+
+  expect(await importing.editor.importWorld(bytes)).toBe(true);
+  const exported = archive.ok
+    ? archive.value.manifest.sheets?.[0]?.sets.find((record) => record.name === "Second table")
+    : undefined;
+  await vi.waitFor(() =>
+    expect({
+      written: exported?.area ?? null,
+      imported: importing.container
+        .get(SHEET_SETS)
+        .sets(importing.container.get(PLAN_SERVICE).activePlanId() ?? "")
+        .find((imported) => imported.name === "Second table")?.area,
+    }).toEqual({ written: { kind: "tables" }, imported: { kind: "tables" } }),
+  );
+}, 240_000);
+
+it("keeps the print sheets an imported .brr.zip carries beside the world it opens and out of its manifest, so a reload gives them back", async () => {
+  const exporting = await userWorldWithAPlan(new IDBFactory());
+  const sheetSets = exporting.container.get(SHEET_SETS);
+  const yard = sheetSets.add(exporting.planId);
+  sheetSets.update(exporting.planId, yard.id, {
+    name: "Yard sheet",
+    layers: ["tables", "notes", "models"],
+    format: "svg",
+  });
+  const { bytes } = await exporting.editor.exportWorld();
+  const factory = new IDBFactory();
+  const importing = await storingEditor(factory);
+
+  expect(await importing.editor.importWorld(bytes)).toBe(true);
+  const id = importing.editor.snapshot().world?.id ?? "";
+  const repository = importing.container.get(WORLD_REPOSITORY);
+  await vi.waitFor(async () =>
+    expect(await repository.sheetSets(id)).toMatchObject({
+      plans: {
+        "plan-0": [
+          { name: "Main plan" },
+          { name: "Table setup sheets" },
+          { name: "Table plan" },
+          { name: "Yard sheet" },
+        ],
+      },
+    }),
+  );
+  const stored = await repository.read(id);
+  const reloaded = await storingEditor(factory);
+
+  expect({
+    manifestSheets: stored.ok ? stored.value.manifest.sheets : stored.issues,
+    reopened: reloaded.editor.snapshot().world?.id,
+  }).toEqual({ manifestSheets: undefined, reopened: id });
+  await vi.waitFor(() => expect(activePlanSheets(reloaded.container)).toEqual(YARD_SHEET_SETS));
 }, 240_000);
 
 it("saves a venue's room, aisle, door and power point in its plan file, and a fresh editor reopens them exactly", async () => {
@@ -7426,13 +7726,14 @@ async function heldRoadAt(
     pose: pose ? [pose.x, pose.z, pose.rot] : null,
     tone: feedback?.tone ?? null,
     ghost: backend.verdict?.tone ?? null,
+    verdict: feedback ? placementVerdict(feedback.tone) : null,
     road: (feedback?.lines ?? [])
       .filter((line) => line.kind === "road" || line.kind === "road-issue")
       .map(lineText),
   };
 }
 
-it("tells a held road plate it sits flush a plate below a user's own tiled sidewalk, and that its road dead-ends against a user's cottage with no flat top at all", async () => {
+it("tells a held road plate it sits flush a plate below a user's own tiled sidewalk, and that its road dead-ends against a user's cottage with no flat top at all, a placeable warning the ghost and chip name apart from a refusal over the sidewalk", async () => {
   const { editor, backend, frame } = await startImportingEditor();
   const place = placer(editor, backend);
   const sidewalk = await importUserFile(
@@ -7453,21 +7754,33 @@ it("tells a held road plate it sits flush a plate below a user's own tiled sidew
   const roadEndZ = (placements.z[at] ?? 0) - 160 - 320;
   const road = "ldraw:44336p04@72";
 
-  expect({
-    alongTheSidewalk: await heldRoadAt(editor, backend, frame, road, [320, -320, 1]),
-    endOnToTheCottage: await heldRoadAt(editor, backend, frame, road, [cottageX, roadEndZ, 0]),
-  }).toEqual({
+  const alongTheSidewalk = await heldRoadAt(editor, backend, frame, road, [320, -320, 1]);
+  const endOnToTheCottage = await heldRoadAt(editor, backend, frame, road, [cottageX, roadEndZ, 0]);
+  editor.setPlacementModeOverride(true);
+  const halfOverTheSidewalk = await heldRoadAt(editor, backend, frame, road, [480, 320, 0]);
+  editor.setPlacementModeOverride(false);
+
+  expect({ alongTheSidewalk, endOnToTheCottage, halfOverTheSidewalk }).toEqual({
     alongTheSidewalk: {
       pose: [320, -320, 1],
       tone: "fits",
       ghost: "fits",
+      verdict: { word: "Fits", accepted: true },
       road: ["Flush with my-sidewalk.ldr along 32 studs, its edge a plate higher"],
     },
     endOnToTheCottage: {
       pose: [cottageX, roadEndZ, 0],
       tone: "warns",
       ghost: "warns",
+      verdict: { word: "Fits, with a warning", accepted: true },
       road: ["Road or sidewalk dead-ends against my-cottage.ldr on 16 studs"],
+    },
+    halfOverTheSidewalk: {
+      pose: [480, 320, 0],
+      tone: "refused",
+      ghost: "refused",
+      verdict: { word: "Refused", accepted: false },
+      road: [],
     },
   });
 }, 120_000);
@@ -7487,12 +7800,14 @@ it("warns on the chip and the ghost while a held road piece's road dead-ends aga
       pose: [0, 640, 0],
       tone: "warns",
       ghost: "warns",
+      verdict: { word: "Fits, with a warning", accepted: true },
       road: ["Road or sidewalk dead-ends against 44336p04 32×32 on 20 studs"],
     },
     dualCarriageway: {
       pose: [0, 640, 0],
       tone: "warns",
       ghost: "warns",
+      verdict: { word: "Fits, with a warning", accepted: true },
       road: [
         "Road edge doesn't line up with 44336p04 32×32 on 4 studs: another width or curb",
         "Road or sidewalk continues into 44336p04 32×32 on 16 studs",
@@ -7502,6 +7817,7 @@ it("warns on the chip and the ghost while a held road piece's road dead-ends aga
       pose: [0, 640, 0],
       tone: "fits",
       ghost: "fits",
+      verdict: { word: "Fits", accepted: true },
       road: ["Road or sidewalk continues into 44336p04 32×32 on 20 studs"],
     },
   });
@@ -14442,6 +14758,199 @@ it("checks a user's model in a two-table plan on plan sync: across the seam, out
   });
 }, 120_000);
 
+const SEAM_X = 2500;
+const ON_TABLE_A: readonly [number, number] = [1000, 1500];
+const ACROSS_THE_SEAM: readonly [number, number] = [SEAM_X, 1500];
+const OVER_THE_BACK_EDGE: readonly [number, number] = [1000, 0];
+const MOVED_ACROSS: readonly [number, number] = [SEAM_X, 600];
+
+it("says while a user's model is held, or moved in a selection, that it would overhang the tables or stand across a seam, exactly where the plan's rows then report it, and still places it", async () => {
+  const userModel = "brick-2x4";
+  const { editor, backend, catalog, container, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [userModel],
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const brick = `omr:${userModel}`;
+  await loadCatalogItem(catalog, brick);
+  const planId = plans.createPlan({
+    name: "Two tables",
+    roomWidthMm: 3000,
+    roomDepthMm: 3000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addTable(planId, {
+    name: "A",
+    rect: { x: 0, z: 0, width: 1000, depth: 2000 },
+    heightMm: 750,
+  });
+  plans.addTable(planId, {
+    name: "B",
+    rect: { x: 1000, z: 0, width: 1000, depth: 2000 },
+    heightMm: 750,
+  });
+  const shown = () => {
+    const snapshot = editor.snapshot();
+    const { tone, detail } = toolHints(snapshot);
+    const chip = (placementFeedback(snapshot)?.lines ?? [])
+      .filter(({ kind }) => kind === "plan")
+      .map(({ text }) => text);
+    return { tone, detail, chip };
+  };
+  const heldAt = async ([x, z]: readonly [number, number]) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    await settledHover(editor, frame);
+    return shown();
+  };
+  await chosen(editor, brick);
+  const onTable = await heldAt(ON_TABLE_A);
+  const acrossTheSeam = await heldAt(ACROSS_THE_SEAM);
+  const overTheEdge = await heldAt(OVER_THE_BACK_EDGE);
+  const place = placer(editor, backend);
+  const placed = [
+    await place(brick, ...ACROSS_THE_SEAM),
+    await place(brick, ...OVER_THE_BACK_EDGE),
+    await place(brick, ...ON_TABLE_A),
+  ].map((outcome) => outcome.reason);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const rows = plans
+    .issues(planId)
+    .filter(({ rule }) => rule === "seam" || rule === "fit")
+    .map(({ rule, message }) => [rule, message.split(/ (?:stands|overhangs) /u)[0]])
+    .toSorted();
+  editor.chooseItem(null);
+  selectAt(editor, backend, ...ON_TABLE_A);
+  backend.aim(...ON_TABLE_A);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(...MOVED_ACROSS);
+  editor.pointerMove(0, 0);
+  editor.selectDragMove(0, 0);
+  const moving = shown();
+  editor.cancelGesture();
+
+  expect({ onTable, acrossTheSeam, overTheEdge }).toEqual({
+    onTable: { tone: "place", detail: expect.not.stringMatching(/[Ww]ould /u), chip: [] },
+    acrossTheSeam: {
+      tone: "caution",
+      detail: expect.stringMatching(/ · would stand across a table seam$/u),
+      chip: ["would stand across a table seam"],
+    },
+    overTheEdge: {
+      tone: "caution",
+      detail: expect.stringMatching(
+        / · would overhang the tables by 8 mm and cross the plan's edge$/u,
+      ),
+      chip: ["would overhang the tables by 8 mm and cross the plan's edge"],
+    },
+  });
+  expect(placed).toEqual([null, null, null]);
+  expect(rows).toEqual([
+    ["fit", "brick-2x4 at stud 50, 0"],
+    ["seam", "brick-2x4 at stud 125, 75"],
+  ]);
+  expect(moving).toEqual({
+    tone: "caution",
+    detail: "by 75, -45 studs · would stand across a table seam",
+    chip: ["would stand across a table seam"],
+  });
+}, 120_000);
+
+const MY_SIGNAL_BOX = "my-signal-box.ldr";
+const OVERHANG_LINE = "would overhang the tables by 8 mm and cross the plan's edge";
+
+it("reads my own model held, moved or pasted over a table's back edge as a placement that lands with a warning, the same tone for the ghost, the chip and the hint, and the same model refused where a copy stands as refused", async () => {
+  const { editor, backend, container, frame } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const box = await importUserFile(
+    editor,
+    MY_SIGNAL_BOX,
+    usersBricks(MY_SIGNAL_BOX, [
+      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -48 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  const planId = plans.createPlan({
+    name: "Two tables",
+    roomWidthMm: 3000,
+    roomDepthMm: 3000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [name, x] of [
+    ["A", 0],
+    ["B", 1000],
+  ] as const) {
+    plans.addTable(planId, { name, rect: { x, z: 0, width: 1000, depth: 2000 }, heightMm: 750 });
+  }
+  const read = () => {
+    const snapshot = editor.snapshot();
+    const feedback = placementFeedback(snapshot);
+    return {
+      placement: feedback?.tone ?? null,
+      ghost: backend.verdict?.tone ?? null,
+      hint: toolHints(snapshot).tone,
+      plan: (feedback?.lines ?? []).filter(({ kind }) => kind === "plan").map(lineText),
+    };
+  };
+  const heldAt = async ([x, z]: readonly [number, number]) => {
+    await chosen(editor, box);
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    await settledHover(editor, frame);
+    return read();
+  };
+
+  const held = await heldAt(OVER_THE_BACK_EDGE);
+  expect((await placer(editor, backend)(box, ...ON_TABLE_A)).reason).toBeNull();
+  editor.chooseItem(null);
+  selectAt(editor, backend, ...ON_TABLE_A);
+  backend.aim(...ON_TABLE_A);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(...OVER_THE_BACK_EDGE);
+  editor.pointerMove(0, 0);
+  editor.selectDragMove(0, 0);
+  const moved = read();
+  editor.cancelGesture();
+  editor.copySelection();
+  editor.pasteClipboard();
+  backend.aim(...OVER_THE_BACK_EDGE);
+  editor.pointerMove(0, 0);
+  const pasted = read();
+  editor.cancelGesture();
+  expect((await placer(editor, backend)(box, ...OVER_THE_BACK_EDGE)).reason).toBeNull();
+  editor.setPlacementMode("precise");
+  const whereACopyStands = await heldAt(OVER_THE_BACK_EDGE);
+
+  const warns = { placement: "warns", ghost: "warns", hint: "caution", plan: [OVERHANG_LINE] };
+  expect({ held, moved, pasted, whereACopyStands }).toEqual({
+    held: warns,
+    moved: warns,
+    pasted: warns,
+    whereACopyStands: { placement: "refused", ghost: "refused", hint: "warn", plan: [] },
+  });
+}, 120_000);
+
+it("reads a road plate that dead-ends against a table's plates and would overhang the plan's table in amber caution, since it still places", async () => {
+  const { editor, backend, container, frame } = await startImportingEditor();
+  const place = placer(editor, backend);
+  for (const [x, z] of FILLED_TABLE) await place(BASEPLATE, x, z);
+  container.get(PLAN_SERVICE).drawTable({ minX: -960, minZ: -960, maxX: 0, maxZ: 960 });
+  await chosen(editor, GREY_ROAD);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  const { tone, detail } = toolHints(editor.snapshot());
+
+  expect({ tone, detail }).toEqual({
+    tone: "caution",
+    detail:
+      "Magnetic · 0° · Click replaces 1 plate · Road or sidewalk dead-ends against 3811 32×32 on 40 studs · Flush with 3811 32×32 along 64 studs, level with it · would overhang the tables by 128 mm and cross the plan's edge",
+  });
+}, 120_000);
+
 it("measures a user's model's reach from the plan's crew aisles once it has one, and not from a table edge facing a public aisle before, each aisle edit one undo step, and grows the plan around a room past it", async () => {
   const userModel = "brick-2x4";
   const { editor, backend, catalog, container } = await startEditor(
@@ -16062,6 +16571,7 @@ describe("selection groups", () => {
             magnetised: false,
           }),
           leaves: [],
+          plan: [],
         },
         ghost: { x: 640, z: 0, rot: 0 },
       },
@@ -16807,6 +17317,7 @@ describe("selection groups with laid track", () => {
           trackJoins: 1,
           placement: null,
           leaves: [],
+          plan: [],
         },
         ghost: { x: -16 * STUD, z: 0, rot: 0 },
       },
@@ -18829,17 +19340,19 @@ it("snaps a held model's own track onto the open end of laid track, shows that e
   });
 }, 120_000);
 
+const MY_9V_HALT: ReadonlyArray<string> = [
+  "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 15 0 -40 -120 1 0 0 0 1 0 0 0 1 3022.dat",
+];
+
 it("snaps a held paste and a held move of a user's own track file onto laid track's open end, shows that end as the target, counts the join and joins it exactly when dropped, and offers no join once the paste is turned", async () => {
   const { editor, backend } = await startImportingEditor();
   const file = await importUserFile(
     editor,
     "my-9v-halt.ldr",
-    userRoadFile("my-9v-halt.ldr", [
-      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
-      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
-      "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
-      "1 15 0 -40 -120 1 0 0 0 1 0 0 0 1 3022.dat",
-    ]),
+    userRoadFile("my-9v-halt.ldr", MY_9V_HALT),
   );
   await placer(editor, backend)(file, 0, 0);
   trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [3 * ONE_STRAIGHT_LDU, 0]);
@@ -18907,6 +19420,49 @@ it("snaps a held paste and a held move of a user's own track file onto laid trac
     poses: pasted.poses,
     openEnds: pasted.openEnds,
     joins: pasted.joins,
+  });
+}, 120_000);
+
+it("says in one line while a user's own track file is pasted onto laid track's open end near a table's edge that it joins the track and would overhang the tables, in that order", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const file = await importUserFile(
+    editor,
+    "my-9v-halt.ldr",
+    userRoadFile("my-9v-halt.ldr", MY_9V_HALT),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [3 * ONE_STRAIGHT_LDU, 0]);
+  editor.chooseItem(null);
+  const runEnd = editor.dump().trackEnds.find((end) => end.heading === EAST_HEADING);
+  const haltEnd = editor.dump().trackEnds.find((end) => end.heading === WEST_HEADING);
+  if (!runEnd || !haltEnd) throw new Error("the halt and its run have no two open ends");
+  const joinedAt = runEnd.xLdu - haltEnd.xLdu;
+  plans.drawTable({ minX: -640, minZ: -640, maxX: runEnd.xLdu + ONE_STRAIGHT_LDU, maxZ: 640 });
+  expect(selectAt(editor, backend, 0, -6 * STUD)?.item).toBe(file);
+  const pivot = editor.snapshot().selection?.pivotStuds;
+  if (!pivot) throw new Error("the selection has no pivot");
+
+  editor.copySelection();
+  editor.pasteClipboard();
+  backend.aim(pivot.x * STUD + joinedAt + 2 * STUD, pivot.z * STUD + STUD);
+  editor.pointerMove(0, 0);
+  const snapshot = editor.snapshot();
+  const { gesture } = snapshot;
+  const { tone, detail } = toolHints(snapshot);
+
+  expect({
+    ghost: backend.ghost,
+    tone,
+    detail,
+    trackJoins: gesture?.kind === "paste" ? gesture.trackJoins : null,
+    plan: gesture?.kind === "paste" ? gesture.plan : null,
+  }).toEqual({
+    ghost: { x: joinedAt, z: 0, rot: 0 },
+    tone: "caution",
+    detail: "Joins 1 track end · would overhang the tables by 16 mm and cross the plan's edge",
+    trackJoins: 1,
+    plan: [{ kind: "overhang", mm: 16 }, { kind: "planEdge" }],
   });
 }, 120_000);
 
@@ -19462,6 +20018,47 @@ it("drops track blueprints as one undo step each: a passing siding in place of t
   expect(loop.undo).toBe(`lay ${loop.laid - siding.laid} pieces`);
   expect(oval).toEqual({ laid: loop.laid + 20, ends: loop.ends, undo: "lay 20 pieces" });
   expect(laidState(editor)).toMatchObject({ laid: run.laid, ends: run.ends });
+}, 120_000);
+
+const SKETCH_DATA_URL = "data:image/svg+xml,";
+
+function sketchOf(planSketch: string | undefined) {
+  const svg = decodeURIComponent((planSketch ?? "").slice(SKETCH_DATA_URL.length));
+  const [, , width = 0, depth = 0] = (/viewBox="([^"]+)"/u.exec(svg)?.[1] ?? "")
+    .split(" ")
+    .map(Number);
+  return { outlines: (svg.match(/M/gu) ?? []).length, width, depth };
+}
+
+it("gives each blueprint in the library a plan sketch of every one of its pieces for its hotbar slot, no thumbnail of its own, and its size in studs, the size its holding line then gives", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const offered = editor
+    .snapshot()
+    .catalog.filter((item) => item.id.startsWith(TRACK_BLUEPRINT_PREFIX));
+  const held = (blueprint: "oval" | "double-oval") => {
+    editor.chooseItem(blueprintId(blueprint, TRACK_SYSTEM));
+    heldDetail(editor, backend, OPEN_GROUND);
+    return /(\d+) × (\d+)(?: studs)?$/u
+      .exec(toolHints(editor.snapshot()).title)
+      ?.slice(1)
+      .map(Number);
+  };
+  const sized = (blueprint: "oval" | "double-oval") => {
+    const item = offered.find((entry) => entry.id === blueprintId(blueprint, TRACK_SYSTEM));
+    return [item?.studsWide, item?.studsDeep];
+  };
+
+  expect(offered.length).toBeGreaterThan(0);
+  for (const item of offered) {
+    const sketch = sketchOf(item.planSketch);
+    expect(item.thumbnail).toBeNull();
+    expect(item.planSketch?.startsWith(SKETCH_DATA_URL)).toBe(true);
+    expect(sketch.outlines).toBe(item.parts);
+    expect(sketch.width).toBeGreaterThanOrEqual(item.studsWide * STUD_LDU);
+    expect(sketch.depth).toBeGreaterThanOrEqual(item.studsDeep * STUD_LDU);
+  }
+  expect(held("oval")).toEqual(sized("oval"));
+  expect(held("double-oval")).toEqual(sized("double-oval"));
 }, 120_000);
 
 const SHORT_LAID_RUN_STRAIGHTS = 3;
@@ -28412,6 +29009,48 @@ it("seats a user's own minifig torso with arms and hands on the user's own hips 
   }).toEqual({ refusal: null, accepted: true, yPlates: HIPS_TOP_PLATES, joints: HIP_PEGS });
 }, 180_000);
 
+const ONE_HIP_PEG = 1;
+const QUARTER_TURN = 1;
+
+it("says a torso turned a quarter on the user's own hips is held by 1 of 2 hip pegs, from the two parts' own connectors", async () => {
+  const { editor, backend, frame } = await userModelEditor();
+  const legs = await importUserFile(
+    editor,
+    "my-minifig-legs.ldr",
+    userRoadFile("my-minifig-legs.ldr", MINIFIG_LEGS),
+  );
+  const torso = await importUserFile(
+    editor,
+    "my-minifig-torso.ldr",
+    userRoadFile("my-minifig-torso.ldr", MINIFIG_TORSO_WITH_ARMS),
+  );
+  expect((await settledPlacer(editor, backend)(legs, LEGS_X, LEGS_Z)).reason).toBeNull();
+
+  await chosen(editor, torso);
+  editor.rotate(0, QUARTER_TURN);
+  backend.aim(LEGS_X, LEGS_Z);
+  const twisted = await vi.waitFor(
+    async () => {
+      editor.pointerMove(0, 0);
+      const hover = await settledHover(editor, frame);
+      const onTheLegs = hover?.placement?.restsOn.some((placed) => placed.item === legs);
+      if (!hover?.placement?.accepted || !onTheLegs) throw new Error(hover?.refusal ?? "unseated");
+      return hover;
+    },
+    { timeout: 60_000, interval: 20 },
+  );
+  expect({
+    joints: twisted?.placement?.joints,
+    lines: (placementFeedback(editor.snapshot())?.lines ?? []).map(lineText),
+  }).toEqual({
+    joints: ONE_HIP_PEG,
+    lines: [
+      "1 round socket takes 1 round peg from my-minifig-legs.ldr · held by 1 of 2 round pegs",
+      `Lands ${HIPS_TOP_PLATES} plates up on my-minifig-legs.ldr`,
+    ],
+  });
+}, 180_000);
+
 async function placedCottages() {
   const { editor, backend, container } = await startImportingEditor();
   const cottage = await importUserFile(
@@ -29540,28 +30179,11 @@ const MAIN_LAYERS_BEFORE_NOTES = MAIN_PLAN_LAYERS.filter((layer) => layer !== "n
 const YARD_LAYERS_BEFORE_NOTES = MAIN_LAYERS_BEFORE_NOTES.filter((layer) => layer !== "dimensions");
 
 async function storedBeforeTheNotesLayer(planId: string): Promise<StoredSheetSets> {
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      startSimWorker: () => new MessageChannel().port1,
-    }),
-  );
-  const sheetSets = container.get(SHEET_SETS);
-  const kept: StoredSheetSets[] = [];
-  sheetSets.showWorld({
-    load: async () => undefined,
-    save: (record) => {
-      kept.push(record);
-    },
-    refused: () => undefined,
+  const kept = await keptRecordWithAddedSet(planId, {
+    name: "Yard sheet",
+    layers: YARD_LAYERS_BEFORE_NOTES,
   });
-  await vi.waitFor(() => expect(sheetSets.loading()).toBe(false));
-  const yard = sheetSets.add(planId);
-  sheetSets.update(planId, yard.id, { name: "Yard sheet", layers: YARD_LAYERS_BEFORE_NOTES });
-  await vi.waitFor(() => expect(kept.length).toBeGreaterThan(0));
-  const sets = kept.at(-1)?.plans[planId] ?? [];
+  const sets = kept.plans[planId] ?? [];
   return {
     version: 1,
     plans: {
