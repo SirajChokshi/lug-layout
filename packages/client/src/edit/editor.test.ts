@@ -22409,10 +22409,18 @@ function flatPier(plates: number): string {
   return `track-pier-2x2-${plates}-plates-flat.ldr`;
 }
 
+function studPierTitle(plates: number): string {
+  return `Track pier 2 x 4, ${plates} plates`;
+}
+
+function flatPierTitle(plates: number): string {
+  return `Track pier 2 x 2, ${plates} plates, flat top`;
+}
+
 function preparedPiers(catalog: IPlaceableCatalog): ReadonlyArray<string> {
   return catalog
     .placeables()
-    .flatMap((placeable) => (placeable?.label.startsWith("track-pier-") ? [placeable.label] : []))
+    .flatMap((placeable) => (placeable?.label.startsWith("Track pier ") ? [placeable.label] : []))
     .toSorted();
 }
 
@@ -22435,7 +22443,7 @@ function pierLabels(editor: IEditor): ReadonlyArray<string> {
   return editor
     .snapshot()
     .catalog.map((item) => item.label)
-    .filter((label) => label.startsWith("track-pier-"));
+    .filter((label) => label.startsWith("Track pier "));
 }
 
 function layAtOnce(
@@ -22462,7 +22470,7 @@ it("holds raised track on a user's own pier of official parts exactly like a gen
   const placed = placerNow(editor, backend)(mine, -8 * STUD, 0);
   editor.chooseItem(TRACK_ITEM_ID);
   editor.raiseTrack(PIER_PLATES);
-  await piersReady(editor, catalog, [studPier(PIER_PLATES), flatPier(PIER_PLATES)]);
+  await piersReady(editor, catalog, [studPierTitle(PIER_PLATES), flatPierTitle(PIER_PLATES)]);
   const laid = layAtOnce(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
   const imports = placedImports(editor);
 
@@ -22487,11 +22495,11 @@ it("prepares the stud pier a raised straight and the flat-topped pier a raised c
   const higher = PIER_PLATES + 1;
   editor.chooseItem(TRACK_ITEM_ID);
   editor.raiseTrack(PIER_PLATES);
-  await piersReady(editor, catalog, [studPier(PIER_PLATES), flatPier(PIER_PLATES)]);
+  await piersReady(editor, catalog, [studPierTitle(PIER_PLATES), flatPierTitle(PIER_PLATES)]);
   editor.raiseTrack(1);
   const everyHeight = [PIER_PLATES, higher].flatMap((plates) => [
-    studPier(plates),
-    flatPier(plates),
+    studPierTitle(plates),
+    flatPierTitle(plates),
   ]);
   await piersReady(editor, catalog, everyHeight);
   const listedBefore = pierLabels(editor);
@@ -22517,7 +22525,9 @@ it("prepares the stud pier a raised straight and the flat-topped pier a raised c
   });
   expect(curved).toEqual({ placing: false, pieces: 3, piers: 3 });
   expect(editor.snapshot().modelImport).toBeNull();
-  expect(pierLabels(editor).toSorted()).toEqual([flatPier(higher), studPier(higher)].toSorted());
+  expect(pierLabels(editor).toSorted()).toEqual(
+    [flatPierTitle(higher), studPierTitle(higher)].toSorted(),
+  );
   expect(preparedPiers(catalog)).toEqual(everyHeight.toSorted());
   expect(await repository.importNumbers(studPier(higher))).toHaveLength(1);
   expect(await repository.importNumbers(studPier(PIER_PLATES))).toEqual([]);
@@ -22534,14 +22544,14 @@ it("prepares no pier in the background while the builder has turned Build piers 
   await layRaised(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
   editor.raiseTrack(1);
   editor.setTrackBuildPiers(true);
-  await piersReady(editor, catalog, [studPier(higher), flatPier(higher)]);
+  await piersReady(editor, catalog, [studPierTitle(higher), flatPierTitle(higher)]);
 
   expect(laidHeights(editor)).toEqual([
     [PIER_PLATES, 0],
     [PIER_PLATES, 0],
   ]);
   expect(placedImports(editor)).toEqual([]);
-  expect(preparedPiers(catalog)).toEqual([flatPier(higher), studPier(higher)].toSorted());
+  expect(preparedPiers(catalog)).toEqual([flatPierTitle(higher), studPierTitle(higher)].toSorted());
 }, 180_000);
 
 it("ramps a run from a raised end toward the drawing height one plate per straight on generated piers under its raised ends, so it counts as supported until a pier under one of its joints is removed, and refuses a join it can't climb to in its pieces as too steep", async () => {
@@ -23003,7 +23013,7 @@ it("builds, lists and stores no flat-topped pier under a raised straight whose s
   editor.raiseTrack(PIER_PLATES);
   await layRaised(editor, backend, [-16 * STUD, 0], [0, 0]);
   const studPierLabel = `Track pier 2 x 4, ${PIER_PLATES} plates`;
-  await piersReady(editor, catalog, [studPier(PIER_PLATES), flatPier(PIER_PLATES)]);
+  await piersReady(editor, catalog, [studPierTitle(PIER_PLATES), flatPierTitle(PIER_PLATES)]);
 
   expect(catalogLabel(bare.editor, barePier?.ref ?? "")).toBe(studPierLabel);
   expect(bare.editor.snapshot().track?.unsupported).toBe(0);
