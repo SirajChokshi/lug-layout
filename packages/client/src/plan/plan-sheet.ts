@@ -59,6 +59,36 @@ export interface SheetEvent {
   readonly comment: string | null;
 }
 
+export interface SheetZone {
+  readonly kind: "zone";
+  readonly name: string;
+  readonly owner: string | null;
+  readonly color: string;
+  readonly outline: ReadonlyArray<readonly [number, number]>;
+  readonly textElsewhere?: true;
+}
+
+export interface SheetLabel {
+  readonly kind: "text";
+  readonly text: string;
+  readonly color: string;
+  readonly x: number;
+  readonly z: number;
+  readonly rot: number;
+  readonly heightLdu: number;
+}
+
+export interface SheetRuler {
+  readonly kind: "ruler";
+  readonly color: string;
+  readonly from: readonly [number, number];
+  readonly to: readonly [number, number];
+  readonly length: string;
+  readonly textElsewhere?: true;
+}
+
+export type SheetNote = SheetZone | SheetLabel | SheetRuler;
+
 export interface PlanSheet {
   readonly name: string;
   readonly event: SheetEvent | null;
@@ -71,6 +101,7 @@ export interface PlanSheet {
   readonly roadway: ReadonlyArray<LduRect>;
   readonly ramps: ReadonlyArray<ReadonlyArray<OutlineRing>>;
   readonly placements: ReadonlyArray<SheetPlacement>;
+  readonly notes: ReadonlyArray<SheetNote>;
   readonly partsList: SheetPartsList | null;
   readonly verdict: SheetVerdict;
   readonly disclaimer: string;
