@@ -319,7 +319,8 @@ function areaRecord(
       return { area: { kind: area.kind } };
     case "table": {
       const position = tables.indexOf(area.tableId);
-      return position < 0 ? {} : { area: { kind: "table", table: position + 1 } };
+      if (position >= 0) return { area: { kind: "table", table: position + 1 } };
+      return tables.length === 0 ? {} : { area: { kind: "tables" } };
     }
     default: {
       const unhandled: never = area;

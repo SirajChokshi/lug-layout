@@ -4777,6 +4777,40 @@ it("exports the print sheets kept beside a user's own world in its .brr.zip, and
   await vi.waitFor(() => expect(activePlanSheets(importing.container)).toEqual(YARD_SHEET_SETS));
 }, 240_000);
 
+it("exports a print sheet whose table was deleted as the plan's tables, the way it prints, so a fresh profile importing a user's own world's .brr.zip gets it back as the tables", async () => {
+  const exporting = await userWorldWithAPlan(new IDBFactory());
+  const plans = exporting.container.get(PLAN_SERVICE);
+  plans.drawTable({ minX: 1920, minZ: -640, maxX: 3200, maxZ: 640 });
+  const tables = plans.plans().find((plan) => plan.id === exporting.planId)?.footprint.tables;
+  const second = tables?.[1]?.id;
+  if (tables?.length !== 2 || second === undefined) throw new Error("the plan has two tables");
+  const sheetSets = exporting.container.get(SHEET_SETS);
+  const set = sheetSets.add(exporting.planId);
+  sheetSets.update(exporting.planId, set.id, {
+    name: "Second table",
+    area: { kind: "table", tableId: second },
+  });
+  plans.removeTable(exporting.planId, second);
+  await vi.waitFor(() => expect(exporting.editor.snapshot().unsavedEdits).toBe(false));
+  const { bytes } = await exporting.editor.exportWorld();
+  const archive = await exporting.container.get(WORLD_REPOSITORY).readArchive(bytes);
+  const importing = await storingEditor(new IDBFactory());
+
+  expect(await importing.editor.importWorld(bytes)).toBe(true);
+  const written = archive.ok
+    ? archive.value.manifest.sheets?.[0]?.sets.find((record) => record.name === "Second table")
+    : undefined;
+  await vi.waitFor(() =>
+    expect({
+      written: written?.area ?? null,
+      imported: importing.container
+        .get(SHEET_SETS)
+        .sets(importing.container.get(PLAN_SERVICE).activePlanId() ?? "")
+        .find((imported) => imported.name === "Second table")?.area,
+    }).toEqual({ written: { kind: "tables" }, imported: { kind: "tables" } }),
+  );
+}, 240_000);
+
 it("keeps the print sheets an imported .brr.zip carries beside the world it opens and out of its manifest, so a reload gives them back", async () => {
   const exporting = await userWorldWithAPlan(new IDBFactory());
   const sheetSets = exporting.container.get(SHEET_SETS);
