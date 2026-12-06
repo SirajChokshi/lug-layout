@@ -53,7 +53,7 @@ function bundleIndexWarmUp(bundleBaseUrl: string): HtmlTagDescriptor[] {
   ];
 }
 
-function startupShell(remoteBundleBaseUrl: string | null): Plugin {
+function startupShell(remoteBundle: string | null): Plugin {
   return {
     name: "brr-startup-shell",
     transformIndexHtml: {
@@ -64,7 +64,7 @@ function startupShell(remoteBundleBaseUrl: string | null): Plugin {
         }
         return {
           html: html.replace(DISCLAIMER_SLOT, htmlText(TRADEMARK_DISCLAIMER)),
-          tags: remoteBundleBaseUrl === null ? [] : bundleIndexWarmUp(remoteBundleBaseUrl),
+          tags: remoteBundle === null ? [] : bundleIndexWarmUp(remoteBundle),
         };
       },
     },
