@@ -114,6 +114,7 @@ import {
   type LayerRecordV2,
   type NoteRecordV2,
   type NoteShardV2,
+  type SavedViewV1,
   type TrackRecordV2,
   type WorldArchive,
   type WorldHeader,
@@ -256,7 +257,8 @@ import { lineText, placementFeedback } from "./placement-feedback.ts";
 import type { PlacementHover, PlacementMode } from "./placement-hover.ts";
 import { placementModeSwitchEnabled } from "./placement-mode.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
-import { ViewCamera } from "../camera/view-camera.ts";
+import { ViewCamera, type CameraTarget } from "../camera/view-camera.ts";
+import { EditorCamera, type IEditorCamera } from "../camera/editor-camera.ts";
 import { MemoryKits } from "./memory-kits.test-support.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
 
@@ -3675,6 +3677,42 @@ describe("groups", () => {
     });
   }, 240_000);
 
+  it("pinches about the surface under the fingers' midpoint, picked once as the second finger lands: over a user's own tower, a two-finger spread brings the orbit target's height toward the tower's top by the zoom's own factor, even after the pointer's ray moves off the tower", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const tower = await importUserFile(
+      editor,
+      "my-tower.ldr",
+      userRoadFile(
+        "my-tower.ldr",
+        [0, 1, 2].map((course) => `1 4 0 ${-24 * course} 0 1 0 0 0 1 0 0 0 1 3001.dat`),
+      ),
+    );
+    await placer(editor, backend)(tower, 0, 640);
+    editor.chooseItem(null);
+    const camera = container.get(EDITOR_CAMERA);
+    const input = container.get(INPUT_CONTROLLER);
+    backend.aim(0, 640);
+    const top = new Float64Array(3);
+    const found = editor.surfaceAt(0, 0, top);
+    const topY = top[1] ?? 0;
+    input.pointerDown(touchFinger(FIRST_TOUCH, 600));
+    input.pointerDown(touchFinger(SECOND_TOUCH, 680));
+    backend.aim(3000, 3000);
+    const before = camera.savedView();
+    if (input.pointerMove(touchFinger(SECOND_TOUCH, 740))) input.decideTwoFingers();
+    const after = camera.savedView();
+    input.pointerUp(touchFinger(SECOND_TOUCH, 740), false);
+    input.pointerUp(touchFinger(FIRST_TOUCH, 600), false);
+    const scale = after.distance / before.distance;
+
+    expect({ found, raised: topY > 3 * PLATE_LDU, zoomedIn: scale < 1 }).toEqual({
+      found: true,
+      raised: true,
+      zoomedIn: true,
+    });
+    expect(after.targetY).toBeCloseTo(topY + (before.targetY - topY) * scale, 6);
+  }, 240_000);
+
   it("outlines what a click would select under the pointer in Select, nothing over bare table or on a locked layer, and drops the outline once a part is held, and finds the surface under the pointer for the camera to zoom toward", async () => {
     const { editor, backend, container } = await startImportingEditor();
     const layers = container.get(LAYER_SERVICE);
@@ -4634,6 +4672,9 @@ class StagelessGround implements ITableGround {
   }
   lay(): void {}
   setShowGrid(): void {}
+  topHit(): number {
+    return Number.POSITIVE_INFINITY;
+  }
   stage(): null {
     return null;
   }
@@ -26435,3 +26476,149 @@ describe("the showcase view, through the input controller", () => {
     play.stop();
   }, 240_000);
 });
+
+const FIRST_TOUCH = 31;
+const SECOND_TOUCH = 32;
+
+function touchFinger(pointerId: number, clientX: number): PointerInput {
+  return {
+    pointerId,
+    touch: true,
+    button: 0,
+    clientX,
+    clientY: 360,
+    ndcX: clientX / 640 - 1,
+    ndcY: 0,
+    shiftKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    timeStampMs: 0,
+    view: { left: 0, top: 0, right: 1280, bottom: 720 },
+  };
+}
+
+const CAP_VIEW_WIDTH_PX = 1280;
+const CAP_VIEW_HEIGHT_PX = 720;
+const CAP_START_DISTANCE_LDU = 1_000;
+const CAP_NOTCHES_OUT = 60;
+const FAR_LDU = 640 * STUD;
+
+const ONE_BRICK_CAP_CHANGE_SHARE = 0.01;
+
+function zoomedOutToCap(camera: IEditorCamera, from: SavedViewV1): number {
+  camera.restoreView({ ...from, distance: CAP_START_DISTANCE_LDU });
+  for (let notch = 0; notch < CAP_NOTCHES_OUT; notch++) {
+    camera.wheel(
+      {
+        deltaX: 0,
+        deltaY: 100,
+        deltaMode: 0,
+        ctrlKey: true,
+        altKey: false,
+        eventTimeMs: 0,
+        ndcX: 0,
+        ndcY: 0,
+      },
+      null,
+    );
+  }
+  return camera.savedView().distance;
+}
+
+it("keeps the zoom-out cap at the empty world's two-chunk floor when the user places one brick of their own at its origin, moving it by no more than the brick's own height does, never back down to the one-chunk home area", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const camera = container.get(EDITOR_CAMERA);
+  camera.resize(CAP_VIEW_WIDTH_PX, CAP_VIEW_HEIGHT_PX);
+  const pose = camera.savedView();
+  const empty = zoomedOutToCap(camera, pose);
+  const brick = await importUserFile(
+    editor,
+    "my-brick.ldr",
+    userRoadFile("my-brick.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  await placer(editor, backend)(brick, 0, 0);
+  editor.chooseItem(null);
+  const withBrick = zoomedOutToCap(camera, pose);
+
+  expect(Math.abs(withBrick / empty - 1)).toBeLessThan(ONE_BRICK_CAP_CHANGE_SHARE);
+}, 240_000);
+
+it("keeps the zoom-out cap on the layout as it is: after placing, moving and deleting a user's own model, creating a plan, resizing its room, drawing a table, and Fit all starting and stopping taking in the plan, the cap is the one a camera with no cached fit box works out", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const camera = container.get(EDITOR_CAMERA);
+  const plans = container.get(PLAN_SERVICE);
+  const still: CameraTarget = { setView: () => {} };
+  camera.resize(CAP_VIEW_WIDTH_PX, CAP_VIEW_HEIGHT_PX);
+  const pose = camera.savedView();
+  let fitsPlan = false;
+  const caps = (): { readonly kept: number; readonly fresh: number } => {
+    const fresh = new EditorCamera(still, plans);
+    fresh.resize(CAP_VIEW_WIDTH_PX, CAP_VIEW_HEIGHT_PX);
+    fresh.setFitsPlan(fitsPlan);
+    return { kept: zoomedOutToCap(camera, pose), fresh: zoomedOutToCap(fresh, pose) };
+  };
+  const clickAt = (x: number, z: number): void => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+  };
+  const wall = await importUserFile(
+    editor,
+    "my-wall.ldr",
+    userRoadFile(
+      "my-wall.ldr",
+      [0, 1, 2, 3].map((brick) => `1 4 ${80 * brick} 0 0 1 0 0 0 1 0 0 0 1 3001.dat`),
+    ),
+  );
+  const place = placer(editor, backend);
+  await place(wall, 0, 0);
+  editor.chooseItem(null);
+  const steps: Record<string, { readonly kept: number; readonly fresh: number }> = {};
+  steps["start"] = caps();
+  await place(wall, FAR_LDU, 0);
+  editor.chooseItem(null);
+  steps["placed"] = caps();
+  clickAt(FAR_LDU, 0);
+  editor.moveSelectionBy(FAR_LDU, FAR_LDU, 0);
+  steps["moved"] = caps();
+  editor.deleteSelection(0);
+  steps["deleted"] = caps();
+  clickAt(0, 0);
+  editor.deleteSelection(0);
+  const planId = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 4_800,
+    roomDepthMm: 4_800,
+    originChunkX: 20,
+    originChunkZ: 0,
+  });
+  plans.activatePlan(planId);
+  steps["plan created"] = caps();
+  plans.updatePlan(planId, { roomWidthMm: 9_600 });
+  steps["room resized"] = caps();
+  plans.drawTable({ minX: 16 * CHUNK_LDU, minZ: 0, maxX: 17 * CHUNK_LDU, maxZ: CHUNK_LDU });
+  steps["table drawn"] = caps();
+  await place(wall, 0, 0);
+  editor.chooseItem(null);
+  steps["placed again"] = caps();
+  fitsPlan = true;
+  camera.setFitsPlan(true);
+  steps["takes in the plan"] = caps();
+  fitsPlan = false;
+  camera.setFitsPlan(false);
+  steps["leaves the plan out"] = caps();
+
+  const names = Object.keys(steps);
+  expect(
+    names.map((name, index) => {
+      const step = steps[name];
+      const previous = steps[names[index - 1] ?? ""];
+      return {
+        name,
+        keptIsFresh: step?.kept === step?.fresh,
+        changed: previous === undefined || step?.fresh !== previous.fresh,
+      };
+    }),
+  ).toEqual(names.map((name) => ({ name, keptIsFresh: true, changed: true })));
+}, 240_000);

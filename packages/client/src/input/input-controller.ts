@@ -172,6 +172,7 @@ export class InputController implements IInputController {
   private readonly surface = new Float64Array(3);
   private readonly ignoredTouches = new Set<number>();
   private readonly twoFingers: TwoFingerTouch;
+  private readonly fingersAnchor = new Float64Array(3);
 
   constructor(
     @inject(EDITOR) private readonly editor: IEditor,
@@ -181,7 +182,7 @@ export class InputController implements IInputController {
     @inject(SHOWCASE) private readonly showcase: IShowcase,
   ) {
     const view: TwoFingerCamera = {
-      twoFingerMove: (move) => this.camera.twoFingerMove(move),
+      twoFingerMove: (move) => this.moveFingers(move),
       orbitRequest: (request) => this.camera.orbitRequest(request),
       snapshot: () => this.camera.snapshot(),
     };
@@ -449,6 +450,12 @@ export class InputController implements IInputController {
       this.ignoredTouches.add(pointer.pointerId);
       return false;
     }
+    const onSurface = this.editor.surfaceAt(
+      (first.lastNdcX + pointer.ndcX) / 2,
+      (first.lastNdcY + pointer.ndcY) / 2,
+      this.fingersAnchor,
+    );
+    if (!onSurface) this.anchorOnTarget(this.fingersAnchor);
     this.twoFingers.begin(
       pointer.view,
       first.pointerId,
@@ -491,7 +498,19 @@ export class InputController implements IInputController {
   }
 
   private pinchView(scaleRatio: number, ndcX: number, ndcY: number): void {
-    this.camera.pinch(scaleRatio, ndcX, ndcY);
+    const anchored = this.editor.surfaceAt(ndcX, ndcY, this.surface);
+    this.camera.pinch(scaleRatio, ndcX, ndcY, anchored ? this.surface : null);
+  }
+
+  private moveFingers(move: Float64Array): void {
+    this.camera.twoFingerMoveAbout(move, this.fingersAnchor);
+  }
+
+  private anchorOnTarget(out: Float64Array): void {
+    const view = this.camera.savedView();
+    out[0] = view.targetX;
+    out[1] = view.targetY;
+    out[2] = view.targetZ;
   }
 
   private orbitView(dxPx: number, dyPx: number): void {
