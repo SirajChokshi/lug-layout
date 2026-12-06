@@ -17,7 +17,8 @@ const WEBGL_ERROR = /GL_INVALID|GL_OUT_OF_MEMORY/u;
 const HEADINGS = 16;
 const EAST = 0;
 const WEST = HEADINGS / 2;
-const OVERLAY_HIDDEN = ".scene-labels, .placement-chip, .tool-hud { display: none !important; }";
+const OVERLAY_HIDDEN =
+  ".scene-labels, .placement-chip, .tool-hud, .hotbar-dock { display: none !important; }";
 const OFF_CANVAS: ScreenPoint = { sx: 1, sy: 1 };
 const SCALE_SPAN_LDU = 8 * STUD;
 const LEAST_PX_PER_LDU = 0.12;

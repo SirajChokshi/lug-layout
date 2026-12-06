@@ -94,6 +94,7 @@ footer {
   --centre-left: calc(var(--library-reach) + var(--panel-gap));
   --centre-right: calc(var(--side-column) + var(--panel-gap));
   --hud-hint-row: 18px;
+  --tool-status-basis: 320px;
   --scale-bar-block: 36px;
   --hotbar-block: 0px;
   --target-floor: 24px;

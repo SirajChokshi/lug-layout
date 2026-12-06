@@ -10,7 +10,14 @@ const BASEPLATE = "ldraw:3811@2";
 const RUN_FROM = { x: -200, z: -200 } as const;
 const RUN_TO = { x: 200, z: -200 } as const;
 const BASEPLATE_CLEAR_OF_RUN = { x: 160, z: 160 } as const;
-const PANELS = [".chrome", ".library", ".side-panel", ".tool-hud", ".canvas-key"] as const;
+const PANELS = [
+  ".chrome",
+  ".library",
+  ".side-panel",
+  ".tool-hud",
+  ".hotbar-dock",
+  ".canvas-key",
+] as const;
 const LAYOUT_CLIP = { x: 420, y: 160, width: 740, height: 560 } as const;
 const PLAN_ZOOM_STEPS = 3;
 const THROTTLE_PRESSES = 3;
