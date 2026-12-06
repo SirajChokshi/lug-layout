@@ -16,6 +16,8 @@ import {
   floorRects,
   freeTableName,
   isMarker,
+  reachBands,
+  regionContext,
   LABEL_NUMBERED,
   lowestFreeTableNumber,
   MODEL_SEGMENT,
@@ -37,6 +39,7 @@ import {
   type PlanCheck,
   type PlanPlacement,
   type PlanRegion,
+  type ReachBands,
   type PlanShape,
   type PlanState,
   type PlacementFacts,
@@ -150,6 +153,7 @@ function todaysOverviewOf(snapshot: PlanSnapshot): TodaysOverviewView {
   };
 }
 
+const NO_BAND = new Float64Array(0);
 const TODAYS_HOME_HALF_LDU = 640;
 const TODAYS_HOME_BOX: WorldBox = {
   minX: -TODAYS_HOME_HALF_LDU,
@@ -367,6 +371,7 @@ class TodaysPlanService {
   private unsupportedModels: ReadonlySet<number> = new Set();
   private unsupportedCarriers: ReadonlySet<number> = new Set();
   private unmeasuredCarriers: ReadonlySet<number> = new Set();
+  private readonly reachBandsByPlan = new WeakMap<PlanRegion, ReachBands | null>();
   private lowTrack: ReadonlyMap<number, PlateHeights> = new Map();
   private lowModels: ReadonlyMap<number, PlateHeights> = new Map();
   private lowTrain = "";
@@ -697,6 +702,14 @@ class TodaysPlanService {
   }
 
   private draw(): void {
+    const todaysReachBands = (plan: PlanRegion): ReachBands | null => {
+      const known = this.reachBandsByPlan.get(plan);
+      if (known !== undefined) return known;
+      const { reach, coverage } = regionContext(plan);
+      const bands = reach ? reachBands(reach, coverage.surfaces) : null;
+      this.reachBandsByPlan.set(plan, bands);
+      return bands;
+    };
     const { plans, checks, placements, tableTopY, activePlanId } = this.state;
     const overlays: PlanOverlay[] = plans.map((plan, i) => {
       const check = checks[i];
@@ -720,6 +733,7 @@ class TodaysPlanService {
       });
       const onFloor = (rect: LduRect) => ({ ...rect, minY: floorY, maxY: floorY });
       const room = check?.room;
+      const bands = todaysReachBands(plan);
       return {
         room: {
           minX: room?.minX ?? 0,
@@ -737,6 +751,7 @@ class TodaysPlanService {
           ...onFloor(mmRectInWorld(plan, aisle.rect)),
           crew: aisle.side === "crew",
         })),
+        ...(bands ? { reach: { y: tableTopY, within: NO_BAND, beyond: bands.beyond } } : {}),
         active: plan.id === activePlanId,
       };
     });
