@@ -1297,6 +1297,43 @@ describe("parts library", () => {
     expect(search.snapshot().library).toBeNull();
   }, 120_000);
 
+  it("browses the parts library on its own tab by Rebrickable part category, counts its parts there, and lists only parts when searching on it", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+
+    search.setTab("parts");
+    await vi.waitFor(() => expect(search.snapshot().library?.shelves.length).toBeGreaterThan(0));
+    const browsed = search.snapshot();
+    const shelves = browsed.library?.shelves ?? [];
+    const names = shelves.map((shelf) => shelf.group ?? "");
+    const treeShelf = shelves.find((shelf) => shelf.parts.some((part) => part.id === "3470"));
+    search.setQuery("brick 2 x 4");
+    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    const searched = search.snapshot();
+
+    expect({
+      inNameOrder: names.every(
+        (name, i) => i === 0 || (names[i - 1] ?? "").localeCompare(name, "en") <= 0,
+      ),
+      treeShelf: treeShelf?.group,
+      mostUsedFirst: treeShelf?.parts.every(
+        (part, i, parts) => i === 0 || (parts[i - 1]?.uses ?? 0) >= part.uses,
+      ),
+      browsedCount: browsed.counts.get("parts") === browsed.library?.parts,
+      paletteRows: searched.hits.length,
+      firstPart: searched.library?.hits[0]?.part.id,
+      searchedCount: searched.counts.get("parts") === searched.library?.total,
+    }).toEqual({
+      inNameOrder: true,
+      treeShelf: "Plants & Trees",
+      mostUsedFirst: true,
+      browsedCount: true,
+      paletteRows: 0,
+      firstPart: BRICK_2_X_4,
+      searchedCount: true,
+    });
+  }, 120_000);
+
   it("imports a part while the pointer rests on it, so picking it holds that import without importing it again", async () => {
     let importer: CountingImporter | null = null;
     const { container, editor } = await startEditor((loading) => {

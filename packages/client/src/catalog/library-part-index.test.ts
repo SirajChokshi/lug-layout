@@ -9,6 +9,8 @@ interface Part {
   readonly category: string;
   readonly keywords?: ReadonlyArray<string>;
   readonly rebrickable?: string;
+  readonly group?: string;
+  readonly uses?: number;
   readonly colors: ReadonlyArray<number>;
 }
 
@@ -86,22 +88,84 @@ const SET_PARTS: ReadonlyArray<Part> = [
   },
 ];
 
+const GROUPED: ReadonlyArray<Part> = [
+  {
+    id: "3471",
+    title: "Plant Tree Pyramidal 4 x 4 x 6.667 Type 1",
+    category: "Plant",
+    group: "Plants & Trees",
+    uses: 40,
+    colors: [2],
+  },
+  {
+    id: "3470",
+    title: "Plant Tree Oval 4 x 4 x 6",
+    category: "Plant",
+    group: "Plants & Trees",
+    uses: 900,
+    colors: [2],
+  },
+  {
+    id: "3741",
+    title: "Plant Flower Stem",
+    category: "Plant",
+    group: "Plants & Trees",
+    uses: 900,
+    colors: [2],
+  },
+  {
+    id: "3626c",
+    title: "Minifig Head",
+    category: "Minifig",
+    group: "Minifig Heads",
+    uses: 5000,
+    colors: [15],
+  },
+  {
+    id: "3001",
+    title: "Brick  2 x  4",
+    category: "Brick",
+    group: "Bricks",
+    uses: 9000,
+    colors: [4],
+  },
+  { id: "3010", title: "Brick  1 x  4", category: "Brick", group: "Bricks", uses: 80, colors: [4] },
+  {
+    id: "3004",
+    title: "Brick  1 x  2",
+    category: "Brick",
+    group: "Bricks",
+    uses: 7000,
+    colors: [4],
+  },
+  {
+    id: "4066bp2i",
+    title: "Duplo Brick  1 x  2 x  2 with Pineapples Pattern",
+    category: "Duplo",
+    colors: [15],
+  },
+];
+
 function index(parts: ReadonlyArray<Part> = PARTS): LibraryPartIndex {
   const categories = [...new Set(parts.map((part) => part.category))].toSorted();
+  const groups = [...new Set(parts.flatMap((part) => part.group ?? []))].toSorted();
   return new LibraryPartIndex({
     colors: COLORS,
     file: {
       format: LIBRARY_PARTS_FORMAT,
       sources: {},
       categories,
+      groups,
       parts: {
         id: parts.map((part) => part.id),
         title: parts.map((part) => part.title),
         category: parts.map((part) => categories.indexOf(part.category)),
         keywords: parts.map((part) => [...(part.keywords ?? [])]),
         rebrickable: parts.map((part) => part.rebrickable ?? part.id),
+        group: parts.map((part) => (part.group === undefined ? null : groups.indexOf(part.group))),
         colorCount: parts.map((part) => part.colors.length),
         colors: parts.flatMap((part) => part.colors),
+        uses: parts.map((part) => part.uses ?? 0),
         inventoryCount: parts.map((part) => part.colors.length),
       },
     },
@@ -197,5 +261,30 @@ describe("library part search", () => {
 
   it("collapses LDraw's padded titles for display", () => {
     expect(index().part("3001")?.title).toBe("Brick 2 x 4");
+  });
+
+  it("finds a part by the words of its Rebrickable part category", () => {
+    expect(ids("plants", NOTHING, GROUPED)).toEqual(["3741", "3470", "3471"]);
+    expect(ids("heads", NOTHING, GROUPED)).toEqual(["3626c"]);
+  });
+
+  it("ranks parts that match equally by how many inventories list them, after every part whose own title matches better", () => {
+    expect(ids("brick 1 x", NOTHING, GROUPED)).toEqual(["3004", "3010", "4066bp2i"]);
+    expect(ids("tree", NOTHING, GROUPED)).toEqual(["3470", "3471", "3741"]);
+  });
+});
+
+describe("library part shelves", () => {
+  it("shelves the parts by Rebrickable part category in name order, the most used first on each shelf, and parts with no category last", () => {
+    const shelves = index(GROUPED)
+      .shelves()
+      .map(({ group, parts }) => [group, parts.map((part) => part.id)]);
+
+    expect(shelves).toEqual([
+      ["Bricks", ["3001", "3004", "3010"]],
+      ["Minifig Heads", ["3626c"]],
+      ["Plants & Trees", ["3741", "3470", "3471"]],
+      [null, ["4066bp2i"]],
+    ]);
   });
 });

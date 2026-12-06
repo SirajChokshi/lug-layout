@@ -43,7 +43,7 @@ import {
 import type { IconName } from "./icons/glyphs.ts";
 import { Icon } from "./icons/icon.tsx";
 import { FirstChord } from "./keys.tsx";
-import { LibraryPartResults } from "./library-part-results.tsx";
+import { LibraryPartResults, PartShelves } from "./library-part-results.tsx";
 import { NumberedCaption } from "./numbered-caption.tsx";
 import { OmrSetResults } from "./omr-set-results.tsx";
 import { paletteDragProps } from "./palette-drag.ts";
@@ -731,11 +731,13 @@ const TAB_ICONS: Readonly<Record<PaletteTab, IconName>> = {
   baseplates: "baseplate",
   road: "road",
   sets: "set",
+  parts: "part",
 };
 
 function tabName(tab: PaletteTab): string {
   if (tab === "all") return "All";
   if (tab === "favorites") return "Favourites";
+  if (tab === "parts") return "Parts";
   return CATEGORY_LABEL[tab];
 }
 
@@ -764,9 +766,15 @@ function ShowTabButtons({ elsewhere, counts, onShow }: ElsewhereProps) {
     >
       <Icon name={TAB_ICONS[option]} />
       {tabName(option)}
-      <span className="palette-tab-count">{counts.get(option) ?? 0}</span>
+      <TabCount count={counts.get(option)} />
     </button>
   ));
+}
+
+function TabCount({ count }: { readonly count: number | undefined }) {
+  return count === undefined ? null : (
+    <span className="palette-tab-count">{integer.format(count)}</span>
+  );
 }
 
 function NothingOnTab({
@@ -898,7 +906,8 @@ export const PalettePanel = memo(function PalettePanel({
   } = usePaletteSearchSnapshot(search);
   const nothingListed = hits.length === 0 && unplaceable.length === 0;
   const onlyUnderMoreSets = searching && nothingListed && (omrSets?.hits.length ?? 0) > 0;
-  const nothingOnTab = searching && nothingListed && !onlyUnderMoreSets && tab !== "all";
+  const nothingOnTab =
+    searching && nothingListed && !onlyUnderMoreSets && tab !== "all" && tab !== "parts";
   const [highlight, setHighlight] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
   const remembered = usePaletteMemory(memory);
@@ -1009,7 +1018,7 @@ export const PalettePanel = memo(function PalettePanel({
                   ) : (
                     tabName(option)
                   )}
-                  <span className="palette-tab-count">{counts.get(option) ?? 0}</span>
+                  <TabCount count={counts.get(option)} />
                   {filteredTabs.has(option) && <span className="visually-hidden">, filtered</span>}
                 </button>
               ))}
@@ -1068,6 +1077,14 @@ export const PalettePanel = memo(function PalettePanel({
                   </ul>
                 )}
               </>
+            ) : tab === "parts" && library !== null ? (
+              <PartShelves
+                library={library}
+                placer={libraryPlacer}
+                preferredColor={color}
+                held={held}
+                readOnly={snapshot.readOnly}
+              />
             ) : (
               sections.map((section) => (
                 <CategorySection
