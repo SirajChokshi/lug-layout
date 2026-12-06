@@ -30,7 +30,12 @@ test("on WebGPU, a stud sunk into the transparent brick stacked on it shows thro
   page,
 }) => {
   const editor = await EditorPage.open(page, "", "webgpu");
-  expect(await editor.hud("API")).toBe("webgpu");
+  const api = await editor.hud("API");
+  test.skip(
+    api !== "webgpu" && !process.env["CI"],
+    `this Chrome drew the editor on ${api}; on Linux without a GPU, WebGPU needs Mesa's lavapipe Vulkan driver (mesa-vulkan-drivers)`,
+  );
+  expect(api).toBe("webgpu");
   const probe = await probeWebGpuCanvasCapture(page);
   expect(probe.texture, "a WebGPU canvas cleared to opaque red holds red").toEqual([
     ...OPAQUE_RED_TEXEL,

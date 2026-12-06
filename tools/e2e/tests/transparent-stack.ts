@@ -141,7 +141,7 @@ export async function probeWebGpuCanvasCapture(page: Page): Promise<CanvasProbe>
       if (!context) throw new Error("the probe canvas has no WebGPU context");
       context.configure({
         device,
-        format: gpu.getPreferredCanvasFormat(),
+        format: "rgba8unorm",
         alphaMode: "opaque",
         usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
       });
