@@ -1,3 +1,4 @@
+import { PLATE_LDU, STUD_LDU } from "@brr/math";
 import {
   collisions,
   pinOutcomes,
@@ -8,9 +9,10 @@ import {
   type Vec3,
 } from "./assembly.ts";
 import type { ModulePair } from "./generator.ts";
-import type { HoleLine } from "./technic-frames.ts";
+import type { Axis, HoleLine } from "./technic-frames.ts";
 
 const AXIS_NAMES = ["x", "y", "z"] as const;
+const VERTICAL: Axis = 1;
 const SHIFTED_POSES = [
   { sign: 1, name: "one stud forward along the edge" },
   { sign: -1, name: "one stud back along the edge" },
@@ -111,6 +113,32 @@ export function seamPredictions(pair: ModulePair, span: number): ReadonlyArray<S
     });
   }
   return predictions;
+}
+
+export interface Lift {
+  readonly along: number;
+  readonly across: number;
+  readonly upPlates: number;
+}
+
+function liftedOffset(pair: ModulePair, lift: Lift): Vec3 {
+  const [toX, , toZ] = pair.partnerOffset;
+  return [
+    toX + lift.along * pair.alongEdge[0] - lift.across * Math.sign(toX) * STUD_LDU,
+    pair.partnerOffset[1] + lift.along * pair.alongEdge[1] - lift.upPlates * PLATE_LDU,
+    toZ + lift.along * pair.alongEdge[2] - lift.across * Math.sign(toZ) * STUD_LDU,
+  ];
+}
+
+export function jointsAbove(pair: ModulePair, lift: Lift): number {
+  const partner = translated(pair.partner.assembly, liftedOffset(pair, lift));
+  if (collisions(pair.subject.assembly, partner) !== 0) return 0;
+  const seated = pinOutcomes(pair.subject.assembly, partner).filter(
+    (outcome) => outcome.kind === "inHole",
+  );
+  return seated.some((outcome) => outcome.pin.pin !== null && outcome.pin.pin.axis !== VERTICAL)
+    ? seated.length
+    : 0;
 }
 
 export function solidShiftCollides(pair: ModulePair, sign: number): boolean {

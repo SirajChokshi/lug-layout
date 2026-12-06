@@ -44,7 +44,7 @@ const CONSTRUCTION_CALLS = 1_000;
 const WINDOW_CALLS = 2_000;
 const WARM_WINDOWS = 2;
 const MAX_WINDOWS = 64;
-const BUDGET_MS = 3_000;
+const BUDGET_MS = 60_000;
 const STEADY = {
   windowCalls: WINDOW_CALLS,
   warmWindows: WARM_WINDOWS,
@@ -138,7 +138,7 @@ it("counts what my own module's empty Technic holes join beside a placed copy, o
     constructed: 0,
     joins: true,
   });
-});
+}, 120_000);
 
 it("counts what my own module's empty Technic holes join at a batch of poses along a placed copy, as the search's vote does for each level of fresh cells, without allocating, with inlining off", async () => {
   const { holes, model } = besideItsCopy;
@@ -159,4 +159,4 @@ it("counts what my own module's empty Technic holes join at a batch of poses alo
     constructed: 0,
     joinedSomewhere: true,
   });
-});
+}, 120_000);

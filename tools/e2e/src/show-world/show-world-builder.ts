@@ -151,10 +151,11 @@ export class ShowWorldBuilder {
   private async fill(run: CellRun): Promise<void> {
     const { editor } = this.path;
     const rect = this.layout.runRect(run);
+    const firstTile = centre({ ...rect, maxX: rect.minX + this.layout.cellLdu });
     const before = editor.snapshot().lastFill;
     this.path.drag(
-      rect.minX,
-      rect.minZ,
+      firstTile.x,
+      firstTile.z,
       rect.maxX - CORNER_INSET_LDU,
       rect.maxZ - CORNER_INSET_LDU,
     );
