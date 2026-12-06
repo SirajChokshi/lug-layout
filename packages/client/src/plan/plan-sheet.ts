@@ -1,4 +1,4 @@
-import type { LduRect, OutlineRing, TableTop } from "@brr/domain";
+import type { IssueSeverity, LduRect, OutlineRing, TableTop } from "@brr/domain";
 import type { AisleSide, ObstacleKind } from "@brr/schema/world";
 import type { PlanRowSegment } from "./plan-service.ts";
 import type { IssueTally } from "./plan-verdict.ts";
@@ -11,6 +11,7 @@ export interface SheetPlacement {
   readonly segment: PlanRowSegment;
   readonly rings: ReadonlyArray<OutlineRing>;
   readonly flagged: boolean;
+  readonly straddles?: boolean;
 }
 
 export interface SheetObstacle {
@@ -32,19 +33,61 @@ export interface SheetPartsList {
   readonly uncounted: number;
 }
 
+export interface SheetProblem {
+  readonly severity: IssueSeverity;
+  readonly message: string;
+  readonly numbers: ReadonlyArray<number>;
+}
+
 export interface SheetVerdict {
   readonly buildable: boolean;
   readonly issues: IssueTally;
   readonly unmeasured: number;
   readonly notChecked: ReadonlyArray<string>;
   readonly unchecked: string | null;
+  readonly problems: ReadonlyArray<SheetProblem>;
 }
 
 export interface SheetEvent {
   readonly title: string | null;
+  readonly author: string | null;
+  readonly club: string | null;
+  readonly event: string | null;
+  readonly venue: string | null;
   readonly startDate: string | null;
   readonly endDate: string | null;
+  readonly comment: string | null;
 }
+
+export interface SheetZone {
+  readonly kind: "zone";
+  readonly name: string;
+  readonly owner: string | null;
+  readonly color: string;
+  readonly outline: ReadonlyArray<readonly [number, number]>;
+  readonly textElsewhere?: true;
+}
+
+export interface SheetLabel {
+  readonly kind: "text";
+  readonly text: string;
+  readonly color: string;
+  readonly x: number;
+  readonly z: number;
+  readonly rot: number;
+  readonly heightLdu: number;
+}
+
+export interface SheetRuler {
+  readonly kind: "ruler";
+  readonly color: string;
+  readonly from: readonly [number, number];
+  readonly to: readonly [number, number];
+  readonly length: string;
+  readonly textElsewhere?: true;
+}
+
+export type SheetNote = SheetZone | SheetLabel | SheetRuler;
 
 export interface PlanSheet {
   readonly name: string;
@@ -58,6 +101,7 @@ export interface PlanSheet {
   readonly roadway: ReadonlyArray<LduRect>;
   readonly ramps: ReadonlyArray<ReadonlyArray<OutlineRing>>;
   readonly placements: ReadonlyArray<SheetPlacement>;
+  readonly notes: ReadonlyArray<SheetNote>;
   readonly partsList: SheetPartsList | null;
   readonly verdict: SheetVerdict;
   readonly disclaimer: string;

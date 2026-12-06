@@ -9,8 +9,8 @@ import {
   type GithubMirror,
   type LdrawLibraryIndex as LibraryIndex,
 } from "@brr/schema/bundle";
+import { archiveTree, discardStaging, publishTree, stagingFor } from "../catalog/extracted-tree.ts";
 import { readTarGz } from "../catalog/tar.ts";
-import { publishDirectory } from "../install-directory.ts";
 import type { InputLock } from "../fetch-ldraw.ts";
 import { fetchWithRetry } from "../fetch-retry.ts";
 import { byCodePoints } from "../code-point-order.ts";
@@ -135,12 +135,14 @@ export async function extractLibrary(
       problems: [`${archivePath} has SHA-256 ${actual}, ldraw.lock.json pins ${archive.sha256}`],
     };
   }
+  const extracted = archiveTree(directory, archive.sha256);
+  const staging = await stagingFor(extracted);
   const hashes = new Map<string, string>();
   const published: Record<string, string> = {};
   const problems: string[] = [];
   const { root } = archive.mirror;
-  await publishDirectory(directory, (staging) =>
-    readTarGz(
+  try {
+    await readTarGz(
       archivePath,
       (entryPath) => libraryPath(entryPath, root) !== undefined,
       (entryPath, bytes) => {
@@ -152,12 +154,17 @@ export async function extractLibrary(
         const problem = unofficialProblem(path, bytes);
         if (problem !== undefined) problems.push(problem);
         published[path] = sha256;
+        if (staging === null) return;
         const target = join(staging, path);
         mkdirSync(dirname(target), { recursive: true });
         writeFileSync(target, bytes);
       },
-    ),
-  );
+    );
+  } catch (error) {
+    if (staging !== null) await discardStaging(staging);
+    throw error;
+  }
+  await publishTree(extracted, staging);
   for (const [path, expected] of pinnedFiles(lock)) {
     const found = hashes.get(path);
     if (found === undefined) problems.push(`ldraw.lock.json pins ${path}, the archive lacks it`);

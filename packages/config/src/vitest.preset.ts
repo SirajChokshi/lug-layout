@@ -28,6 +28,7 @@ export function nodeProjectsWithAllocation(
   name: string,
   execArgv: ReadonlyArray<string> = [],
   globalSetup: ReadonlyArray<string> = [],
+  setupFiles: ReadonlyArray<string> = [],
 ) {
   return defineConfig({
     test: {
@@ -39,6 +40,7 @@ export function nodeProjectsWithAllocation(
             exclude: [...configDefaults.exclude, ALLOCATION_TESTS],
             execArgv: [...execArgv],
             globalSetup: [...globalSetup],
+            setupFiles: [...setupFiles],
           },
         },
         {
@@ -49,6 +51,7 @@ export function nodeProjectsWithAllocation(
             fileParallelism: false,
             sequence: { groupOrder: 1 },
             execArgv: ALLOCATION_EXEC_ARGV,
+            setupFiles: [...setupFiles],
           },
         },
       ],

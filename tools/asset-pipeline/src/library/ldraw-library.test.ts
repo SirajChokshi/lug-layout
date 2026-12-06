@@ -1,6 +1,6 @@
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { InputLock } from "../fetch-ldraw.ts";
 import { sha256Hex, type ObjectStore } from "../r2.ts";
@@ -11,7 +11,7 @@ import {
   type ObjectReader,
 } from "./ldraw-library.ts";
 import { tarGz } from "../catalog/tar-gz.test-support.ts";
-import { raceDrivers } from "../concurrent-publish.test-support.ts";
+import { scratchOfChild, type ChildEnding } from "../catalog/scratch-owner.test-support.ts";
 
 const CA_LICENSE = "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt";
 const NON_CA_LICENSE = "0 !LICENSE Not redistributable : see NonCAreadme.txt";
@@ -23,10 +23,16 @@ const SOURCE = {
 };
 const TOP = "library-c0ffee";
 const ARCHIVE_FILE = "library.tar.gz";
-const RACE_PARTS = 4000;
-const RACE_DIRECTORIES = ["parts", "parts/s", "p", "p/48"];
-const RACERS = 4;
-const RACE_TIMEOUT_MS = 60_000;
+const PARTS_IN_A_RACE = 2000;
+const RACING_EXTRACTIONS = 3;
+const EXTRACTED_TREE = new URL("../catalog/extracted-tree.ts", import.meta.url).href;
+
+async function exists(path: string): Promise<boolean> {
+  return lstat(path).then(
+    () => true,
+    () => false,
+  );
+}
 
 function ldrawFile(name: string, license = CA_LICENSE, org = "Part"): string {
   return [
@@ -102,13 +108,6 @@ class MemoryStore implements ObjectStore {
 
   readonly read: ObjectReader = async (key) => this.objects.get(key)?.body;
 }
-
-const RACE_LIBRARY = Object.fromEntries(
-  Array.from({ length: RACE_PARTS }, (_, index) => [
-    `${RACE_DIRECTORIES[index % RACE_DIRECTORIES.length]}/${index}.dat`,
-    ldrawFile(`${index}.dat`),
-  ]),
-);
 
 const directories: string[] = [];
 
@@ -227,6 +226,90 @@ describe("LDraw library publishing", () => {
     expect(problems).toEqual([problem]);
   });
 
+  it("keeps every extracted file readable while other extractions of the same pinned archive run, and leaves one whole tree when they start together", async () => {
+    const parts = Object.fromEntries(
+      Array.from({ length: PARTS_IN_A_RACE }, (_, part) => [
+        `parts/g${part}.dat`,
+        ldrawFile(`g${part}.dat`),
+      ]),
+    );
+    const library = { ...LIBRARY, ...parts };
+    const expected = [...PUBLISHED, ...Object.keys(parts)].toSorted();
+    const archive = archiveOf(library);
+    const lock = lockFor(archive, {});
+    const { archivePath, out } = await workspace(archive);
+    await extractLibrary(archivePath, lock, out);
+    const missing: string[] = [];
+    const reading = { again: true };
+    const reader = (async () => {
+      while (reading.again) {
+        for (const path of expected) {
+          await readFile(join(out, path)).catch(() => missing.push(path));
+        }
+      }
+    })();
+    const following = await Promise.all(
+      Array.from({ length: RACING_EXTRACTIONS }, () => extractLibrary(archivePath, lock, out)),
+    );
+    reading.again = false;
+    await reader;
+    const fresh = join(dirname(out), "fresh");
+    const together = await Promise.all(
+      Array.from({ length: RACING_EXTRACTIONS }, () => extractLibrary(archivePath, lock, fresh)),
+    );
+
+    expect({
+      missing,
+      indexed: [...following, ...together].map(({ index }) => Object.keys(index.files).toSorted()),
+      fresh: (await readdir(fresh, { recursive: true, withFileTypes: true }))
+        .filter((entry) => entry.isFile())
+        .map((entry) => relative(fresh, join(entry.parentPath, entry.name)))
+        .toSorted(),
+      beside: (await readdir(dirname(out))).filter((entry) => entry.startsWith("fresh")).toSorted(),
+    }).toEqual({
+      missing: [],
+      indexed: Array.from({ length: RACING_EXTRACTIONS * 2 }, () => expected),
+      fresh: expected,
+      beside: ["fresh", expect.stringMatching(/^fresh-[0-9a-f]+$/u)],
+    });
+  });
+
+  it("removes the staging an interrupted extraction left beside the library, and keeps a running extraction's", async () => {
+    const archive = archiveOf(LIBRARY);
+    const { archivePath, out } = await workspace(archive);
+    const staging = (ending: ChildEnding) =>
+      scratchOfChild(
+        [
+          `import { archiveTree, stagingFor } from ${JSON.stringify(EXTRACTED_TREE)};`,
+          `const staging = await stagingFor(archiveTree(${JSON.stringify(out)}, ${JSON.stringify(sha256Hex(archive))}));`,
+        ].join("\n"),
+        "staging",
+        ending,
+      );
+    const running = await staging("running");
+    const interrupted = await staging("killed");
+    try {
+      const before = {
+        interrupted: await exists(interrupted.path),
+        running: await exists(running.path),
+      };
+
+      await extractLibrary(archivePath, lockFor(archive, {}), out);
+
+      expect({
+        before,
+        after: { interrupted: await exists(interrupted.path), running: await exists(running.path) },
+        extracted: (await readdir(out)).toSorted(),
+      }).toEqual({
+        before: { interrupted: true, running: true },
+        after: { interrupted: false, running: true },
+        extracted: ["CAlicense4.txt", "p", "parts"],
+      });
+    } finally {
+      await running.stop();
+    }
+  });
+
   it("refuses an archive whose bytes differ from the lock before extracting anything", async () => {
     const pinnedArchive = archiveOf(LIBRARY);
     const { archivePath, out } = await workspace(archiveOf({ ...LIBRARY, "p/extra.dat": "x" }));
@@ -238,27 +321,6 @@ describe("LDraw library publishing", () => {
     ]);
     await expect(readdir(out)).rejects.toThrow("ENOENT");
   });
-
-  it.each([
-    ["a fresh directory", false],
-    ["the library a previous run extracted", true],
-  ])(
-    "never shows a reader a missing or partial library while processes released together extract it into %s",
-    async (_, extractedBefore) => {
-      const archive = archiveOf(RACE_LIBRARY);
-      const lock = lockFor(archive, {});
-      const { archivePath, out } = await workspace(archive);
-      if (extractedBefore) await extractLibrary(archivePath, lock, out);
-
-      const exits = await raceDrivers({ kind: "library", target: out, archivePath, lock }, RACERS);
-
-      expect({ exits, workspace: (await readdir(join(out, ".."))).toSorted() }).toEqual({
-        exits: Array.from({ length: RACERS }, () => ({ code: 0, stderr: "" })),
-        workspace: ["extracted", ARCHIVE_FILE].toSorted(),
-      });
-    },
-    RACE_TIMEOUT_MS,
-  );
 
   it("reports served objects that differ from the index, and an unpublished library", async () => {
     const { store, lock } = await published(LIBRARY, { "parts/3001.dat": BRICK });

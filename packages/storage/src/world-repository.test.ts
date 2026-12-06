@@ -88,7 +88,7 @@ function archivePlacing(
   };
 }
 
-it("carries each placed model file under its content hash, and refuses one that is altered, missing or unplaced", async () => {
+it("carries each placed model file under its content hash, and one the world keeps unplaced, and refuses one that is altered, missing, or neither placed nor kept", async () => {
   const repository = new IndexedDbWorldRepository(NO_DATABASE, null);
   const road = await modelFile("custom road.ldr", "0 Road\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat\n");
   const modular = await modelFile(
@@ -122,6 +122,18 @@ it("carries each placed model file under its content hash, and refuses one that 
   );
   expect(unplaced.ok ? [] : unplaced.issues.map((issue) => issue.message)).toEqual([
     "is not used by any placement",
+  ]);
+
+  const keeping = archivePlacing([road], [road, modular]);
+  const kept = await repository.readArchive(
+    repository.packArchive({
+      ...keeping,
+      manifest: { ...keeping.manifest, models: [modular.sha256] },
+    }),
+  );
+  expect(kept.ok && kept.value.imports.map((file) => file.name).toSorted()).toEqual([
+    "custom road.ldr",
+    "modular.mpd",
   ]);
 });
 
@@ -255,7 +267,7 @@ function repositoryOn(factory: IDBFactory) {
   return container.get(WORLD_REPOSITORY);
 }
 
-it("refuses a change to a world whose stored copy is gone, writing nothing, and restores the whole world under its id only while nothing is stored there", async () => {
+it("refuses a change to a world whose stored copy is gone, writing nothing and creating no database, and restores the whole world under its id only while nothing is stored there", async () => {
   const factory = new IDBFactory();
   const worlds = repositoryOn(factory);
   const west = worldShards([{ ref: "ldraw:3811", color: 2, x: 0, z: 0, yPlates: 0, rot: 0 }], []);
@@ -272,15 +284,19 @@ it("refuses a change to a world whose stored copy is gone, writing nothing, and 
 
   const change = worlds.save(id, { header: HEADER, put: west, drop: [], ...NO_NOTES });
   await expect(change).rejects.toBeInstanceOf(WorldNotStored);
+  const createdOnRefusal = (await factory.databases()).some(
+    ({ name }) => name === worldDatabaseName(id),
+  );
   const afterRefusal = await storedShardTexts(factory, id);
   await worlds.restore(id, HEADER, [...west, ...east], []);
   const restored = await worlds.read(id);
   const overwrite = worlds.restore(id, HEADER, west, []);
 
   expect({
+    createdOnRefusal,
     afterRefusal,
     restored: restored.ok ? restored.value.shards.length : restored.issues,
-  }).toEqual({ afterRefusal: [], restored: 2 });
+  }).toEqual({ createdOnRefusal: false, afterRefusal: [], restored: 2 });
   await expect(overwrite).rejects.toThrow(`world ${id} is stored already`);
   const kept = await worlds.read(id);
   expect(kept.ok ? kept.value.shards.length : kept.issues).toBe(2);
@@ -315,6 +331,46 @@ it("takes a removed world off the list at once while another tab still has its d
   expect(whileOpen).toEqual({
     listed: [],
     databases: expect.arrayContaining([worldDatabaseName(id)]),
+  });
+});
+
+it("keeps a deleted world's tombstone in a database of its own, apart from the world list, until it's taken back or the world is restored under its id", async () => {
+  const factory = new IDBFactory();
+  const worlds = repositoryOn(factory);
+  const deleted = await worlds.create(HEADER, [], []);
+  const takenBack = await worlds.create(HEADER, [], []);
+  const untouched = await worlds.create(HEADER, [], []);
+
+  await worlds.tombstone(deleted.id);
+  await worlds.tombstone(takenBack.id);
+  const written = {
+    deleted: await worlds.tombstoned(deleted.id),
+    takenBack: await worlds.tombstoned(takenBack.id),
+    untouched: await worlds.tombstoned(untouched.id),
+    databases: (await factory.databases()).map(({ name }) => name),
+  };
+  await worlds.untombstone(takenBack.id);
+  await worlds.remove(deleted.id);
+  const removed = await worlds.tombstoned(deleted.id);
+  await worlds.restore(deleted.id, HEADER, [], []);
+
+  expect({
+    written,
+    afterTakingBack: await worlds.tombstoned(takenBack.id),
+    removed,
+    afterRestore: await worlds.tombstoned(deleted.id),
+    listed: (await worlds.list()).map(({ id }) => id).toSorted(),
+  }).toEqual({
+    written: {
+      deleted: true,
+      takenBack: true,
+      untouched: false,
+      databases: expect.arrayContaining(["brr-deleted-worlds"]),
+    },
+    afterTakingBack: false,
+    removed: true,
+    afterRestore: false,
+    listed: [deleted.id, takenBack.id, untouched.id].toSorted(),
   });
 });
 
@@ -370,7 +426,7 @@ async function storedShardTexts(factory: IDBFactory, id: string): Promise<string
   return texts.map(String);
 }
 
-it("opens a world an earlier version saved as schema v1, and keeps saving it as v2 beside the shards it hasn't rewritten", async () => {
+it("opens a world an earlier version saved as schema v1, and keeps saving it as v3 beside the shards it hasn't rewritten", async () => {
   const factory = new IDBFactory();
   await seedV1World(factory, "saved-by-v1");
   const worlds = repositoryOn(factory);
@@ -394,7 +450,7 @@ it("opens a world an earlier version saved as schema v1, and keeps saving it as 
   expect(reopened.value.shards.map((shard) => shard.schemaVersion)).toEqual([2, 2, 2]);
   expect(
     (await storedShardTexts(factory, "saved-by-v1")).map((text) => JSON.parse(text).schemaVersion),
-  ).toEqual([1, 1, 2]);
+  ).toEqual([1, 1, 3]);
 });
 
 async function seedUnnumberedImport(factory: IDBFactory, file: ImportedFile): Promise<void> {
@@ -424,7 +480,7 @@ it("keeps the number each model file is listed under with its stored file, finds
 
   const before = {
     earlier: await imports.importedFile(earlier.sha256),
-    numbers: await imports.importNumbers(name),
+    numbers: (await imports.importNumbers([name])).get(name),
   };
   await imports.putImportedFiles([
     { ...edited, number: 2 },
@@ -434,7 +490,7 @@ it("keeps the number each model file is listed under with its stored file, finds
 
   expect({
     before,
-    numbers: [...(await imports.importNumbers(name))].toSorted(),
+    numbers: [...((await imports.importNumbers([name])).get(name) ?? [])].toSorted(),
     edited: await imports.importedFile(edited.sha256),
   }).toEqual({
     before: { earlier, numbers: [] },
@@ -574,6 +630,25 @@ it("writes no sheet sets, and creates no database, for a listed world whose data
 
   expect({ read, database: databases.includes(worldDatabaseName(id)) }).toEqual({
     read: undefined,
+    database: false,
+  });
+});
+
+it("checks and watches a listed world whose database is gone without creating it, and the watch reports it lost", async () => {
+  const factory = new IDBFactory();
+  const worlds = repositoryOn(factory);
+  const { id } = await worlds.create(HEADER, [], []);
+  await deleteDatabase(factory, worldDatabaseName(id));
+  const lost = vi.fn<() => void>();
+
+  const check = await worlds.checkStored(id, []);
+  const stop = worlds.watchStored(id, lost);
+  await vi.waitFor(() => expect(lost).toHaveBeenCalledTimes(1));
+  stop();
+  const databases = (await factory.databases()).map((database) => database.name);
+
+  expect({ check, database: databases.includes(worldDatabaseName(id)) }).toEqual({
+    check: { listed: true, manifest: false, missingImports: [] },
     database: false,
   });
 });

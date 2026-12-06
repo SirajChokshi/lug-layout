@@ -1,8 +1,8 @@
 use rustc_hash::FxHashMap;
 
 use super::{CoverInstance, PartSolid};
-use crate::clip::{clip_to_box, polygon_area};
 use crate::mesh::WELD_EPSILON_LDU;
+use brick_geom::clip::{clip_to_box, polygon_area};
 use brick_math::affine::Vec3;
 use brick_math::units::{self, SIXTEENTHS_PER_LDU};
 

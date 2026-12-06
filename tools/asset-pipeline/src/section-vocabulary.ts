@@ -8,9 +8,10 @@ import {
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { createHash } from "node:crypto";
 import { createReadStream, mkdirSync, writeFileSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
+import { archiveTree, discardStaging, publishTree, stagingFor } from "./catalog/extracted-tree.ts";
 import { readTarGz } from "./catalog/tar.ts";
-import { publishDirectory } from "./install-directory.ts";
 import type { CatalogLock } from "./fetch-ldraw.ts";
 
 export const CONNECTOR_SOURCE_USE: CatalogSourceUse = "connectors";
@@ -63,6 +64,24 @@ function repositoryPath(entryPath: string): string | undefined {
   return slash < 0 ? undefined : entryPath.slice(slash + 1);
 }
 
+async function treeFiles(directory: string): Promise<number> {
+  const entries = await readdir(directory, { recursive: true, withFileTypes: true });
+  return entries.filter((entry) => entry.isFile()).length;
+}
+
+async function extractInto(archivePath: string, staging: string): Promise<void> {
+  let files = 0;
+  await readTarGz(archivePath, shadowFile, (entryPath, bytes) => {
+    const path = repositoryPath(entryPath);
+    if (path === undefined) return;
+    const target = join(staging, path);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, bytes);
+    files++;
+  });
+  if (files === 0) throw new Error(`${archivePath} holds no shadow files`);
+}
+
 export async function extractShadowArchive(
   archivePath: string,
   sha256: string,
@@ -72,19 +91,18 @@ export async function extractShadowArchive(
   if (actual !== sha256) {
     throw new Error(`${archivePath} has SHA-256 ${actual}, ldraw.lock.json pins ${sha256}`);
   }
-  return publishDirectory(directory, async (staging) => {
-    let files = 0;
-    await readTarGz(archivePath, shadowFile, (entryPath, bytes) => {
-      const path = repositoryPath(entryPath);
-      if (path === undefined) return;
-      const target = join(staging, path);
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, bytes);
-      files++;
-    });
-    if (files === 0) throw new Error(`${archivePath} holds no shadow files`);
-    return files;
-  });
+  const extracted = archiveTree(directory, sha256);
+  const staging = await stagingFor(extracted);
+  if (staging !== null) {
+    try {
+      await extractInto(archivePath, staging);
+    } catch (error) {
+      await discardStaging(staging);
+      throw error;
+    }
+  }
+  await publishTree(extracted, staging);
+  return treeFiles(extracted.tree);
 }
 
 export function shadowVocabularyAttribution(source: GithubArchive): string {

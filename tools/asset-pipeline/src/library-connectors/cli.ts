@@ -2,12 +2,13 @@ import { LibraryConnectorsPin, LibraryEndFaces, LibraryMoves } from "@brr/schema
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { availableParallelism, tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
+import { availableParallelism } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as v from "valibot";
 import { BUNDLE_DATA_DIRECTORIES, BUNDLE_DATA_FILES } from "../bundle-data.ts";
+import { withRunDirectory } from "../catalog/run-directory.ts";
 import { catalogSourceDirectory, restoreFiles, type InputLock } from "../fetch-ldraw.ts";
 import { extractLibrary, httpReader, pinnedArchive } from "../library/ldraw-library.ts";
 import { bundleBaseUrl, liveBundleLibraryConnectorsIndexes } from "../pointer/live-bundles.ts";
@@ -22,7 +23,11 @@ import {
   writeOrCheckPin,
   type ServedScope,
 } from "../publication/pinned-publication.ts";
-import { assembleLibraryConnectors, LIBRARY_CONNECTORS_PIN } from "./assemble.ts";
+import {
+  assembleLibraryConnectors,
+  LIBRARY_CONNECTORS_OUT,
+  LIBRARY_CONNECTORS_PIN,
+} from "./assemble.ts";
 import { LIBRARY_END_FACES, surveyEndFaces } from "./end-face-survey.ts";
 import { LIBRARY_MOVES, surveyMoves } from "./moves-survey.ts";
 import { libraryConnectorsPointer, libraryConnectorsPublication } from "./publish.ts";
@@ -32,11 +37,11 @@ const repoRoot = join(toolRoot, "..", "..");
 const catalogRoot = join(repoRoot, ".cache", "catalog");
 const ldrawLibraryRoot = join(repoRoot, ".cache", "ldraw-library");
 const shadowLibraryRoot = join(repoRoot, ".cache", "ldcad-shadow-library");
-const outRoot = join(toolRoot, "dist", "library-connectors");
+const buildPrefix = join(repoRoot, ".cache", "library-connectors-build-");
+const outRoot = join(repoRoot, LIBRARY_CONNECTORS_OUT);
 const binary = join(repoRoot, "target", "release", "library-connectors");
 const trackGeometryBinary = join(repoRoot, "target", "release", "track-geometry");
 const LDRAW_NAMESPACE = "ldraw:";
-const BUILD_ROOT_PREFIX = "brr-library-connectors-build-";
 const storeConfigPath = join(repoRoot, "infra", "cloudflare", "part-bundles.json");
 const bundleFallbackPath = join(repoRoot, "infra", "cloudflare", "bundle-fallback.json");
 
@@ -100,11 +105,9 @@ async function precompute(check: boolean): Promise<void> {
     "--bin",
     "track-geometry",
   ]);
-  const buildRoot = await mkdtemp(join(tmpdir(), BUILD_ROOT_PREFIX));
   const shards = availableParallelism();
   const started = performance.now();
-  let pin: LibraryConnectorsPin;
-  try {
+  const pin = await withRunDirectory(buildPrefix, async (build) => {
     await Promise.all(
       Array.from({ length: shards }, (_, shard) =>
         runShard([
@@ -121,22 +124,20 @@ async function precompute(check: boolean): Promise<void> {
           "--vocabulary",
           join(repoRoot, BUNDLE_DATA_FILES.sectionVocabulary),
           "--out",
-          buildRoot,
+          build,
           "--shard",
           `${shard}/${shards}`,
         ]),
       ),
     );
-    pin = await assembleLibraryConnectors({
-      build: buildRoot,
+    return assembleLibraryConnectors({
+      build,
       out: outRoot,
       ldraw: lock.source,
       shadow: shadow.source,
       sectionVocabulary: await fileSha256(join(repoRoot, BUNDLE_DATA_FILES.sectionVocabulary)),
     });
-  } finally {
-    await rm(buildRoot, { recursive: true, force: true });
-  }
+  });
   const seconds = Math.round((performance.now() - started) / 1000);
   const summary = `${pin.parts} parts in ${seconds} s on ${shards} shards: ${pin.records.connectivity} connectivity and ${pin.records.connectors} connector records, index ${pin.index.sha256}`;
   const outcome = await writeOrCheckPin(
