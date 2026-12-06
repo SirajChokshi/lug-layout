@@ -16,7 +16,8 @@ use brick_compile::track_geometry::{reach_track_geometry, track_geometry};
 use brick_compile::vehicle::{
     measured_members, part_bounds, wheelset_rides_json, PartFace, RunningGear, Vehicle,
 };
-use brick_compile::{compile_part, CompileError, CompileOptions, CompiledPart, TechnicPrimitives};
+use brick_compile::{compile_part, CompileError, CompileOptions, CompiledPart};
+use brick_extract::TechnicPrimitives;
 use brick_ldraw::flatten::Flattener;
 use brick_ldraw::library::Library;
 use brick_ldraw::model::{bake_model_with, submodel_index, BakeOptions, ModelInstance};

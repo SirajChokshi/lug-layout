@@ -3,10 +3,10 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use brick_compile::connect::ShadowSnaps;
-use brick_compile::ends::{cylinder_ends, read_end, Reading};
 use brick_compile_cli::LazyLibrary;
 use brick_connect::{Gender, Shape};
+use brick_extract::ends::{cylinder_ends, read_end, Reading};
+use brick_extract::ShadowSnaps;
 use brick_ldraw::flatten::{Flattener, Triangle};
 use brick_ldraw::library::{Library, Lod};
 use brick_math::affine::Affine;
