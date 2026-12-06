@@ -1,35 +1,70 @@
-import { readFile, readdir } from "node:fs/promises";
-import { expect, it } from "vitest";
+import { readdirSync, readFileSync } from "node:fs";
+import { expect, test } from "vitest";
 
-const RUST_SOURCE_DIRECTORY = new URL("../../../crates/brick-layout-wasm/src/", import.meta.url);
+const MIRROR = new URL("./layout-kernel.ts", import.meta.url);
+const MODULE_SOURCE = new URL("../../../crates/brick-layout-wasm/src/", import.meta.url);
+const MIRRORED_CODE = /^const ([A-Z][A-Z0-9_]*) = (-\d+);$/gmu;
+const MODULE_CODE = /^(?:pub(?:\([a-z]+\))? )?const ([A-Z][A-Z0-9_]*): i32 = (-\d+);$/gmu;
 const MIRROR_PREFIX_OF_MODULE = new Map([["lattice.rs", "LATTICE_"]]);
-const TYPESCRIPT_MIRROR = new URL("./layout-kernel.ts", import.meta.url);
-const RUST_CODE = /^pub const ([A-Z_]+): i32 = (-\d+);$/gm;
-const MIRRORED_CODE = /^(?:export )?const ([A-Z_]+) = (-\d+);$/gm;
 
-function codesIn(source: string, pattern: RegExp): Array<readonly [string, number]> {
-  return Array.from(source.matchAll(pattern), ([, name = "", value = ""]) => [name, Number(value)]);
+interface Code {
+  readonly name: string;
+  readonly value: number;
 }
 
-async function rustCodesOf(file: string): Promise<Array<readonly [string, number]>> {
-  const prefix = MIRROR_PREFIX_OF_MODULE.get(file) ?? "";
-  const source = await readFile(new URL(file, RUST_SOURCE_DIRECTORY), "utf8");
-  return codesIn(source, RUST_CODE).map(([name, value]) => [`${prefix}${name}`, value] as const);
+function codesIn(text: string, pattern: RegExp, source: string): Code[] {
+  return [...text.matchAll(pattern)].map(([, name, value]) => ({
+    name: `${source}${name}`,
+    value: Number(value),
+  }));
 }
 
-it("keeps every status code the TypeScript mirror reads at the value the layout module's Rust returns, with no two Rust codes sharing a value", async () => {
-  const rustFiles = (await readdir(RUST_SOURCE_DIRECTORY)).filter((file) => file.endsWith(".rs"));
-  const rust = (await Promise.all(rustFiles.map(rustCodesOf))).flat();
-  const mirrored = codesIn(await readFile(TYPESCRIPT_MIRROR, "utf8"), MIRRORED_CODE);
-  const rustValue = new Map(rust);
-  const sharedValues = rust.filter(
-    ([name, value]) =>
-      rust.findIndex(([, other]) => other === value) !== rust.findIndex(([n]) => n === name),
-  );
+function moduleCodes(): Code[] {
+  return readdirSync(MODULE_SOURCE)
+    .filter((file) => file.endsWith(".rs"))
+    .toSorted()
+    .flatMap((file) =>
+      codesIn(readFileSync(new URL(file, MODULE_SOURCE), "utf8"), MODULE_CODE, `${file} `),
+    );
+}
 
-  expect({
-    mirrored: mirrored.length > 0,
-    unlikeRust: mirrored.filter(([name, value]) => rustValue.get(name) !== value),
-    sharedValues,
-  }).toEqual({ mirrored: true, unlikeRust: [], sharedValues: [] });
+function sharedValues(codes: ReadonlyArray<Code>): Record<number, string[]> {
+  const named = new Map<number, string[]>();
+  for (const { name, value } of codes) named.set(value, [...(named.get(value) ?? []), name]);
+  return Object.fromEntries([...named].filter(([, names]) => names.length > 1));
+}
+
+const mirrored = codesIn(readFileSync(MIRROR, "utf8"), MIRRORED_CODE, "");
+const kernel = moduleCodes();
+
+test("the TypeScript mirror of the layout module's codes gives each code its own value", () => {
+  expect(mirrored.length).toBeGreaterThan(0);
+  expect(sharedValues(mirrored)).toEqual({});
+});
+
+test("the layout module's codes, private ones included, each have their own value", () => {
+  expect(kernel.length).toBeGreaterThan(0);
+  expect(sharedValues(kernel)).toEqual({});
+});
+
+test("every code the TypeScript mirror names is one the layout module defines", () => {
+  const defined = new Set(kernel.map(({ value }) => value));
+  expect(mirrored.filter(({ value }) => !defined.has(value))).toEqual([]);
+});
+
+test("every code the TypeScript mirror names after a layout module code has that code's value", () => {
+  const valuesByName = new Map<string, number[]>();
+  for (const file of readdirSync(MODULE_SOURCE).filter((name) => name.endsWith(".rs"))) {
+    const prefix = MIRROR_PREFIX_OF_MODULE.get(file) ?? "";
+    const text = readFileSync(new URL(file, MODULE_SOURCE), "utf8");
+    for (const { name, value } of codesIn(text, MODULE_CODE, prefix)) {
+      valuesByName.set(name, [...(valuesByName.get(name) ?? []), value]);
+    }
+  }
+  expect(
+    mirrored.filter(({ name, value }) => {
+      const values = valuesByName.get(name);
+      return values !== undefined && (values.length !== 1 || values[0] !== value);
+    }),
+  ).toEqual([]);
 });
