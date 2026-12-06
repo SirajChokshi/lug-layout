@@ -1064,6 +1064,40 @@ describe("ConnectionSolver with sparse connectors", () => {
     expect(candidates.votes[0]).toBe(0);
   });
 
+  it("answers a model's pins the same, lattice proposals included, whether it was queried before or after a neighbour's insert registered the holes' class, sparse alone and with every family", () => {
+    const probe = window(pose(-NEIGHBOUR_WIDTH_LDU + STUD_LDU, 0, 0), 2, 1);
+    const answersFor = (solver: ConnectionSolver, pins: ModelConnectors) => {
+      const ranked = new CandidatePoses();
+      solver.rank(pins, probe, ranked);
+      return {
+        lattice: proposedOnLattice(solver, pins, probe),
+        rankedTop: [ranked.x[0], ranked.z[0], ranked.votes[0]],
+        mates: matesAt(solver, pins, pose(-NEIGHBOUR_WIDTH_LDU, 0, 0)),
+      };
+    };
+    const orders = [sparseOnly, allFamilies].map((make) => {
+      const pins = single(edgePins());
+      const holes = single(edgeHoles());
+      const holesFirst = make();
+      holesFirst.insert(holes, pose(0, 0, 0), 1);
+      const pinsFirst = make();
+      pinsFirst.rank(pins, probe, new CandidatePoses());
+      proposedOnLattice(pinsFirst, pins, probe);
+      pinsFirst.insert(holes, pose(0, 0, 0), 1);
+      return { holesFirst: answersFor(holesFirst, pins), pinsFirst: answersFor(pinsFirst, pins) };
+    });
+
+    const holesFirstAnswer = {
+      lattice: [[-NEIGHBOUR_WIDTH_LDU, 0, 0, 0]],
+      rankedTop: [-NEIGHBOUR_WIDTH_LDU, 0, EDGE_ROWS.length],
+      mates: EDGE_ROWS.length,
+    };
+    expect(orders).toEqual([
+      { holesFirst: holesFirstAnswer, pinsFirst: holesFirstAnswer },
+      { holesFirst: holesFirstAnswer, pinsFirst: holesFirstAnswer },
+    ]);
+  });
+
   it("never mates or proposes sparse connectors that point the same way or sit off whole plates", () => {
     const solver = allFamilies();
     solver.insert(single(edgeHoles()), pose(0, 0, 0), 22);

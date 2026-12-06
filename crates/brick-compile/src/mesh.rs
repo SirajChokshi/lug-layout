@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use crate::flatten::Triangle;
+use brick_ldraw::flatten::Triangle;
 use brick_math::affine::Vec3;
 
 pub const WELD_EPSILON_LDU: f64 = 0.05;

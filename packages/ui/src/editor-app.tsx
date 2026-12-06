@@ -22,6 +22,7 @@ import {
   type ILayerService,
   type InputShell,
   type INotices,
+  type IOutcomes,
   type ILayoutSize,
   type IOwnedParts,
   type IPalette,
@@ -41,7 +42,15 @@ import {
   type ShellMode,
   type ShowcaseCommandId,
 } from "@brr/client";
-import { useCallback, useEffect, useMemo, useRef, useState, type FocusEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type FocusEvent,
+} from "react";
 import { BomPanel } from "./bom-panel.tsx";
 import { CommandPalette } from "./command-palette.tsx";
 import { CanvasKey } from "./canvas-key.tsx";
@@ -129,6 +138,7 @@ interface EditorAppProps {
   readonly hotbar: IHotbar;
   readonly input: IInputController;
   readonly notices: INotices;
+  readonly outcomes: IOutcomes;
   readonly runningGear: IRunningGear;
   readonly starters: IStarterWorlds;
   readonly showcase: IShowcase;
@@ -235,6 +245,26 @@ function CameraState({ camera }: { readonly camera: IEditorCamera }) {
   return <pre id="camera-state" ref={dump} />;
 }
 
+function OutcomeState({ outcomes }: { readonly outcomes: IOutcomes }) {
+  const recent = useSyncExternalStore(
+    (listener) => outcomes.subscribe(listener),
+    () => outcomes.recent(),
+  );
+  return (
+    <pre id="outcome-state" data-outcomes={recent.length}>
+      {JSON.stringify(
+        recent.map(({ serial, action, outcome, surface, text }) => ({
+          serial,
+          action: action.name,
+          surface,
+          ...outcome,
+          text,
+        })),
+      )}
+    </pre>
+  );
+}
+
 function PlanState({ plans }: { readonly plans: IPlanService }) {
   usePlanVersion(plans);
   return (
@@ -270,6 +300,7 @@ export function EditorApp({
   hotbar,
   input,
   notices,
+  outcomes,
   runningGear,
   starters,
   showcase,
@@ -430,6 +461,7 @@ export function EditorApp({
         snapshot={snapshot}
         play={playSnapshot}
         hotbar={hotbar}
+        outcomes={outcomes}
         shellMode={mode}
         onTryAgain={() => editor.retryStart()}
       />
@@ -597,6 +629,7 @@ export function EditorApp({
       {showState && <PlanState plans={plans} />}
       {showState && <NoteState annotations={annotations} />}
       {showState && <CameraState camera={camera} />}
+      {showState && <OutcomeState outcomes={outcomes} />}
       <EditorFooter disclaimer={disclaimer} />
       {welcome.open && <WelcomeCard starters={starters} view={welcome} />}
       {overlay === "show-shortcuts" && <ShortcutSheet onClose={closeOverlay} />}
