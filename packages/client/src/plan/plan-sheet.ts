@@ -1,15 +1,17 @@
-import type { LduRect, OutlineRing, TableTop } from "@brr/domain";
+import type { IssueSeverity, LduRect, OutlineRing, TableTop } from "@brr/domain";
 import type { AisleSide, ObstacleKind } from "@brr/schema/world";
 import type { PlanRowSegment } from "./plan-service.ts";
 import type { IssueTally } from "./plan-verdict.ts";
 
 export interface SheetPlacement {
   readonly number: number;
+  readonly name: string;
   readonly label: string;
   readonly parts: number;
   readonly segment: PlanRowSegment;
   readonly rings: ReadonlyArray<OutlineRing>;
   readonly flagged: boolean;
+  readonly straddles?: boolean;
 }
 
 export interface SheetObstacle {
@@ -31,18 +33,30 @@ export interface SheetPartsList {
   readonly uncounted: number;
 }
 
+export interface SheetProblem {
+  readonly severity: IssueSeverity;
+  readonly message: string;
+  readonly numbers: ReadonlyArray<number>;
+}
+
 export interface SheetVerdict {
   readonly buildable: boolean;
   readonly issues: IssueTally;
   readonly unmeasured: number;
   readonly notChecked: ReadonlyArray<string>;
   readonly unchecked: string | null;
+  readonly problems: ReadonlyArray<SheetProblem>;
 }
 
 export interface SheetEvent {
   readonly title: string | null;
+  readonly author: string | null;
+  readonly club: string | null;
+  readonly event: string | null;
+  readonly venue: string | null;
   readonly startDate: string | null;
   readonly endDate: string | null;
+  readonly comment: string | null;
 }
 
 export interface PlanSheet {

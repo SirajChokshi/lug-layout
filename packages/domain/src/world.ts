@@ -1,9 +1,60 @@
-import { CHUNK_LDU, chunkKey, chunkOf, isLatticePose, isRot90 } from "@brr/math";
-import { GROUP_ID_MAX, LAYER_ID_MAX } from "@brr/schema/world";
+import { CHUNK_LDU, chunkKey, chunkOf, isPlacementPose } from "@brr/math";
+import {
+  CONTRIBUTOR_ID_MAX,
+  GROUP_ID_MAX,
+  LABEL_MAX_LENGTH,
+  LAYER_ID_MAX,
+} from "@brr/schema/world";
 
 const INITIAL_CHUNK_CAPACITY = 4;
 export const SLOT_LIVE = 1;
 export const SLOT_GROUPED = 2;
+export const SLOT_OWNED = 4;
+export const SLOT_NAMED = 8;
+
+export interface PlacementLabels {
+  readonly owner?: number;
+  readonly name?: string;
+}
+
+export const NO_LABELS: PlacementLabels = {};
+
+export function isOwnerId(owner: number): boolean {
+  return Number.isInteger(owner) && owner >= 0 && owner <= CONTRIBUTOR_ID_MAX;
+}
+
+export function isPlacementName(name: string): boolean {
+  return name.trim() === name && name !== "" && name.length <= LABEL_MAX_LENGTH;
+}
+
+export function checkLabels({ owner, name }: PlacementLabels): void {
+  if (owner !== undefined && !isOwnerId(owner)) {
+    throw new RangeError(`owner ${owner} is not a contributor id`);
+  }
+  if (name !== undefined && !isPlacementName(name)) {
+    throw new RangeError(`"${name}" is not a trimmed name of 1-${LABEL_MAX_LENGTH} characters`);
+  }
+}
+
+class NameTable {
+  private readonly names: string[] = [];
+  private readonly ids = new Map<string, number>();
+
+  idOf(name: string): number {
+    const known = this.ids.get(name);
+    if (known !== undefined) return known;
+    const id = this.names.length;
+    this.names.push(name);
+    this.ids.set(name, id);
+    return id;
+  }
+
+  name(id: number): string {
+    const name = this.names[id];
+    if (name === undefined) throw new Error(`name ${id} isn't in the world's name table`);
+    return name;
+  }
+}
 
 export function isLayerId(layer: number): boolean {
   return Number.isInteger(layer) && layer >= 0 && layer <= LAYER_ID_MAX;
@@ -17,6 +68,7 @@ export interface ChunkView {
   readonly key: number;
   readonly originX: number;
   readonly originZ: number;
+  readonly revision: number;
   readonly count: number;
   readonly liveCount: number;
   readonly flags: Uint8Array;
@@ -28,6 +80,11 @@ export interface ChunkView {
   readonly rot: Uint8Array;
   readonly layer: Uint16Array;
   readonly group: Uint32Array;
+  readonly owner: Uint16Array;
+}
+
+export function ownerAt(chunk: Pick<ChunkView, "flags" | "owner">, slot: number): number | null {
+  return ((chunk.flags[slot] ?? 0) & SLOT_OWNED) === 0 ? null : (chunk.owner[slot] ?? 0);
 }
 
 export function groupAt(chunk: Pick<ChunkView, "flags" | "group">, slot: number): number | null {
@@ -47,6 +104,8 @@ export interface PlacementHandle {
   readonly rot: number;
   readonly layer: number;
   readonly group: number | null;
+  readonly owner: number | null;
+  readonly name: string | null;
 }
 
 function grown<T extends Uint32Array | Uint16Array | Int32Array | Int16Array | Uint8Array>(
@@ -61,7 +120,12 @@ function groupFlag(group: number | null): number {
   return group === null ? 0 : SLOT_GROUPED;
 }
 
+function labelFlags({ owner, name }: PlacementLabels): number {
+  return (owner === undefined ? 0 : SLOT_OWNED) | (name === undefined ? 0 : SLOT_NAMED);
+}
+
 class Chunk {
+  revision = 0;
   count = 0;
   liveCount = 0;
   private capacity = INITIAL_CHUNK_CAPACITY;
@@ -75,6 +139,8 @@ class Chunk {
   rot = new Uint8Array(INITIAL_CHUNK_CAPACITY);
   layer = new Uint16Array(INITIAL_CHUNK_CAPACITY);
   group = new Uint32Array(INITIAL_CHUNK_CAPACITY);
+  owner = new Uint16Array(INITIAL_CHUNK_CAPACITY);
+  nameId = new Uint32Array(INITIAL_CHUNK_CAPACITY);
   private freeSlots = new Uint32Array(INITIAL_CHUNK_CAPACITY);
   private freeCount = 0;
 
@@ -85,6 +151,7 @@ class Chunk {
     readonly key: number,
     chunkX: number,
     chunkZ: number,
+    private readonly names: NameTable,
   ) {
     this.originX = chunkX * CHUNK_LDU;
     this.originZ = chunkZ * CHUNK_LDU;
@@ -102,6 +169,8 @@ class Chunk {
     this.rot = grown(this.rot, new Uint8Array(this.capacity));
     this.layer = grown(this.layer, new Uint16Array(this.capacity));
     this.group = grown(this.group, new Uint32Array(this.capacity));
+    this.owner = grown(this.owner, new Uint16Array(this.capacity));
+    this.nameId = grown(this.nameId, new Uint32Array(this.capacity));
     this.freeSlots = grown(this.freeSlots, new Uint32Array(this.capacity));
   }
 
@@ -123,9 +192,10 @@ class Chunk {
     rot: number,
     layer: number,
     group: number | null,
+    labels: PlacementLabels,
   ): number {
     const slot = this.takeSlot();
-    this.flags[slot] = SLOT_LIVE | groupFlag(group);
+    this.flags[slot] = SLOT_LIVE | groupFlag(group) | labelFlags(labels);
     this.refId[slot] = refId;
     this.colorId[slot] = colorId;
     this.x[slot] = x;
@@ -134,13 +204,24 @@ class Chunk {
     this.rot[slot] = rot;
     this.layer[slot] = layer;
     this.group[slot] = group ?? 0;
+    this.owner[slot] = labels.owner ?? 0;
+    this.nameId[slot] = labels.name === undefined ? 0 : this.names.idOf(labels.name);
     this.liveCount++;
+    this.revision++;
     return slot;
   }
 
   regroup(slot: number, group: number | null): void {
-    this.flags[slot] = SLOT_LIVE | groupFlag(group);
+    const labels = (this.flags[slot] ?? 0) & (SLOT_OWNED | SLOT_NAMED);
+    this.flags[slot] = SLOT_LIVE | groupFlag(group) | labels;
     this.group[slot] = group ?? 0;
+    this.revision++;
+  }
+
+  nameAt(slot: number): string | null {
+    return ((this.flags[slot] ?? 0) & SLOT_NAMED) === 0
+      ? null
+      : this.names.name(this.nameId[slot] ?? 0);
   }
 
   isLive(slot: number, generation: number): boolean {
@@ -156,6 +237,7 @@ class Chunk {
     this.generation[slot] = ((this.generation[slot] ?? 0) + 1) >>> 0;
     this.freeSlots[this.freeCount++] = slot;
     this.liveCount--;
+    this.revision++;
   }
 
   view(): ChunkView {
@@ -164,6 +246,7 @@ class Chunk {
       key: this.key,
       originX: this.originX,
       originZ: this.originZ,
+      revision: this.revision,
       count: n,
       liveCount: this.liveCount,
       flags: this.flags.subarray(0, n),
@@ -175,6 +258,7 @@ class Chunk {
       rot: this.rot.subarray(0, n),
       layer: this.layer.subarray(0, n),
       group: this.group.subarray(0, n),
+      owner: this.owner.subarray(0, n),
     };
   }
 }
@@ -233,6 +317,14 @@ class SlotHandle implements PlacementHandle {
     return groupAt(this.chunk, this.liveSlot());
   }
 
+  get owner(): number | null {
+    return ownerAt(this.chunk, this.liveSlot());
+  }
+
+  get name(): string | null {
+    return this.chunk.nameAt(this.liveSlot());
+  }
+
   belongsTo(chunk: Chunk): boolean {
     return chunk === this.chunk;
   }
@@ -243,12 +335,18 @@ function checkGroupTag(group: number | null): void {
 }
 
 export class World {
+  private readonly names = new NameTable();
   private readonly byKey = new Map<number, Chunk>();
   private readonly ordered: Chunk[] = [];
   private live = 0;
+  private writes = 0;
 
   get size(): number {
     return this.live;
+  }
+
+  get revision(): number {
+    return this.writes;
   }
 
   add(
@@ -260,45 +358,55 @@ export class World {
     rot: number,
     layer: number,
     group: number | null,
+    labels: PlacementLabels = NO_LABELS,
   ): PlacementHandle {
-    if (!isLatticePose(x, z, yPlates)) {
+    if (!isPlacementPose(x, z, yPlates, rot)) {
       throw new RangeError(
-        `placement (${x}, ${yPlates}, ${z}) is not an integer pose within int32 x/z and int16 yPlates`,
+        `placement (${x}, ${yPlates}, ${z}) turned ${rot} is not a placement pose: x and z whole LDU within int32, yPlates within int16, a quarter turn 0-3`,
       );
     }
-    if (!isRot90(rot)) throw new Error(`rotation ${rot} is not a quarter turn 0-3`);
     if (!isLayerId(layer)) throw new RangeError(`layer ${layer} is not a layer id`);
     checkGroupTag(group);
+    checkLabels(labels);
     const chunkX = chunkOf(x);
     const chunkZ = chunkOf(z);
     const key = chunkKey(chunkX, chunkZ);
     let chunk = this.byKey.get(key);
     if (!chunk) {
-      chunk = new Chunk(key, chunkX, chunkZ);
+      chunk = new Chunk(key, chunkX, chunkZ, this.names);
       this.byKey.set(key, chunk);
       this.ordered.push(chunk);
     }
-    const slot = chunk.push(refId, colorId, x, z, yPlates, rot, layer, group);
+    const slot = chunk.push(refId, colorId, x, z, yPlates, rot, layer, group, labels);
     this.live++;
+    this.writes++;
     return new SlotHandle(chunk, slot, chunk.generation[slot] ?? 0);
   }
 
   regroup(handle: PlacementHandle, group: number | null): void {
     checkGroupTag(group);
     this.ownChunk(handle).regroup(handle.slot, group);
+    this.writes++;
   }
 
   remove(handle: PlacementHandle): void {
     this.ownChunk(handle).release(handle.slot);
     this.live--;
+    this.writes++;
   }
 
   chunks(): ReadonlyArray<ChunkView> {
     return this.ordered.map((chunk) => chunk.view());
   }
 
+  nameIn(view: Pick<ChunkView, "key">): (slot: number) => string | null {
+    const chunk = this.byKey.get(view.key);
+    if (!chunk) throw new Error(`chunk ${view.key} isn't in this world`);
+    return (slot) => chunk.nameAt(slot);
+  }
+
   has(refId: number, colorId: number, x: number, z: number, yPlates: number, rot: number): boolean {
-    if (!isLatticePose(x, z, yPlates)) return false;
+    if (!isPlacementPose(x, z, yPlates, rot)) return false;
     const chunk = this.byKey.get(chunkKey(chunkOf(x), chunkOf(z)));
     if (!chunk) return false;
     for (let slot = 0; slot < chunk.count; slot++) {

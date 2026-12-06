@@ -223,7 +223,7 @@
   --tone: var(--tool-idle);
   position: fixed;
   right: var(--side-column);
-  bottom: var(--statusbar-height);
+  bottom: var(--statusbar-reach);
   left: var(--library-reach);
   z-index: var(--layer-hud);
   box-sizing: border-box;
@@ -324,6 +324,74 @@
   color: var(--text-primary);
   font-size: var(--text-caption);
   font-weight: var(--weight-strong);
+}
+
+.tool-outcome-overlay {
+  position: fixed;
+  bottom: calc(var(--footer-clearance) + var(--tool-hud-block) + var(--space-2));
+  left: var(--centre-left);
+  right: var(--centre-right);
+  z-index: var(--layer-hud);
+  display: grid;
+  justify-items: center;
+  width: fit-content;
+  max-width: min(600px, calc(100vw - var(--centre-left) - var(--centre-right)));
+  margin-inline: auto;
+  pointer-events: none;
+}
+
+.tool-outcome,
+.tool-outcome-reserve {
+  grid-area: 1 / 1;
+  display: block;
+  max-width: 100%;
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--border-chrome);
+  font-size: var(--text-small);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tool-outcome {
+  --outcome-tone: var(--status-ok);
+  border-radius: var(--radius-sm);
+  background: var(--surface-panel-solid);
+  box-shadow: var(--elevation-2);
+  text-align: center;
+}
+
+.tool-outcome-reserve {
+  visibility: hidden;
+}
+
+.tool-outcome:empty {
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+
+.tool-outcome strong {
+  color: var(--outcome-tone);
+  font-weight: var(--weight-strong);
+}
+
+.tool-outcome-detail {
+  margin-inline-start: var(--space-3);
+  color: var(--text-secondary);
+}
+
+.tool-outcome[data-tone="partial"] {
+  --outcome-tone: var(--status-warn);
+}
+
+.tool-outcome[data-tone="refused"] {
+  --outcome-tone: var(--status-danger);
+}
+
+.tool-outcome[data-tone="unchanged"] {
+  --outcome-tone: var(--text-primary);
 }
 
 .tool-status {
@@ -508,7 +576,8 @@
   font-weight: var(--weight-strong);
 }
 
-.placement-chip-line[data-line="road-issue"] {
+.placement-chip-line[data-line="road-issue"],
+.placement-chip-line[data-line="plan"] {
   color: var(--status-warn);
   font-weight: var(--weight-strong);
 }

@@ -3,29 +3,19 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use brick_compile::authored::AUTHORED_RULE_VERSION;
 use brick_compile::bake::{BakeError, FarVoxels, LatticeShape, ModelBaker};
-use brick_compile::colors::{parse_ldconfig, translucent_codes};
 use brick_compile::compile::{
     modified_note, required_stud_roundness, stud_primitives_from_table, RollingMode, MODIFIED_NOTE,
-};
-use brick_compile::connect::{
-    lattice_receptors, published_faces, record_json, ConnectorExtractor, Extraction,
-    InferredFeatures, PartRecords, PrimitiveConnectors, PrimitiveTable, ShadowPatches, ShadowSnaps,
-    TierRecord, CONNECTIVITY_LICENSE,
 };
 use brick_compile::cover::{CoverShard, ModelCover};
 use brick_compile::glb::{self, UintArray};
 use brick_compile::glyph::Glyph;
 use brick_compile::inline::compare_inline_part;
+use brick_compile::lattice::lattice_receptors;
 use brick_compile::lattice::ModelLattice;
-use brick_compile::ldraw::{parse as parse_ldraw, Header};
-use brick_compile::model::{
-    bake_model_with, submodel_index, AuthoredColumns, BakeOptions, ModelInstance, RationalText,
-};
 use brick_compile::vehicle::{GuideKind, PartFace, Vehicle};
 use brick_compile::voxel::{greedy_mesh, CELL_LDU, CELL_MARGIN_LDU, VOXEL_NOTE};
-use brick_compile::{compile_part, CompileOptions, CompiledPart, Library, Lod, TechnicPrimitives};
+use brick_compile::{compile_part, CompileOptions, CompiledPart};
 use brick_compile_cli::errata::{apply_omr_errata, OmrErratum, PinnedModel};
 use brick_compile_cli::ldconfig::ldconfig_colors_json;
 use brick_compile_cli::rails::{rail_head_texts, rail_heads};
@@ -35,6 +25,19 @@ use brick_compile_cli::shipped::{
 use brick_compile_cli::{
     read_json, read_section_vocabulary, stem, verified_patch_paths, LazyLibrary,
 };
+use brick_extract::TechnicPrimitives;
+use brick_extract::{
+    published_faces, record_json, ConnectorExtractor, Extraction, InferredFeatures, PartRecords,
+    PrimitiveConnectors, PrimitiveTable, ShadowPatches, ShadowSnaps, TierRecord,
+    CONNECTIVITY_LICENSE,
+};
+use brick_ldraw::authored::AUTHORED_RULE_VERSION;
+use brick_ldraw::colors::{parse_ldconfig, translucent_codes};
+use brick_ldraw::ldraw::{parse as parse_ldraw, Header};
+use brick_ldraw::model::{
+    bake_model_with, submodel_index, AuthoredColumns, BakeOptions, ModelInstance, RationalText,
+};
+use brick_ldraw::{Library, Lod};
 use serde_json::{json, Value};
 
 const DISCLAIMER: &str =
@@ -1194,7 +1197,7 @@ fn run(args: &Args) -> Result<(), String> {
         "parts": indexes.connectors,
     });
     let rolling_diagnostics = json!({
-        "stepsPerLdu": brick_compile::identify::SIXTEENTHS_PER_LDU,
+        "stepsPerLdu": brick_math::units::SIXTEENTHS_PER_LDU,
         "parts": diagnostics,
     });
     for (file, index) in [

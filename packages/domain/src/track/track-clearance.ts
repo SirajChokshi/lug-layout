@@ -122,6 +122,8 @@ export function rotateOutline(
   );
 }
 
+const OFFSET_SCRATCH = new Float64Array(OUTLINE_POINT_FLOATS);
+
 export function rotateOutlineInto(
   outline: Float64Array,
   headingSteps: number,
@@ -129,6 +131,20 @@ export function rotateOutlineInto(
   offsetZ: number,
   out: Float64Array,
 ): Float64Array {
+  OFFSET_SCRATCH[0] = offsetX;
+  OFFSET_SCRATCH[1] = offsetZ;
+  return rotateOutlineOffsetInto(outline, headingSteps, OFFSET_SCRATCH, 0, out);
+}
+
+export function rotateOutlineOffsetInto(
+  outline: Float64Array,
+  headingSteps: number,
+  offsets: Float64Array,
+  at: number,
+  out: Float64Array,
+): Float64Array {
+  const offsetX = offsets[at] ?? 0;
+  const offsetZ = offsets[at + 1] ?? 0;
   const theta = headingSteps * HEADING_RADIANS;
   const c = Math.cos(theta);
   const s = Math.sin(theta);
@@ -364,18 +380,33 @@ export class TrackClearance {
   private visit = new Uint32Array(64);
   private generation = 0;
   private readonly pointBox = new Float64Array(OUTLINE_BOX_FLOATS);
+  private readonly covering: number[] = [];
   private cellX0 = 0;
   private cellZ0 = 0;
   private cellX1 = -1;
   private cellZ1 = -1;
   private placedPiece = new Float64Array(0);
   private beyondPiece = new Float64Array(0);
+  private unchangedSinceTaken = 0;
 
   get count(): number {
     return this.outlines.length;
   }
 
+  outlineAt(id: number): Float64Array {
+    const outline = this.outlines[id];
+    if (!outline) throw new RangeError(`no outline ${id} in a clearance of ${this.count}`);
+    return outline;
+  }
+
+  takeUnchangedPrefix(): number {
+    const kept = Math.min(this.unchangedSinceTaken, this.outlines.length);
+    this.unchangedSinceTaken = this.outlines.length;
+    return kept;
+  }
+
   truncate(count: number): void {
+    this.unchangedSinceTaken = Math.min(this.unchangedSinceTaken, count);
     for (let id = this.outlines.length - 1; id >= count; id--) {
       this.cellRange(this.boxes, id * OUTLINE_BOX_FLOATS, 0, 0);
       for (let cx = this.cellX0; cx <= this.cellX1; cx++) {
@@ -565,6 +596,12 @@ export class TrackClearance {
   }
 
   covers(x: number, z: number): boolean {
+    this.coveringIds(x, z, this.covering);
+    return this.covering.length > 0;
+  }
+
+  coveringIds(x: number, z: number, out: number[]): void {
+    out.length = 0;
     const box = this.pointBox;
     box[0] = x;
     box[1] = z;
@@ -576,12 +613,12 @@ export class TrackClearance {
         const members = this.cells.get(cx)?.get(cz);
         if (!members) continue;
         for (let m = 0; m < members.length; m++) {
-          const outline = this.outlines[members[m] ?? NO_OBSTACLE];
-          if (outline && outlineContains(outline, x, z)) return true;
+          const id = members[m] ?? NO_OBSTACLE;
+          const outline = this.outlines[id];
+          if (outline && outlineContains(outline, x, z) && !out.includes(id)) out.push(id);
         }
       }
     }
-    return false;
   }
 
   private membersAt(cx: number, cz: number): number[] {

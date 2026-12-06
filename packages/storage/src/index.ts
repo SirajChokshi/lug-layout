@@ -6,6 +6,7 @@ export {
   IMPORT_COMPACTOR,
   INDEXED_DB,
   OWNED_PARTS_REPOSITORY,
+  PERSISTENCE_REQUESTS,
   PERSISTENT_STORAGE,
   WORLD_LOCKS,
   WORLD_REPOSITORY,
@@ -14,6 +15,7 @@ export {
 export type { IAssetCache } from "./asset-cache.ts";
 export type { IImportCompactor, ImportCompaction } from "./import-compaction.ts";
 export type { IOwnedPartsRepository } from "./owned-parts-repository.ts";
+export type { IPersistenceRequests } from "./persistence-requests.ts";
 export type { PersistentStorage } from "./persistent-storage.ts";
 export type { IWorldLocks, WorldLease } from "./world-locks.ts";
 export type { IWorldSaves } from "./world-saves.ts";
@@ -29,5 +31,6 @@ export {
   type ShardFile,
   type StoredImport,
   type StoredWorld,
+  type StoredWorldCheck,
   type WorldChange,
 } from "./world-repository.ts";

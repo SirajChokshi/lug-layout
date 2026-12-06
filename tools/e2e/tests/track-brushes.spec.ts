@@ -1,0 +1,140 @@
+import { expect, test } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { EditorPage } from "./editor-page.ts";
+
+const NINE_VOLT = "rebrickable-theme:236";
+const PLASTIC = "rebrickable-theme:66";
+const DARK_GREY = 8;
+const DARK_GREY_NINE_VOLT = `${NINE_VOLT}@${DARK_GREY}`;
+const NINE_VOLT_PIECES = new Set(["ldraw:74746", "ldraw:74747"]);
+const PLASTIC_PIECES = new Set(["ldraw:53401", "ldraw:53400"]);
+
+const USER_RUN = [
+  "0 My 9V run",
+  "0 Name: my-9v-brush-run.ldr",
+  "0 Author: lug-layout e2e, three 9V straights in a row",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 72 -320 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 72 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 72 320 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "",
+].join("\n");
+
+test("the track tool draws with the system picked on it, a run of either system joins a user's own file of 9V straights exactly, and the pick survives a reload", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  const file = test.info().outputPath("my-9v-brush-run.ldr");
+  await writeFile(file, USER_RUN);
+  await editor.serveLdrawLibrary();
+  const imported = await editor.importModel(file);
+  expect(imported.status, imported.text).toBe("placeable");
+  await editor.escape();
+  await editor.zoom(500);
+  await editor.placeAt(imported.item, { x: 0, z: 0 });
+  await editor.escape();
+
+  await page.locator('[data-action="draw-track"]').click();
+  const panel = page.locator("section.track-brush-panel");
+  await expect(panel).toHaveAttribute("data-track-brush", NINE_VOLT);
+  await panel.locator(`[data-brush="${PLASTIC}"]`).click();
+  await expect(panel).toHaveAttribute("data-track-brush", PLASTIC);
+  const plastic = await editor.dragTrack({ x: 800, z: 0 }, { x: 480, z: 0 });
+  const plasticRefs = (await editor.laidTrack()).map((piece) => piece.ref);
+
+  await panel.locator(`[data-brush="${NINE_VOLT}"]`).click();
+  const nineVolt = await editor.dragTrack({ x: -480, z: 0 }, { x: -800, z: 0 });
+  const nineVoltRefs = (await editor.laidTrack())
+    .slice(plasticRefs.length)
+    .map((piece) => piece.ref);
+
+  expect(plastic).toMatchObject({ lastCommit: "joined", openEnds: 2 });
+  expect(plasticRefs.length).toBeGreaterThan(0);
+  expect(plasticRefs.filter((ref) => !PLASTIC_PIECES.has(ref))).toEqual([]);
+  expect(nineVolt).toMatchObject({ joins: plastic.joins + 1, openEnds: 2 });
+  expect(nineVoltRefs.length).toBeGreaterThan(0);
+  expect(nineVoltRefs.filter((ref) => !NINE_VOLT_PIECES.has(ref))).toEqual([]);
+
+  await panel.locator(`[data-brush="${PLASTIC}"]`).click();
+  await editor.reload();
+  await page.locator('[data-action="draw-track"]').click();
+  await expect(page.locator("section.track-brush-panel")).toHaveAttribute(
+    "data-track-brush",
+    PLASTIC,
+  );
+});
+
+test("the library's Track tab asks for a track system before it lists any piece, then lists only that system's, while a search lists every system's pieces named with their system, picking a result of another system leaves the picked system listed, and third-party pieces a search matches are counted while they're off", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  const palette = page.locator(".palette");
+  const pieces = palette.locator('.palette-pieces [data-item^="track-piece:"]');
+  await palette.locator('[role="tab"][data-filter="track"]').click();
+  await expect(palette.locator("[data-track-category-prompt]")).toBeVisible();
+  await expect(pieces).toHaveCount(0);
+
+  await editor.chooseTrackSystem(PLASTIC);
+  const plasticPieces = await pieces.evaluateAll((buttons) =>
+    buttons.map((button) => button.getAttribute("data-item")),
+  );
+
+  await palette.locator(".palette-search").fill("curved");
+  const results = palette.locator(".palette-results [data-group]");
+  const curved = await results.evaluateAll((rows) =>
+    rows.map((row) => [
+      row.getAttribute("data-group"),
+      row.querySelector("[data-track-brush-tag]")?.textContent ?? null,
+    ]),
+  );
+  await palette
+    .locator('.palette-results [data-group="track-piece:ldraw:74747"] .palette-result-main')
+    .click();
+  await expect(editor.root).toHaveAttribute("data-mode", "track");
+  await palette.locator(".palette-search").fill("");
+
+  expect(plasticPieces).toEqual(["track-piece:ldraw:53401", "track-piece:ldraw:53400"]);
+  expect(curved).toEqual(
+    expect.arrayContaining([
+      ["track-piece:ldraw:74747", "9V"],
+      ["track-piece:ldraw:53400", "RC / Powered Up"],
+    ]),
+  );
+  await expect(palette.locator(`[data-track-category="${PLASTIC}"]`)).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await expect(page.locator(".tool-hud")).toContainText("9V track, not the RC / Powered Up");
+  await expect(pieces).toHaveCount(2);
+
+  await editor.escape();
+  await palette.locator(".palette-search").fill("R56");
+  const hidden = palette.locator("[data-hidden-third-party]");
+  await expect(hidden).toHaveAttribute("data-hidden-third-party", "1");
+  await hidden.locator("[data-third-party-toggle]").click();
+  const wide = palette.locator('.palette-results [data-group="track-piece:fxbricks:FxTrackR56"]');
+  await expect(wide.locator("[data-track-brush-tag]")).toHaveText("Fx Bricks");
+  await expect(wide.locator('[data-badge="third-party"]')).toBeVisible();
+  await expect(hidden).toHaveCount(0);
+});
+
+test("the 9V · Dark Grey system lays 9V track in Dark Grey, and the colour is still there after a reload", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.zoom(500);
+  await page.locator('[data-action="draw-track"]').click();
+  const panel = page.locator("section.track-brush-panel");
+  await panel.locator(`[data-brush="${DARK_GREY_NINE_VOLT}"]`).click();
+  await expect(panel).toHaveAttribute("data-track-brush", DARK_GREY_NINE_VOLT);
+  const run = await editor.dragTrack({ x: -480, z: 0 }, { x: 480, z: 0 });
+  const laid = (await editor.laidTrack()).map(({ ref, color }) => ({ ref, color }));
+  await editor.saved();
+  await editor.reload();
+  const reopened = (await editor.laidTrack()).map(({ ref, color }) => ({ ref, color }));
+
+  expect(run.lastCommit).toBe("laid");
+  expect(laid.length).toBeGreaterThan(0);
+  expect(laid).toEqual(laid.map(() => ({ ref: "ldraw:74746", color: DARK_GREY })));
+  expect(reopened).toEqual(laid);
+});

@@ -21,8 +21,13 @@ import {
 import { HALO_MM, PAPER } from "./sheet-paints.ts";
 import type { ISheetTypeface } from "./sheet-typeface.ts";
 
+export interface SvgHeading {
+  readonly title: string;
+  readonly description?: string;
+}
+
 export interface ISvgSheetWriter extends ISheetWriter {
-  pageSvg(page: SheetPage, title: string, pixelsPerMm?: number): string;
+  pageSvg(page: SheetPage, heading: SvgHeading, pixelsPerMm?: number): string;
 }
 
 const DECIMALS = 1000;
@@ -99,7 +104,7 @@ class SvgPage {
 
   constructor(private readonly typeface: ISheetTypeface) {}
 
-  page(page: SheetPage, title: string, pixelsPerMm?: number): string {
+  page(page: SheetPage, heading: SvgHeading, pixelsPerMm?: number): string {
     const { widthMm, heightMm } = page.size;
     const width = svgNumber(widthMm);
     const height = svgNumber(heightMm);
@@ -110,7 +115,10 @@ class SvgPage {
     this.out.push(
       `<?xml version="1.0" encoding="UTF-8"?>`,
       `<svg xmlns="http://www.w3.org/2000/svg" xml:lang="${SHEET_LANGUAGE}" ${size} viewBox="0 0 ${width} ${height}" font-family="${this.typeface.svgFontFamily}">`,
-      `<title>${escaped(title)}</title>`,
+      `<title>${escaped(heading.title)}</title>`,
+      ...(heading.description === undefined
+        ? []
+        : [`<desc>${escaped(heading.description)}</desc>`]),
     );
     this.items(page.items, 1);
     this.out.push(`</svg>`, "");
@@ -230,21 +238,25 @@ const utf8 = new TextEncoder();
 export class SvgSheetWriter implements ISvgSheetWriter {
   constructor(@inject(SHEET_TYPEFACE) private readonly typeface: ISheetTypeface) {}
 
-  pageSvg(page: SheetPage, title: string, pixelsPerMm?: number): string {
-    return new SvgPage(this.typeface).page(page, title, pixelsPerMm);
+  pageSvg(page: SheetPage, heading: SvgHeading, pixelsPerMm?: number): string {
+    return new SvgPage(this.typeface).page(page, heading, pixelsPerMm);
   }
 
   async write(document: SheetDocument, baseName: string): Promise<SheetFile> {
     const { pages } = document;
-    const entries = pages.map((page) => ({
-      name: page.name,
-      bytes: utf8.encode(
-        this.pageSvg(
-          page,
-          pages.length === 1 ? document.title : `${document.title} · ${page.name}`,
+    const entries = pages.map((page) => {
+      const description = page.description ?? document.description;
+      const pageName = page.sheet === undefined ? page.name : `${page.sheet} · ${page.name}`;
+      return {
+        name: page.name,
+        bytes: utf8.encode(
+          this.pageSvg(page, {
+            title: pages.length === 1 ? document.title : `${document.title} · ${pageName}`,
+            ...(description === undefined ? {} : { description }),
+          }),
         ),
-      ),
-    }));
+      };
+    });
     return packedSheetFile(baseName, "svg", "image/svg+xml", entries, pages.length);
   }
 }

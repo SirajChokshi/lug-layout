@@ -82,6 +82,10 @@
   --tool-play: var(--ref-amber-600);
   --tool-warn: var(--ref-red-600);
 
+  --route-set: var(--ref-blue-600);
+  --route-closed: var(--ref-gray-600);
+  --route-halo: var(--ref-gray-0);
+
   --icon-ink: var(--ref-gray-800);
   --icon-tone: var(--ref-gray-400);
   --icon-paper: var(--ref-gray-0);
@@ -98,6 +102,7 @@
   --cue-open: var(--ref-cue-amber-400);
   --cue-mismatch: var(--ref-cue-red-500);
   --cue-flush: var(--ref-cue-blue-400);
+  --cue-ramp: var(--ref-violet-600);
   --cue-end-open: var(--cue-open);
   --cue-end-target: var(--cue-joined);
   --cue-end-gap: var(--cue-mismatch);
@@ -146,6 +151,9 @@
   --menubar-height: 28px;
   --toolstrip-height: 32px;
   --statusbar-height: 22px;
+  --layout-narrow-max-width: 700px;
+  --layout-narrow-max-height: 500px;
+  --layout-narrow-search-basis: 112px;
   --layer-hud: 5;
   --layer-chip: 6;
   --layer-menu: 10;

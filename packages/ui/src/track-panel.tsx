@@ -1,16 +1,20 @@
 import {
+  SMART_TRACK_DOES,
   TOO_STEEP,
+  colorDisplayName,
   commandSpec,
   heightText,
   libraryPieceEndText,
   lowClearanceText,
   studsText,
+  noFitText,
   trackBlockText,
   type CrossingView,
   type EditorSnapshot,
   type IEditor,
   type LoopClosureView,
   type TrackBlockView,
+  type TrackBrushChoice,
   type TrackChoiceView,
   type TrackDragView,
   type TrackExtendView,
@@ -19,6 +23,7 @@ import {
   type TrackPieceView,
   type TrackView,
 } from "@brr/client";
+import { useId } from "react";
 import { shortcutText } from "./keys.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -65,6 +70,7 @@ function closureText(drag: TrackDragView): string {
     case "impossible":
       return "no exact join exists with any run of 9V straights and R40 curves: release lays nothing";
     case "blocked":
+      if (drag.noFit !== null) return `${noFitText(drag.noFit)}: release lays nothing`;
       if (drag.withheld) return `${joinBlockText(drag.blocked)}: ${releaseOf(drag)}`;
       return drag.blocked
         ? `every exact join found would ${trackBlockText(drag.blocked)}: release lays nothing`
@@ -76,6 +82,9 @@ function closureText(drag: TrackDragView): string {
     case "pending":
       return `a model under this join is still checking its studs: ${releaseOf(drag)}`;
     case null:
+      if (drag.blocked && drag.pieces === 0) {
+        return `the first piece would ${trackBlockText(drag.blocked)}: release lays nothing`;
+      }
       if (drag.blocked) return `stops short: the next piece would ${trackBlockText(drag.blocked)}`;
       return drag.pieces === 0
         ? "drag away from the start"
@@ -172,13 +181,16 @@ function lowBridgesText(track: TrackView): string {
 
 function crossingText(crossing: CrossingView, index: number): string {
   const where = `Level crossing ${index + 1}: ${integer.format(crossing.tracks)} ${crossing.tracks === 1 ? "piece" : "pieces"} over ${integer.format(crossing.roadwayCells)} roadway studs`;
+  const placed = crossing.placed > 0 ? ` Ramps placed: ${integer.format(crossing.placed)}.` : "";
   if (crossing.ramps.length === 0) {
-    return `${where}. No ramp part seats flush here: a ramp must reach the rail top, sit against the track and grip at least one road stud.`;
+    return crossing.placed > 0
+      ? `${where}.${placed}`
+      : `${where}. No ramp part seats flush here: a ramp must reach the rail top, sit against the track and grip at least one road stud.`;
   }
   const ramps = crossing.ramps
     .map((ramp) => `${ramp.count} × ${ramp.part} ${ramp.title}`)
     .join(", ");
-  return `${where}. Suggested ramps: ${ramps}.`;
+  return `${where}.${placed} Suggested ramps: ${ramps}.`;
 }
 
 function commitText(track: TrackView): string {
@@ -375,6 +387,64 @@ function ExtendStrip({ editor, extend }: ExtendStripProps) {
   );
 }
 
+function brushMeta(choice: TrackBrushChoice): string {
+  if (choice.pieces === 0) return "not in the catalog yet";
+  const pieces = piecesText(choice.pieces);
+  if (choice.tool === null) return `${pieces}, no straight to draw with`;
+  return pieces;
+}
+
+function brushTitle(choice: TrackBrushChoice): string {
+  const labelNamesColor = choice.label !== choice.name;
+  const color = choice.color && !labelNamesColor ? `, ${colorDisplayName(choice.color.name)}` : "";
+  const vendor =
+    choice.thirdPartyVendor === null ? "" : ` (third-party: ${choice.thirdPartyVendor})`;
+  return `${choice.label}${vendor}${color}: ${brushMeta(choice)}`;
+}
+
+export function TrackBrushPanel({
+  editor,
+  snapshot,
+}: {
+  readonly editor: IEditor;
+  readonly snapshot: EditorSnapshot;
+}) {
+  if (snapshot.mode !== "track" || snapshot.trackBrushes.length === 0) return null;
+  const active = snapshot.trackBrushes.find((choice) => choice.active);
+  return (
+    <section
+      className="inspector track-brush-panel"
+      aria-label="Track system"
+      data-track-brush={active?.brush ?? ""}
+    >
+      <h2>Track system</h2>
+      <div className="track-brushes" role="radiogroup" aria-label="Draw with">
+        {snapshot.trackBrushes.map((choice) => (
+          <button
+            key={choice.brush}
+            type="button"
+            role="radio"
+            className="track-brush"
+            data-brush={choice.brush}
+            aria-checked={choice.active}
+            disabled={choice.tool === null || snapshot.readOnly}
+            title={brushTitle(choice)}
+            onClick={() => editor.chooseTrackBrush(choice.brush)}
+          >
+            <span
+              className="track-brush-swatch"
+              aria-hidden="true"
+              style={{ background: choice.color?.rgb ?? "transparent" }}
+            />
+            <span className="track-brush-name">{choice.label}</span>
+            <span className="track-brush-meta">{brushMeta(choice)}</span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function TrackHeightPanel({
   editor,
   snapshot,
@@ -429,9 +499,35 @@ export function TrackHeightPanel({
         ))}
       </div>
       <SmartTrackToggle editor={editor} snapshot={snapshot} />
-      {snapshot.track?.placingPiers && <p role="status">Building piers…</p>}
+      <label className="track-height-row">
+        <input
+          type="checkbox"
+          checked={height.buildPiers}
+          disabled={snapshot.readOnly}
+          onChange={(event) => editor.setTrackBuildPiers(event.currentTarget.checked)}
+        />
+        Build piers under raised track
+      </label>
+      {drawingPlates > 0 && <p>{rampPlanText(drawingPlates, rampPlates, height.straightStuds)}</p>}
+      {snapshot.track?.placingPiers ? (
+        <p role="status">Building piers…</p>
+      ) : (
+        (snapshot.track?.lastPiers ?? 0) > 0 && (
+          <p role="status">{builtPiersText(snapshot.track?.lastPiers ?? 0)}</p>
+        )
+      )}
     </section>
   );
+}
+
+function rampPlanText(drawingPlates: number, rampPlates: number, straightStuds: number): string {
+  const pieceCount = Math.ceil(drawingPlates / rampPlates);
+  const plates = `${drawingPlates} ${drawingPlates === 1 ? "plate" : "plates"}`;
+  return `A new run starts at ${plates}. Climbing to it from the table takes ${piecesText(pieceCount)} (${integer.format(pieceCount * straightStuds)} studs of straights) at this ramp.`;
+}
+
+function builtPiersText(count: number): string {
+  return `Built ${integer.format(count)} ${count === 1 ? "pier" : "piers"} under the last run.`;
 }
 
 function SmartTrackToggle({
@@ -442,20 +538,25 @@ function SmartTrackToggle({
   readonly snapshot: EditorSnapshot;
 }) {
   const smart = snapshot.track?.smart === true;
+  const noteId = useId();
   const { title, keys } = commandSpec("toggle-smart-track");
   return (
-    <div className="track-height-row">
-      <button
-        type="button"
-        aria-pressed={smart}
-        aria-keyshortcuts={keys[0]?.key}
-        data-action="toggle-smart-track"
-        disabled={snapshot.readOnly}
-        title={`${title} (${shortcutText("toggle-smart-track")})`}
-        onClick={() => editor.setSmartTrack(!smart)}
-      >
-        {title}
-      </button>
+    <div className="track-smart">
+      <div className="track-height-row">
+        <button
+          type="button"
+          aria-pressed={smart}
+          aria-keyshortcuts={keys[0]?.key}
+          aria-describedby={noteId}
+          data-action="toggle-smart-track"
+          disabled={snapshot.readOnly}
+          title={`${title} (${shortcutText("toggle-smart-track")})`}
+          onClick={() => editor.setSmartTrack(!smart)}
+        >
+          {`${title}: ${smart ? "on" : "off"}`}
+        </button>
+      </div>
+      <p id={noteId}>{SMART_TRACK_DOES}</p>
     </div>
   );
 }

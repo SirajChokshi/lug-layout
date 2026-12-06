@@ -1,0 +1,73 @@
+name: Part bundle build
+description: Finds this commit's part bundle in the Actions cache by its exact key. On a miss it reuses another run's unexpired part-bundle-<key> artifact from this repository (on main, only from main's own push, scheduled or dispatched runs) once it holds exactly the files of the hash list beside it, each matching, and its build key matches, and otherwise builds the bundle. Either way it saves the cache and uploads the bundle with its hash list as this run's part-bundle-<key> artifact.
+outputs:
+  key:
+    description: The bundle's cache key, which also names its artifact.
+    value: ${{ steps.key.outputs.key }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+    - id: key
+      shell: bash
+      run: |
+        input_key=$(node tools/asset-pipeline/src/input-key-cli.ts)
+        echo "key=part-bundle-${input_key}-${{ hashFiles('pnpm-lock.yaml') }}" >> "$GITHUB_OUTPUT"
+    - id: cache
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          tools/asset-pipeline/dist/bundle
+          tools/asset-pipeline/fixture-bundle
+        key: ${{ steps.key.outputs.key }}
+        lookup-only: true
+    - id: reuse
+      if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        KEY: ${{ steps.key.outputs.key }}
+        ONLY_BRANCH: ${{ github.ref == 'refs/heads/main' && 'main' || '' }}
+      run: bash "$GITHUB_ACTION_PATH/reuse.sh"
+    - if: ${{ steps.cache.outputs.cache-hit != 'true' && steps.reuse.outputs.reused != 'true' }}
+      uses: pnpm/action-setup@v4
+    - if: ${{ steps.cache.outputs.cache-hit != 'true' && steps.reuse.outputs.reused != 'true' }}
+      uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: 1.100.0
+        targets: wasm32-wasip1
+    - if: ${{ steps.cache.outputs.cache-hit != 'true' && steps.reuse.outputs.reused != 'true' }}
+      uses: Swatinem/rust-cache@v2
+      with:
+        save-if: ${{ env.SAVE_CACHES == 'true' }}
+    - if: ${{ steps.cache.outputs.cache-hit != 'true' && steps.reuse.outputs.reused != 'true' }}
+      shell: bash
+      run: pnpm install --frozen-lockfile --filter "@brr/asset-pipeline..."
+    - if: ${{ steps.cache.outputs.cache-hit != 'true' && steps.reuse.outputs.reused != 'true' }}
+      uses: ./.github/actions/ldraw-inputs
+    - if: ${{ steps.cache.outputs.cache-hit != 'true' && steps.reuse.outputs.reused != 'true' }}
+      shell: bash
+      run: pnpm --filter @brr/asset-pipeline build
+    - if: ${{ steps.cache.outputs.cache-hit != 'true' && steps.reuse.outputs.reused != 'true' }}
+      shell: bash
+      working-directory: tools/asset-pipeline
+      run: find dist/bundle fixture-bundle -type f -print0 | sort -z | xargs -0 sha256sum > dist/part-bundle.sha256
+    - if: ${{ steps.cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
+      uses: actions/cache/save@v4
+      with:
+        path: |
+          tools/asset-pipeline/dist/bundle
+          tools/asset-pipeline/fixture-bundle
+        key: ${{ steps.key.outputs.key }}
+    - if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ steps.key.outputs.key }}
+        path: |
+          tools/asset-pipeline/dist/bundle
+          tools/asset-pipeline/fixture-bundle
+          tools/asset-pipeline/dist/part-bundle.sha256
+        if-no-files-found: error
+        retention-days: 1
