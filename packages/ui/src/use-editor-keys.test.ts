@@ -17,7 +17,7 @@ import { createElement } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ShellCommandId } from "@brr/client";
 import { EditorCanvas } from "./editor-canvas.tsx";
-import { EditorHud } from "./editor-panels.tsx";
+import { EditorHud } from "./editor-hud.tsx";
 import { useEditorSnapshot } from "./use-editor.ts";
 import { controlTakesKey, useEditorKeys } from "./use-editor-keys.ts";
 

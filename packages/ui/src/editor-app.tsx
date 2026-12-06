@@ -39,14 +39,13 @@ import {
   type ShellMode,
   type ShowcaseCommandId,
 } from "@brr/client";
-import { useCallback, useEffect, useRef, useState, type FocusEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FocusEvent } from "react";
 import { BomPanel } from "./bom-panel.tsx";
 import { CommandPalette } from "./command-palette.tsx";
 import { CanvasKey } from "./canvas-key.tsx";
 import { EditorCanvas } from "./editor-canvas.tsx";
 import { Icon } from "./icons/icon.tsx";
-import { EditorFooter, EditorHud, PlacementToolbar, SelectionPanel } from "./editor-panels.tsx";
-import { EventPanel } from "./event-panel.tsx";
+import { EditorFooter, PlacementToolbar, SelectionPanel } from "./editor-panels.tsx";
 import { KitLibrary } from "./kit-library.tsx";
 import { DrawerToggles, type Drawer } from "./drawer-toggles.tsx";
 import { LayersPanel } from "./layers-panel.tsx";
@@ -56,11 +55,9 @@ import { PalettePanel } from "./palette-panel.tsx";
 import { PlacementChip } from "./placement-chip.tsx";
 import { NotePanel } from "./note-panel.tsx";
 import { NoteTexts } from "./note-texts.tsx";
-import { PlanPanel } from "./plan-panel.tsx";
 import { RoadsPanel } from "./roads-panel.tsx";
 import { PlanScaleBar } from "./plan-scale-bar.tsx";
 import { SceneLabels } from "./scene-labels.tsx";
-import { PlayPanel } from "./play-panel.tsx";
 import { ShellModeSwitch, ShellSection } from "./shell-mode.tsx";
 import { ShowcaseBar, runShowcaseCommand, useShowcaseSnapshot } from "./showcase-bar.tsx";
 import { SidePanel } from "./side-panel.tsx";
@@ -89,6 +86,19 @@ import { ViewControls } from "./view-controls.tsx";
 import { WelcomeCard } from "./welcome-card.tsx";
 import { WorldMenu } from "./world-menu.tsx";
 import { SkipLinks } from "./skip-links.tsx";
+
+const EditorHud = lazy(() =>
+  import("./deferred-panels.ts").then((panels) => ({ default: panels.EditorHud })),
+);
+const EventPanel = lazy(() =>
+  import("./deferred-panels.ts").then((panels) => ({ default: panels.EventPanel })),
+);
+const PlanPanel = lazy(() =>
+  import("./deferred-panels.ts").then((panels) => ({ default: panels.PlanPanel })),
+);
+const PlayPanel = lazy(() =>
+  import("./deferred-panels.ts").then((panels) => ({ default: panels.PlayPanel })),
+);
 
 const EDITING: ReadonlyArray<ShellMode> = ["build", "plan"];
 const IN_3D: ReadonlyArray<ShellMode> = ["build", "play"];
@@ -494,35 +504,39 @@ export function EditorApp({
           <Minimap editor={editor} camera={camera} plans={plans} snapshot={snapshot} />
         </ShellSection>
         <ShellSection mode={mode} modes={PLAYING}>
-          <PlayPanel
-            editor={editor}
-            camera={camera}
-            play={play}
-            runningGear={runningGear}
-            returnTo={chosenMode}
-            onLeave={() => chooseMode(chosenMode)}
-          />
+          <Suspense>
+            <PlayPanel
+              editor={editor}
+              camera={camera}
+              play={play}
+              runningGear={runningGear}
+              returnTo={chosenMode}
+              onLeave={() => chooseMode(chosenMode)}
+            />
+          </Suspense>
         </ShellSection>
         <ShellSection mode={mode} modes={PLANNING}>
-          <EventPanel
-            events={events}
-            size={layoutSize}
-            editable={snapshot.status === "ready" && !snapshot.readOnly}
-          />
-          <PlanPanel
-            camera={camera}
-            editor={editor}
-            drawing={snapshot.mode === "table"}
-            held={heldItem(snapshot)}
-            fillGridStuds={snapshot.fillGridStuds}
-            plans={plans}
-            sheets={sheets}
-            sheetSets={sheetSets}
-            ready={snapshot.status === "ready"}
-            readOnly={snapshot.readOnly}
-            armedType={snapshot.armedTable?.typeId ?? null}
-            drawingAisles={snapshot.drawingAisles}
-          />
+          <Suspense>
+            <EventPanel
+              events={events}
+              size={layoutSize}
+              editable={snapshot.status === "ready" && !snapshot.readOnly}
+            />
+            <PlanPanel
+              camera={camera}
+              editor={editor}
+              drawing={snapshot.mode === "table"}
+              held={heldItem(snapshot)}
+              fillGridStuds={snapshot.fillGridStuds}
+              plans={plans}
+              sheets={sheets}
+              sheetSets={sheetSets}
+              ready={snapshot.status === "ready"}
+              readOnly={snapshot.readOnly}
+              armedType={snapshot.armedTable?.typeId ?? null}
+              drawingAisles={snapshot.drawingAisles}
+            />
+          </Suspense>
         </ShellSection>
         <ShellSection mode={mode} modes={EDITING}>
           {snapshot.status === "ready" && (
@@ -539,7 +553,9 @@ export function EditorApp({
         </ShellSection>
         {devReadouts && (
           <ShellSection mode={mode} modes={SHELL_MODES}>
-            <EditorHud editor={editor} snapshot={snapshot} panels={panels} plans={plans} />
+            <Suspense>
+              <EditorHud editor={editor} snapshot={snapshot} panels={panels} plans={plans} />
+            </Suspense>
           </ShellSection>
         )}
       </SidePanel>
