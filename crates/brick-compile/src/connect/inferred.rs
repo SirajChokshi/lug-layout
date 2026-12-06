@@ -8,7 +8,7 @@ use crate::circle::{covers_circle as covers_exactly, half_turned, ArcSpan, Beari
 use crate::flatten::Flattener;
 use crate::ldraw::{self, ExactNumbers, Line};
 use crate::library::{resolve_reference, Library, Lod};
-use crate::pieces::{PieceMap, PieceNumbering, NO_PIECE};
+use crate::pieces::{PieceMap, PieceNumbering};
 use crate::round::{aligned_axis, place, unit_round, PlacedRound, UnitRound, UnitShape, Unplaced};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::exact::{Decimal, Exact, ExactAffine};
@@ -18,9 +18,11 @@ use super::axle::{AxleFound, AxleMiss, AxleProbe};
 use super::meta::{parse_metas, Meta};
 use super::profile::Profile;
 use super::solid::{plan_axes, Probe, RoundShape, RoundSurface, Slab, Solid, HALF_GRID_LDU};
-use super::{
-    finished, joined_pieces, Caps, Connector, Gender, Issue, MatingFace, Scaling, Section,
-    SectionShape, Shape, Source, Status,
+use super::{finished, Issue};
+use brick_connect::NO_PIECE;
+use brick_connect::{
+    joined_pieces, Caps, Connector, Gender, MatingFace, Scaling, Section, SectionShape, Shape,
+    Source, Status,
 };
 use brick_math::identify::{
     decimal_sixteenths, identified, identifies, sixteenth, sixteenths, IDENTIFY_LDU,
@@ -603,7 +605,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
     }
 
     fn candidate_openness(&self, solid: &Solid, candidate: &Connector) -> Openness {
-        let Ok(faces) = super::mating_faces(candidate) else {
+        let Ok(faces) = brick_connect::mating_faces(candidate) else {
             return Openness::Unmeasurable;
         };
         faces
