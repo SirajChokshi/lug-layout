@@ -14,13 +14,7 @@ import {
 } from "@brr/catalog";
 import { retryingFetch } from "@brr/catalog/asset-retry";
 import { watchedFetch } from "@brr/catalog/link-progress";
-import {
-  ConnectionSolver,
-  SnapMating,
-  SnapShapes,
-  SparseConnectorFinder,
-  TrackEndFinder,
-} from "@brr/domain";
+import { ConnectionSolver, SnapMating, SnapShapes, TrackEndFinder } from "@brr/domain";
 import { renderModule } from "@brr/render";
 import { openLinkProgressBroadcast, type RpcPort } from "@brr/rpc";
 import { storageModule } from "@brr/storage";
@@ -52,6 +46,7 @@ import { InputController } from "./input/input-controller.ts";
 import { NoticeService } from "./edit/notices.ts";
 import { OutcomeChannel } from "./outcomes/outcome-channel.ts";
 import { solverFinders } from "./connect/finders.ts";
+import { SparseFinder } from "./connect/sparse-finder.ts";
 import { StudFinder } from "./connect/stud-finder.ts";
 import { PlacementSearch } from "./connect/placement-search.ts";
 import { StudClearance } from "./connect/stud-clearance.ts";
@@ -289,7 +284,7 @@ const clientModule = new ContainerModule(({ bind }) => {
     .toDynamicValue((context) => new StudFinder(context.get(SNAP_MATING)))
     .inSingletonScope();
   bind(SPARSE_CONNECTOR_FINDER)
-    .toDynamicValue((context) => new SparseConnectorFinder(context.get(SNAP_MATING)))
+    .toDynamicValue((context) => new SparseFinder(context.get(SNAP_MATING)))
     .inSingletonScope();
   bind(TRACK_END_FINDER)
     .toDynamicValue(() => new TrackEndFinder())

@@ -293,7 +293,7 @@ import { MemoryKits } from "./memory-kits.test-support.ts";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { NO_ENGINE_MODULES } from "../engine/engine-modules.ts";
 import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
-import type { StudLatticeEngine } from "../layout/layout-kernel-installer.ts";
+import type { FinderEngine } from "../layout/layout-kernel-installer.ts";
 import type { LayoutKernel } from "@brr/domain";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
 
@@ -28133,7 +28133,7 @@ async function shippedLayoutKernel(): Promise<LayoutKernel> {
 
 async function latticeSession(
   kernel: LayoutKernel,
-  lattice: StudLatticeEngine,
+  finders: FinderEngine,
   arrivesAfterBaseplates = false,
 ) {
   const clock = vi.spyOn(performance, "now").mockReturnValue(0);
@@ -28149,7 +28149,11 @@ async function latticeSession(
       },
     );
     const studs = container.get(LATTICE_STUD_FINDER);
-    if (lattice === "typescript") studs.withoutKernel();
+    const sparse = container.get(SPARSE_CONNECTOR_FINDER);
+    if (finders === "typescript") {
+      studs.withoutKernel();
+      sparse.withoutKernel();
+    }
     if (!arrivesAfterBaseplates) {
       arrival.resolve(kernel);
       await layoutSettled(editor);
@@ -28162,11 +28166,17 @@ async function latticeSession(
       count: vi.spyOn(studs, "count"),
       mates: vi.spyOn(studs, "mates"),
       proposeOnLattice: vi.spyOn(studs, "proposeOnLattice"),
+      sparseCount: vi.spyOn(sparse, "count"),
+      sparseMates: vi.spyOn(sparse, "mates"),
+      sparsePropose: vi.spyOn(sparse, "propose"),
+      sparseProposeOnLattice: vi.spyOn(sparse, "proposeOnLattice"),
+      sparseJoinsPart: vi.spyOn(sparse, "joinsPart"),
     };
     const place = settledPlacer(editor, backend);
     const placed = [];
     for (const [x, z] of KERNEL_PARITY_BASEPLATES) placed.push(await place(BASEPLATE, x, z));
-    const engineAtBaseplates = container.get(LAYOUT_KERNEL_INSTALLER).lattice;
+    const installer = container.get(LAYOUT_KERNEL_INSTALLER);
+    const engineAtBaseplates = [installer.lattice, installer.sparse];
     arrival.resolve(kernel);
     await layoutSettled(editor);
     const hovers = [];
@@ -28190,6 +28200,7 @@ async function latticeSession(
     return {
       engineAtBaseplates,
       lattice: container.get(LAYOUT_KERNEL_INSTALLER).lattice,
+      sparse: container.get(LAYOUT_KERNEL_INSTALLER).sparse,
       placed,
       hovers,
       placements: editor.dump().placements,
@@ -28202,27 +28213,31 @@ async function latticeSession(
   }
 }
 
-describe("the editor on the brick-layout stud lattice", () => {
-  it("offers, places, undoes and calls the lattice exactly as on the TypeScript lattice, for a set, a user's own module file, a road plate and baseplates", async () => {
+describe("the editor on the brick-layout stud lattice and sparse finder", () => {
+  it("offers, places, undoes and calls both finders exactly as on the TypeScript finders, for a set, a user's own module file, a road plate and baseplates", async () => {
     const oracle = await latticeSession(await shippedLayoutKernel(), "typescript");
     const kernel = await latticeSession(await shippedLayoutKernel(), "rust");
     expect([oracle.lattice, kernel.lattice]).toEqual(["typescript", "rust"]);
+    expect([oracle.sparse, kernel.sparse]).toEqual(["typescript", "rust"]);
     expect(kernel.placed).toEqual(oracle.placed);
     expect(kernel.hovers).toEqual(oracle.hovers);
     expect(kernel.placements).toEqual(oracle.placements);
     expect(kernel.finderCalls).toEqual(oracle.finderCalls);
     expect(oracle.finderCalls["mates"]).toBeGreaterThan(KERNEL_PARITY_MIN_MATE_CALLS);
+    expect(oracle.finderCalls["sparseCount"]).toBeGreaterThan(KERNEL_PARITY_MIN_MATE_CALLS);
     expect(oracle.placements.x.length).toBeGreaterThanOrEqual(KERNEL_PARITY_MIN_PLACEMENTS);
   }, 600_000);
 
-  it("switches to the brick-layout lattice when the module arrives after baseplates are placed, and offers, places and calls the lattice as on the TypeScript lattice from then on", async () => {
+  it("switches both finders to the brick-layout module when it arrives after baseplates are placed, and offers, places and calls them as on the TypeScript finders from then on", async () => {
     const oracle = await latticeSession(await shippedLayoutKernel(), "typescript", true);
     const late = await latticeSession(await shippedLayoutKernel(), "rust", true);
-    expect([oracle.lattice, late.engineAtBaseplates, late.lattice]).toEqual([
-      "typescript",
-      "typescript",
-      "rust",
-    ]);
+    expect([
+      oracle.lattice,
+      oracle.sparse,
+      late.engineAtBaseplates,
+      late.lattice,
+      late.sparse,
+    ]).toEqual(["typescript", "typescript", ["typescript", "typescript"], "rust", "rust"]);
     expect(late.placed).toEqual(oracle.placed);
     expect(late.hovers).toEqual(oracle.hovers);
     expect(late.placements).toEqual(oracle.placements);
