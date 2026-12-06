@@ -1,10 +1,10 @@
 use crate::compile::CompiledPart;
-use crate::cover::{tree_order, PartSolid};
-use crate::mesh::{ColorGroup, Mesh};
 use crate::rolling::RollingSurface;
 use brick_ldraw::flatten::StudReference;
 use brick_ldraw::round::{PlacedRound, RoundShape};
 use brick_math::affine::{Affine, Vec3};
+use brick_solid::cover::{tree_order, PartSolid};
+use brick_solid::mesh::{ColorGroup, Mesh};
 
 pub const RECORD_MAGIC: &[u8; 8] = b"BRRBAKE3";
 const NARROW_LIMIT: usize = 1 << 16;
