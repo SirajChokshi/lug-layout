@@ -285,7 +285,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   placedCredits(): ReadonlyArray<ModelCredit>;
   importedCredits(): ReadonlyArray<WorldImportCredit>;
   validate(stored: StoredContents): ReadonlyArray<Issue>;
-  load(stored: StoredContents): Promise<ReadonlyArray<Issue>>;
+  load(stored: StoredContents, worldName: string): Promise<ReadonlyArray<Issue>>;
   openedWithOlderNumbers(): boolean;
   reload(stored: StoredContents): Promise<ReadonlyArray<Issue>>;
   addImportedModel(file: LibraryImport, notice: ModelImportNotice): Promise<ModelFileOutcome>;
@@ -306,6 +306,7 @@ export interface IWorldFiles {
   deleteWorld(id: string): Promise<boolean>;
   retrySave(): Promise<void>;
   keepStoredWorld(): Promise<void>;
+  discardUnsavedEdits(): Promise<boolean>;
   exportWorld(): Promise<ExportedWorld>;
   importWorld(bytes: Uint8Array): Promise<boolean>;
   exportPlan(planId: string): Promise<ExportedWorld | null>;
@@ -335,8 +336,10 @@ export interface IWorldSession extends IWorldFiles {
   addModelFile(file: ModelFileInput, notice: ModelImportNotice): Promise<ModelFileOutcome>;
   prepareModelFile(file: ModelFileInput): Promise<void>;
   addFrameVariant(item: string, offsetSixteenths: ArrayLike<number>): Promise<ModelFileOutcome>;
-  importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<boolean>;
+  importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<FileActionOutcome>;
 }
+
+export type FileActionOutcome = "done" | "refusedUnsaved" | "failed";
 
 export interface ModelFileInput {
   readonly name: string;
@@ -347,7 +350,7 @@ export type ModelImportNotice = "announce" | "quiet";
 
 export type ModelFileOutcome =
   | { readonly kind: "added"; readonly item: string }
-  | { readonly kind: "refused"; readonly reason: string };
+  | { readonly kind: "refused"; readonly reason: string; readonly noLattice?: true };
 
 type WorldOpening = "opened" | "reloaded";
 
@@ -365,6 +368,15 @@ const NOTHING_STORED: StoredContents = {
   groups: GroupTable.empty,
 };
 const UNKEPT_TAGS = "is owned by a contributor, which this editor can't keep yet";
+const STARTER_ACTION = "opening the starter";
+const UNSAVED_REFUSED_ACTIONS: ReadonlyMap<string, string> = new Map([
+  ["new world", "start a new world"],
+  ["open", "open another world"],
+  ["delete", "delete a world"],
+  ["import", "import a world"],
+  [STARTER_ACTION, "open a starter world"],
+  ["reopen", "reopen this world"],
+]);
 
 function unusedWorldName(
   name: string,
@@ -841,6 +853,7 @@ export class WorldSession implements IWorldSession {
         async (error: unknown) => {
           if (!(error instanceof WorldNotStored)) throw error;
           restored = true;
+          this.copyLost = true;
           return this.restoreClearedWorld(current, id);
         },
       );
@@ -1030,6 +1043,33 @@ export class WorldSession implements IWorldSession {
       lease.release();
     }
     return false;
+  }
+
+  discardUnsavedEdits(): Promise<boolean> {
+    const action = "discarding the unsaved edits";
+    return this.fileAction(
+      action,
+      async () => {
+        const id = this.current?.id ?? null;
+        if (id !== null && this.openWorldDeleted()) {
+          throw this.deletedWorldError(id, this.current?.name ?? "");
+        }
+        if (id === null || this.state.storageError !== null) {
+          throw new Error("this world isn't stored on this device, so it has no saved copy");
+        }
+        if (this.copyLost) {
+          throw new Error(
+            "this browser cleared the world's saved copy, so there's no last save to go back to. Export a .brr.zip to keep it",
+          );
+        }
+        await this.loadWorld(id);
+        await this.refreshWorlds();
+      },
+      true,
+      false,
+      (error) =>
+        error instanceof WorldDeleted ? error.message : `${action} failed: ${errorText(error)}`,
+    );
   }
 
   private unstoredContent(): boolean {
@@ -1297,7 +1337,7 @@ export class WorldSession implements IWorldSession {
     const unkept = unkeptTagIssues(stored.shards);
     if (unkept.length > 0) throw new Error(`world "${name}" can't be opened: ${issueText(unkept)}`);
     const edited = this.editedWorld();
-    const issues = await (opening === "opened" ? edited.load(stored) : edited.reload(stored));
+    const issues = await (opening === "opened" ? edited.load(stored, name) : edited.reload(stored));
     if (issues.length > 0) {
       throw new Error(`world "${name}" can't be opened: ${issueText(issues)}`);
     }
@@ -1483,34 +1523,40 @@ export class WorldSession implements IWorldSession {
     ) {
       return null;
     }
-    const reason = this.lastSaveError === null ? "" : ` (saving failed: ${this.lastSaveError})`;
-    return `${action} refused: "${this.current?.name ?? ""}" has unsaved edits${reason}. Retry the save, or export the world first.`;
+    const reason = this.lastSaveError === null ? "" : ` (${this.lastSaveError})`;
+    const attempted = UNSAVED_REFUSED_ACTIONS.get(action) ?? action;
+    const back = this.copyLost ? "" : ", or discard the unsaved edits to go back to its last save";
+    return `Can't ${attempted} yet: "${this.current?.name ?? ""}" has edits that weren't saved${reason}. Retry the save or export the world${back}.`;
   }
 
-  private fileAction(
+  private async fileAction(...action: Parameters<WorldSession["fileOutcome"]>): Promise<boolean> {
+    return (await this.fileOutcome(...action)) === "done";
+  }
+
+  private fileOutcome(
     action: string,
     task: () => Promise<void>,
     keepsCurrentEdits = false,
     savesFirst = true,
     failureText: (error: unknown) => string = (error) => `${action} failed: ${errorText(error)}`,
     failureKey = action,
-  ): Promise<boolean> {
+  ): Promise<FileActionOutcome> {
     return this.inFileQueue(async () => {
       if (savesFirst) await this.saveNow();
       const refusal = keepsCurrentEdits ? null : this.unsavedRefusal(action);
       if (refusal !== null) {
         this.update({ fileError: refusal });
-        return false;
+        return "refusedUnsaved";
       }
       try {
         await task();
         this.clearOwnFailure(failureKey);
-        return true;
+        return "done";
       } catch (error) {
         const fileError = failureText(error);
         this.actionFailure = { key: failureKey, fileError };
         this.update({ fileError });
-        return false;
+        return "failed";
       }
     });
   }
@@ -1712,17 +1758,19 @@ export class WorldSession implements IWorldSession {
     }));
   }
 
-  importWorld(bytes: Uint8Array): Promise<boolean> {
-    return this.importArchive(
+  async importWorld(bytes: Uint8Array): Promise<boolean> {
+    const outcome = await this.importArchive(
       () => this.repository.readArchive(bytes),
       REPLACES_UNTOUCHED_FIRST_WORLD,
     );
+    return outcome === "done";
   }
 
-  importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<boolean> {
+  importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<FileActionOutcome> {
     return this.importArchive(
       () => this.repository.readWorldFiles(files),
       REPLACES_UNTOUCHED_FIRST_WORLD,
+      STARTER_ACTION,
     );
   }
 
@@ -1993,8 +2041,9 @@ export class WorldSession implements IWorldSession {
   private importArchive(
     read: () => Promise<Decoded<WorldFiles>>,
     replacesUntouchedFirstWorld: boolean,
-  ): Promise<boolean> {
-    return this.fileAction("import", async () => {
+    action = "import",
+  ): Promise<FileActionOutcome> {
+    return this.fileOutcome(action, async () => {
       const started = performance.now();
       const kept = await this.keepOpenWorld();
       const archive = await read();

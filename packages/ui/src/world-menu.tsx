@@ -248,6 +248,12 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
     });
   };
 
+  const onDiscard = (): void => {
+    if (window.confirm(`Discard the edits made since "${world?.name ?? ""}" was last saved?`)) {
+      void editor.discardUnsavedEdits();
+    }
+  };
+
   const onExport = (): void => {
     void editor
       .exportWorld()
@@ -320,6 +326,16 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
           {world.save === "failed" && (
             <button type="button" className="world-retry" onClick={() => void editor.retrySave()}>
               Retry
+            </button>
+          )}
+          {world.save === "failed" && storageError === null && (
+            <button
+              type="button"
+              className="world-discard"
+              data-action="discard-unsaved"
+              onClick={onDiscard}
+            >
+              Discard unsaved edits
             </button>
           )}
         </p>
