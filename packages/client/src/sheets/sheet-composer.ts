@@ -20,6 +20,7 @@ import {
   segmentLayer,
   type DrawingOptions,
   type IPlanDrawing,
+  type LeftOffNote,
   type SheetDrawing,
   type SheetLayerId,
   type TileLabeller,
@@ -355,6 +356,26 @@ interface FitCandidate {
   readonly keyed: KeyedPages;
 }
 
+interface DrawnNotes {
+  readonly drawn: boolean;
+  readonly leftOff: ReadonlyArray<LeftOffNote>;
+}
+
+const NO_NOTES: DrawnNotes = { drawn: false, leftOff: [] };
+
+function drawnNotes(drawing: SheetDrawing): DrawnNotes {
+  return {
+    drawn: drawing.layers.some((layer) => layer.id === "notes"),
+    leftOff: drawing.leftOff,
+  };
+}
+
+interface FittedScale {
+  readonly denominator: number;
+  readonly drawing: SheetDrawing;
+  readonly legend: Block;
+}
+
 function placedDrawing(
   drawing: SheetDrawing,
   at: Point,
@@ -465,14 +486,22 @@ export class SheetComposer implements ISheetComposer {
   }
 
   private largestOneImage(job: SheetJob): number {
-    const side = this.wholeSide(job);
+    const noted = job.layers.has("notes") && job.sheet.notes.length > 0;
+    const unnoted = noted ? null : this.wholeSide(job, NO_NOTES);
     const extentAt = this.drawings.extents(job.sheet, job.layers, job.drawing);
     for (
       let pixelsPerStud = MAX_PIXELS_PER_STUD;
       pixelsPerStud > MIN_PIXELS_PER_STUD;
       pixelsPerStud--
     ) {
-      const extent = extentAt(imageDenominator(pixelsPerStud));
+      const denominator = imageDenominator(pixelsPerStud);
+      const side =
+        unnoted ??
+        this.wholeSide(
+          job,
+          drawnNotes(this.drawings.draw(job.sheet, denominator, job.layers, job.drawing)),
+        );
+      const extent = extentAt(denominator);
       const title = this.wholeTitle(job, extent, side, this.imageTitle(job, pixelsPerStud));
       if (fitsOneImage(this.wholeSize(extent, side, title))) return pixelsPerStud;
     }
@@ -481,7 +510,7 @@ export class SheetComposer implements ISheetComposer {
 
   private whole(job: SheetJob, denominator: number, titleContent: TitleContent): PageDraft[] {
     const drawing = this.drawings.draw(job.sheet, denominator, job.layers, job.drawing);
-    const side = this.wholeSide(job);
+    const side = this.wholeSide(job, drawnNotes(drawing));
     const title = this.wholeTitle(job, drawing.extent, side, titleContent);
     const top = WHOLE_MARGIN_MM + title.height;
     const sideLeft = WHOLE_MARGIN_MM + drawing.extent.width + GAP_MM;
@@ -505,14 +534,15 @@ export class SheetComposer implements ISheetComposer {
     return [page];
   }
 
-  private wholeSide(job: SheetJob): WholeSide {
-    const legend = this.legend(job, []);
+  private wholeSide(job: SheetJob, drawn: DrawnNotes): WholeSide {
+    const legend = this.legend(job, [], drawn);
     const keyTable = this.keyTable(job, Number.POSITIVE_INFINITY);
     const key = keyTable.column(0, keyTable.rowCount, false);
     const width = Math.max(legend.width, keyTable.widthMm);
     const notes = [
       job.blocks.problemNotes(job.sheet.verdict, width, this.problemsTitle(job)),
       job.blocks.uncheckedNotes(job.sheet.verdict, width),
+      job.blocks.leftOffNotes(drawn.leftOff, width),
     ].flatMap((block): SideBlock[] => (block === null ? [] : [{ role: "notes", block }]));
     const blocks: SideBlock[] = [
       { role: "key", block: key },
@@ -544,7 +574,12 @@ export class SheetComposer implements ISheetComposer {
   }
 
   private fitted(job: SheetJob, paper: PaperSize, choice: Orientation | "auto"): PageDraft[] {
-    const legend = this.legend(job, []);
+    const legends = {
+      withNotes: this.legend(job, [], { drawn: true, leftOff: [] }),
+      withoutNotes: this.legend(job, [], NO_NOTES),
+    };
+    const legendFor = (drawing: SheetDrawing): Block =>
+      drawnNotes(drawing).drawn ? legends.withNotes : legends.withoutNotes;
     const titleFor =
       (orientation: Orientation): TitleFor =>
       (denominator) =>
@@ -558,11 +593,22 @@ export class SheetComposer implements ISheetComposer {
     const candidates: FitCandidate[] = orientationsFor(choice).flatMap((orientation) =>
       ARRANGEMENTS.flatMap((arrangement) => {
         const page = paperPage(paper, orientation);
-        const area = this.bodyArea(job, page, legend, titleFor(orientation), arrangement);
-        if (!(area.height > 0)) return [];
-        const largest = largestFittingScale((n) => fits(extentAt(n), area));
-        const candidate = (denominator: number): FitCandidate => {
+        const areaOf = (legend: Block): Box =>
+          this.bodyArea(job, page, legend, titleFor(orientation), arrangement);
+        const largestWith = (legend: Block): FittedScale | null => {
+          const area = areaOf(legend);
+          if (!(area.height > 0)) return null;
+          const denominator = largestFittingScale((n) => fits(extentAt(n), area));
           const drawing = this.drawings.draw(job.sheet, denominator, job.layers, job.drawing);
+          return { denominator, drawing, legend: legendFor(drawing) };
+        };
+        const withoutNotes = largestWith(legends.withoutNotes);
+        const largest =
+          withoutNotes !== null && withoutNotes.legend === legends.withoutNotes
+            ? withoutNotes
+            : largestWith(legends.withNotes);
+        if (largest === null) return [];
+        const candidate = ({ denominator, drawing, legend }: FittedScale): FitCandidate => {
           const first = this.bodyPage(
             job,
             "sheet",
@@ -577,13 +623,21 @@ export class SheetComposer implements ISheetComposer {
             },
             arrangement,
           );
-          return { arrangement, page, denominator, keyed: this.withKey(job, page, first) };
+          return {
+            arrangement,
+            page,
+            denominator,
+            keyed: this.withKey(job, page, first, drawnNotes(drawing)),
+          };
         };
         const atLargest = candidate(largest);
-        const smaller = nextScaleDown(largest);
-        return atLargest.keyed.keyPages <= 1 || smaller === null
-          ? [atLargest]
-          : [atLargest, candidate(smaller)];
+        const smaller = nextScaleDown(largest.denominator);
+        if (atLargest.keyed.keyPages <= 1 || smaller === null) return [atLargest];
+        const drawing = this.drawings.draw(job.sheet, smaller, job.layers, job.drawing);
+        const legend = legendFor(drawing);
+        return fits(drawing.extent, areaOf(legend))
+          ? [atLargest, candidate({ denominator: smaller, drawing, legend })]
+          : [atLargest];
       }),
     );
     const best = bestBy(candidates, (candidate) => candidate.denominator).denominator;
@@ -624,7 +678,8 @@ export class SheetComposer implements ISheetComposer {
     );
     const { grid, page, plan } = best;
     const single = grid.count === 1;
-    const legend = this.legend(job, single ? [] : ["tile", "registration", "seam"]);
+    const notes = drawnNotes(drawing);
+    const legend = this.legend(job, single ? [] : ["tile", "registration", "seam"], notes);
     const titleFor: TitleFor = (indexDenominator) =>
       this.titleContent(
         job,
@@ -655,7 +710,7 @@ export class SheetComposer implements ISheetComposer {
       origin: [covered.x * factor, covered.y * factor],
       size: { widthMm: covered.width * factor, heightMm: covered.height * factor },
     });
-    const { pages } = this.withKey(job, page, cover);
+    const { pages } = this.withKey(job, page, cover, notes);
     const labels = this.drawings.labeller(job.sheet, drawing.denominator, job.layers, job.drawing);
     for (let row = 0; row < grid.rows; row++) {
       for (let column = 0; column < grid.columns; column++) {
@@ -888,18 +943,18 @@ export class SheetComposer implements ISheetComposer {
     return wide;
   }
 
-  private withKey(job: SheetJob, page: PaperPage, first: BodyPage): KeyedPages {
+  private withKey(job: SheetJob, page: PaperPage, first: BodyPage, drawn: DrawnNotes): KeyedPages {
     const pages: PageDraft[] = [first.draft];
     const together = this.keyInOneRegion(job, first);
     if (together !== null) {
-      this.placeNotes(job, page, pages, together);
+      this.placeNotes(job, page, pages, together, drawn);
       return { pages, keyPages: 1 };
     }
     const flowing = this.flowingKey(job, first);
     const onFirst = this.flow(flowing, first.regions, 0, false);
     if (onFirst.next >= flowing.rowCount) {
       this.commit(onFirst.placements);
-      this.placeNotes(job, page, pages, onFirst.left);
+      this.placeNotes(job, page, pages, onFirst.left, drawn);
       return { pages, keyPages: 1 };
     }
     const key = this.keyTable(job, page.content.width);
@@ -912,7 +967,7 @@ export class SheetComposer implements ISheetComposer {
       next = flowed.next;
       left = flowed.left;
     }
-    this.placeNotes(job, page, pages, left);
+    this.placeNotes(job, page, pages, left, drawn);
     return { pages, keyPages: pages.length };
   }
 
@@ -968,11 +1023,13 @@ export class SheetComposer implements ISheetComposer {
     page: PaperPage,
     pages: PageDraft[],
     regions: KeyRegion[],
+    drawn: DrawnNotes,
   ): void {
     const { verdict } = job.sheet;
     const makers: ReadonlyArray<(widthMm: number) => Block | null> = [
       (widthMm) => job.blocks.problemNotes(verdict, widthMm, this.problemsTitle(job)),
       (widthMm) => job.blocks.uncheckedNotes(verdict, widthMm),
+      (widthMm) => job.blocks.leftOffNotes(drawn.leftOff, widthMm),
     ];
     for (const make of makers) {
       if (make(page.content.width) === null) continue;
@@ -1113,8 +1170,10 @@ export class SheetComposer implements ISheetComposer {
     };
   }
 
-  private legend(job: SheetJob, extras: ReadonlyArray<LegendExtra>): Block {
-    const layers = this.drawings.layersOf(job.sheet).filter((layer) => job.layers.has(layer));
+  private legend(job: SheetJob, extras: ReadonlyArray<LegendExtra>, drawn: DrawnNotes): Block {
+    const layers = this.drawings
+      .layersOf(job.sheet)
+      .filter((layer) => job.layers.has(layer) && (layer !== "notes" || drawn.drawn));
     const flagged =
       job.sheet.placements.some((placement) => placement.flagged) &&
       (layers.includes("models") || layers.includes("track"));

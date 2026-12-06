@@ -12,8 +12,10 @@ path = "src/main.rs"
 [dependencies]
 brick-connect.workspace = true
 brick-compile.workspace = true
+brick-extract.workspace = true
 brick-layout.workspace = true
 brick-layout-wasm = { path = "../brick-layout-wasm" }
+brick-ldraw.workspace = true
 brick-math.workspace = true
 lug-engine.workspace = true
 serde_json.workspace = true

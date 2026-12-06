@@ -4,15 +4,15 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use brick_compile::connect::{
-    ConnectorExtractor, InferredFeatures, PrimitiveConnectors, PrimitiveTable, SectionVocabulary,
-    ShadowPatches, ShadowSnaps,
-};
-use brick_compile::library::{resolve_reference, Lod};
-use brick_compile::model::bake_model;
 use brick_connect::{
     mating_faces, Caps, Gender, Mate, MatingFace, SectionShape, Shape, SnapShape, Source, Status,
 };
+use brick_extract::{
+    ConnectorExtractor, InferredFeatures, PrimitiveConnectors, PrimitiveTable, SectionVocabulary,
+    ShadowPatches, ShadowSnaps,
+};
+use brick_ldraw::library::{resolve_reference, Lod};
+use brick_ldraw::model::bake_model;
 use brick_math::affine::Affine;
 use brick_math::identify::{identifies, sixteenths};
 use common::{fixture_library, library_at, restored_library, MemoryLibrary};

@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 use std::f64::consts::PI;
 
-use crate::exact_tree::compose_floats;
-use crate::library::Library;
+use brick_ldraw::exact_tree::compose_floats;
+use brick_ldraw::library::Library;
 use brick_math::trig::{atan2, cos, sin};
 
 const LONG_EDGE_LDU: f64 = 8.0;
@@ -204,7 +204,8 @@ fn walk<L: Library>(
                 let local = [
                     n[3], n[4], n[5], n[6], n[7], n[8], n[9], n[10], n[11], n[0], n[1], n[2],
                 ];
-                let reference = crate::exact_tree::normalized_reference(&rest[13..].join(" "));
+                let reference =
+                    brick_ldraw::exact_tree::normalized_reference(&rest[13..].join(" "));
                 walk(
                     library,
                     &reference,
