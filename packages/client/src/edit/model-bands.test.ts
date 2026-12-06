@@ -81,6 +81,7 @@ class NoSceneBackend implements ISceneBackend {
   setPlanOverlays(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -149,7 +150,8 @@ async function baseplate(): Promise<Placeable> {
   const index = await loader.loadIndex("standard");
   const part = index.catalogParts.find((catalogPart) => catalogPart.id === BASEPLATE);
   if (!part) throw new Error(`the fixture bundle has no ${BASEPLATE}`);
-  const shape = await loader.loadPartShape("standard", part);
+  const [shape] = await loader.loadPartShapes("standard", [part]);
+  if (!shape) throw new Error(`the fixture bundle has no shape for ${BASEPLATE}`);
   const { bundle } = await loader.loadModel("standard", ROAD_PLATES);
   return partPlaceable(
     shape,
