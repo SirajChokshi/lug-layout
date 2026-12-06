@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use brick_compile::connect::SectionVocabulary;
-pub use brick_compile::connect::{patch_path, verified_patch_paths};
+use brick_extract::SectionVocabulary;
+pub use brick_extract::{patch_path, verified_patch_paths};
 use brick_ldraw::library::Library;
 
 pub mod connector_words;
