@@ -198,7 +198,7 @@
   box-sizing: border-box;
   padding: 0 28px 0 24px;
   font: inherit;
-  border: 1px solid var(--border-control);
+  border: 1px solid var(--border-field);
   border-radius: var(--radius-sm);
   background: var(--surface-sunken);
   color: var(--text-primary);

@@ -24,6 +24,10 @@ const MIN_TARGET_PX = 24;
 const TAP_PROBES = [0.25, 0.5, 0.75];
 const LAYER_NAME = "Scenery";
 const COMPACT_VIEWPORT = { width: 1280, height: 800 };
+const POINTERS = [
+  { name: "coarse", touch: true },
+  { name: "fine", touch: false },
+] as const;
 
 const VIEWPORTS = [
   { width: 1024, height: 768 },
@@ -104,6 +108,15 @@ function countTargets({
   return { total, small };
 }
 
+async function openLayersPanel(page: Page): Promise<void> {
+  const panel = page.locator("details.layers-panel");
+  await panel.scrollIntoViewIfNeeded();
+  if (!(await panel.evaluate((element) => (element as HTMLDetailsElement).open))) {
+    await panel.locator(":scope > summary").click();
+  }
+  await expect(panel.locator(".layer-table")).toBeVisible();
+}
+
 async function smallTargetsShown(page: Page, where: string): Promise<string[]> {
   await page.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
@@ -143,51 +156,63 @@ async function smallTargetsAtEveryViewport(
   return found;
 }
 
-test.use({ hasTouch: true });
+for (const pointer of POINTERS) {
+  test.describe(`a ${pointer.name} pointer`, () => {
+    test.use({ hasTouch: pointer.touch });
 
-test("on a coarse pointer every tap target a tap can reach is at least 24 px across in Build, Plan and Play, at desktop and phone sizes with each phone drawer open in turn, with a user's own train and a switch lever on a hand-drawn oval", async ({
-  page,
-}) => {
-  const editor = await EditorPage.open(page);
-  expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
-  await editor.serveLdrawLibrary();
-  await editor.zoom(700);
-  await editor.choose(TRACK_ITEM);
-  await editor.dragTrack({ x: -800, z: 0 }, { x: 800, z: 0 });
-  const ends = await editor.trackEnds();
-  const east = ends.find((end) => end.heading === EAST);
-  const west = ends.find((end) => end.heading === WEST);
-  if (!east || !west) throw new Error(`a straight run has two ends: ${JSON.stringify(ends)}`);
-  expect((await editor.dragTrack(nearestLattice(east), nearestLattice(west))).openEnds).toBe(0);
-  await editor.escape();
-  const middle = (await editor.trackRoutes())
-    .filter((route) => !isCurve(route))
-    .map(routeMiddle)
-    .toSorted((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z))[0];
-  if (!middle) throw new Error("the oval has no straight");
-  await editor.placeAt(RIGHT_SWITCH, middle);
-  await editor.escape();
-  const wagons = await editor.importModel(MY_WAGONS);
-  expect(wagons.status, wagons.text).toBe("placeable");
-  await editor.placeAt(wagons.item, curveFarthestFrom(await editor.trackRoutes(), [middle]));
-  await editor.escape();
-  expect(await editor.trainsOnRails()).toBe(1);
-  await expect(page.locator(".hotbar-pin")).not.toHaveCount(0);
+    test(`on a ${pointer.name} pointer every target a press can reach is at least 24 px across in Build with the Layers panel open, Plan and Play, at desktop and phone sizes with each phone drawer open in turn, with a user's own train and a switch lever on a hand-drawn oval`, async ({
+      page,
+    }) => {
+      const editor = await EditorPage.open(page);
+      expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(
+        pointer.touch,
+      );
+      await editor.serveLdrawLibrary();
+      await editor.zoom(700);
+      await editor.choose(TRACK_ITEM);
+      await editor.dragTrack({ x: -800, z: 0 }, { x: 800, z: 0 });
+      const ends = await editor.trackEnds();
+      const east = ends.find((end) => end.heading === EAST);
+      const west = ends.find((end) => end.heading === WEST);
+      if (!east || !west) throw new Error(`a straight run has two ends: ${JSON.stringify(ends)}`);
+      expect((await editor.dragTrack(nearestLattice(east), nearestLattice(west))).openEnds).toBe(0);
+      await editor.escape();
+      const middle = (await editor.trackRoutes())
+        .filter((route) => !isCurve(route))
+        .map(routeMiddle)
+        .toSorted((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z))[0];
+      if (!middle) throw new Error("the oval has no straight");
+      await editor.placeAt(RIGHT_SWITCH, middle);
+      await editor.escape();
+      const wagons = await editor.importModel(MY_WAGONS);
+      expect(wagons.status, wagons.text).toBe("placeable");
+      await editor.placeAt(wagons.item, curveFarthestFrom(await editor.trackRoutes(), [middle]));
+      await editor.escape();
+      expect(await editor.trainsOnRails()).toBe(1);
+      await expect(page.locator(".hotbar-pin")).not.toHaveCount(0);
+      await openLayersPanel(page);
 
-  const small = await smallTargetsAtEveryViewport(page, "Build", [LIBRARY_DRAWER, SIDE_DRAWER]);
+      const small = await smallTargetsAtEveryViewport(page, "Build", [LIBRARY_DRAWER, SIDE_DRAWER]);
 
-  await chooseShellMode(page, "plan");
-  await page.locator('[data-action="new-plan"]').click();
-  await expect(page.locator(".plan-panel")).toHaveAttribute("data-active-plan", /.+/u);
-  small.push(...(await smallTargetsAtEveryViewport(page, "Plan", [LIBRARY_DRAWER, SIDE_DRAWER])));
+      await chooseShellMode(page, "plan");
+      await page.locator('[data-action="new-plan"]').click();
+      await expect(page.locator(".plan-panel")).toHaveAttribute("data-active-plan", /.+/u);
+      small.push(
+        ...(await smallTargetsAtEveryViewport(page, "Plan", [LIBRARY_DRAWER, SIDE_DRAWER])),
+      );
 
-  await chooseShellMode(page, "play");
-  await expect(page.locator("section.play-panel")).toHaveAttribute("data-play-status", "running");
-  await expect(page.locator(".switch-lever")).toHaveCount(1);
-  small.push(...(await smallTargetsAtEveryViewport(page, "Play", [SIDE_DRAWER])));
+      await chooseShellMode(page, "play");
+      await expect(page.locator("section.play-panel")).toHaveAttribute(
+        "data-play-status",
+        "running",
+      );
+      await expect(page.locator(".switch-lever")).toHaveCount(1);
+      small.push(...(await smallTargetsAtEveryViewport(page, "Play", [SIDE_DRAWER])));
 
-  expect(small).toEqual([]);
-});
+      expect(small).toEqual([]);
+    });
+  });
+}
 
 interface LayerNameColumn {
   readonly columnPx: number;
@@ -219,11 +244,7 @@ function layerNameColumn(minPx: number): LayerNameColumn {
 
 async function layerNameColumnWith(page: Page): Promise<LayerNameColumn> {
   await EditorPage.open(page);
-  const panel = page.locator("details.layers-panel");
-  await panel.scrollIntoViewIfNeeded();
-  if (!(await panel.evaluate((element) => (element as HTMLDetailsElement).open))) {
-    await panel.locator(":scope > summary").click();
-  }
+  await openLayersPanel(page);
   const add = page.locator("form.layer-add");
   await add.getByRole("textbox", { name: "New layer name" }).fill(LAYER_NAME);
   await add.getByRole("button", { name: "Add layer" }).click();
@@ -234,32 +255,34 @@ async function layerNameColumnWith(page: Page): Promise<LayerNameColumn> {
   return page.evaluate(layerNameColumn, MIN_TARGET_PX);
 }
 
-test.use({ viewport: COMPACT_VIEWPORT });
+test.describe("the Layers panel on a coarse pointer", () => {
+  test.use({ hasTouch: true, viewport: COMPACT_VIEWPORT });
 
-test("a coarse pointer leaves the Layers panel's name column as wide as a fine pointer does, so a layer's name still shows in full beside its 24 px targets", async ({
-  page,
-  browser,
-  baseURL,
-  deviceScaleFactor,
-}) => {
-  const coarse = await layerNameColumnWith(page);
+  test("a coarse pointer leaves the Layers panel's name column as wide as a fine pointer does, so a layer's name still shows in full beside its 24 px targets", async ({
+    page,
+    browser,
+    baseURL,
+    deviceScaleFactor,
+  }) => {
+    const coarse = await layerNameColumnWith(page);
 
-  const finePointer = await browser.newContext({
-    ...(baseURL === undefined ? {} : { baseURL }),
-    viewport: COMPACT_VIEWPORT,
-    ...(deviceScaleFactor === undefined ? {} : { deviceScaleFactor }),
-    hasTouch: false,
-  });
-  const fine = await layerNameColumnWith(await finePointer.newPage());
-  await finePointer.close();
+    const finePointer = await browser.newContext({
+      ...(baseURL === undefined ? {} : { baseURL }),
+      viewport: COMPACT_VIEWPORT,
+      ...(deviceScaleFactor === undefined ? {} : { deviceScaleFactor }),
+      hasTouch: false,
+    });
+    const fine = await layerNameColumnWith(await finePointer.newPage());
+    await finePointer.close();
 
-  expect({
-    nameFitsOnACoarsePointer: coarse.neededPx <= coarse.namePx,
-    columnKeepsAFinePointersWidth: coarse.columnPx >= fine.columnPx,
-    smallTargets: coarse.smallTargets,
-  }).toEqual({
-    nameFitsOnACoarsePointer: true,
-    columnKeepsAFinePointersWidth: true,
-    smallTargets: [],
+    expect({
+      nameFitsOnACoarsePointer: coarse.neededPx <= coarse.namePx,
+      columnKeepsAFinePointersWidth: coarse.columnPx >= fine.columnPx,
+      smallTargets: coarse.smallTargets,
+    }).toEqual({
+      nameFitsOnACoarsePointer: true,
+      columnKeepsAFinePointersWidth: true,
+      smallTargets: [],
+    });
   });
 });
