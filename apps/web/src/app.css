@@ -93,11 +93,9 @@ footer {
   --library-reach: var(--left-column);
   --centre-left: calc(var(--library-reach) + var(--panel-gap));
   --centre-right: calc(var(--side-column) + var(--panel-gap));
-  --hud-dock-height: 66px;
   --hud-hint-row: 18px;
-  --hud-hotbar-share: 50%;
   --scale-bar-block: 36px;
-  --tool-hud-block: 0px;
+  --hotbar-block: 0px;
   --target-floor: 24px;
 }
 
@@ -277,6 +275,8 @@ footer {
 
 .editor-footer {
   bottom: 0;
+  flex-wrap: wrap;
+  row-gap: 0;
   min-height: var(--statusbar-height);
   border-top: 1px solid var(--border-chrome);
   color: var(--text-secondary);
@@ -284,6 +284,7 @@ footer {
 }
 
 .status-legal {
+  flex: 0 1 auto;
   margin: 0 0 0 auto;
 }
 
@@ -405,6 +406,7 @@ footer {
 }
 
 .editor[data-layout="narrow"][data-drawer] .tool-hud,
+.editor[data-layout="narrow"][data-drawer] .hotbar-dock,
 .editor[data-layout="narrow"][data-drawer] .tool-outcome-overlay,
 .editor[data-layout="narrow"][data-drawer] .scale-bar,
 .editor[data-layout="narrow"][data-drawer] .canvas-key {
@@ -1800,7 +1802,8 @@ button.plan-issue:hover {
     .note-texts
   ),
 .editor[data-showcase="on"] > main > .scale-bar,
-.editor[data-showcase="on"] > section > .tool-hud,
+.editor[data-showcase="on"] > .editor-footer > .tool-hud,
+.editor[data-showcase="on"] > section > .hotbar-dock,
 .editor[data-showcase="on"] > section > .tool-outcome-overlay {
   display: none;
 }

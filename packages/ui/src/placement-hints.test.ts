@@ -17,7 +17,7 @@ import { createElement, Fragment } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PlacementToolbar } from "./editor-panels.tsx";
 import { PlacementChip } from "./placement-chip.tsx";
-import { ToolHud } from "./tool-hud.tsx";
+import { ToolStatus } from "./tool-hud.tsx";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -128,7 +128,7 @@ function hintScene(
   first: Partial<PlacementHover> = { settled: false },
   firstWaiting: string | null = null,
 ) {
-  const { editor, play, hotbar, outcomes } = services();
+  const { editor, play } = services();
   const view = (
     placement: Partial<PlacementHover>,
     held: Partial<EditorSnapshot> = {},
@@ -138,11 +138,9 @@ function hintScene(
     return createElement(
       Fragment,
       null,
-      createElement(ToolHud, {
+      createElement(ToolStatus, {
         snapshot,
         play,
-        hotbar,
-        outcomes,
         shellMode: "build",
         onTryAgain: () => editor.retryStart(),
       }),
@@ -217,7 +215,7 @@ it("says nothing while an assist search is unsettled, shows the searching cue on
     afterBeat: {
       region: "status off",
       tone: "place",
-      detail: `Magnetic · 0° · ${FINDING_A_FIT}`,
+      detail: "Magnetic · 0°",
       chip: FINDING_A_FIT,
       busy: "true",
       said: "",
@@ -225,8 +223,7 @@ it("says nothing while an assist search is unsettled, shows the searching cue on
     settled: {
       region: "status off",
       tone: "warn",
-      detail:
-        "Magnetic · 0° · custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
+      detail: "Magnetic · 0°",
       chip: "custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
       busy: "false",
       said: "",
@@ -234,8 +231,7 @@ it("says nothing while an assist search is unsettled, shows the searching cue on
     steady: {
       region: "status off",
       tone: "warn",
-      detail:
-        "Magnetic · 0° · custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
+      detail: "Magnetic · 0°",
       chip: "custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
       busy: "false",
       said: "Magnetic, 0°. Refused: custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
@@ -257,6 +253,22 @@ it("never shows the searching cue for a search that settles within the beat, nor
   cues.push(shown().chip, shown().detail);
 
   expect(cues.filter((cue) => cue?.includes(FINDING_A_FIT))).toEqual([]);
+});
+
+it("shows a refusal once, by the pointer, and in the status only while the keyboard cursor aims, since the pointer's chip isn't beside that cursor", () => {
+  const { shown, show } = hintScene({ settled: true });
+  const byPointer = shown();
+  show({ settled: true }, { keyboardCursor: { x: 0, z: 0 } });
+  const byCursor = shown();
+
+  expect({ byPointer: byPointer.detail, byCursor: byCursor.detail }).toEqual({
+    byPointer: "Magnetic · 0°",
+    byCursor:
+      "Magnetic · 0° · custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
+  });
+  expect(byPointer.chip).toBe(
+    "custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
+  );
 });
 
 it("speaks nothing while the pointer sweeps across models and the verdict where it comes to rest, once", () => {
@@ -323,7 +335,7 @@ it("shows a wait on part shapes after a beat, with the ghost's search unspoken, 
     afterBeat: {
       region: "status off",
       tone: "place",
-      detail: `Magnetic · 0° · ${WAITING_LINE}`,
+      detail: "Magnetic · 0°",
       chip: WAITING_LINE,
       busy: "false",
       said: "",

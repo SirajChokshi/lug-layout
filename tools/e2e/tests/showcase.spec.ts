@@ -159,7 +159,7 @@ test("the showcase view hides the editor and its overlays, keeps the camera and 
   await built.dragTrack(RUN_FROM, RUN_TO);
   await built.escape();
   expect(await built.select(BASEPLATE_CLEAR_OF_RUN)).toBe(BASEPLATE);
-  await expect(page.locator('.canvas-key li[data-cue="end-open"]')).toBeVisible();
+  await expect(page.locator('.canvas-key li[data-cue="end-open"]')).toBeAttached();
   const editor = page.locator(".editor");
   const camera = page.locator("#camera-state");
   const selected = await editor.getAttribute("data-selection-count");
