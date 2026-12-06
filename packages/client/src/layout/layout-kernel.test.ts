@@ -7,6 +7,18 @@ import type { EngineModuleSources } from "../engine/engine-modules.ts";
 import { LAYOUT_KERNEL_INSTALLER } from "../tokens.ts";
 import { layoutExportsOf, layoutKernelOf } from "./layout-kernel-instance.ts";
 
+const NO_SUCH_SPARSE_FINDER = 99;
+const SPARSE_CONNECTOR_WORDS = 8;
+const SPARSE_PART = 3;
+const TWO_CONNECTORS = 2;
+const ORIGIN = { x: 0, z: 0, yPlates: 0, rot: 0 };
+
+function twoConnectorsStarting(starts: readonly number[]): Uint32Array {
+  const words = new Uint32Array(TWO_CONNECTORS * SPARSE_CONNECTOR_WORDS + starts.length);
+  words.set(starts, TWO_CONNECTORS * SPARSE_CONNECTOR_WORDS);
+  return words;
+}
+
 async function kernel() {
   return layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
 }
@@ -55,6 +67,38 @@ describe("the brick-layout module through its driver", () => {
     expect(() => new LayoutKernel(speaksNext)).toThrow(
       `the layout module speaks protocol ${LAYOUT_PROTOCOL + 1}, but this app speaks protocol ${LAYOUT_PROTOCOL}`,
     );
+  });
+
+  it("refuses a sparse finder it never made", async () => {
+    const layout = await kernel();
+    layout.sparseNew();
+
+    expect(() => layout.sparseCount(NO_SUCH_SPARSE_FINDER, SPARSE_PART, ORIGIN)).toThrow(
+      "the layout module has no such sparse finder",
+    );
+  });
+
+  it("refuses a sparse part whose instance starts don't run from 0 forwards to its connectors, naming the start, and loads it once they end at its connectors", async () => {
+    const layout = await kernel();
+    const finder = layout.sparseNew();
+    const load = (starts: readonly number[]) => () =>
+      layout.sparseLoad(
+        finder,
+        SPARSE_PART,
+        twoConnectorsStarting(starts),
+        TWO_CONNECTORS,
+        starts.length - 1,
+        false,
+      );
+
+    expect(load([0, 1, 3])).toThrow("instance start 2 breaks the run");
+    expect(load([0, 2, 1])).toThrow("instance start 2 breaks the run");
+    expect(load([1, 2])).toThrow("instance start 0 breaks the run");
+    expect(() => layout.sparseCount(finder, SPARSE_PART, ORIGIN)).toThrow(
+      "the layout module's sparse finder has no such part",
+    );
+    load([0, 1, 2])();
+    expect(layout.sparseCount(finder, SPARSE_PART, ORIGIN)).toBe(0);
   });
 
   it("instantiates the module the composition root passes, and none when it passes none", async () => {
