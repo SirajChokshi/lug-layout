@@ -17,11 +17,16 @@ pub fn fixture_library() -> MemoryLibrary {
 }
 
 pub fn restored_library(closure: &str) -> MemoryLibrary {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.cache")
-        .join(closure);
+    library_at(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.cache")
+            .join(closure),
+    )
+}
+
+pub fn library_at(root: &Path) -> MemoryLibrary {
     let mut files = HashMap::new();
-    let mut stack = vec![root.clone()];
+    let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         for entry in fs::read_dir(&dir)
             .expect("pinned LDraw inputs are restored; run `pnpm --filter @brr/asset-pipeline restore-ldraw`")
@@ -32,7 +37,7 @@ pub fn restored_library(closure: &str) -> MemoryLibrary {
                 continue;
             }
             let key = path
-                .strip_prefix(&root)
+                .strip_prefix(root)
                 .expect("fixture under root")
                 .to_string_lossy()
                 .replace('\\', "/")
