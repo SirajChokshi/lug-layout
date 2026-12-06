@@ -21431,7 +21431,7 @@ it.each([
 );
 
 const CURVE_PLATES = 4;
-const FLAT_PIER = /^track-pier-\d+x\d+-\d+-plates-flat\.ldr$/u;
+const FLAT_PIER = /^Track pier \d+ x \d+, \d+ plates, flat top$/u;
 
 function laidJointHeights(editor: IEditor) {
   return laidHeights(editor).map(([yPlates = 0, rise = 0]) =>
@@ -21585,7 +21585,7 @@ const MY_PLATFORM_RING = `0 My platform ring
 function pierImportLabels(editor: IEditor): ReadonlyArray<string> {
   return editor
     .snapshot()
-    .catalog.filter((item) => item.label.startsWith("track-pier-"))
+    .catalog.filter((item) => item.label.startsWith("Track pier "))
     .map((item) => item.label);
 }
 
@@ -21608,7 +21608,7 @@ it("builds and imports no flat-topped pier under a raised straight whose stud-pi
   editor.chooseItem(TRACK_ITEM_ID);
   editor.raiseTrack(PIER_PLATES);
   await layRaised(editor, backend, [-16 * STUD, 0], [0, 0]);
-  const studPierLabel = `track-pier-2x4-${PIER_PLATES}-plates.ldr`;
+  const studPierLabel = `Track pier 2 x 4, ${PIER_PLATES} plates`;
 
   expect(catalogLabel(bare.editor, studPier?.ref ?? "")).toBe(studPierLabel);
   expect(bare.editor.snapshot().track?.unsupported).toBe(0);
@@ -21644,7 +21644,7 @@ async function myTiledPierUnderSecondRampDown(
   const generated = flatPiers(editor).find(
     (pier) =>
       !before.has(`${pier.x},${pier.z}`) &&
-      catalogLabel(editor, pier.ref) === `track-pier-2x2-${endPlates}-plates-flat.ldr`,
+      catalogLabel(editor, pier.ref) === `Track pier 2 x 2, ${endPlates} plates, flat top`,
   );
   editor.undo(0);
   await editor.importModelFile({
