@@ -576,7 +576,8 @@
   font-weight: var(--weight-strong);
 }
 
-.placement-chip-line[data-line="road-issue"] {
+.placement-chip-line[data-line="road-issue"],
+.placement-chip-line[data-line="plan"] {
   color: var(--status-warn);
   font-weight: var(--weight-strong);
 }
