@@ -7,6 +7,7 @@ interface CommonMateFinder {
   readonly proposesEveryPose: boolean;
   insert(model: ModelConnectors, pose: LatticePose, owner: number): void;
   remove(model: ModelConnectors, pose: LatticePose, owner: number): void;
+  withdraw(model: ModelConnectors, pose: LatticePose, owner: number): void;
   clear(): void;
   placedChanged(): void;
   pinModels(models: ReadonlySet<ModelConnectors>): void;
@@ -20,6 +21,7 @@ interface CommonMateFinder {
   ): boolean;
   count(model: ModelConnectors, pose: LatticePose): number;
   mates(model: ModelConnectors, pose: LatticePose, out: MateReport): void;
+  reach(): number;
 }
 
 export interface PartNamingFinder extends CommonMateFinder {

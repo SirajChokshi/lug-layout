@@ -685,6 +685,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/t01o1429.dat` | Torus Outside 1 x 0.1429 x 1 | Santeri Piippo [arezey] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/t01o3333.dat` | Torus Outside 1 x 0.3333 x 1 | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/t02i2258.dat` | Torus Inside 1 x 0.2258 x 0.5 | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/t02i4000.dat` | Torus Inside 1 x 0.4000 x 0.5 | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/t02o2000.dat` | Torus Outside 1 x 0.2000 x 0.5 | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/t04i0625.dat` | Torus Inside 1 x 0.0625 x 0.25 | Paul Easter [pneaster] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/t04i1304.dat` | Torus Inside 1 x 0.1304 x 0.25 | Paul Easter [pneaster] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1043,6 +1044,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/3460.dat` | Plate 1 x 8 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3464.dat` | ~Moved to 3464b | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3464b.dat` | Wheel Centre with Stub Axles | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3470.dat` | Plant Tree Oval 4 x 4 x 6 | Christian M. Angele [cma_1971] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/3497.dat` | Baseplate 8 x 24 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/35464.dat` | Slope Brick 45 1 x 1 Double | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/35480.dat` | Plate 1 x 2 with Round Ends and 2 Open Studs | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1204,6 +1206,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/4161.dat` | Slope Brick 33 3 x 3 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4162.dat` | Tile 1 x 8 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/41677.dat` | Technic Beam 2 x 0.5 Liftarm | Orion Pobursky [OrionP] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4168.dat` | Train Signal Mast | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/41682.dat` | Bracket 2 x 2 - 1 x 2 Up Centred | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4174735a.dat` | Sticker 2.8 x 2.8 Round Train Fan | Tony Hafner [hafhead] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/41749.dat` | Slope Brick Round 3 x 8 x 2 Right | Brent Jackson [bjackson] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
@@ -1477,6 +1480,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/70023.dat` | ~Magnet Cylindrical (Obsolete) | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/70720.dat` | ~Axle Steel 5 x 112 LDU with Conical Ends | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/70720c01.dat` | ~Axle Steel 5 x 112 LDU with Conical Ends with Two Train Wheels with Open Centres | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/70880.dat` | Rock Rounded 1 x 4 with 2 Studs on Ends | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/71772.dat` | Plate 8 x 16 x 0.667 with Cutouts and Recessed Studs | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/71772p01.dat` | Plate 8 x 16 x 0.667 with Cutouts and Recessed Studs with Crosswalk Pattern | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/71944k01.dat` | ~Technic Ribbed Hose End Segment | William Howard [WilliamH] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
@@ -1921,6 +1925,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/s/69729s01.dat` | ~Tile 2 x 6 without Top | Vincent Messenet [Cheenzo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/69958s01.dat` | ~Plate 16 x 16 x 0.667 with Cutouts and Recessed Studs without Patternable Surface | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/69958s02.dat` | ~Plate 16 x 16 x 0.667 with Cutouts and Recessed Studs - Quarter | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/70880s01.dat` | ~Rock Rounded 1 x 4 with 2 Studs on Ends Half | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/71772s01.dat` | ~Plate 8 x 16 x 0.667 with Cutouts and Recessed Studs without Patternable Surface | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/71772s02.dat` | ~Plate 8 x 16 x 0.667 with Cutouts and Recessed Studs - 16L Side | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/71772s03.dat` | ~Roadplate Cutout 1 x 4 | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -2135,11 +2140,21 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/plates-and-a-brick-on-the-table.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/terrain-module.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/ldconfig/edge-cases.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/mils/mils-module-528882929.mpd` | `mils-module-528882929.mpd` | lug-layout held-out generator | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/mils/mils-module-528882929.mpd` | `mils-module-528882929-ground.ldr` | lug-layout held-out generator | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/mils/mils-module-528882929.mpd` | `mils-module-528882929-edge-technic.ldr` | lug-layout held-out generator | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/mils/mils-module-528882929.mpd` | `mils-module-528882929-pins.ldr` | lug-layout held-out generator | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/mils/mils-module-528882929.mpd` | `mils-module-528882929-scenery.ldr` | lug-layout held-out generator | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/mils/mils-partner-528882929.mpd` | `mils-partner-528882929.mpd` | lug-layout held-out generator | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/mils/mils-partner-528882929.mpd` | `mils-partner-528882929-ground.ldr` | lug-layout held-out generator | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/mils/mils-partner-528882929.mpd` | `mils-partner-528882929-edge-technic.ldr` | lug-layout held-out generator | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/mils/mils-partner-528882929.mpd` | `mils-partner-528882929-scenery.ldr` | lug-layout held-out generator | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-mils-corner.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-mils-straight.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-track-module-fixed.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/user-files/my-booth-with-extras.mpd` | `my-booth-with-extras.mpd` | lug-layout screening | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-booth-with-extras.mpd` | `my-chimney.dat` | lug-layout screening | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-rock-bridge.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-sign.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 
 ## Hand-edited worlds

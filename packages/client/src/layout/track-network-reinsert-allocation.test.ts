@@ -81,7 +81,7 @@ function reinsertingThroughFinder(network: TrackNetworkIndex, placed: ReadonlyAr
     const placing = placed[reinserts % placed.length];
     reinserts++;
     if (!placing) return;
-    finder.remove(placing.model, placing.pose, placing.owner);
+    finder.withdraw(placing.model, placing.pose, placing.owner);
     finder.insert(placing.model, placing.pose, placing.owner);
   };
   collectSetupGarbage();
