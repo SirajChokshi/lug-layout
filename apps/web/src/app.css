@@ -82,7 +82,8 @@ footer {
   font-size: var(--text-small);
 }
 
-.editor {
+.editor,
+.startup-shell {
   --panel-gap: 8px;
   --left-column: 272px;
   --side-column: 320px;
