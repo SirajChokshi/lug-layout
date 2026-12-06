@@ -1,0 +1,24 @@
+{
+  "kernel": [
+    "brick-math",
+    "brick-geom",
+    "brick-connect",
+    "brick-ldraw",
+    "brick-extract",
+    "brick-solid"
+  ],
+  "allowed": [
+    "brick-tablegen",
+    "autocfg",
+    "itoa",
+    "libm",
+    "memchr",
+    "num-bigint",
+    "num-integer",
+    "num-traits",
+    "rustc-hash",
+    "serde_core",
+    "serde_json",
+    "zmij"
+  ]
+}
