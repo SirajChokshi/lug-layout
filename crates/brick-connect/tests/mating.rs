@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use brick_compile::connect::{FaceSection, Mate, SnapShape};
+use brick_connect::{FaceSection, Mate, SnapShape};
 use serde_json::Value;
 
 fn vectors() -> Value {

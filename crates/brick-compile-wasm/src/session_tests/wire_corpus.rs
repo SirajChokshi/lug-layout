@@ -3,12 +3,13 @@ use std::fs;
 
 use brick_compile::bake::ModelBaker;
 use brick_compile::connect::{
-    published_faces, verified_patch_paths, ConnectorExtractor, Gender, InferredFeatures,
+    published_faces, verified_patch_paths, ConnectorExtractor, InferredFeatures,
     PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
 use brick_compile::model::bake_model;
 use brick_compile::vehicle::PartFace;
 use brick_compile::{wire, Library};
+use brick_connect::{constants, Gender};
 use serde_json::{json, Value};
 
 use super::harness::{
@@ -294,8 +295,8 @@ fn face(published: &PartFace) -> Face {
         origin: published.origin,
         direction: published.direction,
         gender: match published.gender {
-            Gender::Male => wire::gender::MALE,
-            Gender::Female => wire::gender::FEMALE,
+            Gender::Male => constants::gender::MALE,
+            Gender::Female => constants::gender::FEMALE,
         },
         caps: published.caps,
         slide: u8::from(published.slide),
