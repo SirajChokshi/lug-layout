@@ -19228,10 +19228,17 @@ it("names the placements in a sheet's plan issues by their numbers on the sheet,
         problems.match(/\d+ · (?:Train Track 9V Straight|my-yard-with-dead-end-sidings\.ldr)/gu),
       ),
     ].toSorted(),
+    uncheckedElements:
+      problems.match(
+        /\d+ · my-yard-with-dead-end-sidings\.ldr has \d+ part and colour pairs that can't be checked against real elements/gu,
+      ) ?? [],
   }).toEqual({
-    inTheApp: 4,
+    inTheApp: 5,
     onTheSheet: [],
     numbered: ["1 · my-yard-with-dead-end-sidings.ldr", "2 · Train Track 9V Straight"],
+    uncheckedElements: [
+      "1 · my-yard-with-dead-end-sidings.ldr has 4 part and colour pairs that can't be checked against real elements",
+    ],
   });
 }, 120_000);
 
