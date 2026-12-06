@@ -757,7 +757,11 @@ async function startEditor(
   } as unknown as HTMLCanvasElement;
 
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  if (container.get(ENGINE_MODULE_SOURCES) === shippedEngine) await layoutModuleSettled(editor);
+  if (
+    container.get(ENGINE_MODULE_SOURCES) === shippedEngine &&
+    editor.snapshot().status === "ready"
+  )
+    await layoutModuleSettled(editor);
   const frame = async (): Promise<void> => {
     const callback = scheduled;
     if (!callback) throw new Error("no frame is scheduled");
@@ -860,6 +864,52 @@ it("loads a set's record only once it is picked, places a click made while it lo
   expect(await partMeshes(fetcher.paths, "standard")).toHaveLength(
     editor.snapshot().meshes.detailedPartMeshes.wanted,
   );
+}, 120_000);
+
+class RendererStartingOnCue extends HeadlessBackend {
+  readonly cue = Promise.withResolvers<void>();
+
+  override async init(): Promise<BackendInfo> {
+    await this.cue.promise;
+    return super.init();
+  }
+}
+
+it("asks the part library for its index while the renderer is still starting", async () => {
+  const fetcher = new InFlightFetcher(new BundleDirectoryFetcher());
+  const renderer = new RendererStartingOnCue();
+  const starting = startEditor([PLACEABLE_SET], fetcher, [], (bound) =>
+    bound.rebind(SCENE_BACKEND).toConstantValue(renderer),
+  );
+
+  await vi.waitFor(
+    () => expect(fetcher.paths).toContain(`standard/${DEFAULT_BUNDLE_MANIFEST_FILE}`),
+    { timeout: 30_000 },
+  );
+  renderer.cue.resolve();
+  const { editor } = await starting;
+  expect(editor.snapshot().status).toBe("ready");
+}, 120_000);
+
+class RendererThatCannotStart extends HeadlessBackend {
+  override async init(): Promise<BackendInfo> {
+    throw new Error("no GPU adapter");
+  }
+}
+
+it("says the editor couldn't start when the renderer fails, and keeps saying so once the part library answers", async () => {
+  const { editor, container } = await startEditor([PLACEABLE_SET], undefined, [], (bound) =>
+    bound.rebind(SCENE_BACKEND).toConstantValue(new RendererThatCannotStart()),
+  );
+  await container.get(PART_BUNDLE_LOADER).loadIndex("standard");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  const { title, detail } = toolHints(editor.snapshot());
+  expect({ status: editor.snapshot().status, title, detail }).toEqual({
+    status: "error",
+    title: "The editor couldn't start",
+    detail: "Error: no GPU adapter",
+  });
 }, 120_000);
 
 it("starts without the far tier when its files cannot be fetched", async () => {

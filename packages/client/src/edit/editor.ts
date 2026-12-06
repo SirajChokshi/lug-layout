@@ -2780,6 +2780,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.canvas = canvas;
     try {
       const started = performance.now();
+      const firstIndexLoad = this.loader.loadIndex(EDITOR_LOD);
+      firstIndexLoad.catch(() => undefined);
       const backend = await this.backend.init({
         canvas,
         api: options.api,
@@ -2788,7 +2790,7 @@ export class Editor implements IEditor, IEditedWorld {
         look: options.look,
       });
       this.frames.forceTier(options.tier);
-      const index = await this.reachIndex();
+      const index = await this.reachIndex(firstIndexLoad);
       void this.installLayoutModule();
       this.ground.lay(index.tablePlane);
       this.canvas = canvas;
@@ -2838,13 +2840,13 @@ export class Editor implements IEditor, IEditedWorld {
     this.startRetry.now();
   }
 
-  private async reachIndex(): Promise<BundleIndex> {
+  private async reachIndex(firstLoad: Promise<BundleIndex>): Promise<BundleIndex> {
     for (let attempt = 0; ; attempt++) {
       const stopWatching = watchSilence(this.link, () => {
         if (this.state.status === "loading") this.update({ startNotice: "waiting" });
       });
       try {
-        const index = await this.loader.loadIndex(EDITOR_LOD);
+        const index = await (attempt === 0 ? firstLoad : this.loader.loadIndex(EDITOR_LOD));
         this.update({ status: "loading", error: null, startNotice: null });
         return index;
       } catch (error) {

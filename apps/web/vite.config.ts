@@ -3,7 +3,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { defineConfig, loadEnv, type Connect, type Plugin } from "vite";
+import { defineConfig, loadEnv, type Connect, type HtmlTagDescriptor, type Plugin } from "vite";
+import { TRADEMARK_DISCLAIMER } from "./src/disclaimer.ts";
 
 const appRoot = fileURLToPath(new URL(".", import.meta.url));
 const startersRoot = fileURLToPath(new URL("./starters/", import.meta.url));
@@ -22,6 +23,52 @@ const ldrawLibraryConfig = new URL("../../infra/cloudflare/ldraw-library.json", 
 const MANIFEST_FILE = "manifest.json";
 const IMMUTABLE = "public, max-age=31536000, immutable";
 const REVALIDATE = "no-cache";
+const DISCLAIMER_SLOT = "%TRADEMARK_DISCLAIMER%";
+const BUNDLE_POINTER_FILE = "current/latest.json";
+const EDITOR_LOD_DIRECTORY = "standard/";
+const HTML_ESCAPES: Readonly<Record<string, string>> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+};
+
+function htmlText(text: string): string {
+  return text.replace(/[&<>"]/gu, (char) => HTML_ESCAPES[char] ?? char);
+}
+
+function bundleIndexWarmUp(bundleBaseUrl: string): HtmlTagDescriptor[] {
+  const base = new URL(bundleBaseUrl.replace(/\/?$/u, "/"));
+  const pointer = JSON.stringify(new URL(BUNDLE_POINTER_FILE, base).href);
+  const manifests = JSON.stringify(new URL(EDITOR_LOD_DIRECTORY, base).href);
+  const warmUp = `fetch(${pointer}).then((r) => r.ok ? r.json() : null).then((p) => /^manifest\\.[0-9a-f]{16}\\.json$/.test(p?.manifestFile) ? fetch(${manifests} + p.manifestFile).then((r) => r.arrayBuffer()) : null).catch(() => null);`;
+  return [
+    {
+      tag: "link",
+      attrs: { rel: "preconnect", href: base.origin, crossorigin: true },
+      injectTo: "head-prepend",
+    },
+    { tag: "script", children: warmUp, injectTo: "head-prepend" },
+  ];
+}
+
+function startupShell(remoteBundleBaseUrl: string | null): Plugin {
+  return {
+    name: "brr-startup-shell",
+    transformIndexHtml: {
+      order: "pre",
+      handler(html) {
+        if (!html.includes(DISCLAIMER_SLOT)) {
+          throw new Error(`index.html needs ${DISCLAIMER_SLOT} in its startup shell's status bar`);
+        }
+        return {
+          html: html.replace(DISCLAIMER_SLOT, htmlText(TRADEMARK_DISCLAIMER)),
+          tags: remoteBundleBaseUrl === null ? [] : bundleIndexWarmUp(remoteBundleBaseUrl),
+        };
+      },
+    },
+  };
+}
 
 function bundleCacheControl(pathname: string): string | undefined {
   const file = BUNDLE_PATH.exec(pathname)?.groups?.["file"];
@@ -121,10 +168,11 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, appRoot, "VITE_");
   requireRemoteLdrawLibrary(env);
   const remote = servesRemoteBundle(env);
+  const shell = startupShell(remote ? (env["VITE_BUNDLE_BASE_URL"] ?? null) : null);
   return {
     plugins: remote
-      ? [react(), wasmModulesBuilt, bundleCacheHeaders]
-      : [react(), wasmModulesBuilt, bundleCacheHeaders, libraryBakeFiles],
+      ? [react(), wasmModulesBuilt, bundleCacheHeaders, shell]
+      : [react(), wasmModulesBuilt, bundleCacheHeaders, libraryBakeFiles, shell],
     worker: { plugins: () => [wasmModulesBuilt] },
     publicDir: remote ? false : assetBundleRoot,
     build: {
