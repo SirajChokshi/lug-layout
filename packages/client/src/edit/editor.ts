@@ -1178,6 +1178,14 @@ function creditsOf(placeables: ReadonlyArray<Placeable>): ModelCredit[] {
   return placeables.flatMap(({ credit }) => (credit ? [credit] : []));
 }
 
+function keepNearerAim(hit: Float64Array, best: Float64Array): void {
+  const t = hit[0] ?? Number.POSITIVE_INFINITY;
+  if (t >= (best[0] ?? Number.POSITIVE_INFINITY)) return;
+  best[0] = t;
+  best[1] = hit[1] ?? Number.NaN;
+  best[2] = hit[2] ?? Number.NaN;
+}
+
 function plansTouch(a: WorldBox, b: WorldBox): boolean {
   return a.minX <= b.maxX && b.minX <= a.maxX && a.minZ <= b.maxZ && b.minZ <= a.maxZ;
 }
@@ -2309,6 +2317,7 @@ export class Editor implements IEditor, IEditedWorld {
   private queuedClick: QueuedClick | null = null;
   private readonly pick = new CursorPick();
   private readonly surface = new Float64Array(3);
+  private readonly aimedSurface = new Float64Array(3);
   private readonly topFaceShift = new Float64Array(2);
   private readonly sideRay = new Float64Array(6);
   private readonly sideRayNdc = new Float64Array(RAY_NDC_FLOATS);
@@ -4924,17 +4933,24 @@ export class Editor implements IEditor, IEditedWorld {
     groundZ: number,
     skip: ReadonlySet<PlacedModel> = NO_MODELS,
   ): number {
-    let nearest = Number.POSITIVE_INFINITY;
-    let top = Number.NaN;
-    let onTopFace = false;
+    const best = this.aimedSurface;
+    best[0] = Number.POSITIVE_INFINITY;
+    best[1] = Number.NaN;
+    best[2] = Number.NaN;
     for (const model of this.placed.models()) {
-      if (skip.has(model) || !model.aimedTop(ray, groundX, groundZ, this.surface)) continue;
-      const t = this.surface[0] ?? Number.POSITIVE_INFINITY;
-      if (t >= nearest) continue;
-      nearest = t;
-      top = this.surface[1] ?? Number.NaN;
-      onTopFace = this.surface[2] === ON_TOP_FACE;
+      if (skip.has(model)) continue;
+      const exact = this.trackWorld.exactLayerParts(model);
+      if (model.aimedTop(ray, groundX, groundZ, this.surface, exact)) {
+        keepNearerAim(this.surface, best);
+      }
+      if (exact.size === 0) continue;
+      if (this.trackWorld.aimedLayerTop(model, ray, groundX, groundZ, this.surface)) {
+        keepNearerAim(this.surface, best);
+      }
     }
+    const nearest = best[0] ?? Number.POSITIVE_INFINITY;
+    const top = best[1] ?? Number.NaN;
+    const onTopFace = best[2] === ON_TOP_FACE;
     this.topFaceShift[0] = onTopFace ? (ray[0] ?? 0) + (ray[3] ?? 0) * nearest - groundX : 0;
     this.topFaceShift[1] = onTopFace ? (ray[2] ?? 0) + (ray[5] ?? 0) * nearest - groundZ : 0;
     if (!Number.isFinite(top)) return RESTS_ON_TABLE_Y_PLATES;

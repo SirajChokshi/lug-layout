@@ -194,6 +194,7 @@ import {
   type TrackSupport,
 } from "./track-support.ts";
 import { rectMeetsRings, rectMeetsSection } from "./track-studs.ts";
+import { rayRingLayerHit } from "./placed-chunks.ts";
 import { writeChunkSquares } from "./plan-reach.ts";
 import {
   BandTable,
@@ -1734,6 +1735,46 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   get pieceCount(): number {
     return this.layout.count;
+  }
+
+  hasStudSurface(catalogIndex: number): boolean {
+    return this.surfaces.has(catalogIndex);
+  }
+
+  aimedSurfaceHit(
+    placement: number,
+    ray: Float64Array,
+    groundX: number,
+    groundZ: number,
+    out: Float64Array,
+    found: boolean,
+  ): boolean {
+    const framed = this.framedSurfaces[placement];
+    if (!framed) return false;
+    const bottomLdu = this.spanBottom[placement] ?? 0;
+    const surfaceLdu = this.spanSurface[placement] ?? 0;
+    const topLdu = this.spanTop[placement] ?? 0;
+    const body = rayRingLayerHit(
+      ray,
+      groundX,
+      groundZ,
+      framed.body,
+      bottomLdu,
+      surfaceLdu,
+      out,
+      found,
+    );
+    const raised = rayRingLayerHit(
+      ray,
+      groundX,
+      groundZ,
+      framed.raised,
+      surfaceLdu,
+      topLdu,
+      out,
+      found || body,
+    );
+    return body || raised;
   }
 
   get trackGraph(): TrackGraph {

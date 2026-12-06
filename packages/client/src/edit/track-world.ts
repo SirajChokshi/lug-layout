@@ -154,6 +154,14 @@ export interface ITrackWorld extends PlanTrackSource {
   carriedTrackAt(placeable: Placeable, handle: PlacementHandle): CarriedTrackParts | null;
   carriedModels(): ReadonlyArray<PlacedModel>;
   carriedRange(model: PlacedModel): readonly [number, number] | null;
+  exactLayerParts(model: PlacedModel): ReadonlySet<number>;
+  aimedLayerTop(
+    model: PlacedModel,
+    ray: Float64Array,
+    groundX: number,
+    groundZ: number,
+    out: Float64Array,
+  ): boolean;
   carrierOf(piece: number): PlacedModel | null;
   modelCounts(): ModelTrackCounts;
   playRails(): PlayRails;
@@ -228,6 +236,7 @@ export class TrackWorld implements ITrackWorld {
   private readonly exactTrackParts = new Map<string, ReadonlySet<number>>();
   private heldTrackModels: ReadonlyArray<PlacedModel> = [];
   private readonly heldRanges = new Map<PlacedModel, readonly [number, number]>();
+  private readonly exactLayers = new Map<PlacedModel, ReadonlySet<number>>();
   private layoutVersion = 0;
   private obstaclesVersion = -1;
   private trackSupport: TrackSupport | null = null;
@@ -394,6 +403,7 @@ export class TrackWorld implements ITrackWorld {
     if (unchanged) return false;
     this.heldTrackModels = carrying;
     this.heldRanges.clear();
+    this.exactLayers.clear();
     const held: FramedTrackPiece[] = [];
     const carriers: TrackCarrier[] = [];
     let nextRunFrame = WORLD_TRACK_FRAME.id + 1;
@@ -410,7 +420,15 @@ export class TrackWorld implements ITrackWorld {
         );
         nextRunFrame += track.runs.length;
       }
-      if (held.length > first) this.heldRanges.set(model, [first, held.length]);
+      if (held.length > first) {
+        this.heldRanges.set(model, [first, held.length]);
+        const exact = new Set<number>();
+        for (let k = first; k < held.length; k++) {
+          const piece = held[k];
+          if (piece && drawing.hasStudSurface(piece.catalogIndex)) exact.add(piece.instance);
+        }
+        if (exact.size > 0) this.exactLayers.set(model, exact);
+      }
       carriers.push({
         model,
         held: held.length - first,
@@ -504,6 +522,28 @@ export class TrackWorld implements ITrackWorld {
 
   carriedRange(model: PlacedModel): readonly [number, number] | null {
     return this.heldRanges.get(model) ?? null;
+  }
+
+  exactLayerParts(model: PlacedModel): ReadonlySet<number> {
+    return this.exactLayers.get(model) ?? NO_TRACK_PARTS;
+  }
+
+  aimedLayerTop(
+    model: PlacedModel,
+    ray: Float64Array,
+    groundX: number,
+    groundZ: number,
+    out: Float64Array,
+  ): boolean {
+    const drawing = this.track;
+    const range = this.heldRanges.get(model);
+    if (!drawing || !range) return false;
+    const laid = drawing.pieceCount;
+    let found = false;
+    for (let k = range[0]; k < range[1]; k++) {
+      if (drawing.aimedSurfaceHit(laid + k, ray, groundX, groundZ, out, found)) found = true;
+    }
+    return found;
   }
 
   carrierOf(placement: number): PlacedModel | null {
@@ -747,6 +787,7 @@ export class TrackWorld implements ITrackWorld {
       if (chunk) this.backend.setChunk(key, chunk);
     }
     this.heldTrackModels = [];
+    this.exactLayers.clear();
     this.unsupportedTrack = null;
     this.supportVerdicts = ALL_HELD_TRACK;
     this.lowTrack = null;

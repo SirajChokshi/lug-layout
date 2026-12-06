@@ -9824,6 +9824,35 @@ it("seats a user's platform one plate up on the sleeper studs of a user's track-
   });
 }, 120_000);
 
+const MY_SIDING_YARD_MODULE = moduleFile("my-siding-yard-module.ldr", [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 16 0 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 4 0 -24 200 1 0 0 0 1 0 0 0 1 3004.dat",
+]);
+const MY_SIDING_YARD_AT = 320;
+const OVER_THE_OUTER_SLEEPERS: Ground = [MY_SIDING_YARD_AT + 80, MY_SIDING_YARD_AT + 70];
+const OVER_THE_BRICK: Ground = [MY_SIDING_YARD_AT, MY_SIDING_YARD_AT - 200];
+
+it("aims a user's held platform at the sleeper level over the outer sleepers of a user's module's own 9V straight, from the straight's exact layers, and at the top of the module's own 1 x 2 brick from that brick's part box", async () => {
+  const { editor, backend, frame } = await startConnectingEditor();
+  const yard = await importUserFile(editor, "my-siding-yard-module.ldr", MY_SIDING_YARD_MODULE);
+  const platform = await importUserFile(
+    editor,
+    "my-platform.ldr",
+    new TextEncoder().encode(MY_PLATFORM),
+  );
+  await placer(editor, backend)(yard, MY_SIDING_YARD_AT, MY_SIDING_YARD_AT);
+  await supportChecked(editor);
+  await chosen(editor, platform);
+  const aimedLevel = async ([x, z]: Ground) =>
+    (await aimedHover(editor, backend, frame, "precise", x, z)).pose?.yPlates;
+
+  expect({
+    overTheOuterSleepers: await aimedLevel(OVER_THE_OUTER_SLEEPERS),
+    overTheBrick: await aimedLevel(OVER_THE_BRICK),
+  }).toEqual({ overTheOuterSleepers: 1, overTheBrick: 3 });
+}, 120_000);
+
 class HeldCrosswalkLoader extends ModelSubsetLoader {
   private readonly arrival = Promise.withResolvers<CatalogCrosswalk>();
 
