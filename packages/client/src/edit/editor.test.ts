@@ -13778,55 +13778,48 @@ async function settledPins(editor: IEditor, frame: () => Promise<void>) {
   );
 }
 
-it("places my own module with empty Technic holes at once while the layout module is still loading, and once the module arrives re-hovers the copy held beside it with the pins that fit both holes, which its click adds", async () => {
-  const arrival = Promise.withResolvers<LayoutKernel>();
-  const { editor, backend, frame, container } = await startEditor(
-    [],
-    new BundleDirectoryFetcher(),
-    [],
-    (bound) => {
-      const loader = bound.get(PART_BUNDLE_LOADER);
-      bound
-        .rebind(MODEL_IMPORTER)
-        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
-      bound.rebind(ENGINE_MODULE_SOURCES).toConstantValue(NO_ENGINE_MODULES);
-      bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({ load: () => arrival.promise });
-    },
-  );
+it("places a baseplate at once while the layout module is still loading, while a click on my own module with empty Technic holes beside its reopened copy waits for the hole world, then places it with the pins that fit both holes", async () => {
+  const first = await startPinEditor();
   const module = await importUserFile(
-    editor,
+    first.editor,
     PIN_HOLE_MODULE,
     new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
   );
-  await chosen(editor, module);
-  backend.aim(0, 0);
-  editor.pointerMove(0, 0);
-  editor.click(0, 0, 0);
-  const whileLoading = {
-    queued: editor.snapshot().queuedPlacement !== null,
-    placed: groupedPoses(editor),
+  await placer(first.editor, first.backend)(module, 0, 0);
+  const { bytes } = await first.editor.exportWorld();
+  const arrival = Promise.withResolvers<LayoutKernel>();
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    bound.rebind(ENGINE_MODULE_SOURCES).toConstantValue(NO_ENGINE_MODULES);
+    bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({ load: () => arrival.promise });
+  });
+  const opened = await editor.importWorld(bytes);
+  const clickedWhileLoading = async (item: string, x: number, z: number) => {
+    await chosen(editor, item);
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    return { queued: editor.snapshot().queuedPlacement !== null, placed: groupedPoses(editor) };
   };
-  backend.aim(660, 0);
-  editor.pointerMove(0, 0);
-  await settledHover(editor, frame);
-  const heldWhileLoading = toolHints(editor.snapshot()).detail;
+  const baseplate = await clickedWhileLoading(BASEPLATE, 0, 1280);
+  const holed = await clickedWhileLoading(module, 660, 0);
   arrival.resolve(await new TestLayoutKernelLoader().load());
-  const hint = await pinHint(editor, frame);
-  const pose = (await settledHover(editor, frame))?.placement?.pose;
-  if (!pose) throw new Error("the held module has no pose");
-  const top = await topRankedPins(container, module, pose);
-  editor.click(0, 0, 0);
   await queueSettled(editor);
   const placed = groupedPoses(editor);
 
-  const pin = placed.find((line) => !line.startsWith(module))?.split(" ")[0] ?? "";
-  expect({ whileLoading, heldWhileLoading, hint, pose, placed }).toEqual({
-    whileLoading: { queued: false, placed: [`${module} 0,0 in none`] },
-    heldWhileLoading: "Magnetic · 0°",
-    hint: `Magnetic · 0° · Snapped 1 stud to mate · Adds ${top.holes} × ${top.pin.title} to join ${PIN_HOLE_MODULE}`,
-    pose: { x: 640, z: 0, yPlates: 0, rot: 0 },
+  const pin =
+    placed.find((line) => !line.startsWith(module) && !line.startsWith(BASEPLATE))?.split(" ")[0] ??
+    "";
+  const reopened = [`${BASEPLATE} 0,1280 in none`, `${module} 0,0 in none`].toSorted();
+  expect({ opened, baseplate, holed, placed }).toEqual({
+    opened: true,
+    baseplate: { queued: false, placed: reopened },
+    holed: { queued: true, placed: reopened },
     placed: [
-      `${module} 0,0 in none`,
+      ...reopened,
       `${module} 640,0 in 0`,
       ...PIN_COLUMNS.map((z) => `${pin} 320,${z} in 0`),
     ].toSorted(),

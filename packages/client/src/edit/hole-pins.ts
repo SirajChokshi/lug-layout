@@ -18,6 +18,8 @@ import {
   type LatticePose,
   type LayoutKernel,
   type SnapShapes,
+  hasTechnicHole,
+  type TechnicSet,
 } from "@brr/domain";
 import { PLATE_SIXTEENTHS, SIXTEENTHS_PER_LDU, rot90Cos, rot90Sin, type Rot90 } from "@brr/math";
 import type { BundleLod } from "@brr/schema/bundle";
@@ -97,7 +99,7 @@ export interface IHoleWorld {
 
 export interface IHolePins extends IHoleWorld {
   start(): Promise<boolean>;
-  measuring(): boolean;
+  startingFor(technic: TechnicSet): boolean;
   pairs(model: FaceColumns, pose: LatticePose): ReadonlyArray<HolePair>;
   placement(choice: PinChoice): PinPlacement;
   ref(placement: PinPlacement): PinRef;
@@ -279,6 +281,7 @@ export function pinPlacement({ pin, completion }: PinChoice): PinPlacement {
 export class HolePins implements IHolePins {
   private kernel: LayoutKernel | null = null;
   private opening: Promise<boolean> | null = null;
+  private loadingModule = false;
   private measuringPool = false;
   private readonly keys = new WeakMap<FaceColumns, number>();
   private readonly boxes = new WeakMap<FaceColumns, LocalBox | null>();
@@ -319,8 +322,8 @@ export class HolePins implements IHolePins {
     return this.opening;
   }
 
-  measuring(): boolean {
-    return this.measuringPool;
+  startingFor(technic: TechnicSet): boolean {
+    return this.measuringPool || (this.loadingModule && hasTechnicHole(technic));
   }
 
   insert(placement: number, model: FaceColumns, pose: LatticePose): void {
@@ -495,7 +498,13 @@ export class HolePins implements IHolePins {
   }
 
   private async open(): Promise<boolean> {
-    const kernel = await this.kernels.load();
+    this.loadingModule = true;
+    let kernel: LayoutKernel | null;
+    try {
+      kernel = await this.kernels.load();
+    } finally {
+      this.loadingModule = false;
+    }
     if (!kernel || !kernel.plugins.some((plugin) => plugin.id === PINS_PLUGIN)) return false;
     this.measuringPool = true;
     try {

@@ -6368,7 +6368,7 @@ export class Editor implements IEditor, IEditedWorld {
     pose: LatticePose,
   ): PinOffers {
     if (!placeable) return NO_PIN_OFFERS;
-    if (this.holePins.measuring()) return PINS_STARTING;
+    if (this.holePins.startingFor(connected.technic)) return PINS_STARTING;
     const worldRevision = this.search.revision() - this.pinGateBumps;
     const key = `${placeable.id} ${pose.x} ${pose.z} ${pose.yPlates} ${pose.rot} ${worldRevision}`;
     const known = this.pinOffersMemo.get(key);
