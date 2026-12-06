@@ -175,6 +175,7 @@ const MISFIT =
   "must give each typed table a table type the manifest lists, with its width and depth in either orientation and its height";
 const JOINED_PATH = "$.plans.0.footprint.joinedTables";
 const MARKED_PATH = "$.plans.0.footprint.markedEnds";
+const LOOPS_PATH = "$.plans.0.footprint.isolatedLoops";
 
 const SAME_POINT_RULER = {
   kind: "ruler",
@@ -384,6 +385,19 @@ describe("world schema v2", () => {
       JOINED_PATH,
     ],
     ["an empty list of marked ends", footprintWith({ markedEnds: [] }), MARKED_PATH],
+    ["an empty list of isolated loops", footprintWith({ isolatedLoops: [] }), LOOPS_PATH],
+    [
+      "an isolated loop with no pieces",
+      footprintWith({ isolatedLoops: [{ pieces: [] }] }),
+      `${LOOPS_PATH}.0.pieces`,
+    ],
+    [
+      "the same isolated loop twice",
+      footprintWith({
+        isolatedLoops: [{ pieces: [[0, 0, 0, 20, 8, 20]] }, { pieces: [[0, 0, 0, 20, 8, 20]] }],
+      }),
+      LOOPS_PATH,
+    ],
     [
       "an end marked as neither continuing nor a dead end",
       footprintWith({ markedEnds: [{ x: 0, z: 0, kind: "buffer" }] }),

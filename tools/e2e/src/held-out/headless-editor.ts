@@ -103,6 +103,7 @@ export class AimedBackend implements ISceneBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -123,6 +124,7 @@ export class AimedBackend implements ISceneBackend {
   setGhostVerdict(): void {}
   setSelectionBox(): void {}
   setSelectionBoxes(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
