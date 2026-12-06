@@ -860,24 +860,13 @@ export function heldRuns(
   });
 }
 
+export function latticeFrameHeading(rot: number): number {
+  return normalizeHeading16(ZETA16_ORDER - QUARTER_TURN_STEPS * rot);
+}
+
 export function latticeFrame(xLdu: number, zLdu: number, rot: number): Pose16 | null {
   const xStuds = xLdu / STUD_LDU;
   const zStuds = zLdu / STUD_LDU;
   if (!Number.isInteger(xStuds) || !Number.isInteger(zStuds)) return null;
-  return pose16(latticePoint(xStuds, zStuds), normalizeHeading16(-QUARTER_TURN_STEPS * rot));
-}
-
-export interface LatticeSpot {
-  readonly xLdu: number;
-  readonly zLdu: number;
-}
-
-export function latticeFrameJoining(end: TrackEnd, laid: Pose16, rot: number): LatticeSpot | null {
-  const frame = attachPose16(end.pose, laid);
-  if (!isLatticePose16(frame)) return null;
-  if (frame.heading !== normalizeHeading16(-QUARTER_TURN_STEPS * rot)) return null;
-  return {
-    xLdu: Number(frame.position[LATTICE_X_POWER] ?? 0n) * STUD_LDU,
-    zLdu: Number(frame.position[LATTICE_Z_POWER] ?? 0n) * STUD_LDU,
-  };
+  return pose16(latticePoint(xStuds, zStuds), latticeFrameHeading(rot));
 }

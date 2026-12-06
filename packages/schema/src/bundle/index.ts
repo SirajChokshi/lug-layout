@@ -643,6 +643,32 @@ export type BundleFarMesh = v.InferOutput<typeof BundleFarMesh>;
 
 const FileRef = v.object({ file: v.string() });
 
+const SetMatchLine = v.strictObject({
+  part: v.string(),
+  color: Integer,
+  quantity: v.pipe(Integer, v.minValue(1)),
+});
+
+export const RealSetMatch = v.strictObject({
+  set: v.string(),
+  inventory: v.nullable(
+    v.strictObject({ id: v.string(), version: v.pipe(Integer, v.minValue(1)) }),
+  ),
+  verdict: v.picklist(["exact", "buildable", "fails", "no-inventory"]),
+  matched: Count,
+  missing: v.array(SetMatchLine),
+  surplus: v.array(v.strictObject({ ...SetMatchLine.entries, ldraw: v.nullable(v.string()) })),
+  unmapped: v.array(
+    v.strictObject({
+      part: v.string(),
+      ldrawColor: Integer,
+      quantity: v.pipe(Integer, v.minValue(1)),
+      reason: v.picklist(["custom", "third-party", "part", "color", "part-and-color"]),
+    }),
+  ),
+});
+export type RealSetMatch = v.InferOutput<typeof RealSetMatch>;
+
 export const BundleModelEntry = v.object({
   name: v.string(),
   file: v.string(),
@@ -663,6 +689,7 @@ export const BundleModelEntry = v.object({
   errata: v.optional(v.array(ModelErratum)),
   farMesh: v.optional(v.nullable(BundleFarMesh)),
   glyph: v.optional(FileRef),
+  realSet: v.optional(RealSetMatch),
 });
 export type BundleModelEntry = v.InferOutput<typeof BundleModelEntry>;
 
@@ -1106,7 +1133,7 @@ export const LibraryFilesFile = v.strictObject({
 export type LibraryFilesFile = v.InferOutput<typeof LibraryFilesFile>;
 
 export const BundleCompiler = v.object({
-  file: v.string(),
+  file: v.optional(v.string()),
   unofficialAllowlist: v.array(v.string()),
   vehicles: v.optional(CompilerVehicles),
   primitives: v.optional(PrimitiveConnectorTable),
