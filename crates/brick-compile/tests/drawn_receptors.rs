@@ -5,12 +5,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use brick_compile::connect::{
-    mating_faces, Caps, ConnectorExtractor, Gender, InferredFeatures, Mate, MatingFace,
-    PrimitiveConnectors, PrimitiveTable, SectionShape, SectionVocabulary, ShadowPatches,
-    ShadowSnaps, Shape, SnapShape, Source, Status,
+    ConnectorExtractor, InferredFeatures, PrimitiveConnectors, PrimitiveTable, SectionVocabulary,
+    ShadowPatches, ShadowSnaps,
 };
 use brick_compile::library::{resolve_reference, Lod};
 use brick_compile::model::bake_model;
+use brick_connect::{
+    mating_faces, Caps, Gender, Mate, MatingFace, SectionShape, Shape, SnapShape, Source, Status,
+};
 use brick_math::affine::Affine;
 use brick_math::identify::{identifies, sixteenths};
 use common::{fixture_library, library_at, restored_library, MemoryLibrary};
@@ -283,4 +285,102 @@ fn a_full_stud_wall_drawn_by_circle_primitives_that_no_tier_holds_is_reported_to
         })
         .collect();
     assert_eq!(found, [([-30.0, 24.0, 0.0], true)]);
+}
+
+fn user_file(name: &str) -> String {
+    fs::read_to_string(repo("packages/test-fixtures/user-files").join(name))
+        .expect("the user's file is readable")
+}
+
+#[test]
+fn a_users_garden_seats_every_reviewed_part_on_the_plates_under_its_stud_holes() {
+    let seated_on: [(&str, usize, &[usize]); 10] = [
+        ("11575 poodle", 0, &[1, 2]),
+        ("11575p01 poodle", 3, &[4, 5]),
+        ("93088 puppy", 6, &[7]),
+        ("93088p01 puppy", 8, &[9]),
+        ("93088p02 puppy", 10, &[11]),
+        ("6017 bell flower", 12, &[13]),
+        ("95347 girder hub", 14, &[15]),
+        ("47715 pull-back motor tube", 16, &[17]),
+        ("54562 flywheel housing tube", 18, &[19]),
+        ("54802 flywheel, through 54562", 20, &[21]),
+    ];
+    let joined: BTreeSet<(usize, usize)> = seated_pairs(&user_file("my-friends-garden.ldr"))
+        .into_iter()
+        .map(|(male, female, _)| (male, female))
+        .collect();
+    for (part, on, plates) in seated_on {
+        let under: Vec<usize> = joined
+            .iter()
+            .filter(|(_, female)| *female == on)
+            .map(|(male, _)| *male)
+            .collect();
+        assert_eq!(under, plates, "{part}");
+    }
+    assert_eq!(joined.len(), 12);
+}
+
+#[test]
+fn a_users_slope_dome_holds_each_half_at_its_tube_interior_on_a_jumper() {
+    let joined: BTreeSet<(usize, usize)> = seated_pairs(&user_file("my-slope-dome.ldr"))
+        .into_iter()
+        .map(|(male, female, _)| (male, female))
+        .collect();
+    let (right, right_jumper, left, left_jumper, plate) = (0, 1, 2, 3, 4);
+    let expected: BTreeSet<(usize, usize)> = [
+        (right_jumper, right),
+        (left_jumper, left),
+        (plate, right_jumper),
+        (plate, left_jumper),
+    ]
+    .into();
+    assert_eq!(joined, expected);
+}
+
+fn reported_origins(inputs: &Inputs, part: &str) -> Vec<[f64; 3]> {
+    let path = resolve_reference(&inputs.library, Lod::Standard, part).expect("the part is pinned");
+    let mut extractor = inputs.extractor();
+    let extraction = extractor.extract(&path);
+    let mut origins: Vec<[f64; 3]> = extractor
+        .missing_drawn_receptors(&path, &extraction)
+        .iter()
+        .map(|drawn| {
+            let m = &drawn.receptor.placement.m;
+            [m[3], m[7], m[11]]
+        })
+        .collect();
+    origins.sort_by(|a, b| a.partial_cmp(b).expect("finite origins"));
+    origins
+}
+
+#[test]
+fn parts_the_review_leaves_out_keep_their_drawn_receptors_unpatched() {
+    let left_out: [(&str, &[[f64; 3]]); 10] = [
+        ("6377.dat", &[[-20.0, 11.0, 180.0], [20.0, 11.0, -180.0]]),
+        ("35967.dat", &[[20.0, 11.0, -20.0]]),
+        ("15793.dat", &[[0.0, -28.0, 0.0], [0.0, 29.0, 0.0]]),
+        ("24599.dat", &[[40.0, 20.0, -60.0], [60.0, 20.0, -40.0]]),
+        (
+            "30489.dat",
+            &[
+                [-60.0, -4.0, 0.0],
+                [-60.0, 4.0, 0.0],
+                [60.0, -4.0, 0.0],
+                [60.0, 4.0, 0.0],
+            ],
+        ),
+        ("42073c01.dat", &[[16.0, 26.0, -40.0], [20.0, 26.0, -40.0]]),
+        ("32069.dat", &[[-16.0, -30.0, 0.0], [16.0, -30.0, 0.0]]),
+        ("11949.dat", &[[0.0, -28.0, 0.0]]),
+        ("32221.dat", &[[0.0, 10.0, 0.0]]),
+        ("58846.dat", &[[-100.0, 24.0, 20.0], [20.0, 24.0, -100.0]]),
+    ];
+    let corner = bake_model(&user_file("my-mixed-corner.ldr")).expect("the user's corner bakes");
+    let parts: Vec<&str> = corner.instances.iter().map(|i| i.part.as_str()).collect();
+    assert_eq!(parts, left_out.map(|(part, _)| part));
+    let committed = Inputs::committed();
+    for (part, origins) in left_out {
+        assert_eq!(reported_origins(&committed, part), origins, "{part}");
+    }
 }

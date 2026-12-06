@@ -72,7 +72,7 @@ function compiledManifest() {
     trackShapes: [],
     tablePlane: { depthBelowTopLdu: 4 },
     levelCrossing: { systems: [], ramps: [] },
-    compiler: null as { file: string; unofficialAllowlist: string[]; cavityProbe: string } | null,
+    compiler: null as { file?: string; unofficialAllowlist: string[]; cavityProbe: string } | null,
     crosswalk: { file: "crosswalk.json" },
     partTable: { file: "parts.json" },
     creditTable: { file: "credits.json" },

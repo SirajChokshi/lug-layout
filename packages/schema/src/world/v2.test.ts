@@ -164,6 +164,8 @@ function noteWith(index: number, patch: Json): Json {
 
 const MISFIT =
   "must give each typed table a table type the manifest lists, with its width and depth in either orientation and its height";
+const JOINED_PATH = "$.plans.0.footprint.joinedTables";
+const MARKED_PATH = "$.plans.0.footprint.markedEnds";
 
 const SAME_POINT_RULER = {
   kind: "ruler",
@@ -355,6 +357,44 @@ describe("world schema v2", () => {
       "an aisle on no known side",
       footprintWith({ aisles: replaced(AISLES, 1, { side: "staff" }) }),
       "$.plans.0.footprint.aisles.1.side",
+    ],
+    ["an empty list of joined tables", footprintWith({ joinedTables: [] }), JOINED_PATH],
+    ["a table joined to itself", footprintWith({ joinedTables: [[2, 2]] }), `${JOINED_PATH}.0`],
+    [
+      "a pair with the higher number first",
+      footprintWith({ joinedTables: [[3, 2]] }),
+      `${JOINED_PATH}.0`,
+    ],
+    [
+      "joined pairs out of order",
+      footprintWith({
+        joinedTables: [
+          [2, 3],
+          [1, 3],
+        ],
+      }),
+      JOINED_PATH,
+    ],
+    [
+      "a joined table the plan doesn't list",
+      footprintWith({ joinedTables: [[3, 4]] }),
+      JOINED_PATH,
+    ],
+    ["an empty list of marked ends", footprintWith({ markedEnds: [] }), MARKED_PATH],
+    [
+      "an end marked as neither continuing nor a dead end",
+      footprintWith({ markedEnds: [{ x: 0, z: 0, kind: "buffer" }] }),
+      `${MARKED_PATH}.0.kind`,
+    ],
+    [
+      "one end marked twice",
+      footprintWith({
+        markedEnds: [
+          { x: 0, z: 0, kind: "continues" },
+          { x: 0, z: 0, kind: "dead-end" },
+        ],
+      }),
+      MARKED_PATH,
     ],
   ])("rejects a manifest with %s at its path", (_name, value, path) => {
     const decoded = decode(WorldManifestV2, value);
