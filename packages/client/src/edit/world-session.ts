@@ -130,6 +130,16 @@ function restoredWorldText(name: string): string {
 
 const OPEN_IN_ANOTHER_TAB = "this world is open in another tab";
 
+function nextWorldUnopenedText(deleted: string, error: unknown): string {
+  return `${deleted} was deleted, but the next world couldn't open (${errorText(error)}). Open another world, or export a .brr.zip to keep what's here.`;
+}
+
+class NextWorldUnopened extends Error {
+  constructor(deleted: string, error: unknown) {
+    super(nextWorldUnopenedText(deleted, error), { cause: error });
+  }
+}
+
 function keptFirstWorldText(opened: string, reason: string): string {
   return `"${opened}" opened as a world of its own. "${FIRST_WORLD_NAME}" ${reason}, so it's still in the world list.`;
 }
@@ -492,6 +502,7 @@ export class WorldSession implements IWorldSession {
   private fileQueue: Promise<void> = Promise.resolve();
   private creditsView: Promise<CreditsView> | null = null;
   private lease: WorldLease | null = null;
+  private deletedOpenWorldId: string | null = null;
   private stopFollowingSaves: () => void = NOT_FOLLOWING;
   private readonly reloadsQueued = new Set<WorldLease>();
   private saveFailed = false;
@@ -849,7 +860,12 @@ export class WorldSession implements IWorldSession {
   }
 
   private holdsNoStoredWorld(): boolean {
-    return this.lease === null && this.state.storageError === null;
+    return this.openWorldDeleted() && this.state.storageError === null;
+  }
+
+  private openWorldDeleted(): boolean {
+    const id = this.current?.id;
+    return id !== null && id !== undefined && this.deletedOpenWorldId === id;
   }
 
   retrySave(): Promise<void> {
@@ -1033,6 +1049,7 @@ export class WorldSession implements IWorldSession {
     this.events.restore(event);
     this.current = current;
     this.plans = plans;
+    this.deletedOpenWorldId = null;
     if (held !== null && current.id !== null) this.holdOpen(current.id, held);
     this.openSheetSets = current.id === null ? null : this.sheetSetStore(current.id);
     this.sheetSets.showWorld(this.openSheetSets);
@@ -1314,7 +1331,11 @@ export class WorldSession implements IWorldSession {
 
   openWorld(id: string): Promise<boolean> {
     return this.fileAction("open", async () => {
-      if (this.state.storageError !== null || this.current?.id === id) return;
+      if (this.state.storageError !== null) return;
+      if (this.current?.id === id) {
+        if (this.openWorldDeleted()) throw new Error(`${this.current.name} was deleted`);
+        return;
+      }
       await this.openStored(id);
       await this.refreshWorlds();
     });
@@ -1329,16 +1350,26 @@ export class WorldSession implements IWorldSession {
         if (this.current?.id === id) {
           const lease = this.lease;
           if (this.state.readOnly || !lease?.exclusive) throw new Error(OPEN_IN_ANOTHER_TAB);
+          const { name } = this.current;
           await this.repository.remove(id);
+          this.deletedOpenWorldId = id;
+          this.update({ worlds: this.state.worlds.filter((world) => world.id !== id) });
           this.releaseLease();
           this.syncUnsaved();
-          await this.openLatestOrNew();
+          try {
+            await this.openLatestOrNew();
+          } catch (error) {
+            throw new NextWorldUnopened(name, error);
+          }
         } else if (!(await this.removeUnopened(id))) {
           throw new Error(OPEN_IN_ANOTHER_TAB);
         }
         await this.refreshWorlds();
       },
       true,
+      true,
+      (error) =>
+        error instanceof NextWorldUnopened ? error.message : `delete failed: ${errorText(error)}`,
     );
   }
 

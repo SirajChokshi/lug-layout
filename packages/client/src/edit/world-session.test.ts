@@ -553,6 +553,10 @@ it("says in plain words when a save fails because the browser's storage for the 
 });
 
 describe("unsaved edits after a failed save", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it.each([
     ["New", (session: IWorldSession) => session.newWorld("Other")],
     ["Import", (session: IWorldSession) => session.importWorld(new Uint8Array())],
@@ -626,7 +630,7 @@ describe("unsaved edits after a failed save", () => {
         session.importWorld(showArchive(repository, [PLATE], { ...SHOW, name: "Imported" })),
     ],
   ])(
-    "let %s through once their world was deleted and the next world failed to open, and don't hold the page",
+    "let %s through once their world was deleted and the next world failed to open, don't hold the page, and report the world it opens as open when it's picked again",
     async (_action, act) => {
       const { session, repository, edited } = await sessionOnIndexedDb({
         origin: new IDBFactory(),
@@ -640,36 +644,101 @@ describe("unsaved edits after a failed save", () => {
       vi.spyOn(repository, "create").mockRejectedValueOnce(new Error("the disk failed"));
       const deleted = await session.deleteWorld(id);
       vi.mocked(repository.save).mockRestore();
-      const other = await repository.create(
-        {
-          name: "Other",
-          bundleVersion: "test",
-          view: { targetX: 0, targetY: 0, targetZ: 0, distance: 2600, yaw: 0, pitch: 0.75 },
-          disclaimer: "disclaimer",
-          ...DEFAULT_WORLD_DOCUMENT,
-        },
-        [],
-        [],
-      );
+      const other = await storedWorld(repository, "Other");
       const holdsThePage = session.view().unsavedEdits;
 
       const proceeded = await act(session, other.id, repository);
+      const fileError = session.view().fileError;
+      const openNow = session.view().world?.id === id ? "the deleted world" : "another world";
+      const pickedAgain = await session.openWorld(session.view().world?.id ?? "");
 
-      expect({
-        deleted,
-        holdsThePage,
-        proceeded,
-        fileError: session.view().fileError,
-        openNow: session.view().world?.id === id ? "the deleted world" : "another world",
-      }).toEqual({
+      expect({ deleted, holdsThePage, proceeded, fileError, openNow, pickedAgain }).toEqual({
         deleted: false,
         holdsThePage: false,
         proceeded: true,
         fileError: null,
         openNow: "another world",
+        pickedAgain: true,
       });
     },
   );
+
+  it("still hold the page and refuse New world in a read-only tab whose reopen and next open both failed, since its world is still stored and the edits aren't", async () => {
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const origin = new IDBFactory();
+    const holder = await sessionOnIndexedDb({ origin });
+    const id = holder.session.view().world?.id ?? "";
+    const reader = await sessionOnIndexedDb({ origin });
+    const readOnlyBefore = reader.session.view().readOnly;
+    const read = vi
+      .spyOn(reader.repository, "read")
+      .mockRejectedValue(new Error("the disk failed"));
+    await holder.session.newWorld("Other");
+    await vi.waitFor(() =>
+      expect(reader.session.view().fileError).toBe("reopen failed: the disk failed"),
+    );
+    read.mockRestore();
+    reader.session.placementsEdited(reader.edited.place(1));
+    const holdsThePage = reader.session.view().unsavedEdits;
+
+    const proceeded = await reader.session.newWorld("Third");
+
+    expect({
+      readOnlyBefore,
+      holdsThePage,
+      proceeded,
+      fileError: reader.session.view().fileError,
+      openNow: reader.session.view().world?.id === id ? "the stored world" : "another world",
+    }).toEqual({
+      readOnlyBefore: true,
+      holdsThePage: true,
+      proceeded: false,
+      fileError:
+        'new world refused: "World 1" has unsaved edits. Retry the save, or export the world first.',
+      openNow: "the stored world",
+    });
+  });
+
+  it("keep their world open as itself when deleting it fails, so picking it again still reports it open", async () => {
+    const { session } = await sessionOnIndexedDb({ storage: removalFails });
+    const id = session.view().world?.id ?? "";
+
+    const deleted = await session.deleteWorld(id);
+    const fileError = session.view().fileError;
+    const pickedAgain = await session.openWorld(id);
+
+    expect({ deleted, fileError, pickedAgain }).toEqual({
+      deleted: false,
+      fileError: "delete failed: UnknownError: the database couldn't be deleted",
+      pickedAgain: true,
+    });
+  });
+
+  it("say their world was deleted when the next world failed to open, drop it from the world list, and don't report it opened when it's picked again", async () => {
+    const { session, repository, edited } = await sessionOnIndexedDb({ origin: new IDBFactory() });
+    const id = session.view().world?.id ?? "";
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    vi.spyOn(repository, "create").mockRejectedValueOnce(new Error("the disk failed"));
+
+    const deleted = await session.deleteWorld(id);
+    const afterDelete = {
+      fileError: session.view().fileError,
+      listed: session.view().worlds.some((world) => world.id === id),
+    };
+    const opened = await session.openWorld(id);
+
+    expect({ deleted, afterDelete, opened, openFailure: session.view().fileError }).toEqual({
+      deleted: false,
+      afterDelete: {
+        fileError:
+          "World 1 was deleted, but the next world couldn't open (the disk failed). Open another world, or export a .brr.zip to keep what's here.",
+        listed: false,
+      },
+      opened: false,
+      openFailure: "open failed: World 1 was deleted",
+    });
+  });
 });
 
 class HeldSheetSetRepository extends FailingSaveRepository {
@@ -1799,6 +1868,20 @@ const CLUB_TABLE = {
 
 function worldOneArchive(repository: IWorldRepository): Uint8Array {
   return showArchive(repository, [PLATE], { ...SHOW, name: "World 1" });
+}
+
+function storedWorld(repository: IWorldRepository, name: string): Promise<WorldIndexEntry> {
+  return repository.create(
+    {
+      name,
+      bundleVersion: "test",
+      view: { targetX: 0, targetY: 0, targetZ: 0, distance: 2600, yaw: 0, pitch: 0.75 },
+      disclaimer: "disclaimer",
+      ...DEFAULT_WORLD_DOCUMENT,
+    },
+    [],
+    [],
+  );
 }
 
 function removalFails(stored: IWorldRepository): IWorldRepository {
