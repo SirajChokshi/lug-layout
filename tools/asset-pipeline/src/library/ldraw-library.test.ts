@@ -1,6 +1,6 @@
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { InputLock } from "../fetch-ldraw.ts";
 import { sha256Hex, type ObjectStore } from "../r2.ts";
@@ -22,6 +22,8 @@ const SOURCE = {
 };
 const TOP = "library-c0ffee";
 const ARCHIVE_FILE = "library.tar.gz";
+const PARTS_IN_A_RACE = 2000;
+const RACING_EXTRACTIONS = 3;
 
 function ldrawFile(name: string, license = CA_LICENSE, org = "Part"): string {
   return [
@@ -213,6 +215,54 @@ describe("LDraw library publishing", () => {
     const { problems } = await extractLibrary(archivePath, lockFor(archive, pinned), out);
 
     expect(problems).toEqual([problem]);
+  });
+
+  it("keeps every extracted file readable while other extractions of the same pinned archive run, and leaves one whole tree when they start together", async () => {
+    const parts = Object.fromEntries(
+      Array.from({ length: PARTS_IN_A_RACE }, (_, part) => [
+        `parts/g${part}.dat`,
+        ldrawFile(`g${part}.dat`),
+      ]),
+    );
+    const library = { ...LIBRARY, ...parts };
+    const expected = [...PUBLISHED, ...Object.keys(parts)].toSorted();
+    const archive = archiveOf(library);
+    const lock = lockFor(archive, {});
+    const { archivePath, out } = await workspace(archive);
+    await extractLibrary(archivePath, lock, out);
+    const missing: string[] = [];
+    const reading = { again: true };
+    const reader = (async () => {
+      while (reading.again) {
+        for (const path of expected) {
+          await readFile(join(out, path)).catch(() => missing.push(path));
+        }
+      }
+    })();
+    const following = await Promise.all(
+      Array.from({ length: RACING_EXTRACTIONS }, () => extractLibrary(archivePath, lock, out)),
+    );
+    reading.again = false;
+    await reader;
+    const fresh = join(dirname(out), "fresh");
+    const together = await Promise.all(
+      Array.from({ length: RACING_EXTRACTIONS }, () => extractLibrary(archivePath, lock, fresh)),
+    );
+
+    expect({
+      missing,
+      indexed: [...following, ...together].map(({ index }) => Object.keys(index.files).toSorted()),
+      fresh: (await readdir(fresh, { recursive: true, withFileTypes: true }))
+        .filter((entry) => entry.isFile())
+        .map((entry) => relative(fresh, join(entry.parentPath, entry.name)))
+        .toSorted(),
+      beside: (await readdir(dirname(out))).filter((entry) => entry.startsWith("fresh")).toSorted(),
+    }).toEqual({
+      missing: [],
+      indexed: Array.from({ length: RACING_EXTRACTIONS * 2 }, () => expected),
+      fresh: expected,
+      beside: ["fresh", expect.stringMatching(/^fresh-[0-9a-f]+$/u)],
+    });
   });
 
   it("refuses an archive whose bytes differ from the lock before extracting anything", async () => {
