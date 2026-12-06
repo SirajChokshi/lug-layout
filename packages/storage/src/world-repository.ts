@@ -149,7 +149,7 @@ export interface IWorldRepository {
   putSheetSets(id: string, sets: unknown): Promise<void>;
   putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void>;
   importedFile(sha256: string): Promise<StoredImport | undefined>;
-  importNumbers(name: string): Promise<ReadonlyArray<number>>;
+  importNumbers(names: ReadonlyArray<string>): Promise<ReadonlyMap<string, ReadonlyArray<number>>>;
   kits(): Promise<ReadonlyArray<KitIndexEntry>>;
   kitArchive(id: string): Promise<Uint8Array | undefined>;
   putKit(kit: KitIndexEntry, archive: Uint8Array): Promise<void>;
@@ -230,6 +230,13 @@ export function storedImport(value: unknown): StoredImport | null {
   const { sha256, name, bytes } = value;
   const number = storedNumber(value);
   return number === null ? { sha256, name, bytes } : { sha256, name, bytes, number };
+}
+
+function storedNumbers(values: ReadonlyArray<unknown>): ReadonlyArray<number> {
+  return values.flatMap((value) => {
+    const number = storedImport(value)?.number;
+    return number === undefined ? [] : [number];
+  });
 }
 
 export function worldDatabaseName(id: string): string {
@@ -831,20 +838,19 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     return stored?.sha256 === sha256 ? stored : undefined;
   }
 
-  async importNumbers(name: string): Promise<ReadonlyArray<number>> {
-    const values: ReadonlyArray<unknown> = await this.withImports((db) =>
-      requestResult(
-        db
-          .transaction(IMPORT_STORE)
-          .objectStore(IMPORT_STORE)
-          .index(IMPORT_NAME_INDEX)
-          .getAll(name),
-      ),
-    );
-    return values.flatMap((value) => {
-      const number = storedImport(value)?.number;
-      return number === undefined ? [] : [number];
+  async importNumbers(
+    names: ReadonlyArray<string>,
+  ): Promise<ReadonlyMap<string, ReadonlyArray<number>>> {
+    const distinct = [...new Set(names)];
+    if (distinct.length === 0) return new Map();
+    const found: ReadonlyArray<ReadonlyArray<unknown>> = await this.withImports((db) => {
+      const byName = db
+        .transaction(IMPORT_STORE)
+        .objectStore(IMPORT_STORE)
+        .index(IMPORT_NAME_INDEX);
+      return Promise.all(distinct.map((name) => requestResult(byName.getAll(name))));
     });
+    return new Map(distinct.map((name, i) => [name, storedNumbers(found[i] ?? [])]));
   }
 
   private async withKits<T>(use: (db: IDBDatabase) => Promise<T>): Promise<T> {
