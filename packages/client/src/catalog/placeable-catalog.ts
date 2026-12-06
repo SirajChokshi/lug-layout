@@ -27,7 +27,7 @@ import type {
   StudioReport,
 } from "@brr/import";
 import { STUD_LDU } from "@brr/math";
-import { SCENE_BACKEND, type ISceneBackend } from "@brr/render";
+import { SCENE_BACKEND, type ChunkInstances, type ISceneBackend } from "@brr/render";
 import {
   isCustomPartId,
   type BundleColor,
@@ -60,7 +60,7 @@ import {
 } from "../inspect/rolling-diagnostics.ts";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import { playModel, type PlayModel } from "../play/play-models.ts";
-import { studPrimitiveBoxes } from "../running-gear/instance-boxes.ts";
+import { boxOfInstances, studPrimitiveBoxes } from "../running-gear/instance-boxes.ts";
 import { withStuds } from "../scene/stud-stream.ts";
 import { ColorTable, ldrawColors, type ModelCredit } from "../scene/viewer-scene.ts";
 import { MODEL_IMPORTER } from "../tokens.ts";
@@ -105,8 +105,9 @@ export interface CatalogItemView {
   readonly unverified?: true;
   readonly numbered?: NumberedName;
   readonly officialSet?: true;
-  readonly trackBrush?: string;
+  readonly trackBrushes?: ReadonlyArray<string>;
   readonly listing?: CatalogListing;
+  readonly theme?: ReadonlyArray<string>;
 }
 
 export interface SkippedCatalogModel {
@@ -179,6 +180,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   movedRef(ref: string): string | null;
   load(refId: number): Promise<Placeable>;
   itemThumbnail(itemId: string): Promise<ItemThumbnail | null>;
+  instancesThumbnail(model: ChunkInstances): Promise<ItemThumbnail>;
   warmImports(): void;
   prepareImport(file: ImportedFile): void;
   addImported(file: LibraryImport): Promise<ImportOutcome>;
@@ -209,6 +211,7 @@ interface CatalogSlot {
 interface ImportNaming {
   readonly label: string;
   readonly officialSet: boolean;
+  readonly theme?: ReadonlyArray<string>;
 }
 
 interface ResolvedListing {
@@ -218,6 +221,7 @@ interface ResolvedListing {
   readonly numbered: NumberedName | null;
   readonly officialSet: boolean;
   readonly listing?: CatalogListing;
+  readonly theme?: ReadonlyArray<string>;
 }
 
 interface SkippedModel extends SkippedCatalogModel {
@@ -387,6 +391,7 @@ function lazySlot(
       listedUnder: null,
       customParts: 0,
       shelf,
+      ...(entry.set?.theme === undefined ? {} : { theme: entry.set.theme }),
     },
     model: entry.name,
     credit: { name: entry.name, source: entry.source, sections: entry.sections },
@@ -705,6 +710,18 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     );
   }
 
+  async instancesThumbnail(model: ChunkInstances): Promise<ItemThumbnail> {
+    const { parts } = this.requirePalette();
+    await this.meshes?.whenLoaded(new Set(model.partIndex.subarray(0, model.count)));
+    return itemThumbnail(
+      model,
+      parts,
+      this.studMeshes,
+      this.colors(),
+      boxOfInstances(model, parts),
+    );
+  }
+
   private async partThumbnail(itemId: string): Promise<ItemThumbnail | null> {
     const item = partOfItem(itemId) ?? this.trackPieceParts.get(itemId) ?? null;
     const palette = this.requirePalette();
@@ -879,7 +896,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return this.loader.loadOmrSets(OMR_SETS_LOD).then(
       (sets) => {
         const pinned = sets === null ? null : pinnedOmrModel(sets, file.sha256);
-        return pinned === null ? asFile : { label: omrModelLabel(pinned), officialSet: true };
+        if (pinned === null) return asFile;
+        return { label: omrModelLabel(pinned), officialSet: true, theme: pinned.set.theme };
       },
       () => asFile,
     );
@@ -968,6 +986,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       ...(listing.listing === undefined ? {} : { listing: listing.listing }),
       ...(numbered === null ? {} : { numbered }),
       ...(listing.officialSet ? { officialSet: true } : {}),
+      ...(listing.theme === undefined ? {} : { theme: listing.theme }),
     };
     const slot = { ...plain, view };
     this.slots.push(slot);
@@ -1000,6 +1019,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
           ? null
           : { name: label, number: file.number, ...(author === "" ? {} : { author }) },
       officialSet: naming.officialSet,
+      ...(naming.theme === undefined ? {} : { theme: naming.theme }),
     });
     switch (facts.kind) {
       case "file":

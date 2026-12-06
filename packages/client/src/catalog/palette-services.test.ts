@@ -61,6 +61,7 @@ import {
 } from "../tokens.ts";
 import { CATALOG_SEARCH_DEBOUNCE_MS } from "./catalog-search.ts";
 import { LibraryFilters, type ILibraryFilterStore } from "./library-filters.ts";
+import type { PaletteTab } from "./palette-index.ts";
 import { PaletteCatalog, type PaletteCatalogSnapshot } from "./palette-catalog.ts";
 import { EMPTY_PALETTE_MEMORY } from "./palette-memory.ts";
 import type { IPaletteSearch, PaletteSearchSnapshot, PaletteSection } from "./palette-search.ts";
@@ -341,6 +342,23 @@ function foundItems(search: ICommandPaletteSearch, query: string): ReadonlyArray
     .flatMap((result) => (result.kind === "item" ? [result.item.id] : []));
 }
 
+function themeOf(row: CatalogRow): ReadonlyArray<string> | undefined {
+  switch (row.kind) {
+    case "item":
+      return row.row.entry.items[0]?.theme;
+    case "unplaceable":
+      return row.model.item.theme;
+    case "set":
+      return row.set.theme;
+    case "part":
+      return undefined;
+    default: {
+      const unhandled: never = row;
+      throw new Error(`unhandled row ${String(unhandled)}`);
+    }
+  }
+}
+
 function foundParts(search: ICommandPaletteSearch, query: string): ReadonlyArray<string> {
   return search
     .snapshot()
@@ -445,6 +463,15 @@ class InMemoryFilterStore implements ILibraryFilterStore {
   }
 }
 
+async function searchRestoredOn(tab: PaletteTab): Promise<IPaletteSearch> {
+  const store = new InMemoryFilterStore();
+  store.save(LibraryFilters.DEFAULT.withTab(tab));
+  const { container } = await startEditor((loading) =>
+    loading.rebind(LIBRARY_FILTER_STORE).toConstantValue(store),
+  );
+  return container.get(PALETTE_SEARCH);
+}
+
 function workerAnswering(ids: ReadonlyArray<string>): Array<string | null> {
   const asked: Array<string | null> = [];
   vi.stubGlobal("fetch", async (input: string) => {
@@ -532,9 +559,22 @@ const ONE_CATALOG_INPUT_CHANGED: ReadonlyArray<OneCatalogInputChanged> = [
       ...snapshot,
       trackBrushes: snapshot.trackBrushes.filter(({ name }) => name !== "RC / Powered Up"),
     }),
-    shown: (catalog) => catalog.trackBrushes.map(({ name }) => name),
-    before: ["9V", "RC / Powered Up", "12V", "4.5V", "Fx Bricks"],
-    after: ["9V", "12V", "4.5V", "Fx Bricks"],
+    shown: (catalog) => catalog.trackBrushes.map(({ name, color }) => [name, color?.code ?? null]),
+    before: [
+      ["9V", 72],
+      ["9V", 8],
+      ["RC / Powered Up", 72],
+      ["12V", null],
+      ["4.5V", null],
+      ["Fx Bricks", 72],
+    ],
+    after: [
+      ["9V", 72],
+      ["9V", 8],
+      ["12V", null],
+      ["4.5V", null],
+      ["Fx Bricks", 72],
+    ],
   },
   {
     input: "thirdPartyCatalog",
@@ -609,8 +649,9 @@ describe("palette search over the editor's catalog", () => {
       rows: [],
       chosen: null,
     });
-    expect(unpicked.track?.brushes.map(({ name }) => name)).toEqual([
-      "9V",
+    expect(unpicked.track?.brushes.map(({ label }) => label)).toEqual([
+      "9V · Dark Bluish Grey",
+      "9V · Dark Grey",
       "RC / Powered Up",
       "12V",
       "4.5V",
@@ -801,7 +842,7 @@ describe("palette search over the editor's catalog", () => {
     });
   }, 120_000);
 
-  it("shelves the sets by their own track and rolling stock, then by Rebrickable theme, and a user's own train under Your models, for browsing", async () => {
+  it("shelves a user's own train first under Your models, then the sets by Rebrickable theme and by their own track and rolling stock, for browsing", async () => {
     const { container, editor } = await startEditor((loading) => {
       loading
         .rebind(MODEL_IMPORTER)
@@ -826,6 +867,7 @@ describe("palette search over the editor's catalog", () => {
         ],
       ]),
     ).toEqual([
+      ["Your models", [wagons]],
       ["Modular Buildings", ["omr:10264-1", "omr:10185-1", "omr:10190-1", "omr:10218-1"]],
       ["Stations", ["omr:7936-1", "omr:2150-1", "omr:4554-1", "omr:10128-1"]],
       [
@@ -843,7 +885,6 @@ describe("palette search over the editor's catalog", () => {
           "omr:10016-1 (not placeable)",
         ],
       ],
-      ["Your models", [wagons]],
     ]);
   }, 120_000);
 
@@ -1187,6 +1228,84 @@ describe("palette thumbnails", () => {
       partColour: drawn?.thumbnail.scene.color[0],
     }).toEqual({ drawings: 1, meshesIn: true, partColour: WHITE });
   }, 120_000);
+
+  it("draws every track tool and blueprint the library lists from its own system's parts, in the colour that tool lays them in, so 9V · Dark Grey's are Dark Grey", async () => {
+    const { container, editor } = await startEditor();
+    const renderer = new RecordingThumbnailRenderer(editor);
+    container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
+    vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) =>
+      setTimeout(() => frame(performance.now()), 0),
+    );
+    const manifest = decodedOrThrow(
+      decode(
+        BundleIndex,
+        JSON.parse(await readFile(new URL("standard/manifest.json", bundleRoot), "utf8")),
+      ),
+      "manifest",
+    );
+    const displayColor = new Map(
+      manifest.catalogParts.map((part) => [part.id, part.displayColor?.ldraw]),
+    );
+    const systemParts = (system: string): ReadonlySet<string> =>
+      new Set(
+        manifest.trackCatalog.pieces
+          .filter((piece) => piece.system === system)
+          .map((piece) => piece.part),
+      );
+    const items = editor
+      .snapshot()
+      .catalog.filter((item) => item.kind === "track" && item.group !== TRACK_PIECE_GROUP)
+      .map((item) => item.id);
+    const thumbnails = container.get(PALETTE_THUMBNAILS);
+    for (const item of items) thumbnails.request(item);
+    await vi.waitFor(() => expect(thumbnails.snapshot().size).toBe(items.length), {
+      timeout: 60_000,
+    });
+    const parts = container.get(PLACEABLE_CATALOG).parts();
+    const drawn = items.map((item) => {
+      const url = thumbnails.snapshot().get(item) ?? "";
+      const thumbnail = renderer.drawn[Number(url.replace("thumbnail-", "")) - 1]?.thumbnail;
+      const instances = Array.from({ length: thumbnail?.scene.count ?? 0 }, (_, i) => ({
+        part: parts.find(
+          ({ mesh }) => mesh === thumbnail?.scene.meshes[thumbnail.scene.mesh[i] ?? 0],
+        )?.id,
+        color: thumbnail?.scene.color[i],
+      })).flatMap(({ part, color }) => (part === undefined ? [] : [{ part, color }]));
+      const pixels = thumbnail ? renderThumbnail(thumbnail.scene, thumbnail.colors) : null;
+      return {
+        item,
+        parts: new Set(instances.map(({ part }) => part)),
+        colors: new Set(instances.map(({ color }) => color)),
+        painted: pixels?.some((value, k) => k % RGBA === RGBA - 1 && value > 0) ?? false,
+      };
+    });
+
+    expect(items).toEqual(
+      expect.arrayContaining([
+        TRACK_ITEM_ID,
+        trackToolId("ldraw:74746@8"),
+        trackToolId("ldraw:53401"),
+        `${TRACK_BLUEPRINT_PREFIX}oval:ldraw:74746`,
+        `${TRACK_BLUEPRINT_PREFIX}passing-siding:ldraw:74746@8`,
+      ]),
+    );
+    expect(drawn).toEqual(
+      drawn.map(({ item, parts: drawnParts }) => {
+        const tool = item.replace(TRACK_BLUEPRINT_PREFIX, "").replace(/^[^:]+:/u, "");
+        const [system = "", variant] = tool.split("@");
+        const own = [...drawnParts].filter((part) => systemParts(system).has(part));
+        return {
+          item,
+          parts: new Set(own),
+          colors: new Set(
+            own.map((part) => (variant === undefined ? displayColor.get(part) : Number(variant))),
+          ),
+          painted: true,
+        };
+      }),
+    );
+    expect(drawn.every(({ parts: drawnParts }) => drawnParts.size >= 2)).toBe(true);
+  }, 120_000);
 });
 
 describe("palette item capabilities", () => {
@@ -1244,7 +1363,7 @@ describe("palette item labels", () => {
 
     expect(shortLabel(GREEN_BASEPLATE)).toBe("3811 32×32");
     expect(shortLabel(SET)).toBe("7936-1 Level Crossing");
-    expect(shortLabel(TRACK_ITEM_ID)).toBe("9V track");
+    expect(shortLabel(TRACK_ITEM_ID)).toBe("9V · Dark Bluish Grey track");
     expect(shortLabel(trackToolId("ldraw:53401"))).toBe("RC / Powered Up track");
     expect(shortLabel(`${TRACK_PIECE_PREFIX}ldraw:74746`)).toBe("Train Track 9V Straight");
     const pieces = catalog.filter((item) => item.id.startsWith(TRACK_PIECE_PREFIX));
@@ -1375,6 +1494,64 @@ describe("parts library", () => {
         countsTheList: true,
       })),
     );
+  }, 120_000);
+
+  it("browses the sets of a theme and a part of it on the Sets tab without a query, the palette's and the downloadable ones together, leaves out and counts the sets with no model when asked, and keeps the theme to the Sets tab", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    const nineVolt = ["Train", "9V"];
+    const listed = async (modelledOnly: boolean) => {
+      search.setSetFilter({ modelledOnly, theme: nineVolt });
+      await vi.waitFor(() => expect(search.snapshot().omrSets?.status).toBe("ready"));
+      const { ranked, browsingSets, omrSets } = search.snapshot();
+      return {
+        browsingSets,
+        palette: ranked.some((row) => row.kind === "item"),
+        downloadable: ranked.some((row) => row.kind === "set" && row.set.models.length > 0),
+        withoutModel: ranked.filter((row) => row.kind === "set" && row.set.models.length === 0)
+          .length,
+        hidden: omrSets?.withoutModel ?? 0,
+        allNineVolt: ranked.every((row) => nineVolt.every((name, d) => themeOf(row)?.[d] === name)),
+      };
+    };
+
+    search.setTab("sets");
+    const everySet = await listed(false);
+    const modelledOnly = await listed(true);
+    search.setTab("all");
+    search.setQuery("train");
+    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).toBe("ready"));
+    const otherThemesOnAll = search
+      .snapshot()
+      .ranked.some((row) => row.kind === "set" && row.set.theme[1] !== "9V");
+
+    expect({ everySet, modelledOnly, otherThemesOnAll }).toEqual({
+      everySet: {
+        browsingSets: true,
+        palette: true,
+        downloadable: true,
+        withoutModel: everySet.withoutModel,
+        hidden: 0,
+        allNineVolt: true,
+      },
+      modelledOnly: {
+        browsingSets: true,
+        palette: true,
+        downloadable: true,
+        withoutModel: 0,
+        hidden: everySet.withoutModel,
+        allNineVolt: true,
+      },
+      otherThemesOnAll: true,
+    });
+    expect(everySet.withoutModel).toBeGreaterThan(0);
+  }, 120_000);
+
+  it("opens the index of the tab a restart brings back, so the Sets tab offers its themes and the Parts tab its shelves without switching tabs", async () => {
+    const sets = await searchRestoredOn("sets");
+    await vi.waitFor(() => expect(sets.snapshot().omrSets?.themes.length).toBeGreaterThan(0));
+    const parts = await searchRestoredOn("parts");
+    await vi.waitFor(() => expect(parts.snapshot().library?.shelves.length).toBeGreaterThan(0));
   }, 120_000);
 
   it("browses the parts library on its own tab by Rebrickable part category, counts its parts there, and lists only parts when searching on it", async () => {

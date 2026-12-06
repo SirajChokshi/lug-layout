@@ -25,16 +25,21 @@ export {
   type RoadSurroundings,
 } from "./road-meeting.ts";
 export {
+  NO_LABELS,
   SLOT_LIVE,
   World,
   groupAt,
   isLayerId,
+  isPlacementName,
+  ownerAt,
   type ChunkView,
   type PlacementHandle,
+  type PlacementLabels,
 } from "./world.ts";
 export {
   EditHistory,
   NO_TRACK_CHANGE,
+  labelsOf,
   layOnLayer,
   type AppliedChange,
   type AppliedConsistChange,
@@ -97,8 +102,10 @@ export {
 export {
   GroupTable,
   groupingChange,
+  relabellingChange,
   ungroupingChange,
   type GroupAction,
+  type GroupLabels,
   type GroupMembers,
   type GroupRetag,
   type GroupTableChange,
@@ -328,6 +335,7 @@ export {
   coverageContext,
   placementInRegion,
   placementInside,
+  heldPlanFacts,
   placementIssueCount,
   placementIssues,
   placementKeyText,
@@ -345,6 +353,7 @@ export {
   type PlanIssue,
   type PlanPlacement,
   type CarriedTrack,
+  type HeldPlanFacts,
   type ConnectionCheck,
   type PlateClearance,
   type PlanRegionContext,
@@ -356,6 +365,7 @@ export {
   BOX_READ,
   BOX_Y_UNREADABLE,
   LABEL_AT,
+  LABEL_NAMED,
   LABEL_NUMBERED,
   MODEL_SEGMENT,
   NO_ROW,
@@ -438,12 +448,24 @@ export {
 } from "./track/track-solver.ts";
 export {
   CLOSURE_BUDGET,
+  SYNCHRONOUS_CLEAR_CLOSURE,
+  beginClosure,
+  type ClearClosureJob,
+  type ClosureJob,
+  type ResumableClearClosure,
   solveClosure,
   UNLIMITED_BUDGET,
   type ClosureResult,
   type SearchBudget,
 } from "./track/closure.ts";
-export { shortClearClosure, type ClosureSite, type SupportSite } from "./track/clear-closure.ts";
+export {
+  clearClosure,
+  shortClearClosure,
+  type ClearClosureResult,
+  type ClosureSite,
+  type SupportSite,
+} from "./track/clear-closure.ts";
+export { KernelClearClosure } from "./track/kernel-clear-closure.ts";
 export { KitOutlines, type MoveFrame } from "./track/kit-outlines.ts";
 export {
   PROJECTED_ARC,
@@ -683,7 +705,11 @@ export {
   type KernelJoin,
   type KernelPose,
   type KernelHeld,
+  type KernelClosureBegin,
+  type KernelClosureStatus,
   type KernelHeldPart,
+  type KernelKit,
+  type KernelKitFrame,
   type KernelProposals,
   type KernelRegion,
   type LayoutPluginInfo,
