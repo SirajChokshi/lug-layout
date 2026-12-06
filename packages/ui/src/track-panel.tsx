@@ -397,12 +397,16 @@ function brushMeta(choice: TrackBrushChoice): string {
   return pieces;
 }
 
-function brushTitle(choice: TrackBrushChoice): string {
+function brushName(choice: TrackBrushChoice): string {
   const labelNamesColor = choice.label !== choice.name;
   const color = choice.color && !labelNamesColor ? `, ${colorDisplayName(choice.color.name)}` : "";
   const vendor =
     choice.thirdPartyVendor === null ? "" : ` (third-party: ${choice.thirdPartyVendor})`;
-  return `${choice.label}${vendor}${color}: ${brushMeta(choice)}`;
+  return `${choice.label}${vendor}${color}`;
+}
+
+function brushTitle(choice: TrackBrushChoice): string {
+  return `${brushName(choice)}: ${brushMeta(choice)}`;
 }
 
 function notDrawableText(choices: ReadonlyArray<TrackBrushChoice>): string {
@@ -412,7 +416,7 @@ function notDrawableText(choices: ReadonlyArray<TrackBrushChoice>): string {
     byReason.set(reason, [...(byReason.get(reason) ?? []), choice]);
   }
   const groups = [...byReason].map(
-    ([reason, named]) => `${named.map((choice) => choice.label).join(", ")} (${reason})`,
+    ([reason, named]) => `${named.map(brushName).join(", ")} (${reason})`,
   );
   return `Not drawable: ${groups.join("; ")}`;
 }
@@ -658,7 +662,7 @@ export function TrackToolSection({
   const extend = track?.extend ?? null;
   const closing = track !== null && !snapshot.readOnly && track.openEnds >= 2;
   return (
-    <InspectorSection className="track-tool-section" title="Draw track" glance={active?.name}>
+    <InspectorSection className="track-tool-section" title="Draw track" glance={active?.label}>
       <TrackBrushRow editor={editor} snapshot={snapshot} />
       {track && <TrackHeightRows editor={editor} snapshot={snapshot} height={track.height} />}
       {extend && (

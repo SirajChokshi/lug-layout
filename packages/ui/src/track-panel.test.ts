@@ -37,10 +37,17 @@ function choice(
   };
 }
 
+const NINE_VOLT_DARK_GREY = "rebrickable-theme:236@8";
+
 const BRUSHES: ReadonlyArray<TrackBrushChoice> = [
   choice("rebrickable-theme:236", "9V", "9V · Dark Bluish Grey", DARK_BLUISH_GREY, 7),
-  choice("rebrickable-theme:236@8", "9V", "9V · Dark Grey", DARK_GREY, 6),
+  choice(NINE_VOLT_DARK_GREY, "9V", "9V · Dark Grey", DARK_GREY, 6),
   choice("rebrickable-theme:66", "RC / Powered Up", "RC / Powered Up", DARK_BLUISH_GREY, 2),
+  {
+    ...choice("fxbricks", "Fx Bricks", "Fx Bricks", DARK_BLUISH_GREY, 2),
+    tool: null,
+    thirdPartyVendor: "Fx Bricks",
+  },
 ];
 
 function editor(): IEditor {
@@ -55,20 +62,42 @@ function editor(): IEditor {
   return container.get(EDITOR);
 }
 
-it("names a brush's colour once in each Track system choice's tooltip, whether or not its label already names it", () => {
+function renderSection(trackBrushes: ReadonlyArray<TrackBrushChoice>): void {
   const editing = editor();
   const snapshot: EditorSnapshot = {
     ...editing.snapshot(),
     status: "ready",
     readOnly: false,
     mode: "track",
-    trackBrushes: BRUSHES,
+    trackBrushes,
   };
   render(createElement(TrackToolSection, { editor: editing, snapshot }));
+}
+
+it("names a brush's colour once in each Track system choice's tooltip, whether or not its label already names it", () => {
+  renderSection(BRUSHES);
 
   expect(screen.getAllByRole("radio").map((button) => button.getAttribute("title"))).toEqual([
     "9V · Dark Bluish Grey: 7 pieces",
     "9V · Dark Grey: 6 pieces",
     "RC / Powered Up, Dark Bluish Grey: 2 pieces",
   ]);
+});
+
+it("names an undrawable brush in the Not drawable note as its tooltip would, with its third-party vendor and its colour", () => {
+  renderSection(BRUSHES);
+
+  expect(screen.getByText(/^Not drawable:/u).textContent).toBe(
+    "Not drawable: Fx Bricks (third-party: Fx Bricks), Dark Bluish Grey (2 pieces, no straight to draw with)",
+  );
+});
+
+it("glances the chosen colour variant on the Draw track heading, so a folded section tells the 9V colours apart", () => {
+  renderSection(
+    BRUSHES.map((brush) => ({ ...brush, active: brush.brush === NINE_VOLT_DARK_GREY })),
+  );
+
+  expect(document.querySelector(".track-tool-section .inspector-section-glance")?.textContent).toBe(
+    "9V · Dark Grey",
+  );
 });
