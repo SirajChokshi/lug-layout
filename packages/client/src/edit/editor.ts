@@ -120,6 +120,7 @@ import {
   zeta16ToStuds,
   type Pose16,
   planeHypot,
+  planeHypotInto,
 } from "@brr/math";
 import {
   GHOST_PART_PLAIN,
@@ -297,6 +298,7 @@ import {
   type SupportAfter,
   type TrackBlockView,
   type TrackDrawing,
+  type TrackPieceHit,
   type TrackRouteView,
 } from "./track-drawing.ts";
 import { TrackBridges } from "./track-bridges.ts";
@@ -379,6 +381,7 @@ import {
   footprintTouches,
   latticeCentre,
   nearestStud,
+  nearestStudAt,
   pieceTranslated,
   pieceTurnedAbout,
   relativePose,
@@ -444,6 +447,7 @@ import type {
   CoupledEnd,
   IRailYard,
   RailAim,
+  RailPick,
   RailSeat,
   TrainMember,
   VehicleFootprint,
@@ -769,6 +773,7 @@ export interface EditorSnapshot
   readonly selectionRefusal: string | null;
   readonly selectionFilter: SelectionFilter;
   readonly keyboardCursor: LatticeCell | null;
+  readonly hoverPick: string | null;
   readonly selectionOpensJoins: number;
   readonly selectionNote: string | null;
   readonly gesture: GestureView | null;
@@ -915,6 +920,8 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   chooseTrackBrush(brush: string): void;
   pointerMove(ndcX: number, ndcY: number): void;
   pointerLeave(): void;
+  surfaceAt(ndcX: number, ndcY: number, out: Float64Array): boolean;
+  surfaceAtPointer(out: Float64Array): boolean;
   aimKeyboard(step: KeyboardStep): void;
   commitKeyboard(eventTimeMs: number): void;
   releaseKeyboard(): void;
@@ -998,6 +1005,10 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
 const EDITOR_LOD: BundleLod = "standard";
 const ASSIST_TOLERANCE_PX = 32;
 const TRACK_END_PICK_PX = 16;
+const SCREEN_REACH_DX = 0;
+const SCREEN_REACH_DZ = 1;
+const SCREEN_REACH_LDU = 2;
+const SCREEN_REACH_FLOATS = 3;
 const ASSIST_FLOOR_LDU = STUD_LDU;
 const ASSIST_BASIN_LDU = 3 * STUD_LDU;
 const LOOP_SCAN_FRAME_BUDGET_MS = 10;
@@ -1722,6 +1733,73 @@ type SeatsAfter =
 const SEATS_KEPT: SeatsAfter = { kind: "kept" };
 const SEATS_UNKNOWN: SeatsAfter = { kind: "pending" };
 const NO_MEMBERS: ReadonlyArray<SelectionMember> = [];
+const NO_TRACK_PLACEMENT = -1;
+
+class MemberHit {
+  kind: SelectionMember["kind"] | null = null;
+  model: PlacedModel | null = null;
+  placement = NO_TRACK_PLACEMENT;
+  train: ConsistHandle | null = null;
+
+  clear(): void {
+    this.kind = null;
+    this.model = null;
+    this.placement = NO_TRACK_PLACEMENT;
+    this.train = null;
+  }
+
+  setModel(model: PlacedModel): void {
+    this.clear();
+    this.kind = "model";
+    this.model = model;
+  }
+
+  setTrack(placement: number): void {
+    this.clear();
+    this.kind = "track";
+    this.placement = placement;
+  }
+
+  setTrain(train: ConsistHandle): void {
+    this.clear();
+    this.kind = "train";
+    this.train = train;
+  }
+
+  copy(other: MemberHit): void {
+    this.kind = other.kind;
+    this.model = other.model;
+    this.placement = other.placement;
+    this.train = other.train;
+  }
+
+  same(other: MemberHit): boolean {
+    return (
+      this.kind === other.kind &&
+      this.model === other.model &&
+      this.placement === other.placement &&
+      this.train === other.train
+    );
+  }
+
+  member(): SelectionMember | null {
+    const kind = this.kind;
+    switch (kind) {
+      case null:
+        return null;
+      case "model":
+        return this.model === null ? null : { kind, model: this.model };
+      case "track":
+        return { kind, placement: this.placement };
+      case "train":
+        return this.train === null ? null : { kind, train: this.train };
+      default: {
+        const unhandled: never = kind;
+        throw new Error(`unhandled selection member ${String(unhandled)}`);
+      }
+    }
+  }
+}
 const NOTHING_DRAWN = "nothing in the file is drawn";
 const WORLD_FRAME: PlacementPose = { refId: -1, colorId: -1, x: 0, z: 0, yPlates: 0, rot: 0 };
 const PASTE_REFUSED = "Can't paste here.";
@@ -2203,6 +2281,7 @@ export class Editor implements IEditor, IEditedWorld {
     selectionRefusal: null,
     selectionFilter: ANY_SELECTION,
     keyboardCursor: null,
+    hoverPick: null,
     selectionOpensJoins: 0,
     selectionNote: null,
     gesture: null,
@@ -2336,6 +2415,17 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly boxQuad = new Float64Array(QUAD_FLOATS);
   private readonly groundScratch = new Float64Array(2);
   private readonly cellNdc = new Float64Array(2);
+  private readonly probeRay = new Float64Array(RAY_FLOATS);
+  private hoveredMember: SelectionMember | null = null;
+  private readonly hoverHit = new MemberHit();
+  private readonly hoveredHit = new MemberHit();
+  private hoverStale = true;
+  private readonly clickHit = new MemberHit();
+  private readonly trainHit: RailPick = { handle: null, t: Number.POSITIVE_INFINITY };
+  private readonly pieceHit: TrackPieceHit = {
+    placement: NO_TRACK_PLACEMENT,
+    distance: Number.POSITIVE_INFINITY,
+  };
   private readonly heldStageBox = new Float64Array(BOX_FLOATS);
   private readonly carriedHeldBox = new Float64Array(BOX_FLOATS);
   private readonly carriedJoinBox = new Float64Array(BOX_FLOATS);
@@ -2351,7 +2441,9 @@ export class Editor implements IEditor, IEditedWorld {
   private queuedClick: QueuedClick | null = null;
   private readonly pick = new CursorPick();
   private readonly surface = new Float64Array(3);
+  private readonly aimedGround = new Float64Array(2);
   private readonly topFaceShift = new Float64Array(2);
+  private readonly screenReach = new Float64Array(SCREEN_REACH_FLOATS);
   private readonly sideRay = new Float64Array(6);
   private readonly sideRayNdc = new Float64Array(RAY_NDC_FLOATS);
   private readonly tilePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
@@ -2672,6 +2764,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private layerTableChanged(): void {
+    this.hoverStale = true;
     this.showLayers();
     this.dropGoneFilterLayer();
   }
@@ -2737,8 +2830,76 @@ export class Editor implements IEditor, IEditedWorld {
       patch.labels === undefined && labelsNeedUpdate(before, next)
         ? { ...next, labels: this.labelsOf(next) }
         : next;
+    if (this.hoveredMember !== null && !this.picksOnHover(this.state)) {
+      this.hoveredMember = null;
+      this.hoverStale = true;
+      this.backend.setHoverBoxes([]);
+      this.state = { ...this.state, hoverPick: null };
+    }
     this.showGhostVerdict();
     for (const listener of this.listeners) listener();
+  }
+
+  private picksOnHover(state: EditorSnapshot): boolean {
+    return state.mode === "select" && state.gesture === null && !this.playView;
+  }
+
+  private showHoverPick(): void {
+    const hit = this.hoverHit;
+    if (!this.picksOnHover(this.state) || !this.pickOnRay(this.ray, hit)) hit.clear();
+    if (!this.hoverStale && hit.same(this.hoveredHit)) return;
+    this.hoverStale = false;
+    this.hoveredHit.copy(hit);
+    const picked = hit.member();
+    const whole = picked === null ? NO_MEMBERS : this.selectableWhole([picked]);
+    const member = whole.length > 0 ? picked : null;
+    this.hoveredMember = member;
+    this.backend.setHoverBoxes(boxesOf(whole, this.views));
+    this.update({ hoverPick: member === null ? null : this.memberItem(member) });
+  }
+
+  private memberItem(member: SelectionMember): string | null {
+    switch (member.kind) {
+      case "model":
+        return member.model.placeable.id;
+      case "track":
+        return this.pieceView(member.placement).item;
+      case "train":
+        return this.trainView(member.train)?.item ?? null;
+      default: {
+        const unhandled: never = member;
+        throw new Error(`unhandled selection member ${String(unhandled)}`);
+      }
+    }
+  }
+
+  surfaceAt(ndcX: number, ndcY: number, out: Float64Array): boolean {
+    const ray = this.probeRay;
+    this.backend.rayThrough(ndcX, ndcY, ray);
+    const t = this.nearestSurface(ray);
+    if (t === Number.POSITIVE_INFINITY) return false;
+    out[0] = (ray[0] ?? 0) + (ray[3] ?? 0) * t;
+    out[1] = (ray[1] ?? 0) + (ray[4] ?? 0) * t;
+    out[2] = (ray[2] ?? 0) + (ray[5] ?? 0) * t;
+    return true;
+  }
+
+  surfaceAtPointer(out: Float64Array): boolean {
+    return this.surfaceAt(this.pointerNdcX, this.pointerNdcY, out);
+  }
+
+  private nearestSurface(ray: Float64Array): number {
+    const layers = this.layers.table();
+    let nearest = Number.POSITIVE_INFINITY;
+    for (const model of this.placed.models()) {
+      if (layers.isHidden(model.handle.layer)) continue;
+      nearest = Math.min(nearest, model.rayHit(ray));
+    }
+    if (this.railYard.pick(ray, this.trainHit)) nearest = Math.min(nearest, this.trainHit.t);
+    if (this.trackWorld.drawing()?.pieceOnRay(ray, layers, this.pieceHit)) {
+      nearest = Math.min(nearest, this.pieceHit.distance);
+    }
+    return nearest;
   }
 
   private labelsOf(state: EditorSnapshot): ReadonlyArray<LabelView> {
@@ -3722,12 +3883,8 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private trackPreviewView(): TrackEditView | null {
-    return this.tracks.refreshPreview(
-      this.state.mode === "track",
-      this.hovering,
-      this.hitX,
-      this.hitZ,
-    );
+    if (this.state.mode !== "track") return null;
+    return this.tracks.refreshPreview(true, this.hovering, this.hitX, this.hitZ);
   }
 
   private repaintTrackPreview(): void {
@@ -4340,9 +4497,12 @@ export class Editor implements IEditor, IEditedWorld {
     if (!this.groundPoint(ndcX, ndcY, this.groundScratch, 0, planeY)) return false;
     this.hitX = this.groundScratch[0] ?? 0;
     this.hitZ = this.groundScratch[1] ?? 0;
-    this.hoverX = nearestStud(this.hitX);
-    this.hoverZ = nearestStud(this.hitZ);
-    drawing?.setEndReach(this.screenReachLdu(TRACK_END_PICK_PX, planeY));
+    this.hoverX = nearestStudAt(this.groundScratch, 0);
+    this.hoverZ = nearestStudAt(this.groundScratch, 1);
+    if (drawing) {
+      this.screenReachInto(TRACK_END_PICK_PX, planeY);
+      drawing.setEndReach(this.screenReach[SCREEN_REACH_LDU] ?? 0);
+    }
     return true;
   }
 
@@ -4923,23 +5083,31 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private assistReachLdu(): number {
+    this.screenReachInto(ASSIST_TOLERANCE_PX, 0);
     return farthestLatticeReachLdu(
       Math.min(
-        Math.max(this.screenReachLdu(ASSIST_TOLERANCE_PX, 0), ASSIST_FLOOR_LDU),
+        Math.max(this.screenReach[SCREEN_REACH_LDU] ?? 0, ASSIST_FLOOR_LDU),
         ASSIST_BASIN_LDU,
       ),
     );
   }
 
-  private screenReachLdu(px: number, planeY: number): number {
-    if (!this.castSideRay(px)) return 0;
+  private screenReachInto(px: number, planeY: number): void {
+    const reach = this.screenReach;
+    if (!this.castSideRay(px)) {
+      reach[SCREEN_REACH_LDU] = 0;
+      return;
+    }
     const side = this.sideRay;
     const directionY = side[4] ?? 0;
-    if (directionY >= 0) return Number.POSITIVE_INFINITY;
+    if (directionY >= 0) {
+      reach[SCREEN_REACH_LDU] = Number.POSITIVE_INFINITY;
+      return;
+    }
     const t = (planeY - (side[1] ?? 0)) / directionY;
-    const dx = (side[0] ?? 0) + (side[3] ?? 0) * t - this.hitX;
-    const dz = (side[2] ?? 0) + (side[5] ?? 0) * t - this.hitZ;
-    return planeHypot(dx, dz);
+    reach[SCREEN_REACH_DX] = (side[0] ?? 0) + (side[3] ?? 0) * t - this.hitX;
+    reach[SCREEN_REACH_DZ] = (side[2] ?? 0) + (side[5] ?? 0) * t - this.hitZ;
+    planeHypotInto(reach, SCREEN_REACH_DX, reach, SCREEN_REACH_LDU);
   }
 
   private castSideRay(px: number): boolean {
@@ -4964,30 +5132,31 @@ export class Editor implements IEditor, IEditedWorld {
     pick.radiusLdu = reach;
     pick.cells = cellsWithin(reach);
     pick.plates = platesWithin(reach);
-    pick.yPlates = this.aimedYPlates(this.ray, this.hitX, this.hitZ);
+    pick.yPlates = this.aimedYPlates();
     pick.x = this.onTopFaceX(this.hoverX);
     pick.z = this.onTopFaceZ(this.hoverZ);
   }
 
   private onTopFaceX(cellX: number): number {
-    return cellX + nearestStud(this.topFaceShift[0] ?? 0);
+    return cellX + nearestStudAt(this.topFaceShift, 0);
   }
 
   private onTopFaceZ(cellZ: number): number {
-    return cellZ + nearestStud(this.topFaceShift[1] ?? 0);
+    return cellZ + nearestStudAt(this.topFaceShift, 1);
   }
 
-  private aimedYPlates(
-    ray: Float64Array,
-    groundX: number,
-    groundZ: number,
-    skip: ReadonlySet<PlacedModel> = NO_MODELS,
-  ): number {
+  private aimedYPlates(skip: ReadonlySet<PlacedModel> = NO_MODELS): number {
+    const ray = this.ray;
+    const groundX = this.hitX;
+    const groundZ = this.hitZ;
+    const ground = this.aimedGround;
+    ground[0] = groundX;
+    ground[1] = groundZ;
     let nearest = Number.POSITIVE_INFINITY;
     let top = Number.NaN;
     let onTopFace = false;
     for (const model of this.placed.models()) {
-      if (skip.has(model) || !model.aimedTop(ray, groundX, groundZ, this.surface)) continue;
+      if (skip.has(model) || !model.aimedTop(ray, ground, this.surface)) continue;
       const t = this.surface[0] ?? Number.POSITIVE_INFINITY;
       if (t >= nearest) continue;
       nearest = t;
@@ -5702,7 +5871,10 @@ export class Editor implements IEditor, IEditedWorld {
     this.hitZ = z;
     this.hoverX = nearestStud(x);
     this.hoverZ = nearestStud(z);
-    drawing?.setEndReach(this.screenReachLdu(TRACK_END_PICK_PX, planeY));
+    if (drawing) {
+      this.screenReachInto(TRACK_END_PICK_PX, planeY);
+      drawing.setEndReach(this.screenReach[SCREEN_REACH_LDU] ?? 0);
+    }
     return true;
   }
 
@@ -5738,6 +5910,7 @@ export class Editor implements IEditor, IEditedWorld {
   private aimed(): void {
     const ndcX = this.pointerNdcX;
     const ndcY = this.pointerNdcY;
+    this.showHoverPick();
     if (noteToolOf(this.state.mode) !== null) {
       this.notes.hover(this.hovering ? this.notePointer(ndcX, ndcY) : null);
     }
@@ -5795,6 +5968,12 @@ export class Editor implements IEditor, IEditedWorld {
 
   pointerLeave(): void {
     this.hovering = false;
+    this.hoverStale = true;
+    if (this.hoveredMember !== null) {
+      this.hoveredMember = null;
+      this.backend.setHoverBoxes([]);
+      this.update({ hoverPick: null });
+    }
     if (noteToolOf(this.state.mode) !== null) this.notes.hover(null);
     this.keptRoadSnap = null;
     this.query.leave();
@@ -6075,6 +6254,7 @@ export class Editor implements IEditor, IEditedWorld {
     ) {
       return;
     }
+    this.hoverStale = true;
     this.update({ selectionFilter: { ...requested, layer } });
   }
 
@@ -6131,41 +6311,56 @@ export class Editor implements IEditor, IEditedWorld {
 
   private pickAt(ndcX: number, ndcY: number): SelectionMember | null {
     this.backend.rayThrough(ndcX, ndcY, this.ray);
-    return this.pickOnRay();
+    return this.pickOnRay(this.ray, this.clickHit) ? this.clickHit.member() : null;
   }
 
   private pickBelow(x: number, z: number): SelectionMember | null {
     this.downRay(x, z);
-    return this.pickOnRay();
+    return this.pickOnRay(this.ray, this.clickHit) ? this.clickHit.member() : null;
   }
 
-  private pickOnRay(): SelectionMember | null {
+  private pickOnRay(ray: Float64Array, out: MemberHit): boolean {
     const layers = this.layers.table();
     const filter = this.state.selectionFilter;
+    const models = this.placed.models();
     let best: PlacedModel | null = null;
     let bestT = Number.POSITIVE_INFINITY;
-    for (const model of this.placed.models()) {
-      const { layer } = model.handle;
+    for (let i = 0; i < models.length; i++) {
+      const model = models[i];
+      if (!model) continue;
+      const layer = model.handle.layer;
       if (layers.isHidden(layer) || !filterTakes(filter, "model", layer)) continue;
-      const t = model.rayHit(this.ray);
+      const t = model.rayHit(ray);
       if (t < bestT) {
         bestT = t;
         best = model;
       }
     }
-    const train = filterTakes(filter, "train", null) ? this.railYard.pick(this.ray) : null;
+    const trainHit = this.trainHit;
+    const train = filterTakes(filter, "train", null) && this.railYard.pick(ray, trainHit);
+    const pieceHit = this.pieceHit;
     const drawing = this.trackWorld.drawing();
-    const pieceHit =
-      filter.kinds === "models" ? null : (drawing?.pieceOnRay(this.ray, layers) ?? null);
-    const trackHit =
-      pieceHit && filterTakes(filter, "track", drawing?.pieceLayer(pieceHit.placement) ?? null)
-        ? pieceHit
-        : null;
-    const trainT = train?.t ?? Number.POSITIVE_INFINITY;
-    const trackT = trackHit?.distance ?? Number.POSITIVE_INFINITY;
-    if (train && trainT < bestT && trainT <= trackT) return { kind: "train", train: train.handle };
-    if (trackHit && trackT < bestT) return { kind: "track", placement: trackHit.placement };
-    return best ? { kind: "model", model: best } : null;
+    const track =
+      filter.kinds !== "models" &&
+      drawing !== null &&
+      drawing.pieceOnRay(ray, layers, pieceHit) &&
+      filterTakes(filter, "track", drawing.pieceLayer(pieceHit.placement));
+    const trainT = train ? trainHit.t : Number.POSITIVE_INFINITY;
+    const trackT = track ? pieceHit.distance : Number.POSITIVE_INFINITY;
+    if (train && trainHit.handle !== null && trainT < bestT && trainT <= trackT) {
+      out.setTrain(trainHit.handle);
+      return true;
+    }
+    if (track && trackT < bestT) {
+      out.setTrack(pieceHit.placement);
+      return true;
+    }
+    if (best) {
+      out.setModel(best);
+      return true;
+    }
+    out.clear();
+    return false;
   }
 
   private refuse(refusal: RefusedClick, selectionRefusal: string | null): void {
@@ -6549,6 +6744,7 @@ export class Editor implements IEditor, IEditedWorld {
     sample: EditSample | null = this.sampleOf(edit),
     used: string | null = this.state.activeItem,
   ): ViewUpdate {
+    this.hoverStale = true;
     if (edit.plan) this.plans.restore(edit.plan.after);
     if (edit.notes) this.annotations.restore(edit.notes.after);
     if (edit.event) this.events.restore(edit.event.after);
@@ -8379,7 +8575,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private aimCursor(skip: ReadonlySet<PlacedModel>, onCell: boolean): void {
-    this.cursorAimYPlates = this.aimedYPlates(this.ray, this.hitX, this.hitZ, skip);
+    this.cursorAimYPlates = this.aimedYPlates(skip);
     this.cursorAimX = onCell
       ? this.onTopFaceX(nearestStud(this.hitX))
       : this.hitX + (this.topFaceShift[0] ?? 0);
@@ -10009,6 +10205,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   async load(stored: StoredContents): Promise<ReadonlyArray<Issue>> {
+    this.hoverStale = true;
     await this.ensureStoredPlaceables(stored);
     const restored = this.restore(stored);
     if (!restored.ok) return restored.issues;
