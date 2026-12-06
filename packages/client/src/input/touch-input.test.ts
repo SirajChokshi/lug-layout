@@ -79,7 +79,7 @@ function place(finger: Finger, pointerId: number, clientX: number, clientY: numb
   return finger;
 }
 
-it("runs two-finger pinches and pans through the input controller without allocating: after warm-up, a long run of moves collects no garbage, and every move pans and zooms the camera", async () => {
+it("runs two-finger pinches and pans through the input controller without allocating: the touch starts undecided and reads as a pinch, then after warm-up a long run of moves collects no garbage, and every one of them pans and zooms the camera", async () => {
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -129,7 +129,10 @@ it("runs two-finger pinches and pans through the input controller without alloca
   const holding = input.snapshot().drag;
 
   run(WARM_UP_MOVES);
+  const gesture = input.snapshot().drag;
   await settle();
+  const pansBefore = camera.pans;
+  const pinchesBefore = camera.pinches;
   const started = performance.now();
   run(MEASURED_MOVES);
   const finished = performance.now();
@@ -139,17 +142,19 @@ it("runs two-finger pinches and pans through the input controller without alloca
 
   expect({
     holding,
+    gesture,
     collections: collectionsStartedAt.filter((at) => at >= started && at <= finished).length,
-    pans: camera.pans,
-    pinches: camera.pinches,
+    pans: camera.pans - pansBefore,
+    pinches: camera.pinches - pinchesBefore,
     panned: camera.panTravel > 0,
     zoomed: camera.zoom !== 1,
     released: input.snapshot().drag,
   }).toEqual({
-    holding: "pinch",
+    holding: "two-fingers",
+    gesture: "pinch",
     collections: 0,
-    pans: WARM_UP_MOVES + MEASURED_MOVES,
-    pinches: WARM_UP_MOVES + MEASURED_MOVES,
+    pans: MEASURED_MOVES,
+    pinches: MEASURED_MOVES,
     panned: true,
     zoomed: true,
     released: null,

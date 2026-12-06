@@ -155,6 +155,7 @@ export function EditorCanvas({
       timeStampMs: 0,
       view,
     };
+    const decideTwoFingers = (): void => input.decideTwoFingers();
     const onPointerDown = (event: PointerEvent): void => {
       readView(canvas, view);
       if (input.pointerDown(readPointer(pointer, event))) {
@@ -162,7 +163,7 @@ export function EditorCanvas({
       }
     };
     const onPointerMove = (event: PointerEvent): void => {
-      input.pointerMove(readPointer(pointer, event));
+      if (input.pointerMove(readPointer(pointer, event))) requestAnimationFrame(decideTwoFingers);
     };
     const onPointerUp = (event: PointerEvent): void => {
       if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);

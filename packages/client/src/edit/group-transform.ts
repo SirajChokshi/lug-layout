@@ -26,6 +26,11 @@ export interface LatticePoint {
   readonly z: number;
 }
 
+function asSmallInteger(value: number): number {
+  const whole = value | 0;
+  return whole === value ? whole : value;
+}
+
 function quarterTurn(turns: number): Rot90 {
   const turn = quarterTurned(0, turns);
   if (!isRot90(turn)) throw new Error(`${turns} quarter turns is not a quarter turn 0-3`);
@@ -113,10 +118,10 @@ export function relativePose<P extends PlacementPose>(pose: P, frame: PlacementP
   const dz = pose.z - frame.z;
   return {
     ...pose,
-    x: cos * dx + sin * dz + 0,
-    z: -sin * dx + cos * dz + 0,
-    yPlates: pose.yPlates - frame.yPlates,
-    rot: quarterTurned(pose.rot, -frame.rot),
+    x: asSmallInteger(cos * dx + sin * dz),
+    z: asSmallInteger(-sin * dx + cos * dz),
+    yPlates: asSmallInteger(pose.yPlates - frame.yPlates),
+    rot: asSmallInteger(quarterTurned(pose.rot, -frame.rot)),
   };
 }
 

@@ -1,5 +1,5 @@
 import { STUD_LDU } from "@brr/math";
-import { MAX_FILL_TILES, type FillView } from "../edit/fill-tool.ts";
+import { MAX_FILL_TILES, fillGridText, type FillView } from "../edit/fill-tool.ts";
 import type {
   BoxRule,
   CouplingView,
@@ -136,8 +136,13 @@ function tableStopText(table: number | null): string | null {
   return table === null ? null : `stops at table ${table}`;
 }
 
+function opensNote(joins: number): string | null {
+  return joins > 0 ? `opens ${counted(joins, "join", "joins")}` : null;
+}
+
 function opensText(joins: number): string {
-  return joins > 0 ? ` · opens ${counted(joins, "join", "joins")}` : "";
+  const note = opensNote(joins);
+  return note === null ? "" : ` · ${note}`;
 }
 
 const BOX_RULE_TEXT: Readonly<Record<BoxRule, string>> = {
@@ -762,7 +767,7 @@ function placeHints(snapshot: EditorSnapshot, feedback: PlacementFeedback | null
   return [
     click,
     gesture("Drag", "fill an area"),
-    key("cycle-fill-grid", `${snapshot.fillGridStuds}-stud grid`),
+    key("cycle-fill-grid", fillGridText(snapshot.fillGridStuds)),
     rotate,
     key("toggle-placement-mode", other),
     holdAlt(`${other} while held`, false),
@@ -869,7 +874,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
         return {
           ...fillingView(snapshot.fillDraft, name),
           hints: [
-            key("cycle-fill-grid", `${snapshot.fillGridStuds}-stud grid`),
+            key("cycle-fill-grid", fillGridText(snapshot.fillGridStuds)),
             key("rotate", "rotate"),
             key("cancel", "cancel"),
           ],
@@ -995,7 +1000,10 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
         return {
           tone: snapshot.selectionRefusal === null ? "select" : "warn",
           title: `${tallyText(selection.tally)} selected`,
-          detail: snapshot.selectionRefusal ?? snapshot.selectionNote,
+          detail:
+            snapshot.selectionRefusal ??
+            snapshot.selectionNote ??
+            opensNote(snapshot.selectionOpensJoins),
           hints: [
             gesture("Drag one", "move them all"),
             gesture("Shift-click", "add or take out"),
@@ -1016,9 +1024,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
           detail:
             snapshot.selectionRefusal ??
             snapshot.selectionNote ??
-            (primary.kind === "track"
-              ? "laid track"
-              : `${primary.rot * DEGREES_PER_QUARTER_TURN}°`),
+            `${primary.kind === "track" ? "laid track" : `${primary.rot * DEGREES_PER_QUARTER_TURN}°`}${opensText(snapshot.selectionOpensJoins)}`,
           hints: [
             gesture("Drag", "move"),
             gesture("Shift-click", "add more"),
