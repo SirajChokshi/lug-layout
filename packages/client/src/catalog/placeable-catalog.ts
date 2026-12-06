@@ -22,6 +22,7 @@ import type {
   ModelBake,
   PlacedImport,
   PlacementBake,
+  ImportProgressListener,
   PlacementListener,
   RefusedConnectorRecord,
   StudioReport,
@@ -73,6 +74,7 @@ import { TRACK_PIECE_PREFIX } from "../edit/track-edit-session.ts";
 import { RequestOrder } from "./request-order.ts";
 import { itemThumbnail, studPrimitiveMeshes, type ItemThumbnail } from "./thumbnail-scene.ts";
 import { thumbnailUrls } from "./thumbnail-urls.ts";
+import { ImportProgressRelay, type ImportProgressWatcher } from "./import-progress-relay.ts";
 
 export interface CatalogColorView {
   readonly code: number;
@@ -174,7 +176,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   itemThumbnail(itemId: string): Promise<ItemThumbnail | null>;
   warmImports(): void;
   prepareImport(file: ImportedFile): void;
-  addImported(file: LibraryImport): Promise<ImportOutcome>;
+  addImported(file: LibraryImport, onProgress?: ImportProgressWatcher): Promise<ImportOutcome>;
   importedTrack(placeable: Placeable): ImportedTrack | null;
   layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>>;
   frameSource(file: ImportedFile): Promise<FrameSource>;
@@ -221,6 +223,7 @@ const PREPARED_IMPORTS_KEPT = 8;
 interface StartedImport {
   readonly placement: Promise<PlacedImport>;
   readonly imported: Promise<ImportResult>;
+  readonly progress: ImportProgressRelay;
 }
 
 interface AddedPlaceable {
@@ -710,12 +713,22 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     );
   }
 
-  private importedResult(file: ImportedFile, onPlaced: PlacementListener): Promise<ImportResult> {
+  private importedResult(
+    file: ImportedFile,
+    onPlaced: PlacementListener,
+    onProgress: ImportProgressListener,
+  ): Promise<ImportResult> {
     if (STUDIO_FILE.test(file.name)) {
-      return this.importer.importStudio(file.name, file.bytes.slice(), this.lod, onPlaced);
+      return this.importer.importStudio(
+        file.name,
+        file.bytes.slice(),
+        this.lod,
+        onPlaced,
+        onProgress,
+      );
     }
     const text = new TextDecoder().decode(file.bytes);
-    return this.importer.importText(file.name, text, this.lod, onPlaced);
+    return this.importer.importText(file.name, text, this.lod, onPlaced, onProgress);
   }
 
   async layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>> {
@@ -810,7 +823,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const placement = new Promise<PlacedImport>((resolve) => {
       announce = resolve;
     });
-    return { placement, imported: this.importedResult(file, (placed) => announce?.(placed)) };
+    const progress = new ImportProgressRelay();
+    const imported = this.importedResult(file, (placed) => announce?.(placed), progress.report);
+    return { placement, imported, progress };
   }
 
   private takePrepared(file: ImportedFile): StartedImport {
@@ -820,9 +835,13 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return prepared;
   }
 
-  async addImported(file: LibraryImport): Promise<ImportOutcome> {
+  async addImported(
+    file: LibraryImport,
+    onProgress?: ImportProgressWatcher,
+  ): Promise<ImportOutcome> {
     if (this.nextPrepared?.sha256 === file.sha256) this.nextPrepared = null;
-    const { placement, imported } = this.takePrepared(file);
+    const { placement, imported, progress } = this.takePrepared(file);
+    if (onProgress !== undefined) progress.watch(onProgress);
     const naming = this.importNaming(file);
     this.importing.add(file.sha256);
     const settled = (): void => {

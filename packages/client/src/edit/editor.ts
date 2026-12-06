@@ -484,6 +484,7 @@ export type {
   TrackSelectionView,
   TrainSelectionView,
 } from "./selection.ts";
+import type { ImportProgress, ImportProgressWatcher } from "../catalog/import-progress-relay.ts";
 export type EditorStatus = "loading" | "ready" | "stopped" | "error";
 export type EditAction = EditKind;
 export type EditorMode = "place" | "select" | "track" | "measure" | "table" | NoteToolKind;
@@ -714,6 +715,7 @@ export interface ReplacedCopiesView {
 export interface ModelImportView {
   readonly file: string;
   readonly status: ModelImportStatus;
+  readonly progress?: ImportProgress;
   readonly item: string | null;
   readonly reason: string | null;
   readonly report: ImportReport | null;
@@ -2909,10 +2911,16 @@ export class Editor implements IEditor, IEditedWorld {
       restTie: null,
     } as const;
     if (announced) this.update({ modelImport: importing });
+    let shown: ModelImportView = importing;
+    const onProgress = (progress: ImportProgress): void => {
+      if (this.state.modelImport !== shown) return;
+      shown = { ...importing, progress };
+      this.update({ modelImport: shown });
+    };
     try {
-      return await this.adoptImport(file, importing, announced);
+      return await this.adoptImport(file, importing, announced, announced ? onProgress : undefined);
     } catch (error) {
-      if (this.state.modelImport === importing) this.update({ modelImport: null });
+      if (this.state.modelImport === shown) this.update({ modelImport: null });
       throw error;
     }
   }
@@ -2921,8 +2929,9 @@ export class Editor implements IEditor, IEditedWorld {
     file: LibraryImport,
     importing: ModelImportView,
     announced: boolean,
+    onProgress: ImportProgressWatcher | undefined,
   ): Promise<ModelFileOutcome> {
-    const outcome = await this.catalog.addImported(file);
+    const outcome = await this.catalog.addImported(file, onProgress);
     switch (outcome.kind) {
       case "refused": {
         const reported = { ...importing, report: outcome.report, studio: outcome.studio };
