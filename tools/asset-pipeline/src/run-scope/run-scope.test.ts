@@ -30,6 +30,9 @@ const NEW_RUST_CHECKER = {
 };
 const NEW_RUST_SCRIPT = "lint:rust-format";
 const RUST_LINT_STEP = "        run: pnpm lint:rust\n";
+const PROBE_ACTION = "verify-probe";
+const PROBE_ACTION_FILE = `.github/actions/${PROBE_ACTION}/action.yml`;
+const PROBE_ACTION_TEXT = "runs:\n  using: composite\n  steps: []\n";
 
 function scopeOf(
   files: ReadonlyArray<string>,
@@ -55,6 +58,27 @@ function withJobEdited(job: string): string {
 
 function withJobRenamed(job: string, to: string): string {
   return workflow.replace(`\n  ${job}:\n`, `\n  ${to}:\n`);
+}
+
+function probeScope(guardOutput: string | null): RunScope {
+  return probeStepScope(
+    guardOutput === null
+      ? `      - uses: ./.github/actions/${PROBE_ACTION}\n`
+      : `      - if: \${{ needs.bundle.outputs.${guardOutput} != 'false' }}\n        uses: ./.github/actions/${PROBE_ACTION}\n`,
+  );
+}
+
+function probeStepScope(step: string): RunScope {
+  if (!workflow.includes(RUST_LINT_STEP))
+    throw new Error("ci.yml's verify job has no lint:rust step");
+  return runScope({
+    files: [PROBE_ACTION_FILE],
+    workflowBefore: workflow,
+    workflowAfter: workflow.replace(RUST_LINT_STEP, `${RUST_LINT_STEP}${step}`),
+    actions: new Map([...actions, [PROBE_ACTION, PROBE_ACTION_TEXT]]),
+    packages,
+    rootScripts,
+  });
 }
 
 function rustSources(directory: string): ReadonlyArray<string> {
@@ -272,6 +296,31 @@ describe("run scope", () => {
       records: { ...CODE_ONLY, e2e: true, verifyPipeline: true, verifyRust: true },
       ldrawInputs: EVERY_JOB,
     });
+  });
+
+  it("sets only the verify flags a guarded verify step names for a local action it alone uses, and every verify flag for an unguarded use", () => {
+    expect({
+      rust: probeScope("verify-rust"),
+      pipeline: probeScope("verify-pipeline"),
+      unguarded: probeScope(null),
+    }).toEqual({
+      rust: { ...CODE_ONLY, verifyRust: true },
+      pipeline: { ...CODE_ONLY, verifyPipeline: true },
+      unguarded: { ...CODE_ONLY, verifyRust: true, verifyPipeline: true },
+    });
+  });
+
+  it("reads a verify step's guard across the lines it continues onto", () => {
+    expect(
+      probeStepScope(
+        [
+          "      - if: ${{ needs.bundle.outputs.verify-code != 'false' &&",
+          "          needs.bundle.outputs.verify-rust != 'false' }}",
+          `        uses: ./.github/actions/${PROBE_ACTION}`,
+          "",
+        ].join("\n"),
+      ),
+    ).toEqual({ ...CODE_ONLY, verifyRust: true });
   });
 
   it("counts as a Rust input every repository path a crate's sources name", () => {

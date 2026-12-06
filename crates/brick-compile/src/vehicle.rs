@@ -8,7 +8,6 @@ use serde_json::{json, Value};
 
 use crate::compile::{standard_rolling, stud_roundness, CompileError};
 
-use crate::cover::PartSolid;
 use crate::rolling::{across, read_rolling, RollingSurface, Roundness};
 use crate::wheelset::{wheelsets, WheelsetProfile};
 use brick_connect::{
@@ -25,6 +24,7 @@ use brick_math::exact::ExactRational;
 use brick_math::identify::{identified, identifies};
 use brick_math::trig::{atan2, planar_length};
 use brick_math::units::SIXTEENTHS_PER_LDU;
+use brick_solid::cover::PartSolid;
 
 pub const CONTACT_OVERLAP_LDU: f64 = 2.0;
 const PIN_CLEARANCE_LDU: f64 = 20.0;

@@ -1171,11 +1171,14 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/3811.dat` | Baseplate 32 x 32 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3815.dat` | ~Minifig Hips (Obsolete) | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3815b.dat` | Minifig Hips | Nils Schmidt [BlackBrick89] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3815bp05.dat` | Minifig Hips with Dark Red Sash Pattern | Evert-Jan Boer [ejboer] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3815c01.dat` | ~Minifig Hips and Legs (Obsolete) | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3816.dat` | ~Minifig Leg Right (Obsolete) | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3816b.dat` | ~Minifig Leg Right (Obsolete) | Nils Schmidt [BlackBrick89] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3816cp05.dat` | Minifig Leg Right with Dark Red Sash and Medium Nougat Knee Pad Pattern | Evert-Jan Boer [ejboer] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3817.dat` | ~Minifig Leg Left (Obsolete) | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3817b.dat` | ~Minifig Leg Left (Obsolete) | Nils Schmidt [BlackBrick89] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3817cp05.dat` | Minifig Leg Left with Dark Red Sash and Medium Nougat Knee Pad Pattern | Evert-Jan Boer [ejboer] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3818.dat` | Minifig Arm Right | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3819.dat` | Minifig Arm Left | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3820.dat` | Minifig Hand | Orion Pobursky [OrionP] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1542,6 +1545,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/73037.dat` | Winch 2 x 4 x 2 with Light Grey Drum | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/73092.dat` | ~_Magnet Cylindrical in Casing Black (Obsolete) | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/73194c01.dat` | Door 1 x 4 x 5 Right with Trans Clear Glass | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/73200bp05.dat` | Minifig Hips and Legs with Dark Red Sash and Medium Nougat Knee Pads Pattern | Evert-Jan Boer [ejboer] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/73436.dat` | ~Door 1 x 4 x 5 Left with Smoke Glass (Obsolete) | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/74746.dat` | Train Track 9V Straight | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/74747.dat` | Train Track 9V Curved | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1553,6 +1557,8 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/75542-f1.dat` | Train Track 9V Switch Left Straight | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/75542-f2.dat` | Train Track 9V Switch Left Branching | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/756.dat` | ~Hose Flexible Segment Center Section | John Van Zwieten [jvan] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
+| `parts/76382.dat` | Minifig Torso with Arms and Hands | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/76382puh.dat` | Minifig Torso with Arms and Hands with Diagonal Lower Pockets, Pen, Sweater and Orange Stripes Pattern | Evert-Jan Boer [ejboer] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/77.dat` | ~Technic Flex-System Hose Segment | William Howard [WilliamH] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/80547.dat` | Baseplate 32 x 32 Road 7-Stud Straight with Road Pattern | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/84954.dat` | Windscreen 3 x 4 x 3 | Joerg Sommerer [Brickaneer] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
@@ -1633,6 +1639,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/973p9x.dat` | Minifig Torso with Yellow Neck and Patch Pockets Pattern | Evert-Jan Boer [ejboer] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/973p9y.dat` | Minifig Torso with Dark Bluish Grey Suit Lines and Tie Pattern | Evert-Jan Boer [ejboer] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/973pbj.dat` | Minifig Torso with Female Jacket with 2 Pockets, Buttons, Gold Necklace Pattern | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/973puh.dat` | Minifig Torso with Diagonal Lower Pockets, Pen, Sweater and Orange Stripes Pattern | Evert-Jan Boer [ejboer] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/98100.dat` | Cone 2 x 2 Truncated | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/98138.dat` | Tile 1 x 1 Round with Groove | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/98138p0a.dat` | Tile 1 x 1 Round with Frosted Cookie Pattern | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1843,6 +1850,8 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/s/3817bs01.dat` | ~Minifig Leg Left without Front Surfaces (Obsolete) | Nils Schmidt [BlackBrick89] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/3817bs02.dat` | ~Minifig Leg Left without Front and Side Surfaces (Obsolete) | Nils Schmidt [BlackBrick89] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/3817bs03.dat` | ~Minifig Leg Left Rounded Front (Obsolete) | Nils Schmidt [BlackBrick89] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/3817cs01.dat` | ~Minifig Leg Left without Front Surfaces | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/3817cs02.dat` | ~Minifig Leg Left without Front and Side Surfaces | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/3817s01.dat` | ~Minifig Leg Left without Front Surfaces (Obsolete) | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/3818s01.dat` | ~Minifig Arm Right Inner Half | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/3818s02.dat` | ~Minifig Arm Right Outer Surface | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -2238,6 +2247,7 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/my-sunken-yard.mpd` | `my-sunken-yard.mpd` | lug-layout test | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-sunken-yard.mpd` | `base.ldr` | lug-layout test | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-sunken-yard.mpd` | `hut.ldr` | lug-layout test | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-trans-stack.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-turned-yard.mpd` | `my-turned-yard.mpd` | Screening worker 2 | (no !LICENSE line) |  |
 | `packages/import/test-data/my-turned-yard.mpd` | `base.ldr` |  | (no !LICENSE line) |  |
 | `packages/import/test-data/my-turned-yard.mpd` | `shed.ldr` |  | (no !LICENSE line) |  |

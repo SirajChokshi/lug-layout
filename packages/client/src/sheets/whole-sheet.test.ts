@@ -121,6 +121,7 @@ const SHEET: PlanSheet = {
       flagged: true,
     },
   ],
+  notes: [],
   partsList: { placements: 2, parts: 14, lines: 3, uncounted: 1 },
   verdict: {
     buildable: false,

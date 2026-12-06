@@ -204,7 +204,7 @@
   box-sizing: border-box;
   padding: 0 28px 0 24px;
   font: inherit;
-  border: 1px solid var(--border-control);
+  border: 1px solid var(--border-field);
   border-radius: var(--radius-sm);
   background: var(--surface-sunken);
   color: var(--text-primary);
@@ -592,7 +592,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: var(--control-height-sm);
+  min-height: var(--control-min-size);
   padding: 0 var(--space-3);
   font: inherit;
   font-size: var(--text-small);
@@ -690,6 +690,59 @@
 }
 
 .palette-pieces .catalog-item[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.palette-track-group {
+  margin-top: var(--space-4);
+}
+
+.palette-track-group .palette-shelf-title {
+  padding: 0;
+}
+
+.palette .palette-blueprints {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+}
+
+.palette-blueprints li {
+  position: relative;
+}
+
+.palette-blueprints .catalog-item {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: var(--space-3);
+  align-items: center;
+  height: 100%;
+  box-sizing: border-box;
+  padding: var(--space-2) calc(var(--space-6) + var(--space-5)) var(--space-2) var(--space-2);
+  border-color: var(--border-control);
+  font-size: var(--text-small);
+}
+
+.palette-blueprints .palette-thumb {
+  grid-row: span 2;
+  background: var(--surface-panel-solid);
+}
+
+.palette-blueprints .palette-star {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+}
+
+.palette-blueprints .catalog-item:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-sunken);
+}
+
+.palette-blueprints .catalog-item[aria-pressed="true"] {
   border-color: var(--accent);
   background: var(--accent-soft);
 }

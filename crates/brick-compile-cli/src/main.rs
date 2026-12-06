@@ -7,14 +7,10 @@ use brick_compile::bake::{BakeError, FarVoxels, LatticeShape, ModelBaker};
 use brick_compile::compile::{
     modified_note, required_stud_roundness, stud_primitives_from_table, RollingMode, MODIFIED_NOTE,
 };
-use brick_compile::cover::{CoverShard, ModelCover};
 use brick_compile::glb::{self, UintArray};
 use brick_compile::glyph::Glyph;
 use brick_compile::inline::compare_inline_part;
-use brick_compile::lattice::lattice_receptors;
-use brick_compile::lattice::ModelLattice;
 use brick_compile::vehicle::{GuideKind, PartFace, Vehicle};
-use brick_compile::voxel::{greedy_mesh, CELL_LDU, CELL_MARGIN_LDU, VOXEL_NOTE};
 use brick_compile::{compile_part, CompileOptions, CompiledPart};
 use brick_compile_cli::errata::{apply_omr_errata, OmrErratum, PinnedModel};
 use brick_compile_cli::ldconfig::ldconfig_colors_json;
@@ -38,6 +34,10 @@ use brick_ldraw::model::{
     bake_model_with, submodel_index, AuthoredColumns, BakeOptions, ModelInstance, RationalText,
 };
 use brick_ldraw::{Library, Lod};
+use brick_solid::cover::{CoverShard, ModelCover};
+use brick_solid::lattice::lattice_receptors;
+use brick_solid::lattice::ModelLattice;
+use brick_solid::voxel::{greedy_mesh, CELL_LDU, CELL_MARGIN_LDU, VOXEL_NOTE};
 use serde_json::{json, Value};
 
 const DISCLAIMER: &str =

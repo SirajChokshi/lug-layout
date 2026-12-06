@@ -181,7 +181,16 @@ function hintScene(
     held: Partial<EditorSnapshot> = {},
     waiting: string | null = null,
   ) => rerender(view(placement, held, waiting));
-  return { shown, show, spoken, chipLines };
+  const verdict = () => {
+    const line = chip()?.hidden === false ? chip()?.querySelector(".placement-chip-verdict") : null;
+    if (!line) return null;
+    return {
+      word: line.textContent,
+      accepted: line.getAttribute("data-accepted"),
+      marked: line.querySelector("svg path") !== null,
+    };
+  };
+  return { shown, show, spoken, chipLines, verdict };
 }
 
 function wait(ms: number): void {
@@ -227,7 +236,7 @@ it("says nothing while an assist search is unsettled, shows the searching cue on
       tone: "warn",
       detail:
         "Magnetic · 0° · custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
-      chip: "custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
+      chip: "Refusedcustom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
       busy: "false",
       said: "",
     },
@@ -236,10 +245,25 @@ it("says nothing while an assist search is unsettled, shows the searching cue on
       tone: "warn",
       detail:
         "Magnetic · 0° · custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
-      chip: "custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
+      chip: "Refusedcustom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
       busy: "false",
       said: "Magnetic, 0°. Refused: custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
     },
+  });
+});
+
+it("names the verdict beside the pointer in a word with a tick or a cross, not by colour alone, and names none while it's still looking", () => {
+  const { show, verdict } = hintScene({ accepted: true, hit: null, settled: true });
+  const fits = verdict();
+  show({ settled: true });
+  const refused = verdict();
+  show({ settled: false });
+  const looking = verdict();
+
+  expect({ fits, refused, looking }).toEqual({
+    fits: { word: "Fits", accepted: "true", marked: true },
+    refused: { word: "Refused", accepted: "false", marked: true },
+    looking: null,
   });
 });
 
