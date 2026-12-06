@@ -3,17 +3,21 @@
     "wasm32-unknown-unknown": {
       "exports": [
         {"kind":"func","name":"brr_call","params":[],"results":["i32"]},
+        {"kind":"func","name":"brr_panic_length","params":[],"results":["i32"]},
+        {"kind":"func","name":"brr_panic_message","params":[],"results":["i32"]},
         {"kind":"func","name":"brr_protocol","params":[],"results":["i32"]},
         {"kind":"func","name":"brr_request","params":["i32"],"results":["i32"]},
         {"kind":"func","name":"brr_response","params":[],"results":["i32"]},
         {"kind":"memory","name":"memory"}
       ],
-      "imports": []
+      "imports": [{"kind":"func","module":"brr","name":"now","params":[],"results":["f64"]}]
     },
     "wasm32-wasip1": {
       "exports": [
         {"kind":"func","name":"_initialize","params":[],"results":[]},
         {"kind":"func","name":"brr_call","params":[],"results":["i32"]},
+        {"kind":"func","name":"brr_panic_length","params":[],"results":["i32"]},
+        {"kind":"func","name":"brr_panic_message","params":[],"results":["i32"]},
         {"kind":"func","name":"brr_protocol","params":[],"results":["i32"]},
         {"kind":"func","name":"brr_request","params":["i32"],"results":["i32"]},
         {"kind":"func","name":"brr_response","params":[],"results":["i32"]},
@@ -65,5 +69,5 @@
       ]
     }
   },
-  "protocol": 1
+  "protocol": 2
 }
