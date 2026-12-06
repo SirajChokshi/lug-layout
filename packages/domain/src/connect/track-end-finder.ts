@@ -15,6 +15,7 @@ import { SOURCE_SHADOW, STATUS_VERIFIED } from "./connector-table.ts";
 import { IntKeyMap, MISSING } from "./int-key-map.ts";
 import { QUARTER_TURNS, checkPose } from "./lattice-frame.ts";
 import type { PartNamingFinder } from "./mate-finder.ts";
+import { MODEL_CACHE_CONNECTORS, MODEL_CACHE_MODELS, ModelCache } from "./model-cache.ts";
 import type { ProposalProgress } from "./proposal-progress.ts";
 import { NO_SHAPE, type MateReport } from "./mate-report.ts";
 import { NO_INSTANCE, type ModelConnectors } from "./model-connectors.ts";
@@ -34,6 +35,13 @@ const SIN16 = Float64Array.from({ length: COEFFICIENTS }, (_, k) => Math.sin(k *
 
 function headingOfTurn(rot: number): number {
   return normalizeHeading16(-rot * STEPS_PER_TURN);
+}
+
+interface TurnedTrackEnds {
+  readonly position: Int32Array<ArrayBuffer>;
+  readonly heading: Uint8Array<ArrayBuffer>;
+  readonly studsX: Float64Array<ArrayBuffer>;
+  readonly studsZ: Float64Array<ArrayBuffer>;
 }
 
 export class TrackEndFinder implements PartNamingFinder {
@@ -58,6 +66,12 @@ export class TrackEndFinder implements PartNamingFinder {
   private turnedModel: ModelConnectors | null = null;
   private turnedPosition = new Int32Array(0);
   private turnedHeading = new Uint8Array(0);
+  private turnedStudsX = new Float64Array(0);
+  private turnedStudsZ = new Float64Array(0);
+  private readonly turnedEnds = new ModelCache<TurnedTrackEnds>(
+    MODEL_CACHE_CONNECTORS,
+    MODEL_CACHE_MODELS,
+  );
 
   insert(model: ModelConnectors, pose: LatticePose, owner: number): void {
     checkPose(pose);
@@ -99,7 +113,9 @@ export class TrackEndFinder implements PartNamingFinder {
 
   placedChanged(): void {}
 
-  pinModels(): void {}
+  pinModels(models: ReadonlySet<ModelConnectors>): void {
+    this.turnedEnds.pin(models);
+  }
 
   reach(): number {
     return 0;
@@ -125,8 +141,8 @@ export class TrackEndFinder implements PartNamingFinder {
       for (let e = 0; e < model.trackEndCount; e++) {
         const at = (rot * model.trackEndCount + e) * COEFFICIENTS;
         const facing = (this.turnedHeading[rot * model.trackEndCount + e] ?? 0) + HALF_TURN_16;
-        const x = this.studsX(this.turnedPosition, at) + window.x / STUD_LDU;
-        const z = this.studsZ(this.turnedPosition, at) + window.z / STUD_LDU;
+        const x = (this.turnedStudsX[rot * model.trackEndCount + e] ?? 0) + window.x / STUD_LDU;
+        const z = (this.turnedStudsZ[rot * model.trackEndCount + e] ?? 0) + window.z / STUD_LDU;
         for (let slot = 0; slot < this.slots; slot++) {
           if (this.slotCount[slot] === 0) continue;
           if (this.slotHeading[slot] !== facing % ZETA16_ORDER) continue;
@@ -314,13 +330,34 @@ export class TrackEndFinder implements PartNamingFinder {
 
   private turn(model: ModelConnectors): void {
     if (this.turnedModel === model) return;
-    const ends = model.trackEndCount;
-    if (ends === 0) {
+    if (model.trackEndCount === 0) {
       this.turnedModel = model;
       return;
     }
+    const cached = this.turnedEnds.get(model);
+    if (cached === undefined) {
+      this.turnEnds(model);
+      this.turnedEnds.set(model, {
+        position: this.turnedPosition,
+        heading: this.turnedHeading,
+        studsX: this.turnedStudsX,
+        studsZ: this.turnedStudsZ,
+      });
+    } else {
+      this.turnedPosition = cached.position;
+      this.turnedHeading = cached.heading;
+      this.turnedStudsX = cached.studsX;
+      this.turnedStudsZ = cached.studsZ;
+    }
+    this.turnedModel = model;
+  }
+
+  private turnEnds(model: ModelConnectors): void {
+    const ends = model.trackEndCount;
     this.turnedPosition = new Int32Array(QUARTER_TURNS * ends * COEFFICIENTS);
     this.turnedHeading = new Uint8Array(QUARTER_TURNS * ends);
+    this.turnedStudsX = new Float64Array(QUARTER_TURNS * ends);
+    this.turnedStudsZ = new Float64Array(QUARTER_TURNS * ends);
     for (let rot = 0; rot < QUARTER_TURNS; rot++) {
       const frame = pose16(ZETA16_ZERO, headingOfTurn(rot));
       for (let e = 0; e < ends; e++) {
@@ -335,9 +372,10 @@ export class TrackEndFinder implements PartNamingFinder {
           this.turnedPosition[at + k] = Number(turned.position[k] ?? 0n);
         }
         this.turnedHeading[rot * ends + e] = turned.heading;
+        this.turnedStudsX[rot * ends + e] = this.studsX(this.turnedPosition, at);
+        this.turnedStudsZ[rot * ends + e] = this.studsZ(this.turnedPosition, at);
       }
     }
-    this.turnedModel = model;
   }
 
   private growSlots(): void {
