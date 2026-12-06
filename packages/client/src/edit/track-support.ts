@@ -360,6 +360,33 @@ export class TrackSupport {
     }
     return false;
   }
+
+  antiStudCount(catalogIndex: number): number {
+    return (this.undersides.get(catalogIndex)?.origins.length ?? 0) / 2;
+  }
+
+  antiStudsOverBareGround(
+    catalogIndex: number,
+    frame: TrackPartFrame,
+    placement: Pose16,
+    seats: StudSeats,
+    studlessTops: TrackClearance,
+  ): number {
+    const origins = this.undersides.get(catalogIndex)?.origins;
+    if (!origins) return 0;
+    const part = framedPartPose(frame, placement, WORLD_TRACK_FRAME);
+    let bare = 0;
+    for (let i = 0; i < origins.length; i += 2) {
+      const ox = origins[i] ?? 0;
+      const oz = origins[i + 1] ?? 0;
+      const x = part.x + part.cos * ox - part.sin * oz;
+      const z = part.z + part.sin * ox + part.cos * oz;
+      if (overBareGround(x / SIXTEENTHS_PER_LDU, z / SIXTEENTHS_PER_LDU, seats, studlessTops)) {
+        bare++;
+      }
+    }
+    return bare;
+  }
 }
 
 function studCell(sixteenths: number): number {
