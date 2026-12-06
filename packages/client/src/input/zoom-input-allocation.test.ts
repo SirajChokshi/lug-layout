@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 import { EditorCamera, type WheelInput } from "../camera/editor-camera.ts";
 import type { CameraTarget } from "../camera/view-camera.ts";
 import { mainThreadModules } from "../client.module.ts";
-import { EDITOR, HOTBAR, PLAN_SERVICE, SHOWCASE, TRAIN_PLAY } from "../tokens.ts";
+import { EDITOR, HOTBAR, OUTCOMES, PLAN_SERVICE, SHOWCASE, TRAIN_PLAY } from "../tokens.ts";
 import { InputController } from "./input-controller.ts";
 
 const WIDTH_PX = 1280;
@@ -136,6 +136,7 @@ function zoomRig() {
     container.get(TRAIN_PLAY),
     container.get(HOTBAR),
     container.get(SHOWCASE),
+    container.get(OUTCOMES),
   );
   return { camera, input, editor: container.get(EDITOR) };
 }
