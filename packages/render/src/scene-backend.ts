@@ -180,6 +180,15 @@ export interface GhostGlyphs {
 export const SIDE_MARK_PIN = 0;
 export const SIDE_MARK_HOLE = 1;
 
+export interface GhostStreetSide {
+  readonly x: number;
+  readonly yLdu: number;
+  readonly z: number;
+  readonly outwardX: number;
+  readonly outwardZ: number;
+  readonly halfLength: number;
+}
+
 export interface GhostSideMarks {
   readonly count: number;
   readonly x: Float64Array;
@@ -187,6 +196,7 @@ export interface GhostSideMarks {
   readonly outwardX: Int8Array;
   readonly outwardZ: Int8Array;
   readonly kind: Uint8Array;
+  readonly streets: ReadonlyArray<GhostStreetSide>;
 }
 
 export interface GhostVerdict {

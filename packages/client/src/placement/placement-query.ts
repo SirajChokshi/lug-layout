@@ -99,7 +99,7 @@ export type QueryPhase = "idle" | "held" | "held-due" | "turn-next" | "turn";
 export type QuerySlice = "pointer" | "frame" | "between" | "commit";
 export type QueryFrameOutcome = "quiet" | "published" | "restart";
 type HeldStage = "provisional" | "held" | "final";
-type TurnMates = Pick<PlacementHover, "turnMates" | "turnJoints">;
+type TurnMates = Pick<PlacementHover, "turnMates" | "turnJoints" | "turnRot">;
 
 const SLICE_MS = 6;
 const FRAME_BUDGET_MS = 14;
@@ -109,7 +109,7 @@ const NEXT_TURN = 1;
 const EVERY_TURN = 4;
 const NO_MATES: ReadonlyArray<HoverMateCount> = [];
 const NO_LIFTS: ReadonlyArray<PlacedModelView> = [];
-const NO_TURN_MATES: TurnMates = { turnMates: NO_MATES, turnJoints: 0 };
+const NO_TURN_MATES: TurnMates = { turnMates: NO_MATES, turnJoints: 0, turnRot: 0 };
 const NOTHING_WITHHELD: ReadonlySet<number> = new Set();
 
 function withheldOf(subject: PlacementSubject): ReadonlySet<number> {
@@ -448,7 +448,11 @@ export class PlacementQuery<Group> {
       { x: turned.x, z: turned.z, yPlates: turned.yPlates, rot: turned.rot },
       this.mates,
     );
-    return { turnMates: this.host.mateCounts(this.mates), turnJoints: this.mates.jointCount };
+    return {
+      turnMates: this.host.mateCounts(this.mates),
+      turnJoints: this.mates.jointCount,
+      turnRot: turned.rot,
+    };
   }
 
   private publish(subject: PlacementSubject, stage: HeldStage): void {

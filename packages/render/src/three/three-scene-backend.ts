@@ -70,6 +70,7 @@ import {
   type GeometrySet,
   type GhostGlyphs,
   type GhostSideMarks,
+  type GhostStreetSide,
   type GhostTone,
   type GhostVerdict,
   type FrameStats,
@@ -150,6 +151,7 @@ import {
   STAGE_EXTENT_RENDER_ORDER,
 } from "./render-orders.ts";
 import { KeyOrderedChildren, opaqueSort, transparentSort } from "./tie-order.ts";
+import { streetArrowMaterial, streetArrowMesh } from "./ghost-street-arrows.ts";
 import { TRACK_END_ARROW_LENGTH_LDU, TrackEndArrows } from "./track-end-arrows.ts";
 import { EdgeMarkers } from "./edge-markers.ts";
 import { BoxStrokes, type StrokeStyle } from "./box-strokes.ts";
@@ -1019,6 +1021,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private neededMeshListener: NeededMeshListener | null = null;
   private readonly rebuildKeys: number[] = [];
   private ghostModel: ChunkInstances | null = null;
+  private ghostStreets: Mesh | null = null;
+  private readonly ghostStreetMaterial = streetArrowMaterial();
   private readonly ghostPose = new Float64Array(4);
   private ghostPosed = false;
   private forcedTier: number | null = null;
@@ -1657,6 +1661,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (model === this.ghostModel) return;
     this.ghostModel = model;
     this.changed = true;
+    this.holdStreets(model && !glyphs ? (sides?.streets ?? null) : null);
     this.showStageExtent();
     if (model && glyphs) this.plan.holdGlyphs(model, glyphs);
     else if (model) this.plan.hold(planSprite ?? null, sides ?? null);
@@ -1670,6 +1675,15 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.ghostMarks = new Uint8Array(grownCapacity(this.ghostMarks.length, needed));
     }
     return this.ghostMarks;
+  }
+
+  private holdStreets(streets: ReadonlyArray<GhostStreetSide> | null): void {
+    const shown = this.ghostStreets;
+    if (shown) {
+      shown.removeFromParent();
+      shown.geometry.dispose();
+    }
+    this.ghostStreets = streets ? streetArrowMesh(streets, this.ghostStreetMaterial) : null;
   }
 
   private showGhost(page: InstancePage | null): void {
@@ -1697,6 +1711,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     writeNearEdgeIds(ghost, ghostMeshes, GHOST_EDGE_SLOT);
     this.ghostBodyShown = true;
     this.outlineGhost(ghost, page);
+    if (this.ghostStreets) ghost.add(this.ghostStreets);
     this.ghost = ghost;
     this.ghostGroup.add(ghost);
     if (samePage && held) {

@@ -144,6 +144,7 @@ export class ViewCamera {
   private readonly sentView = new Float64Array(VIEW_FLOATS).fill(Number.NaN);
   private readonly footprintNdc = new Float64Array(FOOTPRINT_FLOATS);
   private readonly ndc = new Float64Array(2);
+  private readonly direction = new Float64Array(2);
   private readonly zoom = new Float64Array(ZOOM_FLOATS);
 
   constructor(fovYDegrees: number) {
@@ -255,9 +256,15 @@ export class ViewCamera {
   }
 
   groundDirection(rightPx: number, downPx: number): GroundDirection {
+    this.groundDirectionInto(rightPx, downPx, this.direction, 0);
+    return { x: this.direction[0] ?? 0, z: this.direction[1] ?? 0 };
+  }
+
+  groundDirectionInto(rightPx: number, downPx: number, out: Float64Array, at: number): void {
     const sinYaw = Math.sin(this.pose.yaw);
     const cosYaw = Math.cos(this.pose.yaw);
-    return { x: sinYaw * rightPx + cosYaw * downPx, z: -cosYaw * rightPx + sinYaw * downPx };
+    out[at] = sinYaw * rightPx + cosYaw * downPx;
+    out[at + 1] = -cosYaw * rightPx + sinYaw * downPx;
   }
 
   zoomAt(ndcX: number, ndcY: number, logScale: number): void {
