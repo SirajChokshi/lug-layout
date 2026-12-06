@@ -1137,7 +1137,7 @@ describe("print sheet sets", () => {
     const reloadedSets = reloaded.container.get(SHEET_SETS);
 
     expect({ names, kept, reopened: reloaded.session.view().world?.id }).toEqual({
-      names: ["Main plan", "Table plan", "Yard sheet"],
+      names: ["Main plan", "Table setup sheets", "Table plan", "Yard sheet"],
       kept: { save: "saved", unsavedEdits: false },
       reopened: id,
     });
@@ -1170,7 +1170,7 @@ describe("print sheet sets", () => {
     const reloadedSets = reloaded.container.get(SHEET_SETS);
 
     expect({ names, saved, placements: reloaded.edited.placements }).toEqual({
-      names: ["Main plan", "Table plan", "Yard sheet"],
+      names: ["Main plan", "Table setup sheets", "Table plan", "Yard sheet"],
       saved: "saved",
       placements: 2,
     });
