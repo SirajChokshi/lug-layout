@@ -7,10 +7,12 @@ import {
   EDITOR_CAMERA,
   EVENT_DETAILS,
   HOTBAR,
+  INPUT_CONTROLLER,
+  LAYER_SERVICE,
   NOTICES,
   OUTCOMES,
   IMPORT_SCENE,
-  LAYER_SERVICE,
+  CONTRIBUTOR_ROSTER,
   LAYOUT_SIZE,
   mainThreadModules,
   MODEL_SCENE,
@@ -167,6 +169,7 @@ function root(): ReactNode {
         annotations={container.get(ANNOTATION_SERVICE)}
         notes={container.get(NOTE_EDIT_SESSION)}
         layers={container.get(LAYER_SERVICE)}
+        roster={container.get(CONTRIBUTOR_ROSTER)}
         sheets={container.get(PLAN_SHEET_SERVICE)}
         sheetSets={container.get(SHEET_SETS)}
         events={container.get(EVENT_DETAILS)}
@@ -178,6 +181,7 @@ function root(): ReactNode {
         palette={container.get(PALETTE)}
         panels={container.get(PANEL_LAYOUT)}
         hotbar={container.get(HOTBAR)}
+        input={container.get(INPUT_CONTROLLER)}
         notices={container.get(NOTICES)}
         outcomes={container.get(OUTCOMES)}
         runningGear={container.get(RUNNING_GEAR)}

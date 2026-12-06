@@ -4,12 +4,14 @@ import { renderCompilerWireAttribution } from "./compiler-wire-attribution.ts";
 import { renderTestDataAttribution, type ConnectivityLock } from "./fetch-ldraw.ts";
 import { renderHandEditedWorldsAttribution } from "./hand-edited-worlds-attribution.ts";
 
-export const PINNED_USER_FILES = join("packages", "test-fixtures", "user-files");
+export const MILS_FIXTURES = join("packages", "test-fixtures", "mils");
+export const USER_FILES = join("packages", "test-fixtures", "user-files");
 const TEST_DATA_DIRECTORIES = [
   join("packages", "import", "test-data"),
   join("packages", "test-fixtures", "ldconfig"),
-  join("packages", "test-fixtures", "mils"),
-  PINNED_USER_FILES,
+  MILS_FIXTURES,
+  USER_FILES,
+  join("packages", "test-fixtures", "user-models"),
 ];
 
 export async function renderCommittedFixtureAttribution(

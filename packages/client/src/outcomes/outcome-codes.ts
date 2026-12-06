@@ -23,11 +23,14 @@ export const CHANGE = {
   layerEdited: "lug:layer-edited",
   grouped: "lug:grouped",
   ungrouped: "lug:ungrouped",
+  labelled: "lug:labelled",
   copied: "lug:copied",
   held: "lug:held",
   opened: "lug:opened",
   saved: "lug:saved",
 } as const;
+
+export type ChangeCode = (typeof CHANGE)[keyof typeof CHANGE];
 
 export const REASON = {
   explained: "lug:explained",
@@ -88,6 +91,7 @@ export const REASON = {
   alreadyThere: "lug:already-there",
   partsMoved: "lug:parts-moved",
   otherTabLetGo: "lug:other-tab-let-go",
+  copyCleared: "lug:copy-cleared",
   partsUnloaded: "lug:parts-unloaded",
 } as const;
 

@@ -90,6 +90,8 @@ const PHRASES: Readonly<Record<ReasonCode, Phrase>> = {
   [REASON.holdingPiece]: "put the held piece down first: press Esc",
   [REASON.alreadyThere]: "the same part is already there",
   [REASON.otherTabLetGo]: "the other tab let it go, so this tab can edit it now",
+  [REASON.copyCleared]: ({ detail }) =>
+    detail ?? "this browser cleared the world's saved copy, so it's saved again from this tab",
   [REASON.partsMoved]: ({ detail }) =>
     detail ?? "some of its parts have moved in the LDraw library",
   [REASON.partsUnloaded]: ({ detail }) =>

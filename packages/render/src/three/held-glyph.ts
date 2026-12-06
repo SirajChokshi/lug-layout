@@ -28,6 +28,7 @@ import {
 } from "three/tsl";
 import type { PlanSprite } from "../plan-scene.ts";
 import {
+  GHOST_PART_LIFTED,
   GHOST_PART_PLAIN,
   GHOST_PART_REFUSED,
   GHOST_PART_WARNED,
@@ -57,6 +58,7 @@ const INK_SRGB = 0x1e1e1e;
 const REFUSED_SRGB = 0xc42b2b;
 const WARNED_WASH_SRGB = 0xf0b400;
 const WARNED_INK_SRGB = 0x9a5b00;
+const LIFTED_SRGB = 0x901f76;
 const INK_HALF_WIDTH_PX = 1;
 const HALO_HALF_WIDTH_PX = 2.5;
 const SIDE_SRGB = 0x1d63c9;
@@ -86,6 +88,7 @@ const VEC4 = 4;
 const HELD_GLYPH_OPACITY = 0.85;
 const REFUSED_GLYPH_TINT = 0.45;
 const WARNED_GLYPH_TINT = 0.6;
+const LIFTED_GLYPH_TINT = 0.55;
 const ALPHA_FLOOR = 1 / 255;
 const QUARTER_TURN = Math.PI / 2;
 const QUAD_INDEX = [0, 1, 2, 0, 2, 3];
@@ -113,31 +116,34 @@ const TONE_INK: Readonly<Record<GhostTone, Color>> = {
   refused: new Color(REFUSED_SRGB),
 };
 
-function markColors(
-  plainAmount: number,
-  refusedSrgb: number,
-  refusedAmount: number,
-  warnedSrgb: number,
-  warnedAmount: number,
-): Float32Array {
-  const out = new Float32Array((GHOST_PART_WARNED + 1) * VEC4);
+interface MarkColor {
+  readonly mark: number;
+  readonly srgb: number;
+  readonly amount: number;
+}
+
+function markColors(colors: ReadonlyArray<MarkColor>): Float32Array {
+  const out = new Float32Array((GHOST_PART_LIFTED + 1) * VEC4);
   const color = new Color();
-  out[GHOST_PART_PLAIN * VEC4 + 3] = plainAmount;
-  color.setHex(refusedSrgb).toArray(out, GHOST_PART_REFUSED * VEC4);
-  out[GHOST_PART_REFUSED * VEC4 + 3] = refusedAmount;
-  color.setHex(warnedSrgb).toArray(out, GHOST_PART_WARNED * VEC4);
-  out[GHOST_PART_WARNED * VEC4 + 3] = warnedAmount;
+  for (const { mark, srgb, amount } of colors) {
+    color.setHex(srgb).toArray(out, mark * VEC4);
+    out[mark * VEC4 + 3] = amount;
+  }
   return out;
 }
 
-const MARK_TINTS = markColors(
-  0,
-  REFUSED_SRGB,
-  REFUSED_GLYPH_TINT,
-  WARNED_WASH_SRGB,
-  WARNED_GLYPH_TINT,
-);
-const MARK_INKS = markColors(1, REFUSED_SRGB, 0, WARNED_INK_SRGB, 0);
+const MARK_TINTS = markColors([
+  { mark: GHOST_PART_PLAIN, srgb: 0, amount: 0 },
+  { mark: GHOST_PART_REFUSED, srgb: REFUSED_SRGB, amount: REFUSED_GLYPH_TINT },
+  { mark: GHOST_PART_WARNED, srgb: WARNED_WASH_SRGB, amount: WARNED_GLYPH_TINT },
+  { mark: GHOST_PART_LIFTED, srgb: LIFTED_SRGB, amount: LIFTED_GLYPH_TINT },
+]);
+const MARK_INKS = markColors([
+  { mark: GHOST_PART_PLAIN, srgb: 0, amount: 1 },
+  { mark: GHOST_PART_REFUSED, srgb: REFUSED_SRGB, amount: 0 },
+  { mark: GHOST_PART_WARNED, srgb: WARNED_INK_SRGB, amount: 0 },
+  { mark: GHOST_PART_LIFTED, srgb: LIFTED_SRGB, amount: 0 },
+]);
 
 export interface HeldMembers {
   readonly count: number;

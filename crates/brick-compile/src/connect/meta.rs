@@ -1,12 +1,11 @@
 use std::collections::BTreeMap;
 
-use crate::pieces::NO_PIECE;
-use brick_math::affine::{Affine, Vec3};
-
-use super::{
+use brick_connect::NO_PIECE;
+use brick_connect::{
     Bounding, Caps, Connector, Gender, GenericMatch, Grid, Scaling, Section, SectionShape, Shape,
     Source, Status,
 };
+use brick_math::affine::{Affine, Vec3};
 
 const META_PREFIX: &str = "!LDCAD";
 const IDENTITY_ROTATION: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
