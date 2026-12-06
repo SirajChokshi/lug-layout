@@ -19,7 +19,7 @@ import {
 } from "@brr/import";
 import type { BundleLod } from "@brr/schema/bundle";
 import { readdir, readFile } from "node:fs/promises";
-import { afterEach, expect, TestRunner } from "vitest";
+import { expect, TestRunner } from "vitest";
 import {
   archiveLibrary,
   missingTestLibrary,
@@ -63,7 +63,7 @@ function leakedImports(test: unknown): Map<OutsidePartFailure, string[]> {
   return leaked;
 }
 
-afterEach(() => {
+export function checkOutsidePartDeclarations(): void {
   const leaked = leakedImports(TestRunner.getCurrentTest());
   for (const [record, issues] of leaked) record(issues, LEAKED_IMPORT_HELP);
   const declarations = runningTestDeclarations;
@@ -72,7 +72,7 @@ afterEach(() => {
   for (const [record, issues] of unusedDeclarations(declarations)) {
     record(issues, UNUSED_DECLARATION_HELP);
   }
-});
+}
 
 function keptInItsTest<T>(
   running: Promise<T>,
@@ -294,19 +294,24 @@ interface TestDeclarations {
 
 let runningTestDeclarations: TestDeclarations | null = null;
 
+function freshDeclarations(test: unknown): TestDeclarations {
+  return {
+    test,
+    declared: [],
+    used: new Set(),
+    bundled: new Set(),
+    imported: new Map(),
+    failed: new Set(),
+  };
+}
+
+const RUNS_UNDER_VITEST = process.env["VITEST"] === "true";
+const outsideVitest = freshDeclarations(null);
+
 function testDeclarations(): TestDeclarations | null {
   const test = TestRunner.getCurrentTest();
-  if (test === undefined) return null;
-  if (runningTestDeclarations?.test !== test) {
-    runningTestDeclarations = {
-      test,
-      declared: [],
-      used: new Set(),
-      bundled: new Set(),
-      imported: new Map(),
-      failed: new Set(),
-    };
-  }
+  if (test === undefined) return RUNS_UNDER_VITEST ? null : outsideVitest;
+  if (runningTestDeclarations?.test !== test) runningTestDeclarations = freshDeclarations(test);
   return runningTestDeclarations;
 }
 

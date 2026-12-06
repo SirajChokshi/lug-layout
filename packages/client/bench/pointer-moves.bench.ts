@@ -21,6 +21,7 @@ import { mainThreadModules } from "../src/client.module.ts";
 import type { IEditor } from "../src/edit/editor.ts";
 import type { IStarterFiles } from "../src/starters/starter-files.ts";
 import { starterImporter } from "../src/import/in-thread-importer.test-support.ts";
+import { declareStarterOutsideParts } from "../src/starters/starter-outside-parts.test-support.ts";
 import {
   EDITOR,
   MODEL_IMPORTER,
@@ -289,7 +290,10 @@ async function openStarter(id: string): Promise<void> {
   if (!(await starters.open(id))) throw new Error(`the ${id} starter did not open`);
 }
 
-if (fixture) await openStarter(FIXTURE_STARTER);
+if (fixture) {
+  await declareStarterOutsideParts(FIXTURE_STARTER);
+  await openStarter(FIXTURE_STARTER);
+}
 
 function aimAt(x: number, z: number): void {
   backend.aim(x, z);

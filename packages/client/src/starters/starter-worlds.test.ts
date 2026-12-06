@@ -68,6 +68,12 @@ import {
 import { EDITOR, MODEL_IMPORTER, STARTER_FILES, STARTER_WORLDS } from "../tokens.ts";
 import type { IStarterFiles } from "./starter-files.ts";
 import {
+  declareStarterImports,
+  declareStarterOutsideParts,
+  recordedOutsideParts,
+  STARTER_OUTSIDE_PARTS,
+} from "./starter-outside-parts.test-support.ts";
+import {
   importedInstances,
   sourceInstances,
   type SourceInstance,
@@ -79,8 +85,6 @@ const TRACK_ITEM_ID = trackToolId(TRACK_SYSTEM);
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const shippedStartersRoot = new URL("../../../../apps/web/starters/", import.meta.url);
-const STARTER_OUTSIDE_PARTS = "tools/asset-pipeline/starter-outside-parts.json";
-const starterOutsidePartsFile = new URL(`../../../../${STARTER_OUTSIDE_PARTS}`, import.meta.url);
 const NO_LOOK: LookSettings = {
   plastic: false,
   gtao: false,
@@ -767,39 +771,9 @@ interface RigidBodySource {
   readonly orientations: ReadonlyArray<Orientation>;
 }
 
-interface StarterImportParts {
-  readonly file: string;
-  readonly parts: ReadonlyArray<string>;
-}
-
-async function recordedOutsideParts(world: string): Promise<ReadonlyArray<StarterImportParts>> {
-  const record: unknown = JSON.parse(await readFile(starterOutsidePartsFile, "utf8"));
-  if (typeof record !== "object" || record === null) {
-    throw new Error(`${STARTER_OUTSIDE_PARTS} records no starter imports`);
-  }
-  return Object.entries(record).flatMap(([path, parts]: [string, unknown]) => {
-    if (!path.startsWith(`${world}/`)) return [];
-    const named = Array.isArray(parts) ? parts.filter((part) => typeof part === "string") : [];
-    if (!Array.isArray(parts) || named.length !== parts.length) {
-      throw new Error(
-        `${STARTER_OUTSIDE_PARTS} names ${path}'s outside parts as anything but text`,
-      );
-    }
-    return [{ file: path.slice(path.lastIndexOf("/") + 1), parts: named }];
-  });
-}
-
 function recorded<T>(value: T | undefined, what: string): T {
   if (value === undefined) throw new Error(`${STARTER_OUTSIDE_PARTS} records no ${what}`);
   return value;
-}
-
-function declareStarterImports(imports: ReadonlyArray<StarterImportParts>): void {
-  for (const { file, parts } of imports) declareOutsideParts(file, parts);
-}
-
-async function declareStarterOutsideParts(world: string): Promise<void> {
-  declareStarterImports(await recordedOutsideParts(world));
 }
 
 async function shippedStarterFiles(): Promise<ReadonlyMap<string, Uint8Array>> {
