@@ -1,3 +1,4 @@
+mod lattice;
 mod state;
 mod track;
 
@@ -5,6 +6,7 @@ use std::cell::RefCell;
 
 use brick_layout::LayoutPlugins;
 use brick_layout::Region;
+use lattice::At;
 use state::{lattice_pose, part_key, Aim, State};
 use track::Begin;
 
@@ -266,14 +268,79 @@ pub extern "C" fn brr_layout_propose(
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_lattice_new(provenances: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.lattice_new(provenances))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_hold(lattice: u32, count: usize) -> i32 {
     STATE.with_borrow_mut(|state| state.hold(lattice, count))
 }
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_lattice_drop(handle: u32) {
+    STATE.with_borrow_mut(|state| state.lattice_drop(handle));
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_release() -> i32 {
     STATE.with_borrow_mut(State::release)
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_lattice_classes(
+    handle: u32,
+    classes: usize,
+    pairs: usize,
+    ranges: usize,
+) -> i32 {
+    STATE.with_borrow_mut(|state| state.lattice_classes(handle, classes, pairs, ranges))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_lattice_load(
+    handle: u32,
+    part_low: u32,
+    part_high: u32,
+    count: usize,
+    transient: u32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.lattice_load(handle, part_key(part_low, part_high), count, transient != 0)
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_lattice_unload(handle: u32, part_low: u32, part_high: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.lattice_unload(handle, part_key(part_low, part_high)))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_lattice_pin(handle: u32, count: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.lattice_pin(handle, count as usize))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_lattice_insert(
+    handle: u32,
+    placement: u32,
+    part_low: u32,
+    part_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    turn: u32,
+) -> i32 {
+    let at = At::of(part_key(part_low, part_high), x, z, y_plates, turn);
+    STATE.with_borrow_mut(|state| state.lattice_insert(handle, placement, at))
 }
 
 #[allow(unsafe_code)]
@@ -304,6 +371,65 @@ pub extern "C" fn brr_layout_snap(
         target,
     };
     STATE.with_borrow_mut(|state| state.snap(&aim))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_lattice_remove(handle: u32, placement: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.lattice_remove(handle, placement))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_lattice_clear(handle: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.lattice_clear(handle))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_lattice_count(
+    handle: u32,
+    part_low: u32,
+    part_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    turn: u32,
+) -> i32 {
+    let at = At::of(part_key(part_low, part_high), x, z, y_plates, turn);
+    STATE.with_borrow_mut(|state| state.lattice_count(handle, at))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_lattice_mates(
+    handle: u32,
+    part_low: u32,
+    part_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    turn: u32,
+) -> i32 {
+    let at = At::of(part_key(part_low, part_high), x, z, y_plates, turn);
+    STATE.with_borrow_mut(|state| state.lattice_mates(handle, at))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_lattice_propose(
+    handle: u32,
+    part_low: u32,
+    part_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    turn: u32,
+    turns: u32,
+    plates: i32,
+) -> i32 {
+    let window = At::of(part_key(part_low, part_high), x, z, y_plates, turn);
+    STATE.with_borrow_mut(|state| state.lattice_propose(handle, window, turns, plates))
 }
 
 #[allow(unsafe_code)]

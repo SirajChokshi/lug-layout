@@ -1790,34 +1790,40 @@ function PlanFiles({
       });
   };
   return (
-    <div className="plan-actions" role="group" aria-label="Plan files">
-      {plan && (
+    <>
+      <div className="plan-actions" role="group" aria-label="Plan files">
+        {plan && (
+          <button
+            type="button"
+            data-action="save-plan"
+            disabled={!ready}
+            onClick={() => onSave(plan.id)}
+          >
+            Save plan file
+          </button>
+        )}
         <button
           type="button"
-          data-action="save-plan"
-          disabled={!ready}
-          onClick={() => onSave(plan.id)}
+          data-action="open-plan"
+          disabled={!ready || readOnly}
+          onClick={() => input.current?.click()}
         >
-          Save plan file
+          Open plan file
         </button>
-      )}
-      <button
-        type="button"
-        data-action="open-plan"
-        disabled={!ready || readOnly}
-        onClick={() => input.current?.click()}
-      >
-        Open plan file
-      </button>
-      <input
-        ref={input}
-        className="world-import"
-        type="file"
-        accept=".zip,application/zip"
-        aria-label="Open a .brrplan.zip plan file"
-        onChange={onOpen}
-      />
-    </div>
+        <input
+          ref={input}
+          className="world-import"
+          type="file"
+          accept=".zip,application/zip"
+          aria-label="Open a .brrplan.zip plan file"
+          onChange={onOpen}
+        />
+      </div>
+      <p className="plan-file-note">
+        A plan file holds this plan's room, tables, parts and track, the event and its print sheets.
+        Trains, notes and table types stay in the world file (Export .brr.zip).
+      </p>
+    </>
   );
 }
 
