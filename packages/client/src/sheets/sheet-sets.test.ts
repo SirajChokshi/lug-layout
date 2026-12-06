@@ -50,6 +50,7 @@ it("starts every plan with a main plan of its tables on one A3 page, a setup she
         "models",
         "track",
         "ramps",
+        "notes",
         "dimensions",
         "numbers",
       ],
@@ -71,6 +72,7 @@ it("starts every plan with a main plan of its tables on one A3 page, a setup she
         "models",
         "track",
         "ramps",
+        "notes",
         "dimensions",
         "numbers",
       ],
@@ -133,7 +135,11 @@ it("adds, renames, re-layers and removes a plan's sheets without touching anothe
 it("brings a world's stored sheet sets back with the area each one prints, and gives a set stored before sheets had areas the area its kind of sheet starts with", async () => {
   const saved: StoredSheetSets[] = [];
   const first = sheetSets();
-  first.showWorld({ load: () => Promise.resolve(null), save: (record) => saved.push(record) });
+  first.showWorld({
+    load: () => Promise.resolve(null),
+    save: (record) => saved.push(record),
+    refused: () => undefined,
+  });
   await vi.waitFor(() => expect(first.loading()).toBe(false));
   const [, perTable] = first.sets("plan-0");
   if (!perTable) throw new Error("the defaults are there");
@@ -153,6 +159,7 @@ it("brings a world's stored sheet sets back with the area each one prints, and g
     load: () =>
       Promise.resolve({ ...stored, plans: { ...stored.plans, "plan-1": storedBeforeAreas } }),
     save: () => undefined,
+    refused: () => undefined,
   });
   await vi.waitFor(() => expect(second.loading()).toBe(false));
   const areas = (planId: string) => second.sets(planId).map(({ name, area }) => ({ name, area }));

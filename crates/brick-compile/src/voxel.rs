@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use crate::clip::{clip_to_box, polygon_area};
-use crate::flatten::INHERIT_COLOR;
 use crate::lattice::ModelLattice;
 use crate::mesh::{ColorGroup, Mesh, WELD_EPSILON_LDU};
+use brick_geom::clip::{clip_to_box, polygon_area};
+use brick_ldraw::flatten::INHERIT_COLOR;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::units::{PLATE_LDU, STUD_LDU};
 
