@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
-import { EditorPage, TRACK_ITEM, type TrackEnd } from "./editor-page.ts";
+import { EditorPage, NINE_VOLT_TRACK, TRACK_ITEM, type TrackEnd } from "./editor-page.ts";
 
 const CROSSING = "ldraw:32087";
 const STRAIGHT = "ldraw:74746";
@@ -73,7 +73,11 @@ test('the Track height panel says whether Smart track is on and what it does, S 
   await editor.press("s");
   await expect(toggle).toHaveText("Smart track: off");
   await expect(page.locator(".toast p")).toHaveText(SMART_TRACK_OFF);
-  await editor.choose(TRACK_ITEM);
+  await editor.chooseTrackSystem(NINE_VOLT_TRACK);
+  await expect(page.locator(`.palette [data-item="${TRACK_ITEM}"]`)).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
   await editor.dragTrack({ x: 8 * STUD, z: -640 }, { x: 8 * STUD, z: 640 });
   const across = await editor.toolHint();
   await editor.undo();
