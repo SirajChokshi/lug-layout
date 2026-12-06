@@ -524,8 +524,11 @@ export class WorldSession implements IWorldSession {
   private sheetSetWritesInFlight = 0;
   private lastSheetSetWrite: Promise<void> = Promise.resolve();
   private openSheetSets: SheetSetStore | null = null;
-  private newestSheetSets: { readonly worldId: string; readonly record: StoredSheetSets } | null =
-    null;
+  private newestSheetSets: {
+    readonly worldId: string;
+    readonly record: StoredSheetSets;
+    readonly store: SheetSetStore;
+  } | null = null;
   private unstoredSheetSets: { readonly worldId: string; readonly fileError: string } | null = null;
   private readonly importedFiles = new Map<string, LibraryImport>();
 
@@ -772,6 +775,7 @@ export class WorldSession implements IWorldSession {
 
   private canSave(): boolean {
     return (
+      this.lease !== null &&
       this.current !== null &&
       this.current.id !== null &&
       this.state.storageError === null &&
@@ -877,7 +881,7 @@ export class WorldSession implements IWorldSession {
       if (
         unstored !== null &&
         newest?.worldId === unstored.worldId &&
-        unstored.worldId === this.current?.id
+        newest.store === this.openSheetSets
       ) {
         await this.storeSheetSets(newest.worldId, newest.record);
       }
@@ -1176,7 +1180,7 @@ export class WorldSession implements IWorldSession {
       load: () => this.repository.sheetSets(id),
       save: (record) => {
         if (this.state.readOnly || this.openSheetSets !== store) return;
-        this.newestSheetSets = { worldId: id, record };
+        this.newestSheetSets = { worldId: id, record, store };
         void this.storeSheetSets(id, record);
       },
     };
