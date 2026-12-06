@@ -145,7 +145,8 @@ function SlotButton({ slot, keyLabel, pressed, disabled, onPick }: SlotButtonPro
       ref={ref}
       type="button"
       className="hotbar-slot"
-      data-item={slot.item}
+      data-item={slot.pick}
+      data-catalog-item={slot.item}
       aria-pressed={pressed}
       title={slot.label}
       disabled={disabled}
@@ -201,7 +202,7 @@ function HotbarSlots({ snapshot, hotbar, slots }: HotbarSlotsProps) {
           <SlotButton
             slot={slot}
             keyLabel={keys[index]?.key ?? ""}
-            pressed={snapshot.activeItem === slot.item}
+            pressed={snapshot.activeItem === slot.pick}
             disabled={snapshot.readOnly}
             onPick={() => hotbar.pick(index)}
           />

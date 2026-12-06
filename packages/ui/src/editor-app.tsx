@@ -5,7 +5,6 @@ import {
   leavePlayForTool,
   meshesSettled,
   placementFeedback,
-  runEditorAction,
   shellModeCommand,
   shellModeForTool,
   shownShellMode,
@@ -18,7 +17,9 @@ import {
   type IEditorCamera,
   type IEventDetails,
   type IHotbar,
+  type IInputController,
   type ILayerService,
+  type InputShell,
   type INotices,
   type IOutcomes,
   type ILayoutSize,
@@ -43,6 +44,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -70,11 +72,12 @@ import { PlanScaleBar } from "./plan-scale-bar.tsx";
 import { SceneLabels } from "./scene-labels.tsx";
 import { PlayPanel } from "./play-panel.tsx";
 import { ShellModeSwitch, ShellSection } from "./shell-mode.tsx";
-import { ShowcaseBar, runShowcaseCommand, useShowcaseSnapshot } from "./showcase-bar.tsx";
+import { ShowcaseBar, savePictureFile, useShowcaseSnapshot } from "./showcase-bar.tsx";
 import { SidePanel } from "./side-panel.tsx";
 import { Toasts } from "./toasts.tsx";
 import { SwitchLevers } from "./switch-levers.tsx";
 import { SwitchRoutes } from "./switch-routes.tsx";
+import { TrainTags } from "./train-tags.tsx";
 import {
   TrackBrushPanel,
   TrackExtendPanel,
@@ -82,13 +85,14 @@ import {
   TrackLoopsPanel,
 } from "./track-panel.tsx";
 import { usePlaySnapshot } from "./use-play.ts";
+import { SelectFilterPanel } from "./select-filter-panel.tsx";
 import { ShortcutSheet } from "./shortcut-sheet.tsx";
 import { ToolHud } from "./tool-hud.tsx";
 import { useSafeArea } from "./safe-area.ts";
 import { useStatusbarReach } from "./use-statusbar-reach.ts";
 import { useEditorLayout } from "./use-compact-layout.ts";
 import { useEditorSnapshot } from "./use-editor.ts";
-import { useEditorKeys } from "./use-editor-keys.ts";
+import { useEditorInput } from "./use-editor-input.ts";
 import { useAnnotationVersion } from "./use-annotation-version.ts";
 import { usePlanVersion } from "./use-plan-version.ts";
 import { useWelcome } from "./use-welcome.ts";
@@ -127,6 +131,7 @@ interface EditorAppProps {
   readonly palette: IPalette;
   readonly panels: IPanelLayout;
   readonly hotbar: IHotbar;
+  readonly input: IInputController;
   readonly notices: INotices;
   readonly outcomes: IOutcomes;
   readonly runningGear: IRunningGear;
@@ -287,6 +292,7 @@ export function EditorApp({
   palette,
   panels,
   hotbar,
+  input,
   notices,
   outcomes,
   runningGear,
@@ -359,23 +365,24 @@ export function EditorApp({
     [chooseMode, mode, narrow, panels, showcase],
   );
   const runAction = useCallback(
-    (id: EditorActionId, eventTimeMs: number) => runEditorAction(editor, camera, id, eventTimeMs),
-    [editor, camera],
+    (id: EditorActionId, eventTimeMs: number) => input.run(id, eventTimeMs),
+    [input],
   );
+  const overlayOpen = overlay !== null || welcome.open;
+  const shell = useMemo<InputShell>(
+    () => ({
+      runShellCommand,
+      savePicture: (scale) => savePictureFile(showcase, scale),
+      overlayOpen: () => overlayOpen,
+      closeOverlay: closeTopOverlay,
+    }),
+    [runShellCommand, showcase, overlayOpen, closeTopOverlay],
+  );
+  useEditorInput(input, shell);
   const runShowcase = useCallback(
-    (id: ShowcaseCommandId) => runShowcaseCommand(showcase, id),
-    [showcase],
+    (id: ShowcaseCommandId) => input.run(id, performance.now()),
+    [input],
   );
-  useEditorKeys(editor, camera, {
-    play,
-    showcase,
-    onShellCommand: runShellCommand,
-    onShowcaseCommand: runShowcase,
-    hotbar,
-    outcomes,
-    overlayOpen: overlay !== null || welcome.open,
-    closeOverlay: closeTopOverlay,
-  });
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   useSafeArea(camera, root);
   useStatusbarReach(root);
@@ -430,18 +437,17 @@ export function EditorApp({
       />
       <EditorCanvas
         editor={editor}
-        camera={camera}
-        play={play}
+        input={input}
         showcase={showcase}
         paletteDrag={palette.drag}
         options={options}
-        tablePress={snapshot.mode === "table" ? snapshot.tablePress : null}
       >
         <PlanScaleBar scaleBar={scaleBar} />
       </EditorCanvas>
       <NoteTexts notes={notes} />
       <SceneLabels editor={editor} snapshot={snapshot} />
       <SwitchRoutes routes={switchRoutes} />
+      <TrainTags play={play} />
       <SwitchLevers play={play} />
       <ToolHud
         snapshot={snapshot}
@@ -484,7 +490,7 @@ export function EditorApp({
           />
         </div>
       </header>
-      <ShowcaseBar showcase={showcase} />
+      <ShowcaseBar showcase={showcase} input={input} />
       <LibraryColumn
         panels={panels}
         hidden={!libraryShown}
@@ -512,6 +518,9 @@ export function EditorApp({
           <TrackHeightPanel editor={editor} snapshot={snapshot} />
           <TrackExtendPanel editor={editor} snapshot={snapshot} />
           <TrackLoopsPanel editor={editor} snapshot={snapshot} />
+          {snapshot.mode === "select" && (
+            <SelectFilterPanel editor={editor} snapshot={snapshot} layers={layers} />
+          )}
           <SelectionPanel
             editor={editor}
             snapshot={snapshot}
@@ -584,14 +593,13 @@ export function EditorApp({
       {overlay === "open-palette" && (
         <CommandPalette
           editor={editor}
-          camera={camera}
+          input={input}
           play={play}
           search={palette.commandSearch}
           snapshot={snapshot}
           showcaseOn={showcaseOn}
           onClose={closeOverlay}
           onShellCommand={runShellCommand}
-          onShowcaseCommand={runShowcase}
         />
       )}
     </div>

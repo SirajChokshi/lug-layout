@@ -4,6 +4,7 @@ import type { IPlanService, PlanRenames } from "../plan/plan-service.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
 import { PAPER_SIZES, type OrientationChoice, type PaperId } from "./paper.ts";
 import { PLAN_LAYERS, SHEET_LAYER_IDS, type SheetLayerId } from "./plan-drawing.ts";
+import { EACH_TABLE_AREA, ROOM_AREA, TABLES_AREA, type SheetArea } from "./sheet-areas.ts";
 import {
   DEFAULT_OVERLAP_MM,
   sheetLayoutProblems,
@@ -32,6 +33,7 @@ export interface SheetSet extends SheetSelection {
 export interface SheetSetPatch {
   readonly name?: string;
   readonly content?: SheetContent;
+  readonly area?: SheetArea;
   readonly layers?: ReadonlyArray<SheetLayerId>;
   readonly layout?: SheetLayout;
   readonly format?: SheetFormat;
@@ -74,6 +76,7 @@ export const TABLE_PLAN_LAYERS: ReadonlyArray<SheetLayerId> = [
 export const WHOLE_PLAN_SELECTION: SheetSelection = {
   name: "",
   content: "placements",
+  area: ROOM_AREA,
   layers: MAIN_PLAN_LAYERS,
 };
 
@@ -124,18 +127,32 @@ const A3_CHOICES: SheetLayoutChoices = {
 
 const FIT_TO_A3 = layoutIn("fit", A3_CHOICES);
 
+const A4_CHOICES: SheetLayoutChoices = { ...A3_CHOICES, paper: "a4" };
+
 const MAIN_PLAN: Omit<SheetSet, "id"> = {
   name: "Main plan",
   content: "placements",
+  area: TABLES_AREA,
   layers: MAIN_PLAN_LAYERS,
   layout: FIT_TO_A3,
   choices: A3_CHOICES,
   format: "pdf",
 };
 
+const TABLE_SHEETS: Omit<SheetSet, "id"> = {
+  name: "Table setup sheets",
+  content: "placements",
+  area: EACH_TABLE_AREA,
+  layers: MAIN_PLAN_LAYERS,
+  layout: layoutIn("fit", A4_CHOICES),
+  choices: A4_CHOICES,
+  format: "pdf",
+};
+
 const TABLE_PLAN: Omit<SheetSet, "id"> = {
   name: "Table plan",
   content: "tables",
+  area: ROOM_AREA,
   layers: TABLE_PLAN_LAYERS,
   layout: FIT_TO_A3,
   choices: A3_CHOICES,
@@ -196,6 +213,21 @@ function storedChoices(value: unknown): SheetLayoutChoices | null {
   return { paper, orientation, denominator, overlapMm, pixelsPerStud };
 }
 
+const UNSTATED_AREA: Readonly<Record<SheetContent, SheetArea>> = {
+  placements: MAIN_PLAN.area,
+  tables: TABLE_PLAN.area,
+};
+
+function storedArea(value: unknown, content: SheetContent): SheetArea | null {
+  if (value === undefined) return UNSTATED_AREA[content];
+  const kind = field(value, "kind");
+  const tableId = field(value, "tableId");
+  if (kind === "room") return ROOM_AREA;
+  if (kind === "tables") return TABLES_AREA;
+  if (kind === "each-table") return EACH_TABLE_AREA;
+  return kind === "table" && typeof tableId === "string" ? { kind, tableId } : null;
+}
+
 function storedSet(value: unknown): Omit<SheetSet, "id"> | null {
   const name = field(value, "name");
   const content = field(value, "content");
@@ -204,12 +236,14 @@ function storedSet(value: unknown): Omit<SheetSet, "id"> | null {
   const kind = field(field(value, "layout"), "kind");
   const choices = storedChoices(field(value, "choices"));
   if (typeof name !== "string" || !isContent(content) || !isFormat(format)) return null;
-  if (!Array.isArray(layers) || !isLayoutKind(kind) || !choices) return null;
+  const area = storedArea(field(value, "area"), content);
+  if (!area || !Array.isArray(layers) || !isLayoutKind(kind) || !choices) return null;
   const layout = layoutIn(kind, choices);
   if (sheetLayoutProblems(layout).length > 0) return null;
   return {
     name,
     content,
+    area,
     layers: canonicalLayers(layers.filter(isLayer)),
     layout,
     choices,
@@ -330,7 +364,11 @@ export class SheetSets implements ISheetSets {
     if (this.unread !== null) return NO_SETS;
     const known = this.byPlan.get(planId);
     if (known) return known;
-    const defaults = [this.created(MAIN_PLAN), this.created(TABLE_PLAN)];
+    const defaults = [
+      this.created(MAIN_PLAN),
+      this.created(TABLE_SHEETS),
+      this.created(TABLE_PLAN),
+    ];
     this.byPlan.set(planId, defaults);
     return defaults;
   }

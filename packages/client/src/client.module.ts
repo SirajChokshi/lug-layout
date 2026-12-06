@@ -47,6 +47,7 @@ import { WorkerThumbnails } from "./catalog/worker-thumbnails.ts";
 import { PlaceableCatalog } from "./catalog/placeable-catalog.ts";
 import { CommandPaletteSearch } from "./commands/command-palette-search.ts";
 import { HotbarService } from "./commands/hotbar.ts";
+import { InputController } from "./input/input-controller.ts";
 import { NoticeService } from "./edit/notices.ts";
 import { OutcomeChannel } from "./outcomes/outcome-channel.ts";
 import { solverFinders } from "./connect/finders.ts";
@@ -152,6 +153,7 @@ import {
   PALETTE_CATALOG,
   PALETTE_DRAG,
   HOTBAR,
+  INPUT_CONTROLLER,
   NOTICES,
   OUTCOMES,
   PALETTE_MEMORY,
@@ -306,6 +308,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(LIBRARY_FILTER_STORE).to(LocalStorageLibraryFilterStore).inSingletonScope();
   bind(TRACK_BRUSH_STORE).to(LocalStorageTrackBrushStore).inSingletonScope();
   bind(HOTBAR).to(HotbarService).inSingletonScope();
+  bind(INPUT_CONTROLLER).to(InputController).inSingletonScope();
   bind(NOTICES).to(NoticeService).inSingletonScope();
   bind(OUTCOMES).to(OutcomeChannel).inSingletonScope();
   bind(PALETTE_THUMBNAILS).to(PaletteThumbnails).inSingletonScope();
