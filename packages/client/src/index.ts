@@ -254,6 +254,7 @@ export {
   type SheetSelection,
 } from "./sheets/sheet-document.ts";
 export { SHEET_LAYER_IDS, type SheetLayerId } from "./sheets/plan-drawing.ts";
+export { EACH_TABLE_AREA, ROOM_AREA, TABLES_AREA, type SheetArea } from "./sheets/sheet-areas.ts";
 export {
   layoutIn,
   type ISheetSets,
