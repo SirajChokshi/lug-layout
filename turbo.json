@@ -23,6 +23,7 @@
         "!src/publication/**",
         "!src/library-connectors/**",
         "!src/input-key-cli.ts",
+        "!src/run-scope/**",
         "!src/shadow-library/**",
         "palette.json",
         "fixture-models.json",
