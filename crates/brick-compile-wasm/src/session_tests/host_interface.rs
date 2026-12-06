@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use serde_json::{json, Map, Value};
 use wasmparser::{CompositeInnerType, ExternalKind, FuncType, Parser, Payload, TypeRef, ValType};
@@ -137,6 +138,25 @@ fn declared(path: &str, bytes: &[u8]) -> Value {
     json!({ "imports": declared.imports, "exports": declared.exports })
 }
 
+pub fn cargo_target_directory(mut cargo: Command) -> PathBuf {
+    let output = cargo
+        .args(["metadata", "--format-version", "1", "--no-deps"])
+        .current_dir(repository_file(""))
+        .output()
+        .unwrap_or_else(|e| panic!("`cargo metadata`: {e}"));
+    assert!(
+        output.status.success(),
+        "`cargo metadata` failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let metadata: Value =
+        serde_json::from_slice(&output.stdout).expect("`cargo metadata` prints JSON");
+    metadata["target_directory"]
+        .as_str()
+        .map(PathBuf::from)
+        .expect("`cargo metadata` names the directory cargo builds into")
+}
+
 fn build_command(target: &str) -> String {
     format!("cargo build --release -p brick-compile-wasm --target {target}")
 }
@@ -165,7 +185,11 @@ fn built_in(target_directory: &Path, listed: &[&str], protocol: u32) -> Value {
 }
 
 pub fn built(protocol: u32) -> Value {
-    built_in(&repository_file("target"), &COMPILER_TARGETS, protocol)
+    built_in(
+        &cargo_target_directory(Command::new(env!("CARGO"))),
+        &COMPILER_TARGETS,
+        protocol,
+    )
 }
 
 fn flagged_targets(script: &str) -> BTreeSet<String> {
