@@ -14,6 +14,7 @@ import {
   realSetsText,
   issueTallyText,
   lduFromMm,
+  loopKey,
   placedTableCounts,
   placementKeyText,
   planPointText,
@@ -1105,6 +1106,9 @@ function endMarkAction(kind: EndMark): string {
 }
 
 type MarkEnd = (issue: PlanIssue, kind: EndMark) => void;
+type MarkLoop = (issue: PlanIssue, isolated: boolean) => void;
+
+const MARK_LOOP_ISOLATED = "Mark as isolated (insulated section or auto-reverser)";
 
 type PlanItem = NonNullable<PlanIssue["item"]>;
 
@@ -1201,18 +1205,42 @@ function worstSeverity(issues: ReadonlyArray<PlanIssue>): IssueSeverity {
   return issues.some((issue) => issue.severity === "error") ? "error" : "warning";
 }
 
+function LoopActions({
+  issue,
+  onMarkLoop,
+}: {
+  readonly issue: PlanIssue;
+  readonly onMarkLoop: MarkLoop;
+}) {
+  const isolated = issue.loop?.isolated === true;
+  return (
+    <span className="plan-end-actions">
+      {isolated && <span className="plan-note">Marked as isolated</span>}
+      <button
+        type="button"
+        data-action={isolated ? "unmark-loop" : "mark-loop-isolated"}
+        onClick={() => onMarkLoop(issue, !isolated)}
+      >
+        {isolated ? "Unmark" : MARK_LOOP_ISOLATED}
+      </button>
+    </span>
+  );
+}
+
 function IssueRow({
   issue,
   selected,
   currentRow,
   onShow,
   onMarkEnd,
+  onMarkLoop,
 }: {
   readonly issue: PlanIssue;
   readonly selected: ReadonlySet<string>;
   readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
   readonly onMarkEnd?: MarkEnd | undefined;
+  readonly onMarkLoop?: MarkLoop | undefined;
 }) {
   const { item } = issue;
   const current = coversExactly(selected, issue.placements);
@@ -1259,6 +1287,7 @@ function IssueRow({
           ))}
         </span>
       )}
+      {issue.loop && onMarkLoop && <LoopActions issue={issue} onMarkLoop={onMarkLoop} />}
     </li>
   );
 }
@@ -1335,12 +1364,14 @@ function IssueRows({
   currentRow,
   onShow,
   onMarkEnd,
+  onMarkLoop,
 }: {
   readonly issues: ReadonlyArray<PlanIssue>;
   readonly selected: ReadonlySet<string>;
   readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
   readonly onMarkEnd?: MarkEnd;
+  readonly onMarkLoop?: MarkLoop;
 }) {
   if (issues.length === 0) return null;
   return (
@@ -1354,6 +1385,7 @@ function IssueRows({
             currentRow={currentRow}
             onShow={onShow}
             onMarkEnd={onMarkEnd}
+            onMarkLoop={onMarkLoop}
           />
         ) : (
           <IssueGroupRow
@@ -1366,6 +1398,32 @@ function IssueRows({
           />
         ),
       )}
+    </ul>
+  );
+}
+
+function StaleLoops({ plan, plans }: { readonly plan: PlanRegion; readonly plans: IPlanService }) {
+  const stale = plans.isolatedLoops(plan.id).filter((loop) => loop.stale);
+  if (stale.length === 0) return null;
+  return (
+    <ul className="plan-marked-list">
+      {stale.map((loop) => (
+        <li key={loopKey(loop.pieces)} data-stale-loop={loop.pieces.length}>
+          <span>
+            A loop of {counted(loop.pieces.length, "placement", "placements")} marked as isolated:
+            no reversing loop is made of those placements now, so the mark doesn&apos;t apply
+          </span>
+          <span className="plan-end-actions">
+            <button
+              type="button"
+              data-action="unmark-loop"
+              onClick={() => plans.markLoopIsolated(plan.id, loop.pieces, false)}
+            >
+              Unmark
+            </button>
+          </span>
+        </li>
+      ))}
     </ul>
   );
 }
@@ -1518,6 +1576,9 @@ function PlanChecks({
   const markEnd: MarkEnd = (issue, kind) => {
     if (issue.end) plans.markEnd(planId, issue.end, kind);
   };
+  const markLoop: MarkLoop = (issue, isolated) => {
+    if (issue.loop) plans.markLoopIsolated(planId, issue.loop.pieces, isolated);
+  };
   return (
     <section className="plan-section" aria-label="Plan issues" ref={section}>
       <h3>
@@ -1551,12 +1612,14 @@ function PlanChecks({
             {rule === "seam" && <SeamsMet tally={plans.seamTally(planId)} />}
             {rule === "seam" && <OneTopNote plan={plan} plans={plans} />}
             {rule === "trackOpenEnd" && <MarkedEnds plan={plan} plans={plans} />}
+            {rule === "trackReversing" && <StaleLoops plan={plan} plans={plans} />}
             <IssueRows
               issues={ruleIssues}
               selected={selected}
               currentRow={currentRow}
               onShow={show}
               {...(rule === "trackOpenEnd" ? { onMarkEnd: markEnd } : {})}
+              {...(rule === "trackReversing" ? { onMarkLoop: markLoop } : {})}
             />
           </li>
         ))}

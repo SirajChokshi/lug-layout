@@ -14,6 +14,7 @@ import {
   freeTableName,
   isMarker,
   lowestFreeTableNumber,
+  isolatedLoops,
   markedEnds,
   reachBands,
   mmRectFromWorld,
@@ -28,6 +29,7 @@ import {
   turnedTable,
   uncheckedPlan,
   withEndMarked,
+  withLoopIsolated,
   withoutTable,
   withTablesJoined,
   withTypeKept,
@@ -35,6 +37,7 @@ import {
   type ConnectionCheck,
   type ElementsDescriber,
   type EndMark,
+  type IsolatedLoop,
   type LduRect,
   type MarkedEnd,
   type MarkedEndCounts,
@@ -48,6 +51,7 @@ import {
   type PlanRegionContext,
   type PlanState,
   type PlanTable,
+  type PieceBox,
   type PlanVenue,
   type PlateHeights,
   type ReachBands,
@@ -160,6 +164,10 @@ export interface MarkedEndView extends MarkedEnd {
   readonly stale: boolean;
 }
 
+export interface IsolatedLoopView extends IsolatedLoop {
+  readonly stale: boolean;
+}
+
 export interface SupportVerdicts {
   readonly notHeld: ReadonlySet<number>;
   readonly unmeasured: ReadonlySet<number>;
@@ -234,6 +242,8 @@ export interface IPlanService {
   markedEnds(planId: string): ReadonlyArray<MarkedEndView>;
   markedEndCounts(planId: string): MarkedEndCounts;
   markEnd(planId: string, end: TrackEndPoint, kind: EndMark | null): void;
+  isolatedLoops(planId: string): ReadonlyArray<IsolatedLoopView>;
+  markLoopIsolated(planId: string, pieces: ReadonlyArray<PieceBox>, isolated: boolean): void;
   reachShown(): boolean;
   showReach(shown: boolean): void;
   setTableTopY(y: number): void;
@@ -1186,6 +1196,20 @@ export class PlanService implements IPlanService {
 
   markEnd(planId: string, end: TrackEndPoint, kind: EndMark | null): void {
     this.editRegion(planId, (plan) => withEndMarked(plan, end, kind), true);
+  }
+
+  isolatedLoops(planId: string): ReadonlyArray<IsolatedLoopView> {
+    const index = this.indexOf(planId);
+    const region = this.regions[index];
+    if (!region) return [];
+    return isolatedLoops(region).map((loop, i) => ({
+      ...loop,
+      stale: this.checkedAndUnmatched(this.evaluation.isolatedLoopMatches(index, i)),
+    }));
+  }
+
+  markLoopIsolated(planId: string, pieces: ReadonlyArray<PieceBox>, isolated: boolean): void {
+    this.editRegion(planId, (plan) => withLoopIsolated(plan, pieces, isolated), true);
   }
 
   reachShown(): boolean {

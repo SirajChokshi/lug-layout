@@ -1,23 +1,17 @@
 import {
   commandActive,
   commandEnabled,
-  isPlayCommand,
   isShellCommand,
-  isShowcaseCommand,
-  pickPlacement,
-  runEditorAction,
-  runPlayAction,
   type CatalogItemView,
   type CommandGroup,
   type EditorSnapshot,
   type ICommandPaletteSearch,
   type IEditor,
-  type IEditorCamera,
+  type IInputController,
   type ITrainPlay,
   type PaletteResult,
   type PlacedResult,
   type ShellCommandId,
-  type ShowcaseCommandId,
   YOUR_MODELS,
 } from "@brr/client";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
@@ -25,18 +19,18 @@ import type { IconName } from "./icons/glyphs.ts";
 import { Icon } from "./icons/icon.tsx";
 import { CommandKeys } from "./keys.tsx";
 import { useCommandPaletteSnapshot } from "./use-command-palette-search.ts";
+import { useDialogFocus } from "./use-dialog-focus.ts";
 import { usePlaySnapshot } from "./use-play.ts";
 
 interface CommandPaletteProps {
   readonly editor: IEditor;
-  readonly camera: IEditorCamera;
+  readonly input: IInputController;
   readonly play: ITrainPlay;
   readonly search: ICommandPaletteSearch;
   readonly snapshot: EditorSnapshot;
   readonly showcaseOn: boolean;
   readonly onClose: () => void;
   readonly onShellCommand: (id: ShellCommandId) => void;
-  readonly onShowcaseCommand: (id: ShowcaseCommandId) => void;
 }
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -185,18 +179,20 @@ function CommandRow({
 
 export function CommandPalette({
   editor,
-  camera,
+  input,
   play,
   search,
   snapshot,
   showcaseOn,
   onClose,
   onShellCommand,
-  onShowcaseCommand,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
   const listRef = useRef<HTMLUListElement>(null);
+  const dialogRef = useRef<HTMLElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  useDialogFocus(dialogRef, inputRef);
   const playSnapshot = usePlaySnapshot(play);
   const { find } = useCommandPaletteSnapshot(search);
   const results = useMemo(
@@ -214,14 +210,14 @@ export function CommandPalette({
   const run = (result: PaletteResult | undefined, eventTimeMs: number): void => {
     if (!result) return;
     if (result.kind === "item") {
-      if (showcaseOn) onShowcaseCommand("leave-showcase");
+      if (showcaseOn) input.run("leave-showcase", eventTimeMs);
       editor.chooseItem(result.item.id);
       onClose();
       return;
     }
     if (result.kind === "placed") {
       onClose();
-      pickPlacement(editor, camera, result.key);
+      input.pickPlacement(result.key);
       return;
     }
     if (!result.enabled) return;
@@ -231,9 +227,7 @@ export function CommandPalette({
       return;
     }
     onClose();
-    if (isShowcaseCommand(id)) onShowcaseCommand(id);
-    else if (isPlayCommand(id)) runPlayAction(play, id);
-    else runEditorAction(editor, camera, id, eventTimeMs);
+    input.run(id, eventTimeMs);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
@@ -262,15 +256,22 @@ export function CommandPalette({
       className="overlay cmdk-overlay"
       onPointerDown={(event) => event.target === event.currentTarget && onClose()}
     >
-      <section className="cmdk" role="dialog" aria-modal="true" aria-label="Find">
+      <section
+        ref={dialogRef}
+        className="cmdk"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Find"
+        tabIndex={-1}
+      >
         <input
+          ref={inputRef}
           type="search"
           className="cmdk-input"
           placeholder="Find a part or command"
           aria-label="Find a part or command"
           aria-controls="cmdk-results"
           aria-activedescendant={results.length > 0 ? `cmdk-result-${active}` : undefined}
-          autoFocus
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
