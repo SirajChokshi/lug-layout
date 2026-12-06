@@ -159,6 +159,26 @@ export const ThirdPartyProvenance = v.object({
 });
 export type ThirdPartyProvenance = v.InferOutput<typeof ThirdPartyProvenance>;
 
+export const TrackEndFace = v.pipe(
+  v.object({
+    from: ExactRationalText,
+    to: ExactRationalText,
+    status: PoseStatus,
+    provenance: v.optional(
+      v.pipe(
+        v.string(),
+        v.description(
+          "where the face was measured, when not by the pipeline: an import names the user's own part it measured, by its custom: id",
+        ),
+      ),
+    ),
+  }),
+  v.description(
+    "the end face this connector shows, across the end in LDU from the track centreline at the end, inner side (toward the curve's centre) first: measured from the part's own end-face polygons and identified to sixteenths within 0.0005 LDU per coordinate; unverified until verify-ldraw-facts records it",
+  ),
+);
+export type TrackEndFace = v.InferOutput<typeof TrackEndFace>;
+
 export const TrackConnector = v.pipe(
   v.object({
     coefficients: Zeta16Coefficients,
@@ -166,6 +186,7 @@ export const TrackConnector = v.pipe(
     status: PoseStatus,
     residualLdu: Finite,
     railPart: v.optional(v.nullable(v.string())),
+    endFace: v.optional(TrackEndFace),
   }),
   v.transform((connector) => ({
     ...connector,
@@ -174,9 +195,12 @@ export const TrackConnector = v.pipe(
 );
 export type TrackConnector = v.InferOutput<typeof TrackConnector>;
 
+const straightSegmentEntries = { kind: v.literal("straight"), lengthLdu: Finite };
+const arcSegmentEntries = { kind: v.literal("arc"), radiusLdu: Finite, sweepRadians: Finite };
+
 export const TrackPathSegment = v.variant("kind", [
-  v.object({ kind: v.literal("straight"), lengthLdu: Finite }),
-  v.object({ kind: v.literal("arc"), radiusLdu: Finite, sweepRadians: Finite }),
+  v.object(straightSegmentEntries),
+  v.object(arcSegmentEntries),
 ]);
 export type TrackPathSegment = v.InferOutput<typeof TrackPathSegment>;
 
@@ -2172,40 +2196,70 @@ export const CompilerTrackGeometry = v.variant("status", [
 ]);
 export type CompilerTrackGeometry = v.InferOutput<typeof CompilerTrackGeometry>;
 
-export const ImportedTrackPiece = v.object({
+export const ImportedTrackPiece = v.strictObject({
   title: v.string(),
   kind: PieceKind,
   status: v.literal("unverified"),
   connectors: v.array(
-    v.object({
+    v.strictObject({
       coefficients: v.array(v.string()),
       heading: Integer,
       status: v.literal("unverified"),
       residualLdu: Finite,
       railPart: v.nullable(v.string()),
+      endFace: v.optional(
+        v.strictObject({
+          from: CompilerExactRational,
+          to: CompilerExactRational,
+          status: v.literal("unverified"),
+        }),
+      ),
     }),
   ),
   routes: v.array(
-    v.object({ from: Count, to: Count, lengthLdu: Finite, segments: v.array(TrackPathSegment) }),
+    v.strictObject({
+      from: Count,
+      to: Count,
+      lengthLdu: Finite,
+      segments: v.array(
+        v.variant("kind", [
+          v.strictObject(straightSegmentEntries),
+          v.strictObject(arcSegmentEntries),
+        ]),
+      ),
+    }),
   ),
-  partFrame: TrackPartFrame,
+  partFrame: v.strictObject(TrackPartFrame.entries),
 });
 export type ImportedTrackPiece = v.InferOutput<typeof ImportedTrackPiece>;
 
 export const ImportedTrackPart = v.pipe(
-  v.object({
+  v.strictObject({
     part: v.string(),
     unreadable: v.optional(v.string()),
     faceEnds: v.optional(Count),
-    gate: v.optional(v.array(v.object({ riders: v.array(Count), reason: v.nullable(v.string()) }))),
+    measuredEnds: v.optional(
+      v.pipe(
+        Count,
+        v.description(
+          "end faces measured from the part's own mesh as a curve's, by the pipeline's measured-curve path, when the face rule finds none",
+        ),
+      ),
+    ),
+    gate: v.optional(
+      v.array(v.strictObject({ riders: v.array(Count), reason: v.nullable(v.string()) })),
+    ),
     refusal: v.optional(v.string()),
     piece: v.optional(ImportedTrackPiece),
     system: v.optional(
-      v.union([v.object({ catalog: v.string() }), v.object({ own: v.nullable(v.string()) })]),
+      v.union([
+        v.strictObject({ catalog: v.string() }),
+        v.strictObject({ own: v.nullable(v.string()) }),
+      ]),
     ),
     placed: v.optional(
       v.array(
-        v.object({
+        v.strictObject({
           part: v.string(),
           matrix: v.pipe(v.array(v.string()), v.length(12)),
         }),

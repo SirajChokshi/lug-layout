@@ -126,6 +126,7 @@ import {
   linearColorsOf,
   matricesOf,
   pageOf,
+  PooledInstancePage,
   preservesLookSlotSharing,
   regroupedPage,
   studBasisAndColorIndexOf,
@@ -144,7 +145,9 @@ import {
   GHOST_OUTLINE_RENDER_ORDER,
   ISSUE_RENDER_ORDER,
   NOTE_FILL_RENDER_ORDER,
+  PART_RENDER_ORDER,
   PLAN_TABLE_TOP_RENDER_ORDER,
+  PLAN_VEHICLE_RENDER_ORDER,
   ROOM_FLOOR_RENDER_ORDER,
   SELECTION_RENDER_ORDER,
   STAGE_EXTENT_RENDER_ORDER,
@@ -153,12 +156,15 @@ import { KeyOrderedChildren, opaqueSort, transparentSort } from "./tie-order.ts"
 import { TRACK_END_ARROW_LENGTH_LDU, TrackEndArrows } from "./track-end-arrows.ts";
 import { EdgeMarkers } from "./edge-markers.ts";
 import { BoxStrokes, type StrokeStyle } from "./box-strokes.ts";
+import { PlanSelection } from "./plan-selection.ts";
 import { CUE_SELECTION_HALO_SRGB, CUE_SELECTION_SRGB } from "../design-tokens.ts";
 import { GHOST_EDGE_SLOT, chunkEdgeSlot, vehicleEdgeSlot, writeEdgeId } from "./edge-ids.ts";
+import { fitInstancedSphere } from "./instance-spheres.ts";
 import {
   MESH_KIND_BODY,
   MESH_KIND_STUD,
   meshPageOf,
+  PooledMeshRows,
   shownStateOf,
   type LevelGeometryCounts,
   type MeshPage,
@@ -548,6 +554,103 @@ function pageNeeds(page: InstancePage, tiered: boolean): ChunkNeeds {
   return needs.build();
 }
 
+function needsSameNearParts(needs: ChunkNeeds, page: InstancePage, seen: Uint8Array): boolean {
+  if (needs.farAt(TIER_NEAR).length !== 0) return false;
+  const near = needs.detailedAt(TIER_NEAR);
+  const runs = page.partRuns;
+  let distinct = 0;
+  for (let first = 0; first < runs.shape.length; first = groupRunEnd(runs, first)) {
+    const part = runs.shape[first] ?? 0;
+    if (seen[part] === 0) {
+      seen[part] = 1;
+      distinct++;
+    }
+  }
+  let same = distinct === near.length;
+  for (let i = 0; same && i < near.length; i++) same = seen[near[i] ?? 0] === 1;
+  for (let first = 0; first < runs.shape.length; first = groupRunEnd(runs, first)) {
+    seen[runs.shape[first] ?? 0] = 0;
+  }
+  return same;
+}
+
+class GhostPartRow {
+  active = false;
+  materials: PlasticMaterials | null = null;
+  look: MaterialLook | null = null;
+  alpha = -1;
+  material: MeshStandardNodeMaterial | null = null;
+
+  constructor(
+    readonly meshKind: number,
+    readonly shape: number,
+    readonly geometryIndex: number,
+    readonly lookSlot: number,
+    readonly mirrored: number,
+    readonly mesh: InstancedMesh,
+    readonly matrices: InstancedBufferAttribute,
+    readonly colors: InstancedBufferAttribute | undefined,
+    readonly colorIndices: InstancedBufferAttribute,
+    readonly amber: InstancedBufferAttribute,
+    readonly capacity: number,
+  ) {}
+
+  matches(meshes: MeshPage, row: number): boolean {
+    return (
+      this.meshKind === meshes.kind[row] &&
+      this.shape === meshes.shape[row] &&
+      this.geometryIndex === meshes.geometryIndex[row] &&
+      this.lookSlot === meshes.lookSlot[row] &&
+      this.mirrored === meshes.mirrored[row]
+    );
+  }
+}
+
+class GhostStudRow {
+  active = false;
+  materials: PlasticMaterials | null = null;
+  look: MaterialLook | null = null;
+  material: MeshStandardNodeMaterial | null = null;
+
+  constructor(
+    readonly primitive: number,
+    readonly lookSlot: number,
+    readonly mirrored: number,
+    readonly mesh: StudMesh,
+    readonly translations: InstancedBufferAttribute,
+    readonly basisAndColorIndex: InstancedBufferAttribute,
+    readonly source: BufferGeometry,
+    readonly amber: InstancedBufferAttribute,
+    readonly capacity: number,
+  ) {}
+
+  matches(meshes: MeshPage, row: number): boolean {
+    return (
+      this.primitive === meshes.shape[row] &&
+      this.lookSlot === meshes.lookSlot[row] &&
+      this.mirrored === meshes.mirrored[row]
+    );
+  }
+}
+
+function copyRange(
+  source: ArrayLike<number>,
+  from: number,
+  length: number,
+  target: InstancedBufferAttribute,
+): void {
+  const array = target.array;
+  for (let i = 0; i < length; i++) array[i] = source[from + i] ?? 0;
+  target.needsUpdate = true;
+}
+
+function ghostHolder(): Group {
+  const holder = new Group();
+  holder.matrixAutoUpdate = false;
+  holder.visible = false;
+  return holder;
+}
+
 function frozen<T extends object>(value: T): T {
   Object.freeze(value);
   return value;
@@ -649,12 +752,6 @@ function shadeBy(mesh: Mesh, material: Material): void {
   const opaque = !material.transparent;
   mesh.receiveShadow = opaque;
   mesh.castShadow = opaque && !(mesh instanceof StudMesh);
-}
-
-function disposeInstancedChildren(layer: Group): void {
-  for (const child of layer.children) {
-    if (isInstanced(child)) child.dispose();
-  }
 }
 
 function disposeDescendants(root: Object3D): void {
@@ -989,6 +1086,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly vehicleHolders = new KeyOrderedChildren(this.scene);
   private readonly overlayRoot = addContainerGroup(this.scene);
   private readonly ghostGroup = addContainerGroup(this.overlayRoot);
+  private readonly ghostHolder = ghostHolder();
+  private readonly ghostPages = new PooledInstancePage();
+  private readonly ghostMeshRows = new PooledMeshRows();
+  private readonly ghostPartRows: GhostPartRow[] = [];
+  private readonly ghostStudRows: GhostStudRow[] = [];
+  private readonly ghostRowOrder: Array<InstancedMesh | StudMesh | undefined> = [];
   private readonly planOverlayGroup = addContainerGroup(this.scene);
   private readonly issueBoxGroup = addContainerGroup(this.overlayRoot);
   private readonly ground = new DisplayGround(addContainerGroup(this.scene), CAMERA_FAR_LDU);
@@ -1013,6 +1116,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private uploadedStudBases = 0;
   private materials = new PlasticMaterials(false, 1, this.studLookups);
   private shellMaterials = new PlasticMaterials(false, 1, this.studLookups);
+  private vehicleMaterials = new PlasticMaterials(false, 1, this.studLookups);
+  private vehicleShellMaterials = new PlasticMaterials(false, 1, this.studLookups);
+  private vehiclesInPlan = false;
   private readonly ghostStageAmber = uniform(STAGE_AMBER_SHOWN);
   private readonly ghostEmissive = (own: Node<"vec3">): Node<"vec3"> =>
     mix(
@@ -1028,7 +1134,6 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   );
   private ghostMarks = new Uint8Array(0);
   private spareGhostMarks = new Uint8Array(0);
-  private readonly ghostAmberRows: InstancedBufferAttribute[] = [];
   private look: LookSettings = {
     plastic: false,
     gtao: false,
@@ -1064,6 +1169,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private ghostZ = 0;
   private selectionObjects: Anchored[] = [];
   private readonly selectionStrokes = new BoxStrokes(SELECTION_STROKE, SELECTION_RENDER_ORDER);
+  private readonly planSelection = new PlanSelection();
   private readonly ghostHit = new Mesh(
     new BoxGeometry(1, 1, 1),
     new MeshBasicNodeMaterial({
@@ -1077,7 +1183,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private ghostHitShown = false;
   private readonly ghostOutline = new LineSegments(
     new EdgesGeometry(new BoxGeometry(1, 1, 1)),
-    new LineBasicNodeMaterial({ color: GHOST_PRECISE_COLOR, depthTest: false }),
+    new LineBasicNodeMaterial({ color: GHOST_PRECISE_COLOR, depthTest: false, transparent: true }),
   );
   private readonly ghostBox = new Float64Array(BOUNDS_FLOATS);
   private ghostPrecise = false;
@@ -1095,6 +1201,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly issueMaterial = new LineBasicNodeMaterial({
     color: ISSUE_COLOR,
     depthTest: false,
+    transparent: true,
   });
   private readonly rayPoint = new Vector3();
   private readonly projected = new Vector3();
@@ -1125,6 +1232,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private chunkList: ChunkRecord[] = [];
   private tiered = false;
   private partBounds = new Float32Array(0);
+  private ghostPartSeen = new Uint8Array(0);
   private readonly unitBox = new BoxGeometry(1, 1, 1);
   private readonly bufferTally = new GpuBufferTally();
   private focalLengthPx = 1;
@@ -1178,6 +1286,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.look = config.look;
     this.materials = new PlasticMaterials(config.look.plastic, 1, this.studLookups);
     this.shellMaterials = new PlasticMaterials(config.look.plastic, 1, this.studLookups);
+    this.vehicleMaterials = new PlasticMaterials(config.look.plastic, 1, this.studLookups);
+    this.vehicleShellMaterials = new PlasticMaterials(config.look.plastic, 1, this.studLookups);
     const ghostTint = this.ghostMaterials.tint;
     this.ghostMaterials = new PlasticMaterials(
       config.look.plastic,
@@ -1199,18 +1309,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
         config.pixelRatio,
       );
     }
-    this.ghostHit.visible = false;
-    this.ghostHit.matrixAutoUpdate = false;
-    this.ghostHit.renderOrder = GHOST_HIT_RENDER_ORDER;
-    this.overlayRoot.add(
-      this.ghostHit,
-      this.edgeMarkers.group,
-      this.trackEndArrows.group,
-      this.guides.lines,
-      this.noteShapes.fills,
-      this.noteShapes.lines,
-    );
-    this.scene.add(this.plan.root);
+    this.stageOverlays();
     this.resize(config.canvas.clientWidth, config.canvas.clientHeight);
     return {
       requestedApi: config.api,
@@ -1232,7 +1331,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       const environment = skyEnvironment(renderer);
       this.scene.environment = environment;
       this.scene.environmentIntensity = ENVIRONMENT_INTENSITY;
-      for (const materials of [this.materials, this.shellMaterials, this.ghostMaterials]) {
+      for (const materials of [
+        this.materials,
+        this.shellMaterials,
+        this.vehicleMaterials,
+        this.vehicleShellMaterials,
+        this.ghostMaterials,
+      ]) {
         materials.setEnvironment(environment, ENVIRONMENT_INTENSITY);
       }
       this.scene.add(new HemisphereLight(FILL_SKY_COLOR, FILL_GROUND_COLOR, FILL_INTENSITY));
@@ -1527,6 +1632,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     }
     this.partBounds.set(part.boundsMin, index * BOUNDS_FLOATS);
     this.partBounds.set(part.boundsMax, index * BOUNDS_FLOATS + 3);
+    if (index >= this.ghostPartSeen.length) {
+      this.ghostPartSeen = new Uint8Array(Math.max(index + 1, this.ghostPartSeen.length * 2));
+    }
   }
 
   setPalette(palette: PartPalette): void {
@@ -1540,6 +1648,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.farModelPlacements.clear();
     this.farModelList = [];
     this.setGhost(null);
+    this.disposeGhostRows();
     disposeLevel(this.detailedLevel);
     disposeLevel(this.farLevel);
     for (const geometries of this.farModelGeometries) {
@@ -1556,6 +1665,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.plan.setStudPrimitives(palette.detailed.studPrimitives);
     this.tiered = palette.far !== undefined;
     this.partBounds = new Float32Array(palette.detailed.parts.length * BOUNDS_FLOATS);
+    this.ghostPartSeen = new Uint8Array(palette.detailed.parts.length);
     palette.detailed.parts.forEach((part, p) => this.setPartBounds(p, part));
     this.installColors(palette.colors);
   }
@@ -1719,24 +1829,34 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     return this.paletteCounts;
   }
 
-  private pageFor(
-    instances: ChunkInstances,
-    marks: InstanceMarks | null = null,
-    marksOut: Uint8Array | null = null,
+  private pageFor(instances: ChunkInstances): InstancePage {
+    const page = pageOf(instances, this.linearColors, this.colorLookSlot, this.studBases);
+    this.uploadStudBases();
+    return page;
+  }
+
+  private ghostPageOf(
+    model: ChunkInstances,
+    marks: InstanceMarks | null,
+    marksOut: Uint8Array,
   ): InstancePage {
-    const page = pageOf(
-      instances,
+    const page = this.ghostPages.write(
+      model,
       this.linearColors,
       this.colorLookSlot,
       this.studBases,
       marks,
       marksOut,
     );
+    this.uploadStudBases();
+    return page;
+  }
+
+  private uploadStudBases(): void {
     if (this.studBases.count !== this.uploadedStudBases) {
       refreshLookup(this.studLookups.studBasisTexture, this.studBases.columns);
       this.uploadedStudBases = this.studBases.count;
     }
-    return page;
   }
 
   setChunk(key: number, chunk: ChunkInstances): void {
@@ -1798,6 +1918,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       needs,
       vehicleEdgeSlot(vehicle),
       replaced?.rowSpheres,
+      this.vehicleMaterials,
+      this.vehicleShellMaterials,
     );
     body.applyTier(TIER_NEAR, true);
     this.inheritHolds(body, replaced);
@@ -1807,6 +1929,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const record = new VehicleRecord(group, body);
     this.vehicles.set(vehicle, record);
     this.vehicleHolders.add(group, vehicle);
+    this.orderVehicle(record);
     this.placeVehicle(record);
   }
 
@@ -1944,7 +2067,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (model && glyphs) this.plan.holdGlyphs(model, glyphs);
     else if (model) this.plan.hold(planSprite ?? null, sides ?? null);
     else this.plan.hold(null);
-    this.showGhost(model ? this.pageFor(model, glyphs ?? null, this.ghostMarksFor(model)) : null);
+    this.showGhost(
+      model ? this.ghostPageOf(model, glyphs ?? null, this.ghostMarksFor(model)) : null,
+    );
   }
 
   private ghostMarksFor(model: ChunkInstances): Uint8Array {
@@ -1957,32 +2082,27 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private showGhost(page: InstancePage | null): void {
     this.changed = true;
-    if (this.ghost) {
-      this.ghostGroup.clear();
-      disposeInstancedChildren(this.ghost);
-      this.ghost = undefined;
-    }
     const held = this.ghostNeeds;
-    const samePage = page !== null && page === this.ghostPage;
+    const holder = this.ghostHolder;
     this.ghostPosed = false;
     this.ghostPage = page;
     this.ghostNeeds = null;
     this.showGhostHit();
+    holder.visible = false;
     if (!page) {
+      this.ghost = undefined;
+      this.retireGhostRows();
+      holder.removeFromParent();
       if (held) this.release(held, TIER_NEAR);
       return;
     }
-    const ghost = new Group();
-    ghost.matrixAutoUpdate = false;
-    ghost.visible = false;
-    const ghostMeshes = this.addNearInstances(ghost, page, this.ghostMaterials);
-    writePieceStageAmber(ghost, ghostMeshes, this.ghostMarks, this.ghostAmberRows);
-    writeNearEdgeIds(ghost, ghostMeshes, GHOST_EDGE_SLOT);
+    if (holder.parent !== this.ghostGroup) this.ghostGroup.add(holder);
+    this.fillGhostRows(holder, page);
     this.ghostBodyShown = true;
-    this.outlineGhost(ghost, page);
-    this.ghost = ghost;
-    this.ghostGroup.add(ghost);
-    if (samePage && held) {
+    this.outlineGhost(holder, page);
+    this.orderGhostChildren(holder);
+    this.ghost = holder;
+    if (held && needsSameNearParts(held, page, this.ghostPartSeen)) {
       this.ghostNeeds = held;
       return;
     }
@@ -1990,6 +2110,309 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.neededMeshListener?.hold(needs.detailedAt(TIER_NEAR), needs.farAt(TIER_NEAR));
     if (held) this.release(held, TIER_NEAR);
     this.ghostNeeds = needs;
+  }
+
+  private fillGhostRows(holder: Group, page: InstancePage): void {
+    const rows = this.ghostMeshRows;
+    rows.fill(page, this.levelCounts().detailed);
+    this.retireGhostRows();
+    const meshes = rows.meshes;
+    let ordinal = 0;
+    for (let row = 0; row < rows.rows; row++) {
+      const start = meshes.start[row] ?? 0;
+      const count = meshes.nearCount[row] ?? 0;
+      const mesh =
+        meshes.kind[row] === MESH_KIND_STUD
+          ? this.fillGhostStudRow(holder, page, meshes, row, start, count)
+          : this.fillGhostPartRow(holder, page, meshes, row, start, count);
+      this.ghostRowOrder[row] = mesh;
+      if (count > 0) writeEdgeId(mesh, ordinal++, GHOST_EDGE_SLOT);
+    }
+    const order = this.ghostRowOrder;
+    for (let row = rows.rows; row < order.length; row++) order[row] = undefined;
+  }
+
+  private orderGhostChildren(holder: Group): void {
+    const children = holder.children;
+    let at = 0;
+    for (let row = 0; row < this.ghostMeshRows.rows; row++) {
+      const mesh = this.ghostRowOrder[row];
+      if (mesh) children[at++] = mesh;
+    }
+    for (let i = 0; i < this.ghostPartRows.length; i++) {
+      const row = this.ghostPartRows[i];
+      if (row && !row.active) children[at++] = row.mesh;
+    }
+    for (let i = 0; i < this.ghostStudRows.length; i++) {
+      const row = this.ghostStudRows[i];
+      if (row && !row.active) children[at++] = row.mesh;
+    }
+    if (this.ghostOutline.parent === holder) children[at++] = this.ghostOutline;
+    if (at !== children.length) {
+      throw new Error(`the ghost holds ${children.length} children but ordered ${at}`);
+    }
+  }
+
+  private retireGhostRows(): void {
+    for (let i = 0; i < this.ghostPartRows.length; i++) {
+      const row = this.ghostPartRows[i];
+      if (!row) continue;
+      row.active = false;
+      row.mesh.visible = false;
+    }
+    for (let i = 0; i < this.ghostStudRows.length; i++) {
+      const row = this.ghostStudRows[i];
+      if (!row) continue;
+      row.active = false;
+      row.mesh.visible = false;
+    }
+  }
+
+  private disposeGhostRows(): void {
+    const holder = this.ghostHolder;
+    for (const row of this.ghostPartRows) {
+      holder.remove(row.mesh);
+      row.mesh.dispose();
+      row.amber.dispose();
+    }
+    for (const row of this.ghostStudRows) {
+      holder.remove(row.mesh);
+      row.mesh.dispose();
+      row.amber.dispose();
+    }
+    this.ghostPartRows.length = 0;
+    this.ghostStudRows.length = 0;
+    this.ghostRowOrder.length = 0;
+  }
+
+  private fillGhostPartRow(
+    holder: Group,
+    page: InstancePage,
+    meshes: MeshPage,
+    row: number,
+    start: number,
+    count: number,
+  ): InstancedMesh {
+    const pool = this.ghostPartRows;
+    let found: GhostPartRow | undefined;
+    let outgrown = -1;
+    for (let i = 0; i < pool.length; i++) {
+      const candidate = pool[i];
+      if (!candidate || candidate.active || !candidate.matches(meshes, row)) continue;
+      if (candidate.capacity >= count) {
+        found = candidate;
+        break;
+      }
+      outgrown = i;
+    }
+    found ??= this.ghostPartRow(holder, meshes, row, count, outgrown);
+    const mesh = found.mesh;
+    const material = this.ghostPartMaterial(found, meshes, row);
+    mesh.geometry = this.partGeometry(this.detailedLevel, meshes, row);
+    mesh.material = material;
+    shadeBy(mesh, material);
+    copyRange(page.matrices, start * MATRIX4_FLOATS, count * MATRIX4_FLOATS, found.matrices);
+    if (found.colors) {
+      copyRange(page.linearColors, start * COLOR_CHANNELS, count * COLOR_CHANNELS, found.colors);
+    }
+    copyRange(page.colorIndex, start, count, found.colorIndices);
+    writePieceStageAmber(mesh, found.amber, this.ghostMarks, start, count);
+    mesh.count = count;
+    fitInstancedSphere(mesh);
+    mesh.visible = true;
+    found.active = true;
+    return mesh;
+  }
+
+  private ghostPartMaterial(
+    row: GhostPartRow,
+    meshes: MeshPage,
+    meshRow: number,
+  ): MeshStandardNodeMaterial {
+    const materials = this.ghostMaterials;
+    if (meshes.kind[meshRow] === MESH_KIND_BODY) {
+      const look = this.slotLookOf(meshes.lookSlot[meshRow] ?? 0);
+      if (row.material === null || row.materials !== materials || row.look !== look) {
+        row.material = materials.instanceColored(look);
+        row.materials = materials;
+        row.look = look;
+      }
+      return row.material;
+    }
+    const part = this.detailedLevel.parts[meshes.shape[meshRow] ?? 0];
+    const alpha = part?.fixed[meshes.geometryIndex[meshRow] ?? 0]?.alpha ?? OPAQUE_ALPHA;
+    if (row.material === null || row.materials !== materials || row.alpha !== alpha) {
+      row.material = materials.vertexColored(alpha);
+      row.materials = materials;
+      row.alpha = alpha;
+    }
+    return row.material;
+  }
+
+  private ghostStudMaterial(
+    row: GhostStudRow,
+    meshes: MeshPage,
+    meshRow: number,
+  ): MeshStandardNodeMaterial {
+    const materials = this.ghostMaterials;
+    const look = this.slotLookOf(meshes.lookSlot[meshRow] ?? 0);
+    if (row.material === null || row.materials !== materials || row.look !== look) {
+      row.material = materials.basisInstanced(look);
+      row.materials = materials;
+      row.look = look;
+    }
+    return row.material;
+  }
+
+  private ghostPartRow(
+    holder: Group,
+    meshes: MeshPage,
+    row: number,
+    count: number,
+    outgrown: number,
+  ): GhostPartRow {
+    const pool = this.ghostPartRows;
+    const old = outgrown >= 0 ? pool[outgrown] : undefined;
+    const capacity = old ? grownCapacity(old.capacity, count) : count;
+    const kind = meshes.kind[row] ?? 0;
+    const matrices = new InstancedBufferAttribute(
+      new Float32Array(capacity * MATRIX4_FLOATS),
+      MATRIX4_FLOATS,
+    );
+    const colors =
+      kind === MESH_KIND_BODY
+        ? new InstancedBufferAttribute(new Float32Array(capacity * COLOR_CHANNELS), COLOR_CHANNELS)
+        : undefined;
+    const colorIndices = new InstancedBufferAttribute(new Uint32Array(capacity), 1);
+    const mesh = this.instancedMesh(
+      this.partGeometry(this.detailedLevel, meshes, row),
+      this.partMaterial(this.detailedLevel, meshes, row, this.ghostMaterials),
+      capacity,
+      matrices,
+      colors,
+      colorIndices,
+    );
+    shareIdentityOnParent(mesh, holder);
+    holder.add(mesh);
+    const made = new GhostPartRow(
+      kind,
+      meshes.shape[row] ?? 0,
+      meshes.geometryIndex[row] ?? 0,
+      meshes.lookSlot[row] ?? 0,
+      meshes.mirrored[row] ?? 0,
+      mesh,
+      matrices,
+      colors,
+      colorIndices,
+      new InstancedBufferAttribute(new Float32Array(capacity), 1),
+      capacity,
+    );
+    if (old) {
+      holder.remove(old.mesh);
+      old.mesh.dispose();
+      old.amber.dispose();
+      pool[outgrown] = made;
+    } else {
+      pool.push(made);
+    }
+    return made;
+  }
+
+  private fillGhostStudRow(
+    holder: Group,
+    page: InstancePage,
+    meshes: MeshPage,
+    row: number,
+    start: number,
+    count: number,
+  ): StudMesh {
+    const source = this.ghostStudSource(meshes, row);
+    const pool = this.ghostStudRows;
+    let found: GhostStudRow | undefined;
+    let outgrown = -1;
+    for (let i = 0; i < pool.length; i++) {
+      const candidate = pool[i];
+      if (!candidate || candidate.active || !candidate.matches(meshes, row)) continue;
+      if (candidate.capacity >= count && candidate.source === source) {
+        found = candidate;
+        break;
+      }
+      outgrown = i;
+    }
+    found ??= this.ghostStudRow(holder, meshes, row, source, count, outgrown);
+    const mesh = found.mesh;
+    const material = this.ghostStudMaterial(found, meshes, row);
+    mesh.material = material;
+    shadeBy(mesh, material);
+    const studStart = start - page.partCount;
+    copyRange(
+      page.studTranslations,
+      studStart * TRANSLATION_FLOATS,
+      count * TRANSLATION_FLOATS,
+      found.translations,
+    );
+    copyRange(page.studBasisAndColorIndex, studStart, count, found.basisAndColorIndex);
+    writePieceStageAmber(mesh, found.amber, this.ghostMarks, start, count);
+    mesh.geometry.instanceCount = count;
+    mesh.computeBoundingSphere();
+    mesh.visible = true;
+    found.active = true;
+    return mesh;
+  }
+
+  private ghostStudSource(meshes: MeshPage, row: number): BufferGeometry {
+    const primitive = this.detailedLevel.studs[meshes.shape[row] ?? 0];
+    if (!primitive) throw new Error(`mesh row ${row} names a stud primitive that is missing`);
+    return this.handed(primitive, meshes, row);
+  }
+
+  private ghostStudRow(
+    holder: Group,
+    meshes: MeshPage,
+    row: number,
+    source: BufferGeometry,
+    count: number,
+    outgrown: number,
+  ): GhostStudRow {
+    const pool = this.ghostStudRows;
+    const old = outgrown >= 0 ? pool[outgrown] : undefined;
+    const capacity = old ? grownCapacity(old.capacity, count) : count;
+    const translations = new InstancedBufferAttribute(
+      new Float32Array(capacity * TRANSLATION_FLOATS),
+      TRANSLATION_FLOATS,
+    );
+    const basisAndColorIndex = new InstancedBufferAttribute(new Uint32Array(capacity), 1);
+    const material = this.ghostMaterials.basisInstanced(this.slotLookOf(meshes.lookSlot[row] ?? 0));
+    const mesh = new StudMesh(
+      studGeometry(source, translations, basisAndColorIndex),
+      material,
+      translations,
+      basisAndColorIndex,
+      this.studBases,
+    );
+    mesh.matrixAutoUpdate = false;
+    shareIdentityOnParent(mesh, holder);
+    holder.add(mesh);
+    const made = new GhostStudRow(
+      meshes.shape[row] ?? 0,
+      meshes.lookSlot[row] ?? 0,
+      meshes.mirrored[row] ?? 0,
+      mesh,
+      translations,
+      basisAndColorIndex,
+      source,
+      new InstancedBufferAttribute(new Float32Array(capacity), 1),
+      capacity,
+    );
+    if (old) {
+      holder.remove(old.mesh);
+      old.mesh.dispose();
+      old.amber.dispose();
+      pool[outgrown] = made;
+    } else {
+      pool.push(made);
+    }
+    return made;
   }
 
   private rebuildGhost(page: InstancePage): void {
@@ -2067,10 +2490,14 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     outline.matrixAutoUpdate = false;
     outline.renderOrder = GHOST_OUTLINE_RENDER_ORDER;
     outline.visible = this.ghostPrecise;
-    outline.scale.set(x1 - x0, y1 - y0, z1 - z0);
-    outline.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+    outline.scale.x = x1 - x0;
+    outline.scale.y = y1 - y0;
+    outline.scale.z = z1 - z0;
+    outline.position.x = (x0 + x1) / 2;
+    outline.position.y = (y0 + y1) / 2;
+    outline.position.z = (z0 + z1) / 2;
     outline.updateMatrix();
-    ghost.add(outline);
+    if (outline.parent !== ghost) ghost.add(outline);
   }
 
   private showGhostHit(): void {
@@ -2081,10 +2508,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const ghost = this.ghost;
     if (!ghost || shown === this.ghostBodyShown) return;
     this.ghostBodyShown = shown;
-    const { children } = ghost;
-    for (let c = 0; c < children.length; c++) {
-      const child = children[c];
-      if (child && child !== this.ghostOutline) child.visible = shown;
+    for (let i = 0; i < this.ghostPartRows.length; i++) {
+      const row = this.ghostPartRows[i];
+      if (row) row.mesh.visible = shown && row.active;
+    }
+    for (let i = 0; i < this.ghostStudRows.length; i++) {
+      const row = this.ghostStudRows[i];
+      if (row) row.mesh.visible = shown && row.active;
     }
   }
 
@@ -2093,6 +2523,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.selectionObjects = this.fitBoxes(this.selectionGroup, this.selectionObjects, boxes, () =>
       this.selectionStrokes.box(),
     );
+    this.planSelection.set(boxes);
   }
 
   setMarkers(markers: ReadonlyArray<EdgeMarker>): void {
@@ -2472,6 +2903,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     needs: ChunkNeeds,
     edgeSlot: number,
     replacedSpheres: RowSpheres | undefined,
+    materials: PlasticMaterials = this.materials,
+    shellMaterials: PlasticMaterials = this.shellMaterials,
   ): ChunkRecord {
     const group = new Group();
     group.matrixAutoUpdate = false;
@@ -2482,7 +2915,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       replaced: replacedSpheres,
       built: new RowSpheres(page, meshes.kind.length),
     };
-    this.addInstances(group, page, meshes, this.materials, this.shellMaterials, swaps, reuse);
+    this.addInstances(group, page, meshes, materials, shellMaterials, swaps, reuse);
     const meshCount = group.children.length;
     if (!swaps) writeNearEdgeIds(group, meshes, edgeSlot);
     const extent = pageExtent(page, this.partBounds);
@@ -2512,16 +2945,6 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       colors: new InstancedBufferAttribute(linearColorsOf(page, start, end), COLOR_CHANNELS),
       colorIndices: new InstancedBufferAttribute(colorIndicesOf(page, start, end), 1),
     };
-  }
-
-  private addNearInstances(
-    holder: Group,
-    page: InstancePage,
-    materials: PlasticMaterials,
-  ): MeshPage {
-    const meshes = meshPageOf(page, this.levelCounts().detailed, undefined);
-    this.addInstances(holder, page, meshes, materials, materials, undefined, undefined);
-    return meshes;
   }
 
   private addInstances(
@@ -2868,6 +3291,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       ghost.updateMatrixWorld(true);
     }
     for (const anchored of this.selectionObjects) this.positionAnchored(anchored);
+    this.planSelection.rebase(this.renderOriginX, this.renderOriginZ);
     this.positionAnchored(this.ghostHitAnchor);
     for (const record of this.vehicles.values()) this.placeVehicle(record);
     this.edgeMarkers.place(this.renderOriginX, this.renderOriginZ);
@@ -3150,21 +3574,60 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.showFarModels();
     const flat = this.camera === this.orthographic;
     if (!flat) this.refreshShadows();
-    this.chunkHolders.show(!flat);
-    this.farModelHolders.show(!flat);
-    this.edgeMarkers.group.visible = !flat;
-    this.plan.root.visible = flat;
-    for (const band of this.reachBands) band.visible = flat;
-    if (flat) {
-      this.measurePlanScale();
-      this.plan.prepare(this.planScale);
-    }
-    this.showGhostBody(!flat || !this.plan.drawsHeld());
+    this.showLayersFor(flat);
     renderer.info.reset();
     const lookPipeline = this.camera === this.perspective ? this.pipeline : undefined;
     this.noteShapes.showFills(lookPipeline === undefined);
     if (lookPipeline) lookPipeline.render();
     else renderer.render(this.scene, this.camera);
+  }
+
+  private stageOverlays(): void {
+    this.ghostHit.visible = false;
+    this.ghostHit.matrixAutoUpdate = false;
+    this.ghostHit.renderOrder = GHOST_HIT_RENDER_ORDER;
+    this.overlayRoot.add(
+      this.ghostHit,
+      this.edgeMarkers.group,
+      this.planSelection.group,
+      this.trackEndArrows.group,
+      this.guides.lines,
+      this.noteShapes.fills,
+      this.noteShapes.lines,
+    );
+    this.scene.add(this.plan.root);
+  }
+
+  private showLayersFor(flat: boolean): void {
+    this.chunkHolders.show(!flat);
+    this.farModelHolders.show(!flat);
+    this.edgeMarkers.group.visible = !flat;
+    this.selectionGroup.visible = !flat;
+    this.planSelection.show(flat);
+    this.plan.root.visible = flat;
+    for (const band of this.reachBands) band.visible = flat;
+    if (flat) {
+      this.measurePlanScale();
+      this.plan.prepare(this.planScale);
+      this.planSelection.setScale(this.planScale);
+    }
+    this.showGhostBody(!flat || !this.plan.drawsHeld());
+    this.showVehiclesFor(flat);
+  }
+
+  private showVehiclesFor(flat: boolean): void {
+    if (flat === this.vehiclesInPlan) return;
+    this.vehiclesInPlan = flat;
+    this.vehicleMaterials.drawInTransparentPass(flat);
+    this.vehicleShellMaterials.drawInTransparentPass(flat);
+    for (const record of this.vehicles.values()) this.orderVehicle(record);
+  }
+
+  private orderVehicle(record: VehicleRecord): void {
+    const order = this.vehiclesInPlan ? PLAN_VEHICLE_RENDER_ORDER : PART_RENDER_ORDER;
+    record.group.traverse((object) => {
+      if (object instanceof Mesh) object.renderOrder = order;
+    });
   }
 
   needsFrame(): boolean {

@@ -76,7 +76,7 @@ export interface PlacedModel {
   readonly facts: Int32Array;
   meetings: Float64Array;
   rayHit(ray: Float64Array): number;
-  aimedTop(ray: Float64Array, groundX: number, groundZ: number, out: Float64Array): boolean;
+  aimedTop(ray: Float64Array, ground: Float64Array, out: Float64Array): boolean;
   worldPartBoxes(): Float64Array;
   raiseToTopOver(x: number, z: number, highest: Float64Array): void;
   meetsInPlan(box: WorldBox): boolean;
@@ -87,15 +87,19 @@ export interface CarriedTrackParts {
   readonly outlines: ReadonlyArray<TrackOutline>;
 }
 
-export type CarriedTrackSource = (
-  placeable: Placeable,
-  handle: PlacementHandle,
-) => CarriedTrackParts | null;
+export type PlanPose = Pick<PlacementHandle, "x" | "z" | "yPlates" | "rot">;
+
+export type CarriedTrackSource = (placeable: Placeable, at: PlanPose) => CarriedTrackParts | null;
+
+export interface PlanFootprint {
+  readonly shape: PlanShape | null;
+  readonly carried: CarriedTrack | null;
+}
 
 export type LayerVisibility = Pick<LayerTable, "isHidden">;
 
 const NO_CARRIED_TRACK: CarriedTrackSource = () => null;
-const NO_INSTANCES: ReadonlySet<number> = new Set();
+export const NO_INSTANCES: ReadonlySet<number> = new Set();
 const AXES = 3;
 
 const HALF_STUD_LDU = STUD_LDU / 2;
@@ -118,6 +122,41 @@ function slab(
 }
 
 const rayRange = new Float64Array(2);
+const rayBounds = new Float64Array(BOX_FLOATS);
+
+function rayEntersBounds(ray: Float64Array, bounds: Float64Array, range: Float64Array): boolean {
+  range[0] = 0;
+  range[1] = Number.POSITIVE_INFINITY;
+  for (let axis = 0; axis < AXES; axis++) {
+    const origin = ray[axis] ?? 0;
+    const direction = ray[axis + AXES] ?? 0;
+    const lo = bounds[axis] ?? 0;
+    const hi = bounds[axis + AXES] ?? 0;
+    if (direction === 0) {
+      if (!(origin >= lo && origin <= hi)) return false;
+      continue;
+    }
+    const t1 = (lo - origin) / direction;
+    const t2 = (hi - origin) / direction;
+    range[0] = Math.max(range[0] ?? 0, Math.min(t1, t2));
+    range[1] = Math.min(range[1] ?? 0, Math.max(t1, t2));
+    if (!((range[0] ?? 0) <= (range[1] ?? 0))) return false;
+  }
+  return true;
+}
+
+function rayEntersTopFace(ray: Float64Array, bounds: Float64Array, range: Float64Array): boolean {
+  const down = ray[4] ?? 0;
+  if (down >= 0) return false;
+  const t = ((bounds[4] ?? 0) - (ray[1] ?? 0)) / down;
+  if (t < 0) return false;
+  const x = (ray[0] ?? 0) + (ray[3] ?? 0) * t;
+  const z = (ray[2] ?? 0) + (ray[5] ?? 0) * t;
+  if (!(x >= (bounds[0] ?? 0) && x <= (bounds[3] ?? 0))) return false;
+  if (!(z >= (bounds[2] ?? 0) && z <= (bounds[5] ?? 0))) return false;
+  range[0] = t;
+  return true;
+}
 
 export function rayBoxDistance(
   ray: Float64Array,
@@ -135,23 +174,6 @@ export function rayBoxDistance(
     slab(ray[1] ?? 0, ray[4] ?? 0, minY, maxY, rayRange) &&
     slab(ray[2] ?? 0, ray[5] ?? 0, minZ, maxZ, rayRange);
   return hit ? (rayRange[0] ?? 0) : Number.POSITIVE_INFINITY;
-}
-
-export function rayTopFaceDistance(
-  ray: Float64Array,
-  minX: number,
-  minZ: number,
-  maxX: number,
-  maxZ: number,
-  top: number,
-): number {
-  const down = ray[4] ?? 0;
-  if (down >= 0) return Number.POSITIVE_INFINITY;
-  const t = (top - (ray[1] ?? 0)) / down;
-  if (t < 0) return Number.POSITIVE_INFINITY;
-  const x = (ray[0] ?? 0) + (ray[3] ?? 0) * t;
-  const z = (ray[2] ?? 0) + (ray[5] ?? 0) * t;
-  return x >= minX && x <= maxX && z >= minZ && z <= maxZ ? t : Number.POSITIVE_INFINITY;
 }
 
 const WHOLE_MODEL_CHUNKS = 3;
@@ -374,6 +396,68 @@ export function posedBox(box: LocalBox, x: number, z: number, yLdu: number, rot:
   return new LatticePose(x, z, rot).boxOf(box, yLdu);
 }
 
+export function localBodyBox(
+  partBoxes: Float32Array,
+  without: ReadonlySet<number>,
+): Float64Array | null {
+  const body = new Float64Array(BOX_STRIDE);
+  let found = false;
+  for (let b = 0, instance = 0; b < partBoxes.length; b += BOX_FLOATS, instance++) {
+    if (without.has(instance)) continue;
+    for (let axis = 0; axis < AXES; axis++) {
+      const lo = partBoxes[b + BOX_MIN_X + axis] ?? 0;
+      const hi = partBoxes[b + BOX_MAX_X + axis] ?? 0;
+      body[BOX_MIN_X + axis] = found ? Math.min(body[BOX_MIN_X + axis] ?? 0, lo) : lo;
+      body[BOX_MAX_X + axis] = found ? Math.max(body[BOX_MAX_X + axis] ?? 0, hi) : hi;
+    }
+    found = true;
+  }
+  return found ? body : null;
+}
+
+export function writePosedBox(
+  local: ArrayLike<number>,
+  x: number,
+  z: number,
+  yLdu: number,
+  rot: number,
+  out: Float64Array,
+): void {
+  posingScratch.at(x, z, rot).worldBox(local, 0, yLdu, out, 0);
+}
+
+function bodyBoxWithout(
+  partBoxes: Float32Array,
+  pose: LatticePose,
+  yLdu: number,
+  without: ReadonlySet<number>,
+): Float64Array | null {
+  const local = localBodyBox(partBoxes, without);
+  if (local === null) return null;
+  const body = new Float64Array(BOX_STRIDE);
+  pose.worldBox(local, 0, yLdu, body, 0);
+  return body;
+}
+
+export function planFootprint(
+  placeable: Placeable,
+  at: PlanPose,
+  carriedTrack: CarriedTrackSource,
+  planShapes: PlanShapes,
+): PlanFootprint {
+  const carried = carriedTrack(placeable, at);
+  const shape = planShapes.of(placeable, at.rot, carried?.instances ?? NO_INSTANCES);
+  if (carried === null) return { shape, carried: null };
+  const pose = new LatticePose(at.x, at.z, at.rot);
+  const bodyBox = bodyBoxWithout(
+    placeable.partBoxes,
+    pose,
+    at.yPlates * PLATE_LDU,
+    carried.instances,
+  );
+  return { shape, carried: { outlines: carried.outlines, bodyBox } };
+}
+
 export function posedBoxInto(
   box: LocalBox,
   x: number,
@@ -550,34 +634,10 @@ class PlacedEntry implements PlacedModel {
     this.tallyParts(chunkOrigins);
     this.tallyStuds(chunkOrigins);
     this.markCells(chunkOrigins);
-    const carried = carriedTrack(placeable, handle);
-    this.shape = planShapes.of(placeable, handle.rot, carried?.instances ?? NO_INSTANCES);
-    this.carried =
-      carried === null
-        ? null
-        : { outlines: carried.outlines, bodyBox: this.bodyBox(carried.instances) };
+    const { shape, carried } = planFootprint(placeable, handle, carriedTrack, planShapes);
+    this.shape = shape;
+    this.carried = carried;
     clearFacts(this.facts, 0);
-  }
-
-  private bodyBox(without: ReadonlySet<number>): Float64Array | null {
-    const local = this.placeable.partBoxes;
-    const part = new Float64Array(BOX_STRIDE);
-    const body = new Float64Array(BOX_STRIDE);
-    let found = false;
-    for (let b = 0, instance = 0; b < local.length; b += BOX_FLOATS, instance++) {
-      if (without.has(instance)) continue;
-      this.pose.worldBox(local, b, this.yLdu, part, 0);
-      if (!found) {
-        body.set(part);
-        found = true;
-        continue;
-      }
-      for (let axis = 0; axis < AXES; axis++) {
-        body[BOX_MIN_X + axis] = Math.min(body[BOX_MIN_X + axis] ?? 0, part[BOX_MIN_X + axis] ?? 0);
-        body[BOX_MAX_X + axis] = Math.max(body[BOX_MAX_X + axis] ?? 0, part[BOX_MAX_X + axis] ?? 0);
-      }
-    }
-    return found ? body : null;
   }
 
   worldPartBoxes(): Float64Array {
@@ -886,14 +946,18 @@ class PlacedEntry implements PlacedModel {
     return restPlaneLdu(this.placeable.restDipLdu, ldu);
   }
 
-  aimedTop(ray: Float64Array, groundX: number, groundZ: number, out: Float64Array): boolean {
+  aimedTop(ray: Float64Array, ground: Float64Array, out: Float64Array): boolean {
     const box = this.box;
-    if (
-      rayBoxDistance(ray, box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ) ===
-      Number.POSITIVE_INFINITY
-    ) {
-      return false;
-    }
+    const bounds = rayBounds;
+    bounds[0] = box.minX;
+    bounds[1] = box.minY;
+    bounds[2] = box.minZ;
+    bounds[3] = box.maxX;
+    bounds[4] = box.maxY;
+    bounds[5] = box.maxZ;
+    if (!rayEntersBounds(ray, bounds, rayRange)) return false;
+    const groundX = ground[0] ?? 0;
+    const groundZ = ground[1] ?? 0;
     const boxes = this.placeable.partBoxes;
     const { cos, sin } = this;
     let found = false;
@@ -912,10 +976,18 @@ class PlacedEntry implements PlacedModel {
       const maxZ = Math.max(az, bz);
       const top = this.yLdu + (boxes[b + 4] ?? 0);
       const overGround = groundX >= minX && groundX <= maxX && groundZ >= minZ && groundZ <= maxZ;
-      const t = overGround
-        ? rayBoxDistance(ray, minX, this.yLdu + (boxes[b + 1] ?? 0), minZ, maxX, top, maxZ)
-        : rayTopFaceDistance(ray, minX, minZ, maxX, maxZ, top);
-      if (t === Number.POSITIVE_INFINITY || (found && t >= (out[0] ?? 0))) continue;
+      bounds[0] = minX;
+      bounds[1] = this.yLdu + (boxes[b + 1] ?? 0);
+      bounds[2] = minZ;
+      bounds[3] = maxX;
+      bounds[4] = top;
+      bounds[5] = maxZ;
+      const hits = overGround
+        ? rayEntersBounds(ray, bounds, rayRange)
+        : rayEntersTopFace(ray, bounds, rayRange);
+      if (!hits) continue;
+      const t = rayRange[0] ?? 0;
+      if (found && t >= (out[0] ?? 0)) continue;
       out[0] = t;
       out[1] = this.yLdu + this.restTop(boxes[b + 4] ?? 0);
       const entersTop = !overGround || t === (top - (ray[1] ?? 0)) / (ray[4] ?? 0);

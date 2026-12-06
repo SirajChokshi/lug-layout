@@ -3,7 +3,14 @@ import { inject, injectable } from "inversify";
 import { errorText } from "../edit/error-text.ts";
 import type { LibrarySearchStatus } from "./library-part-search.ts";
 import { LibraryQuery } from "./library-query.ts";
-import { OMR_SETS_LOD, OmrSetIndex, type OmrSetHit } from "./omr-set-index.ts";
+import {
+  ANY_OMR_SET,
+  OMR_SETS_LOD,
+  OmrSetIndex,
+  type OmrSetFilter,
+  type OmrSetHit,
+  type OmrThemeChoice,
+} from "./omr-set-index.ts";
 
 export interface OmrSetSearchView {
   readonly query: string;
@@ -11,16 +18,24 @@ export interface OmrSetSearchView {
   readonly hits: ReadonlyArray<OmrSetHit>;
   readonly total: number;
   readonly sets: number;
+  readonly modelled: number;
+  readonly withoutModel: number;
+  readonly filter: OmrSetFilter;
+  readonly browsing: boolean;
+  readonly themes: ReadonlyArray<OmrThemeChoice>;
+  readonly subthemes: ReadonlyArray<OmrThemeChoice>;
   readonly error: string | null;
 }
 
 export interface IOmrSetSearch {
   view(): OmrSetSearchView;
   subscribe(listener: () => void): () => void;
-  search(query: LibraryQuery, inCatalog: ReadonlySet<string>): void;
+  search(query: LibraryQuery, inCatalog: ReadonlySet<string>, filter?: OmrSetFilter): void;
+  open(): void;
 }
 
-export const OMR_SET_RESULT_LIMIT = 12;
+export const OMR_SET_RESULT_LIMIT = 500;
+const NO_THEMES: ReadonlyArray<OmrThemeChoice> = [];
 const MIN_QUERY_LENGTH = 2;
 const NOTHING_IN_CATALOG: ReadonlySet<string> = new Set();
 
@@ -31,6 +46,7 @@ export class OmrSetSearch implements IOmrSetSearch {
   private loading: Promise<void> | null = null;
   private absent = false;
   private inCatalog = NOTHING_IN_CATALOG;
+  private filter = ANY_OMR_SET;
   private query = LibraryQuery.parse("");
   private state: OmrSetSearchView = {
     query: "",
@@ -38,6 +54,12 @@ export class OmrSetSearch implements IOmrSetSearch {
     hits: [],
     total: 0,
     sets: 0,
+    modelled: 0,
+    withoutModel: 0,
+    filter: ANY_OMR_SET,
+    browsing: false,
+    themes: NO_THEMES,
+    subthemes: NO_THEMES,
     error: null,
   };
 
@@ -54,18 +76,30 @@ export class OmrSetSearch implements IOmrSetSearch {
     return () => this.listeners.delete(listener);
   }
 
-  search(query: LibraryQuery, inCatalog: ReadonlySet<string>): void {
-    if (query.text === this.state.query && inCatalog === this.inCatalog) return;
+  search(
+    query: LibraryQuery,
+    inCatalog: ReadonlySet<string>,
+    filter: OmrSetFilter = ANY_OMR_SET,
+  ): void {
+    const same = query.text === this.state.query && inCatalog === this.inCatalog;
+    if (same && filter === this.filter) return;
     this.inCatalog = inCatalog;
     this.query = query;
+    this.filter = filter;
+    const asked = query.text.length >= MIN_QUERY_LENGTH || filter.theme.length > 0;
     if (this.absent) {
       this.set({ ...this.state, query: query.text, status: "off", hits: [], total: 0 });
-    } else if (this.index !== null || query.text.length < MIN_QUERY_LENGTH) {
+    } else if (this.index !== null || !asked) {
       this.set(this.searched());
     } else {
       this.set({ ...this.state, query: query.text, status: "loading", hits: [], total: 0 });
       void this.load();
     }
+  }
+
+  open(): void {
+    if (this.index !== null || this.absent || this.loading !== null) return;
+    void this.load();
   }
 
   private load(): Promise<void> {
@@ -96,13 +130,25 @@ export class OmrSetSearch implements IOmrSetSearch {
 
   private searched(): OmrSetSearchView {
     const { text } = this.query;
-    const { index } = this;
-    const sizes = { sets: index?.size ?? 0 };
-    if (index === null || text.length < MIN_QUERY_LENGTH) {
-      return { query: text, status: "idle", hits: [], total: 0, ...sizes, error: null };
+    const { index, filter } = this;
+    const [root] = filter.theme;
+    const known = {
+      sets: index?.size ?? 0,
+      modelled: index?.modelled ?? 0,
+      filter,
+      themes: index?.themes([]) ?? NO_THEMES,
+      subthemes: index !== null && root !== undefined ? index.themes([root]) : NO_THEMES,
+      error: null,
+    };
+    const idle = { query: text, status: "idle", hits: [], total: 0, withoutModel: 0 } as const;
+    if (index === null) return { ...idle, ...known, browsing: false };
+    if (text.length >= MIN_QUERY_LENGTH) {
+      const found = index.search(this.query, OMR_SET_RESULT_LIMIT, this.inCatalog, filter);
+      return { query: text, status: "ready", ...found, ...known, browsing: false };
     }
-    const { hits, total } = index.search(this.query, OMR_SET_RESULT_LIMIT, this.inCatalog);
-    return { query: text, status: "ready", hits, total, ...sizes, error: null };
+    if (filter.theme.length === 0) return { ...idle, ...known, browsing: false };
+    const browsed = index.browse(filter, OMR_SET_RESULT_LIMIT, this.inCatalog);
+    return { query: text, status: "ready", ...browsed, ...known, browsing: true };
   }
 
   private set(next: OmrSetSearchView): void {

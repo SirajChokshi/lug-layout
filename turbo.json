@@ -25,6 +25,7 @@
         "!src/input-key-cli.ts",
         "!src/run-scope/**",
         "!src/shadow-library/**",
+        "!src/starter-inputs/**",
         "palette.json",
         "fixture-models.json",
         "omr-errata.json",
@@ -73,6 +74,10 @@
       "outputs": ["dist/**", "fixture-bundle/**"],
       "passThroughEnv": ["RUSTUP_HOME", "CARGO_HOME", "RUSTUP_TOOLCHAIN"]
     },
+    "@brr/schema#test": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/test-fixtures/outcome-vectors.json"]
+    },
     "@brr/asset-pipeline#test": {
       "dependsOn": ["^build", "@brr/asset-pipeline#build"],
       "inputs": [
@@ -86,8 +91,15 @@
     "@brr/domain#test": {
       "dependsOn": ["^build", "@brr/asset-pipeline#build"]
     },
+    "@brr/asset-pipeline#starter-inputs:restore": {
+      "cache": false
+    },
     "@brr/client#test": {
-      "dependsOn": ["^build", "@brr/asset-pipeline#build"]
+      "dependsOn": [
+        "^build",
+        "@brr/asset-pipeline#build",
+        "@brr/asset-pipeline#starter-inputs:restore"
+      ]
     },
     "@brr/web#build": {
       "dependsOn": ["^build", "@brr/asset-pipeline#build"],

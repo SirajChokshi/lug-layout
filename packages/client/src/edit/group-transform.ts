@@ -59,6 +59,10 @@ export function nearestStud(ldu: number): number {
   return Math.round(ldu / STUD_LDU) * STUD_LDU + 0;
 }
 
+export function nearestStudAt(values: Float64Array, at: number): number {
+  return Math.round((values[at] ?? 0) / STUD_LDU) * STUD_LDU + 0;
+}
+
 export function latticeCentre(box: WorldBox): LatticePoint {
   return { x: nearestStud((box.minX + box.maxX) / 2), z: nearestStud((box.minZ + box.maxZ) / 2) };
 }
@@ -104,7 +108,10 @@ export function pieceTurnedAbout(pose: Pose16, pivot: LatticePoint, turns: numbe
   return pose16(addZeta16(centre, offset), normalizeHeading16(pose.heading + steps));
 }
 
-export function pieceRelativePose(pose: Pose16, frame: PlacementPose): Pose16 {
+export function pieceRelativePose(
+  pose: Pose16,
+  frame: Pick<PlacementPose, "x" | "z" | "rot">,
+): Pose16 {
   const steps = QUARTER_TURN_16 * frame.rot;
   const offset = subtractZeta16(pose.position, latticeZeta16(frame.x, frame.z));
   return pose16(rotateZeta16(offset, steps), normalizeHeading16(pose.heading + steps));

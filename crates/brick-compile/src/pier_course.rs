@@ -1,10 +1,10 @@
 use crate::closed_sides::{sides_closed, SixteenthBox, Triangle};
-use crate::connect::PartRecords;
-use crate::flatten::StudReference;
 use crate::mesh::Mesh;
 use crate::top_surface::{TopCell, TopSurface};
 use brick_connect::constants::axis;
 use brick_connect::{Gender, Mate, MatingFace, SnapShape};
+use brick_extract::PartRecords;
+use brick_ldraw::flatten::StudReference;
 use brick_math::units::{PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU};
 
 const STUD: i64 = STUD_LDU as i64 * SIXTEENTHS_PER_LDU as i64;

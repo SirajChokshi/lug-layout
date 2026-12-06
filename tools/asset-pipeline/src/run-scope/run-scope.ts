@@ -82,7 +82,7 @@ export const PIPELINE_OTHER_INPUTS = [
   "packages/engine-wasm",
   "docs/verified-facts",
 ];
-const VERIFY_PIPELINE_EXTRA_INPUTS = ["packages/test-fixtures"];
+const VERIFY_PIPELINE_EXTRA_INPUTS = ["packages/test-fixtures", "apps/web/starters"];
 
 const OUTSIDE_THE_APP = [
   "infra",

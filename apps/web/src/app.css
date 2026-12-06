@@ -97,6 +97,7 @@ footer {
   --hud-hint-row: 18px;
   --hud-hotbar-share: 50%;
   --scale-bar-block: 36px;
+  --tool-hud-block: 0px;
   --target-floor: 24px;
 }
 
@@ -404,6 +405,7 @@ footer {
 }
 
 .editor[data-layout="narrow"][data-drawer] .tool-hud,
+.editor[data-layout="narrow"][data-drawer] .tool-outcome-overlay,
 .editor[data-layout="narrow"][data-drawer] .scale-bar,
 .editor[data-layout="narrow"][data-drawer] .canvas-key {
   display: none;
@@ -654,6 +656,77 @@ footer {
 
 .layers-issue {
   color: var(--status-danger);
+}
+
+.builders-panel {
+  font-size: var(--text-small);
+}
+
+.builders-panel > summary {
+  cursor: pointer;
+}
+
+.builders-glance {
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+}
+
+.builders-note {
+  margin: 0 0 var(--space-3);
+  color: var(--text-secondary);
+}
+
+.builder-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.builder-row,
+.builder-add,
+.owner-add {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.builder-row input[type="text"],
+.builder-add input,
+.owner-add input {
+  flex: 1;
+  min-width: 0;
+}
+
+.builder-row input[type="color"] {
+  width: var(--control-height);
+  height: var(--control-height);
+  padding: 0;
+}
+
+.builder-add {
+  margin-top: var(--space-4);
+}
+
+.selection-labels {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: var(--space-3) 0;
+}
+
+.selection-labels input[type="text"],
+.owner-field select {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.owner-add {
+  margin-top: var(--space-2);
 }
 
 .layers-note {
@@ -1545,7 +1618,8 @@ button.plan-issue:hover {
     .note-texts
   ),
 .editor[data-showcase="on"] > main > .scale-bar,
-.editor[data-showcase="on"] > section > .tool-hud {
+.editor[data-showcase="on"] > section > .tool-hud,
+.editor[data-showcase="on"] > section > .tool-outcome-overlay {
   display: none;
 }
 
@@ -1956,6 +2030,10 @@ footer a {
   min-width: 9em;
   font-variant-numeric: tabular-nums;
   text-align: center;
+}
+
+.track-smart p {
+  font-size: var(--text-small);
 }
 
 .track-brushes {
@@ -3053,6 +3131,15 @@ footer a {
   align-items: center;
   gap: var(--space-1);
   min-height: var(--target-min);
+}
+
+.selection-import {
+  margin: var(--space-2) 0;
+}
+
+.selection-import-file {
+  margin: 0 0 var(--space-1);
+  color: var(--text-secondary);
 }
 
 @media (pointer: coarse) {

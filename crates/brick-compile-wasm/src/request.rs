@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use brick_compile::cover::CoverShard;
 use brick_compile::vehicle::RailHeadBand;
-use brick_compile::Lod;
+use brick_ldraw::Lod;
 use serde::Deserialize;
 
 pub type Range = (usize, usize);

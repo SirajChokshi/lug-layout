@@ -2,12 +2,12 @@
 
 use std::collections::HashSet;
 
-use brick_compile::connect::{
+use brick_extract::{
     record_json, verified_patch_paths, ConnectorExtractor, InferredFeatures, PartRecords,
     PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps, TierRecord,
     CONNECTIVITY_LICENSE,
 };
-use brick_compile::Library;
+use brick_ldraw::Library;
 use serde_json::Value;
 
 use crate::reply::InferredRecords;
