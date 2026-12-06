@@ -588,6 +588,7 @@ export class EditorPage {
   }
 
   private async viewAtRest(): Promise<string> {
+    await expect(this.page.locator("#camera-state")).toHaveAttribute("data-glide-settled", "true");
     let resting = "";
     await expect
       .poll(
