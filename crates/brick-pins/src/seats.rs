@@ -1,4 +1,4 @@
-use brick_compile::connect::Mate;
+use brick_connect::Mate;
 use brick_math::units::SIXTEENTHS_PER_LDU;
 
 use crate::shapes::{Snap, Snaps};

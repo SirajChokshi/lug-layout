@@ -24,6 +24,7 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 name = "brick-compile"
 version = "0.1.0"
 dependencies = [
+ "brick-connect",
  "brick-math",
  "brick-tablegen",
  "miniz_oxide",
@@ -39,6 +40,7 @@ name = "brick-compile-cli"
 version = "0.1.0"
 dependencies = [
  "brick-compile",
+ "brick-connect",
  "brick-layout",
  "brick-layout-wasm",
  "brick-math",
@@ -51,10 +53,20 @@ name = "brick-compile-wasm"
 version = "0.1.0"
 dependencies = [
  "brick-compile",
+ "brick-connect",
  "brick-math",
  "serde",
  "serde_json",
  "wasmparser",
+]
+
+[[package]]
+name = "brick-connect"
+version = "0.1.0"
+dependencies = [
+ "brick-math",
+ "brick-tablegen",
+ "serde_json",
 ]
 
 [[package]]
@@ -89,8 +101,8 @@ dependencies = [
 name = "brick-pins"
 version = "0.1.0"
 dependencies = [
- "brick-compile",
  "brick-compile-cli",
+ "brick-connect",
  "brick-layout",
  "brick-math",
  "brick-plugin",

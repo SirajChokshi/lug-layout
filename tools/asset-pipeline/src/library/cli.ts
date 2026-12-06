@@ -1,7 +1,7 @@
 import type { GithubMirror } from "@brr/schema/bundle";
 import { spawnSync } from "node:child_process";
 import { appendFile, readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { catalogSourceDirectory, restoreFiles, type InputLock } from "../fetch-ldraw.ts";
 import { bundleBaseUrl } from "../pointer/live-bundles.ts";
@@ -40,6 +40,7 @@ const STORE_VARIABLES: StoreVariables = {
 const shadowPatchesRoot = join(toolRoot, "shadow-patches");
 const sectionVocabularyPath = join(toolRoot, "section-vocabulary.json");
 const inferredConnectorsPath = join(toolRoot, "inferred-connectors.json");
+const primitiveConnectorsPath = join(toolRoot, "primitive-connectors.json");
 const HTTP_NOT_FOUND = 404;
 
 interface StoreConfig {
@@ -152,12 +153,36 @@ async function restoreShadowLibrary(lock: InputLock): Promise<void> {
   await extractShadowArchive(join(directory, shadow.file), shadow.sha256, shadowLibraryRoot);
 }
 
-async function shadowPatchesCommand(check: boolean): Promise<void> {
+type ShadowPatchesRun =
+  | { readonly kind: "measure"; readonly check: boolean }
+  | { readonly kind: "survey"; readonly out: string };
+
+function shadowPatchesRun(args: ReadonlyArray<string>): ShadowPatchesRun | undefined {
+  const flag = args.indexOf("--survey");
+  if (flag === -1) return { kind: "measure", check: args.includes("--check") };
+  const out = args[flag + 1];
+  return out === undefined ? undefined : { kind: "survey", out: resolve(out) };
+}
+
+function shadowPatchesFlags(run: ShadowPatchesRun): ReadonlyArray<string> {
+  switch (run.kind) {
+    case "measure":
+      return run.check ? ["--check"] : [];
+    case "survey":
+      return ["--survey", run.out];
+    default: {
+      const unknown: never = run;
+      throw new Error(`unhandled shadow-patches run ${String(unknown)}`);
+    }
+  }
+}
+
+async function shadowPatchesCommand(run: ShadowPatchesRun): Promise<void> {
   const lock = await readLock();
   const { problems } = await extractLibrary(await archivePath(lock), lock, extractRoot);
   if (problems.length > 0) throw new Error(problems.join("\n"));
   await restoreShadowLibrary(lock);
-  const run = spawnSync(
+  const cargo = spawnSync(
     "cargo",
     [
       "run",
@@ -180,11 +205,13 @@ async function shadowPatchesCommand(check: boolean): Promise<void> {
       sectionVocabularyPath,
       "--inferred",
       inferredConnectorsPath,
-      ...(check ? ["--check"] : []),
+      "--primitives",
+      primitiveConnectorsPath,
+      ...shadowPatchesFlags(run),
     ],
     { cwd: repoRoot, stdio: "inherit" },
   );
-  if (run.status !== 0) throw new Error(`shadow-patches exited with ${String(run.status)}`);
+  if (cargo.status !== 0) throw new Error(`shadow-patches exited with ${String(cargo.status)}`);
 }
 
 type ServedState = "served" | "absent" | "unknown";
@@ -248,9 +275,16 @@ switch (command) {
   case "verify-served":
     await verifyServedCommand(process.argv.includes("--all") ? "all" : "pinned");
     break;
-  case "shadow-patches":
-    await shadowPatchesCommand(process.argv.includes("--check"));
+  case "shadow-patches": {
+    const run = shadowPatchesRun(process.argv.slice(3));
+    if (run === undefined) {
+      process.stderr.write("usage: library/cli.ts shadow-patches [--check|--survey <file>]\n");
+      process.exitCode = 2;
+    } else {
+      await shadowPatchesCommand(run);
+    }
     break;
+  }
   case "point":
   case "current":
   case "verify-pointer":
@@ -268,7 +302,7 @@ switch (command) {
     break;
   default:
     process.stderr.write(
-      "usage: library/cli.ts check|published|upload|served|verify-served [--all]|shadow-patches [--check]|point|current|verify-pointer [--all] [--wait]|prune [--dry-run]\n",
+      "usage: library/cli.ts check|published|upload|served|verify-served [--all]|shadow-patches [--check|--survey <file>]|point|current|verify-pointer [--all] [--wait]|prune [--dry-run]\n",
     );
     process.exitCode = 2;
 }

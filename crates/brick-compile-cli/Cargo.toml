@@ -10,6 +10,7 @@ name = "brick-compile"
 path = "src/main.rs"
 
 [dependencies]
+brick-connect.workspace = true
 brick-compile.workspace = true
 brick-layout.workspace = true
 brick-layout-wasm = { path = "../brick-layout-wasm" }

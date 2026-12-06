@@ -1,7 +1,8 @@
-use super::{
-    FaceSection, Gender, MatingFace, AXLE, CAP_FAR, CAP_ROOT, FEMALE_FINGER,
-    FINGER_RADIUS_UNSTATED, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
+use crate::faces::{
+    FaceSection, MatingFace, AXLE, CAP_FAR, CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED,
+    FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
 };
+use crate::model::Gender;
 use brick_math::units::SIXTEENTHS_PER_LDU;
 
 const DIMENSIONS: usize = 3;
