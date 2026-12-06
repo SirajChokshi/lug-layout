@@ -5,6 +5,16 @@ export class RecordingPlanScene implements IPlanSceneBackend {
   readonly placements = new Map<number, PlanInstances>();
   readonly partLines = new Map<number, PlanPartLines>();
   readonly partGlyphs = new Map<number, PlanSprite>();
+  trackLevels: Float64Array = new Float64Array(0);
+  trackSupports: Float64Array = new Float64Array(0);
+
+  setTrackLevels(heightsLdu: Float64Array): void {
+    this.trackLevels = heightsLdu;
+  }
+
+  setTrackSupports(supports: Float64Array): void {
+    this.trackSupports = supports;
+  }
 
   setSprite(id: number, sprite: PlanSprite): void {
     this.sprites.set(id, sprite);

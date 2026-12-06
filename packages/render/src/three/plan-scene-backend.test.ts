@@ -4,15 +4,18 @@ import { CHUNK_LDU } from "@brr/math";
 import type { PlanGlyph } from "@brr/schema/bundle";
 import {
   Color,
+  LineBasicNodeMaterial,
   LineSegments,
   Mesh,
   SRGBColorSpace,
   type InstancedBufferGeometry,
 } from "three/webgpu";
 import { describe, expect, it } from "vitest";
-import { PLAN_POSE_FLOATS, type PlanInstances } from "../plan-scene.ts";
+import { PLAN_POSE_FLOATS, type PlanInstances, type PlanPartLines } from "../plan-scene.ts";
+import { GROUND_CENTRELINE_SRGB, trackLevelTone, trackRampFootTone } from "../plan-track-levels.ts";
 import type { ChunkInstances, PartPalette, WorldBox } from "../scene-backend.ts";
 import { DisposeWatch, drawState, renderablesUnder } from "./dispose-watch.test-support.ts";
+import { DECK_EDGE_OUTWARD } from "./plan-decks.ts";
 import { PLAN_LDU_PER_PX, PLAN_SCALE_FLOATS, PLAN_STUD_PITCH_PX } from "./plan-scale.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
 
@@ -31,6 +34,45 @@ const UPRIGHT = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 const ON_ITS_SIDE = [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0];
 const BATCH_LDU = 8 * CHUNK_LDU;
 const REBUILDS = 5;
+const LOW_DECK_LDU = 16;
+const HIGH_DECK_LDU = 64;
+const DECK_MID_LDU = 4;
+const DECK_TOP_LDU = 8;
+const DECK_POINTS: ReadonlyArray<readonly [number, number]> = [
+  [0, 5],
+  [0, -5],
+  [20, -5],
+  [0, 5],
+  [20, -5],
+  [20, 5],
+];
+
+function placedAt(yLdu: number, zLdu: number): ReadonlyArray<number> {
+  return [1, 0, 0, 0, 0, 1, 0, yLdu, 0, 0, 1, zLdu];
+}
+
+function raisedTestLines(): PlanPartLines {
+  return {
+    topY: DECK_TOP_LDU,
+    bottomY: 0,
+    outline: new Float32Array(0),
+    centre: Float32Array.of(0, 0, 20, 0),
+    deck: Float32Array.from(DECK_POINTS.flat()),
+    deckEdges: Float32Array.of(0, 5, 20, 5, 20, -5, 0, -5),
+  };
+}
+
+function float32(values: ReadonlyArray<number>): number[] {
+  return Array.from(Float32Array.from(values));
+}
+
+function toneColors(rank: number, count: number) {
+  const tone = trackLevelTone(rank, count);
+  return {
+    fill: float32(new Color(tone.fillSrgb).toArray()),
+    ink: float32(new Color(tone.inkSrgb).toArray()),
+  };
+}
 
 function planScale(studPitchPx: number, lduPerPx: number): Float64Array {
   const scale = new Float64Array(PLAN_SCALE_FLOATS);
@@ -135,6 +177,50 @@ function meshesOf(backend: ThreeSceneBackend): ReadonlyArray<Mesh | LineSegments
   return backend.plan.root.children.flatMap((batch) =>
     batch.children.filter((child) => child instanceof Mesh || child instanceof LineSegments),
   );
+}
+
+function shadedTrack(backend: ThreeSceneBackend) {
+  const meshes = meshesOf(backend);
+  const deck = meshes.find(
+    (mesh) =>
+      mesh instanceof Mesh &&
+      !mesh.geometry.hasAttribute("deckFrom") &&
+      mesh.geometry.hasAttribute("color"),
+  );
+  const raisedCentre = meshes.find(
+    (mesh) => mesh instanceof LineSegments && mesh.geometry.hasAttribute("color"),
+  );
+  const groundCentre = meshes.find(
+    (mesh) =>
+      mesh instanceof LineSegments &&
+      !mesh.geometry.hasAttribute("color") &&
+      mesh.material instanceof LineBasicNodeMaterial &&
+      mesh.material.color.getHex() === GROUND_CENTRELINE_SRGB,
+  );
+  const edges = meshes.find((mesh) => mesh.geometry.hasAttribute("deckFrom"));
+  const from = Array.from(edges?.geometry.getAttribute("deckFrom").array ?? []);
+  const to = Array.from(edges?.geometry.getAttribute("deckTo").array ?? []);
+  const count = (edges?.geometry as InstancedBufferGeometry | undefined)?.instanceCount ?? 0;
+  return {
+    deckPositions: Array.from(deck?.geometry.getAttribute("position").array ?? []),
+    deckColors: Array.from(deck?.geometry.getAttribute("color").array ?? []),
+    groundCentre: {
+      positions: Array.from(groundCentre?.geometry.getAttribute("position").array ?? []),
+      color:
+        groundCentre?.material instanceof LineBasicNodeMaterial
+          ? float32(groundCentre.material.color.toArray())
+          : null,
+    },
+    raisedCentreColors: Array.from(raisedCentre?.geometry.getAttribute("color").array ?? []),
+    edges: Array.from({ length: count }, (_, s) => [
+      from[s * 4],
+      from[s * 4 + 1],
+      from[s * 4 + 2],
+      to[s * 4],
+      to[s * 4 + 2],
+      to[s * 4 + 3],
+    ]),
+  };
 }
 
 function premultiplied(srgb: number, alpha: number): ReadonlyArray<number> {
@@ -277,8 +363,11 @@ describe("the plan scene", () => {
     });
     backend.plan.setPartLines(0, {
       topY: 8,
+      bottomY: 0,
       outline: Float32Array.of(0, 0, 20, 0),
       centre: new Float32Array(0),
+      deck: new Float32Array(0),
+      deckEdges: new Float32Array(0),
     });
     const upright = [...UPRIGHT];
     upright[7] = 8;
@@ -314,8 +403,11 @@ describe("the plan scene", () => {
     const backend = backendWithPalette();
     backend.plan.setPartLines(0, {
       topY: 8,
+      bottomY: 0,
       outline: Float32Array.of(0, 0, 20, 0),
       centre: new Float32Array(0),
+      deck: new Float32Array(0),
+      deckEdges: new Float32Array(0),
     });
     const quarterTurn = [0, 0, 1, 100, 0, 1, 0, 0, -1, 0, 0, 200];
     backend.setChunk(5, { ...chunkWithStuds(0, []), matrices: Float32Array.from(quarterTurn) });
@@ -325,6 +417,96 @@ describe("the plan scene", () => {
     expect(Array.from(outline?.geometry.getAttribute("position").array ?? [])).toEqual([
       100, 8, 200, 100, 8, 180,
     ]);
+  });
+
+  it("draws a raised part over a deck tinted for its own height level, or mixed between the two nearest levels, under casing strokes outside its edges, colours its centreline by height, and leaves a part on the table as before", () => {
+    const backend = backendWithPalette();
+    backend.plan.setPartLines(0, raisedTestLines());
+    backend.plan.setTrackLevels(Float64Array.of(LOW_DECK_LDU, HIGH_DECK_LDU));
+    backend.setChunk(5, {
+      ...chunkWithStuds(0, []),
+      count: 3,
+      partIndex: Uint16Array.of(0, 0, 0),
+      colorIndex: Uint16Array.of(0, 0, 0),
+      matrices: Float32Array.from([
+        ...placedAt(0, 0),
+        ...placedAt(LOW_DECK_LDU, 100),
+        ...placedAt(HIGH_DECK_LDU, 200),
+      ]),
+    });
+    backend.plan.prepare(planScale(1, 1));
+    const drawn = shadedTrack(backend);
+    backend.plan.setTrackLevels(Float64Array.of(HIGH_DECK_LDU));
+    backend.plan.prepare(planScale(1, 1));
+    const oneLevel = shadedTrack(backend);
+    const low = toneColors(0, 2);
+    const high = toneColors(1, 2);
+    const ground = float32(new Color(GROUND_CENTRELINE_SRGB).toArray());
+    const deckAt = (yLdu: number, zLdu: number) =>
+      DECK_POINTS.flatMap(([x, z]) => [x, yLdu + DECK_MID_LDU, z + zLdu]);
+
+    expect(drawn).toEqual({
+      deckPositions: [...deckAt(LOW_DECK_LDU, 100), ...deckAt(HIGH_DECK_LDU, 200)],
+      deckColors: [...DECK_POINTS.flatMap(() => low.fill), ...DECK_POINTS.flatMap(() => high.fill)],
+      groundCentre: { positions: [0, DECK_TOP_LDU, 0, 20, DECK_TOP_LDU, 0], color: ground },
+      raisedCentreColors: [...low.ink, ...low.ink, ...high.ink, ...high.ink],
+      edges: [
+        [0, LOW_DECK_LDU + DECK_TOP_LDU, 105, 20, 105, DECK_EDGE_OUTWARD],
+        [20, LOW_DECK_LDU + DECK_TOP_LDU, 95, 0, 95, DECK_EDGE_OUTWARD],
+        [0, HIGH_DECK_LDU + DECK_TOP_LDU, 205, 20, 205, DECK_EDGE_OUTWARD],
+        [20, HIGH_DECK_LDU + DECK_TOP_LDU, 195, 0, 195, DECK_EDGE_OUTWARD],
+      ],
+    });
+    const foot = new Color(trackRampFootTone().fillSrgb);
+    const lowOnOneLevel = foot
+      .clone()
+      .lerp(new Color(trackLevelTone(0, 1).fillSrgb), LOW_DECK_LDU / HIGH_DECK_LDU);
+    expect(oneLevel.deckColors).toEqual([
+      ...DECK_POINTS.flatMap(() => float32(lowOnOneLevel.toArray())),
+      ...DECK_POINTS.flatMap(() => toneColors(0, 1).fill),
+    ]);
+  });
+
+  it("marks each support under raised track with a box and its diagonals, at the height of the deck it carries, once outlines show", () => {
+    const backend = backendWithPalette();
+    const minX = CHUNK_LDU + 20;
+    backend.plan.setTrackSupports(Float64Array.of(minX, 40, minX + 40, 120, HIGH_DECK_LDU));
+    const supports = backend.plan.root.children[1];
+    backend.plan.prepare(planScale(1, 1));
+    const hiddenWhileSmall = supports?.visible;
+    backend.plan.prepare(planScale(ZOOMED_IN_PX, 1));
+    const [halo] = (supports?.children ?? []) as Mesh[];
+    const geometry = halo?.geometry as InstancedBufferGeometry | undefined;
+    const from = Array.from(geometry?.getAttribute("deckFrom").array ?? []);
+    const to = Array.from(geometry?.getAttribute("deckTo").array ?? []);
+    const strokes = Array.from({ length: geometry?.instanceCount ?? 0 }, (_, s) => [
+      from[s * 4],
+      from[s * 4 + 2],
+      to[s * 4],
+      to[s * 4 + 2],
+      from[s * 4 + 1],
+    ]);
+
+    expect({
+      hiddenWhileSmall,
+      shown: supports?.visible,
+      draws: supports?.children.length,
+      anchoredAt: supports?.position.x,
+      strokes,
+    }).toEqual({
+      hiddenWhileSmall: false,
+      shown: true,
+      draws: 2,
+      anchoredAt: CHUNK_LDU,
+      strokes: [
+        [20, 40, 60, 40, HIGH_DECK_LDU],
+        [60, 40, 60, 120, HIGH_DECK_LDU],
+        [60, 120, 20, 120, HIGH_DECK_LDU],
+        [20, 120, 20, 40, HIGH_DECK_LDU],
+        [20, 40, 60, 120, HIGH_DECK_LDU],
+        [20, 120, 60, 40, HIGH_DECK_LDU],
+      ],
+    });
   });
   it("draws a moved ghost from glyphs only once every member has one, and shows none while any is missing so the 3D ghost alone stands in", () => {
     const backend = backendWithPalette();

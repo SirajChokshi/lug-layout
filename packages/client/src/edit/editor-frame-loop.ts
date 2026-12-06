@@ -2,7 +2,8 @@ import { SCENE_BACKEND, type ChunkTier, type FrameStats, type ISceneBackend } fr
 import { inject, injectable } from "inversify";
 import type { IEditorCamera } from "../camera/editor-camera.ts";
 import type { IScaleBar } from "../camera/scale-bar.ts";
-import { EDITOR_CAMERA, SCALE_BAR, WORLD_SESSION } from "../tokens.ts";
+import { EDITOR_CAMERA, PLAN_TRACK_HEIGHTS, SCALE_BAR, WORLD_SESSION } from "../tokens.ts";
+import type { IPlanTrackHeights } from "./plan-track-heights.ts";
 import type { IWorldSession } from "./world-session.ts";
 
 export interface EditorStats {
@@ -114,6 +115,7 @@ export class EditorFrameLoop implements IEditorFrameLoop {
     @inject(EDITOR_CAMERA) private readonly camera: Pick<IEditorCamera, "frame" | "resize">,
     @inject(WORLD_SESSION) private readonly session: Pick<IWorldSession, "pollCamera">,
     @inject(SCALE_BAR) private readonly scaleBar: Pick<IScaleBar, "refresh">,
+    @inject(PLAN_TRACK_HEIGHTS) private readonly trackHeights: Pick<IPlanTrackHeights, "refresh">,
   ) {}
 
   view(): FrameLoopView {
@@ -179,6 +181,7 @@ export class EditorFrameLoop implements IEditorFrameLoop {
       const startMs = performance.now();
       this.camera.frame(startMs);
       this.scaleBar.refresh();
+      this.trackHeights.refresh();
       this.session.pollCamera();
       const onPresented = this.onPresented;
       const awaitsGpu = onPresented !== null || this.measureIndex >= 0 || this.firstFrame;

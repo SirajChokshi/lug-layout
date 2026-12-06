@@ -1,5 +1,5 @@
 import type { PartShapeAsset } from "@brr/catalog";
-import { placeSegments, pointOnSegment, type PlacedSegment } from "@brr/domain";
+import { placeSegments, pointOnSegment } from "@brr/domain";
 import { STUD_LDU, ZETA16_ORDER, zeta16ToStuds } from "@brr/math";
 import type { PlanPartLines, PlanSprite } from "@brr/render";
 import {
@@ -12,6 +12,21 @@ import {
 const HEADING_STEP_RADIANS = (2 * Math.PI) / ZETA16_ORDER;
 const HALF_STEP_RADIANS = HEADING_STEP_RADIANS / 2;
 const CENTRELINE_STEP_RADIANS = Math.PI / 64;
+const WIDTH_SAMPLES_PER_STEP = 64;
+const WIDTH_SAMPLED_END_SHARE = 0.25;
+const EMPTY = new Float32Array(0);
+
+interface RoutePoint {
+  readonly x: number;
+  readonly z: number;
+  readonly heading: number;
+  readonly along: number;
+}
+
+interface RoutePath {
+  readonly points: ReadonlyArray<RoutePoint>;
+  readonly length: number;
+}
 
 function ringArea(ring: PlanOutline[number]): number {
   let twice = 0;
@@ -46,41 +61,131 @@ function outlineSegments(outline: PlanOutline): Float32Array {
   return Float32Array.from(segments);
 }
 
-function centreSegments(pieces: ReadonlyArray<TrackPiece>): Float32Array {
-  const segments: number[] = [];
-  for (const piece of pieces) {
-    const { xLdu, zLdu, headingHalfSteps } = piece.partFrame;
-    const cos = Math.cos(headingHalfSteps * HALF_STEP_RADIANS);
-    const sin = Math.sin(headingHalfSteps * HALF_STEP_RADIANS);
-    const pushInPartFrame = (segment: PlacedSegment, along: number): void => {
-      const point = pointOnSegment(segment, along);
-      const dx = point.x - xLdu;
-      const dz = point.z - zLdu;
-      segments.push(cos * dx + sin * dz, -sin * dx + cos * dz);
-    };
-    for (const route of piece.routes) {
-      const start = piece.connectors[route.from]?.pose;
-      if (!start) continue;
-      const at = zeta16ToStuds(start.position);
-      const placed = placeSegments(
-        {
-          x: at.x * STUD_LDU,
-          z: at.z * STUD_LDU,
-          heading: (start.heading + ZETA16_ORDER / 2) * HEADING_STEP_RADIANS,
-        },
-        route.segments,
-      );
-      for (const segment of placed) {
-        const turn = Math.abs(segment.curvature) * segment.length;
-        const steps = Math.max(1, Math.ceil(turn / CENTRELINE_STEP_RADIANS));
-        for (let k = 0; k < steps; k++) {
-          pushInPartFrame(segment, (segment.length * k) / steps);
-          pushInPartFrame(segment, (segment.length * (k + 1)) / steps);
-        }
+function routePaths(piece: TrackPiece, stepsPerRadian: number): RoutePath[] {
+  const { xLdu, zLdu, headingHalfSteps } = piece.partFrame;
+  const turn = headingHalfSteps * HALF_STEP_RADIANS;
+  const cos = Math.cos(turn);
+  const sin = Math.sin(turn);
+  return piece.routes.flatMap((route) => {
+    const start = piece.connectors[route.from]?.pose;
+    if (!start) return [];
+    const at = zeta16ToStuds(start.position);
+    const placed = placeSegments(
+      {
+        x: at.x * STUD_LDU,
+        z: at.z * STUD_LDU,
+        heading: (start.heading + ZETA16_ORDER / 2) * HEADING_STEP_RADIANS,
+      },
+      route.segments,
+    );
+    const points: RoutePoint[] = [];
+    let before = 0;
+    for (const segment of placed) {
+      const swept = Math.abs(segment.curvature) * segment.length;
+      const steps = Math.max(1, Math.ceil(swept * stepsPerRadian));
+      for (let k = points.length === 0 ? 0 : 1; k <= steps; k++) {
+        const along = (segment.length * k) / steps;
+        const point = pointOnSegment(segment, along);
+        const dx = point.x - xLdu;
+        const dz = point.z - zLdu;
+        points.push({
+          x: cos * dx + sin * dz,
+          z: -sin * dx + cos * dz,
+          heading: point.heading - turn,
+          along: before + along,
+        });
       }
+      before += segment.length;
+    }
+    return [{ points, length: before }];
+  });
+}
+
+function centreSegments(paths: ReadonlyArray<RoutePath>): Float32Array {
+  const segments: number[] = [];
+  for (const { points } of paths) {
+    for (let k = 1; k < points.length; k++) {
+      const a = points[k - 1];
+      const b = points[k];
+      if (a && b) segments.push(a.x, a.z, b.x, b.z);
     }
   }
   return Float32Array.from(segments);
+}
+
+function rayExit(rings: PlanOutline, x: number, z: number, dx: number, dz: number): number | null {
+  let nearest: number | null = null;
+  for (const ring of rings) {
+    for (let k = 0; k < ring.length; k++) {
+      const [ax = 0, az = 0] = ring[k] ?? [];
+      const [bx = 0, bz = 0] = ring[(k + 1) % ring.length] ?? [];
+      const ex = (bx - ax) / OUTLINE_UNITS_PER_LDU;
+      const ez = (bz - az) / OUTLINE_UNITS_PER_LDU;
+      const denominator = dx * ez - dz * ex;
+      if (denominator === 0) continue;
+      const fx = ax / OUTLINE_UNITS_PER_LDU - x;
+      const fz = az / OUTLINE_UNITS_PER_LDU - z;
+      const t = (fx * ez - fz * ex) / denominator;
+      const u = (fx * dz - fz * dx) / denominator;
+      if (t <= 0 || u < 0 || u > 1) continue;
+      if (nearest === null || t < nearest) nearest = t;
+    }
+  }
+  return nearest;
+}
+
+function sampledHalfWidth(rings: PlanOutline, paths: ReadonlyArray<RoutePath>): number | null {
+  let widest: number | null = null;
+  for (const { points, length } of paths) {
+    const endShare = length * WIDTH_SAMPLED_END_SHARE;
+    for (let k = 1; k < points.length; k++) {
+      const a = points[k - 1];
+      const b = points[k];
+      if (!a || !b) continue;
+      for (let s = 0; s < WIDTH_SAMPLES_PER_STEP; s++) {
+        const f = (s + 0.5) / WIDTH_SAMPLES_PER_STEP;
+        const along = a.along + (b.along - a.along) * f;
+        if (along > endShare && along < length - endShare) continue;
+        const x = a.x + (b.x - a.x) * f;
+        const z = a.z + (b.z - a.z) * f;
+        const heading = a.heading + (b.heading - a.heading) * f;
+        const nx = -Math.sin(heading);
+        const nz = Math.cos(heading);
+        const left = rayExit(rings, x, z, nx, nz);
+        const right = rayExit(rings, x, z, -nx, -nz);
+        if (left === null || right === null) continue;
+        const half = Math.min(left, right);
+        if (widest === null || half > widest) widest = half;
+      }
+    }
+  }
+  return widest;
+}
+
+function offset(point: RoutePoint, by: number): readonly [number, number] {
+  return [point.x - Math.sin(point.heading) * by, point.z + Math.cos(point.heading) * by];
+}
+
+function deckGeometry(
+  paths: ReadonlyArray<RoutePath>,
+  halfWidth: number,
+): { readonly deck: Float32Array; readonly deckEdges: Float32Array } {
+  const deck: number[] = [];
+  const edges: number[] = [];
+  for (const { points } of paths) {
+    for (let k = 1; k < points.length; k++) {
+      const a = points[k - 1];
+      const b = points[k];
+      if (!a || !b) continue;
+      const [alx, alz] = offset(a, halfWidth);
+      const [arx, arz] = offset(a, -halfWidth);
+      const [blx, blz] = offset(b, halfWidth);
+      const [brx, brz] = offset(b, -halfWidth);
+      deck.push(alx, alz, arx, arz, brx, brz, alx, alz, brx, brz, blx, blz);
+      edges.push(alx, alz, blx, blz, brx, brz, arx, arz);
+    }
+  }
+  return { deck: Float32Array.from(deck), deckEdges: Float32Array.from(edges) };
 }
 
 export function planPartLines(
@@ -88,10 +193,19 @@ export function planPartLines(
   pieces: ReadonlyArray<TrackPiece>,
 ): PlanPartLines | null {
   if (!part.outline) return null;
+  const paths = pieces
+    .filter((piece) => piece.part === part.id)
+    .flatMap((piece) => routePaths(piece, 1 / CENTRELINE_STEP_RADIANS));
+  const halfWidth = sampledHalfWidth(outerRings(part.outline), paths);
+  const { deck, deckEdges } =
+    halfWidth === null ? { deck: EMPTY, deckEdges: EMPTY } : deckGeometry(paths, halfWidth);
   return {
     topY: part.boundsMax[1],
+    bottomY: part.boundsMin[1],
     outline: outlineSegments(part.outline),
-    centre: centreSegments(pieces.filter((piece) => piece.part === part.id)),
+    centre: centreSegments(paths),
+    deck,
+    deckEdges,
   };
 }
 
