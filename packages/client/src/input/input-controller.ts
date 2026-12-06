@@ -1,7 +1,11 @@
 import { inject, injectable } from "inversify";
 import type { IEditorCamera, WheelInput } from "../camera/editor-camera.ts";
 import type { ScreenRect } from "../camera/safe-insets.ts";
-import { TwoFingerTouch } from "../camera/two-finger-touch.ts";
+import {
+  TwoFingerTouch,
+  type TwoFingerCamera,
+  type TwoFingerGesture,
+} from "../camera/two-finger-touch.ts";
 import type { PlacementKey } from "@brr/domain";
 import {
   closesOverlay,
@@ -67,7 +71,7 @@ export interface Marquee {
   readonly height: number;
 }
 
-export type CanvasDrag = DragKind | "pinch";
+export type CanvasDrag = DragKind | "two-fingers" | TwoFingerGesture;
 
 export interface InputSnapshot {
   readonly drag: CanvasDrag | null;
@@ -95,7 +99,8 @@ export interface IInputController {
   pointerModifiers(altKey: boolean, ctrlKey: boolean, typing: boolean): void;
   blur(): void;
   pointerDown(pointer: PointerInput): boolean;
-  pointerMove(pointer: PointerInput): void;
+  pointerMove(pointer: PointerInput): boolean;
+  decideTwoFingers(): void;
   pointerUp(pointer: PointerInput, cancelled: boolean): void;
   pointerLeave(): void;
   hover(ndcX: number, ndcY: number): void;
@@ -170,9 +175,10 @@ export class InputController implements IInputController {
     @inject(HOTBAR) private readonly hotbar: IHotbar,
     @inject(SHOWCASE) private readonly showcase: IShowcase,
   ) {
-    const view: Pick<IEditorCamera, "twoFingerMove" | "orbit"> = {
+    const view: TwoFingerCamera = {
       twoFingerMove: (move) => this.camera.twoFingerMove(move),
-      orbit: (dxPx, dyPx) => this.orbitView(dxPx, dyPx),
+      orbitRequest: (request) => this.camera.orbitRequest(request),
+      snapshot: () => this.camera.snapshot(),
     };
     this.twoFingers = new TwoFingerTouch(view);
     editor.subscribe(() => this.showTableCursor());
@@ -437,11 +443,22 @@ export class InputController implements IInputController {
       pointer.clientY,
     );
     this.drag = null;
-    this.publish({ drag: "pinch", marquee: null });
+    this.publish({ drag: "two-fingers", marquee: null });
     return true;
   }
 
+  decideTwoFingers(): void {
+    this.twoFingers.decide(this.camera.snapshot().mode === "plan");
+    this.showTwoFingerGesture();
+  }
+
+  private showTwoFingerGesture(): void {
+    const gesture = this.twoFingers.gesture;
+    if (gesture !== null && gesture !== this.state.drag) this.publish({ drag: gesture });
+  }
+
   private liftTwoFingers(pointerId: number): void {
+    this.decideTwoFingers();
     this.ignoredTouches.add(this.twoFingers.otherFinger(pointerId));
     this.twoFingers.end();
     this.publish({ drag: null });
@@ -484,12 +501,14 @@ export class InputController implements IInputController {
     if (selectDrag) active.kind = selectDrag;
   }
 
-  pointerMove(pointer: PointerInput): void {
+  pointerMove(pointer: PointerInput): boolean {
     if (this.twoFingers.holds(pointer.pointerId)) {
-      this.twoFingers.move(pointer);
-      return;
+      const undecided = this.twoFingers.gesture === null;
+      if (this.twoFingers.move(pointer)) return true;
+      if (undecided) this.showTwoFingerGesture();
+      return false;
     }
-    if (this.ignoredTouches.has(pointer.pointerId)) return;
+    if (this.ignoredTouches.has(pointer.pointerId)) return false;
     const { ndcX, ndcY } = pointer;
     this.lastNdcX = ndcX;
     this.lastNdcY = ndcY;
@@ -514,13 +533,14 @@ export class InputController implements IInputController {
       active.lastNdcY = ndcY;
     }
     this.editor.pointerMove(ndcX, ndcY);
-    if (!active) return;
+    if (!active) return false;
     if (active.kind === "tool") this.editor.dragMove(ndcX, ndcY);
     if (active.kind === "box" || active.kind === "move") this.editor.selectDragMove(ndcX, ndcY);
     this.publish({
       drag: active.kind,
       marquee: active.kind === "box" ? marqueeOf(active, pointer.clientX, pointer.clientY) : null,
     });
+    return false;
   }
 
   pointerUp(pointer: PointerInput, cancelled: boolean): void {
