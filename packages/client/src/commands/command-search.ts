@@ -1,4 +1,5 @@
 import { LABEL_AT, placementLabel, type PlacementKey } from "@brr/domain";
+import { catalogItemOf, catalogView } from "../catalog/catalog-listing.ts";
 import type { CatalogSearchView } from "../catalog/catalog-search.ts";
 import { LibraryQuery } from "../catalog/library-query.ts";
 import type { PaletteIndex } from "../catalog/palette-index.ts";
@@ -128,7 +129,7 @@ function placedResult(item: CatalogItemView, copy: PlacedCopy): PlacedResult {
 
 function browse(sources: PaletteSources): ReadonlyArray<PaletteResult> {
   const recent = sources.recent.flatMap((id): ItemResult[] => {
-    const item = sources.catalog.find((entry) => entry.id === id);
+    const item = catalogView(sources.catalog, id);
     return item ? [{ kind: "item", item, recent: true }] : [];
   });
   const commands = LISTED.map((spec): CommandResult => ({
@@ -157,7 +158,7 @@ function serverItems(
   return workerHits.flatMap((hit): ItemResult[] => {
     const item = byId.get(hit.id);
     if (item === undefined || shown.has(item.id) || !index.admits(item.id, query)) return [];
-    return [{ kind: "item", item, recent: recent.includes(item.id) }];
+    return [{ kind: "item", item, recent: recent.includes(catalogItemOf(item)) }];
   });
 }
 
@@ -185,9 +186,9 @@ export function searchPalette(
   for (const hit of sources.index.search(parsed, "all")) {
     const narrowed = hit.items.length < hit.entry.items.length;
     itemsInHitOrder(sources.index, hit.items, narrowed).forEach((item, variant) => {
-      const recent = sources.recent.includes(item.id);
+      const recent = sources.recent.includes(catalogItemOf(item));
       const score = variant === 0 ? hit.score : hit.score - OTHER_COLOR_PENALTY;
-      matched.set(item.id, { item, score });
+      matched.set(catalogItemOf(item), { item, score });
       scored.push({
         result: { kind: "item", item, recent },
         score: recent ? score + RECENT_BONUS : score,
@@ -195,8 +196,14 @@ export function searchPalette(
       });
     });
   }
-  for (const copy of sources.placed(new Set(matched.keys()))) {
-    const match = matched.get(copy.item);
+  const standingFor = new Map(
+    sources.catalog.flatMap((view) => {
+      const item = catalogItemOf(view);
+      return matched.has(item) ? [[view.id, item] as const] : [];
+    }),
+  );
+  for (const copy of sources.placed(new Set(standingFor.keys()))) {
+    const match = matched.get(standingFor.get(copy.item) ?? "");
     if (!match) continue;
     scored.push({
       result: placedResult(match.item, copy),

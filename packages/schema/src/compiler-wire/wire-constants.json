@@ -1,22 +1,6 @@
 {
   "protocol": { "version": 2 },
   "frame": { "headerLengthBytes": 4 },
-  "gender": { "male": 0, "female": 1 },
-  "source": { "shadow": 1, "primitive": 2, "inferred": 4, "patch": 8 },
-  "status": { "verified": 0, "unverified": 1 },
-  "axis": { "posX": 0, "negX": 1, "posY": 2, "negY": 3, "posZ": 4, "negZ": 5 },
-  "free": { "axis": -1 },
-  "section": {
-    "round": 0,
-    "axle": 1,
-    "square": 2,
-    "flareJoinsPrevious": 3,
-    "flareJoinsNext": 4,
-    "maleFinger": 5,
-    "femaleFinger": 6
-  },
-  "sectionSize": { "fingerRadiusUnstated": 0.0 },
-  "cap": { "root": 1, "far": 2 },
   "namespace": { "shadow": "shadow:", "shadowPatch": "shadow-patch:" },
   "segment": { "source": "source", "io": "io", "bbm": "bbm", "drawn": "drawn" },
   "faceSegment": {

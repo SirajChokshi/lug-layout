@@ -10,11 +10,13 @@ import {
   type ITrainPlay,
   type PlayMissing,
   type PlaySnapshot,
+  type PlayTrainView,
   type ShellMode,
 } from "@brr/client";
 import { useEffect } from "react";
 import { shortcutText } from "./keys.tsx";
 import { RunningGearPanel } from "./running-gear-panel.tsx";
+import { trainName } from "./train-tags.tsx";
 import { useEditorSnapshot } from "./use-editor.ts";
 import { usePlaySnapshot } from "./use-play.ts";
 
@@ -34,13 +36,29 @@ function studsPerSecond(lduPerS: number): string {
   return (Math.abs(lduPerS) / STUD_LDU).toFixed(1);
 }
 
+function heldText(train: number | null, label: string | null): string {
+  return train === null ? `held by ${label ?? "a train"}` : `held by train ${train + 1}`;
+}
+
 function motionText(snapshot: PlaySnapshot): string {
   if (snapshot.derailSpeedLduPerS > 0) return "derailed";
+  const driven = snapshot.trains[snapshot.driven];
   if (snapshot.speedLduPerS === 0) {
     if (snapshot.targetLduPerS === 0) return "stopped";
-    return snapshot.heldBy === null ? "starting" : `held by ${snapshot.heldBy}`;
+    if (snapshot.heldBy === null) return "starting";
+    return heldText(driven?.heldByTrain ?? null, snapshot.heldBy);
   }
   return `studs/s ${snapshot.direction < 0 ? "backward" : "forward"}`;
+}
+
+function trainStateText(train: PlayTrainView): string {
+  if (train.derailSpeedLduPerS > 0) return "derailed";
+  if (train.blockedBy !== null && train.speedLduPerS === 0) return `stopped at ${train.blockedBy}`;
+  if (train.heldBy !== null && train.speedLduPerS === 0) {
+    return heldText(train.heldByTrain, train.heldBy);
+  }
+  if (train.speedLduPerS === 0) return "stopped";
+  return `${studsPerSecond(train.speedLduPerS)} studs/s`;
 }
 
 function waitingText(snapshot: PlaySnapshot, editor: EditorSnapshot): string {
@@ -154,21 +172,26 @@ export function PlayPanel({
       )}
       {running && (
         <div className="play-controls">
-          {snapshot.trains.length > 1 && (
-            <label className="play-driven">
-              <span>Drive</span>
-              <select
-                value={snapshot.driven}
-                onChange={(event) => play.chooseDriven(Number(event.target.value))}
-              >
-                {snapshot.trains.map((train) => (
-                  <option key={train.index} value={train.index}>
-                    {train.index + 1}. {train.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
+          <ul className="play-train-list" aria-label="Trains">
+            {snapshot.trains.map((train) => (
+              <li key={train.index}>
+                <button
+                  type="button"
+                  data-train={train.index}
+                  aria-pressed={train.index === snapshot.driven}
+                  title={
+                    train.index === snapshot.driven
+                      ? `Driving ${trainName(train)}`
+                      : `Drive ${trainName(train)}`
+                  }
+                  onClick={() => play.chooseDriven(train.index)}
+                >
+                  <span className="play-train-name">{trainName(train)}</span>
+                  <span className="play-train-state">{trainStateText(train)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
           <p className="play-speedometer" aria-live="polite">
             <span className="play-speed">{studsPerSecond(snapshot.speedLduPerS)}</span>
             <span className="play-motion">{motionText(snapshot)}</span>

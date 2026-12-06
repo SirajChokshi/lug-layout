@@ -3,12 +3,13 @@ use std::fs;
 
 use brick_compile::bake::ModelBaker;
 use brick_compile::connect::{
-    published_faces, verified_patch_paths, ConnectorExtractor, Gender, InferredFeatures,
+    published_faces, verified_patch_paths, ConnectorExtractor, InferredFeatures,
     PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
 use brick_compile::model::bake_model;
 use brick_compile::vehicle::PartFace;
 use brick_compile::{wire, Library};
+use brick_connect::{constants, Gender};
 use serde_json::{json, Value};
 
 use super::harness::{
@@ -294,8 +295,8 @@ fn face(published: &PartFace) -> Face {
         origin: published.origin,
         direction: published.direction,
         gender: match published.gender {
-            Gender::Male => wire::gender::MALE,
-            Gender::Female => wire::gender::FEMALE,
+            Gender::Male => constants::gender::MALE,
+            Gender::Female => constants::gender::FEMALE,
         },
         caps: published.caps,
         slide: u8::from(published.slide),
@@ -1079,19 +1080,19 @@ fn committed_host() -> Option<String> {
 }
 
 fn refuse_a_new_host_interface_without_a_new_protocol(host: &Value) {
-    let Some(pin) = committed_host() else {
-        return;
-    };
-    let pin: Value = serde_json::from_str(&pin).expect("the host pin is JSON");
-    if pin["protocol"] != json!(wire::protocol::VERSION) {
-        return;
-    }
-    let changes = host_interface::changes(&pin, host);
+    let pin: Option<Value> =
+        committed_host().map(|text| serde_json::from_str(&text).expect("the host pin is JSON"));
+    let refused = host_interface::refused(
+        pin.as_ref(),
+        host,
+        &host_interface::COMPILER_TARGETS,
+        &host_interface::scripted(),
+        wire::protocol::VERSION,
+    );
     assert!(
-        changes.is_empty(),
-        "the compiler module's host interface changed ({}), but the compiler protocol is still {}; bump {PROTOCOL_SOURCE}, then run `{REWRITE}`",
-        changes.join("; "),
-        wire::protocol::VERSION
+        refused.is_empty(),
+        "the built compiler modules don't fit the host pin ({}): build exactly the targets in COMPILER_TARGETS, and for a new target or a changed import or export bump {PROTOCOL_SOURCE}, then run `{REWRITE}`",
+        refused.join("; ")
     );
 }
 
