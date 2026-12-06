@@ -7,9 +7,9 @@ use brick_compile::connect::{
     InferredFeatures, PartRecords, PrimitiveConnectors, PrimitiveTable, ShadowPatches, ShadowSnaps,
     TierRecord, CONNECTIVITY_LICENSE,
 };
-use brick_compile::ldraw::parse;
-use brick_compile::Library;
 use brick_compile_cli::{read_section_vocabulary, verified_patch_paths, LazyLibrary};
+use brick_ldraw::ldraw::parse;
+use brick_ldraw::Library;
 use serde_json::{json, Value};
 
 const PATCH_MANIFEST: &str = "manifest.json";

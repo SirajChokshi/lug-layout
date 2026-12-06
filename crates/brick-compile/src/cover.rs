@@ -23,11 +23,11 @@ pub use self::reservation::{part_cover_fits, AxisSpan, CellsCause, CellsTooLarge
 use self::round_facets::RoundFacets;
 pub use self::stud_field::{inscribed_radius, StudField};
 use self::triangle_tree::{TriangleHit, TriangleTree};
-use crate::clip::{clip_to_box, polygon_area};
-use crate::flatten::INHERIT_COLOR;
 use crate::mesh::{Mesh, WELD_EPSILON_LDU};
-use crate::round::PlacedRound;
 use crate::stud_fit::StudShape;
+use brick_geom::clip::{clip_to_box, polygon_area};
+use brick_ldraw::flatten::INHERIT_COLOR;
+use brick_ldraw::round::PlacedRound;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::sixteenth;
 use brick_math::trig::sincos;
@@ -1303,9 +1303,9 @@ fn bottom_plates(y: f64, bottom_y: f64) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clip::{clip_to_box, polygon_area};
-    use crate::flatten::Triangle;
     use crate::mesh;
+    use brick_geom::clip::{clip_to_box, polygon_area};
+    use brick_ldraw::flatten::Triangle;
 
     const STUD: StudShape = StudShape {
         height: 4.0,

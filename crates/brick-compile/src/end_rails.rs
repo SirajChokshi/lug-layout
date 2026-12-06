@@ -3,8 +3,8 @@ use std::f64::consts::PI;
 
 use num_bigint::BigInt;
 
-use crate::exact_tree::{FlatPolygon, PlanPoint};
 use crate::rail_scan::{level_scans_from_top, merged_intervals, scan_line_along, Interval};
+use brick_ldraw::exact_tree::{FlatPolygon, PlanPoint};
 use brick_math::exact::{Decimal, ExactRational};
 use brick_math::identify::{IDENTIFY_TEN_THOUSANDTHS, TEN_THOUSANDTHS_PER_LDU};
 use brick_math::trig::{cos, sin};
