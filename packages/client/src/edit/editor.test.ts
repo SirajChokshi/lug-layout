@@ -5616,7 +5616,7 @@ it.each([
   240_000,
 );
 
-it("keeps an opened plan open when its carried model files can't be stored afterwards, and keeps saying so through later results until another world opens", async () => {
+it("keeps an opened plan open when its carried model files can't be stored afterwards, keeps saying so through later results, refuses to leave it while they can't be stored, and stops saying so once they are and another world opens", async () => {
   const saving = await startImportingEditor();
   const cottage = await importUserFile(
     saving.editor,
@@ -5631,7 +5631,12 @@ it("keeps an opened plan open when its carried model files can't be stored after
   const saved = await saving.editor.exportPlan(planId);
   if (!saved) throw new Error(`the plan wasn't saved: ${saving.editor.snapshot().fileError}`);
 
-  const opening = await startImportingEditor((archives) => new FileRefusingRepository(archives));
+  const refusing: FileRefusingRepository[] = [];
+  const opening = await startImportingEditor((archives) => {
+    const repository = new FileRefusingRepository(archives);
+    refusing.push(repository);
+    return repository;
+  });
   const outcomes = opening.container.get(OUTCOMES);
   const opened = await opening.editor.openPlan(saved.bytes);
   const told = opening.editor.snapshot().fileError;
@@ -5642,7 +5647,13 @@ it("keeps an opened plan open when its carried model files can't be stored after
     said: saidLast(outcomes)?.headline,
     warnings: opening.editor.snapshot().storageWarnings,
   };
-  await opening.editor.newWorld("Elsewhere");
+  const refusedLeaving = {
+    left: await opening.editor.newWorld("Elsewhere"),
+    said: saidLast(outcomes),
+    warnings: opening.editor.snapshot().storageWarnings,
+  };
+  for (const repository of refusing) repository.refusesFiles = false;
+  const left = await opening.editor.newWorld("Elsewhere");
 
   expect(opened).toBe(true);
   expect(told).toMatch(
@@ -5651,7 +5662,20 @@ it("keeps an opened plan open when its carried model files can't be stored after
   expect(openedPoses).toEqual(posesOf(saving.editor));
   expect(openedUndo).toBe("open-plan");
   expect(afterExport).toEqual({ said: `Exported "World 1" to ${fileName}`, warnings: [told] });
-  expect(opening.editor.snapshot().storageWarnings).toEqual([]);
+  expect(refusedLeaving).toEqual({
+    left: false,
+    said: {
+      status: "refused",
+      headline: "New world",
+      detail: `new world failed: "World 1" isn't saved in this browser any more, and leaving it would lose it. Export a .brr.zip first`,
+    },
+    warnings: [told],
+  });
+  expect({
+    left,
+    world: opening.editor.snapshot().world?.name,
+    warnings: opening.editor.snapshot().storageWarnings,
+  }).toEqual({ left: true, world: "Elsewhere", warnings: [] });
 }, 240_000);
 
 it("keeps the trains on the rails in the one undo history and in the saved world: delete, undo and redo a train, and reopen the world", async () => {
@@ -6706,8 +6730,11 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
 }
 
 class FileRefusingRepository extends MemoryRepository {
-  override async putImportedFiles(): Promise<void> {
-    throw new DOMException("", "QuotaExceededError");
+  refusesFiles = true;
+
+  override async putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void> {
+    if (this.refusesFiles) throw new DOMException("", "QuotaExceededError");
+    await super.putImportedFiles(files);
   }
 }
 
