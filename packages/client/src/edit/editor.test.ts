@@ -152,7 +152,7 @@ import {
 import { readZip } from "@brr/storage/zip";
 import { eventDraft } from "../event/event-details.ts";
 import { WHOLE_PLAN_SELECTION, type ISheetSets } from "../sheets/sheet-sets.ts";
-import { MAIN_PLAN_LAYERS } from "../sheets/sheet-sets.ts";
+import { MAIN_PLAN_LAYERS, TABLE_PLAN_LAYERS, type StoredSheetSets } from "../sheets/sheet-sets.ts";
 import { ROOM_AREA } from "../sheets/sheet-areas.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -250,7 +250,7 @@ import type { ITrackBrushStore } from "./track-brush-store.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
 import { DEFAULT_TABLE_HEIGHT_MM, type IPlanService } from "../plan/plan-service.ts";
 import type { SheetDownload } from "../plan/plan-sheet-service.ts";
-import type { SheetFile } from "../sheets/sheet-document.ts";
+import type { SheetFile, SheetLayout } from "../sheets/sheet-document.ts";
 import {
   UNCHECKED_PLAN_RULES,
   blockingIssueCount,
@@ -20847,7 +20847,11 @@ it("states an overhang that isn't a whole millimetre the same while held as the 
 
 function sheetTexts(svg: string): string[] {
   return [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/gu)].map((match) =>
-    (match[1] ?? "").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&"),
+    (match[1] ?? "")
+      .replaceAll("&lt;", "<")
+      .replaceAll("&gt;", ">")
+      .replaceAll("&quot;", '"')
+      .replaceAll("&amp;", "&"),
   );
 }
 
@@ -27592,6 +27596,877 @@ describe("imported models kept with the world", () => {
   }, 240_000);
 });
 
+const NOTES_ROW = "Zone, label or ruler";
+const LEFT_OFF_LINES =
+  /Left off this sheet|· (?:Label|Zone name|Ruler length) "[^"]*", (?:too big to print at this sheet's scale|no clear spot (?:on its zone|where it's placed|by its ruler))/gu;
+const ZIP_MAGIC = [0x50, 0x4b];
+const TILED_AT_1_10: SheetLayout = {
+  kind: "tiled",
+  paper: "a4",
+  orientation: "portrait",
+  denominator: 10,
+  overlapMm: 10,
+};
+
+function leftOffAtFullScale(label: string) {
+  return {
+    scale: "1:5",
+    printed: false,
+    notesRow: false,
+    leftOff: ["Left off this sheet", `· Label "${label}", too big to print at this sheet's scale`],
+  };
+}
+
+async function setPages(
+  container: Container,
+  editor: IEditor,
+  planId: string,
+  setName: string,
+  requested: SheetLayout | null = null,
+) {
+  const set = container
+    .get(SHEET_SETS)
+    .sets(planId)
+    .find((candidate) => candidate.name === setName);
+  if (!set) throw new Error(`the plan has no ${setName}`);
+  const { layout, ...selection } = set;
+  const file = written(
+    await container
+      .get(PLAN_SHEET_SERVICE)
+      .download(editor, planId, { selection, layout: requested ?? layout, format: "svg" }),
+  );
+  const zipped = file.bytes[0] === ZIP_MAGIC[0] && file.bytes[1] === ZIP_MAGIC[1];
+  const zip = zipped ? await readZip(file.bytes) : null;
+  const blobs = zip ? [...(zip.ok ? zip.value.values() : [])] : [file.bytes];
+  return blobs.map((bytes) => {
+    const svg = new TextDecoder().decode(bytes);
+    return {
+      table: zipped ? (/· (Table \d+) · [^·<]+<\/title>/u.exec(svg)?.[1] ?? "") : setName,
+      texts: sheetTexts(svg),
+      svg,
+    };
+  });
+}
+
+function zoneNameOnItsZone(svg: string, name: string): boolean {
+  const shapes = /<g class="note-shapes" transform="scale\(([\d.]+)\)"[^>]*>([\s\S]*?)<\/g>/u.exec(
+    svg,
+  );
+  const outline = /<path class="note zone" d="([^"]*)"/u.exec(shapes?.[2] ?? "")?.[1];
+  const label = [
+    ...svg.matchAll(
+      /<text class="note zone-name" x="(-?[\d.]+)" y="(-?[\d.]+)"[^>]*>([^<]*)<\/text>/gu,
+    ),
+  ].find((match) => match[3] === name);
+  if (!shapes || outline === undefined || !label) return false;
+  const scale = Number(shapes[1]);
+  const corners = [...outline.matchAll(/(-?[\d.]+) (-?[\d.]+)/gu)].map(
+    ([, x, z]) => [Number(x) * scale, Number(z) * scale] as const,
+  );
+  const xs = corners.map(([x]) => x);
+  const zs = corners.map(([, z]) => z);
+  const [x, y] = [Number(label[1]), Number(label[2])];
+  return (
+    x >= Math.min(...xs) && x <= Math.max(...xs) && y >= Math.min(...zs) && y <= Math.max(...zs)
+  );
+}
+
+async function twoTablesWithCottages() {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  plans.drawTable({ minX: -640, minZ: 1280, maxX: 640, maxZ: 2560 });
+  await editor.importModelFile({
+    name: "my-cottage.ldr",
+    bytes: new TextEncoder().encode(MY_COTTAGE),
+  });
+  const cottage = editor.snapshot().modelImport?.item ?? "";
+  const place = placer(editor, backend);
+  await place(cottage, 0, 0);
+  await place(cottage, 0, 1920);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+  const tableOne = async (notes: ReadonlyArray<string>, layout: SheetLayout | null = null) => {
+    const texts = (await setPages(container, editor, planId, "Table setup sheets", layout))
+      .filter((page) => page.table === "Table 1")
+      .flatMap((page) => page.texts);
+    const read = texts.join(" ").replaceAll(/\s+/gu, " ");
+    return {
+      scale: texts.map((text) => /drawn at (1:\d+)/u.exec(text)?.[1]).find(Boolean) ?? null,
+      printed: notes.filter((note) => texts.includes(note)),
+      notesRow: texts.includes(NOTES_ROW),
+      leftOff: [...read.matchAll(LEFT_OFF_LINES)].map((match) => match[0]),
+    };
+  };
+  return { annotations: container.get(ANNOTATION_SERVICE), tableOne };
+}
+
+async function setSheets(
+  container: Container,
+  editor: IEditor,
+  planId: string,
+  setName: string,
+  notes: ReadonlyArray<string>,
+) {
+  const pages = await setPages(container, editor, planId, setName);
+  return [...new Set(pages.map((page) => page.table))].toSorted().map((table) => {
+    const texts = pages.filter((page) => page.table === table).flatMap((page) => page.texts);
+    return {
+      table,
+      scale: texts.map((text) => /drawn at (1:\d+)/u.exec(text)?.[1]).find(Boolean) ?? null,
+      notes: notes.filter((note) => texts.includes(note)),
+      notesRow: texts.includes(NOTES_ROW),
+    };
+  });
+}
+
+function tableSetupSheets(
+  container: Container,
+  editor: IEditor,
+  planId: string,
+  notes: ReadonlyArray<string>,
+) {
+  return setSheets(container, editor, planId, "Table setup sheets", notes);
+}
+
+describe("notes on sheets", () => {
+  it("prints the zones, labels and rulers of shown notes layers on a plan sheet beside a user's own cottage, a zone with its owner, and leaves them off once their layer is hidden", async () => {
+    const { editor, backend, container } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) =>
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+    );
+    const plans = container.get(PLAN_SERVICE);
+    const annotations = container.get(ANNOTATION_SERVICE);
+    const layers = container.get(LAYER_SERVICE);
+    const roster = container.get(CONTRIBUTOR_ROSTER);
+    const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+    await editor.importModelFile({
+      name: "my-cottage.ldr",
+      bytes: new TextEncoder().encode(MY_COTTAGE),
+    });
+    const cottage = editor.snapshot().modelImport?.item ?? "";
+    await placer(editor, backend)(cottage, 0, 0);
+    editor.chooseItem(null);
+    const priya = roster.add("Priya");
+    if (!priya.ok) throw new Error("Priya wasn't added");
+    const added = [
+      annotations.add({
+        kind: "zone",
+        layer: NOTES_LAYER.id,
+        owner: priya.value,
+        name: "Station",
+        color: "#2e7d32",
+        outline: [
+          [-600, -600],
+          [-200, -600],
+          [-200, -200],
+        ],
+      }),
+      annotations.add({
+        kind: "text",
+        layer: NOTES_LAYER.id,
+        text: "Dev's yard",
+        x: 200,
+        z: 400,
+        rot: 0,
+        heightStuds: 4,
+        color: "#16222c",
+      }),
+      annotations.add({
+        kind: "ruler",
+        layer: NOTES_LAYER.id,
+        from: { on: "point", x: -600, z: 600 },
+        to: { on: "point", x: 600, z: 600 },
+        color: "#c62828",
+      }),
+    ];
+    const printed = () => sheetTexts(container.get(PLAN_SHEET_SERVICE).printable(editor, planId));
+    const shown = printed();
+    layers.setVisible(NOTES_LAYER.id, false);
+    const hidden = printed();
+    const notes = ["Station · Priya", "Dev's yard", "60 studs · 48 cm"];
+
+    expect(added.map((note) => note.ok)).toEqual([true, true, true]);
+    expect(notes.map((text) => shown.includes(text))).toEqual([true, true, true]);
+    expect(notes.map((text) => hidden.includes(text))).toEqual([false, false, false]);
+  }, 240_000);
+
+  it("prints on a table's own setup sheet only the notes on that table, leaves a table without notes at the scale it has without them, and prints every note on the whole room's sheet, with a user's own cottage on each table", async () => {
+    const { editor, backend, container } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) =>
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+    );
+    const plans = container.get(PLAN_SERVICE);
+    const annotations = container.get(ANNOTATION_SERVICE);
+    const roster = container.get(CONTRIBUTOR_ROSTER);
+    const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+    plans.drawTable({ minX: 1280, minZ: -640, maxX: 2560, maxZ: 640 });
+    await editor.importModelFile({
+      name: "my-cottage.ldr",
+      bytes: new TextEncoder().encode(MY_COTTAGE),
+    });
+    const cottage = editor.snapshot().modelImport?.item ?? "";
+    const place = placer(editor, backend);
+    await place(cottage, 0, 0);
+    await place(cottage, 1920, 0);
+    editor.chooseItem(null);
+    await supportChecked(editor);
+    const notes = ["Station · Priya", "Dev's yard", "60 studs · 48 cm"];
+    const perTable = async () =>
+      (await tableSetupSheets(container, editor, planId, notes)).map(
+        ({ table, scale, notes: printed }) => ({ table, scale, notes: printed }),
+      );
+    const withoutNotes = await perTable();
+    const priya = roster.add("Priya");
+    if (!priya.ok) throw new Error("Priya wasn't added");
+    const added = [
+      annotations.add({
+        kind: "zone",
+        layer: NOTES_LAYER.id,
+        owner: priya.value,
+        name: "Station",
+        color: "#2e7d32",
+        outline: [
+          [-600, -600],
+          [-200, -600],
+          [-200, -200],
+        ],
+      }),
+      annotations.add({
+        kind: "text",
+        layer: NOTES_LAYER.id,
+        text: "Dev's yard",
+        x: 200,
+        z: 400,
+        rot: 0,
+        heightStuds: 4,
+        color: "#16222c",
+      }),
+      annotations.add({
+        kind: "ruler",
+        layer: NOTES_LAYER.id,
+        from: { on: "point", x: 960, z: -600 },
+        to: { on: "point", x: 960, z: 600 },
+        color: "#c62828",
+      }),
+    ];
+    const withNotes = await perTable();
+    const wholeRoom = sheetTexts(container.get(PLAN_SHEET_SERVICE).printable(editor, planId));
+    const priyasNameOnHerZone = (await setPages(container, editor, planId, "Table setup sheets"))
+      .filter((page) => page.table === "Table 1")
+      .some((page) => zoneNameOnItsZone(page.svg, "Station · Priya"));
+
+    expect({
+      added: added.map((note) => note.ok),
+      withoutNotes,
+      withNotes,
+      priyasNameOnHerZone,
+      wholeRoom: notes.filter((note) => wholeRoom.includes(note)),
+    }).toEqual({
+      added: [true, true, true],
+      priyasNameOnHerZone: true,
+      withoutNotes: [
+        { table: "Table 1", scale: "1:5", notes: [] },
+        { table: "Table 2", scale: "1:5", notes: [] },
+      ],
+      withNotes: [
+        { table: "Table 1", scale: "1:10", notes: ["Station · Priya", "Dev's yard"] },
+        { table: "Table 2", scale: "1:5", notes: [] },
+      ],
+      wholeRoom: notes,
+    });
+  }, 240_000);
+
+  it("keeps a note over the aisle off every table's setup sheet, at the scale each has without notes, and off the Main plan when it lies outside the tables, with a user's own cottage on each table", async () => {
+    const { editor, backend, container } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) =>
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+    );
+    const plans = container.get(PLAN_SERVICE);
+    const annotations = container.get(ANNOTATION_SERVICE);
+    const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+    plans.drawTable({ minX: -640, minZ: 1280, maxX: 640, maxZ: 2560 });
+    await editor.importModelFile({
+      name: "my-cottage.ldr",
+      bytes: new TextEncoder().encode(MY_COTTAGE),
+    });
+    const cottage = editor.snapshot().modelImport?.item ?? "";
+    const place = placer(editor, backend);
+    await place(cottage, 0, 0);
+    await place(cottage, 0, 1920);
+    editor.chooseItem(null);
+    await supportChecked(editor);
+    const notes = ["Crew aisle", "Public aisle"];
+    const sheets = async () => [
+      ...(await tableSetupSheets(container, editor, planId, notes)),
+      ...(await setSheets(container, editor, planId, "Main plan", notes)),
+    ];
+    const withoutNotes = await sheets();
+    const zone = (name: string, minZ: number, maxZ: number) =>
+      annotations.add({
+        kind: "zone",
+        layer: NOTES_LAYER.id,
+        name,
+        color: "#ef6c00",
+        outline: [
+          [-640, minZ],
+          [640, minZ],
+          [640, maxZ],
+          [-640, maxZ],
+        ],
+      }).ok;
+    const outside = zone("Crew aisle", 2560, 3200);
+    const withTheOuterAisle = await sheets();
+    const between = zone("Public aisle", 640, 1280);
+    const withBothAisles = await sheets();
+    const table1 = { table: "Table 1", scale: "1:5", notes: [], notesRow: false };
+    const table2 = { table: "Table 2", scale: "1:5", notes: [], notesRow: false };
+
+    expect({
+      added: [outside, between],
+      withoutNotes,
+      withTheOuterAisle,
+      withBothAisles,
+    }).toEqual({
+      added: [true, true],
+      withoutNotes: [
+        table1,
+        table2,
+        { table: "Main plan", scale: "1:5", notes: [], notesRow: false },
+      ],
+      withTheOuterAisle: [
+        table1,
+        table2,
+        { table: "Main plan", scale: "1:5", notes: [], notesRow: false },
+      ],
+      withBothAisles: [
+        table1,
+        table2,
+        { table: "Main plan", scale: "1:5", notes: ["Public aisle"], notesRow: true },
+      ],
+    });
+  }, 240_000);
+
+  it("keeps a table's own dimensions on its setup sheet when a user's labels lie near its opposite edges, one long enough to be moved in, with a user's own cottage on each table", async () => {
+    const { editor, backend, container } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) =>
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+    );
+    const plans = container.get(PLAN_SERVICE);
+    const annotations = container.get(ANNOTATION_SERVICE);
+    const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+    plans.drawTable({ minX: -640, minZ: 1280, maxX: 640, maxZ: 2560 });
+    await editor.importModelFile({
+      name: "my-cottage.ldr",
+      bytes: new TextEncoder().encode(MY_COTTAGE),
+    });
+    const cottage = editor.snapshot().modelImport?.item ?? "";
+    const place = placer(editor, backend);
+    await place(cottage, 0, 0);
+    await place(cottage, 0, 1920);
+    editor.chooseItem(null);
+    await supportChecked(editor);
+    const side = "64 studs · 51.2 cm";
+    const labels = ["Crew access only, no public", "Power strip"];
+    const tableOne = async () => {
+      const texts = (await setPages(container, editor, planId, "Table setup sheets"))
+        .filter((page) => page.table === "Table 1")
+        .flatMap((page) => page.texts);
+      return {
+        labels: labels.filter((label) => texts.includes(label)),
+        sides: texts.filter((text) => text === side).length,
+      };
+    };
+    const withoutNotes = await tableOne();
+    const added = [
+      annotations.add({
+        kind: "text",
+        layer: NOTES_LAYER.id,
+        text: "Crew access only, no public",
+        x: 620,
+        z: -560,
+        rot: 0,
+        heightStuds: 4,
+        color: "#16222c",
+      }).ok,
+      annotations.add({
+        kind: "text",
+        layer: NOTES_LAYER.id,
+        text: "Power strip",
+        x: -600,
+        z: 400,
+        rot: 1,
+        heightStuds: 4,
+        color: "#16222c",
+      }).ok,
+    ];
+    const withLabels = await tableOne();
+
+    expect({ added, withoutNotes, withLabels }).toEqual({
+      added: [true, true],
+      withoutNotes: { labels: [], sides: 2 },
+      withLabels: { labels, sides: 2 },
+    });
+  }, 240_000);
+
+  it("keeps a table's setup sheet at the scale it has without notes when a user's label is too big to print there, listing it as too big at that scale, with a user's own cottage on each table", async () => {
+    const { annotations, tableOne } = await twoTablesWithCottages();
+    const withoutNotes = await tableOne(["ENGINE SHED"]);
+    const shed = annotations.add({
+      kind: "text",
+      layer: NOTES_LAYER.id,
+      text: "ENGINE SHED",
+      x: -620,
+      z: -100,
+      rot: 0,
+      heightStuds: 15,
+      color: "#16222c",
+    });
+
+    expect({ added: shed.ok, withoutNotes, withTheShed: await tableOne(["ENGINE SHED"]) }).toEqual({
+      added: true,
+      withoutNotes: { scale: "1:5", printed: [], notesRow: false, leftOff: [] },
+      withTheShed: {
+        scale: "1:5",
+        printed: [],
+        notesRow: false,
+        leftOff: [
+          "Left off this sheet",
+          `· Label "ENGINE SHED", too big to print at this sheet's scale`,
+        ],
+      },
+    });
+  }, 240_000);
+
+  it("lists a zone's name that can't move clear of its table's dimensions and stay on its zone, drawing the zone, with a user's own cottage on each table", async () => {
+    const { annotations, tableOne } = await twoTablesWithCottages();
+    const zone = annotations.add({
+      kind: "zone",
+      layer: NOTES_LAYER.id,
+      name: "Crew only",
+      color: "#6a1b9a",
+      outline: [
+        [-640, -400],
+        [-600, -400],
+        [-600, -200],
+        [-640, -200],
+      ],
+    });
+
+    expect({ added: zone.ok, tableOne: await tableOne(["Crew only"]) }).toEqual({
+      added: true,
+      tableOne: {
+        scale: "1:10",
+        printed: [],
+        notesRow: true,
+        leftOff: ["Left off this sheet", '· Zone name "Crew only", no clear spot on its zone'],
+      },
+    });
+  }, 240_000);
+
+  it("lists a user's label as left off where its only clear spot at 1:10 is away from where it's placed, rather than drawing it there, with a user's own cottage on each table", async () => {
+    const { annotations, tableOne } = await twoTablesWithCottages();
+    const shed = annotations.add({
+      kind: "text",
+      layer: NOTES_LAYER.id,
+      text: "ENGINE SHED",
+      x: -620,
+      z: -100,
+      rot: 0,
+      heightStuds: 15,
+      color: "#16222c",
+    });
+
+    expect({ added: shed.ok, tiled: await tableOne(["ENGINE SHED"], TILED_AT_1_10) }).toEqual({
+      added: true,
+      tiled: {
+        scale: "1:10",
+        printed: [],
+        notesRow: false,
+        leftOff: ["Left off this sheet", `· Label "ENGINE SHED", no clear spot where it's placed`],
+      },
+    });
+  }, 240_000);
+
+  it("lists a ruler's length as left off where its only clear spot at 1:10 is away from its ruler, rather than drawing it there, with a user's own cottage on each table", async () => {
+    const { editor, backend, container } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) =>
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+    );
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+    plans.drawTable({ minX: 640, minZ: -1920, maxX: 1920, maxZ: -640 });
+    await editor.importModelFile({
+      name: "my-cottage.ldr",
+      bytes: new TextEncoder().encode(MY_COTTAGE),
+    });
+    const cottage = editor.snapshot().modelImport?.item ?? "";
+    const place = placer(editor, backend);
+    await place(cottage, 0, 0);
+    await place(cottage, 1280, -1280);
+    editor.chooseItem(null);
+    await supportChecked(editor);
+    const ruler = container.get(ANNOTATION_SERVICE).add({
+      kind: "ruler",
+      layer: NOTES_LAYER.id,
+      from: { on: "point", x: -640, z: -690 },
+      to: { on: "point", x: 640, z: -690 },
+      color: "#c62828",
+    });
+    const pages = await setPages(container, editor, planId, "Main plan", TILED_AT_1_10);
+    const read = pages
+      .flatMap((page) => page.texts)
+      .join(" ")
+      .replaceAll(/\s+/gu, " ");
+
+    expect({
+      added: ruler.ok,
+      lengthDrawn: pages.some((page) => page.svg.includes('class="note ruler-length"')),
+      rulerDrawn: pages.some((page) => page.svg.includes('class="note ruler"')),
+      leftOff: [...read.matchAll(LEFT_OFF_LINES)].map((match) => match[0]),
+    }).toEqual({
+      added: true,
+      lengthDrawn: false,
+      rulerDrawn: true,
+      leftOff: [
+        "Left off this sheet",
+        '· Ruler length "64 studs · 51.2 cm", no clear spot by its ruler',
+      ],
+    });
+  }, 240_000);
+
+  it("lists a user's label too big for its table's setup sheet and the Main plan beside the key, with no notes row in the legend and no scale step lost to it, with a user's own cottage on each table", async () => {
+    const { editor, backend, container } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) =>
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+    );
+    const plans = container.get(PLAN_SERVICE);
+    const annotations = container.get(ANNOTATION_SERVICE);
+    const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+    plans.drawTable({ minX: -640, minZ: 1280, maxX: 640, maxZ: 2560 });
+    await editor.importModelFile({
+      name: "my-cottage.ldr",
+      bytes: new TextEncoder().encode(MY_COTTAGE),
+    });
+    const cottage = editor.snapshot().modelImport?.item ?? "";
+    const place = placer(editor, backend);
+    await place(cottage, 0, 0);
+    await place(cottage, 0, 1920);
+    editor.chooseItem(null);
+    await supportChecked(editor);
+    const sheet = async (setName: string, table: string, label: string) => {
+      const texts = (await setPages(container, editor, planId, setName))
+        .filter((page) => page.table === table)
+        .flatMap((page) => page.texts);
+      const read = texts.join(" ").replaceAll(/\s+/gu, " ");
+      return {
+        scale: texts.map((text) => /drawn at (1:\d+)/u.exec(text)?.[1]).find(Boolean) ?? null,
+        printed: texts.includes(label),
+        notesRow: texts.includes(NOTES_ROW),
+        leftOff: [...read.matchAll(LEFT_OFF_LINES)].map((match) => match[0]),
+      };
+    };
+    const sheets = async (label: string) => ({
+      tableOne: await sheet("Table setup sheets", "Table 1", label),
+      mainPlan: await sheet("Main plan", "Main plan", label),
+    });
+    const withLabel = async (text: string, heightStuds: number) => {
+      const added = annotations.add({
+        kind: "text",
+        layer: NOTES_LAYER.id,
+        text,
+        x: -620,
+        z: -620,
+        rot: 0,
+        heightStuds,
+        color: "#16222c",
+      });
+      if (!added.ok) throw new Error(`${text} wasn't added`);
+      const printed = await sheets(text);
+      annotations.remove(added.value);
+      return printed;
+    };
+    const withoutNotes = await sheets("YARD");
+    const yard = await withLabel("YARD", 40);
+    const stationYard = await withLabel("STATION YARD", 16);
+    expect({ withoutNotes, yard, stationYard }).toEqual({
+      withoutNotes: {
+        tableOne: { scale: "1:5", printed: false, notesRow: false, leftOff: [] },
+        mainPlan: { scale: "1:5", printed: false, notesRow: false, leftOff: [] },
+      },
+      yard: { tableOne: leftOffAtFullScale("YARD"), mainPlan: leftOffAtFullScale("YARD") },
+      stationYard: {
+        tableOne: leftOffAtFullScale("STATION YARD"),
+        mainPlan: leftOffAtFullScale("STATION YARD"),
+      },
+    });
+  }, 240_000);
+
+  it("keeps a table's setup sheet free of a note on the joined table beside it that only touches their seam, at the scale it has without notes, and prints a ruler lying on the seam whole on the first table's sheet only, with a user's own cottage on each table", async () => {
+    const { editor, backend, container } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) =>
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+    );
+    const plans = container.get(PLAN_SERVICE);
+    const annotations = container.get(ANNOTATION_SERVICE);
+    const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+    plans.drawTable({ minX: 640, minZ: -640, maxX: 1920, maxZ: 640 });
+    await editor.importModelFile({
+      name: "my-cottage.ldr",
+      bytes: new TextEncoder().encode(MY_COTTAGE),
+    });
+    const cottage = editor.snapshot().modelImport?.item ?? "";
+    const place = placer(editor, backend);
+    await place(cottage, 0, 0);
+    await place(cottage, 1280, 0);
+    editor.chooseItem(null);
+    await supportChecked(editor);
+    const notes = ["Dev's module", "60 studs · 48 cm"];
+    const sheets = () => tableSetupSheets(container, editor, planId, notes);
+    const withoutNotes = await sheets();
+    const zone = annotations.add({
+      kind: "zone",
+      layer: NOTES_LAYER.id,
+      name: "Dev's module",
+      color: "#1565c0",
+      outline: [
+        [640, -640],
+        [1920, -640],
+        [1920, 640],
+        [640, 640],
+      ],
+    });
+    const withTheZone = await sheets();
+    const ruler = annotations.add({
+      kind: "ruler",
+      layer: NOTES_LAYER.id,
+      from: { on: "point", x: 640, z: -600 },
+      to: { on: "point", x: 640, z: 600 },
+      color: "#c62828",
+    });
+    const withTheSeamRuler = await sheets();
+
+    expect({
+      added: [zone.ok, ruler.ok],
+      withoutNotes,
+      withTheZone,
+      withTheSeamRuler,
+    }).toEqual({
+      added: [true, true],
+      withoutNotes: [
+        { table: "Table 1", scale: "1:5", notes: [], notesRow: false },
+        { table: "Table 2", scale: "1:5", notes: [], notesRow: false },
+      ],
+      withTheZone: [
+        { table: "Table 1", scale: "1:5", notes: [], notesRow: false },
+        { table: "Table 2", scale: "1:10", notes: ["Dev's module"], notesRow: true },
+      ],
+      withTheSeamRuler: [
+        { table: "Table 1", scale: "1:10", notes: ["60 studs · 48 cm"], notesRow: true },
+        { table: "Table 2", scale: "1:10", notes: ["Dev's module"], notesRow: true },
+      ],
+    });
+  }, 240_000);
+
+  it("adds the notes layer to a user's own world's Main plan stored before the layer existed, so its note prints, and leaves a sheet whose layers the builder changed as it was", async () => {
+    const factory = new IDBFactory();
+    const { editor, backend, container } = await storingEditor(factory);
+    const cottage = await importUserFile(
+      editor,
+      "my-cottage.ldr",
+      new TextEncoder().encode(MY_COTTAGE),
+    );
+    await placer(editor, backend)(cottage, 0, 0);
+    editor.chooseItem(null);
+    const { planId } = container
+      .get(PLAN_SERVICE)
+      .drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+    const note = container.get(ANNOTATION_SERVICE).add({
+      kind: "text",
+      layer: NOTES_LAYER.id,
+      text: "Dev's yard",
+      x: 200,
+      z: 400,
+      rot: 0,
+      heightStuds: 4,
+      color: "#16222c",
+    });
+    await vi.waitFor(() =>
+      expect(editor.snapshot().world).toMatchObject({ save: "saved", placements: 1 }),
+    );
+    const id = editor.snapshot().world?.id ?? "";
+    expect(await editor.newWorld("Other")).toBe(true);
+    await container.get(WORLD_REPOSITORY).putSheetSets(id, await storedBeforeTheNotesLayer(planId));
+    expect(await editor.openWorld(id)).toBe(true);
+    const sheetSets = container.get(SHEET_SETS);
+    await vi.waitFor(() =>
+      expect(sheetSets.sets(planId).map((set) => set.name)).toEqual([
+        "Main plan",
+        "Table setup sheets",
+        "Table plan",
+        "Yard sheet",
+      ]),
+    );
+    const [main, perTable, table, yard] = sheetSets.sets(planId);
+    if (!main) throw new Error("the Main plan didn't reload");
+    const printed = written(
+      await container
+        .get(PLAN_SHEET_SERVICE)
+        .download(editor, planId, { selection: main, layout: main.layout, format: "svg" }),
+    );
+
+    expect({
+      note: note.ok,
+      main: main.layers,
+      perTable: perTable?.layers,
+      table: table?.layers,
+      yard: yard?.layers,
+      printed: sheetTexts(new TextDecoder().decode(printed.bytes)).includes("Dev's yard"),
+    }).toEqual({
+      note: true,
+      main: MAIN_PLAN_LAYERS,
+      perTable: MAIN_PLAN_LAYERS,
+      table: TABLE_PLAN_LAYERS,
+      yard: YARD_LAYERS_BEFORE_NOTES,
+      printed: true,
+    });
+  }, 240_000);
+
+  it("never saves over the print sheets a newer version of the app stored for a user's own world, keeps a change in the tab and says why it isn't saved", async () => {
+    const factory = new IDBFactory();
+    const { editor, backend, container } = await storingEditor(factory);
+    const cottage = await importUserFile(
+      editor,
+      "my-cottage.ldr",
+      new TextEncoder().encode(MY_COTTAGE),
+    );
+    await placer(editor, backend)(cottage, 0, 0);
+    editor.chooseItem(null);
+    const { planId } = container
+      .get(PLAN_SERVICE)
+      .drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+    await vi.waitFor(() =>
+      expect(editor.snapshot().world).toMatchObject({ save: "saved", placements: 1 }),
+    );
+    const id = editor.snapshot().world?.id ?? "";
+    const repository = container.get(WORLD_REPOSITORY);
+    const newer = {
+      version: 3,
+      plans: { [planId]: [{ name: "Signal box", layers: ["track", "signals"], pages: 4 }] },
+    };
+    expect(await editor.newWorld("Other")).toBe(true);
+    await repository.putSheetSets(id, newer);
+    expect(await editor.openWorld(id)).toBe(true);
+    const sheetSets = container.get(SHEET_SETS);
+    const kept = async () => ({
+      stored: JSON.stringify(await repository.sheetSets(id)),
+      told: editor.snapshot().fileError,
+      unsavedEdits: editor.snapshot().unsavedEdits,
+    });
+    const untouched = {
+      stored: JSON.stringify(newer),
+      told: NEWER_SHEET_SETS,
+      unsavedEdits: false,
+    };
+    await vi.waitFor(() => expect(sheetSets.loading()).toBe(false));
+
+    const added = sheetSets.add(planId);
+    await vi.waitFor(async () => expect(await kept()).toEqual(untouched));
+    sheetSets.update(planId, added.id, { name: "Yard sheet" });
+    await vi.waitFor(() => expect(editor.snapshot().unsavedEdits).toBe(false));
+
+    expect({
+      ...(await kept()),
+      inTab: sheetSets.sets(planId).map((set) => set.name),
+    }).toEqual({
+      ...untouched,
+      inTab: ["Main plan", "Table setup sheets", "Table plan", "Yard sheet"],
+    });
+  }, 240_000);
+});
+
+const NEWER_SHEET_SETS =
+  "These print sheets were saved by a newer version of the app (version 3, newer than version 2, the newest this app reads), so they can't be changed here: changes stay in this tab and aren't saved. Open the world in a newer version of the app to change them.";
+
+const MAIN_LAYERS_BEFORE_NOTES = MAIN_PLAN_LAYERS.filter((layer) => layer !== "notes");
+const YARD_LAYERS_BEFORE_NOTES = MAIN_LAYERS_BEFORE_NOTES.filter((layer) => layer !== "dimensions");
+
+async function storedBeforeTheNotesLayer(planId: string): Promise<StoredSheetSets> {
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      startSimWorker: () => new MessageChannel().port1,
+    }),
+  );
+  const sheetSets = container.get(SHEET_SETS);
+  const kept: StoredSheetSets[] = [];
+  sheetSets.showWorld({
+    load: async () => undefined,
+    save: (record) => {
+      kept.push(record);
+    },
+    refused: () => undefined,
+  });
+  await vi.waitFor(() => expect(sheetSets.loading()).toBe(false));
+  const yard = sheetSets.add(planId);
+  sheetSets.update(planId, yard.id, { name: "Yard sheet", layers: YARD_LAYERS_BEFORE_NOTES });
+  await vi.waitFor(() => expect(kept.length).toBeGreaterThan(0));
+  const sets = kept.at(-1)?.plans[planId] ?? [];
+  return {
+    version: 1,
+    plans: {
+      [planId]: sets.map((set) => ({
+        ...set,
+        layers: set.layers.filter((layer) => layer !== "notes"),
+      })),
+    },
+  };
+}
 function tablePointer(clientX: number): PointerInput {
   return {
     pointerId: 1,
