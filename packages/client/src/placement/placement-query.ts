@@ -63,6 +63,7 @@ export interface LiftOffer {
 export interface GroupVerdict<Group> {
   readonly pose: LatticePose;
   readonly refusal: string | null;
+  readonly lifts: ReadonlyArray<PlacedModelView>;
   readonly group: Group;
 }
 
@@ -590,7 +591,7 @@ export class PlacementQuery<Group> {
       bridges: NO_BRIDGES,
       lifted: pose.yPlates > RESTS_ON_TABLE_Y_PLATES,
       restsOn,
-      lifts: NO_LIFTS,
+      lifts: verdict.lifts,
       turnBlocksSnap: false,
       ...NO_TURN_MATES,
       mode,

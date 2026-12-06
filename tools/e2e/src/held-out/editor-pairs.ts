@@ -11,7 +11,13 @@ import type {
 import { distinctJoints } from "@brr/client/placement-hover";
 import { collisions, translated, type Assembly, type AssemblyPart } from "./assembly.ts";
 import type { ModulePair } from "./generator.ts";
-import { seamPredictions, shiftedOutcomes, type SeamPrediction } from "./pair-scenario.ts";
+import {
+  jointsAbove,
+  seamPredictions,
+  shiftedOutcomes,
+  type Lift,
+  type SeamPrediction,
+} from "./pair-scenario.ts";
 import { CANVAS_WIDTH, VIEW_HALF_WIDTH_LDU } from "./headless-camera.ts";
 import type { AimedBackend } from "./headless-editor.ts";
 import {
@@ -839,6 +845,83 @@ export function snapsToPredicted(step: Step, target: PredictedMate): boolean {
   );
 }
 
+interface MateAbove {
+  readonly lift: Lift;
+  readonly joints: number;
+  readonly pose: Pose;
+}
+
+interface LiftedSnap {
+  readonly at: SweepOffset;
+  readonly step: Step;
+  readonly target: MateAbove;
+}
+
+function liftedReach(at: SweepOffset, lift: Lift): number {
+  return (
+    STUD_LDU * STUD_LDU * ((lift.along - at.along) ** 2 + (lift.across - at.across) ** 2) +
+    (PLATE_LDU * lift.upPlates) ** 2
+  );
+}
+
+function nearestAbove(
+  at: SweepOffset,
+  seam: Seam,
+  neighbourhood: AssistNeighbourhood,
+  jointsAt: (lift: Lift) => number,
+): MateAbove | null {
+  const reach = neighbourhood.ldu * neighbourhood.ldu;
+  const mates: MateAbove[] = [];
+  for (let upPlates = 1; upPlates <= neighbourhood.plates; upPlates++) {
+    for (
+      let along = at.along - neighbourhood.cells;
+      along <= at.along + neighbourhood.cells;
+      along++
+    ) {
+      for (
+        let across = at.across - neighbourhood.cells;
+        across <= at.across + neighbourhood.cells;
+        across++
+      ) {
+        const lift: Lift = { along, across, upPlates };
+        if (liftedReach(at, lift) > reach) continue;
+        const joints = jointsAt(lift);
+        if (joints === 0) continue;
+        const below = cursorAt(seam, { along, across });
+        mates.push({ lift, joints, pose: { ...below, yPlates: below.yPlates + upPlates } });
+      }
+    }
+  }
+  const ranked = mates.toSorted(
+    (a, b) =>
+      a.lift.upPlates - b.lift.upPlates ||
+      liftedReach(at, a.lift) - liftedReach(at, b.lift) ||
+      b.joints - a.joints ||
+      a.pose.x - b.pose.x ||
+      a.pose.z - b.pose.z,
+  );
+  return ranked[0] ?? null;
+}
+
+function liftsOnto(step: Step, target: MateAbove): boolean {
+  const { hover, cursor, aim } = step;
+  return (
+    hover !== null &&
+    cursor !== null &&
+    samePose(cursor, { ...aim, yPlates: target.pose.yPlates }) &&
+    settledIn(hover, "assist") &&
+    hover.accepted &&
+    samePose(hover.pose, target.pose) &&
+    hover.lifted &&
+    pinHoleJoints(hover.mates) === target.joints &&
+    magnetIsExact(hover, aim)
+  );
+}
+
+function describeAbove({ lift, joints }: MateAbove): string {
+  return `${describeOffset(lift)}, ${lift.upPlates} plates up (${joints} joints)`;
+}
+
 function describePredictions(predictions: ReadonlyArray<SeamPrediction>): string {
   return predictions
     .filter(({ fit }) => fit === "mated")
@@ -971,12 +1054,24 @@ export async function pinnedPairChecks(
   const predictions = seamPredictions(pair, seamSpan);
   const assistPredictions = predictions.filter(({ along }) => Math.abs(along) <= assistSpan);
   const mates = predictedMates(assistPredictions, poses);
+  const seatedAbove = new Map<string, number>();
+  const jointsAt = (lift: Lift): number => {
+    const key = `${lift.along},${lift.across},${lift.upPlates}`;
+    const known = seatedAbove.get(key);
+    if (known !== undefined) return known;
+    const joints = jointsAbove(pair, lift);
+    seatedAbove.set(key, joints);
+    return joints;
+  };
   const snapped: PredictedSnap[] = [];
+  const lifted: LiftedSnap[] = [];
   const beyond: Compared[] = [];
   for (const at of sweepOffsets(neighbourhood.cells, full)) {
     const assist = await log.at("assist", at, false);
     const target = nearestPredicted(at, mates, neighbourhood);
+    const above = target ? null : nearestAbove(at, poses, neighbourhood, jointsAt);
     if (target) snapped.push({ at, step: assist, target });
+    else if (above) lifted.push({ at, step: assist, target: above });
     else beyond.push({ at, assist, precise: await log.at("precise", at, false) });
   }
   const assistShort = await log.at("assist", ONE_STUD_SHORT, true);
@@ -1029,6 +1124,22 @@ export async function pinnedPairChecks(
     const step = precisely.find(({ along }) => along === prediction.along)?.step;
     return `${describeOffset({ along: prediction.along, across: 0 })}: predicted ${prediction.fit} with ${prediction.joints} joints; precise ${step ? outcome(step) : "not evaluated"}`;
   };
+  const liftedLabel = `Assist sweep: beyond the neighbourhood of every predicted mate on the aimed level, where the generator's geometry seats a pin with the partner raised by whole plates within the reported neighbourhood (${neighbourhood.ldu} LDU), assist lifts onto the nearest such mate by rise, then reach, then joints, with its predicted joints, magnetised by exactly the offset from the cursor`;
+  const liftedSweep: EditorCheck =
+    lifted.length === 0
+      ? {
+          label: liftedLabel,
+          passed: true,
+          detail: `none of the ${beyond.length} offsets beyond every predicted mate on the aimed level has a mate above it within the neighbourhood`,
+        }
+      : sweepCheck(
+          liftedLabel,
+          lifted,
+          ({ step, target }) => liftsOnto(step, target),
+          ({ at, step, target }) =>
+            `${describeOffset(at)}: expected the mate at ${describeAbove(target)}; ${outcome(step)}`,
+          `${lifted.length} offsets lift onto the nearest mate above the aimed level: ${lifted.map(({ at, target }) => `${describeOffset(at)} onto ${describeAbove(target)}`).join(", ")}`,
+        );
   const checks: EditorCheck[] = [
     {
       label:
@@ -1058,8 +1169,9 @@ export async function pinnedPairChecks(
         `${describeOffset(at)}: expected the mate at ${describeOffset({ along: target.along, across: 0 })} with ${target.joints} joints; ${outcome(step)}`,
       `${snapped.length} offsets: ${toFlush} snap flush with ${pins} pin/hole joints, ${snapped.length - toFlush} to a nearer partial mate along the seam; predicted mates: ${describePredictions(assistPredictions)}`,
     ),
+    liftedSweep,
     sweepCheck(
-      "Assist sweep: beyond the neighbourhood of every predicted mate, assist gives exactly the precise result at the same cursor pose (pose, verdict, hit and mates; the turn hint is assist's own), and every refusal names a part and cell where the two models overlap",
+      "Assist sweep: beyond the neighbourhood of every predicted mate, on the aimed level or above it, assist gives exactly the precise result at the same cursor pose (pose, verdict, hit and mates; the turn hint is assist's own), and every refusal names a part and cell where the two models overlap",
       beyond,
       ({ assist, precise }) =>
         stepVerdict(assist) === stepVerdict(precise) &&
