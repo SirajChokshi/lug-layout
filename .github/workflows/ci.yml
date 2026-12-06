@@ -319,7 +319,7 @@ jobs:
         with:
           path: .cache/wasm-parity-pass
           key: ${{ steps.wasm-parity.outputs.key }}
-      - if: ${{ github.event_name == 'pull_request' && steps.wasm-parity-pass.outputs.cache-hit == 'true' }}
+      - if: ${{ (github.event_name == 'pull_request' || env.BRANCH_PUSH == 'true') && steps.wasm-parity-pass.outputs.cache-hit == 'true' }}
         name: Reuse main's pass of the WASM parity steps, whose inputs are byte-identical to this run's
         run: cat .cache/wasm-parity-pass/pass.txt
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
@@ -350,25 +350,25 @@ jobs:
         with:
           path: .cache/catalog
           key: ${{ steps.catalog-cache.outputs.cache-primary-key }}
-      - if: ${{ steps.inputs.outputs.changed == 'true' && (github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Build the shipped WASM compiler
         run: pnpm --filter @brr/engine-wasm build
-      - if: ${{ steps.inputs.outputs.changed == 'true' && (github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Compile every pinned part in the shipped WASM compiler and compare bytes
         run: pnpm --filter @brr/e2e library-bake-parity
-      - if: ${{ steps.inputs.outputs.changed == 'true' && (github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Build the native wheelset rides command
         run: cargo build --release -p brick-compile-cli --bin wheelset-rides
-      - if: ${{ steps.inputs.outputs.changed == 'true' && (github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Ride every library wheelset natively and in the shipped WASM compiler, on decimal and rational rails, and compare
         run: pnpm --filter @brr/e2e wheelset-rides-parity
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         name: Restore the pinned third-party track sources, which the measured-import parity reads
         run: pnpm --filter @brr/asset-pipeline third-party-track restore
-      - if: ${{ steps.inputs.outputs.changed == 'true' && (github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Build the native track geometry command
         run: cargo build --release -p brick-compile-cli --bin track-geometry
-      - if: ${{ steps.inputs.outputs.changed == 'true' && (github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Find every library part's track ends natively, then compare each face-end part's ends, gate candidates and rail profile, every part's survey row and import reading, and the track catalog, with the shipped WASM compiler
         run: pnpm --filter @brr/e2e track-geometry-parity
       - if: ${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}

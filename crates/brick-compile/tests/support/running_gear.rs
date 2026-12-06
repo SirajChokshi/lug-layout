@@ -5,13 +5,13 @@ use std::path::{Path, PathBuf};
 use brick_compile::bake::ModelBaker;
 use brick_compile::bake::VehiclesError;
 use brick_compile::compile::stud_primitives_from_table;
-use brick_compile::connect::{
+use brick_compile::vehicle::{PartFace, RailHeadBand, Vehicle};
+use brick_extract::{
     published_faces, verified_patch_paths, ConnectorExtractor, InferredFeatures,
     PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
-use brick_compile::model::{bake_model, ModelInstance};
-use brick_compile::vehicle::{PartFace, RailHeadBand, Vehicle};
-use brick_compile::Library;
+use brick_ldraw::model::{bake_model, ModelInstance};
+use brick_ldraw::Library;
 use serde_json::Value;
 
 pub struct Files(HashMap<String, String>);

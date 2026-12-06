@@ -5,8 +5,8 @@ use std::fs;
 use std::path::Path;
 
 use brick_compile::bake::{FarVoxels, ModelBaker};
-use brick_compile::model::ModelInstance;
 use brick_compile::voxel::VoxelError;
+use brick_ldraw::model::ModelInstance;
 use brick_math::affine::Affine;
 use common::fixture_library;
 

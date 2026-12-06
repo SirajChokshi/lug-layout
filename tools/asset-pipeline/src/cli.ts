@@ -422,7 +422,11 @@ async function writeAttribution(lock: InputLock, palette: Palette): Promise<void
       modelRoots,
       await readOmrErrata(omrErrataPath),
     ),
-    ...(await renderCommittedFixtureAttribution(repoRoot, connectivityLock(lock))),
+    ...(await renderCommittedFixtureAttribution(
+      repoRoot,
+      connectivityLock(lock),
+      await readThirdPartyTrack(thirdPartyTrackPath),
+    )),
   ].join("\n");
   await writeFile(join(fixturesRoot, "ATTRIBUTION.md"), attribution);
 }

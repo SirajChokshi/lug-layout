@@ -7,23 +7,23 @@ use crate::cover::{
     inscribed_radius, model_cover_with, AxisSpan, CellLattice, CellsTooLarge, CoverInstance,
     CoverModel, CoverShard, ModelCover, ModelTooLarge, Opacity, PartSolid, ProbeCache, StudField,
 };
-use crate::flatten::StudReference;
 use crate::glyph::{Glyph, GlyphBaker, GlyphError, GlyphInstance, StudMeshes};
 use crate::lattice::{AxisPose, LatticeError, LatticeInstance, LatticeReceptor, ModelLattice};
-use crate::library::{Library, Lod};
 use crate::mesh::Mesh;
-use crate::model::ModelInstance;
 use crate::record::{BakeRecord, RecordError};
 use crate::seat::{seat, Seating};
 use crate::stud_fit::StudShape;
 use crate::stud_fit::{ReceptorSeats, StudFit};
-use crate::technic::TechnicPrimitives;
 use crate::vehicle::{
     detect_vehicles, KnownParts, PartFace, PartSurface, RailHeadBand, RunningGear, Vehicle,
     VehicleError,
 };
 use crate::voxel::{voxelize, VoxelError, VoxelGrid, VoxelPart};
 use brick_connect::ShapeError;
+use brick_extract::technic::TechnicPrimitives;
+use brick_ldraw::flatten::StudReference;
+use brick_ldraw::library::{Library, Lod};
+use brick_ldraw::model::ModelInstance;
 use brick_math::affine::{Affine, Vec3};
 
 #[derive(Clone, Debug, PartialEq)]
