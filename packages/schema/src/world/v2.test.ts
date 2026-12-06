@@ -108,6 +108,13 @@ function replaced(list: ReadonlyArray<Json>, index: number, patch: Json): Json[]
 }
 
 const RICH_MANIFEST = jsonOf(RICH, MANIFEST_FILE);
+const YARD_SHEET: Json = {
+  name: "Yard plan",
+  content: "placements",
+  layers: ["tables", "models", "notes"],
+  layout: { kind: "tiled", paper: "a4", orientation: "landscape", denominator: 2, overlapMm: 10 },
+  format: "svg",
+};
 const TRAIN: Json = {
   ref: "omr:10020-1",
   color: 0,
@@ -160,6 +167,7 @@ const HEADER_KEYS = new Set([
   "view",
   "disclaimer",
   "consists",
+  "sheets",
   "layers",
   "groups",
   "contributors",
@@ -337,6 +345,37 @@ describe("world schema v2", () => {
     ["an unknown key", manifestWith({ layer: 0 }), "$.layer"],
     ["an empty list of kept models", manifestWith({ models: [] }), "$.models"],
     [
+      "print sheets of a plan the manifest doesn't list",
+      manifestWith({ sheets: [{ plan: 1, sets: [YARD_SHEET] }] }),
+      "$.sheets",
+    ],
+    [
+      "print sheets on a paper this app doesn't print",
+      manifestWith({
+        sheets: [
+          {
+            plan: 0,
+            sets: [{ ...YARD_SHEET, layout: { kind: "fit", paper: "a5", orientation: "auto" } }],
+          },
+        ],
+      }),
+      "$.sheets.0.sets.0.layout.paper",
+    ],
+    [
+      "a print sheet of a table its plan doesn't list",
+      manifestWith({
+        sheets: [
+          { plan: 0, sets: [{ ...YARD_SHEET, area: { kind: "table", table: TABLES.length + 1 } }] },
+        ],
+      }),
+      "$.sheets",
+    ],
+    [
+      "a print sheet of an area this app doesn't print",
+      manifestWith({ sheets: [{ plan: 0, sets: [{ ...YARD_SHEET, area: { kind: "aisle" } }] }] }),
+      "$.sheets.0.sets.0.area.kind",
+    ],
+    [
       "a kept model that isn't a SHA-256",
       manifestWith({ models: ["my-module.ldr"] }),
       "$.models.0",
@@ -461,6 +500,41 @@ describe("world schema v2", () => {
     const decoded = decode(WorldManifestV2, value);
     expect(decoded.ok ? [] : decoded.issues).toContainEqual({ path: "$.plans", message });
     expect(decode(WorldHeader, worldHeaderFields(value)).ok).toBe(false);
+  });
+
+  it.each([
+    ["the room, which it leaves out", {}],
+    ["the plan's tables", { area: { kind: "tables" } }],
+    ["each of the plan's tables", { area: { kind: "each-table" } }],
+    [
+      "one table, by its place in the plan's list",
+      { area: { kind: "table", table: TABLES.length } },
+    ],
+  ])(
+    "keeps a plan's print sheet of %s in the manifest, and in the header it writes",
+    (_area, area) => {
+      const sheeted = manifestWith({ sheets: [{ plan: 0, sets: [{ ...YARD_SHEET, ...area }] }] });
+      const decoded = decode(WorldManifestV2, sheeted);
+
+      expect(decoded.ok && canonicalJson(decoded.value)).toBe(canonicalJson(sheeted));
+      expect(decode(WorldHeader, worldHeaderFields(sheeted)).ok).toBe(true);
+    },
+  );
+
+  it("refuses a header that names a print sheet for a table its plan doesn't list", () => {
+    const header = worldHeaderFields(
+      manifestWith({
+        sheets: [
+          { plan: 0, sets: [{ ...YARD_SHEET, area: { kind: "table", table: TABLES.length + 1 } }] },
+        ],
+      }),
+    );
+    const decoded = decode(WorldHeader, header);
+
+    expect(decoded.ok ? [] : decoded.issues).toContainEqual({
+      path: "$.sheets",
+      message: "must each name a table its plan lists",
+    });
   });
 
   it("keeps the owners of groups, tables, aisles and trains, and the name and owner of a train, when the roster lists each owner", () => {
