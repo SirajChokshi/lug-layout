@@ -124,7 +124,7 @@ export type {
   TrackUnsupportedView,
 } from "./edit/track-world.ts";
 export { heldItem, type HeldItemView, type HeldTables } from "./edit/held-item.ts";
-export type { FillView } from "./edit/fill-tool.ts";
+export { fillGridText, type FillView } from "./edit/fill-tool.ts";
 export {
   newWorldName,
   type ExportedWorld,
@@ -166,6 +166,7 @@ export {
   lowestFreeTableNumber,
   placedTableCounts,
   placementKeyText,
+  planPointText,
   roomOriginCentredOn,
   tableName,
 } from "@brr/domain";
@@ -176,6 +177,7 @@ export {
   DEFAULT_TABLE_HEIGHT_MM,
   followedPlanId,
   type IPlanService,
+  type MarkedEndView,
   type NewPlan,
   type PlanPatch,
   type PlanPlacementsView,
@@ -288,8 +290,10 @@ export {
   type SizeUnit,
 } from "./event/layout-size.ts";
 export type {
+  EndMark,
   IssueSeverity,
   LduRect,
+  MarkedEndCounts,
   MmRect,
   PlacementKey,
   PlanCheck,
@@ -302,8 +306,10 @@ export type {
   PlanRuleId,
   PlanTable,
   SeamTally,
+  TableJoint,
   TableTop,
   TableTurn,
+  TrackEndPoint,
   TableType,
   VenueItems,
   VenueList,
@@ -625,6 +631,9 @@ export type {
   UnmappedLine,
 } from "@brr/domain";
 export type { IPaletteMemory } from "./catalog/palette-memory.ts";
+export { catalogItemOf, catalogView } from "./catalog/catalog-listing.ts";
+export type { CatalogListing } from "./catalog/catalog-listing.ts";
+export { libraryPartItem } from "./catalog/library-part-placer.ts";
 export type { LibraryPartHit, LibraryPartView } from "./catalog/library-part-index.ts";
 export type {
   ILibraryPartSearch,

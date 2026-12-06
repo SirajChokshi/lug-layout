@@ -8,6 +8,8 @@ import {
 import { inject, injectable } from "inversify";
 import type { IEditor, LatencySample } from "../edit/editor.ts";
 import { EDITOR, PALETTE_MEMORY_STORE } from "../tokens.ts";
+import { catalogItemOf } from "./catalog-listing.ts";
+import type { CatalogItemView } from "./placeable-catalog.ts";
 
 export const RECENT_LIMIT = 10;
 
@@ -117,7 +119,7 @@ export class PaletteMemoryService implements IPaletteMemory {
     editor.subscribe(() => {
       const snapshot = editor.snapshot();
       this.upgrade(snapshot.catalog, snapshot.trackTools.length > 0);
-      this.notice(snapshot.lastLatency);
+      this.notice(snapshot.lastLatency, snapshot.catalog);
     });
   }
 
@@ -145,12 +147,13 @@ export class PaletteMemoryService implements IPaletteMemory {
     this.set(withoutStaleTrackEntries(this.memory, offered));
   }
 
-  private notice(sample: LatencySample | null): void {
+  private notice(sample: LatencySample | null, catalog: ReadonlyArray<CatalogItemView>): void {
     if (sample === null || sample === this.lastSeen) return;
     this.lastSeen = sample;
     if (sample.step !== "do" || (sample.action !== "place" && sample.action !== "lay-track"))
       return;
-    this.set(withRecent(this.memory, sample.item));
+    const placed = catalog.find((item) => item.id === sample.item);
+    this.set(withRecent(this.memory, placed === undefined ? sample.item : catalogItemOf(placed)));
   }
 
   private set(memory: PaletteMemory): void {

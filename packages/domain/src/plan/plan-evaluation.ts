@@ -56,7 +56,13 @@ import {
   tallySeamMeetings,
   type SeamTally,
 } from "./seam-meetings.ts";
-import { trackIssue, TrackIssueRows } from "./track-issue-rows.ts";
+import { MARK_CONTINUES, MARK_DEAD_END, NO_MARK } from "./marked-ends.ts";
+import {
+  TRACK_OPEN_END,
+  TRACK_SIDING_END,
+  trackIssue,
+  TrackIssueRows,
+} from "./track-issue-rows.ts";
 import {
   pointInRoom,
   unloadedInRoom,
@@ -124,6 +130,8 @@ class RegionState {
   rowIssueCount = 0;
   trackInside = new Uint8Array(0);
   nextTrackInside = new Uint8Array(0);
+  markMatched = new Uint8Array(0);
+  nextMarkMatched = new Uint8Array(0);
   trackCount = 0;
   issueVersion = 0;
   seamVersion = 0;
@@ -366,6 +374,20 @@ function sameHeights(
   return true;
 }
 
+export interface MarkedEndCounts {
+  readonly continues: number;
+  readonly deadEnds: number;
+}
+
+function endMarkable(kind: number | undefined): boolean {
+  return kind === TRACK_OPEN_END || kind === TRACK_SIDING_END;
+}
+
+function sameMatches(a: Uint8Array, b: Uint8Array, count: number): boolean {
+  for (let m = 0; m < count; m++) if (a[m] !== b[m]) return false;
+  return true;
+}
+
 export class PlanEvaluation {
   readonly rows = new PlanRows();
   version = 0;
@@ -544,6 +566,23 @@ export class PlanEvaluation {
       known.set(run, outlines);
       this.runsByFirst.set(first, outlines);
     }
+  }
+
+  markedEndCounts(region: number): MarkedEndCounts {
+    const { ctx, markMatched } = this.state(region);
+    let continues = 0;
+    let deadEnds = 0;
+    for (let m = 0; m < ctx.marks.count; m++) {
+      if (markMatched[m] !== 1) continue;
+      const kind = ctx.marks.kind[m];
+      if (kind === MARK_CONTINUES) continues++;
+      else if (kind === MARK_DEAD_END) deadEnds++;
+    }
+    return { continues, deadEnds };
+  }
+
+  markMatches(region: number, mark: number): boolean {
+    return this.state(region).markMatched[mark] === 1;
   }
 
   trackIssueInRegions(issue: number): boolean {
@@ -824,15 +863,27 @@ export class PlanEvaluation {
     let shown = false;
     for (let r = 0; r < this.regions.length; r++) {
       const state = this.state(r);
+      const marks = state.ctx.marks.count;
       state.nextTrackInside = roomUint8(state.nextTrackInside, after.count);
-      const count = this.insideTrack(state.ctx, after, state.nextTrackInside);
+      state.nextMarkMatched = roomUint8(state.nextMarkMatched, marks);
+      const count = this.insideTrack(
+        state.ctx,
+        after,
+        state.nextTrackInside,
+        state.nextMarkMatched,
+      );
       if (this.trackSubsetChanged(state, before, after, count)) {
         state.issueVersion++;
         shown = true;
+      } else if (!sameMatches(state.markMatched, state.nextMarkMatched, marks)) {
+        state.issueVersion++;
       }
       const swap = state.trackInside;
       state.trackInside = state.nextTrackInside;
       state.nextTrackInside = swap;
+      const swapMatched = state.markMatched;
+      state.markMatched = state.nextMarkMatched;
+      state.nextMarkMatched = swapMatched;
       state.trackCount = count;
     }
     this.currentTrackIssues = after;
@@ -857,7 +908,14 @@ export class PlanEvaluation {
     return false;
   }
 
-  private insideTrack(ctx: PlanRegionContext, track: TrackIssueRows, inside: Uint8Array): number {
+  private insideTrack(
+    ctx: PlanRegionContext,
+    track: TrackIssueRows,
+    inside: Uint8Array,
+    matched: Uint8Array,
+  ): number {
+    const { marks } = ctx;
+    matched.fill(0, 0, marks.count);
     let count = 0;
     for (let i = 0; i < track.count; i++) {
       let holds = false;
@@ -865,8 +923,13 @@ export class PlanEvaluation {
       for (let owner = track.ownerStart[i] ?? 0; owner < last && !holds; owner++) {
         holds = placementInside(ctx, track.ownerBox, owner * BOX_STRIDE);
       }
-      inside[i] = holds ? 1 : 0;
-      if (!holds) continue;
+      const mark =
+        holds && marks.count > 0 && endMarkable(track.kind[i])
+          ? marks.find(track.x[i] ?? Number.NaN, track.z[i] ?? Number.NaN)
+          : NO_MARK;
+      if (mark !== NO_MARK) matched[mark] = 1;
+      inside[i] = holds && mark === NO_MARK ? 1 : 0;
+      if (inside[i] !== 1) continue;
       count++;
       this.trackRegionsIn[i] = (this.trackRegionsIn[i] ?? 0) + 1;
     }
@@ -876,7 +939,8 @@ export class PlanEvaluation {
   private evaluateTrack(state: RegionState): void {
     const track = this.currentTrackIssues;
     state.trackInside = roomUint8(state.trackInside, track.count);
-    state.trackCount = this.insideTrack(state.ctx, track, state.trackInside);
+    state.markMatched = roomUint8(state.markMatched, state.ctx.marks.count);
+    state.trackCount = this.insideTrack(state.ctx, track, state.trackInside, state.markMatched);
   }
 
   private withdrawTrack(state: RegionState): void {
@@ -886,6 +950,7 @@ export class PlanEvaluation {
       state.trackInside[i] = 0;
       this.trackRegionsIn[i] = (this.trackRegionsIn[i] ?? 0) - 1;
     }
+    state.markMatched.fill(0);
     state.trackCount = 0;
   }
 

@@ -2,11 +2,13 @@ import { inject, injectable } from "inversify";
 import type { EditorSnapshot, IEditor } from "../edit/editor.ts";
 import { defaultTrackTool } from "../edit/track-edit-session.ts";
 import { EDITOR } from "../tokens.ts";
+import { listedInFind, listedOnItsOwn } from "./catalog-listing.ts";
 import { PaletteIndex } from "./palette-index.ts";
 
 export interface PaletteCatalogSnapshot {
   readonly catalog: EditorSnapshot["catalog"];
   readonly index: PaletteIndex;
+  readonly findIndex: PaletteIndex;
   readonly skipped: EditorSnapshot["catalogSkipped"];
   readonly unplaceable: PaletteIndex;
   readonly offeredParts: ReadonlySet<string>;
@@ -49,10 +51,12 @@ function indexCatalog(
   const key = [tool, ...terms].join("\n");
   const sameSkipped = previous?.skipped === catalogSkipped;
   if (previous?.catalog === catalog && previous.trackTerms === key && sameSkipped) return previous;
+  const trackTool = tool === null ? [] : [{ entryKey: tool, terms }];
   return {
     catalog,
     trackTerms: key,
-    index: new PaletteIndex(catalog, tool === null ? [] : [{ entryKey: tool, terms }]),
+    index: new PaletteIndex(catalog.filter(listedOnItsOwn), trackTool),
+    findIndex: new PaletteIndex(catalog.filter(listedInFind), trackTool),
     skipped: catalogSkipped,
     unplaceable:
       previous && sameSkipped
