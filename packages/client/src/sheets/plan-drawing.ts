@@ -17,6 +17,7 @@ import {
   type Paint,
   type Point,
   type Similarity,
+  type TextItem,
 } from "./draw-list.ts";
 import {
   AISLE_PAINTS,
@@ -265,6 +266,76 @@ export function rectsMeet(a: LduRect, b: LduRect): boolean {
   return a.minX <= b.maxX && b.minX <= a.maxX && a.minZ <= b.maxZ && b.minZ <= a.maxZ;
 }
 
+function shiftInto(start: number, size: number, from: number, span: number): number | null {
+  if (size > span) return null;
+  if (start < from) return from - start;
+  return Math.min(0, from + span - (start + size));
+}
+
+function noteShapes(note: SheetNote, frame: DrawingFrame): DrawItem[] {
+  switch (note.kind) {
+    case "zone":
+      return [path("note zone", notePaint(note.color, true), frame.localRings([note.outline]))];
+    case "text":
+      return [];
+    case "ruler": {
+      const [from, to] = frame.localRings([[note.from, note.to]])[0] ?? [];
+      return from && to
+        ? [{ kind: "line", role: "note ruler", paint: notePaint(note.color, false), from, to }]
+        : [];
+    }
+    default: {
+      const unhandled: never = note;
+      throw new Error(`unhandled sheet note ${String(unhandled)}`);
+    }
+  }
+}
+
+function noteText(note: SheetNote, frame: DrawingFrame): TextItem | null {
+  switch (note.kind) {
+    case "zone": {
+      if (note.textElsewhere) return null;
+      const [x, z] = outlineMiddle(note.outline);
+      return {
+        kind: "text",
+        role: "note zone-name",
+        style: frame.type.style(SMALL_MM, { anchor: "middle", halo: true }),
+        at: [frame.x(x), frame.z(z)],
+        text: note.owner === null ? note.name : `${note.name} · ${note.owner}`,
+        turn: "none",
+      };
+    }
+    case "text": {
+      const sizeMm = Math.max(frame.type.smallMm, note.heightLdu * frame.mmPerLdu);
+      return {
+        kind: "text",
+        role: "note label",
+        style: { ...textStyle(sizeMm, { halo: true }), color: rgb(note.color) },
+        at: [frame.x(note.x), frame.z(note.z) + sizeMm],
+        text: note.text,
+        turn: note.rot % QUARTER_TURNS_UPRIGHT === 1 ? "counterclockwise" : "none",
+      };
+    }
+    case "ruler":
+      if (note.textElsewhere) return null;
+      return {
+        kind: "text",
+        role: "note ruler-length",
+        style: frame.type.style(SMALL_MM, { anchor: "middle", halo: true }),
+        at: [
+          frame.x((note.from[0] + note.to[0]) / 2),
+          frame.z((note.from[1] + note.to[1]) / 2) - frame.type.mm(LABEL_LIFT_MM),
+        ],
+        text: note.length,
+        turn: "none",
+      };
+    default: {
+      const unhandled: never = note;
+      throw new Error(`unhandled sheet note ${String(unhandled)}`);
+    }
+  }
+}
+
 export function noteBounds(note: SheetNote): LduRect {
   switch (note.kind) {
     case "zone":
@@ -319,16 +390,12 @@ class DrawingFrame {
     return isFiniteRect(rect) && (this.crop === null || rectInside(this.crop, rect));
   }
 
-  reaches(rect: LduRect): boolean {
-    return isFiniteRect(rect) && (this.crop === null || rectsMeet(this.crop, rect));
-  }
-
   get localClip(): Box | null {
     return this.crop === null ? null : this.localBox(this.crop);
   }
 
   get clip(): Box | null {
-    return this.crop === null ? null : this.box(this.crop);
+    return this.crop === null ? null : this.extent;
   }
 
   get extent(): Box {
@@ -699,78 +766,32 @@ export class PlanDrawing implements IPlanDrawing {
   }
 
   private noteItems(notes: ReadonlyArray<SheetNote>, frame: DrawingFrame): DrawItem[] {
-    const shapes: DrawItem[] = [];
-    const texts: DrawItem[] = [];
-    for (const note of notes) {
-      const bounds = noteBounds(note);
-      if (!frame.reaches(bounds)) continue;
-      const labelled = frame.shows(bounds);
-      switch (note.kind) {
-        case "zone": {
-          shapes.push(
-            path("note zone", notePaint(note.color, true), frame.localRings([note.outline])),
-          );
-          if (!labelled) break;
-          const [x, z] = outlineMiddle(note.outline);
-          const name = note.owner === null ? note.name : `${note.name} · ${note.owner}`;
-          texts.push({
-            kind: "text",
-            role: "note zone-name",
-            style: frame.type.style(SMALL_MM, { anchor: "middle", halo: true }),
-            at: [frame.x(x), frame.z(z)],
-            text: name,
-            turn: "none",
-          });
-          break;
-        }
-        case "text": {
-          const sizeMm = Math.max(frame.type.smallMm, note.heightLdu * frame.mmPerLdu);
-          texts.push({
-            kind: "text",
-            role: "note label",
-            style: { ...textStyle(sizeMm, { halo: true }), color: rgb(note.color) },
-            at: [frame.x(note.x), frame.z(note.z) + sizeMm],
-            text: note.text,
-            turn: note.rot % QUARTER_TURNS_UPRIGHT === 1 ? "counterclockwise" : "none",
-          });
-          break;
-        }
-        case "ruler": {
-          const [from, to] = frame.localRings([[note.from, note.to]])[0] ?? [];
-          if (!from || !to) break;
-          shapes.push({
-            kind: "line",
-            role: "note ruler",
-            paint: notePaint(note.color, false),
-            from,
-            to,
-          });
-          if (!labelled) break;
-          texts.push({
-            kind: "text",
-            role: "note ruler-length",
-            style: frame.type.style(SMALL_MM, { anchor: "middle", halo: true }),
-            at: [
-              frame.x((note.from[0] + note.to[0]) / 2),
-              frame.z((note.from[1] + note.to[1]) / 2) - frame.type.mm(LABEL_LIFT_MM),
-            ],
-            text: note.length,
-            turn: "none",
-          });
-          break;
-        }
-        default: {
-          const unhandled: never = note;
-          throw new Error(`unhandled sheet note ${String(unhandled)}`);
-        }
-      }
-    }
+    const shapes = notes.flatMap((note) => noteShapes(note, frame));
+    const texts = this.noteTexts(notes, frame);
     return [
       ...(shapes.length > 0
         ? [group("note-shapes", shapes, frame.lduTransform, frame.localClip)]
         : []),
       ...(texts.length > 0 ? [group("note-texts", texts, IDENTITY, frame.clip)] : []),
     ];
+  }
+
+  private noteTexts(notes: ReadonlyArray<SheetNote>, frame: DrawingFrame): TextItem[] {
+    return notes.flatMap((note) => {
+      const text = noteText(note, frame);
+      const fitted = text === null ? null : this.fittedText(text, frame);
+      return fitted === null ? [] : [fitted];
+    });
+  }
+
+  private fittedText(text: TextItem, frame: DrawingFrame): TextItem | null {
+    const clip = frame.clip;
+    const box = this.bounds.boxOf(text);
+    if (clip === null || box === null) return text;
+    const dx = shiftInto(box.x, box.width, clip.x, clip.width);
+    const dy = shiftInto(box.y, box.height, clip.y, clip.height);
+    if (dx === null || dy === null) return null;
+    return { ...text, at: [text.at[0] + dx, text.at[1] + dy] };
   }
 
   private dimensionItems(
@@ -831,6 +852,7 @@ export class PlanDrawing implements IPlanDrawing {
     const badges = [
       ...markers,
       ...(layers.has("table-numbers") ? this.tableNumberItems(sheet, frame) : []),
+      ...(layers.has("notes") ? this.noteTexts(sheet.notes, frame) : []),
     ];
     return badges.flatMap((item) => this.bounds.boxOf(item) ?? []);
   }
