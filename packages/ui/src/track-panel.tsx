@@ -1,4 +1,5 @@
 import {
+  SMART_TRACK_DOES,
   TOO_STEEP,
   colorDisplayName,
   commandSpec,
@@ -22,6 +23,7 @@ import {
   type TrackPieceView,
   type TrackView,
 } from "@brr/client";
+import { useId } from "react";
 import { shortcutText } from "./keys.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -393,10 +395,11 @@ function brushMeta(choice: TrackBrushChoice): string {
 }
 
 function brushTitle(choice: TrackBrushChoice): string {
-  const color = choice.color ? `, ${colorDisplayName(choice.color.name)}` : "";
+  const labelNamesColor = choice.label !== choice.name;
+  const color = choice.color && !labelNamesColor ? `, ${colorDisplayName(choice.color.name)}` : "";
   const vendor =
     choice.thirdPartyVendor === null ? "" : ` (third-party: ${choice.thirdPartyVendor})`;
-  return `${choice.name}${vendor}${color}: ${brushMeta(choice)}`;
+  return `${choice.label}${vendor}${color}: ${brushMeta(choice)}`;
 }
 
 export function TrackBrushPanel({
@@ -433,7 +436,7 @@ export function TrackBrushPanel({
               aria-hidden="true"
               style={{ background: choice.color?.rgb ?? "transparent" }}
             />
-            <span className="track-brush-name">{choice.name}</span>
+            <span className="track-brush-name">{choice.label}</span>
             <span className="track-brush-meta">{brushMeta(choice)}</span>
           </button>
         ))}
@@ -535,20 +538,25 @@ function SmartTrackToggle({
   readonly snapshot: EditorSnapshot;
 }) {
   const smart = snapshot.track?.smart === true;
+  const noteId = useId();
   const { title, keys } = commandSpec("toggle-smart-track");
   return (
-    <div className="track-height-row">
-      <button
-        type="button"
-        aria-pressed={smart}
-        aria-keyshortcuts={keys[0]?.key}
-        data-action="toggle-smart-track"
-        disabled={snapshot.readOnly}
-        title={`${title} (${shortcutText("toggle-smart-track")})`}
-        onClick={() => editor.setSmartTrack(!smart)}
-      >
-        {title}
-      </button>
+    <div className="track-smart">
+      <div className="track-height-row">
+        <button
+          type="button"
+          aria-pressed={smart}
+          aria-keyshortcuts={keys[0]?.key}
+          aria-describedby={noteId}
+          data-action="toggle-smart-track"
+          disabled={snapshot.readOnly}
+          title={`${title} (${shortcutText("toggle-smart-track")})`}
+          onClick={() => editor.setSmartTrack(!smart)}
+        >
+          {`${title}: ${smart ? "on" : "off"}`}
+        </button>
+      </div>
+      <p id={noteId}>{SMART_TRACK_DOES}</p>
     </div>
   );
 }
