@@ -6,6 +6,7 @@ import {
   type BufferGeometry,
   type InstancedBufferAttribute,
   type Material,
+  type Object3D,
   type MeshPhysicalNodeMaterialParameters,
   type MeshStandardNodeMaterialParameters,
   type MRTNode,
@@ -13,28 +14,34 @@ import {
   type NodeBuilder,
   type Texture,
   type TextureNode,
+  type UniformNode,
 } from "three/webgpu";
 import {
   attribute,
   instanceColor,
   int,
   ivec2,
+  mat3,
   mat4,
   materialColor,
   materialEmissive,
+  mix,
+  modelViewMatrix,
   mrt,
+  normalize,
   normalLocal,
   positionLocal,
   referenceAttribute,
-  transformNormal,
   uint,
   varying,
+  vec3,
   vec4,
 } from "three/tsl";
 import { PALETTE_FINISHES, finishIndexOf } from "../scene-backend.ts";
 import { FINISH_LOOKS, finishLookAt, type FinishLook } from "./finish-looks.ts";
 import { STUD_BASIS_INDEX_MASK, STUD_COLOR_INDEX_SHIFT } from "./instance-page.ts";
 import { STUD_BASIS_TEXELS } from "./stud-basis-table.ts";
+import { studDetailAt } from "./stud-detail.ts";
 
 const M0_ROUGHNESS = 0.3;
 const PLASTIC_ROUGHNESS = 0.25;
@@ -49,6 +56,7 @@ export interface StudLookups {
   readonly linearColorTexture: TextureNode;
   readonly linearEdgeTexture: TextureNode;
   readonly linearGlowTexture: TextureNode;
+  readonly studPitchPxAtUnitDistance: UniformNode<"float">;
 }
 
 export interface MaterialLook {
@@ -89,6 +97,25 @@ export class ColorIndexedMesh extends InstancedMesh {
   }
 }
 
+const PIECE_STAGE_AMBER = "pieceStageAmber";
+const PIECE_STAGE_AMBER_PATH = `userData.${PIECE_STAGE_AMBER}`;
+
+function isFloatNode(node: Node): node is Node<"float"> {
+  return node.nodeType === "float";
+}
+
+export function pieceStageAmber(): Node<"float"> {
+  const node = referenceAttribute(PIECE_STAGE_AMBER_PATH, "float");
+  if (!isFloatNode(node)) {
+    throw new Error(`${PIECE_STAGE_AMBER_PATH} must read as a float attribute`);
+  }
+  return varying(node);
+}
+
+export function showPieceStageAmber(mesh: Object3D, amber: InstancedBufferAttribute): void {
+  mesh.userData[PIECE_STAGE_AMBER] = amber;
+}
+
 function lookupTexel(index: Node<"uint">): Node {
   return ivec2(
     int(index.mod(uint(LOOKUP_TEXELS_PER_ROW))),
@@ -122,14 +149,23 @@ function applyStudBasis(lookups: StudLookups): void {
     .bitAnd(uint(STUD_BASIS_INDEX_MASK))
     .mul(uint(STUD_BASIS_TEXELS));
   const bases = lookups.studBasisTexture;
+  const translation = attribute("studTranslations", "vec3");
   const matrix = mat4(
     bases.load(lookupTexel(firstTexel)),
     bases.load(lookupTexel(firstTexel.add(uint(1)))),
     bases.load(lookupTexel(firstTexel.add(uint(2)))),
-    vec4(attribute("studTranslations", "vec3"), 1),
+    vec4(translation, 1),
   );
-  positionLocal.assign(matrix.mul(positionLocal).xyz);
-  normalLocal.assign(transformNormal(normalLocal, matrix));
+  const normalMatrix = mat3(matrix).inverse().transpose();
+  const axis = normalize(normalMatrix.mul(vec3(0, 1, 0)));
+  const detail = studDetailAt(
+    lookups.studPitchPxAtUnitDistance,
+    modelViewMatrix.mul(vec4(translation, 1)).xyz,
+    normalize(modelViewMatrix.mul(vec4(axis, 0)).xyz),
+  );
+  const flattened = vec3(positionLocal.x, positionLocal.y.mul(detail), positionLocal.z);
+  positionLocal.assign(matrix.mul(vec4(flattened, 1)).xyz);
+  normalLocal.assign(normalize(mix(axis, normalize(normalMatrix.mul(normalLocal)), detail)));
   const colorIndex = basisAndColorIndex.shiftRight(uint(STUD_COLOR_INDEX_SHIFT));
   instanceColor.assign(lookups.linearColorTexture.load(lookupTexel(colorIndex)).rgb);
 }

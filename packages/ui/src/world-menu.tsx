@@ -209,6 +209,20 @@ function useUnloadGuard(unsavedEdits: boolean): void {
   }, [unsavedEdits]);
 }
 
+function useStoredWorldCheck(editor: IEditor): void {
+  useEffect(() => {
+    const check = (): void => {
+      void editor.keepStoredWorld();
+    };
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("pagehide", check);
+    return () => {
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("pagehide", check);
+    };
+  }, [editor]);
+}
+
 export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuProps) {
   const { picture } = useShowcaseSnapshot(showcase);
   const pictureStatus = pictureStatusText(picture);
@@ -224,6 +238,7 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
   const modelImport = snapshot.modelImport;
   const needsAttention = storageError !== null || readOnly || world?.save === "failed";
   useUnloadGuard(snapshot.unsavedEdits);
+  useStoredWorldCheck(editor);
 
   const onNew = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -231,6 +246,12 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
     void editor.newWorld(newName).then((created) => {
       if (created) setNewName("");
     });
+  };
+
+  const onDiscard = (): void => {
+    if (window.confirm(`Discard the edits made since "${world?.name ?? ""}" was last saved?`)) {
+      void editor.discardUnsavedEdits();
+    }
   };
 
   const onExport = (): void => {
@@ -282,7 +303,11 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
       className="world-menu"
       aria-label="World"
       open={open || needsAttention}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
+      onToggle={(event) => {
+        const opened = event.currentTarget.open;
+        setOpen(opened);
+        if (opened) void editor.keepStoredWorld();
+      }}
     >
       <summary>
         <h2>World</h2>
@@ -301,6 +326,16 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
           {world.save === "failed" && (
             <button type="button" className="world-retry" onClick={() => void editor.retrySave()}>
               Retry
+            </button>
+          )}
+          {world.save === "failed" && storageError === null && (
+            <button
+              type="button"
+              className="world-discard"
+              data-action="discard-unsaved"
+              onClick={onDiscard}
+            >
+              Discard unsaved edits
             </button>
           )}
         </p>

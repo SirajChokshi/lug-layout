@@ -15,9 +15,12 @@ import {
   PALETTE_TABS,
   TRACK_BLUEPRINT_GROUP,
   TRACK_PIECE_GROUP,
+  catalogItemOf,
+  catalogView,
   colorDisplayName,
   itemCaption,
   type CatalogItemView,
+  type CatalogRow,
   type EditorSnapshot,
   type HiddenThirdPartyMatches,
   type IEditor,
@@ -27,6 +30,8 @@ import {
   type IPalettePrefetch,
   type IPaletteSearch,
   type LibraryFilterScope,
+  type OmrSetFilter,
+  type OmrSetSearchView,
   type PaletteColorChoice,
   type PaletteColors,
   type PaletteEntry,
@@ -41,9 +46,14 @@ import {
 import type { IconName } from "./icons/glyphs.ts";
 import { Icon } from "./icons/icon.tsx";
 import { FirstChord } from "./keys.tsx";
-import { LibraryPartResults } from "./library-part-results.tsx";
+import {
+  LibraryPartRow,
+  PartShelves,
+  defaultColor,
+  useLibraryPlacement,
+} from "./library-part-results.tsx";
 import { NumberedCaption } from "./numbered-caption.tsx";
-import { OmrSetResults } from "./omr-set-results.tsx";
+import { OmrSetRow, useOmrPlacement } from "./omr-set-results.tsx";
 import { paletteDragProps } from "./palette-drag.ts";
 import { Thumbnail, ThumbnailsContext } from "./thumbnail.tsx";
 import { usePaletteSearchSnapshot } from "./use-palette-search.ts";
@@ -51,6 +61,7 @@ import { usePaletteSearchSnapshot } from "./use-palette-search.ts";
 const PALETTE_LIST_ID = "palette-list";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+const RANKED_ROWS_SHOWN = 40;
 
 const PALETTE_FIELDS = [
   "catalog",
@@ -667,6 +678,12 @@ function CategorySection({
   }
 }
 
+function rowOfHit(row: PaletteRow | undefined): CatalogRow | undefined {
+  return row === undefined
+    ? undefined
+    : { kind: "item", key: `item:${row.entry.key}`, quality: "exact", row };
+}
+
 function hitItemsText(row: PaletteRow): string {
   const colored = row.items.filter((item) => item.color !== null);
   if (colored.length === 0) return row.items[0] ? itemMeta(row.items[0]) : "";
@@ -745,11 +762,13 @@ const TAB_ICONS: Readonly<Record<PaletteTab, IconName>> = {
   baseplates: "baseplate",
   road: "road",
   sets: "set",
+  parts: "part",
 };
 
 function tabName(tab: PaletteTab): string {
   if (tab === "all") return "All";
   if (tab === "favorites") return "Favourites";
+  if (tab === "parts") return "Parts";
   return CATEGORY_LABEL[tab];
 }
 
@@ -778,9 +797,15 @@ function ShowTabButtons({ elsewhere, counts, onShow }: ElsewhereProps) {
     >
       <Icon name={TAB_ICONS[option]} />
       {tabName(option)}
-      <span className="palette-tab-count">{counts.get(option) ?? 0}</span>
+      <TabCount count={counts.get(option)} />
     </button>
   ));
+}
+
+function TabCount({ count }: { readonly count: number | undefined }) {
+  return count === undefined ? null : (
+    <span className="palette-tab-count">{integer.format(count)}</span>
+  );
 }
 
 function NothingOnTab({
@@ -807,6 +832,73 @@ function AlsoOn(props: ElsewhereProps) {
     <div className="palette-also-on" role="group" aria-label="Also on" data-also-on="">
       <span className="palette-also-on-label">Also on:</span>
       <ShowTabButtons {...props} />
+    </div>
+  );
+}
+
+function themeName(theme: ReadonlyArray<string>): string {
+  return theme.at(-1) ?? "";
+}
+
+function SetFilters({
+  sets,
+  filter,
+  onChange,
+}: {
+  readonly sets: OmrSetSearchView;
+  readonly filter: OmrSetFilter;
+  readonly onChange: (filter: OmrSetFilter) => void;
+}) {
+  const [root, sub] = filter.theme;
+  const count = (choice: { readonly sets: number; readonly modelled: number }): string =>
+    integer.format(filter.modelledOnly ? choice.modelled : choice.sets);
+  return (
+    <div className="palette-set-filters" role="group" aria-label="Set filters">
+      <label className="palette-toggle">
+        <input
+          type="checkbox"
+          data-set-filter="modelled"
+          checked={filter.modelledOnly}
+          onChange={(event) => onChange({ ...filter, modelledOnly: event.currentTarget.checked })}
+        />
+        Has an LDraw model
+      </label>
+      <select
+        data-set-filter="theme"
+        aria-label="Theme"
+        value={root ?? ""}
+        onChange={(event) => {
+          const chosen = event.currentTarget.value;
+          onChange({ ...filter, theme: chosen === "" ? [] : [chosen] });
+        }}
+      >
+        <option value="">
+          All themes ({integer.format(filter.modelledOnly ? sets.modelled : sets.sets)})
+        </option>
+        {sets.themes.map((choice) => (
+          <option key={themeName(choice.theme)} value={themeName(choice.theme)}>
+            {themeName(choice.theme)} ({count(choice)})
+          </option>
+        ))}
+      </select>
+      {root !== undefined && sets.subthemes.length > 0 && (
+        <select
+          data-set-filter="subtheme"
+          aria-label={`Part of ${root}`}
+          value={sub ?? ""}
+          onChange={(event) => {
+            const chosen = event.currentTarget.value;
+            onChange({ ...filter, theme: chosen === "" ? [root] : [root, chosen] });
+          }}
+        >
+          <option value="">All of {root}</option>
+          {sets.subthemes.map((choice) => (
+            <option key={themeName(choice.theme)} value={themeName(choice.theme)}>
+              {themeName(choice.theme)} ({count(choice)})
+            </option>
+          ))}
+        </select>
+      )}
     </div>
   );
 }
@@ -842,12 +934,19 @@ function usePaletteMemory(memory: IPaletteMemory) {
 
 function RecentStrip({
   recents,
+  held,
   onForget,
   editor,
   snapshot,
   drag,
-}: PaletteProps & { readonly recents: ReadonlyArray<string>; readonly onForget: () => void }) {
-  const items = recents.flatMap((id) => snapshot.catalog.find((item) => item.id === id) ?? []);
+}: PaletteProps & {
+  readonly recents: ReadonlyArray<string>;
+  readonly held: string | null;
+  readonly onForget: () => void;
+}) {
+  const items = recents.flatMap(
+    (id) => catalogView(snapshot.catalog, id, snapshot.activeItem) ?? [],
+  );
   if (items.length === 0) return null;
   return (
     <div className="palette-recents" aria-label="Recently placed">
@@ -858,7 +957,7 @@ function RecentStrip({
           type="button"
           className="palette-recent"
           data-recent={item.id}
-          aria-pressed={snapshot.activeItem === item.id}
+          aria-pressed={held === catalogItemOf(item)}
           title={item.label}
           onClick={() => choosePaletteItem(editor, snapshot, item)}
           {...paletteDragProps(drag, item)}
@@ -901,11 +1000,14 @@ export const PalettePanel = memo(function PalettePanel({
     status,
     library,
     omrSets,
+    ranked,
+    setFilter,
+    browsingSets,
     hiddenThirdParty,
   } = usePaletteSearchSnapshot(search);
-  const nothingListed = hits.length === 0 && unplaceable.length === 0;
-  const onlyUnderMoreSets = searching && nothingListed && (omrSets?.hits.length ?? 0) > 0;
-  const nothingOnTab = searching && nothingListed && !onlyUnderMoreSets && tab !== "all";
+  const partPlacement = useLibraryPlacement(libraryPlacer);
+  const setPlacement = useOmrPlacement(palette.omrSetPlacer);
+  const [shown, setShown] = useState(RANKED_ROWS_SHOWN);
   const [highlight, setHighlight] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
   const remembered = usePaletteMemory(memory);
@@ -917,10 +1019,56 @@ export const PalettePanel = memo(function PalettePanel({
     [remembered.favorites, memory],
   );
   const listing = searching || tab === "favorites";
-  const shownHighlight = Math.min(highlight, Math.max(hits.length - 1, 0));
+  const heldView =
+    snapshot.activeItem === null
+      ? undefined
+      : snapshot.catalog.find((item) => item.id === snapshot.activeItem);
+  const held = heldView === undefined ? null : catalogItemOf(heldView);
+  const ranking = searching || browsingSets;
+  const listedRows = ranking ? ranked.slice(0, shown) : [];
+  const stillSearching =
+    ranking && (library?.status === "loading" || omrSets?.status === "loading");
+  const nothingFound = ranking && ranked.length === 0 && !stillSearching;
+  const highlightable = ranking ? listedRows.length : hits.length;
+  const shownHighlight = Math.min(highlight, Math.max(highlightable - 1, 0));
+  const offersParts = ranked.some((row) => row.kind === "part");
+  useEffect(() => {
+    if (!snapshot.readOnly && offersParts) libraryPlacer.warm();
+  }, [libraryPlacer, snapshot.readOnly, offersParts]);
+
+  const runRow = (row: CatalogRow | undefined): boolean => {
+    if (row === undefined) return false;
+    switch (row.kind) {
+      case "item": {
+        const item = row.row.chosen;
+        if (!item) return false;
+        choosePaletteItem(editor, snapshot, item);
+        return true;
+      }
+      case "part": {
+        const chosenColor = defaultColor(row.hit, color);
+        if (!chosenColor || snapshot.readOnly) return false;
+        void libraryPlacer.place(row.hit.part, chosenColor);
+        return true;
+      }
+      case "set": {
+        const [main] = row.set.models;
+        if (!main || snapshot.readOnly) return false;
+        void palette.omrSetPlacer.place(row.set, main);
+        return true;
+      }
+      case "unplaceable":
+        return false;
+      default: {
+        const unhandled: never = row;
+        throw new Error(`unhandled catalog row ${String(unhandled)}`);
+      }
+    }
+  };
 
   const showFromTop = (): void => {
     setHighlight(0);
+    setShown(RANKED_ROWS_SHOWN);
     listRef.current?.scrollTo({ top: 0 });
   };
   const setQuery = (next: string): void => {
@@ -935,15 +1083,16 @@ export const PalettePanel = memo(function PalettePanel({
   const onSearchKey = (event: KeyboardEvent<HTMLInputElement>): void => {
     switch (event.key) {
       case "ArrowDown":
-        setHighlight(Math.min(shownHighlight + 1, hits.length - 1));
+        setHighlight(Math.min(shownHighlight + 1, highlightable - 1));
         break;
       case "ArrowUp":
         setHighlight(Math.max(shownHighlight - 1, 0));
         break;
       case "Enter": {
-        const item = hits[shownHighlight]?.chosen;
-        if (!item) return;
-        choosePaletteItem(editor, snapshot, item);
+        const ran = ranking
+          ? runRow(listedRows[shownHighlight])
+          : runRow(rowOfHit(hits[shownHighlight]));
+        if (!ran) return;
         event.currentTarget.blur();
         break;
       }
@@ -1011,20 +1160,44 @@ export const PalettePanel = memo(function PalettePanel({
                   ) : (
                     tabName(option)
                   )}
-                  <span className="palette-tab-count">{counts.get(option) ?? 0}</span>
+                  <TabCount count={counts.get(option)} />
                   {filteredTabs.has(option) && <span className="visually-hidden">, filtered</span>}
                 </button>
               ))}
             </div>
+            {tab === "sets" && omrSets !== null && omrSets.status !== "off" && (
+              <SetFilters
+                sets={omrSets}
+                filter={setFilter}
+                onChange={(next) => {
+                  search.setSetFilter(next);
+                  showFromTop();
+                }}
+              />
+            )}
             <RecentStrip
               {...props}
               recents={remembered.recents}
+              held={held}
               onForget={() => memory.forgetRecents()}
             />
           </div>
           <div id={PALETTE_LIST_ID} className="palette-list" ref={listRef}>
-            {listing ? (
-              <>
+            {tab === "sets" && !ranking && (omrSets?.sets ?? 0) > 0 && (
+              <p className="palette-hint" data-browse-sets>
+                Pick a theme or search to browse {integer.format(omrSets?.sets ?? 0)} more sets,{" "}
+                {integer.format(omrSets?.modelled ?? 0)} of them with an LDraw model.
+              </p>
+            )}
+            {ranking ? (
+              <section
+                className="palette-ranked"
+                aria-label="Search results"
+                data-library-status={library?.status ?? "off"}
+                data-library-total={library?.total ?? 0}
+                data-omr-status={omrSets?.status ?? "off"}
+                data-omr-total={omrSets?.total ?? 0}
+              >
                 {hiddenThirdParty !== null && (
                   <HiddenThirdParty
                     matches={hiddenThirdParty}
@@ -1033,7 +1206,7 @@ export const PalettePanel = memo(function PalettePanel({
                     snapshot={snapshot}
                   />
                 )}
-                {nothingOnTab && (
+                {nothingFound && tab !== "all" && (
                   <NothingOnTab
                     tab={tab}
                     query={query}
@@ -1042,22 +1215,126 @@ export const PalettePanel = memo(function PalettePanel({
                     onShow={showTab}
                   />
                 )}
-                {onlyUnderMoreSets && elsewhere.length > 0 && (
+                {!nothingFound && elsewhere.length > 0 && (
                   <AlsoOn elsewhere={elsewhere} counts={counts} onShow={showTab} />
+                )}
+                {(omrSets?.withoutModel ?? 0) > 0 && (
+                  <p className="palette-hint" data-sets-without-model={omrSets?.withoutModel}>
+                    {integer.format(omrSets?.withoutModel ?? 0)} more sets match but have no LDraw
+                    model yet.{" "}
+                    <button
+                      type="button"
+                      onClick={() => search.setSetFilter({ ...setFilter, modelledOnly: false })}
+                    >
+                      Show them
+                    </button>
+                  </p>
                 )}
                 <ul
                   className="palette-results"
                   role="listbox"
-                  aria-label={searching ? "Search results" : "Favourites"}
+                  aria-label="Search results"
+                  data-results={ranked.length}
+                >
+                  {listedRows.map((row, i) => {
+                    const highlighted = i === shownHighlight;
+                    switch (row.kind) {
+                      case "item":
+                        return (
+                          <ResultRow
+                            key={row.key}
+                            {...props}
+                            row={row.row}
+                            color={color}
+                            highlighted={highlighted}
+                          />
+                        );
+                      case "unplaceable":
+                        return <UnplaceableItem key={row.key} model={row.model} />;
+                      case "part":
+                        return (
+                          <LibraryPartRow
+                            key={row.key}
+                            hit={row.hit}
+                            placer={libraryPlacer}
+                            placement={partPlacement}
+                            preferredColor={color}
+                            held={held}
+                            readOnly={snapshot.readOnly}
+                            highlighted={highlighted}
+                          />
+                        );
+                      case "set":
+                        return (
+                          <OmrSetRow
+                            key={row.key}
+                            set={row.set}
+                            placer={palette.omrSetPlacer}
+                            placement={setPlacement}
+                            editor={editor}
+                            readOnly={snapshot.readOnly}
+                            highlighted={highlighted}
+                          />
+                        );
+                      default: {
+                        const unhandled: never = row;
+                        throw new Error(`unhandled catalog row ${String(unhandled)}`);
+                      }
+                    }
+                  })}
+                </ul>
+                {ranked.length > shown && (
+                  <button
+                    type="button"
+                    className="palette-more-parts"
+                    data-more-results={ranked.length - shown}
+                    onClick={() => setShown(shown + RANKED_ROWS_SHOWN)}
+                  >
+                    Show {Math.min(RANKED_ROWS_SHOWN, ranked.length - shown)} more of{" "}
+                    {integer.format(ranked.length - shown)}
+                  </button>
+                )}
+                {stillSearching && (
+                  <p className="palette-hint" data-searching>
+                    Searching the parts library and sets…
+                  </p>
+                )}
+                {library?.status === "unavailable" && (
+                  <p className="palette-hint" data-library-error title={library.error ?? undefined}>
+                    Parts library unavailable
+                  </p>
+                )}
+                {omrSets?.status === "unavailable" && (
+                  <p className="palette-hint" data-omr-error>
+                    The set list can't be loaded: {omrSets.error}
+                  </p>
+                )}
+                {status === "offline" && (
+                  <p className="palette-hint" data-search-offline>
+                    Search offline
+                  </p>
+                )}
+                {nothingFound && tab === "all" && (
+                  <p className="palette-empty" data-no-results>
+                    No matches
+                  </p>
+                )}
+              </section>
+            ) : listing ? (
+              <>
+                <ul
+                  className="palette-results"
+                  role="listbox"
+                  aria-label="Favourites"
                   data-results={hits.length}
                 >
-                  {hits.map((row, i) => (
+                  {hits.map((row) => (
                     <ResultRow
                       key={row.entry.key}
                       {...props}
                       row={row}
                       color={color}
-                      highlighted={searching && i === shownHighlight}
+                      highlighted={false}
                     />
                   ))}
                 </ul>
@@ -1068,7 +1345,20 @@ export const PalettePanel = memo(function PalettePanel({
                     ))}
                   </ul>
                 )}
+                {hits.length === 0 && unplaceable.length === 0 && (
+                  <p className="palette-empty" data-no-favorites>
+                    No favourites
+                  </p>
+                )}
               </>
+            ) : tab === "parts" && library !== null ? (
+              <PartShelves
+                library={library}
+                placer={libraryPlacer}
+                preferredColor={color}
+                held={held}
+                readOnly={snapshot.readOnly}
+              />
             ) : (
               sections.map((section) => (
                 <CategorySection
@@ -1079,41 +1369,6 @@ export const PalettePanel = memo(function PalettePanel({
                   onChooseColor={(code) => search.chooseColor(code)}
                 />
               ))
-            )}
-            {searching && omrSets !== null && (
-              <OmrSetResults
-                sets={omrSets}
-                placer={palette.omrSetPlacer}
-                editor={editor}
-                readOnly={snapshot.readOnly}
-              />
-            )}
-            {searching && library !== null && (
-              <LibraryPartResults
-                library={library}
-                placer={libraryPlacer}
-                preferredColor={color}
-                readOnly={snapshot.readOnly}
-              />
-            )}
-            {searching && status === "offline" && (
-              <p className="palette-hint" data-search-offline>
-                Search offline
-              </p>
-            )}
-            {searching &&
-              nothingListed &&
-              tab === "all" &&
-              (library?.hits.length ?? 0) === 0 &&
-              (omrSets?.hits.length ?? 0) === 0 && (
-                <p className="palette-empty" data-no-results>
-                  No matches
-                </p>
-              )}
-            {!searching && tab === "favorites" && nothingListed && (
-              <p className="palette-empty" data-no-favorites>
-                No favourites
-              </p>
             )}
           </div>
         </nav>

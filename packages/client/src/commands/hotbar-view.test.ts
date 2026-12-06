@@ -41,6 +41,11 @@ const EDITED: CatalogItemView = {
   ...catalogItem("import:edited", "Custom_yard (2)", 16, 8, null),
   numbered: { name: "Custom_yard", number: 2 },
 };
+const TREE: CatalogItemView = {
+  ...catalogItem("import:tree", "3470 Plant Tree Oval 4 x 4 x 6, Green", 4, 4, GREEN),
+  shortLabel: "Plant Tree Oval 4 x 4 x 6",
+  listing: { kind: "part", item: "ldraw:3470@2" },
+};
 const MISSING = "import:no-longer-in-the-catalog";
 const SKETCH = "data:image/svg+xml,%3Csvg%3E%3C%2Fsvg%3E";
 const BLUEPRINT: CatalogItemView = {
@@ -53,15 +58,22 @@ const PICTURED_SET: CatalogItemView = {
   thumbnail: "https://bundle.example/standard/10185-1.png",
 };
 describe("hotbar view", () => {
-  it("draws each footprint as a share of the largest one in the hotbar, in the catalog colour when there is one, marks pinned slots, and keeps the number of a file imported under a name the library already had apart from its caption", () => {
+  it("draws each footprint as a share of the largest one in the hotbar, in the catalog colour when there is one, marks pinned slots, names a library part by its part and colour, and keeps the number of a file imported under a name the library already had apart from its caption", () => {
     const hotbar = hotbarWithPinToggled(
-      [PLATE.id, IMPORTED.id, EDITED.id, MISSING].reduce(hotbarWith, EMPTY_HOTBAR),
+      [
+        { item: PLATE.id, pick: PLATE.id },
+        { item: IMPORTED.id, pick: IMPORTED.id },
+        { item: EDITED.id, pick: EDITED.id },
+        { item: "ldraw:3470@2", pick: TREE.id },
+        { item: MISSING, pick: MISSING },
+      ].reduce(hotbarWith, EMPTY_HOTBAR),
       0,
     );
 
-    expect(hotbarView(hotbar, [PLATE, IMPORTED, EDITED])).toEqual([
+    expect(hotbarView(hotbar, [PLATE, IMPORTED, EDITED, TREE])).toEqual([
       {
         item: PLATE.id,
+        pick: PLATE.id,
         label: "Baseplate 32 x 32, Green",
         caption: "Baseplate 32 x 32, Green",
         captionNumber: null,
@@ -73,6 +85,7 @@ describe("hotbar view", () => {
       },
       {
         item: IMPORTED.id,
+        pick: IMPORTED.id,
         label: "Custom yard",
         caption: "Custom_yard",
         captionNumber: null,
@@ -84,6 +97,7 @@ describe("hotbar view", () => {
       },
       {
         item: EDITED.id,
+        pick: EDITED.id,
         label: "Custom yard (2)",
         caption: "Custom_yard",
         captionNumber: 2,
@@ -94,7 +108,20 @@ describe("hotbar view", () => {
         pinnable: true,
       },
       {
+        item: "ldraw:3470@2",
+        pick: TREE.id,
+        label: "3470 Plant Tree Oval 4 x 4 x 6, Green",
+        caption: "Plant Tree Oval 4 x 4 x 6",
+        captionNumber: null,
+        footprint: { studsWide: 4, studsDeep: 4, wideShare: 0.125, deepShare: 0.125 },
+        color: GREEN.rgb,
+        sketch: null,
+        pinned: false,
+        pinnable: true,
+      },
+      {
         item: MISSING,
+        pick: MISSING,
         label: MISSING,
         caption: MISSING,
         captionNumber: null,
@@ -108,7 +135,10 @@ describe("hotbar view", () => {
   });
 
   it("shows a track blueprint's plan sketch in its slot, and keeps a set's footprint in its slot though the set has a rendered thumbnail", () => {
-    const hotbar = [BLUEPRINT.id, PICTURED_SET.id].reduce(hotbarWith, EMPTY_HOTBAR);
+    const hotbar = [
+      { item: BLUEPRINT.id, pick: BLUEPRINT.id },
+      { item: PICTURED_SET.id, pick: PICTURED_SET.id },
+    ].reduce(hotbarWith, EMPTY_HOTBAR);
 
     expect(
       hotbarView(hotbar, [BLUEPRINT, PICTURED_SET]).map(({ item, sketch, footprint }) => ({
