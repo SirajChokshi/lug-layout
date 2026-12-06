@@ -1,6 +1,6 @@
 use rustc_hash::FxHashMap;
 
-use crate::round::{place, plan_axes, PlacedRound, RoundShape, UnitShape};
+use brick_ldraw::round::{place, plan_axes, PlacedRound, RoundShape, UnitShape};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::{identifies, IDENTIFY_LDU};
 use brick_math::trig::planar_length;

@@ -25,6 +25,9 @@ name = "brick-compile"
 version = "0.1.0"
 dependencies = [
  "brick-connect",
+ "brick-extract",
+ "brick-geom",
+ "brick-ldraw",
  "brick-math",
  "miniz_oxide",
  "num-bigint",
@@ -40,7 +43,9 @@ version = "0.1.0"
 dependencies = [
  "brick-compile",
  "brick-connect",
+ "brick-extract",
  "brick-layout",
+ "brick-ldraw",
  "brick-math",
  "serde_json",
 ]
@@ -51,6 +56,8 @@ version = "0.1.0"
 dependencies = [
  "brick-compile",
  "brick-connect",
+ "brick-extract",
+ "brick-ldraw",
  "brick-math",
  "brick-tablegen",
  "serde",
@@ -64,6 +71,25 @@ version = "0.1.0"
 dependencies = [
  "brick-math",
  "brick-tablegen",
+ "serde_json",
+]
+
+[[package]]
+name = "brick-extract"
+version = "0.1.0"
+dependencies = [
+ "brick-connect",
+ "brick-geom",
+ "brick-ldraw",
+ "brick-math",
+ "serde_json",
+]
+
+[[package]]
+name = "brick-geom"
+version = "0.1.0"
+dependencies = [
+ "brick-math",
  "serde_json",
 ]
 
@@ -85,6 +111,16 @@ dependencies = [
  "brick-plugin",
  "brick-track",
  "lug-engine",
+]
+
+[[package]]
+name = "brick-ldraw"
+version = "0.1.0"
+dependencies = [
+ "brick-connect",
+ "brick-geom",
+ "brick-math",
+ "num-bigint",
 ]
 
 [[package]]

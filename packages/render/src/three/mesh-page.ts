@@ -194,16 +194,17 @@ function writeStudRows(
   page: InstancePage,
   detailed: LevelGeometryCounts,
   far: LevelGeometryCounts | undefined,
+  blendingLooks: Uint8Array,
   rows: RowWriter,
 ): void {
   const studs = page.studRuns;
   for (let run = 0; run < studs.shape.length; run++) {
     const primitive = studs.shape[run] ?? 0;
-    if ((detailed.studs[primitive] ?? 0) === 0) continue;
+    const lookSlot = studs.lookSlot[run] ?? 0;
+    if ((detailed.studs[primitive] ?? 0) === 0 || blendingLooks[lookSlot] === 1) continue;
     const start = studs.start[run] ?? 0;
     const size = (studs.end[run] ?? 0) - start;
     const shell = far && (far.studs[primitive] ?? 0) !== 0 ? size : 0;
-    const lookSlot = studs.lookSlot[run] ?? 0;
     const mirrored = isMirrored(studs.instanceClass[run] ?? 0);
     rows.write(MESH_KIND_STUD, primitive, lookSlot, 0, start, size, shell, false, false, mirrored);
   }
@@ -213,11 +214,12 @@ function writeRows(
   page: InstancePage,
   detailed: LevelGeometryCounts,
   far: LevelGeometryCounts | undefined,
+  blendingLooks: Uint8Array,
   out: MeshPage | undefined,
 ): number {
   const rows = new RowWriter(out);
   writePartRows(page, detailed, far, rows);
-  writeStudRows(page, detailed, far, rows);
+  writeStudRows(page, detailed, far, blendingLooks, rows);
   return rows.row;
 }
 
@@ -225,9 +227,10 @@ export function meshPageOf(
   page: InstancePage,
   detailed: LevelGeometryCounts,
   far: LevelGeometryCounts | undefined,
+  blendingLooks: Uint8Array,
 ): MeshPage {
-  const result = emptyMeshPage(writeRows(page, detailed, far, undefined));
-  writeRows(page, detailed, far, result);
+  const result = emptyMeshPage(writeRows(page, detailed, far, blendingLooks, undefined));
+  writeRows(page, detailed, far, blendingLooks, result);
   return result;
 }
 
@@ -237,11 +240,11 @@ export class PooledMeshRows {
   private capacity = 0;
   private readonly writer = new RowWriter(undefined);
 
-  fill(page: InstancePage, detailed: LevelGeometryCounts): void {
+  fill(page: InstancePage, detailed: LevelGeometryCounts, blendingLooks: Uint8Array): void {
     const writer = this.writer;
     writer.reset(undefined);
     writePartRows(page, detailed, undefined, writer);
-    writeStudRows(page, detailed, undefined, writer);
+    writeStudRows(page, detailed, undefined, blendingLooks, writer);
     const rows = writer.row;
     if (rows > this.capacity) {
       this.capacity = grownCapacity(this.capacity, rows);
@@ -249,7 +252,7 @@ export class PooledMeshRows {
     }
     writer.reset(this.meshes);
     writePartRows(page, detailed, undefined, writer);
-    writeStudRows(page, detailed, undefined, writer);
+    writeStudRows(page, detailed, undefined, blendingLooks, writer);
     this.rows = rows;
   }
 }
