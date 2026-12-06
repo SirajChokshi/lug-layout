@@ -1,4 +1,5 @@
 import { roomRect, type LduRect } from "@brr/domain";
+import { CHUNK_LDU } from "@brr/math";
 import { CAMERA_FOV_DEGREES, SCENE_BACKEND, type WorldBox } from "@brr/render";
 import type { SavedViewV1 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
@@ -98,6 +99,7 @@ const PINCH_ZOOM_PER_PX = 0.01;
 const ZOOM_STEP_LOG = 0.35;
 const HOME_HALF_LDU = 640;
 const SHOWN_MARGIN_SHARE = 0.15;
+const EMPTY_WORLD_REACH_HALF_LDU = 2 * CHUNK_LDU;
 
 const HOME_BOX: WorldBox = {
   minX: -HOME_HALF_LDU,
@@ -106,6 +108,15 @@ const HOME_BOX: WorldBox = {
   maxX: HOME_HALF_LDU,
   maxY: 0,
   maxZ: HOME_HALF_LDU,
+};
+
+const EMPTY_WORLD_REACH: WorldBox = {
+  minX: -EMPTY_WORLD_REACH_HALF_LDU,
+  minY: 0,
+  minZ: -EMPTY_WORLD_REACH_HALF_LDU,
+  maxX: EMPTY_WORLD_REACH_HALF_LDU,
+  maxY: 0,
+  maxZ: EMPTY_WORLD_REACH_HALF_LDU,
 };
 
 function wheelPixels(delta: number, deltaMode: number): number {
@@ -330,6 +341,7 @@ export class EditorCamera implements IEditorCamera {
 
   private zoomOutBoxes(): Float64Array {
     const fitted = this.fitAllBoxes();
+    if (fitted.length === 0 && this.plans.plans().length === 0) return boxFloats(EMPTY_WORLD_REACH);
     const boxes = fitted.length > 0 ? fitted : boxFloats(fitAllBox(this.plans, this.fitsPlan));
     const withHome = new Float64Array(boxes.length + BOX_FLOATS);
     withHome.set(boxes);
