@@ -40,7 +40,7 @@ runs:
     - if: ${{ steps.cache.outputs.cache-hit != 'true' && steps.reuse.outputs.reused != 'true' }}
       uses: Swatinem/rust-cache@v2
       with:
-        save-if: ${{ github.ref == 'refs/heads/main' }}
+        save-if: ${{ env.SAVE_CACHES == 'true' }}
     - if: ${{ steps.cache.outputs.cache-hit != 'true' && steps.reuse.outputs.reused != 'true' }}
       shell: bash
       run: pnpm install --frozen-lockfile --filter "@brr/asset-pipeline..."
