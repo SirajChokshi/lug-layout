@@ -330,6 +330,13 @@ function pdfTextBoxes(
 
 const WITHIN_MM = 1e-6;
 
+interface PrintedItem {
+  readonly layer: string;
+  readonly text: string | null;
+  readonly box: Box;
+  readonly clip: Box | null;
+}
+
 function boxWithin(outer: Box, inner: Box): boolean {
   return (
     inner.x >= outer.x - WITHIN_MM &&
@@ -930,62 +937,55 @@ describe("print notes on a table's own sheet", () => {
   const denominator = 10;
   const mmPerLdu = mmFromLdu(1) / denominator;
 
-  interface PrintedText {
-    readonly text: string;
-    readonly box: Box;
-    readonly clip: Box | null;
-  }
-
   function printed(
+    layer: string,
     items: ReadonlyArray<DrawItem>,
     transform: Similarity = IDENTITY,
     clip: Box | null = null,
-  ): PrintedText[] {
-    return items.flatMap((item): PrintedText[] => {
+  ): PrintedItem[] {
+    return items.flatMap((item): PrintedItem[] => {
       if (item.kind === "group") {
         const inner = composed(transform, item.transform);
-        return printed(item.items, inner, item.clip === null ? clip : pageBoxOf(item.clip, inner));
+        return printed(
+          layer,
+          item.items,
+          inner,
+          item.clip === null ? clip : pageBoxOf(item.clip, inner),
+        );
       }
-      if (item.kind !== "text") return [];
       const box = bounds.boxOf(item, transform);
-      return box ? [{ text: item.text, box, clip }] : [];
+      return box ? [{ layer, text: item.kind === "text" ? item.text : null, box, clip }] : [];
     });
   }
 
-  function tableSheet(notes: PlanSheet["notes"]): PrintedText[] {
+  function tableSheet(notes: PlanSheet["notes"]): PrintedItem[] {
     if (!front) throw new Error("the region has a front table");
     const sheet = { ...sheetWith([]), notes };
-    return printed(
-      drawings
-        .draw(sheet, denominator, new Set(drawings.layersOf(sheet)), {
-          type: SheetType.ACTUAL,
-          heights: null,
-          crop: front.surface,
-        })
-        .layers.flatMap((layer) => layer.items),
-    );
+    return drawings
+      .draw(sheet, denominator, new Set(drawings.layersOf(sheet)), {
+        type: SheetType.ACTUAL,
+        heights: null,
+        crop: front.surface,
+      })
+      .layers.flatMap((layer) => printed(layer.id, layer.items));
   }
 
-  it("prints a user's label 3 studs from its table's edge whole inside the table's drawing, moved in rather than cut at the edge", () => {
+  it("prints a user's long label 1 stud from its table's edge whole inside the table's drawing, moved in rather than cut at the edge", () => {
     if (!front) throw new Error("the region has a front table");
     const { surface } = front;
-    const near = noteLabel(
-      "Power here",
-      surface.maxX - 3 * STUD_LDU,
-      surface.minZ + 10 * STUD_LDU,
-      80,
-    );
+    const text = "Crew access only, no public";
+    const near = noteLabel(text, surface.maxX - STUD_LDU, surface.minZ + 4 * STUD_LDU, 80);
 
-    const texts = tableSheet([near]).filter((text) => text.text === "Power here");
+    const labels = tableSheet([near]).filter((item) => item.text === text);
 
-    expect(texts.map(({ box, clip }) => clip !== null && boxWithin(clip, box))).toEqual([true]);
+    expect(labels.map(({ box, clip }) => clip !== null && boxWithin(clip, box))).toEqual([true]);
   });
 
   it("moves the table's name label on its own sheet clear of a note's text lying where the label would go", () => {
     if (!front) throw new Error("the region has a front table");
     const { surface } = front;
-    const nameOf = (texts: ReadonlyArray<PrintedText>) =>
-      texts.find((text) => text.text.startsWith(`${front.name} · `))?.box;
+    const nameOf = (items: ReadonlyArray<PrintedItem>) =>
+      items.find((item) => item.text?.startsWith(`${front.name} · `))?.box;
     const spot = nameOf(tableSheet([]));
     if (!spot) throw new Error("the table's name is labelled on its sheet");
     const note = noteLabel(

@@ -1,6 +1,6 @@
 import type { LduRect, TableTop } from "@brr/domain";
 import type { PlanSheet, SheetNote, SheetPlacement } from "../plan/plan-sheet.ts";
-import { drawableRings, noteBounds, rectsMeet, ringsBounds } from "./plan-drawing.ts";
+import { drawableRings, noteBounds, ringsBounds } from "./plan-drawing.ts";
 
 export type SheetArea =
   | { readonly kind: "room" }
@@ -91,6 +91,15 @@ type Spot = readonly [number, number];
 
 function strictlyInside([x, z]: Spot, rect: LduRect): boolean {
   return x > rect.minX && x < rect.maxX && z > rect.minZ && z < rect.maxZ;
+}
+
+function whollyOn(inner: LduRect, rect: LduRect): boolean {
+  return (
+    inner.minX >= rect.minX &&
+    inner.maxX <= rect.maxX &&
+    inner.minZ >= rect.minZ &&
+    inner.maxZ <= rect.maxZ
+  );
 }
 
 function onOrInside([x, z]: Spot, rect: LduRect): boolean {
@@ -200,8 +209,8 @@ function anchorOf(note: SheetNote): Spot {
 function tablesOfNote(note: SheetNote, tables: ReadonlyArray<TableTop>): ReadonlyArray<TableTop> {
   const inside = tables.filter((table) => overlapsInside(note, table.surface));
   if (inside.length > 0) return inside;
-  const touched = tables.find((table) => rectsMeet(table.surface, noteBounds(note)));
-  return touched ? [touched] : [];
+  const lying = tables.find((table) => whollyOn(noteBounds(note), table.surface));
+  return lying ? [lying] : [];
 }
 
 function textTableOf(note: SheetNote, owners: ReadonlyArray<TableTop>): TableTop | undefined {
@@ -229,10 +238,11 @@ function notesOnTable(
   });
 }
 
-function notesReaching(sheet: PlanSheet, crop: LduRect | null): PlanSheet["notes"] {
-  return crop === null
-    ? sheet.notes
-    : sheet.notes.filter((note) => rectsMeet(crop, noteBounds(note)));
+function notesOver(sheet: PlanSheet, crop: LduRect | null): PlanSheet["notes"] {
+  if (crop === null) return sheet.notes;
+  return sheet.notes.filter(
+    (note) => overlapsInside(note, crop) || whollyOn(noteBounds(note), crop),
+  );
 }
 
 function tableView(sheet: PlanSheet, table: TableTop, tables: ReadonlyArray<TableTop>): AreaView {
@@ -260,7 +270,7 @@ function tableView(sheet: PlanSheet, table: TableTop, tables: ReadonlyArray<Tabl
 function tablesView(sheet: PlanSheet): AreaView {
   const placed = placementsBox(sheet.placements);
   const crop = union([...sheet.tables.map((table) => table.surface), ...(placed ? [placed] : [])]);
-  return { sheet: { ...sheet, notes: notesReaching(sheet, crop) }, crop, table: null };
+  return { sheet: { ...sheet, notes: notesOver(sheet, crop) }, crop, table: null };
 }
 
 export function areaViews(sheet: PlanSheet, area: SheetArea): ReadonlyArray<AreaView> {
