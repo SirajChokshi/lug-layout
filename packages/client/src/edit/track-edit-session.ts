@@ -562,7 +562,12 @@ function linesApartStuds({ ends }: TrackArrangement): number {
   return Math.round(Math.max(...across) - Math.min(...across));
 }
 
-function extentStuds(track: TrackDrawing, { pieces }: TrackArrangement): string {
+interface ExtentLdu {
+  readonly wide: number;
+  readonly deep: number;
+}
+
+function extentLdu(track: TrackDrawing, { pieces }: TrackArrangement): ExtentLdu {
   let minX = Number.POSITIVE_INFINITY;
   let minZ = Number.POSITIVE_INFINITY;
   let maxX = Number.NEGATIVE_INFINITY;
@@ -574,7 +579,12 @@ function extentStuds(track: TrackDrawing, { pieces }: TrackArrangement): string 
     maxX = Math.max(maxX, box.maxX);
     maxZ = Math.max(maxZ, box.maxZ);
   }
-  return `${studsText(maxX - minX)} × ${studsText(maxZ - minZ)}`;
+  return { wide: maxX - minX, deep: maxZ - minZ };
+}
+
+function extentStuds(track: TrackDrawing, arrangement: TrackArrangement): string {
+  const { wide, deep } = extentLdu(track, arrangement);
+  return `${studsText(wide)} × ${studsText(deep)}`;
 }
 
 function otherBrushText(track: TrackDrawing, { pieces }: TrackArrangement): string | null {
@@ -1971,28 +1981,36 @@ export class TrackEditSession implements ITrackEditSession {
     const first = drawingTools(track)[0]?.tool;
     const key = trackToolSystem(tool.id) ?? first ?? "";
     const of = key === first ? "" : ` (${tool.shortLabel})`;
-    return track.blueprints(systemOfTool(key)).map((blueprint) => ({
-      id: blueprintId(blueprint, key),
-      label: `${BLUEPRINT_LABELS[blueprint]}${of}`,
-      shortLabel: BLUEPRINT_LABELS[blueprint],
-      group: TRACK_BLUEPRINT_GROUP,
-      groupLabel: TRACK_BLUEPRINT_GROUP_LABEL,
-      color: null,
-      kind: "track",
-      parts: 0,
-      studsWide: 0,
-      studsDeep: 0,
-      thumbnail: null,
-      aliases: BLUEPRINT_ALIASES[blueprint],
-      elements: [],
-      displayColor: false,
-      draggable: false,
-      toggleable: true,
-      listedUnder: trackToolId(key),
-      customParts: 0,
-      shelf: null,
-      ...(tool.trackBrushes === undefined ? {} : { trackBrushes: tool.trackBrushes }),
-    }));
+    const system = systemOfTool(key);
+    return track.blueprints(system).map((blueprint) => {
+      const size = BLUEPRINT_SIZES[blueprint] ?? 0;
+      const arrangement = track.blueprint(blueprint, size, 0, system);
+      const extent = arrangement ? extentLdu(track, arrangement) : null;
+      const sketch = arrangement ? track.arrangementSketch(arrangement) : null;
+      return {
+        id: blueprintId(blueprint, key),
+        label: `${BLUEPRINT_LABELS[blueprint]}${of}`,
+        shortLabel: BLUEPRINT_LABELS[blueprint],
+        group: TRACK_BLUEPRINT_GROUP,
+        groupLabel: TRACK_BLUEPRINT_GROUP_LABEL,
+        color: null,
+        kind: "track",
+        parts: arrangement?.pieces.length ?? 0,
+        studsWide: extent ? Math.round(extent.wide / STUD_LDU) : 0,
+        studsDeep: extent ? Math.round(extent.deep / STUD_LDU) : 0,
+        thumbnail: null,
+        aliases: BLUEPRINT_ALIASES[blueprint],
+        elements: [],
+        displayColor: false,
+        draggable: false,
+        toggleable: true,
+        listedUnder: trackToolId(key),
+        customParts: 0,
+        shelf: null,
+        ...(tool.trackBrushes === undefined ? {} : { trackBrushes: tool.trackBrushes }),
+        ...(sketch === null ? {} : { planSketch: sketch }),
+      };
+    });
   }
 
   private heldBlock(track: TrackDrawing, held: HeldPiece, snap: PieceSnap): TrackBlockView | null {

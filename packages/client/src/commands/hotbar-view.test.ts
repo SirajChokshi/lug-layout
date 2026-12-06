@@ -47,6 +47,16 @@ const TREE: CatalogItemView = {
   listing: { kind: "part", item: "ldraw:3470@2" },
 };
 const MISSING = "import:no-longer-in-the-catalog";
+const SKETCH = "data:image/svg+xml,%3Csvg%3E%3C%2Fsvg%3E";
+const BLUEPRINT: CatalogItemView = {
+  ...catalogItem("track-blueprint:oval:ldraw:74746", "Oval", 120, 88, null),
+  kind: "track",
+  planSketch: SKETCH,
+};
+const PICTURED_SET: CatalogItemView = {
+  ...catalogItem("omr:10185-1", "Green Grocer", 32, 32, null),
+  thumbnail: "https://bundle.example/standard/10185-1.png",
+};
 describe("hotbar view", () => {
   it("draws each footprint as a share of the largest one in the hotbar, in the catalog colour when there is one, marks pinned slots, names a library part by its part and colour, and keeps the number of a file imported under a name the library already had apart from its caption", () => {
     const hotbar = hotbarWithPinToggled(
@@ -69,6 +79,7 @@ describe("hotbar view", () => {
         captionNumber: null,
         footprint: { studsWide: 32, studsDeep: 32, wideShare: 1, deepShare: 1 },
         color: GREEN.rgb,
+        sketch: null,
         pinned: true,
         pinnable: true,
       },
@@ -80,6 +91,7 @@ describe("hotbar view", () => {
         captionNumber: null,
         footprint: { studsWide: 16, studsDeep: 8, wideShare: 0.5, deepShare: 0.25 },
         color: null,
+        sketch: null,
         pinned: false,
         pinnable: true,
       },
@@ -91,6 +103,7 @@ describe("hotbar view", () => {
         captionNumber: 2,
         footprint: { studsWide: 16, studsDeep: 8, wideShare: 0.5, deepShare: 0.25 },
         color: null,
+        sketch: null,
         pinned: false,
         pinnable: true,
       },
@@ -102,6 +115,7 @@ describe("hotbar view", () => {
         captionNumber: null,
         footprint: { studsWide: 4, studsDeep: 4, wideShare: 0.125, deepShare: 0.125 },
         color: GREEN.rgb,
+        sketch: null,
         pinned: false,
         pinnable: true,
       },
@@ -113,9 +127,28 @@ describe("hotbar view", () => {
         captionNumber: null,
         footprint: null,
         color: null,
+        sketch: null,
         pinned: false,
         pinnable: true,
       },
+    ]);
+  });
+
+  it("shows a track blueprint's plan sketch in its slot, and keeps a set's footprint in its slot though the set has a rendered thumbnail", () => {
+    const hotbar = [
+      { item: BLUEPRINT.id, pick: BLUEPRINT.id },
+      { item: PICTURED_SET.id, pick: PICTURED_SET.id },
+    ].reduce(hotbarWith, EMPTY_HOTBAR);
+
+    expect(
+      hotbarView(hotbar, [BLUEPRINT, PICTURED_SET]).map(({ item, sketch, footprint }) => ({
+        item,
+        sketch,
+        footprint: footprint !== null,
+      })),
+    ).toEqual([
+      { item: BLUEPRINT.id, sketch: SKETCH, footprint: true },
+      { item: PICTURED_SET.id, sketch: null, footprint: true },
     ]);
   });
 });
