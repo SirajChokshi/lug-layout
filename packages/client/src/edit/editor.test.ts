@@ -5678,6 +5678,7 @@ const UNWATCHED = (): void => undefined;
 
 class MemoryRepository extends MemoryKits implements IWorldRepository {
   private readonly worlds = new Map<string, MemoryWorld>();
+  private readonly deleted = new Set<string>();
   private readonly imports = new Map<string, LibraryImport>();
   private nextId = 1;
 
@@ -5789,6 +5790,14 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
 
   async remove(id: string): Promise<void> {
     this.worlds.delete(id);
+  }
+
+  async tombstone(id: string): Promise<void> {
+    this.deleted.add(id);
+  }
+
+  async tombstoned(id: string): Promise<boolean> {
+    return this.deleted.has(id);
   }
 
   async copyWith(

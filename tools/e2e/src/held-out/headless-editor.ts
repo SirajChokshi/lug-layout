@@ -195,6 +195,7 @@ const UNWATCHED = (): void => undefined;
 
 class MemoryWorldRepository implements IWorldRepository {
   private readonly worlds = new Map<string, MemoryWorld>();
+  private readonly deleted = new Set<string>();
   private readonly files = new Map<string, LibraryImport>();
   private nextId = 1;
 
@@ -275,6 +276,14 @@ class MemoryWorldRepository implements IWorldRepository {
 
   async remove(id: string): Promise<void> {
     this.worlds.delete(id);
+  }
+
+  async tombstone(id: string): Promise<void> {
+    this.deleted.add(id);
+  }
+
+  async tombstoned(id: string): Promise<boolean> {
+    return this.deleted.has(id);
   }
 
   async shardFiles(): Promise<never[]> {

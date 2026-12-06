@@ -299,6 +299,7 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
   failSaves = false;
   storageFullSaves = 0;
   private readonly worlds = new Map<string, MemoryWorld>();
+  private readonly deleted = new Set<string>();
   private readonly imports = new Map<string, LibraryImport>();
   private nextId = 1;
 
@@ -401,6 +402,14 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
 
   async remove(id: string): Promise<void> {
     this.worlds.delete(id);
+  }
+
+  async tombstone(id: string): Promise<void> {
+    this.deleted.add(id);
+  }
+
+  async tombstoned(id: string): Promise<boolean> {
+    return this.deleted.has(id);
   }
 
   async putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void> {
@@ -1000,6 +1009,50 @@ describe("print sheet sets", () => {
     );
   });
 });
+
+describe("a world the user deleted", () => {
+  it("isn't stored again by another tab that still holds it, through a save or a check, after the deleting tab reloads, and the deleting tab's next world is kept", async () => {
+    const origin = new IDBFactory();
+    const deleting = await sessionOnIndexedDb({ origin });
+    deleting.session.placementsEdited(deleting.edited.place(0));
+    await vi.waitFor(() => expect(deleting.session.view().unsavedEdits).toBe(false));
+    const id = deleting.session.view().world?.id ?? "";
+    const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
+    const held = {
+      world: holding.session.view().world?.id,
+      readOnly: holding.session.view().readOnly,
+    };
+
+    const deleted = await deleting.session.deleteWorld(id);
+    const next = deleting.session.view().world?.id;
+    await sessionOnIndexedDb({ origin });
+    holding.session.placementsEdited(holding.edited.place(1));
+    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+    const toldOnSave = holding.session.view().fileError;
+    await holding.session.keepStoredWorld();
+    const reloaded = await sessionOnIndexedDb({ origin });
+    const listed = (await reloaded.repository.list()).map((world) => world.id);
+
+    expect({
+      held,
+      deleted,
+      toldOnSave,
+      toldOnCheck: holding.session.view().fileError,
+      deletedListed: listed.includes(id),
+      nextListed: typeof next === "string" && next !== id && listed.includes(next),
+    }).toEqual({
+      held: { world: id, readOnly: false },
+      deleted: true,
+      toldOnSave: DELETED_WORLD_TOLD,
+      toldOnCheck: DELETED_WORLD_TOLD,
+      deletedListed: false,
+      nextListed: true,
+    });
+  });
+});
+
+const DELETED_WORLD_TOLD =
+  "World 1 was deleted, so this tab doesn't save it again. Open another world, or export a .brr.zip to keep what's here.";
 
 function watchingNothing(stored: IWorldRepository): IWorldRepository {
   return new Proxy(stored, {
