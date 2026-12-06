@@ -1,4 +1,5 @@
 import {
+  SMART_TRACK_DOES,
   TOO_STEEP,
   colorDisplayName,
   commandSpec,
@@ -397,10 +398,11 @@ function brushMeta(choice: TrackBrushChoice): string {
 }
 
 function brushTitle(choice: TrackBrushChoice): string {
-  const color = choice.color ? `, ${colorDisplayName(choice.color.name)}` : "";
+  const labelNamesColor = choice.label !== choice.name;
+  const color = choice.color && !labelNamesColor ? `, ${colorDisplayName(choice.color.name)}` : "";
   const vendor =
     choice.thirdPartyVendor === null ? "" : ` (third-party: ${choice.thirdPartyVendor})`;
-  return `${choice.name}${vendor}${color}: ${brushMeta(choice)}`;
+  return `${choice.label}${vendor}${color}: ${brushMeta(choice)}`;
 }
 
 function notDrawableText(choices: ReadonlyArray<TrackBrushChoice>): string {
@@ -410,7 +412,7 @@ function notDrawableText(choices: ReadonlyArray<TrackBrushChoice>): string {
     byReason.set(reason, [...(byReason.get(reason) ?? []), choice]);
   }
   const groups = [...byReason].map(
-    ([reason, named]) => `${named.map((choice) => choice.name).join(", ")} (${reason})`,
+    ([reason, named]) => `${named.map((choice) => choice.label).join(", ")} (${reason})`,
   );
   return `Not drawable: ${groups.join("; ")}`;
 }
@@ -453,7 +455,7 @@ function TrackBrushRow({
               aria-hidden="true"
               style={{ background: choice.color?.rgb ?? "transparent" }}
             />
-            {choice.name}
+            {choice.label}
           </button>
         ))}
       </div>
@@ -478,6 +480,7 @@ function TrackHeightRows({
   const { drawingPlates, rampPlates } = height;
   const smart = snapshot.track?.smart === true;
   const { title, keys } = commandSpec("toggle-smart-track");
+  const smartNoteId = useId();
   return (
     <>
       <div
@@ -535,6 +538,7 @@ function TrackHeightRows({
           aria-pressed={smart}
           aria-label={title}
           aria-keyshortcuts={keys[0]?.key}
+          aria-describedby={smartNoteId}
           data-action="toggle-smart-track"
           disabled={snapshot.readOnly}
           title={`${title} (${shortcutText("toggle-smart-track")})`}
@@ -542,6 +546,9 @@ function TrackHeightRows({
         >
           <span className="switch-knob" aria-hidden="true" />
         </button>
+        <p id={smartNoteId} className="property-note">
+          {SMART_TRACK_DOES}
+        </p>
       </div>
       <label>
         <input

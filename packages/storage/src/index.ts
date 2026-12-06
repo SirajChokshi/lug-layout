@@ -31,5 +31,6 @@ export {
   type ShardFile,
   type StoredImport,
   type StoredWorld,
+  type StoredWorldCheck,
   type WorldChange,
 } from "./world-repository.ts";

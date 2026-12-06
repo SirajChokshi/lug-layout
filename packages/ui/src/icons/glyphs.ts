@@ -253,6 +253,12 @@ export const ICON_GLYPHS = {
     rect(7, 7, 2, 3, "paper"),
     rect(7, 12, 2, 2, "paper"),
   ],
+  part: [
+    rect(4, 2, 3, 3, "ink"),
+    rect(9, 2, 3, 3, "ink"),
+    rect(2, 5, 12, 9, "ink", { radius: 1 }),
+    rect(3, 6, 10, 7, "accent"),
+  ],
   rotate: [
     arcBand([8, 8.5], 3.5, 5.5, 290, 560, "ink"),
     arrowHead([8, 8.5], 4.5, 200, 3.2, 3.6, "accent"),
@@ -311,6 +317,20 @@ export const ICON_GLYPHS = {
     rect(7, 7, 3, 3, "accent"),
   ],
   fit: [...frameCorners(), rect(5, 6, 3, 4, "tone"), rect(9, 5, 2, 6, "tone")],
+  shadows: [
+    circle(13, 3, 2, "gold"),
+    poly("tone", [
+      [8, 14],
+      [8, 9],
+      [15, 13],
+      [15, 14],
+    ]),
+    rect(2, 5, 6, 9, "ink", { radius: 1 }),
+    rect(3, 6, 4, 7, "accent"),
+    rect(3, 3, 1, 2, "ink"),
+    rect(6, 3, 1, 2, "ink"),
+    rect(1, 14, 14, 1, "ink"),
+  ],
   focus: [...frameCorners(), rect(5, 5, 6, 6, "accent", { radius: 1 }), rect(7, 7, 2, 2, "tint")],
   "zoom-in": [...magnifier("paper"), rect(4, 6, 5, 1, "ink"), rect(6, 4, 1, 5, "ink")],
   "zoom-out": [...magnifier("paper"), rect(4, 6, 5, 1, "ink")],

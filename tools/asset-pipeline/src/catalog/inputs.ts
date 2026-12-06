@@ -32,6 +32,9 @@ const INVENTORY_MINIFIGS_FILE = "inventory_minifigs.csv.gz";
 const INVENTORY_SETS_FILE = "inventory_sets.csv.gz";
 const INVENTORY_ID_COLUMN = "inventory_id";
 const PART_RELATIONSHIPS_FILE = "part_relationships.csv.gz";
+const PART_CATEGORIES_FILE = "part_categories.csv.gz";
+const PART_DUMP_SOURCE = "rebrickable-dump";
+const PARTS_FILE = "parts.csv.gz";
 const SET_SOURCE = "rebrickable-sets";
 const SETS_FILE = "sets.csv.gz";
 const THEMES_FILE = "themes.csv.gz";
@@ -122,6 +125,23 @@ export async function readElementsAndRelationships(
     ),
   );
   return { elements: elements ?? [], relationships: relationships ?? [] };
+}
+
+export async function readPartGroups(
+  lock: CatalogLock,
+  catalogRoot: string,
+): Promise<ReadonlyMap<string, string>> {
+  const [parts, categories] = await Promise.all([
+    readGzipCsv(sourceFile(lock, catalogRoot, PART_DUMP_SOURCE, PARTS_FILE)),
+    readGzipCsv(sourceFile(lock, catalogRoot, INVENTORY_SOURCE, PART_CATEGORIES_FILE)),
+  ]);
+  const names = new Map(categories.map((row) => [row["id"] ?? "", row["name"] ?? ""]));
+  const groups = new Map<string, string>();
+  for (const row of parts) {
+    const name = names.get(row["part_cat_id"] ?? "");
+    if (name !== undefined && name !== "") groups.set(row["part_num"] ?? "", name);
+  }
+  return groups;
 }
 
 export async function readSetCatalog(
@@ -263,9 +283,7 @@ export async function readCrosswalkInputs(
       ),
     ) as { readonly results: ReadonlyArray<ApiColor> }
   ).results;
-  const parts = await readGzipCsv(
-    sourceFile(lock, catalogRoot, "rebrickable-dump", "parts.csv.gz"),
-  );
+  const parts = await readGzipCsv(sourceFile(lock, catalogRoot, PART_DUMP_SOURCE, PARTS_FILE));
   const ldrawParts = await ldrawPartFacts(archivePath, pin);
   const categories = await readLdrawCategories(
     catalogSourceDirectory(catalogRoot, PART_CATEGORY_SOURCE),

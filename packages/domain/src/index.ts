@@ -25,16 +25,21 @@ export {
   type RoadSurroundings,
 } from "./road-meeting.ts";
 export {
+  NO_LABELS,
   SLOT_LIVE,
   World,
   groupAt,
   isLayerId,
+  isPlacementName,
+  ownerAt,
   type ChunkView,
   type PlacementHandle,
+  type PlacementLabels,
 } from "./world.ts";
 export {
   EditHistory,
   NO_TRACK_CHANGE,
+  labelsOf,
   layOnLayer,
   type AppliedChange,
   type AppliedConsistChange,
@@ -97,8 +102,10 @@ export {
 export {
   GroupTable,
   groupingChange,
+  relabellingChange,
   ungroupingChange,
   type GroupAction,
+  type GroupLabels,
   type GroupMembers,
   type GroupRetag,
   type GroupTableChange,
@@ -253,6 +260,7 @@ export {
   studsInside,
   type EndMark,
   type LduRect,
+  type IsolatedLoop,
   type MarkedEnd,
   type MmRect,
   type PlanAisle,
@@ -263,6 +271,7 @@ export {
   type PlanState,
   type PlanTable,
   type PlanVenue,
+  type PieceBox,
   type StudRect,
   type TablePair,
   type TableType,
@@ -287,6 +296,14 @@ export {
   type TrackEndPoint,
 } from "./plan/marked-ends.ts";
 export { REACH_ARC_STEP_LDU, reachBands, type ReachBands } from "./plan/plan-reach-band.ts";
+export {
+  LoopMarks,
+  NO_LOOP,
+  isolatedLoops,
+  loopKey,
+  withLoopIsolated,
+  type ReversingLoop,
+} from "./plan/isolated-loops.ts";
 export {
   freeTableName,
   lowestFreeTableNumber,
@@ -318,6 +335,7 @@ export {
   coverageContext,
   placementInRegion,
   placementInside,
+  heldPlanFacts,
   placementIssueCount,
   placementIssues,
   placementKeyText,
@@ -335,6 +353,7 @@ export {
   type PlanIssue,
   type PlanPlacement,
   type CarriedTrack,
+  type HeldPlanFacts,
   type ConnectionCheck,
   type PlateClearance,
   type PlanRegionContext,
@@ -346,6 +365,7 @@ export {
   BOX_READ,
   BOX_Y_UNREADABLE,
   LABEL_AT,
+  LABEL_NAMED,
   LABEL_NUMBERED,
   MODEL_SEGMENT,
   NO_ROW,
@@ -355,12 +375,7 @@ export {
   placementLabel,
 } from "./plan/plan-rows.ts";
 export { PlanDelta, WRITE_ADD, WRITE_UPDATE } from "./plan/plan-delta.ts";
-export {
-  pointInRoom,
-  unloadedInRoom,
-  unloadedIssue,
-  type UnloadedPoint,
-} from "./plan/unloaded-placements.ts";
+export { pointInRoom, unloadedIssue, type UnloadedPoint } from "./plan/unloaded-placements.ts";
 export { PlanEvaluation, type MarkedEndCounts, type PlateHeights } from "./plan/plan-evaluation.ts";
 export { RECT_FLOATS, type PlanShape } from "./plan/plan-shape.ts";
 export { ALONG_X, ALONG_Z } from "./plan/plan-table-edges.ts";

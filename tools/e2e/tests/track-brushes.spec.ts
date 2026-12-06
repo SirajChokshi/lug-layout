@@ -4,6 +4,8 @@ import { EditorPage } from "./editor-page.ts";
 
 const NINE_VOLT = "rebrickable-theme:236";
 const PLASTIC = "rebrickable-theme:66";
+const DARK_GREY = 8;
+const DARK_GREY_NINE_VOLT = `${NINE_VOLT}@${DARK_GREY}`;
 const NINE_VOLT_PIECES = new Set(["ldraw:74746", "ldraw:74747"]);
 const PLASTIC_PIECES = new Set(["ldraw:53401", "ldraw:53400"]);
 
@@ -124,4 +126,25 @@ test("the library's Track tab asks for a track system before it lists any piece,
   await expect(wide.locator("[data-track-brush-tag]")).toHaveText("Fx Bricks");
   await expect(wide.locator('[data-badge="third-party"]')).toBeVisible();
   await expect(hidden).toHaveCount(0);
+});
+
+test("the 9V · Dark Grey system lays 9V track in Dark Grey, and the colour is still there after a reload", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.zoom(500);
+  await page.locator('[data-action="draw-track"]').click();
+  const panel = page.locator(".track-brush-panel");
+  await panel.locator(`[data-brush="${DARK_GREY_NINE_VOLT}"]`).click();
+  await expect(panel).toHaveAttribute("data-track-brush", DARK_GREY_NINE_VOLT);
+  const run = await editor.dragTrack({ x: -480, z: 0 }, { x: 480, z: 0 });
+  const laid = (await editor.laidTrack()).map(({ ref, color }) => ({ ref, color }));
+  await editor.saved();
+  await editor.reload();
+  const reopened = (await editor.laidTrack()).map(({ ref, color }) => ({ ref, color }));
+
+  expect(run.lastCommit).toBe("laid");
+  expect(laid.length).toBeGreaterThan(0);
+  expect(laid).toEqual(laid.map(() => ({ ref: "ldraw:74746", color: DARK_GREY })));
+  expect(reopened).toEqual(laid);
 });
