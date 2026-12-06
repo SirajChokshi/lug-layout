@@ -27255,6 +27255,30 @@ it("seats a user's own minifig torso with arms and hands on the user's own hips 
   }).toEqual({ refusal: null, accepted: true, yPlates: HIPS_TOP_PLATES, joints: HIP_PEGS });
 }, 180_000);
 
+async function placedCottages() {
+  const { editor, backend, container } = await startImportingEditor();
+  const cottage = await importUserFile(
+    editor,
+    "my-cottage.mpd",
+    userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+  );
+  const place = placer(editor, backend);
+  await place(cottage, 0, 0);
+  await place(cottage, 400, 0);
+  const maria = container.get(CONTRIBUTOR_ROSTER).add("Maria");
+  if (!maria.ok) throw new Error("Maria wasn't added");
+  const outcomes = container.get(OUTCOMES);
+  const said = () => ({
+    ...saidLast(outcomes),
+    changes: (outcomes.latest()?.outcome.changes ?? []).map((change) =>
+      change.kind === "extension"
+        ? [change.code, ...change.subjects.map(({ name }) => name ?? "")]
+        : [change.kind],
+    ),
+  });
+  return { editor, backend, owner: maria.value, said };
+}
+
 describe("names and owners", () => {
   it("names a user's imported model and gives it an owner from the roster, keeps both when it moves, undoes each as one step, names and owns a group, and saves all of it", async () => {
     const repository = new MemoryRepository();
@@ -27379,6 +27403,75 @@ describe("names and owners", () => {
         },
         undo: 'name and owner of group "Maria\'s street"',
         groups: [{ id: 0, name: "Maria's street", owner: maria.value }],
+      },
+    });
+  }, 240_000);
+
+  it("says it set the name and owner of a model, by the name it has after, as a label change and not a move, and calls a named model by its own name", async () => {
+    const { editor, backend, owner, said } = await placedCottages();
+    const cottageLabel = selectAt(editor, backend, 0, 0)?.label ?? "";
+    editor.labelSelection({ name: "Maria's cottage", owner }, 0);
+    const named = { ...said(), undo: editor.snapshot().history.undoTitle };
+    editor.moveSelectionBy(200, 0, 0);
+    const moved = said();
+    editor.undo(0);
+    editor.undo(0);
+    const unnamed = said();
+    editor.redo(0);
+    const renamed = said();
+
+    expect(cottageLabel).not.toBe("");
+    expect({ named, moved, unnamed, renamed }).toEqual({
+      named: {
+        status: "applied",
+        headline: "Set the name and owner of Maria's cottage",
+        detail: null,
+        changes: [["lug:labelled", "Maria's cottage"]],
+        undo: "set the name and owner of Maria's cottage",
+      },
+      moved: {
+        status: "applied",
+        headline: "Moved Maria's cottage",
+        detail: null,
+        changes: [["moved"]],
+      },
+      unnamed: {
+        status: "applied",
+        headline: "Undid set the name and owner of Maria's cottage",
+        detail: null,
+        changes: [["lug:labelled", cottageLabel]],
+      },
+      renamed: {
+        status: "applied",
+        headline: "Redid set the name and owner of Maria's cottage",
+        detail: null,
+        changes: [["lug:labelled", "Maria's cottage"]],
+      },
+    });
+  }, 240_000);
+
+  it("says it set the name and owner of a group, by the group's new name, as a label change and not an ungrouping, and undoes it by that title", async () => {
+    const { editor, backend, owner, said } = await placedCottages();
+    boxSelect(editor, backend, [-400, -400], [800, 400]);
+    editor.groupSelection(0);
+    editor.labelSelection({ name: "Maria's street", owner }, 0);
+    const named = { ...said(), undo: editor.snapshot().history.undoTitle };
+    editor.undo(0);
+    const unnamed = said();
+
+    expect({ named, unnamed }).toEqual({
+      named: {
+        status: "applied",
+        headline: 'Set the name and owner of group "Maria\'s street"',
+        detail: null,
+        changes: [["lug:labelled", "Maria's street"]],
+        undo: 'set the name and owner of group "Maria\'s street"',
+      },
+      unnamed: {
+        status: "applied",
+        headline: 'Undid set the name and owner of group "Maria\'s street"',
+        detail: null,
+        changes: [["lug:labelled", "Group 1"]],
       },
     });
   }, 240_000);

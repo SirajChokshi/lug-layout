@@ -15,8 +15,11 @@ export const CHANGE = {
   layerEdited: "lug:layer-edited",
   grouped: "lug:grouped",
   ungrouped: "lug:ungrouped",
+  labelled: "lug:labelled",
   copied: "lug:copied",
 } as const;
+
+export type ChangeCode = (typeof CHANGE)[keyof typeof CHANGE];
 
 export const REASON = {
   explained: "lug:explained",
