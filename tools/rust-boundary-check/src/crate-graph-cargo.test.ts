@@ -1,16 +1,19 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { checkWorkspace } from "./crate-graph-cargo.ts";
 
 const CARGO_TIMEOUT_MS = 60_000;
+const TOOLCHAIN_PIN = fileURLToPath(new URL("../../../rust-toolchain.toml", import.meta.url));
 const workspaces: string[] = [];
 
 function workspaceOf(files: Record<string, string>): string {
   const root = mkdtempSync(join(tmpdir(), "kernel-graph-"));
   workspaces.push(root);
+  copyFileSync(TOOLCHAIN_PIN, join(root, "rust-toolchain.toml"));
   for (const [path, contents] of Object.entries(files)) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), contents);
