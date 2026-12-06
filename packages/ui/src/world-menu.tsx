@@ -209,6 +209,20 @@ function useUnloadGuard(unsavedEdits: boolean): void {
   }, [unsavedEdits]);
 }
 
+function useStoredWorldCheck(editor: IEditor): void {
+  useEffect(() => {
+    const check = (): void => {
+      void editor.keepStoredWorld();
+    };
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("pagehide", check);
+    return () => {
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("pagehide", check);
+    };
+  }, [editor]);
+}
+
 export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuProps) {
   const { picture } = useShowcaseSnapshot(showcase);
   const pictureStatus = pictureStatusText(picture);
@@ -224,6 +238,7 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
   const modelImport = snapshot.modelImport;
   const needsAttention = storageError !== null || readOnly || world?.save === "failed";
   useUnloadGuard(snapshot.unsavedEdits);
+  useStoredWorldCheck(editor);
 
   const onNew = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -282,7 +297,11 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
       className="world-menu"
       aria-label="World"
       open={open || needsAttention}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
+      onToggle={(event) => {
+        const opened = event.currentTarget.open;
+        setOpen(opened);
+        if (opened) void editor.keepStoredWorld();
+      }}
     >
       <summary>
         <h2>World</h2>
