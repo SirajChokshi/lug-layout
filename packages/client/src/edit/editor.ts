@@ -8004,6 +8004,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private turnSelection(pivot: LatticePoint, turns: number, eventTimeMs: number): void {
+    this.withSelectionPinned(() => this.turnPinnedSelection(pivot, turns, eventTimeMs));
+  }
+
+  private turnPinnedSelection(pivot: LatticePoint, turns: number, eventTimeMs: number): void {
     const edit = this.groupEdit(this.selection.members, "turn");
     const placement = this.placeGroup(
       edit,
@@ -8087,6 +8091,15 @@ export class Editor implements IEditor, IEditedWorld {
   moveSelectionBy(dx: number, dz: number, eventTimeMs: number): void {
     const pivot = this.selection.turnPivot(this.views);
     if (!pivot || this.state.readOnly || this.gesture) return;
+    this.withSelectionPinned(() => this.movePinnedSelection(pivot, dx, dz, eventTimeMs));
+  }
+
+  private movePinnedSelection(
+    pivot: LatticePoint,
+    dx: number,
+    dz: number,
+    eventTimeMs: number,
+  ): void {
     const edit = this.groupEdit(this.selection.members, "move");
     const placement = this.placeGroup(
       edit,
@@ -8222,6 +8235,7 @@ export class Editor implements IEditor, IEditedWorld {
       !this.state.readOnly &&
       this.groundHit(ndcX, ndcY)
     ) {
+      this.pinSelectedModels();
       const edit = this.groupEdit(this.selection.members, "move");
       const grabbedModel = grabbed.kind === "model" ? grabbed.model : null;
       const grabbedIndex = edit.models.findIndex((member) => member.model === grabbedModel);
@@ -8796,6 +8810,25 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
+  private withSelectionPinned(during: () => void): void {
+    this.pinSelectedModels();
+    try {
+      during();
+    } finally {
+      this.search.pinModels(NO_PINNED_MODELS);
+    }
+  }
+
+  private pinSelectedModels(): void {
+    const pinned = new Set<ModelConnectors>();
+    for (const model of this.selection.models) {
+      if (this.connectorTables.loaded(model.placeable)) {
+        pinned.add(this.connectedOf(model.placeable).model);
+      }
+    }
+    this.search.pinModels(pinned);
+  }
+
   private pinHeldModels(held: HeldGroup): number {
     if (this.pinnedHeld === held.models) return held.models.length;
     let loadedCount = 0;
@@ -9082,8 +9115,12 @@ export class Editor implements IEditor, IEditedWorld {
       while (parent[at] !== at) at = parent[at] ?? at;
       return at;
     };
-    const mates = chosen.map((model) =>
-      this.searchIds.has(model.id) ? this.mateCountOf(model) : 0,
+    const carries = chosen.map((carrier) => this.searchIds.has(carrier.id));
+    const mates = chosen.map((model, i) =>
+      carries[i] &&
+      chosen.some((carrier, j) => j !== i && carries[j] && boxesTouch(model.box, carrier.box))
+        ? this.mateCountOf(model)
+        : 0,
     );
     chosen.forEach((carrier, j) => {
       const id = this.searchIds.get(carrier.id);
