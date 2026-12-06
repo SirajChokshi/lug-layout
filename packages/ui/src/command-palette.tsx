@@ -8,8 +8,12 @@ import {
   type ICommandPaletteSearch,
   type IEditor,
   type IInputController,
+  type ILibraryPartPlacer,
+  type LibraryPartHit,
   type ITrainPlay,
   type PaletteResult,
+  type CatalogKind,
+  type ItemResult,
   type PlacedResult,
   type ShellCommandId,
   YOUR_MODELS,
@@ -27,6 +31,7 @@ interface CommandPaletteProps {
   readonly input: IInputController;
   readonly play: ITrainPlay;
   readonly search: ICommandPaletteSearch;
+  readonly placer: ILibraryPartPlacer;
   readonly snapshot: EditorSnapshot;
   readonly showcaseOn: boolean;
   readonly onClose: () => void;
@@ -35,17 +40,19 @@ interface CommandPaletteProps {
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
-const KIND_LABELS: Readonly<Record<CatalogItemView["kind"], string>> = {
+const KIND_LABELS: Readonly<Record<CatalogKind, string>> = {
   baseplate: "Baseplate",
   "road-plate": "Road",
   model: "Set",
+  part: "Part",
   track: "Track",
 };
 
-const KIND_ICONS: Readonly<Record<CatalogItemView["kind"], IconName>> = {
+const KIND_ICONS: Readonly<Record<CatalogKind, IconName>> = {
   baseplate: "baseplate",
   "road-plate": "road",
   model: "set",
+  part: "part",
   track: "track-straight",
 };
 
@@ -61,14 +68,16 @@ function displayName(text: string): string {
   return text.replaceAll("_", " ");
 }
 
-function kindLabel(item: CatalogItemView): string {
-  return item.shelf?.id === YOUR_MODELS.id ? YOUR_MODELS.label : KIND_LABELS[item.kind];
+function kindLabel(item: CatalogItemView, kind: CatalogKind): string {
+  return item.shelf?.id === YOUR_MODELS.id ? YOUR_MODELS.label : KIND_LABELS[kind];
 }
 
 function resultKey(result: PaletteResult): string {
   switch (result.kind) {
     case "item":
       return `item:${result.item.id}`;
+    case "part":
+      return `part:${result.hit.part.id}`;
     case "placed":
       return `placed:${result.key.chunkKey}:${result.key.slot}`;
     case "command":
@@ -80,16 +89,40 @@ function resultKey(result: PaletteResult): string {
   }
 }
 
-function ItemMeta({ item }: { readonly item: CatalogItemView }) {
+function PartRow({ hit, recent }: { readonly hit: LibraryPartHit; readonly recent: boolean }) {
+  const [color] = hit.colors;
+  const colours = `${hit.colors.length} ${hit.colors.length === 1 ? "colour" : "colours"}`;
+  return (
+    <>
+      <span
+        className="cmdk-glyph swatch"
+        style={color ? { background: color.rgb } : undefined}
+        aria-hidden="true"
+      />
+      <span className="cmdk-result-text">
+        <span className="cmdk-result-title">
+          {hit.part.id} {hit.part.title}
+        </span>
+        <span className="cmdk-result-meta">
+          Part · {hit.part.group ?? hit.part.category} · {colours}
+        </span>
+      </span>
+      <span className="cmdk-result-side">{recent && <span className="tag">Recent</span>}</span>
+    </>
+  );
+}
+
+function ItemMeta({ item, kind }: { readonly item: CatalogItemView; readonly kind: CatalogKind }) {
   const parts = `${integer.format(item.parts)} ${item.parts === 1 ? "part" : "parts"}`;
   return (
     <span className="cmdk-result-meta">
-      {kindLabel(item)} · {item.studsWide}×{item.studsDeep} studs · {parts}
+      {kindLabel(item, kind)} · {item.studsWide}×{item.studsDeep} studs · {parts}
     </span>
   );
 }
 
-function ItemRow({ item, recent }: { readonly item: CatalogItemView; readonly recent: boolean }) {
+function ItemRow({ result }: { readonly result: ItemResult }) {
+  const { item, catalogKind, recent } = result;
   return (
     <>
       <span
@@ -97,11 +130,11 @@ function ItemRow({ item, recent }: { readonly item: CatalogItemView; readonly re
         style={item.color ? { background: item.color.rgb } : undefined}
         aria-hidden="true"
       >
-        {item.color ? null : <Icon name={KIND_ICONS[item.kind]} />}
+        {item.color ? null : <Icon name={KIND_ICONS[catalogKind]} />}
       </span>
       <span className="cmdk-result-text">
         <span className="cmdk-result-title">{displayName(item.label)}</span>
-        <ItemMeta item={item} />
+        <ItemMeta item={item} kind={catalogKind} />
       </span>
       <span className="cmdk-result-side">{recent && <span className="tag">Recent</span>}</span>
     </>
@@ -116,7 +149,7 @@ function PlacedRow({ result }: { readonly result: PlacedResult }) {
       </span>
       <span className="cmdk-result-text">
         <span className="cmdk-result-title">{displayName(result.label)}</span>
-        <ItemMeta item={result.item} />
+        <ItemMeta item={result.item} kind={result.catalogKind} />
       </span>
       <span className="cmdk-result-side" />
     </>
@@ -134,7 +167,9 @@ function ResultRow({
 }) {
   switch (result.kind) {
     case "item":
-      return <ItemRow item={result.item} recent={result.recent} />;
+      return <ItemRow result={result} />;
+    case "part":
+      return <PartRow hit={result.hit} recent={result.recent} />;
     case "placed":
       return <PlacedRow result={result} />;
     case "command":
@@ -182,6 +217,7 @@ export function CommandPalette({
   input,
   play,
   search,
+  placer,
   snapshot,
   showcaseOn,
   onClose,
@@ -212,6 +248,13 @@ export function CommandPalette({
     if (result.kind === "item") {
       if (showcaseOn) input.run("leave-showcase", eventTimeMs);
       editor.chooseItem(result.item.id);
+      onClose();
+      return;
+    }
+    if (result.kind === "part") {
+      const [color] = result.hit.colors;
+      if (!color || snapshot.readOnly) return;
+      void placer.place(result.hit.part, color);
       onClose();
       return;
     }

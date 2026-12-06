@@ -224,6 +224,7 @@ export class RecordingBackend implements ISceneBackend, Recorder {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: {
         plastic: false,
         gtao: false,
@@ -252,6 +253,7 @@ export class RecordingBackend implements ISceneBackend, Recorder {
   }
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -1024,6 +1026,7 @@ export class Pair {
         slot: this.nextSlot++,
         x,
         z,
+        name: null,
       },
       placeable: { id: `ref-${this.int(5)}`, label: `Item ${this.int(5)}` },
       box,

@@ -55,6 +55,7 @@ export class HeadlessBackend implements ISceneBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -151,6 +152,7 @@ export class HeadlessBackend implements ISceneBackend {
     this.heldTrackEnds = markers;
     this.trackEnds = markers.map((marker) => ({ ...marker }));
   }
+  setShadows(): void {}
   ground: GroundSettings | null = null;
   setGround(ground: GroundSettings | null): void {
     this.ground = ground;

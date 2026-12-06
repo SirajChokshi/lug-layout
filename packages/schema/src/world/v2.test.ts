@@ -8,6 +8,8 @@ import richManifest from "../../../test-fixtures/world-schema/v2/manifest.json" 
 import richNotesWest from "../../../test-fixtures/world-schema/v2/notes/-1_0.json" with { type: "json" };
 import richNotes from "../../../test-fixtures/world-schema/v2/notes/0_0.json" with { type: "json" };
 import richShard from "../../../test-fixtures/world-schema/v2/shards/0_0.json" with { type: "json" };
+import richManifestV3 from "../../../test-fixtures/world-schema/v3/manifest.json" with { type: "json" };
+import richShardV3 from "../../../test-fixtures/world-schema/v3/shards/0_0.json" with { type: "json" };
 import { describe, expect, it } from "vitest";
 import { decode } from "../decode/index.ts";
 import {
@@ -57,6 +59,13 @@ const RICH = filesOf({
   "notes/0_0.json": richNotes,
 });
 
+const RICH_WRITTEN = filesOf({
+  [MANIFEST_FILE]: richManifestV3,
+  "shards/0_0.json": richShardV3,
+  "notes/-1_0.json": richNotesWest,
+  "notes/0_0.json": richNotes,
+});
+
 function readOk(files: ReadonlyMap<string, string>) {
   const read = readWorldFiles(files);
   if (!read.ok) throw new Error(read.issues.map((i) => `${i.path} ${i.message}`).join("; "));
@@ -99,6 +108,20 @@ function replaced(list: ReadonlyArray<Json>, index: number, patch: Json): Json[]
 }
 
 const RICH_MANIFEST = jsonOf(RICH, MANIFEST_FILE);
+const TRAIN: Json = {
+  ref: "omr:10020-1",
+  color: 0,
+  track: {
+    on: "track",
+    ref: "ldraw:53401",
+    heading: 0,
+    position: ["0", "0", "0", "0", "0", "0", "0", "0"],
+    yPlates: 0,
+  },
+  route: 0,
+  reversed: false,
+  offsetLdu: 0,
+};
 const RICH_SHARD = jsonOf(RICH, "shards/0_0.json");
 const RICH_NOTES = jsonOf(RICH, "notes/0_0.json");
 const LAYERS = rows(RICH_MANIFEST, "layers");
@@ -166,6 +189,7 @@ const MISFIT =
   "must give each typed table a table type the manifest lists, with its width and depth in either orientation and its height";
 const JOINED_PATH = "$.plans.0.footprint.joinedTables";
 const MARKED_PATH = "$.plans.0.footprint.markedEnds";
+const LOOPS_PATH = "$.plans.0.footprint.isolatedLoops";
 
 const SAME_POINT_RULER = {
   kind: "ruler",
@@ -177,19 +201,13 @@ const SAME_POINT_RULER = {
 };
 
 describe("world schema v2", () => {
-  it("migrates a v1 world to the v2 golden files, byte for byte", () => {
-    const migrated = written(readOk(V1));
-    expect(migrated).toEqual(MIGRATED);
+  it("reads a v1 world exactly as its v2 golden migration", () => {
+    expect(readOk(V1)).toEqual(readOk(MIGRATED));
   });
 
-  it("reads the migrated golden as v2 and writes it back unchanged", () => {
-    const golden = MIGRATED;
-    expect(written(readOk(golden))).toEqual(golden);
-  });
-
-  it("reads a world using every document field and writes it back byte-identical", () => {
+  it("reads a world using every document field and writes it as the current golden, byte for byte", () => {
     const world = readOk(RICH);
-    expect(written(world)).toEqual(RICH);
+    expect(written(world)).toEqual(RICH_WRITTEN);
     expect(world.manifest.layers.map((layer) => layer.kind)).toEqual([
       "parts",
       "parts",
@@ -214,10 +232,10 @@ describe("world schema v2", () => {
   it.each([
     [
       "a schema version newer than this app reads",
-      3,
-      "is 3, newer than the schema version 2 this app reads",
+      4,
+      "is 4, newer than the schema version 3 this app reads",
     ],
-    ["a schema version this app never wrote", 0, "must be 1 or 2"],
+    ["a schema version this app never wrote", 0, "must be 1, 2 or 3"],
   ])("refuses a world with %s before reading anything else", (_name, schemaVersion, message) => {
     const files = withJson(RICH, MANIFEST_FILE, (json) => ({ ...json, schemaVersion, layers: [] }));
     expect(readWorldFiles(files)).toEqual({
@@ -317,6 +335,17 @@ describe("world schema v2", () => {
       "$.noteShards",
     ],
     ["an unknown key", manifestWith({ layer: 0 }), "$.layer"],
+    ["an empty list of kept models", manifestWith({ models: [] }), "$.models"],
+    [
+      "a kept model that isn't a SHA-256",
+      manifestWith({ models: ["my-module.ldr"] }),
+      "$.models.0",
+    ],
+    [
+      "kept models out of order",
+      manifestWith({ models: ["b".repeat(64), "a".repeat(64)] }),
+      "$.models",
+    ],
     ["an empty table type list", manifestWith({ tableTypes: [] }), "$.tableTypes"],
     [
       "table types out of id order",
@@ -381,6 +410,19 @@ describe("world schema v2", () => {
       JOINED_PATH,
     ],
     ["an empty list of marked ends", footprintWith({ markedEnds: [] }), MARKED_PATH],
+    ["an empty list of isolated loops", footprintWith({ isolatedLoops: [] }), LOOPS_PATH],
+    [
+      "an isolated loop with no pieces",
+      footprintWith({ isolatedLoops: [{ pieces: [] }] }),
+      `${LOOPS_PATH}.0.pieces`,
+    ],
+    [
+      "the same isolated loop twice",
+      footprintWith({
+        isolatedLoops: [{ pieces: [[0, 0, 0, 20, 8, 20]] }, { pieces: [[0, 0, 0, 20, 8, 20]] }],
+      }),
+      LOOPS_PATH,
+    ],
     [
       "an end marked as neither continuing nor a dead end",
       footprintWith({ markedEnds: [{ x: 0, z: 0, kind: "buffer" }] }),
@@ -418,6 +460,50 @@ describe("world schema v2", () => {
   ])("rejects a manifest with %s", (_name, value, message) => {
     const decoded = decode(WorldManifestV2, value);
     expect(decoded.ok ? [] : decoded.issues).toContainEqual({ path: "$.plans", message });
+    expect(decode(WorldHeader, worldHeaderFields(value)).ok).toBe(false);
+  });
+
+  it("keeps the owners of groups, tables, aisles and trains, and the name and owner of a train, when the roster lists each owner", () => {
+    const owned = manifestWith({
+      groups: [
+        { id: 1, name: "Station", owner: 4 },
+        { id: 2, name: "Platform", parent: 1 },
+      ],
+      plans: replaced(PLANS, 0, {
+        footprint: {
+          ...FOOTPRINT,
+          tables: replaced(TABLES, 0, { owner: 0 }),
+          aisles: replaced(AISLES, 1, { owner: 4 }),
+        },
+      }),
+      consists: [{ ...TRAIN, name: "Santa Fe express", owner: 0 }],
+    });
+    const decoded = decode(WorldManifestV2, owned);
+
+    expect(decoded.ok && canonicalJson(decoded.value)).toBe(canonicalJson(owned));
+    expect(decode(WorldHeader, worldHeaderFields(owned)).ok).toBe(true);
+  });
+
+  it.each([
+    [
+      "a group",
+      manifestWith({
+        groups: [
+          { id: 1, name: "Station", owner: 9 },
+          { id: 2, name: "Platform", parent: 1 },
+        ],
+      }),
+    ],
+    ["a table", tableWith(0, { owner: 9 })],
+    ["an aisle", footprintWith({ aisles: replaced(AISLES, 0, { owner: 9 }) })],
+    ["a train", manifestWith({ consists: [{ ...TRAIN, owner: 9 }] })],
+  ])("rejects %s owned by a contributor the roster doesn't list", (_name, value) => {
+    const decoded = decode(WorldManifestV2, value);
+    expect(decoded.ok ? [] : decoded.issues).toContainEqual({
+      path: "$.contributors",
+      message:
+        "must list every contributor its groups, tables, aisles and trains name as their owner",
+    });
     expect(decode(WorldHeader, worldHeaderFields(value)).ok).toBe(false);
   });
 
@@ -587,7 +673,9 @@ describe("world schema v2", () => {
     }
 
     it("writes the same bytes whatever order the records arrive in", () => {
-      expect(archive(backwards(placements), backwards(track), backwards(notes))).toEqual(RICH);
+      expect(archive(backwards(placements), backwards(track), backwards(notes))).toEqual(
+        RICH_WRITTEN,
+      );
     });
 
     it("writes a zone outline from its lowest corner, counter-clockwise, however it was drawn", () => {
@@ -618,7 +706,7 @@ describe("world schema v2", () => {
           ...zone,
           outline: outline.map(([x, z]) => [x ?? 0, z ?? 0]),
         };
-        expect(archive(placements, track, [redrawn, ...notes.slice(1)])).toEqual(RICH);
+        expect(archive(placements, track, [redrawn, ...notes.slice(1)])).toEqual(RICH_WRITTEN);
       }
     });
 
