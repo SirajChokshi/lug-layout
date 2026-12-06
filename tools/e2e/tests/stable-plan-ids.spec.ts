@@ -190,7 +190,7 @@ test("with three plans and a user's own model selected across the third plan's s
 
   const second = {
     active: "Plan 2 · plan-0",
-    sheets: ["Main plan", "Table plan"],
+    sheets: ["Main plan", "Table setup sheets", "Table plan"],
     sheet: "Main plan",
     issues: [],
     partsList: "plan:plan-0",
@@ -198,14 +198,14 @@ test("with three plans and a user's own model selected across the third plan's s
   expect(made.selection).toBe(model.item);
   expect(made.hall).toEqual({
     active: "Plan 1 · plan-0",
-    sheets: ["Main plan", "Table plan", HALL_SHEET],
+    sheets: ["Main plan", "Table setup sheets", "Table plan", HALL_SHEET],
     sheet: "Main plan",
     issues: [],
     partsList: "plan:plan-0",
   });
   expect(yard).toEqual({
     active: "Plan 3 · plan-2",
-    sheets: ["Main plan", "Table plan", YARD_SHEET],
+    sheets: ["Main plan", "Table setup sheets", "Table plan", YARD_SHEET],
     sheet: YARD_SHEET,
     issues: [expect.stringContaining("my-signal-box.ldr")],
     partsList: "plan:plan-2",

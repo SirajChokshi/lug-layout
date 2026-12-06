@@ -5,7 +5,7 @@ import { EditorPage, TRACK_ITEM, chooseShellMode } from "./editor-page.ts";
 const READY_TIMEOUT_MS = 150_000;
 const SELECTION_RGB = [0x1d, 0x63, 0xc9] as const;
 const SELECTION_TOLERANCE = 10;
-const LOOP_MIDDLE = { x: 800, y: 470 } as const;
+const LOOP_MIDDLE = { x: 0, z: 0 } as const;
 const BASEPLATE = "ldraw:3811@2";
 const RUN_FROM = { x: -200, z: -200 } as const;
 const RUN_TO = { x: 200, z: -200 } as const;
@@ -93,13 +93,6 @@ async function openTrainLoop(page: Page): Promise<void> {
   await expect(editor).not.toHaveAttribute("data-far-tier", "loading");
 }
 
-async function selectInLoop(page: Page): Promise<string | null> {
-  const editor = page.locator(".editor");
-  await page.locator("canvas.scene").click({ position: LOOP_MIDDLE });
-  await expect(editor).not.toHaveAttribute("data-selection-count", "0");
-  return editor.getAttribute("data-selection-count");
-}
-
 async function settled(page: Page): Promise<void> {
   await page.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
@@ -157,7 +150,7 @@ async function canvasSize(page: Page): Promise<{ widthPx: number; heightPx: numb
   }));
 }
 
-test("the showcase view hides the editor and its overlays, keeps the camera and the selection, refuses edits, and Esc brings the editor back", async ({
+test("the showcase view hides the editor and its overlays, keeps the camera and the selection, refuses edits, and Esc brings the editor back without the refusals made in the showcase", async ({
   page,
 }) => {
   const built = await EditorPage.open(page);
@@ -194,22 +187,32 @@ test("the showcase view hides the editor and its overlays, keeps the camera and 
   await expect(editor).toHaveAttribute("data-showcase", "off");
   for (const panel of PANELS) await expect(page.locator(panel)).toBeVisible();
   await expect(page.locator(".showcase-bar")).toBeHidden();
+  const lineAfterLeaving = await page.locator(".tool-outcome").textContent();
 
   expect(editingLook.selectionPixels).toBeGreaterThan(0);
-  expect({ ...showcase, selectionPixels: showcaseLook.selectionPixels }).toEqual({
+  expect({ ...showcase, selectionPixels: showcaseLook.selectionPixels, lineAfterLeaving }).toEqual({
     camera: view,
     placements,
     mode: "select",
     selectionPixels: 0,
+    lineAfterLeaving: "",
   });
   await expect(editor).toHaveAttribute("data-selection-count", selected ?? "");
+
+  await page.keyboard.press("p");
+  const scaleBar = page.locator(".scale-bar");
+  await expect(scaleBar).toBeVisible();
+  await page.keyboard.press("h");
+  await expect(editor).toHaveAttribute("data-showcase", "on");
+  await expect(scaleBar).toHaveCount(1);
+  await expect(scaleBar).toBeHidden();
 });
 
 test("Save picture saves the 3D view and the 2D plan at the canvas size, named after the world, with none of the editor's overlays, and twice the size on request", async ({
   page,
 }) => {
-  await openTrainLoop(page);
-  await selectInLoop(page);
+  const built = await EditorPage.openStarter(page, "train-loop");
+  expect(await built.select(LOOP_MIDDLE)).toBe(BASEPLATE);
   const menu = page.locator(".world-menu");
   await menu.locator("> summary").click();
   const canvas = await canvasSize(page);

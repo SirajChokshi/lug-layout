@@ -1,0 +1,483 @@
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+
+use brick_math::trig::planar_length;
+use brick_math::zeta16;
+
+use crate::connector::Connector;
+use crate::exact_pose::{Pose, COEFFICIENTS, HEADINGS};
+use crate::ids::PlacementId;
+use crate::mating::{Mates, PoseLattice};
+use crate::units::{CHUNK_LDU, SIXTEENTHS_PER_LDU};
+
+pub const CANDIDATES: usize = 16;
+const CELL_SIXTEENTHS: f64 = (CHUNK_LDU * SIXTEENTHS_PER_LDU) as f64;
+const HALF_TURN: u8 = HEADINGS / 2;
+
+type Point = (i64, [i64; COEFFICIENTS]);
+type Cell = (i64, i64);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SnapQuery {
+    pub cursor: Pose,
+    pub anchor: Option<usize>,
+    pub reach: f64,
+    pub reach_behind: f64,
+    pub rise: i64,
+    pub target: Option<(PlacementId, u32)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Candidate {
+    pub pose: Pose,
+    pub held: u32,
+    pub placement: PlacementId,
+    pub target: u32,
+    pub joins: u32,
+    pub gap: f64,
+    pub turned: u8,
+}
+
+const NO_CANDIDATE: Candidate = Candidate {
+    pose: Pose::IDENTITY,
+    held: 0,
+    placement: PlacementId(0),
+    target: 0,
+    joins: 0,
+    gap: 0.0,
+    turned: 0,
+};
+
+fn rank(a: &Candidate, b: &Candidate) -> Ordering {
+    a.gap
+        .total_cmp(&b.gap)
+        .then(a.turned.cmp(&b.turned))
+        .then(a.held.cmp(&b.held))
+        .then(a.placement.cmp(&b.placement))
+        .then(a.target.cmp(&b.target))
+        .then(a.pose.heading().cmp(&b.pose.heading()))
+}
+
+pub(crate) struct Candidates {
+    rows: [Candidate; CANDIDATES],
+    len: usize,
+}
+
+impl Default for Candidates {
+    fn default() -> Self {
+        Self {
+            rows: [NO_CANDIDATE; CANDIDATES],
+            len: 0,
+        }
+    }
+}
+
+impl Candidates {
+    pub(crate) fn as_slice(&self) -> &[Candidate] {
+        &self.rows[..self.len]
+    }
+
+    fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    fn ranks_below_every_slot(&self, gap: f64) -> bool {
+        self.len == CANDIDATES && gap > self.rows[CANDIDATES - 1].gap
+    }
+
+    fn offer(&mut self, candidate: Candidate) {
+        if let Some(same) = self.rows[..self.len]
+            .iter()
+            .position(|row| row.pose == candidate.pose)
+        {
+            if rank(&candidate, &self.rows[same]).is_ge() {
+                return;
+            }
+            self.rows.copy_within(same + 1..self.len, same);
+            self.len -= 1;
+        }
+        let at = self.rows[..self.len].partition_point(|row| rank(row, &candidate).is_lt());
+        if at >= CANDIDATES {
+            return;
+        }
+        let kept = self.len.min(CANDIDATES - 1);
+        self.rows.copy_within(at..kept, at + 1);
+        self.rows[at] = candidate;
+        self.len = kept + 1;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaceError {
+    Placed(PlacementId),
+    UnknownKind(u16),
+}
+
+fn plan(position: &[i64; COEFFICIENTS]) -> [f64; 2] {
+    let at = zeta16::to_studs(position);
+    [at.x, at.z]
+}
+
+fn cell_of(at: f64) -> i64 {
+    (at / CELL_SIXTEENTHS).floor() as i64
+}
+
+fn cell(at: [f64; 2]) -> Cell {
+    (cell_of(at[0]), cell_of(at[1]))
+}
+
+fn point_of(frame: &Pose) -> Point {
+    (frame.height(), frame.position())
+}
+
+fn turned_by(from: u8, to: u8) -> u8 {
+    let steps = (to + HEADINGS - from) % HEADINGS;
+    steps.min(HEADINGS - steps)
+}
+
+fn turn_between(held: u8, placed: u8) -> i64 {
+    i64::from(held) - i64::from(placed)
+}
+
+#[derive(Default)]
+pub(crate) struct ConnectorWorld {
+    placement: Vec<PlacementId>,
+    index: Vec<u32>,
+    connector: Vec<Option<Connector>>,
+    plan: Vec<[f64; 2]>,
+    mated: Vec<u32>,
+    free: Vec<u32>,
+    by_placement: BTreeMap<PlacementId, Vec<u32>>,
+    by_point: BTreeMap<Point, Vec<u32>>,
+    free_by_cell: BTreeMap<Cell, Vec<u32>>,
+}
+
+impl ConnectorWorld {
+    pub(crate) fn place(
+        &mut self,
+        mates: &Mates,
+        placement: PlacementId,
+        connectors: &[Connector],
+    ) -> Result<(), PlaceError> {
+        if self.by_placement.contains_key(&placement) {
+            return Err(PlaceError::Placed(placement));
+        }
+        if let Some(unknown) = connectors
+            .iter()
+            .find(|connector| usize::from(connector.kind.0) >= mates.len())
+        {
+            return Err(PlaceError::UnknownKind(unknown.kind.0));
+        }
+        let mut rows = Vec::with_capacity(connectors.len());
+        for (index, connector) in connectors.iter().enumerate() {
+            let row = self.allocate(placement, index, *connector);
+            self.mate_at(mates, row, 1);
+            rows.push(row);
+        }
+        self.by_placement.insert(placement, rows);
+        Ok(())
+    }
+
+    pub(crate) fn unplace(&mut self, mates: &Mates, placement: PlacementId) -> bool {
+        let Some(rows) = self.by_placement.remove(&placement) else {
+            return false;
+        };
+        for row in rows {
+            self.mate_at(mates, row, -1);
+            self.deallocate(row);
+        }
+        true
+    }
+
+    pub(crate) fn clear(&mut self) {
+        *self = ConnectorWorld::default();
+    }
+
+    pub(crate) fn free_connectors(&self) -> impl Iterator<Item = (PlacementId, u32)> + '_ {
+        self.by_placement
+            .iter()
+            .flat_map(move |(&placement, rows)| {
+                rows.iter()
+                    .filter(move |&&row| self.mated[row as usize] == 0)
+                    .map(move |&row| (placement, self.index[row as usize]))
+            })
+    }
+
+    fn allocate(&mut self, placement: PlacementId, index: usize, connector: Connector) -> u32 {
+        let at = plan(&connector.frame.position());
+        let row = match self.free.pop() {
+            Some(row) => {
+                let slot = row as usize;
+                self.placement[slot] = placement;
+                self.index[slot] = index as u32;
+                self.connector[slot] = Some(connector);
+                self.plan[slot] = at;
+                self.mated[slot] = 0;
+                row
+            }
+            None => {
+                let row = self.connector.len() as u32;
+                self.placement.push(placement);
+                self.index.push(index as u32);
+                self.connector.push(Some(connector));
+                self.plan.push(at);
+                self.mated.push(0);
+                row
+            }
+        };
+        self.by_point
+            .entry(point_of(&connector.frame))
+            .or_default()
+            .push(row);
+        self.free_by_cell.entry(cell(at)).or_default().push(row);
+        row
+    }
+
+    fn deallocate(&mut self, row: u32) {
+        let slot = row as usize;
+        let Some(connector) = self.connector[slot].take() else {
+            return;
+        };
+        remove_row(&mut self.by_point, point_of(&connector.frame), row);
+        if self.mated[slot] == 0 {
+            remove_row(&mut self.free_by_cell, cell(self.plan[slot]), row);
+        }
+        self.mated[slot] = 0;
+        self.free.push(row);
+    }
+
+    fn mate_at(&mut self, mates: &Mates, row: u32, change: i32) {
+        let Some(connector) = self.connector[row as usize] else {
+            return;
+        };
+        let partners: Vec<u32> = self
+            .by_point
+            .get(&point_of(&connector.frame))
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|&other| self.mate(mates, row, &connector, other))
+            .collect();
+        for other in partners {
+            self.count_mate(row, change);
+            self.count_mate(other, change);
+        }
+    }
+
+    fn mate(&self, mates: &Mates, row: u32, connector: &Connector, other: u32) -> bool {
+        let other_slot = other as usize;
+        if other == row || self.placement[other_slot] == self.placement[row as usize] {
+            return false;
+        }
+        self.connector[other_slot].is_some_and(|placed| {
+            placed.group == connector.group
+                && mates.mate(
+                    connector.kind,
+                    placed.kind,
+                    turn_between(connector.frame.heading(), placed.frame.heading()),
+                )
+        })
+    }
+
+    fn count_mate(&mut self, row: u32, change: i32) {
+        let slot = row as usize;
+        let was = self.mated[slot];
+        let now = was.saturating_add_signed(change);
+        self.mated[slot] = now;
+        let at = cell(self.plan[slot]);
+        if was == 0 && now > 0 {
+            remove_row(&mut self.free_by_cell, at, row);
+        } else if was > 0 && now == 0 {
+            self.free_by_cell.entry(at).or_default().push(row);
+        }
+    }
+
+    fn joins(&self, mates: &Mates, pose: &Pose, held: &[Connector]) -> u32 {
+        let mut joins = 0;
+        for connector in held {
+            let frame = pose.then(connector.frame);
+            let Some(rows) = self.by_point.get(&point_of(&frame)) else {
+                continue;
+            };
+            let joined = rows.iter().any(|&row| {
+                let slot = row as usize;
+                self.mated[slot] == 0
+                    && self.connector[slot].is_some_and(|placed| {
+                        placed.group == connector.group
+                            && mates.mate(
+                                connector.kind,
+                                placed.kind,
+                                turn_between(frame.heading(), placed.frame.heading()),
+                            )
+                    })
+            });
+            joins += u32::from(joined);
+        }
+        joins
+    }
+}
+
+fn remove_row<K: Ord>(map: &mut BTreeMap<K, Vec<u32>>, key: K, row: u32) {
+    let emptied = map.get_mut(&key).is_some_and(|rows| {
+        rows.retain(|&kept| kept != row);
+        rows.is_empty()
+    });
+    if emptied {
+        map.remove(&key);
+    }
+}
+
+struct Reaching<'c> {
+    held: u32,
+    connector: &'c Connector,
+    at: [f64; 2],
+}
+
+pub(crate) struct Snapper<'a> {
+    pub(crate) world: &'a ConnectorWorld,
+    pub(crate) mates: &'a Mates,
+    pub(crate) lattice: &'a dyn PoseLattice,
+    pub(crate) held: &'a [Connector],
+    pub(crate) directions: &'a [[f64; 2]; HEADINGS as usize],
+}
+
+fn free_pose(cursor: &Pose, anchor: Option<&Connector>) -> Pose {
+    let Some(anchor) = anchor else {
+        return *cursor;
+    };
+    let local = anchor.frame;
+    let heading = i64::from(cursor.heading()) + i64::from(HALF_TURN) - i64::from(local.heading());
+    let turned = zeta16::rotate(&local.position(), heading);
+    Pose::new(
+        zeta16::subtract(&cursor.position(), &turned),
+        heading,
+        cursor.height() - local.height(),
+    )
+}
+
+impl Snapper<'_> {
+    pub(crate) fn solve(&self, query: &SnapQuery, out: &mut Candidates) {
+        out.clear();
+        let free = free_pose(&query.cursor, query.anchor.and_then(|a| self.held.get(a)));
+        let reach = query.reach.max(query.reach_behind);
+        for (held, connector) in self.held.iter().enumerate() {
+            let reaching = Reaching {
+                held: held as u32,
+                connector,
+                at: plan(&free.then(connector.frame).position()),
+            };
+            match query.target {
+                Some((placement, target)) => {
+                    let row = self.world.by_placement.get(&placement).and_then(|rows| {
+                        rows.iter()
+                            .copied()
+                            .find(|&row| self.world.index[row as usize] == target)
+                    });
+                    if let Some(row) = row {
+                        self.offer(query, &free, &reaching, row, out);
+                    }
+                }
+                None => self.visit_cells(reaching.at, reach, |row| {
+                    self.offer(query, &free, &reaching, row, out);
+                }),
+            }
+        }
+        let len = out.len;
+        for candidate in &mut out.rows[..len] {
+            candidate.joins = self.world.joins(self.mates, &candidate.pose, self.held);
+        }
+    }
+
+    fn visit_cells(&self, at: [f64; 2], reach: f64, mut visit: impl FnMut(u32)) {
+        let (x0, x1) = (cell_of(at[0] - reach), cell_of(at[0] + reach));
+        let (z0, z1) = (cell_of(at[1] - reach), cell_of(at[1] + reach));
+        let span = x1
+            .saturating_sub(x0)
+            .saturating_add(1)
+            .saturating_mul(z1.saturating_sub(z0).saturating_add(1));
+        if span > self.world.free_by_cell.len() as i64 {
+            for (&(x, z), rows) in &self.world.free_by_cell {
+                if (x0..=x1).contains(&x) && (z0..=z1).contains(&z) {
+                    rows.iter().for_each(|&row| visit(row));
+                }
+            }
+            return;
+        }
+        for x in x0..=x1 {
+            for z in z0..=z1 {
+                if let Some(rows) = self.world.free_by_cell.get(&(x, z)) {
+                    rows.iter().for_each(|&row| visit(row));
+                }
+            }
+        }
+    }
+
+    fn offer(
+        &self,
+        query: &SnapQuery,
+        free: &Pose,
+        reaching: &Reaching<'_>,
+        row: u32,
+        out: &mut Candidates,
+    ) {
+        let Reaching {
+            held,
+            connector,
+            at,
+        } = *reaching;
+        let world = self.world;
+        let slot = row as usize;
+        let Some(placed) = world.connector[slot] else {
+            return;
+        };
+        if world.mated[slot] > 0 || placed.group != connector.group {
+            return;
+        }
+        let turns = self.mates.turns(connector.kind, placed.kind);
+        if turns.is_empty() {
+            return;
+        }
+        let local = connector.frame;
+        let height = placed.frame.height() - local.height();
+        if (height - free.height()).abs() > query.rise {
+            return;
+        }
+        let target = world.plan[slot];
+        let (dx, dz) = (at[0] - target[0], at[1] - target[1]);
+        let gap = planar_length(dx, dz);
+        let outward = self.directions[usize::from(placed.frame.heading())];
+        let limit = if dx * outward[0] + dz * outward[1] >= 0.0 {
+            query.reach
+        } else {
+            query.reach_behind
+        };
+        if (query.target.is_none() && gap > limit) || out.ranks_below_every_slot(gap) {
+            return;
+        }
+        for turn in 0..HEADINGS {
+            if !turns.contains(turn) {
+                continue;
+            }
+            let heading =
+                i64::from(placed.frame.heading()) + i64::from(turn) - i64::from(local.heading());
+            let turned = zeta16::rotate(&local.position(), heading);
+            let pose = Pose::new(
+                zeta16::subtract(&placed.frame.position(), &turned),
+                heading,
+                height,
+            );
+            if !self.lattice.admits(&pose) {
+                continue;
+            }
+            out.offer(Candidate {
+                pose,
+                held,
+                placement: world.placement[slot],
+                target: world.index[slot],
+                joins: 0,
+                gap,
+                turned: turned_by(free.heading(), pose.heading()),
+            });
+        }
+    }
+}

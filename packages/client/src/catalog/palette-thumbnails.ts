@@ -1,5 +1,6 @@
 import { inject, injectable } from "inversify";
-import { PLACEABLE_CATALOG, THUMBNAIL_RENDERER } from "../tokens.ts";
+import type { ITrackEditSession } from "../edit/track-edit-session.ts";
+import { PLACEABLE_CATALOG, THUMBNAIL_RENDERER, TRACK_EDIT_SESSION } from "../tokens.ts";
 import type { IPlaceableCatalog } from "./placeable-catalog.ts";
 import type { ItemThumbnail } from "./thumbnail-scene.ts";
 import type { IThumbnailRenderer } from "./worker-thumbnails.ts";
@@ -60,8 +61,10 @@ export class PaletteThumbnails implements IPaletteThumbnails {
   private readonly quiet = new PointerQuiet();
 
   constructor(
-    @inject(PLACEABLE_CATALOG) private readonly catalog: Pick<IPlaceableCatalog, "itemThumbnail">,
+    @inject(PLACEABLE_CATALOG)
+    private readonly catalog: Pick<IPlaceableCatalog, "itemThumbnail" | "instancesThumbnail">,
     @inject(THUMBNAIL_RENDERER) private readonly renderer: IThumbnailRenderer,
+    @inject(TRACK_EDIT_SESSION) private readonly track: Pick<ITrackEditSession, "itemInstances">,
   ) {}
 
   subscribe(listener: () => void): () => void {
@@ -76,11 +79,18 @@ export class PaletteThumbnails implements IPaletteThumbnails {
   request(itemId: string): void {
     if (this.asked.has(itemId)) return;
     this.asked.add(itemId);
-    void this.catalog.itemThumbnail(itemId).then((source) => {
+    void this.source(itemId).then((source) => {
       if (!source) return;
       this.queue.push({ itemId, source });
       void this.drain();
     });
+  }
+
+  private async source(itemId: string): Promise<ItemThumbnail | null> {
+    const found = await this.catalog.itemThumbnail(itemId);
+    if (found) return found;
+    const instances = this.track.itemInstances(itemId);
+    return instances ? this.catalog.instancesThumbnail(instances) : null;
   }
 
   private async drain(): Promise<void> {
