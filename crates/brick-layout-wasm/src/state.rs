@@ -48,6 +48,7 @@ pub struct State {
     pub(crate) floats: Vec<f64>,
     text: Vec<u8>,
     pub(crate) out: Vec<u32>,
+    pub(crate) lattices: crate::lattice::Lattices,
     pub(crate) tracks: Tracks,
     pub(crate) network: Network,
     detail: u32,
@@ -129,6 +130,7 @@ impl State {
             floats: Vec::new(),
             text: Vec::new(),
             out: Vec::new(),
+            lattices: crate::lattice::Lattices::default(),
             tracks: Tracks::default(),
             network: Network::default(),
             detail: 0,
@@ -1221,6 +1223,56 @@ mod tests {
             }),
             0
         );
+    }
+
+    #[test]
+    fn refuses_stud_lattice_class_counts_whose_words_overflow_without_reserving_and_keeps_a_table_that_fits(
+    ) {
+        let mut state = State::new(None);
+        let finder = state.lattice_new(4) as u32;
+        state.words(3);
+        state.words[..3].copy_from_slice(&[0, 0, 0]);
+        for (classes, pairs, ranges) in [
+            (usize::MAX - 1, 1, 0),
+            (0, usize::MAX / 2 + 1, 0),
+            (0, 0, usize::MAX / 2 + 1),
+            (usize::MAX, 0, 0),
+        ] {
+            let (status, bytes) =
+                bytes_allocated_by(|| state.lattice_classes(finder, classes, pairs, ranges));
+            assert_eq!(
+                (status, bytes),
+                (crate::lattice::BAD_STAGING, 0),
+                "{classes} classes, {pairs} pairs, {ranges} ranges"
+            );
+        }
+        assert_eq!(state.lattice_classes(finder, 1, 0, 0), 0);
+    }
+
+    #[test]
+    fn refuses_a_stud_lattice_part_whose_class_ids_run_past_the_class_table_before_sizing_buckets()
+    {
+        let mut state = State::new(None);
+        let finder = state.lattice_new(1) as u32;
+        state.words(3);
+        state.words[..3].copy_from_slice(&[0, 0, 0]);
+        assert_eq!(state.lattice_classes(finder, 1, 0, 0), 0);
+        let past_the_table = 0x0fff_ffff;
+        let stud = [0, 128, 0, u32::from(Axis::PosY.code()), 0, past_the_table];
+        state.words(stud.len());
+        state.words[..stud.len()].copy_from_slice(&stud);
+        let part = part_key(9, 0);
+        assert_eq!(
+            (state.lattice_load(finder, part, 1, false), &state.out[..2]),
+            (crate::lattice::CLASS_OUT_OF_RANGE, &[past_the_table, 1][..])
+        );
+        let at = crate::lattice::At::of(part, 0, 0, 0, 0);
+        let (inserted, bytes) = bytes_allocated_by(|| state.lattice_insert(finder, 1, at));
+        assert_eq!(inserted, crate::lattice::UNKNOWN_PART);
+        assert!(bytes < 1024, "{bytes} bytes allocated");
+        state.words[5] = 0;
+        assert_eq!(state.lattice_load(finder, part, 1, false), 0);
+        assert_eq!(state.lattice_insert(finder, 1, at), 0);
     }
 
     const REPEATED_JOINS: u32 = 40;
