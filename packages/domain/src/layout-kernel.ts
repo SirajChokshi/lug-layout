@@ -1,3 +1,12 @@
+import {
+  PROBE_RAYS,
+  SOLID_BOX_FLOATS,
+  SOLID_MATRIX_FLOATS,
+  SOLID_TRIANGLE_FLOATS,
+  type PartSolid,
+  type StudSolid,
+} from "./solid-contact.ts";
+
 export const LAYOUT_PROTOCOL = 6;
 export const CONNECTOR_WORDS = 12;
 export const CANDIDATE_WORDS = 15;
@@ -43,12 +52,34 @@ const WORDS_REFUSED = -14;
 const PART_PLACED = -15;
 const UNKNOWN_PART = -16;
 const PLACED_TWICE = -17;
+const NOT_LOADED = -48;
+const CLEAR = 0;
+const CROSSES = 1;
 const PROPOSAL_HEADER_WORDS = 2;
 const COMPLETION_WORDS = 18;
 const UNMET_WORDS = 4;
 const POSE_WORDS = 4;
+const SOLID_PAIR_FLOATS = 2 * SOLID_MATRIX_FLOATS;
+const LOADS_PER_PAIR = 2;
 const HIGH_WORD = 2 ** 32;
+const CLOSURE_EXACT = 0;
+const CLOSURE_BLOCKED = 1;
+const CLOSURE_LIMIT = 2;
+const CLOSURE_NEEDS_SUPPORT = 3;
+const CLOSURE_PENDING = 4;
+const CELL_OUT_OF_RANGE = -44;
+const FRAME_NOT_IN_KIT = -46;
+const ODD_OUTLINE = -47;
+const NO_RUN = 0xffffffff;
+const KIT_HEADINGS = 16;
+const ZETA_COEFFICIENTS = 8;
 const WORD_SHIFT = 2;
+export const MAX_CLOSURE_WORK = 0x3fffffff;
+export const SUPPORT_QUERY_FRAME = 0;
+export const SUPPORT_QUERY_HEADING = 1;
+export const SUPPORT_QUERY_COEFFICIENTS = 2;
+export const SUPPORT_QUERY_WORK_LEFT = SUPPORT_QUERY_COEFFICIENTS + ZETA_COEFFICIENTS;
+export const SUPPORT_QUERY_WORDS = SUPPORT_QUERY_WORK_LEFT + 1;
 const PLUGIN_ID = /^[a-z][a-z0-9-]{0,31}$/u;
 
 type Call = (...args: number[]) => number;
@@ -58,6 +89,7 @@ export interface LayoutExports {
   readonly brr_layout_protocol: Call;
   readonly brr_layout_words: Call;
   readonly brr_layout_text: Call;
+  readonly brr_layout_floats: Call;
   readonly brr_layout_detail: Call;
   readonly brr_layout_plugins: Call;
   readonly brr_layout_plugin_id: Call;
@@ -73,6 +105,17 @@ export interface LayoutExports {
   readonly brr_layout_propose_held: Call;
   readonly brr_layout_count_held: Call;
   readonly brr_layout_count_held_poses: Call;
+  readonly brr_layout_clearance_new: Call;
+  readonly brr_layout_clearance_drop: Call;
+  readonly brr_layout_clearance_count: Call;
+  readonly brr_layout_clearance_truncate: Call;
+  readonly brr_layout_clearance_add: Call;
+  readonly brr_layout_track_kit_new: Call;
+  readonly brr_layout_track_kit_drop: Call;
+  readonly brr_layout_closure_begin: Call;
+  readonly brr_layout_closure_advance: Call;
+  readonly brr_layout_closure_answer: Call;
+  readonly brr_layout_closure_drop: Call;
   readonly brr_layout_lattice_new: Call;
   readonly brr_layout_lattice_drop: Call;
   readonly brr_layout_lattice_classes: Call;
@@ -94,6 +137,9 @@ export interface LayoutExports {
   readonly brr_layout_release: Call;
   readonly brr_layout_snap: Call;
   readonly brr_layout_candidates: Call;
+  readonly brr_layout_solids_reset: Call;
+  readonly brr_layout_part_solid: Call;
+  readonly brr_layout_solids_cross: Call;
 }
 
 export type LayoutExportName = Exclude<keyof LayoutExports, "memory">;
@@ -102,6 +148,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_protocol",
   "brr_layout_words",
   "brr_layout_text",
+  "brr_layout_floats",
   "brr_layout_detail",
   "brr_layout_plugins",
   "brr_layout_plugin_id",
@@ -117,6 +164,17 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_propose_held",
   "brr_layout_count_held",
   "brr_layout_count_held_poses",
+  "brr_layout_clearance_new",
+  "brr_layout_clearance_drop",
+  "brr_layout_clearance_count",
+  "brr_layout_clearance_truncate",
+  "brr_layout_clearance_add",
+  "brr_layout_track_kit_new",
+  "brr_layout_track_kit_drop",
+  "brr_layout_closure_begin",
+  "brr_layout_closure_advance",
+  "brr_layout_closure_answer",
+  "brr_layout_closure_drop",
   "brr_layout_lattice_new",
   "brr_layout_lattice_drop",
   "brr_layout_lattice_classes",
@@ -138,6 +196,9 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_release",
   "brr_layout_snap",
   "brr_layout_candidates",
+  "brr_layout_solids_reset",
+  "brr_layout_part_solid",
+  "brr_layout_solids_cross",
 ];
 
 export interface MateClassTables {
@@ -183,6 +244,40 @@ export interface KernelHeldPart {
 export interface KernelHeld extends KernelHeldPart {
   readonly pose: KernelPose;
 }
+
+export interface KernelKitFrame {
+  readonly delta: ArrayLike<number>;
+  readonly turn: number;
+  readonly lengthLdu: number;
+  readonly boxes: ArrayLike<number>;
+  readonly outlines: ReadonlyArray<ArrayLike<number>>;
+}
+
+export interface KernelKit {
+  readonly frames: ReadonlyArray<KernelKitFrame>;
+  readonly maxStepLdu: number;
+  readonly minLengthLdu: number;
+  readonly basisX: ArrayLike<number>;
+  readonly basisZ: ArrayLike<number>;
+}
+
+export interface KernelClosureBegin {
+  readonly kit: number;
+  readonly clearance: number;
+  readonly studlessTops: number;
+  readonly startHeading: number;
+  readonly originX: number;
+  readonly originZ: number;
+  readonly finalCoefficients: ArrayLike<number>;
+  readonly finalHeading: number;
+  readonly startOwner: number;
+  readonly goalOwner: number;
+  readonly run: ReadonlyArray<number> | null;
+  readonly fewestPieces: number;
+  readonly withinTurns: ReadonlyArray<ReadonlyArray<number>>;
+}
+
+export type KernelClosureStatus = "exact" | "blocked" | "limit" | "support" | "pending";
 
 export interface KernelRegion {
   readonly min: readonly [number, number, number];
@@ -230,6 +325,9 @@ export class LayoutKernel {
   private rowView = new Int32Array(0);
   private candidateView: Int32Array = new Int32Array(0);
   private candidateBuffer: ArrayBuffer | null = null;
+  private floatView = new Float64Array(0);
+  private wordView = new Uint32Array(0);
+  private solidPrimitives: ReadonlyArray<StudSolid> | null = null;
 
   constructor(private readonly exports: LayoutExports) {
     this.words = new Uint32Array(exports.memory.buffer);
@@ -677,6 +775,174 @@ export class LayoutKernel {
     }
   }
 
+  clearanceNew(): number {
+    const handle = this.exports.brr_layout_clearance_new();
+    if (handle < 0) throw this.failure(handle);
+    return handle;
+  }
+
+  clearanceDrop(handle: number): void {
+    this.exports.brr_layout_clearance_drop(handle);
+  }
+
+  clearanceCount(handle: number): number {
+    const count = this.exports.brr_layout_clearance_count(handle);
+    if (count < 0) throw this.failure(count);
+    return count;
+  }
+
+  clearanceTruncate(handle: number, count: number): number {
+    const kept = this.exports.brr_layout_clearance_truncate(handle, count);
+    if (kept < 0) throw this.failure(kept);
+    return kept;
+  }
+
+  clearanceAdd(handle: number, outlines: ReadonlyArray<Float64Array>): number {
+    const lengths = new Uint32Array(outlines.length);
+    let floats = 0;
+    outlines.forEach((outline, i) => {
+      lengths[i] = outline.length;
+      floats += outline.length;
+    });
+    const points = this.floatsView(floats);
+    let at = 0;
+    for (const outline of outlines) {
+      points.set(outline, at);
+      at += outline.length;
+    }
+    this.stageWords(lengths);
+    const count = this.exports.brr_layout_clearance_add(handle, outlines.length, floats);
+    if (count < 0) throw this.failure(count);
+    return count;
+  }
+
+  trackKitNew(kit: KernelKit): number {
+    const frameFloats = ZETA_COEFFICIENTS + 2 + KIT_HEADINGS * 4;
+    const lengths = new Uint32Array(kit.frames.length * KIT_HEADINGS);
+    let outlineFloats = 0;
+    kit.frames.forEach((frame, f) => {
+      frame.outlines.forEach((outline, heading) => {
+        lengths[f * KIT_HEADINGS + heading] = outline.length;
+        outlineFloats += outline.length;
+      });
+    });
+    const header = 2 + 2 * ZETA_COEFFICIENTS;
+    const total = header + kit.frames.length * frameFloats + outlineFloats;
+    const floats = this.floatsView(total);
+    floats[0] = kit.maxStepLdu;
+    floats[1] = kit.minLengthLdu;
+    for (let k = 0; k < ZETA_COEFFICIENTS; k++) {
+      floats[2 + k] = kit.basisX[k] ?? 0;
+      floats[2 + ZETA_COEFFICIENTS + k] = kit.basisZ[k] ?? 0;
+    }
+    let at = header;
+    for (const frame of kit.frames) {
+      for (let k = 0; k < ZETA_COEFFICIENTS; k++) floats[at + k] = frame.delta[k] ?? 0;
+      floats[at + ZETA_COEFFICIENTS] = frame.turn;
+      floats[at + ZETA_COEFFICIENTS + 1] = frame.lengthLdu;
+      for (let b = 0; b < KIT_HEADINGS * 4; b++) {
+        floats[at + ZETA_COEFFICIENTS + 2 + b] = frame.boxes[b] ?? 0;
+      }
+      at += frameFloats;
+    }
+    for (const frame of kit.frames) {
+      for (const outline of frame.outlines) {
+        for (let p = 0; p < outline.length; p++) floats[at++] = outline[p] ?? 0;
+      }
+    }
+    this.stageWords(lengths);
+    const handle = this.exports.brr_layout_track_kit_new(kit.frames.length, total);
+    if (handle < 0) throw this.failure(handle);
+    return handle;
+  }
+
+  trackKitDrop(handle: number): void {
+    this.exports.brr_layout_track_kit_drop(handle);
+  }
+
+  closureBegin(begin: KernelClosureBegin): number {
+    const floats = this.floatsView(2 + ZETA_COEFFICIENTS + 1);
+    floats[0] = begin.originX;
+    floats[1] = begin.originZ;
+    for (let k = 0; k < ZETA_COEFFICIENTS; k++) floats[2 + k] = begin.finalCoefficients[k] ?? 0;
+    floats[2 + ZETA_COEFFICIENTS] = begin.fewestPieces;
+    const words: number[] = [];
+    if (begin.run === null) words.push(NO_RUN);
+    else words.push(begin.run.length, ...begin.run);
+    words.push(begin.withinTurns.length);
+    for (const run of begin.withinTurns) words.push(run.length, ...run);
+    this.stageWords(Uint32Array.from(words));
+    const handle = this.exports.brr_layout_closure_begin(
+      begin.kit,
+      begin.clearance,
+      begin.studlessTops,
+      begin.startHeading,
+      begin.finalHeading,
+      begin.startOwner,
+      begin.goalOwner,
+      words.length,
+    );
+    if (handle < 0) throw this.failure(handle);
+    return handle;
+  }
+
+  closureAdvance(handle: number, budget: number, query: Int32Array): KernelClosureStatus {
+    if (!Number.isInteger(budget) || budget < 0 || budget > MAX_CLOSURE_WORK) {
+      throw new RangeError(`closure work ${budget} is not a whole number from 0 to 2^30 - 1`);
+    }
+    if (query.length < SUPPORT_QUERY_WORDS) {
+      throw new RangeError(
+        `a support query needs ${SUPPORT_QUERY_WORDS} words, not ${query.length}`,
+      );
+    }
+    const status = this.exports.brr_layout_closure_advance(handle, budget);
+    switch (status) {
+      case CLOSURE_EXACT:
+        return "exact";
+      case CLOSURE_BLOCKED:
+        return "blocked";
+      case CLOSURE_LIMIT:
+        return "limit";
+      case CLOSURE_PENDING:
+        return "pending";
+      case CLOSURE_NEEDS_SUPPORT: {
+        const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+        const words = this.memoryInts();
+        for (let w = 0; w < SUPPORT_QUERY_WORDS; w++) query[w] = words[at + w] ?? 0;
+        return "support";
+      }
+      default:
+        throw this.failure(status);
+    }
+  }
+
+  closureRun(): number[] {
+    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const words = this.memoryInts();
+    const length = words[at] ?? 0;
+    const frames: number[] = [];
+    for (let k = 1; k <= length; k++) frames.push(words[at + k] ?? 0);
+    return frames;
+  }
+
+  closureBlocker(): number {
+    return this.memoryInts()[this.exports.brr_layout_out() >>> WORD_SHIFT] ?? 0;
+  }
+
+  closureAnswer(handle: number, supported: boolean): void {
+    const status = this.exports.brr_layout_closure_answer(handle, supported ? 1 : 0);
+    if (status < 0) throw this.failure(status);
+  }
+
+  closureDrop(handle: number): void {
+    this.exports.brr_layout_closure_drop(handle);
+  }
+
+  private floatsView(count: number): Float64Array {
+    const at = this.exports.brr_layout_floats(count) >>> 0;
+    return new Float64Array(this.exports.memory.buffer, at, count);
+  }
+
   private stageWords(words: Uint32Array): void {
     const at = this.exports.brr_layout_words(words.length) >>> 0;
     new Uint32Array(this.exports.memory.buffer, at, words.length).set(words);
@@ -690,6 +956,89 @@ export class LayoutKernel {
       this.candidateBuffer = buffer;
     }
     return this.candidateView;
+  }
+
+  solidsCross(
+    a: number,
+    solidA: PartSolid,
+    ma: ArrayLike<number>,
+    maAt: number,
+    b: number,
+    solidB: PartSolid,
+    mb: ArrayLike<number>,
+    mbAt: number,
+  ): boolean {
+    if (solidA.primitives !== this.solidPrimitives) this.resetSolids(solidA.primitives);
+    for (let loads = 0; ; loads++) {
+      const at = this.stageFloats(SOLID_PAIR_FLOATS);
+      const floats = this.floatView;
+      for (let i = 0; i < SOLID_MATRIX_FLOATS; i++) {
+        floats[at + i] = ma[maAt + i] ?? 0;
+        floats[at + SOLID_MATRIX_FLOATS + i] = mb[mbAt + i] ?? 0;
+      }
+      const status = this.exports.brr_layout_solids_cross(a, b);
+      if (status === CROSSES) return true;
+      if (status === CLEAR) return false;
+      if (status !== NOT_LOADED || loads === LOADS_PER_PAIR) throw this.failure(status);
+      const missing = this.exports.brr_layout_detail() >>> 0;
+      this.loadSolid(missing, missing === a ? solidA : solidB);
+    }
+  }
+
+  private resetSolids(primitives: ReadonlyArray<StudSolid>): void {
+    let length = PROBE_RAYS.length;
+    for (const primitive of primitives) length += SOLID_BOX_FLOATS + primitive.triangles.length;
+    const wordsAt = this.reserveWords(primitives.length);
+    let at = this.stageFloats(length);
+    this.floatView.set(PROBE_RAYS, at);
+    at += PROBE_RAYS.length;
+    primitives.forEach((primitive, p) => {
+      this.wordView[wordsAt + p] = primitive.triangles.length / SOLID_TRIANGLE_FLOATS;
+      this.floatView.set(primitive.box, at);
+      this.floatView.set(primitive.triangles, at + SOLID_BOX_FLOATS);
+      at += SOLID_BOX_FLOATS + primitive.triangles.length;
+    });
+    const status = this.exports.brr_layout_solids_reset(primitives.length);
+    if (status !== LOADED) throw this.failure(status);
+    this.solidPrimitives = primitives;
+  }
+
+  private loadSolid(part: number, solid: PartSolid): void {
+    const studs = solid.studPrimitive.length;
+    const wordsAt = this.reserveWords(studs);
+    const at = this.stageFloats(
+      SOLID_BOX_FLOATS + solid.triangles.length + studs * SOLID_MATRIX_FLOATS,
+    );
+    this.floatView.set(solid.box, at);
+    this.floatView.set(solid.triangles, at + SOLID_BOX_FLOATS);
+    this.floatView.set(solid.studFrames, at + SOLID_BOX_FLOATS + solid.triangles.length);
+    this.wordView.set(solid.studPrimitive, wordsAt);
+    const status = this.exports.brr_layout_part_solid(
+      part,
+      solid.triangles.length / SOLID_TRIANGLE_FLOATS,
+      solid.bodyTriangles,
+      studs,
+    );
+    if (status !== LOADED) throw this.failure(status);
+  }
+
+  private stageFloats(length: number): number {
+    const at = this.exports.brr_layout_floats(length) >>> 0;
+    this.viewMemory();
+    return at / Float64Array.BYTES_PER_ELEMENT;
+  }
+
+  private reserveWords(length: number): number {
+    const at = this.exports.brr_layout_words(length) >>> 0;
+    this.viewMemory();
+    return at / Uint32Array.BYTES_PER_ELEMENT;
+  }
+
+  private viewMemory(): void {
+    const buffer = this.exports.memory.buffer;
+    if (this.floatView.buffer === buffer) return;
+    this.floatView = new Float64Array(buffer);
+    this.wordView = new Uint32Array(buffer);
   }
 
   private listPlugins(): ReadonlyArray<LayoutPluginInfo> {
@@ -723,19 +1072,29 @@ export class LayoutKernel {
   private failure(status: number): Error {
     switch (status) {
       case BAD_ID:
-        return new Error("the layout module could not read the staged plugin id or words");
+        return new Error("the layout module could not read the id, words or floats staged for it");
       case REGISTRY_BROKEN:
         return new Error("the layout module's plugins did not seal into one engine");
       case BAD_POSE:
         return new RangeError("the layout module refused a pose that isn't a quarter turn");
       case POSE_OUT_OF_REACH:
         return new RangeError("the layout module refused a pose past its reach");
+      case CELL_OUT_OF_RANGE:
+        return new RangeError("the layout module refused an outline outside the int32 LDU world");
+      case FRAME_NOT_IN_KIT:
+        return new RangeError(
+          "the layout module refused a staged run naming a frame its kit lacks",
+        );
+      case ODD_OUTLINE:
+        return new RangeError("the layout module refused an outline with an odd number of floats");
       case UNKNOWN_KIND:
         return new Error("the layout module was given a connector kind it doesn't register");
       case UNKNOWN_LATTICE:
         return new Error("the layout module was given a pose lattice it doesn't register");
       case PLACED:
         return new Error("the layout module already holds connectors for that placement");
+      case NOT_LOADED:
+        return new Error("the layout module holds no solid for a part it was just given");
       default:
         return new Error(`the layout module answered ${status}`);
     }

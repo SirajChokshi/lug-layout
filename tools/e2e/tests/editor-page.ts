@@ -5,11 +5,14 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { access, readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { fitGroundMap, type GroundMap, type GroundSample } from "./ground-map.ts";
+import type { LibraryPart } from "./library-part.ts";
 import { ServedBake } from "./served-bake.ts";
 import { UsersOwnParts } from "./users-own-parts.ts";
 
 export const STUD = 20;
 export const TRACK_ITEM = "track:ldraw:74746";
+export const NINE_VOLT_TRACK = "rebrickable-theme:236";
+const TRACK_ITEM_PREFIX = "track";
 
 const READY_TIMEOUT_MS = 150_000;
 const STATS_SETTLE_MS = 1_500;
@@ -109,6 +112,7 @@ export interface LaidTrackPiece {
   readonly heading: number;
   readonly position: ReadonlyArray<string>;
   readonly yPlates: number;
+  readonly color?: number;
 }
 
 export interface TrackChoice {
@@ -515,7 +519,12 @@ export class EditorPage {
       (points) => [
         ...new Set(
           points
-            .filter(({ sx, sy }) => !document.elementFromPoint(sx, sy)?.matches("canvas.scene"))
+            .filter(({ sx, sy }) => {
+              const under = document
+                .elementsFromPoint(sx, sy)
+                .find((element) => !element.closest(".train-tags"));
+              return !under?.matches("canvas.scene");
+            })
             .map(({ ref }) => ref),
         ),
       ],
@@ -652,8 +661,29 @@ export class EditorPage {
     );
   }
 
+  async chooseTrackSystem(brush: string): Promise<void> {
+    await showDrawer(this.page, "toggle-library");
+    const category = this.page.locator(`.palette [data-track-category="${brush}"]`);
+    await category.click();
+    await expect(category).toHaveAttribute("aria-checked", "true");
+  }
+
+  private async revealTrackItem(item: string): Promise<void> {
+    const button = this.page.locator(`.palette [data-item="${item}"]`);
+    if (!item.startsWith(TRACK_ITEM_PREFIX) || (await button.count()) > 0) return;
+    await showDrawer(this.page, "toggle-library");
+    const systems = this.page.locator(".palette [data-track-category]");
+    const count = await systems.count();
+    for (let system = 0; system < count; system++) {
+      await systems.nth(system).click();
+      if ((await button.count()) > 0) return;
+    }
+    throw new Error(`no track system in the library lists ${item}`);
+  }
+
   async pick(item: string): Promise<void> {
     await showDrawer(this.page, "toggle-library");
+    await this.revealTrackItem(item);
     const button = this.page.locator(`.palette [data-item="${item}"]`);
     await button.click();
     await expect(button).toHaveAttribute("aria-pressed", "true");
@@ -750,6 +780,7 @@ export class EditorPage {
   }
 
   async itemStuds(item: string): Promise<{ readonly wide: number; readonly deep: number }> {
+    await this.revealTrackItem(item);
     const meta = await this.page
       .locator(`.palette [data-item="${item}"]`)
       .evaluate(
@@ -1030,7 +1061,7 @@ export class EditorPage {
 
   async searchPalette(query: string): Promise<void> {
     await this.page.locator(".palette-search").fill(query);
-    await expect(this.page.locator(".palette-library")).toHaveAttribute(
+    await expect(this.page.locator(".palette-ranked")).toHaveAttribute(
       "data-library-status",
       "ready",
       { timeout: READY_TIMEOUT_MS },
@@ -1039,39 +1070,54 @@ export class EditorPage {
 
   async libraryParts(): Promise<ReadonlyArray<string>> {
     return this.page
-      .locator(".palette-library [data-library-part]")
+      .locator(".palette-ranked [data-library-part]")
       .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-library-part") ?? ""));
   }
 
-  async pickLibraryPart(part: string, color: number): Promise<ModelImport> {
-    const swatch = this.page.locator(`.palette-library [data-library-item="${part}@${color}"]`);
+  async pickLibraryPart({ number }: LibraryPart, color: number): Promise<ModelImport> {
+    const swatch = this.page.locator(`.palette-ranked [data-library-item="${number}@${color}"]`);
     const partInColor = await swatch.getAttribute("aria-label");
-    if (partInColor === null) throw new Error(`the library offers no ${part} in colour ${color}`);
+    if (partInColor === null) throw new Error(`the library offers no ${number} in colour ${color}`);
+    const refused = this.page.locator(
+      `.palette-ranked [data-library-refused="${number}@${color}"]`,
+    );
     await swatch.click();
-    return this.importOutcome(`${part} ${partInColor}.ldr`);
+    await expect
+      .poll(
+        async () =>
+          (await refused.count()) > 0 || (await swatch.getAttribute("aria-pressed")) === "true",
+        { timeout: MODEL_IMPORT_TIMEOUT_MS },
+      )
+      .toBe(true);
+    if ((await refused.count()) > 0) {
+      return { status: "refused", item: "", text: (await refused.textContent()) ?? "" };
+    }
+    this.bake.expectIndexServed();
+    const held = await this.page.locator("#edit-state").getAttribute("data-held-item");
+    return { status: PLACEABLE, item: held ?? "", text: partInColor };
   }
 
   async searchSets(query: string): Promise<Locator> {
     await this.page.locator(".palette-search").fill(query);
-    const sets = this.page.locator(".palette-more-sets");
+    const sets = this.page.locator(".palette-ranked");
     await expect(sets).toHaveAttribute("data-omr-status", "ready", { timeout: READY_TIMEOUT_MS });
     return sets;
   }
 
   async pickOmrModel(file: string): Promise<string | null> {
-    const model = this.page.locator(`.palette-more-sets [data-omr-model="${file}"]`);
+    const model = this.page.locator(`.palette-ranked [data-omr-model="${file}"]`);
     await model.click();
     await expect(model).not.toHaveAttribute("aria-busy", "true", {
       timeout: MODEL_IMPORT_TIMEOUT_MS,
     });
-    const refused = this.page.locator(`.palette-more-sets [data-omr-refused="${file}"]`);
+    const refused = this.page.locator(`.palette-ranked [data-omr-refused="${file}"]`);
     return (await refused.count()) > 0 ? await refused.textContent() : null;
   }
 
   async importOwnFileOfSet(set: string, file: string): Promise<ModelImport> {
     await UsersOwnParts.of(this.page.context()).learn(file);
     await this.page
-      .locator(`.palette-more-sets [data-omr-set="${set}"] input[type="file"]`)
+      .locator(`.palette-ranked [data-omr-set="${set}"] input[type="file"]`)
       .setInputFiles(file);
     return this.importOutcome(basename(file));
   }

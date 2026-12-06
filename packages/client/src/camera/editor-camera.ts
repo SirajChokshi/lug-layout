@@ -56,16 +56,19 @@ export interface IEditorCamera {
   wheel(input: WheelInput): void;
   pinch(scaleRatio: number, ndcX: number, ndcY: number): void;
   twoFingerMove(move: Float64Array): void;
+  orbitRequest(request: Float64Array): void;
   zoomStep(steps: number): void;
   zoomBy(scaleRatio: number): void;
   setMode(mode: ViewMode): void;
   setScroll(scroll: ScrollChoice): void;
   focus(box: WorldBox): void;
+  frameFollowed(box: WorldBox): void;
   fitAll(): void;
   setFitsPlan(fitsPlan: boolean): void;
   setHeld(held: boolean): void;
   isHeld(): boolean;
   lookAt(x: number, z: number, animate: boolean): void;
+  showsGround(x: number, z: number): boolean;
   goTo(x: number, z: number, animate: boolean): void;
   follow(x: number, z: number): void;
   viewPlan(planId: string): void;
@@ -78,6 +81,8 @@ export interface IEditorCamera {
   restoreView(view: SavedViewV1 | null): void;
   captureView(): CapturedView;
   resumeView(view: CapturedView): void;
+  keepInView(x: number, y: number, z: number, share: number): void;
+  placeView(view: SavedViewV1): void;
 }
 
 const DOM_DELTA_PIXEL = 0;
@@ -91,6 +96,7 @@ const WHEEL_ZOOM_PER_PX = 0.0015;
 const PINCH_ZOOM_PER_PX = 0.01;
 const ZOOM_STEP_LOG = 0.35;
 const HOME_HALF_LDU = 640;
+const SHOWN_MARGIN_SHARE = 0.15;
 
 const HOME_BOX: WorldBox = {
   minX: -HOME_HALF_LDU,
@@ -296,6 +302,11 @@ export class EditorCamera implements IEditorCamera {
     this.view.apply(this.backend);
   }
 
+  orbitRequest(request: Float64Array): void {
+    this.view.orbitRequest(request);
+    this.view.apply(this.backend);
+  }
+
   zoomBy(scaleRatio: number): void {
     if (!(scaleRatio > 0)) return;
     this.view.zoomAtSafeCentre(-Math.log(scaleRatio));
@@ -318,6 +329,10 @@ export class EditorCamera implements IEditorCamera {
   focus(box: WorldBox): void {
     this.view.frame(box);
     this.framed();
+  }
+
+  frameFollowed(box: WorldBox): void {
+    this.view.frame(box);
   }
 
   fitAll(): void {
@@ -353,6 +368,10 @@ export class EditorCamera implements IEditorCamera {
   lookAt(x: number, z: number, animate: boolean): void {
     if (animate) this.view.centreOn(x, z);
     else this.view.jumpTo(x, z);
+  }
+
+  showsGround(x: number, z: number): boolean {
+    return this.view.showsGround(x, z, SHOWN_MARGIN_SHARE);
   }
 
   goTo(x: number, z: number, animate: boolean): void {
@@ -409,5 +428,14 @@ export class EditorCamera implements IEditorCamera {
   resumeView(view: CapturedView): void {
     this.view.resume(view);
     if (this.state.mode !== view.mode) this.update({ mode: view.mode });
+  }
+
+  keepInView(x: number, y: number, z: number, share: number): void {
+    this.view.keepInView(x, y, z, share);
+  }
+
+  placeView(view: SavedViewV1): void {
+    if (this.state.mode !== "orbit") return;
+    this.view.place(view);
   }
 }

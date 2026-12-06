@@ -1212,6 +1212,314 @@
                   "root": ""
                 }
               }
+            },
+            {
+              "added": "2026-12-04",
+              "feature": "drawnReceptors",
+              "measured": {
+                "receptors": [
+                  {
+                    "clearance": 5.8954,
+                    "intrusion": 0.1046,
+                    "snap": "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 28] [pos=-30 48 0] [ori=1 0 0 0 1 0 0 0 1]",
+                    "walls": [
+                      {
+                        "matrix": [-30.0,48.0,0.0,-6.0,0.0,0.0,0.0,-28.0,0.0,0.0,0.0,6.0],
+                        "primitive": "p/1-4cyli.dat"
+                      },
+                      {
+                        "matrix": [-30.0,48.0,0.0,-6.0,0.0,0.0,0.0,-28.0,0.0,0.0,0.0,-6.0],
+                        "primitive": "p/1-4cyli.dat"
+                      }
+                    ]
+                  }
+                ],
+                "title": "Rock Rounded  1 x  4 with  2 Studs on Ends"
+              },
+              "part": "70880",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-04",
+              "feature": "drawnReceptors",
+              "measured": {
+                "receptors": [
+                  {
+                    "clearance": 5.9681,
+                    "intrusion": 0.0319,
+                    "snap": "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 5] [pos=0 0 0] [ori=1 0 0 0 1 0 0 0 1]",
+                    "walls": [
+                      {
+                        "matrix": [0.0,-5.0,0.0,0.0,0.0,6.0,0.0,5.0,0.0,-6.0,0.0,0.0],
+                        "primitive": "p/5-16cyli.dat"
+                      },
+                      {
+                        "matrix": [0.0,-5.0,0.0,0.0,0.0,-6.0,0.0,5.0,0.0,-6.0,0.0,0.0],
+                        "primitive": "p/5-16cyli.dat"
+                      }
+                    ]
+                  },
+                  {
+                    "clearance": 5.9681,
+                    "intrusion": 0.0319,
+                    "snap": "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 5] [pos=0 0 20] [ori=1 0 0 0 1 0 0 0 1]",
+                    "walls": [
+                      {
+                        "matrix": [0.0,-5.0,20.0,0.0,0.0,6.0,0.0,5.0,0.0,6.0,0.0,0.0],
+                        "primitive": "p/5-16cyli.dat"
+                      },
+                      {
+                        "matrix": [0.0,-5.0,20.0,0.0,0.0,-6.0,0.0,5.0,0.0,6.0,0.0,0.0],
+                        "primitive": "p/5-16cyli.dat"
+                      }
+                    ]
+                  }
+                ],
+                "title": "Animal Poodle"
+              },
+              "part": "11575",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-04",
+              "feature": "drawnReceptors",
+              "measured": {
+                "receptors": [
+                  {
+                    "clearance": 5.9681,
+                    "intrusion": 0.0319,
+                    "snap": "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 5] [pos=0 0 0] [ori=1 0 0 0 1 0 0 0 1]",
+                    "walls": [
+                      {
+                        "matrix": [0.0,-5.0,0.0,0.0,0.0,6.0,0.0,5.0,0.0,-6.0,0.0,0.0],
+                        "primitive": "p/5-16cyli.dat"
+                      },
+                      {
+                        "matrix": [0.0,-5.0,0.0,0.0,0.0,-6.0,0.0,5.0,0.0,-6.0,0.0,0.0],
+                        "primitive": "p/5-16cyli.dat"
+                      }
+                    ]
+                  },
+                  {
+                    "clearance": 5.9681,
+                    "intrusion": 0.0319,
+                    "snap": "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 5] [pos=0 0 20] [ori=1 0 0 0 1 0 0 0 1]",
+                    "walls": [
+                      {
+                        "matrix": [0.0,-5.0,20.0,0.0,0.0,6.0,0.0,5.0,0.0,6.0,0.0,0.0],
+                        "primitive": "p/5-16cyli.dat"
+                      },
+                      {
+                        "matrix": [0.0,-5.0,20.0,0.0,0.0,-6.0,0.0,5.0,0.0,6.0,0.0,0.0],
+                        "primitive": "p/5-16cyli.dat"
+                      }
+                    ]
+                  }
+                ],
+                "title": "Animal Poodle with Bright Pink Collar and Bright Light Blue Eyes Pattern"
+              },
+              "part": "11575p01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-04",
+              "feature": "drawnReceptors",
+              "measured": {
+                "receptors": [
+                  {
+                    "clearance": 5.9733,
+                    "intrusion": 0.0267,
+                    "snap": "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 5] [pos=0 0 -10] [ori=1 0 0 0 1 0 0 0 1]",
+                    "walls": [
+                      {
+                        "matrix": [0.0,-5.0,-10.0,5.5433,0.0,2.2961,0.0,5.0,0.0,2.2961,0.0,-5.5433],
+                        "primitive": "p/5-8cyli.dat"
+                      }
+                    ]
+                  }
+                ],
+                "title": "Animal Puppy Standing"
+              },
+              "part": "93088",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-04",
+              "feature": "drawnReceptors",
+              "measured": {
+                "receptors": [
+                  {
+                    "clearance": 5.9733,
+                    "intrusion": 0.0267,
+                    "snap": "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 5] [pos=0 0 -10] [ori=1 0 0 0 1 0 0 0 1]",
+                    "walls": [
+                      {
+                        "matrix": [0.0,-5.0,-10.0,5.5433,0.0,2.2961,0.0,5.0,0.0,2.2961,0.0,-5.5433],
+                        "primitive": "p/5-8cyli.dat"
+                      }
+                    ]
+                  }
+                ],
+                "title": "Animal Puppy Standing with Bright Light Blue Eyes and Black Nose and Mouth Pattern"
+              },
+              "part": "93088p01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-04",
+              "feature": "drawnReceptors",
+              "measured": {
+                "receptors": [
+                  {
+                    "clearance": 5.9733,
+                    "intrusion": 0.0267,
+                    "snap": "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 5] [pos=0 0 -10] [ori=1 0 0 0 1 0 0 0 1]",
+                    "walls": [
+                      {
+                        "matrix": [0.0,-5.0,-10.0,5.5433,0.0,2.2961,0.0,5.0,0.0,2.2961,0.0,-5.5433],
+                        "primitive": "p/5-8cyli.dat"
+                      }
+                    ]
+                  }
+                ],
+                "title": "Animal Puppy Standing with Bright Light Blue Eyes, Black Nose and Mouth and Reddish Brown Patch and Spots Pattern"
+              },
+              "part": "93088p02",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-04",
+              "feature": "drawnReceptors",
+              "measured": {
+                "receptors": [
+                  {
+                    "clearance": 5.9486,
+                    "intrusion": 0.0514,
+                    "snap": "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 4] [pos=0 64 -50] [ori=1 0 0 0 1 0 0 0 1]",
+                    "walls": [
+                      {
+                        "matrix": [0.0,64.0,-50.0,-6.0,0.0,0.0,0.0,-4.0,0.0,0.0,0.0,6.0],
+                        "primitive": "p/2-4cyli.dat"
+                      },
+                      {
+                        "matrix": [0.0,64.0,-50.0,6.0,0.0,0.0,0.0,-4.0,0.0,0.0,0.0,-6.0],
+                        "primitive": "p/3-16cyli.dat"
+                      },
+                      {
+                        "matrix": [0.0,64.0,-50.0,-6.0,0.0,0.0,0.0,-4.0,0.0,0.0,0.0,-6.0],
+                        "primitive": "p/3-16cyli.dat"
+                      }
+                    ]
+                  }
+                ],
+                "title": "Motor Pull Back  4 x  9 x  2.667"
+              },
+              "part": "47715",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-04",
+              "feature": "drawnReceptors",
+              "measured": {
+                "receptors": [
+                  {
+                    "clearance": 5.9486,
+                    "intrusion": 0.0514,
+                    "snap": "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 4] [pos=0 88 -50] [ori=1 0 0 0 1 0 0 0 1]",
+                    "walls": [
+                      {
+                        "matrix": [0.0,88.0,-50.0,6.0,0.0,0.0,0.0,-4.0,0.0,0.0,0.0,6.0],
+                        "primitive": "p/2-4cyli.dat"
+                      },
+                      {
+                        "matrix": [0.0,88.0,-50.0,-6.0,0.0,0.0,0.0,-4.0,0.0,0.0,0.0,-6.0],
+                        "primitive": "p/3-16cyli.dat"
+                      },
+                      {
+                        "matrix": [0.0,88.0,-50.0,6.0,0.0,0.0,0.0,-4.0,0.0,0.0,0.0,-6.0],
+                        "primitive": "p/3-16cyli.dat"
+                      }
+                    ]
+                  }
+                ],
+                "title": "~Motor Inertia Flywheel  4 x  9 x  3.667 Housing"
+              },
+              "part": "54562",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-04",
+              "feature": "drawnReceptors",
+              "measured": {
+                "receptors": [
+                  {
+                    "clearance": 5.9486,
+                    "intrusion": 0.0514,
+                    "snap": "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 5] [pos=0 0 0] [ori=1 0 0 0 1 0 0 0 1]",
+                    "walls": [
+                      {
+                        "matrix": [0.0,0.0,0.0,6.0,0.0,0.0,0.0,-5.0,0.0,0.0,0.0,6.0],
+                        "primitive": "p/7-16cyli.dat"
+                      },
+                      {
+                        "matrix": [0.0,0.0,0.0,6.0,0.0,0.0,0.0,-5.0,0.0,0.0,0.0,-6.0],
+                        "primitive": "p/7-16cyli.dat"
+                      }
+                    ]
+                  }
+                ],
+                "title": "Plant Flower Bell Shaped  1 x  1 x  1.333"
+              },
+              "part": "6017",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-04",
+              "feature": "drawnReceptors",
+              "measured": {
+                "receptors": [
+                  {
+                    "clearance": 5.8856,
+                    "intrusion": 0.1144,
+                    "snap": "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 4] [pos=0 240 0] [ori=1 0 0 0 1 0 0 0 1]",
+                    "walls": [
+                      {
+                        "matrix": [0.0,236.0,0.0,0.0,0.0,6.0,0.0,4.0,0.0,-6.0,0.0,0.0],
+                        "primitive": "p/7-16cyli.dat"
+                      },
+                      {
+                        "matrix": [0.0,236.0,0.0,0.0,0.0,-6.0,0.0,4.0,0.0,-6.0,0.0,0.0],
+                        "primitive": "p/7-16cyli.dat"
+                      }
+                    ]
+                  }
+                ],
+                "title": "Support  2 x  2 x 10 Girder Triangular  3 Sections with Axlehole"
+              },
+              "part": "95347",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-04",
+              "feature": "drawnReceptors",
+              "measured": {
+                "receptors": [
+                  {
+                    "clearance": 5.8848,
+                    "intrusion": 0.1152,
+                    "snap": "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 4] [pos=-30 24 0] [ori=1 0 0 0 1 0 0 0 1]",
+                    "walls": [
+                      {
+                        "matrix": [-30.0,24.0,0.0,0.0,0.0,-6.0,0.0,-4.0,0.0,6.0,0.0,0.0],
+                        "primitive": "p/4-4cyli.dat"
+                      }
+                    ]
+                  }
+                ],
+                "title": "Slope Brick Round  3 x  8 x  2 Right"
+              },
+              "part": "41749",
+              "status": "unverified"
             }
           ],
           "refusals": [

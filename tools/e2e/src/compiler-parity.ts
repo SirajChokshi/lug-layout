@@ -39,7 +39,8 @@ interface Manifest {
   readonly partTable: ManifestFile;
   readonly studPrimitives: ReadonlyArray<ManifestFile & { readonly name: string }>;
   readonly colors: ReadonlyArray<{ readonly code: number; readonly alpha: number }>;
-  readonly compiler: ManifestFile & {
+  readonly compiler: {
+    readonly file?: string;
     readonly unofficialAllowlist: ReadonlyArray<string>;
     readonly vehicles?: NonNullable<BakeRequest["vehicles"]>;
     readonly primitives?: PrimitiveConnectorTable;
@@ -69,6 +70,7 @@ const { values } = parseArgs({
     errata: { type: "string", default: "../asset-pipeline/omr-errata.json" },
     "corrected-models": { type: "string", default: "../../.cache/compiler-parity-models" },
     lods: { type: "string", default: ALL_LODS.join(",") },
+    wasm: { type: "string", default: "../../packages/engine-wasm/dist/brick-compile.wasm" },
     workers: { type: "string", default: String(availableParallelism()) },
   },
 });
@@ -154,7 +156,7 @@ for (const { lod, directory, manifest, parts } of tiers) {
     bySizeDescending,
     {
       lod,
-      wasm: join(directory, manifest.compiler.file),
+      wasm: values.wasm,
       ldraw: values.ldraw,
       thirdParty: values["third-party"],
       thirdPartyRoot: values["third-party-root"],
@@ -319,9 +321,7 @@ const standard = join(values.bundle, "standard");
 const standardManifest = JSON.parse(
   await readFile(join(standard, "manifest.json"), "utf8"),
 ) as Manifest;
-const baker = new BrickCompiler(
-  new WebAssembly.Module(await readFile(join(standard, standardManifest.compiler.file))),
-);
+const baker = new BrickCompiler(new WebAssembly.Module(await readFile(values.wasm)));
 const library = { key: LIBRARY_KEY, files, absent: new Set<string>() };
 const connectorRecords = new ConnectorRecords(
   async (path) => JSON.parse(await readFile(join(standard, path), "utf8")),
