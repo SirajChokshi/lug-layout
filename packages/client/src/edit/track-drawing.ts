@@ -27,6 +27,7 @@ import {
   BOX_MIN_Z,
   BOX_STRIDE,
   LABEL_AT,
+  LABEL_NAMED,
   LABEL_NUMBERED,
   TRACK_OPEN_END,
   TRACK_REVERSING,
@@ -327,6 +328,16 @@ function endFaceWidths(interlock: TrackInterlock | undefined): ReadonlyMap<strin
     widths.set(system, Math.min(widths.get(system) ?? width, width));
   }
   return widths;
+}
+
+function connectorFaceWidths(piece: TrackPiece): ReadonlyArray<number | null> {
+  return piece.connectors.map(({ endFace }) =>
+    endFace === undefined
+      ? null
+      : exactRationalToFloat64(
+          subtractExactRational(parseExactRational(endFace.to), parseExactRational(endFace.from)),
+        ),
+  );
 }
 export const END_PICK_FLOOR_LDU = 3 * STUD_LDU;
 const NAMED_UNALLOWED_PIECES = 3;
@@ -803,6 +814,7 @@ export interface TrackOwner {
     readonly slot: number;
     readonly x: number;
     readonly z: number;
+    readonly name: string | null;
   };
   readonly placeable: { readonly label: string };
   readonly box: WorldBox;
@@ -1425,6 +1437,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private openEndViews: ReadonlyArray<TrackEndView> | null = null;
   private openEndWidthList: ReadonlyArray<number | null> = [];
   private readonly endWidths: ReadonlyMap<string, number>;
+  private faceWidths: ReadonlyArray<ReadonlyArray<number | null>>;
   private laidEndList: ReadonlyArray<TrackEnd> | null = null;
   private laidEndsMoving: ReadonlySet<number> = NO_PLACEMENTS;
   private gapViews: ReadonlyArray<TrackGapView> | null = null;
@@ -1501,6 +1514,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   ) {
     this.pieces = catalog.pieces;
     this.endWidths = endFaceWidths(catalog.interlock);
+    this.faceWidths = catalog.pieces.map(connectorFaceWidths);
     const shapes = new Map(trackShapes.map((shape) => [shape.piece, shape]));
     this.layout = new TrackLayout(catalog.pieces.map(pieceSpec));
     this.pieceSpecs = this.layout.pieces;
@@ -1967,8 +1981,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return this.openEndWidthList;
   }
 
-  private trackWidthAt(placement: number): number | null {
-    const system = this.pieces[this.combined.piece(placement)]?.system;
+  private trackWidthAt(placement: number, connector: number): number | null {
+    const index = this.combined.piece(placement);
+    const ownFace = this.faceWidths[index]?.[connector] ?? null;
+    if (ownFace !== null) return ownFace;
+    const system = this.pieces[index]?.system;
     return system === undefined ? null : (this.endWidths.get(system) ?? null);
   }
 
@@ -2077,6 +2094,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (pieces.length === 0) return;
     this.pieces = [...this.pieces, ...pieces];
     this.pieceSpecs = [...this.pieceSpecs, ...pieces.map(pieceSpec)];
+    this.faceWidths = [...this.faceWidths, ...pieces.map(connectorFaceWidths)];
   }
 
   syncHeld(held: ReadonlyArray<FramedTrackPiece>, carriers: ReadonlyArray<TrackCarrier>): void {
@@ -2447,9 +2465,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       );
       for (const { placement, yPlates, replaces, ends, otherRuns } of insertions) {
         if (otherRuns > 0) continue;
-        const carries = carried.find(({ matched }) => routeMatches(matched, ends))?.carries;
-        if (!carries) continue;
-        if (this.pieceBlock(catalogIndex, placement, yPlates, 0, replaces) !== null) continue;
+        const route = carried.find(({ matched }) => routeMatches(matched, ends));
+        if (!route) continue;
+        const { matched, carries } = route;
         const [entry, exit] = carries.map((connector) =>
           poseLdu(this.connectorPose(catalogIndex, placement, connector)),
         );
@@ -2460,10 +2478,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
           piece: part.def,
           placement,
           replaces,
+          matched,
           carries,
           outline: placedOutline(part.outline, placement),
           centreX: centre.x,
           centreZ: centre.z,
+          block: this.pieceBlock(catalogIndex, placement, yPlates, 0, replaces),
           onOneTable: this.tableFit.onOneTable(partBox({ part, placement, yPlates, rise: 0 })),
         });
       }
@@ -5321,13 +5341,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const inRunFrameWidths: Array<number | null> = [];
     for (const end of this.graph.openEnds) {
       const placement = this.graph.endPlacement[end] ?? 0;
+      const connector = this.graph.endConnector[end] ?? 0;
       const piece = ends[placement];
-      const at = piece?.ends[this.graph.endConnector[end] ?? 0];
+      const at = piece?.ends[connector];
       if (!piece || !at) throw new Error(`open end ${end} has no cached end on its piece`);
       const open: TrackEnd = { pose: at.pose, yPlates: at.yPlates, frame: piece.placement.frame };
       if (open.frame.id !== WORLD_TRACK_FRAME.id) {
         inRunFrames.push(open);
-        inRunFrameWidths.push(this.trackWidthAt(placement));
+        inRunFrameWidths.push(this.trackWidthAt(placement, connector));
         continue;
       }
       this.openEndOfSlot[
@@ -5335,7 +5356,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       ] = world.length;
       owners.push(placement);
       world.push(open);
-      worldWidths.push(this.trackWidthAt(placement));
+      worldWidths.push(this.trackWidthAt(placement, connector));
     }
     this.ends = world.map((end) => end.pose);
     this.endPlates = world.map((end) => end.yPlates);
@@ -5973,7 +5994,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private addModelOwner(rows: TrackIssueRows, issue: number, model: TrackOwner): void {
     const { handle, placeable, box } = model;
     if (this.ownsModel(rows, issue, handle)) return;
-    const owner = rows.addOwner(issue, LABEL_AT, placeable.label, handle.slot);
+    const named = handle.name;
+    const owner = rows.addOwner(
+      issue,
+      named === null ? LABEL_AT : LABEL_NAMED,
+      placeable.label,
+      handle.slot,
+    );
+    if (named !== null) rows.ownerLabelBase[owner] = named;
     rows.ownerChunkKey[owner] = handle.chunkKey;
     rows.ownerLabelA[owner] = handle.x;
     rows.ownerLabelB[owner] = handle.z;

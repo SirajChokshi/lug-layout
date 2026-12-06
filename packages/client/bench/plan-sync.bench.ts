@@ -259,6 +259,7 @@ function brick(i: number, id: number, shiftZ: number): BenchModel {
       slot: i,
       x,
       z,
+      name: null,
     },
     placeable: BRICK,
     shape: BRICK_SHAPE,
@@ -305,6 +306,7 @@ function road(k: number, id: number): BenchModel {
       slot: k,
       x,
       z,
+      name: null,
     },
     placeable: ROAD,
     shape: ROAD_SHAPE,
@@ -948,7 +950,7 @@ function carriedRun({ drawing, catalog }: LoadedTrack): BenchModel {
   return {
     id: CARRIED_RUN_ID,
     order: CARRIED_RUN_ID,
-    handle: { chunkKey: chunkKey(0, 0), slot: 0, x: 0, z: 0 },
+    handle: { chunkKey: chunkKey(0, 0), slot: 0, x: 0, z: 0, name: null },
     placeable: { id: "user:carried-run.ldr", label: "carried-run.ldr" },
     shape: null,
     carried: { outlines, bodyBox: null },
@@ -1241,7 +1243,7 @@ async function fallbackCosts(ids: Ids, lines: string[]): Promise<void> {
     const model: BenchModel = {
       id,
       order: id,
-      handle: { chunkKey: 0, slot: 0, x: origin + 15, z: 15 },
+      handle: { chunkKey: 0, slot: 0, x: origin + 15, z: 15, name: null },
       placeable: BRICK,
       shape: null,
       carried: null,
