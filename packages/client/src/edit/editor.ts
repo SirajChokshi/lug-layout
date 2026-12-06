@@ -2617,6 +2617,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly carriedHeldBox = new Float64Array(BOX_FLOATS);
   private readonly carriedJoinBox = new Float64Array(BOX_FLOATS);
   private readonly boxedPlacements: number[] = [];
+  private readonly ridingMovingPieces = new Map<number, number>();
+  private readonly ridingCarriers = new Map<number, number>();
   private ghostRot = 0;
   private placeRot = 0;
   private readonly heldTurns = new Map<string, number>();
@@ -9797,11 +9799,13 @@ export class Editor implements IEditor, IEditedWorld {
   ): RidingTrains {
     const rails = this.railYard.rails();
     const laid = this.trackWorld.pieceCount;
-    const movingPieces = new Map<number, number>();
+    const movingPieces = this.ridingMovingPieces;
+    movingPieces.clear();
     pieces.forEach(({ index }, member) => {
       if (index !== null) movingPieces.set(index, member);
     });
-    const carriers = new Map<number, number>();
+    const carriers = this.ridingCarriers;
+    carriers.clear();
     models.forEach((model, member) => {
       const range = this.trackWorld.carriedRange(model);
       if (!range) return;
