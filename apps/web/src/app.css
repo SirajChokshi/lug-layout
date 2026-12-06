@@ -11,6 +11,11 @@
   touch-action: none;
 }
 
+.scene:focus-visible {
+  outline: var(--focus-visible-outline);
+  outline-offset: var(--focus-visible-inset-offset);
+}
+
 .hud,
 .import-panel {
   position: fixed;

@@ -510,6 +510,7 @@ export class InputController implements IInputController {
     }
     if (this.ignoredTouches.has(pointer.pointerId)) return false;
     const { ndcX, ndcY } = pointer;
+    this.editor.releaseKeyboard();
     this.lastNdcX = ndcX;
     this.lastNdcY = ndcY;
     const active = this.drag?.pointerId === pointer.pointerId ? this.drag : null;
@@ -582,6 +583,7 @@ export class InputController implements IInputController {
   }
 
   hover(ndcX: number, ndcY: number): void {
+    this.editor.releaseKeyboard();
     this.lastNdcX = ndcX;
     this.lastNdcY = ndcY;
     this.editor.pointerMove(ndcX, ndcY);
