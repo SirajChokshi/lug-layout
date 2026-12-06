@@ -7,7 +7,7 @@ use brick_compile::connect::{
     PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps, TierRecord,
     CONNECTIVITY_LICENSE,
 };
-use brick_compile::Library;
+use brick_ldraw::Library;
 use serde_json::Value;
 
 use crate::reply::InferredRecords;

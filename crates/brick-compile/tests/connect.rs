@@ -11,18 +11,18 @@ use brick_compile::connect::{
     ShadowPatches, ShadowSnaps, Uninferred, Withholding,
 };
 use brick_compile::ends::{cylinder_ends, read_end, End, Reading};
-use brick_compile::flatten::{Flattener, Triangle};
-use brick_compile::ldraw::{parse, Line};
-use brick_compile::library::Lod;
-use brick_compile::malformed::Malformation;
-use brick_compile::pieces::PieceNumbering;
 use brick_compile::technic::is_circular_primitive;
-use brick_compile::Library;
 use brick_connect::{
     mating_faces, Caps, Connector, FaceSection, Gender, Grid, MatingFace, Section, SectionShape,
     Shape, Source, Status, Unreadable, CAP_FAR, CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED,
     FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
 };
+use brick_ldraw::flatten::{Flattener, Triangle};
+use brick_ldraw::ldraw::{parse, Line};
+use brick_ldraw::library::Lod;
+use brick_ldraw::malformed::Malformation;
+use brick_ldraw::pieces::PieceNumbering;
+use brick_ldraw::Library;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::IDENTIFY_LDU;
 use brick_math::trig::planar_length;
@@ -3249,7 +3249,7 @@ fn file_at(library: &MemoryLibrary, part: &str, trail: &[u32]) -> Option<String>
                 _ => None,
             })
             .nth(ordinal as usize)?;
-        file = brick_compile::library::resolve_reference(library, Lod::Standard, &reference)?;
+        file = brick_ldraw::library::resolve_reference(library, Lod::Standard, &reference)?;
     }
     Some(file)
 }
@@ -3336,7 +3336,7 @@ fn reference_at(library: &MemoryLibrary, part: &str, trail: &[u32]) -> Option<(S
             })
             .nth(ordinal as usize)?;
         matrix = matrix.then(&step);
-        file = brick_compile::library::resolve_reference(library, Lod::Standard, &reference)?;
+        file = brick_ldraw::library::resolve_reference(library, Lod::Standard, &reference)?;
     }
     Some((file, matrix))
 }

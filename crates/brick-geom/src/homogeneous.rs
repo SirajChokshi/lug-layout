@@ -25,7 +25,7 @@ impl Homogeneous {
     }
 }
 
-pub(crate) fn clip_against(
+pub fn clip_against(
     polygon: Vec<Homogeneous>,
     inside: impl Fn(&Homogeneous) -> Exact,
 ) -> Vec<Homogeneous> {

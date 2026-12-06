@@ -73,6 +73,8 @@ function editableSnapshot(editor: IEditor): EditorSnapshot {
       redo: "place",
       undoLabel: "place",
       redoLabel: "place",
+      undoTitle: null,
+      redoTitle: null,
       undoDepth: 1,
       redoDepth: 1,
     },
