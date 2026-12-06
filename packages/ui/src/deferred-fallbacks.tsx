@@ -5,14 +5,32 @@ import type { DeferredPanelsStatus } from "./use-deferred-panels.ts";
 const GLANCE: Readonly<Record<DeferredPanelsStatus, string>> = {
   loading: "Loading…",
   failed: "Didn't load",
+  reload: "Didn't load",
 };
 
-function DeferredFailure({ onRetry }: { readonly onRetry: () => void }) {
-  return (
+function reloadPage(): void {
+  window.location.reload();
+}
+
+function DeferredFailure({
+  status,
+  onRetry,
+}: {
+  readonly status: Exclude<DeferredPanelsStatus, "loading">;
+  readonly onRetry: () => void;
+}) {
+  return status === "failed" ? (
     <div className="deferred-failure" role="alert">
       <p>This part of the editor didn&apos;t load. Check your connection, then try again.</p>
       <button type="button" data-action="retry-deferred-panels" onClick={onRetry}>
         Try again
+      </button>
+    </div>
+  ) : (
+    <div className="deferred-failure" role="alert">
+      <p>This part of the editor couldn&apos;t load. Reload the page to load it.</p>
+      <button type="button" data-action="reload-page" onClick={reloadPage}>
+        Reload the page
       </button>
     </div>
   );
@@ -42,7 +60,7 @@ export function DeferredPanelsFallback({
           </summary>
         </details>
       ))}
-      {status === "failed" && <DeferredFailure onRetry={onRetry} />}
+      {status !== "loading" && <DeferredFailure status={status} onRetry={onRetry} />}
     </>
   );
 }
@@ -70,7 +88,7 @@ export function PlayPanelFallback({
       {status === "loading" ? (
         <p className="toolbar-hint">{GLANCE.loading}</p>
       ) : (
-        <DeferredFailure onRetry={onRetry} />
+        <DeferredFailure status={status} onRetry={onRetry} />
       )}
       <PlayLeaveButton play={play} returnTo={returnTo} onLeave={onLeave} />
     </section>
