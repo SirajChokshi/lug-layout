@@ -237,8 +237,10 @@ import type { SheetFile } from "../sheets/sheet-document.ts";
 import {
   UNCHECKED_PLAN_RULES,
   blockingIssueCount,
+  blocksBuilding,
   buildableAsPlanned,
 } from "../plan/plan-verdict.ts";
+import { realSetsText } from "../plan/real-elements-text.ts";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
 import { onePixelGlyph } from "./plan-scene.test-support.ts";
 import type { TrackEndView, TrackRouteView } from "./track-drawing.ts";
@@ -261,6 +263,7 @@ import { MemoryKits } from "./memory-kits.test-support.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
 
 const TRACK_SYSTEM = "ldraw:74746";
+const MAPPING_WARNINGS: ReadonlySet<string> = new Set(["bomMapping", "realElementsUnverifiable"]);
 const TRACK_ITEM_ID = trackToolId(TRACK_SYSTEM);
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -2342,6 +2345,137 @@ it("checks each of a user's own files for real elements: all produced is real, n
     relative: [],
     neverProduced: [],
     unverifiable: ["custom part in 1: custom"],
+  });
+}, 120_000);
+
+async function realElementsIssuesOfPlaced(name: string, bytes: Uint8Array) {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const planId = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 2000,
+    roomDepthMm: 2000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addTable(planId, {
+    name: "Bench",
+    rect: { x: 0, z: 0, width: 2000, depth: 2000 },
+    heightMm: 750,
+  });
+  const item = await importUserFile(editor, name, bytes);
+  await placer(editor, backend)(item, 400, 400);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  return {
+    issues: plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "realElements" || issue.rule === "realElementsUnverifiable")
+      .map((issue) => [issue.rule, issue.severity, issue.message]),
+    blocking: blockingIssueCount(plans, planId),
+  };
+}
+
+it("checks real elements of a user's own models placed in a plan: a brick in a colour it was never produced in fails the plan by name, the user's own part only warns, and an all-real wall passes", async () => {
+  const allReal = await realElementsIssuesOfPlaced(
+    "my-red-and-white-wall.ldr",
+    usersBricks("my-red-and-white-wall.ldr", [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  const glowing = await realElementsIssuesOfPlaced(
+    "my-glowing-wall.ldr",
+    usersBricks("my-glowing-wall.ldr", [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      `1 ${GLOW_IN_DARK_OPAQUE} 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      `1 ${GLOW_IN_DARK_OPAQUE} 0 -48 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    ]),
+  );
+  const ownPart = await realElementsIssuesOfPlaced(
+    "my-own-brick.mpd",
+    userFileWithOwnPart("my-own-brick.mpd", CC_BY_4),
+  );
+
+  expect(allReal).toEqual({ issues: [], blocking: 0 });
+  expect(glowing).toEqual({
+    issues: [
+      [
+        "realElements",
+        "error",
+        "my-glowing-wall.ldr at stud 20, 20 uses 1 part and colour pair that was never produced: 3001 in Glow In Dark Opaque ×2.",
+      ],
+    ],
+    blocking: 1,
+  });
+  expect(ownPart).toEqual({
+    issues: [
+      [
+        "realElementsUnverifiable",
+        "warning",
+        "my-own-brick.mpd at stud 20, 20 has 1 part and colour pair that can't be checked against real elements: my-brick.dat in Blue ×1 (a custom part).",
+      ],
+    ],
+    blocking: 0,
+  });
+}, 120_000);
+
+it("warns without blocking when a palette set's own inventory explains a never-produced pair with a part LDraw lacks in the pair's Rebrickable category, even beside an unrelated line of its colour and count, giving each model's Real set verdict beside the issues", async () => {
+  const explained = "2150-1";
+  const besideABriefcase = "4554-1";
+  const { editor, backend, catalog, container } = await startEditor([explained, besideABriefcase]);
+  const plans = container.get(PLAN_SERVICE);
+  const planId = plans.createPlan({
+    name: "Stations",
+    roomWidthMm: 4000,
+    roomDepthMm: 4000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addTable(planId, {
+    name: "Board",
+    rect: { x: 0, z: 0, width: 4000, depth: 4000 },
+    heightMm: 750,
+  });
+  const place = placer(editor, backend);
+  for (const [set, z] of [
+    [explained, 2000],
+    [besideABriefcase, 6000],
+  ] as const) {
+    await loadCatalogItem(catalog, `omr:${set}`);
+    await place(`omr:${set}`, 4000, z);
+  }
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const neverProduced = plans
+    .issues(planId)
+    .filter((issue) => issue.rule === "realElements")
+    .map((issue) => [issue.severity, blocksBuilding(issue), issue.message]);
+  const bothSets = plans.realSets(planId);
+  const rereadUnchanged = Object.is(plans.realSets(planId), bothSets);
+  editor.undo(0);
+  await vi.waitFor(() => expect(plans.realSets(planId)).toHaveLength(1), { timeout: 60_000 });
+
+  expect({
+    neverProduced,
+    realSet: realSetsText(bothSets),
+    rereadUnchanged,
+    afterUndo: realSetsText(plans.realSets(planId)),
+  }).toEqual({
+    neverProduced: [
+      [
+        "warning",
+        false,
+        "2150-1 Train Station (1996) at stud 200, 100 uses 1 part and colour pair that was never produced: 3897 in White ×2 (set 2150-1 lists upn0270 in White ×2, which LDraw has no part for).",
+      ],
+      [
+        "warning",
+        false,
+        "4554-1 Metro Station (1991) at stud 200, 300 uses 1 part and colour pair that was never produced: 3897 in White ×2 (set 4554-1 lists upn0270 in White ×2, which LDraw has no part for).",
+      ],
+    ],
+    realSet:
+      "2150-1 Train Station (1996) at stud 200, 100: 83 pieces aren't in set 2150-1; 4554-1 Metro Station (1991) at stud 200, 300: 63 pieces aren't in set 4554-1",
+    rereadUnchanged: true,
+    afterUndo: "2150-1 Train Station (1996) at stud 200, 100: 83 pieces aren't in set 2150-1",
   });
 }, 120_000);
 
@@ -12693,7 +12827,7 @@ it("places library tables a quarter turn at a time with their corner on the 8-st
     return plans
       .issues(planId)
       .map((issue) => issue.rule)
-      .filter((rule) => rule !== "bomMapping");
+      .filter((rule) => !MAPPING_WARNINGS.has(rule));
   };
   const added = plans.addTableType({
     name: "Club board",
@@ -12837,7 +12971,7 @@ it("lays club tables whose size is off the 8-stud grid flush against the tables 
   const issues = plans
     .issues(planId)
     .map((issue) => issue.rule)
-    .filter((rule) => rule !== "bomMapping");
+    .filter((rule) => !MAPPING_WARNINGS.has(rule));
 
   const rect = (minX: number, minZ: number) => ({
     minX,
@@ -12960,7 +13094,7 @@ it.each([
   240_000,
 );
 
-it("checks a user's model in a two-table plan on plan sync: across the seam, out of reach, loose on a roadway and without catalog ids, and counts only the plan's rows in its parts list", async () => {
+it("checks a user's model in a two-table plan on plan sync: across the seam, out of reach, loose on a roadway, without catalog ids and in a colour real elements can't be checked against, and counts only the plan's rows in its parts list", async () => {
   const userModel = "brick-2x4";
   const { editor, backend, catalog, container } = await startEditor(
     [],
@@ -13022,12 +13156,28 @@ it("checks a user's model in a two-table plan on plan sync: across the seam, out
         'brick-2x4 at stud 125, 50 stands across the seam between tables "A" and "B"; a seam must fall between placements. Move it 2 studs toward "A" or 2 toward "B". If these tables are one fixed top, mark them as one top under Tables.',
       ],
       [
+        "realElementsUnverifiable",
+        "brick-2x4 at stud 125, 50 has 1 part and colour pair that can't be checked against real elements: 3001 in Main Colour ×1 (no single Rebrickable colour).",
+      ],
+      [
+        "realElementsUnverifiable",
+        "brick-2x4 at stud 15, 15 has 1 part and colour pair that can't be checked against real elements: 3001 in Main Colour ×1 (no single Rebrickable colour).",
+      ],
+      [
         "reach",
         "brick-2x4 at stud 113, 125 is out of reach: part of it is more than 750 mm from every table edge you can stand at.",
       ],
       [
+        "realElementsUnverifiable",
+        "brick-2x4 at stud 113, 125 has 1 part and colour pair that can't be checked against real elements: 3001 in Main Colour ×1 (no single Rebrickable colour).",
+      ],
+      [
         "unsupported",
         "brick-2x4 at stud 48, 218 isn't held: none of its anti-studs sits on a stud, and it doesn't stand on the bare table.",
+      ],
+      [
+        "realElementsUnverifiable",
+        "brick-2x4 at stud 48, 218 has 1 part and colour pair that can't be checked against real elements: 3001 in Main Colour ×1 (no single Rebrickable colour).",
       ],
     ],
     plan: ["World-1.two-tables", 5, 5],
@@ -13069,7 +13219,7 @@ it("measures a user's model's reach from the plan's crew aisles once it has one,
     return {
       issues: plans
         .issues(planId)
-        .filter((issue) => issue.rule !== "bomMapping")
+        .filter((issue) => !MAPPING_WARNINGS.has(issue.rule))
         .map((issue) => issue.message),
       planMm: [plan?.footprint.roomWidthMm, plan?.footprint.roomDepthMm],
     };
@@ -19432,7 +19582,7 @@ it("keeps a plan's overlap and support after every edit exactly as reopening the
       `${brick} 1400,640 y0`,
     ].toSorted(),
   );
-  expect(loaded.filter((issue) => !issue.startsWith("bomMapping"))).toEqual([
+  expect(loaded.filter((issue) => !MAPPING_WARNINGS.has(issue.split(":")[0] ?? ""))).toEqual([
     expect.stringMatching(/^overlap: /u),
     expect.stringMatching(/^overlap: /u),
     expect.stringMatching(/^unsupported: brick-2x4 at stud 28, 26 /u),
@@ -19754,10 +19904,17 @@ it("names the placements in a sheet's plan issues by their numbers on the sheet,
         problems.match(/\d+ · (?:Train Track 9V Straight|my-yard-with-dead-end-sidings\.ldr)/gu),
       ),
     ].toSorted(),
+    uncheckedElements:
+      problems.match(
+        /\d+ · my-yard-with-dead-end-sidings\.ldr has \d+ part and colour pairs that can't be checked against real elements/gu,
+      ) ?? [],
   }).toEqual({
-    inTheApp: 4,
+    inTheApp: 5,
     onTheSheet: [],
     numbered: ["1 · my-yard-with-dead-end-sidings.ldr", "2 · Train Track 9V Straight"],
+    uncheckedElements: [
+      "1 · my-yard-with-dead-end-sidings.ldr has 4 part and colour pairs that can't be checked against real elements",
+    ],
   });
 }, 120_000);
 

@@ -749,9 +749,15 @@ test("a plan lists the kink in a user's 9V run as ends that don't join, closes t
       /^Two ends of kinked-run-and-plastic-oval\.ldr at stud -?\d+, -?\d+ meet 90° off at \(-?\d+ mm, -?\d+ mm\)$/u,
     ),
   ]);
-  expect(placed.filter((row) => row.severity === "warning" && row.rule !== "bomMapping")).toEqual(
-    [],
-  );
+  expect(placed.filter((row) => row.severity === "warning" && row.rule !== "bomMapping")).toEqual([
+    {
+      rule: "realElementsUnverifiable",
+      severity: "warning",
+      message: expect.stringMatching(
+        /^kinked-run-and-plastic-oval\.ldr at stud -?\d+, -?\d+ has 3 part and colour pairs that can't be checked against real elements: 53400 in Main Colour ×16 \(no single Rebrickable colour\); 53401 in Main Colour ×8 \(no single Rebrickable colour\); 74746 in Main Colour ×2 \(no single Rebrickable colour\)\.$/u,
+      ),
+    },
+  ]);
   expect(ruled(placed, "fit")).toEqual([]);
   expect(ruled(drawn, "trackOffTable").length).toBeGreaterThan(0);
   for (const message of ruled(drawn, "trackOffTable")) {

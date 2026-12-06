@@ -3,6 +3,7 @@ import { WRITE_ADD, WRITE_UPDATE, type PlanDelta } from "./plan-delta.ts";
 import {
   FACT_CUSTOM_PARTS,
   FACT_FLAGS,
+  FACT_NEVER_PRODUCED,
   FACT_OVERLAP_SEGMENT,
   FACT_OVERLAP_SOURCE,
   FACT_ROAD_JOINED,
@@ -10,6 +11,8 @@ import {
   FACT_STRIDE,
   FACT_UNMAPPED_BRICKLINK,
   FACT_UNMAPPED_REBRICKABLE,
+  FACT_UNVERIFIABLE_ELEMENTS,
+  FACT_EXPLAINED_NEVER_PRODUCED,
   FLAG_UNMEASURED,
   copyFacts,
   type PlacementFacts,
@@ -29,6 +32,7 @@ import {
   placementIssues,
   regionContext,
   type ConnectionCheck,
+  type ElementsDescriber,
   type PlanIssue,
   type PlanPlacement,
   type PlanRegionContext,
@@ -143,6 +147,7 @@ class RegionState {
   private cachedAt = -1;
   private rowIssues = new Map<number, RowIssues>();
   private rowIssuesCtx: PlanRegionContext | null = null;
+  private rowIssuesDescribe: ElementsDescriber | null = null;
   private seamsAt = -1;
   private readonly seamIssues: number[] = [];
   private readonly seamRows: number[] = [];
@@ -194,6 +199,7 @@ class RegionState {
     runOf: RunOf,
     rowWrites: Uint32Array,
     connections: ConnectionCheck | null,
+    describe: ElementsDescriber | null,
     unloaded: ReadonlyArray<UnloadedPoint>,
   ): ReadonlyArray<PlanIssue> {
     if (this.cachedAt === this.issueVersion && this.seamsAt === this.seamVersion) {
@@ -202,9 +208,10 @@ class RegionState {
     if (this.cachedAt === this.issueVersion && this.refreshSeams(rows, runOf, connections)) {
       return this.cached;
     }
-    if (this.rowIssuesCtx !== this.ctx) {
+    if (this.rowIssuesCtx !== this.ctx || this.rowIssuesDescribe !== describe) {
       this.rowIssues = new Map();
       this.rowIssuesCtx = this.ctx;
+      this.rowIssuesDescribe = describe;
     }
     const issues = [...this.ctx.footprintIssues];
     unloadedIssuesInRoom(this.ctx.room, unloaded, issues);
@@ -215,13 +222,13 @@ class RegionState {
     const kept = new Map<number, RowIssues>();
     for (let row = this.flagged.first(); row !== NO_ROW; row = this.flagged.after(rows, row)) {
       if (!dependsOnOtherRows(rows, row)) {
-        const entry = this.issuesOfRow(rows, rowWrites, connections, row);
+        const entry = this.issuesOfRow(rows, rowWrites, connections, describe, row);
         kept.set(row, entry);
         for (const rowIssue of entry.issues) issues.push(rowIssue);
         continue;
       }
       const before = issues.length;
-      placementIssues(this.ctx, placementOf(rows, row, runOf(row), connections), issues);
+      placementIssues(this.ctx, placementOf(rows, row, runOf(row), connections, describe), issues);
       if (rows.segment[row] !== TRACK_SEGMENT || (rows.outline[row] ?? null) === null) continue;
       for (let k = before; k < issues.length; k++) {
         if (issues[k]?.rule !== "trackSeam") continue;
@@ -248,7 +255,7 @@ class RegionState {
       const outline = rows.outline[row] ?? null;
       const at = this.seamIssues[k] ?? 0;
       if (outline === null) return false;
-      const placement = placementOf(rows, row, runOf(row), connections);
+      const placement = placementOf(rows, row, runOf(row), connections, null);
       const crossing = laidTrackSeamIssue(this.ctx, placement, outline);
       if (crossing === null) return false;
       issues[at] = crossing;
@@ -263,13 +270,14 @@ class RegionState {
     rows: PlanRows,
     rowWrites: Uint32Array,
     connections: ConnectionCheck | null,
+    describe: ElementsDescriber | null,
     row: number,
   ): RowIssues {
     const written = rowWrites[row] ?? 0;
     const known = this.rowIssues.get(row);
     if (known?.written === written) return known;
     const issues: PlanIssue[] = [];
-    placementIssues(this.ctx, placementOf(rows, row, null, connections), issues);
+    placementIssues(this.ctx, placementOf(rows, row, null, connections, describe), issues);
     return { issues, written };
   }
 }
@@ -295,6 +303,9 @@ function factsOf(rows: PlanRows, row: number): PlacementFacts {
     roadMismatchedCells: facts[at + FACT_ROAD_MISMATCHED] ?? 0,
     unmappedRebrickable: facts[at + FACT_UNMAPPED_REBRICKABLE] ?? 0,
     unmappedBrickLink: facts[at + FACT_UNMAPPED_BRICKLINK] ?? 0,
+    neverProduced: facts[at + FACT_NEVER_PRODUCED] ?? 0,
+    explainedNeverProduced: facts[at + FACT_EXPLAINED_NEVER_PRODUCED] ?? 0,
+    unverifiableElements: facts[at + FACT_UNVERIFIABLE_ELEMENTS] ?? 0,
   };
 }
 
@@ -317,13 +328,15 @@ function placementOf(
   row: number,
   run: ReadonlyArray<TrackOutline> | null,
   connections: ConnectionCheck | null,
+  describe: ElementsDescriber | null,
 ): PlanPlacement {
   const at = row * BOX_STRIDE;
   const key = rows.keyOf(row);
   const carried = rows.carried[row] ?? null;
+  const ref = rows.refOf(row);
   return {
     key,
-    ref: rows.refOf(row),
+    ref,
     label: rows.labelOf(row),
     unsupported: rows.unsupported[row] === NOT_HELD,
     carriedTrackUnsupported: rows.unsupported[row] === CARRIED_TRACK_NOT_HELD,
@@ -338,6 +351,7 @@ function placementOf(
         : (dxLdu, dzLdu) => connections(key, dxLdu, dzLdu),
     anchor: { x: rows.labelA[row] ?? 0, z: rows.labelB[row] ?? 0 },
     facts: factsOf(rows, row),
+    realElements: describe === null ? null : describe(ref),
     box: {
       minX: rows.box[at + BOX_MIN_X] ?? Number.NaN,
       minZ: rows.box[at + BOX_MIN_Z] ?? Number.NaN,
@@ -412,6 +426,7 @@ export class PlanEvaluation {
   private readonly soleRuns = new WeakMap<TrackOutline, ReadonlyArray<TrackOutline>>();
   private rowWrites = new Uint32Array(0);
   private connections: ConnectionCheck | null = null;
+  private describe: ElementsDescriber | null = null;
   private unloaded: ReadonlyArray<UnloadedPoint> = [];
 
   constructor() {
@@ -420,6 +435,12 @@ export class PlanEvaluation {
 
   checkConnectionsWith(connections: ConnectionCheck | null): void {
     this.connections = connections;
+    for (const state of this.regions) state.issueVersion++;
+    this.version++;
+  }
+
+  describeElementsWith(describe: ElementsDescriber | null): void {
+    this.describe = describe;
     for (const state of this.regions) state.issueVersion++;
     this.version++;
   }
@@ -484,6 +505,7 @@ export class PlanEvaluation {
       this.runOf,
       this.rowWrites,
       this.connections,
+      this.describe,
       this.unloaded,
     );
   }

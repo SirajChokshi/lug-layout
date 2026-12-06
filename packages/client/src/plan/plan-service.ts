@@ -1,3 +1,4 @@
+import type { RealSetMatch } from "@brr/schema/bundle";
 import {
   BOX_MAX_X,
   BOX_MAX_Y,
@@ -34,6 +35,7 @@ import {
   withTypeKept,
   WRITE_UPDATE,
   type ConnectionCheck,
+  type ElementsDescriber,
   type EndMark,
   type IsolatedLoop,
   type LduRect,
@@ -111,6 +113,14 @@ export interface PlanView {
 
 export type PlanRowSegment = "model" | "track";
 
+export interface PlanRealSet {
+  readonly key: PlacementKey;
+  readonly label: string;
+  readonly realSet: RealSetMatch;
+}
+
+export type RealSetLookup = (ref: string) => RealSetMatch | null;
+
 export interface PlanPlacementsView {
   first(): number;
   next(row: number): number;
@@ -179,6 +189,7 @@ export interface IPlanService {
   unloadedCount(planId: string): number;
   setUnloaded(points: ReadonlyArray<UnloadedPoint>): void;
   seamTally(planId: string): SeamTally;
+  realSets(planId: string): ReadonlyArray<PlanRealSet>;
   contains(planId: string, row: number): boolean;
   containsBox(planId: string, box: WorldBox): boolean;
   issueVersion(planId: string): number;
@@ -199,6 +210,8 @@ export interface IPlanService {
     train: string,
   ): void;
   checkConnectionsWith(connections: ConnectionCheck | null): void;
+  describeElementsWith(describe: ElementsDescriber | null): void;
+  realSetsWith(lookup: RealSetLookup | null): void;
   createPlan(plan: NewPlan): string;
   updatePlan(planId: string, patch: PlanPatch): void;
   removePlan(planId: string): void;
@@ -256,6 +269,7 @@ const AISLE_NOUN = "Aisle";
 const DRAWN_AISLE_SIDE: AisleSide = "crew";
 const HEX_COLOR_DIGITS_FROM = 1;
 const NO_SEAMS_MET: SeamTally = { joined: 0, butted: 0 };
+const NO_REAL_SETS: ReadonlyArray<PlanRealSet> = [];
 const NO_MARKED_ENDS: MarkedEndCounts = { continues: 0, deadEnds: 0 };
 
 function tableSrgb(top: TableTop, types: ReadonlyArray<TableType>): number | null {
@@ -457,6 +471,12 @@ export class PlanService implements IPlanService {
   private readonly editListeners = new Set<(change: PlanChange) => void>();
   private readonly deliver = (listener: () => void): void => listener();
   private readonly evaluation = new PlanEvaluation();
+  private realSetOf: RealSetLookup | null = null;
+  private realSetsRead: ReadonlyArray<PlanRealSet> = NO_REAL_SETS;
+  private realSetsReadFor: RealSetLookup | null = null;
+  private realSetsReadIn: ReadonlyArray<PlanRegion> = [];
+  private realSetsReadPlan = "";
+  private realSetsReadAt = -1;
   private readonly unreadable = new Map<number, UnreadableBox>();
   private readonly uncheckedIssues = new Map<string, UncheckedIssues>();
   private readonly boxScratch = new Float64Array(BOX_STRIDE);
@@ -580,6 +600,34 @@ export class PlanService implements IPlanService {
   seamTally(planId: string): SeamTally {
     const index = this.indexOf(planId);
     return this.evaluation.unchecked() ? NO_SEAMS_MET : this.evaluation.seamTally(index);
+  }
+
+  realSets(planId: string): ReadonlyArray<PlanRealSet> {
+    const lookup = this.realSetOf;
+    if (lookup === null || this.evaluation.unchecked()) return NO_REAL_SETS;
+    const index = this.indexOf(planId);
+    const at = this.evaluation.issueVersion(index);
+    if (
+      lookup === this.realSetsReadFor &&
+      this.regions === this.realSetsReadIn &&
+      planId === this.realSetsReadPlan &&
+      at === this.realSetsReadAt
+    ) {
+      return this.realSetsRead;
+    }
+    const rows = this.evaluation.rows;
+    const sets: PlanRealSet[] = [];
+    for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
+      if (!this.evaluation.isInside(index, row)) continue;
+      const realSet = lookup(rows.refOf(row));
+      if (realSet !== null) sets.push({ key: rows.keyOf(row), label: rows.labelOf(row), realSet });
+    }
+    this.realSetsRead = sets;
+    this.realSetsReadFor = lookup;
+    this.realSetsReadIn = this.regions;
+    this.realSetsReadPlan = planId;
+    this.realSetsReadAt = at;
+    return sets;
   }
 
   contains(planId: string, row: number): boolean {
@@ -739,6 +787,18 @@ export class PlanService implements IPlanService {
   checkConnectionsWith(connections: ConnectionCheck | null): void {
     this.evaluation.resetChanges();
     this.evaluation.checkConnectionsWith(connections);
+    this.afterChange(false);
+  }
+
+  describeElementsWith(describe: ElementsDescriber | null): void {
+    this.evaluation.resetChanges();
+    this.evaluation.describeElementsWith(describe);
+    this.afterChange(false);
+  }
+
+  realSetsWith(lookup: RealSetLookup | null): void {
+    this.realSetOf = lookup;
+    this.evaluation.resetChanges();
     this.afterChange(false);
   }
 
