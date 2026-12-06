@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
-use crate::connect::{FaceSection, Mate, ShapeError, SnapShape, CAP_ROOT, ROUND};
 use crate::lattice::{downward, AxisPose, LatticeInstance, LatticeReceptor};
+use brick_connect::{FaceSection, Mate, ShapeError, SnapShape, CAP_ROOT, ROUND};
 use brick_math::affine::Vec3;
 use brick_math::identify::sixteenths;
 
@@ -84,7 +84,7 @@ impl ReceptorSeats {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::connect::CAP_FAR;
+    use brick_connect::CAP_FAR;
 
     fn measured(radius: f64, height: f64) -> StudFit {
         StudFit::measured(&StudShape {
