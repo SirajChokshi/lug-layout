@@ -1,4 +1,4 @@
-import type { PlacementPose } from "@brr/domain";
+import { ModelConnectors, type LatticePose, type PlacementPose } from "@brr/domain";
 import {
   PLATE_LDU,
   STUD_LDU,
@@ -10,8 +10,11 @@ import {
   zeta16,
   type Rot90,
 } from "@brr/math";
+import { Container } from "inversify";
 import { describe, expect, it } from "vitest";
+import { mainThreadModules } from "../client.module.ts";
 import { latticeFrame } from "../connect/model-track-ends.ts";
+import { CONNECTION_SOLVER, SNAP_MATING } from "../tokens.ts";
 import {
   QUAD_FLOATS,
   footprintInside,
@@ -26,6 +29,18 @@ import {
 
 function pose(x: number, z: number, rot: Rot90, yPlates = 0): PlacementPose {
   return { refId: 0, colorId: 0, x, z, yPlates, rot };
+}
+
+function poseChecks(): (pose: LatticePose) => number {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const solver = container.get(CONNECTION_SOLVER);
+  const model = ModelConnectors.fromParts(
+    [],
+    { count: 0, partIndex: [], matrices: new Float64Array(0) },
+    container.get(SNAP_MATING),
+  );
+  return (checked) => solver.votes(model, checked);
 }
 
 type Point = readonly [number, number, number];
@@ -129,6 +144,29 @@ describe("a pose relative to another", () => {
         }
       }
     }
+  });
+
+  it("keeps an offset across the whole int32 world exact, turns -0 into 0, and passes a fraction through for the pose checks to refuse", () => {
+    const acrossTheWorld = relativePose(
+      pose(2 ** 31 - 1, -(2 ** 31), 1, 3),
+      pose(-(2 ** 31), 2 ** 31 - 1, 0),
+    );
+    const halfTurnedAbove = relativePose(pose(5, -5, 0), pose(5, 0, 2));
+    const fractional = relativePose(pose(20.5, 0, 0), pose(0, 0, 0));
+    const votesAt = poseChecks();
+
+    expect({
+      acrossTheWorld,
+      negativeZeroX: Object.is(halfTurnedAbove.x, -0),
+      fractionalX: fractional.x,
+      wholePoseVotes: votesAt(halfTurnedAbove),
+    }).toEqual({
+      acrossTheWorld: pose(4_294_967_295, -4_294_967_295, 1, 3),
+      negativeZeroX: false,
+      fractionalX: 20.5,
+      wholePoseVotes: 0,
+    });
+    expect(() => votesAt(fractional)).toThrow(RangeError);
   });
 });
 
