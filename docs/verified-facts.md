@@ -263,7 +263,7 @@ Without a radius the plastic system would have no curve, so no kit and no track 
 
 ## Track brushes
 
-A track brush is the category a builder draws with and filters the library by: a product line such as 9V, in one colour (decided Dec 2, 2026, pending owner review). Brushes are a tool and library filter only. No join, snap, support or collision rule reads one, so an adapter or an imported file joins across brushes exactly as before, wherever the ends meet exactly.
+A track brush is the category a builder draws with and filters the library by: a product line such as 9V, in one colour (decided Dec 2, 2026, pending owner review). The track tool draws with the brush picked in its Track system panel. The library's Track section lists no track until a brush is picked, then only that brush's tools, pieces and blueprints; a search spans every brush and names each result's brush. The pick is one choice, remembered per user, and only picking a brush or its track tool changes it. A piece or blueprint of another brush, picked from a search, is held and laid as it is, its brush named while it's held, and the track tool and its extensions keep drawing with the picked brush. Brushes are a tool and library filter only. No join, snap, support or collision rule reads one, so an adapter or an imported file joins across brushes exactly as before, wherever the ends meet exactly.
 
 **Written by hand** in `palette.json` `trackBrushes`, in the order the library lists them: each brush's name, the Rebrickable theme whose sets define it, and optional search aliases.
 
@@ -283,7 +283,7 @@ RC, Power Functions and Powered Up trains all run on the same plastic pieces, so
 
 The bundle ships them as the manifest's `trackBrushes`. `cli.ts bundle` fails when a catalog system is in no brush, a brush names a system the catalog doesn't have or another brush claims, or a brush's piece is made in none of its colours, so a catalog change can't leave a piece out of every brush.
 
-`trackBrushes` is optional, so a manifest published before brushes still loads (a preview, or production while `publish` and `pointer` catch up, *Skew* in `docs/part-bundle.md`). With no brushes the track tool works as it did before them (decided Dec 3, 2026, pending owner review): there's no Track system panel, there's one track tool for each system with a straight and a curve, named from the words its straight's and curve's titles share less the leading words every such system's titles share ("9V", "6 Studs Wide"), and each piece is listed under its own system's tool, or under none when its system has no tool.
+`trackBrushes` is optional, so a manifest published before brushes still loads (a preview, or production while `publish` and `pointer` catch up, *Skew* in `docs/part-bundle.md`). With no brushes the track tool works as it did before them (decided Dec 3, 2026, pending owner review): there's no Track system panel, there's one track tool for each system with a straight and a curve, named from the words its straight's and curve's titles share less the leading words every such system's titles share ("9V", "6 Studs Wide"), and each piece is listed under its own system's tool, or under none when its system has no tool. The library's Track section asks for no brush first and lists every system's tools, pieces and blueprints.
 
 **At the pin (S13, 2026-11-14):**
 

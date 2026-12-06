@@ -179,6 +179,7 @@ import {
   ENGINE_MODULE_SOURCES,
   EDITOR_CAMERA,
   HOTBAR,
+  INPUT_CONTROLLER,
   MODEL_IMPORTER,
   NOTICES,
   PLACEABLE_CATALOG,
@@ -191,6 +192,7 @@ import {
   RAIL_YARD,
   RUNNING_GEAR,
   RUNNING_GEAR_OVERRIDES,
+  SHOWCASE,
   SIM_CLIENT,
   SMART_TRACK_STORE,
   SNAP_SHAPES,
@@ -204,6 +206,8 @@ import {
   WORLD_SESSION,
 } from "../tokens.ts";
 import type { GroundView, ITableGround } from "../ground/table-ground.ts";
+import { LAYOUT_FOCUS, type KeyFocus } from "../input/key-focus.ts";
+import type { IInputController, InputShell, PointerInput } from "../input/input-controller.ts";
 import type { IStarterFiles } from "../starters/starter-files.ts";
 import type { IStarterWorlds } from "../starters/starter-worlds.ts";
 import { MemoryOverrideStore } from "../running-gear/memory-override-store.test-support.ts";
@@ -226,6 +230,7 @@ import { chainedPoses, instancesAt } from "../connect/track-instances.test-suppo
 import { BOX_FLOATS } from "./local-box.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { EditorSnapshot, IEditor } from "./editor.ts";
+import { ANY_SELECTION, type SelectionFilter } from "./selection-filter.ts";
 import { TRACK_PIECE_PREFIX, blueprintId, trackToolId } from "./track-edit-session.ts";
 import type { ITrackBrushStore } from "./track-brush-store.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
@@ -623,7 +628,10 @@ class HeadlessBackend implements ISceneBackend {
   setIssueBoxes(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
-  projectToNdc(): void {}
+  projectToNdc(x: number, _y: number, z: number, out: Float64Array, offset: number): void {
+    out[offset] = (x - this.aimX) / this.viewHalfWidthLdu;
+    out[offset + 1] = (this.aimZ + this.aimSlope * RAY_HEIGHT_LDU - z) / NDC_SPAN_LDU;
+  }
   private aimX = 0;
   private aimZ = 0;
   private aimSlope = 0;
@@ -3308,7 +3316,7 @@ describe("groups", () => {
     }).toEqual({ poses: redone, groups, clicked: { selected: twoCottages, ...group1 } });
   }, 240_000);
 
-  it("groups laid track with a user's own baseplate, refuses a click on any member while one is on a locked or hidden layer, naming the group, leaves the group out of a box selection, and deleting the group then undoing gives every member its group back", async () => {
+  it("groups laid track with a user's own baseplate, refuses a click on any member while one is on a locked or hidden layer, naming the group, leaves the group out of a box selection and out of Select everything, and deleting the group then undoing gives every member its group back", async () => {
     const { editor, backend, container } = await startImportingEditor();
     const layers = container.get(LAYER_SERVICE);
     const created = layers.create("Scenery", "parts");
@@ -3338,6 +3346,8 @@ describe("groups", () => {
     const lockedClick = groupedSelection(editor);
     boxSelect(editor, backend, [-800, -400], [800, 1800]);
     const lockedBox = groupedSelection(editor);
+    editor.selectAll();
+    const lockedAll = groupedSelection(editor);
     layers.setLocked(scenery, false);
     layers.setVisible(scenery, false);
     selectAt(editor, backend, 0, 0);
@@ -3367,6 +3377,7 @@ describe("groups", () => {
         refusal: null,
       },
     });
+    expect(lockedAll).toEqual(lockedBox);
     expect({ lockedClick, lockedBox, hiddenClick }).toEqual({
       lockedClick: {
         selected: [],
@@ -3392,6 +3403,281 @@ describe("groups", () => {
       deleted: { poses: [], track: laid.slice(1) },
       restored: { poses: [`${baseplate} 0,1280 in 0`], track: groupedTrack },
       reselected: together,
+    });
+  }, 240_000);
+
+  it("places a user's own model and selects it from the keyboard alone: the arrows walk a cursor over the lattice that the ghost follows, Enter places at the cursor and selects what stands there, ] and [ step through placements, and Esc hides the cursor before it drops the part", async () => {
+    const { editor, backend, container, frame } = await startImportingEditor();
+    const input = container.get(INPUT_CONTROLLER);
+    const baseplate = await importUserFile(
+      editor,
+      "my-baseplate.ldr",
+      userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+    );
+    await placer(editor, backend)(baseplate, 0, 0);
+    const brick = await importUserFile(
+      editor,
+      "my-brick.ldr",
+      usersBricks("my-brick.ldr", ["1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+    );
+    await chosen(editor, brick);
+    const press = (key: string, shiftKey = false) =>
+      input.keyDown({
+        key,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey,
+        altKey: false,
+        repeat: false,
+        composing: false,
+        timeStampMs: 0,
+        focus: LAYOUT_FOCUS,
+      });
+    const cursor = () => editor.snapshot().keyboardCursor;
+    const walkTo = (x: number, z: number) => {
+      for (let guard = 0; guard < 100; guard++) {
+        const at = cursor();
+        if (!at || (at.x === x && at.z === z)) return;
+        if (at.x !== x) press(at.x < x ? "ArrowRight" : "ArrowLeft");
+        else press(at.z < z ? "ArrowDown" : "ArrowUp");
+      }
+    };
+
+    const firstPress = press("ArrowRight");
+    const shown = cursor();
+    if (!shown) throw new Error("the first arrow showed no cursor");
+    press("ArrowRight");
+    press("ArrowRight");
+    press("ArrowDown", true);
+    const moved = cursor();
+    const hover = await settledHover(editor, frame);
+    const enter = press("Enter");
+    await queueSettled(editor);
+    const placedBrick = editor
+      .dump()
+      .placements.refId.map((ref, i) => ({ ref, i }))
+      .filter(({ ref }) => editor.dump().refs[ref] === brick)
+      .map(({ i }) => [editor.dump().placements.x[i], editor.dump().placements.z[i]]);
+    press("Escape");
+    const afterFirstEscape = { cursor: cursor(), mode: editor.snapshot().mode };
+    press("Escape");
+    const afterSecondEscape = { cursor: cursor(), mode: editor.snapshot().mode };
+    press("ArrowUp");
+    walkTo(moved?.x ?? 0, moved?.z ?? 0);
+    press("Enter");
+    const selected = editor.snapshot().selection?.primary.item ?? null;
+    press("]");
+    const next = editor.snapshot().selection?.primary.item ?? null;
+    press("[");
+    const back = editor.snapshot().selection?.primary.item ?? null;
+
+    expect({
+      firstPress,
+      moved,
+      ghost: hover && [hover.x, hover.z],
+      enter,
+      placedBrick,
+      afterFirstEscape,
+      afterSecondEscape,
+      selected,
+      next,
+      back,
+    }).toEqual({
+      firstPress: "editor",
+      moved: { x: shown.x + 2 * STUD, z: shown.z + 8 * STUD },
+      ghost: [shown.x + 2 * STUD, shown.z + 8 * STUD],
+      enter: "editor",
+      placedBrick: [[shown.x + 2 * STUD, shown.z + 8 * STUD]],
+      afterFirstEscape: { cursor: null, mode: "place" },
+      afterSecondEscape: { cursor: null, mode: "select" },
+      selected: brick,
+      next: baseplate,
+      back: brick,
+    });
+  }, 240_000);
+
+  it("picks only track, only models or one layer in a box, in Select everything and on a click, takes everything past a dragged line, and a leftward box takes what it touches where a rightward one needs it fully inside", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const layers = container.get(LAYER_SERVICE);
+    const created = layers.create("Scenery", "parts");
+    if (!created.ok) throw new Error("the layer wasn't created");
+    const scenery = created.value;
+    const baseplate = await importUserFile(
+      editor,
+      "my-baseplate.ldr",
+      userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+    );
+    const onBaseplate: Ground = [0, 1280];
+    await placer(editor, backend)(baseplate, ...onBaseplate);
+    expect(layers.setActiveLayer(BASE_LAYER_ID)).toEqual([]);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-24 * STUD, 0], [24 * STUD, 0]);
+    const picked = (): ReadonlyArray<string> =>
+      (editor.snapshot().selection?.members ?? [])
+        .map((member) =>
+          member.kind === "track" ? `${member.item} ${member.centreX}` : member.item,
+        )
+        .toSorted();
+    const boxed = (from: Ground, to: Ground, filter: Partial<SelectionFilter> = {}) => {
+      editor.setSelectionFilter({ ...ANY_SELECTION, ...filter });
+      const { inside } = boxSelect(editor, backend, from, to);
+      return { rule: inside?.kind === "box" ? inside.rule : null, picked: picked() };
+    };
+    const filtered = (filter: Partial<SelectionFilter>) =>
+      boxed([-800, -400], [800, 1800], filter).picked;
+    const clicked = (filter: Partial<SelectionFilter>, at: Ground) => {
+      editor.setSelectionFilter({ ...ANY_SELECTION, ...filter });
+      return selectAt(editor, backend, ...at)?.item ?? null;
+    };
+    const everything = filtered({});
+    const track = everything.filter((member) => member !== baseplate);
+    const eastOf100 = track.filter((member) => Number(member.split(" ").at(-1)) > 100);
+    editor.setSelectionFilter({ ...ANY_SELECTION, kinds: "track" });
+    editor.selectAll();
+    const allTrack = picked();
+
+    expect({
+      laid: track.length > 1 && eastOf100.length > 0 && eastOf100.length < track.length,
+      trackOnly: filtered({ kinds: "track" }),
+      modelsOnly: filtered({ kinds: "models" }),
+      onScenery: filtered({ layer: scenery }),
+      onBase: filtered({ layer: BASE_LAYER_ID }),
+      allTrack,
+      trackClickOnBaseplate: clicked({ kinds: "track" }, onBaseplate),
+      modelsClickOnTrack: clicked({ kinds: "models" }, [0, 0]),
+      clickOnBaseplate: clicked({}, onBaseplate),
+      pastLineSouth: boxed([0, 600], [0, 900], { shape: "side" }),
+      pastLineNorth: boxed([0, 600], [0, 300], { shape: "side" }),
+      pastLineEast: boxed([100, 600], [400, 600], { shape: "side", kinds: "track" }),
+      tooShort: boxed([0, 600], [0, 610], { shape: "side" }),
+      rightwardPart: boxed([-100, 1100], [100, 1500]),
+      leftwardPart: boxed([100, 1100], [-100, 1500]),
+    }).toEqual({
+      laid: true,
+      trackOnly: track,
+      modelsOnly: [baseplate],
+      onScenery: [baseplate],
+      onBase: track,
+      allTrack: track,
+      trackClickOnBaseplate: null,
+      modelsClickOnTrack: null,
+      clickOnBaseplate: baseplate,
+      pastLineSouth: { rule: "side", picked: [baseplate] },
+      pastLineNorth: { rule: "side", picked: track },
+      pastLineEast: { rule: "side", picked: eastOf100 },
+      tooShort: { rule: "side", picked: [] },
+      rightwardPart: { rule: "inside", picked: [] },
+      leftwardPart: { rule: "touching", picked: [baseplate] },
+    });
+  }, 240_000);
+
+  it("drops a layer filter once its layer is gone, so Ctrl+A selects everything again: after Undo takes the layer back, and after opening another world, even one with a layer of the same id", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const layers = container.get(LAYER_SERVICE);
+    const input = container.get(INPUT_CONTROLLER);
+    const baseplate = await importUserFile(
+      editor,
+      "my-baseplate.ldr",
+      userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+    );
+    await placer(editor, backend)(baseplate, 0, 1280);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-24 * STUD, 0], [24 * STUD, 0]);
+    editor.chooseItem(null);
+    const picked = (): ReadonlyArray<string> =>
+      (editor.snapshot().selection?.members ?? [])
+        .map((member) =>
+          member.kind === "track" ? `${member.item} ${member.centreX}` : member.item,
+        )
+        .toSorted();
+    const selectAll = (): ReadonlyArray<string> => {
+      input.keyDown({
+        key: "a",
+        ctrlKey: true,
+        metaKey: false,
+        shiftKey: false,
+        altKey: false,
+        repeat: false,
+        composing: false,
+        timeStampMs: 0,
+        focus: LAYOUT_FOCUS,
+      });
+      return picked();
+    };
+    const filterLayer = () => editor.snapshot().selectionFilter.layer;
+    const everything = selectAll();
+    const created = layers.create("Scenery", "parts");
+    if (!created.ok) throw new Error("the layer wasn't created");
+    const scenery = created.value;
+    editor.setSelectionFilter({ ...ANY_SELECTION, layer: scenery });
+    const onEmptyLayer = { layer: filterLayer(), picked: selectAll() };
+    editor.undo(0);
+    const afterUndo = { layer: filterLayer(), picked: selectAll() };
+
+    editor.redo(0);
+    await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("saved"));
+    const first = editor.snapshot().world?.id;
+    if (!first) throw new Error("no current world");
+    editor.setSelectionFilter({ ...ANY_SELECTION, layer: scenery });
+    expect(await editor.newWorld("Second")).toBe(true);
+    const inSecond = filterLayer();
+    const trees = layers.create("Trees", "parts");
+    if (!trees.ok) throw new Error("the second world's layer wasn't created");
+    editor.setSelectionFilter({ ...ANY_SELECTION, layer: trees.value });
+    expect(await editor.openWorld(first)).toBe(true);
+    const reopened = {
+      sameId: trees.value === scenery,
+      sceneryBack: layers.table().layer(scenery)?.name ?? null,
+      layer: filterLayer(),
+      picked: selectAll(),
+    };
+
+    expect(everything.length).toBeGreaterThan(1);
+    expect({ onEmptyLayer, afterUndo, inSecond, reopened }).toEqual({
+      onEmptyLayer: { layer: scenery, picked: [] },
+      afterUndo: { layer: null, picked: everything },
+      inSecond: null,
+      reopened: { sameId: true, sceneryBack: "Scenery", layer: null, picked: everything },
+    });
+  }, 240_000);
+
+  it("draws a layer's models and track only while the layer is shown: hiding it, Undo, Redo and showing it again each draw the layout as it was before that layer's parts were placed, or with them", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const layers = container.get(LAYER_SERVICE);
+    const baseplate = await importUserFile(
+      editor,
+      "my-baseplate.ldr",
+      userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+    );
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-24 * STUD, 0], [24 * STUD, 0]);
+    editor.chooseItem(null);
+    const withoutScenery = drawnChunks(backend);
+
+    const created = layers.create("Scenery", "parts");
+    if (!created.ok) throw new Error("the layer wasn't created");
+    const scenery = created.value;
+    await placer(editor, backend)(baseplate, 0, 1280);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-24 * STUD, -1280], [24 * STUD, -1280]);
+    editor.chooseItem(null);
+    const withScenery = drawnChunks(backend);
+
+    expect(layers.setVisible(scenery, false)).toEqual([]);
+    const hidden = drawnChunks(backend);
+    editor.undo(0);
+    const shownByUndo = drawnChunks(backend);
+    editor.redo(0);
+    const hiddenByRedo = drawnChunks(backend);
+    expect(layers.setVisible(scenery, true)).toEqual([]);
+    const shown = drawnChunks(backend);
+
+    expect(withScenery).not.toBe(withoutScenery);
+    expect({ hidden, shownByUndo, hiddenByRedo, shown }).toEqual({
+      hidden: withoutScenery,
+      shownByUndo: withScenery,
+      hiddenByRedo: withoutScenery,
+      shown: withScenery,
     });
   }, 240_000);
 
@@ -14425,7 +14711,7 @@ describe("selection groups", () => {
     }).toEqual({
       boxed: {
         kind: "box",
-        inside: { kind: "box", models: 2, pieces: 0, trains: 0 },
+        inside: { kind: "box", rule: "inside", models: 2, pieces: 0, trains: 0 },
         selected: [PLAIN_MODULE, SET].toSorted(),
         outlined: 2,
       },
@@ -14808,7 +15094,7 @@ describe("selection groups with laid track", () => {
     expect({ partial, pulledOff, rejoined }).toEqual({
       partial: {
         kind: "box",
-        inside: { kind: "box", models: 1, pieces: 1, trains: 0 },
+        inside: { kind: "box", rule: "inside", models: 1, pieces: 1, trains: 0 },
         selected: [HELD_BRICK, STRAIGHT_PIECE].toSorted(),
         outlined: 2,
       },
@@ -24912,6 +25198,65 @@ it("seats a user's own minifig torso with arms and hands on the user's own hips 
   }).toEqual({ refusal: null, accepted: true, yPlates: HIPS_TOP_PLATES, joints: HIP_PEGS });
 }, 180_000);
 
+function tablePointer(clientX: number): PointerInput {
+  return {
+    pointerId: 1,
+    touch: false,
+    button: 0,
+    clientX,
+    clientY: 0,
+    ndcX: 0,
+    ndcY: 0,
+    shiftKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    timeStampMs: 0,
+    view: { left: 0, top: 0, right: 1, bottom: 1 },
+  };
+}
+
+it("takes a table press through the input controller: over a drawn table's edge it publishes a resize cursor, inside it a move cursor, none once the tool is put down, and a drag from the edge resizes the table", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const input = container.get(INPUT_CONTROLLER);
+  const plans = container.get(PLAN_SERVICE);
+  const tables = () =>
+    (plans.plans().find((plan) => plan.id === plans.activePlanId())?.footprint.tables ?? []).map(
+      ({ rect }) => rect,
+    );
+  const hover = (at: Ground): void => {
+    backend.aim(...at);
+    input.pointerMove(tablePointer(0));
+  };
+  const drag = (from: Ground, to: Ground): void => {
+    hover(from);
+    input.pointerDown(tablePointer(0));
+    backend.aim(...to);
+    input.pointerMove(tablePointer(40));
+    input.pointerUp(tablePointer(40), false);
+  };
+  const leftEdge: Ground = [1285, 1700];
+  const inside: Ground = [1700, 1700];
+  editor.setTableTool(true);
+  drag([1290, 1300], [2250, 2090]);
+  const drawn = tables();
+  hover(leftEdge);
+  const overEdge = input.snapshot().tableCursor;
+  hover(inside);
+  const overInside = input.snapshot().tableCursor;
+  drag(leftEdge, inside);
+  const resized = tables();
+  editor.setTableTool(false);
+
+  expect(drawn).toHaveLength(1);
+  expect({
+    overEdge,
+    overInside,
+    putDown: input.snapshot().tableCursor,
+    narrowed: (resized[0]?.width ?? Number.POSITIVE_INFINITY) < (drawn[0]?.width ?? 0),
+  }).toEqual({ overEdge: "ew-resize", overInside: "move", putDown: null, narrowed: true });
+}, 240_000);
+
 async function copiesOverTheOrigin(
   editor: IEditor,
   backend: AimedBackend,
@@ -24990,3 +25335,191 @@ it("counts a user's model's placed copies through place, delete, undo, redo, ope
     checkedOne: false,
   });
 }, 240_000);
+
+const SHOWCASE_CLICKED_BUTTON: KeyFocus = {
+  kind: "control",
+  role: "button",
+  origin: "pointer",
+  inDialog: false,
+};
+function pressKey(input: IInputController, key: string, focus: KeyFocus = LAYOUT_FOCUS): void {
+  input.keyDown({
+    key,
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: false,
+    altKey: false,
+    repeat: false,
+    composing: false,
+    timeStampMs: 0,
+    focus,
+  });
+}
+
+async function selectedUserBaseplate() {
+  const { editor, backend, container } = await startImportingEditor();
+  const baseplate = await importUserFile(
+    editor,
+    "my-baseplate.ldr",
+    userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+  );
+  await placer(editor, backend)(baseplate, 0, 1280);
+  editor.chooseItem(null);
+  editor.selectAll();
+  const selected = (): ReadonlyArray<string> =>
+    (editor.snapshot().selection?.members ?? []).map((member) => member.item);
+  const placements = (): number => editor.snapshot().placements;
+  expect(selected()).toEqual([baseplate]);
+  return {
+    editor,
+    input: container.get(INPUT_CONTROLLER),
+    showcase: container.get(SHOWCASE),
+    selected,
+    placements,
+  };
+}
+
+describe("the showcase view, through the input controller", () => {
+  it("H turns the showcase view on, putting down a held tool, and H again turns it off", async () => {
+    const { editor, input, showcase } = await selectedUserBaseplate();
+    editor.chooseItem(TRACK_ITEM_ID);
+
+    pressKey(input, "h");
+    const on = { on: showcase.snapshot().on, mode: editor.snapshot().mode };
+    pressKey(input, "h");
+
+    expect({ on, off: showcase.snapshot().on }).toEqual({
+      on: { on: true, mode: "select" },
+      off: false,
+    });
+  }, 240_000);
+
+  it("Esc leaves the showcase view and keeps the selection", async () => {
+    const { input, showcase, selected } = await selectedUserBaseplate();
+    const before = selected();
+
+    pressKey(input, "h");
+    pressKey(input, "Escape");
+
+    expect({ on: showcase.snapshot().on, selected: selected() }).toEqual({
+      on: false,
+      selected: before,
+    });
+  }, 240_000);
+
+  it("Delete in the showcase view deletes nothing", async () => {
+    const { input, showcase, selected, placements } = await selectedUserBaseplate();
+    const before = { selected: selected(), placements: placements() };
+
+    pressKey(input, "h");
+    pressKey(input, "Delete");
+
+    expect({ on: showcase.snapshot().on, selected: selected(), placements: placements() }).toEqual({
+      on: true,
+      ...before,
+    });
+  }, 240_000);
+
+  it("T in the showcase view doesn't pick up Draw track", async () => {
+    const { editor, input, showcase } = await selectedUserBaseplate();
+
+    pressKey(input, "h");
+    pressKey(input, "t");
+
+    expect({ on: showcase.snapshot().on, mode: editor.snapshot().mode }).toEqual({
+      on: true,
+      mode: "select",
+    });
+  }, 240_000);
+
+  it("refuses a table press in the showcase view: B doesn't pick up the table tool and, even with the tool up, a drawn table's edge shows no resize cursor and a drag from it resizes nothing", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const input = container.get(INPUT_CONTROLLER);
+    const plans = container.get(PLAN_SERVICE);
+    const tables = () =>
+      (plans.plans().find((plan) => plan.id === plans.activePlanId())?.footprint.tables ?? []).map(
+        ({ rect }) => rect,
+      );
+    const hover = (at: Ground): void => {
+      backend.aim(...at);
+      input.pointerMove(tablePointer(0));
+    };
+    const drag = (from: Ground, to: Ground): void => {
+      hover(from);
+      input.pointerDown(tablePointer(0));
+      backend.aim(...to);
+      input.pointerMove(tablePointer(40));
+      input.pointerUp(tablePointer(40), false);
+    };
+    const leftEdge: Ground = [1285, 1700];
+    editor.setTableTool(true);
+    drag([1290, 1300], [2250, 2090]);
+    const drawn = tables();
+
+    pressKey(input, "h");
+    pressKey(input, "b");
+    const mode = editor.snapshot().mode;
+    editor.setTableTool(true);
+    hover(leftEdge);
+    const cursor = input.snapshot().tableCursor;
+    drag(leftEdge, [1700, 1700]);
+
+    expect(drawn).toHaveLength(1);
+    expect({ mode, cursor, tables: tables() }).toEqual({
+      mode: "select",
+      cursor: null,
+      tables: drawn,
+    });
+  }, 240_000);
+
+  it("Space in the showcase view stops a running train, even with the bar's Save picture button focused by a click, and saves no second picture", async () => {
+    const sim = new InThreadSim();
+    const { editor, backend, container, catalog } = await startEditor(
+      [LOCOMOTIVE.slice(4)],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+        bound.rebind(SIM_CLIENT).toConstantValue(sim);
+      },
+    );
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-64 * STUD, 0], [64 * STUD, 0]);
+    editor.chooseItem(null);
+    await loadCatalogItem(catalog, LOCOMOTIVE);
+    await settledPlacer(editor, backend)(LOCOMOTIVE, 0, 0);
+    editor.chooseItem(null);
+    const play = container.get(TRAIN_PLAY);
+    const showcase = container.get(SHOWCASE);
+    const input = container.get(INPUT_CONTROLLER);
+    let pictures = 0;
+    const shell: InputShell = {
+      runShellCommand: () => {},
+      savePicture: () => {
+        pictures += 1;
+      },
+      overlayOpen: () => false,
+      closeOverlay: () => {},
+    };
+    input.setShell(shell);
+    await play.start();
+    play.drive(TRAIN_SPEED_LDU_PER_S);
+    sim.advance(THROUGH_TUNNEL_TICKS);
+    play.chooseDriven(0);
+    const moving = play.snapshot().speedLduPerS;
+
+    pressKey(input, "h");
+    input.run("save-picture", 0);
+    pressKey(input, " ", SHOWCASE_CLICKED_BUTTON);
+
+    expect(moving).toBeGreaterThan(0);
+    expect({
+      on: showcase.snapshot().on,
+      target: play.snapshot().targetLduPerS,
+      pictures,
+    }).toEqual({ on: true, target: 0, pictures: 1 });
+    play.stop();
+  }, 240_000);
+});
