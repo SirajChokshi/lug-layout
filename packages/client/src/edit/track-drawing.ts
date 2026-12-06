@@ -745,6 +745,12 @@ interface DragRun extends PreviewRun {
   readonly replaces: Replacements;
 }
 
+export interface TrackPreviewSupport {
+  readonly unsupported: number;
+  readonly block: TrackBlockView | null;
+  readonly piers: number;
+}
+
 export interface LowClearance {
   readonly piece: number;
   readonly needPlates: number;
@@ -1335,6 +1341,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private dragRunRise = DEFAULT_RAMP_PLATES;
   private dragRunBands = -1;
   private lastDragRun: DragRun | null = null;
+  private previewFor: PreviewRun | ExtensionRun | null = null;
+  private previewAt = -1;
+  private previewSupportView: TrackPreviewSupport | null = null;
   private labelCache: ReadonlyArray<LabelView> | null = null;
   private crossingCache: ReadonlyArray<OverUnderCrossing> | null = null;
   private spanBottom = new Float64Array(0);
@@ -3819,6 +3828,124 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const whole = run.moves.length === route.moves.length;
     const goal = withheld === null && whole ? route.goal : null;
     return { change, goal, end, refusal: null, blocked, withheld, noFit };
+  }
+
+  previewSupport(): TrackPreviewSupport | null {
+    const support = this.support;
+    const run = this.drag ? this.dragRun() : this.extension.chosen();
+    if (!support || !run) return null;
+    const at = this.bands.version * 1_000_003 + this.version;
+    if (run === this.previewFor && at === this.previewAt) return this.previewSupportView;
+    this.previewFor = run;
+    this.previewAt = at;
+    this.previewSupportView = this.judgedPreview(support, this.previewRunChange(run));
+    return this.previewSupportView;
+  }
+
+  private previewRunChange(run: PreviewRun | ExtensionRun): TrackChange {
+    if ("choice" in run) {
+      const { heights } = this.extensionHeights(run);
+      return this.runChange(run.start, run.choice.moves, heights).change;
+    }
+    return this.runChange(run.start, run.moves, run.heights).change;
+  }
+
+  private judgedPreview(support: TrackSupport, change: TrackChange): TrackPreviewSupport | null {
+    let unsupported = 0;
+    let block: TrackBlockView | null = null;
+    let piers = 0;
+    const heldOnTable: TrackPieceAt[] = [];
+    for (const at of change.lay) {
+      if (at.rise !== 0) continue;
+      if (at.yPlates === GROUND_PLATES) {
+        const entry = {
+          piece: at.piece,
+          pose: at.pose,
+          yPlates: 0,
+          rise: 0,
+          frame: WORLD_TRACK_FRAME,
+        };
+        const verdict = this.judgeLevel(
+          entry,
+          support,
+          this.bands.laying(GROUND_PLATES, GROUND_PLATES),
+        );
+        if (verdict.held) {
+          heldOnTable.push(at);
+          continue;
+        }
+        unsupported++;
+        block ??= verdict.block;
+        continue;
+      }
+      const raised = {
+        index: at.index,
+        catalogIndex: at.piece,
+        placement: at.pose,
+        yPlates: at.yPlates,
+      };
+      if (!this.seated(raised)) piers++;
+    }
+    for (const at of change.lay) {
+      if (at.rise !== 0 && !this.previewRampRestsOnTable(support, at, heldOnTable)) unsupported++;
+    }
+    piers += this.rampEndsAbove(change).filter((rest) => !this.rampEndSeated(rest)).length;
+    return unsupported === 0 && piers === 0 ? null : { unsupported, block, piers };
+  }
+
+  private previewRampRestsOnTable(
+    support: TrackSupport,
+    at: TrackPieceAt,
+    heldOnTable: ReadonlyArray<TrackPieceAt>,
+  ): boolean {
+    const piece = this.pieces[at.piece];
+    if (!piece) return false;
+    const band = this.bands.laying(GROUND_PLATES, GROUND_PLATES);
+    if (band.pending) return true;
+    const ends = piece.connectors.length;
+    for (let c = 0; c < ends; c++) {
+      const plates = c === RAMP_HIGH_END ? at.yPlates + at.rise : at.yPlates;
+      if (plates !== GROUND_PLATES) continue;
+      const pose = this.connectorPose(at.piece, at.pose, c);
+      if (this.joinsHeldOnTable(support, pose, heldOnTable)) continue;
+      const studs = zeta16ToStuds(pose.position);
+      const end = { xLdu: studs.x * STUD_LDU, zLdu: studs.z * STUD_LDU, heading: pose.heading };
+      const rests = support.endRests(
+        at.piece,
+        piece.partFrame,
+        at.pose,
+        WORLD_TRACK_FRAME,
+        end,
+        band.seats,
+        band.field.support.studlessTops,
+        true,
+        band.field.flatTops,
+      );
+      if (!rests) return false;
+    }
+    return true;
+  }
+
+  private joinsHeldOnTable(
+    support: TrackSupport,
+    end: Pose16,
+    heldOnTable: ReadonlyArray<TrackPieceAt>,
+  ): boolean {
+    for (const level of heldOnTable) {
+      const ends = this.pieces[level.piece]?.connectors.length ?? 0;
+      for (let c = 0; c < ends; c++) {
+        if (posesJoin16(this.connectorPose(level.piece, level.pose, c), end)) return true;
+      }
+    }
+    for (let index = 0; index < this.ends.length; index++) {
+      const open = this.ends[index];
+      const owner = this.endOwners[index];
+      if (!open || owner === undefined || this.endPlates[index] !== GROUND_PLATES) continue;
+      if (!posesJoin16(open, end) || this.combined.rise(owner) !== 0) continue;
+      const band = this.bands.laying(GROUND_PLATES, GROUND_PLATES);
+      if (this.levelVerdicts.of(this.placements.at(owner), support, band).held) return true;
+    }
+    return false;
   }
 
   extensionPlan(): ExtensionPlan | null {
