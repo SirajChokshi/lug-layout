@@ -287,7 +287,8 @@ footer {
   margin: 0 0 0 auto;
 }
 
-.status-legal a {
+.status-legal a,
+.startup-legal a {
   display: inline-flex;
   align-items: center;
   min-block-size: var(--control-min-size);
