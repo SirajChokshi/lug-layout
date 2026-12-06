@@ -166,7 +166,17 @@ export class TrackEndFinder implements PartNamingFinder {
   remove(model: ModelConnectors, pose: LatticePose, owner: number): void {
     checkPose(pose);
     if (!onNetworkLattice(pose) || membersOf(model) === 0) return;
-    if (this.network.removeOwner(owner) !== membersOf(model)) {
+    this.unlist(model, owner, this.network.removeOwner(owner));
+  }
+
+  withdraw(model: ModelConnectors, pose: LatticePose, owner: number): void {
+    checkPose(pose);
+    if (!onNetworkLattice(pose) || membersOf(model) === 0) return;
+    this.unlist(model, owner, this.network.withdrawOwner(owner));
+  }
+
+  private unlist(model: ModelConnectors, owner: number, removed: number): void {
+    if (removed !== membersOf(model)) {
       throw new RangeError(`placement ${owner} has no placed track ends to remove`);
     }
     const mine = this.byModel.get(model);
@@ -186,6 +196,10 @@ export class TrackEndFinder implements PartNamingFinder {
   }
 
   placedChanged(): void {}
+
+  reach(): number {
+    return 0;
+  }
 
   pinModels(): void {}
 

@@ -132,7 +132,7 @@ it(
       const placing = placedYards[reinserts % placedYards.length];
       reinserts++;
       if (!placing) return;
-      finder.remove(placing.model, placing.pose, placing.owner);
+      finder.withdraw(placing.model, placing.pose, placing.owner);
       finder.insert(placing.model, placing.pose, placing.owner);
     };
     collectSetupGarbage();

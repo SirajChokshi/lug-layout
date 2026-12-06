@@ -236,6 +236,7 @@ export type PlacementBake = Omit<ModelBake, "studCover" | "glyph" | "glyphIssue"
 
 export interface PlacedImport extends Omit<ImportResult, "bake" | "report" | "studio" | "track"> {
   readonly sections: ReadonlyArray<LdrawHeader>;
+  readonly fileInstanceCount: number;
   readonly refusedConnectorRecords: ReadonlyArray<RefusedConnectorRecord>;
   readonly bake: PlacementBake;
 }
@@ -636,6 +637,7 @@ export class ModelImportEngine {
       onPlaced({
         ...shape,
         sections: report.sections,
+        fileInstanceCount: report.instanceCount,
         connectors: loadedConnectors(loads),
         refusedConnectorRecords: refusedRecords(shape.partIds, loads),
         bake: placementBake(placement),

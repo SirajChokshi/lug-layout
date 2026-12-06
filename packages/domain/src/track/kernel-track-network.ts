@@ -133,13 +133,13 @@ function encodedMember(member: NetworkMember): EncodedMember {
 }
 
 export class KernelTrackNetwork implements TrackNetworkIndex {
-  private readonly encodingSlots = new IntKeyMap(MEMBER_KEY_INTS);
-  private readonly encodingKey = new Int32Array(MEMBER_KEY_INTS);
+  private readonly slots = new IntKeyMap(MEMBER_KEY_INTS);
+  private readonly slotKey = new Int32Array(MEMBER_KEY_INTS);
+  private readonly slotOwners: number[] = [];
+  private readonly slotPieces: number[] = [];
+  private readonly registered: Array<NetworkMember | null> = [];
   private readonly encodings: Array<EncodedMember | null> = [];
   private readonly heldWords = new WeakMap<ReadonlyArray<NetworkHeldEnd>, Uint32Array>();
-  private readonly registry = new IntKeyMap(MEMBER_KEY_INTS);
-  private readonly registryKey = new Int32Array(MEMBER_KEY_INTS);
-  private readonly registered: Array<NetworkMember | null> = [];
 
   constructor(private readonly kernel: LayoutKernel) {
     kernel.networkClear();
@@ -155,13 +155,15 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
 
   clear(): void {
     this.kernel.networkClear();
-    this.registry.clear();
+    this.slots.clear();
+    this.slotOwners.length = 0;
+    this.slotPieces.length = 0;
     this.registered.length = 0;
-    this.encodings.fill(null);
+    this.encodings.length = 0;
   }
 
   accepts(member: NetworkMember): boolean {
-    return this.encodedOf(member).fits;
+    return this.encodedAt(this.slotOf(member.owner | 0, member.piece | 0), member).fits;
   }
 
   liveMembers(): ReadonlyArray<NetworkMember> {
@@ -169,7 +171,8 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
   }
 
   insert(member: NetworkMember): void {
-    const encoded = this.encodedOf(member);
+    const slot = this.slotOf(member.owner | 0, member.piece | 0);
+    const encoded = this.encodedAt(slot, member);
     if (!encoded.fits) {
       throw new RangeError(
         `track network member ${member.owner}:${member.piece} has a pose past the layout kernel's int32 words`,
@@ -184,26 +187,24 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
       ids[ID_HEIGHT] ?? 0,
       words,
     );
-    this.registryKey[0] = member.owner | 0;
-    this.registryKey[1] = member.piece | 0;
-    const at = this.registry.get(this.registryKey);
-    if (at !== MISSING) {
-      this.registered[at] = member;
-      return;
-    }
-    this.registry.set(this.registryKey, this.registered.length);
-    this.registered.push(member);
+    this.registered[slot] = member;
   }
 
-  private encodedOf(member: NetworkMember): EncodedMember {
-    this.encodingKey[0] = member.owner | 0;
-    this.encodingKey[1] = member.piece | 0;
-    let slot = this.encodingSlots.get(this.encodingKey);
-    if (slot === MISSING) {
-      slot = this.encodings.length;
-      this.encodingSlots.set(this.encodingKey, slot);
-      this.encodings.push(null);
-    }
+  private slotOf(owner: number, piece: number): number {
+    this.slotKey[0] = owner;
+    this.slotKey[1] = piece;
+    const known = this.slots.get(this.slotKey);
+    if (known !== MISSING) return known;
+    const slot = this.slotOwners.length;
+    this.slots.set(this.slotKey, slot);
+    this.slotOwners.push(owner);
+    this.slotPieces.push(piece);
+    this.registered.push(null);
+    this.encodings.push(null);
+    return slot;
+  }
+
+  private encodedAt(slot: number, member: NetworkMember): EncodedMember {
     const known = this.encodings[slot];
     if (!known || known.words.length !== memberWordCount(member)) {
       const made = encodedMember(member);
@@ -227,20 +228,48 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
 
   remove(owner: number, piece: number): void {
     this.kernel.networkRemove(owner, piece);
-    this.registryKey[0] = owner | 0;
-    this.registryKey[1] = piece | 0;
-    const at = this.registry.get(this.registryKey);
-    if (at !== MISSING) this.registered[at] = null;
+    this.slotKey[0] = owner;
+    this.slotKey[1] = piece;
+    const slot = this.slots.get(this.slotKey);
+    if (slot !== MISSING) this.registered[slot] = null;
+  }
+
+  withdrawOwner(owner: number): number {
+    const key = owner | 0;
+    for (let slot = 0; slot < this.slotOwners.length; slot++) {
+      if (this.slotOwners[slot] === key) this.registered[slot] = null;
+    }
+    return this.kernel.networkRemoveOwner(owner);
   }
 
   removeOwner(owner: number): number {
-    for (let at = 0; at < this.registered.length; at++) {
-      if (this.registered[at]?.owner === owner) this.registered[at] = null;
+    const removed = this.withdrawOwner(owner);
+    this.forgetOwner(owner | 0);
+    return removed;
+  }
+
+  private forgetOwner(key: number): void {
+    let kept = 0;
+    for (let slot = 0; slot < this.slotOwners.length; slot++) {
+      const slotOwner = this.slotOwners[slot] ?? 0;
+      if (slotOwner === key) continue;
+      this.slotOwners[kept] = slotOwner;
+      this.slotPieces[kept] = this.slotPieces[slot] ?? 0;
+      this.registered[kept] = this.registered[slot] ?? null;
+      this.encodings[kept] = this.encodings[slot] ?? null;
+      kept++;
     }
-    for (let slot = 0; slot < this.encodings.length; slot++) {
-      if (this.encodings[slot]?.ids[ID_OWNER] === (owner | 0)) this.encodings[slot] = null;
+    if (kept === this.slotOwners.length) return;
+    this.slotOwners.length = kept;
+    this.slotPieces.length = kept;
+    this.registered.length = kept;
+    this.encodings.length = kept;
+    this.slots.clear();
+    for (let slot = 0; slot < kept; slot++) {
+      this.slotKey[0] = this.slotOwners[slot] ?? 0;
+      this.slotKey[1] = this.slotPieces[slot] ?? 0;
+      this.slots.set(this.slotKey, slot);
     }
-    return this.kernel.networkRemoveOwner(owner);
   }
 
   hold(ends: ReadonlyArray<NetworkHeldEnd>): void {
