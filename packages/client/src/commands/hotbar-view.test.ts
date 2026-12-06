@@ -51,7 +51,7 @@ const SKETCH = "data:image/svg+xml,%3Csvg%3E%3C%2Fsvg%3E";
 const BLUEPRINT: CatalogItemView = {
   ...catalogItem("track-blueprint:oval:ldraw:74746", "Oval", 120, 88, null),
   kind: "track",
-  thumbnail: SKETCH,
+  planSketch: SKETCH,
 };
 const PICTURED_SET: CatalogItemView = {
   ...catalogItem("omr:10185-1", "Green Grocer", 32, 32, null),

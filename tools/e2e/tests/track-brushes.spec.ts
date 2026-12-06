@@ -145,9 +145,11 @@ const LIBRARY_VIEWPORTS = [
 ];
 const STUDS_META = /^\d+×\d+ studs$/u;
 const SVG_SKETCH = /^data:image\/svg\+xml,/u;
+const RENDERED_THUMBNAIL = /^data:image\/png;base64,/u;
+const NINE_VOLT_OVAL = "track-blueprint:oval:ldraw:74746";
 
 for (const viewport of LIBRARY_VIEWPORTS) {
-  test(`at ${viewport.width}×${viewport.height} the library lists a picked system's blueprints under a Blueprints heading above its single pieces, each with a plan sketch and its size in studs, all in view without scrolling`, async ({
+  test(`at ${viewport.width}×${viewport.height} the library lists a picked system's blueprints under a Blueprints heading above its single pieces, each with its rendered thumbnail and its size in studs, all in view without scrolling`, async ({
     page,
   }) => {
     await page.setViewportSize(viewport);
@@ -161,17 +163,36 @@ for (const viewport of LIBRARY_VIEWPORTS) {
 
     await expect(group.locator(".palette-shelf-title")).toContainText("Blueprints");
     expect(await blueprints.count()).toBeGreaterThan(0);
-    const tiles = await blueprints.evaluateAll((buttons) =>
-      buttons.map((button) => ({
-        sketch: button.querySelector("img.palette-thumb")?.getAttribute("src") ?? "",
-        size: button.querySelector(".catalog-meta")?.textContent?.trim() ?? "",
-      })),
-    );
-    expect(tiles.filter(({ sketch }) => !SVG_SKETCH.test(sketch))).toEqual([]);
-    expect(tiles.filter(({ size }) => !STUDS_META.test(size))).toEqual([]);
+    const tiles = () =>
+      blueprints.evaluateAll((buttons) =>
+        buttons.map((button) => ({
+          thumbnail: button.querySelector("img.palette-thumb")?.getAttribute("src") ?? "",
+          size: button.querySelector(".catalog-meta")?.textContent?.trim() ?? "",
+        })),
+      );
+    await expect
+      .poll(async () =>
+        (await tiles()).filter(({ thumbnail }) => !RENDERED_THUMBNAIL.test(thumbnail)),
+      )
+      .toEqual([]);
+    expect((await tiles()).filter(({ size }) => !STUDS_META.test(size))).toEqual([]);
     for (const tile of await blueprints.all()) await expect(tile).toBeInViewport({ ratio: 1 });
     const groupBox = await group.boundingBox();
     const piecesBox = await pieces.boundingBox();
     expect(groupBox && piecesBox && groupBox.y + groupBox.height <= piecesBox.y).toBe(true);
   });
 }
+
+test("a blueprint found by search shows its parts rendered in the library and its plan sketch in its hotbar slot", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.searchPalette("oval");
+  const result = page.locator(`.palette-results [data-group="${NINE_VOLT_OVAL}"]`);
+  const thumbnail = result.locator(`img.palette-thumb[data-thumb="${NINE_VOLT_OVAL}"]`);
+
+  await expect.poll(() => thumbnail.getAttribute("src")).toMatch(RENDERED_THUMBNAIL);
+  await result.locator(".palette-result-main").click();
+  const slot = page.locator(`.hotbar .hotbar-slot[data-item="${NINE_VOLT_OVAL}"]`);
+  await expect(slot.locator("img.hotbar-sketch")).toHaveAttribute("src", SVG_SKETCH);
+});

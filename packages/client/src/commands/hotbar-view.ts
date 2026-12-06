@@ -54,7 +54,7 @@ function catalogSlot(item: CatalogItemView): SlotItem {
     studsWide: item.studsWide,
     studsDeep: item.studsDeep,
     color: item.color?.rgb ?? null,
-    sketch: item.kind === "track" ? item.thumbnail : null,
+    sketch: item.planSketch ?? null,
   };
 }
 

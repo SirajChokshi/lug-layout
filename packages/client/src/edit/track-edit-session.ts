@@ -1986,6 +1986,7 @@ export class TrackEditSession implements ITrackEditSession {
       const size = BLUEPRINT_SIZES[blueprint] ?? 0;
       const arrangement = track.blueprint(blueprint, size, 0, system);
       const extent = arrangement ? extentLdu(track, arrangement) : null;
+      const sketch = arrangement ? track.arrangementSketch(arrangement) : null;
       return {
         id: blueprintId(blueprint, key),
         label: `${BLUEPRINT_LABELS[blueprint]}${of}`,
@@ -1997,7 +1998,7 @@ export class TrackEditSession implements ITrackEditSession {
         parts: arrangement?.pieces.length ?? 0,
         studsWide: extent ? Math.round(extent.wide / STUD_LDU) : 0,
         studsDeep: extent ? Math.round(extent.deep / STUD_LDU) : 0,
-        thumbnail: arrangement ? track.arrangementSketch(arrangement) : null,
+        thumbnail: null,
         aliases: BLUEPRINT_ALIASES[blueprint],
         elements: [],
         displayColor: false,
@@ -2007,6 +2008,7 @@ export class TrackEditSession implements ITrackEditSession {
         customParts: 0,
         shelf: null,
         ...(tool.trackBrushes === undefined ? {} : { trackBrushes: tool.trackBrushes }),
+        ...(sketch === null ? {} : { planSketch: sketch }),
       };
     });
   }

@@ -18644,15 +18644,15 @@ it("drops track blueprints as one undo step each: a passing siding in place of t
 
 const SKETCH_DATA_URL = "data:image/svg+xml,";
 
-function sketchOf(thumbnail: string | null) {
-  const svg = decodeURIComponent((thumbnail ?? "").slice(SKETCH_DATA_URL.length));
+function sketchOf(planSketch: string | undefined) {
+  const svg = decodeURIComponent((planSketch ?? "").slice(SKETCH_DATA_URL.length));
   const [, , width = 0, depth = 0] = (/viewBox="([^"]+)"/u.exec(svg)?.[1] ?? "")
     .split(" ")
     .map(Number);
   return { outlines: (svg.match(/M/gu) ?? []).length, width, depth };
 }
 
-it("offers each blueprint in the library with a plan sketch of every one of its pieces and its size in studs, the size its holding line then gives", async () => {
+it("gives each blueprint in the library a plan sketch of every one of its pieces for its hotbar slot, no thumbnail of its own, and its size in studs, the size its holding line then gives", async () => {
   const { editor, backend } = await startImportingEditor();
   const offered = editor
     .snapshot()
@@ -18672,8 +18672,9 @@ it("offers each blueprint in the library with a plan sketch of every one of its 
 
   expect(offered.length).toBeGreaterThan(0);
   for (const item of offered) {
-    const sketch = sketchOf(item.thumbnail);
-    expect(item.thumbnail?.startsWith(SKETCH_DATA_URL)).toBe(true);
+    const sketch = sketchOf(item.planSketch);
+    expect(item.thumbnail).toBeNull();
+    expect(item.planSketch?.startsWith(SKETCH_DATA_URL)).toBe(true);
     expect(sketch.outlines).toBe(item.parts);
     expect(sketch.width).toBeGreaterThanOrEqual(item.studsWide * STUD_LDU);
     expect(sketch.depth).toBeGreaterThanOrEqual(item.studsDeep * STUD_LDU);
