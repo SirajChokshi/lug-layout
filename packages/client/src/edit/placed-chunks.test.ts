@@ -57,6 +57,7 @@ class ChunkRecorder implements ISceneBackend {
   setPlanOverlays(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}

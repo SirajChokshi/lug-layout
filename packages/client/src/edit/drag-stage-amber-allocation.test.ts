@@ -57,6 +57,7 @@ const HEADLESS: BackendInfo = {
   adapter: "none",
   backgroundSrgb: 0,
   look: NO_LOOK,
+  shadows: false,
 };
 
 interface ShownPreview {
