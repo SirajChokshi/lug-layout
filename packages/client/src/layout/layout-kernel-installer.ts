@@ -1,6 +1,7 @@
 import { LAYOUT_PROTOCOL, type LayoutKernel, type LayoutPluginInfo } from "@brr/domain";
 import { inject, injectable } from "inversify";
-import { LAYOUT_KERNEL_LOADER } from "../tokens.ts";
+import type { StudFinder } from "../connect/stud-finder.ts";
+import { LATTICE_STUD_FINDER, LAYOUT_KERNEL_LOADER } from "../tokens.ts";
 import type { ILayoutKernelLoader } from "./layout-kernel-loader.ts";
 
 export type LayoutModuleStatus =
@@ -13,9 +14,12 @@ export type LayoutModuleStatus =
     }
   | { readonly state: "failed"; readonly reason: string };
 
+export type StudLatticeEngine = "rust" | "typescript";
+
 export interface ILayoutKernelInstaller {
   readonly status: LayoutModuleStatus;
   readonly kernel: LayoutKernel | null;
+  readonly lattice: StudLatticeEngine;
   install(): Promise<LayoutModuleStatus>;
 }
 
@@ -27,7 +31,10 @@ export class LayoutKernelInstaller implements ILayoutKernelInstaller {
   private current: LayoutModuleStatus = LOADING;
   private loaded: LayoutKernel | null = null;
 
-  constructor(@inject(LAYOUT_KERNEL_LOADER) private readonly loader: ILayoutKernelLoader) {}
+  constructor(
+    @inject(LAYOUT_KERNEL_LOADER) private readonly loader: ILayoutKernelLoader,
+    @inject(LATTICE_STUD_FINDER) private readonly studs: StudFinder,
+  ) {}
 
   get status(): LayoutModuleStatus {
     return this.current;
@@ -37,14 +44,22 @@ export class LayoutKernelInstaller implements ILayoutKernelInstaller {
     return this.loaded;
   }
 
+  get lattice(): StudLatticeEngine {
+    return this.studs.onKernel ? "rust" : "typescript";
+  }
+
   async install(): Promise<LayoutModuleStatus> {
     try {
       this.loaded = await this.loader.load();
-      this.current =
-        this.loaded === null
-          ? ABSENT
-          : { state: "loaded", protocol: LAYOUT_PROTOCOL, plugins: this.loaded.plugins };
+      if (this.loaded === null) {
+        this.studs.withoutKernel();
+        this.current = ABSENT;
+      } else {
+        this.studs.useKernel(this.loaded);
+        this.current = { state: "loaded", protocol: LAYOUT_PROTOCOL, plugins: this.loaded.plugins };
+      }
     } catch (error) {
+      this.studs.withoutKernel();
       this.current = {
         state: "failed",
         reason: error instanceof Error ? error.message : String(error),
