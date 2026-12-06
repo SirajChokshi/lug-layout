@@ -256,6 +256,7 @@ export {
   type SheetSelection,
 } from "./sheets/sheet-document.ts";
 export { SHEET_LAYER_IDS, type SheetLayerId } from "./sheets/plan-drawing.ts";
+export { EACH_TABLE_AREA, ROOM_AREA, TABLES_AREA, type SheetArea } from "./sheets/sheet-areas.ts";
 export {
   layoutIn,
   type ISheetSets,
@@ -588,6 +589,8 @@ export type {
   PaletteSearchSnapshot,
   PaletteSection,
   PaletteShelf,
+  PaletteTrackCategories,
+  HiddenThirdPartyMatches,
 } from "./catalog/palette-search.ts";
 export type { IPaletteDrag } from "./catalog/palette-drag.ts";
 export type { IPalettePrefetch } from "./catalog/palette-prefetch.ts";
