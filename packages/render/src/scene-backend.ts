@@ -203,6 +203,7 @@ export interface TrackEndMarker {
   readonly zLdu: number;
   readonly headingRadians: number;
   readonly kind: TrackEndKind;
+  readonly widthLdu: number | null;
 }
 
 export const RAY_FLOATS = 6;
