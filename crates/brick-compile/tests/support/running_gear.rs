@@ -9,7 +9,7 @@ use brick_compile::connect::{
     PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
 use brick_compile::model::{bake_model, ModelInstance};
-use brick_compile::vehicle::{PartFace, RailHeadBand, Vehicle, VehicleError};
+use brick_compile::vehicle::{part_bounds, PartFace, RailHeadBand, Vehicle, VehicleError};
 use brick_compile::Library;
 use serde_json::Value;
 
@@ -179,5 +179,9 @@ impl Pipeline {
         let faces = self.faces(&instances);
         let drawn: Vec<&[PartFace]> = faces.iter().map(Vec::as_slice).collect();
         self.baker().vehicles(&instances, &drawn, &self.rails)
+    }
+
+    pub fn part_bounds(&self, part: &str) -> [[f64; 3]; 2] {
+        part_bounds(&self.library, part).unwrap_or_else(|e| panic!("{part} has bounds: {e:?}"))
     }
 }

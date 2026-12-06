@@ -183,14 +183,76 @@ fn my_coaches_pushed_together_until_their_magnets_overlap_part_where_the_magnets
     );
 }
 
+const TURNED_HEADINGS: [(&str, &str, &str); 2] =
+    [("30°", "0.866025", "0.5"), ("45°", "0.707107", "0.707107")];
+
+fn turned(name: &str, file: &str, cos: &str, sin: &str) -> String {
+    format!(
+        "0 FILE turned.ldr\n\
+         1 16 0 0 0 {cos} 0 {sin} 0 1 0 -{sin} 0 {cos} {name}\n\
+         0 NOFILE\n\
+         {file}"
+    )
+}
+
+fn cars(text: &str, read_as: &str) -> Vec<Vec<usize>> {
+    Pipeline::new()
+        .vehicles(text)
+        .unwrap_or_else(|error| panic!("{read_as} is refused: {error:?}"))
+        .iter()
+        .map(instances_of)
+        .collect()
+}
+
+#[test]
+fn my_trains_turned_to_thirty_and_forty_five_degrees_part_into_the_same_cars_where_their_magnets_meet(
+) {
+    let wagons = format!("0 FILE my-wagons.ldr\n{MY_WAGONS}0 NOFILE\n");
+    let trains = [
+        ("my-pushed-together-train.ldr", MY_PUSHED_TOGETHER_TRAIN),
+        ("my-wagons.ldr", wagons.as_str()),
+    ];
+    for (name, file) in trains {
+        let unturned = cars(file, name);
+        assert_eq!(unturned.len(), 2, "{name} parts into two cars as authored");
+        for (heading, cos, sin) in TURNED_HEADINGS {
+            let read_as = format!("{name} turned {heading}");
+            assert_eq!(
+                cars(&turned(name, file, cos, sin), &read_as),
+                unturned,
+                "{read_as}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_buffer_beam_pinned_on_a_bogie_turns_with_that_bogie() {
     let text = format!(
         "0 FILE alone.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-coach.ldr\n0 NOFILE\n{MY_PUSHED_TOGETHER_TRAIN}"
     );
-    let vehicles = Pipeline::new().vehicles(&text).expect("the coach is read");
+    let pipeline = Pipeline::new();
+    let vehicles = pipeline.vehicles(&text).expect("the coach is read");
 
-    let bogie_plate_pivots = [-180.0, 180.0];
+    let plate = pipeline.part_bounds("4092a.dat");
+    let plate_centre = (plate[0][0] + plate[1][0]) / 2.0;
+    let mut bogie_plate_pivots: Vec<f64> = MY_PUSHED_TOGETHER_TRAIN
+        .split("0 FILE my-coach.ldr")
+        .nth(1)
+        .expect("the train holds my coach")
+        .lines()
+        .filter(|line| line.ends_with(" 4092a.dat"))
+        .map(|line| {
+            let fields: Vec<f64> = line
+                .split_whitespace()
+                .skip(2)
+                .take(4)
+                .map(|field| field.parse().expect("a placement number"))
+                .collect();
+            fields[0] + fields[3] * plate_centre
+        })
+        .collect();
+    bogie_plate_pivots.sort_by(f64::total_cmp);
     assert_eq!(
         vehicles
             .iter()
@@ -204,7 +266,7 @@ fn a_buffer_beam_pinned_on_a_bogie_turns_with_that_bogie() {
                     .map(|coupler| coupler.as_ref().and_then(|c| c.bogie).is_some())
             ))
             .collect::<Vec<_>>(),
-        vec![(bogie_plate_pivots.to_vec(), [true, true])]
+        vec![(bogie_plate_pivots, [true, true])]
     );
 }
 
@@ -215,15 +277,16 @@ fn a_wagon_without_couplers_ends_where_its_own_parts_end() {
         .filter(|line| !line.ends_with("2920.dat") && !line.ends_with("73092.dat"))
         .map(|line| format!("{line}\n"))
         .collect();
-    let vehicles = Pipeline::new().vehicles(&text).expect("the wagon is read");
+    let pipeline = Pipeline::new();
+    let vehicles = pipeline.vehicles(&text).expect("the wagon is read");
 
-    let half_train_base = 280.0;
+    let train_base = pipeline.part_bounds("4093b.dat");
     assert_eq!(
         vehicles
             .iter()
             .map(|vehicle| (vehicle.front_coupler.is_none(), vehicle.ends))
             .collect::<Vec<_>>(),
-        vec![(true, [half_train_base, -half_train_base])]
+        vec![(true, [train_base[1][0], train_base[0][0]])]
     );
 }
 
