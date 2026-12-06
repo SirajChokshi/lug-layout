@@ -6,6 +6,7 @@ import type {
   ThirdPartyProvenance,
   TrackBrush,
   TrackBrushId,
+  TrackInterlock,
   TrackPartFrame,
   TrackPiece,
   TrackShape,
@@ -153,6 +154,11 @@ import {
   planeHypot,
   rotateZeta16,
   subtractZeta16,
+  compareExactRational,
+  exactRationalToFloat64,
+  parseExactRational,
+  subtractExactRational,
+  type ExactRational,
 } from "@brr/math";
 import {
   GHOST_PART_LIFTED,
@@ -165,7 +171,7 @@ import {
   type WorldBox,
 } from "@brr/render";
 import type { ChunkPartInstances } from "../scene/placements.ts";
-import { withStuds } from "../scene/stud-stream.ts";
+import { studMarks, withStuds } from "../scene/stud-stream.ts";
 import type { ColorTable } from "../scene/viewer-scene.ts";
 import type { SnapEnd, SnapWorld } from "../connect/connector-snap.ts";
 import type { HeldTrackPose, HeldTrackTurn } from "../connect/held-track-turn.ts";
@@ -268,6 +274,40 @@ interface SystemKit extends TrackSystemView {
 }
 const HEADING_RADIANS = (2 * Math.PI) / ZETA16_ORDER;
 const HALF_STEP_RADIANS = HEADING_RADIANS / 2;
+
+function trackWidthLdu(system: SystemKit): number {
+  const box = system.straight.footprints;
+  return Math.min((box[2] ?? 0) - (box[0] ?? 0), (box[3] ?? 0) - (box[1] ?? 0));
+}
+
+type EndFace = TrackInterlock["faces"][number];
+
+function endFaceWidthLdu(face: EndFace): number | null {
+  let least: ExactRational | null = null;
+  let most: ExactRational | null = null;
+  for (const corners of face) {
+    for (const [acrossText] of corners) {
+      const across = parseExactRational(acrossText);
+      if (least === null || compareExactRational(across, least) < 0) least = across;
+      if (most === null || compareExactRational(across, most) > 0) most = across;
+    }
+  }
+  return least === null || most === null
+    ? null
+    : exactRationalToFloat64(subtractExactRational(most, least));
+}
+
+function endFaceWidths(interlock: TrackInterlock | undefined): ReadonlyMap<string, number> {
+  const widths = new Map<string, number>();
+  if (interlock === undefined) return widths;
+  const faceWidths = interlock.faces.map(endFaceWidthLdu);
+  for (const { system, face } of interlock.ends) {
+    const width = faceWidths[face] ?? null;
+    if (width === null) continue;
+    widths.set(system, Math.min(widths.get(system) ?? width, width));
+  }
+  return widths;
+}
 export const END_PICK_FLOOR_LDU = 3 * STUD_LDU;
 const NAMED_UNALLOWED_PIECES = 3;
 const HEADING_COS = Float64Array.from({ length: ZETA16_ORDER }, (_, heading) =>
@@ -863,10 +903,8 @@ interface GhostSlots {
   readonly matrices: Float32Array;
 }
 
-const NO_GHOST_SPRITES: GhostGlyphs["sprites"] = [];
-
-function partGlyphs(parts: Uint8Array): GhostGlyphs {
-  return { sprites: NO_GHOST_SPRITES, parts };
+function partGlyphs(parts: Uint8Array, studs: Uint8Array): GhostGlyphs {
+  return { parts, studs };
 }
 
 type LaidRun = ReturnType<typeof layMoves>;
@@ -1384,6 +1422,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly solveSamples = new SolveSamples();
   private changes = 0;
   private openEndViews: ReadonlyArray<TrackEndView> | null = null;
+  private openEndWidthList: ReadonlyArray<number | null> = [];
+  private readonly endWidths: ReadonlyMap<string, number>;
   private laidEndList: ReadonlyArray<TrackEnd> | null = null;
   private laidEndsMoving: ReadonlySet<number> = NO_PLACEMENTS;
   private gapViews: ReadonlyArray<TrackGapView> | null = null;
@@ -1404,6 +1444,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private snapHeading = 0;
   private snapPreferred: InsertionEnds | null = null;
   private lastPieceGhost: PreviewGhost | null = null;
+  private pieceStudMarks: Uint8Array = new Uint8Array(0);
+  private dragStudMarks: Uint8Array = new Uint8Array(0);
   private pieceGhostArrangement: TrackArrangement | null = null;
   private pieceGhostPlacement: Pose16 | null = null;
   private pieceGhostPlates = GROUND_PLATES;
@@ -1459,6 +1501,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   ) {
     this.pieces = catalog.pieces;
     this.railHeadWidths = railHeadWidths(compiler?.vehicles?.railHeads ?? []);
+    this.endWidths = endFaceWidths(catalog.interlock);
     const shapes = new Map(trackShapes.map((shape) => [shape.piece, shape]));
     this.layout = new TrackLayout(catalog.pieces.map(pieceSpec));
     this.pieceSpecs = this.layout.pieces;
@@ -1714,14 +1757,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   playTrack(): DrawnTrack {
     const rail = this.mostLaidSystem();
-    const box = rail.straight.footprints;
     return {
       layout: this.combined,
       graph: this.graph,
       pieces: this.pieces,
       railPart: rail.straight.piece.part,
       railTopY: rail.railTopLdu,
-      halfWidthLdu: Math.min((box[2] ?? 0) - (box[0] ?? 0), (box[3] ?? 0) - (box[1] ?? 0)) / 2,
+      halfWidthLdu: trackWidthLdu(rail) / 2,
     };
   }
 
@@ -1878,6 +1920,15 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   openEnds(): ReadonlyArray<TrackEndView> {
     this.openEndViews ??= this.openList.map((end) => endView(end.pose, end.frame, end.yPlates));
     return this.openEndViews;
+  }
+
+  openEndWidths(): ReadonlyArray<number | null> {
+    return this.openEndWidthList;
+  }
+
+  private trackWidthAt(placement: number): number | null {
+    const system = this.pieces[this.combined.piece(placement)]?.system;
+    return system === undefined ? null : (this.endWidths.get(system) ?? null);
   }
 
   openEndsJoining(
@@ -3817,9 +3868,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const slots = { partIndex, colorIndex, marks, matrices };
     this.writeLiftedMarks(lifts, placed.length, slots, originX, originZ);
     const base: ChunkPartInstances = { originX, originZ, count, partIndex, colorIndex, matrices };
+    const instances = withStuds(base, this.parts, this.colors);
+    this.dragStudMarks = studMarks(instances, this.parts, marks, this.dragStudMarks);
     return {
-      instances: withStuds(base, this.parts, this.colors),
-      glyphs: partGlyphs(marks),
+      instances,
+      glyphs: partGlyphs(marks, this.dragStudMarks),
       x: originX,
       z: originZ,
       overhangs,
@@ -4737,9 +4790,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       colorIndex,
       matrices,
     };
+    const instances = withStuds(base, this.parts, this.colors);
+    this.pieceStudMarks = studMarks(instances, this.parts, marks, this.pieceStudMarks);
     const ghost: PreviewGhost = {
-      instances: withStuds(base, this.parts, this.colors),
-      glyphs: partGlyphs(marks),
+      instances,
+      glyphs: partGlyphs(marks, this.pieceStudMarks),
       x: originX,
       z: originZ,
       overhangs,
@@ -5158,6 +5213,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const world: TrackEnd[] = [];
     const inRunFrames: TrackEnd[] = [];
     const owners: number[] = [];
+    const worldWidths: Array<number | null> = [];
+    const inRunFrameWidths: Array<number | null> = [];
     for (const end of this.graph.openEnds) {
       const placement = this.graph.endPlacement[end] ?? 0;
       const piece = ends[placement];
@@ -5166,6 +5223,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       const open: TrackEnd = { pose: at.pose, yPlates: at.yPlates, frame: piece.placement.frame };
       if (open.frame.id !== WORLD_TRACK_FRAME.id) {
         inRunFrames.push(open);
+        inRunFrameWidths.push(this.trackWidthAt(placement));
         continue;
       }
       this.openEndOfSlot[
@@ -5173,12 +5231,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       ] = world.length;
       owners.push(placement);
       world.push(open);
+      worldWidths.push(this.trackWidthAt(placement));
     }
     this.ends = world.map((end) => end.pose);
     this.endPlates = world.map((end) => end.yPlates);
     this.endOwners = owners;
     this.openEndCoefficients = null;
     this.openList = [...world, ...inRunFrames];
+    this.openEndWidthList = [...worldWidths, ...inRunFrameWidths];
     this.gapList = endGaps(this.openList);
     this.changes++;
     this.openEndViews = null;

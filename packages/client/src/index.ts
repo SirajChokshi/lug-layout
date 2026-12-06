@@ -166,6 +166,7 @@ export {
   lowestFreeTableNumber,
   placedTableCounts,
   placementKeyText,
+  planPointText,
   roomOriginCentredOn,
   tableName,
 } from "@brr/domain";
@@ -176,6 +177,7 @@ export {
   DEFAULT_TABLE_HEIGHT_MM,
   followedPlanId,
   type IPlanService,
+  type MarkedEndView,
   type NewPlan,
   type PlanPatch,
   type PlanPlacementsView,
@@ -252,6 +254,7 @@ export {
   type SheetSelection,
 } from "./sheets/sheet-document.ts";
 export { SHEET_LAYER_IDS, type SheetLayerId } from "./sheets/plan-drawing.ts";
+export { EACH_TABLE_AREA, ROOM_AREA, TABLES_AREA, type SheetArea } from "./sheets/sheet-areas.ts";
 export {
   layoutIn,
   type ISheetSets,
@@ -286,8 +289,10 @@ export {
   type SizeUnit,
 } from "./event/layout-size.ts";
 export type {
+  EndMark,
   IssueSeverity,
   LduRect,
+  MarkedEndCounts,
   MmRect,
   PlacementKey,
   PlanCheck,
@@ -300,8 +305,10 @@ export type {
   PlanRuleId,
   PlanTable,
   SeamTally,
+  TableJoint,
   TableTop,
   TableTurn,
+  TrackEndPoint,
   TableType,
   VenueItems,
   VenueList,
@@ -624,6 +631,9 @@ export type {
   UnmappedLine,
 } from "@brr/domain";
 export type { IPaletteMemory } from "./catalog/palette-memory.ts";
+export { catalogItemOf, catalogView } from "./catalog/catalog-listing.ts";
+export type { CatalogListing } from "./catalog/catalog-listing.ts";
+export { libraryPartItem } from "./catalog/library-part-placer.ts";
 export type { LibraryPartHit, LibraryPartView } from "./catalog/library-part-index.ts";
 export type {
   ILibraryPartSearch,
