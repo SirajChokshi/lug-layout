@@ -330,8 +330,8 @@ describe("restoreFiles", () => {
 
   it("prunes the staged download an exited restore left, and keeps a running restore's", async () => {
     const cache = cacheDirectory();
-    const exited = `.3003.dat.${exitedPid()}.${OWNER_ID}.staging`;
-    const running = `.3003.dat.${process.pid}.${OWNER_ID}.staging`;
+    const exited = `3003.dat.writing-${exitedPid()}-${OWNER_ID}`;
+    const running = `3003.dat.writing-${process.pid}-${OWNER_ID}`;
     for (const name of [exited, running]) writeFileSync(join(cache, "parts", name), "partial");
 
     const result = await restoreFiles(

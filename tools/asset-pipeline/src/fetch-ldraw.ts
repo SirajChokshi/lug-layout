@@ -10,8 +10,7 @@ import {
 } from "./ldraw/parse.ts";
 import { byCodePoints } from "./code-point-order.ts";
 import { fetchWithRetry, NETWORK, type RetryingFetch } from "./fetch-retry.ts";
-import { stagedOwner } from "./staging.ts";
-import { writeFileAtomically } from "./write-file-atomically.ts";
+import { beingWritten, writeFileAtomically } from "./write-file-atomically.ts";
 import {
   auditClosure,
   bundleClosure,
@@ -354,7 +353,7 @@ export async function restoreFiles(
   };
   await Promise.all(Array.from({ length: RESTORE_CONCURRENCY }, worker));
   const unpinned = (await listFiles(directory)).filter(
-    (path) => !(path in files) && stagedOwner(basename(path))?.running !== true,
+    (path) => !(path in files) && !beingWritten(basename(path)),
   );
   await Promise.all(unpinned.map((path) => rm(join(directory, path))));
   return { present, downloaded, pruned: unpinned.length };
