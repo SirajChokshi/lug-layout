@@ -3,10 +3,10 @@ use std::cmp::Ordering;
 use num_bigint::BigInt;
 
 use crate::end_faces::FaceEnd;
-use crate::exact_tree::{FlatPolygon, PlacementTree, PlanPoint};
 use crate::rail_scan::{
     level_scans_from_top, scan_line_along, top_rail_pair, Interval, ScanLine, TopRailPair,
 };
+use brick_ldraw::exact_tree::{FlatPolygon, PlacementTree, PlanPoint};
 use brick_math::exact::{Decimal, Exact, ExactRational};
 use brick_math::units;
 

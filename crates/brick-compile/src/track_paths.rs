@@ -1,8 +1,8 @@
 use std::cmp::Ordering;
 
 use crate::end_rails::rational_from_f64;
-use crate::exact_tree::PlanPoint;
 use crate::rail_scan::{on_rail_head, RailHeads};
+use brick_ldraw::exact_tree::PlanPoint;
 use brick_math::exact::ExactRational;
 use brick_math::trig::{atan2, cos, planar_length, sin};
 

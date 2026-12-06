@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use crate::ldraw::normalize_reference;
 use crate::zip::{ZipArchive, ZipError};
+use brick_ldraw::ldraw::normalize_reference;
 
 pub const MODEL_ENTRIES: [&str; 2] = ["modelv2.ldr", "model.ldr"];
 const METADATA_ENTRY: &str = "model2.ldr";
