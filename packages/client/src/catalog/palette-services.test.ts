@@ -549,7 +549,7 @@ describe("palette search over the editor's catalog", () => {
     expect(search.snapshot().hits).toEqual([]);
   }, 120_000);
 
-  it("lists no track until a track system is picked, then only that system's tools, pieces and blueprints, while a search finds every system's pieces, each tagged with its system, and picking one holds it without changing the picked system", async () => {
+  it("lists no track until a track system is picked, then only that system's tools, pieces and blueprints, while a search, in the library or the find palette, finds every system's pieces, each tagged with its system, and picking one holds it without changing the picked system", async () => {
     const { container, editor } = await startEditor();
     const search = container.get(PALETTE_SEARCH);
     search.setTab("track");
@@ -560,6 +560,7 @@ describe("palette search over the editor's catalog", () => {
     const twelveVolt = sectionOf(search, "track");
     search.setQuery("powered up");
     const byBrushName = search.snapshot().hits.map((hit) => [hit.entry.key, hit.trackBrush]);
+    const foundByBrushName = foundItems(container.get(COMMAND_PALETTE_SEARCH), "powered up");
     search.setQuery("curved");
     const curves = search.snapshot().hits.map((hit) => [hit.entry.key, hit.trackBrush]);
     editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:74747`);
@@ -595,6 +596,12 @@ describe("palette search over the editor's catalog", () => {
       ]),
     );
     expect(byBrushName.every(([, brush]) => brush === "RC / Powered Up")).toBe(true);
+    expect(foundByBrushName).toEqual(
+      expect.arrayContaining([
+        `${TRACK_PIECE_PREFIX}ldraw:53401`,
+        `${TRACK_PIECE_PREFIX}ldraw:53400`,
+      ]),
+    );
     expect(curves).toEqual(
       expect.arrayContaining([
         [`${TRACK_PIECE_PREFIX}ldraw:74747`, "9V"],
