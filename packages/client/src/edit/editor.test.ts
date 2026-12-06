@@ -552,6 +552,8 @@ class HeadlessBackend implements ISceneBackend {
   ghostSides: GhostSideMarks | null = null;
   ghostColors: ReadonlyArray<number> = [];
   ghostMarks: ReadonlyArray<number> = [];
+  ghostStudMarks: ReadonlyArray<number> = [];
+  ghostStudColors: ReadonlyArray<number> = [];
   ghost: { readonly x: number; readonly z: number; readonly rot: number } | null = null;
   readonly ghostPose: number[] = [];
   setGhost(
@@ -562,6 +564,10 @@ class HeadlessBackend implements ISceneBackend {
   ): void {
     this.ghostInstances = model?.count ?? 0;
     this.ghostMarks = glyphs?.parts ? Array.from(glyphs.parts) : [];
+    this.ghostStudMarks = glyphs?.studs ? Array.from(glyphs.studs) : [];
+    this.ghostStudColors = model
+      ? Array.from(model.studs.colorIndex.subarray(0, model.studs.count))
+      : [];
     this.ghostPlanSprite = planSprite ?? null;
     this.ghostSides = sides ?? null;
     this.ghostColors = model ? Array.from(model.colorIndex.subarray(0, model.count)) : [];
@@ -18258,6 +18264,48 @@ it("tells a track warning that still lays from a refusal: a straight held over a
     marks: [GHOST_PART_REFUSED],
   });
 }, 240_000);
+
+const MY_LONG_WALL = [
+  "1 4 -80 0 0 1 0 0 0 1 0 0 0 1 3007.dat",
+  "1 4 80 0 0 1 0 0 0 1 0 0 0 1 3007.dat",
+  "1 15 -80 -24 0 1 0 0 0 1 0 0 0 1 3007.dat",
+  "1 15 80 -24 0 1 0 0 0 1 0 0 0 1 3007.dat",
+  "1 14 -80 -48 0 1 0 0 0 1 0 0 0 1 3007.dat",
+  "1 14 80 -48 0 1 0 0 0 1 0 0 0 1 3007.dat",
+];
+
+function marksByColor(colors: ReadonlyArray<number>, marks: ReadonlyArray<number>): string[] {
+  return [...new Set(colors.map((color, i) => `${color}: ${marks[i]}`))].toSorted();
+}
+
+it("gives every stud of a track drag's preview its own piece's mark, so the piece that stops short at a user's own wall is refused, studs and all, and the pieces that lay stay plain", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const wall = await importUserFile(
+    editor,
+    "my-long-wall.ldr",
+    userRoadFile("my-long-wall.ldr", MY_LONG_WALL),
+  );
+  await placer(editor, backend)(wall, 0, 0);
+  let preview = { partMarks: [0], parts: [""], studs: [""], studCount: 0 };
+  trackDrawer(editor, backend)([-640, 0], [640, 0], () => {
+    preview = {
+      partMarks: [...new Set(backend.ghostMarks)].toSorted(),
+      parts: marksByColor(backend.ghostColors, backend.ghostMarks),
+      studs: marksByColor(backend.ghostStudColors, backend.ghostStudMarks),
+      studCount: backend.ghostStudMarks.length,
+    };
+  });
+
+  expect({
+    partMarks: preview.partMarks,
+    studsShown: preview.studCount > 0,
+    studMarksByColor: preview.studs,
+  }).toEqual({
+    partMarks: [GHOST_PART_PLAIN, GHOST_PART_REFUSED],
+    studsShown: true,
+    studMarksByColor: preview.parts,
+  });
+}, 120_000);
 
 const AWAY_FROM_THE_ENDS: PlanPoint = [200, 400];
 const BRICK_AHEAD_LDU = 720;
