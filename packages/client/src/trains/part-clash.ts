@@ -5,10 +5,15 @@ import {
   composeAffine,
   posedBoxBounds,
   solidsCross,
+  type LayoutKernel,
 } from "@brr/domain";
 import { isRot90, rot90Cos, rot90Sin } from "@brr/math";
 import type { IPartSolids } from "../catalog/part-solids.ts";
 import type { Placeable } from "../edit/placeable.ts";
+
+export interface SolidKernel {
+  readonly kernel: LayoutKernel | null;
+}
 
 const MAX = 3;
 const AXES = 3;
@@ -134,7 +139,10 @@ export class PosedPlaceable implements PosedParts {
 export class PartClash {
   private near = new Int32Array(0);
 
-  constructor(private readonly solids: IPartSolids) {}
+  constructor(
+    private readonly solids: IPartSolids,
+    private readonly layout: SolidKernel,
+  ) {}
 
   first(
     a: PosedParts,
@@ -186,9 +194,13 @@ export class PartClash {
       if (out.kind === "clear") out.kind = "waiting";
       return false;
     }
-    if (!solidsCross(solids.solid(pa), a.matrices, am, solids.solid(pb), b.matrices, bm)) {
-      return false;
-    }
+    const solidA = solids.solid(pa);
+    const solidB = solids.solid(pb);
+    const kernel = this.layout.kernel;
+    const crosses = kernel
+      ? kernel.solidsCross(pa, solidA, a.matrices, am, pb, solidB, b.matrices, bm)
+      : solidsCross(solidA, a.matrices, am, solidB, b.matrices, bm);
+    if (!crosses) return false;
     out.kind = "clash";
     out.part = NO_CLASH_PART;
     return true;
