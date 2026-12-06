@@ -71,11 +71,11 @@ export class KernelLatticeStudFinder implements PlacementNamingFinder {
     this.kernel.latticeClear(this.finder);
   }
 
+  placedChanged(): void {}
+
   reach(): number {
     return this.classes.reach();
   }
-
-  placedChanged(): void {}
 
   pinModels(models: ReadonlySet<ModelConnectors>): void {
     this.pinned = models;

@@ -34,6 +34,7 @@ import type { StudFinder } from "./connect/stud-finder.ts";
 import type { ICredits } from "./credits/credits-service.ts";
 import type { IEditor } from "./edit/editor.ts";
 import type { INotices } from "./edit/notices.ts";
+import type { IOutcomes } from "./outcomes/outcome-channel.ts";
 import type { IEditorFrameLoop } from "./edit/editor-frame-loop.ts";
 import type { ISmartTrackStore } from "./edit/smart-track-store.ts";
 import type { ITrackEditSession } from "./edit/track-edit-session.ts";
@@ -254,6 +255,7 @@ export const INPUT_CONTROLLER: ServiceIdentifier<IInputController> = Symbol.for(
   "brr.client.InputController",
 );
 export const NOTICES: ServiceIdentifier<INotices> = Symbol.for("brr.client.Notices");
+export const OUTCOMES: ServiceIdentifier<IOutcomes> = Symbol.for("brr.client.Outcomes");
 export const PALETTE_THUMBNAILS: ServiceIdentifier<IPaletteThumbnails> = Symbol.for(
   "brr.client.PaletteThumbnails",
 );

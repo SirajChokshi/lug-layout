@@ -49,6 +49,7 @@ class BundleDirectoryFetcher implements IAssetFetcher {
 export class AimedBackend implements ISceneBackend {
   private aimX = 0;
   private aimZ = 0;
+  private readonly ndc = new Float64Array(2);
   async init(): Promise<BackendInfo> {
     return {
       requestedApi: "webgl2",
@@ -87,15 +88,17 @@ export class AimedBackend implements ISceneBackend {
     this.aimZ = z;
   }
   rayThrough(ndcX: number, ndcY: number, out: Float64Array): void {
-    out[0] = this.aimX + ndcX * VIEW_HALF_WIDTH_LDU;
+    this.ndc[NDC_X] = ndcX;
+    this.ndc[NDC_Y] = ndcY;
+    this.rayThroughNdc(this.ndc, out);
+  }
+  rayThroughNdc(ndc: Float64Array, out: Float64Array): void {
+    out[0] = this.aimX + (ndc[NDC_X] ?? 0) * VIEW_HALF_WIDTH_LDU;
     out[1] = RAY_HEIGHT_LDU;
-    out[2] = this.aimZ - ndcY * VIEW_HALF_HEIGHT_LDU;
+    out[2] = this.aimZ - (ndc[NDC_Y] ?? 0) * VIEW_HALF_HEIGHT_LDU;
     out[3] = 0;
     out[4] = -1;
     out[5] = 0;
-  }
-  rayThroughNdc(ndc: Float64Array, out: Float64Array): void {
-    this.rayThrough(ndc[NDC_X] ?? 0, ndc[NDC_Y] ?? 0, out);
   }
   setVehicle(): void {}
   setVehiclePose(): void {}

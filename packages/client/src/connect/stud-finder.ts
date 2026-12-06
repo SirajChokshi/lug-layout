@@ -56,12 +56,12 @@ export class StudFinder implements PlacementNamingFinder {
     this.finder.clear();
   }
 
-  reach(): number {
-    return this.finder.reach();
-  }
-
   placedChanged(): void {
     this.finder.placedChanged();
+  }
+
+  reach(): number {
+    return this.finder.reach();
   }
 
   pinModels(models: ReadonlySet<ModelConnectors>): void {
