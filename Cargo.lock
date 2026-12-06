@@ -26,7 +26,6 @@ version = "0.1.0"
 dependencies = [
  "brick-connect",
  "brick-math",
- "brick-tablegen",
  "miniz_oxide",
  "num-bigint",
  "quick-xml",
@@ -53,6 +52,7 @@ dependencies = [
  "brick-compile",
  "brick-connect",
  "brick-math",
+ "brick-tablegen",
  "serde",
  "serde_json",
  "wasmparser",
