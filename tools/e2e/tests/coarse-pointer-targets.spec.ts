@@ -168,6 +168,12 @@ for (const pointer of POINTERS) {
         pointer.touch,
       );
       await editor.serveLdrawLibrary();
+      const opened = page.viewportSize();
+      if (!opened) throw new Error("the page has no viewport");
+      const small = await smallTargetsAtEveryViewport(page, "Build with a fresh library", [
+        LIBRARY_DRAWER,
+      ]);
+      await page.setViewportSize(opened);
       await editor.zoom(700);
       await editor.choose(TRACK_ITEM);
       await editor.dragTrack({ x: -800, z: 0 }, { x: 800, z: 0 });
@@ -192,7 +198,9 @@ for (const pointer of POINTERS) {
       await expect(page.locator(".hotbar-pin")).not.toHaveCount(0);
       await openLayersPanel(page);
 
-      const small = await smallTargetsAtEveryViewport(page, "Build", [LIBRARY_DRAWER, SIDE_DRAWER]);
+      small.push(
+        ...(await smallTargetsAtEveryViewport(page, "Build", [LIBRARY_DRAWER, SIDE_DRAWER])),
+      );
 
       await chooseShellMode(page, "plan");
       await page.locator('[data-action="new-plan"]').click();
