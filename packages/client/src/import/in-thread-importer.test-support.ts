@@ -29,9 +29,13 @@ import {
 import type { IModelImporter } from "./worker-model-importer.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
-const pinnedLibraries = [
+const pinnedLibraries: ReadonlyArray<URL> = [
   new URL("../../../../.cache/ldraw/", import.meta.url),
   new URL("../../../../.cache/ldraw-audit/", import.meta.url),
+];
+const starterLibraries: ReadonlyArray<URL> = [
+  ...pinnedLibraries,
+  new URL("../../../../.cache/ldraw-starters/", import.meta.url),
 ];
 const pinnedOmr = new URL("../../../../.cache/omr/", import.meta.url);
 const HTTP_NOT_FOUND = 404;
@@ -83,38 +87,49 @@ function keptInItsTest<T>(
   return running;
 }
 
-async function pinnedText(path: string): Promise<string | null> {
-  for (const root of pinnedLibraries) {
+async function pinnedText(roots: ReadonlyArray<URL>, path: string): Promise<string | null> {
+  for (const root of roots) {
     const text = await readFile(new URL(path, root), "utf8").catch(() => null);
     if (text !== null) return text;
   }
   return null;
 }
 
-export const pinnedMirror: FetchFunction = async (url) => {
-  const path = LDRAW_PATH.exec(url)?.groups?.["path"];
-  const text = path === undefined ? null : await pinnedText(path);
-  return text === null ? new Response(null, { status: HTTP_NOT_FOUND }) : new Response(text);
-};
+function mirrorOf(roots: ReadonlyArray<URL>): FetchFunction {
+  return async (url) => {
+    const path = LDRAW_PATH.exec(url)?.groups?.["path"];
+    const text = path === undefined ? null : await pinnedText(roots, path);
+    return text === null ? new Response(null, { status: HTTP_NOT_FOUND }) : new Response(text);
+  };
+}
+
+export const pinnedMirror: FetchFunction = mirrorOf(pinnedLibraries);
+const starterMirror: FetchFunction = mirrorOf(starterLibraries);
 
 const LISTED_DIRECTORIES = ["parts", "p"] as const;
 
-let pinnedPathsRead: Promise<ReadonlySet<string>> | null = null;
+const pinnedPathsRead = new Map<ReadonlyArray<URL>, Promise<ReadonlySet<string>>>();
 
-function pinnedPaths(): Promise<ReadonlySet<string>> {
-  pinnedPathsRead ??= (async () => {
-    const paths = new Set<string>();
-    for (const root of pinnedLibraries) {
-      for (const directory of LISTED_DIRECTORIES) {
-        const entries = await readdir(new URL(`${directory}/`, root), { recursive: true }).catch(
-          (): string[] => [],
-        );
-        for (const entry of entries) paths.add(`${directory}/${entry.replaceAll("\\", "/")}`);
-      }
+async function readPinnedPaths(roots: ReadonlyArray<URL>): Promise<ReadonlySet<string>> {
+  const paths = new Set<string>();
+  for (const root of roots) {
+    for (const directory of LISTED_DIRECTORIES) {
+      const entries = await readdir(new URL(`${directory}/`, root), { recursive: true }).catch(
+        (): string[] => [],
+      );
+      for (const entry of entries) paths.add(`${directory}/${entry.replaceAll("\\", "/")}`);
     }
-    return paths;
-  })();
-  return pinnedPathsRead;
+  }
+  return paths;
+}
+
+function pinnedPaths(roots: ReadonlyArray<URL>): Promise<ReadonlySet<string>> {
+  let read = pinnedPathsRead.get(roots);
+  if (read === undefined) {
+    read = readPinnedPaths(roots);
+    pinnedPathsRead.set(roots, read);
+  }
+  return read;
 }
 
 const SUBFILE_LINE = /^\s*1(?:\s+\S+){13}\s+(?<file>\S.*?)\s*$/u;
@@ -126,9 +141,7 @@ async function unpinnedClosure(
   readLibrary: () => Promise<URL>,
 ): Promise<ReadonlySet<string>> {
   const servable = (path: string) => listed.has(path) && !pinned.has(path);
-  const wanted = parts
-    .map((part) => `parts/${part.slice(LDRAW_NAMESPACE.length)}.dat`)
-    .filter(servable);
+  const wanted = parts.map(partFile).filter(servable);
   const closure = new Set<string>();
   if (wanted.length === 0) return closure;
   const library = await readLibrary();
@@ -153,10 +166,11 @@ interface ServedLibrary {
   readonly declared: ReadonlySet<string>;
 }
 
-type LibraryScope = "declared closure" | "whole library";
+type LibraryScope = "declared closure" | "whole library" | "pinned parts declared";
 
 const DECLARED_CLOSURE: LibraryScope = "declared closure";
 const WHOLE_LIBRARY: LibraryScope = "whole library";
+const PINNED_PARTS_DECLARED: LibraryScope = "pinned parts declared";
 
 class PinnedLibraryListing implements ILibraryListing {
   private servedRead: Promise<ServedLibrary> | null = null;
@@ -166,18 +180,29 @@ class PinnedLibraryListing implements ILibraryListing {
     private readonly declaredParts: ReadonlyArray<string>,
     private readonly readLibrary: () => Promise<URL>,
     private readonly scope: LibraryScope,
+    private readonly roots: ReadonlyArray<URL>,
+    private readonly libraryFiles: ReadonlySet<string>,
   ) {}
 
   private served(): Promise<ServedLibrary> {
     this.servedRead ??= (async () => {
-      const [listed, pinned] = await Promise.all([this.listing.read(), pinnedPaths()]);
+      const [listed, pinned] = await Promise.all([this.listing.read(), pinnedPaths(this.roots)]);
       const declared =
         this.scope === WHOLE_LIBRARY
           ? new Set([...listed.files].filter((path) => !pinned.has(path)))
-          : await unpinnedClosure(this.declaredParts, listed.files, pinned, this.readLibrary);
+          : await this.declaredFiles(listed.files, pinned);
       return { listed, pinned, declared };
     })();
     return this.servedRead;
+  }
+
+  private async declaredFiles(
+    listed: ReadonlySet<string>,
+    pinned: ReadonlySet<string>,
+  ): Promise<ReadonlySet<string>> {
+    const closure = await unpinnedClosure(this.declaredParts, listed, pinned, this.readLibrary);
+    const files = [...this.libraryFiles].filter((path) => listed.has(path) && !pinned.has(path));
+    return new Set([...closure, ...files]);
   }
 
   async read(): Promise<ListedFiles> {
@@ -342,6 +367,10 @@ const LDRAW_NAMESPACE = "ldraw:";
 const LIBRARY_DIRECTORIES = ["parts/", "p/"] as const;
 const DAT_SUFFIX = /\.dat$/iu;
 
+function partFile(part: string): string {
+  return `parts/${part.slice(LDRAW_NAMESPACE.length)}.dat`;
+}
+
 function libraryPath(name: string): string {
   return name.toLowerCase().replaceAll("\\", "/");
 }
@@ -440,6 +469,8 @@ export class InThreadModelImporter implements IModelImporter {
     private readonly readArchive: ReadLibraryArchive = pinnedArchive,
     private readonly recordFailure: OutsidePartFailure = failTheRunningTest,
     private readonly scope: LibraryScope = DECLARED_CLOSURE,
+    private readonly roots: ReadonlyArray<URL> = pinnedLibraries,
+    private readonly libraryFiles: ReadonlySet<string> = new Set(),
   ) {}
 
   declaringOutsideParts(parts: ReadonlyArray<OutsidePart>): InThreadModelImporter {
@@ -456,6 +487,8 @@ export class InThreadModelImporter implements IModelImporter {
       this.readArchive,
       record,
       this.scope,
+      this.roots,
+      this.libraryFiles,
     );
   }
 
@@ -468,6 +501,8 @@ export class InThreadModelImporter implements IModelImporter {
       read,
       this.recordFailure,
       this.scope,
+      this.roots,
+      this.libraryFiles,
     );
   }
 
@@ -500,6 +535,8 @@ export class InThreadModelImporter implements IModelImporter {
         declaredParts,
         async () => archiveLibrary(await this.readArchive()),
         this.scope,
+        this.roots,
+        this.libraryFiles,
       );
       this.listings.set(key, listing);
     }
@@ -527,12 +564,15 @@ export class InThreadModelImporter implements IModelImporter {
     declarations?.imported.set(fileName, this.recordFailure);
     for (const part of result.partIds) declarations?.used.add(usage(fileName, part));
     const declared = declaredOutsideParts();
+    const pinnedFiles = await this.filesDeclaredByPinning();
     const issues = outsidePartIssues({
       fileName,
       result,
       bundleParts: new Set(context.partIds),
       dropped,
-      declared: (part) => declared.some(({ file, part: id }) => file === fileName && id === part),
+      declared: (part) =>
+        pinnedFiles.has(partFile(part)) ||
+        declared.some(({ file, part: id }) => file === fileName && id === part),
     });
     if (issues.length > 0) {
       declarations?.failed.add(fileName);
@@ -540,6 +580,10 @@ export class InThreadModelImporter implements IModelImporter {
       throw new Error(outsidePartMessage(issues));
     }
     return result;
+  }
+
+  private async filesDeclaredByPinning(): Promise<ReadonlySet<string>> {
+    return this.scope === PINNED_PARTS_DECLARED ? pinnedPaths(this.roots) : new Set();
   }
 
   private async compiled(fileName: string, text: string, lod: BundleLod): Promise<CompiledImport> {
@@ -609,5 +653,39 @@ export function wholeLibraryImporter(loader: IPartBundleLoader): InThreadModelIm
     pinnedArchive,
     failTheRunningTest,
     WHOLE_LIBRARY,
+  );
+}
+
+export function importerWithArchivedFiles(
+  loader: IPartBundleLoader,
+  connectors: PartConnectorSource,
+  libraryFiles: ReadonlyArray<string>,
+): InThreadModelImporter {
+  return new InThreadModelImporter(
+    loader,
+    connectors,
+    pinnedMirror,
+    bundleFiles,
+    pinnedArchive,
+    failTheRunningTest,
+    DECLARED_CLOSURE,
+    pinnedLibraries,
+    new Set(libraryFiles),
+  );
+}
+
+export function starterImporter(
+  loader: IPartBundleLoader,
+  connectors: PartConnectorSource,
+): InThreadModelImporter {
+  return new InThreadModelImporter(
+    loader,
+    connectors,
+    starterMirror,
+    bundleFiles,
+    pinnedArchive,
+    failTheRunningTest,
+    PINNED_PARTS_DECLARED,
+    starterLibraries,
   );
 }

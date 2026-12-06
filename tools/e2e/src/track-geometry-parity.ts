@@ -51,6 +51,10 @@ const SurveyRows = v.array(
     error: v.optional(v.string()),
   }),
 );
+const ThirdPartyTrack = v.object({
+  sources: v.array(v.looseObject({ namespace: v.string(), track: v.array(v.string()) })),
+});
+const MeasuredRows = v.array(v.looseObject({ part: v.string(), piece: v.optional(v.unknown()) }));
 
 type PartRow = v.InferOutput<typeof PartRows>[number];
 
@@ -249,6 +253,55 @@ function decodedRows(value: unknown, what: string): ReadonlyArray<PartRow> {
   return decoded.output;
 }
 
+interface MeasuredImports {
+  readonly identical: number;
+  readonly rows: number;
+  readonly measured: number;
+  readonly mismatches: ReadonlyArray<string>;
+}
+
+async function measuredImports(
+  values: {
+    readonly wasm: string;
+    readonly native: string;
+    readonly thirdParty: string;
+    readonly vendors: string;
+  },
+  request: ImportRequest,
+): Promise<MeasuredImports> {
+  const { sources } = v.parse(
+    ThirdPartyTrack,
+    JSON.parse(await readFile(values.thirdParty, "utf8")),
+  );
+  const module = new WebAssembly.Module(await readFile(values.wasm));
+  const mismatches: string[] = [];
+  let identical = 0;
+  let rows = 0;
+  let measured = 0;
+  for (const { namespace, track } of sources) {
+    const root = join(values.vendors, namespace);
+    const query = importQuery(request, track);
+    const nativeRows = v.parse(
+      MeasuredRows,
+      await native(values.native, { ...query, roots: [root] }),
+    );
+    const wasmRows = await new WasmTrackGeometry(
+      new BrickCompiler(module),
+      await libraryPaths(root),
+    ).answer(query);
+    const result = compared(
+      `${namespace} import-pieces`,
+      nativeRows,
+      decodedRows(wasmRows, "WASM import-pieces"),
+    );
+    identical += result.identical;
+    rows += nativeRows.length;
+    measured += nativeRows.filter((row) => row.piece !== undefined).length;
+    mismatches.push(...result.mismatches);
+  }
+  return { identical, rows, measured, mismatches };
+}
+
 function runWorker(job: ShardJob): Promise<ShardResult> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL(import.meta.url), {
@@ -285,7 +338,7 @@ async function main(): Promise<void> {
     options: {
       wasm: {
         type: "string",
-        default: "../../target/wasm32-wasip1/release/brick_compile_wasm.wasm",
+        default: "../../packages/engine-wasm/dist/brick-compile.wasm",
       },
       native: { type: "string", default: "../../target/release/track-geometry" },
       ldraw: { type: "string", default: "../../.cache/ldraw-library" },
@@ -293,6 +346,8 @@ async function main(): Promise<void> {
       bake: { type: "string", default: "../../.cache/library-bake" },
       gate: { type: "string", default: "../../docs/verified-facts/track-gate.json" },
       geometry: { type: "string", default: "../../docs/verified-facts/geometry.json" },
+      thirdParty: { type: "string", default: "../../tools/asset-pipeline/third-party-track.json" },
+      vendors: { type: "string", default: "../../.cache/third-party" },
       workers: { type: "string", default: String(availableParallelism()) },
     },
   });
@@ -395,9 +450,12 @@ async function main(): Promise<void> {
   mismatches.push(...imports.mismatches);
   const catalogIdentical = isDeepStrictEqual(nativeCatalog, wasmCatalog);
   if (!catalogIdentical) mismatches.push(`catalog of ${catalogParts.join(", ")}: differs`);
+  const measured = await measuredImports(values, request);
+  mismatches.push(...measured.mismatches);
+  if (measured.measured === 0) mismatches.push("no third-party curve imports as a measured curve");
 
   process.stdout.write(
-    `track geometry parity: the face rule finds ends on ${faceEndParts.length} of ${parts.length} library parts (${unreadableRows.length} unreadable); identical natively and in the shipped WASM compiler: ${counts.join(", ")}, ${imports.identical} of ${nativeImports.length} import-pieces in ${importBatches.length} batches against the bundle's ${request.wheelsets.length} pool wheelsets, and the catalog of ${catalogParts.length} pieces${catalogIdentical ? "" : " differs"}; native ${nativeSeconds.toFixed(0)} s on ${workers} processes, WASM ${wasmSeconds.toFixed(0)} s on ${workers} workers\n`,
+    `track geometry parity: the face rule finds ends on ${faceEndParts.length} of ${parts.length} library parts (${unreadableRows.length} unreadable); identical natively and in the shipped WASM compiler: ${counts.join(", ")}, ${imports.identical} of ${nativeImports.length} import-pieces in ${importBatches.length} batches against the bundle's ${request.wheelsets.length} pool wheelsets, ${measured.identical} of ${measured.rows} third-party curves imported as a user's own part (${measured.measured} measured as curves), and the catalog of ${catalogParts.length} pieces${catalogIdentical ? "" : " differs"}; native ${nativeSeconds.toFixed(0)} s on ${workers} processes, WASM ${wasmSeconds.toFixed(0)} s on ${workers} workers\n`,
   );
   for (const mismatch of mismatches.slice(0, MISMATCHES_SHOWN))
     process.stdout.write(`  ${mismatch}\n`);

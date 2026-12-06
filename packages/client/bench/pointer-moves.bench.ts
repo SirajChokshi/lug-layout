@@ -1,4 +1,4 @@
-import { ASSET_FETCHER, type IAssetFetcher } from "@brr/catalog";
+import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import { allocationSession, MIN_WARM_CALLS, type SessionWindow } from "@brr/config/allocation";
 import {
   RAY_NDC_X,
@@ -15,15 +15,23 @@ import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
 import { readdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mainThreadModules } from "../src/client.module.ts";
 import type { IEditor } from "../src/edit/editor.ts";
 import type { IStarterFiles } from "../src/starters/starter-files.ts";
-import { EDITOR, PLAN_SERVICE, STARTER_FILES, STARTER_WORLDS } from "../src/tokens.ts";
+import { starterImporter } from "../src/import/in-thread-importer.test-support.ts";
+import {
+  EDITOR,
+  MODEL_IMPORTER,
+  PLAN_SERVICE,
+  STARTER_FILES,
+  STARTER_WORLDS,
+} from "../src/tokens.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const startersRoot = new URL("../../../../apps/web/starters/", import.meta.url);
-const FIXTURE_STARTER = "station-stop";
+const FIXTURE_STARTER = "train-loop";
 const SHELF_WAITS = 500;
 const SHELF_WAIT_MS = 10;
 const LOAD_WAIT_MS = 10;
@@ -117,9 +125,16 @@ class BundleDirectoryFetcher implements IAssetFetcher {
 }
 
 class DirectoryStarterFiles implements IStarterFiles {
-  private readonly files = readdirSync(fileURLToPath(startersRoot), { recursive: true })
-    .map(String)
-    .filter((path) => path.endsWith(".json"));
+  private readonly files = readdirSync(fileURLToPath(startersRoot), {
+    recursive: true,
+    withFileTypes: true,
+  })
+    .filter((entry) => entry.isFile())
+    .map((entry) =>
+      relative(fileURLToPath(startersRoot), join(entry.parentPath, entry.name))
+        .split(sep)
+        .join("/"),
+    );
 
   paths(): ReadonlyArray<string> {
     return this.files;
@@ -140,6 +155,7 @@ class AimedBackend implements ISceneBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -159,6 +175,7 @@ class AimedBackend implements ISceneBackend {
   setPlanOverlays(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -244,8 +261,14 @@ container.load(
 );
 container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
 if (fixture) {
+  const loader = container.get(PART_BUNDLE_LOADER);
   container.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
   container.rebind(STARTER_FILES).toConstantValue(new DirectoryStarterFiles());
+  container.rebind(MODEL_IMPORTER).toConstantValue(
+    starterImporter(loader, {
+      read: (partId) => loader.readPartConnectors("standard", partId),
+    }),
+  );
 }
 const backend = new AimedBackend();
 container.rebind(SCENE_BACKEND).toConstantValue(backend);
@@ -465,6 +488,12 @@ async function moves(): Promise<(i: number) => void> {
         editor.pointerMove(0, 0);
       };
     }
+    case "road-stationary":
+      editor.chooseItem(ROAD_PLATE);
+      return () => {
+        aimAt(-3200, 3200);
+        editor.pointerMove(0, 0);
+      };
     case "road-hover":
       editor.chooseItem(ROAD_PLATE);
       return (i) => {

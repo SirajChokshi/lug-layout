@@ -13,34 +13,54 @@ interface Dyadic {
 }
 
 const FLOAT64_BYTES = 8;
-const MANTISSA_BITS = 52n;
 const EXPONENT_MASK = 0x7ff;
 const EXPONENT_BIAS_WITH_MANTISSA = 1075;
 const SUBNORMAL_EXPONENT = -1074;
 const HIGH_MANTISSA_MASK = 0xfffff;
+const HIDDEN_BIT = 0x100000;
+const WORD_BITS = 32;
+const WORD = 2 ** WORD_BITS;
 const SAFE_BITS = 60;
 const LDU_PER_TENTH_MM_NUMERATOR = 4n;
 const MM2_PER_LDU2_NUMERATOR = 4n;
 const MM2_PER_LDU2_DENOMINATOR = 25n;
 
-export function dyadic(value: number): Dyadic {
-  if (value === 0) return { mantissa: 0n, exponent: 0 };
-  const view = new DataView(new ArrayBuffer(FLOAT64_BYTES));
-  view.setFloat64(0, value);
-  const high = view.getUint32(0);
-  const low = view.getUint32(4);
+const float64 = new DataView(new ArrayBuffer(FLOAT64_BYTES));
+
+function trailingZeros32(word: number): number {
+  return 31 - Math.clz32(word & -word);
+}
+
+function mantissaHigh(high: number): number {
   const biased = (high >>> 20) & EXPONENT_MASK;
-  let mantissa = (BigInt(high & HIGH_MANTISSA_MASK) << 32n) | BigInt(low);
-  let exponent = SUBNORMAL_EXPONENT;
-  if (biased !== 0) {
-    mantissa |= 1n << MANTISSA_BITS;
-    exponent = biased - EXPONENT_BIAS_WITH_MANTISSA;
-  }
-  while ((mantissa & 1n) === 0n) {
-    mantissa >>= 1n;
-    exponent++;
-  }
-  return { mantissa: high >>> 31 === 1 ? -mantissa : mantissa, exponent };
+  return (high & HIGH_MANTISSA_MASK) | (biased === 0 ? 0 : HIDDEN_BIT);
+}
+
+function mantissaZeros(highMantissa: number, low: number): number {
+  return low !== 0 ? trailingZeros32(low) : WORD_BITS + trailingZeros32(highMantissa);
+}
+
+function dyadicExponent(value: number): number {
+  if (value === 0) return 0;
+  float64.setFloat64(0, value);
+  const high = float64.getUint32(0);
+  const biased = (high >>> 20) & EXPONENT_MASK;
+  const lowest = biased === 0 ? SUBNORMAL_EXPONENT : biased - EXPONENT_BIAS_WITH_MANTISSA;
+  return lowest + mantissaZeros(mantissaHigh(high), float64.getUint32(4));
+}
+
+function oddMantissa(value: number): bigint {
+  if (value === 0) return 0n;
+  float64.setFloat64(0, value);
+  const high = float64.getUint32(0);
+  const low = float64.getUint32(4);
+  const highMantissa = mantissaHigh(high);
+  const odd = (highMantissa * WORD + low) / 2 ** mantissaZeros(highMantissa, low);
+  return BigInt(high >>> 31 === 1 ? -odd : odd);
+}
+
+export function dyadic(value: number): Dyadic {
+  return { mantissa: oddMantissa(value), exponent: dyadicExponent(value) };
 }
 
 function unscaled(value: bigint, shift: number): number {
@@ -58,13 +78,13 @@ export class ExactFrame {
   readonly shift: number;
 
   constructor(values: ReadonlyArray<number>) {
-    const lowest = values.reduce((low, value) => Math.min(low, dyadic(value).exponent), 0);
+    let lowest = 0;
+    for (const value of values) lowest = Math.min(lowest, dyadicExponent(value));
     this.shift = 1 - lowest;
   }
 
   of(value: number): bigint {
-    const { mantissa, exponent } = dyadic(value);
-    return mantissa << BigInt(exponent + this.shift);
+    return oddMantissa(value) << BigInt(dyadicExponent(value) + this.shift);
   }
 
   rect(rect: LduRect): ExactRect {

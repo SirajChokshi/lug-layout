@@ -8,7 +8,7 @@ use crate::circle::{covers_circle as covers_exactly, half_turned, ArcSpan, Beari
 use crate::flatten::Flattener;
 use crate::ldraw::{self, ExactNumbers, Line};
 use crate::library::{resolve_reference, Library, Lod};
-use crate::pieces::{PieceMap, PieceNumbering, NO_PIECE};
+use crate::pieces::{PieceMap, PieceNumbering};
 use crate::round::{aligned_axis, place, unit_round, PlacedRound, UnitRound, UnitShape, Unplaced};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::exact::{Decimal, Exact, ExactAffine};
@@ -16,11 +16,14 @@ use brick_math::trig::{cos, sin};
 
 use super::axle::{AxleFound, AxleMiss, AxleProbe};
 use super::meta::{parse_metas, Meta};
+use super::primitive::{InnerEnd, SplitHole};
 use super::profile::Profile;
 use super::solid::{plan_axes, Probe, RoundShape, RoundSurface, Slab, Solid, HALF_GRID_LDU};
-use super::{
-    finished, joined_pieces, Caps, Connector, Gender, Issue, MatingFace, Scaling, Section,
-    SectionShape, Shape, Source, Status,
+use super::{finished, Issue};
+use brick_connect::NO_PIECE;
+use brick_connect::{
+    joined_pieces, Caps, Connector, Gender, MatingFace, Scaling, Section, SectionShape, Shape,
+    Source, Status,
 };
 use brick_math::identify::{
     decimal_sixteenths, identified, identifies, sixteenth, sixteenths, IDENTIFY_LDU,
@@ -443,6 +446,30 @@ fn face_probe(face: &MatingFace) -> Option<Probe> {
     })
 }
 
+fn inner_end(solid: &Solid, hole: &SplitHole) -> Option<InnerEnd> {
+    let axis = aligned_axis(hole.into_gap)?;
+    let radius = hole.bore_radius;
+    let probe = Probe {
+        axis,
+        inward: hole.into_gap[axis].signum(),
+        entrance: hole.inner_end,
+        radius,
+    };
+    let floor = solid.floor(&probe, radius);
+    let faces_back = floor.faces_probe == Some(true);
+    let at_the_end = (-IDENTIFY_LDU, IDENTIFY_LDU);
+    if solid.comes_within(&probe, at_the_end, radius, IDENTIFY_LDU) {
+        return (floor.depth <= IDENTIFY_LDU && faces_back)
+            .then_some(InnerEnd::Closed { beyond: 0.0 });
+    }
+    let across_the_gap = (IDENTIFY_LDU, hole.gap - IDENTIFY_LDU);
+    if !solid.comes_within(&probe, across_the_gap, radius, radius) {
+        return Some(InnerEnd::Open);
+    }
+    let beyond = sixteenth(floor.depth)?.max(0.0);
+    (faces_back && beyond < across_the_gap.1).then_some(InnerEnd::Closed { beyond })
+}
+
 pub struct InferredFeatures<'a, L: Library + ?Sized> {
     library: &'a L,
     vocabulary: SectionVocabulary,
@@ -603,7 +630,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
     }
 
     fn candidate_openness(&self, solid: &Solid, candidate: &Connector) -> Openness {
-        let Ok(faces) = super::mating_faces(candidate) else {
+        let Ok(faces) = brick_connect::mating_faces(candidate) else {
             return Openness::Unmeasurable;
         };
         faces
@@ -671,6 +698,49 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
             self.keep(connector, None, &mut inference);
         }
         inference
+    }
+
+    pub fn hole_inner_ends(&mut self, path: &str, holes: Vec<SplitHole>) -> Inference {
+        let prepared = self.prepare(path);
+        let mut inference = Inference::default();
+        for hole in holes {
+            match prepared
+                .solid
+                .as_ref()
+                .and_then(|solid| inner_end(solid, &hole))
+            {
+                Some(end) => self.identified(hole.with_inner_end(end), &mut inference),
+                None => inference.issues.push(Issue::UndrawnHoleInterior {
+                    primitive: hole.primitive,
+                    origin: hole.mouth,
+                }),
+            }
+        }
+        let kept = std::mem::take(&mut inference.connectors);
+        inference.connectors = kept
+            .iter()
+            .map(|connector| finished(connector, &mut inference.issues))
+            .collect();
+        let refused = std::mem::take(&mut inference.off_lattice);
+        inference.off_lattice = refused
+            .iter()
+            .map(|connector| finished(connector, &mut inference.issues))
+            .collect();
+        inference
+    }
+
+    fn identified(&self, connector: Connector, inference: &mut Inference) {
+        let mut shape = connector.shape.clone();
+        if let Shape::Cylinder { sections, .. } = &mut shape {
+            for section in sections.iter_mut() {
+                let Some(length) = self.vocabulary.length(section.shape, section.length) else {
+                    let (size, length) = (section.radius, section.length);
+                    return self.unidentified(connector, size, length, inference);
+                };
+                section.length = length;
+            }
+        }
+        self.keep(Connector { shape, ..connector }, None, inference);
     }
 
     pub fn infer(&mut self, path: &str) -> Inference {

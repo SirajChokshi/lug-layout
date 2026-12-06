@@ -12,14 +12,17 @@ import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import type { OmrErratum, PaletteModel } from "@brr/schema/bundle";
+import type { OmrErratum, Palette, PaletteModel } from "@brr/schema/bundle";
 import {
+  bundleRoots,
+  droppedPins,
+  lockDrift,
   restoreFiles,
-  unpinnedUserFileReferences,
   verifyConnectivity,
   verifyOmrErrata,
 } from "./fetch-ldraw.ts";
 import { DOWNLOAD_RETRY, type RetryingFetch } from "./fetch-retry.ts";
+import { auditClosure, bundleClosure, type LdrawFiles } from "./ldraw-closure.ts";
 
 const SOURCE = {
   kind: "github-mirror",
@@ -132,42 +135,150 @@ function serving(answers: Readonly<Record<string, ReadonlyArray<number | string>
   return { network, requested, sleeps };
 }
 
-describe("unpinnedUserFileReferences", () => {
-  it("names each library part a user's own file uses that the lock pins in neither parts/ nor p/, including parts inside the file's own embedded part, and never a part the file defines itself", () => {
+function memoryFiles(entries: Readonly<Record<string, string>>): LdrawFiles {
+  return {
+    read: async (paths) =>
+      new Map(
+        paths.flatMap((path) => {
+          const text = entries[path];
+          return text === undefined ? [] : [[path, new TextEncoder().encode(text)] as const];
+        }),
+      ),
+  };
+}
+
+describe("lockDrift", () => {
+  it("names each pin a fresh fetch from the current inputs would add, drop or change in every closure, keeping every pin a user's own file or a spec's pick reaches, through the library parts inside its embedded part and never the part itself", async () => {
+    const library = {
+      "LDConfig.ldr": "0 colours\n",
+      "parts/3001.dat":
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 S\\3001s01.dat\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 stud.dat\n",
+      "parts/s/3001s01.dat": "0 a subpart\n",
+      "p/stud.dat": "0 a stud\n",
+      "p/8/stud.dat": "0 a low-resolution stud\n",
+      "parts/3005.dat": "0 a brick the shadow file includes\n",
+      "parts/3010.dat": "0 a brick inside the user's own part\n",
+      "parts/1751.dat": "0 a part nothing reaches any more\n",
+      "parts/2431.dat": "0 a tile only an end-to-end spec picks\n",
+      "parts/4515.dat": "0 an audited slope\n",
+    };
+    const shadow = {
+      "LICENSE.md": "licence\n",
+      "parts/3001.dat": "0 !LDCAD SNAP_INCL [ref=3005.dat]\n",
+    };
     const booth = [
       "0 FILE my-booth.mpd",
       "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
       "1 16 0 -24 0 1 0 0 0 1 0 0 0 1 my-chimney.dat",
-      "1 15 40 -24 40 1 0 0 0 1 0 0 0 1 003672a.dat",
       "0 NOFILE",
       "0 FILE my-chimney.dat",
       "0 !LDRAW_ORG Unofficial_Part",
-      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat",
-      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 S\\3005s01.dat",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3010.dat",
       "0 NOFILE",
     ].join("\n");
-    const sign = [
-      "1 15 0 0 0 1 0 0 0 1 0 0 0 1 2431.dat",
-      "1 15 0 -8 0 1 0 0 0 1 0 0 0 1 stud.dat",
-    ].join("\n");
+    const pinnedHashes = (paths: ReadonlyArray<keyof typeof library>) =>
+      Object.fromEntries(paths.map((path) => [path, sha256(library[path])]));
     const lock = {
       source: SOURCE,
       files: {
-        "parts/3001.dat": sha256("3001"),
-        "parts/2431.dat": sha256("2431"),
-        "parts/s/3005s01.dat": sha256("3005s01"),
-        "p/stud.dat": sha256("stud"),
+        ...pinnedHashes([
+          "LDConfig.ldr",
+          "parts/3001.dat",
+          "p/stud.dat",
+          "parts/3005.dat",
+          "parts/1751.dat",
+          "parts/2431.dat",
+        ]),
+        "p/8/stud.dat": sha256("0 the stud before an upstream edit\n"),
+      },
+      connectivity: {
+        source: SOURCE,
+        files: {
+          "LICENSE.md": sha256(shadow["LICENSE.md"]),
+          "parts/3001.dat": sha256(shadow["parts/3001.dat"]),
+        },
+      },
+      audit: {
+        files: {},
+        absentParts: [],
+        connectivity: { source: SOURCE, files: { "LICENSE.md": sha256(shadow["LICENSE.md"]) } },
+      },
+      catalog: {},
+    };
+    const sources = { source: SOURCE, connectivitySource: SOURCE, catalogSources: [] };
+    const palette: Palette = {
+      ...sources,
+      config: ["LDConfig.ldr"],
+      unofficialAllowlist: [],
+      parts: [],
+      omrSource: SOURCE,
+      models: [],
+      audit: [],
+    };
+
+    const drift = lockDrift(
+      lock,
+      sources,
+      await bundleClosure(
+        bundleRoots(
+          palette,
+          [],
+          [],
+          [],
+          [{ path: "user-files/my-booth.mpd", source: booth }],
+          ["2431.dat"],
+        ),
+        memoryFiles(library),
+        memoryFiles(shadow),
+      ),
+      await auditClosure(["4515.dat", "9999.dat"], [], memoryFiles(library), memoryFiles(shadow)),
+    );
+
+    expect(drift).toEqual([
+      "ldraw.lock.json files: a fresh fetch would change p/8/stud.dat",
+      "ldraw.lock.json files: a fresh fetch would add parts/3010.dat",
+      "ldraw.lock.json files: a fresh fetch would add parts/s/3001s01.dat",
+      "ldraw.lock.json files: no input reaches parts/1751.dat, so a fresh fetch would drop it",
+      "ldraw.lock.json audit: a fresh fetch would add parts/4515.dat",
+      "ldraw.lock.json audit absentParts: a fresh fetch would add 9999",
+    ]);
+  });
+});
+
+describe("droppedPins", () => {
+  it("names each pin a re-pin drops because no input reaches it, in every pinned section of the lock, and never one it keeps or changes", () => {
+    const pins = (paths: ReadonlyArray<string>) =>
+      Object.fromEntries(paths.map((path) => [path, sha256(path)]));
+    const previous = {
+      source: SOURCE,
+      files: pins(["parts/3001.dat", "parts/1751.dat", "p/8/stud.dat"]),
+      connectivity: { source: SOURCE, files: pins(["parts/3001.dat", "parts/1751.dat"]) },
+      audit: {
+        files: pins(["parts/4515.dat", "parts/2445.dat"]),
+        absentParts: [],
+        connectivity: { source: SOURCE, files: pins(["LICENSE.md", "parts/2445.dat"]) },
+      },
+      catalog: {},
+    };
+    const repinned = {
+      ...previous,
+      files: {
+        ...pins(["parts/3001.dat", "parts/3010.dat"]),
+        "p/8/stud.dat": sha256("0 the stud after an upstream edit\n"),
+      },
+      connectivity: { source: SOURCE, files: pins(["parts/3001.dat"]) },
+      audit: {
+        files: pins(["parts/4515.dat"]),
+        absentParts: [],
+        connectivity: { source: SOURCE, files: pins(["LICENSE.md"]) },
       },
     };
 
-    expect(
-      unpinnedUserFileReferences(lock, [
-        { path: "user-files/my-booth.mpd", source: booth },
-        { path: "user-files/my-sign.ldr", source: sign },
-      ]),
-    ).toEqual([
-      "user-files/my-booth.mpd references 003672a.dat, which ldraw.lock.json doesn't pin; run fetch-ldraw",
-      "user-files/my-booth.mpd references 3005.dat, which ldraw.lock.json doesn't pin; run fetch-ldraw",
+    expect(droppedPins(previous, repinned)).toEqual([
+      "ldraw.lock.json files: no input reaches parts/1751.dat, so fetch-ldraw dropped it",
+      "ldraw.lock.json connectivity: no input reaches parts/1751.dat, so fetch-ldraw dropped it",
+      "ldraw.lock.json audit: no input reaches parts/2445.dat, so fetch-ldraw dropped it",
+      "ldraw.lock.json audit connectivity: no input reaches parts/2445.dat, so fetch-ldraw dropped it",
     ]);
   });
 });

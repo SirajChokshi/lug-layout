@@ -22,7 +22,11 @@ import {
   writeOrCheckPin,
   type ServedScope,
 } from "../publication/pinned-publication.ts";
-import { assembleLibraryConnectors, LIBRARY_CONNECTORS_PIN } from "./assemble.ts";
+import {
+  assembleLibraryConnectors,
+  LIBRARY_CONNECTORS_OUT,
+  LIBRARY_CONNECTORS_PIN,
+} from "./assemble.ts";
 import { LIBRARY_END_FACES, surveyEndFaces } from "./end-face-survey.ts";
 import { LIBRARY_MOVES, surveyMoves } from "./moves-survey.ts";
 import { libraryConnectorsPointer, libraryConnectorsPublication } from "./publish.ts";
@@ -33,7 +37,7 @@ const catalogRoot = join(repoRoot, ".cache", "catalog");
 const ldrawLibraryRoot = join(repoRoot, ".cache", "ldraw-library");
 const shadowLibraryRoot = join(repoRoot, ".cache", "ldcad-shadow-library");
 const buildRoot = join(repoRoot, ".cache", "library-connectors-build");
-const outRoot = join(toolRoot, "dist", "library-connectors");
+const outRoot = join(repoRoot, LIBRARY_CONNECTORS_OUT);
 const binary = join(repoRoot, "target", "release", "library-connectors");
 const trackGeometryBinary = join(repoRoot, "target", "release", "track-geometry");
 const LDRAW_NAMESPACE = "ldraw:";

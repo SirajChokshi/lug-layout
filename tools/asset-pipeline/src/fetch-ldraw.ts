@@ -7,10 +7,18 @@ import {
   parseLdraw,
   snapIncludeReferences,
   splitMultiPart,
-  subfileReferences,
 } from "./ldraw/parse.ts";
 import { byCodePoints } from "./code-point-order.ts";
 import { fetchWithRetry, NETWORK, type RetryingFetch } from "./fetch-retry.ts";
+import {
+  auditClosure,
+  bundleClosure,
+  SEARCH_DIRECTORIES,
+  type AuditClosureFiles,
+  type BundleClosureRoots,
+  type ClosureFiles,
+  type LdrawFiles,
+} from "./ldraw-closure.ts";
 import type {
   CatalogLocation,
   CatalogSource,
@@ -48,11 +56,6 @@ export interface InputLock {
   readonly catalog?: CatalogLock;
 }
 
-type Source = Palette["source"];
-
-const SEARCH_DIRECTORIES = ["parts/", "p/"] as const;
-const LOW_RESOLUTION_DIRECTORY = "p/8/";
-const CONNECTIVITY_LICENSE = "LICENSE.md";
 const RESTORE_CONCURRENCY = 16;
 const RESTORING_SUFFIX = ".restoring";
 const NOT_FOUND = 404;
@@ -82,44 +85,29 @@ export async function download(
   return bytes;
 }
 
-async function resolveReference(
-  source: Source,
-  reference: string,
-): Promise<{ path: string; bytes: Uint8Array } | undefined> {
-  for (const directory of SEARCH_DIRECTORIES) {
-    const path = directory + reference;
-    const bytes = await download(source, path);
-    if (bytes) return { path, bytes };
-  }
-  return undefined;
-}
-
 export function libraryReference(path: string): string {
   const directory = SEARCH_DIRECTORIES.find((prefix) => path.startsWith(prefix));
   return directory === undefined ? path : path.slice(directory.length);
 }
 
-class ConnectivityPins {
-  private readonly source: Source;
-  private readonly directory: string;
-  private readonly files: Record<string, string> = {};
-
-  constructor(source: Source, directory: string) {
-    this.source = source;
-    this.directory = directory;
-  }
-
-  async pin(path: string): Promise<string[]> {
-    if (path in this.files) return [];
-    const bytes = await download(this.source, path);
-    if (!bytes) return [];
-    await storeInto(this.directory, this.files, path, bytes);
-    return snapIncludeReferences(parseLdraw(new TextDecoder().decode(bytes)));
-  }
-
-  lock(): ConnectivityLock {
-    return { source: this.source, files: sortedRecord(this.files) };
-  }
+export function networkFiles(
+  source: CatalogLocation,
+  network: RetryingFetch = NETWORK,
+): LdrawFiles {
+  return {
+    async read(paths) {
+      const found = new Map<string, Uint8Array>();
+      const pending = [...new Set(paths)];
+      const worker = async (): Promise<void> => {
+        for (let path = pending.shift(); path !== undefined; path = pending.shift()) {
+          const bytes = await download(source, path, network);
+          if (bytes !== undefined) found.set(path, bytes);
+        }
+      };
+      await Promise.all(Array.from({ length: RESTORE_CONCURRENCY }, worker));
+      return found;
+    },
+  };
 }
 
 export interface PinnedClosure {
@@ -132,76 +120,62 @@ export interface UserFile {
   readonly source: string;
 }
 
-export async function fetchClosure(
+export function bundleRoots(
   palette: Palette,
-  outDirectory: string,
-  connectivityDirectory: string,
   modelSources: ReadonlyArray<string>,
   studPrimitives: ReadonlyArray<string>,
   probeParts: ReadonlyArray<string>,
   userFiles: ReadonlyArray<UserFile>,
   libraryParts: ReadonlyArray<string>,
-): Promise<PinnedClosure> {
-  const files: Record<string, string> = {};
-  const connectivity = new ConnectivityPins(palette.connectivitySource, connectivityDirectory);
-  await connectivity.pin(CONNECTIVITY_LICENSE);
-  const queue: string[] = [
-    ...new Set([
-      ...palette.parts.map((part) => `${part.id}.dat`),
-      ...studPrimitives,
-      ...probeParts.map(libraryReference),
-      ...modelSources.flatMap((source) => {
-        const structure = modelStructure(source);
-        return [...structure.parts, ...structure.inlinePartReferences];
-      }),
-      ...userFiles.flatMap(({ source }) => libraryReferences(source)),
-      ...libraryParts,
-    ]),
-  ];
-  const seen = new Set<string>(queue);
-
-  async function store(path: string, bytes: Uint8Array): Promise<string[]> {
-    const target = join(outDirectory, path);
-    await mkdir(dirname(target), { recursive: true });
-    await writeFile(target, bytes);
-    files[path] = sha256(bytes);
-    return connectivity.pin(path);
-  }
-
-  for (const configFile of palette.config) {
-    const bytes = await download(palette.source, configFile);
-    if (!bytes) throw new Error(`missing config file ${configFile}`);
-    await store(configFile, bytes);
-  }
-
-  while (queue.length > 0) {
-    const reference = queue.shift();
-    if (reference === undefined) break;
-    const resolved = await resolveReference(palette.source, reference);
-    if (!resolved) throw new Error(`unresolved LDraw reference ${reference}`);
-    const children = [
-      ...(await store(resolved.path, resolved.bytes)),
-      ...subfileReferences(parseLdraw(new TextDecoder().decode(resolved.bytes))),
-    ];
-    if (resolved.path.startsWith("p/") && !resolved.path.startsWith(LOW_RESOLUTION_DIRECTORY)) {
-      const lowResolution = await download(palette.source, LOW_RESOLUTION_DIRECTORY + reference);
-      if (lowResolution) {
-        children.push(
-          ...(await store(LOW_RESOLUTION_DIRECTORY + reference, lowResolution)),
-          ...subfileReferences(parseLdraw(new TextDecoder().decode(lowResolution))),
-        );
-      }
-    }
-    for (const child of children) {
-      if (seen.has(child)) continue;
-      seen.add(child);
-      queue.push(child);
-    }
-  }
-
+): BundleClosureRoots {
   return {
-    closure: { source: palette.source, files: sortedRecord(files) },
-    connectivity: connectivity.lock(),
+    config: palette.config,
+    references: [
+      ...new Set([
+        ...palette.parts.map((part) => `${part.id}.dat`),
+        ...studPrimitives,
+        ...probeParts.map(libraryReference),
+        ...modelSources.flatMap((source) => {
+          const structure = modelStructure(source);
+          return [...structure.parts, ...structure.inlinePartReferences];
+        }),
+        ...userFiles.flatMap(({ source }) => libraryReferences(source)),
+        ...libraryParts,
+      ]),
+    ],
+  };
+}
+
+export function auditSeeds(palette: Palette): string[] {
+  return palette.audit.flatMap((group) => group.parts.map((part) => `${part}.dat`));
+}
+
+async function storeAll(
+  directory: string,
+  files: ReadonlyMap<string, Uint8Array>,
+): Promise<Record<string, string>> {
+  const pinned: Record<string, string> = {};
+  for (const [path, bytes] of files) await storeInto(directory, pinned, path, bytes);
+  return sortedRecord(pinned);
+}
+
+export async function fetchClosure(
+  palette: Palette,
+  roots: BundleClosureRoots,
+  outDirectory: string,
+  connectivityDirectory: string,
+): Promise<PinnedClosure> {
+  const closure = await bundleClosure(
+    roots,
+    networkFiles(palette.source),
+    networkFiles(palette.connectivitySource),
+  );
+  return {
+    closure: { source: palette.source, files: await storeAll(outDirectory, closure.files) },
+    connectivity: {
+      source: palette.connectivitySource,
+      files: await storeAll(connectivityDirectory, closure.connectivity),
+    },
   };
 }
 
@@ -227,40 +201,23 @@ export async function fetchAuditInputs(
   connectivityDirectory: string,
   vocabularySnaps: ReadonlyArray<string>,
 ): Promise<AuditLock> {
-  const files: Record<string, string> = {};
-  const absentParts: string[] = [];
-  const connectivity = new ConnectivityPins(palette.connectivitySource, connectivityDirectory);
-  await connectivity.pin(CONNECTIVITY_LICENSE);
-  const seeds = palette.audit.flatMap((group) => group.parts.map((part) => `${part}.dat`));
-  const seen = new Set<string>(seeds);
-  const queue = [...seeds];
-  const enqueue = (references: ReadonlyArray<string>): void => {
-    for (const reference of references) {
-      if (seen.has(reference)) continue;
-      seen.add(reference);
-      queue.push(reference);
-    }
-  };
-  for (const path of vocabularySnaps) enqueue(await connectivity.pin(path));
-  for (let reference = queue.shift(); reference !== undefined; reference = queue.shift()) {
-    const resolved = await resolveReference(palette.source, reference);
-    if (!resolved) {
-      if (!seeds.includes(reference)) throw new Error(`unresolved LDraw reference ${reference}`);
-      absentParts.push(reference.replace(/\.dat$/u, ""));
-      continue;
-    }
-    await storeInto(auditDirectory, files, resolved.path, resolved.bytes);
-    enqueue(await connectivity.pin(resolved.path));
-    enqueue(subfileReferences(parseLdraw(new TextDecoder().decode(resolved.bytes))));
-  }
+  const audit = await auditClosure(
+    auditSeeds(palette),
+    vocabularySnaps,
+    networkFiles(palette.source),
+    networkFiles(palette.connectivitySource),
+  );
   return {
-    files: sortedRecord(files),
-    absentParts: absentParts.toSorted(),
-    connectivity: connectivity.lock(),
+    files: await storeAll(auditDirectory, audit.files),
+    absentParts: audit.absentParts,
+    connectivity: {
+      source: palette.connectivitySource,
+      files: await storeAll(connectivityDirectory, audit.connectivity),
+    },
   };
 }
 
-function sameSource(a: Palette["source"], b: Palette["source"]): boolean {
+function sameSource(a: CatalogLocation, b: CatalogLocation): boolean {
   return a.kind === b.kind && a.repo === b.repo && a.commit === b.commit && a.root === b.root;
 }
 
@@ -633,18 +590,133 @@ export function pinsReference(lock: InputLock, reference: string): boolean {
   return SEARCH_DIRECTORIES.some((directory) => `${directory}${reference}` in lock.files);
 }
 
-export function unpinnedUserFileReferences(
-  lock: InputLock,
-  userFiles: ReadonlyArray<UserFile>,
+function unreachablePin(name: string, path: string): string {
+  return `${name}: no input reaches ${path}`;
+}
+
+function pinDrift(
+  name: string,
+  pinned: Readonly<Record<string, string>>,
+  fresh: ReadonlyMap<string, Uint8Array>,
 ): string[] {
-  return userFiles.flatMap(({ path, source }) =>
-    libraryReferences(source)
-      .filter((reference) => !pinsReference(lock, reference))
-      .map(
-        (reference) =>
-          `${path} references ${reference}, which ldraw.lock.json doesn't pin; run fetch-ldraw`,
-      ),
-  );
+  const hashes = new Map([...fresh].map(([path, bytes]) => [path, sha256(bytes)] as const));
+  const changes: string[] = [];
+  for (const path of [...hashes.keys()].toSorted(byCodePoints)) {
+    const before = pinned[path];
+    if (before === undefined) changes.push(`${name}: a fresh fetch would add ${path}`);
+    else if (before !== hashes.get(path))
+      changes.push(`${name}: a fresh fetch would change ${path}`);
+  }
+  for (const path of Object.keys(pinned).toSorted(byCodePoints)) {
+    if (!hashes.has(path))
+      changes.push(`${unreachablePin(name, path)}, so a fresh fetch would drop it`);
+  }
+  return changes;
+}
+
+function listDrift(
+  name: string,
+  pinned: ReadonlyArray<string>,
+  fresh: ReadonlyArray<string>,
+): string[] {
+  const before = new Set(pinned);
+  const after = new Set(fresh);
+  return [
+    ...fresh
+      .filter((item) => !before.has(item))
+      .map((item) => `${name}: a fresh fetch would add ${item}`),
+    ...pinned
+      .filter((item) => !after.has(item))
+      .map((item) => `${name}: a fresh fetch would drop ${item}`),
+  ];
+}
+
+function sourceDrift(
+  name: string,
+  pinned: CatalogLocation | undefined,
+  fresh: CatalogLocation,
+): string[] {
+  if (pinned !== undefined && sameSource(pinned, fresh)) return [];
+  return [`${name}: a fresh fetch would pin ${fresh.repo}@${fresh.commit}`];
+}
+
+function catalogDrift(pinned: CatalogLock, sources: ReadonlyArray<CatalogSource>): string[] {
+  const changes: string[] = [];
+  for (const { name, use, source, files } of sources) {
+    const entry = pinned[name];
+    const label = `ldraw.lock.json catalog.${name}`;
+    if (entry === undefined) {
+      changes.push(`${label}: a fresh fetch would add it`);
+      continue;
+    }
+    if (entry.use !== use) changes.push(`${label}: a fresh fetch would set use ${use}`);
+    changes.push(...sourceDrift(label, entry.source, source));
+    changes.push(...listDrift(`${label} files`, Object.keys(entry.files), files));
+  }
+  const named = new Set(sources.map(({ name }) => name));
+  for (const name of Object.keys(pinned)) {
+    if (!named.has(name))
+      changes.push(`ldraw.lock.json catalog.${name}: a fresh fetch would drop it`);
+  }
+  return changes;
+}
+
+export function lockDrift(
+  lock: InputLock,
+  palette: Pick<Palette, "source" | "connectivitySource" | "catalogSources">,
+  bundle: ClosureFiles,
+  audit: AuditClosureFiles,
+): string[] {
+  return [
+    ...sourceDrift("ldraw.lock.json source", lock.source, palette.source),
+    ...pinDrift("ldraw.lock.json files", lock.files, bundle.files),
+    ...sourceDrift(
+      "ldraw.lock.json connectivity",
+      lock.connectivity?.source,
+      palette.connectivitySource,
+    ),
+    ...pinDrift(
+      "ldraw.lock.json connectivity",
+      lock.connectivity?.files ?? {},
+      bundle.connectivity,
+    ),
+    ...pinDrift("ldraw.lock.json audit", lock.audit?.files ?? {}, audit.files),
+    ...listDrift(
+      "ldraw.lock.json audit absentParts",
+      lock.audit?.absentParts ?? [],
+      audit.absentParts,
+    ),
+    ...sourceDrift(
+      "ldraw.lock.json audit connectivity",
+      lock.audit?.connectivity.source,
+      palette.connectivitySource,
+    ),
+    ...pinDrift(
+      "ldraw.lock.json audit connectivity",
+      lock.audit?.connectivity.files ?? {},
+      audit.connectivity,
+    ),
+    ...catalogDrift(lock.catalog ?? {}, palette.catalogSources),
+  ];
+}
+
+const PIN_SECTIONS: ReadonlyArray<
+  readonly [string, (lock: InputLock) => Readonly<Record<string, string>>]
+> = [
+  ["ldraw.lock.json files", (lock) => lock.files],
+  ["ldraw.lock.json connectivity", (lock) => lock.connectivity?.files ?? {}],
+  ["ldraw.lock.json audit", (lock) => lock.audit?.files ?? {}],
+  ["ldraw.lock.json audit connectivity", (lock) => lock.audit?.connectivity.files ?? {}],
+];
+
+export function droppedPins(previous: InputLock, next: InputLock): string[] {
+  return PIN_SECTIONS.flatMap(([name, pins]) => {
+    const kept = pins(next);
+    return Object.keys(pins(previous))
+      .filter((path) => kept[path] === undefined)
+      .toSorted(byCodePoints)
+      .map((path) => `${unreachablePin(name, path)}, so fetch-ldraw dropped it`);
+  });
 }
 
 export async function renderTestDataAttribution(

@@ -226,7 +226,7 @@ async function main(): Promise<void> {
       inferred: { type: "string", default: "../asset-pipeline/inferred-connectors.json" },
       wasm: {
         type: "string",
-        default: "../../target/wasm32-wasip1/release/brick_compile_wasm.wasm",
+        default: "../../packages/engine-wasm/dist/brick-compile.wasm",
       },
       ldraw: { type: "string", default: "../../.cache/ldraw-library" },
       workers: { type: "string", default: String(availableParallelism()) },
