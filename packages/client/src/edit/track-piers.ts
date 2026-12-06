@@ -1,7 +1,7 @@
 import { PART_BUNDLE_LOADER, type IPartBundleLoader } from "@brr/catalog";
 import type { BundleLod } from "@brr/schema/bundle";
 import type { PlacementPose } from "@brr/domain";
-import { PLATE_LDU } from "@brr/math";
+import { PLATE_LDU, STUD_LDU } from "@brr/math";
 import { inject, injectable } from "inversify";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import { PLACEABLE_CATALOG, WORLD_SESSION } from "../tokens.ts";
@@ -9,6 +9,7 @@ import type { IWorldSession } from "./world-session.ts";
 import { BOX_FLOATS } from "./local-box.ts";
 import type { Placeable } from "./placeable.ts";
 import {
+  flatPierStack,
   pierColors,
   pierFile,
   pierKits,
@@ -16,7 +17,13 @@ import {
   type PierFile,
   type PierKit,
 } from "./pier-kit.ts";
-import { PierSites, pierGeometry, type PierGeometry } from "./pier-sites.ts";
+import {
+  PierSites,
+  UNGROUNDED,
+  pierGeometry,
+  type PierGeometry,
+  type PierGrounding,
+} from "./pier-sites.ts";
 import { posedBoxInto } from "./placed-chunks.ts";
 
 const PIER_PARTS_LOD: BundleLod = "standard";
@@ -28,13 +35,20 @@ const MIN_X = 0;
 const MIN_Z = 2;
 const MAX_X = 3;
 const MAX_Z = 5;
+const Y = 1;
+const STUD_TOP = 0;
+const FLAT_TOP = 1;
+const TOPS = 2;
 const NO_PIERS: ReadonlyArray<PlacementPose> = [];
+
+type PierTop = typeof STUD_TOP | typeof FLAT_TOP;
 
 export interface PierPiece {
   readonly indices: ReadonlyArray<number>;
   readonly bottomLdu: number;
   readonly antiStuds: Int32Array;
   readonly heldAntiStuds: Int32Array;
+  readonly restPoints: Float64Array;
   readonly trackColor: number | null;
   readonly centreX: number;
   readonly centreZ: number;
@@ -47,13 +61,20 @@ export type PierFits = (
   piece: PierPiece,
 ) => boolean;
 
+export interface PierGroundSource {
+  around(minX: number, minZ: number, maxX: number, maxZ: number): void;
+  readonly grounded: PierGrounding;
+}
+
 export interface PierRequest {
   readonly pieces: ReadonlyArray<PierPiece>;
   readonly fits: PierFits;
+  readonly ground?: PierGroundSource;
 }
 
 export interface PierWant {
   readonly heldAntiStuds: Int32Array;
+  readonly restPoints: Float64Array;
   readonly bottomLdu: number;
   readonly trackColor: number | null;
 }
@@ -71,14 +92,14 @@ interface PierOffer {
 }
 
 class PierOffers {
-  private readonly byKit: Array<Map<number, Map<number, PierOffer>>> = [];
+  private readonly byKey: Array<Map<number, Map<number, PierOffer>>> = [];
 
-  get(kit: number, heightPlates: number, trackColor: number): PierOffer | undefined {
-    return this.byKit[kit]?.get(heightPlates)?.get(trackColor);
+  get(key: number, heightPlates: number, trackColor: number): PierOffer | undefined {
+    return this.byKey[key]?.get(heightPlates)?.get(trackColor);
   }
 
-  set(kit: number, heightPlates: number, trackColor: number, offer: PierOffer): void {
-    const heights = (this.byKit[kit] ??= new Map());
+  set(key: number, heightPlates: number, trackColor: number, offer: PierOffer): void {
+    const heights = (this.byKey[key] ??= new Map());
     let colors = heights.get(heightPlates);
     if (!colors) {
       colors = new Map();
@@ -87,8 +108,8 @@ class PierOffers {
     colors.set(trackColor, offer);
   }
 
-  drop(kit: number, heightPlates: number, trackColor: number, offer: PierOffer): void {
-    const colors = this.byKit[kit]?.get(heightPlates);
+  drop(key: number, heightPlates: number, trackColor: number, offer: PierOffer): void {
+    const colors = this.byKey[key]?.get(heightPlates);
     if (colors?.get(trackColor) === offer) colors.delete(trackColor);
   }
 }
@@ -111,6 +132,7 @@ export class TrackPiers implements ITrackPiers {
   private readonly posed = new Float64Array(BOX_FLOATS);
   private taken = new Float64Array(BOX_FLOATS);
   private takenCount = 0;
+  private waiting: PierOffer | null = null;
 
   constructor(
     @inject(WORLD_SESSION) private readonly session: IWorldSession,
@@ -122,7 +144,9 @@ export class TrackPiers implements ITrackPiers {
     if (wants.length === 0) return;
     void this.kitList().then(
       (kits) => {
-        for (const want of wants) void this.offer(kits, want).ready.catch(() => undefined);
+        for (const want of wants) {
+          void this.preparedOffer(kits, want)?.ready.catch(() => undefined);
+        }
       },
       () => undefined,
     );
@@ -131,56 +155,130 @@ export class TrackPiers implements ITrackPiers {
   chosen(request: PierRequest): ReadonlyArray<PlacementPose> | null {
     const kits = this.loadedKits;
     if (!kits) return null;
-    const { pieces, fits } = request;
-    for (let p = 0; p < pieces.length; p++) {
-      const piece = pieces[p];
-      const offer = piece && this.preparedFor(kits, piece);
-      if (offer === undefined || (offer !== null && !offer.settled)) return null;
-    }
     this.takenCount = 0;
+    this.waiting = null;
     let chosen: PlacementPose[] | null = null;
+    const { pieces, ground } = request;
+    if (ground) this.surround(kits, pieces, ground);
     for (let p = 0; p < pieces.length; p++) {
       const piece = pieces[p];
-      const refId = piece ? (this.preparedFor(kits, piece)?.refId ?? NOT_PREPARED) : NOT_PREPARED;
-      const pier = refId === NOT_PREPARED ? null : this.catalog.placeables()[refId];
-      if (!piece || !pier) continue;
-      const pose = this.firstFitting(pier, refId, piece, fits);
+      if (!piece) continue;
+      const pose = this.pierFor(kits, piece, request);
+      if (this.waiting) return null;
       if (pose) (chosen ??= []).push(pose);
     }
     return chosen ?? NO_PIERS;
   }
 
   async piersFor(request: PierRequest): Promise<ReadonlyArray<PlacementPose>> {
-    const kits = await this.kitList();
-    const offers: Array<Promise<void>> = [];
-    for (const piece of request.pieces) {
-      if (heightOf(piece.bottomLdu) !== null) offers.push(this.offer(kits, piece).ready);
+    await this.kitList();
+    for (;;) {
+      const chosen = this.chosen(request);
+      if (chosen) return chosen;
+      const waiting = this.waiting;
+      if (!waiting) return NO_PIERS;
+      await waiting.ready;
     }
-    await Promise.all(offers);
-    return this.chosen(request) ?? NO_PIERS;
   }
 
-  private preparedFor(
+  private pierFor(
     kits: ReadonlyArray<PierKit>,
     piece: PierPiece,
-  ): PierOffer | null | undefined {
+    request: PierRequest,
+  ): PlacementPose | null {
     const height = heightOf(piece.bottomLdu);
     if (height === null) return null;
+    const grounding = request.ground?.grounded ?? UNGROUNDED;
     const kit = this.sites.kitOf(kits, piece.heldAntiStuds);
-    if (kit < 0) return null;
-    return this.offers.get(kit, height, piece.trackColor ?? NO_TRACK_COLOR);
+    if (kit >= 0) {
+      const offer = this.settledOffer(kits, kit, height, piece.trackColor, STUD_TOP);
+      const pier = offer && this.pierOf(offer);
+      const geometry = pier && this.geometryOf(pier);
+      if (offer && pier && geometry && geometry.topLdu === piece.bottomLdu) {
+        const { antiStuds, centreX, centreZ } = piece;
+        const count = this.sites.rank(geometry, pier.box, antiStuds, centreX, centreZ, grounding);
+        if (count > 0) return this.firstFitting(pier, offer.refId, count, piece, request.fits);
+      }
+      if (this.waiting) return null;
+    }
+    if (piece.restPoints.length === 0) return null;
+    for (let k = 0; k < kits.length; k++) {
+      const capped = kits[k];
+      if (!capped || !flatPierStack(capped, height)) continue;
+      const offer = this.settledOffer(kits, k, height, piece.trackColor, FLAT_TOP);
+      if (this.waiting) return null;
+      const pier = offer && this.pierOf(offer);
+      if (!offer || !pier || pier.box.max[Y] !== piece.bottomLdu) continue;
+      const { restPoints, centreX, centreZ } = piece;
+      const count = this.sites.rankFlat(pier.box, restPoints, centreX, centreZ, grounding);
+      const pose = this.firstFitting(pier, offer.refId, count, piece, request.fits);
+      if (pose) return pose;
+    }
+    return null;
+  }
+
+  private surround(
+    kits: ReadonlyArray<PierKit>,
+    pieces: ReadonlyArray<PierPiece>,
+    ground: PierGroundSource,
+  ): void {
+    let reach = 0;
+    for (const kit of kits) reach = Math.max(reach, kit.footprint.wide * STUD_LDU);
+    let minX = Number.POSITIVE_INFINITY;
+    let minZ = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxZ = Number.NEGATIVE_INFINITY;
+    const cover = (x0: number, z0: number, x1: number, z1: number) => {
+      minX = Math.min(minX, x0);
+      minZ = Math.min(minZ, z0);
+      maxX = Math.max(maxX, x1);
+      maxZ = Math.max(maxZ, z1);
+    };
+    for (const piece of pieces) {
+      const { antiStuds, restPoints } = piece;
+      for (let i = 0; i + 1 < antiStuds.length; i += 2) {
+        const x = (antiStuds[i] ?? 0) * STUD_LDU;
+        const z = (antiStuds[i + 1] ?? 0) * STUD_LDU;
+        cover(x, z, x + STUD_LDU, z + STUD_LDU);
+      }
+      for (let i = 0; i + 1 < restPoints.length; i += 2) {
+        cover(
+          restPoints[i] ?? 0,
+          restPoints[i + 1] ?? 0,
+          restPoints[i] ?? 0,
+          restPoints[i + 1] ?? 0,
+        );
+      }
+    }
+    if (minX > maxX || minZ > maxZ) ground.around(0, 0, 0, 0);
+    else ground.around(minX - reach, minZ - reach, maxX + reach, maxZ + reach);
+  }
+
+  private settledOffer(
+    kits: ReadonlyArray<PierKit>,
+    kit: number,
+    height: number,
+    trackColor: number | null,
+    top: PierTop,
+  ): PierOffer | null {
+    const offer = this.offer(kits, kit, height, trackColor, top);
+    if (offer.settled) return offer;
+    this.waiting = offer;
+    return null;
+  }
+
+  private pierOf(offer: PierOffer): Placeable | null {
+    return offer.refId === NOT_PREPARED ? null : (this.catalog.placeables()[offer.refId] ?? null);
   }
 
   private firstFitting(
     pier: Placeable,
     refId: number,
+    count: number,
     piece: PierPiece,
     fits: PierFits,
   ): PlacementPose | null {
-    const geometry = this.geometryOf(pier);
-    if (!geometry || geometry.topLdu !== piece.bottomLdu) return null;
     const sites = this.sites;
-    const count = sites.rank(geometry, pier.box, piece.antiStuds, piece.centreX, piece.centreZ);
     for (let rank = 0; rank < count; rank++) {
       const x = sites.x(rank);
       const z = sites.z(rank);
@@ -230,15 +328,34 @@ export class TrackPiers implements ITrackPiers {
     this.takenCount++;
   }
 
-  private offer(kits: ReadonlyArray<PierKit>, want: PierWant): PierOffer {
+  private preparedOffer(kits: ReadonlyArray<PierKit>, want: PierWant): PierOffer | null {
     const height = heightOf(want.bottomLdu);
+    if (height === null) return null;
     const kit = this.sites.kitOf(kits, want.heldAntiStuds);
-    const color = want.trackColor ?? NO_TRACK_COLOR;
-    const known = height === null || kit < 0 ? undefined : this.offers.get(kit, height, color);
+    if (kit >= 0) return this.offer(kits, kit, height, want.trackColor, STUD_TOP);
+    if (want.restPoints.length === 0) return null;
+    const capped = kits.findIndex((candidate) => flatPierStack(candidate, height) !== null);
+    return capped < 0 ? null : this.offer(kits, capped, height, want.trackColor, FLAT_TOP);
+  }
+
+  private offer(
+    kits: ReadonlyArray<PierKit>,
+    kit: number,
+    height: number,
+    trackColor: number | null,
+    top: PierTop,
+  ): PierOffer {
+    const color = trackColor ?? NO_TRACK_COLOR;
+    const key = kit * TOPS + top;
+    const known = this.offers.get(key, height, color);
     if (known) return known;
     const chosenKit = kits[kit];
-    const stack = chosenKit && height !== null ? pierStack(chosenKit, height) : null;
-    const colors = stack && pierColors(stack, want.trackColor);
+    const stack = !chosenKit
+      ? null
+      : top === FLAT_TOP
+        ? flatPierStack(chosenKit, height)
+        : pierStack(chosenKit, height);
+    const colors = stack && pierColors(stack, trackColor);
     const file = chosenKit && stack && colors ? pierFile(chosenKit, stack, colors) : null;
     const offer: PierOffer = {
       refId: NOT_PREPARED,
@@ -251,10 +368,8 @@ export class TrackPiers implements ITrackPiers {
               offer.settled = true;
             }),
     };
-    if (height !== null && kit >= 0) {
-      this.offers.set(kit, height, color, offer);
-      offer.ready.catch(() => this.offers.drop(kit, height, color, offer));
-    }
+    this.offers.set(key, height, color, offer);
+    offer.ready.catch(() => this.offers.drop(key, height, color, offer));
     return offer;
   }
 

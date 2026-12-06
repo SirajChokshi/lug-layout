@@ -1,11 +1,11 @@
 #![forbid(unsafe_code)]
 
-use brick_compile::connect::{FaceSection, Gender, SnapShape};
 use brick_compile::lattice::{AxisPose, LatticeReceptor};
 use brick_compile::vehicle::PartFace;
-use brick_compile::wire;
 
 use crate::frame::Request;
+use crate::wire;
+use brick_connect::{constants, FaceSection, Gender, SnapShape};
 
 const INSTANCE_PARTS: &str = wire::face_segment::INSTANCE_PARTS;
 const PART_STARTS: &str = wire::face_segment::PART_STARTS;
@@ -23,9 +23,9 @@ const SEGMENTS: [&str; 12] = wire::face_segment::ALL;
 const WORD_BYTES: usize = 4;
 const DOUBLE_BYTES: usize = 8;
 const COORDINATES: usize = 3;
-const DIRECTION_CODES: u8 = wire::axis::ALL.len() as u8;
-const MALE: u8 = wire::gender::MALE;
-const FEMALE: u8 = wire::gender::FEMALE;
+const DIRECTION_CODES: u8 = constants::axis::ALL.len() as u8;
+const MALE: u8 = constants::gender::MALE;
+const FEMALE: u8 = constants::gender::FEMALE;
 
 pub struct DrawnFaces {
     instance_parts: Vec<usize>,

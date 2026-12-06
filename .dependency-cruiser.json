@@ -143,7 +143,7 @@
         "path": "^packages/import/"
       },
       "to": {
-        "pathNot": "^packages/(math|schema|domain|catalog|compile-wasm|import)/"
+        "pathNot": "^packages/(math|schema|domain|catalog|import)/"
       }
     },
     {
@@ -199,7 +199,7 @@
       },
       "to": {
         "pathNot": [
-          "^packages/(rpc|sim|import|render|math|schema|domain|catalog|compile-wasm|workers)/",
+          "^packages/(rpc|sim|import|render|math|schema|domain|catalog|workers)/",
           "(^|/)node_modules/inversify/"
         ]
       }
@@ -212,7 +212,7 @@
       },
       "to": {
         "pathNot": [
-          "^packages/(rpc|import|math|schema|domain|catalog|compile-wasm|storage|workers)/",
+          "^packages/(rpc|import|math|schema|domain|catalog|storage|workers)/",
           "(^|/)node_modules/inversify/"
         ]
       }
@@ -305,6 +305,17 @@
       "to": {
         "path": "(^|/)node_modules/",
         "pathNot": "(^|/)node_modules/(valibot|inversify|vitest|playwright-core|@playwright/test)/"
+      }
+    },
+    {
+      "name": "rust-checks-use-only-node-built-ins",
+      "severity": "error",
+      "from": {
+        "path": "^tools/(rust-(?:comment|boundary)-check)/"
+      },
+      "to": {
+        "dependencyTypesNot": ["core"],
+        "pathNot": "^tools/$1/"
       }
     },
     {

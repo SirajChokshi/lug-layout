@@ -5,7 +5,14 @@ import { Container } from "inversify";
 import { beforeAll, describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
-import { pierColors, pierFile, pierKits, pierStack, type PierCourse } from "./pier-kit.ts";
+import {
+  flatPierStack,
+  pierColors,
+  pierFile,
+  pierKits,
+  pierStack,
+  type PierCourse,
+} from "./pier-kit.ts";
 import { PierSites } from "./pier-sites.ts";
 
 const LOD = "standard";
@@ -88,6 +95,26 @@ describe("pier courses in the bundle", () => {
   });
 });
 
+describe("pier caps in the bundle", () => {
+  it("lists a tile as a cap: a top surface flat over its whole plan with no stud on it, a full anti-stud grid under it, whole plates, and closed walls, and caps a plate of its footprint with it", () => {
+    const tile = bundled.caps.findIndex((listed) => listed.part === "ldraw:3068a");
+    const plate = bundled.courses.findIndex((listed) => listed.part === "ldraw:3022");
+    expect(bundled.caps[tile]).toMatchObject({ plates: 1, columns: 2, rows: 2 });
+    expect(bundled.caps[tile]?.producedColors.length).toBeGreaterThan(0);
+    expect(bundled.capStacks).toContainEqual([plate, tile]);
+  });
+
+  it.each([
+    ["ldraw:87079", "a groove along the foot of its walls"],
+    ["ldraw:3020", "studs on its top"],
+    ["ldraw:2412b", "a grille open through its top"],
+    ["ldraw:3039", "a slope"],
+    ["ldraw:3794a", "a centred stud"],
+  ])("leaves %s out of the caps: %s", (part) => {
+    expect(bundled.caps.map((listed) => listed.part)).not.toContain(part);
+  });
+});
+
 describe("pier footprint", () => {
   const plates = stackingEveryWay(
     [
@@ -126,6 +153,11 @@ function partsAt(courses: PierCourses, plates: number) {
   return kit && pierStack(kit, plates)?.map(({ part }) => part);
 }
 
+function flatAt(courses: PierCourses, plates: number) {
+  const [kit] = pierKits(courses);
+  return kit && flatPierStack(kit, plates)?.map(({ part }) => part);
+}
+
 describe("pier stacks", () => {
   const plain = [
     course("brick", 2, 1, 3),
@@ -148,6 +180,22 @@ describe("pier stacks", () => {
     };
     expect(partsAt(plateOnBrickOnly, 4)).toEqual(["brick", "plate"]);
     expect(partsAt(plateOnBrickOnly, 5)).toBeUndefined();
+  });
+
+  it("tops a flat pier with its footprint's cap over the fewest courses that make up the rest of its height, only on a course the bundle lists the cap as stacking on, and has none for a footprint without a cap", () => {
+    const tile = course("tile", 2, 1, 1);
+    const capped = {
+      ...stackingEveryWay(plain),
+      caps: [tile],
+      capStacks: [[1, 0]] as [number, number][],
+    };
+    const onBrickOnly = { ...capped, capStacks: [[0, 0]] as [number, number][] };
+
+    expect(flatAt(capped, 5)).toEqual(["brick", "plate", "tile"]);
+    expect(flatAt(capped, 1)).toEqual(["tile"]);
+    expect(flatAt(onBrickOnly, 4)).toEqual(["brick", "tile"]);
+    expect(flatAt(onBrickOnly, 5)).toBeUndefined();
+    expect(flatAt(stackingEveryWay(plain), 5)).toBeUndefined();
   });
 });
 
@@ -187,6 +235,8 @@ describe("pier files", () => {
       footprint: { narrow: 2, wide: 4 },
       courses: [tall, short],
       stacking: new Uint8Array(4),
+      caps: [],
+      capStacking: new Uint8Array(0),
     };
     const file = pierFile(kit, [tall, short, short], [72, 72, 72]);
     const lines = file?.text.split("\n").filter((line) => line.startsWith("1 ")) ?? [];

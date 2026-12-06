@@ -1,9 +1,10 @@
 use crate::closed_sides::{sides_closed, SixteenthBox, Triangle};
-use crate::connect::{Gender, Mate, MatingFace, PartRecords, SnapShape};
+use crate::connect::PartRecords;
 use crate::flatten::StudReference;
 use crate::mesh::Mesh;
 use crate::top_surface::{TopCell, TopSurface};
-use crate::wire;
+use brick_connect::constants::axis;
+use brick_connect::{Gender, Mate, MatingFace, SnapShape};
 use brick_math::units::{PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU};
 
 const STUD: i64 = STUD_LDU as i64 * SIXTEENTHS_PER_LDU as i64;
@@ -167,7 +168,7 @@ fn plan(at: [i64; 3]) -> [i64; 2] {
 }
 
 fn vertical(axis: u8) -> bool {
-    axis == wire::axis::POS_Y || axis == wire::axis::NEG_Y
+    axis == axis::POS_Y || axis == axis::NEG_Y
 }
 
 fn distinct_shapes<'f>(faces: impl Iterator<Item = &'f Face>) -> Vec<SnapShape> {
@@ -280,13 +281,13 @@ pub fn pier_cap(
     let surface = surface?;
     if faces
         .iter()
-        .any(|face| face.facing(Gender::Male, wire::axis::POS_Y).is_some())
+        .any(|face| face.facing(Gender::Male, axis::POS_Y).is_some())
     {
         return None;
     }
     let bottom = faces
         .iter()
-        .filter_map(|face| face.facing(Gender::Female, wire::axis::NEG_Y))
+        .filter_map(|face| face.facing(Gender::Female, axis::NEG_Y))
         .map(|at| at[Y])
         .min()?;
     let [min, max] = mesh.bounds()?;
@@ -300,11 +301,10 @@ pub fn pier_cap(
         return None;
     }
     let (edge_x, edge_z) = (scaled(min[X]), scaled(min[Z]));
-    let hole_faces: Vec<(usize, [i64; 2])> =
-        level(&faces, Gender::Female, wire::axis::NEG_Y, bottom)
-            .into_iter()
-            .filter(|&(_, [x, z])| at_cell_centre(x, edge_x) && at_cell_centre(z, edge_z))
-            .collect();
+    let hole_faces: Vec<(usize, [i64; 2])> = level(&faces, Gender::Female, axis::NEG_Y, bottom)
+        .into_iter()
+        .filter(|&(_, [x, z])| at_cell_centre(x, edge_x) && at_cell_centre(z, edge_z))
+        .collect();
     let cells: Vec<[i64; 2]> = hole_faces.iter().map(|&(_, cell)| cell).collect();
     let grid = Grid::of(&cells)?;
     if !bounds_are_grid(mesh, &grid, top, bottom) || !flat_over_grid(surface, &grid, top) {
@@ -339,20 +339,20 @@ pub fn pier_course(
     let faces = readable_faces(records)?;
     let top = faces
         .iter()
-        .filter_map(|face| face.facing(Gender::Male, wire::axis::POS_Y))
+        .filter_map(|face| face.facing(Gender::Male, axis::POS_Y))
         .map(|at| at[Y])
         .max()?;
     let bottom = faces
         .iter()
-        .filter_map(|face| face.facing(Gender::Female, wire::axis::NEG_Y))
+        .filter_map(|face| face.facing(Gender::Female, axis::NEG_Y))
         .map(|at| at[Y])
         .min()?;
     let height = top - bottom;
     if height <= 0 || height % PLATE != 0 {
         return None;
     }
-    let stud_faces = level(&faces, Gender::Male, wire::axis::POS_Y, top);
-    let hole_faces = level(&faces, Gender::Female, wire::axis::NEG_Y, bottom);
+    let stud_faces = level(&faces, Gender::Male, axis::POS_Y, top);
+    let hole_faces = level(&faces, Gender::Female, axis::NEG_Y, bottom);
     let cells: Vec<[i64; 2]> = stud_faces.iter().map(|&(_, cell)| cell).collect();
     let grid = Grid::of(&cells)?;
     if !bounds_are_grid(mesh, &grid, top, bottom) {

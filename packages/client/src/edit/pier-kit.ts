@@ -19,6 +19,8 @@ export interface PierKit {
   readonly footprint: PierFootprint;
   readonly courses: ReadonlyArray<PierCourse>;
   readonly stacking: Uint8Array;
+  readonly caps: ReadonlyArray<PierCourse>;
+  readonly capStacking: Uint8Array;
 }
 
 export interface PierFile {
@@ -54,16 +56,31 @@ function stackKey(lower: number, upper: number): string {
   return `${lower}:${upper}`;
 }
 
-export function pierKits({ courses, stacks }: PierCourses): ReadonlyArray<PierKit> {
-  const stacked = new Set(stacks.map(([lower, upper]) => stackKey(lower, upper)));
+function groupedByFootprint(courses: ReadonlyArray<PierCourse>): Map<string, IndexedCourse[]> {
   const byFootprint = new Map<string, IndexedCourse[]>();
   courses.forEach((course, index) => {
     if (course.producedColors.length === 0) return;
     const key = footprintKey(footprintOf(course));
     byFootprint.set(key, [...(byFootprint.get(key) ?? []), { index, course }]);
   });
+  return byFootprint;
+}
+
+function pairsOf(pairs: ReadonlyArray<readonly [number, number]>): ReadonlySet<string> {
+  return new Set(pairs.map(([lower, upper]) => stackKey(lower, upper)));
+}
+
+export function pierKits({
+  courses,
+  stacks,
+  caps,
+  capStacks,
+}: PierCourses): ReadonlyArray<PierKit> {
+  const stacked = pairsOf(stacks);
+  const capped = pairsOf(capStacks);
+  const capsByFootprint = groupedByFootprint(caps);
   const kits: PierKit[] = [];
-  for (const group of byFootprint.values()) {
+  for (const [key, group] of groupedByFootprint(courses)) {
     const ordered = group.toSorted((a, b) => tallerThenById(a.course, b.course));
     const [first] = ordered;
     if (!first || !ordered.some(({ course }) => course.plates === ONE_PLATE)) continue;
@@ -75,10 +92,23 @@ export function pierKits({ courses, stacks }: PierCourses): ReadonlyArray<PierKi
         }
       });
     });
+    const fitting = (capsByFootprint.get(key) ?? [])
+      .filter((cap) => ordered.some((lower) => capped.has(stackKey(lower.index, cap.index))))
+      .toSorted((a, b) => tallerThenById(a.course, b.course));
+    const capStacking = new Uint8Array(fitting.length * ordered.length);
+    fitting.forEach((cap, c) => {
+      ordered.forEach((lower, i) => {
+        if (capped.has(stackKey(lower.index, cap.index))) {
+          capStacking[c * ordered.length + i] = STACKS;
+        }
+      });
+    });
     kits.push({
       footprint: footprintOf(first.course),
       courses: ordered.map(({ course }) => course),
       stacking,
+      caps: fitting.map(({ course }) => course),
+      capStacking,
     });
   }
   return kits.toSorted(
@@ -96,6 +126,30 @@ export function pierStack(kit: PierKit, heightPlates: number): ReadonlyArray<Pie
     (lower, upper) => stacking[lower * courses.length + upper] === STACKS,
   );
   return stack && stack.flatMap((index) => courses[index] ?? []);
+}
+
+export function flatPierStack(
+  kit: PierKit,
+  heightPlates: number,
+): ReadonlyArray<PierCourse> | null {
+  const { caps, capStacking, courses } = kit;
+  for (let c = 0; c < caps.length; c++) {
+    const cap = caps[c];
+    if (!cap) continue;
+    const below = heightPlates - cap.plates;
+    if (below === 0) return [cap];
+    const stack = below > 0 ? pierStack(kit, below) : null;
+    const top = stack?.at(-1);
+    if (stack && top && capStacking[c * courses.length + courses.indexOf(top)] === STACKS) {
+      return [...stack, cap];
+    }
+  }
+  return null;
+}
+
+export function flatTopped(kit: PierKit, stack: ReadonlyArray<PierCourse>): boolean {
+  const top = stack.at(-1);
+  return top !== undefined && kit.caps.includes(top);
 }
 
 export function pierColors(
@@ -132,8 +186,9 @@ function courseLine(
   return `1 ${color} ${x} ${y} ${z} ${rotation} ${file}`;
 }
 
-function pierFileName(kit: PierKit, heightPlates: number): string {
-  return `track-pier-${footprintKey(kit.footprint)}-${heightPlates}-plates.ldr`;
+function pierFileName(kit: PierKit, heightPlates: number, flat: boolean): string {
+  const top = flat ? "-flat" : "";
+  return `track-pier-${footprintKey(kit.footprint)}-${heightPlates}-plates${top}.ldr`;
 }
 
 export function pierFile(
@@ -144,10 +199,11 @@ export function pierFile(
   const [frame] = stack;
   if (!frame || colors.length !== stack.length) return null;
   const heightPlates = stack.reduce((sum, course) => sum + course.plates, 0);
-  const name = pierFileName(kit, heightPlates);
+  const flat = flatTopped(kit, stack);
+  const name = pierFileName(kit, heightPlates, flat);
   const { narrow, wide } = kit.footprint;
   const lines = [
-    `0 Track pier ${narrow} x ${wide}, ${heightPlates} plates`,
+    `0 Track pier ${narrow} x ${wide}, ${heightPlates} plates${flat ? ", flat top" : ""}`,
     `0 Name: ${name}`,
     "0 Author: Brick Railroad",
   ];

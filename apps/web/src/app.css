@@ -11,6 +11,11 @@
   touch-action: none;
 }
 
+.scene:focus-visible {
+  outline: var(--focus-visible-outline);
+  outline-offset: var(--focus-visible-inset-offset);
+}
+
 .hud,
 .import-panel {
   position: fixed;
@@ -1036,6 +1041,39 @@ button.plan-issue:hover {
   font-variant-numeric: tabular-nums;
 }
 
+.plan-end-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding: 0 var(--space-2) var(--space-1);
+}
+
+.plan-end-actions button {
+  font-size: var(--text-small);
+}
+
+.plan-marked-ends p {
+  margin: var(--space-1) 0;
+}
+
+.plan-marked-list,
+.plan-joint-list {
+  margin: 0 0 var(--space-2) var(--space-5);
+  padding: 0;
+  list-style: none;
+  color: var(--text-secondary);
+}
+
+.plan-joints h4 {
+  margin: var(--space-2) 0 var(--space-1);
+}
+
+.plan-reach-toggle {
+  display: block;
+  margin: var(--space-2) 0;
+  color: var(--text-secondary);
+}
+
 .inspector p {
   margin: 0;
 }
@@ -1048,6 +1086,24 @@ button.plan-issue:hover {
 
 .selection-panel h2 {
   margin: 0;
+}
+
+.select-filter-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.select-filter-legend {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--text-caption);
+  text-overflow: ellipsis;
+}
+
+.inspector .select-filter-hint {
+  color: var(--text-muted);
+  font-size: var(--text-caption);
 }
 
 .selection-panel .selection-name {
@@ -1521,6 +1577,7 @@ button.plan-issue:hover {
 
 .scene-labels,
 .switch-routes,
+.train-tags,
 .switch-levers {
   position: fixed;
   inset: 0;
@@ -2162,7 +2219,7 @@ footer a {
 .world-row-name span,
 .minimap-legend,
 .play-throttle,
-.play-follow,
+.play-option,
 .own-vs-buy label,
 .bom-region label {
   color: var(--text-secondary);
@@ -2707,6 +2764,105 @@ footer a {
   }
 }
 
+.train-tag {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.train-tag-hit {
+  fill: transparent;
+}
+
+.train-tag-text {
+  fill: var(--text-secondary);
+  font-size: var(--text-body);
+  font-weight: var(--weight-medium);
+  paint-order: stroke;
+  stroke: var(--route-halo);
+  stroke-width: 4;
+  stroke-linejoin: round;
+}
+
+.train-tag[data-driven="true"] .train-tag-text {
+  fill: var(--accent);
+  font-size: var(--text-heading);
+  font-weight: var(--weight-strong);
+}
+
+.train-tag:hover .train-tag-text {
+  fill: var(--accent-ink);
+}
+
+.play-end-of-line {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
+  background: var(--status-warn-soft);
+  color: var(--status-warn);
+}
+
+.play-camera {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  color: var(--text-secondary);
+}
+
+.play-camera-modes {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--space-1);
+}
+
+.play-camera-modes button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: var(--weight-strong);
+}
+
+.play-open-ends {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.play-train-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.play-train-list button {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+}
+
+.play-train-list button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: var(--weight-strong);
+}
+
+.play-train-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.play-train-state {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
 .switch-route-halo,
 .switch-route-line {
   fill: none;
@@ -2749,7 +2905,7 @@ footer a {
   stroke-linecap: round;
 }
 
-.play-follow {
+.play-option {
   display: flex;
   align-items: center;
   gap: var(--space-3);
