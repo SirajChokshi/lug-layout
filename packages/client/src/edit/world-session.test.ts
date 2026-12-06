@@ -81,6 +81,7 @@ import type { ModelCredit } from "../scene/viewer-scene.ts";
 import type { BomInput } from "../bom/bom-service.ts";
 import type { FrameSource } from "./frame-variant.ts";
 import type { PlanSheetShapes } from "../plan/plan-sheet-service.ts";
+import type { SheetNote } from "../plan/plan-sheet.ts";
 import type {
   IEditedWorld,
   IWorldSession,
@@ -283,6 +284,10 @@ class BaseplateWorld implements IEditedWorld {
 
   planSheetShapes(): PlanSheetShapes {
     throw new Error("this test draws no plan sheet");
+  }
+
+  planSheetNotes(): ReadonlyArray<SheetNote> {
+    return [];
   }
 
   worldName(): string {
