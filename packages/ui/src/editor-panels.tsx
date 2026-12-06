@@ -45,6 +45,10 @@ export interface PanelProps {
   readonly snapshot: EditorSnapshot;
 }
 
+function historyLabel(step: string, label: string | null): string {
+  return label === null ? step : `${step} ${label}`;
+}
+
 function ToolButton({
   icon,
   label,
@@ -187,7 +191,7 @@ export function PlacementToolbar({
           />
           <ToolButton
             icon="undo"
-            label={history.undoLabel === null ? "Undo" : `Undo ${history.undoLabel}`}
+            label={historyLabel("Undo", history.undoTitle ?? history.undoLabel)}
             command="undo"
             data-action="undo"
             disabled={!commandEnabled("undo", snapshot, play)}
@@ -195,7 +199,7 @@ export function PlacementToolbar({
           />
           <ToolButton
             icon="redo"
-            label={history.redoLabel === null ? "Redo" : `Redo ${history.redoLabel}`}
+            label={historyLabel("Redo", history.redoTitle ?? history.redoLabel)}
             command="redo"
             data-action="redo"
             disabled={!commandEnabled("redo", snapshot, play)}

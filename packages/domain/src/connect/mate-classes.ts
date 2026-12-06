@@ -50,13 +50,17 @@ export class MateClasses {
   }
 
   classesOf(model: ModelConnectors): Int32Array<ArrayBuffer> {
-    const before = this.shape.length;
     const classes = new Int32Array(model.count);
+    this.classesInto(model, classes);
+    return classes;
+  }
+
+  classesInto(model: ModelConnectors, out: Int32Array): void {
+    const before = this.shape.length;
     for (let i = 0; i < model.count; i++) {
-      classes[i] = this.classOf(model.shape[i] ?? 0, model.gender[i] ?? 0);
+      out[i] = this.classOf(model.shape[i] ?? 0, model.gender[i] ?? 0);
     }
     if (this.shape.length > before) this.rebuildPairs();
-    return classes;
   }
 
   engagesAt(own: number, partner: number, offset: number): boolean {

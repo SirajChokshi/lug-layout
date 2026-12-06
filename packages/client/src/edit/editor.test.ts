@@ -178,6 +178,7 @@ import type {
   StudioSource,
 } from "@brr/import";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
+import type { IOutcomes } from "../outcomes/outcome-channel.ts";
 import {
   ANNOTATION_SERVICE,
   BOM_SERVICE,
@@ -193,6 +194,7 @@ import {
   INPUT_CONTROLLER,
   MODEL_IMPORTER,
   NOTICES,
+  OUTCOMES,
   PALETTE_SEARCH,
   PLACEABLE_CATALOG,
   TRACK_WORLD,
@@ -5456,6 +5458,153 @@ it("keeps the trains on the rails in the one undo history and in the saved world
   });
   expect(trainsOf(editor)).toEqual([[LOCOMOTIVE, true]]);
   expect(backend.vehicles.size).toBeGreaterThan(0);
+}, 120_000);
+
+function saidLast(outcomes: IOutcomes) {
+  const latest = outcomes.latest();
+  if (!latest) return null;
+  const { headline, detail } = latest.text;
+  return { status: latest.outcome.status, headline, detail };
+}
+
+it("says what each edit, undo and redo did, names the step the Undo button takes back, and says why when there's nothing to undo", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const outcomes = container.get(OUTCOMES);
+  editor.undo(0);
+  const nothingToUndo = saidLast(outcomes);
+  await placer(editor, backend)(BASEPLATE, 0, 0);
+  const placed = saidLast(outcomes);
+  const label = selectAt(editor, backend, 0, 0)?.label ?? "";
+  editor.deleteSelection(0);
+  const deleted = saidLast(outcomes);
+  const undoTitle = editor.snapshot().history.undoTitle;
+  editor.undo(0);
+  const undone = saidLast(outcomes);
+  const redoTitle = editor.snapshot().history.redoTitle;
+  editor.redo(0);
+  const redone = saidLast(outcomes);
+
+  expect(label).not.toBe("");
+  expect({ nothingToUndo, placed, deleted, undoTitle, undone, redoTitle, redone }).toEqual({
+    nothingToUndo: { status: "no-change", headline: "Undo", detail: "there's nothing to undo" },
+    placed: { status: "applied", headline: `Placed ${label}`, detail: null },
+    deleted: { status: "applied", headline: `Deleted ${label}`, detail: null },
+    undoTitle: `delete ${label}`,
+    undone: { status: "applied", headline: `Undid delete ${label}`, detail: null },
+    redoTitle: `delete ${label}`,
+    redone: { status: "applied", headline: `Redid delete ${label}`, detail: null },
+  });
+}, 120_000);
+
+it("says why a key does nothing: PageUp on a placed model, O outside Draw track, Ctrl+D on a mixed selection, Delete in the showcase view and Shift+P with no train, says it once while a key is held, and stays quiet for keys that fall back or pan", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const outcomes = container.get(OUTCOMES);
+  const play = container.get(TRAIN_PLAY);
+  const showcase = container.get(SHOWCASE);
+  const input = container.get(INPUT_CONTROLLER);
+  const press = (
+    key: string,
+    held: { readonly shift?: boolean; readonly mod?: boolean; readonly repeat?: boolean } = {},
+  ) => {
+    const before = outcomes.latest()?.serial ?? 0;
+    const keyPress = {
+      key,
+      ctrlKey: held.mod ?? false,
+      metaKey: false,
+      shiftKey: held.shift ?? false,
+      altKey: false,
+      repeat: held.repeat ?? false,
+      composing: false,
+      timeStampMs: 0,
+      focus: LAYOUT_FOCUS,
+    };
+    input.keyDown(keyPress);
+    input.keyUp(keyPress);
+    const latest = outcomes.latest();
+    return latest && latest.serial !== before ? saidLast(outcomes) : null;
+  };
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  await place(ROAD_PLATE, 1280, 0);
+  editor.chooseItem(null);
+  const posesBefore = posesOf(editor);
+  const quietWithNothingSelected = { arrow: press("ArrowLeft"), space: press(" ") };
+  selectAt(editor, backend, 0, 0);
+  const pageUp = press("PageUp");
+  const pageUpHeld = press("PageUp", { repeat: true });
+  const gap = press("o");
+  toggleAt(editor, backend, [1280, 0]);
+  const placeMore = press("d", { mod: true });
+  showcase.setOn(true);
+  const deleteInShowcase = press("Delete");
+  showcase.setOn(false);
+  editor.chooseItem(null);
+  const run = press("P", { shift: true });
+  await vi.waitFor(() => expect(play.snapshot().status).toBe("empty"));
+
+  expect(posesOf(editor)).toEqual(posesBefore);
+  expect({
+    quietWithNothingSelected,
+    pageUp,
+    pageUpHeld,
+    gap,
+    placeMore,
+    deleteInShowcase,
+    run,
+  }).toEqual({
+    quietWithNothingSelected: { arrow: null, space: null },
+    pageUp: {
+      status: "refused",
+      headline: "Raise track a plate",
+      detail:
+        "PageUp and PageDown set the height of track you're drawing (press T); placed track and models keep their height for now",
+    },
+    pageUpHeld: null,
+    gap: {
+      status: "refused",
+      headline: "Close nearest gap",
+      detail: "it works while drawing track: press T first",
+    },
+    placeMore: {
+      status: "refused",
+      headline: "Place more like the selection",
+      detail: "the selection mixes different items: copy and paste instead",
+    },
+    deleteInShowcase: {
+      status: "refused",
+      headline: "Delete the selection",
+      detail: "leave the showcase view first (Esc)",
+    },
+    run: { status: "refused", headline: "Run Play", detail: "no track is laid" },
+  });
+}, 120_000);
+
+it("drops the refusals made in the showcase view from the outcome line when Esc leaves the view, and keeps them in the outcome history", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const outcomes = container.get(OUTCOMES);
+  const showcase = container.get(SHOWCASE);
+  const input = container.get(INPUT_CONTROLLER);
+  await placer(editor, backend)(BASEPLATE, 0, 0);
+  editor.chooseItem(null);
+  selectAt(editor, backend, 0, 0);
+  pressKey(input, "h");
+  pressKey(input, "Delete");
+  const shownInShowcase = outcomes.shown().at(-1)?.text.detail ?? null;
+  pressKey(input, "Escape");
+
+  expect({
+    showcase: showcase.snapshot().on,
+    placed: posesOf(editor).length,
+    shownInShowcase,
+    shownAfterLeaving: outcomes.shown(),
+    kept: outcomes.latest()?.outcome.reasons.map(({ code }) => code),
+  }).toEqual({
+    showcase: false,
+    placed: 1,
+    shownInShowcase: "leave the showcase view first (Esc)",
+    shownAfterLeaving: [],
+    kept: ["lug:showcasing"],
+  });
 }, 120_000);
 
 function drawnPartCentres(
@@ -14617,7 +14766,7 @@ it("in a 45° camera over a user's own raised module, a set pasted, moved or pic
   });
 }, 120_000);
 
-it("a drag that pulls a set off a user's own module names the module it unjoins from while held, and one back onto its studs unjoins nothing", async () => {
+it("a drag that pulls a set off a user's own module names the module it unjoins from at every stud it's held at, and one back onto its studs unjoins nothing", async () => {
   const { editor, backend, catalog, frame } = await startEditor([
     PLAIN_MODULE_MODEL,
     PLACEABLE_SET,
@@ -14646,20 +14795,22 @@ it("a drag that pulls a set off a user's own module names the module it unjoins 
     };
   };
 
-  const off = await heldAt(2560, 320);
+  const off = [];
+  for (const x of OFF_THE_MODULE_X) off.push(await heldAt(x, 320));
   const back = await heldAt(320, 320);
   editor.selectDragEnd(0, 0, 0);
 
   expect({ off, back, setPose: posesOf(editor).find((pose) => pose.startsWith(SET)) }).toEqual({
-    off: {
+    off: OFF_THE_MODULE_X.map(() => ({
       leaves: [{ item: PLAIN_MODULE, joined: true }],
       detail: expect.stringContaining(`unjoins from ${PLAIN_MODULE_MODEL}`),
-    },
+    })),
     back: { leaves: [], detail: expect.not.stringContaining("unjoins") },
     setPose,
   });
 }, 120_000);
 
+const OFF_THE_MODULE_X = [2560, 2580, 2600];
 const SLOW_CLOCK_STEP_MS = 1;
 const FRAMES_FOR_AN_ABANDONED_SEARCH = 200;
 
@@ -18043,8 +18194,8 @@ it("a fill of a user's brick pressed where a 45° camera's ray reaches the table
   expect(filled.length).toBeGreaterThan(1);
 }, 120_000);
 
-it("skips and reports the tiles a click would refuse, counts the tiles already holding that plate as already there, places the rest, and one undo takes the whole fill back", async () => {
-  const { editor, backend, catalog } = await startEditor([]);
+it("skips and reports the tiles a click would refuse, counts the tiles already holding that plate as already there, places the rest, says it skipped them, and one undo takes the whole fill back", async () => {
+  const { editor, backend, catalog, container } = await startEditor([]);
   const refId = catalog.itemRefId(BASEPLATE) ?? -1;
   const place = placer(editor, backend);
   editor.setPlacementMode("precise");
@@ -18065,6 +18216,7 @@ it("skips and reports the tiles a click would refuse, counts the tiles already h
 
   dragFill(editor, backend, [320, 320], [1900, 330]);
   const filled = seen();
+  const said = saidLast(container.get(OUTCOMES));
   editor.undo(0);
   const undone = seen();
   editor.redo(0);
@@ -18076,6 +18228,13 @@ it("skips and reports the tiles a click would refuse, counts the tiles already h
     alreadyThere: 1,
     overlap: true,
     undo: "fill (1 placement)",
+  });
+  expect(said).toEqual({
+    status: "partly-applied",
+    headline: expect.stringMatching(/^Filled 3811 Baseplate 32 x 32.*, skipped 2 items$/u),
+    detail: expect.stringMatching(
+      /overlaps 3811 Baseplate 32 x 32, Green at stud -?\d+, -?\d+; the same part is already there$/u,
+    ),
   });
   expect(undone).toEqual({
     placements: 2,
@@ -28471,6 +28630,30 @@ it("seats a user's own minifig torso with arms and hands on the user's own hips 
   }).toEqual({ refusal: null, accepted: true, yPlates: HIPS_TOP_PLATES, joints: HIP_PEGS });
 }, 180_000);
 
+async function placedCottages() {
+  const { editor, backend, container } = await startImportingEditor();
+  const cottage = await importUserFile(
+    editor,
+    "my-cottage.mpd",
+    userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+  );
+  const place = placer(editor, backend);
+  await place(cottage, 0, 0);
+  await place(cottage, 400, 0);
+  const maria = container.get(CONTRIBUTOR_ROSTER).add("Maria");
+  if (!maria.ok) throw new Error("Maria wasn't added");
+  const outcomes = container.get(OUTCOMES);
+  const said = () => ({
+    ...saidLast(outcomes),
+    changes: (outcomes.latest()?.outcome.changes ?? []).map((change) =>
+      change.kind === "extension"
+        ? [change.code, ...change.subjects.map(({ name }) => name ?? "")]
+        : [change.kind],
+    ),
+  });
+  return { editor, backend, owner: maria.value, said };
+}
+
 describe("names and owners", () => {
   it("names a user's imported model and gives it an owner from the roster, keeps both when it moves, undoes each as one step, names and owns a group, and saves all of it", async () => {
     const repository = new MemoryRepository();
@@ -28595,6 +28778,75 @@ describe("names and owners", () => {
         },
         undo: 'name and owner of group "Maria\'s street"',
         groups: [{ id: 0, name: "Maria's street", owner: maria.value }],
+      },
+    });
+  }, 240_000);
+
+  it("says it set the name and owner of a model, by the name it has after, as a label change and not a move, and calls a named model by its own name", async () => {
+    const { editor, backend, owner, said } = await placedCottages();
+    const cottageLabel = selectAt(editor, backend, 0, 0)?.label ?? "";
+    editor.labelSelection({ name: "Maria's cottage", owner }, 0);
+    const named = { ...said(), undo: editor.snapshot().history.undoTitle };
+    editor.moveSelectionBy(200, 0, 0);
+    const moved = said();
+    editor.undo(0);
+    editor.undo(0);
+    const unnamed = said();
+    editor.redo(0);
+    const renamed = said();
+
+    expect(cottageLabel).not.toBe("");
+    expect({ named, moved, unnamed, renamed }).toEqual({
+      named: {
+        status: "applied",
+        headline: "Set the name and owner of Maria's cottage",
+        detail: null,
+        changes: [["lug:labelled", "Maria's cottage"]],
+        undo: "set the name and owner of Maria's cottage",
+      },
+      moved: {
+        status: "applied",
+        headline: "Moved Maria's cottage",
+        detail: null,
+        changes: [["moved"]],
+      },
+      unnamed: {
+        status: "applied",
+        headline: "Undid set the name and owner of Maria's cottage",
+        detail: null,
+        changes: [["lug:labelled", cottageLabel]],
+      },
+      renamed: {
+        status: "applied",
+        headline: "Redid set the name and owner of Maria's cottage",
+        detail: null,
+        changes: [["lug:labelled", "Maria's cottage"]],
+      },
+    });
+  }, 240_000);
+
+  it("says it set the name and owner of a group, by the group's new name, as a label change and not an ungrouping, and undoes it by that title", async () => {
+    const { editor, backend, owner, said } = await placedCottages();
+    boxSelect(editor, backend, [-400, -400], [800, 400]);
+    editor.groupSelection(0);
+    editor.labelSelection({ name: "Maria's street", owner }, 0);
+    const named = { ...said(), undo: editor.snapshot().history.undoTitle };
+    editor.undo(0);
+    const unnamed = said();
+
+    expect({ named, unnamed }).toEqual({
+      named: {
+        status: "applied",
+        headline: 'Set the name and owner of group "Maria\'s street"',
+        detail: null,
+        changes: [["lug:labelled", "Maria's street"]],
+        undo: 'set the name and owner of group "Maria\'s street"',
+      },
+      unnamed: {
+        status: "applied",
+        headline: 'Undid set the name and owner of group "Maria\'s street"',
+        detail: null,
+        changes: [["lug:labelled", "Group 1"]],
       },
     });
   }, 240_000);

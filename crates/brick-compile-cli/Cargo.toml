@@ -13,6 +13,7 @@ path = "src/main.rs"
 brick-connect.workspace = true
 brick-compile.workspace = true
 brick-layout.workspace = true
+brick-ldraw.workspace = true
 brick-math.workspace = true
 serde_json.workspace = true
 
