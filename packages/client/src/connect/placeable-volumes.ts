@@ -1,13 +1,16 @@
 import { EMPTY_COLUMN } from "@brr/catalog";
-import type { CellParts, CellVolumes } from "@brr/domain";
-import { PLATE_LDU, STUD_LDU } from "@brr/math";
+import { CELL_BOX_INTS, HEIGHT_BOX_INTS, type CellParts, type CellVolumes } from "@brr/domain";
+import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
 import { BOX_FLOATS } from "../edit/local-box.ts";
-import type { PlaceableCells } from "../edit/placeable.ts";
+import { FOOTPRINT_FLAT, type PlaceableCells } from "../edit/placeable.ts";
 
 type ColumnCells = Pick<
   PlaceableCells,
-  "cellX0" | "cellZ0" | "width" | "depth" | "columnBottom" | "columnTop" | "parts"
+  "cellX0" | "cellZ0" | "width" | "depth" | "footprint" | "columnBottom" | "columnTop" | "parts"
 >;
+
+const CELL_SIXTEENTHS = STUD_LDU * SIXTEENTHS_PER_LDU;
+const NO_PART = -1;
 
 export interface PlaceableColumns {
   readonly cells: ColumnCells;
@@ -32,6 +35,73 @@ function slabBottoms(cells: ColumnCells, slabBoxes: Float32Array): Float64Array 
   return bottoms;
 }
 
+function lowestPartIn(parts: CellParts, cell: number): number {
+  let lowest = NO_PART;
+  for (let p = parts.start[cell] ?? 0; p < (parts.start[cell + 1] ?? 0); p++) {
+    if (
+      lowest === NO_PART ||
+      (parts.heightBox[p * HEIGHT_BOX_INTS] ?? 0) < (parts.heightBox[lowest * HEIGHT_BOX_INTS] ?? 0)
+    ) {
+      lowest = p;
+    }
+  }
+  return lowest;
+}
+
+export class UndersideCells implements CellVolumes {
+  readonly turn = 0;
+  readonly sixteenthsUp = 0;
+
+  private constructor(
+    readonly count: number,
+    readonly cellX: Int32Array,
+    readonly cellZ: Int32Array,
+    readonly bottomLdu: Int32Array,
+    readonly topLdu: Int32Array,
+    readonly partsAt: Int32Array,
+    readonly parts: CellParts,
+  ) {}
+
+  static ofFlat(cells: ColumnCells): UndersideCells {
+    const flat: number[] = [];
+    const lowest: number[] = [];
+    for (let c = 0; c < cells.width * cells.depth; c++) {
+      if (cells.footprint[c] !== FOOTPRINT_FLAT) continue;
+      const part = lowestPartIn(cells.parts, c);
+      if (part === NO_PART) continue;
+      flat.push(c);
+      lowest.push(part);
+    }
+    const count = flat.length;
+    const cellX = new Int32Array(count);
+    const cellZ = new Int32Array(count);
+    const bottomLdu = new Int32Array(count);
+    const topLdu = new Int32Array(count);
+    const partsAt = Int32Array.from({ length: count }, (_, n) => n);
+    const start = Int32Array.from({ length: count + 1 }, (_, n) => n);
+    const instance = new Int32Array(count);
+    const cellBox = new Int32Array(count * CELL_BOX_INTS);
+    const heightBox = new Int32Array(count * HEIGHT_BOX_INTS);
+    flat.forEach((c, n) => {
+      const part = lowest[n] ?? 0;
+      const bottom = cells.parts.heightBox[part * HEIGHT_BOX_INTS] ?? 0;
+      cellX[n] = cells.cellX0 + (c % cells.width);
+      cellZ[n] = cells.cellZ0 + Math.floor(c / cells.width);
+      bottomLdu[n] = Math.floor(bottom / SIXTEENTHS_PER_LDU);
+      topLdu[n] = bottomLdu[n] + 1;
+      instance[n] = cells.parts.instance[part] ?? 0;
+      cellBox.set([0, 0, CELL_SIXTEENTHS, CELL_SIXTEENTHS], n * CELL_BOX_INTS);
+      heightBox.set([bottom, bottom + 1], n * HEIGHT_BOX_INTS);
+    });
+    return new UndersideCells(count, cellX, cellZ, bottomLdu, topLdu, partsAt, {
+      start,
+      instance,
+      cellBox,
+      heightBox,
+    });
+  }
+}
+
 export class FrozenVolumes implements CellVolumes {
   readonly #cellX: Int32Array;
   readonly #cellZ: Int32Array;
@@ -49,6 +119,7 @@ export class FrozenVolumes implements CellVolumes {
     topLdu: Int32Array,
     partsAt: Int32Array,
     readonly parts: CellParts,
+    readonly underside: UndersideCells,
   ) {
     this.#cellX = cellX;
     this.#cellZ = cellZ;
@@ -104,6 +175,15 @@ export class FrozenVolumes implements CellVolumes {
         n++;
       }
     }
-    return new FrozenVolumes(count, cellX, cellZ, bottomLdu, topLdu, partsAt, cells.parts);
+    return new FrozenVolumes(
+      count,
+      cellX,
+      cellZ,
+      bottomLdu,
+      topLdu,
+      partsAt,
+      cells.parts,
+      UndersideCells.ofFlat(cells),
+    );
   }
 }

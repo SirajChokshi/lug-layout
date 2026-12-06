@@ -280,7 +280,16 @@ function boxVolumes(
     columnTop[c] = Math.ceil(top / PLATE_LDU);
   }
   return FrozenVolumes.ofPlaceable({
-    cells: { cellX0, cellZ0, width, depth, columnBottom, columnTop, parts },
+    cells: {
+      cellX0,
+      cellZ0,
+      width,
+      depth,
+      footprint: new Uint8Array(width * depth),
+      columnBottom,
+      columnTop,
+      parts,
+    },
     slabBoxes: new Float32Array(0),
   });
 }
@@ -300,6 +309,7 @@ function columns(
       cellZ0: z0,
       width,
       depth,
+      footprint: new Uint8Array(count),
       columnBottom: new Int16Array(count),
       columnTop: new Int16Array(count).fill(top / PLATE_LDU),
       parts: boxCells(x0, z0, width, depth, [
@@ -700,6 +710,7 @@ describe("PlacementSearch", () => {
           cellZ0: 0,
           width: 2,
           depth: 1,
+          footprint: new Uint8Array(2),
           columnBottom: Int16Array.of(0, 0),
           columnTop: Int16Array.of(6, 0),
           parts: boxCells(0, 0, 2, 1, solidBoxes),
@@ -719,6 +730,7 @@ describe("PlacementSearch", () => {
             cellZ0: 0,
             width: cells,
             depth: 1,
+            footprint: new Uint8Array(cells),
             columnBottom: new Int16Array(cells),
             columnTop: Int16Array.from({ length: cells }, (_, c) => (c === 0 ? pinTop : 0)),
             parts: boxCells(0, 0, cells, 1, boxes),
@@ -909,6 +921,7 @@ describe("PlacementSearch", () => {
           cellZ0: 0,
           width: 2,
           depth: 2,
+          footprint: new Uint8Array(4),
           columnBottom: new Int16Array(4),
           columnTop: Int16Array.of(3, 3, 3, EMPTY_COLUMN),
           parts: boxCells(0, 0, 2, 2, ellBoxes),
