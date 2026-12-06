@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 import catalogJson from "../../../../docs/verified-facts/track-catalog.json" with { type: "json" };
 import { NO_END, TrackGraph } from "./track-graph.ts";
 import { pieceArrangement } from "./track-arrangement.ts";
-import { trackInsertions, type TrackInsertion } from "./track-insertion.ts";
+import { straightThrough, trackInsertions, type TrackInsertion } from "./track-insertion.ts";
 import { TrackLayout } from "./track-layout.ts";
 import { trackMove } from "./track-pose.ts";
 
@@ -151,4 +151,50 @@ it("lifts nothing across a circle of curves, a model's own track, or a ramp in t
   )) {
     expect(insertion.replaces.has(ramp)).toBe(false);
   }
+});
+
+const HALF_TURN_CURVES = 8;
+const LOOP_SIDE_STRAIGHTS = 5;
+const STRAIGHT_STUDS = 16;
+const BEFORE_THE_SWITCH = 3;
+
+function laidOn(layout: TrackLayout, last: number, piece: number, count: number): number {
+  let at = last;
+  for (let i = 0; i < count; i++) {
+    at = layout.attach(piece, ENTRY, { placement: at, connector: EXIT });
+  }
+  return at;
+}
+
+it("measures the straight stretch through a piece of hand-laid track: a closed loop's side between its curves, a run as far as a switch, and none through a curve", () => {
+  const loop = new TrackLayout(specs);
+  let last = loop.place(STRAIGHT, POSE16_IDENTITY, 0);
+  last = laidOn(loop, last, STRAIGHT, LOOP_SIDE_STRAIGHTS - 1);
+  last = laidOn(loop, last, CURVE, HALF_TURN_CURVES);
+  last = laidOn(loop, last, STRAIGHT, LOOP_SIDE_STRAIGHTS);
+  laidOn(loop, last, CURVE, HALF_TURN_CURVES);
+  const loopGraph = TrackGraph.of(loop);
+  const measured = Array.from({ length: loop.count }, (_, p) => {
+    const straight = straightThrough(loopGraph, loop, loop.count, p);
+    return straight?.kind === "level" ? straight.studs : straight;
+  });
+  const branched = new TrackLayout(specs);
+  const first = branched.place(STRAIGHT, POSE16_IDENTITY, 0);
+  const points = branched.attach(SWITCH, 0, {
+    placement: laidOn(branched, first, STRAIGHT, BEFORE_THE_SWITCH - 1),
+    connector: EXIT,
+  });
+  laidOn(branched, points, STRAIGHT, 2);
+  const branchedGraph = TrackGraph.of(branched);
+
+  expect(loopGraph.openEnds.length).toBe(0);
+  expect(measured.filter((studs) => studs === LOOP_SIDE_STRAIGHTS * STRAIGHT_STUDS)).toHaveLength(
+    2 * LOOP_SIDE_STRAIGHTS,
+  );
+  expect(measured.filter((studs) => studs === null)).toHaveLength(2 * HALF_TURN_CURVES);
+  expect(straightThrough(branchedGraph, branched, branched.count, first)).toEqual({
+    kind: "level",
+    studs: BEFORE_THE_SWITCH * STRAIGHT_STUDS,
+  });
+  expect(straightThrough(branchedGraph, branched, branched.count, points)).toBeNull();
 });
