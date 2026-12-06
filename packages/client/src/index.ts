@@ -623,6 +623,9 @@ export type {
   UnmappedLine,
 } from "@brr/domain";
 export type { IPaletteMemory } from "./catalog/palette-memory.ts";
+export { catalogItemOf, catalogView } from "./catalog/catalog-listing.ts";
+export type { CatalogListing } from "./catalog/catalog-listing.ts";
+export { libraryPartItem } from "./catalog/library-part-placer.ts";
 export type { LibraryPartHit, LibraryPartView } from "./catalog/library-part-index.ts";
 export type {
   ILibraryPartSearch,
