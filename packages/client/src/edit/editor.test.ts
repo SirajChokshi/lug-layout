@@ -20279,16 +20279,16 @@ it("marks two different user models that share a name and are laid edge to edge 
 
   const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId);
   const texts = sheetTexts(svg);
-  const key = texts.slice(texts.indexOf("Key: numbers on the plan") + 4);
+  const key = texts.slice(texts.indexOf("Table 1") + 1);
 
   expect({
     refs: new Set([cottage, blueCottage]).size,
-    markers: [...svg.matchAll(/<circle class="number/gu)].length,
+    marks: sheetMarks(svg),
     labels: Array.from({ length: 3 }, (_, i) => key[i * 3 + 2]).toSorted(),
     total: key[3 * 3 + 1],
   }).toEqual({
     refs: 2,
-    markers: 3,
+    marks: 3,
     labels: ["2 × Club shed · side by side", "Club shed", "Club shed"],
     total: "Total: 4 placements",
   });
