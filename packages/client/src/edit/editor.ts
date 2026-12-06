@@ -369,6 +369,7 @@ import {
   type RestingHeights,
   type RoadSnap,
 } from "./road-snap.ts";
+import { readsAlike, type ShownRoadReadout } from "./road-readout.ts";
 import { LiveRoads, roadPlacementOf } from "./live-roads.ts";
 import { quarterTurned, shortestTurns, type TurnDirection } from "./turn.ts";
 import {
@@ -941,6 +942,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   setPlacementModeOverride(held: boolean): void;
   goTo(x: number, z: number): void;
   importModelFile(file: ModelFileInput): Promise<boolean>;
+  pickLibraryModel(file: ModelFileInput): Promise<ModelFileOutcome>;
   prepareModelFile(file: ModelFileInput): void;
   warmModelImports(): void;
   importLayoutFile(file: ModelFileInput): Promise<boolean>;
@@ -2419,6 +2421,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly joinMarkers = new WeakMap<RoadEdgeSegment, EdgeMarker>();
   private placedRoads: PlacedRoads = this.liveRoads.placedRoads;
   private keptRoadSnap: KeptRoadSnap | null = null;
+  private shownRoadReadout: ShownRoadReadout | null = null;
   private pendingTurns = HELD_TURN;
   private pendingTurnsAtX = 0;
   private pendingTurnsAtZ = 0;
@@ -3514,6 +3517,12 @@ export class Editor implements IEditor, IEditedWorld {
     if (added.kind === "refused") return false;
     if (!this.state.readOnly) this.chooseItem(added.item);
     return true;
+  }
+
+  async pickLibraryModel(file: ModelFileInput): Promise<ModelFileOutcome> {
+    const added = await this.session.addModelFile(file, "quiet");
+    if (added.kind === "added" && !this.state.readOnly) this.chooseItem(added.item);
+    return added;
   }
 
   prepareModelFile(file: ModelFileInput): void {
@@ -5218,7 +5227,11 @@ export class Editor implements IEditor, IEditedWorld {
     const overlapping = roadOverlapCells(this.placedRoads, probe);
     const state = overlapping > 0 ? "refused" : fit.mismatchedCells > 0 ? "mismatched" : "free";
     const partners = this.roadPartnersAt(surface, pose);
-    return { state, ...fit, overlappingCells: overlapping, partners };
+    const shown = this.shownRoadReadout;
+    if (shown !== null && readsAlike(shown, state, fit, overlapping, partners)) return shown;
+    const view: ShownRoadReadout = { state, ...fit, overlappingCells: overlapping, partners };
+    this.shownRoadReadout = view;
+    return view;
   }
 
   private roadPartnersAt(surface: RoadSurface, pose: LatticePose): ReadonlyArray<RoadPartnerView> {
@@ -8070,10 +8083,10 @@ export class Editor implements IEditor, IEditedWorld {
       sprites.push({ sprite, x, z, rot });
       modelParts += placeable.parts.count;
     }
-    if (ghost.count === modelParts) return { sprites, parts: null };
+    if (ghost.count === modelParts) return { sprites, parts: null, studs: null };
     const parts = new Uint8Array(ghost.count);
     parts.fill(GHOST_PART_PLAIN, modelParts);
-    return { sprites, parts };
+    return { sprites, parts, studs: null };
   }
 
   private turnHeld(held: HeldGroup, direction: TurnDirection): void {
