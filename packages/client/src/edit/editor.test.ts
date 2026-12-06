@@ -25665,6 +25665,117 @@ describe("notes on sheets", () => {
     expect(notes.map((text) => hidden.includes(text))).toEqual([false, false, false]);
   }, 240_000);
 
+  it("prints on a table's own setup sheet only the notes on that table, leaves a table without notes at the scale it has without them, and prints every note on the whole room's sheet, with a user's own cottage on each table", async () => {
+    const { editor, backend, container } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) =>
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+    );
+    const plans = container.get(PLAN_SERVICE);
+    const annotations = container.get(ANNOTATION_SERVICE);
+    const roster = container.get(CONTRIBUTOR_ROSTER);
+    const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+    plans.drawTable({ minX: 1280, minZ: -640, maxX: 2560, maxZ: 640 });
+    await editor.importModelFile({
+      name: "my-cottage.ldr",
+      bytes: new TextEncoder().encode(MY_COTTAGE),
+    });
+    const cottage = editor.snapshot().modelImport?.item ?? "";
+    const place = placer(editor, backend);
+    await place(cottage, 0, 0);
+    await place(cottage, 1920, 0);
+    editor.chooseItem(null);
+    await supportChecked(editor);
+    const setup = container
+      .get(SHEET_SETS)
+      .sets(planId)
+      .find((set) => set.name === "Table setup sheets");
+    if (!setup) throw new Error("the plan has no table setup sheets");
+    const { layout, ...selection } = setup;
+    const notes = ["Station · Priya", "Dev's yard", "60 studs · 48 cm"];
+    const perTable = async () => {
+      const file = written(
+        await container
+          .get(PLAN_SHEET_SERVICE)
+          .download(editor, planId, { selection, layout, format: "svg" }),
+      );
+      const zip = await readZip(file.bytes);
+      const pages = [...(zip.ok ? zip.value.values() : [])].map((bytes) => {
+        const svg = new TextDecoder().decode(bytes);
+        return {
+          table: /· (Table \d+) · [^·<]+<\/title>/u.exec(svg)?.[1] ?? "",
+          texts: sheetTexts(svg),
+        };
+      });
+      return ["Table 1", "Table 2"].map((table) => {
+        const texts = pages.filter((page) => page.table === table).flatMap((page) => page.texts);
+        return {
+          table,
+          scale: texts.map((text) => /drawn at (1:\d+)/u.exec(text)?.[1]).find(Boolean) ?? null,
+          notes: notes.filter((note) => texts.includes(note)),
+        };
+      });
+    };
+    const withoutNotes = await perTable();
+    const priya = roster.add("Priya");
+    if (!priya.ok) throw new Error("Priya wasn't added");
+    const added = [
+      annotations.add({
+        kind: "zone",
+        layer: NOTES_LAYER.id,
+        owner: priya.value,
+        name: "Station",
+        color: "#2e7d32",
+        outline: [
+          [-600, -600],
+          [-200, -600],
+          [-200, -200],
+        ],
+      }),
+      annotations.add({
+        kind: "text",
+        layer: NOTES_LAYER.id,
+        text: "Dev's yard",
+        x: 200,
+        z: 400,
+        rot: 0,
+        heightStuds: 4,
+        color: "#16222c",
+      }),
+      annotations.add({
+        kind: "ruler",
+        layer: NOTES_LAYER.id,
+        from: { on: "point", x: 960, z: -600 },
+        to: { on: "point", x: 960, z: 600 },
+        color: "#c62828",
+      }),
+    ];
+    const withNotes = await perTable();
+    const wholeRoom = sheetTexts(container.get(PLAN_SHEET_SERVICE).printable(editor, planId));
+
+    expect({
+      added: added.map((note) => note.ok),
+      withoutNotes,
+      withNotes,
+      wholeRoom: notes.filter((note) => wholeRoom.includes(note)),
+    }).toEqual({
+      added: [true, true, true],
+      withoutNotes: [
+        { table: "Table 1", scale: "1:5", notes: [] },
+        { table: "Table 2", scale: "1:5", notes: [] },
+      ],
+      withNotes: [
+        { table: "Table 1", scale: "1:10", notes: ["Station · Priya", "Dev's yard"] },
+        { table: "Table 2", scale: "1:5", notes: [] },
+      ],
+      wholeRoom: notes,
+    });
+  }, 240_000);
+
   it("adds the notes layer to a user's own world's Main plan stored before the layer existed, so its note prints, and leaves a sheet whose layers the builder changed as it was", async () => {
     const factory = new IDBFactory();
     const { editor, backend, container } = await storingEditor(factory);
