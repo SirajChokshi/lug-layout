@@ -17,6 +17,7 @@ import type { ILibraryPartIndexSource } from "./library-part-index-source.ts";
 import type { ILibraryPartSearch, LibrarySearchView } from "./library-part-search.ts";
 import { OTHER_SETS, compareShelves, type LibraryShelf } from "./library-shelves.ts";
 import { LibraryQuery } from "./library-query.ts";
+import { ANY_OMR_SET, type OmrSetFilter } from "./omr-set-index.ts";
 import type { IOmrSetSearch, OmrSetSearchView } from "./omr-set-search.ts";
 import type { IPaletteCatalog, PaletteCatalogSnapshot } from "./palette-catalog.ts";
 import type { TrackBrushChoice } from "../edit/track-edit-session.ts";
@@ -90,6 +91,8 @@ export interface PaletteSearchSnapshot {
   readonly status: CatalogSearchStatus;
   readonly library: LibrarySearchView | null;
   readonly omrSets: OmrSetSearchView | null;
+  readonly setFilter: OmrSetFilter;
+  readonly browsingSets: boolean;
   readonly hiddenThirdParty: HiddenThirdPartyMatches | null;
 }
 
@@ -100,6 +103,7 @@ export interface IPaletteSearch {
   setTab(tab: PaletteTab): void;
   chooseColor(code: number | null): void;
   setScope(scope: LibraryFilterScope): void;
+  setSetFilter(filter: OmrSetFilter): void;
 }
 
 type FavoriteTest = (hit: { readonly entry: PaletteEntry }) => boolean;
@@ -258,6 +262,8 @@ function localCount(
 export class PaletteSearch implements IPaletteSearch {
   private readonly listeners = new Set<() => void>();
   private filters: LibraryFilters;
+  private setFilter: OmrSetFilter = ANY_OMR_SET;
+  private setFilterOffTheSetsTab: OmrSetFilter = ANY_OMR_SET;
   private state: PaletteSearchSnapshot;
   private preparing = false;
 
@@ -280,6 +286,7 @@ export class PaletteSearch implements IPaletteSearch {
     memory.subscribe(() => this.update());
     library.subscribe(() => this.update());
     omrSets.subscribe(() => this.update());
+    this.openTabSource();
     if (this.filters.current().query !== "") this.searchSources();
   }
 
@@ -297,8 +304,31 @@ export class PaletteSearch implements IPaletteSearch {
   }
 
   setTab(tab: PaletteTab): void {
-    if (tab === "parts") this.library.open();
     this.change(this.filters.withTab(tab));
+    this.openTabSource();
+  }
+
+  private openTabSource(): void {
+    const { tab } = this.filters;
+    if (tab === "parts") this.library.open();
+    if (tab === "sets") this.omrSets.open();
+  }
+
+  setSetFilter(filter: OmrSetFilter): void {
+    this.setFilter = filter;
+    this.setFilterOffTheSetsTab =
+      filter.theme.length === 0 ? filter : { modelledOnly: filter.modelledOnly, theme: [] };
+    this.searchLibraries(this.currentQuery());
+    this.update();
+  }
+
+  private omrFilter(): OmrSetFilter {
+    return this.filters.tab === "sets" ? this.setFilter : this.setFilterOffTheSetsTab;
+  }
+
+  private themed(item: Pick<CatalogItemView, "theme"> | undefined): boolean {
+    const { theme } = this.setFilter;
+    return theme.every((name, depth) => item?.theme?.[depth] === name);
   }
 
   chooseColor(code: number | null): void {
@@ -312,9 +342,11 @@ export class PaletteSearch implements IPaletteSearch {
   private change(next: LibraryFilters): void {
     if (next === this.filters) return;
     const queryBefore = this.filters.current().query;
+    const tabBefore = this.filters.tab;
     this.filters = next;
     this.store.save(next);
     if (next.current().query !== queryBefore) this.searchSources();
+    else if (next.tab !== tabBefore) this.searchLibraries(this.currentQuery());
     this.update();
   }
 
@@ -331,7 +363,7 @@ export class PaletteSearch implements IPaletteSearch {
   private searchLibraries(query: LibraryQuery): void {
     const { offeredParts, itemIds } = this.catalog.snapshot();
     this.library.search(query, offeredParts);
-    this.omrSets.search(query, itemIds);
+    this.omrSets.search(query, itemIds, this.omrFilter());
   }
 
   private reindexed(): void {
@@ -381,17 +413,16 @@ export class PaletteSearch implements IPaletteSearch {
     const shownCounts = new Map<PaletteTab, number>([
       ...[...results.counts].map(
         ([option, count]) =>
-          [option, listsOnDemandSets(option) ? count + onDemandSets.total : count] as const,
+          [
+            option,
+            searching && listsOnDemandSets(option) ? count + onDemandSets.total : count,
+          ] as const,
       ),
       ["favorites", localCount(index, "favorites", parsed, isFavorite)],
     ]);
     const parts = libraryCount(libraryView, searching);
     if (parts !== null) shownCounts.set("parts", parts);
     if (parts !== null && searching) shownCounts.set("all", (shownCounts.get("all") ?? 0) + parts);
-    const countsForThisQuery = scope === "shared";
-    const counts = countsForThisQuery
-      ? shownCounts
-      : this.perTabCounts(index, shownCounts, isFavorite);
     const rows = hits.map(({ entry, items, quality }) => {
       const chosen = index.defaultItem(items, color);
       return {
@@ -399,12 +430,44 @@ export class PaletteSearch implements IPaletteSearch {
         quality,
       };
     });
+    const themedSets = tab === "sets" && this.setFilter.theme.length > 0;
+    const browsingSets = themedSets && !searching;
+    const browsedItems = browsingSets
+      ? index.entries("sets").map((entry) => {
+          const chosen = index.defaultItem(entry.items, color);
+          return {
+            row: {
+              entry,
+              items: entry.items,
+              chosen,
+              preview: chosen,
+              trackBrush: brushNameOf(names, entry.items),
+            },
+            quality: "exact" as const,
+          };
+        })
+      : rows;
+    const browsedUnplaceable = browsingSets
+      ? skipped.map((model) => ({ model, quality: "exact" as const }))
+      : unplaceableHits;
     const ranked = rankedRows({
-      items: rows,
-      unplaceable: unplaceableHits,
+      items: themedSets
+        ? browsedItems.filter(({ row }) => this.themed(row.entry.items[0]))
+        : browsedItems,
+      unplaceable: themedSets
+        ? browsedUnplaceable.filter(({ model }) => this.themed(model.item))
+        : browsedUnplaceable,
       parts: searching && listsLibraryParts(tab) ? libraryView.hits : [],
-      sets: searching && listsOnDemandSets(tab) ? onDemandSets.hits : [],
+      sets: (searching || browsingSets) && listsOnDemandSets(tab) ? onDemandSets.hits : [],
     });
+    if (themedSets) {
+      const ownSets = ranked.filter((row) => row.kind === "item" || row.kind === "unplaceable");
+      shownCounts.set("sets", ownSets.length + onDemandSets.total);
+    }
+    const countsForThisQuery = scope === "shared";
+    const counts = countsForThisQuery
+      ? shownCounts
+      : this.perTabCounts(index, shownCounts, isFavorite);
     const listsOwn = ranked.some((row) => ownRow(tab, row));
     return {
       query,
@@ -424,6 +487,8 @@ export class PaletteSearch implements IPaletteSearch {
       status: results.status,
       library: listsLibraryParts(tab) ? this.library.view() : null,
       omrSets: listsOnDemandSets(tab) ? onDemandSets : null,
+      setFilter: this.setFilter,
+      browsingSets,
       hiddenThirdParty:
         searching && !catalog.allowThirdParty ? hiddenMatches(catalog, parsed, filter) : null,
     };

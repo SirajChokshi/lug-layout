@@ -686,6 +686,7 @@ export type {
 } from "./catalog/library-part-placer.ts";
 export type { OmrModelView, OmrSetView } from "./catalog/omr-set-index.ts";
 export type { OmrSetSearchView } from "./catalog/omr-set-search.ts";
+export type { OmrSetFilter, OmrThemeChoice } from "./catalog/omr-set-index.ts";
 export type { IOmrSetPlacer, OmrPlacementView } from "./catalog/omr-set-placer.ts";
 export type { IPaletteThumbnails } from "./catalog/palette-thumbnails.ts";
 export type { IPalette } from "./catalog/palette.ts";
