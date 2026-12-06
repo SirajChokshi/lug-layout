@@ -341,6 +341,8 @@ export function layOnLayer(change: TrackChange, layer: number): TrackChange {
 export class EditHistory {
   private readonly done: Edit[] = [];
   private readonly undone: Edit[] = [];
+  private readonly serials = new WeakMap<Edit, number>();
+  private recorded = 0;
 
   constructor(
     private readonly world: World,
@@ -365,6 +367,16 @@ export class EditHistory {
   nextRedo(): EditSummary | null {
     const edit = this.undone.at(-1);
     return edit ? summary(edit) : null;
+  }
+
+  nextUndoSerial(): number | null {
+    const edit = this.done.at(-1);
+    return edit ? (this.serials.get(edit) ?? null) : null;
+  }
+
+  nextRedoSerial(): number | null {
+    const edit = this.undone.at(-1);
+    return edit ? (this.serials.get(edit) ?? null) : null;
   }
 
   adopt(handle: PlacementHandle): PlacementRef {
@@ -570,6 +582,8 @@ export class EditHistory {
 
   private record(edit: Edit): AppliedEdit {
     const applied = this.apply(edit, "do");
+    this.recorded += 1;
+    this.serials.set(edit, this.recorded);
     this.done.push(edit);
     this.undone.length = 0;
     return applied;
