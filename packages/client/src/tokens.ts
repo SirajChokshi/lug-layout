@@ -12,6 +12,7 @@ import type { IEditorCamera } from "./camera/editor-camera.ts";
 import type { IScaleBar } from "./camera/scale-bar.ts";
 import type { ICatalogSearch } from "./catalog/catalog-search.ts";
 import type { ILibraryPartPlacer } from "./catalog/library-part-placer.ts";
+import type { ILibraryPartIndexSource } from "./catalog/library-part-index-source.ts";
 import type { ILibraryPartSearch } from "./catalog/library-part-search.ts";
 import type { IOmrSetPlacer } from "./catalog/omr-set-placer.ts";
 import type { IOmrSetSearch } from "./catalog/omr-set-search.ts";
@@ -121,8 +122,14 @@ export const PALETTE_SEARCH: ServiceIdentifier<IPaletteSearch> = Symbol.for(
 export const COMMAND_PALETTE_SEARCH: ServiceIdentifier<ICommandPaletteSearch> = Symbol.for(
   "brr.client.CommandPaletteSearch",
 );
+export const COMMAND_LIBRARY_PART_SEARCH: ServiceIdentifier<ILibraryPartSearch> = Symbol.for(
+  "brr.client.CommandLibraryPartSearch",
+);
 export const LIBRARY_PART_SEARCH: ServiceIdentifier<ILibraryPartSearch> = Symbol.for(
   "brr.client.LibraryPartSearch",
+);
+export const LIBRARY_PART_INDEX_SOURCE: ServiceIdentifier<ILibraryPartIndexSource> = Symbol.for(
+  "brr.client.LibraryPartIndexSource",
 );
 export const LIBRARY_PART_PLACER: ServiceIdentifier<ILibraryPartPlacer> = Symbol.for(
   "brr.client.LibraryPartPlacer",

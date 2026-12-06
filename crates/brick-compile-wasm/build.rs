@@ -1,6 +1,6 @@
 use brick_tablegen::{generate, Group, Kind};
 
-const TABLE: &str = "../../packages/schema/src/compiler-wire/wire-constants.json";
+const TABLE: &str = "constants.json";
 const GENERATED: &str = "wire.rs";
 const REQUEST_SEGMENTS: [&str; 2] = ["segment", "faceSegment"];
 
