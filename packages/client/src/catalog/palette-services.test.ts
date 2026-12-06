@@ -562,7 +562,7 @@ describe("palette search over the editor's catalog", () => {
     expect(search.snapshot().hits).toEqual([]);
   }, 120_000);
 
-  it("lists no track until a track system is picked, then only that system's tools, pieces and blueprints, while a search finds every system's pieces, each tagged with its system, and picking one holds it without changing the picked system", async () => {
+  it("lists no track until a track system is picked, then only that system's tools, pieces and blueprints, while a search, in the library or the find palette, finds every system's pieces, each tagged with its system, and picking one holds it without changing the picked system", async () => {
     const { container, editor } = await startEditor();
     const search = container.get(PALETTE_SEARCH);
     search.setTab("track");
@@ -573,6 +573,7 @@ describe("palette search over the editor's catalog", () => {
     const twelveVolt = sectionOf(search, "track");
     search.setQuery("powered up");
     const byBrushName = search.snapshot().hits.map((hit) => [hit.entry.key, hit.trackBrush]);
+    const foundByBrushName = foundItems(container.get(COMMAND_PALETTE_SEARCH), "powered up");
     search.setQuery("curved");
     const curves = search.snapshot().hits.map((hit) => [hit.entry.key, hit.trackBrush]);
     editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:74747`);
@@ -609,6 +610,12 @@ describe("palette search over the editor's catalog", () => {
       ]),
     );
     expect(byBrushName.every(([, brush]) => brush === "RC / Powered Up")).toBe(true);
+    expect(foundByBrushName).toEqual(
+      expect.arrayContaining([
+        `${TRACK_PIECE_PREFIX}ldraw:53401`,
+        `${TRACK_PIECE_PREFIX}ldraw:53400`,
+      ]),
+    );
     expect(curves).toEqual(
       expect.arrayContaining([
         [`${TRACK_PIECE_PREFIX}ldraw:74747`, "9V"],
@@ -1330,6 +1337,46 @@ describe("parts library", () => {
         { name: "3001 Brick 2 x 4 in Red.ldr", text: "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n" },
       ],
       held: true,
+    });
+  }, 120_000);
+
+  it("holds a picked part as that part in that colour: named by part and colour, never among the sets, and in one hotbar slot however often it is picked", async () => {
+    const { container, editor } = await startEditor((loading) =>
+      loading
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER))),
+    );
+    const search = container.get(PALETTE_SEARCH);
+    const placer = container.get(LIBRARY_PART_PLACER);
+    const hotbar = container.get(HOTBAR);
+    search.setQuery("brick 2 x 4");
+    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    const [hit] = search.snapshot().library?.hits ?? [];
+    const red = hit?.colors.find((color) => color.code === RED);
+    if (!hit || !red) throw new Error("the library offers no red 2 x 4 brick");
+
+    expect(await placer.place(hit.part, red)).toBe(true);
+    const held = editor.snapshot().activeItem;
+    editor.chooseItem(GREEN_BASEPLATE);
+    expect(await placer.place(hit.part, red)).toBe(true);
+    const searched = shownItems(search);
+    search.setQuery("");
+    search.setTab("sets");
+    const sets = sectionOf(search, "sets").rows.flatMap((row) => row.items.map((item) => item.id));
+
+    expect({
+      again: editor.snapshot().activeItem,
+      label: editor.snapshot().catalog.find((item) => item.id === held)?.label,
+      listed: [...searched, ...sets].includes(held ?? ""),
+      slots: hotbar.snapshot().slots.map(({ item, pick }) => [item, pick]),
+    }).toEqual({
+      again: held,
+      label: "3001 Brick 2 x 4, Red",
+      listed: false,
+      slots: [
+        [`ldraw:${BRICK_2_X_4}@${RED}`, held],
+        [GREEN_BASEPLATE, GREEN_BASEPLATE],
+      ],
     });
   }, 120_000);
 
