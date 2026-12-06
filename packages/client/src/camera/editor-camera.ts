@@ -53,9 +53,10 @@ export interface IEditorCamera {
   pan(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void;
   panBy(dxPx: number, dyPx: number): void;
   groundDirection(rightPx: number, downPx: number): GroundDirection;
-  wheel(input: WheelInput): void;
+  wheel(input: WheelInput, anchor: Float64Array | null): void;
   pinch(scaleRatio: number, ndcX: number, ndcY: number): void;
   twoFingerMove(move: Float64Array): void;
+  orbitRequest(request: Float64Array): void;
   zoomStep(steps: number): void;
   zoomBy(scaleRatio: number): void;
   setMode(mode: ViewMode): void;
@@ -66,6 +67,7 @@ export interface IEditorCamera {
   setHeld(held: boolean): void;
   isHeld(): boolean;
   lookAt(x: number, z: number, animate: boolean): void;
+  showsGround(x: number, z: number): boolean;
   goTo(x: number, z: number, animate: boolean): void;
   follow(x: number, z: number): void;
   viewPlan(planId: string): void;
@@ -88,9 +90,12 @@ const PAGE_PX = 800;
 const WHEEL_GESTURE_GAP_MS = 300;
 const WHEEL_GESTURE_GAP_FRAMES = 2;
 const WHEEL_ZOOM_PER_PX = 0.0015;
+const WHEEL_ORBIT_SCALE = 0.5;
+const WHEEL_ORBIT_MAX_PX = 60;
 const PINCH_ZOOM_PER_PX = 0.01;
 const ZOOM_STEP_LOG = 0.35;
 const HOME_HALF_LDU = 640;
+const SHOWN_MARGIN_SHARE = 0.15;
 
 const HOME_BOX: WorldBox = {
   minX: -HOME_HALF_LDU,
@@ -105,6 +110,10 @@ function wheelPixels(delta: number, deltaMode: number): number {
   if (deltaMode === DOM_DELTA_LINE) return delta * LINE_PX;
   if (deltaMode === DOM_DELTA_PAGE) return delta * PAGE_PX;
   return delta;
+}
+
+function clamped(value: number, limit: number): number {
+  return Math.min(Math.max(value, -limit), limit);
 }
 
 function isDiagonal(input: WheelInput): boolean {
@@ -240,32 +249,49 @@ export class EditorCamera implements IEditorCamera {
     return this.view.groundDirection(rightPx, downPx);
   }
 
-  wheel(input: WheelInput): void {
-    this.applyWheel(input);
+  wheel(input: WheelInput, anchor: Float64Array | null): void {
+    this.applyWheel(input, anchor);
     this.view.apply(this.backend);
   }
 
-  private applyWheel(input: WheelInput): void {
+  private applyWheel(input: WheelInput, anchor: Float64Array | null): void {
     const dx = wheelPixels(input.deltaX, input.deltaMode);
     const dy = wheelPixels(input.deltaY, input.deltaMode);
+    if (input.altKey && !input.ctrlKey) {
+      this.view.orbit(
+        clamped(-dx * WHEEL_ORBIT_SCALE, WHEEL_ORBIT_MAX_PX),
+        clamped(-dy * WHEEL_ORBIT_SCALE, WHEEL_ORBIT_MAX_PX),
+      );
+      return;
+    }
     const request = this.zoomRequest;
     request[ZOOM_REQUEST_NDC_X] = input.ndcX;
     request[ZOOM_REQUEST_NDC_Y] = input.ndcY;
     if (input.ctrlKey) {
-      request[ZOOM_REQUEST_LOG_SCALE] = dy * PINCH_ZOOM_PER_PX;
-      this.view.zoomAtRequest(request);
+      request[ZOOM_REQUEST_LOG_SCALE] = Math.min(
+        Math.max(dy * PINCH_ZOOM_PER_PX, -ZOOM_STEP_LOG),
+        ZOOM_STEP_LOG,
+      );
+      this.zoomToward(anchor, false);
       return;
     }
     if (this.scrollGesture(input) === "zoom") {
       request[ZOOM_REQUEST_LOG_SCALE] = (dy === 0 ? dx : dy) * WHEEL_ZOOM_PER_PX;
-      this.view.glideZoomAtRequest(request);
-      return;
-    }
-    if (input.altKey) {
-      this.view.orbit(-dx, -dy);
+      this.zoomToward(anchor, true);
       return;
     }
     this.view.scrollPan(dx, dy);
+  }
+
+  private zoomToward(anchor: Float64Array | null, glide: boolean): void {
+    const request = this.zoomRequest;
+    if (anchor && this.state.mode === "orbit") {
+      if (glide) this.view.glideZoomAboutRequest(anchor, request);
+      else this.view.zoomAboutRequest(anchor, request);
+      return;
+    }
+    if (glide) this.view.glideZoomAtRequest(request);
+    else this.view.zoomAtRequest(request);
   }
 
   private scrollGesture(input: WheelInput): ScrollGesture {
@@ -293,6 +319,11 @@ export class EditorCamera implements IEditorCamera {
     this.view.apply(this.backend);
     if (!((move[TWO_FINGER_SPREAD_RATIO] ?? 0) > 0)) return;
     this.view.zoomByRatioAtMove(move);
+    this.view.apply(this.backend);
+  }
+
+  orbitRequest(request: Float64Array): void {
+    this.view.orbitRequest(request);
     this.view.apply(this.backend);
   }
 
@@ -353,6 +384,10 @@ export class EditorCamera implements IEditorCamera {
   lookAt(x: number, z: number, animate: boolean): void {
     if (animate) this.view.centreOn(x, z);
     else this.view.jumpTo(x, z);
+  }
+
+  showsGround(x: number, z: number): boolean {
+    return this.view.showsGround(x, z, SHOWN_MARGIN_SHARE);
   }
 
   goTo(x: number, z: number, animate: boolean): void {

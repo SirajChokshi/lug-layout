@@ -156,6 +156,7 @@ class AimedBackend implements ISceneBackend {
   placeGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
+  setHoverBoxes(): void {}
   setPlanOverlays(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
@@ -465,6 +466,12 @@ async function moves(): Promise<(i: number) => void> {
         editor.pointerMove(0, 0);
       };
     }
+    case "road-stationary":
+      editor.chooseItem(ROAD_PLATE);
+      return () => {
+        aimAt(-3200, 3200);
+        editor.pointerMove(0, 0);
+      };
     case "road-hover":
       editor.chooseItem(ROAD_PLATE);
       return (i) => {

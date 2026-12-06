@@ -1,8 +1,10 @@
 import { injectable } from "inversify";
 import {
   BoxGeometry,
+  BufferAttribute,
   BufferGeometry as LineGeometry,
   Color,
+  DoubleSide,
   DataTexture,
   Float32BufferAttribute,
   FloatType,
@@ -39,7 +41,7 @@ import {
   type TextureNode,
 } from "three/webgpu";
 import type { Matrix4Tuple } from "three";
-import { mix, texture, vec3 } from "three/tsl";
+import { mix, texture, uniform, vec3 } from "three/tsl";
 import { CSMShadowNode } from "three/addons/csm/CSMShadowNode.js";
 import {
   CAMERA_FOV_DEGREES,
@@ -98,6 +100,7 @@ import {
   type StudPrimitiveAsset,
 } from "@brr/catalog";
 import { CHUNK_LDU, chunkOfAt } from "@brr/math";
+import { CUE_HOVER_SRGB } from "../design-tokens.ts";
 import { type ChunkNeeds, ChunkNeedsBuilder } from "./chunk-needs.ts";
 import { GpuBufferTally } from "./gpu-buffer-tally.ts";
 import { webGlCommandsDone } from "./gpu-fence.ts";
@@ -112,6 +115,7 @@ import {
   GROUND_HALF_WIDTH,
 } from "./display-ground.ts";
 import { GuideLines } from "./guide-lines.ts";
+import { grownCapacity } from "./grown-capacity.ts";
 import { NoteShapeLayer } from "./note-shapes.ts";
 import { MirroredGeometries } from "./mirrored-geometry.ts";
 import {
@@ -130,6 +134,7 @@ import {
   TRANSLATION_FLOATS,
   usesAnyShape,
   writeMatrix4,
+  type InstanceMarks,
   type InstancePage,
 } from "./instance-page.ts";
 import { LookPipeline } from "./look-pipeline.ts";
@@ -139,6 +144,7 @@ import {
   GHOST_HIT_RENDER_ORDER,
   GHOST_OUTLINE_RENDER_ORDER,
   ISSUE_RENDER_ORDER,
+  NOTE_FILL_RENDER_ORDER,
   PLAN_TABLE_TOP_RENDER_ORDER,
   ROOM_FLOOR_RENDER_ORDER,
   SELECTION_RENDER_ORDER,
@@ -172,11 +178,17 @@ import {
   OPAQUE_PLASTIC,
   PlasticMaterials,
   materialLookOf,
+  pieceStageAmber,
   type MaterialLook,
   UNTINTED,
   type MaterialTint,
   type StudLookups,
 } from "./plastic-materials.ts";
+import {
+  STAGE_AMBER_HIDDEN,
+  STAGE_AMBER_SHOWN,
+  writePieceStageAmber,
+} from "./piece-stage-amber.ts";
 import { writeLookRotation } from "./look-rotation.ts";
 import { writeOrthographicProjection } from "./orthographic-projection.ts";
 import { CameraWorld } from "./camera-world.ts";
@@ -275,6 +287,12 @@ const CREW_AISLE_COLOR = 0x27ae60;
 const AISLE_OPACITY = 0.4;
 const AISLE_THICKNESS_LDU = 2;
 const ISSUE_COLOR = 0xe0115f;
+const WITHIN_REACH_COLOR = 0x56b4e9;
+const WITHIN_REACH_OPACITY = 0.2;
+const BEYOND_REACH_COLOR = 0xff5a00;
+const BEYOND_REACH_OPACITY = 0.7;
+const RECT_CORNERS = 4;
+const RECT_TRIANGLE_CORNERS = 6;
 const FLOOR_THICKNESS_LDU = 10;
 const GRID_LIFT_LDU = 0.5;
 const NDC_DEPTH_LIMIT = 1;
@@ -316,6 +334,45 @@ function boxMesh(
     (box.minY + box.maxY) / 2,
     (box.minZ + box.maxZ) / 2 - anchorZ,
   );
+  return mesh;
+}
+
+function flatRects(
+  rects: Float64Array,
+  y: number,
+  anchorX: number,
+  anchorZ: number,
+  color: number,
+  opacity: number,
+): Mesh {
+  const count = Math.floor(rects.length / RECT_CORNERS);
+  const positions = new Float32Array(count * RECT_CORNERS * 3);
+  const indices = new Uint32Array(count * RECT_TRIANGLE_CORNERS);
+  for (let r = 0; r < count; r++) {
+    const minX = (rects[r * RECT_CORNERS] ?? 0) - anchorX;
+    const minZ = (rects[r * RECT_CORNERS + 1] ?? 0) - anchorZ;
+    const maxX = (rects[r * RECT_CORNERS + 2] ?? 0) - anchorX;
+    const maxZ = (rects[r * RECT_CORNERS + 3] ?? 0) - anchorZ;
+    positions.set([minX, y, minZ, maxX, y, minZ, maxX, y, maxZ, minX, y, maxZ], r * 12);
+    const base = r * RECT_CORNERS;
+    indices.set([base, base + 2, base + 1, base, base + 3, base + 2], r * RECT_TRIANGLE_CORNERS);
+  }
+  const geometry = new LineGeometry();
+  geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
+  geometry.setIndex(new BufferAttribute(indices, 1));
+  const mesh = new Mesh(
+    geometry,
+    new MeshBasicNodeMaterial({
+      color,
+      transparent: true,
+      opacity,
+      depthTest: false,
+      depthWrite: false,
+      side: DoubleSide,
+    }),
+  );
+  mesh.renderOrder = NOTE_FILL_RENDER_ORDER;
+  mesh.frustumCulled = false;
   return mesh;
 }
 
@@ -855,6 +912,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private groundSettings: GroundSettings | null = null;
   private overlaysShown = true;
   private readonly selectionGroup = addContainerGroup(this.overlayRoot);
+  private readonly hoverGroup = addContainerGroup(this.overlayRoot);
   private readonly perspective = new PerspectiveCamera(
     CAMERA_FOV_DEGREES,
     1,
@@ -872,11 +930,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private uploadedStudBases = 0;
   private materials = new PlasticMaterials(false, 1, this.studLookups);
   private shellMaterials = new PlasticMaterials(false, 1, this.studLookups);
+  private readonly ghostStageAmber = uniform(STAGE_AMBER_SHOWN);
   private readonly ghostEmissive = (own: Node<"vec3">): Node<"vec3"> =>
     mix(
       own,
       vec3(PAST_STAGE_EMISSIVE.r, PAST_STAGE_EMISSIVE.g, PAST_STAGE_EMISSIVE.b),
-      this.ground.beyondStage(),
+      this.ground.beyondStage().mul(this.ghostStageAmber).mul(pieceStageAmber()),
     );
   private ghostMaterials = new PlasticMaterials(
     false,
@@ -884,6 +943,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.studLookups,
     this.ghostEmissive,
   );
+  private ghostMarks = new Uint8Array(0);
+  private spareGhostMarks = new Uint8Array(0);
+  private readonly ghostAmberRows: InstancedBufferAttribute[] = [];
   private look: LookSettings = {
     plastic: false,
     gtao: false,
@@ -911,6 +973,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private ghostX = 0;
   private ghostZ = 0;
   private selectionObjects: Anchored[] = [];
+  private hoverObjects: Anchored[] = [];
+  private readonly hoverEdges = new EdgesGeometry(new BoxGeometry(1, 1, 1));
+  private readonly hoverMaterial = new LineBasicNodeMaterial({
+    color: CUE_HOVER_SRGB,
+    depthTest: false,
+  });
   private readonly selectionStrokes = new BoxStrokes(SELECTION_STROKE, SELECTION_RENDER_ORDER);
   private readonly ghostHit = new Mesh(
     new BoxGeometry(1, 1, 1),
@@ -937,6 +1005,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   );
   private trackEnds: ReadonlyArray<TrackEndMarker> = [];
   private planObjects: Anchored[] = [];
+  private reachBands: Mesh[] = [];
   private issueObjects: Anchored[] = [];
   private readonly issueEdges = new EdgesGeometry(new BoxGeometry(1, 1, 1));
   private readonly issueMaterial = new LineBasicNodeMaterial({
@@ -1265,6 +1334,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.rebuildPages(
       () => true,
       (page) => regroupedPage(page, this.linearColors, this.colorLookSlot),
+      (page) => this.regroupedGhostPage(page),
     );
   }
 
@@ -1277,6 +1347,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private rebuildPages(
     affected: (page: InstancePage) => boolean,
     rebuild: (page: InstancePage) => InstancePage = (page) => page,
+    rebuildGhostPage: (page: InstancePage) => InstancePage = rebuild,
   ): void {
     for (const [key, record] of Array.from(this.chunks)) {
       if (affected(record.page)) this.placeChunk(key, rebuild(record.page));
@@ -1285,7 +1356,24 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       if (affected(record.body.page)) this.rebuildVehicle(vehicle, rebuild(record.body.page));
     }
     const ghost = this.ghostPage;
-    if (ghost && affected(ghost)) this.rebuildGhost(rebuild(ghost));
+    if (ghost && affected(ghost)) this.rebuildGhost(rebuildGhostPage(ghost));
+  }
+
+  private regroupedGhostPage(page: InstancePage): InstancePage {
+    const into =
+      this.spareGhostMarks.length >= page.instanceCount
+        ? this.spareGhostMarks
+        : new Uint8Array(grownCapacity(this.spareGhostMarks.length, page.instanceCount));
+    const regrouped = regroupedPage(
+      page,
+      this.linearColors,
+      this.colorLookSlot,
+      this.ghostMarks,
+      into,
+    );
+    this.spareGhostMarks = this.ghostMarks;
+    this.ghostMarks = into;
+    return regrouped;
   }
 
   addParts(parts: ReadonlyArray<PartAsset>): void {
@@ -1372,8 +1460,19 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     return this.paletteCounts;
   }
 
-  private pageFor(instances: ChunkInstances): InstancePage {
-    const page = pageOf(instances, this.linearColors, this.colorLookSlot, this.studBases);
+  private pageFor(
+    instances: ChunkInstances,
+    marks: InstanceMarks | null = null,
+    marksOut: Uint8Array | null = null,
+  ): InstancePage {
+    const page = pageOf(
+      instances,
+      this.linearColors,
+      this.colorLookSlot,
+      this.studBases,
+      marks,
+      marksOut,
+    );
     if (this.studBases.count !== this.uploadedStudBases) {
       refreshLookup(this.studLookups.studBasisTexture, this.studBases.columns);
       this.uploadedStudBases = this.studBases.count;
@@ -1570,7 +1669,15 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (model && glyphs) this.plan.holdGlyphs(model, glyphs);
     else if (model) this.plan.hold(planSprite ?? null, sides ?? null);
     else this.plan.hold(null);
-    this.showGhost(model ? this.pageFor(model) : null);
+    this.showGhost(model ? this.pageFor(model, glyphs ?? null, this.ghostMarksFor(model)) : null);
+  }
+
+  private ghostMarksFor(model: ChunkInstances): Uint8Array {
+    const needed = model.count + model.studs.count;
+    if (this.ghostMarks.length < needed) {
+      this.ghostMarks = new Uint8Array(grownCapacity(this.ghostMarks.length, needed));
+    }
+    return this.ghostMarks;
   }
 
   private showGhost(page: InstancePage | null): void {
@@ -1594,6 +1701,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     ghost.matrixAutoUpdate = false;
     ghost.visible = false;
     const ghostMeshes = this.addNearInstances(ghost, page, this.ghostMaterials);
+    writePieceStageAmber(ghost, ghostMeshes, this.ghostMarks, this.ghostAmberRows);
     writeNearEdgeIds(ghost, ghostMeshes, GHOST_EDGE_SLOT);
     this.ghostBodyShown = true;
     this.outlineGhost(ghost, page);
@@ -1652,6 +1760,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.changed = true;
     const tint = verdict?.tone ? GHOST_TINTS[verdict.tone] : UNTINTED;
     if (tint !== this.ghostMaterials.tint) this.ghostMaterials.tint = tint;
+    const stageAmber = verdict?.tone === "refused" ? STAGE_AMBER_HIDDEN : STAGE_AMBER_SHOWN;
+    if (this.ghostStageAmber.value !== stageAmber) this.ghostStageAmber.value = stageAmber;
     this.plan.setHeldTone(verdict?.tone ?? null);
     this.ghostPrecise = verdict?.precise ?? false;
     this.ghostOutline.visible = this.ghostPrecise;
@@ -1707,6 +1817,18 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.changed = true;
     this.selectionObjects = this.fitBoxes(this.selectionGroup, this.selectionObjects, boxes, () =>
       this.selectionStrokes.box(),
+    );
+  }
+
+  setHoverBoxes(boxes: ReadonlyArray<WorldBox>): void {
+    this.changed = true;
+    this.hoverObjects = this.outlineBoxes(
+      this.hoverGroup,
+      this.hoverObjects,
+      boxes,
+      this.hoverEdges,
+      this.hoverMaterial,
+      SELECTION_RENDER_ORDER,
     );
   }
 
@@ -1833,6 +1955,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.changed = true;
     this.planOverlayGroup.clear();
     for (const anchored of this.planObjects) disposeTree(anchored.object);
+    this.reachBands = [];
     this.planObjects = overlays.map((overlay) => this.planGroup(overlay));
     for (const anchored of this.planObjects) {
       this.positionAnchored(anchored);
@@ -1918,6 +2041,17 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     for (const aisle of overlay.aisles) {
       const patch = { ...aisle, maxY: aisle.minY + AISLE_THICKNESS_LDU };
       group.add(boxMesh(patch, x, z, aisle.crew ? crewMaterial : publicMaterial));
+    }
+    const { reach } = overlay;
+    if (reach) {
+      const y = reach.y + GRID_LIFT_LDU;
+      for (const band of [
+        flatRects(reach.within, y, x, z, WITHIN_REACH_COLOR, WITHIN_REACH_OPACITY),
+        flatRects(reach.beyond, y, x, z, BEYOND_REACH_COLOR, BEYOND_REACH_OPACITY),
+      ]) {
+        this.reachBands.push(band);
+        group.add(band);
+      }
     }
     for (const child of group.children) child.updateMatrix();
     return { object: group, x, z };
@@ -2597,6 +2731,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       ghost.updateMatrixWorld(true);
     }
     for (const anchored of this.selectionObjects) this.positionAnchored(anchored);
+    for (const anchored of this.hoverObjects) this.positionAnchored(anchored);
     this.positionAnchored(this.ghostHitAnchor);
     for (const record of this.vehicles.values()) this.placeVehicle(record);
     this.edgeMarkers.place(this.renderOriginX, this.renderOriginZ);
@@ -2870,6 +3005,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.farModelHolders.show(!flat);
     this.edgeMarkers.group.visible = !flat;
     this.plan.root.visible = flat;
+    for (const band of this.reachBands) band.visible = flat;
     if (flat) {
       this.measurePlanScale();
       this.plan.prepare(this.planScale);

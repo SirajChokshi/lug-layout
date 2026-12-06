@@ -172,8 +172,9 @@ export interface GhostSprite {
 }
 
 export interface GhostGlyphs {
-  readonly sprites: ReadonlyArray<GhostSprite>;
+  readonly sprites?: ReadonlyArray<GhostSprite>;
   readonly parts: Uint8Array | null;
+  readonly studs: Uint8Array | null;
 }
 
 export const SIDE_MARK_PIN = 0;
@@ -202,6 +203,7 @@ export interface TrackEndMarker {
   readonly zLdu: number;
   readonly headingRadians: number;
   readonly kind: TrackEndKind;
+  readonly widthLdu: number | null;
 }
 
 export const RAY_FLOATS = 6;
@@ -294,6 +296,12 @@ export interface PlanAisleOverlay extends WorldBox {
   readonly crew: boolean;
 }
 
+export interface PlanReachOverlay {
+  readonly y: number;
+  readonly within: Float64Array;
+  readonly beyond: Float64Array;
+}
+
 export interface PlanOverlay {
   readonly room: WorldBox;
   readonly floors: ReadonlyArray<WorldBox>;
@@ -301,6 +309,7 @@ export interface PlanOverlay {
   readonly obstacles: ReadonlyArray<WorldBox>;
   readonly markers: ReadonlyArray<WorldBox>;
   readonly aisles: ReadonlyArray<PlanAisleOverlay>;
+  readonly reach?: PlanReachOverlay;
   readonly active: boolean;
 }
 
@@ -334,6 +343,7 @@ export interface ISceneBackend {
   placeGhost(x: number, yLdu: number, z: number, rot: number): void;
   setGhostVerdict(verdict: GhostVerdict | null): void;
   setSelectionBoxes(boxes: ReadonlyArray<WorldBox>): void;
+  setHoverBoxes(boxes: ReadonlyArray<WorldBox>): void;
   setMarkers(markers: ReadonlyArray<EdgeMarker>): void;
   setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void;
   setGround(ground: GroundSettings | null): void;

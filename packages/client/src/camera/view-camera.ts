@@ -33,6 +33,8 @@ const ZOOM_GLIDE_TIME_CONSTANT_MS = 70;
 const ZOOM_GLIDE_DONE = 1e-4;
 const GRAZING_RAY_Y = -1e-3;
 const MAX_GRAB_DISTANCE_FACTOR = 12;
+const ZOOM_ANCHOR_REACH_FACTOR = 3;
+const SCROLL_PAN_MAX_SHARE = 0.25;
 const FULL_TURN = Math.PI * 2;
 export const GROUND_Y_LDU = 0;
 const MIN_SAFE_SHARE = 0.25;
@@ -50,6 +52,9 @@ export const TWO_FINGER_TO_NDC_X = 2;
 export const TWO_FINGER_TO_NDC_Y = 3;
 export const TWO_FINGER_SPREAD_RATIO = 4;
 export const TWO_FINGER_FLOATS = 5;
+export const ORBIT_REQUEST_DX_PX = 0;
+export const ORBIT_REQUEST_DY_PX = 1;
+export const ORBIT_REQUEST_FLOATS = 2;
 const ZOOM_ANCHOR_X = 0;
 const ZOOM_ANCHOR_Y = 1;
 const ZOOM_ANCHOR_Z = 2;
@@ -199,6 +204,19 @@ export class ViewCamera {
     );
   }
 
+  orbitRequest(request: Float64Array): void {
+    if (this.mode === "plan") return;
+    this.settle();
+    this.pose.yaw += (request[ORBIT_REQUEST_DX_PX] ?? 0) * ORBIT_RADIANS_PER_PX;
+    this.pose.pitch = Math.min(
+      Math.max(
+        this.pose.pitch + (request[ORBIT_REQUEST_DY_PX] ?? 0) * ORBIT_RADIANS_PER_PX,
+        MIN_PITCH,
+      ),
+      MAX_ORBIT_PITCH,
+    );
+  }
+
   grabPan(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void {
     const grab = this.grab;
     grab[TWO_FINGER_FROM_NDC_X] = fromNdcX;
@@ -234,8 +252,13 @@ export class ViewCamera {
     const along = lduPerPx / Math.max(Math.sin(this.pose.pitch), Math.sin(MIN_PITCH));
     const sinYaw = Math.sin(this.pose.yaw);
     const cosYaw = Math.cos(this.pose.yaw);
-    this.pose.targetX += sinYaw * dxPx * lduPerPx + cosYaw * dyPx * along;
-    this.pose.targetZ += -cosYaw * dxPx * lduPerPx + sinYaw * dyPx * along;
+    const moveX = sinYaw * dxPx * lduPerPx + cosYaw * dyPx * along;
+    const moveZ = -cosYaw * dxPx * lduPerPx + sinYaw * dyPx * along;
+    const length = Math.sqrt(moveX * moveX + moveZ * moveZ);
+    const cap = this.pose.distance * SCROLL_PAN_MAX_SHARE;
+    const scale = length > cap ? cap / length : 1;
+    this.pose.targetX += moveX * scale;
+    this.pose.targetZ += moveZ * scale;
   }
 
   groundDirection(rightPx: number, downPx: number): GroundDirection {
@@ -278,7 +301,7 @@ export class ViewCamera {
     this.glideLog = 0;
     const zoom = this.zoom;
     const { pose } = this;
-    if (this.castGround(ndc, ZOOM_REQUEST_NDC_X, this.hit)) {
+    if (this.anchorHit(ndc, this.hit)) {
       zoom[ZOOM_ANCHOR_X] = this.hit[0] ?? 0;
       zoom[ZOOM_ANCHOR_Y] = GROUND_Y_LDU;
       zoom[ZOOM_ANCHOR_Z] = this.hit[1] ?? 0;
@@ -306,6 +329,33 @@ export class ViewCamera {
     this.zoomAt(this.safeCentreNdcX, this.safeCentreNdcY, logScale);
   }
 
+  zoomAboutRequest(anchor: Float64Array, request: Float64Array): void {
+    this.settle();
+    this.glideLog = 0;
+    const zoom = this.zoom;
+    zoom[ZOOM_ANCHOR_X] = anchor[0] ?? 0;
+    zoom[ZOOM_ANCHOR_Y] = anchor[1] ?? 0;
+    zoom[ZOOM_ANCHOR_Z] = anchor[2] ?? 0;
+    zoom[ZOOM_LOG_SCALE] = request[ZOOM_REQUEST_LOG_SCALE] ?? 0;
+    this.zoomAboutAnchor();
+  }
+
+  glideZoomAboutRequest(anchor: Float64Array, request: Float64Array): void {
+    this.settle();
+    this.glideX = anchor[0] ?? 0;
+    this.glideY = anchor[1] ?? 0;
+    this.glideZ = anchor[2] ?? 0;
+    this.glideLog += request[ZOOM_REQUEST_LOG_SCALE] ?? 0;
+  }
+
+  private anchorHit(ndc: Float64Array, out: Float64Array): boolean {
+    if (!this.castGround(ndc, ZOOM_REQUEST_NDC_X, out)) return false;
+    if (this.orthographic) return true;
+    const ray = this.ray;
+    const t = (GROUND_Y_LDU - (ray[1] ?? 0)) / (ray[4] ?? -1);
+    return t <= this.pose.distance * ZOOM_ANCHOR_REACH_FACTOR;
+  }
+
   glideZoomAt(ndcX: number, ndcY: number, logScale: number): void {
     const ndc = this.ndc;
     ndc[0] = ndcX;
@@ -321,7 +371,7 @@ export class ViewCamera {
 
   private glideZoomAtLogScale(ndc: Float64Array): void {
     this.settle();
-    if (this.castGround(ndc, ZOOM_REQUEST_NDC_X, this.hit)) {
+    if (this.anchorHit(ndc, this.hit)) {
       this.glideX = this.hit[0] ?? 0;
       this.glideY = GROUND_Y_LDU;
       this.glideZ = this.hit[1] ?? 0;
@@ -585,6 +635,7 @@ export class ViewCamera {
   }
 
   private stepGlide(dtMs: number): void {
+    if (dtMs <= 0) return;
     const share = 1 - Math.exp(-dtMs / ZOOM_GLIDE_TIME_CONSTANT_MS);
     let part = this.glideLog * share;
     if (Math.abs(this.glideLog - part) < ZOOM_GLIDE_DONE) part = this.glideLog;
@@ -595,6 +646,33 @@ export class ViewCamera {
     zoom[ZOOM_LOG_SCALE] = part;
     const moved = this.zoomAboutAnchor();
     this.glideLog = moved ? this.glideLog - part : 0;
+  }
+
+  showsGround(x: number, z: number, marginShare: number): boolean {
+    const { pose } = this;
+    const cosPitch = Math.cos(pose.pitch);
+    const sinPitch = Math.sin(pose.pitch);
+    const cosYaw = Math.cos(pose.yaw);
+    const sinYaw = Math.sin(pose.yaw);
+    const eyeDistance = this.orthographic ? PLAN_EYE_HEIGHT_LDU : pose.distance;
+    const dx = x - (pose.targetX + eyeDistance * cosPitch * cosYaw);
+    const dy = GROUND_Y_LDU - (pose.targetY + eyeDistance * sinPitch);
+    const dz = z - (pose.targetZ + eyeDistance * cosPitch * sinYaw);
+    const ahead = -dx * cosPitch * cosYaw - dy * sinPitch - dz * cosPitch * sinYaw;
+    const across = dx * sinYaw - dz * cosYaw;
+    const along = -dx * sinPitch * cosYaw + dy * cosPitch - dz * sinPitch * sinYaw;
+    if (!this.orthographic && ahead <= 0) return false;
+    const halfX = this.orthographic
+      ? this.halfHeight * this.aspect
+      : ahead * this.tanHalfFov * this.aspect;
+    const halfY = this.orthographic ? this.halfHeight : ahead * this.tanHalfFov;
+    const ndcX = across / halfX;
+    const ndcY = along / halfY;
+    const left = -1 + (2 * this.safeLeftPx) / this.widthPx + marginShare;
+    const right = 1 - (2 * this.safeRightPx) / this.widthPx - marginShare;
+    const bottom = -1 + (2 * this.safeBottomPx) / this.heightPx + marginShare;
+    const top = 1 - (2 * this.safeTopPx) / this.heightPx - marginShare;
+    return ndcX >= left && ndcX <= right && ndcY >= bottom && ndcY <= top;
   }
 
   rayThrough(ndcX: number, ndcY: number, out: Float64Array): void {

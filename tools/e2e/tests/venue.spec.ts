@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
 import { EditorPage, type LatticePoint, type PlanRect } from "./editor-page.ts";
+import { readZip } from "@brr/storage/zip";
 
 const BOOTH_FILE = "my-ticket-booth.ldr";
 const USER_BOOTH = [
@@ -65,9 +66,13 @@ async function tablePlanSheet(
     sheets.getByRole("button", { name: "Download sheet" }).click(),
   ]);
   const name = file.suggestedFilename();
-  const svg = await readFile(await file.path(), "utf8");
-  await writeFile(test.info().outputPath(name), svg);
-  return { file: name, svg };
+  const bytes = await readFile(await file.path());
+  await writeFile(test.info().outputPath(name), bytes);
+  if (!name.endsWith(".zip")) return { file: name, svg: new TextDecoder().decode(bytes) };
+  const zip = await readZip(bytes);
+  if (!zip.ok) throw new Error(`${name} is not a readable zip`);
+  const pages = [...zip.value.values()].map((entry) => new TextDecoder().decode(entry));
+  return { file: name, svg: pages.join("\n") };
 }
 
 function venueOnSheet({ file, svg }: { readonly file: string; readonly svg: string }) {
@@ -154,7 +159,7 @@ test("a venue's room rectangles, pillar, door, power point and the aisles drawn 
       { name: "Aisle 2", rect: mmRect(640, 1536, 1920, 896), side: "crew" },
     ],
     tablePlan: {
-      file: "World-1.plan-1.table-plan-fit-a3.svg",
+      file: expect.stringMatching(/^World-1\.plan-1\.table-plan-fit-a3\.svg(?:\.zip)?$/u),
       areas: ["aisle crew", "aisle public", "obstacle pillar", "obstacle door", "obstacle power"],
       hatches: 2,
       aisleLabels: ["Aisle 1 · crew", "Aisle 2 · public"],
