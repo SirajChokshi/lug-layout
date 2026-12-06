@@ -10,7 +10,7 @@ import {
   type ITrainPlay,
   type TablePress,
 } from "@brr/client";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { controlTakesKey, isTyping } from "./use-editor-keys.ts";
 import { carriesPaletteItem } from "./palette-drag.ts";
 import { carriesFiles, importModelFiles } from "./model-files.ts";
@@ -83,6 +83,7 @@ interface EditorCanvasProps {
   readonly paletteDrag: IPaletteDrag;
   readonly options: EditorOptions;
   readonly tablePress?: TablePress | null;
+  readonly children?: ReactNode;
 }
 
 export function EditorCanvas({
@@ -93,6 +94,7 @@ export function EditorCanvas({
   paletteDrag,
   options,
   tablePress,
+  children,
 }: EditorCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const marqueeRef = useRef<HTMLDivElement>(null);
@@ -147,10 +149,19 @@ export function EditorCanvas({
         event.clientY,
       );
       drag = null;
-      canvas.dataset["drag"] = "pinch";
+      canvas.dataset["drag"] = "two-fingers";
       return true;
     };
+    const showTwoFingerGesture = (): void => {
+      const gesture = twoFingers.gesture;
+      if (gesture !== null) canvas.dataset["drag"] = gesture;
+    };
+    const decideTwoFingers = (): void => {
+      twoFingers.decide(camera.snapshot().mode === "plan");
+      showTwoFingerGesture();
+    };
     const liftTwoFingers = (event: PointerEvent): void => {
+      decideTwoFingers();
       ignoredTouches.add(twoFingers.otherFinger(event.pointerId));
       twoFingers.end();
       delete canvas.dataset["drag"];
@@ -210,7 +221,9 @@ export function EditorCanvas({
     };
     const onPointerMove = (event: PointerEvent): void => {
       if (twoFingers.holds(event.pointerId)) {
-        twoFingers.move(event);
+        const undecided = twoFingers.gesture === null;
+        if (twoFingers.move(event)) requestAnimationFrame(decideTwoFingers);
+        else if (undecided) showTwoFingerGesture();
         return;
       }
       if (ignoredTouches.has(event.pointerId)) return;
@@ -286,7 +299,7 @@ export function EditorCanvas({
         deltaMode: event.deltaMode,
         ctrlKey: event.ctrlKey,
         altKey: event.altKey,
-        shiftKey: event.shiftKey,
+        eventTimeMs: event.timeStamp,
         ndcX: x,
         ndcY: y,
       });
@@ -412,6 +425,7 @@ export function EditorCanvas({
         data-table-cursor={tablePress ? tableCursor(tablePress, camera) : undefined}
       />
       <div ref={marqueeRef} className="marquee" hidden />
+      {children}
     </main>
   );
 }

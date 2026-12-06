@@ -60,12 +60,15 @@ import {
   footprintOutline,
   regionHolds,
   outlineContains,
+  prepareInsertions,
+  prepareTurnSequences,
   trackInsertions,
   type InsertionEnds,
   type TrackInsertion,
   arranged,
   pieceArrangement,
   pieceEnds,
+  type PieceEnds,
   ovalBlueprint,
   doubleOvalBlueprint,
   crossingOf,
@@ -128,7 +131,6 @@ import {
   ZETA16_ORDER,
   chunkKey,
   chunkOf,
-  attachPose16,
   composePose16,
   normalizeHeading16,
   POSE16_IDENTITY,
@@ -156,8 +158,9 @@ import {
   type WorldBox,
 } from "@brr/render";
 import type { ChunkPartInstances } from "../scene/placements.ts";
-import { withStuds } from "../scene/stud-stream.ts";
+import { studMarks, withStuds } from "../scene/stud-stream.ts";
 import type { ColorTable } from "../scene/viewer-scene.ts";
+import type { SnapEnd, SnapWorld } from "../connect/connector-snap.ts";
 import type { HeldTrackPose, HeldTrackTurn } from "../connect/held-track-turn.ts";
 import type { FramedTrackPiece, TrackPartCount } from "../connect/model-track-ends.ts";
 import { FieldClosures } from "./field-closures.ts";
@@ -185,6 +188,7 @@ import {
 } from "./track-bands.ts";
 import { TrackPlacements, contentOf, type TrackPlacement } from "./track-placements.ts";
 import { PlacementEnds } from "./placement-ends.ts";
+import { StillOpenEnds, type MovedTrackEnds } from "./moved-track-ends.ts";
 import { PlacementBands, type PlacementBand } from "./placement-bands.ts";
 import { SupportReach } from "./support-reach.ts";
 import { LevelVerdicts, type LevelVerdict } from "./level-verdicts.ts";
@@ -247,7 +251,7 @@ interface SystemKit extends TrackSystemView {
 }
 const HEADING_RADIANS = (2 * Math.PI) / ZETA16_ORDER;
 const HALF_STEP_RADIANS = HEADING_RADIANS / 2;
-const END_PICK_FLOOR_LDU = 3 * STUD_LDU;
+export const END_PICK_FLOOR_LDU = 3 * STUD_LDU;
 const NAMED_UNALLOWED_PIECES = 3;
 const HEADING_COS = Float64Array.from({ length: ZETA16_ORDER }, (_, heading) =>
   Math.cos(heading * HEADING_RADIANS),
@@ -416,6 +420,11 @@ const NO_SEAT_CARRIERS: ReadonlyArray<TrackOwner> = [];
 const NOT_SEATED = -1;
 
 const NO_JOINS: ReadonlyArray<number> = [];
+
+interface ModelBlock {
+  field: DragField | null;
+  id: number;
+}
 const NO_POSES: ReadonlyArray<Pose16> = [];
 const RECT_OUTLINE_FLOATS = 8;
 
@@ -719,10 +728,19 @@ export interface TrackRouteView {
   readonly to: TrackEndView;
 }
 
+export interface SnapJoint {
+  readonly end: number;
+  readonly connector: number;
+  readonly placement: Pose16;
+  readonly yPlates: number;
+  readonly atCursor: boolean;
+}
+
 export interface PieceSnap {
   readonly placement: Pose16;
   readonly yPlates: number;
   readonly end: number | null;
+  readonly connector: number;
   readonly joins: number;
   readonly misses: ReadonlyArray<number>;
   readonly replaces: ReadonlySet<number>;
@@ -783,10 +801,8 @@ export interface PreviewGhost {
   readonly seams: number;
 }
 
-const NO_GHOST_SPRITES: GhostGlyphs["sprites"] = [];
-
-function partGlyphs(parts: Uint8Array): GhostGlyphs {
-  return { sprites: NO_GHOST_SPRITES, parts };
+function partGlyphs(parts: Uint8Array, studs: Uint8Array): GhostGlyphs {
+  return { parts, studs };
 }
 
 type LaidRun = ReturnType<typeof layMoves>;
@@ -840,18 +856,12 @@ interface HeldTurnEnds {
   readonly poses: ReadonlyArray<Pose16>;
 }
 
-export interface MovedTrackPiece {
-  readonly catalogIndex: number;
-  readonly pose: Pose16;
-  readonly yPlates: number;
-  readonly rise: number;
-}
-
 interface MovingBoundary {
   readonly graph: TrackGraph;
   readonly moving: ReadonlySet<number>;
   readonly joins: number;
-  readonly openAfter: ReadonlyMap<string, ReadonlyArray<Pose16>>;
+  readonly openAfter: StillOpenEnds;
+  readonly joinedWithin: Uint8Array;
 }
 
 function sameStuds(ax: number, az: number, bx: number, bz: number): boolean {
@@ -1088,7 +1098,7 @@ function joinRuns(runs: Int32Array, a: number, b: number): void {
   else if (second < first) runs[first] = second;
 }
 
-export class TrackDrawing implements ExtensionSite, LoopCloserSite {
+export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   readonly extension: TrackExtension;
   readonly closer: LoopCloser;
   private readonly systemKits = new Map<string, SystemKit>();
@@ -1136,8 +1146,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private ends: Pose16[] = [];
   private endPlates: number[] = [];
   private endOwners: number[] = [];
+  private placedEnds: ReadonlyArray<PieceEnds> = [];
+  private endSlotStart = new Int32Array(1);
+  private openEndOfSlot = new Int32Array(0);
   private openList: TrackEnd[] = [];
-  private endReachLdu = END_PICK_FLOOR_LDU;
+  endReachLdu = END_PICK_FLOOR_LDU;
   private support: TrackSupport | null = null;
   private readonly seatOf = new WeakMap<TrackPlacement, CachedSeat>();
   private seatList: SeatList | null = null;
@@ -1177,6 +1190,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private readonly collisionBox = new Float64Array(OUTLINE_BOX_FLOATS);
   private readonly chunkSquareScratch = new Float64Array(OUTLINE_BOX_FLOATS);
   private readonly rectOutline = new Float64Array(RECT_OUTLINE_FLOATS);
+  private readonly tableCell = new Float64Array(OBSTACLE_RECT_FLOATS);
+  private readonly modelBlock: ModelBlock = { field: null, id: NO_OBSTACLE };
   private gapList: ReadonlyArray<EndGap> = [];
   private readonly refusedColor: number;
   private readonly overhangColor: number;
@@ -1224,12 +1239,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private snapVersion = -1;
   private snapBands = -1;
   private snapPlates = GROUND_PLATES;
-  private snapEnd = NO_END;
+  private snapJoint: SnapJoint | null = null;
   private snapLatticeX = 0;
   private snapLatticeZ = 0;
   private snapHeading = 0;
   private snapPreferred: InsertionEnds | null = null;
   private lastPieceGhost: PreviewGhost | null = null;
+  private pieceStudMarks: Uint8Array = new Uint8Array(0);
+  private dragStudMarks: Uint8Array = new Uint8Array(0);
   private pieceGhostArrangement: TrackArrangement | null = null;
   private pieceGhostPlacement: Pose16 | null = null;
   private pieceGhostPlates = GROUND_PLATES;
@@ -1268,6 +1285,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private readonly smartNeighbours = new Map<number, ReadonlyArray<number>>();
   private smartFitsVersion = -1;
   private smartFitsBands = -1;
+  private smartFitsTables = -1;
 
   constructor(
     {
@@ -1927,6 +1945,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   setSmart(on: boolean): void {
+    if (on) {
+      prepareTurnSequences(this.active.kit);
+      if (!this.smartOn) prepareInsertions(this.graph, this.combined);
+    }
     this.smartOn = on;
   }
 
@@ -1970,6 +1992,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   private smartRun({ canLift, thirdParty }: SmartDragOptions): SmartRun {
+    prepareTurnSequences(this.active.kit);
     return new SmartRun(
       this.active.router,
       this.active.outlines,
@@ -2018,12 +2041,19 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   private freshSmartFits(): void {
-    if (this.smartFitsVersion === this.changes && this.smartFitsBands === this.bandsVersion) return;
+    if (
+      this.smartFitsVersion === this.changes &&
+      this.smartFitsBands === this.bandsVersion &&
+      this.smartFitsTables === this.tableFit.version
+    ) {
+      return;
+    }
     this.smartFits.clear();
     this.smartOutlines.clear();
     this.smartNeighbours.clear();
     this.smartFitsVersion = this.changes;
     this.smartFitsBands = this.bandsVersion;
+    this.smartFitsTables = this.tableFit.version;
   }
 
   private fitsNear(
@@ -2122,6 +2152,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
           outline: placedOutline(part.outline, placement),
           centreX: centre.x,
           centreZ: centre.z,
+          onOneTable: this.tableFit.onOneTable(partBox({ part, placement, yPlates, rise: 0 })),
         });
       }
     }
@@ -2252,7 +2283,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     }
     const bands = new Map<number, LayingBand>();
     for (const [yPlates, reach] of reachAt) {
-      const { bottomLdu, topLdu } = this.bands.span(yPlates, yPlates);
+      const bottomLdu = this.bands.bandBottomLdu(yPlates);
+      const topLdu = this.bands.bandTopLdu(yPlates);
       bands.set(
         yPlates,
         this.bands.detached(bandFor([bottomLdu, topLdu], Float64Array.from(reach))),
@@ -2491,29 +2523,25 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return joined;
   }
 
-  opensJoins(moving: ReadonlySet<number>, moved: ReadonlyArray<MovedTrackPiece>): number {
+  pieceSpec(catalogIndex: number): TrackPieceSpec | undefined {
+    return this.combined.pieces[catalogIndex];
+  }
+
+  outerConnectors(moving: ReadonlySet<number>, placement: number, connectors: number): number {
+    const { graph, joinedWithin } = this.movingBoundary(moving);
+    let mask = (1 << connectors) - 1;
+    const last = graph.endStart[placement + 1] ?? 0;
+    for (let end = graph.endStart[placement] ?? 0; end < last; end++) {
+      if (joinedWithin[end] === 1) mask &= ~(1 << (graph.endConnector[end] ?? 0));
+    }
+    return mask;
+  }
+
+  opensJoins(moving: ReadonlySet<number>, moved: MovedTrackEnds): number {
     if (moving.size === 0) return 0;
     const { joins, openAfter } = this.movingBoundary(moving);
     if (joins === 0) return 0;
-    const landed = new Map<string, Pose16[]>();
-    for (const { catalogIndex, pose, yPlates, rise } of moved) {
-      const spec = this.combined.pieces[catalogIndex];
-      if (!spec) continue;
-      const placement = { piece: catalogIndex, pose, yPlates, rise, frame: WORLD_TRACK_FRAME };
-      for (const end of pieceEnds(spec, placement).ends) {
-        const here = landed.get(end.key);
-        if (here) here.push(end.pose);
-        else landed.set(end.key, [end.pose]);
-      }
-    }
-    let kept = 0;
-    for (const [key, [mine, ...others] = []] of landed) {
-      const [theirs, ...more] = openAfter.get(key) ?? [];
-      if (mine && theirs && others.length === 0 && more.length === 0 && posesJoin16(mine, theirs)) {
-        kept++;
-      }
-    }
-    return Math.max(0, joins - kept);
+    return Math.max(0, joins - openAfter.rejoined(moved));
   }
 
   private movingBoundary(moving: ReadonlySet<number>): MovingBoundary {
@@ -2521,13 +2549,15 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const cached = this.boundary;
     if (cached?.graph === graph && cached.moving === moving) return cached;
     let joins = 0;
-    const openAfter = new Map<string, Pose16[]>();
+    const openAfter = new StillOpenEnds();
+    const joinedWithin = new Uint8Array(graph.endPartner.length);
     for (let end = 0; end < graph.endPartner.length; end++) {
       const owner = graph.endPlacement[end] ?? 0;
       const partner = graph.endPartner[end] ?? NO_END;
       const partnerMoves = partner !== NO_END && moving.has(graph.endPlacement[partner] ?? 0);
       if (moving.has(owner)) {
-        if (partner !== NO_END && !partnerMoves) joins++;
+        if (partnerMoves) joinedWithin[end] = 1;
+        else if (partner !== NO_END) joins++;
         continue;
       }
       if (graph.endFrame[end] !== WORLD_TRACK_FRAME.id) continue;
@@ -2535,12 +2565,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       const at = this.placementEnds.of(this.placements.at(owner), this.combined.pieces).ends[
         graph.endConnector[end] ?? 0
       ];
-      if (!at) continue;
-      const here = openAfter.get(at.key);
-      if (here) here.push(at.pose);
-      else openAfter.set(at.key, [at.pose]);
+      if (at) openAfter.add(at.pose, at.yPlates);
     }
-    this.boundary = { graph, moving, joins, openAfter };
+    openAfter.seal();
+    this.boundary = { graph, moving, joins, openAfter, joinedWithin };
     return this.boundary;
   }
 
@@ -2707,6 +2735,51 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     movingOwners: ReadonlySet<number>,
     seated: StudSeatProbe | null = null,
   ): TrackBlockView | null {
+    const block = this.firstModelBlock(rectsIn, held, moving, movingOwners, seated, false);
+    return block.field === null ? null : block.field.describe(block.id);
+  }
+
+  modelTrackPlacement(
+    rectsIn: SolidRects,
+    held: Readonly<HeldTrackPose>,
+    moving: ReadonlySet<number>,
+    seated: StudSeatProbe,
+  ): number {
+    const block = this.firstModelBlock(rectsIn, held, moving, NO_OWNERS, seated, true);
+    return block.field?.placementOf(block.id) ?? NO_OBSTACLE;
+  }
+
+  coversTableCell(
+    cellX: number,
+    cellZ: number,
+    tablePlates: number,
+    moving: ReadonlySet<number>,
+  ): boolean {
+    const field = this.bands.solid(tablePlates, tablePlates);
+    const rect = this.rectOutline;
+    const box = this.collisionBox;
+    const cell = this.tableCell;
+    cell[0] = cellX * STUD_LDU;
+    cell[1] = cellZ * STUD_LDU;
+    cell[2] = (cellX + 1) * STUD_LDU;
+    cell[3] = (cellZ + 1) * STUD_LDU;
+    writeRectOutline(rect, cell, 0);
+    outlineBox(rect, box, 0);
+    const skipped = this.skippedIds(field, moving, NO_OWNERS);
+    return field.isTrack(field.clearance.blockerExcept(rect, box, 0, 0, NO_JOINS, skipped));
+  }
+
+  private firstModelBlock(
+    rectsIn: SolidRects,
+    held: Readonly<HeldTrackPose>,
+    moving: ReadonlySet<number>,
+    movingOwners: ReadonlySet<number>,
+    seated: StudSeatProbe | null,
+    trackOnly: boolean,
+  ): ModelBlock {
+    const block = this.modelBlock;
+    block.field = null;
+    block.id = NO_OBSTACLE;
     const turn = held.turn;
     const box = this.collisionBox;
     const rect = this.rectOutline;
@@ -2728,10 +2801,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         writeRectOutline(rect, rects, r);
         outlineBox(rect, box, 0);
         const hit = field.clearance.blockerExcept(rect, box, 0, 0, joined.ids, skipped);
-        if (field.isTrack(hit)) return field.describe(hit);
+        if (field.isTrack(hit)) return this.blockAt(field, hit);
       }
     }
-    if (turn === null) return null;
+    if (turn === null) return block;
     for (let p = 0; p < turn.pieces; p++) {
       const pieceOutline = this.outlines.get(turn.catalogIndex[p] ?? NO_PIECE);
       if (!pieceOutline) continue;
@@ -2743,9 +2816,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         this.framedScratchFor(pieceOutline.length),
       );
       outlineBox(outline, box, 0);
-      const squares = writeChunkSquares(box, this.chunkSquareScratch);
       const yPlates = held.yPlates + (turn.yPlates[p] ?? 0);
-      const { field } = this.bands.reaching(yPlates, yPlates, squares);
+      const field = trackOnly
+        ? this.bands.solid(yPlates, yPlates)
+        : this.bands.reaching(yPlates, yPlates, writeChunkSquares(box, this.chunkSquareScratch))
+            .field;
       const skipped = this.skippedIds(field, moving, movingOwners);
       let joined: ArrayLike<number> = NO_JOINS;
       if (turn.frameId[p] === WORLD_TRACK_FRAME.id) {
@@ -2755,9 +2830,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         joined = owners.ids;
       }
       const hit = field.clearance.blockerExcept(outline, box, 0, 0, joined, skipped);
-      if (hit !== NO_OBSTACLE) return field.describe(hit);
+      if (hit !== NO_OBSTACLE) return this.blockAt(field, hit);
     }
-    return null;
+    return block;
+  }
+
+  private blockAt(field: DragField, id: number): ModelBlock {
+    const block = this.modelBlock;
+    block.field = field;
+    block.id = id;
+    return block;
   }
 
   private heldOutlineInto(
@@ -3398,9 +3480,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       writeMatrix(matrices, i, piece.placement, partFrame, yLdu, originX, originZ, ramp);
     }
     const base: ChunkPartInstances = { originX, originZ, count, partIndex, colorIndex, matrices };
+    const instances = withStuds(base, this.parts, this.colors);
+    this.dragStudMarks = studMarks(instances, this.parts, marks, this.dragStudMarks);
     return {
-      instances: withStuds(base, this.parts, this.colors),
-      glyphs: partGlyphs(marks),
+      instances,
+      glyphs: partGlyphs(marks, this.dragStudMarks),
       x: originX,
       z: originZ,
       overhangs,
@@ -3522,11 +3606,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private appended(entries: ReadonlyArray<Placed>, replaces: Replacements): TrackChange {
     const lifted = [...new Set(replaces.pieces)].toSorted((a, b) => a - b);
     const lift = lifted.map((p) => this.laidPiece(p));
-    const first = this.layout.count - lift.length;
+    const count = this.layout.count;
     return {
       lift,
       lay: entries.map((entry, i) => ({
-        index: first + i,
+        index: lifted[i] ?? count + i - lifted.length,
         piece: entry.part.catalogIndex,
         pose: entry.placement,
         yPlates: entry.yPlates,
@@ -3724,14 +3808,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   snapArrangement(
     arrangement: TrackArrangement,
     connector: number,
-    hitX: number,
-    hitZ: number,
+    joint: SnapJoint | null,
     latticeX: number,
     latticeZ: number,
     heading: number,
     preferredEnds: InsertionEnds | null = null,
   ): PieceSnap {
-    const end = arrangement.ends.length === 0 ? NO_END : (this.endNear(hitX, hitZ, null) ?? NO_END);
     const last = this.lastSnap;
     if (
       last !== null &&
@@ -3740,18 +3822,19 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       this.changes === this.snapVersion &&
       this.bandsVersion === this.snapBands &&
       this.heightPlates === this.snapPlates &&
-      end === this.snapEnd &&
-      latticeX === this.snapLatticeX &&
-      latticeZ === this.snapLatticeZ &&
-      heading === this.snapHeading &&
-      sameEnds(preferredEnds, this.snapPreferred)
+      joint === this.snapJoint &&
+      (joint?.atCursor === true ||
+        (latticeX === this.snapLatticeX &&
+          latticeZ === this.snapLatticeZ &&
+          heading === this.snapHeading &&
+          sameEnds(preferredEnds, this.snapPreferred)))
     ) {
       return last;
     }
     const snap = this.buildSnap(
       arrangement,
       connector,
-      end,
+      joint,
       latticeX,
       latticeZ,
       heading,
@@ -3763,7 +3846,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     this.snapVersion = this.changes;
     this.snapBands = this.bandsVersion;
     this.snapPlates = this.heightPlates;
-    this.snapEnd = end;
+    this.snapJoint = joint;
     this.snapLatticeX = latticeX;
     this.snapLatticeZ = latticeZ;
     this.snapHeading = heading;
@@ -3771,31 +3854,35 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return snap;
   }
 
-  endSnap(arrangement: TrackArrangement, connector: number, end: number): PieceSnap {
-    if (this.ends[end] === undefined) throw new RangeError(`there is no open end ${end}`);
-    return this.buildSnap(arrangement, connector, end, 0, 0, 0, null);
+  jointSnap(arrangement: TrackArrangement, joint: SnapJoint): PieceSnap {
+    if (this.ends[joint.end] === undefined)
+      throw new RangeError(`there is no open end ${joint.end}`);
+    return this.buildSnap(
+      arrangement,
+      joint.connector,
+      { ...joint, atCursor: true },
+      0,
+      0,
+      0,
+      null,
+    );
   }
 
-  nearestEnds(xLdu: number, zLdu: number, into: Int32Array, distances: Float64Array): number {
-    const studs = this.endStuds();
-    const most = Math.min(into.length, distances.length);
-    let count = 0;
-    for (let slot = 0; slot + 1 < studs.length; slot += 2) {
-      const distance = planeHypot(
-        xLdu - (studs[slot] ?? 0) * STUD_LDU,
-        zLdu - (studs[slot + 1] ?? 0) * STUD_LDU,
-      );
-      if (count === most && distance >= (distances[most - 1] ?? 0)) continue;
-      let at = count < most ? count++ : most - 1;
-      while (at > 0 && (distances[at - 1] ?? 0) > distance) {
-        distances[at] = distances[at - 1] ?? 0;
-        into[at] = into[at - 1] ?? 0;
-        at--;
-      }
-      distances[at] = distance;
-      into[at] = slot >> 1;
+  forEachPlacedEnds(visit: (placement: number, ends: ReadonlyArray<SnapEnd>) => void): void {
+    for (let p = 0; p < this.placedEnds.length; p++) {
+      const piece = this.placedEnds[p];
+      if (piece && piece.placement.frame.id === WORLD_TRACK_FRAME.id) visit(p, piece.ends);
     }
-    return count;
+  }
+
+  openEndAt(placement: number, connector: number): number | null {
+    const start = this.endSlotStart[placement];
+    const next = this.endSlotStart[placement + 1];
+    if (start === undefined || next === undefined || connector < 0 || start + connector >= next) {
+      return null;
+    }
+    const open = this.openEndOfSlot[start + connector] ?? NO_END;
+    return open === NO_END ? null : open;
   }
 
   get endCount(): number {
@@ -3805,7 +3892,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private buildSnap(
     arrangement: TrackArrangement,
     connector: number,
-    end: number,
+    joint: SnapJoint | null,
     latticeX: number,
     latticeZ: number,
     heading: number,
@@ -3814,19 +3901,17 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const connectors = arrangement.ends;
     const held = normalizeConnector(connector, Math.max(connectors.length, 1));
     const local = connectors[held];
-    const target = end === NO_END ? undefined : this.ends[end];
-    const insertion = target
+    const insertion = joint?.atCursor
       ? null
       : this.insertionAt(arrangement, connector, latticeX, latticeZ, preferredEnds);
     if (insertion) return insertion;
     const free = latticePose(latticeX, latticeZ, heading);
-    const placement =
-      target && local
-        ? attachPose16(local, target)
-        : local
-          ? freePlacement({ id: "held", connectors }, held, free)
-          : centredPlacement(arrangement, free);
-    const yPlates = end === NO_END ? this.heightPlates : this.endHeight(end);
+    const placement = joint
+      ? joint.placement
+      : local
+        ? freePlacement({ id: "held", connectors }, held, free)
+        : centredPlacement(arrangement, free);
+    const yPlates = joint ? joint.yPlates : this.heightPlates;
     const studs = this.endStuds();
     let joins = 0;
     const misses: number[] = [];
@@ -3856,7 +3941,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return {
       placement,
       yPlates,
-      end: target ? end : null,
+      end: joint ? joint.end : null,
+      connector: joint ? joint.connector : held,
       joins,
       misses: this.stableMisses(misses),
       replaces: NO_PLACEMENTS,
@@ -3892,6 +3978,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const chosen = ranked[normalizeConnector(choice, ranked.length)]?.insertion;
     if (!chosen) return null;
     const { placement, yPlates, joins, replaces, ends } = chosen;
+    const connector = normalizeConnector(choice, arrangement.ends.length || 1);
     const offJointStuds = ranked.reduce<number | null>((nearest, { insertion }) => {
       const off = insertion.offJointStuds;
       return off !== null && (nearest === null || off < nearest) ? off : nearest;
@@ -3900,6 +3987,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       placement,
       yPlates,
       end: null,
+      connector,
       joins,
       misses: NO_MISSES,
       replaces,
@@ -4172,9 +4260,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       colorIndex,
       matrices,
     };
+    const instances = withStuds(base, this.parts, this.colors);
+    this.pieceStudMarks = studMarks(instances, this.parts, marks, this.pieceStudMarks);
     const ghost: PreviewGhost = {
-      instances: withStuds(base, this.parts, this.colors),
-      glyphs: partGlyphs(marks),
+      instances,
+      glyphs: partGlyphs(marks, this.pieceStudMarks),
       x: originX,
       z: originZ,
       overhangs,
@@ -4390,6 +4480,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       this.placementEnds.of(this.placements.at(p), this.combined.pieces),
     );
     this.graph = TrackGraph.fromEnds(this.combined, ends);
+    if (this.smartOn) prepareInsertions(this.graph, this.combined);
+    this.placedEnds = ends;
+    this.endSlotStart = new Int32Array(ends.length + 1);
+    for (let p = 0; p < ends.length; p++) {
+      this.endSlotStart[p + 1] = (this.endSlotStart[p] ?? 0) + (ends[p]?.ends.length ?? 0);
+    }
+    this.openEndOfSlot = new Int32Array(this.endSlotStart[ends.length] ?? 0).fill(NO_END);
     const world: TrackEnd[] = [];
     const inRunFrames: TrackEnd[] = [];
     const owners: number[] = [];
@@ -4403,6 +4500,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         inRunFrames.push(open);
         continue;
       }
+      this.openEndOfSlot[
+        (this.endSlotStart[placement] ?? 0) + (this.graph.endConnector[end] ?? 0)
+      ] = world.length;
       owners.push(placement);
       world.push(open);
     }
@@ -4570,7 +4670,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   bandBottomLdu(yPlates: number): number {
-    return this.bands.span(yPlates, yPlates).bottomLdu;
+    return this.bands.bandBottomLdu(yPlates);
   }
 
   heightLabels(): ReadonlyArray<LabelView> {

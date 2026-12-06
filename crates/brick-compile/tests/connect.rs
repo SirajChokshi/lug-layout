@@ -14,13 +14,15 @@ use brick_compile::connect::{
     FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
 };
 use brick_compile::ends::{cylinder_ends, read_end, End, Reading};
-use brick_compile::flatten::{Flattener, Lod, Triangle};
-use brick_compile::lattice::Malformation;
+use brick_compile::flatten::{Flattener, Triangle};
 use brick_compile::ldraw::{parse, Line};
+use brick_compile::library::Lod;
+use brick_compile::malformed::Malformation;
 use brick_compile::pieces::PieceNumbering;
 use brick_compile::technic::is_circular_primitive;
 use brick_compile::Library;
 use brick_math::affine::{Affine, Vec3};
+use brick_math::identify::IDENTIFY_LDU;
 use brick_math::trig::planar_length;
 use brick_math::units;
 use serde_json::{json, Value};
@@ -142,7 +144,6 @@ fn summary(connector: &Connector) -> (Source, Gender, Vec<Section>, Vec3) {
     )
 }
 
-const IDENTIFY_LDU: f64 = 0.0005;
 const TOWARD_PLUS_Z: &str = "1 0 0 0 0 -1 0 1 0";
 const TOWARD_MINUS_Z: &str = "1 0 0 0 0 1 0 -1 0";
 const BORE_ALONG_Z: &str = "6 0 0 0 0 -6 0 16 0";
@@ -2800,12 +2801,12 @@ fn outward_round_bands_skip_inverted_surfaces_and_end_faces_sit_at_the_extremes(
     assert_eq!(band.axis, [0.0, 0.0, 1.0]);
     let [far, near] = end_faces(&band, &flattened.triangles).expect("planar end faces");
     assert_eq!((far.origin, far.normal), ([0.0, 0.0, 9.0], [0.0, 0.0, 1.0]));
-    assert!((far.radius - 2.0).abs() <= 0.0005, "{far:?}");
+    assert!((far.radius - 2.0).abs() <= IDENTIFY_LDU, "{far:?}");
     assert_eq!(
         (near.origin, near.normal),
         ([0.0, 0.0, -8.0], [0.0, 0.0, -1.0])
     );
-    assert!((near.radius - 15.0).abs() <= 0.0005, "{near:?}");
+    assert!((near.radius - 15.0).abs() <= IDENTIFY_LDU, "{near:?}");
 }
 
 const STUD_RECEPTOR_META: &str = "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 4]";
@@ -3241,7 +3242,7 @@ fn file_at(library: &MemoryLibrary, part: &str, trail: &[u32]) -> Option<String>
                 _ => None,
             })
             .nth(ordinal as usize)?;
-        file = brick_compile::flatten::resolve_reference(library, Lod::Standard, &reference)?;
+        file = brick_compile::library::resolve_reference(library, Lod::Standard, &reference)?;
     }
     Some(file)
 }
@@ -3328,7 +3329,7 @@ fn reference_at(library: &MemoryLibrary, part: &str, trail: &[u32]) -> Option<(S
             })
             .nth(ordinal as usize)?;
         matrix = matrix.then(&step);
-        file = brick_compile::flatten::resolve_reference(library, Lod::Standard, &reference)?;
+        file = brick_compile::library::resolve_reference(library, Lod::Standard, &reference)?;
     }
     Some((file, matrix))
 }

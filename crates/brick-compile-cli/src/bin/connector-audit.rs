@@ -10,8 +10,8 @@ use brick_compile::connect::{
     InferredFeatures, Issue, MatingFace, PrimitiveConnectors, PrimitiveTable, SectionShape,
     ShadowSnaps, Shape, Source, Uninferred, Withholding,
 };
-use brick_compile::flatten::{resolve_reference, Library, Lod};
 use brick_compile::ldraw::{parse, Line};
+use brick_compile::library::{resolve_reference, Library, Lod};
 use brick_compile::model::{bake_model, official_reference};
 use brick_compile_cli::{read_section_vocabulary, LazyLibrary};
 use brick_math::affine::{Affine, Vec3};

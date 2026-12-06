@@ -1,4 +1,5 @@
 import type { ExactDecimal } from "./exact-decimal.ts";
+import { SIXTEENTHS_PER_LDU } from "./units.ts";
 
 export interface ExactRational {
   readonly numerator: bigint;
@@ -16,7 +17,7 @@ const MAX_DIGITS = 1200;
 const TERM_LIMIT = 10n ** BigInt(MAX_DIGITS);
 const UNREDUCED_DIGITS = 2 * MAX_DIGITS + 1;
 const UNREDUCED_LIMIT = 10n ** BigInt(UNREDUCED_DIGITS);
-const SIXTEENTHS_PER_LDU = 16n;
+const SIXTEENTHS_PER_LDU_BIGINT = BigInt(SIXTEENTHS_PER_LDU);
 const SIGNIFICAND_BITS = 53;
 const GUARD_BITS = 2;
 const FRACTION_BITS = 52n;
@@ -80,7 +81,7 @@ export function exactRationalFromSixteenths(sixteenths: number): ExactRational {
   if (!Number.isInteger(sixteenths) || sixteenths < INT32_MIN || sixteenths > INT32_MAX) {
     throw new Error(`${sixteenths} is not an Int32 count of sixteenths`);
   }
-  return exactRational(BigInt(sixteenths), SIXTEENTHS_PER_LDU);
+  return exactRational(BigInt(sixteenths), SIXTEENTHS_PER_LDU_BIGINT);
 }
 
 export function exactRationalFromDecimal(value: ExactDecimal): ExactRational {

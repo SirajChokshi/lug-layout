@@ -124,7 +124,7 @@ export type {
   TrackUnsupportedView,
 } from "./edit/track-world.ts";
 export { heldItem, type HeldItemView, type HeldTables } from "./edit/held-item.ts";
-export type { FillView } from "./edit/fill-tool.ts";
+export { fillGridText, type FillView } from "./edit/fill-tool.ts";
 export {
   newWorldName,
   type ExportedWorld,
@@ -166,6 +166,7 @@ export {
   lowestFreeTableNumber,
   placedTableCounts,
   placementKeyText,
+  planPointText,
   roomOriginCentredOn,
   tableName,
 } from "@brr/domain";
@@ -176,6 +177,7 @@ export {
   DEFAULT_TABLE_HEIGHT_MM,
   followedPlanId,
   type IPlanService,
+  type MarkedEndView,
   type NewPlan,
   type PlanPatch,
   type PlanPlacementsView,
@@ -286,8 +288,10 @@ export {
   type SizeUnit,
 } from "./event/layout-size.ts";
 export type {
+  EndMark,
   IssueSeverity,
   LduRect,
+  MarkedEndCounts,
   MmRect,
   PlacementKey,
   PlanCheck,
@@ -300,8 +304,10 @@ export type {
   PlanRuleId,
   PlanTable,
   SeamTally,
+  TableJoint,
   TableTop,
   TableTurn,
+  TrackEndPoint,
   TableType,
   VenueItems,
   VenueList,
@@ -327,6 +333,7 @@ export {
   SIM_CLIENT,
   TRACK_SCENE,
   TRAIN_PLAY,
+  SWITCH_ROUTES,
   PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
   SHEET_SETS,
@@ -340,6 +347,11 @@ export {
   STARTER_WORLDS,
 } from "./tokens.ts";
 export { playing } from "./play/train-play.ts";
+export type {
+  ISwitchRoutes,
+  SwitchRouteLegView,
+  SwitchRoutesView,
+} from "./trains/switch-routes.ts";
 export type {
   IShowcase,
   PictureScale,
@@ -356,6 +368,7 @@ export type {
   PlaySwitchView,
   PlayTrainView,
 } from "./play/train-play.ts";
+export { followTrain, followUntilFramed } from "./play/follow-camera.ts";
 export type {
   IStarterWorlds,
   StarterShelfStatus,
@@ -510,7 +523,7 @@ export {
   type KeyInput,
   type KeyPlatform,
 } from "./commands/key-chord.ts";
-export { FOOTPRINT_FLOATS } from "./camera/editor-camera.ts";
+export { FOOTPRINT_FLOATS, boxInContext } from "./camera/editor-camera.ts";
 export type { IScaleBar, ScaleBarView } from "./camera/scale-bar.ts";
 export { overviewOf, type OverviewView } from "./camera/overview.ts";
 export {
@@ -527,7 +540,7 @@ export {
 export type {
   CameraSnapshot,
   IEditorCamera,
-  ScrollGesture,
+  ScrollChoice,
   ViewMode,
   WheelInput,
 } from "./camera/editor-camera.ts";
@@ -618,6 +631,9 @@ export type {
   UnmappedLine,
 } from "@brr/domain";
 export type { IPaletteMemory } from "./catalog/palette-memory.ts";
+export { catalogItemOf, catalogView } from "./catalog/catalog-listing.ts";
+export type { CatalogListing } from "./catalog/catalog-listing.ts";
+export { libraryPartItem } from "./catalog/library-part-placer.ts";
 export type { LibraryPartHit, LibraryPartView } from "./catalog/library-part-index.ts";
 export type {
   ILibraryPartSearch,

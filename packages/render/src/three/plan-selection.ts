@@ -12,9 +12,11 @@ import {
   Mesh,
   MeshBasicNodeMaterial,
   type Node,
+  Vector2,
 } from "three/webgpu";
 import { CUE_SELECTION_HALO_SRGB, CUE_SELECTION_SRGB } from "../design-tokens.ts";
 import type { WorldBox } from "../scene-backend.ts";
+import { PLAN_LDU_PER_PX } from "./plan-scale.ts";
 import {
   PLAN_SELECTION_CORE_RENDER_ORDER,
   PLAN_SELECTION_FILL_RENDER_ORDER,
@@ -107,7 +109,7 @@ function overlayMesh(
 
 export class PlanSelection {
   readonly group = new Group();
-  private readonly lduPerPx = uniform(1);
+  private readonly lduPerPx = uniform(new Vector2(1, 0));
   private capacity = INITIAL_BOXES;
   private rects = instanced(INITIAL_BOXES * VEC4);
   private edges = instanced(INITIAL_BOXES * EDGES_PER_BOX * VEC4);
@@ -118,12 +120,12 @@ export class PlanSelection {
   );
   private readonly halo = overlayMesh(
     quads(EDGE, this.edges),
-    strokeMaterial(PLAN_SELECTION_HALO_HALF_PX, CUE_SELECTION_HALO_SRGB, this.lduPerPx),
+    strokeMaterial(PLAN_SELECTION_HALO_HALF_PX, CUE_SELECTION_HALO_SRGB, this.lduPerPx.x),
     PLAN_SELECTION_HALO_RENDER_ORDER,
   );
   private readonly core = overlayMesh(
     this.halo.geometry,
-    strokeMaterial(PLAN_SELECTION_CORE_HALF_PX, CUE_SELECTION_SRGB, this.lduPerPx),
+    strokeMaterial(PLAN_SELECTION_CORE_HALF_PX, CUE_SELECTION_SRGB, this.lduPerPx.x),
     PLAN_SELECTION_CORE_RENDER_ORDER,
   );
   private boxes: ReadonlyArray<WorldBox> = [];
@@ -155,8 +157,8 @@ export class PlanSelection {
     if (shown && this.stale) this.refresh();
   }
 
-  setScale(lduPerPx: number): void {
-    this.lduPerPx.value = lduPerPx;
+  setScale(scale: Float64Array): void {
+    this.lduPerPx.value.x = scale[PLAN_LDU_PER_PX] ?? 0;
   }
 
   rebase(renderOriginX: number, renderOriginZ: number): void {
