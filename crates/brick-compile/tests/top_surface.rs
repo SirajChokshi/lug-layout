@@ -5,11 +5,11 @@ use std::fs;
 use std::path::Path;
 
 use brick_compile::compile::{stud_primitives_from_table, CompiledPart};
-use brick_compile::top_surface::{TopCell, TopSurface};
 use brick_compile::{compile_part, CompileOptions};
 use brick_ldraw::Library;
 use brick_math::identify::sixteenths;
 use brick_math::units::{SIXTEENTHS_PER_LDU, STUD_LDU};
+use brick_solid::top_surface::{TopCell, TopSurface};
 use common::{fixture_library, restored_library, MemoryLibrary};
 
 fn repository_json(path: &str) -> serde_json::Value {
