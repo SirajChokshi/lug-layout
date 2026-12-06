@@ -24,6 +24,7 @@ import {
 } from "@brr/domain";
 import {
   addZeta16,
+  attachPose16,
   lduFromMm,
   PLATE_LDU,
   pose16,
@@ -67,6 +68,7 @@ import {
   type TrackDragView,
   type TrackEndView,
   type TrackFootprint,
+  type SnapJoint,
   type TrackRefusal,
   type TrackRouteView,
 } from "./track-drawing.ts";
@@ -668,7 +670,6 @@ it(
       .get(PART_BUNDLE_LOADER)
       .load("standard", (part) => part.role === "track");
     const yard = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
-    const nowhere = 1e12;
     const seated = yard.pieceParts().filter((part) => part.piece.kind !== "curve");
     expect(new Set(seated.map((part) => part.piece.kind))).toEqual(
       new Set(["straight", "switch", "crossing"]),
@@ -684,8 +685,7 @@ it(
             const snap = yard.snapArrangement(
               yard.arrangementOfPiece(part.catalogIndex),
               held,
-              nowhere,
-              nowhere,
+              null,
               x * STUD_LDU,
               z * STUD_LDU,
               heading,
@@ -737,12 +737,11 @@ it("lays a passing siding from the real 9V switches that closes exactly and keep
   const left = siding.pieceSet.mirrored(right);
   const curve = index("ldraw:74747");
   if (left === null) throw new Error("the right switch has no mirror");
-  const snapAt = (piece: number, connector: number, end: { xLdu: number; zLdu: number }) => {
+  const snapAt = (piece: number, connector: number, end: TrackEndView) => {
     const snap = siding.snapArrangement(
       siding.arrangementOfPiece(piece),
       connector,
-      end.xLdu,
-      end.zLdu,
+      jointOnto(siding, piece, connector, end),
       0,
       0,
       0,
@@ -977,6 +976,8 @@ function plateObstacles(...rects: ReadonlyArray<Rect>): TrackObstacles {
     outlineOwners: new Int32Array(0),
     labels: ["Road plate"],
     seats: new Set(),
+    flatTops: new Float64Array(0),
+    flatTopOwners: new Int32Array(0),
   };
 }
 
@@ -1412,13 +1413,31 @@ function placeableIndex(layout: TrackDrawing, id: string): number {
   return part.catalogIndex;
 }
 
+function jointOnto(
+  layout: TrackDrawing,
+  piece: number,
+  connector: number,
+  end: TrackEndView,
+): SnapJoint {
+  const index = layout.openEnds().indexOf(end);
+  const target = layout.endPoses()[index];
+  const local = layout.arrangementOfPiece(piece).ends[connector];
+  if (!target || !local) throw new Error(`no laid open end to attach connector ${connector} to`);
+  return {
+    end: index,
+    connector,
+    placement: attachPose16(local, target),
+    yPlates: end.yPlates,
+    atCursor: true,
+  };
+}
+
 function snapOnto(layout: TrackDrawing, id: string, connector: number, end: TrackEndView): void {
   const piece = placeableIndex(layout, id);
   const snap = layout.snapArrangement(
     layout.arrangementOfPiece(piece),
     connector,
-    end.xLdu,
-    end.zLdu,
+    jointOnto(layout, piece, connector, end),
     0,
     0,
     0,
@@ -2794,7 +2813,7 @@ function solidBox(
   });
 }
 
-it("judges a laid 9V straight by its own heights: a plate seated one plate up on its sleeper studs outside the rails or clear above the rails passes, and one in its sleepers, on studs it doesn't take, or across a rail is refused", async () => {
+it("judges a laid 9V straight by its own heights: a plate seated one plate up on its sleeper studs outside the rails, clear above the rails, or a box at stud height in a stud's corner gap passes, and one in its sleepers, on studs it doesn't take, inside a stud's round section, or across a rail is refused", async () => {
   const layout = await bareDrawing();
   layout.setSupport(await kitSupport(layout));
   const halfLength = Number(layout.kit.straightStuds) / 2;
@@ -2804,6 +2823,8 @@ it("judges a laid 9V straight by its own heights: a plate seated one plate up on
   const blocker = (solid: SolidRects, takes: StudTakeProbe) =>
     layout.modelBlocker(solid, NO_HELD_TRACK, new Set(), new Set(), null, takes);
   const outsideRails = (bottom: number) => solidBox(60, 60, 100, 100, bottom, bottom + PLATE_LDU);
+  const atStudHeight = (minX: number, minZ: number) =>
+    solidBox(minX, minZ, minX + 1, minZ + 1, onStuds, onStuds + 1);
 
   expect({
     seated: blocker(outsideRails(onStuds), STUD_TAKEN),
@@ -2811,12 +2832,16 @@ it("judges a laid 9V straight by its own heights: a plate seated one plate up on
     inSleepers: blocker(outsideRails(underside), STUD_TAKEN),
     onStudsNotTaken: blocker(outsideRails(onStuds), STUD_NOT_TAKEN),
     acrossRail: blocker(solidBox(60, 40, 100, 80, onStuds, onStuds + PLATE_LDU), STUD_TAKEN),
+    inAStudsCornerGap: blocker(atStudHeight(63.5, 63.5), STUD_NOT_TAKEN),
+    inAStudsRoundSection: blocker(atStudHeight(65.5, 65.5), STUD_NOT_TAKEN),
   }).toEqual({
     seated: null,
     clearAbove: null,
     inSleepers: { kind: "track" },
     onStudsNotTaken: { kind: "track" },
     acrossRail: { kind: "track" },
+    inAStudsCornerGap: null,
+    inAStudsRoundSection: { kind: "track" },
   });
 });
 
@@ -3036,7 +3061,8 @@ function bandsReading(range: readonly [number, number], read: () => BandInputs) 
   const bands = new TrackBands(pieces, range, () => NOTHING_SUPPORTED);
   const source: SupportBandAt = (lowPlates, highPlates) => {
     const { models, carried, standing, edit } = read();
-    const { bottomLdu, topLdu } = bands.span(lowPlates, highPlates);
+    const bottomLdu = bands.bandBottomLdu(lowPlates);
+    const topLdu = bands.bandTopLdu(highPlates);
     return edit(supportBandOver(models, [bottomLdu, topLdu], () => carried, EVERY_MODEL, standing));
   };
   bands.setSource(source);

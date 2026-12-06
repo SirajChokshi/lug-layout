@@ -3,17 +3,20 @@ use std::rc::Rc;
 
 use serde_json::Value;
 
-use crate::flatten::{resolve_reference, Library, Lod};
-use crate::lattice::{non_finite, record, unplaceable, Malformation, MalformedGeometry};
 use crate::ldraw::{self, Line};
+use crate::library::{resolve_reference, Library, Lod};
+use crate::malformed::{non_finite, record, unplaceable, Malformation, MalformedGeometry};
 use crate::pieces::{PieceMap, PieceNumbering};
 use brick_math::affine::{Affine, Vec3};
 
 use super::meta::{parse_metas, Meta};
 use super::{
-    column, finished, grid_cell, joined_pieces, length, linear_part, malformed_shape,
-    placeable_cells, translation, Caps, Connector, Gender, Issue, Scaling, Section, SectionShape,
-    Shape, Source, Status, Traced,
+    finished, grid_cell, length, linear_part, malformed_shape, placeable_cells, translation, Issue,
+    Traced,
+};
+use brick_connect::{
+    column, joined_pieces, Caps, Connector, Gender, Scaling, Section, SectionShape, Shape, Source,
+    Status,
 };
 
 const MAX_DEPTH: usize = 64;

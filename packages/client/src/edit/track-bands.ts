@@ -20,11 +20,6 @@ export type SupportBandAt = (
   reach: PlanReach | null,
 ) => SupportBand;
 
-export interface HeightSpan {
-  readonly bottomLdu: number;
-  readonly topLdu: number;
-}
-
 export interface BandPieces {
   count(): number;
   outline(placement: number): Float64Array | null;
@@ -142,7 +137,7 @@ export class TrackBands {
 
   setSource(source: SupportBandAt): void {
     this.source = source;
-    this.changed();
+    this.supportChanged();
   }
 
   get version(): number {
@@ -150,19 +145,19 @@ export class TrackBands {
   }
 
   changed(): void {
-    this.changes++;
-    this.reachedBands.clear();
+    this.supportChanged();
     this.solidBands.clear();
     this.layerBands.clear();
+  }
+
+  private supportChanged(): void {
+    this.changes++;
+    this.reachedBands.clear();
   }
 
   clear(): void {
     this.changed();
     this.layingBands.clear();
-  }
-
-  span(lowPlates: number, highPlates: number): HeightSpan {
-    return { bottomLdu: this.bandBottomLdu(lowPlates), topLdu: this.bandTopLdu(highPlates) };
   }
 
   bandBottomLdu(lowPlates: number): number {
@@ -246,7 +241,8 @@ export class TrackBands {
   }
 
   private builtLayers(lowPlates: number, highPlates: number): ReadonlyArray<SolidLayer> {
-    const band = this.span(lowPlates, highPlates);
+    const bandBottomLdu = this.bandBottomLdu(lowPlates);
+    const bandTopLdu = this.bandTopLdu(highPlates);
     const count = this.pieces.count();
     const groups = new Map<string, LayerOutlines>();
     const add = (
@@ -268,10 +264,10 @@ export class TrackBands {
       const bottom = this.pieces.bottomLdu(p);
       const top = this.pieces.topLdu(p);
       const outline = this.pieces.outline(p);
-      if (!outline || bottom >= band.topLdu || band.bottomLdu >= top) continue;
+      if (!outline || bottom >= bandTopLdu || bandBottomLdu >= top) continue;
       const surface = this.pieces.surfaceLdu(p);
       if (Number.isNaN(surface)) {
-        add(band.bottomLdu, band.topLdu, EXACT_NONE, p, outline);
+        add(bandBottomLdu, bandTopLdu, EXACT_NONE, p, outline);
         continue;
       }
       add(bottom, surface, EXACT_BODY, p, outline);

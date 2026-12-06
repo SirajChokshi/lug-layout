@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 
 use brick_compile::connect::SectionVocabulary;
 pub use brick_compile::connect::{patch_path, verified_patch_paths};
-use brick_compile::flatten::Library;
+use brick_compile::library::Library;
 
+pub mod connector_words;
 pub mod errata;
 pub mod ldconfig;
 pub mod rails;

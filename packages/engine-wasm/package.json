@@ -7,6 +7,14 @@
     "./brick-layout.wasm": "./dist/brick-layout.wasm"
   },
   "scripts": {
-    "build": "cargo build --release --quiet --target wasm32-wasip1 -p brick-compile-wasm && cargo build --release --quiet --target wasm32-unknown-unknown -p brick-layout-wasm && mkdir -p dist && cp ../../target/wasm32-wasip1/release/brick_compile_wasm.wasm dist/brick-compile.wasm && cp ../../target/wasm32-unknown-unknown/release/brick_layout_wasm.wasm dist/brick-layout.wasm"
+    "build": "cargo build --release --quiet --target wasm32-unknown-unknown -p brick-compile-wasm -p brick-layout-wasm && node src/publish.ts ../../target/wasm32-unknown-unknown/release/brick_compile_wasm.wasm dist/brick-compile.wasm && node src/publish.ts ../../target/wasm32-unknown-unknown/release/brick_layout_wasm.wasm dist/brick-layout.wasm",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@brr/config": "workspace:*",
+    "@types/node": "22.20.5",
+    "typescript": "7.0.2",
+    "vitest": "5.1.0"
   }
 }

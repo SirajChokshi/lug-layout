@@ -1,6 +1,8 @@
 import {
   PLAY_THROTTLE_STEP_LDU_PER_S,
   STUD_LDU,
+  followTrain,
+  followUntilFramed,
   type EditorSnapshot,
   type IEditor,
   type IEditorCamera,
@@ -8,11 +10,13 @@ import {
   type ITrainPlay,
   type PlayMissing,
   type PlaySnapshot,
+  type PlayTrainView,
   type ShellMode,
 } from "@brr/client";
 import { useEffect } from "react";
 import { shortcutText } from "./keys.tsx";
 import { RunningGearPanel } from "./running-gear-panel.tsx";
+import { trainName } from "./train-tags.tsx";
 import { useEditorSnapshot } from "./use-editor.ts";
 import { usePlaySnapshot } from "./use-play.ts";
 
@@ -28,21 +32,60 @@ const MISSING_TEXT: Readonly<Record<PlayMissing, string>> = {
     "No train stands on the rails. In Build, pick a train from the Sets tab's Trains shelf or import your own, and set it on the track.",
 };
 
-function followWith(camera: IEditorCamera, play: ITrainPlay, on: boolean): void {
-  play.follow(on ? (x, z) => camera.follow(x, z) : null);
-}
-
 function studsPerSecond(lduPerS: number): string {
   return (Math.abs(lduPerS) / STUD_LDU).toFixed(1);
 }
 
+function heldText(train: number | null, label: string | null): string {
+  return train === null ? `held by ${label ?? "a train"}` : `held by train ${train + 1}`;
+}
+
+const AT_THE_END = "at the end of the line";
+
+function atTheEnd(train: PlayTrainView | undefined): boolean {
+  return train !== undefined && train.endAhead && train.speedLduPerS === 0;
+}
+
 function motionText(snapshot: PlaySnapshot): string {
   if (snapshot.derailSpeedLduPerS > 0) return "derailed";
+  const driven = snapshot.trains[snapshot.driven];
   if (snapshot.speedLduPerS === 0) {
+    if (atTheEnd(driven)) return AT_THE_END;
     if (snapshot.targetLduPerS === 0) return "stopped";
-    return snapshot.heldBy === null ? "starting" : `held by ${snapshot.heldBy}`;
+    if (snapshot.heldBy === null) return "starting";
+    return heldText(driven?.heldByTrain ?? null, snapshot.heldBy);
   }
-  return `studs/s ${snapshot.direction < 0 ? "backward" : "forward"}`;
+  const direction = snapshot.direction < 0 ? "backward" : "forward";
+  if (driven?.endAhead && !snapshot.derailAtOpenEnds) {
+    return `studs/s ${direction}, braking for the end of the line`;
+  }
+  return `studs/s ${direction}`;
+}
+
+function pullAwayText(snapshot: PlaySnapshot): string | null {
+  const driven = snapshot.trains[snapshot.driven];
+  if (!atTheEnd(driven) || snapshot.derailSpeedLduPerS > 0) return null;
+  return `The line ends ahead. ${snapshot.direction < 0 ? "Forward" : "Back"} pulls away.`;
+}
+
+function openEndsText(snapshot: PlaySnapshot): string | null {
+  const { openEnds, derailAtOpenEnds } = snapshot;
+  if (openEnds === 0) return null;
+  const ends = openEnds === 1 ? "1 open end" : `${openEnds} open ends`;
+  return derailAtOpenEnds
+    ? `${ends}: trains run off and derail there.`
+    : `${ends}: trains stop short of them, as at a buffer stop.`;
+}
+
+function trainStateText(train: PlayTrainView): string {
+  if (train.derailSpeedLduPerS > 0) return "derailed";
+  if (atTheEnd(train)) return AT_THE_END;
+  if (train.blockedBy !== null && train.speedLduPerS === 0) return `stopped at ${train.blockedBy}`;
+  if (train.heldBy !== null && train.speedLduPerS === 0) {
+    return heldText(train.heldByTrain, train.heldBy);
+  }
+  if (train.speedLduPerS === 0) return "stopped";
+  return `${studsPerSecond(train.speedLduPerS)} studs/s`;
 }
 
 function waitingText(snapshot: PlaySnapshot, editor: EditorSnapshot): string {
@@ -111,10 +154,7 @@ export function PlayPanel({
 }: PlayPanelProps) {
   const snapshot = usePlaySnapshot(play);
   const editorSnapshot = useEditorSnapshot(editor);
-  useEffect(() => {
-    followWith(camera, play, true);
-    return () => play.follow(null);
-  }, [camera, play]);
+  useEffect(() => followUntilFramed(camera, play), [camera, play]);
   const running = snapshot.status === "running";
   const derailed = snapshot.derailSpeedLduPerS > 0;
   const moving = snapshot.targetLduPerS !== 0 || snapshot.speedLduPerS !== 0;
@@ -159,25 +199,35 @@ export function PlayPanel({
       )}
       {running && (
         <div className="play-controls">
-          {snapshot.trains.length > 1 && (
-            <label className="play-driven">
-              <span>Drive</span>
-              <select
-                value={snapshot.driven}
-                onChange={(event) => play.chooseDriven(Number(event.target.value))}
-              >
-                {snapshot.trains.map((train) => (
-                  <option key={train.index} value={train.index}>
-                    {train.index + 1}. {train.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
+          <ul className="play-train-list" aria-label="Trains">
+            {snapshot.trains.map((train) => (
+              <li key={train.index}>
+                <button
+                  type="button"
+                  data-train={train.index}
+                  aria-pressed={train.index === snapshot.driven}
+                  title={
+                    train.index === snapshot.driven
+                      ? `Driving ${trainName(train)}`
+                      : `Drive ${trainName(train)}`
+                  }
+                  onClick={() => play.chooseDriven(train.index)}
+                >
+                  <span className="play-train-name">{trainName(train)}</span>
+                  <span className="play-train-state">{trainStateText(train)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
           <p className="play-speedometer" aria-live="polite">
             <span className="play-speed">{studsPerSecond(snapshot.speedLduPerS)}</span>
             <span className="play-motion">{motionText(snapshot)}</span>
           </p>
+          {pullAwayText(snapshot) !== null && (
+            <p className="play-end-of-line" role="status">
+              {pullAwayText(snapshot)}
+            </p>
+          )}
           {snapshot.derailSpeedLduPerS > 0 && (
             <div className="play-derailed" role="alert">
               <span>Derailed at {studsPerSecond(snapshot.derailSpeedLduPerS)} studs/s</span>
@@ -230,10 +280,24 @@ export function PlayPanel({
           <input
             type="checkbox"
             checked={snapshot.following}
-            onChange={(event) => followWith(camera, play, event.target.checked)}
+            onChange={(event) => followTrain(camera, play, event.target.checked)}
           />
           Follow
         </label>
+      )}
+      {running && openEndsText(snapshot) !== null && (
+        <div className="play-open-ends">
+          <p data-open-ends={snapshot.openEnds}>{openEndsText(snapshot)}</p>
+          <label className="play-option">
+            <input
+              type="checkbox"
+              data-action="derail-at-open-ends"
+              checked={snapshot.derailAtOpenEnds}
+              onChange={(event) => play.setDerailAtOpenEnds(event.target.checked)}
+            />
+            Run off open ends
+          </label>
+        </div>
       )}
       {running && snapshot.notice && <p className="play-error">{snapshot.notice}</p>}
       <TrainLists editor={editor} running={running} />

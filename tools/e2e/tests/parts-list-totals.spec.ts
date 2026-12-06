@@ -7,6 +7,7 @@ const BOOTH = userFile("my-booth-with-extras.mpd");
 const SIGN = userFile("my-sign.ldr");
 const OWNED = "my-owned.csv";
 const FX_CURVE = '.palette [data-item*="FxTrackR56"]';
+const FX_BRICKS = "thirdparty-fxbricks";
 const LIST_TIMEOUT_MS = 120_000;
 const WANTED_ITEM = /<ITEM>([\s\S]*?)<\/ITEM>/gu;
 const QUANTITY_COLUMN = 2;
@@ -73,6 +74,7 @@ test("every count in the parts list and own vs buy adds up, sticker sheets count
   expect(shopSign.status, shopSign.text).toBe("placeable");
   await editor.placeAt(shopSign.item, { x: 400, z: 0 });
   await editor.escape();
+  await editor.chooseTrackSystem(FX_BRICKS);
   await page.getByRole("checkbox", { name: /Third-party track/u }).check();
   const curve = (await page.locator(FX_CURVE).first().getAttribute("data-item")) ?? "";
   await editor.placeAt(curve, { x: 800, z: 0 });
@@ -98,10 +100,16 @@ test("every count in the parts list and own vs buy adds up, sticker sheets count
   const toBuy = page.getByRole("group", { name: "To buy" });
   const rebrickableCsv = await downloaded(
     page,
-    toBuy.getByRole("button", { name: "Rebrickable CSV" }),
+    toBuy.getByRole("button", { name: "Rebrickable part list (.csv)" }),
   );
-  const wantedList = await downloaded(page, toBuy.getByRole("button", { name: "BrickLink XML" }));
-  const plainCsv = await downloaded(page, toBuy.getByRole("button", { name: "Plain CSV" }));
+  const wantedList = await downloaded(
+    page,
+    toBuy.getByRole("button", { name: "BrickLink wanted list (.xml)" }),
+  );
+  const plainCsv = await downloaded(
+    page,
+    toBuy.getByRole("button", { name: "Spreadsheet (.csv)" }),
+  );
   const noteText = await note.innerText();
 
   const [toGet = 0, placed = 0, fewer = 0, stickers = 0, sheets = 0] = numbers(totals.toGet);
@@ -159,7 +167,7 @@ test("every count in the parts list and own vs buy adds up, sticker sheets count
         "5 parts in 4 lots · 1 part has no BrickLink id, 1 is custom and 1 is third-party, so the file leaves 3 out · it counts 4 stickers as 2 sheets, 1 fewer than Parts to get · 2 with an id from an LDraw keyword only",
     },
     summary: "Own 1 of 8 · buy 7",
-    note: "Of the 7 to buy, the Rebrickable to-buy file has 3 (it leaves out 3 with no Rebrickable id and 1 third-party part) and the BrickLink one has 4 (it leaves out 1 with no BrickLink id and 1 third-party part) and counts 4 stickers as 2 sheets, 1 fewer; the plain CSV lists them all, with the 2 stickers on 1 sheet one by one, so it counts 8.",
+    note: "Of the 7 to buy, the Rebrickable to-buy file has 3 (it leaves out 3 with no Rebrickable id and 1 third-party part) and the BrickLink one has 4 (it leaves out 1 with no BrickLink id and 1 third-party part) and counts 4 stickers as 2 sheets, 1 fewer; the spreadsheet lists them all, with the 2 stickers on 1 sheet one by one, so it counts 8.",
     files: {
       rebrickable: ["004283,9999,1", "2431,15,1", "3001,4,1"],
       bricklink: [

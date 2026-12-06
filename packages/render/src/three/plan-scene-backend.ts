@@ -13,7 +13,8 @@ import {
   LineSegments,
   Mesh,
   MeshBasicNodeMaterial,
-  type UniformNode,
+  Vector2,
+  type Node,
 } from "three/webgpu";
 import {
   attribute,
@@ -72,6 +73,7 @@ import {
   type InstancePage,
 } from "./instance-page.ts";
 import { strokeShown } from "./overlay-slots.ts";
+import { PLAN_LDU_PER_PX, PLAN_STUD_PITCH_PX } from "./plan-scale.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
 
 export interface PlanSceneSource {
@@ -105,7 +107,7 @@ const CENTRELINE_COLOR = 0xd96c1f;
 const COLUMN_Y_X = 4;
 const COLUMN_Y_Y = 5;
 const COLUMN_Y_Z = 6;
-const NO_GHOST_SPRITES: GhostGlyphs["sprites"] = [];
+const NO_GHOST_SPRITES: NonNullable<GhostGlyphs["sprites"]> = [];
 const MATRIX_XX = 0;
 const MATRIX_XZ = 2;
 const MATRIX_TX = 3;
@@ -215,7 +217,7 @@ function dotMaterial(): MeshBasicNodeMaterial {
   return material;
 }
 
-function markerMaterial(lduPerPx: UniformNode<"float", number>): MeshBasicNodeMaterial {
+function markerMaterial(lduPerPx: Node<"float">): MeshBasicNodeMaterial {
   const material = new MeshBasicNodeMaterial({
     side: DoubleSide,
     alphaTest: STROKE_SHOWN_THRESHOLD,
@@ -238,7 +240,8 @@ function markerMaterial(lduPerPx: UniformNode<"float", number>): MeshBasicNodeMa
   return material;
 }
 
-function detailAt(studPitchPx: number): number {
+function detailAt(scale: Float64Array): number {
+  const studPitchPx = scale[PLAN_STUD_PITCH_PX] ?? 0;
   if (studPitchPx >= DETAIL_MIN_PITCH_PX) return FULL_DETAIL;
   return studPitchPx >= OUTLINE_MIN_PITCH_PX ? OUTLINES : NO_DETAIL;
 }
@@ -337,8 +340,8 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly dirty: PlanBatch[] = [];
   private readonly overlays = new Group();
   private readonly markerGroup = new Group();
-  private readonly markerLduPerPx = uniform(1);
-  private readonly markerSurface = markerMaterial(this.markerLduPerPx);
+  private readonly markerLduPerPx = uniform(new Vector2(1, 0));
+  private readonly markerSurface = markerMaterial(this.markerLduPerPx.x);
   private markerAnchorX = 0;
   private markerAnchorZ = 0;
   private renderOriginX = 0;
@@ -525,7 +528,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.held.rebase(renderOriginX, renderOriginZ);
   }
 
-  prepare(studPitchPx: number, lduPerPx: number): void {
+  prepare(scale: Float64Array): void {
     if (this.unpacked.length > 0 || this.unpackedParts.length > 0) this.packSprites();
     for (let i = 0; i < this.dirty.length; i++) {
       const batch = this.dirty[i];
@@ -533,10 +536,10 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     }
     this.dirty.length = 0;
     if (this.heldStale) this.showHeld();
-    this.held.setScale(lduPerPx);
-    this.markerLduPerPx.value = lduPerPx;
+    this.held.setScale(scale);
+    this.markerLduPerPx.value.x = scale[PLAN_LDU_PER_PX] ?? 0;
     this.markerGroup.visible = true;
-    const detail = detailAt(studPitchPx);
+    const detail = detailAt(scale);
     if (detail === this.detail) return;
     this.detail = detail;
     for (const batch of this.batches.values()) {

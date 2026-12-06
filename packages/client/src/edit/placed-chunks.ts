@@ -6,6 +6,7 @@ import {
   FACT_STRIDE,
   NO_MEETINGS,
   LayerTable,
+  NO_STUD,
   cellChunkKey,
   clearFacts,
   type AppliedEdit,
@@ -69,12 +70,19 @@ export interface PlacedModel {
   studCellZ(stud: number): number;
   studBaseLdu(stud: number): number;
   seatsStudAt(cellX: number, cellZ: number, baseLdu: number): boolean;
+  flatTopsAt(baseLdu: number, out: number[]): void;
   readonly shape: PlanShape | null;
   readonly carried: CarriedTrack | null;
   readonly facts: Int32Array;
   meetings: Float64Array;
   rayHit(ray: Float64Array): number;
-  aimedTop(ray: Float64Array, groundX: number, groundZ: number, out: Float64Array): boolean;
+  aimedTop(
+    ray: Float64Array,
+    groundX: number,
+    groundZ: number,
+    out: Float64Array,
+    without?: ReadonlySet<number>,
+  ): boolean;
   worldPartBoxes(): Float64Array;
   raiseToTopOver(x: number, z: number, highest: Float64Array): void;
   meetsInPlan(box: WorldBox): boolean;
@@ -150,6 +158,94 @@ export function rayTopFaceDistance(
   const x = (ray[0] ?? 0) + (ray[3] ?? 0) * t;
   const z = (ray[2] ?? 0) + (ray[5] ?? 0) * t;
   return x >= minX && x <= maxX && z >= minZ && z <= maxZ ? t : Number.POSITIVE_INFINITY;
+}
+
+function insideRingsAt(rings: ReadonlyArray<Float64Array>, x: number, z: number): boolean {
+  let inside = false;
+  for (let r = 0; r < rings.length; r++) {
+    const ring = rings[r];
+    if (!ring) continue;
+    const points = ring.length / 2;
+    for (let i = 0, j = points - 1; i < points; j = i++) {
+      const xi = ring[2 * i] ?? 0;
+      const zi = ring[2 * i + 1] ?? 0;
+      const xj = ring[2 * j] ?? 0;
+      const zj = ring[2 * j + 1] ?? 0;
+      if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function rayPlaneDistance(ray: Float64Array, y: number): number {
+  const down = ray[4] ?? 0;
+  if (down >= 0) return Number.POSITIVE_INFINITY;
+  const t = (y - (ray[1] ?? 0)) / down;
+  return t < 0 ? Number.POSITIVE_INFINITY : t;
+}
+
+function raySideDistance(
+  ray: Float64Array,
+  rings: ReadonlyArray<Float64Array>,
+  bottomLdu: number,
+  topLdu: number,
+): number {
+  const ox = ray[0] ?? 0;
+  const oy = ray[1] ?? 0;
+  const oz = ray[2] ?? 0;
+  const dx = ray[3] ?? 0;
+  const dy = ray[4] ?? 0;
+  const dz = ray[5] ?? 0;
+  let nearest = Number.POSITIVE_INFINITY;
+  for (let r = 0; r < rings.length; r++) {
+    const ring = rings[r];
+    if (!ring) continue;
+    const points = ring.length / 2;
+    for (let i = 0, j = points - 1; i < points; j = i++) {
+      const xj = ring[2 * j] ?? 0;
+      const zj = ring[2 * j + 1] ?? 0;
+      const ex = (ring[2 * i] ?? 0) - xj;
+      const ez = (ring[2 * i + 1] ?? 0) - zj;
+      const denominator = dx * ez - dz * ex;
+      if (denominator === 0) continue;
+      const t = ((xj - ox) * ez - (zj - oz) * ex) / denominator;
+      const along = ((xj - ox) * dz - (zj - oz) * dx) / denominator;
+      if (t < 0 || t >= nearest || along < 0 || along > 1) continue;
+      const y = oy + dy * t;
+      if (y >= bottomLdu && y <= topLdu) nearest = t;
+    }
+  }
+  return nearest;
+}
+
+export function rayRingLayerHit(
+  ray: Float64Array,
+  groundX: number,
+  groundZ: number,
+  rings: ReadonlyArray<Float64Array>,
+  bottomLdu: number,
+  topLdu: number,
+  out: Float64Array,
+  found: boolean,
+): boolean {
+  if (rings.length === 0 || !(topLdu > bottomLdu)) return false;
+  const topT = rayPlaneDistance(ray, topLdu);
+  const throughTop =
+    topT !== Number.POSITIVE_INFINITY &&
+    insideRingsAt(
+      rings,
+      (ray[0] ?? 0) + (ray[3] ?? 0) * topT,
+      (ray[2] ?? 0) + (ray[5] ?? 0) * topT,
+    );
+  const sideT = insideRingsAt(rings, groundX, groundZ)
+    ? raySideDistance(ray, rings, bottomLdu, topLdu)
+    : Number.POSITIVE_INFINITY;
+  const t = Math.min(throughTop ? topT : Number.POSITIVE_INFINITY, sideT);
+  if (t === Number.POSITIVE_INFINITY || (found && t >= (out[0] ?? 0))) return false;
+  out[0] = t;
+  out[1] = topLdu;
+  out[2] = throughTop && t === topT ? ON_TOP_FACE : THROUGH_SIDE;
+  return true;
 }
 
 const FOOTPRINT_FLAG = 1;
@@ -418,6 +514,35 @@ export function posedSeatsStudAt(
     pose.localCellZ(cellX, cellZ),
     baseLdu - yLdu,
   );
+}
+
+const FLAT_ROAD_CELL = 1;
+
+export function writeFlatTopsAt(
+  placeable: Placeable,
+  x: number,
+  z: number,
+  rot: number,
+  yLdu: number,
+  baseLdu: number,
+  out: number[],
+): void {
+  const surface = placeable.road;
+  if (!surface) return;
+  const pose = posingScratch.at(x, z, rot);
+  const top = (baseLdu - yLdu) * SIXTEENTHS_PER_LDU;
+  const cellX0 = surface.minX / STUD_LDU;
+  const cellZ0 = surface.minZ / STUD_LDU;
+  for (let row = 0; row < surface.rows; row++) {
+    for (let column = 0; column < surface.columns; column++) {
+      const cell = row * surface.columns + column;
+      if (surface.road[cell] !== FLAT_ROAD_CELL || surface.topSixteenths[cell] !== top) continue;
+      if (surface.studSixteenths[cell] !== NO_STUD) continue;
+      const cellX = pose.worldCellX(cellX0 + column, cellZ0 + row);
+      const cellZ = pose.worldCellZ(cellX0 + column, cellZ0 + row);
+      out.push(cellX * STUD_LDU, cellZ * STUD_LDU, (cellX + 1) * STUD_LDU, (cellZ + 1) * STUD_LDU);
+    }
+  }
 }
 
 export function posedPartBoxes(
@@ -693,6 +818,10 @@ class PlacedEntry implements PlacedModel {
     );
   }
 
+  flatTopsAt(baseLdu: number, out: number[]): void {
+    writeFlatTopsAt(this.placeable, this.x, this.z, this.rot, this.yLdu, baseLdu, out);
+  }
+
   private isStudCulled(
     stud: number,
     footprints: CellWindowIndex,
@@ -835,7 +964,13 @@ class PlacedEntry implements PlacedModel {
     return restPlaneLdu(this.placeable.restDipLdu, ldu);
   }
 
-  aimedTop(ray: Float64Array, groundX: number, groundZ: number, out: Float64Array): boolean {
+  aimedTop(
+    ray: Float64Array,
+    groundX: number,
+    groundZ: number,
+    out: Float64Array,
+    without: ReadonlySet<number> = NO_INSTANCES,
+  ): boolean {
     const box = this.box;
     if (
       rayBoxDistance(ray, box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ) ===
@@ -846,7 +981,8 @@ class PlacedEntry implements PlacedModel {
     const boxes = this.placeable.partBoxes;
     const { cos, sin } = this;
     let found = false;
-    for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
+    for (let b = 0, instance = 0; b < boxes.length; b += BOX_FLOATS, instance++) {
+      if (without.has(instance)) continue;
       const loX = boxes[b] ?? 0;
       const loZ = boxes[b + 2] ?? 0;
       const hiX = boxes[b + 3] ?? 0;

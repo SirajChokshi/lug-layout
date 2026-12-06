@@ -8,6 +8,7 @@ import {
   type LduRect,
   type OutlineRing,
   type PlanIssue,
+  type PlanRuleId,
 } from "@brr/domain";
 import type { EventRecordV2 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
@@ -45,8 +46,10 @@ import type {
   SheetEvent,
   SheetPartsList,
   SheetPlacement,
+  SheetProblem,
   SheetVerdict,
 } from "./plan-sheet.ts";
+import { placementNumbers } from "./placement-numbers.ts";
 import type { IPlanService, PlanPlacementsView, PlanRowSegment } from "./plan-service.ts";
 import { buildableAsPlanned, issueTally, UNCHECKED_PLAN_RULES } from "./plan-verdict.ts";
 
@@ -54,6 +57,7 @@ export interface PlanSheetShapes {
   partsOf(segment: PlanRowSegment, source: number): number;
   roadwayOf(model: number): ReadonlyArray<LduRect>;
   trackOutlineOf(piece: number): ReadonlyArray<OutlineRing>;
+  trackRuns(pieces: ReadonlyArray<number>): Int32Array;
   readonly crossingRamps: ReadonlyArray<ReadonlyArray<OutlineRing>>;
 }
 
@@ -77,9 +81,15 @@ export interface IPlanSheetService {
   ): Promise<SheetDownload>;
 }
 
-function flaggedKeys(issues: ReadonlyArray<PlanIssue>): ReadonlySet<string> {
+const SEAM_RULES: ReadonlySet<PlanRuleId> = new Set<PlanRuleId>(["seam", "trackSeam"]);
+
+function flaggedKeys(
+  issues: ReadonlyArray<PlanIssue>,
+  rules?: ReadonlySet<PlanRuleId>,
+): ReadonlySet<string> {
   const flagged = new Set<string>();
   for (const issue of issues) {
+    if (rules !== undefined && !rules.has(issue.rule)) continue;
     for (const key of issue.placements) flagged.add(placementKeyText(key));
   }
   return flagged;
@@ -102,9 +112,60 @@ function boxRings(rows: PlanPlacementsView, row: number): ReadonlyArray<OutlineR
 
 function sheetEvent(event: EventRecordV2 | null): SheetEvent | null {
   if (event === null) return null;
-  const { title, startDate, endDate } = event;
-  if (title === undefined && startDate === undefined) return null;
-  return { title: title ?? null, startDate: startDate ?? null, endDate: endDate ?? null };
+  const { title, author, club, venue, startDate, endDate, comment } = event;
+  return {
+    title: title ?? null,
+    author: author ?? null,
+    club: club ?? null,
+    event: event.event ?? null,
+    venue: venue ?? null,
+    startDate: startDate ?? null,
+    endDate: endDate ?? null,
+    comment: comment ?? null,
+  };
+}
+
+function escapedForPattern(text: string): string {
+  return text.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
+interface SheetName {
+  readonly label: string;
+  readonly onSheet: string;
+}
+
+const NOT_FOLLOWED_BY_A_LETTER_OR_DIGIT = "(?![\\p{L}\\p{N}])";
+
+function onSheetNames(issue: PlanIssue, sheetNameOf: ReadonlyMap<string, SheetName>): string {
+  const onSheet = new Map(
+    issue.placements.flatMap((key) => {
+      const name = sheetNameOf.get(placementKeyText(key));
+      return name ? [[name.label, name.onSheet] as const] : [];
+    }),
+  );
+  if (onSheet.size === 0) return issue.message;
+  const labels = [...onSheet.keys()].toSorted((a, b) => b.length - a.length);
+  const pattern = new RegExp(
+    `(?:${labels.map(escapedForPattern).join("|")})${NOT_FOLLOWED_BY_A_LETTER_OR_DIGIT}`,
+    "gu",
+  );
+  return issue.message.replaceAll(pattern, (label) => onSheet.get(label) ?? label);
+}
+
+function sheetProblems(
+  issues: ReadonlyArray<PlanIssue>,
+  numberOf: ReadonlyMap<string, number>,
+  sheetNameOf: ReadonlyMap<string, SheetName>,
+): ReadonlyArray<SheetProblem> {
+  return issues
+    .filter((issue) => issue.rule !== "unchecked")
+    .map((issue) => ({
+      severity: issue.severity,
+      message: onSheetNames(issue, sheetNameOf),
+      numbers: [
+        ...new Set(issue.placements.flatMap((key) => numberOf.get(placementKeyText(key)) ?? [])),
+      ],
+    }));
 }
 
 function partsListOf(source: IBomSource, planId: string): SheetPartsList {
@@ -243,23 +304,56 @@ export class PlanSheetService implements IPlanSheetService {
     const issues = plans.issues(planId);
     const unchecked = issues.find((issue) => issue.rule === "unchecked")?.message ?? null;
     const flagged = flaggedKeys(issues);
+    const straddling = flaggedKeys(issues, SEAM_RULES);
     const rows = plans.placements();
     const placements: SheetPlacement[] = [];
     const roadway: LduRect[] = [];
+    const listed: number[] = [];
     for (let row = rows.first(); row !== NO_ROW; row = rows.next(row)) {
-      if (!plans.contains(planId, row)) continue;
+      if (plans.contains(planId, row)) listed.push(row);
+    }
+    const listedTrack = listed.filter((row) => rows.segmentOf(row) === "track");
+    const runs = shapes.trackRuns(listedTrack.map((row) => rows.sourceOf(row)));
+    const runOfRow = new Map(listedTrack.map((row, i) => [row, runs[i] ?? i]));
+    const numbers = placementNumbers(
+      listed.map((row) => {
+        const segment = rows.segmentOf(row);
+        return {
+          segment,
+          name: rows.nameOf(row),
+          run: runOfRow.get(row) ?? NO_ROW,
+          box: {
+            minX: rows.minX(row),
+            minZ: rows.minZ(row),
+            maxX: rows.maxX(row),
+            maxZ: rows.maxZ(row),
+          },
+        };
+      }),
+    );
+    const numberOf = new Map<string, number>();
+    const sheetNameOf = new Map<string, SheetName>();
+    listed.forEach((row, i) => {
       const segment = rows.segmentOf(row);
       const id = rows.sourceOf(row);
+      const number = numbers[i] ?? i + 1;
+      numberOf.set(placementKeyText(rows.keyOf(row)), number);
+      sheetNameOf.set(placementKeyText(rows.keyOf(row)), {
+        label: rows.labelOf(row),
+        onSheet: `${number} · ${rows.nameOf(row)}`,
+      });
       placements.push({
-        number: placements.length + 1,
+        number,
+        name: rows.nameOf(row),
         label: rows.labelOf(row),
         parts: shapes.partsOf(segment, id),
         segment,
         rings: ringsOf(shapes, rows, row),
         flagged: flagged.has(placementKeyText(rows.keyOf(row))),
+        ...(straddling.has(placementKeyText(rows.keyOf(row))) ? { straddles: true } : {}),
       });
       if (segment === "model") roadway.push(...shapes.roadwayOf(id));
-    }
+    });
     return {
       name: region.name,
       event: sheetEvent(this.events.event()),
@@ -281,19 +375,24 @@ export class PlanSheetService implements IPlanSheetService {
       ramps: shapes.crossingRamps.filter((ramp) => rectsOverlap(ringsBounds(ramp), view.room)),
       placements,
       partsList: unchecked === null ? partsListOf(source, planId) : null,
-      verdict: this.verdictOf(planId, unchecked),
+      verdict: this.verdictOf(planId, unchecked, sheetProblems(issues, numberOf, sheetNameOf)),
       disclaimer: this.disclaimer,
     };
   }
 
-  private verdictOf(planId: string, unchecked: string | null): SheetVerdict {
+  private verdictOf(
+    planId: string,
+    unchecked: string | null,
+    problems: ReadonlyArray<SheetProblem>,
+  ): SheetVerdict {
     const plans = this.plans;
     return {
       buildable: buildableAsPlanned(plans, planId),
       issues: issueTally(plans.issues(planId)),
       unmeasured: plans.unmeasuredCount(planId),
-      notChecked: UNCHECKED_PLAN_RULES.map((rule) => `${rule.text} (${rule.owner})`),
+      notChecked: UNCHECKED_PLAN_RULES.map((rule) => rule.text),
       unchecked,
+      problems,
     };
   }
 }
