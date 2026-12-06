@@ -158,6 +158,7 @@ const HEADER_KEYS = new Set([
   "view",
   "disclaimer",
   "consists",
+  "sheets",
   "layers",
   "groups",
   "contributors",
@@ -502,6 +503,22 @@ describe("world schema v2", () => {
       expect(decode(WorldHeader, worldHeaderFields(sheeted)).ok).toBe(true);
     },
   );
+
+  it("refuses a header that names a print sheet for a table its plan doesn't list", () => {
+    const header = worldHeaderFields(
+      manifestWith({
+        sheets: [
+          { plan: 0, sets: [{ ...YARD_SHEET, area: { kind: "table", table: TABLES.length + 1 } }] },
+        ],
+      }),
+    );
+    const decoded = decode(WorldHeader, header);
+
+    expect(decoded.ok ? [] : decoded.issues).toContainEqual({
+      path: "$.sheets",
+      message: "must each name a table its plan lists",
+    });
+  });
 
   it("keeps the owners of groups, tables, aisles and trains, and the name and owner of a train, when the roster lists each owner", () => {
     const owned = manifestWith({
