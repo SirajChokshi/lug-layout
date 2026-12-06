@@ -50,7 +50,8 @@ import {
 } from "./stroke-corpus.test-support.ts";
 import { GHOST_PART_LIFTED } from "@brr/render";
 import type { SupportBandAt } from "./track-bands.ts";
-import type { PieceCount } from "./track-drag.ts";
+import type { RailHeadSource } from "./rail-heads.ts";
+import type { PieceCount, RailMismatch } from "./track-drag.ts";
 import { TrackDrawing, type PreviewGhost, type SmartDragOptions } from "./track-drawing.ts";
 import { NO_TRACK_OBSTACLES, type TrackObstacles } from "./track-obstacles.ts";
 
@@ -95,6 +96,7 @@ class BundleDirectoryFetcher implements IAssetFetcher {
   }
 }
 
+let railHeads: RailHeadSource;
 let bundle: PartBundle;
 let loader: IPartBundleLoader;
 
@@ -108,6 +110,7 @@ function clientContainer(): Container {
 beforeAll(async () => {
   loader = clientContainer().get(PART_BUNDLE_LOADER);
   bundle = await loader.load("standard", (part) => part.role === "track");
+  railHeads = { compiler: (await loader.loadIndex("standard")).compiler };
 });
 
 function studPose(xStuds: number, zStuds: number, heading: number): Pose16 {
@@ -121,7 +124,7 @@ function pieceIndex(id: string): number {
 }
 
 function drawing(smart: boolean): TrackDrawing {
-  const made = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const made = new TrackDrawing({ ...bundle, ...railHeads }, bundle.parts, new ColorTable(bundle));
   made.setSmart(smart);
   return made;
 }
@@ -1030,6 +1033,10 @@ function catalogKinds(pieces: ReadonlyArray<{ readonly piece: number }>): Readon
   return pieces.map((at) => bundle.trackCatalog.pieces[at.piece]?.kind ?? "").toSorted();
 }
 
+function crossingIn(run: string, runRailsLdu: string): RailMismatch {
+  return { piece: "9V Crossing", part: "32087", run, pieceRailsLdu: "7", runRailsLdu };
+}
+
 function nineVoltLine(layout: TrackDrawing): Promise<unknown> {
   layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
   return Promise.resolve();
@@ -1041,7 +1048,7 @@ function sixWideLine(layout: TrackDrawing): Promise<unknown> {
 }
 
 it(
-  "while a smart stroke is held its preview names the catalog crossing or switch it inserts, counts the rest of the run and the laid pieces it lifts as release lays and lifts them, and its ghost marks exactly the laid pieces release lifts, over a generated 9V line, a 6 Studs Wide run and a user's own track layout read from their .ldr",
+  "while a smart stroke is held its preview names the catalog crossing or switch it inserts, counts the rest of the run and the laid pieces it lifts as release lays and lifts them, names each inserted piece whose measured rail profile differs from the laid run it replaces with both head widths, and its ghost marks exactly the laid pieces release lifts, over a generated 9V line, a 6 Studs Wide run and a user's own track layout read from their .ldr",
   async () => {
     const across: ReadonlyArray<StudPoint> = [
       [64.4, -44],
@@ -1094,6 +1101,7 @@ it(
       observed.push({
         name,
         inserted: smart?.inserted ?? null,
+        mismatched: smart?.mismatched ?? null,
         laying: smart ? kindsOf([...smart.inserted, ...smart.leads]) : null,
         lays: catalogKinds(outcome.change.lay),
         lifting: smart ? kindsOf(smart.lifted) : [],
@@ -1111,6 +1119,26 @@ it(
       { name: "yard crossings", inserted: [{ kind: "crossing", part: "32087", count: 2 }] },
       { name: "yard crossover", inserted: [{ kind: "switch", part: "75541", count: 2 }] },
       { name: "open ground", inserted: null },
+    ]);
+    expect(observed.map(({ name, mismatched }) => ({ name, mismatched }))).toEqual([
+      { name: "9V crossing", mismatched: [crossingIn("9V", "6.25")] },
+      { name: "9V switch", mismatched: [] },
+      { name: "6-wide crossing", mismatched: [crossingIn("6 Studs Wide", "6.2")] },
+      {
+        name: "6-wide switch",
+        mismatched: [
+          {
+            piece: "9V Switch Right",
+            part: "75541",
+            run: "6 Studs Wide",
+            pieceRailsLdu: "6.25",
+            runRailsLdu: "6.2",
+          },
+        ],
+      },
+      { name: "yard crossings", mismatched: [crossingIn("9V", "6.25")] },
+      { name: "yard crossover", mismatched: [] },
+      { name: "open ground", mismatched: null },
     ]);
     expect(
       observed

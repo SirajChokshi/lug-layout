@@ -8283,10 +8283,12 @@ function heldTrackStroke(
       : [],
   );
   editor.dragEnd(0, 0, 0);
-  return { title, detail, lifted, ...refsChange(before, laidRefs(editor)) };
+  const after = toolHints(editor.snapshot());
+  const released = { title: after.title, detail: after.detail };
+  return { title, detail, released, lifted, ...refsChange(before, laidRefs(editor)) };
 }
 
-it("with Smart track on, while a stroke is held over a user's 6 Studs Wide run its hint names the catalog crossing or switch it lays, counts the other pieces and the straights it replaces, and its ghost marks those laid straights as lifted, as release then lifts them", async () => {
+it("with Smart track on, while a stroke is held over a user's 6 Studs Wide run its hint names the catalog crossing or switch it lays, counts the other pieces and the straights it replaces, names the 9V piece and both rail head widths, and its ghost marks those laid straights as lifted, as release then lifts them and names the 9V piece again", async () => {
   const { editor, backend, catalog } = await startEditor(
     [],
     new BundleDirectoryFetcher(),
@@ -8309,11 +8311,15 @@ it("with Smart track on, while a stroke is held over a user's 6 Studs Wide run i
     [110 * STUD, 40 * STUD],
   ]);
   const liftedStraight = `${PLASTIC_STRAIGHT} ${LIFTED_GHOST_CODE}`;
+  const crossingInSixWide = "9V Crossing 32087 in a 6 Studs Wide run (rails 7 vs 6.2 LDU wide)";
+  const switchInSixWide =
+    "9V Switch Right 75541 in a 6 Studs Wide run (rails 6.25 vs 6.2 LDU wide)";
 
   expect({ crossing, branch }).toEqual({
     crossing: {
       title: "Laying crossing 32087 and 4 straights",
-      detail: "replaces 1 straight",
+      detail: `replaces 1 straight; ${crossingInSixWide}`,
+      released: { title: "Laid", detail: crossingInSixWide },
       lifted: [liftedStraight],
       added: new Map([
         [NINE_VOLT_STRAIGHT, 4],
@@ -8323,7 +8329,8 @@ it("with Smart track on, while a stroke is held over a user's 6 Studs Wide run i
     },
     branch: {
       title: "Laying switch 75541, 1 straight and 2 curves",
-      detail: "replaces 2 straights",
+      detail: `replaces 2 straights; ${switchInSixWide}`,
+      released: { title: "Laid", detail: switchInSixWide },
       lifted: [liftedStraight, liftedStraight],
       added: new Map([
         [RIGHT_SWITCH, 1],
@@ -8333,6 +8340,55 @@ it("with Smart track on, while a stroke is held over a user's 6 Studs Wide run i
       removed: [PLASTIC_STRAIGHT, PLASTIC_STRAIGHT],
     },
   });
+}, 240_000);
+
+function hintLine(editor: IEditor): string {
+  const { title, detail } = toolHints(editor.snapshot());
+  return detail === null ? title : `${title} · ${detail}`;
+}
+
+it("names the 9V crossing laid into a user's 6 Studs Wide run and both rail widths only while that lay is the last edit standing: Esc letting go of the end clears the line, Ctrl+Z leaves it off, Ctrl+Y of that lay brings it back, and a new world shows no lay outcome at all", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
+      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    },
+  );
+  const camera = container.get(EDITOR_CAMERA);
+  const crossingInSixWide = "9V Crossing 32087 in a 6 Studs Wide run (rails 7 vs 6.2 LDU wide)";
+  editor.chooseItem(PLASTIC_TRACK);
+  dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [72 * STUD, -40 * STUD], [72 * STUD, 40 * STUD]);
+  const laid = hintLine(editor);
+  runEditorAction(editor, camera, "select-tool", 0);
+  const letGo = { mode: editor.snapshot().mode, hint: hintLine(editor) };
+  runEditorAction(editor, camera, "undo", 0);
+  const undone = {
+    crossings: laidRefs(editor).includes(NINE_VOLT_CROSSING),
+    hint: hintLine(editor),
+  };
+  runEditorAction(editor, camera, "redo", 0);
+  const redone = {
+    crossings: laidRefs(editor).includes(NINE_VOLT_CROSSING),
+    hint: hintLine(editor),
+  };
+  await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("saved"));
+  const opened = await editor.newWorld("Other");
+  const otherWorld = { pieces: laidRefs(editor).length, hint: hintLine(editor) };
+
+  expect(laid).toBe(`Laid · ${crossingInSixWide}`);
+  expect(letGo.mode).toBe("track");
+  expect(letGo.hint).not.toContain(crossingInSixWide);
+  expect(undone.crossings).toBe(false);
+  expect(undone.hint).not.toContain(crossingInSixWide);
+  expect(redone).toEqual({ crossings: true, hint: `Laid · ${crossingInSixWide}` });
+  expect({ opened, pieces: otherWorld.pieces }).toEqual({ opened: true, pieces: 0 });
+  expect(otherWorld.hint).not.toContain("Laid");
+  expect(otherWorld.hint).not.toContain(crossingInSixWide);
 }, 240_000);
 
 const SWITCH_BLOCKING_LINES_APART = 16 * STUD;
@@ -19712,7 +19768,8 @@ it("with Smart track on, a stroke across the run drawn off a user's own track fi
   expect(editor.snapshot().track?.smart).toBe(true);
   expect(drawing).toEqual({
     title: "Laying crossing 32087 and 3 straights",
-    detail: "replaces 1 straight; 1 piece would overhang the tables; 3 pieces would cross a seam",
+    detail:
+      "replaces 1 straight; 9V Crossing 32087 in a 9V run (rails 7 vs 6.25 LDU wide); 1 piece would overhang the tables; 3 pieces would cross a seam",
   });
   expect({
     crossings: laid.filter((ref) => ref === NINE_VOLT_CROSSING).length,

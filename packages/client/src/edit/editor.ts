@@ -4084,7 +4084,7 @@ export class Editor implements IEditor, IEditedWorld {
         lay.sample ?? undefined,
         used,
       );
-      this.tracks.finishLay(lay);
+      this.tracks.finishLay(lay, change);
       return;
     }
     const depth = this.history.undoDepth;
@@ -4114,7 +4114,7 @@ export class Editor implements IEditor, IEditedWorld {
           lay.sample ?? undefined,
           used,
         );
-        this.tracks.finishLay(lay);
+        this.tracks.finishLay(lay, change);
         this.update(this.tracks.view());
         this.repaintTrackPreview();
       },
@@ -6803,6 +6803,7 @@ export class Editor implements IEditor, IEditedWorld {
     sample: EditSample | null = this.sampleOf(edit),
     used: string | null = this.state.activeItem,
   ): ViewUpdate {
+    this.tracks.edited(edit.step === "redo" ? edit.track : null);
     if (edit.plan) this.plans.restore(edit.plan.after);
     if (edit.notes) this.annotations.restore(edit.notes.after);
     if (edit.event) this.events.restore(edit.event.after);

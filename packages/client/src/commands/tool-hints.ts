@@ -47,7 +47,7 @@ import type {
   UnjoinedEndView,
 } from "../edit/track-extension.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
-import type { NamedPieceCount, PieceCount } from "../edit/track-drag.ts";
+import type { NamedPieceCount, PieceCount, RailMismatch } from "../edit/track-drag.ts";
 import type { ShellMode } from "./shell-mode.ts";
 import type { NoteToolView } from "../notes/note-edit-session.ts";
 import type { NoteToolKind } from "../notes/note-tool.ts";
@@ -371,10 +371,10 @@ function withLaidOverhangs(
 
 function smartDetail(
   detail: string | null,
-  lifted: string | null,
+  replacing: string | null,
   noFit: NoFit | null,
 ): string | null {
-  const parts = [detail, lifted, noFit === null ? null : smartSaid(noFitText(noFit))];
+  const parts = [detail, replacing, noFit === null ? null : smartSaid(noFitText(noFit))];
   const shown = parts.filter((part): part is string => part !== null);
   return shown.length === 0 ? null : shown.join("; ");
 }
@@ -415,20 +415,29 @@ function layingTitle({ smart, pieces: count }: TrackDragView): string {
   return `Laying ${listText([...named, ...byKind(smart.leads).map(kindText)])}`;
 }
 
-function liftedText({ smart, replaces }: TrackDragView): string | null {
-  if (smart !== null) return `replaces ${listText(byKind(smart.lifted).map(kindText))}`;
-  return replaces > 0 ? replacedText(replaces, 0) : null;
+function railMismatchText({ piece, part, run, pieceRailsLdu, runRailsLdu }: RailMismatch): string {
+  const rails =
+    pieceRailsLdu === null || runRailsLdu === null
+      ? ""
+      : ` (rails ${pieceRailsLdu} vs ${runRailsLdu} LDU wide)`;
+  return `${piece} ${part} in a ${run} run${rails}`;
+}
+
+function replacingText({ smart, replaces }: TrackDragView): string | null {
+  if (smart === null) return replaces > 0 ? replacedText(replaces, 0) : null;
+  const lifted = `replaces ${listText(byKind(smart.lifted).map(kindText))}`;
+  return [lifted, ...smart.mismatched.map(railMismatchText)].join("; ");
 }
 
 function dragView(drag: TrackDragView, fit: TableFitCounts): Omit<HintView, "hints"> {
   const title = layingTitle(drag);
   const refused = "Nothing to lay";
-  const lifted = liftedText(drag);
+  const replacing = replacingText(drag);
   const { noFit } = drag;
   switch (drag.closure) {
     case "exact":
       return withTableFit(
-        { tone: "track", title, detail: smartDetail("joins exactly", lifted, noFit) },
+        { tone: "track", title, detail: smartDetail("joins exactly", replacing, noFit) },
         fit,
       );
     case "impossible":
@@ -465,13 +474,16 @@ function dragView(drag: TrackDragView, fit: TableFitCounts): Omit<HintView, "hin
       if (drag.blocked) {
         const stops = `stops short: would ${trackBlockText(drag.blocked)}`;
         const detail = withSmartSkip(
-          smartDetail(stops, lifted, noFit),
+          smartDetail(stops, replacing, noFit),
           drag.blocked,
           drag.smartSkip,
         );
         return withTableFit({ tone: "warn", title, detail }, fit);
       }
-      return withTableFit({ tone: "track", title, detail: smartDetail(null, lifted, noFit) }, fit);
+      return withTableFit(
+        { tone: "track", title, detail: smartDetail(null, replacing, noFit) },
+        fit,
+      );
     default: {
       const unhandled: never = drag.closure;
       throw new Error(`unhandled closure ${String(unhandled)}`);
@@ -751,9 +763,21 @@ function filledView(fill: FillResult, name: string): Omit<HintView, "hints"> {
   };
 }
 
+function withRailMismatches(
+  message: Omit<HintView, "hints"> | null,
+  mismatched: ReadonlyArray<RailMismatch>,
+): Omit<HintView, "hints"> | null {
+  if (mismatched.length === 0) return message;
+  const named = mismatched.map(railMismatchText).join("; ");
+  if (message === null) return { tone: "track", title: "Laid", detail: named };
+  return { ...message, detail: message.detail === null ? named : `${message.detail}; ${named}` };
+}
+
 function laidView(track: TrackView, block: TrackBlockView | null): Omit<HintView, "hints"> | null {
-  const message = releaseMessage(track, block);
   const laid = track.lastCommit === "laid" || track.lastCommit === "joined";
+  const message = laid
+    ? withRailMismatches(releaseMessage(track, block), track.lastMismatched)
+    : releaseMessage(track, block);
   return message !== null && laid ? withLaidOverhangs(message, track.lastOverhangs) : message;
 }
 
