@@ -104,7 +104,10 @@ export function pieceTurnedAbout(pose: Pose16, pivot: LatticePoint, turns: numbe
   return pose16(addZeta16(centre, offset), normalizeHeading16(pose.heading + steps));
 }
 
-export function pieceRelativePose(pose: Pose16, frame: PlacementPose): Pose16 {
+export function pieceRelativePose(
+  pose: Pose16,
+  frame: Pick<PlacementPose, "x" | "z" | "rot">,
+): Pose16 {
   const steps = QUARTER_TURN_16 * frame.rot;
   const offset = subtractZeta16(pose.position, latticeZeta16(frame.x, frame.z));
   return pose16(rotateZeta16(offset, steps), normalizeHeading16(pose.heading + steps));

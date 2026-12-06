@@ -28,8 +28,9 @@ import * as v from "valibot";
 import { BUNDLE_DATA_DIRECTORIES, BUNDLE_DATA_FILES, FIXTURES_DIRECTORY } from "./bundle-data.ts";
 import { bundleInputKey, remoteManifestFile } from "./bundle-key.ts";
 import {
-  PINNED_USER_FILES,
+  MILS_FIXTURES,
   renderCommittedFixtureAttribution,
+  USER_FILES,
 } from "./committed-fixture-attribution.ts";
 import {
   bundleBuildKey,
@@ -81,18 +82,20 @@ import {
   type DerivedRole,
 } from "./catalog/part-roles.ts";
 import {
+  auditSeeds,
+  bundleRoots,
   catalogSourceDirectory,
+  droppedPins,
   fetchAuditInputs,
   fetchCatalogSources,
   fetchClosure,
+  lockDrift,
   modelPath,
   omrFiles,
   renderAttribution,
   renderModelAttribution,
   readUserFiles,
   restoreFiles,
-  unpinnedUserFileReferences,
-  type UserFile,
   verifyAuditInputs,
   verifyCatalogSources,
   verifyClosure,
@@ -103,7 +106,15 @@ import {
   type ConnectivityLock,
   type InputLock,
   type ModelRoots,
+  type UserFile,
 } from "./fetch-ldraw.ts";
+import {
+  auditClosure,
+  bundleClosure,
+  pinnedDirectory,
+  RestoredFiles,
+  type BundleClosureRoots,
+} from "./ldraw-closure.ts";
 import {
   readE2eImports,
   unpinnedLibraryPicks,
@@ -216,6 +227,7 @@ const omrRoot = join(repoRoot, ".cache", "omr");
 const omrLibraryRoot = join(repoRoot, ".cache", "omr-library");
 const catalogRoot = join(repoRoot, ".cache", "catalog");
 const modelRoots: ModelRoots = { omr: omrRoot, generated: fixturesRoot };
+const PINNED_USER_FILES = [USER_FILES, MILS_FIXTURES];
 const E2E_TESTS = join("tools", "e2e", "tests");
 const verifiedFactsRoot = join(repoRoot, "docs", "verified-facts");
 const bundleRoot = join(toolRoot, "dist", "bundle");
@@ -274,6 +286,11 @@ async function restoreModels(palette: Palette): Promise<void> {
   );
 }
 
+interface ClosureRoots {
+  readonly bundle: BundleClosureRoots;
+  readonly vocabularySnaps: ReadonlyArray<string>;
+}
+
 async function libraryListing(
   catalog: CatalogLock,
   source: InputLock["source"],
@@ -283,16 +300,21 @@ async function libraryListing(
 }
 
 async function pinnedUserFiles(e2e: E2eImports): Promise<UserFile[]> {
+  const directories = await Promise.all(
+    PINNED_USER_FILES.map((directory) => readUserFiles(repoRoot, directory)),
+  );
   const files = new Map<string, UserFile>();
-  for (const file of [...(await readUserFiles(repoRoot, PINNED_USER_FILES)), ...e2e.files]) {
+  for (const file of [...directories.flat(), ...e2e.files]) {
     files.set(file.path, file);
   }
   return [...files.values()];
 }
 
-async function fetchCommand(): Promise<void> {
-  const palette = await readPalette(palettePath);
-  await restoreModels(palette);
+async function closureRoots(
+  palette: Palette,
+  e2e: E2eImports,
+  library: ReadonlySet<string>,
+): Promise<ClosureRoots> {
   const models = await paletteAndFixtureModels(palette);
   const modelProblems = await verifyModels(models, modelRoots);
   if (modelProblems.length > 0) throw new Error(modelProblems.join("\n"));
@@ -311,33 +333,85 @@ async function fetchCommand(): Promise<void> {
     ),
   );
   const inferred = await inferredConnectors();
+  return {
+    bundle: bundleRoots(
+      palette,
+      modelSources,
+      studPrimitives(await readPrimitiveTable(primitiveTablePath)),
+      [inferred.cavityProbe, inferred.axleProbe],
+      await pinnedUserFiles(e2e),
+      [
+        ...e2e.picks.map(({ part }) => `${part}.dat`),
+        ...writtenLibraryReferences(e2e.written, library),
+      ],
+    ),
+    vocabularySnaps: inferred.vocabularySnaps,
+  };
+}
+
+async function fetchCommand(): Promise<void> {
+  const palette = await readPalette(palettePath);
+  const previous = await readLock();
+  await restoreModels(palette);
   const e2e = await readE2eImports(repoRoot, E2E_TESTS);
   if (e2e.refused.length > 0) throw new Error(e2e.refused.join("\n"));
   const catalog = await fetchCatalogSources(palette.catalogSources, catalogRoot);
-  const library = await libraryListing(catalog, palette.source);
+  const roots = await closureRoots(palette, e2e, await libraryListing(catalog, palette.source));
   const { closure, connectivity } = await fetchClosure(
     palette,
+    roots.bundle,
     ldrawRoot,
     bundleConnectivityRoot,
-    modelSources,
-    studPrimitives(await readPrimitiveTable(primitiveTablePath)),
-    [inferred.cavityProbe, inferred.axleProbe],
-    await pinnedUserFiles(e2e),
-    [
-      ...e2e.picks.map(({ part }) => `${part}.dat`),
-      ...writtenLibraryReferences(e2e.written, library),
-    ],
   );
-  const audit = await fetchAuditInputs(
-    palette,
-    auditRoot,
-    connectivityRoot,
-    inferred.vocabularySnaps,
-  );
+  const audit = await fetchAuditInputs(palette, auditRoot, connectivityRoot, roots.vocabularySnaps);
   const lock: InputLock = { ...closure, connectivity, audit, catalog };
+  const dropped = droppedPins(previous, lock);
+  if (dropped.length > 0) process.stderr.write(`${dropped.join("\n")}\n`);
   await writeFile(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
   await writeAttribution(lock, palette);
   process.stdout.write(`pinned ${Object.keys(lock.files).length} files\n`);
+}
+
+function restoredArchive(lock: InputLock, mirror: Palette["source"]): string | undefined {
+  for (const [name, entry] of Object.entries(catalogLock(lock))) {
+    const [file, ...others] = Object.keys(entry.files);
+    if (file === undefined || others.length > 0 || entry.source.kind !== "github-archive") continue;
+    if (entry.source.repo !== mirror.repo || entry.source.commit !== mirror.commit) continue;
+    return join(catalogSourceDirectory(catalogRoot, name), file);
+  }
+  return undefined;
+}
+
+async function offlineDrift(palette: Palette, lock: InputLock, e2e: E2eImports): Promise<string[]> {
+  const libraryArchive = restoredArchive(lock, palette.source);
+  const shadowArchive = restoredArchive(lock, palette.connectivitySource);
+  if (libraryArchive === undefined || shadowArchive === undefined) {
+    return [palette.source, palette.connectivitySource]
+      .filter((mirror) => restoredArchive(lock, mirror) === undefined)
+      .map(
+        (mirror) =>
+          `no restored archive of ${mirror.repo}@${mirror.commit} to check ldraw.lock.json against offline; pin it under catalogSources`,
+      );
+  }
+  const roots = await closureRoots(
+    palette,
+    e2e,
+    await libraryListing(catalogLock(lock), lock.source),
+  );
+  const library = new RestoredFiles(libraryArchive, palette.source.root, [
+    ...pinnedDirectory(ldrawRoot, lock.files),
+    ...pinnedDirectory(auditRoot, lock.audit?.files),
+  ]);
+  const shadow = new RestoredFiles(shadowArchive, palette.connectivitySource.root, [
+    ...pinnedDirectory(bundleConnectivityRoot, lock.connectivity?.files),
+    ...pinnedDirectory(connectivityRoot, lock.audit?.connectivity.files),
+  ]);
+  return lockDrift(
+    lock,
+    palette,
+    await bundleClosure(roots.bundle, library, shadow),
+    await auditClosure(auditSeeds(palette), roots.vocabularySnaps, library, shadow),
+  );
 }
 
 async function writeAttribution(lock: InputLock, palette: Palette): Promise<void> {
@@ -433,7 +507,6 @@ async function verifyCommand(): Promise<void> {
   const e2e = await readE2eImports(repoRoot, E2E_TESTS);
   const problems = [
     ...(await verifyClosure(lock, ldrawRoot)),
-    ...unpinnedUserFileReferences(lock, await pinnedUserFiles(e2e)),
     ...e2e.refused,
     ...unpinnedLibraryPicks(lock, e2e.picks),
     ...unpinnedWrittenNames(
@@ -461,13 +534,14 @@ async function verifyCommand(): Promise<void> {
     ),
     ...(await verifyAllThirdParty(await readThirdPartyTrack(thirdPartyTrackPath), thirdPartyRoot)),
   ];
+  if (problems.length === 0) problems.push(...(await offlineDrift(palette, lock, e2e)));
   if (problems.length > 0) {
     process.stderr.write(`${problems.join("\n")}\n`);
     process.exitCode = 1;
     return;
   }
   process.stdout.write(
-    "LDraw inputs match ldraw.lock.json, omr-errata.json and omr-library.json, third-party track matches third-party-track.json\n",
+    "LDraw inputs match ldraw.lock.json, omr-errata.json and omr-library.json, a fresh fetch from the current inputs would pin the same files, and third-party track matches third-party-track.json\n",
   );
 }
 

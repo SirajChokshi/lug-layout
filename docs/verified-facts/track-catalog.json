@@ -762,7 +762,18 @@
           "heading": 8,
           "status": "unverified",
           "residualLdu": 0.2494016874374649,
-          "railPart": null
+          "railPart": null,
+          "endFace": {
+            "from": {
+              "numerator": "-319",
+              "denominator": "4"
+            },
+            "to": {
+              "numerator": "319",
+              "denominator": "4"
+            },
+            "status": "unverified"
+          }
         },
         {
           "coefficients": [
@@ -778,7 +789,18 @@
           "heading": 1,
           "status": "unverified",
           "residualLdu": 0.2327221236074024,
-          "railPart": null
+          "railPart": null,
+          "endFace": {
+            "from": {
+              "numerator": "-319",
+              "denominator": "4"
+            },
+            "to": {
+              "numerator": "319",
+              "denominator": "4"
+            },
+            "status": "unverified"
+          }
         }
       ],
       "routes": [
@@ -828,7 +850,18 @@
           "heading": 8,
           "status": "unverified",
           "residualLdu": 0.2492445581337666,
-          "railPart": null
+          "railPart": null,
+          "endFace": {
+            "from": {
+              "numerator": "-319",
+              "denominator": "4"
+            },
+            "to": {
+              "numerator": "319",
+              "denominator": "4"
+            },
+            "status": "unverified"
+          }
         },
         {
           "coefficients": [
@@ -844,7 +877,18 @@
           "heading": 1,
           "status": "unverified",
           "residualLdu": 0.22926840776290192,
-          "railPart": null
+          "railPart": null,
+          "endFace": {
+            "from": {
+              "numerator": "-319",
+              "denominator": "4"
+            },
+            "to": {
+              "numerator": "319",
+              "denominator": "4"
+            },
+            "status": "unverified"
+          }
         }
       ],
       "routes": [
@@ -3852,6 +3896,42 @@
             0.24940218487853372,
             0.249401687437512
           ],
+          "endFaces": [
+            {
+              "spanLdu": [
+                1040.2500146666755,
+                1199.7499622047267
+              ],
+              "across": [
+                {
+                  "numerator": "-319",
+                  "denominator": "4"
+                },
+                {
+                  "numerator": "319",
+                  "denominator": "4"
+                }
+              ],
+              "reason": "its end-face polygons reach 1040.2500146666755 to 1199.7499622047267 LDU from the centre along the face: -79.749985 and 79.749962 LDU from the 1120 LDU centreline, identified to sixteenths within 0.0005 LDU"
+            },
+            {
+              "spanLdu": [
+                1040.2500148286265,
+                1199.7499623664912
+              ],
+              "across": [
+                {
+                  "numerator": "-319",
+                  "denominator": "4"
+                },
+                {
+                  "numerator": "319",
+                  "denominator": "4"
+                }
+              ],
+              "reason": "its end-face polygons reach 1040.2500148286265 to 1199.7499623664912 LDU from the centre along the face: -79.749985 and 79.749962 LDU from the 1120 LDU centreline, identified to sixteenths within 0.0005 LDU"
+            }
+          ],
           "offered": true,
           "reason": "arc: radius 56 studs (centreline 1119.9999765911582 LDU, the radius 29 pairs of its 521 clean vertex rings mirror about), turn -1 step from the end faces' directions; not certified: its end faces lie 0.2494 and 0.2494 LDU inside the radial joint planes",
           "system": "thirdparty-fxbricks: it keeps its source's profile, because its ends are measured from the mesh, so they have no exact end-face region, and its rail bands identify with no official end's"
@@ -3870,6 +3950,7 @@
             0.25171572302102163,
             0.25171271362384573
           ],
+          "endFaces": [],
           "offered": false,
           "reason": "it turns 22.6200°, which is no 22.5° or 11.25° step",
           "system": "thirdparty-fxbricks: it keeps its source's profile, because its ends are measured from the mesh, so they have no exact end-face region, and its rail bands identify with no official end's"
@@ -3887,6 +3968,42 @@
           "endFaceOffsetsLdu": [
             0.24924911398136373,
             0.2492445581337961
+          ],
+          "endFaces": [
+            {
+              "spanLdu": [
+                1360.2500353159965,
+                1519.749982854075
+              ],
+              "across": [
+                {
+                  "numerator": "-319",
+                  "denominator": "4"
+                },
+                {
+                  "numerator": "319",
+                  "denominator": "4"
+                }
+              ],
+              "reason": "its end-face polygons reach 1360.2500353159965 to 1519.749982854075 LDU from the centre along the face: -79.749965 and 79.749983 LDU from the 1440 LDU centreline, identified to sixteenths within 0.0005 LDU"
+            },
+            {
+              "spanLdu": [
+                1360.2500342791961,
+                1519.7499818172457
+              ],
+              "across": [
+                {
+                  "numerator": "-319",
+                  "denominator": "4"
+                },
+                {
+                  "numerator": "319",
+                  "denominator": "4"
+                }
+              ],
+              "reason": "its end-face polygons reach 1360.2500342791961 to 1519.7499818172457 LDU from the centre along the face: -79.749966 and 79.749982 LDU from the 1440 LDU centreline, identified to sixteenths within 0.0005 LDU"
+            }
           ],
           "offered": true,
           "reason": "arc: radius 72 studs (centreline 1439.99998559785 LDU, the radius 35 pairs of its 547 clean vertex rings mirror about), turn -1 step from the end faces' directions; not certified: its end faces lie 0.2492 and 0.2492 LDU inside the radial joint planes",
@@ -3906,6 +4023,7 @@
             0.2503816571933726,
             0.2503866899676268
           ],
+          "endFaces": [],
           "offered": false,
           "reason": "it turns 11.25°, which needs N = 32 (ℤ[ζ₃₂]) track arithmetic",
           "system": "thirdparty-fxbricks: it keeps its source's profile, because its ends are measured from the mesh, so they have no exact end-face region, and its rail bands identify with no official end's"
@@ -3924,6 +4042,7 @@
             0.2514400978434139,
             0.2514285443197082
           ],
+          "endFaces": [],
           "offered": false,
           "reason": "it turns 11.25°, which needs N = 32 (ℤ[ζ₃₂]) track arithmetic",
           "system": "thirdparty-fxbricks: it keeps its source's profile, because its ends are measured from the mesh, so they have no exact end-face region, and its rail bands identify with no official end's"
@@ -3942,6 +4061,7 @@
             0.25169663731031733,
             0.2516880943471733
           ],
+          "endFaces": [],
           "offered": false,
           "reason": "it turns 11.25°, which needs N = 32 (ℤ[ζ₃₂]) track arithmetic",
           "system": "thirdparty-fxbricks: it keeps its source's profile, because its ends are measured from the mesh, so they have no exact end-face region, and its rail bands identify with no official end's"

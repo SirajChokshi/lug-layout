@@ -112,6 +112,7 @@ export interface LaidTrackPiece {
   readonly heading: number;
   readonly position: ReadonlyArray<string>;
   readonly yPlates: number;
+  readonly color?: number;
 }
 
 export interface TrackChoice {
@@ -519,7 +520,12 @@ export class EditorPage {
       (points) => [
         ...new Set(
           points
-            .filter(({ sx, sy }) => !document.elementFromPoint(sx, sy)?.matches("canvas.scene"))
+            .filter(({ sx, sy }) => {
+              const under = document
+                .elementsFromPoint(sx, sy)
+                .find((element) => !element.closest(".train-tags"));
+              return !under?.matches("canvas.scene");
+            })
             .map(({ ref }) => ref),
         ),
       ],
