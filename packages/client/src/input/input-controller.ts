@@ -1,0 +1,605 @@
+import { inject, injectable } from "inversify";
+import type { IEditorCamera, WheelInput } from "../camera/editor-camera.ts";
+import type { ScreenRect } from "../camera/safe-insets.ts";
+import {
+  TwoFingerTouch,
+  type TwoFingerCamera,
+  type TwoFingerGesture,
+} from "../camera/two-finger-touch.ts";
+import type { PlacementKey } from "@brr/domain";
+import {
+  closesOverlay,
+  commandEnabled,
+  commandForKey,
+  commandSpec,
+  isPlayCommand,
+  isShellCommand,
+  isShowcaseCommand,
+  pickPlacement,
+  runEditorAction,
+  runPlayAction,
+  type CommandId,
+  type CommandMatch,
+  type CommandSpec,
+  type ShellCommandId,
+  type ShowcaseCommandId,
+} from "../commands/editor-commands.ts";
+import type { IHotbar } from "../commands/hotbar.ts";
+import type { KeyInput } from "../commands/key-chord.ts";
+import type { IEditor } from "../edit/editor.ts";
+import { holdPlacementModeOverride } from "../edit/placement-mode.ts";
+import { tableCursor, type TableCursor } from "../edit/table-tool.ts";
+import type { ITrainPlay } from "../play/train-play.ts";
+import { showcaseDrag } from "../showcase/showcase-drag.ts";
+import type { IShowcase, PictureScale } from "../showcase/showcase.ts";
+import { EDITOR, EDITOR_CAMERA, HOTBAR, SHOWCASE, TRAIN_PLAY } from "../tokens.ts";
+import { controlOwnsKey, type KeyFocus } from "./key-focus.ts";
+
+export interface KeyPress extends KeyInput {
+  readonly repeat: boolean;
+  readonly composing: boolean;
+  readonly timeStampMs: number;
+  readonly focus: KeyFocus;
+}
+
+export type KeyRoute = "editor" | "native" | "native-then-layout";
+
+export interface PointerInput {
+  readonly pointerId: number;
+  readonly touch: boolean;
+  readonly button: number;
+  readonly clientX: number;
+  readonly clientY: number;
+  readonly ndcX: number;
+  readonly ndcY: number;
+  readonly shiftKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly metaKey: boolean;
+  readonly altKey: boolean;
+  readonly timeStampMs: number;
+  readonly view: ScreenRect;
+}
+
+export type DragKind = "click" | "extend" | "orbit" | "pan" | "tool" | "box" | "move";
+
+export type InputMode = "edit" | "play" | "overlay";
+
+export interface Marquee {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export type CanvasDrag = DragKind | "two-fingers" | TwoFingerGesture;
+
+export interface InputSnapshot {
+  readonly drag: CanvasDrag | null;
+  readonly spaceHeld: boolean;
+  readonly marquee: Marquee | null;
+  readonly tableCursor: TableCursor | null;
+}
+
+export interface InputShell {
+  runShellCommand(id: ShellCommandId): void;
+  savePicture(scale: PictureScale): void;
+  overlayOpen(): boolean;
+  closeOverlay(): void;
+}
+
+export type RunnableCommandId = Exclude<CommandId, "pick-slot">;
+
+export interface IInputController {
+  subscribe(listener: () => void): () => void;
+  snapshot(): InputSnapshot;
+  mode(): InputMode;
+  setShell(shell: InputShell | null): void;
+  keyDown(press: KeyPress): KeyRoute;
+  keyUp(press: KeyPress): boolean;
+  pointerModifiers(altKey: boolean, ctrlKey: boolean, typing: boolean): void;
+  blur(): void;
+  pointerDown(pointer: PointerInput): boolean;
+  pointerMove(pointer: PointerInput): boolean;
+  decideTwoFingers(): void;
+  pointerUp(pointer: PointerInput, cancelled: boolean): void;
+  pointerLeave(): void;
+  hover(ndcX: number, ndcY: number): void;
+  wheel(input: WheelInput): void;
+  pinch(scaleRatio: number): void;
+  doubleClick(pointer: PointerInput): void;
+  run(id: RunnableCommandId, eventTimeMs: number): void;
+  pickPlacement(key: PlacementKey): void;
+}
+
+const SPACE = " ";
+const ENTER = "Enter";
+const ESCAPE = "Escape";
+const ALT = "Alt";
+const ALT_GRAPH = "AltGraph";
+const CLICK_SLOP_PX = 4;
+const LEFT_BUTTON = 0;
+const MIDDLE_BUTTON = 1;
+const RIGHT_BUTTON = 2;
+
+interface Drag {
+  kind: DragKind;
+  pending: boolean;
+  readonly touch: boolean;
+  readonly pointerId: number;
+  readonly startX: number;
+  readonly startY: number;
+  readonly startNdcX: number;
+  readonly startNdcY: number;
+  lastX: number;
+  lastY: number;
+  lastNdcX: number;
+  lastNdcY: number;
+  moved: boolean;
+}
+
+function marqueeOf(drag: Drag, clientX: number, clientY: number): Marquee {
+  return {
+    left: Math.min(drag.startX, clientX),
+    top: Math.min(drag.startY, clientY),
+    width: Math.abs(clientX - drag.startX),
+    height: Math.abs(clientY - drag.startY),
+  };
+}
+
+function leavesField(focus: KeyFocus, key: string): boolean {
+  if (focus.kind !== "text" || focus.inDialog) return false;
+  return key === ESCAPE || (key === ENTER && focus.singleLine);
+}
+
+@injectable()
+export class InputController implements IInputController {
+  private readonly listeners = new Set<() => void>();
+  private state: InputSnapshot = {
+    drag: null,
+    spaceHeld: false,
+    marquee: null,
+    tableCursor: null,
+  };
+  private shell: InputShell | null = null;
+  private drag: Drag | null = null;
+  private altDown = false;
+  private lastNdcX = 0;
+  private lastNdcY = 0;
+  private readonly ignoredTouches = new Set<number>();
+  private readonly twoFingers: TwoFingerTouch;
+
+  constructor(
+    @inject(EDITOR) private readonly editor: IEditor,
+    @inject(EDITOR_CAMERA) private readonly camera: IEditorCamera,
+    @inject(TRAIN_PLAY) private readonly play: ITrainPlay,
+    @inject(HOTBAR) private readonly hotbar: IHotbar,
+    @inject(SHOWCASE) private readonly showcase: IShowcase,
+  ) {
+    const view: TwoFingerCamera = {
+      twoFingerMove: (move) => this.camera.twoFingerMove(move),
+      orbitRequest: (request) => this.camera.orbitRequest(request),
+      snapshot: () => this.camera.snapshot(),
+    };
+    this.twoFingers = new TwoFingerTouch(view);
+    editor.subscribe(() => this.showTableCursor());
+    showcase.subscribe(() => this.showTableCursor());
+  }
+
+  private showTableCursor(): void {
+    const cursor = this.tableCursorFor();
+    if (cursor !== this.state.tableCursor) this.publish({ tableCursor: cursor });
+  }
+
+  private tableCursorFor(): TableCursor | null {
+    if (this.viewing()) return null;
+    const { mode, tablePress } = this.editor.snapshot();
+    return mode === "table" && tablePress !== null ? tableCursor(tablePress, this.camera) : null;
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  snapshot(): InputSnapshot {
+    return this.state;
+  }
+
+  setShell(shell: InputShell | null): void {
+    this.shell = shell;
+  }
+
+  private publish(patch: Partial<InputSnapshot>): void {
+    const next = { ...this.state, ...patch };
+    const { state } = this;
+    if (
+      next.drag === state.drag &&
+      next.spaceHeld === state.spaceHeld &&
+      next.marquee === state.marquee &&
+      next.tableCursor === state.tableCursor
+    ) {
+      return;
+    }
+    this.state = next;
+    for (const listener of this.listeners) listener();
+  }
+
+  mode(): InputMode {
+    if (this.shell?.overlayOpen() === true) return "overlay";
+    return this.playing() ? "play" : "edit";
+  }
+
+  private playing(): boolean {
+    return this.play.snapshot().status === "running";
+  }
+
+  private viewing(): boolean {
+    return this.showcase.snapshot().on;
+  }
+
+  private enabled(id: CommandId): boolean {
+    return commandEnabled(id, this.editor.snapshot(), this.play.snapshot(), this.viewing());
+  }
+
+  keyDown(press: KeyPress): KeyRoute {
+    if (press.composing) return "native";
+    const { focus, key } = press;
+    const typing = focus.kind === "text";
+    if (key === ALT) return this.altPressed(press, typing);
+    const overlay = this.shell?.overlayOpen() === true;
+    const match = commandForKey(press, typing, (id) => this.enabled(id));
+    const spec = match === null ? null : commandSpec(match.id);
+    const takes = this.editorTakes(focus, key);
+    const panKey = key === SPACE && !typing && !overlay && takes;
+    if (panKey) this.holdSpace(true);
+    if (match === null || spec === null || !takes) {
+      if (panKey) return "editor";
+      return leavesField(focus, key) ? "native-then-layout" : "native";
+    }
+    if (press.repeat && spec.repeats !== true) return "editor";
+    if (isShellCommand(match.id)) {
+      this.shell?.runShellCommand(match.id);
+      return "editor";
+    }
+    if (overlay) {
+      if (closesOverlay(match.id)) this.shell?.closeOverlay();
+      return "editor";
+    }
+    if (!this.enabled(match.id)) {
+      return panKey || this.claims(focus, key, spec) ? "editor" : "native";
+    }
+    this.runMatch(match, press.timeStampMs);
+    return "editor";
+  }
+
+  private editorTakes(focus: KeyFocus, key: string): boolean {
+    switch (focus.kind) {
+      case "layout":
+      case "text":
+        return true;
+      case "control": {
+        if (!controlOwnsKey(focus.role, key)) return true;
+        return !focus.inDialog && focus.origin === "pointer";
+      }
+      default: {
+        const unhandled: never = focus;
+        throw new Error(`unhandled key focus ${String(unhandled)}`);
+      }
+    }
+  }
+
+  private claims(focus: KeyFocus, key: string, spec: CommandSpec): boolean {
+    if (spec.claimsKey === true) return focus.kind !== "text";
+    return focus.kind === "control" && controlOwnsKey(focus.role, key);
+  }
+
+  keyUp(press: KeyPress): boolean {
+    if (press.key === SPACE) this.holdSpace(false);
+    if (press.key !== ALT && press.key !== ALT_GRAPH) return false;
+    const placing = this.altDown && this.placing();
+    this.altDown = false;
+    this.holdAlt(false);
+    return placing;
+  }
+
+  private altPressed(press: KeyPress, typing: boolean): KeyRoute {
+    if (press.ctrlKey || typing) return "native";
+    this.altDown = true;
+    this.holdAlt(true);
+    return this.placing() ? "editor" : "native";
+  }
+
+  pointerModifiers(altKey: boolean, ctrlKey: boolean, typing: boolean): void {
+    this.altDown = altKey && !ctrlKey && !typing;
+    this.holdAlt(this.altDown);
+  }
+
+  blur(): void {
+    this.altDown = false;
+    this.holdAlt(false);
+    this.holdSpace(false);
+  }
+
+  private placing(): boolean {
+    return this.editor.snapshot().mode === "place";
+  }
+
+  private holdAlt(held: boolean): void {
+    holdPlacementModeOverride(this.editor, held && !this.playing());
+  }
+
+  private holdSpace(held: boolean): void {
+    this.publish({ spaceHeld: held });
+  }
+
+  run(id: RunnableCommandId, eventTimeMs: number): void {
+    this.runMatch({ id }, eventTimeMs);
+  }
+
+  pickPlacement(key: PlacementKey): void {
+    pickPlacement(this.editor, this.camera, key);
+  }
+
+  private runMatch(match: CommandMatch, eventTimeMs: number): void {
+    if (match.id === "pick-slot") {
+      this.hotbar.pick(match.slot);
+      return;
+    }
+    if (isShellCommand(match.id)) {
+      this.shell?.runShellCommand(match.id);
+      return;
+    }
+    if (isShowcaseCommand(match.id)) {
+      this.runShowcase(match.id);
+      return;
+    }
+    if (isPlayCommand(match.id)) {
+      runPlayAction(this.play, match.id);
+      return;
+    }
+    runEditorAction(this.editor, this.camera, match.id, eventTimeMs);
+  }
+
+  private runShowcase(id: ShowcaseCommandId): void {
+    switch (id) {
+      case "toggle-showcase":
+        this.showcase.setOn(!this.viewing());
+        return;
+      case "leave-showcase":
+        this.showcase.setOn(false);
+        return;
+      case "save-picture":
+        this.shell?.savePicture(1);
+        return;
+      case "save-picture-2x":
+        this.shell?.savePicture(2);
+        return;
+      default: {
+        const unhandled: never = id;
+        throw new Error(`unhandled showcase command ${String(unhandled)}`);
+      }
+    }
+  }
+
+  private dragKindFor(pointer: PointerInput): DragKind {
+    const plan = this.camera.snapshot().mode === "plan";
+    if (pointer.button === RIGHT_BUTTON) return pointer.shiftKey || plan ? "pan" : "orbit";
+    if (pointer.button === MIDDLE_BUTTON || this.state.spaceHeld) return "pan";
+    if (pointer.shiftKey) return "extend";
+    return "click";
+  }
+
+  pointerDown(pointer: PointerInput): boolean {
+    const { button } = pointer;
+    if (button !== LEFT_BUTTON && button !== MIDDLE_BUTTON && button !== RIGHT_BUTTON) return false;
+    if (pointer.touch && this.ignoresTouch(pointer.pointerId)) return false;
+    if (pointer.touch && this.drag?.touch === true) return this.secondFinger(this.drag, pointer);
+    const kind = this.dragKindFor(pointer);
+    const { ndcX, ndcY } = pointer;
+    const pending = pointer.touch;
+    const toolDrag =
+      kind === "click" &&
+      !this.playing() &&
+      !this.viewing() &&
+      !pending &&
+      this.editor.dragStart(ndcX, ndcY);
+    this.drag = {
+      kind: toolDrag ? "tool" : kind,
+      pending,
+      touch: pointer.touch,
+      pointerId: pointer.pointerId,
+      startX: pointer.clientX,
+      startY: pointer.clientY,
+      startNdcX: ndcX,
+      startNdcY: ndcY,
+      lastX: pointer.clientX,
+      lastY: pointer.clientY,
+      lastNdcX: ndcX,
+      lastNdcY: ndcY,
+      moved: false,
+    };
+    this.publish({ drag: this.drag.kind });
+    return true;
+  }
+
+  private ignoresTouch(pointerId: number): boolean {
+    if (!this.twoFingers.active && !this.ignoredTouches.has(pointerId)) return false;
+    this.ignoredTouches.add(pointerId);
+    return true;
+  }
+
+  private secondFinger(first: Drag, pointer: PointerInput): boolean {
+    if (!first.pending) {
+      this.ignoredTouches.add(pointer.pointerId);
+      return false;
+    }
+    this.twoFingers.begin(
+      pointer.view,
+      first.pointerId,
+      first.lastX,
+      first.lastY,
+      pointer.pointerId,
+      pointer.clientX,
+      pointer.clientY,
+    );
+    this.drag = null;
+    this.publish({ drag: "two-fingers", marquee: null });
+    return true;
+  }
+
+  decideTwoFingers(): void {
+    this.twoFingers.decide(this.camera.snapshot().mode === "plan");
+    this.showTwoFingerGesture();
+  }
+
+  private showTwoFingerGesture(): void {
+    const gesture = this.twoFingers.gesture;
+    if (gesture !== null && gesture !== this.state.drag) this.publish({ drag: gesture });
+  }
+
+  private liftTwoFingers(pointerId: number): void {
+    this.decideTwoFingers();
+    this.ignoredTouches.add(this.twoFingers.otherFinger(pointerId));
+    this.twoFingers.end();
+    this.publish({ drag: null });
+  }
+
+  private settleTouch(active: Drag): void {
+    active.pending = false;
+    if (active.kind !== "click" || this.playing() || this.viewing()) return;
+    if (this.editor.dragStart(active.startNdcX, active.startNdcY)) active.kind = "tool";
+  }
+
+  private panView(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void {
+    this.camera.pan(fromNdcX, fromNdcY, toNdcX, toNdcY);
+  }
+
+  private pinchView(scaleRatio: number, ndcX: number, ndcY: number): void {
+    this.camera.pinch(scaleRatio, ndcX, ndcY);
+  }
+
+  private orbitView(dxPx: number, dyPx: number): void {
+    this.camera.orbit(dxPx, dyPx);
+  }
+
+  private startDragging(active: Drag, pointer: PointerInput): void {
+    if (this.viewing()) {
+      active.kind = showcaseDrag(active.kind === "extend", this.camera.snapshot().mode === "plan");
+      return;
+    }
+    if (active.kind === "extend") {
+      active.kind = "pan";
+      this.panView(active.startNdcX, active.startNdcY, pointer.ndcX, pointer.ndcY);
+      return;
+    }
+    if (this.playing()) return;
+    const selectDrag = this.editor.selectDragStart(
+      active.startNdcX,
+      active.startNdcY,
+      pointer.ctrlKey || pointer.metaKey,
+    );
+    if (selectDrag) active.kind = selectDrag;
+  }
+
+  pointerMove(pointer: PointerInput): boolean {
+    if (this.twoFingers.holds(pointer.pointerId)) {
+      const undecided = this.twoFingers.gesture === null;
+      if (this.twoFingers.move(pointer)) return true;
+      if (undecided) this.showTwoFingerGesture();
+      return false;
+    }
+    if (this.ignoredTouches.has(pointer.pointerId)) return false;
+    const { ndcX, ndcY } = pointer;
+    this.lastNdcX = ndcX;
+    this.lastNdcY = ndcY;
+    const active = this.drag?.pointerId === pointer.pointerId ? this.drag : null;
+    if (active) {
+      const crossing =
+        !active.moved &&
+        Math.hypot(pointer.clientX - active.startX, pointer.clientY - active.startY) >
+          CLICK_SLOP_PX;
+      if (crossing) active.moved = true;
+      if (crossing && active.pending) this.settleTouch(active);
+      if (crossing && (active.kind === "click" || active.kind === "extend")) {
+        this.startDragging(active, pointer);
+      } else if (active.kind === "orbit") {
+        this.orbitView(pointer.clientX - active.lastX, pointer.clientY - active.lastY);
+      } else if (active.kind === "pan") {
+        this.panView(active.lastNdcX, active.lastNdcY, ndcX, ndcY);
+      }
+      active.lastX = pointer.clientX;
+      active.lastY = pointer.clientY;
+      active.lastNdcX = ndcX;
+      active.lastNdcY = ndcY;
+    }
+    this.editor.pointerMove(ndcX, ndcY);
+    if (!active) return false;
+    if (active.kind === "tool") this.editor.dragMove(ndcX, ndcY);
+    if (active.kind === "box" || active.kind === "move") this.editor.selectDragMove(ndcX, ndcY);
+    this.publish({
+      drag: active.kind,
+      marquee: active.kind === "box" ? marqueeOf(active, pointer.clientX, pointer.clientY) : null,
+    });
+    return false;
+  }
+
+  pointerUp(pointer: PointerInput, cancelled: boolean): void {
+    if (this.twoFingers.holds(pointer.pointerId)) {
+      this.liftTwoFingers(pointer.pointerId);
+      return;
+    }
+    if (this.ignoredTouches.delete(pointer.pointerId)) return;
+    const finished = this.drag;
+    if (!finished || finished.pointerId !== pointer.pointerId) return;
+    this.drag = null;
+    this.publish({ drag: null, marquee: null });
+    if (finished.pending) {
+      if (cancelled) return;
+      this.settleTouch(finished);
+    }
+    const { ndcX, ndcY, timeStampMs } = pointer;
+    if (finished.kind === "tool") {
+      this.editor.dragEnd(ndcX, ndcY, timeStampMs);
+      return;
+    }
+    if (finished.kind === "box" || finished.kind === "move") {
+      if (cancelled) this.editor.cancelGesture();
+      else this.editor.selectDragEnd(ndcX, ndcY, timeStampMs);
+      return;
+    }
+    if ((finished.kind !== "click" && finished.kind !== "extend") || finished.moved) return;
+    if (this.playing()) {
+      this.play.click(ndcX, ndcY);
+      return;
+    }
+    if (this.viewing()) return;
+    if (finished.kind === "extend") this.editor.toggleSelected(ndcX, ndcY);
+    else this.editor.click(ndcX, ndcY, timeStampMs);
+  }
+
+  pointerLeave(): void {
+    this.editor.pointerLeave();
+  }
+
+  hover(ndcX: number, ndcY: number): void {
+    this.lastNdcX = ndcX;
+    this.lastNdcY = ndcY;
+    this.editor.pointerMove(ndcX, ndcY);
+  }
+
+  wheel(input: WheelInput): void {
+    this.camera.wheel(input);
+    this.hover(input.ndcX, input.ndcY);
+  }
+
+  pinch(scaleRatio: number): void {
+    if (this.twoFingers.active) return;
+    this.pinchView(scaleRatio, this.lastNdcX, this.lastNdcY);
+    this.editor.pointerMove(this.lastNdcX, this.lastNdcY);
+  }
+
+  doubleClick(pointer: PointerInput): void {
+    if (this.playing() || this.viewing()) return;
+    this.editor.selectTrackPath(pointer.ndcX, pointer.ndcY, pointer.shiftKey ? "network" : "run");
+  }
+}
