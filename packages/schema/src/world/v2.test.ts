@@ -8,6 +8,8 @@ import richManifest from "../../../test-fixtures/world-schema/v2/manifest.json" 
 import richNotesWest from "../../../test-fixtures/world-schema/v2/notes/-1_0.json" with { type: "json" };
 import richNotes from "../../../test-fixtures/world-schema/v2/notes/0_0.json" with { type: "json" };
 import richShard from "../../../test-fixtures/world-schema/v2/shards/0_0.json" with { type: "json" };
+import richManifestV3 from "../../../test-fixtures/world-schema/v3/manifest.json" with { type: "json" };
+import richShardV3 from "../../../test-fixtures/world-schema/v3/shards/0_0.json" with { type: "json" };
 import { describe, expect, it } from "vitest";
 import { decode } from "../decode/index.ts";
 import {
@@ -53,6 +55,13 @@ const MIGRATED = filesOf({
 const RICH = filesOf({
   [MANIFEST_FILE]: richManifest,
   "shards/0_0.json": richShard,
+  "notes/-1_0.json": richNotesWest,
+  "notes/0_0.json": richNotes,
+});
+
+const RICH_WRITTEN = filesOf({
+  [MANIFEST_FILE]: richManifestV3,
+  "shards/0_0.json": richShardV3,
   "notes/-1_0.json": richNotesWest,
   "notes/0_0.json": richNotes,
 });
@@ -178,19 +187,13 @@ const SAME_POINT_RULER = {
 };
 
 describe("world schema v2", () => {
-  it("migrates a v1 world to the v2 golden files, byte for byte", () => {
-    const migrated = written(readOk(V1));
-    expect(migrated).toEqual(MIGRATED);
+  it("reads a v1 world exactly as its v2 golden migration", () => {
+    expect(readOk(V1)).toEqual(readOk(MIGRATED));
   });
 
-  it("reads the migrated golden as v2 and writes it back unchanged", () => {
-    const golden = MIGRATED;
-    expect(written(readOk(golden))).toEqual(golden);
-  });
-
-  it("reads a world using every document field and writes it back byte-identical", () => {
+  it("reads a world using every document field and writes it as the current golden, byte for byte", () => {
     const world = readOk(RICH);
-    expect(written(world)).toEqual(RICH);
+    expect(written(world)).toEqual(RICH_WRITTEN);
     expect(world.manifest.layers.map((layer) => layer.kind)).toEqual([
       "parts",
       "parts",
@@ -215,10 +218,10 @@ describe("world schema v2", () => {
   it.each([
     [
       "a schema version newer than this app reads",
-      3,
-      "is 3, newer than the schema version 2 this app reads",
+      4,
+      "is 4, newer than the schema version 3 this app reads",
     ],
-    ["a schema version this app never wrote", 0, "must be 1 or 2"],
+    ["a schema version this app never wrote", 0, "must be 1, 2 or 3"],
   ])("refuses a world with %s before reading anything else", (_name, schemaVersion, message) => {
     const files = withJson(RICH, MANIFEST_FILE, (json) => ({ ...json, schemaVersion, layers: [] }));
     expect(readWorldFiles(files)).toEqual({
@@ -601,7 +604,9 @@ describe("world schema v2", () => {
     }
 
     it("writes the same bytes whatever order the records arrive in", () => {
-      expect(archive(backwards(placements), backwards(track), backwards(notes))).toEqual(RICH);
+      expect(archive(backwards(placements), backwards(track), backwards(notes))).toEqual(
+        RICH_WRITTEN,
+      );
     });
 
     it("writes a zone outline from its lowest corner, counter-clockwise, however it was drawn", () => {
@@ -632,7 +637,7 @@ describe("world schema v2", () => {
           ...zone,
           outline: outline.map(([x, z]) => [x ?? 0, z ?? 0]),
         };
-        expect(archive(placements, track, [redrawn, ...notes.slice(1)])).toEqual(RICH);
+        expect(archive(placements, track, [redrawn, ...notes.slice(1)])).toEqual(RICH_WRITTEN);
       }
     });
 

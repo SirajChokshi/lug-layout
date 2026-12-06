@@ -20931,7 +20931,8 @@ describe("worlds the round-2 critic hand-edited", () => {
     };
     const storedBefore = await storedUnknown();
 
-    opened.editor.removeUnloaded("placement 0");
+    const setPlacement = before.listed.find(([, label]) => label?.startsWith("99999-1 "))?.[0];
+    opened.editor.removeUnloaded(setPlacement ?? "");
     const countedAfter = plans.unloadedCount(planId);
     await vi.waitFor(async () =>
       expect(await storedUnknown()).toHaveLength(storedBefore.length - 1),
@@ -20963,14 +20964,14 @@ describe("worlds the round-2 critic hand-edited", () => {
       counted: { before: 4, after: 3 },
       before: {
         listed: [
-          ["placement 0", "99999-1 in Red at stud -32, 32"],
-          ["placement 1", "99999 in Red at stud -30, 5"],
+          ["placement 0", "99999 in Red at stud -30, 5"],
+          ["placement 1", "99999-1 in Red at stud -32, 32"],
           ["placement 2", "3811 in colour 9999 at stud 0, 0"],
           ["placement 3", "3811zz in Green at stud 0, 32"],
         ],
         marked: [
-          "Not loaded: 99999-1 in Red",
           "Not loaded: 99999 in Red",
+          "Not loaded: 99999-1 in Red",
           "Not loaded: 3811 in colour 9999",
           "Not loaded: 3811zz in Green",
         ],

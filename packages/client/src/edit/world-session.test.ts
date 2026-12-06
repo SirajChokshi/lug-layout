@@ -597,7 +597,9 @@ describe("unsaved edits after a failed save", () => {
     expect(view.world?.name).toBe("World 1");
     expect(edited.placements).toBe(2);
     expect(view.unsavedEdits).toBe(true);
-    expect(view.fileError).toContain("has edits that weren't saved (the disk failed)");
+    expect(view.fileError).toContain(
+      "has edits that weren't saved (the disk failed). Retry the save, export the world, or discard the unsaved edits to go back to its last save.",
+    );
   });
 
   it("discards the edits since the last save on request, then opens another world though saving still fails", async () => {

@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { decode, type Decoded, type Issue } from "../decode/index.ts";
+import type { Issue } from "../decode/index.ts";
 import {
   BASE_LAYER_ID,
   ContributorId,
@@ -22,7 +22,6 @@ import {
   WorldName,
   byIndex,
   compareSuperChunks,
-  decodeWorldSchemaVersion,
   groupBySuperChunk,
   placementsInside,
   schemaVersionField,
@@ -36,10 +35,10 @@ import {
   SavedViewV1,
   ShardListV1,
   TrackRecordV1,
-  WorldManifestV1,
-  WorldShardV1,
   shardTotals,
   type ShardEntryV1,
+  type WorldManifestV1,
+  type WorldShardV1,
 } from "./v1.ts";
 
 const SchemaVersion = schemaVersionField(2);
@@ -390,38 +389,4 @@ export function noteShardReferenceIssues(
     if (owner !== null) issues.push({ path: `${path}.notes.${i}.owner`, message: owner });
   });
   return issues;
-}
-
-export function decodeWorldManifest(value: unknown, path: string): Decoded<WorldManifestV2> {
-  const version = decodeWorldSchemaVersion(value, path);
-  if (!version.ok) return version;
-  switch (version.value) {
-    case 1: {
-      const manifest = decode(WorldManifestV1, value, path);
-      return manifest.ok ? { ok: true, value: migrateManifestV1(manifest.value) } : manifest;
-    }
-    case 2:
-      return decode(WorldManifestV2, value, path);
-    default: {
-      const unhandled: never = version.value;
-      throw new Error(`unhandled world schema version ${String(unhandled)}`);
-    }
-  }
-}
-
-export function decodeWorldShard(value: unknown, path: string): Decoded<WorldShardV2> {
-  const version = decodeWorldSchemaVersion(value, path);
-  if (!version.ok) return version;
-  switch (version.value) {
-    case 1: {
-      const shard = decode(WorldShardV1, value, path);
-      return shard.ok ? { ok: true, value: migrateShardV1(shard.value) } : shard;
-    }
-    case 2:
-      return decode(WorldShardV2, value, path);
-    default: {
-      const unhandled: never = version.value;
-      throw new Error(`unhandled world schema version ${String(unhandled)}`);
-    }
-  }
 }
