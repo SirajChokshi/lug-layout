@@ -360,9 +360,9 @@ jobs:
       - if: ${{ steps.inputs.outputs.changed == 'true' && (github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Ride every library wheelset natively and in the shipped WASM compiler, on decimal and rational rails, and compare
         run: pnpm --filter @brr/e2e wheelset-rides-parity
-      - if: ${{ steps.inputs.outputs.changed == 'true' && (github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
-        name: Restore the pinned LDraw inputs, the third-party track sources among them, which the measured-import parity reads
-        uses: ./.github/actions/ldraw-inputs
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        name: Restore the pinned third-party track sources, which the measured-import parity reads
+        run: pnpm --filter @brr/asset-pipeline third-party-track restore
       - if: ${{ steps.inputs.outputs.changed == 'true' && (github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Build the native track geometry command
         run: cargo build --release -p brick-compile-cli --bin track-geometry
