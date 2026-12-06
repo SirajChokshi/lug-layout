@@ -520,6 +520,7 @@ class HeadlessBackend implements ISceneBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -610,6 +611,7 @@ class HeadlessBackend implements ISceneBackend {
     this.heldTrackEnds = markers;
     this.trackEnds = markers.map((marker) => ({ ...marker }));
   }
+  setShadows(): void {}
   ground: GroundSettings | null = null;
   setGround(ground: GroundSettings | null): void {
     this.ground = ground;
@@ -2068,6 +2070,48 @@ it("names the train that holds another at a switch: the held train's readout and
     notice: `${switches[0]?.label ?? ""} is locked by my-container-and-tank-wagons.ldr`,
   });
 }, 240_000);
+
+const TO_THE_END_TICKS = 60 * 30;
+
+it("stops a train driven at an open end short of it, as at a buffer stop, saying the line ends ahead, and runs it off only once Run off open ends is on", async () => {
+  const sim = new InThreadSim();
+  const { editor, backend, container, catalog } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(SIM_CLIENT).toConstantValue(sim),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-48 * STUD, 0], [48 * STUD, 0]);
+  editor.dropTrackEnd();
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await placer(editor, backend)(LOCOMOTIVE, 0, 0);
+  editor.chooseItem(null);
+  const play = container.get(TRAIN_PLAY);
+  const driven = () => {
+    play.chooseDriven(0);
+    const [train] = play.snapshot().trains;
+    return [train?.speedLduPerS, train?.endAhead, (train?.derailSpeedLduPerS ?? 0) > 0];
+  };
+
+  await play.start();
+  const atStart = driven();
+  play.drive(TRAIN_SPEED_LDU_PER_S);
+  sim.advance(TO_THE_END_TICKS);
+  const atTheEnd = driven();
+  play.setDerailAtOpenEnds(true);
+  play.drive(TRAIN_SPEED_LDU_PER_S);
+  sim.advance(TO_THE_END_TICKS);
+  const runOff = driven();
+  play.stop();
+
+  expect({ atStart, atTheEnd, runOff }).toEqual({
+    atStart: [0, false, false],
+    atTheEnd: [0, true, false],
+    runOff: [0, false, true],
+  });
+}, 120_000);
 
 it("runs every train on the rails, imported ones included, from exactly where each stands on its saved running gear, two cars of one file as one coupled consist, each standing still until its throttle opens and then setting off forward at 10 studs/s, takes the throttle to whichever train is clicked on the table, and stands them back there when Play stops", async () => {
   const sim = new InThreadSim();
@@ -7977,14 +8021,12 @@ it("tells Follow the user took the view for Frame selection, Go to and View plan
   });
 });
 
-it("leaves Play's snapshot alone when Follow is set to what it already is, so releasing it again on every minimap move doesn't re-render the editor", async () => {
+it("leaves Play's snapshot alone when the camera is set to the mode it already has, so a framing on every minimap move doesn't re-render the editor once the camera is Free", async () => {
   const { container } = await startEditor([]);
   const camera = container.get(EDITOR_CAMERA);
   const play = container.get(TRAIN_PLAY);
   let snapshots = 0;
   play.subscribe(() => snapshots++);
-  const follower = (x: number, z: number): void => camera.lookAt(x, z, false);
-  const another = (x: number, z: number): void => camera.lookAt(x, z, false);
   const newSnapshots = (step: () => void): { notified: number; replaced: boolean } => {
     const before = { count: snapshots, snapshot: play.snapshot() };
     step();
@@ -7994,21 +8036,23 @@ it("leaves Play's snapshot alone when Follow is set to what it already is, so re
   const changed = { notified: 1, replaced: true };
 
   expect({
-    releaseWhileReleased: newSnapshots(() => play.follow(null)),
-    follow: newSnapshots(() => play.follow(follower)),
-    followTheSameAgain: newSnapshots(() => play.follow(follower)),
-    followAnother: newSnapshots(() => play.follow(another)),
-    release: newSnapshots(() => play.follow(null)),
-    releaseAgain: newSnapshots(() => play.follow(null)),
+    followWhileFollowing: newSnapshots(() => play.setCamera("follow")),
+    free: newSnapshots(() => play.setCamera("free")),
+    freeAgain: newSnapshots(() => play.setCamera("free")),
+    framedWhileFree: newSnapshots(() => camera.goTo(400, 400, false)),
+    follow: newSnapshots(() => play.setCamera("follow")),
+    framedWhileFollowing: newSnapshots(() => camera.goTo(-400, -400, false)),
+    framedAgain: newSnapshots(() => camera.goTo(400, 400, false)),
   }).toEqual({
-    releaseWhileReleased: unchanged,
+    followWhileFollowing: unchanged,
+    free: changed,
+    freeAgain: unchanged,
+    framedWhileFree: unchanged,
     follow: changed,
-    followTheSameAgain: unchanged,
-    followAnother: unchanged,
-    release: changed,
-    releaseAgain: unchanged,
+    framedWhileFollowing: changed,
+    framedAgain: unchanged,
   });
-  expect(play.snapshot().following).toBe(false);
+  expect(play.snapshot().camera).toBe("free");
 });
 
 it("lays each piece added to an open end, and the join that closes the loop, as one undo step each", async () => {
@@ -15706,6 +15750,7 @@ class StreamingBackend implements ISceneBackend, AimedBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -15799,6 +15844,7 @@ class StreamingBackend implements ISceneBackend, AimedBackend {
   setTrackEnds(...args: Parameters<ISceneBackend["setTrackEnds"]>): void {
     this.three.setTrackEnds(...args);
   }
+  setShadows(): void {}
   setGround(...args: Parameters<ISceneBackend["setGround"]>): void {
     this.three.setGround(...args);
   }

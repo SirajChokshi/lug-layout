@@ -26,7 +26,7 @@ L0 math
 | render | math, schema, catalog, inversify. **Never domain**: client adapts domain data into render buffers. |
 | storage, rpc | schema, inversify |
 | sim | math, schema, domain |
-| import | math, schema, domain, catalog, compile-wasm |
+| import | math, schema, domain, catalog |
 | client | math, schema, domain, catalog, render, storage, rpc, inversify; **`import type` only** from sim and import |
 | workers/* | rpc, their engine (sim / import / later render) and its deps, inversify. `workers/import-worker` also depends on storage, for the shared IndexedDB asset cache that holds its library-bake and connector records. |
 | ui | client (interfaces, tokens, view models), `import type` from schema |
@@ -42,5 +42,5 @@ L0 math
 
 - **Pure packages** (`math`, `schema`, `domain`, `sim`) use no DOM, `window`, three.js, IndexedDB, `Worker`, `fetch` or Inversify. They must run unchanged in Node.
 - Import other packages only through their `package.json` `exports` (`@brr/domain`), never `@brr/domain/src/...` or relative paths across packages.
-- `packages/compile-wasm` is generated output. Change `crates/brick-compile-wasm` instead.
+- `packages/engine-wasm/dist` is generated output: cargo builds it from `crates/brick-compile-wasm` and `crates/brick-layout-wasm`. Change those crates instead.
 - Every new edge must be declared in `package.json` deps (`workspace:*`), in tsconfig `references` once project references are in use, and in the boundary config once one is added (Turborepo `boundaries` or dependency-cruiser). If an edge isn't in the table above, don't add it. Ask.
