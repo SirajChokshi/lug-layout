@@ -1,41 +1,25 @@
 name: Pipeline inputs
-description: Says whether this run recomputes the whole-library pipeline checks. Pushes to main and the queue tails, dispatched runs and the nightly run always recompute them. A pull request skips them when its merge commit changes nothing the native and WASM compilers, the asset pipeline, the packages they import or the parity scripts read, and so does a push to another branch (BRANCH_PUSH in ci.yml) when GitHub's compare of its head with its open pull request's base, or with main when it has none, changes none of them. Needs a checkout with fetch-depth 2, so the merge commit's first parent is there.
+description: Says whether this job runs its whole-library pipeline checks, as the bundle job's run-scope step decided (the decided input). The bundle job skips a library job whose inputs a run doesn't change, so this says true whenever the job runs; it also says true when the bundle job didn't decide, so a run whose scope is unknown checks everything. tools/asset-pipeline/src/run-scope/run-scope.ts holds the rules.
+inputs:
+  decided:
+    description: the bundle job's run-scope output for this job, true or false; empty when the bundle job didn't decide
+    required: false
+    default: ""
 outputs:
   changed:
     description: true when the checks have to run
-    value: ${{ steps.diff.outputs.changed }}
+    value: ${{ steps.decide.outputs.changed }}
 runs:
   using: composite
   steps:
-    - id: diff
+    - id: decide
       shell: bash
       env:
-        EVENT: ${{ github.event_name }}
-        GH_TOKEN: ${{ github.token }}
-        INPUTS: crates Cargo.toml Cargo.lock rust-toolchain.toml tools/asset-pipeline tools/e2e/src tools/e2e/package.json packages/schema packages/math packages/import packages/catalog packages/domain packages/engine-wasm docs/verified-facts package.json pnpm-lock.yaml .github
+        DECIDED: ${{ inputs.decided }}
       run: |
-        read -ra inputs <<< "$INPUTS"
-        touches_inputs() {
-          while read -r file; do
-            for input in "${inputs[@]}"; do
-              [[ "$file" == "$input" || "$file" == "$input"/* ]] && return 0
-            done
-          done
-          return 1
-        }
-        if [ "$EVENT" != pull_request ] && [ "$BRANCH_PUSH" != true ]; then
-          changed=true
-        elif [ "$EVENT" = pull_request ] && files=$(git diff --name-only HEAD^1 HEAD); then
-          touches_inputs <<< "$files" && changed=true || changed=false
-        elif [ "$BRANCH_PUSH" = true ] \
-          && base=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$GITHUB_REF_NAME" --state open --json baseRefName --jq '.[0].baseRefName // "main"') \
-          && files=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${base}...${GITHUB_SHA}" --jq 'if (.files | length) < 300 then .files[].filename else error("more files than the compare lists") end'); then
-          touches_inputs <<< "$files" && changed=true || changed=false
-        else
-          changed=true
-          echo "This run's changes against its base couldn't be listed in full, so this job runs its whole-library checks." >> "$GITHUB_STEP_SUMMARY"
-        fi
-        echo "changed=${changed}" >> "$GITHUB_OUTPUT"
-        if [ "$changed" = false ]; then
+        if [ "$DECIDED" = false ]; then
+          echo "changed=false" >> "$GITHUB_OUTPUT"
           echo "This run changes none of the pipeline's inputs against its base, so this job's whole-library checks are left to main, its queue tails and the nightly run." >> "$GITHUB_STEP_SUMMARY"
+        else
+          echo "changed=true" >> "$GITHUB_OUTPUT"
         fi
