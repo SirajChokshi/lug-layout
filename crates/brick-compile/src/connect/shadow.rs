@@ -1,10 +1,10 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::ldraw::{self, Line};
-use crate::library::{resolve_reference, Library, Lod};
-use crate::malformed::{non_finite, record, unplaceable, Malformation, MalformedGeometry};
-use crate::pieces::PieceNumbering;
+use brick_ldraw::ldraw::{self, Line};
+use brick_ldraw::library::{resolve_reference, Library, Lod};
+use brick_ldraw::malformed::{non_finite, record, unplaceable, Malformation, MalformedGeometry};
+use brick_ldraw::pieces::PieceNumbering;
 use brick_math::affine::{Affine, Vec3};
 
 use super::meta::{parse_metas, Meta, ParsedMeta};
