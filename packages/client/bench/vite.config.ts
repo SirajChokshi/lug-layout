@@ -20,6 +20,7 @@ export default defineConfig({
         "bench/road-scale.bench.ts",
         "bench/clearance-frames.bench.ts",
       ],
+      output: { chunkFileNames: "[name]-[hash].js" },
     },
   },
   ssr: { noExternal: [/^@brr\//] },
