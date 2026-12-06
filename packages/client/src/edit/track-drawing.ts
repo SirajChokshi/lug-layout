@@ -188,6 +188,7 @@ import {
 } from "./track-bands.ts";
 import { TrackPlacements, contentOf, type TrackPlacement } from "./track-placements.ts";
 import { PlacementEnds } from "./placement-ends.ts";
+import { StillOpenEnds, type MovedTrackEnds } from "./moved-track-ends.ts";
 import { PlacementBands, type PlacementBand } from "./placement-bands.ts";
 import { SupportReach } from "./support-reach.ts";
 import { LevelVerdicts, type LevelVerdict } from "./level-verdicts.ts";
@@ -857,18 +858,12 @@ interface HeldTurnEnds {
   readonly poses: ReadonlyArray<Pose16>;
 }
 
-export interface MovedTrackPiece {
-  readonly catalogIndex: number;
-  readonly pose: Pose16;
-  readonly yPlates: number;
-  readonly rise: number;
-}
-
 interface MovingBoundary {
   readonly graph: TrackGraph;
   readonly moving: ReadonlySet<number>;
   readonly joins: number;
-  readonly openAfter: ReadonlyMap<string, ReadonlyArray<Pose16>>;
+  readonly openAfter: StillOpenEnds;
+  readonly joinedWithin: Uint8Array;
 }
 
 function sameStuds(ax: number, az: number, bx: number, bz: number): boolean {
@@ -2519,29 +2514,25 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return joined;
   }
 
-  opensJoins(moving: ReadonlySet<number>, moved: ReadonlyArray<MovedTrackPiece>): number {
+  pieceSpec(catalogIndex: number): TrackPieceSpec | undefined {
+    return this.combined.pieces[catalogIndex];
+  }
+
+  outerConnectors(moving: ReadonlySet<number>, placement: number, connectors: number): number {
+    const { graph, joinedWithin } = this.movingBoundary(moving);
+    let mask = (1 << connectors) - 1;
+    const last = graph.endStart[placement + 1] ?? 0;
+    for (let end = graph.endStart[placement] ?? 0; end < last; end++) {
+      if (joinedWithin[end] === 1) mask &= ~(1 << (graph.endConnector[end] ?? 0));
+    }
+    return mask;
+  }
+
+  opensJoins(moving: ReadonlySet<number>, moved: MovedTrackEnds): number {
     if (moving.size === 0) return 0;
     const { joins, openAfter } = this.movingBoundary(moving);
     if (joins === 0) return 0;
-    const landed = new Map<string, Pose16[]>();
-    for (const { catalogIndex, pose, yPlates, rise } of moved) {
-      const spec = this.combined.pieces[catalogIndex];
-      if (!spec) continue;
-      const placement = { piece: catalogIndex, pose, yPlates, rise, frame: WORLD_TRACK_FRAME };
-      for (const end of pieceEnds(spec, placement).ends) {
-        const here = landed.get(end.key);
-        if (here) here.push(end.pose);
-        else landed.set(end.key, [end.pose]);
-      }
-    }
-    let kept = 0;
-    for (const [key, [mine, ...others] = []] of landed) {
-      const [theirs, ...more] = openAfter.get(key) ?? [];
-      if (mine && theirs && others.length === 0 && more.length === 0 && posesJoin16(mine, theirs)) {
-        kept++;
-      }
-    }
-    return Math.max(0, joins - kept);
+    return Math.max(0, joins - openAfter.rejoined(moved));
   }
 
   private movingBoundary(moving: ReadonlySet<number>): MovingBoundary {
@@ -2549,13 +2540,15 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const cached = this.boundary;
     if (cached?.graph === graph && cached.moving === moving) return cached;
     let joins = 0;
-    const openAfter = new Map<string, Pose16[]>();
+    const openAfter = new StillOpenEnds();
+    const joinedWithin = new Uint8Array(graph.endPartner.length);
     for (let end = 0; end < graph.endPartner.length; end++) {
       const owner = graph.endPlacement[end] ?? 0;
       const partner = graph.endPartner[end] ?? NO_END;
       const partnerMoves = partner !== NO_END && moving.has(graph.endPlacement[partner] ?? 0);
       if (moving.has(owner)) {
-        if (partner !== NO_END && !partnerMoves) joins++;
+        if (partnerMoves) joinedWithin[end] = 1;
+        else if (partner !== NO_END) joins++;
         continue;
       }
       if (graph.endFrame[end] !== WORLD_TRACK_FRAME.id) continue;
@@ -2563,12 +2556,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       const at = this.placementEnds.of(this.placements.at(owner), this.combined.pieces).ends[
         graph.endConnector[end] ?? 0
       ];
-      if (!at) continue;
-      const here = openAfter.get(at.key);
-      if (here) here.push(at.pose);
-      else openAfter.set(at.key, [at.pose]);
+      if (at) openAfter.add(at.pose, at.yPlates);
     }
-    this.boundary = { graph, moving, joins, openAfter };
+    openAfter.seal();
+    this.boundary = { graph, moving, joins, openAfter, joinedWithin };
     return this.boundary;
   }
 
