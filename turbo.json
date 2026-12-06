@@ -23,7 +23,9 @@
         "!src/publication/**",
         "!src/library-connectors/**",
         "!src/input-key-cli.ts",
+        "!src/run-scope/**",
         "!src/shadow-library/**",
+        "!src/starter-inputs/**",
         "palette.json",
         "fixture-models.json",
         "omr-errata.json",
@@ -62,6 +64,7 @@
         "$TURBO_ROOT$/packages/catalog/src/glb.ts",
         "$TURBO_ROOT$/packages/catalog/src/part-bundle.ts",
         "$TURBO_ROOT$/packages/catalog/src/crosswalk.ts",
+        "$TURBO_ROOT$/packages/domain/src/bom/catalog-ids.ts",
         "$TURBO_ROOT$/packages/catalog/src/thumbnail/**",
         "!$TURBO_ROOT$/packages/catalog/src/thumbnail/**/*.test.ts",
         "$TURBO_ROOT$/packages/domain/src/plan/degenerate-outline.ts",
@@ -76,16 +79,35 @@
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/test-fixtures/outcome-vectors.json"]
     },
     "@brr/asset-pipeline#test": {
-      "dependsOn": ["^build", "@brr/asset-pipeline#build"]
+      "dependsOn": ["^build", "@brr/asset-pipeline#build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/turbo.json",
+        "$TURBO_ROOT$/packages/test-fixtures/**",
+        "$TURBO_ROOT$/packages/import/test-data/**",
+        "$TURBO_ROOT$/apps/web/starters/**"
+      ]
     },
     "@brr/domain#test": {
       "dependsOn": ["^build", "@brr/asset-pipeline#build"]
     },
+    "@brr/asset-pipeline#starter-inputs:restore": {
+      "cache": false
+    },
     "@brr/client#test": {
-      "dependsOn": ["^build", "@brr/asset-pipeline#build"]
+      "dependsOn": [
+        "^build",
+        "@brr/asset-pipeline#build",
+        "@brr/asset-pipeline#starter-inputs:restore"
+      ]
     },
     "@brr/web#build": {
       "dependsOn": ["^build", "@brr/asset-pipeline#build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tools/asset-pipeline/dist/library-connectors/**",
+        "$TURBO_ROOT$/tools/asset-pipeline/dist/shadow-library/**"
+      ],
       "outputs": ["dist/**"]
     },
     "@brr/import#test": {

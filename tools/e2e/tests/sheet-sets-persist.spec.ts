@@ -64,7 +64,7 @@ test("a sheet set made for a plan with a user's own model on it is there after a
   const reopened = await yardSheet(reopenedPage);
 
   expect(made).toEqual({
-    sets: ["Main plan", "Table plan", YARD_SHEET],
+    sets: ["Main plan", "Table setup sheets", "Table plan", YARD_SHEET],
     paper: "a4",
     format: "png",
   });
@@ -92,7 +92,7 @@ test("a read-only second tab on a world with a user's own model shows a sheet se
   const readerSets = readerTab
     .getByRole("region", { name: "Print sheets" })
     .locator('select[name="sheet-set"] option');
-  await expect(readerSets).toHaveText(["Main plan", "Table plan"]);
+  await expect(readerSets).toHaveText(["Main plan", "Table setup sheets", "Table plan"]);
 
   const sheets = page.getByRole("region", { name: "Print sheets" });
   await sheets.locator('[data-action="add-sheet"]').click();
@@ -105,51 +105,135 @@ test("a read-only second tab on a world with a user's own model shows a sheet se
   await readerTab.close();
 });
 
-async function fillTheSheetSetStore(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    const put = IDBObjectStore.prototype.put;
-    Object.assign(window, {
-      freeTheSheetSetStore: () => {
-        IDBObjectStore.prototype.put = put;
-      },
-    });
-    IDBObjectStore.prototype.put = function full(
-      this: IDBObjectStore,
-      ...args: Parameters<IDBObjectStore["put"]>
-    ): IDBRequest<IDBValidKey> {
-      if (this.name === "sheet-sets") {
-        throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
-      }
-      return put.apply(this, args);
-    };
-  });
+const TRIES_OF_A_REFUSED_WRITE = 2;
+const STORAGE_FULL_ERROR =
+  "saving the print sheets failed: this browser's storage for the site is full. They stay in this tab and are saved with the next change.";
+
+interface FullStorage {
+  readonly holdTheRenameWhileItMakesRoom: boolean;
 }
 
-test("a sheet set added while the browser's storage is full says it wasn't saved and keeps the world unsaved, and Retry stores it once there is room, so a reload shows it", async ({
-  page,
-}) => {
-  const editor = await EditorPage.open(page);
+async function fillTheSheetSetStoreUntilRetry(page: Page, full: FullStorage): Promise<void> {
+  await page.evaluate(
+    ({ renamed, hold }) => {
+      const put = IDBObjectStore.prototype.put;
+      const clear = IDBObjectStore.prototype.clear;
+      let storeFull = true;
+      let renameRefusals = 0;
+      let roomMakingHeld = false;
+      Reflect.set(window, "refusedRenames", renameRefusals);
+      const freeOnRetry = (event: MouseEvent): void => {
+        if (!(event.target instanceof Element) || event.target.closest(".world-retry") === null) {
+          return;
+        }
+        document.removeEventListener("click", freeOnRetry, true);
+        storeFull = false;
+        IDBObjectStore.prototype.put = put;
+        IDBObjectStore.prototype.clear = clear;
+      };
+      document.addEventListener("click", freeOnRetry, true);
+      IDBObjectStore.prototype.put = function refuseSheetSets(
+        this: IDBObjectStore,
+        ...args: Parameters<IDBObjectStore["put"]>
+      ): IDBRequest<IDBValidKey> {
+        if (this.name !== "sheet-sets") return put.apply(this, args);
+        if (JSON.stringify(args[0]).includes(renamed)) {
+          renameRefusals += 1;
+          Reflect.set(window, "refusedRenames", renameRefusals);
+        }
+        throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      };
+      if (!hold) return;
+      IDBObjectStore.prototype.clear = function heldUntilRetry(
+        this: IDBObjectStore,
+      ): IDBRequest<undefined> {
+        const request = clear.apply(this);
+        if (renameRefusals === 0 || roomMakingHeld) return request;
+        roomMakingHeld = true;
+        const keepBusy = (): void => {
+          if (storeFull) this.count().onsuccess = keepBusy;
+        };
+        keepBusy();
+        return request;
+      };
+    },
+    { renamed: YARD_SHEET, hold: full.holdTheRenameWhileItMakesRoom },
+  );
+}
+
+function refusedRenames(page: Page): Promise<number> {
+  return page.evaluate(() => Number(Reflect.get(window, "refusedRenames")));
+}
+
+async function addAndNameASheetSetWhileTheStorageIsFull(
+  editor: EditorPage,
+  page: Page,
+  full: FullStorage,
+): Promise<void> {
   await editor.chooseMode("plan");
   await editor.drawTable({ x: -640, z: -640 }, { x: 0, z: 640 });
   await editor.saved();
-  await fillTheSheetSetStore(page);
+  await fillTheSheetSetStoreUntilRetry(page, full);
   const sheets = page.getByRole("region", { name: "Print sheets" });
   await sheets.locator('[data-action="add-sheet"]').click();
   await sheets.locator('input[name="sheet-name"]').fill(YARD_SHEET);
+}
+
+test("a sheet set added and named while the browser's storage is full says it wasn't saved and keeps the world unsaved, and once every write of it has been refused, Retry stores it when there is room, so a reload shows it", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await addAndNameASheetSetWhileTheStorageIsFull(editor, page, {
+    holdTheRenameWhileItMakesRoom: false,
+  });
 
   const world = page.locator("details.world-menu");
-  await expect(world.locator(".world-outcome span")).toHaveText(
-    "saving the print sheets failed: this browser's storage for the site is full. They stay in this tab and are saved with the next change.",
-  );
+  await expect(world.locator(".world-outcome span")).toHaveText(STORAGE_FULL_ERROR);
+  await expect.poll(() => refusedRenames(page)).toBe(TRIES_OF_A_REFUSED_WRITE);
   await expect(page.locator(".editor")).toHaveAttribute("data-save", "failed");
   await expect(page.locator(".editor")).toHaveAttribute("data-unsaved", "1");
-  await page.evaluate(() => Reflect.get(window, "freeTheSheetSetStore")());
-  await world.locator(".world-retry").click();
+  await expect(world).toHaveJSProperty("open", true);
+  const retry = world.locator(".world-retry");
+  await expect(retry).toBeVisible();
+  await retry.click();
   await editor.saved();
   await expect(world.locator(".world-outcome strong")).toHaveText(
     `Saved "${await world.locator(".world-glance strong").textContent()}" in this browser`,
   );
   await editor.reload();
 
-  expect((await yardSheet(page)).sets).toEqual(["Main plan", "Table plan", YARD_SHEET]);
+  expect((await yardSheet(page)).sets).toEqual([
+    "Main plan",
+    "Table setup sheets",
+    "Table plan",
+    YARD_SHEET,
+  ]);
+});
+
+test("a sheet set renamed while the browser's storage is full keeps its newest name after a reload when Retry is pressed while the rename is still making room, so Retry doesn't store the refused add over it", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await addAndNameASheetSetWhileTheStorageIsFull(editor, page, {
+    holdTheRenameWhileItMakesRoom: true,
+  });
+
+  const world = page.locator("details.world-menu");
+  await expect(world.locator(".world-outcome span")).toHaveText(STORAGE_FULL_ERROR);
+  await expect.poll(() => refusedRenames(page)).toBe(1);
+  const retry = world.locator(".world-retry");
+  await expect(retry).toBeVisible();
+  await retry.click();
+  await editor.saved();
+  await expect(world.locator(".world-outcome strong")).toHaveText(
+    `Saved "${await world.locator(".world-glance strong").textContent()}" in this browser`,
+  );
+  await editor.reload();
+
+  expect((await yardSheet(page)).sets).toEqual([
+    "Main plan",
+    "Table setup sheets",
+    "Table plan",
+    YARD_SHEET,
+  ]);
 });

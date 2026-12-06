@@ -47,7 +47,7 @@ const PHRASES: Readonly<Record<ReasonCode, Phrase>> = {
   [REASON.historyAfterLoad]:
     "undo history starts again when the page loads; your earlier changes are saved",
   [REASON.planFileLeavesOut]: ({ detail }) =>
-    `a plan file holds the plan's models and track only, so ${detail ?? "it leaves the rest out"}; export the world (.brr.zip) to keep everything`,
+    `a plan file holds the plan's models, track, print sheets and event, so ${detail ?? "it leaves the rest out"}; export the world (.brr.zip) to keep everything`,
   [REASON.storageUnavailable]: "this browser isn't letting the app store worlds",
   [REASON.savesItself]:
     "every change is saved in this browser as you go; Export .brr.zip makes a file to keep or share",
@@ -96,6 +96,8 @@ const PHRASES: Readonly<Record<ReasonCode, Phrase>> = {
   [REASON.holdingPiece]: "put the held piece down first: press Esc",
   [REASON.alreadyThere]: "the same part is already there",
   [REASON.otherTabLetGo]: "the other tab let it go, so this tab can edit it now",
+  [REASON.copyCleared]: ({ detail }) =>
+    detail ?? "this browser cleared the world's saved copy, so it's saved again from this tab",
   [REASON.partsMoved]: ({ detail }) =>
     detail ?? "some of its parts have moved in the LDraw library",
   [REASON.partsUnloaded]: ({ detail }) =>
