@@ -125,6 +125,7 @@ import {
   zeta16ToStuds,
   type Pose16,
   planeHypot,
+  planeHypotInto,
 } from "@brr/math";
 import {
   GHOST_PART_PLAIN,
@@ -263,7 +264,9 @@ import {
   type PlacementHover,
   type PlacementMode,
 } from "./placement-hover.ts";
-import { addLeftJoints, JointsByPartner } from "../placement/left-joins.ts";
+import { addLeftJoints, JointsByPartner, PartnerCounts } from "../placement/left-joins.ts";
+import { ComponentSupport } from "./component-support.ts";
+import { ReusedBoxes } from "./reused-boxes.ts";
 import { effectivePlacementMode } from "./placement-mode.ts";
 import {
   blockRefusalText,
@@ -386,6 +389,7 @@ import {
   footprintTouches,
   latticeCentre,
   nearestStud,
+  nearestStudAt,
   pieceTranslated,
   pieceTurnedAbout,
   relativePose,
@@ -1106,10 +1110,16 @@ function rayNearBox(ray: Float64Array, box: WorldBox, reachLdu: number): boolean
 }
 const ORIGIN_INTS = 3;
 
-function farthestLatticeReachLdu(limitLdu: number): number {
+function farthestLatticeReachInto(
+  values: Float64Array,
+  at: number,
+  out: Float64Array,
+  to: number,
+): void {
+  const limitLdu = values[at] ?? 0;
   const limitSquared = limitLdu * limitLdu;
   const studs = Math.floor(limitLdu / STUD_LDU);
-  const plates = platesWithin(limitLdu);
+  const plates = Math.floor(limitLdu / PLATE_LDU);
   let farthestSquared = 0;
   for (let across = 0; across <= studs; across++) {
     for (let along = 0; along <= across; along++) {
@@ -1120,15 +1130,17 @@ function farthestLatticeReachLdu(limitLdu: number): number {
       }
     }
   }
-  return rootNotBelow(farthestSquared);
-}
-
-function rootNotBelow(squared: number): number {
-  const root = Math.sqrt(squared);
-  return root * root >= squared ? root : root * (1 + Number.EPSILON);
+  const root = Math.sqrt(farthestSquared);
+  out[to] = root * root >= farthestSquared ? root : root * (1 + Number.EPSILON);
 }
 
 const DEGREES_PER_QUARTER_TURN = 90;
+const REACH_RESULT = 0;
+const REACH_SCREEN = 1;
+const REACH_LIMIT = 2;
+const REACH_FLOATS = 3;
+const HELD_REACH = 2;
+const HELD_AIM_FLOATS = 3;
 interface RoadCellCounts {
   readonly mismatchedCells: number;
   readonly overlappingCells: number;
@@ -1356,6 +1368,14 @@ interface SolidProbe {
   yPlates: number;
 }
 const HANDLE_TOLERANCE_PX = 8;
+
+function isNewMember(member: ModelMember): boolean {
+  return member.model === null;
+}
+
+function isNewPiece(piece: PieceMember): boolean {
+  return piece.index === null;
+}
 
 interface ModelMember {
   readonly model: PlacedModel | null;
@@ -2403,6 +2423,10 @@ export class Editor implements IEditor, IEditedWorld {
   private copied: Copied | null = null;
   private readonly boxQuad = new Float64Array(QUAD_FLOATS);
   private readonly groundScratch = new Float64Array(2);
+  private readonly aimGround = new Float64Array(2);
+  private readonly reachScratch = new Float64Array(REACH_FLOATS);
+  private readonly reachSpan = new Float64Array(2);
+  private readonly heldAimShift = new Float64Array(HELD_AIM_FLOATS);
   private readonly cellNdc = new Float64Array(2);
   private readonly heldStageBox = new Float64Array(BOX_FLOATS);
   private readonly carriedHeldBox = new Float64Array(BOX_FLOATS);
@@ -2445,15 +2469,19 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly keptHeldAim: KeptHeldAim = { models: null, mode: "assist", snap: false };
   private readonly jointsBefore = new JointsByPartner();
   private readonly jointsAfter = new JointsByPartner();
-  private readonly leftJoints = new Map<number, number>();
+  private readonly leftJoints = new PartnerCounts();
+  private leftHeld: HeldGroup | null = null;
+  private leftTargets: ReadonlyArray<PlacementPose> | null = null;
   private readonly liftWithdrawn = new Set<number>();
   private readonly liftModels = new Set<PlacedModel>();
   private readonly liftModelList: PlacedModel[] = [];
   private readonly checkTrackSkip: ScratchTrackSkip = { moving: new Set(), owners: new Set() };
-  private readonly refusalIds = new Set<number>();
   private readonly strandIds = new Set<number>();
-  private readonly supportedComponents = new Set<number>();
-  private readonly lowestOfComponent = new Map<number, number>();
+  private readonly refusalIds = new Set<number>();
+  private readonly componentSupport = new ComponentSupport();
+  private readonly heldBoxes = new ReusedBoxes();
+  private refusalEdit: GroupEdit | null = null;
+  private refusalTargets: GroupTargets | null = null;
   private readonly groupLifted = new Set<PlacedModel>();
   private readonly groupLiftUnder = new Map<number, PlacedModel>();
   private readonly groupLiftExempt = new Set<PlacedModel>();
@@ -4460,8 +4488,8 @@ export class Editor implements IEditor, IEditedWorld {
     if (!this.groundPoint(ndcX, ndcY, this.groundScratch, 0, planeY)) return false;
     this.hitX = this.groundScratch[0] ?? 0;
     this.hitZ = this.groundScratch[1] ?? 0;
-    this.hoverX = nearestStud(this.hitX);
-    this.hoverZ = nearestStud(this.hitZ);
+    this.hoverX = nearestStudAt(this.groundScratch, 0);
+    this.hoverZ = nearestStudAt(this.groundScratch, 1);
     drawing?.setEndReach(this.screenReachLdu(TRACK_END_PICK_PX, planeY));
     return true;
   }
@@ -5043,23 +5071,41 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private assistReachLdu(): number {
-    return farthestLatticeReachLdu(
-      Math.min(
-        Math.max(this.screenReachLdu(ASSIST_TOLERANCE_PX, 0), ASSIST_FLOOR_LDU),
-        ASSIST_BASIN_LDU,
-      ),
+    this.assistReachInto(this.reachScratch, REACH_RESULT);
+    return this.reachScratch[REACH_RESULT] ?? 0;
+  }
+
+  private assistReachInto(out: Float64Array, at: number): void {
+    const reach = this.reachScratch;
+    this.screenReachInto(ASSIST_TOLERANCE_PX, 0, reach, REACH_SCREEN);
+    reach[REACH_LIMIT] = Math.min(
+      Math.max(reach[REACH_SCREEN] ?? 0, ASSIST_FLOOR_LDU),
+      ASSIST_BASIN_LDU,
     );
+    farthestLatticeReachInto(reach, REACH_LIMIT, out, at);
   }
 
   private screenReachLdu(px: number, planeY: number): number {
-    if (!this.castSideRay(px)) return 0;
+    this.screenReachInto(px, planeY, this.reachScratch, REACH_RESULT);
+    return this.reachScratch[REACH_RESULT] ?? 0;
+  }
+
+  private screenReachInto(px: number, planeY: number, out: Float64Array, at: number): void {
+    if (!this.castSideRay(px)) {
+      out[at] = 0;
+      return;
+    }
     const side = this.sideRay;
     const directionY = side[4] ?? 0;
-    if (directionY >= 0) return Number.POSITIVE_INFINITY;
+    if (directionY >= 0) {
+      out[at] = Number.POSITIVE_INFINITY;
+      return;
+    }
     const t = (planeY - (side[1] ?? 0)) / directionY;
-    const dx = (side[0] ?? 0) + (side[3] ?? 0) * t - this.hitX;
-    const dz = (side[2] ?? 0) + (side[5] ?? 0) * t - this.hitZ;
-    return planeHypot(dx, dz);
+    const span = this.reachSpan;
+    span[0] = (side[0] ?? 0) + (side[3] ?? 0) * t - this.hitX;
+    span[1] = (side[2] ?? 0) + (side[5] ?? 0) * t - this.hitZ;
+    planeHypotInto(span, 0, out, at);
   }
 
   private castSideRay(px: number): boolean {
@@ -5084,7 +5130,7 @@ export class Editor implements IEditor, IEditedWorld {
     pick.radiusLdu = reach;
     pick.cells = cellsWithin(reach);
     pick.plates = platesWithin(reach);
-    pick.yPlates = this.aimedYPlates(this.ray, this.hitX, this.hitZ);
+    pick.yPlates = this.aimedYPlates(this.ray, this.aimedGround());
     pick.x = this.onTopFaceX(this.hoverX);
     pick.z = this.onTopFaceZ(this.hoverZ);
   }
@@ -5097,17 +5143,25 @@ export class Editor implements IEditor, IEditedWorld {
     return cellZ + nearestStud(this.topFaceShift[1] ?? 0);
   }
 
+  private aimedGround(): Float64Array {
+    const ground = this.aimGround;
+    ground[0] = this.hitX;
+    ground[1] = this.hitZ;
+    return ground;
+  }
+
   private aimedYPlates(
     ray: Float64Array,
-    groundX: number,
-    groundZ: number,
+    ground: Float64Array,
     skip: ReadonlySet<PlacedModel> = NO_MODELS,
   ): number {
+    const groundX = ground[0] ?? 0;
+    const groundZ = ground[1] ?? 0;
     let nearest = Number.POSITIVE_INFINITY;
     let top = Number.NaN;
     let onTopFace = false;
     for (const model of this.placed.models()) {
-      if (skip.has(model) || !model.aimedTop(ray, groundX, groundZ, this.surface)) continue;
+      if (skip.has(model) || !model.aimedTop(ray, ground, this.surface)) continue;
       const t = this.surface[0] ?? Number.POSITIVE_INFINITY;
       if (t >= nearest) continue;
       nearest = t;
@@ -8076,6 +8130,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private turnSelection(pivot: LatticePoint, turns: number, eventTimeMs: number): void {
+    this.withSelectionPinned(() => this.turnPinnedSelection(pivot, turns, eventTimeMs));
+  }
+
+  private turnPinnedSelection(pivot: LatticePoint, turns: number, eventTimeMs: number): void {
     const edit = this.groupEdit(this.selection.members, "turn");
     const placement = this.placeGroup(
       edit,
@@ -8159,6 +8217,15 @@ export class Editor implements IEditor, IEditedWorld {
   moveSelectionBy(dx: number, dz: number, eventTimeMs: number): void {
     const pivot = this.selection.turnPivot(this.views);
     if (!pivot || this.state.readOnly || this.gesture) return;
+    this.withSelectionPinned(() => this.movePinnedSelection(pivot, dx, dz, eventTimeMs));
+  }
+
+  private movePinnedSelection(
+    pivot: LatticePoint,
+    dx: number,
+    dz: number,
+    eventTimeMs: number,
+  ): void {
     const edit = this.groupEdit(this.selection.members, "move");
     const placement = this.placeGroup(
       edit,
@@ -8294,6 +8361,7 @@ export class Editor implements IEditor, IEditedWorld {
       !this.state.readOnly &&
       this.groundHit(ndcX, ndcY)
     ) {
+      this.pinSelectedModels();
       const edit = this.groupEdit(this.selection.members, "move");
       const grabbedModel = grabbed.kind === "model" ? grabbed.model : null;
       const grabbedIndex = edit.models.findIndex((member) => member.model === grabbedModel);
@@ -8545,22 +8613,28 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private aimCursor(skip: ReadonlySet<PlacedModel>, onCell: boolean): void {
-    this.cursorAimYPlates = this.aimedYPlates(this.ray, this.hitX, this.hitZ, skip);
+    const ground = this.aimedGround();
+    this.cursorAimYPlates = this.aimedYPlates(this.ray, ground, skip);
     this.cursorAimX = onCell
-      ? this.onTopFaceX(nearestStud(this.hitX))
+      ? this.onTopFaceX(nearestStudAt(ground, 0))
       : this.hitX + (this.topFaceShift[0] ?? 0);
     this.cursorAimZ = onCell
-      ? this.onTopFaceZ(nearestStud(this.hitZ))
+      ? this.onTopFaceZ(nearestStudAt(ground, 1))
       : this.hitZ + (this.topFaceShift[1] ?? 0);
   }
 
   private heldAimKept(held: HeldGroup, loaded: number): boolean {
     this.aimCursor(held.exempt, held.kind !== "move");
-    const dx = nearestStud(this.cursorAimX - held.grabX);
-    const dz = nearestStud(this.cursorAimZ - held.grabZ);
+    const shift = this.heldAimShift;
+    shift[0] = this.cursorAimX - held.grabX;
+    shift[1] = this.cursorAimZ - held.grabZ;
+    const dx = nearestStudAt(shift, 0);
+    const dz = nearestStudAt(shift, 1);
     const dyPlates = held.pieces.length > 0 ? 0 : this.cursorAimYPlates - held.grabYPlates;
     const mode = this.placementMode();
-    const reachLdu = mode === "assist" ? this.assistReachLdu() : PRECISE_RADIUS;
+    if (mode === "assist") this.assistReachInto(shift, HELD_REACH);
+    else shift[HELD_REACH] = PRECISE_RADIUS;
+    const reachLdu = shift[HELD_REACH] ?? 0;
     const snap = this.snapsGroupToRoads();
     const revision = this.search.revision();
     const kept = this.keptHeldAim;
@@ -8730,6 +8804,12 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
+  private refusalSearchIds(exempt: ReadonlySet<PlacedModel>): ReadonlySet<number> {
+    const kept = this.heldWithheld;
+    if (kept !== null && kept.exempt === exempt) return kept.ids;
+    return this.searchIdsInto(exempt, this.refusalIds);
+  }
+
   private heldSearchIds(exempt: ReadonlySet<PlacedModel>): ReadonlySet<number> {
     const kept = this.heldWithheld;
     if (kept !== null && kept.exempt === exempt) return kept.ids;
@@ -8868,6 +8948,25 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
+  private withSelectionPinned(during: () => void): void {
+    this.pinSelectedModels();
+    try {
+      during();
+    } finally {
+      this.search.pinModels(NO_PINNED_MODELS);
+    }
+  }
+
+  private pinSelectedModels(): void {
+    const pinned = new Set<ModelConnectors>();
+    for (const model of this.selection.models) {
+      if (this.connectorTables.loaded(model.placeable)) {
+        pinned.add(this.connectedOf(model.placeable).model);
+      }
+    }
+    this.search.pinModels(pinned);
+  }
+
   private pinHeldModels(held: HeldGroup): number {
     if (this.pinnedHeld === held.models) return held.models.length;
     let loadedCount = 0;
@@ -8898,21 +8997,27 @@ export class Editor implements IEditor, IEditedWorld {
     placement: GroupTargets,
   ): ReadonlyArray<WorldBox> {
     const track = this.trackWorld.drawing();
-    const boxes = placement.modelPoses.map((pose) =>
-      posedBox(
+    const boxes = this.heldBoxes;
+    boxes.begin();
+    for (let index = 0; index < placement.modelPoses.length; index++) {
+      const pose = placement.modelPoses[index];
+      if (!pose) continue;
+      boxes.addPosed(
         this.placeableAt(pose.refId).box,
         pose.x,
         pose.z,
         pose.yPlates * PLATE_LDU,
         pose.rot,
-      ),
-    );
-    if (!track) return boxes;
-    pieces.forEach(({ piece }, index) => {
-      const pose = placement.piecePoses[index];
-      if (pose) boxes.push(track.pieceBox(piece, pose));
-    });
-    return boxes;
+      );
+    }
+    if (track) {
+      for (let index = 0; index < pieces.length; index++) {
+        const member = pieces[index];
+        const pose = placement.piecePoses[index];
+        if (member && pose) boxes.add(track.pieceBox(member.piece, pose));
+      }
+    }
+    return boxes.end();
   }
 
   private heldShift(
@@ -8952,26 +9057,44 @@ export class Editor implements IEditor, IEditedWorld {
     if (held.kind !== "move" || placement.refusal !== null) return NO_LEFT_JOINS;
     const known = this.shownLeftJoins;
     if (known !== null && known.placement === placement) return known.leaves;
+    this.countLeftJoints(held, placement.modelPoses);
     const left = this.leftJoints;
-    left.clear();
-    this.search.withdrawn(this.heldSearchIds(held.exempt), () => {
-      held.models.forEach((member, index) => {
-        const target = placement.modelPoses[index];
-        if (!member.model || !target || samePose(target, member.pose)) return;
-        const { model } = this.connectedOf(member.placeable);
-        this.search.evaluate(model, member.pose, this.memberMates);
-        const before = this.jointsBefore.count(this.memberMates);
-        this.search.evaluate(model, target, this.memberMates);
-        addLeftJoints(before, this.jointsAfter.count(this.memberMates), left);
-      });
-    });
-    const leaves = [...left].flatMap(([owner, joints]) => {
-      const placed = this.placedViewOf(owner);
-      return placed ? [{ placed, joints }] : [];
-    });
+    const leaves: LeftJoinView[] = [];
+    for (let k = 0; k < left.size; k++) {
+      const placed = this.placedViewOf(left.partnerAt(k));
+      if (placed) leaves.push({ placed, joints: left.countAt(k) });
+    }
     this.shownLeftJoins = { placement, leaves };
     return leaves;
   }
+
+  private countLeftJoints(held: HeldGroup, targets: ReadonlyArray<PlacementPose>): void {
+    this.leftJoints.clear();
+    this.leftHeld = held;
+    this.leftTargets = targets;
+    try {
+      this.search.withdrawn(this.heldSearchIds(held.exempt), this.countLeftOfWithdrawn);
+    } finally {
+      this.leftHeld = null;
+      this.leftTargets = null;
+    }
+  }
+
+  private readonly countLeftOfWithdrawn = (): void => {
+    const held = this.leftHeld;
+    const targets = this.leftTargets;
+    if (held === null || targets === null) return;
+    for (let index = 0; index < held.models.length; index++) {
+      const member = held.models[index];
+      const target = targets[index];
+      if (!member?.model || !target || samePose(target, member.pose)) continue;
+      const { model } = this.connectedOf(member.placeable);
+      this.search.evaluate(model, member.pose, this.memberMates);
+      const before = this.jointsBefore.count(this.memberMates);
+      this.search.evaluate(model, target, this.memberMates);
+      addLeftJoints(before, this.jointsAfter.count(this.memberMates), this.leftJoints);
+    }
+  };
 
   private opensJoins(held: GroupEdit, placement: GroupPlacement): number {
     const track = this.trackWorld.drawing();
@@ -9154,8 +9277,12 @@ export class Editor implements IEditor, IEditedWorld {
       while (parent[at] !== at) at = parent[at] ?? at;
       return at;
     };
-    const mates = chosen.map((model) =>
-      this.searchIds.has(model.id) ? this.mateCountOf(model) : 0,
+    const carries = chosen.map((carrier) => this.searchIds.has(carrier.id));
+    const mates = chosen.map((model, i) =>
+      carries[i] &&
+      chosen.some((carrier, j) => j !== i && carries[j] && boxesTouch(model.box, carrier.box))
+        ? this.mateCountOf(model)
+        : 0,
     );
     chosen.forEach((carrier, j) => {
       const id = this.searchIds.get(carrier.id);
@@ -9267,8 +9394,8 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private newMembersRefusal(edit: GroupEdit): RefusedClick | null {
-    const added = edit.models.find((member) => member.model === null);
-    const addsPiece = edit.pieces.some((piece) => piece.index === null);
+    const added = edit.models.find(isNewMember);
+    const addsPiece = edit.pieces.some(isNewPiece);
     if (!added && !addsPiece) return null;
     const reason = this.layers.activeLayerRefusal();
     if (reason === null) return null;
@@ -9280,16 +9407,28 @@ export class Editor implements IEditor, IEditedWorld {
 
   private groupRefusal(edit: GroupEdit, placed: GroupTargets): RefusedClick | null {
     this.searchLaidTrack(edit.trackSkip.moving);
-    return this.search.withdrawn(
-      this.searchIdsInto(edit.exempt, this.refusalIds),
-      () =>
-        this.newMembersRefusal(edit) ??
-        edit.block ??
-        this.unreadConnectors(edit.models) ??
-        this.modelRefusal(edit, placed.modelPoses) ??
-        this.pieceRefusal(edit, placed.piecePoses),
-    );
+    this.refusalEdit = edit;
+    this.refusalTargets = placed;
+    try {
+      return this.search.withdrawn(this.refusalSearchIds(edit.exempt), this.refusalOfWithdrawn);
+    } finally {
+      this.refusalEdit = null;
+      this.refusalTargets = null;
+    }
   }
+
+  private readonly refusalOfWithdrawn = (): RefusedClick | null => {
+    const edit = this.refusalEdit;
+    const placed = this.refusalTargets;
+    if (edit === null || placed === null) return null;
+    return (
+      this.newMembersRefusal(edit) ??
+      edit.block ??
+      this.unreadConnectors(edit.models) ??
+      this.modelRefusal(edit, placed.modelPoses) ??
+      this.pieceRefusal(edit, placed.piecePoses)
+    );
+  };
 
   private searchIdsOf(models: ReadonlySet<PlacedModel>): ReadonlySet<number> {
     return this.searchIdsInto(models, new Set<number>());
@@ -9305,8 +9444,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private unreadConnectors(models: ReadonlyArray<ModelMember>): RefusedClick | null {
-    for (const { placeable, pose } of models) {
-      if (this.connectorTables.loaded(placeable)) continue;
+    for (let index = 0; index < models.length; index++) {
+      const member = models[index];
+      if (!member || this.connectorTables.loaded(member.placeable)) continue;
+      const { placeable, pose } = member;
       return refusedAt(
         placeable.id,
         pose,
@@ -9370,10 +9511,8 @@ export class Editor implements IEditor, IEditedWorld {
     poses: ReadonlyArray<PlacementPose>,
   ): RefusedClick | null {
     const { models: members, exempt, placedRoads, trackSkip: skip } = check;
-    const supported = this.supportedComponents;
-    const lowest = this.lowestOfComponent;
-    supported.clear();
-    lowest.clear();
+    const components = this.componentSupport;
+    components.begin(members.length);
     const order = this.memberRanking.rank(poses, members);
     for (let ranked = 0; ranked < poses.length; ranked++) {
       const index = order[ranked] ?? 0;
@@ -9400,11 +9539,9 @@ export class Editor implements IEditor, IEditedWorld {
       );
       const hit = choice.accepted ? null : this.refusalHit(choice.overlap);
       if (hit) return refusedAt(placeable.id, pose, refusalText(placeable.label, hit));
-      if (choice.accepted) supported.add(component);
-      const low = lowest.get(component);
-      if (low === undefined || yPlates < (poses[low]?.yPlates ?? yPlates)) {
-        lowest.set(component, index);
-      }
+      if (choice.accepted) components.support(component);
+      const low = components.lowestOf(component);
+      components.offerLowest(component, index, yPlates, poses[low]?.yPlates ?? yPlates);
       const track = this.trackPlacementRefusal(placeable, pose, exempt, skip);
       if (track !== null) return refusedAt(placeable.id, pose, track);
       const road = this.roadOverlap(placeable, placedRoads, pose);
@@ -9412,10 +9549,12 @@ export class Editor implements IEditor, IEditedWorld {
       const cut = this.standingTrainCut(placeable, pose);
       if (cut !== null) return refusedAt(placeable.id, pose, cut);
     }
-    for (const [component, index] of lowest) {
+    for (let k = 0; k < components.count; k++) {
+      const component = components.componentAt(k);
+      const index = components.lowestOf(component);
       const base = members[index]?.placeable;
       const basePose = poses[index];
-      if (supported.has(component) || !base || !basePose) continue;
+      if (components.supported(component) || !base || !basePose) continue;
       return refusedAt(base.id, basePose, refusalText(base.label, null));
     }
     return null;

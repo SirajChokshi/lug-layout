@@ -14245,7 +14245,7 @@ it("in a 45° camera over a user's own raised module, a set pasted, moved or pic
   });
 }, 120_000);
 
-it("a drag that pulls a set off a user's own module names the module it unjoins from while held, and one back onto its studs unjoins nothing", async () => {
+it("a drag that pulls a set off a user's own module names the module it unjoins from at every stud it's held at, and one back onto its studs unjoins nothing", async () => {
   const { editor, backend, catalog, frame } = await startEditor([
     PLAIN_MODULE_MODEL,
     PLACEABLE_SET,
@@ -14274,20 +14274,22 @@ it("a drag that pulls a set off a user's own module names the module it unjoins 
     };
   };
 
-  const off = await heldAt(2560, 320);
+  const off = [];
+  for (const x of OFF_THE_MODULE_X) off.push(await heldAt(x, 320));
   const back = await heldAt(320, 320);
   editor.selectDragEnd(0, 0, 0);
 
   expect({ off, back, setPose: posesOf(editor).find((pose) => pose.startsWith(SET)) }).toEqual({
-    off: {
+    off: OFF_THE_MODULE_X.map(() => ({
       leaves: [{ item: PLAIN_MODULE, joined: true }],
       detail: expect.stringContaining(`unjoins from ${PLAIN_MODULE_MODEL}`),
-    },
+    })),
     back: { leaves: [], detail: expect.not.stringContaining("unjoins") },
     setPose,
   });
 }, 120_000);
 
+const OFF_THE_MODULE_X = [2560, 2580, 2600];
 const SLOW_CLOCK_STEP_MS = 1;
 const FRAMES_FOR_AN_ABANDONED_SEARCH = 200;
 
