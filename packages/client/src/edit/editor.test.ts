@@ -11597,6 +11597,46 @@ const MY_PINLESS_MODULE = moduleFile("my-pinless-module.ldr", [
   "1 0 -310 -24 -120 0 0 1 0 1 0 -1 0 0 3700.dat",
   "1 0 -310 -24 120 0 0 1 0 1 0 -1 0 0 3700.dat",
 ]);
+
+const MY_PINNED_MODULE_AT = 320;
+const MY_MODULES_JOINED_AT = MY_PINNED_MODULE_AT + 32 * STUD;
+
+it("joins a user's pinless module onto the pins of a user's pinned module that an opened world brought in while the pinless one was already held, at the pose it takes when the world was opened first", async () => {
+  const authoring = await startConnectingEditor();
+  const pinned = await importUserFile(authoring.editor, "my-pinned-module.ldr", MY_PINNED_MODULE);
+  await placer(authoring.editor, authoring.backend)(
+    pinned,
+    MY_PINNED_MODULE_AT,
+    MY_PINNED_MODULE_AT,
+  );
+  const { bytes } = await authoring.editor.exportWorld();
+  const joinedAfter = async (
+    beforeOpening: (editor: IEditor, backend: AimedBackend, pinless: string) => Promise<void>,
+  ) => {
+    const { editor, backend } = await startConnectingEditor();
+    const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
+    await beforeOpening(editor, backend, pinless);
+    expect(await editor.importWorld(bytes)).toBe(true);
+    await placer(editor, backend)(pinless, MY_MODULES_JOINED_AT + STUD, MY_PINNED_MODULE_AT);
+    return { pinless, poses: posesOf(editor) };
+  };
+
+  const openedFirst = await joinedAfter(async () => {});
+  const heldFirst = await joinedAfter(async (editor, backend, pinless) => {
+    await chosen(editor, pinless);
+    backend.aim(-MY_MODULES_JOINED_AT, -MY_MODULES_JOINED_AT);
+    editor.pointerMove(0, 0);
+  });
+
+  const joined = [
+    `${pinned} ${MY_PINNED_MODULE_AT},${MY_PINNED_MODULE_AT} y0`,
+    `${heldFirst.pinless} ${MY_MODULES_JOINED_AT},${MY_PINNED_MODULE_AT} y0`,
+  ].toSorted();
+  expect({ openedFirst: openedFirst.poses, heldFirst: heldFirst.poses }).toEqual({
+    openedFirst: joined,
+    heldFirst: joined,
+  });
+}, 120_000);
 const MY_BRIDGE_PLATE = moduleFile("my-bridge-plate.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3022.dat"]);
 const SEAM_ROW_Z = [320, 1600] as const;
 
