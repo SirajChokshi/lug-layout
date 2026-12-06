@@ -633,6 +633,7 @@ export function EditorApp({
           input={input}
           play={play}
           search={palette.commandSearch}
+          placer={palette.libraryPlacer}
           snapshot={snapshot}
           showcaseOn={showcaseOn}
           onClose={closeOverlay}

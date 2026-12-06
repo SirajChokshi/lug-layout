@@ -1,4 +1,4 @@
-import { normalizedSearchText, searchWords } from "./search-text.ts";
+import { normalizedSearchText, searchWords, stem } from "./search-text.ts";
 
 export type QueryTerm =
   | { readonly kind: "word"; readonly word: string; readonly negated: boolean }
@@ -29,6 +29,10 @@ function isConstraint(term: QueryTerm): boolean {
   return term.negated || term.kind !== "word";
 }
 
+function stemmed(term: QueryTerm): QueryTerm {
+  return term.kind === "word" ? { ...term, word: stem(term.word) } : term;
+}
+
 function parsedTerms(text: string): ReadonlyArray<QueryTerm> {
   const terms: QueryTerm[] = [];
   const normalized = normalizedSearchText(text).replace(UNFINISHED_SIZE, "$1x");
@@ -50,12 +54,15 @@ export class LibraryQuery {
   readonly constraints: ReadonlyArray<QueryTerm>;
   readonly remoteText: string;
 
+  readonly terms: ReadonlyArray<QueryTerm>;
+
   private constructor(
     readonly text: string,
-    readonly terms: ReadonlyArray<QueryTerm>,
+    typed: ReadonlyArray<QueryTerm>,
   ) {
-    this.constraints = terms.filter(isConstraint);
-    this.remoteText = terms
+    this.terms = typed.map(stemmed);
+    this.constraints = this.terms.filter(isConstraint);
+    this.remoteText = typed
       .filter((term) => !term.negated)
       .flatMap(termWords)
       .join(SPACE);

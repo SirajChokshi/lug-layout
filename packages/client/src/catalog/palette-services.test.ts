@@ -36,6 +36,7 @@ import {
 import { heldItem } from "../edit/held-item.ts";
 import type { MeshCounts } from "../edit/mesh-progress.ts";
 import { loadCatalogItem } from "./catalog-item.test-support.ts";
+import type { CatalogRow } from "./catalog-results.ts";
 import type { CatalogItemView } from "./placeable-catalog.ts";
 import type { OmrModelView, OmrSetView } from "./omr-set-index.ts";
 import {
@@ -45,6 +46,7 @@ import {
   EDITOR,
   HOTBAR,
   LIBRARY_FILTER_STORE,
+  LIBRARY_PART_INDEX_SOURCE,
   LIBRARY_PART_PLACER,
   MODEL_IMPORTER,
   OMR_SET_PLACER,
@@ -59,6 +61,7 @@ import {
 } from "../tokens.ts";
 import { CATALOG_SEARCH_DEBOUNCE_MS } from "./catalog-search.ts";
 import { LibraryFilters, type ILibraryFilterStore } from "./library-filters.ts";
+import type { PaletteTab } from "./palette-index.ts";
 import { PaletteCatalog, type PaletteCatalogSnapshot } from "./palette-catalog.ts";
 import { EMPTY_PALETTE_MEMORY } from "./palette-memory.ts";
 import type { IPaletteSearch, PaletteSearchSnapshot, PaletteSection } from "./palette-search.ts";
@@ -83,6 +86,7 @@ const NO_LOOK: LookSettings = {
   oit: false,
 };
 const RAY_HEIGHT_LDU = 10_000;
+const PARTS_INDEX_WAIT = { timeout: 30_000 };
 const STRAIGHT_9V = "74746";
 const BASEPLATE_32 = "3811";
 const GREEN_BASEPLATE = "ldraw:3811@2";
@@ -337,6 +341,54 @@ function foundItems(search: ICommandPaletteSearch, query: string): ReadonlyArray
     .flatMap((result) => (result.kind === "item" ? [result.item.id] : []));
 }
 
+function themeOf(row: CatalogRow): ReadonlyArray<string> | undefined {
+  switch (row.kind) {
+    case "item":
+      return row.row.entry.items[0]?.theme;
+    case "unplaceable":
+      return row.model.item.theme;
+    case "set":
+      return row.set.theme;
+    case "part":
+      return undefined;
+    default: {
+      const unhandled: never = row;
+      throw new Error(`unhandled row ${String(unhandled)}`);
+    }
+  }
+}
+
+function foundParts(search: ICommandPaletteSearch, query: string): ReadonlyArray<string> {
+  return search
+    .snapshot()
+    .find(query, () => true)
+    .flatMap((result) => (result.kind === "part" ? [result.hit.part.id] : []));
+}
+
+function idleOnCue(): { readonly waiting: () => number; readonly give: () => void } {
+  const waiting: Array<() => void> = [];
+  vi.stubGlobal("requestIdleCallback", (callback: () => void) => waiting.push(callback));
+  return {
+    waiting: () => waiting.length,
+    give: () => {
+      for (const callback of waiting.splice(0)) callback();
+    },
+  };
+}
+
+function titleOf(row: CatalogRow | undefined): string {
+  switch (row?.kind) {
+    case "part":
+      return row.hit.part.title;
+    case "item":
+      return row.row.entry.title;
+    case "set":
+      return row.set.name;
+    default:
+      return "";
+  }
+}
+
 function libraryIds(search: IPaletteSearch): ReadonlyArray<string> {
   return search.snapshot().library?.hits.map((hit) => hit.part.id) ?? [];
 }
@@ -408,6 +460,15 @@ class InMemoryFilterStore implements ILibraryFilterStore {
   save(filters: LibraryFilters): void {
     this.saved = filters;
   }
+}
+
+async function searchRestoredOn(tab: PaletteTab): Promise<IPaletteSearch> {
+  const store = new InMemoryFilterStore();
+  store.save(LibraryFilters.DEFAULT.withTab(tab));
+  const { container } = await startEditor((loading) =>
+    loading.rebind(LIBRARY_FILTER_STORE).toConstantValue(store),
+  );
+  return container.get(PALETTE_SEARCH);
 }
 
 function workerAnswering(ids: ReadonlyArray<string>): Array<string | null> {
@@ -497,9 +558,22 @@ const ONE_CATALOG_INPUT_CHANGED: ReadonlyArray<OneCatalogInputChanged> = [
       ...snapshot,
       trackBrushes: snapshot.trackBrushes.filter(({ name }) => name !== "RC / Powered Up"),
     }),
-    shown: (catalog) => catalog.trackBrushes.map(({ name }) => name),
-    before: ["9V", "RC / Powered Up", "12V", "4.5V", "Fx Bricks"],
-    after: ["9V", "12V", "4.5V", "Fx Bricks"],
+    shown: (catalog) => catalog.trackBrushes.map(({ name, color }) => [name, color?.code ?? null]),
+    before: [
+      ["9V", 72],
+      ["9V", 8],
+      ["RC / Powered Up", 72],
+      ["12V", null],
+      ["4.5V", null],
+      ["Fx Bricks", 72],
+    ],
+    after: [
+      ["9V", 72],
+      ["9V", 8],
+      ["12V", null],
+      ["4.5V", null],
+      ["Fx Bricks", 72],
+    ],
   },
   {
     input: "thirdPartyCatalog",
@@ -574,8 +648,9 @@ describe("palette search over the editor's catalog", () => {
       rows: [],
       chosen: null,
     });
-    expect(unpicked.track?.brushes.map(({ name }) => name)).toEqual([
-      "9V",
+    expect(unpicked.track?.brushes.map(({ label }) => label)).toEqual([
+      "9V · Dark Bluish Grey",
+      "9V · Dark Grey",
       "RC / Powered Up",
       "12V",
       "4.5V",
@@ -766,7 +841,7 @@ describe("palette search over the editor's catalog", () => {
     });
   }, 120_000);
 
-  it("shelves the sets by their own track and rolling stock, then by Rebrickable theme, and a user's own train under Your models, for browsing", async () => {
+  it("shelves a user's own train first under Your models, then the sets by Rebrickable theme and by their own track and rolling stock, for browsing", async () => {
     const { container, editor } = await startEditor((loading) => {
       loading
         .rebind(MODEL_IMPORTER)
@@ -791,6 +866,7 @@ describe("palette search over the editor's catalog", () => {
         ],
       ]),
     ).toEqual([
+      ["Your models", [wagons]],
       ["Modular Buildings", ["omr:10264-1", "omr:10185-1", "omr:10190-1", "omr:10218-1"]],
       ["Stations", ["omr:7936-1", "omr:2150-1", "omr:4554-1", "omr:10128-1"]],
       [
@@ -808,7 +884,6 @@ describe("palette search over the editor's catalog", () => {
           "omr:10016-1 (not placeable)",
         ],
       ],
-      ["Your models", [wagons]],
     ]);
   }, 120_000);
 
@@ -1209,7 +1284,7 @@ describe("palette item labels", () => {
 
     expect(shortLabel(GREEN_BASEPLATE)).toBe("3811 32×32");
     expect(shortLabel(SET)).toBe("7936-1 Level Crossing");
-    expect(shortLabel(TRACK_ITEM_ID)).toBe("9V track");
+    expect(shortLabel(TRACK_ITEM_ID)).toBe("9V · Dark Bluish Grey track");
     expect(shortLabel(trackToolId("ldraw:53401"))).toBe("RC / Powered Up track");
     expect(shortLabel(`${TRACK_PIECE_PREFIX}ldraw:74746`)).toBe("Train Track 9V Straight");
     const pieces = catalog.filter((item) => item.id.startsWith(TRACK_PIECE_PREFIX));
@@ -1295,6 +1370,180 @@ describe("parts library", () => {
 
     search.setTab("road");
     expect(search.snapshot().library).toBeNull();
+  }, 120_000);
+
+  it("lists the palette's items, the library's parts and the sets in one list ranked by how exactly they match, so a word puts the parts and sets it names above the baseplates it only nearly names, and All counts the list", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    const searched = async (query: string) => {
+      search.setQuery(query);
+      await vi.waitFor(() => {
+        expect(search.snapshot().library?.status).toBe("ready");
+        expect(search.snapshot().omrSets?.status).toBe("ready");
+      });
+      const { ranked, counts, library, omrSets, hits, unplaceable } = search.snapshot();
+      return {
+        first: ranked[0],
+        firstNearMiss: ranked.findIndex((row) => row.quality === "fuzzy"),
+        lastExact: ranked.findLastIndex((row) => row.quality === "exact"),
+        countsTheList:
+          counts.get("all") ===
+          hits.length + unplaceable.length + (library?.total ?? 0) + (omrSets?.total ?? 0),
+      };
+    };
+    const results = [];
+    for (const query of ["tree", "trees", "minifig", "signal", "crossing"]) {
+      const { first, firstNearMiss, lastExact, countsTheList } = await searched(query);
+      results.push({
+        query,
+        placeableFirst: first?.kind === "part" || first?.kind === "item",
+        namesIt: titleOf(first)
+          .toLowerCase()
+          .split(/[^a-z0-9]+/u)
+          .some((word) => word.replace(/s$/u, "") === query.replace(/s$/u, "")),
+        nearMissesLast: firstNearMiss < 0 || firstNearMiss > lastExact,
+        countsTheList,
+      });
+    }
+
+    expect(results).toEqual(
+      ["tree", "trees", "minifig", "signal", "crossing"].map((query) => ({
+        query,
+        placeableFirst: true,
+        namesIt: true,
+        nearMissesLast: true,
+        countsTheList: true,
+      })),
+    );
+  }, 120_000);
+
+  it("browses the sets of a theme and a part of it on the Sets tab without a query, the palette's and the downloadable ones together, leaves out and counts the sets with no model when asked, and keeps the theme to the Sets tab", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    const nineVolt = ["Train", "9V"];
+    const listed = async (modelledOnly: boolean) => {
+      search.setSetFilter({ modelledOnly, theme: nineVolt });
+      await vi.waitFor(() => expect(search.snapshot().omrSets?.status).toBe("ready"));
+      const { ranked, browsingSets, omrSets } = search.snapshot();
+      return {
+        browsingSets,
+        palette: ranked.some((row) => row.kind === "item"),
+        downloadable: ranked.some((row) => row.kind === "set" && row.set.models.length > 0),
+        withoutModel: ranked.filter((row) => row.kind === "set" && row.set.models.length === 0)
+          .length,
+        hidden: omrSets?.withoutModel ?? 0,
+        allNineVolt: ranked.every((row) => nineVolt.every((name, d) => themeOf(row)?.[d] === name)),
+      };
+    };
+
+    search.setTab("sets");
+    const everySet = await listed(false);
+    const modelledOnly = await listed(true);
+    search.setTab("all");
+    search.setQuery("train");
+    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).toBe("ready"));
+    const otherThemesOnAll = search
+      .snapshot()
+      .ranked.some((row) => row.kind === "set" && row.set.theme[1] !== "9V");
+
+    expect({ everySet, modelledOnly, otherThemesOnAll }).toEqual({
+      everySet: {
+        browsingSets: true,
+        palette: true,
+        downloadable: true,
+        withoutModel: everySet.withoutModel,
+        hidden: 0,
+        allNineVolt: true,
+      },
+      modelledOnly: {
+        browsingSets: true,
+        palette: true,
+        downloadable: true,
+        withoutModel: 0,
+        hidden: everySet.withoutModel,
+        allNineVolt: true,
+      },
+      otherThemesOnAll: true,
+    });
+    expect(everySet.withoutModel).toBeGreaterThan(0);
+  }, 120_000);
+
+  it("opens the index of the tab a restart brings back, so the Sets tab offers its themes and the Parts tab its shelves without switching tabs", async () => {
+    const sets = await searchRestoredOn("sets");
+    await vi.waitFor(() => expect(sets.snapshot().omrSets?.themes.length).toBeGreaterThan(0));
+    const parts = await searchRestoredOn("parts");
+    await vi.waitFor(() => expect(parts.snapshot().library?.shelves.length).toBeGreaterThan(0));
+  }, 120_000);
+
+  it("browses the parts library on its own tab by Rebrickable part category, counts its parts there, and lists only parts when searching on it", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+
+    search.setTab("parts");
+    await vi.waitFor(() => expect(search.snapshot().library?.shelves.length).toBeGreaterThan(0));
+    const browsed = search.snapshot();
+    const shelves = browsed.library?.shelves ?? [];
+    const names = shelves.map((shelf) => shelf.group ?? "");
+    const treeShelf = shelves.find((shelf) => shelf.parts.some((part) => part.id === "3470"));
+    search.setQuery("brick 2 x 4");
+    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    const searched = search.snapshot();
+
+    expect({
+      inNameOrder: names.every(
+        (name, i) => i === 0 || (names[i - 1] ?? "").localeCompare(name, "en") <= 0,
+      ),
+      treeShelf: treeShelf?.group,
+      mostUsedFirst: treeShelf?.parts.every(
+        (part, i, parts) => i === 0 || (parts[i - 1]?.uses ?? 0) >= part.uses,
+      ),
+      browsedCount: browsed.counts.get("parts") === browsed.library?.parts,
+      paletteRows: searched.hits.length,
+      firstPart: searched.library?.hits[0]?.part.id,
+      searchedCount: searched.counts.get("parts") === searched.library?.total,
+    }).toEqual({
+      inNameOrder: true,
+      treeShelf: "Plants & Trees",
+      mostUsedFirst: true,
+      browsedCount: true,
+      paletteRows: 0,
+      firstPart: BRICK_2_X_4,
+      searchedCount: true,
+    });
+  }, 120_000);
+
+  it("builds the parts index while the editor is idle once its catalog is listed, so the first search in the library and in Find lists parts at once", async () => {
+    const { container } = await startEditor();
+    const idle = idleOnCue();
+    const library = container.get(PALETTE_SEARCH);
+    const find = container.get(COMMAND_PALETTE_SEARCH);
+    const index = container.get(LIBRARY_PART_INDEX_SOURCE);
+    while (index.built() === null) {
+      await vi.waitUntil(() => idle.waiting() > 0 || index.built() !== null, PARTS_INDEX_WAIT);
+      idle.give();
+    }
+
+    library.setQuery("3470");
+    find.search("3470");
+
+    expect(libraryIds(library)).toContain("3470");
+    expect(foundParts(find, "3470")).toContain("3470");
+  }, 120_000);
+
+  it("gives a search that needs the parts index while it is still being built at idle the index without waiting for more idle time", async () => {
+    const { container } = await startEditor();
+    const idle = idleOnCue();
+    const library = container.get(PALETTE_SEARCH);
+    const index = container.get(LIBRARY_PART_INDEX_SOURCE);
+    expect(idle.waiting()).toBe(1);
+    idle.give();
+    await vi.waitUntil(() => idle.waiting() > 0, PARTS_INDEX_WAIT);
+    expect(index.built()).toBeNull();
+
+    library.setQuery("3470");
+    await index.index();
+
+    expect(libraryIds(library)).toContain("3470");
   }, 120_000);
 
   it("imports a part while the pointer rests on it, so picking it holds that import without importing it again", async () => {

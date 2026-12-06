@@ -1379,6 +1379,12 @@ interface ModelMember {
   readonly component: number;
 }
 
+interface LaidPieceCount {
+  readonly piece: number;
+  readonly color: number | null;
+  readonly count: number;
+}
+
 interface PieceMember {
   readonly index: number | null;
   readonly piece: number;
@@ -1387,6 +1393,7 @@ interface PieceMember {
   readonly rise: number;
   readonly layer: number;
   readonly group: number | null;
+  readonly color: number | null;
 }
 
 interface GroupTargets {
@@ -4055,7 +4062,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.tracks.refuseOnLayer();
       const at = lay.sample ?? { x: this.hoverX, z: this.hoverZ, rot: 0 };
       this.refuse(
-        refusedAt(lay.sample?.item ?? trackToolId(track.activeSystem), at, layerRefusal),
+        refusedAt(lay.sample?.item ?? trackToolId(track.activeTool), at, layerRefusal),
         null,
       );
       return;
@@ -7826,7 +7833,7 @@ export class Editor implements IEditor, IEditedWorld {
     );
     const placedCounts = new Map<number, number>();
     const stockCounts = new Map<number, number>();
-    const pieceCounts = new Map<number, number>();
+    const pieceCounts = new Map<string, LaidPieceCount>();
     const contents: BomContents = {
       addTo: (_target, refId) => {
         placedCounts.set(refId, (placedCounts.get(refId) ?? 0) + 1);
@@ -7839,8 +7846,10 @@ export class Editor implements IEditor, IEditedWorld {
       },
       addPiece: (placement) => {
         if (!track) throw new Error(`track piece ${placement} is counted with no track laid`);
-        const { piece } = track.laidPiece(placement);
-        pieceCounts.set(piece, (pieceCounts.get(piece) ?? 0) + 1);
+        const { piece, color } = track.laidPiece(placement);
+        const key = `${piece}:${color ?? ""}`;
+        const sofar = pieceCounts.get(key)?.count ?? 0;
+        pieceCounts.set(key, { piece, color, count: sofar + 1 });
         track.countPiece(counter, placement);
       },
     };
@@ -7958,7 +7967,7 @@ export class Editor implements IEditor, IEditedWorld {
     colors: ReadonlyArray<BundleColor>,
     placed: ReadonlyMap<number, number>,
     stock: ReadonlyMap<number, number>,
-    pieces: ReadonlyMap<number, number>,
+    pieces: ReadonlyMap<string, LaidPieceCount>,
   ): ShoppingList {
     const shopping = new ShoppingListBuilder(
       this.catalog.parts(),
@@ -7969,10 +7978,11 @@ export class Editor implements IEditor, IEditedWorld {
     for (const [refId, count] of placed) shopping.addPlaced(this.placeableAt(refId), count);
     for (const [refId, count] of stock) shopping.addRollingStock(this.placeableAt(refId), count);
     const track = this.trackWorld.drawing();
-    for (const [piece, count] of pieces) {
+    for (const { piece, color, count } of pieces.values()) {
       if (!track) throw new Error(`track piece ${piece} is listed with no track laid`);
-      const { partIndex, color } = track.pieceByIndex(piece);
-      shopping.addTrack(partIndex, color, track.pieceSet.element(piece), count);
+      const part = track.pieceByIndex(piece);
+      const colorIndex = color === null ? part.color : this.catalog.colors().indexOfCode(color);
+      shopping.addTrack(part.partIndex, colorIndex, track.pieceSet.element(piece), count);
     }
     return shopping.list();
   }
@@ -9309,8 +9319,8 @@ export class Editor implements IEditor, IEditedWorld {
     const track = this.trackWorld.drawing();
     if (!track) return NO_PIECES;
     return indices.map((index) => {
-      const { piece, pose, yPlates, rise, layer, group } = track.laidPiece(index);
-      return { index, piece, pose, yPlates, rise, layer, group };
+      const { piece, pose, yPlates, rise, layer, group, color } = track.laidPiece(index);
+      return { index, piece, pose, yPlates, rise, layer, group, color };
     });
   }
 
@@ -9325,12 +9335,12 @@ export class Editor implements IEditor, IEditedWorld {
     const lay: TrackPieceAt[] = [];
     let appended = track.pieceCount;
     const active = this.layers.activeLayer();
-    pieces.forEach(({ index, piece, yPlates, rise, layer, group }, member) => {
+    pieces.forEach(({ index, piece, yPlates, rise, layer, group, color }, member) => {
       if (index !== null) lift.push(track.laidPiece(index));
       const pose = targets?.[member];
       if (!pose) return;
       const tags = index === null ? { layer: active, group: newGroup } : { layer, group };
-      lay.push({ index: index ?? appended++, piece, pose, yPlates, rise, ...tags });
+      lay.push({ index: index ?? appended++, piece, pose, yPlates, rise, color, ...tags });
     });
     return { lift: lift.toSorted(byIndex), lay: lay.toSorted(byIndex) };
   }
@@ -9400,7 +9410,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (reason === null) return null;
     const at = added?.pose ?? { x: this.hoverX, z: this.hoverZ, rot: 0 };
     const track = this.trackWorld.drawing();
-    const item = added?.placeable.id ?? (track ? trackToolId(track.activeSystem) : null);
+    const item = added?.placeable.id ?? (track ? trackToolId(track.activeTool) : null);
     return item === null ? null : refusedAt(item, at, reason);
   }
 
@@ -9987,7 +9997,7 @@ export class Editor implements IEditor, IEditedWorld {
       pose,
       component: WHOLE_GROUP_COMPONENT,
     }));
-    const pieces = laid.value.map(({ piece, pose, yPlates, rise, layer, group }) => ({
+    const pieces = laid.value.map(({ piece, pose, yPlates, rise, layer, group, color }) => ({
       index: null,
       piece,
       pose,
@@ -9995,6 +10005,7 @@ export class Editor implements IEditor, IEditedWorld {
       rise,
       layer,
       group,
+      color,
     }));
     return { ok: true, value: { models, pieces } };
   }
