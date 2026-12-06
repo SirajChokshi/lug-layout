@@ -255,7 +255,7 @@ function repositoryOn(factory: IDBFactory) {
   return container.get(WORLD_REPOSITORY);
 }
 
-it("refuses a change to a world whose stored copy is gone, writing nothing, and restores the whole world under its id only while nothing is stored there", async () => {
+it("refuses a change to a world whose stored copy is gone, writing nothing and creating no database, and restores the whole world under its id only while nothing is stored there", async () => {
   const factory = new IDBFactory();
   const worlds = repositoryOn(factory);
   const west = worldShards([{ ref: "ldraw:3811", color: 2, x: 0, z: 0, yPlates: 0, rot: 0 }], []);
@@ -272,15 +272,19 @@ it("refuses a change to a world whose stored copy is gone, writing nothing, and 
 
   const change = worlds.save(id, { header: HEADER, put: west, drop: [], ...NO_NOTES });
   await expect(change).rejects.toBeInstanceOf(WorldNotStored);
+  const createdOnRefusal = (await factory.databases()).some(
+    ({ name }) => name === worldDatabaseName(id),
+  );
   const afterRefusal = await storedShardTexts(factory, id);
   await worlds.restore(id, HEADER, [...west, ...east], []);
   const restored = await worlds.read(id);
   const overwrite = worlds.restore(id, HEADER, west, []);
 
   expect({
+    createdOnRefusal,
     afterRefusal,
     restored: restored.ok ? restored.value.shards.length : restored.issues,
-  }).toEqual({ afterRefusal: [], restored: 2 });
+  }).toEqual({ createdOnRefusal: false, afterRefusal: [], restored: 2 });
   await expect(overwrite).rejects.toThrow(`world ${id} is stored already`);
   const kept = await worlds.read(id);
   expect(kept.ok ? kept.value.shards.length : kept.issues).toBe(2);
@@ -614,6 +618,25 @@ it("writes no sheet sets, and creates no database, for a listed world whose data
 
   expect({ read, database: databases.includes(worldDatabaseName(id)) }).toEqual({
     read: undefined,
+    database: false,
+  });
+});
+
+it("checks and watches a listed world whose database is gone without creating it, and the watch reports it lost", async () => {
+  const factory = new IDBFactory();
+  const worlds = repositoryOn(factory);
+  const { id } = await worlds.create(HEADER, [], []);
+  await deleteDatabase(factory, worldDatabaseName(id));
+  const lost = vi.fn<() => void>();
+
+  const check = await worlds.checkStored(id, []);
+  const stop = worlds.watchStored(id, lost);
+  await vi.waitFor(() => expect(lost).toHaveBeenCalledTimes(1));
+  stop();
+  const databases = (await factory.databases()).map((database) => database.name);
+
+  expect({ check, database: databases.includes(worldDatabaseName(id)) }).toEqual({
+    check: { listed: true, manifest: false, missingImports: [] },
     database: false,
   });
 });

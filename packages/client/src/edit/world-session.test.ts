@@ -1377,11 +1377,11 @@ describe("a world the user deleted", () => {
       await deletedDatabase(origin, worldDatabaseName(id));
       await tab.session.keepStoredWorld();
       const lostCopy = tab.session.view().unsavedEdits;
-      restore.mockRestore();
-      save.mockRestore();
       vi.spyOn(tab.repository, "create").mockRejectedValueOnce(new Error("the disk failed"));
 
       await tab.session.deleteWorld(id);
+      restore.mockRestore();
+      save.mockRestore();
       const stillOnTheDeletedWorld = tab.session.view().world?.id === id;
       const holdsThePage = tab.session.view().unsavedEdits;
       const left = await leave(tab.session, tab.repository);
@@ -1592,6 +1592,357 @@ describe("a world the user deleted", () => {
       nextListed: true,
     });
   });
+
+  it("C4: holds no unsaved edits for a world another tab deleted after this tab couldn't confirm its stored copy, so the page isn't held for it", async () => {
+    vi.stubGlobal("navigator", {});
+    const origin = new IDBFactory();
+    const deleting = await sessionOnIndexedDb({ origin });
+    deleting.session.placementsEdited(deleting.edited.place(0));
+    await vi.waitFor(() => expect(deleting.session.view().unsavedEdits).toBe(false));
+    const id = deleting.session.view().world?.id ?? "";
+    const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
+    const check = vi
+      .spyOn(holding.repository, "checkStored")
+      .mockRejectedValueOnce(new DOMException("The database couldn't be opened.", "UnknownError"));
+    await holding.session.keepStoredWorld();
+    const afterFailedCheck = holding.session.view().unsavedEdits;
+    check.mockRestore();
+    await deleting.session.newWorld("Other");
+
+    await deleting.session.deleteWorld(id);
+    holding.session.placementsEdited(holding.edited.place(1));
+    await vi.waitFor(() => expect(holding.session.view().fileError).toBe(DELETED_WORLD_TOLD));
+
+    expect({ afterFailedCheck, afterDelete: holding.session.view().unsavedEdits }).toEqual({
+      afterFailedCheck: true,
+      afterDelete: false,
+    });
+  });
+
+  it("C7 (F3): lets a tab leave by New a world whose stored copy it couldn't confirm, once another tab deletes it", async () => {
+    vi.stubGlobal("navigator", {});
+    const origin = new IDBFactory();
+    const deleting = await sessionOnIndexedDb({ origin });
+    deleting.session.placementsEdited(deleting.edited.place(0));
+    await vi.waitFor(() => expect(deleting.session.view().unsavedEdits).toBe(false));
+    const id = deleting.session.view().world?.id ?? "";
+    const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
+    const check = vi
+      .spyOn(holding.repository, "checkStored")
+      .mockRejectedValueOnce(new DOMException("The database couldn't be opened.", "UnknownError"));
+    await holding.session.keepStoredWorld();
+    const lostCopy = holding.session.view().unsavedEdits;
+    check.mockRestore();
+    await deleting.session.newWorld("Other");
+    await deleting.session.deleteWorld(id);
+
+    const left = await holding.session.newWorld("Elsewhere");
+
+    expect({ lostCopy, left, on: holding.session.view().world?.name }).toEqual({
+      lostCopy: true,
+      left: true,
+      on: "Elsewhere",
+    });
+  });
+
+  it("C5: tells the tab whose own delete removed the world's database but not its list entry that it was deleted in this tab, and a tab still holding it that it was deleted in another tab", async () => {
+    vi.stubGlobal("navigator", {});
+    const origin = new IDBFactory();
+    const deleting = await sessionOnIndexedDb({ origin, storage: listEntryRemovalFails(origin) });
+    deleting.session.placementsEdited(deleting.edited.place(0));
+    await vi.waitFor(() => expect(deleting.session.view().unsavedEdits).toBe(false));
+    const id = deleting.session.view().world?.id ?? "";
+    const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
+
+    const deleted = await deleting.session.deleteWorld(id);
+    deleting.session.placementsEdited(deleting.edited.place(1));
+    holding.session.placementsEdited(holding.edited.place(1));
+    await vi.waitFor(() => expect(deleting.session.view().world?.save).toBe("failed"));
+    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+
+    expect({
+      deleted,
+      deletingTabTold: deleting.session.view().fileError,
+      holdingTabTold: holding.session.view().fileError,
+    }).toEqual({
+      deleted: false,
+      deletingTabTold:
+        "World 1 was deleted in this tab, so this tab doesn't save it again. Open another world, or export a .brr.zip to keep what's here.",
+      holdingTabTold: DELETED_WORLD_TOLD,
+    });
+  });
+
+  it("C8 (M4): keeps the tombstone when the world's removal fails and the check of whether its own copy is still stored fails too, toward the user's delete", async () => {
+    const origin = new IDBFactory();
+    const tab = await sessionOnIndexedDb({ origin, storage: removalFails });
+    tab.session.placementsEdited(tab.edited.place(0));
+    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    const id = tab.session.view().world?.id ?? "";
+    vi.spyOn(tab.repository, "checkStored").mockRejectedValueOnce(
+      new DOMException("The database couldn't be opened.", "UnknownError"),
+    );
+
+    const deleted = await tab.session.deleteWorld(id);
+
+    expect({
+      deleted,
+      told: tab.session.view().fileError,
+      tombstoned: await tab.repository.tombstoned(id),
+    }).toEqual({
+      deleted: false,
+      told: "delete failed: UnknownError: the database couldn't be deleted",
+      tombstoned: true,
+    });
+  });
+
+  it("C8 (M26): reports the removal's error, not the take-back's, when the world's removal fails and taking its tombstone back fails too", async () => {
+    const origin = new IDBFactory();
+    const tab = await sessionOnIndexedDb({ origin, storage: removalFails });
+    tab.session.placementsEdited(tab.edited.place(0));
+    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    const id = tab.session.view().world?.id ?? "";
+    vi.spyOn(tab.repository, "untombstone").mockRejectedValueOnce(
+      new DOMException("The tombstone database couldn't be opened.", "UnknownError"),
+    );
+
+    const deleted = await tab.session.deleteWorld(id);
+
+    expect({
+      deleted,
+      told: tab.session.view().fileError,
+      stillOnIt: tab.session.view().world?.id === id,
+    }).toEqual({
+      deleted: false,
+      told: "delete failed: UnknownError: the database couldn't be deleted",
+      stillOnIt: true,
+    });
+  });
+
+  it("F5: stores again a world the browser clears when taking back its tombstone fails, says it's saved again, and a reload opens it", async () => {
+    const origin = new IDBFactory();
+    const tab = await sessionOnIndexedDb({ origin });
+    tab.session.placementsEdited(tab.edited.place(0));
+    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    const id = tab.session.view().world?.id ?? "";
+    vi.spyOn(tab.repository, "untombstone").mockRejectedValue(
+      new DOMException("The tombstone database couldn't be opened.", "UnknownError"),
+    );
+
+    await deletedDatabase(origin, worldDatabaseName(id));
+    await tab.session.keepStoredWorld();
+    const reloaded = await sessionOnIndexedDb({ origin });
+
+    expect({
+      told: tab.session.view().fileError,
+      save: tab.session.view().world?.save,
+      unsavedEdits: tab.session.view().unsavedEdits,
+      reopens: reloaded.session.view().world?.id === id,
+    }).toEqual({ told: WORLD_1_STORED_AGAIN, save: "saved", unsavedEdits: false, reopens: true });
+  });
+});
+
+describe("the watch on the open world's stored copy", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("C1: checks once, and watches once more only to have the browser refuse it, when another tab upgrades the open world's database past the version this tab opens", async () => {
+    const origin = new IDBFactory();
+    const tab = await sessionOnIndexedDb({ origin });
+    tab.session.placementsEdited(tab.edited.place(0));
+    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    const id = tab.session.view().world?.id ?? "";
+    const stored = (await origin.databases()).find((db) => db.name === worldDatabaseName(id));
+    const upgrade = origin.open.bind(origin);
+    const opens = vi.spyOn(origin, "open");
+    const checks = vi.spyOn(tab.repository, "checkStored");
+    const watches = vi.spyOn(tab.repository, "watchStored");
+
+    await new Promise<void>((resolve, reject) => {
+      const request = upgrade(worldDatabaseName(id), (stored?.version ?? 0) + 1);
+      request.addEventListener("success", () => {
+        request.result.close();
+        resolve();
+      });
+      request.addEventListener("error", () => reject(request.error));
+    });
+    await vi.waitFor(() =>
+      expect(tab.session.view().fileError).toContain(
+        "This browser can't say whether World 1 is still saved here",
+      ),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    expect({
+      opens: opens.mock.calls.length,
+      checks: checks.mock.calls.length,
+      watches: watches.mock.calls.length,
+    }).toEqual({ opens: 5, checks: 1, watches: 1 });
+  });
+
+  it("C1: stores a world again on its own at most three times when each copy it stores is gone at once, until the next check it's asked for", async () => {
+    const origin = new IDBFactory();
+    const restores = vi.fn<(id: string) => void>();
+    const tab = await sessionOnIndexedDb({ origin, storage: copiesDontStay(origin, restores) });
+    tab.session.placementsEdited(tab.edited.place(0));
+    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    const id = tab.session.view().world?.id ?? "";
+
+    await deletedDatabase(origin, worldDatabaseName(id));
+    await vi.waitFor(() => expect(restores).toHaveBeenCalledTimes(3));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const onItsOwn = restores.mock.calls.length;
+    await tab.session.keepStoredWorld();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    expect({ onItsOwn, afterTheCheck: restores.mock.calls.length }).toEqual({
+      onItsOwn: 3,
+      afterTheCheck: 7,
+    });
+  });
+
+  it("C1: stores a world the browser cleared again with no check from the user, when the first check fails while the clear is still under way", async () => {
+    const origin = new IDBFactory();
+    const tab = await sessionOnIndexedDb({ origin });
+    tab.session.placementsEdited(tab.edited.place(0));
+    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    const id = tab.session.view().world?.id ?? "";
+    vi.spyOn(tab.repository, "checkStored").mockRejectedValueOnce(
+      new DOMException("The connection was closed.", "AbortError"),
+    );
+
+    await deletedDatabase(origin, worldDatabaseName(id));
+    await vi.waitFor(() => expect(tab.session.view().fileError).toBe(WORLD_1_STORED_AGAIN));
+    const reloaded = await sessionOnIndexedDb({ origin });
+
+    expect({
+      save: tab.session.view().world?.save,
+      reopens: reloaded.session.view().world?.id === id,
+    }).toEqual({ save: "saved", reopens: true });
+  });
+
+  it.each(["writing its tombstone", "removing its database"] as const)(
+    "C2: keeps watching a world whose delete failed at %s, so the browser clearing it later stores it again with no check from the user, and a reload opens it",
+    async (failing) => {
+      const origin = new IDBFactory();
+      const tab = await sessionOnIndexedDb(
+        failing === "removing its database" ? { origin, storage: removalFails } : { origin },
+      );
+      tab.session.placementsEdited(tab.edited.place(0));
+      await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+      const id = tab.session.view().world?.id ?? "";
+      if (failing === "writing its tombstone") {
+        vi.spyOn(tab.repository, "tombstone").mockRejectedValueOnce(
+          new DOMException("The quota has been exceeded.", "QuotaExceededError"),
+        );
+      }
+
+      const deleted = await tab.session.deleteWorld(id);
+      await deletedDatabase(origin, worldDatabaseName(id));
+      await vi.waitFor(() => expect(tab.session.view().fileError).toBe(WORLD_1_STORED_AGAIN));
+      const reloaded = await sessionOnIndexedDb({ origin });
+
+      expect({ deleted, reopens: reloaded.session.view().world?.id === id }).toEqual({
+        deleted: false,
+        reopens: true,
+      });
+    },
+  );
+
+  it("C8 (M18): watches the world it reopens once the other tab lets it go, so the browser clearing it then stores it again with no check from the user", async () => {
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const origin = new IDBFactory();
+    const holder = await sessionOnIndexedDb({ origin });
+    holder.session.placementsEdited(holder.edited.place(0));
+    await vi.waitFor(() => expect(holder.session.view().unsavedEdits).toBe(false));
+    const id = holder.session.view().world?.id ?? "";
+    const reader = await sessionOnIndexedDb({ origin });
+    const readOnlyBefore = reader.session.view().readOnly;
+
+    await holder.session.newWorld("Other");
+    await vi.waitFor(() => expect(reader.session.view().readOnly).toBe(false));
+    await deletedDatabase(origin, worldDatabaseName(id));
+    await vi.waitFor(() => expect(reader.session.view().fileError).toBe(WORLD_1_STORED_AGAIN));
+    const { manifest } = await reader.repository.checkStored(id, []);
+
+    expect({ readOnlyBefore, manifest }).toEqual({ readOnlyBefore: true, manifest: true });
+  });
+
+  it("C8 (M13): stops watching a world it learns was deleted, so it doesn't check it again when the world's database then goes", async () => {
+    const origin = new IDBFactory();
+    const tab = await sessionOnIndexedDb({ origin });
+    tab.session.placementsEdited(tab.edited.place(0));
+    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    const id = tab.session.view().world?.id ?? "";
+    await tab.repository.tombstone(id);
+    await removedListEntry(origin, id);
+    await tab.session.keepStoredWorld();
+    const told = tab.session.view().fileError;
+    const checks = vi.spyOn(tab.repository, "checkStored");
+
+    await deletedDatabase(origin, worldDatabaseName(id));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    expect({ told, checksAfterTheDatabaseWent: checks.mock.calls.length }).toEqual({
+      told: DELETED_WORLD_TOLD,
+      checksAfterTheDatabaseWent: 0,
+    });
+  });
+
+  it("C6: leaves no database of a deleted world behind, once a tab that watched it hears the delete from another tab without Web Locks and checks it again", async () => {
+    vi.stubGlobal("navigator", {});
+    const origin = new IDBFactory();
+    const holding = await sessionOnIndexedDb({ origin });
+    holding.session.placementsEdited(holding.edited.place(0));
+    await vi.waitFor(() => expect(holding.session.view().unsavedEdits).toBe(false));
+    const id = holding.session.view().world?.id ?? "";
+    const deleting = await sessionOnIndexedDb({ origin });
+    await deleting.session.newWorld("Other");
+
+    const deleted = await deleting.session.deleteWorld(id);
+    await vi.waitFor(() => expect(holding.session.view().fileError).toBe(DELETED_WORLD_TOLD));
+    await holding.session.keepStoredWorld();
+    const databases = (await origin.databases()).map((db) => db.name);
+
+    expect({ deleted, left: databases.includes(worldDatabaseName(id)) }).toEqual({
+      deleted: true,
+      left: false,
+    });
+  });
+
+  it("C3: doesn't remove a world another tab holds when this tab opens it from a list that still names it while its list entry is gone", async () => {
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const origin = new IDBFactory();
+    const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
+    holding.session.placementsEdited(holding.edited.place(0));
+    await vi.waitFor(() => expect(holding.session.view().unsavedEdits).toBe(false));
+    const id = holding.session.view().world?.id ?? "";
+    const opening = await sessionOnIndexedDb({ origin });
+    await opening.session.newWorld("Mine");
+    const named = opening.session.view().worlds.some((world) => world.id === id);
+    await removedListEntry(origin, id);
+
+    const opened = await opening.session.openWorld(id);
+    const { manifest } = await holding.repository.checkStored(id, []);
+    await holding.session.keepStoredWorld();
+    const listedAgain = (await holding.repository.list()).some((world) => world.id === id);
+
+    expect({
+      named,
+      opened,
+      told: opening.session.view().fileError,
+      manifest,
+      holdingTabTold: holding.session.view().fileError,
+      listedAgain,
+    }).toEqual({
+      named: true,
+      opened: false,
+      told: "open failed: this world is open in another tab",
+      manifest: true,
+      holdingTabTold: WORLD_1_STORED_AGAIN,
+      listedAgain: true,
+    });
+  });
 });
 
 const WORLD_1_STORED_AGAIN =
@@ -1611,6 +1962,23 @@ async function clearSiteData(origin: IDBFactory): Promise<void> {
   for (const { name } of await origin.databases()) {
     if (name !== undefined && name !== "brr-assets") await deletedDatabase(origin, name);
   }
+}
+
+function removedListEntry(origin: IDBFactory, id: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const request = origin.open("brr-worlds");
+    request.addEventListener("success", () => {
+      const db = request.result;
+      const transaction = db.transaction("worlds", "readwrite");
+      transaction.objectStore("worlds").delete(id);
+      transaction.addEventListener("complete", () => {
+        db.close();
+        resolve();
+      });
+      transaction.addEventListener("error", () => reject(transaction.error));
+    });
+    request.addEventListener("error", () => reject(request.error));
+  });
 }
 
 function deletedDatabase(origin: IDBFactory, name: string): Promise<void> {
@@ -2480,6 +2848,24 @@ function listEntryRemovalFails(origin: IDBFactory): (stored: IWorldRepository) =
           ? async (id: string) => {
               await deletedDatabase(origin, worldDatabaseName(id));
               throw new Error("UnknownError: the world list couldn't be written");
+            }
+          : Reflect.get(target, key, receiver),
+    });
+}
+
+function copiesDontStay(
+  origin: IDBFactory,
+  restored: (id: string) => void,
+): (stored: IWorldRepository) => IWorldRepository {
+  return (stored) =>
+    new Proxy(stored, {
+      get: (target, key, receiver) =>
+        key === "restore"
+          ? async (...args: Parameters<IWorldRepository["restore"]>) => {
+              const summary = await target.restore(...args);
+              restored(args[0]);
+              await deletedDatabase(origin, worldDatabaseName(args[0]));
+              return summary;
             }
           : Reflect.get(target, key, receiver),
     });
