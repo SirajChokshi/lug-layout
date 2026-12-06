@@ -37,6 +37,7 @@ import {
 } from "@brr/domain";
 import {
   HALF_TURN_16,
+  STUD_LDU,
   ZETA16_ORDER,
   composePose16,
   normalizeHeading16,
@@ -56,13 +57,19 @@ export interface SmartFit {
   readonly outline: Float64Array;
   readonly centreX: number;
   readonly centreZ: number;
+  readonly onOneTable: boolean;
 }
 
 export interface SmartParts {
   crossingsNear(placement: number): ReadonlyArray<SmartFit>;
   turnoutsNear(placement: number): ReadonlyArray<SmartFit>;
   pieceUnder(near: number, x: number, z: number): number | null;
+  onLaidTrack(x: number, z: number): boolean;
+  curved(placement: number): boolean;
+  offCrossoverSpacing(a: number, b: number): boolean;
 }
+
+export type NoFit = "no-exact" | "curved" | "spacing" | "along";
 
 type StepKind = "leave" | "cross" | "merge";
 
@@ -109,7 +116,7 @@ export interface SmartRoute {
   readonly closure: ClosureState;
   readonly withheld: JoinWithheld | null;
   readonly replaces: Replacements;
-  readonly noFit: boolean;
+  readonly noFit: NoFit | null;
   readonly goal: Pose16 | null;
 }
 
@@ -193,6 +200,22 @@ function flipped(pose: Pose16): Pose16 {
 function angleBetween(a: number, b: number): number {
   const d = a - b;
   return Math.abs(Math.atan2(Math.sin(d), Math.cos(d)));
+}
+
+interface ScoredFit {
+  readonly fit: SmartFit;
+  readonly distance: number;
+  readonly cost: number;
+}
+
+function tableRanks(scored: ReadonlyArray<ScoredFit>): (entry: ScoredFit) => number {
+  let bestStraddling: ScoredFit | null = null;
+  for (const entry of scored) {
+    if (entry.fit.onOneTable) continue;
+    if (bestStraddling === null || entry.cost < bestStraddling.cost) bestStraddling = entry;
+  }
+  const reach = bestStraddling?.distance ?? Number.POSITIVE_INFINITY;
+  return ({ fit, distance }) => (fit.onOneTable && distance <= reach ? 0 : 1);
 }
 
 function throughOf(
@@ -287,6 +310,8 @@ export class SmartRun {
   private readonly headingWeightLdu: number;
   private solvedIn: DragField | null = null;
   private lastRoute: SmartRoute | null = null;
+  private strayCheckedLdu = 0;
+  private strayed = false;
 
   constructor(
     private readonly router: StrokeRouter,
@@ -321,6 +346,9 @@ export class SmartRun {
   ): SmartRoute | null {
     const first = this.liftedAt(field, followed.blocker, NO_REPLACED);
     if (first === null) return null;
+    if (!this.strays(stroke)) {
+      return this.refused(start.pose, followed.blocker, field.clearance.count, "along");
+    }
     if (field !== this.solvedIn) {
       this.leads.clear();
       this.wholes.clear();
@@ -343,6 +371,7 @@ export class SmartRun {
       let blocked: number | null = first;
       const leaving = fixed ? null : this.pressedOn(first, stroke);
       let kind: StepKind | null = leaving === null ? null : "leave";
+      let branched = false;
       for (let parts = 0; blocked !== null && parts < MAX_SMART_PARTS; parts++) {
         const endsOn = goal === null ? this.endsOn(blocked, stroke, replaces) : null;
         kind ??= endsOn === null ? "cross" : "merge";
@@ -354,19 +383,11 @@ export class SmartRun {
           { stroke, field, signature },
         );
         if (!crossed) {
-          return {
-            start: runStart,
-            moves: [...moves, ...segment.moves],
-            blockedMove: segment.blocked,
-            blocker: this.mapped(segment.blocker, base),
-            closure: null,
-            withheld: null,
-            replaces: replacementsOf(replaced, replacedAt),
-            noFit: true,
-            goal: null,
-          };
+          const noFit = this.noFitAt(kind, through, branched ? leaving : null);
+          return this.refused(runStart, segment.blocker, base, noFit);
         }
         if (!fixed) runStart = crossed.start;
+        if (kind === "leave") branched = true;
         moves.push(...crossed.lead, crossed.move);
         for (const placement of crossed.fit.replaces) {
           replaces.add(placement);
@@ -382,7 +403,7 @@ export class SmartRun {
             closure: "exact",
             withheld: null,
             replaces: replacementsOf(replaced, replacedAt),
-            noFit: false,
+            noFit: null,
             goal: crossed.exit,
           };
         }
@@ -398,6 +419,9 @@ export class SmartRun {
             ? this.liftedAt(field, segment.blocker, replaces)
             : null;
       }
+      if (goal === null && segment.blocked !== null && this.aimedPast(branched, goal, stroke)) {
+        return this.refused(runStart, segment.blocker, base, null);
+      }
       return this.finish(
         { start: runStart, moves, replaces: replacementsOf(replaced, replacedAt), anchor, owner },
         segment,
@@ -409,6 +433,52 @@ export class SmartRun {
     } finally {
       clearance.truncate(base);
     }
+  }
+
+  private strays(stroke: StrokePath): boolean {
+    if (!this.strayed) this.strayed = this.leftTrack(stroke);
+    return this.strayed;
+  }
+
+  private leftTrack(stroke: StrokePath): boolean {
+    for (let arc = this.strayCheckedLdu; arc < stroke.length; arc += STUD_LDU) {
+      stroke.pointAt(arc, this.at);
+      if (!this.parts.onLaidTrack(this.at[0] ?? 0, this.at[1] ?? 0)) return true;
+      this.strayCheckedLdu = arc + STUD_LDU;
+    }
+    stroke.pointAt(stroke.length, this.at);
+    return !this.parts.onLaidTrack(this.at[0] ?? 0, this.at[1] ?? 0);
+  }
+
+  private aimedPast(branched: boolean, goal: StrokeGoal | null, stroke: StrokePath): boolean {
+    if (!branched) return false;
+    if (goal !== null) return true;
+    stroke.pointAt(stroke.length, this.at);
+    return this.parts.onLaidTrack(this.at[0] ?? 0, this.at[1] ?? 0);
+  }
+
+  private noFitAt(kind: StepKind, through: number, left: number | null): NoFit {
+    const fits =
+      kind === "cross" ? this.parts.crossingsNear(through) : this.parts.turnoutsNear(through);
+    if (fits.length === 0 && this.parts.curved(through)) return "curved";
+    if (kind === "merge" && left !== null && this.parts.offCrossoverSpacing(left, through)) {
+      return "spacing";
+    }
+    return "no-exact";
+  }
+
+  private refused(start: Pose16, blocker: number, base: number, noFit: NoFit | null): SmartRoute {
+    return {
+      start,
+      moves: NO_MOVES,
+      blockedMove: null,
+      blocker: this.mapped(blocker, base),
+      closure: "blocked",
+      withheld: null,
+      replaces: NO_REPLACEMENTS,
+      noFit,
+      goal: null,
+    };
   }
 
   private pressedOn(first: number, stroke: StrokePath): number | null {
@@ -452,7 +522,7 @@ export class SmartRun {
       closure,
       withheld,
       replaces: laid.length === 0 ? NO_REPLACEMENTS : replaces,
-      noFit: false,
+      noFit: null,
       goal: null,
     });
     if (!goal)
@@ -622,16 +692,18 @@ export class SmartRun {
       near = crossing ? this.parts.crossingsNear(blocked) : this.parts.turnoutsNear(blocked);
       this.fitsNear.set(nearKey, near);
     }
-    const scored = near.map((fit) => {
+    const scored = near.map((fit): ScoredFit => {
       this.project(stroke, fit.centreX, fit.centreZ, window);
       const tangent = this.projection[PROJECTED_TANGENT] ?? Number.NaN;
       const distance = this.projection[PROJECTED_DISTANCE] ?? Number.POSITIVE_INFINITY;
       const local = fit.piece.connectors[fit.carries[1]];
       const outward = (fit.placement.heading + (local?.heading ?? 0)) * HEADING_RADIANS;
-      return { fit, cost: distance + this.headingWeightLdu * headingError(kind, outward, tangent) };
+      const cost = distance + this.headingWeightLdu * headingError(kind, outward, tangent);
+      return { fit, distance, cost };
     });
+    const tableRank = tableRanks(scored);
     return scored
-      .toSorted((a, b) => a.cost - b.cost)
+      .toSorted((a, b) => tableRank(a) - tableRank(b) || a.cost - b.cost)
       .slice(0, FITS_TRIED)
       .map(({ fit }) => fit);
   }

@@ -18,18 +18,21 @@ import {
   type RebaseEvent,
 } from "@brr/render";
 import type { Decoded, Issue } from "@brr/schema/decode";
-import type { PlanArchive } from "@brr/schema/plan";
+import { planManifest, type PlanArchive } from "@brr/schema/plan";
 import {
   BASE_LAYER,
   BASE_LAYER_ID,
   DEFAULT_WORLD_DOCUMENT,
   WORLD_NAME_MAX_LENGTH,
+  importRef,
   noteShardEntry,
   noteShards,
   shardEntry,
   shardName,
   worldManifest,
   worldShards,
+  worldShardsV1,
+  type ImportedFile,
   type LayerRecordV2,
   type NoteShardV2,
   type PlacementRecordV2,
@@ -40,23 +43,39 @@ import {
   type WorldShardV2,
 } from "@brr/schema/world";
 import {
-  contentSha256,
+  ASSET_CACHE,
   IMPORT_DATABASE,
   INDEXED_DB,
   PERSISTENT_STORAGE,
+  WORLD_INDEX_DATABASE,
   WORLD_REPOSITORY,
+  WORLD_SAVES,
+  contentSha256,
+  worldDatabaseName,
+  type IAssetCache,
   type IWorldRepository,
+  type IWorldSaves,
   type LibraryImport,
+  type PersistentStorage,
   type StoredImport,
   type StoredWorld,
+  type StoredWorldCheck,
   type WorldChange,
 } from "@brr/storage";
-import { IDBFactory } from "fake-indexeddb";
+import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
 import { Container } from "inversify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { eventDraft } from "../event/event-details.ts";
-import { EDITOR, EDITOR_CAMERA, EVENT_DETAILS, LAYER_SERVICE, WORLD_SESSION } from "../tokens.ts";
+import { NO_PLANS } from "../plan/plan-document.ts";
+import {
+  EDITOR,
+  EDITOR_CAMERA,
+  EVENT_DETAILS,
+  LAYER_SERVICE,
+  SHEET_SETS,
+  WORLD_SESSION,
+} from "../tokens.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
 import type { BomInput } from "../bom/bom-service.ts";
 import type { FrameSource } from "./frame-variant.ts";
@@ -75,6 +94,7 @@ import type {
 import { silentPeers } from "../catalog/silent-peers.test-support.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { MemoryKits } from "./memory-kits.test-support.ts";
+import { OriginLocks } from "./origin-locks.test-support.ts";
 
 const BASEPLATE = "ldraw:3811";
 const BASEPLATE_LDU = 640;
@@ -99,6 +119,7 @@ class StubSceneBackend implements ISceneBackend {
   setPlanOverlays(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -108,6 +129,7 @@ class StubSceneBackend implements ISceneBackend {
   setNoteShapes(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
+  rayThroughNdc(): void {}
   setView(): void {}
   resize(): void {}
   renderFrame(): void {}
@@ -134,6 +156,7 @@ class BaseplateWorld implements IEditedWorld {
   private history = new EditHistory(this.world);
   private placed: PlacementRef[] = [];
   groups = GroupTable.empty;
+  allowThirdParty = false;
   readonly heldKits: Array<{ name: string; shards: ReadonlyArray<WorldShardV2> }> = [];
 
   get placements(): number {
@@ -174,7 +197,7 @@ class BaseplateWorld implements IEditedWorld {
 
   contents(): WorldContents {
     return {
-      allowThirdParty: false,
+      allowThirdParty: this.allowThirdParty,
       world: this.world,
       refs: [BASEPLATE],
       track: [],
@@ -196,6 +219,10 @@ class BaseplateWorld implements IEditedWorld {
   validate({ shards }: StoredContents): ReadonlyArray<Issue> {
     const handles = addShards(new World(), shards, baseplateTarget);
     return handles.ok ? [] : handles.issues;
+  }
+
+  openedWithOlderNumbers(): boolean {
+    return false;
   }
 
   async load({ shards, groups }: StoredContents): Promise<ReadonlyArray<Issue>> {
@@ -249,6 +276,10 @@ class BaseplateWorld implements IEditedWorld {
     throw new Error("this test counts no parts");
   }
 
+  bomRevision(): number {
+    return 0;
+  }
+
   planSheetShapes(): PlanSheetShapes {
     throw new Error("this test draws no plan sheet");
   }
@@ -264,9 +295,13 @@ interface MemoryWorld {
   readonly notes: Map<string, NoteShardV2>;
 }
 
+const UNWATCHED = (): void => undefined;
+
 class FailingSaveRepository extends MemoryKits implements IWorldRepository {
   failSaves = false;
+  storageFullSaves = 0;
   private readonly worlds = new Map<string, MemoryWorld>();
+  private readonly deleted = new Set<string>();
   private readonly imports = new Map<string, LibraryImport>();
   private nextId = 1;
 
@@ -305,6 +340,19 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     return [...this.worlds].map(([id, world]) => this.entry(id, world));
   }
 
+  async checkStored(id: string, imports: Iterable<string>): Promise<StoredWorldCheck> {
+    const stored = this.worlds.has(id);
+    return {
+      listed: stored,
+      manifest: stored,
+      missingImports: [...imports].filter((sha256) => !this.imports.has(sha256)),
+    };
+  }
+
+  watchStored(): () => void {
+    return UNWATCHED;
+  }
+
   async create(
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
@@ -322,6 +370,7 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     notes: ReadonlyArray<NoteShardV2>,
   ): Promise<WorldIndexEntry> {
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
+    this.deleted.delete(id);
     return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
   }
 
@@ -335,7 +384,11 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
   }
 
   async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
-    if (this.failSaves) throw new DOMException("", "QuotaExceededError");
+    if (this.failSaves) throw new Error("the disk failed");
+    if (this.storageFullSaves > 0) {
+      this.storageFullSaves--;
+      throw new DOMException("", "QuotaExceededError");
+    }
     const world = this.worlds.get(id) ?? {
       header: change.header,
       shards: new Map(),
@@ -354,8 +407,20 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     this.worlds.delete(id);
   }
 
-  async putImportedFile(file: LibraryImport): Promise<void> {
-    this.imports.set(file.sha256, file);
+  async tombstone(id: string): Promise<void> {
+    this.deleted.add(id);
+  }
+
+  async tombstoned(id: string): Promise<boolean> {
+    return this.deleted.has(id);
+  }
+
+  async untombstone(id: string): Promise<void> {
+    this.deleted.delete(id);
+  }
+
+  async putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void> {
+    for (const file of files) this.imports.set(file.sha256, file);
   }
 
   async importedFile(sha256: string): Promise<StoredImport | undefined> {
@@ -400,7 +465,7 @@ class ViewRecordingRepository extends FailingSaveRepository {
   }
 }
 
-async function sessionWithFailingSaves() {
+async function sessionWithFailingSaves(failure: "plain" | "storage full" = "plain") {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
   container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
@@ -414,14 +479,105 @@ async function sessionWithFailingSaves() {
 
   session.placementsEdited(edited.place(0));
   await vi.waitFor(() => expect(repository.storedPlacements()).toBe(1));
-  repository.failSaves = true;
+  if (failure === "plain") repository.failSaves = true;
+  else repository.storageFullSaves = Number.POSITIVE_INFINITY;
   session.placementsEdited(edited.place(1));
   await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
   return { session, edited, repository };
 }
 
+class CountingAssetCache implements IAssetCache {
+  cleared = 0;
+
+  async get(): Promise<undefined> {
+    return undefined;
+  }
+
+  async put(): Promise<void> {}
+
+  async clear(): Promise<void> {
+    this.cleared++;
+  }
+}
+
+class UnclearableAssetCache extends CountingAssetCache {
+  override async clear(): Promise<void> {
+    await super.clear();
+    throw new Error("the asset cache couldn't be cleared");
+  }
+}
+
+async function sessionWithFullStorage(
+  refusals: number,
+  assets: CountingAssetCache = new CountingAssetCache(),
+) {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+  container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
+  container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
+  const repository = new FailingSaveRepository();
+  container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+  container.rebind(ASSET_CACHE).toConstantValue(assets);
+  const session = container.get(WORLD_SESSION);
+  const edited = new BaseplateWorld();
+  await session.start(edited, "test");
+  repository.storageFullSaves = refusals;
+  session.placementsEdited(edited.place(0));
+  await vi.waitFor(() => expect(repository.storageFullSaves).toBe(0));
+  await vi.waitFor(() => expect(session.view().world?.save).not.toBe("saving"));
+  return { session, repository, assets };
+}
+
+describe("a save the browser refuses because the site's storage is full", () => {
+  it("frees the cached part files, which download again, and saves the world on a second try", async () => {
+    const { session, repository, assets } = await sessionWithFullStorage(1);
+
+    expect({
+      save: session.view().world?.save,
+      stored: repository.storedPlacements(),
+      cleared: assets.cleared,
+      fileError: session.view().fileError,
+    }).toEqual({ save: "saved", stored: 1, cleared: 1, fileError: null });
+  });
+
+  it("tries only once more, and keeps the edits unsaved when the storage is still full", async () => {
+    const { session, repository, assets } = await sessionWithFullStorage(2);
+
+    expect({
+      save: session.view().world?.save,
+      stored: repository.storedPlacements(),
+      cleared: assets.cleared,
+      unsaved: session.view().unsavedEdits,
+    }).toEqual({ save: "failed", stored: 0, cleared: 1, unsaved: true });
+  });
+
+  it("still tries once more when clearing the cached part files fails, and reports the full storage rather than the failed clear", async () => {
+    const { session, repository, assets } = await sessionWithFullStorage(
+      2,
+      new UnclearableAssetCache(),
+    );
+
+    expect({
+      refusalsLeft: repository.storageFullSaves,
+      save: session.view().world?.save,
+      stored: repository.storedPlacements(),
+      cleared: assets.cleared,
+      unsaved: session.view().unsavedEdits,
+      fileError: session.view().fileError,
+    }).toEqual({
+      refusalsLeft: 0,
+      save: "failed",
+      stored: 0,
+      cleared: 1,
+      unsaved: true,
+      fileError:
+        "saving failed: this browser's storage for the site is full. The edits stay in this tab and are saved with the next change.",
+    });
+  });
+});
+
 it("says in plain words when a save fails because the browser's storage for the site is full, which arrives with no message of its own", async () => {
-  const { session } = await sessionWithFailingSaves();
+  const { session } = await sessionWithFailingSaves("storage full");
 
   expect(session.view().fileError).toBe(
     "saving failed: this browser's storage for the site is full. The edits stay in this tab and are saved with the next change.",
@@ -442,8 +598,34 @@ describe("unsaved edits after a failed save", () => {
     expect(edited.placements).toBe(2);
     expect(view.unsavedEdits).toBe(true);
     expect(view.fileError).toContain(
-      "has unsaved edits (saving failed: this browser's storage for the site is full)",
+      "has edits that weren't saved (the disk failed). Retry the save, export the world, or discard the unsaved edits to go back to its last save.",
     );
+  });
+
+  it("discards the edits since the last save on request, then opens another world though saving still fails", async () => {
+    const { session, edited, repository } = await sessionWithFailingSaves();
+    const other = repository.seed({
+      name: "Other",
+      bundleVersion: "test",
+      view: { targetX: 0, targetY: 0, targetZ: 0, distance: 2600, yaw: 0, pitch: 0.75 },
+      disclaimer: "disclaimer",
+      ...DEFAULT_WORLD_DOCUMENT,
+    });
+
+    expect(await session.discardUnsavedEdits()).toBe(true);
+    const discarded = session.view();
+    const kept = edited.placements;
+    const opened = await session.openWorld(other.id);
+
+    expect({
+      kept,
+      world: discarded.world?.name,
+      save: discarded.world?.save,
+      unsaved: discarded.unsavedEdits,
+      error: discarded.fileError,
+    }).toEqual({ kept: 1, world: "World 1", save: "saved", unsaved: false, error: null });
+    expect({ opened, world: session.view().world?.name }).toEqual({ opened: true, world: "Other" });
+    expect(repository.failSaves).toBe(true);
   });
 
   it("refuses Open of another world, then saves everything on Retry and lets the switch through", async () => {
@@ -468,7 +650,1810 @@ describe("unsaved edits after a failed save", () => {
     expect(await session.openWorld(other.id)).toBe(true);
     expect(session.view().world?.name).toBe("Other");
   });
+
+  it("refuses to discard when the browser cleared the saved copy and storing it again failed, and keeps the tab's world", async () => {
+    const origin = new IDBFactory();
+    const disk = { full: false };
+    const { session, edited } = await sessionOnIndexedDb({
+      origin,
+      storage: (stored) => worldWritesOnFullDisk(stored, disk, ["save", "restore"]),
+    });
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("saved"));
+    disk.full = true;
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    await clearSiteData(origin);
+    await session.keepStoredWorld();
+
+    const leftForNew = await session.newWorld("Other");
+    const refusal = session.view().fileError;
+    const discarded = await session.discardUnsavedEdits();
+    const view = session.view();
+
+    expect({
+      leftForNew,
+      refusal,
+      discarded,
+      world: view.world?.name,
+      kept: edited.placements,
+      unsaved: view.unsavedEdits,
+      error: view.fileError,
+    }).toEqual({
+      leftForNew: false,
+      refusal: `Can't start a new world yet: "World 1" has edits that weren't saved (this browser's storage for the site is full). Retry the save or export the world.`,
+      discarded: false,
+      world: "World 1",
+      kept: 2,
+      unsaved: true,
+      error:
+        "discarding the unsaved edits failed: this browser cleared the world's saved copy, so there's no last save to go back to. Export a .brr.zip to keep it",
+    });
+  });
+
+  it("refuses to discard when a save found the copy cleared and couldn't store it again", async () => {
+    const origin = new IDBFactory();
+    const disk = { full: false };
+    const { session, edited } = await sessionOnIndexedDb({
+      origin,
+      storage: (stored) => watchingNothing(worldWritesOnFullDisk(stored, disk, ["restore"])),
+    });
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() =>
+      expect(session.view().world).toMatchObject({ save: "saved", placements: 1 }),
+    );
+    await clearSiteData(origin);
+    disk.full = true;
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+
+    const discarded = await session.discardUnsavedEdits();
+    const error = session.view().fileError;
+    const leftForNew = await session.newWorld("Other");
+    const view = session.view();
+
+    expect({
+      discarded,
+      error,
+      leftForNew,
+      refusal: view.fileError,
+      world: view.world?.name,
+      kept: edited.placements,
+      unsaved: view.unsavedEdits,
+    }).toEqual({
+      discarded: false,
+      error:
+        "discarding the unsaved edits failed: this browser cleared the world's saved copy, so there's no last save to go back to. Export a .brr.zip to keep it",
+      leftForNew: false,
+      refusal: `Can't start a new world yet: "World 1" has edits that weren't saved (this browser's storage for the site is full). Retry the save or export the world.`,
+      world: "World 1",
+      kept: 2,
+      unsaved: true,
+    });
+  });
+
+  it("refuses to discard, saying the world was deleted, when another tab deleted the open world, and keeps the tab's world and edits without storing the world again", async () => {
+    vi.stubGlobal("navigator", {});
+    const origin = new IDBFactory();
+    const deleting = await sessionOnIndexedDb({ origin });
+    deleting.session.placementsEdited(deleting.edited.place(0));
+    await vi.waitFor(() => expect(deleting.session.view().unsavedEdits).toBe(false));
+    const id = deleting.session.view().world?.id ?? "";
+    const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
+    await deleting.session.deleteWorld(id);
+    holding.session.placementsEdited(holding.edited.place(1));
+    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+    const placementsBefore = holding.edited.placements;
+
+    const discarded = await holding.session.discardUnsavedEdits();
+    const view = holding.session.view();
+    const reloaded = await sessionOnIndexedDb({ origin });
+    const listed = (await reloaded.repository.list()).map((world) => world.id);
+
+    expect({
+      discarded,
+      error: view.fileError,
+      world: view.world?.id,
+      kept: holding.edited.placements,
+      listed: listed.includes(id),
+    }).toEqual({
+      discarded: false,
+      error: DELETED_WORLD_TOLD,
+      world: id,
+      kept: placementsBefore,
+      listed: false,
+    });
+  });
+
+  it("refuses to discard, saying this tab deleted the world, when the tab's own delete left it on that world because the next world failed to open, and keeps its edits without storing the world again", async () => {
+    const origin = new IDBFactory();
+    const { session, repository, edited } = await sessionOnIndexedDb({ origin });
+    const id = session.view().world?.id ?? "";
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    vi.spyOn(repository, "save").mockRejectedValue(new Error("the disk is full"));
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    vi.spyOn(repository, "create").mockRejectedValueOnce(new Error("the disk failed"));
+    await session.deleteWorld(id);
+    const placementsBefore = edited.placements;
+
+    const discarded = await session.discardUnsavedEdits();
+    const view = session.view();
+    const reloaded = await sessionOnIndexedDb({ origin });
+    const listed = (await reloaded.repository.list()).map((world) => world.id);
+
+    expect({
+      discarded,
+      error: view.fileError,
+      world: view.world?.id,
+      kept: edited.placements,
+      listed: listed.includes(id),
+    }).toEqual({
+      discarded: false,
+      error:
+        "World 1 was deleted in this tab, so this tab doesn't save it again. Open another world, or export a .brr.zip to keep what's here.",
+      world: id,
+      kept: placementsBefore,
+      listed: false,
+    });
+  });
+
+  it("aren't saved back into their world by Retry once it was deleted and the next world failed to open, so it stays deleted and isn't reported saved or announced to other tabs", async () => {
+    const origin = new IDBFactory();
+    const { session, repository, container, edited } = await sessionOnIndexedDb({ origin });
+    const id = session.view().world?.id ?? "";
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const save = vi.spyOn(repository, "save").mockRejectedValue(new Error("the disk is full"));
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    vi.spyOn(repository, "create").mockRejectedValueOnce(new Error("the disk failed"));
+
+    const deleted = await session.deleteWorld(id);
+    save.mockRestore();
+    const told = vi.spyOn(container.get(WORLD_SAVES), "announce");
+    await session.retrySave();
+    const afterRetry = session.view().world?.save;
+    const reloaded = await sessionOnIndexedDb({ origin });
+
+    expect({
+      deleted,
+      afterRetry,
+      toldOtherTabs: told.mock.calls.map(([world]) => world),
+      listed: (await reloaded.repository.list()).some((world) => world.id === id),
+    }).toEqual({ deleted: false, afterRetry: "failed", toldOtherTabs: [], listed: false });
+  });
 });
+
+function worldWritesOnFullDisk(
+  stored: IWorldRepository,
+  disk: { readonly full: boolean },
+  writes: ReadonlyArray<"save" | "restore">,
+): IWorldRepository {
+  const failing = new Set<PropertyKey>(writes);
+  return new Proxy(stored, {
+    get: (target, key, receiver) => {
+      const value: unknown = Reflect.get(target, key, receiver);
+      if (typeof value !== "function") return value;
+      return (...args: unknown[]): unknown => {
+        if (failing.has(key) && disk.full) {
+          throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+        }
+        return Reflect.apply(value, target, args);
+      };
+    },
+  });
+}
+
+class HeldSheetSetRepository extends FailingSaveRepository {
+  failSheetSets = false;
+  private readonly held: Array<() => void> = [];
+
+  override putSheetSets(id: string, sets: unknown): Promise<void> {
+    return new Promise((resolve, reject) => {
+      this.held.push(() => {
+        if (this.failSheetSets)
+          reject(new DOMException("The quota has been exceeded.", "QuotaExceededError"));
+        else void super.putSheetSets(id, sets).then(resolve);
+      });
+    });
+  }
+
+  heldWrites(): number {
+    return this.held.length;
+  }
+
+  settle(): void {
+    for (const write of this.held.splice(0)) write();
+  }
+}
+
+class RecordingWorldSaves implements IWorldSaves {
+  readonly announced: string[] = [];
+
+  announce(id: string): void {
+    this.announced.push(id);
+  }
+
+  listen(): () => void {
+    return () => undefined;
+  }
+}
+
+async function sessionWithHeldSheetSets() {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+  container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
+  container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
+  const repository = new HeldSheetSetRepository();
+  container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+  const saves = new RecordingWorldSaves();
+  container.rebind(WORLD_SAVES).toConstantValue(saves);
+  const assets = new CountingAssetCache();
+  container.rebind(ASSET_CACHE).toConstantValue(assets);
+  const session = container.get(WORLD_SESSION);
+  await session.start(new BaseplateWorld(), "test");
+  expect(session.view().unsavedEdits).toBe(false);
+  return { session, repository, saves, assets, sheetSets: container.get(SHEET_SETS) };
+}
+
+function deleteDatabase(factory: IDBFactory, name: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const request = factory.deleteDatabase(name);
+    request.addEventListener("success", () => resolve());
+    request.addEventListener("error", () => reject(request.error));
+  });
+}
+
+function refuseSheetSetWrites(refusals: number): () => void {
+  const put = IDBObjectStore.prototype.put;
+  let left = refusals;
+  vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function refusedWhileFull(
+    this: IDBObjectStore,
+    ...args: Parameters<typeof put>
+  ) {
+    if (this.name === "sheet-sets" && left > 0) {
+      left -= 1;
+      throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+    }
+    return put.apply(this, args);
+  });
+  return () => {
+    left = 0;
+  };
+}
+
+describe("print sheet sets", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("count as unsaved work while a write is in flight and not once it settles, and tell other tabs of the stored write once", async () => {
+    const { session, repository, saves, sheetSets } = await sessionWithHeldSheetSets();
+
+    sheetSets.add("plan-0");
+    const whileWriting = { unsavedEdits: session.view().unsavedEdits, told: [...saves.announced] };
+    repository.settle();
+
+    expect(whileWriting).toEqual({ unsavedEdits: true, told: [] });
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    expect(session.view().world?.save).toBe("saved");
+    expect(saves.announced).toEqual(["world-1"]);
+  });
+
+  it("free the cached part files and are stored on a second try when the site's storage is full, telling other tabs once", async () => {
+    const { session, repository, saves, assets, sheetSets } = await sessionWithHeldSheetSets();
+    repository.failSheetSets = true;
+
+    sheetSets.add("plan-0");
+    repository.settle();
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    repository.failSheetSets = false;
+    repository.settle();
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+
+    expect({
+      save: session.view().world?.save,
+      fileError: session.view().fileError,
+      cleared: assets.cleared,
+      told: saves.announced,
+    }).toEqual({ save: "saved", fileError: null, cleared: 1, told: ["world-1"] });
+    expect(await repository.sheetSets("world-1")).toMatchObject({
+      plans: { "plan-0": sheetSets.sets("plan-0").map(() => expect.any(Object)) },
+    });
+  });
+
+  it("report a write the full storage refuses again after one retry in the plain words of a failed save, stay unsaved, tell no other tab, and are stored by Retry, which tells them once", async () => {
+    const { session, repository, saves, assets, sheetSets } = await sessionWithHeldSheetSets();
+    repository.failSheetSets = true;
+
+    sheetSets.add("plan-0");
+    repository.settle();
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    repository.settle();
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    const failed = session.view();
+    const clearedOnFailure = assets.cleared;
+    const toldOfTheFailure = [...saves.announced];
+    repository.failSheetSets = false;
+    const retrying = session.retrySave();
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    repository.settle();
+    await retrying;
+
+    expect({
+      fileError: failed.fileError,
+      unsavedEdits: failed.unsavedEdits,
+      clearedOnFailure,
+    }).toEqual({
+      fileError:
+        "saving the print sheets failed: this browser's storage for the site is full. They stay in this tab and are saved with the next change.",
+      unsavedEdits: true,
+      clearedOnFailure: 1,
+    });
+    expect(session.view()).toMatchObject({ fileError: null, unsavedEdits: false });
+    expect(session.view().world?.save).toBe("saved");
+    expect(await repository.sheetSets("world-1")).toMatchObject({
+      plans: { "plan-0": sheetSets.sets("plan-0").map(() => expect.any(Object)) },
+    });
+    expect({ toldOfTheFailure, toldAfterRetry: saves.announced }).toEqual({
+      toldOfTheFailure: [],
+      toldAfterRetry: ["world-1"],
+    });
+  });
+
+  it("are stored again with a world whose database and listing the browser cleared, after this tab's save has stored and listed it again, which tells other tabs once, so a reload with no sheet-set change still has them", async () => {
+    const factory = new IDBFactory();
+    const { session, edited, container } = await sessionOnIndexedDb({
+      origin: factory,
+      storage: watchingNothing,
+    });
+    const sheetSets = container.get(SHEET_SETS);
+    const yard = sheetSets.add("plan-0");
+    sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const names = sheetSets.sets("plan-0").map((set) => set.name);
+    const id = session.view().world?.id ?? "";
+    await deleteDatabase(factory, worldDatabaseName(id));
+    await deleteDatabase(factory, WORLD_INDEX_DATABASE);
+    const told = vi.spyOn(container.get(WORLD_SAVES), "announce");
+
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() =>
+      expect(session.view().fileError).toMatch(/^This browser cleared the saved copy/u),
+    );
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const toldOfTheRestore = told.mock.calls.map(([world]) => world);
+    const reloaded = await sessionOnIndexedDb({ origin: factory });
+    const reloadedSets = reloaded.container.get(SHEET_SETS);
+
+    expect(toldOfTheRestore).toEqual([id]);
+    expect(reloaded.session.view().world?.id).toBe(id);
+    expect(names).toContain("Yard sheet");
+    await vi.waitFor(() =>
+      expect(reloadedSets.sets("plan-0").map((set) => set.name)).toEqual(names),
+    );
+  });
+
+  it("reach other tabs in one notice when a save that only moved the camera stores a world the browser cleared again", async () => {
+    const factory = new IDBFactory();
+    const { session, container } = await sessionOnIndexedDb({
+      origin: factory,
+      storage: watchingNothing,
+    });
+    const sheetSets = container.get(SHEET_SETS);
+    const yard = sheetSets.add("plan-0");
+    sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const id = session.view().world?.id ?? "";
+    await deleteDatabase(factory, worldDatabaseName(id));
+    const told = vi.spyOn(container.get(WORLD_SAVES), "announce");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+
+    container.get(EDITOR_CAMERA).orbit(5, 0);
+    session.pollCamera();
+    await vi.waitFor(() =>
+      expect(session.view().fileError).toMatch(/^This browser cleared the saved copy/u),
+    );
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("saved"));
+
+    expect(told.mock.calls.map(([world]) => world)).toEqual([id]);
+  });
+
+  it("are stored again with a world the browser cleared once the cached part files are freed, when the site's storage refuses them once", async () => {
+    const factory = new IDBFactory();
+    const { session, edited, container } = await sessionOnIndexedDb({
+      origin: factory,
+      storage: watchingNothing,
+    });
+    const sheetSets = container.get(SHEET_SETS);
+    const yard = sheetSets.add("plan-0");
+    sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const names = sheetSets.sets("plan-0").map((set) => set.name);
+    const name = session.view().world?.name ?? "";
+    await deleteDatabase(factory, worldDatabaseName(session.view().world?.id ?? ""));
+    const cleared = vi.spyOn(container.get(ASSET_CACHE), "clear");
+    const put = IDBObjectStore.prototype.put;
+    let refusals = 1;
+    vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function fullOnce(
+      this: IDBObjectStore,
+      ...args: Parameters<typeof put>
+    ) {
+      if (this.name === "sheet-sets" && refusals > 0) {
+        refusals -= 1;
+        throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      }
+      return put.apply(this, args);
+    });
+
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() =>
+      expect(session.view().fileError).toMatch(/^This browser cleared the saved copy/u),
+    );
+    const restored = session.view();
+    const reloaded = await sessionOnIndexedDb({ origin: factory });
+    const reloadedSets = reloaded.container.get(SHEET_SETS);
+
+    expect({
+      fileError: restored.fileError,
+      save: restored.world?.save,
+      unsavedEdits: restored.unsavedEdits,
+      cleared: cleared.mock.calls.length,
+    }).toEqual({
+      fileError: `This browser cleared the saved copy of ${name}. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.`,
+      save: "saved",
+      unsavedEdits: false,
+      cleared: 1,
+    });
+    await vi.waitFor(() =>
+      expect(reloadedSets.sets("plan-0").map((set) => set.name)).toEqual(names),
+    );
+  });
+
+  it("say in plain words, beside the cleared-copy notice, that a world saved again from the tab couldn't store its print sheets, keep the notice through a Retry that fails again, and store them on a Retry with room", async () => {
+    const factory = new IDBFactory();
+    const { session, edited, container } = await sessionOnIndexedDb({
+      origin: factory,
+      storage: watchingNothing,
+    });
+    const sheetSets = container.get(SHEET_SETS);
+    const yard = sheetSets.add("plan-0");
+    sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const name = session.view().world?.name ?? "";
+    await deleteDatabase(factory, worldDatabaseName(session.view().world?.id ?? ""));
+    const put = IDBObjectStore.prototype.put;
+    const storageFull = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function full(
+      this: IDBObjectStore,
+      ...args: Parameters<typeof put>
+    ) {
+      if (this.name === "sheet-sets") {
+        throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      }
+      return put.apply(this, args);
+    });
+
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() =>
+      expect(session.view().fileError).toMatch(/^This browser cleared the saved copy/u),
+    );
+    const failed = session.view();
+    storageFull.mockImplementation(function stillFull(
+      this: IDBObjectStore,
+      ...args: Parameters<typeof put>
+    ) {
+      if (this.name === "sheet-sets") {
+        throw new DOMException("The disk is not ready.", "UnknownError");
+      }
+      return put.apply(this, args);
+    });
+    await session.retrySave();
+    const failedAgain = session.view();
+    storageFull.mockRestore();
+    await session.retrySave();
+    const retried = session.view();
+    const reloaded = await sessionOnIndexedDb({ origin: factory });
+    const reloadedSets = reloaded.container.get(SHEET_SETS);
+
+    const notice = `This browser cleared the saved copy of ${name}. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.`;
+    expect({
+      fileError: failed.fileError,
+      save: failed.world?.save,
+      unsavedEdits: failed.unsavedEdits,
+    }).toEqual({
+      fileError: `${notice} Saving the print sheets failed: this browser's storage for the site is full. They stay in this tab and are saved with the next change.`,
+      save: "failed",
+      unsavedEdits: true,
+    });
+    expect({
+      fileError: failedAgain.fileError,
+      save: failedAgain.world?.save,
+      unsavedEdits: failedAgain.unsavedEdits,
+    }).toEqual({
+      fileError: `${notice} Saving the print sheets failed: The disk is not ready. They stay in this tab and are saved with the next change.`,
+      save: "failed",
+      unsavedEdits: true,
+    });
+    expect({
+      fileError: retried.fileError,
+      save: retried.world?.save,
+      unsavedEdits: retried.unsavedEdits,
+    }).toEqual({ fileError: notice, save: "saved", unsavedEdits: false });
+    await vi.waitFor(() =>
+      expect(reloadedSets.sets("plan-0").map((set) => set.name)).toContain("Yard sheet"),
+    );
+  });
+
+  it("are stored by Retry as they are now, not as the refused write left them, when a newer write still in flight is stored first, so the newest name is the one kept", async () => {
+    const { session, repository, sheetSets } = await sessionWithHeldSheetSets();
+    repository.failSheetSets = true;
+
+    const yard = sheetSets.add("plan-0");
+    sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
+    repository.settle();
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    repository.settle();
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    repository.failSheetSets = false;
+    const retrying = session.retrySave();
+    await new Promise((resolve) => setImmediate(resolve));
+    repository.settle();
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    repository.settle();
+    await retrying;
+
+    expect(session.view()).toMatchObject({ fileError: null, unsavedEdits: false });
+    expect(session.view().world?.save).toBe("saved");
+    expect(await repository.sheetSets("world-1")).toMatchObject({
+      plans: {
+        "plan-0": [
+          { name: "Main plan" },
+          { name: "Table setup sheets" },
+          { name: "Table plan" },
+          { name: "Yard sheet" },
+        ],
+      },
+    });
+  });
+
+  it("finish writing before their world is removed when it's deleted while a write is still in flight", async () => {
+    const { session, repository, sheetSets } = await sessionWithHeldSheetSets();
+    const remove = repository.remove.bind(repository);
+    const writesHeldAtRemoval: number[] = [];
+    vi.spyOn(repository, "remove").mockImplementation((id) => {
+      writesHeldAtRemoval.push(repository.heldWrites());
+      return remove(id);
+    });
+
+    sheetSets.add("plan-0");
+    const deleting = session.deleteWorld("world-1");
+    await new Promise((resolve) => setImmediate(resolve));
+    repository.settle();
+
+    expect({ deleted: await deleting, writesHeldAtRemoval }).toEqual({
+      deleted: true,
+      writesHeldAtRemoval: [0],
+    });
+  });
+
+  it("leave no database or listing behind when their world is deleted while a write is still in flight", async () => {
+    const origin = new IDBFactory();
+    const { session, repository, container } = await sessionOnIndexedDb({ origin });
+    const id = session.view().world?.id ?? "";
+
+    container.get(SHEET_SETS).add("plan-0");
+    const deleted = await session.deleteWorld(id);
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const databases = (await origin.databases()).map((database) => database.name);
+    const listed = (await repository.list()).map((world) => world.id);
+
+    expect({
+      deleted,
+      database: databases.includes(worldDatabaseName(id)),
+      listed: listed.includes(id),
+    }).toEqual({ deleted: true, database: false, listed: false });
+  });
+
+  it("aren't reported saved or announced to other tabs by a Retry left pending when their world was deleted and the next world failed to open, and the deleted world stays deleted after a reload", async () => {
+    const origin = new IDBFactory();
+    const { session, repository, container } = await sessionOnIndexedDb({ origin });
+    const id = session.view().world?.id ?? "";
+    const sheetSets = container.get(SHEET_SETS);
+    const yard = sheetSets.add("plan-0");
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const free = refuseSheetSetWrites(Number.POSITIVE_INFINITY);
+    sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    vi.spyOn(repository, "create").mockRejectedValueOnce(new Error("the disk failed"));
+
+    const deleted = await session.deleteWorld(id);
+    free();
+    const told = vi.spyOn(container.get(WORLD_SAVES), "announce");
+    await session.retrySave();
+    const afterRetry = session.view().world?.save;
+    const reloaded = await sessionOnIndexedDb({ origin });
+    const listed = (await reloaded.repository.list()).map((world) => world.id);
+
+    expect({
+      deleted,
+      afterRetry,
+      toldOtherTabs: told.mock.calls.map(([world]) => world),
+      listed: listed.includes(id),
+      sheetSets: (await reloaded.repository.sheetSets(id)) ?? null,
+    }).toEqual({
+      deleted: false,
+      afterRetry: "failed",
+      toldOtherTabs: [],
+      listed: false,
+      sheetSets: null,
+    });
+  });
+
+  it("are stored in the order they change when the site's storage refuses an earlier write once, so a reload has the newest sets", async () => {
+    const origin = new IDBFactory();
+    const { session, container } = await sessionOnIndexedDb({ origin });
+    const sheetSets = container.get(SHEET_SETS);
+    refuseSheetSetWrites(1);
+
+    const yard = sheetSets.add("plan-0");
+    sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const names = sheetSets.sets("plan-0").map((set) => set.name);
+    const reloaded = await sessionOnIndexedDb({ origin });
+    const reloadedSets = reloaded.container.get(SHEET_SETS);
+
+    expect({ names, fileError: session.view().fileError }).toEqual({
+      names: ["Main plan", "Table setup sheets", "Table plan", "Yard sheet"],
+      fileError: null,
+    });
+    await vi.waitFor(() =>
+      expect(reloadedSets.sets("plan-0").map((set) => set.name)).toEqual(names),
+    );
+  });
+
+  it("are stored with a world a fresh profile opens from an archive in place of the untouched World 1, after freeing the cached part files when the site's storage refuses them once", async () => {
+    const origin = new IDBFactory();
+    const fresh = await sessionOnIndexedDb({ origin });
+    const archive = showArchive(fresh.repository, [PLATE], { ...SHOW, name: "World 1" });
+    expect(await fresh.session.importWorld(archive)).toBe(true);
+    const opened = fresh.session.view().world;
+    const sheetSets = fresh.container.get(SHEET_SETS);
+    const cleared = vi.spyOn(fresh.container.get(ASSET_CACHE), "clear");
+    refuseSheetSetWrites(1);
+
+    sheetSets.add("plan-0");
+    await vi.waitFor(() => expect(fresh.session.view().unsavedEdits).toBe(false));
+    const names = sheetSets.sets("plan-0").map((set) => set.name);
+    const reloaded = await sessionOnIndexedDb({ origin });
+    const reloadedSets = reloaded.container.get(SHEET_SETS);
+
+    expect({
+      worlds: worldNames(fresh.session),
+      open: opened?.name,
+      save: fresh.session.view().world?.save,
+      fileError: fresh.session.view().fileError,
+      cleared: cleared.mock.calls.length,
+      reopened: reloaded.session.view().world?.id,
+    }).toEqual({
+      worlds: ["World 1"],
+      open: "World 1",
+      save: "saved",
+      fileError: null,
+      cleared: 1,
+      reopened: opened?.id,
+    });
+    await vi.waitFor(() =>
+      expect(reloadedSets.sets("plan-0").map((set) => set.name)).toEqual(names),
+    );
+  });
+
+  it("keeps the world's sheet sets when it stores a cleared copy again", async () => {
+    const origin = new IDBFactory();
+    const { session, container } = await sessionOnIndexedDb({ origin });
+    const id = session.view().world?.id;
+    const sheetSets = container.get(SHEET_SETS);
+    const yard = sheetSets.add("plan-0");
+    sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const names = sheetSets.sets("plan-0").map((set) => set.name);
+    await clearSiteData(origin);
+
+    await session.keepStoredWorld();
+    const kept = {
+      save: session.view().world?.save,
+      unsavedEdits: session.view().unsavedEdits,
+    };
+    const reloaded = await sessionOnIndexedDb({ origin });
+    const reloadedSets = reloaded.container.get(SHEET_SETS);
+
+    expect({ names, kept, reopened: reloaded.session.view().world?.id }).toEqual({
+      names: ["Main plan", "Table setup sheets", "Table plan", "Yard sheet"],
+      kept: { save: "saved", unsavedEdits: false },
+      reopened: id,
+    });
+    await vi.waitFor(() =>
+      expect(reloadedSets.sets("plan-0").map((set) => set.name)).toEqual(names),
+    );
+  });
+
+  it("say beside the cleared-copy notice that the print sheets couldn't be stored again when this tab stores a cleared copy again, and keep the notice once a Retry stores them", async () => {
+    const origin = new IDBFactory();
+    const { session, container } = await sessionOnIndexedDb({ origin });
+    const sheetSets = container.get(SHEET_SETS);
+    const yard = sheetSets.add("plan-0");
+    sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const name = session.view().world?.name ?? "";
+    await clearSiteData(origin);
+    const put = IDBObjectStore.prototype.put;
+    const storageFull = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function full(
+      this: IDBObjectStore,
+      ...args: Parameters<typeof put>
+    ) {
+      if (this.name === "sheet-sets") {
+        throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      }
+      return put.apply(this, args);
+    });
+
+    await session.keepStoredWorld();
+    const failed = session.view();
+    storageFull.mockRestore();
+    await session.retrySave();
+    const retried = session.view();
+    const reloaded = await sessionOnIndexedDb({ origin });
+    const reloadedSets = reloaded.container.get(SHEET_SETS);
+
+    const notice = `This browser cleared the saved copy of ${name}. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.`;
+    expect({
+      failed: {
+        fileError: failed.fileError,
+        save: failed.world?.save,
+        unsavedEdits: failed.unsavedEdits,
+      },
+      retried: {
+        fileError: retried.fileError,
+        save: retried.world?.save,
+        unsavedEdits: retried.unsavedEdits,
+      },
+    }).toEqual({
+      failed: {
+        fileError: `${notice} Saving the print sheets failed: this browser's storage for the site is full. They stay in this tab and are saved with the next change.`,
+        save: "failed",
+        unsavedEdits: true,
+      },
+      retried: { fileError: notice, save: "saved", unsavedEdits: false },
+    });
+    await vi.waitFor(() =>
+      expect(reloadedSets.sets("plan-0").map((set) => set.name)).toContain("Yard sheet"),
+    );
+  });
+
+  it("are stored by a Retry with room when a tab that opened them unchanged saves their cleared world again and the site's storage refuses them", async () => {
+    const origin = new IDBFactory();
+    const first = await sessionOnIndexedDb({ origin, storage: watchingNothing });
+    const firstSets = first.container.get(SHEET_SETS);
+    const yard = firstSets.add("plan-0");
+    firstSets.update("plan-0", yard.id, { name: "Yard sheet" });
+    await vi.waitFor(() => expect(first.session.view().unsavedEdits).toBe(false));
+    const names = firstSets.sets("plan-0").map((set) => set.name);
+    const { session, container, edited } = await sessionOnIndexedDb({
+      origin,
+      storage: watchingNothing,
+    });
+    const sheetSets = container.get(SHEET_SETS);
+    await vi.waitFor(() => expect(sheetSets.sets("plan-0").map((set) => set.name)).toEqual(names));
+    await clearSiteData(origin);
+    const put = IDBObjectStore.prototype.put;
+    const storageFull = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function full(
+      this: IDBObjectStore,
+      ...args: Parameters<typeof put>
+    ) {
+      if (this.name === "sheet-sets") {
+        throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      }
+      return put.apply(this, args);
+    });
+
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() =>
+      expect(session.view().fileError ?? "").toContain("Saving the print sheets failed"),
+    );
+    const failed = session.view().world?.save;
+    storageFull.mockRestore();
+    await session.retrySave();
+    const retried = session.view();
+    const reloaded = await sessionOnIndexedDb({ origin });
+    const reloadedSets = reloaded.container.get(SHEET_SETS);
+
+    expect({
+      names,
+      failed,
+      retried: { save: retried.world?.save, unsavedEdits: retried.unsavedEdits },
+    }).toEqual({
+      names: ["Main plan", "Table setup sheets", "Table plan", "Yard sheet"],
+      failed: "failed",
+      retried: { save: "saved", unsavedEdits: false },
+    });
+    await vi.waitFor(() =>
+      expect(reloadedSets.sets("plan-0").map((set) => set.name)).toEqual(names),
+    );
+  });
+
+  it("keeps the world's sheet sets when a save stores a cleared copy again", async () => {
+    const origin = new IDBFactory();
+    const { session, container, edited } = await sessionOnIndexedDb({
+      origin,
+      storage: watchingNothing,
+    });
+    const sheetSets = container.get(SHEET_SETS);
+    const yard = sheetSets.add("plan-0");
+    sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const names = sheetSets.sets("plan-0").map((set) => set.name);
+    await clearSiteData(origin);
+
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() =>
+      expect(session.view().fileError ?? "").toContain("cleared the saved copy"),
+    );
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const saved = session.view().world?.save;
+    const reloaded = await sessionOnIndexedDb({ origin });
+    const reloadedSets = reloaded.container.get(SHEET_SETS);
+
+    expect({ names, saved, placements: reloaded.edited.placements }).toEqual({
+      names: ["Main plan", "Table setup sheets", "Table plan", "Yard sheet"],
+      saved: "saved",
+      placements: 2,
+    });
+    await vi.waitFor(() =>
+      expect(reloadedSets.sets("plan-0").map((set) => set.name)).toEqual(names),
+    );
+  });
+});
+
+describe("a world the user deleted", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("isn't stored again by another tab that still has it open in a browser without Web Locks, whose watcher hears the delete as it happens, through that tab's next save and a Retry", async () => {
+    vi.stubGlobal("navigator", {});
+    const origin = new IDBFactory();
+    const keeping = await sessionOnIndexedDb({ origin });
+    const id = keeping.session.view().world?.id ?? "";
+    keeping.session.placementsEdited(keeping.edited.place(0));
+    await vi.waitFor(() => expect(keeping.session.view().unsavedEdits).toBe(false));
+    const deleting = await sessionOnIndexedDb({ origin });
+    const openedTheSameWorld = deleting.session.view().world?.id === id;
+    await deleting.session.newWorld("Other");
+
+    const deleted = await deleting.session.deleteWorld(id);
+    await vi.waitFor(() => expect(keeping.session.view().fileError).not.toBeNull());
+    await vi.waitFor(() => expect(keeping.session.view().world?.save).not.toBe("saving"));
+    const told = keeping.session.view().fileError;
+    const saves = vi.spyOn(keeping.repository, "save");
+    keeping.session.placementsEdited(keeping.edited.place(1));
+    await vi.waitFor(() => expect(saves).toHaveBeenCalled());
+    await vi.waitFor(() => expect(keeping.session.view().world?.save).not.toBe("saving"));
+    await keeping.session.retrySave();
+    const listed = (await deleting.repository.list()).map((world) => world.id);
+
+    expect({
+      openedTheSameWorld,
+      deleted,
+      told,
+      afterRetry: {
+        save: keeping.session.view().world?.save,
+        fileError: keeping.session.view().fileError,
+      },
+      listed: listed.includes(id),
+    }).toEqual({
+      openedTheSameWorld: true,
+      deleted: true,
+      told: DELETED_WORLD_TOLD,
+      afterRetry: { save: "failed", fileError: DELETED_WORLD_TOLD },
+      listed: false,
+    });
+  });
+
+  it("F1: takes the tombstone back from the tab and from storage when the world's removal fails, so the world is stored again once the browser clears its copy", async () => {
+    const origin = new IDBFactory();
+    const tab = await sessionOnIndexedDb({ origin, storage: removalFails });
+    tab.session.placementsEdited(tab.edited.place(0));
+    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    const id = tab.session.view().world?.id ?? "";
+
+    const deleted = await tab.session.deleteWorld(id);
+    const tombstoned = await tab.repository.tombstoned(id);
+    await deletedDatabase(origin, worldDatabaseName(id));
+    await tab.session.keepStoredWorld();
+    const listed = (await tab.repository.list()).map((world) => world.id);
+
+    expect({
+      deleted,
+      tombstoned,
+      told: tab.session.view().fileError,
+      save: tab.session.view().world?.save,
+      listed: listed.includes(id),
+    }).toEqual({
+      deleted: false,
+      tombstoned: false,
+      told: WORLD_1_STORED_AGAIN,
+      save: "saved",
+      listed: true,
+    });
+  });
+
+  it("F1: keeps the tombstone, in the tab and in storage, when a delete removed the world's own database but not its list entry, so neither the deleting tab nor a tab without Web Locks that still holds the world stores it again", async () => {
+    vi.stubGlobal("navigator", {});
+    const origin = new IDBFactory();
+    const deleting = await sessionOnIndexedDb({ origin, storage: listEntryRemovalFails(origin) });
+    deleting.session.placementsEdited(deleting.edited.place(0));
+    await vi.waitFor(() => expect(deleting.session.view().unsavedEdits).toBe(false));
+    const id = deleting.session.view().world?.id ?? "";
+    const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
+
+    const deleted = await deleting.session.deleteWorld(id);
+    holding.session.placementsEdited(holding.edited.place(1));
+    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+    await deleting.session.keepStoredWorld();
+    const { manifest } = await deleting.repository.checkStored(id, []);
+
+    expect({
+      deleted,
+      tombstoned: await deleting.repository.tombstoned(id),
+      deletingTabStoredItAgain: deleting.session.view().fileError === WORLD_1_STORED_AGAIN,
+      holdingTabTold: holding.session.view().fileError,
+      manifest,
+    }).toEqual({
+      deleted: false,
+      tombstoned: true,
+      deletingTabStoredItAgain: false,
+      holdingTabTold: DELETED_WORLD_TOLD,
+      manifest: false,
+    });
+  });
+
+  it("F2: doesn't treat a world as deleted when writing its tombstone fails, so the delete is refused and the world is stored again once the browser clears its copy", async () => {
+    const origin = new IDBFactory();
+    const tab = await sessionOnIndexedDb({ origin });
+    tab.session.placementsEdited(tab.edited.place(0));
+    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    const id = tab.session.view().world?.id ?? "";
+    vi.spyOn(tab.repository, "tombstone").mockRejectedValueOnce(
+      new DOMException("The quota has been exceeded.", "QuotaExceededError"),
+    );
+
+    const deleted = await tab.session.deleteWorld(id);
+    await deletedDatabase(origin, worldDatabaseName(id));
+    await tab.session.keepStoredWorld();
+    const listed = (await tab.repository.list()).map((world) => world.id);
+
+    expect({
+      deleted,
+      told: tab.session.view().fileError,
+      listed: listed.includes(id),
+      tombstoned: await tab.repository.tombstoned(id),
+    }).toEqual({ deleted: false, told: WORLD_1_STORED_AGAIN, listed: true, tombstoned: false });
+  });
+
+  it.each(["on", "silenced"] as const)(
+    "F3: lets another tab that still holds the deleted world, in a browser without Web Locks and with its watcher %s, leave it by New world after an edit it can't save, and the world doesn't come back after a reload",
+    async (watcher) => {
+      vi.stubGlobal("navigator", {});
+      const origin = new IDBFactory();
+      const deleting = await sessionOnIndexedDb({ origin });
+      deleting.session.placementsEdited(deleting.edited.place(0));
+      await vi.waitFor(() => expect(deleting.session.view().unsavedEdits).toBe(false));
+      const id = deleting.session.view().world?.id ?? "";
+      const holding = await sessionOnIndexedDb(
+        watcher === "on" ? { origin } : { origin, storage: watchingNothing },
+      );
+
+      const deleted = await deleting.session.deleteWorld(id);
+      holding.session.placementsEdited(holding.edited.place(1));
+      await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+      const afterEdit = {
+        told: holding.session.view().fileError,
+        unsavedEdits: holding.session.view().unsavedEdits,
+      };
+      const left = await holding.session.newWorld("Elsewhere");
+      const reloaded = await sessionOnIndexedDb({ origin });
+      const listed = (await reloaded.repository.list()).map((world) => world.id);
+
+      expect({
+        deleted,
+        afterEdit,
+        left,
+        on: holding.session.view().world?.name,
+        listed: listed.includes(id),
+      }).toEqual({
+        deleted: true,
+        afterEdit: { told: DELETED_WORLD_TOLD, unsavedEdits: false },
+        left: true,
+        on: "Elsewhere",
+        listed: false,
+      });
+    },
+  );
+
+  it.each([
+    [
+      "Open",
+      async (session: IWorldSession, repository: IWorldRepository) =>
+        session.openWorld((await repository.create({ ...SHOW, name: "Other" }, [], [])).id),
+      "Other",
+    ],
+    ["New", async (session: IWorldSession) => session.newWorld("Elsewhere"), "Elsewhere"],
+    [
+      "Import",
+      async (session: IWorldSession, repository: IWorldRepository) =>
+        session.importWorld(showArchive(repository, [PLATE], { ...SHOW, name: "Imported" })),
+      "Imported",
+    ],
+  ] as const)(
+    "F3 (Q5): lets a tab leave by %s a world whose stored copy it had lost and then deleted, when its next world fails to open",
+    async (_action, leave, next) => {
+      const origin = new IDBFactory();
+      const tab = await sessionOnIndexedDb({ origin });
+      tab.session.placementsEdited(tab.edited.place(0));
+      await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+      const id = tab.session.view().world?.id ?? "";
+      const restore = vi
+        .spyOn(tab.repository, "restore")
+        .mockRejectedValue(new Error("the disk is full"));
+      const save = vi
+        .spyOn(tab.repository, "save")
+        .mockRejectedValue(new Error("the disk is full"));
+      await deletedDatabase(origin, worldDatabaseName(id));
+      await tab.session.keepStoredWorld();
+      const lostCopy = tab.session.view().unsavedEdits;
+      vi.spyOn(tab.repository, "create").mockRejectedValueOnce(new Error("the disk failed"));
+
+      await tab.session.deleteWorld(id);
+      restore.mockRestore();
+      save.mockRestore();
+      const stillOnTheDeletedWorld = tab.session.view().world?.id === id;
+      const holdsThePage = tab.session.view().unsavedEdits;
+      const left = await leave(tab.session, tab.repository);
+      const listed = (await tab.repository.list()).map((world) => world.id);
+
+      expect({
+        lostCopy,
+        stillOnTheDeletedWorld,
+        holdsThePage,
+        left,
+        on: tab.session.view().world?.name,
+        listed: listed.includes(id),
+      }).toEqual({
+        lostCopy: true,
+        stillOnTheDeletedWorld: true,
+        holdsThePage: false,
+        left: true,
+        on: next,
+        listed: false,
+      });
+    },
+  );
+
+  it("F4: stores again a world nobody deleted when the browser clears its copy and the tombstone database can't be read", async () => {
+    const origin = new IDBFactory();
+    const tab = await sessionOnIndexedDb({ origin });
+    tab.session.placementsEdited(tab.edited.place(0));
+    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    const id = tab.session.view().world?.id ?? "";
+    vi.spyOn(tab.repository, "tombstoned").mockRejectedValue(
+      new DOMException("The database couldn't be opened.", "UnknownError"),
+    );
+
+    await deletedDatabase(origin, worldDatabaseName(id));
+    await tab.session.keepStoredWorld();
+    const listed = (await tab.repository.list()).map((world) => world.id);
+    const storedTombstone = await (await sessionOnIndexedDb({ origin })).repository.tombstoned(id);
+
+    expect({
+      told: tab.session.view().fileError,
+      save: tab.session.view().world?.save,
+      unsavedEdits: tab.session.view().unsavedEdits,
+      listed: listed.includes(id),
+      storedTombstone,
+    }).toEqual({
+      told: WORLD_1_STORED_AGAIN,
+      save: "saved",
+      unsavedEdits: false,
+      listed: true,
+      storedTombstone: false,
+    });
+  });
+
+  it("R7: lets the deleting tab leave the deleted world, with edits it couldn't save, when its next world fails to open, and the world doesn't come back after either tab's reload", async () => {
+    vi.stubGlobal("navigator", {});
+    const origin = new IDBFactory();
+    const deleting = await sessionOnIndexedDb({ origin });
+    deleting.session.placementsEdited(deleting.edited.place(0));
+    await vi.waitFor(() => expect(deleting.session.view().unsavedEdits).toBe(false));
+    const id = deleting.session.view().world?.id ?? "";
+    const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
+    const save = vi
+      .spyOn(deleting.repository, "save")
+      .mockRejectedValue(new Error("the disk is full"));
+    deleting.session.placementsEdited(deleting.edited.place(1));
+    await vi.waitFor(() => expect(deleting.session.view().world?.save).toBe("failed"));
+    vi.spyOn(deleting.repository, "create").mockRejectedValueOnce(new Error("the disk failed"));
+
+    await deleting.session.deleteWorld(id);
+    const stillOnTheDeletedWorld = deleting.session.view().world?.id === id;
+    const unsavedAfterDelete = deleting.session.view().unsavedEdits;
+    save.mockRestore();
+    const left = await deleting.session.newWorld("Elsewhere");
+    const afterTheDeletingTabsReload = (
+      await (await sessionOnIndexedDb({ origin })).repository.list()
+    )
+      .map((world) => world.id)
+      .includes(id);
+    holding.session.placementsEdited(holding.edited.place(2));
+    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+    await holding.session.keepStoredWorld();
+    const afterTheHoldingTabsReload = (
+      await (await sessionOnIndexedDb({ origin })).repository.list()
+    )
+      .map((world) => world.id)
+      .includes(id);
+
+    expect({
+      stillOnTheDeletedWorld,
+      unsavedAfterDelete,
+      left,
+      on: deleting.session.view().world?.name,
+      afterTheDeletingTabsReload,
+      afterTheHoldingTabsReload,
+    }).toEqual({
+      stillOnTheDeletedWorld: true,
+      unsavedAfterDelete: false,
+      left: true,
+      on: "Elsewhere",
+      afterTheDeletingTabsReload: false,
+      afterTheHoldingTabsReload: false,
+    });
+  });
+
+  it("Q4: keeps a tab's edits held, and refuses to leave them, when its reopen of a world that's still stored failed, since it didn't delete that world", async () => {
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const origin = new IDBFactory();
+    const holder = await sessionOnIndexedDb({ origin });
+    holder.session.placementsEdited(holder.edited.place(0));
+    await vi.waitFor(() => expect(holder.session.view().unsavedEdits).toBe(false));
+    const id = holder.session.view().world?.id ?? "";
+    const reader = await sessionOnIndexedDb({ origin });
+    const readOnlyBefore = reader.session.view().readOnly;
+    const read = vi
+      .spyOn(reader.repository, "read")
+      .mockRejectedValue(new Error("the disk failed"));
+
+    await holder.session.newWorld("Other");
+    await vi.waitFor(() =>
+      expect(reader.session.view().fileError).toBe("reopen failed: the disk failed"),
+    );
+    read.mockRestore();
+    reader.session.placementsEdited(reader.edited.place(1));
+    await vi.waitFor(() => expect(reader.session.view().unsavedEdits).toBe(true));
+    const left = await reader.session.newWorld("Third");
+
+    expect({
+      readOnlyBefore,
+      left,
+      onTheReopenedWorld: reader.session.view().world?.id === id,
+      unsavedEdits: reader.session.view().unsavedEdits,
+      told: reader.session.view().fileError,
+    }).toEqual({
+      readOnlyBefore: true,
+      left: false,
+      onTheReopenedWorld: true,
+      unsavedEdits: true,
+      told: expect.stringContaining(
+        `Can't start a new world yet: "World 1" has edits that weren't saved`,
+      ),
+    });
+  });
+
+  it("stores a world again once a restore brings its deleted id back and the tab that deleted it opens it, when the browser then clears its copy", async () => {
+    const origin = new IDBFactory();
+    const tab = await sessionOnIndexedDb({ origin });
+    tab.session.placementsEdited(tab.edited.place(0));
+    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    const id = tab.session.view().world?.id ?? "";
+
+    const deleted = await tab.session.deleteWorld(id);
+    await tab.repository.restore(id, SHOW, [], []);
+    const reopened = await tab.session.openWorld(id);
+    await deletedDatabase(origin, worldDatabaseName(id));
+    await tab.session.keepStoredWorld();
+    const listed = (await tab.repository.list()).map((world) => world.id);
+
+    expect({
+      deleted,
+      reopened,
+      told: tab.session.view().fileError,
+      listed: listed.includes(id),
+      tombstoned: await tab.repository.tombstoned(id),
+    }).toEqual({
+      deleted: true,
+      reopened: true,
+      told: "This browser cleared the saved copy of Show. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.",
+      listed: true,
+      tombstoned: false,
+    });
+  });
+
+  it("isn't stored again by another tab that still holds it, through a save or a check, after the deleting tab reloads, and the deleting tab's next world is kept", async () => {
+    const origin = new IDBFactory();
+    const deleting = await sessionOnIndexedDb({ origin });
+    deleting.session.placementsEdited(deleting.edited.place(0));
+    await vi.waitFor(() => expect(deleting.session.view().unsavedEdits).toBe(false));
+    const id = deleting.session.view().world?.id ?? "";
+    const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
+    const held = {
+      world: holding.session.view().world?.id,
+      readOnly: holding.session.view().readOnly,
+    };
+
+    const deleted = await deleting.session.deleteWorld(id);
+    const next = deleting.session.view().world?.id;
+    await sessionOnIndexedDb({ origin });
+    holding.session.placementsEdited(holding.edited.place(1));
+    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+    const toldOnSave = holding.session.view().fileError;
+    await holding.session.keepStoredWorld();
+    const reloaded = await sessionOnIndexedDb({ origin });
+    const listed = (await reloaded.repository.list()).map((world) => world.id);
+
+    expect({
+      held,
+      deleted,
+      toldOnSave,
+      toldOnCheck: holding.session.view().fileError,
+      deletedListed: listed.includes(id),
+      nextListed: typeof next === "string" && next !== id && listed.includes(next),
+    }).toEqual({
+      held: { world: id, readOnly: false },
+      deleted: true,
+      toldOnSave: DELETED_WORLD_TOLD,
+      toldOnCheck: DELETED_WORLD_TOLD,
+      deletedListed: false,
+      nextListed: true,
+    });
+  });
+
+  it("C4: holds no unsaved edits for a world another tab deleted after this tab couldn't confirm its stored copy, so the page isn't held for it", async () => {
+    vi.stubGlobal("navigator", {});
+    const origin = new IDBFactory();
+    const deleting = await sessionOnIndexedDb({ origin });
+    deleting.session.placementsEdited(deleting.edited.place(0));
+    await vi.waitFor(() => expect(deleting.session.view().unsavedEdits).toBe(false));
+    const id = deleting.session.view().world?.id ?? "";
+    const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
+    const check = vi
+      .spyOn(holding.repository, "checkStored")
+      .mockRejectedValueOnce(new DOMException("The database couldn't be opened.", "UnknownError"));
+    await holding.session.keepStoredWorld();
+    const afterFailedCheck = holding.session.view().unsavedEdits;
+    check.mockRestore();
+    await deleting.session.newWorld("Other");
+
+    await deleting.session.deleteWorld(id);
+    holding.session.placementsEdited(holding.edited.place(1));
+    await vi.waitFor(() => expect(holding.session.view().fileError).toBe(DELETED_WORLD_TOLD));
+
+    expect({ afterFailedCheck, afterDelete: holding.session.view().unsavedEdits }).toEqual({
+      afterFailedCheck: true,
+      afterDelete: false,
+    });
+  });
+
+  it("C7 (F3): lets a tab leave by New a world whose stored copy it couldn't confirm, once another tab deletes it", async () => {
+    vi.stubGlobal("navigator", {});
+    const origin = new IDBFactory();
+    const deleting = await sessionOnIndexedDb({ origin });
+    deleting.session.placementsEdited(deleting.edited.place(0));
+    await vi.waitFor(() => expect(deleting.session.view().unsavedEdits).toBe(false));
+    const id = deleting.session.view().world?.id ?? "";
+    const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
+    const check = vi
+      .spyOn(holding.repository, "checkStored")
+      .mockRejectedValueOnce(new DOMException("The database couldn't be opened.", "UnknownError"));
+    await holding.session.keepStoredWorld();
+    const lostCopy = holding.session.view().unsavedEdits;
+    check.mockRestore();
+    await deleting.session.newWorld("Other");
+    await deleting.session.deleteWorld(id);
+
+    const left = await holding.session.newWorld("Elsewhere");
+
+    expect({ lostCopy, left, on: holding.session.view().world?.name }).toEqual({
+      lostCopy: true,
+      left: true,
+      on: "Elsewhere",
+    });
+  });
+
+  it("C5: tells the tab whose own delete removed the world's database but not its list entry that it was deleted in this tab, and a tab still holding it that it was deleted in another tab", async () => {
+    vi.stubGlobal("navigator", {});
+    const origin = new IDBFactory();
+    const deleting = await sessionOnIndexedDb({ origin, storage: listEntryRemovalFails(origin) });
+    deleting.session.placementsEdited(deleting.edited.place(0));
+    await vi.waitFor(() => expect(deleting.session.view().unsavedEdits).toBe(false));
+    const id = deleting.session.view().world?.id ?? "";
+    const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
+
+    const deleted = await deleting.session.deleteWorld(id);
+    deleting.session.placementsEdited(deleting.edited.place(1));
+    holding.session.placementsEdited(holding.edited.place(1));
+    await vi.waitFor(() => expect(deleting.session.view().world?.save).toBe("failed"));
+    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+
+    expect({
+      deleted,
+      deletingTabTold: deleting.session.view().fileError,
+      holdingTabTold: holding.session.view().fileError,
+    }).toEqual({
+      deleted: false,
+      deletingTabTold:
+        "World 1 was deleted in this tab, so this tab doesn't save it again. Open another world, or export a .brr.zip to keep what's here.",
+      holdingTabTold: DELETED_WORLD_TOLD,
+    });
+  });
+
+  it("C8 (M4): keeps the tombstone when the world's removal fails and the check of whether its own copy is still stored fails too, toward the user's delete", async () => {
+    const origin = new IDBFactory();
+    const tab = await sessionOnIndexedDb({ origin, storage: removalFails });
+    tab.session.placementsEdited(tab.edited.place(0));
+    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    const id = tab.session.view().world?.id ?? "";
+    vi.spyOn(tab.repository, "checkStored").mockRejectedValueOnce(
+      new DOMException("The database couldn't be opened.", "UnknownError"),
+    );
+
+    const deleted = await tab.session.deleteWorld(id);
+
+    expect({
+      deleted,
+      told: tab.session.view().fileError,
+      tombstoned: await tab.repository.tombstoned(id),
+    }).toEqual({
+      deleted: false,
+      told: "delete failed: UnknownError: the database couldn't be deleted",
+      tombstoned: true,
+    });
+  });
+
+  it("C8 (M26): reports the removal's error, not the take-back's, when the world's removal fails and taking its tombstone back fails too", async () => {
+    const origin = new IDBFactory();
+    const tab = await sessionOnIndexedDb({ origin, storage: removalFails });
+    tab.session.placementsEdited(tab.edited.place(0));
+    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    const id = tab.session.view().world?.id ?? "";
+    vi.spyOn(tab.repository, "untombstone").mockRejectedValueOnce(
+      new DOMException("The tombstone database couldn't be opened.", "UnknownError"),
+    );
+
+    const deleted = await tab.session.deleteWorld(id);
+
+    expect({
+      deleted,
+      told: tab.session.view().fileError,
+      stillOnIt: tab.session.view().world?.id === id,
+    }).toEqual({
+      deleted: false,
+      told: "delete failed: UnknownError: the database couldn't be deleted",
+      stillOnIt: true,
+    });
+  });
+
+  it("G3: says another tab deleted a world whose delete in this tab failed and was taken back, when another tab later deletes it, without Web Locks", async () => {
+    vi.stubGlobal("navigator", {});
+    const origin = new IDBFactory();
+    const tab = await sessionOnIndexedDb({ origin, storage: removalFails });
+    tab.session.placementsEdited(tab.edited.place(0));
+    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    const id = tab.session.view().world?.id ?? "";
+
+    const deleted = await tab.session.deleteWorld(id);
+    const other = await sessionOnIndexedDb({ origin, storage: watchingNothing });
+    await other.session.newWorld("Other");
+    const otherDeleted = await other.session.deleteWorld(id);
+    await tab.session.keepStoredWorld();
+
+    expect({ deleted, otherDeleted, told: tab.session.view().fileError }).toEqual({
+      deleted: false,
+      otherDeleted: true,
+      told: DELETED_WORLD_TOLD,
+    });
+  });
+
+  it("G3: says another tab deleted a world this tab had deleted, restored under its id and opened again, when another tab then deletes it, without Web Locks", async () => {
+    vi.stubGlobal("navigator", {});
+    const origin = new IDBFactory();
+    const tab = await sessionOnIndexedDb({ origin });
+    tab.session.placementsEdited(tab.edited.place(0));
+    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    const id = tab.session.view().world?.id ?? "";
+
+    const deleted = await tab.session.deleteWorld(id);
+    await tab.repository.restore(id, SHOW, [], []);
+    const reopened = await tab.session.openWorld(id);
+    const other = await sessionOnIndexedDb({ origin, storage: watchingNothing });
+    await other.session.newWorld("Other");
+    const otherDeleted = await other.session.deleteWorld(id);
+    await tab.session.keepStoredWorld();
+
+    expect({ deleted, reopened, otherDeleted, told: tab.session.view().fileError }).toEqual({
+      deleted: true,
+      reopened: true,
+      otherDeleted: true,
+      told: "Show was deleted in another tab, so this tab doesn't save it again. Open another world, or export a .brr.zip to keep what's here.",
+    });
+  });
+
+  it("F6: keeps a world marked deleted in this tab, as its stored tombstone is, when its removal fails and taking the tombstone back fails too, so a later clear says it was deleted in this tab", async () => {
+    const origin = new IDBFactory();
+    const tab = await sessionOnIndexedDb({ origin, storage: removalFails });
+    tab.session.placementsEdited(tab.edited.place(0));
+    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    const id = tab.session.view().world?.id ?? "";
+    vi.spyOn(tab.repository, "untombstone").mockRejectedValueOnce(
+      new DOMException("The tombstone database couldn't be opened.", "UnknownError"),
+    );
+
+    const deleted = await tab.session.deleteWorld(id);
+    const tombstoned = await tab.repository.tombstoned(id);
+    await deletedDatabase(origin, worldDatabaseName(id));
+    await tab.session.keepStoredWorld();
+    const { manifest } = await tab.repository.checkStored(id, []);
+
+    expect({ deleted, tombstoned, told: tab.session.view().fileError, manifest }).toEqual({
+      deleted: false,
+      tombstoned: true,
+      told: "World 1 was deleted in this tab, so this tab doesn't save it again. Open another world, or export a .brr.zip to keep what's here.",
+      manifest: false,
+    });
+  });
+
+  it("F5: stores again a world the browser clears when taking back its tombstone fails, says it's saved again, and a reload opens it", async () => {
+    const origin = new IDBFactory();
+    const tab = await sessionOnIndexedDb({ origin });
+    tab.session.placementsEdited(tab.edited.place(0));
+    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    const id = tab.session.view().world?.id ?? "";
+    vi.spyOn(tab.repository, "untombstone").mockRejectedValue(
+      new DOMException("The tombstone database couldn't be opened.", "UnknownError"),
+    );
+
+    await deletedDatabase(origin, worldDatabaseName(id));
+    await tab.session.keepStoredWorld();
+    const reloaded = await sessionOnIndexedDb({ origin });
+
+    expect({
+      told: tab.session.view().fileError,
+      save: tab.session.view().world?.save,
+      unsavedEdits: tab.session.view().unsavedEdits,
+      reopens: reloaded.session.view().world?.id === id,
+    }).toEqual({ told: WORLD_1_STORED_AGAIN, save: "saved", unsavedEdits: false, reopens: true });
+  });
+});
+
+describe("the watch on the open world's stored copy", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("C1: checks once, and watches once more only to have the browser refuse it, when another tab upgrades the open world's database past the version this tab opens", async () => {
+    const origin = new IDBFactory();
+    const tab = await sessionOnIndexedDb({ origin });
+    tab.session.placementsEdited(tab.edited.place(0));
+    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    const id = tab.session.view().world?.id ?? "";
+    const stored = (await origin.databases()).find((db) => db.name === worldDatabaseName(id));
+    const upgrade = origin.open.bind(origin);
+    const opens = vi.spyOn(origin, "open");
+    const checks = vi.spyOn(tab.repository, "checkStored");
+    const watches = vi.spyOn(tab.repository, "watchStored");
+
+    await new Promise<void>((resolve, reject) => {
+      const request = upgrade(worldDatabaseName(id), (stored?.version ?? 0) + 1);
+      request.addEventListener("success", () => {
+        request.result.close();
+        resolve();
+      });
+      request.addEventListener("error", () => reject(request.error));
+    });
+    await vi.waitFor(() =>
+      expect(tab.session.view().fileError).toContain(
+        "This browser can't say whether World 1 is still saved here",
+      ),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    expect({
+      opens: opens.mock.calls.length,
+      checks: checks.mock.calls.length,
+      watches: watches.mock.calls.length,
+    }).toEqual({ opens: 5, checks: 1, watches: 1 });
+  });
+
+  it("G1: stores a world again on its own after each of three separate clears with no check from the user between them, and a reload opens it", async () => {
+    const origin = new IDBFactory();
+    const tab = await sessionOnIndexedDb({ origin });
+    tab.session.placementsEdited(tab.edited.place(0));
+    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    const id = tab.session.view().world?.id ?? "";
+    const checks = vi.spyOn(tab.repository, "checkStored");
+    const stored = async () => (await tab.repository.checkStored(id, [])).manifest;
+    const perClear: number[] = [];
+    const storedAfter: boolean[] = [];
+
+    for (let clear = 0; clear < 3; clear += 1) {
+      const before = checks.mock.calls.length;
+      await deletedDatabase(origin, worldDatabaseName(id));
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      const after = checks.mock.calls.length;
+      storedAfter.push(await stored());
+      perClear.push(after - before);
+    }
+    const reloaded = await sessionOnIndexedDb({ origin });
+
+    expect({
+      perClear,
+      storedAfter,
+      reopens: reloaded.session.view().world?.id === id,
+    }).toEqual({ perClear: [1, 1, 1], storedAfter: [true, true, true], reopens: true });
+  }, 20_000);
+
+  it("C1: stores a world again on its own at most three times when each copy it stores is gone at once, until the next check it's asked for", async () => {
+    const origin = new IDBFactory();
+    const restores = vi.fn<(id: string) => void>();
+    const tab = await sessionOnIndexedDb({ origin, storage: copiesDontStay(origin, restores) });
+    tab.session.placementsEdited(tab.edited.place(0));
+    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    const id = tab.session.view().world?.id ?? "";
+
+    await deletedDatabase(origin, worldDatabaseName(id));
+    await vi.waitFor(() => expect(restores).toHaveBeenCalledTimes(3));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const onItsOwn = restores.mock.calls.length;
+    await tab.session.keepStoredWorld();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    expect({ onItsOwn, afterTheCheck: restores.mock.calls.length }).toEqual({
+      onItsOwn: 3,
+      afterTheCheck: 7,
+    });
+  });
+
+  it("C1: stores a world the browser cleared again with no check from the user, when the first check fails while the clear is still under way", async () => {
+    const origin = new IDBFactory();
+    const tab = await sessionOnIndexedDb({ origin });
+    tab.session.placementsEdited(tab.edited.place(0));
+    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    const id = tab.session.view().world?.id ?? "";
+    vi.spyOn(tab.repository, "checkStored").mockRejectedValueOnce(
+      new DOMException("The connection was closed.", "AbortError"),
+    );
+
+    await deletedDatabase(origin, worldDatabaseName(id));
+    await vi.waitFor(() => expect(tab.session.view().fileError).toBe(WORLD_1_STORED_AGAIN));
+    const reloaded = await sessionOnIndexedDb({ origin });
+
+    expect({
+      save: tab.session.view().world?.save,
+      reopens: reloaded.session.view().world?.id === id,
+    }).toEqual({ save: "saved", reopens: true });
+  });
+
+  it.each(["writing its tombstone", "removing its database"] as const)(
+    "C2: keeps watching a world whose delete failed at %s, so the browser clearing it later stores it again with no check from the user, and a reload opens it",
+    async (failing) => {
+      const origin = new IDBFactory();
+      const tab = await sessionOnIndexedDb(
+        failing === "removing its database" ? { origin, storage: removalFails } : { origin },
+      );
+      tab.session.placementsEdited(tab.edited.place(0));
+      await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+      const id = tab.session.view().world?.id ?? "";
+      if (failing === "writing its tombstone") {
+        vi.spyOn(tab.repository, "tombstone").mockRejectedValueOnce(
+          new DOMException("The quota has been exceeded.", "QuotaExceededError"),
+        );
+      }
+
+      const deleted = await tab.session.deleteWorld(id);
+      await deletedDatabase(origin, worldDatabaseName(id));
+      await vi.waitFor(() => expect(tab.session.view().fileError).toBe(WORLD_1_STORED_AGAIN));
+      const reloaded = await sessionOnIndexedDb({ origin });
+
+      expect({ deleted, reopens: reloaded.session.view().world?.id === id }).toEqual({
+        deleted: false,
+        reopens: true,
+      });
+    },
+  );
+
+  it("C8 (M18): watches the world it reopens once the other tab lets it go, so the browser clearing it then stores it again with no check from the user", async () => {
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const origin = new IDBFactory();
+    const holder = await sessionOnIndexedDb({ origin });
+    holder.session.placementsEdited(holder.edited.place(0));
+    await vi.waitFor(() => expect(holder.session.view().unsavedEdits).toBe(false));
+    const id = holder.session.view().world?.id ?? "";
+    const reader = await sessionOnIndexedDb({ origin });
+    const readOnlyBefore = reader.session.view().readOnly;
+
+    await holder.session.newWorld("Other");
+    await vi.waitFor(() => expect(reader.session.view().readOnly).toBe(false));
+    await deletedDatabase(origin, worldDatabaseName(id));
+    await vi.waitFor(() => expect(reader.session.view().fileError).toBe(WORLD_1_STORED_AGAIN));
+    const { manifest } = await reader.repository.checkStored(id, []);
+
+    expect({ readOnlyBefore, manifest }).toEqual({ readOnlyBefore: true, manifest: true });
+  });
+
+  it("C8 (M13): stops watching a world it learns was deleted, so it doesn't check it again when the world's database then goes", async () => {
+    const origin = new IDBFactory();
+    const tab = await sessionOnIndexedDb({ origin });
+    tab.session.placementsEdited(tab.edited.place(0));
+    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    const id = tab.session.view().world?.id ?? "";
+    await tab.repository.tombstone(id);
+    await removedListEntry(origin, id);
+    await tab.session.keepStoredWorld();
+    const told = tab.session.view().fileError;
+    const checks = vi.spyOn(tab.repository, "checkStored");
+
+    await deletedDatabase(origin, worldDatabaseName(id));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    expect({ told, checksAfterTheDatabaseWent: checks.mock.calls.length }).toEqual({
+      told: DELETED_WORLD_TOLD,
+      checksAfterTheDatabaseWent: 0,
+    });
+  });
+
+  it("C6: leaves no database of a deleted world behind, once a tab that watched it hears the delete from another tab without Web Locks and checks it again", async () => {
+    vi.stubGlobal("navigator", {});
+    const origin = new IDBFactory();
+    const holding = await sessionOnIndexedDb({ origin });
+    holding.session.placementsEdited(holding.edited.place(0));
+    await vi.waitFor(() => expect(holding.session.view().unsavedEdits).toBe(false));
+    const id = holding.session.view().world?.id ?? "";
+    const deleting = await sessionOnIndexedDb({ origin });
+    await deleting.session.newWorld("Other");
+
+    const deleted = await deleting.session.deleteWorld(id);
+    await vi.waitFor(() => expect(holding.session.view().fileError).toBe(DELETED_WORLD_TOLD));
+    await holding.session.keepStoredWorld();
+    const databases = (await origin.databases()).map((db) => db.name);
+
+    expect({ deleted, left: databases.includes(worldDatabaseName(id)) }).toEqual({
+      deleted: true,
+      left: false,
+    });
+  });
+
+  it("C3: doesn't remove a world another tab holds when this tab opens it from a list that still names it while its list entry is gone", async () => {
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const origin = new IDBFactory();
+    const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
+    holding.session.placementsEdited(holding.edited.place(0));
+    await vi.waitFor(() => expect(holding.session.view().unsavedEdits).toBe(false));
+    const id = holding.session.view().world?.id ?? "";
+    const opening = await sessionOnIndexedDb({ origin });
+    await opening.session.newWorld("Mine");
+    const named = opening.session.view().worlds.some((world) => world.id === id);
+    await removedListEntry(origin, id);
+
+    const opened = await opening.session.openWorld(id);
+    const { manifest } = await holding.repository.checkStored(id, []);
+    await holding.session.keepStoredWorld();
+    const listedAgain = (await holding.repository.list()).some((world) => world.id === id);
+
+    expect({
+      named,
+      opened,
+      told: opening.session.view().fileError,
+      manifest,
+      holdingTabTold: holding.session.view().fileError,
+      listedAgain,
+    }).toEqual({
+      named: true,
+      opened: false,
+      told: "open failed: this world is open in another tab",
+      manifest: true,
+      holdingTabTold: WORLD_1_STORED_AGAIN,
+      listedAgain: true,
+    });
+  });
+
+  it("G2: leaves no lock behind when it refuses to open a world another tab holds, so a tab that opens the world once its holder lets it go can save it", async () => {
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const origin = new IDBFactory();
+    const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
+    holding.session.placementsEdited(holding.edited.place(0));
+    await vi.waitFor(() => expect(holding.session.view().unsavedEdits).toBe(false));
+    const id = holding.session.view().world?.id ?? "";
+    const opening = await sessionOnIndexedDb({ origin });
+    await opening.session.newWorld("Mine");
+    await removedListEntry(origin, id);
+
+    const opened = await opening.session.openWorld(id);
+    const leftIt = await holding.session.newWorld("Elsewhere");
+    const third = await sessionOnIndexedDb({ origin });
+    const thirdOpened = await third.session.openWorld(id);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    expect({
+      opened,
+      leftIt,
+      thirdOpened,
+      thirdWorld: third.session.view().world?.id === id,
+      thirdReadOnly: third.session.view().readOnly,
+    }).toEqual({
+      opened: false,
+      leftIt: true,
+      thirdOpened: true,
+      thirdWorld: true,
+      thirdReadOnly: false,
+    });
+  });
+});
+
+const WORLD_1_STORED_AGAIN =
+  "This browser cleared the saved copy of World 1. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.";
+
+const DELETED_WORLD_TOLD =
+  "World 1 was deleted in another tab, so this tab doesn't save it again. Open another world, or export a .brr.zip to keep what's here.";
+
+function watchingNothing(stored: IWorldRepository): IWorldRepository {
+  return new Proxy(stored, {
+    get: (target, key, receiver) =>
+      key === "watchStored" ? () => () => undefined : Reflect.get(target, key, receiver),
+  });
+}
+
+async function clearSiteData(origin: IDBFactory): Promise<void> {
+  for (const { name } of await origin.databases()) {
+    if (name !== undefined && name !== "brr-assets") await deletedDatabase(origin, name);
+  }
+}
+
+function removedListEntry(origin: IDBFactory, id: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const request = origin.open("brr-worlds");
+    request.addEventListener("success", () => {
+      const db = request.result;
+      const transaction = db.transaction("worlds", "readwrite");
+      transaction.objectStore("worlds").delete(id);
+      transaction.addEventListener("complete", () => {
+        db.close();
+        resolve();
+      });
+      transaction.addEventListener("error", () => reject(transaction.error));
+    });
+    request.addEventListener("error", () => reject(request.error));
+  });
+}
+
+function deletedDatabase(origin: IDBFactory, name: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const request = origin.deleteDatabase(name);
+    request.addEventListener("success", () => resolve());
+    request.addEventListener("error", () => reject(request.error));
+  });
+}
 
 describe("camera saving", () => {
   afterEach(() => {
@@ -537,6 +2522,53 @@ describe("camera saving", () => {
       afterRestoredView: afterOpen,
     });
   });
+
+  it("never saves a camera the pointer still holds, though a frame takes longer than the 500 ms save delay, and saves it 500 ms after it's let go", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const container = new Container();
+    container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+    container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
+    container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
+    const repository = new ViewRecordingRepository();
+    container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+    const session = container.get(WORLD_SESSION);
+    const camera = container.get(EDITOR_CAMERA);
+    await session.start(new BaseplateWorld(), "test");
+    const saves = (): number => repository.savedViews.length;
+    const afterStart = saves();
+
+    camera.setHeld(true);
+    camera.orbit(5, 0);
+    session.pollCamera();
+    await vi.advanceTimersByTimeAsync(600);
+    const afterSlowFrame = saves();
+    camera.orbit(5, 0);
+    session.pollCamera();
+    for (let i = 0; i < 10; i++) {
+      await vi.advanceTimersByTimeAsync(200);
+      session.pollCamera();
+    }
+    const heldAtRest = saves();
+    camera.setHeld(false);
+    session.pollCamera();
+    await vi.advanceTimersByTimeAsync(499);
+    const justBeforeSettled = saves();
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect({
+      afterSlowFrame,
+      heldAtRest,
+      justBeforeSettled,
+      settled: saves(),
+      settledView: repository.savedViews.at(-1),
+    }).toEqual({
+      afterSlowFrame: afterStart,
+      heldAtRest: afterStart,
+      justBeforeSettled: afterStart,
+      settled: afterStart + 1,
+      settledView: camera.savedView(),
+    });
+  });
 });
 
 function storeTheOldWay(factory: IDBFactory, file: LibraryImport): Promise<void> {
@@ -573,7 +2605,7 @@ it("compacts the user's model files stored as whole archives in idle time after 
   const repository = container.get(WORLD_REPOSITORY);
   const bytes = new TextEncoder().encode("0 My shed\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n");
   const shed = { sha256: await contentSha256(bytes), name: "my-shed.ldr", bytes, number: 1 };
-  await repository.putImportedFile(shed);
+  await repository.putImportedFiles([shed]);
   await storeTheOldWay(factory, shed);
   const session = container.get(WORLD_SESSION);
 
@@ -600,21 +2632,236 @@ it("compacts the user's model files stored as whole archives in idle time after 
   });
 });
 
-async function sessionOnIndexedDb() {
+class AskedStorage implements PersistentStorage {
+  persistRequests = 0;
+
+  constructor(private readonly grants: boolean) {}
+
+  async persist(): Promise<boolean> {
+    this.persistRequests++;
+    return this.grants;
+  }
+
+  async persisted(): Promise<boolean> {
+    return this.grants && this.persistRequests > 0;
+  }
+}
+
+function sessionAsking(storage: PersistentStorage) {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
   container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
   container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
   container.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+  container.rebind(PERSISTENT_STORAGE).toConstantValue(storage);
+  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
+  return { session: container.get(WORLD_SESSION), repository: container.get(WORLD_REPOSITORY) };
+}
+
+it.each([
+  ["refuses", false, "best-effort"],
+  ["grants", true, "persisted"],
+] as const)(
+  "says whether this browser keeps the saved worlds when it %s persistent storage on the first save",
+  async (_answer, grants, afterSave) => {
+    const storage = new AskedStorage(grants);
+    const { session } = sessionAsking(storage);
+    const edited = new BaseplateWorld();
+    await session.start(edited, "test");
+    await vi.waitFor(() => expect(session.view().storageKept).not.toBe("unknown"));
+    const atOpen = session.view().storageKept;
+
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(storage.persistRequests).toBe(1));
+    await vi.waitFor(() => expect(session.view().storageKept).toBe(afterSave));
+
+    expect(atOpen).toBe("best-effort");
+  },
+);
+
+class PromptedStorage implements PersistentStorage {
+  asked = false;
+  private granted = false;
+  private readonly answer = Promise.withResolvers<boolean>();
+
+  persist(): Promise<boolean> {
+    this.asked = true;
+    return this.answer.promise;
+  }
+
+  async persisted(): Promise<boolean> {
+    return this.granted;
+  }
+
+  allow(): void {
+    this.granted = true;
+    this.answer.resolve(true);
+  }
+}
+
+it("stops saying this browser can clear saved worlds once it grants persistent storage after the save that asked, without another save", async () => {
+  const storage = new PromptedStorage();
+  const { session, repository } = sessionAsking(storage);
+  const edited = new BaseplateWorld();
+  await session.start(edited, "test");
+  session.placementsEdited(edited.place(0));
+  await vi.waitFor(() => expect(storage.asked).toBe(true));
+  await vi.waitFor(() =>
+    expect(session.view().world).toMatchObject({ placements: 1, save: "saved" }),
+  );
+  await vi.waitFor(() => expect(session.view().storageKept).toBe("best-effort"));
+  const saves = vi.spyOn(repository, "save");
+
+  storage.allow();
+
+  await vi.waitFor(() => expect(session.view().storageKept).toBe("persisted"));
+  expect(saves).not.toHaveBeenCalled();
+});
+
+interface IndexedDbTab {
+  readonly origin?: IDBFactory;
+  readonly storage?: (stored: IWorldRepository) => IWorldRepository;
+  readonly edited?: BaseplateWorld;
+}
+
+async function sessionOnIndexedDb({
+  origin = new IDBFactory(),
+  storage,
+  edited = new BaseplateWorld(),
+}: IndexedDbTab = {}) {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+  container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
+  container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
+  container.rebind(INDEXED_DB).toConstantValue(origin);
   container.rebind(PERSISTENT_STORAGE).toConstantValue(null);
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
+  if (storage) {
+    const faulty = storage(container.get(WORLD_REPOSITORY));
+    container.rebind(WORLD_REPOSITORY).toConstantValue(faulty);
+  }
   const session = container.get(WORLD_SESSION);
   const repository = container.get(WORLD_REPOSITORY);
   const layers = container.get(LAYER_SERVICE);
-  const edited = new BaseplateWorld();
   await session.start(edited, "test");
   return { session, repository, layers, edited, container };
 }
+
+class CountingIndexedDb extends IDBFactory {
+  private readonly opened: string[] = [];
+
+  override open(name: string, version?: number): IDBOpenDBRequest {
+    this.opened.push(name);
+    return super.open(name, version);
+  }
+
+  opens(name: string): number {
+    return this.opened.filter((opened) => opened === name).length;
+  }
+}
+
+class PlanOpeningWorld extends BaseplateWorld {
+  importOpensWhenPlaced = Number.NaN;
+  private readonly importOpens: () => number;
+
+  constructor(importOpens: () => number) {
+    super();
+    this.importOpens = importOpens;
+  }
+
+  override async addImportedModel(): Promise<ModelFileOutcome> {
+    return { kind: "added", item: "imported" };
+  }
+
+  override async addPlan(): Promise<PlanOpening> {
+    this.importOpensWhenPlaced = this.importOpens();
+    return { kind: "opened" };
+  }
+}
+
+const utf8 = new TextEncoder();
+
+async function customModel(name: string, bricks: number): Promise<ImportedFile> {
+  const lines = [`0 ${name}, ${bricks} bricks`];
+  for (let i = 0; i < bricks; i++) {
+    lines.push(`1 4 ${(i % 32) * 20} ${-24 * Math.floor(i / 32)} 0 1 0 0 0 1 0 0 0 1 3001.dat`);
+  }
+  const bytes = utf8.encode(`${lines.join("\n")}\n`);
+  return { sha256: await contentSha256(bytes), name, bytes };
+}
+
+function planCarrying(files: ReadonlyArray<ImportedFile>): PlanArchive {
+  const shards = worldShardsV1(
+    files.map((file, i) => ({
+      ref: importRef(file.sha256),
+      color: 0,
+      x: i * BASEPLATE_LDU,
+      z: 0,
+      yPlates: 0,
+      rot: 0,
+    })),
+    [],
+  );
+  const plan = {
+    name: "Show floor",
+    originChunkX: 0,
+    originChunkZ: 0,
+    maxOverhangMm: 0,
+    maxReachMm: 700,
+    footprint: { roomWidthMm: 4800, roomDepthMm: 3000, tables: [], obstacles: [] },
+  };
+  return {
+    manifest: planManifest(
+      { bundleVersion: "test", plan, disclaimer: "disclaimer" },
+      shards.map(shardEntry),
+    ),
+    shards,
+    credits: "credits",
+    outputs: { "plan.svg": "<svg/>", "parts.csv": "", "bricklink.xml": "", "rebrickable.csv": "" },
+    imports: files,
+  };
+}
+
+describe("plan files", () => {
+  it("stores every model file an opened plan carries over one connection, each numbered and holding only its own bytes", async () => {
+    const indexedDb = new CountingIndexedDb();
+    const edited = new PlanOpeningWorld(() => indexedDb.opens(IMPORT_DATABASE));
+    const { session, repository } = await sessionOnIndexedDb({ edited, origin: indexedDb });
+    const files = await Promise.all([
+      customModel("my-station.mpd", 20_000),
+      customModel("my-module.ldr", 9_000),
+      customModel("my-cottage.ldr", 30),
+      customModel("my-module.ldr", 12_000),
+      customModel("my-yard.ldr", 15_000),
+    ]);
+
+    const opened = await session.openPlan(repository.packPlanArchive(planCarrying(files)));
+    const importOpensToStore = indexedDb.opens(IMPORT_DATABASE) - edited.importOpensWhenPlaced;
+    const stored = await Promise.all(files.map((file) => repository.importedFile(file.sha256)));
+
+    expect({
+      opened,
+      fileError: session.view().fileError,
+      importOpensToStore,
+      numbered: stored.map((file) => `${file?.name} ${file?.number}`).toSorted(),
+      storedAsCarried: stored.map((file) => file?.bytes),
+      storedBufferBytes: stored.map((file) => file?.bytes.buffer.byteLength),
+    }).toEqual({
+      opened: true,
+      fileError: null,
+      importOpensToStore: 1,
+      numbered: [
+        "my-cottage.ldr 1",
+        "my-module.ldr 1",
+        "my-module.ldr 2",
+        "my-station.mpd 1",
+        "my-yard.ldr 1",
+      ],
+      storedAsCarried: files.map((file) => file.bytes),
+      storedBufferBytes: files.map((file) => file.bytes.byteLength),
+    });
+  });
+});
 
 const SHOW: WorldHeader = {
   name: "Show",
@@ -644,6 +2891,10 @@ const LABELS = noteShards([
   },
 ]);
 const PLATE: PlacementRecordV2 = { ref: BASEPLATE, color: 2, x: 0, z: 0, yPlates: 0, rot: 0 };
+
+function worldNames(session: IWorldSession): ReadonlyArray<string> {
+  return session.view().worlds.map((world) => world.name);
+}
 
 function showArchive(
   repository: IWorldRepository,
@@ -949,14 +3200,76 @@ describe("imported world names", () => {
         .toSorted(),
     ).toEqual(
       [
-        "World 1",
         "Show",
         "Show (2)",
-        "World 1 (2)",
+        "World 1",
         longest,
         `${longest.slice(0, WORLD_NAME_MAX_LENGTH - " (2)".length)} (2)`,
       ].toSorted(),
     );
+  });
+
+  it("opens a world exported as World 1 in a fresh profile under that name, in place of the empty World 1 the profile starts with, storing exactly the archive's world, and keeps a World 1 that holds anything", async () => {
+    const exported = { ...SHOW, name: "World 1" };
+    const fresh = await sessionOnIndexedDb();
+    const archive = showArchive(fresh.repository, [PLATE], exported);
+    const sent = await fresh.repository.readArchive(archive);
+    if (!sent.ok) throw new Error("the archive doesn't read back");
+    const startedWith = worldNames(fresh.session);
+    expect(await fresh.session.importWorld(archive)).toBe(true);
+    const stored = await fresh.repository.read(fresh.session.view().world?.id ?? "");
+    if (!stored.ok) throw new Error("the opened world didn't store");
+
+    const used = await sessionOnIndexedDb();
+    used.session.placementsEdited(used.edited.place(1));
+    await vi.waitFor(() => expect(used.session.view().world?.placements).toBe(1));
+    expect(await used.session.importWorld(showArchive(used.repository, [PLATE], exported))).toBe(
+      true,
+    );
+
+    expect({
+      startedWith,
+      worlds: worldNames(fresh.session),
+      open: fresh.session.view().world?.name,
+      manifest: stored.value.manifest,
+      shards: stored.value.shards,
+      notes: stored.value.notes,
+    }).toEqual({
+      startedWith: ["World 1"],
+      worlds: ["World 1"],
+      open: "World 1",
+      manifest: sent.value.manifest,
+      shards: sent.value.shards,
+      notes: sent.value.notes,
+    });
+    expect(worldNames(used.session).toSorted()).toEqual(["World 1", "World 1 (2)"]);
+  });
+
+  it("keeps saving a world opened in a fresh profile in place of World 1 from an archive whose baseplate sits off the stud grid, its edits included", async () => {
+    const fresh = await sessionOnIndexedDb();
+    const offGrid = { ...PLATE, x: 10, z: 30 };
+    const archive = showArchive(fresh.repository, [offGrid], { ...SHOW, name: "World 1" });
+
+    const opened = await fresh.session.importWorld(archive);
+    fresh.session.placementsEdited(fresh.edited.place(1));
+    await vi.waitFor(() => expect(fresh.session.view().world?.placements).toBe(2));
+    const stored = await fresh.repository.read(fresh.session.view().world?.id ?? "");
+    if (!stored.ok) throw new Error("the opened world didn't store");
+
+    expect({
+      opened,
+      worlds: worldNames(fresh.session),
+      save: fresh.session.view().world?.save,
+      placed: stored.value.shards.flatMap((shard) => shard.placements.map(({ x, z }) => [x, z])),
+    }).toEqual({
+      opened: true,
+      worlds: ["World 1"],
+      save: "saved",
+      placed: [
+        [10, 30],
+        [BASEPLATE_LDU, 0],
+      ],
+    });
   });
 
   it("names an untyped new world the lowest World N no stored world has, and a typed name a stored world has with the next free number, so New never repeats a stored world's name", async () => {
@@ -974,6 +3287,168 @@ describe("imported world names", () => {
         .worlds.map((world) => world.name)
         .toSorted(),
     ).toEqual(["World 1", "World 2", "World 3", "World 2 (2)"].toSorted());
+  });
+});
+
+type FirstWorldTab = Awaited<ReturnType<typeof sessionOnIndexedDb>>;
+
+const CLUB_TABLE = {
+  id: 1,
+  name: "Club table",
+  widthMm: 1200,
+  depthMm: 600,
+  heightMm: 750,
+  color: "#8c564b",
+  owned: 4,
+};
+
+function worldOneArchive(repository: IWorldRepository): Uint8Array {
+  return showArchive(repository, [PLATE], { ...SHOW, name: "World 1" });
+}
+
+function listEntryRemovalFails(origin: IDBFactory): (stored: IWorldRepository) => IWorldRepository {
+  return (stored) =>
+    new Proxy(stored, {
+      get: (target, key, receiver) =>
+        key === "remove"
+          ? async (id: string) => {
+              await deletedDatabase(origin, worldDatabaseName(id));
+              throw new Error("UnknownError: the world list couldn't be written");
+            }
+          : Reflect.get(target, key, receiver),
+    });
+}
+
+function copiesDontStay(
+  origin: IDBFactory,
+  restored: (id: string) => void,
+): (stored: IWorldRepository) => IWorldRepository {
+  return (stored) =>
+    new Proxy(stored, {
+      get: (target, key, receiver) =>
+        key === "restore"
+          ? async (...args: Parameters<IWorldRepository["restore"]>) => {
+              const summary = await target.restore(...args);
+              restored(args[0]);
+              await deletedDatabase(origin, worldDatabaseName(args[0]));
+              return summary;
+            }
+          : Reflect.get(target, key, receiver),
+    });
+}
+
+function removalFails(stored: IWorldRepository): IWorldRepository {
+  return new Proxy(stored, {
+    get: (target, key, receiver) =>
+      key === "remove"
+        ? async () => {
+            throw new Error("UnknownError: the database couldn't be deleted");
+          }
+        : Reflect.get(target, key, receiver),
+  });
+}
+
+describe("opening an archive in place of the untouched World 1", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each<[string, (tab: FirstWorldTab) => void, ReadonlyArray<string>]>([
+    ["a renamed layer", ({ layers }) => layers.rename(BASE_LAYER_ID, "Plates"), ["World 1 (2)"]],
+    ["a locked layer", ({ layers }) => layers.setLocked(BASE_LAYER_ID, true), ["World 1 (2)"]],
+    ["a hidden layer", ({ layers }) => layers.setVisible(BASE_LAYER_ID, false), ["World 1 (2)"]],
+    ["an added layer", ({ layers }) => layers.create("Scenery", "parts"), ["World 1 (2)"]],
+    [
+      "third-party track allowed",
+      ({ edited }) => {
+        edited.allowThirdParty = true;
+      },
+      ["World 1 (2)"],
+    ],
+    [
+      "a table type and no plan",
+      ({ session }) => session.plansEdited({ ...NO_PLANS, tableTypes: [CLUB_TABLE] }),
+      ["World 1 (2)"],
+    ],
+    ["only a moved camera", ({ container }) => container.get(EDITOR_CAMERA).orbit(5, 0), []],
+  ])(
+    "keeps a World 1 with %s, where a fresh world differs, and replaces it otherwise",
+    async (_setting, configure, keptBeside) => {
+      const tab = await sessionOnIndexedDb();
+      configure(tab);
+      tab.session.documentEdited();
+      tab.session.pollCamera();
+
+      expect(await tab.session.importWorld(worldOneArchive(tab.repository))).toBe(true);
+
+      expect(worldNames(tab.session).toSorted()).toEqual(["World 1", ...keptBeside]);
+      expect(tab.session.view().world?.name).toBe(keptBeside[0] ?? "World 1");
+    },
+  );
+
+  it("keeps World 1 when another tab has it open read-only as this tab opens an archive of that name, opening the archive under a name of its own, and lets the other tab go on editing World 1", async () => {
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const origin = new IDBFactory();
+    const opener = await sessionOnIndexedDb({ origin });
+    const reader = await sessionOnIndexedDb({ origin });
+    const readOnlyBefore = reader.session.view().readOnly;
+
+    expect(await opener.session.importWorld(worldOneArchive(opener.repository))).toBe(true);
+    await vi.waitFor(() => expect(reader.session.view().readOnly).toBe(false));
+    reader.session.placementsEdited(reader.edited.place(1));
+    await vi.waitFor(() => expect(reader.session.view().world?.placements).toBe(1));
+
+    expect({
+      readOnlyBefore,
+      opener: {
+        open: opener.session.view().world?.name,
+        worlds: worldNames(opener.session).toSorted(),
+        notice: opener.session.view().fileError,
+      },
+      reader: {
+        open: reader.session.view().world?.name,
+        worlds: worldNames(reader.session).toSorted(),
+        saved: reader.session.view().world?.save,
+        notice: reader.session.view().fileError,
+      },
+      stored: (await opener.repository.list())
+        .map(({ name, placements }) => `${name}: ${placements}`)
+        .toSorted(),
+    }).toEqual({
+      readOnlyBefore: true,
+      opener: {
+        open: "World 1 (2)",
+        worlds: ["World 1", "World 1 (2)"],
+        notice:
+          '"World 1 (2)" opened as a world of its own. "World 1" is open in another tab, so it\'s still in the world list.',
+      },
+      reader: {
+        open: "World 1",
+        worlds: ["World 1", "World 1 (2)"],
+        saved: "saved",
+        notice: null,
+      },
+      stored: ["World 1 (2): 1", "World 1: 1"],
+    });
+  });
+
+  it("reports the archive as opened when removing the empty World 1 afterwards fails, and lists both worlds", async () => {
+    const { session, repository } = await sessionOnIndexedDb({ storage: removalFails });
+
+    expect(await session.importWorld(showArchive(repository, [PLATE]))).toBe(true);
+
+    expect({
+      open: session.view().world?.name,
+      worlds: worldNames(session).toSorted(),
+      listed: (await repository.list()).map(({ name }) => name).toSorted(),
+      notice: session.view().fileError,
+    }).toEqual({
+      open: "Show",
+      worlds: ["Show", "World 1"],
+      listed: ["Show", "World 1"],
+      notice:
+        '"Show" opened as a world of its own. "World 1" couldn\'t be removed (UnknownError: the database couldn\'t be deleted), so it\'s still in the world list.',
+    });
   });
 });
 

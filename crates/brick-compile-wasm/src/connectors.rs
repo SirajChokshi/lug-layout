@@ -12,9 +12,10 @@ use serde_json::Value;
 
 use crate::reply::InferredRecords;
 use crate::request::ConnectorInputs;
+use crate::wire;
 
-const SHADOW_NAMESPACE: &str = "shadow:";
-const SHADOW_PATCH_NAMESPACE: &str = "shadow-patch:";
+const SHADOW_NAMESPACE: &str = wire::namespace::SHADOW;
+const SHADOW_PATCH_NAMESPACE: &str = wire::namespace::SHADOW_PATCH;
 
 struct Namespaced<'l, L: Library> {
     library: &'l L,

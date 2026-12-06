@@ -13,6 +13,7 @@ import {
   decodeWorldManifest,
   decodeWorldShard,
   importPath,
+  manifestToV3,
   noteShardEntry,
   noteShardReferenceIssues,
   parseImportPath,
@@ -23,6 +24,7 @@ import {
   shardEntry,
   shardName,
   shardReferenceIssues,
+  shardToV3,
   worldArchiveFiles,
   worldManifest,
   type ConsistRecordV1,
@@ -36,9 +38,16 @@ import {
   type WorldManifestV2,
 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
-import { deleteDatabase, openDatabase, requestResult, transactionDone } from "./indexed-db.ts";
+import {
+  deleteDatabase,
+  openDatabase,
+  openExistingDatabase,
+  requestResult,
+  transactionDone,
+  type StoreSpec,
+} from "./indexed-db.ts";
 import type { PersistentStorage } from "./persistent-storage.ts";
-import { INDEXED_DB, PERSISTENT_STORAGE } from "./tokens.ts";
+import { INDEXED_DB, PERSISTENCE_REQUESTS } from "./tokens.ts";
 import { readZip, writeStoredZip } from "./zip.ts";
 
 export const WORLD_INDEX_DATABASE = "brr-worlds";
@@ -46,14 +55,25 @@ export const WORLD_DATABASE_PREFIX = "brr-world-";
 export const IMPORT_DATABASE = "brr-imports";
 const IMPORT_DATABASE_VERSION = 2;
 const KIT_DATABASE = "brr-kits";
+const DELETED_WORLDS_DATABASE = "brr-deleted-worlds";
+const DELETED_WORLDS_STORE = "deleted";
 export const IMPORT_STORE = "files";
 const IMPORT_NAME_INDEX = "name";
+const IMPORT_TRANSACTION_BYTES = 1_048_576;
 const KIT_STORE = "kits";
 const KIT_ARCHIVE_STORE = "archives";
 const WORLD_INDEX_STORE = "worlds";
 const MANIFEST_STORE = "manifest";
 const SHARD_STORE = "shards";
 const MANIFEST_KEY = "manifest";
+const SHEET_SET_STORE = "sheet-sets";
+const SHEET_SET_KEY = "plans";
+export const WORLD_DATABASE_VERSION = 2;
+const WORLD_STORES: ReadonlyArray<StoreSpec> = [
+  { name: MANIFEST_STORE },
+  { name: SHARD_STORE },
+  { name: SHEET_SET_STORE },
+];
 const NOTE_SHARD_KEY_PREFIX = "notes/";
 
 export interface ShardFile {
@@ -92,8 +112,16 @@ export class WorldNotStored extends Error {
   }
 }
 
+export interface StoredWorldCheck {
+  readonly listed: boolean;
+  readonly manifest: boolean;
+  readonly missingImports: ReadonlyArray<string>;
+}
+
 export interface IWorldRepository {
   list(): Promise<ReadonlyArray<WorldIndexEntry>>;
+  checkStored(id: string, imports: Iterable<string>): Promise<StoredWorldCheck>;
+  watchStored(id: string, lost: () => void): () => void;
   create(
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
@@ -108,13 +136,18 @@ export interface IWorldRepository {
     notes: ReadonlyArray<NoteShardV2>,
   ): Promise<WorldIndexEntry>;
   remove(id: string): Promise<void>;
+  tombstone(id: string): Promise<void>;
+  tombstoned(id: string): Promise<boolean>;
+  untombstone(id: string): Promise<void>;
   shardFiles(id: string): Promise<ReadonlyArray<ShardFile>>;
   packArchive(archive: WorldArchive): Uint8Array;
   readArchive(bytes: Uint8Array): Promise<Decoded<WorldArchive>>;
   readWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<Decoded<WorldFiles>>;
   packPlanArchive(archive: PlanArchive): Uint8Array;
   readPlanArchive(bytes: Uint8Array): Promise<Decoded<PlanArchive>>;
-  putImportedFile(file: LibraryImport): Promise<void>;
+  sheetSets(id: string): Promise<unknown>;
+  putSheetSets(id: string, sets: unknown): Promise<void>;
+  putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void>;
   importedFile(sha256: string): Promise<StoredImport | undefined>;
   importNumbers(name: string): Promise<ReadonlyArray<number>>;
   kits(): Promise<ReadonlyArray<KitIndexEntry>>;
@@ -126,16 +159,20 @@ export interface IWorldRepository {
 const HEX_RADIX = 16;
 const HEX_BYTE_DIGITS = 2;
 
-export async function withImportDatabase<T>(
-  factory: IDBFactory,
-  use: (db: IDBDatabase) => Promise<T>,
-): Promise<T> {
-  const db = await openDatabase(
+function openImportDatabase(factory: IDBFactory): Promise<IDBDatabase> {
+  return openDatabase(
     factory,
     IMPORT_DATABASE,
     [{ name: IMPORT_STORE, keyPath: "sha256", indexes: [IMPORT_NAME_INDEX] }],
     IMPORT_DATABASE_VERSION,
   );
+}
+
+export async function withImportDatabase<T>(
+  factory: IDBFactory,
+  use: (db: IDBDatabase) => Promise<T>,
+): Promise<T> {
+  const db = await openImportDatabase(factory);
   try {
     return await use(db);
   } finally {
@@ -167,6 +204,25 @@ function storedNumber(value: object): number | null {
   if (!("number" in value)) return null;
   const { number } = value;
   return typeof number === "number" && Number.isSafeInteger(number) && number > 0 ? number : null;
+}
+
+function transactionBatches(
+  files: ReadonlyArray<LibraryImport>,
+): ReadonlyArray<ReadonlyArray<LibraryImport>> {
+  const batches: LibraryImport[][] = [];
+  let batch: LibraryImport[] = [];
+  let bytes = 0;
+  for (const file of files) {
+    if (batch.length > 0 && bytes + file.bytes.byteLength > IMPORT_TRANSACTION_BYTES) {
+      batches.push(batch);
+      batch = [];
+      bytes = 0;
+    }
+    batch.push(file);
+    bytes += file.bytes.byteLength;
+  }
+  if (batch.length > 0) batches.push(batch);
+  return batches;
 }
 
 export function storedImport(value: unknown): StoredImport | null {
@@ -271,7 +327,10 @@ export class IndexedDbWorldRepository implements IWorldRepository {
 
   constructor(
     @inject(INDEXED_DB) private readonly factory: IDBFactory,
-    @inject(PERSISTENT_STORAGE) private readonly storage: PersistentStorage | null,
+    @inject(PERSISTENCE_REQUESTS) private readonly storage: Pick<
+      PersistentStorage,
+      "persist"
+    > | null,
   ) {}
 
   private requestPersistenceOnce(): void {
@@ -287,10 +346,47 @@ export class IndexedDbWorldRepository implements IWorldRepository {
   }
 
   private openWorld(id: string): Promise<IDBDatabase> {
-    return openDatabase(this.factory, worldDatabaseName(id), [
-      { name: MANIFEST_STORE },
-      { name: SHARD_STORE },
-    ]);
+    return openDatabase(this.factory, worldDatabaseName(id), WORLD_STORES, WORLD_DATABASE_VERSION);
+  }
+
+  private openExistingWorld(id: string): Promise<IDBDatabase | null> {
+    return openExistingDatabase(
+      this.factory,
+      worldDatabaseName(id),
+      WORLD_STORES,
+      WORLD_DATABASE_VERSION,
+    );
+  }
+
+  async sheetSets(id: string): Promise<unknown> {
+    if (!(await this.listed(id))) return undefined;
+    return this.withExistingWorld(id, (db) =>
+      requestResult(
+        db.transaction(SHEET_SET_STORE).objectStore(SHEET_SET_STORE).get(SHEET_SET_KEY),
+      ),
+    );
+  }
+
+  async putSheetSets(id: string, sets: unknown): Promise<void> {
+    if (!(await this.listed(id))) return;
+    await this.withExistingWorld(id, async (db) => {
+      const transaction = db.transaction(SHEET_SET_STORE, "readwrite");
+      transaction.objectStore(SHEET_SET_STORE).put(sets, SHEET_SET_KEY);
+      await transactionDone(transaction);
+    });
+  }
+
+  private async withExistingWorld<T>(
+    id: string,
+    use: (db: IDBDatabase) => Promise<T>,
+  ): Promise<T | undefined> {
+    const db = await this.openExistingWorld(id);
+    if (db === null) return undefined;
+    try {
+      return await use(db);
+    } finally {
+      db.close();
+    }
   }
 
   private async withIndex<T>(use: (db: IDBDatabase) => Promise<T>): Promise<T> {
@@ -300,6 +396,17 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     } finally {
       db.close();
     }
+  }
+
+  private async withWorldCopy<T>(
+    id: string,
+    expected: StoredCopy,
+    use: (db: IDBDatabase) => Promise<T>,
+  ): Promise<T> {
+    if (expected === "fresh") return this.withWorld(id, use);
+    const stored = await this.withExistingWorld(id, use);
+    if (stored === undefined) throw new WorldNotStored(id);
+    return stored;
   }
 
   private async withWorld<T>(id: string, use: (db: IDBDatabase) => Promise<T>): Promise<T> {
@@ -316,6 +423,65 @@ export class IndexedDbWorldRepository implements IWorldRepository {
       requestResult(db.transaction(WORLD_INDEX_STORE).objectStore(WORLD_INDEX_STORE).getAll()),
     );
     return indexEntries(values).toSorted((a, b) => b.savedAt - a.savedAt);
+  }
+
+  async checkStored(id: string, imports: Iterable<string>): Promise<StoredWorldCheck> {
+    const listed = await this.listed(id);
+    const manifest =
+      (await this.withExistingWorld(
+        id,
+        async (db) =>
+          (await requestResult(
+            db.transaction(MANIFEST_STORE).objectStore(MANIFEST_STORE).count(MANIFEST_KEY),
+          )) > 0,
+      )) ?? false;
+    const wanted = [...new Set(imports)];
+    const missingImports =
+      wanted.length === 0
+        ? []
+        : await this.withImports(async (db) => {
+            const store = db.transaction(IMPORT_STORE).objectStore(IMPORT_STORE);
+            const counts = await Promise.all(
+              wanted.map((sha256) => requestResult(store.count(sha256))),
+            );
+            return wanted.filter((_, i) => counts[i] === 0);
+          });
+    return { listed, manifest, missingImports };
+  }
+
+  watchStored(id: string, lost: () => void): () => void {
+    const held: IDBDatabase[] = [];
+    let watching = true;
+    const stop = (): void => {
+      watching = false;
+      for (const db of held.splice(0)) db.close();
+    };
+    const gone = (): void => {
+      if (!watching) return;
+      stop();
+      lost();
+    };
+    const hold = (db: IDBDatabase | null): void => {
+      if (db === null) {
+        gone();
+        return;
+      }
+      if (!watching) {
+        db.close();
+        return;
+      }
+      held.push(db);
+      db.addEventListener("close", gone);
+      db.addEventListener("versionchange", gone);
+    };
+    for (const opening of [
+      this.openIndex(),
+      this.openExistingWorld(id),
+      openImportDatabase(this.factory),
+    ]) {
+      void opening.then(hold, stop);
+    }
+    return stop;
   }
 
   private async writeSummary(id: string, manifest: WorldManifestV2): Promise<WorldIndexEntry> {
@@ -343,13 +509,15 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     return this.write(crypto.randomUUID(), wholeWorld(header, shards, notes), "fresh");
   }
 
-  restore(
+  async restore(
     id: string,
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
   ): Promise<WorldIndexEntry> {
-    return this.write(id, wholeWorld(header, shards, notes), "fresh");
+    const summary = await this.write(id, wholeWorld(header, shards, notes), "fresh");
+    await this.untombstone(id).catch(() => undefined);
+    return summary;
   }
 
   async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
@@ -377,7 +545,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
         noteShardReferenceIssues(index, value, path),
       );
     }
-    const manifest = await this.withWorld(id, async (db) => {
+    const manifest = await this.withWorldCopy(id, expected, async (db) => {
       const transaction = db.transaction([MANIFEST_STORE, SHARD_STORE], "readwrite");
       const done = transactionDone(transaction);
       const manifests = transaction.objectStore(MANIFEST_STORE);
@@ -408,12 +576,14 @@ export class IndexedDbWorldRepository implements IWorldRepository {
       );
       const shards = transaction.objectStore(SHARD_STORE);
       for (const superChunk of change.drop) shards.delete(shardName(superChunk));
-      for (const shard of change.put) shards.put(canonicalJson(shard), shardName(shard.superChunk));
+      for (const shard of change.put) {
+        shards.put(canonicalJson(shardToV3(shard)), shardName(shard.superChunk));
+      }
       for (const superChunk of change.dropNotes) shards.delete(noteShardKey(superChunk));
       for (const shard of change.putNotes) {
         shards.put(canonicalJson(shard), noteShardKey(shard.superChunk));
       }
-      manifests.put(canonicalJson(next), MANIFEST_KEY);
+      manifests.put(canonicalJson(manifestToV3(next)), MANIFEST_KEY);
       await done;
       return next;
     });
@@ -497,6 +667,42 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     });
   }
 
+  async tombstone(id: string): Promise<void> {
+    await this.withDeletedWorlds(async (db) => {
+      const transaction = db.transaction(DELETED_WORLDS_STORE, "readwrite");
+      transaction.objectStore(DELETED_WORLDS_STORE).put({ id });
+      await transactionDone(transaction);
+    });
+  }
+
+  tombstoned(id: string): Promise<boolean> {
+    return this.withDeletedWorlds(
+      async (db) =>
+        (await requestResult(
+          db.transaction(DELETED_WORLDS_STORE).objectStore(DELETED_WORLDS_STORE).count(id),
+        )) > 0,
+    );
+  }
+
+  async untombstone(id: string): Promise<void> {
+    await this.withDeletedWorlds(async (db) => {
+      const transaction = db.transaction(DELETED_WORLDS_STORE, "readwrite");
+      transaction.objectStore(DELETED_WORLDS_STORE).delete(id);
+      await transactionDone(transaction);
+    });
+  }
+
+  private async withDeletedWorlds<T>(use: (db: IDBDatabase) => Promise<T>): Promise<T> {
+    const db = await openDatabase(this.factory, DELETED_WORLDS_DATABASE, [
+      { name: DELETED_WORLDS_STORE, keyPath: "id" },
+    ]);
+    try {
+      return await use(db);
+    } finally {
+      db.close();
+    }
+  }
+
   async shardFiles(id: string): Promise<ReadonlyArray<ShardFile>> {
     const stored = await this.read(id);
     if (!stored.ok) return [];
@@ -506,7 +712,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
         name: shardName(shard.superChunk),
         placements: shard.placements.length,
         track: shard.track.length,
-        bytes: utf8.encode(canonicalJson(shard)).length,
+        bytes: utf8.encode(canonicalJson(shardToV3(shard))).length,
       }));
   }
 
@@ -600,12 +806,17 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     return withImportDatabase(this.factory, use);
   }
 
-  putImportedFile(file: LibraryImport): Promise<void> {
-    const { sha256, name, bytes, number } = file;
-    return this.withImports(async (db) => {
-      const transaction = db.transaction(IMPORT_STORE, "readwrite");
-      transaction.objectStore(IMPORT_STORE).put({ sha256, name, bytes, number });
-      await transactionDone(transaction);
+  async putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void> {
+    if (files.length === 0) return;
+    await this.withImports(async (db) => {
+      for (const batch of transactionBatches(files)) {
+        const transaction = db.transaction(IMPORT_STORE, "readwrite");
+        const store = transaction.objectStore(IMPORT_STORE);
+        for (const { sha256, name, bytes, number } of batch) {
+          store.put({ sha256, name, bytes: bytes.slice(), number });
+        }
+        await transactionDone(transaction);
+      }
     });
   }
 

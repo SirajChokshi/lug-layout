@@ -14,7 +14,10 @@ const LEVER_RISE_PX = 24;
 const LEVER_ARM_PX = 15;
 const LEVER_BASE_RADIUS_PX = 9;
 const LEVER_KNOB_RADIUS_PX = 4;
+const LEVER_HIT_RADIUS_PX = 18;
+const LEVER_LOCK_RADIUS_PX = 13;
 const LEVER_TILT_DEGREES = 30;
+const CALLOUT_GAP_PX = 18;
 
 function placeLevers(
   play: ITrainPlay,
@@ -48,8 +51,17 @@ function placeLevers(
   }
 }
 
+function setText(view: PlaySwitchView): string {
+  return view.diverging ? "branching" : "straight";
+}
+
+function leverLabel(view: PlaySwitchView): string {
+  const locked = view.lockedBy === null ? "" : `, locked while ${view.lockedBy} is on it`;
+  const byTrain = view.setByTrain ? ", set by a train" : "";
+  return `${view.label}, set ${setText(view)}${byTrain}${locked}`;
+}
+
 function Lever({ play, view }: { readonly play: ITrainPlay; readonly view: PlaySwitchView }) {
-  const state = view.diverging ? "diverging" : "straight";
   const throwIt = (): void => play.throwSwitch(view.index);
   const onKeyDown = (event: KeyboardEvent<SVGGElement>): void => {
     if (event.key !== "Enter" && event.key !== " ") return;
@@ -60,24 +72,49 @@ function Lever({ play, view }: { readonly play: ITrainPlay; readonly view: PlayS
     <g
       className="switch-lever"
       data-switch={view.index}
+      data-locked={view.lockedBy !== null}
+      data-refused={view.refused}
+      data-set-by-train={view.setByTrain}
       role="button"
       tabIndex={0}
       aria-pressed={view.diverging}
-      aria-label={`${view.label}, set ${state}`}
+      aria-label={leverLabel(view)}
       transform="translate(0 0)"
       visibility="hidden"
       onClick={throwIt}
       onKeyDown={onKeyDown}
     >
-      <title>{`${view.label}: set ${state}. Click to throw it.`}</title>
+      <title>
+        {view.lockedBy === null
+          ? `${leverLabel(view)}. Click to throw it.`
+          : `${leverLabel(view)}. It can be thrown once the train has left it.`}
+      </title>
+      <circle className="switch-lever-hit" cy={-LEVER_RISE_PX} r={LEVER_HIT_RADIUS_PX} />
       <line className="switch-lever-stem" y2={-LEVER_RISE_PX} />
+      {view.setByTrain && (
+        <circle
+          key={setText(view)}
+          className="switch-lever-pulse"
+          cy={-LEVER_RISE_PX}
+          r={LEVER_LOCK_RADIUS_PX}
+        />
+      )}
       <g
         transform={`translate(0 ${-LEVER_RISE_PX}) rotate(${view.diverging ? LEVER_TILT_DEGREES : -LEVER_TILT_DEGREES})`}
       >
+        <circle className="switch-lever-hit" />
         <circle className="switch-lever-base" r={LEVER_BASE_RADIUS_PX} />
         <line className="switch-lever-arm" y2={-LEVER_ARM_PX} />
         <circle className="switch-lever-knob" cy={-LEVER_ARM_PX} r={LEVER_KNOB_RADIUS_PX} />
       </g>
+      {view.lockedBy !== null && (
+        <circle className="switch-lever-lock" cy={-LEVER_RISE_PX} r={LEVER_LOCK_RADIUS_PX} />
+      )}
+      {view.refused && view.lockedBy !== null && (
+        <text className="switch-lever-callout" x={CALLOUT_GAP_PX} y={-LEVER_RISE_PX}>
+          Locked while {view.lockedBy} is on it
+        </text>
+      )}
     </g>
   );
 }

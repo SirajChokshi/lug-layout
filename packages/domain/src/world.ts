@@ -1,4 +1,4 @@
-import { CHUNK_LDU, chunkKey, chunkOf, isLatticePose, isRot90 } from "@brr/math";
+import { CHUNK_LDU, chunkKey, chunkOf, isPlacementPose } from "@brr/math";
 import { GROUP_ID_MAX, LAYER_ID_MAX } from "@brr/schema/world";
 
 const INITIAL_CHUNK_CAPACITY = 4;
@@ -17,6 +17,7 @@ export interface ChunkView {
   readonly key: number;
   readonly originX: number;
   readonly originZ: number;
+  readonly revision: number;
   readonly count: number;
   readonly liveCount: number;
   readonly flags: Uint8Array;
@@ -62,6 +63,7 @@ function groupFlag(group: number | null): number {
 }
 
 class Chunk {
+  revision = 0;
   count = 0;
   liveCount = 0;
   private capacity = INITIAL_CHUNK_CAPACITY;
@@ -135,12 +137,14 @@ class Chunk {
     this.layer[slot] = layer;
     this.group[slot] = group ?? 0;
     this.liveCount++;
+    this.revision++;
     return slot;
   }
 
   regroup(slot: number, group: number | null): void {
     this.flags[slot] = SLOT_LIVE | groupFlag(group);
     this.group[slot] = group ?? 0;
+    this.revision++;
   }
 
   isLive(slot: number, generation: number): boolean {
@@ -156,6 +160,7 @@ class Chunk {
     this.generation[slot] = ((this.generation[slot] ?? 0) + 1) >>> 0;
     this.freeSlots[this.freeCount++] = slot;
     this.liveCount--;
+    this.revision++;
   }
 
   view(): ChunkView {
@@ -164,6 +169,7 @@ class Chunk {
       key: this.key,
       originX: this.originX,
       originZ: this.originZ,
+      revision: this.revision,
       count: n,
       liveCount: this.liveCount,
       flags: this.flags.subarray(0, n),
@@ -246,9 +252,14 @@ export class World {
   private readonly byKey = new Map<number, Chunk>();
   private readonly ordered: Chunk[] = [];
   private live = 0;
+  private writes = 0;
 
   get size(): number {
     return this.live;
+  }
+
+  get revision(): number {
+    return this.writes;
   }
 
   add(
@@ -261,12 +272,11 @@ export class World {
     layer: number,
     group: number | null,
   ): PlacementHandle {
-    if (!isLatticePose(x, z, yPlates)) {
+    if (!isPlacementPose(x, z, yPlates, rot)) {
       throw new RangeError(
-        `placement (${x}, ${yPlates}, ${z}) is not an integer pose within int32 x/z and int16 yPlates`,
+        `placement (${x}, ${yPlates}, ${z}) turned ${rot} is not a placement pose: x and z whole LDU within int32, yPlates within int16, a quarter turn 0-3`,
       );
     }
-    if (!isRot90(rot)) throw new Error(`rotation ${rot} is not a quarter turn 0-3`);
     if (!isLayerId(layer)) throw new RangeError(`layer ${layer} is not a layer id`);
     checkGroupTag(group);
     const chunkX = chunkOf(x);
@@ -280,17 +290,20 @@ export class World {
     }
     const slot = chunk.push(refId, colorId, x, z, yPlates, rot, layer, group);
     this.live++;
+    this.writes++;
     return new SlotHandle(chunk, slot, chunk.generation[slot] ?? 0);
   }
 
   regroup(handle: PlacementHandle, group: number | null): void {
     checkGroupTag(group);
     this.ownChunk(handle).regroup(handle.slot, group);
+    this.writes++;
   }
 
   remove(handle: PlacementHandle): void {
     this.ownChunk(handle).release(handle.slot);
     this.live--;
+    this.writes++;
   }
 
   chunks(): ReadonlyArray<ChunkView> {
@@ -298,7 +311,7 @@ export class World {
   }
 
   has(refId: number, colorId: number, x: number, z: number, yPlates: number, rot: number): boolean {
-    if (!isLatticePose(x, z, yPlates)) return false;
+    if (!isPlacementPose(x, z, yPlates, rot)) return false;
     const chunk = this.byKey.get(chunkKey(chunkOf(x), chunkOf(z)));
     if (!chunk) return false;
     for (let slot = 0; slot < chunk.count; slot++) {

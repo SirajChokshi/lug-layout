@@ -10,14 +10,15 @@ use brick_compile::compile::{
     modified_note, required_stud_roundness, stud_primitives_from_table, RollingMode, MODIFIED_NOTE,
 };
 use brick_compile::connect::{
-    lattice_receptors, published_faces, record_json, ConnectorExtractor, Extraction,
-    InferredFeatures, PartRecords, PrimitiveConnectors, PrimitiveTable, ShadowPatches, ShadowSnaps,
-    TierRecord, CONNECTIVITY_LICENSE,
+    published_faces, record_json, ConnectorExtractor, Extraction, InferredFeatures, PartRecords,
+    PrimitiveConnectors, PrimitiveTable, ShadowPatches, ShadowSnaps, TierRecord,
+    CONNECTIVITY_LICENSE,
 };
 use brick_compile::cover::{CoverShard, ModelCover};
 use brick_compile::glb::{self, UintArray};
 use brick_compile::glyph::Glyph;
 use brick_compile::inline::compare_inline_part;
+use brick_compile::lattice::lattice_receptors;
 use brick_compile::lattice::ModelLattice;
 use brick_compile::ldraw::{parse as parse_ldraw, Header};
 use brick_compile::model::{
@@ -1193,7 +1194,7 @@ fn run(args: &Args) -> Result<(), String> {
         "parts": indexes.connectors,
     });
     let rolling_diagnostics = json!({
-        "stepsPerLdu": brick_compile::identify::SIXTEENTHS_PER_LDU,
+        "stepsPerLdu": brick_math::units::SIXTEENTHS_PER_LDU,
         "parts": diagnostics,
     });
     for (file, index) in [

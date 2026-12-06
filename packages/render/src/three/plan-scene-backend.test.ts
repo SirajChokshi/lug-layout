@@ -12,6 +12,8 @@ import {
 import { describe, expect, it } from "vitest";
 import { PLAN_POSE_FLOATS, type PlanInstances } from "../plan-scene.ts";
 import type { ChunkInstances, PartPalette, WorldBox } from "../scene-backend.ts";
+import { DisposeWatch, drawState, renderablesUnder } from "./dispose-watch.test-support.ts";
+import { PLAN_LDU_PER_PX, PLAN_SCALE_FLOATS, PLAN_STUD_PITCH_PX } from "./plan-scale.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
 
 const RED = 4;
@@ -28,6 +30,14 @@ const STUD_RADIUS_LDU = 6;
 const UPRIGHT = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 const ON_ITS_SIDE = [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0];
 const BATCH_LDU = 8 * CHUNK_LDU;
+const REBUILDS = 5;
+
+function planScale(studPitchPx: number, lduPerPx: number): Float64Array {
+  const scale = new Float64Array(PLAN_SCALE_FLOATS);
+  scale[PLAN_STUD_PITCH_PX] = studPitchPx;
+  scale[PLAN_LDU_PER_PX] = lduPerPx;
+  return scale;
+}
 
 function glyph(colors: ReadonlyArray<number>, pixels: ReadonlyArray<[number, number]>): PlanGlyph {
   return {
@@ -150,7 +160,7 @@ describe("the plan scene", () => {
       shiftZ: 0,
     });
     backend.setPalette(palette());
-    backend.plan.prepare(1, 1);
+    backend.plan.prepare(planScale(1, 1));
     const page = backend.plan["atlas"].pages[0];
     const slot = backend.plan["slots"][0];
     if (!page || !slot) throw new Error("the glyph has no atlas slot");
@@ -182,12 +192,12 @@ describe("the plan scene", () => {
       backend.plan.setPlacements(chunk, placements(chunk * CHUNK_LDU, 7 * CHUNK_LDU, 0));
     }
     backend.plan.setPlacements(8, placements(BATCH_LDU, 0, 0));
-    backend.plan.prepare(1, 1);
+    backend.plan.prepare(planScale(1, 1));
     const drawn = meshesOf(backend).map(
       (mesh) => (mesh.geometry as InstancedBufferGeometry).instanceCount,
     );
     for (let chunk = 0; chunk <= 8; chunk++) backend.plan.deletePlacements(chunk);
-    backend.plan.prepare(1, 1);
+    backend.plan.prepare(planScale(1, 1));
 
     expect({ drawn, afterDelete: meshesOf(backend).length }).toEqual({
       drawn: [8, 1],
@@ -202,9 +212,9 @@ describe("the plan scene", () => {
     upright[7] = 8;
     upright[11] = 50;
     backend.setChunk(3, chunkWithStuds(CHUNK_LDU, [...upright, ...ON_ITS_SIDE]));
-    backend.plan.prepare(1, 1);
+    backend.plan.prepare(planScale(1, 1));
     const hiddenWhileSmall = meshesOf(backend).map((mesh) => mesh.visible);
-    backend.plan.prepare(ZOOMED_IN_PX, 1);
+    backend.plan.prepare(planScale(ZOOMED_IN_PX, 1));
     const [dots] = meshesOf(backend);
     const geometry = dots?.geometry as InstancedBufferGeometry | undefined;
 
@@ -221,38 +231,83 @@ describe("the plan scene", () => {
     });
   });
 
-  it("draws every edge marker as one instanced draw, at its box's top in its kind's colour, once studs are big enough to see", () => {
+  it("draws every edge marker as one instanced draw, at its box's top in its kind's colour, however far the plan is zoomed out", () => {
     const backend = backendWithPalette();
     backend.setMarkers([
       { box: markerBox(0), kind: "joined" },
       { box: markerBox(20), kind: "open" },
-      { box: markerBox(40), kind: "mismatch" },
+      { box: markerBox(40), kind: "flush" },
+      { box: markerBox(60), kind: "mismatch" },
     ]);
-    const [markers] = backend.plan.root.children;
-    backend.plan.prepare(1, 1);
-    const hiddenWhileSmall = markers?.visible;
-    backend.plan.prepare(ZOOMED_IN_PX, 1);
+    const [overlays] = backend.plan.root.children;
+    const [markers] = overlays?.children ?? [];
+    backend.plan.prepare(planScale(1, 1));
+    const shownWhileSmall = markers?.visible;
+    backend.plan.prepare(planScale(ZOOMED_IN_PX, 1));
     const meshes = markers?.children ?? [];
     const geometry = (meshes[0] as Mesh | undefined)?.geometry as InstancedBufferGeometry;
     const colors = Array.from(geometry.getAttribute("markerColor").array);
-    const kindColors = [0x1fbf4a, 0xffb000, 0xe0202a].flatMap((srgb) => [
+    const kindColors = [0x1fbf4a, 0xffb000, 0x2f7fe0, 0xe0202a].flatMap((srgb) => [
       ...new Color(srgb).toArray(),
       3,
     ]);
 
     expect({
-      hiddenWhileSmall,
+      shownWhileSmall,
       shown: markers?.visible,
       draws: meshes.length,
       count: geometry.instanceCount,
       colors,
     }).toEqual({
-      hiddenWhileSmall: false,
+      shownWhileSmall: true,
       shown: true,
       draws: 1,
-      count: 3,
+      count: 4,
       colors: Array.from(Float32Array.from(kindColors)),
     });
+  });
+
+  it("lets the renderer release every sprite, dot and line draw an area's rebuilds drop, and leaves another area, and the materials both draw with, drawing", () => {
+    const backend = backendWithPalette();
+    backend.plan.setSprite(0, {
+      glyph: glyph([BLUE], [[SAMPLES, 0]]),
+      inheritedColor: RED,
+      shiftX: 0,
+      shiftZ: 0,
+    });
+    backend.plan.setPartLines(0, {
+      topY: 8,
+      outline: Float32Array.of(0, 0, 20, 0),
+      centre: new Float32Array(0),
+    });
+    const upright = [...UPRIGHT];
+    upright[7] = 8;
+    backend.plan.setPlacements(100, placements(BATCH_LDU, 0, 0));
+    backend.setChunk(101, chunkWithStuds(BATCH_LDU, upright));
+    backend.plan.prepare(planScale(ZOOMED_IN_PX, 1));
+    const otherArea = renderablesUnder(backend.plan.root);
+    const otherDrawn = drawState(otherArea);
+    const watch = new DisposeWatch();
+    watch.watch(otherArea);
+
+    for (let rebuild = 0; rebuild < REBUILDS; rebuild++) {
+      backend.plan.setPlacements(1, placements(rebuild * STUD_RADIUS_LDU, 0, 0));
+      backend.setChunk(2, chunkWithStuds(0, upright));
+      backend.plan.prepare(planScale(ZOOMED_IN_PX, 1));
+      watch.watch(renderablesUnder(backend.plan.root));
+    }
+    backend.plan.deletePlacements(1);
+    backend.deleteChunk(2);
+    backend.plan.prepare(planScale(ZOOMED_IN_PX, 1));
+    const live = renderablesUnder(backend.plan.root);
+    const dropped = watch.dropped(live);
+
+    expect({
+      droppedUndisposed: dropped.kept,
+      otherArea: drawState(otherArea),
+      otherAreaDisposed: watch.disposedAmong(otherArea),
+    }).toEqual({ droppedUndisposed: 0, otherArea: otherDrawn, otherAreaDisposed: [] });
+    expect(dropped.disposed).toBeGreaterThan(0);
   });
 
   it("outlines a part with plan lines wherever a chunk places it, in the part's own pose", () => {
@@ -264,7 +319,7 @@ describe("the plan scene", () => {
     });
     const quarterTurn = [0, 0, 1, 100, 0, 1, 0, 0, -1, 0, 0, 200];
     backend.setChunk(5, { ...chunkWithStuds(0, []), matrices: Float32Array.from(quarterTurn) });
-    backend.plan.prepare(1, 1);
+    backend.plan.prepare(planScale(1, 1));
     const [outline] = meshesOf(backend);
 
     expect(Array.from(outline?.geometry.getAttribute("position").array ?? [])).toEqual([
@@ -284,9 +339,10 @@ describe("the plan scene", () => {
       backend.plan.holdGlyphs(ghost, {
         sprites: sprites.map((sprite, at) => ({ sprite, x: at * 40, z: 0, rot: 0 })),
         parts: null,
+        studs: null,
       });
       backend.plan.placeHeld(0, 0, 0, 0);
-      backend.plan.prepare(1, 1);
+      backend.plan.prepare(planScale(1, 1));
       return { drawsHeld: backend.plan.drawsHeld(), visible: backend.plan["held"].group.visible };
     };
 

@@ -1,21 +1,21 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::affine::{Affine, Vec3};
 use crate::compile::{compile_part, CompileError, CompileOptions, CompiledPart, RollingMode};
-use crate::connect::ShapeError;
+
 use crate::cover::{
     inscribed_radius, model_cover_with, AxisSpan, CellLattice, CellsTooLarge, CoverInstance,
     CoverModel, CoverShard, ModelCover, ModelTooLarge, Opacity, PartSolid, ProbeCache, StudField,
-    StudShape,
 };
-use crate::flatten::{Library, Lod, StudReference};
+use crate::flatten::StudReference;
 use crate::glyph::{Glyph, GlyphBaker, GlyphError, GlyphInstance, StudMeshes};
 use crate::lattice::{AxisPose, LatticeError, LatticeInstance, LatticeReceptor, ModelLattice};
+use crate::library::{Library, Lod};
 use crate::mesh::Mesh;
 use crate::model::ModelInstance;
 use crate::record::{BakeRecord, RecordError};
 use crate::seat::{seat, Seating};
+use crate::stud_fit::StudShape;
 use crate::stud_fit::{ReceptorSeats, StudFit};
 use crate::technic::TechnicPrimitives;
 use crate::vehicle::{
@@ -23,6 +23,8 @@ use crate::vehicle::{
     VehicleError,
 };
 use crate::voxel::{voxelize, VoxelError, VoxelGrid, VoxelPart};
+use brick_connect::ShapeError;
+use brick_math::affine::{Affine, Vec3};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum BakeError {
@@ -150,6 +152,33 @@ impl std::fmt::Display for BakeError {
             BakeError::Lattice(error) => write!(f, "{error}"),
             BakeError::Glyph(error) => write!(f, "{error}"),
         }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum VehiclesError {
+    Surfaces(BakeError),
+    Detection(VehicleError),
+}
+
+impl std::fmt::Display for VehiclesError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            VehiclesError::Surfaces(error) => write!(f, "vehicle surfaces: {error}"),
+            VehiclesError::Detection(error) => error.fmt(f),
+        }
+    }
+}
+
+impl From<BakeError> for VehiclesError {
+    fn from(error: BakeError) -> Self {
+        VehiclesError::Surfaces(error)
+    }
+}
+
+impl From<VehicleError> for VehiclesError {
+    fn from(error: VehicleError) -> Self {
+        VehiclesError::Detection(error)
     }
 }
 
@@ -362,7 +391,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         }
         let source = match self.records.and_then(|shelf| shelf.get(reference)) {
             Some(record) => {
-                let solid = PartSolid::from_record(record).map_err(|error| BakeError::Record {
+                let solid = record.part_solid().map_err(|error| BakeError::Record {
                     part: reference.to_string(),
                     error,
                 })?;
@@ -547,7 +576,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         drawn: &[ModelInstance],
         faces: &[&[PartFace]],
         rails: &[RailHeadBand],
-    ) -> Result<Vec<Vehicle>, VehicleError> {
+    ) -> Result<Vec<Vehicle>, VehiclesError> {
         let slots = self.slots(drawn)?;
         let mut stud_solids: HashMap<&str, PartSolid> = HashMap::new();
         for name in &self.options.stud_primitives {
@@ -583,7 +612,14 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             stud_primitives: &self.options.stud_primitives,
         };
         let known = self.records.map(known_parts).unwrap_or_default();
-        detect_vehicles(self.library, drawn, faces, &placed, gear, known)
+        Ok(detect_vehicles(
+            self.library,
+            drawn,
+            faces,
+            &placed,
+            gear,
+            known,
+        )?)
     }
 
     pub fn glyph(&mut self, drawn: &[ModelInstance]) -> Result<Glyph, BakeError> {

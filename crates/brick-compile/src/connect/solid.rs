@@ -6,22 +6,24 @@ use std::rc::Rc;
 
 use super::depth_bands::DepthBands;
 use super::profile::Point;
-use crate::affine::Vec3;
 use crate::circle::{
     approximate_span, certainly_uncovered, contains as arc_contains,
     covers_circle as covers_exactly, covers_circle_filtered, inner_complete, inner_turns, span,
     wraps as arc_wraps, Approximate, ApproximateSpan, ArcSpan, Bearing, Direction, Junction,
     ATAN2_SLACK, TURNS,
 };
-use crate::exact::{Decimal, Exact, ExactVec3};
 use crate::flatten::{ExactTriangle, Triangle};
 use crate::homogeneous::{clip_between, ray_crosses, touches_origin, Homogeneous};
-use crate::lattice::STUD_LDU;
 pub use crate::round::{plan_axes, RoundShape};
-use crate::trig::planar_length;
+use brick_math::affine::Vec3;
+use brick_math::exact::{Decimal, Exact, ExactVec3};
+use brick_math::trig::planar_length;
 
-pub use crate::identify::IDENTIFY_LDU;
-use crate::identify::{identified, sixteenths, IDENTIFY_REPRESENTATION_GUARD_LDU};
+pub use brick_math::identify::IDENTIFY_LDU;
+use brick_math::identify::{identified, sixteenths, IDENTIFY_REPRESENTATION_GUARD_LDU};
+use brick_math::units;
+
+const STUD_LDU: f64 = units::STUD_LDU as f64;
 const CERTAIN_LDU: f64 = 1e-6;
 const FLOAT_ERROR_LDU: f64 = 1e-9;
 const IDENTIFICATION_REACH_LDU: f64 = IDENTIFY_LDU + IDENTIFY_REPRESENTATION_GUARD_LDU;
@@ -952,7 +954,7 @@ fn float_box_turns(center: [f64; 2], bounds: PlanBounds) -> Option<(f64, f64)> {
     {
         return None;
     }
-    let corner = |x: f64, y: f64| crate::trig::atan2(y - center[1], x - center[0]);
+    let corner = |x: f64, y: f64| brick_math::trig::atan2(y - center[1], x - center[0]);
     let corners = [
         corner(low[0], low[1]),
         corner(high[0], low[1]),
@@ -1134,7 +1136,7 @@ impl Solid {
         surfaces: Vec<RoundSurface>,
         size: f64,
     ) -> Self {
-        let pieces = vec![crate::pieces::NO_PIECE; triangles.len()];
+        let pieces = vec![brick_connect::NO_PIECE; triangles.len()];
         Self::indexed(triangles, &pieces, &[], surfaces, CellSize(size))
     }
 
@@ -3105,7 +3107,7 @@ mod tests {
             full: true,
             arcs: None,
             facing: Some(1.0),
-            piece: crate::pieces::NO_PIECE,
+            piece: brick_connect::NO_PIECE,
         }
     }
 
@@ -3204,8 +3206,8 @@ mod tests {
     fn toward(degrees: f64, radius: f64) -> [f64; 2] {
         let angle = degrees.to_radians();
         [
-            radius * crate::trig::cos(angle),
-            radius * crate::trig::sin(angle),
+            radius * brick_math::trig::cos(angle),
+            radius * brick_math::trig::sin(angle),
         ]
     }
 

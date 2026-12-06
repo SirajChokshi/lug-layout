@@ -5,6 +5,10 @@ import {
   AXIS_POS_X,
   AXIS_POS_Y,
   AXIS_POS_Z,
+  BOX_MAX_X,
+  BOX_MAX_Z,
+  BOX_MIN_X,
+  BOX_MIN_Z,
   CAP_FAR,
   CAP_ROOT,
   type CellVolumes,
@@ -72,6 +76,7 @@ import { FrozenVolumes } from "./placeable-volumes.ts";
 import { MateZones, type PlacedParts } from "./mate-zones.ts";
 import { StudSolids } from "./stud-solids.ts";
 import {
+  BARE_TABLE,
   SETTLED_AT_ONCE,
   placementChoice,
   type IPlacementSearch,
@@ -785,7 +790,7 @@ describe("PlacementSearch", () => {
       [BASEPLATE, BRICK, PLATE, wall, BORED].map((placement) => [
         f.search.overlapOf(placement),
         f.search.holdingMates(placement),
-        f.search.standsOnTable(placement, TABLE_Y_PLATES),
+        f.search.standsOnTable(placement, TABLE_Y_PLATES, BARE_TABLE),
       ]);
     const idle = measure();
     const paused: Array<ReturnType<typeof measure>> = [];
@@ -1008,7 +1013,7 @@ describe("PlacementSearch", () => {
     );
     expect(
       [BASEPLATE, BRICK, PLATE, straddling, loose, raised, sunk].map((placement) =>
-        f.search.standsOnTable(placement, TABLE_Y_PLATES),
+        f.search.standsOnTable(placement, TABLE_Y_PLATES, BARE_TABLE),
       ),
     ).toEqual([true, false, false, true, true, false, true]);
   });
@@ -1545,9 +1550,11 @@ class LiveWorld {
 
   everyModelChecked(removed: ReadonlySet<number>): unknown {
     const report = new MateReport();
+    const canStrand = (placement: number): boolean =>
+      !removed.has(placement) && !this.restsOnTable(placement);
     const mated: Array<readonly [number, Listed]> = [];
     for (const [placement, entry] of this.listed) {
-      if (removed.has(placement)) continue;
+      if (!canStrand(placement)) continue;
       this.search.evaluate(entry.piece.connectors, entry.pose, report);
       if (report.count > 0) mated.push([placement, entry]);
     }
@@ -1558,7 +1565,7 @@ class LiveWorld {
     return this.search.withdrawn(removed, () => {
       for (const [placement, entry] of lowestFirst) {
         this.search.evaluate(entry.piece.connectors, entry.pose, report);
-        if (report.count === 0 && !this.restsOnTable(placement)) return stranded(placement);
+        if (report.count === 0) return stranded(placement);
       }
       return { kind: "none" };
     });
@@ -1663,6 +1670,10 @@ function studdedTrack(f: Fixture, end: TrackEnd): Piece {
   };
 }
 
+function studdedStraight(f: Fixture, studs: number, heading: number): Piece {
+  return studdedTrack(f, straightEnd(studs, heading));
+}
+
 function connectorless(f: Fixture): Piece {
   return {
     connectors: f.connectors([null]),
@@ -1739,9 +1750,31 @@ interface Placing {
   place(placement: number, piece: Piece, pose: LatticePose): void;
 }
 
+type PieceMaker = <A extends ReadonlyArray<unknown>>(
+  kind: (f: Fixture, ...args: A) => Piece,
+  ...args: A
+) => Piece;
+
+function freshPieces(f: Fixture): PieceMaker {
+  return (kind, ...args) => kind(f, ...args);
+}
+
+function onePiecePerPlaceable(f: Fixture): PieceMaker {
+  const made = new Map<unknown, Map<string, Piece>>();
+  return (kind, ...args) => {
+    const ofKind = made.get(kind) ?? new Map<string, Piece>();
+    made.set(kind, ofKind);
+    const key = JSON.stringify(args);
+    const piece = ofKind.get(key) ?? kind(f, ...args);
+    ofKind.set(key, piece);
+    return piece;
+  };
+}
+
 interface Builder {
   readonly live: Placing;
   readonly f: Fixture;
+  readonly piece: PieceMaker;
   readonly joints: Joints;
   readonly next: () => number;
   readonly pick: (below: number) => number;
@@ -1753,7 +1786,7 @@ const RAISED_Y_PLATES = 4;
 
 const towers: Scenario = (b, site) => {
   const base = b.next();
-  b.live.place(base, studdedSlab(b.f, 4, 4), sited(site, 0, 0, 0));
+  b.live.place(base, b.piece(studdedSlab, 4, 4), sited(site, 0, 0, 0));
   const carriers = [base];
   for (let tower = 0; tower < 2; tower++) {
     let yPlates = 0;
@@ -1765,7 +1798,7 @@ const towers: Scenario = (b, site) => {
       const width = 1 + b.pick(2);
       b.live.place(
         id,
-        block(b.f, width, 1, tall ? BRICK_LDU : PLATE_LDU),
+        b.piece(block, width, 1, tall ? BRICK_LDU : PLATE_LDU),
         sited(site, cellX * STUD_LDU, cellZ * STUD_LDU, yPlates),
       );
       carriers.push(id);
@@ -1779,7 +1812,7 @@ const singleStudStack: Scenario = (b, site) => {
   const carriers: number[] = [];
   for (let level = 0; level < 2 + b.pick(2); level++) {
     const id = b.next();
-    b.live.place(id, block(b.f, 1, 1, BRICK_LDU), sited(site, 0, 0, 3 * level));
+    b.live.place(id, b.piece(block, 1, 1, BRICK_LDU), sited(site, 0, 0, 3 * level));
     carriers.push(id);
   }
   return { carriers };
@@ -1789,9 +1822,9 @@ const jumped: Scenario = (b, site) => {
   const below = b.next();
   const plate = b.next();
   const above = b.next();
-  b.live.place(below, block(b.f, 2, 1, BRICK_LDU), sited(site, 0, 0, 0));
-  b.live.place(plate, jumperPlate(b.f), sited(site, 0, 0, 3));
-  b.live.place(above, block(b.f, 1, 1, BRICK_LDU), sited(site, HALF, 0, 4));
+  b.live.place(below, b.piece(block, 2, 1, BRICK_LDU), sited(site, 0, 0, 0));
+  b.live.place(plate, b.piece(jumperPlate), sited(site, 0, 0, 3));
+  b.live.place(above, b.piece(block, 1, 1, BRICK_LDU), sited(site, HALF, 0, 4));
   return { carriers: [below, plate] };
 };
 
@@ -1799,11 +1832,11 @@ const snot: Scenario = (b, site) => {
   const below = b.next();
   const studded = b.next();
   const mounted = b.next();
-  b.live.place(below, block(b.f, 1, 1, BRICK_LDU), sited(site, 0, 0, 0));
-  b.live.place(studded, sideStudded(b.f), sited(site, 0, 0, 3));
+  b.live.place(below, b.piece(block, 1, 1, BRICK_LDU), sited(site, 0, 0, 0));
+  b.live.place(studded, b.piece(sideStudded), sited(site, 0, 0, 3));
   b.live.place(
     mounted,
-    singleConnector(b.f, [b.f.receptor(4), GENDER_FEMALE, 0, LINE_Y, HALF, AXIS_NEG_X], CELL),
+    b.piece(singleConnector, [b.f.receptor(4), GENDER_FEMALE, 0, LINE_Y, HALF, AXIS_NEG_X], CELL),
     sited(site, STUD_LDU, 0, 3),
   );
   return { carriers: [below, studded] };
@@ -1813,8 +1846,8 @@ const pinned: Scenario = (b, site) => {
   const bored = b.next();
   const holder = b.next();
   const yPlates = b.pick(2) === 0 ? 0 : RAISED_Y_PLATES;
-  b.live.place(bored, boredBlock(b.f), sited(site, 0, 0, yPlates));
-  b.live.place(holder, pinnedBlock(b.f, STUD_LDU), sited(site, 0, 0, yPlates));
+  b.live.place(bored, b.piece(boredBlock), sited(site, 0, 0, yPlates));
+  b.live.place(holder, b.piece(pinnedBlock, STUD_LDU), sited(site, 0, 0, yPlates));
   return { carriers: [holder, bored] };
 };
 
@@ -1824,11 +1857,15 @@ const axled: Scenario = (b, site) => {
   const axle = b.next();
   const hole: Spec = [b.joints.axleHole, GENDER_FEMALE, LINE_X, LINE_Y, 0, AXIS_NEG_Z];
   const beam: Box = [0, 0, 0, 2 * STUD_LDU, BRICK_LDU, STUD_LDU];
-  b.live.place(first, singleConnector(b.f, hole, beam), sited(site, 0, 0, RAISED_Y_PLATES));
-  b.live.place(second, singleConnector(b.f, hole, beam), sited(site, 0, STUD_LDU, RAISED_Y_PLATES));
+  b.live.place(first, b.piece(singleConnector, hole, beam), sited(site, 0, 0, RAISED_Y_PLATES));
+  b.live.place(
+    second,
+    b.piece(singleConnector, hole, beam),
+    sited(site, 0, STUD_LDU, RAISED_Y_PLATES),
+  );
   b.live.place(
     axle,
-    singleConnector(b.f, [b.joints.axle, GENDER_MALE, LINE_X, LINE_Y, 0, AXIS_POS_Z], CELL),
+    b.piece(singleConnector, [b.joints.axle, GENDER_MALE, LINE_X, LINE_Y, 0, AXIS_POS_Z], CELL),
     sited(site, 0, 0, RAISED_Y_PLATES),
   );
   return { carriers: [axle, first] };
@@ -1841,18 +1878,18 @@ const clipped: Scenario = (b, site) => {
   const pole = b.next();
   b.live.place(
     bar,
-    singleConnector(b.f, [b.joints.bar, GENDER_MALE, 0, LINE_Y, HALF, AXIS_POS_X], CELL),
+    b.piece(singleConnector, [b.joints.bar, GENDER_MALE, 0, LINE_Y, HALF, AXIS_POS_X], CELL),
     sited(site, 0, 0, RAISED_Y_PLATES),
   );
   b.live.place(
     clip,
-    singleConnector(b.f, [b.joints.clip, GENDER_FEMALE, 0, LINE_Y, HALF, AXIS_NEG_X], CELL),
+    b.piece(singleConnector, [b.joints.clip, GENDER_FEMALE, 0, LINE_Y, HALF, AXIS_NEG_X], CELL),
     sited(site, 0, 0, RAISED_Y_PLATES),
   );
   b.live.place(
     hollow,
-    singleConnector(
-      b.f,
+    b.piece(
+      singleConnector,
       [b.joints.hollowStud, GENDER_FEMALE, HALF, PLATE_LDU, HALF, AXIS_POS_Y],
       CELL,
     ),
@@ -1860,7 +1897,7 @@ const clipped: Scenario = (b, site) => {
   );
   b.live.place(
     pole,
-    singleConnector(b.f, [b.joints.bar, GENDER_MALE, HALF, 0, HALF, AXIS_NEG_Y], CELL),
+    b.piece(singleConnector, [b.joints.bar, GENDER_MALE, HALF, 0, HALF, AXIS_NEG_Y], CELL),
     sited(site, 3 * STUD_LDU, 0, 1),
   );
   return { carriers: [bar, hollow] };
@@ -1871,12 +1908,16 @@ const hinged: Scenario = (b, site) => {
   const flap = b.next();
   b.live.place(
     leaf,
-    singleConnector(b.f, [b.joints.maleFinger, GENDER_MALE, 0, LINE_Y, HALF, AXIS_POS_X], CELL),
+    b.piece(singleConnector, [b.joints.maleFinger, GENDER_MALE, 0, LINE_Y, HALF, AXIS_POS_X], CELL),
     sited(site, 0, 0, RAISED_Y_PLATES),
   );
   b.live.place(
     flap,
-    singleConnector(b.f, [b.joints.femaleFinger, GENDER_FEMALE, 0, LINE_Y, HALF, AXIS_NEG_X], CELL),
+    b.piece(
+      singleConnector,
+      [b.joints.femaleFinger, GENDER_FEMALE, 0, LINE_Y, HALF, AXIS_NEG_X],
+      CELL,
+    ),
     sited(site, 0, 0, RAISED_Y_PLATES),
   );
   return { carriers: [leaf] };
@@ -1887,12 +1928,12 @@ const turntable: Scenario = (b, site) => {
   const top = b.next();
   b.live.place(
     base,
-    singleConnector(b.f, [b.f.stud, GENDER_MALE, 0, PLATE_LDU, 0, AXIS_POS_Y], CELL),
+    b.piece(singleConnector, [b.f.stud, GENDER_MALE, 0, PLATE_LDU, 0, AXIS_POS_Y], CELL),
     sited(site, 0, 0, 0),
   );
   b.live.place(
     top,
-    singleConnector(b.f, [b.f.receptor(4), GENDER_FEMALE, 0, 0, 0, AXIS_NEG_Y], CELL),
+    b.piece(singleConnector, [b.f.receptor(4), GENDER_FEMALE, 0, 0, 0, AXIS_NEG_Y], CELL),
     sited(site, 0, 0, 1),
   );
   return { carriers: [base] };
@@ -1901,8 +1942,8 @@ const turntable: Scenario = (b, site) => {
 const tracked: Scenario = (b, site) => {
   const laid = b.next();
   const joined = b.next();
-  b.live.place(laid, studdedTrack(b.f, straightEnd(2, 0)), sited(site, 0, 0, 2));
-  b.live.place(joined, studdedTrack(b.f, straightEnd(0, 8)), sited(site, 2 * STUD_LDU, 0, 2));
+  b.live.place(laid, b.piece(studdedStraight, 2, 0), sited(site, 0, 0, 2));
+  b.live.place(joined, b.piece(studdedStraight, 0, 8), sited(site, 2 * STUD_LDU, 0, 2));
   return { carriers: [laid] };
 };
 
@@ -1910,9 +1951,9 @@ const loose: Scenario = (b, site) => {
   const standing = b.next();
   const floating = b.next();
   const lone = b.next();
-  b.live.place(standing, connectorless(b.f), sited(site, 0, 0, 0));
-  b.live.place(floating, connectorless(b.f), sited(site, 0, 3 * STUD_LDU, 2));
-  b.live.place(lone, block(b.f, 2, 2, BRICK_LDU), sited(site, 4 * STUD_LDU, 0, 0));
+  b.live.place(standing, b.piece(connectorless), sited(site, 0, 0, 0));
+  b.live.place(floating, b.piece(connectorless), sited(site, 0, 3 * STUD_LDU, 2));
+  b.live.place(lone, b.piece(block, 2, 2, BRICK_LDU), sited(site, 4 * STUD_LDU, 0, 0));
   return { carriers: [standing] };
 };
 
@@ -1920,13 +1961,13 @@ const BIG_STUDS = 48;
 
 const big: Scenario = (b, site) => {
   const base = b.next();
-  b.live.place(base, studdedSlab(b.f, BIG_STUDS, BIG_STUDS), sited(site, 0, 0, 0));
+  b.live.place(base, b.piece(studdedSlab, BIG_STUDS, BIG_STUDS), sited(site, 0, 0, 0));
   const carriers = [base];
   for (let k = 0; k < 4; k++) {
     const id = b.next();
     b.live.place(
       id,
-      block(b.f, 2, 2, BRICK_LDU),
+      b.piece(block, 2, 2, BRICK_LDU),
       sited(site, b.pick(BIG_STUDS - 2) * STUD_LDU, b.pick(BIG_STUDS - 2) * STUD_LDU, 0),
     );
     carriers.push(id);
@@ -1970,7 +2011,14 @@ function generatedWorld(seed: number): GeneratedWorld {
   const live = new LiveWorld(f.search);
   const pick = seeded(seed);
   let id = FIRST_GENERATED_ID;
-  const builder: Builder = { live, f, joints: joints(f), next: () => id++, pick };
+  const builder: Builder = {
+    live,
+    f,
+    piece: onePiecePerPlaceable(f),
+    joints: joints(f),
+    next: () => id++,
+    pick,
+  };
   const carriers = generatedSites(builder, SITES_PER_ROW * SITE_ROWS);
   return { live, solver: f.solver, carriers, placements: [...live.listed.keys()] };
 }
@@ -2146,6 +2194,33 @@ async function officialParts() {
     };
   };
   const officialBrick = await piece(OFFICIAL_BRICK);
+  const officialBaseplate = await piece(OFFICIAL_BASEPLATE);
+  const baseplate = await loaded(OFFICIAL_BASEPLATE);
+  const baseplatePart = baseplate.placeable.partTransforms.partIndex[0] ?? 0;
+  const baseplateAt = Array.from(
+    baseplate.placeable.partTransforms.matrices.subarray(0, MATRIX_FLOATS),
+  );
+  const baseplateBox = baseplate.placeable.partBoxes;
+  const baseplateWidth = (baseplateBox[BOX_MAX_X] ?? 0) - (baseplateBox[BOX_MIN_X] ?? 0);
+  const baseplateDepth = (baseplateBox[BOX_MAX_Z] ?? 0) - (baseplateBox[BOX_MIN_Z] ?? 0);
+  const displayBase = (): Piece => {
+    const partIndex: number[] = [];
+    const matrices: number[] = [];
+    for (let column = 0; column < DISPLAY_BASE_COLUMNS; column++) {
+      for (let row = 0; row < DISPLAY_BASE_ROWS; row++) {
+        partIndex.push(baseplatePart);
+        matrices.push(...shifted(baseplateAt, column * baseplateWidth, row * baseplateDepth));
+      }
+    }
+    return {
+      ...officialBaseplate,
+      connectors: search.model(
+        baseplate.parts,
+        { count: partIndex.length, partIndex, matrices: Float64Array.from(matrices) },
+        [],
+      ),
+    };
+  };
   const brick = await loaded(OFFICIAL_BRICK);
   const jumper = await loaded(OFFICIAL_JUMPER);
   const brickPart = brick.placeable.partTransforms.partIndex[0] ?? 0;
@@ -2168,8 +2243,10 @@ async function officialParts() {
     live: new LiveWorld(search),
     solver: container.get(CONNECTION_SOLVER),
     shapes: container.get(SNAP_SHAPES),
-    officialBaseplate: await piece(OFFICIAL_BASEPLATE),
+    officialBaseplate,
     officialBrick,
+    displayBase,
+    displayBaseWidth: DISPLAY_BASE_COLUMNS * baseplateWidth,
     officialJumper: await piece(OFFICIAL_JUMPER),
     sideStudPair: custom(
       [brickPart, brickPart],
@@ -2181,9 +2258,15 @@ async function officialParts() {
 
 const MATRIX_FLOATS = 12;
 const BRICK_PAIR_LIFT_LDU = 2 * BRICK_LDU;
+const DISPLAY_BASE_COLUMNS = 4;
+const DISPLAY_BASE_ROWS = 2;
 
 function lifted(matrix: ReadonlyArray<number>, ldu: number): number[] {
   return matrix.map((value, k) => (k === 7 ? value + ldu : value));
+}
+
+function shifted(matrix: ReadonlyArray<number>, xLdu: number, zLdu: number): number[] {
+  return matrix.map((value, k) => (k === 3 ? value + xLdu : k === 11 ? value + zLdu : value));
 }
 
 function turnedOnItsSide(matrix: ReadonlyArray<number>, liftLdu: number): number[] {
@@ -2249,6 +2332,132 @@ describe("PlacementSearch stranding by removal, on official parts", () => {
       underTheTop: stranded(82),
       underAndOverTheJumper: stranded(84),
       theJumper: stranded(85),
+    });
+  }, 60_000);
+});
+
+const DISPLAY_BASES = 9;
+const DISPLAY_SEED = 20261204;
+const DISPLAY_SINGLE_REMOVALS = 12;
+const DISPLAY_SMALL_REMOVALS = 8;
+const DISPLAY_SMALL_REMOVAL = 3;
+const DISPLAY_LARGE_REMOVALS = 4;
+const DISPLAY_LARGE_REMOVAL = 12;
+const DISPLAY_REORDERS = 2;
+const FIRST_DISPLAY_ID = 1000;
+
+interface DisplayBaseSite {
+  readonly base: number;
+  readonly lower: number;
+  readonly upper: number;
+  readonly carrier: number;
+  readonly jumper: number;
+  readonly rider: number;
+}
+
+function displayBaseLayout(parts: OfficialParts): ReadonlyArray<DisplayBaseSite> {
+  const { live } = parts;
+  let id = FIRST_DISPLAY_ID;
+  const sites: DisplayBaseSite[] = [];
+  for (let k = 0; k < DISPLAY_BASES; k++) {
+    const x = 2 * k * parts.displayBaseWidth;
+    const base = id++;
+    live.place(base, parts.displayBase(), { x, z: 0, yPlates: 0, rot: 0 });
+    const lower = id++;
+    const seat = seatedNear(live, parts.officialBrick, window(x + 2 * STUD_LDU, 2 * STUD_LDU, 1));
+    live.place(lower, parts.officialBrick, seat);
+    const upper = id++;
+    live.place(
+      upper,
+      parts.officialBrick,
+      seatedNear(live, parts.officialBrick, window(seat.x, seat.z, 1, seat.yPlates + 3)),
+    );
+    const carrier = id++;
+    const carried = seatedNear(
+      live,
+      parts.officialBrick,
+      window(x + 8 * STUD_LDU, 2 * STUD_LDU, 1),
+    );
+    live.place(carrier, parts.officialBrick, carried);
+    const jumper = id++;
+    const bridged = seatedNear(
+      live,
+      parts.officialJumper,
+      window(carried.x, carried.z, 1, carried.yPlates + 3),
+    );
+    live.place(jumper, parts.officialJumper, bridged);
+    const rider = id++;
+    live.place(
+      rider,
+      parts.officialBrick,
+      seatedNear(
+        live,
+        parts.officialBrick,
+        window(bridged.x + HALF, bridged.z, 1, bridged.yPlates + 1),
+      ),
+    );
+    sites.push({ base, lower, upper, carrier, jumper, rider });
+  }
+  return sites;
+}
+
+function displayRemovals(
+  sites: ReadonlyArray<DisplayBaseSite>,
+  placements: ReadonlyArray<number>,
+  pick: (below: number) => number,
+): ReadonlyArray<ReadonlySet<number>> {
+  const bases = sites.map((site) => site.base);
+  const sets: Set<number>[] = [new Set(bases)];
+  for (const site of sites) sets.push(new Set([site.base, site.lower]));
+  for (let k = 0; k < DISPLAY_SINGLE_REMOVALS; k++) {
+    const one = new Set<number>();
+    drawn(pick, placements, 1, one);
+    sets.push(one);
+  }
+  for (let k = 0; k < DISPLAY_SMALL_REMOVALS; k++) {
+    const few = new Set<number>();
+    drawn(pick, placements, DISPLAY_SMALL_REMOVAL, few);
+    sets.push(few);
+  }
+  for (let k = 0; k < DISPLAY_LARGE_REMOVALS; k++) {
+    const many = new Set<number>();
+    drawn(pick, bases, DISPLAY_LARGE_REMOVAL / 3, many);
+    drawn(pick, placements, DISPLAY_LARGE_REMOVAL, many);
+    sets.push(many);
+  }
+  return sets;
+}
+
+describe("PlacementSearch stranding by removal, on a user's display bases", () => {
+  it("names the same stranded placement as checking every placed model with the removed ones withdrawn, on nine display bases each a user's own model of eight official 3811s, with official 3001s stacked on them and 3794b jumpers carrying 3001s, whatever is removed and in whatever order they were placed", async () => {
+    const parts = await officialParts();
+    const { live } = parts;
+    const sites = displayBaseLayout(parts);
+    live.search.pinModels(
+      new Set([...live.listed.values()].map((entry) => entry.piece.connectors)),
+    );
+    const placements = [...live.listed.keys()];
+    const pick = seeded(DISPLAY_SEED);
+    const disagreements: unknown[] = [];
+    for (const removed of displayRemovals(sites, placements, pick)) {
+      const disagreement = live.disagreement(removed);
+      if (disagreement !== null) disagreements.push(disagreement);
+      for (let k = 0; k < DISPLAY_REORDERS; k++) {
+        const moved = placements[pick(placements.length)];
+        if (moved !== undefined) live.replace(moved);
+      }
+    }
+    const [first] = sites;
+    expect({
+      disagreements,
+      everyBase: live.stranded(new Set(sites.map((site) => site.base))),
+      baseAndLower: live.stranded(new Set([first?.base ?? 0, first?.lower ?? 0])),
+      carrierAndRider: live.stranded(new Set([first?.carrier ?? 0, first?.rider ?? 0])),
+    }).toEqual({
+      disagreements: [],
+      everyBase: { kind: "none" },
+      baseAndLower: stranded(first?.upper ?? 0),
+      carrierAndRider: stranded(first?.jumper ?? 0),
     });
   }, 60_000);
 });
@@ -2693,7 +2902,10 @@ function canonicalRecipe(f: Fixture, seed: number): CanonicalRecipe {
   let id = FIRST_GENERATED_ID;
   const next = (): number => id++;
   const pick = seeded(seed);
-  generatedSites({ live: recorded, f, joints: joints(f), next, pick }, CANONICAL_SITES);
+  generatedSites(
+    { live: recorded, f, piece: freshPieces(f), joints: joints(f), next, pick },
+    CANONICAL_SITES,
+  );
   const probes: Probe[] = [];
   const duplicates = flat(WITNESS_X, 0);
   recorded.place(next(), boredBlock(f), duplicates);

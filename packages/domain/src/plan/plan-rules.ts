@@ -31,9 +31,12 @@ import {
   FACT_STRIDE,
   type PlacementFacts,
 } from "./plan-facts.ts";
+import { LoopMarks, isolatedLoops, type ReversingLoop } from "./isolated-loops.ts";
+import { EndMarks, markedEnds, type TrackEndPoint } from "./marked-ends.ts";
 import { ReachScratch, reachContext, reachFails, type ReachContext } from "./plan-reach.ts";
-import { HELD, type PlanRows } from "./plan-rows.ts";
+import { notHeld, type PlanRows } from "./plan-rows.ts";
 import { RECT_FLOATS, type PlanShape } from "./plan-shape.ts";
+import { joinedTables, topOfEachTable } from "./table-tops.ts";
 import {
   ALONG_X,
   ALONG_Z,
@@ -125,6 +128,11 @@ export type KeepsConnections = (dxLdu: number, dzLdu: number) => boolean;
 
 export type ConnectionCheck = (key: PlacementKey, dxLdu: number, dzLdu: number) => boolean;
 
+export interface PlanItemRef {
+  readonly list: "rooms" | "tables" | "obstacles" | "aisles";
+  readonly id: string;
+}
+
 export interface IssueGroup {
   readonly id: string;
   readonly label: string;
@@ -136,12 +144,15 @@ export interface PlanIssue {
   readonly severity: IssueSeverity;
   readonly placements: ReadonlyArray<PlacementKey>;
   readonly message: string;
+  readonly item?: PlanItemRef;
   readonly group?: IssueGroup;
   readonly overhangMm: number;
   readonly overhangShownMm: number;
   readonly nearestTableMm: number;
   readonly entirelyOffTables: boolean;
   readonly offTableMm2: number;
+  readonly end?: TrackEndPoint;
+  readonly loop?: ReversingLoop;
 }
 
 export interface TableTop {
@@ -213,6 +224,10 @@ function rectProblem(rect: MmRect): string | null {
   return null;
 }
 
+function itemIssue(item: PlanItemRef, message: string): PlanIssue {
+  return { ...issue("footprint", [], message), item };
+}
+
 function footprintIssues(region: PlanRegion): PlanIssue[] {
   const { footprint } = region;
   const floor = floorRects(region);
@@ -234,57 +249,65 @@ function footprintIssues(region: PlanRegion): PlanIssue[] {
   }
   footprint.rooms.forEach((room) => {
     const problem = rectProblem(room.rect);
-    if (problem) issues.push(issue("footprint", [], `Room "${room.name}" ${problem}.`));
+    if (problem) {
+      issues.push(itemIssue({ list: "rooms", id: room.id }, `Room "${room.name}" ${problem}.`));
+    }
   });
   const datum = footprint.tables[0];
   footprint.tables.forEach((table, i) => {
+    const ofTable = { list: "tables", id: table.id } as const;
     const problem = rectProblem(table.rect);
-    if (problem) issues.push(issue("footprint", [], `Table "${table.name}" ${problem}.`));
+    if (problem) issues.push(itemIssue(ofTable, `Table "${table.name}" ${problem}.`));
     if (!isWholeMm(table.heightMm) || table.heightMm <= 0) {
-      issues.push(issue("footprint", [], `Table "${table.name}" needs a height in whole mm.`));
+      issues.push(itemIssue(ofTable, `Table "${table.name}" needs a height in whole mm.`));
     }
     const surface = mmRectInWorld(region, table.rect);
     if (!fitsExactly(surface, floor, 0)) {
-      issues.push(issue("footprint", [], `Table "${table.name}" is not inside the room.`));
+      issues.push(itemIssue(ofTable, `Table "${table.name}" is not inside the room.`));
     }
     if (datum && table.heightMm !== datum.heightMm) {
       issues.push(
-        issue(
-          "footprint",
-          [],
+        itemIssue(
+          ofTable,
           `Table "${table.name}" is ${table.heightMm} mm high, but "${datum.name}" sets the layout at ${datum.heightMm} mm; layouts are flat.`,
         ),
       );
     }
     footprint.tables.slice(i + 1).forEach((other) => {
       if (rectsOverlap(surface, mmRectInWorld(region, other.rect))) {
-        issues.push(issue("footprint", [], `Tables "${table.name}" and "${other.name}" overlap.`));
+        issues.push(itemIssue(ofTable, `Tables "${table.name}" and "${other.name}" overlap.`));
       }
     });
     blocking.forEach((obstacle) => {
       if (rectsOverlap(surface, mmRectInWorld(region, obstacle.rect))) {
         issues.push(
-          issue("footprint", [], `Table "${table.name}" overlaps obstacle "${obstacle.name}".`),
+          itemIssue(ofTable, `Table "${table.name}" overlaps obstacle "${obstacle.name}".`),
         );
       }
     });
     footprint.aisles.forEach((aisle) => {
       if (rectsOverlap(surface, mmRectInWorld(region, aisle.rect))) {
-        issues.push(
-          issue("footprint", [], `Table "${table.name}" stands in aisle "${aisle.name}".`),
-        );
+        issues.push(itemIssue(ofTable, `Table "${table.name}" stands in aisle "${aisle.name}".`));
       }
     });
   });
   footprint.obstacles.forEach((obstacle) => {
     const problem = rectProblem(obstacle.rect);
-    if (problem) issues.push(issue("footprint", [], `Obstacle "${obstacle.name}" ${problem}.`));
+    if (problem) {
+      issues.push(
+        itemIssue(
+          { list: "obstacles", id: obstacle.id },
+          `Obstacle "${obstacle.name}" ${problem}.`,
+        ),
+      );
+    }
   });
   footprint.aisles.forEach((aisle) => {
+    const ofAisle = { list: "aisles", id: aisle.id } as const;
     const problem = rectProblem(aisle.rect);
-    if (problem) issues.push(issue("footprint", [], `Aisle "${aisle.name}" ${problem}.`));
+    if (problem) issues.push(itemIssue(ofAisle, `Aisle "${aisle.name}" ${problem}.`));
     else if (!fitsExactly(mmRectInWorld(region, aisle.rect), floor, 0)) {
-      issues.push(issue("footprint", [], `Aisle "${aisle.name}" is not inside the room.`));
+      issues.push(itemIssue(ofAisle, `Aisle "${aisle.name}" is not inside the room.`));
     }
   });
   return issues;
@@ -299,6 +322,20 @@ function pushRectValues(rect: LduRect): void {
 function frameFor(box: LduRect, tables: ReadonlyArray<LduRect>, extra: number): ExactFrame {
   frameValues.length = 0;
   pushRectValues(box);
+  return frameWithTables(tables, extra);
+}
+
+function frameForAll(
+  rects: ReadonlyArray<LduRect>,
+  tables: ReadonlyArray<LduRect>,
+  extra: number,
+): ExactFrame {
+  frameValues.length = 0;
+  for (const rect of rects) pushRectValues(rect);
+  return frameWithTables(tables, extra);
+}
+
+function frameWithTables(tables: ReadonlyArray<LduRect>, extra: number): ExactFrame {
   for (const table of tables) pushRectValues(table);
   frameValues.push(extra);
   return new ExactFrame(frameValues);
@@ -319,6 +356,14 @@ function insideOneSurface(box: LduRect, surfaces: ReadonlyArray<LduRect>): boole
   return false;
 }
 
+function eachInsideOneSurface(
+  rects: ReadonlyArray<LduRect>,
+  surfaces: ReadonlyArray<LduRect>,
+): boolean {
+  for (const rect of rects) if (!insideOneSurface(rect, surfaces)) return false;
+  return true;
+}
+
 function isFiniteRect(rect: LduRect): boolean {
   return [rect.minX, rect.minZ, rect.maxX, rect.maxZ].every(Number.isFinite);
 }
@@ -327,34 +372,54 @@ function nearestTenth(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
+type StandingMeasure = "footing" | "footprint box";
+
+interface Standing {
+  readonly rects: ReadonlyArray<LduRect>;
+  readonly measure: StandingMeasure;
+}
+
 function offTableMessage(
   label: string,
   shown: ShownOffTable,
   entirelyOff: boolean,
   limitMm: number,
+  measure: StandingMeasure,
 ): string {
-  const reach = `${label} overhangs the tables: it reaches ${shown.overhangTenthsUp} mm past the nearest table edge along x or z (limit ${limitMm} mm), with ${shown.offTableMm2Up} mm² of its footprint box off the table tops.`;
+  const where = measure === "footing" ? "where it stands on studs, it reaches" : "it reaches";
+  const reach = `${label} overhangs the tables: ${where} ${shown.overhangTenthsUp} mm past the nearest table edge along x or z (Overhang limit ${limitMm} mm), with ${shown.offTableMm2Up} mm² of its ${measure} off the table tops.`;
   if (!entirelyOff) return reach;
   return shown.nearestTenths === 0
     ? `${reach} It is entirely off the tables, touching the edge of the nearest one.`
     : `${reach} It is entirely off the tables, ${shown.nearestTenths} mm from the nearest one along x or z (the larger of the two axis gaps).`;
 }
 
+function bigMax(a: bigint, b: bigint): bigint {
+  return a > b ? a : b;
+}
+
+function bigMin(a: bigint, b: bigint): bigint {
+  return a < b ? a : b;
+}
+
 function offTableIssue(
-  placement: PlanPlacement,
+  key: PlacementKey,
+  label: string,
+  standing: Standing,
   surfaces: ReadonlyArray<LduRect>,
   limitMm: number,
 ): PlanIssue | null {
-  if (limitMm >= 0 && insideOneSurface(placement.box, surfaces)) return null;
+  if (limitMm >= 0 && eachInsideOneSurface(standing.rects, surfaces)) return null;
   const limitLdu = lduFromMm(limitMm);
-  const frame = frameFor(placement.box, surfaces, limitLdu);
-  const box = frame.rect(placement.box);
+  const frame = frameForAll(standing.rects, surfaces, limitLdu);
+  const rects = standing.rects.map((rect) => frame.rect(rect));
   const tables = surfaces.map((t) => frame.rect(t));
-  if (exactCoveredWithin(box, tables, frame.of(limitLdu))) return null;
-  const reach = exactReach(box, tables);
-  const nearest = exactNearest(box, tables);
-  const offArea = exactArea(exactUncovered(box, tables));
-  const entirelyOffTables = !tables.some((t) => exactOverlap(t, box));
+  const grow = frame.of(limitLdu);
+  if (rects.every((rect) => exactCoveredWithin(rect, tables, grow))) return null;
+  const reach = rects.map((rect) => exactReach(rect, tables)).reduce(bigMax);
+  const nearest = rects.map((rect) => exactNearest(rect, tables)).reduce(bigMin);
+  const offArea = rects.reduce((sum, rect) => sum + exactArea(exactUncovered(rect, tables)), 0n);
+  const entirelyOffTables = !rects.some((rect) => tables.some((t) => exactOverlap(t, rect)));
   const nearestTableMm = (frame.toLdu(nearest) * 2) / 5;
   const shown: ShownOffTable = {
     overhangTenthsUp: frame.ceilTenthsOfMm(reach),
@@ -370,8 +435,8 @@ function offTableIssue(
   };
   return issue(
     "fit",
-    [placement.key],
-    offTableMessage(placement.label, shown, entirelyOffTables, limitMm),
+    [key],
+    offTableMessage(label, shown, entirelyOffTables, limitMm, standing.measure),
     offTable,
   );
 }
@@ -443,6 +508,8 @@ export interface PlanRegionContext {
   readonly seams: TableSeams;
   readonly reach: ReachContext | null;
   readonly reachStanding: ReachStanding | null;
+  readonly marks: EndMarks;
+  readonly loops: LoopMarks;
 }
 
 export class CoverageScratch {
@@ -452,6 +519,8 @@ export class CoverageScratch {
   occupancy = new Float64Array(INITIAL_PIECE_FLOATS);
   footing = new Float64Array(INITIAL_PIECE_FLOATS);
   candidates = new Float64Array(INITIAL_PIECE_FLOATS);
+  readonly grownBy = new Float64Array(1);
+  readonly overhang = new Float64Array(1);
   readonly reach = new ReachScratch();
 }
 
@@ -515,11 +584,15 @@ export function regionContext(region: PlanRegion): PlanRegionContext {
     obstacleEdges: rectEdges(blocking),
     footprintIssues: footprintIssues(region),
     coverage,
-    seams: coverage.surfacesFinite ? tableSeams(tables) : NO_SEAMS,
+    seams: coverage.surfacesFinite
+      ? tableSeams(tables, topOfEachTable(tables, joinedTables(region)))
+      : NO_SEAMS,
     reach: reachable ? reachContext(freeTableEdges(standing, blocking, open), limitLdu) : null,
     reachStanding: reachable
       ? { standing, open, obstacles: obstaclesCuttingStanding(standing, open, blockers), limitLdu }
       : null,
+    marks: new EndMarks(markedEnds(region)),
+    loops: new LoopMarks(isolatedLoops(region)),
   };
 }
 
@@ -530,11 +603,11 @@ function certifiedEdge(
   edges: Float64Array,
   grown: Float64Array,
   at: number,
-  reachLdu: number,
+  grownBy: Float64Array,
   direction: number,
 ): boolean {
   const t = edges[at] ?? Number.NaN;
-  const q = direction * reachLdu;
+  const q = direction * (grownBy[0] ?? Number.NaN);
   const s = t + q;
   if (!(Math.abs(t) <= CERTIFIED_MAGNITUDE) || !(Math.abs(q) <= CERTIFIED_MAGNITUDE)) return false;
   if (!Number.isFinite(s)) return false;
@@ -544,20 +617,17 @@ function certifiedEdge(
   return true;
 }
 
-function certifyGrownEdges(
-  coverage: CoverageContext,
-  reachLdu: number,
-  scratch: CoverageScratch,
-): boolean {
+function certifyGrownEdges(coverage: CoverageContext, scratch: CoverageScratch): boolean {
   const edges = coverage.surfaceEdges;
   scratch.grown = growTo(scratch.grown, edges.length);
   const grown = scratch.grown;
+  const by = scratch.grownBy;
   for (let i = 0; i < edges.length; i += RECT_STRIDE) {
     if (
-      !certifiedEdge(edges, grown, i, reachLdu, INWARD) ||
-      !certifiedEdge(edges, grown, i + 1, reachLdu, INWARD) ||
-      !certifiedEdge(edges, grown, i + 2, reachLdu, OUTWARD) ||
-      !certifiedEdge(edges, grown, i + 3, reachLdu, OUTWARD)
+      !certifiedEdge(edges, grown, i, by, INWARD) ||
+      !certifiedEdge(edges, grown, i + 1, by, INWARD) ||
+      !certifiedEdge(edges, grown, i + 2, by, OUTWARD) ||
+      !certifiedEdge(edges, grown, i + 3, by, OUTWARD)
     ) {
       return false;
     }
@@ -571,17 +641,17 @@ export function uncoveredPieces(
   offset: number,
   scratch: CoverageScratch,
 ): number {
-  return uncoveredPiecesWithin(coverage, coverage.reachLdu, box, offset, scratch);
+  scratch.grownBy[0] = coverage.reachLdu;
+  return uncoveredPiecesGrown(coverage, box, offset, scratch);
 }
 
-function uncoveredPiecesWithin(
+function uncoveredPiecesGrown(
   coverage: CoverageContext,
-  reachLdu: number,
   box: Float64Array,
   offset: number,
   scratch: CoverageScratch,
 ): number {
-  if (!certifyGrownEdges(coverage, reachLdu, scratch)) return UNDECIDED;
+  if (!certifyGrownEdges(coverage, scratch)) return UNDECIDED;
   const grown = scratch.grown;
   const cuts = coverage.surfaceEdges.length;
   let current = growTo(scratch.pieces, RECT_STRIDE);
@@ -646,6 +716,29 @@ function measuredFitIssueCount(
   const maxX = box[offset + BOX_MAX_X] ?? Number.NaN;
   const maxZ = box[offset + BOX_MAX_Z] ?? Number.NaN;
   return fitsExactly({ minX, minZ, maxX, maxZ }, coverage.surfaces, coverage.reachLdu) ? 0 : 1;
+}
+
+const rectBox = new Float64Array(BOX_STRIDE);
+
+function loadRectBox(rects: Float64Array, r: number): void {
+  const at = r * RECT_FLOATS;
+  rectBox[BOX_MIN_X] = rects[at] ?? Number.NaN;
+  rectBox[BOX_MIN_Z] = rects[at + 1] ?? Number.NaN;
+  rectBox[BOX_MAX_X] = rects[at + 2] ?? Number.NaN;
+  rectBox[BOX_MAX_Z] = rects[at + 3] ?? Number.NaN;
+}
+
+function rectsFitIssueCount(
+  coverage: CoverageContext,
+  rects: Float64Array,
+  count: number,
+  scratch: CoverageScratch,
+): number {
+  for (let r = 0; r < count; r++) {
+    loadRectBox(rects, r);
+    if (measuredFitIssueCount(coverage, rectBox, 0, scratch) > 0) return 1;
+  }
+  return 0;
 }
 
 function placedRects(
@@ -973,25 +1066,28 @@ const TENTHS_PER_MM = 10;
 const heldAnchorX = new Float64Array(1);
 const heldAnchorZ = new Float64Array(1);
 
-function certifiedDifference(a: number, b: number): number {
-  if (!(Math.abs(a) <= CERTIFIED_MAGNITUDE) || !(Math.abs(b) <= CERTIFIED_MAGNITUDE)) {
-    return Number.NaN;
+function pushDifference(
+  out: Float64Array,
+  count: number,
+  from: Float64Array,
+  at: number,
+  less: Float64Array,
+  lessAt: number,
+  halved: boolean,
+): number {
+  if (count === UNDECIDED) return UNDECIDED;
+  const a = from[at] ?? Number.NaN;
+  const q = -(less[lessAt] ?? Number.NaN);
+  if (!(Math.abs(a) <= CERTIFIED_MAGNITUDE) || !(Math.abs(q) <= CERTIFIED_MAGNITUDE)) {
+    return UNDECIDED;
   }
-  const q = -b;
   const s = a + q;
   const bb = s - a;
-  return a - (s - bb) + (q - bb) === 0 ? s : Number.NaN;
-}
-
-function certifiedHalf(value: number): number {
-  const half = value / 2;
-  return half * 2 === value ? half : Number.NaN;
-}
-
-function withCandidate(candidates: Float64Array, count: number, value: number): number {
-  if (count === UNDECIDED || Number.isNaN(value)) return UNDECIDED;
+  if (a - (s - bb) + (q - bb) !== 0) return UNDECIDED;
+  const value = halved ? s / 2 : s;
+  if (halved && value * 2 !== s) return UNDECIDED;
   if (!(value > 0)) return count;
-  candidates[count] = value;
+  out[count] = value;
   return count + 1;
 }
 
@@ -1001,37 +1097,29 @@ function reachCandidates(
   offset: number,
   scratch: CoverageScratch,
 ): number {
-  const minX = box[offset + BOX_MIN_X] ?? Number.NaN;
-  const minZ = box[offset + BOX_MIN_Z] ?? Number.NaN;
-  const maxX = box[offset + BOX_MAX_X] ?? Number.NaN;
-  const maxZ = box[offset + BOX_MAX_Z] ?? Number.NaN;
   const tables = edges.length / RECT_STRIDE;
   scratch.candidates = growTo(scratch.candidates, 1 + 8 * tables + 2 * tables * tables);
   const out = scratch.candidates;
+  const minX = offset + BOX_MIN_X;
+  const minZ = offset + BOX_MIN_Z;
+  const maxX = offset + BOX_MAX_X;
+  const maxZ = offset + BOX_MAX_Z;
   out[0] = 0;
   let count = 1;
   for (let i = 0; i < edges.length; i += RECT_STRIDE) {
-    const tMinX = edges[i] ?? Number.NaN;
-    const tMinZ = edges[i + 1] ?? Number.NaN;
-    const tMaxX = edges[i + 2] ?? Number.NaN;
-    const tMaxZ = edges[i + 3] ?? Number.NaN;
-    count = withCandidate(out, count, certifiedDifference(tMinX, minX));
-    count = withCandidate(out, count, certifiedDifference(maxX, tMaxX));
-    count = withCandidate(out, count, certifiedDifference(tMinX, maxX));
-    count = withCandidate(out, count, certifiedDifference(minX, tMaxX));
-    count = withCandidate(out, count, certifiedDifference(tMinZ, minZ));
-    count = withCandidate(out, count, certifiedDifference(maxZ, tMaxZ));
-    count = withCandidate(out, count, certifiedDifference(tMinZ, maxZ));
-    count = withCandidate(out, count, certifiedDifference(minZ, tMaxZ));
+    count = pushDifference(out, count, edges, i, box, minX, false);
+    count = pushDifference(out, count, box, maxX, edges, i + 2, false);
+    count = pushDifference(out, count, edges, i, box, maxX, false);
+    count = pushDifference(out, count, box, minX, edges, i + 2, false);
+    count = pushDifference(out, count, edges, i + 1, box, minZ, false);
+    count = pushDifference(out, count, box, maxZ, edges, i + 3, false);
+    count = pushDifference(out, count, edges, i + 1, box, maxZ, false);
+    count = pushDifference(out, count, box, minZ, edges, i + 3, false);
     for (let j = i + RECT_STRIDE; j < edges.length; j += RECT_STRIDE) {
-      const oMinX = edges[j] ?? Number.NaN;
-      const oMinZ = edges[j + 1] ?? Number.NaN;
-      const oMaxX = edges[j + 2] ?? Number.NaN;
-      const oMaxZ = edges[j + 3] ?? Number.NaN;
-      count = withCandidate(out, count, certifiedHalf(certifiedDifference(oMinX, tMaxX)));
-      count = withCandidate(out, count, certifiedHalf(certifiedDifference(tMinX, oMaxX)));
-      count = withCandidate(out, count, certifiedHalf(certifiedDifference(oMinZ, tMaxZ)));
-      count = withCandidate(out, count, certifiedHalf(certifiedDifference(tMinZ, oMaxZ)));
+      count = pushDifference(out, count, edges, j, edges, i + 2, true);
+      count = pushDifference(out, count, edges, i, edges, j + 2, true);
+      count = pushDifference(out, count, edges, j + 1, edges, i + 3, true);
+      count = pushDifference(out, count, edges, i + 1, edges, j + 3, true);
     }
   }
   return count;
@@ -1042,20 +1130,23 @@ function certifiedReach(
   box: Float64Array,
   offset: number,
   scratch: CoverageScratch,
-): number {
+): boolean {
   const count = reachCandidates(coverage.surfaceEdges, box, offset, scratch);
-  if (count === UNDECIDED) return Number.NaN;
+  if (count === UNDECIDED) return false;
+  const candidates = scratch.candidates;
   let covering = Number.POSITIVE_INFINITY;
   let largest = 0;
   for (let c = 0; c < count; c++) {
-    const candidate = scratch.candidates[c] ?? Number.NaN;
+    const candidate = candidates[c] ?? Number.NaN;
     largest = Math.max(largest, candidate);
     if (!(candidate < covering)) continue;
-    const pieces = uncoveredPiecesWithin(coverage, candidate, box, offset, scratch);
-    if (pieces === UNDECIDED) return Number.NaN;
+    scratch.grownBy[0] = candidate;
+    const pieces = uncoveredPiecesGrown(coverage, box, offset, scratch);
+    if (pieces === UNDECIDED) return false;
     if (pieces === 0) covering = candidate;
   }
-  return covering === Number.POSITIVE_INFINITY ? largest : covering;
+  scratch.overhang[0] = covering === Number.POSITIVE_INFINITY ? largest : covering;
+  return true;
 }
 
 function overlapsAnySurface(edges: Float64Array, box: Float64Array, offset: number): boolean {
@@ -1091,11 +1182,49 @@ function heldOffTable(
     out.offTables = true;
     return true;
   }
-  const reach = certifiedReach(coverage, box, offset, scratch);
+  if (!certifiedReach(coverage, box, offset, scratch)) return false;
+  return recordHeldOverhang(scratch.overhang, out);
+}
+
+const footingReach = new Float64Array(1);
+
+function recordHeldOverhang(reachSlot: Float64Array, out: HeldPlanFacts): boolean {
+  const reach = reachSlot[0] ?? Number.NaN;
   if (!(reach > 0)) return false;
   const shownMm = Math.ceil(reach * TENTHS_OF_MM_PER_LDU) / TENTHS_PER_MM;
   out.overhangShownMm = Math.max(out.overhangShownMm, shownMm);
   return true;
+}
+
+function heldFootingOffTable(
+  coverage: CoverageContext,
+  rects: Float64Array,
+  count: number,
+  scratch: CoverageScratch,
+  out: HeldPlanFacts,
+): boolean {
+  if (!(coverage.reachLdu >= 0)) return false;
+  let uncovered = false;
+  let onATable = false;
+  for (let r = 0; r < count; r++) {
+    loadRectBox(rects, r);
+    const pieces = uncoveredPieces(coverage, rectBox, 0, scratch);
+    if (pieces === UNDECIDED) return false;
+    if (pieces > 0) uncovered = true;
+    if (overlapsAnySurface(coverage.surfaceEdges, rectBox, 0)) onATable = true;
+  }
+  if (!uncovered) return true;
+  if (!onATable) {
+    out.offTables = true;
+    return true;
+  }
+  footingReach[0] = Number.NEGATIVE_INFINITY;
+  for (let r = 0; r < count; r++) {
+    loadRectBox(rects, r);
+    if (!certifiedReach(coverage, rectBox, 0, scratch)) return false;
+    footingReach[0] = Math.max(footingReach[0] ?? Number.NaN, scratch.overhang[0] ?? Number.NaN);
+  }
+  return recordHeldOverhang(footingReach, out);
 }
 
 export function heldPlanFacts(
@@ -1126,19 +1255,24 @@ export function heldPlanFacts(
     const oMaxZ = obstacles[i + 3] ?? Number.NaN;
     if (oMinX < maxX && minX < oMaxX && oMinZ < maxZ && minZ < oMaxZ) out.obstacle = true;
   }
+  heldAnchorX[0] = anchorX;
+  heldAnchorZ[0] = anchorZ;
+  const footingCount = shape === null ? 0 : shape.footing.length / RECT_FLOATS;
+  if (shape !== null && footingCount > 0) {
+    scratch.footing = placedRects(shape.footing, heldAnchorX, heldAnchorZ, 0, scratch.footing);
+  }
   const arm = fitArm(ctx.coverage, box, 0);
   if (arm !== FIT_MEASURED) out.obstacle = true;
-  else {
+  else if (footingCount > 0) {
+    if (!heldFootingOffTable(ctx.coverage, scratch.footing, footingCount, scratch, out)) {
+      return false;
+    }
+  } else {
     const fitBox = carriesTrack ? bodyBox : box;
     if (fitBox !== null && !heldOffTable(ctx.coverage, fitBox, 0, scratch, out)) return false;
   }
-  heldAnchorX[0] = anchorX;
-  heldAnchorZ[0] = anchorZ;
-  if (shape !== null && ctx.seams.edges.length > 0) {
-    scratch.footing = placedRects(shape.footing, heldAnchorX, heldAnchorZ, 0, scratch.footing);
-    if (crossesAnySeam(ctx.seams, scratch.footing, shape.footing.length / RECT_FLOATS)) {
-      out.seam = true;
-    }
+  if (footingCount > 0 && ctx.seams.edges.length > 0) {
+    if (crossesAnySeam(ctx.seams, scratch.footing, footingCount)) out.seam = true;
   }
   const reach = ctx.reach;
   if (arm === FIT_MEASURED && reach !== null) {
@@ -1166,7 +1300,7 @@ export function placementIssueCount(
   const minZ = box[offset + BOX_MIN_Z] ?? Number.NaN;
   const maxX = box[offset + BOX_MAX_X] ?? Number.NaN;
   const maxZ = box[offset + BOX_MAX_Z] ?? Number.NaN;
-  let count = rows.unsupported[row] === HELD ? 0 : 1;
+  let count = notHeld(rows.unsupported[row] ?? 0) ? 1 : 0;
   if ((rows.clearanceNeed[row] ?? 0) > 0) count++;
   if (!(minX >= room.minX && maxX <= room.maxX && minZ >= room.minZ && maxZ <= room.maxZ)) count++;
   const obstacles = ctx.obstacleEdges;
@@ -1180,18 +1314,22 @@ export function placementIssueCount(
   const arm = fitArm(ctx.coverage, box, offset);
   const outline = rows.outline[row] ?? null;
   const carried = rows.carried[row] ?? null;
+  const shape = rows.shapeOf(row);
+  const footingCount = shape === null ? 0 : shape.footing.length / RECT_FLOATS;
   if (arm !== FIT_MEASURED) count++;
   else if (outline !== null) {
     if (trackOffTables(ctx, box, offset, outline, scratch)) count++;
-  } else if (carried === null) {
-    count += measuredFitIssueCount(ctx.coverage, box, offset, scratch);
   } else {
-    if (carried.bodyBox !== null) {
+    if (shape !== null && footingCount > 0) {
+      scratch.footing = placedRects(shape.footing, rows.labelA, rows.labelB, row, scratch.footing);
+      count += rectsFitIssueCount(ctx.coverage, scratch.footing, footingCount, scratch);
+    } else if (carried === null) {
+      count += measuredFitIssueCount(ctx.coverage, box, offset, scratch);
+    } else if (carried.bodyBox !== null) {
       count += measuredFitIssueCount(ctx.coverage, carried.bodyBox, 0, scratch);
     }
-    if (anyOutlineOffTable(ctx.coverage, carried.outlines, scratch)) count++;
+    if (carried !== null && anyOutlineOffTable(ctx.coverage, carried.outlines, scratch)) count++;
   }
-  const shape = rows.shapeOf(row);
   const seamed = ctx.seams.edges.length > 0;
   if (outline !== null) {
     if (seamed && outlineCrossesAnySeam(ctx.seams, outline)) count++;
@@ -1226,17 +1364,6 @@ function cellsText(count: number): string {
   return `${count} edge ${count === 1 ? "cell" : "cells"}`;
 }
 
-function seamPairs(ctx: PlanRegionContext, rects: Float64Array, count: number): string[] {
-  const pairs: string[] = [];
-  const edges = ctx.seams.edges;
-  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
-    if (!crossesSeam(edges, seam, rects, count)) continue;
-    const pair = ctx.seams.pairs[edges[seam + SEAM_PAIR] ?? -1];
-    if (pair !== undefined && !pairs.includes(pair)) pairs.push(pair);
-  }
-  return pairs;
-}
-
 const movedSeam = new Float64Array(SEAM_FLOATS);
 const moveScratch = new CoverageScratch();
 
@@ -1244,6 +1371,10 @@ interface MovingBody {
   readonly outlines: ReadonlyArray<TrackOutline>;
   readonly footing: Float64Array | null;
   readonly keepsConnections: KeepsConnections | null;
+}
+
+function footingOffTables(coverage: CoverageContext, footing: Float64Array): boolean {
+  return rectsFitIssueCount(coverage, footing, footing.length / RECT_FLOATS, moveScratch) > 0;
 }
 
 function keepsConnectionsMoved(body: MovingBody, axis: number, move: number): boolean {
@@ -1286,8 +1417,7 @@ interface TablesNow {
 function offTablesNow(coverage: CoverageContext, body: MovingBody): TablesNow {
   return {
     outlines: body.outlines.map((outline) => outlineOffTable(coverage, outline, moveScratch)),
-    footing:
-      body.footing !== null && measuredFitIssueCount(coverage, body.footing, 0, moveScratch) > 0,
+    footing: body.footing !== null && footingOffTables(coverage, body.footing),
   };
 }
 
@@ -1300,13 +1430,7 @@ function staysOnTables(
 ): boolean {
   const moved = coverageMovedBack(coverage, axis, move);
   const footing = body.footing;
-  if (
-    footing !== null &&
-    !now.footing &&
-    measuredFitIssueCount(moved, footing, 0, moveScratch) > 0
-  ) {
-    return false;
-  }
+  if (footing !== null && !now.footing && footingOffTables(moved, footing)) return false;
   return body.outlines.every(
     (outline, k) => now.outlines[k] === true || !outlineOffTable(moved, outline, moveScratch),
   );
@@ -1380,8 +1504,8 @@ function nearestMoves(
   axis: number,
   body: MovingBody,
   candidates: ReadonlyArray<number>,
+  clears: (move: number) => boolean,
 ): NearestMoves {
-  const edges = ctx.seams.edges;
   let towardLow = Number.NEGATIVE_INFINITY;
   let towardHigh = Number.POSITIVE_INFINITY;
   let offTables = false;
@@ -1393,7 +1517,7 @@ function nearestMoves(
       move < 0
         ? towardLow === Number.NEGATIVE_INFINITY
         : move > 0 && towardHigh === Number.POSITIVE_INFINITY;
-    if (!open || !clearedByMove(edges, axis, body.outlines, move)) continue;
+    if (!open || !clears(move)) continue;
     now ??= offTablesNow(ctx.coverage, body);
     if (!staysOnTables(ctx.coverage, axis, body, now, move)) {
       offTables = true;
@@ -1434,8 +1558,65 @@ function axisMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): Axis
     under: under.length,
     apartStuds,
     pitchStuds,
-    ...nearestMoves(ctx, axis, body, candidates),
+    ...nearestMoves(ctx, axis, body, candidates, (move) =>
+      clearedByMove(edges, axis, outlines, move),
+    ),
   };
+}
+
+function footingClearedByMove(
+  edges: Float64Array,
+  axis: number,
+  footing: Float64Array,
+  move: number,
+): boolean {
+  const count = footing.length / RECT_FLOATS;
+  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
+    if (edges[seam + EDGE_AXIS] !== axis) continue;
+    movedSeam.set(edges.subarray(seam, seam + SEAM_FLOATS));
+    movedSeam[EDGE_LINE] = (edges[seam + EDGE_LINE] ?? Number.NaN) - move;
+    if (crossesSeam(movedSeam, 0, footing, count)) return false;
+  }
+  return true;
+}
+
+function footingClearances(
+  edges: Float64Array,
+  axis: number,
+  footing: Float64Array,
+): ReadonlyArray<number> {
+  const count = footing.length / RECT_FLOATS;
+  const alongX = axis === ALONG_X;
+  const moves: number[] = [];
+  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
+    if (edges[seam + EDGE_AXIS] !== axis || !crossesSeam(edges, seam, footing, count)) continue;
+    const line = edges[seam + EDGE_LINE] ?? Number.NaN;
+    const from = edges[seam + EDGE_FROM] ?? Number.NaN;
+    const to = edges[seam + EDGE_TO] ?? Number.NaN;
+    let acrossMin = Number.POSITIVE_INFINITY;
+    let acrossMax = Number.NEGATIVE_INFINITY;
+    for (let r = 0; r < count; r++) {
+      const at = r * RECT_FLOATS;
+      const alongMin = (alongX ? footing[at] : footing[at + 1]) ?? Number.NaN;
+      const alongMax = (alongX ? footing[at + 2] : footing[at + 3]) ?? Number.NaN;
+      if (!(Math.max(alongMin, from) < Math.min(alongMax, to))) continue;
+      acrossMin = Math.min(acrossMin, (alongX ? footing[at + 1] : footing[at]) ?? Number.NaN);
+      acrossMax = Math.max(acrossMax, (alongX ? footing[at + 3] : footing[at + 2]) ?? Number.NaN);
+    }
+    moves.push(
+      -Math.ceil((acrossMax - line) / STUD_LDU) * STUD_LDU,
+      Math.ceil((line - acrossMin) / STUD_LDU) * STUD_LDU,
+    );
+  }
+  return moves;
+}
+
+function footingMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): NearestMoves {
+  const edges = ctx.seams.edges;
+  const footing = body.footing ?? new Float64Array(0);
+  return nearestMoves(ctx, axis, body, footingClearances(edges, axis, footing), (move) =>
+    footingClearedByMove(edges, axis, footing, move),
+  );
 }
 
 const knownMoves = new WeakMap<
@@ -1489,8 +1670,37 @@ function movesText(
 }
 
 function apartText({ under, apartStuds, pitchStuds }: AxisMoves): string {
-  const seams = under === 2 ? "seams" : "two seams";
-  return `no single move · ${seams} ${apartStuds} studs apart, joints every ${pitchStuds}`;
+  const seams = under === 2 ? "both seams: they're" : "every seam: two of them are";
+  return `no single move puts joints on ${seams} ${apartStuds} studs apart, and its joints are every ${pitchStuds}`;
+}
+
+function modelNoMoveText({ offTables, disconnects }: NearestMoves): string {
+  if (disconnects && offTables) {
+    return "no move of the model alone keeps its connections and keeps it on the tables";
+  }
+  if (disconnects) return "no move of the model alone keeps its connections";
+  if (offTables) return "no move keeps it on the tables";
+  return "no single move clears every seam";
+}
+
+function modelMoveClause(
+  ctx: PlanRegionContext,
+  seam: number,
+  body: MovingBody,
+  sides: SeamSides,
+): string {
+  const moves = footingMoves(ctx, ctx.seams.edges[seam + EDGE_AXIS] ?? ALONG_X, body);
+  const [nearest, other] = [
+    { studs: -moves.towardLow / STUD_LDU, table: sides.low },
+    { studs: moves.towardHigh / STUD_LDU, table: sides.high },
+  ]
+    .filter((move) => Number.isFinite(move.studs))
+    .toSorted((a, b) => a.studs - b.studs);
+  if (nearest === undefined) return modelNoMoveText(moves);
+  const first = `move it ${studsText(nearest.studs)} toward "${nearest.table}"`;
+  if (other === undefined) return first;
+  const studs = nearest.studs === 1 ? studsText(other.studs) : `${other.studs}`;
+  return `${first} or ${studs} toward "${other.table}"`;
 }
 
 function seamMoveClause(
@@ -1502,13 +1712,13 @@ function seamMoveClause(
   const edges = ctx.seams.edges;
   const moves = bodyMoves(ctx, edges[seam + EDGE_AXIS] ?? ALONG_X, body);
   if (moves.square === 0) {
-    return "no move · no end faces across the seam";
+    return "no move puts a joint on the seam: none of its ends faces straight across it";
   }
   if ((edges[seam + EDGE_LINE] ?? Number.NaN) % STUD_LDU !== 0) {
-    return "no move · seam off the stud grid";
+    return "no move of whole studs puts a joint on the seam: the seam is off the stud grid";
   }
   if (moves.onGrid === 0) {
-    return "no move · ends off the stud grid";
+    return "no move of whole studs puts a joint on the seam: its ends across it are off the stud grid";
   }
   if (moves.apartStuds > 0) return apartText(moves);
   return movesText(
@@ -1526,6 +1736,42 @@ function sentence(clause: string): string {
   return `${clause.charAt(0).toUpperCase()}${clause.slice(1)}.`;
 }
 
+const ONE_TOP_HINT = "If these tables are one fixed top, mark them as one top under Tables.";
+
+type SeamClause = (seam: number, sides: SeamSides) => string;
+
+function seamIssue(
+  ctx: PlanRegionContext,
+  rule: "seam" | "trackSeam",
+  key: PlacementKey,
+  subject: string,
+  crosses: (seam: number) => boolean,
+  clause: SeamClause,
+): PlanIssue | null {
+  const { edges, pairs, sides } = ctx.seams;
+  const crossed: string[] = [];
+  const clauses: string[] = [];
+  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
+    if (!crosses(seam)) continue;
+    const index = edges[seam + SEAM_PAIR] ?? -1;
+    const pair = pairs[index];
+    const side = sides[index];
+    if (pair === undefined || side === undefined || crossed.includes(pair)) continue;
+    crossed.push(pair);
+    clauses.push(clause(seam, side));
+  }
+  if (crossed.length === 0) return null;
+  const moves =
+    clauses.length === 1
+      ? sentence(clauses[0] ?? "")
+      : clauses.map((text, i) => `Between ${crossed[i] ?? ""}, ${text}.`).join(" ");
+  return issue(
+    rule,
+    [key],
+    `${subject} stands across the seam between tables ${crossed.join("; ")}; a seam must fall between placements. ${moves} ${ONE_TOP_HINT}`,
+  );
+}
+
 function outlineSeamIssue(
   ctx: PlanRegionContext,
   key: PlacementKey,
@@ -1533,27 +1779,32 @@ function outlineSeamIssue(
   outlines: ReadonlyArray<TrackOutline>,
   body: MovingBody,
 ): PlanIssue | null {
-  const { edges, pairs, sides } = ctx.seams;
-  const crossed: string[] = [];
-  const clauses: string[] = [];
-  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
-    if (!outlines.some((outline) => outlineCrossesSeam(edges, seam, outline))) continue;
-    const index = edges[seam + SEAM_PAIR] ?? -1;
-    const pair = pairs[index];
-    const side = sides[index];
-    if (pair === undefined || side === undefined || crossed.includes(pair)) continue;
-    crossed.push(pair);
-    clauses.push(seamMoveClause(ctx, seam, body, side));
-  }
-  if (crossed.length === 0) return null;
-  const moves =
-    clauses.length === 1
-      ? sentence(clauses[0] ?? "")
-      : clauses.map((clause, i) => `Between ${crossed[i] ?? ""}, ${clause}.`).join(" ");
-  return issue(
+  const { edges } = ctx.seams;
+  return seamIssue(
+    ctx,
     "trackSeam",
-    [key],
-    `${subject} stands across the seam between tables ${crossed.join("; ")}; a seam must fall between placements. ${moves}`,
+    key,
+    subject,
+    (seam) => outlines.some((outline) => outlineCrossesSeam(edges, seam, outline)),
+    (seam, sides) => seamMoveClause(ctx, seam, body, sides),
+  );
+}
+
+function footingSeamIssue(
+  ctx: PlanRegionContext,
+  key: PlacementKey,
+  label: string,
+  body: MovingBody,
+): PlanIssue | null {
+  const footing = body.footing ?? new Float64Array(0);
+  const count = footing.length / RECT_FLOATS;
+  return seamIssue(
+    ctx,
+    "seam",
+    key,
+    label,
+    (seam) => crossesSeam(ctx.seams.edges, seam, footing, count),
+    (seam, sides) => modelMoveClause(ctx, seam, body, sides),
   );
 }
 
@@ -1599,6 +1850,45 @@ function placedShapeRects(
   into: Float64Array<ArrayBuffer>,
 ): Float64Array<ArrayBuffer> {
   return placedRects(rects, Float64Array.of(anchor.x), Float64Array.of(anchor.z), 0, into);
+}
+
+function footingRects(
+  shape: PlanShape | null,
+  anchor: { readonly x: number; readonly z: number },
+): LduRect[] {
+  const footing = shape?.footing;
+  const rects: LduRect[] = [];
+  if (!footing) return rects;
+  for (let at = 0; at < footing.length; at += RECT_FLOATS) {
+    rects.push({
+      minX: (footing[at] ?? Number.NaN) + anchor.x,
+      minZ: (footing[at + 1] ?? Number.NaN) + anchor.z,
+      maxX: (footing[at + 2] ?? Number.NaN) + anchor.x,
+      maxZ: (footing[at + 3] ?? Number.NaN) + anchor.z,
+    });
+  }
+  return rects;
+}
+
+const NO_OUTLINES: ReadonlyArray<TrackOutline> = [];
+
+function standingFloats(standing: Standing | null): Float64Array | null {
+  if (standing === null) return null;
+  return Float64Array.from(standing.rects.flatMap((r) => [r.minX, r.minZ, r.maxX, r.maxZ]));
+}
+
+function standingOf(
+  placement: PlanPlacement,
+  shape: PlanShape | null,
+  anchor: { readonly x: number; readonly z: number },
+): Standing | null {
+  const footing = footingRects(shape, anchor);
+  if (footing.length > 0) return { rects: footing, measure: "footing" };
+  const carried = placement.carried ?? null;
+  if (carried === null) return { rects: [placement.box], measure: "footprint box" };
+  return carried.bodyBox === null
+    ? null
+    : { rects: [bodyRect(carried.bodyBox)], measure: "footprint box" };
 }
 
 function overlapArea(a: LduRect, b: LduRect): number {
@@ -1684,6 +1974,9 @@ export function placementIssues(
       out.push(issue("fit", [key], `${label} stands over obstacle "${obstacle.name}".`));
     }
   });
+  const shape = placement.shape ?? null;
+  const anchor = placement.anchor ?? NO_ANCHOR;
+  const scratch = listScratch;
   let measured = false;
   if (coverage.surfaces.length === 0) {
     out.push(issue("fit", [key], `${label} is in a plan with no tables.`));
@@ -1691,52 +1984,43 @@ export function placementIssues(
     out.push(issue("fit", [key], `${label} has no finite footprint to measure.`));
   } else {
     measured = true;
-    const offTables =
-      outline !== null
-        ? [outlineOffTableIssue(ctx, key, label, [outline])]
-        : carried === null
-          ? [offTableIssue(placement, coverage.surfaces, region.maxOverhangMm)]
-          : [
-              carried.bodyBox === null
-                ? null
-                : offTableIssue(
-                    {
-                      ...placement,
-                      label: `${label}, apart from the track it carries,`,
-                      box: bodyRect(carried.bodyBox),
-                    },
-                    coverage.surfaces,
-                    region.maxOverhangMm,
-                  ),
-              outlineOffTableIssue(ctx, key, carriedTrackSubject(label), carried.outlines),
-            ];
-    for (const offTable of offTables) if (offTable) out.push(offTable);
+    if (outline !== null) {
+      const offTable = outlineOffTableIssue(ctx, key, label, [outline]);
+      if (offTable) out.push(offTable);
+    } else {
+      const standing = standingOf(placement, shape, anchor);
+      const bodyLabel = carried === null ? label : `${label}, apart from the track it carries,`;
+      const body =
+        standing === null
+          ? null
+          : offTableIssue(key, bodyLabel, standing, coverage.surfaces, region.maxOverhangMm);
+      if (body) out.push(body);
+      const track =
+        carried === null
+          ? null
+          : outlineOffTableIssue(ctx, key, carriedTrackSubject(label), carried.outlines);
+      if (track) out.push(track);
+    }
   }
-  const shape = placement.shape ?? null;
-  const anchor = placement.anchor ?? NO_ANCHOR;
-  const scratch = listScratch;
   if (outline !== null) {
     const crossing = laidTrackSeamIssue(ctx, placement, outline);
     if (crossing) out.push(crossing);
   } else {
+    const keepsConnections = placement.keepsConnections ?? null;
     if (shape !== null && ctx.seams.edges.length > 0) {
-      scratch.footing = placedShapeRects(shape.footing, anchor, scratch.footing);
-      const pairs = seamPairs(ctx, scratch.footing, shape.footing.length / RECT_FLOATS);
-      if (pairs.length > 0) {
-        out.push(
-          issue(
-            "seam",
-            [key],
-            `${label} stands across the seam between tables ${pairs.join("; ")}; a seam must fall between placements.`,
-          ),
-        );
-      }
+      const footing = placedShapeRects(shape.footing, anchor, new Float64Array(0));
+      const crossing = footingSeamIssue(ctx, key, label, {
+        outlines: NO_OUTLINES,
+        footing,
+        keepsConnections,
+      });
+      if (crossing) out.push(crossing);
     }
     if (carried !== null) {
       const crossing = outlineSeamIssue(ctx, key, carriedTrackSubject(label), carried.outlines, {
         outlines: carried.outlines,
-        footing: carried.bodyBox,
-        keepsConnections: placement.keepsConnections ?? null,
+        footing: standingFloats(standingOf(placement, shape, anchor)),
+        keepsConnections,
       });
       if (crossing) out.push(crossing);
     }

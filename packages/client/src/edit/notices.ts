@@ -4,11 +4,12 @@ import { EDITOR } from "../tokens.ts";
 import type {
   EditorSnapshot,
   IEditor,
+  ModelImportStatus,
   ModelImportView,
   ReplacedCopiesView,
   ReplaceOfferView,
 } from "./editor.ts";
-import { numberedText } from "./numbered-name.ts";
+import { numberedText, type NumberedName } from "./numbered-name.ts";
 
 export type NoticeTone = "progress" | "note" | "warn" | "error";
 
@@ -38,9 +39,18 @@ function sameNameText({ numbered }: ModelImportView): string {
   return numbered === undefined ? "" : `; the library already has a different ${numbered.name}`;
 }
 
+const STATUSES_SAID_WITH_REPLACED: ReadonlySet<ModelImportStatus> = new Set([
+  "checking",
+  "check-failed",
+]);
+
 export function modelImportText(view: ModelImportView): string {
-  const status = importStatusText(view);
-  return view.replaced === undefined ? status : `${status}. ${replacedText(view.replaced)}`;
+  const { replaced, numbered, ...unnumbered } = view;
+  if (replaced === undefined) return importStatusText(view);
+  const replacedLine = replacedText(replaced, numbered);
+  return STATUSES_SAID_WITH_REPLACED.has(view.status)
+    ? `${importStatusText(unnumbered)}. ${replacedLine}`
+    : replacedLine;
 }
 
 function importStatusText(view: ModelImportView): string {
@@ -57,6 +67,8 @@ function importStatusText(view: ModelImportView): string {
       return `Can't place ${view.file}: ${view.reason ?? NO_LATTICE_REASON}`;
     case "held":
       return `${view.file} held as layout${view.reason === null ? "" : `: ${view.reason}`}`;
+    case "opened":
+      return `"${view.file}" opened${view.reason === null ? "" : `: ${view.reason}`}`;
     default: {
       const unhandled: never = view.status;
       throw new Error(`unhandled ${String(unhandled)}`);
@@ -72,8 +84,17 @@ export function replaceOfferText({ name, copies, authorStated }: ReplaceOfferVie
   return `Replace ${placedCopies(copies)} of ${name}${authorStated ? "" : " (author not stated)"}`;
 }
 
-export function replacedText({ name, replaced, kept }: ReplacedCopiesView): string {
-  const done = `Replaced ${placedCopies(replaced)} of ${name}.`;
+function updatedFileText(numbered: NumberedName | undefined): string {
+  return numbered === undefined
+    ? "the updated file"
+    : `the updated file, listed as ${numberedText(numbered)}`;
+}
+
+function replacedText(
+  { name, replaced, kept }: ReplacedCopiesView,
+  numbered: NumberedName | undefined,
+): string {
+  const done = `Replaced ${placedCopies(replaced)} of ${name} with ${updatedFileText(numbered)}.`;
   if (kept.length === 0) return done;
   const left = kept.map(({ label, x, z, reason }) => `${label} at x ${x}, z ${z}: ${reason}`);
   return `${done} Left ${kept.length} as ${kept.length === 1 ? "it was" : "they were"}: ${left.join("; ")}.`;
@@ -84,7 +105,7 @@ export function modelImportWarns(view: ModelImportView): boolean {
     (view.replaced?.kept.length ?? 0) > 0 ||
     view.status === "refused" ||
     view.status === "check-failed" ||
-    (view.status === "held" && view.reason !== null)
+    ((view.status === "held" || view.status === "opened") && view.reason !== null)
   );
 }
 

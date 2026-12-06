@@ -85,6 +85,7 @@ it("the bundle manifest's fields, its model entries' and its compiler's are exac
       "disclaimer",
       "inputs",
       "trackCatalog",
+      "trackBrushes",
       "trackGate",
       "trackShapes",
       "tablePlane",
@@ -94,6 +95,7 @@ it("the bundle manifest's fields, its model entries' and its compiler's are exac
       "connectivity",
       "crosswalk",
       "connectorPacks",
+      "catalogPack",
       "partTable",
       "creditTable",
       "thumbnails",
@@ -122,6 +124,7 @@ it("the bundle manifest's fields, its model entries' and its compiler's are exac
       "errata",
       "farMesh",
       "glyph",
+      "realSet",
     ],
     compiler: [
       "file",

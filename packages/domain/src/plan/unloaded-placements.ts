@@ -11,11 +11,15 @@ export function pointInRoom(room: LduRect, x: number, z: number): boolean {
   return x >= room.minX && x < room.maxX && z >= room.minZ && z < room.maxZ;
 }
 
-export function unloadedInRoom(
+export function unloadedIssuesInRoom(
   room: LduRect,
   points: ReadonlyArray<UnloadedPoint>,
-): ReadonlyArray<UnloadedPoint> {
-  return points.filter((point) => pointInRoom(room, point.x, point.z));
+  out: PlanIssue[],
+): void {
+  for (let i = 0; i < points.length; i++) {
+    const point = points[i];
+    if (point !== undefined && pointInRoom(room, point.x, point.z)) out.push(unloadedIssue(point));
+  }
 }
 
 export function unloadedIssue(point: UnloadedPoint): PlanIssue {

@@ -1,43 +1,31 @@
 #![forbid(unsafe_code)]
 
-use brick_compile::connect::{FaceSection, Gender, SnapShape};
 use brick_compile::lattice::{AxisPose, LatticeReceptor};
 use brick_compile::vehicle::PartFace;
 
 use crate::frame::Request;
+use crate::wire;
+use brick_connect::{constants, FaceSection, Gender, SnapShape};
 
-const INSTANCE_PARTS: &str = "faceParts";
-const PART_STARTS: &str = "faceStarts";
-const SIXTEENTHS: &str = "faceSixteenths";
-const DIRECTIONS: &str = "faceDirections";
-const GENDERS: &str = "faceGenders";
-const CAPS: &str = "faceCaps";
-const SLIDES: &str = "faceSlides";
-const GROUPS: &str = "faceGroups";
-const SECTION_STARTS: &str = "faceSectionStarts";
-const SECTION_CODES: &str = "faceSectionCodes";
-const SECTION_SIZES: &str = "faceSectionSizes";
-const SECTION_LENGTHS: &str = "faceSectionLengths";
-const SEGMENTS: [&str; 12] = [
-    INSTANCE_PARTS,
-    PART_STARTS,
-    SIXTEENTHS,
-    DIRECTIONS,
-    GENDERS,
-    CAPS,
-    SLIDES,
-    GROUPS,
-    SECTION_STARTS,
-    SECTION_CODES,
-    SECTION_SIZES,
-    SECTION_LENGTHS,
-];
+const INSTANCE_PARTS: &str = wire::face_segment::INSTANCE_PARTS;
+const PART_STARTS: &str = wire::face_segment::PART_STARTS;
+const SIXTEENTHS: &str = wire::face_segment::SIXTEENTHS;
+const DIRECTIONS: &str = wire::face_segment::DIRECTIONS;
+const GENDERS: &str = wire::face_segment::GENDERS;
+const CAPS: &str = wire::face_segment::CAPS;
+const SLIDES: &str = wire::face_segment::SLIDES;
+const GROUPS: &str = wire::face_segment::GROUPS;
+const SECTION_STARTS: &str = wire::face_segment::SECTION_STARTS;
+const SECTION_CODES: &str = wire::face_segment::SECTION_CODES;
+const SECTION_SIZES: &str = wire::face_segment::SECTION_SIZES;
+const SECTION_LENGTHS: &str = wire::face_segment::SECTION_LENGTHS;
+const SEGMENTS: [&str; 12] = wire::face_segment::ALL;
 const WORD_BYTES: usize = 4;
 const DOUBLE_BYTES: usize = 8;
 const COORDINATES: usize = 3;
-const DIRECTION_CODES: u8 = 6;
-const MALE: u8 = 0;
-const FEMALE: u8 = 1;
+const DIRECTION_CODES: u8 = constants::axis::ALL.len() as u8;
+const MALE: u8 = constants::gender::MALE;
+const FEMALE: u8 = constants::gender::FEMALE;
 
 pub struct DrawnFaces {
     instance_parts: Vec<usize>,
@@ -165,11 +153,18 @@ impl<'a> Columns<'a> {
         let gender = match self.genders[at] {
             MALE => Gender::Male,
             FEMALE => Gender::Female,
-            other => return Err(format!("face {at} has gender {other}, not 0 or 1")),
+            other => {
+                return Err(format!(
+                    "face {at} has gender {other}, not {MALE} or {FEMALE}"
+                ))
+            }
         };
         let direction = self.directions[at];
         if direction >= DIRECTION_CODES {
-            return Err(format!("face {at} has direction {direction}, not 0 to 5"));
+            return Err(format!(
+                "face {at} has direction {direction}, not 0 to {}",
+                DIRECTION_CODES - 1
+            ));
         }
         let slide = match self.slides[at] {
             0 => false,

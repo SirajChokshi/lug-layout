@@ -1,6 +1,7 @@
 import { CHUNK_LDU, SIXTEENTHS_PER_LDU } from "@brr/math";
 import type { CandidatePoses, LatticePose, SnapWindow } from "./candidate-poses.ts";
 import {
+  AXIS_CODES,
   GENDER_MALE,
   VECTOR_FLOATS,
   axisDimension,
@@ -44,7 +45,6 @@ const CHUNK_SIXTEENTHS = CHUNK_LDU * SIXTEENTHS_PER_LDU;
 const REGIONS_PER_CHUNK = CHUNK_SIXTEENTHS / REGION_SIXTEENTHS;
 const WALK_MODEL = -1;
 const WALKS_PER_PROBE = 8;
-const AXIS_CODES = 6;
 const GATHER_MARGIN = 2 * STUD_SIXTEENTHS;
 const NO_SLOT = MISSING;
 const CELL_KEY_INTS = 3;
@@ -399,21 +399,55 @@ export class SparseConnectorFinder implements PartNamingFinder {
 
   remove(model: ModelConnectors, pose: LatticePose, owner: number): void {
     checkPose(pose);
-    const turned = this.turn(model);
+    const turned = this.turned.model === model ? this.turned : this.turnedModels.get(model);
+    if (turned === undefined) this.removeUnturned(model, pose, owner);
+    else this.removeTurned(turned, model, pose, owner);
+    this.revision++;
+  }
+
+  private removeTurned(
+    turned: TurnedModel,
+    model: ModelConnectors,
+    pose: LatticePose,
+    owner: number,
+  ): void {
     for (let i = 0; i < model.count; i++) {
       const at = (pose.rot * model.count + i) * VECTOR_FLOATS;
       const x = (turned.position[at + X] ?? 0) + sixteenths(pose.x);
       const y = (turned.position[at + Y] ?? 0) + pose.yPlates * PLATE_SIXTEENTHS;
       const z = (turned.position[at + Z] ?? 0) + sixteenths(pose.z);
-      const axis = turned.axis[pose.rot * model.count + i] ?? 0;
-      if (isLatticeStud(axis, x, z)) continue;
-      const slot = this.unlinkCell(x, y, z, owner, i);
-      this.unlinkRegion(slot);
-      this.countChunk(x, y, z, -1);
-      this.slotNext[slot] = this.freeSlot;
-      this.freeSlot = slot;
+      this.unlinkPlaced(x, y, z, turned.axis[pose.rot * model.count + i] ?? 0, owner, i);
     }
-    this.revision++;
+  }
+
+  private removeUnturned(model: ModelConnectors, pose: LatticePose, owner: number): void {
+    const cos = turnCos(pose.rot);
+    const sin = turnSin(pose.rot);
+    for (let i = 0; i < model.count; i++) {
+      const o = i * VECTOR_FLOATS;
+      const mx = model.origin[o + X] ?? 0;
+      const mz = model.origin[o + Z] ?? 0;
+      const x = cos * mx + sin * mz + sixteenths(pose.x);
+      const y = (model.origin[o + Y] ?? 0) + pose.yPlates * PLATE_SIXTEENTHS;
+      const z = -sin * mx + cos * mz + sixteenths(pose.z);
+      this.unlinkPlaced(x, y, z, rotatedAxis(model.axis[i] ?? 0, pose.rot), owner, i);
+    }
+  }
+
+  private unlinkPlaced(
+    x: number,
+    y: number,
+    z: number,
+    axis: number,
+    owner: number,
+    connector: number,
+  ): void {
+    if (isLatticeStud(axis, x, z)) return;
+    const slot = this.unlinkCell(x, y, z, owner, connector);
+    this.unlinkRegion(slot);
+    this.countChunk(x, y, z, -1);
+    this.slotNext[slot] = this.freeSlot;
+    this.freeSlot = slot;
   }
 
   clear(): void {
@@ -431,6 +465,10 @@ export class SparseConnectorFinder implements PartNamingFinder {
 
   pinModels(models: ReadonlySet<ModelConnectors>): void {
     this.turnedModels.pin(models);
+  }
+
+  reach(): number {
+    return this.classes.reach();
   }
 
   propose(model: ModelConnectors, window: SnapWindow, out: CandidatePoses): void {

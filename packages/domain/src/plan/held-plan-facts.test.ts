@@ -103,9 +103,47 @@ function boxOf(next: () => number, region: PlanRegion): LduRect {
   return { minX, minZ, maxX: minX + width, maxZ: minZ + depth };
 }
 
-function boxShape(box: LduRect, x: number, z: number): PlanShape {
-  const rect = Float64Array.of(box.minX - x, box.minZ - z, box.maxX - x, box.maxZ - z);
-  return { footing: rect, occupancy: rect };
+type Footing = "whole box" | "two feet" | "inset";
+
+const FOOTINGS: ReadonlyArray<Footing> = ["whole box", "two feet", "inset"];
+const FOOT_STUDS = 2;
+
+function footingRects(box: LduRect, footing: Footing): ReadonlyArray<LduRect> {
+  switch (footing) {
+    case "whole box":
+      return [box];
+    case "two feet":
+      return [
+        { ...box, maxX: box.minX + FOOT_STUDS * STUD },
+        { ...box, minX: box.maxX - FOOT_STUDS * STUD },
+      ];
+    case "inset":
+      return [
+        {
+          minX: box.minX + STUD,
+          minZ: box.minZ + STUD,
+          maxX: box.maxX - STUD,
+          maxZ: box.maxZ - STUD,
+        },
+      ];
+    default: {
+      const unhandled: never = footing;
+      throw new Error(`unhandled footing ${String(unhandled)}`);
+    }
+  }
+}
+
+function relativeRects(rects: ReadonlyArray<LduRect>, x: number, z: number): Float64Array {
+  return Float64Array.from(
+    rects.flatMap((rect) => [rect.minX - x, rect.minZ - z, rect.maxX - x, rect.maxZ - z]),
+  );
+}
+
+function boxShape(box: LduRect, x: number, z: number, footing: Footing): PlanShape {
+  return {
+    footing: relativeRects(footingRects(box, footing), x, z),
+    occupancy: relativeRects([box], x, z),
+  };
 }
 
 function isOffTable(issue: PlanIssue): boolean {
@@ -128,7 +166,7 @@ function factsOfIssues(issues: ReadonlyArray<PlanIssue>): HeldPlanFacts {
   };
 }
 
-it("says what the plan's own issues say about a held box, on generated tables, seams, pillars, overhang and reach limits, whole, sixteenth and decimal coordinates, or leaves it to the issues", () => {
+it("says what the plan's own issues say about a held box standing on its whole footprint, on two feet or on an inset footing, on generated tables, seams, pillars, overhang and reach limits, whole, sixteenth and decimal coordinates, or leaves it to the issues", () => {
   const next = random(20261203);
   const scratch = new CoverageScratch();
   const box = new Float64Array(BOX_STRIDE);
@@ -140,7 +178,7 @@ it("says what the plan's own issues say about a held box, on generated tables, s
     const rect = boxOf(next, region);
     const x = Math.round((rect.minX + rect.maxX) / 2);
     const z = Math.round((rect.minZ + rect.maxZ) / 2);
-    const shape = next() < 0.5 ? null : boxShape(rect, x, z);
+    const shape = next() < 0.5 ? null : boxShape(rect, x, z, pick(next, FOOTINGS));
     box[0] = rect.minX;
     box[2] = rect.minZ;
     box[3] = rect.maxX;

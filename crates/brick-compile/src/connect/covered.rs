@@ -1,14 +1,14 @@
 use std::collections::{HashMap, HashSet};
 use std::mem;
 
-use crate::identify::identifies;
+use brick_math::identify::identifies;
 
 use super::records::{
     exact_slot, free_faces_of_partly_held, same_receptor, standing, tier, ExactSlot,
 };
-use super::{
-    mating_faces, Connector, Extraction, FaceSection, Gender, Issue, MatingFace, Source, Status,
-    WithheldFace, CAP_FAR,
+use super::{Extraction, Issue, WithheldFace};
+use brick_connect::{
+    mating_faces, Connector, FaceSection, Gender, MatingFace, Source, Status, CAP_FAR,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

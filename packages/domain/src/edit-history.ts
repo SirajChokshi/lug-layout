@@ -1,4 +1,4 @@
-import { isLatticePose, isRot90, type Pose16 } from "@brr/math";
+import { isLatticePose, isPlacementPose, type Pose16 } from "@brr/math";
 import type { NoteChange } from "./notes/note-state.ts";
 import type { EventRecordV2 } from "@brr/schema/world";
 import type {
@@ -40,6 +40,7 @@ export interface TrackPieceAt {
   readonly rise: number;
   readonly layer: number;
   readonly group: number | null;
+  readonly color: number | null;
 }
 
 export interface LayerLocks {
@@ -205,12 +206,11 @@ function checkTags({ layer, group }: PlacementTags): void {
 }
 
 function checkPose(pose: TaggedPose): void {
-  if (!isLatticePose(pose.x, pose.z, pose.yPlates)) {
+  if (!isPlacementPose(pose.x, pose.z, pose.yPlates, pose.rot)) {
     throw new RangeError(
-      `placement (${pose.x}, ${pose.yPlates}, ${pose.z}) is not an integer pose within int32 x/z and int16 yPlates`,
+      `placement (${pose.x}, ${pose.yPlates}, ${pose.z}) turned ${pose.rot} is not a placement pose: x and z whole LDU within int32, yPlates within int16, a quarter turn 0-3`,
     );
   }
-  if (!isRot90(pose.rot)) throw new Error(`rotation ${pose.rot} is not a quarter turn 0-3`);
   checkTags(pose);
 }
 
