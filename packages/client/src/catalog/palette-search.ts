@@ -1,15 +1,19 @@
 import { inject, injectable } from "inversify";
 import type { CatalogItemView, SkippedCatalogModel } from "./placeable-catalog.ts";
+import { idleTime } from "../edit/idle-time.ts";
 import {
   CATALOG_SEARCH,
   LIBRARY_FILTER_STORE,
+  LIBRARY_PART_INDEX_SOURCE,
   LIBRARY_PART_SEARCH,
   OMR_SET_SEARCH,
   PALETTE_CATALOG,
   PALETTE_MEMORY,
 } from "../tokens.ts";
 import type { CatalogSearchStatus, ICatalogSearch } from "./catalog-search.ts";
+import { rankedRows, type CatalogRow } from "./catalog-results.ts";
 import type { ILibraryFilterStore, LibraryFilterScope, LibraryFilters } from "./library-filters.ts";
+import type { ILibraryPartIndexSource } from "./library-part-index-source.ts";
 import type { ILibraryPartSearch, LibrarySearchView } from "./library-part-search.ts";
 import { OTHER_SETS, compareShelves, type LibraryShelf } from "./library-shelves.ts";
 import { LibraryQuery } from "./library-query.ts";
@@ -21,9 +25,9 @@ import {
   PALETTE_CATEGORIES,
   PALETTE_TABS,
   itemInColor,
+  type PaletteFilter,
   type PaletteCategory,
   type PaletteColorChoice,
-  type PaletteFilter,
   type PaletteEntry,
   type PaletteHit,
   type PaletteIndex,
@@ -80,6 +84,7 @@ export interface PaletteSearchSnapshot {
   readonly sections: ReadonlyArray<PaletteSection>;
   readonly hits: ReadonlyArray<PaletteRow>;
   readonly unplaceable: ReadonlyArray<SkippedCatalogModel>;
+  readonly ranked: ReadonlyArray<CatalogRow>;
   readonly counts: ReadonlyMap<PaletteTab, number>;
   readonly elsewhere: ReadonlyArray<PaletteTab>;
   readonly status: CatalogSearchStatus;
@@ -99,7 +104,12 @@ export interface IPaletteSearch {
 
 type FavoriteTest = (hit: { readonly entry: PaletteEntry }) => boolean;
 
-const NARROWEST_TAB_FIRST: ReadonlyArray<PaletteTab> = [...PALETTE_CATEGORIES, "favorites", "all"];
+const NARROWEST_TAB_FIRST: ReadonlyArray<PaletteTab> = [
+  ...PALETTE_CATEGORIES,
+  "parts",
+  "favorites",
+  "all",
+];
 
 function tabsMatching(
   counts: ReadonlyMap<PaletteTab, number>,
@@ -113,9 +123,26 @@ function listsOnDemandSets(tab: PaletteTab): boolean {
   return tab === "all" || tab === "sets";
 }
 
+function listsLibraryParts(tab: PaletteTab): boolean {
+  return tab === "all" || tab === "parts";
+}
+
+function paletteFilter(tab: PaletteTab): PaletteFilter {
+  return tab === "favorites" || tab === "parts" ? "all" : tab;
+}
+
 function shownCategories(tab: PaletteTab): ReadonlyArray<PaletteCategory> {
   if (tab === "all") return PALETTE_CATEGORIES;
-  return tab === "favorites" ? [] : [tab];
+  return tab === "favorites" || tab === "parts" ? [] : [tab];
+}
+
+function ownRow(tab: PaletteTab, row: CatalogRow): boolean {
+  return tab === "parts" ? row.kind === "part" : row.kind === "item" || row.kind === "unplaceable";
+}
+
+function libraryCount(library: LibrarySearchView, searching: boolean): number | null {
+  if (searching) return library.status === "ready" ? library.total : null;
+  return library.parts > 0 ? library.parts : null;
 }
 
 type BrushNames = ReadonlyMap<string, string>;
@@ -219,7 +246,7 @@ function hiddenMatches(
 
 function localCount(
   index: PaletteIndex,
-  tab: PaletteTab,
+  tab: Exclude<PaletteTab, "parts">,
   query: LibraryQuery,
   isFavorite: FavoriteTest,
 ): number {
@@ -232,6 +259,7 @@ export class PaletteSearch implements IPaletteSearch {
   private readonly listeners = new Set<() => void>();
   private filters: LibraryFilters;
   private state: PaletteSearchSnapshot;
+  private preparing = false;
 
   constructor(
     @inject(PALETTE_CATALOG)
@@ -241,9 +269,12 @@ export class PaletteSearch implements IPaletteSearch {
     @inject(LIBRARY_PART_SEARCH) private readonly library: ILibraryPartSearch,
     @inject(LIBRARY_FILTER_STORE) private readonly store: ILibraryFilterStore,
     @inject(OMR_SET_SEARCH) private readonly omrSets: IOmrSetSearch,
+    @inject(LIBRARY_PART_INDEX_SOURCE)
+    private readonly partIndex: Pick<ILibraryPartIndexSource, "prepare">,
   ) {
     this.filters = store.load();
     this.state = this.searched();
+    this.prepareWhenListed();
     catalog.subscribe(() => this.reindexed());
     catalogSearch.subscribe(() => this.update());
     memory.subscribe(() => this.update());
@@ -266,6 +297,7 @@ export class PaletteSearch implements IPaletteSearch {
   }
 
   setTab(tab: PaletteTab): void {
+    if (tab === "parts") this.library.open();
     this.change(this.filters.withTab(tab));
   }
 
@@ -303,8 +335,15 @@ export class PaletteSearch implements IPaletteSearch {
   }
 
   private reindexed(): void {
+    this.prepareWhenListed();
     this.searchLibraries(this.currentQuery());
     this.update();
+  }
+
+  private prepareWhenListed(): void {
+    if (this.preparing || this.catalog.snapshot().catalog.length === 0) return;
+    this.preparing = true;
+    void idleTime().then(() => this.partIndex.prepare());
   }
 
   private update(): void {
@@ -324,18 +363,21 @@ export class PaletteSearch implements IPaletteSearch {
     );
     const favorites = new Set(this.memory.snapshot().favorites);
     const isFavorite: FavoriteTest = (hit) => favorites.has(hit.entry.key);
-    const filter = tab === "favorites" ? "all" : tab;
+    const filter = paletteFilter(tab);
     const results = paletteResults(index, parsed, filter, this.catalogSearch.view());
     const searching = !parsed.isEmpty;
     const listed = <T extends PaletteHit>(found: ReadonlyArray<T>): ReadonlyArray<T> => {
       if (tab === "favorites") return found.filter(isFavorite);
-      return searching ? found : [];
+      return searching && tab !== "parts" ? found : [];
     };
     const hits = listed(results.hits);
-    const unplaceableHere = listed(unplaceable.search(parsed, filter)).flatMap(({ entry }) =>
-      skipped.filter((model) => model.item.id === entry.key),
+    const unplaceableHits = listed(unplaceable.search(parsed, filter)).flatMap(
+      ({ entry, quality }) =>
+        skipped.filter((model) => model.item.id === entry.key).map((model) => ({ model, quality })),
     );
+    const unplaceableHere = unplaceableHits.map(({ model }) => model);
     const onDemandSets = this.omrSets.view();
+    const libraryView = this.library.view();
     const shownCounts = new Map<PaletteTab, number>([
       ...[...results.counts].map(
         ([option, count]) =>
@@ -343,11 +385,27 @@ export class PaletteSearch implements IPaletteSearch {
       ),
       ["favorites", localCount(index, "favorites", parsed, isFavorite)],
     ]);
+    const parts = libraryCount(libraryView, searching);
+    if (parts !== null) shownCounts.set("parts", parts);
+    if (parts !== null && searching) shownCounts.set("all", (shownCounts.get("all") ?? 0) + parts);
     const countsForThisQuery = scope === "shared";
     const counts = countsForThisQuery
       ? shownCounts
       : this.perTabCounts(index, shownCounts, isFavorite);
-    const listsNoItems = hits.length === 0 && unplaceableHere.length === 0;
+    const rows = hits.map(({ entry, items, quality }) => {
+      const chosen = index.defaultItem(items, color);
+      return {
+        row: { entry, items, chosen, preview: chosen, trackBrush: brushNameOf(names, items) },
+        quality,
+      };
+    });
+    const ranked = rankedRows({
+      items: rows,
+      unplaceable: unplaceableHits,
+      parts: searching && listsLibraryParts(tab) ? libraryView.hits : [],
+      sets: searching && listsOnDemandSets(tab) ? onDemandSets.hits : [],
+    });
+    const listsOwn = ranked.some((row) => ownRow(tab, row));
     return {
       query,
       searching,
@@ -358,15 +416,13 @@ export class PaletteSearch implements IPaletteSearch {
       ),
       color,
       sections: shownCategories(tab).map((category) => section(catalog, category, color, names)),
-      hits: hits.map(({ entry, items }) => {
-        const chosen = index.defaultItem(items, color);
-        return { entry, items, chosen, preview: chosen, trackBrush: brushNameOf(names, items) };
-      }),
+      hits: rows.map(({ row }) => row),
       unplaceable: unplaceableHere,
+      ranked,
       counts,
-      elsewhere: searching && countsForThisQuery && listsNoItems ? tabsMatching(counts, tab) : [],
+      elsewhere: searching && countsForThisQuery && !listsOwn ? tabsMatching(counts, tab) : [],
       status: results.status,
-      library: tab === "all" ? this.library.view() : null,
+      library: listsLibraryParts(tab) ? this.library.view() : null,
       omrSets: listsOnDemandSets(tab) ? onDemandSets : null,
       hiddenThirdParty:
         searching && !catalog.allowThirdParty ? hiddenMatches(catalog, parsed, filter) : null,
@@ -379,10 +435,13 @@ export class PaletteSearch implements IPaletteSearch {
     isFavorite: FavoriteTest,
   ): ReadonlyMap<PaletteTab, number> {
     return new Map(
-      PALETTE_TABS.map((option) => {
-        if (option === this.filters.tab) return [option, shown.get(option) ?? 0];
+      PALETTE_TABS.flatMap((option): ReadonlyArray<readonly [PaletteTab, number]> => {
+        if (option === this.filters.tab || option === "parts") {
+          const count = shown.get(option);
+          return count === undefined ? [] : [[option, count]];
+        }
         const query = LibraryQuery.parse(this.filters.filterOf(option).query);
-        return [option, localCount(index, option, query, isFavorite)];
+        return [[option, localCount(index, option, query, isFavorite)]];
       }),
     );
   }
