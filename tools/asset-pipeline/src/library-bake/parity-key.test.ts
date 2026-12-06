@@ -14,9 +14,9 @@ const CARGO_BUILD_COMMAND = "cargo build ";
 const ENGINE_BUILD_COMMAND = "pnpm --filter @brr/engine-wasm build";
 const PASS_OUTPUTS = "steps.wasm-parity-pass.outputs.";
 const PARITY_GATE =
-  "${{ steps.inputs.outputs.changed == 'true' && (github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}";
+  "${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}";
 const REUSE_CONDITION =
-  "${{ github.event_name == 'pull_request' && steps.wasm-parity-pass.outputs.cache-hit == 'true' }}";
+  "${{ (github.event_name == 'pull_request' || env.BRANCH_PUSH == 'true') && steps.wasm-parity-pass.outputs.cache-hit == 'true' }}";
 const RECORD_CONDITION =
   "${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}";
 const CHECK_COMMANDS = ["pnpm ", "cargo "];
@@ -66,6 +66,98 @@ function gatedCommands(): ReadonlyArray<string> {
   return ciSteps()
     .filter((step) => conditionOf(step) === PARITY_GATE)
     .map(commandOf);
+}
+
+type ExpressionValue = string | boolean;
+type ExpressionContext = Readonly<Record<string, string>>;
+
+function isTruthy(value: ExpressionValue): boolean {
+  return value !== false && value !== "";
+}
+
+function evaluateExpression(expression: string, context: ExpressionContext): ExpressionValue {
+  const body = /^\$\{\{(?<body>.*)\}\}$/su.exec(expression.trim())?.groups?.["body"] ?? expression;
+  const tokens = [
+    ...body.matchAll(/\s*(?<token>'[^']*'|==|!=|&&|\|\||!|\(|\)|,|[A-Za-z_][\w.-]*)/gu),
+  ].map((match) => match.groups?.["token"] ?? "");
+  let position = 0;
+  const peek = (): string | undefined => tokens[position];
+  const take = (expected?: string): string => {
+    const token = tokens[position++];
+    if (token === undefined || (expected !== undefined && token !== expected)) {
+      throw new Error(`unexpected ${token ?? "end"} in ${expression}`);
+    }
+    return token;
+  };
+  const primary = (): ExpressionValue => {
+    const token = take();
+    if (token.startsWith("'")) return token.slice(1, -1);
+    if (token === "(") {
+      const value = or();
+      take(")");
+      return value;
+    }
+    if (peek() === "(") {
+      take("(");
+      const args: ExpressionValue[] = [or()];
+      while (peek() === ",") {
+        take(",");
+        args.push(or());
+      }
+      take(")");
+      if (token !== "startsWith") throw new Error(`unknown function ${token}`);
+      return String(args[0]).toLowerCase().startsWith(String(args[1]).toLowerCase());
+    }
+    return context[token] ?? "";
+  };
+  const unary = (): ExpressionValue => {
+    if (peek() !== "!") return primary();
+    take("!");
+    return !isTruthy(unary());
+  };
+  const comparison = (): ExpressionValue => {
+    const left = unary();
+    const operator = peek();
+    if (operator !== "==" && operator !== "!=") return left;
+    take();
+    const equal = String(left).toLowerCase() === String(unary()).toLowerCase();
+    return operator === "==" ? equal : !equal;
+  };
+  const and = (): ExpressionValue => {
+    let value = comparison();
+    while (peek() === "&&") {
+      take();
+      const right = comparison();
+      value = isTruthy(value) ? right : value;
+    }
+    return value;
+  };
+  const or = (): ExpressionValue => {
+    let value = and();
+    while (peek() === "||") {
+      take();
+      const right = and();
+      value = isTruthy(value) ? value : right;
+    }
+    return value;
+  };
+  const value = or();
+  if (position !== tokens.length) throw new Error(`trailing ${peek()} in ${expression}`);
+  return value;
+}
+
+function workflowEnvExpression(name: string): string {
+  const expression = new RegExp(`^ {2}${name}: (?<expression>.+)$`, "mu").exec(
+    readRepoFile(".github/workflows/ci.yml"),
+  )?.groups?.["expression"];
+  if (expression === undefined) throw new Error(`ci.yml sets no workflow env ${name}`);
+  return expression;
+}
+
+function stepConditionWhere(matches: (step: string) => boolean, label: string): string {
+  const condition = ciSteps().filter(matches).map(conditionOf)[0];
+  if (condition === undefined || condition === null) throw new Error(`no ${label} step with an if`);
+  return condition;
 }
 
 function readRepoFile(path: string): string {
@@ -344,5 +436,80 @@ describe("the WASM parity key", () => {
       "the gated job restores .cache data keyed on pinned files",
     ).toBeGreaterThan(0);
     expect(notHashed([...cargo, ...caches])).toEqual([]);
+  });
+
+  it("reuses main's pass only on a pull request or branch push that finds the marker, runs the sweeps on every other run, and records only on main", () => {
+    const sweeps = stepConditionWhere(
+      (step) => commandOf(step) === `${E2E_FILTER_COMMAND}library-bake-parity`,
+      "parity sweep",
+    );
+    const reuse = stepConditionWhere(
+      (step) => commandOf(step).startsWith("cat .cache/wasm-parity-pass/"),
+      "reuse",
+    );
+    const record = stepConditionWhere(
+      (step) => step.includes("name: Record main's pass of the WASM parity steps"),
+      "record",
+    );
+    const branchPush = workflowEnvExpression("BRANCH_PUSH");
+    const runs = {
+      pullRequest: { event: "pull_request", ref: "refs/pull/1/merge" },
+      branchPush: { event: "push", ref: "refs/heads/topic" },
+      mainPush: { event: "push", ref: "refs/heads/main" },
+      queueTail: { event: "push", ref: "refs/heads/siraj/queue-tail-1" },
+      nightly: { event: "schedule", ref: "refs/heads/main" },
+      dispatch: { event: "workflow_dispatch", ref: "refs/heads/topic" },
+    } as const;
+    const lookups = { hit: "true", miss: "false", skipped: "" } as const;
+    const outcome = (run: keyof typeof runs, lookup: keyof typeof lookups): string => {
+      const { event, ref } = runs[run];
+      const github = { "github.event_name": event, "github.ref": ref };
+      const context = {
+        ...github,
+        "env.BRANCH_PUSH": String(evaluateExpression(branchPush, github)),
+        "steps.inputs.outputs.changed": lookup === "skipped" ? "false" : "true",
+        "steps.wasm-parity-pass.outputs.cache-hit": lookups[lookup],
+      };
+      return [sweeps, reuse, record]
+        .map((condition, index) =>
+          isTruthy(evaluateExpression(condition, context))
+            ? ["sweeps", "reuse", "record"][index]
+            : "",
+        )
+        .filter((step) => step !== "")
+        .join("+");
+    };
+
+    expect({
+      pullRequestHit: outcome("pullRequest", "hit"),
+      pullRequestMiss: outcome("pullRequest", "miss"),
+      pullRequestUnchanged: outcome("pullRequest", "skipped"),
+      branchPushHit: outcome("branchPush", "hit"),
+      branchPushMiss: outcome("branchPush", "miss"),
+      branchPushUnchanged: outcome("branchPush", "skipped"),
+      mainPushHit: outcome("mainPush", "hit"),
+      mainPushMiss: outcome("mainPush", "miss"),
+      queueTailHit: outcome("queueTail", "hit"),
+      queueTailMiss: outcome("queueTail", "miss"),
+      nightlyHit: outcome("nightly", "hit"),
+      nightlyMiss: outcome("nightly", "miss"),
+      dispatchHit: outcome("dispatch", "hit"),
+      dispatchMiss: outcome("dispatch", "miss"),
+    }).toEqual({
+      pullRequestHit: "reuse",
+      pullRequestMiss: "sweeps",
+      pullRequestUnchanged: "",
+      branchPushHit: "reuse",
+      branchPushMiss: "sweeps",
+      branchPushUnchanged: "",
+      mainPushHit: "sweeps",
+      mainPushMiss: "sweeps+record",
+      queueTailHit: "sweeps",
+      queueTailMiss: "sweeps",
+      nightlyHit: "sweeps",
+      nightlyMiss: "sweeps+record",
+      dispatchHit: "sweeps",
+      dispatchMiss: "sweeps",
+    });
   });
 });

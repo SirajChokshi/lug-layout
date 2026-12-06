@@ -179,6 +179,7 @@ import type {
   StudioSource,
 } from "@brr/import";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
+import type { IOutcomes } from "../outcomes/outcome-channel.ts";
 import {
   ANNOTATION_SERVICE,
   BOM_SERVICE,
@@ -194,6 +195,7 @@ import {
   INPUT_CONTROLLER,
   MODEL_IMPORTER,
   NOTICES,
+  OUTCOMES,
   PALETTE_SEARCH,
   PLACEABLE_CATALOG,
   TRACK_WORLD,
@@ -599,6 +601,7 @@ class HeadlessBackend implements ISceneBackend {
   ghostPlanSprite: number | null = null;
   ghostSides: GhostSideMarks | null = null;
   ghostColors: ReadonlyArray<number> = [];
+  ghostParts: ReadonlyArray<string> = [];
   ghostMarks: ReadonlyArray<number> = [];
   ghostStudMarks: ReadonlyArray<number> = [];
   ghostStudColors: ReadonlyArray<number> = [];
@@ -611,7 +614,6 @@ class HeadlessBackend implements ISceneBackend {
     sides?: GhostSideMarks | null,
   ): void {
     this.ghostInstances = model?.count ?? 0;
-    this.ghostMarks = glyphs?.parts ? Array.from(glyphs.parts) : [];
     this.ghostStudMarks = glyphs?.studs ? Array.from(glyphs.studs) : [];
     this.ghostStudColors = model
       ? Array.from(model.studs.colorIndex.subarray(0, model.studs.count))
@@ -619,6 +621,12 @@ class HeadlessBackend implements ISceneBackend {
     this.ghostPlanSprite = planSprite ?? null;
     this.ghostSides = sides ?? null;
     this.ghostColors = model ? Array.from(model.colorIndex.subarray(0, model.count)) : [];
+    this.ghostParts = model
+      ? Array.from(model.partIndex.subarray(0, model.count), (part) => this.partIds[part] ?? "")
+      : [];
+    this.ghostMarks = glyphs?.parts
+      ? Array.from(model ? glyphs.parts.subarray(0, model.count) : glyphs.parts)
+      : [];
     this.ghost = null;
   }
   placeGhost(x: number, yLdu: number, z: number, rot: number): void {
@@ -5667,6 +5675,153 @@ it("keeps the trains on the rails in the one undo history and in the saved world
   expect(backend.vehicles.size).toBeGreaterThan(0);
 }, 120_000);
 
+function saidLast(outcomes: IOutcomes) {
+  const latest = outcomes.latest();
+  if (!latest) return null;
+  const { headline, detail } = latest.text;
+  return { status: latest.outcome.status, headline, detail };
+}
+
+it("says what each edit, undo and redo did, names the step the Undo button takes back, and says why when there's nothing to undo", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const outcomes = container.get(OUTCOMES);
+  editor.undo(0);
+  const nothingToUndo = saidLast(outcomes);
+  await placer(editor, backend)(BASEPLATE, 0, 0);
+  const placed = saidLast(outcomes);
+  const label = selectAt(editor, backend, 0, 0)?.label ?? "";
+  editor.deleteSelection(0);
+  const deleted = saidLast(outcomes);
+  const undoTitle = editor.snapshot().history.undoTitle;
+  editor.undo(0);
+  const undone = saidLast(outcomes);
+  const redoTitle = editor.snapshot().history.redoTitle;
+  editor.redo(0);
+  const redone = saidLast(outcomes);
+
+  expect(label).not.toBe("");
+  expect({ nothingToUndo, placed, deleted, undoTitle, undone, redoTitle, redone }).toEqual({
+    nothingToUndo: { status: "no-change", headline: "Undo", detail: "there's nothing to undo" },
+    placed: { status: "applied", headline: `Placed ${label}`, detail: null },
+    deleted: { status: "applied", headline: `Deleted ${label}`, detail: null },
+    undoTitle: `delete ${label}`,
+    undone: { status: "applied", headline: `Undid delete ${label}`, detail: null },
+    redoTitle: `delete ${label}`,
+    redone: { status: "applied", headline: `Redid delete ${label}`, detail: null },
+  });
+}, 120_000);
+
+it("says why a key does nothing: PageUp on a placed model, O outside Draw track, Ctrl+D on a mixed selection, Delete in the showcase view and Shift+P with no train, says it once while a key is held, and stays quiet for keys that fall back or pan", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const outcomes = container.get(OUTCOMES);
+  const play = container.get(TRAIN_PLAY);
+  const showcase = container.get(SHOWCASE);
+  const input = container.get(INPUT_CONTROLLER);
+  const press = (
+    key: string,
+    held: { readonly shift?: boolean; readonly mod?: boolean; readonly repeat?: boolean } = {},
+  ) => {
+    const before = outcomes.latest()?.serial ?? 0;
+    const keyPress = {
+      key,
+      ctrlKey: held.mod ?? false,
+      metaKey: false,
+      shiftKey: held.shift ?? false,
+      altKey: false,
+      repeat: held.repeat ?? false,
+      composing: false,
+      timeStampMs: 0,
+      focus: LAYOUT_FOCUS,
+    };
+    input.keyDown(keyPress);
+    input.keyUp(keyPress);
+    const latest = outcomes.latest();
+    return latest && latest.serial !== before ? saidLast(outcomes) : null;
+  };
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  await place(ROAD_PLATE, 1280, 0);
+  editor.chooseItem(null);
+  const posesBefore = posesOf(editor);
+  const quietWithNothingSelected = { arrow: press("ArrowLeft"), space: press(" ") };
+  selectAt(editor, backend, 0, 0);
+  const pageUp = press("PageUp");
+  const pageUpHeld = press("PageUp", { repeat: true });
+  const gap = press("o");
+  toggleAt(editor, backend, [1280, 0]);
+  const placeMore = press("d", { mod: true });
+  showcase.setOn(true);
+  const deleteInShowcase = press("Delete");
+  showcase.setOn(false);
+  editor.chooseItem(null);
+  const run = press("P", { shift: true });
+  await vi.waitFor(() => expect(play.snapshot().status).toBe("empty"));
+
+  expect(posesOf(editor)).toEqual(posesBefore);
+  expect({
+    quietWithNothingSelected,
+    pageUp,
+    pageUpHeld,
+    gap,
+    placeMore,
+    deleteInShowcase,
+    run,
+  }).toEqual({
+    quietWithNothingSelected: { arrow: null, space: null },
+    pageUp: {
+      status: "refused",
+      headline: "Raise track a plate",
+      detail:
+        "PageUp and PageDown set the height of track you're drawing (press T); placed track and models keep their height for now",
+    },
+    pageUpHeld: null,
+    gap: {
+      status: "refused",
+      headline: "Close nearest gap",
+      detail: "it works while drawing track: press T first",
+    },
+    placeMore: {
+      status: "refused",
+      headline: "Place more like the selection",
+      detail: "the selection mixes different items: copy and paste instead",
+    },
+    deleteInShowcase: {
+      status: "refused",
+      headline: "Delete the selection",
+      detail: "leave the showcase view first (Esc)",
+    },
+    run: { status: "refused", headline: "Run Play", detail: "no track is laid" },
+  });
+}, 120_000);
+
+it("drops the refusals made in the showcase view from the outcome line when Esc leaves the view, and keeps them in the outcome history", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const outcomes = container.get(OUTCOMES);
+  const showcase = container.get(SHOWCASE);
+  const input = container.get(INPUT_CONTROLLER);
+  await placer(editor, backend)(BASEPLATE, 0, 0);
+  editor.chooseItem(null);
+  selectAt(editor, backend, 0, 0);
+  pressKey(input, "h");
+  pressKey(input, "Delete");
+  const shownInShowcase = outcomes.shown().at(-1)?.text.detail ?? null;
+  pressKey(input, "Escape");
+
+  expect({
+    showcase: showcase.snapshot().on,
+    placed: posesOf(editor).length,
+    shownInShowcase,
+    shownAfterLeaving: outcomes.shown(),
+    kept: outcomes.latest()?.outcome.reasons.map(({ code }) => code),
+  }).toEqual({
+    showcase: false,
+    placed: 1,
+    shownInShowcase: "leave the showcase view first (Esc)",
+    shownAfterLeaving: [],
+    kept: ["lug:showcasing"],
+  });
+}, 120_000);
+
 function drawnPartCentres(
   backend: HeadlessBackend,
   parts: ReadonlyArray<PartShapeAsset>,
@@ -8146,8 +8301,298 @@ it("never cuts into the track of a user's own layout imported from their .ldr, a
   );
 }, 240_000);
 
+const SMART_OFF_REFUSAL = /(^|: )would cross the track laid there; Smart track is off \(S\)$/u;
+
+function strokeHints(
+  editor: IEditor,
+  backend: AimedBackend,
+  from: readonly [number, number],
+  to: readonly [number, number],
+) {
+  backend.aim(...from);
+  editor.pointerMove(0, 0);
+  editor.dragStart(0, 0);
+  backend.aim(...to);
+  editor.dragMove(0, 0);
+  const during = toolHints(editor.snapshot()).detail;
+  editor.dragEnd(0, 0, 0);
+  return { during, released: toolHints(editor.snapshot()).detail };
+}
+
+it('says what Smart track does as S turns it off and on, says "Smart track is off (S)" when that is what stops a stroke across or pressed on a laid 6 Studs Wide run, and names Smart track when it finds no part that fits', async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
+    },
+  );
+  const camera = container.get(EDITOR_CAMERA);
+  const notices = container.get(NOTICES);
+  const said = () => notices.notices().map((notice) => notice.text);
+  const apart = CROSSOVER_LINES_APART + 8 * STUD;
+  editor.chooseItem(PLASTIC_TRACK);
+  dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
+  dragTrack(editor, backend, [0, apart], [128 * STUD, apart]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  const lineToLine = strokeHints(editor, backend, [20 * STUD, 8], [100 * STUD, apart - 8]);
+  editor.undo(0);
+  const quiet = said();
+  runEditorAction(editor, camera, "toggle-smart-track", 0);
+  const turnedOff = said();
+  const across = strokeHints(editor, backend, [72 * STUD, -40 * STUD], [72 * STUD, 20 * STUD]);
+  editor.undo(0);
+  const pressed = strokeHints(editor, backend, [100 * STUD, 8], [120 * STUD, 20 * STUD]);
+  runEditorAction(editor, camera, "toggle-smart-track", 0);
+  const turnedOn = said();
+
+  expect(lineToLine.released).toMatch(/(^|; )Smart track: [a-z][^;]*$/u);
+  expect(quiet).toEqual([]);
+  expect(turnedOff).toEqual(["Smart track off: a drawn run stops where it meets laid track"]);
+  expect(across).toEqual({
+    during: expect.stringMatching(SMART_OFF_REFUSAL),
+    released: "would cross the track laid there; Smart track is off (S)",
+  });
+  expect(pressed.during).toMatch(SMART_OFF_REFUSAL);
+  expect(turnedOn).toEqual([
+    "Smart track on: a drawn run lays a real crossing or switch where it meets laid track",
+  ]);
+}, 120_000);
+
+it('pressing S after a stroke stopped by a laid 6 Studs Wide run with Smart track off drops "Smart track is off (S)" from the hint, and the hint shows Smart track on', async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(false));
+    },
+  );
+  const camera = container.get(EDITOR_CAMERA);
+  editor.chooseItem(PLASTIC_TRACK);
+  dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  const stopped = strokeHints(editor, backend, [72 * STUD, -40 * STUD], [72 * STUD, 20 * STUD]);
+  runEditorAction(editor, camera, "toggle-smart-track", 0);
+  const turnedOn = toolHints(editor.snapshot());
+  const smartHints = turnedOn.hints.filter(
+    (hint) => hint.kind === "key" && hint.command === "toggle-smart-track",
+  );
+
+  expect(stopped.released).toMatch(SMART_OFF_REFUSAL);
+  expect(`${turnedOn.title} ${turnedOn.detail ?? ""}`).not.toMatch(/Smart track is off/u);
+  expect(smartHints).toEqual([
+    { kind: "key", command: "toggle-smart-track", text: "Smart track: on" },
+  ]);
+}, 120_000);
+
+it("with Smart track on, names the user's own .ldr whose track, placed as a model, stops a stroke across or pressed on it, and with it off names neither the file nor Smart track", async () => {
+  const store = new MemorySmartTrackStore(true);
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound.rebind(SMART_TRACK_STORE).toConstantValue(store);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(
+        new InThreadModelImporter(
+          bound.get(PART_BUNDLE_LOADER),
+          servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+        ),
+      );
+  });
+  const yard = await importUserFile(editor, "my-twin-line-yard.ldr", await readFile(USERS_YARD));
+  editor.setPlacementMode("precise");
+  await placer(editor, backend)(yard, 0, 0);
+  const west = editor
+    .dump()
+    .trackEnds.filter((end) => end.heading === ZETA16_ORDER / 2)
+    .toSorted((a, b) => b.zLdu - a.zLdu)[0];
+  if (!west) throw new Error("the user's yard has no open end facing west");
+  editor.chooseItem(TRACK_ITEM_ID);
+  const crossing = [
+    [west.xLdu + 40 * STUD, west.zLdu - 24 * STUD],
+    [west.xLdu + 40 * STUD, west.zLdu + 24 * STUD],
+  ] as const;
+  const across = strokeHints(editor, backend, ...crossing);
+  editor.undo(0);
+  const pressed = strokeHints(
+    editor,
+    backend,
+    [west.xLdu + 40 * STUD, west.zLdu],
+    [west.xLdu + 60 * STUD, west.zLdu - 20 * STUD],
+  );
+  editor.setSmartTrack(false);
+  const off = strokeHints(editor, backend, ...crossing);
+  const named = /; this track is part of my-twin-line-yard\.ldr, so Smart track won't cut it$/u;
+
+  expect(across).toEqual({
+    during: expect.stringMatching(named),
+    released: expect.stringMatching(named),
+  });
+  expect(pressed.during).toMatch(named);
+  expect(off).toEqual({
+    during: expect.not.stringMatching(/my-twin-line-yard|Smart track/u),
+    released: expect.not.stringMatching(/my-twin-line-yard|Smart track/u),
+  });
+  expect(off.released).toContain("would cross the track laid there");
+}, 240_000);
+
+function refCounts(refs: ReadonlyArray<string>): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  for (const ref of refs) counts.set(ref, (counts.get(ref) ?? 0) + 1);
+  return counts;
+}
+
+function refsChange(
+  before: ReadonlyArray<string>,
+  after: ReadonlyArray<string>,
+): { readonly added: ReadonlyMap<string, number>; readonly removed: ReadonlyArray<string> } {
+  const was = refCounts(before);
+  const now = refCounts(after);
+  const added = new Map<string, number>();
+  const removed: string[] = [];
+  for (const ref of new Set([...was.keys(), ...now.keys()])) {
+    const delta = (now.get(ref) ?? 0) - (was.get(ref) ?? 0);
+    if (delta > 0) added.set(ref, delta);
+    for (let i = delta; i < 0; i++) removed.push(ref);
+  }
+  return { added, removed };
+}
+
+function heldTrackStroke(
+  editor: IEditor,
+  backend: HeadlessBackend,
+  catalog: IPlaceableCatalog,
+  points: ReadonlyArray<readonly [number, number]>,
+) {
+  const [first, ...rest] = points;
+  if (!first) throw new Error("a stroke has at least one point");
+  const before = laidRefs(editor);
+  backend.aim(...first);
+  editor.pointerMove(0, 0);
+  expect(editor.dragStart(0, 0)).toBe(true);
+  for (const point of rest) {
+    backend.aim(...point);
+    editor.dragMove(0, 0);
+  }
+  const { title, detail } = toolHints(editor.snapshot());
+  const lifted = backend.ghostMarks.flatMap((mark, i) =>
+    mark === GHOST_PART_LIFTED
+      ? [`${backend.ghostParts[i]} ${catalog.colors().codeAt(backend.ghostColors[i] ?? 0)}`]
+      : [],
+  );
+  editor.dragEnd(0, 0, 0);
+  const after = toolHints(editor.snapshot());
+  const released = { title: after.title, detail: after.detail };
+  return { title, detail, released, lifted, ...refsChange(before, laidRefs(editor)) };
+}
+
+it("with Smart track on, while a stroke is held over a user's 6 Studs Wide run its hint names the catalog crossing or switch it lays, counts the other pieces and the straights it replaces, names the 9V piece and both rail head widths, and its ghost marks those laid straights as lifted, as release then lifts them and names the 9V piece again", async () => {
+  const { editor, backend, catalog } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
+    },
+  );
+  editor.chooseItem(PLASTIC_TRACK);
+  dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  const crossing = heldTrackStroke(editor, backend, catalog, [
+    [72 * STUD, -40 * STUD],
+    [72 * STUD, 40 * STUD],
+  ]);
+  editor.undo(0);
+  const branch = heldTrackStroke(editor, backend, catalog, [
+    [40 * STUD, 10],
+    [70 * STUD, 10 * STUD],
+    [110 * STUD, 40 * STUD],
+  ]);
+  const liftedStraight = `${PLASTIC_STRAIGHT} ${LIFTED_GHOST_CODE}`;
+  const crossingInSixWide = "9V Crossing 32087 in a 6 Studs Wide run (rails 7 vs 6.2 LDU wide)";
+  const switchInSixWide =
+    "9V Switch Right 75541 in a 6 Studs Wide run (rails 6.25 vs 6.2 LDU wide)";
+
+  expect({ crossing, branch }).toEqual({
+    crossing: {
+      title: "Laying crossing 32087 and 4 straights",
+      detail: `replaces 1 straight; ${crossingInSixWide}`,
+      released: { title: "Laid", detail: crossingInSixWide },
+      lifted: [liftedStraight],
+      added: new Map([
+        [NINE_VOLT_STRAIGHT, 4],
+        [NINE_VOLT_CROSSING, 1],
+      ]),
+      removed: [PLASTIC_STRAIGHT],
+    },
+    branch: {
+      title: "Laying switch 75541, 1 straight and 2 curves",
+      detail: `replaces 2 straights; ${switchInSixWide}`,
+      released: { title: "Laid", detail: switchInSixWide },
+      lifted: [liftedStraight, liftedStraight],
+      added: new Map([
+        [RIGHT_SWITCH, 1],
+        [NINE_VOLT_STRAIGHT, 1],
+        [NINE_VOLT_CURVE, 2],
+      ]),
+      removed: [PLASTIC_STRAIGHT, PLASTIC_STRAIGHT],
+    },
+  });
+}, 240_000);
+
+function hintLine(editor: IEditor): string {
+  const { title, detail } = toolHints(editor.snapshot());
+  return detail === null ? title : `${title} · ${detail}`;
+}
+
+it("names the 9V crossing laid into a user's 6 Studs Wide run and both rail widths only while that lay is the last edit standing: Esc letting go of the end clears the line, Ctrl+Z leaves it off, Ctrl+Y of that lay brings it back, and a new world shows no lay outcome at all", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
+      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    },
+  );
+  const camera = container.get(EDITOR_CAMERA);
+  const crossingInSixWide = "9V Crossing 32087 in a 6 Studs Wide run (rails 7 vs 6.2 LDU wide)";
+  editor.chooseItem(PLASTIC_TRACK);
+  dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [72 * STUD, -40 * STUD], [72 * STUD, 40 * STUD]);
+  const laid = hintLine(editor);
+  runEditorAction(editor, camera, "select-tool", 0);
+  const letGo = { mode: editor.snapshot().mode, hint: hintLine(editor) };
+  runEditorAction(editor, camera, "undo", 0);
+  const undone = {
+    crossings: laidRefs(editor).includes(NINE_VOLT_CROSSING),
+    hint: hintLine(editor),
+  };
+  runEditorAction(editor, camera, "redo", 0);
+  const redone = {
+    crossings: laidRefs(editor).includes(NINE_VOLT_CROSSING),
+    hint: hintLine(editor),
+  };
+  await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("saved"));
+  const opened = await editor.newWorld("Other");
+  const otherWorld = { pieces: laidRefs(editor).length, hint: hintLine(editor) };
+
+  expect(laid).toBe(`Laid · ${crossingInSixWide}`);
+  expect(letGo.mode).toBe("track");
+  expect(letGo.hint).not.toContain(crossingInSixWide);
+  expect(undone.crossings).toBe(false);
+  expect(undone.hint).not.toContain(crossingInSixWide);
+  expect(redone).toEqual({ crossings: true, hint: `Laid · ${crossingInSixWide}` });
+  expect({ opened, pieces: otherWorld.pieces }).toEqual({ opened: true, pieces: 0 });
+  expect(otherWorld.hint).not.toContain("Laid");
+  expect(otherWorld.hint).not.toContain(crossingInSixWide);
+}, 240_000);
+
 const SWITCH_BLOCKING_LINES_APART = 16 * STUD;
-const RIGHT_SWITCH_IN_THE_WAY = "a right switch toward the stroke would cross the track laid there";
+const RIGHT_SWITCH_IN_THE_WAY =
+  "Smart track: a right switch toward the stroke would cross the track laid there";
 
 it("with Smart track on, a stroke pressed on one 9V line toward a parallel line whose track is in the way of the switch toward it lays nothing, and the hint names that switch and what's in its way while drawing and after release", async () => {
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
@@ -14536,7 +14981,7 @@ it("in a 45° camera over a user's own raised module, a set pasted, moved or pic
   });
 }, 120_000);
 
-it("a drag that pulls a set off a user's own module names the module it unjoins from while held, and one back onto its studs unjoins nothing", async () => {
+it("a drag that pulls a set off a user's own module names the module it unjoins from at every stud it's held at, and one back onto its studs unjoins nothing", async () => {
   const { editor, backend, catalog, frame } = await startEditor([
     PLAIN_MODULE_MODEL,
     PLACEABLE_SET,
@@ -14565,20 +15010,22 @@ it("a drag that pulls a set off a user's own module names the module it unjoins 
     };
   };
 
-  const off = await heldAt(2560, 320);
+  const off = [];
+  for (const x of OFF_THE_MODULE_X) off.push(await heldAt(x, 320));
   const back = await heldAt(320, 320);
   editor.selectDragEnd(0, 0, 0);
 
   expect({ off, back, setPose: posesOf(editor).find((pose) => pose.startsWith(SET)) }).toEqual({
-    off: {
+    off: OFF_THE_MODULE_X.map(() => ({
       leaves: [{ item: PLAIN_MODULE, joined: true }],
       detail: expect.stringContaining(`unjoins from ${PLAIN_MODULE_MODEL}`),
-    },
+    })),
     back: { leaves: [], detail: expect.not.stringContaining("unjoins") },
     setPose,
   });
 }, 120_000);
 
+const OFF_THE_MODULE_X = [2560, 2580, 2600];
 const SLOW_CLOCK_STEP_MS = 1;
 const FRAMES_FOR_AN_ABANDONED_SEARCH = 200;
 
@@ -17915,8 +18362,8 @@ it("a fill of a user's brick pressed where a 45° camera's ray reaches the table
   expect(filled.length).toBeGreaterThan(1);
 }, 120_000);
 
-it("skips and reports the tiles a click would refuse, counts the tiles already holding that plate as already there, places the rest, and one undo takes the whole fill back", async () => {
-  const { editor, backend, catalog } = await startEditor([]);
+it("skips and reports the tiles a click would refuse, counts the tiles already holding that plate as already there, places the rest, says it skipped them, and one undo takes the whole fill back", async () => {
+  const { editor, backend, catalog, container } = await startEditor([]);
   const refId = catalog.itemRefId(BASEPLATE) ?? -1;
   const place = placer(editor, backend);
   editor.setPlacementMode("precise");
@@ -17937,6 +18384,7 @@ it("skips and reports the tiles a click would refuse, counts the tiles already h
 
   dragFill(editor, backend, [320, 320], [1900, 330]);
   const filled = seen();
+  const said = saidLast(container.get(OUTCOMES));
   editor.undo(0);
   const undone = seen();
   editor.redo(0);
@@ -17948,6 +18396,13 @@ it("skips and reports the tiles a click would refuse, counts the tiles already h
     alreadyThere: 1,
     overlap: true,
     undo: "fill (1 placement)",
+  });
+  expect(said).toEqual({
+    status: "partly-applied",
+    headline: expect.stringMatching(/^Filled 3811 Baseplate 32 x 32.*, skipped 2 items$/u),
+    detail: expect.stringMatching(
+      /overlaps 3811 Baseplate 32 x 32, Green at stud -?\d+, -?\d+; the same part is already there$/u,
+    ),
   });
   expect(undone).toEqual({
     placements: 2,
@@ -19386,7 +19841,10 @@ it("warns while track is drawn on from a user's own track file, extended or held
   editor.click(0, 0, 0);
   const listedBeforeStop = overhanging(planId).length;
   editor.setSmartTrack(false);
-  trackDrawer(editor, backend)([heldEnd, 0], [SHALLOW_TABLE.maxX, 0]);
+  let stopping = shown();
+  trackDrawer(editor, backend)([heldEnd, 0], [SHALLOW_TABLE.maxX, 0], () => {
+    stopping = shown();
+  });
   const { title: stopTitle, detail: stopDetail } = shown();
   const listedByStop = overhanging(planId).length - listedBeforeStop;
 
@@ -19422,9 +19880,20 @@ it("warns while track is drawn on from a user's own track file, extended or held
   expect(extended).toBe(laid + 1);
   expect(laidAfterHeld).toBe(laid + 2);
   expect(listedAfterHeld).toHaveLength(marked + 2);
-  expect({ stopTitle, stopDetail, listedByStop }).toEqual({
+  expect({
+    stopping: { title: stopping.title, detail: stopping.detail },
+    stopTitle,
+    stopDetail,
+    listedByStop,
+  }).toEqual({
+    stopping: {
+      title: "Laying 1 piece",
+      detail:
+        "stops short: would cross the track laid there; Smart track is off (S); 1 piece would overhang the tables",
+    },
     stopTitle: "Stopped short",
-    stopDetail: "would cross the track laid there; 1 piece overhangs the tables",
+    stopDetail:
+      "would cross the track laid there; Smart track is off (S); 1 piece overhangs the tables",
     listedByStop: 1,
   });
 }, 120_000);
@@ -19507,8 +19976,9 @@ it("with Smart track on, a stroke across the run drawn off a user's own track fi
 
   expect(editor.snapshot().track?.smart).toBe(true);
   expect(drawing).toEqual({
-    title: "Laying 4 pieces",
-    detail: "replaces 1 piece; 1 piece would overhang the tables; 3 pieces would cross a seam",
+    title: "Laying crossing 32087 and 3 straights",
+    detail:
+      "replaces 1 straight; 9V Crossing 32087 in a 9V run (rails 7 vs 6.25 LDU wide); 1 piece would overhang the tables; 3 pieces would cross a seam",
   });
   expect({
     crossings: laid.filter((ref) => ref === NINE_VOLT_CROSSING).length,
@@ -27293,6 +27763,30 @@ it("seats a user's own minifig torso with arms and hands on the user's own hips 
   }).toEqual({ refusal: null, accepted: true, yPlates: HIPS_TOP_PLATES, joints: HIP_PEGS });
 }, 180_000);
 
+async function placedCottages() {
+  const { editor, backend, container } = await startImportingEditor();
+  const cottage = await importUserFile(
+    editor,
+    "my-cottage.mpd",
+    userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+  );
+  const place = placer(editor, backend);
+  await place(cottage, 0, 0);
+  await place(cottage, 400, 0);
+  const maria = container.get(CONTRIBUTOR_ROSTER).add("Maria");
+  if (!maria.ok) throw new Error("Maria wasn't added");
+  const outcomes = container.get(OUTCOMES);
+  const said = () => ({
+    ...saidLast(outcomes),
+    changes: (outcomes.latest()?.outcome.changes ?? []).map((change) =>
+      change.kind === "extension"
+        ? [change.code, ...change.subjects.map(({ name }) => name ?? "")]
+        : [change.kind],
+    ),
+  });
+  return { editor, backend, owner: maria.value, said };
+}
+
 describe("names and owners", () => {
   it("names a user's imported model and gives it an owner from the roster, keeps both when it moves, undoes each as one step, names and owns a group, and saves all of it", async () => {
     const repository = new MemoryRepository();
@@ -27417,6 +27911,75 @@ describe("names and owners", () => {
         },
         undo: 'name and owner of group "Maria\'s street"',
         groups: [{ id: 0, name: "Maria's street", owner: maria.value }],
+      },
+    });
+  }, 240_000);
+
+  it("says it set the name and owner of a model, by the name it has after, as a label change and not a move, and calls a named model by its own name", async () => {
+    const { editor, backend, owner, said } = await placedCottages();
+    const cottageLabel = selectAt(editor, backend, 0, 0)?.label ?? "";
+    editor.labelSelection({ name: "Maria's cottage", owner }, 0);
+    const named = { ...said(), undo: editor.snapshot().history.undoTitle };
+    editor.moveSelectionBy(200, 0, 0);
+    const moved = said();
+    editor.undo(0);
+    editor.undo(0);
+    const unnamed = said();
+    editor.redo(0);
+    const renamed = said();
+
+    expect(cottageLabel).not.toBe("");
+    expect({ named, moved, unnamed, renamed }).toEqual({
+      named: {
+        status: "applied",
+        headline: "Set the name and owner of Maria's cottage",
+        detail: null,
+        changes: [["lug:labelled", "Maria's cottage"]],
+        undo: "set the name and owner of Maria's cottage",
+      },
+      moved: {
+        status: "applied",
+        headline: "Moved Maria's cottage",
+        detail: null,
+        changes: [["moved"]],
+      },
+      unnamed: {
+        status: "applied",
+        headline: "Undid set the name and owner of Maria's cottage",
+        detail: null,
+        changes: [["lug:labelled", cottageLabel]],
+      },
+      renamed: {
+        status: "applied",
+        headline: "Redid set the name and owner of Maria's cottage",
+        detail: null,
+        changes: [["lug:labelled", "Maria's cottage"]],
+      },
+    });
+  }, 240_000);
+
+  it("says it set the name and owner of a group, by the group's new name, as a label change and not an ungrouping, and undoes it by that title", async () => {
+    const { editor, backend, owner, said } = await placedCottages();
+    boxSelect(editor, backend, [-400, -400], [800, 400]);
+    editor.groupSelection(0);
+    editor.labelSelection({ name: "Maria's street", owner }, 0);
+    const named = { ...said(), undo: editor.snapshot().history.undoTitle };
+    editor.undo(0);
+    const unnamed = said();
+
+    expect({ named, unnamed }).toEqual({
+      named: {
+        status: "applied",
+        headline: 'Set the name and owner of group "Maria\'s street"',
+        detail: null,
+        changes: [["lug:labelled", "Maria's street"]],
+        undo: 'set the name and owner of group "Maria\'s street"',
+      },
+      unnamed: {
+        status: "applied",
+        headline: 'Undid set the name and owner of group "Maria\'s street"',
+        detail: null,
+        changes: [["lug:labelled", "Group 1"]],
       },
     });
   }, 240_000);

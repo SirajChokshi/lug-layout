@@ -11,6 +11,7 @@ members = [
   "crates/brick-layout-wasm",
   "crates/brick-ldraw",
   "crates/brick-math",
+  "crates/brick-outcome",
   "crates/brick-plugin",
   "crates/brick-tablegen",
   "crates/brick-track",

@@ -97,6 +97,7 @@ footer {
   --hud-hint-row: 18px;
   --hud-hotbar-share: 50%;
   --scale-bar-block: 36px;
+  --tool-hud-block: 0px;
   --target-floor: 24px;
 }
 
@@ -404,6 +405,7 @@ footer {
 }
 
 .editor[data-layout="narrow"][data-drawer] .tool-hud,
+.editor[data-layout="narrow"][data-drawer] .tool-outcome-overlay,
 .editor[data-layout="narrow"][data-drawer] .scale-bar,
 .editor[data-layout="narrow"][data-drawer] .canvas-key {
   display: none;
@@ -1616,7 +1618,8 @@ button.plan-issue:hover {
     .note-texts
   ),
 .editor[data-showcase="on"] > main > .scale-bar,
-.editor[data-showcase="on"] > section > .tool-hud {
+.editor[data-showcase="on"] > section > .tool-hud,
+.editor[data-showcase="on"] > section > .tool-outcome-overlay {
   display: none;
 }
 
@@ -2027,6 +2030,10 @@ footer a {
   min-width: 9em;
   font-variant-numeric: tabular-nums;
   text-align: center;
+}
+
+.track-smart p {
+  font-size: var(--text-small);
 }
 
 .track-brushes {
