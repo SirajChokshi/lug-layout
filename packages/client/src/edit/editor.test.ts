@@ -1963,6 +1963,7 @@ async function saveShiftedPivot(gear: IRunningGear, model: string): Promise<stri
   return gear.snapshot().error;
 }
 
+const AWAY_FROM_THE_RAILS_LDU = 400;
 const SWITCH_IN_OVAL_X = 0;
 const HOLD_TICKS = 60 * 60;
 const LEAVING_DIRECTION = 1;
@@ -2045,7 +2046,7 @@ it("names the train that holds another at a switch: the held train's readout and
   });
 }, 240_000);
 
-it("runs every train on the rails, imported ones included, from exactly where each stands on its saved running gear, two cars of one file as one coupled consist, each standing still until its throttle opens and then setting off forward at 10 studs/s, and stands them back there when Play stops", async () => {
+it("runs every train on the rails, imported ones included, from exactly where each stands on its saved running gear, two cars of one file as one coupled consist, each standing still until its throttle opens and then setting off forward at 10 studs/s, takes the throttle to whichever train is clicked on the table, and stands them back there when Play stops", async () => {
   const sim = new InThreadSim();
   const overrides = new MemoryOverrideStore();
   const { editor, backend, container, catalog } = await startEditor(
@@ -2115,6 +2116,12 @@ it("runs every train on the rails, imported ones included, from exactly where ea
   const runningAt = play
     .snapshot()
     .trains.map((train) => ({ speed: train.speedLduPerS, direction: train.direction }));
+  const caboose = play.snapshot().trains[1];
+  if (!caboose) throw new Error("the caboose isn't running");
+  backend.aim(caboose.xLdu, caboose.zLdu);
+  const clickedTrain = [play.click(0, 0), play.snapshot().driven];
+  backend.aim(caboose.xLdu + AWAY_FROM_THE_RAILS_LDU, caboose.zLdu + AWAY_FROM_THE_RAILS_LDU);
+  const clickedGround = [play.click(0, 0), play.snapshot().driven];
   play.stop();
 
   expect(saveError).toBeNull();
@@ -2138,6 +2145,10 @@ it("runs every train on the rails, imported ones included, from exactly where ea
   ).toBe(true);
   const forwardAtTenStuds = { speed: TRAIN_SPEED_LDU_PER_S, direction: 1 };
   expect(runningAt).toEqual([forwardAtTenStuds, forwardAtTenStuds, forwardAtTenStuds]);
+  expect({ clickedTrain, clickedGround }).toEqual({
+    clickedTrain: [true, 1],
+    clickedGround: [false, 1],
+  });
   expect(sameStanding(standingPoses(backend), parked)).toBe(true);
 }, 240_000);
 
