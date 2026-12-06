@@ -426,10 +426,6 @@ class DrawingFrame {
     return this.crop === null ? null : this.extent;
   }
 
-  get area(): Box | null {
-    return this.crop === null ? null : this.box(this.crop);
-  }
-
   get extent(): Box {
     return {
       x: -this.bandMm,
@@ -869,8 +865,7 @@ export class PlanDrawing implements IPlanDrawing {
   private staysBy(note: SheetNote, unmoved: TextItem, frame: DrawingFrame): StaysByNote {
     if (note.kind === "zone") {
       const zone = frame.box(noteBounds(note));
-      const table = frame.area;
-      return (moved, box) => pointInBox(moved.at, zone) && (table === null || contains(table, box));
+      return (moved) => pointInBox(moved.at, zone);
     }
     const where = this.bounds.boxOf(unmoved);
     return (_moved, box) => where === null || boxesOverlap(where, box);
