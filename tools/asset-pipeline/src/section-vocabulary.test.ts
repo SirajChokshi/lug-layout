@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readlink, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -9,6 +9,8 @@ import { extractShadowArchive } from "./section-vocabulary.ts";
 const ARCHIVE_ROOT = "ldcad-shadow-test";
 const SHADOW_FILES = 100;
 const APPLE_DOUBLE = "\u0000\u0005\u0016\u0007Mac OS X        ";
+const PERMISSION_BITS = 0o777;
+const TREE_MODE = 0o755;
 const roots: string[] = [];
 const bodies: Promise<unknown>[] = [];
 
@@ -61,6 +63,7 @@ it(
     const archive = await archiveOf(shadowEntries(files));
     const cache = await scratch("brr-shadow-cache-");
     const directory = join(cache, "ldcad-shadow-library");
+    const tree = `ldcad-shadow-library-${archive.sha256.slice(0, 16)}`;
     const whole = files.toSorted().join();
 
     const seen: string[][] = [];
@@ -84,13 +87,17 @@ it(
       readerStartedBeforeTheTree: seen[0]?.length === 0,
       partial: seen.filter((listing) => listing.length > 0 && listing.join() !== whole).length,
       cache: (await readdir(cache)).toSorted(),
+      link: await readlink(directory),
+      mode: (await stat(join(cache, tree))).mode & PERMISSION_BITS,
     }).toEqual({
       raced: [SHADOW_FILES, SHADOW_FILES],
       again: SHADOW_FILES,
       whole: true,
       readerStartedBeforeTheTree: true,
       partial: 0,
-      cache: ["ldcad-shadow-library", `ldcad-shadow-library-${archive.sha256.slice(0, 16)}`],
+      cache: ["ldcad-shadow-library", tree],
+      link: tree,
+      mode: TREE_MODE,
     });
   }),
 );
@@ -113,5 +120,18 @@ it(
       extracted: files.length,
       files,
     });
+  }),
+);
+
+it(
+  "leaves no staging behind when a shadow archive holds no shadow files",
+  settledBeforeCleanup(async () => {
+    const archive = await archiveOf({ [`${ARCHIVE_ROOT}/README.md`]: "no parts\n" });
+    const cache = await scratch("brr-shadow-cache-");
+
+    await expect(
+      extractShadowArchive(archive.path, archive.sha256, join(cache, "ldcad-shadow-library")),
+    ).rejects.toThrow(`${archive.path} holds no shadow files`);
+    expect(await readdir(cache)).toEqual([]);
   }),
 );

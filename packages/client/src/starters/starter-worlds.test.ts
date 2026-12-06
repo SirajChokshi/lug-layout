@@ -53,14 +53,18 @@ import { Container } from "inversify";
 import { readFile, readdir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import type { IEditor } from "../edit/editor.ts";
 import { blueprintId, trackToolId } from "../edit/track-edit-session.ts";
 import { toolHints } from "../commands/tool-hints.ts";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import { WithFixtureModels } from "../edit/fixture-model.test-support.ts";
-import { starterImporter } from "../import/in-thread-importer.test-support.ts";
+import {
+  declareOutsideParts,
+  starterImporter,
+  type OutsidePartFailure,
+} from "../import/in-thread-importer.test-support.ts";
 import { EDITOR, MODEL_IMPORTER, STARTER_FILES, STARTER_WORLDS } from "../tokens.ts";
 import type { IStarterFiles } from "./starter-files.ts";
 import {
@@ -75,6 +79,8 @@ const TRACK_ITEM_ID = trackToolId(TRACK_SYSTEM);
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const shippedStartersRoot = new URL("../../../../apps/web/starters/", import.meta.url);
+const STARTER_OUTSIDE_PARTS = "tools/asset-pipeline/starter-outside-parts.json";
+const starterOutsidePartsFile = new URL(`../../../../${STARTER_OUTSIDE_PARTS}`, import.meta.url);
 const NO_LOOK: LookSettings = {
   plastic: false,
   gtao: false,
@@ -369,6 +375,7 @@ class MemoryStarterFiles implements IStarterFiles {
 async function startEditor(
   starterFiles: ReadonlyMap<string, Uint8Array>,
   undownloadable: ReadonlySet<string> = new Set(),
+  recordFailure: OutsidePartFailure | null = null,
 ) {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const backend = new HeadlessBackend();
@@ -378,11 +385,12 @@ async function startEditor(
   const shipped = container.get(PART_BUNDLE_LOADER);
   const loader = new WithFixtureModels(shipped, [SYNTHETIC_BRICK]);
   container.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
-  container.rebind(MODEL_IMPORTER).toConstantValue(
-    starterImporter(loader, {
-      read: (partId) => loader.readPartConnectors(STANDARD, partId),
-    }),
-  );
+  const importer = starterImporter(loader, {
+    read: (partId) => loader.readPartConnectors(STANDARD, partId),
+  });
+  container
+    .rebind(MODEL_IMPORTER)
+    .toConstantValue(recordFailure === null ? importer : importer.recordingFailures(recordFailure));
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const repository = new MemoryRepository(container.get(WORLD_REPOSITORY));
   container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
@@ -759,6 +767,41 @@ interface RigidBodySource {
   readonly orientations: ReadonlyArray<Orientation>;
 }
 
+interface StarterImportParts {
+  readonly file: string;
+  readonly parts: ReadonlyArray<string>;
+}
+
+async function recordedOutsideParts(world: string): Promise<ReadonlyArray<StarterImportParts>> {
+  const record: unknown = JSON.parse(await readFile(starterOutsidePartsFile, "utf8"));
+  if (typeof record !== "object" || record === null) {
+    throw new Error(`${STARTER_OUTSIDE_PARTS} records no starter imports`);
+  }
+  return Object.entries(record).flatMap(([path, parts]: [string, unknown]) => {
+    if (!path.startsWith(`${world}/`)) return [];
+    const named = Array.isArray(parts) ? parts.filter((part) => typeof part === "string") : [];
+    if (!Array.isArray(parts) || named.length !== parts.length) {
+      throw new Error(
+        `${STARTER_OUTSIDE_PARTS} names ${path}'s outside parts as anything but text`,
+      );
+    }
+    return [{ file: path.slice(path.lastIndexOf("/") + 1), parts: named }];
+  });
+}
+
+function recorded<T>(value: T | undefined, what: string): T {
+  if (value === undefined) throw new Error(`${STARTER_OUTSIDE_PARTS} records no ${what}`);
+  return value;
+}
+
+function declareStarterImports(imports: ReadonlyArray<StarterImportParts>): void {
+  for (const { file, parts } of imports) declareOutsideParts(file, parts);
+}
+
+async function declareStarterOutsideParts(world: string): Promise<void> {
+  declareStarterImports(await recordedOutsideParts(world));
+}
+
 async function shippedStarterFiles(): Promise<ReadonlyMap<string, Uint8Array>> {
   const root = fileURLToPath(shippedStartersRoot);
   const files = new Map<string, Uint8Array>();
@@ -1022,6 +1065,7 @@ function unmatchedVehicles(
 it("opens the shipped Train loop with straights a Passing siding drops into as held, replacing straights and leaving every end joined", async () => {
   const { editor, backend, starters } = await startEditor(await shippedStarterFiles());
   await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  await declareStarterOutsideParts(TRAIN_LOOP);
   expect(await starters.open(TRAIN_LOOP)).toBe(true);
   const before = editor.snapshot().track;
   await chosen(editor, blueprintId("passing-siding", TRACK_SYSTEM));
@@ -1055,6 +1099,7 @@ it("draws every shipped starter's parts in the orientations their sources give t
     const { manifest, shards, imports } = starterContents(files, world);
     const { container, backend, starters } = await startEditor(files);
     await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+    await declareStarterOutsideParts(world);
     expect(await starters.open(world)).toBe(true);
     const expected = tally(await sourcePlacedParts(container, shards, imports));
     const drawn = tally(drawnPlacedParts(backend, shards));
@@ -1078,3 +1123,44 @@ it("draws every shipped starter's parts in the orientations their sources give t
     })),
   );
 }, 600_000);
+
+it("refuses to open a shipped starter when one of its imports leaves an outside part undeclared, naming the file and the part", async () => {
+  const failures: string[] = [];
+  const { starters } = await startEditor(await shippedStarterFiles(), new Set(), (issues) =>
+    failures.push(...issues),
+  );
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  const [first, ...declared] = await recordedOutsideParts(TRAIN_LOOP);
+  const undeclared = recorded(first, `outside parts for ${TRAIN_LOOP}`);
+  declareStarterImports(declared);
+
+  expect(await starters.open(TRAIN_LOOP)).toBe(false);
+  expect(failures).toEqual(
+    undeclared.parts.map(
+      (part) => `${undeclared.file} uses ${part}, which the part bundle doesn't list`,
+    ),
+  );
+}, 120_000);
+
+it("fails a shipped starter's test when it declares an outside part one of the starter's imports doesn't use, naming the file and the part", async () => {
+  const failures: string[] = [];
+  const { starters } = await startEditor(await shippedStarterFiles(), new Set(), (issues) =>
+    failures.push(...issues),
+  );
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  const imports = await recordedOutsideParts(TRAIN_LOOP);
+  const { file, parts } = recorded(imports[0], `outside parts for ${TRAIN_LOOP}`);
+  const unused = recorded(
+    imports.flatMap((entry) => entry.parts).find((part) => !parts.includes(part)),
+    `outside part for ${TRAIN_LOOP} that ${file} leaves out`,
+  );
+  declareStarterImports(imports);
+  declareOutsideParts(file, [unused]);
+  onTestFinished(() => {
+    expect(failures).toEqual([
+      `${file} declares ${unused}, but no import of ${file} in this test uses it`,
+    ]);
+  });
+
+  expect(await starters.open(TRAIN_LOOP)).toBe(true);
+}, 120_000);

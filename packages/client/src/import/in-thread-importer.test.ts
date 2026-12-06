@@ -195,6 +195,21 @@ it("fails the running test when it declares an outside part its file never uses,
   await importer.importText(file, usersFile(file, "2780"));
 });
 
+it("fails the running test when it declares a part the part bundle lists, naming the file and the part", async () => {
+  const failures: string[] = [];
+  const importer = new InThreadModelImporter(loader).recordingFailures((issues) =>
+    failures.push(...issues),
+  );
+  const file = declareOutsideParts("my-listed-pin.ldr", ["ldraw:2780"]);
+  onTestFinished(() => {
+    expect(failures).toEqual([
+      "my-listed-pin.ldr declares ldraw:2780, which the part bundle lists",
+    ]);
+  });
+
+  await importer.importText(file, usersFile(file, "2780"));
+});
+
 it("fails the running test on a declared part when the pinned LDraw library archive is missing, naming the archive and the command that restores it", async () => {
   const failures: string[] = [];
   const archive = join(tmpdir(), "brr-missing-ldraw-archive", "ldraw-parts.tar.gz");

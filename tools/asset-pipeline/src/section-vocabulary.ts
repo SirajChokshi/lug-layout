@@ -6,10 +6,11 @@ import {
   type GithubArchive,
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { createReadStream, mkdirSync, writeFileSync } from "node:fs";
-import { lstat, mkdtemp, readdir, readlink, rename, rm, symlink } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
+import { archiveTree, discardStaging, publishTree, stagingFor } from "./catalog/extracted-tree.ts";
 import { readTarGz } from "./catalog/tar.ts";
 import type { CatalogLock } from "./fetch-ldraw.ts";
 
@@ -63,63 +64,22 @@ function repositoryPath(entryPath: string): string | undefined {
   return slash < 0 ? undefined : entryPath.slice(slash + 1);
 }
 
-const ARCHIVE_TREE_HEX = 16;
-const ARCHIVE_TREE = /-[0-9a-f]{16}$/u;
-
-async function present(path: string): Promise<boolean> {
-  return lstat(path).then(
-    () => true,
-    () => false,
-  );
-}
-
 async function treeFiles(directory: string): Promise<number> {
   const entries = await readdir(directory, { recursive: true, withFileTypes: true });
   return entries.filter((entry) => entry.isFile()).length;
 }
 
-async function extractTree(archivePath: string, tree: string): Promise<void> {
-  const staging = await mkdtemp(`${tree}.extracting-`);
-  try {
-    let files = 0;
-    await readTarGz(archivePath, shadowFile, (entryPath, bytes) => {
-      const path = repositoryPath(entryPath);
-      if (path === undefined) return;
-      const target = join(staging, path);
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, bytes);
-      files++;
-    });
-    if (files === 0) throw new Error(`${archivePath} holds no shadow files`);
-    await rename(staging, tree);
-  } catch (error) {
-    await rm(staging, { recursive: true, force: true });
-    if (!(await present(tree))) throw error;
-  }
-}
-
-async function pointAt(link: string, tree: string): Promise<void> {
-  if ((await readlink(link).catch(() => null)) === tree) return;
-  const staging = `${link}.${process.pid}.${randomUUID()}.linking`;
-  await symlink(tree, staging, "junction");
-  try {
-    await rename(staging, link);
-  } catch {
-    await rename(link, `${link}.${randomUUID()}.replaced`).catch(() => undefined);
-    await rename(staging, link);
-  }
-}
-
-async function removeOtherTrees(directory: string, tree: string): Promise<void> {
-  const name = basename(directory);
-  for (const entry of await readdir(dirname(directory))) {
-    const stale = entry.startsWith(`${name}.`) && entry.endsWith(".replaced");
-    const otherArchive =
-      entry.startsWith(`${name}-`) && ARCHIVE_TREE.test(entry) && entry !== basename(tree);
-    if (stale || otherArchive) {
-      await rm(join(dirname(directory), entry), { recursive: true, force: true });
-    }
-  }
+async function extractInto(archivePath: string, staging: string): Promise<void> {
+  let files = 0;
+  await readTarGz(archivePath, shadowFile, (entryPath, bytes) => {
+    const path = repositoryPath(entryPath);
+    if (path === undefined) return;
+    const target = join(staging, path);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, bytes);
+    files++;
+  });
+  if (files === 0) throw new Error(`${archivePath} holds no shadow files`);
 }
 
 export async function extractShadowArchive(
@@ -131,11 +91,18 @@ export async function extractShadowArchive(
   if (actual !== sha256) {
     throw new Error(`${archivePath} has SHA-256 ${actual}, ldraw.lock.json pins ${sha256}`);
   }
-  const tree = `${directory}-${sha256.slice(0, ARCHIVE_TREE_HEX)}`;
-  if (!(await present(tree))) await extractTree(archivePath, tree);
-  await pointAt(directory, tree);
-  await removeOtherTrees(directory, tree);
-  return treeFiles(tree);
+  const extracted = archiveTree(directory, sha256);
+  const staging = await stagingFor(extracted);
+  if (staging !== null) {
+    try {
+      await extractInto(archivePath, staging);
+    } catch (error) {
+      await discardStaging(staging);
+      throw error;
+    }
+  }
+  await publishTree(extracted, staging);
+  return treeFiles(extracted.tree);
 }
 
 export function shadowVocabularyAttribution(source: GithubArchive): string {
