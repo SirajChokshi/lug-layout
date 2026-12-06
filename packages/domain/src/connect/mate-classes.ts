@@ -6,6 +6,7 @@ const GENDERS = 2;
 const RANGE_INTS = 2;
 const NO_RANGES = new Int32Array(0);
 const NO_CLASS_SHAPE = -1;
+export const NO_CLASS = -1;
 
 export class MateClasses {
   private readonly shape: number[] = [];
@@ -31,6 +32,21 @@ export class MateClasses {
 
   genderOf(mateClass: number): number {
     return this.gender[mateClass] ?? GENDER_MALE;
+  }
+
+  knownClassOf(shape: number, gender: number): number {
+    return this.ids.get(shape * GENDERS + gender) ?? NO_CLASS;
+  }
+
+  reach(): number {
+    let reach = 0;
+    for (let mateClass = 0; mateClass < this.lineLow.length; mateClass++) {
+      const low = this.lineLow[mateClass] ?? 0;
+      const high = this.lineHigh[mateClass] ?? 0;
+      if (low > high) continue;
+      reach = Math.max(reach, Math.abs(low), Math.abs(high));
+    }
+    return reach;
   }
 
   classesOf(model: ModelConnectors): Int32Array<ArrayBuffer> {
