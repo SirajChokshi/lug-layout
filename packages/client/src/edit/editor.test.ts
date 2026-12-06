@@ -254,7 +254,12 @@ import { BOX_FLOATS } from "./local-box.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { EditorSnapshot, IEditor } from "./editor.ts";
 import { ANY_SELECTION, type SelectionFilter } from "./selection-filter.ts";
-import { TRACK_PIECE_PREFIX, blueprintId, trackToolId } from "./track-edit-session.ts";
+import {
+  TRACK_BLUEPRINT_PREFIX,
+  TRACK_PIECE_PREFIX,
+  blueprintId,
+  trackToolId,
+} from "./track-edit-session.ts";
 import type { ITrackBrushStore } from "./track-brush-store.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
 import { DEFAULT_TABLE_HEIGHT_MM, type IPlanService } from "../plan/plan-service.ts";
@@ -278,7 +283,7 @@ import {
   typedArraysConstructedDuring,
 } from "../connect/typed-arrays.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
-import { lineText, placementFeedback } from "./placement-feedback.ts";
+import { lineText, placementFeedback, placementVerdict } from "./placement-feedback.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
 import type { PlacementHover, PlacementMode } from "./placement-hover.ts";
 import { placementModeSwitchEnabled } from "./placement-mode.ts";
@@ -7710,13 +7715,14 @@ async function heldRoadAt(
     pose: pose ? [pose.x, pose.z, pose.rot] : null,
     tone: feedback?.tone ?? null,
     ghost: backend.verdict?.tone ?? null,
+    verdict: feedback ? placementVerdict(feedback.tone) : null,
     road: (feedback?.lines ?? [])
       .filter((line) => line.kind === "road" || line.kind === "road-issue")
       .map(lineText),
   };
 }
 
-it("tells a held road plate it sits flush a plate below a user's own tiled sidewalk, and that its road dead-ends against a user's cottage with no flat top at all", async () => {
+it("tells a held road plate it sits flush a plate below a user's own tiled sidewalk, and that its road dead-ends against a user's cottage with no flat top at all, a placeable warning the ghost and chip name apart from a refusal over the sidewalk", async () => {
   const { editor, backend, frame } = await startImportingEditor();
   const place = placer(editor, backend);
   const sidewalk = await importUserFile(
@@ -7737,21 +7743,33 @@ it("tells a held road plate it sits flush a plate below a user's own tiled sidew
   const roadEndZ = (placements.z[at] ?? 0) - 160 - 320;
   const road = "ldraw:44336p04@72";
 
-  expect({
-    alongTheSidewalk: await heldRoadAt(editor, backend, frame, road, [320, -320, 1]),
-    endOnToTheCottage: await heldRoadAt(editor, backend, frame, road, [cottageX, roadEndZ, 0]),
-  }).toEqual({
+  const alongTheSidewalk = await heldRoadAt(editor, backend, frame, road, [320, -320, 1]);
+  const endOnToTheCottage = await heldRoadAt(editor, backend, frame, road, [cottageX, roadEndZ, 0]);
+  editor.setPlacementModeOverride(true);
+  const halfOverTheSidewalk = await heldRoadAt(editor, backend, frame, road, [480, 320, 0]);
+  editor.setPlacementModeOverride(false);
+
+  expect({ alongTheSidewalk, endOnToTheCottage, halfOverTheSidewalk }).toEqual({
     alongTheSidewalk: {
       pose: [320, -320, 1],
       tone: "fits",
       ghost: "fits",
+      verdict: { word: "Fits", accepted: true },
       road: ["Flush with my-sidewalk.ldr along 32 studs, its edge a plate higher"],
     },
     endOnToTheCottage: {
       pose: [cottageX, roadEndZ, 0],
       tone: "warns",
       ghost: "warns",
+      verdict: { word: "Fits, with a warning", accepted: true },
       road: ["Road or sidewalk dead-ends against my-cottage.ldr on 16 studs"],
+    },
+    halfOverTheSidewalk: {
+      pose: [480, 320, 0],
+      tone: "refused",
+      ghost: "refused",
+      verdict: { word: "Refused", accepted: false },
+      road: [],
     },
   });
 }, 120_000);
@@ -7771,12 +7789,14 @@ it("warns on the chip and the ghost while a held road piece's road dead-ends aga
       pose: [0, 640, 0],
       tone: "warns",
       ghost: "warns",
+      verdict: { word: "Fits, with a warning", accepted: true },
       road: ["Road or sidewalk dead-ends against 44336p04 32×32 on 20 studs"],
     },
     dualCarriageway: {
       pose: [0, 640, 0],
       tone: "warns",
       ghost: "warns",
+      verdict: { word: "Fits, with a warning", accepted: true },
       road: [
         "Road edge doesn't line up with 44336p04 32×32 on 4 studs: another width or curb",
         "Road or sidewalk continues into 44336p04 32×32 on 16 studs",
@@ -7786,6 +7806,7 @@ it("warns on the chip and the ghost while a held road piece's road dead-ends aga
       pose: [0, 640, 0],
       tone: "fits",
       ghost: "fits",
+      verdict: { word: "Fits", accepted: true },
       road: ["Road or sidewalk continues into 44336p04 32×32 on 20 studs"],
     },
   });
@@ -19743,6 +19764,47 @@ it("drops track blueprints as one undo step each: a passing siding in place of t
   expect(loop.undo).toBe(`lay ${loop.laid - siding.laid} pieces`);
   expect(oval).toEqual({ laid: loop.laid + 20, ends: loop.ends, undo: "lay 20 pieces" });
   expect(laidState(editor)).toMatchObject({ laid: run.laid, ends: run.ends });
+}, 120_000);
+
+const SKETCH_DATA_URL = "data:image/svg+xml,";
+
+function sketchOf(planSketch: string | undefined) {
+  const svg = decodeURIComponent((planSketch ?? "").slice(SKETCH_DATA_URL.length));
+  const [, , width = 0, depth = 0] = (/viewBox="([^"]+)"/u.exec(svg)?.[1] ?? "")
+    .split(" ")
+    .map(Number);
+  return { outlines: (svg.match(/M/gu) ?? []).length, width, depth };
+}
+
+it("gives each blueprint in the library a plan sketch of every one of its pieces for its hotbar slot, no thumbnail of its own, and its size in studs, the size its holding line then gives", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const offered = editor
+    .snapshot()
+    .catalog.filter((item) => item.id.startsWith(TRACK_BLUEPRINT_PREFIX));
+  const held = (blueprint: "oval" | "double-oval") => {
+    editor.chooseItem(blueprintId(blueprint, TRACK_SYSTEM));
+    heldDetail(editor, backend, OPEN_GROUND);
+    return /(\d+) × (\d+)(?: studs)?$/u
+      .exec(toolHints(editor.snapshot()).title)
+      ?.slice(1)
+      .map(Number);
+  };
+  const sized = (blueprint: "oval" | "double-oval") => {
+    const item = offered.find((entry) => entry.id === blueprintId(blueprint, TRACK_SYSTEM));
+    return [item?.studsWide, item?.studsDeep];
+  };
+
+  expect(offered.length).toBeGreaterThan(0);
+  for (const item of offered) {
+    const sketch = sketchOf(item.planSketch);
+    expect(item.thumbnail).toBeNull();
+    expect(item.planSketch?.startsWith(SKETCH_DATA_URL)).toBe(true);
+    expect(sketch.outlines).toBe(item.parts);
+    expect(sketch.width).toBeGreaterThanOrEqual(item.studsWide * STUD_LDU);
+    expect(sketch.depth).toBeGreaterThanOrEqual(item.studsDeep * STUD_LDU);
+  }
+  expect(held("oval")).toEqual(sized("oval"));
+  expect(held("double-oval")).toEqual(sized("double-oval"));
 }, 120_000);
 
 const SHORT_LAID_RUN_STRAIGHTS = 3;
