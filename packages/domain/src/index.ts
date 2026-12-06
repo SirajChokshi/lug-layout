@@ -195,14 +195,18 @@ export {
 export { TrackPaths } from "./track/track-paths.ts";
 export {
   prepareInsertions,
+  straightThrough,
   trackInsertions,
   type InsertionEnds,
+  type StraightThrough,
   type TrackInsertion,
 } from "./track/track-insertion.ts";
 export {
   arranged,
+  arrangementSpan,
   pieceArrangement,
   type ArrangedPiece,
+  type ArrangementSpan,
   type TrackArrangement,
 } from "./track/track-arrangement.ts";
 export {
@@ -249,6 +253,7 @@ export {
   studsInside,
   type EndMark,
   type LduRect,
+  type IsolatedLoop,
   type MarkedEnd,
   type MmRect,
   type PlanAisle,
@@ -259,6 +264,7 @@ export {
   type PlanState,
   type PlanTable,
   type PlanVenue,
+  type PieceBox,
   type StudRect,
   type TablePair,
   type TableType,
@@ -283,6 +289,14 @@ export {
   type TrackEndPoint,
 } from "./plan/marked-ends.ts";
 export { REACH_ARC_STEP_LDU, reachBands, type ReachBands } from "./plan/plan-reach-band.ts";
+export {
+  LoopMarks,
+  NO_LOOP,
+  isolatedLoops,
+  loopKey,
+  withLoopIsolated,
+  type ReversingLoop,
+} from "./plan/isolated-loops.ts";
 export {
   freeTableName,
   lowestFreeTableNumber,

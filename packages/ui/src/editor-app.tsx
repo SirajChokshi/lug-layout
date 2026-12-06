@@ -454,6 +454,7 @@ export function EditorApp({
             onShellCommand={runShellCommand}
           />
           <ViewControls
+            editor={editor}
             camera={camera}
             snapshot={snapshot}
             compact={layout !== "wide"}
@@ -508,7 +509,6 @@ export function EditorApp({
           {deferred.status === "loaded" ? (
             <deferred.panels.PlayPanel
               editor={editor}
-              camera={camera}
               play={play}
               runningGear={runningGear}
               returnTo={chosenMode}

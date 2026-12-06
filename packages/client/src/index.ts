@@ -171,6 +171,7 @@ export { LINK_SILENCE_LIMIT_MS } from "@brr/catalog/link-silence-limit";
 export {
   NO_ROW,
   freeTableName,
+  loopKey,
   lowestFreeTableNumber,
   placedTableCounts,
   placementKeyText,
@@ -185,6 +186,7 @@ export {
   DEFAULT_TABLE_HEIGHT_MM,
   followedPlanId,
   type IPlanService,
+  type IsolatedLoopView,
   type MarkedEndView,
   type NewPlan,
   type PlanPatch,
@@ -302,6 +304,7 @@ export type {
   LduRect,
   MarkedEndCounts,
   MmRect,
+  PieceBox,
   PlacementKey,
   PlanCheck,
   PlanAisle,
@@ -357,6 +360,7 @@ export {
   STARTER_WORLDS,
 } from "./tokens.ts";
 export { playing } from "./play/train-play.ts";
+export { PLAY_CAMERA_MODES, type PlayCameraMode } from "./play/play-camera.ts";
 export type {
   ISwitchRoutes,
   SwitchRouteLegView,
@@ -378,7 +382,6 @@ export type {
   PlaySwitchView,
   PlayTrainView,
 } from "./play/train-play.ts";
-export { followTrain, followUntilFramed } from "./play/follow-camera.ts";
 export type {
   IStarterWorlds,
   StarterShelfStatus,
@@ -517,7 +520,7 @@ export {
   type CanvasKeyEntry,
   type CanvasKeyGroup,
 } from "./commands/canvas-key.ts";
-export { trackBlockText } from "./edit/track-drag.ts";
+export { noFitText, trackBlockText } from "./edit/track-drag.ts";
 export type { TallestTrain } from "./trains/tallest-train.ts";
 export {
   TOO_STEEP,

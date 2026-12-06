@@ -6,6 +6,7 @@ import {
   FACT_STRIDE,
   NO_MEETINGS,
   LayerTable,
+  NO_STUD,
   cellChunkKey,
   clearFacts,
   type AppliedEdit,
@@ -69,6 +70,7 @@ export interface PlacedModel {
   studCellZ(stud: number): number;
   studBaseLdu(stud: number): number;
   seatsStudAt(cellX: number, cellZ: number, baseLdu: number): boolean;
+  flatTopsAt(baseLdu: number, out: number[]): void;
   readonly shape: PlanShape | null;
   readonly carried: CarriedTrack | null;
   readonly facts: Int32Array;
@@ -152,6 +154,7 @@ export function rayTopFaceDistance(
   return x >= minX && x <= maxX && z >= minZ && z <= maxZ ? t : Number.POSITIVE_INFINITY;
 }
 
+const WHOLE_MODEL_CHUNKS = 3;
 const FOOTPRINT_FLAG = 1;
 const COLUMNS_FLAG = 2;
 const BORDER_FLAG = 4;
@@ -209,10 +212,10 @@ class TouchedChunks {
     return ((this.flags[row] ?? 0) & ANTI_STUD_FLAG) !== 0;
   }
 
-  contributedKeys(): number[] {
+  partKeys(): number[] {
     const keys: number[] = [];
     for (let row = 0; row < this.rows; row++) {
-      if (this.contributes(row)) keys.push(this.keyAt(row));
+      if (this.partCountAt(row) > 0) keys.push(this.keyAt(row));
     }
     return keys;
   }
@@ -420,6 +423,35 @@ export function posedSeatsStudAt(
   );
 }
 
+const FLAT_ROAD_CELL = 1;
+
+export function writeFlatTopsAt(
+  placeable: Placeable,
+  x: number,
+  z: number,
+  rot: number,
+  yLdu: number,
+  baseLdu: number,
+  out: number[],
+): void {
+  const surface = placeable.road;
+  if (!surface) return;
+  const pose = posingScratch.at(x, z, rot);
+  const top = (baseLdu - yLdu) * SIXTEENTHS_PER_LDU;
+  const cellX0 = surface.minX / STUD_LDU;
+  const cellZ0 = surface.minZ / STUD_LDU;
+  for (let row = 0; row < surface.rows; row++) {
+    for (let column = 0; column < surface.columns; column++) {
+      const cell = row * surface.columns + column;
+      if (surface.road[cell] !== FLAT_ROAD_CELL || surface.topSixteenths[cell] !== top) continue;
+      if (surface.studSixteenths[cell] !== NO_STUD) continue;
+      const cellX = pose.worldCellX(cellX0 + column, cellZ0 + row);
+      const cellZ = pose.worldCellZ(cellX0 + column, cellZ0 + row);
+      out.push(cellX * STUD_LDU, cellZ * STUD_LDU, (cellX + 1) * STUD_LDU, (cellZ + 1) * STUD_LDU);
+    }
+  }
+}
+
 export function posedPartBoxes(
   partBoxes: Float32Array,
   x: number,
@@ -487,6 +519,9 @@ class PlacedEntry implements PlacedModel {
   readonly rot: number;
   readonly cos: number;
   readonly sin: number;
+  private readonly partsChunkX: number;
+  private readonly partsChunkZ: number;
+  private readonly partsInOneChunk: boolean;
 
   constructor(
     readonly id: number,
@@ -505,10 +540,16 @@ class PlacedEntry implements PlacedModel {
     this.yLdu = handle.yPlates * PLATE_LDU;
     this.cos = this.pose.cos;
     this.sin = this.pose.sin;
+    this.box = this.worldBox();
+    const { box } = this;
+    this.partsInOneChunk =
+      box.maxX - box.minX <= WHOLE_MODEL_CHUNKS * CHUNK_LDU &&
+      box.maxZ - box.minZ <= WHOLE_MODEL_CHUNKS * CHUNK_LDU;
+    this.partsChunkX = chunkOf((box.minX + box.maxX) / 2);
+    this.partsChunkZ = chunkOf((box.minZ + box.maxZ) / 2);
     this.tallyParts(chunkOrigins);
     this.tallyStuds(chunkOrigins);
     this.markCells(chunkOrigins);
-    this.box = this.worldBox();
     const carried = carriedTrack(placeable, handle);
     this.shape = planShapes.of(placeable, handle.rot, carried?.instances ?? NO_INSTANCES);
     this.carried =
@@ -693,6 +734,10 @@ class PlacedEntry implements PlacedModel {
     );
   }
 
+  flatTopsAt(baseLdu: number, out: number[]): void {
+    writeFlatTopsAt(this.placeable, this.x, this.z, this.rot, this.yLdu, baseLdu, out);
+  }
+
   private isStudCulled(
     stud: number,
     footprints: CellWindowIndex,
@@ -746,8 +791,14 @@ class PlacedEntry implements PlacedModel {
 
   private tallyParts(chunkOrigins: Map<number, readonly [number, number]>): void {
     const { matrices, count } = this.placeable.parts;
-    for (let i = 0; i < count; i++)
-      this.chunks.addPart(this.recordChunkKey(matrices, i, chunkOrigins));
+    if (!this.partsInOneChunk) {
+      for (let i = 0; i < count; i++)
+        this.chunks.addPart(this.recordChunkKey(matrices, i, chunkOrigins));
+      return;
+    }
+    const key = chunkKey(this.partsChunkX, this.partsChunkZ);
+    if (!chunkOrigins.has(key)) chunkOrigins.set(key, [this.partsChunkX, this.partsChunkZ]);
+    for (let i = 0; i < count; i++) this.chunks.addPart(key);
   }
 
   private tallyStuds(chunkOrigins: Map<number, readonly [number, number]>): void {
@@ -793,7 +844,7 @@ class PlacedEntry implements PlacedModel {
         cos,
         this.z - originZ - sin * sx + cos * sz,
       ),
-      chunkKeys: this.chunks.contributedKeys(),
+      chunkKeys: this.chunks.partKeys(),
     };
   }
 
@@ -980,9 +1031,11 @@ class PlacedEntry implements PlacedModel {
     selected: Uint32Array,
   ): number {
     const { matrices, count } = this.placeable.parts;
+    const whole = this.partsInOneChunk;
+    if (whole && (chunkX !== this.partsChunkX || chunkZ !== this.partsChunkZ)) return firstSlot;
     let slot = firstSlot;
     for (let i = 0; i < count; i++) {
-      if (!this.inChunk(matrices, i, chunkX, chunkZ)) continue;
+      if (!whole && !this.inChunk(matrices, i, chunkX, chunkZ)) continue;
       this.writeInstance(matrices, i, chunkX, chunkZ, target, slot);
       selected[slot++] = i;
     }
