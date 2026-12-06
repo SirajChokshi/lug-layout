@@ -19415,7 +19415,11 @@ const MY_COTTAGE = [
 
 function sheetTexts(svg: string): string[] {
   return [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/gu)].map((match) =>
-    (match[1] ?? "").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&"),
+    (match[1] ?? "")
+      .replaceAll("&lt;", "<")
+      .replaceAll("&gt;", ">")
+      .replaceAll("&quot;", '"')
+      .replaceAll("&amp;", "&"),
   );
 }
 
@@ -25626,6 +25630,15 @@ describe("imported models kept with the world", () => {
 const NOTES_ROW = "Zone, label or ruler";
 const ZIP_MAGIC = [0x50, 0x4b];
 
+function leftOffAtFullScale(label: string) {
+  return {
+    scale: "1:5",
+    printed: false,
+    notesRow: false,
+    leftOff: ["Left off this sheet", `· Label "${label}", no room`],
+  };
+}
+
 async function setPages(container: Container, editor: IEditor, planId: string, setName: string) {
   const set = container
     .get(SHEET_SETS)
@@ -25970,6 +25983,82 @@ describe("notes on sheets", () => {
       added: [true, true],
       withoutNotes: { labels: [], sides: 2 },
       withLabels: { labels, sides: 2 },
+    });
+  }, 240_000);
+
+  it("lists a user's label too big for its table's setup sheet and the Main plan beside the key, with no notes row in the legend and no scale step lost to it, with a user's own cottage on each table", async () => {
+    const { editor, backend, container } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) =>
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+    );
+    const plans = container.get(PLAN_SERVICE);
+    const annotations = container.get(ANNOTATION_SERVICE);
+    const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+    plans.drawTable({ minX: -640, minZ: 1280, maxX: 640, maxZ: 2560 });
+    await editor.importModelFile({
+      name: "my-cottage.ldr",
+      bytes: new TextEncoder().encode(MY_COTTAGE),
+    });
+    const cottage = editor.snapshot().modelImport?.item ?? "";
+    const place = placer(editor, backend);
+    await place(cottage, 0, 0);
+    await place(cottage, 0, 1920);
+    editor.chooseItem(null);
+    await supportChecked(editor);
+    const sheet = async (setName: string, table: string, label: string) => {
+      const texts = (await setPages(container, editor, planId, setName))
+        .filter((page) => page.table === table)
+        .flatMap((page) => page.texts);
+      const read = texts.join(" ").replaceAll(/\s+/gu, " ");
+      return {
+        scale: texts.map((text) => /drawn at (1:\d+)/u.exec(text)?.[1]).find(Boolean) ?? null,
+        printed: texts.includes(label),
+        notesRow: texts.includes(NOTES_ROW),
+        leftOff: [
+          ...read.matchAll(
+            /Left off this sheet|· (?:Label|Zone name|Ruler length) "[^"]*", no room/gu,
+          ),
+        ].map((match) => match[0]),
+      };
+    };
+    const sheets = async (label: string) => ({
+      tableOne: await sheet("Table setup sheets", "Table 1", label),
+      mainPlan: await sheet("Main plan", "Main plan", label),
+    });
+    const withLabel = async (text: string, heightStuds: number) => {
+      const added = annotations.add({
+        kind: "text",
+        layer: NOTES_LAYER.id,
+        text,
+        x: -620,
+        z: -620,
+        rot: 0,
+        heightStuds,
+        color: "#16222c",
+      });
+      if (!added.ok) throw new Error(`${text} wasn't added`);
+      const printed = await sheets(text);
+      annotations.remove(added.value);
+      return printed;
+    };
+    const withoutNotes = await sheets("YARD");
+    const yard = await withLabel("YARD", 40);
+    const stationYard = await withLabel("STATION YARD", 16);
+    expect({ withoutNotes, yard, stationYard }).toEqual({
+      withoutNotes: {
+        tableOne: { scale: "1:5", printed: false, notesRow: false, leftOff: [] },
+        mainPlan: { scale: "1:5", printed: false, notesRow: false, leftOff: [] },
+      },
+      yard: { tableOne: leftOffAtFullScale("YARD"), mainPlan: leftOffAtFullScale("YARD") },
+      stationYard: {
+        tableOne: leftOffAtFullScale("STATION YARD"),
+        mainPlan: leftOffAtFullScale("STATION YARD"),
+      },
     });
   }, 240_000);
 
