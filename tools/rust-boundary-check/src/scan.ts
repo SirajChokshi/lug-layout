@@ -22,7 +22,8 @@ export type ReadThrough =
   | "CARGO_MANIFEST_DIR"
   | "OUT_DIR"
   | "path attribute"
-  | "macro alias";
+  | "macro alias"
+  | "environment";
 
 export interface BoundaryViolation {
   readonly path: string;
@@ -71,6 +72,11 @@ const MACRO_CALL = /\b([A-Za-z_][A-Za-z0-9_]*)\s*!\s*([([{])/gu;
 const STD_PREFIX = /^(?:::\s*)?(?:std|core)\s*::\s*/u;
 const INCLUDE_ALIAS = /\binclude(?:_str|_bytes)?\s+as\s+[A-Za-z_][A-Za-z0-9_]*/gu;
 const CLIMB = /\.\s*(parent|ancestors)\s*\(/gu;
+const USE_STATEMENT = /\buse\s[^;]*;/gu;
+const ENVIRONMENT_PATH = /\benv\s*::\s*(?:var|var_os|vars|vars_os)\b/gu;
+const ENVIRONMENT_CALL = /(?<![\w:.])(?:var|var_os|vars|vars_os)\s*\(/gu;
+const ENVIRONMENT_ALIAS = /\b(?:var|var_os|vars|vars_os)\s+as\s+[A-Za-z_][A-Za-z0-9_]*/gu;
+const ENVIRONMENT_MACROS = new Set(["env", "option_env"]);
 const RERUN = /^cargo::?rerun-if-changed=/u;
 const INCLUDES = new Set(["include", "include_str", "include_bytes"]);
 const OPENERS = new Set(["(", "[", "{"]);
@@ -463,6 +469,43 @@ function analyze(file: RustFile, cratesRoot: string): Analysis {
   }
 
   if (file.role === "build-script" || usesOutDir) {
+    const statements = [...code.matchAll(USE_STATEMENT)].map(
+      (match) => [match.index, match.index + match[0].length] as const,
+    );
+    const inUse = (offset: number): boolean =>
+      statements.some(([start, end]) => offset >= start && offset < end);
+    const lookup = (offset: number, open: number | undefined, end: number): void => {
+      const argument =
+        open === undefined ? undefined : values.arguments(open + 1, matchingClose(code, open))[0];
+      const name = argument === undefined ? undefined : values.value(argument[0], argument[1]);
+      if (name?.kind === "text" && (name.text === OUT_DIR || name.text === MANIFEST_DIR)) return;
+      const shown =
+        name?.kind === "text"
+          ? `a lookup of ${name.text}`
+          : `a lookup it can't follow: ${preview(file.source, offset, open === undefined ? end : matchingClose(code, open) + 1)}`;
+      report(offset, "environment", shown);
+    };
+    for (const match of code.matchAll(ENVIRONMENT_PATH)) {
+      if (!scanned(match.index) || inUse(match.index)) continue;
+      const end = match.index + match[0].length;
+      const next = skipSpace(code, end);
+      lookup(match.index, code[next] === "(" ? next : undefined, end);
+    }
+    for (const match of code.matchAll(ENVIRONMENT_CALL)) {
+      if (!scanned(match.index) || inUse(match.index)) continue;
+      const open = match.index + match[0].length - 1;
+      lookup(match.index, open, open);
+    }
+    for (const call of calls) {
+      if (!ENVIRONMENT_MACROS.has(call.name) || !scanned(call.start)) continue;
+      const first = literals.find((l) => l.start > call.open && l.end <= call.close);
+      if (first && consumed.has(first)) continue;
+      lookup(call.start, call.open, call.close + 1);
+    }
+    for (const match of code.matchAll(ENVIRONMENT_ALIAS)) {
+      if (scanned(match.index))
+        report(match.index, "environment", `a renamed environment lookup: ${match[0]}`);
+    }
     for (const match of code.matchAll(CLIMB)) {
       if (!scanned(match.index)) continue;
       report(

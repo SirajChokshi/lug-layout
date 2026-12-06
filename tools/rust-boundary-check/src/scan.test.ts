@@ -90,6 +90,61 @@ describe("boundaryViolations", () => {
     expect(reads("build-script", source, BUILD)).toEqual(expected);
   });
 
+  it.each([
+    [
+      "a variable read at run time",
+      'fn main() {\n    let _ = std::fs::read(std::env::var("SOMEWHERE").unwrap_or_default());\n}\n',
+      ["2 environment a lookup of SOMEWHERE"],
+    ],
+    [
+      "a variable read at compile time",
+      'const ROOT: &str = env!("SOMEWHERE");\nconst MAYBE: Option<&str> = option_env!("ELSEWHERE");\n',
+      ["1 environment a lookup of SOMEWHERE", "2 environment a lookup of ELSEWHERE"],
+    ],
+    [
+      "an imported lookup",
+      'use std::env::var;\nfn main() {\n    let _ = std::fs::read(var("SOMEWHERE").unwrap());\n}\n',
+      ["3 environment a lookup of SOMEWHERE"],
+    ],
+    [
+      "a lookup passed as a function",
+      'fn main() {\n    let roots: Vec<_> = ["SOMEWHERE"].iter().map(std::env::var).collect();\n}\n',
+      ["2 environment a lookup it can't follow: env::var"],
+    ],
+    [
+      "every variable",
+      "fn main() {\n    let all: Vec<_> = std::env::vars_os().collect();\n}\n",
+      ["2 environment a lookup it can't follow: env::vars_os()"],
+    ],
+    [
+      "a variable named at run time",
+      'fn main() {\n    let name = "SOMEWHERE";\n    let _ = std::env::var(name);\n}\n',
+      ["3 environment a lookup it can't follow: env::var(name)"],
+    ],
+    [
+      "a renamed lookup",
+      'use std::env::var as getenv;\nfn main() {\n    let _ = getenv("SOMEWHERE");\n}\n',
+      ["1 environment a renamed environment lookup: var as getenv"],
+    ],
+  ])("refuses a build script that reads a path from %s", (_, source, expected) => {
+    expect(reads("build-script", source, BUILD)).toEqual(expected);
+  });
+
+  it("lets a build script read OUT_DIR, and run-time code read its own settings", () => {
+    const build =
+      'fn main() {\n    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("codes.rs");\n    std::fs::write(out, "").unwrap();\n}\n';
+    expect(reads("build-script", build, BUILD)).toEqual([]);
+    const runtime =
+      'pub fn threads() -> Option<String> {\n    std::env::var("BRR_THREADS").ok()\n}\n';
+    expect(reads("source", runtime)).toEqual([]);
+  });
+
+  it("refuses a build helper that reads another variable beside OUT_DIR", () => {
+    const helper =
+      'pub fn generate(file: &str) {\n    let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join(file);\n    let root = PathBuf::from(env::var("SOMEWHERE").unwrap());\n    let _ = (out, root);\n}\n';
+    expect(reads("source", helper)).toEqual(["3 environment a lookup of SOMEWHERE"]);
+  });
+
   it("lets a build script read its own crate and its sibling crates", () => {
     const source = [
       'const OWN: &str = "codes.json";',
