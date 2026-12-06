@@ -1,8 +1,10 @@
 import { injectable } from "inversify";
 import {
   BoxGeometry,
+  BufferAttribute,
   BufferGeometry as LineGeometry,
   Color,
+  DoubleSide,
   DataTexture,
   Float32BufferAttribute,
   FloatType,
@@ -141,6 +143,7 @@ import {
   GHOST_HIT_RENDER_ORDER,
   GHOST_OUTLINE_RENDER_ORDER,
   ISSUE_RENDER_ORDER,
+  NOTE_FILL_RENDER_ORDER,
   PLAN_TABLE_TOP_RENDER_ORDER,
   ROOM_FLOOR_RENDER_ORDER,
   SELECTION_RENDER_ORDER,
@@ -310,6 +313,12 @@ const CREW_AISLE_COLOR = 0x27ae60;
 const AISLE_OPACITY = 0.4;
 const AISLE_THICKNESS_LDU = 2;
 const ISSUE_COLOR = 0xe0115f;
+const WITHIN_REACH_COLOR = 0x56b4e9;
+const WITHIN_REACH_OPACITY = 0.2;
+const BEYOND_REACH_COLOR = 0xff5a00;
+const BEYOND_REACH_OPACITY = 0.7;
+const RECT_CORNERS = 4;
+const RECT_TRIANGLE_CORNERS = 6;
 const FLOOR_THICKNESS_LDU = 10;
 const GRID_LIFT_LDU = 0.5;
 const NDC_DEPTH_LIMIT = 1;
@@ -351,6 +360,45 @@ function boxMesh(
     (box.minY + box.maxY) / 2,
     (box.minZ + box.maxZ) / 2 - anchorZ,
   );
+  return mesh;
+}
+
+function flatRects(
+  rects: Float64Array,
+  y: number,
+  anchorX: number,
+  anchorZ: number,
+  color: number,
+  opacity: number,
+): Mesh {
+  const count = Math.floor(rects.length / RECT_CORNERS);
+  const positions = new Float32Array(count * RECT_CORNERS * 3);
+  const indices = new Uint32Array(count * RECT_TRIANGLE_CORNERS);
+  for (let r = 0; r < count; r++) {
+    const minX = (rects[r * RECT_CORNERS] ?? 0) - anchorX;
+    const minZ = (rects[r * RECT_CORNERS + 1] ?? 0) - anchorZ;
+    const maxX = (rects[r * RECT_CORNERS + 2] ?? 0) - anchorX;
+    const maxZ = (rects[r * RECT_CORNERS + 3] ?? 0) - anchorZ;
+    positions.set([minX, y, minZ, maxX, y, minZ, maxX, y, maxZ, minX, y, maxZ], r * 12);
+    const base = r * RECT_CORNERS;
+    indices.set([base, base + 2, base + 1, base, base + 3, base + 2], r * RECT_TRIANGLE_CORNERS);
+  }
+  const geometry = new LineGeometry();
+  geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
+  geometry.setIndex(new BufferAttribute(indices, 1));
+  const mesh = new Mesh(
+    geometry,
+    new MeshBasicNodeMaterial({
+      color,
+      transparent: true,
+      opacity,
+      depthTest: false,
+      depthWrite: false,
+      side: DoubleSide,
+    }),
+  );
+  mesh.renderOrder = NOTE_FILL_RENDER_ORDER;
+  mesh.frustumCulled = false;
   return mesh;
 }
 
@@ -1041,6 +1089,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   );
   private trackEnds: ReadonlyArray<TrackEndMarker> = [];
   private planObjects: Anchored[] = [];
+  private reachBands: Mesh[] = [];
   private issueObjects: Anchored[] = [];
   private readonly issueEdges = new EdgesGeometry(new BoxGeometry(1, 1, 1));
   private readonly issueMaterial = new LineBasicNodeMaterial({
@@ -2169,6 +2218,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.changed = true;
     this.planOverlayGroup.clear();
     for (const anchored of this.planObjects) disposeTree(anchored.object);
+    this.reachBands = [];
     this.planObjects = overlays.map((overlay) => this.planGroup(overlay));
     for (const anchored of this.planObjects) {
       this.positionAnchored(anchored);
@@ -2254,6 +2304,17 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     for (const aisle of overlay.aisles) {
       const patch = { ...aisle, maxY: aisle.minY + AISLE_THICKNESS_LDU };
       group.add(boxMesh(patch, x, z, aisle.crew ? crewMaterial : publicMaterial));
+    }
+    const { reach } = overlay;
+    if (reach) {
+      const y = reach.y + GRID_LIFT_LDU;
+      for (const band of [
+        flatRects(reach.within, y, x, z, WITHIN_REACH_COLOR, WITHIN_REACH_OPACITY),
+        flatRects(reach.beyond, y, x, z, BEYOND_REACH_COLOR, BEYOND_REACH_OPACITY),
+      ]) {
+        this.reachBands.push(band);
+        group.add(band);
+      }
     }
     for (const child of group.children) child.updateMatrix();
     return { object: group, x, z };
@@ -3093,6 +3154,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.farModelHolders.show(!flat);
     this.edgeMarkers.group.visible = !flat;
     this.plan.root.visible = flat;
+    for (const band of this.reachBands) band.visible = flat;
     if (flat) {
       this.measurePlanScale();
       this.plan.prepare(this.planScale);
