@@ -1,42 +1,74 @@
+import type { LduRect, TableTop } from "@brr/domain";
 import { lduFromMm } from "@brr/math";
-import { cmText } from "../edit/size-labels.ts";
+import { cmText, studsText } from "../edit/size-labels.ts";
 import type { PlanSheet, SheetPlacement } from "../plan/plan-sheet.ts";
-import type { DrawItem, Paint, Point } from "./draw-list.ts";
+import type { DrawItem, Paint, Point, TextStyle } from "./draw-list.ts";
 import { drawableRings } from "./plan-drawing.ts";
+import { homeTable, placementsBox, tableLabel } from "./sheet-areas.ts";
+import { longestNamePiece, wrappedName } from "./sheet-names.ts";
 import { plural, text, type Block } from "./sheet-blocks.ts";
-import { PAINTS, SMALL_MM, TEXT_MM, textStyle } from "./sheet-paints.ts";
+import { PAINTS, SMALL_MM, TEXT_MM } from "./sheet-paints.ts";
+import { SheetType } from "./sheet-type.ts";
 import type { ISheetTypeface } from "./sheet-typeface.ts";
 import type { TableHeights } from "./table-heights.ts";
 
 export interface KeyTable {
   readonly widthMm: number;
+  readonly rowHeightMm: number;
   readonly rowCount: number;
   breaksBefore(row: number): boolean;
   column(from: number, to: number, continuing: boolean): Block;
 }
 
 export const KEY_ROW_MM = 5;
-const KEY_PARTS_MM = 30;
-const KEY_LABEL_MM = 36;
 const RULE_LIFT_MM = 3.5;
-const NOTE_INDENT = "  ";
+const BASELINE_LIFT_MM = 1;
 const COLUMN_GAP_CHARACTERS = 2;
+const NARROWEST_NAME_CHARACTERS = 16;
 const SWATCH_WIDTH_MM = 6;
 const SWATCH_HEIGHT_MM = 3;
-const TEXT_BOLD = textStyle(TEXT_MM, { bold: true });
-const SMALL = textStyle(SMALL_MM);
-const SMALL_BOLD = textStyle(SMALL_MM, { bold: true });
-const SMALL_END = textStyle(SMALL_MM, { anchor: "end" });
-const SMALL_BOLD_END = textStyle(SMALL_MM, { anchor: "end", bold: true });
-const PLACEMENT_TITLE = "Key: numbers on the plan";
+const PLACEMENT_TITLE = "Key: numbers on the plan, by table";
 const TABLE_TITLE = "Tables: numbers on the plan";
+const OFF_TABLES = "Not on a table";
+const OFF_TABLES_FROM_WALLS = "Not on a table (from the room walls)";
+const CONTINUED = " (continued)";
+const NOT_DRAWN = "not drawn";
+const HEADERS = {
+  number: "No.",
+  parts: "Parts",
+  placement: "Placement",
+  where: "From left, back edge",
+} as const;
+
+class KeyType {
+  readonly rowMm: number;
+  readonly textBold: TextStyle;
+  readonly small: TextStyle;
+  readonly smallBold: TextStyle;
+  readonly smallEnd: TextStyle;
+  readonly smallBoldEnd: TextStyle;
+
+  constructor(readonly type: SheetType) {
+    this.rowMm = type.mm(KEY_ROW_MM);
+    this.textBold = type.style(TEXT_MM, { bold: true });
+    this.small = type.style(SMALL_MM);
+    this.smallBold = type.style(SMALL_MM, { bold: true });
+    this.smallEnd = type.style(SMALL_MM, { anchor: "end" });
+    this.smallBoldEnd = type.style(SMALL_MM, { anchor: "end", bold: true });
+  }
+
+  baseline(row: number): number {
+    return (row + 1) * this.rowMm - this.type.mm(BASELINE_LIFT_MM);
+  }
+
+  ruleAt(y: number, widthMm: number, paint: Paint = PAINTS.rule): DrawItem {
+    const lifted = y - this.type.mm(RULE_LIFT_MM);
+    return rule([0, lifted], [widthMm, lifted], paint);
+  }
+}
 
 function rule(from: Point, to: Point, paint: Paint = PAINTS.rule): DrawItem {
   return { kind: "line", role: "rule", paint, from, to };
-}
-
-function baseline(row: number): number {
-  return (row + 1) * KEY_ROW_MM - 1;
 }
 
 interface KeyEntry {
@@ -55,7 +87,7 @@ function keyEntries(placements: ReadonlyArray<SheetPlacement>): ReadonlyArray<Ke
 }
 
 function placementLine(placement: SheetPlacement): string {
-  const notes = [placement.label];
+  const notes = [placement.name];
   if (placement.flagged) notes.push("plan issue");
   if (!drawableRings(placement.rings)) notes.push("not drawn: no finite footprint");
   return notes.join(" · ");
@@ -95,47 +127,105 @@ function entryParts({ placements }: KeyEntry): number {
   return placements.reduce((sum, placement) => sum + placement.parts, 0);
 }
 
-const NOT_CHECKED_TITLE = "Not checked yet:";
+interface PlacedEntry {
+  readonly entry: KeyEntry;
+  readonly line: string;
+  readonly where: string;
+}
+
+interface EntryGroup {
+  readonly title: string | null;
+  readonly entries: ReadonlyArray<PlacedEntry>;
+}
+
+function finiteRect(rect: LduRect): boolean {
+  return [rect.minX, rect.minZ, rect.maxX, rect.maxZ].every(Number.isFinite);
+}
+
+function measured(box: LduRect | null, from: LduRect | null): string {
+  if (box === null || from === null || !finiteRect(from)) return NOT_DRAWN;
+  const left = box.minX - from.minX;
+  const back = box.minZ - from.minZ;
+  return `${studsText(left)}, ${studsText(back)} studs · ${cmText(left)}, ${cmText(back)} cm`;
+}
+
+function entryGroups(
+  sheet: PlanSheet,
+  entries: ReadonlyArray<KeyEntry>,
+  positions: boolean,
+): EntryGroup[] {
+  const byTable = new Map<TableTop | null, PlacedEntry[]>();
+  for (const entry of entries) {
+    const box = placementsBox(entry.placements);
+    const table = box === null ? null : homeTable(box, sheet.tables);
+    const from = table === null ? (finiteRect(sheet.room) ? sheet.room : null) : table.surface;
+    const placed: PlacedEntry = { entry, line: entryLine(entry), where: measured(box, from) };
+    const listed = byTable.get(table);
+    if (listed) listed.push(placed);
+    else byTable.set(table, [placed]);
+  }
+  const groups: EntryGroup[] = [];
+  for (const table of sheet.tables) {
+    const listed = byTable.get(table);
+    if (listed) groups.push({ title: tableLabel(table), entries: listed });
+  }
+  const off = byTable.get(null);
+  if (off) {
+    const fromWalls = positions && finiteRect(sheet.room);
+    const title = sheet.tables.length === 0 ? null : fromWalls ? OFF_TABLES_FROM_WALLS : OFF_TABLES;
+    groups.push({ title, entries: off });
+  }
+  return groups;
+}
 
 type PlacementRow =
-  | { readonly kind: "title" }
+  | { readonly kind: "title"; readonly text: string }
   | { readonly kind: "header" }
-  | { readonly kind: "placement"; readonly entry: KeyEntry; readonly label: string }
-  | { readonly kind: "continuation"; readonly text: string }
-  | { readonly kind: "total" }
-  | { readonly kind: "gap" }
-  | { readonly kind: "notes-title" }
-  | { readonly kind: "note"; readonly text: string }
-  | { readonly kind: "note-wrap"; readonly text: string };
+  | { readonly kind: "group"; readonly title: string; readonly continued: boolean }
+  | {
+      readonly kind: "placement";
+      readonly placed: PlacedEntry;
+      readonly label: string;
+      readonly group: string | null;
+    }
+  | { readonly kind: "continuation"; readonly text: string; readonly group: string | null }
+  | { readonly kind: "total" };
 
-const KEPT_WITH_NEXT: ReadonlySet<PlacementRow["kind"]> = new Set([
-  "title",
-  "header",
-  "notes-title",
-]);
-const KEPT_WITH_PREVIOUS: ReadonlySet<PlacementRow["kind"]> = new Set([
-  "continuation",
-  "gap",
-  "note-wrap",
-]);
+const KEPT_WITH_NEXT: ReadonlySet<PlacementRow["kind"]> = new Set(["title", "header", "group"]);
+const KEPT_WITH_PREVIOUS: ReadonlySet<PlacementRow["kind"]> = new Set(["continuation"]);
+
+interface KeyColumns {
+  readonly partsRight: number;
+  readonly label: number;
+  readonly where: number;
+  readonly width: number;
+}
 
 export class PlacementKey implements KeyTable {
   readonly widthMm: number;
-  private readonly entries: ReadonlyArray<KeyEntry>;
+  readonly rowHeightMm: number;
+  private readonly keyType: KeyType;
+  private readonly columns: KeyColumns;
   private readonly rows: ReadonlyArray<PlacementRow>;
+  private readonly placementCount: number;
+  private readonly partTotal: number;
 
   constructor(
     private readonly typeface: ISheetTypeface,
-    private readonly sheet: PlanSheet,
+    sheet: PlanSheet,
     maxWidthMm: number,
+    type: SheetType = SheetType.ACTUAL,
+    private readonly positions = false,
   ) {
-    this.entries = keyEntries(sheet.placements);
-    let width = typeface.widthMm(PLACEMENT_TITLE, TEXT_MM);
-    for (const entry of this.entries) {
-      width = Math.max(width, KEY_LABEL_MM + typeface.widthMm(entryLine(entry), SMALL_MM));
-    }
-    this.widthMm = Math.min(width, maxWidthMm);
-    this.rows = this.rowsAt(this.widthMm);
+    this.keyType = new KeyType(type);
+    this.rowHeightMm = this.keyType.rowMm;
+    const entries = keyEntries(sheet.placements);
+    const groups = entryGroups(sheet, entries, positions);
+    this.placementCount = sheet.placements.length;
+    this.partTotal = sheet.placements.reduce((sum, placement) => sum + placement.parts, 0);
+    this.columns = this.columnsFor(groups, maxWidthMm);
+    this.widthMm = this.columns.width;
+    this.rows = this.rowsFor(groups);
   }
 
   get rowCount(): number {
@@ -154,92 +244,170 @@ export class PlacementKey implements KeyTable {
 
   column(from: number, to: number, continuing: boolean): Block {
     const shown = this.rows.slice(from, to);
+    const [first] = shown;
+    const midGroup =
+      first !== undefined && (first.kind === "placement" || first.kind === "continuation")
+        ? first.group
+        : null;
     const placementsContinue = shown.some(
       (row) => row.kind === "placement" || row.kind === "continuation",
     );
     const rows: PlacementRow[] = [
       ...(continuing && placementsContinue ? [{ kind: "header" } satisfies PlacementRow] : []),
+      ...(continuing && midGroup !== null
+        ? [{ kind: "group", title: midGroup, continued: true } satisfies PlacementRow]
+        : []),
       ...shown,
     ];
+    const { keyType } = this;
     return {
       width: this.widthMm,
-      height: rows.length * KEY_ROW_MM,
-      items: rows.flatMap((row, i) => this.row(row, baseline(i))),
+      height: rows.length * keyType.rowMm,
+      items: rows.flatMap((row, i) => this.row(row, keyType.baseline(i))),
     };
   }
 
-  private rowsAt(widthMm: number): ReadonlyArray<PlacementRow> {
-    const rows: PlacementRow[] = [{ kind: "title" }, { kind: "header" }];
-    for (const entry of this.entries) {
-      const [label = "", ...more] = this.typeface.wrapped(
-        entryLine(entry),
-        SMALL_MM,
-        widthMm - KEY_LABEL_MM,
-      );
-      rows.push(
-        { kind: "placement", entry, label },
-        ...more.map((line): PlacementRow => ({ kind: "continuation", text: line })),
-      );
+  private widthOf(content: string, sizeMm: number): number {
+    return this.typeface.widthMm(content, sizeMm);
+  }
+
+  private columnsFor(groups: ReadonlyArray<EntryGroup>, maxWidthMm: number): KeyColumns {
+    const { type } = this.keyType;
+    const size = type.smallMm;
+    const gap = this.widthOf("x".repeat(COLUMN_GAP_CHARACTERS), size);
+    const placed = groups.flatMap((group) => group.entries);
+    const widest = (values: ReadonlyArray<string>): number =>
+      Math.max(...values.map((value) => this.widthOf(value, size)));
+    const numberWidth = widest([
+      HEADERS.number,
+      ...placed.map(({ entry }) => String(entry.number)),
+    ]);
+    const partsWidth = this.positions
+      ? 0
+      : widest([
+          HEADERS.parts,
+          this.partTotal.toLocaleString("en-US"),
+          ...placed.map(({ entry }) => entryParts(entry).toLocaleString("en-US")),
+        ]);
+    const whereWidth = this.positions
+      ? gap + widest([HEADERS.where, ...placed.map(({ where }) => where)])
+      : 0;
+    const partsRight = this.positions ? numberWidth : numberWidth + gap + partsWidth;
+    const label = partsRight + gap;
+    const fixed = label + whereWidth;
+    const natural = Math.max(
+      this.widthOf(HEADERS.placement, size),
+      ...placed.map(({ line }) => this.widthOf(line, size)),
+      ...groups.map((group) =>
+        group.title === null ? 0 : this.widthOf(`${group.title}${CONTINUED}`, size) - label,
+      ),
+    );
+    const longest = Math.max(
+      NARROWEST_NAME_CHARACTERS,
+      ...placed.map(({ line }) => longestNamePiece(line)),
+    );
+    const narrowest = this.widthOf("x".repeat(longest), size);
+    const titleWidth = this.widthOf(PLACEMENT_TITLE, type.textMm);
+    const width = Math.max(
+      Math.min(fixed + natural, Math.max(maxWidthMm, fixed + narrowest)),
+      Math.min(titleWidth, maxWidthMm),
+    );
+    const labelWidth = Math.max(width - fixed, narrowest);
+    return { partsRight, label, where: label + labelWidth + gap, width };
+  }
+
+  private rowsFor(groups: ReadonlyArray<EntryGroup>): ReadonlyArray<PlacementRow> {
+    const size = this.keyType.type.smallMm;
+    const labelWidth = this.columns.where - this.columns.label;
+    const rows: PlacementRow[] = [
+      ...this.typeface
+        .wrapped(PLACEMENT_TITLE, this.keyType.type.textMm, this.columns.width)
+        .map((line): PlacementRow => ({ kind: "title", text: line })),
+      { kind: "header" },
+    ];
+    for (const group of groups) {
+      if (group.title !== null) rows.push({ kind: "group", title: group.title, continued: false });
+      for (const placed of group.entries) {
+        const [label = "", ...more] = wrappedName(
+          this.typeface,
+          placed.line,
+          size,
+          labelWidth,
+        ).lines;
+        rows.push(
+          { kind: "placement", placed, label, group: group.title },
+          ...more.map((line): PlacementRow => ({
+            kind: "continuation",
+            text: line,
+            group: group.title,
+          })),
+        );
+      }
     }
     rows.push({ kind: "total" });
-    const { notChecked } = this.sheet.verdict;
-    if (notChecked.length > 0) rows.push({ kind: "gap" }, { kind: "notes-title" });
-    const indentMm = this.typeface.widthMm(NOTE_INDENT, SMALL_MM);
-    for (const check of notChecked) {
-      const [first = "", ...more] = this.typeface.wrapped(
-        `· ${check}`,
-        SMALL_MM,
-        widthMm - indentMm,
-      );
-      rows.push(
-        { kind: "note", text: first },
-        ...more.map((line): PlacementRow => ({ kind: "note-wrap", text: `${NOTE_INDENT}${line}` })),
-      );
-    }
     return rows;
   }
 
   private row(row: PlacementRow, y: number): DrawItem[] {
+    const { keyType, columns } = this;
     switch (row.kind) {
       case "title":
-        return [text([0, y], PLACEMENT_TITLE, TEXT_BOLD)];
+        return [text([0, y], row.text, keyType.textBold)];
       case "header":
         return [
-          text([0, y], "No.", SMALL_BOLD),
-          text([KEY_PARTS_MM, y], "Parts", SMALL_BOLD_END),
-          text([KEY_LABEL_MM, y], "Placement", SMALL_BOLD),
+          text([0, y], HEADERS.number, keyType.smallBold),
+          ...(this.positions
+            ? []
+            : [text([columns.partsRight, y], HEADERS.parts, keyType.smallBoldEnd)]),
+          text([columns.label, y], HEADERS.placement, keyType.smallBold),
+          ...(this.positions ? [text([columns.where, y], HEADERS.where, keyType.smallBold)] : []),
         ];
-      case "placement":
+      case "group":
         return [
-          text([0, y], String(row.entry.number), SMALL_BOLD),
-          text([KEY_PARTS_MM, y], entryParts(row.entry).toLocaleString("en-US"), SMALL_END),
-          text([KEY_LABEL_MM, y], row.label, SMALL),
+          text(
+            [0, y],
+            row.continued ? `${row.title}${CONTINUED}` : row.title,
+            keyType.smallBold,
+            "key-group",
+          ),
         ];
+      case "placement": {
+        const { entry, where } = row.placed;
+        return [
+          text([0, y], String(entry.number), keyType.smallBold),
+          ...(this.positions
+            ? []
+            : [
+                text(
+                  [columns.partsRight, y],
+                  entryParts(entry).toLocaleString("en-US"),
+                  keyType.smallEnd,
+                ),
+              ]),
+          text([columns.label, y], row.label, keyType.small),
+          ...(this.positions ? [text([columns.where, y], where, keyType.small)] : []),
+        ];
+      }
       case "continuation":
-        return [text([KEY_LABEL_MM, y], row.text, SMALL)];
+        return [text([columns.label, y], row.text, keyType.small)];
       case "total":
         return [
-          rule([0, y - RULE_LIFT_MM], [this.widthMm, y - RULE_LIFT_MM]),
+          keyType.ruleAt(y, this.widthMm),
+          ...(this.positions
+            ? []
+            : [
+                text(
+                  [columns.partsRight, y],
+                  this.partTotal.toLocaleString("en-US"),
+                  keyType.smallBoldEnd,
+                ),
+              ]),
           text(
-            [KEY_PARTS_MM, y],
-            this.sheet.placements
-              .reduce((sum, placement) => sum + placement.parts, 0)
-              .toLocaleString("en-US"),
-            SMALL_BOLD_END,
-          ),
-          text(
-            [KEY_LABEL_MM, y],
-            `Total: ${plural(this.sheet.placements.length, "placement", "placements")}`,
-            SMALL_BOLD,
+            [columns.label, y],
+            `Total: ${plural(this.placementCount, "placement", "placements")}`,
+            keyType.smallBold,
           ),
         ];
-      case "gap":
-        return [];
-      case "notes-title":
-        return [text([0, y], NOT_CHECKED_TITLE, SMALL)];
-      case "note":
-      case "note-wrap":
-        return [text([0, y], row.text, SMALL)];
       default: {
         const unhandled: never = row;
         throw new Error(`unhandled key row ${String(unhandled)}`);
@@ -260,6 +428,8 @@ type ScheduleRow =
 
 export class TableSchedule implements KeyTable {
   readonly widthMm: number;
+  readonly rowHeightMm: number;
+  private readonly keyType: KeyType;
   private readonly title: string;
   private readonly columns: ReadonlyArray<ScheduleColumn>;
   private readonly lefts: ReadonlyArray<number>;
@@ -270,7 +440,10 @@ export class TableSchedule implements KeyTable {
     private readonly sheet: PlanSheet,
     private readonly heights: TableHeights,
     maxWidthMm: number,
+    type: SheetType = SheetType.ACTUAL,
   ) {
+    this.keyType = new KeyType(type);
+    this.rowHeightMm = this.keyType.rowMm;
     const { tables, room } = sheet;
     this.columns = [
       { header: "No.", values: tables.map((_, i) => String(i + 1)) },
@@ -294,6 +467,7 @@ export class TableSchedule implements KeyTable {
       },
       { header: "Table", values: tables.map((t) => t.name) },
     ];
+    const size = type.smallMm;
     const lefts: number[] = [];
     let at = 0;
     this.columns.forEach((column, i) => {
@@ -302,12 +476,12 @@ export class TableSchedule implements KeyTable {
         [...column.header].length,
         ...column.values.map((value) => [...value].length),
       );
-      at += typeface.widthMm("x".repeat(characters + COLUMN_GAP_CHARACTERS), SMALL_MM);
-      if (i === 0) at += SWATCH_WIDTH_MM + typeface.widthMm(" ", SMALL_MM);
+      at += typeface.widthMm("x".repeat(characters + COLUMN_GAP_CHARACTERS), size);
+      if (i === 0) at += type.mm(SWATCH_WIDTH_MM) + typeface.widthMm(" ", size);
     });
     this.lefts = lefts;
     this.title = `${TABLE_TITLE} · ${plural(tables.length, "table", "tables")} at ${plural(heights.heightsMm.length, "height", "heights")}`;
-    this.widthMm = Math.min(Math.max(at, typeface.widthMm(this.title, TEXT_MM)), maxWidthMm);
+    this.widthMm = Math.min(Math.max(at, typeface.widthMm(this.title, type.textMm)), maxWidthMm);
     this.rows = [
       { kind: "title" },
       { kind: "header" },
@@ -328,31 +502,45 @@ export class TableSchedule implements KeyTable {
       ...(continuing ? [{ kind: "header" } satisfies ScheduleRow] : []),
       ...this.rows.slice(from, to),
     ];
+    const { keyType } = this;
     return {
       width: this.widthMm,
-      height: rows.length * KEY_ROW_MM,
-      items: rows.flatMap((row, i) => this.row(row, baseline(i))),
+      height: rows.length * keyType.rowMm,
+      items: rows.flatMap((row, i) => this.row(row, keyType.baseline(i))),
     };
   }
 
   private cell(column: number, y: number, content: string, bold: boolean): DrawItem {
+    const { keyType } = this;
     const left = this.lefts[column] ?? 0;
     const last = column === this.columns.length - 1;
-    const shown = last ? this.typeface.fitted(content, SMALL_MM, this.widthMm - left) : content;
-    return text([left, y], shown, bold ? SMALL_BOLD : SMALL);
+    const shown = last
+      ? this.typeface.fitted(content, keyType.type.smallMm, this.widthMm - left)
+      : content;
+    return text([left, y], shown, bold ? keyType.smallBold : keyType.small);
   }
 
   private row(row: ScheduleRow, y: number): DrawItem[] {
+    const { keyType } = this;
     switch (row.kind) {
       case "title":
-        return [text([0, y], this.typeface.fitted(this.title, TEXT_MM, this.widthMm), TEXT_BOLD)];
+        return [
+          text(
+            [0, y],
+            this.typeface.fitted(this.title, keyType.type.textMm, this.widthMm),
+            keyType.textBold,
+          ),
+        ];
       case "header":
         return this.columns.map((column, i) => this.cell(i, y, column.header, true));
       case "table": {
         const table = this.sheet.tables[row.index];
         if (!table) return [];
+        const { type } = keyType;
+        const swatchWidth = type.mm(SWATCH_WIDTH_MM);
+        const swatchHeight = type.mm(SWATCH_HEIGHT_MM);
         const swatchLeft =
-          (this.lefts[1] ?? 0) - SWATCH_WIDTH_MM - this.typeface.widthMm(" ", SMALL_MM);
+          (this.lefts[1] ?? 0) - swatchWidth - this.typeface.widthMm(" ", type.smallMm);
         return [
           ...this.columns.map((column, i) =>
             this.cell(i, y, column.values[row.index] ?? "", i === 0),
@@ -363,9 +551,9 @@ export class TableSchedule implements KeyTable {
             paint: this.heights.paintOf(table.heightMm),
             box: {
               x: swatchLeft,
-              y: y - SWATCH_HEIGHT_MM + 0.5,
-              width: SWATCH_WIDTH_MM,
-              height: SWATCH_HEIGHT_MM,
+              y: y - swatchHeight + type.mm(0.5),
+              width: swatchWidth,
+              height: swatchHeight,
             },
           },
         ];

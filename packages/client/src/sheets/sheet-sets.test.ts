@@ -1,9 +1,11 @@
 import { Container } from "inversify";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { tableIdOf } from "../plan/plan-document.ts";
 import { PLAN_SERVICE, SHEET_SETS } from "../tokens.ts";
 import type { PlanChange } from "@brr/domain";
 import { DEFAULT_OVERLAP_MM } from "./sheet-document.ts";
+import type { StoredSheetSets } from "./sheet-sets.ts";
 
 function container(): Container {
   const services = new Container();
@@ -31,13 +33,14 @@ const A3_AUTO = {
   pixelsPerStud: "auto",
 };
 
-it("starts every plan with a main plan and a table plan, both fitted to one A3 page, as named layer sets", () => {
+it("starts every plan with a main plan of its tables on one A3 page, a setup sheet per table on A4, and a table plan of the room on A3, as named layer sets", () => {
   const sets = sheetSets();
   expect(sets.sets("plan-1")).toEqual([
     {
       id: expect.any(String),
       name: "Main plan",
       content: "placements",
+      area: { kind: "tables" },
       layers: [
         "room",
         "aisles",
@@ -57,8 +60,31 @@ it("starts every plan with a main plan and a table plan, both fitted to one A3 p
     },
     {
       id: expect.any(String),
+      name: "Table setup sheets",
+      content: "placements",
+      area: { kind: "each-table" },
+      layers: [
+        "room",
+        "aisles",
+        "tables",
+        "obstacles",
+        "roadway",
+        "models",
+        "track",
+        "ramps",
+        "notes",
+        "dimensions",
+        "numbers",
+      ],
+      layout: { kind: "fit", paper: "a4", orientation: "auto" },
+      choices: { ...A3_AUTO, paper: "a4" },
+      format: "pdf",
+    },
+    {
+      id: expect.any(String),
       name: "Table plan",
       content: "tables",
+      area: { kind: "room" },
       layers: ["room", "aisles", "tables", "obstacles", "dimensions", "table-numbers"],
       layout: { kind: "fit", paper: "a3", orientation: "auto" },
       choices: A3_AUTO,
@@ -78,8 +104,9 @@ it("adds, renames, re-layers and removes a plan's sheets without touching anothe
     layers: ["numbers", "track", "room", "track"],
     layout: { kind: "fit", paper: "letter", orientation: "landscape" },
   });
-  const [main, tables] = sets.sets("plan-1");
-  if (!main || !tables) throw new Error("the defaults are there");
+  const [main, perTable, tables] = sets.sets("plan-1");
+  if (!main || !perTable || !tables) throw new Error("the defaults are there");
+  sets.remove("plan-1", perTable.id);
   sets.remove("plan-1", tables.id);
   unsubscribe();
   sets.update("plan-1", main.id, { format: "svg" });
@@ -97,12 +124,58 @@ it("adds, renames, re-layers and removes a plan's sheets without touching anothe
       format: "pdf",
     },
   ]);
-  expect(yard.name).toBe("Sheet 3");
+  expect(yard.name).toBe("Sheet 4");
   expect(sets.sets("plan-2")).toEqual(other);
-  expect({ told, version: sets.version() }).toEqual({ told: 3, version: 4 });
+  expect({ told, version: sets.version() }).toEqual({ told: 4, version: 5 });
   expect(() => sets.update("plan-1", "no-such-sheet", { name: "x" })).toThrow(
     "no sheet set no-such-sheet",
   );
+});
+
+it("brings a world's stored sheet sets back with the area each one prints, and gives a set stored before sheets had areas the area its kind of sheet starts with", async () => {
+  const saved: StoredSheetSets[] = [];
+  const first = sheetSets();
+  first.showWorld({
+    load: () => Promise.resolve(null),
+    save: (record) => saved.push(record),
+    refused: () => undefined,
+  });
+  await vi.waitFor(() => expect(first.loading()).toBe(false));
+  const [, perTable] = first.sets("plan-0");
+  if (!perTable) throw new Error("the defaults are there");
+  first.update("plan-0", perTable.id, { name: "Crew sheets" });
+  const yard = first.add("plan-0");
+  first.update("plan-0", yard.id, {
+    name: "Yard table",
+    area: { kind: "table", tableId: tableIdOf("plan-0", 2) },
+  });
+  const stored = saved.at(-1);
+  if (!stored) throw new Error("the edits were stored");
+  const storedBeforeAreas = (stored.plans["plan-0"] ?? [])
+    .filter((set) => set.name === "Main plan" || set.name === "Table plan")
+    .map(({ area: _area, ...set }) => set);
+  const second = sheetSets();
+  second.showWorld({
+    load: () =>
+      Promise.resolve({ ...stored, plans: { ...stored.plans, "plan-1": storedBeforeAreas } }),
+    save: () => undefined,
+    refused: () => undefined,
+  });
+  await vi.waitFor(() => expect(second.loading()).toBe(false));
+  const areas = (planId: string) => second.sets(planId).map(({ name, area }) => ({ name, area }));
+
+  expect({ "plan-0": areas("plan-0"), "plan-1": areas("plan-1") }).toEqual({
+    "plan-0": [
+      { name: "Main plan", area: { kind: "tables" } },
+      { name: "Crew sheets", area: { kind: "each-table" } },
+      { name: "Table plan", area: { kind: "room" } },
+      { name: "Yard table", area: { kind: "table", tableId: "plan-0-table-2" } },
+    ],
+    "plan-1": [
+      { name: "Main plan", area: { kind: "tables" } },
+      { name: "Table plan", area: { kind: "room" } },
+    ],
+  });
 });
 
 it("keeps each plan's sheets with it when an earlier plan is deleted, the delete undone and redone, and opens a world's plans with fresh sheets", () => {
