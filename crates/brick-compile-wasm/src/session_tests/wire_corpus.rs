@@ -8,7 +8,7 @@ use brick_compile::connect::{
 };
 use brick_compile::model::bake_model;
 use brick_compile::vehicle::PartFace;
-use brick_compile::{wire, Library};
+use brick_compile::Library;
 use brick_connect::{constants, Gender};
 use serde_json::{json, Value};
 
@@ -16,12 +16,12 @@ use super::harness::{
     face_segments, repository_file, stud_primitives, table_depth, Compiler, Face, Records, Reply,
 };
 use super::host_interface;
+use crate::wire;
 
 const CORPUS: &str = "packages/test-fixtures/compiler-wire";
 const PROTOCOL_PIN: &str = "protocol.json";
 const HOST_PIN: &str = "host.json";
-const PROTOCOL_SOURCE: &str =
-    "protocol.version in packages/schema/src/compiler-wire/wire-constants.json";
+const PROTOCOL_SOURCE: &str = "protocol.version in crates/brick-compile-wasm/constants.json";
 const REWRITE: &str = "pnpm wire-corpus";
 const LIBRARY_KEY: &str = "compiler-wire-corpus";
 const RECORDS_KEY: &str = "compiler-wire-corpus-records";

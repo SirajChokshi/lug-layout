@@ -1068,7 +1068,7 @@ export class EditorPage {
 
   async searchPalette(query: string): Promise<void> {
     await this.page.locator(".palette-search").fill(query);
-    await expect(this.page.locator(".palette-library")).toHaveAttribute(
+    await expect(this.page.locator(".palette-ranked")).toHaveAttribute(
       "data-library-status",
       "ready",
       { timeout: READY_TIMEOUT_MS },
@@ -1077,16 +1077,16 @@ export class EditorPage {
 
   async libraryParts(): Promise<ReadonlyArray<string>> {
     return this.page
-      .locator(".palette-library [data-library-part]")
+      .locator(".palette-ranked [data-library-part]")
       .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-library-part") ?? ""));
   }
 
   async pickLibraryPart({ number }: LibraryPart, color: number): Promise<ModelImport> {
-    const swatch = this.page.locator(`.palette-library [data-library-item="${number}@${color}"]`);
+    const swatch = this.page.locator(`.palette-ranked [data-library-item="${number}@${color}"]`);
     const partInColor = await swatch.getAttribute("aria-label");
     if (partInColor === null) throw new Error(`the library offers no ${number} in colour ${color}`);
     const refused = this.page.locator(
-      `.palette-library [data-library-refused="${number}@${color}"]`,
+      `.palette-ranked [data-library-refused="${number}@${color}"]`,
     );
     await swatch.click();
     await expect
@@ -1106,25 +1106,25 @@ export class EditorPage {
 
   async searchSets(query: string): Promise<Locator> {
     await this.page.locator(".palette-search").fill(query);
-    const sets = this.page.locator(".palette-more-sets");
+    const sets = this.page.locator(".palette-ranked");
     await expect(sets).toHaveAttribute("data-omr-status", "ready", { timeout: READY_TIMEOUT_MS });
     return sets;
   }
 
   async pickOmrModel(file: string): Promise<string | null> {
-    const model = this.page.locator(`.palette-more-sets [data-omr-model="${file}"]`);
+    const model = this.page.locator(`.palette-ranked [data-omr-model="${file}"]`);
     await model.click();
     await expect(model).not.toHaveAttribute("aria-busy", "true", {
       timeout: MODEL_IMPORT_TIMEOUT_MS,
     });
-    const refused = this.page.locator(`.palette-more-sets [data-omr-refused="${file}"]`);
+    const refused = this.page.locator(`.palette-ranked [data-omr-refused="${file}"]`);
     return (await refused.count()) > 0 ? await refused.textContent() : null;
   }
 
   async importOwnFileOfSet(set: string, file: string): Promise<ModelImport> {
     await UsersOwnParts.of(this.page.context()).learn(file);
     await this.page
-      .locator(`.palette-more-sets [data-omr-set="${set}"] input[type="file"]`)
+      .locator(`.palette-ranked [data-omr-set="${set}"] input[type="file"]`)
       .setInputFiles(file);
     return this.importOutcome(basename(file));
   }
