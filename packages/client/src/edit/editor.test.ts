@@ -25933,6 +25933,57 @@ it("offers and holds a user's platform seated one plate up on a laid 9V straight
   });
 }, 240_000);
 
+it("withholds a laid 9V straight's stud set while its owner is withdrawn, as it withholds a placement: a user's platform seated on its outer sleeper studs is held by 2 mates before, by none during, and by 2 again after", async () => {
+  const { editor, backend, frame, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+  );
+  const search = container.get(PLACEMENT_SEARCH);
+  const insertedFixed = vi.spyOn(search, "insertFixed");
+  const added = vi.spyOn(search, "add");
+  const platform = await importUserFile(
+    editor,
+    "my-platform.ldr",
+    new TextEncoder().encode(MY_PLATFORM),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  editor.dropTrackEnd();
+  await supportChecked(editor);
+  await chosen(editor, platform);
+  backend.aim(...PLATFORM_ON_THE_OUTER_STUDS);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  const platformId = added.mock.calls.filter((call) => call[7] === platform).at(-1)?.[0];
+  if (platformId === undefined) throw new Error("the platform never entered the placement search");
+  const laidOwners = new Set(insertedFixed.mock.calls.map(([owner]) => owner));
+  const partners = new Set<number>();
+  search.matedPartners(platformId, partners);
+  const laidUnder = new Set([...partners].filter((partner) => laidOwners.has(partner)));
+  const before = search.holdingMates(platformId);
+  const during = search.withdrawn(laidUnder, () => search.holdingMates(platformId));
+  const after = search.holdingMates(platformId);
+
+  expect({ laidUnder: laidUnder.size, before, during, after }).toEqual({
+    laidUnder: 1,
+    before: 2,
+    during: 0,
+    after: 2,
+  });
+}, 240_000);
+
 const PLATFORM_PAST_THE_SLEEPER_ENDS: Ground = [80, 90];
 
 it("refuses to delete laid track a user's platform is seated on, as it refuses to delete a baseplate under a model, keeps both, and deletes the track once the platform is gone", async () => {
