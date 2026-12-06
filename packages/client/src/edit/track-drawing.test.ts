@@ -136,6 +136,7 @@ class PlanOnlyBackend implements ISceneBackend {
   setPlanOverlays(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -967,6 +968,8 @@ function plateObstacles(...rects: ReadonlyArray<Rect>): TrackObstacles {
     outlineOwners: new Int32Array(0),
     labels: ["Road plate"],
     seats: new Set(),
+    flatTops: new Float64Array(0),
+    flatTopOwners: new Int32Array(0),
   };
 }
 
