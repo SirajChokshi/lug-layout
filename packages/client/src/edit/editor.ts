@@ -2851,7 +2851,6 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly frameSeat = new Int32Array(FRAME_OFFSET_INTS);
   private readonly frameModels: ModelConnectors[] = [];
   private pinsStarted = false;
-  private pinsStarting = false;
   private readonly pinOffersMemo = new Map<string, PinOffers>();
   private readonly awaitedPins = new Set<string>();
   private pinGateBumps = 0;
@@ -6344,15 +6343,12 @@ export class Editor implements IEditor, IEditedWorld {
   private startPins(): void {
     if (this.pinsStarted) return;
     this.pinsStarted = true;
-    this.pinsStarting = true;
     this.holePins.start().then(
       (ready) => {
-        this.pinsStarting = false;
         if (ready) this.search.bridgesChanged();
         this.replayOrRehover();
       },
       (error: unknown) => {
-        this.pinsStarting = false;
         this.pinsStarted = false;
         this.update({ catalogError: errorText(error) });
         this.replayOrRehover();
@@ -6372,7 +6368,7 @@ export class Editor implements IEditor, IEditedWorld {
     pose: LatticePose,
   ): PinOffers {
     if (!placeable) return NO_PIN_OFFERS;
-    if (this.pinsStarting) return PINS_STARTING;
+    if (this.holePins.measuring()) return PINS_STARTING;
     const worldRevision = this.search.revision() - this.pinGateBumps;
     const key = `${placeable.id} ${pose.x} ${pose.z} ${pose.yPlates} ${pose.rot} ${worldRevision}`;
     const known = this.pinOffersMemo.get(key);

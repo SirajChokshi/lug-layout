@@ -96,6 +96,7 @@ export interface IHoleWorld {
 
 export interface IHolePins extends IHoleWorld {
   start(): Promise<boolean>;
+  measuring(): boolean;
   pairs(model: FaceColumns, pose: LatticePose): ReadonlyArray<HolePair>;
   placement(choice: PinChoice): PinPlacement;
   ref(placement: PinPlacement): PinRef;
@@ -273,6 +274,7 @@ export function pinPlacement({ pin, completion }: PinChoice): PinPlacement {
 export class HolePins implements IHolePins {
   private kernel: LayoutKernel | null = null;
   private opening: Promise<boolean> | null = null;
+  private measuringPool = false;
   private readonly keys = new WeakMap<FaceColumns, number>();
   private readonly boxes = new WeakMap<FaceColumns, LocalBox | null>();
   private nextKey = 1;
@@ -310,6 +312,10 @@ export class HolePins implements IHolePins {
       throw error;
     });
     return this.opening;
+  }
+
+  measuring(): boolean {
+    return this.measuringPool;
   }
 
   insert(placement: number, model: FaceColumns, pose: LatticePose): void {
@@ -484,12 +490,17 @@ export class HolePins implements IHolePins {
   private async open(): Promise<boolean> {
     const kernel = await this.kernels.load();
     if (!kernel || !kernel.plugins.some((plugin) => plugin.id === PINS_PLUGIN)) return false;
-    const pool = await this.measurePool();
-    const pause = slicedPauses();
-    for (const { table, pin } of pool) {
-      await pause();
-      const key = this.keyOf(kernel, table);
-      if (key !== null) this.pins.set(key, pin);
+    this.measuringPool = true;
+    try {
+      const pool = await this.measurePool();
+      const pause = slicedPauses();
+      for (const { table, pin } of pool) {
+        await pause();
+        const key = this.keyOf(kernel, table);
+        if (key !== null) this.pins.set(key, pin);
+      }
+    } finally {
+      this.measuringPool = false;
     }
     this.kernel = kernel;
     for (const placement of this.placed.keys()) this.markStale(placement);
