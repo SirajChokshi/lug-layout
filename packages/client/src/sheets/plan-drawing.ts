@@ -71,15 +71,28 @@ export interface SheetLayer {
   readonly items: ReadonlyArray<DrawItem>;
 }
 
+export interface LeftOffNote {
+  readonly kind: SheetNote["kind"];
+  readonly text: string;
+}
+
 export interface SheetDrawing {
   readonly denominator: number;
   readonly extent: Box;
   readonly layers: ReadonlyArray<SheetLayer>;
+  readonly leftOff: ReadonlyArray<LeftOffNote>;
 }
 
 interface SheetLabels {
   readonly notes: ReadonlyArray<TextItem>;
+  readonly leftOff: ReadonlyArray<LeftOffNote>;
   readonly dimensions: ReadonlyArray<DrawItem>;
+}
+
+interface WrittenNote {
+  readonly kind: SheetNote["kind"];
+  readonly wording: string;
+  readonly text: TextItem | null;
 }
 
 export interface DrawingOptions {
@@ -666,7 +679,7 @@ export class PlanDrawing implements IPlanDrawing {
         ],
       });
     }
-    return { denominator, extent: frame.extent, layers: drawn };
+    return { denominator, extent: frame.extent, layers: drawn, leftOff: labels.leftOff };
   }
 
   labeller(
@@ -788,12 +801,17 @@ export class PlanDrawing implements IPlanDrawing {
     ];
   }
 
-  private noteTexts(notes: ReadonlyArray<SheetNote>, frame: DrawingFrame): TextItem[] {
+  private fittedNotes(notes: ReadonlyArray<SheetNote>, frame: DrawingFrame): WrittenNote[] {
     return notes.flatMap((note) => {
       const text = noteText(note, frame);
-      const fitted = text === null ? null : this.fittedText(text, frame);
-      return fitted === null ? [] : [fitted];
+      return text === null
+        ? []
+        : [{ kind: note.kind, wording: text.text, text: this.fittedText(text, frame) }];
     });
+  }
+
+  private noteTexts(notes: ReadonlyArray<SheetNote>, frame: DrawingFrame): TextItem[] {
+    return this.fittedNotes(notes, frame).flatMap((note) => note.text ?? []);
   }
 
   private sheetLabels(
@@ -802,19 +820,26 @@ export class PlanDrawing implements IPlanDrawing {
     layers: ReadonlySet<SheetLayerId>,
     markers: ReadonlyArray<DrawItem>,
   ): SheetLabels {
-    const fitted = layers.has("notes") ? this.noteTexts(sheet.notes, frame) : [];
+    const fitted = layers.has("notes") ? this.fittedNotes(sheet.notes, frame) : [];
     const dimensions = layers.has("dimensions")
       ? this.dimensionItems(
           sheet,
           frame,
           this.badgeBoxes(sheet, frame, layers, markers),
           null,
-          this.boxesOf(fitted),
+          this.boxesOf(fitted.flatMap((note) => note.text ?? [])),
         )
       : [];
     const taken = this.boxesOf(dimensions);
+    const written = fitted.map((note) => ({
+      ...note,
+      text: note.text === null ? null : this.clearedText(note.text, taken, frame),
+    }));
     return {
-      notes: fitted.flatMap((text) => this.clearedText(text, taken, frame) ?? []),
+      notes: written.flatMap((note) => note.text ?? []),
+      leftOff: written
+        .filter((note) => note.text === null)
+        .map(({ kind, wording }) => ({ kind, text: wording })),
       dimensions,
     };
   }
