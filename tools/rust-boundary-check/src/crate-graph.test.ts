@@ -82,11 +82,12 @@ describe("kernelViolations", () => {
     const policy = {
       ...POLICY,
       kernel: [...POLICY.kernel, "brick-sold"],
-      other: [...POLICY.other, "brick-geom"],
+      other: [...POLICY.other, "brick-geom", "brick-trak"],
     };
     expect(violationsWith([], policy)).toEqual([
       { kind: "classified-twice", crate: "brick-geom" },
       { kind: "missing", crate: "brick-sold", list: "kernel" },
+      { kind: "missing", crate: "brick-trak", list: "other" },
     ]);
   });
 });
