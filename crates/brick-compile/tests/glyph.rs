@@ -19,6 +19,8 @@ const MAIN_COLOUR: u32 = 16;
 const RED: u32 = 4;
 const YELLOW: u32 = 14;
 const TRANS_CLEAR: u32 = 47;
+const LIGHT_BLUISH_GREY: u32 = 71;
+const DARK_BLUISH_GREY: u32 = 72;
 const TRANS_CLEAR_OVER_RED: u32 = 0x02D8_7E7E;
 const GLOW_IN_DARK_OVER_RED: u32 = 0x02DE_F5A9;
 
@@ -300,6 +302,57 @@ fn a_nearly_opaque_glow_part_above_an_opaque_face_blends_by_its_own_alpha_and_a_
                 pixel(&glyph, column, row),
                 (FULL, expected),
                 "pixel {column}, {row}"
+            );
+        }
+    }
+}
+
+fn shown_colours(glyph: &Glyph, inherited: u32) -> Vec<Option<u32>> {
+    glyph
+        .coverage
+        .iter()
+        .zip(&glyph.color_index)
+        .map(|(&coverage, &index)| {
+            (coverage > 0).then(|| match glyph.colors[index as usize] {
+                MAIN_COLOUR => inherited,
+                color => color,
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn a_printed_road_plates_glyph_coloured_once_placed_shows_the_same_pixels_as_one_baked_in_that_colour(
+) {
+    let glyphs = Glyphs::new(fixture_library());
+    for part in [
+        "44336p01.dat",
+        "44336p02.dat",
+        "44336p03.dat",
+        "44336p04.dat",
+        "44341p01.dat",
+        "44341p02.dat",
+        "44342p01.dat",
+        "44342p02.dat",
+        "44343p01.dat",
+        "44343p02.dat",
+        "44343p03.dat",
+    ] {
+        let palette = glyphs.part(part);
+        for color in [DARK_BLUISH_GREY, LIGHT_BLUISH_GREY] {
+            let placed = glyphs.placed(part, &Affine::IDENTITY, color);
+            assert_eq!(
+                (
+                    placed.origin,
+                    &placed.coverage,
+                    shown_colours(&placed, color)
+                ),
+                (
+                    palette.origin,
+                    &palette.coverage,
+                    shown_colours(&palette, color)
+                ),
+                "{part} in {color}"
             );
         }
     }

@@ -250,6 +250,7 @@ struct Top {
     height: Vec<i128>,
     scale: Vec<i64>,
     color: Vec<u32>,
+    face: Vec<u32>,
 }
 
 impl Top {
@@ -259,6 +260,7 @@ impl Top {
             height: vec![0; samples],
             scale: vec![1; samples],
             color: vec![0; samples],
+            face: vec![0; samples],
         }
     }
 
@@ -267,11 +269,11 @@ impl Top {
             > other.height[at] * i128::from(self.scale[at])
     }
 
-    fn offer(&mut self, at: usize, height: i128, scale: i64, color: u32) {
+    fn offer(&mut self, at: usize, height: i128, scale: i64, color: u32, face: u32) {
         if self.filled[at] {
             let mine = height * i128::from(self.scale[at]);
             let held = self.height[at] * i128::from(scale);
-            if mine < held || (mine == held && color >= self.color[at]) {
+            if mine <= held {
                 return;
             }
         }
@@ -279,6 +281,7 @@ impl Top {
         self.height[at] = height;
         self.scale[at] = scale;
         self.color[at] = color;
+        self.face[at] = face;
     }
 }
 
@@ -313,7 +316,7 @@ impl Tile {
         ((x - rect.x0) + TILE_SAMPLES * (z - rect.z0)) as usize
     }
 
-    fn draw(&mut self, triangle: &PlanTriangle) {
+    fn draw(&mut self, triangle: &PlanTriangle, face: u32) {
         let Some(span) = sample_span(&triangle.corners).within(&self.rect) else {
             return;
         };
@@ -342,6 +345,7 @@ impl Tile {
                         plane.scaled_height(sample_centre(sx), cz),
                         plane.normal[Y],
                         triangle.color,
+                        face,
                     );
                 }
                 for (weight, step) in weights.iter_mut().zip(steps) {
@@ -351,15 +355,17 @@ impl Tile {
         }
     }
 
-    fn sample(&self, x: i64, z: i64, colours: &ColourTable) -> Option<(Layer, u32)> {
+    fn sample(&self, x: i64, z: i64, colours: &ColourTable) -> Option<(Layer, u32, u32)> {
         let at = Tile::index(&self.rect, x, z);
-        match (self.opaque.filled[at], self.clear.filled[at]) {
-            (true, true) if self.clear.above(at, &self.opaque) => Some((
+        let (opaque, clear) = (&self.opaque, &self.clear);
+        match (opaque.filled[at], clear.filled[at]) {
+            (true, true) if clear.above(at, opaque) => Some((
                 Layer::Opaque,
-                clear_over_opaque(self.clear.color[at], self.opaque.color[at], colours),
+                clear_over_opaque(clear.color[at], opaque.color[at], colours),
+                clear.face[at],
             )),
-            (true, _) => Some((Layer::Opaque, self.opaque.color[at])),
-            (false, true) => Some((Layer::Clear, self.clear.color[at])),
+            (true, _) => Some((Layer::Opaque, opaque.color[at], opaque.face[at])),
+            (false, true) => Some((Layer::Clear, clear.color[at], clear.face[at])),
             (false, false) => None,
         }
     }
@@ -375,24 +381,37 @@ fn clear_over_opaque(clear: u32, opaque: u32, colours: &ColourTable) -> u32 {
     }
 }
 
+struct ColorCount {
+    color: u32,
+    count: u32,
+    first_face: u32,
+}
+
 #[derive(Default)]
 struct Tally {
-    counts: Vec<(u32, u32)>,
+    counts: Vec<ColorCount>,
 }
 
 impl Tally {
-    fn add(&mut self, color: u32) {
-        match self.counts.iter_mut().find(|(held, _)| *held == color) {
-            Some((_, count)) => *count += 1,
-            None => self.counts.push((color, 1)),
+    fn add(&mut self, color: u32, face: u32) {
+        match self.counts.iter_mut().find(|held| held.color == color) {
+            Some(held) => {
+                held.count += 1;
+                held.first_face = held.first_face.min(face);
+            }
+            None => self.counts.push(ColorCount {
+                color,
+                count: 1,
+                first_face: face,
+            }),
         }
     }
 
     fn dominant(&self) -> Option<u32> {
         self.counts
             .iter()
-            .max_by(|(a, a_count), (b, b_count)| a_count.cmp(b_count).then(b.cmp(a)))
-            .map(|&(color, _)| color)
+            .max_by(|a, b| a.count.cmp(&b.count).then(b.first_face.cmp(&a.first_face)))
+            .map(|held| held.color)
     }
 
     fn clear(&mut self) {
@@ -428,13 +447,13 @@ impl Pixels {
                 clear.clear();
                 for sz in pz * SAMPLES..(pz + 1) * SAMPLES {
                     for sx in px * SAMPLES..(px + 1) * SAMPLES {
-                        let Some((layer, color)) = tile.sample(sx, sz, colours) else {
+                        let Some((layer, color, face)) = tile.sample(sx, sz, colours) else {
                             continue;
                         };
                         covered += 1;
                         match layer {
-                            Layer::Opaque => opaque.add(color),
-                            Layer::Clear => clear.add(color),
+                            Layer::Opaque => opaque.add(color, face),
+                            Layer::Clear => clear.add(color, face),
                         }
                         mask.set(sx as usize, sz as usize);
                     }
@@ -510,7 +529,7 @@ pub(super) fn rasterize(plan: PlanTriangles) -> Result<Glyph, GlyphError> {
                 z1: ((tz + 1) * TILE_SAMPLES - 1).min(samples.z1),
             });
             for &index in bin {
-                tile.draw(&triangles[index as usize]);
+                tile.draw(&triangles[index as usize], index);
             }
             pixels.resolve(&tile, &mut mask, colours);
         }
