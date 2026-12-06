@@ -72,44 +72,35 @@ export class ProjectedTransparentOrder {
   }
 
   private setPlanes(coordinateSystem: CoordinateSystem): void {
-    const me = this.projScreen.elements;
-    const me0 = me[0] ?? 0;
-    const me1 = me[1] ?? 0;
-    const me2 = me[2] ?? 0;
-    const me3 = me[3] ?? 0;
-    const me4 = me[4] ?? 0;
-    const me5 = me[5] ?? 0;
-    const me6 = me[6] ?? 0;
-    const me7 = me[7] ?? 0;
-    const me8 = me[8] ?? 0;
-    const me9 = me[9] ?? 0;
-    const me10 = me[10] ?? 0;
-    const me11 = me[11] ?? 0;
-    const me12 = me[12] ?? 0;
-    const me13 = me[13] ?? 0;
-    const me14 = me[14] ?? 0;
-    const me15 = me[15] ?? 0;
-    this.setPlane(RIGHT_PLANE, me3 - me0, me7 - me4, me11 - me8, me15 - me12);
-    this.setPlane(LEFT_PLANE, me3 + me0, me7 + me4, me11 + me8, me15 + me12);
-    this.setPlane(BOTTOM_PLANE, me3 + me1, me7 + me5, me11 + me9, me15 + me13);
-    this.setPlane(TOP_PLANE, me3 - me1, me7 - me5, me11 - me9, me15 - me13);
-    this.setPlane(FAR_PLANE, me3 - me2, me7 - me6, me11 - me10, me15 - me14);
-    if (coordinateSystem === WebGLCoordinateSystem) {
-      this.setPlane(NEAR_PLANE, me3 + me2, me7 + me6, me11 + me10, me15 + me14);
-    } else if (coordinateSystem === WebGPUCoordinateSystem) {
-      this.setPlane(NEAR_PLANE, me2, me6, me10, me14);
-    } else {
+    const nearIsClipped = coordinateSystem === WebGLCoordinateSystem;
+    if (!nearIsClipped && coordinateSystem !== WebGPUCoordinateSystem) {
       throw new Error(`unknown coordinate system ${String(coordinateSystem)}`);
     }
-  }
-
-  private setPlane(index: number, x: number, y: number, z: number, w: number): void {
-    const inverseNormalLength = 1.0 / Math.sqrt(x * x + y * y + z * z);
-    const o = index * PLANE_FLOATS;
-    this.planes[o] = x * inverseNormalLength;
-    this.planes[o + 1] = y * inverseNormalLength;
-    this.planes[o + 2] = z * inverseNormalLength;
-    this.planes[o + 3] = w * inverseNormalLength;
+    const me = this.projScreen.elements;
+    const planes = this.planes;
+    for (let column = 0; column < PLANE_FLOATS; column++) {
+      const m = column * PLANE_FLOATS;
+      const row0 = me[m] ?? 0;
+      const row1 = me[m + 1] ?? 0;
+      const row2 = me[m + 2] ?? 0;
+      const row3 = me[m + 3] ?? 0;
+      planes[RIGHT_PLANE * PLANE_FLOATS + column] = row3 - row0;
+      planes[LEFT_PLANE * PLANE_FLOATS + column] = row3 + row0;
+      planes[BOTTOM_PLANE * PLANE_FLOATS + column] = row3 + row1;
+      planes[TOP_PLANE * PLANE_FLOATS + column] = row3 - row1;
+      planes[FAR_PLANE * PLANE_FLOATS + column] = row3 - row2;
+      planes[NEAR_PLANE * PLANE_FLOATS + column] = nearIsClipped ? row3 + row2 : row2;
+    }
+    for (let o = 0; o < FRUSTUM_PLANES * PLANE_FLOATS; o += PLANE_FLOATS) {
+      const x = planes[o] ?? 0;
+      const y = planes[o + 1] ?? 0;
+      const z = planes[o + 2] ?? 0;
+      const inverseNormalLength = 1.0 / Math.sqrt(x * x + y * y + z * z);
+      planes[o] = x * inverseNormalLength;
+      planes[o + 1] = y * inverseNormalLength;
+      planes[o + 2] = z * inverseNormalLength;
+      planes[o + 3] = (planes[o + 3] ?? 0) * inverseNormalLength;
+    }
   }
 
   private inFrustum(sphere: Sphere): boolean {
