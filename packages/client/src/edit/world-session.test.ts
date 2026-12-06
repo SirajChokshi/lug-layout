@@ -2925,6 +2925,43 @@ it("holds a model file an earlier version stored as a view into its whole archiv
   });
 });
 
+it("numbers a kept, unplaced model an opened world archive carries after the stored model file of its name", async () => {
+  const elsewhere = await sessionOnIndexedDb({ edited: new PlanOpeningWorld(() => 0) });
+  const kept = await customModel("my-wall.ldr", 3);
+  elsewhere.session.placementsEdited(elsewhere.edited.place(0));
+  await elsewhere.session.addModelFile({ name: kept.name, bytes: kept.bytes }, "quiet");
+  await vi.waitFor(() => expect(elsewhere.session.view().unsavedEdits).toBe(false));
+  const exported = await elsewhere.session.exportWorld();
+  const archive = await elsewhere.repository.readArchive(exported.bytes);
+
+  const edited = new PlanOpeningWorld(() => 0);
+  const { session, repository } = await sessionOnIndexedDb({ edited });
+  const stored = { ...(await customModel("my-wall.ldr", 2)), number: 1 };
+  await repository.putImportedFiles([stored]);
+  const heldBeforeOpen = edited.bufferBytesHanded.size;
+  const opened = await session.importWorld(exported.bytes);
+
+  expect({
+    exportedModels: archive.ok ? archive.value.manifest.models : archive.issues,
+    exportedPlacesKept: archive.ok
+      ? archive.value.shards.some((shard) =>
+          shard.placements.some((placement) => placement.ref === importRef(kept.sha256)),
+        )
+      : archive.issues,
+    heldBeforeOpen,
+    opened,
+    storedNumber: (await repository.importedFile(stored.sha256))?.number,
+    keptNumber: (await repository.importedFile(kept.sha256))?.number,
+  }).toEqual({
+    exportedModels: [kept.sha256],
+    exportedPlacesKept: false,
+    heldBeforeOpen: 0,
+    opened: true,
+    storedNumber: 1,
+    keptNumber: 2,
+  });
+});
+
 const SHOW: WorldHeader = {
   name: "Show",
   bundleVersion: "test",
