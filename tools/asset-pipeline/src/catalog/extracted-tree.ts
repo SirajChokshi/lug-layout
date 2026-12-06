@@ -1,11 +1,24 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, mkdtemp, readdir, readlink, rename, rm, symlink } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readlink,
+  rename,
+  rm,
+  symlink,
+} from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { ownerPid, removeAbandoned } from "./run-directory.ts";
 
 const TREE_KEY_HEX = 16;
 const ARCHIVE_TREE = /-[0-9a-f]{16}$/u;
 const STAGING_INFIX = ".extracting-";
+const LINKING_INFIX = ".linking-";
 const REPLACED_SUFFIX = ".replaced";
+const TREE_MODE = 0o755;
 
 export interface ArchiveTree {
   readonly link: string;
@@ -23,10 +36,25 @@ async function present(path: string): Promise<boolean> {
   );
 }
 
-export async function stagingFor({ tree }: ArchiveTree): Promise<string | null> {
-  if (await present(tree)) return null;
+function scratchOwner(name: string, entry: string): number | null {
+  const staging = entry.indexOf(STAGING_INFIX);
+  if (staging >= 0) {
+    const tree = entry.slice(0, staging);
+    if (!tree.startsWith(`${name}-`) || !ARCHIVE_TREE.test(tree)) return null;
+    return ownerPid(entry.slice(staging + STAGING_INFIX.length));
+  }
+  return entry.startsWith(`${name}${LINKING_INFIX}`)
+    ? ownerPid(entry.slice(name.length + LINKING_INFIX.length))
+    : null;
+}
+
+export async function stagingFor({ link, tree }: ArchiveTree): Promise<string | null> {
   await mkdir(dirname(tree), { recursive: true });
-  return mkdtemp(`${tree}${STAGING_INFIX}`);
+  await removeAbandoned(dirname(link), (entry) => scratchOwner(basename(link), entry));
+  if (await present(tree)) return null;
+  const staging = await mkdtemp(`${tree}${STAGING_INFIX}${process.pid}-`);
+  await chmod(staging, TREE_MODE);
+  return staging;
 }
 
 export async function discardStaging(staging: string): Promise<void> {
@@ -45,7 +73,7 @@ async function settle(staging: string, tree: string): Promise<void> {
 async function pointAt(link: string, tree: string): Promise<void> {
   const target = basename(tree);
   if ((await readlink(link).catch(() => null)) === target) return;
-  const staged = `${link}.${process.pid}.${randomUUID()}.linking`;
+  const staged = `${link}${LINKING_INFIX}${process.pid}-${randomUUID()}`;
   await symlink(target, staged, "junction");
   try {
     await rename(staged, link);
