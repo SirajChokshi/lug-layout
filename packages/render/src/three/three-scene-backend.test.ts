@@ -62,7 +62,14 @@ import {
   writePerspectiveView,
 } from "../scene-backend.ts";
 import { DisposeWatch, drawState, renderablesUnder } from "./dispose-watch.test-support.ts";
-import { CUE_OPEN_SRGB, CUE_SELECTION_HALO_SRGB, CUE_SELECTION_SRGB } from "../design-tokens.ts";
+import {
+  CUE_FITS_SRGB,
+  CUE_OPEN_SRGB,
+  CUE_REFUSED_SRGB,
+  CUE_SELECTION_HALO_SRGB,
+  CUE_SELECTION_SRGB,
+  CUE_WARNS_SRGB,
+} from "../design-tokens.ts";
 import {
   GHOST_PART_PLAIN,
   GHOST_PART_REFUSED,
@@ -1148,19 +1155,24 @@ function ghostEmissiveTerms(backend: ThreeSceneBackend): string[] {
   const glowTexture = backend["studLookups"].linearGlowTexture.value;
   const stageShown = backend["ground"]["tableShown"];
   const terms = new Set<string>();
-  ghost?.traverse((object) => {
-    if (!(object instanceof Mesh)) return;
-    const materials: ReadonlyArray<MeshStandardNodeMaterial> = [object.material].flat();
-    for (const material of materials) {
-      const nodes: Node[] = [];
-      material.emissiveNode?.traverse((node) => nodes.push(node));
-      const glows = nodes.some((node) => "value" in node && node.value === glowTexture);
-      const tints = nodes.includes(stageShown);
-      terms.add(
-        `${glows ? "glows" : "no glow"}, ${tints ? "amber past the stage" : "no stage tint"}`,
-      );
-    }
-  });
+  const parts = (ghost?.children ?? []).filter(
+    (child) => child !== backend["ghostOutline"] && child !== backend["ghostFootprint"],
+  );
+  for (const child of parts) {
+    child.traverse((object) => {
+      if (!(object instanceof Mesh)) return;
+      const materials: ReadonlyArray<MeshStandardNodeMaterial> = [object.material].flat();
+      for (const material of materials) {
+        const nodes: Node[] = [];
+        material.emissiveNode?.traverse((node) => nodes.push(node));
+        const glows = nodes.some((node) => "value" in node && node.value === glowTexture);
+        const tints = nodes.includes(stageShown);
+        terms.add(
+          `${glows ? "glows" : "no glow"}, ${tints ? "amber past the stage" : "no stage tint"}`,
+        );
+      }
+    });
+  }
   return [...terms].toSorted();
 }
 
@@ -1607,17 +1619,30 @@ describe("the render origin", () => {
   });
 });
 
-function ghostLooks(backend: ThreeSceneBackend): string[] {
+interface GhostLooks {
+  readonly body: ReadonlyArray<string>;
+  readonly hatched: boolean;
+  readonly footprint: string | null;
+}
+
+function ghostLooks(backend: ThreeSceneBackend): GhostLooks {
   const ghost: Object3D | undefined = backend["ghost"];
-  const looks = new Set<string>();
+  const body = new Set<string>();
   ghost?.traverse((object) => {
     if (!(object instanceof Mesh)) return;
-    const materials: ReadonlyArray<MeshStandardNodeMaterial> = [object.material].flat();
-    for (const material of materials) {
-      looks.add(`${material.color.getHexString()} ${material.emissive.getHexString()}`);
+    for (const material of [object.material].flat()) {
+      if (material instanceof Line2NodeMaterial || !("emissive" in material)) continue;
+      const lit = material as MeshStandardNodeMaterial;
+      body.add(`${lit.color.getHexString()} ${lit.emissive.getHexString()}`);
     }
   });
-  return [...looks];
+  const footprint: Object3D | null = backend["ghostFootprint"];
+  const strokes: { readonly coreSrgb: number } = backend["ghostStrokes"];
+  return {
+    body: [...body],
+    hatched: backend["ghostHatch"].value === 1,
+    footprint: footprint?.visible ? strokes.coreSrgb.toString(16) : null,
+  };
 }
 
 function ghostHitShown(backend: ThreeSceneBackend) {
@@ -1639,14 +1664,14 @@ function ghostBackend(): ThreeSceneBackend {
   return backend;
 }
 
-function ghostLooksAfter(steps: (backend: ThreeSceneBackend) => void): string[] {
+function ghostLooksAfter(steps: (backend: ThreeSceneBackend) => void): GhostLooks {
   const backend = ghostBackend();
   steps(backend);
   return ghostLooks(backend);
 }
 
-it("tints the ghost by its verdict, whether the verdict or the ghost came first, and untints it when the verdict clears", () => {
-  const untinted = ghostLooksAfter((backend) => backend.setGhost(chunkOf(0)));
+it("shows the ghost in its own colours with its footprint outlined in the verdict's ink, glows amber without a hatch when placeable with a warning, washes red and hatches it when refused, whichever came first, and clears it all when the verdict clears", () => {
+  const plain = ghostLooksAfter((backend) => backend.setGhost(chunkOf(0)));
   const fits = ghostLooksAfter((backend) => {
     backend.setGhost(chunkOf(0));
     backend.setGhostVerdict({ tone: "fits", hit: null, precise: false });
@@ -1654,6 +1679,10 @@ it("tints the ghost by its verdict, whether the verdict or the ghost came first,
   const mates = ghostLooksAfter((backend) => {
     backend.setGhost(chunkOf(0));
     backend.setGhostVerdict({ tone: "mates", hit: null, precise: false });
+  });
+  const warns = ghostLooksAfter((backend) => {
+    backend.setGhost(chunkOf(0));
+    backend.setGhostVerdict({ tone: "warns", hit: null, precise: false });
   });
   const refusedAfter = ghostLooksAfter((backend) => {
     backend.setGhost(chunkOf(0));
@@ -1668,12 +1697,30 @@ it("tints the ghost by its verdict, whether the verdict or the ghost came first,
     backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, precise: false });
     backend.setGhostVerdict(null);
   });
+  const ownColours = ["ffffff 000000"];
+  const amberGlow = "b87a00";
 
-  expect(refusedBefore).toEqual(refusedAfter);
-  expect(cleared).toEqual(untinted);
-  expect(
-    new Set([untinted, fits, mates, refusedAfter].map((looks) => looks.join())),
-  ).toHaveProperty("size", 4);
+  expect({ plain, fits, mates, warns, refusedAfter, refusedBefore, cleared }).toEqual({
+    plain: { body: ownColours, hatched: false, footprint: null },
+    fits: { body: ownColours, hatched: false, footprint: CUE_FITS_SRGB.toString(16) },
+    mates: { body: ownColours, hatched: false, footprint: CUE_FITS_SRGB.toString(16) },
+    warns: {
+      body: [`ffffff ${amberGlow}`],
+      hatched: false,
+      footprint: CUE_WARNS_SRGB.toString(16),
+    },
+    refusedAfter: {
+      body: [`ffffff ${CUE_REFUSED_SRGB.toString(16)}`],
+      hatched: true,
+      footprint: CUE_REFUSED_SRGB.toString(16),
+    },
+    refusedBefore: {
+      body: [`ffffff ${CUE_REFUSED_SRGB.toString(16)}`],
+      hatched: true,
+      footprint: CUE_REFUSED_SRGB.toString(16),
+    },
+    cleared: { body: ownColours, hatched: false, footprint: null },
+  });
 });
 
 it("boxes a refused ghost's hit cell only while the ghost is placed", () => {
