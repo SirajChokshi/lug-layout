@@ -373,8 +373,8 @@ mod tests {
 
     use super::super::inferred::axle_section;
     use super::*;
-    use crate::flatten::Triangle;
-    use crate::library::Library;
+    use brick_ldraw::flatten::Triangle;
+    use brick_ldraw::library::Library;
 
     const AXLE_SECTION: &str = "p/axleend.dat";
 
