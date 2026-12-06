@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, VecDeque};
 use num_bigint::BigInt;
 use serde_json::{json, Value};
 
-use crate::flatten::{StudReference, Triangle};
+use brick_ldraw::flatten::{StudReference, Triangle};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::exact::{Exact, ExactVec3};
 use brick_math::identify::{

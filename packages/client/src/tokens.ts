@@ -1,6 +1,5 @@
 import type {
   ConnectionSolver,
-  LatticeStudFinder,
   SnapMating,
   SnapShapes,
   SparseConnectorFinder,
@@ -35,6 +34,7 @@ import type { IConnectorSnap } from "./connect/connector-snap.ts";
 import type { IConnectorTables } from "./connect/connector-tables.ts";
 import type { IPlacementSearch } from "./connect/placement-search.ts";
 import type { IStudClearance } from "./connect/stud-clearance.ts";
+import type { StudFinder } from "./connect/stud-finder.ts";
 import type { ICredits } from "./credits/credits-service.ts";
 import type { IEditor } from "./edit/editor.ts";
 import type { INotices } from "./edit/notices.ts";
@@ -283,7 +283,7 @@ export const CONNECTOR_TABLES: ServiceIdentifier<IConnectorTables> = Symbol.for(
   "brr.client.ConnectorTables",
 );
 export const SNAP_MATING: ServiceIdentifier<SnapMating> = Symbol.for("brr.client.SnapMating");
-export const LATTICE_STUD_FINDER: ServiceIdentifier<LatticeStudFinder> = Symbol.for(
+export const LATTICE_STUD_FINDER: ServiceIdentifier<StudFinder> = Symbol.for(
   "brr.client.LatticeStudFinder",
 );
 export const SPARSE_CONNECTOR_FINDER: ServiceIdentifier<SparseConnectorFinder> = Symbol.for(

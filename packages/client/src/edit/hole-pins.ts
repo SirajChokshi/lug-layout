@@ -83,7 +83,8 @@ export interface IHoleWorld {
   insert(placement: number, model: FaceColumns, pose: LatticePose): void;
   remove(placement: number): void;
   clear(): void;
-  withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T;
+  withhold(placements: ReadonlySet<number>): void;
+  release(): void;
   count(model: FaceColumns, pose: LatticePose, moving: number | null): number;
   countPoses(
     model: FaceColumns,
@@ -238,10 +239,13 @@ function widenAround(
   region.max[1] = Math.max(region.max[1], box.max[1] + dy + margin);
 }
 
-function regionAround(box: LocalBox, pose: LatticePose): KernelRegion {
-  const region = emptyRegion();
-  widenAround(region, box, pose.x, pose.z, pose.yPlates, pose.rot);
-  return region;
+function meets(region: KernelRegion, other: KernelRegion): boolean {
+  for (let k = 0; k < VECTOR_INTS; k++) {
+    if ((region.min[k] ?? 0) > (other.max[k] ?? 0) || (region.max[k] ?? 0) < (other.min[k] ?? 0)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function pinPlacement({ pin, completion }: PinChoice): PinPlacement {
@@ -276,7 +280,14 @@ export class HolePins implements IHolePins {
   private readonly placed = new Map<number, Placed>();
   private readonly mirrored = new Map<number, Placed>();
   private readonly stale = new StalePlacements();
+  private readonly staleRegion = emptyRegion();
+  private readonly shownRegion = emptyRegion();
   private withheld = NO_PLACEMENTS;
+  private readonly lifted: number[] = [];
+  private liftedCount = 0;
+  private liftedSlot = new Int32Array(0);
+  private liftingKernel: LayoutKernel | null = null;
+  private liftingNear: KernelRegion = this.staleRegion;
   private readonly refs = new Map<string, number>();
   private readonly refused = new Set<string>();
   private readonly preparing = new Map<string, Promise<void>>();
@@ -321,23 +332,28 @@ export class HolePins implements IHolePins {
     this.placed.clear();
   }
 
-  withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T {
+  withhold(placements: ReadonlySet<number>): void {
     if (this.withheld.size > 0) throw new Error("placements are already withdrawn");
     this.withheld = placements;
-    for (const placement of placements) this.markStale(placement);
-    try {
-      return during();
-    } finally {
-      this.withheld = NO_PLACEMENTS;
-      for (const placement of placements) this.markStale(placement);
-    }
+  }
+
+  release(): void {
+    this.withheld = NO_PLACEMENTS;
   }
 
   private markStale(placement: number): void {
-    for (const shown of [this.placed.get(placement), this.mirrored.get(placement)]) {
-      const box = shown && this.boxOf(shown.model);
-      if (shown && box) this.stale.file(placement, regionAround(box, shown.pose));
-    }
+    this.fileStale(placement, this.placed.get(placement));
+    this.fileStale(placement, this.mirrored.get(placement));
+  }
+
+  private fileStale(placement: number, shown: Placed | undefined): void {
+    if (!shown) return;
+    const box = this.boxOf(shown.model);
+    if (!box) return;
+    const region = this.staleRegion;
+    clearRegion(region);
+    widenAround(region, box, shown.pose.x, shown.pose.z, shown.pose.yPlates, shown.pose.rot);
+    this.stale.file(placement, region);
   }
 
   count(model: FaceColumns, pose: LatticePose, moving: number | null): number {
@@ -481,21 +497,92 @@ export class HolePins implements IHolePins {
   }
 
   private flush(kernel: LayoutKernel, near: KernelRegion): void {
-    if (this.stale.size === 0) return;
-    for (const placement of this.stale.take(near)) {
-      const wanted = this.withheld.has(placement) ? undefined : this.placed.get(placement);
-      const shown = this.mirrored.get(placement);
-      if (wanted === shown) continue;
-      if (shown) {
-        kernel.unplacePart(placement);
-        this.mirrored.delete(placement);
+    this.placeReleased(kernel);
+    if (this.stale.size > 0) {
+      const taken = this.stale.take(near);
+      for (let k = 0; k < taken.length; k++) this.refresh(kernel, taken[k] ?? 0);
+    }
+    if (this.withheld.size === 0) return;
+    this.liftingKernel = kernel;
+    this.liftingNear = near;
+    this.withheld.forEach(this.liftShownNear);
+    this.liftingKernel = null;
+  }
+
+  private refresh(kernel: LayoutKernel, placement: number): void {
+    const wanted = this.placed.get(placement);
+    const shown = this.mirrored.get(placement);
+    if (wanted === shown) return;
+    if (shown) {
+      if (this.isLifted(placement)) this.unlift(placement);
+      else kernel.unplacePart(placement);
+      this.mirrored.delete(placement);
+    }
+    if (!wanted) return;
+    const key = this.keyOf(kernel, wanted.model);
+    if (key !== null && kernel.placePart(placement, key, wanted.pose) === "placed") {
+      this.mirrored.set(placement, wanted);
+    }
+  }
+
+  private placeReleased(kernel: LayoutKernel): void {
+    let kept = 0;
+    for (let k = 0; k < this.liftedCount; k++) {
+      const placement = this.lifted[k] ?? 0;
+      if (this.withheld.has(placement)) {
+        this.lifted[kept] = placement;
+        this.liftedSlot[placement] = ++kept;
+        continue;
       }
-      if (!wanted) continue;
-      const key = this.keyOf(kernel, wanted.model);
-      if (key !== null && kernel.placePart(placement, key, wanted.pose) === "placed") {
-        this.mirrored.set(placement, wanted);
+      this.liftedSlot[placement] = 0;
+      const shown = this.mirrored.get(placement);
+      const key = shown ? this.keys.get(shown.model) : undefined;
+      if (
+        !shown ||
+        key === undefined ||
+        kernel.placePart(placement, key, shown.pose) !== "placed"
+      ) {
+        this.mirrored.delete(placement);
+        this.markStale(placement);
       }
     }
+    this.liftedCount = kept;
+  }
+
+  private readonly liftShownNear = (placement: number): void => {
+    const kernel = this.liftingKernel;
+    const shown = this.mirrored.get(placement);
+    if (!kernel || !shown || this.isLifted(placement)) return;
+    const box = this.boxOf(shown.model);
+    if (!box) return;
+    const region = this.shownRegion;
+    clearRegion(region);
+    widenAround(region, box, shown.pose.x, shown.pose.z, shown.pose.yPlates, shown.pose.rot);
+    if (!meets(region, this.liftingNear)) return;
+    kernel.unplacePart(placement);
+    this.lift(placement);
+  };
+
+  private isLifted(placement: number): boolean {
+    return (this.liftedSlot[placement] ?? 0) !== 0;
+  }
+
+  private lift(placement: number): void {
+    if (placement >= this.liftedSlot.length) {
+      const grown = new Int32Array(Math.max(placement + 1, this.liftedSlot.length * 2));
+      grown.set(this.liftedSlot);
+      this.liftedSlot = grown;
+    }
+    this.lifted[this.liftedCount] = placement;
+    this.liftedSlot[placement] = ++this.liftedCount;
+  }
+
+  private unlift(placement: number): void {
+    const at = (this.liftedSlot[placement] ?? 0) - 1;
+    const last = this.lifted[--this.liftedCount] ?? 0;
+    this.lifted[at] = last;
+    this.liftedSlot[last] = at + 1;
+    this.liftedSlot[placement] = 0;
   }
 
   private keyOf(kernel: LayoutKernel, model: FaceColumns): number | null {

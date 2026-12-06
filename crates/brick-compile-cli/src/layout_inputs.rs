@@ -1,13 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use brick_compile::connect::{
+use brick_connect::MatingFace;
+use brick_extract::{
     published_faces, ConnectorExtractor, InferredFeatures, PrimitiveConnectors, PrimitiveTable,
     ShadowPatches, ShadowSnaps,
 };
-use brick_compile::model::bake_model;
-use brick_connect::MatingFace;
 use brick_layout::Axis;
+use brick_ldraw::model::bake_model;
 use brick_math::units::SIXTEENTHS_PER_LDU;
 
 use crate::connector_words::face_words;

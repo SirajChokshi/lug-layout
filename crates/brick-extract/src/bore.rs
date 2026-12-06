@@ -1,8 +1,8 @@
 use std::f64::consts::PI;
 
 use crate::bands::coaxial_radius;
-use crate::flatten::{ReferenceSpan, Triangle};
 use crate::technic::is_circular_primitive;
+use brick_ldraw::flatten::{ReferenceSpan, Triangle};
 use brick_math::affine::Vec3;
 use brick_math::identify::{identifies, sixteenth, IDENTIFY_LDU};
 use brick_math::trig::{cos, sin};
