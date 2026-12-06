@@ -145,6 +145,16 @@ describe("boundaryViolations", () => {
     expect(reads("source", helper)).toEqual(["3 environment a lookup of SOMEWHERE"]);
   });
 
+  it("leaves code that reads OUT_DIR only through an include out of the build-time rules", () => {
+    const library = [
+      'pub mod constants { include!(concat!(env!("OUT_DIR"), "/constants.rs")); }',
+      'pub fn home() -> Option<String> { std::env::var("HOME").ok() }',
+      "pub fn up(path: &Path) -> Option<&Path> { path.parent() }",
+      "",
+    ].join("\n");
+    expect(reads("source", library)).toEqual([]);
+  });
+
   it("lets a build script read its own crate and its sibling crates", () => {
     const source = [
       'const OWN: &str = "codes.json";',
