@@ -2267,6 +2267,7 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/test-fixtures/user-files/my-sign.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-slope-dome.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-steering-pins.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-models/cottage-on-baseplate.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-02 Synthetic model built from official LDraw library parts 3811, 3001 and 3031 |
 
 ## Hand-edited worlds
 
@@ -2288,6 +2289,7 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | LDCad Shadow Library, github.com/RolandMelkert/LDCadShadowLibrary at 9b1131fb1991f8c0bfc072325e4e12f6271aba35 | Roland Melkert and the LDCad Shadow Library contributors | CC BY-SA 4.0 |
 | Brick Railroad shadow patches, `tools/asset-pipeline/shadow-patches` | Brick Railroad | CC BY-SA 4.0 |
 | `packages/import/test-data/my-container-and-tank-wagons.ldr`, `packages/test-fixtures/bluebrick/synthetic-yard.bbm` and the parts, models and maps `wire_corpus.rs` writes | Brick Railroad | Licensed under CC BY 4.0 : see CAreadme.txt |
+| Fx Bricks, github.com/fx-bricks/fx-track-ldraw at 351eacd643d7e07259bc09fa3ce78af075b27c2b: the curve `wire_corpus.rs` imports as a user's own part, read from the pinned, never committed `.cache/third-party/fxbricks`; the corpus carries only its file paths, its title and what the compiler measured from it | Fx Bricks | each file's `!LICENSE` line |
 
 | File |
 |---|
@@ -2313,6 +2315,7 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/read-model.json` |
 | `packages/test-fixtures/compiler-wire/read-studio-rejected.json` |
 | `packages/test-fixtures/compiler-wire/read-studio.json` |
+| `packages/test-fixtures/compiler-wire/track-geometry-import-pieces.json` |
 | `packages/test-fixtures/compiler-wire/track-geometry-need.json` |
 | `packages/test-fixtures/compiler-wire/track-geometry.json` |
 | `packages/test-fixtures/compiler-wire/wheelset-rides.json` |

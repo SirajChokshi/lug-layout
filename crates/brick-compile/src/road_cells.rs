@@ -1,6 +1,6 @@
 use crate::compile::CompiledPart;
-use crate::flatten::StudReference;
 use crate::top_surface::{TopCell, TopSurface};
+use brick_ldraw::flatten::StudReference;
 use brick_math::identify::{
     identifies, sixteenths, IDENTIFY_LDU, IDENTIFY_REPRESENTATION_GUARD_LDU,
 };
@@ -138,8 +138,8 @@ mod tests {
 
     use super::*;
     use crate::compile::{compile_part, CompileOptions, RollingMode};
-    use crate::library::{Library, Lod};
-    use crate::technic::TechnicPrimitives;
+    use brick_extract::technic::TechnicPrimitives;
+    use brick_ldraw::library::{Library, Lod};
 
     struct Files(HashMap<String, String>);
 

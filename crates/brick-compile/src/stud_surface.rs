@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
-use crate::ldraw::Line;
-use crate::library::{resolve_reference, Library, Lod};
+use brick_ldraw::ldraw::Line;
+use brick_ldraw::library::{resolve_reference, Library, Lod};
 use brick_math::affine::{Affine, Vec3};
 
 const UNITS_PER_LDU: f64 = 1_000_000.0;
