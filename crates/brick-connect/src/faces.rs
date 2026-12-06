@@ -1,23 +1,23 @@
-use crate::wire;
+use crate::constants;
 use brick_math::affine::Vec3;
 use brick_math::identify::sixteenths;
 
-use super::{
+use crate::model::{
     column, direction_code, Bounding, Connector, Gender, GenericMatch, SectionShape, Shape, Source,
     Status,
 };
 
-pub const CAP_ROOT: u8 = wire::cap::ROOT;
-pub const CAP_FAR: u8 = wire::cap::FAR;
+pub const CAP_ROOT: u8 = constants::cap::ROOT;
+pub const CAP_FAR: u8 = constants::cap::FAR;
 
-pub const ROUND: u8 = wire::section::ROUND;
-pub const AXLE: u8 = wire::section::AXLE;
-pub const SQUARE: u8 = wire::section::SQUARE;
-pub const FLARE_JOINS_PREVIOUS: u8 = wire::section::FLARE_JOINS_PREVIOUS;
-pub const FLARE_JOINS_NEXT: u8 = wire::section::FLARE_JOINS_NEXT;
-pub const MALE_FINGER: u8 = wire::section::MALE_FINGER;
-pub const FEMALE_FINGER: u8 = wire::section::FEMALE_FINGER;
-pub const FINGER_RADIUS_UNSTATED: f64 = wire::section_size::FINGER_RADIUS_UNSTATED;
+pub const ROUND: u8 = constants::section::ROUND;
+pub const AXLE: u8 = constants::section::AXLE;
+pub const SQUARE: u8 = constants::section::SQUARE;
+pub const FLARE_JOINS_PREVIOUS: u8 = constants::section::FLARE_JOINS_PREVIOUS;
+pub const FLARE_JOINS_NEXT: u8 = constants::section::FLARE_JOINS_NEXT;
+pub const MALE_FINGER: u8 = constants::section::MALE_FINGER;
+pub const FEMALE_FINGER: u8 = constants::section::FEMALE_FINGER;
+pub const FINGER_RADIUS_UNSTATED: f64 = constants::section_size::FINGER_RADIUS_UNSTATED;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FaceSection {
