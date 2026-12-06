@@ -2,12 +2,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 
 use brick_compile::bake::ModelBaker;
-use brick_compile::connect::{
+use brick_compile::vehicle::PartFace;
+use brick_connect::{constants, Gender};
+use brick_extract::{
     published_faces, verified_patch_paths, ConnectorExtractor, InferredFeatures,
     PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
-use brick_compile::vehicle::PartFace;
-use brick_connect::{constants, Gender};
 use brick_ldraw::model::bake_model;
 use brick_ldraw::Library;
 use serde_json::{json, Value};
