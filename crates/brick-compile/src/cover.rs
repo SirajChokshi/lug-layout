@@ -23,17 +23,18 @@ pub use self::reservation::{part_cover_fits, AxisSpan, CellsCause, CellsTooLarge
 use self::round_facets::RoundFacets;
 pub use self::stud_field::{inscribed_radius, StudField};
 use self::triangle_tree::{TriangleHit, TriangleTree};
-use crate::affine::{Affine, Vec3};
-use crate::clip::{clip_to_box, polygon_area};
-use crate::flatten::INHERIT_COLOR;
-use crate::identify::sixteenth;
-use crate::lattice::STUD_LDU;
 use crate::mesh::{Mesh, WELD_EPSILON_LDU};
-use crate::record::{BakeRecord, RecordError};
-use crate::round::PlacedRound;
-use crate::trig::sincos;
+use crate::stud_fit::StudShape;
+use brick_geom::clip::{clip_to_box, polygon_area};
+use brick_ldraw::flatten::INHERIT_COLOR;
+use brick_ldraw::round::PlacedRound;
+use brick_math::affine::{Affine, Vec3};
+use brick_math::identify::sixteenth;
+use brick_math::trig::sincos;
+use brick_math::units;
 
-pub const PLATE_LDU: f64 = 8.0;
+const STUD_LDU: f64 = units::STUD_LDU as f64;
+const PLATE_LDU: f64 = units::PLATE_LDU as f64;
 pub const EMPTY_COLUMN: i32 = -1;
 const HALF_STUD_LDU: f64 = STUD_LDU / 2.0;
 const UPRIGHT_COSINE: f64 = 1.0 - 1e-9;
@@ -147,16 +148,13 @@ impl PartSolid {
         PartSolid::assemble(mesh, triangles, &colors, tree, &order)
     }
 
-    pub fn from_record(record: &BakeRecord) -> Result<Self, RecordError> {
-        let (triangles, colors) = mesh_triangles(&record.mesh);
-        if !is_permutation(&record.tree_order, triangles.len()) {
-            return Err(RecordError::Order);
+    pub fn from_ordered(mesh: &Mesh, tree_order: &[usize], rounds: &[PlacedRound]) -> Option<Self> {
+        let (triangles, colors) = mesh_triangles(mesh);
+        if !is_permutation(tree_order, triangles.len()) {
+            return None;
         }
-        let tree = TriangleTree::from_order(&triangles, &record.tree_order);
-        Ok(
-            PartSolid::assemble(&record.mesh, triangles, &colors, tree, &record.tree_order)
-                .with_rounds(&record.rounds),
-        )
+        let tree = TriangleTree::from_order(&triangles, tree_order);
+        Some(PartSolid::assemble(mesh, triangles, &colors, tree, tree_order).with_rounds(rounds))
     }
 
     pub fn with_rounds(self, rounds: &[PlacedRound]) -> Self {
@@ -279,13 +277,6 @@ fn enclosure_directions() -> Vec<Vec3> {
         }
     }
     directions
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct StudShape {
-    pub height: f64,
-    pub radius: f64,
-    pub inscribed_radius: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -1312,9 +1303,9 @@ fn bottom_plates(y: f64, bottom_y: f64) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clip::{clip_to_box, polygon_area};
-    use crate::flatten::Triangle;
     use crate::mesh;
+    use brick_geom::clip::{clip_to_box, polygon_area};
+    use brick_ldraw::flatten::Triangle;
 
     const STUD: StudShape = StudShape {
         height: 4.0,
@@ -1337,6 +1328,19 @@ mod tests {
     }
 
     fn solid(min: Vec3, max: Vec3, walls_along_z: bool, floor: bool, ceiling: f64) -> PartSolid {
+        PartSolid::from_mesh(&mesh::build(
+            &box_triangles(min, max, walls_along_z, floor, ceiling),
+            &[],
+        ))
+    }
+
+    fn box_triangles(
+        min: Vec3,
+        max: Vec3,
+        walls_along_z: bool,
+        floor: bool,
+        ceiling: f64,
+    ) -> Vec<Triangle> {
         let [x0, y0, z0] = min;
         let [x1, y1, z1] = max;
         let mut t = Vec::new();
@@ -1377,7 +1381,7 @@ mod tests {
                 [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]],
             );
         }
-        PartSolid::from_mesh(&mesh::build(&t, &[]))
+        t
     }
 
     #[test]
@@ -1841,7 +1845,7 @@ mod tests {
             solid([-10.0, 0.0, -10.0], [10.0, 24.0, 10.0], false, true, 12.0),
             tessellated([-40.0, 0.0, -40.0], [40.0, 8.0, 40.0], 4),
         ];
-        let sixteenth = 1.0 / f64::from(crate::identify::SIXTEENTHS_PER_LDU);
+        let sixteenth = 1.0 / f64::from(brick_math::units::SIXTEENTHS_PER_LDU);
         let float_slack = 1e-9;
         let axes = [
             (BOX_X0, BOX_X1, 0),
@@ -1867,11 +1871,32 @@ mod tests {
                 .copied()
                 .zip(boxes.instance.iter().copied())
                 .collect();
-            assert!(keys.windows(2).all(|pair| pair[0] < pair[1]));
+            assert!(keys.windows(2).all(|pair| pair[0] <= pair[1]));
+            let mut unions: Vec<((u32, u32), [i32; PART_BOX_INTS])> = Vec::new();
+            for (k, &key) in keys.iter().enumerate() {
+                let part_box = &boxes.boxes[k * PART_BOX_INTS..(k + 1) * PART_BOX_INTS];
+                match unions.last_mut() {
+                    Some((last, union)) if *last == key => {
+                        assert!(
+                            part_box[BOX_BOTTOM] >= union[BOX_TOP],
+                            "a part's boxes in cell {} rise in order without overlapping",
+                            key.0
+                        );
+                        for at in [BOX_X0, BOX_Z0, BOX_BOTTOM] {
+                            union[at] = union[at].min(part_box[at]);
+                        }
+                        for at in [BOX_X1, BOX_Z1, BOX_TOP] {
+                            union[at] = union[at].max(part_box[at]);
+                        }
+                    }
+                    _ => unions.push((key, part_box.try_into().expect("a box is six ints"))),
+                }
+            }
             let mut found = 0;
             for (instance, (part, _, matrix)) in parts.iter().enumerate() {
                 for cell in 0..cells.width * cells.depth {
-                    let entry = keys.binary_search(&(cell as u32, instance as u32));
+                    let entry =
+                        unions.binary_search_by_key(&(cell as u32, instance as u32), |u| u.0);
                     let Some(extent) = clipped_extent(&solids[*part], matrix, &cells, cell) else {
                         assert!(
                             entry.is_err(),
@@ -1891,7 +1916,7 @@ mod tests {
                         continue;
                     };
                     found += 1;
-                    let part_box = &boxes.boxes[k * PART_BOX_INTS..(k + 1) * PART_BOX_INTS];
+                    let part_box = &unions[k].1;
                     for &(low_at, high_at, axis) in &axes {
                         let low = f64::from(part_box[low_at]) * sixteenth;
                         let high = f64::from(part_box[high_at]) * sixteenth;
@@ -1917,9 +1942,79 @@ mod tests {
                     checked += 1;
                 }
             }
-            assert_eq!(found, boxes.len());
+            assert_eq!(found, unions.len());
         }
         assert!(checked > 1000, "{checked} boxes checked");
+    }
+
+    #[test]
+    fn a_part_whose_plan_changes_with_height_is_boxed_plate_by_plate_so_an_arm_hanging_below_its_body_leaves_the_floor_beside_it_clear(
+    ) {
+        let mut triangles = box_triangles([0.0, 16.0, 0.0], [20.0, 40.0, 20.0], true, true, 40.0);
+        triangles.extend(box_triangles(
+            [16.0, 4.0, 0.0],
+            [20.0, 20.0, 4.0],
+            true,
+            true,
+            20.0,
+        ));
+        let body_over_arm = PartSolid::from_mesh(&mesh::build(&triangles, &[]));
+        let brick = solid([0.0, 0.0, 0.0], [20.0, 24.0, 20.0], true, true, 28.0);
+        let boxes_of = |solid: PartSolid| {
+            let cells = cover_of(
+                &[solid],
+                &[(0, OPAQUE, Affine::IDENTITY)],
+                &[],
+                Some(CellLattice::phased(PHASE, 0.0)),
+            )
+            .cells
+            .expect("a phase gives cells");
+            let cell = cells
+                .part_cells
+                .cell
+                .first()
+                .copied()
+                .expect("the part has a box");
+            assert!(cells.part_cells.cell.iter().all(|&c| c == cell));
+            let sixteenths = |at: usize| f64::from(cells.part_cells.boxes[at]) / 16.0;
+            (0..cells.part_cells.len())
+                .map(|k| {
+                    let at = k * PART_BOX_INTS;
+                    [
+                        sixteenths(at + BOX_X0),
+                        sixteenths(at + BOX_X1),
+                        sixteenths(at + BOX_BOTTOM) + cells.bottom_y,
+                        sixteenths(at + BOX_TOP) + cells.bottom_y,
+                    ]
+                })
+                .collect::<Vec<_>>()
+        };
+        let pulled = WELD_EPSILON_LDU;
+        let sixteenth = 1.0 / 16.0;
+        let arm_then_body = boxes_of(body_over_arm);
+        assert_eq!(arm_then_body.len(), 2, "{arm_then_body:?}");
+        let [arm, body] = [arm_then_body[0], arm_then_body[1]];
+        assert!(
+            arm[0] >= 16.0 + pulled - sixteenth && arm[1] <= 20.0,
+            "{arm:?}"
+        );
+        assert!(arm[2] <= 4.0 + pulled && arm[3] == 16.0, "{arm:?}");
+        assert!(body[0] <= pulled && body[2] == 16.0, "{body:?}");
+        assert_eq!(boxes_of(brick).len(), 1);
+        let mut hollow = box_triangles([0.0, 0.0, 0.0], [20.0, 24.0, 20.0], true, true, 24.0);
+        hollow.extend(box_triangles(
+            [4.0, 0.0, 4.0],
+            [16.0, 20.0, 16.0],
+            true,
+            false,
+            20.0,
+        ));
+        let hollow_brick = PartSolid::from_mesh(&mesh::build(&hollow, &[]));
+        assert_eq!(
+            boxes_of(hollow_brick).len(),
+            1,
+            "walls on the cell edges bound it"
+        );
     }
 
     #[test]

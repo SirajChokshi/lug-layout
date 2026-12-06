@@ -1,18 +1,18 @@
 {
   "reply": {
     "blobs": {
-      "bogieInstances": [46355,48],
+      "bogieInstances": [72723,48],
       "columnBottom": [4707,780],
       "columnTop": [5487,780],
       "flat": [4707,0],
       "footingCell": [6267,0],
       "footingInstance": [6267,0],
       "footprint": [4707,0],
-      "partBoxes": [16171,29712],
-      "partCell": [6267,4952],
-      "partInstance": [11219,4952],
-      "vehicleBody": [45991,364],
-      "visibleBits": [45883,108]
+      "partBoxes": [22763,49488],
+      "partCell": [6267,8248],
+      "partInstance": [14515,8248],
+      "vehicleBody": [72359,364],
+      "visibleBits": [72251,108]
     },
     "cover": {
       "cells": {"bottomY":-8.0,"origin":[-970.0,-60.0],"size":[65,6]},

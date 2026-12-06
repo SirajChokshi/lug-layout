@@ -3,13 +3,14 @@ use std::cmp::Ordering;
 use num_bigint::BigInt;
 
 use crate::end_faces::FaceEnd;
-use crate::exact::{Decimal, Exact, ExactRational};
-use crate::exact_tree::{FlatPolygon, PlacementTree, PlanPoint};
 use crate::rail_scan::{
     level_scans_from_top, running_rails, scan_line_along, Interval, ScanLine, TopRailPair,
 };
+use brick_ldraw::exact_tree::{FlatPolygon, PlacementTree, PlanPoint};
+use brick_math::exact::{Decimal, Exact, ExactRational};
+use brick_math::units;
 
-const STUD_LDU: i64 = 20;
+const STUD_LDU: i64 = units::STUD_LDU as i64;
 const MM_PER_LDU: &str = "0.4";
 const HALF: &str = "0.5";
 

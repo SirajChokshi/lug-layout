@@ -35,6 +35,38 @@ function inside(point: Point, box: Box, margin: number): boolean {
   );
 }
 
+const QUARTER_POINTS = [1 / 4, 3 / 4] as const;
+const NANOMETRES_PER_MM = 1e6;
+
+type PointIndex = Map<number, Set<number>>;
+
+function nanometres(mm: number): number {
+  return Math.round(mm * NANOMETRES_PER_MM);
+}
+
+function pointIndex(points: ReadonlyArray<Point>): PointIndex {
+  const index: PointIndex = new Map();
+  for (const [x, y] of points) {
+    const ys = index.get(nanometres(x)) ?? new Set<number>();
+    ys.add(nanometres(y));
+    index.set(nanometres(x), ys);
+  }
+  return index;
+}
+
+function indexed(index: PointIndex, [x, y]: Point): boolean {
+  return index.get(nanometres(x))?.has(nanometres(y)) ?? false;
+}
+
+function quarterPointsBetween(bounds: ReadonlyArray<number>): number[] {
+  return bounds.slice(1).flatMap((to, index) => {
+    const from = bounds[index];
+    return from === undefined
+      ? []
+      : QUARTER_POINTS.map((fraction) => from + (to - from) * fraction);
+  });
+}
+
 function windows(grid: TileGrid): Box[] {
   const all: Box[] = [];
   for (let row = 0; row < grid.rows; row++) {
@@ -111,35 +143,70 @@ describe("SheetTiler", () => {
     }
   });
 
-  it("puts registration marks on the seams where both neighbours print them whole, at least two on every shared edge", () => {
+  it("puts one registration mark at each quarter point of every shared edge and at every four-page corner and nowhere else, on the seams where both neighbours print them whole, at least two on every shared edge", () => {
     for (const { extent, window, overlapMm } of CASES) {
       const grid = tiler.tile(extent, window, overlapMm);
       const reach = overlapMm * REACH;
       const all = windows(grid);
       const seamsX = grid.seamsX();
       const seamsY = grid.seamsY();
-      for (const mark of grid.marks()) {
-        const onSeam =
-          seamsX.some((x) => Math.abs(x - mark[0]) < EXACT) ||
-          seamsY.some((y) => Math.abs(y - mark[1]) < EXACT);
-        expect(onSeam).toBe(true);
-        expect(all.filter((box) => inside(mark, box, reach)).length).toBeGreaterThanOrEqual(2);
-      }
+      const marks = grid.marks();
+      const offTheSeams = marks.filter(
+        (mark) =>
+          !seamsX.some((x) => Math.abs(x - mark[0]) < EXACT) &&
+          !seamsY.some((y) => Math.abs(y - mark[1]) < EXACT),
+      );
+      const wholeOnFewerThanTwoPages = marks.filter(
+        (mark) => all.filter((box) => inside(mark, box, reach)).length < 2,
+      );
+      const edgesWithFewerThanTwoMarks: string[] = [];
       for (let row = 0; row < grid.rows; row++) {
         for (let column = 0; column < grid.columns; column++) {
           const own = grid.window(column, row);
-          const neighbours = [
-            column + 1 < grid.columns ? grid.window(column + 1, row) : null,
-            row + 1 < grid.rows ? grid.window(column, row + 1) : null,
-          ];
-          for (const other of neighbours.filter((box) => box !== null)) {
-            const shared = grid
-              .marks()
-              .filter((mark) => inside(mark, own, reach) && inside(mark, other, reach));
-            expect(shared.length).toBeGreaterThanOrEqual(2);
+          for (const [otherColumn, otherRow] of [
+            [column + 1, row],
+            [column, row + 1],
+          ] as const) {
+            if (otherColumn >= grid.columns || otherRow >= grid.rows) continue;
+            const other = grid.window(otherColumn, otherRow);
+            const shared = marks.filter(
+              (mark) => inside(mark, own, reach) && inside(mark, other, reach),
+            );
+            if (shared.length < 2) {
+              edgesWithFewerThanTwoMarks.push(
+                `${grid.name(column, row)}|${grid.name(otherColumn, otherRow)}`,
+              );
+            }
           }
         }
       }
+      const covered = grid.covered;
+      const edgeBoundsX = [covered.x, ...seamsX, covered.x + covered.width];
+      const edgeBoundsY = [covered.y, ...seamsY, covered.y + covered.height];
+      const edgeMarks: Point[] = [
+        ...seamsX.flatMap((x) => quarterPointsBetween(edgeBoundsY).map((y): Point => [x, y])),
+        ...seamsY.flatMap((y) => quarterPointsBetween(edgeBoundsX).map((x): Point => [x, y])),
+      ];
+      const cornerMarks = seamsX.flatMap((x) => seamsY.map((y): Point => [x, y]));
+      const placed = pointIndex(marks);
+      const expected = pointIndex([...edgeMarks, ...cornerMarks]);
+      expect({
+        offTheSeams,
+        wholeOnFewerThanTwoPages,
+        edgesWithFewerThanTwoMarks,
+        edgeMarksMissing: edgeMarks.filter((mark) => !indexed(placed, mark)),
+        cornerMarksMissing: cornerMarks.filter((mark) => !indexed(placed, mark)),
+        marksAtNeitherPlace: marks.filter((mark) => !indexed(expected, mark)),
+        markCount: marks.length,
+      }).toEqual({
+        offTheSeams: [],
+        wholeOnFewerThanTwoPages: [],
+        edgesWithFewerThanTwoMarks: [],
+        edgeMarksMissing: [],
+        cornerMarksMissing: [],
+        marksAtNeitherPlace: [],
+        markCount: edgeMarks.length + cornerMarks.length,
+      });
     }
   });
 

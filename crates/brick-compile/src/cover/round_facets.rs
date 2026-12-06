@@ -1,10 +1,12 @@
 use rustc_hash::FxHashMap;
 
-use crate::affine::{Affine, Vec3};
-use crate::identify::{identifies, IDENTIFY_LDU};
-use crate::lattice::STUD_LDU;
-use crate::round::{place, plan_axes, PlacedRound, RoundShape, UnitShape};
-use crate::trig::planar_length;
+use brick_ldraw::round::{place, plan_axes, PlacedRound, RoundShape, UnitShape};
+use brick_math::affine::{Affine, Vec3};
+use brick_math::identify::{identifies, IDENTIFY_LDU};
+use brick_math::trig::planar_length;
+use brick_math::units;
+
+const STUD_LDU: f64 = units::STUD_LDU as f64;
 
 const VERTICAL: usize = 1;
 const CELL_LDU: f64 = STUD_LDU;
@@ -267,7 +269,7 @@ fn bounding_spokes(center: Plan, corners: &[Plan; 3], rim: f64) -> Option<[Plan;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::trig::sincos;
+    use brick_math::trig::sincos;
 
     const SEGMENTS: f64 = 16.0;
     const RADIUS: f64 = 20.0;

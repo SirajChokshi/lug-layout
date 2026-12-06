@@ -7,10 +7,11 @@ use std::sync::Arc;
 use brick_compile::bake::{BakeError, LatticeShape, ModelBaker, RecordShelf};
 use brick_compile::compile::{rolling_mode_from_studs, stud_primitives_from_table};
 use brick_compile::cover::{tree_order, CoverShard, PartSolid};
-use brick_compile::model::bake_model;
 use brick_compile::record::{BakeRecord, RecordError};
 use brick_compile::vehicle::{part_bounds, RailHeadBand};
-use brick_compile::{compile_part, CompileOptions, Lod};
+use brick_compile::{compile_part, CompileOptions};
+use brick_ldraw::model::bake_model;
+use brick_ldraw::Lod;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashSet};
 
@@ -137,7 +138,7 @@ fn every_fixture_part_decodes_to_its_compiled_mesh_studs_bounds_and_the_same_sol
             "{reference}"
         );
         assert_eq!(decoded.rounds, compiled.rounds, "{reference}");
-        let rebuilt = PartSolid::from_record(&decoded).expect("a decoded record rebuilds");
+        let rebuilt = decoded.part_solid().expect("a decoded record rebuilds");
         assert!(
             rebuilt.same_bits(&PartSolid::from_mesh(&compiled.mesh).with_rounds(&compiled.rounds)),
             "{reference}"
@@ -160,24 +161,16 @@ fn a_record_carrying_another_order_is_refused_or_rebuilds_a_different_solid() {
     let built = PartSolid::from_mesh(&compiled.mesh).with_rounds(&compiled.rounds);
     let mut duplicated = record.clone();
     duplicated.tree_order[1] = duplicated.tree_order[0];
-    assert!(matches!(
-        PartSolid::from_record(&duplicated),
-        Err(RecordError::Order)
-    ));
+    assert!(matches!(duplicated.part_solid(), Err(RecordError::Order)));
     let mut short = record.clone();
     short.tree_order.pop();
-    assert!(matches!(
-        PartSolid::from_record(&short),
-        Err(RecordError::Order)
-    ));
+    assert!(matches!(short.part_solid(), Err(RecordError::Order)));
     let mut identity = record.clone();
     identity.tree_order = (0..record.tree_order.len()).collect();
     assert_ne!(identity.tree_order, record.tree_order);
-    let other = PartSolid::from_record(&identity).expect("a permutation rebuilds");
+    let other = identity.part_solid().expect("a permutation rebuilds");
     assert!(!other.same_bits(&built));
-    assert!(PartSolid::from_record(&record)
-        .expect("own order")
-        .same_bits(&built));
+    assert!(record.part_solid().expect("own order").same_bits(&built));
 }
 
 const RECORDED_TRAIN: &str = "10013-1.mpd";

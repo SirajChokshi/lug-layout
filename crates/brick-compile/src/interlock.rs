@@ -2,9 +2,9 @@ use std::cmp::Ordering;
 
 use crate::end_faces::FaceEnd;
 use crate::end_rails::{end_face_bands, residual_limit};
-use crate::exact::{Exact, ExactRational};
-use crate::exact_tree::{apply, FlatPolygon, PlacementTree};
 use crate::rail_scan::Interval;
+use brick_ldraw::exact_tree::{apply, FlatPolygon, PlacementTree};
+use brick_math::exact::{Exact, ExactRational};
 
 const X_AXIS: usize = 0;
 const Y_AXIS: usize = 1;

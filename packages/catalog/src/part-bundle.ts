@@ -263,6 +263,7 @@ export interface CatalogPartIds {
   readonly bricklinkFromKeywordOnly?: boolean;
   readonly components?: ReadonlyArray<CatalogPartComponent>;
   readonly stickerSheet?: boolean;
+  readonly notSoldAlone?: boolean;
 }
 
 export interface CatalogColorIds {
@@ -283,7 +284,10 @@ export interface IPartBundleLoader {
   loadManifestFile(): Promise<string>;
   loadIndex(lod: BundleLod): Promise<BundleIndex>;
   loadStudPrimitives(lod: BundleLod): Promise<ReadonlyArray<StudPrimitiveAsset>>;
-  loadPartShape(lod: BundleLod, part: CatalogPart): Promise<PartShapeRecord>;
+  loadPartShapes(
+    lod: BundleLod,
+    parts: ReadonlyArray<CatalogPart>,
+  ): Promise<ReadonlyArray<PartShapeRecord>>;
   loadModelRecord(lod: BundleLod, name: string): Promise<ModelRecord>;
   loadPartMesh(lod: BundleLod, file: string, priority: FetchPriority): Promise<PartMesh>;
   setPartMeshPriority(lod: BundleLod, file: string, priority: FetchPriority): void;

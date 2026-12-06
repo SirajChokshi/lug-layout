@@ -3,14 +3,14 @@ use std::f64::consts::PI;
 
 use num_bigint::BigInt;
 
-use crate::exact::{Decimal, ExactRational};
-use crate::exact_tree::{FlatPolygon, PlanPoint};
 use crate::rail_scan::{level_scans_from_top, merged_intervals, scan_line_along, Interval};
-use crate::trig::{cos, sin};
+use brick_ldraw::exact_tree::{FlatPolygon, PlanPoint};
+use brick_math::exact::{Decimal, ExactRational};
+use brick_math::identify::{IDENTIFY_TEN_THOUSANDTHS, TEN_THOUSANDTHS_PER_LDU};
+use brick_math::trig::{cos, sin};
 
 const SCAN_LEAD_LDU: i64 = 20;
 const BANDS_PER_PAIR: usize = 2;
-const RESIDUAL_TEXT: &str = "0.0005";
 
 #[derive(Clone, Debug)]
 pub struct MeasuredRail {
@@ -44,11 +44,11 @@ pub struct EndRail {
 }
 
 pub fn residual_limit() -> ExactRational {
-    ExactRational::from_exact(
-        &Decimal::parse(RESIDUAL_TEXT)
-            .expect("the residual limit is a decimal")
-            .exact(),
+    ExactRational::ratio(
+        IDENTIFY_TEN_THOUSANDTHS as i64,
+        TEN_THOUSANDTHS_PER_LDU as i64,
     )
+    .expect("the residual limit is a ratio of ten-thousandths")
 }
 
 pub fn rational_from_f64(value: f64) -> ExactRational {

@@ -13,6 +13,7 @@ import {
   exactRationalToFloat64,
   formatExactRational,
   parseExactRational,
+  STUD_LDU,
   ZETA16_ORDER,
   type ExactRationalText,
 } from "@brr/math";
@@ -65,9 +66,16 @@ export interface MeasuredCurveReport {
   readonly radiusStuds: number | null;
   readonly turnDegrees: number | null;
   readonly endFaceOffsetsLdu: readonly [number, number] | null;
+  readonly endFaces: ReadonlyArray<MeasuredEndFaceReport>;
   readonly offered: boolean;
   readonly reason: string;
   readonly system: string;
+}
+
+export interface MeasuredEndFaceReport {
+  readonly spanLdu: readonly [number, number];
+  readonly across: readonly [ExactRationalText, ExactRationalText] | null;
+  readonly reason: string;
 }
 
 export interface ThirdPartyTrackReport {
@@ -201,6 +209,8 @@ interface NativeMeasuredEnd {
   readonly residualLdu: number;
   readonly rail: NativeRail;
   readonly section: NativeSection | null;
+  readonly faceSpanLdu: readonly [number, number];
+  readonly faceAcross: readonly [unknown, unknown] | null;
 }
 
 interface NativeOutcome {
@@ -217,7 +227,7 @@ interface NativeOutcome {
   } | null;
 }
 
-interface NativeInterlock {
+interface NativeCurveInterlock {
   readonly face: string;
   readonly bandsIdentify: boolean;
 }
@@ -264,7 +274,7 @@ interface NativeCatalog {
       readonly part: string;
       readonly curve: NativeCurve | null;
       readonly outcome: NativeOutcome;
-      readonly interlock: NativeInterlock;
+      readonly interlock: NativeCurveInterlock;
     }>;
   }>;
   readonly systems: NativeSystems;
@@ -330,7 +340,7 @@ function systemsReport(native: NativeSystems): TrackSystemsReport {
   };
 }
 
-function vendorSystem(source: MeasuredCurveSource, interlock: NativeInterlock): string {
+function vendorSystem(source: MeasuredCurveSource, interlock: NativeCurveInterlock): string {
   const bands = interlock.bandsIdentify
     ? ""
     : ", and its rail bands identify with no official end's";
@@ -546,12 +556,35 @@ function measuredDerivation(curve: NativeCurve | null, outcome: NativeOutcome): 
   return `arc: radius ${outcome.radiusStuds} studs (centreline ${curve.centrelineRadiusLdu} LDU, the radius ${curve.mirroredRingPairs} pairs of its ${curve.rings} clean vertex rings mirror about), turn ${piece.exitTurn} step from the end faces' directions; not certified: its end faces lie ${entryOffset.toFixed(4)} and ${exitOffset.toFixed(4)} LDU inside the radial joint planes`;
 }
 
+function faceAcrossText(
+  across: readonly [unknown, unknown] | null,
+): readonly [ExactRationalText, ExactRationalText] | null {
+  return across === null ? null : [rationalText(across[0]), rationalText(across[1])];
+}
+
+function endFaceReports(outcome: NativeOutcome): ReadonlyArray<MeasuredEndFaceReport> {
+  const centrelineLdu = (outcome.radiusStuds ?? 0) * STUD_LDU;
+  return (outcome.piece?.ends ?? []).map((end) => {
+    const [inner, outer] = end.faceSpanLdu;
+    const across = faceAcrossText(end.faceAcross);
+    const span = `its end-face polygons reach ${inner} to ${outer} LDU from the centre along the face`;
+    return {
+      spanLdu: [inner, outer],
+      across,
+      reason:
+        across === null
+          ? `${span}, which don't identify to sixteenths within 0.0005 LDU of the ${centrelineLdu} LDU centreline`
+          : `${span}: ${(inner - centrelineLdu).toFixed(6)} and ${(outer - centrelineLdu).toFixed(6)} LDU from the ${centrelineLdu} LDU centreline, identified to sixteenths within 0.0005 LDU`,
+    };
+  });
+}
+
 function measuredReport(
   source: MeasuredCurveSource,
   part: string,
   curve: NativeCurve | null,
   outcome: NativeOutcome,
-  interlock: NativeInterlock,
+  interlock: NativeCurveInterlock,
 ): MeasuredCurveReport {
   return {
     part,
@@ -562,6 +595,7 @@ function measuredReport(
     turnDegrees: outcome.turn === null ? null : outcome.turn * DEGREES_PER_RADIAN,
     endFaceOffsetsLdu:
       curve === null ? null : [curve.endFaceOffsetsLdu[0], curve.endFaceOffsetsLdu[1]],
+    endFaces: endFaceReports(outcome),
     offered: outcome.piece !== null,
     reason: measuredReason(curve, outcome),
     system: vendorSystem(source, interlock),
@@ -587,13 +621,19 @@ function measuredPiece(
     joinClass: "lego-train",
     status: "unverified",
     thirdParty: { source: source.id, vendor: source.vendor },
-    connectors: native.ends.map((end) => ({
-      coefficients: [...end.coefficients],
-      heading: end.heading,
-      status: "unverified" as const,
-      residualLdu: end.residualLdu,
-      railPart: railPartId(end.rail),
-    })),
+    connectors: native.ends.map((end) => {
+      const across = faceAcrossText(end.faceAcross);
+      return {
+        coefficients: [...end.coefficients],
+        heading: end.heading,
+        status: "unverified" as const,
+        residualLdu: end.residualLdu,
+        railPart: railPartId(end.rail),
+        ...(across === null
+          ? {}
+          : { endFace: { from: across[0], to: across[1], status: "unverified" as const } }),
+      };
+    }),
     routes: [
       {
         from: 0,

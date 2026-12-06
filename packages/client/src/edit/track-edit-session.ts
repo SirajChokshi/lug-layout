@@ -1,6 +1,17 @@
 import type { PartAsset, PartShapeAsset } from "@brr/catalog";
 import type { PoseStatus } from "@brr/schema/bundle";
-import type { InsertionEnds, LayerTable, TrackArrangement, TrackChange } from "@brr/domain";
+import {
+  CANDIDATE_HELD,
+  CANDIDATE_PLACEMENT,
+  CANDIDATE_TARGET,
+  CANDIDATE_WORDS,
+  NO_TARGET,
+  arrangementSpan,
+  type InsertionEnds,
+  type LayerTable,
+  type TrackArrangement,
+  type TrackChange,
+} from "@brr/domain";
 import {
   PLATE_LDU,
   QUARTER_TURN_16,
@@ -9,16 +20,26 @@ import {
   zeta16ToStuds,
   type Pose16,
 } from "@brr/math";
-import { SCENE_BACKEND, type ISceneBackend, type TrackEndMarker } from "@brr/render";
+import { SCENE_BACKEND, type ChunkInstances, type ISceneBackend } from "@brr/render";
 import { inject, injectable } from "inversify";
 import type {
   CatalogColorView,
   CatalogItemView,
   IPlaceableCatalog,
 } from "../catalog/placeable-catalog.ts";
+import {
+  HeldConnectors,
+  candidatePose16,
+  candidateYPlates,
+  keepCandidate,
+  sameCandidate,
+  type ConnectorAim,
+  type IConnectorSnap,
+} from "../connect/connector-snap.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
 import {
+  CONNECTOR_SNAP,
   LAYER_SERVICE,
   PLACEABLE_CATALOG,
   PLAN_SERVICE,
@@ -31,15 +52,20 @@ import {
 import type { IRailYard } from "../trains/rail-yard.ts";
 import { blockRefusalText } from "./placement-hover-view.ts";
 import { studsText } from "./size-labels.ts";
+import type { NoFit } from "./smart-run.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
-import type { DragTargetView } from "./track-drag.ts";
+import type { DragTargetView, RailMismatch, SmartSkip } from "./track-drag.ts";
 import type { ITrackBrushStore } from "./track-brush-store.ts";
 import { colorDisplayName } from "../catalog/palette-index.ts";
 import type { ColorTable } from "../scene/viewer-scene.ts";
+import { TrackEndMarkers } from "./track-end-markers.ts";
 import {
+  END_PICK_FLOOR_LDU,
   RAMP_RATES,
+  type HeldShortfall,
   type JoinWithheld,
   type PieceSnap,
+  type SnapJoint,
   type SwitchLeverView,
   type TrackBlockView,
   type TrackBomLine,
@@ -51,6 +77,7 @@ import {
   type PreviewGhost,
   type TrackBlueprint,
   type TrackBrushView,
+  type TrackPreviewSupport,
   type TrackSystemView,
   systemOfTool,
   toolKeyOf,
@@ -101,6 +128,12 @@ export interface TrackPieceView {
   readonly mirror: string | null;
   readonly blocked: TrackBlockView | null;
   readonly offJointStuds: number | null;
+  readonly shortfall: HeldShortfall | null;
+  readonly spanStuds: number;
+  readonly noun: string;
+  readonly shorter: boolean;
+  readonly onLaid: boolean;
+  readonly hangs: number;
 }
 
 export interface TrackView {
@@ -125,9 +158,10 @@ export interface TrackView {
   readonly lastCommit: TrackCommitResult | null;
   readonly lastBlock: TrackBlockView | null;
   readonly lastWithheld: JoinWithheld | null;
-  readonly lastNoFit: boolean;
+  readonly lastNoFit: NoFit | null;
   readonly lastUnsupported: TrackUnsupportedView | null;
   readonly lastOverhangs: number;
+  readonly lastMismatched: ReadonlyArray<RailMismatch>;
   readonly unsupported: number | null;
   readonly crossings: ReadonlyArray<CrossingView>;
   readonly solve: TrackSolveStats | null;
@@ -135,7 +169,10 @@ export interface TrackView {
   readonly lowClearance: number | null;
   readonly lastLowClearance: TrackLowClearanceView | null;
   readonly height: TrackHeightView;
+  readonly preview: TrackPreviewSupport | null;
+  readonly lastPiers: number;
   readonly smart: boolean;
+  readonly lastSmartSkip: SmartSkip | null;
 }
 
 export interface TrackHeightView {
@@ -144,6 +181,8 @@ export interface TrackHeightView {
   readonly rampPlates: number;
   readonly rampRates: ReadonlyArray<number>;
   readonly tallestTrain: TallestTrain | null;
+  readonly buildPiers: boolean;
+  readonly straightStuds: number;
 }
 
 export interface TrackToolView {
@@ -189,22 +228,22 @@ export interface TrackClickRefusal {
 export type LayOrigin =
   | {
       readonly kind: "drag";
+      readonly mismatched: ReadonlyArray<RailMismatch>;
       readonly goal: Pose16 | null;
+      readonly smartSkip: SmartSkip | null;
       readonly end: Pose16 | null;
-      readonly firstLaid: number;
       readonly blocked: TrackBlockView | null;
       readonly withheld: JoinWithheld | null;
-      readonly noFit: boolean;
+      readonly noFit: NoFit | null;
     }
   | {
       readonly kind: "extension";
       readonly goal: Pose16 | null;
       readonly run: ExtensionRun;
       readonly end: Pose16;
-      readonly firstLaid: number;
     }
-  | { readonly kind: "loop"; readonly goal: Pose16; readonly firstLaid: number }
-  | { readonly kind: "held"; readonly joinsBefore: number; readonly firstLaid: number };
+  | { readonly kind: "loop"; readonly goal: Pose16 }
+  | { readonly kind: "held"; readonly joinsBefore: number };
 
 export interface TrackLayRequest {
   readonly change: TrackChange;
@@ -244,6 +283,7 @@ export interface ITrackEditSession {
   view(): TrackEditView;
   chooseBrush(id: string): boolean;
   pick(id: string): boolean;
+  itemInstances(id: string): ChunkInstances | null;
   drop(): void;
   holding(): boolean;
   dragging(): boolean;
@@ -269,6 +309,7 @@ export interface ITrackEditSession {
     thirdParty: boolean,
   ): void;
   moveDrag(hitX: number, hitZ: number): TrackEditView;
+  continueClosure(deadlineMs: number): TrackEditView | null;
   endDrag(
     hit: boolean,
     hitX: number,
@@ -291,17 +332,22 @@ export interface ITrackEditSession {
   throwSwitchAt(hitX: number, hitZ: number): SwitchAttempt;
   throwSwitches(pieces: ReadonlyArray<number>): SwitchAttempt;
   switchRefusal(piece: number, x: number, z: number): TrackClickRefusal | null;
-  finishLay(lay: TrackLayRequest): void;
+  finishLay(lay: TrackLayRequest, change: TrackChange): void;
+  edited(redone: TrackChange | null): void;
   settleLay(lay: TrackLayRequest): void;
   finishThrow(thrown: SwitchThrowRequest): void;
   piering(): boolean;
   setPiering(on: boolean): void;
+  notePiers(count: number): void;
+  buildsPiers(): boolean;
+  setBuildPiers(on: boolean): void;
   abandonLay(): void;
   refuseOnLayer(): void;
   raise(plates: number): number | null;
   setRampPlates(plates: number): boolean;
   interruptDrag(): void;
   clearEnds(): void;
+  resetWorld(): void;
   targetEnds(targets: ReadonlyArray<number>): void;
   turnHeld(direction: TurnDirection): void;
   nextConnector(): void;
@@ -363,7 +409,7 @@ const BLUEPRINT_ALIASES: Readonly<Record<TrackBlueprint, ReadonlyArray<string>>>
 };
 const BLUEPRINT_SIZES: Readonly<Record<TrackBlueprint, number | null>> = {
   oval: 2,
-  "double-oval": 2,
+  "double-oval": 6,
   "passing-siding": 2,
   crossover: null,
   "reversing-loop": null,
@@ -441,15 +487,14 @@ function pieceToolOf(track: TrackDrawing, catalogIndex: number): string | null {
   const { system } = track.pieceByIndex(catalogIndex).piece;
   return track.systems().some((kit) => kit.system === system) ? system : null;
 }
-
-const TRACK_HEADING_RADIANS = (2 * Math.PI) / ZETA16_ORDER;
 const NOTHING: { readonly kind: "none" } = { kind: "none" };
 const NO_ENDS: ReadonlyArray<number> = [];
-const JOINABLE_CANDIDATES = 8;
+const NO_MISMATCHES: ReadonlyArray<RailMismatch> = [];
+const JOINABLE_REACH_LDU = Number.POSITIVE_INFINITY;
 const VERDICT_UNKNOWN = 0;
 const VERDICT_JOINS = 1;
 const VERDICT_REFUSED = 2;
-const NO_MARKERS: ReadonlyArray<TrackEndMarker> = [];
+const NO_LAID: ReadonlySet<number> = new Set();
 
 type HeldSource =
   | { readonly kind: "piece"; readonly catalogIndex: number }
@@ -463,6 +508,10 @@ type HeldSource =
 
 type BlueprintSource = Extract<HeldSource, { readonly kind: "blueprint" }>;
 
+function toolOfRow(id: string, source: HeldSource | null): string | null {
+  return trackToolSystem(id) ?? (source?.kind === "blueprint" ? source.system : null);
+}
+
 interface HeldAim {
   readonly hitX: number;
   readonly hitZ: number;
@@ -470,15 +519,50 @@ interface HeldAim {
   readonly latticeZ: number;
 }
 
+interface SnapPreference {
+  readonly placement: number;
+  readonly target: number;
+  readonly held: number;
+}
+
 interface HeldPiece {
   readonly source: HeldSource;
   readonly arrangement: TrackArrangement;
   readonly connector: number;
+  readonly prefer: SnapPreference | null;
   readonly heading: number;
   readonly insertEnds: InsertionEnds | null;
   readonly snap: PieceSnap | null;
   readonly blocked: TrackBlockView | null;
   readonly aim: HeldAim | null;
+  readonly onLaid: boolean;
+}
+
+function spanStuds(arrangement: TrackArrangement): number {
+  return Math.round(arrangementSpan(arrangement)?.whole ?? 0);
+}
+
+function candidateOn(words: Int32Array, index: number, placement: number, target: number): boolean {
+  const at = index * CANDIDATE_WORDS;
+  return words[at + CANDIDATE_PLACEMENT] === placement && words[at + CANDIDATE_TARGET] === target;
+}
+
+function chosenCandidate(words: Int32Array, count: number, prefer: SnapPreference | null): number {
+  if (count === 0) return -1;
+  if (!prefer || !candidateOn(words, 0, prefer.placement, prefer.target)) return 0;
+  for (let i = 0; i < count; i++) {
+    if (
+      candidateOn(words, i, prefer.placement, prefer.target) &&
+      words[i * CANDIDATE_WORDS + CANDIDATE_HELD] === prefer.held
+    ) {
+      return i;
+    }
+  }
+  return 0;
+}
+
+function normalized(connector: number, count: number): number {
+  return ((connector % count) + count) % count;
 }
 
 function linesApartStuds({ ends }: TrackArrangement): number {
@@ -486,7 +570,12 @@ function linesApartStuds({ ends }: TrackArrangement): number {
   return Math.round(Math.max(...across) - Math.min(...across));
 }
 
-function extentStuds(track: TrackDrawing, { pieces }: TrackArrangement): string {
+interface ExtentLdu {
+  readonly wide: number;
+  readonly deep: number;
+}
+
+function extentLdu(track: TrackDrawing, { pieces }: TrackArrangement): ExtentLdu {
   let minX = Number.POSITIVE_INFINITY;
   let minZ = Number.POSITIVE_INFINITY;
   let maxX = Number.NEGATIVE_INFINITY;
@@ -498,7 +587,12 @@ function extentStuds(track: TrackDrawing, { pieces }: TrackArrangement): string 
     maxX = Math.max(maxX, box.maxX);
     maxZ = Math.max(maxZ, box.maxZ);
   }
-  return `${studsText(maxX - minX)} × ${studsText(maxZ - minZ)}`;
+  return { wide: maxX - minX, deep: maxZ - minZ };
+}
+
+function extentStuds(track: TrackDrawing, arrangement: TrackArrangement): string {
+  const { wide, deep } = extentLdu(track, arrangement);
+  return `${studsText(wide)} × ${studsText(deep)}`;
 }
 
 function otherBrushText(track: TrackDrawing, { pieces }: TrackArrangement): string | null {
@@ -517,15 +611,16 @@ function heldBlueprintLabel(
   const label = BLUEPRINT_LABELS[blueprint];
   switch (blueprint) {
     case "oval":
-      return `${label} · ${size} a side · ${extentStuds(track, arrangement)}`;
+      return `${label} · ${straightsASide(size)} · ${extentStuds(track, arrangement)} studs`;
     case "double-oval": {
       const crossover = track.blueprint("crossover", 0, hand, systemOfTool(system));
-      const apart = crossover ? ` · ${linesApartStuds(crossover)} apart` : "";
-      return `${label} · inner ${size} a side${apart} · ${extentStuds(track, arrangement)}`;
+      const apart = crossover ? ` · lines ${linesApartStuds(crossover)} studs apart` : "";
+      return `${label} · inner ${straightsASide(size)}${apart} · ${extentStuds(track, arrangement)} studs`;
     }
     case "crossover":
-      return `${label}, tracks ${linesApartStuds(arrangement)} studs apart`;
+      return `${label}, tracks ${linesApartStuds(arrangement)} studs apart · ${spanStuds(arrangement)} studs long`;
     case "passing-siding":
+      return `${label} · ${spanStuds(arrangement)} studs long`;
     case "reversing-loop":
       return label;
     default: {
@@ -533,6 +628,11 @@ function heldBlueprintLabel(
       throw new Error(`unhandled blueprint ${String(unhandled)}`);
     }
   }
+}
+
+function straightsASide(size: number): string {
+  if (size === 0) return "a circle, no straights";
+  return `${size} ${size === 1 ? "straight" : "straights"} a side`;
 }
 
 function undrawableTrack(
@@ -543,28 +643,6 @@ function undrawableTrack(
   return parts
     .filter((part) => part.role === "track" && !drawable.has(part.id))
     .map((part) => ({ id: part.id.replace("ldraw:", ""), title: part.title }));
-}
-
-function endMarkers(
-  track: TrackDrawing,
-  targets: ReadonlyArray<number>,
-  misses: ReadonlyArray<number>,
-  joinables: ReadonlyArray<number>,
-): ReadonlyArray<TrackEndMarker> {
-  const gapped = track.gappedEnds();
-  return track.openEnds().map((end, index) => ({
-    xLdu: end.xLdu,
-    yLdu: track.bandBottomLdu(end.yPlates),
-    zLdu: end.zLdu,
-    headingRadians: end.heading * TRACK_HEADING_RADIANS,
-    kind: targets.includes(index)
-      ? "target"
-      : joinables.includes(index)
-        ? "joinable"
-        : gapped.has(index) || misses.includes(index)
-          ? "gap"
-          : "open",
-  }));
 }
 
 @injectable()
@@ -585,30 +663,51 @@ export class TrackEditSession implements ITrackEditSession {
   private lastCommit: TrackCommitResult | null = null;
   private lastBlock: TrackBlockView | null = null;
   private lastWithheld: JoinWithheld | null = null;
-  private lastNoFit = false;
+  private lastNoFit: NoFit | null = null;
+  private laidPieces: ReadonlySet<number> = NO_LAID;
+  private laidVersion = -1;
+  private laidVerdicts = new WeakMap<Pose16, boolean>();
+  private laidVerdictsBands = -1;
   private lastUnsupported: TrackUnsupportedView | null = null;
+  private lastPiers = 0;
+  private buildPiers = true;
+  private trackPreview: TrackPreviewSupport | null = null;
+  private trackBuildPiers = true;
+  private trackLastPiers = 0;
   private lastOverhangs = 0;
+  private lastMismatched: ReadonlyArray<RailMismatch> = NO_MISMATCHES;
+  private layMismatches = new WeakMap<TrackChange, ReadonlyArray<RailMismatch>>();
   private snapTargetsEnd: number | null = null;
   private snapTargets: ReadonlyArray<number> = NO_ENDS;
   private dragEndsFor: DragTargetView | null = null;
   private dragTargets: ReadonlyArray<number> = NO_ENDS;
   private dragMisses: ReadonlyArray<number> = NO_ENDS;
-  private endsDrawing: TrackDrawing | null = null;
-  private endsVersion = -1;
-  private endsTargets: ReadonlyArray<number> | null = null;
-  private endsMisses: ReadonlyArray<number> | null = null;
-  private endsJoinables: ReadonlyArray<number> | null = null;
   private joinableShown: number | null = null;
   private joinableEnds: ReadonlyArray<number> = NO_ENDS;
-  private readonly nearestEnds = new Int32Array(JOINABLE_CANDIDATES);
-  private readonly nearestDistances = new Float64Array(JOINABLE_CANDIDATES);
+  private readonly heldConnectors = new WeakMap<TrackArrangement, HeldConnectors>();
+  private readonly aim: ConnectorAim = {
+    xLdu: 0,
+    zLdu: 0,
+    yPlates: 0,
+    heading: 0,
+    anchor: 0,
+    reachLdu: 0,
+    behindLdu: 0,
+    risePlates: Number.POSITIVE_INFINITY,
+    targetPlacement: NO_TARGET,
+    target: NO_TARGET,
+  };
+  private joint: SnapJoint | null = null;
+  private jointTrack: TrackDrawing | null = null;
+  private jointVersion = -1;
+  private readonly jointWords = new Int32Array(CANDIDATE_WORDS);
   private verdicts = new Uint8Array(0);
   private verdictsArrangement: TrackArrangement | null = null;
   private verdictsConnector = -1;
   private verdictsVersion = -1;
   private verdictsBands = -1;
   private verdictsLayers: LayerTable | null = null;
-  private endsShown: ReadonlyArray<TrackEndMarker> = NO_MARKERS;
+  private readonly endMarkers = new TrackEndMarkers();
   private lastEditView: TrackEditView | null = null;
   private lastTrack: TrackView | null = null;
   private trackDrawing: TrackDrawing | null = null;
@@ -620,10 +719,11 @@ export class TrackEditSession implements ITrackEditSession {
   private trackCommit: TrackCommitResult | null = null;
   private trackBlock: TrackBlockView | null = null;
   private trackWithheld: JoinWithheld | null = null;
-  private trackNoFit = false;
+  private trackNoFit: NoFit | null = null;
   private trackSmart = false;
   private trackLastUnsupported: TrackUnsupportedView | null = null;
   private trackLastOverhangs = 0;
+  private trackMismatched: ReadonlyArray<RailMismatch> = NO_MISMATCHES;
   private trackDrag: TrackDragView | null = null;
   private trackExtend: TrackExtendView | null = null;
   private trackOverhangs = 0;
@@ -636,12 +736,14 @@ export class TrackEditSession implements ITrackEditSession {
   private trackDrawingPlates = 0;
   private trackRampPlates = 0;
   private trackTallest: TallestTrain | null = null;
+  private trackSmartSkip: SmartSkip | null = null;
   private lastLow: TrackLowClearanceView | null = null;
   private placingPiers = false;
   private blockedSnap: PieceSnap | null = null;
   private blockedBands = -1;
   private blockedLayers: LayerTable | null = null;
   private smartOn: boolean;
+  private lastSmartSkip: SmartSkip | null = null;
 
   constructor(
     @inject(TRACK_WORLD) private readonly trackWorld: ITrackWorld,
@@ -655,6 +757,7 @@ export class TrackEditSession implements ITrackEditSession {
     @inject(PLAN_SERVICE) private readonly plans: Pick<IPlanService, "tableRegions">,
     @inject(TRACK_BRUSH_STORE) private readonly brushStore: ITrackBrushStore,
     @inject(SMART_TRACK_STORE) private readonly smartStore: ISmartTrackStore,
+    @inject(CONNECTOR_SNAP) private readonly connectorSnap: IConnectorSnap,
   ) {
     this.smartOn = smartStore.load();
   }
@@ -662,7 +765,9 @@ export class TrackEditSession implements ITrackEditSession {
   setSmart(on: boolean): void {
     if (on === this.smartOn) return;
     this.smartOn = on;
+    this.clearLayOutcome();
     this.smartStore.save(on);
+    this.trackWorld.drawing()?.setSmart(on);
   }
 
   start(): ReadonlyArray<CatalogItemView> {
@@ -764,25 +869,15 @@ export class TrackEditSession implements ITrackEditSession {
   pick(id: string): boolean {
     const track = this.trackWorld.drawing();
     if (!track) return false;
-    const pieceIndex = this.trackPieceIndex(track, id);
-    const blueprint = blueprintOf(track, id);
-    const tool = trackToolSystem(id);
-    if (tool === null && blueprint === null && pieceIndex === null) return false;
+    const source = this.sourceOf(track, id);
+    const tool = toolOfRow(id, source);
+    if (tool === null && source === null) return false;
     if (tool !== null) {
       if (!track.useTool(tool)) return false;
       const brush = track.activeBrush;
       if (brush !== null) this.chooseCategory(brush.key);
     }
-    const source: HeldSource | null = blueprint
-      ? {
-          kind: "blueprint",
-          ...blueprint,
-          size: BLUEPRINT_SIZES[blueprint.blueprint] ?? 0,
-          hand: 0,
-        }
-      : pieceIndex === null
-        ? null
-        : { kind: "piece", catalogIndex: pieceIndex };
+    track.setSmart(this.smartOn);
     const arrangement = source === null ? null : this.arrangementOf(track, source);
     if (source !== null && arrangement === null) return false;
     track.cancelDrag();
@@ -795,22 +890,27 @@ export class TrackEditSession implements ITrackEditSession {
             source,
             arrangement,
             connector: 0,
+            prefer: null,
             heading: 0,
             insertEnds: null,
             snap: null,
             blocked: null,
             aim: null,
+            onLaid: false,
           };
+    this.laidPieces = NO_LAID;
     this.showGhost(null);
     this.trackWorld.requestPieceMeshes();
     this.lastCommit = null;
     this.lastBlock = null;
+    this.lastMismatched = NO_MISMATCHES;
     return true;
   }
 
   drop(): void {
     const track = this.trackWorld.drawing();
     this.held = null;
+    this.lastMismatched = NO_MISMATCHES;
     track?.cancelDrag();
     track?.extension.drop();
     this.showGhost(null);
@@ -840,30 +940,77 @@ export class TrackEditSession implements ITrackEditSession {
       return null;
     }
     this.aimTables(track);
-    const snap = this.snapHeld(track, held, hitX, hitZ, latticeX, latticeZ);
+    const snap = this.snapHeld(track, held, latticeX, latticeZ);
     const blocked = this.heldBlock(track, held, snap);
-    if (snap !== held.snap || blocked !== held.blocked) {
-      this.held = { ...held, snap, blocked, aim: { hitX, hitZ, latticeX, latticeZ } };
+    const prefer =
+      held.prefer &&
+      snap.end !== null &&
+      track.openEndAt(held.prefer.placement, held.prefer.target) === snap.end
+        ? held.prefer
+        : null;
+    if (snap !== held.snap || blocked !== held.blocked || prefer !== held.prefer) {
+      const aim = { hitX, hitZ, latticeX, latticeZ };
+      const onLaid = blocked?.kind === "track" && this.sitsOnLaid(track, held, snap, aim);
+      this.held = { ...held, prefer, snap, blocked, onLaid, aim };
     }
     this.showGhost(
-      track.arrangementGhost(held.arrangement, snap.placement, snap.yPlates, blocked !== null),
+      this.held?.onLaid
+        ? null
+        : track.arrangementGhost(
+            held.arrangement,
+            snap.placement,
+            snap.yPlates,
+            blocked !== null,
+            snap.replaces,
+          ),
     );
     const joinable =
-      snap.end !== null && blocked === null ? null : this.joinableEnd(track, held, hitX, hitZ);
+      snap.end !== null && blocked === null
+        ? null
+        : this.joinableEnd(track, held, latticeX, latticeZ);
     this.targetTrackEnds(this.snapTargetsOf(snap), snap.misses, this.joinablesOf(joinable));
     return this.view();
+  }
+
+  private sitsOnLaid(track: TrackDrawing, held: HeldPiece, snap: PieceSnap, aim: HeldAim): boolean {
+    if (this.laidPieces.size === 0) return false;
+    if (track.version !== this.laidVersion) {
+      this.laidPieces = NO_LAID;
+      return false;
+    }
+    const under = track.laidPieceUnder(aim.latticeX, aim.latticeZ);
+    if (under !== null && this.laidPieces.has(under)) return true;
+    if (snap.replaces.size === 0) {
+      return track.clearOfAllBut(held.arrangement, snap.placement, snap.yPlates, this.laidPieces);
+    }
+    return this.dropClearOfLaid(track, held, snap);
+  }
+
+  private dropClearOfLaid(track: TrackDrawing, held: HeldPiece, snap: PieceSnap): boolean {
+    if (track.bandsVersion !== this.laidVerdictsBands) {
+      this.laidVerdicts = new WeakMap();
+      this.laidVerdictsBands = track.bandsVersion;
+    }
+    const known = this.laidVerdicts.get(snap.placement);
+    if (known !== undefined) return known;
+    const passable = new Set(this.laidPieces);
+    for (const piece of snap.replaces) passable.add(piece);
+    const clear =
+      track.arrangementBlock(held.arrangement, snap.placement, snap.yPlates, passable) === null;
+    this.laidVerdicts.set(snap.placement, clear);
+    return clear;
   }
 
   private joinableEnd(
     track: TrackDrawing,
     held: HeldPiece,
-    hitX: number,
-    hitZ: number,
+    latticeX: number,
+    latticeZ: number,
   ): number | null {
     const { arrangement } = held;
     const ends = arrangement.ends.length;
     if (ends === 0) return null;
-    const connector = ((held.connector % ends) + ends) % ends;
+    const connector = normalized(held.connector, ends);
     this.trackWorld.ensureObstacles();
     const layers = this.layers.table();
     if (
@@ -881,17 +1028,176 @@ export class TrackEditSession implements ITrackEditSession {
       this.verdictsBands = track.bandsVersion;
       this.verdictsLayers = layers;
     }
-    const count = track.nearestEnds(hitX, hitZ, this.nearestEnds, this.nearestDistances);
-    for (let k = 0; k < count; k++) {
-      const end = this.nearestEnds[k] ?? 0;
+    const count = this.aimAt(
+      track,
+      held,
+      latticeX,
+      latticeZ,
+      JOINABLE_REACH_LDU,
+      JOINABLE_REACH_LDU,
+    );
+    const words = this.connectorSnap.candidates();
+    for (let i = 0; i < count; i++) {
+      const at = i * CANDIDATE_WORDS;
+      const end = track.openEndAt(
+        words[at + CANDIDATE_PLACEMENT] ?? -1,
+        words[at + CANDIDATE_TARGET] ?? -1,
+      );
+      if (end === null) continue;
       if (this.verdicts[end] === VERDICT_UNKNOWN) {
-        const snap = track.endSnap(arrangement, connector, end);
+        const joint = this.jointOf(words, i, end, true);
         this.verdicts[end] =
-          this.snapBlock(track, held, snap) === null ? VERDICT_JOINS : VERDICT_REFUSED;
+          joint !== null &&
+          this.snapBlock(track, held, track.jointSnap(arrangement, joint)) === null
+            ? VERDICT_JOINS
+            : VERDICT_REFUSED;
       }
       if (this.verdicts[end] === VERDICT_JOINS) return end;
     }
     return null;
+  }
+
+  private heldConnectorsOf(arrangement: TrackArrangement): HeldConnectors {
+    const known = this.heldConnectors.get(arrangement);
+    if (known) return known;
+    const held = new HeldConnectors(
+      "track",
+      arrangement.ends.map((pose) => ({ pose, yPlates: 0 })),
+    );
+    this.heldConnectors.set(arrangement, held);
+    return held;
+  }
+
+  private aimAt(
+    track: TrackDrawing,
+    held: HeldPiece,
+    latticeX: number,
+    latticeZ: number,
+    reachLdu: number,
+    behindLdu: number,
+    pinned: SnapPreference | null = null,
+    risePlates = Number.POSITIVE_INFINITY,
+  ): number {
+    const ends = held.arrangement.ends.length;
+    if (ends === 0) return 0;
+    const aim = this.aim;
+    aim.risePlates = risePlates;
+    aim.targetPlacement = pinned ? pinned.placement : NO_TARGET;
+    aim.target = pinned ? pinned.target : NO_TARGET;
+    aim.xLdu = latticeX;
+    aim.zLdu = latticeZ;
+    aim.yPlates = track.drawingPlates;
+    aim.heading = held.heading;
+    aim.anchor = normalized(held.connector, ends);
+    aim.reachLdu = reachLdu;
+    aim.behindLdu = behindLdu;
+    return this.connectorSnap.aim(track, this.heldConnectorsOf(held.arrangement), aim);
+  }
+
+  private jointOf(
+    words: Int32Array,
+    index: number,
+    end: number,
+    atCursor: boolean,
+  ): SnapJoint | null {
+    const placement = candidatePose16(words, index);
+    if (placement === null) return null;
+    return {
+      end,
+      connector: words[index * CANDIDATE_WORDS + CANDIDATE_HELD] ?? 0,
+      placement,
+      yPlates: candidateYPlates(words, index),
+      atCursor,
+    };
+  }
+
+  private jointNear(
+    track: TrackDrawing,
+    held: HeldPiece,
+    latticeX: number,
+    latticeZ: number,
+  ): SnapJoint | null {
+    const reach = track.endReachLdu;
+    const anchor = normalized(held.connector, held.arrangement.ends.length);
+    let count = this.aimAt(track, held, latticeX, latticeZ, reach, END_PICK_FLOOR_LDU, null, 0);
+    let words = this.connectorSnap.candidates();
+    if (count === 0) {
+      count = this.aimAt(track, held, latticeX, latticeZ, reach, END_PICK_FLOOR_LDU);
+      words = this.connectorSnap.candidates();
+      if (count > 0 && words[CANDIDATE_HELD] !== anchor) count = 0;
+    }
+    const atCursor = count > 0 && words[CANDIDATE_HELD] === anchor;
+    const { prefer } = held;
+    if (prefer && count > 0 && candidateOn(words, 0, prefer.placement, prefer.target)) {
+      count = this.aimAt(track, held, latticeX, latticeZ, reach, END_PICK_FLOOR_LDU, prefer);
+      words = this.connectorSnap.candidates();
+    }
+    const chosen = chosenCandidate(words, count, prefer);
+    if (chosen < 0) {
+      this.joint = null;
+      return null;
+    }
+    if (
+      this.joint !== null &&
+      this.joint.atCursor === atCursor &&
+      this.jointTrack === track &&
+      this.jointVersion === track.version &&
+      sameCandidate(words, chosen, this.jointWords, 0)
+    ) {
+      return this.joint;
+    }
+    const at = chosen * CANDIDATE_WORDS;
+    const end = track.openEndAt(
+      words[at + CANDIDATE_PLACEMENT] ?? -1,
+      words[at + CANDIDATE_TARGET] ?? -1,
+    );
+    this.joint = end === null ? null : this.jointOf(words, chosen, end, atCursor);
+    this.jointTrack = track;
+    this.jointVersion = track.version;
+    keepCandidate(words, chosen, this.jointWords, 0);
+    return this.joint;
+  }
+
+  private nextPreference(
+    track: TrackDrawing,
+    held: HeldPiece,
+    direction: TurnDirection,
+  ): SnapPreference | null {
+    const { aim } = held;
+    if (!aim) return held.prefer;
+    const shownJoint = held.snap?.connector ?? 0;
+    const near = this.aimAt(
+      track,
+      held,
+      aim.latticeX,
+      aim.latticeZ,
+      track.endReachLdu,
+      END_PICK_FLOOR_LDU,
+    );
+    const nearWords = this.connectorSnap.candidates();
+    const shown = chosenCandidate(nearWords, near, held.prefer);
+    if (shown < 0) return held.prefer;
+    const at = shown * CANDIDATE_WORDS;
+    const on: SnapPreference = {
+      placement: nearWords[at + CANDIDATE_PLACEMENT] ?? -1,
+      target: nearWords[at + CANDIDATE_TARGET] ?? -1,
+      held: shownJoint,
+    };
+    const count = this.aimAt(
+      track,
+      held,
+      aim.latticeX,
+      aim.latticeZ,
+      track.endReachLdu,
+      END_PICK_FLOOR_LDU,
+      on,
+    );
+    const words = this.connectorSnap.candidates();
+    const ownEnds: number[] = [];
+    for (let i = 0; i < count; i++) ownEnds.push(words[i * CANDIDATE_WORDS + CANDIDATE_HELD] ?? 0);
+    ownEnds.sort((a, b) => a - b);
+    const next = ownEnds[normalized(ownEnds.indexOf(shownJoint) + direction, ownEnds.length)];
+    return next === undefined ? held.prefer : { ...on, held: next };
   }
 
   private joinablesOf(end: number | null): ReadonlyArray<number> {
@@ -945,9 +1251,11 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastCommit = null;
     this.lastBlock = null;
     this.lastWithheld = null;
-    this.lastNoFit = false;
+    this.lastNoFit = null;
     this.lastUnsupported = null;
+    this.lastPiers = 0;
     this.lastOverhangs = 0;
+    this.lastSmartSkip = null;
     this.lastLow = null;
     this.showGhost(null);
     this.showTrackEnds(NO_ENDS, NO_ENDS);
@@ -957,6 +1265,16 @@ export class TrackEditSession implements ITrackEditSession {
     const track = this.trackWorld.drawing();
     if (!track) return this.view();
     track.moveDrag(hitX, hitZ);
+    return this.dragShown(track);
+  }
+
+  continueClosure(deadlineMs: number): TrackEditView | null {
+    const track = this.trackWorld.drawing();
+    if (!track?.isDragging() || !track.continueDragClosure(deadlineMs)) return null;
+    return this.dragShown(track);
+  }
+
+  private dragShown(track: TrackDrawing): TrackEditView {
     this.aimTables(track);
     this.showTrackGhost(track);
     const target = track.dragTarget();
@@ -988,7 +1306,6 @@ export class TrackEditSession implements ITrackEditSession {
     this.showTrackEnds(NO_ENDS, NO_ENDS);
     const clicked = unmoved || (outcome.refusal === null && outcome.withheld === null);
     if (hit && stayed && clicked) return { kind: "click" };
-    const firstLaid = track.pieceCount;
     if (outcome.refusal) {
       this.lastCommit = `refused-${outcome.refusal}`;
     } else if (outcome.change.lay.length > 0) {
@@ -999,9 +1316,10 @@ export class TrackEditSession implements ITrackEditSession {
           sample: { item: trackToolId(track.activeTool), rot: 0, x: latticeX, z: latticeZ },
           origin: {
             kind: "drag",
+            mismatched: outcome.mismatched,
             goal: outcome.goal,
+            smartSkip: outcome.smartSkip,
             end: outcome.end,
-            firstLaid,
             blocked: outcome.blocked,
             withheld: outcome.withheld,
             noFit: outcome.noFit,
@@ -1012,6 +1330,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastBlock = outcome.blocked;
     this.lastWithheld = outcome.withheld;
     this.lastNoFit = outcome.noFit;
+    this.lastSmartSkip = outcome.smartSkip;
     return { kind: "settled" };
   }
 
@@ -1026,9 +1345,11 @@ export class TrackEditSession implements ITrackEditSession {
     const plan = track.extensionPlan();
     if (!plan) return NOTHING;
     this.lastWithheld = null;
-    this.lastNoFit = false;
+    this.lastNoFit = null;
     this.lastUnsupported = null;
+    this.lastPiers = 0;
     this.lastOverhangs = 0;
+    this.lastSmartSkip = null;
     this.lastLow = null;
     if (plan.run.choice.blocked !== null) {
       this.lastCommit = null;
@@ -1046,7 +1367,6 @@ export class TrackEditSession implements ITrackEditSession {
           goal: plan.goal,
           run: plan.run,
           end: plan.end,
-          firstLaid: track.pieceCount,
         },
       },
     };
@@ -1092,7 +1412,13 @@ export class TrackEditSession implements ITrackEditSession {
   }
 
   dropExtension(): boolean {
+    this.lastMismatched = NO_MISMATCHES;
     return this.trackWorld.drawing()?.extension.drop() ?? false;
+  }
+
+  edited(redone: TrackChange | null): void {
+    this.lastMismatched =
+      redone === null ? NO_MISMATCHES : (this.layMismatches.get(redone) ?? NO_MISMATCHES);
   }
 
   scanLoops(deadlineMs: number): TrackEditView | null {
@@ -1119,14 +1445,16 @@ export class TrackEditSession implements ITrackEditSession {
     track.closer.preview(null);
     this.lastBlock = null;
     this.lastWithheld = null;
-    this.lastNoFit = false;
+    this.lastNoFit = null;
     this.lastUnsupported = null;
+    this.lastPiers = 0;
     this.lastOverhangs = 0;
+    this.lastSmartSkip = null;
     this.lastLow = null;
     return {
       change: plan.change,
       sample: null,
-      origin: { kind: "loop", goal: plan.closure.goal, firstLaid: track.pieceCount },
+      origin: { kind: "loop", goal: plan.closure.goal },
     };
   }
 
@@ -1138,9 +1466,11 @@ export class TrackEditSession implements ITrackEditSession {
     this.trackWorld.setObstacles();
     const block = this.snapBlock(track, held, snap);
     this.lastWithheld = null;
-    this.lastNoFit = false;
+    this.lastNoFit = null;
     this.lastUnsupported = null;
+    this.lastPiers = 0;
     this.lastOverhangs = 0;
+    this.lastSmartSkip = null;
     this.lastLow = null;
     if (block) {
       const label = this.heldLabel(track, held);
@@ -1153,7 +1483,7 @@ export class TrackEditSession implements ITrackEditSession {
       };
     }
     const joinsBefore = track.joinedPairs();
-    const firstLaid = track.pieceCount;
+
     const change = track.arrangementChange(
       held.arrangement,
       snap.placement,
@@ -1163,7 +1493,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastBlock = null;
     return {
       kind: "lay",
-      lay: { change, sample: null, origin: { kind: "held", joinsBefore, firstLaid } },
+      lay: { change, sample: null, origin: { kind: "held", joinsBefore } },
     };
   }
 
@@ -1254,34 +1584,40 @@ export class TrackEditSession implements ITrackEditSession {
     return layer?.locked ? layer.name : null;
   }
 
-  finishLay(lay: TrackLayRequest): void {
+  finishLay(lay: TrackLayRequest, change: TrackChange): void {
     const track = this.trackWorld.drawing();
     if (!track) return;
     const { origin } = lay;
+    this.lastMismatched = origin.kind === "drag" ? origin.mismatched : NO_MISMATCHES;
+    if (this.lastMismatched.length > 0) this.layMismatches.set(change, this.lastMismatched);
     this.aimTables(track);
     this.lastOverhangs = track.overhangingLaid(lay.change);
+    const laid = new Set(lay.change.lay.map((at) => at.index));
     switch (origin.kind) {
       case "drag":
         this.lastCommit = origin.goal !== null && track.joinsAt(origin.goal) ? "joined" : "laid";
         track.extension.continueFrom(origin.end);
-        this.lastUnsupported = this.trackWorld.unsupportedSince(origin.firstLaid);
-        this.lastLow = this.trackWorld.lowClearanceSince(origin.firstLaid);
+        this.lastUnsupported = this.trackWorld.unsupportedAmong(laid);
+        this.lastLow = this.trackWorld.lowClearanceAmong(laid);
         return;
       case "extension":
         this.lastCommit = origin.goal !== null && track.joinsAt(origin.goal) ? "joined" : "laid";
-        this.lastUnsupported = this.trackWorld.unsupportedSince(origin.firstLaid);
-        this.lastLow = this.trackWorld.lowClearanceSince(origin.firstLaid);
+        this.lastUnsupported = this.trackWorld.unsupportedAmong(laid);
+        this.lastLow = this.trackWorld.lowClearanceAmong(laid);
         track.extension.laid(origin.run, origin.end);
         return;
       case "loop":
         this.lastCommit = track.joinsAt(origin.goal) ? "joined" : "laid";
-        this.lastUnsupported = this.trackWorld.unsupportedSince(origin.firstLaid);
-        this.lastLow = this.trackWorld.lowClearanceSince(origin.firstLaid);
+        this.lastUnsupported = this.trackWorld.unsupportedAmong(laid);
+        this.lastLow = this.trackWorld.lowClearanceAmong(laid);
         return;
       case "held":
         this.lastCommit = track.joinedPairs() > origin.joinsBefore ? "joined" : "laid";
-        this.lastUnsupported = this.trackWorld.unsupportedSince(origin.firstLaid);
-        this.lastLow = this.trackWorld.lowClearanceSince(origin.firstLaid);
+        this.lastUnsupported = this.trackWorld.unsupportedAmong(laid);
+        this.lastLow = this.trackWorld.lowClearanceAmong(laid);
+        this.laidPieces = laid;
+        this.laidVersion = track.version;
+        this.laidVerdicts = new WeakMap();
         return;
       default: {
         const unhandled: never = origin;
@@ -1297,13 +1633,14 @@ export class TrackEditSession implements ITrackEditSession {
         this.lastBlock = origin.blocked;
         this.lastWithheld = origin.withheld;
         this.lastNoFit = origin.noFit;
+        this.lastSmartSkip = origin.smartSkip;
         return;
       case "extension":
       case "loop":
         return;
       case "held": {
         const held = this.held;
-        if (held) this.held = { ...held, snap: null };
+        if (held) this.held = { ...held, snap: null, onLaid: false };
         return;
       }
       default: {
@@ -1319,6 +1656,18 @@ export class TrackEditSession implements ITrackEditSession {
 
   setPiering(on: boolean): void {
     this.placingPiers = on;
+  }
+
+  notePiers(count: number): void {
+    this.lastPiers = count;
+  }
+
+  buildsPiers(): boolean {
+    return this.buildPiers;
+  }
+
+  setBuildPiers(on: boolean): void {
+    this.buildPiers = on;
   }
 
   abandonLay(): void {
@@ -1360,6 +1709,23 @@ export class TrackEditSession implements ITrackEditSession {
     this.showTrackEnds(NO_ENDS, NO_ENDS);
   }
 
+  resetWorld(): void {
+    this.clearLayOutcome();
+    this.layMismatches = new WeakMap();
+    this.clearEnds();
+  }
+
+  private clearLayOutcome(): void {
+    this.lastCommit = null;
+    this.lastBlock = null;
+    this.lastWithheld = null;
+    this.lastUnsupported = null;
+    this.lastOverhangs = 0;
+    this.lastLow = null;
+    this.lastSmartSkip = null;
+    this.lastMismatched = NO_MISMATCHES;
+  }
+
   targetEnds(targets: ReadonlyArray<number>): void {
     this.showTrackEnds(targets, NO_ENDS);
   }
@@ -1372,7 +1738,12 @@ export class TrackEditSession implements ITrackEditSession {
       this.reaim({ ...held, insertEnds: [inserted[1], inserted[0]], connector: 0 });
       return;
     }
-    const free = !held.snap || (held.snap.end === null && held.snap.replaces.size === 0);
+    const track = this.trackWorld.drawing();
+    if (track && held.snap && held.snap.end !== null) {
+      this.reaim({ ...held, prefer: this.nextPreference(track, held, direction) });
+      return;
+    }
+    const free = !held.snap || held.snap.replaces.size === 0;
     this.reaim(
       free
         ? {
@@ -1396,15 +1767,15 @@ export class TrackEditSession implements ITrackEditSession {
       this.held = held;
       return;
     }
-    const snap = this.snapHeld(track, held, aim.hitX, aim.hitZ, aim.latticeX, aim.latticeZ);
-    this.held = { ...held, snap, blocked: this.heldBlock(track, held, snap) };
+    const snap = this.snapHeld(track, held, aim.latticeX, aim.latticeZ);
+    const blocked = this.heldBlock(track, held, snap);
+    const onLaid = blocked?.kind === "track" && this.sitsOnLaid(track, held, snap, aim);
+    this.held = { ...held, snap, blocked, onLaid };
   }
 
   private snapHeld(
     track: TrackDrawing,
     held: HeldPiece,
-    hitX: number,
-    hitZ: number,
     latticeX: number,
     latticeZ: number,
   ): PieceSnap {
@@ -1412,8 +1783,7 @@ export class TrackEditSession implements ITrackEditSession {
     return track.snapArrangement(
       held.arrangement,
       held.connector,
-      hitX,
-      hitZ,
+      this.jointNear(track, held, latticeX, latticeZ),
       latticeX,
       latticeZ,
       held.heading,
@@ -1428,6 +1798,7 @@ export class TrackEditSession implements ITrackEditSession {
     const source = this.mirroredSource(track, held.source);
     const arrangement = source && this.arrangementOf(track, source);
     if (!source || !arrangement) return null;
+    this.laidPieces = NO_LAID;
     const inserted = held.snap?.ends;
     this.reaim(
       inserted
@@ -1445,8 +1816,36 @@ export class TrackEditSession implements ITrackEditSession {
     const source = { ...held.source, size: held.source.size + step };
     const arrangement = source.size < 0 ? null : this.arrangementOf(track, source);
     if (!arrangement) return false;
-    this.held = { ...held, source, arrangement, snap: null, blocked: null };
+    this.laidPieces = NO_LAID;
+    this.held = { ...held, source, arrangement, snap: null, blocked: null, onLaid: false };
     return true;
+  }
+
+  itemInstances(id: string): ChunkInstances | null {
+    const track = this.trackWorld.drawing();
+    if (!track) return null;
+    const tool = trackToolSystem(id);
+    const source = this.sourceOf(track, id);
+    const pieces =
+      tool === null
+        ? ((source && this.arrangementOf(track, source)?.pieces) ?? [])
+        : track.toolPieces(tool);
+    if (pieces.length === 0) return null;
+    return track.arrangedInstances(pieces, toolOfRow(id, source));
+  }
+
+  private sourceOf(track: TrackDrawing, id: string): HeldSource | null {
+    const blueprint = blueprintOf(track, id);
+    if (blueprint) {
+      return {
+        kind: "blueprint",
+        ...blueprint,
+        size: BLUEPRINT_SIZES[blueprint.blueprint] ?? 0,
+        hand: 0,
+      };
+    }
+    const pieceIndex = this.trackPieceIndex(track, id);
+    return pieceIndex === null ? null : { kind: "piece", catalogIndex: pieceIndex };
   }
 
   private arrangementOf(track: TrackDrawing, source: HeldSource): TrackArrangement | null {
@@ -1542,23 +1941,7 @@ export class TrackEditSession implements ITrackEditSession {
   ): void {
     const track = this.trackWorld.drawing();
     if (!track) return;
-    if (
-      track === this.endsDrawing &&
-      track.version === this.endsVersion &&
-      targets === this.endsTargets &&
-      misses === this.endsMisses &&
-      joinables === this.endsJoinables
-    ) {
-      this.backend.setTrackEnds(this.endsShown);
-      return;
-    }
-    this.endsDrawing = track;
-    this.endsVersion = track.version;
-    this.endsTargets = targets;
-    this.endsMisses = misses;
-    this.endsJoinables = joinables;
-    this.endsShown = endMarkers(track, targets, misses, joinables);
-    this.backend.setTrackEnds(this.endsShown);
+    this.backend.setTrackEnds(this.endMarkers.show(track, targets, misses, joinables));
   }
 
   private targetTrackEnds(
@@ -1657,28 +2040,36 @@ export class TrackEditSession implements ITrackEditSession {
     const first = drawingTools(track)[0]?.tool;
     const key = trackToolSystem(tool.id) ?? first ?? "";
     const of = key === first ? "" : ` (${tool.shortLabel})`;
-    return track.blueprints(systemOfTool(key)).map((blueprint) => ({
-      id: blueprintId(blueprint, key),
-      label: `${BLUEPRINT_LABELS[blueprint]}${of}`,
-      shortLabel: BLUEPRINT_LABELS[blueprint],
-      group: TRACK_BLUEPRINT_GROUP,
-      groupLabel: TRACK_BLUEPRINT_GROUP_LABEL,
-      color: null,
-      kind: "track",
-      parts: 0,
-      studsWide: 0,
-      studsDeep: 0,
-      thumbnail: null,
-      aliases: BLUEPRINT_ALIASES[blueprint],
-      elements: [],
-      displayColor: false,
-      draggable: false,
-      toggleable: true,
-      listedUnder: trackToolId(key),
-      customParts: 0,
-      shelf: null,
-      ...(tool.trackBrushes === undefined ? {} : { trackBrushes: tool.trackBrushes }),
-    }));
+    const system = systemOfTool(key);
+    return track.blueprints(system).map((blueprint) => {
+      const size = BLUEPRINT_SIZES[blueprint] ?? 0;
+      const arrangement = track.blueprint(blueprint, size, 0, system);
+      const extent = arrangement ? extentLdu(track, arrangement) : null;
+      const sketch = arrangement ? track.arrangementSketch(arrangement) : null;
+      return {
+        id: blueprintId(blueprint, key),
+        label: `${BLUEPRINT_LABELS[blueprint]}${of}`,
+        shortLabel: BLUEPRINT_LABELS[blueprint],
+        group: TRACK_BLUEPRINT_GROUP,
+        groupLabel: TRACK_BLUEPRINT_GROUP_LABEL,
+        color: null,
+        kind: "track",
+        parts: arrangement?.pieces.length ?? 0,
+        studsWide: extent ? Math.round(extent.wide / STUD_LDU) : 0,
+        studsDeep: extent ? Math.round(extent.deep / STUD_LDU) : 0,
+        thumbnail: null,
+        aliases: BLUEPRINT_ALIASES[blueprint],
+        elements: [],
+        displayColor: false,
+        draggable: false,
+        toggleable: true,
+        listedUnder: trackToolId(key),
+        customParts: 0,
+        shelf: null,
+        ...(tool.trackBrushes === undefined ? {} : { trackBrushes: tool.trackBrushes }),
+        ...(sketch === null ? {} : { planSketch: sketch }),
+      };
+    });
   }
 
   private heldBlock(track: TrackDrawing, held: HeldPiece, snap: PieceSnap): TrackBlockView | null {
@@ -1734,7 +2125,7 @@ export class TrackEditSession implements ITrackEditSession {
       newOpenEnds: held.snap?.newOpenEnds ?? 0,
       joins: held.snap?.joins ?? 0,
       misses: held.snap?.misses.length ?? 0,
-      connector: ((held.connector % count) + count) % count,
+      connector: held.snap?.connector ?? normalized(held.connector, count),
       connectors: count,
       mirror:
         mirror === null
@@ -1744,6 +2135,15 @@ export class TrackEditSession implements ITrackEditSession {
             : BLUEPRINT_LABELS[mirror.blueprint],
       blocked: held.blocked,
       offJointStuds: held.snap?.offJointStuds ?? null,
+      shortfall: held.snap?.shortfall ?? null,
+      spanStuds: spanStuds(held.arrangement),
+      noun: source.kind === "piece" ? "piece" : BLUEPRINT_LABELS[source.blueprint].toLowerCase(),
+      shorter:
+        source.kind === "blueprint" &&
+        BLUEPRINT_SIZES[source.blueprint] !== null &&
+        source.size > 0,
+      onLaid: held.onLaid,
+      hangs: held.snap?.hangs ?? 0,
     };
   }
 
@@ -1758,6 +2158,7 @@ export class TrackEditSession implements ITrackEditSession {
     const loops = track.loops();
     const solve = track.solveStats();
     const lowClearance = this.trackWorld.lowClearanceCount();
+    const preview = this.held ? null : track.previewSupport();
     const last = this.lastTrack;
     if (
       last !== null &&
@@ -1774,6 +2175,7 @@ export class TrackEditSession implements ITrackEditSession {
       this.smartOn === this.trackSmart &&
       this.lastUnsupported === this.trackLastUnsupported &&
       this.lastOverhangs === this.trackLastOverhangs &&
+      this.lastMismatched === this.trackMismatched &&
       drag === this.trackDrag &&
       extend === this.trackExtend &&
       this.shownOverhangs === this.trackOverhangs &&
@@ -1783,9 +2185,13 @@ export class TrackEditSession implements ITrackEditSession {
       this.placingPiers === this.trackPiers &&
       lowClearance === this.trackLowCount &&
       this.lastLow === this.trackLastLow &&
+      preview === this.trackPreview &&
+      this.buildPiers === this.trackBuildPiers &&
+      this.lastPiers === this.trackLastPiers &&
       track.drawingPlates === this.trackDrawingPlates &&
       track.rampPlates === this.trackRampPlates &&
-      track.tallestTrain === this.trackTallest
+      track.tallestTrain === this.trackTallest &&
+      this.lastSmartSkip === this.trackSmartSkip
     ) {
       return last;
     }
@@ -1814,6 +2220,7 @@ export class TrackEditSession implements ITrackEditSession {
       lastNoFit: this.lastNoFit,
       lastUnsupported: this.lastUnsupported,
       lastOverhangs: this.lastOverhangs,
+      lastMismatched: this.lastMismatched,
       unsupported,
       crossings,
       placingPiers: this.placingPiers,
@@ -1825,9 +2232,14 @@ export class TrackEditSession implements ITrackEditSession {
         rampPlates: track.rampPlates,
         rampRates: RAMP_RATES,
         tallestTrain: track.tallestTrain,
+        buildPiers: this.buildPiers,
+        straightStuds: Number(track.kit.straightStuds),
       },
       solve,
+      preview,
+      lastPiers: this.lastPiers,
       smart: this.smartOn,
+      lastSmartSkip: this.lastSmartSkip,
     };
     this.lastTrack = view;
     this.trackDrawing = track;
@@ -1843,6 +2255,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.trackSmart = this.smartOn;
     this.trackLastUnsupported = this.lastUnsupported;
     this.trackLastOverhangs = this.lastOverhangs;
+    this.trackMismatched = this.lastMismatched;
     this.trackDrag = drag;
     this.trackExtend = extend;
     this.trackOverhangs = this.shownOverhangs;
@@ -1850,11 +2263,15 @@ export class TrackEditSession implements ITrackEditSession {
     this.trackLoops = loops;
     this.trackSolve = solve;
     this.trackPiers = this.placingPiers;
+    this.trackPreview = preview;
+    this.trackBuildPiers = this.buildPiers;
+    this.trackLastPiers = this.lastPiers;
     this.trackLowCount = lowClearance;
     this.trackLastLow = this.lastLow;
     this.trackDrawingPlates = track.drawingPlates;
     this.trackRampPlates = track.rampPlates;
     this.trackTallest = track.tallestTrain;
+    this.trackSmartSkip = this.lastSmartSkip;
     return view;
   }
 }

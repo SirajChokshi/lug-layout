@@ -6,22 +6,23 @@ use num_bigint::BigInt;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::affine::{Affine, Vec3};
-use crate::bake::BakeError;
 use crate::compile::{standard_rolling, stud_roundness, CompileError};
-use crate::connect::{
+
+use crate::cover::PartSolid;
+use crate::rolling::{across, read_rolling, RollingSurface, Roundness};
+use crate::wheelset::{wheelsets, WheelsetProfile};
+use brick_connect::{
     FaceSection, Gender, Mate, MatingFace, SnapShape, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND,
 };
-use crate::cover::PartSolid;
-use crate::exact::ExactRational;
-use crate::flatten::{FlattenError, Flattened, Flattener, Library, Lod, Triangle};
-use crate::identify::SIXTEENTHS_PER_LDU;
-use crate::lattice::{describe_malformed, MalformedGeometry};
-use crate::model::ModelInstance;
-use crate::pieces::PieceNumbering;
-use crate::rolling::{across, read_rolling, RollingSurface, Roundness};
-use crate::trig::{atan2, planar_length};
-use crate::wheelset::{wheelsets, WheelsetProfile};
+use brick_ldraw::flatten::{FlattenError, Flattened, Flattener, Triangle};
+use brick_ldraw::library::{Library, Lod};
+use brick_ldraw::malformed::{describe_malformed, MalformedGeometry};
+use brick_ldraw::model::ModelInstance;
+use brick_ldraw::pieces::PieceNumbering;
+use brick_math::affine::{Affine, Vec3};
+use brick_math::exact::ExactRational;
+use brick_math::trig::{atan2, planar_length};
+use brick_math::units::SIXTEENTHS_PER_LDU;
 
 pub const CONTACT_OVERLAP_LDU: f64 = 2.0;
 const PIN_CLEARANCE_LDU: f64 = 20.0;
@@ -202,7 +203,6 @@ pub enum VehicleError {
     WheelsNotMirrored { part: String },
     UnsupportedRunningGear { bogies: usize, fixed_axles: usize },
     DuplicateCoupler { part: String },
-    Surfaces(Box<BakeError>),
 }
 
 fn counted(count: usize, one: &str, many: &str) -> String {
@@ -246,14 +246,7 @@ impl std::fmt::Display for VehicleError {
                 f,
                 "a vehicle in it has two couplers at the same end, and the second is {part}"
             ),
-            VehicleError::Surfaces(error) => write!(f, "vehicle surfaces: {error}"),
         }
-    }
-}
-
-impl From<BakeError> for VehicleError {
-    fn from(error: BakeError) -> Self {
-        VehicleError::Surfaces(Box::new(error))
     }
 }
 
@@ -1893,8 +1886,8 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
-    use crate::lattice::Malformation;
-    use crate::trig::{cos, sin};
+    use brick_ldraw::malformed::Malformation;
+    use brick_math::trig::{cos, sin};
 
     struct Files(HashMap<String, String>);
 

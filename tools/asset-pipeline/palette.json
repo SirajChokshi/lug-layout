@@ -1291,7 +1291,7 @@
     {
       "name": "rebrickable-inventories",
       "use": "inventory-check",
-      "describes": "Rebrickable database export of 2026-07-13 (cdn.rebrickable.com/media/downloads), mirrored unmodified: set inventories for checking exported parts lists, and every produced element for the element-existence table",
+      "describes": "Rebrickable database export of 2026-07-13 (cdn.rebrickable.com/media/downloads), mirrored unmodified: set inventories (with the sets inside sets) for checking exported parts lists and badge L2, and every produced element for the element-existence table",
       "source": {
         "kind": "github-mirror",
         "repo": "domdfcoding/rebrickable-db",
@@ -1305,7 +1305,8 @@
         "inventory_minifigs.csv.gz",
         "part_relationships.csv.gz",
         "part_categories.csv.gz",
-        "elements.csv.gz"
+        "elements.csv.gz",
+        "inventory_sets.csv.gz"
       ]
     },
     {

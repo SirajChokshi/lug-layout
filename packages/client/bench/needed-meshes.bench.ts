@@ -2,6 +2,8 @@ import { ASSET_FETCHER, PART_BUNDLE_LOADER, undrawnPart, type IAssetFetcher } fr
 import {
   INSTANCE_MATRIX_FLOATS,
   SCENE_BACKEND,
+  VIEW_FLOATS,
+  writePerspectiveView,
   type ChunkInstances,
   type ChunkTier,
   type ISceneBackend,
@@ -181,8 +183,12 @@ function syntheticChunk(chunk: number, parts: number): ChunkInstances {
   };
 }
 
+const looked = new Float64Array(VIEW_FLOATS);
+
 function lookFrom(eyeY: number): void {
-  backend.setView(EYE_X_LDU, eyeY, EYE_Z_LDU, EYE_X_LDU, 0, EYE_Z_LDU + 1);
+  backend.setView(
+    writePerspectiveView(looked, EYE_X_LDU, eyeY, EYE_Z_LDU, EYE_X_LDU, 0, EYE_Z_LDU + 1),
+  );
 }
 
 const container = new Container();
@@ -191,7 +197,7 @@ container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
 const loader = container.get(PART_BUNDLE_LOADER);
 const backend: ISceneBackend = container.get(SCENE_BACKEND);
 const index = await loader.loadIndex(LOD);
-const shapes = await Promise.all(index.catalogParts.map((part) => loader.loadPartShape(LOD, part)));
+const shapes = await loader.loadPartShapes(LOD, index.catalogParts);
 const palette = new MergedParts(shapes.map(undrawnPart));
 const streamed: { progress: PartMeshProgress } = {
   progress: { detailedPartMeshes: NO_MESHES, farPartMeshes: NO_MESHES, undrawnParts: [] },

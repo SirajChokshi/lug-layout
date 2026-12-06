@@ -9,9 +9,19 @@ crate-type = ["cdylib"]
 path = "src/lib.rs"
 
 [dependencies]
+brick-connect.workspace = true
 brick-compile.workspace = true
+brick-extract.workspace = true
+brick-ldraw.workspace = true
+brick-math.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[build-dependencies]
+brick-tablegen.workspace = true
+
+[dev-dependencies]
+wasmparser.workspace = true
 
 [lints.rust]
 unsafe_code = "deny"

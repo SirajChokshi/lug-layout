@@ -13,11 +13,13 @@ import {
   type ConnectorSectionView,
   type HoverMateCount,
   type HoverRefusalHit,
+  type LeftJoinView,
   type PlacedModelView,
   type PlacementHover,
   type PlacementMode,
   type SectionProfile,
 } from "./placement-hover.ts";
+import { NO_HELD_PLAN_HINTS, heldPlanText, type HeldPlanHint } from "./held-plan-hint.ts";
 import { studsText } from "./size-labels.ts";
 
 export type PlacementTone = "fits" | "mates" | "warns" | "refused" | "pending" | "waiting";
@@ -43,6 +45,8 @@ export type PlacementLineKind =
   | "track"
   | "turn"
   | "rails"
+  | "plan"
+  | "leaves"
   | "stage"
   | "road"
   | "road-issue";
@@ -63,12 +67,19 @@ export interface PlacementHoverInput {
   readonly refusal: string | null;
   readonly waiting?: string | null;
   readonly placement: PlacementHover | null;
+  readonly plan?: ReadonlyArray<HeldPlanHint>;
   readonly pastStage?: boolean;
 }
 
 export type PlacementGestureView =
   | { readonly kind: "box" }
-  | { readonly kind: "move" | "paste" | "train"; readonly refusal: string | null };
+  | {
+      readonly kind: "move" | "paste";
+      readonly refusal: string | null;
+      readonly placement: PlacementHover | null;
+      readonly leaves: ReadonlyArray<LeftJoinView>;
+    }
+  | { readonly kind: "train"; readonly refusal: string | null };
 
 type HeldGroupGesture = Extract<
   PlacementGestureView,
@@ -147,10 +158,44 @@ function chosenMode(view: PlacementView): PlacementMode {
   return effectivePlacementMode(view.placementMode, view.placementModeOverride);
 }
 
+function groupPlacement(group: HeldGroupGesture): PlacementHover | null {
+  return group.kind === "train" ? null : group.placement;
+}
+
 function groupFeedback(view: PlacementView, group: HeldGroupGesture): PlacementFeedback {
   const mode = chosenMode(view);
+  const placement = groupPlacement(group);
+  if (placement) {
+    const hover = { refusal: group.refusal, placement };
+    const tone = placementTone(hover);
+    if (tone === "pending")
+      return { tone, mode: placement.mode, lines: [line("pending", FINDING_A_FIT)] };
+    const lines = placementLines(hover, placement);
+    const left = group.kind === "train" ? null : leftJoins(group.leaves);
+    if (left !== null && placement.accepted) {
+      lines.push(line("leaves", `Unjoins from ${left.names} (${jointCount(left.joints)})`));
+    }
+    return { tone, mode: placement.mode, lines };
+  }
   if (group.refusal === null) return { tone: "fits", mode, lines: NO_LINES };
   return { tone: "refused", mode, lines: [line("refusal", group.refusal)] };
+}
+
+export interface LeftJoins {
+  readonly names: string;
+  readonly joints: number;
+}
+
+export function leftJoins(leaves: ReadonlyArray<LeftJoinView>): LeftJoins | null {
+  const names = modelNames(leaves.map(({ placed }) => placed));
+  if (names === null) return null;
+  let joints = 0;
+  for (const left of leaves) joints += left.joints;
+  return { names, joints };
+}
+
+export function jointCount(joints: number): string {
+  return `${joints} ${joints === 1 ? "joint" : "joints"}`;
 }
 
 function shownMode(view: PlacementView): PlacementMode {
@@ -282,14 +327,17 @@ interface MateWording {
   readonly female: boolean;
 }
 
+function heldNoun(kind: ConnectorKindView, partner: ConnectorNoun | null): ConnectorNoun {
+  return kind.gender === "female" && partner === STUD ? STUD_HOLDER : connectorNoun(kind);
+}
+
 function mateWording(mate: HoverMateCount): MateWording {
   const partner = sharedNoun(mate.partnerKinds);
-  const female = mate.kind.gender === "female";
   return {
-    held: female && partner === STUD ? STUD_HOLDER : connectorNoun(mate.kind),
+    held: heldNoun(mate.kind, partner),
     partner,
     models: modelNames(mate.partners),
-    female,
+    female: mate.kind.gender === "female",
   };
 }
 
@@ -369,6 +417,38 @@ function joined(mates: ReadonlyArray<HoverMateCount>): ReadonlyArray<HoverMateCo
   return mates.filter((mate) => mate.joints > 0);
 }
 
+function countedPegs(
+  held: ConnectorNoun,
+  partner: ConnectorNoun | null,
+  female: boolean,
+): ConnectorNoun | null {
+  const pegs = female ? partner : held;
+  const holes = female ? held : partner;
+  if (pegs === STUD || held === STUD_HOLDER || pegs === null) return null;
+  if (holes === PIN_HOLE && pegs === PIN) return null;
+  return pegs;
+}
+
+export function countsSeats(
+  kind: ConnectorKindView,
+  partnerKinds: ReadonlyArray<ConnectorKindView>,
+): boolean {
+  const partner = sharedNoun(partnerKinds);
+  return countedPegs(heldNoun(kind, partner), partner, kind.gender === "female") !== null;
+}
+
+function heldByText(group: ReadonlyArray<HoverMateCount>, wording: MateWording): string | null {
+  const pegs = countedPegs(wording.held, wording.partner, wording.female);
+  if (pegs === null) return null;
+  let engaged = 0;
+  let seatable = 0;
+  for (const mate of group) {
+    engaged += mate.connectors;
+    seatable += mate.seatable;
+  }
+  return engaged < seatable ? `held by ${engaged} of ${seatable} ${pegs.many}` : null;
+}
+
 function mateLines(mates: ReadonlyArray<HoverMateCount>): PlacementLine[] {
   const alike = new Map<
     string,
@@ -381,11 +461,15 @@ function mateLines(mates: ReadonlyArray<HoverMateCount>): PlacementLine[] {
     if (group) group.mates.push(mate);
     else alike.set(key, { wording, mates: [mate] });
   }
-  return [...alike.values()].map(({ wording, mates: group }) => ({
-    kind: "mates",
-    text: mateText(distinctJoints(group), wording),
-    badges: badgesOf(group),
-  }));
+  return [...alike.values()].map(({ wording, mates: group }) => {
+    const text = mateText(distinctJoints(group), wording);
+    const heldBy = heldByText(group, wording);
+    return {
+      kind: "mates",
+      text: heldBy === null ? text : `${text} · ${heldBy}`,
+      badges: badgesOf(group),
+    };
+  });
 }
 
 function line(kind: PlacementLineKind, text: string): PlacementLine {
@@ -450,6 +534,31 @@ export function placementFeedback(view: PlacementView): PlacementFeedback | null
   return feedback;
 }
 
+export interface PlacementVerdict {
+  readonly word: string;
+  readonly accepted: boolean;
+}
+
+export function placementVerdict(tone: PlacementTone): PlacementVerdict | null {
+  switch (tone) {
+    case "fits":
+      return { word: "Fits", accepted: true };
+    case "mates":
+      return { word: "Joins", accepted: true };
+    case "warns":
+      return { word: "Fits, with a warning", accepted: true };
+    case "refused":
+      return { word: "Refused", accepted: false };
+    case "pending":
+    case "waiting":
+      return null;
+    default: {
+      const unhandled: never = tone;
+      throw new Error(`unhandled placement tone ${String(unhandled)}`);
+    }
+  }
+}
+
 export function queuedText({ x, z }: QueuedPlacementView): string {
   return `Queued at ${studsText(x)}, ${studsText(z)}`;
 }
@@ -458,7 +567,12 @@ function heldTone(view: PlacementView, hover: PlacementHoverInput): PlacementTon
   if (view.pendingItem !== null) return "waiting";
   const tone = placementTone(hover);
   const placeable = tone === "fits" || tone === "mates";
-  return placeable && roadNeedsAttention(view.snap?.partners ?? NO_PARTNERS) ? "warns" : tone;
+  return placeable && needsAttention(view, hover) ? "warns" : tone;
+}
+
+function needsAttention(view: PlacementView, hover: PlacementHoverInput): boolean {
+  const planWarns = (hover.plan ?? NO_HELD_PLAN_HINTS).length > 0;
+  return planWarns || roadNeedsAttention(view.snap?.partners ?? NO_PARTNERS);
 }
 
 const NO_PARTNERS: ReadonlyArray<RoadPartnerInput> = [];
@@ -589,6 +703,10 @@ function feedbackOf(view: PlacementView): PlacementFeedback | null {
   const lands = tone === "fits" || tone === "mates" || tone === "warns";
   const lines = heldLines(hover, tone);
   if (lands) lines.push(...roadLines(view));
+  const plan = hover.plan ?? NO_HELD_PLAN_HINTS;
+  if (tone !== "refused" && tone !== "pending" && plan.length > 0) {
+    lines.push(line("plan", heldPlanText(plan)));
+  }
   const vehicleIssue = view.heldVehicleIssue ?? null;
   if (vehicleIssue !== null) lines.push(line("rails", `Won't run on the rails: ${vehicleIssue}`));
   if (hover.pastStage === true && lands) lines.push(line("stage", PAST_STAGE));
@@ -629,8 +747,13 @@ function hitBox(hit: HoverRefusalHit): WorldBox | null {
 export function ghostVerdict(view: PlacementView): GhostVerdict | null {
   const group = heldGroup(view);
   if (group) {
-    const tone = group.refusal === null ? "fits" : "refused";
-    return { tone, hit: null, precise: chosenMode(view) === "precise" };
+    const placement = groupPlacement(group);
+    const precise = (placement?.mode ?? chosenMode(view)) === "precise";
+    if (placement) {
+      const tone = placementTone({ refusal: group.refusal, placement });
+      return { tone: tone === "pending" || tone === "waiting" ? null : tone, hit: null, precise };
+    }
+    return { tone: group.refusal === null ? "fits" : "refused", hit: null, precise };
   }
   const { hover } = view;
   if (view.mode !== PLACE_MODE || hover === null || view.fillDraft !== null) return null;

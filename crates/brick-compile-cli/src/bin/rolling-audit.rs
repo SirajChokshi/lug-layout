@@ -6,8 +6,9 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use brick_compile::compile::{required_stud_roundness, RollingMode};
-use brick_compile::flatten::{Library, Lod};
-use brick_compile::{compile_part, CompileOptions, TechnicPrimitives};
+use brick_compile::{compile_part, CompileOptions};
+use brick_extract::TechnicPrimitives;
+use brick_ldraw::library::{Library, Lod};
 use serde_json::json;
 
 const DEFAULT_STUDS: &str = "stud.dat,stud2.dat";

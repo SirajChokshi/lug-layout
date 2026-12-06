@@ -2,8 +2,6 @@ use std::f64::consts::PI;
 
 use crate::end_faces::FaceEnd;
 use crate::end_rails::{identify_end_rail, rational_from_f64, EndRail, MeasuredRail};
-use crate::exact::ExactRational;
-use crate::exact_tree::{FlatPolygon, PlanPoint};
 use crate::measured_curve::js_hypot;
 use crate::rail_scan::{
     rail_heads_at_end, rail_section, scan_line_along, RailHeads, RailSection, ScanLine,
@@ -13,8 +11,10 @@ use crate::track_ends::{
     LDU_PER_STUD,
 };
 use crate::track_paths::{fit_route_path, FittedPath, FloatPoint, NoPath, RoutePose, Segment};
-use crate::trig::{cos, sin};
-use crate::zeta16::{
+use brick_ldraw::exact_tree::{FlatPolygon, PlanPoint};
+use brick_math::exact::ExactRational;
+use brick_math::trig::{cos, sin};
+use brick_math::zeta16::{
     conjugate, direction, js_round, normalize_heading, rotate, scale, step_radians, subtract,
     to_studs, Zeta16, HALF_TURN, ONE, ORDER, ZERO,
 };
@@ -449,7 +449,7 @@ pub fn no_path_message(label: &str, failure: &NoPath) -> String {
             .map(|(family, coverage)| format!(
                 "{} {:.3}",
                 family.name(),
-                crate::exact_tree::rational_to_f64(coverage)
+                brick_ldraw::exact_tree::rational_to_f64(coverage)
             ))
             .collect::<Vec<_>>()
             .join(", ")
@@ -504,7 +504,7 @@ pub fn build_track_piece(
     let reference = sections[0]
         .as_ref()
         .ok_or_else(|| format!("{part}: no rail pair at the reference end"))?;
-    let half_spacing = crate::exact_tree::rational_to_f64(&reference.rail_half_spacing);
+    let half_spacing = brick_ldraw::exact_tree::rational_to_f64(&reference.rail_half_spacing);
     let to_part = |point: FloatPoint| to_part_frame(&frame, point);
     let fitted = routes
         .iter()

@@ -2,19 +2,20 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use crate::end_rails::{midpoint_of, residual_limit, EndFaceLine};
-use crate::exact::{Exact, ExactRational};
-use crate::exact_tree::{
-    apply, compose, exact_identity, plan_point, rail_surfaces_of, rational_to_f64, ExactMatrix,
-    ExactPoint, FlatPolygon, PlacementTree, PlanPoint, TreeError, TreeLibrary,
-};
-use crate::flatten::Library;
 use crate::rail_scan::{
     crosses_scan, greater, lesser, level_scans_from_top, merged_intervals, running_rails,
     scan_intervals, scan_line_along, top_rail_pair, Interval, LevelScan, ScanLine,
 };
-use crate::trig::atan2;
+use brick_ldraw::exact_tree::{
+    apply, compose, exact_identity, plan_point, rail_surfaces_of, rational_to_f64, ExactMatrix,
+    ExactPoint, FlatPolygon, PlacementTree, PlanPoint, TreeError, TreeLibrary,
+};
+use brick_ldraw::library::Library;
+use brick_math::exact::{Exact, ExactRational};
+use brick_math::trig::atan2;
+use brick_math::units;
 
-const STUD_LDU: i64 = 20;
+const STUD_LDU: i64 = units::STUD_LDU as i64;
 const PAIR_HEADS: usize = 2;
 const TRANSLATION: usize = 9;
 const X_ROW: usize = 0;

@@ -1,5 +1,7 @@
 import {
   GENDER_MALE,
+  LABEL_AT,
+  NO_INSTANCE,
   NO_PARTNER,
   NO_SHAPE,
   SECTION_AXLE,
@@ -10,7 +12,9 @@ import {
   SECTION_ROUND,
   SECTION_SQUARE,
   SOURCE_INFERRED,
+  placementLabel,
   type MateReport,
+  type ModelConnectors,
   type SnapShapes,
 } from "@brr/domain";
 import type {
@@ -21,6 +25,7 @@ import type {
   PlacedModelView,
   SectionProfile,
 } from "./placement-hover.ts";
+import { countsSeats } from "./placement-feedback.ts";
 import { trackBlockText, type TrackBlockView } from "./track-drag.ts";
 
 function sectionProfile(code: number): SectionProfile {
@@ -70,7 +75,7 @@ interface MateTally {
   readonly kind: ConnectorKindView;
   readonly partnerKinds: Map<number, ConnectorKindView>;
   connectors: number;
-  readonly joints: Set<number>;
+  joints: ReadonlySet<number>;
   readonly partners: Map<number, PlacedModelView>;
   inferred: number;
 }
@@ -88,11 +93,18 @@ const KEY_BITS = 32;
 class CanonicalRows {
   order = new Int32Array(INITIAL_ROWS);
   label = new Int32Array(INITIAL_ROWS);
+  labelled = 0;
   views: Array<PlacedModelView | null> = Array.from({ length: INITIAL_ROWS }, () => null);
   private merged = new Int32Array(INITIAL_ROWS);
   private family = new Int32Array(INITIAL_ROWS);
   private connector = new Int32Array(INITIAL_ROWS);
   private readonly counts = new Int32Array(DIGITS);
+  private viewOwners = new Int32Array(INITIAL_ROWS);
+  private ownerViews: Array<PlacedModelView | null> = Array.from(
+    { length: INITIAL_ROWS },
+    () => null,
+  );
+  private owners = 0;
 
   sort(report: MateReport, shapes: SnapShapes, placedView: PlacedView): void {
     const n = report.count;
@@ -104,6 +116,7 @@ class CanonicalRows {
       this.views = Array.from({ length: this.order.length }, () => null);
     }
     const { family, connector, partner, shape } = report;
+    this.owners = 0;
     let lowest = 0;
     let highest = 0;
     for (let k = 0; k < n; k++) {
@@ -114,8 +127,9 @@ class CanonicalRows {
       this.family[k] = family[k] ?? 0;
       const owner = partner[k] ?? NO_PARTNER;
       const shaped = (shape[k] ?? NO_SHAPE) !== NO_SHAPE;
-      this.views[k] = shaped && owner !== NO_PARTNER ? placedView(owner) : null;
+      this.views[k] = shaped && owner !== NO_PARTNER ? this.viewOf(owner, placedView) : null;
     }
+    this.ownerViews.fill(null, 0, this.owners);
     for (let k = 0; k < n; k++) this.connector[k] = (connector[k] ?? 0) - lowest;
     const spread = highest - lowest;
     for (
@@ -128,6 +142,24 @@ class CanonicalRows {
     this.distribute(this.family, 0, n);
     this.orderTies(report, shapes, n);
     this.relabel(report);
+  }
+
+  private viewOf(owner: number, placedView: PlacedView): PlacedModelView | null {
+    for (let o = 0; o < this.owners; o++) {
+      if (this.viewOwners[o] === owner) return this.ownerViews[o] ?? null;
+    }
+    if (this.owners === this.viewOwners.length) {
+      const grown = new Int32Array(this.owners * 2);
+      grown.set(this.viewOwners);
+      this.viewOwners = grown;
+      this.ownerViews.length = grown.length;
+      this.ownerViews.fill(null, this.owners);
+    }
+    const view = placedView(owner);
+    this.viewOwners[this.owners] = owner;
+    this.ownerViews[this.owners] = view;
+    this.owners++;
+    return view;
   }
 
   private distribute(keys: Int32Array, shift: number, n: number): void {
@@ -224,6 +256,7 @@ class CanonicalRows {
       const joint = report.joint[this.order[i] ?? 0] ?? 0;
       if (this.label[joint] === UNLABELLED) this.label[joint] = next++;
     }
+    this.labelled = next;
   }
 
   private compareTies(report: MateReport, shapes: SnapShapes, a: number, b: number): number {
@@ -264,20 +297,144 @@ function comparePartnerShapes(shapes: SnapShapes, a: number, b: number): number 
 }
 
 const canonicalRows = new CanonicalRows();
+const NO_MATE_COUNTS: ReadonlyArray<HoverMateCount> = [];
+
+export interface SeatModels {
+  placed(owner: number): ModelConnectors | null;
+}
+
+const NO_SEAT_MODELS: SeatModels = { placed: () => null };
+const SEAT_ENTRY_VALUES = 4;
+const SEAT_COUNT_MEMO = 16;
+const SEAT_COUNT_KEYS = 3;
+
+class SeatScratch {
+  instances = new Float64Array(INITIAL_ROWS);
+  instanceCount = 0;
+  seats = new Float64Array(INITIAL_ROWS * SEAT_ENTRY_VALUES);
+  seatCount = 0;
+
+  reset(): void {
+    this.instanceCount = 0;
+    this.seatCount = 0;
+  }
+
+  addInstance(instance: number): void {
+    for (let i = 0; i < this.instanceCount; i++) if (this.instances[i] === instance) return;
+    if (this.instanceCount === this.instances.length) {
+      const grown = new Float64Array(this.instanceCount * 2);
+      grown.set(this.instances);
+      this.instances = grown;
+    }
+    this.instances[this.instanceCount++] = instance;
+  }
+
+  addSeat(owner: number, instance: number, shape: number, gender: number): void {
+    const seats = this.seats;
+    for (let at = 0; at < this.seatCount * SEAT_ENTRY_VALUES; at += SEAT_ENTRY_VALUES) {
+      if (
+        seats[at] === owner &&
+        seats[at + 1] === instance &&
+        seats[at + 2] === shape &&
+        seats[at + 3] === gender
+      ) {
+        return;
+      }
+    }
+    if ((this.seatCount + 1) * SEAT_ENTRY_VALUES > seats.length) {
+      const grown = new Float64Array(seats.length * 2);
+      grown.set(seats);
+      this.seats = grown;
+    }
+    const at = this.seatCount * SEAT_ENTRY_VALUES;
+    this.seats[at] = owner;
+    this.seats[at + 1] = instance;
+    this.seats[at + 2] = shape;
+    this.seats[at + 3] = gender;
+    this.seatCount++;
+  }
+}
+
+class SeatCounts {
+  private readonly models: Array<ModelConnectors | null> = Array.from(
+    { length: SEAT_COUNT_MEMO },
+    () => null,
+  );
+  private readonly keys = new Float64Array(SEAT_COUNT_MEMO * SEAT_COUNT_KEYS);
+  private readonly counts = new Int32Array(SEAT_COUNT_MEMO);
+  private next = 0;
+
+  count(model: ModelConnectors, instance: number, shape: number, gender: number): number {
+    const keys = this.keys;
+    for (let e = 0; e < SEAT_COUNT_MEMO; e++) {
+      const at = e * SEAT_COUNT_KEYS;
+      if (
+        this.models[e] === model &&
+        keys[at] === instance &&
+        keys[at + 1] === shape &&
+        keys[at + 2] === gender
+      ) {
+        return this.counts[e] ?? 0;
+      }
+    }
+    const count = connectorsOfKind(model, instance, shape, gender);
+    const e = this.next;
+    this.models[e] = model;
+    keys[e * SEAT_COUNT_KEYS] = instance;
+    keys[e * SEAT_COUNT_KEYS + 1] = shape;
+    keys[e * SEAT_COUNT_KEYS + 2] = gender;
+    this.counts[e] = count;
+    this.next = (e + 1) % SEAT_COUNT_MEMO;
+    return count;
+  }
+}
+
+const JOINT_RANGE_MEMO = 4;
+const NO_JOINTS: ReadonlySet<number> = new Set();
+
+class JointRanges {
+  private readonly sizes = new Int32Array(JOINT_RANGE_MEMO).fill(-1);
+  private readonly ranges: Array<ReadonlySet<number>> = Array.from(
+    { length: JOINT_RANGE_MEMO },
+    () => NO_JOINTS,
+  );
+  private next = 0;
+
+  upTo(size: number): ReadonlySet<number> {
+    for (let e = 0; e < JOINT_RANGE_MEMO; e++) {
+      if (this.sizes[e] === size) return this.ranges[e] ?? NO_JOINTS;
+    }
+    const range = new Set<number>();
+    for (let joint = 0; joint < size; joint++) range.add(joint);
+    this.sizes[this.next] = size;
+    this.ranges[this.next] = range;
+    this.next = (this.next + 1) % JOINT_RANGE_MEMO;
+    return range;
+  }
+}
+
+const seatScratch = new SeatScratch();
+const seatCounts = new SeatCounts();
+const jointRanges = new JointRanges();
 
 export function mateCounts(
   report: MateReport,
   shapes: SnapShapes,
   studShapes: Pick<ReadonlySet<number>, "has">,
   placedView: PlacedView,
+  held: ModelConnectors | null = null,
+  seats: SeatModels = NO_SEAT_MODELS,
 ): ReadonlyArray<HoverMateCount> {
+  if (!hasShapedRow(report)) return NO_MATE_COUNTS;
   const rows = canonicalRows;
   rows.sort(report, shapes, placedView);
   const tallies = new Map<number, MateTally>();
+  let shapedRows = 0;
   for (let i = 0; i < report.count; i++) {
     const k = rows.order[i] ?? 0;
     const shape = report.shape[k] ?? NO_SHAPE;
     if (shape === NO_SHAPE) continue;
+    shapedRows++;
     const gender = report.gender[k] ?? 0;
     const key = shape * 2 + gender;
     let tally = tallies.get(key);
@@ -286,14 +443,13 @@ export function mateCounts(
         kind: connectorKind(shapes, shape, gender, studShapes),
         partnerKinds: new Map(),
         connectors: 0,
-        joints: new Set(),
+        joints: NO_JOINTS,
         partners: new Map(),
         inferred: 0,
       };
       tallies.set(key, tally);
     }
     tally.connectors++;
-    tally.joints.add(rows.label[report.joint[k] ?? 0] ?? 0);
     const partnerShape = report.partnerShape[k] ?? NO_SHAPE;
     const partnerGender = report.partnerGender[k] ?? 0;
     const partnerKey = partnerShape * 2 + partnerGender;
@@ -308,19 +464,106 @@ export function mateCounts(
     if (((report.sourceMask[k] ?? 0) & SOURCE_INFERRED) !== 0) tally.inferred++;
   }
   rows.views.fill(null, 0, report.count);
-  return hoverCounts(tallies);
+  if (tallies.size === 1 && shapedRows === report.count) {
+    for (const tally of tallies.values()) tally.joints = jointRanges.upTo(rows.labelled);
+  } else {
+    collectJoints(report, rows, tallies);
+  }
+  return hoverCounts(tallies, report, held, seats);
 }
 
-function hoverCounts(tallies: ReadonlyMap<number, MateTally>): ReadonlyArray<HoverMateCount> {
-  return [...tallies.values()].map((tally) => ({
-    kind: tally.kind,
-    partnerKinds: [...tally.partnerKinds.values()],
-    connectors: tally.connectors,
-    joints: tally.joints.size,
-    jointIds: tally.joints,
-    partners: [...tally.partners.values()],
-    inferred: tally.inferred,
-  }));
+function hasShapedRow(report: MateReport): boolean {
+  for (let k = 0; k < report.count; k++) {
+    if ((report.shape[k] ?? NO_SHAPE) !== NO_SHAPE) return true;
+  }
+  return false;
+}
+
+function collectJoints(
+  report: MateReport,
+  rows: CanonicalRows,
+  tallies: ReadonlyMap<number, MateTally>,
+): void {
+  const joints = new Map<number, Set<number>>();
+  for (let i = 0; i < report.count; i++) {
+    const k = rows.order[i] ?? 0;
+    const shape = report.shape[k] ?? NO_SHAPE;
+    if (shape === NO_SHAPE) continue;
+    const key = shape * 2 + (report.gender[k] ?? 0);
+    let tallyJoints = joints.get(key);
+    if (!tallyJoints) {
+      tallyJoints = new Set();
+      joints.set(key, tallyJoints);
+    }
+    tallyJoints.add(rows.label[report.joint[k] ?? 0] ?? 0);
+  }
+  for (const [key, tally] of tallies) tally.joints = joints.get(key) ?? NO_JOINTS;
+}
+
+function seatable(
+  report: MateReport,
+  key: number,
+  connectors: number,
+  held: ModelConnectors | null,
+  seats: SeatModels,
+): number {
+  if (held === null) return connectors;
+  const shape = Math.floor(key / 2);
+  const gender = key % 2;
+  const scratch = seatScratch;
+  scratch.reset();
+  for (let k = 0; k < report.count; k++) {
+    if ((report.shape[k] ?? NO_SHAPE) !== shape || (report.gender[k] ?? 0) !== gender) continue;
+    scratch.addInstance(report.instance[k] ?? NO_INSTANCE);
+    const owner = report.partner[k] ?? NO_PARTNER;
+    const partnerShape = report.partnerShape[k] ?? NO_SHAPE;
+    if (owner === NO_PARTNER || partnerShape === NO_SHAPE) continue;
+    scratch.addSeat(
+      owner,
+      report.partnerInstance[k] ?? NO_INSTANCE,
+      partnerShape,
+      report.partnerGender[k] ?? 0,
+    );
+  }
+  let heldSeats = 0;
+  for (let i = 0; i < scratch.instanceCount; i++) {
+    heldSeats += seatCounts.count(held, scratch.instances[i] ?? NO_INSTANCE, shape, gender);
+  }
+  let placedSeats = 0;
+  for (let at = 0; at < scratch.seatCount * SEAT_ENTRY_VALUES; at += SEAT_ENTRY_VALUES) {
+    const model = seats.placed(scratch.seats[at] ?? NO_PARTNER);
+    if (model === null) continue;
+    placedSeats += seatCounts.count(
+      model,
+      scratch.seats[at + 1] ?? NO_INSTANCE,
+      scratch.seats[at + 2] ?? NO_SHAPE,
+      scratch.seats[at + 3] ?? 0,
+    );
+  }
+  return Math.max(connectors, Math.min(heldSeats, placedSeats));
+}
+
+function hoverCounts(
+  tallies: ReadonlyMap<number, MateTally>,
+  report: MateReport,
+  held: ModelConnectors | null,
+  seats: SeatModels,
+): ReadonlyArray<HoverMateCount> {
+  return [...tallies.entries()].map(([key, tally]) => {
+    const partnerKinds = [...tally.partnerKinds.values()];
+    return {
+      kind: tally.kind,
+      partnerKinds,
+      connectors: tally.connectors,
+      seatable: countsSeats(tally.kind, partnerKinds)
+        ? seatable(report, key, tally.connectors, held, seats)
+        : tally.connectors,
+      joints: tally.joints.size,
+      jointIds: tally.joints,
+      partners: [...tally.partners.values()],
+      inferred: tally.inferred,
+    };
+  });
 }
 
 export function refusalText(
@@ -329,10 +572,18 @@ export function refusalText(
   liftWithheld: string | null = null,
 ): string {
   if (!hit) return `${heldLabel}: nothing to rest on`;
-  const part = hit.partLabel || hit.part;
-  const model = hit.placed.label || hit.placed.item;
-  const overlap = `${heldLabel} overlaps ${part} in ${model}`;
-  return liftWithheld === null ? overlap : `${overlap} · ${liftWithheld}`;
+  const model = overlappedModelName(hit);
+  const overlapped = hit.wholeModel ? model : `${hit.partLabel || hit.part} in ${model}`;
+  return withLiftWithheld(`${heldLabel} overlaps ${overlapped}`, liftWithheld);
+}
+
+export function withLiftWithheld(refusal: string, liftWithheld: string | null): string {
+  return liftWithheld === null ? refusal : `${refusal} · ${liftWithheld}`;
+}
+
+function overlappedModelName({ placed, hasCopies }: HoverRefusalHit): string {
+  const label = placed.label || placed.item;
+  return hasCopies ? placementLabel(LABEL_AT, label, placed.pose.x, placed.pose.z) : label;
 }
 
 export function liftWithheldText(piece: string): string {
@@ -341,4 +592,19 @@ export function liftWithheldText(piece: string): string {
 
 export function blockRefusalText(label: string, block: TrackBlockView): string {
   return `${label} would ${trackBlockText(block)}`;
+}
+
+export function connectorsOfKind(
+  model: ModelConnectors,
+  instance: number,
+  shape: number,
+  gender: number,
+): number {
+  const from = model.instanceStart[instance] ?? 0;
+  const to = model.instanceStart[instance + 1] ?? from;
+  let count = 0;
+  for (let c = from; c < to; c++) {
+    if (model.shape[c] === shape && model.gender[c] === gender) count++;
+  }
+  return count;
 }
