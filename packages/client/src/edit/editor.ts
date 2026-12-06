@@ -5871,7 +5871,10 @@ export class Editor implements IEditor, IEditedWorld {
     this.hitZ = z;
     this.hoverX = nearestStud(x);
     this.hoverZ = nearestStud(z);
-    drawing?.setEndReach(this.screenReachLdu(TRACK_END_PICK_PX, planeY));
+    if (drawing) {
+      this.screenReachInto(TRACK_END_PICK_PX, planeY);
+      drawing.setEndReach(this.screenReach[SCREEN_REACH_LDU] ?? 0);
+    }
     return true;
   }
 
