@@ -5,7 +5,7 @@ import {
   type PartMesh,
   type StudPrimitiveAsset,
 } from "@brr/catalog";
-import { CHUNK_LDU } from "@brr/math";
+import { CHUNK_LDU, STUD_LDU } from "@brr/math";
 import { Session } from "node:inspector/promises";
 import {
   Box3,
@@ -47,6 +47,7 @@ import type {
   NeededMeshListener,
   PartPalette,
   PlanOverlay,
+  TrackEndKind,
   TrackEndMarker,
   WorldBox,
 } from "../scene-backend.ts";
@@ -83,6 +84,7 @@ import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
 import { StudMesh } from "./stud-mesh.ts";
 import type { PlanSelection } from "./plan-selection.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
+import { CAMERA_FOV_DEGREES } from "../scene-backend.ts";
 
 const LOOKED = new Float64Array(VIEW_FLOATS);
 
@@ -345,7 +347,7 @@ function frameDrawn(backend: ThreeSceneBackend): void {
 }
 
 function trackEnd(xLdu: number, zLdu = 0): TrackEndMarker {
-  return { xLdu, yLdu: 0, zLdu, headingRadians: 0, kind: "open" };
+  return { xLdu, yLdu: 0, zLdu, headingRadians: 0, kind: "open", widthLdu: null };
 }
 
 const VIEW_WIDTH_PX = 640;
@@ -435,6 +437,90 @@ it("draws a track end's arrow at its own size up close, and no shorter than 16 p
 
   expect({ tablePlan, closePlan }).toEqual({ tablePlan: 16, closePlan: 30 });
   expect(far3d).toBeGreaterThanOrEqual(16);
+});
+
+const LARGE_LAYOUT_LDU = 100 * CHUNK_LDU;
+const TRACK_WIDTH_LDU = 8 * STUD_LDU;
+const TRACK_END_KINDS: ReadonlyArray<TrackEndKind> = ["open", "target", "joinable", "gap"];
+
+function slotWorldAt(geometry: InstancedBufferGeometry, slot: number): Matrix4 {
+  return new Matrix4().fromArray(
+    [0, 1, 2, 3].flatMap((column) => {
+      const attribute = geometry.getAttribute(`slotWorld${column}`);
+      return [
+        attribute.getX(slot),
+        attribute.getY(slot),
+        attribute.getZ(slot),
+        attribute.getW(slot),
+      ];
+    }),
+  );
+}
+
+function drawnArrowBox(geometry: InstancedBufferGeometry): Box3 {
+  const slotPart = geometry.getAttribute("slotPart");
+  const positions = geometry.getAttribute("position");
+  const rims = geometry.getAttribute("vertexRim");
+  const vertexParts = geometry.getAttribute("vertexPart");
+  const box = new Box3();
+  for (let slot = 0; slot < geometry.instanceCount; slot++) {
+    const world = slotWorldAt(geometry, slot);
+    for (let vertex = 0; vertex < positions.count; vertex++) {
+      if (vertexParts.getX(vertex) !== slotPart.getX(slot)) continue;
+      const surface = new Vector3().fromBufferAttribute(positions, vertex);
+      const rim = new Vector3().fromBufferAttribute(rims, vertex).add(surface);
+      box.expandByPoint(surface.applyMatrix4(world)).expandByPoint(rim.applyMatrix4(world));
+    }
+  }
+  if (box.isEmpty()) throw new Error("no track end arrow is shown");
+  return box;
+}
+
+function screenLengthPx(camera: Camera, from: Vector3, to: Vector3): number {
+  const a = from.clone().project(camera);
+  const b = to.clone().project(camera);
+  return Math.hypot(((b.x - a.x) * VIEW_WIDTH_PX) / 2, ((b.y - a.y) * VIEW_HEIGHT_PX) / 2);
+}
+
+it("keeps a track end's marker, in every state's shape with its outline, no larger on screen than the track end it marks when a large layout is fitted in 3D or in the 2D plan, and at its own size up close", () => {
+  const backend = new ThreeSceneBackend();
+  backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX);
+  const fittedEyeHeightLdu = LARGE_LAYOUT_LDU / 2 / Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360);
+  const onScreen = (look: () => void) => {
+    look();
+    const camera = backend["camera"];
+    const box = drawnArrowBox(drawnArrows(backend, camera));
+    const size = box.getSize(new Vector3());
+    const at = new Vector3(box.min.x, box.min.y, (box.min.z + box.max.z) / 2);
+    const arrowPx = Math.max(
+      screenLengthPx(camera, at, at.clone().setX(at.x + size.x)),
+      screenLengthPx(camera, at, at.clone().setZ(at.z + size.z)),
+    );
+    const endPx = screenLengthPx(camera, at, at.clone().setZ(at.z + TRACK_WIDTH_LDU));
+    return { arrowPx: Math.round(arrowPx), endPx: Math.round(endPx) };
+  };
+
+  const fitted = TRACK_END_KINDS.flatMap((kind) => {
+    backend.setTrackEnds([{ ...trackEnd(0), kind, widthLdu: TRACK_WIDTH_LDU }]);
+    return [
+      { kind, view: "3D", ...onScreen(() => showView(backend, 0, fittedEyeHeightLdu, 0, 0, 0, 1)) },
+      {
+        kind,
+        view: "plan",
+        ...onScreen(() =>
+          showView(backend, 0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1, LARGE_LAYOUT_LDU / 2),
+        ),
+      },
+    ];
+  });
+  backend.setTrackEnds([{ ...trackEnd(0), widthLdu: TRACK_WIDTH_LDU }]);
+  showView(backend, 0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1, CLOSE_PLAN_HALF_HEIGHT_LDU);
+  const closeUp = trackEndArrowPx(backend);
+  backend.setTrackEnds([trackEnd(0)]);
+  const closeUpWithoutWidth = trackEndArrowPx(backend);
+
+  expect(fitted.filter(({ arrowPx, endPx }) => arrowPx === 0 || arrowPx > endPx)).toEqual([]);
+  expect(closeUp).toBe(closeUpWithoutWidth);
 });
 
 function edgeMarker(minX: number, minZ = 0): EdgeMarker {
