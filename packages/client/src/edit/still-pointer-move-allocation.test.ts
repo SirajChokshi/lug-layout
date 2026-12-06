@@ -27,6 +27,7 @@ const HEADLESS: BackendInfo = {
   activeApi: "webgl2",
   adapter: "none",
   backgroundSrgb: 0,
+  shadows: false,
   look: NO_LOOK,
 };
 const OVER_THE_BASEPLATE_NDC_X = 0.137;
