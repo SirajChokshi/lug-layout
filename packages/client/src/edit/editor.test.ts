@@ -78,7 +78,12 @@ import {
   type RampPart,
   type RoadPlacement,
 } from "@brr/domain";
-import { isCustomPartId, LevelCrossingFacts } from "@brr/schema/bundle";
+import {
+  decodeCatalogPack,
+  encodeCatalogPack,
+  isCustomPartId,
+  LevelCrossingFacts,
+} from "@brr/schema/bundle";
 import { decode, decodedOrThrow, issueText } from "@brr/schema/decode";
 import crossingJson from "../../../../docs/verified-facts/level-crossing.json" with { type: "json" };
 import geometryFacts from "../../../../docs/verified-facts/geometry.json" with { type: "json" };
@@ -97,6 +102,7 @@ import {
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { CHUNK_LDU, ZETA16_ORDER, lduFromMm } from "@brr/math";
 import type { Decoded } from "@brr/schema/decode";
 import type { PlanArchive } from "@brr/schema/plan";
@@ -264,6 +270,7 @@ const TRACK_SYSTEM = "ldraw:74746";
 const TRACK_ITEM_ID = trackToolId(TRACK_SYSTEM);
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
+const CATALOG_PACK = /\/catalog-pack\.[0-9a-f]{16}\.bin$/u;
 const PLACEABLE_SET = "7936-1";
 const PLAIN_MODULE_MODEL = "terrain-module";
 const USER_FILE_MODELS: ReadonlyArray<string> = [PLAIN_MODULE_MODEL];
@@ -318,18 +325,30 @@ class CatalogWithoutColor extends BundleDirectoryFetcher {
     super();
   }
 
-  override async text(path: string): Promise<string> {
-    const text = await super.text(path);
-    if (!path.endsWith(`/${this.shapeFile}`)) return text;
-    const shape: { producedColors: { colors: ReadonlyArray<{ ldraw: number }> } } =
-      JSON.parse(text);
-    return JSON.stringify({
-      ...shape,
-      producedColors: {
-        ...shape.producedColors,
-        colors: shape.producedColors.colors.filter((color) => color.ldraw !== this.ldraw),
-      },
-    });
+  override async bytes(path: string): Promise<ArrayBuffer> {
+    const bytes = await super.bytes(path);
+    if (!CATALOG_PACK.test(path)) return bytes;
+    const pack = decodedOrThrow(decodeCatalogPack(new Uint8Array(gunzipSync(bytes))), path);
+    const files = [...pack].map(
+      ([name, file]) => [name, name === this.shapeFile ? this.withoutColor(file) : file] as const,
+    );
+    const packed = gzipSync(encodeCatalogPack(files));
+    return packed.buffer.slice(packed.byteOffset, packed.byteOffset + packed.byteLength);
+  }
+
+  private withoutColor(file: Uint8Array): Uint8Array {
+    const shape: { producedColors: { colors: ReadonlyArray<{ ldraw: number }> } } = JSON.parse(
+      Buffer.from(file).toString("utf8"),
+    );
+    return Buffer.from(
+      JSON.stringify({
+        ...shape,
+        producedColors: {
+          ...shape.producedColors,
+          colors: shape.producedColors.colors.filter((color) => color.ldraw !== this.ldraw),
+        },
+      }),
+    );
   }
 }
 
@@ -411,8 +430,11 @@ class ModelSubsetLoader implements IPartBundleLoader {
     return this.loader.loadStudPrimitives(lod);
   }
 
-  loadPartShape(lod: BundleLod, part: CatalogPart): Promise<PartShapeRecord> {
-    return this.loader.loadPartShape(lod, part);
+  loadPartShapes(
+    lod: BundleLod,
+    parts: ReadonlyArray<CatalogPart>,
+  ): Promise<ReadonlyArray<PartShapeRecord>> {
+    return this.loader.loadPartShapes(lod, parts);
   }
 
   async loadModelRecord(lod: BundleLod, name: string): Promise<ModelRecord> {
@@ -831,7 +853,7 @@ async function partMeshes(paths: ReadonlyArray<string>, lod: BundleLod): Promise
   );
 }
 
-it("starts from the index and part shapes, fetching no model record and no part mesh, and at most 16 files at once", async () => {
+it("starts from the index and the catalog pack, fetching no part shape file, no model record and no part mesh, and at most 16 files at once", async () => {
   const fetcher = new InFlightFetcher(new BundleDirectoryFetcher());
   const { editor, manifest } = await startEditor(null, fetcher);
 
@@ -842,9 +864,10 @@ it("starts from the index and part shapes, fetching no model record and no part 
   expect(settled.farTierError).toBeNull();
   expect(await partMeshes(fetcher.paths, "standard")).toEqual([]);
   expect(await partMeshes(fetcher.paths, "far")).toEqual([]);
-  expect(fetcher.paths.filter((path) => path.startsWith("standard/shape-"))).toHaveLength(
-    manifest.catalogParts.length,
-  );
+  expect(fetcher.paths.filter((path) => path.startsWith("standard/shape-"))).toEqual([]);
+  expect(fetcher.paths.filter((path) => CATALOG_PACK.test(path))).toEqual([
+    `standard/${manifest.catalogPack?.file}`,
+  ]);
   const fetchedModels = manifest.models.filter((model) =>
     fetcher.paths.includes(`standard/${model.file}`),
   );

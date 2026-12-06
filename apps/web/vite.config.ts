@@ -12,7 +12,7 @@ const libraryBakeRoot = fileURLToPath(new URL("../../.cache/library-bake", impor
 const LIBRARY_BAKE_PATH = /^\/library-bake\/(?<file>(?:[\w.-]+\/)?[\w.-]+)$/u;
 const HTTP_NOT_FOUND = 404;
 const BUNDLE_PATH = /^\/bundle\/[^/]+\/(?<file>.+)$/u;
-const CONTENT_ADDRESSED_FILE = /\.[0-9a-f]{16}\.(?:glb|json|wasm|png)$/u;
+const CONTENT_ADDRESSED_FILE = /\.[0-9a-f]{16}\.(?:glb|json|wasm|png|bin)$/u;
 const WASM_MODULE = /\.wasm$/u;
 const WASM_MODULE_URL =
   /new URL\(\s*"(?<specifier>@brr\/[\w-]+-wasm\/[\w.-]+\.wasm)"\s*,\s*import\.meta\.url\s*\)/gu;
