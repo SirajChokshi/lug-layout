@@ -24216,7 +24216,7 @@ it("holds raised track on a user's own pier of official parts exactly like a gen
   expect(editor.snapshot().track?.unsupported).toBe(0);
 }, 180_000);
 
-it("prepares the stud pier a raised straight and the flat-topped pier a raised curve need at each drawing height as soon as the track is raised, without listing or storing them, lays the first raised run and the curve after it at once on them, and then lists and stores only the piers those runs placed", async () => {
+it("prepares the stud pier a raised straight and the flat-topped pier a raised curve need at each drawing height as soon as the track is raised, without listing or storing them, lays the first raised run and the curve after it at once on them, and then lists, stores and keeps with the world only the piers those runs placed", async () => {
   const repository = new MemoryRepository();
   const { editor, backend, catalog } = await raisedEditor([], repository);
   const higher = PIER_PLATES + 1;
@@ -24240,6 +24240,15 @@ it("prepares the stud pier a raised straight and the flat-topped pier a raised c
   await vi.waitFor(async () =>
     expect(await repository.importNumbers(flatPier(higher))).toHaveLength(1),
   );
+  const placedPiers = [
+    ...new Set(placedImports(editor).map((pier) => importedSha256(pier.ref))),
+  ].toSorted();
+  const kept = async () => {
+    const [entry] = await repository.list();
+    const read = entry ? await repository.read(entry.id) : null;
+    return read?.ok ? (read.value.manifest.models ?? []) : [];
+  };
+  await vi.waitFor(async () => expect(await kept()).toEqual(placedPiers));
 
   expect(listedBefore).toEqual([]);
   expect(laid).toEqual({
