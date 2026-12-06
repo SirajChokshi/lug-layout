@@ -138,7 +138,7 @@ mod tests {
 
     use super::*;
     use crate::compile::{compile_part, CompileOptions, RollingMode};
-    use crate::technic::TechnicPrimitives;
+    use brick_extract::technic::TechnicPrimitives;
     use brick_ldraw::library::{Library, Lod};
 
     struct Files(HashMap<String, String>);

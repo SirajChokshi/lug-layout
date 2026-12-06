@@ -195,9 +195,12 @@ export const TrackConnector = v.pipe(
 );
 export type TrackConnector = v.InferOutput<typeof TrackConnector>;
 
+const straightSegmentEntries = { kind: v.literal("straight"), lengthLdu: Finite };
+const arcSegmentEntries = { kind: v.literal("arc"), radiusLdu: Finite, sweepRadians: Finite };
+
 export const TrackPathSegment = v.variant("kind", [
-  v.object({ kind: v.literal("straight"), lengthLdu: Finite }),
-  v.object({ kind: v.literal("arc"), radiusLdu: Finite, sweepRadians: Finite }),
+  v.object(straightSegmentEntries),
+  v.object(arcSegmentEntries),
 ]);
 export type TrackPathSegment = v.InferOutput<typeof TrackPathSegment>;
 
@@ -2152,29 +2155,45 @@ export const CompilerTrackGeometry = v.variant("status", [
 ]);
 export type CompilerTrackGeometry = v.InferOutput<typeof CompilerTrackGeometry>;
 
-export const ImportedTrackPiece = v.object({
+export const ImportedTrackPiece = v.strictObject({
   title: v.string(),
   kind: PieceKind,
   status: v.literal("unverified"),
   connectors: v.array(
-    v.object({
+    v.strictObject({
       coefficients: v.array(v.string()),
       heading: Integer,
       status: v.literal("unverified"),
       residualLdu: Finite,
       railPart: v.nullable(v.string()),
-      endFace: v.optional(TrackEndFace),
+      endFace: v.optional(
+        v.strictObject({
+          from: CompilerExactRational,
+          to: CompilerExactRational,
+          status: v.literal("unverified"),
+        }),
+      ),
     }),
   ),
   routes: v.array(
-    v.object({ from: Count, to: Count, lengthLdu: Finite, segments: v.array(TrackPathSegment) }),
+    v.strictObject({
+      from: Count,
+      to: Count,
+      lengthLdu: Finite,
+      segments: v.array(
+        v.variant("kind", [
+          v.strictObject(straightSegmentEntries),
+          v.strictObject(arcSegmentEntries),
+        ]),
+      ),
+    }),
   ),
-  partFrame: TrackPartFrame,
+  partFrame: v.strictObject(TrackPartFrame.entries),
 });
 export type ImportedTrackPiece = v.InferOutput<typeof ImportedTrackPiece>;
 
 export const ImportedTrackPart = v.pipe(
-  v.object({
+  v.strictObject({
     part: v.string(),
     unreadable: v.optional(v.string()),
     faceEnds: v.optional(Count),
@@ -2186,15 +2205,20 @@ export const ImportedTrackPart = v.pipe(
         ),
       ),
     ),
-    gate: v.optional(v.array(v.object({ riders: v.array(Count), reason: v.nullable(v.string()) }))),
+    gate: v.optional(
+      v.array(v.strictObject({ riders: v.array(Count), reason: v.nullable(v.string()) })),
+    ),
     refusal: v.optional(v.string()),
     piece: v.optional(ImportedTrackPiece),
     system: v.optional(
-      v.union([v.object({ catalog: v.string() }), v.object({ own: v.nullable(v.string()) })]),
+      v.union([
+        v.strictObject({ catalog: v.string() }),
+        v.strictObject({ own: v.nullable(v.string()) }),
+      ]),
     ),
     placed: v.optional(
       v.array(
-        v.object({
+        v.strictObject({
           part: v.string(),
           matrix: v.pipe(v.array(v.string()), v.length(12)),
         }),

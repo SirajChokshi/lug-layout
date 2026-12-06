@@ -8,8 +8,9 @@ use brick_compile::cover::PartSolid;
 use brick_compile::glyph::{GlyphBaker, StudMeshes};
 use brick_compile::record::BakeRecord;
 use brick_compile::vehicle::part_bounds;
-use brick_compile::{compile_part, CompileOptions, TechnicPrimitives};
+use brick_compile::{compile_part, CompileOptions};
 use brick_compile_cli::{library_parts, strings, DirectoryLibrary, PART_EXTENSION};
+use brick_extract::TechnicPrimitives;
 use brick_ldraw::Lod;
 use serde_json::{json, Value};
 

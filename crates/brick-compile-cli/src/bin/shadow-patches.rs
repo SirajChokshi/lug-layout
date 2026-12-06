@@ -3,20 +3,20 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use brick_compile::bands::{end_faces, outward_round_bands, EndFace};
-use brick_compile::bore::{bore_sections, BoreAxis, BoreSection, BoreShape};
-use brick_compile::connect::{
-    parse_metas, ConnectorExtractor, DrawnReceptor, IncludeRefusal, InferredFeatures, Meta,
-    Openness, PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
-};
-use brick_compile::ends::{cylinder_ends, read_end, Reading};
-use brick_compile::technic::is_circular_primitive;
 use brick_compile_cli::{
     library_parts, patch_path, read_section_vocabulary, verified_patch_paths, DirectoryLibrary,
     LazyLibrary,
 };
 use brick_connect::{
     mating_faces, same_connector, Caps, Connector, Gender, SectionShape, Shape, Source, Status,
+};
+use brick_extract::bands::{end_faces, outward_round_bands, EndFace};
+use brick_extract::bore::{bore_sections, BoreAxis, BoreSection, BoreShape};
+use brick_extract::ends::{cylinder_ends, read_end, Reading};
+use brick_extract::technic::is_circular_primitive;
+use brick_extract::{
+    parse_metas, ConnectorExtractor, DrawnReceptor, IncludeRefusal, InferredFeatures, Meta,
+    Openness, PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
 use brick_ldraw::flatten::{Flattener, Triangle};
 use brick_ldraw::ldraw::{parse, Line};

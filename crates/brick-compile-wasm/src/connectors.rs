@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use brick_compile::connect::{
+use brick_extract::{
     record_json, verified_patch_paths, ConnectorExtractor, InferredFeatures, PartRecords,
     PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps, TierRecord,
     CONNECTIVITY_LICENSE,
