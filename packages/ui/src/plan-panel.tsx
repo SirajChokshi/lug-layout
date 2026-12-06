@@ -1,4 +1,5 @@
 import {
+  fillGridText,
   AISLE_SIDES,
   DEFAULT_TABLE_HEIGHT_MM,
   boxInContext,
@@ -440,7 +441,7 @@ const HOLD_TO_FILL = "Hold a baseplate";
 function fillTablesText(held: HeldItemView | null, fillGridStuds: number): string {
   if (held === null) return "Fill tables";
   if (held.tables === "loading") return "Loading…";
-  return `Fill tables (${fillGridStuds}-stud grid)`;
+  return `Fill tables (${fillGridText(fillGridStuds)})`;
 }
 
 function FillTablesButton({
