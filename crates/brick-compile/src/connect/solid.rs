@@ -14,7 +14,6 @@ use crate::circle::{
 };
 use crate::flatten::{ExactTriangle, Triangle};
 use crate::homogeneous::{clip_between, ray_crosses, touches_origin, Homogeneous};
-use crate::lattice::STUD_LDU;
 pub use crate::round::{plan_axes, RoundShape};
 use brick_math::affine::Vec3;
 use brick_math::exact::{Decimal, Exact, ExactVec3};
@@ -22,6 +21,9 @@ use brick_math::trig::planar_length;
 
 pub use brick_math::identify::IDENTIFY_LDU;
 use brick_math::identify::{identified, sixteenths, IDENTIFY_REPRESENTATION_GUARD_LDU};
+use brick_math::units;
+
+const STUD_LDU: f64 = units::STUD_LDU as f64;
 const CERTAIN_LDU: f64 = 1e-6;
 const FLOAT_ERROR_LDU: f64 = 1e-9;
 const IDENTIFICATION_REACH_LDU: f64 = IDENTIFY_LDU + IDENTIFY_REPRESENTATION_GUARD_LDU;
@@ -1134,7 +1136,7 @@ impl Solid {
         surfaces: Vec<RoundSurface>,
         size: f64,
     ) -> Self {
-        let pieces = vec![crate::pieces::NO_PIECE; triangles.len()];
+        let pieces = vec![brick_connect::NO_PIECE; triangles.len()];
         Self::indexed(triangles, &pieces, &[], surfaces, CellSize(size))
     }
 
@@ -3105,7 +3107,7 @@ mod tests {
             full: true,
             arcs: None,
             facing: Some(1.0),
-            piece: crate::pieces::NO_PIECE,
+            piece: brick_connect::NO_PIECE,
         }
     }
 

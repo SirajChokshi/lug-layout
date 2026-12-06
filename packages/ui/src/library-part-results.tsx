@@ -1,5 +1,6 @@
 import {
   colorDisplayName,
+  libraryPartItem,
   type ILibraryPartPlacer,
   type LibraryPartHit,
   type LibraryPlacementView,
@@ -83,12 +84,14 @@ function LibraryPartRow({
   placer,
   placement,
   preferredColor,
+  held,
   readOnly,
 }: {
   readonly hit: LibraryPartHit;
   readonly placer: ILibraryPartPlacer;
   readonly placement: LibraryPlacementView;
   readonly preferredColor: number | null;
+  readonly held: string | null;
   readonly readOnly: boolean;
 }) {
   const [allColors, setAllColors] = useState(false);
@@ -99,6 +102,8 @@ function LibraryPartRow({
   const pendingHere = placement.pending?.part === part.id;
   const refused = placement.refused?.part === part.id ? placement.refused : null;
   const prepare = usePrepareOnHover(placer, part);
+  const isHeld = (color: HitColor | undefined): boolean =>
+    color !== undefined && held === libraryPartItem(part.id, color.code);
   const place = (color: HitColor | undefined): void => {
     if (color) void placer.place(part, color);
   };
@@ -109,6 +114,7 @@ function LibraryPartRow({
         className="palette-result-main"
         disabled={readOnly || busy || chosen === undefined}
         aria-busy={pendingHere}
+        aria-pressed={hit.colors.some(isHeld)}
         title={chosen ? `Place ${part.title} in ${colorDisplayName(chosen.name)}` : undefined}
         onClick={() => place(chosen)}
         {...(readOnly ? {} : prepare(chosen))}
@@ -138,6 +144,7 @@ function LibraryPartRow({
             type="button"
             className="palette-swatch"
             data-library-item={`${part.id}@${color.code}`}
+            aria-pressed={isHeld(color)}
             aria-label={`${part.title} in ${colorDisplayName(color.name)}`}
             title={`${colorDisplayName(color.name)} (LDraw ${color.code})`}
             style={{ background: color.rgb }}
@@ -168,11 +175,13 @@ export function LibraryPartResults({
   library,
   placer,
   preferredColor,
+  held,
   readOnly,
 }: {
   readonly library: LibrarySearchView;
   readonly placer: ILibraryPartPlacer;
   readonly preferredColor: number | null;
+  readonly held: string | null;
   readonly readOnly: boolean;
 }) {
   const placement = useLibraryPlacement(placer);
@@ -211,6 +220,7 @@ export function LibraryPartResults({
               placer={placer}
               placement={placement}
               preferredColor={preferredColor}
+              held={held}
               readOnly={readOnly}
             />
           ))}

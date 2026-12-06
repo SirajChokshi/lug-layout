@@ -67,9 +67,7 @@ test("a set the palette doesn't carry is found by its number and refused unless 
     `[data-omr-set="${sets.unmodelled}"]`,
   );
   await expect(unmodelled.locator("[data-omr-model]")).toHaveCount(0);
-  await expect(unmodelled.locator("[data-omr-unmodelled]")).toContainText(
-    "No LDraw model of this set yet",
-  );
+  await expect(unmodelled.locator("[data-omr-unmodelled]")).toContainText("No LDraw model yet");
   const wagons = await editor.importOwnFileOfSet(sets.unmodelled, MY_WAGONS);
   expect(wagons.status, wagons.text).toBe("placeable");
   expect(wagons.item).toMatch(IMPORT_REF);

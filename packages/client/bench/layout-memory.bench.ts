@@ -276,6 +276,7 @@ class WindowlessBackend implements ISceneBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -326,6 +327,7 @@ class WindowlessBackend implements ISceneBackend {
   setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void {
     this.scene.setTrackEnds(markers);
   }
+  setShadows(): void {}
   setGround(ground: GroundSettings | null): void {
     this.scene.setGround(ground);
   }
@@ -355,6 +357,9 @@ class WindowlessBackend implements ISceneBackend {
     out[3] = 0;
     out[4] = -1;
     out[5] = 0;
+  }
+  rayThroughNdc(_ndc: Float64Array, out: Float64Array): void {
+    this.rayThrough(0, 0, out);
   }
   setVehicle(vehicle: number, model: ChunkInstances): void {
     this.scene.setVehicle(vehicle, model);

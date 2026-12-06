@@ -1,17 +1,13 @@
 import {
   commandActive,
   commandEnabled,
-  isPlayCommand,
   isShellCommand,
-  pickPlacement,
-  runEditorAction,
-  runPlayAction,
   type CatalogItemView,
   type CommandGroup,
   type EditorSnapshot,
   type ICommandPaletteSearch,
   type IEditor,
-  type IEditorCamera,
+  type IInputController,
   type ITrainPlay,
   type PaletteResult,
   type PlacedResult,
@@ -23,14 +19,16 @@ import type { IconName } from "./icons/glyphs.ts";
 import { Icon } from "./icons/icon.tsx";
 import { CommandKeys } from "./keys.tsx";
 import { useCommandPaletteSnapshot } from "./use-command-palette-search.ts";
+import { useDialogFocus } from "./use-dialog-focus.ts";
 import { usePlaySnapshot } from "./use-play.ts";
 
 interface CommandPaletteProps {
   readonly editor: IEditor;
-  readonly camera: IEditorCamera;
+  readonly input: IInputController;
   readonly play: ITrainPlay;
   readonly search: ICommandPaletteSearch;
   readonly snapshot: EditorSnapshot;
+  readonly showcaseOn: boolean;
   readonly onClose: () => void;
   readonly onShellCommand: (id: ShellCommandId) => void;
 }
@@ -128,9 +126,11 @@ function PlacedRow({ result }: { readonly result: PlacedResult }) {
 function ResultRow({
   result,
   snapshot,
+  showcaseOn,
 }: {
   readonly result: PaletteResult;
   readonly snapshot: EditorSnapshot;
+  readonly showcaseOn: boolean;
 }) {
   switch (result.kind) {
     case "item":
@@ -138,7 +138,7 @@ function ResultRow({
     case "placed":
       return <PlacedRow result={result} />;
     case "command":
-      return <CommandRow result={result} snapshot={snapshot} />;
+      return <CommandRow result={result} snapshot={snapshot} showcaseOn={showcaseOn} />;
     default: {
       const unhandled: never = result;
       throw new Error(`unhandled palette result ${String(unhandled)}`);
@@ -149,12 +149,14 @@ function ResultRow({
 function CommandRow({
   result,
   snapshot,
+  showcaseOn,
 }: {
   readonly result: Extract<PaletteResult, { kind: "command" }>;
   readonly snapshot: EditorSnapshot;
+  readonly showcaseOn: boolean;
 }) {
   const { spec, enabled } = result;
-  const on = commandActive(spec.id, snapshot);
+  const on = spec.id === "toggle-showcase" ? showcaseOn : commandActive(spec.id, snapshot);
   return (
     <>
       <span className="cmdk-glyph" aria-hidden="true">
@@ -177,21 +179,25 @@ function CommandRow({
 
 export function CommandPalette({
   editor,
-  camera,
+  input,
   play,
   search,
   snapshot,
+  showcaseOn,
   onClose,
   onShellCommand,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
   const listRef = useRef<HTMLUListElement>(null);
+  const dialogRef = useRef<HTMLElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  useDialogFocus(dialogRef, inputRef);
   const playSnapshot = usePlaySnapshot(play);
   const { find } = useCommandPaletteSnapshot(search);
   const results = useMemo(
-    () => find(query, (id) => commandEnabled(id, snapshot, playSnapshot)),
-    [find, query, snapshot, playSnapshot],
+    () => find(query, (id) => commandEnabled(id, snapshot, playSnapshot, showcaseOn)),
+    [find, query, snapshot, playSnapshot, showcaseOn],
   );
   const active = Math.min(cursor, Math.max(results.length - 1, 0));
 
@@ -204,13 +210,14 @@ export function CommandPalette({
   const run = (result: PaletteResult | undefined, eventTimeMs: number): void => {
     if (!result) return;
     if (result.kind === "item") {
+      if (showcaseOn) input.run("leave-showcase", eventTimeMs);
       editor.chooseItem(result.item.id);
       onClose();
       return;
     }
     if (result.kind === "placed") {
       onClose();
-      pickPlacement(editor, camera, result.key);
+      input.pickPlacement(result.key);
       return;
     }
     if (!result.enabled) return;
@@ -220,8 +227,7 @@ export function CommandPalette({
       return;
     }
     onClose();
-    if (isPlayCommand(id)) runPlayAction(play, id);
-    else runEditorAction(editor, camera, id, eventTimeMs);
+    input.run(id, eventTimeMs);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
@@ -250,15 +256,22 @@ export function CommandPalette({
       className="overlay cmdk-overlay"
       onPointerDown={(event) => event.target === event.currentTarget && onClose()}
     >
-      <section className="cmdk" role="dialog" aria-modal="true" aria-label="Find">
+      <section
+        ref={dialogRef}
+        className="cmdk"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Find"
+        tabIndex={-1}
+      >
         <input
+          ref={inputRef}
           type="search"
           className="cmdk-input"
           placeholder="Find a part or command"
           aria-label="Find a part or command"
           aria-controls="cmdk-results"
           aria-activedescendant={results.length > 0 ? `cmdk-result-${active}` : undefined}
-          autoFocus
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
@@ -287,7 +300,7 @@ export function CommandPalette({
               onPointerMove={() => index !== active && setCursor(index)}
               onClick={(event) => run(result, event.timeStamp)}
             >
-              <ResultRow result={result} snapshot={snapshot} />
+              <ResultRow result={result} snapshot={snapshot} showcaseOn={showcaseOn} />
             </li>
           ))}
           {results.length === 0 && <li className="cmdk-empty">Nothing matches “{query}”.</li>}

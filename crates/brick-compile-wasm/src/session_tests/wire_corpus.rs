@@ -3,22 +3,25 @@ use std::fs;
 
 use brick_compile::bake::ModelBaker;
 use brick_compile::connect::{
-    published_faces, verified_patch_paths, ConnectorExtractor, Gender, InferredFeatures,
+    published_faces, verified_patch_paths, ConnectorExtractor, InferredFeatures,
     PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
 use brick_compile::model::bake_model;
 use brick_compile::vehicle::PartFace;
-use brick_compile::{wire, Library};
+use brick_compile::Library;
+use brick_connect::{constants, Gender};
 use serde_json::{json, Value};
 
 use super::harness::{
     face_segments, repository_file, stud_primitives, table_depth, Compiler, Face, Records, Reply,
 };
+use super::host_interface;
+use crate::wire;
 
 const CORPUS: &str = "packages/test-fixtures/compiler-wire";
 const PROTOCOL_PIN: &str = "protocol.json";
-const PROTOCOL_SOURCE: &str =
-    "protocol.version in packages/schema/src/compiler-wire/wire-constants.json";
+const HOST_PIN: &str = "host.json";
+const PROTOCOL_SOURCE: &str = "protocol.version in crates/brick-compile-wasm/constants.json";
 const REWRITE: &str = "pnpm wire-corpus";
 const LIBRARY_KEY: &str = "compiler-wire-corpus";
 const RECORDS_KEY: &str = "compiler-wire-corpus-records";
@@ -292,8 +295,8 @@ fn face(published: &PartFace) -> Face {
         origin: published.origin,
         direction: published.direction,
         gender: match published.gender {
-            Gender::Male => wire::gender::MALE,
-            Gender::Female => wire::gender::FEMALE,
+            Gender::Male => constants::gender::MALE,
+            Gender::Female => constants::gender::FEMALE,
         },
         caps: published.caps,
         slide: u8::from(published.slide),
@@ -1027,6 +1030,7 @@ fn committed() -> BTreeMap<String, String> {
         .filter(|path| {
             path.extension()
                 .is_some_and(|extension| extension == "json")
+                && path.file_name().is_some_and(|name| name != HOST_PIN)
         })
         .map(|path| {
             let name = path
@@ -1071,6 +1075,27 @@ fn refuse_a_reshape_without_a_new_protocol(committed: &BTreeMap<String, String>,
     );
 }
 
+fn committed_host() -> Option<String> {
+    fs::read_to_string(repository_file(CORPUS).join(HOST_PIN)).ok()
+}
+
+fn refuse_a_new_host_interface_without_a_new_protocol(host: &Value) {
+    let Some(pin) = committed_host() else {
+        return;
+    };
+    let pin: Value = serde_json::from_str(&pin).expect("the host pin is JSON");
+    if pin["protocol"] != json!(wire::protocol::VERSION) {
+        return;
+    }
+    let changes = host_interface::changes(&pin, host);
+    assert!(
+        changes.is_empty(),
+        "the compiler module's host interface changed ({}), but the compiler protocol is still {}; bump {PROTOCOL_SOURCE}, then run `{REWRITE}`",
+        changes.join("; "),
+        wire::protocol::VERSION
+    );
+}
+
 #[test]
 fn the_committed_compiler_wire_corpus_is_what_the_compiler_says() {
     let corpus = generated();
@@ -1090,11 +1115,24 @@ fn the_committed_compiler_wire_corpus_is_what_the_compiler_says() {
 }
 
 #[test]
+#[ignore = "reads the built compiler modules; run it with `pnpm wire-corpus:check`, which builds them first"]
+fn the_committed_compiler_host_interface_is_what_the_built_modules_declare() {
+    let host = host_interface::built(wire::protocol::VERSION);
+    refuse_a_new_host_interface_without_a_new_protocol(&host);
+    assert!(
+        committed_host() == Some(text(&host)),
+        "{CORPUS}/{HOST_PIN} is not what the built compiler modules declare; run `{REWRITE}` and commit the result with the change"
+    );
+}
+
+#[test]
 #[ignore = "rewrites packages/test-fixtures/compiler-wire; run it with `pnpm wire-corpus`"]
 fn rewrite_the_compiler_wire_corpus() {
     let corpus = generated();
     let committed = committed();
     refuse_a_reshape_without_a_new_protocol(&committed, &corpus);
+    let host = host_interface::built(wire::protocol::VERSION);
+    refuse_a_new_host_interface_without_a_new_protocol(&host);
     let files = corpus.files();
     let dir = repository_file(CORPUS);
     fs::create_dir_all(&dir).expect("the corpus directory");
@@ -1104,4 +1142,5 @@ fn rewrite_the_compiler_wire_corpus() {
     for (name, text) in &files {
         fs::write(dir.join(name), text).expect("a golden is writable");
     }
+    fs::write(dir.join(HOST_PIN), text(&host)).expect("the host pin is writable");
 }

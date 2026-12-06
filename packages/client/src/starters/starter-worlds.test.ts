@@ -22,6 +22,7 @@ import type { PlanArchive } from "@brr/schema/plan";
 import { STARTER_SHELF_FILE, StarterShelfV1, starterFilePath } from "@brr/schema/starters";
 import {
   CREDITS_FILE,
+  MANIFEST_FILE,
   WorldShardV2,
   canonicalJson,
   readWorldFiles,
@@ -42,6 +43,7 @@ import {
   WORLD_REPOSITORY,
   type IWorldRepository,
   type StoredWorld,
+  type StoredWorldCheck,
   type WorldChange,
 } from "@brr/storage";
 import { Container } from "inversify";
@@ -118,6 +120,7 @@ class HeadlessBackend implements ISceneBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -144,6 +147,7 @@ class HeadlessBackend implements ISceneBackend {
   setSelectionBoxes(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
@@ -156,6 +160,9 @@ class HeadlessBackend implements ISceneBackend {
   }
   rayThrough(_ndcX: number, _ndcY: number, out: Float64Array): void {
     out.set([this.aimX, RAY_HEIGHT_LDU, this.aimZ, 0, -1, 0]);
+  }
+  rayThroughNdc(_ndc: Float64Array, out: Float64Array): void {
+    this.rayThrough(0, 0, out);
   }
   setVehicle(vehicle: number, model: ChunkInstances): void {
     this.vehicles.set(vehicle, { model, posed: false, yaw: 0, pitch: 0, roll: 0 });
@@ -199,8 +206,12 @@ interface MemoryWorld {
   readonly notes: Map<string, NoteShardV2>;
 }
 
+const UNWATCHED = (): void => undefined;
+
 class MemoryRepository extends MemoryKits implements IWorldRepository {
+  failSaves = false;
   private readonly worlds = new Map<string, MemoryWorld>();
+  private readonly deleted = new Set<string>();
   private nextId = 1;
 
   constructor(private readonly archives: IWorldRepository) {
@@ -223,6 +234,15 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     return [...this.worlds].map(([id, world]) => this.entry(id, world));
   }
 
+  async checkStored(id: string, _imports: Iterable<string>): Promise<StoredWorldCheck> {
+    const stored = this.worlds.has(id);
+    return { listed: stored, manifest: stored, missingImports: [] };
+  }
+
+  watchStored(): () => void {
+    return UNWATCHED;
+  }
+
   async create(
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
@@ -240,6 +260,7 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     notes: ReadonlyArray<NoteShardV2>,
   ): Promise<WorldIndexEntry> {
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
+    this.deleted.delete(id);
     return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
   }
 
@@ -253,6 +274,7 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
   }
 
   async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
+    if (this.failSaves) throw new DOMException("", "QuotaExceededError");
     const world = this.worlds.get(id) ?? {
       header: change.header,
       shards: new Map(),
@@ -269,6 +291,18 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
 
   async remove(id: string): Promise<void> {
     this.worlds.delete(id);
+  }
+
+  async tombstone(id: string): Promise<void> {
+    this.deleted.add(id);
+  }
+
+  async tombstoned(id: string): Promise<boolean> {
+    return this.deleted.has(id);
+  }
+
+  async untombstone(id: string): Promise<void> {
+    this.deleted.delete(id);
   }
 
   async shardFiles(): Promise<never[]> {
@@ -307,20 +341,27 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
 }
 
 class MemoryStarterFiles implements IStarterFiles {
-  constructor(private readonly files: ReadonlyMap<string, Uint8Array>) {}
+  constructor(
+    private readonly files: ReadonlyMap<string, Uint8Array>,
+    private readonly undownloadable: ReadonlySet<string>,
+  ) {}
 
   paths(): ReadonlyArray<string> {
     return [...this.files.keys()];
   }
 
   async read(path: string): Promise<Uint8Array> {
+    if (this.undownloadable.has(path)) throw new TypeError("Failed to fetch");
     const bytes = this.files.get(path);
     if (!bytes) throw new Error(`no starter file ${path}`);
     return bytes;
   }
 }
 
-async function startEditor(starterFiles: ReadonlyMap<string, Uint8Array>) {
+async function startEditor(
+  starterFiles: ReadonlyMap<string, Uint8Array>,
+  undownloadable: ReadonlySet<string> = new Set(),
+) {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const backend = new HeadlessBackend();
   const container = new Container();
@@ -333,7 +374,9 @@ async function startEditor(starterFiles: ReadonlyMap<string, Uint8Array>) {
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const repository = new MemoryRepository(container.get(WORLD_REPOSITORY));
   container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
-  container.rebind(STARTER_FILES).toConstantValue(new MemoryStarterFiles(starterFiles));
+  container
+    .rebind(STARTER_FILES)
+    .toConstantValue(new MemoryStarterFiles(starterFiles, undownloadable));
   const starters = container.get(STARTER_WORLDS);
   const editor = container.get(EDITOR);
   const canvas = {
@@ -461,7 +504,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("offers the shelf's starters on a fresh profile and opens one as a new world holding exactly the exported world, a synthetic brick model, drawn track and a train standing on it included", async () => {
+it("offers the shelf's starters on a fresh profile and opens one as a new world in place of the profile's untouched empty World 1, holding exactly the exported world, a synthetic brick model, drawn track and a train standing on it included", async () => {
   const { editor, repository, starters } = await startEditor(starterFiles);
   await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
   const offered = starters.view();
@@ -506,7 +549,7 @@ it("offers the shelf's starters on a fresh profile and opens one as a new world 
     opened: true,
     welcome: false,
     world: "Loop and brick",
-    stored: ["Loop and brick", "World 1"],
+    stored: ["Loop and brick"],
     placed: authored.placed,
     trackPieces: authored.trackPieces,
     openEnds: authored.openEnds,
@@ -531,11 +574,70 @@ it("opens a starter that places a part the bundle doesn't carry without that pla
     opened: true,
     welcome: false,
     world: "Loop and brick",
-    stored: ["Loop and brick", "World 1"],
+    stored: ["Loop and brick"],
     placed: authored.placed.filter((placement) => !placement.startsWith(`${GREEN_BASEPLATE} `)),
     note: "1 placement couldn't be loaded: 99999 in Green. It's kept in the world file but not drawn or counted.",
   });
 }, 120_000);
+
+type WorldOneEdit = (editor: IEditor, backend: HeadlessBackend) => Promise<void>;
+
+it.each<[string, WorldOneEdit, (stored: StoredWorld) => unknown, unknown]>([
+  [
+    "a baseplate placed on it",
+    async (editor, backend) => {
+      await chosen(editor, GREEN_BASEPLATE);
+      backend.aim(0, 0);
+      editor.pointerMove(0, 0);
+      editor.click(0, 0, 0);
+      await chosen(editor, null);
+    },
+    ({ manifest }) => manifest.placements,
+    1,
+  ],
+  [
+    "only third-party track turned on",
+    async (editor) => editor.setAllowThirdParty(true),
+    ({ manifest }) => manifest.allowThirdParty,
+    true,
+  ],
+])(
+  "keeps a fresh profile's World 1 with %s, stored as it was, when a starter opens from the shelf, and opens the starter as a world of its own",
+  async (_edit, edit, editOf, edited) => {
+    const { editor, backend, repository, starters } = await startEditor(starterFiles);
+    await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+    const first = editor.snapshot().world?.id ?? "";
+    await edit(editor, backend);
+    await vi.waitFor(() =>
+      expect(editor.snapshot()).toMatchObject({ unsavedEdits: false, world: { save: "saved" } }),
+    );
+    const before = await repository.read(first);
+    if (!before.ok) throw new Error("the edited World 1 isn't stored");
+
+    starters.show();
+    const opened = await starters.open(LOOP);
+    const after = await repository.read(first);
+
+    expect({
+      opened,
+      welcome: starters.view().open,
+      world: editor.snapshot().world?.name,
+      placed: placed(editor),
+      stored: (await repository.list()).map((entry) => entry.name).toSorted(),
+      worldOne: after.ok ? after.value : after.issues,
+      edit: after.ok ? editOf(after.value) : null,
+    }).toEqual({
+      opened: true,
+      welcome: false,
+      world: "Loop and brick",
+      placed: authored.placed,
+      stored: ["Loop and brick", "World 1"],
+      worldOne: before.value,
+      edit: edited,
+    });
+  },
+  120_000,
+);
 
 it("offers the starters for each world that opens empty, not again after Start empty or for a world with models, and whenever asked", async () => {
   const { editor, starters } = await startEditor(starterFiles);
@@ -562,6 +664,56 @@ it("offers the starters for each world that opens empty, not again after Start e
     ["world with models", false],
     ["asked", true],
   ]);
+}, 120_000);
+
+it("offers to discard unsaved edits and open only for a starter the unsaved edits refuse, not for one that fails to download", async () => {
+  const downloadFails = "download-fails";
+  const [shard] = [...authored.files.keys()].filter((name) => name !== MANIFEST_FILE);
+  const files = shelfFiles(
+    {
+      starters: [
+        {
+          world: LOOP,
+          summary: "A train on a run of track beside a baseplate with a brick on it.",
+        },
+        { world: downloadFails, summary: "The same world, but a file of it can't be downloaded." },
+      ],
+    },
+    new Map([
+      [LOOP, authored.files],
+      [downloadFails, authored.files],
+    ]),
+  );
+  const { editor, backend, repository, starters } = await startEditor(
+    files,
+    new Set([starterFilePath(downloadFails, shard ?? "")]),
+  );
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  repository.failSaves = true;
+  await chosen(editor, GREEN_BASEPLATE);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("failed"));
+
+  const downloaded = await starters.open(downloadFails);
+  const afterDownload = starters.view();
+  const opened = await starters.open(LOOP);
+  const afterRefusal = starters.view();
+
+  expect({
+    downloaded,
+    error: afterDownload.error,
+    discard: afterDownload.blockedByUnsaved,
+  }).toEqual({ downloaded: false, error: "Failed to fetch", discard: null });
+  expect({ opened, discard: afterRefusal.blockedByUnsaved }).toEqual({
+    opened: false,
+    discard: { starter: LOOP, world: "World 1" },
+  });
+  expect({ unsaved: editor.snapshot().unsavedEdits, placed: placed(editor) }).toEqual({
+    unsaved: true,
+    placed: [`${GREEN_BASEPLATE} 0,0 y0 r0`],
+  });
 }, 120_000);
 
 const AXES = 3;

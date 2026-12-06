@@ -1,0 +1,1 @@
+export const LINK_SILENCE_LIMIT_MS = 55_000;

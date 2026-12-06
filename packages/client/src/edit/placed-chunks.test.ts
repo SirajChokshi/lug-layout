@@ -56,6 +56,7 @@ class ChunkRecorder implements ISceneBackend {
   setPlanOverlays(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -65,6 +66,7 @@ class ChunkRecorder implements ISceneBackend {
   setNoteShapes(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
+  rayThroughNdc(): void {}
   setView(): void {}
   resize(): void {}
   renderFrame(): void {}
@@ -109,7 +111,8 @@ async function baseplateAndCovers(): Promise<ReadonlyArray<Placeable>> {
   const index = await loader.loadIndex("standard");
   const catalogBaseplate = index.catalogParts.find((part) => part.id === BASEPLATE);
   if (!catalogBaseplate) throw new Error(`the fixture bundle has no ${BASEPLATE}`);
-  const baseplate = await loader.loadPartShape("standard", catalogBaseplate);
+  const [baseplate] = await loader.loadPartShapes("standard", [catalogBaseplate]);
+  if (!baseplate) throw new Error(`the fixture bundle has no shape for ${BASEPLATE}`);
   const { bundle } = await loader.loadModel("standard", ROAD_PLATES);
   return [
     partPlaceable(

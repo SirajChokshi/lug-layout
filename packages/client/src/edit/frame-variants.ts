@@ -38,6 +38,10 @@ export class FrameVariants {
 
   constructor(private readonly host: FrameVariantHost) {}
 
+  sourceOf(item: string): string {
+    return this.families.get(item)?.source ?? item;
+  }
+
   variantFor(held: string, residual: ArrayLike<number>): FrameVariantLookup {
     const family = this.families.get(held);
     const source = family?.source ?? held;

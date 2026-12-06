@@ -188,6 +188,7 @@ const SHEET: PlanSheet = {
   placements: [
     {
       number: 1,
+      name: "my-cottage.ldr at 1000, 1000",
       label: "my-cottage.ldr at 1000, 1000",
       parts: 13,
       segment: "model",
@@ -209,6 +210,7 @@ const SHEET: PlanSheet = {
     unmeasured: 0,
     notChecked: [],
     unchecked: null,
+    problems: [],
   },
   disclaimer: "Not affiliated with any brick maker.",
 };

@@ -1,6 +1,7 @@
 import {
   ASSET_FETCHER,
   CATALOG_API_BASE_URL,
+  DEFAULT_BUNDLE_MANIFEST_FILE,
   PART_BUNDLE_LOADER,
   type IAssetFetcher,
 } from "@brr/catalog";
@@ -24,7 +25,7 @@ import { Session } from "node:inspector/promises";
 import { inflateSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import type { IEditor } from "../edit/editor.ts";
+import type { EditorSnapshot, IEditor } from "../edit/editor.ts";
 import {
   TRACK_BLUEPRINT_GROUP,
   TRACK_BLUEPRINT_PREFIX,
@@ -38,6 +39,7 @@ import { loadCatalogItem } from "./catalog-item.test-support.ts";
 import type { CatalogItemView } from "./placeable-catalog.ts";
 import type { OmrModelView, OmrSetView } from "./omr-set-index.ts";
 import {
+  COMMAND_CATALOG_SEARCH,
   COMMAND_PALETTE_SEARCH,
   CONNECTOR_TABLES,
   EDITOR,
@@ -55,7 +57,9 @@ import {
   PLACEABLE_CATALOG,
   THUMBNAIL_RENDERER,
 } from "../tokens.ts";
+import { CATALOG_SEARCH_DEBOUNCE_MS } from "./catalog-search.ts";
 import { LibraryFilters, type ILibraryFilterStore } from "./library-filters.ts";
+import { PaletteCatalog, type PaletteCatalogSnapshot } from "./palette-catalog.ts";
 import { EMPTY_PALETTE_MEMORY } from "./palette-memory.ts";
 import type { IPaletteSearch, PaletteSearchSnapshot, PaletteSection } from "./palette-search.ts";
 import type { ItemThumbnail } from "./thumbnail-scene.ts";
@@ -143,6 +147,17 @@ class PublishedBundleFetcher extends BundleDirectoryFetcher {
   }
 }
 
+class PublishedBeforeTrackBrushes extends BundleDirectoryFetcher {
+  override async text(path: string): Promise<string> {
+    const text = await super.text(path);
+    if (!path.endsWith(`/${DEFAULT_BUNDLE_MANIFEST_FILE}`)) return text;
+    const manifest: Record<string, unknown> = JSON.parse(text);
+    return JSON.stringify(
+      Object.fromEntries(Object.entries(manifest).filter(([key]) => key !== "trackBrushes")),
+    );
+  }
+}
+
 class HeadlessBackend implements ISceneBackend {
   private aimX = 0;
   private aimZ = 0;
@@ -152,6 +167,7 @@ class HeadlessBackend implements ISceneBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -170,6 +186,7 @@ class HeadlessBackend implements ISceneBackend {
   setSelectionBoxes(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setPlanOverlays(): void {}
   setIssueBoxes(): void {}
@@ -187,6 +204,9 @@ class HeadlessBackend implements ISceneBackend {
     out[3] = 0;
     out[4] = -1;
     out[5] = 0;
+  }
+  rayThroughNdc(_ndc: Float64Array, out: Float64Array): void {
+    this.rayThrough(0, 0, out);
   }
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -420,10 +440,85 @@ function shownItems(search: IPaletteSearch): ReadonlyArray<string> {
   return search.snapshot().hits.flatMap((hit) => hit.items.map((item) => item.id));
 }
 
+function untilNotified(
+  source: { subscribe(listener: () => void): () => void },
+  holds: () => boolean,
+): Promise<void> {
+  return new Promise((resolve) => {
+    if (holds()) {
+      resolve();
+      return;
+    }
+    const stop = source.subscribe(() => {
+      if (!holds()) return;
+      stop();
+      resolve();
+    });
+  });
+}
+
 function placedItems(editor: IEditor): ReadonlyArray<string> {
   const { refs, placements } = editor.dump();
   return placements.refId.map((refId) => refs[refId] ?? `unknown ref ${refId}`);
 }
+
+class EditorSnapshots implements Pick<IEditor, "snapshot" | "subscribe"> {
+  private readonly listeners = new Set<() => void>();
+
+  constructor(private shown: EditorSnapshot) {}
+
+  snapshot(): EditorSnapshot {
+    return this.shown;
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  show(next: EditorSnapshot): void {
+    this.shown = next;
+    for (const listener of this.listeners) listener();
+  }
+}
+
+interface OneCatalogInputChanged {
+  readonly input: keyof EditorSnapshot;
+  readonly change: (snapshot: EditorSnapshot) => EditorSnapshot;
+  readonly shown: (catalog: PaletteCatalogSnapshot) => unknown;
+  readonly before: unknown;
+  readonly after: unknown;
+}
+
+const ONE_CATALOG_INPUT_CHANGED: ReadonlyArray<OneCatalogInputChanged> = [
+  {
+    input: "trackBrushes",
+    change: (snapshot) => ({
+      ...snapshot,
+      trackBrushes: snapshot.trackBrushes.filter(({ name }) => name !== "RC / Powered Up"),
+    }),
+    shown: (catalog) => catalog.trackBrushes.map(({ name }) => name),
+    before: ["9V", "RC / Powered Up", "12V", "4.5V", "Fx Bricks"],
+    after: ["9V", "12V", "4.5V", "Fx Bricks"],
+  },
+  {
+    input: "thirdPartyCatalog",
+    change: (snapshot) => ({ ...snapshot, thirdPartyCatalog: [] }),
+    shown: (catalog) => catalog.thirdParty.entries("track").map(({ key }) => key),
+    before: [
+      `${TRACK_PIECE_PREFIX}fxbricks:FxTrackR56`,
+      `${TRACK_PIECE_PREFIX}fxbricks:FxTrackR72`,
+    ],
+    after: [],
+  },
+  {
+    input: "allowThirdParty",
+    change: (snapshot) => ({ ...snapshot, allowThirdParty: true }),
+    shown: (catalog) => catalog.allowThirdParty,
+    before: false,
+    after: true,
+  },
+];
 
 afterEach(() => {
   vi.useRealTimers();
@@ -454,6 +549,107 @@ describe("palette search over the editor's catalog", () => {
 
     search.setQuery("  ");
     expect(search.snapshot().hits).toEqual([]);
+  }, 120_000);
+
+  it("lists no track until a track system is picked, then only that system's tools, pieces and blueprints, while a search, in the library or the find palette, finds every system's pieces, each tagged with its system, and picking one holds it without changing the picked system", async () => {
+    const { container, editor } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    search.setTab("track");
+    const unpicked = sectionOf(search, "track");
+    editor.chooseTrackBrush("rebrickable-theme:66");
+    const plastic = sectionOf(search, "track");
+    editor.chooseTrackBrush("rebrickable-theme:234");
+    const twelveVolt = sectionOf(search, "track");
+    search.setQuery("powered up");
+    const byBrushName = search.snapshot().hits.map((hit) => [hit.entry.key, hit.trackBrush]);
+    const foundByBrushName = foundItems(container.get(COMMAND_PALETTE_SEARCH), "powered up");
+    search.setQuery("curved");
+    const curves = search.snapshot().hits.map((hit) => [hit.entry.key, hit.trackBrush]);
+    editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:74747`);
+    const held = editor.snapshot().track?.held?.item;
+    search.setQuery("");
+    const afterPick = sectionOf(search, "track");
+
+    expect({ rows: unpicked.rows, chosen: unpicked.track?.chosen ?? null }).toEqual({
+      rows: [],
+      chosen: null,
+    });
+    expect(unpicked.track?.brushes.map(({ name }) => name)).toEqual([
+      "9V",
+      "RC / Powered Up",
+      "12V",
+      "4.5V",
+      "Fx Bricks",
+    ]);
+    expect(rowKeys(plastic.rows)).toEqual([
+      trackToolId("ldraw:53401"),
+      `${TRACK_PIECE_PREFIX}ldraw:53401`,
+      `${TRACK_PIECE_PREFIX}ldraw:53400`,
+      `${TRACK_BLUEPRINT_PREFIX}oval:ldraw:53401`,
+    ]);
+    expect({ rows: twelveVolt.rows, chosen: twelveVolt.track?.chosen?.name }).toEqual({
+      rows: [],
+      chosen: "12V",
+    });
+    expect(byBrushName).toEqual(
+      expect.arrayContaining([
+        [`${TRACK_PIECE_PREFIX}ldraw:53401`, "RC / Powered Up"],
+        [`${TRACK_PIECE_PREFIX}ldraw:53400`, "RC / Powered Up"],
+      ]),
+    );
+    expect(byBrushName.every(([, brush]) => brush === "RC / Powered Up")).toBe(true);
+    expect(foundByBrushName).toEqual(
+      expect.arrayContaining([
+        `${TRACK_PIECE_PREFIX}ldraw:53401`,
+        `${TRACK_PIECE_PREFIX}ldraw:53400`,
+      ]),
+    );
+    expect(curves).toEqual(
+      expect.arrayContaining([
+        [`${TRACK_PIECE_PREFIX}ldraw:74747`, "9V"],
+        [`${TRACK_PIECE_PREFIX}ldraw:53400`, "RC / Powered Up"],
+      ]),
+    );
+    expect(held).toBe("ldraw:74747");
+    expect({ chosen: afterPick.track?.chosen?.name, rows: afterPick.rows }).toEqual({
+      chosen: "12V",
+      rows: [],
+    });
+  }, 120_000);
+
+  it("on a bundle published before track brushes, the Track tab asks for no system first and lists every system's track tool and every track piece", async () => {
+    const { container } = await startEditor((loading) => {
+      loading.rebind(ASSET_FETCHER).toConstantValue(new PublishedBeforeTrackBrushes());
+    });
+    const search = container.get(PALETTE_SEARCH);
+    search.setTab("track");
+    const { track, rows } = sectionOf(search, "track");
+
+    expect(track).toBe(null);
+    expect(rowKeys(rows)).toEqual(
+      expect.arrayContaining([
+        trackToolId("ldraw:74746"),
+        trackToolId("ldraw:53401"),
+        ...["74746", "74747", "75541-f1", "75542-f1", "53401", "53400", "32087"].map(
+          (part) => `${TRACK_PIECE_PREFIX}ldraw:${part}`,
+        ),
+      ]),
+    );
+  }, 120_000);
+
+  it("counts the third-party pieces a search matches while the world leaves third-party track off, and lists them, tagged with their vendor's system, once it's on", async () => {
+    const { container, editor } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    search.setQuery("R56");
+    const off = { hits: hitKeys(search.snapshot()), hidden: search.snapshot().hiddenThirdParty };
+    editor.setAllowThirdParty(true);
+    const on = search.snapshot();
+
+    expect(off).toEqual({ hits: [], hidden: { count: 1, vendors: ["Fx Bricks"] } });
+    expect(on.hiddenThirdParty).toBe(null);
+    expect(on.hits.map((hit) => [hit.entry.key, hit.trackBrush])).toEqual([
+      [`${TRACK_PIECE_PREFIX}fxbricks:FxTrackR56`, "Fx Bricks"],
+    ]);
   }, 120_000);
 
   it("searches each tab with its own words and colour when searching per tab, counts each tab under its own search, and brings them back after a restart", async () => {
@@ -516,18 +712,22 @@ describe("palette search over the editor's catalog", () => {
     const { container } = await startEditor(withCatalogWorker);
     const library = container.get(PALETTE_SEARCH);
     const find = container.get(COMMAND_PALETTE_SEARCH);
+    const findWorker = container.get(COMMAND_CATALOG_SEARCH);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const query = `${BASEPLATE_32} -green`;
 
     library.setQuery(query);
     find.search(query);
-    await vi.waitFor(() => expect(library.snapshot().status).toBe("ready"));
-    await vi.waitFor(() => expect(foundItems(find, query)).toContain(CROSSROADS));
+    await vi.advanceTimersByTimeAsync(CATALOG_SEARCH_DEBOUNCE_MS);
+    await untilNotified(library, () => library.snapshot().status !== "searching");
+    await untilNotified(find, () => findWorker.view().status !== "searching");
 
+    expect([library.snapshot().status, findWorker.view().status]).toEqual(["ready", "ready"]);
     expect(asked).toEqual([BASEPLATE_32, BASEPLATE_32]);
     expect(shownItems(library)).toContain(CROSSROADS);
     expect(shownItems(library)).toContain("ldraw:3811@15");
     expect(shownItems(library)).not.toContain(GREEN_BASEPLATE);
+    expect(foundItems(find, query)).toContain(CROSSROADS);
     expect(foundItems(find, query)).not.toContain(GREEN_BASEPLATE);
   }, 120_000);
 
@@ -623,6 +823,30 @@ describe("palette search over the editor's catalog", () => {
   }, 120_000);
 });
 
+describe("palette catalog", () => {
+  it.each(ONE_CATALOG_INPUT_CHANGED)(
+    "re-indexes on an editor update that changes only its $input, rather than skipping it as an update that leaves its inputs alone",
+    async ({ change, shown, before, after }) => {
+      const { editor } = await startEditor();
+      const snapshots = new EditorSnapshots(editor.snapshot());
+      const catalog = new PaletteCatalog(snapshots);
+      const indexed = shown(catalog.snapshot());
+      let updates = 0;
+      catalog.subscribe(() => {
+        updates += 1;
+      });
+      snapshots.show(change(snapshots.snapshot()));
+
+      expect({ indexed, updates, reindexed: shown(catalog.snapshot()) }).toEqual({
+        indexed: before,
+        updates: 1,
+        reindexed: after,
+      });
+    },
+    120_000,
+  );
+});
+
 describe("find palette", () => {
   it("ranks parts on the palette's own index and opens on the recents the palette memory keeps", async () => {
     const { container } = await startEditor();
@@ -698,14 +922,17 @@ describe("find palette", () => {
     const { container } = await startEditor(withCatalogWorker);
     const library = container.get(PALETTE_SEARCH);
     const find = container.get(COMMAND_PALETTE_SEARCH);
+    const findWorker = container.get(COMMAND_CATALOG_SEARCH);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
     library.setQuery(BASEPLATE_32);
     find.search("crossroads");
     const local = foundItems(find, "crossroads");
-    await vi.waitFor(() => expect(library.snapshot().status).toBe("ready"));
-    await vi.waitFor(() => expect(foundItems(find, "crossroads")).toContain(GREEN_BASEPLATE));
+    await vi.advanceTimersByTimeAsync(CATALOG_SEARCH_DEBOUNCE_MS);
+    await untilNotified(library, () => library.snapshot().status !== "searching");
+    await untilNotified(find, () => findWorker.view().status !== "searching");
 
+    expect([library.snapshot().status, findWorker.view().status]).toEqual(["ready", "ready"]);
     expect(asked).toEqual([BASEPLATE_32, "crossroads"]);
     expect(local).toContain(CROSSROADS);
     expect(local).not.toContain(GREEN_BASEPLATE);
@@ -849,6 +1076,71 @@ describe("palette thumbnails", () => {
       meshesIn: meshesIn(drawn?.detailedMeshes),
       differingPixels: pixels ? differingPixels(pixels, bundled) : null,
     }).toEqual({ drawings: 1, meshesIn: true, differingPixels: 0 });
+  }, 120_000);
+
+  it("draws every track piece the library lists, the Fx Bricks curves included once third-party track is on, from its own part in the colour it's laid in", async () => {
+    const { container, editor } = await startEditor();
+    const renderer = new RecordingThumbnailRenderer(editor);
+    container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
+    vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) =>
+      setTimeout(() => frame(performance.now()), 0),
+    );
+    editor.setAllowThirdParty(true);
+    const manifest = decodedOrThrow(
+      decode(
+        BundleIndex,
+        JSON.parse(await readFile(new URL("standard/manifest.json", bundleRoot), "utf8")),
+      ),
+      "manifest",
+    );
+    const laidColor = new Map(
+      manifest.catalogParts.map((part) => [part.id, part.displayColor?.ldraw]),
+    );
+    const pieces = editor
+      .snapshot()
+      .catalog.filter((item) => item.id.startsWith(TRACK_PIECE_PREFIX))
+      .map((item) => item.id);
+    const thumbnails = container.get(PALETTE_THUMBNAILS);
+    for (const piece of pieces) thumbnails.request(piece);
+    await vi.waitFor(() => expect(thumbnails.snapshot().size).toBe(pieces.length), {
+      timeout: 60_000,
+    });
+    const parts = container.get(PLACEABLE_CATALOG).parts();
+    const drawn = pieces.map((piece) => {
+      const url = thumbnails.snapshot().get(piece) ?? "";
+      const { scene, colors } = renderer.drawn[Number(url.replace("thumbnail-", "")) - 1]
+        ?.thumbnail ?? { scene: null, colors: [] };
+      const meshAt = scene?.mesh[0];
+      const pixels = scene ? renderThumbnail(scene, colors) : new Uint8Array(0);
+      const part = parts.find(({ mesh }) => meshAt !== undefined && mesh === scene?.meshes[meshAt]);
+      return {
+        piece,
+        part: part?.id,
+        color: scene?.color[0],
+        painted: pixels.some((value, k) => k % RGBA === RGBA - 1 && value > 0),
+      };
+    });
+
+    expect(pieces).toEqual(
+      expect.arrayContaining(
+        ["74746", "74747", "75541-f1", "75542-f1", "53401", "53400", "32087"]
+          .map((part) => `${TRACK_PIECE_PREFIX}ldraw:${part}`)
+          .concat(`${TRACK_PIECE_PREFIX}fxbricks:FxTrackR56`),
+      ),
+    );
+    expect(drawn).toEqual(
+      pieces.map((piece) => {
+        const own = manifest.trackCatalog.pieces.find(
+          ({ id }) => `${TRACK_PIECE_PREFIX}${id}` === piece,
+        );
+        return {
+          piece,
+          part: own?.part,
+          color: laidColor.get(own?.part ?? ""),
+          painted: true,
+        };
+      }),
+    );
   }, 120_000);
 
   it("draws a part in a colour no catalog item offers from that one part, in that colour, once its detailed meshes are in", async () => {
@@ -1033,6 +1325,46 @@ describe("parts library", () => {
         { name: "3001 Brick 2 x 4 in Red.ldr", text: "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n" },
       ],
       held: true,
+    });
+  }, 120_000);
+
+  it("holds a picked part as that part in that colour: named by part and colour, never among the sets, and in one hotbar slot however often it is picked", async () => {
+    const { container, editor } = await startEditor((loading) =>
+      loading
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER))),
+    );
+    const search = container.get(PALETTE_SEARCH);
+    const placer = container.get(LIBRARY_PART_PLACER);
+    const hotbar = container.get(HOTBAR);
+    search.setQuery("brick 2 x 4");
+    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    const [hit] = search.snapshot().library?.hits ?? [];
+    const red = hit?.colors.find((color) => color.code === RED);
+    if (!hit || !red) throw new Error("the library offers no red 2 x 4 brick");
+
+    expect(await placer.place(hit.part, red)).toBe(true);
+    const held = editor.snapshot().activeItem;
+    editor.chooseItem(GREEN_BASEPLATE);
+    expect(await placer.place(hit.part, red)).toBe(true);
+    const searched = shownItems(search);
+    search.setQuery("");
+    search.setTab("sets");
+    const sets = sectionOf(search, "sets").rows.flatMap((row) => row.items.map((item) => item.id));
+
+    expect({
+      again: editor.snapshot().activeItem,
+      label: editor.snapshot().catalog.find((item) => item.id === held)?.label,
+      listed: [...searched, ...sets].includes(held ?? ""),
+      slots: hotbar.snapshot().slots.map(({ item, pick }) => [item, pick]),
+    }).toEqual({
+      again: held,
+      label: "3001 Brick 2 x 4, Red",
+      listed: false,
+      slots: [
+        [`ldraw:${BRICK_2_X_4}@${RED}`, held],
+        [GREEN_BASEPLATE, GREEN_BASEPLATE],
+      ],
     });
   }, 120_000);
 

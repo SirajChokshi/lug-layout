@@ -1,59 +1,21 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { EditorPage } from "./editor-page.ts";
 
-const BOOTH = "my-booth-with-extras.mpd";
-const SIGN = "my-sign.ldr";
+const BOOTH = userFile("my-booth-with-extras.mpd");
+const SIGN = userFile("my-sign.ldr");
 const OWNED = "my-owned.csv";
 const FX_CURVE = '.palette [data-item*="FxTrackR56"]';
+const FX_BRICKS = "thirdparty-fxbricks";
 const LIST_TIMEOUT_MS = 120_000;
 const WANTED_ITEM = /<ITEM>([\s\S]*?)<\/ITEM>/gu;
 const QUANTITY_COLUMN = 2;
 
-function booth(): string {
-  return [
-    `0 FILE ${BOOTH}`,
-    `0 ${BOOTH}, a screener's own booth: official bricks, a custom chimney part and two stickers`,
-    `0 Name: ${BOOTH}`,
-    "0 Author: lug-layout screening",
-    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-    "1 4 80 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-    "1 16 0 -24 0 1 0 0 0 1 0 0 0 1 my-chimney.dat",
-    "1 15 40 -24 40 1 0 0 0 1 0 0 0 1 003672a.dat",
-    "1 15 80 -24 40 1 0 0 0 1 0 0 0 1 4188571a.dat",
-    "0 NOFILE",
-    "0 FILE my-chimney.dat",
-    "0 my-chimney.dat, a screener's own chimney part",
-    "0 Name: my-chimney.dat",
-    "0 Author: lug-layout screening",
-    "0 !LDRAW_ORG Unofficial_Part",
-    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat",
-    "0 NOFILE",
-    "",
-  ].join("\n");
-}
-
-function sign(): string {
-  return [
-    `0 ${SIGN}, a user's own shop sign of official parts: a 1 x 4 tile with two stickers from one sheet, and one more from the sheet the booth's sticker is on`,
-    `0 Name: ${SIGN}`,
-    "0 Author: lug-layout tests",
-    "1 15 0 0 0 1 0 0 0 1 0 0 0 1 2431.dat",
-    "1 15 -20 -8 0 1 0 0 0 1 0 0 0 1 004283a.dat",
-    "1 15 20 -8 0 1 0 0 0 1 0 0 0 1 004283b.dat",
-    "1 15 0 -8 -20 1 0 0 0 1 0 0 0 1 003672b.dat",
-    "",
-  ].join("\n");
-}
-
-async function userFile(name: string, text: string): Promise<string> {
-  const file = test.info().outputPath(name);
-  await writeFile(file, text);
-  return file;
-}
-
-async function boothFile(): Promise<string> {
-  return userFile(BOOTH, booth());
+function userFile(name: string): string {
+  return fileURLToPath(
+    new URL(`../../../packages/test-fixtures/user-files/${name}`, import.meta.url),
+  );
 }
 
 function numbers(text: string): ReadonlyArray<number> {
@@ -104,14 +66,15 @@ test("every count in the parts list and own vs buy adds up, sticker sheets count
 }) => {
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
-  const shopBooth = await editor.importModel(await boothFile());
+  const shopBooth = await editor.importModel(BOOTH);
   expect(shopBooth.status, shopBooth.text).toBe("placeable");
   await editor.placeAt(shopBooth.item, { x: 0, z: 0 });
   await editor.escape();
-  const shopSign = await editor.importModel(await userFile(SIGN, sign()));
+  const shopSign = await editor.importModel(SIGN);
   expect(shopSign.status, shopSign.text).toBe("placeable");
   await editor.placeAt(shopSign.item, { x: 400, z: 0 });
   await editor.escape();
+  await editor.chooseTrackSystem(FX_BRICKS);
   await page.getByRole("checkbox", { name: /Third-party track/u }).check();
   const curve = (await page.locator(FX_CURVE).first().getAttribute("data-item")) ?? "";
   await editor.placeAt(curve, { x: 800, z: 0 });
@@ -137,10 +100,16 @@ test("every count in the parts list and own vs buy adds up, sticker sheets count
   const toBuy = page.getByRole("group", { name: "To buy" });
   const rebrickableCsv = await downloaded(
     page,
-    toBuy.getByRole("button", { name: "Rebrickable CSV" }),
+    toBuy.getByRole("button", { name: "Rebrickable part list (.csv)" }),
   );
-  const wantedList = await downloaded(page, toBuy.getByRole("button", { name: "BrickLink XML" }));
-  const plainCsv = await downloaded(page, toBuy.getByRole("button", { name: "Plain CSV" }));
+  const wantedList = await downloaded(
+    page,
+    toBuy.getByRole("button", { name: "BrickLink wanted list (.xml)" }),
+  );
+  const plainCsv = await downloaded(
+    page,
+    toBuy.getByRole("button", { name: "Spreadsheet (.csv)" }),
+  );
   const noteText = await note.innerText();
 
   const [toGet = 0, placed = 0, fewer = 0, stickers = 0, sheets = 0] = numbers(totals.toGet);
@@ -198,7 +167,7 @@ test("every count in the parts list and own vs buy adds up, sticker sheets count
         "5 parts in 4 lots · 1 part has no BrickLink id, 1 is custom and 1 is third-party, so the file leaves 3 out · it counts 4 stickers as 2 sheets, 1 fewer than Parts to get · 2 with an id from an LDraw keyword only",
     },
     summary: "Own 1 of 8 · buy 7",
-    note: "Of the 7 to buy, the Rebrickable to-buy file has 3 (it leaves out 3 with no Rebrickable id and 1 third-party part) and the BrickLink one has 4 (it leaves out 1 with no BrickLink id and 1 third-party part) and counts 4 stickers as 2 sheets, 1 fewer; the plain CSV lists them all, with the 2 stickers on 1 sheet one by one, so it counts 8.",
+    note: "Of the 7 to buy, the Rebrickable to-buy file has 3 (it leaves out 3 with no Rebrickable id and 1 third-party part) and the BrickLink one has 4 (it leaves out 1 with no BrickLink id and 1 third-party part) and counts 4 stickers as 2 sheets, 1 fewer; the spreadsheet lists them all, with the 2 stickers on 1 sheet one by one, so it counts 8.",
     files: {
       rebrickable: ["004283,9999,1", "2431,15,1", "3001,4,1"],
       bricklink: [
@@ -217,11 +186,10 @@ test("the import scene's parts list takes in a user's own booth as soon as it's 
 }) => {
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
-  const file = await boothFile();
   await page.goto("/?scene=import&api=webgl2");
   const placed = row(page, "Parts placed");
   await expect(placed).toHaveText("0 in 0 part and colour lines", { timeout: LIST_TIMEOUT_MS });
-  await page.setInputFiles(".import-panel input[type=file]", file);
+  await page.setInputFiles(".import-panel input[type=file]", BOOTH);
   await expect(page.locator('#import-result[data-modules="1"]')).toHaveCount(1, {
     timeout: LIST_TIMEOUT_MS,
   });
