@@ -547,6 +547,21 @@ it("keeps the ghost it shows, asking for no frame, when sent the same model agai
   expect(backend.needsFrame()).toBe(true);
 });
 
+it("has the ghost hold a part it only gains and release one it only loses, and keep its meshes for the same parts in another order", () => {
+  const { backend, listener } = tieredBackend();
+  const twoParts = { detailed: [0, 1], far: [] };
+  const threeParts = { detailed: [0, 1, 4], far: [] };
+
+  backend.setGhost(chunkWith([{ part: 0 }, { part: 1 }]));
+  expect(listener.take()).toEqual([hold(twoParts)]);
+  backend.setGhost(chunkWith([{ part: 4 }, { part: 0 }, { part: 1 }]));
+  expect(listener.take()).toEqual([hold(threeParts), release(twoParts)]);
+  backend.setGhost(chunkWith([{ part: 0 }, { part: 1 }]));
+  expect(listener.take()).toEqual([hold(twoParts), release(threeParts)]);
+  backend.setGhost(chunkWith([{ part: 1 }, { part: 0 }]));
+  expect(listener.take()).toEqual([]);
+});
+
 function drawnEdgeMarkers(backend: ThreeSceneBackend): string[] {
   const mesh = backend["edgeMarkers"].group.children[0];
   if (!(mesh instanceof Mesh) || !(mesh.geometry instanceof InstancedBufferGeometry)) {
