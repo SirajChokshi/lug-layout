@@ -369,6 +369,7 @@ import {
   type RestingHeights,
   type RoadSnap,
 } from "./road-snap.ts";
+import { readsAlike, type ShownRoadReadout } from "./road-readout.ts";
 import { LiveRoads, roadPlacementOf } from "./live-roads.ts";
 import { quarterTurned, shortestTurns, type TurnDirection } from "./turn.ts";
 import {
@@ -2419,6 +2420,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly joinMarkers = new WeakMap<RoadEdgeSegment, EdgeMarker>();
   private placedRoads: PlacedRoads = this.liveRoads.placedRoads;
   private keptRoadSnap: KeptRoadSnap | null = null;
+  private shownRoadReadout: ShownRoadReadout | null = null;
   private pendingTurns = HELD_TURN;
   private pendingTurnsAtX = 0;
   private pendingTurnsAtZ = 0;
@@ -5218,7 +5220,11 @@ export class Editor implements IEditor, IEditedWorld {
     const overlapping = roadOverlapCells(this.placedRoads, probe);
     const state = overlapping > 0 ? "refused" : fit.mismatchedCells > 0 ? "mismatched" : "free";
     const partners = this.roadPartnersAt(surface, pose);
-    return { state, ...fit, overlappingCells: overlapping, partners };
+    const shown = this.shownRoadReadout;
+    if (shown !== null && readsAlike(shown, state, fit, overlapping, partners)) return shown;
+    const view: ShownRoadReadout = { state, ...fit, overlappingCells: overlapping, partners };
+    this.shownRoadReadout = view;
+    return view;
   }
 
   private roadPartnersAt(surface: RoadSurface, pose: LatticePose): ReadonlyArray<RoadPartnerView> {
